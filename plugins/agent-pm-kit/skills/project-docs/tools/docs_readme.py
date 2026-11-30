@@ -1,0 +1,121 @@
+#!/usr/bin/env python
+# /// script
+# requires-python = ">=3.11"
+# ///
+"""Regenerate a directory's listing from its children's frontmatter. Dry-run by default.
+
+This is the payoff for keeping `kind` and `one_line` in frontmatter and nothing else there. An
+index built by hand goes stale in one direction only -- older than the files, because people
+edit files and nobody edits the index -- and this corpus proved it four times before anyone
+went looking. A generated listing cannot: it has no separate copy to fall behind.
+
+Only the block between the markers is written. The prose above and below is the author's and is
+never touched, so a README stays a document that happens to carry a table, not a table:
+
+    <!-- index:begin -->
+    | Document | Kind | What it is for |
+    ...
+    <!-- index:end -->
+
+A directory with no markers is skipped and reported. Adding them is the opt-in, and doing it by
+hand once is the point -- nothing here inserts itself into a file that did not ask.
+
+Default: dry-run
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import sys
+from pathlib import Path
+
+from _project import FRONTMATTER, repo_root
+
+ROOT = repo_root()
+DOCS = ROOT / "docs"
+BEGIN, END = "<!-- index:begin -->", "<!-- index:end -->"
+
+
+def _fields(path: Path) -> dict[str, str]:
+    fm = FRONTMATTER.match(path.read_text(encoding="utf-8"))
+    if not fm:
+        return {}
+    return {k.strip(): v.strip()
+            for k, _, v in (line.partition(":") for line in fm.group(1).splitlines()) if v.strip()}
+
+
+def _sort_key(name: str) -> tuple:
+    """Numeric where the name is an id (`R2` before `R10`), alphabetical otherwise."""
+    m = re.fullmatch(r"([A-Z]+)(\d+)([a-z]?)", Path(name).stem)
+    return (0, m.group(1), int(m.group(2)), m.group(3)) if m else (1, name, 0, "")
+
+
+def render(directory: Path) -> str | None:
+    rows = []
+    for child in sorted(directory.glob("*.md"), key=lambda p: _sort_key(p.name)):
+        if child.name == "README.md":
+            continue
+        f = _fields(child)
+        # Listed either way. A child with no frontmatter is a gap someone has to fill, and
+        # leaving it out of the table would hide exactly the document nobody has classified.
+        rows.append((child.name, f.get("kind", "**?**"), f.get("one_line", "**no frontmatter**")))
+    for sub in sorted(d for d in directory.iterdir()
+                      if d.is_dir() and d.name not in {"reports", "hidden-note"}):
+        entry = sub / "README.md"
+        f = _fields(entry) if entry.exists() else {}
+        rows.append((f"{sub.name}/", f.get("kind", "—"), f.get("one_line", "")))
+    if not rows:
+        return None
+    out = ["| Document | Kind | What it is for |", "| --- | --- | --- |"]
+    out += [f"| [`{n}`]({n}) | {k} | {o} |" for n, k, o in rows]
+    return "\n".join(out)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("dirs", nargs="*", help="docs-relative directories; default every one holding a README")
+    parser.add_argument("--write", action="store_true", help="apply; default prints the plan")
+    args = parser.parse_args()
+
+    targets = [DOCS / d for d in args.dirs] if args.dirs else sorted(
+        {p.parent for p in DOCS.rglob("README.md") if ".uv-cache" not in p.parts})
+    skipped, planned = [], []
+
+    for directory in targets:
+        readme = directory / "README.md"
+        if not readme.is_file():
+            skipped.append(f"{directory.relative_to(DOCS)}: no README.md")
+            continue
+        text = readme.read_text(encoding="utf-8")
+        if BEGIN not in text or END not in text:
+            skipped.append(f"{readme.relative_to(DOCS).as_posix()}: no index markers")
+            continue
+        table = render(directory)
+        if table is None:
+            skipped.append(f"{readme.relative_to(DOCS).as_posix()}: nothing to list")
+            continue
+        head, rest = text.split(BEGIN, 1)
+        _old, tail = rest.split(END, 1)
+        new = f"{head}{BEGIN}\n{table}\n{END}{tail}"
+        if new != text:
+            planned.append((readme, new, table.count("\n") - 1))
+
+    for readme, _new, rows in planned:
+        print(f"  {readme.relative_to(DOCS).as_posix():40} {rows} row(s)")
+    if skipped:
+        print(f"\n{len(skipped)} skipped:")
+        for line in skipped:
+            print(f"  {line}")
+    print(f"\n{len(planned)} README(s) to regenerate.")
+    if not args.write:
+        print("Dry run. Nothing changed. Pass --write to apply.")
+        return 0
+    for readme, new, _rows in planned:
+        readme.write_text(new, encoding="utf-8")
+    print(f"regenerated {len(planned)} README(s).")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: MIT
+// PM pacing hook. `prompt` (UserPromptSubmit) adds one line every turn: context vs the auto-compact window and its band, each account's §2 mode, 5h / 7d, 7d forecast.
+// `tool` (PostToolUse, every tool) measures at most once per CHECK_S and speaks only on a change: band, an account's mode, a 7d forecast flipping lasts <-> runs out, a stale reading.
+// Also a CHANGE line when the skill config or an account policy changed (lib/config.mjs configLine: <state>/<skill>/config.json, <state>/accounts.json).
+// Numbers and rules come from the delegation-orchestrator tools shipped in this plugin (context_usage.py --state: band = its BANDS rule; quota_status.py: §2 mode); no second copy here.
+// Both tools run at once through lib/run-tool.mjs (uv run). Silent without the usage log (the sampler has not written one yet), for Workers and for print-mode runs.
+// Failure policy: any error -> exit 0 silently (never blocks a prompt or a tool).
+// Usage: node pace.mjs prompt|tool < hook-payload.json
+import { execFile } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { PM, addContext, isDirectRun, readPayload, replyIsRead, role, sticky } from "./sticky.mjs";
+import { home, stateRoot, usageLog } from "../lib/paths.mjs";
+import { configLine } from "../lib/config.mjs";
+import { toolArgv } from "../lib/run-tool.mjs";
+
+const SCRIPTS = fileURLToPath(new URL("../skills/delegation-orchestrator/scripts/", import.meta.url));
+const STATE_DIR = join(stateRoot(), "cache", "pace");
+const CHECK_S = 60; // tool-hook throttle: quota readings land once a minute (usage-sample task), so a faster check sees nothing new
+const STALE_MIN = 10; // quota_status --stale: a reading older than this is flagged (sampler stopped)
+const TOOL_TIMEOUT_MS = 8_000; // settings timeout is 15 s
+
+if (isDirectRun(import.meta.url)) {
+  try {
+    const p = readPayload();
+    if (replyIsRead() && role(p) === PM) await pace(p, process.argv[2]);
+  } catch (e) {
+    process.stderr.write(`pace hook: ${e?.message ?? e} (ignored)\n`);
+  }
+}
+
+/** One hook run. prompt always measures; tool measures unless the last measure is younger than CHECK_S. */
+export async function pace(p, mode) {
+  if (mode !== "prompt" && mode !== "tool") throw new Error(`unknown mode ${mode}`);
+  if (!existsSync(usageLog())) return;
+  const file = join(STATE_DIR, `${/^[0-9a-f-]{36}$/.test(p.session_id ?? "") ? p.session_id : "unknown"}.json`);
+  const old = readState(file);
+  const now = Date.now() / 1000;
+  if (mode === "tool" && now - (old.t ?? 0) < CHECK_S) return;
+  const cur = { t: now, ...(await measure(p)), cfg: safeConfigLine() };
+  mkdirSync(STATE_DIR, { recursive: true });
+  writeFileSync(file, JSON.stringify(cur));
+  const changes = old.t === undefined ? [] : diff(old, cur);
+  if (mode === "prompt") addContext("UserPromptSubmit", sticky("pace", PM, [line(cur), ...changes].join("\n")));
+  else if (changes.length) addContext("PostToolUse", sticky("pace", PM, [...changes, line(cur)].join("\n")));
+}
+
+/** Both tools at once; their text goes to summarize(). */
+async function measure(p) {
+  const args = ["--state", "--cwd", String(p.cwd ?? home())];
+  if (p.transcript_path) args.push("--transcript", p.transcript_path); // the cwd moves with the shell; the transcript does not
+  else if (/^[0-9a-f-]{36}$/.test(p.session_id ?? "")) args.push("--session", p.session_id);
+  const [ctxText, quotaText] = await Promise.all([run("context_usage.py", args), run("quota_status.py", ["--stale", String(STALE_MIN)])]);
+  return summarize(ctxText, quotaText);
+}
+
+/** Stdout of one plugin tool; "" when it did not run or timed out. rc 1 is a reading with findings (quota_status --stale), not a failure. */
+function run(script, args) {
+  const [cmd, ...rest] = toolArgv(join(SCRIPTS, script), args);
+  return new Promise((resolve) => {
+    execFile(cmd, rest, { encoding: "utf8", timeout: TOOL_TIMEOUT_MS, windowsHide: true }, (err, out) => {
+      resolve(err && err.code !== 1 ? "" : (out ?? "").replace(/\r\n/g, "\n")); // Windows Python writes CRLF; `.` stops at \r
+    });
+  });
+}
+
+/** {ctx, band, accts: {acct: {mode, use, fc7, st7, stale}}} from the two tools' text (formats: their --help). st7 = the 7d forecast's state code; fc7 its text. Pure. */
+export function summarize(ctxText, quotaText) {
+  const parent = ctxText.split("\n").find((l) => l.startsWith("parent ")) ?? "";
+  const m = parent.match(/ctx (\S+) .*?band: (.*)$/) ?? parent.match(/ctx (\S+) .*?(window unknown.*)$/);
+  const accts = {};
+  let cur;
+  for (const l of quotaText.split("\n")) {
+    const h = l.match(/^(\w{6})\w* (Stop|Savings|Sprint|Normal)\b.*?used5 (\d+) used7 (\d+)/);
+    if (h) {
+      cur = accts[h[1]] = { mode: h[2], use: `5h ${h[3]}% 7d ${h[4]}%`, fc7: "", st7: "", stale: /stale/i.test(l) };
+      continue;
+    }
+    const f = l.match(/^\s+forecast 7d (\w+): (.*)$/);
+    if (f && cur) [cur.st7, cur.fc7] = [f[1], f[2].trim()];
+  }
+  return { ctx: m?.[1] ?? "?", band: m?.[2]?.trim() ?? "context_usage gave no parent line", accts };
+}
+
+/** The 7d forecast runs out before the reset or is used up: quota_status state codes, never its (localisable) text. */
+const OUT_STATES = new Set(["out", "full"]);
+function runsOut(x) {
+  return OUT_STATES.has(x?.st7);
+}
+
+export function line(s) {
+  const a = Object.entries(s.accts).map(([id, x]) => `${id} ${x.mode} ${x.use}${runsOut(x) ? ` (7d: ${x.fc7})` : ""}${x.stale ? " STALE" : ""}`);
+  return `pace: ctx ${s.ctx}, band ${s.band}; ${a.join("; ") || "no quota reading"}`;
+}
+
+function safeConfigLine() {
+  try { return configLine(); } catch { return undefined; } // a broken config file must not silence the quota line
+}
+
+/** Transition lines old -> cur, each naming the rule to follow. */
+export function diff(old, cur) {
+  const out = [];
+  if (old.cfg !== undefined && cur.cfg !== undefined && old.cfg !== cur.cfg) out.push(`CHANGE config: ${cur.cfg || "every value is the default, no account policy"}`);
+  if (old.band !== cur.band) out.push(`CHANGE context band -> ${cur.band}`);
+  for (const [id, x] of Object.entries(cur.accts)) {
+    const o = old.accts?.[id];
+    if (!o) continue;
+    if (o.mode !== x.mode) out.push(`CHANGE ${id} mode ${o.mode} -> ${x.mode}: apply skill agent-pm-kit:delegation-orchestrator §2 row ${x.mode} to new workers on this account`);
+    if (runsOut(o) !== runsOut(x)) out.push(`CHANGE ${id} 7d forecast: ${x.fc7}`);
+    if (!o.stale && x.stale) out.push(`CHANGE ${id} quota reading older than ${STALE_MIN} min: check the usage-sample task before pacing on it`);
+  }
+  return out;
+}
+
+function readState(file) {
+  try { return JSON.parse(readFileSync(file, "utf8")); } catch { return {}; }
+}

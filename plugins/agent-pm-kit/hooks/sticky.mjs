@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: MIT
+// Shared by every text-emitting hook: the sticky-note header, the role detector, the hook I/O. Header text and role rule live here only.
+import { closeSync, openSync, readFileSync, readSync, realpathSync } from "node:fs";
+import { StringDecoder } from "node:string_decoder";
+import { fileURLToPath } from "node:url";
+
+export const PM = "PM";
+export const WORKER = "Worker";
+
+/** Header + note. oneline: for transports that cut at a newline (a command-line argument). */
+export function sticky(hook, role, note, { oneline = false } = {}) {
+  const header = `[automatic sticky note · hook:${hook} · for the ${role} · not a message from the Manager]`;
+  return oneline ? `${header} ${note.replace(/\s*\n\s*/g, " ")}` : `${header}\n${note}`;
+}
+
+// T3 thread id of a delegated task: the only role signal at SessionStart(startup), before the transcript holds any prompt.
+const DELEGATED_THREAD = /^thread:delegated-task:/;
+// T3's delegate wrapper puts this sentence first and the brief's `Role:` line third; a brief sent without the wrapper starts with `Role:`.
+const WRAPPER_HEAD = "Act as the";
+
+export function isBrief(prompt) {
+  const t = prompt.trimStart();
+  return t.startsWith("Role:") || t.startsWith(WRAPPER_HEAD);
+}
+
+// T3 sender line that Codex keeps in a delegated first prompt: `[T3 Code: the agent in T3 thread "<id>" sent this message, not the user.]`.
+// Only that one leading line goes; callers apply isBrief to the result. Claude's role() does not strip it (unchanged).
+const SENDER_LINE = /^\s*\[T3 Code: the agent in T3 thread "[^"\n]*" sent this message, not the user\.\]\r?\n/;
+export function stripSenderHeader(text) {
+  return text.replace(SENDER_LINE, "");
+}
+
+/** Positive identification of a T3 delegated-task thread only: absent or any other id -> false. */
+export function isDelegatedThread(env = process.env) {
+  return DELEGATED_THREAD.test(env.T3CODE_THREAD_ID ?? "");
+}
+
+/** PM | Worker. p = hook payload. No evidence of Worker -> PM, sdk-* entrypoints included: T3 runs the PM through the Agent SDK. */
+export function role(p, env = process.env) {
+  if (p.agent_id) return WORKER; // native subagent or teammate
+  if (isDelegatedThread(env)) return WORKER; // startup + briefs with neither head
+  const first = firstPrompt(p.transcript_path) ?? p.prompt; // at the first UserPromptSubmit the transcript has no prompt yet
+  if (first !== undefined && isBrief(first)) return WORKER;
+  return PM;
+}
+
+// Entrypoint Claude Code gives a print-mode run; it keeps an inherited value, so a `claude -p` started inside a T3 session reports t3-code and counts as that session.
+// Not sdk-ts: T3 runs sessions through the Agent SDK.
+const PRINT_ENTRYPOINT = "sdk-cli";
+
+/** False for a script: print mode with no T3 thread, where nobody reads the reply and the output may be parsed. */
+export function replyIsRead(env = process.env) {
+  return Boolean(env.T3CODE_THREAD_ID) || env.CLAUDE_CODE_ENTRYPOINT !== PRINT_ENTRYPOINT;
+}
+
+/** Text of a user record that is a prompt; undefined for tool results, meta records and harness tags. */
+export function promptText(o) {
+  if (o?.type !== "user" || o.isMeta) return undefined;
+  const c = o.message?.content;
+  const t = (typeof c === "string" ? c : Array.isArray(c) ? c.map((x) => x?.text ?? "").join(" ") : "").trim();
+  return t && !t.startsWith("<") ? t : undefined;
+}
+
+/** First prompt of a transcript, read in chunks up to the first hit (pasted or meta records can push it past any fixed head). */
+export function firstPrompt(path) {
+  if (!path) return undefined;
+  let fd;
+  try { fd = openSync(path, "r"); } catch { return undefined; } // startup: file not created yet
+  try {
+    const buf = Buffer.alloc(1 << 16); // I/O chunk only, no effect on the result
+    const dec = new StringDecoder("utf8");
+    let rest = "";
+    for (;;) {
+      const n = readSync(fd, buf, 0, buf.length, null);
+      rest += n ? dec.write(buf.subarray(0, n)) : "\n";
+      const lines = rest.split("\n");
+      rest = lines.pop();
+      for (const l of lines) {
+        if (!l.includes('"user"')) continue;
+        try { const t = promptText(JSON.parse(l)); if (t !== undefined) return t; } catch { }
+      }
+      if (!n) return undefined;
+    }
+  } finally { closeSync(fd); }
+}
+
+export const readPayload = () => JSON.parse(readFileSync(0, "utf8") || "{}");
+
+export function addContext(event, text) {
+  process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: event, additionalContext: text } }));
+}
+
+export function block(reason) {
+  process.stdout.write(JSON.stringify({ decision: "block", reason }));
+}
+
+/** True when the hook file at metaUrl is the entry point (node <file>), false when it is imported: importing runs nothing. */
+export function isDirectRun(metaUrl) {
+  try {
+    return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(metaUrl));
+  } catch {
+    return false;
+  }
+}

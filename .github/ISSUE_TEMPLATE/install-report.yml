@@ -1,0 +1,57 @@
+name: Install report
+description: How agent-pm-kit's selftests and probes ran on your machine.
+title: "install report: "
+labels: ["install-report"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Paste the report that `/agent-pm-kit:setup` printed, field by field. The report is already redacted: home paths are `~`; user and host names, emails, UUIDs, account hashes and tokens are replaced. Read it once more before you submit.
+  - type: input
+    id: plugin
+    attributes:
+      label: Plugin version
+      description: "The `- plugin:` line."
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: OS
+      description: "The `- os:` line: system, release, machine."
+    validations:
+      required: true
+  - type: input
+    id: python
+    attributes:
+      label: Python
+      description: "The `- python:` line."
+    validations:
+      required: true
+  - type: textarea
+    id: tools
+    attributes:
+      label: Tool versions
+      description: "The `- node:`, `- uv:`, `- claude:` and `- git:` lines; `missing` if the tool was not found."
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: selftests
+    attributes:
+      label: Selftests
+      description: "The `## Selftests` table: check, rc, seconds, verdict."
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: probes
+    attributes:
+      label: Probes
+      description: "The `## Probes` lines, P1 to P3. Empty if the report was run without a probe."
+      render: text
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes
+      description: "What you ran before the report, and anything that failed or looked wrong."

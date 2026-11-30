@@ -1,0 +1,9 @@
+{
+  "five_hour": {"used_percentage": 42.5, "resets_at": 1800010000},
+  "seven_day": {"used_percentage": 87, "resets_at": 1800500000},
+  "scoped": {"Opus": 12},
+  "scoped_weekly": [{"index": 1, "used_pct_of_weekly": 5, "allowance_pct_of_weekly": 10}],
+  "written_at": 1799999600,
+  "session_id": null,
+  "source": "get_usage"
+}

@@ -1,0 +1,19 @@
+{
+  "permissions": {
+    "deny": [
+      "Bash(git commit --no-verify *)",
+      "Bash(git commit -n *)",
+      "Bash(git commit --no-gpg-sign *)",
+      "Bash(git push --no-verify *)"
+    ]
+  },
+  "attribution": {
+    "commit": "",
+    "pr": ""
+  },
+  "statusLine": {
+    "type": "command",
+    "command": "node \"$HOME/.agent-pm-kit/launch.mjs\" statusline",
+    "refreshInterval": 60
+  }
+}

@@ -1,0 +1,304 @@
+#!/usr/bin/env python
+"""Runs every platform's quota sampler that is due: one scheduled task for all platforms.
+
+Due: now - max(newest row of that platform in the usage log, last attempt in the state file) >= cadence - DUE_SLACK_S. The log term survives restarts and a lost state file;
+the attempt term keeps a failing sampler at its own cadence (a broken codex is retried every 5 min, not every minute).
+Due samplers run in parallel, each with its own timeout; one failure never stops the others. Exit 1 if any due sampler failed, else 0.
+Children start with CREATE_NO_WINDOW; their output goes to temp files, not pipes (_paths.run_no_pipes), and is not echoed (stdout carries account keys); only platform, rc and last stderr line print. A timeout kills the child's tree.
+Overlap guard: a lock file holding the pid; a run that finds a live holder exits 0; a lock whose pid is gone, or older than LOCK_STALE_S, is taken over.
+Scheduled every minute by tools/schedule.py: `node <state>/launch.mjs sample --write`, which runs this file through `uv run --no-project --quiet`; 3 min limit.
+
+Reads: the usage log (tail first, whole file only for a platform the tail lacks), the state file
+Writes: with --write, runs the samplers (they append rows to the log) and stamps attempts in the state file; default dry-run prints what is due and writes nothing
+Default: dry-run
+"""
+import argparse, json, os, signal, subprocess, sys, tempfile, threading, time
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import _paths
+import quota_lib as q
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+# The only place platform names live. cadence_s + basis; timeout_s = the sampler's own backstop + start-up; argv(log) -> child command.
+PLATFORMS = {
+    "claude": dict(cadence_s=60, timeout_s=50, basis="per-minute readings to fit quota use against token counts; 50 s = 40 s poll bound (accounts run in parallel) + start-up",
+                   argv=lambda log: [sys.executable, "-I", os.path.join(HERE, "usage_refresh.py"), "--force", "--log-every", "50", "--all-accounts"] + (["--log", log] if log else [])),
+    "codex": dict(cadence_s=300, timeout_s=30, basis="active account/rateLimits/read via codex app-server (no model call); 300 s = waybar-quota POLL_SECS (Claude's usage endpoint 429s below ~5 min; Codex's limit unknown); 30 s = 20 s exchange bound + start-up",
+                  argv=lambda log: [sys.executable, "-I", os.path.join(HERE, "quota_codex_sample.py"), "--write"] + (["--log", log] if log else [])),
+}
+DUE_SLACK_S = 15  # minute-trigger jitter: a row written 50-59 s ago at a 60 s cadence is due (usage_refresh writes at >= --log-every 50)
+TAIL_BYTES = 1 << 20  # ~1 MB of log = hours of rows at today's ~3 rows/min
+STATE_DIR = os.path.join(_paths.CACHE, "quota-sample")
+LOCK_STALE_S = 600  # > the 3 min schedule limit: a lock this old belongs to a killed run even if its pid was reused
+
+
+def newest_rows(log, platforms):
+    """-> {platform: newest row t} for the platforms; reads the log tail, then the whole log only if a platform is missing."""
+    found = {}
+
+    def scan(lines):
+        for line in lines:
+            try:
+                r = json.loads(line)
+            except Exception:
+                continue
+            p = q.row_platform(r)
+            if p in platforms and isinstance(r.get("t"), (int, float)):
+                found[p] = max(found.get(p, 0), r["t"])
+
+    try:
+        size = os.path.getsize(log)
+    except OSError:
+        return found
+    with open(log, "rb") as f:
+        f.seek(max(0, size - TAIL_BYTES))
+        tail = f.read().decode("utf-8", "ignore").splitlines()
+    scan(tail[1:] if size > TAIL_BYTES else tail)  # first tail line may be cut
+    if size > TAIL_BYTES and set(platforms) - set(found):
+        with open(log, encoding="utf-8-sig", errors="ignore") as f:
+            scan(f)
+    return found
+
+
+def due_list(now, newest, attempts, platforms):
+    """-> [(platform, age_s or None, due)]; age = now - max(newest row, last attempt); None = never sampled -> due."""
+    out = []
+    for p in platforms:
+        last = max(newest.get(p, 0), attempts.get(p, 0))
+        age = now - last if last else None
+        out.append((p, age, age is None or age >= PLATFORMS[p]["cadence_s"] - DUE_SLACK_S))
+    return out
+
+
+def pid_alive(pid):
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        import ctypes
+        h = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            return False
+        code = ctypes.c_ulong()
+        ctypes.windll.kernel32.GetExitCodeProcess(h, ctypes.byref(code))
+        ctypes.windll.kernel32.CloseHandle(h)
+        return code.value == 259  # STILL_ACTIVE
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
+def take_lock(path, now):
+    """-> True if this process now holds the lock. A lock with a dead pid or older than LOCK_STALE_S is replaced."""
+    for _ in range(2):
+        try:
+            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            os.write(fd, json.dumps({"pid": os.getpid(), "t": int(now)}).encode())
+            os.close(fd)
+            return True
+        except FileExistsError:
+            try:
+                with open(path) as f:
+                    held = json.load(f)
+                pid, t = int(held.get("pid", 0)), float(held.get("t", 0))
+            except (OSError, ValueError, AttributeError):
+                pid, t = 0, 0  # unreadable = half-written by a killed run
+            if pid_alive(pid) and now - t < LOCK_STALE_S:
+                return False
+            try:
+                os.remove(path)
+            except FileNotFoundError:
+                pass
+    return False
+
+
+def run_one(p, log, results):
+    spec = PLATFORMS[p]
+    try:
+        rc, _, err = _paths.run_no_pipes(spec["argv"](log), spec["timeout_s"])
+        tail = (err.strip().splitlines() or [""])[-1]
+        if rc is None:
+            results[p] = (1, f"timeout after {spec['timeout_s']} s" + (f": {tail}" if tail else ""))
+        else:
+            results[p] = (rc, tail)
+    except OSError as e:
+        results[p] = (1, f"start failed: {e}")
+
+
+def run_due(names, log, state_path, now):
+    """Runs the samplers in parallel, stamps each attempt; -> {platform: (rc, last stderr line)}."""
+    state = load_state(state_path)
+    for p in names:
+        state[p] = int(now)
+    save_state(state_path, state)  # stamp before running: a run the task kills still counts as an attempt
+    results = {}
+    threads = [threading.Thread(target=run_one, args=(p, log, results)) for p in names]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    return results
+
+
+def load_state(path):
+    try:
+        with open(path) as f:
+            s = json.load(f)
+        return {k: v for k, v in s.items() if k in PLATFORMS and isinstance(v, (int, float))}
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
+def save_state(path, state):
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(state, f)
+    os.replace(tmp, path)
+
+
+def sample(platforms, log, state_dir, write, now=None, out=print):
+    """One pass -> exit code. log None = default log, passed to children only when given."""
+    now = time.time() if now is None else now
+    os.makedirs(state_dir, exist_ok=True)
+    state_path = os.path.join(state_dir, "state.json")
+    rows = due_list(now, newest_rows(log or q.LOG, platforms), load_state(state_path), platforms)
+    for p, age, due in rows:
+        out(f"{p}: {'due' if due else 'not due'} (age {'never' if age is None else f'{age:.0f} s'}, cadence {PLATFORMS[p]['cadence_s']} s)")
+    names = [p for p, _, due in rows if due]
+    if not write:
+        out("dry-run: nothing run (add --write)")
+        return 0
+    if not names:
+        return 0
+    lock = os.path.join(state_dir, "lock")
+    if not take_lock(lock, now):
+        out("another run holds the lock: exit 0")
+        return 0
+    try:
+        results = run_due(names, log, state_path, now)
+    finally:
+        os.remove(lock)
+    rc = 0
+    for p in names:
+        code, err = results.get(p, (1, "no result"))
+        out(f"{p}: rc {code}" + (f" ({err})" if code and err else ""))
+        rc |= code != 0
+    return int(rc)
+
+
+def selftest():
+    fails = []
+
+    def verdict(name, ok):
+        print(f"{'PASS' if ok else 'FAIL'} {name}")
+        if not ok:
+            fails.append(name)
+
+    global PLATFORMS
+    real = PLATFORMS
+    with tempfile.TemporaryDirectory() as d:
+        log, sd = os.path.join(d, "log.jsonl"), os.path.join(d, "state")
+        now = 2_000_000_000
+        with open(log, "w") as f:
+            f.write(json.dumps({"t": now - 55, "used7": 1}) + "\n")  # claude row (no platform field), 55 s old -> due with slack
+            f.write(json.dumps({"t": now - 200, "platform": "codex"}) + "\n")  # 200 s: due at the old 60 s cadence; not due at 300 s (due from 300 - DUE_SLACK_S = 285 s)
+        ages = {p: (a, due) for p, a, due in due_list(now, newest_rows(log, list(real)), {}, list(real))}
+        verdict("due: claude 55 s at 60 s cadence is due", ages["claude"] == (55, True))
+        verdict("due: codex 200 s not due at 300 s cadence", ages["codex"][1] is False)
+        verdict("due: codex 290 s due at 300 s cadence", due_list(now, {"codex": now - 290}, {}, ["codex"])[0][2] is True)
+        verdict("codex cadence is 300 s", PLATFORMS["codex"]["cadence_s"] == 300)
+        verdict("codex timeout above the 20 s exchange bound", PLATFORMS["codex"]["timeout_s"] > 20)
+        verdict("due: failed attempt 100 s ago keeps codex not due", due_list(now, {}, {"codex": now - 100}, ["codex"])[0][2] is False)
+        verdict("due: never sampled is due", due_list(now, {}, {}, ["codex"])[0][2] is True)
+
+        # fake samplers: ok appends a row, bad exits 1; one failing must not stop the other
+        ok = [sys.executable, "-c", "import sys,json,time;open(sys.argv[1],'a').write(json.dumps({'t':int(time.time()),'platform':'okp'})+'\\n')"]
+        bad = [sys.executable, "-c", "import sys;print('boom',file=sys.stderr);sys.exit(1)"]
+        # orphan: child exits 0 leaving a grandchild on its stdio; hang: child outlives its timeout with a grandchild attached and 'waiting' on stderr
+        orphan_py = ("import subprocess,sys;p=subprocess.Popen([sys.executable,'-c','import time;time.sleep(60)']);"
+                     "f=open(sys.argv[1],'w');f.write(str(p.pid));f.close()")
+        hang_py = ("import subprocess,sys,time;p=subprocess.Popen([sys.executable,'-c','import time;time.sleep(60)']);"
+                   "f=open(sys.argv[1],'w');f.write(str(p.pid));f.close();sys.stderr.write('waiting\\n');sys.stderr.flush();time.sleep(60)")
+        gp_orphan, gp_hang = os.path.join(d, "gpid-orphan"), os.path.join(d, "gpid-hang")
+        PLATFORMS = {"okp": dict(cadence_s=60, timeout_s=20, basis="t", argv=lambda lg: ok + [lg]),
+                     "badp": dict(cadence_s=60, timeout_s=20, basis="t", argv=lambda lg: bad),
+                     "orphan": dict(cadence_s=60, timeout_s=20, basis="t", argv=lambda lg: [sys.executable, "-c", orphan_py, gp_orphan]),
+                     "hang": dict(cadence_s=60, timeout_s=8, basis="t", argv=lambda lg: [sys.executable, "-c", hang_py, gp_hang])}
+        try:
+            log2 = os.path.join(d, "log2.jsonl")
+            open(log2, "w").close()
+            msgs = []
+            rc = sample(["okp", "badp"], log2, sd, write=False, out=msgs.append)
+            verdict("dry-run: rc 0, no row written", rc == 0 and os.path.getsize(log2) == 0 and not os.path.exists(os.path.join(sd, "state.json")))
+            msgs = []
+            rc = sample(["okp", "badp"], log2, sd, write=True, out=msgs.append)
+            verdict("one failing: rc 1, other still wrote its row", rc == 1 and '"okp"' in open(log2).read() and any("badp: rc 1 (boom)" in m for m in msgs))
+            verdict("lock released after run", not os.path.exists(os.path.join(sd, "lock")))
+            lock = os.path.join(sd, "lock")
+            with open(lock, "w") as f:
+                json.dump({"pid": os.getpid(), "t": int(time.time())}, f)  # live holder (this process)
+            verdict("lock live: second run exits 0 and runs nothing", take_lock(lock, time.time()) is False)
+            n0, msgs = os.path.getsize(log2), []
+            rc = sample(["okp"], log2, sd, write=True, now=time.time() + 120, out=msgs.append)  # +120 s: okp due again
+            verdict("lock live: sample() exits 0, runs nothing", rc == 0 and os.path.getsize(log2) == n0 and any("holds the lock" in m for m in msgs))
+            r = subprocess.run([sys.executable, os.path.abspath(__file__), "--platform", "nosuch"], capture_output=True, text=True)
+            verdict("unknown platform refused (rc 2)", r.returncode == 2 and "unknown platform nosuch" in r.stderr)
+            dead = subprocess.Popen([sys.executable, "-c", "pass"]); dead.wait()
+            with open(lock, "w") as f:
+                json.dump({"pid": dead.pid, "t": int(time.time())}, f)
+            verdict("lock stale (dead pid): taken over", take_lock(lock, time.time()) is True)
+            with open(lock, "w") as f:
+                json.dump({"pid": os.getpid(), "t": int(time.time()) - LOCK_STALE_S - 1}, f)
+            verdict("lock stale (too old, pid alive): taken over", take_lock(lock, time.time()) is True)
+            os.remove(lock)
+            # orphan: child exit returns at once though a grandchild keeps stdio; hang: returns at the timeout and kills the grandchild too
+            t0, msgs = time.monotonic(), []
+            rc = sample(["orphan"], log2, os.path.join(d, "st-orphan"), write=True, out=msgs.append)
+            verdict("orphan grandchild on stdio: child exit returns at once", rc == 0 and time.monotonic() - t0 < 10)
+            t0, msgs, hs = time.monotonic(), [], os.path.join(d, "st-hang")
+            rc = sample(["hang"], log2, hs, write=True, out=msgs.append)
+            verdict("timeout with grandchild attached: returns at the timeout", rc == 1 and time.monotonic() - t0 < 30)
+            verdict("timeout: last stderr line kept", any("hang: rc 1 (timeout after 8 s: waiting)" in m for m in msgs))
+            verdict("timeout: lock released", not os.path.exists(os.path.join(hs, "lock")))
+            pids = []
+            for g in (gp_orphan, gp_hang):
+                with open(g) as f:
+                    pids.append(int(f.read()))
+            gone = False
+            for _ in range(50):  # taskkill returns before the process is reaped: poll up to 5 s
+                if not pid_alive(pids[1]):
+                    gone = True
+                    break
+                time.sleep(0.1)
+            verdict("timeout: grandchild killed with the tree", gone)
+            for pid in pids:  # cleanup: orphan still sleeping
+                try:
+                    os.kill(pid, signal.SIGTERM)  # Windows: TerminateProcess
+                except OSError:
+                    pass
+        finally:
+            PLATFORMS = real
+    print("selftest:", "FAIL " + ", ".join(fails) if fails else "PASS")
+    return 1 if fails else 0
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--write", action="store_true", help="run the due samplers (default: print what is due, run nothing)")
+    ap.add_argument("--platform", action="append", help=f"only this platform (repeatable); one of: {', '.join(PLATFORMS)}")
+    ap.add_argument("--log", help="usage log the samplers append to and due is read from (default: <state>/usage-log.jsonl); tests point it at a copy")
+    ap.add_argument("--state-dir", default=STATE_DIR, help="lock + attempt state directory (default: <state>/cache/quota-sample); tests use their own")
+    ap.add_argument("--selftest", action="store_true", help="synthetic checks (temp files, fake samplers only)")
+    a = ap.parse_args()
+    if a.selftest:
+        sys.exit(selftest())
+    names = a.platform or list(PLATFORMS)
+    unknown = [p for p in names if p not in PLATFORMS]
+    if unknown:
+        ap.error(f"unknown platform {', '.join(unknown)}; known: {', '.join(PLATFORMS)}")
+    sys.exit(sample(names, a.log, a.state_dir, a.write))
+
+
+if __name__ == "__main__":
+    main()

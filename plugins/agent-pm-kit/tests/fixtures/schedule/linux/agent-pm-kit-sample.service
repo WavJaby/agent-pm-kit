@@ -1,0 +1,8 @@
+[Unit]
+Description=agent-pm-kit quota sampler: every platform at its own cadence
+
+[Service]
+Type=oneshot
+Environment="PATH=/usr/bin:/home/runner/.local/bin:/usr/local/bin:/bin"
+ExecStart="/usr/bin/node" "/home/runner/.agent-pm-kit/launch.mjs" "sample" "--write"
+TimeoutStartSec=180

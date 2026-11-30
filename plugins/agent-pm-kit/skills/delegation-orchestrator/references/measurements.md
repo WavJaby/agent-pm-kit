@@ -1,0 +1,95 @@
+# Measurements behind the delegation rules
+
+Read only when a threshold is questioned. Each figure: date, scope. All were measured on the maintainer's host, on one large multi-month project, with Claude Code subscriptions; re-fit them from your own log (`quota_fit.py`, `quota_series.py`) before trusting them elsewhere. Nothing here is a rule; the rules are in SKILL.md.
+
+## Cost model
+
+- Cache read is charged per API call and covers the whole prefix. Each tool round trip is a new call that re-reads the context, so cost ~ calls x context size. Parallel tool calls in one response share one call. Cache reads count against the subscription at roughly their API price.
+- Counting usage from transcripts: one API response is stored as several JSONL lines with the same `message.id` and a duplicated `usage`. Sum once per id; summing lines overcounts 2-2.5x.
+- All transcripts of one project, 2026-11-03 to 2026-11-04: workers 1.77 B cache-read tokens over 5,294 calls (average worker context ~335k, max 957k); the PM 1.11 B over 2,421 calls (max 967k). PM ~60 % of quota (estimate, API-price ratios).
+- Startup floor per worker turn ~62k tokens (system prompt, tools, CLAUDE.md files). A brief is ~1k.
+- Dispatch cost 2026-11-05: $0.13 per call at 268k context; 3-6 calls per round.
+- PM polling (job `wait` / `status` / log peeks while a build ran) measured 22 % of PM spend on 2026-11-21: the reason for "no polling from the PM".
+
+## Quota weights
+
+- Per-model weights (% of a window per API-dollar) differ by plan and drift; the current values are whatever `quota_fit.py` prints from your log. Do not copy a weight from another account or plan.
+- Sonnet starting point (2026-11-27, few intervals): 5 h %/$ sonnet 1.64 (10-90 % 1.24..11.6) vs opus 0.48 at PRICE sonnet = 1/2 opus per token -> ~1.7x Opus per token; 9 Sonnet tasks that day, 0 failed gates. Too few intervals to route by.
+
+## Per-call and per-slice cost
+
+- 2026-11-04, Opus-equivalent quota: Haiku $0.020, Sonnet $0.097, Opus low $0.127 per call.
+- A long implementation slice took Haiku 6 rounds; with ~$2.5 of PM steering per round, that is about what a stronger model needs in 1-2 rounds.
+- 2026-11-07, 20 Haiku max and 69 Opus low implementation rounds: per completed slice including PM dispatch, Haiku ~$3.0 and Opus ~$9.6 (API $, ~3.3x quota). Wall time 64 vs 72 min.
+- Opus low costs ~3.2x per completed slice including PM overhead, for a modest gain in one-round completion (2026-11-07).
+
+## Routing evidence
+
+- 2026-11-07, file-count rule: about 12 files or fewer, design decided: Haiku max DONE 3/9; Opus 14/32. 13+ files: Opus DONE 13/37; Haiku 1/11. One-round DONE: Opus 39 %, Haiku 20 % (z ~1.8, small n). Untested predictors: runtime vs unit gates, root cause vs known design, build count.
+- Break-even: a Haiku round ~$1.4 including the PM, against an Opus slice ~$9.6, so retrying matches Opus only after ~6-7 Haiku rounds. PM context growth and delay are not in that figure.
+- Task-type rule (14 d to 2026-11-24, 5 h % per task, median, `quota_fit.py --by-task`): opus-only 2.45, haiku-only 1.09, Haiku escalated to Opus 4.81 (~2 Opus tasks) in 14 of 90 Haiku-started tasks -> expected Haiku-first cost ~1.69, ~1.45x the tasks per quota, biased toward Haiku (smaller tasks, PM review uncounted).
+- Thresholds (ratio 0.7 and 1.3; ahead 10 points; used7 100) are first guesses (2026-11-07), to be re-fit from measured burn. The 7 d stop line is 100 % because quota left at reset is lost and running out only pauses work.
+- 5 h : 7 d exchange rate (2026-11-21, two accounts): 7-11 points of 5 h per point of 7 d, varying by account and hour. Hence "measure it from the account's own log".
+
+## Output per session (2026-11-02 to 2026-11-05, uncontrolled)
+
+Haiku max n=12, 146 calls, 266k output tokens; Haiku xhigh n=16, 83 calls, 135k; Opus low n=10, 104 calls, 91k; Opus medium n=8, 186 calls, 134k. Sessions are cut by caps and differ in task mix. Do not convert to a published per-task chart.
+
+## Context caps
+
+- Caps are set by restart cost, not task size. A 150k implementation cap was tried on 2026-11-04: ~60k startup plus note re-reading left about one useful step per round. Too tight.
+- Haiku max's own output fills about half its context, so 300k bought 24-40 calls where Opus low gets 150+; hence ~450k.
+- Agents overshoot a target by 40-50 %: start wrapping up at ~70 % of the cap.
+- PM bands (`context_usage.py` `BANDS`): set for an auto-compact window W = 350K on an Opus-class PM whose measured cost optimum was 230-260K, <= 5 % worse up to ~340-405K. Auto-compact fires at ~97 % of W; one report cycle adds ~10-20K.
+
+## Cache TTL
+
+- 5-minute cache TTL rejected 2026-11-04: ~120 gaps longer than 5 min (builds up to 30 min) would each rewrite ~350k context. Net loss ~4x.
+- Keep-alive break-even (2026-11-17, Opus 5.5 $4 in / $20 out / $0.20 cache read / $8 1h write): a cold restart costs prefix x (8 - 0.20) more than a warm turn; a wake costs calls x prefix x 0.20 + its own writes/output. Prefix cancels -> N_wakes ~= 39 / calls_per_wake, nearly independent of context size. Measured 7 `[keepalive]` wakes over three sessions: 1-6 calls, mean 2.9, mean 2.0k cache write + 0.8k output. For 300k: 1-call wake ~$0.07 -> ~34 wakes; 2-call ~$0.15 -> ~15; mean ~$0.20 -> ~11-12. One wake per ~55 idle min -> keep-alive pays for ~10 h (mean) to ~30 h (1-call). Biggest lever: answer a wake with no tool call when nothing changed.
+
+## Published figures (not checked this session)
+
+- Terminal-Bench 4.0: Opus 66 % vs Haiku 39 % [recall].
+- Haiku xhigh ties Opus low on the composite AA index; the gap in long agentic coding is not averaged out there [recall].
+- Sonnet 5.5 published agentic-coding scores not found.
+
+## Session mix and tool results (2026-11-03 to 2026-11-04)
+
+- Workers: 14 M cache-write and 6.6 M output tokens over the same 5,294 calls; reads dominate.
+- The PM's Read results were 1.8 MB, mostly HANDOFF's long lines (HANDOFF was then 378 KB): one reason to bound HANDOFF.
+- Worker tool-result bytes: shell commands into a VM 6.5 MB, Read 4.4 MB, Grep 0.6 MB; 717 Write calls, many only to stage VM scripts (stdin heredocs replaced staged scripts).
+- Haiku sessions run more turns: one Haiku max slice had 1,168 turns and 610 M cache reads.
+- Share of the PM's estimate after dedup: PM ~60 %, Sonnet workers ~22 %, Opus workers ~15 %, Haiku workers ~4 % (estimate, API-price ratios).
+- Dispatch estimate: context ~ 60k startup + calls x output per call (Haiku max 1.8k mean, 4-6k in thinking-heavy phases) + tool results.
+- Haiku vs Opus low output is ~3x per session, not the ~12x of the AA tokens-per-task chart; AA publishes no per-task breakdown, so do not convert to it.
+
+## Usage meter mechanics (2026-11-06)
+
+- The status line (`lib/statusline.mjs`) writes `<config dir>/usage-now.json` {five_hour, seven_day, written_at, session_id} from Claude Code's `rate_limits` input (claude.ai subscriptions only, after a session's first API response).
+- `usage_refresh.py` returns that cache if under 5 min old, else polls account-level `get_usage` through `claude -p` (no model call). Measured: T3 and Agent SDK sessions and `claude -p` never refresh the status-line cache, only an interactive TUI does; hence the poll.
+- Trust a reading only if `written_at` is recent and `resets_at` is in the future.
+
+## Moved from code comments and references
+
+Code keeps the derivation; each entry names its site.
+
+- context_usage.py `WINDOW` (auto-compact at ~97 % of the window): 2026-11-15, Opus 5.5 T3 session auto-compacted at preTokens 969,996 (~97 % of 1M).
+- context_usage.py `WARN_TOKENS` (compact cost): 2026-11-15, post-compact sizes 16-36K.
+- quota_codex_sample.py `backfill_rows` (file order is not time order): 2026-11-24, 80 backward steps across 318 files.
+- quota_lib.py `RESET_JITTER_S` (reset timestamp flips): 2026-11-14, 34 flips in reset5, 42 in reset, 1 real reset5 change.
+- quota_parse.py cache-write pricing (1-hour TTL share): 2026-11-14, 12:08 interval, 1h writes = 44 % of its $.
+- quota_parse_codex.py cache (cold parse cost): 2026-11-24, 1.7 s for 318 files, 468 MB.
+
+### Quota report cache timings (2026-11-24, maintainer's host)
+
+Live data: ~4,300 transcripts, 6.9 GB. Warm = all entries and memo hits.
+
+| Run | Time |
+|---|---|
+| warm | 2.0-3.1 s |
+| comment-only edit to `quota_report.py` or `quota_lib.py` | 2.0 s, warm |
+| edit inside `quota_parse.py` | 12.5 s: parse misses, numerics hit |
+| edit inside `quota_numeric.py` | 15-31 s: numerics miss, parse hits (31 s with the hourly kernel-ratio band) |
+| cold, `--no-cache` (all misses) | 25-40 s; one earlier run 114 s |
+
+The cold run is two parts: parse (about 12.5 s here) and numerics. OS file-cache state moves the parse part most (22 s to 85 s seen with a cold disk).

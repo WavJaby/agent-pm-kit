@@ -1,0 +1,240 @@
+"""Holds the facts that exist once per runtime equal: name, home, state root, accounts file, usage log, config dirs, effective skill config, keep-alive tick interval; the quota_report string tables have the same keys and format fields in every language.
+
+Reads: lib/paths.mjs, lib/account.mjs, lib/config.mjs, scripts/_config.py, skills/*/config.defaults.json, lib/keepalive.mjs, tools/schedule.py, scripts/_paths.py, scripts/strings/*.py, plugin.json, marketplace.json (repo root, when present), skills/project-docs/tools/git_hooks.py, skills/project-docs/hooks/pre-commit, settings/snippets.json
+Default: read-only
+"""
+import importlib, json, os, re, shutil, string, subprocess, sys, tempfile, unittest
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+SCRIPTS = os.path.join(ROOT, "skills", "delegation-orchestrator", "scripts")
+
+
+def run(argv, home):
+    env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CONFIG_DIR"}
+    env.update(HOME=home, USERPROFILE=home)
+    return json.loads(subprocess.run(argv, env=env, capture_output=True, text=True, encoding="utf-8", check=True).stdout)
+
+
+def node_paths(home):
+    url = "file:///" + os.path.join(ROOT, "lib", "paths.mjs").replace("\\", "/").lstrip("/")
+    return run([shutil.which("node"), "--input-type=module", "-e", f"import * as p from {json.dumps(url)}; console.log(JSON.stringify([p.NAME, p.home(), p.stateRoot(), p.accountsFile(), p.usageLog()]))"], home)
+
+
+def python_paths(home):
+    code = f"import sys, json; sys.path.insert(0, {SCRIPTS!r}); import _paths as p; print(json.dumps([p.NAME, p.HOME, p.STATE, p.ACCOUNTS, p.LOG]))"
+    return run([sys.executable, "-c", code], home)
+
+
+def node_config_dirs(home):
+    return [c["dir"] for c in run([shutil.which("node"), os.path.join(ROOT, "lib", "account.mjs"), "candidates"], home)]
+
+
+def python_config_dirs(home):
+    # the process HOME is another dir: config_dirs(home) must ask node about `home`; the cache-miss count shows one node spawn for two calls
+    code = (f"import sys, json; sys.path.insert(0, {SCRIPTS!r}); import _paths as p; "
+            f"print(json.dumps([p.config_dirs({home!r}), p.config_dirs({home!r}), p._account_candidates.cache_info().misses]))")
+    return run([sys.executable, "-c", code], tempfile.gettempdir())
+
+
+class Parity(unittest.TestCase):
+    def test_paths_equal(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(node_paths(d), python_paths(d))
+            self.assertEqual(node_paths(d)[1], d)
+
+    def test_config_dirs_equal(self):
+        with tempfile.TemporaryDirectory() as d:
+            for sub in (".claude", ".claude-x", os.path.join("elsewhere", ".claude-y"), os.path.join(".agent-pm-kit")):
+                os.makedirs(os.path.join(d, sub))
+            open(os.path.join(d, ".claude-file"), "w").close()  # not a directory: skipped
+            with open(os.path.join(d, ".agent-pm-kit", "accounts.json"), "w", encoding="utf-8") as f:
+                json.dump({"dirs": [os.path.join(d, "elsewhere", ".claude-y"), os.path.join(d, ".claude")]}, f)  # the last one repeats the default
+            dirs, again, misses = python_config_dirs(d)
+            self.assertEqual(dirs, node_config_dirs(d))
+            self.assertEqual(again, dirs)
+            self.assertEqual(misses, 1)  # two calls, one node spawn
+            self.assertEqual(len(dirs), 3)
+
+    def test_config_effective_equal(self):
+        # hooks read lib/config.mjs, tools read scripts/_config.py: same files, same ignore rule (unknown key, other type, other list shape, bool for a number)
+        skill = "delegation-orchestrator"
+        user = {"mode.savings_ratio": 2, "mode.sprint_ratio": "0.5", "context.band_land": [7, 8], "context.band_stop": [1, 2, 3],
+                "worker.cap_tooling_k": True, "routing.design": "opus high", "no.such": 1}
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, ".agent-pm-kit", skill))
+            with open(os.path.join(d, ".agent-pm-kit", skill, "config.json"), "w", encoding="utf-8") as f:
+                json.dump(user, f)
+            url = "file:///" + os.path.join(ROOT, "lib", "config.mjs").replace("\\", "/").lstrip("/")
+            node = run([shutil.which("node"), "--input-type=module", "-e", f"import * as c from {json.dumps(url)}; console.log(JSON.stringify([c.skills(), c.effective({json.dumps(skill)})]))"], d)
+            py = run([sys.executable, "-c", f"import sys, json; sys.path.insert(0, {SCRIPTS!r}); import _config as c; print(json.dumps([c.skills(), c.effective({skill!r})]))"], d)
+            self.assertEqual(node, py)
+            eff = py[1]
+            self.assertEqual([eff["mode.savings_ratio"], eff["context.band_land"], eff["routing.design"]], [2, [7, 8], "opus high"])  # valid overrides
+            with open(os.path.join(ROOT, "skills", skill, "config.defaults.json"), encoding="utf-8") as f:
+                d0 = json.load(f)
+            for k in ("mode.sprint_ratio", "context.band_stop", "worker.cap_tooling_k"):  # ignored -> shipped value
+                self.assertEqual(eff[k], d0[k]["value"])
+            self.assertNotIn("no.such", eff)
+
+    def test_reply_language_rule_equal(self):
+        # bootstrap.mjs validates with lib/options.mjs, the Python tools re-validate options.json with _paths.BCP47: one rule
+        with open(os.path.join(ROOT, "lib", "options.mjs"), encoding="utf-8") as f:
+            js = re.search(r"const BCP47 = /(.*)/;", f.read()).group(1)
+        sys.path.insert(0, SCRIPTS)
+        import _paths
+        self.assertEqual(js, _paths.BCP47.pattern)
+
+    def test_no_user_config_placeholder(self):
+        # ${user_config.*} stays literal when the option is unset (Bash: bad substitution); tools read <state>/options.json instead
+        hits = []
+        for base, _, files in os.walk(ROOT):
+            if os.sep + "tests" in base or os.sep + "vendor" in base:
+                continue
+            for n in files:
+                if n.endswith((".md", ".mjs", ".py", ".json")):
+                    with open(os.path.join(base, n), encoding="utf-8", errors="replace") as f:
+                        if "${user_config" in f.read():
+                            hits.append(os.path.relpath(os.path.join(base, n), ROOT))
+        self.assertEqual(hits, [])
+
+    def test_name_is_the_plugins(self):
+        with tempfile.TemporaryDirectory() as d:
+            name = python_paths(d)[0]
+        with open(os.path.join(ROOT, ".claude-plugin", "plugin.json"), encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["name"], name)
+        market = os.path.join(ROOT, "..", "..", ".claude-plugin", "marketplace.json")
+        if os.path.exists(market):  # absent when only the plugin dir is installed
+            with open(market, encoding="utf-8") as f:
+                m = json.load(f)
+            self.assertEqual([(p["name"], p["source"]) for p in m["plugins"]], [(name, "./plugins/" + name)])
+
+    def test_literal_state_dirs_spell_name(self):
+        # shell and JSON cannot import NAME: the git shim, the statusline snippet and the pre-commit message spell the state dir out
+        name = python_paths(tempfile.gettempdir())[0]
+        for rel, text in (
+            (os.path.join("skills", "project-docs", "tools", "git_hooks.py"), "$HOME/." + name + "/launch.mjs"),
+            (os.path.join("settings", "snippets.json"), "$HOME/." + name + "/launch.mjs"),
+            (os.path.join("skills", "project-docs", "hooks", "pre-commit"), "~/." + name + "/root"),
+        ):
+            with self.subTest(file=rel):
+                with open(os.path.join(ROOT, rel), encoding="utf-8") as f:
+                    self.assertIn(text, f.read())
+
+    def test_rules_sha_equal(self):
+        # bootstrap.mjs compares lib/rules.mjs rulesSha with the sha tools/setup.py recorded in setup.json
+        url = "file:///" + os.path.join(ROOT, "lib", "rules.mjs").replace("\\", "/").lstrip("/")
+        with tempfile.TemporaryDirectory() as d:
+            node = run([shutil.which("node"), "--input-type=module", "-e", f"import * as r from {json.dumps(url)}; console.log(JSON.stringify(r.rulesSha({json.dumps(ROOT)})))"], d)
+        sys.path.insert(0, os.path.join(ROOT, "tools"))
+        import setup
+        self.assertEqual(node, setup.rules_sha())
+        self.assertEqual(len(node), 64)
+
+    def test_keepalive_poll_is_the_job_interval(self):
+        # keepalive.mjs derives its idle threshold from the tick interval that schedule.py installs
+        url = "file:///" + os.path.join(ROOT, "lib", "keepalive.mjs").replace("\\", "/").lstrip("/")
+        with tempfile.TemporaryDirectory() as d:
+            poll = run([shutil.which("node"), "--input-type=module", "-e", f"import * as k from {json.dumps(url)}; console.log(JSON.stringify(k.POLL_S))"], d)
+        sys.path.insert(0, os.path.join(ROOT, "tools"))
+        import schedule
+        self.assertEqual(schedule.JOBS["keepalive"]["interval_s"], poll)
+
+
+def shape(v):
+    """String-table value -> its structure: dict keys, list lengths, the str.format field names of each text."""
+    if isinstance(v, dict):
+        return {k: shape(x) for k, x in v.items()}
+    if isinstance(v, list):
+        return [shape(x) for x in v]
+    return sorted({f for _, f, _, _ in string.Formatter().parse(v) if f is not None})
+
+
+class Strings(unittest.TestCase):
+    """quota_report page strings: every language module has the same keys, list lengths and format fields as English."""
+
+    @classmethod
+    def setUpClass(cls):
+        sys.path.insert(0, SCRIPTS)
+        import strings
+        cls.strings = strings
+
+    def test_key_and_field_parity(self):
+        en = self.strings.load("en")
+        for name in self.strings.LANGS:
+            mod = importlib.import_module(f"strings.{name}")
+            with self.subTest(lang=name):
+                self.assertEqual(shape(mod.T), shape(en.T))
+                self.assertEqual(sorted(mod.T["reasons"]), sorted(en.T["reasons"]))  # keys = quota_lib's English skip reasons
+
+    def test_lang_codes(self):
+        for code, mod in (("", "en"), ("en", "en"), ("en-GB", "en"), ("fr", "en"), ("zh", "zh_hant"), ("zh-TW", "zh_hant"), ("zh-Hant-TW", "zh_hant"), (" ZH-hk", "zh_hant")):
+            with self.subTest(code=code):
+                self.assertEqual(self.strings.load(code).__name__, f"strings.{mod}")
+        self.assertEqual({self.strings.load(c).LANG for c in ("en", "zh-TW")}, {"en", "zh-Hant-TW"})
+
+
+class SkillText(unittest.TestCase):
+    """delegation-orchestrator ships generic: every file it names exists; no host history, account hash or CJK outside the zh string table."""
+    SKILL = os.path.join(ROOT, "skills", "delegation-orchestrator")
+    BINDINGS = (os.path.join("references", "t3.md"), os.path.join("references", "claude-code.md"))
+    DOCS = ("SKILL.md", os.path.join("references", "measurements.md"), os.path.join("references", "quota-report-cache.md"), *BINDINGS)
+    NOT_PLUGIN = {"CLAUDE.md", "HANDOFF.md", "SKILL.md"}  # the user's or project's files, or the doc itself
+    # synthetic acct keys of the selftests (fixed fixtures, and sha256("uuid-default")[:12] of fake_claude.py)
+    SYNTHETIC_ACCTS = {"444455556666", "aaaa00000001", "bbbb00000002", "cccc00000003", "dddd00000004", "eeee00000005", "7bc0261905eb"}
+    PATH = re.compile(r"(~/|<)?(\$\{CLAUDE_PLUGIN_ROOT\}/)?((?:[\w.-]+/)*[\w-]+\.(?:py|mjs|md))\b")
+
+    def files(self):
+        for d, dirs, names in os.walk(self.SKILL):
+            dirs[:] = [x for x in dirs if x not in ("vendor", "__pycache__")]
+            for n in names:
+                p = os.path.join(d, n)
+                yield p, open(p, encoding="utf-8").read()
+
+    def test_named_paths_exist(self):
+        for doc in self.DOCS:
+            text = open(os.path.join(self.SKILL, doc), encoding="utf-8").read()
+            for m in self.PATH.finditer(text):
+                home, rooted, rel = m.groups()
+                if home or os.path.basename(rel) in self.NOT_PLUGIN:
+                    continue  # ~/.agent-pm-kit/... is created at run time; <...> is a placeholder
+                bases = (ROOT,) if rooted else (ROOT, self.SKILL, SCRIPTS)
+                with self.subTest(doc=doc, path=rel):
+                    self.assertTrue(any(os.path.isfile(os.path.join(b, rel)) for b in bases), f"{rel} named in {doc} does not exist")
+
+    def test_no_host_history(self):
+        import re
+        # private project names are not listed here: they belong to the untracked denylist that tools/lint_public.py reads
+        bad = {"manager/owner date": re.compile(r"\b(?:manager|owner) 20\d\d"),
+               "Antigravity policy": re.compile(r"PERMISSION_DENIED|ToS notice")}
+        for p, text in self.files():
+            rel = os.path.relpath(p, self.SKILL)
+            for name, rx in bad.items():
+                with self.subTest(file=rel, check=name):
+                    self.assertIsNone(rx.search(text))
+            with self.subTest(file=rel, check="account hash"):
+                self.assertEqual(set(re.findall(r"\b[0-9a-f]{12}\b", text)) - self.SYNTHETIC_ACCTS, set())
+            if rel != os.path.join("scripts", "strings", "zh_hant.py"):  # localized page strings
+                with self.subTest(file=rel, check="CJK"):
+                    self.assertIsNone(re.search(r"[　-鿿＀-￯]", text))
+
+    def test_bindings_cover_concepts(self):
+        """Every SKILL.md §11 concept (### heading) has a section (## heading) in each binding, and no binding section names an unknown concept."""
+        core = open(os.path.join(self.SKILL, "SKILL.md"), encoding="utf-8").read()
+        sec = re.search(r"^## \d+\. Platform concepts$(.*?)(?=^## |\Z)", core, re.M | re.S)
+        self.assertIsNotNone(sec, "SKILL.md has no Platform concepts section")
+        concepts = set(re.findall(r"^### (.+?)\s*$", sec.group(1), re.M))
+        self.assertGreaterEqual(len(concepts), 1)
+        for b in self.BINDINGS:
+            heads = set(re.findall(r"^## (.+?)\s*$", open(os.path.join(self.SKILL, b), encoding="utf-8").read(), re.M))
+            with self.subTest(binding=b):
+                self.assertEqual(heads, concepts)
+
+    def test_no_claude_md_lookalike(self):
+        """A file named claude.md in any case is loaded as a CLAUDE.md instruction file on a case-insensitive file system."""
+        for p, _ in self.files():
+            with self.subTest(file=p):
+                self.assertNotEqual(os.path.basename(p).lower(), "claude.md")
+
+
+if __name__ == "__main__":
+    unittest.main()

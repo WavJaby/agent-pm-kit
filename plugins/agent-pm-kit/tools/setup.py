@@ -1,0 +1,1186 @@
+#!/usr/bin/env python
+"""Deterministic steps of the setup skill: checks, backup, rules, settings, config links, report.
+
+The skill (skills/setup/SKILL.md) asks the user; this tool only does what a choice settles. Config dir = --config-dir, else CLAUDE_CONFIG_DIR, else ~/.claude.
+`check`: node, uv, claude, git -> JSON {name: {path, version} | null}; rc 1 when one is missing.
+`backup`: copies <config>/CLAUDE.md + settings.json into <state>/backup/<time>/ with manifest.json (which existed); prints the dir. `restore DIR`: puts them back byte-identical, removes those that did not exist.
+`compare`: JSON row per rule section (rules/*.md, split at headings): new | same (every line already in the user's CLAUDE.md) | differs (same heading or some lines present; both texts given) | imported (listed in the marked block).
+`apply --choice import|merge|skip [--rules a,b]`: copies rules/*.md to <state>/rules/, writes the marked block of @-imports into <config>/CLAUDE.md (import = all, merge = --rules, skip = file untouched),
+records <state>/setup.json {version, rules_sha, choice, rules}. A second run with the same choice changes no byte. `remove`: deletes the marked block and reverts the recorded settings changes.
+`settings [--keys k,..] [--take path,..]`: merges settings/snippets.json into <config>/settings.json: objects recurse, arrays append missing items, absent scalars are set,
+a different scalar is a conflict, listed and kept unless its dotted path is in --take. File rewritten only when its object changed. Each change is recorded in setup.json "settings" per config dir;
+`remove` undoes each whose value is still the one setup wrote (others listed as kept) and deletes a settings.json it created that ends empty.
+`links plan|apply [--primary DIR] [--share LIST]`: one setup for several Claude config dirs (lib/account.mjs candidates). Default share: CLAUDE.md + settings.json (hard links), plugins, skills, agents, commands (junctions); projects only when listed. Never credentials or .claude.json.
+  plan: per mirror dir and item: new | identical | differs (both texts) | empty-dir | linked | real-dir | primary-lacks | absent | foreign-link | type-mismatch. A mirror on another volume, or with a blocking link, is excluded (manifest lists are shared by all mirrors).
+  apply: backs up what it replaces (<state>/backup/<time>/; `restore DIR` undoes it), writes <state>/config-links.json, runs `config-links relink` through the launcher. What relink refuses is reported, not forced.
+`report [--out F] [--probe-poll]`: runs the shipped selftests + probes P1-P3, prints a Markdown report redacted of home paths, user and host names, emails, UUIDs, account hashes, tokens.
+`file-report F [--repo OWNER/NAME]`: files F as an issue labelled install-report with gh; no gh or gh fails -> prints the prefilled issue URL. Run it only after the user said yes.
+
+Reads: rules/*.md, settings/snippets.json, .claude-plugin/plugin.json, <config>/{CLAUDE.md,settings.json}, every account's config dir, <state>/{probe.json,options.json,setup.json,session-acct.jsonl,usage-log.jsonl,config-links.json}, PATH
+Writes: backup, restore, apply, remove, settings change the files named above; links apply writes a backup, <state>/config-links.json and the links in each mirror dir; report writes --out; file-report creates a GitHub issue
+Default: mutating
+"""
+import argparse, glob, hashlib, json, os, platform, re, shutil, stat, subprocess, sys, tempfile, time, urllib.parse
+from datetime import datetime
+
+PLUGIN_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+sys.path.insert(0, os.path.join(PLUGIN_ROOT, "skills", "delegation-orchestrator", "scripts"))
+from _paths import NAME, config_dirs, state_root  # the one Python home of the name and the state root (lib/paths.mjs is the other)
+RULES_DIR = os.path.join(PLUGIN_ROOT, "rules")
+SNIPPETS = os.path.join(PLUGIN_ROOT, "settings", "snippets.json")
+BEGIN, END = f"<!-- {NAME}:begin -->", f"<!-- {NAME}:end -->"
+TARGETS = ("CLAUDE.md", "settings.json")
+PREREQS = ("node", "uv", "claude", "git")
+NT = os.name == "nt"
+# config links (section below): one setup shared by several Claude config dirs
+LINK_FILES = ("CLAUDE.md", "settings.json")  # hard links: one file id, every dir sees each edit
+LINK_DIRS = ("plugins", "skills", "agents", "commands")  # junction on Windows, symlink elsewhere
+LINK_OPTIONAL = ("projects",)  # session history and --resume across accounts: only when listed in --share
+LINK_NEVER = (".credentials.json", ".claude.json")  # per-account login state: never linked
+LINK_DEFAULT = LINK_FILES + LINK_DIRS
+REPARSE = 0x400  # FILE_ATTRIBUTE_REPARSE_POINT: a junction on Windows
+FAKE_VOLUME = set()  # selftest only (--fake-volume): dirs reported as on another volume than the primary
+
+
+def config_dir(arg=None):
+    return arg or os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
+
+
+def plugin_version():
+    with open(os.path.join(PLUGIN_ROOT, ".claude-plugin", "plugin.json"), encoding="utf-8") as f:
+        return json.load(f)["version"]
+
+
+def rule_files():
+    return sorted(glob.glob(os.path.join(RULES_DIR, "*.md")))
+
+
+def rules_sha(files=None):
+    """sha256 over name NUL bytes NUL per rule file, sorted by name. lib/rules.mjs rulesSha computes the same (tests/test_parity.py)."""
+    h = hashlib.sha256()
+    for f in files or rule_files():
+        h.update(os.path.basename(f).encode() + b"\0")
+        with open(f, "rb") as fh:
+            h.update(fh.read() + b"\0")
+    return h.hexdigest()
+
+
+def read_bytes(path):
+    try:
+        with open(path, "rb") as f:
+            return f.read()
+    except FileNotFoundError:
+        return None
+
+
+def write_if_changed(path, data):
+    """-> True when written. temp + replace: an interrupted write leaves the old file. A hard link (st_nlink > 1) is written in place:
+    replace would give this name a new file id, and config-links.mjs would then see the link broken."""
+    if read_bytes(path) == data:
+        return False
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    if os.path.exists(path) and os.stat(path).st_nlink > 1:
+        with open(path, "wb") as f:  # same file id: the other config dirs keep seeing this file
+            f.write(data)
+        return True
+    tmp = f"{path}.{os.getpid()}.tmp"
+    with open(tmp, "wb") as f:
+        f.write(data)
+    os.replace(tmp, path)
+    return True
+
+
+def write_bytes(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "wb") as f:
+        f.write(data)
+
+
+def emit(obj):
+    print(json.dumps(obj, indent=1, ensure_ascii=False))
+
+
+# ---- check
+
+def version_of(path):
+    try:
+        r = subprocess.run([path, "--version"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
+        return (r.stdout or r.stderr).strip().splitlines()[0] if (r.stdout or r.stderr).strip() else ""
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def check():
+    out = {}
+    for t in PREREQS:
+        p = shutil.which(t)
+        out[t] = {"path": p, "version": version_of(p)} if p else None
+    return out
+
+
+# ---- backup / restore
+
+def new_backup_dir():
+    """-> fresh <state>/backup/<time>/; a -n suffix when two runs share a second."""
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    base = os.path.join(state_root(), "backup")
+    d, n = os.path.join(base, stamp), 1
+    while os.path.exists(d):
+        n += 1
+        d = os.path.join(base, f"{stamp}-{n}")
+    os.makedirs(d)
+    return d
+
+
+def backup(cfg):
+    d = new_backup_dir()
+    manifest = {"config_dir": os.path.abspath(cfg), "files": {}}
+    for t in TARGETS:
+        src = os.path.join(cfg, t)
+        data = read_bytes(src)
+        manifest["files"][t] = data is not None
+        if data is not None:
+            shutil.copy2(src, os.path.join(d, t))
+    with open(os.path.join(d, "manifest.json"), "w", encoding="utf-8") as f:
+        json.dump(manifest, f, indent=1)
+    return d
+
+
+def put_back(src, dst):
+    """Copies src over dst as a new file. A hard link at dst is unlinked first: copy2 would write through it into the primary's file."""
+    if os.path.lexists(dst):
+        os.remove(dst)
+    shutil.copy2(src, dst)
+
+
+def restore(d):
+    with open(os.path.join(d, "manifest.json"), encoding="utf-8") as f:
+        m = json.load(f)
+    if m.get("kind") == "links":
+        return restore_links(d, m)
+    done = {}
+    for t, existed in m["files"].items():
+        dst = os.path.join(m["config_dir"], t)
+        if existed:
+            os.makedirs(m["config_dir"], exist_ok=True)
+            put_back(os.path.join(d, t), dst)
+            done[t] = "restored"
+        elif os.path.exists(dst):
+            os.remove(dst)
+            done[t] = "removed"
+        else:
+            done[t] = "absent"
+    return done
+
+
+# ---- markdown sections and the marked block
+
+def split_block(text):
+    """-> (before, block or None, after). block includes both marker lines; text is str with \\n line ends."""
+    i = text.find(BEGIN)
+    if i < 0:
+        return text, None, ""
+    j = text.find(END, i)
+    if j < 0:
+        raise SystemExit(f"{NAME}: {BEGIN} without {END} in CLAUDE.md; fix the file or restore a backup")
+    j += len(END)
+    if text[j:j + 1] == "\n":
+        j += 1
+    return text[:i], text[i:j], text[j:]
+
+
+def block_rules(block):
+    return re.findall(r"^@\S*/rules/([\w-]+)\.md\s*$", block or "", re.M)
+
+
+def sections(text):
+    """-> [(title, body lines)] split at ATX headings outside fenced code."""
+    out, title, body, fence = [], "", [], False
+    for line in text.split("\n"):
+        if line.lstrip().startswith("```"):
+            fence = not fence
+        m = None if fence else re.match(r"^#{1,6}\s+(.*?)\s*#*\s*$", line)
+        if m:
+            if title or any(x.strip() for x in body):
+                out.append((title, body))
+            title, body = m.group(1), []
+        else:
+            body.append(line)
+    if title or any(x.strip() for x in body):
+        out.append((title, body))
+    return out
+
+
+def norm(line):
+    s = re.sub(r"\s+", " ", line.strip())
+    s = re.sub(r"^(?:[-*+]|\d+\.)\s+", "", s)
+    return s.casefold()
+
+
+def read_text(path):
+    data = read_bytes(path)
+    return "" if data is None else data.decode("utf-8-sig").replace("\r\n", "\n")
+
+
+def compare(cfg):
+    user = read_text(os.path.join(cfg, "CLAUDE.md"))
+    before, block, after = split_block(user)
+    imported = set(block_rules(block))
+    own = before + after
+    own_lines = {norm(x) for x in own.split("\n") if norm(x)}
+    own_sections = {norm(t): t for t, _ in sections(own) if t}
+    by_title = {norm(t): b for t, b in sections(own) if t}
+    rows = []
+    for f in rule_files():
+        rule = os.path.splitext(os.path.basename(f))[0]
+        for title, body in sections(read_text(f)):
+            lines = [norm(x) for x in body if norm(x)]
+            if not lines:  # heading over sub-sections only
+                continue
+            found = sum(1 for x in lines if x in own_lines)
+            row = {"rule": rule, "section": title, "found": found, "total": len(lines)}
+            if rule in imported:
+                row["status"] = "imported"
+            elif lines and found == len(lines):
+                row["status"] = "same"
+            elif norm(title) in own_sections or found:
+                row["status"] = "differs"
+                row["rule_text"] = "\n".join(body).strip()
+                ub = by_title.get(norm(title))
+                row["user_text"] = "\n".join(ub).strip() if ub is not None else "\n".join(x for x in own.split("\n") if norm(x) in set(lines))
+            else:
+                row["status"] = "new"
+            rows.append(row)
+    return rows
+
+
+def import_block(rules, eol):
+    lines = [BEGIN] + [f"@~/.{NAME}/rules/{r}.md" for r in rules] + [END]
+    return eol.join(lines) + eol
+
+
+def write_claude_md(cfg, rules):
+    """rules None -> remove the block; else write it with these rules. -> True when the file changed."""
+    path = os.path.join(cfg, "CLAUDE.md")
+    raw = read_bytes(path)
+    bom = raw is not None and raw.startswith(b"\xef\xbb\xbf")
+    text = "" if raw is None else raw.decode("utf-8-sig")
+    eol = "\r\n" if "\r\n" in text else "\n"
+    before, block, after = split_block(text.replace("\r\n", "\n"))
+    if rules is None:
+        if block is None:
+            return False
+        if not after and before.endswith("\n\n"):  # the blank line apply put before an appended block
+            before = before[:-1]
+        new = before + after
+    else:
+        blk = import_block(rules, "\n")
+        if block is not None:
+            new = before + blk + after
+        else:  # append after one blank line
+            sep = "" if not before or before.endswith("\n\n") else "\n" if before.endswith("\n") else "\n\n"
+            new = before + sep + blk
+    data = (b"\xef\xbb\xbf" if bom else b"") + new.replace("\n", eol).encode("utf-8")
+    return write_if_changed(path, data)
+
+
+def copy_rules():
+    dst = os.path.join(state_root(), "rules")
+    os.makedirs(dst, exist_ok=True)
+    names = set()
+    for f in rule_files():
+        names.add(os.path.basename(f))
+        write_if_changed(os.path.join(dst, os.path.basename(f)), read_bytes(f))
+    for f in glob.glob(os.path.join(dst, "*.md")):  # a rule file a newer version dropped
+        if os.path.basename(f) not in names:
+            os.remove(f)
+
+
+def apply(cfg, choice, picked):
+    allr = [os.path.splitext(os.path.basename(f))[0] for f in rule_files()]
+    if choice == "import":
+        rules = allr
+    elif choice == "merge":
+        unknown = [r for r in picked if r not in allr]
+        if unknown:
+            raise SystemExit(f"unknown rule(s): {', '.join(unknown)}; known: {', '.join(allr)}")
+        rules = [r for r in allr if r in picked]  # plugin order, not argument order: same block for the same set
+    else:
+        rules = None
+    copy_rules()
+    changed = write_claude_md(cfg, rules) if rules is not None else False
+    rec = {"version": plugin_version(), "rules_sha": rules_sha(), "choice": choice, "rules": rules or []}
+    kept = {k: v for k, v in setup_record().items() if k == "settings"}  # the settings step's record outlives a rules choice
+    write_record({**rec, **kept})
+    return {"claude_md_changed": changed, **rec}
+
+
+# ---- settings
+
+def merge(cur, snip, path, take, report, keys=()):
+    """report["ops"]: what changed, structured for remove (set = key added, append = array item added, take = scalar replaced)."""
+    for k, v in snip.items():
+        p, kp = (f"{path}.{k}" if path else k), [*keys, k]
+        if k not in cur:
+            cur[k] = v
+            report["added"].append(p)
+            report["ops"].append({"op": "set", "path": kp, "value": v})
+        elif isinstance(v, dict) and isinstance(cur[k], dict):
+            merge(cur[k], v, p, take, report, kp)
+        elif isinstance(v, list) and isinstance(cur[k], list):
+            for item in v:
+                if item not in cur[k]:
+                    cur[k].append(item)
+                    report["added"].append(f"{p}[]={json.dumps(item)}")
+                    report["ops"].append({"op": "append", "path": kp, "item": item})
+        elif cur[k] != v:
+            if p in take:
+                report["taken"].append({"path": p, "was": cur[k], "now": v})
+                report["ops"].append({"op": "take", "path": kp, "was": cur[k], "now": v})
+                cur[k] = v
+            else:
+                report["conflicts"].append({"path": p, "current": cur[k], "snippet": v})
+
+
+def setup_record():
+    return read_json(os.path.join(state_root(), "setup.json"))
+
+
+def write_record(rec):
+    write_if_changed(os.path.join(state_root(), "setup.json"), (json.dumps(rec, indent=1, ensure_ascii=False) + "\n").encode("utf-8"))
+
+
+def read_settings(path):
+    raw = read_bytes(path)
+    return json.loads(raw.decode("utf-8-sig")) if raw and raw.strip() else {}
+
+
+def dump_settings(path, obj):
+    return write_if_changed(path, (json.dumps(obj, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
+
+
+def settings(cfg, keys, take):
+    with open(SNIPPETS, encoding="utf-8") as f:
+        snip = json.load(f)
+    if keys:
+        missing = [k for k in keys if k not in snip]
+        if missing:
+            raise SystemExit(f"no snippet for: {', '.join(missing)}; have: {', '.join(snip)}")
+        snip = {k: snip[k] for k in keys}
+    path = os.path.join(cfg, "settings.json")
+    existed = read_bytes(path) is not None
+    cur = read_settings(path)
+    orig = json.loads(json.dumps(cur))
+    report = {"added": [], "taken": [], "conflicts": [], "ops": []}
+    merge(cur, snip, "", set(take), report)
+    report["changed"] = cur != orig and write_if_changed(path, (json.dumps(cur, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
+    ops = report.pop("ops")
+    if ops:  # setup.json "settings" {canon cfg: {created, ops}}: what remove reverts
+        rec = setup_record()
+        mine = rec.setdefault("settings", {}).setdefault(canon(cfg), {"created": not existed, "ops": []})
+        mine["ops"] += ops
+        write_record(rec)
+    return report
+
+
+def _at(obj, keys):
+    """-> (parent dict, last key) when every parent along keys is an object, else (None, None)."""
+    for k in keys[:-1]:
+        obj = obj.get(k) if isinstance(obj, dict) else None
+    return (obj, keys[-1]) if isinstance(obj, dict) else (None, None)
+
+
+def revert_settings(cfg):
+    """Undoes the settings ops setup recorded for cfg, newest first, each only where the value is still the one setup wrote; a settings.json setup created and left empty is removed.
+    -> {reverted: [dotted], kept: [dotted, changed since]}."""
+    rec = setup_record()
+    mine = rec.get("settings", {}).pop(canon(cfg), None)
+    out = {"reverted": [], "kept": []}
+    if not mine:
+        return out
+    path = os.path.join(cfg, "settings.json")
+    cur = read_settings(path)
+    orig = json.loads(json.dumps(cur))
+    for op in reversed(mine["ops"]):
+        parent, k = _at(cur, op["path"])
+        name = ".".join(op["path"]) + (f"[]={json.dumps(op['item'])}" if op["op"] == "append" else "")
+        here = parent is not None and k in parent
+        if op["op"] == "set" and here and parent[k] == op["value"]:
+            del parent[k]
+        elif op["op"] == "append" and here and isinstance(parent[k], list) and op["item"] in parent[k]:
+            parent[k].remove(op["item"])
+        elif op["op"] == "take" and here and parent[k] == op["now"]:
+            parent[k] = op["was"]
+        else:
+            out["kept"].append(name)
+            continue
+        out["reverted"].append(name)
+    if mine.get("created") and cur == {}:
+        if read_bytes(path) is not None:
+            os.remove(path)
+    elif cur != orig:
+        dump_settings(path, cur)
+    if not rec["settings"]:
+        rec.pop("settings")
+    write_record(rec)
+    return out
+
+
+# ---- config links: several Claude config dirs share one setup
+
+def is_link(p):
+    """Symlink or Windows junction: removing it never touches the target."""
+    try:
+        st = os.lstat(p)
+    except OSError:
+        return False
+    return stat.S_ISLNK(st.st_mode) or bool(getattr(st, "st_file_attributes", 0) & REPARSE)
+
+
+def remove_link(p):
+    """Removes the link itself: os.unlink refuses a junction on Windows, rmdir takes it."""
+    try:
+        os.unlink(p)
+    except OSError:
+        os.rmdir(p)
+
+
+def same_item(a, b):
+    try:
+        return os.path.exists(a) and os.path.exists(b) and os.path.samefile(a, b)
+    except OSError:
+        return False
+
+
+def canon(p):
+    return os.path.normcase(os.path.realpath(p))
+
+
+def volume_of(p):
+    """Hard links need one volume; FAKE_VOLUME is the selftest's stand-in for a second one."""
+    return ("fake", canon(p)) if canon(p) in FAKE_VOLUME else os.stat(p).st_dev
+
+
+def find_dir(dirs, arg):
+    for d in dirs:
+        if canon(d) == canon(arg):
+            return d
+    raise SystemExit(f"{NAME}: {arg} is not a config dir of this account set: {', '.join(dirs)}")
+
+
+def link_row(primary, mirror, name):
+    """-> one share item of one mirror dir: status + detail."""
+    src, dst = os.path.join(primary, name), os.path.join(mirror, name)
+    kind = "file" if name in LINK_FILES else "dir"
+    row = {"item": name, "kind": kind, "primary": src, "mirror": dst}
+
+    def done(status, detail):
+        row["status"], row["detail"] = status, detail
+        return row
+
+    if not (os.path.isfile(src) if kind == "file" else os.path.isdir(src)):
+        if os.path.lexists(dst):
+            return done("primary-lacks", "mirror has it, primary does not: move it into the primary, or pick this dir as primary")
+        return done("absent", "neither has it: not shared")
+    if not os.path.lexists(dst):
+        return done("new", "link will be created")
+    if same_item(src, dst):
+        return done("linked", "already shared")
+    if is_link(dst):
+        return done("foreign-link", "points elsewhere: not touched; this dir is excluded")
+    wrong = os.path.isdir(dst) if kind == "file" else not os.path.isdir(dst)
+    if wrong:
+        return done("type-mismatch", "file/dir kind differs: not touched; this dir is excluded")
+    if kind == "dir":
+        return done("real-dir", "has contents: not touched; move them into the primary, then rerun") if os.listdir(dst) else done("empty-dir", "empty: removed, then linked")
+    if read_bytes(src) == read_bytes(dst):
+        return done("identical", "same bytes: backed up, then linked")
+    row["primary_text"] = read_bytes(src).decode("utf-8", "replace")
+    row["mirror_text"] = read_bytes(dst).decode("utf-8", "replace")
+    return done("differs", "different bytes: not touched; keep one, copy it over the other, then rerun")
+
+
+def link_plan(primary, dirs, share):
+    """-> [{dir, excluded: reason | None, items}] for every config dir but the primary."""
+    out = []
+    for m in dirs:
+        if canon(m) == canon(primary):
+            continue
+        items = [link_row(primary, m, n) for n in share]
+        blocked = [f"{r['item']}: {r['status']}" for r in items if r["status"] in ("foreign-link", "type-mismatch")]
+        reason = None
+        if volume_of(primary) != volume_of(m):
+            reason = "other volume: hard links need one volume; excluded"
+        elif blocked:
+            reason = "blocked (" + ", ".join(blocked) + "); excluded until fixed"
+        out.append({"dir": m, "excluded": reason, "items": items})
+    return out
+
+
+def link_manifest(primary, plan, share):
+    """<state>/config-links.json: the linked mirrors, and the share items the primary has (relink needs both sides)."""
+    return {
+        "primary": primary,
+        "mirrors": [m["dir"] for m in plan if not m["excluded"]],
+        "hardlinks": [n for n in share if n in LINK_FILES and os.path.isfile(os.path.join(primary, n))],
+        "junctions": [n for n in share if n not in LINK_FILES and os.path.isdir(os.path.join(primary, n))],
+    }
+
+
+def relink(launcher):
+    """The launcher's `config-links relink`: `fixed:` lines on stdout, `not fixed:` lines on stderr (config-links.mjs)."""
+    r = subprocess.run([shutil.which("node"), launcher, "config-links", "relink"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
+    err = r.stderr.splitlines()
+    return {
+        "rc": r.returncode,
+        "fixed": [x.removeprefix("fixed: ") for x in r.stdout.splitlines() if x.startswith("fixed: ")],
+        "not_fixed": [x.removeprefix("not fixed: ") for x in err if x.startswith("not fixed: ")],
+        "other": [x for x in err if x.strip() and not x.startswith("not fixed: ")],
+    }
+
+
+def links_apply(primary, dirs, share):
+    """Plan, back up what changes, write <state>/config-links.json, relink. A second run: no backup, no byte changed."""
+    state = state_root()
+    launcher, root_ptr = os.path.join(state, "launch.mjs"), os.path.join(state, "root")
+    if not (os.path.isfile(launcher) and os.path.isfile(root_ptr)):
+        raise SystemExit(f"{NAME}: no launcher in {state}: start a Claude session (bootstrap writes it), then rerun")
+    plan = link_plan(primary, dirs, share)
+    text = (json.dumps(link_manifest(primary, plan, share), indent=1) + "\n").encode("utf-8")
+    mpath = os.path.join(state, "config-links.json")
+    acts = [(k, r) for k, m in enumerate(plan) if not m["excluded"] for r in m["items"] if r["status"] in ("new", "identical", "empty-dir")]
+    bdir = None
+    if acts or read_bytes(mpath) != text:
+        bdir = new_backup_dir()
+        files = {}
+        for n in ("config-links.json", "config-links.state"):
+            data = read_bytes(os.path.join(state, n))
+            files[n] = data is not None
+            if data is not None:
+                write_bytes(os.path.join(bdir, n), data)
+        items = []
+        for k, r in acts:
+            rec = {"mirror": plan[k]["dir"], "item": r["item"], "before": "absent"}
+            if r["status"] == "identical":  # relink replaces it with a hard link: keep the bytes
+                rec.update(before="file", saved=f"mirror{k}-{r['item']}")
+                shutil.copy2(r["mirror"], os.path.join(bdir, rec["saved"]))
+            elif r["status"] == "empty-dir":  # relink makes a junction only where nothing is
+                rec["before"] = "empty-dir"
+            items.append(rec)
+        with open(os.path.join(bdir, "manifest.json"), "w", encoding="utf-8") as f:
+            json.dump({"kind": "links", "primary": primary, "files": files, "items": items}, f, indent=1)
+        for rec in items:
+            if rec["before"] == "empty-dir":
+                os.rmdir(os.path.join(rec["mirror"], rec["item"]))
+    changed = write_if_changed(mpath, text)
+    return {
+        "primary": primary,
+        "backup": bdir,
+        "manifest_changed": changed,
+        "mirrors": [{"dir": m["dir"], "excluded": m["excluded"], "items": [{"item": r["item"], "status": r["status"], "detail": r["detail"]} for r in m["items"]]} for m in plan],
+        "relink": relink(launcher),
+    }
+
+
+def restore_links(d, m):
+    """Undoes links apply: removes only links (never writes through one), puts back what it replaced and the config-links files."""
+    out = {}
+    for rec in m["items"]:
+        src, dst = os.path.join(m["primary"], rec["item"]), os.path.join(rec["mirror"], rec["item"])
+        acts = []
+        if same_item(src, dst):
+            if is_link(dst):
+                remove_link(dst)
+            else:
+                os.remove(dst)
+            acts.append("link removed")
+        if not os.path.lexists(dst) and rec["before"] == "file":
+            put_back(os.path.join(d, rec["saved"]), dst)
+            acts.append("restored")
+        elif not os.path.lexists(dst) and rec["before"] == "empty-dir":
+            os.mkdir(dst)
+            acts.append("empty dir restored")
+        out[dst] = acts or ["unchanged"]
+    state = state_root()
+    for name, existed in m["files"].items():
+        p = os.path.join(state, name)
+        if existed:
+            put_back(os.path.join(d, name), p)
+            out[p] = ["restored"]
+        elif os.path.lexists(p):
+            os.remove(p)
+            out[p] = ["removed"]
+    return out
+
+
+# ---- report
+
+def redactor():
+    """-> f(text) replacing everything that identifies the machine or the person."""
+    home = os.path.expanduser("~")
+    subs = []
+    for h in {home, os.path.realpath(home)}:
+        for v in {h, h.replace("\\", "/"), h.replace("\\", "\\\\"), h.replace("\\", "/").lower(), h.lower()}:
+            if len(v) > 3:
+                subs.append(v)
+    subs.sort(key=len, reverse=True)
+    names = set()
+    for v in (os.path.basename(home.rstrip("\\/")), os.environ.get("USERNAME"), os.environ.get("USER"), platform.node(), platform.node().split(".")[0]):
+        if v and len(v) >= 3:
+            names.add(v)
+    pats = [
+        (re.compile(r"\b[\w.+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}\b", re.I), "<email>"),
+        (re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.I), "<uuid>"),
+        (re.compile(r"(?<![\w-])[0-9a-f]{12,64}(?![\w-])"), "<hex>"),  # account hashes (12 hex) and longer digests
+        (re.compile(r"\b(?:sk-ant-|ghp_|github_pat_|xox[bp]-)[\w-]{10,}"), "<token>"),
+        (re.compile(r"(?i)(?:\b[a-z]:(?:[\\/]{1,4})users|(?<![\w.])/(?:home|Users))[\\/]{1,4}(?!public\b)[\w.-]+"), "~"),  # another user's home
+    ]
+
+    def f(text):
+        for s in subs:
+            text = re.sub(re.escape(s), "~", text, flags=re.I)
+        for p, r in pats:
+            text = p.sub(r, text)
+        for n in names:
+            text = re.sub(r"(?<![\w-])" + re.escape(n) + r"(?![\w-])", "<name>", text, flags=re.I)
+        return text
+    return f
+
+
+def default_checks():
+    """-> [(label, argv)] of the selftests this install ships; absent files are skipped."""
+    py, S = sys.executable, os.path.join(PLUGIN_ROOT, "skills", "delegation-orchestrator", "scripts")
+    uv = shutil.which("uv") or "uv"
+    cands = [
+        ("quota_sample", [py, "-I", os.path.join(S, "quota_sample.py"), "--selftest"]),
+        ("usage_refresh", [py, "-I", os.path.join(S, "usage_refresh.py"), "--selftest"]),
+        ("accounts", [py, "-I", os.path.join(PLUGIN_ROOT, "tools", "accounts.py"), "--selftest"]),
+        ("export_usage", [py, "-I", os.path.join(S, "export_usage.py"), "--selftest"]),
+        ("setup", [py, "-I", os.path.abspath(__file__), "--selftest"]),
+        ("project-docs", [uv, "run", "--no-project", "--quiet", os.path.join(PLUGIN_ROOT, "skills", "project-docs", "tools", "selftest.py")]),
+        ("quota_report_check", [uv, "run", "--no-project", "--quiet", os.path.join(S, "quota_report_check.py"), "--selftest"]),
+        ("test_parity", [py, os.path.join(PLUGIN_ROOT, "tests", "test_parity.py")]),
+        ("test_schedule", [py, os.path.join(PLUGIN_ROOT, "tests", "test_schedule.py")]),
+    ]
+    out = [(n, a) for n, a in cands if os.path.exists(next(x for x in a if x.endswith(".py")))]
+    mjs = sorted(glob.glob(os.path.join(PLUGIN_ROOT, "tests", "*.mjs")))
+    if mjs and shutil.which("node"):
+        out.append(("node tests", [shutil.which("node"), "--test"] + [m for m in mjs if os.path.basename(m) != "harness.mjs"]))
+    return out
+
+
+VERDICT_MAX = 200  # one table cell; full logs stay on the user's machine
+
+
+def run_check(argv, timeout=600):
+    """-> (rc, seconds, verdict). Verdict: rc 0 -> last PASS/OK-style line of stdout; else the last stderr line (the exception), so a crash after PASS lines is not shown as a pass."""
+    t0 = time.monotonic()
+    try:
+        r = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, cwd=tempfile.gettempdir())
+        rc, out, err = r.returncode, r.stdout, r.stderr
+    except subprocess.TimeoutExpired:
+        rc, out, err = "timeout", "", ""
+    except OSError as e:
+        rc, out, err = "error", "", str(e)
+    lines = lambda t: [x.strip() for x in t.splitlines() if x.strip()]
+    o, e = lines(out), lines(err)
+    if rc == 0:
+        both = o + e  # node --test and unittest report on stderr
+        verdict = next((x for x in reversed(both) if re.search(r"\b(PASS|FAIL|OK|FAILED|pass|fail)\b", x)), both[-1] if both else "")
+    else:
+        verdict = (e or o or [""])[-1]
+    return rc, round(time.monotonic() - t0, 1), verdict
+
+
+def read_json(path):
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            v = json.load(f)
+        return v if isinstance(v, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def count_lines(path):
+    try:
+        with open(path, "rb") as f:
+            return sum(1 for _ in f)
+    except OSError:
+        return 0
+
+
+def probes(cfg, poll):
+    out = []
+    # P1: does a hook see CLAUDE_PLUGIN_OPTION_REPLY_LANGUAGE? bootstrap.mjs records it per SessionStart; the configured value is the user's settings.
+    seen = read_json(os.path.join(state_root(), "probe.json")).get("reply_language_env", "no session recorded")
+    conf = "unset"
+    for k, v in read_json(os.path.join(cfg, "settings.json")).get("pluginConfigs", {}).items():
+        if k.split("@")[0] == NAME and isinstance(v, dict):
+            val = v.get("options", v).get("reply_language")
+            conf = "set" if val else ("empty" if val == "" else conf)
+    saved = read_json(os.path.join(state_root(), "options.json")).get("reply_language")  # what bootstrap.mjs handed to the Bash-run tools
+    out.append(("P1 option env in hooks", f"configured {conf}, hook saw {seen}, options.json {'absent' if saved is None else 'empty' if saved == '' else 'set'}"))
+    # P2: does the sampler's poll fire plugin hooks? Counts session-acct rows around one real poll.
+    if poll:
+        acct_log = os.path.join(state_root(), "session-acct.jsonl")
+        before = count_lines(acct_log)
+        with tempfile.TemporaryDirectory() as d:
+            rc, s, verdict = run_check([sys.executable, "-I", os.path.join(PLUGIN_ROOT, "skills", "delegation-orchestrator", "scripts", "usage_refresh.py"),
+                                        "--force", "--log", os.path.join(d, "log.jsonl")], timeout=120)
+        added = count_lines(acct_log) - before
+        out.append(("P2 poll fires no hooks", f"poll rc {rc} in {s} s; session rows added {added} -> " +
+                    ("PASS" if rc == 0 and added == 0 else "FAIL" if rc == 0 else "not observed (poll failed: no login?)")))
+    else:
+        out.append(("P2 poll fires no hooks", "not run (needs --probe-poll and a login)"))
+    # P3: scheduled sampler reaches every account (macOS Keychain question; reported on every OS).
+    log = os.path.join(state_root(), "usage-log.jsonl")
+    accts, now = set(), time.time()
+    try:
+        with open(log, "rb") as f:
+            f.seek(max(0, os.path.getsize(log) - (1 << 20)))
+            for line in f.read().decode("utf-8", "replace").splitlines():
+                try:
+                    o = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(o, dict) and o.get("acct") and now - float(o.get("t", 0)) < 900:
+                    accts.add(o["acct"])
+    except OSError:
+        pass
+    sched = os.path.join(PLUGIN_ROOT, "tools", "schedule.py")
+    st = run_check([sys.executable, "-I", sched, "status", "--job", "sample"], timeout=60)[2] if os.path.exists(sched) else "schedule.py absent"
+    out.append(("P3 scheduled sampler" + (" (macOS)" if sys.platform == "darwin" else ""), f"accounts with a row in the last 15 min: {len(accts)}; job: {st}"))
+    return out
+
+
+def build_report(cfg, checks, poll=False):
+    tools = check()
+    lines = [f"# {NAME} install report", "",
+             f"- plugin: {plugin_version()}",
+             f"- os: {platform.system()} {platform.release()} ({platform.machine()})",
+             f"- python: {platform.python_version()}"]
+    lines += [f"- {t}: {v['version'] if v else 'missing'}" for t, v in tools.items()]
+    lines += ["", "## Selftests", "", "| check | rc | s | verdict |", "|---|---|---|---|"]
+    red = redactor()
+    for label, argv in checks:
+        rc, s, verdict = run_check(argv)
+        lines.append(f"| {label} | {rc} | {s} | {red(verdict)[:VERDICT_MAX].replace('|', '/')} |")  # cut after redaction: a cut token or path escapes its pattern
+    lines += ["", "## Probes", ""] + [f"- {k}: {v}" for k, v in probes(cfg, poll)]
+    return red("\n".join(lines) + "\n")
+
+
+def repo_from_manifest():
+    with open(os.path.join(PLUGIN_ROOT, ".claude-plugin", "plugin.json"), encoding="utf-8") as f:
+        m = json.load(f)
+    r = m.get("repository")
+    r = r.get("url") if isinstance(r, dict) else r
+    mm = re.search(r"github\.com[/:]([\w.-]+/[\w.-]+?)(?:\.git)?/?$", r or "")
+    return mm.group(1) if mm else None
+
+
+ISSUE_URL_MAX = 7000  # browsers and GitHub reject longer prefilled URLs; the body is cut, the user pastes the rest
+
+
+def file_report(path, repo):
+    with open(path, encoding="utf-8") as f:
+        body = redactor()(f.read())  # again: the user may have edited it
+    title = f"install report: {platform.system()} {plugin_version()}"
+    gh = shutil.which("gh")
+    if gh:
+        r = subprocess.run([gh, "issue", "create", "--repo", repo, "--label", "install-report", "--title", title, "--body", body],
+                           capture_output=True, text=True, encoding="utf-8", errors="replace")
+        if r.returncode == 0:
+            return {"filed": r.stdout.strip()}
+        err = r.stderr.strip().splitlines()[-1:] or [""]
+    else:
+        err = ["gh not found"]
+    q = lambda b: urllib.parse.urlencode({"labels": "install-report", "title": title, "body": b})
+    url = f"https://github.com/{repo}/issues/new?" + q(body)
+    if len(url) > ISSUE_URL_MAX:
+        url = f"https://github.com/{repo}/issues/new?" + q(body[:ISSUE_URL_MAX // 3] + "\n\n(cut: paste the rest of the report file here)")
+    return {"filed": None, "reason": err[0], "url": url}
+
+
+# ---- selftest
+
+def tree_snapshot(root, skip=(".agent-pm-kit/backup",)):
+    """-> {relpath: ("dir",) | ("file", sha256) | ("link", realpath)} under root. Links are recorded, never followed."""
+    out = {}
+
+    def walk(rel):
+        for n in sorted(os.listdir(os.path.join(root, rel))):
+            r = f"{rel}/{n}" if rel else n
+            if r in skip:
+                continue
+            p = os.path.join(root, r)
+            if is_link(p):
+                out[r] = ("link", os.path.realpath(p))
+            elif os.path.isdir(p):
+                out[r] = ("dir",)
+                walk(r)
+            else:
+                out[r] = ("file", hashlib.sha256(read_bytes(p)).hexdigest())
+
+    walk("")
+    return out
+
+
+def make_junction(target, link):
+    if NT:
+        subprocess.run(["cmd", "/c", "mklink", "/J", link, target], check=True, capture_output=True)
+    else:
+        os.symlink(target, link, target_is_directory=True)
+
+
+def links_home(home, case):
+    """Temp home: primary ~/.claude, mirror ~/.claude-mirror, and the launcher bootstrap.mjs writes at SessionStart. -> (primary, mirror)."""
+    P, M = os.path.join(home, ".claude"), os.path.join(home, ".claude-mirror")
+    own = {"CLAUDE.md": b"# Shared\n", "settings.json": b'{"model": "x"}\n', "plugins/installed.json": b"{}\n", "skills/a/SKILL.md": b"skill a\n", "agents/x.md": b"agent x\n"}
+    for rel, data in own.items():
+        write_bytes(os.path.join(P, rel), data)
+    state = os.path.join(home, "." + NAME)
+    write_bytes(os.path.join(state, "root"), PLUGIN_ROOT.encode("utf-8"))
+    shutil.copy2(os.path.join(PLUGIN_ROOT, "lib", "launch.mjs"), os.path.join(state, "launch.mjs"))
+    os.makedirs(M)
+    if case == "differs":
+        write_bytes(os.path.join(M, "CLAUDE.md"), own["CLAUDE.md"])  # same bytes: identical
+        write_bytes(os.path.join(M, "settings.json"), b'{"model": "y"}\n')
+        os.makedirs(os.path.join(M, "agents"))  # empty real dir
+    if case == "real-skills":
+        write_bytes(os.path.join(M, "skills", "own.md"), b"own\n")
+        write_bytes(os.path.join(M, "commands", "c.md"), b"cmd\n")  # primary has no commands dir
+    if case == "foreign-link":
+        other = os.path.join(home, "other-agents")
+        write_bytes(os.path.join(other, "o.md"), b"o\n")
+        make_junction(other, os.path.join(M, "agents"))
+    return P, M
+
+
+def links_selftest(ok, run):
+    """Primary ~/.claude + mirror ~/.claude-mirror per case: plan, apply, second apply (no change), restore (byte-identical).
+    The primary never changes. Cases: fresh mirror, differing settings, real skills dir, a junction pointing elsewhere, a mirror on another volume (simulated)."""
+    new = {"CLAUDE.md": "new", "settings.json": "new", "plugins": "new", "skills": "new", "agents": "new", "commands": "absent"}
+    linked = {"CLAUDE.md": "linked", "settings.json": "linked", "plugins": "linked", "skills": "linked", "agents": "linked", "commands": "absent"}
+    cases = {
+        "fresh": dict(status=new, rc=0, after=linked, mirror=True),
+        "differs": dict(status={**new, "CLAUDE.md": "identical", "settings.json": "differs", "agents": "empty-dir"}, rc=1,
+                        after={**linked, "settings.json": "kept"}, mirror=True),
+        "real-skills": dict(status={**new, "skills": "real-dir", "commands": "primary-lacks"}, rc=1,
+                            after={**linked, "skills": "kept", "commands": "kept"}, mirror=True),
+        "foreign-link": dict(status={**new, "agents": "foreign-link"}, rc=0,
+                             after={"CLAUDE.md": "absent", "settings.json": "absent", "plugins": "absent", "skills": "absent", "agents": "kept", "commands": "absent"}, mirror=False),
+        "other-volume": dict(status=new, rc=0, after={k: "absent" for k in new}, mirror=False, fake=True),
+    }
+    for case, want in cases.items():
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as home:
+            P, M = links_home(home, case)
+            fake = ["--fake-volume", M] if want.get("fake") else []
+            before = tree_snapshot(home)
+            plan = run(home, "links", "plan", "--primary", P, *fake)
+            mir = (plan.get("mirrors") or [{}])[0] if isinstance(plan, dict) else {}
+            st = {r["item"]: r["status"] for r in mir.get("items", [])}
+            ok(isinstance(plan, dict) and plan.get("needed") is True and st == want["status"], f"links {case}: plan statuses {st}")
+            ok(bool(mir.get("excluded")) == (not want["mirror"]), f"links {case}: excluded {mir.get('excluded')!r}")
+            if case == "differs":
+                row = next((r for r in mir.get("items", []) if r["item"] == "settings.json"), {})
+                ok(row.get("primary_text") == '{"model": "x"}\n' and row.get("mirror_text") == '{"model": "y"}\n', f"links {case}: texts {row}")
+            a1 = run(home, "links", "apply", "--primary", P, *fake, rc=want["rc"])
+            snap1 = tree_snapshot(home)
+            ok(isinstance(a1, dict) and str(a1.get("backup") or "").startswith(home), f"links {case}: backup {a1!r:.200}")
+            prim = lambda s: {k: v for k, v in s.items() if k == ".claude" or k.startswith(".claude/")}
+            ok(prim(snap1) == prim(before), f"links {case}: the primary changed")
+            for name, how in want["after"].items():
+                key = f".claude-mirror/{name}"
+                sub = lambda s: {k: v for k, v in s.items() if k == key or k.startswith(key + "/")}
+                good = same_item(os.path.join(P, name), os.path.join(M, name)) if how == "linked" else (not sub(snap1) if how == "absent" else sub(snap1) == sub(before))
+                ok(good, f"links {case}: {name} is not {how} after apply")
+            man = read_json(os.path.join(home, "." + NAME, "config-links.json"))
+            ok([canon(x) for x in man.get("mirrors", [])] == ([canon(M)] if want["mirror"] else []) and man.get("hardlinks") == ["CLAUDE.md", "settings.json"]
+               and man.get("junctions") == ["plugins", "skills", "agents"], f"links {case}: manifest {man}")
+            a2 = run(home, "links", "apply", "--primary", P, *fake, rc=want["rc"])
+            ok(a2.get("backup") is None and a2.get("manifest_changed") is False and tree_snapshot(home) == snap1, f"links {case}: second apply changed something: {a2!r:.300}")
+            res = run(home, "restore", a1["backup"])
+            ok(tree_snapshot(home) == before, f"links {case}: restore not byte-identical: {res!r:.300}")
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as home:  # a pre-link backup restored after linking must not write into the primary
+        P, M = links_home(home, "differs")
+        old = run(home, "backup", "--config-dir", M).strip()
+        run(home, "links", "apply", "--primary", P, rc=1)  # settings.json differs: left alone
+        with open(os.path.join(P, "CLAUDE.md"), "wb") as f:  # in place: the file id both dirs share
+            f.write(b"# Edited after linking\n")
+        run(home, "restore", old)
+        ok(read_bytes(os.path.join(P, "CLAUDE.md")) == b"# Edited after linking\n", "links: restore of a pre-link backup wrote through the hard link into the primary")
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as home:
+        P, M = links_home(home, "fresh")
+        run(home, "links", "plan", "--primary", P, "--share", ".credentials.json", rc=2)  # login state is never linked
+        run(home, "links", "apply", rc=2)  # apply needs --primary
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as home:
+        os.makedirs(os.path.join(home, ".claude"))
+        one = run(home, "links", "apply", "--primary", os.path.join(home, ".claude"))
+        ok(isinstance(one, dict) and one.get("needed") is False, f"links: one config dir is not a case for links: {one!r:.200}")
+
+
+def hardlink_write_selftest(ok):
+    """write_if_changed on a hard link keeps the file id (the other name sees the bytes); a plain file leaves no temp file behind."""
+    with tempfile.TemporaryDirectory() as d:
+        a, b, solo = (os.path.join(d, n) for n in ("a.json", "b.json", "solo.json"))
+        write_bytes(a, b"v1\n")
+        os.link(a, b)
+        ok(os.stat(b).st_nlink == 2, "st_nlink does not count the hard link on this OS: the in-place branch is not reached")
+        ok(write_if_changed(b, b"v2\n") is True, "hard link: write_if_changed reported no change")
+        ok(read_bytes(a) == b"v2\n" and os.path.samefile(a, b), "hard link: write broke the link to the other name")
+        write_bytes(solo, b"v1\n")
+        ok(write_if_changed(solo, b"v2\n") is True and read_bytes(solo) == b"v2\n", "plain file: not rewritten")
+        ok(sorted(os.listdir(d)) == ["a.json", "b.json", "solo.json"], f"temp file left behind: {sorted(os.listdir(d))}")
+
+
+def selftest():
+    """Fixture homes: none / same rule / contradicting rule / already imported. Each run as a subprocess under a temp HOME + USERPROFILE."""
+    fails = []
+    real = config_dir()
+    real_before = {t: hashlib.sha256(read_bytes(os.path.join(real, t)) or b"").hexdigest() for t in TARGETS}
+    real_state = os.path.join(os.path.expanduser("~"), "." + NAME)
+    real_state_before = sorted(os.listdir(real_state)) if os.path.isdir(real_state) else None
+
+    def ok(cond, msg):
+        if not cond:
+            fails.append(msg)
+            print(f"FAIL {msg}")
+
+    def run(home, *args, rc=0):
+        env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CONFIG_DIR"}
+        env.update(HOME=home, USERPROFILE=home)
+        r = subprocess.run([sys.executable, "-I", os.path.abspath(__file__), *args], env=env, capture_output=True, text=True, encoding="utf-8")
+        ok(r.returncode == rc, f"{args}: rc {r.returncode} != {rc}: {r.stderr.strip()[-300:]}")
+        try:
+            return json.loads(r.stdout)
+        except ValueError:
+            return r.stdout
+
+    def snapshot(home):
+        cfg = os.path.join(home, ".claude")
+        return {t: read_bytes(os.path.join(cfg, t)) for t in TARGETS}
+
+    def mtimes(home):
+        cfg = os.path.join(home, ".claude")
+        return {t: os.stat(os.path.join(cfg, t)).st_mtime_ns for t in TARGETS if os.path.exists(os.path.join(cfg, t))}
+
+    git_rule = read_text(os.path.join(RULES_DIR, "git.md"))
+    allr = [os.path.splitext(os.path.basename(f))[0] for f in rule_files()]
+    fixtures = {
+        "none": {},
+        # CRLF + BOM + own text: restore must give these bytes back, the block must keep the file's line ends
+        "same": {"CLAUDE.md": b"\xef\xbb\xbf# Mine\r\n\r\nKeep this.\r\n\r\n" + git_rule.replace("\n", "\r\n").encode(),
+                 "settings.json": b'{\n  "permissions": {"deny": ["Bash(rm -rf /)"]}, "model": "x"\n}\n'},
+        "contradicts": {"CLAUDE.md": b"# Git\n\n- Always add a Co-authored-by trailer naming the agent.\n",
+                        "settings.json": b'{"attribution": {"commit": "Co-authored-by: bot", "pr": ""}}'},
+        "imported": {"CLAUDE.md": f"# Mine\n\n{BEGIN}\n@~/.{NAME}/rules/roles.md\n@~/.{NAME}/rules/old-dropped.md\n{END}\n\n# Tail\n\nafter\n".encode()},
+    }
+    for label, files in fixtures.items():
+        with tempfile.TemporaryDirectory() as home:
+            cfg = os.path.join(home, ".claude")
+            os.makedirs(cfg)
+            for t, data in files.items():
+                with open(os.path.join(cfg, t), "wb") as f:
+                    f.write(data)
+            orig = snapshot(home)
+            bdir = run(home, "backup").strip()
+            ok(os.path.isdir(bdir) and bdir.startswith(home), f"{label}: backup dir {bdir!r} not under the temp home")
+            cmp = run(home, "compare")
+            st = {(r["rule"], r["section"]): r["status"] for r in cmp}
+            if label == "none":
+                ok(set(st.values()) == {"new"}, f"none: statuses {set(st.values())}")
+            if label == "same":
+                ok(st[("git", "Git")] == "same", f"same: git status {st[('git', 'Git')]}")
+                ok(st[("roles", "Roles")] == "new", f"same: roles status {st[('roles', 'Roles')]}")
+            if label == "contradicts":
+                row = next(r for r in cmp if (r["rule"], r["section"]) == ("git", "Git"))
+                ok(row["status"] == "differs" and "Co-authored-by trailer naming" in row["user_text"] and "Never add" in row["rule_text"], f"contradicts: {row}")
+            if label == "imported":
+                ok(st[("roles", "Roles")] == "imported" and st[("git", "Git")] == "new", f"imported: {st[('roles', 'Roles')]}, {st[('git', 'Git')]}")
+            a1 = run(home, "apply", "--choice", "import")
+            ok(a1["rules"] == allr and len(a1["rules_sha"]) == 64, f"{label}: apply {a1}")
+            s1 = run(home, "settings")
+            after1, m1 = snapshot(home), mtimes(home)
+            text = after1["CLAUDE.md"].decode("utf-8-sig")
+            ok(text.count(BEGIN) == 1 and all(f"@~/.{NAME}/rules/{r}.md" in text for r in allr) and "old-dropped" not in text, f"{label}: block {text!r}")
+            if label == "same":
+                ok(after1["CLAUDE.md"].startswith(orig["CLAUDE.md"]) and "\n" not in text.replace("\r\n", ""), f"same: own text or CRLF not kept")
+                ok(json.loads(after1["settings.json"])["model"] == "x" and "Bash(rm -rf /)" in json.loads(after1["settings.json"])["permissions"]["deny"], "same: settings lost a user key")
+            if label == "imported":
+                ok(text.startswith("# Mine\n\n" + BEGIN) and text.endswith(END + "\n\n# Tail\n\nafter\n"), f"imported: text outside the block moved: {text!r}")
+            if label == "contradicts":
+                ok(s1["conflicts"] == [{"path": "attribution.commit", "current": "Co-authored-by: bot", "snippet": ""}], f"contradicts: conflicts {s1['conflicts']}")
+                ok(json.loads(after1["settings.json"])["attribution"]["commit"] == "Co-authored-by: bot", "contradicts: conflict overwritten without --take")
+            # second run: no byte and no mtime changes
+            run(home, "apply", "--choice", "import")
+            s2 = run(home, "settings")
+            ok(snapshot(home) == after1 and mtimes(home) == m1 and s2["changed"] is False and not s2["added"], f"{label}: second run changed something: {s2}")
+            if label == "contradicts":
+                s3 = run(home, "settings", "--take", "attribution.commit")
+                ok(json.loads(snapshot(home)["settings.json"])["attribution"]["commit"] == "" and s3["taken"], f"contradicts: --take {s3}")
+            # merge subset keeps plugin order; skip leaves the file
+            run(home, "apply", "--choice", "merge", "--rules", "worker,git")
+            t2 = snapshot(home)["CLAUDE.md"].decode("utf-8-sig")
+            ok(t2.index("rules/git.md") < t2.index("rules/worker.md") and "rules/roles.md" not in t2, f"{label}: merge block {t2!r}")
+            before_skip = snapshot(home)
+            sk = run(home, "apply", "--choice", "skip")
+            ok(snapshot(home) == before_skip and sk["choice"] == "skip", f"{label}: skip changed CLAUDE.md")
+            run(home, "apply", "--choice", "merge", "--rules", "nope", rc=1)
+            ok(sorted(os.listdir(os.path.join(home, "." + NAME, "rules"))) == sorted(os.path.basename(f) for f in rule_files()), f"{label}: rules copy")
+            # restore: byte-identical, absent files removed
+            res = run(home, "restore", bdir)
+            ok(snapshot(home) == orig, f"{label}: restore not byte-identical: {res}")
+            run(home, "apply", "--choice", "import")
+            run(home, "remove")
+            if orig["CLAUDE.md"] is not None and label != "imported":
+                ok(snapshot(home)["CLAUDE.md"] == orig["CLAUDE.md"], f"{label}: remove did not give the original back")
+            # remove also reverts the settings step: every recorded change whose value is still setup's; a file setup created goes again
+            run(home, "settings")
+            if label == "none":
+                cur = json.loads(snapshot(home)["settings.json"])
+                cur["attribution"]["commit"] = "mine"  # the user changed one value setup set: kept
+                write_bytes(os.path.join(home, ".claude", "settings.json"), json.dumps(cur).encode())
+            rm = run(home, "remove")["settings"]
+            after = snapshot(home)["settings.json"]
+            if label == "none":
+                ok(json.loads(after) == {"attribution": {"commit": "mine", "pr": ""}} and rm["kept"] == ["attribution"] and rm["reverted"], f"none: settings revert {rm} -> {after!r}")
+            else:
+                ok((after is None if orig["settings.json"] is None else json.loads(after) == json.loads(orig["settings.json"])) and rm["reverted"] and not rm["kept"], f"{label}: settings revert {rm} -> {after!r}")
+            ok("settings" not in read_json(os.path.join(home, "." + NAME, "setup.json")), f"{label}: settings record left after remove")
+            ok(run(home, "remove")["settings"] == {"reverted": [], "kept": []}, f"{label}: second remove did something")
+    # setup.json carries the sha bootstrap.mjs compares
+    with tempfile.TemporaryDirectory() as home:
+        os.makedirs(os.path.join(home, ".claude"))
+        run(home, "apply", "--choice", "skip")
+        rec = read_json(os.path.join(home, "." + NAME, "setup.json"))
+        ok(rec == {"version": plugin_version(), "rules_sha": rules_sha(), "choice": "skip", "rules": []}, f"setup.json {rec}")
+        # report: fake checks print personal data; the report holds none of it
+        fake = os.path.join(home, "fake.py")
+        with open(fake, "w", encoding="utf-8") as f:
+            # synthetic values lint_public allows, or built at run time: it scans this file
+            f.write("import os\nh=os.path.expanduser('~')\nprint('PASS fake', h + '/mark', h.replace(chr(92),'/'), 'mail a.b@example.org acct 7bc0261905eb uuid 0e69b4ff-1111-4222-8333-444455556666', 'token sk-'+'ant-abcdefghijkl')\n")  # the verdict line is what the report keeps
+        env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CONFIG_DIR"}
+        env.update(HOME=home, USERPROFILE=home)
+        r = subprocess.run([sys.executable, "-I", os.path.abspath(__file__), "report", "--fake-check", fake], env=env, capture_output=True, text=True, encoding="utf-8")
+        rep = r.stdout
+        ok(r.returncode == 0 and "PASS fake" in rep and "## Probes" in rep, f"report rc {r.returncode}: {r.stderr[-300:]}")
+        ok("~/mark" in rep, "report: home not replaced by ~ (the generic patterns alone leave ~/<temp dirs>)")
+        ok(all(m in rep for m in ("<email>", "<hex>", "<uuid>", "<token>")), "report: a synthetic value did not reach the report, the checks below prove nothing")
+        for bad in (home, home.replace("\\", "/"), os.path.basename(home), "a.b@example", "7bc0261905eb", "0e69b4ff-1111", "sk-" + "ant-", platform.node()):
+            ok(bad.lower() not in rep.lower(), f"report holds {bad!r}")
+        crash = os.path.join(home, "crash.py")
+        with open(crash, "w", encoding="utf-8") as f:
+            f.write("print('PASS part one')\n1/0\n")
+        r = subprocess.run([sys.executable, "-I", os.path.abspath(__file__), "report", "--fake-check", crash], env=env, capture_output=True, text=True, encoding="utf-8")
+        ok("| fake | 1 |" in r.stdout and "ZeroDivisionError" in r.stdout and "PASS part one" not in r.stdout, f"report: crash after a PASS line shown as {r.stdout!r}")
+        red = redactor()
+        for s in ("C:\\" + "Users\\someone\\x", "/" + "home/someone/x", "/" + "Users/someone/x", "x@" + "y.io"):
+            ok("someone" not in red(s) and "y.io" not in red(s), f"redact {s!r} -> {red(s)!r}")
+        # file-report without gh (empty PATH): prefilled URL, redacted again, nothing sent
+        rf = os.path.join(home, "r.md")
+        with open(rf, "w", encoding="utf-8") as f:
+            f.write(f"report {home} x@" + "y.io\n")
+        r = subprocess.run([sys.executable, "-I", os.path.abspath(__file__), "file-report", rf, "--repo", "someone/agent-pm-kit"],
+                           env={**env, "PATH": ""}, capture_output=True, text=True, encoding="utf-8")
+        try:
+            fr = json.loads(r.stdout)
+        except ValueError:
+            fr = {}
+        ok(fr.get("filed") is None and fr.get("url", "").startswith("https://github.com/someone/agent-pm-kit/issues/new?labels=install-report"), f"file-report {r.stdout!r} {r.stderr[-200:]}")
+        ok(os.path.basename(home).lower() not in fr.get("url", "").lower() and "y.io" not in fr.get("url", ""), "file-report URL holds personal data")
+    hardlink_write_selftest(ok)
+    links_selftest(ok, run)
+    real_after = {t: hashlib.sha256(read_bytes(os.path.join(real, t)) or b"").hexdigest() for t in TARGETS}
+    ok(real_after == real_before, "the real config dir changed")
+    ok((sorted(os.listdir(real_state)) if os.path.isdir(real_state) else None) == real_state_before, "the real state root changed")
+    print(f"{'FAIL' if fails else 'PASS'} selftest: {len(fails)} failures, rules and config-links fixture homes")
+    return 1 if fails else 0
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("mode", nargs="?", choices=["check", "backup", "restore", "compare", "apply", "remove", "settings", "links", "report", "file-report"])
+    ap.add_argument("path", nargs="?", help="restore: backup dir; file-report: report file; links: plan or apply")
+    ap.add_argument("--config-dir", help="Claude config dir (default: CLAUDE_CONFIG_DIR, else ~/.claude)")
+    ap.add_argument("--choice", choices=["import", "merge", "skip"], help="apply: import = every rule, merge = --rules only, skip = CLAUDE.md untouched")
+    ap.add_argument("--rules", default="", help="apply --choice merge: comma-separated rule names (file names without .md)")
+    ap.add_argument("--keys", default="", help="settings: comma-separated top-level snippet keys (default: all)")
+    ap.add_argument("--take", default="", help="settings: comma-separated dotted paths whose snippet value replaces a different current value")
+    ap.add_argument("--out", help="report: also write it to this file")
+    ap.add_argument("--probe-poll", action="store_true", help="report: run probe P2 (one real get_usage poll of this account; needs a login)")
+    ap.add_argument("--fake-check", help=argparse.SUPPRESS)  # selftest: replaces the shipped checks with this script
+    ap.add_argument("--repo", help="file-report: OWNER/NAME (default: repository in plugin.json)")
+    ap.add_argument("--primary", help="links: the config dir the others link to (plan without it lists the dirs)")
+    ap.add_argument("--share", default="", help="links: comma-separated items; default CLAUDE.md,settings.json,plugins,skills,agents,commands (add projects to share history)")
+    ap.add_argument("--fake-volume", action="append", default=[], help=argparse.SUPPRESS)  # selftest: dir reported on another volume
+    ap.add_argument("--selftest", action="store_true", help="fixture homes in temp dirs; never touches the real config dir")
+    a = ap.parse_args()
+    if hasattr(sys.stdout, "reconfigure"):  # JSON carries the user's CLAUDE.md text; a cp950/cp1252 pipe would fail on it
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    if a.selftest:
+        return selftest()
+    cfg = config_dir(a.config_dir)
+    split = lambda s: [x.strip() for x in s.split(",") if x.strip()]
+    if a.mode == "links":
+        if a.path not in ("plan", "apply"):
+            ap.error("links needs plan or apply")
+        share = split(a.share) or list(LINK_DEFAULT)
+        bad = [n for n in share if n in LINK_NEVER or n not in LINK_DEFAULT + LINK_OPTIONAL]
+        if bad:
+            ap.error(f"--share: not shareable: {', '.join(bad)}; allowed: {', '.join(LINK_DEFAULT + LINK_OPTIONAL)} (login state is never linked)")
+        FAKE_VOLUME.update(canon(x) for x in a.fake_volume)
+        dirs = config_dirs(os.path.expanduser("~"))  # lib/account.mjs candidates, the one discovery (sampler, accounts.py list)
+        if len(dirs) < 2:
+            emit({"needed": False, "dirs": dirs})
+            return 0
+        if not a.primary:
+            if a.path == "apply":
+                ap.error("links apply needs --primary DIR (see links plan)")
+            emit({"needed": True, "dirs": dirs, "primary": None})
+            return 0
+        primary = find_dir(dirs, a.primary)
+        if a.path == "plan":
+            emit({"needed": True, "dirs": dirs, "primary": primary, "share": share, "mirrors": link_plan(primary, dirs, share)})
+            return 0
+        out = links_apply(primary, dirs, share)
+        emit(out)
+        return out["relink"]["rc"]
+    if a.mode == "check":
+        r = check()
+        emit(r)
+        return 0 if all(r.values()) else 1
+    if a.mode == "backup":
+        print(backup(cfg))
+    elif a.mode == "restore":
+        if not a.path:
+            ap.error("restore needs the backup dir")
+        emit(restore(a.path))
+    elif a.mode == "compare":
+        emit(compare(cfg))
+    elif a.mode == "apply":
+        if not a.choice:
+            ap.error("apply needs --choice")
+        emit(apply(cfg, a.choice, split(a.rules)))
+    elif a.mode == "remove":
+        emit({"claude_md_changed": write_claude_md(cfg, None), "settings": revert_settings(cfg)})
+    elif a.mode == "settings":
+        emit(settings(cfg, split(a.keys), split(a.take)))
+    elif a.mode == "report":
+        checks = [("fake", [sys.executable, "-I", a.fake_check])] if a.fake_check else default_checks()
+        text = build_report(cfg, checks, a.probe_poll)
+        if a.out:
+            with open(a.out, "w", encoding="utf-8") as f:
+                f.write(text)
+        sys.stdout.write(text)
+    elif a.mode == "file-report":
+        repo = a.repo or repo_from_manifest()
+        if not a.path or not repo:
+            ap.error("file-report needs the report file and --repo OWNER/NAME (plugin.json has no GitHub repository)")
+        emit(file_report(a.path, repo))
+    else:
+        ap.error("mode required")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

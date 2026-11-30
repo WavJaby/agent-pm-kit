@@ -1,0 +1,259 @@
+// SPDX-License-Identifier: MIT
+// S2 hooks + stable launcher, driven as Claude Code drives them (payload on stdin, temp home: see harness.mjs).
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { test } from "node:test";
+import { NAME } from "../lib/paths.mjs";
+import { PLUGIN, SID, hook, rows, startPayload, stopPayload, withHome } from "./harness.mjs";
+
+const KEY = "7bc0261905eb"; // sha256("uuid-default")[:12], independent implementation (hashlib)
+
+test("session-acct: default dir, then a named dir inside T3, one row each", () => withHome(({ home, state, run, write }) => {
+  write(".claude.json", { oauthAccount: { accountUuid: "uuid-default" } });
+  fs.mkdirSync(path.join(home, ".claude"));
+  write(".claude-b/.claude.json", { oauthAccount: { accountUuid: "uuid-b" } });
+  const t0 = Math.floor(Date.now() / 1000);
+  assert.equal(run(hook("session-acct.mjs"), [], { input: startPayload(home) }).rc, 0);
+  assert.equal(run(hook("session-acct.mjs"), [], { input: startPayload(home, "resume"), extraEnv: { CLAUDE_CONFIG_DIR: path.join(home, ".claude-b"), T3CODE_THREAD_ID: "thread:delegated-task:x" } }).rc, 0);
+  const [a, b] = rows(path.join(state, "session-acct.jsonl"));
+  assert.ok(a.t >= t0 && a.t <= Math.floor(Date.now() / 1000));
+  assert.deepEqual({ ...a, t: 0 }, { t: 0, session_id: SID, acct: KEY, cfg: ".claude", source: "startup", thread: "" });
+  assert.deepEqual(Object.keys(b), ["t", "session_id", "acct", "cfg", "source", "thread"]);
+  assert.equal(b.cfg, ".claude-b");
+  assert.match(b.acct, /^[0-9a-f]{12}$/);
+  assert.notEqual(b.acct, KEY);
+  assert.equal(b.source, "resume");
+  assert.equal(b.thread, "thread:delegated-task:x");
+}));
+
+test("session-acct: no login -> acct null; malformed payload -> exit 0, no row", () => withHome(({ home, state, run }) => {
+  assert.equal(run(hook("session-acct.mjs"), [], { input: "{not json" }).rc, 0);
+  assert.equal(fs.existsSync(path.join(state, "session-acct.jsonl")), false);
+  run(hook("session-acct.mjs"), [], { input: startPayload(home, "compact") });
+  assert.equal(rows(path.join(state, "session-acct.jsonl"))[0].acct, null);
+}));
+
+test("last-stop: epoch seconds per session; ids that are not a UUID write nothing", () => withHome(({ home, state, run }) => {
+  const t0 = Math.floor(Date.now() / 1000);
+  assert.equal(run(hook("last-stop.mjs"), [], { input: stopPayload(home) }).rc, 0);
+  const t = Number(fs.readFileSync(path.join(state, "last-stop", SID), "utf8"));
+  assert.ok(t >= t0 && t <= Math.floor(Date.now() / 1000));
+  for (const input of [stopPayload(home, { session_id: "../../evil-0000-0000-0000-000000000000" }), "", "{bad"]) assert.equal(run(hook("last-stop.mjs"), [], { input }).rc, 0);
+  assert.deepEqual(fs.readdirSync(path.join(state, "last-stop")), [SID]);
+}));
+
+test("session-note: PM by default, Worker for a subagent or a brief, English header", () => withHome(({ home, run, write }) => {
+  const ctx = (input, extraEnv) => {
+    const r = run(hook("session-note.mjs"), [], { input, extraEnv });
+    assert.equal(r.rc, 0);
+    const o = JSON.parse(r.out).hookSpecificOutput;
+    assert.equal(o.hookEventName, "SessionStart");
+    return o.additionalContext;
+  };
+  const pm = ctx(startPayload(home));
+  assert.match(pm, /^\[automatic sticky note · hook:session-note · for the PM · not a message from the Manager\]\n/);
+  assert.match(pm, /agent-pm-kit:delegation-orchestrator/);
+  assert.match(ctx(startPayload(home, "startup", { agent_id: "a1" })), /for the Worker/);
+  assert.match(ctx(startPayload(home), { T3CODE_THREAD_ID: "thread:delegated-task:x" }), /for the Worker/);
+  write("t.jsonl", JSON.stringify({ type: "user", message: { content: "Role: implementer\nTask: x" } }) + "\n");
+  assert.match(ctx(startPayload(home, "compact")), /for the Worker/);
+  assert.doesNotMatch(pm + ctx(startPayload(home, "startup", { agent_id: "a1" })), /[　-鿿]/);
+}));
+
+test("bootstrap: pointer + launcher written, unchanged bytes not rewritten, stale ones replaced", () => withHome(({ state, run }) => {
+  assert.equal(run(hook("bootstrap.mjs"), [], { input: "{}" }).rc, 0);
+  const root = path.join(state, "root"), launch = path.join(state, "launch.mjs");
+  assert.equal(fs.readFileSync(root, "utf8"), PLUGIN);
+  assert.ok(fs.readFileSync(launch).equals(fs.readFileSync(path.join(PLUGIN, "lib", "launch.mjs"))));
+  const old = new Date(2000, 0, 1);
+  fs.utimesSync(launch, old, old);
+  run(hook("bootstrap.mjs"), [], { input: "{}" });
+  assert.equal(fs.statSync(launch).mtimeMs, old.getTime());
+  fs.writeFileSync(root, "/gone");
+  run(hook("bootstrap.mjs"), [], { input: "{}" });
+  assert.equal(fs.readFileSync(root, "utf8"), PLUGIN);
+  assert.deepEqual(fs.readdirSync(state).sort(), ["launch.mjs", "probe.json", "root"]); // no temp file left; "{}" is no SessionStart: no nudge marker
+}));
+
+test("bootstrap: SessionStart writes options.json {reply_language} from the hook env (validated); a non-SessionStart run leaves it", () => withHome(({ home, state, run }) => {
+  const opts = path.join(state, "options.json");
+  const read = () => JSON.parse(fs.readFileSync(opts, "utf8"));
+  run(hook("bootstrap.mjs"), [], { input: startPayload(home), extraEnv: { CLAUDE_PLUGIN_OPTION_REPLY_LANGUAGE: "zh-TW" } });
+  assert.deepEqual(read(), { reply_language: "zh-TW" });
+  const old = new Date(2000, 0, 1);
+  fs.utimesSync(opts, old, old);
+  run(hook("bootstrap.mjs"), [], { input: startPayload(home), extraEnv: { CLAUDE_PLUGIN_OPTION_REPLY_LANGUAGE: "zh-TW" } });
+  assert.equal(fs.statSync(opts).mtimeMs, old.getTime()); // same bytes: not rewritten
+  run(hook("bootstrap.mjs"), [], { input: "{}" }); // script run: no option env, must not blank it
+  assert.deepEqual(read(), { reply_language: "zh-TW" });
+  run(hook("bootstrap.mjs"), [], { input: startPayload(home), extraEnv: { CLAUDE_PLUGIN_OPTION_REPLY_LANGUAGE: "en; rm -rf ~" } });
+  assert.deepEqual(read(), { reply_language: "" }); // not a BCP-47 tag
+  run(hook("bootstrap.mjs"), [], { input: startPayload(home) }); // option unset
+  assert.deepEqual(read(), { reply_language: "" });
+}));
+
+test("bootstrap: a run without a SessionStart payload (script, schedule install) gets no nudge and does not use it up",() => withHome(({ home, state, run }) => {
+  for (const input of ["", "{}", JSON.stringify({ session_id: SID })]) { // hook_event_name is what marks a SessionStart
+    const r = run(hook("bootstrap.mjs"), [], { input });
+    assert.deepEqual([r.rc, r.out], [0, ""], JSON.stringify(input));
+  }
+  assert.equal(fs.existsSync(path.join(state, "setup-nudged")), false);
+  const r = run(hook("bootstrap.mjs"), [], { input: startPayload(home) });
+  assert.match(JSON.parse(r.out).hookSpecificOutput.additionalContext, /setup has not run/);
+}));
+
+test("bootstrap: setup nudge once per version for the PM, silent once setup recorded these rules", () => withHome(({ home, state, run, write }) => {
+  const ctx = (input, extraEnv) => {
+    const r = run(hook("bootstrap.mjs"), [], { input, extraEnv });
+    assert.equal(r.rc, 0, r.err);
+    return r.out ? JSON.parse(r.out).hookSpecificOutput.additionalContext : "";
+  };
+  const version = JSON.parse(fs.readFileSync(path.join(PLUGIN, ".claude-plugin", "plugin.json"), "utf8")).version;
+  assert.equal(ctx(startPayload(home, "startup", { agent_id: "a1" })), ""); // a worker neither gets nor uses up the nudge
+  assert.equal(ctx(startPayload(home), { CLAUDE_CODE_ENTRYPOINT: "sdk-cli" }), ""); // print-mode script
+  const first = ctx(startPayload(home));
+  assert.match(first, /^\[automatic sticky note · hook:bootstrap · for the PM/);
+  assert.match(first, /setup has not run[\s\S]*\/agent-pm-kit:setup/);
+  assert.equal(ctx(startPayload(home)), ""); // once per version
+  assert.equal(fs.readFileSync(path.join(state, "setup-nudged"), "utf8"), version);
+  // setup recorded other rules (an older version's) -> the next version nudges with the changed wording
+  write(`.${NAME}/setup.json`, { version: "0.0.1", rules_sha: "0".repeat(64), choice: "import", rules: [] });
+  fs.writeFileSync(path.join(state, "setup-nudged"), "0.0.1");
+  assert.match(ctx(startPayload(home)), /rules shipped by agent-pm-kit changed in version/);
+  // setup recorded exactly these rules: silent even for a version never nudged
+  const sha = spawnSync(process.execPath, ["--input-type=module", "-e", `import { rulesSha } from ${JSON.stringify(new URL("../lib/rules.mjs", import.meta.url).href)}; console.log(rulesSha(${JSON.stringify(PLUGIN)}));`], { encoding: "utf8" }).stdout.trim();
+  write(`.${NAME}/setup.json`, { version, rules_sha: sha, choice: "skip", rules: [] });
+  fs.rmSync(path.join(state, "setup-nudged"));
+  assert.equal(ctx(startPayload(home)), "");
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(state, "probe.json"), "utf8")), { reply_language_env: "absent" });
+  ctx(startPayload(home), { CLAUDE_PLUGIN_OPTION_REPLY_LANGUAGE: "" });
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(state, "probe.json"), "utf8")), { reply_language_env: "empty" });
+}));
+
+// A fake plugin root holding only what the launcher table reaches, so each runner is exercised without S3/S5/S10 files.
+function fakeRoot(home) {
+  const r = path.join(home, "fake-root");
+  const put = (rel, text) => { fs.mkdirSync(path.dirname(path.join(r, rel)), { recursive: true }); fs.writeFileSync(path.join(r, rel), text); };
+  for (const f of ["run-tool.mjs", "paths.mjs"]) put(`lib/${f}`, fs.readFileSync(path.join(PLUGIN, "lib", f)));
+  put("lib/statusline.mjs", 'import fs from "node:fs";\nprocess.stdout.write("SL " + process.argv.slice(2).join(",") + " " + fs.readFileSync(0, "utf8"));\nprocess.exit(3);\n');
+  put("skills/delegation-orchestrator/scripts/quota_sample.py", 'import sys\nprint("PY " + ",".join(sys.argv[1:]))\n');
+  return r;
+}
+
+test("launch: runs table entries from the pointed root, exit code passed through", () => withHome(({ home, state, run }) => {
+  run(hook("bootstrap.mjs"), [], { input: "{}" });
+  fs.writeFileSync(path.join(state, "root"), fakeRoot(home));
+  const launch = path.join(state, "launch.mjs");
+  const sl = run(launch, ["statusline", "a", "b"], { input: "IN" });
+  assert.deepEqual([sl.rc, sl.out], [3, "SL a,b IN"]);
+  const py = run(launch, ["sample", "--x", "1"]); // real uv: the one Python runner, no fallback
+  assert.deepEqual([py.rc, py.out.trim()], [0, "PY --x,1"], py.err);
+  const ka = run(launch, ["keepalive"]); // entry not shipped in this root
+  assert.equal(ka.rc, 1);
+  assert.match(ka.err, /start a Claude session/);
+  assert.equal(run(launch, ["nope"]).rc, 2);
+}));
+
+test("launch: pointer missing or stale -> one-line fix; statusline still prints the model", () => withHome(({ home, state, run }) => {
+  run(hook("bootstrap.mjs"), [], { input: "{}" });
+  const launch = path.join(state, "launch.mjs");
+  for (const ptr of [null, path.join(home, "deleted-version")]) {
+    if (ptr) fs.writeFileSync(path.join(state, "root"), ptr);
+    else fs.rmSync(path.join(state, "root"));
+    const s = run(launch, ["sample"]);
+    assert.equal(s.rc, 1);
+    assert.equal(s.err.trim().split("\n").length, 1);
+    assert.match(s.err, /start a Claude session to refresh it/);
+    const sl = run(launch, ["statusline"], { input: { model: { display_name: "Opus" } } });
+    assert.deepEqual([sl.rc, sl.out], [0, "Opus\n"]);
+  }
+}));
+
+test("run-tool: uv recorded in tools.json wins while that file exists; a stale record falls back to PATH, as _paths.tool does", () => withHome(({ home, write }) => {
+  const argvOut = () => JSON.parse(spawnSync(process.execPath, ["--input-type=module", "-e", `import { toolArgv } from ${JSON.stringify(new URL("../lib/run-tool.mjs", import.meta.url).href)}; console.log(JSON.stringify(toolArgv("s.py", ["a"])));`],
+    { env: { ...process.env, HOME: home, USERPROFILE: home }, encoding: "utf8" }).stdout);
+  assert.deepEqual(argvOut(), ["uv", "run", "--no-project", "--quiet", "s.py", "a"]); // no record: PATH
+  const real = write("bin/uv", "stand-in for uv\n"); // the recorded file exists
+  write(`.${NAME}/tools.json`, { claude: "c", node: "n", uv: real });
+  assert.equal(argvOut()[0], real);
+  fs.rmSync(real); // reinstalled or moved: the record is stale
+  assert.deepEqual(argvOut(), ["uv", "run", "--no-project", "--quiet", "s.py", "a"]);
+}));
+
+/** Keys that occur twice in one JSON object: JSON.parse keeps the last one silently. -> repeated key names. */
+function duplicateKeys(text) {
+  const dups = [], scopes = []; // one Set of keys per open object, null per open array
+  let expectKey = false;
+  for (let i = 0; i < text.length;) {
+    const c = text[i];
+    if (c === '"') {
+      let j = i + 1;
+      while (text[j] !== '"') j += text[j] === "\\" ? 2 : 1;
+      const keys = scopes.at(-1);
+      if (keys && expectKey) {
+        const key = JSON.parse(text.slice(i, j + 1));
+        if (keys.has(key)) dups.push(key);
+        keys.add(key);
+        expectKey = false;
+      }
+      i = j + 1;
+      continue;
+    }
+    if (c === "{") { scopes.push(new Set()); expectKey = true; }
+    else if (c === "[") { scopes.push(null); expectKey = false; }
+    else if (c === "}" || c === "]") { scopes.pop(); expectKey = false; }
+    else if (c === ":") expectKey = false;
+    else if (c === ",") expectKey = scopes.at(-1) instanceof Set;
+    i++;
+  }
+  return dups;
+}
+
+test("no hook spawns uv directly: Python tools start through lib/run-tool.mjs (tools.json path, --quiet, --no-project)", () => {
+  for (const d of [path.join(PLUGIN, "hooks"), path.join(PLUGIN, "skills", "project-docs", "hooks")]) for (const f of fs.readdirSync(d).filter((n) => n.endsWith(".mjs"))) {
+    assert.doesNotMatch(fs.readFileSync(path.join(d, f), "utf8"), /spawn(Sync)?\(\s*"uv"/, f);
+  }
+});
+
+test("duplicateKeys: a repeated key in one object is found; the same key in sibling objects or array items is not", () => {
+  assert.deepEqual(duplicateKeys('{"a":1,"a":2}'), ["a"]);
+  assert.deepEqual(duplicateKeys('{"a":{"x":1},"b":{"x":2}}'), []);
+  assert.deepEqual(duplicateKeys('[{"x":1},{"x":2}]'), []);
+  assert.deepEqual(duplicateKeys('{"s":"a\\"b:{","t":[{"k":1,"k":2}]}'), ["k"]);
+});
+
+test("hooks.json: no duplicate keys; exec form; the (event, matcher, script, args) tuples are exactly the expected set", () => {
+  const text = fs.readFileSync(path.join(PLUGIN, "hooks", "hooks.json"), "utf8");
+  assert.deepEqual(duplicateKeys(text), []);
+  const tuples = [];
+  for (const [event, groups] of Object.entries(JSON.parse(text).hooks)) for (const g of groups) for (const h of g.hooks) {
+    assert.equal(h.type, "command");
+    assert.equal(h.command, "node"); // exec form: no shell, so no quoting or ${} expansion differences between OSes
+    assert.match(h.args[0], /^\$\{CLAUDE_PLUGIN_ROOT\}\/(hooks|skills\/project-docs\/hooks)\/[\w-]+\.mjs$/);
+    const f = h.args[0].replace("${CLAUDE_PLUGIN_ROOT}", PLUGIN);
+    assert.ok(fs.existsSync(f), f);
+    tuples.push([event, g.matcher ?? null, path.basename(f), h.args.slice(1)]);
+  }
+  // Literal expected set: edit together with hooks.json. A dropped or doubled registration fails here.
+  const expected = [
+    ["SessionStart", null, "bootstrap.mjs", []],
+    ["SessionStart", null, "session-acct.mjs", []],
+    ["SessionStart", "startup|resume|clear|compact", "session-note.mjs", []],
+    ["SessionStart", null, "config-links.mjs", ["session-start"]],
+    ["SessionStart", "compact", "handoff-state.mjs", ["session-start"]],
+    ["PreCompact", "manual|auto", "handoff-state.mjs", ["pre-compact"]],
+    ["SessionStart", "startup|resume|clear|compact", "language-note.mjs", []],
+    ["UserPromptSubmit", null, "pace.mjs", ["prompt"]],
+    ["PostToolUse", null, "pace.mjs", ["tool"]],
+    ["PostToolUse", "Read", "notes-context.mjs", []],
+    ["PreToolUse", "Edit|Write", "notes-context.mjs", []],
+    ["Stop", null, "notes-stop.mjs", []],
+    ["Stop", null, "last-stop.mjs", []],
+    ["Stop", null, "config-links.mjs", ["stop"]],
+    ["Stop", null, "lang-check.mjs", []],
+  ];
+  const key = (t) => JSON.stringify(t);
+  assert.deepEqual(tuples.map(key).sort(), expected.map(key).sort());
+});

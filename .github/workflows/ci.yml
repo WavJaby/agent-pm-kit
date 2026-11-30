@@ -1,0 +1,67 @@
+name: ci
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+env:
+  SCRIPTS: plugins/agent-pm-kit/skills/delegation-orchestrator/scripts
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+        python: ["3.11", "3.13"]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: astral-sh/setup-uv@v6  # test_hooks.mjs runs the launcher's python entry through uv, the one runner
+      - run: python -I "$SCRIPTS/quota_sample.py" --selftest
+      - run: python -I "$SCRIPTS/usage_refresh.py" --selftest
+      - run: python -I plugins/agent-pm-kit/tools/accounts.py --selftest
+      - run: python -I plugins/agent-pm-kit/tools/setup.py --selftest  # fixture homes only; never the runner's config dir
+      - run: python -I "$SCRIPTS/export_usage.py" --selftest
+      - run: uv run plugins/agent-pm-kit/skills/project-docs/tools/selftest.py
+      - run: uv run plugins/agent-pm-kit/skills/project-docs/tools/tool_inventory.py --check
+      - run: python plugins/agent-pm-kit/tests/test_append_rows.py
+      - run: python plugins/agent-pm-kit/tests/test_context_usage.py
+      - run: T="$(python -c 'import tempfile; print(tempfile.mkdtemp())')" && HOME="$T" USERPROFILE="$T" uv run "$SCRIPTS/quota_report_check.py" --selftest
+      - run: T="$(python -c 'import tempfile; print(tempfile.mkdtemp())')" && HOME="$T" USERPROFILE="$T" uv run "$SCRIPTS/quota_report_check.py" --selftest --lang zh-TW
+      - run: python plugins/agent-pm-kit/tests/test_parity.py
+      - run: python plugins/agent-pm-kit/tests/test_config.py  # temp HOME only
+      - run: python plugins/agent-pm-kit/tests/test_schedule.py  # renders job files of all 3 OS; never installs
+      - run: python plugins/agent-pm-kit/tests/test_usage_schema.py
+      - run: node --test "plugins/agent-pm-kit/tests/*.mjs"
+      - run: python tools/lint_public.py --selftest
+      - run: python tools/lint_public.py
+  version:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # tags: version_check compares the plugin with the nearest one
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python tools/version_check.py --selftest
+      - run: python tools/version_check.py
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install -g @anthropic-ai/claude-code
+      - run: claude plugin validate . --strict
+      - run: claude plugin validate plugins/agent-pm-kit --strict

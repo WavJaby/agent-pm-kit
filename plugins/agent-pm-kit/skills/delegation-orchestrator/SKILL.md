@@ -1,0 +1,189 @@
+---
+name: delegation-orchestrator
+description: PM rules for dispatching workers. Load before the first Agent, delegate_task or Workflow call in a session, and before choosing a worker's model, effort, context cap or quota mode, writing a brief, or merging a worker report. Holds the mode x model table driven by quota_status.py, one-item briefs, merge-then-dispatch, verify-before-relay, keep-alive wakes, context-budget bands and manager-away decision logging. Workers do not need it.
+---
+
+# Delegation orchestrator
+
+PM-side rules only. Worker rules: `rules/worker.md` (imported into CLAUDE.md by `/agent-pm-kit:setup`) and the project CLAUDE.md, section Worker. The measurements behind the thresholds are in `references/measurements.md`; read it only when a threshold is questioned.
+
+Tools: every script below lives in `${CLAUDE_PLUGIN_ROOT}/skills/delegation-orchestrator/scripts/` and runs as `uv run --no-project --quiet "${CLAUDE_PLUGIN_ROOT}/skills/delegation-orchestrator/scripts/<name>.py" [args]` (PEP 723 headers carry numpy); `--help` on each defines its output. State root `~/.agent-pm-kit/` (one per OS user, shared by every config dir): usage log, account policy, keep-alive registrations, reports.
+
+Config: thresholds, context bands, worker caps and the routing table are keys (`mode.*`, `context.band_*`, `worker.*`, `routing.*`), named here by key only. Defaults and their meaning ship in `config.defaults.json` beside this file; the manager's changes live in `~/.agent-pm-kit/delegation-orchestrator/config.json`. Values: `uv run --no-project --quiet "${CLAUDE_PLUGIN_ROOT}/tools/config.py" show --skill delegation-orchestrator` (run it once per session before the first dispatch: §3.1 needs the `routing.*` values); `set KEY VALUE` changes one, `accounts NAME --policy P` sets an account's policy (§2.1). `quota_status.py` and `context_usage.py` read the keys themselves; the session-start note names every non-default value and each account's policy, and the `pace` hook adds a `CHANGE config` line when either changes.
+
+Platform: this file names concepts only (*italic*, defined in §11). At session start check the tool list: T3 Code tools present (`delegate_task`, `t3_thread_send`) -> load `references/t3.md`, else `references/claude-code.md` (the name avoids any case of CLAUDE.md: on a case-insensitive file system Claude Code loads such a file as instructions). The binding maps each §11 concept to concrete calls and lists what the platform cannot do; where it cannot, follow its fallback.
+
+## 1. Before each dispatch
+
+1. Read the quota: `uv run --no-project --quiet "${CLAUDE_PLUGIN_ROOT}/skills/delegation-orchestrator/scripts/quota_status.py"` (per account: mode by §2, used5, used7, linear share, ahead, rate, need, `ratio` = rate / need, the report's 5 h and 7 d forecast, plan, policy, `t3_provider`; `--platform codex` for Codex). The rate is the report's 7 d rate window (`quota_report.RATE_S`), so status and report forecast the same; a shorter window let one integer step of used7 move `ratio` across all four rows. Report used7, linear share, ratio and the forecast line per account; never compute them by hand.
+   - Read both windows' time to reset, not only `ratio`: when an account's 7 d reset comes before its 5 h reset, §2.1 "End-of-week burst" decides, and it needs the 5 h : 7 d rate: `uv run --no-project --quiet "${CLAUDE_PLUGIN_ROOT}/skills/delegation-orchestrator/scripts/quota_series.py" --rate 3` prints per account the rate and whether a burst fits the current 5 h window (reads the log only). Run it whenever a 7 d reset is within ~10 h.
+   - No usage log yet (the `sample` job is not installed or has not run): say so, offer `/agent-pm-kit:setup` step 6, and use Normal.
+2. Pick the mode in §2, checking rows top to bottom. With `ratio` null (under 1 h of rows), keep the current mode.
+3. Route the slice (§3). If it routes to Opus outside Sprint, make it Haiku-ready first (§3.2).
+4. When the mode changes, state the mode and why in the reply. An explicit mode from the manager overrides the computed one until the manager changes it.
+
+## 2. Mode x model table
+
+| Row (check order) | Enter when | Implementation | Design or ambiguity | Research, plan, rebase | Escalation |
+|---|---|---|---|---|---|
+| Stop | used5 = 100 or used7 = 100 (the account's real limits; no margin below them) | no new worker; running workers finish | none | none | resume after `resets_at` |
+| Savings | ratio > `mode.savings_ratio`, or ahead ≥ `mode.ahead_max_pts` (used7 minus the linear share, points) | by task type (§3.1) | `routing.design` | no new research workers; mechanical: `routing.mechanical` | one failed Haiku round -> `routing.escalation` |
+| Sprint | ratio < `mode.sprint_ratio`; or seven-day reset within `mode.sprint_reset_h` hours with ≥ `mode.sprint_left_pct` % left and ratio ≤ `mode.savings_ratio` | Opus low for every slice (overrides §3.1); no fastMode unless the manager turns it on | `routing.design` | Haiku xhigh; keep every slot busy | none needed |
+| Normal | `mode.sprint_ratio` ≤ ratio ≤ `mode.savings_ratio`, or no row above matches | by task type (§3.1) | `routing.design` | Haiku xhigh; mechanical: `routing.mechanical` | one failed Haiku round -> `routing.escalation` |
+
+- Standing pipeline: work flows plan -> brief -> implement, and with several accounts each model mostly runs on its own account, which doubles as calibration.
+  1. Plan round (§3.2): an Opus worker turns 2-3 queued items into Haiku-ready briefs, one file per item in the project's plan dir. The PM checks each brief against the plan and decision records before dispatch (§5.3).
+  2. Implementation of a brief: model by task type (§3.1), one worker per brief. One failed Haiku round -> Opus low.
+  3. Design, ambiguity, root-causing an unknown failure, an unsplittable 13+ file change: Opus directly (§3).
+  4. Account by model (§2.1, *Route a worker to an account*): Opus workers on a `burn` account first, Haiku workers on a `pace` account first (falling back to the other account when that account's row is Stop or Savings). The per-minute quota log is then dominated by one model per account, so per-model %/$ weights separate without phase switching. Refit with `quota_fit.py` once an account has >= 20 new intervals; report a model's weight to the manager when its 10-90 % band is within +-20 %.
+  - Stop row still applies. Main agent: Opus.
+- Main agent effort (*Set the PM's own effort*): medium by default. Switch to high for a turn that judges a design, a rule conflict or a non-trivial diff, then back to medium, and say so in the reply. Basis: Claude Code keeps the prompt cache across effort changes on a subscription; confirm once from the next request's cache-read vs cache-write tokens, and drop the self-switch if it rewrites the cache.
+- The Sprint reset clause carries `ratio ≤ mode.savings_ratio`, so it never overrides Savings; the check order makes that explicit.
+- A failed round is one whose gates did not pass. A round stopped at the context cap with no failed gate is not a failure: it continues on Haiku from its state note.
+- Sonnet only if a measurement (`quota_fit.py --by-task`) shows it beats Opus low on a task type. Prefer Opus medium or high over xhigh or max for workers.
+- Thresholds are first guesses, to be re-fit from measured burn (`references/measurements.md`); change them with `tools/config.py set` (Config above), never by editing a tool.
+- Concurrency: no quota-side worker-count cap in any mode. The target is each account's 7 d window at exactly 100 % at its reset, with 5 h windows used as far as that needs: the PM sets the pace from `ratio` and `quota_series.py --rate`, starting as many workers as there is ready, independent, useful work and the machine admits. Machine limits are not quota limits and stay: concurrent builders are bounded by build space, load and session responsiveness (too many builders stall every check), so quota beyond that goes to no-build work (design, research, review, tooling, runs). Haiku workers are cheap: they take no slot. A project may reserve a slot (e.g. one standing build-optimisation worker, named in its HANDOFF).
+
+### 2.1 Accounts
+
+- Each logged-in account has its own config dir (`~/.claude`, `~/.claude-*`, or a dir listed in `accounts.json` `dirs`) and its own 5 h / 7 d quota; the `sample` job reads all of them each minute (`usage_refresh.py --all-accounts`). §1 and §2 are evaluated per account. `uv run --no-project --quiet "${CLAUDE_PLUGIN_ROOT}/tools/accounts.py" list` prints each account's name, `acct` key and dir; `tools/accounts.py run NAME -- ARGS` starts claude under it.
+- Per-account policy: `~/.agent-pm-kit/accounts.json`, `{"accounts": {acct: {plan, policy, t3_provider}}}`, acct = the 12-hex key `tools/accounts.py list` prints. Set fields by account NAME: `tools/config.py accounts NAME --policy pace|catch-up|burn [--plan LABEL] [--provider ID]` (no flags: list). An account not listed there is `pace`. `plan` (any label, e.g. `max5x`, `pro`) decides what is pooled: fits pool accounts of the same plan only, and the report writes one page per plan. Unset, the plan is the tier the account's CLI recorded at login (`max 5x`, `pro`); labels compare without case, spaces, `_` and `-` (`max 5x` = `max5x`). An account with neither is never pooled.
+  - `pace` (default): spend what is left until the account's next 7 d reset at an even rate: its own §2 row decides. Other work on the account (the manager's own projects) is in the same ratio, so delegated work yields to it automatically.
+  - `catch-up`: the account is behind its even rate. Use the Sprint row and keep slots busy (each 5 h window may run to its limit) while used7 < its linear share of the week (100 x hours elapsed since the 7 d window began / 168); once used7 reaches that share, the account is `pace` again (`tools/config.py accounts NAME --policy pace`). Not `burn`: never past the linear share. The machine, not the quota, caps builders: spend the extra on design, review and research workers and on Opus implementation, not on more concurrent builds.
+  - `burn`: the account's 7 d window will be reset early (the manager holds a reset). Skip Savings and the 7 d Stop until used7 = 100. Then start no new worker on it and tell the manager. This holds when the PM session runs on the same account: a PM stall at 100 % until the reset is accepted; do not move Opus workers to a `pace` account to protect the PM. The 5 h Stop still applies. Back to `pace` when the manager says the reset is gone.
+- End-of-week burst on a `pace` account: the two windows are separate budgets, and neither is paced for its own sake. Whichever resets first with quota that would otherwise be lost is the binding one. When an account's 7 d reset is closer than its 5 h reset and used7 < 100, the 7 d remainder expires first: pace to that deadline and let the 5 h window run ahead of its own even rate, up to its limit. The Savings row (both clauses) does not apply during the burst.
+  - Exchange rate: measure it from the account's own log, not from memory: `quota_series.py --rate HOURS --stop5 100` (§1, §10) prints rise in used5 / rise in used7, burn and the fit check (it varies by account and hour; see `references/measurements.md`). The 7 d `ratio` alone hides 5 h headroom: watching only `ratio` can leave a week's remainder unspent while the 5 h window sits low. Burst feasible when (100 - used7) x rate <= 100 - used5; if not, spend the 5 h window to its Stop and accept the remainder.
+  - Start it early enough: when the 7 d reset is within about two 5 h windows, compute the remainder each report; a burst that begins in the last hour is limited by how fast workers ramp, not by quota.
+  - After the 7 d reset the 5 h window is still high: slow down (few or no new workers on that account) until the 5 h window resets; the new week's even rate then catches up by itself. Do not treat the high used5 right after a burst as overspending.
+  - The machine still caps builders: the burst goes first to no-build workers (review, design, research at high effort) and to builders only while the machine admits them. Work must be worth doing: if the queue of useful work is empty, say so and stop rather than inventing tasks.
+- New worker (Haiku workers: the §2 standing pipeline's step 4 takes precedence): a `burn` account with 5 h quota left first, then a `catch-up` account with 5 h quota left (the one furthest behind its linear share first). Else the `pace` account with the lowest ratio whose row is not Stop or Savings. Else wait. Workers start with a fresh context, so routing them across accounts costs no cache.
+  - Dispatch there with *Route a worker to an account*.
+- Switching the main session's account: prompt caches never cross organizations. The first turn on the other account re-writes the whole prefix as cache writes (1 h write = 2x input). Switch only at a clean point, right after `/compact`.
+
+## 3. Routing
+
+### 3.1 Implementation and other work
+
+Route by task type, not file count; review the routing from `quota_fit.py --by-task` once tasks of each type have run. Escalations are the expensive case (a Haiku task escalated to Opus costs about two Opus tasks), so route where Haiku rarely fails and escalate early. Basis: `references/measurements.md`, "Routing evidence".
+
+Model and effort per class are config values (Config above); the classes:
+
+- `routing.mechanical`: mechanical work (rebase, conflict resolution, status checks, scripted cleanup, bulk rename); doc work (merge, move, rewrite under stated rules); tester role (run gates, remote or VM runs, record verdicts).
+- `routing.bounded`: a bounded tool or script change with the design decided and the files named; product-code implementation only when the plan round named files and functions and no root cause is open.
+- `routing.unknown`: product-code implementation with an unknown inside it, a change spanning 13+ files that cannot be split, or a slice likely to need a manager decision mid-round.
+- `routing.design`: the failure is design or ambiguity, not execution.
+- `routing.escalation`: one failed Haiku round (gates not passed) -> this model continues from the state note. A capped round with no failed gate is not a failure.
+
+### 3.2 Make a slice Haiku-ready
+
+1. A plan round first, naming the files and functions to change.
+2. One item per worker, within about 12 files.
+3. Split root-causing an unknown failure (Opus, or a Haiku diagnostic round) from implementing the known fix (Haiku).
+4. Settle manager and PM decisions before dispatch.
+5. Give the worker one helper that builds, runs the gates and waits, so it does not end its turn mid-build.
+
+Only what cannot be made ready goes to Opus directly: an unsplittable 13+ file change, or an open root cause.
+
+## 4. Brief
+
+- Line 2, right under `Role:`: `Task: <name>`. One name per piece of work, reused unchanged by every session of it: continuations, retries, escalations and its plan round (`Task: <name>` + `Phase: plan`). `quota_fit.py --by-task` groups sessions by it to cost a whole task; a missing or varied name makes the task uncountable.
+- Contents: goal; what is already ruled out; files and functions from the plan round; output path; gates (the project's definition of done); state-note path.
+- Do not repeat the worker rules or the efficiency block for a Claude worker whose working directory loads them. If it may not (a working directory outside the project may not load the project CLAUDE.md), name the file it must read first.
+- A non-Claude worker (*Start a worker on another provider*) loads none of them and gets no session-start note: paste `rules/worker.md` into its brief, with its `worker.*` cap values.
+- Name the documents that govern the task (plan section, decision record, rule) and the project's decision principles, so the worker checks itself against them instead of sending the question back.
+- State that merging, pushing and landing are the PM's.
+- First line: `Role: implementer | researcher | designer | reviewer | tester` (`rules/worker.md`). The role table carries what the worker may and may not do, the hand-back shape and the report size: do not restate them. With write-scope enforcement the role also selects the write allow-list.
+- Project facts and deviations only. Keep the brief short.
+- A slice with a plan file (written by a plan worker, or reused by a continuation): the task text is the path, the section and the deltas, <= 800 characters. A small slice with no plan file is briefed inline: writing a file yourself costs the same output and saves nothing.
+- Ask for a report under ~1.5k characters; handle reports that arrive together in one turn.
+
+## 5. After a report
+
+1. Read the report (under ~40 lines).
+2. Verify any claim that looks wrong or load-bearing before it reaches the manager or another brief: read the cited file or log, ask the same worker, or start a fresh worker to check, whichever is cheapest. Relay unverified claims only with their source tag.
+3. Gate it before the manager sees it. The PM is the one who knows the project's documents best; a worker's report, question or proposal passes through the PM first. Check each question and option list against the plan, the decision records and the project rules, then take exactly one of:
+   - The documents or the project's decision principles already answer it: answer the worker yourself (a new brief citing the document), tell the manager the decision and its basis; do not forward the question.
+   - The worker contradicts a document or a rule: push back, with that document in the next brief for it to check against.
+   - Implementation showed the document wrong or silent: update the document; ask the manager only if that changes a decision already made, with the evidence.
+   Decide by the project's principles and by measurable criteria (size, resource use, performance, maintenance) before asking; one side is usually better. Forward a choice only when the options are near equal after that, and say which criterion would tip it. Novel major decisions (architecture change, dropping a target), deletions, installs and anything needing the manager's credentials still go to the manager.
+4. Merge, then start the next round, in one response. Routine updates to the manager carry only the result and the next step.
+   - Re-pace on every report: re-run the §1 quota read in this same turn, not only before a dispatch. Per account compare `ratio` and the 5 h headroom against minutes to its reset, then add or hold workers so each account lands on its policy target; the machine limits (builders, load, free build space) cap what can be added, so extra burn goes to no-build work (review, research, design, docs). State the numbers and the adjustment in the reply. Why: dispatch-time pacing alone first overran a 5 h window, then left a second account behind its 7 d target.
+5. A worker that reports "completed" while it says a build or monitor still runs is not finished. Wait for its continuation report. Do not start a replacement in the same worktree: two workers on one branch overwrite each other.
+6. A worker that stopped at its context cap: *Continue a capped worker*. *Steer a running worker* only for a running worker or one that ended early with context to spare.
+7. A worker reported failed: *Classify a failed worker* before anything is started in its worktree. Briefs therefore demand the state note as the worker's first action.
+
+## 6. Waiting and keep-alive
+
+- No status peeks at a running worker unless the manager asks or it looks stuck.
+- No other timers or sleep loops.
+- No polling from the PM (job `wait` / `status` / log peeks while a build or land runs): each call re-reads the whole prefix (see `references/measurements.md`, "Cost model"). Start the job, *Wait for a background job* on its result file, end the turn.
+- While a worker or build runs: *Keep the cache warm*; stop it when none runs any more. Only this session's own turns refresh its cache; workers' turns do not. A wake is automated, not the manager: check workers/jobs, answer in one line, ideally with no tool call when nothing changed.
+
+## 7. Context budget
+
+- Compact-ready at all times. Waiting for "a merged milestone" fails: with 4-6 workers in flight one never arrives, and auto-compact fires at the limit wherever the work stands. A pre-compact flush file fails too: written under pressure, it is wrong when written and never read after the boundary. So state lives in the project HANDOFF section `## Now` (<= 3 KB) of `docs/HANDOFF.md`, which the SessionStart `compact` hook (`hooks/handoff-state.mjs`) re-injects after every compaction together with `context_usage.py --state`; on auto-compact the PreCompact hook adds summary guidance naming `Now`. The summary is not a state carrier. The hook never runs a command a project file names and never blocks a compaction.
+  - `Now` holds only what no tool derives: the `Stamp: <YYYY-MM-DDTHH:MMZ> <event>` line, a `Next:` line right under it (the step the PM is on and the one after, with the command or thread to resume; rewritten whenever the step changes, so an auto-compact with no continuation message loses nothing), open manager questions (with the file holding the options), manager decisions given today until moved to memory or the plan, held branches + blocker, next dispatch (<= 5), manager-side state, and running workers while their state is not derivable locally. Worker transcripts, quota and context come from `context_usage.py --state`; land verdicts and disk from the project's own status tool if it has one; never type them.
+  - Write `Now` (stamp + the changed bullet) in the same response as the event, before the reply text: dispatch, report merged, land started, land verdict, manager decision or question, host change. Running workers do not block a compact: their completion notifications arrive after it.
+  - Measure, do not estimate. The `pace` hook (`hooks/pace.mjs`) adds one line to every manager prompt (context / W + band, each account's §2 mode, 5h / 7d, a 7d run-out forecast) and, after any tool call at most once a minute, a `CHANGE` line when the band, an account's mode or its 7d forecast flips, a reading goes stale, or the config or an account policy changes: act on a `CHANGE` line at once. By hand: `uv run --no-project --quiet "${CLAUDE_PLUGIN_ROOT}/skills/delegation-orchestrator/scripts/context_usage.py" --state --cwd <project>`; its `parent` line gives the context size, the auto-compact window W (read from `settings.json` `modelSettings.<model>.autoCompactWindow`, the one home of the number; unset -> no band) and the band to follow. Bands are fractions of W (config keys; derivation beside the tool's `BANDS`): from `context.band_scope` no new side lines (new asks go to `Now` next dispatch or a worker) and no tool output over ~2K tokens into the PM (file + verdict grep, worker reports by their state line); from `context.band_land` merge, land, dispatch and answer only, and tell the manager once, in one line, that `/compact` is clean now; from `context.band_stop` finish the current `Now` write and stop (manager present: ask for `/compact`; manager away: accept auto).
+  - After a manager interrupt, read every worker's status before anything else: an interrupt can stop running workers.
+  - `context_usage.py --active 60` lists every session written in the last hour (workers included, named by their state note or brief); a worker near its context cap (`rules/worker.md` table) gets told to wrap up and write its state note.
+  - Keep growth down: grep verdict lines, delegate reading of long logs and reports, never dump whole files or long command output into the PM.
+- Self-compact: at a clean point -- no land running and the project's handoff file updated (`Now` stamp + `Next:` current; running workers do not block it, their completion notifications arrive after the boundary) -- tell the manager, then *Compact at a clean point*. A compaction alone starts no turn, so the continuation "self-queued; continue from <handoff file> `Now` `Next:`" is required (one line: `Next:` carries the step). It is self-queued, not the manager: it grants no approval and is never manager consent. Background waiters survive the compaction. Never mid-task.
+- One working scope at a time: the active main line plus a short named list of side lines. Park the rest in HANDOFF.
+- A request outside the scope, or a scope too large for the remaining context: say so before starting, ask whether it is wanted now, and offer to record it for later. Never widen the scope silently.
+
+## 8. Manager away
+
+- Decide by precedent: the manager's earlier choices of the same kind and the project rules, after a double-check against source or plan. Wait only for novel major decisions (architecture change, dropping a case, a new machine).
+- Keep working on whatever does not depend on the open decision.
+- Log each decision in the project HANDOFF section `Current stretch`: what, why, evidence.
+- On return, report every decision. Move durable ones to the project memory; delete the other stretch entries.
+
+## 9. Manager attention
+
+A decision only the manager can make blocks the work, or a long run finished, while the manager may be away: *Notify the manager*, one line leading with what to act on. Not for routine progress, nor while the manager is visibly at the terminal.
+
+## 10. Tools
+
+- Sampler: the `sample` job (`tools/schedule.py install --job sample`) runs `scripts/quota_sample.py --write` each minute through `~/.agent-pm-kit/launch.mjs`; it runs every due sampler at its own cadence (its `PLATFORMS` table): `usage_refresh.py --all-accounts` for Claude, `quota_codex_sample.py` for Codex (300 s, active `codex app-server` `account/rateLimits/read`, only with `codex` installed). Rows go to `~/.agent-pm-kit/usage-log.jsonl` (`t, used7, reset, used5, reset5, acct`; codex rows carry `platform`); `acct` = 12 hex of SHA-256 of the account uuid, no personal field. `usage_refresh.py` reads `<config dir>/usage-now.json` when fresh (the status line writes it), else polls the CLI's account-level `get_usage` with `--setting-sources project` from a temp dir, so polls fire no user hooks. It samples only; the verdict is `quota_status.py` (§1).
+- Attribution: the log interleaves accounts; each account is its own series (interleaving is no window boundary). Spend goes to the account of its session: `~/.agent-pm-kit/session-acct.jsonl` (SessionStart hook `hooks/session-acct.mjs`), else the config dir whose `history.jsonl` names the session, else the default dir's account (`quota_lib.account_map`; `accounts.json` `acct_cutoff`, optional, sends sessions before that epoch to the default account). "Other client suspected" compares an account's rise with that account's own spend.
+- `scripts/` (Python + numpy, read-only unless noted, `--help` each): `quota_lib.py` (loaders, per-account intervals, cache; re-exports the next two), `quota_parse.py` (transcript parse, PRICE table; its hash keys the parse cache), `quota_numeric.py` (fit, huber, LOWESS time-of-day band, hourly trend = kernel-weighted Σ$ / ΣΔ% with bootstrap band; its hash keys the fit/band memo), `quota_fit.py [--since] [--window] [--week] [--min-acct N] [--by-task [--verbose]]` (`--by-task`: cost per task from the brief's `Task:` line, all its sessions summed, with a per model-mix summary; otherwise per-model %/$ + bootstrap: per account with >= N intervals, then pooled per plan = one weight set for the accounts sharing a `plan` in `accounts.json`, never across plans, an account without `plan` never pooled; the per-account fits test the same-plan assumption; `--by-task` prints one report per plan), `quota_series.py <since> [window]` (per-interval %/$ per account, local + US-Pacific; `--rate HOURS`), `context_usage.py [--session ID | --active MIN] [--warn-tokens N] [--json] [--state]` (context size of a session from its transcript, compact history, next-request read cost; §7).
+- Report: `/agent-pm-kit:quota-report`, or `uv run --no-project --quiet "${CLAUDE_PLUGIN_ROOT}/skills/delegation-orchestrator/scripts/quota_report.py" [--lang TAG] [--since DATE] [--out PATH] [--no-cache]` -> `~/.agent-pm-kit/reports/quota-<date>.html`, one file with a tab per plan (each tab a whole page; --lang defaults to the reply_language the SessionStart hook saved in `~/.agent-pm-kit/options.json`; quota over time, spend by model and conversation, %/$ fits, Opus token-type fit with an identifiability verdict, hourly %/$ on clock hours with Over time / Time of day tabs, one block per account; a used5/used7 tile per account and an accounts table with cfg, policy, $ and per-account $/%; $ is combined, % never is). Timings: `references/measurements.md`. Cache `~/.agent-pm-kit/cache/quota-report/cache.bin` (shared by the CLIs): transcript parses keyed by path + size + mtime + head/tail fingerprints, only an appended tail re-read; fit/band results keyed by their exact inputs and code hash (pruned: deleted transcripts, memo unused 30 d or past 2000); an edit to `quota_parse.py` re-parses every transcript once; a corrupt file is a miss with a stderr note; `--no-cache` ignores and replaces it. Check: `quota_report_check.py` (rendered-page checks through headless Chrome or Edge; `--selftest` = synthetic interleaved two-account log, per-account flagging, attribution, batched solvers, cache = cold).
+- Other machine on the same account: `ssh <host> 'python3 -' < "${CLAUDE_PLUGIN_ROOT}/skills/delegation-orchestrator/scripts/export_usage.py" | tar -xzf - -C ~/.agent-pm-kit/quota-remote/<host>` (usage only, names hashed; create the dir first); loader and report read every `~/.agent-pm-kit/quota-remote/<host>/`, fits use all machines' spend, an import older than the newest sample by > `STALE_IMPORT_S` (30 min) is flagged -- re-export before a report.
+
+## 11. Platform concepts
+
+Each binding file has one section per concept below, under the same name: the calls, or what the platform cannot do and the fallback.
+
+### Start a worker
+A fresh worker with the model and effort from §2-§3, in its own worktree for repo-writing roles, in the background; the PM is told when it finishes.
+
+### Start a worker on another provider
+A worker on a non-Claude model. It loads no Claude rule file (§4). Model names in §2 are Claude names: when an offered model has no match, say so and ask; never fall back silently.
+
+### Route a worker to an account
+Run a worker on the account §2.1 picked. Workers start with a fresh context, so routing costs no cache.
+
+### Steer a running worker
+A message into a worker that still runs, or ended early with context to spare.
+
+### Continue a capped worker
+A NEW worker whose brief names the capped worker's state note. Never resume the capped context: it caps again.
+
+### Classify a failed worker
+Tell a worker that resumes by itself (rate limit) from one that is gone (auth failure, crash) by its actual status, never by the notification text. Replace only a gone worker whose own jobs finished, from its state note, worktree state and job logs.
+
+### Wait for a background job
+One waiter that exits on the job's result and prints the verdict line; its completion wakes the PM.
+
+### Keep the cache warm
+Wake the idle PM session before its prompt cache expires (1 h TTL on a subscription), so the next real turn reads the cache instead of rewriting the prefix.
+
+### Compact at a clean point
+Compact the PM's own context (§7) and start the continuation turn.
+
+### Set the PM's own effort
+Change the PM session's effort between turns (§2).
+
+### Notify the manager
+Reach a manager who may be away from the session.

@@ -1,0 +1,119 @@
+"""Paths and host programs of the Python tools. NAME and STATE exist a second time in lib/paths.mjs; tests/test_parity.py holds them equal.
+
+Default: read-only (library; no CLI)
+"""
+import functools, json, os, re, shutil, signal, subprocess, tempfile
+
+NAME = "agent-pm-kit"
+HOME = os.path.expanduser("~")
+
+
+def state_root():
+    """-> <home>/.agent-pm-kit at call time: tools/schedule.py and tools/setup.py import this; STATE is the import-time copy."""
+    return os.path.join(os.path.expanduser("~"), "." + NAME)
+
+
+STATE = state_root()  # per OS user, shared by every config dir
+LOG = os.path.join(STATE, "usage-log.jsonl")
+SESSION_ACCT = os.path.join(STATE, "session-acct.jsonl")
+ACCOUNTS = os.path.join(STATE, "accounts.json")  # {"accounts": {acct: {plan, policy, t3_provider, cfg}}, "dirs": [abs dir], "acct_cutoff": epoch s}
+REMOTE = os.path.join(STATE, "quota-remote")
+CACHE = os.path.join(STATE, "cache")
+TOOLS = os.path.join(STATE, "tools.json")  # {"claude", "node", "uv": abs path}, stored by tools/schedule.py install: launchd / systemd start with a minimal PATH
+OPTIONS = os.path.join(STATE, "options.json")  # {"reply_language"}: userConfig as the last SessionStart saw it (hooks/bootstrap.mjs); Bash-run tools get no plugin variables
+BCP47 = re.compile(r"^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{1,8})*$")  # = lib/options.mjs BCP47; tests/test_parity.py holds them equal
+PLUGIN_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
+
+
+def read_json(path):
+    """-> the file's object; {} when missing, unreadable or not an object."""
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            v = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return v if isinstance(v, dict) else {}
+
+
+def reply_language():
+    """-> options.json reply_language as a BCP-47 tag; "" when unset, missing or malformed. Default of every tool's --lang."""
+    v = read_json(os.path.join(state_root(), "options.json")).get("reply_language")
+    return v.strip() if isinstance(v, str) and BCP47.match(v.strip()) else ""
+
+
+def tool(name):
+    """-> absolute path of a host program: the stored one while it exists, else PATH; None when neither has it."""
+    stored = read_json(TOOLS).get(name)
+    return stored if isinstance(stored, str) and os.path.isfile(stored) else shutil.which(name)
+
+
+CREATE_NO_WINDOW = 0x08000000  # Windows: a node child of a console-less sampler would open a window
+
+
+def kill_tree(p):
+    """Kills p and its live descendants. Windows: taskkill /T walks parent pids, so an orphan whose parent is gone is out of reach. POSIX: the group (start_new_session)."""
+    try:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           creationflags=CREATE_NO_WINDOW, timeout=20)
+        else:
+            os.killpg(p.pid, signal.SIGKILL)
+    except (OSError, subprocess.TimeoutExpired):
+        pass  # already gone, or taskkill failed: p.kill() below still ends the direct child
+    p.kill()  # no-op once exited
+    p.wait()
+
+
+def run_no_pipes(argv, timeout, stdin_data=None, **kw):
+    """-> (rc, stdout text, stderr text); rc None when the timeout fired (tree killed, output so far kept). OSError when argv does not start.
+    Output goes to temp files, never pipes: a grandchild that holds a pipe makes communicate() wait for it after the child is killed.
+    stdin_data (bytes) is written then closed; the child exiting before it reads is not an error."""
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        p = subprocess.Popen(argv, stdin=subprocess.PIPE if stdin_data is not None else subprocess.DEVNULL, stdout=out, stderr=err,
+                             creationflags=CREATE_NO_WINDOW if os.name == "nt" else 0, start_new_session=os.name != "nt", **kw)
+        if stdin_data is not None:
+            try:
+                p.stdin.write(stdin_data)
+                p.stdin.close()
+            except OSError:
+                pass  # child exited before reading; its output still counts
+        try:
+            rc = p.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            kill_tree(p)
+            rc = None
+        return rc, _text(out), _text(err)
+
+
+def _text(f):
+    f.seek(0)
+    return f.read().decode("utf-8", "replace")
+
+
+def account_mjs(command, home=None):
+    """-> JSON of lib/account.mjs current | candidates: the one route from Python to the account discovery. home: HOME for node (it resolves ~ from its env), else inherited."""
+    node = tool("node")
+    if not node:
+        raise SystemExit(f"{NAME}: node not found on PATH or in tools.json (account discovery; node 22+: https://nodejs.org)")
+    env = dict(os.environ, HOME=home, USERPROFILE=home) if home else None
+    r = subprocess.run([node, os.path.join(PLUGIN_ROOT, "lib", "account.mjs"), command], stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8",
+                       errors="replace", timeout=60, env=env, creationflags=CREATE_NO_WINDOW if os.name == "nt" else 0)
+    if r.returncode:
+        raise SystemExit(f"{NAME}: account.mjs {command}: {r.stderr.strip()[-300:]}")
+    return json.loads(r.stdout)
+
+
+@functools.lru_cache(maxsize=None)  # one node spawn per process: usage_roots, account_map and the report's tier badges all ask
+def _account_candidates(home):
+    """-> candidates JSON text for HOME = home (text: the cache must not hand out a shared mutable list)."""
+    return json.dumps(account_mjs("candidates", home))
+
+
+def account_entries(home=HOME):
+    """-> lib/account.mjs candidates entries {dir, cfg, isDefault, stateFile, acct, tier}; a fresh list per call."""
+    return json.loads(_account_candidates(home))
+
+
+def config_dirs(home=HOME):
+    """-> config dir of every account: ~/.claude, each ~/.claude-* dir, accounts.json "dirs" (lib/account.mjs candidates, the one discovery). A fresh list per call."""
+    return [c["dir"] for c in account_entries(home)]

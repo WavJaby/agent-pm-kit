@@ -1,0 +1,2 @@
+* * * * * PATH=/usr/bin:/home/runner/.local/bin:/usr/local/bin:/bin /usr/bin/node /home/runner/.agent-pm-kit/launch.mjs sample --write
+*/4 * * * * PATH=/usr/bin:/home/runner/.local/bin:/usr/local/bin:/bin /usr/bin/node /home/runner/.agent-pm-kit/launch.mjs keepalive tick

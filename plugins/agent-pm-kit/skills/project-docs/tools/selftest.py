@@ -1,0 +1,558 @@
+#!/usr/bin/env python
+# /// script
+# requires-python = ">=3.11"
+# ///
+"""Exercise the whole hidden-note lifecycle in a throwaway git repository.
+
+Every case here is a defect that was found by hand, once, and would have shipped silently:
+markers swallowed by the first one in a docstring, a tool's `Default:` deleted by the strip
+that removed the note above it, a note on a private symbol coming back as an orphan and
+blocking the write, the stub tree itself landing in the first commit. A mechanism whose
+failures are all quiet needs a suite more than most.
+
+It builds a fresh project in a temp directory and drives the real entry points -- `uv run
+notes.py`, `git commit` -- rather than importing anything, because the failures being guarded
+against live in the wiring: what stubgen emits, what git stages, what the shim execs.
+
+Nothing outside the temp directory is read or written; the current project is untouched.
+
+Default: read-only
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+TOOLS = Path(__file__).resolve().parent
+FAILURES: list[str] = []
+VERBOSE = False
+
+
+def run(args: list[str], cwd: Path, check: bool = False) -> subprocess.CompletedProcess:
+    p = subprocess.run(args, cwd=cwd, capture_output=True, text=True)
+    if VERBOSE:
+        print(f"    $ {' '.join(args[:3])} ... -> {p.returncode}")
+    if check and p.returncode != 0:
+        raise SystemExit(f"setup command failed: {args}\n{p.stdout}\n{p.stderr}")
+    return p
+
+
+def tool(name: str, *args: str, cwd: Path) -> subprocess.CompletedProcess:
+    return run(["uv", "run", str(TOOLS / name), *args], cwd)
+
+
+def check(name: str, condition: bool, detail: str = "") -> None:
+    print(f"  {'PASS' if condition else 'FAIL'}  {name}")
+    if not condition:
+        FAILURES.append(f"{name}{(': ' + detail) if detail else ''}")
+        if detail:
+            print(f"        {detail}")
+
+
+def new_project(root: Path) -> None:
+    """A minimal project: git, a package, one annotated function."""
+    (root / "src" / "demo").mkdir(parents=True)
+    (root / "pyproject.toml").write_text('[project]\nname = "demo"\n', encoding="utf-8")
+    run(["git", "init", "-q", "."], root, check=True)
+    run(["git", "config", "user.email", "t@example.com"], root, check=True)
+    run(["git", "config", "user.name", "t"], root, check=True)
+
+
+SOURCE = '''"""What the module does.
+
+@@ module-level note: measured 41.2 ms on the reference host
+"""
+
+# Declared on purpose: `__all__` is what makes stubgen omit `_private` even under
+# --include-private, and it omits functions while keeping private classes.
+__all__ = ["WINDOW", "widen", "Reader", "Config"]
+
+from dataclasses import dataclass
+
+WINDOW: int = 4096
+"""What the constant is.
+
+@@ attribute note
+"""
+
+
+def widen(x: int) -> int:
+    """Return the widened value.
+
+    @@ first note about widen
+    @@ second note about widen
+    """
+    return x * 2
+
+
+def _private(x: int) -> int:
+    """Internal helper.
+
+    @@ a note on a private symbol
+    """
+    return x
+
+
+class Reader:
+    """Reads."""
+
+    def read(self) -> int:
+        """Read one.
+
+        @@ a note on a method
+        """
+        return 1
+
+    @property
+    def size(self) -> int:
+        """How many are readable.
+
+        @@ a note on a property
+        """
+        return 2
+
+
+@dataclass
+class Config:
+    """Settings."""
+
+    flag: bool = False
+    """Whether to flag.
+
+    @@ a note on a defaulted field
+    """
+'''
+
+TOOL_SOURCE = '''#!/usr/bin/env python
+"""A demo command-line tool.
+
+@@ a trap about this tool
+
+Default: dry-run
+"""
+import argparse
+
+
+def main() -> int:
+    p = argparse.ArgumentParser()
+    p.add_argument("--execute", action="store_true")
+    p.parse_args()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+'''
+
+
+JAVA_SOURCE = '''/**
+ * File-level Javadoc.
+ * @@ file note: reads the telemetry table
+ */
+package demo;
+
+import java.util.List;
+
+/**
+ * A Thing does things.
+ *
+ * @@ class note: the cache is per-request
+ */
+@Service
+public class Thing<T> extends Base {
+    /** Upper bound. @@ mid-line is prose, not a marker */
+    private static final int MAX = 3, MIN = 1;
+
+    /** @@ pure note on a field */
+    @Autowired
+    private Base base;
+
+    @Override
+    public List<String> run(int a, java.util.Map<String, T> b) {
+        return null;
+    }
+
+    /**
+     * Overload.
+     * @@ the no-arg form is what the scheduler calls
+     * @@replace second marker replaces the first
+     */
+    public void run() {
+        int x = 1;
+        int y = 2;
+    }
+
+    Thing(int x) {}
+
+    static class Inner {
+        /**
+         * Human text stays.
+         * @@ tried int here, overflowed
+         */
+        void g() {}
+    }
+
+    enum E { /** @@ A is the default */ A, B; void h() {} }
+
+    record R(int x, String y) { R { } }
+}
+'''
+
+
+def java_leg(root: Path) -> None:
+    """The same lifecycle through the Java backend: Javadoc markers, a `.java` skeleton stub, stale/lost/stranded, a rename carried across."""
+    src_dir = root / "src" / "main" / "java" / "demo"
+    src_dir.mkdir(parents=True)
+    src = src_dir / "Thing.java"
+    src.write_text(JAVA_SOURCE, encoding="utf-8")
+    N = "notes.py"
+
+    print("\njava: extraction")
+    dry = tool(N, "extract", cwd=root)
+    seen = [line.split()[1] for line in dry.stdout.splitlines() if line.startswith(("append", "replace"))]
+    check("every Javadoc marker is seen, and only markers", len(seen) == 7 and "Thing.MAX" not in "".join(seen), dry.stdout)
+    check("an overloaded method is keyed by its parameter types", any(s.endswith(".run()") for s in seen), str(seen))
+    check("a same-line Javadoc on an enum constant is seen", any(s.endswith(".E.A") for s in seen), str(seen))
+    check("java markers count as pending", tool(N, "pending", cwd=root).returncode == 1)
+    written = tool(N, "extract", "--write", cwd=root)
+    check("java extraction writes without orphans", "0 orphaned" in written.stdout, written.stdout + written.stderr)
+    stub_path = root / "docs" / "hidden-note" / "src" / "main" / "java" / "demo" / "Thing.java"
+    check("the java stub mirrors the repository with its own suffix", stub_path.is_file(), str(list((root / "docs").rglob("*"))))
+    stub = stub_path.read_text(encoding="utf-8") if stub_path.is_file() else ""
+    check("the stub is a signatures-only skeleton", "public void run();" in stub and "int x = 1" not in stub, stub)
+    check("a replaced note keeps only the replacement", "second marker replaces" in stub and "scheduler" not in stub, stub)
+    check("a note on a same-line enum constant survives", "A is the default" in stub, stub)
+    check("a note on a nested class method survives", "tried int here" in stub, stub)
+    check("the file-level note sits before `package`", stub.index("file note") < stub.index("package demo;"), stub)
+    after = src.read_text(encoding="utf-8")
+    check("the java source keeps its human Javadoc", "Human text stays." in after and "A Thing does things." in after, after)
+    check("a Javadoc that was only a note is gone, code intact", "/** @@" not in after and "private Base base;" in after and "enum E { A, B;" in after, after)
+    check("mid-line `@@` is left as prose", "mid-line is prose" in after, after)
+    check("nothing is pending once extracted; prose `@@` does not count", tool(N, "pending", cwd=root).returncode == 0)
+
+    print("\njava: drift")
+    body = after.replace("int y = 2;", "int y = 3;").replace("private Base base;", "private Base core;")
+    src.write_text(body, encoding="utf-8")
+    stale = tool(N, "stale", cwd=root).stdout
+    check("an edited body reports STALE", "STALE   src.main.java.demo.Thing.Thing.run()" in stale, stale)
+    check("a renamed field reports LOST", "LOST    src.main.java.demo.Thing.Thing.base" in stale, stale)
+    tool(N, "ok", "--all", "--write", cwd=root)
+    tool(N, "move", "src.main.java.demo.Thing.Thing.base", "src.main.java.demo.Thing.Thing.core", "--write", cwd=root)
+    check("ok + move clear the report", "0 stale, 0 lost, 0 stranded" in tool(N, "stale", cwd=root).stdout)
+
+    run(["git", "add", "-A"], root, check=True)
+    run(["git", "commit", "-qm", "java"], root, check=True)
+    (src_dir / "util").mkdir()
+    run(["git", "mv", "src/main/java/demo/Thing.java", "src/main/java/demo/util/Thing2.java"], root, check=True)
+    stale = tool(N, "stale", cwd=root).stdout
+    check("a moved file reports STRANDED with a git proposal", "STRANDED src.main.java.demo.Thing" in stale and "git: staged file rename" in stale, stale)
+    accepted = tool(N, "renames", "--accept", "--write", cwd=root).stdout
+    # 7 markers, 6 notes: `@@replace` folded two markers on `run()` into one note.
+    check("accepting the proposal carries every note", "6 notes re-homed" in accepted, accepted)
+    check("the old stub is retired", not stub_path.exists() and "0 stranded" in tool(N, "stale", cwd=root).stdout)
+
+
+def docs_move_leg(tmp: Path) -> None:
+    """A directory move that also changes depth, cited from outside and from inside itself."""
+    print("\ndocs_move: a directory, one level deeper")
+    root = tmp / "docs-proj"
+    (root / "docs" / "plan" / "topic" / "evidence").mkdir(parents=True)
+    (root / "private").mkdir()
+    (root / "private" / "x.json").write_text("{}", encoding="utf-8")
+    (root / "docs" / "HANDOFF.md").write_text(
+        "Plan: [topic](plan/topic/README.md), evidence `docs/plan/topic/evidence/e.md`.\n", encoding="utf-8")
+    readme = root / "docs" / "plan" / "topic" / "README.md"
+    readme.write_text(
+        "See [evidence](./evidence/e.md) and [sibling](evidence/e.md). Uses `.worktreeinclude` and `.md` files.\n"
+        "Back to [handoff](../../HANDOFF.md). Raw [data](../../../private/x.json). Self `docs/plan/topic/README.md`.\n",
+        encoding="utf-8")
+    (root / "docs" / "plan" / "topic" / "evidence" / "e.md").write_text("Up [readme](../README.md).\n", encoding="utf-8")
+    run(["git", "init", "-q"], root, check=True)
+    out = tool("docs_move.py", "--write", "plan/topic:archive/old/topic", cwd=root)
+    moved = root / "docs" / "archive" / "old" / "topic"
+    text = (moved / "README.md").read_text(encoding="utf-8") if (moved / "README.md").is_file() else ""
+    handoff = (root / "docs" / "HANDOFF.md").read_text(encoding="utf-8")
+    check("the directory moved", (moved / "evidence" / "e.md").is_file(), out.stdout + out.stderr)
+    # rel(old) from a file inside the moved directory is ".", and a "." prefix matched every
+    # `.dotfile` token and every `./x` link -- 20 corrupted references in one real archive move.
+    check("a `.dotfile` token inside the directory is not a path", "`.worktreeinclude`" in text and "`.md`" in text, text)
+    check("an internal relative link stays as written", "](./evidence/e.md)" in text and "](evidence/e.md)" in text, text)
+    check("an outbound link follows the new depth", "](../../../HANDOFF.md)" in text, text)
+    check("an outbound link to a non-doc file follows too", "](../../../../private/x.json)" in text, text)
+    check("an absolute self-reference is rewritten", "`docs/archive/old/topic/README.md`" in text, text)
+    check("a file inside links back unchanged", "](../README.md)" in (moved / "evidence" / "e.md").read_text(encoding="utf-8"))
+    check("inbound references are rewritten", "](archive/old/topic/README.md)" in handoff
+          and "`docs/archive/old/topic/evidence/e.md`" in handoff, handoff)
+
+    print("\ndocs_drift: an unreadable directory among the sources")
+    # Python 3.11's Path.rglob raises on a dangling junction/symlink (a broken package-cache entry did it) and took the whole
+    # drift run down; 3.13 skips it. Pinned to 3.11, the floor the tool declares, so this check can fire at all.
+    (root / "scripts").mkdir()
+    (root / "scripts" / "tool.py").write_text("def kept(): pass\n", encoding="utf-8")
+    (root / "gone").mkdir()
+    link = root / "scripts" / "broken"
+    made = run(["cmd", "/c", "mklink", "/J", str(link), str(root / "gone")], root) if os.name == "nt" else None
+    if os.name != "nt":
+        os.symlink(root / "gone", link, target_is_directory=True)
+    (root / "gone").rmdir()
+    check("the dangling link exists", os.path.lexists(link), "" if made is None else made.stdout + made.stderr)
+    drift = run(["uv", "run", "--python", "3.11", str(TOOLS / "docs_drift.py"), "--only", "stale-symbol"], root)
+    check("drift survives it", "Traceback" not in drift.stderr and drift.returncode in (0, 1), drift.stderr[-800:])
+
+
+def docs_drift_external_leg(tmp: Path) -> None:
+    """A name outside the corpus resolves from a declared external root, root-relative, and from no other place."""
+    print("\ndocs_drift: external roots")
+    root = tmp / "ext-proj"
+    (root / "docs" / "memory").mkdir(parents=True)
+    (root / "pyproject.toml").write_text('[project]\nname = "ext"\n', encoding="utf-8")
+    ext, other = tmp / "ext-root", tmp / "other-root"
+    (ext / "tooling").mkdir(parents=True)
+    other.mkdir()
+    (ext / "AGENTS.md").write_text("rules\n", encoding="utf-8")
+    (ext / "tooling" / "flaky.md").write_text("flaky\n", encoding="utf-8")
+    (other / "only-flag.md").write_text("flag\n", encoding="utf-8")
+    (root / "docs" / "memory" / "M1.md").write_text(
+        "Rules in `AGENTS.md`. Link [flaky](tooling/flaky.md) and mention `tooling/flaky.md`.\n"
+        "Bare `flaky.md` is not searched for under a root. Shorthand `state/x.md`, a file nowhere `nowhere.md`,\n"
+        "and a flag-only name `only-flag.md`.\n",
+        encoding="utf-8")
+
+    def drift(*extra: str) -> str:
+        p = tool("docs_drift.py", "--only", "dangling", *extra, cwd=root)
+        return p.stdout + p.stderr
+
+    bare = drift()
+    check("without a root, names outside the corpus are dangling",
+          "names `AGENTS.md`" in bare and "names `tooling/flaky.md`" in bare, bare)
+    # Every "not reported" below also requires the check to have run: a usage error prints no names at all.
+    flagged = drift("--external-root", str(ext))
+    check("a root-relative name resolves from its root, as a link or in backticks",
+          "=== dangling:" in flagged and "AGENTS.md" not in flagged and "tooling/flaky.md" not in flagged, flagged)
+    check("a bare name is not searched for under a root",
+          "names `flaky.md`" in flagged, flagged)
+    check("a shorthand and an absent file stay dangling",
+          "`state/x.md`" in flagged and "`nowhere.md`" in flagged, flagged)
+    (root / "docs" / ".external-roots").write_text(f"# declared once for the corpus\n\n{ext}\n", encoding="utf-8")
+    declared = drift()
+    check("docs/.external-roots declares the same root without a flag",
+          "=== dangling:" in declared and "AGENTS.md" not in declared and "tooling/flaky.md" not in declared, declared)
+    both = drift("--external-root", str(other))
+    check("a flag adds to the declared roots",
+          "=== dangling:" in both and "AGENTS.md" not in both and "only-flag.md" not in both, both)
+    missing = drift("--external-root", str(tmp / "no-such-root"))
+    check("a root that is not a directory is reported, not skipped", "is not a directory" in missing, missing)
+
+
+def docs_drift_archive_leg(tmp: Path) -> None:
+    """`kind: archive` exempts a document as a source from dangling and duplicate-id; a live copy of its text is still judged."""
+    print("\ndocs_drift: archive exemption")
+    root = tmp / "archive-proj"
+    (root / "docs" / "archive").mkdir(parents=True)
+    (root / "pyproject.toml").write_text('[project]\nname = "arch"\n', encoding="utf-8")
+    body = "Names `gone.md`, links [gone](gone-link.md).\n\n## R1 first\n\n## R1 second\n"
+    (root / "docs" / "archive" / "old.md").write_text(
+        "---\nkind: archive\none_line: Retired plan kept as history\n---\n\n" + body, encoding="utf-8")
+    (root / "docs" / "live.md").write_text(
+        "---\nkind: durable-decision\none_line: Live copy of the same text\n---\n\n" + body
+        + "A live link into the archive still resolves: [old](archive/old.md).\n", encoding="utf-8")
+    p = tool("docs_drift.py", "--only", "dangling", "--only", "duplicate-id", cwd=root)
+    text = p.stdout + p.stderr
+    # The live copy is the control: it proves the checks ran over this text, so the silence below is the exemption.
+    check("a live document's dangling names are still reported",
+          "live.md: names `gone.md`" in text and "live.md: links to `gone-link.md`" in text, text)
+    check("a live document's repeated section id is still reported", "live.md: section id `R1`" in text, text)
+    check("an archive document reports no dangling name and no repeated id", "archive/old.md" not in text, text)
+    check("a live link into an archive document still resolves", "links to `archive/old.md`" not in text, text)
+
+
+def main() -> int:
+    global VERBOSE
+    ap = argparse.ArgumentParser(description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("-v", "--verbose", action="store_true", help="echo each command")
+    ap.add_argument("--keep", action="store_true", help="leave the temp project in place")
+    args = ap.parse_args()
+    VERBOSE = args.verbose
+
+    tmp = Path(tempfile.mkdtemp(prefix="project-docs-selftest-"))
+    root = tmp / "proj"
+    root.mkdir()
+    try:
+        # The shim execs the plugin launcher in $HOME/.agent-pm-kit, which a session start fills. A throwaway home filled the same way keeps the gate runnable here and the real home untouched.
+        home = tmp / "home"
+        home.mkdir()
+        os.environ["HOME"] = os.environ["USERPROFILE"] = str(home)
+        run(["node", str(TOOLS.parents[2] / "hooks" / "bootstrap.mjs")], tmp, check=True)
+        new_project(root)
+        (root / "src" / "demo" / "thing.py").write_text(SOURCE, encoding="utf-8")
+        (root / "src" / "demo" / "cli.py").write_text(TOOL_SOURCE, encoding="utf-8")
+
+        print("\ninstall")
+        out = tool("git_hooks.py", "--init", cwd=root).stdout
+        hook = root / ".git" / "hooks" / "pre-commit"
+        check("the shim is installed", hook.is_file() and "pre-commit-shim" in hook.read_text())
+        check("the shim execs the launcher, it is not a copy",
+              hook.is_file() and "exec" in hook.read_text() and len(hook.read_text()) < 600)
+        # A fresh project has no reason to ignore a directory it has never seen, and the stub
+        # tree is the agent-facing half in full -- committing it defeats the entire mechanism.
+        check("the notes tree is gitignored", "docs/hidden-note/" in
+              (root / ".gitignore").read_text(encoding="utf-8"), out)
+        check("state reports ok", "ok" in tool("git_hooks.py", cwd=root).stdout)
+
+        print("\nthe gate")
+        run(["git", "add", "-A"], root, check=True)
+        commit = run(["git", "commit", "-m", "with notes"], root)
+        check("a commit carrying an unextracted note is refused", commit.returncode != 0)
+        check("HEAD did not move", run(["git", "log", "--oneline"], root).returncode != 0)
+        amend = run(["git", "commit", "-a", "-m", "via -a"], root)
+        check("`git commit -a` is refused too", amend.returncode != 0)
+        bypass = run(["git", "commit", "-m", "bypass", "--no-verify"], root)
+        check("`--no-verify` bypasses, as documented", bypass.returncode == 0)
+        run(["git", "reset", "-q", "--hard", "HEAD~1"], root)
+        (root / "src" / "demo" / "thing.py").write_text(SOURCE, encoding="utf-8")
+        (root / "src" / "demo" / "cli.py").write_text(TOOL_SOURCE, encoding="utf-8")
+
+        print("\nextraction")
+        extract = tool("notes.py", "extract", cwd=root)
+        seen = sum(1 for line in extract.stdout.splitlines() if line.startswith("append"))
+        # Every marker, not just the first in each docstring: reading only the first left the
+        # rest inside its text as a literal `@@`, and 9 of 25 notes were lost that way.
+        check("every marker in a docstring is seen", seen == 9, f"saw {seen} of 9\n{extract.stdout}")
+        written = tool("notes.py", "extract", "--write", cwd=root)
+        check("extraction writes without orphans", "orphaned" in written.stdout
+              and "0 orphaned" in written.stdout, written.stdout + written.stderr)
+
+        stub_dir = root / "docs" / "hidden-note" / "src" / "demo"
+        check("the tree mirrors the repository", (stub_dir / "thing.pyi").is_file(),
+              str(list(root.rglob("*.pyi"))))
+        stub = (stub_dir / "thing.pyi").read_text(encoding="utf-8") if (stub_dir / "thing.pyi").is_file() else ""
+        # stubgen drops `_`-prefixed members unless asked; a note on one then has no home and
+        # comes back as an orphan, which blocks the write. Private code is where traps live.
+        check("a note on a private symbol survives", "_private" in stub, stub)
+        check("a note on an attribute survives", "attribute note" in stub, stub)
+        check("a note on a method survives", "a note on a method" in stub, stub)
+        # griffe calls a `@property` an attribute while the stub text still has it as a `def`.
+        # Placed as an attribute, the docstring lands at the def's own indent with the `: ...`
+        # stripped -- the stub stops parsing and the write is refused for the whole file.
+        check("a note on a property survives", "a note on a property" in stub, stub)
+        # stubgen writes a defaulted field as `flag: bool = ...`. Those three characters are a
+        # DEFAULT, not a body: stripping them the way a `def`'s body is stripped leaves
+        # `flag: bool =`, the stub stops parsing, and the whole file's write is refused.
+        check("a note on a defaulted field survives", "a note on a defaulted field" in stub, stub)
+
+        source = (root / "src" / "demo" / "thing.py").read_text(encoding="utf-8")
+        check("the source keeps its human docstrings", "Return the widened value." in source)
+        check("the source keeps no notes", "@@" not in source, source)
+        tool_src = (root / "src" / "demo" / "cli.py").read_text(encoding="utf-8")
+        # The strip removes the note's lines; the declaration sits after it and must survive,
+        # or a tool silently loses the one line that says whether running it is safe.
+        check("a tool's `Default:` survives the strip", "Default: dry-run" in tool_src, tool_src)
+        check("the inventory still passes",
+              tool("tool_inventory.py", "--check", cwd=root).returncode == 0)
+
+        print("\nafter extraction")
+        check("nothing is pending", tool("notes.py", "pending", cwd=root).returncode == 0)
+        run(["git", "add", "-A"], root, check=True)
+        clean = run(["git", "commit", "-m", "clean"], root)
+        check("a commit without notes is allowed", clean.returncode == 0,
+              clean.stdout + clean.stderr)
+        tracked = run(["git", "ls-files"], root).stdout.split()
+        check("the stub tree is not tracked",
+              not any(t.startswith("docs/") for t in tracked), str(tracked))
+        grep = run(["git", "grep", "-q", "module-level note", "HEAD"], root)
+        check("no note text reached the repository", grep.returncode != 0)
+
+        java_leg(root)
+        docs_move_leg(tmp)
+        docs_drift_external_leg(tmp)
+        docs_drift_archive_leg(tmp)
+
+        print("\nthe instruction file's flags")
+        # Two ways to name a flag that no tool has, and only one of them is drift: the entry
+        # for `cli.py` claims `--imaginary`, while the preamble quotes ripgrep's own `--files`.
+        # A check that cannot tell them apart reports the whole document and gets switched off.
+        (root / "CLAUDE.md").write_text(
+            "# Demo\n\n## Script inventory\n\n"
+            "Search it first (`rg --hidden --files scripts`) before writing a command.\n\n"
+            "- `cli.py` - demo tool. `--execute` runs it; `--imaginary` narrows it.\n\n"
+            "`--gone` was deleted in stage 2 and must not come back.\n\n"
+            "## Something else\n\n`--elsewhere` belongs to pytest, not to a tool.\n",
+            encoding="utf-8")
+        drift = tool("tool_inventory.py", "--check", cwd=root)
+        check("a flag no tool defines is reported", "--imaginary" in drift.stdout, drift.stdout)
+        check("it exits 1 so a gate can use it", drift.returncode == 1, drift.stdout)
+        check("a flag the tool really has is not reported",
+              "--execute" not in drift.stdout, drift.stdout)
+        check("another command's flag is not read as a claim",
+              "--files" not in drift.stdout, drift.stdout)
+        check("a flag the prose says was deleted is believed",
+              "--gone" not in drift.stdout, drift.stdout)
+        check("a flag outside the inventory section is out of scope",
+              "--elsewhere" not in drift.stdout, drift.stdout)
+        staged_drift = tool("tool_inventory.py", "--check", "--staged", cwd=root)
+        check("--staged skips the document entirely",
+              "--imaginary" not in staged_drift.stdout, staged_drift.stdout)
+        (root / "CLAUDE.md").unlink()
+
+        print("\nwhat counts as source")
+        # Name rules alone swept gitignored data: 212 of 223 inventoried "tools" on one repo were copies under `private/`.
+        with (root / ".gitignore").open("a", encoding="utf-8") as ignore:
+            ignore.write("\nprivate/\nscripts/.agent/\n")
+        tool_text = TOOL_SOURCE.replace("@@ a trap about this tool\n\n", "")
+        for rel in ("private/run-01/copy.py", "scripts/.agent/query/probe.py"):
+            (root / rel).parent.mkdir(parents=True, exist_ok=True)
+            (root / rel).write_text(tool_text, encoding="utf-8")
+        listed = tool("tool_inventory.py", "--json", cwd=root)
+        paths = [row["path"] for row in json.loads(listed.stdout or "[]")]
+        check("gitignored data is not inventoried", not any(p.startswith("private/") for p in paths), str(paths))
+        check("an ignored .agent tree still is", "scripts/.agent/query/probe.py" in paths, str(paths) + listed.stderr)
+        sys.path.insert(0, str(TOOLS))
+        from _project import code_files
+        py_side = sorted(p.relative_to(root).as_posix() for p in code_files(root, suffixes=(".py", ".java")))
+        js = run(["node", str(TOOLS.parent / "hooks" / "notes-stop.mjs"), "--code-files", str(root)], root)
+        js_side = sorted(json.loads(js.stdout or "null") or [])
+        check("the hook's walker agrees with code_files", py_side == js_side, f"py {py_side}\njs {js_side}\n{js.stderr}")
+        # The probe must be able to see the difference: the name-rule walk (the rule before, and the rule outside git) sweeps it.
+        os.environ["GIT_DIR"] = str(root / "no-such-git-dir")
+        try:
+            outside = [p.relative_to(root).as_posix() for p in code_files(root)]
+        finally:
+            del os.environ["GIT_DIR"]
+        check("outside git the data copy would be swept", "private/run-01/copy.py" in outside, str(outside))
+        shutil.rmtree(root / "private")
+        shutil.rmtree(root / "scripts")
+
+        print("\nrefusals")
+        hook.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        check("a foreign hook is not overwritten",
+              tool("git_hooks.py", "--init", cwd=root).returncode != 0)
+        check("a foreign hook is reported",
+              "foreign" in tool("git_hooks.py", cwd=root).stdout)
+        tool("git_hooks.py", "--init", "--force", cwd=root)
+        check("--force replaces it", "ok" in tool("git_hooks.py", cwd=root).stdout)
+        (root / ".gitignore").write_text("", encoding="utf-8")
+        check("an unignored notes tree is reported as leaky",
+              "leaky" in tool("git_hooks.py", cwd=root).stdout)
+    finally:
+        if args.keep:
+            print(f"\nkept: {root}")
+        else:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    print(f"\n{'FAILED' if FAILURES else 'OK'} -- {len(FAILURES)} failure(s)")
+    for line in FAILURES:
+        print(f"  {line}")
+    return 1 if FAILURES else 0
+
+
+if __name__ == "__main__":
+    os.environ.setdefault("GIT_TERMINAL_PROMPT", "0")
+    sys.exit(main())

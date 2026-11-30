@@ -1,0 +1,10 @@
+[Unit]
+Description=agent-pm-kit quota sampler: every platform at its own cadence (timer)
+
+[Timer]
+OnActiveSec=60
+OnUnitActiveSec=60
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

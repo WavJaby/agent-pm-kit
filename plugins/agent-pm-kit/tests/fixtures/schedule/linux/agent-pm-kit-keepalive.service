@@ -1,0 +1,8 @@
+[Unit]
+Description=agent-pm-kit cache keep-alive: wakes armed idle T3 sessions
+
+[Service]
+Type=oneshot
+Environment="PATH=/usr/bin:/home/runner/.local/bin:/usr/local/bin:/bin"
+ExecStart="/usr/bin/node" "/home/runner/.agent-pm-kit/launch.mjs" "keepalive" "tick"
+TimeoutStartSec=60

@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: MIT
+// The pre-commit gate end to end: git -> shim -> launcher -> root pointer -> skills/project-docs/hooks/pre-commit. Throwaway home and repo; the real home is never touched.
+// Without uv on PATH the gate refuses (exit 1, names uv); the first test needs uv and skips without it.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const PLUGIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const HAS_UV = spawnSync("uv", ["--version"]).status === 0;
+
+function copyPlugin(dest) {
+  fs.cpSync(PLUGIN, dest, {
+    recursive: true,
+    filter: (src) => !/(^|[\\/])(__pycache__|\.ruff_cache|delegation-orchestrator)([\\/]|$)/.test(src),
+  });
+}
+
+function run(cmd, args, cwd, env) {
+  const r = spawnSync(cmd, args, { cwd, env, encoding: "utf8" });
+  return { status: r.status, out: `${r.stdout ?? ""}${r.stderr ?? ""}` };
+}
+
+test("pre-commit gate runs the plugin root the pointer names", { skip: HAS_UV ? false : "uv not on PATH" }, () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "agent-pm-kit-gate-"));
+  try {
+    const home = path.join(tmp, "home");
+    const repo = path.join(tmp, "repo");
+    const rootA = path.join(tmp, "plugin-a");
+    const rootB = path.join(tmp, "plugin-b");
+    fs.mkdirSync(home);
+    fs.mkdirSync(repo);
+    copyPlugin(rootA);
+    copyPlugin(rootB);
+    // Root A has no tools: the gate must refuse with the path it tried, not pass silently.
+    fs.rmSync(path.join(rootA, "skills", "project-docs", "tools"), { recursive: true });
+    const env = { ...process.env, HOME: home, USERPROFILE: home };
+    const git = (...args) => run("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], repo, env);
+    const boot = (root) => run(process.execPath, [path.join(root, "hooks", "bootstrap.mjs")], tmp, env);
+    const gitInit = path.join(rootB, "skills", "project-docs", "tools", "git_hooks.py");
+
+    assert.equal(run("git", ["init", "-q"], repo, env).status, 0);
+    fs.writeFileSync(path.join(repo, "a.txt"), "x\n");
+    assert.equal(run("git", ["add", "a.txt"], repo, env).status, 0);
+
+    // Session start in A points the launcher at A; the shim is root-independent, so install it from B.
+    assert.equal(boot(rootA).status, 0);
+    assert.equal(run("uv", ["run", gitInit, "--init"], repo, env).status, 0);
+
+    const a = git("commit", "-m", "a");
+    assert.notEqual(a.status, 0, a.out);
+    assert.match(a.out, /tools missing at .*plugin-a/);
+
+    // Session start in B moves the pointer; the same shim now runs B's gate and it passes.
+    assert.equal(boot(rootB).status, 0);
+    const b = git("commit", "-m", "b");
+    assert.equal(b.status, 0, b.out);
+    assert.match(b.out, /no unextracted markers/);
+
+    // Launcher gone (plugin disabled or removed): one line naming the fix, not an opaque node error.
+    fs.rmSync(path.join(home, ".agent-pm-kit", "launch.mjs"));
+    fs.writeFileSync(path.join(repo, "c.txt"), "y\n");
+    assert.equal(git("add", "c.txt").status, 0);
+    const c = git("commit", "-m", "c");
+    assert.notEqual(c.status, 0);
+    assert.match(c.out, /launch\.mjs missing/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+// Node's dir first (the shim runs `node`), then PATH minus every directory that holds uv: the gate must refuse, not pass unrun.
+const NO_UV_PATH = [path.dirname(process.execPath), ...(process.env.PATH ?? "").split(path.delimiter)
+  .filter((d) => d && !["uv", "uv.exe"].some((f) => fs.existsSync(path.join(d, f))))].join(path.delimiter);
+const UV_GONE = spawnSync("uv", ["--version"], { env: { ...process.env, PATH: NO_UV_PATH } }).status !== 0;
+
+test("pre-commit gate refuses, naming uv, when uv is not on PATH", { skip: UV_GONE ? false : "uv still reachable without its directory" }, () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "agent-pm-kit-gate-"));
+  try {
+    const home = path.join(tmp, "home");
+    const repo = path.join(tmp, "repo");
+    const root = path.join(tmp, "plugin");
+    fs.mkdirSync(home);
+    fs.mkdirSync(repo);
+    copyPlugin(root);
+    const env = { ...process.env, HOME: home, USERPROFILE: home };
+    assert.equal(run(process.execPath, [path.join(root, "hooks", "bootstrap.mjs")], tmp, env).status, 0);
+    assert.equal(run("git", ["init", "-q"], repo, env).status, 0);
+    // git_hooks.py runs under python (PEP 723 header, no uv needed) and writes the shim
+    assert.equal(run("python", [path.join(root, "skills", "project-docs", "tools", "git_hooks.py"), "--init"], repo, env).status, 0);
+    fs.writeFileSync(path.join(repo, "a.txt"), "x\n");
+    assert.equal(run("git", ["add", "a.txt"], repo, env).status, 0);
+
+    const c = run("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-m", "a"], repo, { ...env, PATH: NO_UV_PATH });
+    assert.notEqual(c.status, 0, c.out);
+    assert.match(c.out, /pre-commit: uv not on PATH/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

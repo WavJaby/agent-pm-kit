@@ -1,0 +1,10 @@
+[Unit]
+Description=agent-pm-kit cache keep-alive: wakes armed idle T3 sessions (timer)
+
+[Timer]
+OnActiveSec=240
+OnUnitActiveSec=240
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

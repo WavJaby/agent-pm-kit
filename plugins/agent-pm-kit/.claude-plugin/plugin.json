@@ -1,0 +1,16 @@
+{
+  "name": "agent-pm-kit",
+  "version": "0.1.0",
+  "description": "PM and worker rules, quota sampling and delegation tools for Claude Code",
+  "author": { "name": "WavJaby" },
+  "repository": "https://github.com/WavJaby/agent-pm-kit",
+  "license": "MIT",
+  "userConfig": {
+    "reply_language": {
+      "type": "string",
+      "title": "Reply language",
+      "description": "Language of replies to you, as a BCP-47 tag (en, zh-TW). Empty: no language hook.",
+      "default": ""
+    }
+  }
+}

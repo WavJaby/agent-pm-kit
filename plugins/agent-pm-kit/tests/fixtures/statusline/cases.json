@@ -1,0 +1,366 @@
+[
+  {
+    "name": "full-stdin",
+    "now": 1800000000,
+    "leaf": "proj-x",
+    "cwd_kind": "repo",
+    "branch": "feature/statusline",
+    "dirty": false,
+    "settings": {
+      "effortLevel": "high"
+    },
+    "usage_now": null,
+    "stdin": {
+      "session_id": "0e69b4ff-1111-4222-8333-444455556666",
+      "cwd": "{{cwd}}",
+      "model": {
+        "id": "claude-opus-5-5",
+        "display_name": "Opus"
+      },
+      "cost": {
+        "total_duration_ms": 3720000
+      },
+      "session": {
+        "start_time": "2027-01-15T06:58:00Z"
+      },
+      "context_window": {
+        "context_window_size": 200000,
+        "current_usage": {
+          "input_tokens": 1250,
+          "cache_creation_input_tokens": 3000,
+          "cache_read_input_tokens": 150000,
+          "output_tokens": 2750
+        }
+      },
+      "rate_limits": {
+        "five_hour": {
+          "used_percentage": 42.5,
+          "resets_at": 1800010000
+        },
+        "seven_day": {
+          "used_percentage": 87,
+          "resets_at": 1800500000
+        }
+      }
+    },
+    "expected": {
+      "output": "\u001b[38;2;0;153;255mOpus\u001b[0m \u001b[2m│\u001b[0m ✍️ \u001b[38;2;230;200;0m77%\u001b[0m \u001b[2m(\u001b[0m\u001b[38;2;220;220;220m154.2k\u001b[0m\u001b[2m/\u001b[0m\u001b[38;2;220;220;220m200.0k\u001b[0m\u001b[2m)\u001b[0m \u001b[2m│\u001b[0m ♻️ \u001b[38;2;220;220;220m150.0k\u001b[0m ✎ \u001b[38;2;220;220;220m4.2k\u001b[0m → \u001b[38;2;220;220;220m2.8k\u001b[0m \u001b[2m│\u001b[0m \u001b[38;2;86;182;194mproj-x\u001b[0m \u001b[38;2;0;175;80m(feature/statusline\u001b[38;2;255;85;85m\u001b[38;2;0;175;80m)\u001b[0m \u001b[2m│\u001b[0m \u001b[2m⏱ \u001b[0m\u001b[38;2;220;220;220m1h2m\u001b[0m \u001b[2m│\u001b[0m \u001b[38;2;180;140;255m● high\u001b[0m\n\n\u001b[38;2;220;220;220mcurrent\u001b[0m \u001b[38;2;0;175;80m●●●●\u001b[2m○○○○○○\u001b[0m \u001b[38;2;0;175;80m 42%\u001b[0m \u001b[2m⟳\u001b[0m \u001b[38;2;220;220;220m18:46\u001b[0m\n\u001b[38;2;220;220;220mweekly\u001b[0m  \u001b[38;2;230;200;0m●●●●●●●●\u001b[2m○○\u001b[0m \u001b[38;2;230;200;0m 87%\u001b[0m \u001b[2m⟳\u001b[0m \u001b[38;2;220;220;220mjan 21, 10:53\u001b[0m",
+      "usage_now": {
+        "five_hour": {
+          "used_percentage": 42.5,
+          "resets_at": 1800010000,
+          "written_at": 1800000000
+        },
+        "seven_day": {
+          "used_percentage": 87,
+          "resets_at": 1800500000,
+          "written_at": 1800000000
+        },
+        "written_at": 1800000000,
+        "session_id": "0e69b4ff-1111-4222-8333-444455556666",
+        "source": "statusline"
+      }
+    }
+  },
+  {
+    "name": "file-fallback",
+    "now": 1800000000,
+    "leaf": "proj-x",
+    "cwd_kind": "repo",
+    "branch": "main",
+    "dirty": false,
+    "settings": null,
+    "usage_now": "shared",
+    "stdin": {
+      "cwd": "{{cwd}}",
+      "model": {
+        "display_name": "Haiku"
+      },
+      "context_window": {
+        "context_window_size": 200000,
+        "current_usage": {
+          "input_tokens": 5000,
+          "output_tokens": 800
+        }
+      }
+    },
+    "expected": {
+      "output": "\u001b[38;2;0;153;255mHaiku\u001b[0m \u001b[2m│\u001b[0m ✍️ \u001b[38;2;0;175;80m2%\u001b[0m \u001b[2m(\u001b[0m\u001b[38;2;220;220;220m5.0k\u001b[0m\u001b[2m/\u001b[0m\u001b[38;2;220;220;220m200.0k\u001b[0m\u001b[2m)\u001b[0m \u001b[2m│\u001b[0m ♻️ \u001b[38;2;220;220;220m0\u001b[0m ✎ \u001b[38;2;220;220;220m5.0k\u001b[0m → \u001b[38;2;220;220;220m800\u001b[0m \u001b[2m│\u001b[0m \u001b[38;2;86;182;194mproj-x\u001b[0m \u001b[38;2;0;175;80m(main\u001b[38;2;255;85;85m\u001b[38;2;0;175;80m)\u001b[0m \u001b[2m│\u001b[0m \u001b[2m◑ default\u001b[0m\n\n\u001b[38;2;220;220;220mcurrent\u001b[0m \u001b[38;2;0;175;80m●●●●\u001b[2m○○○○○○\u001b[0m \u001b[38;2;0;175;80m 42%\u001b[0m \u001b[2m⟳\u001b[0m \u001b[38;2;220;220;220m18:46\u001b[0m \u001b[2m⧗ 6m\u001b[0m\n\u001b[38;2;220;220;220mweekly\u001b[0m  \u001b[38;2;230;200;0m●●●●●●●●\u001b[2m○○\u001b[0m \u001b[38;2;230;200;0m 87%\u001b[0m \u001b[2m⟳\u001b[0m \u001b[38;2;220;220;220mjan 21, 10:53\u001b[0m \u001b[2m⧗ 6m\u001b[0m",
+      "usage_now": {
+        "five_hour": {
+          "used_percentage": 42.5,
+          "resets_at": 1800010000
+        },
+        "seven_day": {
+          "used_percentage": 87,
+          "resets_at": 1800500000
+        },
+        "scoped": {
+          "Opus": 12
+        },
+        "scoped_weekly": [
+          {
+            "index": 1,
+            "used_pct_of_weekly": 5,
+            "allowance_pct_of_weekly": 10
+          }
+        ],
+        "written_at": 1799999600,
+        "session_id": null,
+        "source": "get_usage"
+      }
+    }
+  },
+  {
+    "name": "reset-boundary",
+    "now": 1800000000,
+    "leaf": "proj-x",
+    "cwd_kind": "plain",
+    "settings": {
+      "effortLevel": "medium"
+    },
+    "usage_now": {
+      "five_hour": {
+        "used_percentage": 60,
+        "resets_at": 1799000000
+      },
+      "seven_day": {
+        "used_percentage": 30,
+        "resets_at": 1799000000
+      },
+      "written_at": 1799999900
+    },
+    "stdin": {
+      "session_id": "0e69b4ff-1111-4222-8333-444455556666",
+      "cwd": "{{cwd}}",
+      "model": {
+        "display_name": "Sonnet"
+      },
+      "context_window": {
+        "context_window_size": 200000,
+        "current_usage": {
+          "input_tokens": 20000,
+          "cache_read_input_tokens": 60000,
+          "output_tokens": 500
+        }
+      },
+      "rate_limits": {
+        "five_hour": {
+          "used_percentage": 15,
+          "resets_at": 1800000000
+        }
+      }
+    },
+    "expected": {
+      "output": "\u001b[38;2;0;153;255mSonnet\u001b[0m \u001b[2m│\u001b[0m ✍️ \u001b[38;2;0;175;80m40%\u001b[0m \u001b[2m(\u001b[0m\u001b[38;2;220;220;220m80.0k\u001b[0m\u001b[2m/\u001b[0m\u001b[38;2;220;220;220m200.0k\u001b[0m\u001b[2m)\u001b[0m \u001b[2m│\u001b[0m ♻️ \u001b[38;2;220;220;220m60.0k\u001b[0m ✎ \u001b[38;2;220;220;220m20.0k\u001b[0m → \u001b[38;2;220;220;220m500\u001b[0m \u001b[2m│\u001b[0m \u001b[38;2;86;182;194mproj-x\u001b[0m \u001b[2m│\u001b[0m \u001b[2m◑ medium\u001b[0m\n\n\u001b[38;2;220;220;220mcurrent\u001b[0m \u001b[2m○○○○○○○○○○\u001b[0m \u001b[2m   -\u001b[0m\n\u001b[38;2;220;220;220mweekly\u001b[0m  \u001b[2m○○○○○○○○○○\u001b[0m \u001b[2m   -\u001b[0m",
+      "usage_now": {
+        "five_hour": {
+          "used_percentage": 15,
+          "resets_at": 1800000000,
+          "written_at": 1800000000
+        },
+        "seven_day": null,
+        "written_at": 1800000000,
+        "session_id": "0e69b4ff-1111-4222-8333-444455556666",
+        "source": "statusline"
+      }
+    }
+  },
+  {
+    "name": "dirty-no-rates",
+    "now": 1800000000,
+    "leaf": "proj-x",
+    "cwd_kind": "repo",
+    "branch": "wip",
+    "dirty": true,
+    "settings": {
+      "effortLevel": "low"
+    },
+    "usage_now": null,
+    "stdin": {
+      "cwd": "{{cwd}}",
+      "cost": {
+        "total_duration_ms": 61000
+      },
+      "context_window": {
+        "context_window_size": 0,
+        "current_usage": {}
+      }
+    },
+    "expected": {
+      "output": "\u001b[38;2;0;153;255mClaude\u001b[0m \u001b[2m│\u001b[0m ✍️ \u001b[38;2;0;175;80m0%\u001b[0m \u001b[2m(\u001b[0m\u001b[38;2;220;220;220m0\u001b[0m\u001b[2m/\u001b[0m\u001b[38;2;220;220;220m200.0k\u001b[0m\u001b[2m)\u001b[0m \u001b[2m│\u001b[0m ♻️ \u001b[38;2;220;220;220m0\u001b[0m ✎ \u001b[38;2;220;220;220m0\u001b[0m → \u001b[38;2;220;220;220m0\u001b[0m \u001b[2m│\u001b[0m \u001b[38;2;86;182;194mproj-x\u001b[0m \u001b[38;2;0;175;80m(wip\u001b[38;2;255;85;85m*\u001b[38;2;0;175;80m)\u001b[0m \u001b[2m│\u001b[0m \u001b[2m⏱ \u001b[0m\u001b[38;2;220;220;220m1m\u001b[0m \u001b[2m│\u001b[0m \u001b[2m◔ low\u001b[0m",
+      "usage_now": null
+    }
+  },
+  {
+    "name": "clamp-tokens",
+    "now": 1800000000,
+    "leaf": "proj-x",
+    "cwd_kind": "repo",
+    "branch": "main",
+    "dirty": false,
+    "settings": {
+      "effortLevel": "high"
+    },
+    "usage_now": null,
+    "stdin": {
+      "session_id": "0e69b4ff-1111-4222-8333-444455556666",
+      "cwd": "{{cwd}}",
+      "context_window": {
+        "current_usage": {
+          "input_tokens": 1250,
+          "cache_creation_input_tokens": 999,
+          "cache_read_input_tokens": 1750,
+          "output_tokens": 1000
+        }
+      },
+      "rate_limits": {
+        "five_hour": {
+          "used_percentage": 150,
+          "resets_at": 1800003600
+        },
+        "seven_day": {
+          "used_percentage": 12.5,
+          "resets_at": 1800500000
+        }
+      }
+    },
+    "expected": {
+      "output": "\u001b[38;2;0;153;255mClaude\u001b[0m \u001b[2m│\u001b[0m ✍️ \u001b[38;2;0;175;80m1%\u001b[0m \u001b[2m(\u001b[0m\u001b[38;2;220;220;220m4.0k\u001b[0m\u001b[2m/\u001b[0m\u001b[38;2;220;220;220m200.0k\u001b[0m\u001b[2m)\u001b[0m \u001b[2m│\u001b[0m ♻️ \u001b[38;2;220;220;220m1.8k\u001b[0m ✎ \u001b[38;2;220;220;220m2.2k\u001b[0m → \u001b[38;2;220;220;220m1.0k\u001b[0m \u001b[2m│\u001b[0m \u001b[38;2;86;182;194mproj-x\u001b[0m \u001b[38;2;0;175;80m(main\u001b[38;2;255;85;85m\u001b[38;2;0;175;80m)\u001b[0m \u001b[2m│\u001b[0m \u001b[38;2;180;140;255m● high\u001b[0m\n\n\u001b[38;2;220;220;220mcurrent\u001b[0m \u001b[38;2;255;85;85m●●●●●●●●●●\u001b[2m\u001b[0m \u001b[38;2;255;85;85m150%\u001b[0m \u001b[2m⟳\u001b[0m \u001b[38;2;220;220;220m17:00\u001b[0m\n\u001b[38;2;220;220;220mweekly\u001b[0m  \u001b[38;2;0;175;80m●\u001b[2m○○○○○○○○○\u001b[0m \u001b[38;2;0;175;80m 12%\u001b[0m \u001b[2m⟳\u001b[0m \u001b[38;2;220;220;220mjan 21, 10:53\u001b[0m",
+      "usage_now": {
+        "five_hour": {
+          "used_percentage": 150,
+          "resets_at": 1800003600,
+          "written_at": 1800000000
+        },
+        "seven_day": {
+          "used_percentage": 12.5,
+          "resets_at": 1800500000,
+          "written_at": 1800000000
+        },
+        "written_at": 1800000000,
+        "session_id": "0e69b4ff-1111-4222-8333-444455556666",
+        "source": "statusline"
+      }
+    }
+  },
+  {
+    "name": "round-and-elapsed",
+    "now": 1800000000,
+    "leaf": "proj-x",
+    "cwd_kind": "plain",
+    "settings": {
+      "effortLevel": "xhigh"
+    },
+    "usage_now": null,
+    "stdin": {
+      "session_id": "0e69b4ff-1111-4222-8333-444455556666",
+      "cwd": "{{cwd}}",
+      "model": {
+        "display_name": "Opus"
+      },
+      "cost": {
+        "total_duration_ms": 90000
+      },
+      "session": {
+        "start_time": "not-a-date"
+      },
+      "context_window": {
+        "context_window_size": 200000,
+        "current_usage": {}
+      },
+      "rate_limits": {
+        "five_hour": {
+          "used_percentage": 13.5
+        },
+        "seven_day": {
+          "used_percentage": 0.5
+        }
+      }
+    },
+    "expected": {
+      "output": "\u001b[38;2;0;153;255mOpus\u001b[0m \u001b[2m│\u001b[0m ✍️ \u001b[38;2;0;175;80m0%\u001b[0m \u001b[2m(\u001b[0m\u001b[38;2;220;220;220m0\u001b[0m\u001b[2m/\u001b[0m\u001b[38;2;220;220;220m200.0k\u001b[0m\u001b[2m)\u001b[0m \u001b[2m│\u001b[0m ♻️ \u001b[38;2;220;220;220m0\u001b[0m ✎ \u001b[38;2;220;220;220m0\u001b[0m → \u001b[38;2;220;220;220m0\u001b[0m \u001b[2m│\u001b[0m \u001b[38;2;86;182;194mproj-x\u001b[0m \u001b[2m│\u001b[0m \u001b[2m◑ xhigh\u001b[0m\n\n\u001b[38;2;220;220;220mcurrent\u001b[0m \u001b[38;2;0;175;80m●\u001b[2m○○○○○○○○○\u001b[0m \u001b[38;2;0;175;80m 14%\u001b[0m\n\u001b[38;2;220;220;220mweekly\u001b[0m  \u001b[38;2;0;175;80m\u001b[2m○○○○○○○○○○\u001b[0m \u001b[38;2;0;175;80m  0%\u001b[0m",
+      "usage_now": {
+        "five_hour": {
+          "used_percentage": 13.5,
+          "resets_at": null,
+          "written_at": 1800000000
+        },
+        "seven_day": {
+          "used_percentage": 0.5,
+          "resets_at": null,
+          "written_at": 1800000000
+        },
+        "written_at": 1800000000,
+        "session_id": "0e69b4ff-1111-4222-8333-444455556666",
+        "source": "statusline"
+      }
+    }
+  },
+  {
+    "name": "invalid-json",
+    "now": 1800000000,
+    "leaf": "proj-x",
+    "cwd_kind": "plain",
+    "settings": null,
+    "usage_now": null,
+    "stdin": "not json",
+    "expected": {
+      "output": "\u001b[38;2;0;153;255mClaude\u001b[0m \u001b[2m│\u001b[0m ✍️ \u001b[38;2;0;175;80m0%\u001b[0m \u001b[2m(\u001b[0m\u001b[38;2;220;220;220m0\u001b[0m\u001b[2m/\u001b[0m\u001b[38;2;220;220;220m200.0k\u001b[0m\u001b[2m)\u001b[0m \u001b[2m│\u001b[0m ♻️ \u001b[38;2;220;220;220m0\u001b[0m ✎ \u001b[38;2;220;220;220m0\u001b[0m → \u001b[38;2;220;220;220m0\u001b[0m \u001b[2m│\u001b[0m \u001b[38;2;86;182;194mproj-x\u001b[0m \u001b[2m│\u001b[0m \u001b[2m◑ default\u001b[0m",
+      "usage_now": null
+    }
+  },
+  {
+    "name": "empty-stdin",
+    "now": 1800000000,
+    "leaf": "proj-x",
+    "cwd_kind": "plain",
+    "settings": null,
+    "usage_now": null,
+    "stdin": "",
+    "expected": {
+      "output": "Claude",
+      "usage_now": null
+    }
+  },
+  {
+    "name": "cjk-absent-cwd",
+    "now": 1800000000,
+    "leaf": "專案 x",
+    "cwd_kind": "absent",
+    "settings": {
+      "effortLevel": "low"
+    },
+    "usage_now": null,
+    "stdin": {
+      "cwd": "{{cwd}}",
+      "model": {
+        "display_name": "Haiku"
+      },
+      "context_window": {
+        "context_window_size": 200000,
+        "current_usage": {}
+      },
+      "rate_limits": {
+        "five_hour": {
+          "used_percentage": 1,
+          "resets_at": 1800003600
+        }
+      }
+    },
+    "expected": {
+      "output": "\u001b[38;2;0;153;255mHaiku\u001b[0m \u001b[2m│\u001b[0m ✍️ \u001b[38;2;0;175;80m0%\u001b[0m \u001b[2m(\u001b[0m\u001b[38;2;220;220;220m0\u001b[0m\u001b[2m/\u001b[0m\u001b[38;2;220;220;220m200.0k\u001b[0m\u001b[2m)\u001b[0m \u001b[2m│\u001b[0m ♻️ \u001b[38;2;220;220;220m0\u001b[0m ✎ \u001b[38;2;220;220;220m0\u001b[0m → \u001b[38;2;220;220;220m0\u001b[0m \u001b[2m│\u001b[0m \u001b[38;2;86;182;194m專案 x\u001b[0m \u001b[2m│\u001b[0m \u001b[2m◔ low\u001b[0m\n\n\u001b[38;2;220;220;220mcurrent\u001b[0m \u001b[38;2;0;175;80m\u001b[2m○○○○○○○○○○\u001b[0m \u001b[38;2;0;175;80m  1%\u001b[0m \u001b[2m⟳\u001b[0m \u001b[38;2;220;220;220m17:00\u001b[0m\n\u001b[38;2;220;220;220mweekly\u001b[0m  \u001b[2m○○○○○○○○○○\u001b[0m \u001b[2m   -\u001b[0m",
+      "usage_now": {
+        "five_hour": {
+          "used_percentage": 1,
+          "resets_at": 1800003600,
+          "written_at": 1800000000
+        },
+        "seven_day": null,
+        "written_at": 1800000000,
+        "session_id": null,
+        "source": "statusline"
+      }
+    }
+  }
+]

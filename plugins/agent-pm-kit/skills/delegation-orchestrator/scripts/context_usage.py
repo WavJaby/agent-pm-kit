@@ -1,0 +1,353 @@
+#!/usr/bin/env python
+"""Report a Claude Code session's current context size, read from its transcript.
+
+Context = the prompt of the session's latest main-thread request: input + cache read + cache writes of the last assistant message with usage
+(sidechain = native subagent messages, excluded). That is the number Claude Code compares against the window; the statusline computes the same sum from its stdin,
+but T3/SDK sessions run no statusline, so the transcript is the one source that works everywhere.
+
+Also prints every compact boundary (trigger, pre -> post tokens), the cost of one more request at the current size (cache read price, quota_lib.PRICE),
+and a verdict against --warn-tokens. --active lists every session written in the last N minutes (main + T3 children share the project dir), so children near
+their context cap show up too.
+
+--state prints the PM's derived session state, one line each (the half of its record no one types; the project's handoff holds the typed half):
+  parent <id> ctx <N>K/<W>K (written <age> ago) band: <rule> -- the PM transcript's context (same sum as above) and its pacing band. W = modelSettings.<model>.autoCompactWindow
+    in <cfg>/settings.json (the one home of the number; <cfg> = the config dir whose projects hold the transcript), model = the transcript's last main-thread model; absent -> "window unknown", no band. Bands as fractions of W,
+    config keys (tools/config.py show): below context.band_scope normal; context.band_scope no new side lines + no tool output over ~2K tokens; context.band_land merge/land/dispatch/answer only
+    + tell the manager /compact is clean; context.band_stop finish the handoff write and stop.
+  child <task> active|ended|stopped-mid-turn <age> ago ctx <N>K [<id>] -- one per worker transcript written within --hours, newest per task name (continuations share it).
+    active = written < 10 min ago; ended = last record is an end_turn; stopped-mid-turn = neither (interrupted, or a wait longer than 10 min).
+  quota <acct> 5h N% 7d N% (7d reset in <t>; read <age> ago) -- per account in <state>/accounts.json, from its usage-now.json as last written by usage_refresh.py / the statusline (not refreshed here).
+  The PM session is --session, else the newest transcript within --hours whose first prompt is not a worker brief ("Act as the ...").
+
+Reads: <cfg>/projects/<project>/<session>.jsonl for every config dir (CLAUDE_CONFIG_DIR first, then _paths.config_dirs()); --state also <cfg>/settings.json, <state>/accounts.json, ~/<cfg>/usage-now.json, delegation-orchestrator config (context.band_*)
+Default: read-only
+"""
+import argparse
+import glob
+import json
+import os
+import re
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import _config  # noqa: E402
+import _paths  # noqa: E402
+from quota_lib import LOCAL, PRICE, WORKER_PREFIX, family, task_of, usage_roots  # noqa: E402
+
+# Context window per model family: 1M for every current model (claude-api skill shared/models.md: Fable 5.2, Opus 5.5, Sonnet 5.5, Haiku 5.5).
+# Auto-compact fires at ~97 % of the window.
+WINDOW = {"fable": 1_000_000, "opus": 1_000_000, "sonnet": 1_000_000, "haiku": 1_000_000}
+# Default warning level: cost-based, not window-based. Every request re-reads the whole prefix at the cache-read price, so a turn at 900K costs ~4x one at 230K;
+# a compact costs about one full read + a ~5K summary + re-writing ~35K at the 1h write price, i.e. well under a dollar on Opus.
+# 300K = where ~50 further requests at that size cost more than a compact on Opus 5.5; override per call.
+WARN_TOKENS = 300_000
+TAIL_BYTES = 4 << 20  # the last main-thread assistant message is always within the tail; whole-file scan only for compact boundaries
+# --state pacing bands: config key (fraction [num, den] of the auto-compact window W) + rule, highest first. Defaults set for W = 350K from a measured PM cost curve
+# (Fable PM: cost optimum 230-260K, <= 5 % worse up to ~340-405K). Auto fires at ~97 % of W; one report cycle ~10-20K. Rule text: SKILL.md section 7.
+BANDS = [
+    ("context.band_stop", "finish the current handoff Now write, then stop (manager present: ask for /compact)"),  # default ~10K before auto: one report cycle left
+    ("context.band_land", "merge/land/dispatch/answer only; tell the manager once that /compact is clean"),  # default ~40K before auto: two to four report cycles
+    ("context.band_scope", "no new side lines; no tool output over ~2K tokens into the PM"),  # default = top of the measured cost optimum: stop growing the scope
+]
+ACTIVE_SECS = 600  # a worker transcript written this recently is active; longest normal silence = one foreground job wait (540 s)
+CHILDREN_SHOWN = 10
+
+
+def project_dirs(cwd):
+    """<cfg>/projects/<project> of every local config dir that has one, CLAUDE_CONFIG_DIR first; <project> = cwd with every non-alphanumeric character replaced by '-'."""
+    key = "".join(c if c.isalnum() else "-" for c in os.path.abspath(cwd))
+    env = os.environ.get("CLAUDE_CONFIG_DIR")
+    return [os.path.join(root, key) for m, root in usage_roots(first=os.path.abspath(env) if env else None) if m == LOCAL and os.path.isdir(os.path.join(root, key))]
+
+
+def owner_cfg(transcript):
+    """<cfg>/projects/<project>/<session>.jsonl -> <cfg>: the config dir whose settings.json holds the session's window."""
+    return os.path.dirname(os.path.dirname(os.path.dirname(transcript)))
+
+
+def last_usage(path):
+    with open(path, "rb") as f:
+        f.seek(max(0, os.path.getsize(path) - TAIL_BYTES))
+        lines = f.read().decode("utf-8", "replace").splitlines()
+    for line in reversed(lines):
+        if '"usage"' not in line:
+            continue
+        try:
+            o = json.loads(line)
+        except Exception:
+            continue
+        if o.get("type") == "assistant" and not o.get("isSidechain") and (o.get("message") or {}).get("usage"):
+            return o
+    return None
+
+
+def compacts(path):
+    out = []
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            if '"compact_boundary"' not in line:
+                continue
+            try:
+                o = json.loads(line)
+            except Exception:
+                continue
+            m = o.get("compactMetadata") or {}
+            if o.get("subtype") == "compact_boundary":
+                out.append((o.get("timestamp", "?"), m.get("trigger"), m.get("preTokens"), m.get("postTokens")))
+    return out
+
+
+def label(path, width=60):
+    """First user prompt's opening text: names a T3 child by its brief (transcripts carry no thread title)."""
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for i, line in enumerate(f):
+            if i > 200:
+                break
+            if '"type":"user"' not in line.replace(" ", ""):
+                continue
+            try:
+                c = json.loads(line)["message"]["content"]
+            except Exception:
+                continue
+            text = c if isinstance(c, str) else " ".join(p.get("text", "") for p in c if isinstance(p, dict))
+            text = " ".join(text.split())
+            # T3 prefixes every brief with the same role sentence; the state-note / brief file name the brief cites is the task's name
+            m = re.search(r"(?:state|briefs)[\\/]+([\w.-]+?)\.md", text)
+            if m:
+                return m.group(1)
+            if text and not text.startswith("<"):
+                return text[:width]
+    return ""
+
+
+def first_prompt(path):
+    """Text of the first user prompt that is not a harness tag, within the first 200 records."""
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for i, line in enumerate(f):
+            if i > 200:
+                break
+            if '"user"' not in line:
+                continue
+            try:
+                o = json.loads(line)
+            except Exception:
+                continue
+            if o.get("type") != "user":
+                continue
+            c = (o.get("message") or {}).get("content")
+            if isinstance(c, list):
+                c = " ".join(p.get("text", "") for p in c if isinstance(p, dict))
+            text = c.lstrip() if isinstance(c, str) else ""
+            if text and not text.startswith("<"):
+                return text
+    return None
+
+
+def child_name(prompt):
+    """A worker brief's task name (quota_lib.task_of: Task: line, else the older pattern); "?" if none; None = not a worker brief."""
+    if not prompt or not prompt.startswith(WORKER_PREFIX):
+        return None
+    return task_of(prompt)["task"] or "?"
+
+
+def band(tokens, window, cfg=None):
+    """(threshold tokens, rule) of the highest band reached; threshold 0 = normal. cfg = effective config; None reads it."""
+    c = cfg or _config.effective("delegation-orchestrator")
+    for key, rule in BANDS:
+        n, d = c[key]
+        at = window * n // d
+        if tokens >= at:
+            return at, rule
+    return 0, "normal"
+
+
+def tail_state(path):
+    """(context tokens of the last main-thread usage, its model, whether the last main-thread user/assistant record is an end_turn).
+    A compact_boundary newer than any usage -> its postTokens: /compact appends to the same transcript, so the usage behind it is the pre-compact size."""
+    with open(path, "rb") as f:
+        f.seek(max(0, os.path.getsize(path) - TAIL_BYTES))
+        lines = f.read().decode("utf-8", "replace").splitlines()
+    tokens = model = ended = None
+    for line in reversed(lines):
+        if tokens is not None and ended is not None and model is not None:
+            break
+        if tokens is None and '"compact_boundary"' in line:
+            try:
+                o = json.loads(line)
+            except Exception:
+                o = {}
+            if o.get("subtype") == "compact_boundary" and not o.get("isSidechain"):
+                tokens = (o.get("compactMetadata") or {}).get("postTokens") or 0
+                continue
+        if '"user"' not in line and '"assistant"' not in line:
+            continue
+        try:
+            o = json.loads(line)
+        except Exception:
+            continue
+        if o.get("isSidechain"):
+            continue
+        if o.get("type") == "assistant":
+            m = o.get("message") or {}
+            if ended is None:
+                ended = m.get("stop_reason") == "end_turn"
+            if isinstance(m.get("usage"), dict):
+                if tokens is None:
+                    u = m["usage"]
+                    tokens = u.get("input_tokens", 0) + u.get("cache_read_input_tokens", 0) + u.get("cache_creation_input_tokens", 0)
+                if model is None:
+                    model = m.get("model")
+        elif o.get("type") == "user" and ended is None:
+            ended = False
+    return tokens, model, bool(ended)
+
+
+def ago(now, t):
+    s = max(0, int(now - t))
+    return f"{s // 60}m" if s < 3600 else f"{s // 3600}h{s % 3600 // 60:02d}m" if s < 172_800 else f"{s // 86_400}d"
+
+
+def read_json(path):
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            return json.load(f)
+    except Exception:
+        return None
+
+
+def parent_line(path, now):
+    sid = os.path.basename(path)[:8]
+    tokens, model, _ = tail_state(path)
+    if tokens is None:
+        return f"parent {sid}: no main-thread usage in {path}"
+    age = ago(now, os.path.getmtime(path))
+    ms = (read_json(os.path.join(owner_cfg(path), "settings.json")) or {}).get("modelSettings") or {}
+    window = (ms.get(model) or {}).get("autoCompactWindow") if model else None
+    if not isinstance(window, int):
+        return f"parent {sid} ctx {tokens // 1000}K (written {age} ago) window unknown (model {model or '?'}): no band"
+    at, rule = band(tokens, window)
+    at = f"{at // 1000}K: " if at else ""
+    return f"parent {sid} ctx {tokens // 1000}K/{window // 1000}K (written {age} ago) band: {at}{rule}"
+
+
+def child_lines(files, kinds, now):
+    seen, rows = set(), []
+    for p in files:
+        name = kinds[p]
+        if name is None or name in seen:  # a continuation worker reuses its task name: the newest transcript speaks for the task
+            continue
+        seen.add(name)
+        tokens, _, ended = tail_state(p)
+        mt = os.path.getmtime(p)
+        st = "active" if now - mt < ACTIVE_SECS else "ended" if ended else "stopped-mid-turn"
+        ctx = f"{tokens // 1000}K" if tokens is not None else "?"
+        rows.append(f"child {name} {st} {ago(now, mt)} ago ctx {ctx} [{os.path.basename(p)[:8]}]")
+    more = len(rows) - CHILDREN_SHOWN
+    rows = rows[:CHILDREN_SHOWN] + ([f"child (+{more} older)"] if more > 0 else [])
+    rows = rows or ["child none written in the window"]
+    return rows + ["child thread status, account, worktree: not derivable locally (T3 state) -> project handoff"]
+
+
+def quota_lines(now):
+    """One line per account in accounts.json ("accounts"), from that account's usage-now.json (written by usage_refresh.py / the statusline; not refreshed here)."""
+    accts = _paths.read_json(_paths.ACCOUNTS).get("accounts")
+    if not isinstance(accts, dict):
+        return ["quota: accounts.json has no accounts"]
+    rows = []
+    for acct, a in accts.items():
+        cfg = (a or {}).get("cfg") or ".claude"
+        u = read_json(os.path.join(_paths.HOME, cfg, "usage-now.json"))
+        if not isinstance(u, dict):
+            rows.append(f"quota {acct[:6]}: {cfg}/usage-now.json unreadable")
+            continue
+
+        def pct(w):
+            v = (u.get(w) or {}).get("used_percentage")
+            return f"{v}%" if v is not None else "?"
+        reset, wrote = (u.get("seven_day") or {}).get("resets_at"), u.get("written_at")
+        rows.append(f"quota {acct[:6]} 5h {pct('five_hour')} 7d {pct('seven_day')} (7d reset in {ago(reset, now) if reset else '?'}; read {ago(now, wrote) if wrote else '?'} ago)")
+    return rows
+
+
+def transcripts(dirs):
+    return [p for d in dirs for p in glob.glob(os.path.join(d, "*.jsonl"))]
+
+
+def session_path(dirs, session):
+    """The session's transcript in the first dir holding it (CLAUDE_CONFIG_DIR first); None when no dir does."""
+    return next((p for p in (os.path.join(d, session + ".jsonl") for d in dirs) if os.path.exists(p)), None)
+
+
+def state_lines(dirs, session, hours, now):
+    files = sorted((p for p in transcripts(dirs) if now - os.path.getmtime(p) <= hours * 3600), key=os.path.getmtime, reverse=True)
+    kinds = {p: child_name(first_prompt(p)) for p in files}
+    path = session_path(dirs, session) if session else next((p for p in files if kinds[p] is None), None)
+    head = parent_line(path, now) if path else "parent: no non-worker transcript in the window; pass --session"
+    return [head] + child_lines(files, kinds, now) + quota_lines(now)
+
+
+def measure(path):
+    o = last_usage(path)
+    if not o:
+        return None
+    u = o["message"]["usage"]
+    tokens = u.get("input_tokens", 0) + u.get("cache_read_input_tokens", 0) + u.get("cache_creation_input_tokens", 0)
+    fam = family(o["message"].get("model")) or "opus"
+    window = WINDOW[fam]
+    return {"session": os.path.splitext(os.path.basename(path))[0], "model": o["message"].get("model"), "at": o.get("timestamp"),
+            "tokens": tokens, "window": window, "pct": round(100 * tokens / window, 1),
+            "read_cost_usd": round(tokens * PRICE[fam][2] / 1e6, 3)}
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--session", help="session id (transcript file stem); default: the newest transcript in the project dir -- check the printed id")
+    ap.add_argument("--cwd", default=os.getcwd(), help="project working directory that names the transcript dir (default: current dir)")
+    ap.add_argument("--active", type=float, metavar="MIN", help="list every session written in the last MIN minutes instead of one session")
+    ap.add_argument("--warn-tokens", type=int, default=WARN_TOKENS, help=f"verdict threshold in tokens (default {WARN_TOKENS})")
+    ap.add_argument("--json", action="store_true", help="print JSON instead of text")
+    ap.add_argument("--state", action="store_true", help="print the PM's parent / child / quota lines (see the description) instead of one session's report")
+    ap.add_argument("--hours", type=float, default=12, help="--state: transcripts written within this many hours count (default 12)")
+    ap.add_argument("--transcript", help="transcript path (a hook's transcript_path): sets the project dir and --session from it, so a session whose shell moved to another cwd is still found")
+    a = ap.parse_args()
+
+    dirs = project_dirs(a.cwd)
+    if a.transcript:
+        dirs, a.session = [os.path.dirname(a.transcript)], os.path.splitext(os.path.basename(a.transcript))[0]
+    if a.state:
+        print("\n".join(state_lines(dirs, a.session, a.hours, time.time())))
+        return
+    files = sorted(transcripts(dirs), key=os.path.getmtime, reverse=True)
+    if not files:
+        sys.exit(f"no transcripts for {a.cwd} in {', '.join(dirs) or 'any config dir'}")
+    if a.active is not None:
+        cut = time.time() - a.active * 60
+        rows = [r for r in (measure(p) for p in files if os.path.getmtime(p) >= cut) if r]
+        if a.json:
+            print(json.dumps(rows, indent=1))
+        else:
+            for r in sorted(rows, key=lambda r: -r["tokens"]):
+                flag = "  WARN" if r["tokens"] >= a.warn_tokens else ""
+                print(f"{r['session'][:8]}  {r['tokens']:>9,}  {r['pct']:>5}%  {r['model']:<16}  {label(session_path(dirs, r['session']))}{flag}")
+        return
+    path = session_path(dirs, a.session) if a.session else files[0]
+    if not path:
+        sys.exit(f"no transcript {a.session}.jsonl in {', '.join(dirs)}")
+    r = measure(path)
+    if not r:
+        sys.exit(f"no main-thread usage in {path}")
+    r["compacts"] = compacts(path)
+    r["verdict"] = "compact-now" if r["tokens"] >= a.warn_tokens else "ok"
+    if a.json:
+        print(json.dumps(r, indent=1))
+        return
+    print(f"session {r['session']}  model {r['model']}  at {r['at']}")
+    print(f"context {r['tokens']:,} / {r['window']:,} = {r['pct']} %   next request reads ~${r['read_cost_usd']}")
+    for t, trig, pre, post in r["compacts"]:
+        print(f"  compact {t} {trig}: {pre:,} -> {post:,}" if pre and post else f"  compact {t} {trig}")
+    print(f"verdict: {r['verdict']} (warn at {a.warn_tokens:,})")
+
+
+if __name__ == "__main__":
+    main()

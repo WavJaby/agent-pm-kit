@@ -1,0 +1,68 @@
+# agent-pm-kit
+
+agent-pm-kit is a Claude Code plugin for running one PM session with worker agents: role and reporting rules, quota sampling and an HTML quota report across accounts, a delegation skill for the PM, a project-docs corpus with a pre-commit gate, and a setup skill that imports the rules into your CLAUDE.md with your consent.
+
+Repository: https://github.com/WavJaby/agent-pm-kit. License: MIT (see LICENSE).
+
+## Requirements
+
+- Claude Code.
+- Node 22 or newer (hooks and the launcher).
+- Python 3.11 or newer and `uv` (tools are PEP 723 scripts run through `uv run`).
+- git. On Windows, Git for Windows: its `sh` runs the pre-commit gate.
+
+## Install
+
+1. `claude plugin marketplace add WavJaby/agent-pm-kit`
+2. `claude plugin install agent-pm-kit@agent-pm-kit`
+3. Start a new Claude Code session; the hooks and the launcher start with it.
+4. Run `/agent-pm-kit:setup`. It backs up CLAUDE.md and settings.json, compares the plugin's rules with your CLAUDE.md, imports them on your choice, merges the statusline snippet, and offers the scheduled jobs (quota sampler, keep-alive).
+
+## Update
+
+1. `claude plugin marketplace update`
+2. `claude plugin update agent-pm-kit`
+3. Restart Claude Code.
+
+The external entry points (the git pre-commit shim, the statusline command, the scheduled jobs) all call `~/.agent-pm-kit/launch.mjs`. The next session start points that launcher at the updated plugin, so they follow the update without reinstalling.
+
+## Uninstall
+
+Steps 1-2 run while the plugin is still installed. `ROOT` is the plugin root the launcher pointer names: `ROOT=$(cat ~/.agent-pm-kit/root)` (PowerShell: `$ROOT = Get-Content ~/.agent-pm-kit/root`).
+
+1. Remove what setup added, then the scheduled jobs: `uv run --no-project --quiet "$ROOT/tools/setup.py" remove` (add `--config-dir DIR` for each other config dir setup ran in), then `uv run --no-project --quiet "$ROOT/tools/schedule.py" uninstall`. `remove` deletes the rules block from CLAUDE.md and reverts each settings.json change setup recorded (statusLine, attribution, permissions.deny items; a replaced value gets its old value back); a key you changed since is listed under `kept` and left for you. Run it before step 3: a statusLine that points at the deleted launcher fails on every refresh.
+2. `claude plugin uninstall agent-pm-kit`
+3. Delete `~/.agent-pm-kit` (`rm -rf ~/.agent-pm-kit`; PowerShell: `Remove-Item -Recurse ~/.agent-pm-kit`). Uninstall keeps it: usage log, account policy, keep-alive registrations, reports, rule copies. Config-dir links from `links apply` stay; they point at the primary's files and are harmless.
+4. In each project where the gate was installed, delete `.git/hooks/pre-commit`. Without the plugin its shim refuses every commit with "launch.mjs missing".
+
+## T3 Code (optional)
+
+Without T3 Code, everything else works: the rules, setup, the hooks, the quota sampler and report, the statusline, the CLI account launcher (`tools/accounts.py`), and the project-docs gate. The orchestrator then dispatches native Agent subagents, and per-account routing uses `tools/accounts.py run NAME`.
+
+With T3 Code (a `t3` CLI, found through `T3CODE_CLI_PATH` or PATH), the keep-alive wakes an idle T3 thread while workers run, the self-queued `/compact` works, and the orchestrator's `delegate_task` dispatch is used. Keep-alive refuses to arm without the CLI.
+
+## Report icons
+
+The quota report marks each platform with a letter in a box unless an SVG for it is in `~/.agent-pm-kit/icons/`: `claude.svg`, `openai.svg` (Codex), `gemini.svg`, `antigravity.svg`. Drop your own there, or run `uv run --no-project --quiet "$ROOT/skills/delegation-orchestrator/scripts/quota_report.py" --fetch-icons` (setup offers it) to download the Claude and Gemini marks from [Simple Icons](https://simpleicons.org) (CC0); OpenAI and Antigravity have none there and keep their letter. The report inlines each mark after stripping everything but shapes, so a page never loads anything from the network; `--fetch-icons` is the only network access, and only on that flag. The marks are trademarks of their owners; CC0 covers the drawings, not the right to use the brands.
+
+## Settings
+
+Global options (reply language) are plugin options: `/plugin` -> agent-pm-kit -> configure. Each skill with tunables ships its defaults with their meaning in `skills/<skill>/config.defaults.json` (today: delegation-orchestrator -- quota-mode thresholds, context bands, worker context caps, routing); your changes go to `~/.agent-pm-kit/<skill>/config.json`, changed keys only. Show and change them with `uv run --no-project --quiet "$ROOT/tools/config.py" show | set KEY VALUE | unset KEY`; `config.py accounts NAME --policy pace|catch-up|burn [--plan LABEL]` sets an account's policy by the name `tools/accounts.py list` prints.
+
+## State
+
+The state root is `~/.agent-pm-kit`, one per OS user, shared by every Claude config dir. It holds the usage log, account policy (`accounts.json`), per-skill settings, keep-alive registrations, quota reports, report icons, the rule copies that setup imports, and `options.json` (a copy of the plugin options written at each session start, never edited: tools run from Bash read the reply language there).
+
+## OS status
+
+- Windows: verified on the maintainer's host (the shipped selftests pass). A fresh install from the marketplace is still to be confirmed.
+- Linux (Arch, systemd user session): verified (every selftest, scheduled jobs with one observed tick each, one real account poll). Without systemd, `schedule.py install` prints a cron line instead.
+- macOS: CI runs the selftests. The Keychain-backed sampler is unverified; it needs a Mac with a login. Install reports from macOS users close this.
+
+To report how the selftests ran on your machine, let `/agent-pm-kit:setup` prepare the redacted report and file it with the `install-report` issue form (`.github/ISSUE_TEMPLATE/install-report.yml`), or open the prefilled link it prints.
+
+## Development
+
+- `.github/workflows/ci.yml` runs every selftest on Windows, macOS and Linux with Python 3.11 and 3.13, and validates the marketplace and the plugin.
+- `python tools/lint_public.py --history` scans every commit for personal content; `--denylist FILE` adds your own personal words (one regex per line).
+- `python tools/version_check.py` fails when the plugin changed since the last tag without a `plugin.json` version bump.

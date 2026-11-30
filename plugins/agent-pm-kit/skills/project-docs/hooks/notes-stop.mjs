@@ -1,0 +1,430 @@
+// Two checks at the end of a turn: @@ markers out of source comments and into the stubs, and
+// the docs corpus against what is true. One hook, deliberately.
+//
+// Stop is the right checkpoint rather than PostToolUse on Edit: a bulk rename or a `sed -i`
+// run through Bash produces no Edit event at all, so a per-edit hook would miss exactly the
+// case it most needs to catch. Stop sees the filesystem after everything has settled.
+//
+// ! **not two hooks.** Two independent Stop hooks would block twice, cap at six interruptions
+// instead of three, and keep two state files neither of which knows the other blocked. So
+// there is one block channel, one loop guard, and at most one JSON object on stdout per
+// invocation -- a second write is not "two reports", it is malformed output. Notes go first
+// because they can lose data (a stranded stub holds the only copy of a note); drift findings
+// are always re-derivable, so they wait for the next turn.
+//
+// Cost control: each half is skipped unless its own tree exists, and each has a cheap gate
+// ahead of `uv run` -- a substring sweep for notes, an mtime fingerprint for drift. Turns that
+// touched neither pay a few stats.
+
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { runTool } from "../../../lib/run-tool.mjs"; // uv from tools.json or PATH, the one way node starts a Python tool
+
+// The tools ship beside this hook: the plugin root moves per version, so no home-relative path.
+const TOOLS = join(dirname(fileURLToPath(import.meta.url)), "..", "tools");
+const NOTES_PY = join(TOOLS, "notes.py");
+const DRIFT_PY = join(TOOLS, "docs_drift.py");
+
+// `stale-symbol` is deliberately absent: it is a list to read, not a number to drive to zero
+// (a large residue is structural -- telemetry keys, third-party APIs, dynamic attributes), and
+// it is the only check that loads griffe, which is 2.5s against 0.95s for these seven.
+const DRIFT_CHECKS = ["dangling", "orphan", "uncovered", "paper-source", "duplicate-id",
+                      "stale-date", "index-vs-file"];
+
+// Same marker list, same order, as notes.py's ROOT_MARKERS -- all three walkers have to agree
+// on where a project starts or a file resolves to notes in one place and not the other. Git is
+// the weakest marker, not a requirement: a non-git checkout holding the notes tree is a
+// hidden-notes project and used to be refused outright.
+const ROOT_MARKERS = ["docs/hidden-note", "pyproject.toml", ".git"];
+
+function repoRoot(from) {
+  let dir = resolve(from);
+  for (let i = 0; i < 40; i++) {
+    if (ROOT_MARKERS.some((m) => existsSync(join(dir, ...m.split("/"))))) return dir;
+    const up = dirname(dir);
+    if (up === dir) return null;
+    dir = up;
+  }
+  return null;
+}
+
+// A plain substring sweep, ahead of `uv run`. Turns where nobody wrote a marker are the
+// overwhelming majority, and this is the difference between paying ~1.4s of uv startup on
+// every one of them and paying ~0.1s. A false hit (`@@` in a string, a pasted diff) only
+// costs the uv run that would have happened anyway; notes.py decides what is really a
+// marker. Deliberately not a tokenize pass -- that is notes.py's job, not a duplicate of it.
+// Where annotated code lives. `src/` is the package; `scripts/` is the agent tooling, which
+// carries traps worth exactly as much and used to be swept by nothing. A project with neither
+// is walked from its root.
+// ! **dot-directories stay skipped, by allow-list rather than deny-list.** The junk is
+// project-specific and enormous -- measured here: `.venv` 15,516 `.py`, `.uv-python` 1,492,
+// `.backup` 550, against 28,546 in the tree -- so a global skill cannot enumerate what to
+// exclude, and dropping the dot rule outright would walk all of it on every Stop. It can
+// enumerate what to *include*: `.agent` is the house location for agent tools, not a project
+// quirk. Skipping it silently is the same defect ripgrep and ruff hit.
+// Same rule as `_project.code_files` (codeFiles below), and it has to stay the same: two walkers disagreeing
+// about which files are annotatable is how a marker gets written in a place nothing sweeps.
+// Subtractive by design -- no tree is named, because naming `src/` is what made the agent
+// tooling invisible. `docs/` is pruned because the notes tree lives inside it.
+const DOT_DIRS_KEPT = new Set([".agent"]);
+const PRUNED = new Set(["__pycache__", "docs"]);
+// One entry per language backend in tools/_lang.py -- the hooks cannot import it, so this list is repeated here and in notes-context.mjs and has to stay the same.
+const SOURCE_SUFFIXES = [".py", ".java"];
+
+// Is the pre-commit gate actually installed? Git hooks are per-clone, never committed, and
+// gone after a fresh clone -- so the one thing standing between an agent-facing note and the
+// repository is also the easiest thing to be silently absent. Nothing else would report it.
+//
+// Done inline rather than by shelling out to `git_hooks.py`: this runs on every Stop, and a
+// `uv run` costs ~1.4s against the two file reads here. `core.hooksPath` is read straight out
+// of the config file for the same reason -- spawning `git config` on every turn to learn a
+// setting almost nobody sets is the wrong trade.
+function gateStatus(root) {
+  let dir = join(root, ".git", "hooks");
+  try {
+    const cfg = readFileSync(join(root, ".git", "config"), "utf8");
+    const m = cfg.match(/^\s*hooksPath\s*=\s*(.+)$/m);
+    if (m) {
+      const p = m[1].trim();
+      dir = p.match(/^([A-Za-z]:)?[\\/]/) ? p : join(root, p);
+    }
+  } catch {
+    return null; // no .git at all: not a git project, nothing to report
+  }
+  try {
+    return readFileSync(join(dir, "pre-commit"), "utf8").includes("project-docs:pre-commit-shim")
+      ? "ok" : "foreign";
+  } catch {
+    return "missing";
+  }
+}
+
+function gateCheck(root) {
+  const s = gateStatus(root);
+  if (s === null || s === "ok") return undefined;
+  const why = s === "missing"
+    ? "no pre-commit hook is installed"
+    : "the pre-commit hook was not installed by project-docs, so the gate may not run";
+  return say(`project-docs: ${why}. Nothing stops an unextracted \`@@\` note from being `
+           + `committed. Install it: \`uv run "${join(TOOLS, "git_hooks.py")}" --init\``);
+}
+
+const keptParts = (parts) => !parts.some((p) => PRUNED.has(p) || (p.startsWith(".") && !DOT_DIRS_KEPT.has(p)));
+
+// Name-rule walk: the whole rule outside git, and the walk of an ignored kept-dot-dir tree inside it.
+function walkFiles(root, dir, out) {
+  const stack = [dir];
+  while (stack.length) {
+    const d = stack.pop();
+    let entries;
+    try {
+      entries = readdirSync(d, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const e of entries) {
+      const p = join(d, e.name);
+      if (e.isDirectory()) {
+        if (keptParts([e.name])) stack.push(p);
+      } else {
+        out.push(p.slice(root.length + 1).replaceAll("\\", "/"));
+      }
+    }
+  }
+}
+
+// Same rule as _project.code_files, which carries the reasoning: in a git work tree, what git considers the project plus
+// ignored trees with a kept dot-dir in their own path (`scripts/.agent/`); gitignored data (`private/`) is never source.
+// Measured on one repo: name rules alone swept 5,484 .py, 5,441 of them under `private/`. ~0.05 s per git call.
+function gitLs(root, args) {
+  const done = spawnSync("git", ["-C", root, "ls-files", "-z", ...args], { encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
+  return done.status === 0 ? done.stdout.split("\0").filter(Boolean) : null;
+}
+
+function codeFiles(root) {
+  let rel = gitLs(root, ["--cached", "--others", "--exclude-standard"]);
+  if (rel === null) {
+    rel = [];
+    walkFiles(root, root, rel);
+  } else {
+    for (const ignored of gitLs(root, ["--others", "--ignored", "--exclude-standard", "--directory"]) || []) {
+      const dir = ignored.replace(/\/$/, "");
+      if (ignored.endsWith("/") && dir.split("/").some((p) => DOT_DIRS_KEPT.has(p))) walkFiles(root, join(root, dir), rel);
+    }
+  }
+  return rel.filter((p) => SOURCE_SUFFIXES.some((s) => p.endsWith(s)) && keptParts(p.split("/").slice(0, -1)));
+}
+
+function markedFiles(root) {
+  return codeFiles(root).filter((p) => {
+    try {
+      return readFileSync(join(root, p), "utf8").includes("@@");
+    } catch {
+      return false; // --cached lists a file deleted in the work tree
+    }
+  });
+}
+
+// Could any note be stale? Answered from the file-level digests alone, so the common case
+// costs a few file reads instead of starting Python. Only a file whose bytes moved is worth
+// the precise per-symbol comparison, and only annotated files are looked at at all.
+function annotatedFilesMoved(root) {
+  const p = join(root, "docs", "hidden-note", ".notes-hashes.json");
+  if (!existsSync(p)) return false;
+  const { files = {} } = JSON.parse(readFileSync(p, "utf8"));
+  return Object.entries(files).some(([rel, digest]) => {
+    const abs = join(root, rel);
+    if (!existsSync(abs)) return true;
+    return createHash("sha1").update(readFileSync(abs)).digest("hex").slice(0, 16) !== digest;
+  });
+}
+
+// Outcomes, not writes. The CLI or an adapter serialises the first one exactly once (see the entry
+// block at the bottom); Claude's event-shaped notice is applied there and nowhere else.
+function say(message) {
+  return { kind: "notice", message };
+}
+
+// First Stop outcome or undefined. Importable by other agent adapters.
+// turnKey: guard identity; default is Claude's prompt_id || session_id. statePrefix: basename prefix
+// for hook-owned stamps ("" = Claude names; "codex-" -> .codex-notes-stop-state, .codex-drift-state).
+export function notesStop(ev, { turnKey, statePrefix = "" } = {}) {
+  const root = repoRoot(ev?.cwd || process.cwd());
+  if (!root) return undefined;
+  const ctx = { key: turnKey ?? (ev?.prompt_id || ev?.session_id || ""), prefix: statePrefix };
+  // Notes first: they are the half that can lose data. A drift finding is recomputed from the
+  // corpus on the next turn; a stranded stub holding the only copy of a note is not.
+  return notesCheck(root, ev, ctx) ?? driftCheck(root, ev, ctx);
+}
+
+// **This hook no longer extracts.** It used to run `extract --write` at every Stop, and that
+// cost more than it bought: extraction strips the marker out of the source, which is an
+// external write, so the next edit of that file has to re-read it first -- ~2,000 tokens for
+// the median file here and ~70,000 for the largest, paid on a file you had just finished
+// editing yourself.
+//
+// Deferring loses nothing. **An unextracted marker is already the note**, sitting in the
+// source where anyone reading the file sees it -- more visible than the stub, not less. The
+// only thing waiting on extraction is automatic injection when the file is next read.
+//
+// So extraction moves to boundaries where the write is free or already paid: before a
+// compact (the context is being discarded anyway), before a commit, or whenever the work
+// reaches a stopping point. This reports; it does not act.
+//
+// ! do not defer indefinitely. A marker sits in a human-facing doc block (docstring, Javadoc) and is one `--no-verify` from shipping. A session is fine; a month is not.
+function notesCheck(root, ev, ctx) {
+  if (!existsSync(join(root, "docs", "hidden-note"))) return undefined;
+
+  // Drift in notes that already exist is the half that loses data, so it still blocks, and it
+  // goes first: only one JSON object may reach stdout, and a stranded stub outranks a
+  // reminder.
+  if (annotatedFilesMoved(root)) {
+    const s = runTool(NOTES_PY, ["stale"], { cwd: root, encoding: "utf8", timeout: 120000 });
+    const report = `${s.stdout || ""}`.trim();
+    // Three losses, one report. STRANDED: a renamed or deleted file leaves its stub holding
+    // the only copy of every note in it. LOST: a symbol renamed in place, which is neither
+    // stale nor stranded and was invisible here until it got its own line. Orphans are
+    // computed per module, so neither surfaces on its own.
+    if (/^(STALE|STRANDED|LOST)/m.test(report)) {
+      // A note describing code that no longer exists is worse than no note, and an
+      // unreachable one is worse still -- and blocking the stop is the only channel that
+      // carries text back. Once per distinct report, so one you choose not to fix cannot
+      // trap the turn in a loop.
+      return blockOnce(root, report, `project-docs: notes need attention.\n\n${report}`, ev, ctx);
+    }
+  }
+
+  // Pending markers: a plain substring sweep, no `uv`, no write. Never blocks.
+  const marked = markedFiles(root);
+  if (!marked.length) return gateCheck(root);
+  const shown = marked.slice(0, 3).join(", ");
+  return say(`project-docs: ${marked.length} file(s) carry unextracted \`@@\` notes `
+           + `(${shown}${marked.length > 3 ? `, +${marked.length - 3}` : ""}). `
+           + "They are still readable in the source. Run `notes.py extract --write` at a "
+           + "stopping point -- before a commit or a compact.");
+}
+
+// The corpus can only change when a file does, so a Stop after a pure code turn must not pay
+// for a scan. Path + size + mtime, never contents: this decides *whether* to look, and
+// docs_drift.py decides what is true.
+//
+// ! it covers `docs/**/*.md` plus the two policy files, not `scripts/`. `orphan` and
+// `uncovered` also count a gate manifest or a script as a referrer, so a reference deleted
+// *only* from `scripts/` is not noticed until the next document edit. Walking every project's
+// `scripts/` on every Stop is the wrong trade for that; `docs_drift.py` run by hand is exact.
+// readmes (optional out-param): every docs/**/README.md seen, for regenerateIndexes.
+function docsFingerprint(root, readmes = []) {
+  const parts = [];
+  const stack = [join(root, "docs")];
+  while (stack.length) {
+    const dir = stack.pop();
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const e of entries) {
+      const p = join(dir, e.name);
+      if (e.isDirectory()) {
+        if (e.name !== "src" && !e.name.startsWith(".")) stack.push(p);
+      } else if (e.name.endsWith(".md")) {
+        const s = statSync(p);
+        parts.push(`${p}:${s.size}:${s.mtimeMs}`);
+        if (e.name === "README.md") readmes.push(p);
+      }
+    }
+  }
+  if (!parts.length) return null;
+  for (const name of ["CLAUDE.md", "AGENTS.md"]) {
+    const p = join(root, name);
+    if (existsSync(p)) {
+      const s = statSync(p);
+      parts.push(`${p}:${s.size}:${s.mtimeMs}`);
+    }
+  }
+  return createHash("sha1").update(parts.sort().join("\n")).digest("hex").slice(0, 16);
+}
+
+function parseFindings(out) {
+  return out
+    .split("\n")
+    .map((l) => l.trimEnd())
+    .filter((l) => l.trim() && !/^===/.test(l) && !/Read-only: nothing was changed\.$/.test(l));
+}
+
+// Same marker as docs_readme.py BEGIN: a README that carries it opted into a generated listing.
+const INDEX_BEGIN = "<!-- index:begin -->";
+const README_PY = join(TOOLS, "docs_readme.py");
+
+// A stale generated listing needs no judgment, so it is fixed here instead of blocking the turn to ask for `docs_readme.py --write`.
+// Only when a README carries the marker: docs_readme writes nothing else, and an unmarked corpus pays no uv start. -> the README paths rewritten.
+function regenerateIndexes(root, readmes) {
+  if (!readmes.some((p) => { try { return readFileSync(p, "utf8").includes(INDEX_BEGIN); } catch { return false; } })) return [];
+  const r = runTool(README_PY, ["--write"], { cwd: root, encoding: "utf8", timeout: 120000 });
+  if (r.status !== 0) return [];
+  // plan lines: "  <docs-relative path>   N row(s)", printed before the write
+  return `${r.stdout || ""}`.split("\n").map((l) => l.match(/^ {2}(\S+README\.md|README\.md)\s+\d+ row/)?.[1]).filter(Boolean);
+}
+
+function driftCheck(root, ev, ctx) {
+  if (!existsSync(join(root, "docs"))) return undefined;
+  const readmes = [];
+  let fingerprint = docsFingerprint(root, readmes);
+  if (!fingerprint) return undefined;
+
+  const statePath = join(root, "docs", `.${ctx.prefix}drift-state`);
+  let state = { fingerprint: "", baseline: [] };
+  try {
+    if (existsSync(statePath)) state = JSON.parse(readFileSync(statePath, "utf8"));
+  } catch {
+    /* unreadable state must not stop the check from working */
+  }
+  if (state.fingerprint === fingerprint) return undefined;
+
+  const regenerated = regenerateIndexes(root, readmes);
+  if (regenerated.length) fingerprint = docsFingerprint(root); // the rewrite moved mtimes: store the corpus as it now stands
+  const rewrote = regenerated.length ? say(`project-docs: regenerated the index of ${regenerated.map((p) => `docs/${p}`).join(", ")} (docs_readme.py; re-read before editing).`) : undefined;
+
+  const r = runTool(DRIFT_PY, DRIFT_CHECKS.flatMap((c) => ["--only", c]), {
+    cwd: root,
+    encoding: "utf8",
+    timeout: 120000,
+  });
+  // A check that cannot run reports nothing and must not be mistaken for a clean corpus, but
+  // it also must not trap the turn. Leave the fingerprint alone so the next Stop retries.
+  if (r.status !== 0) return rewrote;
+  const findings = parseFindings(`${r.stdout || ""}`);
+
+  // **The baseline is what makes this a hook rather than a gate.** A project adopting the skill
+  // has a standing residue, and blocking on it every turn forever is the failure this was
+  // designed around -- so the first run adopts whatever is already there and blocks only on
+  // what appears afterwards.
+  const seeding = !state.fingerprint;
+  const known = new Set(state.baseline || []);
+  const fresh = seeding ? [] : findings.filter((f) => !known.has(f));
+
+  // A fixed finding leaves the baseline; one raised and declined joins it, so it is reported
+  // once instead of on every document edit. Nothing is stored that cannot be recomputed --
+  // docs_drift.py is read-only and rebuilds the whole set from the corpus.
+  writeFileSync(statePath, JSON.stringify({ fingerprint, baseline: findings }));
+
+  if (!fresh.length) return rewrote;
+  const report = fresh.join("\n");
+  const n = fresh.length;
+  return blockOnce(root, report,
+    `project-docs: docs_drift reports ${n} new finding(s) since the last document change.\n\n${report}`, ev, ctx);
+}
+
+// Blocking the stop is what makes this a "tidy up before you stop" hook rather than a note
+// for next session: the turn does not end, the reason lands in context, and the model fixes
+// it and stops again. The only hazard is looping, so the guard is per *user prompt*, keyed on
+// prompt_id -- within one turn a report blocks once and then lets the turn end, and the next
+// user message raises it again. Keying on the report text alone (the first version of this)
+// meant a problem declined once went silent forever, across sessions, which is the failure
+// this whole mechanism exists to prevent.
+// Rounds are wanted: fixing one report can uncover the next, and each should be raised. What
+// is not wanted is an unbounded chain, so a user message gets at most MAX_BLOCKS of them.
+// Past that the reports keep coming as systemMessage and the turn is allowed to end -- nothing
+// is dropped, because nothing was ever stored in the block itself: unstripped @@ markers stay
+// in the source, stranded stubs stay on disk, and a digest is only re-stamped by an explicit
+// affirmation. The next user message resets the count and raises whatever is still open.
+const MAX_BLOCKS = 3;
+
+function blockOnce(root, key, reason, ev, ctx) {
+  const prompt = ctx.key;
+  // One guard for both halves -- that is what "one block channel" means, and it is why the
+  // count caps at MAX_BLOCKS total rather than MAX_BLOCKS each. `docs/hidden-note` when the project
+  // has a notes tree, `docs/` when it only has a corpus.
+  const home = existsSync(join(root, "docs", "hidden-note")) ? join(root, "docs", "hidden-note") : join(root, "docs");
+  const stamp = join(home, `.${ctx.prefix}notes-stop-state`);
+  let state = { prompt: "", count: 0, key: "" };
+  try {
+    if (existsSync(stamp)) state = JSON.parse(readFileSync(stamp, "utf8"));
+  } catch {
+    /* unreadable state must not stop the hook from working */
+  }
+  if (state.prompt !== prompt) state = { prompt, count: 0, key: "" };
+
+  // stop_hook_active means the turn is already continuing because a stop hook blocked it.
+  // Blocking again from that state is precisely how a hook traps a turn.
+  const quiet = state.key === key || state.count >= MAX_BLOCKS || ev?.stop_hook_active;
+  if (!quiet) state.count += 1;
+  state.key = key;
+  writeFileSync(stamp, JSON.stringify(state));
+
+  if (quiet) {
+    // Not blocking must never mean not reporting.
+    const capped = state.count >= MAX_BLOCKS ? ` (${MAX_BLOCKS} interruptions this message; still open)` : "";
+    return say(`project-docs: ${key.split("\n")[0]}${capped}`);
+  }
+  return { kind: "block", reason };
+}
+
+// Direct entry only (Claude hook): stdin JSON -> one outcome -> one stdout object. Importing runs nothing.
+// Claude's notice is event-shaped here; a block is {decision, reason}. Exactly one object: the first outcome wins.
+// `node notes-stop.mjs --code-files ROOT` prints codeFiles(ROOT) as JSON and exits before stdin is read: selftest
+// compares it with _project.code_files, so "the two walkers agree" is a gate instead of a comment.
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
+  if (process.argv[2] === "--code-files") {
+    process.stdout.write(JSON.stringify(codeFiles(resolve(process.argv[3]))));
+    process.exit(0);
+  }
+  let raw = "";
+  process.stdin.on("data", (c) => (raw += c));
+  process.stdin.on("end", () => {
+    try {
+      const o = notesStop(JSON.parse(raw));
+      if (o?.kind === "block") process.stdout.write(JSON.stringify({ decision: "block", reason: o.reason }));
+      else if (o?.kind === "notice") {
+        process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "Stop", systemMessage: o.message } }));
+      }
+    } catch {
+      /* a broken hook must never trap the turn */
+    }
+    process.exit(0);
+  });
+}

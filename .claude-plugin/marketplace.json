@@ -1,0 +1,12 @@
+{
+  "name": "agent-pm-kit",
+  "description": "Marketplace of the agent-pm-kit plugin",
+  "owner": { "name": "WavJaby" },
+  "plugins": [
+    {
+      "name": "agent-pm-kit",
+      "source": "./plugins/agent-pm-kit",
+      "description": "PM and worker rules, quota sampling and delegation tools for Claude Code"
+    }
+  ]
+}

@@ -1,0 +1,39 @@
+# Binding: Claude Code
+
+Load when the session has no T3 Code tools. One section per concept of `SKILL.md` §11; the rule lives there, the calls here. Each call below is in the Claude Code docs (code.claude.com) or the tool's own description; a call marked "if available" is not, and is used only after the tool list or `claude --help` shows it.
+
+Cannot: a worker on another provider; compacting the PM's own context; changing the PM's own effort mid-session; injecting a wake from outside the session (the `keepalive` job needs a `t3` CLI).
+
+## Start a worker
+`Agent` with `model` (an alias: `haiku`, `sonnet`, `opus`), `effort` (`low` .. `max`), `isolation: "worktree"` for a repo-writing role (the worktree branches from the default branch; one with no changes is removed). It runs in the background; its report arrives as a completion notification in a later turn. Stop one no longer needed with `TaskStop`.
+
+## Start a worker on another provider
+Cannot. Route the slice to a Claude model by §3 and say so in the reply.
+
+## Route a worker to an account
+- `Agent` workers run on the PM session's own account.
+- Another account, if available: a background session under that account's config dir, `uv run --no-project --quiet "${CLAUDE_PLUGIN_ROOT}/tools/accounts.py" run NAME -- --bg -w <task> -n <task> --model <alias> --effort <level> "<brief>"` (`--bg`, `-w`, `-n`, `--model`, `--effort` are each in `claude --help`; their combination with `--bg` is not documented). Background sessions are per config dir: `tools/accounts.py run NAME -- agents` / `logs <id>` / `stop <id>` reach them. The brief names a report file; the PM waits on it (*Wait for a background job*). Steering it: `ListAgents` lists local sessions of other config dirs too, so `SendMessage` by its `-n` name may reach it; delivery across config dirs is not documented, so the report file stays the channel.
+
+## Steer a running worker
+`SendMessage` with `to` = the worker's name or agent id.
+
+## Continue a capped worker
+A new `Agent` call whose prompt names the state note. Never `SendMessage` to the capped worker: a send resumes it from its full transcript.
+
+## Classify a failed worker
+The failure arrives in the worker's completion notification. Resuming by itself after a rate limit is not documented for an `Agent` worker: after the reset, check its worktree for running jobs of its own, then start a new `Agent` from its state note. A background session: `tools/accounts.py run NAME -- agents` shows its state; replace it only when it has stopped.
+
+## Wait for a background job
+Bash `run_in_background` with a command that exits on the result file and prints the verdict line (e.g. `until [ -f <result> ]; do sleep 5; done; grep -m1 <verdict> <result>`); its exit is the completion notification. One event per occurrence instead: `Monitor`.
+
+## Keep the cache warm
+`CronCreate` one-shot (`recurring: false`), cron pinned to about 50 min ahead on a minute that is not :00 or :30, prompt `[keepalive] check workers/jobs; one line`. Scheduled prompts fire only while the session is idle and live only in this session. On each wake, while workers or builds run, arm the next one; when none runs, `CronDelete` the pending one. Not idle-aware: a wake soon after a real turn costs one cache-read turn. No recurring job: it fires up to half its period late (max 30 min), past the 1 h TTL.
+
+## Compact at a clean point
+Cannot: no tool runs `/compact`, and a scheduled or cross-session `/compact` arrives as plain text. Tell the manager that `/compact` is clean now; the manager's next message after it is the continuation, and the SessionStart `compact` hook re-injects the handoff `Now`.
+
+## Set the PM's own effort
+Cannot mid-session: the PM runs at the effort it started with (`claude --effort <level>`). Give a turn that needs high effort to a worker started with `effort: "high"` instead.
+
+## Notify the manager
+`PushNotification` (desktop notification; a phone push with Remote Control).
