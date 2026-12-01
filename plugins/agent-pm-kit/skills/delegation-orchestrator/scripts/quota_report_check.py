@@ -1954,7 +1954,7 @@ def _selftest_blocks():
     wins = {a.get("data-acct"): stamp_of(a)["wins"] for a, _ in slot_list(mini_dom(rows, rows[-1]["t"] + 600)) if a.get("data-slot") == "quota-used5"}
     ok3 = wins == {SYN_A: 1, SYN_B: 1}
     print(f"{'PASS' if ok3 else 'FAIL'} synthetic chart: step-line windows per account {wins} (expect 1 each: interleaving is no window boundary)")
-    return bad + (not ok) + (not ok2) + (not ok3) + plan_selftest() + icons_selftest() + samples_selftest() + other_client_selftest(rows) + attribution_selftest() + robust_selftest() + page_selftest(rows) + est_selftest() + kind_selftest() + batch_selftest() + cache_selftest() + key_scope_selftest() + fable_selftest() + forecast_selftest() + fc_line_selftest() + layout_selftest() + bars_selftest() + controls_selftest() + table_selftest() + conv_few_selftest() + conv_bars_selftest() + conv_filter_selftest() + meter_tick_selftest() + status_keys_selftest() + title_selftest() + marks_selftest(rows) + axis_selftest() + trend_ratio_selftest() + task_selftest() + check_codex() + codex_archived_selftest() + free_selftest() + platforms_selftest({}) + platforms_selftest(SYNTH_PRICE) + unpriced_selftest() + t3_absent_selftest() + rollout_cache_selftest() + browser_probe_selftest() + len(RENDER_ERRORS)
+    return bad + (not ok) + (not ok2) + (not ok3) + plan_selftest() + icons_selftest() + samples_selftest() + other_client_selftest(rows) + attribution_selftest() + robust_selftest() + page_selftest(rows) + est_selftest() + kind_selftest() + batch_selftest() + cache_selftest() + cache_append_selftest() + key_scope_selftest() + fable_selftest() + forecast_selftest() + fc_line_selftest() + layout_selftest() + bars_selftest() + controls_selftest() + table_selftest() + conv_few_selftest() + conv_bars_selftest() + conv_filter_selftest() + meter_tick_selftest() + status_keys_selftest() + title_selftest() + marks_selftest(rows) + axis_selftest() + trend_ratio_selftest() + task_selftest() + check_codex() + codex_archived_selftest() + free_selftest() + platforms_selftest({}) + platforms_selftest(SYNTH_PRICE) + unpriced_selftest() + t3_absent_selftest() + rollout_cache_selftest() + browser_probe_selftest() + len(RENDER_ERRORS)
 
 
 def has_trend(attrs, body):
@@ -2190,6 +2190,93 @@ def cache_selftest():
         bad += not ok
         print(f"{'PASS' if ok else 'FAIL'} cache rebuild (--no-cache): equal to cache-free, file replaced with only this run's entries")
         q.configure(enabled=False)  # saves the temp store while its directory still exists; the real cache stays untouched by later selftests
+    return bad
+
+
+def cache_append_selftest():
+    """The cache log writes what changed: a run with no change writes nothing; an appended line, a memo miss and a torn tail each write a small part of the file (under 1 % of its size).
+    Equality with the cache-free run holds after each step, after a bad base frame and after a forced compaction (temp files only)."""
+    import tempfile, json
+    usage = {"input_tokens": 1000, "output_tokens": 500, "cache_read_input_tokens": 300}
+    row = lambda mid, rid: json.dumps({"type": "assistant", "timestamp": "2026-11-15T01:00:00Z", "requestId": rid, "message": {"id": mid, "model": "claude-opus-5-5", "usage": usage}})
+    ivs = [(i * 1800.0, i * 1800.0 + 1800.0, {"opus": 1.0 + (i % 5) * 0.3, "sonnet": 0.5 + (i % 3) * 0.2}, int(2 + i % 7)) for i in range(40)]
+    bad = 0
+    with tempfile.TemporaryDirectory() as d:
+        proj = os.path.join(d, "projects", "projA")
+        os.makedirs(proj)
+        log = os.path.join(d, "session-acct.jsonl")
+        open(log, "w").write("")
+        big, small, cache = os.path.join(proj, "big.jsonl"), os.path.join(proj, "small.jsonl"), os.path.join(d, "cache.bin")
+        roots = [(q.LOCAL, os.path.join(d, "projects"))]
+        open(big, "w").write("".join(row(f"m{i}", f"r{i}") + "\n" for i in range(20000)))  # a snapshot of ~2 MB: 1 % of it is a real bound
+        open(small, "w").write(row("s0", "rs0") + "\n")
+
+        def check(label, ok):
+            nonlocal bad
+            bad += not ok
+            print(f"{'PASS' if ok else 'FAIL'} cache append: {label}")
+
+        def ref_load():
+            q.configure(enabled=False)
+            return q.load_usage(0, roots=roots, resolve=lambda sid, t: "A", acct_log=log)
+
+        def warm(fit=None):
+            q.configure(enabled=True, path=cache)
+            got = q.load_usage(0, roots=roots, resolve=lambda sid, t: "A", acct_log=log)
+            res = q.fit(fit, with_flags=True) if fit is not None else None
+            q._save_open()
+            return got, res
+
+        def data():
+            return open(cache, "rb").read()
+
+        def clean():  # the file is a valid log with no bytes after its last frame
+            st = q._read(cache)
+            return st[3] is None and st[1] == len(data())
+
+        ref = ref_load()
+        q.configure(enabled=False)
+        ref_fit = q.fit(ivs, with_flags=True)
+        got, _ = warm()
+        check("cold build equals the cache-free run", got == ref)
+        before = data()
+        got, _ = warm()
+        check("warm, nothing changed: equal, no bytes written", got == ref and data() == before)
+        open(big, "a").write(row("m20000", "r20000") + "\n")
+        ref = ref_load()
+        got, _ = warm()
+        grown = len(data()) - len(before)
+        check(f"one line appended: equal, file kept as a prefix, {grown} B written of {len(before)} B", got == ref and data().startswith(before) and 0 < grown * 100 < len(before))
+        before = data()
+        open(small, "a").write(row("s1", "rs1") + "\n")
+        ref = ref_load()
+        got, res = warm(ivs)
+        grown = len(data()) - len(before)
+        check(f"memo miss with one more line: equal fit, {grown} B written of {len(before)} B", got == ref and res == ref_fit and 0 < grown * 100 < len(before))
+        before = data()
+        delegate = json.dumps({"type": "assistant", "timestamp": "2026-11-15T01:00:01Z", "message": {"id": "md1", "role": "assistant", "content": [{"type": "tool_use", "id": "tu1", "name": "mcp__t3-code__delegate_task", "input": {"task": "Task: probe\nwrite it"}}]}})
+        open(small, "a").write(delegate + "\n")
+        ref = ref_load()
+        got, _ = warm()
+        check(f"delegate_task line appended: equal, its brief kept ({len(data()) - len(before)} B written)", got == ref and q._load(cache)["files"][small]["uses"] == {"tu1": "Task: probe\nwrite it"})
+        before = data()
+        with open(cache, "ab") as f:
+            f.write(b"\x07\x00\x00\x00torn")
+        got, _ = warm()
+        check("torn tail dropped: equal, file clean after the save", got == ref and clean())
+        with open(cache, "ab") as f:
+            f.write(q._frame(("ext", "files", small, (0, 0, "x"), {}, {}, [])))  # base that the entry does not have: dropped, parsed again
+        got, _ = warm()
+        check("bad base frame: equal (entry parsed again)", got == ref_load())
+        saved = q.COMPACT_MIN, q.COMPACT_FACTOR
+        q.COMPACT_MIN, q.COMPACT_FACTOR = 0, 0
+        try:
+            open(big, "a").write(row("m20001", "r20001") + "\n")
+            got, _ = warm()
+            check("forced compaction: equal, the file is one snapshot", got == ref_load() and clean() and q._read(cache)[2] == len(data()))
+        finally:
+            q.COMPACT_MIN, q.COMPACT_FACTOR = saved
+        q.configure(enabled=False)  # saves the temp store while its directory still exists
     return bad
 
 

@@ -1,6 +1,6 @@
 # quota_report cache
 
-How the cache of the quota tools is keyed, what each kind of edit costs, and its limits. Gates: `quota_report_check.py --selftest` lines `cache key scope` and `cache memo`.
+How the cache of the quota tools is keyed, what each kind of write costs, and its limits. Gates: `quota_report_check.py --selftest` lines `cache key scope`, `cache memo` and `cache append`.
 
 ## Keys
 
@@ -14,7 +14,10 @@ How the cache of the quota tools is keyed, what each kind of edit costs, and its
 
 ## Design
 
-- Format: magic + sha256 + marshal, atomic replace; missing, corrupt or other schema = empty (a corrupt file prints a stderr note). Pruned on save: transcripts that no longer exist, memo entries unused for 30 days, cap 2000 entries.
+- Format (`QRC2`): magic, then frames of u32 length + sha256 + marshal(op). First op = `snap` (the whole state). Then `put` (one section key -> value: a new or re-parsed transcript, a rollout, a memo result) and `ext` (a transcript extended by appended lines: changed scalar fields, new items of its `uses` / `results` dicts, the appended records; applied only on its base = records, offset, head fingerprint, else the entry is dropped and parsed again).
+- Writes: a run queues one frame per change; save() appends them under `cache.bin.lock` (sidecar, as `append_rows`). Nothing changed = nothing written. A snapshot (whole state, atomic replace) only when the file is missing, unusable (corrupt, other schema or Python, parser changed), a torn tail is dropped, `--no-cache` replaces it, or the log exceeds max(8 MB, 2 x last snapshot). Replay stops at the first bad frame (length, checksum, marshal); the next save rewrites the file.
+- A snapshot prunes transcripts that no longer exist, memo entries unused for 30 days, and keeps 2000 memo entries (most recently used first).
+- Transcript entries are one per file with byte offset; only complete lines are consumed. Dedup, `since` and attribution run at query time in file order, so the result does not depend on the cache.
 - Transcript entries are one per file with byte offset; only complete lines are consumed. Dedup, `since` and attribution run at query time in file order, so the result does not depend on the cache.
 - Memo results are marshalled and returned as fresh objects; arguments that are not plain data run uncached.
 - `--no-cache` on quota_report, quota_series and quota_fit reads nothing and replaces the file: it always gives the cache-free path.
@@ -25,4 +28,6 @@ How the cache of the quota tools is keyed, what each kind of edit costs, and its
 - An edit inside `quota_parse.py` or `quota_numeric.py` is a cold miss of that part by design: the file is the key. Fit and band share one file, so any numeric edit re-runs all numerics; splitting them was not measured.
 - A late or back-dated write into a completed interval invalidates the fits that cover it (the fit memo key is the interval input).
 - A rewrite that grows a transcript and keeps its first and last 4 KiB unchanged is not detected. Shrinks and mtime moves back are detected. Transcripts are append-only.
+- The first run after the log format changed (`QRC1` -> `QRC2`) rebuilds the file: a full parse, 67 s and 97 MB for 240k records on the maintainer's host (all config dirs, since 0).
+- Between snapshots the log grows by the appended frames; compaction caps it at 2 x the snapshot, so a long-running machine rewrites the whole file once per such growth, not per run.
 - Open: a closed-form LOWESS or a vectorized bootstrap would cut the numeric part but changes the last bits of results.

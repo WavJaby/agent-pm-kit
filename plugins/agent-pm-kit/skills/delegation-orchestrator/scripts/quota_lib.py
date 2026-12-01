@@ -5,12 +5,12 @@ Reads: <state>/usage-log.jsonl (<state> = _paths.STATE; rows t, used7, reset, us
 $CODEX_HOME/{sessions/**,archived_sessions}/rollout-*.jsonl (codex spend, plain files only; parsed by quota_parse_codex; read only for platform codex),
 ~/.t3/userdata/statev2.sqlite (antigravity tokens: the turns T3 ran; parsed by quota_parse_t3, opened mode=ro),
 <state>/session-acct.jsonl (hooks/session-acct.mjs: session_id -> acct) + <config dir>/history.jsonl (sessionId backfill).
-Writes: <state>/cache/quota-report/cache.bin (derived state: transcript parse entries + fit/band memo; the CLIs' --no-cache ignores and replaces it)
+Writes: <state>/cache/quota-report/cache.bin (derived state: transcript parse entries + fit/band memo, an append-only log: a run appends what changed; the CLIs' --no-cache ignores and replaces it)
 Accounts: every spend record carries the acct of its session (account_map); samples, intervals and fits are per acct; a pooled fit concatenates the per-acct intervals of one plan (by_plan; plan_of: accounts.json "plan", else the tier the CLI recorded), never across plans.
 The fit/band memo needs no plan in its key: it is keyed by the exact inputs, which are one plan's intervals.
 Default: mutating (library; no CLI; load_usage and fit write the cache)
 """
-import atexit, bisect, collections, functools, glob, hashlib, json, marshal, math, os, re, sys, time
+import atexit, bisect, collections, contextlib, functools, glob, hashlib, json, marshal, math, os, re, sys, time
 from datetime import datetime, timezone, timedelta
 
 import _config
@@ -78,16 +78,19 @@ SCOPED_FABLE = "Fable"  # display_name key of model_scoped; row["scoped"] is {SC
 # the usage endpoint's reset timestamp flips by +-60 s between samples; a real reset moves it by >= 1 h
 RESET_JITTER_S = 120
 
-# Cache: one file of derived state (deleting it costs time, never correctness). Three sections, each validated on load:
-# rollouts = per codex rollout file, its spend records and session meta (key = quota_parse_codex.py's sha256 as ROLLOUT_VER; re-parsed whole when size or mtime moves);
+# Cache: one append-only log of derived state (deleting it costs time, never correctness). Sections, each validated on load:
 # files = per transcript, its parsed entry (quota_parse; key = quota_parse.py's sha256 as PARSE_VER), extended by appended bytes;
+# rollouts = per codex rollout file, its spend records and session meta (key = quota_parse_codex.py's sha256 as ROLLOUT_VER; re-parsed whole when size or mtime moves);
 # memo = results of the pure fit/band functions (quota_numeric), keyed by their exact inputs and quota_numeric.py's sha256 (memo(code=...)).
+# Writes: a save appends the frames of what changed; a whole-state snapshot is written only when the file is missing, unusable or stale, or the log is compacted.
 CACHE_DIR = os.path.join(_paths.CACHE, "quota-report")
 CACHE_FILE = os.path.join(CACHE_DIR, "cache.bin")
-CACHE_MAGIC = b"QRC1"  # file = magic + sha256(payload) + marshal(payload); any mismatch -> empty store
-CACHE_SCHEMA = 1  # bump when an entry's layout changes
-MEMO_KEEP_S = 30 * 86400  # memo entries unused this long are dropped on save
+CACHE_MAGIC = b"QRC2"  # file = magic + frames; frame = u32 length + sha256(body) + marshal(op); the first op is ("snap", state)
+CACHE_SCHEMA = 2  # bump when an op's or an entry's layout changes
+SECTIONS = ("files", "rollouts", "memo")
+MEMO_KEEP_S = 30 * 86400  # memo entries unused this long are dropped at a snapshot
 MEMO_MAX = 2000  # memo entries kept, most recently used first (a band result is a few KB; one run uses about 30 entries)
+COMPACT_FACTOR, COMPACT_MIN = 2, 8 << 20  # the log is rewritten as one snapshot when longer than max(COMPACT_MIN, COMPACT_FACTOR x the last snapshot); read at call time
 
 
 def _src_sha(path):
@@ -128,95 +131,200 @@ def _empty():
     return {"ver": _base_ver(), "parse": PARSE_VER, "files": {}, "memo": {}, "rollout_ver": ROLLOUT_VER, "rollouts": {}}
 
 
-def _load(path):
-    """-> store dict. Missing, truncated, corrupt or another schema/Python version: empty (time cost only, never a wrong result); a present but unusable file says so on stderr."""
+def _frame(op):
+    body = marshal.dumps(op)
+    return len(body).to_bytes(4, "big") + hashlib.sha256(body).digest() + body
+
+
+def _ext(state, op):
+    """("ext", section, key, base, sets, adds, tail): the entry must still be in the state it was extended from (recs, off, head); otherwise it is dropped and parsed again on use.
+    sets = changed scalar fields; adds = {dict field: items new or changed} (uses / results only gain keys)."""
+    _, sec, key, base, sets, adds, tail = op
+    cur = state[sec].get(key)
+    if cur is None or (len(cur["recs"]), cur["off"], cur["head"]) != base:
+        state[sec].pop(key, None)
+        return
+    cur.update(sets)
+    for k, items in adds.items():
+        cur.setdefault(k, {}).update(items)
+    cur["recs"].extend(tail)
+
+
+def _replay(blob):
+    """-> (state, end, snap_end): state = the snapshot with every valid frame after it applied (None: no valid snapshot first); end = offset after the last valid frame; snap_end = offset after the snapshot.
+    A frame failing its length, checksum or marshal check ends the replay: the bytes after it are dropped by the next save (the state before it is kept)."""
+    state, snap_end, pos, n = None, 0, len(CACHE_MAGIC), len(blob)
+    while pos + 36 <= n:
+        ln = int.from_bytes(blob[pos:pos + 4], "big")
+        body = blob[pos + 36:pos + 36 + ln]
+        if len(body) != ln or hashlib.sha256(body).digest() != blob[pos + 4:pos + 36]:
+            break
+        try:
+            op = marshal.loads(body)
+            if op[0] == "snap" and state is None:
+                state, snap_end = op[1], pos + 36 + ln
+            elif op[0] == "put" and state is not None and op[1] in SECTIONS:
+                state[op[1]][op[2]] = op[3]
+            elif op[0] == "ext" and state is not None and op[1] == "files":
+                _ext(state, op)
+            else:
+                break
+        except Exception:
+            break
+        pos += 36 + ln
+    return state, pos, snap_end
+
+
+def _read(path):
+    """-> (state, end, snap_end, due). due None: the file is a valid log, appended to as it is. Else (reason): the next save writes a snapshot; state is empty, or kept but stale (parser changed).
+    Missing, truncated, corrupt or another schema/Python version: empty (time cost only, never a wrong result); a present but unusable file says so on stderr."""
     if not os.path.exists(path):
-        return _empty()
-    why = None
+        return _empty(), 0, 0, "missing"
+    why, usable, state, end, snap_end = None, False, None, 0, 0
     try:
         with open(path, "rb") as f:
             blob = f.read()
-        if blob[:4] != CACHE_MAGIC or blob[4:36] != hashlib.sha256(blob[36:]).digest():
-            why = "corrupt (magic or checksum)"
+        if blob[:4] != CACHE_MAGIC:
+            why = "corrupt or other format (magic)"
         else:
-            data = marshal.loads(blob[36:])
-            if data.get("ver") != _base_ver() or not isinstance(data.get("files"), dict) or not isinstance(data.get("memo"), dict):
+            state, end, snap_end = _replay(blob)
+            if state is None:
+                why = "corrupt (no snapshot)"
+            elif state.get("ver") != _base_ver() or not all(isinstance(state.get(s), dict) for s in SECTIONS):
                 why = "other schema or Python version"
             else:
-                if data.get("parse") != PARSE_VER:
-                    data["files"], data["parse"] = {}, PARSE_VER  # parse code changed: file entries stale (memo keys carry their own code hashes)
-                    print("quota cache: quota_parse.py changed, transcripts re-parsed", file=sys.stderr)
-                if data.get("rollout_ver") != ROLLOUT_VER:  # parser changed, or a cache written before the section existed
-                    data["rollouts"], data["rollout_ver"] = {}, ROLLOUT_VER
-                return data
+                usable = True
+                if end < len(blob):
+                    why = "torn tail (bad frame)"  # the valid prefix is the state; the next save rewrites the file
     except Exception as e:
         why = f"unreadable ({type(e).__name__})"
-    print(f"quota cache {path}: {why}; rebuilt", file=sys.stderr)
-    return _empty()
+    if not usable:
+        print(f"quota cache {path}: {why}; rebuilt", file=sys.stderr)
+        return _empty(), 0, 0, why
+    if why:
+        print(f"quota cache {path}: {why}; tail dropped", file=sys.stderr)
+    if state.get("parse") != PARSE_VER:  # parse code changed: file entries stale (memo keys carry their own code hashes)
+        state["files"], state["parse"] = {}, PARSE_VER
+        print("quota cache: quota_parse.py changed, transcripts re-parsed", file=sys.stderr)
+        why = why or "parser changed"
+    if state.get("rollout_ver") != ROLLOUT_VER:  # parser changed, or a cache written before the section existed
+        state["rollouts"], state["rollout_ver"] = {}, ROLLOUT_VER
+        why = why or "rollout parser changed"
+    return state, end, snap_end, why
 
 
-def _write(path, data):
-    payload = marshal.dumps(data)
+def _load(path):
+    """-> the store dict of the file (see _read); what the selftests read."""
+    return _read(path)[0]
+
+
+@contextlib.contextmanager
+def _cache_lock(path):
+    """Exclusive <path>.lock, a sidecar as append_rows uses: concurrent appends and snapshots do not interleave."""
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = f"{path}.{os.getpid()}.tmp"
+    fd = os.open(path + ".lock", os.O_RDWR | os.O_CREAT, 0o644)
     try:
-        with open(tmp, "wb") as f:
-            f.write(CACHE_MAGIC + hashlib.sha256(payload).digest() + payload)
-        os.replace(tmp, path)
+        _lock(fd)
+        try:
+            yield
+        finally:
+            _unlock(fd)
     finally:
-        if os.path.exists(tmp):
-            os.remove(tmp)
+        os.close(fd)
 
 
 class _Store:
-    """The cache file in memory. save() writes atomically; it drops entries of deleted transcripts and memo entries past MEMO_KEEP_S or beyond MEMO_MAX (least recently used first)."""
+    """The cache log in memory. A mutation queues one frame (none while a snapshot is due: the snapshot holds the state); save() appends the queued frames under the lock, or writes a snapshot (atomic replace) when one is due or the log is too long.
+    Nothing changed -> nothing written. A snapshot drops entries of deleted transcripts and memo entries past MEMO_KEEP_S or beyond MEMO_MAX (least recently used first)."""
 
     def __init__(self, path, fresh=False):
-        """fresh: ignore the file (every lookup misses, as with no cache) and replace it on save."""
-        self.path, self.data, self.touched = path, _empty() if fresh else _load(path), fresh
+        """fresh: ignore the file (every lookup misses) and replace it on save."""
+        self.path, self.pending = path, []
+        if fresh:
+            self.data, self.end, self.snap_end, self.due = _empty(), 0, 0, "rebuild"
+        else:
+            self.data, self.end, self.snap_end, self.due = _read(path)
+
+    def _put(self, sec, key, value):
+        self.data[sec][key] = value
+        if self.due is None:
+            self.pending.append(_frame(("put", sec, key, value)))
 
     def file(self, path):
         return self.data["files"].get(path)
 
     def put_file(self, path, ent):
-        self.data["files"][path] = ent
-        self.touched = True
+        self._put("files", path, ent)
+
+    def extend_file(self, path, base, prev, ent):
+        """ent (= data files[path]) was extended in place from base = (recs, off, head) before the call; prev = its fields before, recs left out (dict fields copied).
+        Frame = the changed scalars, the new or changed dict items and the appended records: a write proportional to the append, not to the entry."""
+        if self.due is None:
+            sets, adds = {}, {}
+            for k, v in ent.items():
+                if k == "recs":
+                    continue
+                old = prev.get(k)
+                if isinstance(v, dict):
+                    items = {kk: vv for kk, vv in v.items() if kk not in (old or {}) or old[kk] != vv}
+                    if items:
+                        adds[k] = items
+                elif old != v:
+                    sets[k] = v
+            self.pending.append(_frame(("ext", "files", path, base, sets, adds, ent["recs"][base[0]:])))
 
     def rollout(self, path):
         return self.data["rollouts"].get(path)
 
     def put_rollout(self, path, ent):
-        self.data["rollouts"][path] = ent
-        self.touched = True
+        self._put("rollouts", path, ent)
 
     def memo_get(self, key):
         hit = self.data["memo"].get(key)
         if hit is None:
             return None
-        # access stamp only feeds MEMO_KEEP_S expiry: refresh once a quarter of it has passed, so a pure-hit run does not rewrite the whole cache file
-        now = time.time()
-        if now - hit[0] > MEMO_KEEP_S / 4:
-            self.data["memo"][key] = (now, hit[1])
-            self.touched = True
+        # the access stamp only feeds MEMO_KEEP_S expiry: refreshed once a quarter of it has passed (one frame), not on every hit
+        if time.time() - hit[0] > MEMO_KEEP_S / 4:
+            self.memo_put(key, hit[1])
         return hit[1]
 
     def memo_put(self, key, blob):
-        self.data["memo"][key] = (time.time(), blob)
-        self.touched = True
+        self._put("memo", key, (time.time(), blob))
 
     def save(self):
-        if not self.touched:
+        if self.due is None and not self.pending:
             return
+        try:
+            with _cache_lock(self.path):
+                size = sum(map(len, self.pending))
+                if self.due is not None or not os.path.exists(self.path) or self.end + size > max(COMPACT_MIN, COMPACT_FACTOR * self.snap_end):
+                    self._snapshot()
+                else:
+                    with open(self.path, "ab") as f:
+                        f.write(b"".join(self.pending))
+                    self.end += size
+            self.pending, self.due = [], None
+        except Exception as e:  # the report does not depend on the cache: say so, do not fail; the next save rewrites the file
+            self.pending, self.due = [], "write failed"
+            print(f"quota cache not written ({self.path}): {e}", file=sys.stderr)
+
+    def _snapshot(self):
         now = time.time()
         self.data["files"] = {p: e for p, e in self.data["files"].items() if os.path.exists(p)}
         self.data["rollouts"] = {p: e for p, e in self.data["rollouts"].items() if os.path.exists(p)}
         live = {k: v for k, v in self.data["memo"].items() if now - v[0] <= MEMO_KEEP_S}
         self.data["memo"] = dict(sorted(live.items(), key=lambda kv: kv[1][0], reverse=True)[:MEMO_MAX])
-        self.touched = False
+        body = marshal.dumps(("snap", self.data))
+        tmp = f"{self.path}.{os.getpid()}.tmp"
         try:
-            _write(self.path, self.data)
-        except Exception as e:  # the report does not depend on the cache: say so, do not fail
-            print(f"quota cache not written ({self.path}): {e}", file=sys.stderr)
+            with open(tmp, "wb") as f:
+                f.write(CACHE_MAGIC + len(body).to_bytes(4, "big") + hashlib.sha256(body).digest())
+                f.write(body)
+            os.replace(tmp, self.path)
+        finally:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        self.end = self.snap_end = len(CACHE_MAGIC) + 36 + len(body)
 
 
 _CFG = {"enabled": True, "path": CACHE_FILE, "store": None, "rebuild": False}
@@ -554,9 +662,15 @@ def task_of(first):
 def _transcript(path, st):
     """Parsed entry of one transcript through the store: quota_parse.update decides reuse, extension or re-parse; st None = no cache (always from byte 0)."""
     s = os.stat(path)
-    ent, changed = quota_parse.update(path, st.file(path) if st is not None else None, s.st_size, s.st_mtime_ns)
+    old = st.file(path) if st is not None else None
+    base = (len(old["recs"]), old["off"], old["head"]) if old is not None else None  # state update() extends from
+    prev = {k: dict(v) if isinstance(v, dict) else v for k, v in old.items() if k != "recs"} if old is not None else None
+    ent, changed = quota_parse.update(path, old, s.st_size, s.st_mtime_ns)
     if changed and st is not None:
-        st.put_file(path, ent)
+        if ent is old:  # extended in place
+            st.extend_file(path, base, prev, ent)
+        else:
+            st.put_file(path, ent)
     return ent
 
 

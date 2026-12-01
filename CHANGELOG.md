@@ -8,7 +8,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 None.
 
 ### Fixed
-None.
+- Quota cache: a run writes only what changed. `cache.bin` is an append-only log (format `QRC2`); before, any run that changed a transcript or a fit input rewrote the whole 40-100 MB file. The first run after the update rebuilds the file once (about a minute).
 
 ### Action needed
 None.
