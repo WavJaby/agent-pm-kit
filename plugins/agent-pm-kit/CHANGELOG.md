@@ -5,6 +5,17 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 ## [Unreleased]
 
 ### Added
+None.
+
+### Fixed
+None.
+
+### Action needed
+None.
+
+## [0.1.7] - 2026-12-01
+
+### Added
 - Quota report: one page with a tab row: All, then one tab per platform and plan (Claude Max 5x, Claude Pro, Codex, Antigravity). Every tab has the same sections in the same order, and the conversation date range (presets, from/to) works in every tab.
 
 ### Changed
@@ -13,10 +24,11 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - Quota report: a platform without a list price draws its conversation bars in MTok instead of $ bars at $0.00; the date range total shows MTok there too.
 
 ### Fixed
+- Keep-alive test: timing bounds follow the measured elapsed time (no flaky failure on a slow host).
 - Quota cache: a run writes only what changed. `cache.bin` is an append-only log (format `QRC2`); before, any run that changed a transcript or a fit input rewrote the whole 40-100 MB file. The first run after the update rebuilds the file once (one to two minutes).
 
 ### Action needed
-None.
+- The first quota report after updating rebuilds its cache once (one to two minutes). Do not run 0.1.6 and 0.1.7 report tools side by side: each rebuilds the other's cache file.
 
 ## [0.1.6] - 2026-12-01
 
