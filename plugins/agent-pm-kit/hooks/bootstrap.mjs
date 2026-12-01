@@ -48,6 +48,8 @@ function updateNotice(state, root) {
   const mark = path.join(state, "plugin-version");
   let recorded = "";
   try { recorded = fs.readFileSync(mark, "utf8").trim(); } catch { }
+  // No record but setup ran: an install from before this record existed (<= 0.1.5); setup.json's version is the last one it knew. Fresh install: neither -> silent.
+  if (!recorded) recorded = readJson(path.join(state, "setup.json")).version ?? "";
   if (recorded === installed) return "";
   let items = [];
   if (recorded) {

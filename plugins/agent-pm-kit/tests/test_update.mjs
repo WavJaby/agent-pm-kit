@@ -109,6 +109,16 @@ test("update notice: first install records the version and says nothing about ac
   assert.equal(recordOf(state), "0.1.5");
 }));
 
+test("update notice: an install from before the record (setup.json only) relays the items after setup.json's version", () => withHome(({ home, state, run, write }) => {
+  write(".agent-pm-kit/setup.json", JSON.stringify({ version: "0.1.4", rules: "declined" }));
+  const hookFile = fakePlugin(home, "plugin", "0.1.5", FIXTURE);
+  const text = context(run(hookFile, [], { input: startPayload(home) }).out);
+  assert.ok(text.includes("agent-pm-kit is now 0.1.5 (was 0.1.4)."), text);
+  assert.ok(text.includes("- 0.1.5: Create an empty docs/.project-docs"), text);
+  assert.ok(!text.includes("worker.cap_*"), text); // 0.1.4 = setup.json's version: not relayed
+  assert.equal(recordOf(state), "0.1.5");
+}));
+
 test("update notice: worker starts and script runs neither record the version nor spend the notice", () => withHome(({ home, state, run, write }) => {
   write(".agent-pm-kit/plugin-version", "0.1.3\n");
   const hookFile = fakePlugin(home, "plugin", "0.1.5", FIXTURE);

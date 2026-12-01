@@ -5,10 +5,25 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 ## [Unreleased]
 
 ### Added
-- Session start after an update tells the PM the Action needed items of the versions since the last recorded version, once. The first session only records the version and relays nothing.
+None.
 
 ### Fixed
 None.
+
+### Action needed
+None.
+
+## [0.1.6] - 2026-12-01
+
+### Added
+- Session start after an update tells the PM the Action needed items of the versions since the last recorded version, once. An install that predates the record uses the version its setup last saw; a fresh install only records.
+- `CHANGELOG.md`; a pushed `v*` tag publishes its section as a GitHub Release.
+- Quota report: Antigravity and other raster icons render (`<image>` with a base64 png/jpeg/webp data URL, signature-checked, rebuilt).
+- project-docs: recall injected by memory tools (claude-mem, auto-memory) is history-tier; `docs/` wins on a conflict.
+
+### Fixed
+- Quota report: one pool data model (`quota_pool.py`); transcripts load once per run, warm run ~35 % faster, same output.
+- Tools decide "worker brief" by the hooks' rule, so a prompt that only starts with "Act as the" is no longer taken for a worker.
 
 ### Action needed
 None.
