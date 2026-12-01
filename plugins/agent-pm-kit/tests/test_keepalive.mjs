@@ -17,7 +17,8 @@ const now = () => Math.floor(Date.now() / 1000);
 const WAKE = /^\[automatic sticky note · hook:keepalive · for the PM · not a message from the Manager\] \[keepalive\] automated idle wake \((\d+) s since the last turn end\)\. Check running workers\/jobs; re-arm or disarm\.$/;
 
 function withHome(fn) {
-  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "ka-")));
+  // native: expands 8.3 names (RUNNER~1) like the PATH lookup result does; plain realpathSync keeps them
+  const home = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "ka-")));
   const bin = path.join(home, "bin"), empty = path.join(home, "empty");
   fs.mkdirSync(bin); fs.mkdirSync(empty);
   const calls = path.join(bin, "calls.jsonl"), rcFile = path.join(bin, "rc");
