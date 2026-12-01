@@ -289,6 +289,7 @@ UNIT = {
     "_pts": lambda v: rf"(?:[≥>]=? ?{v}(?![\w.]?\d)|(?<![\w.]){v} points)",
     "_wakes": lambda v: rf"(?<![\w.]){v} (?:\w+ )?wakes",
     "_sends": lambda v: rf"(?<![\w.]){v} (?:\w+ )?(?:sends|attempts)",
+    "_n": lambda v: rf"(?<![\w.]){v} (?:\w+ )?(?:outcomes|attempts|pseudo-counts?)",
 }
 
 
@@ -346,7 +347,8 @@ class NoNumbersInText(unittest.TestCase):
         # the patterns must catch the forms the old text used
         pats = dict(self.patterns())
         for k, text in (("mode.savings_ratio", "ratio > 1.3, or"), ("mode.ahead_max_pts", "ahead ≥ 10 (used7"), ("fit.min_intervals", "has >= 20 new intervals;"),
-                        ("worker.caps_k 300", "| ~300k |"), ("worker.wrap_up_pct", "about 70 % of it"), ("mode.sprint_reset_h", "within 24 h with")):
+                        ("worker.caps_k 300", "| ~300k |"), ("worker.wrap_up_pct", "about 70 % of it"), ("mode.sprint_reset_h", "within 24 h with"),
+                        ("route.seed_weight_n", "worth 10 own outcomes")):
             self.assertRegex(text, pats[k], k)
 
 

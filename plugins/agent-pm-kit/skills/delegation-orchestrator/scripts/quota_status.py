@@ -15,6 +15,9 @@ Reads <state>/usage-log.jsonl (the sampler writes it every minute) and accounts.
   mode    = table with the policy applied (§2.1): pace = table; catch-up = Sprint while used7 < linear, else table; burn = Sprint unless Stop or Hold5h; unlimited = Sprint unless Stop (Hold5h ignored). Unknown policy = pace.
   line    = "<acct> <mode> (<why>) plan P policy P: ..."; mode differs from table -> why = "<policy>; table <row>: <its why>". The first two tokens are what the pace hook reads.
   The end-of-week burst (§2.1) is not applied here.
+  price   = scarcity of the budget for route.py: max(ratio, ratio5) with the policy applied: burn / unlimited -> 0; catch-up behind the linear share -> the 7 d term is used7 / linear
+            (< 1 while behind); none = no rate in either window (route.py reads it as 1, on pace). gate = Stop / Hold5h (applied mode) or a stale reading: no price, the budget's candidates are dropped.
+  --json  = one object per account and quota group of every platform (or --platform's only): the figures above + platform, acct, policy, plan, price, gate, age_min, stale, t3_provider.
   forecast lines: "  forecast <5h|7d> <state>: <verdict>"; state = quota_report.meter_state code (unstarted | expired | full | short | idle | lasts | out), the field a reader keys on; verdict = quota_report text, English.
 Exit 1 when no account has a reading.
 
@@ -22,6 +25,7 @@ Reads: <state>/usage-log.jsonl, <state>/accounts.json, delegation-orchestrator c
 Default: read-only
 """
 import argparse
+import json
 import os
 import sys
 import time
@@ -93,43 +97,83 @@ def account(fc5, fc7, now, policy="pace", cfg=None):
             "rate5": rate5, "need5": need5, "ratio5": ratio5, "left5": left5, "early5": early5, "table": row[0], "mode": name, "why": why}
 
 
-def main():
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--platform", choices=list(q.PLATFORMS + q.WINDOW_PLATFORMS), default=q.DEFAULT_PLATFORM, help="accounts of this platform (default %(default)s)")
-    ap.add_argument("--stale", type=float, default=None, metavar="MIN",
-                    help="flag a reading older than this many minutes (default: the platform's sampler cadence in quota_sample.PLATFORMS + 2, at least 5)")
-    a = ap.parse_args()
-    if a.stale is None:  # one home for the cadence: a 300 s sampler must not read STALE for part of every cycle
-        import quota_sample
-        a.stale = max(5.0, quota_sample.PLATFORMS.get(a.platform, {}).get("cadence_s", 60) / 60 + 2)
-    now = time.time()
-    rows = q.load_meters(a.platform, now - 8 * 86400)  # antigravity: one "account" per quota group
+def price(s, policy):
+    """-> (price, gate) of one account's figures (module docstring): gate = applied mode Stop / Hold5h, else None with the scarcity price (None = no rate)."""
+    if s["mode"] in ("Stop", "Hold5h"):
+        return None, s["mode"]
+    if policy in ("burn", "unlimited"):
+        return 0.0, None
+    r7 = s["ratio"]
+    if policy == "catch-up" and s["ahead"] is not None and s["ahead"] < 0:
+        r7 = s["used7"] / s["linear"] if s["linear"] else 0.0
+    vals = [v for v in (r7, s["ratio5"]) if v is not None]
+    return (max(vals) if vals else None), None
+
+
+def stale_default(platform):
+    """Minutes after which a reading is stale: the platform's sampler cadence (quota_sample.PLATFORMS) + 2, at least 5. One home for the cadence: a 300 s sampler must not read STALE for part of every cycle."""
+    import quota_sample
+    return max(5.0, quota_sample.PLATFORMS.get(platform, {}).get("cadence_s", 60) / 60 + 2)
+
+
+def statuses(platform, now, stale=None, cfg=None, log=None):
+    """-> one dict per account (antigravity: per quota group) of platform with a 7 d reading: account() figures + platform, acct, policy, plan, price, gate, age_min, stale, t3_provider, fc."""
+    stale = stale_default(platform) if stale is None else stale
+    log = log or q.LOG
+    if not os.path.exists(log):  # no sampler yet: no reading
+        return []
+    rows = q.load_meters(platform, now - 8 * 86400, log=log)
     pol = q.policies()
     by = {}
     for f in qpool.forecasts(rows, qpool.accounts(rows), qr.RATE_S):
         by.setdefault(f["acct"], {})[f["quota"]] = f
-    n = lambda v, p=1: "-" if v is None else f"{v:.{p}f}"
-    shown = 0
+    out = []
     for ac, fc in by.items():
         if "7d" not in fc:
             continue
-        shown += 1
         policy = q.policy_of(pol, ac, now)
-        s = account(fc.get("5h"), fc["7d"], now, policy)
+        s = account(fc.get("5h"), fc["7d"], now, policy, cfg)
         age = (now - fc["7d"]["t"]) / 60
-        print(f"{ac or '?'} {s['mode']} ({s['why']}) plan {q.plan_of(pol, ac) or 'unknown'} policy {policy}: used5 {'-' if s['used5'] is None else s['used5']} used7 {s['used7']} linear {n(s['linear'])} ahead {'-' if s['ahead'] is None else format(s['ahead'], '+.1f')}; "
+        pr, gate = price(s, policy)
+        if gate is None and age > stale:
+            gate = f"stale reading {age:.0f} min"
+        out.append({**s, "platform": platform, "acct": ac, "policy": policy, "plan": q.plan_of(pol, ac), "price": pr, "gate": gate, "age_min": round(age, 1),
+                    "stale": age > stale, "t3_provider": (pol.get(ac) or {}).get("t3_provider"), "fc": fc})
+    return out
+
+
+def print_text(sts, now):
+    n = lambda v, p=1: "-" if v is None else f"{v:.{p}f}"  # noqa: E731
+    for s in sts:
+        ac, fc = s["acct"], s["fc"]
+        print(f"{ac or '?'} {s['mode']} ({s['why']}) plan {s['plan'] or 'unknown'} policy {s['policy']}: used5 {'-' if s['used5'] is None else s['used5']} used7 {s['used7']} linear {n(s['linear'])} ahead {'-' if s['ahead'] is None else format(s['ahead'], '+.1f')}; "
               f"rate {n(s['rate'], 2)} need {n(s['need'], 2)} %/h ratio {n(s['ratio'], 2)}; 7d reset in {n(s['left'])} h; "
               f"rate5 {n(s['rate5'], 2)} need5 {n(s['need5'], 2)} %/h ratio5 {n(s['ratio5'], 2)}; 5h reset in {n(s['left5'])} h"
-              + (f"; STALE reading {age:.0f} min old" if age > a.stale else ""))
+              + (f"; STALE reading {s['age_min']:.0f} min old" if s["stale"] else ""))
         for qq in ("5h", "7d"):
             if qq in fc:
                 f = fc[qq]
                 at = f" ({datetime.fromtimestamp(f['out']):%m-%d %H:%M})" if f["status"] == "out" else ""
                 print(f"  forecast {qq} {qr.meter_state(f, now)}: {qr.fc_verdict(f, now)}{at}")
-        tp = (pol.get(ac) or {}).get("t3_provider")
-        if tp:
-            print(f"  t3_provider {tp}")
-    return 0 if shown else 1
+        if s["t3_provider"]:
+            print(f"  t3_provider {s['t3_provider']}")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--platform", choices=list(q.PLATFORMS + q.WINDOW_PLATFORMS), default=None, help=f"accounts of this platform (default {q.DEFAULT_PLATFORM}; --json: every platform)")
+    ap.add_argument("--stale", type=float, default=None, metavar="MIN",
+                    help="flag a reading older than this many minutes (default: the platform's sampler cadence in quota_sample.PLATFORMS + 2, at least 5)")
+    ap.add_argument("--json", action="store_true", help="JSON list, one object per account / quota group (fields: module docstring)")
+    a = ap.parse_args()
+    now = time.time()
+    plats = [a.platform] if a.platform else list(q.PLATFORMS + q.WINDOW_PLATFORMS) if a.json else [q.DEFAULT_PLATFORM]
+    sts = [s for p in plats for s in statuses(p, now, a.stale)]
+    if a.json:
+        print(json.dumps([{k: v for k, v in s.items() if k != "fc"} for s in sts], indent=1))
+    else:
+        print_text(sts, now)
+    return 0 if sts else 1
 
 
 if __name__ == "__main__":

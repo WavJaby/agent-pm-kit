@@ -1,9 +1,9 @@
-"""benchmarks: shipped file rules (licence, D3 exclusion, weights, price coverage, values), local override merge, staleness, check CLI on temp files.
+"""benchmarks: shipped file rules (licence, D3 exclusion, weights, price coverage, values), logit scales (linear, percent, map), local override merge, staleness, check CLI on temp files.
 
 Reads: skills/delegation-orchestrator/data/benchmarks.json, skills/delegation-orchestrator/scripts/bench_lib.py, tools/bench_refresh.py; temp directories only
 Default: read-only (library and CLI tests; writes temp files only, never the real state root)
 """
-import copy, datetime, importlib.util, json, os, subprocess, sys, tempfile, unittest
+import copy, datetime, importlib.util, json, math, os, subprocess, sys, tempfile, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
@@ -171,6 +171,60 @@ class Rejects(unittest.TestCase):
         self.fails(lambda d: d["rows"][0].update(extra=1), "unknown key 'extra'")
 
 
+class Scale(unittest.TestCase):
+    """bench_lib.logit_table: the one logit scale (anchor midpoint 0, anchor gap = logit_gap). Expectations by hand."""
+    AN = {"high": "hi", "low": "lo", "logit_gap": 1.0, "basis": "test"}
+
+    def doc(self, sources, rows):
+        src = [{"id": sid, "scale": sc} for sid, sc in sources]
+        return {"anchor": self.AN, "sources": src, "rows": [{"model": m, "effort": "high", "harness": "any", "source": sid, "score": v} for sid, m, v in rows]}
+
+    def table(self, d, sid):
+        return {k[0]: round(v, 12) for k, v in bl.logit_table(d, sid).items()}
+
+    def test_shipped_eci_linear(self):
+        # ECI opus 168.51, haiku 160.19: unit 0.94 / 8.32 per point, midpoint 164.35; fable 173.16 -> 0.94 x 8.81 / 8.32
+        t = bl.logit_table(shipped(), "epoch-eci")
+        self.assertAlmostEqual(t[("claude-fable-5-2", "default", "any")], 0.94 * 8.81 / 8.32, places=9)
+        self.assertAlmostEqual(t[("claude-haiku-5-5", "default", "any")], -0.47, places=9)
+
+    def test_percent_centres_on_anchor_midpoint(self):
+        # hi 75 % (ln 3), lo 50 % (0): midpoint ln3 / 2; x 50 % -> -ln3 / 2. Unit unchanged (already a logit)
+        d = self.doc([("p", {"type": "percent"})], [("p", "hi", 75.0), ("p", "lo", 50.0), ("p", "x", 50.0)])
+        self.assertEqual(self.table(d, "p"), {"hi": round(math.log(3) / 2, 12), "lo": round(-math.log(3) / 2, 12), "x": round(-math.log(3) / 2, 12)})
+
+    def test_map_least_squares_onto_linear(self):
+        # E linear: hi 10, lo 0 -> unit 0.1, midpoint 5: hi 0.5, lo -0.5, a 20 -> 1.5. M: hi 2, lo 1, a 3 -> E = M - 1.5 exactly; c 5 -> 3.5
+        d = self.doc([("e", {"type": "linear"}), ("m", {"type": "map", "onto": "e"})],
+                     [("e", "hi", 10.0), ("e", "lo", 0.0), ("e", "a", 20.0), ("m", "hi", 2.0), ("m", "lo", 1.0), ("m", "a", 3.0), ("m", "c", 5.0)])
+        self.assertEqual(self.table(d, "e"), {"hi": 0.5, "lo": -0.5, "a": 1.5})
+        self.assertEqual(self.table(d, "m"), {"hi": 0.5, "lo": -0.5, "a": 1.5, "c": 3.5})
+
+    def test_unusable_scales_raise(self):
+        cases = [([("e", {"type": "linear"})], [("e", "hi", 1.0)], "both anchors"),
+                 ([("e", {"type": "linear"})], [("e", "hi", 1.0), ("e", "lo", 2.0)], "<="),
+                 ([("e", {"type": "linear"}), ("m", {"type": "map", "onto": "e"})], [("e", "hi", 1.0), ("e", "lo", 0.0), ("m", "hi", 1.0), ("m", "lo", 0.0)], "common models"),
+                 ([("m", {"type": "map", "onto": "m"})], [("m", "hi", 1.0)], "another source")]
+        for sources, rows, needle in cases:
+            with self.assertRaises(ValueError) as cm:
+                bl.logit_table(self.doc(sources, rows), sources[-1][0])
+            self.assertIn(needle, str(cm.exception))
+
+    def test_problems_report_scale_and_anchor(self):
+        d = copy.deepcopy(shipped())
+        d["sources"][0]["scale"] = {"type": "logit"}
+        self.assertTrue(any("scale" in e for e in bl.problems(d, shipped=True)))
+        d = copy.deepcopy(shipped())
+        d.pop("anchor")
+        self.assertIn("anchor: missing or not an object", bl.problems(d, shipped=True))
+        d = copy.deepcopy(shipped())
+        d["anchor"]["high"] = "claude-sonnet-5-5"  # arena-search has no sonnet row -> its map still works; steering: sonnet mean 0.1248 > haiku: valid
+        d["anchor"]["low"] = "gpt-6-luna"  # luna in every source: still valid
+        self.assertEqual(bl.problems(d, shipped=True), [])
+        d["anchor"]["low"] = "claude-fable-5-2"  # fable scores above sonnet on the linear sources
+        self.assertTrue(any("<=" in e for e in bl.problems(d, shipped=True)))
+
+
 class Coverage(unittest.TestCase):
     def test_model_without_row_or_unscored_is_an_error(self):
         errs = bl.coverage(shipped(), {"gemini-9-ultra"}, set())
@@ -209,7 +263,8 @@ class Local(unittest.TestCase):
     def local_doc(self):
         # synthetic fixture values: not Terminal-Bench numbers
         tb = {"id": "tb-local", "url": "https://tbench.ai", "subset": "fixture result rows", "licence": "local-only", "attribution": "fixture, never shipped",
-              "fetched": "2026-12-01", "source_date": "2026-11-17", "unit": "resolution %", "ci_level": "95", "scaffold": "vendor CLI per row"}
+              "fetched": "2026-12-01", "source_date": "2026-11-17", "unit": "resolution %", "ci_level": "95", "scaffold": "vendor CLI per row",
+              "scale": {"type": "percent"}}
         return {"v": 1, "sources": [tb], "kind_proxy": {"bounded": {"quality": "fair", "sources": [{"id": "tb-local", "weight": 1}], "fallback": []}},
                 "unscored": {}, "rows": [{"model": "claude-opus-5-5", "effort": "max", "harness": "claude-code", "source": "tb-local",
                                           "source_name": "fixture", "score": 0.5, "ci": None, "licence": "local-only"}]}

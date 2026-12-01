@@ -1,8 +1,13 @@
 """Routing benchmark priors: shipped data/benchmarks.json, optionally layered with the local override <state>/routing/benchmarks.local.json.
 
-Shape (routing-plan.md §3.5): sources[] one per board (licence, attribution, fetched, source_date, unit, ci_level, scaffold);
+Shape (routing-plan.md §3.5): sources[] one per board (licence, attribution, fetched, source_date, unit, ci_level, scaffold, scale);
 rows[] {model, effort, harness, source, source_name, score, ci [lo, hi] | null, licence}; kind_proxy {kind: quality, sources [{id, weight}], fallback [{id, weight}]};
-unscored {model: reason}. Weights sum to 1 per non-empty list; quality none = no sources (priors from own data only).
+unscored {model: reason}; anchor {high, low, logit_gap, basis}. Weights sum to 1 per non-empty list; quality none = no sources (priors from own data only).
+One logit scale for every source (logit_table): zero = midpoint of the two anchor models, unit = anchor.logit_gap between them; a model's score in a source = mean of its rows there.
+  scale percent: logit(score / 100), zero = anchor midpoint when the source scores both anchors, else the mean over its cells (no unit change: already a logit).
+  scale linear:  logit_gap x (score - midpoint) / (high - low); needs both anchors, high > low (Arena IPS, ECI: no probability scale of their own).
+  scale map:     least squares of the onto source's logits on this source's scores over their common models (>= MAP_MIN), applied to every row (a board without one anchor).
+  Sources on one scale -> a kind's fallback values are comparable with its board values; route_model uses the fallback only for a model no board source scores.
 Shipped: CC-BY-4.0 rows only, no Artificial Analysis / Vals / Terminal-Bench source (D3). Local: any licence string; Terminal-Bench rows live there, never committed.
 Library: no CLI. The maintainer check is tools/bench_refresh.py.
 """
@@ -18,8 +23,12 @@ CI_LEVELS = ("95", "unstated")  # unstated: the source does not say which level 
 SHIPPABLE = ("CC-BY-4.0",)  # routing-r0.md §1: the only licences the shipped file may carry
 STALE_DAYS = 60  # routing-plan §3.5: route.py warns when the newest fetched date is older than this
 FORBIDDEN = re.compile(r"artificial|vals\.ai|\bvals\b|terminal-?bench|tbench", re.I)  # D3: never in the shipped file
-TOP = ("v", "sources", "kind_proxy", "unscored", "rows")
-SOURCE = ("id", "url", "subset", "licence", "attribution", "fetched", "source_date", "unit", "ci_level", "scaffold")
+P_CLIP = 0.01  # a percent score of 0 or 100 -> finite logit
+MAP_MIN = 3  # common models a map scale needs: two always fit exactly
+SCALES = ("percent", "linear", "map")
+TOP = ("v", "sources", "kind_proxy", "unscored", "rows", "anchor")
+SOURCE = ("id", "url", "subset", "licence", "attribution", "fetched", "source_date", "unit", "ci_level", "scaffold", "scale")
+ANCHOR = ("high", "low", "logit_gap", "basis")
 ROW = ("model", "effort", "harness", "source", "source_name", "score", "ci", "licence")
 PROXY = ("quality", "sources", "fallback")
 
@@ -68,6 +77,19 @@ def problems(doc, shipped):
     srcs, rows, kp, un = doc.get("sources"), doc.get("rows"), doc.get("kind_proxy"), doc.get("unscored")
     if not (isinstance(srcs, list) and isinstance(rows, list) and isinstance(kp, dict) and isinstance(un, dict)):
         return errs + ["sources and rows must be lists; kind_proxy and unscored objects"]
+    an = doc.get("anchor")
+    if an is not None or shipped:
+        if not isinstance(an, dict):
+            errs.append("anchor: missing or not an object")
+            an = None
+        else:
+            errs += _keys(an, ANCHOR, "anchor")
+            if not (isinstance(an.get("high"), str) and isinstance(an.get("low"), str) and an.get("high") and an.get("high") != an.get("low")):
+                errs.append("anchor: high and low must be two model ids")
+            if not (_num(an.get("logit_gap")) and an["logit_gap"] > 0):
+                errs.append("anchor: logit_gap must be a number > 0")
+            if not (isinstance(an.get("basis"), str) and an.get("basis")):
+                errs.append("anchor: basis empty")
     ids = {}  # source id -> source object
     for i, s in enumerate(srcs):
         w = f"sources[{i}]"
@@ -88,6 +110,9 @@ def problems(doc, shipped):
         for k in ("fetched", "source_date"):
             if not _date(s.get(k)):
                 errs.append(f"{w}: {k} not YYYY-MM-DD: {s.get(k)!r}")
+        sc = s.get("scale")
+        if not (isinstance(sc, dict) and sc.get("type") in SCALES and set(sc) == ({"type", "onto"} if sc.get("type") == "map" else {"type"})):
+            errs.append(f"{w}: scale {sc!r} not {{type: percent | linear}} or {{type: map, onto: source id}}")
         if s.get("ci_level") not in CI_LEVELS:
             errs.append(f"{w}: ci_level {s.get('ci_level')!r} not in {CI_LEVELS}")
         if shipped:
@@ -156,6 +181,12 @@ def problems(doc, shipped):
             errs.append(f"{w}: quality none takes no sources or fallback")
         if p.get("quality") not in (None, "none") and not p.get("sources"):
             errs.append(f"{w}: quality {p.get('quality')} needs sources")
+    if not errs and an is not None:  # scales need a valid file: computed per source, errors name the source
+        for sid in ids:
+            try:
+                logit_table(doc, sid)
+            except ValueError as e:
+                errs.append(f"sources {sid}: {e}")
     for m, reason in un.items():
         if not (isinstance(reason, str) and reason):
             errs.append(f"unscored.{m}: reason empty")
@@ -165,9 +196,9 @@ def problems(doc, shipped):
 
 
 def merge(base, local):
-    """-> base with local layered on: sources by id (local wins), rows appended, kind_proxy and unscored per key (local wins). Inputs unchanged."""
+    """-> base with local layered on: sources by id (local wins), rows appended, kind_proxy and unscored per key (local wins), anchor whole (local wins). Inputs unchanged."""
     out = {"v": 1, "sources": [dict(s) for s in base["sources"]], "kind_proxy": dict(base["kind_proxy"]),
-           "unscored": dict(base["unscored"]), "rows": list(base["rows"])}
+           "unscored": dict(base["unscored"]), "rows": list(base["rows"]), "anchor": dict(local.get("anchor") or base["anchor"])}
     pos = {s["id"]: i for i, s in enumerate(out["sources"])}
     for s in local["sources"]:
         if s["id"] in pos:
@@ -197,6 +228,70 @@ def load(state=None, path=SHIPPED):
     if errs:
         raise ValueError("; ".join(errs))
     return merged, lp
+
+
+def _model_means(doc, sid):
+    """-> {model: mean score of its rows in source sid}."""
+    by = {}
+    for r in doc["rows"]:
+        if r["source"] == sid:
+            by.setdefault(r["model"], []).append(float(r["score"]))
+    return {m: sum(v) / len(v) for m, v in by.items()}
+
+
+def _pct_logit(score):
+    p = min(max(score / 100.0, P_CLIP), 1 - P_CLIP)
+    return math.log(p / (1 - p))
+
+
+def logit_table(doc, sid):
+    """-> {(model, effort, harness): logit} of source sid on the common scale (module docstring). ValueError when the source's scale cannot be computed."""
+    src = next(s for s in doc["sources"] if s["id"] == sid)
+    an, sc = doc["anchor"], src["scale"]
+    rows = [r for r in doc["rows"] if r["source"] == sid]
+    if not rows:
+        return {}
+    cell = lambda r: (r["model"], r["effort"], r["harness"])  # noqa: E731
+    means = _model_means(doc, sid)
+    both = an["high"] in means and an["low"] in means
+    if sc["type"] == "percent":
+        raw = {cell(r): _pct_logit(float(r["score"])) for r in rows}
+        mm = {}
+        for (m, _e, _h), v in raw.items():
+            mm.setdefault(m, []).append(v)
+        zero = (sum(mm[an["high"]]) / len(mm[an["high"]]) + sum(mm[an["low"]]) / len(mm[an["low"]])) / 2 if both else sum(raw.values()) / len(raw)
+        return {c: v - zero for c, v in raw.items()}
+    if sc["type"] == "linear":
+        if not both:
+            raise ValueError(f"scale linear needs rows for both anchors {an['high']} and {an['low']}")
+        hi, lo = means[an["high"]], means[an["low"]]
+        if hi <= lo:
+            raise ValueError(f"scale linear: anchor {an['high']} scores {hi} <= {an['low']} {lo}")
+        k, mid = an["logit_gap"] / (hi - lo), (hi + lo) / 2
+        return {cell(r): k * (float(r["score"]) - mid) for r in rows}
+    onto = next((s for s in doc["sources"] if s["id"] == sc["onto"]), None)
+    if onto is None or onto["id"] == sid or onto["scale"].get("type") == "map":
+        raise ValueError(f"scale map onto {sc['onto']!r}: needs another source with scale percent or linear")
+    ot = logit_table(doc, onto["id"])
+    om = {}
+    for (m, _e, _h), v in ot.items():
+        om.setdefault(m, []).append(v)
+    common = sorted(set(means) & set(om))
+    if len(common) < MAP_MIN:
+        raise ValueError(f"scale map onto {onto['id']}: {len(common)} common models, needs >= {MAP_MIN}")
+    xs, ys = [means[m] for m in common], [sum(om[m]) / len(om[m]) for m in common]
+    mx, my = sum(xs) / len(xs), sum(ys) / len(ys)
+    sxx = sum((x - mx) ** 2 for x in xs)
+    if sxx == 0:
+        raise ValueError(f"scale map onto {onto['id']}: common models all score the same")
+    b = sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / sxx
+    return {cell(r): my + b * (float(r["score"]) - mx) for r in rows}
+
+
+def newest_fetched(doc):
+    """-> the newest source 'fetched' date, None without sources."""
+    ds = [datetime.date.fromisoformat(s["fetched"]) for s in doc["sources"]]
+    return max(ds) if ds else None
 
 
 def coverage(doc, models, families):

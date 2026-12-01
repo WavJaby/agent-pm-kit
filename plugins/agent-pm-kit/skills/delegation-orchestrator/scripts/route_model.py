@@ -5,21 +5,22 @@
 """Routing model: P(success) per (kind, candidate) from benchmark priors + own outcomes, chains s -> t, net-value score, gates, ties. Library of route.py.
 
 logit P(attempt succeeds | kind k, cell c, task u) = b_k + z_ck + s_ck (sqrt(rho) alpha_c + sqrt(1 - rho) gamma_ck) + beta . x - u,  u ~ N(0, sigma_u^2)
-  cell c = (model, effort, harness); budget does not enter P. z_ck = benchmark logit of the kind's proxy, centred per source (differences only; level from b_k).
+  cell c = (model, effort, harness); budget does not enter P. z_ck = benchmark logit of the kind's proxy on bench_lib's common scale (differences only; level from b_k).
   s_ck^2 = 4 / (n0 + 1) = prior variance of the cell (tau^2 = 1 / ((n0 + 1) p (1 - p)) at p = 0.5), n0 by proxy quality (N0); no prior -> n0 = 0 -> sd 2.
   alpha_c shared by c's kinds (share rho of the cell variance), gamma_ck kind-specific: a cell borrows the cell's other kinds. alpha, gamma ~ N(0, 1); b_k ~ N(0, B_SD^2); beta ~ N(0, 1).
   x = (wide: files named > WIDE_FILES, root_cause). Task effect u integrated by Gauss-Hermite in the likelihood (attempts of one task share u) and in chains.
+  Benchmark logits from bench_lib (one scale over sources: anchor pair midpoint = 0, their gap = anchor.logit_gap). A kind without a proxy (no_prior) has z = 0, n0 = 0.
 Fit: MAP by Newton on the exact gradient and Hessian of the GH marginal likelihood; Laplace normal around it; DRAWS draws give score distributions.
 Chain s -> t (t only after s failed): P = P_s + E_u[(1 - p_s(u)) p_t(u)]. score = P - lam_s C_s - (1 - P_s) lam_t C_t - lam_pm C_pm (1 + (1 - P_s)); single s: P_s - lam_s C_s - lam_pm C_pm.
   lam_b = price_b / C_REF: on pace (price 1) one median task's quota must buy one full success. Costs in %5h per attempt (COST_PRIOR); unpriced models cost C_REF.
 
-Reads: <plugin>/skills/delegation-orchestrator/data/benchmarks.json and <state>/routing/benchmarks.json (local-only rows) when present
+Reads: nothing itself (library: route.py passes bench_lib.load's doc, the log rows and quota prices)
 Default: read-only
 """
-import json, math, os, sys
+import math, os, sys
 import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import _paths  # noqa: E402
+import bench_lib as bl  # noqa: E402
 import quota_parse  # noqa: E402
 import route_log as rl  # noqa: E402
 
@@ -35,18 +36,16 @@ DRAWS = 2000
 SEED = 0  # draws reproducible: same log -> same ranking
 WIDE_FILES = 12  # files named in the brief: above this the 2026-11-07 file-count rule split the outcomes (measurements.md Routing evidence)
 FEATURES = ("wide", "root_cause")
-P_CLIP = 0.01  # a benchmark score of 0 or 100 % -> finite logit
-STALE_DAYS = 60
 # Cost per attempt in %5h, by family: medians of single-model tasks, quota_fit --by-task 2026-12-02 (opus-only 2.20, haiku-only 0.87, sonnet-only 0.83);
 # fable = opus x list-price ratio 2 (no fable worker task). Units cancel in lam C = price C / C_REF, so %5h vs %7d does not matter while both use one.
 COST_PRIOR = {"opus": 2.20, "haiku": 0.87, "sonnet": 0.83, "fable": 4.40}
 C_REF = 2.20  # median quota per successful task; fallback = opus-only median (575 of 842 single-model tasks) until the log has successes with cost
 C_PM = 0.57  # PM steering per round: $2.5 of a $9.6 Opus slice (measurements.md 2026-11-07) x C_REF
-DEFAULT_FORBID = ({"harness": "antigravity", "kind": "unknown"},)  # antigravity.md Routing step 5 field failures; a config key replaces it later
 # Backfill, unit = attempt: Haiku-started tasks of quota_fit --by-task (all history 2026-10-16..12-02, both plans, task names deduplicated):
 # 202 haiku-only = attempt successes, 20 haiku->opus escalations = attempt failures; mixed tasks (no order) left out. Success = not escalated (no merge check): biased up.
 # Kind bounded + effort max = routing.bounded, the only kind Haiku was routed first on. Opus: no seed, no Opus attempt failure is recorded.
 # Not seeds: the 2026-11-07 one-round DONE counts (per round, not per attempt: a capped round continues).
+# Weight: config route.seed_weight_n = total pseudo-count per seed cell; each seed attempt counts seed_weight_n / n, so a cell's own logged outcomes outweigh the seed after ~that many.
 SEEDS = (("haiku", "max", "claude-code", "bounded", 202, 222),)
 
 
@@ -82,93 +81,70 @@ def gh(sigma_u):
 
 # ---- benchmark prior ----------------------------------------------------------------------------------------------
 
-def bench_paths(state=None):
-    return [os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "benchmarks.json"),
-            os.path.join(state or _paths.state_root(), "routing", "benchmarks.json")]
+def bench_view(doc):
+    """bench_lib.load doc (None = no file) -> {kind_proxy, tabs {source: {(model_key, effort, harness): logit}}, newest}: every source on bench_lib's one logit scale.
+    Two ids of one family (model_key) -> their mean."""
+    if doc is None:
+        return {"kind_proxy": {}, "tabs": {}, "newest": None}
+    tabs = {}
+    for s in doc["sources"]:
+        t = {}
+        for (m, e, h), v in bl.logit_table(doc, s["id"]).items():
+            t.setdefault((model_key(m), e, h), []).append(v)
+        tabs[s["id"]] = {c: sum(v) / len(v) for c, v in t.items()}
+    return {"kind_proxy": doc["kind_proxy"], "tabs": tabs, "newest": bl.newest_fetched(doc)}
 
 
-def load_bench(paths):
-    """Benchmark files ({sources [{id, url, licence, attribution, fetched, scale?}], rows [{model, effort, harness, source, score, ci95}],
-    kind_proxy {kind: {sources [{id, weight}], quality good|fair|poor}}}) -> one {sources {id: src}, rows [..], kind_proxy {kind: ..}}; later files add sources/rows and replace a kind's proxy. Missing file = skipped."""
-    out = {"sources": {}, "rows": [], "kind_proxy": {}}
-    for p in paths:
-        try:
-            with open(p, encoding="utf-8") as f:
-                d = json.load(f)
-        except FileNotFoundError:
-            continue
-        out["sources"].update({s["id"]: s for s in d.get("sources", [])})
-        out["rows"] += d.get("rows", [])
-        out["kind_proxy"].update(d.get("kind_proxy", {}))
-    return out
-
-
-def _logit_of(row, src):
-    """Row score -> logit. Source 'scale': percent (default, 0-100) or logit (already mapped, e.g. Arena via its least-squares map)."""
-    if (src or {}).get("scale") == "logit":
-        return float(row["score"])
-    p = min(max(float(row["score"]) / 100.0, P_CLIP), 1 - P_CLIP)
-    return math.log(p / (1 - p))
-
-
-def _source_table(bench, sid):
-    """-> {cell: centred logit} for one source: logit minus the source's mean over its cells (the file holds our model set only)."""
-    src = bench["sources"].get(sid)
-    by = {}
-    for r in bench["rows"]:
-        if r.get("source") == sid:
-            by.setdefault((model_key(r["model"]), r.get("effort"), r.get("harness")), []).append(_logit_of(r, src))
-    if not by:
-        return {}
-    cells = {c: sum(v) / len(v) for c, v in by.items()}
-    mean = sum(cells.values()) / len(cells)
-    return {c: v - mean for c, v in cells.items()}
+NO_BENCH = bench_view(None)
 
 
 def _lookup(table, cell):
-    """-> (centred logit, exact?): exact cell, else same model + effort, else same model (mean over its rows), else None."""
-    if cell in table:
-        return table[cell], True
-    for match in (lambda c: c[:2] == cell[:2], lambda c: c[0] == cell[0]):
+    """-> (logit, exact?): exact cell (a row of harness 'any' matches every harness), else same model + effort, else same model (mean over its rows), else None."""
+    m, e, h = cell
+    for key in ((m, e, h), (m, e, "any")):
+        if key in table:
+            return table[key], True
+    for match in (lambda c: c[:2] == (m, e), lambda c: c[0] == m):
         hit = [v for c, v in table.items() if match(c)]
         if hit:
             return sum(hit) / len(hit), False
     return None, False
 
 
-def prior(bench, kind, cell):
-    """-> (z, n0, label) of cell in kind. Weighted proxy sources the cell has rows in; any inexact match -> poor. No row: lowest same-vendor cell, poor ('unscored');
-    no proxy for the kind or no file -> (0, 0, 'none')."""
-    kp = bench["kind_proxy"].get(kind)
-    if not kp or not kp.get("sources"):
-        return 0.0, N0["none"], "none"
-    tabs = [(_source_table(bench, s["id"]), float(s.get("weight", 1.0)), s["id"]) for s in kp["sources"]]
+def _mix(view, entries, cell):
+    """-> (weighted mean, all exact?, ids used) over the entries [{id, weight}] whose table has the cell's model; weights renormalised over those."""
     num = den = 0.0
     exact, used = True, []
-    for tab, w, sid in tabs:
-        v, ex = _lookup(tab, cell)
+    for x in entries:
+        v, ex = _lookup(view["tabs"].get(x["id"], {}), cell)
         if v is not None:
-            num, den, exact = num + w * v, den + w, exact and ex
-            used.append(sid)
-    if den > 0:
-        q = kp.get("quality", "poor") if exact else "poor"
-        return num / den, N0[q], "+".join(used) + ("" if exact else "~")
-    low = [v for tab, _w, _s in tabs for c, v in tab.items() if vendor(c[0]) == vendor(cell[0])]
+            num, den, exact = num + x["weight"] * v, den + x["weight"], exact and ex
+            used.append(x["id"])
+    return (num / den if den else 0.0), exact, used
+
+
+def no_prior(view, kind):
+    """True when no benchmark source proxies the kind (quality none or no entry): P comes from own outcomes + seeds only."""
+    kp = view["kind_proxy"].get(kind)
+    return not kp or not kp.get("sources")
+
+
+def prior(view, kind, cell):
+    """-> (z, n0, label) of cell in kind. Board sources first (kind quality; any inexact match -> poor, label ~). No board row for the model: the kind's fallback
+    sources (poor, label fallback:..), never mixed with board values. Neither: lowest same-vendor value of either, poor ('unscored'). No proxy -> (0, 0, 'none')."""
+    if no_prior(view, kind):
+        return 0.0, N0["none"], "none"
+    kp = view["kind_proxy"][kind]
+    z, exact, used = _mix(view, kp["sources"], cell)
+    if used:
+        return z, N0[kp["quality"] if exact else "poor"], "+".join(used) + ("" if exact else "~")
+    z, _ex, used = _mix(view, kp.get("fallback", []), cell)
+    if used:
+        return z, N0["poor"], "fallback:" + "+".join(used)
+    low = [v for x in kp["sources"] + kp.get("fallback", []) for c, v in view["tabs"].get(x["id"], {}).items() if vendor(c[0]) == vendor(cell[0])]
     if low:
         return min(low), N0["poor"], "unscored"
     return 0.0, N0["none"], "none"
-
-
-def stale_days(bench, now):
-    """-> days since the newest source 'fetched' (YYYY-MM-DD), None when no source has one."""
-    import datetime as dt
-    ts = []
-    for s in bench["sources"].values():
-        try:
-            ts.append(dt.datetime.strptime(s["fetched"], "%Y-%m-%d").replace(tzinfo=dt.timezone.utc).timestamp())
-        except (KeyError, TypeError, ValueError):
-            pass
-    return None if not ts else (now - max(ts)) / 86400.0
 
 
 # ---- observations -------------------------------------------------------------------------------------------------
@@ -177,11 +153,12 @@ def features(files, root_cause):
     return np.array([float(files is not None and files > WIDE_FILES), float(bool(root_cause))])
 
 
-def seed_obs():
-    """SEEDS -> observations, each outcome its own task (counts carry no task identity)."""
+def seed_obs(weight_n=None):
+    """SEEDS -> observations, each outcome its own task (counts carry no task identity), weight w = weight_n / n per attempt (None = 1: full count)."""
     out = []
     for i, (m, e, h, k, done, n) in enumerate(SEEDS):
-        out += [{"task": f"seed{i}-{j}", "kind": k, "cell": (m, e, h), "x": features(None, None), "y": float(j < done)} for j in range(n)]
+        w = 1.0 if weight_n is None else weight_n / n
+        out += [{"task": f"seed{i}-{j}", "kind": k, "cell": (m, e, h), "x": features(None, None), "y": float(j < done), "w": w} for j in range(n)]
     return out
 
 
@@ -191,7 +168,8 @@ def log_obs(rows):
     for a in rl.attempts(rows):
         if a["outcome"] in ("done", "fail") and a["kind"] is not None:
             x = a["dispatch"]["x"]
-            out.append({"task": a["task"], "kind": a["kind"], "cell": cell_of(a["candidate"]), "x": features(x["files"], x["root_cause"]), "y": float(a["outcome"] == "done")})
+            out.append({"task": a["task"], "kind": a["kind"], "cell": cell_of(a["candidate"]), "x": features(x["files"], x["root_cause"]), "y": float(a["outcome"] == "done"),
+                        "w": 1.0})
     return out
 
 
@@ -231,8 +209,10 @@ class Model:
         return np.random.default_rng(seed).multivariate_normal(self.mean, self.cov, size=n, method="cholesky")
 
 
-def _post(theta, X, off, y, task_idx, n_tasks, var, u, w, need_hess):
-    """-> (log posterior, gradient, Hessian or None) of the GH-marginal likelihood + Gaussian prior. Exact: H_eta = -diag(E_pi s') + Cov_pi(r) per task."""
+def _post(theta, X, off, y, task_idx, n_tasks, var, u, w, need_hess, tw=None):
+    """-> (log posterior, gradient, Hessian or None) of the GH-marginal likelihood + Gaussian prior. Exact: H_eta = -diag(E_pi s') + Cov_pi(r) per task.
+    tw: per-task weight on its log marginal (None = 1): a weighted task = tw copies of it (seed down-weighting)."""
+    tw = np.ones(n_tasks) if tw is None else tw
     eta = off + X @ theta
     A = eta[:, None] - u[None, :]  # obs x nodes
     sgn = 2 * y - 1
@@ -246,16 +226,17 @@ def _post(theta, X, off, y, task_idx, n_tasks, var, u, w, need_hess):
     p = sig(A)
     r = y[:, None] - p
     pio = pi[task_idx]  # obs x nodes
+    wo = tw[task_idx]
     g_eta = (pio * r).sum(axis=1)
-    logp = lse.sum() - 0.5 * (theta ** 2 / var).sum()
-    grad = X.T @ g_eta - theta / var
+    logp = (tw * lse).sum() - 0.5 * (theta ** 2 / var).sum()
+    grad = X.T @ (wo * g_eta) - theta / var
     if not need_hess:
         return logp, grad, None
-    d = (pio * p * (1 - p)).sum(axis=1)
+    d = wo * (pio * p * (1 - p)).sum(axis=1)
     H = -(X.T * d) @ X
     Q = np.zeros((n_tasks, len(u), X.shape[1]))
     np.add.at(Q, task_idx, (r - g_eta[:, None])[:, :, None] * X[:, None, :])
-    H += np.einsum("tj,tjp,tjq->pq", pi, Q, Q)
+    H += np.einsum("tj,tjp,tjq->pq", pi * tw[:, None], Q, Q)
     H -= np.diag(1.0 / var)
     return logp, grad, H
 
@@ -275,19 +256,21 @@ def fit(obs, query, bench, sigma_u=SIGMA_TASK, rho=RHO):
     y = np.array([o["y"] for o in obs])
     tasks = {}
     task_idx = np.array([tasks.setdefault(o["task"], len(tasks)) for o in obs])
+    tw = np.ones(len(tasks))
+    tw[task_idx] = [o.get("w", 1.0) for o in obs]  # one weight per task: a task's attempts share it
     u, w = gh(sigma_u)
     theta = np.zeros(m.P)
-    lp, g, H = _post(theta, X, off, y, task_idx, len(tasks), m.var, u, w, True)
+    lp, g, H = _post(theta, X, off, y, task_idx, len(tasks), m.var, u, w, True, tw)
     for _ in range(100):
         step = np.linalg.solve(H, -g)
         t = 1.0
         while True:  # a task's GH mixture need not be log-concave: halve the step until the log posterior does not fall
-            lp2, _g, _ = _post(theta + t * step, X, off, y, task_idx, len(tasks), m.var, u, w, False)
+            lp2, _g, _ = _post(theta + t * step, X, off, y, task_idx, len(tasks), m.var, u, w, False, tw)
             if lp2 >= lp - 1e-12 or t < 1e-6:
                 break
             t /= 2
         theta = theta + t * step
-        lp, g, H = _post(theta, X, off, y, task_idx, len(tasks), m.var, u, w, True)
+        lp, g, H = _post(theta, X, off, y, task_idx, len(tasks), m.var, u, w, True, tw)
         if np.max(np.abs(g)) < 1e-9:
             break
     m.mean = theta
@@ -323,12 +306,13 @@ def cost_of(cell):
     return (C_REF, False) if c is None else (c, True)
 
 
-def gate(cand, kind, providers=None, forbid=DEFAULT_FORBID, stop=()):
-    """-> reason the candidate is dropped, or None. providers: allowed harnesses (None = all); forbid: [{model?, harness?, kind?}]; stop: budgets in Stop."""
+def gate(cand, kind, providers=None, forbid=(), blocked=None):
+    """-> reason the candidate is dropped, or None. providers: allowed harnesses (None = all); forbid: [{model?, harness?, kind?}] (config route.forbid);
+    blocked: {budget: reason} (quota_status gate: Stop, Hold5h, stale or no reading)."""
     if providers is not None and cand["harness"] not in providers:
         return f"harness {cand['harness']} not offered"
-    if cand["budget"] in stop:
-        return f"@{cand['budget']} Stop"
+    if (blocked or {}).get(cand["budget"]):
+        return f"@{cand['budget']} {blocked[cand['budget']]}"
     for f in forbid:
         if all({"kind": kind, "harness": cand["harness"], "model": model_key(cand["model"])}[k] == (model_key(v) if k == "model" else v) for k, v in f.items()):
             return "forbidden " + " ".join(f"{k}={v}" for k, v in sorted(f.items()))
@@ -347,13 +331,13 @@ def choose(mean_scores, S, chain_keys, incumbent, own_n, tie_prob=TIE_PROB):
     return min(tied, key=lambda j: (own_n[j], -mean_scores[j])), True
 
 
-def rank(kind, cands, obs, bench, prices=None, files=None, root_cause=None, sigma_u=SIGMA_TASK, providers=None, forbid=DEFAULT_FORBID, stop=(),
+def rank(kind, cands, obs, bench, prices=None, files=None, root_cause=None, sigma_u=SIGMA_TASK, providers=None, forbid=(), blocked=None,
          incumbent=None, pm_price=1.0, tie_prob=TIE_PROB, draws=DRAWS):
-    """-> {chains: [..] best first (available only), pick: index, tie, best: {chain, gate}, gated: {cand: reason}}.
-    prices: {budget: scarcity price} (later: quota_status 'price'); missing = 1 (on pace). best = the top chain with every gated budget at price 1."""
+    """-> {chains: [..] best first (available only), pick: index, tie, best: {chain, gate, entry}, gated: {cand: reason}}. bench = bench_view().
+    prices: {budget: scarcity price} (quota_status 'price'); missing = 1 (on pace). best = the top chain over every candidate, gated ones included, each budget at its price (none: 1); entry = its scored chain."""
     prices = prices or {}
     x = features(files, root_cause)
-    gated = {rl.cand_str(c): gate(c, kind, providers, forbid, stop) for c in cands}
+    gated = {rl.cand_str(c): gate(c, kind, providers, forbid, blocked) for c in cands}
     m = fit(obs, [(cell_of(c), kind) for c in cands], bench, sigma_u)
     D = m.draws(draws)
     eta = {}
@@ -363,16 +347,16 @@ def rank(kind, cands, obs, bench, prices=None, files=None, root_cause=None, sigm
     own = {}
     for o in obs:
         if o["kind"] == kind:
-            own[o["cell"]] = own.get(o["cell"], 0) + 1
+            own[o["cell"]] = own.get(o["cell"], 0) + o.get("w", 1.0)  # effective n: a seed attempt counts its weight
     lam_pm = pm_price / C_REF
 
-    def score_all(pool, unconstrained):
+    def score_all(pool):
         out = []
         for s in pool:
             for t in [None] + [t for t in pool if cell_of(t) != cell_of(s)]:
                 ks, kt = rl.cand_str(s), None if t is None else rl.cand_str(t)
                 p_s, p_f = chain_p(eta[ks], None if t is None else eta[kt], sigma_u)
-                lam = lambda c: (1.0 if unconstrained and gated[rl.cand_str(c)] else prices.get(c["budget"], 1.0)) / C_REF  # noqa: E731
+                lam = lambda c: prices.get(c["budget"], 1.0) / C_REF  # noqa: E731  a budget without a price (no rate, or gated by quota) = 1, on pace
                 cs, _ = cost_of(cell_of(s))
                 ct = None if t is None else cost_of(cell_of(t))[0]
                 sc = chain_score(p_s, p_f, cs, lam(s), ct, None if t is None else lam(t), lam_pm)
@@ -384,12 +368,12 @@ def rank(kind, cands, obs, bench, prices=None, files=None, root_cause=None, sigm
         out.sort(key=lambda e: -float(np.mean(e["S"])))
         return out
 
-    full = score_all(cands, True)
+    full = score_all(cands)
     best = full[0] if full else None
     best_gate = None if best is None else next((gated[k] for k in best["key"] if gated[k]), None)
-    avail = score_all([c for c in cands if not gated[rl.cand_str(c)]], False)
+    avail = score_all([c for c in cands if not gated[rl.cand_str(c)]])
     res = {"chains": avail, "pick": None, "tie": False, "gated": {k: v for k, v in gated.items() if v},
-           "best": None if best is None else {"chain": best["chain"], "gate": best_gate}, "model": m}
+           "best": None if best is None else {"chain": best["chain"], "gate": best_gate, "entry": best}, "model": m}
     if avail:
         means = np.array([float(np.mean(e["S"])) for e in avail])
         S = np.array([e["S"] for e in avail])

@@ -8,24 +8,37 @@ Expectations are hand-derived (closed forms, or an independent bisection / trape
 Reads: skills/delegation-orchestrator/scripts (route_model, route, route_log); temp directories only
 Default: read-only (writes temp files only, never the real state root)
 """
-import json, math, os, subprocess, sys, tempfile, unittest
+import datetime, json, math, os, subprocess, sys, tempfile, unittest
 
 SCRIPTS = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "skills", "delegation-orchestrator", "scripts"))
 sys.path.insert(0, SCRIPTS)
 import numpy as np  # noqa: E402
+import bench_lib as bl  # noqa: E402
+import quota_status as qs  # noqa: E402
+import route as rt  # noqa: E402
 import route_log as rl  # noqa: E402
 import route_model as rm  # noqa: E402
 
-NO_BENCH = {"sources": {}, "rows": [], "kind_proxy": {}}
+NO_BENCH = rm.NO_BENCH
 LN3 = math.log(3)
 LOGIT_60 = math.log(0.6 / 0.4)  # 0.405465...
 
 
-def bench(*sources, quality="fair"):
-    """Fixture of the benchmark file schema (route_model.load_bench): sources [(id, weight, [(model, effort, harness, score %)])], all mapped to kind bounded."""
-    return {"sources": {sid: {"id": sid, "fetched": "2026-12-01"} for sid, _w, _r in sources},
-            "rows": [{"model": m, "effort": e, "harness": h, "source": sid, "score": s} for sid, _w, rows in sources for m, e, h, s in rows],
-            "kind_proxy": {"bounded": {"sources": [{"id": sid, "weight": w} for sid, w, _r in sources], "quality": quality}}}
+ANCHOR = {"high": "claude-opus-5-5", "low": "claude-haiku-5-5", "logit_gap": 1.0, "basis": "test"}
+
+
+def doc(*sources, quality="fair", fallback=(), scale="percent"):
+    """bench_lib file fixture: sources [(id, weight, [(model, effort, harness, score)])] -> kind bounded's board; fallback the same shape -> its fallback list."""
+    allsrc = list(sources) + list(fallback)
+    return {"v": 1, "anchor": ANCHOR, "unscored": {},
+            "sources": [{"id": sid, "fetched": "2026-12-01", "scale": {"type": scale}} for sid, _w, _r in allsrc],
+            "rows": [{"model": m, "effort": e, "harness": h, "source": sid, "score": s} for sid, _w, rows in allsrc for m, e, h, s in rows],
+            "kind_proxy": {"bounded": {"sources": [{"id": sid, "weight": w} for sid, w, _r in sources], "fallback": [{"id": sid, "weight": w} for sid, w, _r in fallback],
+                                       "quality": quality}}}
+
+
+def bench(*sources, **kw):
+    return rm.bench_view(doc(*sources, **kw))
 
 
 TB = ("tb", 1.0, [("claude-opus-5-5", "max", "claude-code", 60.0), ("claude-haiku-5-5", "max", "claude-code", 40.0)])
@@ -63,15 +76,34 @@ class Prior(unittest.TestCase):
         self.assertEqual(rm.prior(NO_BENCH, "bounded", ("opus", "max", "claude-code")), (0.0, 0, "none"))
         self.assertEqual(rm.prior(bench(TB), "design", ("opus", "max", "claude-code")), (0.0, 0, "none"))
 
-    def test_load_merges_local_file(self):
-        with tempfile.TemporaryDirectory() as d:
-            p1, p2 = os.path.join(d, "a.json"), os.path.join(d, "b.json")
-            with open(p1, "w", encoding="utf-8") as f:
-                json.dump({"sources": [{"id": "arena"}], "rows": [{"model": "opus", "source": "arena", "score": 1}], "kind_proxy": {"design": {"sources": []}}}, f)
-            with open(p2, "w", encoding="utf-8") as f:
-                json.dump({"sources": [{"id": "tb"}], "rows": [{"model": "opus", "source": "tb", "score": 2}], "kind_proxy": {"design": {"sources": [{"id": "tb"}]}}}, f)
-            b = rm.load_bench([p1, p2, os.path.join(d, "missing.json")])
-            self.assertEqual((sorted(b["sources"]), len(b["rows"]), b["kind_proxy"]["design"]), (["arena", "tb"], 2, {"sources": [{"id": "tb"}]}))
+    def test_fallback_only_for_a_model_without_board_row(self):
+        # board tb: opus 60 / haiku 40 (anchors, midpoint 0). Fallback f (percent): opus 50, haiku 50, sonnet 80 -> anchor midpoint logit 0; sonnet logit(0.8) = ln 4.
+        # opus has a board row -> board value, never mixed; sonnet only in f -> ln 4, poor, label fallback:f
+        b = bench(TB, fallback=[("f", 1.0, [("claude-opus-5-5", "max", "claude-code", 50.0), ("claude-haiku-5-5", "max", "claude-code", 50.0),
+                                             ("claude-sonnet-5-5", "max", "claude-code", 80.0)])])
+        self.assertAlmostEqual(rm.prior(b, "bounded", ("opus", "max", "claude-code"))[0], LOGIT_60, places=12)
+        z, n0, src = rm.prior(b, "bounded", ("sonnet", "max", "claude-code"))
+        self.assertAlmostEqual(z, math.log(4), places=12)
+        self.assertEqual((n0, src), (3, "fallback:f"))
+
+    def test_harness_any_row_is_exact(self):
+        b = bench(("tb", 1.0, [("claude-opus-5-5", "max", "any", 60.0), ("claude-haiku-5-5", "max", "any", 40.0)]))
+        self.assertEqual(rm.prior(b, "bounded", ("opus", "max", "codex"))[1:], (10, "tb"))
+
+    def test_no_prior_kinds_of_shipped_file(self):
+        # shipped file: coding kinds have no proxy (Terminal-Bench is local-only); design / plan / research do
+        v = rm.bench_view(bl.read_doc(bl.SHIPPED))
+        self.assertEqual({k for k in bl.KINDS if rm.no_prior(v, k)}, {"mechanical", "bounded", "unknown", "test", "review"})
+        self.assertEqual(rm.prior(v, "bounded", ("opus", "high", "claude-code")), (0.0, 0, "none"))
+
+    def test_shipped_design_prior_on_one_scale(self):
+        # arena-agent-steering linear: opus mean (0.1427 + 0.1788) / 2 = 0.16075, haiku 0.0097 -> unit 0.94 / 0.15105, midpoint 0.085225;
+        # opus high = 0.94 x (0.1427 - 0.085225) / 0.15105 = 0.357637...; anchors give +-0.47 on every linear source
+        v = rm.bench_view(bl.read_doc(bl.SHIPPED))
+        z, n0, src = rm.prior(v, "design", ("opus", "high", "claude-code"))
+        self.assertAlmostEqual(z, 0.94 * (0.1427 - 0.085225) / 0.15105, places=9)
+        self.assertEqual((n0, src), (3, "arena-agent-steering"))
+        self.assertAlmostEqual(rm.prior(v, "design", ("haiku", "high", "claude-code"))[0], -0.47, places=9)
 
 
 class Fit(unittest.TestCase):
@@ -111,6 +143,20 @@ class Fit(unittest.TestCase):
         s = rm.seed_obs()
         self.assertEqual((len(s), int(sum(o["y"] for o in s)), len({o["task"] for o in s})), (222, 202, 222))
         self.assertEqual({(o["cell"], o["kind"]) for o in s}, {(("haiku", "max", "claude-code"), "bounded")})
+
+
+    def test_seed_weight(self):
+        # route.seed_weight_n 10 over 222 attempts -> each weighs 10/222; total pseudo-count 10
+        s = rm.seed_obs(10)
+        self.assertEqual({o["w"] for o in s}, {10 / 222})
+        self.assertAlmostEqual(sum(o["w"] for o in s), 10.0, places=9)
+        self.assertEqual({o["w"] for o in rm.seed_obs()}, {1.0})
+
+    def test_weighted_fit_equals_scaled_counts(self):
+        # A 15/20 and B 5/20 at weight 0.2 = 3/4 and 1/4 at weight 1 -> the same stationarity as test_two_cell_logistic_map: eta_A = 0.8364677624642922
+        data = [dict(obs(f"a{i}", "bounded", self.A, i < 15), w=0.2) for i in range(20)] + [dict(obs(f"b{i}", "bounded", self.B, i < 5), w=0.2) for i in range(20)]
+        m = rm.fit(data, [], NO_BENCH, sigma_u=0.0)
+        self.assertAlmostEqual(float(m.row(self.A, "bounded", rm.features(None, None))[0] @ m.mean), 0.8364677624642922, places=8)
 
 
 class Chain(unittest.TestCase):
@@ -157,19 +203,26 @@ class Gates(unittest.TestCase):
 
     def test_reasons(self):
         agy = self.cand("gemini-4-neon", "antigravity", "g1")
-        self.assertEqual(rm.gate(agy, "unknown"), "forbidden harness=antigravity kind=unknown")
-        self.assertIsNone(rm.gate(agy, "bounded"))
+        rule = [{"harness": "antigravity", "kind": "unknown"}]
+        self.assertEqual(rm.gate(agy, "unknown", forbid=rule), "forbidden harness=antigravity kind=unknown")
+        self.assertIsNone(rm.gate(agy, "bounded", forbid=rule))
         self.assertEqual(rm.gate(agy, "bounded", providers=["claude-code"]), "harness antigravity not offered")
-        self.assertEqual(rm.gate(self.cand("opus", "claude-code", "a1"), "bounded", stop=("a1",)), "@a1 Stop")
+        self.assertEqual(rm.gate(self.cand("opus", "claude-code", "a1"), "bounded", blocked={"a1": "Stop"}), "@a1 Stop")
         self.assertEqual(rm.gate(self.cand("claude-opus-5-5", "claude-code", "a1"), "design", forbid=[{"model": "opus"}]), "forbidden model=opus")
 
     def test_gated_best_reported_and_next_picked(self):
         # same cell on two budgets: a1 in Stop (price 1 when unconstrained), a2 priced 3 -> best = a1 alone (equal P, lower lambda), gated; pick = a2 alone
         a1, a2 = self.cand("opus", "claude-code", "a1"), self.cand("opus", "claude-code", "a2")
-        r = rm.rank("bounded", [a1, a2], [], NO_BENCH, prices={"a2": 3.0}, stop=("a1",), draws=200)
+        r = rm.rank("bounded", [a1, a2], [], NO_BENCH, prices={"a2": 3.0}, blocked={"a1": "Stop"}, draws=200)
         self.assertEqual((r["best"]["chain"], r["best"]["gate"]), ([a1], "@a1 Stop"))
         self.assertEqual([e["chain"] for e in r["chains"]], [[a2]])
         self.assertEqual((r["pick"], r["tie"], r["gated"]), (0, False, {rl.cand_str(a1): "@a1 Stop"}))
+        # SUBSTITUTE: same cell -> dP 0; cost equal (opus 2.20 %5h per attempt); score delta = -(3 - 1) x 2.20 / C_REF 2.20 = -2
+        sub = rt.substitute(r)
+        self.assertEqual((sub["best"], sub["gate"], sub["used"], sub["dP"], sub["dcost"]), ([rl.cand_str(a1)], "@a1 Stop", [rl.cand_str(a2)], 0.0, 0.0))
+        self.assertAlmostEqual(sub["dscore"], -2.0, places=3)
+        self.assertEqual(rt.substitute_line(sub), f"SUBSTITUTE best={rl.cand_str(a1)} (P {sub['best_P']:.2f}, 2.20 %5h) blocked: @a1 Stop -> using {rl.cand_str(a2)} "
+                                                  f"(P {sub['used_P']:.2f}, 2.20 %5h); expected: P +0.00, cost +0.00 %5h, score -2.000")
 
 
 class LogObs(unittest.TestCase):
@@ -189,14 +242,18 @@ class Cli(unittest.TestCase):
     C1, C2 = "claude-opus-5-5 low claude-code @a1", "claude-haiku-5-5 max claude-code @a1"
 
     def run_cli(self, state, *args):
-        return subprocess.run([sys.executable, "-I", os.path.join(SCRIPTS, "route.py"), "--state", state, *args], capture_output=True, text=True, encoding="utf-8", timeout=300)
+        env = dict(os.environ, HOME=state, USERPROFILE=state)  # config, accounts.json and usage log of the temp home: no reading -> no budgets beyond --cand
+        return subprocess.run([sys.executable, "-I", os.path.join(SCRIPTS, "route.py"), "--state", state, *args], capture_output=True, text=True, encoding="utf-8", timeout=300, env=env)
 
     def test_rank_pick_record_audit(self):
         with tempfile.TemporaryDirectory() as d:
             r = self.run_cli(d, "rank", "bounded", "--cand", self.C1, "--cand", self.C2, "--json")
             self.assertEqual(r.returncode, 0, r.stderr)
             rep = json.loads(r.stdout)
-            self.assertEqual((rep["outcomes"], len(rep["chains"]), rep["bench_age_days"]), (222, 4, None))  # seeds only; 2 singles + 2 chains; no file
+            newest = max(datetime.date.fromisoformat(x["fetched"]) for x in bl.read_doc(bl.SHIPPED)["sources"])
+            # seeds only, effective n = route.seed_weight_n 10; 2 singles + 2 chains; age in whole local days; bounded has no shipped prior
+            self.assertEqual((rep["outcomes"], rep["outcomes_eff"], len(rep["chains"]), rep["bench_age_days"], rep["no_prior"], rep["substitute"]),
+                             (222, 10.0, 4, (datetime.date.today() - newest).days, True, None))
             self.assertFalse(os.path.exists(rl.log_path(d)))  # rank writes nothing
             r = self.run_cli(d, "pick", "bounded", "--task", "cli-t", "--files", "3", "--cand", self.C1, "--cand", self.C2)
             self.assertEqual(r.returncode, 0, r.stderr)
@@ -208,10 +265,63 @@ class Cli(unittest.TestCase):
             r = self.run_cli(d, "audit")
             self.assertEqual((r.returncode, r.stdout.strip()), (0, "no open attempts"))
 
-    def test_bad_price_refused(self):
+    def test_bad_candidate_refused(self):
         with tempfile.TemporaryDirectory() as d:
-            r = self.run_cli(d, "rank", "bounded", "--cand", self.C1, "--price", "a1")
+            r = self.run_cli(d, "rank", "bounded", "--cand", "opus low")
             self.assertEqual(r.returncode, 2)
+
+    def test_pin_and_forbid_from_config(self):
+        # user config pins bounded to opus low and forbids haiku: haiku candidates gated, BEST = opus low; the forbid gates the data best -> SUBSTITUTE
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, ".agent-pm-kit", "delegation-orchestrator"))
+            with open(os.path.join(d, ".agent-pm-kit", "delegation-orchestrator", "config.json"), "w", encoding="utf-8") as f:
+                json.dump({"route.pin": {"bounded": "claude-opus-5-5 low"}, "route.forbid": {"no-haiku": {"model": "haiku"}}}, f)
+            r = self.run_cli(d, "rank", "bounded", "--cand", self.C1, "--cand", self.C2, "--json")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            rep = json.loads(r.stdout)
+            self.assertEqual(([e["chain"] for e in rep["chains"]], rep["pick"], rep["pinned"]["cell"], rep["gated"]),
+                             ([[self.C1]], 0, "opus low claude-code", {self.C2: "forbidden model=haiku"}))
+
+
+class Pin(unittest.TestCase):
+    def test_parse(self):
+        self.assertEqual(rt.parse_pin("claude-opus-5-5 low"), ("opus", "low", "claude-code"))
+        self.assertEqual(rt.parse_pin("gemini-4-neon high"), ("gemini-4-neon", "high", "antigravity"))
+        self.assertEqual(rt.parse_pin("gpt-6.1-sol medium@codex"), ("gpt-6.1-sol", "medium", "codex"))
+        self.assertIsNone(rt.parse_pin("off"))
+        with self.assertRaises(ValueError):
+            rt.parse_pin("opus")
+        with self.assertRaises(ValueError):
+            rt.parse_pin("opus low@vim")
+
+    def test_forbid_rejects_unknown_key(self):
+        self.assertEqual(rt.forbids({"route.forbid": {"a": {"kind": "unknown"}, "b": "off"}}), [{"kind": "unknown"}])
+        with self.assertRaises(ValueError):
+            rt.forbids({"route.forbid": {"a": {"modle": "opus"}}})
+
+
+class Price(unittest.TestCase):
+    """quota_status.price: hand figures, one rule per branch."""
+    S = {"mode": "Normal", "ratio": 0.8, "ratio5": 1.2, "ahead": -5.0, "used7": 30.0, "linear": 40.0}
+
+    def test_pace_takes_larger_window(self):
+        self.assertEqual(qs.price(self.S, "pace"), (1.2, None))
+        self.assertEqual(qs.price(dict(self.S, ratio5=None), "pace"), (0.8, None))
+        self.assertEqual(qs.price(dict(self.S, ratio=None, ratio5=None), "pace"), (None, None))
+
+    def test_gates_carry_no_price(self):
+        for mode in ("Stop", "Hold5h"):
+            self.assertEqual(qs.price(dict(self.S, mode=mode), "burn"), (None, mode))
+
+    def test_burn_unlimited_free(self):
+        self.assertEqual(qs.price(dict(self.S, mode="Sprint"), "burn"), (0.0, None))
+        self.assertEqual(qs.price(dict(self.S, mode="Sprint"), "unlimited"), (0.0, None))
+
+    def test_catch_up_behind_uses_linear_share(self):
+        # behind: 7 d term = 30 / 40 = 0.75; the 5 h ratio 1.2 still binds -> 1.2; without it 0.75. At or past linear: pace rule (0.8 vs 0.5 -> 0.8)
+        self.assertEqual(qs.price(dict(self.S, mode="Sprint"), "catch-up"), (1.2, None))
+        self.assertEqual(qs.price(dict(self.S, mode="Sprint", ratio5=None), "catch-up"), (0.75, None))
+        self.assertEqual(qs.price(dict(self.S, ahead=2.0, ratio5=0.5), "catch-up"), (0.8, None))
 
 
 if __name__ == "__main__":

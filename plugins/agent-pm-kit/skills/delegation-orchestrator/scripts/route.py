@@ -8,59 +8,116 @@ rank / pick: chains s -> t for a task kind; pick writes the dispatch row. record
 
 rank KIND: chains over the candidates, best first: P final (80 % interval over the Laplace draws), E[%5h], score, own outcomes vs prior n0, prior source; then BEST.
   BEST = the chosen chain: top unless the top set is a tie (P(top beats next) < route_model.TIE_PROB) -> the incumbent (last dispatch of this kind) when tied, else the fewest own outcomes.
-  When the unconstrained best (gated budgets at price 1) is gated, a 'best' line names it and its gate. Sensitivity: the top chain at sigma_u x0.5 and x2; FLIP when it changes.
+  Sensitivity: the top chain at sigma_u x0.5 and x2; FLIP when it changes.
   Observational: own outcomes were not randomised (the easier tasks went to the cheaper model); kind and the x features are the only adjustment.
 pick KIND --task T: rank, then append the dispatch row of BEST (route_log.dispatch_row: chain, candidate s, rank, score, best + gate, tie).
 record TASK --outcome done|fail|abandoned: route_log outcome. audit: route_log audit. Both run route_log's own CLI (one implementation).
-Candidates: --cand 'model effort harness @budget' (repeat); default = every cell of the benchmark rows and of the outcomes x the budgets --budget names for its harness (default 'any').
-Prices: --price BUDGET=PI scarcity per budget (default 1 = on pace); placeholder until quota_status prints 'price'. --stop BUDGET: gate (later: the budget's applied mode Stop).
-Data: route_model.SEEDS (backfill) + the log's closed attempts; benchmark prior from data/benchmarks.json + <state>/routing/benchmarks.json; no file = no prior (n0 0).
+Candidates: --cand 'model effort harness @budget' (repeat); default = every benchmark-row cell with a real effort (harness 'any' -> the vendor's: HARNESS_OF), every outcome cell
+  and the pinned cell, x the budgets of its harness (quota_status.statuses; antigravity: the model's quota group only). A harness without a reading -> budget 'none', gated.
+Prices and gates: quota_status 'price' per budget (none = 1, on pace) and 'gate' (Stop, Hold5h, stale reading). Unconstrained best gated -> one SUBSTITUTE line:
+  SUBSTITUTE best=<chain> (P, E%5h) blocked: <gate> -> using <chain> (P, E%5h); expected: P, cost, score deltas (used - best; a budget gated by quota has no price: scored at 1).
+Config (tools/config.py): route.pin {kind: 'model effort[@harness]' | off} -> BEST = the top available chain starting with that cell, the data pick printed beside it;
+  route.forbid {name: {model?, harness?, kind?} | off} -> gate; route.seed_weight_n -> pseudo-count of the backfill seeds per cell.
+Data: route_model.SEEDS (backfill) + the log's closed attempts; benchmark prior via bench_lib.load (data/benchmarks.json + <state>/routing/benchmarks.local.json). A kind no source proxies prints 'no prior for kind X'.
 
-Reads: <state>/routing/log.jsonl, the benchmark files; audit also reads Claude transcripts (route_log)
+Reads: <state>/routing/log.jsonl, <state>/usage-log.jsonl, accounts.json, the benchmark files, delegation-orchestrator config (route.*, pace.stale_min); audit also reads Claude transcripts (route_log)
 Writes: <state>/routing/log.jsonl (pick, record)
 Default: read-only
 """
-import argparse, json, os, sys, time
+import argparse, datetime, json, os, re, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import numpy as np  # noqa: E402
+import _config  # noqa: E402
 import _paths  # noqa: E402
+import bench_lib  # noqa: E402
+import quota_lib  # noqa: E402
 import route_log as rl  # noqa: E402
 import route_model as rm  # noqa: E402
 
 TOP = 5  # chains printed
 
 
-def _pairs(vals, name):
-    """['K=V', ..] -> [(K, V), ..]; ValueError on an item without '='."""
-    out = []
-    for v in vals or []:
-        k, sep, x = v.partition("=")
-        if not sep or not k:
-            raise ValueError(f"{name} {v!r}: want KEY=VALUE")
-        out.append((k, x))
+HARNESS_OF = {"claude": "claude-code", "gpt": "codex", "gemini": "antigravity"}  # model vendor (route_model.vendor) -> the harness default candidates run it on
+PLATFORM_OF = {"claude-code": "claude", "codex": "codex", "antigravity": "antigravity"}  # harness -> quota platform whose budgets it draws on
+NO_READING = "none"  # budget token of a harness without any quota reading: its candidates are gated
+
+
+def budget_id(acct):
+    """quota_status acct (hash, or an Antigravity group name with spaces) -> one candidate token."""
+    return re.sub(r"\s+", "_", acct or "?")
+
+
+def budgets(cfg, now, state=None):
+    """-> {harness: [{budget, group, price, gate, mode}]} from quota_status.statuses (every platform, <state>/usage-log.jsonl). Stale = older than max(pace.stale_min, the platform's cadence rule)."""
+    import quota_status as qs
+    out = {}
+    for h, p in PLATFORM_OF.items():
+        sts = qs.statuses(p, now, max(cfg["pace.stale_min"], qs.stale_default(p)), log=os.path.join(state or _paths.state_root(), "usage-log.jsonl"))
+        out[h] = [{"budget": budget_id(x["acct"]), "group": x["acct"], "price": x["price"], "gate": x["gate"], "mode": x["mode"]} for x in sts]
     return out
 
 
-def prices(a):
-    try:
-        return {k: float(v) for k, v in _pairs(a.price, "--price")}
-    except ValueError as e:
-        raise ValueError(f"--price: {e}") from None
+def parse_pin(text):
+    """route.pin value 'model effort[@harness]' -> cell (model_key, effort, harness); harness default = the model vendor's (HARNESS_OF). 'off' / '' -> None."""
+    if text in ("off", ""):
+        return None
+    m = re.fullmatch(r"(\S+)\s+(\S+?)(?:@(\S+))?", text.strip())
+    if not m:
+        raise ValueError(f"route.pin {text!r}: want 'model effort[@harness]'")
+    key = rm.model_key(m.group(1))
+    h = m.group(3) or HARNESS_OF.get(rm.vendor(key))
+    if h not in rl.HARNESSES:
+        raise ValueError(f"route.pin {text!r}: harness {h!r} not one of {', '.join(rl.HARNESSES)}")
+    return (key, m.group(2), h)
 
 
-def candidates(a, bench, obs):
-    """-> candidate dicts: --cand, else every benchmark-row cell and outcome cell x its harness's --budget list."""
+def forbids(cfg):
+    """route.forbid {name: {model?, harness?, kind?} | 'off'} -> rule list; an entry with another key is refused (it would never match, silently)."""
+    out = []
+    for name, f in cfg["route.forbid"].items():
+        if f == "off":
+            continue
+        bad = set(f) - {"model", "harness", "kind"}
+        if bad or not f:
+            raise ValueError(f"route.forbid.{name}: keys {sorted(bad) or 'none'}; want model, harness, kind")
+        out.append(f)
+    return out
+
+
+def bench_cells(doc):
+    """Benchmark rows -> candidate cells: real efforts only ('default' = no effort setting), harness 'any' -> the vendor's harness."""
+    out = set()
+    for r in [] if doc is None else doc["rows"]:
+        key = rm.model_key(r["model"])
+        h = HARNESS_OF.get(rm.vendor(key)) if r["harness"] == "any" else r["harness"]
+        if r["effort"] != "default" and h in rl.HARNESSES:
+            out.add((key, r["effort"], h))
+    return out
+
+
+def candidates(a, doc, obs, buds, pin):
+    """-> (candidate dicts, prices {budget: price}, blocked {budget: reason}). --cand, else every benchmark / outcome / pinned cell x its harness's budgets."""
+    prices, blocked = {}, {}
+    for h, lst in buds.items():
+        for b in lst:
+            if b["gate"]:
+                blocked[b["budget"]] = b["gate"]
+            elif b["price"] is not None:
+                prices[b["budget"]] = b["price"]
+        if not lst:
+            blocked[NO_READING] = "no quota reading"
     if a.cand:
-        return [rl.candidate(c) for c in a.cand]
-    budgets = {}
-    for h, b in _pairs(a.budget, "--budget"):
-        budgets.setdefault(h, []).append(b)
-    cells = {(rm.model_key(r["model"]), r.get("effort"), r.get("harness")) for r in bench["rows"]} | {o["cell"] for o in obs}
+        return [rl.candidate(c) for c in a.cand], prices, blocked
+    cells = bench_cells(doc) | {o["cell"] for o in obs} | ({pin} if pin else set())
     out = []
-    for m, e, h in sorted(c for c in cells if None not in c and c[2] in rl.HARNESSES):
-        for b in budgets.get(h, ["any"]):
-            out.append(rl.candidate({"model": m, "effort": e, "harness": h, "budget": b}))
-    return out
+    for m, e, h in sorted(cells):
+        lst = buds.get(h) or [{"budget": NO_READING, "group": None}]
+        if h == "antigravity":  # a model draws on its own quota group only
+            g = quota_lib.quota_group(m)
+            lst = [b for b in lst if b["group"] == g] or [{"budget": NO_READING, "group": None}]
+        for b in lst:
+            out.append(rl.candidate({"model": m, "effort": e, "harness": h, "budget": b["budget"]}))
+    return out, prices, blocked
 
 
 def incumbent(rows, kind):
@@ -70,58 +127,94 @@ def incumbent(rows, kind):
 
 
 def run_rank(a):
+    cfg = _config.effective("delegation-orchestrator")
     rows, bad = rl.read_rows(a.state)
-    obs = ([] if a.no_seeds else rm.seed_obs()) + rm.log_obs(rows)
-    bench = rm.load_bench(rm.bench_paths(a.state))
-    cands = candidates(a, bench, obs)
+    obs = ([] if a.no_seeds else rm.seed_obs(cfg["route.seed_weight_n"])) + rm.log_obs(rows)
+    doc, _lp = bench_lib.load(a.state)
+    view = rm.bench_view(doc)
+    pin = parse_pin(cfg["route.pin"].get(a.kind, "off"))
+    buds = budgets(cfg, time.time(), a.state)
+    cands, prices, blocked = candidates(a, doc, obs, buds, pin)
     if not cands:
         raise ValueError("no candidates: pass --cand, or add benchmark rows / outcomes")
-    kw = dict(prices=prices(a), files=a.files, root_cause=a.root_cause, providers=a.providers, stop=tuple(a.stop or ()),
-              incumbent=incumbent(rows, a.kind))
-    res = rm.rank(a.kind, cands, obs, bench, sigma_u=a.sigma_task, **kw)
-    sens = {f: rm.rank(a.kind, cands, obs, bench, sigma_u=a.sigma_task * f, **kw) for f in (0.5, 2.0)}
-    return res, sens, bench, bad, len(obs)
+    kw = dict(prices=prices, files=a.files, root_cause=a.root_cause, providers=a.providers, forbid=forbids(cfg), blocked=blocked, incumbent=incumbent(rows, a.kind))
+    res = rm.rank(a.kind, cands, obs, view, sigma_u=a.sigma_task, **kw)
+    sens = {f: rm.rank(a.kind, cands, obs, view, sigma_u=a.sigma_task * f, **kw) for f in (0.5, 2.0)}
+    res["pinned"] = None
+    if pin:
+        hit = [i for i, e in enumerate(res["chains"]) if rm.cell_of(e["chain"][0]) == pin]
+        res["pinned"] = {"cell": rm.cell_str(pin), "data_pick": res["pick"], "index": hit[0] if hit else None}
+        if hit:
+            res["pick"], res["tie"] = hit[0], False
+    return {"res": res, "sens": sens, "view": view, "bad": bad, "n_obs": len(obs), "n_eff": round(sum(o["w"] for o in obs), 1), "buds": buds}
 
 
 def _summary(e):
     P = np.asarray(e["P"])
     return {"chain": [rl.cand_str(c) for c in e["chain"]], "P": round(float(P.mean()), 3), "P80": [round(float(np.quantile(P, q)), 3) for q in (0.1, 0.9)],
-            "cost": round(e["cost"], 2), "priced": e["priced"], "score": round(float(np.mean(e["S"])), 3), "own_n": e["own_n"], "n0": e["n0"], "prior": e["src"]}
+            "cost": round(e["cost"], 2), "priced": e["priced"], "score": round(float(np.mean(e["S"])), 3), "own_n": round(e["own_n"], 1), "n0": e["n0"], "prior": e["src"]}
 
 
 def _top_key(r):
     return None if r["pick"] is None else r["chains"][r["pick"]]["key"]
 
 
-def report(a, res, sens, bench, bad, n_obs):
+def substitute(res):
+    """-> {best, gate, used, dP, dcost, dscore} when the unconstrained best is gated, else None. used None = nothing available. A budget gated by quota scores at price 1."""
+    b = res["best"]
+    if not b or not b["gate"]:
+        return None
+    B = _summary(b["entry"])
+    U = None if res["pick"] is None else _summary(res["chains"][res["pick"]])
+    out = {"best": B["chain"], "best_P": B["P"], "best_cost": B["cost"], "gate": b["gate"], "used": None if U is None else U["chain"]}
+    if U:
+        out.update(used_P=U["P"], used_cost=U["cost"], dP=round(U["P"] - B["P"], 3), dcost=round(U["cost"] - B["cost"], 2), dscore=round(U["score"] - B["score"], 3))
+    return out
+
+
+def report(a, run):
     """-> JSON-able dict of the ranking (rank --json, pick's row source)."""
-    age = rm.stale_days(bench, time.time())
-    return {"kind": a.kind, "x": dict(zip(rm.FEATURES, rm.features(a.files, a.root_cause).tolist())), "sigma_u": a.sigma_task, "outcomes": n_obs,
-            "chains": [_summary(e) for e in res["chains"][:TOP]], "pick": res["pick"], "tie": res["tie"],
+    res, view = run["res"], run["view"]
+    newest = view["newest"]
+    return {"kind": a.kind, "x": dict(zip(rm.FEATURES, rm.features(a.files, a.root_cause).tolist())), "sigma_u": a.sigma_task, "outcomes": run["n_obs"], "outcomes_eff": run["n_eff"],
+            "no_prior": rm.no_prior(view, a.kind), "chains": [_summary(e) for e in res["chains"][:TOP]], "pick": res["pick"], "tie": res["tie"],
             "best": None if res["best"] is None else {"chain": [rl.cand_str(c) for c in res["best"]["chain"]], "gate": res["best"]["gate"]},
-            "gated": res["gated"], "flip": {str(f): _top_key(s) != _top_key(res) for f, s in sens.items()},
-            "bench_age_days": None if age is None else round(age, 1), "bad_rows": bad}
+            "substitute": substitute(res), "pinned": res["pinned"], "gated": res["gated"], "flip": {str(f): _top_key(s) != _top_key(res) for f, s in run["sens"].items()},
+            "budgets": {h: [{k: b[k] for k in ("budget", "mode", "price", "gate")} for b in lst] for h, lst in run["buds"].items()},
+            "bench_age_days": None if newest is None else (datetime.date.today() - newest).days, "bad_rows": run["bad"]}
+
+
+def substitute_line(s):
+    if s["used"] is None:
+        return f"SUBSTITUTE best={' -> '.join(s['best'])} (P {s['best_P']:.2f}, {s['best_cost']:.2f} %5h) blocked: {s['gate']} -> none available"
+    return (f"SUBSTITUTE best={' -> '.join(s['best'])} (P {s['best_P']:.2f}, {s['best_cost']:.2f} %5h) blocked: {s['gate']} -> using {' -> '.join(s['used'])} "
+            f"(P {s['used_P']:.2f}, {s['used_cost']:.2f} %5h); expected: P {s['dP']:+.2f}, cost {s['dcost']:+.2f} %5h, score {s['dscore']:+.3f}")
 
 
 def print_report(rep, res):
-    print(f"kind {rep['kind']}  x {rep['x']}  sigma_u {rep['sigma_u']}  outcomes {rep['outcomes']} (observational: own outcomes not randomised)")
+    print(f"kind {rep['kind']}  x {rep['x']}  sigma_u {rep['sigma_u']}  outcomes {rep['outcomes']} (effective {rep['outcomes_eff']}; observational: own outcomes not randomised)")
+    if rep["no_prior"]:
+        print(f"no prior for kind {rep['kind']}: no benchmark source proxies it (a local Terminal-Bench file could); P from own outcomes + seeds only")
     if rep["bench_age_days"] is None:
         print("no benchmark file: no prior (n0 0)")
-    elif rep["bench_age_days"] > rm.STALE_DAYS:
-        print(f"benchmarks {rep['bench_age_days']:.0f} d old (> {rm.STALE_DAYS}): refresh them")
+    elif rep["bench_age_days"] > bench_lib.STALE_DAYS:
+        print(f"benchmarks {rep['bench_age_days']} d old (> {bench_lib.STALE_DAYS}): refresh them")
     print(f"{'#':>2}  {'chain':<58} {'P':>4} {'(80 %)':<11} {'E%5h':>5} {'score':>6}  own/n0   prior")
     for i, e in enumerate(rep["chains"], 1):
         p80 = f"({e['P80'][0]:.2f}-{e['P80'][1]:.2f})"
         cost = f"{e['cost']:.2f}" + ("" if e["priced"] else "?")
-        print(f"{i:>2}  {' -> '.join(e['chain']):<58} {e['P']:.2f} {p80:<11} {cost:>5} {e['score']:>6.2f}  {e['own_n']}/{'+'.join(map(str, e['n0']))}   {'+'.join(e['prior'])}")
+        print(f"{i:>2}  {' -> '.join(e['chain']):<58} {e['P']:.2f} {p80:<11} {cost:>5} {e['score']:>6.2f}  {e['own_n']:g}/{'+'.join(map(str, e['n0']))}   {'+'.join(e['prior'])}")
     if rep["pick"] is None:
         print("BEST none: every candidate gated")
     else:
         why = "" if not rep["tie"] else "  (tie: incumbent or fewest own outcomes)"
         print(f"BEST {' -> '.join(rl.cand_str(c) for c in res['chains'][rep['pick']]['chain'])}{why}")
-    b = rep["best"]
-    if b and b["gate"]:
-        print(f"best if available: {' -> '.join(b['chain'])}  blocked: {b['gate']}")
+    pn = rep["pinned"]
+    if pn:
+        data = "none" if pn["data_pick"] is None else " -> ".join(rl.cand_str(c) for c in res["chains"][pn["data_pick"]]["chain"])
+        print(f"PIN route.pin.{rep['kind']} = {pn['cell']}" + (" (gated or not a candidate: data pick used)" if pn["index"] is None else "") + f"; data would pick {data}")
+    if rep["substitute"]:
+        print(substitute_line(rep["substitute"]))
     flips = [f for f, v in rep["flip"].items() if v]
     print("sensitivity sigma_u x0.5 / x2: " + ("FLIP at x" + ", x".join(flips) if flips else "same top"))
     for k, v in rep["gated"].items():
@@ -131,23 +224,24 @@ def print_report(rep, res):
 
 
 def cmd_rank(a):
-    res, sens, bench, bad, n = run_rank(a)
-    rep = report(a, res, sens, bench, bad, n)
+    run = run_rank(a)
+    rep = report(a, run)
     if a.json:
         print(json.dumps(rep, indent=1))
     else:
-        print_report(rep, res)
+        print_report(rep, run["res"])
 
 
 def cmd_pick(a):
-    res, sens, bench, bad, n = run_rank(a)
+    run = run_rank(a)
+    res = run["res"]
     if res["pick"] is None:
         raise ValueError("every candidate gated: nothing to dispatch")
     e = res["chains"][res["pick"]]
     row = rl.dispatch_row(time.time(), a.task, a.kind, e["chain"][0], chain=e["chain"], files=a.files, root_cause=a.root_cause, rank=res["pick"] + 1,
-                          score=float(np.mean(e["S"])), best=res["best"], tie=res["tie"], session=a.session)
+                          score=float(np.mean(e["S"])), best=None if res["best"] is None else {k: res["best"][k] for k in ("chain", "gate")}, tie=res["tie"], session=a.session)
     rl.append([row], a.state)
-    print_report(report(a, res, sens, bench, bad, n), res)
+    print_report(report(a, run), res)
     print(f"dispatch {row['task']} {row['kind']} {rl.cand_str(row['candidate'])}")
 
 
@@ -174,9 +268,6 @@ def main(argv=None):
         p.add_argument("--root-cause", action="store_true", help="the brief leaves a root cause open")
         p.add_argument("--providers", nargs="+", choices=rl.HARNESSES, help="harnesses this session offers (default all)")
         p.add_argument("--cand", action="append", help="candidate 'model effort harness @budget' (repeat; default: benchmark + outcome cells)")
-        p.add_argument("--budget", action="append", help="HARNESS=BUDGET for default candidates (repeat; default 'any')")
-        p.add_argument("--price", action="append", help="BUDGET=PI scarcity price (default 1 = on pace)")
-        p.add_argument("--stop", action="append", help="budget in Stop: its candidates are gated")
         p.add_argument("--sigma-task", type=float, default=rm.SIGMA_TASK, help=f"task-effect sd (default {rm.SIGMA_TASK}; unfitted)")
         p.add_argument("--no-seeds", action="store_true", help="leave out the backfill seeds (own log only)")
         if name == "rank":
