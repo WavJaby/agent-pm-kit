@@ -45,6 +45,8 @@ jobs:
       - run: python plugins/agent-pm-kit/tests/test_schedule.py  # renders job files of all 3 OS; never installs
       - run: python plugins/agent-pm-kit/tests/test_usage_schema.py
       - run: python plugins/agent-pm-kit/tests/test_route_log.py  # routing log rows, attempts, audit, Kind: line, --by-task kind; temp state only
+      - run: python plugins/agent-pm-kit/tests/test_benchmarks.py  # routing priors: shipped-file rules, local merge, check CLI; temp state only
+      - run: python tools/bench_refresh.py check  # routing priors: schema, licence, D3 exclusion, price coverage, staleness warning
       - run: node --test "plugins/agent-pm-kit/tests/*.mjs"
       - run: python tools/lint_public.py --selftest
       - run: python tools/lint_public.py
