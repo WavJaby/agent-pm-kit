@@ -35,12 +35,12 @@ test("line: names each account, its runs-out forecast and a stale reading; no ac
 test("diff: no change -> none; band, mode, forecast flip and a newly stale reading each name their transition", () => {
   const fresh = summarize(CTX, QUOTA.replace(" STALE", ""));
   assert.deepEqual(diff(fresh, summarize(CTX, QUOTA.replace(" STALE", ""))), []);
-  const cur = summarize(CTX.replace("under 50 % (fixture rule)", "over 80 % (fixture rule)"), QUOTA.replace(RUNS_OUT[0], RUNS_OUT[1]).replace("Normal", "Savings"));
+  const cur = { stale_min: 7, ...summarize(CTX.replace("under 50 % (fixture rule)", "over 80 % (fixture rule)"), QUOTA.replace(RUNS_OUT[0], RUNS_OUT[1]).replace("Normal", "Savings")) }; // stale_min: the pace.stale_min value of that measure
   assert.deepEqual(diff(fresh, cur), [
     "CHANGE context band -> over 80 % (fixture rule)",
     "CHANGE 0123ab mode Normal -> Savings: apply skill agent-pm-kit:delegation-orchestrator §2 row Savings to new workers on this account",
     "CHANGE 0123ab 7d forecast: runs out 1.5 h before the reset",
-    "CHANGE 4567cd quota reading older than 10 min: check the usage-sample task before pacing on it",
+    "CHANGE 4567cd quota reading older than 7 min: check the usage-sample task before pacing on it",
   ]);
 });
 

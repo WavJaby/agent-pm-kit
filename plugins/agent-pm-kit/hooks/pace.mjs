@@ -12,13 +12,13 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PM, addContext, isDirectRun, readPayload, replyIsRead, role, sticky } from "./sticky.mjs";
 import { home, stateRoot, usageLog } from "../lib/paths.mjs";
-import { activeOverrides, activeTemps, configLine, localWhen, storedKey } from "../lib/config.mjs";
+import { activeOverrides, activeTemps, configLine, effective, localWhen, storedKey } from "../lib/config.mjs";
 import { toolArgv } from "../lib/run-tool.mjs";
 
 const SCRIPTS = fileURLToPath(new URL("../skills/delegation-orchestrator/scripts/", import.meta.url));
 const STATE_DIR = join(stateRoot(), "cache", "pace");
-const CHECK_S = 60; // tool-hook throttle: quota readings land once a minute (usage-sample task), so a faster check sees nothing new
-const STALE_MIN = 10; // quota_status --stale: a reading older than this is flagged (sampler stopped)
+const SKILL = "delegation-orchestrator";
+// pace.check_s (tool-hook throttle) and pace.stale_min (quota_status --stale): config keys, derivations in their docs; read per run (an unreadable user file reads as the shipped values).
 const TOOL_TIMEOUT_MS = 8_000; // settings timeout is 15 s
 
 if (isDirectRun(import.meta.url)) {
@@ -30,15 +30,16 @@ if (isDirectRun(import.meta.url)) {
   }
 }
 
-/** One hook run. prompt always measures; tool measures unless the last measure is younger than CHECK_S. */
+/** One hook run. prompt always measures; tool measures unless the last measure is younger than pace.check_s. */
 export async function pace(p, mode) {
   if (mode !== "prompt" && mode !== "tool") throw new Error(`unknown mode ${mode}`);
   if (!existsSync(usageLog())) return;
   const file = join(STATE_DIR, `${/^[0-9a-f-]{36}$/.test(p.session_id ?? "") ? p.session_id : "unknown"}.json`);
   const old = readState(file);
   const now = Date.now() / 1000;
-  if (mode === "tool" && now - (old.t ?? 0) < CHECK_S) return;
-  const cur = { t: now, ...(await measure(p)), ...safeConfigState(now) };
+  const cfg = effective(SKILL, now);
+  if (mode === "tool" && now - (old.t ?? 0) < cfg["pace.check_s"]) return;
+  const cur = { t: now, stale_min: cfg["pace.stale_min"], ...(await measure(p, cfg["pace.stale_min"])), ...safeConfigState(now) };
   mkdirSync(STATE_DIR, { recursive: true });
   writeFileSync(file, JSON.stringify(cur));
   const changes = old.t === undefined ? [] : diff(old, cur);
@@ -47,11 +48,11 @@ export async function pace(p, mode) {
 }
 
 /** Both tools at once; their text goes to summarize(). */
-async function measure(p) {
+async function measure(p, staleMin) {
   const args = ["--state", "--cwd", String(p.cwd ?? home())];
   if (p.transcript_path) args.push("--transcript", p.transcript_path); // the cwd moves with the shell; the transcript does not
   else if (/^[0-9a-f-]{36}$/.test(p.session_id ?? "")) args.push("--session", p.session_id);
-  const [ctxText, quotaText] = await Promise.all([run("context_usage.py", args), run("quota_status.py", ["--stale", String(STALE_MIN)])]);
+  const [ctxText, quotaText] = await Promise.all([run("context_usage.py", args), run("quota_status.py", ["--stale", String(staleMin)])]);
   return summarize(ctxText, quotaText);
 }
 
@@ -117,7 +118,7 @@ export function diff(old, cur) {
     if (!o) continue;
     if (o.mode !== x.mode) out.push(`CHANGE ${id} mode ${o.mode} -> ${x.mode}: apply skill agent-pm-kit:delegation-orchestrator §2 row ${x.mode} to new workers on this account`);
     if (runsOut(o) !== runsOut(x)) out.push(`CHANGE ${id} 7d forecast: ${x.fc7}`);
-    if (!o.stale && x.stale) out.push(`CHANGE ${id} quota reading older than ${STALE_MIN} min: check the usage-sample task before pacing on it`);
+    if (!o.stale && x.stale) out.push(`CHANGE ${id} quota reading older than ${cur.stale_min} min: check the usage-sample task before pacing on it`);
   }
   return out;
 }

@@ -58,7 +58,7 @@ class Parity(unittest.TestCase):
     def test_config_effective_equal(self):
         # hooks read lib/config.mjs, tools read scripts/_config.py: same files, same rules (ignore: unknown key, other type, other list shape, other dict value kind, bool for a number; a dict merges over the default entries)
         skill = "delegation-orchestrator"
-        user = {"mode.savings_ratio": 2, "mode.sprint_ratio": "0.5", "context.bands_k": {"default": [1, 2, 3], "fable": "off"}, "worker.caps_k": {"haiku": {"impl": 9}, "opus": "off"}, "report.default_range": {"5h": "3d"},
+        user = {"mode.savings_ratio": 2, "mode.sprint_ratio": "0.5", "context.bands_k": {"default": [1, 2, 3], "fable": "off"}, "worker.caps_k": {"haiku": {"impl": 9}, "opus": "off"}, "report.default_range": {"5h": "3d", "7d": "2d"}, "pace.check_s": 30,
                 "fit.min_intervals": 30, "routing.research": {"a": 1},
                 "worker.wrap_up_pct": True, "routing.design": "opus high", "no.such": 1,
                 "_temp": {"mode.sprint_ratio": {"value": 0.4, "until": 4e9}, "context.bands_k.opus": {"value": "off", "until": 4e9}, "routing.design": {"value": "x", "until": 1},
@@ -76,11 +76,11 @@ class Parity(unittest.TestCase):
                 d0 = json.load(f)
             self.assertEqual([eff["mode.savings_ratio"], eff["routing.design"]], [2, "opus high"])  # valid overrides
             self.assertEqual(eff["context.bands_k"], {**d0["context.bands_k"]["value"], **user["context.bands_k"], "opus": "off"})  # dicts: named entries replaced, the rest keep their defaults; then the live temporary entry
-            for k in ("worker.caps_k", "report.default_range"):
-                self.assertEqual(eff[k], {**d0[k]["value"], **user[k]})
-            self.assertEqual(eff["mode.sprint_ratio"], 0.4)  # a live temporary override applies over an ignored permanent one
-            for k in ("worker.wrap_up_pct", "routing.research"):  # ignored -> shipped value
+            self.assertEqual(eff["worker.caps_k"], {**d0["worker.caps_k"]["value"], **user["worker.caps_k"]})
+            self.assertEqual(eff["pace.check_s"], 30)
+            for k in ("worker.wrap_up_pct", "routing.research", "report.default_range"):  # ignored (wrong type; "2d" outside choices) -> shipped value
                 self.assertEqual(eff[k], d0[k]["value"])
+            self.assertEqual(eff["mode.sprint_ratio"], 0.4)  # a live temporary override applies over an ignored permanent one
             self.assertNotIn("no.such", eff)
 
     def test_reply_language_rule_equal(self):

@@ -40,11 +40,14 @@ export function kind(v) {
   return null;
 }
 const isDict = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
-// = _config.valid_for: v keeps the default's kind; an entry shipped with allow_off also takes "off" as any dict entry.
+// = _config.valid_for: v keeps the default's kind; an entry shipped with allow_off also takes "off" as any dict entry;
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+// choices: the value (or each dict entry) must be one of them.
 const valid = (e, v) => {
-  if (e.allow_off && isDict(v) && isDict(e.value)) return Object.values(v).every((x) => x === "off" || (kind(x) !== null && same(["dict", kind(x)], kind(e.value))));
-  return kind(v) !== null && same(kind(v), kind(e.value));
+  const typed = e.allow_off && isDict(v) && isDict(e.value)
+    ? Object.values(v).every((x) => x === "off" || (kind(x) !== null && same(["dict", kind(x)], kind(e.value))))
+    : kind(v) !== null && same(kind(v), kind(e.value));
+  return typed && (!Array.isArray(e.choices) || (isDict(v) ? Object.values(v) : [v]).every((x) => e.choices.includes(x)));
 };
 // A dict override replaces only the entries it names (one family's bands, not all); any other value replaces whole. Same as _config.merge.
 const merge = (d, v) => (isDict(d) ? { ...d, ...v } : v);

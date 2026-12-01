@@ -16,5 +16,7 @@
   "routing.sprint": {"value": "opus low", "doc": "Model + effort for every slice in the Sprint mode row (overrides by-task routing)."},
   "routing.research": {"value": "haiku xhigh", "doc": "Model + effort for research workers in the Sprint and Normal mode rows."},
   "fit.min_intervals": {"value": 20, "doc": "Intervals an account needs before a per-account %/$ fit is shown or refit (quota_fit.py refit trigger, quota_report.py per-account and per-model fits). Rule of thumb, not measured: ~1 % rounding per interval needs tens of intervals before a 2-4 column fit is stable."},
-  "report.default_range": {"value": {"5h": "24h", "7d": "30d"}, "doc": "quota_report.py initial chart range per quota window (the URL hash overrides it)."}
+  "report.default_range": {"value": {"5h": "24h", "7d": "30d"}, "choices": ["24h", "3d", "7d", "30d", "all"], "doc": "quota_report.py initial chart range per quota window (the URL hash overrides it). Each value one of `choices` = quota_report.RANGE_PRESETS names (tests/test_config.py holds them equal); another value is ignored like a wrong type."},
+  "pace.check_s": {"value": 60, "doc": "pace hook (PostToolUse) throttle, seconds: quota readings land once a minute (usage-sample task), so a faster check sees nothing new."},
+  "pace.stale_min": {"value": 10, "doc": "pace hook: a quota reading older than this many minutes is flagged STALE (quota_status --stale; the sampler stopped)."}
 }

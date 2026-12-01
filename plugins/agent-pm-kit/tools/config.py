@@ -94,7 +94,9 @@ def why_ignored(d, key, v):
         return None
     if key not in d:
         return "unknown key"
-    return f"wrong type: {json.dumps(v)}, default {json.dumps(d[key]['value'])}" if not _config.valid_for(d[key], v) else None
+    if not _config.valid_for(d[key], v):
+        return f"wrong type: {json.dumps(v)}, default {json.dumps(d[key]['value'])}" + (f", values one of {', '.join(d[key]['choices'])}" if d[key].get("choices") else "")
+    return None
 
 
 def cmd_show(skill, doc, now):
@@ -164,7 +166,7 @@ def cmd_set(key, value, skill):
             whole.pop(sub, None)
         value = whole
     if value is not None and not _config.valid_for(d[key], value):
-        raise UsageError(f"{key}: {json.dumps(value)} does not match the default's type ({json.dumps(d[key]['value'])})")
+        raise UsageError(f"{key}: {json.dumps(value)} does not match the default's type ({json.dumps(d[key]['value'])})" + (f" or is not one of {', '.join(d[key]['choices'])}" if d[key].get("choices") else ""))
     u = _config.user(s)
     drop_temps(u, key, time.time())
     if value is None or value == d[key]["value"]:

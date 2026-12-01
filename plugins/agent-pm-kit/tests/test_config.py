@@ -265,6 +265,8 @@ class Expiry(unittest.TestCase):
 
 # Unit each numeric key's suffix declares -> how that number would be written in prose. A numeric key without a known suffix fails: it has to declare its unit.
 UNIT = {
+    "_s": lambda v: rf"(?<![\w.]){v} ?(s|seconds?)\b",
+    "_min": lambda v: rf"(?<![\w.]){v} ?min(utes?)?\b",
     "_ratio": lambda v: rf"(?<![\w.]){re.escape(str(v))}(?![\w.]?\d)",
     "_h": lambda v: rf"(?<![\w.]){v} ?(h|hours?)\b",
     "_pct": lambda v: rf"(?<![\w.]){v} ?%",
@@ -272,6 +274,27 @@ UNIT = {
     "_intervals": lambda v: rf"(?<![\w.]){v} (?:new )?intervals",
     "_pts": lambda v: rf"(?:[≥>]=? ?{v}(?![\w.]?\d)|(?<![\w.]){v} points)",
 }
+
+
+class Choices(unittest.TestCase):
+    def test_default_range_choices_are_the_report_presets(self):
+        # the config entry's choices restate quota_report.RANGE_PRESETS names: read that table from source (importing the report pulls the whole tool)
+        with open(os.path.join(ROOT, "skills", SKILL, "scripts", "quota_report.py"), encoding="utf-8") as f:
+            line = next(x for x in f if x.startswith("RANGE_PRESETS = "))
+        self.assertEqual(defaults()["report.default_range"]["choices"], re.findall(r'\["(\w+)",', line))
+
+    def test_value_outside_choices_ignored_and_listed(self):
+        with tempfile.TemporaryDirectory() as home:
+            os.makedirs(os.path.join(home, ".agent-pm-kit", SKILL))
+            with open(os.path.join(home, ".agent-pm-kit", SKILL, "config.json"), "w", encoding="utf-8") as f:
+                json.dump({"report.default_range": {"5h": "2d"}}, f)
+            env = {k: v for k, v in os.environ.items() if k not in AMBIENT}
+            env.update(HOME=home, USERPROFILE=home)
+            run = lambda *a: subprocess.run([sys.executable, "-I", TOOL, *a], env=env, capture_output=True, text=True, encoding="utf-8", timeout=120)
+            self.assertEqual(json.loads(run("get", "report.default_range").stdout), defaults()["report.default_range"]["value"])
+            self.assertIn("ignored report.default_range: wrong type", run("show").stdout)
+            self.assertEqual(run("set", "report.default_range.5h", "2d").returncode, 2)
+            self.assertEqual(run("set", "report.default_range.5h", "3d").returncode, 0)
 
 
 class NoNumbersInText(unittest.TestCase):

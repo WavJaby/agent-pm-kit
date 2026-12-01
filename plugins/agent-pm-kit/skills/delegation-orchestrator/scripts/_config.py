@@ -1,6 +1,6 @@
 """Per-skill config: shipped <plugin>/skills/<skill>/config.defaults.json ({key: {value, doc}}) + user <state>/<skill>/config.json ({key: value}, changed keys only).
 
-Effective value = user value when the key is in the defaults and the value has the default's type (kind(); a key shipped with "allow_off": true also takes the string "off" as any dict entry); a dict is merged over the default's entries (user entries win, the rest keep their defaults); else the default. A user key the defaults lack or a value of the wrong type is ignored, never fatal:
+Effective value = user value when the key is in the defaults and the value has the default's type (kind(); a key shipped with "allow_off": true also takes the string "off" as any dict entry; one shipped with "choices" takes only those values); a dict is merged over the default's entries (user entries win, the rest keep their defaults); else the default. A user key the defaults lack or a value of the wrong type is ignored, never fatal:
 a hook or the sampler must not die on a hand-edited file; `tools/config.py show` lists them as ignored. lib/config.mjs reads the same files by the same rule (tests/test_parity.py holds them equal).
 Temporary overrides: user key "_temp" = {ADDR: {value, until}} (ADDR = KEY or KEY.SUB, until = epoch s), applied over the permanent value while live(until); readers never rewrite the file, so at expiry the permanent value returns by itself.
 
@@ -67,8 +67,11 @@ def valid(default, v, allow_off=False):
 
 
 def valid_for(entry, v):
-    """valid() against one defaults entry {value, doc, allow_off?}."""
-    return valid(entry["value"], v, entry.get("allow_off", False))
+    """valid() against one defaults entry {value, doc, allow_off?, choices?}; choices: the value (or each dict entry) must be one of them."""
+    if not valid(entry["value"], v, entry.get("allow_off", False)):
+        return False
+    ch = entry.get("choices")
+    return ch is None or all(x in ch for x in (v.values() if isinstance(v, dict) else [v]))
 
 
 def address(d, addr):
