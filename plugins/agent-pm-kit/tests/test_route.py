@@ -107,9 +107,10 @@ class Fit(unittest.TestCase):
         self.assertAlmostEqual(float(r @ m.cov @ r), 2.3420013, places=5)
 
     def test_seeds_count(self):
-        # SEEDS: 9 + 32 + 11 + 37 hand counts + 19 escalations = 108 outcomes; done 3 + 14 + 1 + 13 = 31
+        # SEEDS: 202 haiku-only + 20 escalated Haiku-started tasks = 222 attempts, 202 done, each its own task, all haiku max bounded
         s = rm.seed_obs()
-        self.assertEqual((len(s), int(sum(o["y"] for o in s)), len({o["task"] for o in s})), (108, 31, 108))
+        self.assertEqual((len(s), int(sum(o["y"] for o in s)), len({o["task"] for o in s})), (222, 202, 222))
+        self.assertEqual({(o["cell"], o["kind"]) for o in s}, {(("haiku", "max", "claude-code"), "bounded")})
 
 
 class Chain(unittest.TestCase):
@@ -195,7 +196,7 @@ class Cli(unittest.TestCase):
             r = self.run_cli(d, "rank", "bounded", "--cand", self.C1, "--cand", self.C2, "--json")
             self.assertEqual(r.returncode, 0, r.stderr)
             rep = json.loads(r.stdout)
-            self.assertEqual((rep["outcomes"], len(rep["chains"]), rep["bench_age_days"]), (108, 4, None))  # seeds only; 2 singles + 2 chains; no file
+            self.assertEqual((rep["outcomes"], len(rep["chains"]), rep["bench_age_days"]), (222, 4, None))  # seeds only; 2 singles + 2 chains; no file
             self.assertFalse(os.path.exists(rl.log_path(d)))  # rank writes nothing
             r = self.run_cli(d, "pick", "bounded", "--task", "cli-t", "--files", "3", "--cand", self.C1, "--cand", self.C2)
             self.assertEqual(r.returncode, 0, r.stderr)

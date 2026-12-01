@@ -43,11 +43,11 @@ COST_PRIOR = {"opus": 2.20, "haiku": 0.87, "sonnet": 0.83, "fable": 4.40}
 C_REF = 2.20  # median quota per successful task; fallback = opus-only median (575 of 842 single-model tasks) until the log has successes with cost
 C_PM = 0.57  # PM steering per round: $2.5 of a $9.6 Opus slice (measurements.md 2026-11-07) x C_REF
 DEFAULT_FORBID = ({"harness": "antigravity", "kind": "unknown"},)  # antigravity.md Routing step 5 field failures; a config key replaces it later
-# Backfill: the 2026-11-07 hand counts (<= 12 files -> bounded, 13+ -> unknown) + 19 haiku->opus escalations (quota_fit --by-task 2026-12-02) as Haiku fails.
-# Efforts = routing.* of that time (bounded haiku max, unknown/escalation opus low). Escalations: kind bounded = the only kind Haiku was routed first on.
-SEEDS = (("haiku", "max", "claude-code", "bounded", 3, 9), ("opus", "low", "claude-code", "bounded", 14, 32),
-         ("haiku", "max", "claude-code", "unknown", 1, 11), ("opus", "low", "claude-code", "unknown", 13, 37),
-         ("haiku", "max", "claude-code", "bounded", 0, 19))
+# Backfill, unit = attempt: Haiku-started tasks of quota_fit --by-task (all history 2026-10-16..12-02, both plans, task names deduplicated):
+# 202 haiku-only = attempt successes, 20 haiku->opus escalations = attempt failures; mixed tasks (no order) left out. Success = not escalated (no merge check): biased up.
+# Kind bounded + effort max = routing.bounded, the only kind Haiku was routed first on. Opus: no seed, no Opus attempt failure is recorded.
+# Not seeds: the 2026-11-07 one-round DONE counts (per round, not per attempt: a capped round continues).
+SEEDS = (("haiku", "max", "claude-code", "bounded", 202, 222),)
 
 
 def model_key(m):
