@@ -33,7 +33,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _config  # noqa: E402
 import _paths  # noqa: E402
-from quota_lib import LOCAL, PRICE, T3_DELEGATED_PREFIX, WORKER_PREFIX, family, task_of, usage_roots  # noqa: E402
+from quota_lib import LOCAL, PRICE, T3_DELEGATED_PREFIX, family, is_brief, task_of, usage_roots  # noqa: E402
 
 # Context window per model family: 1M for every current model (claude-api skill shared/models.md: Fable 5.2, Opus 5.5, Sonnet 5.5, Haiku 5.5).
 # Auto-compact fires at ~97 % of the window.
@@ -150,7 +150,7 @@ def first_prompt(path):
 
 def child_name(prompt):
     """A worker brief's task name (quota_lib.task_of: Task: line, else the older pattern); "?" if none; None = not a worker brief."""
-    if not prompt or not prompt.startswith(WORKER_PREFIX):
+    if not is_brief(prompt):
         return None
     return task_of(prompt)["task"] or "?"
 

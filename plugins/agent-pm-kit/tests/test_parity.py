@@ -93,6 +93,18 @@ class Parity(unittest.TestCase):
         import _paths
         self.assertEqual(js, _paths.BCP47.pattern)
 
+    def test_brief_rule_equal(self):
+        # hooks (sticky.mjs isBrief) and tools (quota_lib.is_brief) decide "worker brief" by one rule: same verdict on every sample
+        samples = ["Act as the implementer sub-agent for this task.\n\nTask: x", "Act as the reviewer and check this", "Role: implementer\nTask: x",
+                   "Role: tester", "  Role: designer\r\nx", "Role: boss\nx", "Role: implementer and more", "hello", ""]
+        url = "file:///" + os.path.join(ROOT, "hooks", "sticky.mjs").replace("\\", "/").lstrip("/")
+        node = run([shutil.which("node"), "--input-type=module", "-e",
+                    f"import {{ isBrief }} from {json.dumps(url)}; console.log(JSON.stringify({json.dumps(samples)}.map(isBrief)))"], ROOT)
+        sys.path.insert(0, SCRIPTS)
+        import quota_lib
+        self.assertEqual(node, [quota_lib.is_brief(s) for s in samples])
+        self.assertEqual(node, [True, False, True, True, True, False, False, False, False])
+
     def test_no_user_config_placeholder(self):
         # ${user_config.*} stays literal when the option is unset (Bash: bad substitution); tools read <state>/options.json instead
         hits = []

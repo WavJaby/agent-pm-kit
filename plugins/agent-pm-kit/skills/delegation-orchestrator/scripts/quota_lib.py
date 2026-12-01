@@ -516,9 +516,20 @@ def brief_core(first):
     return (first[m.end():] if m else (first or "")).strip()
 
 
+# Brief signals = exactly what the kit's own dispatch paths write (hooks/sticky.mjs isBrief, the same two patterns; tests/test_parity.py holds them equal):
+# T3's wrapper sentence on its own line, or a first line `Role: <one of the five roles>`. Never a bare prefix a person may type ("Act as the reviewer and ...").
+BRIEF_HEAD_RE = re.compile(r"Act as the \S+ sub-agent for this task\.(\r?\n|$)")
+ROLE_LINE_RE = re.compile(r"Role: (implementer|researcher|designer|reviewer|tester)[ \t]*(\r?\n|$)")
+
+
+def is_brief(prompt):
+    """True when a first prompt is a worker brief the kit itself wrote."""
+    t = (prompt or "").lstrip()
+    return bool(BRIEF_HEAD_RE.match(t) or ROLE_LINE_RE.match(t))
+
+
 # Brief markers in a worker's first prompt: whole line `Task: <name>`, optional `Phase: plan`. Older briefs: "task `<name>`" or a state-note
-# path state/<name>.md, read only in prompts starting with WORKER_PREFIX (T3 worker briefs; the PM's first prompt is the manager's own words). `<name>` is a placeholder.
-WORKER_PREFIX = "Act as the"
+# path state/<name>.md, read only in briefs (is_brief; the PM's first prompt is the manager's own words). `<name>` is a placeholder.
 TASK_LINE_RE = re.compile(r"^Task: (?!<)(\S+)", re.M)
 PHASE_LINE_RE = re.compile(r"^Phase: (\S+)", re.M)
 LEGACY_TASK_RE = re.compile(r"task `([^`\s]+)`", re.I)
@@ -534,7 +545,7 @@ def task_of(first):
     if m:
         ph = PHASE_LINE_RE.search(text)
         return {"task": m.group(1), "phase": ph.group(1) if ph else None, "task_src": "line"}
-    m = (LEGACY_TASK_RE.search(text) or LEGACY_STATE_RE.search(text)) if text.startswith(WORKER_PREFIX) else None
+    m = (LEGACY_TASK_RE.search(text) or LEGACY_STATE_RE.search(text)) if is_brief(text) else None
     if m:
         return {"task": m.group(1), "phase": None, "task_src": "legacy"}
     return dict(NO_TASK)
