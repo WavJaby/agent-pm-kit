@@ -35,6 +35,7 @@ import _paths
 import quota_lib as q
 import quota_numeric as qn
 import quota_report as qr
+import quota_pool as qpool  # report data model (owner / pool / run)
 import context_usage as cu  # its --state child names read quota_lib.task_of
 import quota_fit as qf  # --by-task rollup (task_rows, mix_of)
 import quota_parse_codex as qc  # codex platform selftest (check_codex)
@@ -42,7 +43,8 @@ import quota_parse as qp  # transcript title selftest (title_selftest)
 import quota_codex_sample as qs
 import quota_status as qst  # theoretical usage tick agreement (meter_tick_selftest)
 import quota_series as qs_series  # flags per plan (plan_selftest)
-from quota_report import EST_BAND_MAX, EST_FLOOR, FABLE_CAP_PCT, H, MIN_ACCT_INTERVALS, PAD_B, PAD_L, PAD_R, PAD_T, QUOTA_MIN_PTS, RATE_S, RESET_PAD, SLOT_IDS, TREND_MIN_PTS, WINDOW7_S, XCHK_TOL, dual, flag_name, group_est, plotted, t, trended, usable, weight_ctx  # one source for the chart geometry, the chart rules and the estimate rule: a copy here would drift silently
+from quota_pool import MIN_ACCT_INTERVALS, XCHK_TOL
+from quota_report import EST_BAND_MAX, EST_FLOOR, FABLE_CAP_PCT, H, PAD_B, PAD_L, PAD_R, PAD_T, QUOTA_MIN_PTS, RATE_S, RESET_PAD, SLOT_IDS, TREND_MIN_PTS, WINDOW7_S, dual, flag_name, group_est, plotted, t, trended, usable, weight_ctx  # one source for the chart geometry, the chart rules and the estimate rule: a copy here would drift silently
 
 BASE = H - PAD_B
 QUOTA_USED = {k: v[0] for k, v in q.QUOTAS.items()}
@@ -342,7 +344,7 @@ def forecast_check(rows, acct, quota, rate_s):
     out = {"used": last[used], "t0": b["t"], "u0": b[used], "reset": last.get(reset), "rate": None, "out": None, "at_reset": None}
     if last[used] >= 100:
         return {**out, "status": "full"}
-    if last["t"] - b["t"] < qr.MIN_RATE_SPAN_S:
+    if last["t"] - b["t"] < qpool.MIN_RATE_SPAN_S:
         return {**out, "status": "short"}
     rate_h = (last[used] - b[used]) / ((last["t"] - b["t"]) / 3600)
     out["rate"] = rate_h
@@ -362,7 +364,7 @@ def mini_page(rows, now, sers=None, frag="r5=all&r7=all", sus=None, sus_hr=None)
     accts = qr.accounts(rows)
     utc = timezone.utc
     hourly, tod = qr.chart_data(accts, sers or {}, sus_hr or {}, qr.page_tzs(utc), utc) if sers is not None else ({}, {})
-    fcs = [f for ac in accts for qq in ("5h", "7d") for f in [qr.forecast(rows, ac, qq, RATE_S[qq])] if f]
+    fcs = [f for ac in accts for qq in ("5h", "7d") for f in [qpool.forecast(rows, ac, qq, RATE_S[qq])] if f]
     data = qr.make_qdata(rows, now, rows[0]["t"], accts, [], hourly, tod, {}, {}, fcs, sus_line=sus)
     slots = [qr.slot_div(f"quota-{u}", ac, "line", g, u) for ac in accts for u, g in (("used5", "5h"), ("used7", "7d"))]
     if sers is not None:
@@ -872,7 +874,7 @@ def fc_line_selftest():
     """Stamped projection on the forecast_selftest log. Hand ends: A 5h lasts -> (base + 5 h, 60 %); A 7d out -> (last + 44.5 h, 100 %); B 7d idle (used7 flat 9) -> (base + 4 d, 9 %); B 5h short -> no segment.
     Views: all (local tz), all + tz=utc (run-out label in UTC), custom ranges ending before the last sample (no segment) and at base + 4 h (5h segment clipped at 50 %, no end marker); a moved stamped end must FAIL."""
     rows, base, last = forecast_rows()
-    fcs = [qr.forecast(rows, ac, qq, RATE_S[qq]) for ac in ("A", "B") for qq in ("5h", "7d")]
+    fcs = [qpool.forecast(rows, ac, qq, RATE_S[qq]) for ac in ("A", "B") for qq in ("5h", "7d")]
     ends = fc_ends(qr.forecast_html(fcs, True, RATE_S))
     hand = {("A", "5h"): (base + 5 * 3600, 60), ("A", "7d"): (last + 44.5 * 3600, 100), ("B", "7d"): (base + 4 * 86400, 9)}
     bad = 0
@@ -909,10 +911,10 @@ def forecast_selftest():
     7d: rate window 24 h > 3 h of data -> base = first sample (used 5); used 11 -> 6 % / 3 h = 2 %/h; run-out = last + 89 / 2 h = +44.5 h < reset (+69 h) -> out.
     B: one window that reset 5 min before its last sample -> short (no forecast)."""
     rows, base, last = forecast_rows()
-    a5, a7, b5 = qr.forecast(rows, "A", "5h", RATE_S["5h"]), qr.forecast(rows, "A", "7d", RATE_S["7d"]), qr.forecast(rows, "B", "5h", RATE_S["5h"])
+    a5, a7, b5 = qpool.forecast(rows, "A", "5h", RATE_S["5h"]), qpool.forecast(rows, "A", "7d", RATE_S["7d"]), qpool.forecast(rows, "B", "5h", RATE_S["5h"])
     ok_hand = (a5["status"] == "lasts" and abs(a5["rate"] - 10) < 1e-9 and abs(a5["at_reset"] - 60) < 1e-9 and a7["status"] == "out" and abs(a7["rate"] - 2) < 1e-9
                and abs(a7["out"] - (last + 44.5 * 3600)) < 1e-6 and b5["status"] == "short")
-    fcs = [qr.forecast(rows, ac, qq, RATE_S[qq]) for ac in ("A", "B") for qq in ("5h", "7d")]
+    fcs = [qpool.forecast(rows, ac, qq, RATE_S[qq]) for ac in ("A", "B") for qq in ("5h", "7d")]
     page = qr.forecast_html(fcs, True, RATE_S)
     good = check_forecast(page, rows) == 0
     caught = broken(check_forecast, page.replace('data-status="out"', 'data-status="lasts"', 1), rows) >= 1 and broken(check_forecast, re.sub(r'data-rate="2\.0"', 'data-rate="2.5"', page, count=1), rows) >= 1
@@ -1308,7 +1310,7 @@ def fable_selftest():
             fh.write("\n".join(json.dumps(r) for r in lines) + "\n")
         rows = q.load_samples(0, log=p)
     by7 = q.intervals_by_acct(rows, spend, "7d", WINDOW7_S)
-    direct, rem = qr.fable_fits(by7, rows)
+    direct, rem = qpool.fable_fits(by7, rows)
     fd, fr = q.fit(direct, with_flags=True), q.fit(rem, with_flags=True)
     res_d, res_r = fd[0], fr[0]
     wf, wo, wh = res_d[q.FABLE][0], res_r["opus"][0], res_r["haiku"][0]
@@ -1324,7 +1326,7 @@ def fable_selftest():
                + trow(t("fable_rem_lab"), "opus", res_r["opus"], fr[2], fr[1]) + trow(t("fable_rem_lab"), "haiku", res_r["haiku"], fr[2], fr[1]) + "</table>")
     dom = mini_dom(rows, rows[-1]["t"] + 600)
     chart = "".join(m.group(0) for m in SLOT_RE.finditer(dom) if 'data-slot="quota-used7"' in m.group(0))  # whole figures: the stamp is an attribute
-    nx, bx = qr.xcheck(rows)
+    nx, bx = qpool.xcheck(rows)
     methods = f'<li>{t("xchk", n=nx, bad=bx)}</li>'
     expect = dict(last_f)
     good = check_fable(page, sec_fit, chart, methods, rows) == 0 and check_fable_series(used7_list(chart), expect) == 0
@@ -1335,7 +1337,7 @@ def fable_selftest():
     caught = (broken(check_fable, re.sub(r"= [\d.]+" + re.escape(t("lp") + "10-90"), "= 9.99" + t("lp") + "10-90", page, count=1), sec_fit, chart, methods, rows) >= 1
               and broken(check_fable, page, sec_fit.replace('data-n="22"', 'data-n="21"'), chart, methods, rows) >= 1
               and broken(check_fable_series, used7_list(chart), {ac: v + 0.5 for ac, v in expect.items()}) >= 1)
-    xc = (nx, bx) == (1440, 0) and qr.xcheck([dict(r, scoped_w=[r["fable7"] + 3]) for r in rows if r.get("fable7") is not None]) == (1440, 1440)
+    xc = (nx, bx) == (1440, 0) and qpool.xcheck([dict(r, scoped_w=[r["fable7"] + 3]) for r in rows if r.get("fable7") is not None]) == (1440, 1440)
     insuf = tmpl_re("fable_insuf")
     small = re.search(insuf, qr.fable_block(res_d, res_r, direct[:6], 26)) is not None and re.search(insuf, qr.fable_head(res_d, res_r, 6, 26)) is not None
     ok = ok_fit and ok_field and good and none_ok and caught and xc and small
@@ -1515,7 +1517,7 @@ def codex_archived_selftest():
         def cases():
             paths = qc.rollout_paths(d)
             recs, sess, _ = q.codex_usage(0, d, auth="chatgpt")
-            by_task = qr.spend_groups(recs, lambda r: sess[r[2]]["task"])
+            by_task = qpool.spend_groups(recs, lambda r: sess[r[2]]["task"])
             tr_r, tr_g = codex_truth(B + 1000, d, auth="chatgpt")
             lr = qc.latest_reading(d)
             c = {
@@ -1693,9 +1695,10 @@ def plan_selftest():
         return buf.getvalue()
     try:
         q.load_samples = lambda since=0, log=None, platform=q.DEFAULT_PLATFORM: [dict(r) for r in rows if r["t"] >= since] if platform == q.DEFAULT_PLATFORM else []
-        q.load_usage = lambda since=0, **kw: ([r for r in recs if r[0] >= since], sess)
+        loads = []  # every source read: ("claude", since) per transcript pass, platform per other-platform load
+        q.load_usage = lambda since=0, **kw: (loads.append(("claude", since)), ([r for r in recs if r[0] >= since], sess))[1]
         q.load_meters = lambda platform=q.DEFAULT_PLATFORM, since=0, log=None: []
-        q.PLATFORM_USAGE = {p: (lambda since=0: ([], {}, {})) for p in saved["PLATFORM_USAGE"]}
+        q.PLATFORM_USAGE = {p: (lambda since=0, p=p: (loads.append(p), ([], {}, {}))[1]) for p in saved["PLATFORM_USAGE"]}
         q.policies = lambda: pol
         q.configure = lambda **kw: None  # the caller has the cache off; the CLIs must not turn it on
         q.usage_roots = lambda: [(q.LOCAL, "")]
@@ -1713,8 +1716,10 @@ def plan_selftest():
         w5 = {m.group(1): float(m.group(2)) for m in re.finditer(r"^== plan (\S+)\nweights %/\$ \(pooled[^)]*\): 5h opus ([\d.]+)", out, re.M)}
         est = [float(v) for v in re.findall(r"^shared .*?est 5h ([\d.]+)", out, re.M)]  # $360 per account x the plan's weight; max5x holds two accounts
         check("quota_fit --by-task per plan", w5 == truth and sorted(est) == [36.0, 36.0, 72.0, 90.0], f"weights {w5} est {est}")
+        loads.clear()
         pages = qr.build_pages(types.SimpleNamespace(since=str(base), out=None, window5=3600, window7=3600, top=15, rate5=RATE_S["5h"], rate7=RATE_S["7d"]))
         check("report pages", list(pages) == list(truth), str(list(pages)))
+        check("each source read once per run (not per plan page)", sorted(map(str, loads)) == sorted(map(str, [("claude", float(base)), *saved["PLATFORM_USAGE"]])), str(loads))
         for key, page in pages.items():
             fit = {k: v[0] for k, v in fit_rows(plain(page).split('<h2 id="sec-fit"', 1)[1].split("<h2", 1)[0]).items() if k[1] is None}
             tbl = re.search(r'<table class="accts"[^>]*>(.*?)</table>', page, re.S).group(1)
@@ -2320,7 +2325,7 @@ def conv_few_selftest():
 def bars_selftest():
     """Per-model bars on a synthetic page: opus (both windows shown), fable (7 d dash), haiku without spend (no bar). Expected texts from quota_report.pct_txt (the table's display); a corrupted 5h value must FAIL. -> 1 when the checker disagrees."""
     rows, base, last = forecast_rows()
-    fcs = [f for ac in ("A", "B") for qq in ("5h", "7d") for f in [qr.forecast(rows, ac, qq, RATE_S[qq])] if f]
+    fcs = [f for ac in ("A", "B") for qq in ("5h", "7d") for f in [qpool.forecast(rows, ac, qq, RATE_S[qq])] if f]
     models = [{"fam": "opus", "usd": 2.0, "share": 0.4, "e5": 0.5, "e7": 0.05}, {"fam": "fable", "usd": 3.0, "share": 0.6, "e5": 2.25, "e7": None},
               {"fam": "haiku", "usd": 0.0, "share": 0.0, "e5": None, "e7": None}]
     page = qr.page_html(qr.make_qdata(rows, last + 60, rows[0]["t"], ["A", "B"], [], {}, {}, {}, {}, fcs, models), "selftest", "", "", '<div class="card">' + qr.bars_block() + "</div>")
@@ -3065,7 +3070,7 @@ def platforms_selftest(prices):
             q.PLATFORM_USAGE.update(codex=lambda since=0: q.codex_usage(since, d), antigravity=lambda since=0: q.t3_usage("antigravity", since, db, prices))
             args = argparse.Namespace(since=None, window5=1800, window7=WINDOW7_S)
             rows_c = q.load_meters()
-            others = {p: qr.platform_data(p, args, RATE_S, end) for p in ("codex", "antigravity")}
+            others = {p: qr.platform_view(qpool.platform_pool(p, args, RATE_S), args, end) for p in ("codex", "antigravity")}
             (truth, tags), ag_truth = codex_truth(end, d), t3_truth(end, db, prices)
             usd_shipped = {r[1]: r[3] for r in t3_truth(end, db)[0]}  # the shipped table, for one broken copy only (the temp database is gone after this block)
         finally:
@@ -3076,7 +3081,7 @@ def platforms_selftest(prices):
     f5 = cx["fits"]["5h"]
     sol, want_f = f5["fit"]["gpt-6.1-sol"][0], {f["acct"] + f["quota"]: f for f in ag["fcs"]}
     g5, g7 = want_f["Gemini Models5h"], want_f["Gemini Models7d"]
-    ms = {m["model"]: m for m in qr.model_spend(cx["recs"], end)}
+    ms = {m["model"]: m for m in qpool.model_spend(cx["recs"], end)}
     usd_hand = {"claude-opus-5-5": None, "gemini-3.8-flash": 0.74 if "gemini-3.8-flash" in prices else None, "gemini-4-neon": None}  # flash with SYNTH_PRICE: (600 x 1000 + 50 x 2000 + 400 x 100) / 1e6 = 0.74; no price: None
     hand = {"fit sol 0.5": abs(sol - 0.5) < 1e-6, "kept 21 of 24": (f5["n_kept"], f5["n_all"]) == (21, 24), "samples 5h": f5["samples"] == {"gpt-6.1-sol": 21, "gpt-6-luna": 3},
             "samples 7d": cx["fits"]["7d"]["samples"] == {"gpt-6.1-sol": 9, "gpt-6-luna": 1}, "hours 9 + 3": cx["hours"]["5h"] == [9, 3],
@@ -3086,12 +3091,12 @@ def platforms_selftest(prices):
             "t3 usd": {r[1]: r[4] for r in ag["recs"]} == usd_hand and {r[1]: r[3] for r in ag_truth[0]} == usd_hand,
             "t3 left out": ag["left"] == {"partial": 1, "none": 1}, "t3 truth": sorted(r[2] for r in ag_truth[0]) == [(10, 5, 0, 0, 0), (600, 50, 400, 0, 0), (1500, 100, 3000, 500, 0)] and ag_truth[2] == 2,
             "t3 tasks": sorted(((s["delegated"], s["task"]) for s in ag["sess"].values()), key=str) == sorted([(True, "probe-x"), (False, None), (True, None)], key=str),
-            "codex kinds": {k: (g["n"], round(g["usd"], 6), g["utok"]) for k, g in qr.spend_groups(cx["recs"], lambda r: qr.kind(cx["sess"][r[2]])).items()} == {"delegated": (27, 97.5, 0), "subagent": (3, 0.0, 0)},
-            "codex task": [(k, g["n"]) for k, g in qr.spend_groups(cx["recs"], lambda r: cx["sess"][r[2]]["task"]).items()] == [("syn-task", 27)], "prose is no task": q._session("x", "Task: observe the file", child=True)["task"] is None,
+            "codex kinds": {k: (g["n"], round(g["usd"], 6), g["utok"]) for k, g in qpool.spend_groups(cx["recs"], lambda r: qpool.kind(cx["sess"][r[2]])).items()} == {"delegated": (27, 97.5, 0), "subagent": (3, 0.0, 0)},
+            "codex task": [(k, g["n"]) for k, g in qpool.spend_groups(cx["recs"], lambda r: cx["sess"][r[2]]["task"]).items()] == [("syn-task", 27)], "prose is no task": q._session("x", "Task: observe the file", child=True)["task"] is None,
             "tok samples": cx["toks"]["gpt-6.1-sol"]["n"] == 21 and ag["toks"]["gemini-3.8-flash"]["n"] == 1,
             "states": [qr.meter_state(want_f[k], end) for k in ("Claude and GPT models5h", "Old Models5h")] == ["unstarted", "expired"]}
     accts = qr.accounts(rows_c)
-    fcs = qr.forecasts(rows_c, accts, RATE_S)
+    fcs = qpool.forecasts(rows_c, accts, RATE_S)
     qd = qr.make_qdata(rows_c, end, B, accts, [], {}, {}, {}, {}, fcs, plat={p: d["qdata"] for p, d in others.items()})
     body = qr.meter_cards("claude", accts, fcs, {}, end) + "".join(qr.meter_cards(p, d["accts"], d["fcs"], {}, end) for p, d in others.items())
     body += f'<h2 id="sec-quota">{qr.icon("claude")}Claude</h2><div class="cols">{"".join(qr.col_heads("claude", accts, {}))}{qr.slot_div("quota-used5", "A", "line", "5h", "used5")}</div>'
@@ -3589,8 +3594,8 @@ def meter_tick_selftest():
     rows_edge = [{"t": now - 3600, "acct": "U", "used5": 0, "reset5": None, "used7": 20, "reset": None},  # U 5h unstarted, U 7d active no reset
                  {"t": now, "acct": "U", "used5": 0, "reset5": None, "used7": 20, "reset": None},
                  {"t": now - 3600, "acct": "E", "used5": 40, "reset5": now - 60, "used7": 30, "reset": now - 60}]  # E both expired
-    fcs_ok = qr.forecasts(rows_ok, ["A"], RATE_S)
-    fcs_edge = qr.forecasts(rows_edge, ["U", "E"], RATE_S)
+    fcs_ok = qpool.forecasts(rows_ok, ["A"], RATE_S)
+    fcs_edge = qpool.forecasts(rows_edge, ["U", "E"], RATE_S)
     p_ok = qr.meter_cards("claude", ["A"], fcs_ok, {}, now)
     p_edge = qr.meter_cards("claude", ["U", "E"], fcs_edge, {}, now)
     by = {f["quota"]: f for f in fcs_ok}

@@ -7,7 +7,7 @@
 Per account: plan (accounts.json, else unknown), used5 / used7, the week's linear share, the report's forecast (same function and windows), the mode.
 
 Reads <state>/usage-log.jsonl (the sampler writes it every minute) and accounts.json; never polls. Claude and Codex accounts; a reading older than --stale minutes is flagged.
-  rate    = used7 rise per hour over the report's 7 d window (RATE_S, 24 h; shorter while the week is younger), from quota_report.forecast
+  rate    = used7 rise per hour over the report's 7 d window (RATE_S, 24 h; shorter while the week is younger), from quota_pool.forecast
   need    = (100 - used7) / hours to the 7 d reset; ratio = rate / need
   linear  = 100 x hours elapsed since the 7 d window began / 168; ahead = used7 - linear (points)
   mode    = first matching row of SKILL.md §2: Stop, Savings, Sprint, Normal; thresholds = config keys mode.* (tools/config.py show). The end-of-week burst and the burn / catch-up policies are not applied here: the policy is printed, the PM applies §2.1.
@@ -26,6 +26,7 @@ from datetime import datetime
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _config
 import quota_lib as q
+import quota_pool as qpool
 import quota_report as qr
 
 WEEK_H = q.WINDOW_S["7d"] / 3600
@@ -78,7 +79,7 @@ def main():
     rows = q.load_samples(now - 8 * 86400, platform=a.platform)
     pol = q.policies()
     by = {}
-    for f in qr.forecasts(rows, qr.accounts(rows), qr.RATE_S):
+    for f in qpool.forecasts(rows, qpool.accounts(rows), qr.RATE_S):
         by.setdefault(f["acct"], {})[f["quota"]] = f
     n = lambda v, p=1: "-" if v is None else f"{v:.{p}f}"
     shown = 0
