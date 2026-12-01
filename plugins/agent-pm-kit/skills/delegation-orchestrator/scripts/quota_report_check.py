@@ -972,11 +972,6 @@ def seg_acct():
     return LANG_RE["seg_acct"]
 
 
-def pf_few_mid():
-    """t("pf_few") text between its {n} and {k} fields (the availability-count corruption keys on it)."""
-    return qr.T["pf_few"].split("{n}")[1].split("{k}")[0]
-
-
 def few_txt(*pairs, k=20):
     """conv_few cell text for (model, samples) pairs (selftest fixtures; k = MIN_ACCT_INTERVALS written out)."""
     return t("conv_few", items=t("sep").join(t("conv_few_m", m=m, n=n, k=k) for m, n in pairs))
@@ -3315,7 +3310,10 @@ def platforms_selftest(prices):
         for k in ("no-price text gone", "no-price section with a $", "no-price fit shown", "turns left out miscounted", "a $ total with nothing priced"):
             breaks.pop(k)
     few = [(k, m) for k in ("codex", "antigravity") for m in [re.search(r'(<span class="cpct" [^>]*data-why="few"[^>]*>)([^<]*)</span>', doms[k])] if m]
-    tab_good = all(check_conv(doms[k], tab_of(page, k)) == 0 for k in ("codex", "antigravity")) and check_conv(doms["all"], few=False) + check_conv_bars(doms["all"]) + check_nosum(doms["all"] + page) == 0 and (bool(few) or not prices)  # a few-samples cell: the priced antigravity model below $1 (no fit, no 5h weight to derive from); without prices every codex weight is usable
+    tab_good = all(check_conv(doms[k], tab_of(page, k)) == 0 for k in ("codex", "antigravity")) and check_conv(doms["all"], few=False) + check_conv_bars(doms["all"]) + check_conv_bars(doms["antigravity"], tok=not prices) + check_nosum(doms["all"] + page) == 0 and (bool(few) or not prices)  # a few-samples cell: the priced antigravity model below $1 (no fit, no 5h weight to derive from); without prices every codex weight is usable
+    if not prices:  # no-price tab: MTok bars; a $ label or an out-of-order bar must fail
+        breaks["no-price bars in $"] = lambda: check_conv_bars(re.sub(r'(<text class="val"[^>]*>[\d.]+) MTok', r"\1 $", doms["antigravity"], count=1), tok=True)
+        breaks["no-price bars out of order"] = lambda: check_conv_bars(re.sub(r'(data-bar="conv" [^>]*data-mtok=")[\d.]+', r"\g<1>0.000001", doms["antigravity"], count=1), tok=True)
     good = good and tab_good
     if few:
         fk, fm = few[0]
@@ -3427,8 +3425,8 @@ def check_conv(dom, page=None, few=True):
     return int(bool(bad))
 
 
-def check_conv_bars(page, top=15):
-    """A tab's conversation bar chart (data-block="conv-bars") + filter total (page = one tab's rendered pane): bars sorted by $ desc; top N + folded other (with count and $); sum of bars = sum of table rows = printed total; empty range shows clear message and no svg; each bar has platform icon, model, $ (or – when unpriced) and the table's exact 5h / 7d quota-share text. -> 1 on FAIL."""
+def check_conv_bars(page, top=15, tok=False):
+    """A tab's conversation bar chart (data-block="conv-bars") + filter total (page = one tab's rendered pane): bars sorted by value desc (tok: MTok axis, else $); top N + folded other (with count and value); sum of bars = sum of table rows = printed total; empty range shows clear message and no svg; each bar has platform icon, model, value (or – when unpriced on the $ axis) and the table's exact 5h / 7d quota-share text. -> 1 on FAIL."""
     bad = []
     mb = re.search(r'<div class="full" data-block="conv-bars"[^>]*>(.*?)</div>(?=</div><div class="item" data-item="conv">)', page, re.S)
     if not mb:
@@ -3441,7 +3439,7 @@ def check_conv_bars(page, top=15):
             bad.append("empty range lacks clear message or has blank svg")
         if m_sh:
             sa = dict(FULL_ATTR.findall(m_sh.group(1)))
-            if int(sa.get("data-n", -1)) != 0 or abs(float(sa.get("data-usd", -1))) > 1e-6 or "$0.00" not in htmllib.unescape(m_sh.group(2)):
+            if int(sa.get("data-n", -1)) != 0 or abs(float(sa.get("data-usd", -1))) > 1e-6 or ("0.00 MTok" if tok else "$0.00") not in htmllib.unescape(m_sh.group(2)):
                 bad.append(f"empty total wrong: {sa} {m_sh.group(2)!r}")
         for e in bad[:5]:
             print("FAIL conv bars: " + e)
@@ -3459,42 +3457,47 @@ def check_conv_bars(page, top=15):
     want_conv, want_rest = trows[:top], trows[top:]
     if len(conv_b) != len(want_conv) or len(other_b) != int(bool(want_rest)):
         bad.append(f"count {len(conv_b)}+{len(other_b)} vs {len(want_conv)}+{int(bool(want_rest))}")
-    usds = [float(b[4]["data-usd"]) for b in conv_b]
+    vk = "data-mtok" if tok else "data-usd"  # the axis's value attribute
+    usds = [float(b[4][vk]) for b in conv_b]
     if usds != sorted(usds, reverse=True):
         bad.append(f"not sorted desc: {usds[:5]}")
-    bar_sum = sum(float(b[4]["data-usd"]) for b in bars)
-    tbl_sum = sum(float(a["data-usd"]) for a, _ in trows)
+    bar_sum = sum(float(b[4][vk]) for b in bars)
+    tbl_sum = sum(float(a[vk]) for a, _ in trows)
     if abs(bar_sum - tbl_sum) > 1e-5 * len(trows) + 1e-6:
         bad.append(f"sum mismatch bars {bar_sum:.6f} vs table {tbl_sum:.6f}")
     if m_sh:
         sa = dict(FULL_ATTR.findall(m_sh.group(1)))
         sh_txt = htmllib.unescape(m_sh.group(2))
-        if int(sa.get("data-n", -1)) != len(trows) or abs(float(sa.get("data-usd", -1)) - tbl_sum) > 1e-5 * len(trows) + 1e-6 or f"${tbl_sum:.2f}" not in sh_txt:
-            bad.append(f"printed total mismatch: {sa} {sh_txt!r} vs n={len(trows)} ${tbl_sum:.2f}")
+        usd_sum = sum(float(a["data-usd"]) for a, _ in trows)
+        want_tot = f"{tbl_sum:.2f} MTok" if tok else f"${usd_sum:.2f}"
+        if int(sa.get("data-n", -1)) != len(trows) or abs(float(sa.get("data-usd", -1)) - usd_sum) > 1e-5 * len(trows) + 1e-6 or want_tot not in sh_txt:
+            bad.append(f"printed total mismatch: {sa} {sh_txt!r} vs n={len(trows)} {want_tot}")
     plain_cell = lambda h: htmllib.unescape(re.sub(r"<[^>]*>", "", h))
     for b, (ta, tds) in zip(conv_b, want_conv):
         ics, lb, _, val, ba = b
         p = ta["data-platform"]
         models = htmllib.unescape(ta["data-models"]).split("|")
         priced = plain_cell(tds[4]) != "–"
-        want_usd = f"${float(ta['data-usd']):.2f}" if priced else "–"
-        want_val = f"{want_usd} · 5h {plain_cell(tds[6])} · 7d {plain_cell(tds[7])}"
+        want_v = f"{float(ta['data-mtok']):.2f} MTok" if tok else (f"${float(ta['data-usd']):.2f}" if priced else "–")
+        want_val = f"{want_v} · 5h {plain_cell(tds[6])} · 7d {plain_cell(tds[7])}"
         if ics != [qr.PLATFORM_MARK[p]]:
             bad.append(f"icon {ics} vs {[qr.PLATFORM_MARK[p]]}")
         if not any(m in lb for m in models) and models[0][:10] not in lb:
             bad.append(f"model {models} missing from label {lb!r}")
-        if abs(float(ba["data-usd"]) - float(ta["data-usd"])) > 1e-5 or int(ba["data-priced"]) != int(priced):
+        if abs(float(ba["data-usd"]) - float(ta["data-usd"])) > 1e-5 or abs(float(ba["data-mtok"]) - float(ta["data-mtok"])) > 1e-5 or int(ba["data-priced"]) != int(priced):
             bad.append(f"usd/priced mismatch {ba} vs {ta}")
         if val != want_val:
             bad.append(f"val {val!r} vs {want_val!r}")
     if want_rest and other_b:
         ics, lb, _, val, ba = other_b[0]
         rc = sum(float(a["data-usd"]) for a, _ in want_rest)
-        if ics or int(ba["data-n"]) != len(want_rest) or str(len(want_rest)) not in lb or abs(float(ba["data-usd"]) - rc) > 1e-5 or val != f"${rc:.2f}" or "%" in val:
-            bad.append(f"other bar wrong: ics={ics} n={ba.get('data-n')} lb={lb!r} val={val!r} expect n={len(want_rest)} ${rc:.2f}")
+        rm = sum(float(a["data-mtok"]) for a, _ in want_rest)
+        want_o = f"{rm:.2f} MTok" if tok else f"${rc:.2f}"
+        if ics or int(ba["data-n"]) != len(want_rest) or str(len(want_rest)) not in lb or abs(float(ba["data-usd"]) - rc) > 1e-5 or abs(float(ba["data-mtok"]) - rm) > 1e-5 or val != want_o or "%" in val:
+            bad.append(f"other bar wrong: ics={ics} n={ba.get('data-n')} lb={lb!r} val={val!r} expect n={len(want_rest)} {want_o}")
     for e in bad[:5]:
         print("FAIL conv bars: " + e)
-    print(f"{'FAIL' if bad else 'PASS'} conv bars: {len(conv_b)} bars + {len(other_b)} other (top {top}), sum ${bar_sum:.2f} vs table ${tbl_sum:.2f}, {len(bad)} wrong")
+    print(f"{'FAIL' if bad else 'PASS'} conv bars ({'MTok' if tok else '$'} axis): {len(conv_b)} bars + {len(other_b)} other (top {top}), sum {bar_sum:.2f} vs table {tbl_sum:.2f}, {len(bad)} wrong")
     return int(bool(bad))
 
 
@@ -3652,9 +3655,8 @@ def conv_bars_selftest():
     breaks = {
         "bars_missing": lambda: check_conv_bars(wrap(rows_a, bars=False)),
         "unsorted": lambda: check_conv_bars(swapped),
-        "fold_count": lambda: check_conv_bars(pa.replace('data-bar="other" data-platform="" data-usd="12.000000" data-priced="1" data-models="" data-n="3"',
-                                                         'data-bar="other" data-platform="" data-usd="12.000000" data-priced="1" data-models="" data-n="4"', 1)),
-        "sum_off": lambda: check_conv_bars(pa.replace('data-usd="20.000000" data-priced="1"', 'data-usd="21.000000" data-priced="1"', 1)),
+        "fold_count": lambda: check_conv_bars(re.sub(r'(data-bar="other" [^>]*data-n=")3"', r'\g<1>4"', pa, count=1)),
+        "sum_off": lambda: check_conv_bars(re.sub(r'data-usd="20\.000000"( data-mtok="[\d.]+" data-priced="1")', r'data-usd="21.000000"\1', pa, count=1)),
         "unpriced_given_usd": lambda: check_conv_bars(pb.replace("– · 5h " + t("conv_unp"), "$0.00 · 5h " + t("conv_unp"), 1)),
         "nopct_given_pct": lambda: check_conv_bars(pb.replace("$3.50 · 5h " + few_txt(("gpt-6-luna", 3)), "$3.50 · 5h 1.00 %", 1)),
         "wrong_icon": lambda: check_conv_bars(pb.replace('#ic-openai', '#ic-claude', 1)),
@@ -4075,11 +4077,11 @@ def check_page(f):
         if truth is None:  # no T3 database: this platform's truth checks have nothing to compare with
             print(f"SKIP {p} truth checks: no T3 database at {q.T3_DB}")
             continue
-        bad += check_platform(page, pdoms, pq, p, rows_p, truth) + check_conv(pdoms[0][1], page) + check_conv_bars(pdoms[0][1])
+        bad += check_platform(page, pdoms, pq, p, rows_p, truth) + check_conv(pdoms[0][1], page) + check_conv_bars(pdoms[0][1], tok=not any(r["priced"] for r in pq["conv"]))
     print("== tab all")
     full = render(f, "tab=all")
     doms["all"] = tab_of(full, "all")
-    bad += check_union(raw, doms) + check_conv(doms["all"], few=False) + check_conv_bars(doms["all"]) + check_nosum(doms["all"] + raw)
+    bad += check_union(raw, doms) + check_conv(doms["all"], few=False) + check_conv_bars(doms["all"], tok=not any(r["priced"] for b in qd["pools"].values() for r in b["conv"])) + check_nosum(doms["all"] + raw)
     shown = (re.match(r"(?:<!DOCTYPE[^>]*>)?\s*<html[^>]*>", full, re.I) or re.match("", "")).group(0) + "".join(doms.values())  # each tab's own render; the html tag carries the page-wide data-details stamp
     bad += check_icons(raw, shown)
     bad += check_layout(raw, [], shown, pool_accts)  # block scope / placement per pool, details open per class, chart widths measured in each tab's own render

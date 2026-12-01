@@ -5,7 +5,12 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 ## [Unreleased]
 
 ### Added
-None.
+- Quota report: one page with a tab row: All, then one tab per platform and plan (Claude Max 5x, Claude Pro, Codex, Antigravity). Every tab has the same sections in the same order, and the conversation date range (presets, from/to) works in every tab.
+
+### Changed
+- Quota report: every section shows every item. An item that cannot be computed, or lacks samples, shows its reason in place ("Cannot be computed", "Not enough data") instead of being left out; the availability table is removed.
+- Quota report: Codex and Antigravity conversation % and quota estimates use Claude's weight rule (own weight, pooled weight, 5 h derived from the 5 h / 7 d ratio, band check). Their numbers change; a weight the band rejects shows an empty state.
+- Quota report: a platform without a list price draws its conversation bars in MTok instead of $ bars at $0.00; the date range total shows MTok there too.
 
 ### Fixed
 - Quota cache: a run writes only what changed. `cache.bin` is an append-only log (format `QRC2`); before, any run that changed a transcript or a fit input rewrote the whole 40-100 MB file. The first run after the update rebuilds the file once (one to two minutes).

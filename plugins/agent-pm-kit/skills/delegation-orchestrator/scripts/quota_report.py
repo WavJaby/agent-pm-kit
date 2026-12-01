@@ -1610,37 +1610,51 @@ def conv_qdata(rows):
              "p5": conv_pct_plain(r["pct"][0]), "p7": conv_pct_plain(r["pct"][1]), "bins": r["bins"]} for r in sorted(rows, key=lambda x: (-x["usd"], -x["mtok"]))]
 
 
-def conv_filter_html(rows):
+def conv_txt(usd, mt, tok):
+    """A conversation value as printed: MTok on the token axis (conv_tok), else $."""
+    return f"{mt:.2f} MTok" if tok else f"${usd:.2f}"
+
+
+def conv_tok(pools):
+    """Token axis for a tab's conversation bars and total: the tab has conversations and none is priced (every $ bar would be 0)."""
+    rows = [r for v in pools for r in v["conv"]]
+    return bool(rows) and not any(r["priced"] for r in rows)
+
+
+def conv_filter_html(rows, tok=False):
     """Conversation date filter of one tab (presets + inclusive from/to + printed total), one state for its chart and table."""
     tot_usd, tot_mt = sum(r["usd"] for r in rows), sum(r["mtok"] for r in rows)
-    shown = t("cd_shown", rng=t("cd_all"), n=len(rows), usd=tot_usd)
+    shown = t("cd_shown", rng=t("cd_all"), n=len(rows), tot=conv_txt(tot_usd, tot_mt, tok))
     btns = "".join(f'<button type="button" data-cd="{k}"' + (' class="on"' if k == "all" else "") + f'>{t("cd_" + k)}</button>' for k in CD_PRESETS)
     return pooled("conv-filter", f'<div class="cdpick" data-cd="all"><span class="muted">{t("cd_label")}</span>{btns}'
                   f'<span class="cust"><input type="date" class="cd-from"> – <input type="date" class="cd-to"><button type="button" data-cd="custom">{t("rng_apply")}</button></span>'
                   f'<span class="muted cd-shown" data-n="{len(rows)}" data-usd="{tot_usd:.6f}" data-mtok="{tot_mt:.6f}">{esc(shown)}</span></div>')
 
 
-def conv_bars(rows, top=15):
-    """Horizontal bar chart of a tab's conversations: top N by $ desc + folded other, reading the same rows as conv_table."""
-    rows = sorted(rows, key=lambda r: (-r["usd"], -r["mtok"]))
+def conv_bars(rows, top=15, tok=False):
+    """Horizontal bar chart of a tab's conversations: top N by value desc + folded other, reading the same rows as conv_table. tok: MTok bars (conv_tok), else $."""
+    val = (lambda r: r["mtok"]) if tok else (lambda r: r["usd"])
+    rows = sorted(rows, key=(lambda r: (-r["mtok"], -r["usd"])) if tok else (lambda r: (-r["usd"], -r["mtok"])))
     head, rest = rows[:top], rows[top:]
     items, metas = [], []
     for r in head:
         p = r["platform"]
-        usd_txt = f"${r['usd']:.2f}" if r["priced"] else "–"
+        vtxt = conv_txt(r["usd"], r["mtok"], tok) if tok or r["priced"] else "–"
         p5, p7 = conv_pct_plain(r["pct"][0]), conv_pct_plain(r["pct"][1])
-        lab = esc(f"{usd_txt} · 5h {p5} · 7d {p7}")
-        tip = t("conv_bar_tip", p=PLATFORM_NAME[p], lab=r["name"], models=", ".join(r["models"]), usd=usd_txt, p5=p5, p7=p7)
-        items.append((conv_bar_name(r["name"], r["models"]), r["usd"], PLAT_BAR_CLS.get(p, "mag"), tip, lab, [PLATFORM_MARK[p]]))
-        metas.append(f'data-bar="conv" data-platform="{p}" data-usd="{r["usd"]:.6f}" data-priced="{int(r["priced"])}" data-models="{esc("|".join(r["models"]))}" data-n="1"')
+        lab = esc(f"{vtxt} · 5h {p5} · 7d {p7}")
+        tip = t("conv_bar_tip", p=PLATFORM_NAME[p], lab=r["name"], models=", ".join(r["models"]), usd=vtxt, p5=p5, p7=p7)
+        items.append((conv_bar_name(r["name"], r["models"]), val(r), PLAT_BAR_CLS.get(p, "mag"), tip, lab, [PLATFORM_MARK[p]]))
+        metas.append(f'data-bar="conv" data-platform="{p}" data-usd="{r["usd"]:.6f}" data-mtok="{r["mtok"]:.6f}" data-priced="{int(r["priced"])}" data-models="{esc("|".join(r["models"]))}" data-n="1"')
     if rest:
-        rc = sum(r["usd"] for r in rest)
-        items.append((t("conv_other", n=len(rest)), rc, "s4", t("conv_other_tip", n=len(rest), c=rc), esc(f"${rc:.2f}"), []))
-        metas.append(f'data-bar="other" data-platform="" data-usd="{rc:.6f}" data-priced="1" data-models="" data-n="{len(rest)}"')
-    fmt = "${:.0f}" if nice_max(max(it[1] for it in items)) >= 4 else "${:.2f}"
+        rc, rm = sum(r["usd"] for r in rest), sum(r["mtok"] for r in rest)
+        rtxt = conv_txt(rc, rm, tok)
+        items.append((t("conv_other", n=len(rest)), rm if tok else rc, "s4", t("conv_other_tip", n=len(rest), c=rtxt), esc(rtxt), []))
+        metas.append(f'data-bar="other" data-platform="" data-usd="{rc:.6f}" data-mtok="{rm:.6f}" data-priced="1" data-models="" data-n="{len(rest)}"')
+    top_v = nice_max(max(it[1] for it in items))
+    fmt = ("{:.0f} MTok" if top_v >= 4 else "{:.2f} MTok") if tok else ("${:.0f}" if top_v >= 4 else "${:.2f}")
     plats = list(dict.fromkeys(r["platform"] for r in head))
     leg = '<div class="legend">' + "".join(f'<span><i class="{PLAT_BAR_CLS.get(p, "mag")}"></i>{icon(PLATFORM_MARK[p])}{PLATFORM_NAME[p]}</span>' for p in plats) + (f'<span><i class="s4"></i>{t("leg_other_sess")}</span>' if rest else "") + "</div>"
-    return pooled("conv-bars", f'<h3>{t("h_conv_bars")}</h3>' + hbar(items, t("aria_conv_bars"), fmt, w=960, L=320, R=300, attrs_of=lambda k, _: metas[k]) + leg)
+    return pooled("conv-bars", f'<h3>{t("h_conv_bars_tok" if tok else "h_conv_bars")}</h3>' + hbar(items, t("aria_conv_bars_tok" if tok else "aria_conv_bars"), fmt, w=960, L=320, R=300, attrs_of=lambda k, _: metas[k]) + leg)
 
 
 def conv_table(rows, static=False):
@@ -1664,7 +1678,8 @@ def conv_items(tab, top):
     """The three conversation items of a tab: the date control (always), the bars and the table (few without a conversation). Rows = the tab's pools' rows (All = their concatenation)."""
     rows = sorted((r for v in tab["pools"] for r in v["conv"]), key=lambda r: (-r["usd"], -r["mtok"]))
     few = empty("few", "u_records", 0, 1)
-    return {"conv-filter": ok(conv_filter_html(rows)), "conv-bars": ok(conv_bars(rows, top)) if rows else few, "conv": ok(conv_table(rows)) if rows else few}
+    tok = conv_tok(tab["pools"])
+    return {"conv-filter": ok(conv_filter_html(rows, tok)), "conv-bars": ok(conv_bars(rows, top, tok)) if rows else few, "conv": ok(conv_table(rows)) if rows else few}
 
 
 # --- the unpriced-column and free-model checks ---
@@ -1806,7 +1821,7 @@ def report(a, now=None, icon_dir=None):
     all_hues = model_hues(all_recs, ALL_TAB)
     blocks = {v["key"]: v["block"] for v in live}
     env = {"now_t": now_t, "pol": pol, "rates": {"5h": a.rate5, "7d": a.rate7}, "top": a.top, "all_key": "*all", "all_hues": all_hues}
-    qd = qdata_of(now_t, blocks, {tb["key"]: {"pools": [v["key"] for v in tb["pools"]]} for tb in tabs}, all_block(list(blocks.values()), all_hues, hour_stacks(all_recs, all_hues)), a.top)
+    qd = qdata_of(now_t, blocks, {tb["key"]: {"pools": [v["key"] for v in tb["pools"]], "tok": conv_tok(tb["pools"])} for tb in tabs}, all_block(list(blocks.values()), all_hues, hour_stacks(all_recs, all_hues)), a.top)
     body = "".join(f'<div class="tabp" data-tab="{esc(tb["key"])}" data-tabi="{i}">{tab_sections(tb, i, env)}</div><!--tabp-->' for i, tb in enumerate(tabs))
     claude = [v for v in live if v["platform"] == q.DEFAULT_PLATFORM]
     gen = t("gen", when=f"{now:%Y-%m-%d %H:%M}", n=sum(len(v["rows"]) for v in claude), calls=sum(len(v["recs"]) for v in claude)) + "".join(" &#183; " + t("gen_p", p=PLATFORM_NAME[v["platform"]], n=len(v["rows"])) for v in live if v["platform"] != q.DEFAULT_PLATFORM)
@@ -1833,15 +1848,15 @@ def js_strings():
     """Strings the page script shows (T subset, constants already formatted in); {n}-style fields are filled by the script."""
     keys = ("no_samples", "no_spend", "nochart_few", "leg_older", "leg_days", "leg_mean", "leg_other", "leg_outlier", "leg_fable7", "flag_other", "flag_outlier", "qm_hour_gap", "now", "leg_fc", "fc_end_out", "fc_end_at", "fc_reset",
             "key_used", "key_fc", "key_run", "key_rst", "key_cap", "key_hour", "key_trend", "leg_now", "leg_band", "leg_off", "lbl_used", "mb_usd", "mb_share", "mb_none", "mb_win5", "mb_win7",
-            "h_conv_bars", "aria_conv_bars", "conv_open", "conv_other", "conv_empty", "conv_nonadd", "conv_unp", "conv_free", "conv_band", "leg_other_sess", "qm_none",
-            "cd_today", "cd_yesterday", "cd_7d", "cd_30d", "cd_all", "acct_seg", "grp_seg", "conv_few", "conv_few_m", "conv_bar_tip", "conv_other_tip", "sep", "seg_sep")
+            "h_conv_bars", "aria_conv_bars", "h_conv_bars_tok", "aria_conv_bars_tok", "conv_open", "conv_other", "conv_empty", "conv_nonadd", "conv_unp", "conv_free", "conv_band", "leg_other_sess", "qm_none",
+            "cd_all", "acct_seg", "grp_seg", "conv_few", "conv_few_m", "conv_bar_tip", "conv_other_tip", "sep", "seg_sep")
     out = {k: t(k) for k in keys}
     out.update(nochart_none=t("nochart_none", m=MIN_DOLLARS), nochart_nostep=T["nochart_nostep"], leg_trend=t("leg_trend", h=TREND_SPAN_S // 3600),
                notrend_few=T["notrend_few"].replace("{none}", t("trend_none")).replace("{min}", str(TREND_MIN_PTS)).replace("{span:g}", f"{TREND_SPAN_S / 3600:g}"),
                notrend_nostep=T["notrend_nostep"].replace("{none}", t("trend_none")).replace("{floor:g}", f"{RATIO_MIN_DPCT:g}"),
                notrend_tod=T["notrend_tod"].replace("{none}", t("trend_none")).replace("{min}", str(TREND_MIN_PTS)), leg_tod_trend=T["leg_tod_trend"].replace("{h:g}", f"{TOD_SPAN_H:g}"),
-               shown=t("rng_shown"), pt_tip=T["pt_tip"], mean_tip=T["mean_tip_js"], cd_shown=T["cd_shown"].replace("{usd:.2f}", "{usd}"),
-               conv_other_tip=T["conv_other_tip"].replace("{c:.2f}", "{c}"), qm_small="<0.01 %")
+               shown=t("rng_shown"), pt_tip=T["pt_tip"], mean_tip=T["mean_tip_js"], cd_shown=T["cd_shown"],
+               qm_small="<0.01 %")
     return out
 
 
@@ -2183,7 +2198,7 @@ function convPctAgg(bins,wi,multi,seg){const ord=[],by=new Map();
 function renderConv(root){
  const flt=root.querySelector('.cdpick'),barBox=root.querySelector('[data-block="conv-bars"]'),tblBox=root.querySelector('[data-block="conv"]'),tb0=D.tabs[root.dataset.tab];
  if(!flt||!tb0)return;
- const src=[].concat(...tb0.pools.map(k=>D.pools[k].conv)),[a,b]=cdBounds(),rows=[];let dMin=null,dMax=null;
+ const tok=!!tb0.tok,src=[].concat(...tb0.pools.map(k=>D.pools[k].conv)),[a,b]=cdBounds(),rows=[];let dMin=null,dMax=null;
  for(const r of src){
   if(r.bins){for(const bn of r.bins){const d=ymd(bn[0]);if(!dMin||d<dMin)dMin=d;if(!dMax||d>dMax)dMax=d}}
   if(cdSt.k==='all'&&!r.bins){rows.push({p:r.p,proj:r.proj,name:r.name,models:r.models,usd:r.usd,priced:!!r.priced,mtok:r.mtok,p5:{plain:r.p5,html:'<span class=' + `"cpct" data-acct="" data-why="" data-n="" data-v="">${esc(r.p5)}</span>`},p7:{plain:r.p7,html:'<span class=' + `"cpct" data-acct="" data-why="" data-n="" data-v="">${esc(r.p7)}</span>`}});continue}
@@ -2194,7 +2209,7 @@ function renderConv(root){
   for(const bn of bs){usd+=bn[1];if(bn[2])priced=true;mtok+=bn[3];for(const m of bn[4])if(!ms.includes(m))ms.push(m)}
   const nonadd=r.nonadd&&cdSt.k!=='all',na={plain:'–',html:'<span class=' + `"cpct" data-acct="" data-why="nonadd" data-n="" data-v="" title="${esc(T.conv_nonadd)}">–</span>`};
   rows.push({p:r.p,proj:r.proj,name:r.name,models:ms,usd,priced,mtok,p5:nonadd?na:convPctAgg(bs,0,r.multi,r.seg),p7:nonadd?na:convPctAgg(bs,1,r.multi,r.seg)})}
- rows.sort((x,y)=>(y.usd-x.usd)||(y.mtok-x.mtok));
+ rows.sort((x,y)=>tok?((y.mtok-x.mtok)||(y.usd-x.usd)):((y.usd-x.usd)||(y.mtok-x.mtok)));
  const totUsd=rows.reduce((s,r)=>s+r.usd,0),totMt=rows.reduce((s,r)=>s+r.mtok,0);
  flt.dataset.cd=cdSt.k;flt.dataset.tz=tz;flt.dataset.from=a||'';flt.dataset.to=b||'';
  for(const btn of flt.querySelectorAll('button[data-cd]'))btn.classList.toggle('on',btn.dataset.cd===cdSt.k);
@@ -2202,20 +2217,20 @@ function renderConv(root){
  if(fi){fi.value=a||dMin||'';fi.setAttribute('value',fi.value)}
  if(ti){ti.value=b||dMax||'';ti.setAttribute('value',ti.value)}
  const rngTxt=a==null?T.cd_all:(a===b?a:a+' → '+b),sh=flt.querySelector('.cd-shown');
- if(sh){sh.dataset.n=String(rows.length);sh.dataset.usd=totUsd.toFixed(6);sh.dataset.mtok=totMt.toFixed(6);sh.textContent=fill(T.cd_shown,{rng:rngTxt,n:rows.length,usd:f2(totUsd)})}
+ if(sh){sh.dataset.n=String(rows.length);sh.dataset.usd=totUsd.toFixed(6);sh.dataset.mtok=totMt.toFixed(6);sh.textContent=fill(T.cd_shown,{rng:rngTxt,n:rows.length,tot:tok?f2(totMt)+' MTok':'$'+f2(totUsd)})}
  if(!barBox||!tblBox)return;  // no conversation in this tab at all: its bars and table items hold their empty state
- if(!rows.length){barBox.innerHTML=`<h3>${esc(T.h_conv_bars)}</h3><p class="muted nochart">${esc(T.conv_empty)}</p>`}
+ if(!rows.length){barBox.innerHTML=`<h3>${esc(tok?T.h_conv_bars_tok:T.h_conv_bars)}</h3><p class="muted nochart">${esc(T.conv_empty)}</p>`}
  else{
   const top=D.conv_top||15,head=rows.slice(0,top),rest=rows.slice(top),items=[],W=960,L=320,RR=300,rh=24;
-  for(const r of head){const ut=r.priced?'$'+f2(r.usd):'–',lab=esc(`${ut} · 5h ${r.p5.plain} · 7d ${r.p7.plain}`),tip=fill(T.conv_bar_tip,{p:PNAME[r.p],lab:r.name,models:r.models.join(', '),usd:ut,p5:r.p5.plain,p7:r.p7.plain});
-   items.push({name:convBarName(r.name,r.models),v:r.usd,cls:PCLS[r.p]||'mag',tip,lab,ics:[PMARK[r.p]],extra:`data-bar="conv" data-platform="${r.p}" data-usd="${r.usd.toFixed(6)}" data-priced="${r.priced?1:0}" data-models="${esc(r.models.join('|'))}" data-n="1"`})}
-  if(rest.length){const rc=rest.reduce((s,r)=>s+r.usd,0);items.push({name:fill(T.conv_other,{n:rest.length}),v:rc,cls:'s4',tip:fill(T.conv_other_tip,{n:rest.length,c:f2(rc)}),lab:esc('$'+f2(rc)),ics:[],extra:`data-bar="other" data-platform="" data-usd="${rc.toFixed(6)}" data-priced="1" data-models="" data-n="${rest.length}"`})}
-  const h=G.PAD_T+rh*items.length+G.PAD_B,xmax=niceMax(Math.max(...items.map(it=>it.v))),fmt=xmax>=4?(v=>'$'+v.toFixed(0)):(v=>'$'+f2(v)),out=[];
+  for(const r of head){const ut=tok?f2(r.mtok)+' MTok':(r.priced?'$'+f2(r.usd):'–'),lab=esc(`${ut} · 5h ${r.p5.plain} · 7d ${r.p7.plain}`),tip=fill(T.conv_bar_tip,{p:PNAME[r.p],lab:r.name,models:r.models.join(', '),usd:ut,p5:r.p5.plain,p7:r.p7.plain});
+   items.push({name:convBarName(r.name,r.models),v:tok?r.mtok:r.usd,cls:PCLS[r.p]||'mag',tip,lab,ics:[PMARK[r.p]],extra:`data-bar="conv" data-platform="${r.p}" data-usd="${r.usd.toFixed(6)}" data-mtok="${r.mtok.toFixed(6)}" data-priced="${r.priced?1:0}" data-models="${esc(r.models.join('|'))}" data-n="1"`})}
+  if(rest.length){const rc=rest.reduce((s,r)=>s+r.usd,0),rm=rest.reduce((s,r)=>s+r.mtok,0),rtxt=tok?f2(rm)+' MTok':'$'+f2(rc);items.push({name:fill(T.conv_other,{n:rest.length}),v:tok?rm:rc,cls:'s4',tip:fill(T.conv_other_tip,{n:rest.length,c:rtxt}),lab:esc(rtxt),ics:[],extra:`data-bar="other" data-platform="" data-usd="${rc.toFixed(6)}" data-mtok="${rm.toFixed(6)}" data-priced="1" data-models="" data-n="${rest.length}"`})}
+  const h=G.PAD_T+rh*items.length+G.PAD_B,xmax=niceMax(Math.max(...items.map(it=>it.v))),fmt=tok?(xmax>=4?(v=>v.toFixed(0)+' MTok'):(v=>f2(v)+' MTok')):(xmax>=4?(v=>'$'+v.toFixed(0)):(v=>'$'+f2(v))),out=[];
   for(let i=0;i<5;i++){const x=L+(W-L-RR)*i/4;out.push(`<line class="grid" x1="${f1(x)}" x2="${f1(x)}" y1="${G.PAD_T}" y2="${h-G.PAD_B}"/><text class="ax" x="${f1(x)}" y="${h-G.PAD_B+16}" text-anchor="middle">${fmt(xmax*i/4)}</text>`)}
   items.forEach((it,k)=>{const y=G.PAD_T+rh*k,bw=it.v/xmax*(W-L-RR),short=it.name.length<=46?it.name:it.name.slice(0,45)+'…';
    out.push(svgIcs(it.ics,L-8,y+rh/2-7)+`<text class="lb" x="${L-8-16*it.ics.length}" y="${y+rh/2+4}" text-anchor="end">${esc(short)}</text><rect class="${it.cls}" x="${L}" y="${y+4}" width="${f1(Math.max(bw,1))}" height="${rh-8}" rx="2"/><text class="val" x="${f1(L+bw+6)}" y="${y+rh/2+4}">${it.lab}</text><rect class="hit" x="0" y="${y}" width="${W}" height="${rh}" data-tip="${esc(it.tip)}" ${it.extra}/>`)});
   const plats=[...new Set(head.map(r=>r.p))],lg='<div class="legend">'+plats.map(p=>`<span><i class="${PCLS[p]||'mag'}"></i>${icHtml([PMARK[p]])}${PNAME[p]}</span>`).join('')+(rest.length?`<span><i class="s4"></i>${esc(T.leg_other_sess)}</span>`:'')+'</div>';
-  barBox.innerHTML=`<h3>${esc(T.h_conv_bars)}</h3><svg class="srv" viewBox="0 0 ${W} ${h}" role="img" aria-label="${esc(T.aria_conv_bars)}">${out.join('')}</svg>`+lg}
+  barBox.innerHTML=`<h3>${esc(tok?T.h_conv_bars_tok:T.h_conv_bars)}</h3><svg class="srv" viewBox="0 0 ${W} ${h}" role="img" aria-label="${esc(tok?T.aria_conv_bars_tok:T.aria_conv_bars)}">${out.join('')}</svg>`+lg}
  const sum=tblBox.querySelector('details>summary'),tb=tblBox.querySelector('tbody.conv-body');
  if(sum)sum.textContent=fill(T.conv_open,{n:rows.length});
  if(tb)tb.innerHTML=rows.map(r=>'<tr class=' + `"conv" data-platform="${r.p}" data-usd="${r.usd.toFixed(6)}" data-mtok="${r.mtok.toFixed(6)}" data-models="${esc(r.models.join('|'))}"><td>${r.models.map(m=>icHtml(mIcons(r.p,m))+esc(m)).join(' ')}</td><td>${icHtml([PMARK[r.p]])}${PNAME[r.p]}</td><td>${esc(r.proj)}</td><td>${esc(r.name)}</td><td>${r.priced?f2(r.usd):'–'}</td><td>${f2(r.mtok)}</td><td>${r.p5.html}</td><td>${r.p7.html}</td></tr>`).join('')}
