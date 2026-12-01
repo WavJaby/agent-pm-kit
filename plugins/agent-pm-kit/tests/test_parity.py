@@ -197,7 +197,7 @@ class Strings(unittest.TestCase):
 class SkillText(unittest.TestCase):
     """delegation-orchestrator ships generic: every file it names exists; no host history, account hash or CJK outside the zh string table."""
     SKILL = os.path.join(ROOT, "skills", "delegation-orchestrator")
-    BINDINGS = (os.path.join("references", "t3.md"), os.path.join("references", "claude-code.md"))
+    BINDINGS = tuple(os.path.join("references", n) for n in ("t3.md", "claude-code.md", "antigravity.md"))
     DOCS = ("SKILL.md", os.path.join("references", "measurements.md"), os.path.join("references", "quota-report-cache.md"), *BINDINGS)
     NOT_PLUGIN = {"CLAUDE.md", "HANDOFF.md", "SKILL.md"}  # the user's or project's files, or the doc itself
     # synthetic acct keys of the selftests (fixed fixtures, and sha256("uuid-default")[:12] of fake_claude.py)

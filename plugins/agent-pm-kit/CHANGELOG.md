@@ -6,6 +6,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 
 ### Added
 - Antigravity quota sampler, opt-in: setup asks only when the Antigravity CLI (`agy`) is installed. On a yes the `sample` job runs the official `agy -p /usage` every 5 minutes (a slash command: no model turn, 0 tokens) and the Antigravity tab of the quota report and `quota_status.py --platform antigravity` show its 5 h and weekly limits per model group. It only runs the unmodified `agy`; it never reads or sends its sign-in.
+- Antigravity worker binding (`skills/delegation-orchestrator/references/antigravity.md`, linked from the skill): how the PM starts a worker on T3 Code's `antigravity` provider, maps Claude model classes and effort to Antigravity models, routes there only when Claude accounts would wait or an Antigravity quota group would expire unused, which runtime mode to use, and the Antigravity terms limits as hard rules (official harness only, one user, never its tokens).
 
 ### Fixed
 None.
