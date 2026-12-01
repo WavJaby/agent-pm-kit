@@ -1151,8 +1151,9 @@ def group_tables(d, now_t, top=15):
     today = spend_groups([r for r in recs if r[0] >= midnight_of(now_t)], lambda r: r[1])
     tn, tu, tt = (sum(g[k] for g in today.values()) for k in ("n", "usd", "tok"))
     head = f"${tu:.2f} · " if d["priced"] else ""  # MTok counts priced and unpriced tokens: not a sum with the $
+    per_model = " &#183; ".join(f"{esc(m)} {g['tok'] / 1e6:.2f} MTok" for m, g in sorted(today.items(), key=lambda kv: -kv[1]["tok"]))
     tile = (f'<div class="tiles"><div class="tile ptoday" data-n="{tn}" data-usd="{tu:.4f}" data-mtok="{tt / 1e6:.4f}"><div class="k">{ic}{t("tile_today") if d["priced"] else t("tile_today_tok")}</div><div class="v">{head}{tt / 1e6:.2f} MTok</div>'
-            f'<div class="s">{" &#183; ".join(f"{esc(m)} {g["tok"] / 1e6:.2f} MTok" for m, g in sorted(today.items(), key=lambda kv: -kv[1]["tok"])) or t("tile_none")}</div></div></div>')
+            f'<div class="s">{per_model or t("tile_none")}</div></div></div>')
     kinds = spend_groups(recs, lambda r: kind(sess[r[2]]))
     n_s = collections.Counter(kind(sess[f]) for f in {r[2] for r in recs})
     kind_rows = [[T["kind"][k], n_s[k], *group_cells(kinds[k], tot)] for k in ("main", "subagent", "delegated") if k in kinds]
@@ -1352,7 +1353,7 @@ def conv_filter_html(rows):
     """All tab conversation date filter (presets + inclusive from/to + printed total), one state for chart and table."""
     tot_usd, tot_mt = sum(r["usd"] for r in rows), sum(r["mtok"] for r in rows)
     shown = t("cd_shown", rng=t("cd_all"), n=len(rows), usd=tot_usd)
-    btns = "".join(f'<button type="button" data-cd="{k}"{" class=\"on\"" if k == "all" else ""}>{t("cd_" + k)}</button>' for k in CD_PRESETS)
+    btns = "".join(f'<button type="button" data-cd="{k}"' + (' class="on"' if k == "all" else "") + f'>{t("cd_" + k)}</button>' for k in CD_PRESETS)
     return pooled("conv-filter", f'<div class="cdpick" id="conv-filter" data-cd="all"><span class="muted">{t("cd_label")}</span>{btns}'
                   f'<span class="cust"><input type="date" class="cd-from"> – <input type="date" class="cd-to"><button type="button" data-cd="custom">{t("rng_apply")}</button></span>'
                   f'<span class="muted cd-shown" data-n="{len(rows)}" data-usd="{tot_usd:.6f}" data-mtok="{tot_mt:.6f}">{esc(shown)}</span></div>')
@@ -1983,7 +1984,7 @@ def build(a, plan, rows_plan):
     sec.append(f'<h2 id="sec-methods">{t("h_methods")}</h2>'
                + pooled("methods", details(t("methods_open"), qhead + '<ul>' + "".join(f"<li>{t(k)}</li>" for k in ("m_round", "m_inv", "m_clients", "m_price", "m_jitter", "m_est", "m_range"))
                          + f'<li>{t("m_fable", allow=q.FABLE_ALLOWANCE_PCT, xchk=t("xchk", n=xn, bad=xb))}</li>'
-                         + f'<li>{t("m_window", a=f"{datetime.fromtimestamp(since):%Y-%m-%d %H:%M}", b=f"{datetime.fromtimestamp(last["t"]):%Y-%m-%d %H:%M}")}</li></ul>'
+                         + f'<li>{t("m_window", a=datetime.fromtimestamp(since).strftime("%Y-%m-%d %H:%M"), b=datetime.fromtimestamp(last["t"]).strftime("%Y-%m-%d %H:%M"))}</li></ul>'
                          + details(t("samples_tbl", n=len(rows[::10])), table([t("th_time"), "used5", "used7", t("th_fable7")], [[f"{datetime.fromtimestamp(r['t']):%m-%d %H:%M}", r.get("used5", ""), r["used7"], "–" if r.get("fable7") is None else f"{r['fable7']:g}"] for r in rows[::10]], kind="history"), "history"), "reference"))
                + pooled("price-table", f'<h3>{t("h_price")}</h3>' + table(T["th_price"], price_rows)))
     gen = t("gen", when=f"{now:%Y-%m-%d %H:%M}", n=len(rows), calls=len(recs)) + "".join(" &#183; " + t("gen_p", p=PLATFORM_NAME[p], n=len(d["rows"])) for p, d in others.items())

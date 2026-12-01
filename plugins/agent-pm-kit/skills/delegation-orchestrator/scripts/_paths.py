@@ -2,7 +2,17 @@
 
 Default: read-only (library; no CLI)
 """
-import functools, json, os, re, shutil, signal, subprocess, tempfile
+import functools, json, os, re, shutil, signal, subprocess, sys, tempfile
+
+
+def utf8_stdio():
+    """stdout/stderr -> UTF-8, unencodable -> '?'. Windows pipes default to the ANSI code page (cp1252 / cp950), which cannot encode the tools' arrows, dots and dashes or the user's text."""
+    for s in (sys.stdout, sys.stderr):
+        if hasattr(s, "reconfigure"):  # a replaced stream (StringIO in a selftest) has none
+            s.reconfigure(encoding="utf-8", errors="replace")
+
+
+utf8_stdio()  # at import: every tool's entry imports this module (directly or via quota_lib), so none can print before it ran
 
 NAME = "agent-pm-kit"
 HOME = os.path.expanduser("~")

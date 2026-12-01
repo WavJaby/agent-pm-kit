@@ -51,29 +51,14 @@ RENDER_W = 1280  # px window width for the DOM dump: the narrower of the two own
 RENDER_BUDGET_MS = 8000  # virtual time for the page script; it renders synchronously on load, this only bounds a hang
 OWNER_DEFAULT_S = {"5h": 24 * 3600, "7d": 30 * 86400}  # 5h charts + hourly spend show 24 h; 7d charts a month (written here from the request, not imported)
 _BROWSER = {"path": None}
-RENDER_ERRORS = []  # uncaught page-script errors seen by render(); counted as failures by selftest() and main()
+RENDER_ERRORS = []  # uncaught page-script errors and failed renders seen by render(); counted as failures by selftest() and main()
 
 
-def find_browser():
-    """-> headless browser executable: first executable of BROWSERS, then first BROWSER_NAMES hit on PATH; '' when none."""
-    hit = next((w for w in map(shutil.which, BROWSERS) if w), "")  # shutil.which: exists + executable
-    if not hit and os.name != "nt":  # Windows: shutil.which searches the cwd first (a planted chrome.exe would run); BROWSERS covers its installs
-        hit = next((w for w in map(shutil.which, BROWSER_NAMES) if w), "")
-    return hit
+PROBE_PAGE = '<!doctype html><html><body><script>document.body.setAttribute("data-probe", "ran")</script></body></html>'
 
 
-def browser():
-    """-> browser executable (--browser, else find_browser()); exits 2 when none: the slot checks cannot run without rendering."""
-    if _BROWSER["path"] is None:
-        _BROWSER["path"] = find_browser()
-    if not _BROWSER["path"]:
-        print("FAIL no headless browser found (--browser PATH, or Chrome/Edge in BROWSERS or on PATH): chart slots are drawn by the page script")
-        sys.exit(2)
-    return _BROWSER["path"]
-
-
-def render(page, frag=""):
-    """Page HTML (str) or file path -> DOM after the page script ran (headless --dump-dom at RENDER_W px). frag: URL hash, e.g. 'r5=all&r7=all'."""
+def _dump(exe, page, frag=""):
+    """Page HTML (str) or file path -> (stdout DOM, CompletedProcess) of one headless --dump-dom at RENDER_W px with its own temp profile."""
     tmp = None
     if not os.path.isfile(page):
         fd, tmp = tempfile.mkstemp(suffix=".html")
@@ -83,17 +68,62 @@ def render(page, frag=""):
     try:
         url = "file:///" + os.path.abspath(page).replace("\\", "/") + (f"#{frag}" if frag else "")
         with tempfile.TemporaryDirectory() as prof:  # own profile: never touches the owner's browser state
-            r = subprocess.run([browser(), "--headless=new", "--disable-gpu", f"--user-data-dir={prof}", f"--window-size={RENDER_W},2000", f"--virtual-time-budget={RENDER_BUDGET_MS}", "--dump-dom", url],
+            r = subprocess.run([exe, "--headless=new", "--disable-gpu", f"--user-data-dir={prof}", f"--window-size={RENDER_W},2000", f"--virtual-time-budget={RENDER_BUDGET_MS}", "--dump-dom", url],
                                capture_output=True, timeout=120)
-        dom = re.sub(r"></(line|path|rect|circle)>", "/>", r.stdout.decode("utf-8", errors="replace"))  # the HTML serializer writes empty SVG elements as open+close: back to the page's own form
-        err = re.search(r'id="jserror">([^<]*)', dom)  # the page script writes an uncaught error here; every slot after it is missing
-        if err:
-            RENDER_ERRORS.append(htmllib.unescape(err.group(1)))
-            print(f"FAIL page script stopped: {htmllib.unescape(err.group(1))}")
-        return dom
+        return r.stdout.decode("utf-8", errors="replace"), r
     finally:
         if tmp:
             os.remove(tmp)
+
+
+def _why(r):
+    """One line on a failed dump: exit code + last stderr line (Chrome names its reason there, e.g. 'No usable sandbox!')."""
+    tail = [ln for ln in r.stderr.decode("utf-8", errors="replace").splitlines() if ln.strip()][-1:]
+    return f"exit {r.returncode}{': ' + tail[0].strip() if tail else ''}"
+
+
+def find_browser():
+    """-> first candidate (BROWSERS, then BROWSER_NAMES on PATH) that runs PROBE_PAGE's script headless; '' + a line per failed candidate when none.
+    Probe, not first-installed: an installed browser may not start (Ubuntu 24.04 AppArmor blocks the user-namespace sandbox of a Chromium without its own profile, e.g. the runner image's /usr/bin/chromium snapshot)."""
+    found = [w for w in map(shutil.which, BROWSERS) if w]  # shutil.which: exists + executable
+    if os.name != "nt":  # Windows: shutil.which searches the cwd first (a planted chrome.exe would run); BROWSERS covers its installs
+        found += [w for w in map(shutil.which, BROWSER_NAMES) if w]
+    tried = []
+    for exe in dict.fromkeys(os.path.realpath(w) for w in found):  # chromium + chromium-browser symlinks -> one probe
+        dom, r = _dump(exe, PROBE_PAGE)
+        if 'data-probe="ran"' in dom:
+            return exe
+        tried.append(f"{exe}: {_why(r)}")
+    _BROWSER["tried"] = tried
+    return ""
+
+
+def browser():
+    """-> browser executable (--browser, else find_browser()); exits 2 when none: the slot checks cannot run without rendering."""
+    if _BROWSER["path"] is None:
+        _BROWSER["path"] = find_browser()
+    if not _BROWSER["path"]:
+        print("FAIL no working headless browser (--browser PATH, or Chrome/Edge in BROWSERS or on PATH): chart slots are drawn by the page script")
+        for ln in _BROWSER.get("tried", []):
+            print(f"  {ln}")
+        sys.exit(2)
+    return _BROWSER["path"]
+
+
+def render(page, frag=""):
+    """Page HTML (str) or file path -> DOM after the page script ran (headless --dump-dom at RENDER_W px). frag: URL hash, e.g. 'r5=all&r7=all'.
+    No DOM (browser failed) -> FAIL line + RENDER_ERRORS entry: every slot check after it would only report absent charts."""
+    dom, r = _dump(browser(), page, frag)
+    if "</html>" not in dom:
+        RENDER_ERRORS.append(f"no DOM from {_BROWSER['path']}: {_why(r)}")
+        print(f"FAIL render: {RENDER_ERRORS[-1]}")
+        return dom
+    dom = re.sub(r"></(line|path|rect|circle)>", "/>", dom)  # the HTML serializer writes empty SVG elements as open+close: back to the page's own form
+    err = re.search(r'id="jserror">([^<]*)', dom)  # the page script writes an uncaught error here; every slot after it is missing
+    if err:
+        RENDER_ERRORS.append(htmllib.unescape(err.group(1)))
+        print(f"FAIL page script stopped: {htmllib.unescape(err.group(1))}")
+    return dom
 
 
 def svg_w(s):
@@ -672,8 +702,11 @@ def trend_ratio_selftest():
 def corrupt_stamp(dom, slot, acct, fn):
     """Copy of a rendered DOM with one chart's data-stamp passed through fn (selftest corruption)."""
     m = re.search(r'<figure class="slot" data-slot="%s" data-acct="%s"[^>]*>' % (re.escape(slot), re.escape(acct)), dom)
+    raw = m and re.search(r'data-stamp="([^"]*)"', m.group(0))
+    if not raw:  # nothing to corrupt -> the caller's "corrupted copy caught" verdict FAILs on the unchanged DOM
+        print(f"FAIL corrupt_stamp: no stamped {slot} chart of {acct} in the rendered DOM ({len(dom)} chars; an empty DOM = the render FAIL above)")
+        return dom
     tag = m.group(0)
-    raw = re.search(r'data-stamp="([^"]*)"', tag)
     new = tag.replace(raw.group(0), 'data-stamp="%s"' % htmllib.escape(json.dumps(fn(json.loads(htmllib.unescape(raw.group(1)))), separators=(",", ":")), quote=True))
     return dom.replace(tag, new, 1)
 
@@ -1846,7 +1879,7 @@ def _selftest_blocks():
     wins = {a.get("data-acct"): stamp_of(a)["wins"] for a, _ in slot_list(mini_dom(rows, rows[-1]["t"] + 600)) if a.get("data-slot") == "quota-used5"}
     ok3 = wins == {SYN_A: 1, SYN_B: 1}
     print(f"{'PASS' if ok3 else 'FAIL'} synthetic chart: step-line windows per account {wins} (expect 1 each: interleaving is no window boundary)")
-    return bad + (not ok) + (not ok2) + (not ok3) + plan_selftest() + icons_selftest() + samples_selftest() + other_client_selftest(rows) + attribution_selftest() + robust_selftest() + page_selftest(rows) + est_selftest() + kind_selftest() + batch_selftest() + cache_selftest() + key_scope_selftest() + fable_selftest() + forecast_selftest() + fc_line_selftest() + layout_selftest() + bars_selftest() + controls_selftest() + table_selftest() + conv_few_selftest() + conv_bars_selftest() + conv_filter_selftest() + meter_tick_selftest() + title_selftest() + marks_selftest(rows) + axis_selftest() + trend_ratio_selftest() + task_selftest() + check_codex() + codex_archived_selftest() + free_selftest() + platforms_selftest({}) + platforms_selftest(SYNTH_PRICE) + unpriced_selftest() + t3_absent_selftest() + rollout_cache_selftest() + len(RENDER_ERRORS)
+    return bad + (not ok) + (not ok2) + (not ok3) + plan_selftest() + icons_selftest() + samples_selftest() + other_client_selftest(rows) + attribution_selftest() + robust_selftest() + page_selftest(rows) + est_selftest() + kind_selftest() + batch_selftest() + cache_selftest() + key_scope_selftest() + fable_selftest() + forecast_selftest() + fc_line_selftest() + layout_selftest() + bars_selftest() + controls_selftest() + table_selftest() + conv_few_selftest() + conv_bars_selftest() + conv_filter_selftest() + meter_tick_selftest() + title_selftest() + marks_selftest(rows) + axis_selftest() + trend_ratio_selftest() + task_selftest() + check_codex() + codex_archived_selftest() + free_selftest() + platforms_selftest({}) + platforms_selftest(SYNTH_PRICE) + unpriced_selftest() + t3_absent_selftest() + rollout_cache_selftest() + browser_probe_selftest() + len(RENDER_ERRORS)
 
 
 def has_trend(attrs, body):
@@ -2262,7 +2295,7 @@ def table_selftest():
 
 def conv_few_selftest():
     """Mixed list (check_conv): a few-samples cell names every lacking model with its own count, in the row's model order; the old "– (0 / 20)" wording (no name) FAILs. Expected text literal: MIN_ACCT_INTERVALS = 20. -> 1 when the checker disagrees."""
-    pf = "".join(f"<tr><td>{w}</td><td>{m}</td><td>{t("pf_few", n=n, k=20)}</td><td>–</td><td>–</td><td>{n}</td><td>–</td></tr>" for w in ("5h", "7d") for m, n in (("gpt-6.1-sol", 10), ("gpt-6-luna", 0)))
+    pf = "".join(f"<tr><td>{w}</td><td>{m}</td><td>{t('pf_few', n=n, k=20)}</td><td>–</td><td>–</td><td>{n}</td><td>–</td></tr>" for w in ("5h", "7d") for m, n in (("gpt-6.1-sol", 10), ("gpt-6-luna", 0)))
     head = "<tr><th>window</th><th>model</th><th>state</th><th>x</th><th>y</th><th>samples</th><th>z</th></tr>"
     sec = f'<h2 id="sec-codex">x</h2><table class="pfit" data-class="data"><thead>{head}</thead><tbody>{pf}</tbody></table>'
 
@@ -2921,6 +2954,39 @@ def t3_absent_selftest():
         got = t3_truth(end, db)
     ok = missing is None and got is not None and len(got[0]) == 3 and got[2] == 2
     print(f"{'PASS' if ok else 'FAIL'} t3 absent selftest: missing database -> {missing} (want None), fixture database -> {len(got[0]) if got else None} complete turns, {got[2] if got else None} left out (want 3 / 2)")
+    return int(not ok)
+
+
+def browser_probe_selftest():
+    """A browser that is installed but cannot start (fake: 'No usable sandbox!' on stderr, exit 1, as Chromium under Ubuntu 24.04 AppArmor): find_browser skips it for the working one, names it when it is the only one;
+    render with it -> FAIL line + RENDER_ERRORS entry, not an empty DOM checked as absent charts; corrupt_stamp on that DOM -> FAIL line, no exception. -> 1 on FAIL."""
+    global BROWSERS, BROWSER_NAMES
+    real = browser()
+    saved, n_err = (BROWSERS, BROWSER_NAMES, dict(_BROWSER)), len(RENDER_ERRORS)
+    with tempfile.TemporaryDirectory() as d:
+        fake = os.path.join(d, "fakechrome.cmd" if os.name == "nt" else "fakechrome")
+        with open(fake, "w", newline="") as f:
+            f.write("@echo No usable sandbox! 1>&2\r\n@exit /b 1\r\n" if os.name == "nt" else "#!/bin/sh\necho 'No usable sandbox!' >&2\nexit 1\n")
+        os.chmod(fake, 0o755)
+        try:
+            BROWSER_NAMES = []
+            BROWSERS = [fake, real]
+            skipped = os.path.realpath(find_browser()) == os.path.realpath(real)
+            BROWSERS = [fake]
+            none = find_browser() == "" and any("No usable sandbox!" in ln for ln in _BROWSER.get("tried", []))
+            _BROWSER["path"] = fake
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                dom = render(PROBE_PAGE)
+                same = corrupt_stamp(dom, "quota-used5", SYN_A, lambda st: st) == dom
+            said = out.getvalue()
+            flagged = len(RENDER_ERRORS) == n_err + 1 and "No usable sandbox!" in RENDER_ERRORS[-1] and "FAIL render" in said and "FAIL corrupt_stamp" in said and same
+        finally:
+            BROWSERS, BROWSER_NAMES = saved[0], saved[1]
+            _BROWSER.clear()
+            _BROWSER.update(saved[2])
+            del RENDER_ERRORS[n_err:]  # the fake's failure is this test's expected detection, not a run failure
+    ok = skipped and none and flagged
+    print(f"{'PASS' if ok else 'FAIL'} browser probe selftest: broken first candidate skipped {skipped}, only broken -> none + its stderr named {none}, failed render flagged and corrupt_stamp FAILs without an exception {flagged}")
     return int(not ok)
 
 

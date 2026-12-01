@@ -1115,8 +1115,6 @@ def main():
     ap.add_argument("--fake-volume", action="append", default=[], help=argparse.SUPPRESS)  # selftest: dir reported on another volume
     ap.add_argument("--selftest", action="store_true", help="fixture homes in temp dirs; never touches the real config dir")
     a = ap.parse_args()
-    if hasattr(sys.stdout, "reconfigure"):  # JSON carries the user's CLAUDE.md text; a cp950/cp1252 pipe would fail on it
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     if a.selftest:
         return selftest()
     cfg = config_dir(a.config_dir)
