@@ -24,6 +24,8 @@ Repository: https://github.com/WavJaby/agent-pm-kit. License: MIT (see LICENSE).
 2. `claude plugin update agent-pm-kit`
 3. Restart Claude Code.
 
+To update without these steps, turn on auto-update for this marketplace once: in a Claude Code session run `/plugin`, open the **Marketplaces** tab, select `agent-pm-kit` and turn auto-update on. Claude Code's default for third-party marketplaces is off ([docs: turn auto-update on or off](https://code.claude.com/docs/en/plugins/install)). Once it is on, Claude Code refreshes the marketplace up to ten minutes after the first message of a session ([docs: when auto-update runs](https://code.claude.com/docs/en/plugins/loading)), and the new version loads on the next launch or after `/reload-plugins`. Read `CHANGELOG.md` before you update: the **Action needed** section of each version lists what you must do yourself.
+
 The external entry points (the git pre-commit shim, the statusline command, the scheduled jobs) all call `~/.agent-pm-kit/launch.mjs`. The next session start points that launcher at the updated plugin, so they follow the update without reinstalling.
 
 ## Uninstall
@@ -65,4 +67,13 @@ To report how the selftests ran on your machine, let `/agent-pm-kit:setup` prepa
 
 - `.github/workflows/ci.yml` runs every selftest on Windows, macOS and Linux with Python 3.11 and 3.13, and validates the marketplace and the plugin.
 - `python tools/lint_public.py --history` scans every commit for personal content; `--denylist FILE` adds your own personal words (one regex per line).
-- `python tools/version_check.py` fails when the plugin changed since the last tag without a `plugin.json` version bump.
+- `python tools/version_check.py` fails when the plugin changed since the last tag without a `plugin.json` version bump, when `CHANGELOG.md` has no section for that version, or when `plugins/agent-pm-kit/CHANGELOG.md` is not an exact copy of it.
+- `.github/workflows/release.yml` creates the GitHub Release when a `v*` tag is pushed; its body is that version's CHANGELOG section.
+
+Release checklist:
+
+1. Set `version` in `plugins/agent-pm-kit/.claude-plugin/plugin.json`.
+2. In `CHANGELOG.md`, rename `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD`; keep the Added, Fixed and Action needed subsections (`None.` when empty). Then `cp CHANGELOG.md plugins/agent-pm-kit/CHANGELOG.md`.
+3. Wait for CI to pass on the commit you release.
+4. Tag that commit: `git tag vX.Y.Z <commit>`.
+5. Push the tag: `git push origin vX.Y.Z`. The release workflow creates the Release from the CHANGELOG section, and creates nothing if that section is missing or plugin.json names another version.
