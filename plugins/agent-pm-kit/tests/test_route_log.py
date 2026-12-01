@@ -31,7 +31,6 @@ class Schema(unittest.TestCase):
         self.assertEqual(d["chain"], [rl.candidate(S), rl.candidate(T)])
         o = rl.outcome_row(11, "t1", S, "fail")
         self.assertEqual(set(o), {"v", "type", "t", "task", "candidate", "outcome"})
-        self.assertEqual(rl.outcome_row(12, "t1", S, "done", rework=0)["rework"], 0)
 
     def test_rejects_invalid_values(self):
         cases = [
@@ -45,7 +44,6 @@ class Schema(unittest.TestCase):
             lambda: rl.dispatch_row(1, "t1", "bounded", S, files=True),  # bool is not a count
             lambda: rl.dispatch_row(1, "t1", "bounded", S, root_cause="yes"),  # flag must be a bool
             lambda: rl.outcome_row(1, "t1", S, "capped"),  # a capped round writes no row
-            lambda: rl.outcome_row(1, "t1", S, "done", rework=-1),
         ]
         for case in cases:
             with self.subTest(case=case):
@@ -74,10 +72,9 @@ class Log(unittest.TestCase):
 class Attempts(unittest.TestCase):
     def test_fail_then_escalate_is_two_attempts(self):
         rows = [rl.dispatch_row(1, "t1", "bounded", S, chain=[S, T]), rl.outcome_row(2, "t1", S, "fail"),
-                rl.dispatch_row(3, "t1", "bounded", T, chain=[S, T]), rl.outcome_row(4, "t1", T, "done", rework=1)]
+                rl.dispatch_row(3, "t1", "bounded", T, chain=[S, T]), rl.outcome_row(4, "t1", T, "done")]
         a = rl.attempts(rows)
-        self.assertEqual([(x["candidate"]["model"], x["outcome"], x["rework"]) for x in a],
-                         [("claude-haiku-5-5", "fail", None), ("claude-opus-5-5", "done", 1)])
+        self.assertEqual([(x["candidate"]["model"], x["outcome"]) for x in a], [("claude-haiku-5-5", "fail"), ("claude-opus-5-5", "done")])
         self.assertEqual([x["kind"] for x in a], ["bounded", "bounded"])
         self.assertEqual(rl.open_attempts(rows), [])
 
@@ -167,12 +164,11 @@ class Cli(unittest.TestCase):
             r = self.run_cli(d, "dispatch", "--task", "cli-t", "--kind", "bounded", "--candidate", S, "--files", "7")
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertIn("dispatch cli-t bounded", r.stdout)
-            r = self.run_cli(d, "outcome", "cli-t", "--outcome", "done", "--rework", "1")
+            r = self.run_cli(d, "outcome", "cli-t", "--outcome", "done")
             self.assertEqual(r.returncode, 0, r.stderr)
             r = self.run_cli(d, "show")
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertIn("done", r.stdout)
-            self.assertIn("rework 1", r.stdout)
             r = self.run_cli(d, "outcome", "cli-t", "--outcome", "done")  # no open attempt left
             self.assertEqual(r.returncode, 2)
             r = self.run_cli(d, "audit")  # nothing open: no transcript read

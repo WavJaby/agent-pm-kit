@@ -112,12 +112,9 @@ def dispatch_row(t, task, kind, cand, chain=None, files=None, root_cause=None, r
             "session": None if session is None else _plain("session", session)}
 
 
-def outcome_row(t, task, cand, outcome, rework=None):
-    """-> one validated outcome row: the attempt (task, candidate) ended. rework = fix rounds after the first gate pass; key omitted when None."""
-    row = {"v": V, "type": "outcome", "t": float(t), "task": _plain("task", task), "candidate": candidate(cand), "outcome": _one("outcome", outcome, OUTCOMES)}
-    if rework is not None:
-        row["rework"] = _count("rework", rework)
-    return row
+def outcome_row(t, task, cand, outcome):
+    """-> one validated outcome row: the attempt (task, candidate) ended. Rounds are not stored: the attempt's dispatch count n (attempts) carries them."""
+    return {"v": V, "type": "outcome", "t": float(t), "task": _plain("task", task), "candidate": candidate(cand), "outcome": _one("outcome", outcome, OUTCOMES)}
 
 
 def check_row(r):
@@ -128,7 +125,7 @@ def check_row(r):
         x = r.get("x") or {}
         return dispatch_row(r["t"], r["task"], r["kind"], r["candidate"], chain=r["chain"], files=x.get("files"), root_cause=x.get("root_cause"),
                             rank=r.get("rank"), score=r.get("score"), best=r.get("best"), tie=r.get("tie"), session=r.get("session"))
-    return outcome_row(r["t"], r["task"], r["candidate"], r["outcome"], rework=r.get("rework"))
+    return outcome_row(r["t"], r["task"], r["candidate"], r["outcome"])
 
 
 def log_path(state=None):
@@ -162,7 +159,7 @@ def read_rows(state=None):
 
 
 def attempts(rows):
-    """Time-ordered rows -> attempts [{task, kind, candidate, t_open, t_close, outcome, rework, dispatch, n}] in open order.
+    """Time-ordered rows -> attempts [{task, kind, candidate, t_open, t_close, outcome, dispatch, n}] in open order.
     An attempt runs from the first dispatch of (task, candidate) to its outcome; a repeat dispatch while open is a continuation (capped round): n, no new attempt.
     An outcome with no open dispatch makes a closed attempt with dispatch None. outcome None = open."""
     out, live = [], {}
@@ -172,14 +169,14 @@ def attempts(rows):
             if key in live:
                 live[key]["n"] += 1
                 continue
-            live[key] = {"task": r["task"], "kind": r["kind"], "candidate": r["candidate"], "t_open": r["t"], "t_close": None, "outcome": None, "rework": None, "dispatch": r, "n": 1}
+            live[key] = {"task": r["task"], "kind": r["kind"], "candidate": r["candidate"], "t_open": r["t"], "t_close": None, "outcome": None, "dispatch": r, "n": 1}
             out.append(live[key])
             continue
         a = live.pop(key, None)
         if a is None:
-            a = {"task": r["task"], "kind": None, "candidate": r["candidate"], "t_open": r["t"], "t_close": None, "outcome": None, "rework": None, "dispatch": None, "n": 0}
+            a = {"task": r["task"], "kind": None, "candidate": r["candidate"], "t_open": r["t"], "t_close": None, "outcome": None, "dispatch": None, "n": 0}
             out.append(a)
-        a["t_close"], a["outcome"], a["rework"] = r["t"], r["outcome"], r.get("rework")
+        a["t_close"], a["outcome"] = r["t"], r["outcome"]
     return out
 
 
@@ -225,7 +222,7 @@ def cmd_outcome(a):
         if len(mine) != 1:
             raise ValueError(f"{len(mine)} open attempts for {a.task}: pass --candidate (audit lists them)")
         cand = mine[0]["candidate"]
-    row = outcome_row(time.time(), a.task, cand, a.outcome, rework=a.rework)
+    row = outcome_row(time.time(), a.task, cand, a.outcome)
     append([row], a.state)
     print(f"outcome {row['task']} {row['outcome']} {cand_str(row['candidate'])}")
 
@@ -234,8 +231,7 @@ def cmd_show(a):
     rows, bad = read_rows(a.state)
     got = [x for x in attempts(rows) if a.task in (None, x["task"])]
     for x in got:
-        rework = "-" if x["rework"] is None else x["rework"]
-        print(f"{x['task']:<26} {(x['kind'] or '-'):<10} {_when(x['t_open'])}  {(x['outcome'] or 'open'):<9} rework {rework}  n {x['n']}  {cand_str(x['candidate'])}")
+        print(f"{x['task']:<26} {(x['kind'] or '-'):<10} {_when(x['t_open'])}  {(x['outcome'] or 'open'):<9} n {x['n']}  {cand_str(x['candidate'])}")
     if not got:
         print("no attempts")
     if bad:
@@ -273,7 +269,6 @@ def main(argv=None):
     o.add_argument("task", help="task name")
     o.add_argument("--outcome", required=True, choices=OUTCOMES)
     o.add_argument("--candidate", help="attempt candidate 'model effort harness @budget' (default: the task's only open attempt)")
-    o.add_argument("--rework", type=int, help="fix rounds after the first gate pass")
     o.set_defaults(run=cmd_outcome)
     s = sub.add_parser("show", help="list attempts")
     s.add_argument("--task", help="only this task")
