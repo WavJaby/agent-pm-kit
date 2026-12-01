@@ -37,12 +37,14 @@ export function kind(v) {
   return null;
 }
 const isDict = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
-const valid = (d, v) => kind(v) !== null && JSON.stringify(kind(v)) === JSON.stringify(kind(d)) && (!isDict(d) || Object.keys(d).every((k) => k in v));
+const valid = (d, v) => kind(v) !== null && JSON.stringify(kind(v)) === JSON.stringify(kind(d));
+// A dict override replaces only the entries it names (one family's bands, not all); any other value replaces whole. Same as _config.merge.
+const merge = (d, v) => (isDict(d) ? { ...d, ...v } : v);
 
 /** {key: value} with the user's valid overrides applied. */
 export function effective(skill) {
   const d = defaults(skill), u = readJson(userFile(skill));
-  return Object.fromEntries(Object.entries(d).map(([k, e]) => [k, k in u && valid(e.value, u[k]) ? u[k] : e.value]));
+  return Object.fromEntries(Object.entries(d).map(([k, e]) => [k, k in u && valid(e.value, u[k]) ? merge(e.value, u[k]) : e.value]));
 }
 
 /** [[key, value, default]] of the effective values that differ from the shipped ones. */

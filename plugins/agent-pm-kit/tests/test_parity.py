@@ -56,7 +56,7 @@ class Parity(unittest.TestCase):
             self.assertEqual(len(dirs), 3)
 
     def test_config_effective_equal(self):
-        # hooks read lib/config.mjs, tools read scripts/_config.py: same files, same ignore rule (unknown key, other type, other list shape, other dict keys, bool for a number)
+        # hooks read lib/config.mjs, tools read scripts/_config.py: same files, same rules (ignore: unknown key, other type, other list shape, other dict value kind, bool for a number; a dict merges over the default entries)
         skill = "delegation-orchestrator"
         user = {"mode.savings_ratio": 2, "mode.sprint_ratio": "0.5", "context.bands_k": {"default": [1, 2, 3], "fable": [7, 8, 9]}, "report.default_range": {"5h": "3d"},
                 "fit.min_intervals": 30, "routing.research": {"a": 1},
@@ -70,10 +70,12 @@ class Parity(unittest.TestCase):
             py = run([sys.executable, "-c", f"import sys, json; sys.path.insert(0, {SCRIPTS!r}); import _config as c; print(json.dumps([c.skills(), c.effective({skill!r})]))"], d)
             self.assertEqual(node, py)
             eff = py[1]
-            self.assertEqual([eff["mode.savings_ratio"], eff["context.bands_k"], eff["routing.design"]], [2, {"default": [1, 2, 3], "fable": [7, 8, 9]}, "opus high"])  # valid overrides
             with open(os.path.join(ROOT, "skills", skill, "config.defaults.json"), encoding="utf-8") as f:
                 d0 = json.load(f)
-            for k in ("mode.sprint_ratio", "report.default_range", "worker.cap_tooling_k", "routing.research"):  # ignored -> shipped value
+            self.assertEqual([eff["mode.savings_ratio"], eff["routing.design"]], [2, "opus high"])  # valid overrides
+            for k in ("context.bands_k", "report.default_range"):  # dicts: named entries replaced, the rest keep their defaults
+                self.assertEqual(eff[k], {**d0[k]["value"], **user[k]})
+            for k in ("mode.sprint_ratio", "worker.cap_tooling_k", "routing.research"):  # ignored -> shipped value
                 self.assertEqual(eff[k], d0[k]["value"])
             self.assertNotIn("no.such", eff)
 

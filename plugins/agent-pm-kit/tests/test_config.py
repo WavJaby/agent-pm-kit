@@ -55,7 +55,7 @@ class Cli(unittest.TestCase):
         self.assertEqual(self.user_file(), {"mode.savings_ratio": 1.5})
 
     def test_set_rejects_unknown_key_and_wrong_type(self):
-        for args in (["no.such", "1"], ["mode.ahead_max_pts", "many"], ["mode.ahead_max_pts", "true"], ["context.bands_k", '{"opus": [1, 2, 3]}'], ["context.bands_k", '[1, 2, 3]'], ["context.bands_k.opus", "[1, 2]"], ["mode.sprint_ratio.x", "1"], ["routing.design", "3"]):
+        for args in (["no.such", "1"], ["mode.ahead_max_pts", "many"], ["mode.ahead_max_pts", "true"], ["context.bands_k", '[1, 2, 3]'], ["context.bands_k.opus", "[1, 2]"], ["mode.sprint_ratio.x", "1"], ["routing.design", "3"]):
             r = self.cfg("set", *args)
             self.assertEqual(r.returncode, 2, args)
             self.assertTrue(r.stderr.startswith("config: "), r.stderr)
