@@ -3,10 +3,13 @@
 Reads: a temp HOME (~/.claude, ~/.claude-x, ~/.claude-y with a shared projects link); scripts/context_usage.py as a subprocess
 Default: read-only
 """
-import json, os, shutil, subprocess, sys, tempfile, time, unittest
+import json, os, re, shutil, subprocess, sys, tempfile, time, unittest
 
 SCRIPTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "skills", "delegation-orchestrator", "scripts")
 CTX = os.path.join(SCRIPTS, "context_usage.py")
+sys.path.insert(0, SCRIPTS)
+import context_usage  # noqa: E402
+PACE_RE = re.compile(r"ctx (\S+) .*?band: (.*)$")  # hooks/pace.mjs summarize(); restated: the parent line must keep matching it
 MODEL = "claude-opus-5-5"
 A = "aaaaaaaa-session-a"  # 8-char prefix is what the parent line prints
 B = "bbbbbbbb-session-b"
@@ -93,6 +96,13 @@ class ConfigDirs(unittest.TestCase):
         self.assertIn("parent cccccccc ctx 70K/500K", self.ctx("--state", "--session", C, cfg_env=self.dir_x))
         self.assertIn("parent cccccccc ctx 60K/350K", self.ctx("--state", "--session", C))
 
+    def test_unknown_window_still_gets_a_band(self):
+        os.remove(os.path.join(self.dir_a, "settings.json"))
+        line = self.ctx("--state", "--session", A).splitlines()[0]
+        self.assertIn("parent aaaaaaaa ctx 90K (written", line)
+        m = PACE_RE.search(line)
+        self.assertEqual((m.group(1), m.group(2)), ("90K", "normal"))  # 90K is below every shipped band
+
     def test_projects_shared_by_junction_listed_once(self):
         link = os.path.join(self.home, ".claude-y", "projects")
         os.makedirs(os.path.dirname(link))
@@ -101,6 +111,33 @@ class ConfigDirs(unittest.TestCase):
         self.links.append(link)
         ids = [line.split()[0] for line in self.ctx("--active", "60").splitlines()]
         self.assertEqual(sorted(ids), ["aaaaaaaa", "bbbbbbbb"])
+
+
+class Bands(unittest.TestCase):
+    CFG = {"context.bands_k": {"default": [100, 200, 300], "haiku": [50, 60, 70]}}  # fixture values, not the shipped ones
+
+    def rule(self, i):
+        return dict(context_usage.BANDS)[i]
+
+    def test_absolute_without_window(self):
+        b = lambda t: context_usage.band(t, "opus", None, self.CFG)
+        self.assertEqual(b(99_999), (0, "normal"))
+        self.assertEqual(b(100_000), (100_000, self.rule(0)))
+        self.assertEqual(b(250_000), (200_000, self.rule(1)))
+        self.assertEqual(b(900_000), (300_000, self.rule(2)))
+
+    def test_large_window_never_raises(self):
+        self.assertEqual(context_usage.band(250_000, "opus", 1_000_000, self.CFG), (200_000, self.rule(1)))
+
+    def test_small_window_clamps_below_auto_compact(self):
+        # W = 200K: auto at 0.97 x 200K = 194K, minus one 20K report cycle -> every band at most 174K
+        self.assertEqual(context_usage.band(150_000, "opus", 200_000, self.CFG), (100_000, self.rule(0)))
+        self.assertEqual(context_usage.band(174_000, "opus", 200_000, self.CFG), (174_000, self.rule(2)))
+
+    def test_family_entry_else_default(self):
+        self.assertEqual(context_usage.band(65_000, "haiku", None, self.CFG), (60_000, self.rule(1)))
+        self.assertEqual(context_usage.band(65_000, "sonnet", None, self.CFG), (0, "normal"))
+        self.assertEqual(context_usage.band(150_000, None, None, self.CFG), (100_000, self.rule(0)))  # unknown model -> default
 
 
 if __name__ == "__main__":

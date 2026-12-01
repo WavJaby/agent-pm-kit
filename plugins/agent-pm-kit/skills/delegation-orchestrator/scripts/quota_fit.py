@@ -21,6 +21,7 @@ Default: mutating
 import argparse, collections, os, statistics, sys
 from datetime import datetime
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import _config  # noqa: E402
 import quota_lib as q
 
 EXCLUDE_KINDS = {"none": (), "other": ("other",), "both": ("other", "outlier")}  # --exclude -> flag kinds dropped before the refit
@@ -36,7 +37,7 @@ def main():
     ap.add_argument("--lsq", action="store_true", help="also print the old plain least-squares fit (no flagging) for comparison")
     ap.add_argument("--exclude", choices=["none", "other", "both"], default="other", help="flag kinds dropped before the refit: none = Huber only, other = rises mostly unexplained by local spend and above the prediction band (default, q.EXCLUDE), both = also residual outliers")
     ap.add_argument("--variants", action="store_true", help="print all three --exclude variants")
-    ap.add_argument("--min-acct", type=int, default=20, help="intervals an account needs for its own fit")
+    ap.add_argument("--min-acct", type=int, default=_config.get("delegation-orchestrator", "fit.min_intervals"), help="intervals an account needs for its own fit (default: config key fit.min_intervals)")
     ap.add_argument("--by-task", action="store_true", help="per task (worker Task: line or older brief pattern): sessions, $, est 5h/7d per model, plan share, first/last, task_src; then the mix summary")
     ap.add_argument("--verbose", action="store_true", help="--by-task: list each task's session ids")
     ap.add_argument("--no-cache", action="store_true", help="ignore the cache (<state>/cache/quota-report/cache.bin), recompute everything and replace it; output is the same (claude only)")

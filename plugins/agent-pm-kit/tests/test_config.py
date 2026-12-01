@@ -40,21 +40,22 @@ class Cli(unittest.TestCase):
         r = self.cfg("set", "mode.savings_ratio", "1.5")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.cfg("set", "routing.design", "opus", "high").returncode, 0)  # words -> one string
-        self.assertEqual(self.cfg("set", "context.band_land", "[4, 5]").returncode, 0)
-        self.assertEqual(self.user_file(), {"mode.savings_ratio": 1.5, "routing.design": "opus high", "context.band_land": [4, 5]})  # changed keys only
+        self.assertEqual(self.cfg("set", "context.bands_k.opus", "[4, 5, 6]").returncode, 0)
+        self.assertEqual(self.user_file(), {"mode.savings_ratio": 1.5, "routing.design": "opus high", "context.bands_k": dict(d["context.bands_k"]["value"], opus=[4, 5, 6])})  # changed keys only
         self.assertEqual(json.loads(self.cfg("get", "mode.savings_ratio").stdout), 1.5)
         self.assertEqual(json.loads(self.cfg("get", "mode.sprint_ratio").stdout), d["mode.sprint_ratio"]["value"])
+        self.assertEqual(json.loads(self.cfg("get", "context.bands_k.opus").stdout), [4, 5, 6])
         show = self.cfg("show").stdout
         self.assertIn(f"mode.savings_ratio = 1.5  user (default {json.dumps(d['mode.savings_ratio']['value'])})", show)
         self.assertRegex(show, r"mode\.sprint_ratio = \S+  default\n")
         self.assertIn("      " + d["mode.sprint_ratio"]["doc"], self.cfg("show", "--doc").stdout)
         # a value equal to the default and unset both drop the key
-        self.assertEqual(self.cfg("set", "context.band_land", json.dumps(d["context.band_land"]["value"])).returncode, 0)
+        self.assertEqual(self.cfg("unset", "context.bands_k.opus").returncode, 0)  # last non-default entry gone -> key dropped
         self.assertEqual(self.cfg("unset", "routing.design").returncode, 0)
         self.assertEqual(self.user_file(), {"mode.savings_ratio": 1.5})
 
     def test_set_rejects_unknown_key_and_wrong_type(self):
-        for args in (["no.such", "1"], ["mode.ahead_max_pts", "many"], ["mode.ahead_max_pts", "true"], ["context.band_stop", "[1, 2, 3]"], ["routing.design", "3"]):
+        for args in (["no.such", "1"], ["mode.ahead_max_pts", "many"], ["mode.ahead_max_pts", "true"], ["context.bands_k", '{"opus": [1, 2, 3]}'], ["context.bands_k", '[1, 2, 3]'], ["context.bands_k.opus", "[1, 2]"], ["mode.sprint_ratio.x", "1"], ["routing.design", "3"]):
             r = self.cfg("set", *args)
             self.assertEqual(r.returncode, 2, args)
             self.assertTrue(r.stderr.startswith("config: "), r.stderr)
@@ -98,6 +99,7 @@ UNIT = {
     "_h": lambda v: rf"(?<![\w.]){v} ?(h|hours?)\b",
     "_pct": lambda v: rf"(?<![\w.]){v} ?%",
     "_k": lambda v: rf"(?<![\w.]){v} ?[kK]\b",
+    "_intervals": lambda v: rf"(?<![\w.]){v} (?:new )?intervals",
     "_pts": lambda v: rf"(?:[≥>]=? ?{v}(?![\w.]?\d)|(?<![\w.]){v} points)",
 }
 
@@ -131,7 +133,7 @@ class NoNumbersInText(unittest.TestCase):
     def test_probe_responds(self):
         # the patterns must catch the forms the old text used
         pats = dict(self.patterns())
-        for k, text in (("mode.savings_ratio", "ratio > 1.3, or"), ("mode.ahead_max_pts", "ahead ≥ 10 (used7"), ("context.band_land", "6/7 W merge"),
+        for k, text in (("mode.savings_ratio", "ratio > 1.3, or"), ("mode.ahead_max_pts", "ahead ≥ 10 (used7"), ("fit.min_intervals", "has >= 20 new intervals;"),
                         ("worker.cap_impl_other_k", "| ~300k |"), ("worker.wrap_up_pct", "about 70 % of it"), ("mode.sprint_reset_h", "within 24 h with")):
             self.assertRegex(text, pats[k], k)
 

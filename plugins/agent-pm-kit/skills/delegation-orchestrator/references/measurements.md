@@ -40,7 +40,7 @@ Haiku max n=12, 146 calls, 266k output tokens; Haiku xhigh n=16, 83 calls, 135k;
 - Caps are set by restart cost, not task size. A 150k implementation cap was tried on 2026-11-04: ~60k startup plus note re-reading left about one useful step per round. Too tight.
 - Haiku max's own output fills about half its context, so 300k bought 24-40 calls where Opus low gets 150+; hence ~450k.
 - Agents overshoot a target by 40-50 %: start wrapping up at ~70 % of the cap.
-- PM bands (`context_usage.py` `BANDS`): set for an auto-compact window W = 350K on an Opus-class PM whose measured cost optimum was 230-260K, <= 5 % worse up to ~340-405K. Auto-compact fires at ~97 % of W; one report cycle adds ~10-20K.
+- PM bands (`context.bands_k`, read by `context_usage.py` `band`): absolute tokens, not fractions of the auto-compact window W, so they need no `autoCompactWindow` and do not scale with a large W (fractions fit at W = 350K put scope at ~690K for W = 967K, ~3x past the optimum). Measured on an Opus-class PM: cost optimum 230-260K, <= 5 % worse up to ~340-405K; one report cycle adds ~10-20K. Shipped `default` [scope, land, stop] = [260, 300, 330]K: scope = top of the optimum; land = scope + 40K (two to four report cycles, the old land-to-auto gap); stop = land + 30K, still under the 340K start of the 5 % zone. No per-family entry ships: Fable and Opus share the measured curve; Sonnet and Haiku use `default` pending their own PM cost curve. With W known, `context_usage.py` clamps each band to <= 0.97 W - 20K (auto-compact point minus one report cycle, top of its range).
 
 ## Cache TTL
 
@@ -74,7 +74,7 @@ Haiku max n=12, 146 calls, 266k output tokens; Haiku xhigh n=16, 83 calls, 135k;
 Code keeps the derivation; each entry names its site.
 
 - context_usage.py `WINDOW` (auto-compact at ~97 % of the window): 2026-11-15, Opus 5.5 T3 session auto-compacted at preTokens 969,996 (~97 % of 1M).
-- context_usage.py `WARN_TOKENS` (compact cost): 2026-11-15, post-compact sizes 16-36K.
+- `context.warn_k` (compact cost): 2026-11-15, post-compact sizes 16-36K.
 - quota_codex_sample.py `backfill_rows` (file order is not time order): 2026-11-24, 80 backward steps across 318 files.
 - quota_lib.py `RESET_JITTER_S` (reset timestamp flips): 2026-11-14, 34 flips in reset5, 42 in reset, 1 real reset5 change.
 - quota_parse.py cache-write pricing (1-hour TTL share): 2026-11-14, 12:08 interval, 1h writes = 44 % of its $.

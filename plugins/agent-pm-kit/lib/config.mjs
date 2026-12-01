@@ -24,15 +24,20 @@ export const skills = () => fs.readdirSync(SKILLS).filter((n) => fs.existsSync(p
 export const defaults = (skill) => readJson(path.join(SKILLS, skill, DEFAULTS));
 export const userFile = (skill) => path.join(stateRoot(), skill, "config.json");
 
-/** Type class = _config.kind: number | bool | str | ["list", kinds...]; null otherwise. */
+/** Type class = _config.kind: number | bool | str | ["list", kinds...] | ["dict", kind] (values share one kind, keys free); null otherwise. */
 export function kind(v) {
   if (typeof v === "boolean") return "bool";
   if (typeof v === "number") return "number";
   if (typeof v === "string") return "str";
   if (Array.isArray(v)) return ["list", ...v.map(kind)];
+  if (v && typeof v === "object") {
+    const ks = [...new Set(Object.values(v).map((x) => JSON.stringify(kind(x))))];
+    return ks.length <= 1 ? ["dict", ...ks.map((k) => JSON.parse(k))] : null;
+  }
   return null;
 }
-const valid = (d, v) => kind(v) !== null && JSON.stringify(kind(v)) === JSON.stringify(kind(d));
+const isDict = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+const valid = (d, v) => kind(v) !== null && JSON.stringify(kind(v)) === JSON.stringify(kind(d)) && (!isDict(d) || Object.keys(d).every((k) => k in v));
 
 /** {key: value} with the user's valid overrides applied. */
 export function effective(skill) {

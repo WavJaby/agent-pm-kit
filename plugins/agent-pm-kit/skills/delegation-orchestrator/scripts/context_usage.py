@@ -10,16 +10,16 @@ and a verdict against --warn-tokens. --active lists every session written in the
 their context cap show up too.
 
 --state prints the PM's derived session state, one line each (the half of its record no one types; the project's handoff holds the typed half):
-  parent <id> ctx <N>K/<W>K (written <age> ago) band: <rule> -- the PM transcript's context (same sum as above) and its pacing band. W = modelSettings.<model>.autoCompactWindow
-    in <cfg>/settings.json (the one home of the number; <cfg> = the config dir whose projects hold the transcript), model = the transcript's last main-thread model; absent -> "window unknown", no band. Bands as fractions of W,
-    config keys (tools/config.py show): below context.band_scope normal; context.band_scope no new side lines + no tool output over ~2K tokens; context.band_land merge/land/dispatch/answer only
-    + tell the manager /compact is clean; context.band_stop finish the handoff write and stop.
+  parent <id> ctx <N>K[/<W>K] (written <age> ago) band: <rule> -- the PM transcript's context (same sum as above) and its pacing band. W = modelSettings.<model>.autoCompactWindow
+    in <cfg>/settings.json (<cfg> = the config dir whose projects hold the transcript), model = the transcript's last main-thread model; W absent -> no /<W>K, bands still apply.
+    Bands = config key context.bands_k [scope, land, stop] in thousand tokens, the family's entry else `default` (bands_for) (tools/config.py show); with W known each is clamped below auto-compact, never raised.
+    Below scope normal; scope: no new side lines + no tool output over ~2K tokens; land: merge/land/dispatch/answer only + tell the manager /compact is clean; stop: finish the handoff write and stop.
   child <task> active|ended|stopped-mid-turn <age> ago ctx <N>K [<id>] -- one per worker transcript written within --hours, newest per task name (continuations share it).
     active = written < 10 min ago; ended = last record is an end_turn; stopped-mid-turn = neither (interrupted, or a wait longer than 10 min).
   quota <acct> 5h N% 7d N% (7d reset in <t>; read <age> ago) -- per account in <state>/accounts.json, from its usage-now.json as last written by usage_refresh.py / the statusline (not refreshed here).
   The PM session is --session, else the newest transcript within --hours whose first prompt is not a worker brief ("Act as the ...").
 
-Reads: <cfg>/projects/<project>/<session>.jsonl for every config dir (CLAUDE_CONFIG_DIR first, then _paths.config_dirs()); --state also <cfg>/settings.json, <state>/accounts.json, ~/<cfg>/usage-now.json, delegation-orchestrator config (context.band_*)
+Reads: <cfg>/projects/<project>/<session>.jsonl for every config dir (CLAUDE_CONFIG_DIR first, then _paths.config_dirs()); --state also <cfg>/settings.json, <state>/accounts.json, ~/<cfg>/usage-now.json, delegation-orchestrator config (context.bands_k, context.warn_k)
 Default: read-only
 """
 import argparse
@@ -38,18 +38,16 @@ from quota_lib import LOCAL, PRICE, WORKER_PREFIX, family, task_of, usage_roots 
 # Context window per model family: 1M for every current model (claude-api skill shared/models.md: Fable 5.2, Opus 5.5, Sonnet 5.5, Haiku 5.5).
 # Auto-compact fires at ~97 % of the window.
 WINDOW = {"fable": 1_000_000, "opus": 1_000_000, "sonnet": 1_000_000, "haiku": 1_000_000}
-# Default warning level: cost-based, not window-based. Every request re-reads the whole prefix at the cache-read price, so a turn at 900K costs ~4x one at 230K;
-# a compact costs about one full read + a ~5K summary + re-writing ~35K at the 1h write price, i.e. well under a dollar on Opus.
-# 300K = where ~50 further requests at that size cost more than a compact on Opus 5.5; override per call.
-WARN_TOKENS = 300_000
 TAIL_BYTES = 4 << 20  # the last main-thread assistant message is always within the tail; whole-file scan only for compact boundaries
-# --state pacing bands: config key (fraction [num, den] of the auto-compact window W) + rule, highest first. Defaults set for W = 350K from a measured PM cost curve
-# (Fable PM: cost optimum 230-260K, <= 5 % worse up to ~340-405K). Auto fires at ~97 % of W; one report cycle ~10-20K. Rule text: SKILL.md section 7.
+# --state pacing bands: index into bands_for(family) ([scope, land, stop], thousand tokens; defaults + derivation in the key's doc) + rule, highest first. Rule text: SKILL.md section 7.
 BANDS = [
-    ("context.band_stop", "finish the current handoff Now write, then stop (manager present: ask for /compact)"),  # default ~10K before auto: one report cycle left
-    ("context.band_land", "merge/land/dispatch/answer only; tell the manager once that /compact is clean"),  # default ~40K before auto: two to four report cycles
-    ("context.band_scope", "no new side lines; no tool output over ~2K tokens into the PM"),  # default = top of the measured cost optimum: stop growing the scope
+    (2, "finish the current handoff Now write, then stop (manager present: ask for /compact)"),  # stop: one report cycle left
+    (1, "merge/land/dispatch/answer only; tell the manager once that /compact is clean"),  # land: two to four report cycles left
+    (0, "no new side lines; no tool output over ~2K tokens into the PM"),  # scope: top of the measured cost optimum, stop growing the scope
 ]
+# Clamp with a known auto-compact window W: every band ends below AUTO_FRAC x W - REPORT_CYCLE, so the stop band still leaves one report cycle before auto fires.
+AUTO_FRAC = 0.97  # auto-compact fired at preTokens 969,996 of a 1M window (2026-11-15)
+REPORT_CYCLE = 20_000  # one worker report cycle adds ~10-20K to the PM; the top of that range
 ACTIVE_SECS = 600  # a worker transcript written this recently is active; longest normal silence = one foreground job wait (540 s)
 CHILDREN_SHOWN = 10
 
@@ -151,12 +149,18 @@ def child_name(prompt):
     return task_of(prompt)["task"] or "?"
 
 
-def band(tokens, window, cfg=None):
-    """(threshold tokens, rule) of the highest band reached; threshold 0 = normal. cfg = effective config; None reads it."""
-    c = cfg or _config.effective("delegation-orchestrator")
-    for key, rule in BANDS:
-        n, d = c[key]
-        at = window * n // d
+def bands_for(fam, cfg=None):
+    """[scope, land, stop] thousand tokens for model family fam: its context.bands_k entry, else `default` (config validity guarantees `default`)."""
+    b = (cfg or _config.effective("delegation-orchestrator"))["context.bands_k"]
+    return b.get(fam) or b["default"]
+
+
+def band(tokens, fam, window=None, cfg=None):
+    """(threshold tokens, rule) of the highest band reached for model family fam; threshold 0 = normal. window = auto-compact W or None (no clamp). cfg = effective config; None reads it."""
+    ks = bands_for(fam, cfg)
+    top = int(AUTO_FRAC * window) - REPORT_CYCLE if window else None
+    for i, rule in BANDS:
+        at = ks[i] * 1000 if top is None else min(ks[i] * 1000, top)
         if tokens >= at:
             return at, rule
     return 0, "normal"
@@ -224,11 +228,11 @@ def parent_line(path, now):
     age = ago(now, os.path.getmtime(path))
     ms = (read_json(os.path.join(owner_cfg(path), "settings.json")) or {}).get("modelSettings") or {}
     window = (ms.get(model) or {}).get("autoCompactWindow") if model else None
-    if not isinstance(window, int):
-        return f"parent {sid} ctx {tokens // 1000}K (written {age} ago) window unknown (model {model or '?'}): no band"
-    at, rule = band(tokens, window)
+    window = window if isinstance(window, int) and window > 0 else None
+    at, rule = band(tokens, family(model), window)
     at = f"{at // 1000}K: " if at else ""
-    return f"parent {sid} ctx {tokens // 1000}K/{window // 1000}K (written {age} ago) band: {at}{rule}"
+    w = f"/{window // 1000}K" if window else ""
+    return f"parent {sid} ctx {tokens // 1000}K{w} (written {age} ago) band: {at}{rule}"
 
 
 def child_lines(files, kinds, now):
@@ -305,12 +309,14 @@ def main():
     ap.add_argument("--session", help="session id (transcript file stem); default: the newest transcript in the project dir -- check the printed id")
     ap.add_argument("--cwd", default=os.getcwd(), help="project working directory that names the transcript dir (default: current dir)")
     ap.add_argument("--active", type=float, metavar="MIN", help="list every session written in the last MIN minutes instead of one session")
-    ap.add_argument("--warn-tokens", type=int, default=WARN_TOKENS, help=f"verdict threshold in tokens (default {WARN_TOKENS})")
+    ap.add_argument("--warn-tokens", type=int, default=None, help="verdict threshold in tokens (default: config key context.warn_k x 1000)")
     ap.add_argument("--json", action="store_true", help="print JSON instead of text")
     ap.add_argument("--state", action="store_true", help="print the PM's parent / child / quota lines (see the description) instead of one session's report")
     ap.add_argument("--hours", type=float, default=12, help="--state: transcripts written within this many hours count (default 12)")
     ap.add_argument("--transcript", help="transcript path (a hook's transcript_path): sets the project dir and --session from it, so a session whose shell moved to another cwd is still found")
     a = ap.parse_args()
+    if a.warn_tokens is None:
+        a.warn_tokens = _config.get("delegation-orchestrator", "context.warn_k") * 1000
 
     dirs = project_dirs(a.cwd)
     if a.transcript:

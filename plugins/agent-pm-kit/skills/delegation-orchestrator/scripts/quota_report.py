@@ -23,6 +23,7 @@ import argparse, bisect, collections, html, json, math, os, re, sys, urllib.requ
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import _config
 import _paths
 import quota_lib as q
 import strings
@@ -35,7 +36,7 @@ kernel_ratio_band = q.ratio_band  # memoized quota_numeric.ratio_band (hourly tr
 FAM_ORDER = ["opus", "fable", "haiku", "sonnet"]  # fixed categorical slots 1-4, never by rank
 # token-type fit counts as identified only if the normalised design is well conditioned and every band excludes 0
 COND_MAX = 30.0
-MIN_ACCT_INTERVALS = 20  # per-account fit shown only with >= this many intervals; rule of thumb, not measured: ~1 % rounding per interval needs tens of intervals before a 2-4 column fit is stable
+MIN_ACCT_INTERVALS = _config.get("delegation-orchestrator", "fit.min_intervals")  # per-account fit shown only with >= this many intervals; derivation in the key's doc
 TOD_DAYS = 7  # days with their own hue on the time-of-day chart; + "older" = 8 legend entries (categorical cap)
 WEEKLY_CAP_PCT = None  # optional 7-day used-% ceiling drawn as a reference line on the 7-day chart; None: no line
 FABLE_CAP_PCT = q.FABLE_ALLOWANCE_PCT  # Fable's cap as % of seven_day: its share of used7 tops out here; reference line on the 7-day chart
@@ -57,7 +58,7 @@ QUOTA_MIN_PTS = 2  # quota-% line needs 2 samples
 SLOT_IDS = ("over-5h", "over-7d", "tod-5h", "tod-7d")  # per-account chart slots (chart_data); time zone is a page toggle, not a slot; quota_report_check expects exactly these
 # range presets (key, seconds; None = all) and each chart group's initial selection: 5h charts + hourly spend 24 h, 7d charts a month
 RANGE_PRESETS = [["24h", 86400], ["3d", 3 * 86400], ["7d", 7 * 86400], ["30d", 30 * 86400], ["all", None]]
-DEFAULT_RANGE = {"5h": "24h", "7d": "30d"}
+DEFAULT_RANGE = _config.get("delegation-orchestrator", "report.default_range")  # initial chart range per quota window
 TZ_KEYS = ("local", "utc", "pt")  # page_tzs; first = default
 TZ_DEFAULT = TZ_KEYS[0]
 TOK_DEFAULT = "opus"  # token-type fit shown first; the switch offers every model + all

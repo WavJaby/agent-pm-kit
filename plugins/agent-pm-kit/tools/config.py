@@ -4,7 +4,8 @@
 Skill config: shipped skills/<skill>/config.defaults.json ({key: {value, doc}}) + user <state>/<skill>/config.json (changed keys only). Tools read the effective value; skill and rule text name keys only.
   show [--skill S] [--doc]  every key: effective value, `default` or `user (default X)`; user keys that are ignored (unknown key, wrong type) are listed with the reason.
   get KEY [--skill S]       effective value as JSON.
-  set KEY VALUE [--skill S] VALUE as JSON, else as a plain string (`set routing.design opus high`); must keep the default's type (number, bool, string, list of the same element types).
+  set KEY VALUE [--skill S] VALUE as JSON, else as a plain string (`set routing.design opus high`); must keep the default's type (number, bool, string, list of the same element types, dict keeping the default's keys).
+                            KEY.SUB addresses one entry of a dict-valued key (`set context.bands_k.opus [250, 300, 330]`); `unset KEY.SUB` drops it (a shipped entry returns to its default).
                             A value equal to the default removes the key from the user file. Unknown key or wrong type: exit 2, file unchanged.
   unset KEY [--skill S]     back to the default.
   --skill is needed only when two skills ship the same key.
@@ -54,6 +55,22 @@ def skill_of(key, skill):
     raise UsageError(f"{key!r} is shipped by {', '.join(have)}: pass --skill")
 
 
+def resolve(key, skill):
+    """-> (skill, key, sub): sub = the entry name when KEY.SUB addresses one entry of a dict-valued key, else None."""
+    try:
+        return skill_of(key, skill), key, None
+    except UsageError:
+        parent, _, sub = key.rpartition(".")
+        if parent:
+            try:
+                s = skill_of(parent, skill)
+            except UsageError:
+                s = None
+            if s and isinstance(_config.defaults(s)[parent]["value"], dict):
+                return s, parent, sub
+        raise
+
+
 def parse_value(text):
     try:
         return json.loads(text)
@@ -84,8 +101,17 @@ def cmd_show(skill, doc):
 
 
 def cmd_set(key, value, skill):
-    s = skill_of(key, skill)
+    s, key, sub = resolve(key, skill)
     d = _config.defaults(s)
+    if sub is not None:  # one entry of a dict: the other entries keep their effective values
+        whole, dv = dict(_config.effective(s)[key]), d[key]["value"]
+        if value is not None:
+            whole[sub] = value
+        elif sub in dv:
+            whole[sub] = dv[sub]
+        else:
+            whole.pop(sub, None)
+        value = whole
     if value is not None and not _config.valid(d[key]["value"], value):
         raise UsageError(f"{key}: {json.dumps(value)} does not match the default's type ({json.dumps(d[key]['value'])})")
     u = _config.user(s)
@@ -159,8 +185,11 @@ def main(argv=None):
                 raise UsageError(f"no config in skill {a.skill!r}; skills with config: {', '.join(_config.skills())}")
             return cmd_show(a.skill, a.doc)
         if a.cmd == "get":
-            s = skill_of(a.key, a.skill)
-            print(json.dumps(_config.effective(s)[a.key]))
+            s, k, sub = resolve(a.key, a.skill)
+            v = _config.effective(s)[k]
+            if sub is not None and sub not in v:
+                raise UsageError(f"{k} has no entry {sub!r}")
+            print(json.dumps(v if sub is None else v[sub]))
             return 0
         if a.cmd == "set":
             return cmd_set(a.key, parse_value(" ".join(a.value)), a.skill)

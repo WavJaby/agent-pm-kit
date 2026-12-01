@@ -1,6 +1,6 @@
 """Per-skill config: shipped <plugin>/skills/<skill>/config.defaults.json ({key: {value, doc}}) + user <state>/<skill>/config.json ({key: value}, changed keys only).
 
-Effective value = user value when the key is in the defaults and the value has the default's type (kind()), else the default. A user key the defaults lack or a value of the wrong type is ignored, never fatal:
+Effective value = user value when the key is in the defaults and the value has the default's type (kind()) and, for a dict, every key the default has; else the default. A user key the defaults lack or a value of the wrong type is ignored, never fatal:
 a hook or the sampler must not die on a hand-edited file; `tools/config.py show` lists them as ignored. lib/config.mjs reads the same files by the same rule (tests/test_parity.py holds them equal).
 
 Default: read-only (library; no CLI)
@@ -34,7 +34,7 @@ def user(skill):
 
 
 def kind(v):
-    """Type class a value must keep: number (int or float, not bool), bool, str, or a list of [kind of each element]; None for anything else."""
+    """Type class a value must keep: number (int or float, not bool), bool, str, a list of [kind of each element], or a dict whose values share one kind (["dict", that kind]; keys free); None for anything else."""
     if isinstance(v, bool):
         return "bool"
     if isinstance(v, (int, float)):
@@ -43,11 +43,17 @@ def kind(v):
         return "str"
     if isinstance(v, list):
         return ["list", *[kind(x) for x in v]]
+    if isinstance(v, dict):
+        ks = []
+        for x in v.values():
+            if kind(x) not in ks:
+                ks.append(kind(x))
+        return ["dict", *ks] if len(ks) <= 1 else None
     return None
 
 
 def valid(default, v):
-    return kind(v) is not None and kind(v) == kind(default)
+    return kind(v) is not None and kind(v) == kind(default) and (not isinstance(default, dict) or set(default) <= set(v))
 
 
 def effective(skill):
