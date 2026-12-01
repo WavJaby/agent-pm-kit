@@ -1,4 +1,4 @@
-"""tools/config.py under a temp HOME (merge, validation, show, accounts by NAME, the end of an account override: flags, parse, write cleanup, listing) and the rule that skill and rule text name config keys, never their default numbers.
+"""tools/config.py under a temp HOME (merge, validation, show, temporary overrides, accounts by NAME, the end of an account override: flags, parse, write cleanup, listing) and the rule that skill and rule text name config keys, never their default numbers.
 
 Reads: tools/config.py, skills/*/config.defaults.json, skills/*/SKILL.md, rules/*.md
 Default: read-only (temp HOME only)
@@ -68,6 +68,32 @@ class Cli(unittest.TestCase):
         self.assertEqual(self.cfg("unset", "context.bands_k.opus").returncode, 0)  # last non-default entry gone -> key dropped
         self.assertEqual(self.cfg("unset", "routing.design").returncode, 0)
         self.assertEqual(self.user_file(), {"mode.savings_ratio": 1.5})
+
+    def test_temporary_set_show_and_plain_set_drops_it(self):
+        d = defaults()
+        t0 = time.time()
+        r = self.cfg("set", "context.bands_k.opus", "off", "--for", "2h")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        row = self.user_file()["_temp"]["context.bands_k.opus"]
+        self.assertEqual(row["value"], "off")
+        self.assertTrue(t0 + 7200 - 1 <= row["until"] <= time.time() + 7200)
+        self.assertNotIn("context.bands_k", self.user_file())  # the permanent value is untouched
+        self.assertEqual(json.loads(self.cfg("get", "context.bands_k.opus").stdout), "off")
+        self.assertRegex(self.cfg("show").stdout, r"temporary context\.bands_k\.opus = \"off\"  until \S+")
+        self.assertEqual(self.cfg("set", "worker.caps_k.haiku", "x", "--for", "1h").returncode, 2)  # wrong type: nothing written
+        self.assertEqual(list(self.user_file()["_temp"]), ["context.bands_k.opus"])
+        self.assertEqual(self.cfg("set", "context.bands_k.opus", "[1, 2, 3]").returncode, 0)  # plain set replaces the temporary one
+        self.assertEqual(self.user_file(), {"context.bands_k": dict(d["context.bands_k"]["value"], opus=[1, 2, 3])})
+
+    def test_temporary_expired_reads_permanent_and_is_listed(self):
+        os.makedirs(os.path.dirname(self.user))
+        with open(self.user, "w", encoding="utf-8") as f:
+            json.dump({"worker.wrap_up_pct": 60, "_temp": {"worker.wrap_up_pct": {"value": 50, "until": time.time() - 60}, "worker.caps_k.haiku": {"value": {"impl": 9}, "until": time.time() + 600}}}, f)
+        self.assertEqual(json.loads(self.cfg("get", "worker.wrap_up_pct").stdout), 60)
+        self.assertEqual(json.loads(self.cfg("get", "worker.caps_k.haiku").stdout), {"impl": 9})
+        self.assertIn("temporary worker.wrap_up_pct = 50  expired at", self.cfg("show").stdout)
+        self.assertEqual(self.cfg("set", "mode.sprint_ratio", "0.5").returncode, 0)  # any write drops expired rows
+        self.assertEqual(list(self.user_file()["_temp"]), ["worker.caps_k.haiku"])
 
     def test_set_rejects_unknown_key_and_wrong_type(self):
         for args in (["no.such", "1"], ["mode.ahead_max_pts", "many"], ["mode.ahead_max_pts", "true"], ["context.bands_k", '[1, 2, 3]'], ["context.bands_k.opus", "[1, 2]"], ["mode.sprint_ratio.x", "1"], ["routing.design", "3"]):

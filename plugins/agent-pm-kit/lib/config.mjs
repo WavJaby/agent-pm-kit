@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Per-skill config as hooks see it: shipped skills/<skill>/config.defaults.json ({key: {value, doc}}) + user <state>/<skill>/config.json ({key: value}).
 // Same files, same rule as scripts/_config.py (tests/test_parity.py holds the effective values equal): a user key the defaults lack, or a value of another type, is ignored.
+// Temporary overrides: user key "_temp" {ADDR: {value, until}} applied while live(until), as _config.effective.
 // Account policy: policyOf is the node reader of an accounts.json entry's policy in force; its twin is quota_lib.policy_of (same rule, tests/test_config.py and tests/test_config.mjs).
 import fs from "node:fs";
 import path from "node:path";
@@ -48,10 +49,42 @@ const valid = (e, v) => {
 // A dict override replaces only the entries it names (one family's bands, not all); any other value replaces whole. Same as _config.merge.
 const merge = (d, v) => (isDict(d) ? { ...d, ...v } : v);
 
-/** {key: value} with the user's valid overrides applied. */
-export function effective(skill) {
+const TEMP = "_temp";
+
+/** = _config.live: an end still ahead (a number after now); anything else reads expired. Also the account policy_until rule. */
+export const live = (until, now = nowS()) => typeof until === "number" && until > now;
+
+/** ADDR -> [key, sub] (sub null for KEY itself; KEY.SUB = one entry of a dict-valued key); null when unknown. = _config.address. */
+function address(d, addr) {
+  if (addr in d) return [addr, null];
+  const i = addr.lastIndexOf(".");
+  const key = addr.slice(0, i);
+  return i > 0 && key in d && isDict(d[key].value) ? [key, addr.slice(i + 1)] : null;
+}
+
+/** [{addr, value, until}] as stored under _temp (malformed rows skipped). = _config.temps. */
+export function temps(skill) {
+  const t = readJson(userFile(skill))[TEMP];
+  return isDict(t) ? Object.entries(t).filter(([, r]) => isDict(r) && "value" in r).map(([addr, r]) => ({ addr, value: r.value, until: r.until })) : [];
+}
+
+/** {key: value} with the user's valid overrides applied, then the live temporary ones in file order. */
+export function effective(skill, now = nowS()) {
   const d = defaults(skill), u = readJson(userFile(skill));
-  return Object.fromEntries(Object.entries(d).map(([k, e]) => [k, k in u && valid(e, u[k]) ? merge(e.value, u[k]) : e.value]));
+  const eff = Object.fromEntries(Object.entries(d).map(([k, e]) => [k, k in u && valid(e, u[k]) ? merge(e.value, u[k]) : e.value]));
+  for (const { addr, value, until } of temps(skill)) {
+    const ks = live(until, now) ? address(d, addr) : null;
+    if (!ks) continue;
+    const [key, sub] = ks;
+    const cand = sub === null ? merge(eff[key], value) : { ...eff[key], [sub]: value };
+    if (valid(d[key], cand)) eff[key] = cand;
+  }
+  return eff;
+}
+
+/** Live temporary overrides of every skill at now: {"skill:addr": {value, until}}. One that has passed is absent, so two of these maps differ by its expiry. */
+export function activeTemps(now = nowS()) {
+  return Object.fromEntries(skills().flatMap((s) => temps(s).filter((t) => live(t.until, now)).map((t) => [`${s}:${t.addr}`, { value: t.value, until: t.until }])));
 }
 
 /** Model families = quota_parse.PRICE keys (tests/test_parity.py holds them equal); family(model) = the first one the id contains, as quota_parse.family. */
@@ -67,8 +100,8 @@ export function forFamily(v, fam) {
 }
 
 /** [[key, value, default]] of the effective values that differ from the shipped ones. */
-export function changed(skill) {
-  const d = defaults(skill), eff = effective(skill);
+export function changed(skill, now = nowS()) {
+  const d = defaults(skill), eff = effective(skill, now);
   return Object.keys(d).filter((k) => JSON.stringify(eff[k]) !== JSON.stringify(d[k].value)).map((k) => [k, eff[k], d[k].value]);
 }
 
@@ -83,7 +116,7 @@ export function policyOf(entry = {}, now = nowS()) {
   const policy = entry.policy || "pace";
   if (entry.policy_until === undefined || entry.policy_until === null) return { policy };
   const until = entry.policy_until;
-  return typeof until === "number" && until > now ? { policy, until } : { policy: "pace" };
+  return live(until, now) ? { policy, until } : { policy: "pace" };
 }
 
 /** Epoch s -> local HH:MM, the date added when it is not today (as tools/config.py local_when). Not a number: shown as-is. */
@@ -100,24 +133,26 @@ export function activeOverrides(now = nowS()) {
   return Object.fromEntries(accountPolicies().map((a) => [a.name, policyOf(a, now)]).filter(([, p]) => p.until !== undefined));
 }
 
-/** The stored user state the pace hook compares: changed config values + the raw account entries. An expiry is not stored, so it does not move this key. */
+/** The stored user state the pace hook compares: the raw user config files + the raw account entries. An expiry is not stored, so it does not move this key. */
 export function storedKey() {
-  return JSON.stringify({ config: skills().map((s) => [s, changed(s)]), accounts: accountPolicies() });
+  return JSON.stringify({ config: skills().map((s) => [s, readJson(userFile(s))]), accounts: accountPolicies() });
 }
 
 /** One line for the PM: non-default config values + each account's policy in force at now (`burn until 17:30`); "" when every value is default and no account is logged in. */
 export function configLine(now = nowS()) {
   const parts = [];
   for (const s of skills()) {
-    const c = changed(s);
+    const c = changed(s, now);
     if (c.length) parts.push(`${s} ${c.map(([k, v, d]) => `${k}=${JSON.stringify(v)} (default ${JSON.stringify(d)})`).join(", ")}`);
   }
+  const tmp = Object.entries(activeTemps(now)).map(([a, t]) => `${a.split(":")[1]}=${JSON.stringify(t.value)} until ${localWhen(t.until, now)}`);
   const accts = accountPolicies().map((a) => {
     const p = policyOf(a, now);
     return [a.name, p.policy, p.until !== undefined && `until ${localWhen(p.until, now)}`, a.plan && `plan ${a.plan}`, a.t3_provider && `provider ${a.t3_provider}`].filter(Boolean).join(" ");
   });
   const out = [];
   if (parts.length) out.push(`config (non-default): ${parts.join("; ")}`);
+  if (tmp.length) out.push(`temporary: ${tmp.join(", ")}`);
   if (accts.length) out.push(`account policies: ${accts.join("; ")}`);
   return out.length ? `${out.join(". ")}. Change with tools/config.py set|accounts.` : "";
 }

@@ -2,11 +2,14 @@
 """Shows and changes the per-skill config and the per-account policy.
 
 Skill config: shipped skills/<skill>/config.defaults.json ({key: {value, doc}}) + user <state>/<skill>/config.json (changed keys only). Tools read the effective value; skill and rule text name keys only.
-  show [--skill S] [--doc]  every key: effective value, `default` or `user (default X)`; user keys that are ignored (unknown key, wrong type) are listed with the reason.
+  show [--skill S] [--doc]  every key: effective value, `default` or `user (default X)`; temporary overrides with their end (`until 17:30`, or `expired at`); user keys that are ignored (unknown key, wrong type) are listed with the reason.
   get KEY [--skill S]       effective value as JSON.
   set KEY VALUE [--skill S] VALUE as JSON, else as a plain string (`set routing.design opus high`); must keep the default's type (number, bool, string, list of the same element types, dict keeping the default's keys).
                             KEY.SUB addresses one entry of a dict-valued key (`set context.bands_k.opus [250, 300, 330]`); `unset KEY.SUB` drops it (a shipped entry returns to its default).
                             A value equal to the default removes the key from the user file. Unknown key or wrong type: exit 2, file unchanged.
+  set KEY VALUE --until WHEN | --for DURATION
+                            temporary override (KEY or KEY.SUB; WHEN / DURATION as for accounts below): stored under "_temp" in the user file, applied over the permanent value until its end, then the permanent value returns by itself.
+                            A plain set or unset of KEY drops the temporary overrides on KEY and its entries; the next write drops expired ones.
   unset KEY [--skill S]     back to the default.
   --skill is needed only when two skills ship the same key.
 Account policy: <state>/accounts.json "accounts" {acct: {plan, policy, policy_until, t3_provider}}; NAME as tools/accounts.py list prints it.
@@ -87,20 +90,31 @@ def parse_value(text):
 
 
 def why_ignored(d, key, v):
+    if key == _config.TEMP:
+        return None
     if key not in d:
         return "unknown key"
     return f"wrong type: {json.dumps(v)}, default {json.dumps(d[key]['value'])}" if not _config.valid_for(d[key], v) else None
 
 
-def cmd_show(skill, doc):
+def cmd_show(skill, doc, now):
     for s in [skill] if skill else _config.skills():
-        d, u, eff = _config.defaults(s), _config.user(s), _config.effective(s)
+        d, u, eff = _config.defaults(s), _config.user(s), _config.effective(s, now)
         print(f"[{s}] user file {_config.user_file(s)}")
         for k, e in d.items():
             src = "default" if eff[k] == e["value"] else f"user (default {json.dumps(e['value'])})"
             print(f"  {k} = {json.dumps(eff[k])}  {src}")
             if doc:
                 print(f"      {e['doc']}")
+        perm = _config.permanent(s)
+        for addr, v, until in _config.temps(s):
+            when = local_when(until, now)
+            if not _config.live(until, now):
+                print(f"  temporary {addr} = {json.dumps(v)}  expired at {when}")
+            elif _config.apply_temp(d, perm, addr, v) is None:
+                print(f"  ignored temporary {addr} = {json.dumps(v)}: unknown key or wrong type")
+            else:
+                print(f"  temporary {addr} = {json.dumps(v)}  until {when}")
         for k, v in u.items():
             why = why_ignored(d, k, v)
             if why:
@@ -108,11 +122,40 @@ def cmd_show(skill, doc):
     return 0
 
 
+def drop_temps(u, key, now):
+    """Write-time cleanup of the user file's _temp: expired rows, and with key given every row on key or one of its entries."""
+    t = u.get(_config.TEMP)
+    if not isinstance(t, dict):
+        u.pop(_config.TEMP, None)
+        return
+    for addr in list(t):
+        r = t[addr]
+        if not isinstance(r, dict) or not _config.live(r.get("until"), now) or (key and (addr == key or addr.startswith(key + "."))):
+            t.pop(addr)
+    if not t:
+        u.pop(_config.TEMP)
+
+
+def cmd_set_temp(addr, value, until, skill, now):
+    """Temporary override of KEY or KEY.SUB until epoch s; validated over the permanent value."""
+    s, key, sub = resolve(addr, skill)
+    addr = key if sub is None else f"{key}.{sub}"
+    d = _config.defaults(s)
+    if _config.apply_temp(d, _config.effective(s, now), addr, value) is None:
+        raise UsageError(f"{addr}: {json.dumps(value)} does not match the default's type ({json.dumps(d[key]['value'])})")
+    u = _config.user(s)
+    drop_temps(u, None, now)
+    u.setdefault(_config.TEMP, {})[addr] = {"value": value, "until": until}
+    write_json(_config.user_file(s), u)
+    print(f"{addr} = {json.dumps(value)} until {local_when(until, now)}; then {json.dumps(_config.effective(s, until)[key] if sub is None else _config.effective(s, until)[key].get(sub))}")
+    return 0
+
+
 def cmd_set(key, value, skill):
     s, key, sub = resolve(key, skill)
     d = _config.defaults(s)
     if sub is not None:  # one entry of a dict: the other entries keep their effective values
-        whole, dv = dict(_config.effective(s)[key]), d[key]["value"]
+        whole, dv = dict(_config.permanent(s)[key]), d[key]["value"]
         if value is not None:
             whole[sub] = value
         elif sub in dv:
@@ -123,6 +166,7 @@ def cmd_set(key, value, skill):
     if value is not None and not _config.valid_for(d[key], value):
         raise UsageError(f"{key}: {json.dumps(value)} does not match the default's type ({json.dumps(d[key]['value'])})")
     u = _config.user(s)
+    drop_temps(u, key, time.time())
     if value is None or value == d[key]["value"]:
         u.pop(key, None)
     else:
@@ -256,6 +300,9 @@ def main(argv=None):
     p.add_argument("key", metavar="KEY")
     p.add_argument("value", metavar="VALUE", nargs="+", help="JSON, else the words joined by spaces as a string")
     p.add_argument("--skill")
+    end = p.add_mutually_exclusive_group()
+    end.add_argument("--until", metavar="WHEN", help="temporary: ends at WHEN, HH:MM (local; today, or tomorrow once passed) or an ISO-8601 datetime in the future")
+    end.add_argument("--for", dest="duration", metavar="DURATION", help="temporary: ends DURATION from now, count + m, h or d (30m, 3h, 2d)")
     p = sub.add_parser("unset", help="back to the default")
     p.add_argument("key", metavar="KEY")
     p.add_argument("--skill")
@@ -272,7 +319,7 @@ def main(argv=None):
         if a.cmd == "show":
             if a.skill and a.skill not in _config.skills():
                 raise UsageError(f"no config in skill {a.skill!r}; skills with config: {', '.join(_config.skills())}")
-            return cmd_show(a.skill, a.doc)
+            return cmd_show(a.skill, a.doc, time.time())
         if a.cmd == "get":
             s, k, sub = resolve(a.key, a.skill)
             v = _config.effective(s)[k]
@@ -281,6 +328,12 @@ def main(argv=None):
             print(json.dumps(v if sub is None else v[sub]))
             return 0
         if a.cmd == "set":
+            now = time.time()
+            until = expiry_of(a, now)
+            if until == "":
+                raise UsageError("--until/--for needs a value on set")
+            if until is not None:
+                return cmd_set_temp(a.key, parse_value(" ".join(a.value)), until, a.skill, now)
             return cmd_set(a.key, parse_value(" ".join(a.value)), a.skill)
         if a.cmd == "unset":
             return cmd_set(a.key, None, a.skill)

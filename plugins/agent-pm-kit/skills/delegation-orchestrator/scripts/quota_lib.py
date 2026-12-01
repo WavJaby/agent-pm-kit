@@ -13,6 +13,7 @@ Default: mutating (library; no CLI; load_usage and fit write the cache)
 import atexit, bisect, collections, functools, glob, hashlib, json, marshal, math, os, re, sys, time
 from datetime import datetime, timezone, timedelta
 
+import _config
 import _paths
 import quota_numeric
 import quota_parse
@@ -305,11 +306,7 @@ def policies():
 def policy_expired(entry, now=None):
     """policy_until (epoch s) at or before now -> True. A value that is not a number -> True: a burn override with an unreadable end must not persist."""
     until = (entry or {}).get("policy_until")
-    if until is None:
-        return False
-    if isinstance(until, bool) or not isinstance(until, (int, float)):
-        return True
-    return until <= (time.time() if now is None else now)
+    return until is not None and not _config.live(until, now)
 
 
 def policy_of(pol, ac, now=None):

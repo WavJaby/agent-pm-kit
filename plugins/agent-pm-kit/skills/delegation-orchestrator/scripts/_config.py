@@ -2,15 +2,22 @@
 
 Effective value = user value when the key is in the defaults and the value has the default's type (kind(); a key shipped with "allow_off": true also takes the string "off" as any dict entry); a dict is merged over the default's entries (user entries win, the rest keep their defaults); else the default. A user key the defaults lack or a value of the wrong type is ignored, never fatal:
 a hook or the sampler must not die on a hand-edited file; `tools/config.py show` lists them as ignored. lib/config.mjs reads the same files by the same rule (tests/test_parity.py holds them equal).
+Temporary overrides: user key "_temp" = {ADDR: {value, until}} (ADDR = KEY or KEY.SUB, until = epoch s), applied over the permanent value while live(until); readers never rewrite the file, so at expiry the permanent value returns by itself.
 
 Default: read-only (library; no CLI)
 """
-import json, os
+import json, os, time
 
 import _paths
 
 SKILLS = os.path.join(_paths.PLUGIN_ROOT, "skills")
 DEFAULTS = "config.defaults.json"
+TEMP = "_temp"  # user-file key holding temporary overrides
+
+
+def live(until, now=None):
+    """An override end still ahead: a number (not bool) after now. Anything else reads expired, so a bad end never keeps an override alive (also the account policy_until rule, quota_lib.policy_expired)."""
+    return not isinstance(until, bool) and isinstance(until, (int, float)) and until > (time.time() if now is None else now)
 
 
 def skills():
@@ -64,10 +71,44 @@ def valid_for(entry, v):
     return valid(entry["value"], v, entry.get("allow_off", False))
 
 
-def effective(skill):
-    """-> {key: value} with the user's valid overrides applied."""
+def address(d, addr):
+    """ADDR -> (key, sub): KEY itself, or KEY.SUB = one entry of a dict-valued key; None when the defaults d hold neither."""
+    if addr in d:
+        return addr, None
+    key, _, sub = addr.rpartition(".")
+    return (key, sub) if key in d and isinstance(d[key]["value"], dict) else None
+
+
+def temps(skill):
+    """-> [(addr, value, until)] as stored under TEMP (malformed rows skipped)."""
+    t = user(skill).get(TEMP)
+    return [(a, r.get("value"), r.get("until")) for a, r in t.items() if isinstance(r, dict) and "value" in r] if isinstance(t, dict) else []
+
+
+def apply_temp(d, eff, addr, value):
+    """eff with one temporary override applied -> (key, new value), or None when addr is unknown or the result loses the key's type."""
+    ks = address(d, addr)
+    if ks is None:
+        return None
+    key, sub = ks
+    cand = merge(eff[key], value) if sub is None else {**eff[key], sub: value}
+    return (key, cand) if valid_for(d[key], cand) else None
+
+
+def permanent(skill):
+    """-> {key: value} with the user's valid permanent overrides applied (no temporary ones)."""
     d, u = defaults(skill), user(skill)
     return {k: merge(e["value"], u[k]) if k in u and valid_for(e, u[k]) else e["value"] for k, e in d.items()}
+
+
+def effective(skill, now=None):
+    """-> {key: value}: permanent(), then the live temporary overrides in file order."""
+    d, eff = defaults(skill), permanent(skill)
+    for addr, value, until in temps(skill):
+        r = apply_temp(d, eff, addr, value) if live(until, now) else None
+        if r:
+            eff[r[0]] = r[1]
+    return eff
 
 
 def merge(default, v):

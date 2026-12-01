@@ -60,7 +60,9 @@ class Parity(unittest.TestCase):
         skill = "delegation-orchestrator"
         user = {"mode.savings_ratio": 2, "mode.sprint_ratio": "0.5", "context.bands_k": {"default": [1, 2, 3], "fable": "off"}, "worker.caps_k": {"haiku": {"impl": 9}, "opus": "off"}, "report.default_range": {"5h": "3d"},
                 "fit.min_intervals": 30, "routing.research": {"a": 1},
-                "worker.wrap_up_pct": True, "routing.design": "opus high", "no.such": 1}
+                "worker.wrap_up_pct": True, "routing.design": "opus high", "no.such": 1,
+                "_temp": {"mode.sprint_ratio": {"value": 0.4, "until": 4e9}, "context.bands_k.opus": {"value": "off", "until": 4e9}, "routing.design": {"value": "x", "until": 1},
+                          "worker.caps_k.haiku": {"value": "bad", "until": 4e9}, "no.such": {"value": 1, "until": 4e9}}}  # live, live sub, expired, wrong type, unknown
         with tempfile.TemporaryDirectory() as d:
             os.makedirs(os.path.join(d, ".agent-pm-kit", skill))
             with open(os.path.join(d, ".agent-pm-kit", skill, "config.json"), "w", encoding="utf-8") as f:
@@ -73,9 +75,11 @@ class Parity(unittest.TestCase):
             with open(os.path.join(ROOT, "skills", skill, "config.defaults.json"), encoding="utf-8") as f:
                 d0 = json.load(f)
             self.assertEqual([eff["mode.savings_ratio"], eff["routing.design"]], [2, "opus high"])  # valid overrides
-            for k in ("context.bands_k", "worker.caps_k", "report.default_range"):  # dicts: named entries replaced, the rest keep their defaults
+            self.assertEqual(eff["context.bands_k"], {**d0["context.bands_k"]["value"], **user["context.bands_k"], "opus": "off"})  # dicts: named entries replaced, the rest keep their defaults; then the live temporary entry
+            for k in ("worker.caps_k", "report.default_range"):
                 self.assertEqual(eff[k], {**d0[k]["value"], **user[k]})
-            for k in ("mode.sprint_ratio", "worker.wrap_up_pct", "routing.research"):  # ignored -> shipped value
+            self.assertEqual(eff["mode.sprint_ratio"], 0.4)  # a live temporary override applies over an ignored permanent one
+            for k in ("worker.wrap_up_pct", "routing.research"):  # ignored -> shipped value
                 self.assertEqual(eff[k], d0[k]["value"])
             self.assertNotIn("no.such", eff)
 

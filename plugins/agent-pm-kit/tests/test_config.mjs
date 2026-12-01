@@ -6,7 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { diff, safeConfigState } from "../hooks/pace.mjs";
-import { activeOverrides, configLine, localWhen, policyOf, storedKey } from "../lib/config.mjs";
+import { activeOverrides, activeTemps, configLine, effective, localWhen, policyOf, storedKey } from "../lib/config.mjs";
 import { PLUGIN, hook, startPayload, withHome } from "./harness.mjs";
 
 const SKILL = "delegation-orchestrator";
@@ -116,3 +116,20 @@ test("pace diff: a live override prints nothing; a user change before its end pr
   assert.deepEqual(diff(old, { ...old, t: at(2026, 12, 1, 8, 55) }), []); // still live
   assert.deepEqual(diff(old, { ...old, t: at(2026, 12, 1, 8, 55), key: "k2", cfg: "account policies: work pace", ovr: {} }), ["CHANGE config: account policies: work pace"]);
 });
+
+test("temporary config override: applied while live, listed with its end, then the permanent value; pace prints one expiry line", () => withHome(({ home, write }) => {
+  const noon = at(2026, 12, 1, 12, 0), end = at(2026, 12, 1, 17, 30);
+  write(`.agent-pm-kit/${SKILL}/config.json`, { "worker.wrap_up_pct": 60, _temp: { "worker.wrap_up_pct": { value: 50, until: end }, "context.bands_k.opus": { value: "off", until: end } } });
+  inHome(home, () => {
+    assert.equal(effective(SKILL, noon)["worker.wrap_up_pct"], 50);
+    assert.equal(effective(SKILL, noon)["context.bands_k"].opus, "off");
+    assert.equal(effective(SKILL, end)["worker.wrap_up_pct"], 60); // equal end = expired
+    assert.ok(configLine(noon).includes('temporary: worker.wrap_up_pct=50 until 17:30, context.bands_k.opus="off" until 17:30.'), configLine(noon));
+    assert.ok(!configLine(end).includes("temporary"));
+    const key = storedKey();
+    const before = { t: noon, key, band: "normal", accts: {}, ovr: {}, tmp: activeTemps(noon) };
+    const after = { t: end + 60, key, band: "normal", accts: {}, ovr: {}, tmp: activeTemps(end + 60) };
+    assert.deepEqual(diff(before, after), ["CHANGE worker.wrap_up_pct override expired at 17:30", "CHANGE context.bands_k.opus override expired at 17:30"]);
+    assert.deepEqual(diff(after, { ...after, t: after.t + 60 }), []);
+  });
+}));
