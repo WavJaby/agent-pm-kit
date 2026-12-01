@@ -1,0 +1,189 @@
+"""route_log: row schema, attempts, the open-attempt audit, quota_lib.task_of's Kind: line, the --by-task kind column, and the CLI on a temp state root.
+
+Reads: skills/delegation-orchestrator/scripts (route_log, quota_lib, quota_fit); temp directories only
+Default: read-only (library and CLI tests; writes temp files only, never the real state root)
+"""
+import argparse, contextlib, io, os, subprocess, sys, tempfile, unittest
+from unittest import mock
+
+SCRIPTS = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "skills", "delegation-orchestrator", "scripts"))
+sys.path.insert(0, SCRIPTS)
+import quota_fit as qf  # noqa: E402
+import quota_lib as q  # noqa: E402
+import route_log as rl  # noqa: E402
+
+S = "claude-haiku-5-5 xhigh claude-code @aaaa00000001"  # s: the first candidate of a chain
+T = "claude-opus-5-5 medium claude-code @aaaa00000001"  # t: the escalation
+
+
+class Schema(unittest.TestCase):
+    def test_candidate_text_and_dict_agree(self):
+        c = rl.candidate(S)
+        self.assertEqual(c, {"model": "claude-haiku-5-5", "effort": "xhigh", "harness": "claude-code", "budget": "aaaa00000001"})
+        self.assertEqual(rl.candidate(c), c)
+        self.assertEqual(rl.cand_str(c), S)
+
+    def test_rows_hold_schema_keys_only(self):
+        d = rl.dispatch_row(10.5, "t1", "bounded", S, chain=[S, T], files=7, root_cause=True, rank=1, score=0.31,
+                            best={"chain": [T], "gate": None}, tie=False, session="thread:delegated-task:1")
+        self.assertEqual(set(d), {"v", "type", "t", "task", "kind", "x", "chain", "candidate", "rank", "score", "best", "tie", "session"})
+        self.assertEqual(d["x"], {"files": 7, "root_cause": True})
+        self.assertEqual(d["chain"], [rl.candidate(S), rl.candidate(T)])
+        o = rl.outcome_row(11, "t1", S, "fail")
+        self.assertEqual(set(o), {"v", "type", "t", "task", "candidate", "outcome"})
+        self.assertEqual(rl.outcome_row(12, "t1", S, "done", rework=0)["rework"], 0)
+
+    def test_rejects_invalid_values(self):
+        cases = [
+            lambda: rl.candidate("claude-haiku-5-5 xhigh claude-code"),  # no @budget
+            lambda: rl.candidate("claude-haiku-5-5 xhigh codex-cli @aaaa00000001"),  # harness outside the list
+            lambda: rl.candidate("claude-haiku-5-5 xhigh claude-code @E:/work"),  # a path as budget
+            lambda: rl.dispatch_row(1, "t1", "bogus", S),  # kind outside the list
+            lambda: rl.dispatch_row(1, "E:/work/t1", "bounded", S),  # task names a path
+            lambda: rl.dispatch_row(1, "t1", "bounded", S, chain=[S, T, T]),  # chain longer than s -> t
+            lambda: rl.dispatch_row(1, "t1", "bounded", T, chain=[S]),  # dispatched candidate not in the chain
+            lambda: rl.dispatch_row(1, "t1", "bounded", S, files=True),  # bool is not a count
+            lambda: rl.dispatch_row(1, "t1", "bounded", S, root_cause="yes"),  # flag must be a bool
+            lambda: rl.outcome_row(1, "t1", S, "capped"),  # a capped round writes no row
+            lambda: rl.outcome_row(1, "t1", S, "done", rework=-1),
+        ]
+        for case in cases:
+            with self.subTest(case=case):
+                with self.assertRaises(ValueError):
+                    case()
+
+
+class Log(unittest.TestCase):
+    def test_round_trip_sorted_and_bad_lines_counted(self):
+        with tempfile.TemporaryDirectory() as d:
+            written = [rl.outcome_row(2, "t1", S, "fail"), rl.dispatch_row(1, "t1", "bounded", S)]
+            rl.append(written, d)
+            with open(rl.log_path(d), "a", encoding="utf-8") as f:
+                f.write("not json\n")
+                f.write('{"v": 2, "type": "dispatch"}\n')
+                f.write('{"v": 1, "type": "outcome", "t": 3, "task": "t1", "candidate": {"model": "m"}, "outcome": "done"}\n')
+            got, bad = rl.read_rows(d)
+            self.assertEqual(got, sorted(written, key=lambda r: r["t"]))
+            self.assertEqual(bad, 3)
+
+    def test_missing_log_reads_empty(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(rl.read_rows(d), ([], 0))
+
+
+class Attempts(unittest.TestCase):
+    def test_fail_then_escalate_is_two_attempts(self):
+        rows = [rl.dispatch_row(1, "t1", "bounded", S, chain=[S, T]), rl.outcome_row(2, "t1", S, "fail"),
+                rl.dispatch_row(3, "t1", "bounded", T, chain=[S, T]), rl.outcome_row(4, "t1", T, "done", rework=1)]
+        a = rl.attempts(rows)
+        self.assertEqual([(x["candidate"]["model"], x["outcome"], x["rework"]) for x in a],
+                         [("claude-haiku-5-5", "fail", None), ("claude-opus-5-5", "done", 1)])
+        self.assertEqual([x["kind"] for x in a], ["bounded", "bounded"])
+        self.assertEqual(rl.open_attempts(rows), [])
+
+    def test_repeat_dispatch_is_one_open_attempt(self):
+        rows = [rl.dispatch_row(1, "t1", "design", S), rl.dispatch_row(2, "t1", "design", S)]
+        a = rl.open_attempts(rows)
+        self.assertEqual((len(a), a[0]["n"], a[0]["t_open"]), (1, 2, 1.0))
+
+    def test_outcome_without_dispatch_is_a_closed_attempt(self):
+        a = rl.attempts([rl.outcome_row(5, "t9", S, "abandoned")])
+        self.assertEqual((a[0]["dispatch"], a[0]["kind"], a[0]["outcome"], a[0]["n"]), (None, None, "abandoned", 0))
+
+    def test_audit_shows_worker_activity_after_dispatch_only(self):
+        rows = [rl.dispatch_row(100, "open-late", "bounded", S), rl.dispatch_row(100, "open-quiet", "bounded", T),
+                rl.dispatch_row(100, "closed", "bounded", S), rl.outcome_row(120, "closed", S, "done")]
+        got = rl.audit(rl.open_attempts(rows), {"open-late": 150, "open-quiet": 90, "closed": 130})
+        self.assertEqual({x["task"]: x["last"] for x in got}, {"open-late": 150.0, "open-quiet": None})
+
+    def test_worker_activity_takes_last_time_per_task(self):
+        recs = [(100.0, "opus", "f1", (1,), 1.0, None), (150.0, "haiku", "f2", (1,), 1.0, None), (120.0, "opus", "f3", (1,), 1.0, None)]
+        sess = {"f1": {"task": "a"}, "f2": {"task": "a"}, "f3": {"task": None}}
+        with mock.patch.object(q, "load_usage", lambda since, **kw: (recs, sess)):
+            self.assertEqual(rl.worker_activity(0), {"a": 150.0})
+
+
+class TaskKind(unittest.TestCase):
+    def test_kind_with_task_line(self):
+        got = q.task_of("Role: implementer\nTask: r2-x\nKind: bounded\nPhase: plan\nbody")
+        self.assertEqual(got, {"task": "r2-x", "phase": "plan", "task_kind": "bounded", "task_src": "line"})
+
+    def test_crlf_brief(self):
+        self.assertEqual(q.task_of("Task: r2-x\r\nKind: research\r\n")["task_kind"], "research")
+
+    def test_kind_on_legacy_brief(self):
+        got = q.task_of("Role: researcher\nRead state/old-one.md first.\nKind: unknown")
+        self.assertEqual((got["task"], got["task_src"], got["task_kind"]), ("old-one", "legacy", "unknown"))
+
+    def test_placeholder_and_prose_are_no_kind(self):
+        self.assertIsNone(q.task_of("Task: x\nKind: <kind>")["task_kind"])
+        self.assertIsNone(q.task_of("Task: x\nKind: of the work is prose")["task_kind"])
+        self.assertIsNone(q.task_of("Task: x")["task_kind"])
+
+    def test_no_task_has_no_kind(self):
+        self.assertEqual(q.task_of("no brief here\nKind: bounded"), {"task": None, "phase": None, "task_kind": None, "task_src": "none"})
+
+
+class ByTaskKind(unittest.TestCase):
+    def sessions(self):
+        recs, sess = [], {}
+        for name, task, kind, usd in [("s1", "t-one", "bounded", 1.0), ("s2", "t-one", "bounded", 2.0), ("s3", "t-two", None, 3.0),
+                                      ("s4", "t-three", "research", 4.0), ("s5", "t-three", "design", 5.0)]:
+            sess[name] = {"task": task, "task_kind": kind, "phase": None, "task_src": "line", "machine": q.LOCAL, "child": True,
+                          "parent": None, "delegated": False, "id": name}
+            recs.append((1000.0, "opus", name, (1, 1, 1, 1, 1), usd, "aaaa00000001"))
+        return recs, sess
+
+    def test_kind_per_task(self):
+        recs, sess = self.sessions()
+        tasks, _ = qf.task_rows(recs, sess, {}, {})
+        self.assertEqual({d["task"]: d["kind"] for d in tasks}, {"t-one": "bounded", "t-two": None, "t-three": "mixed"})
+
+    def test_kind_column_in_text(self):
+        recs, sess = self.sessions()
+        tasks, un = qf.task_rows(recs, sess, {}, {})
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            qf.print_by_task(tasks, un, {"5h": {}, "7d": {}}, argparse.Namespace(exclude="other", window=1800, verbose=False), 15.0)
+        lines = buf.getvalue().splitlines()
+        self.assertEqual(next(x for x in lines if x.startswith("task ")).split()[1], "kind")
+        self.assertEqual({x.split()[0]: x.split()[1] for x in lines if x.startswith(("t-one", "t-two", "t-three"))},
+                         {"t-one": "bounded", "t-two": "-", "t-three": "mixed"})
+
+
+class Cli(unittest.TestCase):
+    def run_cli(self, state, *args):
+        return subprocess.run([sys.executable, "-I", os.path.join(SCRIPTS, "route_log.py"), "--state", state, *args],
+                              capture_output=True, text=True, encoding="utf-8", timeout=120)
+
+    def test_bare_run_prints_help_and_writes_nothing(self):
+        with tempfile.TemporaryDirectory() as d:
+            r = self.run_cli(d)
+            self.assertEqual(r.returncode, 2)
+            self.assertFalse(os.path.exists(rl.log_path(d)))
+
+    def test_dispatch_outcome_show_audit(self):
+        with tempfile.TemporaryDirectory() as d:
+            r = self.run_cli(d, "dispatch", "--task", "cli-t", "--kind", "bounded", "--candidate", S, "--files", "7")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("dispatch cli-t bounded", r.stdout)
+            r = self.run_cli(d, "outcome", "cli-t", "--outcome", "done", "--rework", "1")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            r = self.run_cli(d, "show")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("done", r.stdout)
+            self.assertIn("rework 1", r.stdout)
+            r = self.run_cli(d, "outcome", "cli-t", "--outcome", "done")  # no open attempt left
+            self.assertEqual(r.returncode, 2)
+            r = self.run_cli(d, "audit")  # nothing open: no transcript read
+            self.assertEqual((r.returncode, r.stdout.strip()), (0, "no open attempts"))
+
+    def test_bad_kind_is_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            r = self.run_cli(d, "dispatch", "--task", "x", "--kind", "bogus", "--candidate", S)
+            self.assertEqual(r.returncode, 2)
+            self.assertFalse(os.path.exists(rl.log_path(d)))
+
+
+if __name__ == "__main__":
+    unittest.main()
