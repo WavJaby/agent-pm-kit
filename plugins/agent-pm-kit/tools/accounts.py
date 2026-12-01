@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """Lists the CLI accounts, or starts claude under one of them.
 
-Accounts are the candidates of lib/account.mjs, the list usage_refresh.py polls: ~/.claude, each ~/.claude-* dir, the dirs in <state>/accounts.json.
+Accounts are the candidates of lib/account.mjs, the list usage_refresh.py polls: ~/.claude, each ~/.claude-* dir holding a .claude.json, the dirs in <state>/accounts.json.
 NAME is `default` for ~/.claude, else the dir name without `.claude-` (~/.claude-work -> work). An unknown or ambiguous NAME exits 2.
 `list` prints NAME, acct (12 hex of the account UUID, `-` without a login on record) and dir; read-only.
 `run NAME -- ARGS` starts claude with CLAUDE_CONFIG_DIR = the dir (removed for default) and ARGS; the session writes its transcripts into that dir.
@@ -127,6 +127,7 @@ def selftest():
         os.chmod(shim, 0o755)
         for p in dirs.values():
             os.makedirs(p)
+        login(os.path.join(dirs["work"], ".claude.json"), "uuid-work")  # a ~/.claude-* sibling counts only with its .claude.json
         login(os.path.join(d, ".claude.json"), "uuid-default")
         login(os.path.join(dirs["work"], ".claude.json"), "uuid-work")
         login(os.path.join(dirs["alt"], ".claude.json"), "uuid-alt")
@@ -163,6 +164,7 @@ def selftest():
         r = run("run", "nosuch")
         verdict("unknown NAME: exit 2, known names listed", r.returncode == 2 and "no account named" in r.stderr)
         os.makedirs(os.path.join(d, ".claude-default"))
+        login(os.path.join(d, ".claude-default", ".claude.json"), "uuid-dd")
         r = run("run", "default", "--dry-run")
         verdict("ambiguous NAME: exit 2, both dirs listed", r.returncode == 2 and "names 2 dirs" in r.stderr)
     return 1 if fails else 0

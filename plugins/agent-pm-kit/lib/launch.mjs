@@ -40,10 +40,14 @@ if (!target || !fs.existsSync(target)) {
   process.stderr.write(`agent-pm-kit: plugin root unknown or moved (${root || "no pointer"}); start a Claude session to refresh it\n`);
   process.exit(1);
 }
-let argv;
+let argv, env = process.env;
+const runTool = () => import(pathToFileURL(path.join(root, "lib", "run-tool.mjs")).href);
 if (runner === "node") argv = [process.execPath, target, ...args];
-else if (runner === "python") argv = (await import(pathToFileURL(path.join(root, "lib", "run-tool.mjs")).href)).toolArgv(target, args);
-else argv = ["sh", target, ...args];
-const r = spawnSync(argv[0], argv.slice(1), { stdio: "inherit" });
+else if (runner === "python") argv = (await runTool()).toolArgv(target, args);
+else { // sh scripts start Python tools too: hand them the uv run-tool.mjs resolves (tools.json, then PATH), so one rule finds uv under a minimal PATH (GUI git clients, jobs)
+  argv = ["sh", target, ...args];
+  env = { ...env, AGENT_PM_KIT_UV: (await runTool()).uv() };
+}
+const r = spawnSync(argv[0], argv.slice(1), { stdio: "inherit", env });
 if (r.error) process.stderr.write(`agent-pm-kit: ${argv[0]}: ${r.error.message}\n`);
 process.exit(r.status ?? 1);

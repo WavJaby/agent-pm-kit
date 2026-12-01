@@ -114,6 +114,62 @@ test("tick: failed send logged, retried next tick", () => withHome(({ run, t3, c
   assert.notEqual(readReg().sent_for, null);
 }));
 
+const userCfg = (state, o) => { fs.mkdirSync(path.join(state, "delegation-orchestrator"), { recursive: true }); fs.writeFileSync(path.join(state, "delegation-orchestrator", "config.json"), JSON.stringify(o)); };
+
+test("tick: auto-disarm after keepalive.max_idle_wakes wakes with only the wakes' own turns; another turn restarts the count (#5)", () => withHome(({ state, run, t3, calls, reg, readReg, patchReg, stop, log }) => {
+  userCfg(state, { "keepalive.max_idle_wakes": 2 });
+  assert.equal(run(["arm", SID, THREAD], { T3CODE_CLI_PATH: t3 }).rc, 0);
+  patchReg({ armed_at: now() - IDLE - 200 });
+  run(["tick"]);
+  assert.equal(readReg().wakes, 1);
+  // the wake's own turn ended 30 s after the send, then idle again: shift the send back so the stretch is due now
+  let k = 0; // each turn end a distinct second after armed_at: an equal base reads as the stretch already woken
+  const wakeTurn = () => { const t = now() - IDLE - 100 + 10 * ++k; patchReg({ sent_at: t - 30 }); stop(t); };
+  wakeTurn();
+  run(["tick"]);
+  assert.deepEqual([calls().length, readReg().wakes], [2, 2]);
+  wakeTurn();
+  run(["tick"]);
+  assert.equal(calls().length, 2); // third wake not sent
+  assert.equal(fs.existsSync(reg), false);
+  assert.match(log().at(-1), new RegExp(`${SID} disarmed: 2 idle wakes .*keepalive\\.max_idle_wakes`));
+
+  assert.equal(run(["arm", SID, THREAD], { T3CODE_CLI_PATH: t3 }).rc, 0);
+  patchReg({ armed_at: now() - IDLE - 200 });
+  run(["tick"]);
+  wakeTurn();
+  run(["tick"]);
+  assert.equal(readReg().wakes, 2);
+  const t = now() - IDLE - 100 + 10 * ++k; patchReg({ sent_at: t - 3600 }); stop(t); // a turn ended an hour after the send: not the wake's own
+  run(["tick"]);
+  assert.deepEqual([calls().length, readReg().wakes], [5, 1]);
+}));
+
+test("tick: registration dropped after keepalive.max_failed_sends failed sends in a row, one line says so (#5)", () => withHome(({ state, run, t3, calls, reg, readReg, patchReg, setRc, log }) => {
+  userCfg(state, { "keepalive.max_failed_sends": 2 });
+  assert.equal(run(["arm", SID, THREAD], { T3CODE_CLI_PATH: t3 }).rc, 0);
+  patchReg({ armed_at: now() - IDLE - 60 });
+  setRc(3);
+  run(["tick"]);
+  assert.equal(readReg().fails, 1);
+  run(["tick"]);
+  assert.equal(fs.existsSync(reg), false);
+  run(["tick"]);
+  assert.equal(calls().length, 2);
+  assert.equal(log().length, 3);
+  assert.match(log()[2], new RegExp(`${SID} dropped: 2 failed sends in a row \\(keepalive\\.max_failed_sends\\)`));
+}));
+
+test("tick.log rotates once large: tick.log.1 holds the old lines (#5)", () => withHome(({ state, run, t3, patchReg, log }) => {
+  assert.equal(run(["arm", SID, THREAD], { T3CODE_CLI_PATH: t3 }).rc, 0);
+  const f = path.join(state, "keepalive", "tick.log"), big = "x".repeat(1 << 20) + "\n";
+  fs.writeFileSync(f, big);
+  patchReg({ armed_at: now() - IDLE - 5 });
+  run(["tick"]);
+  assert.equal(fs.readFileSync(f + ".1", "utf8"), big);
+  assert.equal(log().length, 1);
+}));
+
 test("tick: a re-arm or disarm during the send wins: no sent_for over the newer registration, no registration recreated", () => withHome(({ t3, reg, run, readReg, patchReg }) => {
   assert.equal(run(["arm", SID, THREAD], { T3CODE_CLI_PATH: t3 }).rc, 0);
   // stand-in t3 whose `thread send` changes the registration the way a concurrent arm / disarm would

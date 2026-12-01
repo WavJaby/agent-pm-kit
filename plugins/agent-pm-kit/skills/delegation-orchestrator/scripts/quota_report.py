@@ -1,4 +1,5 @@
 # /// script
+# requires-python = ">=3.11"
 # dependencies = ["numpy"]
 # ///
 """Writes a self-contained HTML quota report of every platform: used %, spend, %/$ fits.

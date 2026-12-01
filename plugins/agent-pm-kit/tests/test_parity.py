@@ -46,6 +46,8 @@ class Parity(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             for sub in (".claude", ".claude-x", os.path.join("elsewhere", ".claude-y"), os.path.join(".agent-pm-kit")):
                 os.makedirs(os.path.join(d, sub))
+            open(os.path.join(d, ".claude-x", ".claude.json"), "w").close()  # a ~/.claude-* sibling counts only with it
+            os.makedirs(os.path.join(d, ".claude-mem"))  # another tool's data dir on the prefix: skipped
             open(os.path.join(d, ".claude-file"), "w").close()  # not a directory: skipped
             with open(os.path.join(d, ".agent-pm-kit", "accounts.json"), "w", encoding="utf-8") as f:
                 json.dump({"dirs": [os.path.join(d, "elsewhere", ".claude-y"), os.path.join(d, ".claude")]}, f)  # the last one repeats the default
@@ -187,7 +189,7 @@ class SkillText(unittest.TestCase):
     DOCS = ("SKILL.md", os.path.join("references", "measurements.md"), os.path.join("references", "quota-report-cache.md"), *BINDINGS)
     NOT_PLUGIN = {"CLAUDE.md", "HANDOFF.md", "SKILL.md"}  # the user's or project's files, or the doc itself
     # synthetic acct keys of the selftests (fixed fixtures, and sha256("uuid-default")[:12] of fake_claude.py)
-    SYNTHETIC_ACCTS = {"444455556666", "aaaa00000001", "bbbb00000002", "cccc00000003", "dddd00000004", "eeee00000005", "7bc0261905eb"}
+    SYNTHETIC_ACCTS = {"444455556666", "aaaa00000001", "aaaa00000006", "bbbb00000002", "cccc00000003", "dddd00000004", "eeee00000005", "7bc0261905eb"}
     PATH = re.compile(r"(~/|<)?(\$\{CLAUDE_PLUGIN_ROOT\}/)?((?:[\w.-]+/)*[\w-]+\.(?:py|mjs|md))\b")
 
     def files(self):
@@ -241,6 +243,26 @@ class SkillText(unittest.TestCase):
         for p, _ in self.files():
             with self.subTest(file=p):
                 self.assertNotEqual(os.path.basename(p).lower(), "claude.md")
+
+
+class ScriptHeaders(unittest.TestCase):
+    def test_requires_python(self):
+        # uv picks any interpreter a header allows: without the floor a 3.10 may run a script and fail on syntax/stdlib (#4). 3.11 = README minimum = CI matrix floor.
+        roots = [ROOT, os.path.join(ROOT, "..", "..", "tools")]  # plugin + repo tools/ (absent in an installed copy)
+        seen = 0
+        for top in roots:
+            for d, _, files in os.walk(top):
+                for n in files:
+                    if not n.endswith(".py"):
+                        continue
+                    p = os.path.join(d, n)
+                    with open(p, encoding="utf-8") as f:
+                        m = re.search(r"^# /// script\s*$(.*?)^# ///\s*$", f.read(), re.M | re.S)
+                    if m:
+                        seen += 1
+                        with self.subTest(file=p):
+                            self.assertRegex(m.group(1), r'(?m)^# requires-python = ">=3\.11"\s*$')
+        self.assertGreater(seen, 5)
 
 
 if __name__ == "__main__":

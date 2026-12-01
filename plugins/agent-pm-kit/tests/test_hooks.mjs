@@ -6,6 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { NAME } from "../lib/paths.mjs";
+import { isBrief } from "../hooks/sticky.mjs";
 import { PLUGIN, SID, hook, rows, startPayload, stopPayload, withHome } from "./harness.mjs";
 
 const KEY = "7bc0261905eb"; // sha256("uuid-default")[:12], independent implementation (hashlib)
@@ -60,6 +61,18 @@ test("session-note: PM by default, Worker for a subagent or a brief, English hea
   write("t.jsonl", JSON.stringify({ type: "user", message: { content: "Role: implementer\nTask: x" } }) + "\n");
   assert.match(ctx(startPayload(home, "compact")), /for the Worker/);
   assert.doesNotMatch(pm + ctx(startPayload(home, "startup", { agent_id: "a1" })), /[　-鿿]/);
+}));
+
+test("isBrief: only the kit's dispatch shapes (T3 wrapper sentence, exact Role: line) mark a Worker; a person's 'Act as the ...' / 'Role:' prose stays PM (#1)", () => withHome(({ home, run, write }) => {
+  for (const t of ["Act as the implementer sub-agent for this task.\n\nRole: implementer\nTask: x", "Act as the test sub-agent for this task.\r\n\r\nsay hi", "Role: reviewer\nTask: x", "  Role: tester", "Role: designer \r\nTask: y"])
+    assert.equal(isBrief(t), true, t);
+  for (const t of ["Act as the reviewer for this repo and tell me what is wrong with it.", "Act as the PM.", "Act as the implementer sub-agent for this task and also fix X", "Role: you are my reviewer", "Role: implementer of the new parser\nok", "Role:implementer", "role: implementer", "hello\nRole: implementer"])
+    assert.equal(isBrief(t), false, t);
+  const who = () => JSON.parse(run(hook("session-note.mjs"), [], { input: startPayload(home, "compact") }).out).hookSpecificOutput.additionalContext;
+  write("t.jsonl", JSON.stringify({ type: "user", message: { content: "Act as the reviewer for this repo and tell me what is wrong with it." } }) + "\n");
+  assert.match(who(), /for the PM/);
+  write("t.jsonl", JSON.stringify({ type: "user", message: { content: "Act as the reviewer sub-agent for this task.\n\nRole: reviewer\nTask: x" } }) + "\n");
+  assert.match(who(), /for the Worker/);
 }));
 
 test("bootstrap: pointer + launcher written, unchanged bytes not rewritten, stale ones replaced", () => withHome(({ state, run }) => {

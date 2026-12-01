@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // The pre-commit gate end to end: git -> shim -> launcher -> root pointer -> skills/project-docs/hooks/pre-commit. Throwaway home and repo; the real home is never touched.
-// Without uv on PATH the gate refuses (exit 1, names uv); the first test needs uv and skips without it.
+// Without uv (tools.json "uv", then PATH) the gate refuses (exit 1, names uv); the first test needs uv and skips without it.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -53,6 +53,7 @@ test("pre-commit gate runs the plugin root the pointer names", { skip: HAS_UV ? 
     const a = git("commit", "-m", "a");
     assert.notEqual(a.status, 0, a.out);
     assert.match(a.out, /tools missing at .*plugin-a/);
+    assert.doesNotMatch(a.out, /no-verify/); // rules/git.md: never suggest skipping the gate
 
     // Session start in B moves the pointer; the same shim now runs B's gate and it passes.
     assert.equal(boot(rootB).status, 0);
@@ -75,9 +76,11 @@ test("pre-commit gate runs the plugin root the pointer names", { skip: HAS_UV ? 
 // Node's dir first (the shim runs `node`), then PATH minus every directory that holds uv: the gate must refuse, not pass unrun.
 const NO_UV_PATH = [path.dirname(process.execPath), ...(process.env.PATH ?? "").split(path.delimiter)
   .filter((d) => d && !["uv", "uv.exe"].some((f) => fs.existsSync(path.join(d, f))))].join(path.delimiter);
+const UV_PATH = (process.env.PATH ?? "").split(path.delimiter).flatMap((d) => ["uv.exe", "uv"].map((f) => path.join(d, f))).find((f) => isFile(f));
+function isFile(f) { try { return fs.statSync(f).isFile(); } catch { return false; } }
 const UV_GONE = spawnSync("uv", ["--version"], { env: { ...process.env, PATH: NO_UV_PATH } }).status !== 0;
 
-test("pre-commit gate refuses, naming uv, when uv is not on PATH", { skip: UV_GONE ? false : "uv still reachable without its directory" }, () => {
+test("pre-commit gate refuses, naming uv, when uv is neither in tools.json nor on PATH; with tools.json naming uv it runs (#8)", { skip: UV_GONE ? false : "uv still reachable without its directory" }, () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "agent-pm-kit-gate-"));
   try {
     const home = path.join(tmp, "home");
@@ -96,7 +99,16 @@ test("pre-commit gate refuses, naming uv, when uv is not on PATH", { skip: UV_GO
 
     const c = run("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-m", "a"], repo, { ...env, PATH: NO_UV_PATH });
     assert.notEqual(c.status, 0, c.out);
-    assert.match(c.out, /pre-commit: uv not on PATH/);
+    assert.match(c.out, /pre-commit: uv not found .*tools\.json/);
+    assert.doesNotMatch(c.out, /no-verify/); // rules/git.md: never suggest skipping the gate
+
+    // tools.json records uv (schedule.py install does): same reduced PATH, the gate finds uv there, as lib/run-tool.mjs does
+    if (UV_PATH) {
+      fs.writeFileSync(path.join(home, ".agent-pm-kit", "tools.json"), JSON.stringify({ uv: UV_PATH }));
+      const d = run("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-m", "a"], repo, { ...env, PATH: NO_UV_PATH });
+      assert.equal(d.status, 0, d.out);
+      assert.match(d.out, /no unextracted markers/);
+    }
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

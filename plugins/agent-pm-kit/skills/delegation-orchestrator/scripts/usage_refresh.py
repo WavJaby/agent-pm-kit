@@ -211,6 +211,7 @@ def selftest():
         for k in ("default", "x"):
             os.makedirs(dirs[k])
             write_json(os.path.join(d if k == "default" else dirs[k], ".claude.json"), {"oauthAccount": {"accountUuid": "uuid-" + k}})
+        write_json(os.path.join(dirs["empty"], ".claude.json"), {})  # CLI started there, never logged in: a candidate without a key
 
         def mode(k, m):
             write_json(os.path.join(dirs[k], "fake.json"), {"mode": m})

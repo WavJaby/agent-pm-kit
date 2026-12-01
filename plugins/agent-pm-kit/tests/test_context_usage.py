@@ -34,6 +34,8 @@ def write_transcript(path, tokens, mtime):
 
 def write_settings(cfg, window):
     os.makedirs(cfg, exist_ok=True)
+    with open(os.path.join(cfg, ".claude.json"), "w", encoding="utf-8") as f:  # what makes a ~/.claude-* sibling a config dir (lib/account.mjs candidates)
+        f.write("{}")
     with open(os.path.join(cfg, "settings.json"), "w", encoding="utf-8") as f:
         json.dump({"modelSettings": {MODEL: {"autoCompactWindow": window}}}, f)
 

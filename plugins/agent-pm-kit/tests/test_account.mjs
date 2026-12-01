@@ -50,7 +50,10 @@ test("no login or broken state file: acct null", () => withHome(({ write, run })
 }));
 
 test("candidates: default first, siblings without credentials, listed dirs; files, duplicates, absent dropped", () => withHome(({ home, write, run }) => {
-  for (const d of [".claude", ".claude-b", ".claude-a", "extra"]) fs.mkdirSync(path.join(home, d));
+  for (const d of [".claude", ".claude-b", ".claude-a", "extra", ".claude-mem"]) fs.mkdirSync(path.join(home, d));
+  for (const d of [".claude-a", ".claude-b"]) write(`${d}/.claude.json`, {}); // first CLI start writes it, login or not
+  write(".claude-mem/settings.json", {}); // shaped like claude-mem's data dir: its own settings.json + .env, no .claude.json -> not an account (#2)
+  write(".claude-mem/.env", "X=1\n");
   write(".claude-file", "x");
   fs.symlinkSync(path.join(home, ".claude-a"), path.join(home, ".claude-z"), "junction");
   write(`.${NAME}/accounts.json`, { dirs: [path.join(home, "extra"), path.join(home, ".claude"), path.join(home, "absent")] });

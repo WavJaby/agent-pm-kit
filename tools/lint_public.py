@@ -17,7 +17,7 @@ PATTERNS = {
     "token": re.compile(r"\b(?:sk-ant-|ghp_|github_pat_|xox[bp]-)[\w-]{10,}"),
 }
 # synthetic values of the tests, exact
-ALLOWED = {"7bc0261905eb", "aaaa00000001", "bbbb00000002", "cccc00000003", "dddd00000004", "eeee00000005", "0e69b4ff-1111-4222-8333-444455556666"}
+ALLOWED = {"7bc0261905eb", "aaaa00000001", "aaaa00000006", "bbbb00000002", "cccc00000003", "dddd00000004", "eeee00000005", "0e69b4ff-1111-4222-8333-444455556666"}
 
 
 def git(*args):

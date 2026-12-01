@@ -1,4 +1,5 @@
 # /// script
+# requires-python = ">=3.11"
 # dependencies = ["numpy"]
 # ///
 """Fits quota percent per API-dollar per model family; prints %/$ and $/%.

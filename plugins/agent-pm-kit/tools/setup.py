@@ -616,6 +616,11 @@ def restore_links(d, m):
 
 # ---- report
 
+def name_re(n):
+    """Whole-token, case-insensitive match of a name: the one rule redactor() applies and its selftest checks. Host `Mac` matches `Mac`, not inside `macOS`."""
+    return re.compile(r"(?<![\w-])" + re.escape(n) + r"(?![\w-])", re.I)
+
+
 def redactor():
     """-> f(text) replacing everything that identifies the machine or the person."""
     home = os.path.expanduser("~")
@@ -643,7 +648,7 @@ def redactor():
         for p, r in pats:
             text = p.sub(r, text)
         for n in names:
-            text = re.sub(r"(?<![\w-])" + re.escape(n) + r"(?![\w-])", "<name>", text, flags=re.I)
+            text = name_re(n).sub("<name>", text)
         return text
     return f
 
@@ -842,7 +847,7 @@ def links_home(home, case):
     state = os.path.join(home, "." + NAME)
     write_bytes(os.path.join(state, "root"), PLUGIN_ROOT.encode("utf-8"))
     shutil.copy2(os.path.join(PLUGIN_ROOT, "lib", "launch.mjs"), os.path.join(state, "launch.mjs"))
-    os.makedirs(M)
+    write_bytes(os.path.join(M, ".claude.json"), b"{}")  # what makes a ~/.claude-* sibling a config dir (lib/account.mjs candidates)
     if case == "differs":
         write_bytes(os.path.join(M, "CLAUDE.md"), own["CLAUDE.md"])  # same bytes: identical
         write_bytes(os.path.join(M, "settings.json"), b'{"model": "y"}\n')
@@ -1071,13 +1076,23 @@ def selftest():
         ok(r.returncode == 0 and "PASS fake" in rep and "## Probes" in rep, f"report rc {r.returncode}: {r.stderr[-300:]}")
         ok("~/mark" in rep, "report: home not replaced by ~ (the generic patterns alone leave ~/<temp dirs>)")
         ok(all(m in rep for m in ("<email>", "<hex>", "<uuid>", "<token>")), "report: a synthetic value did not reach the report, the checks below prove nothing")
-        for bad in (home, home.replace("\\", "/"), os.path.basename(home), "a.b@example", "7bc0261905eb", "0e69b4ff-1111", "sk-" + "ant-", platform.node()):
+        for bad in (home, home.replace("\\", "/"), "a.b@example", "7bc0261905eb", "0e69b4ff-1111", "sk-" + "ant-"):
             ok(bad.lower() not in rep.lower(), f"report holds {bad!r}")
+        for n in (os.path.basename(home), platform.node()):  # names: the redactor's whole-token rule, so host `Mac` vs `macOS` is no leak
+            ok(not name_re(n).search(rep), f"report holds name {n!r}")
         crash = os.path.join(home, "crash.py")
         with open(crash, "w", encoding="utf-8") as f:
             f.write("print('PASS part one')\n1/0\n")
         r = subprocess.run([sys.executable, "-I", os.path.abspath(__file__), "report", "--fake-check", crash], env=env, capture_output=True, text=True, encoding="utf-8")
         ok("| fake | 1 |" in r.stdout and "ZeroDivisionError" in r.stdout and "PASS part one" not in r.stdout, f"report: crash after a PASS line shown as {r.stdout!r}")
+        real_node = platform.node
+        platform.node = lambda: "Mac"  # short host name that is also a prefix of ordinary report text
+        try:
+            red_mac = redactor()("macOS 15 on Mac (mac); host=MAC.")
+        finally:
+            platform.node = real_node
+        ok(red_mac == "macOS 15 on <name> (<name>); host=<name>.", f"host Mac: whole tokens only -> {red_mac!r}")
+        ok(not name_re("Mac").search("macOS 15 / Darwin"), "host Mac: 'macOS' read as a leak")
         red = redactor()
         for s in ("C:\\" + "Users\\someone\\x", "/" + "home/someone/x", "/" + "Users/someone/x", "x@" + "y.io"):
             ok("someone" not in red(s) and "y.io" not in red(s), f"redact {s!r} -> {red(s)!r}")

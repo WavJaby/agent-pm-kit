@@ -1,4 +1,5 @@
 # /// script
+# requires-python = ">=3.11"
 # dependencies = ["numpy"]
 # ///
 """Per-interval 5h-quota %/$ per account; --rate: 5h-per-7d exchange rate and end-of-week burst check.

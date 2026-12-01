@@ -49,11 +49,18 @@ export function describe(configDir) {
 /** Account of this process. */
 export const current = (env = process.env) => describe(env.CLAUDE_CONFIG_DIR || null);
 
-/** ~/.claude, each ~/.claude-* dir, dirs listed in accounts.json ("dirs"); one entry per real directory, the default first. */
+// A ~/.claude-* sibling counts only with <dir>/.claude.json: the CLI writes it on its first start under CLAUDE_CONFIG_DIR, before any login -> a fresh second account has it,
+// while other tools' data dirs on the same prefix (~/.claude-mem) never do. settings.json / projects/ are no evidence: absent in a fresh dir, and claude-mem keeps its own settings.json (+ .env) in ~/.claude-mem.
+// Dirs listed in accounts.json are explicit and skip this test.
+const isConfigDir = (dir) => {
+  try { return fs.statSync(path.join(dir, ".claude.json")).isFile(); } catch { return false; }
+};
+
+/** ~/.claude, each ~/.claude-* dir holding a .claude.json, dirs listed in accounts.json ("dirs"); one entry per real directory, the default first. */
 export function candidates() {
   const h = home();
   const listed = readJson(accountsFile())?.dirs;
-  const extra = fs.readdirSync(h).filter((n) => n.startsWith(".claude-")).sort().map((n) => path.join(h, n));
+  const extra = fs.readdirSync(h).filter((n) => n.startsWith(PREFIX)).sort().map((n) => path.join(h, n)).filter(isConfigDir);
   const seen = new Set();
   const out = [];
   for (const dir of [null, ...extra, ...(Array.isArray(listed) ? listed : [])]) {

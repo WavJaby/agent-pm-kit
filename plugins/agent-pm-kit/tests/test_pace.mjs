@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { diff, line, summarize } from "../hooks/pace.mjs";
 import { SID, hook, withHome } from "./harness.mjs";
 
-// context_usage.py --state parent line (its format: parent <sid> ctx <N>K (written <age> ago) band: <rule>) and quota_status.py account lines (<acct6> <mode> ... used5 N used7 N; indented "forecast <5h|7d> <state>: <text>" line).
+// context_usage.py --state parent line (its format: parent <sid> ctx <N>K (written <age> ago) band: <rule>) and quota_status.py account lines (<acct key, 12 hex, or ?> <mode> ... used5 N used7 N; indented "forecast <5h|7d> <state>: <text>" line).
 const CTX = `parent ${SID} ctx 45K (written 2 min ago) band: under 50 % (fixture rule)\nchild none written in the window`;
 const QUOTA = [
   "0123ab Normal (fixture) plan Max policy x: used5 12 used7 34 linear 1.0 ahead -0.5",
@@ -24,6 +24,21 @@ test("summarize: ctx, band, one entry per account with its 7d forecast and stale
   assert.deepEqual(s.accts["0123ab"], { mode: "Normal", use: "5h 12% 7d 34%", fc7: "lasts to the reset (about 80% then)", st7: "lasts", stale: false });
   assert.deepEqual(s.accts["4567cd"], { mode: "Stop", use: "5h 100% 7d 80%", fc7: "", st7: "", stale: true });
   assert.deepEqual(summarize("", ""), { ctx: "?", band: "context_usage gave no parent line", accts: {} });
+});
+
+test("summarize: full account keys sharing a 6-char prefix stay apart; an unkeyed `?` account keeps its own forecast (#7)", () => {
+  const q = [
+    "aaaa00000001 Normal (fixture) plan Max policy x: used5 1 used7 2 linear 1.0 ahead -0.5",
+    "  forecast 7d lasts: lasts A",
+    "aaaa00000006 Savings (fixture) plan Max policy x: used5 3 used7 4 linear 1.0 ahead +9.0",
+    "  forecast 7d out: runs out B",
+    "? Stop (fixture) plan unknown policy y: used5 5 used7 6 linear 1.0 ahead +1.0",
+    "  forecast 7d full: used up C",
+  ].join("\n");
+  const s = summarize(CTX, q);
+  assert.deepEqual(Object.keys(s.accts), ["aaaa00000001", "aaaa00000006", "?"]);
+  assert.deepEqual([s.accts["aaaa00000001"].fc7, s.accts["aaaa00000006"].fc7, s.accts["?"].fc7], ["lasts A", "runs out B", "used up C"]);
+  assert.deepEqual(diff(s, summarize(CTX, q.replace("Savings", "Normal"))).filter((l) => l.includes("mode")).map((l) => l.split(":")[0]), ["CHANGE aaaa00000006 mode Savings -> Normal"]);
 });
 
 test("line: names each account, its runs-out forecast and a stale reading; no accounts -> no quota reading", () => {

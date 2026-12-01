@@ -1,4 +1,5 @@
 # /// script
+# requires-python = ">=3.11"
 # dependencies = ["numpy"]
 # ///
 """Checks a generated quota report: chart slots rendered by a headless browser, and server-side tables.
@@ -1879,7 +1880,7 @@ def _selftest_blocks():
     wins = {a.get("data-acct"): stamp_of(a)["wins"] for a, _ in slot_list(mini_dom(rows, rows[-1]["t"] + 600)) if a.get("data-slot") == "quota-used5"}
     ok3 = wins == {SYN_A: 1, SYN_B: 1}
     print(f"{'PASS' if ok3 else 'FAIL'} synthetic chart: step-line windows per account {wins} (expect 1 each: interleaving is no window boundary)")
-    return bad + (not ok) + (not ok2) + (not ok3) + plan_selftest() + icons_selftest() + samples_selftest() + other_client_selftest(rows) + attribution_selftest() + robust_selftest() + page_selftest(rows) + est_selftest() + kind_selftest() + batch_selftest() + cache_selftest() + key_scope_selftest() + fable_selftest() + forecast_selftest() + fc_line_selftest() + layout_selftest() + bars_selftest() + controls_selftest() + table_selftest() + conv_few_selftest() + conv_bars_selftest() + conv_filter_selftest() + meter_tick_selftest() + title_selftest() + marks_selftest(rows) + axis_selftest() + trend_ratio_selftest() + task_selftest() + check_codex() + codex_archived_selftest() + free_selftest() + platforms_selftest({}) + platforms_selftest(SYNTH_PRICE) + unpriced_selftest() + t3_absent_selftest() + rollout_cache_selftest() + browser_probe_selftest() + len(RENDER_ERRORS)
+    return bad + (not ok) + (not ok2) + (not ok3) + plan_selftest() + icons_selftest() + samples_selftest() + other_client_selftest(rows) + attribution_selftest() + robust_selftest() + page_selftest(rows) + est_selftest() + kind_selftest() + batch_selftest() + cache_selftest() + key_scope_selftest() + fable_selftest() + forecast_selftest() + fc_line_selftest() + layout_selftest() + bars_selftest() + controls_selftest() + table_selftest() + conv_few_selftest() + conv_bars_selftest() + conv_filter_selftest() + meter_tick_selftest() + status_keys_selftest() + title_selftest() + marks_selftest(rows) + axis_selftest() + trend_ratio_selftest() + task_selftest() + check_codex() + codex_archived_selftest() + free_selftest() + platforms_selftest({}) + platforms_selftest(SYNTH_PRICE) + unpriced_selftest() + t3_absent_selftest() + rollout_cache_selftest() + browser_probe_selftest() + len(RENDER_ERRORS)
 
 
 def has_trend(attrs, body):
@@ -1931,6 +1932,7 @@ def attribution_selftest():
         open(sa, "w").write("\n".join(json.dumps(r) for r in ({"t": 1, "session_id": "s-a", "acct": SYN_A, "cfg": ".claude"}, {"t": 1, "session_id": "s-b", "acct": SYN_B, "cfg": ".claude-x"})))
         open(ul, "w").write("")
         os.makedirs(os.path.join(d, ".claude-x"))
+        open(os.path.join(d, ".claude-x", ".claude.json"), "w").write("{}")  # what makes a ~/.claude-* sibling a config dir (lib/account.mjs candidates)
         open(os.path.join(d, ".claude-x", "history.jsonl"), "w").write(json.dumps({"sessionId": "s-h"}))
         res, default = q.account_map(log=sa, home=d, samples=ul)
         after, before = q.ACCT_CUTOFF + 60, q.ACCT_CUTOFF - 60
@@ -3557,6 +3559,23 @@ def conv_bars_selftest():
     ok = ok_a and ok_b and all(caught.values())
     print(f"{'PASS' if ok else 'FAIL'} conv bars selftest: fold+18 pass {ok_a}, unpriced+nopct pass {ok_b}, breaks caught {sum(caught.values())}/{len(caught)} ({[k for k, v in caught.items() if not v]})")
     return int(not ok)
+
+
+def status_keys_selftest():
+    """quota_status.py prints each account under its full key: two keys sharing a 6-char prefix give two lines (the pace hook keys on that token). -> 1 on FAIL."""
+    now = int(datetime.now(timezone.utc).timestamp())
+    keys = ["aaaa00000001", "aaaa00000006"]
+    with tempfile.TemporaryDirectory() as home:
+        os.makedirs(os.path.join(home, "." + _paths.NAME))
+        with open(os.path.join(home, "." + _paths.NAME, "usage-log.jsonl"), "w", encoding="utf-8") as f:
+            for i, k in enumerate(keys):
+                for dt in (7200, 0):
+                    f.write(json.dumps({"t": now - dt, "acct": k, "used5": 10 + i, "reset5": now + 3600, "used7": 20 + i - dt // 3600, "reset": now + 3 * 86400}) + "\n")
+        r = subprocess.run([sys.executable, "-I", os.path.join(os.path.dirname(os.path.abspath(__file__)), "quota_status.py")], env={**os.environ, "HOME": home, "USERPROFILE": home}, capture_output=True, text=True, encoding="utf-8")
+    heads = [l.split(" ", 1)[0] for l in r.stdout.splitlines() if l and not l.startswith(" ")]
+    good = sorted(heads) == sorted(keys)
+    print(f"{'PASS' if good else 'FAIL'} quota_status: full account keys, prefix-sharing accounts kept apart ({heads}; rc {r.returncode}{'; ' + r.stderr[-200:] if not good else ''})")
+    return 0 if good else 1
 
 
 def meter_tick_selftest():

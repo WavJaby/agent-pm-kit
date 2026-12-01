@@ -125,5 +125,5 @@ def account_entries(home=HOME):
 
 
 def config_dirs(home=HOME):
-    """-> config dir of every account: ~/.claude, each ~/.claude-* dir, accounts.json "dirs" (lib/account.mjs candidates, the one discovery). A fresh list per call."""
+    """-> config dir of every account: ~/.claude, each ~/.claude-* dir holding a .claude.json, accounts.json "dirs" (lib/account.mjs candidates, the one discovery). A fresh list per call."""
     return [c["dir"] for c in account_entries(home)]

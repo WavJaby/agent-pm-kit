@@ -74,7 +74,8 @@ export function summarize(ctxText, quotaText) {
   const accts = {};
   let cur;
   for (const l of quotaText.split("\n")) {
-    const h = l.match(/^(\w{6})\w* (Stop|Savings|Sprint|Normal)\b.*?used5 (\d+) used7 (\d+)/);
+    // account = quota_status's full key (12 hex) or `?` for one without a key: a prefix would merge two accounts that share it
+    const h = l.match(/^(\S+) (Stop|Savings|Sprint|Normal)\b.*?used5 (\d+) used7 (\d+)/);
     if (h) {
       cur = accts[h[1]] = { mode: h[2], use: `5h ${h[3]}% 7d ${h[4]}%`, fc7: "", st7: "", stale: /stale/i.test(l) };
       continue;

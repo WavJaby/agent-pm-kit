@@ -15,12 +15,14 @@ export function sticky(hook, role, note, { oneline = false } = {}) {
 
 // T3 thread id of a delegated task: the only role signal at SessionStart(startup), before the transcript holds any prompt.
 const DELEGATED_THREAD = /^thread:delegated-task:/;
-// T3's delegate wrapper puts this sentence first and the brief's `Role:` line third; a brief sent without the wrapper starts with `Role:`.
-const WRAPPER_HEAD = "Act as the";
+// Brief signals = exactly what the kit's own dispatch paths write, never a bare prefix a person may type ("Act as the reviewer and ...", "Role: ..." in prose):
+// T3's delegate wrapper opens with the sentence below on its own paragraph (same pattern as quota_lib.T3_ROLE_PREAMBLE_RE); a brief sent without the wrapper opens with a `Role: <role>` line naming one of the five worker roles.
+const WRAPPER_HEAD = /^Act as the \S+ sub-agent for this task\.(\r?\n|$)/;
+const ROLE_LINE = /^Role: (implementer|researcher|designer|reviewer|tester)[ \t]*(\r?\n|$)/;
 
 export function isBrief(prompt) {
   const t = prompt.trimStart();
-  return t.startsWith("Role:") || t.startsWith(WRAPPER_HEAD);
+  return WRAPPER_HEAD.test(t) || ROLE_LINE.test(t);
 }
 
 // T3 sender line that Codex keeps in a delegated first prompt: `[T3 Code: the agent in T3 thread "<id>" sent this message, not the user.]`.

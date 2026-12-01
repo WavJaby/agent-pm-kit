@@ -273,6 +273,8 @@ UNIT = {
     "_k": lambda v: rf"(?<![\w.]){v} ?[kK]\b",
     "_intervals": lambda v: rf"(?<![\w.]){v} (?:new )?intervals",
     "_pts": lambda v: rf"(?:[≥>]=? ?{v}(?![\w.]?\d)|(?<![\w.]){v} points)",
+    "_wakes": lambda v: rf"(?<![\w.]){v} (?:\w+ )?wakes",
+    "_sends": lambda v: rf"(?<![\w.]){v} (?:\w+ )?(?:sends|attempts)",
 }
 
 
