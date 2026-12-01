@@ -6,7 +6,8 @@ The skill (skills/setup/SKILL.md) asks the user; this tool only does what a choi
 `backup`: copies <config>/CLAUDE.md + settings.json into <state>/backup/<time>/ with manifest.json (which existed); prints the dir. `restore DIR`: puts them back byte-identical, removes those that did not exist.
 `compare`: JSON row per rule section (rules/*.md, split at headings): new | same (every line already in the user's CLAUDE.md) | differs (same heading or some lines present; both texts given) | imported (listed in the marked block).
 `apply --choice import|merge|skip [--rules a,b]`: copies rules/*.md to <state>/rules/, writes the marked block of @-imports into <config>/CLAUDE.md (import = all, merge = --rules, skip = file untouched),
-records <state>/setup.json {version, rules_sha, choice, rules}. A second run with the same choice changes no byte. `remove`: deletes the marked block and reverts the recorded settings changes.
+records <state>/setup.json {version, rules_sha, choice, rules}; skip records rules "declined" (reviewed, not imported: the nudge returns only when the shipped rules change). A second run with the same choice changes no byte. `remove`: deletes the marked block and reverts the recorded settings changes.
+`t3 yes|no`: records the user's T3 Code answer as setup.json "t3" (true|false); false keeps the pacing bands' T3 text (self-queued /compact) off even inside a T3 session.
 `settings [--keys k,..] [--take path,..]`: merges settings/snippets.json into <config>/settings.json: objects recurse, arrays append missing items, absent scalars are set,
 a different scalar is a conflict, listed and kept unless its dotted path is in --take. File rewritten only when its object changed. Each change is recorded in setup.json "settings" per config dir;
 `remove` undoes each whose value is still the one setup wrote (others listed as kept) and deletes a settings.json it created that ends empty.
@@ -309,8 +310,8 @@ def apply(cfg, choice, picked):
         rules = None
     copy_rules()
     changed = write_claude_md(cfg, rules) if rules is not None else False
-    rec = {"version": plugin_version(), "rules_sha": rules_sha(), "choice": choice, "rules": rules or []}
-    kept = {k: v for k, v in setup_record().items() if k == "settings"}  # the settings step's record outlives a rules choice
+    rec = {"version": plugin_version(), "rules_sha": rules_sha(), "choice": choice, "rules": "declined" if choice == "skip" else rules}
+    kept = {k: v for k, v in setup_record().items() if k in ("settings", "t3")}  # the other steps' records outlive a rules choice
     write_record({**rec, **kept})
     return {"claude_md_changed": changed, **rec}
 
@@ -1053,7 +1054,11 @@ def selftest():
         os.makedirs(os.path.join(home, ".claude"))
         run(home, "apply", "--choice", "skip")
         rec = read_json(os.path.join(home, "." + NAME, "setup.json"))
-        ok(rec == {"version": plugin_version(), "rules_sha": rules_sha(), "choice": "skip", "rules": []}, f"setup.json {rec}")
+        ok(rec == {"version": plugin_version(), "rules_sha": rules_sha(), "choice": "skip", "rules": "declined"}, f"setup.json {rec}")
+        ok(run(home, "t3", "no") == {"t3": False} and read_json(os.path.join(home, "." + NAME, "setup.json"))["rules"] == "declined", "t3 no: record")
+        run(home, "apply", "--choice", "skip")
+        ok(read_json(os.path.join(home, "." + NAME, "setup.json")).get("t3") is False, "apply dropped the t3 answer")
+        ok(run(home, "t3", "yes") == {"t3": True}, "t3 yes: record")
         # report: fake checks print personal data; the report holds none of it
         fake = os.path.join(home, "fake.py")
         with open(fake, "w", encoding="utf-8") as f:
@@ -1099,8 +1104,8 @@ def selftest():
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("mode", nargs="?", choices=["check", "backup", "restore", "compare", "apply", "remove", "settings", "links", "report", "file-report"])
-    ap.add_argument("path", nargs="?", help="restore: backup dir; file-report: report file; links: plan or apply")
+    ap.add_argument("mode", nargs="?", choices=["check", "backup", "restore", "compare", "apply", "remove", "settings", "links", "report", "file-report", "t3"])
+    ap.add_argument("path", nargs="?", help="restore: backup dir; file-report: report file; links: plan or apply; t3: yes or no")
     ap.add_argument("--config-dir", help="Claude config dir (default: CLAUDE_CONFIG_DIR, else ~/.claude)")
     ap.add_argument("--choice", choices=["import", "merge", "skip"], help="apply: import = every rule, merge = --rules only, skip = CLAUDE.md untouched")
     ap.add_argument("--rules", default="", help="apply --choice merge: comma-separated rule names (file names without .md)")
@@ -1159,6 +1164,11 @@ def main():
         if not a.choice:
             ap.error("apply needs --choice")
         emit(apply(cfg, a.choice, split(a.rules)))
+    elif a.mode == "t3":
+        if a.path not in ("yes", "no"):
+            ap.error("t3 needs yes or no")
+        write_record({**setup_record(), "t3": a.path == "yes"})
+        emit({"t3": a.path == "yes"})
     elif a.mode == "remove":
         emit({"claude_md_changed": write_claude_md(cfg, None), "settings": revert_settings(cfg)})
     elif a.mode == "settings":

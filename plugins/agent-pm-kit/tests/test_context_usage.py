@@ -71,11 +71,12 @@ class ConfigDirs(unittest.TestCase):
             os.rmdir(link) if os.name == "nt" else os.unlink(link)
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    def ctx(self, *args, cfg_env=None):
-        env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CONFIG_DIR"}
+    def ctx(self, *args, cfg_env=None, extra={}):
+        env = {k: v for k, v in os.environ.items() if k not in ("CLAUDE_CONFIG_DIR", "T3CODE_THREAD_ID")}
         env.update(HOME=self.home, USERPROFILE=self.home)
         if cfg_env:
             env["CLAUDE_CONFIG_DIR"] = cfg_env
+        env.update(extra)
         r = subprocess.run([sys.executable, CTX, "--cwd", self.cwd, *args], env=env, capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(r.returncode, 0, r.stderr)
         return r.stdout
@@ -103,6 +104,18 @@ class ConfigDirs(unittest.TestCase):
             json.dump({"context.bands_k": {"opus": "off"}}, f)
         line = self.ctx("--state", "--session", A).splitlines()[0]
         self.assertRegex(line, r"^parent aaaaaaaa ctx 90K \(written [^)]*\)$")
+
+    def test_t3_pm_session_gets_self_compact_text_unless_setup_said_no(self):
+        write_transcript(os.path.join(self.dir_a, "projects", self.key, C + ".jsonl"), 1_000_000, time.time() - 60)  # above every shipped stop band
+        stop = lambda **e: self.ctx("--state", "--session", C, extra=e).splitlines()[0]
+        self.assertIn("ask for /compact", stop())
+        self.assertIn("t3_thread_send mode queue", stop(T3CODE_THREAD_ID="0e69b4ff-1111-4222-8333-444455556666"))
+        self.assertIn("ask for /compact", stop(T3CODE_THREAD_ID="thread:delegated-task:x"))  # a worker thread is no PM session
+        state = os.path.join(self.home, ".agent-pm-kit")
+        os.makedirs(state, exist_ok=True)
+        with open(os.path.join(state, "setup.json"), "w", encoding="utf-8") as f:
+            json.dump({"t3": False}, f)
+        self.assertIn("ask for /compact", stop(T3CODE_THREAD_ID="0e69b4ff-1111-4222-8333-444455556666"))
 
     def test_parent_line_matches_pace_regex(self):
         line = self.ctx("--state", "--session", A).splitlines()[0]
@@ -137,6 +150,10 @@ class Bands(unittest.TestCase):
         self.assertEqual(context_usage.band(65_000, "haiku", self.CFG), (60_000, self.rule(1)))
         self.assertEqual(context_usage.band(65_000, "sonnet", self.CFG), (0, "normal"))
         self.assertEqual(context_usage.band(150_000, None, self.CFG), (100_000, self.rule(0)))  # unknown model -> default
+
+    def test_t3_text_for_land_and_stop_only(self):
+        self.assertEqual(context_usage.band(250_000, "opus", self.CFG, t3=True), (200_000, context_usage.T3_RULES[1]))
+        self.assertEqual(context_usage.band(150_000, "opus", self.CFG, t3=True), (100_000, self.rule(0)))
 
     def test_off_family_has_no_band(self):
         self.assertIsNone(context_usage.band(900_000, "fable", self.CFG))

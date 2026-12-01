@@ -11,6 +11,7 @@ their context cap show up too.
 
 --state prints the PM's derived session state, one line each (the half of its record no one types; the project's handoff holds the typed half):
   parent <id> ctx <N>K (written <age> ago) band: <rule> -- the PM transcript's context (same sum as above) and its pacing band; model = the transcript's last main-thread model; no band part when the family's entry is "off".
+    In a T3 PM session (T3CODE_THREAD_ID set, not a delegated thread; setup.json t3 not false) the land and stop rules self-queue /compact instead of asking the manager.
     Bands = config key context.bands_k [scope, land, stop] in thousand tokens, the family's entry else `default` (bands_for) (tools/config.py show). Pure pacing reminders: autoCompactWindow is not read.
     Below scope normal; scope: no new side lines + no tool output over ~2K tokens; land: merge/land/dispatch/answer only + tell the manager /compact is clean; stop: finish the handoff write and stop.
   child <task> active|ended|stopped-mid-turn <age> ago ctx <N>K [<id>] -- one per worker transcript written within --hours, newest per task name (continuations share it).
@@ -32,7 +33,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _config  # noqa: E402
 import _paths  # noqa: E402
-from quota_lib import LOCAL, PRICE, WORKER_PREFIX, family, task_of, usage_roots  # noqa: E402
+from quota_lib import LOCAL, PRICE, T3_DELEGATED_PREFIX, WORKER_PREFIX, family, task_of, usage_roots  # noqa: E402
 
 # Context window per model family: 1M for every current model (claude-api skill shared/models.md: Fable 5.2, Opus 5.5, Sonnet 5.5, Haiku 5.5).
 # Auto-compact fires at ~97 % of the window.
@@ -44,6 +45,20 @@ BANDS = [
     (1, "merge/land/dispatch/answer only; tell the manager once that /compact is clean"),  # land: two to four report cycles left
     (0, "no new side lines; no tool output over ~2K tokens into the PM"),  # scope: top of the measured cost optimum, stop growing the scope
 ]
+# Same bands in a T3 PM session (t3_session): the PM compacts itself (references/t3.md Compact at a clean point) instead of asking the manager.
+T3_RULES = {
+    2: "finish the current handoff Now write, then queue /compact + a continuation line to this thread (t3_thread_send mode queue; references/t3.md Compact at a clean point)",
+    1: "merge/land/dispatch/answer only; at the next clean point self-queue /compact (references/t3.md Compact at a clean point)",
+}
+
+
+def t3_session(env=None):
+    """A PM session in T3 Code: T3CODE_THREAD_ID set and not a delegated child's thread, unless setup recorded t3: false (<state>/setup.json)."""
+    env = os.environ if env is None else env
+    thread = env.get("T3CODE_THREAD_ID") or ""
+    if not thread or thread.startswith(T3_DELEGATED_PREFIX):
+        return False
+    return _paths.read_json(os.path.join(_paths.state_root(), "setup.json")).get("t3") is not False
 ACTIVE_SECS = 600  # a worker transcript written this recently is active; longest normal silence = one foreground job wait (540 s)
 CHILDREN_SHOWN = 10
 
@@ -145,15 +160,15 @@ def bands_for(fam, cfg=None):
     return _config.for_family((cfg or _config.effective("delegation-orchestrator"))["context.bands_k"], fam)
 
 
-def band(tokens, fam, cfg=None):
-    """(threshold tokens, rule) of the highest band reached for model family fam; threshold 0 = normal; None when the family's bands are "off". cfg = effective config; None reads it."""
+def band(tokens, fam, cfg=None, t3=False):
+    """(threshold tokens, rule) of the highest band reached for model family fam; threshold 0 = normal; None when the family's bands are "off". cfg = effective config; None reads it. t3: T3_RULES text."""
     ks = bands_for(fam, cfg)
     if ks is None:
         return None
     for i, rule in BANDS:
         at = ks[i] * 1000
         if tokens >= at:
-            return at, rule
+            return at, (T3_RULES.get(i, rule) if t3 else rule)
     return 0, "normal"
 
 
@@ -218,7 +233,7 @@ def parent_line(path, now):
         return f"parent {sid}: no main-thread usage in {path}"
     age = ago(now, os.path.getmtime(path))
     head = f"parent {sid} ctx {tokens // 1000}K (written {age} ago)"
-    b = band(tokens, family(model))
+    b = band(tokens, family(model), t3=t3_session())
     if b is None:  # bands "off" for this family: context only
         return head
     at, rule = b

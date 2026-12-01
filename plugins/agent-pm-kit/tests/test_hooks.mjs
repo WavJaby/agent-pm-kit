@@ -121,10 +121,14 @@ test("bootstrap: setup nudge once per version for the PM, silent once setup reco
   // setup recorded other rules (an older version's) -> the next version nudges with the changed wording
   write(`.${NAME}/setup.json`, { version: "0.0.1", rules_sha: "0".repeat(64), choice: "import", rules: [] });
   fs.writeFileSync(path.join(state, "setup-nudged"), "0.0.1");
-  assert.match(ctx(startPayload(home)), /rules shipped by agent-pm-kit changed in version/);
+  assert.match(ctx(startPayload(home)), /rules shipped by agent-pm-kit changed in version [^ ]+\.(?! since)/);
+  // reviewed and declined (setup skip) with older rules -> nudged again, naming the decline
+  write(`.${NAME}/setup.json`, { version: "0.0.1", rules_sha: "0".repeat(64), choice: "skip", rules: "declined" });
+  fs.writeFileSync(path.join(state, "setup-nudged"), "0.0.1");
+  assert.match(ctx(startPayload(home)), /changed in version .* since the Manager reviewed and declined them/);
   // setup recorded exactly these rules: silent even for a version never nudged
   const sha = spawnSync(process.execPath, ["--input-type=module", "-e", `import { rulesSha } from ${JSON.stringify(new URL("../lib/rules.mjs", import.meta.url).href)}; console.log(rulesSha(${JSON.stringify(PLUGIN)}));`], { encoding: "utf8" }).stdout.trim();
-  write(`.${NAME}/setup.json`, { version, rules_sha: sha, choice: "skip", rules: [] });
+  write(`.${NAME}/setup.json`, { version, rules_sha: sha, choice: "skip", rules: "declined" });
   fs.rmSync(path.join(state, "setup-nudged"));
   assert.equal(ctx(startPayload(home)), "");
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(state, "probe.json"), "utf8")), { reply_language_env: "absent" });

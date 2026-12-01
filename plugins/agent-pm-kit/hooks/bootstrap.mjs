@@ -32,7 +32,10 @@ function nudge(state) {
   try { last = fs.readFileSync(mark, "utf8").trim(); } catch { }
   if (last === version) return "";
   sync(mark, Buffer.from(version, "utf8"));
-  const what = done.rules_sha ? `The rules shipped by agent-pm-kit changed in version ${version}.` : "agent-pm-kit is installed but its setup has not run.";
+  // rules "declined" = the manager reviewed them and chose not to import (setup skip): nudge again only because they changed, and say so
+  const what = !done.rules_sha ? "agent-pm-kit is installed but its setup has not run."
+    : done.rules === "declined" ? `The rules shipped by agent-pm-kit changed in version ${version} since the Manager reviewed and declined them.`
+    : `The rules shipped by agent-pm-kit changed in version ${version}.`;
   return `${what} Tell the Manager once, in this turn's closing message: run \`/agent-pm-kit:setup\` to review the rules against their CLAUDE.md and import them (it backs up CLAUDE.md and settings.json first). Do not run setup yourself.`;
 }
 
