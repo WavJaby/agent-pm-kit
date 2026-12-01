@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// PM pacing hook. `prompt` (UserPromptSubmit) adds one line every turn: context vs the auto-compact window and its band, each account's §2 mode, 5h / 7d, 7d forecast.
+// PM pacing hook. `prompt` (UserPromptSubmit) adds one line every turn: context and its pacing band, each account's §2 mode, 5h / 7d, 7d forecast.
 // `tool` (PostToolUse, every tool) measures at most once per CHECK_S and speaks only on a change: band, an account's mode, a 7d forecast flipping lasts <-> runs out, a stale reading.
 // Also a CHANGE line when the skill config or a stored account policy changed (lib/config.mjs storedKey: <state>/<skill>/config.json, <state>/accounts.json), and one line when an account's policy override passes its end.
 // Numbers and rules come from the delegation-orchestrator tools shipped in this plugin (context_usage.py --state: band = its BANDS rule; quota_status.py: §2 mode); no second copy here.
@@ -68,7 +68,7 @@ function run(script, args) {
 /** {ctx, band, accts: {acct: {mode, use, fc7, st7, stale}}} from the two tools' text (formats: their --help). st7 = the 7d forecast's state code; fc7 its text. Pure. */
 export function summarize(ctxText, quotaText) {
   const parent = ctxText.split("\n").find((l) => l.startsWith("parent ")) ?? "";
-  const m = parent.match(/ctx (\S+) .*?band: (.*)$/) ?? parent.match(/ctx (\S+) .*?(window unknown.*)$/);
+  const m = parent.match(/ctx (\S+) .*?band: (.*)$/);
   const accts = {};
   let cur;
   for (const l of quotaText.split("\n")) {

@@ -1,4 +1,4 @@
-"""context_usage.py reads a session from the config dir that holds it: CLAUDE_CONFIG_DIR first, then ~/.claude and ~/.claude-*; W comes from that dir's settings.json.
+"""context_usage.py reads a session from the config dir that holds it: CLAUDE_CONFIG_DIR first, then ~/.claude and ~/.claude-*; autoCompactWindow in settings.json is never read.
 
 Reads: a temp HOME (~/.claude, ~/.claude-x, ~/.claude-y with a shared projects link); scripts/context_usage.py as a subprocess
 Default: read-only
@@ -81,23 +81,22 @@ class ConfigDirs(unittest.TestCase):
         return r.stdout
 
     def test_state_finds_newest_session_in_claude_x_with_its_window(self):
-        # B exists only in ~/.claude-x: its W is that dir's 500K, not ~/.claude's 350K
-        self.assertIn("parent bbbbbbbb ctx 120K/500K", self.ctx("--state"))
+        # B exists only in ~/.claude-x; the settings' autoCompactWindow adds no /W
+        self.assertIn("parent bbbbbbbb ctx 120K (written", self.ctx("--state"))
 
-    def test_session_and_hook_transcript_use_the_window_of_their_own_dir(self):
-        self.assertIn("parent aaaaaaaa ctx 90K/350K", self.ctx("--state", "--session", A))
-        self.assertIn("parent bbbbbbbb ctx 120K/500K", self.ctx("--state", "--session", B))
-        self.assertIn("parent bbbbbbbb ctx 120K/500K", self.ctx("--state", "--transcript", self.b))
+    def test_session_and_hook_transcript_found_in_their_own_dir(self):
+        self.assertIn("parent aaaaaaaa ctx 90K (written", self.ctx("--state", "--session", A))
+        self.assertIn("parent bbbbbbbb ctx 120K (written", self.ctx("--state", "--session", B))
+        self.assertIn("parent bbbbbbbb ctx 120K (written", self.ctx("--state", "--transcript", self.b))
 
     def test_claude_config_dir_is_searched_first(self):
-        # same session id in both dirs: CLAUDE_CONFIG_DIR's copy and its window win; without it ~/.claude is listed first
+        # same session id in both dirs: CLAUDE_CONFIG_DIR's copy wins; without it ~/.claude is listed first
         write_transcript(os.path.join(self.dir_a, "projects", self.key, C + ".jsonl"), 60_000, time.time() - 300)
         write_transcript(os.path.join(self.dir_x, "projects", self.key, C + ".jsonl"), 70_000, time.time() - 300)
-        self.assertIn("parent cccccccc ctx 70K/500K", self.ctx("--state", "--session", C, cfg_env=self.dir_x))
-        self.assertIn("parent cccccccc ctx 60K/350K", self.ctx("--state", "--session", C))
+        self.assertIn("parent cccccccc ctx 70K (written", self.ctx("--state", "--session", C, cfg_env=self.dir_x))
+        self.assertIn("parent cccccccc ctx 60K (written", self.ctx("--state", "--session", C))
 
-    def test_unknown_window_still_gets_a_band(self):
-        os.remove(os.path.join(self.dir_a, "settings.json"))
+    def test_parent_line_matches_pace_regex(self):
         line = self.ctx("--state", "--session", A).splitlines()[0]
         self.assertIn("parent aaaaaaaa ctx 90K (written", line)
         m = PACE_RE.search(line)
@@ -119,25 +118,17 @@ class Bands(unittest.TestCase):
     def rule(self, i):
         return dict(context_usage.BANDS)[i]
 
-    def test_absolute_without_window(self):
-        b = lambda t: context_usage.band(t, "opus", None, self.CFG)
+    def test_absolute(self):
+        b = lambda t: context_usage.band(t, "opus", self.CFG)
         self.assertEqual(b(99_999), (0, "normal"))
         self.assertEqual(b(100_000), (100_000, self.rule(0)))
         self.assertEqual(b(250_000), (200_000, self.rule(1)))
         self.assertEqual(b(900_000), (300_000, self.rule(2)))
 
-    def test_large_window_never_raises(self):
-        self.assertEqual(context_usage.band(250_000, "opus", 1_000_000, self.CFG), (200_000, self.rule(1)))
-
-    def test_small_window_clamps_below_auto_compact(self):
-        # W = 200K: auto at 0.97 x 200K = 194K, minus one 20K report cycle -> every band at most 174K
-        self.assertEqual(context_usage.band(150_000, "opus", 200_000, self.CFG), (100_000, self.rule(0)))
-        self.assertEqual(context_usage.band(174_000, "opus", 200_000, self.CFG), (174_000, self.rule(2)))
-
     def test_family_entry_else_default(self):
-        self.assertEqual(context_usage.band(65_000, "haiku", None, self.CFG), (60_000, self.rule(1)))
-        self.assertEqual(context_usage.band(65_000, "sonnet", None, self.CFG), (0, "normal"))
-        self.assertEqual(context_usage.band(150_000, None, None, self.CFG), (100_000, self.rule(0)))  # unknown model -> default
+        self.assertEqual(context_usage.band(65_000, "haiku", self.CFG), (60_000, self.rule(1)))
+        self.assertEqual(context_usage.band(65_000, "sonnet", self.CFG), (0, "normal"))
+        self.assertEqual(context_usage.band(150_000, None, self.CFG), (100_000, self.rule(0)))  # unknown model -> default
 
 
 if __name__ == "__main__":

@@ -7,8 +7,8 @@ import { test } from "node:test";
 import { diff, line, summarize } from "../hooks/pace.mjs";
 import { SID, hook, withHome } from "./harness.mjs";
 
-// context_usage.py --state parent line (its format: parent <sid> ctx <N>K/<W>K (written <age> ago) band: <rule>) and quota_status.py account lines (<acct6> <mode> ... used5 N used7 N; indented "forecast <5h|7d> <state>: <text>" line).
-const CTX = `parent ${SID} ctx 45K/200K (written 2 min ago) band: under 50 % (fixture rule)\nchild none written in the window`;
+// context_usage.py --state parent line (its format: parent <sid> ctx <N>K (written <age> ago) band: <rule>) and quota_status.py account lines (<acct6> <mode> ... used5 N used7 N; indented "forecast <5h|7d> <state>: <text>" line).
+const CTX = `parent ${SID} ctx 45K (written 2 min ago) band: under 50 % (fixture rule)\nchild none written in the window`;
 const QUOTA = [
   "0123ab Normal (fixture) plan Max policy x: used5 12 used7 34 linear 1.0 ahead -0.5",
   "  forecast 7d lasts: lasts to the reset (about 80% then)",
@@ -19,7 +19,7 @@ const RUNS_OUT = ["forecast 7d lasts: lasts to the reset (about 80% then)", "for
 
 test("summarize: ctx, band, one entry per account with its 7d forecast and stale flag", () => {
   const s = summarize(CTX, QUOTA);
-  assert.equal(s.ctx, "45K/200K");
+  assert.equal(s.ctx, "45K");
   assert.equal(s.band, "under 50 % (fixture rule)");
   assert.deepEqual(s.accts["0123ab"], { mode: "Normal", use: "5h 12% 7d 34%", fc7: "lasts to the reset (about 80% then)", st7: "lasts", stale: false });
   assert.deepEqual(s.accts["4567cd"], { mode: "Stop", use: "5h 100% 7d 80%", fc7: "", st7: "", stale: true });
@@ -27,7 +27,7 @@ test("summarize: ctx, band, one entry per account with its 7d forecast and stale
 });
 
 test("line: names each account, its runs-out forecast and a stale reading; no accounts -> no quota reading", () => {
-  assert.equal(line(summarize(CTX, QUOTA)), "pace: ctx 45K/200K, band under 50 % (fixture rule); 0123ab Normal 5h 12% 7d 34%; 4567cd Stop 5h 100% 7d 80% STALE");
+  assert.equal(line(summarize(CTX, QUOTA)), "pace: ctx 45K, band under 50 % (fixture rule); 0123ab Normal 5h 12% 7d 34%; 4567cd Stop 5h 100% 7d 80% STALE");
   assert.match(line(summarize(CTX, QUOTA.replace(RUNS_OUT[0], RUNS_OUT[1]))), /0123ab Normal 5h 12% 7d 34% \(7d: runs out 1.5 h before the reset\)/);
   assert.equal(line(summarize("", "")), "pace: ctx ?, band context_usage gave no parent line; no quota reading");
 });

@@ -10,16 +10,15 @@ and a verdict against --warn-tokens. --active lists every session written in the
 their context cap show up too.
 
 --state prints the PM's derived session state, one line each (the half of its record no one types; the project's handoff holds the typed half):
-  parent <id> ctx <N>K[/<W>K] (written <age> ago) band: <rule> -- the PM transcript's context (same sum as above) and its pacing band. W = modelSettings.<model>.autoCompactWindow
-    in <cfg>/settings.json (<cfg> = the config dir whose projects hold the transcript), model = the transcript's last main-thread model; W absent -> no /<W>K, bands still apply.
-    Bands = config key context.bands_k [scope, land, stop] in thousand tokens, the family's entry else `default` (bands_for) (tools/config.py show); with W known each is clamped below auto-compact, never raised.
+  parent <id> ctx <N>K (written <age> ago) band: <rule> -- the PM transcript's context (same sum as above) and its pacing band; model = the transcript's last main-thread model.
+    Bands = config key context.bands_k [scope, land, stop] in thousand tokens, the family's entry else `default` (bands_for) (tools/config.py show). Pure pacing reminders: autoCompactWindow is not read.
     Below scope normal; scope: no new side lines + no tool output over ~2K tokens; land: merge/land/dispatch/answer only + tell the manager /compact is clean; stop: finish the handoff write and stop.
   child <task> active|ended|stopped-mid-turn <age> ago ctx <N>K [<id>] -- one per worker transcript written within --hours, newest per task name (continuations share it).
     active = written < 10 min ago; ended = last record is an end_turn; stopped-mid-turn = neither (interrupted, or a wait longer than 10 min).
   quota <acct> 5h N% 7d N% (7d reset in <t>; read <age> ago) -- per account in <state>/accounts.json, from its usage-now.json as last written by usage_refresh.py / the statusline (not refreshed here).
   The PM session is --session, else the newest transcript within --hours whose first prompt is not a worker brief ("Act as the ...").
 
-Reads: <cfg>/projects/<project>/<session>.jsonl for every config dir (CLAUDE_CONFIG_DIR first, then _paths.config_dirs()); --state also <cfg>/settings.json, <state>/accounts.json, ~/<cfg>/usage-now.json, delegation-orchestrator config (context.bands_k, context.warn_k)
+Reads: <cfg>/projects/<project>/<session>.jsonl for every config dir (CLAUDE_CONFIG_DIR first, then _paths.config_dirs()); --state also <state>/accounts.json, ~/<cfg>/usage-now.json, delegation-orchestrator config (context.bands_k, context.warn_k)
 Default: read-only
 """
 import argparse
@@ -45,9 +44,6 @@ BANDS = [
     (1, "merge/land/dispatch/answer only; tell the manager once that /compact is clean"),  # land: two to four report cycles left
     (0, "no new side lines; no tool output over ~2K tokens into the PM"),  # scope: top of the measured cost optimum, stop growing the scope
 ]
-# Clamp with a known auto-compact window W: every band ends below AUTO_FRAC x W - REPORT_CYCLE, so the stop band still leaves one report cycle before auto fires.
-AUTO_FRAC = 0.97  # auto-compact fired at preTokens 969,996 of a 1M window (2026-11-15)
-REPORT_CYCLE = 20_000  # one worker report cycle adds ~10-20K to the PM; the top of that range
 ACTIVE_SECS = 600  # a worker transcript written this recently is active; longest normal silence = one foreground job wait (540 s)
 CHILDREN_SHOWN = 10
 
@@ -57,11 +53,6 @@ def project_dirs(cwd):
     key = "".join(c if c.isalnum() else "-" for c in os.path.abspath(cwd))
     env = os.environ.get("CLAUDE_CONFIG_DIR")
     return [os.path.join(root, key) for m, root in usage_roots(first=os.path.abspath(env) if env else None) if m == LOCAL and os.path.isdir(os.path.join(root, key))]
-
-
-def owner_cfg(transcript):
-    """<cfg>/projects/<project>/<session>.jsonl -> <cfg>: the config dir whose settings.json holds the session's window."""
-    return os.path.dirname(os.path.dirname(os.path.dirname(transcript)))
 
 
 def last_usage(path):
@@ -155,12 +146,11 @@ def bands_for(fam, cfg=None):
     return b.get(fam) or b["default"]
 
 
-def band(tokens, fam, window=None, cfg=None):
-    """(threshold tokens, rule) of the highest band reached for model family fam; threshold 0 = normal. window = auto-compact W or None (no clamp). cfg = effective config; None reads it."""
+def band(tokens, fam, cfg=None):
+    """(threshold tokens, rule) of the highest band reached for model family fam; threshold 0 = normal. cfg = effective config; None reads it."""
     ks = bands_for(fam, cfg)
-    top = int(AUTO_FRAC * window) - REPORT_CYCLE if window else None
     for i, rule in BANDS:
-        at = ks[i] * 1000 if top is None else min(ks[i] * 1000, top)
+        at = ks[i] * 1000
         if tokens >= at:
             return at, rule
     return 0, "normal"
@@ -226,13 +216,9 @@ def parent_line(path, now):
     if tokens is None:
         return f"parent {sid}: no main-thread usage in {path}"
     age = ago(now, os.path.getmtime(path))
-    ms = (read_json(os.path.join(owner_cfg(path), "settings.json")) or {}).get("modelSettings") or {}
-    window = (ms.get(model) or {}).get("autoCompactWindow") if model else None
-    window = window if isinstance(window, int) and window > 0 else None
-    at, rule = band(tokens, family(model), window)
+    at, rule = band(tokens, family(model))
     at = f"{at // 1000}K: " if at else ""
-    w = f"/{window // 1000}K" if window else ""
-    return f"parent {sid} ctx {tokens // 1000}K{w} (written {age} ago) band: {at}{rule}"
+    return f"parent {sid} ctx {tokens // 1000}K (written {age} ago) band: {at}{rule}"
 
 
 def child_lines(files, kinds, now):
