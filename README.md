@@ -63,6 +63,15 @@ The state root is `~/.agent-pm-kit`, one per OS user, shared by every Claude con
 
 To report how the selftests ran on your machine, let `/agent-pm-kit:setup` prepare the redacted report and file it with the `install-report` issue form (`.github/ISSUE_TEMPLATE/install-report.yml`), or open the prefilled link it prints.
 
+## Data attribution
+
+The routing priors in `plugins/agent-pm-kit/skills/delegation-orchestrator/data/benchmarks.json` are CC BY 4.0 and carry the values of:
+
+- Arena (formerly LMArena): `lmarena-ai/leaderboard-dataset` on Hugging Face, subsets `agent_steerability` and `search` (latest split), retrieved 2026-12-02.
+- Epoch AI, "Capabilities & benchmarking" (https://epoch.ai/benchmarks): Epoch Capabilities Index, benchmark data of 2026-12-01, retrieved 2026-12-02. Cite as Epoch AI, "Capabilities & benchmarking", epoch.ai/benchmarks.
+
+Licence: https://creativecommons.org/licenses/by/4.0/. Changes: model selection, values rounded to 4 decimals (Arena agent steering) or 2 decimals (Arena search, Epoch), JSON layout. Not shipped: Artificial Analysis, Vals and Terminal-Bench (no licence that permits redistribution).
+
 ## Development
 
 - `.github/workflows/ci.yml` runs every selftest on Windows, macOS and Linux with Python 3.11 and 3.13, and validates the marketplace and the plugin.

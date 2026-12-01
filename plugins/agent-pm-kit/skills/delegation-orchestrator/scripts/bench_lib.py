@@ -1,0 +1,218 @@
+"""Routing benchmark priors: shipped data/benchmarks.json, optionally layered with the local override <state>/routing/benchmarks.local.json.
+
+Shape (routing-plan.md §3.5): sources[] one per board (licence, attribution, fetched, source_date, unit, ci_level, scaffold);
+rows[] {model, effort, harness, source, source_name, score, ci [lo, hi] | null, licence}; kind_proxy {kind: quality, sources [{id, weight}], fallback [{id, weight}]};
+unscored {model: reason}. Weights sum to 1 per non-empty list; quality none = no sources (priors from own data only).
+Shipped: CC-BY-4.0 rows only, no Artificial Analysis / Vals / Terminal-Bench source (D3). Local: any licence string; Terminal-Bench rows live there, never committed.
+Library: no CLI. The maintainer check is tools/bench_refresh.py.
+"""
+import datetime, json, math, os, re
+import _paths
+
+SHIPPED = os.path.join(_paths.PLUGIN_ROOT, "skills", "delegation-orchestrator", "data", "benchmarks.json")
+KINDS = ("mechanical", "bounded", "unknown", "design", "research", "review", "test", "plan")  # routing-plan §3.5 kind list
+EFFORTS = ("low", "medium", "high", "xhigh", "max", "default")  # default = the source's API-default settings (no effort)
+HARNESSES = ("any", "claude-code", "codex", "antigravity")  # any = the source fixes no harness
+QUALITY = ("good", "fair", "poor", "none")
+CI_LEVELS = ("95", "unstated")  # unstated: the source does not say which level its bounds are
+SHIPPABLE = ("CC-BY-4.0",)  # routing-r0.md §1: the only licences the shipped file may carry
+STALE_DAYS = 60  # routing-plan §3.5: route.py warns when the newest fetched date is older than this
+FORBIDDEN = re.compile(r"artificial|vals\.ai|\bvals\b|terminal-?bench|tbench", re.I)  # D3: never in the shipped file
+TOP = ("v", "sources", "kind_proxy", "unscored", "rows")
+SOURCE = ("id", "url", "subset", "licence", "attribution", "fetched", "source_date", "unit", "ci_level", "scaffold")
+ROW = ("model", "effort", "harness", "source", "source_name", "score", "ci", "licence")
+PROXY = ("quality", "sources", "fallback")
+
+
+def local_path(state=None):
+    """-> <state>/routing/benchmarks.local.json; state default: the state root (~/.agent-pm-kit)."""
+    return os.path.join(state or _paths.state_root(), "routing", "benchmarks.local.json")
+
+
+def read_doc(path):
+    """-> parsed JSON object; raises OSError / ValueError (the caller reports them)."""
+    with open(path, encoding="utf-8") as f:
+        doc = json.load(f)
+    if not isinstance(doc, dict):
+        raise ValueError("not a JSON object")
+    return doc
+
+
+def _date(v):
+    try:
+        datetime.date.fromisoformat(v)
+        return True
+    except (TypeError, ValueError):
+        return False
+
+
+def _num(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+
+def _ref(v, ids):
+    return isinstance(v, str) and v in ids
+
+
+def _keys(obj, allowed, where):
+    return [f"{where}: unknown key {k!r}" for k in sorted(set(obj) - set(allowed))] + [f"{where}: missing {k!r}" for k in allowed if k not in obj]
+
+
+def problems(doc, shipped):
+    """-> error strings for one file (schema, licence, D3 exclusion, weights, refs); [] = valid. shipped=True also needs every kind."""
+    if not isinstance(doc, dict):
+        return ["not a JSON object"]
+    errs = [f"unknown top-level key {k!r}" for k in sorted(set(doc) - set(TOP))]
+    if doc.get("v") != 1:
+        errs.append("v must be 1")
+    srcs, rows, kp, un = doc.get("sources"), doc.get("rows"), doc.get("kind_proxy"), doc.get("unscored")
+    if not (isinstance(srcs, list) and isinstance(rows, list) and isinstance(kp, dict) and isinstance(un, dict)):
+        return errs + ["sources and rows must be lists; kind_proxy and unscored objects"]
+    ids = {}  # source id -> source object
+    for i, s in enumerate(srcs):
+        w = f"sources[{i}]"
+        if not isinstance(s, dict):
+            errs.append(f"{w}: not an object")
+            continue
+        errs += _keys(s, SOURCE, w)
+        sid = s.get("id")
+        if not (isinstance(sid, str) and re.fullmatch(r"[a-z0-9][a-z0-9-]*", sid)):
+            errs.append(f"{w}: bad id {sid!r}")
+        elif sid in ids:
+            errs.append(f"{w}: duplicate id {sid}")
+        else:
+            ids[sid] = s
+        for k in ("url", "subset", "licence", "attribution", "unit", "scaffold"):
+            if not (isinstance(s.get(k), str) and s.get(k)):
+                errs.append(f"{w}: {k} empty")
+        for k in ("fetched", "source_date"):
+            if not _date(s.get(k)):
+                errs.append(f"{w}: {k} not YYYY-MM-DD: {s.get(k)!r}")
+        if s.get("ci_level") not in CI_LEVELS:
+            errs.append(f"{w}: ci_level {s.get('ci_level')!r} not in {CI_LEVELS}")
+        if shipped:
+            if s.get("licence") not in SHIPPABLE:
+                errs.append(f"{w}: licence {s.get('licence')!r} not shippable")
+            if FORBIDDEN.search(" ".join(str(s.get(k, "")) for k in ("id", "url", "subset", "attribution"))):
+                errs.append(f"{w}: forbidden source (AA / Vals / Terminal-Bench are never shipped)")
+    seen = set()
+    for i, r in enumerate(rows):
+        w = f"rows[{i}]"
+        if not isinstance(r, dict):
+            errs.append(f"{w}: not an object")
+            continue
+        errs += _keys(r, ROW, w)
+        sid = r.get("source")
+        if not _ref(sid, ids):
+            errs.append(f"{w}: source {sid!r} not in sources")
+        if not (isinstance(r.get("model"), str) and r.get("model")):
+            errs.append(f"{w}: model empty")
+        if r.get("effort") not in EFFORTS:
+            errs.append(f"{w}: effort {r.get('effort')!r} not in {EFFORTS}")
+        if r.get("harness") not in HARNESSES:
+            errs.append(f"{w}: harness {r.get('harness')!r} not in {HARNESSES}")
+        if not (isinstance(r.get("source_name"), str) and r.get("source_name")):
+            errs.append(f"{w}: source_name empty")
+        if not _num(r.get("score")):
+            errs.append(f"{w}: score not a finite number")
+        ci = r.get("ci")
+        if ci is not None and not (isinstance(ci, list) and len(ci) == 2 and all(_num(x) for x in ci) and ci[0] <= ci[1]):
+            errs.append(f"{w}: ci must be null or [lo, hi] with lo <= hi")
+        lic = r.get("licence")
+        if not (isinstance(lic, str) and lic):
+            errs.append(f"{w}: licence missing")
+        elif _ref(sid, ids) and lic != ids[sid].get("licence"):
+            errs.append(f"{w}: licence {lic!r} differs from source {sid}")
+        if shipped and lic not in SHIPPABLE:
+            errs.append(f"{w}: licence {lic!r} not shippable")
+        key = (r.get("model"), r.get("effort"), r.get("harness"), sid)
+        if key in seen:
+            errs.append(f"{w}: duplicate {key}")
+        seen.add(key)
+    for k in kp:
+        if k not in KINDS:
+            errs.append(f"kind_proxy: unknown kind {k!r}")
+    if shipped:
+        errs += [f"kind_proxy: missing kind {k!r}" for k in KINDS if k not in kp]
+    for k, p in kp.items():
+        w = f"kind_proxy.{k}"
+        if not isinstance(p, dict):
+            errs.append(f"{w}: not an object")
+            continue
+        errs += _keys(p, PROXY, w)
+        if p.get("quality") not in QUALITY:
+            errs.append(f"{w}: quality {p.get('quality')!r} not in {QUALITY}")
+        for part in ("sources", "fallback"):
+            lst = p.get(part)
+            if not isinstance(lst, list):
+                errs.append(f"{w}: {part} not a list")
+                continue
+            for x in lst:
+                if not (isinstance(x, dict) and _ref(x.get("id"), ids) and _num(x.get("weight")) and x["weight"] > 0):
+                    errs.append(f"{w}: {part} entry {x!r} needs a known source id and weight > 0")
+            if lst and all(isinstance(x, dict) and _num(x.get("weight")) for x in lst) and abs(sum(x["weight"] for x in lst) - 1) > 1e-9:
+                errs.append(f"{w}: {part} weights sum to {sum(x['weight'] for x in lst):.6g}, not 1")
+        if p.get("quality") == "none" and (p.get("sources") or p.get("fallback")):
+            errs.append(f"{w}: quality none takes no sources or fallback")
+        if p.get("quality") not in (None, "none") and not p.get("sources"):
+            errs.append(f"{w}: quality {p.get('quality')} needs sources")
+    for m, reason in un.items():
+        if not (isinstance(reason, str) and reason):
+            errs.append(f"unscored.{m}: reason empty")
+        if any(isinstance(r, dict) and r.get("model") == m for r in rows):
+            errs.append(f"unscored.{m}: model also has rows")
+    return errs
+
+
+def merge(base, local):
+    """-> base with local layered on: sources by id (local wins), rows appended, kind_proxy and unscored per key (local wins). Inputs unchanged."""
+    out = {"v": 1, "sources": [dict(s) for s in base["sources"]], "kind_proxy": dict(base["kind_proxy"]),
+           "unscored": dict(base["unscored"]), "rows": list(base["rows"])}
+    pos = {s["id"]: i for i, s in enumerate(out["sources"])}
+    for s in local["sources"]:
+        if s["id"] in pos:
+            out["sources"][pos[s["id"]]] = dict(s)
+        else:
+            out["sources"].append(dict(s))
+    out["kind_proxy"].update(local["kind_proxy"])
+    out["unscored"].update(local["unscored"])
+    out["rows"] += local["rows"]
+    return out
+
+
+def load(state=None, path=SHIPPED):
+    """-> (merged doc, local path or None). Raises ValueError listing every problem in either file."""
+    base = read_doc(path)
+    errs = problems(base, shipped=True)
+    lp = local_path(state)
+    local = read_doc(lp) if os.path.exists(lp) else None
+    if local is not None:
+        errs += [f"local: {e}" for e in problems(local, shipped=False)]
+    if errs:
+        raise ValueError("; ".join(errs))
+    if local is None:
+        return base, None
+    merged = merge(base, local)
+    errs = problems(merged, shipped=False)
+    if errs:
+        raise ValueError("; ".join(errs))
+    return merged, lp
+
+
+def coverage(doc, models, families):
+    """-> errors: every priced model id needs a row or an unscored entry; every PRICE family needs a model id carrying it as a hyphen/dot token."""
+    have = {r["model"] for r in doc["rows"]} | set(doc["unscored"])
+    errs = [f"no row or unscored entry for priced model {m}" for m in sorted(models - have)]
+    tokens = {t for m in have for t in re.split(r"[-.]", m)}
+    errs += [f"no model for price family {f!r}" for f in sorted(families - tokens)]
+    return errs
+
+
+def stale(doc, today):
+    """-> warnings for sources fetched more than STALE_DAYS before today."""
+    out = []
+    for s in doc["sources"]:
+        age = (today - datetime.date.fromisoformat(s["fetched"])).days
+        if age > STALE_DAYS:
+            out.append(f"source {s['id']}: fetched {s['fetched']}, {age} d ago (> {STALE_DAYS} d): refresh")
+    return out
