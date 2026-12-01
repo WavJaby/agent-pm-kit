@@ -26,7 +26,7 @@ Report file: one tab per Claude plan (an iframe srcdoc each); every tab's page g
 Reads: REPORT (default: newest <state>/reports/quota-*.html); <state>/usage-log.jsonl and <state>/quota-remote/ host directories (real-log checks); the browser (--browser PATH, default: first executable of BROWSERS, then BROWSER_NAMES on PATH). --selftest writes temp files only.
 Default: read-only
 """
-import argparse, collections, contextlib, glob, html as htmllib, io, json, math, os, re, shutil, string, subprocess, sys, tempfile
+import argparse, base64, collections, contextlib, glob, html as htmllib, io, json, math, os, re, shutil, string, struct, subprocess, sys, tempfile, xml.etree.ElementTree as ET, zlib
 from html.parser import HTMLParser
 from datetime import datetime, timezone
 
@@ -1777,6 +1777,23 @@ def plan_selftest():
 GOOD_SVG = '<svg role="img" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><title>X</title><path d="M12 0L24 24H0z"/></svg>'
 
 
+def png_bytes(n=1):
+    """Valid n x n black RGB PNG built in memory (no image file in the repo)."""
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    rows = b"".join(b"\x00" + bytes(3 * n) for _ in range(n))  # filter byte 0 + black pixels per row
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", n, n, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
+
+
+def data_url(kind, raw):
+    return f"data:image/{kind};base64,{base64.b64encode(raw).decode('ascii')}"
+
+
+def raster_svg(href, attrs=""):
+    """A user mark whose only drawable is one <image> (attrs: leading-space attribute text)."""
+    return f'<svg viewBox="0 0 128 128" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><image{attrs} href="{href}"/></svg>'
+
+
 def icons_selftest():
     """Marks: sanitiser keeps shapes and geometry only; a user SVG in the icons dir replaces the letter; --fetch-icons through a fake downloader (no network): saved, 404, unusable. -> 1 on FAIL."""
     import urllib.error
@@ -1823,6 +1840,29 @@ def icons_selftest():
         cl = re.search(r'<symbol id="ic-claude".*?</symbol>', defs).group(0)
         oa = re.search(r'<symbol id="ic-openai".*?</symbol>', defs).group(0)
         check("dropped SVG replaces the letter", "<path" in cl and "<text" not in cl and "<text" in oa, f"claude {cl[:80]} openai {oa[:60]}")
+    # raster <image>: kept only as a base64 png/jpeg/webp data URL with matching magic, rebuilt from the parsed values
+    PNG, JPEG, WEBP = png_bytes(), b"\xff\xd8\xff\xe0" + bytes(32) + b"\xff\xd9", b"RIFF" + struct.pack("<I", 12) + b"WEBPVP8L" + bytes(4)  # JPEG/WEBP: magic only, the sanitiser never decodes
+    png_href = data_url("png", PNG)
+    want = f'<image x="1" y="2" width="126" height="124" preserveAspectRatio="xMidYMid meet" href="{png_href}"/>'
+    got = qr.mark_symbol("antigravity", raster_svg(png_href, ' x=" 1 " y="2" width="126" height="124" preserveAspectRatio="xMidYMid   meet"')) or ""
+    check("image: png kept, rebuilt from parsed values", want in got, got[:160])
+    check("image: jpeg and webp magic kept", all(f'href="{data_url(k, r)}"' in (qr.mark_symbol("antigravity", raster_svg(data_url(k, r))) or "") for k, r in (("jpeg", JPEG), ("webp", WEBP))))
+    b64 = base64.b64encode(PNG).decode("ascii")
+    check("image: wrapped base64 accepted, re-encoded", f'<image href="{png_href}"/>' in (qr.mark_symbol("antigravity", raster_svg("data:image/png;base64," + "\n  ".join(b64[i:i + 40] for i in range(0, len(b64), 40)))) or ""))
+    xl = '<svg viewBox="0 0 128 128" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><image xlink:href="' + png_href + '"/></svg>'
+    check("image: xlink:href accepted, emitted as href", f'<image href="{png_href}"/>' in (qr.mark_symbol("antigravity", xl) or ""))
+    big = b"\x89PNG\r\n\x1a\n" + bytes(qr.MARK_IMG_MAX)  # magic ok, decoded size over the cap
+    rejected = {"svg+xml": raster_svg(data_url("svg+xml", b"<svg/>")), "gif": raster_svg(data_url("gif", b"GIF89a" + bytes(10))),
+                "https": raster_svg("https://x.test/c.png"), "relative": raster_svg("c.png"), "parent relative": raster_svg("../c.png"),
+                "javascript": raster_svg("javascript:alert(1)"), "png holding jpeg": raster_svg(data_url("png", JPEG)),
+                "jpeg holding png": raster_svg(data_url("jpeg", PNG)), "webp holding png": raster_svg(data_url("webp", PNG)),
+                "truncated base64": raster_svg("data:image/png;base64,QUJ"), "href twice": raster_svg(png_href).replace("<image ", f'<image xlink:href="{png_href}" ', 1),
+                "onload": raster_svg(png_href, ' onload="alert(1)"'), "style": raster_svg(png_href, ' style="fill:red"'), "id": raster_svg(png_href, ' id="x"'),
+                "transform": raster_svg(png_href, ' transform="rotate(1)"'), "width with unit": raster_svg(png_href, ' width="10px"'),
+                "bad aspect": raster_svg(png_href, ' preserveAspectRatio="xMidYMid bogus"'), "oversize in file": raster_svg(data_url("png", big))}
+    got_rej = {k: qr.mark_symbol("antigravity", v) for k, v in rejected.items()}
+    check("image: rejected forms dropped", all(v is None for v in got_rej.values()), str([k for k, v in got_rej.items() if v is not None]))
+    check("image: decoded over MARK_IMG_MAX rejected by mark_image", qr.mark_image(ET.fromstring(f'<image href="{data_url("png", big)}"/>')) is None)
     check("--help names --fetch-icons", "--fetch-icons" in qr_help())
     return bad
 
@@ -2780,9 +2820,9 @@ def check_avail(page, facts):
     return int(bool(bad))
 
 
-def check_icons(page, dom):
+def check_icons(page, dom, icons=None):
     """Marks: every platform heading and section heading, tile, column heading, 'used' legend entry and model / session row starts with its expected mark(s) and has text beside them;
-    every referenced symbol is defined once; nothing is loaded from outside the page. -> 1 on FAIL."""
+    every referenced symbol is defined once; nothing is loaded from outside the page; a user mark that sanitises (icons dir `icons`, default the state's) is shown instead of the letter; every raster href is a png/jpeg/webp data URL. -> 1 on FAIL."""
     bad, n = [], collections.Counter()
 
     def want(where, frag, marks):
@@ -2809,6 +2849,16 @@ def check_icons(page, dom):
         for r in rows[:len(rows) - skip]:
             if cls != "wide" or r[4]:  # the session table's "other" row names no session
                 want(f"{cls} row", r[col], [mark])
+    m = re.search(r'<svg class="icdefs".*?</svg>', page, re.S)
+    defs_svg = m.group(0) if m else ""
+    for name in qr.ICON_NAMES:
+        if qr.user_mark(name, icons) is not None:
+            sym = re.search(rf'<symbol id="ic-{name}".*?</symbol>', defs_svg, re.S)
+            if sym is None or "<text" in sym.group(0):
+                bad.append(f"symbol ic-{name}: a user mark sanitises, the page shows none or the letter")
+    for href in re.findall(r'<image\b[^>]*?\bhref="([^"]*)"', defs_svg):
+        if not re.fullmatch(r"data:image/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}", href):
+            bad.append(f"raster href {href[:40]!r} is not a png/jpeg/webp data URL")
     refs, defs = set(re.findall(r'href="#ic-(\w+)"', page)), re.findall(r'<symbol id="ic-(\w+)"', page)
     ok_sym = refs <= set(defs) and len(defs) == len(set(defs))
     external = re.findall(r'(?:src|href)="(?!#|data:)[^"]{0,60}', page)
@@ -3105,7 +3155,13 @@ def platforms_selftest(prices):
     page = qr.page_html(qd, "selftest", "", "", body)
     doms = [("default", render(page, "")), ("all", render(page, "r5=all&r7=all"))]
     facts, win = {"codex": any(r[3] is not None for r in truth), "antigravity": any(r[3] is not None for r in ag_truth[0])}, {"5h": 1800, "7d": WINDOW7_S}
-    good = (check_platform(page, doms, qd, "codex", cx["rows"], (truth, tags, 0)) + check_platform(page, doms, qd, "antigravity", ag["rows"], ag_truth) + check_tiles(page, "claude", rows_c, end) + check_icons(page, doms[0][1]) + check_avail(page, facts)) == 0
+    icons_tmp = tempfile.TemporaryDirectory()  # icon checks: a dir whose antigravity mark is a raster <image>; the letter page reads a dir without it
+    with open(os.path.join(icons_tmp.name, "antigravity.svg"), "w", encoding="utf-8") as f:
+        f.write(raster_svg(data_url("png", png_bytes())))
+    icdefs_re = r'<svg class="icdefs".*?</svg>'
+    page_raster = re.sub(icdefs_re, lambda m: qr.icon_defs(icons_tmp.name), page, count=1, flags=re.S)
+    page_letter = re.sub(icdefs_re, lambda m: qr.icon_defs(os.path.join(icons_tmp.name, "none")), page, count=1, flags=re.S)
+    good = (check_platform(page, doms, qd, "codex", cx["rows"], (truth, tags, 0)) + check_platform(page, doms, qd, "antigravity", ag["rows"], ag_truth) + check_tiles(page, "claude", rows_c, end) + check_icons(page, doms[0][1]) + check_icons(page_raster, doms[0][1], icons=icons_tmp.name) + check_avail(page, facts)) == 0
     csec, asec = platform_sec(page, "codex")[1], platform_sec(page, "antigravity")[1]
     qcx, qag = qd["plat"]["codex"], qd["plat"]["antigravity"]
     spend_off = {**qag, "spend": {**qag["spend"], "mtok": [[h, [v * 2 for v in vs]] for h, vs in qag["spend"]["mtok"]]}}
@@ -3183,12 +3239,15 @@ def platforms_selftest(prices):
                    "few samples shows a value": lambda: t_conv(s(few.group(0), few.group(1) + "0.50 %</span>", tpage)),
                    "few samples count off": lambda: t_conv(s(few.group(0), few.group(1) + few.group(2).replace("/", "1 /", 1) + "</span>", tpage))})
     print(f"{'PASS' if tab_good else 'FAIL'} tabs selftest: every tab's visible headings, All's blocks, conversation rows per platform, no-%-sum and few-samples cells on the synthetic page")
+    breaks.update({"letter with a raster mark": lambda: check_icons(page_letter, doms[0][1], icons=icons_tmp.name),
+                   "raster href not a data URL": lambda: check_icons(s(data_url("png", png_bytes()), "https://x.test/a.png", page_raster), doms[0][1], icons=icons_tmp.name)})
     caught = {}
     for k, fn in breaks.items():
         try:
             caught[k] = broken(fn) >= 1
         except TypeError:  # s() returned None: the text to break is not on the page
             caught[k] = None
+    icons_tmp.cleanup()
     ok = good and all(hand.values()) and all(caught.values())
     print(f"{'PASS' if ok else 'FAIL'} platforms selftest ({'priced' if prices else 'no price'}): hand values {sum(hand.values())}/{len(hand)} ({[k for k, v in hand.items() if not v]} wrong), page checks pass {good}, broken copies caught {sum(bool(v) for v in caught.values())}/{len(caught)} "
           f"(missed {[k for k, v in caught.items() if not v]})")

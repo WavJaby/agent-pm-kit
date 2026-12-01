@@ -7,7 +7,7 @@
 uPlot and platform marks inlined, no network; platforms = quota_lib PLATFORMS + WINDOW_PLATFORMS.
 
 One file, one top-level tab per Claude plan (quota_lib.plan_of: accounts.json "plan", else the tier the CLI recorded; an account with neither gets its own tab): each tab is a whole page in an iframe srcdoc (own ids, data and script), so its Claude figures (accounts table, tiles, pooled %/$ fits, estimates, spend) cover that plan's accounts only; the other platforms repeat in each tab. An account with spend but no sample and a plan without any sampled account get no tab.
-Marks: <state>/icons/<mark>.svg (mark = claude, openai, gemini, antigravity; user-dropped or --fetch-icons) inlined after sanitising (shape elements and geometry attributes only), else a letter in a box.
+Marks: <state>/icons/<mark>.svg (mark = claude, openai, gemini, antigravity; user-dropped or --fetch-icons) inlined after sanitising (shape elements and geometry attributes only; a raster <image> only as a base64 png/jpeg/webp data URL), else a letter in a box.
 A Claude account's mark carries a badge with its plan (quota_lib.plan_of).
 
 Every platform: a tile per account or group and window, quota over time, burn and projection to the reset. Codex and Antigravity also: tokens and spend by hour and model, today, main vs sub-agent, sessions, tasks, token-type fit; where a price exists (Codex) also hourly and time-of-day $/% and %/$ fits (intervals with an unpriced response left out, and with a free one while its band excludes 0; the free-model and unpriced-column checks say why).
@@ -20,7 +20,7 @@ Writes: the report file, --out (default <state>/reports/quota-<date>.html, overw
 Page language: --lang (strings/<lang>.py), default <state>/options.json reply_language (the plugin option, saved by the SessionStart hook), else English. Prints the written path.
 Default: mutating
 """
-import argparse, bisect, collections, html, json, math, os, re, sys, urllib.request, webbrowser
+import argparse, base64, bisect, collections, html, json, math, os, re, sys, urllib.request, webbrowser
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -152,6 +152,42 @@ MARK_ATTRS = {k: re.compile(rf"^{v}$") for k, v in {  # attribute -> allowed val
     "d": r"[MmLlHhVvCcSsQqTtAaZz0-9.eE,+\-\s]*", "fill-rule": "(?:nonzero|evenodd)", "clip-rule": "(?:nonzero|evenodd)",
     "transform": rf"(?:\s*(?:matrix|translate|scale|rotate|skewX|skewY)\s*\({_NUM}\)\s*,?)*\s*"}.items()}
 MARK_MAX = 64 << 10  # bytes; a mark is a few KB
+XLINK_HREF = "{http://www.w3.org/1999/xlink}href"
+MARK_IMG_MAX = 48 << 10  # decoded bytes of one raster <image>; its base64 = 64 KB = MARK_MAX, so mark_symbol's file cap rejects first (mark_image's own check is the backstop)
+_LEN = re.compile(r"\s*[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?\s*")  # one length
+MARK_IMG_ATTRS = {"x": _LEN, "y": _LEN, "width": _LEN, "height": _LEN,  # the only attributes a raster <image> keeps besides its href
+                  "preserveAspectRatio": re.compile(r"\s*(?:defer\s+)?(?:none|x(?:Min|Mid|Max)Y(?:Min|Mid|Max)(?:\s+(?:meet|slice))?)\s*")}
+MARK_IMG_HREF = re.compile(r"data:image/(png|jpeg|webp);base64,([A-Za-z0-9+/=\s]+)")  # the only href form: svg+xml, gif, http, relative and javascript: do not match
+MARK_IMG_MAGIC = {  # declared kind -> magic of the decoded bytes
+    "png": lambda b: b.startswith(b"\x89PNG\r\n\x1a\n"),
+    "jpeg": lambda b: b.startswith(b"\xff\xd8\xff"),
+    "webp": lambda b: b[:4] == b"RIFF" and b[8:12] == b"WEBP"}
+
+
+def mark_image(el):
+    """<image> of a user SVG -> <image x y width height preserveAspectRatio href="data:image/<kind>;base64,<re-encoded>"/> from the parsed values, or None (dropped).
+    Rejected: an attribute beyond geometry and one href; href not a base64 png/jpeg/webp data URL; base64 that does not decode; decoded > MARK_IMG_MAX; magic not the declared kind.
+    Whitespace inside the base64 is allowed (wrapped exports) and gone after re-encoding."""
+    hrefs = [v for k, v in el.attrib.items() if k in ("href", XLINK_HREF)]
+    if len(hrefs) != 1 or set(el.attrib) - {"href", XLINK_HREF, *MARK_IMG_ATTRS}:
+        return None
+    m = MARK_IMG_HREF.fullmatch(hrefs[0])
+    if m is None:
+        return None
+    kind = m.group(1)
+    try:
+        raw = base64.b64decode(re.sub(r"\s+", "", m.group(2)), validate=True)
+    except ValueError:
+        return None
+    if len(raw) > MARK_IMG_MAX or not MARK_IMG_MAGIC[kind](raw):
+        return None
+    geo = ""
+    for k, pat in MARK_IMG_ATTRS.items():
+        if k in el.attrib:
+            if pat.fullmatch(el.attrib[k]) is None:
+                return None
+            geo += f' {k}="{esc(" ".join(el.attrib[k].split()))}"'
+    return f'<image{geo} href="data:image/{kind};base64,{base64.b64encode(raw).decode("ascii")}"/>'
 
 
 def icons_dir():
@@ -159,8 +195,8 @@ def icons_dir():
 
 
 def mark_symbol(name, text):
-    """User or fetched SVG text -> <symbol id="ic-name"> of its shapes in currentColor, or None (not SVG, DOCTYPE / entity, no viewBox, nothing drawable left).
-    Kept: MARK_TAGS with MARK_ATTRS whose value matches its pattern. Dropped: script, style, foreignObject, image, use, links, every on* handler, fill / stroke colours, namespaced attributes."""
+    """User or fetched SVG text -> <symbol id="ic-name"> of its shapes in currentColor and its validated raster <image>s (own colours), or None (not SVG, DOCTYPE / entity, no viewBox, nothing drawable left).
+    Kept: MARK_TAGS with MARK_ATTRS whose value matches its pattern; <image> only through mark_image. Dropped: script, style, foreignObject, use, links, every on* handler, fill / stroke colours, namespaced attributes."""
     if len(text) > MARK_MAX or re.search(r"<!\s*(DOCTYPE|ENTITY)", text, re.I):
         return None
     try:
@@ -182,6 +218,9 @@ def mark_symbol(name, text):
         out = []
         for c in el:
             tag = local(c.tag)
+            if tag == "image":  # raster: rebuilt by mark_image, or dropped with its element
+                out.append(mark_image(c) or "")
+                continue
             if tag not in MARK_TAGS:
                 continue
             attrs = "".join(f' {k}="{esc(v)}"' for k, v in c.attrib.items() if k in MARK_ATTRS and MARK_ATTRS[k].match(v))
