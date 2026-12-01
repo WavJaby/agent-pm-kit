@@ -5,7 +5,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 ## [Unreleased]
 
 ### Added
-None.
+- Antigravity worker binding (`skills/delegation-orchestrator/references/antigravity.md`, linked from the skill): how the PM starts a worker on T3 Code's `antigravity` provider, maps Claude model classes and effort to Antigravity models, routes there only when Claude accounts would wait or an Antigravity quota group would expire unused, which runtime mode to use, and the Antigravity terms limits as hard rules (official harness only, one user, never its tokens).
 
 ### Fixed
 None.
