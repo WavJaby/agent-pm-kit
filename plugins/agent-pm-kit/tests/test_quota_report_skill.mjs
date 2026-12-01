@@ -39,7 +39,7 @@ test("quota-report skill: the command has no --open, no --lang and runs uv on th
   assert.doesNotMatch(SKILL, /\$\{user_config/);
 });
 
-test("quota-report skill: prints only the report path, every tab in the reply_language the SessionStart hook saved, no browser started", { timeout: 300_000 }, () => withHome(({ home, state, run, exec, write }) => {
+test("quota-report skill: prints only the report path, the page in the reply_language the SessionStart hook saved, no browser started", { timeout: 300_000 }, () => withHome(({ home, state, run, exec, write }) => {
   write(".agent-pm-kit/usage-log.jsonl", usageLog());
   const [env, marker] = browserProbe(home);
   const [cmd, ...args] = skillArgv();
@@ -52,8 +52,9 @@ test("quota-report skill: prints only the report path, every tab in the reply_la
     assert.equal(path.relative(path.join(state, "reports"), path.resolve(lines[0])).startsWith(".."), false, lines[0]);
     const page = fs.readFileSync(lines[0], "utf8");
     assert.match(page, new RegExp(`^<!doctype html><html lang="${htmlLang}">`));
-    const tabs = [...page.matchAll(/<iframe title="[^"]*" srcdoc="&lt;!doctype html&gt;&lt;html lang=&quot;([^&]*)&quot;&gt;/g)].map((m) => m[1]);
-    assert.deepEqual(tabs, [htmlLang], `tab languages for ${JSON.stringify(lang)}`); // one account, one plan: one tab
+    const tabs = [...page.matchAll(/<div class="tabp" data-tab="([^"]*)"/g)].map((m) => m[1]);
+    assert.deepEqual(tabs, ["all", "claude:unknown-aaaa00000001"], `tabs for ${JSON.stringify(lang)}`); // one page, no iframe; one account of no known plan: All + its own pool
+    assert.match(page, new RegExp(`<label for="tb-0" data-tab="all">(?:<[^>]*>)*${htmlLang === "en" ? "All" : "全部"}</label>`), `All tab label in ${htmlLang}`);
     assert.equal(fs.existsSync(marker), false, `browser started for lang ${JSON.stringify(lang)}`);
   }
   // the probe responds: the same command with --open does reach the browser script

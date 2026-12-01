@@ -536,7 +536,7 @@ def tok_fits(rows, recs, accts, win, rule):
 
 # --- pools ---
 def pool_of(platform, rows, recs, sess, a, now_t):
-    """Everything one pool computes, the same for every platform: forecasts; free-response check + fit rule and unpriced-column check per window; fits, flags, hourly series; estimate inputs and context; session / machine totals."""
+    """Everything one pool computes, the same for every platform: forecasts; free-response check + fit rule and unpriced-column check per window; fits, flags, hourly series; estimate inputs and context; session / machine totals; token-type intervals."""
     accts = accounts(rows)
     windows = {"5h": a.window5, "7d": a.window7}
     d = {"platform": platform, "rows": rows, "recs": recs, "sess": sess, "accts": accts, "fcs": forecasts(rows, accts, {"5h": a.rate5, "7d": a.rate7}), "priced": any(r[4] is not None for r in recs)}
@@ -550,6 +550,8 @@ def pool_of(platform, rows, recs, sess, a, now_t):
     d["xcheck"] = xcheck(rows)
     d["by_s"], d["split"], d["mach"] = session_totals(recs, sess)
     d.update(spend_terms(recs, sess, midnight_of(now_t)))
+    d["toks"] = tok_fits(rows, recs, accts, a.window5, d["rules"]["5h"])
+    d["left"] = {}
     return d
 
 
@@ -562,14 +564,11 @@ def claude_pool(a, plan, rows_plan, recs_all, sess, pol, now_t):
 
 
 def platform_pool(platform, a, now_t):
-    """One non-Claude platform's pool: its readings and records since --since, + turns left out and the token-type intervals."""
+    """One non-Claude platform's pool: its readings and records since --since, + turns left out (T3 turns without complete tokens)."""
     since = q.parse_since(a.since) if a.since else 0
     rows = q.load_meters(platform, since)
     recs, sess, left = q.PLATFORM_USAGE[platform](since)
-    d = pool_of(platform, rows, recs, sess, a, now_t)
-    d["left"] = left
-    d["toks"] = tok_fits(rows, recs, d["accts"], a.window5, d["rules"]["5h"])
-    return d
+    return {**pool_of(platform, rows, recs, sess, a, now_t), "left": left, "since": since}
 
 
 def load_run(a, now_t):

@@ -6,13 +6,14 @@
 
 uPlot and platform marks inlined, no network; platforms = quota_lib PLATFORMS + WINDOW_PLATFORMS.
 
-One file, one top-level tab per Claude plan (quota_lib.plan_of: accounts.json "plan", else the tier the CLI recorded; an account with neither gets its own tab): each tab is a whole page in an iframe srcdoc (own ids, data and script), so its Claude figures (accounts table, tiles, pooled %/$ fits, estimates, spend) cover that plan's accounts only; the other platforms repeat in each tab. An account with spend but no sample and a plan without any sampled account get no tab.
+One page, one tab row: All, then a tab per pool (a Claude plan: quota_lib.plan_of = accounts.json "plan", else the tier the CLI recorded, an account with neither its own pool; Codex; Antigravity), each pool computed once (quota_pool.load_run).
+Every tab renders the same fixed section list (SECTIONS) and items; what a tab cannot compute (CAPS, or a % summed across pools in All) or has too little data for shows an explicit empty state with its reason, never a missing block. Charts draw when their tab is first shown.
 Marks: <state>/icons/<mark>.svg (mark = claude, openai, gemini, antigravity; user-dropped or --fetch-icons) inlined after sanitising (shape elements and geometry attributes only; a raster <image> only as a base64 png/jpeg/webp data URL), else a letter in a box.
 A Claude account's mark carries a badge with its plan (quota_lib.plan_of).
 
-Every platform: a tile per account or group and window, quota over time, burn and projection to the reset. Codex and Antigravity also: tokens and spend by hour and model, today, main vs sub-agent, sessions, tasks, token-type fit; where a price exists (Codex) also hourly and time-of-day $/% and %/$ fits (intervals with an unpriced response left out, and with a free one while its band excludes 0; the free-model and unpriced-column checks say why).
-Antigravity tokens = the turns T3 ran (~/.t3 database); $ only for a model in quota_lib.T3_PRICE, else tokens only. A table says which statistic each platform has. The rest is Claude's:
-Shows used5 and used7 over time, spend by model, conversation and account, the %/$ fits with their bands, and the quota estimate beside each spend figure (the page header lists the weights used). The 7 d chart also draws Fable's share of used7 (scoped.Fable) against Fable's cap; a direct Fable 7 d fit and the remainder fit give the Fable multiplier vs Opus.
+Every pool: a tile per account or group and window, quota over time, burn and projection to the reset, tokens and spend by hour and model, today, main vs sub-agent, conversations, sessions, tasks, token-type fit; where a price exists also hourly and time-of-day $/%, %/$ fits
+(intervals with an unpriced response left out, and with a free one while its band excludes 0; the free-model and unpriced-column checks say why) and the quota estimate beside each spend figure (methods list the weights used).
+Antigravity tokens = the turns T3 ran (~/.t3 database); $ only for a model in quota_lib.T3_PRICE, else tokens only. Claude only: Fable's share of used7 (scoped.Fable) against Fable's cap on the 7 d chart, and the Fable 7 d fit (multiplier vs Opus); spend per machine.
 
 Reads: <state>/options.json (--lang default), <state>/icons/*.svg, <state>/usage-log.jsonl, <config dir>/projects/**/*.jsonl (via quota_lib), $CODEX_HOME/{sessions/**,archived_sessions}/rollout-*.jsonl, ~/.t3/userdata/statev2.sqlite (mode=ro), vendor/uplot, <state>/quota-remote/<host>/ imports, <state>/session-acct.jsonl, <config dir>/history.jsonl, <state>/accounts.json, <state>/cache/quota-report/cache.bin
 Writes: the report file, --out (default <state>/reports/quota-<date>.html, overwritten on each run), and the cache (<state>/cache/quota-report/cache.bin; --no-cache rebuilds it)
@@ -60,7 +61,6 @@ RANGE_PRESETS = [["24h", 86400], ["3d", 3 * 86400], ["7d", 7 * 86400], ["30d", 3
 DEFAULT_RANGE = _config.get("delegation-orchestrator", "report.default_range")  # initial chart range per quota window
 TZ_KEYS = ("local", "utc", "pt")  # page_tzs; first = default
 TZ_DEFAULT = TZ_KEYS[0]
-TOK_DEFAULT = "opus"  # token-type fit shown first; the switch offers every model + all
 # forecast rate windows (--rate5 / --rate7). 5h: used5 moves ~5-20 %/h under load, so 1 h gathers enough integer steps that +-1 % rounding is <= ~20 % of the rate, and still follows a change of pace.
 # 7d: used7 moves ~0-2 %/h, so 24 h gathers ~10-30 steps and spans one daily load cycle (a shorter window swings with time of day).
 RATE_S = {"5h": 3600, "7d": 86400}
@@ -149,7 +149,6 @@ MARK_ATTRS = {k: re.compile(rf"^{v}$") for k, v in {  # attribute -> allowed val
     "transform": rf"(?:\s*(?:matrix|translate|scale|rotate|skewX|skewY)\s*\({_NUM}\)\s*,?)*\s*"}.items()}
 MARK_MAX = 64 << 10  # bytes; a mark is a few KB
 XLINK_HREF = "{http://www.w3.org/1999/xlink}href"
-MARK_IMG_MAX = 48 << 10  # decoded bytes of one raster <image>; its base64 = 64 KB = MARK_MAX, so mark_symbol's file cap rejects first (mark_image's own check is the backstop)
 _LEN = re.compile(r"\s*[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?\s*")  # one length
 MARK_IMG_ATTRS = {"x": _LEN, "y": _LEN, "width": _LEN, "height": _LEN,  # the only attributes a raster <image> keeps besides its href
                   "preserveAspectRatio": re.compile(r"\s*(?:defer\s+)?(?:none|x(?:Min|Mid|Max)Y(?:Min|Mid|Max)(?:\s+(?:meet|slice))?)\s*")}
@@ -162,7 +161,7 @@ MARK_IMG_MAGIC = {  # declared kind -> magic of the decoded bytes
 
 def mark_image(el):
     """<image> of a user SVG -> <image x y width height preserveAspectRatio href="data:image/<kind>;base64,<re-encoded>"/> from the parsed values, or None (dropped).
-    Rejected: an attribute beyond geometry and one href; href not a base64 png/jpeg/webp data URL; base64 that does not decode; decoded > MARK_IMG_MAX; magic not the declared kind.
+    Rejected: an attribute beyond geometry and one href; href not a base64 png/jpeg/webp data URL; base64 that does not decode; magic not the declared kind. Size: MARK_MAX bounds the whole file (so one image's decoded bytes stay under 48 KB); no second cap here.
     Whitespace inside the base64 is allowed (wrapped exports) and gone after re-encoding."""
     hrefs = [v for k, v in el.attrib.items() if k in ("href", XLINK_HREF)]
     if len(hrefs) != 1 or set(el.attrib) - {"href", XLINK_HREF, *MARK_IMG_ATTRS}:
@@ -175,7 +174,7 @@ def mark_image(el):
         raw = base64.b64decode(re.sub(r"\s+", "", m.group(2)), validate=True)
     except ValueError:
         return None
-    if len(raw) > MARK_IMG_MAX or not MARK_IMG_MAGIC[kind](raw):
+    if not MARK_IMG_MAGIC[kind](raw):
         return None
     geo = ""
     for k, pat in MARK_IMG_ATTRS.items():
@@ -324,9 +323,10 @@ def svg_icons(names, x, y, size=13):
     return "".join(f'<use href="#ic-{n}" x="{x - size * (k + 1):.1f}" y="{y:.1f}" width="{size}" height="{size}"/>' for k, n in enumerate(reversed(names)))
 
 
-def slot_div(slot, acct, kind, group, key, platform=q.DEFAULT_PLATFORM):
-    """Empty chart slot of one platform; the page script renders it from that platform's qdata block (kind: line | hourly | tod | spend), stamps data-n / data-trend, and (uPlot kinds) data-stamp = what it drew; quota_report_check re-derives the chart from these."""
-    return f'<figure class="slot" data-slot="{slot}" data-acct="{esc(acct)}" data-kind="{kind}" data-g="{group}" data-key="{esc(key)}" data-platform="{platform}" data-scope="{"acct" if acct else "pooled"}" data-place="{"col" if acct else "full"}"></figure>'
+def slot_div(slot, acct, kind, group, key, platform=q.DEFAULT_PLATFORM, pool=""):
+    """Empty chart slot of one pool; the page script renders it from that pool's qdata block (data-pool; "*all" = the All tab's own stacks) when its tab is first shown (kind: line | hourly | tod | spend),
+    stamps data-n / data-trend, and (uPlot kinds) data-stamp = what it drew; quota_report_check re-derives the chart from these."""
+    return f'<figure class="slot" data-slot="{slot}" data-acct="{esc(acct)}" data-kind="{kind}" data-g="{group}" data-key="{esc(key)}" data-platform="{platform}" data-pool="{esc(pool)}" data-scope="{"acct" if acct else "pooled"}" data-place="{"col" if acct else "full"}"></figure>'
 
 
 def plotted(n):
@@ -557,16 +557,16 @@ def pooled(name, inner):
     return f'<div class="full" data-block="{name}" data-scope="pooled" data-place="full">{inner}</div>'
 
 
-def bars_block(fams=()):
-    """Per-model quota estimate bars (pooled, full width): 5 h and 7 d as two charts side by side on one category order (the table's), hue = model; the page script draws them from qdata models (quota-estimate mode only)."""
-    return ('<div class="q-est">' + pooled("model-bars", '<div class="mbars">'
-            + f'<div class="mbar"><h3>{t("mb_5h")}</h3><div class="mbox" data-win="5h"></div></div>'
-            + f'<div class="mbar"><h3>{t("mb_7d")}</h3><div class="mbox" data-win="7d"></div></div>'
-            + f'<p class="muted cap">{t("mb_cap")}</p></div>' + legend(fams)) + "</div>")
+def bars_block(pool="", platform=q.DEFAULT_PLATFORM, hues=()):
+    """Per-model quota estimate bars of one pool (full width): 5 h and 7 d as two charts side by side on one category order (the model table's), hue = model; the page script draws them from the pool's qdata models."""
+    return (pooled("model-bars", '<div class="mbars">'
+            + f'<div class="mbar"><h3>{t("mb_5h")}</h3><div class="mbox" data-win="5h" data-pool="{esc(pool)}"></div></div>'
+            + f'<div class="mbar"><h3>{t("mb_7d")}</h3><div class="mbox" data-win="7d" data-pool="{esc(pool)}"></div></div>'
+            + f'<p class="muted cap">{t("mb_cap")}</p></div>' + legend(platform, hues)))
 
 
-def legend(fams):
-    return '<div class="legend">' + "".join(f'<span><i class="f-{f}"></i>{model_label("claude", f)}</span>' for f in fams) + "</div>"
+def legend(platform, hues):
+    return '<div class="legend">' + "".join(f'<span><i style="background:var({c})"></i>{model_label(platform, f)}</span>' for f, c in hues) + "</div>"
 
 
 def session_label(m):
@@ -817,10 +817,26 @@ def forecast_html(fcs, multi, rates, now_t=0, platform=q.DEFAULT_PLATFORM):
     return f'<table class="fc" data-class="data"><thead><tr>{head}</tr></thead><tbody>{"".join(rows)}</tbody></table><p class="muted">{t("fc_cap" if platform in q.PLATFORMS else "fc_cap_win", r5=rates["5h"] / 3600, r7=rates["7d"] / 3600)}</p>'
 
 
-# --- quota tiles and platform sections: every platform runs the same code on load_meters rows; what a platform lacks (tokens, $) is named, never drawn empty ---
+# --- one page: a tab per pool + All, the same fixed section list in every tab; what a tab lacks is an explicit empty state (cannot / few), never a missing block ---
 NM = {"5h": "nm5", "7d": "nm7"}
 PLAT_COLS = tuple(f"--d{i}" for i in range(1, 8))  # hues of a platform's models: the page's 7 categorical slots, fixed order
 PLAT_OTHER = "--mu"
+FAM_COLS = {f: f"--m{i + 1}" for i, f in enumerate(FAM_ORDER)}  # Claude families keep their fixed slots (f-opus = --m1 ...)
+ALL_TAB = "all"
+TIER_ORDER = ("max20x", "max5x", "pro")  # Claude plan tabs by tier, desc; other plan names after them by name; unknown plans last
+CAPS = {  # what a platform's source can ever produce (never a data count): kinds = main / sub-agent / delegated split, machines = remote import roots, extra = its sec-extra block, free / unpriced = the price source can mark a model free / leave it unpriced
+    "claude": {"kinds": True, "machines": True, "extra": "claude", "free": False, "unpriced": False},
+    "codex": {"kinds": True, "machines": False, "extra": None, "free": True, "unpriced": True},
+    "antigravity": {"kinds": True, "machines": False, "extra": "antigravity", "free": False, "unpriced": True},
+}
+SECTIONS = (  # THE section list: every tab renders every section and every item, in this order; sec-extra is left out only where no pool of the tab has CAPS extra (quota_report_check keeps its own copy)
+    ("sec-meters", ("meters",)), ("sec-today", ("today", "split", "dpp")), ("sec-conv", ("conv-filter", "conv-bars", "conv")), ("sec-quota", ("quota",)),
+    ("sec-hourly", ("hourly",)), ("sec-tod", ("tod",)), ("sec-stack", ("stack-mtok", "stack-usd", "stack-est")), ("sec-forecast", ("forecast",)),
+    ("sec-models", ("model-bars", "model-table", "model-hours")), ("sec-owners", ("owners",)), ("sec-sess", ("sess-bars", "sess-table", "tasks")),
+    ("sec-fit", ("fit-dots", "fit-table", "free", "unpriced")), ("sec-tok", ("tok",)), ("sec-extra", ("extra",)), ("sec-series", ("series", "excluded")),
+    ("sec-machines", ("machines",)), ("sec-methods", ("methods", "prices")))
+SEC_HEAD = {"sec-meters": "h_meters", "sec-today": "h_today", "sec-conv": "h_conv", "sec-quota": "h_qsec", "sec-hourly": "h_hourly_d", "sec-tod": "h_tod", "sec-stack": "h_stack", "sec-forecast": "h_fc",
+            "sec-models": "h_permodel", "sec-owners": "h_accts", "sec-sess": "h_sess", "sec-fit": "h_fit", "sec-tok": "h_tok", "sec-extra": "h_extra", "sec-series": "h_hourly", "sec-machines": "h_machines", "sec-methods": "h_methods"}
 
 
 def pct_used(v):
@@ -862,20 +878,19 @@ def meter_tile(platform, ac, qq, f, label, now_t, tier=""):
             f'<div class="ms"><span>{reset}</span><span class="verdict{warn}">{"&#9888; " if warn else ""}{esc(fc_verdict(f, now_t))}{rate}</span><span>{read}</span></div></div>')
 
 
-def meter_cards(platform, accts, fcs, pol, now_t):
-    """Overview of one platform: its heading (mark + name, links to its section) and one card per account or group holding its 5 h and 7 d tiles."""
+def meter_cards(platform, accts, fcs, pol, now_t, pool=""):
+    """One card per account or group of one pool, each holding its 5 h and 7 d tiles."""
     by = {(f["acct"], f["quota"]): f for f in fcs}
     multi = len(accts) > 1
-    cards = "".join(f'<div class="acc" data-block="acct-head" data-platform="{platform}" data-scope="acct" data-acct="{esc(ac)}" data-place="col">'
+    cards = "".join(f'<div class="acc" data-block="acct-head" data-platform="{platform}" data-scope="acct" data-acct="{esc(ac)}" data-place="col" data-pool="{esc(pool)}">'
                     + "".join(meter_tile(platform, ac, qq, by.get((ac, qq)), owner_label(platform, ac, multi, pol), now_t, acct_tier(platform, pol, ac)) for qq in q.QUOTAS) + "</div>" for ac in accts)
-    sid = "sec-quota" if platform == q.DEFAULT_PLATFORM else f"sec-{platform}"
-    return f'<h3 class="plath"><a href="#{sid}">{icon(PLATFORM_MARK[platform])}{PLATFORM_NAME[platform]}</a></h3><div class="cols" style="--n:{max(2, len(accts))}">{cards}</div>'
+    return f'<div class="cols" style="--n:{max(2, len(accts))}">{cards}</div>'
 
 
-def col_heads(platform, accts, pol):
-    """Column headings of a platform's chart grid: mark + account or group name."""
+def col_heads(platform, accts, pol, pool=""):
+    """Column headings of a pool's chart grid: mark + account or group name."""
     multi = len(accts) > 1
-    return [f'<div class="colh" data-block="col-head" data-platform="{platform}" data-scope="acct" data-acct="{esc(ac)}" data-place="col">{icon(*meter_icons(platform, ac), tier=acct_tier(platform, pol, ac))}{esc(owner_label(platform, ac, multi, pol))}</div>' for ac in accts]
+    return [f'<div class="colh" data-block="col-head" data-platform="{platform}" data-scope="acct" data-acct="{esc(ac)}" data-place="col" data-pool="{esc(pool)}">{icon(*meter_icons(platform, ac), tier=acct_tier(platform, pol, ac))}{esc(owner_label(platform, ac, multi, pol))}</div>' for ac in accts]
 
 
 def chart_row(title, slots, cap=""):
@@ -883,86 +898,186 @@ def chart_row(title, slots, cap=""):
     return [f'<h3 class="rowh">{title}</h3>', *slots, *([f'<p class="muted cap rowc">{cap}</p>'] if cap else [])]
 
 
-def model_hours(recs):
-    """Hourly stacks of a platform -> (fams, cols, {"mtok": spend_data, "usd": spend_data}). Models take the hues PLAT_COLS in the order they first appear (a new model never repaints an older one); past the hues they share one "other" entry. $ = priced records only."""
+# --- pools on the page ---
+def pool_key(d):
+    """Pool id on the page (data-pool, qdata pools, tab key): the platform, or claude:<plan key>."""
+    return d["platform"] if d["platform"] != q.DEFAULT_PLATFORM else f"{q.DEFAULT_PLATFORM}:{d['plan']}"
+
+
+def plan_label(plan):
+    """Plan key -> tab label part: "max5x" -> "Max 5x", "pro" -> "Pro"."""
+    m = re.fullmatch(r"([A-Za-z]+)[\s_-]*(\d+x)", plan or "")
+    return f"{m.group(1).capitalize()} {m.group(2)}" if m else (plan or "").capitalize()
+
+
+def model_hues(recs, platform):
+    """[(model, css var)] of one pool's or the All tab's models: Claude families on their fixed slots (FAM_COLS) in a Claude pool; any other model (and every model in All) on PLAT_COLS in order of first appearance,
+    so a new model never repaints an older one; past the hues one "other" entry (PLAT_OTHER)."""
+    if platform == q.DEFAULT_PLATFORM:
+        present = {r[1] for r in recs}
+        return [(f, FAM_COLS[f]) for f in FAM_ORDER if f in present]
     first = {}
     for r in sorted(recs, key=lambda r: r[0]):
         first.setdefault(r[1], r[0])
     models = list(first)
     own = models[:len(PLAT_COLS)]
-    fams, cols = own + ([t("sp_other")] if len(models) > len(own) else []), list(PLAT_COLS[:len(own)]) + ([PLAT_OTHER] if len(models) > len(own) else [])
+    return list(zip(own, PLAT_COLS)) + ([(t("sp_other"), PLAT_OTHER)] if len(models) > len(own) else [])
+
+
+def hue_cls(hues, m):
+    """Server-drawn chart class of one model: f-<family> (Claude slots) or d<i> (PLAT_COLS slot i)."""
+    col = dict(hues).get(m, PLAT_OTHER)
+    return f"f-{m}" if col.startswith("--m") else "dold" if col == PLAT_OTHER else "d" + col[3:]
+
+
+def hour_stacks(recs, hues, ctx=None, hour_af=None):
+    """Per-hour stacks by model -> {"mtok", "usd"[, "est"]} (spend_data rows): MTok of every response, $ of the priced ones (a free response has no $), est = quota_pool.estimate of the hour's 5 h terms per model
+    (None = no usable weight: that hour is not drawn). A model past the hues stacks as "other"."""
+    fams = [m for m, _ in hues]
+    other = t("sp_other")
+    of = lambda m: m if m in fams else other
     hours = {"mtok": collections.defaultdict(lambda: collections.defaultdict(float)), "usd": collections.defaultdict(lambda: collections.defaultdict(float))}
     for ts, m, _, tok, usd, _ in recs:
-        h, f = int(ts // 3600) * 3600, m if m in own else t("sp_other")
+        h, f = int(ts // 3600) * 3600, of(m)
         hours["mtok"][h][f] += sum(tok) / 1e6
-        if usd is not None and m not in quota_parse_codex.CODEX_FREE:  # a free response has no $ column
+        if usd is not None and m not in quota_parse_codex.CODEX_FREE:
             hours["usd"][h][f] += usd
-    return fams, cols, {k: spend_data(v, fams) for k, v in hours.items()}
+    out = {k: spend_data(v, fams) for k, v in hours.items()}
+    if ctx is not None:
+        est = {}
+        for h, d in hour_af.items():
+            by = collections.defaultdict(list)
+            for (ac, m), c in d.items():
+                by[of(m)].append((ac, m, c))
+            est[h] = {f: qp.estimate(ctx, "5h", terms)[0] for f, terms in by.items()}
+        out["est"] = spend_data(est, fams)
+    return out
 
 
-def platform_view(pool, a, now_t):
-    """One non-claude pool (quota_pool.platform_pool) + what its blocks read beyond it: hourly / time-of-day chart data (flagged hours marked, as on claude's), qdata block."""
-    d, rows, accts, recs = dict(pool), pool["rows"], pool["accts"], pool["recs"]
-    tz_local = datetime.now().astimezone().tzinfo
-    d["hourly"], tod = chart_data(accts, d["sers"], d["sus_hr"], page_tzs(tz_local), tz_local)
-    fams, cols, hours = model_hours(recs)
-    d["qdata"] = {**series_qdata(rows, rows[0]["t"] if rows else now_t, accts, d["fcs"], d["hourly"], d["sus_line"], d["platform"]), "tod": tod, "fams": fams, "cols": cols, "spend": hours}
-    return d
+def model_bars_data(d):
+    """Per-model estimate bars of one pool, in the model table's order (priced $ desc): {fam, usd, share, e5, e7}; e = quota_pool.estimate of the model's total terms (None = no usable weight)."""
+    usd = collections.defaultdict(float)
+    for r in qp.priced_recs(d["recs"]):
+        usd[r[1]] += r[4]
+    tot = sum(usd.values()) or 1
+    order = [m["model"] for m in model_spend(d["recs"], 0) if m["model"] in usd]
+    return [{"fam": m, "usd": usd[m], "share": usd[m] / tot, **{k: qp.estimate(d["ctx"], w, sub_terms(d["tot_af"], fam=m))[0] for k, w in (("e5", "5h"), ("e7", "7d"))}} for m in order if usd[m] > 0]
 
 
-def spend_tables(d, now_t):
-    """Spend by model of one platform: bars (priced $ only) and the table; a free model (quota_parse_codex.CODEX_FREE, $0 by its sign-in) is a row with its tokens and the label "free", no $, outside the $ total; an unpriced model is a row with its responses and tokens and no $, outside the $ total."""
-    p, models = d["platform"], model_spend(d["recs"], now_t)
-    free_m = lambda m: m["model"] in quota_parse_codex.CODEX_FREE and m["usd"] is not None
-    priced, free, unpriced = [m for m in models if m["usd"] is not None and not free_m(m)], [m for m in models if free_m(m)], [m for m in models if m["usd"] is None]
-    models = priced + free + unpriced
-    tot = sum(m["usd"] for m in priced)
-    mt = lambda m: sum(m["tok"]) / 1e6
-    bars = (hbar([(m["model"], m["usd"], "mag", t("ps_tip", m=m["model"], c=m["usd"], n=m["n"])) for m in priced], t("aria_ps"), "${:.2f}", lambda name: model_icons(p, name)) if priced else
-            hbar([(m["model"], mt(m), "mag", t("ps_tip_tok", m=m["model"], mt=mt(m), n=m["n"])) for m in models], t("aria_ps_tok"), "{:.2f}", lambda name: model_icons(p, name)) if models else "")
-    mtok = lambda k, m: f"{m['tok'][q.TOKEN_TYPES.index(k)] / 1e6:.2f}"
-    line = lambda m: [model_label(p, m["model"]), m["n"], mtok("input", m), mtok("cache_read", m), mtok("output", m)] + (
-        [f"{m['usd']:.2f}", f"{m['usd'] / tot:.1%}" if tot else "–", f"{m['d1']:.2f}", f"{m['d7']:.2f}"] if m["usd"] is not None and not free_m(m) else [t("ps_free"), "–", "–", "–"] if free_m(m) else [t("ps_unpriced"), "–", "–", "–"])
-    total = [t("ps_total"), 0] + ["–"] * 7 if not priced else [t("ps_total"), sum(m["n"] for m in priced), *(f"{sum(m['tok'][q.TOKEN_TYPES.index(k)] for m in priced) / 1e6:.2f}" for k in ("input", "cache_read", "output")), f"{tot:.2f}", "100%" if tot else "–",
-             f"{sum(m['d1'] for m in priced):.2f}", f"{sum(m['d7'] for m in priced):.2f}"]
-    ts = [r[0] for r in d["recs"]]
-    cap = t("ps_cap", a=f"{datetime.fromtimestamp(min(ts)):%Y-%m-%d}", b=f"{datetime.fromtimestamp(max(ts)):%Y-%m-%d %H:%M}") if ts else t("no_spend")
-    unp = (f'<p class="unpriced" data-n="{sum(m["n"] for m in unpriced)}"><b>&#9888;</b> '
-           + t("ps_unp", items=t("lsep").join(t("ps_unp_item", m=esc(m["model"]), n=m["n"], mt=sum(m["tok"]) / 1e6) for m in unpriced)) + "</p>") if unpriced else ""
-    return pooled(f"{p}-spend", f'<h3>{icon(PLATFORM_MARK[p])}{t("h_ps" if priced else "h_ps_tok", p=PLATFORM_NAME[p])}</h3>{bars}{table(T["th_ps"], [line(m) for m in models] + [total], "pspend")}{unp}<p class="muted">{cap}</p>')
+def pool_block(platform, rows, since, accts, fcs, hourly, tod, sus_line, hues=(), spend=None, models=(), conv=None):
+    """One pool's qdata block (every platform the same keys): quota lines, forecast rows, hourly $/% and time of day, range starts, marks per owner, model hues + hourly stacks, estimate bars, conversation rows."""
+    return {**series_qdata(rows, since, accts, fcs, hourly, sus_line, platform), "platform": platform, "tod": tod, "fams": [m for m, _ in hues], "cols": [c for _, c in hues],
+            "spend": spend or {}, "models": list(models), "conv": conv or []}
 
 
-def fit_table(d):
-    """Fits of one platform (quota_pool.pool_fits): a row per quota and model with its samples, then the per-owner rows; every weight the estimates may use is a row here. No fitted row: "n samples, needs k" below MIN_ACCT_INTERVALS, else "not fitted"."""
-    p, rows, f = d["platform"], [], d["fits"]
-    if not d["priced"]:  # availability "no": left out of the platform tab; the availability table (All) says why
-        return ""
-
-    def line(label, m, w, n, rms):
-        if w is None:
-            return [label, model_label(p, m), t("pf_few", n=n, k=MIN_ACCT_INTERVALS) if n < MIN_ACCT_INTERVALS else t("pf_nofit"), "–", "–", n, "–"]
-        dw, dlo, dhi = inv(*w)
-        rule = usable(w)
-        return [label, model_label(p, m), f"{dw:.2f}", f"{dlo:.2f}..{fmt_inf(dhi)}", band3(*w), n, f"{rms or 0:.2f}" + (t("sep") + rule_txt(rule) if rule else "")]
-    for qq in q.QUOTAS:
-        smp, fit, rms = f["samples"][qq], f["fit" + qq[0]], f["rms" + qq[0]]
-        rows += [line(qq, m, fit.get(m), smp[m], rms) for m in sorted(smp, key=lambda k: (-smp[k], k))]
-    for (qq, ac), (fit, rms, _) in f["acct_fits"].items():
-        smp = f["acct_samples"][qq, ac]
-        rows += [line(t("acct_row", k=qq, a=ac), m, w, smp.get(m, 0), rms) for m, w in fit.items()]
-    head = t("sep").join(t("pf_kept", nm=t(NM[qq]), k=f["n_kept"][qq], n=f["n_all"][qq], out=f["n_all"][qq] - f["n_kept"][qq]) for qq in q.QUOTAS)
-    return pooled(f"{p}-fit", f'<h3>{icon(PLATFORM_MARK[p])}{t("h_pf", p=PLATFORM_NAME[p])}</h3><p class="muted">{head}{t("pf_rule", k=MIN_ACCT_INTERVALS)}</p>{table(T["th_pf"], rows, "pfit")}')
+def all_block(blocks, hues=(), spend=None):
+    """The All tab's own block: hourly stacks across pools (MTok, $), range starts = the earliest of the pools', every pool's forecast rows (the range's right edge reaches every reset)."""
+    first = lambda g: min((b["ranges"][g]["first"] for b in blocks), default=0)
+    return {"ranges": {g: {"def": d, "first": first(g)} for g, d in DEFAULT_RANGE.items()}, "fc": [f for b in blocks for f in b["fc"]], "accts": [], "icons": {}, "platform": ALL_TAB,
+            "fams": [m for m, _ in hues], "cols": [c for _, c in hues], "spend": spend or {}}
 
 
-def spend_charts(d):
-    """Hourly stacks of one platform, full width: MTok of every model, and $ where a price exists. Hue = model (d["qdata"] fams / cols)."""
-    p = d["platform"]
-    fams, cols = d["qdata"]["fams"], d["qdata"]["cols"]
-    leg = '<div class="legend">' + "".join(f'<span><i style="background:var({c})"></i>{model_label(p, f) if f != t("sp_other") else esc(f)}</span>' for f, c in zip(fams, cols)) + "</div>"
-    one = lambda key: f'<h3 class="rowh">{t("h_sp_" + key)}</h3>' + slot_div(f"spend-{key}", "", "spend", "5h", key, p)
-    first = d["qdata"]["ranges"]["5h"]["first"]  # the 5 h range starts at the first reading: earlier records are in the tables only
-    early = sum(sum(r[3]) for r in d["recs"] if int(r[0] // 3600) * 3600 < first) / 1e6
-    return pooled(f"{p}-hours", one("mtok") + (one("usd") if d["priced"] else "") + leg + (f'<p class="muted">{t("sp_early", when=time_tag(first), mt=early)}</p>' if early else ""))
+def pool_view(d, a, now_t, tzs, tz_local):
+    """One pool (quota_pool.pool_of) + what the page draws from it: key, hues, chart data, conversation rows and its qdata block."""
+    v = dict(d)
+    p, rows, accts = d["platform"], d["rows"], d["accts"]
+    v["key"] = pool_key(d)
+    v["multi"] = len(accts) > 1
+    v["hues"] = model_hues(d["recs"], p)
+    hourly, tod = chart_data(accts, d["sers"], d["sus_hr"], tzs, tz_local)
+    v["conv"] = conv_rows(v)
+    since = d.get("since") or (rows[0]["t"] if rows else now_t)
+    v["block"] = pool_block(p, rows, since, accts, d["fcs"], hourly, tod, d["sus_line"], v["hues"], hour_stacks(d["recs"], v["hues"], d["ctx"], d["hour_af"]), model_bars_data(d), conv_qdata(v["conv"]))
+    return v
+
+
+def tabs_of(views, pol):
+    """Tab row: All (every pool), then one tab per pool with a reading or a record: platforms in PLATFORM_NAME order, Claude plans by tier (TIER_ORDER), other plan names after them, unknown plans last ("unknown plan n", never the account id).
+    -> [{key, label, marks, tier, pools, all}]; sets each view's label and tier."""
+    def unknown(v):
+        plan = v.get("plan") or ""
+        return plan.startswith("unknown-") and q.plan_of(pol, plan[len("unknown-"):]) is None
+    live = sorted((v for v in views if v["rows"] or v["recs"]), key=lambda v: (list(PLATFORM_NAME).index(v["platform"]), unknown(v), TIER_ORDER.index(v.get("plan")) if v.get("plan") in TIER_ORDER else len(TIER_ORDER), v.get("plan") or ""))
+    tabs, n = [], 0
+    for v in live:
+        p = v["platform"]
+        if p == q.DEFAULT_PLATFORM:
+            if unknown(v):
+                n += 1
+                v["label"], v["tier"] = t("tab_plan", p=PLATFORM_NAME[p], tier=t("tab_unknown", n=n)), ""
+            else:
+                v["label"], v["tier"] = t("tab_plan", p=PLATFORM_NAME[p], tier=plan_label(v["plan"])), tier_text(v["plan"])
+        else:
+            v["label"], v["tier"] = PLATFORM_NAME[p], ""
+        tabs.append({"key": v["key"], "label": v["label"], "marks": [PLATFORM_MARK[p]], "tier": v["tier"], "pools": [v], "all": False})
+    marks = list(dict.fromkeys(PLATFORM_MARK[v["platform"]] for v in live))
+    return [{"key": ALL_TAB, "label": t("tab_all"), "marks": marks, "tier": "", "pools": live, "all": True}] + tabs
+
+
+# --- items: content, or the item's frame with one explicit empty state ---
+def empty(kind, why, n=0, k=1):
+    """Empty state of one item: kind "cannot" (why = reason key: the tab can never compute it, CAPS or the All pooling rule) | "few" (why = unit key: it can, the data holds n of k needed; n may be 0)."""
+    txt = t("empty_cannot", why=t(why)) if kind == "cannot" else t("empty_few", n=n, k=k, unit=t(why))
+    return ("empty", kind, why, txt, n, k)
+
+
+def ok(html_):
+    return ("ok", html_)
+
+
+def item_html(name, res):
+    """One item: its content, or its frame holding one centred .empty (data-empty, data-why, data-n / data-k for few)."""
+    if res[0] == "ok":
+        return f'<div class="item" data-item="{name}">{res[1]}</div>'
+    _, kind, why, txt, n, k = res
+    nk = f' data-n="{n}" data-k="{k}"' if kind == "few" else ""
+    return f'<div class="item" data-item="{name}"><div class="frame"><div class="empty" data-empty="{kind}" data-why="{why}"{nk}>{esc(txt)}</div></div></div>'
+
+
+def pool_head(v):
+    """Heading of one pool's block inside All."""
+    return f'<h3 class="plath" data-pool="{esc(v["key"])}">{icon(PLATFORM_MARK[v["platform"]], tier=v.get("tier", ""))}{esc(v.get("label", PLATFORM_NAME[v["platform"]]))}</h3>'
+
+
+def per_pool(tab, fn, pools_rule=False):
+    """Item of a tab from fn(view) -> ok(html) | empty(...). A pool tab: its pool's result. All: pools_rule -> cannot (a % of one quota is never summed across pools);
+    else every pool's content under its heading; no content -> the first few, else the first cannot."""
+    if tab["all"] and pools_rule:
+        return empty("cannot", "why_pools")
+    res = [(v, fn(v)) for v in tab["pools"]]
+    if not tab["all"]:
+        return res[0][1]
+    got = [pool_head(v) + r[1] for v, r in res if r[0] == "ok"]
+    if got:
+        return ok("".join(got))
+    few = [r for _, r in res if r[1] == "few"]
+    return (few or [r for _, r in res] or [empty("few", "u_readings", 0, 1)])[0]
+
+
+def no_price(v):
+    """Empty state of a $ item in a pool without a priced response, else None."""
+    return None if v["priced"] else empty("cannot", "why_noprice")
+
+
+# --- section items, one function each for every platform ---
+def meters_item(v, env):
+    if not v["accts"]:
+        return empty("few", "u_readings", 0, 1)
+    return ok(meter_cards(v["platform"], v["accts"], v["fcs"], env["pol"], env["now_t"], v["key"]))
+
+
+def today_item(v, env):
+    """Today's tile of one pool: $ (priced) and MTok, per model, each spend figure with its quota estimate (dual); data-* = the counts quota_report_check adds up."""
+    mid = midnight_of(env["now_t"])
+    recs = [r for r in v["recs"] if r[0] >= mid]
+    if not recs:
+        return empty("few", "u_records", 0, 1)
+    ctx, today = v["ctx"], spend_groups(recs, lambda r: r[1])
+    tn, tu, tt = (sum(g[k] for g in today.values()) for k in ("n", "usd", "tok"))
+    head = (cell(ctx, sub_terms(v["today_af"]), f"${tu:.2f}") + " · ") if v["priced"] else ""  # MTok counts priced and unpriced tokens: not a sum with the $
+    per_model = " &#183; ".join(cell(ctx, sub_terms(v["today_af"], fam=m), f"{esc(m)} {g['tok'] / 1e6:.2f} MTok", label=esc(m)) for m, g in sorted(today.items(), key=lambda kv: -kv[1]["tok"]))
+    return ok(f'<div class="tiles"><div class="tile ptoday" data-n="{tn}" data-usd="{tu:.4f}" data-mtok="{tt / 1e6:.4f}"><div class="k">{t("tile_today") if v["priced"] else t("tile_today_tok")}</div>'
+              f'<div class="v">{head}{tt / 1e6:.2f} MTok</div><div class="s">{per_model}</div></div></div>')
 
 
 def group_cells(g, tot):
@@ -971,67 +1086,444 @@ def group_cells(g, tot):
     return [g["n"], usd, f"{g['utok'] / 1e6:.2f}", f"{g['tok'] / 1e6:.2f}", f"{g['tok'] / tot:.1%}" if tot else "–"]
 
 
-def sess_count(p, n, usd, mtok):
-    """Marker of one platform's own session list: conversations, $ and MTok it covers (quota_report_check: the All tab's list holds the same per platform)."""
-    return f'<i class="sessn" data-platform="{p}" data-n="{n}" data-usd="{usd:.6f}" data-mtok="{mtok:.6f}" hidden></i>'
-
-
-def group_tables(d, now_t, top=15):
-    """Today, main vs sub-agent, sessions and tasks of one platform, from one grouping (spend_groups) of its records. Sessions past `top` fold into one row; tasks = worker sessions with a Task: line or an older brief pattern (q.task_of)."""
-    p, recs, sess = d["platform"], d["recs"], d["sess"]
+def split_item(v, env):
+    """Main / sub-agent / delegated of one pool: the kind table + each kind's spend with its estimate."""
+    if not CAPS[v["platform"]]["kinds"]:
+        return empty("cannot", "why_nokinds")
+    recs, sess = v["recs"], v["sess"]
+    if not recs:
+        return empty("few", "u_records", 0, 1)
     tot = sum(sum(r[3]) for r in recs)
-    ic = icon(PLATFORM_MARK[p])
-    today = spend_groups([r for r in recs if r[0] >= midnight_of(now_t)], lambda r: r[1])
-    tn, tu, tt = (sum(g[k] for g in today.values()) for k in ("n", "usd", "tok"))
-    head = f"${tu:.2f} · " if d["priced"] else ""  # MTok counts priced and unpriced tokens: not a sum with the $
-    per_model = " &#183; ".join(f"{esc(m)} {g['tok'] / 1e6:.2f} MTok" for m, g in sorted(today.items(), key=lambda kv: -kv[1]["tok"]))
-    tile = (f'<div class="tiles"><div class="tile ptoday" data-n="{tn}" data-usd="{tu:.4f}" data-mtok="{tt / 1e6:.4f}"><div class="k">{ic}{t("tile_today") if d["priced"] else t("tile_today_tok")}</div><div class="v">{head}{tt / 1e6:.2f} MTok</div>'
-            f'<div class="s">{per_model or t("tile_none")}</div></div></div>')
     kinds = spend_groups(recs, lambda r: kind(sess[r[2]]))
     n_s = collections.Counter(kind(sess[f]) for f in {r[2] for r in recs})
-    kind_rows = [[T["kind"][k], n_s[k], *group_cells(kinds[k], tot)] for k in ("main", "subagent", "delegated") if k in kinds]
+    rows = [[T["kind"][k], n_s[k], *group_cells(kinds[k], tot)] for k in qp.KINDS if k in kinds]
+    est = " &#183; ".join(cell(v["ctx"], sub_terms(v["kind_af"][k]), f"{T['kind'][k]} ${kinds[k]['usd']:.2f}", label=T["kind"][k]) for k in qp.KINDS if k in kinds) if v["priced"] else ""  # no price: the table's MTok is all there is
+    note = T.get("pk_" + v["platform"])
+    return ok(table(T["th_pkind"], rows, "pkind") + (f'<p class="muted">{est}</p>' if est else "") + (f'<p class="muted">{note}</p>' if note else ""))
+
+
+def dpp_item(v, env):
+    """Headline: what 1 % of the 5 h quota buys in API-equivalent $ = 1 / the pooled 5 h weight of the pool's reference model (quota_pool.ref_model); full window = 100 x that."""
+    e = no_price(v)
+    if e:
+        return e
+    ref = v["ctx"]["ref"]
+    row = v["fits"]["fit5"].get(ref)
+    if row is None:
+        return empty("few", "u_samples", v["fits"]["samples"]["5h"].get(ref, 0), MIN_ACCT_INTERVALS)
+    dw, dlo, dhi = inv(*row)
+    return ok(f'<div class="tiles"><div class="tile dpp" data-model="{esc(ref)}" data-w="{row[0]:.6f}"><div class="k">{t("tile_dpp")}</div><div class="v">${dw:.2f}</div>'
+              f'<div class="s">{t("tile_dpp_sub", m=esc(ref), lo=dlo, hi=fmt_inf(dhi), full=100 * dw)}</div></div></div>')
+
+
+def quota_item(v, env):
+    """Used % over time, one column per owner: 5 h row, 7 d row; the pool's sample count and owners as data-* (quota_report_check reads the rows it covers)."""
+    p, accts, pk = v["platform"], v["accts"], v["key"]
+    if not v["rows"]:
+        return empty("few", "u_readings", 0, QUOTA_MIN_PTS)
+    grid = col_heads(p, accts, env["pol"], pk) + chart_row(t("row_used5"), [slot_div("quota-used5", ac, "line", "5h", "used5", p, pk) for ac in accts]) + chart_row(t("row_used7"), [slot_div("quota-used7", ac, "line", "7d", "used7", p, pk) for ac in accts])
+    left = "" if not v["left"] else " " + t("t3_left", items=t("lsep").join(f"{k} {n}" for k, n in sorted(v["left"].items())))
+    src = "" if p == q.DEFAULT_PLATFORM else f'<p class="muted src" data-left="{sum(v["left"].values())}">{t("src_" + p)}' + (" " + t("src_price" if v["priced"] else "src_noprice") if p in q.WINDOW_PLATFORMS else "") + f"{left}</p>"
+    return ok(f'<div class="pool" data-pool="{esc(pk)}" data-platform="{p}" data-rows="{len(v["rows"])}" data-recs="{len(v["recs"])}" data-accts="{esc("|".join(accts))}" data-since="{v.get("since") or 0}">'
+              + src + f'<div class="cols" style="--n:{len(accts)}">{"".join(grid)}</div></div>')
+
+
+def hours_few(v):
+    """few when neither window has TREND_MIN_PTS usable hours (quota_pool.pool_hours counts), else None."""
+    n = max(v["hours"][qq][0] for qq in q.QUOTAS)
+    return empty("few", "u_hours", n, TREND_MIN_PTS) if n < TREND_MIN_PTS else None
+
+
+def hourly_item(v, env):
+    e = no_price(v) or hours_few(v)
+    if e:
+        return e
+    p, accts, pk = v["platform"], v["accts"], v["key"]
+    grid = col_heads(p, accts, env["pol"], pk)
+    for qq in q.QUOTAS:
+        n, left = v["hours"][qq]
+        grid += chart_row(t("h3_hourly5" if qq == "5h" else "h3_hourly7"), [slot_div(f"over-{qq}", ac, "hourly", qq, qq, p, pk) for ac in accts], t("ph_cap", n=n, left=left, m=MIN_DOLLARS, k=TREND_MIN_PTS))
+    return ok(f'<div class="cols" style="--n:{len(accts)}">{"".join(grid)}</div><p class="muted cap">{t("cap_hourly")}</p>')
+
+
+def tod_item(v, env):
+    e = no_price(v) or hours_few(v)
+    if e:
+        return e
+    p, accts, pk = v["platform"], v["accts"], v["key"]
+    grid = col_heads(p, accts, env["pol"], pk)
+    for qq in q.QUOTAS:
+        grid += chart_row(t("h3_tod", nm=t(NM[qq])), [slot_div(f"tod-{qq}", ac, "tod", "", qq, p, pk) for ac in accts], t("cap_tod") if qq == "5h" else "")
+    return ok(details(t("det_tod"), f'<div class="cols" style="--n:{len(accts)}">{"".join(grid)}</div>', "chart"))
+
+
+def hues_legend(plat_of, hues):
+    """Legend of a stack chart: hue + marks + name per model (plat_of: model -> its platform, for the marks)."""
+    return '<div class="legend">' + "".join(f'<span><i style="background:var({c})"></i>{model_label(plat_of[f], f) if f in plat_of else esc(f)}</span>' for f, c in hues) + "</div>"
+
+
+def stack_item(tab, key, env):
+    """Hourly stacks by model, full width: MTok of every model, $ of priced ones, quota estimate (5 h weights; never across pools: All -> cannot). All stacks every pool's models on its own hues (D.all)."""
+    if key == "est" and tab["all"]:
+        return empty("cannot", "why_pools")
+    pools = tab["pools"]
+    if not any(v["recs"] for v in pools):
+        return empty("few", "u_records", 0, 1)
+    if key != "mtok" and not any(v["priced"] for v in pools):
+        return empty("cannot", "why_noprice")
+    pk, p, hues = (env["all_key"], ALL_TAB, env["all_hues"]) if tab["all"] else (pools[0]["key"], pools[0]["platform"], pools[0]["hues"])
+    plat_of = {r[1]: v["platform"] for v in pools for r in v["recs"]}
+    note = f'<p class="muted sumnote">{t("sum_note")}</p>' if key == "est" else ""
+    first = min((v["block"]["ranges"]["5h"]["first"] for v in pools), default=0)  # the 5 h range starts at the first reading: earlier records are in the tables only
+    early = sum(sum(r[3]) for v in pools for r in v["recs"] if int(r[0] // 3600) * 3600 < first) / 1e6 if key == "mtok" else 0
+    return ok(pooled(f"stack-{key}", f'<h3 class="rowh">{t("h_sp_" + key)}</h3>' + slot_div(f"spend-{key}", "", "spend", "5h", key, p, pk) + note
+                     + hues_legend(plat_of, hues) + (f'<p class="muted">{t("sp_early", when=time_tag(first), mt=early)}</p>' if early else "")))
+
+
+def forecast_item(v, env):
+    if not v["fcs"]:
+        return empty("few", "u_readings", 0, 1)
+    return ok(pooled("fc-table", forecast_html(v["fcs"], True, env["rates"], env["now_t"], v["platform"])))
+
+
+def model_bars_item(v, env):
+    e = no_price(v)
+    if e:
+        return e
+    if not v["block"]["models"]:
+        return empty("few", "u_records", 0, 1)
+    return ok(bars_block(v["key"], v["platform"], [(m["fam"], dict(v["hues"]).get(m["fam"], PLAT_OTHER)) for m in v["block"]["models"]]))
+
+
+def model_table_item(v, env):
+    """Spend by model: a row per model (responses, MTok per token type, priced $, share, last 24 h / 7 d $, quota estimate of the model's spend); a free model is a row with its tokens and the label "free",
+    an unpriced one a row with its responses and tokens; neither enters the $ total."""
+    p, recs, ctx = v["platform"], v["recs"], v["ctx"]
+    if not recs:
+        return empty("few", "u_records", 0, 1)
+    models = model_spend(recs, env["now_t"])
+    free_m = lambda m: m["model"] in quota_parse_codex.CODEX_FREE and m["usd"] is not None
+    priced, free, unpriced = [m for m in models if m["usd"] is not None and not free_m(m)], [m for m in models if free_m(m)], [m for m in models if m["usd"] is None]
+    models = priced + free + unpriced
+    tot = sum(m["usd"] for m in priced)
+    mt = lambda m: sum(m["tok"]) / 1e6
+    mtok = lambda k, m: f"{m['tok'][q.TOKEN_TYPES.index(k)] / 1e6:.2f}"
+    est = lambda terms: dual(ctx, terms, "") if terms else ""
+    line = lambda m: [model_label(p, m["model"]), m["n"], mtok("input", m), mtok("cache_read", m), mtok("output", m)] + (
+        [f"{m['usd']:.2f}", f"{m['usd'] / tot:.1%}" if tot else "–", f"{m['d1']:.2f}", f"{m['d7']:.2f}"] if m["usd"] is not None and not free_m(m) else [t("ps_free"), "–", "–", "–"] if free_m(m) else [t("ps_unpriced"), "–", "–", "–"]) + [est(sub_terms(v["tot_af"], fam=m["model"]))]
+    total = [t("ps_total"), 0] + ["–"] * 8 if not priced else [t("ps_total"), sum(m["n"] for m in priced), *(f"{sum(m['tok'][q.TOKEN_TYPES.index(k)] for m in priced) / 1e6:.2f}" for k in ("input", "cache_read", "output")), f"{tot:.2f}", "100%" if tot else "–",
+             f"{sum(m['d1'] for m in priced):.2f}", f"{sum(m['d7'] for m in priced):.2f}", est(sub_terms(v["tot_af"]))]
+    ts = [r[0] for r in recs]
+    cap = t("ps_cap", a=f"{datetime.fromtimestamp(min(ts)):%Y-%m-%d}", b=f"{datetime.fromtimestamp(max(ts)):%Y-%m-%d %H:%M}")
+    unp = (f'<p class="unpriced" data-n="{sum(m["n"] for m in unpriced)}"><b>&#9888;</b> '
+           + t("ps_unp", items=t("lsep").join(t("ps_unp_item", m=esc(m["model"]), n=m["n"], mt=mt(m)) for m in unpriced)) + "</p>") if unpriced else ""
+    bars = hbar([(m["model"], m["usd"], hue_cls(v["hues"], m["model"]), t("ps_tip", m=m["model"], c=m["usd"], n=m["n"])) for m in priced], t("aria_ps"), "${:.2f}", lambda name: model_icons(p, name)) if priced else \
+        hbar([(m["model"], mt(m), hue_cls(v["hues"], m["model"]), t("ps_tip_tok", m=m["model"], mt=mt(m), n=m["n"])) for m in models], t("aria_ps_tok"), "{:.2f}", lambda name: model_icons(p, name))
+    return ok(pooled("permodel-table", '<div class="q-usd">' + bars + "</div>" + table([*T["th_ps"], Raw(f'<span class="q-est">{t("qm_th")}</span>')], [line(m) for m in models] + [total], "pspend") + unp + f'<p class="muted">{cap}</p>'))
+
+
+def model_hours_item(v, env):
+    """Per hour and model: priced $ (history table; the hour's estimate per model is the sec-stack estimate chart, so these cells carry no estimate of their own)."""
+    p, fams = v["platform"], [m for m, _ in v["hues"]]
+    usd = collections.defaultdict(lambda: collections.defaultdict(float))
+    for r in qp.priced_recs(v["recs"]):
+        usd[int(r[0] // 3600) * 3600][r[1]] += r[4]
+    hours = sorted(v["hour_af"])
+    if not hours:
+        return empty("few", "u_hours", 0, 1)
+    rows = [[f"{datetime.fromtimestamp(h):%m-%d %H}:00"] + [f"{usd[h][m]:.2f}" if usd[h].get(m) else "–" for m in fams] for h in hours]
+    return ok(pooled("permodel-hourly", details(t("tbl_hour", n=len(rows)), table([t("th_hour")] + [model_label(p, m) for m in fams], rows, kind="history"), "history")))
+
+
+def owners_item(v, env):
+    """Owner table: per account or group its $ with the estimate, $ share, last used5 / used7, its own fit's $/% of the pool's reference model; a combined % has no meaning across quotas: $ only in the total."""
+    p, rows, ctx, pol = v["platform"], v["rows"], v["ctx"], env["pol"]
+    acct_c = collections.defaultdict(float)
+    for *_, c, ac in v["recs"]:
+        acct_c[ac] += c or 0.0
+    owners = list(dict.fromkeys(v["accts"] + list(acct_c)))
+    if not owners:
+        return empty("few", "u_readings", 0, 1)
+    tot = sum(acct_c.values()) or 1
+    ref = ctx["ref"]
+    out = []
+    for ac in owners:
+        lr = next((r for r in reversed(rows) if r.get("acct") == ac), {})
+        f5 = v["fits"]["acct_fit5"].get(ac, {}).get(ref)
+        claude = p == q.DEFAULT_PLATFORM
+        used = lambda k: pct_used(lr[k]) if lr.get(k) is not None else "–"
+        out.append([ac, (pol.get(ac) or {}).get("cfg", "") if claude else "", q.policy_of(pol, ac) if claude else "–", cell(ctx, sub_terms(v["tot_af"], acct=ac), f"{acct_c[ac]:.2f}"), f"{acct_c[ac] / tot:.1%}", used("used5"), used("used7"), f"{inv(*f5)[0]:.2f}" if f5 else "–"])
+    out.append([t("acct_total"), "", "", cell(ctx, sub_terms(v["tot_af"]), f"{sum(acct_c.values()):.2f}"), "100%", "", "", ""])
+    head = [t("th_group") if p in q.WINDOW_PLATFORMS else T["th_accts"][0], *T["th_accts"][1:3], Raw(f'<span class="q-usd">$</span><span class="q-est">{t("qm_th")}</span>'), *T["th_accts"][4:]]
+    return ok(pooled("accts-table", table(head, out, "accts") + (f'<p class=muted>{t("accts_cap", state=STATE_SHOWN)}</p>' if p == q.DEFAULT_PLATFORM else "")))
+
+
+def sess_bars_item(v, env):
+    """Top conversations by $ ($ mode) and by 5 h estimate (estimate mode); past --top one "other" bar."""
+    by_s, sess, ctx, p = v["by_s"], v["sess"], v["ctx"], v["platform"]
+    if not by_s:
+        return empty("few", "u_records", 0, 1)
+    tot_c = sum(x[0] for x in by_s.values()) or 1
+    tot_t = sum(x[1] for x in by_s.values()) or 1
+    ranked = sorted(by_s.items(), key=lambda kv: (-kv[1][0], -kv[1][1], kv[0]))
+    top, rest = ranked[:env["top"]], ranked[env["top"]:]
+    items, ests = [], []
+    for f, (c, tk) in top:
+        m = sess[f]
+        lab, kz = session_label(m), T["kind"][kind(m)]
+        cls = {"main": "s1", "subagent": "s2", "delegated": "s3"}[kind(m)]
+        items.append((lab, c, cls, t("sess_tip", kind=kz, lab=lab, c=c, pc=c / tot_c, pt=tk / tot_t)))
+        ests.append(est_bar(ctx, sub_terms(v["sess_af"][f]), lab, cls))
+    rest_d = collections.defaultdict(float)
+    if rest:
+        for sid, _ in rest:
+            for key, c2 in v["sess_af"][sid].items():
+                rest_d[key] += c2
+        c, lab = sum(x[0] for _, x in rest), t("sess_other", n=len(rest))
+        items.append((lab, c, "s4", t("sess_other_tip", c=c)))
+        ests.append(est_bar(ctx, sub_terms(rest_d), lab, "s4"))
+    ic = icon(PLATFORM_MARK[p])
+    mk = lambda name: [PLATFORM_MARK[p]]
+    leg = f'<div class="legend"><span><i class="s1"></i>{ic}{t("leg_main")}</span><span><i class="s2"></i>{ic}{t("leg_subagent")}</span><span><i class="s3"></i>{ic}{t("leg_delegated")}</span><span><i class="s4"></i>{ic}{t("leg_other_sess")}</span></div>'
+    usd_bars = hbar(items, t("aria_sess"), "${:.0f}" if max(x[1] for x in items) >= 4 else "${:.2f}", mk) if any(x[1] > 0 for x in items) else f'<p class="muted nochart">{t("no_spend")}</p>'
+    sumnote = f'<p class="muted sumnote">{t("sum_note")}</p>' if rest and len({k[0] for k in rest_d}) > 1 else ""  # only the "other" bar can hold two owners
+    return ok(pooled("sess-bars", '<div class="q-usd">' + usd_bars + '</div><div class="q-est">' + hbar(ests, t("aria_sess_est"), "{:.2f} %", mk) + sumnote + "</div>" + leg))
+
+
+def sess_table_item(v, env):
+    """Conversation table of one pool (history): kind, project, title, session, responses, priced $, unpriced MTok, MTok, token share; past --top one folded row."""
+    recs, sess, top = v["recs"], v["sess"], env["top"]
+    if not recs:
+        return empty("few", "u_records", 0, 1)
+    tot = sum(sum(r[3]) for r in recs)
     by_s = sorted(spend_groups(recs, lambda r: r[2]).items(), key=lambda kv: (-kv[1]["usd"], -kv[1]["tok"], kv[0]))
-    s_rows = [[T["kind"][kind(sess[f])], sess[f]["project"], " ".join((sess[f]["title"] or sess[f]["prompt"] or sess[f]["id"]).split())[:60], sess[f]["id"][:13], *group_cells(g, tot)] for f, g in by_s[:top]]
+    rows = [[T["kind"][kind(sess[f])], sess[f]["project"], " ".join((sess[f]["title"] or sess[f]["prompt"] or sess[f]["id"]).split())[:60], sess[f]["id"][:13], *group_cells(g, tot)] for f, g in by_s[:top]]
     if by_s[top:]:
         rest = {k: sum(g[k] for _, g in by_s[top:]) for k in ("n", "usd", "tok", "utok", "nf")}
-        s_rows.append(["", "", t("sess_other", n=len(by_s) - top), "", *group_cells(rest, tot)])
+        rows.append(["", "", t("sess_other", n=len(by_s) - top), "", *group_cells(rest, tot)])
+    return ok(pooled("sess-table", details(t("tbl", n=len(rows)), table(T["th_psess"], rows, "psess", kind="history"), "history")))
+
+
+def tasks_item(v, env):
+    """Per task (q.task_of: the Task: line of a worker brief); none tagged -> few."""
+    recs, sess = v["recs"], v["sess"]
+    tot = sum(sum(r[3]) for r in recs)
     tasks = sorted(spend_groups(recs, lambda r: sess[r[2]]["task"]).items(), key=lambda kv: (-kv[1]["usd"], -kv[1]["tok"], kv[0]))
+    if not any(k is not None for k, _ in tasks):
+        return empty("few", "u_tagged", 0, 1)
     t_n = collections.Counter(sess[f]["task"] for f in {r[2] for r in recs})
-    t_rows = [[k, t_n[k], *group_cells(g, tot)] for k, g in tasks]
-    tagged = sum(g["tok"] for _, g in tasks)
-    return (pooled(f"{p}-today", tile)
-            + pooled(f"{p}-kind", f'<h3>{ic}{t("tile_split")}</h3>{table(T["th_pkind"], kind_rows, "pkind")}<p class="muted">{t("pk_" + p)}</p>')
-            + pooled(f"{p}-sess", f'<h3>{ic}{t("h_sess")}</h3>' + details(t("tbl", n=len(s_rows)), table(T["th_psess"], s_rows, "psess", kind="history"), "history") + sess_count(p, len(by_s), sum(g["usd"] for _, g in by_s), tot / 1e6))
-            + (pooled(f"{p}-task", f'<h3>{ic}{t("h_ptask")}</h3>' + table(T["th_ptask"], t_rows, "ptask") + f'<p class="muted">{t("pt_cap", a=tagged / tot if tot else 0)}</p>')
-               if any(k is not None for k, _ in tasks) else ""))  # no task tag at all: availability "no", left out of the tab
+    rows = [[k, t_n[k], *group_cells(g, tot)] for k, g in tasks]
+    tagged = sum(g["tok"] for k, g in tasks if k is not None)
+    return ok(pooled("task", table(T["th_ptask"], rows, "ptask") + f'<p class="muted">{t("pt_cap", a=tagged / tot if tot else 0)}</p>'))
 
 
-def pct_seg(per, multi, seg="acct_seg"):
-    """[(owner, value, why, few)] -> cell HTML: one segment per owner (seg_sep), never a sum across owners. few = {model: samples}: every lacking model with its own count (conv_few_m; names it, so "0 / k" is never read as the platform's); "few" with none listed = conv_band. data-n = fewest listed."""
-    segs = []
-    for ac, v, why, few in per:
-        if why is None:
-            txt = pct_txt(v)
-        elif why == "few":
-            txt = t("conv_few", items=t("sep").join(t("conv_few_m", m=m, n=n, k=MIN_ACCT_INTERVALS) for m, n in few.items())) if few else t("conv_band")
+def fit_dots_item(v, env):
+    """Pooled %/$ fits shown as $/% (1 / w, band 1/p90..1/p10), 5 h and 7 d: one dot + band per model."""
+    e = no_price(v)
+    if e:
+        return e
+    fp = v["fits"]
+    if not fp["fit5"] and not fp["fit7"]:
+        return empty("few", "u_samples", max([*fp["samples"]["5h"].values(), *fp["samples"]["7d"].values(), 0]), MIN_ACCT_INTERVALS)
+    out = ""
+    for qq in q.QUOTAS:
+        fit = fp["fit" + qq[0]]
+        items = [(f"{qq} {m}", hue_cls(v["hues"], m), *inv(*w)) for m, w in fit.items()]
+        out += pooled(f"fit-{qq}", dot_whisker(items, t("aria_fit5" if qq == "5h" else "aria_fit7"), "$/%") if items else f'<p class="muted">{t("pf_none", nm=t(NM[qq]))}</p>')
+    return ok(out)
+
+
+def fit_table_item(v, env):
+    """Fit rows of one pool, one form for every platform: pooled 5 h / 7 d (robust; the estimate weights), least squares beside them, Fable 7 d direct + remainder (Claude), per owner (account or group),
+    the free model's measured weight (free_check); a priced model without a weight says why ("n samples, k needed" or not fitted). Every weight the estimates may use is a row here."""
+    e = no_price(v)
+    if e:
+        return e
+    p, fp = v["platform"], v["fits"]
+    ml = lambda m: model_label(p, m)
+
+    def frow(k, m, w, lo, hi, n, rms, smp):
+        dw, dlo, dhi = inv(w, lo, hi)
+        return [k, ml(m), f"{dw:.2f}", f"{dlo:.2f}", fmt_inf(dhi), f"{100 * dw:.0f}", f"{w:.3f}", f"{lo:.3f}..{hi:.3f}", n, f"{rms:.2f}" + (t("sep") + rule_txt(usable((w, lo, hi))) if usable((w, lo, hi)) else ""), smp.get(m, 0)]
+    rows = []
+    for qq in q.QUOTAS:
+        k = qq[0]
+        fit, smp = fp["fit" + k], fp["samples"][qq]
+        rows += [frow(qq, m, *w, fp["n" + k], fp["rms" + k] or 0, smp) for m, w in fit.items()]
+        rows += [[qq, ml(m), t("pf_few", n=smp[m], k=MIN_ACCT_INTERVALS) if smp[m] < MIN_ACCT_INTERVALS else t("pf_nofit"), *["–"] * 7, smp[m]] for m in sorted(smp, key=lambda x: (-smp[x], x)) if m not in fit]
+    for qq in q.QUOTAS:
+        ls, smp = fp["ls" + qq[0]], fp["samples"][qq]
+        rows += [frow(t("ls_old", k=qq), m, *w, ls[2], ls[1] or 0, smp) for m, w in ls[0].items()]
+    fd, fr = fp["fable_d"], fp["fable_r"]
+    if q.FABLE in fd[0]:  # Fable 7 d rows: not estimate weights; their labels stay outside quota_report_check's 5h/7d weight pattern
+        rows.append(frow(t("fable_lab"), q.FABLE, *fd[0][q.FABLE], fd[2], fd[1] or 0, qp.samples(fp["fab_d"], [q.FABLE])))
+    rows += [frow(t("fable_rem_lab"), f, *fr[0][f], fr[2], fr[1] or 0, qp.samples(fp["fab_r"], fr[0])) for f in FAM_ORDER if f in fr[0]]
+    row_key = "grp_row" if p in q.WINDOW_PLATFORMS else "acct_row"
+    for (qq, ac), (fit, rms, n) in fp["acct_fits"].items():
+        rows += [frow(t(row_key, k=qq, a=ac), m, *w, n, rms or 0, fp["acct_samples"][qq, ac]) for m, w in fit.items()]
+    for qq, c in v["free"].items():
+        if c and c["w"]:
+            w, lo, hi = c["w"]
+            rows.append([qq, t("fr_col"), "–", "–", "–", "–", f"{w:.3f}", f"{lo:.3f}..{hi:.3f}", c["n"], f"{c['rms'] or 0:.2f}" + t("sep") + t("fr_keep" if c["rule"] == "keep" else "fr_excl"), "–"])
+    cnt = lambda fl, kd: sum(x == kd for x, *_ in fl.values())
+    note = (t("fit_note", c=q.HUBER_C, sd=q.ROUND_SD)
+            + t("sep").join(t("fit_note_q", nm=nm, other=cnt(fl, "other"), out=cnt(fl, "outlier"), n=len(ivs), sg=sg or 0) for nm, fl, ivs, sg in (("5h", fp["fl5"], fp["ivs5"], fp["sig5"]), ("7d", fp["fl7"], fp["ivs7"], fp["sig7"])))
+            + t("fit_rules", rb=q.ROUND_BOUND, k=q.OUTLIER_K, share=q.OTHER_LOCAL_SHARE, tail=q.OTHER_TAIL_K))
+    head = t("sep").join(t("pf_kept", nm=t(NM[qq]), k=fp["n_kept"][qq], n=fp["n_all"][qq], out=fp["n_all"][qq] - fp["n_kept"][qq]) for qq in q.QUOTAS)
+    return ok(details(t("fit_open"), f'<p class=muted>{t("fit_cap")}{note}</p>', "reference") + pooled("fit-table", f'<p class="muted">{head}{t("pf_rule", k=MIN_ACCT_INTERVALS)}</p>' + table(T["th_fit"], rows, "fit")))
+
+
+def free_item(v, env):
+    if not CAPS[v["platform"]]["free"]:
+        return empty("cannot", "why_nofree")
+    body = free_table(v)
+    return ok(body or f'<p class="muted">{t("fr_nofree")}</p>')
+
+
+def unpriced_item(v, env):
+    if not CAPS[v["platform"]]["unpriced"]:
+        return empty("cannot", "why_allpriced")
+    body = unpriced_table(v)
+    return ok(body or f'<p class="muted">{t("pu_nounp")}</p>')
+
+
+def tok_item(v, env):
+    """Token-type fit per model (tok_block): a model below MIN_ACCT_INTERVALS samples says how many it has; the switch shows one model (first) or all."""
+    p, toks = v["platform"], v["toks"]
+    if not toks:
+        return empty("few", "u_records", 0, 1)
+    uid = re.sub(r"\W", "-", v["key"])
+    body = []
+    for i, (m, x) in enumerate(toks.items()):
+        if x["n"] < MIN_ACCT_INTERVALS:
+            body.append(f'<p class="ptok" data-model="{esc(m)}" data-n="{x["n"]}" data-fit="0" data-i="{i}">{model_label(p, m)}{t("colon")}{t("pf_few", n=x["n"], k=MIN_ACCT_INTERVALS)}</p>')
+            continue
+        unit = None
+        if p != q.DEFAULT_PLATFORM:
+            price = quota_parse_codex.CODEX_PRICE[m][0] if m in quota_parse_codex.CODEX_PRICE else q.T3_PRICE.get(m, ())[:3] or None
+            unit = dict(zip(("input", "output", "cache_read"), price)) if price else {}
+        body.append(f'<div class="ptok" data-model="{esc(m)}" data-n="{x["n"]}" data-fit="1" data-i="{i}">' + tok_block(v["rows"], v["recs"], m, v["fits"]["fit5"], 0, ivs=x["ivs"], unit=unit, platform=p) + "</div>")
+    pick = "".join(f'<input type="radio" name="tk-{uid}" id="tk-{uid}-{k}" class="qm-in" data-i="{k}"{" checked" if k == 0 else ""}><label for="tk-{uid}-{k}">{lbl}</label>'
+                   for k, lbl in [("all", esc(t("tok_all")))] + [(i, model_label(p, m)) for i, m in enumerate(toks)])
+    return ok(details(t("tok_open"), f'<p class="muted">{t("tok_cap")}</p>', "reference") + f'<div class="tokpick">{pick}{"".join(body)}</div>')
+
+
+def extra_item(v, env):
+    """The platform's own block (CAPS extra): Claude = Fable 7 d allowance (direct + remainder fit, multiplier vs Opus); Antigravity = which quota group each model draws from; None = no block."""
+    kind_ = CAPS[v["platform"]]["extra"]
+    if kind_ == "claude":
+        fp = v["fits"]
+        fd, fr = fp["fable_d"], fp["fable_r"]
+        return ok(f'<p class="muted fable-head">{esc(fable_head(fd[0], fr[0], len(fp["fab_d"]), fp["n7_all"]))}</p>' + pooled("fable", fable_block(fd[0], fr[0], fp["fab_d"], fp["n7_all"])))
+    if kind_ == "antigravity":
+        models = sorted({r[1] for r in v["recs"]})
+        if not models:
+            return empty("few", "u_records", 0, 1)
+        return ok(pooled("groups", f'<h3>{t("h_groups")}</h3>' + table(T["th_groups"], [[model_label(v["platform"], m), q.quota_group(m) or "–"] for m in models], "groups")))
+    return None
+
+
+def excl_why(w, apre):
+    """Text of one excluded-table row from its quota_pool.pool_hours reason (tag, owner, window, kind, info); apre = the owner prefix (several owners) or ""."""
+    tag, ac, nm, kd, info = w
+    pre = "" if nm == "5h" else t("r_7d")
+    if tag == "fit":
+        return apre(ac) + t("r_fit", nm=nm, kind=flag_name(kd), why=flag_why(info)) + ("" if kd in q.EXCLUDE else t("r_kept"))
+    if tag == "hourly":
+        return apre(ac) + t("r_hourly", pre=pre, kind=flag_name(kd), why=flag_why(info))
+    if tag == "spend":
+        return apre(ac) + t("r_spend", m=MIN_DOLLARS)
+    if tag == "left":
+        return apre(ac) + pre + t("r_left")
+    return apre(ac) + pre + (t("r_nostep") if tag == "nostep" else reason(info))
+
+
+def series_item(v, env):
+    """Clock-hour 5 h series of every owner (history table): start local / PT, $, +%, $/%."""
+    e = no_price(v)
+    if e:
+        return e
+    ser = sorted((t0, s, du, ac) for (nm, ac), sr in v["sers"].items() if nm == "5h" for t0, s, du in sr)
+    if not ser:
+        return empty("few", "u_hours", 0, 1)
+    return ok(details(t("hourly_open", n=len(ser)), f'<p class=muted>{t("hourly_cap", m=MIN_DOLLARS)}</p>' + pooled("hourly-series", table(T["th_series"], [[ac, f"{datetime.fromtimestamp(t0):%m-%d %H:%M}", f"{datetime.fromtimestamp(t0, q.PACIFIC):%H:%M}", f"{s:.1f}", du, f"{s / du:.2f}" if du >= 1 else "–"] for t0, s, du, ac in ser], kind="history")), "history"))
+
+
+def excluded_item(v, env):
+    """Excluded stretches (fit flags, flagged hours, left-out and skipped intervals) with their reasons (history table); none is content: a table of 0 rows. They exclude hours from $ fits: no price -> cannot."""
+    e = no_price(v)
+    if e:
+        return e
+    apre = (lambda ac: t("acct_pre", a=ac)) if v["multi"] else (lambda ac: "")
+    ex = sorted(((t0, t1, s, du, excl_why(w, apre)) for t0, t1, s, du, w in v["excluded"]), key=lambda e: e[0])
+    return ok(details(t("excl_open", n=len(ex)), f'<p class="muted excl">{t("excl_cap")}</p>' + pooled("excl-table", table(T["th_excl"], [[f"{datetime.fromtimestamp(t0):%m-%d %H:%M}", f"{datetime.fromtimestamp(t1):%m-%d %H:%M}", "" if s is None else f"{s:.1f}", "" if du is None else du, html.unescape(why)] for t0, t1, s, du, why in ex], "excl", kind="history")), "history"))
+
+
+def machines_item(v, env):
+    """Spend per machine (local + every remote import root) and the freshness of each import against the newest quota sample; a platform read from this machine only -> cannot."""
+    if not CAPS[v["platform"]]["machines"]:
+        return empty("cannot", "why_local_only")
+    if not v["rows"]:
+        return empty("few", "u_readings", 0, 1)
+    mach, last = v["mach"], v["rows"][-1]
+    tot_c = sum(x[0] for x in mach.values()) or 1
+    rows, stale = [], []
+    for mn in dict.fromkeys([m for m, _ in q.usage_roots()] + sorted(mach)):  # every import dir, even one with no records in the window
+        c, n, newest = mach.get(mn, (0.0, 0, 0.0))
+        lag = last["t"] - newest if newest else None
+        st = "" if mn == q.LOCAL else t("m_empty") if lag is None else t("m_stale", h=lag / 3600) if lag > STALE_IMPORT_S else t("m_fresh")
+        if mn != q.LOCAL and (lag is None or lag > STALE_IMPORT_S):
+            stale.append(mn)
+        rows.append([machine_label(mn), f"{c:.2f}", f"{c / tot_c:.1%}", n, f"{datetime.fromtimestamp(newest):%m-%d %H:%M}" if newest else "–", st])
+    return ok((f'<p class="warn machines-stale"><b>&#9888;</b> {t("m_warn", hosts=", ".join(stale), m=STALE_IMPORT_S // 60)}</p>' if stale else "")
+              + pooled("machines", table(T["th_machines"], rows, "machines") + f'<p class=muted>{t("m_cap", state=STATE_SHOWN)}</p>'))
+
+
+def methods_item(tab, env):
+    """Methods (reference): the estimate weights of each pool, the method notes, each pool's window and a sample of its rows."""
+    parts = []
+    for v in tab["pools"]:
+        fp, rows = v["fits"], v["rows"]
+        head = pool_head(v) if tab["all"] else ""
+        win = t("m_window", a=f"{datetime.fromtimestamp(rows[0]['t']):%Y-%m-%d %H:%M}", b=f"{datetime.fromtimestamp(rows[-1]['t']):%Y-%m-%d %H:%M}") if rows else t("no_samples")
+        xn, xb = v["xcheck"]
+        fable = f'<li>{t("m_fable", allow=q.FABLE_ALLOWANCE_PCT, xchk=t("xchk", n=xn, bad=xb))}</li>' if v["platform"] == q.DEFAULT_PLATFORM else ""
+        sample = rows[::10]
+        parts.append(head + f'<p class="muted qhead">{esc(weights_head(v["ctx"], fp["ivs5"], fp["ivs7"]))}</p><ul>{fable}<li>{win}</li></ul>'
+                     + details(t("samples_tbl", n=len(sample)), table([t("th_time"), "used5", "used7", t("th_fable7")], [[f"{datetime.fromtimestamp(r['t']):%m-%d %H:%M}", "–" if r.get("used5") is None else f"{r['used5']:g}", "–" if r.get("used7") is None else f"{r['used7']:g}", "–" if r.get("fable7") is None else f"{r['fable7']:g}"] for r in sample], kind="history"), "history"))
+    notes = "<ul>" + "".join(f"<li>{t(k)}</li>" for k in ("m_round", "m_inv", "m_clients", "m_price", "m_jitter", "m_est", "m_range")) + "</ul>"
+    return ok(pooled("methods", details(t("methods_open"), notes + "".join(parts), "reference")))
+
+
+def prices_item(tab, env):
+    """API list prices of the tab's platforms ($/MTok); cache writes where the platform has them."""
+    rows, seen = [], set()
+    for v in tab["pools"]:
+        p = v["platform"]
+        if p in seen:
+            continue
+        seen.add(p)
+        if p == q.DEFAULT_PLATFORM:
+            rows += [[model_label(p, f), i, o, cr, f"{i * q.CACHE_WRITE_5M_MULT:g}", f"{i * q.CACHE_WRITE_1H_MULT:g}"] for f, (i, o, cr) in q.PRICE.items()]
+        elif p == "codex":
+            rows += [[model_label(p, m), *pr[0], "–", "–"] for m, pr in quota_parse_codex.CODEX_PRICE.items()]
         else:
-            txt = t("conv_unp") if why == "unp" else t("conv_free")
-        n = min(few.values(), default=None) if why == "few" else None
-        segs.append(f'<span class="cpct" data-acct="{esc(ac)}" data-why="{why or ""}" data-n="{"" if n is None else n}" data-v="{"" if v is None else f"{v:.6f}"}">{t(seg, a=esc(ac)) if multi else ""}{txt}</span>')
-    return Raw(t("seg_sep").join(segs))
+            rows += [[model_label(p, m), *pr] for m, pr in q.T3_PRICE.items()]
+    return ok(pooled("price-table", f'<h3>{t("h_price")}</h3>' + table(T["th_price"], rows, "prices")))
 
 
-PLAT_BAR_CLS = {"claude": "s1", "codex": "s2", "antigravity": "s3"}  # bar hue per platform in All tab (reuses existing s1..s3, s4 = folded other)
-CD_PRESETS = ("today", "yesterday", "7d", "30d", "all")  # All tab conversation date filter presets
+# --- conversations: one row builder for every platform, one control + bars + table per tab ---
+PLAT_BAR_CLS = {"claude": "s1", "codex": "s2", "antigravity": "s3"}  # bar hue per platform in the conversation chart (s4 = folded other)
+CD_PRESETS = ("today", "yesterday", "7d", "30d", "all")  # conversation date filter presets
 
 
 def conv_row(platform, models, project, name, usd, priced, mtok, pct, bins=None, multi=False, seg="acct", nonadd=False):
-    """One row of the All tab's conversation chart and table (shared by claude and non-claude builders); bins = per-UTC-hour additive slices for the date filter."""
+    """One row of a tab's conversation chart and table; bins = per-hour additive slices for the date filter."""
     return {"platform": platform, "models": list(models), "project": project, "name": name, "usd": usd, "priced": priced, "mtok": mtok, "pct": pct, "bins": bins, "multi": multi, "seg": seg, "nonadd": nonadd}
 
 
-def conv_pct_plain(cell):
-    return html.unescape(re.sub(r"<[^>]*>", "", str(cell)))
+def conv_pct_plain(cell_):
+    return html.unescape(re.sub(r"<[^>]*>", "", str(cell_)))
 
 
 def text_cols(s):
@@ -1066,8 +1558,23 @@ def pack_pct(per):
     return {ac: [None if v is None else round(v, 8), why or "", [[m, n] for m, n in few.items()]] for ac, v, why, few in per}
 
 
+def pct_seg(per, multi, seg="acct_seg"):
+    """[(owner, value, why, few)] -> cell HTML: one segment per owner (seg_sep), never a sum across owners. few = {model: samples}: every lacking model with its own count (conv_few_m; names it, so "0 / k" is never read as the platform's); "few" with none listed = conv_band. data-n = fewest listed."""
+    segs = []
+    for ac, v, why, few in per:
+        if why is None:
+            txt = pct_txt(v)
+        elif why == "few":
+            txt = t("conv_few", items=t("sep").join(t("conv_few_m", m=m, n=n, k=MIN_ACCT_INTERVALS) for m, n in few.items())) if few else t("conv_band")
+        else:
+            txt = t("conv_unp") if why == "unp" else t("conv_free")
+        n = min(few.values(), default=None) if why == "few" else None
+        segs.append(f'<span class="cpct" data-acct="{esc(ac)}" data-why="{why or ""}" data-n="{"" if n is None else n}" data-v="{"" if v is None else f"{v:.6f}"}">{t(seg, a=esc(ac)) if multi else ""}{txt}</span>')
+    return Raw(t("seg_sep").join(segs))
+
+
 def conv_rows(d):
-    """Mixed-list rows of one non-claude platform: one per conversation (session file) -> [conv_row], with per-hour additive bins (quota_pool.owner_pct is linear over records per owner/window)."""
+    """Conversation rows of one pool, every platform: one per conversation (session file) -> [conv_row], models in first-appearance order, % per owner and window (quota_pool.owner_pct), per-hour additive bins (owner_pct is linear over records per owner and window)."""
     p, sess, by = d["platform"], d["sess"], collections.defaultdict(list)
     for r in d["recs"]:
         by[r[2]].append(r)
@@ -1081,7 +1588,7 @@ def conv_rows(d):
         models = list(dict.fromkeys(r[1] for r in rs))
         m = sess[f]
         name = " ".join((m["title"] or m["prompt"] or m["id"]).split())[:80]
-        pct = [pct_seg(qp.owner_pct(d["ctx"], qq, qp.terms_of(rs)), multi, "grp_seg" if seg == "grp" else "acct_seg") for qq in q.QUOTAS]
+        pct = [pct_seg(qp.owner_pct(d["ctx"], qq, qp.terms_of(rs)), multi, seg + "_seg") for qq in q.QUOTAS]
         by_h = collections.defaultdict(list)
         for r in rs:
             by_h[int(r[0] // 3600) * 3600].append(r)
@@ -1096,63 +1603,25 @@ def conv_rows(d):
     return out
 
 
-def claude_conv_rows(by_s, sess, sess_af, ctx, multi, recs=()):
-    """Mixed-list rows of claude: one per conversation -> [conv_row], with per-hour additive bins when recs are supplied (quota_pool.owner_pct is linear over records per account/window)."""
-    by_h = collections.defaultdict(lambda: collections.defaultdict(list))
-    for r in recs:
-        by_h[r[2]][int(r[0] // 3600) * 3600].append(r)
-    out = []
-    for f, (c, tk) in by_s.items():
-        m = sess[f]
-        pct = [pct_seg(qp.owner_pct(ctx, win, sub_terms(sess_af[f])), multi) for win in q.QUOTAS]
-        models = [x for x in FAM_ORDER if any(fam == x for _, fam in sess_af[f])]
-        name = " ".join((m["title"] or m["prompt"] or m["id"]).split())[:80]
-        bins = None
-        if f in by_h:
-            bins = []
-            for h in sorted(by_h[f]):
-                hrs = by_h[f][h]
-                baf = collections.defaultdict(float)
-                for _, fam, _, _, cc, ac in hrs:
-                    baf[(ac, fam)] += cc
-                p5, p7 = (pack_pct(qp.owner_pct(ctx, qq, sub_terms(baf))) for qq in q.QUOTAS)
-                ho = [[ac, p5[ac], p7[ac]] for ac in dict.fromkeys(r[5] for r in hrs)]
-                bins.append([h, round(sum(r[4] for r in hrs), 6), 1, round(sum(sum(r[3]) for r in hrs) / 1e6, 6),
-                             [x for x in FAM_ORDER if any(r[1] == x for r in hrs)], ho])
-        out.append(conv_row(q.DEFAULT_PLATFORM, models, m["project"], name, c, True, tk / 1e6, pct, bins, multi, "acct"))
-    return out
-
-
-def all_conv_rows(by_s, sess, sess_af, ctx, multi, others, recs=()):
-    """All conversations across every platform, sorted by $ desc then MTok desc: single source for conv_bars, conv_table and conv_qdata."""
-    rows = claude_conv_rows(by_s, sess, sess_af, ctx, multi, recs)
-    for d in others.values():
-        rows += conv_rows(d)
-    return sorted(rows, key=lambda r: (-r["usd"], -r["mtok"]))
-
-
-def conv_qdata(rows, top=15):
-    """qdata['conv']: per-conversation per-hour additive records for the All tab's date filter."""
-    return {"top": top, "rows": [{"p": r["platform"], "proj": r["project"], "name": r["name"], "multi": r["multi"], "seg": r["seg"], "nonadd": int(r["nonadd"]),
-                                  "models": r["models"], "usd": round(r["usd"], 6), "priced": int(r["priced"]), "mtok": round(r["mtok"], 6),
-                                  "p5": conv_pct_plain(r["pct"][0]), "p7": conv_pct_plain(r["pct"][1]), "bins": r["bins"]}
-                                 for r in sorted(rows, key=lambda x: (-x["usd"], -x["mtok"]))]}
+def conv_qdata(rows):
+    """One pool's conversation rows for the page script's date filter (per-hour additive bins)."""
+    return [{"p": r["platform"], "proj": r["project"], "name": r["name"], "multi": r["multi"], "seg": r["seg"], "nonadd": int(r["nonadd"]),
+             "models": r["models"], "usd": round(r["usd"], 6), "priced": int(r["priced"]), "mtok": round(r["mtok"], 6),
+             "p5": conv_pct_plain(r["pct"][0]), "p7": conv_pct_plain(r["pct"][1]), "bins": r["bins"]} for r in sorted(rows, key=lambda x: (-x["usd"], -x["mtok"]))]
 
 
 def conv_filter_html(rows):
-    """All tab conversation date filter (presets + inclusive from/to + printed total), one state for chart and table."""
+    """Conversation date filter of one tab (presets + inclusive from/to + printed total), one state for its chart and table."""
     tot_usd, tot_mt = sum(r["usd"] for r in rows), sum(r["mtok"] for r in rows)
     shown = t("cd_shown", rng=t("cd_all"), n=len(rows), usd=tot_usd)
     btns = "".join(f'<button type="button" data-cd="{k}"' + (' class="on"' if k == "all" else "") + f'>{t("cd_" + k)}</button>' for k in CD_PRESETS)
-    return pooled("conv-filter", f'<div class="cdpick" id="conv-filter" data-cd="all"><span class="muted">{t("cd_label")}</span>{btns}'
+    return pooled("conv-filter", f'<div class="cdpick" data-cd="all"><span class="muted">{t("cd_label")}</span>{btns}'
                   f'<span class="cust"><input type="date" class="cd-from"> – <input type="date" class="cd-to"><button type="button" data-cd="custom">{t("rng_apply")}</button></span>'
                   f'<span class="muted cd-shown" data-n="{len(rows)}" data-usd="{tot_usd:.6f}" data-mtok="{tot_mt:.6f}">{esc(shown)}</span></div>')
 
 
 def conv_bars(rows, top=15):
-    """All tab horizontal bar chart: top N conversations by $ desc + folded other, reading the same rows as conv_table."""
-    if not rows:
-        return pooled("conv-bars", f'<h3>{t("h_conv_bars")}</h3><p class="muted nochart">{t("conv_empty")}</p>')
+    """Horizontal bar chart of a tab's conversations: top N by $ desc + folded other, reading the same rows as conv_table."""
     rows = sorted(rows, key=lambda r: (-r["usd"], -r["mtok"]))
     head, rest = rows[:top], rows[top:]
     items, metas = [], []
@@ -1174,39 +1643,31 @@ def conv_bars(rows, top=15):
     return pooled("conv-bars", f'<h3>{t("h_conv_bars")}</h3>' + hbar(items, t("aria_conv_bars"), fmt, w=960, L=320, R=300, attrs_of=lambda k, _: metas[k]) + leg)
 
 
-def conv_table(rows, top=15):
-    """The All tab's conversation filter, chart (top N + folded other) and full table (sorted by $ then MTok, no cap)."""
+def conv_table(rows, static=False):
+    """Full conversation table of a tab (history), sorted by $ then MTok, no cap. Its rows are the page script's (renderConv, from the pools' qdata conv rows, for the date range): static=True writes them here too (the checker's selftest fragments).
+    A copy in every tab's HTML would repeat each pool's rows in All (~1 MB per 1000 conversations)."""
     rows = sorted(rows, key=lambda r: (-r["usd"], -r["mtok"]))
     head = "".join(f"<th>{esc(h)}</th>" for h in T["th_conv"])
     cell_html = lambda c: str(c) if isinstance(c, Raw) else esc(str(c))
     tr_rows = []
-    for r in rows:
+    for r in rows if static else ():
         p = r["platform"]
         cells = [Raw(" ".join(model_label(p, x) for x in r["models"])), Raw(icon(PLATFORM_MARK[p]) + PLATFORM_NAME[p]), r["project"], r["name"],
                  f"{r['usd']:.2f}" if r["priced"] else "–", f"{r['mtok']:.2f}", *r["pct"]]
         a = f'data-platform="{p}" data-usd="{r["usd"]:.6f}" data-mtok="{r["mtok"]:.6f}" data-models="{esc("|".join(r["models"]))}"'
         tr_rows.append(f'<tr class="conv" {a}>' + "".join(f"<td>{cell_html(c)}</td>" for c in cells) + "</tr>")
     tbl = f'<table class="conv wide" data-class="history"><thead><tr>{head}</tr></thead><tbody class="conv-body">{"".join(tr_rows)}</tbody></table>'
-    return conv_filter_html(rows) + conv_bars(rows, top) + pooled("conv", f'<p class="muted">{t("conv_cap", k=MIN_ACCT_INTERVALS)}</p>' + details(t("conv_open", n=len(rows)), tbl, "history"))
+    return pooled("conv", f'<p class="muted">{t("conv_cap", k=MIN_ACCT_INTERVALS)}</p>' + details(t("conv_open", n=len(rows)), tbl, "history"))
 
 
-def today_all(claude_today, others, now_t):
-    """The All tab's spend today per platform in $ (API list price; free and unpriced tokens named, not priced) and the $ sum across platforms; no % here."""
-    mid = midnight_of(now_t)
-    rows, tot = [], claude_today[0]
-    rows.append([Raw(icon(PLATFORM_MARK["claude"]) + "Claude"), t("ta_scope"), f"{claude_today[0]:.2f}", f"{claude_today[1]:.2f}", "–"])
-    for p, d in others.items():
-        rs = [r for r in d["recs"] if r[0] >= mid]
-        usd = sum(r[4] for r in rs if r[4] is not None)
-        free = sum(sum(r[3]) for r in rs if r[4] is not None and r[1] in quota_parse_codex.CODEX_FREE) / 1e6
-        unp = sum(sum(r[3]) for r in rs if r[4] is None) / 1e6
-        tot += usd
-        notes = t("lsep").join(([t("ta_free", mt=free)] if free else []) + ([t("ta_unp", mt=unp)] if unp else [])) or "–"
-        rows.append([Raw(icon(PLATFORM_MARK[p]) + PLATFORM_NAME[p]), t("ta_scope_groups") if p in q.WINDOW_PLATFORMS else t("ta_scope"), f"{usd:.2f}", f"{sum(sum(r[3]) for r in rs) / 1e6:.2f}", notes])
-    rows.append([t("ta_sum"), "", f"{tot:.2f}", "–", ""])
-    return pooled("today-all", table(T["th_today_all"], rows, "todayall") + f'<p class="muted">{t("ta_cap")}</p>')
+def conv_items(tab, top):
+    """The three conversation items of a tab: the date control (always), the bars and the table (few without a conversation). Rows = the tab's pools' rows (All = their concatenation)."""
+    rows = sorted((r for v in tab["pools"] for r in v["conv"]), key=lambda r: (-r["usd"], -r["mtok"]))
+    few = empty("few", "u_records", 0, 1)
+    return {"conv-filter": ok(conv_filter_html(rows)), "conv-bars": ok(conv_bars(rows, top)) if rows else few, "conv": ok(conv_table(rows)) if rows else few}
 
 
+# --- the unpriced-column and free-model checks ---
 def pu_why(w):
     """One quota_pool.unpriced_check reason (key, *values) -> its words."""
     key, *v = w
@@ -1237,13 +1698,13 @@ def unpriced_table(d):
     if not rows:
         return ""
     used = any(c and not c["why"] for c in d["unp"].values())
-    return pooled(f"{p}-unp", f'<h3>{icon(PLATFORM_MARK[p])}{t("h_pu")}</h3><p class="muted">{t("pu_cap", k=MIN_ACCT_INTERVALS, c=COND_MAX, b=EST_BAND_MAX)}</p>' + table(T["th_pu"], rows, "punp")
+    return pooled("unp", f'<h3>{t("h_pu")}</h3><p class="muted">{t("pu_cap", k=MIN_ACCT_INTERVALS, c=COND_MAX, b=EST_BAND_MAX)}</p>' + table(T["th_pu"], rows, "punp")
                   + f'<p class="{"ok" if used else "warn"} puv" data-used="{int(used)}">{t("pu_used" if used else "pu_notused")}</p>')
 
 
 def free_table(d):
     """Free model per quota window: the measured band (10-90 %) next to the official claim, the rule the fits use (free_check), and the readings-pair rates (pair_rates). Nothing without free responses."""
-    p, rows = d["platform"], []
+    rows = []
     for qq, c in d["free"].items():
         if c is None:
             continue
@@ -1253,401 +1714,107 @@ def free_table(d):
     if not rows:
         return ""
     prow = [[qq, t("pair_free") if c == "A" else t("pair_other"), n, f"{du:.0f}", f"{mt:.2f}", f"{du / mt:.3f}" if mt else "–"] for qq, pr in d["pairs"].items() for c, (n, du, mt) in pr.items()]
-    return pooled(f"{p}-free", f'<h3>{icon(PLATFORM_MARK[p])}{t("h_free")}</h3><p class="muted">{t("fr_claim")}</p>' + table(T["th_free"], rows, "pfree")
+    return pooled("free", f'<h3>{t("h_free")}</h3><p class="muted">{t("fr_claim")}</p>' + table(T["th_free"], rows, "pfree")
                   + table(T["th_pair"], prow, "pfreepair") + f'<p class="muted">{t("pair_note")}</p>')
 
 
-def tok_section(d):
-    """Token-type fit per model of one platform (tok_block, the claude code): a model below MIN_ACCT_INTERVALS samples says how many it has."""
-    p, body = d["platform"], []
-    for m, v in d["toks"].items():
-        if v["n"] < MIN_ACCT_INTERVALS:
-            body.append(f'<p class="ptok" data-model="{esc(m)}" data-n="{v["n"]}" data-fit="0">{model_label(p, m)}{t("colon")}{t("pf_few", n=v["n"], k=MIN_ACCT_INTERVALS)}</p>')
+# --- the page ---
+POOL_ITEMS = {  # item -> fn(view, env): one pool's result (per_pool combines them for All); pools_rule items are cannot in All
+    "meters": meters_item, "today": today_item, "split": split_item, "dpp": dpp_item, "quota": quota_item, "hourly": hourly_item, "tod": tod_item, "forecast": forecast_item,
+    "model-bars": model_bars_item, "model-table": model_table_item, "model-hours": model_hours_item, "owners": owners_item, "sess-bars": sess_bars_item, "sess-table": sess_table_item, "tasks": tasks_item,
+    "fit-dots": fit_dots_item, "fit-table": fit_table_item, "free": free_item, "unpriced": unpriced_item, "tok": tok_item, "series": series_item, "excluded": excluded_item, "machines": machines_item}
+POOLS_RULE = {"model-bars"}  # a % summed over models is one pool's; across pools it would add separate quotas
+
+
+def pool_item(v, it, env):
+    """One pool's item, rendered once: its own tab and All reuse the same result."""
+    memo = v.setdefault("items", {})
+    if it not in memo:
+        memo[it] = POOL_ITEMS[it](v, env)
+    return memo[it]
+
+
+def tab_sections(tab, i, env):
+    """Every section of one tab, SECTIONS order; sec-extra only where a pool of the tab has CAPS extra."""
+    conv = conv_items(tab, env["top"])
+    out = []
+    for sid, items in SECTIONS:
+        if sid == "sec-extra":
+            res = [(v, extra_item(v, env)) for v in tab["pools"] if CAPS[v["platform"]]["extra"]]
+            if not res:
+                continue
+            got = [(pool_head(v) if tab["all"] else "") + r[1] for v, r in res if r[0] == "ok"]
+            body = item_html("extra", ok("".join(got)) if got else res[0][1])
         else:
-            price = quota_parse_codex.CODEX_PRICE[m][0] if m in quota_parse_codex.CODEX_PRICE else None
-            unit = dict(zip(("input", "output", "cache_read"), price)) if price else {}
-            body.append(f'<div class="ptok" data-model="{esc(m)}" data-n="{v["n"]}" data-fit="1">' + tok_block(d["rows"], d["recs"], m, d["fits"]["fit5"], 0, ivs=v["ivs"], unit=unit, platform=p) + "</div>")
-    return pooled(f"{p}-tok", f'<h3>{icon(PLATFORM_MARK[p])}{t("h_tok")}</h3>' + details(t("tok_open"), f'<p class="muted">{t("ptok_cap")}</p>', "reference") + "".join(body))
+            parts = []
+            for it in items:
+                if it in conv:
+                    r = conv[it]
+                elif it.startswith("stack-"):
+                    r = stack_item(tab, it[6:], env)
+                elif it == "methods":
+                    r = methods_item(tab, env)
+                elif it == "prices":
+                    r = prices_item(tab, env)
+                else:
+                    r = per_pool(tab, lambda v: pool_item(v, it, env), it in POOLS_RULE)
+                parts.append(item_html(it, r))
+            body = "".join(parts)
+            if sid == "sec-meters":
+                body = f'<p class="muted">{t("mt_cap")}</p>' + body
+            if sid == "sec-conv":
+                body = f'<div class="convroot" data-tab="{esc(tab["key"])}">{body}</div>'
+        out.append(f'<section class="sec" data-sec="{sid}"><h2 id="t{i}-{sid}" data-sec="{sid}">{t(SEC_HEAD[sid])}</h2>{body}</section>')
+    return "".join(out)
 
 
-def platform_section(d, pol, rates, now_t):
-    """Section of one non-claude platform: quota over time per account or group; burn and projection; then tokens and spend by hour and model, main / sub-agent, sessions and tasks, fits. $ blocks are drawn only where a price exists (d["priced"])."""
-    p, accts = d["platform"], d["accts"]
-    head = (f'<h2 id="sec-{p}" data-platform="{p}" data-rows="{len(d["rows"])}" data-accts="{esc("|".join(accts))}">{icon(PLATFORM_MARK[p])}{PLATFORM_NAME[p]}</h2>')
-    if not d["rows"]:
-        return head + f'<p class="muted">{t("no_samples")}</p>'
-    row = chart_row
-    grid = col_heads(p, accts, pol) + row(t("prow_used5"), [slot_div("quota-used5", ac, "line", "5h", "used5", p) for ac in accts]) + row(t("prow_used7"), [slot_div("quota-used7", ac, "line", "7d", "used7", p) for ac in accts])
-    tod = []
-    if d["priced"]:
-        for qq in q.QUOTAS:
-            n, left = d["hours"][qq]
-            grid += row(t("h3_hourly5" if qq == "5h" else "h3_hourly7"), [slot_div(f"over-{qq}", ac, "hourly", qq, qq, p) for ac in accts], t("ph_cap", n=n, left=left, m=MIN_DOLLARS, k=TREND_MIN_PTS))
-            tod += row(t("h3_tod", nm=t(NM[qq])), [slot_div(f"tod-{qq}", ac, "tod", "", qq, p) for ac in accts])
-    cols = lambda items: f'<div class="cols" style="--n:{len(accts)}">{"".join(items)}</div>'
-    left = "" if not d["left"] else " " + t("t3_left", items=t("lsep").join(f"{k} {n}" for k, n in sorted(d["left"].items())))
-    note = " " + t("src_price" if d["priced"] else "src_noprice") if p in q.WINDOW_PLATFORMS else ""  # the window platform's price sentence: list price, or no price
-    body = head + f'<p class="muted src" data-left="{sum(d["left"].values())}">{t("src_" + p)}{note}{left}</p>{cols(grid)}' + (details(t("det_tod"), cols(tod), "chart") if tod else "")
-    body += pooled(f"{p}-fc", f'<h3>{icon(PLATFORM_MARK[p])}{t("det_burn")}</h3>' + forecast_html(d["fcs"], True, rates, now_t, p))
-    body += spend_charts(d) + spend_tables(d, now_t) + group_tables(d, now_t)
-    return body + fit_table(d) + free_table(d) + unpriced_table(d) + tok_section(d)
+def controls_html(tz_local):
+    """Sticky controls, one row each, page-wide (every tab): display mode + time zone; 5 h range; 7 d range. quota_report_check: controls_check."""
+    return (f'<div class="controls"><div class="ctl-row" id="ctl-mode"><div class="qmode"><span class="muted">{t("ctl_mode")}</span><label for="qm-est">{t("qm_est")}</label><label for="qm-usd">{t("qm_usd")}</label></div>'
+            f'<div class="tzpick"><span class="muted">{t("ctl_tz")}</span>' + "".join(f'<button type="button" data-tz="{k}">{t("tz_" + k, tz=tz_local)}</button>' for k in TZ_KEYS) + '</div></div>'
+            + f'<div class="ctl-row" id="ctl-range5">{range_row("5h")}</div><div class="ctl-row" id="ctl-range7">{range_row("7d")}</div></div>')
 
 
-# --- which statistic each platform has: computed from the same data the blocks draw, so a cell changes when the data does ---
-AVAIL_ROWS = ("line", "hourly", "tod", "fit", "tok", "burn", "kind", "sess", "task", "today", "byhour", "est", "accts", "machines")
+def tab_parts(tabs):
+    """Tab radios (before main: first checked, no-JS safe), the tab row (labels), and its CSS: a checked radio shows its pane and underlines its label."""
+    radios = "".join(f'<input type="radio" name="tab" id="tb-{i}" class="qm-in tab-in" value="{esc(tb["key"])}"{" checked" if i == 0 else ""}>' for i, tb in enumerate(tabs))
+    labels = '<nav class="tabs">' + "".join(f'<label for="tb-{i}" data-tab="{esc(tb["key"])}">{icon(*tb["marks"], tier=tb["tier"])}{esc(tb["label"])}</label>' for i, tb in enumerate(tabs)) + "</nav>"
+    css = "".join(f"#tb-{i}:checked~main .tabp[data-tabi=\"{i}\"]{{display:block}}#tb-{i}:checked~main .tabs label[for=tb-{i}]{{color:var(--t1);border-bottom-color:var(--t1)}}" for i in range(len(tabs)))
+    return radios, labels, css
 
 
-def avail_cell(d, key):
-    """One cell of a non-claude platform -> (state, text): yes | partly | no. Sample counts come from the platform's own blocks; "n samples, needs k" below the block's threshold."""
-    p, recs = d["platform"], d["recs"]
-    priced = [r for r in recs if r[4] is not None]
-    few = lambda n: t("pf_few", n=n, k=MIN_ACCT_INTERVALS)
-    cov = [t("av_t3") if p in q.WINDOW_PLATFORMS else t("av_rollout")]
-    if key == "line":
-        return ("yes", t("av_line_win")) if p in q.WINDOW_PLATFORMS else ("partly", t("av_line_codex"))
-    if key == "burn":
-        return "yes", t("av_burn")
-    if key in ("accts", "machines"):
-        return "no", t(f"av_{key}_" + p)
-    if key in ("hourly", "tod", "fit", "est") and not priced:
-        return "no", t("av_noprice")
-    if key in ("hourly", "tod"):  # per window; a trend needs TREND_MIN_PTS usable hours
-        hrs = {qq: d["hours"][qq] for qq in q.QUOTAS}  # (usable, left out) per window
-        return "partly", t("sep").join(f"{qq} " + (t("av_hours", n=n, left=left) if n >= TREND_MIN_PTS else t("pf_few", n=n, k=TREND_MIN_PTS)) for qq, (n, left) in hrs.items())
-    if key == "fit":
-        f = d["fits"]
-        best = {qq: max(smp.values(), default=0) for qq, smp in f["samples"].items()}
-        return "partly", t("sep").join(f"{qq} " + (t("av_fit", k=f["n_kept"][qq], n=f["n_all"][qq]) if n >= MIN_ACCT_INTERVALS else few(n)) for qq, n in best.items())
-    if key == "est":  # the weights need MIN_ACCT_INTERVALS samples per window; below that the cell says how many
-        best = {qq: max(smp.values(), default=0) for qq, smp in d["fits"]["samples"].items()}
-        return "no", t("sep").join(f"{qq} " + (t("av_est") if n >= MIN_ACCT_INTERVALS else few(n)) for qq, n in best.items())
-    if key == "tok":
-        best = max((v["n"] for v in d["toks"].values()), default=0)
-        return "partly", t("av_tok") if best >= MIN_ACCT_INTERVALS else few(best)
-    if key == "task" and not any(s["task"] for s in d["sess"].values()):
-        return "no", t("av_notask", n=sum(kind(s) != "main" for s in d["sess"].values()))
-    if key in ("today", "byhour", "sess", "kind", "task"):
-        return "partly", t("sep").join(cov + ([t("av_" + key)] if key in ("kind", "task") else []) + ([t("av_unpriced")] if len(priced) < len(recs) else []))
-    raise KeyError(key)
+def qdata_of(now_t, blocks, tabs=None, all_=None, top=15):
+    """The page's one data object: pools {key: pool_block} (each owner's series once), tabs {key: {pools: [key]}} (views as id lists), all = the All tab's own stacks, rules / geometry / strings for the script."""
+    return {"now": now_t, "geom": {"H": H, "PAD_L": PAD_L, "PAD_R": PAD_R, "PAD_T": PAD_T, "PAD_B": PAD_B, "MIN_W": MIN_CHART_W},
+            "rules": {"TREND_MIN_PTS": TREND_MIN_PTS, "QUOTA_MIN_PTS": QUOTA_MIN_PTS, "PCT_HEADROOM": PCT_HEADROOM, "HOURLY_YMAX_Q": HOURLY_YMAX_Q, "RESET_PAD": RESET_PAD, "TOD_DAYS": TOD_DAYS, "TZ_DEFAULT": TZ_DEFAULT, "MIN_ACCT_INTERVALS": MIN_ACCT_INTERVALS, "EST_FLOOR": EST_FLOOR},
+            "presets": RANGE_PRESETS, "T": js_strings(), "pools": blocks, "tabs": tabs or {}, "all": all_ if all_ is not None else all_block(list(blocks.values())), "conv_top": top}
 
 
-def avail_table(others):
-    """Statistics x platforms: the claude column is the report itself (its own blocks), the others avail_cell."""
-    rows = []
-    for k in AVAIL_ROWS:
-        cells = [("yes", t("av_task_claude") if k == "task" else "")] + [avail_cell(d, k) if d["rows"] else ("no", t("no_samples")) for d in others.values()]
-        rows.append([t("avr_" + k)] + [Raw(f'<span class="av-{s}">{t("av_" + s)}</span>' + (t("colon") + esc(x) if x else "")) for s, x in cells])
-    head = [t("th_avail")] + [Raw(icon(PLATFORM_MARK[p]) + PLATFORM_NAME[p]) for p in (q.DEFAULT_PLATFORM, *others)]
-    return pooled("avail", table(head, rows, "avail") + f'<p class="muted">{t("av_cap")}</p>')
-
-
-def build_pages(a):
-    """-> {plan_key: page HTML}, one page per plan with a Claude sample since --since: every Claude figure on it (accounts, tiles, pooled fits, estimates, spend) covers that plan's accounts only; the other platforms repeat on each.
-    Every pool computed once (quota_pool.load_run), at one generation instant."""
-    now = datetime.now()
-    pools = qp.load_run(a, now.timestamp())
-    others = {p: platform_view(d, a, now.timestamp()) for (p, _), d in pools.items() if p != q.DEFAULT_PLATFORM}
-    return {k: build(a, d, others, now) for (p, k), d in pools.items() if p == q.DEFAULT_PLATFORM}
-
-
-def plan_line(plan):
-    """Header line of one plan's page: which plan it holds; data-plan = quota_report_check's anchor."""
-    return f'<br><span class="plans" data-plan="{esc(plan)}">{t("plan_nav", p=esc(plan))}</span>'
-
-
-def plan_tabs(pages, pol):
-    """[(key, label, tier)] of the top-level tabs: a known plan by its tier text; an account with neither plan nor detected tier (unknown plan) as "unknown plan n", never its account id."""
-    out, n = [], 0
-    for k in pages:
-        if k.startswith("unknown-") and q.plan_of(pol, k[len("unknown-"):]) is None:
-            n += 1
-            out.append((k, t("tab_unknown", n=n), ""))
-        else:
-            out.append((k, tier_text(k), tier_text(k)))
-    return out
-
-
-def report_html(pages, pol, icon_dir=None):
-    """The one report file: a tab per plan (radios, no-JS safe; #plan=<key> or the last choice picks the first shown), each tab's page whole in an iframe srcdoc (own ids, qdata and script).
-    Every pane fills the window below the tab row and scrolls inside: the page's sticky controls and tooltips keep working. #tabcheck (quota_report_check) shows every pane and stamps
-    each iframe's rendered state on its pane: data-inner = lang|stamped slots|script error."""
-    tabs = plan_tabs(pages, pol)
-    claude = PLATFORM_MARK[q.DEFAULT_PLATFORM]
-    radios = "".join(f'<input type="radio" name="plan" id="pl-{i}" class="pl-in" value="{esc(k)}"{" checked" if i == 0 else ""}>' for i, (k, _, _) in enumerate(tabs))
-    labels = "".join(f'<label for="pl-{i}" data-plan="{esc(k)}">{icon(claude, tier=tier)}{PLATFORM_NAME[q.DEFAULT_PLATFORM]} · {esc(label)}</label>' for i, (k, label, tier) in enumerate(tabs))
-    panes = "".join(f'<div class="pane" data-plan="{esc(k)}"><iframe title="{esc(label)}" srcdoc="{html.escape(pages[k], quote=True)}"></iframe></div>' for k, label, _ in tabs)
-    css = "".join(f"#pl-{i}:checked~.panes>.pane:nth-child({i + 1}){{display:block}}#pl-{i}:checked~.tabs label[for=pl-{i}]{{color:var(--t1);border-bottom-color:var(--t1)}}" for i in range(len(tabs)))
-    now = datetime.now()
-    return (REPORT.replace("%LANG%", LANG).replace("%TITLE%", t("title", date=f"{now:%Y-%m-%d}")).replace("%CSS%", css).replace("%ICONS%", icon_defs(icon_dir))
-            .replace("%KEYS%", json.dumps([k for k, _, _ in tabs]).replace("</", "<\\/")).replace("%RADIOS%", radios).replace("%NOTE%", t("tabs_note")).replace("%LABELS%", labels).replace("%PANES%", panes))
-
-
-BADGE_CSS = ".icw{position:relative;display:inline-block;margin-right:.35em}.icw>svg.ic{margin-right:0}.icw::after{content:attr(data-tier);position:absolute;right:-.45em;bottom:-.45em;font-size:9px;line-height:1;font-weight:600;padding:1px 2px;border-radius:3px;background:var(--t1);color:var(--bg);white-space:nowrap}"
-REPORT = """<!doctype html><html lang="%LANG%"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>%TITLE%</title>
-<style>:root{color-scheme:light;--bg:#fcfcfb;--t1:#0b0b0b;--t2:#52514e;--grid:#e1e0d9}@media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#1a1a19;--t1:#f0efec;--t2:#c3c2b7;--grid:#2c2c2a}}
-html,body{height:100%;margin:0}body{display:flex;flex-direction:column;background:var(--bg);color:var(--t1);font:14px/1.45 system-ui,sans-serif}
-.pl-in{position:absolute;opacity:0;pointer-events:none}.tabs{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;padding:6px 24px 0;border-bottom:1px solid var(--grid)}
-.tabs label{display:inline-flex;align-items:center;padding:8px 14px;cursor:pointer;color:var(--t2);border-bottom:2px solid transparent;font-size:14px;font-weight:600}.tabs .note{color:var(--t2);font-size:12px;margin-left:auto}
-svg.icdefs{position:absolute;width:0;height:0}svg.ic{display:inline-block;width:1.05em;height:1.05em;vertical-align:-.16em;margin-right:.35em;flex:none}svg use{color:var(--t1)}
-""" + BADGE_CSS + """
-.panes{flex:1;min-height:0}.pane{display:none;height:100%}.pane iframe{display:block;border:0;width:100%;height:100%}:root.tabcheck .pane{display:block;height:900px}
-%CSS%</style></head><body>%ICONS%%RADIOS%<nav class="tabs">%LABELS%<span class="note">%NOTE%</span></nav><div class="panes">%PANES%</div>
-<script>(function(){var K='qplan',P=%KEYS%,R=document.documentElement,H=new URLSearchParams(location.hash.slice(1));  // plan tab: #plan= wins, else the last choice (localStorage), else the first
-function rd(){try{return localStorage.getItem(K)}catch(e){return null}}
-function wr(v){try{localStorage.setItem(K,v)}catch(e){}}
-var v=P.indexOf(H.get('plan'))>=0?H.get('plan'):rd(),i=P.indexOf(v);if(i>=0)document.getElementById('pl-'+i).checked=true;
-[].forEach.call(document.querySelectorAll('.pl-in'),function(r){r.addEventListener('change',function(){wr(r.value);history.replaceState(null,'','#plan='+encodeURIComponent(r.value))})});
-if(H.has('tabcheck')){R.classList.add('tabcheck');addEventListener('load',function(){setTimeout(function(){[].forEach.call(document.querySelectorAll('.pane'),function(p){var f=p.querySelector('iframe');
- try{var d=f.contentDocument,e=d.getElementById('jserror');p.dataset.inner=[d.documentElement.lang,d.querySelectorAll('figure.slot[data-stamp]').length,e?e.textContent:''].join('|')}catch(x){p.dataset.inner='blocked|0|'+x.name}})},500)})}
-})();</script></body></html>"""
-
-
-def excl_why(w, apre):
-    """Text of one excluded-table row from its quota_pool.pool_hours reason (tag, owner, window, kind, info); apre = the owner prefix (several owners) or ""."""
-    tag, ac, nm, kd, info = w
-    pre = "" if nm == "5h" else t("r_7d")
-    if tag == "fit":
-        return apre(ac) + t("r_fit", nm=nm, kind=flag_name(kd), why=flag_why(info)) + ("" if kd in q.EXCLUDE else t("r_kept"))
-    if tag == "hourly":
-        return apre(ac) + t("r_hourly", pre=pre, kind=flag_name(kd), why=flag_why(info))
-    if tag == "spend":
-        return apre(ac) + t("r_spend", m=MIN_DOLLARS)
-    if tag == "left":
-        return apre(ac) + pre + t("r_left")
-    return apre(ac) + pre + (t("r_nostep") if tag == "nostep" else reason(info))
-
-
-def build(a, pool, others, now):
-    """One Claude plan's page (one tab of the report): pool = quota_pool.claude_pool, others = platform_view of every other pool, now = the run's generation instant."""
-    plan, since, rows, recs, sess, accts = pool["plan"], pool["since"], pool["rows"], pool["recs"], pool["sess"], pool["accts"]
-    present = {r[1] for r in recs}
-    fams = [f for f in FAM_ORDER if f in present]
-    last = rows[-1]
+def report(a, now=None, icon_dir=None):
+    """The report page: every pool computed once (quota_pool.load_run) at one generation instant; a tab per pool + All, each the same SECTIONS. -> (page HTML, tabs) or (None, []) without any reading or record."""
+    now = now or datetime.now()
+    now_t = now.timestamp()
     pol = q.policies()
-    midnight = midnight_of(now.timestamp())
-    today, sess_af, hour_af, tot_af, today_af, kind_af = (pool[k] for k in ("today", "sess_af", "hour_af", "tot_af", "today_af", "kind_af"))
-    by_s, split, mach = pool["by_s"], pool["split"], pool["mach"]
-    multi = len(accts) > 1
-    rates = {"5h": a.rate5, "7d": a.rate7}
-    ml = lambda f: model_label(q.DEFAULT_PLATFORM, f)
-    apre = lambda ac: t("acct_pre", a=ac) if multi else ""
-    fp = pool["fits"]
-    ivs5, ivs7 = fp["ivs5"], fp["ivs7"]
-    fit5, rms5, n5, fl5, sig5 = fp["fit5"], fp["rms5"], fp["n5"], fp["fl5"], fp["sig5"]
-    fit7, rms7, n7, fl7, sig7 = fp["fit7"], fp["rms7"], fp["n7"], fp["fl7"], fp["sig7"]
-    ls5, ls7, fab_d, fable_d, fable_r, n7_all = fp["ls5"], fp["ls7"], fp["fab_d"], fp["fable_d"], fp["fable_r"], fp["n7_all"]
-    acct_fits, acct_fit5 = fp["acct_fits"], fp["acct_fit5"]
-    fable_top = fable_head(fable_d[0], fable_r[0], len(fab_d), n7_all)
-    xn, xb = pool["xcheck"]
-    ctx = pool["ctx"]
-    sus_line, sus_hr, sers = pool["sus_line"], pool["sus_hr"], pool["sers"]
-    excluded = [(t0, t1, s, du, excl_why(w, apre)) for t0, t1, s, du, w in pool["excluded"]]
-    excluded.sort(key=lambda e: e[0])
-
-    # sessions
-    tot_c = sum(v[0] for v in by_s.values()) or 1
-    tot_t = sum(v[1] for v in by_s.values()) or 1
-    ranked = sorted(by_s.items(), key=lambda kv: -kv[1][0])
-    top, rest = ranked[:a.top], ranked[a.top:]
-    s_items, s_est, s_rows = [], [], []
-    for f, (c, tk) in top:
-        m = sess[f]
-        lab = session_label(m)
-        kz = T["kind"][kind(m)]
-        cls = {"main": "s1", "subagent": "s2", "delegated": "s3"}[kind(m)]
-        tm = sub_terms(sess_af[f])
-        s_items.append((lab, c, cls, t("sess_tip", kind=kz, lab=lab, c=c, pc=c / tot_c, pt=tk / tot_t)))
-        s_est.append(est_bar(ctx, tm, lab, cls))
-        s_rows.append([Raw(icon("claude") + esc(kz)), machine_label(m["machine"]), m["project"], m["title"] or m["prompt"] or "", m["id"], cell(ctx, tm, f"{c:.2f}"), f"{c / tot_c:.1%}", f"{tk / 1e6:.1f}", f"{tk / tot_t:.1%}"])
-    if rest:
-        c, tk = sum(v[0] for _, v in rest), sum(v[1] for _, v in rest)
-        rest_d = collections.defaultdict(float)
-        for sid, _ in rest:
-            for key, c2 in sess_af[sid].items():
-                rest_d[key] += c2
-        tm, lab = sub_terms(rest_d), t("sess_other", n=len(rest))
-        s_items.append((lab, c, "s4", t("sess_other_tip", c=c)))
-        s_est.append(est_bar(ctx, tm, lab, "s4"))
-        s_rows.append(["", "", "", lab, "", cell(ctx, tm, f"{c:.2f}"), f"{c / tot_c:.1%}", f"{tk / 1e6:.1f}", f"{tk / tot_t:.1%}"])
-    # machines: spend per machine (fits already use the total) + freshness of each remote import vs the newest quota sample
-    mach_rows, stale = [], []
-    for mn in dict.fromkeys([m for m, _ in q.usage_roots()] + sorted(mach)):  # every import dir, even one with no records in the window
-        c, n, newest = mach.get(mn, (0.0, 0, 0.0))
-        lag = last["t"] - newest if newest else None
-        st = "" if mn == q.LOCAL else t("m_empty") if lag is None else t("m_stale", h=lag / 3600) if lag > STALE_IMPORT_S else t("m_fresh")
-        if mn != q.LOCAL and (lag is None or lag > STALE_IMPORT_S):
-            stale.append(mn)
-        mach_rows.append([machine_label(mn), f"{c:.2f}", f"{c / tot_c:.1%}", n, f"{datetime.fromtimestamp(newest):%m-%d %H:%M}" if newest else "–", st])
-
-    # page
     tz_local = datetime.now().astimezone().tzinfo
-    now_t = now.timestamp()  # one generation instant for every chart's now marker
-    hour_usd = {h: {f: sum(c for _, _, c in sub_terms(d, fam=f)) for f in fams} for h, d in hour_af.items()}
-    hour_est = {h: {f: group_est(ctx, "5h", sub_terms(d, fam=f))[0] for f in fams} for h, d in hour_af.items()}
     tzs = page_tzs(tz_local)
-    hourly_d, tod_d = chart_data(accts, sers, sus_hr, tzs, tz_local)
-    fcs = pool["fcs"]  # one computation: tiles, forecast table rows and the charts' dashed projections
-    hourly_tab = [[f"{datetime.fromtimestamp(h):%m-%d %H}:00"] + [cell(ctx, sub_terms(d, fam=f), f"{hour_usd[h][f]:.2f}") for f in fams] for h, d in sorted(hour_af.items())]
-    tiles = []  # per-account used / reset figures are the account header (sec-forecast), not tiles
-    hdr_dual = Raw(f'<span class="q-usd">$</span><span class="q-est">{t("qm_th")}</span>')  # column header: $ in $ mode, estimate in quota-estimate mode
-    th_sess = [*T["th_sess"][:5], hdr_dual, *T["th_sess"][6:]]
-    th_accts = [*T["th_accts"][:3], hdr_dual, *T["th_accts"][4:]]
-    th_permodel = [T["th_permodel"][0], hdr_dual, T["th_permodel"][2]]
-    tiles += [(t("tile_today"), cell(ctx, sub_terms(today_af), f"${sum(today.values()):.2f}"),
-               " &#183; ".join(cell(ctx, sub_terms(today_af, fam=f), f"{f} ${today[f]:.2f}", label=f) for f in fams if today.get(f)) or t("tile_none")),
-             (t("tile_split"), f"{split['main'][0] / tot_c:.0%} / {(tot_c - split['main'][0]) / tot_c:.0%}",
-              " &#183; ".join(cell(ctx, sub_terms(kind_af[k]), f"{T['kind'][k]} ${split[k][0]:.0f}", label=T["kind"][k]) for k in ("main", "subagent", "delegated")))]
-    # one control group per row: display + time zone; 5 h range; 7 d range. A row names the tabs where it changes something: charts and q-usd / q-est cells live on the platform tabs only, so All gets the tab row alone; checker: controls_check
-    tabs = ("all", q.DEFAULT_PLATFORM, *others)
-    scope = " ".join(tabs[1:])
-    controls = (f'<div class="controls"><div class="ctl-row pvpick" id="ctl-pv"><span class="muted">{t("pv_label")}</span>'
-                + "".join(f'<label for="pv-{k}">{icon(*(PLATFORM_MARK[p] for p in tabs[1:])) if k == "all" else icon(PLATFORM_MARK[k])}{t("pv_all") if k == "all" else PLATFORM_NAME[k]}</label>' for k in tabs) + '</div>'
-                + f'<div class="ctl-row" id="ctl-mode" data-pv="{scope}"><div class="qmode"><span class="muted">{t("ctl_mode")}</span><label for="qm-est">{t("qm_est")}</label><label for="qm-usd">{t("qm_usd")}</label></div>'
-                f'<div class="tzpick"><span class="muted">{t("ctl_tz")}</span>' + "".join(f'<button type="button" data-tz="{k}">{t("tz_" + k, tz=tz_local)}</button>' for k in TZ_KEYS) + '</div></div>'
-                + f'<div class="ctl-row" id="ctl-range5" data-pv="{scope}">{range_row("5h")}</div><div class="ctl-row" id="ctl-range7" data-pv="{scope}">{range_row("7d")}</div></div>')
-    qhead = f'<p class="muted qhead">{esc(weights_head(ctx, ivs5, ivs7))}</p>'
-    fc_html = forecast_html(fcs, multi, rates, now_t)
-    if "opus" in fit5:  # headline in $/%: what 1 % of the 5h quota buys, and the full window = 100 x that
-        dw, dlo, dhi = inv(*fit5["opus"])
-        tiles.insert(0, (t("tile_dpp"), f"${dw:.2f}", t("tile_dpp_sub", lo=dlo, hi=fmt_inf(dhi), full=100 * dw)))
-    tiles_html = "".join(f'<div class="tile" data-block="tile-{i}" data-scope="pooled" data-place="full"><div class="k">{k}</div><div class="v">{v}</div><div class="s">{s}</div></div>' for i, (k, v, s) in enumerate(tiles))
-
-    # display $/% = 1/w, band (1/p90, 1/p10); fit rows keep %/$ too so the fitted quantity stays visible
-    fit_items5 = [(f"5h {f}", f"f-{f}", *inv(*fit5[f])) for f in fams if f in fit5]
-    fit_items7 = [(f"7d {f}", f"f-{f}", *inv(*fit7[f])) for f in fams if f in fit7]
-
-    def frow(k, f, w, lo, hi, n, rms, smp):
-        dw, dlo, dhi = inv(w, lo, hi)
-        return [k, ml(f), f"{dw:.2f}", f"{dlo:.2f}", fmt_inf(dhi), f"{100 * dw:.0f}", f"{w:.3f}", f"{lo:.3f}..{hi:.3f}", n, f"{rms:.2f}", smp.get(f, 0)]
-    smp5, smp7 = fp["samples"]["5h"], fp["samples"]["7d"]
-    fit_rows = [frow(k, f, w, lo, hi, n, rms, smp) for k, fit, n, rms, smp in (("5h", fit5, n5, rms5, smp5), ("7d", fit7, n7, rms7, smp7),
-                                                                                 (t("ls_old", k="5h"), ls5[0], ls5[2], ls5[1], smp5), (t("ls_old", k="7d"), ls7[0], ls7[2], ls7[1], smp7))
-                for f, (w, lo, hi) in fit.items()]
-    cnt = lambda fl, kd: sum(k == kd for k, *_ in fl.values())
-    fit_note = (t("fit_note", c=q.HUBER_C, sd=q.ROUND_SD)
-                + t("sep").join(t("fit_note_q", nm=nm, other=cnt(fl, "other"), out=cnt(fl, "outlier"), n=len(ivs), sg=sg or 0) for nm, fl, ivs, sg in (("5h", fl5, ivs5, sig5), ("7d", fl7, ivs7, sig7), ("Fable 7d", fable_d[3], fab_d, fable_d[4])))
-                + t("fit_rules", rb=q.ROUND_BOUND, k=q.OUTLIER_K, share=q.OTHER_LOCAL_SHARE, tail=q.OTHER_TAIL_K))
-    if q.FABLE in fable_d[0]:  # Fable 7 d rows: not estimate weights; their labels stay outside quota_report_check's 5h/7d weight pattern
-        fit_rows.append(frow(t("fable_lab"), q.FABLE, *fable_d[0][q.FABLE], fable_d[2], fable_d[1], qp.samples(fab_d, [q.FABLE])))
-    fit_rows += [frow(t("fable_rem_lab"), f, *fable_r[0][f], fable_r[2], fable_r[1], qp.samples(fp["fab_r"], fable_r[0])) for f in FAM_ORDER if f in fable_r[0]]
-    for (k, ac), (fit, rms, n) in acct_fits.items():  # shown after the pooled rows; the estimates use these same rows (acct_fits above)
-        fit_rows += [frow(t("acct_row", k=k, a=ac), f, w, lo, hi, n, rms, fp["acct_samples"][k, ac]) for f, (w, lo, hi) in fit.items()]
-    # spend + quota per account; combined $ only (a combined % has no meaning across separate quotas)
-    acct_c = collections.defaultdict(float)
-    for *_, c, ac in recs:
-        acct_c[ac] += c
-    acct_rows = []
-    for ac in dict.fromkeys(accts + list(acct_c)):
-        lr = next((r for r in reversed(rows) if r.get("acct") == ac), {})
-        f5 = acct_fit5.get(ac, {}).get("opus")
-        acct_rows.append([ac, (pol.get(ac) or {}).get("cfg", ""), q.policy_of(pol, ac), cell(ctx, sub_terms(tot_af, acct=ac), f"{acct_c[ac]:.2f}"), f"{acct_c[ac] / tot_c:.1%}",
-                          f"{lr.get('used5', '–')}", f"{lr.get('used7', '–')}", f"{inv(*f5)[0]:.2f}" if f5 else "–"])
-    acct_rows.append([t("acct_total"), "", "", cell(ctx, sub_terms(tot_af), f"{sum(acct_c.values()):.2f}"), "100%", "", "", ""])
-    model_c = collections.defaultdict(float)
-    for (_, f), c in tot_af.items():
-        model_c[f] += c
-    model_rows = [[ml(f), cell(ctx, sub_terms(tot_af, fam=f), f"{model_c[f]:.2f}"), f"{model_c[f] / tot_c:.1%}"] for f in fams]
-    model_rows.append([t("acct_total"), cell(ctx, sub_terms(tot_af), f"{sum(model_c.values()):.2f}"), "100%"])
-    model_est = {w: {f: group_est(ctx, w, sub_terms(tot_af, fam=f))[0] for f in fams} for w in ("5h", "7d")}  # the table's own estimates (same terms): the bars read these
-    models_bar = [{"fam": f, "usd": model_c[f], "share": model_c[f] / tot_c, "e5": model_est["5h"][f], "e7": model_est["7d"][f]} for f in fams if model_c[f] > 0]
-    conv = all_conv_rows(by_s, sess, sess_af, ctx, multi, others, recs)
-    qdata = make_qdata(rows, now_t, since, accts, fams, hourly_d, tod_d, hour_usd, hour_est, fcs, models_bar, sus_line=sus_line, plat={p: d["qdata"] for p, d in others.items()}, conv=conv_qdata(conv, a.top))
-
-    tok_html = "".join(tok_block(rows, recs, fam, fit5, a.window5) for fam in fams)
-    tok_html = (f'<div class="tokpick">' + "".join(f'<input type="radio" name="tokm" id="tk-{k}" class="qm-in"{" checked" if k == TOK_DEFAULT else ""}><label for="tk-{k}">{lbl}</label>'
-                                                for k, lbl in [("all", esc(t("tok_all")))] + [(f, ml(f)) for f in fams])+ f'{tok_html}</div>')
-
-    price_rows = [[ml(f), i, o, cr, f"{i * q.CACHE_WRITE_5M_MULT:g}", f"{i * q.CACHE_WRITE_1H_MULT:g}"] for f, (i, o, cr) in q.PRICE.items()]
-    # page order: headline + forecast, then charts (5h group, 7d group, time of day), then spend tables, then fit/method detail collapsed.
-    # section ids (sec-*), slot attributes and the excluded-table class are the checker's anchors; visible text comes only from T
-    cols = lambda *items: f'<div class="cols" style="--n:{len(accts)}">' + "".join(items) + "</div>"
-    row = chart_row
-    claude = icon(PLATFORM_MARK["claude"])
-    hc = lambda key: f'{claude}{PLATFORM_NAME["claude"]} · {t(key)}'  # heading of a claude-only section
-
-    # platform tabs: every top-level block names the tabs that show it (data-pv, sec_tabs); All = tiles, today's $ by platform, the mixed conversation list, availability
-    pv = lambda tabs, inner: f'<div class="pv" data-pv="{tabs}">{inner}</div>'
-    sec = []
-    sec.append(f'<h2 id="sec-forecast">{t("h_fc")}</h2><p class="muted">{t("mt_cap")}</p>' + pv("all claude", meter_cards(q.DEFAULT_PLATFORM, accts, fcs, pol, now_t))
-               + "".join(pv(f"all {p}", meter_cards(p, d["accts"], d["fcs"], pol, now_t)) for p, d in others.items())
-               + pv("claude", f'<h3 class="plath">{hc("h_claude_head")}</h3><div class="tiles">{tiles_html}</div>'))
-    sec.append(f'<h2 id="sec-today-all">{t("h_today_all")}</h2>' + today_all((sum(today.values()), sum(sum(r[3]) for r in recs if r[0] >= midnight) / 1e6), others, now_t))
-    sec.append(f'<h2 id="sec-conv">{t("h_conv")}</h2>' + conv_table(conv, a.top))
-    quota_rows = (col_heads(q.DEFAULT_PLATFORM, accts, pol) + row(t("row_used5"), [slot_div("quota-used5", ac, "line", "5h", "used5") for ac in accts])
-                  + row(t("row_used7"), [slot_div("quota-used7", ac, "line", "7d", "used7") for ac in accts])
-                  + row(t("h3_hourly5"), [slot_div("over-5h", ac, "hourly", "5h", "5h") for ac in accts], t("cap_hourly")))
-    spend = ('<div class="full"><h3 class="rowh">' + t("row_spend") + '</h3><div class="q-usd">' + slot_div("spend-usd", "", "spend", "5h", "usd")
-             + '</div><div class="q-est">' + slot_div("spend-est", "", "spend", "5h", "est") + f'<p class="muted sumnote">{t("sum_note")}</p></div>' + legend(fams) + "</div>")  # legend below its charts (each chart: its own legend, marks it draws)
-    charts = details(t("det_charts"), cols(*row(t("h3_hourly7"), [slot_div("over-7d", ac, "hourly", "7d", "7d") for ac in accts], t("q7_note")))
-                     + cols(*row(t("h3_tod", nm=t("nm5")), [slot_div("tod-5h", ac, "tod", "", "5h") for ac in accts], t("cap_tod")),
-                            *row(t("h3_tod", nm=t("nm7")), [slot_div("tod-7d", ac, "tod", "", "7d") for ac in accts])), "chart")
-    fc_block = f'<h3>{t("det_fc")}</h3><p class="muted">{t("det_fc_cap")}</p>' + pooled("fc-table", fc_html)
-    sec.append(f'<h2 id="sec-quota">{hc("h_qsec")}</h2>' + cols(*quota_rows) + spend + charts + fc_block)
-    sec += [platform_section(d, pol, rates, now_t) for d in others.values()]
-    sess_bars = pooled("sess-bars", '<div class="q-usd">' + hbar(s_items, t("aria_sess"), "${:.0f}") + '</div><div class="q-est">' + hbar(s_est, t("aria_sess_est"), "{:.2f} %") + (f'<p class="muted sumnote">{t("sum_note")}</p>' if rest and len({k[0] for k in rest_d}) > 1 else "") + '</div>') if s_items else ""  # sumnote: only the "other sessions" bar can hold two accounts
-    sec.append(f'<h2 id="sec-permodel">{hc("h_permodel")}</h2>' + bars_block(fams)
-               + pooled("permodel-table", table(th_permodel, model_rows, "permodel")) + pooled("permodel-hourly", details(t("tbl_hour", n=len(hourly_tab)), table([t("th_hour")] + [ml(f) for f in fams], hourly_tab, kind="history"), "history"))
-               + pooled("accts-table", f'<h3>{t("h_accts")}</h3>{table(th_accts, acct_rows, "accts")}<p class=muted>{t("accts_cap", state=STATE_SHOWN)}</p>'))
-    sess_leg = '<div class="legend"><span><i class="s1"></i>{ic}{main}</span><span><i class="s2"></i>{ic}{sub}</span><span><i class="s3"></i>{ic}{dlg}</span><span><i class="f-sonnet"></i>{ic}{oth}</span></div>'.format(ic=claude, main=t("leg_main"), sub=t("leg_subagent"), dlg=t("leg_delegated"), oth=t("leg_other_sess"))
-    sec.append(f'<h2 id="sec-sess">{hc("h_sess")}</h2>' + sess_bars + (sess_leg if s_items else "")
-               + pooled("sess-table", details(t("tbl", n=len(s_rows)), table(th_sess, s_rows, "wide", kind="history") + f'<p class=muted>{t("sess_foot")}</p>', "history")
-                         + '<p class=muted>' + " &#183; ".join(cell(ctx, sub_terms(kind_af[k]), t("split_item", k=T["kind"][k], c=v[0], pc=v[0] / tot_c, pt=v[1] / tot_t), label=T["kind"][k]) for k, v in split.items()) + '</p>'
-                         + sess_count("claude", len(by_s), sum(v[0] for v in by_s.values()), sum(v[1] for v in by_s.values()) / 1e6)))
-    sec.append(f'<h2 id="sec-machines">{hc("h_machines")}</h2>'
-               + (f'<p class="warn machines-stale"><b>&#9888;</b> {t("m_warn", hosts=", ".join(stale), m=STALE_IMPORT_S // 60)}</p>' if stale else "")
-               + pooled("machines", table(T["th_machines"], mach_rows) + f'<p class=muted>{t("m_cap", state=STATE_SHOWN)}</p>'))
-    sec.append(f'<h2 id="sec-fit">{hc("h_fit")}</h2>'
-               + f'<p class="muted fable-head">{esc(fable_top)}</p>'
-               + details(t("fit_open"), f'<p class=muted>{t("fit_cap")}{fit_note}</p>', "reference")
-               + pooled("fit-5h", dot_whisker(fit_items5, t("aria_fit5"), "$/%") if fit_items5 else f"<p class=muted>{t('no_fit5')}</p>")
-               + pooled("fit-7d", dot_whisker(fit_items7, t("aria_fit7"), "$/%") if fit_items7 else f"<p class=muted>{t('no_fit7')}</p>")
-               + pooled("fable", fable_block(fable_d[0], fable_r[0], fab_d, n7_all)) + pooled("fit-table", table(T["th_fit"], fit_rows)))
-    sec.append(f'<h2 id="sec-tok">{hc("h_tok")}</h2>' + details(t("tok_open"), f'<p class=muted>{t("tok_cap")}</p>', "reference") + tok_html)
-    ser_rows = sorted((t0, s, du, ac) for (nm, ac), sr in sers.items() if nm == "5h" for t0, s, du in sr)
-    sec.append(f'<h2 id="sec-hourly" data-accts="{esc(",".join(accts))}">{hc("h_hourly")}</h2>'
-               + details(t("hourly_open", n=len(ser_rows)), f'<p class=muted>{t("hourly_cap", m=MIN_DOLLARS)}</p>'
-                         + pooled("hourly-series", table(T["th_series"], [[ac, f"{datetime.fromtimestamp(t0):%m-%d %H:%M}", f"{datetime.fromtimestamp(t0, q.PACIFIC):%H:%M}", f"{s:.1f}", du, f"{s / du:.2f}" if du >= 1 else "–"] for t0, s, du, ac in ser_rows], kind="history")), "history")
-               + details(t("excl_open", n=len(excluded)), f'<p class="muted excl">{t("excl_cap")}</p>'
-                         + pooled("excl-table", table(T["th_excl"], [[f"{datetime.fromtimestamp(t0):%m-%d %H:%M}", f"{datetime.fromtimestamp(t1):%m-%d %H:%M}", "" if s is None else f"{s:.1f}", "" if du is None else du, html.unescape(why)] for t0, t1, s, du, why in excluded], "excl", kind="history")), "history"))
-    sec.append(f'<h2 id="sec-avail">{t("h_avail")}</h2>' + avail_table(others))
-    sec.append(f'<h2 id="sec-methods">{t("h_methods")}</h2>'
-               + pooled("methods", details(t("methods_open"), qhead + '<ul>' + "".join(f"<li>{t(k)}</li>" for k in ("m_round", "m_inv", "m_clients", "m_price", "m_jitter", "m_est", "m_range"))
-                         + f'<li>{t("m_fable", allow=q.FABLE_ALLOWANCE_PCT, xchk=t("xchk", n=xn, bad=xb))}</li>'
-                         + f'<li>{t("m_window", a=datetime.fromtimestamp(since).strftime("%Y-%m-%d %H:%M"), b=datetime.fromtimestamp(last["t"]).strftime("%Y-%m-%d %H:%M"))}</li></ul>'
-                         + details(t("samples_tbl", n=len(rows[::10])), table([t("th_time"), "used5", "used7", t("th_fable7")], [[f"{datetime.fromtimestamp(r['t']):%m-%d %H:%M}", r.get("used5", ""), r["used7"], "–" if r.get("fable7") is None else f"{r['fable7']:g}"] for r in rows[::10]], kind="history"), "history"), "reference"))
-               + pooled("price-table", f'<h3>{t("h_price")}</h3>' + table(T["th_price"], price_rows)))
-    gen = t("gen", when=f"{now:%Y-%m-%d %H:%M}", n=len(rows), calls=len(recs)) + "".join(" &#183; " + t("gen_p", p=PLATFORM_NAME[p], n=len(d["rows"])) for p, d in others.items())
-    gen += plan_line(plan)
-    return page_html(qdata, t("title", date=f"{now:%Y-%m-%d}") + f" · {esc(plan)}", gen, controls,"".join(f'<section data-pv="{sec_tabs(s, others)}">{s}</section>' for s in sec), tabs)
-
-
-def sec_tabs(s, others):
-    """Tabs that show one top-level section, from its heading id: All's own blocks, a platform's section, else claude. sec-forecast is in every tab (its cards carry their own data-pv)."""
-    sid = re.match(r'(?:<div[^>]*>)?<h2 id="sec-([\w-]+)"', s).group(1)
-    if sid == "forecast":
-        return " ".join(("all", q.DEFAULT_PLATFORM, *others))
-    if sid in ("today-all", "conv", "avail"):
-        return "all"
-    return sid if sid in others else q.DEFAULT_PLATFORM
-
-
-def make_qdata(rows, now_t, since, accts, fams, hourly_d, tod_d, hour_usd, hour_est, fcs, models=(), sus_line=None, plat=None, conv=None):
-    """The page's one data object (qdata): every script-rendered chart reads from it. Top level = the claude block; plat {platform: series_qdata} = the others. Range "first" = the group's first sample with that quota (the "all" preset starts there).
-    fcs: forecast() rows (the forecast table's); a group's right edge (page script rEnd) reaches its latest projection end and every account's reset, + RESET_PAD.
-    sus_line: {"used5": [...], "used7": [...]} flagged intervals per quota window (line_data flags)."""
-    sus_line = sus_line or {}
-    out = {"now": now_t, "geom": {"H": H, "PAD_L": PAD_L, "PAD_R": PAD_R, "PAD_T": PAD_T, "PAD_B": PAD_B, "MIN_W": MIN_CHART_W}, "plat": plat or {},
-           "rules": {"TREND_MIN_PTS": TREND_MIN_PTS, "QUOTA_MIN_PTS": QUOTA_MIN_PTS, "PCT_HEADROOM": PCT_HEADROOM, "HOURLY_YMAX_Q": HOURLY_YMAX_Q, "RESET_PAD": RESET_PAD, "TOD_DAYS": TOD_DAYS, "TZ_DEFAULT": TZ_DEFAULT, "MIN_ACCT_INTERVALS": MIN_ACCT_INTERVALS, "EST_FLOOR": EST_FLOOR},
-           **series_qdata(rows, since, accts, fcs, hourly_d, sus_line), "presets": RANGE_PRESETS, "fams": fams,
-           "spend": {"usd": spend_data(hour_usd, fams), "est": spend_data(hour_est, fams)},
-           "tod": tod_d, "models": list(models), "T": js_strings(accts)}
-    if conv is not None:
-        out["conv"] = conv
-    return out
+    views = [pool_view(d, a, now_t, tzs, tz_local) for d in qp.load_run(a, now_t).values()]
+    tabs = tabs_of(views, pol)
+    live = tabs[0]["pools"]
+    if not live:
+        return None, []
+    all_recs = [r for v in live for r in v["recs"]]
+    all_hues = model_hues(all_recs, ALL_TAB)
+    blocks = {v["key"]: v["block"] for v in live}
+    env = {"now_t": now_t, "pol": pol, "rates": {"5h": a.rate5, "7d": a.rate7}, "top": a.top, "all_key": "*all", "all_hues": all_hues}
+    qd = qdata_of(now_t, blocks, {tb["key"]: {"pools": [v["key"] for v in tb["pools"]]} for tb in tabs}, all_block(list(blocks.values()), all_hues, hour_stacks(all_recs, all_hues)), a.top)
+    body = "".join(f'<div class="tabp" data-tab="{esc(tb["key"])}" data-tabi="{i}">{tab_sections(tb, i, env)}</div><!--tabp-->' for i, tb in enumerate(tabs))
+    claude = [v for v in live if v["platform"] == q.DEFAULT_PLATFORM]
+    gen = t("gen", when=f"{now:%Y-%m-%d %H:%M}", n=sum(len(v["rows"]) for v in claude), calls=sum(len(v["recs"]) for v in claude)) + "".join(" &#183; " + t("gen_p", p=PLATFORM_NAME[v["platform"]], n=len(v["rows"])) for v in live if v["platform"] != q.DEFAULT_PLATFORM)
+    return page_html(qd, t("title", date=f"{now:%Y-%m-%d}"), gen, controls_html(tz_local), body, tabs, icon_dir), tabs
 
 
 def series_qdata(rows, since, accts, fcs, hourly_d, sus_line, platform=q.DEFAULT_PLATFORM):
-    """One platform's qdata block (the same keys for every platform): quota lines, forecast rows, hourly $/% (empty without spend data), range starts, marks per account or group."""
+    """One pool's chart series (the same keys for every platform): quota lines, forecast rows, hourly $/% (empty without spend data), range starts, marks per account or group."""
     return {"ranges": {g: {"def": d, "first": next((r["t"] for r in rows if r.get(q.QUOTAS[g][0]) is not None), since)} for g, d in DEFAULT_RANGE.items()},
             "accts": accts, "icons": {ac: meter_icons(platform, ac) for ac in accts},
             "line": {u: line_data(rows, u, sus_line.get(u, ())) for u, _ in q.QUOTAS.values()},
@@ -1662,7 +1829,7 @@ def range_row(group):
             + '<span class="muted r-shown"></span></div>')
 
 
-def js_strings(accts):
+def js_strings():
     """Strings the page script shows (T subset, constants already formatted in); {n}-style fields are filled by the script."""
     keys = ("no_samples", "no_spend", "nochart_few", "leg_older", "leg_days", "leg_mean", "leg_other", "leg_outlier", "leg_fable7", "flag_other", "flag_outlier", "qm_hour_gap", "now", "leg_fc", "fc_end_out", "fc_end_at", "fc_reset",
             "key_used", "key_fc", "key_run", "key_rst", "key_cap", "key_hour", "key_trend", "leg_now", "leg_band", "leg_off", "lbl_used", "mb_usd", "mb_share", "mb_none", "mb_win5", "mb_win7",
@@ -1686,19 +1853,15 @@ def uplot_text(name):
     return text.replace("</script", "<\\/script")
 
 
-def pv_parts(tabs):
-    """Platform tab radios (first = default checked, no-JS safe) and their CSS: a checked tab hides every [data-pv] block that does not name it; the tab's label is underlined."""
-    inputs = "".join(f'<input type="radio" name="pv" id="pv-{k}" class="qm-in pv-in" value="{k}"{" checked" if i == 0 else ""}>' for i, k in enumerate(tabs))
-    css = ",".join(f"#pv-{k}:checked~main [data-pv]:not([data-pv~={k}])" for k in tabs) + "{display:none}" + ",".join(f"#pv-{k}:checked~main .pvpick label[for=pv-{k}]" for k in tabs) + "{color:var(--t1);border-bottom-color:var(--t1)}"
-    return inputs, css
+BADGE_CSS = ".icw{position:relative;display:inline-block;margin-right:.35em}.icw>svg.ic{margin-right:0}.icw::after{content:attr(data-tier);position:absolute;right:-.45em;bottom:-.45em;font-size:9px;line-height:1;font-weight:600;padding:1px 2px;border-radius:3px;background:var(--t1);color:var(--bg);white-space:nowrap}"
 
 
-def page_html(qdata, title, gen, controls, body, tabs=("all",)):
-    """The page: platform tab radios, controls, body, qdata (JSON, '</' escaped so it cannot close the script), the renderer script; uPlot is inlined last so its text is never scanned for placeholders."""
+def page_html(qdata, title, gen, controls, body, tabs=None, icon_dir=None):
+    """The page: tab radios + row (tabs; None = a bare body, the checker's mini pages), controls, body, qdata (JSON, '</' escaped so it cannot close the script), the renderer script; uPlot is inlined last so its text is never scanned for placeholders."""
     data = json.dumps(qdata, ensure_ascii=False, separators=(",", ":"), allow_nan=False).replace("</", "<\\/")
-    pv_in, pv_css = pv_parts(tabs)
-    return (PAGE.replace("%LANG%", LANG).replace("%TITLE%", title).replace("%MODE%", MODE_INPUTS + pv_in).replace("%PVCSS%", pv_css).replace("%PVLIST%", json.dumps(list(tabs))).replace("%GEN%", gen).replace("%CONTROLS%", controls)
-            .replace("%ICONS%", icon_defs()).replace("%BADGECSS%", BADGE_CSS).replace("%TOKCSS%", TOK_CSS).replace("%BODY%", body).replace("%DATA%", data).replace("%JS%", PAGE_JS)
+    radios, labels, css = tab_parts(tabs) if tabs else ("", "", "")
+    return (PAGE.replace("%LANG%", LANG).replace("%TITLE%", title).replace("%MODE%", MODE_INPUTS + radios).replace("%TABCSS%", css).replace("%TABS%", labels).replace("%GEN%", gen).replace("%CONTROLS%", controls)
+            .replace("%ICONS%", icon_defs(icon_dir)).replace("%BADGECSS%", BADGE_CSS).replace("%TOKCSS%", TOK_CSS).replace("%BODY%", body).replace("%DATA%", data).replace("%JS%", PAGE_JS)
             .replace("%ULIBCSS%", uplot_text("uplot.min.css")).replace("%ULIBJS%", uplot_text("uplot.min.js")))
 
 
@@ -1720,7 +1883,8 @@ path.trend{fill:none;stroke:var(--t1);stroke-width:2;stroke-linejoin:round;point
 path.sus,rect.out{fill:var(--bg);stroke:var(--t1);stroke-width:2}.legend i.out{background:none;border:2px solid var(--t1);box-sizing:border-box}.legend i.sus{background:none;border:2px solid var(--t1);transform:rotate(45deg) scale(.8);box-sizing:border-box}
 .hit{fill:transparent;stroke:none}.hit:hover{fill:var(--t1);fill-opacity:.05}
 .hrbg{fill:transparent;stroke:none}.hr:hover .hrbg{fill:var(--t1);fill-opacity:.06}.hr .hit:hover{fill-opacity:0}
-.tabs>input{position:absolute;opacity:0;pointer-events:none}.tabs>label{display:inline-block;padding:6px 12px;margin-right:4px;cursor:pointer;color:var(--t2);border-bottom:2px solid transparent}.tabs>input:focus-visible+label{outline:2px solid var(--t1)}.tabs>.pane{display:none;padding-top:8px}
+nav.tabs{display:flex;flex-wrap:wrap;gap:4px 6px;margin:10px 0 0;border-bottom:1px solid var(--grid)}nav.tabs label{display:inline-flex;align-items:center;padding:8px 14px;cursor:pointer;color:var(--t2);border-bottom:2px solid transparent;font-size:14px;font-weight:600}
+.tabp{display:none}.frame{display:flex;align-items:center;justify-content:center;min-height:120px;border:1px dashed var(--grid);border-radius:8px;margin:6px 0}.empty{color:var(--t2);font-size:13px;text-align:center;padding:12px}
 svg.srv{max-width:960px}.legend{display:flex;flex-wrap:wrap;gap:2px 14px;font-size:12px;color:var(--t2);margin:4px 0}.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;background:currentColor}
 .legend i.f-opus,.legend i.s1{background:var(--m1)}.legend i.f-fable,.legend i.s2{background:var(--m2)}.legend i.f-haiku,.legend i.s3{background:var(--m3)}.legend i.f-sonnet,.legend i.s4{background:var(--m4)}
 table{border-collapse:collapse;font-size:12px;margin:6px 0;width:100%}th,td{text-align:left;padding:3px 6px;border-bottom:1px solid var(--grid)}th{color:var(--t2);font-weight:600}
@@ -1745,41 +1909,34 @@ svg.icdefs{position:absolute;width:0;height:0}svg.ic{display:inline-block;width:
 .plath{font-size:15px;color:var(--t1);margin:16px 0 4px}.plath a{color:inherit;text-decoration:none}.plath a:hover{text-decoration:underline}.colh{font-weight:600;font-size:13px;border-bottom:1px solid var(--grid);padding:6px 0 4px;min-width:0}
 .acc{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:12px 20px}.meter{min-width:0}.mk{font-size:12.5px;color:var(--t1);font-weight:600}.mv{font-size:24px;font-weight:600;margin-top:2px}.mv small{font-size:12px;font-weight:400;color:var(--t2);margin-left:8px}
 .mbarw{position:relative;height:6px;border-radius:3px;background:var(--grid);margin:4px 0 5px}.mbarw i{display:block;height:100%;border-radius:3px;background:var(--qu)}.mtick{position:absolute;top:-3px;bottom:-3px;width:2px;padding:0 3px;margin-left:-4px;background:var(--t1);background-clip:content-box}.ms{display:flex;flex-direction:column;color:var(--t2);font-size:12px}
-rect.mag{fill:var(--t2)}table.pspend td:nth-child(n+2),table.pspend th:nth-child(n+2){text-align:right;font-variant-numeric:tabular-nums}.unpriced{color:var(--warn);font-size:12.5px}.av-yes{color:var(--ok);font-weight:600}.av-partly{color:var(--warn);font-weight:600}.av-no{color:var(--t2);font-weight:600}table.avail td{vertical-align:top}table.pkind td:nth-child(n+2),table.pkind th:nth-child(n+2),table.ptask td:nth-child(n+2),table.ptask th:nth-child(n+2),table.psess td:nth-child(n+5),table.psess th:nth-child(n+5){text-align:right;font-variant-numeric:tabular-nums}.ptok{margin:4px 0}.full>figure.slot{min-width:0}
-@media (max-width:720px){body{padding:12px}.controls{position:static}.cols{grid-template-columns:minmax(0,1fr)}.cols>figure.slot::before{content:attr(data-acct);display:block;font-size:12px;color:var(--t2);font-weight:600}.rng input,.cdpick input{max-width:150px}.cust{margin-left:0}table{display:block;overflow-x:auto}table.fc td,table.fc th,table.pspend td,table.pfit td,table.pkind td,table.ptask td,table.punp td:not(:last-child){white-space:nowrap}table.punp td:last-child{min-width:260px}table.avail td{min-width:110px}.full{overflow-x:auto}svg.srv{min-width:560px}}
+rect.mag{fill:var(--t2)}table.pspend td:nth-child(n+2),table.pspend th:nth-child(n+2){text-align:right;font-variant-numeric:tabular-nums}.unpriced{color:var(--warn);font-size:12.5px}table.pkind td:nth-child(n+2),table.pkind th:nth-child(n+2),table.ptask td:nth-child(n+2),table.ptask th:nth-child(n+2),table.psess td:nth-child(n+5),table.psess th:nth-child(n+5){text-align:right;font-variant-numeric:tabular-nums}.ptok{margin:4px 0}.full>figure.slot{min-width:0}
+@media (max-width:720px){body{padding:12px}.controls{position:static}.cols{grid-template-columns:minmax(0,1fr)}.cols>figure.slot::before{content:attr(data-acct);display:block;font-size:12px;color:var(--t2);font-weight:600}.rng input,.cdpick input{max-width:150px}.cust{margin-left:0}table{display:block;overflow-x:auto}table.fc td,table.fc th,table.pspend td,table.pfit td,table.pkind td,table.ptask td,table.punp td:not(:last-child){white-space:nowrap}table.punp td:last-child{min-width:260px}.full{overflow-x:auto}svg.srv{min-width:560px}}
 %TOKCSS%
-%PVCSS%
-.pvpick label{display:inline-flex;align-items:center;padding:6px 12px;cursor:pointer;color:var(--t2);border-bottom:2px solid transparent;font-size:13px}.pv-in:focus-visible{outline:none}.pvpick{gap:4px 6px}
-table.conv td:nth-child(n+5),table.conv th:nth-child(n+5),table.todayall td:nth-child(n+3),table.todayall th:nth-child(n+3){text-align:right;font-variant-numeric:tabular-nums}table.conv td:first-child{min-width:150px}.sumnote{margin:2px 0 6px}
-@media print{.controls{position:static}.pvpick{display:none}details{display:block}}
-</style></head><body>%ICONS%%MODE%<main><h1>%TITLE%</h1><div class="gen">%GEN%</div>%CONTROLS%%BODY%</main><div id="tip"></div>
+%TABCSS%
+table.conv td:nth-child(n+5),table.conv th:nth-child(n+5){text-align:right;font-variant-numeric:tabular-nums}table.conv td:first-child{min-width:150px}.sumnote{margin:2px 0 6px}
+@media print{.controls{position:static}details{display:block}}
+</style></head><body>%ICONS%%MODE%<main><h1>%TITLE%</h1><div class="gen">%GEN%</div>%TABS%%CONTROLS%%BODY%</main><div id="tip"></div>
 <script type="application/json" id="qdata">%DATA%</script>
-<script>(function(){var K='qplat',P=%PVLIST%,R=document.documentElement;  // platform tab: URL hash #p= wins, else the last choice (localStorage), else the checked default; runs before the chart script so charts draw at their visible width
-function rd(){try{return localStorage.getItem(K)}catch(e){return null}}
-function wr(v){try{localStorage.setItem(K,v)}catch(e){}}
-function vis(){R.dataset.vis=[].slice.call(document.querySelectorAll('main h2[id],main h3.plath,main .ctl-row[id]')).filter(function(e){return e.getClientRects().length>0}).map(function(e){return e.id||e.textContent.trim()}).join(',')}
-var h=new URLSearchParams(location.hash.slice(1)).get('p'),v=P.indexOf(h)>=0?h:rd(),e=P.indexOf(v)>=0&&document.getElementById('pv-'+v);if(e)e.checked=true;
-[].forEach.call(document.querySelectorAll('.pv-in'),function(r){r.addEventListener('change',function(){wr(r.value);var H=new URLSearchParams(location.hash.slice(1));H.set('p',r.value);history.replaceState(null,'','#'+H.toString());R.dataset.pv=r.value;vis()})});
-R.dataset.pv=(document.querySelector('.pv-in:checked')||{}).value;vis()})();</script>
 <script>%ULIBJS%</script><script>%JS%</script><script>(function(){var K='qmode',E=document.getElementById('qm-est'),U=document.getElementById('qm-usd');
 function rd(){try{return localStorage.getItem(K)}catch(e){return null}}
 function wr(v){try{localStorage.setItem(K,v)}catch(e){}}
 if(rd()==='usd'){U.checked=true}
 E.addEventListener('change',function(){wr('est')});U.addEventListener('change',function(){wr('usd')});})();</script></body></html>"""
-TOK_CSS = ".tokpick>input:checked:not(#tk-all)~.tokm{display:none}" + "".join(f".tokpick>#tk-{f}:checked~.tokm[data-fam={f}]{{display:block}}" for f in FAM_ORDER)  # .tokpick> outranks the hide rule: its :not(#tk-all) also counts as an id
+TOK_MAX = 24  # token-type switch: CSS rules for this many models per pool (a pool past it shows the rest only under "all")
+TOK_CSS = '.tokpick>input:checked:not([data-i="all"])~.ptok{display:none}' + "".join(f'.tokpick>input[data-i="{i}"]:checked~.ptok[data-i="{i}"]{{display:block}}' for i in range(TOK_MAX))  # each selector carries the same specificity + an attribute more than the hide rule
 
 # Page script: draws every chart slot from qdata for the group's range and the page time zone. Quota, hourly and spend charts are uPlot (inlined; one instance per slot, x shared by a row, synced crosshair);
 # time of day stays SVG in the collapsed detail. Every chart stamps what it drew into data-stamp (quota_report_check reads it back: y max, forecast segment, end label, reset, run-out, now, trend).
 # Initial state: DEFAULT_RANGE / TZ_DEFAULT, overridden by the URL hash (#r5=all&r7=7d&tz=utc&theme=dark; custom = r5=<from>-<to> epoch s); #selftest runs the hover check.
 PAGE_JS = r"""(function(){
 const D=JSON.parse(document.getElementById('qdata').textContent),G=D.geom,R=D.rules,T=D.T;
-const SRC=b=>(D.plat&&D.plat[b.dataset.platform])||D;  // a slot's platform block (line, fc, ranges, hourly, icons); the claude block is D itself
+const SRC=b=>b.dataset.pool==='*all'?D.all:D.pools[b.dataset.pool];  // a slot's pool block (line, fc, ranges, hourly, icons, stacks); "*all" = the All tab's stacks
 const ics=(S,a)=>((S.icons||{})[a]||[]).map(n=>`<svg class="ic" aria-hidden="true"><use href="#ic-${n}"></use></svg>`).join('');  // platform marks of one account or group (quota_report.icon)
-const ZONE={local:undefined,utc:'UTC',pt:'America/Los_Angeles'},FC={},st={},MC={opus:'--m1',fable:'--m2',haiku:'--m3',sonnet:'--m4'};
+const ZONE={local:undefined,utc:'UTC',pt:'America/Los_Angeles'},FC={},st={};
 const H=new URLSearchParams(location.hash.slice(1));let tz=R.TZ_DEFAULT;
 if(H.get('theme'))document.documentElement.dataset.theme=H.get('theme');
 if(ZONE.hasOwnProperty(H.get('tz')))tz=H.get('tz');
-for(const g in D.ranges){const v=H.get('r'+g[0]),m=v&&v.match(/^(\d+)-(\d+)$/);st[g]=m?{k:'custom',a:+m[1],b:+m[2]}:{k:D.presets.some(p=>p[0]===v)?v:D.ranges[g].def}}
+for(const g in D.all.ranges){const v=H.get('r'+g[0]),m=v&&v.match(/^(\d+)-(\d+)$/);st[g]=m?{k:'custom',a:+m[1],b:+m[2]}:{k:D.presets.some(p=>p[0]===v)?v:D.all.ranges[g].def}}
 const CD_PRESETS=['today','yesterday','7d','30d','all'];
 const PMARK={claude:'claude',codex:'openai',antigravity:'antigravity'},PNAME={claude:'Claude',codex:'Codex',antigravity:'Antigravity'},PCLS={claude:'s1',codex:'s2',antigravity:'s3'};
 const BRANDS=[['claude',/claude|opus|fable|haiku|sonnet/i],['openai',/gpt|codex|openai/i],['gemini',/gemini/i]];
@@ -1800,7 +1957,7 @@ function niceMax(v){if(v<=0)return 1;for(let e=-4;e<6;e++)for(const m of [1,2,2.
 function stepAt(win,t){for(const w of win){if(t<w[0][0]||t>w[w.length-1][0])continue;let v=w[0][1];for(const p of w){if(p[0]>t)break;v=p[1]}return v}return null}
 const fcOf=(S,a,q)=>S.fc.find(f=>f.acct===a&&f.quota===q);
 function rEnd(g,a,S){const b=Math.max(D.now,...S.fc.filter(f=>f.quota===g).flatMap(f=>[f.et,f.reset]).filter(v=>v!=null));return b+R.RESET_PAD*Math.max(0,b-a)}  // right edge: latest of now, projection ends and every account's reset (short / full rows too), + RESET_PAD of the span from a: a reset is never on the border
-function rng(g,S=D){const s=st[g],first=S.ranges[g].first;if(s.k==='custom'){const a=Math.max(s.a,first);return [a,Math.min(Math.max(s.b,s.a+3600),rEnd(g,a,S))]}
+function rng(g,S=D.all){const s=st[g],first=S.ranges[g].first;if(s.k==='custom'){const a=Math.max(s.a,first);return [a,Math.min(Math.max(s.b,s.a+3600),rEnd(g,a,S))]}
 const sec=D.presets.find(p=>p[0]===s.k)[1],a=sec?Math.max(first,D.now-sec):first;return [a,rEnd(g,a,S)]}
 // one y max per row (both accounts): the HOURLY_YMAX_Q quantile (nearest rank) of every in-range drawn value (points + trend); the max is not used: one near-zero trend spike set the old axis to $10000
 function hourlyVals(g,S){const [a,b]=rng(g,S),v=[];for(const ac of S.accts){const d=S.hourly[g][ac];
@@ -1891,7 +2048,7 @@ function quotaChart(box,a,key){const S0=SRC(box),q=key==='used5'?'5h':'7d',L=S0.
 // hourly $/% of one account (one column): points = that hour's $/% (muted), trend = kernel ratio (ink; spend and Δ% sums over ±3 h) with its bootstrap 10-90 % band (clipped to the plot); hollow shapes = flagged hours; ▲ on the top edge = off scale (value above the row's axis; tooltip has the real value)
 function hourlyChart(box,a,g,ymax){const S0=SRC(box),d=S0.hourly[g][a],w=d.window,[x0,x1]=rng(g,S0),inR=t=>t>=x0&&t<=x1,mu=css('--mu'),ink=css('--t1'),bg=css('--bg');
  const vis=d.pts.filter(p=>inR(p[0]+w/2)),pl=vis.filter(p=>p[3]!=null);
- if(!pl.length){box.innerHTML=none(vis.length?fill(T.nochart_nostep,{n:vis.length}):S0===D?T.nochart_none:T.nochart_few);return [0,0]}  // another platform leaves out hours with unpriced responses: "no hour above $" would be untrue there
+ if(!pl.length){box.innerHTML=none(vis.length?fill(T.nochart_nostep,{n:vis.length}):S0.platform==='claude'?T.nochart_none:T.nochart_few);return [0,0]}  // another platform leaves out hours with unpriced responses: "no hour above $" would be untrue there
  const runs=d.runs.filter(r=>r[2]);let ntr=0;
  for(const r of d.runs){const gr=r[1];if(r[2]){if(gr.filter(x=>inR(x)).length>=2)ntr=Math.max(ntr,r[0])}else if(gr[1]>=x0&&gr[0]<=x1)ntr=Math.max(ntr,r[0])}
  const xs=new Set(pl.map(p=>p[0]+w/2));for(const r of runs)for(const x of r[1])xs.add(x);
@@ -1939,7 +2096,7 @@ function hourlyChart(box,a,g,ymax){const S0=SRC(box),d=S0.hourly[g][a],w=d.windo
  box.insertAdjacentHTML('beforeend',leg(html.join(''),mk));
  return [pl.length,ntr]}
 // spend per hour, stacked by model (hue = model), full width; hours with an unknown share (null) are not drawn, their tooltip says so
-function spendChart(box,key){const S=SRC(box),[a,b]=rng('5h',S),fams=S.fams,col=i=>css(S.cols?S.cols[i]:MC[fams[i]]),hs=S.spend[key].filter(h=>h[0]>=a&&h[0]<b);  // cols: a platform block's own hue per model
+function spendChart(box,key){const S=SRC(box),[a,b]=rng('5h',S),fams=S.fams,col=i=>css(S.cols[i]),hs=S.spend[key].filter(h=>h[0]>=a&&h[0]<b);  // cols: a platform block's own hue per model
  if(!hs.length){box.innerHTML=none(T.no_spend);return [0,0]}
  const ok=hs.filter(h=>!h[1].includes(null)),X=hs.map(h=>h[0]+1800),cum=fams.map((f,i)=>hs.map(h=>h[1].slice(0,i+1).reduce((s,v)=>s+(v||0),0)));
  const ymax=niceMax(Math.max(1e-9,...ok.map(h=>h[1].reduce((s,v)=>s+(v||0),0)))),unit=key==='mtok'?' MTok':' %',fmt=key==='usd'?(v=>'$'+g6(v)):key==='mtok'?(v=>g6(v)):(v=>g6(v)+unit),tf=key==='usd'?(v=>'$'+f2(v)):(v=>f2(v)+unit);
@@ -1952,11 +2109,11 @@ function spendChart(box,key){const S=SRC(box),[a,b]=rng('5h',S),fams=S.fams,col=
  stamp(box,{ymax,yt:tk[tk.length-1],range:[a,b],now:inR5(D.now,a,b)?D.now:null,bars:hs.length,gaps:hs.length-ok.length});
  return [hs.length,0]}
 // per-model quota estimate: one bar per model with spend (table order, hue = model), value label on each bar, hover = estimate / $ / $ share; 5h and 7d are two charts, never a dual axis
-function modelBars(box,win){const ms=D.models.filter(m=>m.usd>0),k=win==='5h'?'e5':'e7',o=win==='5h'?'e7':'e5',n=ms.length,vals=ms.map(m=>m[k]),shown=vals.filter(v=>v!=null);
+function modelBars(box,win){const S=SRC(box),MCo=f=>S.cols[S.fams.indexOf(f)]||'--mu',ms=S.models.filter(m=>m.usd>0),k=win==='5h'?'e5':'e7',o=win==='5h'?'e7':'e5',n=ms.length,vals=ms.map(m=>m[k]),shown=vals.filter(v=>v!=null);
  if(!shown.length){box.innerHTML=none(T.mb_none);return [0,0]}
  const X=ms.map((_,i)=>i),ser=[{}],data=[X],ymax=niceMax(Math.max(...shown)*(1+R.PCT_HEADROOM)),wn=w=>T[w==='e5'?'mb_win5':'mb_win7'];
- ms.forEach((m,i)=>{const c=css(MC[m.fam]);ser.push({stroke:c,fill:c,width:0,paths:uPlot.paths.bars({size:[0.5,60],align:0,gap:2}),points:{show:false}});data.push(ms.map((_,j)=>j===i?vals[i]:null))});
- const tipFn=(u,e)=>{const x=u.posToVal(u.cursor.left,'x'),i=Math.round(x);if(i<0||i>=n||Math.abs(x-i)>0.5)return false;const m=ms[i],c=css(MC[m.fam]),pc=(v,lab,dpick)=>({pick:dpick,col:c,pt:1,v,lab});
+ ms.forEach((m,i)=>{const c=css(MCo(m.fam));ser.push({stroke:c,fill:c,width:0,paths:uPlot.paths.bars({size:[0.5,60],align:0,gap:2}),points:{show:false}});data.push(ms.map((_,j)=>j===i?vals[i]:null))});
+ const tipFn=(u,e)=>{const x=u.posToVal(u.cursor.left,'x'),i=Math.round(x);if(i<0||i>=n||Math.abs(x-i)>0.5)return false;const m=ms[i],c=css(MCo(m.fam)),pc=(v,lab,dpick)=>({pick:dpick,col:c,pt:1,v,lab});
   showTip(e,m.fam,[pc(m[k]==null?'–':f2(m[k])+' %',wn(k),1),pc(m[o]==null?'–':f2(m[o])+' %',wn(o),0),pc('$'+f2(m.usd),T.mb_usd,0),pc(f1(100*m.share)+' %',T.mb_share,0)],'');return true};
  const draw=u=>{ms.forEach((m,i)=>{if(vals[i]!=null)pointLabel(u,i,vals[i],f2(vals[i])+' %',css('--t1'),false)})};
  const yt={},op=chartOpts(box,v=>+v.toPrecision(3)+' %',ser,[0,ymax],[-0.5,n-0.5],null,draw,tipFn,170,yt);
@@ -1978,7 +2135,7 @@ function trendPaths(grid,fit,lo,hi,idx,sx,sy,ymax){const c=v=>Math.min(Math.max(
  return [bd?`<path class="tband" d="${bd}"/>`:'',line?`<path class="trend" d="${line}"/>`:'']}
 function tipPt(p){return fill(T.pt_tip,{s:f1(p[1]),du:p[2],r:f2(p[3]),lo:f2(p[4]),hi:p[5]==null?'∞':f2(p[5])})}
 function todChart(e){const S=SRC(e),d=S.tod[e.dataset.key][e.dataset.acct],f=frame(e),pl=d.pts.filter(p=>p[3]!=null);
- if(!pl.length)return [0,0,none(d.n_all?fill(T.nochart_nostep,{n:d.n_all}):S===D?T.nochart_none:T.nochart_few)];
+ if(!pl.length)return [0,0,none(d.n_all?fill(T.nochart_nostep,{n:d.n_all}):S.platform==='claude'?T.nochart_none:T.nochart_few)];
  const ymax=niceMax(Math.max(...pl.map(p=>p[3]))*(1+R.PCT_HEADROOM)),sx=h=>f.L+h/24*(f.R-f.L),sy=v=>f.B-Math.min(Math.max(v,0),ymax)/ymax*(f.B-f.T);
  const out=[axisY(f,ymax,4,v=>'$'+g6(v))];for(let h=0;h<=24;h+=3)out.push(`<text class="ax" x="${f1(sx(h))}" y="${G.H-G.PAD_B+16}" text-anchor="middle">${String(h).padStart(2,'0')}:00</text>`);
  const nd=Math.min(d.days.length,R.TOD_DAYS),shown=nd+(d.days.length>R.TOD_DAYS?1:0),step=0.8/Math.max(shown,1),by={};
@@ -2023,11 +2180,11 @@ function convPctAgg(bins,wi,multi,seg){const ord=[],by=new Map();
   else if(s.why==='few'){if(s.few.size){txt=fill(T.conv_few,{items:[...s.few].map(([m,n])=>fill(T.conv_few_m,{m,n,k:R.MIN_ACCT_INTERVALS})).join(T.sep)});dn=String(Math.min(...s.few.values()))}else txt=T.conv_band}
   return {plain:pre+txt,html:'<span class=' + `"cpct" data-acct="${esc(ac)}" data-why="${s.why}" data-n="${dn}" data-v="${dv}">${esc(pre+txt)}</span>`}});
  return {plain:segs.map(s=>s.plain).join(T.seg_sep),html:segs.map(s=>s.html).join(T.seg_sep)}}
-function renderConv(){
- const flt=document.getElementById('conv-filter'),barBox=document.querySelector('[data-block="conv-bars"]'),tblBox=document.querySelector('[data-block="conv"]');
- if(!D.conv||!flt||!barBox||!tblBox)return;
- const [a,b]=cdBounds(),rows=[];let dMin=null,dMax=null;
- for(const r of D.conv.rows){
+function renderConv(root){
+ const flt=root.querySelector('.cdpick'),barBox=root.querySelector('[data-block="conv-bars"]'),tblBox=root.querySelector('[data-block="conv"]'),tb0=D.tabs[root.dataset.tab];
+ if(!flt||!tb0)return;
+ const src=[].concat(...tb0.pools.map(k=>D.pools[k].conv)),[a,b]=cdBounds(),rows=[];let dMin=null,dMax=null;
+ for(const r of src){
   if(r.bins){for(const bn of r.bins){const d=ymd(bn[0]);if(!dMin||d<dMin)dMin=d;if(!dMax||d>dMax)dMax=d}}
   if(cdSt.k==='all'&&!r.bins){rows.push({p:r.p,proj:r.proj,name:r.name,models:r.models,usd:r.usd,priced:!!r.priced,mtok:r.mtok,p5:{plain:r.p5,html:'<span class=' + `"cpct" data-acct="" data-why="" data-n="" data-v="">${esc(r.p5)}</span>`},p7:{plain:r.p7,html:'<span class=' + `"cpct" data-acct="" data-why="" data-n="" data-v="">${esc(r.p7)}</span>`}});continue}
   if(!r.bins)continue;
@@ -2046,9 +2203,10 @@ function renderConv(){
  if(ti){ti.value=b||dMax||'';ti.setAttribute('value',ti.value)}
  const rngTxt=a==null?T.cd_all:(a===b?a:a+' → '+b),sh=flt.querySelector('.cd-shown');
  if(sh){sh.dataset.n=String(rows.length);sh.dataset.usd=totUsd.toFixed(6);sh.dataset.mtok=totMt.toFixed(6);sh.textContent=fill(T.cd_shown,{rng:rngTxt,n:rows.length,usd:f2(totUsd)})}
+ if(!barBox||!tblBox)return;  // no conversation in this tab at all: its bars and table items hold their empty state
  if(!rows.length){barBox.innerHTML=`<h3>${esc(T.h_conv_bars)}</h3><p class="muted nochart">${esc(T.conv_empty)}</p>`}
  else{
-  const top=D.conv.top||15,head=rows.slice(0,top),rest=rows.slice(top),items=[],W=960,L=320,RR=300,rh=24;
+  const top=D.conv_top||15,head=rows.slice(0,top),rest=rows.slice(top),items=[],W=960,L=320,RR=300,rh=24;
   for(const r of head){const ut=r.priced?'$'+f2(r.usd):'–',lab=esc(`${ut} · 5h ${r.p5.plain} · 7d ${r.p7.plain}`),tip=fill(T.conv_bar_tip,{p:PNAME[r.p],lab:r.name,models:r.models.join(', '),usd:ut,p5:r.p5.plain,p7:r.p7.plain});
    items.push({name:convBarName(r.name,r.models),v:r.usd,cls:PCLS[r.p]||'mag',tip,lab,ics:[PMARK[r.p]],extra:`data-bar="conv" data-platform="${r.p}" data-usd="${r.usd.toFixed(6)}" data-priced="${r.priced?1:0}" data-models="${esc(r.models.join('|'))}" data-n="1"`})}
   if(rest.length){const rc=rest.reduce((s,r)=>s+r.usd,0);items.push({name:fill(T.conv_other,{n:rest.length}),v:rc,cls:'s4',tip:fill(T.conv_other_tip,{n:rest.length,c:f2(rc)}),lab:esc('$'+f2(rc)),ics:[],extra:`data-bar="other" data-platform="" data-usd="${rc.toFixed(6)}" data-priced="1" data-models="" data-n="${rest.length}"`})}
@@ -2061,33 +2219,40 @@ function renderConv(){
  const sum=tblBox.querySelector('details>summary'),tb=tblBox.querySelector('tbody.conv-body');
  if(sum)sum.textContent=fill(T.conv_open,{n:rows.length});
  if(tb)tb.innerHTML=rows.map(r=>'<tr class=' + `"conv" data-platform="${r.p}" data-usd="${r.usd.toFixed(6)}" data-mtok="${r.mtok.toFixed(6)}" data-models="${esc(r.models.join('|'))}"><td>${r.models.map(m=>icHtml(mIcons(r.p,m))+esc(m)).join(' ')}</td><td>${icHtml([PMARK[r.p]])}${PNAME[r.p]}</td><td>${esc(r.proj)}</td><td>${esc(r.name)}</td><td>${r.priced?f2(r.usd):'–'}</td><td>${f2(r.mtok)}</td><td>${r.p5.html}</td><td>${r.p7.html}</td></tr>`).join('')}
-// one pass: every figure.slot renders from qdata; then the time, range and time-zone state
-function renderAll(){for(const u of charts)u.destroy();charts=[];
- for(const b of document.querySelectorAll('figure.slot')){b.replaceChildren();delete b.dataset.stamp;const k=b.dataset.kind;let r;
-  if(k==='line')r=quotaChart(b,b.dataset.acct,b.dataset.key);
-  else if(k==='hourly')r=hourlyChart(b,b.dataset.acct,b.dataset.key,hourlyMax(b.dataset.key,SRC(b)));
-  else if(k==='spend')r=spendChart(b,b.dataset.key);
+// lazy per tab: a tab's slots render on its first show (a hidden chart has no width) and again after a range / zone / mode / size change; gen counts those changes, done[tab] = the gen it was drawn at
+const TABS=[...document.querySelectorAll('.tab-in')],K='qtab',pane=k=>[...document.querySelectorAll('.tabp')].find(e=>e.dataset.tab===k)||null,done={};let gen=0;
+const curTab=()=>{const r=TABS.find(x=>x.checked);return r?r.value:null};
+function renderTab(k){const P=pane(k)||document;charts=charts.filter(u=>{if(P.contains(u.root)){u.destroy();return false}return true});
+ for(const b of P.querySelectorAll('figure.slot')){b.replaceChildren();delete b.dataset.stamp;const kd=b.dataset.kind;let r;
+  if(kd==='line')r=quotaChart(b,b.dataset.acct,b.dataset.key);
+  else if(kd==='hourly')r=hourlyChart(b,b.dataset.acct,b.dataset.key,hourlyMax(b.dataset.key,SRC(b)));
+  else if(kd==='spend')r=spendChart(b,b.dataset.key);
   else{r=todChart(b);b.innerHTML=r[2]}
   b.dataset.n=r[0];b.dataset.trend=r[1];
   if(b.dataset.g){const [x,y]=rng(b.dataset.g,SRC(b));b.dataset.a=x;b.dataset.b=y}}
- for(const b of document.querySelectorAll('.mbox')){b.replaceChildren();delete b.dataset.stamp;modelBars(b,b.dataset.win)}
+ for(const b of P.querySelectorAll('.mbox')){b.replaceChildren();delete b.dataset.stamp;modelBars(b,b.dataset.win)}
+ for(const c of P.querySelectorAll('.convroot'))renderConv(c);
+ done[k]=gen;document.documentElement.dataset.tab=k||'';document.documentElement.dataset.rendered=Object.keys(done).filter(x=>done[x]===gen).join(',')}
+function renderAll(){gen++;
  document.documentElement.dataset.details=[...document.querySelectorAll('details')].filter(d=>d.open).length+'/'+document.querySelectorAll('details').length;
  for(const t of document.querySelectorAll('time[data-t]'))t.textContent=mdhm(+t.dataset.t);
  for(const r of document.querySelectorAll('.rng')){const g=r.dataset.g,[a,b]=rng(g);for(const btn of r.querySelectorAll('button[data-r]'))btn.classList.toggle('on',btn.dataset.r===st[g].k);
   r.querySelector('.r-shown').textContent=fill(T.shown,{a:mdhm(a),b:mdhm(b)})}
  for(const btn of document.querySelectorAll('.tzpick button'))btn.classList.toggle('on',btn.dataset.tz===tz);
- renderConv()}
+ renderTab(curTab())}
+{const rd=()=>{try{return localStorage.getItem(K)}catch(e){return null}},v=H.has('tab')?H.get('tab'):rd(),r=TABS.find(x=>x.value===v);if(r)r.checked=true}  // tab: #tab= wins, else the last choice, else the first
+for(const r of TABS)r.addEventListener('change',()=>{try{localStorage.setItem(K,r.value)}catch(e){}const h=new URLSearchParams(location.hash.slice(1));h.set('tab',r.value);
+ try{history.replaceState(null,'','#'+h.toString())}catch(e){}if(done[r.value]!==gen)renderTab(r.value);else{document.documentElement.dataset.tab=r.value}});
 const dl=t=>{const x=new Date(t*1000-new Date(t*1000).getTimezoneOffset()*60000);return x.toISOString().slice(0,16)};
 for(const r of document.querySelectorAll('.rng')){const g=r.dataset.g,[a,b]=rng(g);r.querySelector('.r-from').value=dl(a);r.querySelector('.r-to').value=dl(b);
  r.addEventListener('click',e=>{const k=e.target.dataset&&e.target.dataset.r;if(!k)return;
   if(k==='custom'){const A=Date.parse(r.querySelector('.r-from').value)/1000,B=Date.parse(r.querySelector('.r-to').value)/1000;if(!(A<B))return;st[g]={k,a:A,b:B}}else st[g]={k};renderAll()})}
-const cf=document.getElementById('conv-filter');
-if(cf)cf.addEventListener('click',e=>{const k=e.target.dataset&&e.target.dataset.cd;if(!k)return;
- if(k==='custom'){const A=cf.querySelector('.cd-from').value,B=cf.querySelector('.cd-to').value;if(!A||!B||A>B)return;cdSt={k,a:A,b:B}}else cdSt={k};setCdHash();renderConv()});
+for(const cf of document.querySelectorAll('.cdpick'))cf.addEventListener('click',e=>{const k=e.target.dataset&&e.target.dataset.cd;if(!k)return;
+ if(k==='custom'){const A=cf.querySelector('.cd-from').value,B=cf.querySelector('.cd-to').value;if(!A||!B||A>B)return;cdSt={k,a:A,b:B}}else cdSt={k};setCdHash();
+ for(const c of document.querySelectorAll('.convroot'))if(c.contains(cf))renderConv(c)});  // one date state for the page: switching tabs keeps it (the next tab renders with it)
 for(const btn of document.querySelectorAll('.tzpick button'))btn.addEventListener('click',()=>{tz=btn.dataset.tz;renderAll()});
 let rt=0;addEventListener('resize',()=>{clearTimeout(rt);rt=setTimeout(renderAll,150)});
-for(const d of document.querySelectorAll('details'))d.addEventListener('toggle',()=>{if(d.open)renderAll()});
-for(const r of document.querySelectorAll('.qm-in'))r.addEventListener('change',renderAll);  // a chart drawn while hidden has no width: redraw when its mode or section opens
+for(const r of document.querySelectorAll('#qm-est,#qm-usd'))r.addEventListener('change',renderAll);  // a chart drawn while hidden has no width: redraw when its mode or section opens
 document.addEventListener('toggle',e=>{if(e.target.tagName==='DETAILS'&&e.target.open)renderAll()},true);
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change',renderAll);
 document.addEventListener('mousemove',e=>{if(e.target.closest&&e.target.closest('.uplot'))return;const h=e.target.closest&&e.target.closest('[data-tip]');if(!h){tip.style.display='none';return}
@@ -2095,12 +2260,12 @@ document.addEventListener('mousemove',e=>{if(e.target.closest&&e.target.closest(
 document.addEventListener('mouseleave',()=>{tip.style.display='none'});
 renderAll();
 // #selftest: synthetic pointer 3 px off a chosen series at a chosen time -> the lead row of the tooltip must be that series (results in <pre id=selftest> for --dump-dom)
-if(H.has('selftest'))setTimeout(()=>{const out=[],a=D.accts[0],L=D.line.used7,s=L.ser.find(z=>z.a===a),fab=L.fable.find(z=>z.a===a),[x0,x1]=rng('7d'),cases=[];
- const box=document.querySelector(`figure.slot[data-slot="quota-used7"][data-acct="${a}"]`);let tf=null;
+if(H.has('selftest'))setTimeout(()=>{const out=[],P=pane(curTab())||document,box=P.querySelector('figure.slot[data-slot="quota-used7"]'),S=SRC(box),a=box.dataset.acct,L=S.line.used7,s=L.ser.find(z=>z.a===a),fab=L.fable.find(z=>z.a===a),[x0,x1]=rng('7d',S),cases=[];
+ let tf=null;
  if(fab)for(let t=x0;t<D.now;t+=3600){const v1=stepAt(s.win,t),v2=stepAt(fab.win,t);if(v1!=null&&v2!=null&&v1-v2>20){tf=t;break}}
  if(tf!=null){cases.push([box,tf,stepAt(fab.win,tf),T.leg_fable7]);cases.push([box,tf,stepAt(s.win,tf),T.key_used])}
- const f=fcOf(D,a,'7d');if(f&&f.et!=null){const t=(f.t+f.et)/2;cases.push([box,t,f.u+(f.eu-f.u)*(t-f.t)/(f.et-f.t),T.key_fc])}
- const hb=document.querySelector(`figure.slot[data-slot="over-5h"][data-acct="${a}"]`),hu=hb&&hb.uplot;
+ const f=fcOf(S,a,'7d');if(f&&f.et!=null){const t=(f.t+f.et)/2;cases.push([box,t,f.u+(f.eu-f.u)*(t-f.t)/(f.et-f.t),T.key_fc])}
+ const hb=[...P.querySelectorAll('figure.slot[data-slot="over-5h"]')].find(x=>x.dataset.acct===a&&x.dataset.pool===box.dataset.pool),hu=hb&&hb.uplot;
  if(hu){const [X,pv,tv]=hu.data;let bi=-1,bg=-1;for(let i=0;i<X.length;i++){if(pv[i]==null)continue;const g=tv[i]==null?1e9:Math.abs(pv[i]-tv[i]);if(g>bg){bg=g;bi=i}}  // the point farthest from its trend: 3 px off it is nearest to the point
   if(bi>=0)cases.push([hb,X[bi],pv[bi],T.key_hour])}
  for(const [b,t,v,want] of cases){const uu=b.uplot,r=uu.over.getBoundingClientRect();
@@ -2113,7 +2278,7 @@ if(H.has('selftest'))setTimeout(()=>{const out=[],a=D.accts[0],L=D.line.used7,s=
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--since", help="epoch seconds or ISO local date/time (default: first sample with used5)")
-    ap.add_argument("--out", help=f"output HTML path, one file with a tab per Claude plan (default {STATE_SHOWN}/reports/quota-<date>.html)")
+    ap.add_argument("--out", help=f"output HTML path, one page with a tab per pool + All (default {STATE_SHOWN}/reports/quota-<date>.html)")
     ap.add_argument("--lang", default=None, help=f"page language, BCP-47 (zh* -> Traditional Chinese, anything else or empty -> English; default: reply_language in {STATE_SHOWN}/options.json, else English)")
     ap.add_argument("--open", action="store_true", help="open the report in the default browser")
     ap.add_argument("--fetch-icons", action="store_true", help=f"download the platform marks from Simple Icons {SIMPLE_ICONS_VER} (cdn.jsdelivr.net) into {STATE_SHOWN}/icons/ and exit; the only network access of this tool")
@@ -2134,11 +2299,11 @@ def main():
     q.configure(rebuild=a.no_cache)
     out = out_path(a)
     os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
-    pages = build_pages(a)
-    if not pages:
-        raise SystemExit("quota_report: no Claude sample since --since: nothing written")
+    page, _ = report(a)
+    if page is None:
+        raise SystemExit("quota_report: no reading or record since --since: nothing written")
     with open(out, "w", encoding="utf-8") as f:
-        f.write(report_html(pages, q.policies()))
+        f.write(page)
     print(out)
     if a.open:
         webbrowser.open("file:///" + os.path.abspath(out).replace("\\", "/"))

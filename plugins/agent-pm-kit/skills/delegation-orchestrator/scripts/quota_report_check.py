@@ -11,18 +11,18 @@ Default ranges (5h 24 h): 5h group (used5, hourly 5h $/%, hourly spend) spans ma
 Forecast: every row of the forecast table re-derived from the log (base sample, rate, run-out, status, % at reset) by forecast_check, written apart from quota_report.forecast.
 Forecast lines (check_fc_stamps): each used-% chart's stamped projection runs from the row's last sample to the row's end (run-out at 100 %, else % at reset), clipped to the range; end label (page tz), reset and run-out marks and y max (0-100) checked in the default, all and tz=utc views.
 Checks: one step line per account and quota window in range (stamp wins); hourly points start at minute 00 (qdata); accounts, fit and machines tables.
-Platforms: the chart, range, marks, axis and forecast checks run on each platform's own view (only()); tiles re-derived from the log (check_tiles); codex spend by model added up from the rollouts (check_pspend), fit samples recounted without intervals that hold an unpriced response (check_pfit); today, kinds, sessions, tasks and hourly stacks added up from the rollouts and the T3 turns (check_groups, check_hours; codex_truth, t3_truth); the unpriced-column verdict re-derived (check_unpriced), token-type samples recounted (check_ptok); a platform without a price says so and shows no $ (check_noprice); the availability table agrees with the sections (check_avail); marks beside text everywhere, nothing external (check_icons).
+Tabs (one page, no iframe): each pool tab gets its own checks on its pane, rendered alone (#tab=<key>): Claude (check_claude_tab) as below; Codex / Antigravity (check_platform): the chart, range, marks, axis and forecast checks, tiles re-derived from the log (check_tiles), spend by model added up from the rollouts / T3 turns (check_pspend), fit samples recounted without intervals that hold an unpriced response (check_pfit), groups, stacks, free-model and unpriced-column checks, token-type blocks.
 Layout: each block's data-scope / data-place (pooled = full width, no cols / mbars ancestor; acct = its account's column); every details open per its data-class (quota_report.DETAIL_OPEN); data tables in no details, history lists folded with their row count in the summary (table_check); visible charts measured > 0 px. Per-model bars: stamped names and values = the permodel table's cells (one bar per model with spend).
-Controls: ctl-* rows, one group per row; each shows on the tabs where it changes something (All: the tab row alone; controls_check); no page-wide quota key. Marks: each quota-% and hourly chart's flag counts = the flagged intervals in its range (qdata), its legend lists exactly the marks it drew. Hourly axis: y max = nearest-rank HOURLY_YMAX_Q quantile of the drawn values x (1 + PCT_HEADROOM), nice-rounded (rule re-derived here); off-scale points and trend stretches counted; drawn dots readable (READ_IQR_SHARE). Hourly trend: each run's fit re-derived from qdata's points (check_trend_fit); drawn iff a trend value lies in view (trend_drawable).
+Shell and sections: the tab row = the log's plans + platforms with a reading (check_shell); controls one row per group, page-wide (controls_check); every tab the same section ids (SECTION_IDS, sec-extra only where CHECK_CAPS extra) and items, each content xor one empty state, expected cannot / few re-derived from the pool's own data (check_sections); All = union of the pool tabs (check_union). Marks: each quota-% and hourly chart's flag counts = the flagged intervals in its range (qdata), its legend lists exactly the marks it drew; the hourly y axis re-derived, the dots' median not squashed at the bottom.
 Chart slots (quota_report.slot_div): expected set = quota charts + SLOT_IDS per account (+ spend charts in a report); drawn iff plotted(data-n); trend iff trended(data-trend) and the stamp carries a trend; an absent chart or trend carries its reason.
-Real-log checks: no clock interval spans a reset or an account switch; machines table vs quota-remote/ host directories.
-Estimates (quota-estimate mode): every cell re-derived from the fit-table weights and its data-spend (sum of spend x %/$, dash iff a term has no usable weight); sessions, accounts and models add up; mode toggle and header present.
+Real-log checks: no clock interval spans a reset or an account switch; machines table: one row per machine (local + quota-remote/ host directories).
+Estimates (quota-estimate mode, Claude tabs): every cell re-derived from the fit-table weights and its data-spend (sum of spend x %/$, dash iff a term has no usable weight); the owner and model tables add up; mode toggle and the methods' weight header present.
 Fable 7 d: the header multiplier and band re-derived from the displayed direct and Opus-remainder rows; the insufficiency marker vs data-n / data-min; data-n re-derived from the log's joined 7 d intervals; the used7 Fable paths end at each account's last fable7 (cap line at FABLE_CAP_PCT); the scoped_w cross-check counts re-derived from the log.
 --selftest: synthetic interleaved two-account log in a temp dir: per-account series and intervals, one path per account, per-account "other client" flag, session -> account attribution, synthetic fit (+2 % on $0 flagged, +8 % outlier kept), remote import, low-data account page, batched fit/LOWESS solvers equal the per-problem loops, cache equal to cold (transcript fresh/append/shrink/rewrite/mtime/corrupt; fit and band memo; --no-cache rebuild); Fable 7 d (constructed weights exact, page checks pass, corrupted copies FAIL); worker task parse (line / legacy / none, context_usage child names) and the --by-task rollup (hand numbers).
 Exit 1 on any FAIL, 2 on a usage error.
 
 Language: the page's own html lang picks the string table (quota_report.set_lang); --selftest builds its pages in --lang (default <state>/options.json reply_language, else English).
-Report file: one tab per Claude plan (an iframe srcdoc each); every tab's page gets every check below, the file around them its own (check_report_shell).
+Report file: one page, a tab per pool + All (quota_report.report); the checks above run per tab, the shell, sections and union on the whole page.
 Reads: REPORT (default: newest <state>/reports/quota-*.html); <state>/usage-log.jsonl and <state>/quota-remote/ host directories (real-log checks); the browser (--browser PATH, default: first executable of BROWSERS, then BROWSER_NAMES on PATH). --selftest writes temp files only.
 Default: read-only
 """
@@ -245,13 +245,48 @@ def slot_list(html):
     return [(dict(re.findall(r'([\w-]+)="([^"]*)"', a)), body) for a, body in SLOT_RE.findall(html)]
 
 
-PLAT_ROW = re.compile(r'<tr class="fc[^>]* data-platform="(\w+)"[^>]*>.*?</tr>', re.S)
+TAB_RE = re.compile(r'<div class="tabp" data-tab="([^"]*)" data-tabi="(\d+)">(.*?)</div><!--tabp-->', re.S)  # quota_report.report: one pane per tab, closed by its marker comment
+ITEM_RE = re.compile(r'<div class="item" data-item="([\w-]+)">')
+EMPTY_RE = re.compile(r'<div class="item" data-item="[\w-]+"><div class="frame"><div class="empty" data-empty="(\w+)" data-why="(\w+)"(?: data-n="(\d+)" data-k="(\d+)")?>([^<]*)</div></div></div>(?:</div>)*$')  # (?:</div>)*: the conversation items' wrapper closes after the last one
 
 
-def only(html, platform):
-    """One platform's view of a page or DOM: chart slots and forecast rows of the others removed, so every chart and forecast check runs per platform unchanged."""
-    html = SLOT_RE.sub(lambda m: m.group(0) if f'data-platform="{platform}"' in m.group(1) else "", html)
-    return PLAT_ROW.sub(lambda m: m.group(0) if m.group(1) == platform else "", html)
+def page_tabs(page):
+    """Page or DOM -> [(tab key, pane HTML)] in tab-row order."""
+    return [(htmllib.unescape(k), body) for k, _, body in TAB_RE.findall(page)]
+
+
+def tab_of(page, key):
+    """One tab's pane of a page or DOM ("" when absent)."""
+    return next((b for k, b in page_tabs(page) if k == key), "")
+
+
+def sec_of(html, sid):
+    """One section's HTML inside a tab (sections never nest)."""
+    m = re.search(rf'<section class="sec" data-sec="{sid}">(.*?)</section>', html, re.S)
+    return m.group(1) if m else ""
+
+
+def items_of(sec):
+    """Section HTML -> [(item name, its HTML up to the next item)]."""
+    return [(ITEM_RE.match(p).group(1), p) for p in re.split(r'(?=<div class="item" data-item=")', sec) if ITEM_RE.match(p)]
+
+
+def item_state(html_):
+    """One item's HTML -> ("ok",) | (kind, why, n, k, text) of its one empty state | ("mixed",) = content beside an empty frame."""
+    m = EMPTY_RE.match(html_.strip())
+    if m:
+        return (m.group(1), m.group(2), None if m.group(3) is None else int(m.group(3)), None if m.group(4) is None else int(m.group(4)), htmllib.unescape(m.group(5)))
+    return ("mixed",) if 'class="empty"' in html_ else ("ok",)
+
+
+def pool_qd(qd, key):
+    """One pool's qdata block + the page-wide rules and now: what the chart checks read (line, hourly, fc, accts, spend, ...)."""
+    return {**qd["pools"][key], "rules": qd["rules"], "now": qd["now"]}
+
+
+def qdata_of(page):
+    m = re.search(r'<script type="application/json" id="qdata">(.*?)</script>', page, re.S)
+    return json.loads(m.group(1)) if m else {}
 
 
 def plain(page):
@@ -259,7 +294,7 @@ def plain(page):
     return qr.ICON_RE.sub("", page)
 
 
-def check_slots(slots, accts, now, qd, spend=("spend-usd", "spend-est"), slot_ids=SLOT_IDS):
+def check_slots(slots, accts, now, qd, spend=("spend-mtok", "spend-usd", "spend-est"), slot_ids=SLOT_IDS):
     """Slots vs what the data says. Expected: quota slots per account + slot_ids per account in accts + the spend charts named in spend, each exactly once.
     Drawn iff plotted(data-n) (quota: data-n >= QUOTA_MIN_PTS); a drawn chart holds a uPlot root or an svg. Quota and spend slots need their stamp; a trend iff trended(data-trend) and a value in view (trend_drawable), else the legend names the shortfall.
     Absent chart: reason line. The quota forecast lines are checked by check_fc_stamps (needs the report's rows). -> 1 on FAIL."""
@@ -360,17 +395,17 @@ FC_ROW = re.compile(r'<tr class="fc[^"]*" data-status="(\w+)" ([^>]*)>')
 
 
 def mini_page(rows, now, sers=None, frag="r5=all&r7=all", sus=None, sus_hr=None):
-    """Selftest page + its qdata -> (rendered DOM, qdata). Quota slots of every account (+ every per-account slot when sers {(quota, acct): [(t0, $, du)]} is given), qdata built by the report's own builders. sus: flagged intervals per quota window (make_qdata sus_line); sus_hr: {(window, acct): {t0: kind}}."""
+    """Selftest page + its pool's qdata -> (rendered DOM, pool qd). Quota slots of every account (+ every per-account slot when sers {(quota, acct): [(t0, $, du)]} is given), qdata built by the report's own builders. sus: flagged intervals per quota window (sus_line); sus_hr: {(window, acct): {t0: kind}}."""
     accts = qr.accounts(rows)
     utc = timezone.utc
     hourly, tod = qr.chart_data(accts, sers or {}, sus_hr or {}, qr.page_tzs(utc), utc) if sers is not None else ({}, {})
     fcs = [f for ac in accts for qq in ("5h", "7d") for f in [qpool.forecast(rows, ac, qq, RATE_S[qq])] if f]
-    data = qr.make_qdata(rows, now, rows[0]["t"], accts, [], hourly, tod, {}, {}, fcs, sus_line=sus)
-    slots = [qr.slot_div(f"quota-{u}", ac, "line", g, u) for ac in accts for u, g in (("used5", "5h"), ("used7", "7d"))]
+    data = qr.qdata_of(now, {"p": qr.pool_block("claude", rows, rows[0]["t"], accts, fcs, hourly, tod, sus or {})})
+    slots = [qr.slot_div(f"quota-{u}", ac, "line", g, u, pool="p") for ac in accts for u, g in (("used5", "5h"), ("used7", "7d"))]
     if sers is not None:
-        slots += [qr.slot_div(sid, ac, "hourly" if sid.startswith("over") else "tod", ("5h" if "5h" in sid else "7d") if sid.startswith("over") else "", "5h" if "5h" in sid else "7d") for ac in accts for sid in SLOT_IDS]
+        slots += [qr.slot_div(sid, ac, "hourly" if sid.startswith("over") else "tod", ("5h" if "5h" in sid else "7d") if sid.startswith("over") else "", "5h" if "5h" in sid else "7d", pool="p") for ac in accts for sid in SLOT_IDS]
     body = "".join(f'<div class="card">{s}</div>' for s in slots)
-    return render(qr.page_html(data, "selftest", "", "", body), frag), data
+    return render(qr.page_html(data, "selftest", "", "", body), frag), pool_qd(data, "p")
 
 
 def mini_dom(rows, now, sers=None, frag="r5=all&r7=all"):
@@ -379,7 +414,7 @@ def mini_dom(rows, now, sers=None, frag="r5=all&r7=all"):
 
 
 # --- default open state per class, controls, per-chart flags and legend marks, hourly y axis ---
-READ_IQR_SHARE = 0.08  # rule of thumb: the middle half of the drawn hourly $/% dots spans >= 8 % of the axis (14 px of the 180 px plot); less reads as one flat line
+READ_MEDIAN_SHARE = 0.2  # rule of thumb: the drawn hourly $/% dots' median sits >= 20 % up the axis (36 px of the 180 px plot); lower = a few high values set the axis and the bulk is squashed at the bottom. Not a spread rule: a steady $/% is a flat line by right
 MIN_READ_PTS = 10  # a quartile of fewer dots is noise: readability is judged only from this many drawn dots
 MARK_KINDS = ("other", "outlier")  # flagged intervals drawn as shapes on the quota-% and hourly charts
 
@@ -467,37 +502,22 @@ def table_check(page):
     return int(bool(bad))
 
 
-CTL_ROW = re.compile(r'<div class="ctl-row[^"]*" id="(ctl-\w+)"(?: data-pv="([^"]*)")?>')  # quota_report.build controls: ctl-pv, ctl-mode, ctl-range5, ctl-range7
-
-
-def tab_body(page, tab):
-    """Static HTML a tab shows: the sections naming it, minus each <div class="pv"> block that names another tab (a pv block runs to the next pv block or the section end, as in tab_expected)."""
-    out = []
-    for pv, body in re.findall(r'<section data-pv="([^"]*)">(.*?)</section>', page, re.S):
-        if tab not in pv.split():
-            continue
-        for part in re.split(r'(?=<div class="pv" data-pv=")', body):
-            m = re.match(r'<div class="pv" data-pv="([^"]*)">', part)
-            if not m or tab in m.group(1).split():
-                out.append(part)
-    return "".join(out)
-
-
 def controls_check(page):
-    """Controls: ctl-pv = the platform tabs; ctl-mode (display + time zone), ctl-range5, ctl-range7 name the tabs where they change something: a chart (class slot) or a q-usd / q-est cell.
-    All has no chart and no such cell, so it shows the tab row alone (its sections are checked here, not assumed). One group per row; no page-wide quota key. -> 1 on FAIL."""
+    """Controls: one sticky block after the tab row, one group per row and each row once: ctl-mode (display + time zone), ctl-range5, ctl-range7, page-wide (every tab draws charts); no per-tab scoping, no page-wide quota key.
+    Tab row: one radio per label and per pane, in the same order, the first checked (no-JS safe). -> 1 on FAIL."""
     i = page.find('<div class="controls">')
-    j = page.find("<section", i) if i >= 0 else -1
-    rows = CTL_ROW.findall(page[i:j]) if i >= 0 and j > i else []
-    body_all = tab_body(page, "all")
-    charts, cells = 'class="slot"' in body_all, re.search(r'class="q-(?:usd|est)"', body_all) is not None
-    scope = {q.DEFAULT_PLATFORM, *q.PLATFORMS, *q.WINDOW_PLATFORMS} - {"all"}
-    want = [("ctl-pv", None), ("ctl-mode", scope | ({"all"} if charts or cells else set())), ("ctl-range5", scope | ({"all"} if charts else set())), ("ctl-range7", scope | ({"all"} if charts else set()))]
-    got = [(cid, set(pv.split()) if pv else None) for cid, pv in rows]
+    j = page.find('<div class="tabp"', i) if i >= 0 else -1
+    rows = re.findall(r'<div class="ctl-row[^"]*" id="(ctl-\w+)"([^>]*)>', page[i:j] if j > i else "")
+    radios = [htmllib.unescape(v) for v in re.findall(r'<input type="radio" name="tab" id="tb-\d+" class="qm-in tab-in" value="([^"]*)"', page)]
+    labels = [htmllib.unescape(v) for v in re.findall(r'<label for="tb-\d+" data-tab="([^"]*)">', page)]
+    panes = [k for k, _ in page_tabs(page)]
+    first = re.search(r'<input type="radio" name="tab" id="tb-0" class="qm-in tab-in" value="[^"]*" checked>', page) is not None
+    nav = page.find('<nav class="tabs">')
+    ok_rows = [r[0] for r in rows] == ["ctl-mode", "ctl-range5", "ctl-range7"] and not any(r[1].strip() for r in rows) and len(re.findall(r'class="rng"', page[i:j] if j > i else "")) == 2
+    ok_tabs = bool(radios) and radios == labels == panes and first and 0 <= nav < i
     key = '<div class="key">' in page
-    ok = got == want and not key
-    shown = "; ".join(f"{cid} {'all tabs' if s is None else sorted(s)}" for cid, s in got)
-    print(f"{'PASS' if ok else 'FAIL'} controls: {shown}; All has charts {charts}, display / time-zone cells {cells}; page-wide key present {key}")
+    ok = ok_rows and ok_tabs and not key
+    print(f"{'PASS' if ok else 'FAIL'} controls: rows {[r[0] for r in rows]}; tab row {len(labels)} labels, {len(radios)} radios, {len(panes)} panes, first checked {first}, before the controls {0 <= nav < i}; page-wide key present {key}")
     return int(not ok)
 
 
@@ -587,11 +607,10 @@ def trend_stretch_count(d, x0, x1, ymax):
     return n
 
 
-def iqr_share(vals, ymax):
-    """Middle half of the drawn values (clamped to the axis) as a share of the axis: nearest-rank q75 - q25."""
+def median_share(vals, ymax):
+    """Height of the drawn values' nearest-rank median (clamped to the axis) as a share of the axis."""
     v = sorted(min(x, ymax) for x in vals)
-    at = lambda p: v[min(len(v), max(1, math.ceil(p * len(v)))) - 1]
-    return (at(0.75) - at(0.25)) / ymax
+    return v[min(len(v), max(1, math.ceil(0.5 * len(v)))) - 1] / ymax
 
 
 def check_hourly_axis(dom, qd, tag=""):
@@ -617,8 +636,8 @@ def check_hourly_axis(dom, qd, tag=""):
         ok_off = st["off"]["pts"] == off_p and st["off"]["trend"] == off_t
         dots = [p[3] for p in d["pts"] if p[3] is not None and not p[6] and x0 <= p[0] + d["window"] / 2 <= x1]
         if len(dots) >= MIN_READ_PTS:
-            share = iqr_share(dots, st["ymax"])
-            ok_r, rd = share >= READ_IQR_SHARE, f"dot IQR {share:.2f} of the axis (min {READ_IQR_SHARE})"
+            share = median_share(dots, st["ymax"])
+            ok_r, rd = share >= READ_MEDIAN_SHARE, f"dot median at {share:.2f} of the axis (min {READ_MEDIAN_SHARE})"
         else:
             ok_r, rd = True, f"readability not judged ({len(dots)} dots < {MIN_READ_PTS})"
         ok = ok_y and ok_off and ok_r
@@ -725,7 +744,8 @@ def axis_selftest():
         "off-scale dots": off_points([[0, 1.0, 1, 300.0, None, None, ""], [0, 1.0, 1, 150.0, None, None, ""]], 0, 1, 0, 200.0) == 1,
         "trend stretches": trend_stretches([10.0, 200.0, 200.0, 10.0, 200.0], 200.0) == 2,
         "gap ends a stretch (fit 300, 260, gap, 260, 300 at grid 0..4)": trend_stretch_count({"window": 0, "pts": [], "runs": [[5, [0.0, 1.0, 2.0, 3.0, 4.0], [300.0, 260.0, None, 260.0, 300.0], None, None]]}, 0.0, 4.0, 200.0) == 2,
-        "iqr share 0.25": abs(iqr_share(vals, 200.0) - 0.25) < 1e-12,
+        "median share 0.25": abs(median_share(vals, 200.0) - 0.25) < 1e-12,
+        "the max rule's axis squashes the median (50 / 10000)": median_share(vals, 10000.0) < READ_MEDIAN_SHARE,
     }
     bad = [k for k, v in checks.items() if not v]
     print(f"{'PASS' if not bad else 'FAIL'} hourly axis rule: {len(checks) - len(bad)}/{len(checks)} hand-derived cases{'' if not bad else ', failed ' + ', '.join(bad)}")
@@ -733,21 +753,18 @@ def axis_selftest():
 
 
 def controls_selftest():
-    """Control rows: one group per row; each names the tabs where it changes something (All: the tab row alone). Each FAILs when broken: 5 h and 7 d in one row, a page-wide key, no tab row, a range shown on All, an All chart-free section with a q-est cell but no display row on All."""
-    sc = "claude codex antigravity"
-    rows = (f'<div class="ctl-row pvpick" id="ctl-pv"><span>p</span></div><div class="ctl-row" id="ctl-mode" data-pv="{sc}"><div class="qmode">m</div><div class="tzpick">z</div></div>'
-            f'<div class="ctl-row" id="ctl-range5" data-pv="{sc}"><div class="rng" data-g="5h">r</div></div><div class="ctl-row" id="ctl-range7" data-pv="{sc}"><div class="rng" data-g="7d">r</div></div>')
-    all_sec = '<section data-pv="all"><h2 id="sec-today-all">x</h2></section>'
-    fc_sec = '<section data-pv="all claude"><h2 id="sec-forecast">x</h2><div class="pv" data-pv="claude"><span class="q-est">x</span></div></section>'  # a claude-only cell inside an All section is not on All
-    good = f'<div class="controls">{rows}</div>{fc_sec}{all_sec}<section data-pv="claude"><h2 id="sec-quota">x</h2></section>'
-    same_row = good.replace(f'<div class="ctl-row" id="ctl-range5" data-pv="{sc}"><div class="rng" data-g="5h">r</div></div><div class="ctl-row" id="ctl-range7" data-pv="{sc}"><div class="rng" data-g="7d">r</div></div>',
-                            f'<div class="ctl-row" id="ctl-range5" data-pv="{sc}"><div class="rng" data-g="5h">r</div><div class="rng" data-g="7d">r</div></div>')
-    keyed = good.replace("<section", '<div class="key">k</div><section', 1)
-    no_tabs = good.replace('<div class="ctl-row pvpick" id="ctl-pv"><span>p</span></div>', "")
-    range_on_all = good.replace(f'id="ctl-range5" data-pv="{sc}"', f'id="ctl-range5" data-pv="{sc} all"')
-    mode_hidden = good.replace(all_sec, '<section data-pv="all"><h2 id="sec-today-all">x</h2><span class="q-est">x</span></section>')
-    ok = controls_check(good) == 0 and broken(controls_check, same_row) == 1 and broken(controls_check, keyed) == 1 and broken(controls_check, no_tabs) == 1 and broken(controls_check, range_on_all) == 1 and broken(controls_check, mode_hidden) == 1
-    print(f"{'PASS' if ok else 'FAIL'} controls selftest: correct rows pass; 5 h and 7 d in one row, a page-wide key, no tab row, a range shown on All, and a display cell on All with its row hidden each FAIL")
+    """Control rows on a page from the report's own builders: one group per row, each once, page-wide; tab radios = labels = panes. Each FAILs when broken: 5 h and 7 d in one row, a page-wide key, a row scoped to tabs, a missing pane, no checked tab."""
+    tabs = [{"key": k, "label": k, "marks": ["claude"], "tier": ""} for k in ("all", "claude:pro")]
+    radios, labels, _ = qr.tab_parts(tabs)
+    body = "".join(f'<div class="tabp" data-tab="{k}" data-tabi="{i}"></div><!--tabp-->' for i, k in enumerate(("all", "claude:pro")))
+    good = radios + "<main>" + labels + qr.controls_html(timezone.utc) + body + "</main>"
+    same_row = good.replace('</div></div><div class="ctl-row" id="ctl-range7">', '</div><div class="ctl-row" id="ctl-range7-x">', 1)
+    keyed = good.replace('<div class="tabp"', '<div class="key">k</div><div class="tabp"', 1)
+    scoped = good.replace('id="ctl-range5"', 'id="ctl-range5" data-pv="claude"', 1)
+    no_pane = good.replace('<div class="tabp" data-tab="claude:pro" data-tabi="1"></div><!--tabp-->', "")
+    unchecked = good.replace(" checked>", ">", 1)
+    ok = controls_check(good) == 0 and all(broken(controls_check, x) == 1 for x in (same_row, keyed, scoped, no_pane, unchecked))
+    print(f"{'PASS' if ok else 'FAIL'} controls selftest: correct rows pass; 5 h and 7 d in one row, a page-wide key, a tab-scoped row, a missing pane and no checked tab each FAIL")
     return int(not ok)
 
 
@@ -924,7 +941,7 @@ def forecast_selftest():
     return int(not ok)
 
 
-FIT_ROW = re.compile(r"<tr><td>([^<]+)</td><td>([a-z]+)</td>(?:<td>[^<]*</td>){4}<td>([\d.]+)</td><td>(-?[\d.]+)\.\.(-?[\d.]+)</td>")
+FIT_ROW = re.compile(r"<tr><td>([^<]+)</td><td>([^<]+)</td>(?:<td>[^<]*</td>){4}<td>([\d.]+)</td><td>(-?[\d.]+)\.\.(-?[\d.]+)</td>")  # marks stripped (plain) first
 EST_RE = re.compile(r'<span class="q-est" data-spend="([^"]*)" data-basis="([^"]*)" data-tip="([^"]*)">([^<]*)</span>')
 EST_TXT = re.compile(r"(?:.* )?5h (—|<0\.01 %|[\d.]+ %) · 7d (—|<0\.01 %|[\d.]+ %)$")  # matched on the unescaped text
 LANG_RE = {}  # page-language regexes, rebuilt by set_lang: built from the string table's text, never a copy of it
@@ -947,7 +964,7 @@ def set_lang(code):
     assert pre[0][1] == pre[1][1], "acct_seg and grp_seg must share their suffix"
     LANG_RE.update(
         seg_acct=re.compile(r"^(?:.* )?(?:" + "|".join(re.escape(a) for a, _ in pre) + r")(.+?)" + re.escape(pre[0][1])),  # t("acct_seg") / t("grp_seg") prefix (the label, if any, precedes the first one)
-        acct_row=re.compile(r"(5h|7d)(?:" + re.escape(qr.T["acct_row"].split("{k}")[1].split("{a}")[0]) + r"(.+))?"),  # t("acct_row") fit-table label
+        acct_row=re.compile(r"(5h|7d)(?:(?:" + "|".join(re.escape(qr.T[k].split("{k}")[1].split("{a}")[0]) for k in ("acct_row", "grp_row")) + r")(.+))?"),  # t("acct_row") / t("grp_row") fit-table label
         band3=re.compile(r"(-?[\d.]+)" + re.escape(t("lp")) + r"(-?[\d.]+)\.\.(-?[\d.]+)" + re.escape(t("rp"))))  # quota_report.band3
 
 
@@ -982,16 +999,16 @@ def seg_sum(segs, k):
     return None if None in vs else sum(vs)
 
 
-TOTAL_TABLES = (("sessions", r'<table class="wide"[^>]*>(.*?)</table>'), ("accounts", r'<table class="accts"[^>]*>(.*?)</table>'), ("models", r'<table class="permodel"[^>]*>(.*?)</table>'))  # [^>]*: quota_report.table's data-class attribute follows class
+TOTAL_TABLES = (("accounts", r'<table class="accts"[^>]*>(.*?)</table>'), ("models", r'<table class="pspend"[^>]*>(.*?)</table>'))  # [^>]*: quota_report.table's data-class attribute follows class
 
 
 def fit_rows(sec_fit):
-    """Fit-table rows -> {(window, acct or None, fam): (w, lo, hi)}: the pooled and per-account rows the page displays."""
+    """Fit-table rows -> {(window, owner or None, model): (w, lo, hi)}: the pooled and per-owner rows the page displays (quota_report.fit_table_item, one form for every platform)."""
     out = {}
-    for label, fam, w, lo, hi in FIT_ROW.findall(sec_fit):
-        m = LANG_RE["acct_row"].fullmatch(label)
+    for label, fam, w, lo, hi in FIT_ROW.findall(plain(sec_fit)):
+        m = LANG_RE["acct_row"].fullmatch(htmllib.unescape(label))
         if m:
-            out[m.group(1), m.group(2), fam] = (float(w), float(lo), float(hi))
+            out[m.group(1), m.group(2), htmllib.unescape(fam)] = (float(w), float(lo), float(hi))
     return out
 
 
@@ -1096,15 +1113,15 @@ def check_est(sec_fit, page, ref):
     for k, win in enumerate(("5h", "7d")):
         for ac in accts_all:  # additivity per account: a total is never a sum across accounts
             col = {n: [r[ac][k] for r in rows if ac in r] for n, rows in totals.items()}
-            sess, acc, mod = col.get("sessions", []), col.get("accounts", []), col.get("models", [])
-            if not acc or acc[-1] is None or None in sess or None in mod or not mod:
+            acc, mod = col.get("accounts", []), col.get("models", [])
+            if not acc or acc[-1] is None or None in mod or not mod:
                 notes.append(f"{win} {ac} skipped (a dash in a total)")
                 continue
             acc_tot, mod_parts = acc[-1], mod[:-1]
-            tol_sum = 0.005 * (len(sess) + len(acc) + len(mod)) + 0.01
-            additive = abs(sum(sess) - acc_tot) <= tol_sum and abs(sum(mod_parts) - acc_tot) <= tol_sum
+            tol_sum = 0.005 * (len(acc) + len(mod)) + 0.01
+            additive = abs(sum(mod_parts) - acc_tot) <= tol_sum and abs(mod[-1] - acc_tot) <= tol_sum
             bad += not additive
-            notes.append(f"{win} {ac} sessions = account = models {additive}")
+            notes.append(f"{win} {ac} account = models {additive}")
     print(f"{'FAIL' if bad else 'PASS'} estimates: {cells} cells, {dashes} window dashes, one segment per account, additivity: {'; '.join(notes)}")
     return int(bool(bad))
 
@@ -1215,7 +1232,7 @@ def kind_selftest():
     return int(not ok)
 
 
-FABLE_ROW = re.compile(r"<tr>((?:<td>[^<]*</td>){10})</tr>")  # fit-table row: quota_report.frow, 10 cells
+FABLE_ROW = re.compile(r"<tr>((?:<td>[^<]*</td>){11})</tr>")  # fit-table row: quota_report.fit_table_item frow, 11 cells (samples last)
 
 
 def band_ok(w, lo, hi):
@@ -1326,7 +1343,7 @@ def fable_selftest():
     def trow(label, fam, fit, n, rms):
         w, lo, hi = fit
         return (f"<tr><td>{label}</td><td>{fam}</td><td>{1 / w:.2f}</td><td>{1 / hi:.2f}</td><td>{1 / lo:.2f}</td><td>{100 / w:.0f}</td>"
-                f"<td>{w:.3f}</td><td>{lo:.3f}..{hi:.3f}</td><td>{n}</td><td>{rms:.2f}</td></tr>")
+                f"<td>{w:.3f}</td><td>{lo:.3f}..{hi:.3f}</td><td>{n}</td><td>{rms:.2f}</td><td>{n}</td></tr>")  # quota_report.fit_table_item frow: 11 cells, samples last
     page = f'<p class="muted fable-head">{htmllib.escape(qr.fable_head(res_d, res_r, len(direct), 26))}</p>'
     sec_fit = (qr.fable_block(res_d, res_r, direct, 26) + "<table>" + trow(t("fable_lab"), q.FABLE, res_d[q.FABLE], fd[2], fd[1])
                + trow(t("fable_rem_lab"), "opus", res_r["opus"], fr[2], fr[1]) + trow(t("fable_rem_lab"), "haiku", res_r["haiku"], fr[2], fr[1]) + "</table>")
@@ -1723,38 +1740,45 @@ def plan_selftest():
         est = [float(v) for v in re.findall(r"^shared .*?est 5h ([\d.]+)", out, re.M)]  # $360 per account x the plan's weight; max5x holds two accounts
         check("quota_fit --by-task per plan", w5 == truth and sorted(est) == [36.0, 36.0, 72.0, 90.0], f"weights {w5} est {est}")
         loads.clear()
-        pages = qr.build_pages(types.SimpleNamespace(since=str(base), out=None, window5=3600, window7=3600, top=15, rate5=RATE_S["5h"], rate7=RATE_S["7d"]))
-        check("report pages", list(pages) == list(truth), str(list(pages)))
-        check("each source read once per run (not per plan page)", sorted(map(str, loads)) == sorted(map(str, [("claude", float(base)), *saved["PLATFORM_USAGE"]])), str(loads))
-        for key, page in pages.items():
-            fit = {k: v[0] for k, v in fit_rows(plain(page).split('<h2 id="sec-fit"', 1)[1].split("<h2", 1)[0]).items() if k[1] is None}
-            tbl = re.search(r'<table class="accts"[^>]*>(.*?)</table>', page, re.S).group(1)
-            shown = {ac for ac in step if f"<td>{ac}</td>" in tbl}
-            tiles = {ac for ac in step if f'data-platform="claude" data-acct="{ac}" data-quota' in page}
-            others = [ac for ac in step if ac not in members[key] and f"s-{ac}" in page]
-            check(f"page {key}", shown == set(members[key]) == tiles and fit.get(("5h", None, "opus")) == truth[key] == fit.get(("7d", None, "opus")) and f'data-plan="{key}"' in page and not others,
-                  f"accounts {sorted(shown)} tiles {sorted(tiles)} pooled {fit} foreign sessions {others}")
-            badges = set(re.findall(r'<div class="mk"><span class="icw" data-tier="([^"]*)">', page))
-            want_tier = {"max5x": "max 5x", "pro": "pro", "max20x": "max 20x"}.get(key)
-            check(f"tier badge {key}", badges == ({want_tier} if want_tier else set()), f"tile badges {badges}")  # plan_of: accounts.json first (A's CLI tier loses), else the detected tier; unknown = no badge
-        # one file: a tab per plan, each page whole in its pane; labels name no account id; marks fall back to letters without an icons dir
-        with tempfile.TemporaryDirectory() as d:
-            rep = qr.report_html(pages, pol, icon_dir=d)
-            shell = re.sub(r'srcdoc="[^"]*"', "", rep)
-            labels = re.findall(r'<label for="pl-\d+" data-plan="[^"]*">(.*?)</label>', shell, re.S)
-            tiers = [(re.search(r'data-tier="([^"]*)"', lb) or [None, None])[1] for lb in labels]
-            check("report file tabs", report_pages(rep) == pages and len(labels) == 4 and tiers == ["max 5x", "pro", "max 20x", None] and qr.t("tab_unknown", n=1) in plain(labels[3])
-                  and not any(ac in htmllib.unescape(re.sub(r"<[^>]*>", "", lb)) for ac in step for lb in labels) and check_report_shell(rep, pages) == 0, f"tabs {[plain(x) for x in labels]} tiers {tiers}")
-            sym = re.search(r'<symbol id="ic-claude".*?</symbol>', shell, re.S).group(0)
-            check("icon fallback: letter mark", "<text" in sym and ">C</text>" in sym, sym[:120])
+        with tempfile.TemporaryDirectory() as d:  # an empty icons dir: the marks fall back to letters
+            page, tabs = qr.report(types.SimpleNamespace(since=str(base), out=None, window5=3600, window7=3600, top=15, rate5=RATE_S["5h"], rate7=RATE_S["7d"]), icon_dir=d)
             f = os.path.join(d, "report.html")
             with open(f, "w", encoding="utf-8") as fh:
-                fh.write(rep)
-            dom = render(f, "tabcheck")
-        inner = [htmllib.unescape(x) for x in re.findall(r'<div class="pane" data-plan="[^"]*" data-inner="([^"]*)"', dom)]
-        want_lang = qr.LANG
-        ok = len(inner) == 4 and all(x.split("|")[0] == want_lang and int(x.split("|")[1]) > 0 and x.split("|")[2] == "" for x in inner)
-        check("report file renders every tab", ok, f"panes lang|stamped slots|error: {inner} (want lang {want_lang})")
+                fh.write(page)
+            want_keys = ["all"] + [f"claude:{k}" for k in ("max20x", "max5x", "pro", f"unknown-{SYN_E}")]  # D1: plans by tier, unknown last
+            check("report tabs", [tb["key"] for tb in tabs] == want_keys, str([tb["key"] for tb in tabs]))
+            check("each source read once per run (not per plan tab)", sorted(map(str, loads)) == sorted(map(str, [("claude", float(base)), *saved["PLATFORM_USAGE"]])), str(loads))
+            check("page shell, controls and sections", check_shell(page) + controls_check(page) + check_sections(page) == 0)
+            for key, tp in page_tabs(page):
+                if key == "all":
+                    continue
+                plan = key.split(":", 1)[1]
+                fit = {k: v[0] for k, v in fit_rows(sec_of(tp, "sec-fit")).items() if k[1] is None}
+                tbl = re.search(r'<table class="accts"[^>]*>(.*?)</table>', tp, re.S).group(1)
+                shown = {ac for ac in step if f"<td>{ac}</td>" in tbl}
+                tiles = {ac for ac in step if f'data-platform="claude" data-acct="{ac}" data-quota' in tp}
+                others = [ac for ac in step if ac not in members[plan] and f"s-{ac}" in tp]
+                check(f"tab {plan}", shown == set(members[plan]) == tiles and fit.get(("5h", None, "opus")) == truth[plan] == fit.get(("7d", None, "opus")) and not others,
+                      f"accounts {sorted(shown)} tiles {sorted(tiles)} pooled {fit} foreign sessions {others}")
+                badges = set(re.findall(r'<div class="mk"><span class="icw" data-tier="([^"]*)">', tp))
+                want_tier = {"max5x": "max 5x", "pro": "pro", "max20x": "max 20x"}.get(plan)
+                check(f"tier badge {plan}", badges == ({want_tier} if want_tier else set()), f"tile badges {badges}")  # plan_of: accounts.json first (A's CLI tier loses), else the detected tier; unknown = no badge
+            labels = re.findall(r'<label for="tb-\d+" data-tab="[^"]*">(.*?)</label>', page, re.S)
+            tiers = [(re.search(r'data-tier="([^"]*)"', lb) or [None, None])[1] for lb in labels]
+            check("tab labels", tiers == [None, "max 20x", "max 5x", "pro", None] and qr.t("tab_unknown", n=1) in plain(labels[4])
+                  and not any(ac in htmllib.unescape(re.sub(r"<[^>]*>", "", lb)) for ac in step for lb in labels), f"tabs {[plain(x) for x in labels]} tiers {tiers}")
+            sym = re.search(r'<symbol id="ic-claude".*?</symbol>', page, re.S).group(0)
+            check("icon fallback: letter mark", "<text" in sym and ">C</text>" in sym, sym[:120])
+            check("All = union of the plan tabs (owners, conversations)", check_union(page, {k: render_tab(f, k) for k, _ in page_tabs(page)}) == 0)
+            drawn = {}
+            for tb in tabs:
+                dom = render(f, f"tab={tb['key']}")
+                cur = re.search(r'<html[^>]*\sdata-tab="([^"]*)"', dom)
+                err = re.search(r'<pre id="jserror">(.*?)</pre>', dom, re.S)
+                lang = re.search(r'<html lang="([^"]*)"', dom)
+                drawn[tb["key"]] = (cur and htmllib.unescape(cur.group(1)), tab_of(dom, tb["key"]).count("data-stamp="), err.group(1)[:80] if err else "", lang and lang.group(1))
+        ok = all(c == k and n > 0 and not e and lg == qr.LANG for k, (c, n, e, lg) in drawn.items())
+        check("every tab renders on its own (#tab=, lazy)", ok, f"tab|stamped|error|lang: {drawn} (want lang {qr.LANG})")
         flagged = lambda: sorted({o[4] for o in qs_series.series(base, 3600) if o[5]})
         kept_apart = flagged()
         q.policies = lambda: {ac: {"plan": "one"} for ac in (SYN_A, SYN_B, SYN_C, SYN_D)}  # control: A-D one plan -> the odd rates are flagged against the mixed fit (E stays unknown: its own group)
@@ -1857,7 +1881,7 @@ def icons_selftest():
     check("image: wrapped base64 accepted, re-encoded", f'<image href="{png_href}"/>' in (qr.mark_symbol("antigravity", raster_svg("data:image/png;base64," + "\n  ".join(b64[i:i + 40] for i in range(0, len(b64), 40)))) or ""))
     xl = '<svg viewBox="0 0 128 128" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><image xlink:href="' + png_href + '"/></svg>'
     check("image: xlink:href accepted, emitted as href", f'<image href="{png_href}"/>' in (qr.mark_symbol("antigravity", xl) or ""))
-    big = b"\x89PNG\r\n\x1a\n" + bytes(qr.MARK_IMG_MAX)  # magic ok, decoded size over the cap
+    big = b"\x89PNG\r\n\x1a\n" + bytes(48 << 10)  # magic ok; its base64 (64 KB) + the svg wrapper exceed MARK_MAX: the file cap rejects it
     rejected = {"svg+xml": raster_svg(data_url("svg+xml", b"<svg/>")), "gif": raster_svg(data_url("gif", b"GIF89a" + bytes(10))),
                 "https": raster_svg("https://x.test/c.png"), "relative": raster_svg("c.png"), "parent relative": raster_svg("../c.png"),
                 "javascript": raster_svg("javascript:alert(1)"), "png holding jpeg": raster_svg(data_url("png", JPEG)),
@@ -1868,7 +1892,6 @@ def icons_selftest():
                 "bad aspect": raster_svg(png_href, ' preserveAspectRatio="xMidYMid bogus"'), "oversize in file": raster_svg(data_url("png", big))}
     got_rej = {k: qr.mark_symbol("antigravity", v) for k, v in rejected.items()}
     check("image: rejected forms dropped", all(v is None for v in got_rej.values()), str([k for k, v in got_rej.items() if v is not None]))
-    check("image: decoded over MARK_IMG_MAX rejected by mark_image", qr.mark_image(ET.fromstring(f'<image href="{data_url("png", big)}"/>')) is None)
     check("--help names --fetch-icons", "--fetch-icons" in qr_help())
     return bad
 
@@ -2214,9 +2237,6 @@ class Blocks(HTMLParser):
                 return
 
 
-HIDDEN_BY_DEFAULT = ("spend-usd",)  # inside .q-usd: hidden in the default quota-estimate mode (width 0 by design); renderAll draws it when $ mode is chosen
-
-
 def chart_widths(dom):
     """-> [(chart, measured px)] of the rendered client charts: uPlot stamps (cw), .mbox stamps (cw), time-of-day svg (data-cw). A chart drawn while its details is closed measures 0."""
     out = []
@@ -2248,38 +2268,35 @@ def check_layout(page, accts, dom=None, plat_accts=None):
             ok, want = a.get("data-place") == "full" and not b["in_multi"], "full width, no multi-column ancestor"
         else:
             n_a += 1
-            own = (plat_accts or {}).get(a.get("data-platform"), accts)  # a platform's grid has a column per account or group of that platform
+            own = (plat_accts or {}).get(a.get("data-pool")) or (plat_accts or {}).get(a.get("data-platform"), accts)  # a pool's grid has a column per account or group of that pool
             want_ac = own[b["order"] % len(own)] if own and b["order"] is not None else None
             ok, want = a.get("data-place") == "col" and "cols" in b["par_cls"] and want_ac is not None and acct == want_ac, f"column of {want_ac}"
         bad += not ok
         print(f"{'PASS' if ok else 'FAIL'} layout block {name} [{acct or 'pooled'}]: scope {a['data-scope']}, place {a.get('data-place')}, want {want}")
     det_bad, det_line = details_check(page, dom)
-    ws = [c for n, c in chart_widths(dom) if n not in HIDDEN_BY_DEFAULT] if dom is not None else []  # uPlot falls back to 320 px when its box measures 0 (closed details): a 0 is the failure to catch; panel widths differ by layout
+    ws = [c for n, c in chart_widths(dom)] if dom is not None else []  # uPlot falls back to 320 px when its box measures 0 (closed details): a 0 is the failure to catch; panel widths differ by layout
     ok_w = all(x > 0 for x in ws)
-    bad += det_bad + (not ok_w) + table_check(page)
+    bad += det_bad + (not ok_w) + table_check(dom if dom is not None else page)  # rendered when given: the conversation tables' rows are the page script's
     print(det_line)
-    print(f"{'PASS' if ok_w else 'FAIL'} layout charts: {len(ws)} visible client charts measured > 0 px, min {min(ws) if ws else '-'} px ({', '.join(HIDDEN_BY_DEFAULT)} hidden in the default mode, not counted)")
+    print(f"{'PASS' if ok_w else 'FAIL'} layout charts: {len(ws)} visible client charts measured > 0 px, min {min(ws) if ws else '-'} px")
     print(f"{'FAIL' if bad else 'PASS'} layout: {n_p} pooled blocks full width, {n_a} per-account blocks in their column, details by class as above, charts measured (min {min(ws) if ws else '-'} px)")
     return int(bool(bad))
 
 
 def table_models(page):
-    """Permodel table -> [(model, $ text, 5h text, 7d text, share %)] in table order, the total row last; texts and values read from the table's own cells (EST_RE / EST_TXT)."""
-    m = re.search(r'<table class="permodel"[^>]*>(.*?)</table>', page, re.S)
+    """Model table (pspend) -> [(model, $ or None, 5h text, 7d text, share %)] in table order, the total row last; $ and the estimate read from the table's own cells (the q-est column, EST_RE / EST_TXT)."""
     out = []
-    for r in re.findall(r"<tr>(.*?)</tr>", m.group(1), re.S) if m else []:
-        cells = re.findall(r"<td>(.*?)</td>", r, re.S)
-        if len(cells) != 3:
-            continue
-        est = list(EST_RE.finditer(cells[1]))
+    for cells in cells_of(page, "pspend"):
+        name = htmllib.unescape(re.sub(r"<[^>]*>", "", qr.ICON_RE.sub("", cells[0])))
+        usd = float(cells[5]) if re.fullmatch(r"[\d.]+", cells[5]) else None
+        est = list(EST_RE.finditer(cells[9])) if len(cells) > 9 else []
         segs = est_segments(htmllib.unescape(est[0].group(4))) if est else None
-        usd = re.search(r'<span class="q-usd">([^<]*)</span>', cells[1])
-        if not segs or not usd:
-            out.append((htmllib.unescape(cells[0]), None, None, None, None))
+        if not segs or usd is None:
+            out.append((name, usd, None, None, None))
             continue
-        sums = [seg_sum(segs, k) for k in (1, 2)]  # the bars add the accounts' % (labelled on the page: sum_note / mb_cap)
+        sums = [seg_sum(segs, k) for k in (1, 2)]  # the bars add the owners' % (labelled on the page: mb_cap)
         txt = lambda v: "—" if v is None else "<0.01 %" if v < EST_FLOOR else f"{v:.2f} %"
-        out.append((htmllib.unescape(cells[0]), float(usd.group(1)), *(txt(v) for v in sums), float(cells[2].rstrip("%"))))
+        out.append((name, usd, *(txt(v) for v in sums), float(cells[6].rstrip("%")) if cells[6].rstrip("%").replace(".", "", 1).isdigit() else None))
     return out
 
 
@@ -2348,9 +2365,10 @@ def table_selftest():
 
 def conv_few_selftest():
     """Mixed list (check_conv): a few-samples cell names every lacking model with its own count, in the row's model order; the old "– (0 / 20)" wording (no name) FAILs. Expected text literal: MIN_ACCT_INTERVALS = 20. -> 1 when the checker disagrees."""
-    pf = "".join(f"<tr><td>{w}</td><td>{m}</td><td>{t('pf_few', n=n, k=20)}</td><td>–</td><td>–</td><td>{n}</td><td>–</td></tr>" for w in ("5h", "7d") for m, n in (("gpt-6.1-sol", 10), ("gpt-6-luna", 0)))
-    head = "<tr><th>window</th><th>model</th><th>state</th><th>x</th><th>y</th><th>samples</th><th>z</th></tr>"
-    sec = f'<h2 id="sec-codex">x</h2><table class="pfit" data-class="data"><thead>{head}</thead><tbody>{pf}</tbody></table>'
+    row = lambda w, m, state, n: f"<tr><td>{w}</td><td>{m}</td><td>{state}</td>" + "<td>–</td>" * 7 + f"<td>{n}</td></tr>"  # quota_report.fit_table_item: a model without a weight, 11 cells
+    pf = "".join(row(w, m, t("pf_few", n=n, k=20), n) for w in ("5h", "7d") for m, n in (("gpt-6.1-sol", 10), ("gpt-6-luna", 0)))
+    head = "<tr>" + "".join(f"<th>{h}</th>" for h in range(11)) + "</tr>"
+    sec = f'<table class="fit" data-class="data"><thead>{head}</thead><tbody>{pf}</tbody></table>'
 
     def conv(text):
         span = f'<span class="cpct" data-acct="" data-why="few" data-n="0" data-v="">{text}</span>'
@@ -2360,8 +2378,8 @@ def conv_few_selftest():
 
     ok_good = check_conv(conv(few_txt(("gpt-6.1-sol", 10), ("gpt-6-luna", 0))) + sec) == 0
     caught = broken(check_conv, conv(t("conv_few", items="0 / 20")) + sec) == 1
-    pf_band = "".join(f"<tr><td>{w}</td><td>{m}</td><td>ok</td><td>–</td><td>–</td><td>25</td><td>–</td></tr>" for w in ("5h", "7d") for m in ("gpt-6.1-sol", "gpt-6-luna"))
-    band_sec = f'<h2 id="sec-codex">x</h2><table class="pfit" data-class="data"><thead>{head}</thead><tbody>{pf_band}</tbody></table>'
+    pf_band = "".join(row(w, m, t("pf_nofit"), 25) for w in ("5h", "7d") for m in ("gpt-6.1-sol", "gpt-6-luna"))
+    band_sec = f'<table class="fit" data-class="data"><thead>{head}</thead><tbody>{pf_band}</tbody></table>'
     band = check_conv(conv(t("conv_band")) + band_sec) == 0  # 25 samples each, no usable weight: no model listed -> conv_band
     ok = ok_good and caught and band
     print(f"{'PASS' if ok else 'FAIL'} conversation few-samples selftest: per-model counts pass {ok_good}; the unnamed 0 / 20 cell caught {caught}; enough samples without a usable weight reads conv_band {band}")
@@ -2374,7 +2392,8 @@ def bars_selftest():
     fcs = [f for ac in ("A", "B") for qq in ("5h", "7d") for f in [qpool.forecast(rows, ac, qq, RATE_S[qq])] if f]
     models = [{"fam": "opus", "usd": 2.0, "share": 0.4, "e5": 0.5, "e7": 0.05}, {"fam": "fable", "usd": 3.0, "share": 0.6, "e5": 2.25, "e7": None},
               {"fam": "haiku", "usd": 0.0, "share": 0.0, "e5": None, "e7": None}]
-    page = qr.page_html(qr.make_qdata(rows, last + 60, rows[0]["t"], ["A", "B"], [], {}, {}, {}, {}, fcs, models), "selftest", "", "", '<div class="card">' + qr.bars_block() + "</div>")
+    hues = [(m["fam"], qr.FAM_COLS[m["fam"]]) for m in models]
+    page = qr.page_html(qr.qdata_of(last + 60, {"p": qr.pool_block("claude", rows, rows[0]["t"], ["A", "B"], fcs, {}, {}, {}, hues, models=models)}), "selftest", "", "", '<div class="card">' + qr.bars_block("p", "claude", hues) + "</div>")
     dom = render(page, "")
     exp = [("opus", qr.pct_txt(0.5), qr.pct_txt(0.05)), ("fable", qr.pct_txt(2.25), qr.pct_txt(None))]
     ok_good = check_bars(dom, exp, "selftest") == 0
@@ -2486,15 +2505,15 @@ def check_pspend(page, responses, now):
         mt = [sum(tok[i] for _, mm, tok, _ in responses if mm == m) / 1e6 for i in (0, 2, 1)]  # input, cache read, output
         ok = r is not None and int(r[1]) == e[0] and all(abs(float(c) - v) <= 0.005 + 1e-9 for c, v in zip(r[2:5], mt))
         if ok and e[2] == e[0]:  # unpriced
-            ok = not any(re.search(r"\d", c) for c in r[5:])
+            ok = not any(re.search(r"\d", c) for c in r[5:9])  # r[9]: the estimate column (data-spend digits)
         elif ok and m in free:  # free: the label in the $ cell, no $ figure
-            ok = r[5] == t("ps_free") and not any(re.search(r"\d", c) for c in r[6:])
+            ok = r[5] == t("ps_free") and not any(re.search(r"\d", c) for c in r[6:9])
         elif ok:
             ok = abs(float(r[5]) - e[1]) <= 0.005 + 1e-9 and abs(float(r[7]) - e[3]) <= 0.005 + 1e-9 and abs(float(r[8]) - e[4]) <= 0.005 + 1e-9
         bad += not ok
     tot = sum(e[1] for e in by.values())
     n_priced = sum(e[0] - e[2] for m, e in by.items() if m not in free)
-    ok_t = total is not None and int(total[1]) == n_priced and (abs(float(total[5]) - tot) <= 0.005 + 1e-9 if n_priced else set(total[2:]) == {"–"})  # nothing priced: no $ total, not even 0.00
+    ok_t = total is not None and int(total[1]) == n_priced and (abs(float(total[5]) - tot) <= 0.005 + 1e-9 if n_priced else set(total[2:9]) == {"–"})  # nothing priced: no $ total, not even 0.00
     m = re.search(r'class="unpriced" data-n="(\d+)"', page)
     n_unp = sum(e[2] for e in by.values())
     ok_u = (int(m.group(1)) if m else 0) == n_unp
@@ -2598,7 +2617,7 @@ def check_free(sec, rows, responses, windows, tags=None):
 
 
 def check_pfit(page, rows, responses, windows, tags=None):
-    """Fit table vs the intervals without unpriced responses, counted here per account (a model's spend and unpriced responses stay in their own account): a row per quota x priced model with its samples (per-owner rows aside);
+    """Fit table vs the intervals without unpriced responses, counted here per account (a model's spend and unpriced responses stay in their own account): a pooled row per quota x priced model with its samples (last column; per-owner rows aside);
     a row without a weight says why: "n samples, needs k" below MIN_ACCT_INTERVALS, else not fitted; a row with one shows $/% = 1 / weight (both at the shown digits) at any sample count (the estimate rule judges the band, quota_pool.usable).
     tags: one per response, the account it belongs to (None = one account, codex). -> 1 on FAIL."""
     accts = qr.accounts(rows)
@@ -2608,21 +2627,21 @@ def check_pfit(page, rows, responses, windows, tags=None):
         if usd is not None and m not in qc.CODEX_FREE and ac in spend:
             k = (int(ts // 60), m)
             spend[ac][k] = spend[ac].get(k, 0.0) + usd
-    got = {(r[0], htmllib.unescape(r[1])): r for r in cells_of(plain(page), "pfit") if r[0] in windows}
+    got = {(r[0], htmllib.unescape(r[1])): r for r in cells_of(plain(page), "fit") if r[0] in windows and htmllib.unescape(r[1]) != t("fr_col")}
     models = {m for _, m, _, usd in responses if usd is not None and m not in qc.CODEX_FREE}
     rules = {qq: free_rule_truth(rows, responses, who, qq, windows[qq]) for qq in windows}
     bad = int(set(got) != {(qq, m) for qq in windows for m in models})
     few = full = 0
     for (qq, m), r in got.items():
         n = sum(iv[2].get(m, 0) > 0 for ac in accts for iv in unpriced_free(q.intervals_by_acct(rows, spend, qq, windows[qq]).get(ac, []), [x for x, a in zip(responses, who) if a == ac], rules[qq]))
-        ok = int(r[5]) == n
-        if r[4] == "–":
+        ok = int(r[10]) == n
+        if r[6] == "–":
             few += 1
             ok = ok and r[2] == (t("pf_few", n=n, k=MIN_ACCT_INTERVALS) if n < MIN_ACCT_INTERVALS else t("pf_nofit")) and r[3] == "–"
         else:
             full += 1
-            w = LANG_RE["band3"].fullmatch(r[4])
-            ok = ok and w is not None and (float(w.group(1)) <= 0 or abs(float(r[2]) - 1 / float(w.group(1))) <= 0.005 + 0.0005 / float(w.group(1)) ** 2 + 1e-9)
+            w = float(r[6])
+            ok = ok and (w <= 0 or abs(float(r[2]) - 1 / w) <= 0.005 + 0.0005 / w ** 2 + 1e-9)
         bad += not ok
         if not ok:
             print(f"FAIL fit row {qq} {m}: {r}, expected {n} samples")
@@ -2630,24 +2649,21 @@ def check_pfit(page, rows, responses, windows, tags=None):
     return int(bool(bad))
 
 
-def platform_sec(page, p):
-    m = re.search(rf'<h2 id="sec-{p}"([^>]*)>', page)
-    return (dict(ATTR_RE.findall(m.group(1))), re.split("<h2|</section>", page[m.end():], maxsplit=1)[0]) if m else ({}, "")
-
-
 def check_noprice(page, p, left):
-    """A platform without a price: its section says so and holds no $ figure, no fit table and no $/% slot; the turns left out (no complete tokens) are counted as `left`. -> 1 on FAIL."""
-    _, s = platform_sec(page, p)
-    m = re.search(r'class="muted src" data-left="(\d+)"', s)
-    said = t("src_noprice") if p in q.WINDOW_PLATFORMS else 'class="unpriced"'  # the fit block is left out of the tab (availability "no"): the section's own price sentence says it
-    ok = said in s and not re.search(r"\$\s?\d", s) and 'class="pfit"' not in s and 'data-kind="hourly"' not in s and 'data-kind="tod"' not in s
+    """A pool without a priced response: its $ items say "cannot be computed" (why_noprice) and nothing outside the conversation section shows a $ figure; the turns left out (no complete tokens) are counted as `left`. -> 1 on FAIL."""
+    m = re.search(r'class="muted src" data-left="(\d+)"', page)
+    said = t("src_noprice") in page if p in q.WINDOW_PLATFORMS else True
+    states = {name: item_state(h) for sid in ("sec-hourly", "sec-tod", "sec-fit") for name, h in items_of(sec_of(page, sid)) if name in ("hourly", "tod", "fit-dots", "fit-table")}
+    cannot = all(s[:2] == ("cannot", "why_noprice") for s in states.values()) and len(states) == 4
+    rest = re.sub(r'<section class="sec" data-sec="sec-conv">.*?</section>', "", page, flags=re.S)
+    ok = said and cannot and not re.search(r"\$\s?\d", rest) and 'class="fit"' not in rest and 'data-kind="hourly"' not in rest and 'data-kind="tod"' not in rest
     ok_l = m is not None and int(m.group(1)) == left
-    print(f"{'PASS' if ok and ok_l else 'FAIL'} no price {p}: stated {said in s}, no $ figure, fit or $/% chart {ok}; turns left out {m.group(1) if m else '-'} (expect {left})")
+    print(f"{'PASS' if ok and ok_l else 'FAIL'} no price {p}: stated {said}, $ items cannot {cannot}, no $ figure, fit or $/% chart {ok}; turns left out {m.group(1) if m else '-'} (expect {left})")
     return int(not (ok and ok_l))
 
 
 def check_pnote(sec, p, priced):
-    """Price note of a window platform's section (quota_report platform_section): the list-price sentence when priced, the no-price sentence when not, never both. -> 1 on FAIL."""
+    """Price note of a window platform's tab (quota_report.quota_item): the list-price sentence when priced, the no-price sentence when not, never both. -> 1 on FAIL."""
     price, none = t("src_price") in sec, t("src_noprice") in sec
     ok = price != none and price == priced
     print(f"{'PASS' if ok else 'FAIL'} price note {p}: list-price sentence {price}, no-price sentence {none} (priced {priced})")
@@ -2655,7 +2671,7 @@ def check_pnote(sec, p, priced):
 
 
 def check_groups(sec, responses, tags, now):
-    """Today's tile, kind, session and task tables of one platform section vs responses [(t, model, tokens, usd or None)] and tags [(session, kind, task or None)] (same order), added up here. -> 1 on FAIL."""
+    """Today's tile (or its "0 responses" state), kind, session and task tables of one pool's tab vs responses [(t, model, tokens, usd or None)] and tags [(session, kind, task or None)] (same order), added up here. -> 1 on FAIL."""
     def add(sel):
         e = [len(sel), sum(u or 0 for _, _, _, u in sel), sum(sum(k) for _, _, k, u in sel if u is None) / 1e6, sum(sum(k) for _, _, k, _ in sel) / 1e6]
         return e
@@ -2685,7 +2701,9 @@ def check_groups(sec, responses, tags, now):
     n0 = datetime.fromtimestamp(now)
     day = add([r for r in responses if r[0] >= datetime(n0.year, n0.month, n0.day).timestamp()])
     m = re.search(r'class="tile ptoday" data-n="(\d+)" data-usd="([\d.]+)" data-mtok="([\d.]+)".*?<div class="v">(.*?)</div>', page, re.S)
-    if not m or int(m.group(1)) != day[0] or not near(m.group(2), day[1], 5e-5) or not near(m.group(3), day[3], 5e-5) or f"{day[3]:.2f} MTok" not in m.group(4):
+    none_today = re.search(r'data-item="today"><div class="frame"><div class="empty" data-empty="few" data-why="u_records" data-n="0"', page) is not None
+    tile_ok = m is not None and int(m.group(1)) == day[0] and near(m.group(2), day[1], 5e-5) and near(m.group(3), day[3], 5e-5) and f"{day[3]:.2f} MTok" in m.group(4)
+    if not (none_today and m is None if not day[0] else tile_ok):  # no response today: the item's few state (0 responses), no tile
         bad.append("today")
     print(f"{'FAIL' if bad else 'PASS'} groups: {len(kinds)} kinds, {len(ses)} sessions, {len(tasks)} tasks, today {day[0]} responses {day[3]:.2f} MTok; wrong {bad}")
     return int(bool(bad))
@@ -2718,7 +2736,7 @@ def check_unpriced(sec, rows, responses, windows):
         ok = not table and 'class="puv"' not in page
         print(f"{'PASS' if ok else 'FAIL'} unpriced column: not applicable, no table {not table}")
         return int(not ok)
-    band = lambda c: tuple(map(float, LANG_RE["band3"].fullmatch(c).groups()))
+    band = lambda c: tuple(map(float, LANG_RE["band3"].match(c).groups()))  # match: a clean band carries its sample count after it (pu_n)
     bad, clean_wins = 0, 0
     for qq in windows:
         tr = [r for r in table if r[0] == qq]
@@ -2738,12 +2756,12 @@ def check_unpriced(sec, rows, responses, windows):
             fails += [1] * (float(u[0][3]) >= qr.COND_MAX) + [1] * (lo <= 0 or hi > EST_BAND_MAX * lo)
         compared = 0
         for r in tr:
-            if r[1] == t("pu_col"):
+            if r[1] == t("pu_col") or r[4] == "–":  # a model the column fit dropped has no band here
                 continue
             _, a, b = band(r[4])
             fails += [1] * (a <= 0)
             k = re.search(tmpl_re("pu_n", n=r"(\d+)"), r[5])
-            if k and int(k.group(1)) >= MIN_ACCT_INTERVALS:
+            if k and int(k.group(1)) >= MIN_ACCT_INTERVALS and r[5] != "–":
                 compared += 1
                 _, c, d = band(r[5])
                 fails += [1] * (c > b or a > d)
@@ -2762,7 +2780,7 @@ def check_ptok(sec, rows, responses, tags):
     below MIN_ACCT_INTERVALS the block says "n samples, needs k" and fits nothing. tags[i][3] = account or group. -> 1 on FAIL."""
     priced = any(u is not None for *_, u in responses)
     got = {}
-    for m, n, f, tail in re.findall(r'class="ptok" data-model="([^"]*)" data-n="(\d+)" data-fit="(\d)">(?=(.{0,200}))', plain(sec), re.S):
+    for m, n, f, tail in re.findall(r'class="ptok" data-model="([^"]*)" data-n="(\d+)" data-fit="(\d)"[^>]*>(?=(.{0,200}))', plain(sec), re.S):
         got[htmllib.unescape(m)] = (int(n), int(f), tail)
     models = {m for _, m, _, u in responses if (u is not None and m not in qc.CODEX_FREE) or not priced}
     rule = free_rule_truth(rows, responses, [g[3] for g in tags], "5h", 1800)
@@ -2784,51 +2802,16 @@ def check_ptok(sec, rows, responses, tags):
     return int(bool(bad))
 
 
-def check_avail(page, facts):
-    """Availability table: a row per statistic, a column per platform, each cell with a state; every claude cell "yes"; another platform's cell agrees with its own section (facts {platform: priced}; a platform without one is skipped):
-    $/% rows are "no" iff the platform has no price; a "no" for tasks iff its section has no task table; "n samples, needs k" of the token-type row = the largest data-n of its blocks; the statistics' blocks exist. Priced platform: estimate cell = "no" with per window av_est (fit samples >= k) or "n samples, needs k" from the section's own fit rows; $/% cells = "partly" with per window av_hours or "n samples, needs TREND_MIN_PTS" from its own hourly captions; unpriced: av_noprice. -> 1 on FAIL."""
-    m = re.search(r'<table class="avail"[^>]*>(.*?)</table>', page, re.S)
-    rows = [re.findall(r"<td>(.*?)</td>", r, re.S) for r in re.findall(r"<tr>(.*?)</tr>", m.group(1), re.S)][1:] if m else []
-    by = {htmllib.unescape(re.sub("<[^>]*>", "", r[0])): r[1:] for r in rows}
-    state = lambda c: (re.match(r'<span class="av-(\w+)">', c) or [None, None])[1]
-    plats = [p for p in q.PLATFORMS + q.WINDOW_PLATFORMS if p != q.DEFAULT_PLATFORM]
-    bad = int(len(rows) != len(qr.AVAIL_ROWS) or any(len(v) != 1 + len(plats) or any(state(c) not in ("yes", "partly", "no") for c in v) for v in by.values()))
-    get = lambda k, i: by.get(t("avr_" + k), ["", "", ""])[i] if len(by.get(t("avr_" + k), [])) > i else ""
-    bad += any(state(get(k, 0)) != "yes" for k in qr.AVAIL_ROWS)
-    for i, p in enumerate(plats, 1):
-        if p not in facts:  # skipped by the caller (no truth to compare with): its cells are not checked
-            continue
-        s = plain(platform_sec(page, p)[1])
-        bad += any((state(get(k, i)) == "no") == facts[p] for k in ("hourly", "tod", "fit"))
-        bad += (state(get("task", i)) == "no") == ('class="ptask"' in s)
-        ns = [int(n) for n in re.findall(r'class="ptok" data-model="[^"]*" data-n="(\d+)"', s)]
-        bad += bool(ns) and max(ns) < MIN_ACCT_INTERVALS and t("pf_few", n=max(ns), k=MIN_ACCT_INTERVALS) not in get("tok", i)
-        bad += any(x not in s for x in ('data-slot="quota-used5"', 'data-slot="spend-mtok"', 'class="pkind"', 'class="psess"', "ptoday", 'class="fc"')) or (('data-kind="tod"' in s and 'data-kind="hourly"' in s) != facts[p])
-    for i, p in enumerate(plats, 1):  # estimate and $/% cells vs the section's own counts: fit rows (estimate), hourly captions ($/%)
-        if p not in facts:
-            continue
-        s, cell = plain(platform_sec(page, p)[1]), lambda k: htmllib.unescape(re.sub("<[^>]*>", "", get(k, i)))
-        if facts[p]:
-            fit_n = {qq: max([int(r[5]) for r in cells_of(s, "pfit") if r[0] == qq], default=0) for qq in q.QUOTAS}
-            caps = re.findall(tmpl_re("ph_cap", n=r"(\d+)", left=r"(\d+)"), s)
-            want_e = t("sep").join(f"{qq} " + (t("av_est") if fit_n[qq] >= MIN_ACCT_INTERVALS else t("pf_few", n=fit_n[qq], k=MIN_ACCT_INTERVALS)) for qq in q.QUOTAS)
-            want_h = t("sep").join(f"{qq} " + (t("av_hours", n=int(n), left=int(left)) if int(n) >= TREND_MIN_PTS else t("pf_few", n=int(n), k=TREND_MIN_PTS)) for qq, (n, left) in zip(q.QUOTAS, caps))
-            miss = len(caps) != len(q.QUOTAS) or cell("est") != t("av_no") + t("colon") + want_e or any(cell(k) != t("av_partly") + t("colon") + want_h for k in ("hourly", "tod"))
-        else:
-            miss = any(cell(k) != t("av_no") + t("colon") + t("av_noprice") for k in ("est", "hourly", "tod"))
-        if miss:
-            print(f"FAIL availability cells {p}: est {cell('est')!r}, hourly {cell('hourly')!r}, tod {cell('tod')!r}")
-        bad += bool(miss)
-        unp = 'class="unpriced"' in s  # the section's own warning (check_pspend counts it): some model has no $
-        if any(state(get(k, i)) == "partly" and (t("av_unpriced") in cell(k)) != unp for k in ("today", "byhour", "sess", "kind", "task")):
-            print(f"FAIL availability unpriced note {p}: section has unpriced models {unp}")
-            bad += 1
-    print(f"{'FAIL' if bad else 'PASS'} availability table: {len(rows)} statistics x {1 + len(plats)} platforms, cells agree with the sections {not bad}")
-    return int(bool(bad))
+BRAND_CHECK = (("claude", r"claude|opus|fable|haiku|sonnet"), ("openai", r"gpt|codex|openai"), ("gemini", r"gemini"))  # model name -> mark, from the request (a model takes its maker's mark), written here
+
+
+def model_marks(p, m):
+    """Expected marks of a model row: the makers its name names, else its platform's mark."""
+    return [k for k, rx in BRAND_CHECK if re.search(rx, m, re.I)] or [HEAD_MARK[p]]
 
 
 def check_icons(page, dom, icons=None):
-    """Marks: every platform heading and section heading, tile, column heading, 'used' legend entry and model / session row starts with its expected mark(s) and has text beside them;
+    """Marks: every tab label, pool heading (All), tile, column heading, 'used' legend entry and model row (model and fit tables of each pool tab) starts with its expected mark(s) and has text beside them;
     every referenced symbol is defined once; nothing is loaded from outside the page; a user mark that sanitises (icons dir `icons`, default the state's) is shown instead of the letter; every raster href is a png/jpeg/webp data URL. -> 1 on FAIL."""
     bad, n = [], collections.Counter()
 
@@ -2837,11 +2820,13 @@ def check_icons(page, dom, icons=None):
         txt = htmllib.unescape(re.sub(r"<[^>]*>", "", re.sub(r"<i\b[^>]*></i>", "", frag))).strip()
         if MARKS_RE.findall(frag) != marks or not txt:
             bad.append(f"{where}: marks {MARKS_RE.findall(frag)} text {txt[:40]!r}, expected {marks}")
-    for p in OWNER_MARK:
-        heads = [h for h in re.findall(r'<h3 class="plath"><a [^>]*>(.*?)</a>', page, re.S) if plain(h) == qr.PLATFORM_NAME[p]]
-        want("platform heading", heads[0] if len(heads) == 1 else "", [HEAD_MARK[p]])
-        m = re.search(rf'<h2 id="sec-{"quota" if p == "claude" else p}"[^>]*>(.*?)</h2>', page, re.S)
-        want("section heading", m.group(1) if m else "", [HEAD_MARK[p]])
+    plat = lambda k: k.split(":")[0]
+    tabs = re.findall(r'<label for="tb-\d+" data-tab="([^"]*)">(.*?)</label>', page, re.S)
+    for k, b in tabs:
+        k = htmllib.unescape(k)
+        want("tab label", b, list(dict.fromkeys(HEAD_MARK[plat(x)] for x, _ in tabs if x != "all")) if k == "all" else [HEAD_MARK[plat(k)]])
+    for k, b in re.findall(r'<h3 class="plath" data-pool="([^"]*)">(.*?)</h3>', page, re.S):
+        want("pool heading", b, [HEAD_MARK[plat(htmllib.unescape(k))]])
     for attrs, body in TILE_RE.findall(page):
         d = dict(ATTR_RE.findall(attrs))
         want("tile", re.search(r'<div class="mk">(.*?)</div>', body, re.S).group(1), owner_marks(d["platform"], htmllib.unescape(d["acct"])))
@@ -2851,18 +2836,23 @@ def check_icons(page, dom, icons=None):
     for a, body in slot_list(dom):
         for e in re.findall(r'<span data-mark="(?:used|fable|point)">(.*?)</span>', body, re.S):
             want("legend", e, owner_marks(a["data-platform"], htmllib.unescape(a["data-acct"])))
-    for cls, col, mark, skip in (("permodel", 0, "claude", 1), ("pspend", 0, "openai", 1), ("pfit", 1, "openai", 0), ("wide", 0, "claude", 0)):
-        rows = cells_of(page, cls)
-        for r in rows[:len(rows) - skip]:
-            if cls != "wide" or r[4]:  # the session table's "other" row names no session
-                want(f"{cls} row", r[col], [mark])
+    for k, html_ in page_tabs(page):
+        if k == "all":
+            continue
+        p = plat(k)
+        name = lambda c: htmllib.unescape(re.sub(r"<[^>]*>", "", c)).strip()
+        for r in cells_of(html_, "pspend")[:-1]:
+            want("model row", r[0], model_marks(p, name(r[0])))
+        for r in cells_of(html_, "fit"):
+            if name(r[1]) != t("fr_col"):
+                want("fit row", r[1], model_marks(p, name(r[1])))
     m = re.search(r'<svg class="icdefs".*?</svg>', page, re.S)
     defs_svg = m.group(0) if m else ""
-    for name in qr.ICON_NAMES:
-        if qr.user_mark(name, icons) is not None:
-            sym = re.search(rf'<symbol id="ic-{name}".*?</symbol>', defs_svg, re.S)
+    for name_ in qr.ICON_NAMES:
+        if qr.user_mark(name_, icons) is not None:
+            sym = re.search(rf'<symbol id="ic-{name_}".*?</symbol>', defs_svg, re.S)
             if sym is None or "<text" in sym.group(0):
-                bad.append(f"symbol ic-{name}: a user mark sanitises, the page shows none or the letter")
+                bad.append(f"symbol ic-{name_}: a user mark sanitises, the page shows none or the letter")
     for href in re.findall(r'<image\b[^>]*?\bhref="([^"]*)"', defs_svg):
         if not re.fullmatch(r"data:image/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}", href):
             bad.append(f"raster href {href[:40]!r} is not a png/jpeg/webp data URL")
@@ -2959,23 +2949,24 @@ def t3_truth(until, db=None, prices=None):
 
 
 def check_platform(page, doms, qd, p, rows, truth):
-    """One non-claude platform of a report: the shared chart, range, marks, axis and forecast checks on its own view, then its tiles, spend, groups, hourly stacks and fits against truth = (responses, tags, turns left out). doms: [(view tag, DOM)], default view first. -> bad count."""
+    """One non-Claude pool's tab (page = its pane, static; doms = [(view tag, rendered pane)], default view first; qd = pool_qd): the shared chart, range, marks, axis and forecast checks,
+    then its tiles, spend, groups, hourly stacks and fits against truth = (responses, tags, turns left out). -> bad count."""
     responses, tags, left = truth
     priced = any(r[3] is not None for r in responses)
-    windows, sec = {"5h": 1800, "7d": WINDOW7_S}, platform_sec(page, p)[1]
-    now, qp = qd["now"], {**qd["plat"][p], "rules": qd["rules"]}
-    view = only(page, p)
-    ends, accts = fc_ends(view), qr.accounts(rows)
-    bad = check_trend_fit(qp, p) + check_forecast(view, rows) + check_tiles(page, p, rows, now)
+    windows = {"5h": 1800, "7d": WINDOW7_S}
+    now = qd["now"]
+    ends, accts = fc_ends(page), qr.accounts(rows)
+    hours = max((sum(len(d["pts"]) for d in qd["hourly"].get(g, {}).values()) for g in q.QUOTAS), default=0)
+    charts = priced and hours >= TREND_MIN_PTS
+    bad = check_trend_fit(qd, p) + check_forecast(page, rows) + check_tiles(page, p, rows, now)
     for k, (tag, dom) in enumerate(doms):
-        d = only(dom, p)
-        bad += check_slots(slot_list(d), accts, now, qp, spend=("spend-mtok", "spend-usd") if priced else ("spend-mtok",), slot_ids=SLOT_IDS if priced else ())
-        bad += check_marks(d, qp, tag) + check_hourly_axis(d, qp, tag) + check_fc_stamps(d, ends, now, None, f"{p} {tag}")[0]
+        bad += check_slots(slot_list(dom), accts, now, qd, spend=("spend-mtok", "spend-usd", "spend-est") if priced else ("spend-mtok",), slot_ids=SLOT_IDS if charts else ())
+        bad += check_marks(dom, qd, tag) + check_hourly_axis(dom, qd, tag) + check_fc_stamps(dom, ends, now, None, f"{p} {tag}")[0]
         if not k:
-            bad += check_ranges(slot_list(d), rows, now, ends)
-    bad += check_pspend(sec, responses, now) + check_groups(sec, responses, tags, now) + check_hours(qp, responses, p) + check_unpriced(sec, rows, responses, windows) + check_free(sec, rows, responses, windows, tags) + check_ptok(sec, rows, responses, tags)
-    bad += check_pnote(sec, p, priced) if p in q.WINDOW_PLATFORMS else 0
-    return bad + (check_pfit(sec, rows, responses, windows, tags) if priced else check_noprice(page, p, left))
+            bad += check_ranges(slot_list(dom), rows, now, ends)
+    bad += check_pspend(page, responses, now) + check_groups(page, responses, tags, now) + check_hours(qd, responses, p) + check_unpriced(page, rows, responses, windows) + check_free(page, rows, responses, windows, tags) + check_ptok(page, rows, responses, tags)
+    bad += check_pnote(page, p, priced) if p in q.WINDOW_PLATFORMS else 0
+    return bad + (check_pfit(page, rows, responses, windows, tags) if priced else check_noprice(page, p, left))
 
 
 def t3_fake(path, end):
@@ -3112,7 +3103,7 @@ def platforms_selftest(prices):
         dst = lines_r if n == 2 else lines
         dst.append({"type": "turn_context", "timestamp": iso(B), "payload": {"turn_id": f"turn-{n}", "model": model}})
         dst += [{"type": "token_usage_record", "timestamp": iso(B + 1800 * h + 900), "payload": {"response_id": f"r-{n}-{h}", "turn_id": f"turn-{n}", "usage": {"input_tokens": 0, "cached_input_tokens": 0, "output_tokens": out}}} for h in hs]
-    load, usage_of = q.load_meters, dict(q.PLATFORM_USAGE)
+    load, usage_of, samples_of, cl_usage, pols = q.load_meters, dict(q.PLATFORM_USAGE), q.load_samples, q.load_usage, q.policies
     with tempfile.TemporaryDirectory() as d:
         p_log, root = os.path.join(d, "usage-log.jsonl"), os.path.join(d, "sessions")
         os.makedirs(root)
@@ -3125,14 +3116,22 @@ def platforms_selftest(prices):
         home, q.CODEX_HOME = q.CODEX_HOME, d
         try:
             q.load_meters = lambda platform=q.DEFAULT_PLATFORM, since=0: load(platform, since, log=p_log)
+            q.load_samples = lambda since=0, log=None, platform=q.DEFAULT_PLATFORM: samples_of(since, log=p_log, platform=platform)
+            q.load_usage = lambda since=0, **kw: ([], {})  # Claude: readings only (account A), no transcript
+            q.policies = lambda: {}
             q.PLATFORM_USAGE.update(codex=lambda since=0: q.codex_usage(since, d), antigravity=lambda since=0: q.t3_usage("antigravity", since, db, prices))
-            args = argparse.Namespace(since=None, window5=1800, window7=WINDOW7_S, rate5=RATE_S["5h"], rate7=RATE_S["7d"])
+            args = argparse.Namespace(since=None, window5=1800, window7=WINDOW7_S, rate5=RATE_S["5h"], rate7=RATE_S["7d"], top=15)
             rows_c = q.load_meters()
-            others = {p: qr.platform_view(qpool.platform_pool(p, args, end), args, end) for p in ("codex", "antigravity")}
+            others = {p: qpool.platform_pool(p, args, end) for p in ("codex", "antigravity")}
             (truth, tags), ag_truth = codex_truth(end, d), t3_truth(end, db, prices)
             usd_shipped = {r[1]: r[3] for r in t3_truth(end, db)[0]}  # the shipped table, for one broken copy only (the temp database is gone after this block)
+            icons_tmp = tempfile.TemporaryDirectory()  # icon checks: a dir whose antigravity mark is a raster <image>; the letter page reads a dir without it
+            with open(os.path.join(icons_tmp.name, "antigravity.svg"), "w", encoding="utf-8") as f:
+                f.write(raster_svg(data_url("png", png_bytes())))
+            page, tabs = qr.report(args, now=datetime.fromtimestamp(end), icon_dir=os.path.join(icons_tmp.name, "none"))
+            shell = check_shell(page)
         finally:
-            q.load_meters = load
+            q.load_meters, q.load_samples, q.load_usage, q.policies = load, samples_of, cl_usage, pols
             q.PLATFORM_USAGE.update(usage_of)
             q.CODEX_HOME = home
     cx, ag = others["codex"], others["antigravity"]
@@ -3153,108 +3152,94 @@ def platforms_selftest(prices):
             "codex task": [(k, g["n"]) for k, g in qpool.spend_groups(cx["recs"], lambda r: cx["sess"][r[2]]["task"]).items()] == [("syn-task", 27)], "prose is no task": q._session("x", "Task: observe the file", child=True)["task"] is None,
             "tok samples": cx["toks"]["gpt-6.1-sol"]["n"] == 21 and ag["toks"]["gemini-3.8-flash"]["n"] == 1,
             "states": [qr.meter_state(want_f[k], end) for k in ("Claude and GPT models5h", "Old Models5h")] == ["unstarted", "expired"]}
-    accts = qr.accounts(rows_c)
-    fcs = qpool.forecasts(rows_c, accts, RATE_S)
-    qd = qr.make_qdata(rows_c, end, B, accts, [], {}, {}, {}, {}, fcs, plat={p: d["qdata"] for p, d in others.items()})
-    body = qr.meter_cards("claude", accts, fcs, {}, end) + "".join(qr.meter_cards(p, d["accts"], d["fcs"], {}, end) for p, d in others.items())
-    body += f'<h2 id="sec-quota">{qr.icon("claude")}Claude</h2><div class="cols">{"".join(qr.col_heads("claude", accts, {}))}{qr.slot_div("quota-used5", "A", "line", "5h", "used5")}</div>'
-    body += "".join(f"<section>{qr.platform_section(d, {}, RATE_S, end)}</section>" for d in others.values())
-    body += f'<section><h2 id="sec-avail">x</h2>{qr.avail_table(others)}</section>'
-    page = qr.page_html(qd, "selftest", "", "", body)
-    doms = [("default", render(page, "")), ("all", render(page, "r5=all&r7=all"))]
-    facts, win = {"codex": any(r[3] is not None for r in truth), "antigravity": any(r[3] is not None for r in ag_truth[0])}, {"5h": 1800, "7d": WINDOW7_S}
-    icons_tmp = tempfile.TemporaryDirectory()  # icon checks: a dir whose antigravity mark is a raster <image>; the letter page reads a dir without it
-    with open(os.path.join(icons_tmp.name, "antigravity.svg"), "w", encoding="utf-8") as f:
-        f.write(raster_svg(data_url("png", png_bytes())))
-    icdefs_re = r'<svg class="icdefs".*?</svg>'
-    page_raster = re.sub(icdefs_re, lambda m: qr.icon_defs(icons_tmp.name), page, count=1, flags=re.S)
-    page_letter = re.sub(icdefs_re, lambda m: qr.icon_defs(os.path.join(icons_tmp.name, "none")), page, count=1, flags=re.S)
-    good = (check_platform(page, doms, qd, "codex", cx["rows"], (truth, tags, 0)) + check_platform(page, doms, qd, "antigravity", ag["rows"], ag_truth) + check_tiles(page, "claude", rows_c, end) + check_icons(page, doms[0][1]) + check_icons(page_raster, doms[0][1], icons=icons_tmp.name) + check_avail(page, facts)) == 0
-    csec, asec = platform_sec(page, "codex")[1], platform_sec(page, "antigravity")[1]
-    qcx, qag = qd["plat"]["codex"], qd["plat"]["antigravity"]
+    qd = qdata_of(page)
+    ck = next(k for k in qd["pools"] if k.startswith("claude:"))
+    csec, asec, clsec = tab_of(page, "codex"), tab_of(page, "antigravity"), tab_of(page, ck)
+    pdoms = {k: [("default", render_tab(page, k)), ("all", render_tab(page, k, "r5=all&r7=all"))] for k in ("codex", "antigravity")}
+    doms = {k: render_tab(page, k) for k, _ in page_tabs(page)}
+    shown = "".join(doms.values())
+    win = {"5h": 1800, "7d": WINDOW7_S}
+    page_raster = re.sub(r'<svg class="icdefs".*?</svg>', lambda m: qr.icon_defs(icons_tmp.name), page, count=1, flags=re.S)
+    page_letter = page
+    good = (check_platform(csec, pdoms["codex"], pool_qd(qd, "codex"), "codex", cx["rows"], (truth, tags, 0)) + check_platform(asec, pdoms["antigravity"], pool_qd(qd, "antigravity"), "antigravity", ag["rows"], ag_truth)
+            + check_tiles(clsec, "claude", rows_c, end) + check_icons(page, shown) + check_icons(page_raster, shown, icons=icons_tmp.name) + shell + controls_check(page) + check_sections(page) + check_union(page, doms)) == 0
+    qcx, qag = qd["pools"]["codex"], qd["pools"]["antigravity"]
     spend_off = {**qag, "spend": {**qag["spend"], "mtok": [[h, [v * 2 for v in vs]] for h, vs in qag["spend"]["mtok"]]}}
     s = lambda old, new, text=page: text.replace(old, new, 1) if old in text else None  # None: the break did not apply -> fails below
-    tile = re.search(r'<div class="meter" [^>]*data-platform="antigravity"[^>]*data-acct="Gemini Models"[^>]*>', page).group(0)
-    cut = re.search(r'<div class="meter" [^>]*data-platform="codex"[^>]*data-quota="7d".*?</div></div>', page, re.S).group(0)
-    old_body = re.search(r'data-state="expired"[^>]*>.*?<div class="mv">', page, re.S).group(0)
+
+    def in_table(text, cls, old, new):
+        """text with the first `old` inside its table of class cls replaced (None when absent): a break aimed at one table, not at an equal cell elsewhere."""
+        m = re.search(rf'<table class="{cls}"[^>]*>.*?</table>', text, re.S)
+        return None if not m or old not in m.group(0) else text[:m.start()] + m.group(0).replace(old, new, 1) + text[m.end():]
+    sol5 = lambda text, col, new: re.sub(r'(<tr><td>5h</td><td>(?:(?!</td>).)*?gpt-6\.1-sol</td>' + r"(?:<td>[^<]*</td>)" * (col - 2) + r")<td>[^<]*</td>", rf"\g<1><td>{new}</td>", text, count=1, flags=re.S)  # cell index col (0 = label) of the 5h sol fit row
+    tile = re.search(r'<div class="meter" [^>]*data-platform="antigravity"[^>]*data-acct="Gemini Models"[^>]*>', asec).group(0)
+    cut = re.search(r'<div class="meter" [^>]*data-platform="codex"[^>]*data-quota="7d".*?</div></div>', csec, re.S).group(0)
+    old_body = re.search(r'data-state="expired"[^>]*>.*?<div class="mv">', asec, re.S).group(0)
     icon_g, icon_c = qr.icon("gemini"), qr.icon("claude", "openai")
-    breaks = {"tile used": lambda: check_tiles(s(tile, re.sub(r'data-used="[\d.]+"', 'data-used="3.0000"', tile)), "antigravity", ag["rows"], end),
-              "tile left": lambda: check_tiles(s(tile, re.sub(r'data-left="[\d.]+"', 'data-left="3.0000"', tile)), "antigravity", ag["rows"], end),
-              "tile missing": lambda: check_tiles(s(cut, ""), "codex", cx["rows"], end),
-              "expired shown as current": lambda: check_tiles(s(old_body + "–", old_body + "40%"), "antigravity", ag["rows"], end),
-              "stale reading time": lambda: check_tiles(s(f'data-read="{end - 3600}"', f'data-read="{end}"'), "codex", cx["rows"], end),
-              "forecast rate": lambda: check_forecast(only(re.sub(r'data-rate="6\.0"', 'data-rate="7.0"', page), "antigravity"), ag["rows"]),
-              "unpriced counted in $": lambda: check_pspend(s("<td>97.50</td>", "<td>98.50</td>"), truth, end),
-              "free row given a $": lambda: check_pspend(s(f"<td>{t('ps_free')}</td>", "<td>1.00</td>", csec), truth, end),
+    a_slots = lambda dom: check_slots(slot_list(dom), ag["accts"], end, pool_qd(qd, "antigravity"), spend=("spend-mtok", "spend-usd", "spend-est") if prices else ("spend-mtok",),
+                                      slot_ids=SLOT_IDS if 'data-slot="over-5h"' in asec else ())
+    breaks = {"tile used": lambda: check_tiles(s(tile, re.sub(r'data-used="[\d.]+"', 'data-used="3.0000"', tile), asec), "antigravity", ag["rows"], end),
+              "tile left": lambda: check_tiles(s(tile, re.sub(r'data-left="[\d.]+"', 'data-left="3.0000"', tile), asec), "antigravity", ag["rows"], end),
+              "tile missing": lambda: check_tiles(s(cut, "", csec), "codex", cx["rows"], end),
+              "expired shown as current": lambda: check_tiles(s(old_body + "–", old_body + "40%", asec), "antigravity", ag["rows"], end),
+              "stale reading time": lambda: check_tiles(s(f'data-read="{end - 3600}"', f'data-read="{end}"', csec), "codex", cx["rows"], end),
+              "forecast rate": lambda: check_forecast(re.sub(r'data-rate="6\.0"', 'data-rate="7.0"', asec), ag["rows"]),
+              "unpriced counted in $": lambda: check_pspend(in_table(csec, "pspend", "<td>97.50</td>", "<td>98.50</td>"), truth, end),
+              "free row given a $": lambda: check_pspend(in_table(csec, "pspend", f"<td>{t('ps_free')}</td>", "<td>1.00</td>"), truth, end),
               "unpriced note on free": lambda: check_pspend(csec + '<p class="unpriced" data-n="3"></p>', truth, end),
-              "model dropped": lambda: check_pspend(re.sub(r"<tr><td>[^\n]{0,200}?codex-auto-review</td>.*?</tr>", "", csec, count=1), truth, end),
-              "fit sample count": lambda: check_pfit(s("<td>21</td>", "<td>23</td>"), cx["rows"], truth, {"5h": 1800, "7d": WINDOW7_S}),
-              "unfitted row's reason wrong": lambda: check_pfit(s(t("pf_few", n=1, k=MIN_ACCT_INTERVALS), t("pf_nofit")), cx["rows"], truth, {"5h": 1800, "7d": WINDOW7_S}),
-              "fit weight": lambda: check_pfit(s("<td>2.00</td>", "<td>2.40</td>"), cx["rows"], truth, {"5h": 1800, "7d": WINDOW7_S}),
-              "no-price text gone": lambda: check_noprice(s(t("src_noprice"), ""), "antigravity", 2),
-              "no-price section with a $": lambda: check_noprice(s(t("src_noprice"), t("src_noprice") + " $12"), "antigravity", 2),
-              "turns left out miscounted": lambda: check_noprice(s('data-left="2"', 'data-left="0"'), "antigravity", 2),
-              "cached tokens counted twice": lambda: check_pspend(s("<td>0.00</td>", "<td>0.90</td>", asec), ag_truth[0], end),
+              "model dropped": lambda: check_pspend(re.sub(r'(<table class="pspend".*?)<tr><td>(?:(?!</tr>).)*?codex-auto-review</td>.*?</tr>', r"\1", csec, count=1, flags=re.S), truth, end),
+              "fit sample count": lambda: check_pfit(sol5(csec, 10, "23"), cx["rows"], truth, win),
+              "unfitted row's reason wrong": lambda: check_pfit(in_table(csec, "fit", t("pf_few", n=1, k=MIN_ACCT_INTERVALS), t("pf_nofit")), cx["rows"], truth, win),
+              "fit weight": lambda: check_pfit(sol5(csec, 2, "2.40"), cx["rows"], truth, win),
+              "no-price text gone": lambda: check_noprice(s(t("src_noprice"), "", asec), "antigravity", 2),
+              "no-price section with a $": lambda: check_noprice(s(t("src_noprice"), t("src_noprice") + " $12", asec), "antigravity", 2),
+              "no-price fit shown": lambda: check_noprice(s('data-item="fit-table"><div class="frame"><div class="empty" data-empty="cannot"', 'data-item="fit-table"><div class="frame"><div class="empty" data-empty="few"', asec), "antigravity", 2),
+              "turns left out miscounted": lambda: check_noprice(s('data-left="2"', 'data-left="0"', asec), "antigravity", 2),
+              "cached tokens counted twice": lambda: check_pspend(in_table(asec, "pspend", "<td>0.00</td>", "<td>0.90</td>"), ag_truth[0], end),
               "a $ total with nothing priced": lambda: check_pspend(re.sub(rf"(<td>{t('ps_total')}</td><td>0</td>(?:<td>–</td>){{3}})<td>–</td>", r"\1<td>0.00</td>", asec), ag_truth[0], end),
               "duplicate turn counted": lambda: check_groups(asec, ag_truth[0] + ag_truth[0][:1], ag_truth[1] + ag_truth[1][:1], end),
-              "kind swapped": lambda: check_groups(s(f"<td>{t('kind')['subagent']}</td>", f"<td>{t('kind')['main']}</td>", csec), truth, tags, end),
-              "task renamed": lambda: check_groups(s("<td>syn-task</td>", "<td>other</td>", csec), truth, tags, end),
+              "kind swapped": lambda: check_groups(in_table(csec, "pkind", f"<td>{t('kind')['subagent']}</td>", f"<td>{t('kind')['main']}</td>"), truth, tags, end),
+              "task renamed": lambda: check_groups(in_table(csec, "ptask", "<td>syn-task</td>", "<td>other</td>"), truth, tags, end),
               "session row lost": lambda: check_groups(re.sub(r'(<table class="psess"[^>]*>.*?<tbody>)<tr>.*?</tr>', r"\1", csec, count=1, flags=re.S), truth, tags, end),
               "today wrong": lambda: check_groups(re.sub(r'(class="tile ptoday" data-n=")\d+', r"\g<1>999", csec), truth, tags, end),
               "hourly stack doubled": lambda: check_hours(spend_off, ag_truth[0], "x"), "hourly hues repeat": lambda: check_hours({**qcx, "cols": qcx["cols"][:1] * len(qcx["cols"])}, truth, "x"),
-              "free verdict claimed other": lambda: check_free(s(t("fr_none"), t("fr_keep"), csec), cx["rows"], truth, win, tags),
+              "free verdict claimed other": lambda: check_free(in_table(csec, "pfree", t("fr_none"), t("fr_keep")) or in_table(csec, "pfree", t("fr_excl"), t("fr_keep")), cx["rows"], truth, win, tags),
               "free table gone": lambda: check_free(re.sub(r'<table class="pfree"[^>]*>.*?</table>', "", csec, flags=re.S), cx["rows"], truth, win, tags),
               "free pair table gone": lambda: check_free(re.sub(r'<table class="pfreepair"[^>]*>.*?</table>', "", csec, flags=re.S), cx["rows"], truth, win, tags),
               "token-type samples": lambda: check_ptok(re.sub(r'(data-model="gemini-3.8-flash" data-n=")\d+', r"\g<1>7", asec), ag["rows"], ag_truth[0], ag_truth[1]),
-              "availability says yes without a price": lambda: check_avail(re.sub(r'(<td>' + re.escape(t("avr_fit")) + r'</td><td>.*?</td><td>.*?</td><td><span class="av-)no', r"\1yes", page, flags=re.S), facts),
-              "availability row lost": lambda: check_avail(re.sub(r"<tr><td>" + t("avr_tok") + r"</td>.*?</tr>", "", page, flags=re.S), facts),
-              "availability sample count": lambda: check_avail(re.sub(r"(<td>" + t("avr_tok") + r"</td>.*?)" + t("pf_few", n=1, k=MIN_ACCT_INTERVALS), r"\g<1>" + t("pf_few", n=9, k=MIN_ACCT_INTERVALS), page, flags=re.S), facts),
-              "icon swapped": lambda: check_icons(s(icon_g, qr.icon("claude")), doms[0][1]), "shared group loses one": lambda: check_icons(s(icon_c, qr.icon("claude")), doms[0][1]),
-              "icon without text": lambda: check_icons(s(f'{qr.icon("openai")}Codex</a>', f'{qr.icon("openai")}</a>'), doms[0][1]),
-              "symbol undefined": lambda: check_icons(s('<symbol id="ic-gemini"', '<symbol id="ic-gone"'), doms[0][1]), "external reference": lambda: check_icons(page + '<img src="https://x.test/a.png">', doms[0][1]),
-              "legend without mark": lambda: check_icons(page, re.sub(r'(<span data-mark="used">.*?)<svg class="ic".*?</svg>', r"\1", doms[0][1], count=1, flags=re.S)),
-              "slot of a platform missing": lambda: check_slots(slot_list(re.sub(r'<figure class="slot" data-slot="quota-used5" data-acct="Gemini Models".*?</figure>', "", only(doms[0][1], "antigravity"), count=1, flags=re.S)), ag["accts"], end, qd["plat"]["antigravity"], spend=("spend-mtok",), slot_ids=())}
-    breaks.update({"price note": lambda: check_pnote(s(t("src_price") if prices else t("src_noprice"), t("src_noprice") if prices else t("src_price"), asec), "antigravity", bool(prices)),
-                   "t3 usd from the shipped table": lambda: int(usd_shipped != usd_hand),
-                   "availability note on unpriced models": lambda: check_avail(re.sub(re.escape(t("sep") + t("av_unpriced")), "", page, count=1), facts)})
+              "icon swapped": lambda: check_icons(s(icon_g, qr.icon("claude")), shown), "shared group loses one": lambda: check_icons(s(icon_c, qr.icon("claude")), shown),
+              "icon without text": lambda: check_icons(s(f'{qr.icon("openai")}Codex</label>', f'{qr.icon("openai")}</label>'), shown),
+              "symbol undefined": lambda: check_icons(s('<symbol id="ic-gemini"', '<symbol id="ic-gone"'), shown), "external reference": lambda: check_icons(page + '<img src="https://x.test/a.png">', shown),
+              "legend without mark": lambda: check_icons(page, re.sub(r'(<span data-mark="used">.*?)<svg class="ic".*?</svg>', r"\1", shown, count=1, flags=re.S)),
+              "slot of a pool missing": lambda: a_slots(re.sub(r'<figure class="slot" data-slot="quota-used5" data-acct="Gemini Models".*?</figure>', "", pdoms["antigravity"][0][1], count=1, flags=re.S)),
+              "price note": lambda: check_pnote(s(t("src_price") if prices else t("src_noprice"), t("src_noprice") if prices else t("src_price"), asec), "antigravity", bool(prices)),
+              "t3 usd from the shipped table": lambda: int(usd_shipped != usd_hand),
+              "an item missing in one tab": lambda: check_sections(page.replace(csec, re.sub(r'<div class="item" data-item="tasks">.*?(?=</section>)', "", csec, count=1, flags=re.S))),
+              "a section missing in one tab": lambda: check_sections(page.replace(csec, re.sub(r'<section class="sec" data-sec="sec-tok">.*?</section>', "", csec, count=1, flags=re.S))),
+              "few where cannot belongs": lambda: check_sections(page.replace(asec, asec.replace('data-empty="cannot" data-why="why_nofree"', 'data-empty="few" data-why="u_records" data-n="0" data-k="1"', 1))),
+              "an empty state beside content": lambda: check_sections(page.replace(csec, csec.replace('<div class="item" data-item="tok">', '<div class="item" data-item="tok"><div class="empty"></div>', 1))),
+              "All misses a pool's conversation": lambda: check_union(page, {**doms, "all": re.sub(r'<tr class="conv" [^>]*data-platform="codex".*?</tr>', "", doms["all"], count=1, flags=re.S)}),
+              "All misses a pool's owner": lambda: check_union(page.replace(tab_of(page, "all"), re.sub(r'<div class="acc" data-block="acct-head" data-platform="antigravity".*?</div></div></div>', "", tab_of(page, "all"), count=1, flags=re.S)), doms),
+              "conversation $ off": lambda: check_conv_bars(re.sub(r'(<tr class="conv" [^>]*data-usd=")[\d.]+', r"\g<1>999", doms["all"], count=1)),
+              "% cell repeats an account": lambda: check_nosum(re.sub(r'(<span class="cpct" [^>]*>[^<]*</span>)', r"\1" + t("seg_sep") + r"\1", doms["all"], count=1)),
+              "letter with a raster mark": lambda: check_icons(page_letter, shown, icons=icons_tmp.name),
+              "raster href not a data URL": lambda: check_icons(s(data_url("png", png_bytes()), "https://x.test/a.png", page_raster), shown, icons=icons_tmp.name)}
     if prices:  # the no-price text, counts and cells are absent from the priced page: their breaks do not apply
-        for k in ("no-price text gone", "no-price section with a $", "turns left out miscounted", "availability says yes without a price", "a $ total with nothing priced"):
+        for k in ("no-price text gone", "no-price section with a $", "no-price fit shown", "turns left out miscounted", "a $ total with nothing priced"):
             breaks.pop(k)
-        breaks.update({"availability says no with a price": lambda: check_avail(re.sub(r'(<td>' + re.escape(t("avr_fit")) + r'</td><td>.*?</td><td>.*?</td><td><span class="av-)partly', r"\1no", page, flags=re.S), facts),
-                       "availability estimate count": lambda: check_avail(re.sub(r"(<td>" + re.escape(t("avr_est")) + r"</td>(?:(?!</tr>).)*?)(\d+)(" + re.escape(pf_few_mid()) + ")", lambda m: m.group(1) + str(int(m.group(2)) + 1) + m.group(3), page, count=1, flags=re.S), facts),
-                       "availability hourly count": lambda: check_avail(re.sub(r"(<td>" + re.escape(t("avr_hourly")) + r"</td>(?:(?!</tr>).)*?)(\d+)(" + re.escape(pf_few_mid()) + ")", lambda m: m.group(1) + str(int(m.group(2)) + 1) + m.group(3), page, count=1, flags=re.S), facts)})
-    else:
-        breaks["availability estimate says a weight"] = lambda: check_avail(re.sub(r"(<td>" + re.escape(t("avr_est")) + r"</td>(?:(?!</tr>).)*?)" + re.escape(t("av_noprice")), lambda m: m.group(1) + t("av_est"), page, count=1, flags=re.S), facts)
-    # platform tabs + All's conversation list: a tabbed page from the report's own builders (sec_tabs, conv_rows, conv_table), each tab rendered
-    tabs = ("all", "claude", *others)
-    secs = [f'<h2 id="sec-forecast">f</h2>' + f'<div class="pv" data-pv="all claude">{qr.meter_cards("claude", accts, fcs, {}, end)}</div>' + "".join(f'<div class="pv" data-pv="all {p}">{qr.meter_cards(p, d["accts"], d["fcs"], {}, end)}</div>' for p, d in others.items()),
-            '<h2 id="sec-today-all">d</h2>' + qr.today_all((0.0, 0.0), others, end), '<h2 id="sec-conv">c</h2>' + qr.conv_table([r for d in others.values() for r in qr.conv_rows(d)]), f'<h2 id="sec-avail">a</h2>{qr.avail_table(others)}', '<h2 id="sec-quota">q</h2>',
-            *(qr.platform_section(d, {}, RATE_S, end) for d in others.values())]
-    tpage = qr.page_html(qd, "selftest", "", '<div class="controls"></div>', "".join(f'<section data-pv="{qr.sec_tabs(x, others)}">{x}</section>' for x in secs), tabs)
-    tdoms = {k: render(tpage, f"p={k}") for k in tabs}
-    few = re.search(r'(<span class="cpct" [^>]*data-why="few"[^>]*>)([^<]*)</span>', tpage)
-    seg = re.search(r'<span class="cpct" [^>]*>[^<]*</span>', tpage).group(0)
-    t_tabs = lambda pg: check_tabs(pg, tdoms)
-    t_conv = lambda pg: check_conv(pg) + check_conv_bars(pg) + check_nosum(pg)
-    tab_good = t_tabs(tpage) + t_conv(tpage) == 0 and (few is not None or not prices)  # a few-samples cell: the priced antigravity model below $1 (no fit, no 5h weight to derive from); without prices every codex weight is usable
+    few = [(k, m) for k in ("codex", "antigravity") for m in [re.search(r'(<span class="cpct" [^>]*data-why="few"[^>]*>)([^<]*)</span>', doms[k])] if m]
+    tab_good = all(check_conv(doms[k], tab_of(page, k)) == 0 for k in ("codex", "antigravity")) and check_conv(doms["all"], few=False) + check_conv_bars(doms["all"]) + check_nosum(doms["all"] + page) == 0 and (bool(few) or not prices)  # a few-samples cell: the priced antigravity model below $1 (no fit, no 5h weight to derive from); without prices every codex weight is usable
     good = good and tab_good
-    breaks.update({"tab shows a block of another tab": lambda: t_tabs(s('<section data-pv="codex">', '<section data-pv="codex antigravity">', tpage)),
-                   "All lacks the conversation list": lambda: t_tabs(s('<section data-pv="all"><h2 id="sec-conv">', '<section data-pv="claude"><h2 id="sec-conv">', tpage)),
-                   "hash does not select the tab": lambda: check_tabs(tpage, {**tdoms, "codex": tdoms["antigravity"]}),
-                   "conversation row missing": lambda: t_conv(re.sub(r'<tr class="conv" [^>]*data-platform="codex".*?</tr>', "", tpage, count=1, flags=re.S)),
-                   "conversation $ off": lambda: t_conv(re.sub(r'(<tr class="conv" [^>]*data-usd=")[\d.]+', r"\g<1>999", tpage, count=1)),
-                   "% cell repeats an account": lambda: t_conv(s(seg, seg + t("seg_sep") + seg, tpage))})
     if few:
-        breaks.update({"few samples shows a value": lambda: t_conv(s(few.group(0), few.group(1) + "0.50 %</span>", tpage)),
-                       "few samples count off": lambda: t_conv(s(few.group(0), few.group(1) + few.group(2).replace("/", "1 /", 1) + "</span>", tpage))})
-    print(f"{'PASS' if tab_good else 'FAIL'} tabs selftest: every tab's visible headings, All's blocks, conversation rows per platform, no-%-sum and few-samples cells on the synthetic page")
-    breaks.update({"letter with a raster mark": lambda: check_icons(page_letter, doms[0][1], icons=icons_tmp.name),
-                   "raster href not a data URL": lambda: check_icons(s(data_url("png", png_bytes()), "https://x.test/a.png", page_raster), doms[0][1], icons=icons_tmp.name)})
+        fk, fm = few[0]
+        breaks.update({"few samples shows a value": lambda: check_conv(doms[fk].replace(fm.group(0), fm.group(1) + "0.50 %</span>", 1), tab_of(page, fk)),
+                       "few samples count off": lambda: check_conv(doms[fk].replace(fm.group(0), fm.group(1) + fm.group(2).replace("/", "1 /", 1) + "</span>", 1), tab_of(page, fk))})
+    print(f"{'PASS' if tab_good else 'FAIL'} tabs selftest: conversations per tab (sorted, few-samples cells), All's bars and no-%-sum on the synthetic page")
     caught = {}
     for k, fn in breaks.items():
         try:
             caught[k] = broken(fn) >= 1
-        except TypeError:  # s() returned None: the text to break is not on the page
+        except (TypeError, AttributeError):  # s() / in_table() returned None: the text to break is not on the page
             caught[k] = None
     icons_tmp.cleanup()
     ok = good and all(hand.values()) and all(caught.values())
@@ -3301,105 +3286,36 @@ def rollout_cache_selftest():
 
 
 FULL_ATTR = re.compile(r'([\w-]+)="([^"]*)"')  # attribute name kept whole (ATTR_RE strips data-)
-TAB_NO_BLOCK = {"fit": "fit", "task": "task"}  # availability row -> a platform section's block (data-block "<platform>-<name>") that a "no" cell leaves out of the tab
-
-
-def tab_expected(page, tab):
-    """What a tab shows, from the static page, in page order: control rows (ctl-*) that name the tab or no tab; h2 ids of sections whose data-pv names it; platform headings (h3.plath text) of its cards."""
-    out = [cid for cid, pv in CTL_ROW.findall(page) if not pv or tab in pv.split()]
-    for pv, body in re.findall(r'<section data-pv="([^"]*)">(.*?)</section>', page, re.S):
-        if tab not in pv.split():
-            continue
-        out += re.findall(r'<h2 id="([^"]+)"', body)[:1]
-        for ppv, inner in re.findall(r'<div class="pv" data-pv="([^"]*)">(.*?)(?=<div class="pv" |$)', body, re.S):
-            if tab in ppv.split():
-                out += [htmllib.unescape(re.sub(r"<[^>]*>", "", h)).strip() for h in re.findall(r'<h3 class="plath">(.*?)</h3>', inner, re.S)]
-    return out
-
-
-def check_tabs(page, tab_doms):
-    """Platform tabs: each tab (#p=<tab>) shows exactly the headings tab_expected names (the page stamps the visible ones in data-vis), the hash selects the tab (data-pv);
-    All holds the four All blocks only; a platform's "no" availability cell leaves its block out of the platform section. -> 1 on FAIL."""
-    bad = 0
-    for tab, dom in tab_doms.items():
-        m = re.search(r'<html[^>]*\sdata-vis="([^"]*)"', dom)
-        got = htmllib.unescape(m.group(1)).split(",") if m else []
-        cur = re.search(r'<html[^>]*\sdata-pv="([^"]*)"', dom)
-        want = tab_expected(page, tab)
-        ok = got == want and cur is not None and cur.group(1) == tab
-        bad += not ok
-        print(f"{'PASS' if ok else 'FAIL'} tab {tab}: visible {got}" + ("" if ok else f", expected {want}, data-pv {cur.group(1) if cur else None}"))
-    all_ids = [x for x in tab_expected(page, "all") if x.startswith("sec-")]
-    ok = all_ids == ["sec-forecast", "sec-today-all", "sec-conv", "sec-avail"]
-    bad += not ok
-    print(f"{'PASS' if ok else 'FAIL'} tab all: sections {all_ids}")
-    m = re.search(r'<table class="avail"[^>]*>(.*?)</table>', page, re.S)
-    heads = [plain(h) for h in re.findall(r"<th>(.*?)</th>", m.group(1), re.S)][1:] if m else []
-    for r in re.findall(r"<tr><td>(.*?)</tr>", m.group(1), re.S) if m else []:
-        cells = re.findall(r"<td>(.*?)</td>", "<td>" + r, re.S)
-        key = next((k for k in qr.AVAIL_ROWS if plain(cells[0]) == qr.t("avr_" + k)), None)
-        if key not in TAB_NO_BLOCK:
-            continue
-        for name, c in zip(heads[1:], cells[2:]):
-            p = next(k for k, v in qr.PLATFORM_NAME.items() if v == name)
-            has = f'data-block="{p}-{TAB_NO_BLOCK[key]}"' in page
-            ok = not ("av-no" in c and has)
-            bad += not ok
-            print(f"{'PASS' if ok else 'FAIL'} tab {p}: availability {key} {'no' if 'av-no' in c else 'yes/partly'}, block {'present' if has else 'absent'}")
-    return int(bool(bad))
-
-
-def fit_facts(page, p):
-    """Weights, samples and ratio model of one platform as its page shows them -> (fit {(window, owner or None, model): (w, lo, hi)}, samples {(window, model): n}, ref model or None).
-    claude: sec-fit table (weight cols 6-7, samples last) + ref_check; others: the pfit table (band3, samples) + the pspend table's model with the most $."""
+def fit_facts(page):
+    """Weights, samples and ratio model of one pool's tab as it shows them -> (fit {(window, owner or None, model): (w, lo, hi)}, samples {(window, model): n}, ref model or None): the fit table (one form, every platform) + the model table's model with the most $."""
     fit, smp = {}, {}
-    if p == "claude":
-        sec = plain(page).split('<h2 id="sec-fit"', 1)[1].split("<h2", 1)[0] if '<h2 id="sec-fit"' in page else ""
-        rows = [[htmllib.unescape(re.sub(r"<[^>]*>", "", c)) for c in re.findall(r"<td>(.*?)</td>", r, re.S)] for r in re.findall(r"<tr>(.*?)</tr>", sec, re.S)]
-        for r in rows:
-            m = LANG_RE["acct_row"].fullmatch(r[0]) if len(r) == 11 else None
-            if m and ".." in r[7]:
-                lo, hi = r[7].split("..")
-                fit[m.group(1), m.group(2), r[1]] = (float(r[6]), float(lo), float(hi))
-                if m.group(2) is None:
-                    smp[m.group(1), r[1]] = int(r[10])
-        return fit, smp, ref_check(page)
-    sec = plain(platform_sec(page, p)[1])
-    for r in cells_of(sec, "pfit"):
+    for r in cells_of(plain(page), "fit"):
         r = [htmllib.unescape(re.sub(r"<[^>]*>", "", c)) for c in r]
         m = LANG_RE["acct_row"].fullmatch(r[0])
-        w = LANG_RE["band3"].fullmatch(r[4])
-        if m and w:
-            fit[m.group(1), m.group(2), r[1]] = tuple(map(float, w.groups()))
-        if m and m.group(2) is None:
-            smp[m.group(1), r[1]] = int(r[5])
-    usd = [(htmllib.unescape(re.sub(r"<[^>]*>", "", r[0])), float(r[5])) for r in cells_of(sec, "pspend") if re.fullmatch(r"[\d.]+", r[5] or "") and r[0] != t("ps_total")]
-    return fit, smp, (min(usd, key=lambda x: (-x[1], x[0]))[0] if usd else None)
+        if not m or r[1] == t("fr_col"):
+            continue
+        if ".." in r[7]:
+            lo, hi = r[7].split("..")
+            fit[m.group(1), m.group(2), r[1]] = (float(r[6]), float(lo), float(hi))
+        if m.group(2) is None and r[10].isdigit():
+            smp[m.group(1), r[1]] = int(r[10])
+    return fit, smp, ref_check(page)
 
 
-def check_conv(page):
-    """All tab's conversation list: per platform, rows = that platform's own session list (sessn marker: count, $, MTok); sorted by $ then MTok;
-    a "few samples" cell lists, in the row's model order, every priced model of the cell's owner that resolves to no weight (resolve_check on the fit table the page shows) and has fewer than MIN_ACCT_INTERVALS samples, each with its own count; none = conv_band.
-    Owner's models: antigravity = the row's models of the owner's quota group; else every model of the row. A lacking model without a fit-table row has no count to compare: that cell is skipped. -> 1 on FAIL."""
+def check_conv(dom, page=None, few=True):
+    """A tab's conversation table (rendered rows): sorted by $ then MTok; a "few samples" cell lists, in the row's model order, every priced model of the cell's owner that resolves to no weight (resolve_check on the fit table the tab shows)
+    and has fewer than MIN_ACCT_INTERVALS samples, each with its own count; none = conv_band. Owner's models: antigravity = the row's models of the owner's quota group; else every model of the row.
+    page: the static tab whose fit table the cells read (a pool tab; None = dom itself); All skips the few cells (each pool's tab checks its own). A lacking model without a fit-table row has no count to compare: that cell is skipped. -> 1 on FAIL."""
     bad = 0
-    rows = [(dict(FULL_ATTR.findall(a)), body) for a, body in re.findall(r'<tr class="conv" ([^>]*)>(.*?)</tr>', page, re.S)]
+    rows = [(dict(FULL_ATTR.findall(a)), body) for a, body in re.findall(r'<tr class="conv" ([^>]*)>(.*?)</tr>', dom, re.S)]
     key = [(-float(a["data-usd"]), -float(a["data-mtok"])) for a, _ in rows]
     ok = key == sorted(key) and bool(rows)
     bad += not ok
     print(f"{'PASS' if ok else 'FAIL'} conversations: {len(rows)} rows, sorted by $ then MTok {key == sorted(key)}")
-    for a in re.findall(r'<i class="sessn" ([^>]*)>', page):
-        d = dict(FULL_ATTR.findall(a))
-        p = d["data-platform"]
-        mine = [r for r, _ in rows if r["data-platform"] == p]
-        usd, mt = sum(float(r["data-usd"]) for r in mine), sum(float(r["data-mtok"]) for r in mine)
-        ok = len(mine) == int(d["data-n"]) and abs(usd - float(d["data-usd"])) <= 1e-6 * len(mine) + 0.01 and abs(mt - float(d["data-mtok"])) <= 1e-6 * len(mine) + 0.01
-        bad += not ok
-        print(f"{'PASS' if ok else 'FAIL'} conversations {p}: {len(mine)} rows / {d['data-n']} sessions, ${usd:.2f} / {float(d['data-usd']):.2f}, MTok {mt:.2f} / {float(d['data-mtok']):.2f}")
-    facts = {p: fit_facts(page, p) for p in qr.PLATFORM_NAME}
+    fit, smp, ref = fit_facts(page if page is not None else dom)
     n_few = skipped = 0
-    for a, body in rows:
+    for a, body in rows if few else ():
         p = a["data-platform"]
-        fit, smp, ref = facts[p]
         tds = re.findall(r"<td>(.*?)</td>", body, re.S)
         for qq, td in zip(q.QUOTAS, tds[6:8]):
             for sa, txt in re.findall(r'<span class="cpct" ([^>]*)>(.*?)</span>', td, re.S):
@@ -3425,16 +3341,9 @@ def check_conv(page):
 
 
 def check_conv_bars(page, top=15):
-    """All tab's conversation bar chart (data-block="conv-bars") + filter total: exists in All tab and nowhere else; bars sorted by $ desc; top N + folded other (with count and $); sum of bars = sum of table rows = printed total; empty range shows clear message and no svg; each bar has platform icon, model, $ (or – when unpriced) and the table's exact 5h / 7d quota-share text. -> 1 on FAIL."""
+    """A tab's conversation bar chart (data-block="conv-bars") + filter total (page = one tab's rendered pane): bars sorted by $ desc; top N + folded other (with count and $); sum of bars = sum of table rows = printed total; empty range shows clear message and no svg; each bar has platform icon, model, $ (or – when unpriced) and the table's exact 5h / 7d quota-share text. -> 1 on FAIL."""
     bad = []
-    if '<section data-pv="' in page:
-        in_all = 'data-block="conv-bars"' in tab_body(page, "all")
-        leaked = [p for p in qr.PLATFORM_NAME if 'data-block="conv-bars"' in tab_body(page, p) or 'data-block="conv-filter"' in tab_body(page, p)]
-        if not in_all:
-            bad.append("missing in All tab")
-        if leaked:
-            bad.append(f"present in other tabs {leaked}")
-    mb = re.search(r'<div class="full" data-block="conv-bars"[^>]*>(.*?)</div>(?=<div class="full" data-block="conv")', page, re.S)
+    mb = re.search(r'<div class="full" data-block="conv-bars"[^>]*>(.*?)</div>(?=</div><div class="item" data-item="conv">)', page, re.S)
     if not mb:
         mb = re.search(r'<div class="full" data-block="conv-bars"[^>]*>.*?</svg><div class="legend">.*?</div></div>', page, re.S)
     trows = [(dict(FULL_ATTR.findall(a)), re.findall(r"<td>(.*?)</td>", body, re.S)) for a, body in re.findall(r'<tr class="conv" ([^>]*)>(.*?)</tr>', page, re.S)]
@@ -3503,11 +3412,11 @@ def check_conv_bars(page, top=15):
 
 
 def check_conv_view(dom, want_cd, want_from, want_to, want_rows, top=15):
-    """Rendered All-tab DOM for one date-filter state vs hand-derived rows [(name, platform, usd, mtok, p5, p7)]. Checks URL-restored state, active preset, inputs, bars/table/total sums, and per-row values. -> 1 on FAIL."""
+    """Rendered tab pane for one date-filter state vs hand-derived rows [(name, platform, usd, mtok, p5, p7)]. Checks URL-restored state, active preset, inputs, bars/table/total sums, and per-row values. -> 1 on FAIL."""
     bad = []
     if check_conv_bars(dom, top) != 0:
         bad.append("conv_bars")
-    mf = re.search(r'<div class="cdpick" id="conv-filter"([^>]*)>(.*?)</div>', dom, re.S)
+    mf = re.search(r'<div class="cdpick"([^>]*)>(.*?)</div>', dom, re.S)
     if not mf:
         print("FAIL conv view: filter missing")
         return 1
@@ -3537,7 +3446,7 @@ def check_conv_view(dom, want_cd, want_from, want_to, want_rows, top=15):
 
 
 def conv_filter_selftest():
-    """All-tab conversation date filter (item 4): hand-derived records over 3+ days & 2 platforms (claude + codex), presets (today/yesterday/7d/30d/all), custom range, midnight split across UTC vs PT, non-additive fallback, empty range, fold, URL fragment restore, no range controls on All; broken control per rule. -> 1 on FAIL."""
+    """Conversation date filter of a tab (All here: two pools): hand-derived records over 3+ days & 2 platforms (claude + codex), presets (today/yesterday/7d/30d/all), custom range, midnight split across UTC vs PT, non-additive fallback, empty range, fold, URL fragment restore; broken control per rule. -> 1 on FAIL."""
     ts = lambda y, m, d, H, M=0: datetime(y, m, d, H, M, tzinfo=timezone.utc).timestamp()
     now = ts(2026, 11, 25, 12, 0)  # 2026-11-25 12:00 UTC = 2026-11-25 04:00 PT
     ctx = weight_ctx({"opus": (0.50, 0.48, 0.52)}, {"opus": (0.05, 0.048, 0.052)}, {}, {}, "opus")
@@ -3565,40 +3474,44 @@ def conv_filter_selftest():
         "sess": {k: {"project": "C", "title": k, "prompt": "", "id": k} for k in ("x-span", "x-old10")},
         "ctx": weight_ctx({"gpt-6.1-sol": (0.5, 0.48, 0.52)}, {}, {}, {}, "gpt-6.1-sol", samples={"5h": {"gpt-6.1-sol": 25}, "7d": {"gpt-6.1-sol": 3}}),
     }
-    conv = qr.all_conv_rows(by_s, c_sess, sess_af, ctx, False, {"codex": cx}, c_recs)
+    c_rows = qr.conv_rows({"platform": "claude", "accts": ["A"], "recs": c_recs, "sess": c_sess, "ctx": ctx})
+    x_rows = qr.conv_rows(cx)
+    conv = sorted(c_rows + x_rows, key=lambda r: (-r["usd"], -r["mtok"]))
     # Also one non-additive conversation (Nov 25, $2) to verify non-additive fallback ("–" + title) on filtered ranges vs full text on "all"
     na_pct = [qr.Raw('<span class="cpct" data-acct="A" data-why="" data-n="" data-v="">1.00 %</span>'),
               qr.Raw('<span class="cpct" data-acct="A" data-why="" data-n="" data-v="">0.10 %</span>')]
     na_bins = [[int(ts(2026, 11, 25, 11, 0) // 3600) * 3600, 2.0, 1, 0.2, ["opus"], [["A", [1.0, "", []], [0.1, "", []]]]]]
-    conv_na = sorted(conv + [qr.conv_row("claude", ["opus"], "P", "c-nonadd", 2.0, True, 0.2, na_pct, na_bins, False, "acct", True)], key=lambda r: (-r["usd"], -r["mtok"]))
+    na_row = qr.conv_row("claude", ["opus"], "P", "c-nonadd", 2.0, True, 0.2, na_pct, na_bins, False, "acct", True)
     rows_m = [{"t": now - 3600, "acct": "A", "used5": 10, "reset5": now + 3600, "used7": 5, "reset": now + 86400},
               {"t": now, "acct": "A", "used5": 12, "reset5": now + 3600, "used7": 6, "reset": now + 86400}]
-    qd = qr.make_qdata(rows_m, now, now - 3600, ["A"], [], {}, {}, {}, {}, [], conv=qr.conv_qdata(conv, top=2))
-    tabs = ("all", "claude", "codex", "antigravity")
-    sc = " ".join(tabs[1:])
-    controls = (f'<div class="controls"><div class="ctl-row pvpick" id="ctl-pv"></div><div class="ctl-row" id="ctl-mode" data-pv="{sc}"></div>'
-                f'<div class="ctl-row" id="ctl-range5" data-pv="{sc}"></div><div class="ctl-row" id="ctl-range7" data-pv="{sc}"></div></div>')
-    body = f'<section data-pv="all"><h2 id="sec-conv">c</h2>{qr.conv_table(conv, top=2)}</section><section data-pv="claude"><h2 id="sec-quota">q</h2></section>'
-    page = qr.page_html(qd, "selftest", "", controls, body, tabs)
+
+    def conv_page(claude_rows, top):
+        """One-tab page (All over a Claude and a Codex pool) from the report's own builders: pool blocks, conv_items, controls, tab row."""
+        blocks = {k: qr.pool_block(p, rows_m, now - 3600, ["A"], [], {}, {}, {}, conv=qr.conv_qdata(rs)) for k, p, rs in (("claude:x", "claude", claude_rows), ("codex", "codex", x_rows))}
+        qd = qr.qdata_of(now, blocks, {"all": {"pools": list(blocks)}}, top=top)
+        items = qr.conv_items({"key": "all", "pools": [{"conv": claude_rows}, {"conv": x_rows}]}, top)
+        body = ('<div class="tabp" data-tab="all" data-tabi="0"><section class="sec" data-sec="sec-conv"><h2 id="t0-sec-conv" data-sec="sec-conv">c</h2><div class="convroot" data-tab="all">'
+                + "".join(qr.item_html(k, v) for k, v in items.items()) + "</div></section></div><!--tabp-->")
+        return qr.page_html(qd, "selftest", "", qr.controls_html(timezone.utc), body, [{"key": "all", "label": "All", "marks": ["claude", "openai"], "tier": ""}])
+    page = conv_page(c_rows, 2)
     few7 = few_txt(("gpt-6.1-sol", 3))
     # Hand-derived expected rows per preset/custom/timezone
     cases = [
-        ("all_utc", "p=all&tz=utc", "all", "", "", [("x-span", "codex", 14.0, 5.0, "7.00 %", few7), ("c-mid", "claude", 14.0, 1.5, "7.00 %", "0.70 %"), ("x-old10", "codex", 5.0, 1.0, "2.50 %", few7), ("c-old40", "claude", 3.0, 0.5, "1.50 %", "0.15 %")]),
-        ("today_utc", "p=all&tz=utc&cd=today", "today", "2026-11-25", "2026-11-25", [("c-mid", "claude", 14.0, 1.5, "7.00 %", "0.70 %")]),
-        ("today_pt", "p=all&tz=pt&cd=today", "today", "2026-11-25", "2026-11-25", [("c-mid", "claude", 4.0, 0.5, "2.00 %", "0.20 %")]),
-        ("yest_utc", "p=all&tz=utc&cd=yesterday", "yesterday", "2026-11-24", "2026-11-24", [("x-span", "codex", 6.0, 2.0, "3.00 %", few7)]),
-        ("yest_pt", "p=all&tz=pt&cd=yesterday", "yesterday", "2026-11-24", "2026-11-24", [("c-mid", "claude", 10.0, 1.0, "5.00 %", "0.50 %"), ("x-span", "codex", 6.0, 2.0, "3.00 %", few7)]),
-        ("7d_utc", "p=all&tz=utc&cd=7d", "7d", "2026-11-19", "2026-11-25", [("x-span", "codex", 14.0, 5.0, "7.00 %", few7), ("c-mid", "claude", 14.0, 1.5, "7.00 %", "0.70 %")]),
-        ("30d_utc", "p=all&tz=utc&cd=30d", "30d", "2026-10-27", "2026-11-25", [("x-span", "codex", 14.0, 5.0, "7.00 %", few7), ("c-mid", "claude", 14.0, 1.5, "7.00 %", "0.70 %"), ("x-old10", "codex", 5.0, 1.0, "2.50 %", few7)]),
-        ("custom_utc", "p=all&tz=utc&cd=2026-11-23..2026-11-24", "custom", "2026-11-23", "2026-11-24", [("x-span", "codex", 14.0, 5.0, "7.00 %", few7)]),
-        ("empty_utc", "p=all&tz=utc&cd=2026-11-01..2026-11-02", "custom", "2026-11-01", "2026-11-02", []),
+        ("all_utc", "tab=all&tz=utc", "all", "", "", [("x-span", "codex", 14.0, 5.0, "7.00 %", few7), ("c-mid", "claude", 14.0, 1.5, "7.00 %", "0.70 %"), ("x-old10", "codex", 5.0, 1.0, "2.50 %", few7), ("c-old40", "claude", 3.0, 0.5, "1.50 %", "0.15 %")]),
+        ("today_utc", "tab=all&tz=utc&cd=today", "today", "2026-11-25", "2026-11-25", [("c-mid", "claude", 14.0, 1.5, "7.00 %", "0.70 %")]),
+        ("today_pt", "tab=all&tz=pt&cd=today", "today", "2026-11-25", "2026-11-25", [("c-mid", "claude", 4.0, 0.5, "2.00 %", "0.20 %")]),
+        ("yest_utc", "tab=all&tz=utc&cd=yesterday", "yesterday", "2026-11-24", "2026-11-24", [("x-span", "codex", 6.0, 2.0, "3.00 %", few7)]),
+        ("yest_pt", "tab=all&tz=pt&cd=yesterday", "yesterday", "2026-11-24", "2026-11-24", [("c-mid", "claude", 10.0, 1.0, "5.00 %", "0.50 %"), ("x-span", "codex", 6.0, 2.0, "3.00 %", few7)]),
+        ("7d_utc", "tab=all&tz=utc&cd=7d", "7d", "2026-11-19", "2026-11-25", [("x-span", "codex", 14.0, 5.0, "7.00 %", few7), ("c-mid", "claude", 14.0, 1.5, "7.00 %", "0.70 %")]),
+        ("30d_utc", "tab=all&tz=utc&cd=30d", "30d", "2026-10-27", "2026-11-25", [("x-span", "codex", 14.0, 5.0, "7.00 %", few7), ("c-mid", "claude", 14.0, 1.5, "7.00 %", "0.70 %"), ("x-old10", "codex", 5.0, 1.0, "2.50 %", few7)]),
+        ("custom_utc", "tab=all&tz=utc&cd=2026-11-23..2026-11-24", "custom", "2026-11-23", "2026-11-24", [("x-span", "codex", 14.0, 5.0, "7.00 %", few7)]),
+        ("empty_utc", "tab=all&tz=utc&cd=2026-11-01..2026-11-02", "custom", "2026-11-01", "2026-11-02", []),
     ]
     doms = {k: render(page, frag) for k, frag, *_ in cases}
     ok_cases = {k: check_conv_view(doms[k], cd, a, b, want, top=2) == 0 for k, _, cd, a, b, want in cases}
     # Non-additive check: "–" with title on filtered range, full % on "all"
-    page_na = qr.page_html(qr.make_qdata(rows_m, now, now - 3600, ["A"], [], {}, {}, {}, {}, [], conv=qr.conv_qdata(conv_na, top=15)), "selftest", "", controls,
-                           f'<section data-pv="all"><h2 id="sec-conv">c</h2>{qr.conv_table(conv_na, top=15)}</section>', tabs)
-    d_na = render(page_na, "p=all&tz=utc&cd=today")
+    page_na = conv_page(c_rows + [na_row], 15)
+    d_na = render(page_na, "tab=all&tz=utc&cd=today")
     ok_na = (check_conv_view(d_na, "today", "2026-11-25", "2026-11-25", [("c-mid", "claude", 14.0, 1.5, "7.00 %", "0.70 %"), ("c-nonadd", "claude", 2.0, 0.2, "–", "–")], top=15) == 0
              and f'title="{qr.t("conv_nonadd")}"' in d_na)
     ok_ctl = controls_check(page) == 0
@@ -3610,8 +3523,8 @@ def conv_filter_selftest():
         "total_mismatch": lambda: check_conv_bars(doms["30d_utc"].replace('$33.00', '$99.00', 1), top=2),
         "empty_blank_svg": lambda: check_conv_bars(doms["empty_utc"].replace(qr.t("conv_empty"), "<svg></svg>", 1), top=2),
         "frag_not_restored": lambda: check_conv_view(doms["custom_utc"].replace('value="2026-11-23"', 'value="2026-11-25"', 1), "custom", "2026-11-23", "2026-11-24", cases[7][5], top=2),
-        "range_ctl_on_all": lambda: controls_check(page.replace(f'id="ctl-range5" data-pv="{sc}"', f'id="ctl-range5" data-pv="{sc} all"', 1)),
-        "filter_leaked": lambda: check_conv_bars(page.replace('<section data-pv="all">', '<section data-pv="all claude">', 1), top=2),
+        "range_ctl_scoped": lambda: controls_check(page.replace('id="ctl-range5"', 'id="ctl-range5" data-pv="all"', 1)),
+        "filter_missing": lambda: check_conv_view(re.sub(r'<div class="cdpick".*?</div>', "", doms["all_utc"], count=1, flags=re.S), "all", "", "", cases[0][5], top=2),
         "nonadd_shows_pct": lambda: check_conv_view(d_na.replace('<td><span class="cpct" data-acct="" data-why="nonadd" data-n="" data-v="" title="' + qr.t("conv_nonadd") + '">–</span></td>', '<td>1.00 %</td>', 1),
                                                     "today", "2026-11-25", "2026-11-25", [("c-mid", "claude", 14.0, 1.5, "7.00 %", "0.70 %"), ("c-nonadd", "claude", 2.0, 0.2, "–", "–")], top=15),
     }
@@ -3622,7 +3535,7 @@ def conv_filter_selftest():
 
 
 def conv_bars_selftest():
-    """All-tab conversation bar chart selftest: All-only tab placement, sorted by $ desc, top-15 fold + count + $, sum = table's, no-price and no-percentage conversations, and broken controls for each. -> 1 on FAIL."""
+    """Conversation bar chart selftest (static items of one tab): sorted by $ desc, top-15 fold + count + $, sum = table's, no-price and no-percentage conversations, and broken controls for each. -> 1 on FAIL."""
     pct_span = lambda ac, txt, why="": qr.Raw(f'<span class="cpct" data-acct="{ac}" data-why="{why}" data-n="" data-v="">{txt}</span>')
     # Case A: 18 conversations across all 3 platforms (tests default top=15 fold with non-zero other $, plus a priced conversation with no %)
     rows_a = []
@@ -3641,16 +3554,16 @@ def conv_bars_selftest():
         qr.conv_row("codex", ["gpt-6-luna"], "p", "no-pct", 3.5, True, 1.5, [pct_span("codex", few_txt(("gpt-6-luna", 3)), "few"), pct_span("codex", few_txt(("gpt-6-luna", 1)), "few")]),
         qr.conv_row("antigravity", ["gemini-4-neon"], "p", "no-price", 0.0, False, 4.0, [pct_span("Gemini Models", t("conv_unp"), "unp"), pct_span("Gemini Models", t("conv_unp"), "unp")]),
     ]
-    wrap = lambda inner, pv="all": f'<section data-pv="{pv}"><h2 id="sec-conv">c</h2>{inner}</section><section data-pv="claude"><h2 id="sec-quota">q</h2></section>'
-    pa, pb = wrap(qr.conv_table(rows_a)), wrap(qr.conv_table(rows_b))
+    wrap = lambda rows, bars=True: (qr.item_html("conv-filter", qr.ok(qr.conv_filter_html(rows))) + (qr.item_html("conv-bars", qr.ok(qr.conv_bars(rows))) if bars else "")
+                                    + qr.item_html("conv", qr.ok(qr.conv_table(rows, static=True))))
+    pa, pb = wrap(rows_a), wrap(rows_b)
     ok_a, ok_b = check_conv_bars(pa) == 0, check_conv_bars(pb) == 0
     # Broken controls for every assertion
     swap_hits = list(re.finditer(r'(<use href="#ic-\w+"[^>]*/>)<text class="lb"[^>]*>.*?</text><rect class="[^"]+"[^>]*/>'
                                  r'<text class="val"[^>]*>.*?</text><rect class="hit" [^>]*data-bar="conv"[^>]*/>', pa, re.S))
     swapped = pa[:swap_hits[0].start()] + swap_hits[1].group(0) + swap_hits[0].group(0) + pa[swap_hits[1].end():]
     breaks = {
-        "missing_all": lambda: check_conv_bars(wrap(qr.conv_table(rows_a), pv="claude")),
-        "leaked_tab": lambda: check_conv_bars(wrap(qr.conv_table(rows_a), pv="all claude")),
+        "bars_missing": lambda: check_conv_bars(wrap(rows_a, bars=False)),
         "unsorted": lambda: check_conv_bars(swapped),
         "fold_count": lambda: check_conv_bars(pa.replace('data-bar="other" data-platform="" data-usd="12.000000" data-priced="1" data-models="" data-n="3"',
                                                          'data-bar="other" data-platform="" data-usd="12.000000" data-priced="1" data-models="" data-n="4"', 1)),
@@ -3828,137 +3741,261 @@ def check_nosum(page):
     return int(bool(bad))
 
 
-def report_pages(raw):
-    """Report file -> {plan key: page HTML} of its tabs (quota_report.report_html: one iframe srcdoc per pane); {} for a single page."""
-    return {htmllib.unescape(k): htmllib.unescape(v) for k, v in re.findall(r'<div class="pane" data-plan="([^"]*)"><iframe title="[^"]*" srcdoc="([^"]*)"></iframe></div>', raw)}
+SECTION_IDS = ("sec-meters", "sec-today", "sec-conv", "sec-quota", "sec-hourly", "sec-tod", "sec-stack", "sec-forecast", "sec-models", "sec-owners", "sec-sess", "sec-fit", "sec-tok", "sec-extra", "sec-series", "sec-machines", "sec-methods")  # from the plan's section table, not imported
+SECTION_ITEMS = {"sec-meters": ("meters",), "sec-today": ("today", "split", "dpp"), "sec-conv": ("conv-filter", "conv-bars", "conv"), "sec-quota": ("quota",), "sec-hourly": ("hourly",), "sec-tod": ("tod",),
+                 "sec-stack": ("stack-mtok", "stack-usd", "stack-est"), "sec-forecast": ("forecast",), "sec-models": ("model-bars", "model-table", "model-hours"), "sec-owners": ("owners",), "sec-sess": ("sess-bars", "sess-table", "tasks"),
+                 "sec-fit": ("fit-dots", "fit-table", "free", "unpriced"), "sec-tok": ("tok",), "sec-extra": ("extra",), "sec-series": ("series", "excluded"), "sec-machines": ("machines",), "sec-methods": ("methods", "prices")}
+CHECK_CAPS = {"claude": {"kinds", "machines", "extra"}, "codex": {"kinds", "free", "unpriced"}, "antigravity": {"kinds", "extra", "unpriced"}}  # what each source can ever produce (the plan's "cannot when" column), written here
+PLAN_TIERS = ("max20x", "max5x", "pro")  # tab order of Claude plans, from the manager's D1 (All, Claude Max 5x, Claude Pro, Codex, Antigravity)
+ALL_POOLS_CANNOT = {"stack-est", "model-bars"}  # a % summed over a pool's models: never across pools
 
 
-def check_report_shell(raw, pages):
-    """The file around the tabs: one radio + one label per pane in the same order, every key a plan of the log, a Claude mark on every label, no external reference outside the panes. -> 1 on FAIL."""
-    keys = list(pages)
-    radios = [htmllib.unescape(v) for v in re.findall(r'<input type="radio" name="plan" id="pl-\d+" class="pl-in" value="([^"]*)"', raw)]
-    labels = re.findall(r'<label for="pl-\d+" data-plan="([^"]*)">(.*?)</label>', raw, re.S)
-    shell = re.sub(r'srcdoc="[^"]*"', "", raw)
-    external = re.findall(r'(?:src|href)="(?!#|data:)[^"]{0,60}', shell)
-    log_plans = set(q.by_plan(q.load_samples(0), q.policies()))
-    ok = (radios == keys == [htmllib.unescape(k) for k, _ in labels] and all(MARKS_RE.findall(b) == ["claude"] for _, b in labels) and not external and set(keys) <= log_plans
-          and all(f'data-plan="{htmllib.escape(k)}"' in pg for k, pg in pages.items()))
-    print(f"{'PASS' if ok else 'FAIL'} report tabs: {len(keys)} panes, radios {len(radios)}, labels {len(labels)}, external references {len(external)}, keys not in the log {sorted(set(keys) - log_plans)}")
+def plan_label_check(plan):
+    m = re.fullmatch(r"([a-z]+)(\d+x)", plan)
+    return f"{m.group(1).capitalize()} {m.group(2)}" if m else plan.capitalize()
+
+
+def tabs_expected():
+    """Tab row from the log and accounts.json, re-derived here: All; a tab per Claude plan with a sample (tiers in PLAN_TIERS order, other plans by name, unknown plans last as "unknown plan n"); Codex and Antigravity when they have a reading. -> [(key, label text)]."""
+    pol = q.policies()
+    plans = list(q.by_plan(q.load_samples(0), pol))
+    unknown = lambda k: k.startswith("unknown-") and q.plan_of(pol, k[len("unknown-"):]) is None
+    plans.sort(key=lambda k: (unknown(k), PLAN_TIERS.index(k) if k in PLAN_TIERS else len(PLAN_TIERS), k))
+    out, n = [("all", t("tab_all"))], 0
+    for k in plans:
+        if unknown(k):
+            n += 1
+        out.append((f"claude:{k}", t("tab_plan", p="Claude", tier=t("tab_unknown", n=n) if unknown(k) else plan_label_check(k))))
+    out += [(p, qr.PLATFORM_NAME[p]) for p in ("codex", "antigravity") if q.load_meters(p)]
+    return out
+
+
+def check_shell(page):
+    """The page around the tabs: one document (no iframe, no srcdoc), the tab row = tabs_expected (keys and label text), each label with its platform mark(s), nothing loaded from outside the page. -> 1 on FAIL."""
+    labels = [(htmllib.unescape(k), plain(b)) for k, b in re.findall(r'<label for="tb-\d+" data-tab="([^"]*)">(.*?)</label>', page, re.S)]
+    got = [(k, htmllib.unescape(re.sub(r"<[^>]*>", "", b)).strip()) for k, b in labels]
+    want = tabs_expected()
+    marks = all(MARKS_RE.findall(b) == ([HEAD_MARK[k.split(":")[0]]] if k != "all" else MARKS_RE.findall(b)) and MARKS_RE.findall(b) for k, b in re.findall(r'<label for="tb-\d+" data-tab="([^"]*)">(.*?)</label>', page, re.S))
+    external = re.findall(r'(?:src|href)="(?!#|data:)[^"]{0,60}', page)
+    frames = "<iframe" in page or "srcdoc=" in page
+    ok = got == want and marks and not external and not frames
+    print(f"{'PASS' if ok else 'FAIL'} page shell: tabs {got}" + ("" if got == want else f", expected {want}") + f"; label marks {marks}; external references {len(external)}; iframes {frames}")
     return int(not ok)
 
 
-def check_page(f):
-    """Every real-log check of one plan's page (a file path; the report's tab saved apart). -> failures."""
-    raw = open(f, encoding="utf-8").read()
-    ml = re.search(r'<html lang="([^"]*)">', raw)
-    set_lang(ml.group(1) if ml else "")
-    s = plain(only(raw, q.DEFAULT_PLATFORM))  # the claude view, marks stripped; the other platforms are checked on raw (check_platform), the marks by check_icons
-    bad, doms = 0, []
-    # sections located by id (sec-*), never by visible prose: the page text is localized (quota_report.T)
-    def sec(sid):  # the sec-hourly h2 carries data-accts, so match the opening tag by regex
-        m = re.search(rf'<h2 id="{sid}"[^>]*>', s)
-        return s[m.end():].split("<h2", 1)[0] if m else ""
-    if not ml or ml.group(1) != qr.LANG:  # a lang without a string table of its own was checked against English
-        print(f"FAIL html lang {ml.group(1) if ml else None!r} has no string table (shipped: {', '.join(qr.strings.LANGS)})")
-        bad += 1
-    h = sec("sec-hourly")
-    pm = re.search(r'<span class="plans" data-plan="([^"]*)"', s)  # one page per plan: every claude figure is re-derived from that plan's rows
-    rows_real = q.by_plan(q.load_samples(0), q.policies()).get(htmllib.unescape(pm.group(1)) if pm else None, [])
-    if not rows_real:
-        print(f"FAIL {f}: no data-plan marker, or no sample of that plan in the log")
-        return 1
-    n_gen = int(re.search(tmpl_re("gen", n=r"(\d+)"), s).group(1))  # t("gen"): rows the report read; the sampler appends while this runs
-    since = next(r["t"] for r in rows_real if r.get("used5") is not None)  # as quota_report.build (no --since)
-    rows_rep = [r for r in rows_real if r["t"] >= since][:n_gen]
-    qd = json.loads(re.search(r'<script type="application/json" id="qdata">(.*?)</script>', s, re.S).group(1)) if 'id="qdata"' in s else {}  # "<\/" is a valid JSON escape
-    hm = re.search(r'<h2 id="sec-hourly" data-accts="([^"]*)"', s)
-    accts = hm.group(1).split(",") if hm and hm.group(1) else []
-    dom = ""
-    ends = fc_ends(s)
-    # every hourly point starts at minute 00 (qdata; the page script draws the points and their tooltips, so the data is the check)
-    starts = [datetime.fromtimestamp(p[0]).minute for ch in qd.get("hourly", {}).values() for d in ch.values() for p in d["pts"]]
+def pool_expect(pb, now, platform):
+    """Expected state per item of one pool from its own data block (qdata): "ok" | ("cannot", why) | ("few", unit) | None (not re-derived: any state passes its form check)."""
+    conv, caps = pb["conv"], CHECK_CAPS[platform]
+    recs = bool(conv)
+    priced = any(r["priced"] for r in conv)
+    mid = datetime.fromtimestamp(now).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+    today = any(bn[0] >= int(mid // 3600) * 3600 for r in conv for bn in r["bins"] or ())
+    hours = max((sum(len(d["pts"]) for d in pb["hourly"].get(g, {}).values()) for g in q.QUOTAS), default=0)
+    ser = sum(len(d["pts"]) for d in pb["hourly"].get("5h", {}).values())
+    few = lambda unit, cond: ("few", unit) if cond else "ok"
+    noprice = ("cannot", "why_noprice")
+    e = {"meters": few("u_readings", not pb["accts"]), "today": few("u_records", not today), "split": few("u_records", not recs) if "kinds" in caps else ("cannot", "why_nokinds"),
+         "dpp": noprice if not priced else None, "conv-filter": "ok", "conv-bars": few("u_records", not recs), "conv": few("u_records", not recs), "quota": few("u_readings", not pb["accts"]),
+         "hourly": noprice if not priced else few("u_hours", hours < TREND_MIN_PTS), "stack-mtok": few("u_records", not recs), "forecast": few("u_readings", not pb["fc"]),
+         "model-table": few("u_records", not recs), "model-hours": few("u_hours", not recs), "owners": "ok" if pb["accts"] or recs else ("few", "u_readings"),
+         "sess-bars": few("u_records", not recs), "sess-table": few("u_records", not recs), "tasks": None, "fit-dots": noprice if not priced else None, "fit-table": noprice if not priced else "ok",
+         "free": "ok" if "free" in caps else ("cannot", "why_nofree"), "unpriced": "ok" if "unpriced" in caps else ("cannot", "why_allpriced"), "tok": few("u_records", not recs),
+         "series": noprice if not priced else few("u_hours", not ser), "excluded": noprice if not priced else "ok", "machines": (few("u_readings", not pb["accts"]) if "machines" in caps else ("cannot", "why_local_only")), "methods": "ok", "prices": "ok",
+         "extra": "ok" if "extra" in caps else None}
+    e["tod"] = e["hourly"]
+    e["stack-usd"] = e["stack-mtok"] if e["stack-mtok"] != "ok" else noprice if not priced else "ok"
+    e["stack-est"] = e["stack-usd"]
+    e["model-bars"] = noprice if not priced else few("u_records", not pb["models"])
+    return e
+
+
+def all_expect(per):
+    """All's expected state of one item from its pools' (quota_report.per_pool rule, re-stated): content if any pool has content; else the first few; else the first cannot. None in a pool -> None."""
+    if any(x is None for x in per):
+        return None
+    if "ok" in per:
+        return "ok"
+    return next((x for x in per if x[0] == "few"), per[0] if per else None)
+
+
+def check_sections(page):
+    """Every tab (static page): the section ids = SECTION_IDS in order, minus sec-extra exactly where no pool of the tab has CHECK_CAPS extra; per section the same item list in every tab; each item content xor one empty state
+    whose text is its key's ("cannot" with a reason, "few" with n of k and a unit), expected from the pool's own data (pool_expect; All: all_expect, ALL_POOLS_CANNOT -> cannot why_pools). -> 1 on FAIL."""
+    qd = qdata_of(page)
+    bad, n_items, n_empty = [], 0, collections.Counter()
+    for key, html_ in page_tabs(page):
+        pks = qd["tabs"][key]["pools"]
+        plats = [qd["pools"][k]["platform"] for k in pks]
+        want_ids = [s for s in SECTION_IDS if s != "sec-extra" or any("extra" in CHECK_CAPS[p] for p in plats)]
+        ids = re.findall(r'<section class="sec" data-sec="([\w-]+)"><h2 id="[^"]*" data-sec="\1">', html_)
+        if ids != want_ids:
+            bad.append(f"tab {key}: sections {ids}, expected {want_ids}")
+            continue
+        exp = [pool_expect(qd["pools"][k], qd["now"], qd["pools"][k]["platform"]) for k in pks]
+        for sid in ids:
+            its = items_of(sec_of(html_, sid))
+            if [n for n, _ in its] != list(SECTION_ITEMS[sid]):
+                bad.append(f"tab {key} {sid}: items {[n for n, _ in its]}, expected {list(SECTION_ITEMS[sid])}")
+                continue
+            for name, h in its:
+                n_items += 1
+                st = item_state(h)
+                if key == "all" and name in ALL_POOLS_CANNOT:
+                    want = ("cannot", "why_pools")
+                else:
+                    per = [e[name] for e in exp if not (name == "extra" and e[name] is None)]
+                    want = all_expect(per) if key == "all" else per[0] if per else None
+                if st[0] == "mixed":
+                    bad.append(f"tab {key} {name}: content and an empty state together")
+                    continue
+                if st[0] != "ok":
+                    n_empty[st[0]] += 1
+                    txt = t("empty_cannot", why=t(st[1])) if st[0] == "cannot" else t("empty_few", n=st[2], k=st[3], unit=t(st[1])) if st[2] is not None and st[1] in qr.T else None
+                    if txt is None or st[4] != txt or (st[0] == "few" and st[2] >= st[3]):
+                        bad.append(f"tab {key} {name}: empty text {st[4]!r} does not say its reason / count")
+                got = "ok" if st[0] == "ok" else st[:2]
+                if want is not None and got != want:
+                    bad.append(f"tab {key} {name}: {got}, expected {want}")
+    for b in bad[:10]:
+        print("FAIL sections " + b)
+    print(f"{'FAIL' if bad else 'PASS'} sections: {len(page_tabs(page))} tabs, {n_items} items, the same section and item list in each; empty states {dict(n_empty)} where the data says; {len(bad)} wrong")
+    return int(bool(bad))
+
+
+def check_union(page, doms):
+    """All = the union of the pool tabs: its rendered conversation rows = the multiset of every pool tab's rows; today's priced $ = the sum of the pool tabs' tiles; its owner cards = every pool tab's owners. doms {tab key: rendered pane}. -> 1 on FAIL."""
+    conv = lambda d: sorted((htmllib.unescape(re.sub(r"<[^>]*>", "", re.findall(r"<td>(.*?)</td>", b, re.S)[3])), dict(FULL_ATTR.findall(a))["data-platform"], dict(FULL_ATTR.findall(a))["data-usd"]) for a, b in re.findall(r'<tr class="conv" ([^>]*)>(.*?)</tr>', d, re.S))
+    owners = lambda h: sorted(re.findall(r'<div class="acc" data-block="acct-head" data-platform="(\w+)" data-scope="acct" data-acct="([^"]*)"', h))
+    today = lambda h: sum(float(x) for x in re.findall(r'class="tile ptoday" data-n="\d+" data-usd="([\d.]+)"', h))
+    static = dict(page_tabs(page))
+    pools = [k for k in static if k != "all"]
+    c_all, c_sum = conv(doms["all"]), sorted(x for k in pools for x in conv(doms[k]))
+    o_all, o_sum = owners(static["all"]), sorted(x for k in pools for x in owners(static[k]))
+    d_all, d_sum = today(static["all"]), sum(today(static[k]) for k in pools)
+    ok = c_all == c_sum and o_all == o_sum and abs(d_all - d_sum) <= 1e-3
+    print(f"{'PASS' if ok else 'FAIL'} All = union of the pool tabs: conversations {len(c_all)} / {len(c_sum)}, owners {len(o_all)} / {len(o_sum)}, today ${d_all:.2f} / ${d_sum:.2f}")
+    return int(not ok)
+
+
+def pool_attrs(html_):
+    """data-* of a pool tab's pool block (quota_report.quota_item): rows / recs read, owners, since."""
+    m = re.search(r'<div class="pool" ([^>]*)>', html_)
+    return {k: htmllib.unescape(v) for k, v in ATTR_RE.findall(m.group(1))} if m else {}
+
+
+def tab_view(page, key):
+    """The page with every other tab's pane emptied: what one tab shows, head and scripts included."""
+    return TAB_RE.sub(lambda m: m.group(0) if htmllib.unescape(m.group(1)) == key else "", page)
+
+
+def render_tab(f, key, frag=""):
+    """Rendered pane of one tab (#tab=<key>: the page script draws that tab's charts only)."""
+    return tab_of(render(f, "&".join(x for x in (f"tab={key}", frag) if x)), key)
+
+
+def check_claude_tab(f, raw, key, page, qd, by_plan):
+    """Every real-log check of one Claude pool's tab (page = its static pane): rows re-read from the log for its plan; charts in two views + UTC; forecast, estimates, mode, Fable, tiles, conversations, bars, accounts, fit headline, machines. -> (failures, default DOM pane)."""
+    pa = pool_attrs(page)
+    rows_real = by_plan.get(key.split(":", 1)[1], [])
+    if not rows_real or not pa:
+        print(f"FAIL tab {key}: no pool block, or no sample of that plan in the log")
+        return 1, ""
+    since = next(r["t"] for r in rows_real if r.get("used5") is not None)  # as quota_pool.plan_since (no --since)
+    rows_rep = [r for r in rows_real if r["t"] >= since][:int(pa["rows"])]  # the rows the report read; the sampler appends while this runs
+    s, pq = plain(page), pool_qd(qd, key)
+    accts, now_t = pq["accts"], qd["now"]
+    bad = 0
+    starts = [datetime.fromtimestamp(p[0]).minute for ch in pq["hourly"].values() for d in ch.values() for p in d["pts"]]  # every hourly point starts at minute 00
     off = [m for m in starts if m != 0]
-    ok = bool(starts) and not off
+    ok = not off
     bad += not ok
     print(f"{'PASS' if ok else 'FAIL'} hourly points: {len(starts)} hours in qdata, {len(off)} not at minute 00")
-    now_t = qd.get("now", 0)
-    bad += check_trend_fit(qd)  # hourly trend: kernel sums re-derived from qdata (view-independent)
+    bad += check_trend_fit(pq)
+    ends = fc_ends(s)
+    dom_default = ""
     for frag in ("", "r5=all&r7=all"):  # default view, then every sample
-        doms.append((f"#{frag or 'default'}", render(f, "&".join(x for x in ("p=claude", frag) if x))))  # a hidden tab draws nothing at width: each platform is checked in its own tab
-        dom = only(doms[-1][1], q.DEFAULT_PLATFORM)
+        dom = render_tab(f, key, frag)
         slots = slot_list(dom)
         print(f"view #{frag or 'default'}:")
-        bad += check_slots(slots, accts, now_t, qd)  # each slot re-derived from its own data-n / data-trend and its stamp (imported predicates)
-        bad += check_marks(dom, qd, f"#{frag or 'default'}")  # flag counts and legend marks per chart, from the real qdata
-        bad += check_hourly_axis(dom, qd, f"#{frag or 'default'}")  # hourly y max / off-scale / readability, from the real qdata
-        bad += check_fc_stamps(dom, ends, now_t, None, f"#{frag or 'default'}")[0]
+        bad += check_slots(slots, accts, now_t, pq, slot_ids=SLOT_IDS if 'data-slot="over-5h"' in page else ())
+        bad += check_marks(dom, pq, f"#{frag or 'default'}") + check_hourly_axis(dom, pq, f"#{frag or 'default'}") + check_fc_stamps(dom, ends, now_t, None, f"#{frag or 'default'}")[0]
         if not frag:
-            bad += check_ranges(slots, rows_rep, qd.get("now", 0), ends)
+            bad += check_ranges(slots, rows_rep, now_t, ends)
             dom_default = dom
-    bad += check_fc_stamps(only(render(f, "p=claude&tz=utc"), q.DEFAULT_PLATFORM), ends, now_t, timezone.utc, "#tz=utc")[0]  # run-out labels follow the page time zone
+    bad += check_fc_stamps(render_tab(f, key, "tz=utc"), ends, now_t, timezone.utc, "#tz=utc")[0]  # run-out labels follow the page time zone
     bad += check_forecast(s, rows_rep)
     ref = ref_check(s)
-    bad += check_est(sec("sec-fit"), s, ref)
-    bad += check_mode(s, fit_rows(sec("sec-fit")), ref)
-    m_ac = re.search(r'<table class="accts"[^>]*>.*?</table>', s, re.S)  # the accounts table sits beside the model table (sec-permodel)
-    ac = m_ac.group(0) if m_ac else ""
+    bad += check_est(sec_of(s, "sec-fit"), s, ref)
+    bad += check_mode(plain(tab_view(raw, key)), fit_rows(sec_of(s, "sec-fit")), ref)
+    ac = (re.search(r'<table class="accts"[^>]*>.*?</table>', s, re.S) or re.match("", "")).group(0)
     na_rows = len(re.findall(r"<tr><td>", ac)) - 1  # minus the total row
-    pol = q.policies()  # accounts.json: the policy names are the owner's (catch-up, pace, burn, ...), not a fixed set
-    pols = {a: q.policy_of(pol, a) for a in accts}
+    pols = {a: q.policy_of(q.policies(), a) for a in accts}  # accounts.json: the policy names are the owner's, not a fixed set
     ok = na_rows >= len(accts) and all(f"<td>{p}</td>" in ac for p in pols.values())
     bad += not ok
     print(f"{'PASS' if ok else 'FAIL'} accounts table: {na_rows} account rows, policies shown {sorted(set(pols.values()))}")
-    if ".now{pointer-events:none}" not in s:
+    bad += check_spans(rows_real)
+    bad += check_fable(s, sec_of(s, "sec-fit") + sec_of(s, "sec-extra"), dom_default, sec_of(s, "sec-methods"), rows_rep)
+    bad += check_tiles(page, q.DEFAULT_PLATFORM, rows_rep, now_t)
+    bad += check_conv(dom_default, page) + check_conv_bars(dom_default)
+    bad += check_bars(dom_default, bars_expected(s), "#default") if 'class="mbox"' in page else 0
+    # $/% headline + fit table: 1 / the reference model's pooled 5h weight; 100 % = 100 x $/% (derived, not stored); no 5h row -> the headline's few state
+    m = re.search(rf"<tr><td>5h</td><td>{re.escape(ref or '-')}</td><td>([\d.]+)</td><td>[\d.]+</td><td>[^<]+</td><td>(\d+)</td>", sec_of(s, "sec-fit"))
+    tile = re.search(r'<div class="tile dpp" data-model="([^"]*)" data-w="([\d.]+)"><div class="k">[^<]*</div><div class="v">\$([\d.]+)</div>', s)
+    few = re.search(r'data-item="dpp"><div class="frame"><div class="empty" data-empty="few"', s) is not None
+    ok = (bool(m) and abs(100 * float(m.group(1)) - int(m.group(2))) <= 1 and tile is not None and tile.group(1) == ref and tile.group(3) == m.group(1)) or (m is None and few)
+    bad += not ok
+    print(f"{'PASS' if ok else 'FAIL'} fit headline: 5h {ref} $/% {m.group(1) if m else '-'}, 100 % = ${m.group(2) if m else '-'}, tile {tile.group(3) if tile else ('few' if few else '-')}")
+    ms = sec_of(s, "sec-machines")
+    nrow = len(re.findall(r"<tr><td>", ms))
+    machines = list(dict.fromkeys(m for m, _ in q.usage_roots()))  # one row per machine (local = every local config root, + every import dir); imports added after generation make this FAIL until regenerated
+    ok = nrow == len(machines)
+    bad += not ok
+    print(f"{'PASS' if ok else 'FAIL'} machines: {nrow} rows for {len(machines)} machines ({len(q.usage_roots())} roots), stale warning {'shown' if 'machines-stale' in ms else 'none'}")
+    return bad, dom_default
+
+
+def check_page(f):
+    """Every real-log check of one report page (a file path): shell, controls, sections per tab; each pool tab's own checks (Claude: check_claude_tab; others: check_platform against their sources); All = union; marks, layout. -> failures."""
+    raw = open(f, encoding="utf-8").read()
+    ml = re.search(r'<html lang="([^"]*)">', raw)
+    set_lang(ml.group(1) if ml else "")
+    bad = 0
+    if not ml or ml.group(1) != qr.LANG:  # a lang without a string table of its own was checked against English
+        print(f"FAIL html lang {ml.group(1) if ml else None!r} has no string table (shipped: {', '.join(qr.strings.LANGS)})")
+        bad += 1
+    if ".now{pointer-events:none}" not in raw:
         print("FAIL css: .now does not disable pointer events (marker would cover hit targets)")
         bad += 1
-    bad += check_spans(rows_real)
-    bad += check_fable(s, sec("sec-fit"), dom_default, sec("sec-methods"), rows_rep)
-    plat_accts, facts = {q.DEFAULT_PLATFORM: accts}, {}
-    tab_doms = {q.DEFAULT_PLATFORM: doms[0][1]}
-    bad += check_tiles(raw, q.DEFAULT_PLATFORM, rows_rep, now_t)
-    for p in q.PLATFORMS + q.WINDOW_PLATFORMS:
-        if p == q.DEFAULT_PLATFORM:
+    qd = qdata_of(raw)
+    bad += check_shell(raw) + controls_check(raw) + check_sections(raw)
+    by_plan = q.by_plan(q.load_samples(0), q.policies())
+    doms, pool_accts = {}, {}
+    for key, page in page_tabs(raw):
+        if key == "all":
             continue
-        head, _ = platform_sec(raw, p)
-        rows_p = q.load_meters(p)[:int(head.get("rows", 0))]  # the rows the report read; the sampler appends while this runs
-        plat_accts[p] = qr.accounts(rows_p)
-        truth = (*codex_truth(now_t), 0) if p == "codex" else t3_truth(now_t)
+        print(f"== tab {key}")
+        pq = pool_qd(qd, key)
+        p = pq["platform"]
+        pool_accts[key] = pq["accts"]
+        if p == q.DEFAULT_PLATFORM:
+            b, doms[key] = check_claude_tab(f, raw, key, page, qd, by_plan)
+            bad += b
+            continue
+        rows_p = q.load_meters(p)[:int(pool_attrs(page).get("rows", 0))]  # the rows the report read
+        pdoms = [(tag, render_tab(f, key, frag)) for tag, frag in (("#default", ""), ("#r5=all&r7=all", "r5=all&r7=all"))]
+        doms[key] = pdoms[0][1]
+        truth = (*codex_truth(qd["now"]), 0) if p == "codex" else t3_truth(qd["now"])
         if truth is None:  # no T3 database: this platform's truth checks have nothing to compare with
             print(f"SKIP {p} truth checks: no T3 database at {q.T3_DB}")
             continue
-        facts[p] = any(r[3] is not None for r in truth[0])
-        pdoms = [(tag, render(f, "&".join(x for x in (f"p={p}", frag) if x))) for tag, frag in (("#default", ""), ("#r5=all&r7=all", "r5=all&r7=all"))]
-        tab_doms[p] = pdoms[0][1]
-        bad += check_platform(raw, pdoms, qd, p, rows_p, truth)
-    bad += check_avail(raw, facts)
-    tab_doms["all"] = render(f, "p=all")
-    bad += check_tabs(raw, tab_doms)
-    bad += check_conv(raw) + check_conv_bars(raw) + check_nosum(raw)
-    shown = only(doms[0][1], q.DEFAULT_PLATFORM) + "".join(re.sub(r'<div class="mbox" [^>]*>', "", only(d, p)) for p, d in tab_doms.items() if p not in ("all", q.DEFAULT_PLATFORM))  # every chart measured in its own tab (the model bars are claude's)
+        bad += check_platform(page, pdoms, pq, p, rows_p, truth) + check_conv(pdoms[0][1], page) + check_conv_bars(pdoms[0][1])
+    print("== tab all")
+    full = render(f, "tab=all")
+    doms["all"] = tab_of(full, "all")
+    bad += check_union(raw, doms) + check_conv(doms["all"], few=False) + check_conv_bars(doms["all"]) + check_nosum(doms["all"] + raw)
+    shown = (re.match(r"(?:<!DOCTYPE[^>]*>)?\s*<html[^>]*>", full, re.I) or re.match("", "")).group(0) + "".join(doms.values())  # each tab's own render; the html tag carries the page-wide data-details stamp
     bad += check_icons(raw, shown)
-    bad += check_layout(raw, accts, shown, plat_accts)  # block scope / placement, details open per class, chart widths measured with the details open
-    bad += controls_check(raw)  # ctl-* rows: each names the tabs where it changes something (All: tab row alone); no page-wide key
-    bad += check_bars(dom_default, bars_expected(s), "#default")  # per-model bars vs the permodel table's own cells
-    EX = '<p class="muted excl">'  # caption of the excluded-stretches table (structural anchor)
-    rows = re.findall(r"<tr>(.*?)</tr>", h.split(EX, 1)[0])
-    print("hourly series, last 6 rows (start local | PT | $ | +% | %/$):")
-    for r in rows[-6:]:
-        print("  " + " | ".join(re.findall(r"<td>(.*?)</td>", r)))
-    ex = re.findall(r"<tr>(.*?)</tr>", h.split(EX, 1)[-1]) if EX in h else []
-    print(f"excluded rows: {len(ex)} ({sum(flag_name('other') in r for r in ex)} other machine, {sum(flag_name('outlier') in r for r in ex)} outlier, "
-          f"{sum(t('r_nostep') in r for r in ex)} no quota step); last 3:")
-    # $/% tile + fit table: the inverted display exists and 100 % = 100 x $/% (derived, not stored)
-    m = re.search(r"<tr><td>5h</td><td>opus</td><td>([\d.]+)</td><td>[\d.]+</td><td>[^<]+</td><td>(\d+)</td>", sec("sec-fit"))
-    ok = bool(m) and abs(100 * float(m.group(1)) - int(m.group(2))) <= 1
-    bad += not ok
-    print(f"{'PASS' if ok else 'FAIL'} fit table: 5h opus $/% {m.group(1) if m else '?'}, 100 % = ${m.group(2) if m else '?'}")
-    ms = sec("sec-machines")
-    nrow = len(re.findall(r"<tr><td>", ms))
-    ok = nrow == len(q.usage_roots())  # one row per root (local + every import dir); imports added after generation make this FAIL until regenerated
-    bad += not ok
-    print(f"{'PASS' if ok else 'FAIL'} machines: {nrow} rows for {len(q.usage_roots())} roots, stale warning {'shown' if 'machines-stale' in ms else 'none'}")
-    for r in ex[-3:]:
-        print("  " + " | ".join(re.findall(r"<td>(.*?)</td>", r)))
+    bad += check_layout(raw, [], shown, pool_accts)  # block scope / placement per pool, details open per class, chart widths measured in each tab's own render
     return bad
 
 
@@ -3991,23 +4028,7 @@ def main():
         f = max(reports, key=os.path.getmtime)
     if not os.path.isfile(f):
         ap.error(f"no such report: {f}")
-    raw = open(f, encoding="utf-8").read()
-    pages = report_pages(raw)
-    bad = 0
-    if not pages:  # a single page (one tab's document, saved apart) is checked as it is
-        bad += check_page(f)
-    else:
-        bad += check_report_shell(raw, pages)
-        for key, page in pages.items():
-            print(f"== tab {key}")
-            fd, tmp = tempfile.mkstemp(suffix=".html")
-            with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                fh.write(page)
-            try:
-                bad += check_page(tmp)
-            finally:
-                os.remove(tmp)
-    bad += len(RENDER_ERRORS)
+    bad = check_page(f) + len(RENDER_ERRORS)
     print(f"{'FAIL' if bad else 'PASS'} {f}")
     sys.exit(1 if bad else 0)
 
