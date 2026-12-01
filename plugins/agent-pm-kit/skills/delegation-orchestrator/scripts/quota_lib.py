@@ -294,12 +294,28 @@ def row_platform(r):
     return r.get("platform", DEFAULT_PLATFORM)
 
 
-POLICY_FILE = _paths.ACCOUNTS  # "accounts": {acct: {plan, policy, t3_provider, cfg, ...}}, owned by the orchestrator (SKILL.md §2.1)
+POLICY_FILE = _paths.ACCOUNTS  # "accounts": {acct: {plan, policy, policy_until, t3_provider, cfg, ...}}, owned by the orchestrator (SKILL.md §2.1)
 
 
 def policies():
     """-> POLICY_FILE's "accounts" {acct: entry}; {} when missing or unreadable (every account is then of unknown plan)."""
     return _paths.read_json(POLICY_FILE).get("accounts") or {}
+
+
+def policy_expired(entry, now=None):
+    """policy_until (epoch s) at or before now -> True. A value that is not a number -> True: a burn override with an unreadable end must not persist."""
+    until = (entry or {}).get("policy_until")
+    if until is None:
+        return False
+    if isinstance(until, bool) or not isinstance(until, (int, float)):
+        return True
+    return until <= (time.time() if now is None else now)
+
+
+def policy_of(pol, ac, now=None):
+    """The one reader of an account's policy in force: stored policy; pace when unlisted or its override has expired. Read-only: config.py drops expired overrides on its next write."""
+    e = pol.get(ac) or {}
+    return "pace" if policy_expired(e, now) else (e.get("policy") or "pace")
 
 
 def canon_plan(v):

@@ -9,16 +9,22 @@ Skill config: shipped skills/<skill>/config.defaults.json ({key: {value, doc}}) 
                             A value equal to the default removes the key from the user file. Unknown key or wrong type: exit 2, file unchanged.
   unset KEY [--skill S]     back to the default.
   --skill is needed only when two skills ship the same key.
-Account policy: <state>/accounts.json "accounts" {acct: {plan, policy, t3_provider}}; NAME as tools/accounts.py list prints it.
-  accounts                  every logged-in account: NAME, acct, policy (unlisted = pace), plan, t3_provider.
-  accounts NAME [--policy pace|catch-up|burn] [--plan LABEL] [--provider ID]  set fields; an empty value removes the field. An account without a login on record: exit 2.
-Hooks deliver the result: the PM's session start names every non-default value and each account's policy; the pace hook adds a CHANGE line when either file changes.
+Account policy: <state>/accounts.json "accounts" {acct: {plan, policy, policy_until, t3_provider}}; NAME as tools/accounts.py list prints it.
+  accounts                  every logged-in account: NAME, acct, policy in force (unlisted = pace), an override's end (`until` or `expired`), plan, t3_provider.
+  accounts NAME [--policy pace|catch-up|burn] [--until WHEN | --for DURATION] [--plan LABEL] [--provider ID]
+                            set fields; an empty value removes the field. An account without a login on record: exit 2.
+                            --policy alone is permanent. With --until or --for it is an override: the account reads pace once its end has passed.
+                            WHEN: HH:MM (local; today, or tomorrow once that time has passed) or an ISO-8601 datetime still in the future (else exit 2). DURATION: 30m, 3h or 2d from now.
+                            --until "" or --for "" removes the end (permanent). --until or --for without --policy: exit 2.
+                            Readers never rewrite the file; the next write drops every expired override, its policy included.
+Hooks deliver the result: the PM's session start names every non-default value and each account's policy; the pace hook adds a CHANGE line when either file changes, and one line when an override ends.
 
 Reads: skills/*/config.defaults.json, <state>/<skill>/config.json, <state>/accounts.json, lib/account.mjs candidates
 Writes: <state>/<skill>/config.json (set, unset), <state>/accounts.json (accounts with a field flag)
 Default: mutating
 """
-import argparse, json, os, sys
+import argparse, json, os, re, sys, time
+from datetime import datetime, timedelta
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 sys.path.insert(0, os.path.join(ROOT, "skills", "delegation-orchestrator", "scripts"))
@@ -26,9 +32,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _config  # noqa: E402
 import _paths  # noqa: E402
 import accounts as acc  # noqa: E402  NAME -> account, the one discovery
+import quota_lib as q  # noqa: E402  the one reader of an account's policy in force (policy_of, policy_expired)
 
 POLICIES = ("pace", "catch-up", "burn")  # delegation-orchestrator SKILL §2.1; unlisted account = pace
-FIELDS = {"policy": "policy", "plan": "plan", "provider": "t3_provider"}
+PLAN_FIELDS = {"plan": "plan", "provider": "t3_provider"}  # flag -> accounts.json key
+UNIT_S = {"m": 60, "h": 3600, "d": 86400}  # --for units, seconds
 
 
 class UsageError(Exception):
@@ -124,14 +132,81 @@ def cmd_set(key, value, skill):
     return 0
 
 
-def cmd_accounts(name, fields):
+def local_when(ts, now):
+    """Epoch s -> local HH:MM, with the date when it is not today (a multi-day override names its day). Not a number: shown as-is."""
+    if isinstance(ts, bool) or not isinstance(ts, (int, float)):
+        return str(ts)
+    t, n = datetime.fromtimestamp(ts), datetime.fromtimestamp(now)
+    return t.strftime("%H:%M") if t.date() == n.date() else t.strftime("%Y-%m-%d %H:%M")
+
+
+def parse_when(text, now):
+    """--until WHEN -> epoch s. HH:MM: local today, or tomorrow once that moment has passed (equal = passed). Else ISO-8601 (naive = local), which must lie after now."""
+    m = re.fullmatch(r"(\d{1,2}):(\d{2})", text)
+    if m:
+        h, mi = int(m[1]), int(m[2])
+        if h > 23 or mi > 59:
+            raise UsageError(f"--until {text!r}: hour 0-23, minute 0-59")
+        at = datetime.fromtimestamp(now).replace(hour=h, minute=mi, second=0, microsecond=0)
+        if at.timestamp() <= now:
+            at += timedelta(days=1)
+        return int(at.timestamp())
+    try:
+        at = datetime.fromisoformat(text).timestamp()
+    except ValueError:
+        raise UsageError(f"--until {text!r}: HH:MM or an ISO-8601 datetime")
+    if at <= now:
+        raise UsageError(f"--until {text!r} is not in the future")
+    return int(at)
+
+
+def parse_for(text, now):
+    """--for DURATION -> epoch s: now + count x unit (m, h, d); count >= 1."""
+    m = re.fullmatch(r"([1-9]\d*)([mhd])", text)
+    if not m:
+        raise UsageError(f"--for {text!r}: a count and m, h or d (30m, 3h, 2d)")
+    return int(now + int(m[1]) * UNIT_S[m[2]])
+
+
+def expiry_of(a, now):
+    """--until / --for -> None (flag absent), "" (remove the end) or epoch s."""
+    if a.until is not None:
+        return "" if a.until == "" else parse_when(a.until, now)
+    if a.duration is not None:
+        return "" if a.duration == "" else parse_for(a.duration, now)
+    return None
+
+
+def expire_stale(entries, now):
+    """Write-time cleanup: an expired override goes whole, policy included; keeping the policy would revive it once policy_until is gone."""
+    for acct in list(entries):
+        if q.policy_expired(entries[acct], now):
+            entries[acct].pop("policy", None)
+            entries[acct].pop("policy_until", None)
+        if not entries[acct]:
+            entries.pop(acct)
+
+
+def policy_text(entries, acct, now):
+    """Listing text: `policy burn`, `policy burn until 17:30`, `policy pace (burn expired at 17:30)`."""
+    e = entries.get(acct) or {}
+    if e.get("policy_until") is None:
+        return f"policy {q.policy_of(entries, acct, now)}"
+    when = local_when(e["policy_until"], now)
+    if q.policy_expired(e, now):
+        return f"policy {q.policy_of(entries, acct, now)} ({e.get('policy') or 'pace'} expired at {when})"
+    return f"policy {q.policy_of(entries, acct, now)} until {when}"
+
+
+def cmd_accounts(name, fields, expiry, now):
+    """fields: policy, plan, provider -> None (not given), "" (remove) or the value. expiry: None, "" (remove the end) or epoch s."""
     pol = _paths.read_json(_paths.ACCOUNTS)
     entries = pol.setdefault("accounts", {})
     if name is None:
         for c in acc.usage_refresh.candidates():
             if c["acct"]:
                 e = entries.get(c["acct"], {})
-                print(f"{c['name']:<12} {c['acct']} policy {e.get('policy', 'pace')}" + "".join(f" {f} {e[k]}" for f, k in FIELDS.items() if k != "policy" and e.get(k)))
+                print(f"{c['name']:<12} {c['acct']} " + policy_text(entries, c["acct"], now) + "".join(f" {f} {e[k]}" for f, k in PLAN_FIELDS.items() if e.get(k)))
         return 0
     try:
         c = acc.find(name)
@@ -139,17 +214,28 @@ def cmd_accounts(name, fields):
         raise UsageError(str(e))
     if not c["acct"]:
         raise UsageError(f"{name!r} has no login on record ({c['dir']}): log in once, then set its policy")
-    e = entries.setdefault(c["acct"], {})
-    if any(v is not None for v in fields.values()):
+    if any(v is not None for v in (*fields.values(), expiry)):
         if fields["policy"] and fields["policy"] not in POLICIES:
             raise UsageError(f"policy {fields['policy']!r}: one of {', '.join(POLICIES)}")
-        for f, v in fields.items():
-            if v is None:
-                continue
-            if v == "":
-                e.pop(FIELDS[f], None)
+        if expiry not in (None, "") and not fields["policy"]:
+            raise UsageError("--until/--for needs --policy: the override names the policy it holds")
+        expire_stale(entries, now)
+        e = entries.setdefault(c["acct"], {})
+        if fields["policy"] is not None:
+            if fields["policy"]:
+                e["policy"] = fields["policy"]
             else:
-                e[FIELDS[f]] = v
+                e.pop("policy", None)
+            e.pop("policy_until", None)  # a plain set or a removal is permanent: it replaces any override
+        for f, k in PLAN_FIELDS.items():
+            if fields[f] == "":
+                e.pop(k, None)
+            elif fields[f] is not None:
+                e[k] = fields[f]
+        if expiry == "":
+            e.pop("policy_until", None)
+        elif expiry is not None:
+            e["policy_until"] = expiry
         if not e:
             entries.pop(c["acct"])
         write_json(_paths.ACCOUNTS, pol)
@@ -173,9 +259,12 @@ def main(argv=None):
     p = sub.add_parser("unset", help="back to the default")
     p.add_argument("key", metavar="KEY")
     p.add_argument("--skill")
-    p = sub.add_parser("accounts", help="list or set account policy, plan, t3_provider by NAME")
+    p = sub.add_parser("accounts", help="list or set account policy (with an optional end), plan, t3_provider by NAME")
     p.add_argument("name", metavar="NAME", nargs="?")
-    p.add_argument("--policy", help=f"one of {', '.join(POLICIES)}; empty removes")
+    p.add_argument("--policy", help=f"one of {', '.join(POLICIES)}; empty removes; alone it is permanent")
+    end = p.add_mutually_exclusive_group()
+    end.add_argument("--until", metavar="WHEN", help="the override ends at WHEN: HH:MM (local; today, or tomorrow once passed) or an ISO-8601 datetime in the future; empty removes the end")
+    end.add_argument("--for", dest="duration", metavar="DURATION", help="the override ends DURATION from now: count + m, h or d (30m, 3h, 2d); empty removes the end")
     p.add_argument("--plan", help="plan label (pooling key, e.g. max5x); empty removes")
     p.add_argument("--provider", help="T3 provider instance id; empty removes")
     a = ap.parse_args(argv)
@@ -196,9 +285,11 @@ def main(argv=None):
         if a.cmd == "unset":
             return cmd_set(a.key, None, a.skill)
         if a.cmd == "accounts":
-            if a.name is None and any(v is not None for v in (a.policy, a.plan, a.provider)):
+            fields = {"policy": a.policy, "plan": a.plan, "provider": a.provider}
+            if a.name is None and any(v is not None for v in (*fields.values(), a.until, a.duration)):
                 raise UsageError("a field flag needs NAME")
-            return cmd_accounts(a.name, {"policy": a.policy, "plan": a.plan, "provider": a.provider})
+            now = time.time()
+            return cmd_accounts(a.name, fields, expiry_of(a, now), now)
     except UsageError as e:
         print(f"config: {e}", file=sys.stderr)
         return 2
