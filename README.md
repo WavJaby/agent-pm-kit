@@ -45,7 +45,7 @@ With T3 Code (a `t3` CLI, found through `T3CODE_CLI_PATH` or PATH), the keep-ali
 
 ## Report icons
 
-The quota report marks each platform with a letter in a box unless an SVG for it is in `~/.agent-pm-kit/icons/`: `claude.svg`, `openai.svg` (Codex), `gemini.svg`, `antigravity.svg`. Drop your own there, or run `uv run --no-project --quiet "$ROOT/skills/delegation-orchestrator/scripts/quota_report.py" --fetch-icons` (setup offers it) to download the Claude and Gemini marks from [Simple Icons](https://simpleicons.org) (CC0); OpenAI and Antigravity have none there and keep their letter. The report inlines each mark after stripping everything but shapes, so a page never loads anything from the network; `--fetch-icons` is the only network access, and only on that flag. The marks are trademarks of their owners; CC0 covers the drawings, not the right to use the brands.
+The quota report marks each platform with a letter in a box unless an SVG for it is in `~/.agent-pm-kit/icons/`: `claude.svg`, `openai.svg` (Codex), `gemini.svg`, `antigravity.svg`. Drop your own there, or run `uv run --no-project --quiet "$ROOT/skills/delegation-orchestrator/scripts/quota_report.py" --fetch-icons` (setup offers it) to download the Claude and Gemini marks from [Simple Icons](https://simpleicons.org) (CC0); OpenAI and Antigravity have none there and keep their letter. The report inlines each mark after stripping everything but shapes and raster `<image>` data (PNG, JPEG or WebP, signature-checked, size-capped), so a page never loads anything from the network; `--fetch-icons` is the only network access, and only on that flag. The marks are trademarks of their owners; CC0 covers the drawings, not the right to use the brands.
 
 ## Settings
 

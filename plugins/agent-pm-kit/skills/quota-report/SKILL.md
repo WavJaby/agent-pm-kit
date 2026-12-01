@@ -11,7 +11,7 @@ Run this command once, as written:
 uv run --no-project --quiet "${CLAUDE_PLUGIN_ROOT}/skills/delegation-orchestrator/scripts/quota_report.py"
 ```
 
-It writes one self-contained HTML file under `~/.agent-pm-kit/reports/` (one tab per Claude plan) in the configured reply language and prints its path.
+It writes one self-contained HTML file under `~/.agent-pm-kit/reports/` (one page: an All tab, then one tab per platform and plan; every tab has the same sections, and an empty section states its reason) in the configured reply language and prints its path.
 
 - Reply with the printed path only. On a non-zero exit, reply with its last stderr line instead.
 - Do not open a browser or the file, and do not add `--open`: the user opens the path themselves.
