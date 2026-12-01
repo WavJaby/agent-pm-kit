@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Per-skill config as hooks see it: shipped skills/<skill>/config.defaults.json ({key: {value, doc}}) + user <state>/<skill>/config.json ({key: value}).
 // Same files, same rule as scripts/_config.py (tests/test_parity.py holds the effective values equal): a user key the defaults lack, or a value of another type, is ignored.
+// Account policy: policyOf is the node reader of an accounts.json entry's policy in force; its twin is quota_lib.policy_of (same rule, tests/test_config.py and tests/test_config.mjs).
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,6 +10,7 @@ import { accountsFile, stateRoot } from "./paths.mjs";
 
 const SKILLS = fileURLToPath(new URL("../skills/", import.meta.url));
 const DEFAULTS = "config.defaults.json";
+const nowS = () => Date.now() / 1000;
 
 const readJson = (f) => {
   try {
@@ -46,20 +48,50 @@ export function changed(skill) {
   return Object.keys(d).filter((k) => JSON.stringify(eff[k]) !== JSON.stringify(d[k].value)).map((k) => [k, eff[k], d[k].value]);
 }
 
-/** Every logged-in account: name (= tools/accounts.py NAME) + its accounts.json entry; unlisted -> policy pace. */
+/** Every logged-in account: name (= tools/accounts.py NAME) + its accounts.json entry as stored; unlisted -> the name only. */
 export function accountPolicies() {
   const listed = readJson(accountsFile()).accounts ?? {};
   return candidates().filter((c) => c.acct).map((c) => ({ name: c.name, ...(listed[c.acct] ?? {}) }));
 }
 
-/** One line for the PM: non-default config values + each account's policy; "" when every value is default and no account is logged in. */
-export function configLine() {
+/** Stored entry -> policy in force at now (epoch s): {policy}, or {policy, until} while an override is live. policy_until at or before now, or not a number, reads pace: a burn must not persist on a bad end. */
+export function policyOf(entry = {}, now = nowS()) {
+  const policy = entry.policy || "pace";
+  if (entry.policy_until === undefined || entry.policy_until === null) return { policy };
+  const until = entry.policy_until;
+  return typeof until === "number" && until > now ? { policy, until } : { policy: "pace" };
+}
+
+/** Epoch s -> local HH:MM, the date added when it is not today (as tools/config.py local_when). Not a number: shown as-is. */
+export function localWhen(ts, now = nowS()) {
+  if (typeof ts !== "number") return String(ts);
+  const t = new Date(ts * 1000), n = new Date(now * 1000);
+  const p2 = (x) => String(x).padStart(2, "0");
+  const hm = `${p2(t.getHours())}:${p2(t.getMinutes())}`;
+  return t.toDateString() === n.toDateString() ? hm : `${t.getFullYear()}-${p2(t.getMonth() + 1)}-${p2(t.getDate())} ${hm}`;
+}
+
+/** Live overrides at now: {name: {policy, until}}. An override that has passed is absent, so two of these maps differ by its expiry. */
+export function activeOverrides(now = nowS()) {
+  return Object.fromEntries(accountPolicies().map((a) => [a.name, policyOf(a, now)]).filter(([, p]) => p.until !== undefined));
+}
+
+/** The stored user state the pace hook compares: changed config values + the raw account entries. An expiry is not stored, so it does not move this key. */
+export function storedKey() {
+  return JSON.stringify({ config: skills().map((s) => [s, changed(s)]), accounts: accountPolicies() });
+}
+
+/** One line for the PM: non-default config values + each account's policy in force at now (`burn until 17:30`); "" when every value is default and no account is logged in. */
+export function configLine(now = nowS()) {
   const parts = [];
   for (const s of skills()) {
     const c = changed(s);
     if (c.length) parts.push(`${s} ${c.map(([k, v, d]) => `${k}=${JSON.stringify(v)} (default ${JSON.stringify(d)})`).join(", ")}`);
   }
-  const accts = accountPolicies().map((a) => [a.name, a.policy ?? "pace", a.plan && `plan ${a.plan}`, a.t3_provider && `provider ${a.t3_provider}`].filter(Boolean).join(" "));
+  const accts = accountPolicies().map((a) => {
+    const p = policyOf(a, now);
+    return [a.name, p.policy, p.until !== undefined && `until ${localWhen(p.until, now)}`, a.plan && `plan ${a.plan}`, a.t3_provider && `provider ${a.t3_provider}`].filter(Boolean).join(" ");
+  });
   const out = [];
   if (parts.length) out.push(`config (non-default): ${parts.join("; ")}`);
   if (accts.length) out.push(`account policies: ${accts.join("; ")}`);

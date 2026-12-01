@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // PM pacing hook. `prompt` (UserPromptSubmit) adds one line every turn: context vs the auto-compact window and its band, each account's §2 mode, 5h / 7d, 7d forecast.
 // `tool` (PostToolUse, every tool) measures at most once per CHECK_S and speaks only on a change: band, an account's mode, a 7d forecast flipping lasts <-> runs out, a stale reading.
-// Also a CHANGE line when the skill config or an account policy changed (lib/config.mjs configLine: <state>/<skill>/config.json, <state>/accounts.json).
+// Also a CHANGE line when the skill config or a stored account policy changed (lib/config.mjs storedKey: <state>/<skill>/config.json, <state>/accounts.json), and one line when an account's policy override passes its end.
 // Numbers and rules come from the delegation-orchestrator tools shipped in this plugin (context_usage.py --state: band = its BANDS rule; quota_status.py: §2 mode); no second copy here.
 // Both tools run at once through lib/run-tool.mjs (uv run). Silent without the usage log (the sampler has not written one yet), for Workers and for print-mode runs.
 // Failure policy: any error -> exit 0 silently (never blocks a prompt or a tool).
@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PM, addContext, isDirectRun, readPayload, replyIsRead, role, sticky } from "./sticky.mjs";
 import { home, stateRoot, usageLog } from "../lib/paths.mjs";
-import { configLine } from "../lib/config.mjs";
+import { activeOverrides, configLine, localWhen, storedKey } from "../lib/config.mjs";
 import { toolArgv } from "../lib/run-tool.mjs";
 
 const SCRIPTS = fileURLToPath(new URL("../skills/delegation-orchestrator/scripts/", import.meta.url));
@@ -38,7 +38,7 @@ export async function pace(p, mode) {
   const old = readState(file);
   const now = Date.now() / 1000;
   if (mode === "tool" && now - (old.t ?? 0) < CHECK_S) return;
-  const cur = { t: now, ...(await measure(p)), cfg: safeConfigLine() };
+  const cur = { t: now, ...(await measure(p)), ...safeConfigState(now) };
   mkdirSync(STATE_DIR, { recursive: true });
   writeFileSync(file, JSON.stringify(cur));
   const changes = old.t === undefined ? [] : diff(old, cur);
@@ -94,14 +94,18 @@ export function line(s) {
   return `pace: ctx ${s.ctx}, band ${s.band}; ${a.join("; ") || "no quota reading"}`;
 }
 
-function safeConfigLine() {
-  try { return configLine(); } catch { return undefined; } // a broken config file must not silence the quota line
+/** Config part of the state: display line, stored change key, live overrides. {} when config cannot be read: a broken file must not silence the quota line. */
+export function safeConfigState(now) {
+  try { return { cfg: configLine(now), key: storedKey(), ovr: activeOverrides(now) }; } catch { return {}; }
 }
 
-/** Transition lines old -> cur, each naming the rule to follow. */
+/** Transition lines old -> cur, each naming the rule to follow. An override that passed since old: one expiry line; the stored key does not move at expiry, so no CHANGE config for it. */
 export function diff(old, cur) {
   const out = [];
-  if (old.cfg !== undefined && cur.cfg !== undefined && old.cfg !== cur.cfg) out.push(`CHANGE config: ${cur.cfg || "every value is the default, no account policy"}`);
+  if (old.key !== undefined && cur.key !== undefined && old.key !== cur.key) out.push(`CHANGE config: ${cur.cfg || "every value is the default, no account policy"}`);
+  for (const [name, o] of Object.entries(old.ovr ?? {})) {
+    if (o.until <= cur.t && cur.ovr?.[name]?.until !== o.until) out.push(`CHANGE ${name}: policy ${o.policy} expired at ${localWhen(o.until, cur.t)} -> pace`);
+  }
   if (old.band !== cur.band) out.push(`CHANGE context band -> ${cur.band}`);
   for (const [id, x] of Object.entries(cur.accts)) {
     const o = old.accts?.[id];

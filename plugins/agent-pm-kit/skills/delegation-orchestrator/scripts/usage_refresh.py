@@ -179,7 +179,7 @@ def refresh_all(a):
         if polled:
             st.update(ok=int(now), fail=0)
         p = policy.get(c["acct"]) or {}
-        out[key] = {"cfg": c["cfg"], "policy": p.get("policy") or "pace", "t3_provider": p.get("t3_provider"), **rd}
+        out[key] = {"cfg": c["cfg"], "policy": q.policy_of(policy, c["acct"]), "t3_provider": p.get("t3_provider"), **rd}
     write_json(POLLS, {c["dir"]: polls[c["dir"]] for c in cands})
     return out, int(rc)
 

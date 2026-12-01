@@ -26,7 +26,7 @@ def state_root():
 STATE = state_root()  # per OS user, shared by every config dir
 LOG = os.path.join(STATE, "usage-log.jsonl")
 SESSION_ACCT = os.path.join(STATE, "session-acct.jsonl")
-ACCOUNTS = os.path.join(STATE, "accounts.json")  # {"accounts": {acct: {plan, policy, t3_provider, cfg}}, "dirs": [abs dir], "acct_cutoff": epoch s}
+ACCOUNTS = os.path.join(STATE, "accounts.json")  # {"accounts": {acct: {plan, policy, policy_until, t3_provider, cfg}}, "dirs": [abs dir], "acct_cutoff": epoch s}
 REMOTE = os.path.join(STATE, "quota-remote")
 CACHE = os.path.join(STATE, "cache")
 TOOLS = os.path.join(STATE, "tools.json")  # {"claude", "node", "uv": abs path}, stored by tools/schedule.py install: launchd / systemd start with a minimal PATH

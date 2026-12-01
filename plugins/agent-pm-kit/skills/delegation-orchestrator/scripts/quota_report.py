@@ -319,11 +319,6 @@ def accounts(rows):
     return list(dict.fromkeys(r.get("acct") for r in rows))
 
 
-def policy_of(pol, ac):
-    """Unlisted account -> pace (same default as usage_refresh.py --all-accounts)."""
-    return (pol.get(ac) or {}).get("policy") or "pace"
-
-
 def line_data(rows, key, suspects=()):
     """Quota-% series for the page script. Per account: windows (q.same_window runs) of change points [t, v] (a vertex where the value changes + each window's last sample: the step line's exact geometry, ~30x fewer points than the log).
     used7 only: the same for Fable's share (fable7) and Fable's cap. suspects: [(t0, t1, kind, info, acct)] (sus_line) -> flags [t1, value at the nearest own sample, kind, acct, tip, t0]; bisect on each account's sorted times (O(flags log rows))."""
@@ -929,7 +924,7 @@ def forecasts(rows, accts, rates):
 def owner_label(platform, ac, multi, pol):
     """Visible name of one account or group."""
     if platform == q.DEFAULT_PLATFORM:
-        return t("acct_pol", a=ac, pol=policy_of(pol, ac)) if multi else policy_of(pol, ac)
+        return t("acct_pol", a=ac, pol=q.policy_of(pol, ac)) if multi else q.policy_of(pol, ac)
     return ac if platform in q.WINDOW_PLATFORMS else PLATFORM_NAME[platform]
 
 
@@ -1911,7 +1906,7 @@ def build(a, plan, rows_plan):
     for ac in dict.fromkeys(accts + list(acct_c)):
         lr = next((r for r in reversed(rows) if r.get("acct") == ac), {})
         f5 = acct_fit5.get(ac, {}).get("opus")
-        acct_rows.append([ac, (pol.get(ac) or {}).get("cfg", ""), policy_of(pol, ac), cell(ctx, sub_terms(tot_af, acct=ac), f"{acct_c[ac]:.2f}"), f"{acct_c[ac] / tot_c:.1%}",
+        acct_rows.append([ac, (pol.get(ac) or {}).get("cfg", ""), q.policy_of(pol, ac), cell(ctx, sub_terms(tot_af, acct=ac), f"{acct_c[ac]:.2f}"), f"{acct_c[ac] / tot_c:.1%}",
                           f"{lr.get('used5', '–')}", f"{lr.get('used7', '–')}", f"{inv(*f5)[0]:.2f}" if f5 else "–"])
     acct_rows.append([t("acct_total"), "", "", cell(ctx, sub_terms(tot_af), f"{sum(acct_c.values()):.2f}"), "100%", "", "", ""])
     model_c = collections.defaultdict(float)

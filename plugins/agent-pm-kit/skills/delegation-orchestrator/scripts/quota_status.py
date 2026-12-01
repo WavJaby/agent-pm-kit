@@ -87,7 +87,7 @@ def main():
         shown += 1
         s = account(fc.get("5h"), fc["7d"], now)
         age = (now - fc["7d"]["t"]) / 60
-        print(f"{(ac or '?')[:6]} {s['mode']} ({s['why']}) plan {q.plan_of(pol, ac) or 'unknown'} policy {qr.policy_of(pol, ac)}: used5 {s['used5']} used7 {s['used7']} linear {n(s['linear'])} ahead {'-' if s['ahead'] is None else format(s['ahead'], '+.1f')}; "
+        print(f"{(ac or '?')[:6]} {s['mode']} ({s['why']}) plan {q.plan_of(pol, ac) or 'unknown'} policy {q.policy_of(pol, ac)}: used5 {s['used5']} used7 {s['used7']} linear {n(s['linear'])} ahead {'-' if s['ahead'] is None else format(s['ahead'], '+.1f')}; "
               f"rate {n(s['rate'], 2)} need {n(s['need'], 2)} %/h ratio {n(s['ratio'], 2)}; 7d reset in {n(s['left'])} h"
               + (f"; STALE reading {age:.0f} min old" if age > a.stale else ""))
         for qq in ("5h", "7d"):

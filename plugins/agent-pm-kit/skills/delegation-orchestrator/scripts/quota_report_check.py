@@ -41,7 +41,7 @@ import quota_parse as qp  # transcript title selftest (title_selftest)
 import quota_codex_sample as qs
 import quota_status as qst  # theoretical usage tick agreement (meter_tick_selftest)
 import quota_series as qs_series  # flags per plan (plan_selftest)
-from quota_report import EST_BAND_MAX, EST_FLOOR, FABLE_CAP_PCT, H, MIN_ACCT_INTERVALS, PAD_B, PAD_L, PAD_R, PAD_T, QUOTA_MIN_PTS, RATE_S, RESET_PAD, SLOT_IDS, TREND_MIN_PTS, WINDOW7_S, XCHK_TOL, dual, flag_name, group_est, plotted, policy_of, t, trended, usable, weight_ctx  # one source for the chart geometry, the chart rules and the estimate rule: a copy here would drift silently
+from quota_report import EST_BAND_MAX, EST_FLOOR, FABLE_CAP_PCT, H, MIN_ACCT_INTERVALS, PAD_B, PAD_L, PAD_R, PAD_T, QUOTA_MIN_PTS, RATE_S, RESET_PAD, SLOT_IDS, TREND_MIN_PTS, WINDOW7_S, XCHK_TOL, dual, flag_name, group_est, plotted, t, trended, usable, weight_ctx  # one source for the chart geometry, the chart rules and the estimate rule: a copy here would drift silently
 
 BASE = H - PAD_B
 QUOTA_USED = {k: v[0] for k, v in q.QUOTAS.items()}
@@ -3780,7 +3780,7 @@ def check_page(f):
     ac = m_ac.group(0) if m_ac else ""
     na_rows = len(re.findall(r"<tr><td>", ac)) - 1  # minus the total row
     pol = q.policies()  # accounts.json: the policy names are the owner's (catch-up, pace, burn, ...), not a fixed set
-    pols = {a: policy_of(pol, a) for a in accts}
+    pols = {a: q.policy_of(pol, a) for a in accts}
     ok = na_rows >= len(accts) and all(f"<td>{p}</td>" in ac for p in pols.values())
     bad += not ok
     print(f"{'PASS' if ok else 'FAIL'} accounts table: {na_rows} account rows, policies shown {sorted(set(pols.values()))}")

@@ -47,7 +47,7 @@ The quota report marks each platform with a letter in a box unless an SVG for it
 
 ## Settings
 
-Global options (reply language) are plugin options: `/plugin` -> agent-pm-kit -> configure. Each skill with tunables ships its defaults with their meaning in `skills/<skill>/config.defaults.json` (today: delegation-orchestrator -- quota-mode thresholds, context bands, worker context caps, routing); your changes go to `~/.agent-pm-kit/<skill>/config.json`, changed keys only. Show and change them with `uv run --no-project --quiet "$ROOT/tools/config.py" show | set KEY VALUE | unset KEY`; `config.py accounts NAME --policy pace|catch-up|burn [--plan LABEL]` sets an account's policy by the name `tools/accounts.py list` prints.
+Global options (reply language) are plugin options: `/plugin` -> agent-pm-kit -> configure. Each skill with tunables ships its defaults with their meaning in `skills/<skill>/config.defaults.json` (today: delegation-orchestrator -- quota-mode thresholds, context bands, worker context caps, routing); your changes go to `~/.agent-pm-kit/<skill>/config.json`, changed keys only. Show and change them with `uv run --no-project --quiet "$ROOT/tools/config.py" show | set KEY VALUE | unset KEY`; `config.py accounts NAME --policy pace|catch-up|burn [--until WHEN | --for DURATION] [--plan LABEL]` sets an account's policy by the name `tools/accounts.py list` prints.
 
 ## State
 

@@ -1,15 +1,20 @@
-"""tools/config.py under a temp HOME (merge, validation, show, accounts by NAME) and the rule that skill and rule text name config keys, never their default numbers.
+"""tools/config.py under a temp HOME (merge, validation, show, accounts by NAME, the end of an account override: flags, parse, write cleanup, listing) and the rule that skill and rule text name config keys, never their default numbers.
 
 Reads: tools/config.py, skills/*/config.defaults.json, skills/*/SKILL.md, rules/*.md
 Default: read-only (temp HOME only)
 """
-import glob, hashlib, json, os, re, subprocess, sys, tempfile, unittest
+import glob, hashlib, json, os, re, subprocess, sys, tempfile, time, unittest
+from datetime import datetime, timezone
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 TOOL = os.path.join(ROOT, "tools", "config.py")
 SKILL = "delegation-orchestrator"
 DEFAULTS = os.path.join(ROOT, "skills", SKILL, "config.defaults.json")
 AMBIENT = ("CLAUDE_CONFIG_DIR", "T3CODE_THREAD_ID")
+sys.path.insert(0, os.path.dirname(TOOL))  # in process: the same parse and listing code the CLI runs
+sys.path.insert(0, os.path.join(ROOT, "skills", SKILL, "scripts"))
+import config as cfgtool  # noqa: E402
+import quota_lib as q  # noqa: E402  the one reader of an account's policy in force
 
 
 def defaults():
@@ -34,6 +39,16 @@ class Cli(unittest.TestCase):
     def user_file(self):
         with open(self.user, encoding="utf-8") as f:
             return json.load(f)
+
+    def login_work(self):
+        os.makedirs(os.path.join(self.home, ".claude-work"), exist_ok=True)
+        with open(os.path.join(self.home, ".claude-work", ".claude.json"), "w", encoding="utf-8") as f:
+            json.dump({"oauthAccount": {"accountUuid": "uuid-work"}}, f)
+        return hashlib.sha256(b"uuid-work").hexdigest()[:12]
+
+    def accounts(self):
+        with open(os.path.join(self.home, ".agent-pm-kit", "accounts.json"), encoding="utf-8") as f:
+            return json.load(f)["accounts"]
 
     def test_set_get_show_unset(self):
         d = defaults()
@@ -90,6 +105,135 @@ class Cli(unittest.TestCase):
         self.assertEqual(self.cfg("accounts", "nologin", "--policy", "burn").returncode, 2)  # no acct key to store under
         self.assertEqual(self.cfg("accounts", "nosuch", "--policy", "burn").returncode, 2)
         self.assertEqual(self.cfg("accounts", "--policy", "burn").returncode, 2)
+
+    def test_for_and_until_store_an_end_between_the_clock_readings(self):
+        acct = self.login_work()
+        b = time.time()
+        r = self.cfg("accounts", "work", "--policy", "burn", "--for", "2h")
+        a = time.time()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        until = self.accounts()[acct]["policy_until"]
+        self.assertIsInstance(until, int)  # epoch seconds
+        self.assertTrue(int(b) + 2 * 3600 <= until <= int(a) + 2 * 3600)  # now + 2 h, now read inside the call
+        self.assertIn("policy burn until ", self.cfg("accounts").stdout)
+        b = time.time()
+        self.assertEqual(self.cfg("accounts", "work", "--policy", "burn", "--until", "09:00").returncode, 0)
+        a = time.time()
+        until = self.accounts()[acct]["policy_until"]
+        self.assertTrue(b < until <= a + 24 * 3600)  # the next 09:00 is within one day
+        self.assertEqual(datetime.fromtimestamp(until).strftime("%H:%M"), "09:00")
+
+    def test_plain_policy_is_permanent_and_empty_end_removes_it(self):
+        acct = self.login_work()
+        self.assertEqual(self.cfg("accounts", "work", "--policy", "burn", "--for", "30m").returncode, 0)
+        self.assertEqual(self.cfg("accounts", "work", "--until", "").returncode, 0)  # the end goes, the policy stays
+        self.assertEqual(self.accounts()[acct], {"policy": "burn"})
+        self.assertEqual(self.cfg("accounts", "work", "--policy", "burn", "--for", "30m").returncode, 0)
+        self.assertEqual(self.cfg("accounts", "work", "--policy", "catch-up").returncode, 0)  # a plain set replaces the override
+        self.assertEqual(self.accounts()[acct], {"policy": "catch-up"})
+
+    def test_end_flags_errors_exit_2_and_write_nothing(self):
+        acct = self.login_work()
+        self.assertEqual(self.cfg("accounts", "work", "--policy", "burn", "--for", "2h").returncode, 0)
+        before = self.accounts()
+        for args in (["accounts", "work", "--for", "2h"],  # no --policy
+                     ["accounts", "work", "--until", "09:00"],  # no --policy
+                     ["accounts", "work", "--policy", "burn", "--until", "09:00", "--for", "2h"],  # both: mutually exclusive
+                     ["accounts", "work", "--policy", "burn", "--for", "1x"],
+                     ["accounts", "work", "--policy", "burn", "--until", "2000-01-01T00:00"],  # already past
+                     ["accounts", "work", "--policy", "burn", "--until", "25:00"],
+                     ["accounts", "--until", "09:00"]):  # no NAME
+            r = self.cfg(*args)
+            self.assertEqual(r.returncode, 2, (args, r.stderr))
+        self.assertEqual(self.accounts(), before)
+        self.assertIn(acct, before)
+
+    def test_write_drops_expired_override_with_its_policy(self):
+        acct = self.login_work()
+        os.makedirs(os.path.join(self.home, ".agent-pm-kit"), exist_ok=True)
+        expired = int(time.time()) - 3600  # an hour ago
+        with open(os.path.join(self.home, ".agent-pm-kit", "accounts.json"), "w", encoding="utf-8") as f:
+            json.dump({"accounts": {acct: {"policy": "burn", "policy_until": expired, "plan": "max5x"}}}, f)
+        self.assertIn("policy pace (burn expired at ", self.cfg("accounts").stdout)  # read-only: the file is not rewritten
+        with open(os.path.join(self.home, ".agent-pm-kit", "accounts.json"), encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["accounts"][acct]["policy_until"], expired)
+        self.assertEqual(self.cfg("accounts", "work", "--plan", "pro").returncode, 0)
+        self.assertEqual(self.accounts(), {acct: {"plan": "pro"}})  # keeping only the end would revive burn
+
+
+class Expiry(unittest.TestCase):
+    """In process, `now` injected: the expectations are local-clock constructors, never the code under test."""
+
+    NOW = datetime(2026, 12, 1, 18, 5).timestamp()  # an input, local
+
+    def test_reader_past_future_absent(self):
+        now = self.NOW
+        pol = {
+            "live": {"policy": "burn", "policy_until": now + 60},
+            "passed": {"policy": "burn", "policy_until": now - 60},
+            "equal": {"policy": "burn", "policy_until": now},  # the instant it ends: passed
+            "permanent": {"policy": "burn"},
+            "bad_end": {"policy": "burn", "policy_until": "tomorrow"},  # not a number: fail-safe pace
+            "pace_live": {"policy": "pace", "policy_until": now + 60},
+        }
+        self.assertEqual(q.policy_of(pol, "live", now), "burn")
+        self.assertEqual(q.policy_of(pol, "passed", now), "pace")
+        self.assertEqual(q.policy_of(pol, "equal", now), "pace")
+        self.assertEqual(q.policy_of(pol, "permanent", now), "burn")
+        self.assertEqual(q.policy_of(pol, "bad_end", now), "pace")
+        self.assertEqual(q.policy_of(pol, "pace_live", now), "pace")
+        self.assertEqual(q.policy_of(pol, "unlisted", now), "pace")
+        self.assertFalse(q.policy_expired({"policy_until": None}, now))  # null = no end
+
+    def test_parse_when_hhmm_rolls_over_when_passed(self):
+        now = self.NOW
+        self.assertEqual(cfgtool.parse_when("18:06", now), int(datetime(2026, 12, 1, 18, 6).timestamp()))
+        self.assertEqual(cfgtool.parse_when("23:59", now), int(datetime(2026, 12, 1, 23, 59).timestamp()))
+        self.assertEqual(cfgtool.parse_when("18:05", now), int(datetime(2026, 12, 2, 18, 5).timestamp()))  # equal to now = passed
+        self.assertEqual(cfgtool.parse_when("09:00", now), int(datetime(2026, 12, 2, 9, 0).timestamp()))
+        self.assertEqual(cfgtool.parse_when("0:00", now), int(datetime(2026, 12, 2, 0, 0).timestamp()))
+        for bad in ("24:00", "12:60"):
+            with self.assertRaises(cfgtool.UsageError, msg=bad):
+                cfgtool.parse_when(bad, now)
+
+    def test_parse_when_iso(self):
+        now = self.NOW
+        self.assertEqual(cfgtool.parse_when("2026-12-02T09:00", now), int(datetime(2026, 12, 2, 9, 0).timestamp()))  # naive = local
+        self.assertEqual(cfgtool.parse_when("2026-12-02T01:00+00:00", now), int(datetime(2026, 12, 2, 1, 0, tzinfo=timezone.utc).timestamp()))
+        for bad in ("2026-12-01T18:05", "2026-12-01T10:00", "2026-13-01T10:00", "soon"):  # equal, past, invalid date, not a time
+            with self.assertRaises(cfgtool.UsageError, msg=bad):
+                cfgtool.parse_when(bad, self.NOW)
+
+    def test_parse_for_units(self):
+        now = self.NOW
+        self.assertEqual(cfgtool.parse_for("30m", now), int(now) + 30 * 60)  # spec: m = 60 s
+        self.assertEqual(cfgtool.parse_for("3h", now), int(now) + 3 * 3600)
+        self.assertEqual(cfgtool.parse_for("2d", now), int(now) + 2 * 24 * 3600)
+        for bad in ("0m", "1.5h", "3", "h", "2w", "-1h", ""):
+            with self.assertRaises(cfgtool.UsageError, msg=bad):
+                cfgtool.parse_for(bad, now)
+
+    def test_listing_text(self):
+        now = self.NOW
+        entries = {
+            "live": {"policy": "burn", "policy_until": datetime(2026, 12, 1, 20, 0).timestamp()},  # after NOW (18:05)
+            "passed": {"policy": "burn", "policy_until": datetime(2026, 12, 1, 9, 0).timestamp()},
+            "later": {"policy": "burn", "policy_until": datetime(2026, 12, 3, 9, 0).timestamp()},
+            "permanent": {"policy": "catch-up"},
+        }
+        self.assertEqual(cfgtool.policy_text(entries, "live", now), "policy burn until 20:00")
+        self.assertEqual(cfgtool.policy_text(entries, "passed", now), "policy pace (burn expired at 09:00)")
+        self.assertEqual(cfgtool.policy_text(entries, "later", now), "policy burn until 2026-12-03 09:00")
+        self.assertEqual(cfgtool.policy_text(entries, "permanent", now), "policy catch-up")
+        self.assertEqual(cfgtool.policy_text(entries, "unlisted", now), "policy pace")
+
+    def test_expire_stale_drops_whole_override(self):
+        now = self.NOW
+        entries = {"a": {"policy": "burn", "policy_until": now - 60, "plan": "max5x"},
+                   "b": {"policy": "burn", "policy_until": now + 60},
+                   "c": {}}
+        cfgtool.expire_stale(entries, now)
+        self.assertEqual(entries, {"a": {"plan": "max5x"}, "b": {"policy": "burn", "policy_until": now + 60}})
 
 
 # Unit each numeric key's suffix declares -> how that number would be written in prose. A numeric key without a known suffix fails: it has to declare its unit.

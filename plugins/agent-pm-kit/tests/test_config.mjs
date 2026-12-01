@@ -1,17 +1,31 @@
 // SPDX-License-Identifier: MIT
-// Config delivery: session-note's PM line (non-default values + account policies), its Worker cap line, pace's CHANGE config line.
+// Config delivery: session-note's PM line (non-default values + account policies in force), its Worker cap line, pace's CHANGE config line and the one expiry line of an account override.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { diff } from "../hooks/pace.mjs";
+import { diff, safeConfigState } from "../hooks/pace.mjs";
+import { activeOverrides, configLine, localWhen, policyOf, storedKey } from "../lib/config.mjs";
 import { PLUGIN, hook, startPayload, withHome } from "./harness.mjs";
 
 const SKILL = "delegation-orchestrator";
 const D = JSON.parse(fs.readFileSync(path.join(PLUGIN, "skills", SKILL, "config.defaults.json"), "utf8"));
 const key = (uuid) => createHash("sha256").update(uuid).digest("hex").slice(0, 12);
 const ctxOf = (r) => JSON.parse(r.out).hookSpecificOutput.additionalContext;
+const at = (y, mo, d, h, mi) => new Date(y, mo - 1, d, h, mi).getTime() / 1000; // local clock -> epoch s: the expectation's own derivation
+
+/** Runs fn with HOME at home and no CLAUDE_CONFIG_DIR: candidates() and accountsFile() read the environment per call. */
+const inHome = (home, fn) => {
+  const saved = Object.fromEntries(["HOME", "USERPROFILE", "CLAUDE_CONFIG_DIR"].map((k) => [k, process.env[k]]));
+  Object.assign(process.env, { HOME: home, USERPROFILE: home });
+  delete process.env.CLAUDE_CONFIG_DIR;
+  try {
+    return fn();
+  } finally {
+    for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+  }
+};
 
 test("session-note PM: no line while every value is default and no account is logged in; then non-default values and policies", () => withHome(({ home, run, write }) => {
   const note = () => ctxOf(run(hook("session-note.mjs"), [], { input: startPayload(home) }));
@@ -37,10 +51,63 @@ test("session-note Worker: one cap line from the config, the user's override inc
   assert.ok(line.endsWith("This session runs claude-haiku-5-5."), line);
 }));
 
-test("pace diff: CHANGE config only when a known line changes", () => {
-  const base = { band: "normal", accts: {} };
-  assert.deepEqual(diff({ ...base, cfg: "a" }, { ...base, cfg: "a" }), []);
-  assert.deepEqual(diff({ ...base }, { ...base, cfg: "a" }), []); // first measure after upgrade: no old line
-  assert.deepEqual(diff({ ...base, cfg: "a" }, { ...base, cfg: "b" }), ["CHANGE config: b"]);
-  assert.deepEqual(diff({ ...base, cfg: "a" }, { ...base, cfg: "" }), ["CHANGE config: every value is the default, no account policy"]);
+test("policyOf: a live override keeps its end; a passed, equal or non-number end reads pace; no end is permanent", () => {
+  const now = 1000;
+  assert.deepEqual(policyOf({ policy: "burn", policy_until: now + 60 }, now), { policy: "burn", until: now + 60 });
+  assert.deepEqual(policyOf({ policy: "burn", policy_until: now - 60 }, now), { policy: "pace" });
+  assert.deepEqual(policyOf({ policy: "burn", policy_until: now }, now), { policy: "pace" });
+  assert.deepEqual(policyOf({ policy: "burn" }, now), { policy: "burn" });
+  assert.deepEqual(policyOf({ policy: "burn", policy_until: null }, now), { policy: "burn" });
+  assert.deepEqual(policyOf({ policy: "burn", policy_until: "tomorrow" }, now), { policy: "pace" }); // fail-safe
+  assert.deepEqual(policyOf({}, now), { policy: "pace" }); // unlisted
+});
+
+test("localWhen: local HH:MM; the date added when the moment is not today; a non-number as-is", () => {
+  const now = at(2026, 12, 1, 12, 0);
+  assert.equal(localWhen(at(2026, 12, 1, 17, 30), now), "17:30");
+  assert.equal(localWhen(at(2026, 12, 3, 9, 0), now), "2026-12-03 09:00");
+  assert.equal(localWhen("tomorrow", now), "tomorrow");
+});
+
+test("configLine + safeConfigState: each account's policy in force at now; a live override shows its end, a passed one reads pace", () => withHome(({ home, write }) => {
+  write(".claude-work/.claude.json", { oauthAccount: { accountUuid: "uuid-work" } });
+  write(".claude-old/.claude.json", { oauthAccount: { accountUuid: "uuid-old" } });
+  write(".agent-pm-kit/accounts.json", { accounts: {
+    [key("uuid-work")]: { policy: "burn", policy_until: at(2026, 12, 1, 17, 30), plan: "max5x" },
+    [key("uuid-old")]: { policy: "burn", policy_until: at(2026, 12, 1, 9, 0) },
+  } });
+  inHome(home, () => {
+    const noon = at(2026, 12, 1, 12, 0);
+    assert.equal(configLine(noon), "account policies: old pace; work burn until 17:30 plan max5x. Change with tools/config.py set|accounts.");
+    assert.deepEqual(activeOverrides(noon), { work: { policy: "burn", until: at(2026, 12, 1, 17, 30) } });
+    assert.equal(configLine(at(2026, 12, 1, 18, 0)), "account policies: old pace; work pace plan max5x. Change with tools/config.py set|accounts.");
+    // a swallowed error here would silence the expiry line: the state must carry all three parts
+    const state = safeConfigState(noon);
+    assert.equal(state.cfg, configLine(noon));
+    assert.equal(typeof state.key, "string");
+    assert.deepEqual(state.ovr, { work: { policy: "burn", until: at(2026, 12, 1, 17, 30) } });
+  });
+}));
+
+test("pace diff: CHANGE config only when the stored key changes; the line text is the display line", () => {
+  const base = { band: "normal", accts: {}, ovr: {} };
+  assert.deepEqual(diff({ ...base, key: "a" }, { ...base, key: "a", cfg: "x" }), []);
+  assert.deepEqual(diff({ ...base }, { ...base, key: "a", cfg: "x" }), []); // first measure after upgrade: no old key
+  assert.deepEqual(diff({ ...base, key: "a" }, { ...base, key: "b", cfg: "b text" }), ["CHANGE config: b text"]);
+  assert.deepEqual(diff({ ...base, key: "a" }, { ...base, key: "b", cfg: "" }), ["CHANGE config: every value is the default, no account policy"]);
+});
+
+test("pace diff: an override that passed gives one expiry line, no CHANGE config for it; the next measure is quiet", () => {
+  const end = at(2026, 12, 1, 9, 0);
+  const old = { t: at(2026, 12, 1, 8, 50), key: "k1", cfg: "account policies: work burn until 09:00", band: "normal", accts: {}, ovr: { work: { policy: "burn", until: end } } };
+  const cur = { t: at(2026, 12, 1, 9, 10), key: "k1", cfg: "account policies: work pace", band: "normal", accts: {}, ovr: {} };
+  assert.deepEqual(diff(old, cur), ["CHANGE work: policy burn expired at 09:00 -> pace"]);
+  assert.deepEqual(diff(cur, { ...cur, t: cur.t + 1 }), []); // printed once: the state after the expiry holds no override
+});
+
+test("pace diff: a live override prints nothing; a user change before its end prints CHANGE config, not an expiry", () => {
+  const end = at(2026, 12, 1, 9, 0);
+  const old = { t: at(2026, 12, 1, 8, 50), key: "k1", cfg: "account policies: work burn until 09:00", band: "normal", accts: {}, ovr: { work: { policy: "burn", until: end } } };
+  assert.deepEqual(diff(old, { ...old, t: at(2026, 12, 1, 8, 55) }), []); // still live
+  assert.deepEqual(diff(old, { ...old, t: at(2026, 12, 1, 8, 55), key: "k2", cfg: "account policies: work pace", ovr: {} }), ["CHANGE config: account policies: work pace"]);
 });
