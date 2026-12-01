@@ -2,7 +2,7 @@
 # /// script
 # requires-python = ">=3.11"
 # ///
-"""Install and verify the project-docs git hooks. Read-only unless --init.
+"""Install, verify and remove the project-docs git hooks. Read-only unless --init or --uninstall.
 
 A pre-commit gate is the one place that can stop an agent-facing note reaching the repository,
 and it is also the easiest thing in this whole mechanism to have silently absent: git hooks are
@@ -14,6 +14,8 @@ So this is checkable, and the Stop hook checks it.
 ! `core.hooksPath`, if a project sets it, makes git ignore `.git/hooks` entirely. Installing
 there would then be invisible and would look installed. This checks for it and installs into
 whichever directory git is actually reading.
+
+Another tool's pre-commit (code-review-graph, husky, ...) is chained, never replaced: --init renames it to `pre-commit.project-docs-chained` beside the shim, the shim runs it first and stops on its failure, then runs the gate. --uninstall puts it back unchanged.
 
 Default: read-only
 """
@@ -31,9 +33,11 @@ from _project import repo_root
 REPO = repo_root()
 NOTES = REPO / "docs" / "hidden-note"
 MARK = "project-docs:pre-commit-shim"
+CHAINED = "pre-commit.project-docs-chained"  # the foreign hook --init found, renamed (mode and bytes kept); the shim runs it first
 # Fixed text, no path: lib/launch.mjs resolves the plugin root at run time, so this never goes stale on a plugin move. The guard names the fix when the launcher is gone; without it every commit dies with an opaque node error.
 SHIM = """#!/bin/sh
 # project-docs:pre-commit-shim -- installed by `git_hooks.py --init`; do not edit. `git commit --no-verify` skips the gate for one commit.
+c="$(dirname "$0")/pre-commit.project-docs-chained"; if [ -f "$c" ]; then "$c" "$@" || exit $?; fi
 [ -f "$HOME/.agent-pm-kit/launch.mjs" ] || { echo 'project-docs gate: $HOME/.agent-pm-kit/launch.mjs missing; enable agent-pm-kit in a Claude session, or delete .git/hooks/pre-commit' >&2; exit 1; }
 exec node "$HOME/.agent-pm-kit/launch.mjs" pre-commit "$@"
 """
@@ -92,24 +96,27 @@ def state() -> tuple[str, str]:
         return "missing", f"no pre-commit in {directory} (chosen by {why})"
     text = target.read_text(encoding="utf-8", errors="ignore")
     if MARK not in text:
-        # Someone else's hook, or the older copy-install. Never overwrite it silently.
-        return "foreign", f"{target} exists but was not installed by this tool"
+        # Someone else's hook, or the older copy-install. Never overwritten: --init chains it.
+        return "foreign", f"{target} exists but was not installed by this tool (--init chains it)"
     if text != SHIM:
         return "stale", f"{target} was written by an older version of this tool; re-run --init"
     if not notes_ignored():
         return "leaky", f"the gate is installed but {NOTES.relative_to(REPO).as_posix()}/ is not gitignored"
-    return "ok", f"{target} -> node ~/.agent-pm-kit/launch.mjs pre-commit"
+    chain = f" (after chained {CHAINED})" if (directory / CHAINED).exists() else ""
+    return "ok", f"{target} -> node ~/.agent-pm-kit/launch.mjs pre-commit{chain}"
 
 
-def install(force: bool) -> int:
+def install() -> int:
     status, detail = state()
-    if status == "foreign" and not force:
-        print(f"refusing: {detail}")
-        print("  read it, then re-run with --force if it should be replaced")
-        return 1
     directory, _ = hooks_dir()
+    target, chained = directory / "pre-commit", directory / CHAINED
+    if status == "foreign":
+        if chained.exists():
+            print(f"refusing: {detail}, and {chained} already holds a chained hook; merge them by hand")
+            return 1
+        target.rename(chained)  # kept as it was; the shim runs it first
+        print(f"chained the existing hook: {chained} runs before the gate")
     directory.mkdir(parents=True, exist_ok=True)
-    target = directory / "pre-commit"
     target.write_text(SHIM, encoding="utf-8", newline="\n")  # LF on every OS: git's sh reads the file
     # Git for Windows runs hooks through sh and does not need the bit, but a POSIX checkout
     # silently skips a hook that is not executable -- which reads as "the gate does not work".
@@ -120,16 +127,34 @@ def install(force: bool) -> int:
     return 0
 
 
+def uninstall() -> int:
+    """Remove the shim; a chained hook goes back to `pre-commit` unchanged. Never touches a hook it did not install."""
+    directory, _ = hooks_dir()
+    target, chained = directory / "pre-commit", directory / CHAINED
+    if target.exists() and MARK not in target.read_text(encoding="utf-8", errors="ignore"):
+        print(f"refusing: {target} was not installed by this tool")
+        return 1
+    if target.exists():
+        target.unlink()
+        print(f"removed {target}")
+    if chained.exists():
+        chained.rename(target)
+        print(f"restored {target} (the hook chained at --init)")
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--init", action="store_true", help="install the shim")
-    ap.add_argument("--force", action="store_true", help="with --init, replace a foreign hook")
+    ap.add_argument("--init", action="store_true", help="install the shim; an existing foreign pre-commit is chained (run first), not replaced")
+    ap.add_argument("--uninstall", action="store_true", help="remove the shim and restore a chained hook")
     ap.add_argument("--check", action="store_true", help="exit 1 unless the gate is installed")
     args = ap.parse_args()
 
     if args.init:
-        return install(args.force)
+        return install()
+    if args.uninstall:
+        return uninstall()
     status, detail = state()
     print(f"pre-commit gate: {status} -- {detail}")
     if status != "ok":

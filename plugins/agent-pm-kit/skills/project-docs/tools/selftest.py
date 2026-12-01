@@ -530,14 +530,32 @@ def main() -> int:
         shutil.rmtree(root / "private")
         shutil.rmtree(root / "scripts")
 
-        print("\nrefusals")
-        hook.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-        check("a foreign hook is not overwritten",
-              tool("git_hooks.py", "--init", cwd=root).returncode != 0)
-        check("a foreign hook is reported",
-              "foreign" in tool("git_hooks.py", cwd=root).stdout)
-        tool("git_hooks.py", "--init", "--force", cwd=root)
-        check("--force replaces it", "ok" in tool("git_hooks.py", cwd=root).stdout)
+        print("\nforeign hook: chained, then restored")
+        # Another tool's hook (code-review-graph installs one): it keeps running, and a failure in either blocks the commit.
+        foreign = "#!/bin/sh\necho ran > foreign.log\nexit ${FOREIGN_RC:-0}\n"
+        hook.write_text(foreign, encoding="utf-8", newline="\n")
+        check("a foreign hook is reported", "foreign" in tool("git_hooks.py", cwd=root).stdout)
+        check("--init chains it", tool("git_hooks.py", "--init", cwd=root).returncode == 0
+              and "pre-commit-shim" in hook.read_text() and "ok" in tool("git_hooks.py", cwd=root).stdout)
+        chained = hook.with_name("pre-commit.project-docs-chained")
+        check("the foreign hook is kept byte for byte", chained.is_file() and chained.read_bytes() == foreign.encode())
+        (root / "src" / "demo" / "thing.py").write_text("x = 1\n", encoding="utf-8")  # no marker: the gate passes
+        run(["git", "add", "src"], root, check=True)
+        os.environ["FOREIGN_RC"] = "3"
+        try:
+            failed = run(["git", "commit", "-q", "-m", "foreign fails"], root)
+        finally:
+            del os.environ["FOREIGN_RC"]
+        check("a failing foreign hook blocks the commit", failed.returncode != 0 and (root / "foreign.log").is_file())
+        (root / "foreign.log").unlink(missing_ok=True)
+        passed = run(["git", "commit", "-q", "-m", "both pass"], root)
+        check("both pass -> the commit lands, the foreign hook ran", passed.returncode == 0 and (root / "foreign.log").is_file(), passed.stderr)
+        (root / "foreign.log").unlink(missing_ok=True)
+        check("--init again leaves the chain alone", tool("git_hooks.py", "--init", cwd=root).returncode == 0 and chained.read_bytes() == foreign.encode())
+        check("--uninstall restores the foreign hook unchanged", tool("git_hooks.py", "--uninstall", cwd=root).returncode == 0
+              and hook.read_bytes() == foreign.encode() and not chained.exists())
+        check("--uninstall refuses a hook it did not install", tool("git_hooks.py", "--uninstall", cwd=root).returncode != 0 and hook.is_file())
+        tool("git_hooks.py", "--init", cwd=root)
         (root / ".gitignore").write_text("", encoding="utf-8")
         check("an unignored notes tree is reported as leaky",
               "leaky" in tool("git_hooks.py", cwd=root).stdout)

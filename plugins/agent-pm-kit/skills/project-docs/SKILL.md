@@ -107,7 +107,7 @@ uv run $T/docs_move.py             # move a doc or directory + rewrite every ref
 uv run $T/docs_split.py            # cut one document into a file per section
 uv run $T/docs_renumber.py         # renumber a section id + classify every mention
 uv run $T/tool_inventory.py        # the runnable-tool listing, derived (--check, --json, --flags)
-uv run $T/git_hooks.py --init      # install the pre-commit gate (default: report its state)
+uv run $T/git_hooks.py --init      # install the pre-commit gate; another tool's pre-commit is chained, run first (default: report its state; --uninstall restores it)
 uv run $T/selftest.py              # the whole lifecycle in a throwaway repo; exits 1 on failure
 ```
 
@@ -138,7 +138,9 @@ Everything is read-only without `--write` (`docs_index.py` writes only its own i
 
 ## Adopting an existing project
 
-For a `docs/` that predates the skill. The first Stop that sees the corpus adopts its current findings as the baseline in `docs/.drift-state` without blocking; only findings that appear after that block. Seeding with findings also owes the PM one notice that tidying is available, delivered once (`nudged` in `.drift-state`); ask the manager before tidying.
+For a `docs/` that predates the skill. The Stop hook's drift check runs only in a project that opted in; elsewhere it starts no tool and writes nothing into the project. A project with `docs/*.md` that has not opted in gets one PM notice offering the check, once per project (recorded in `~/.agent-pm-kit/project-docs-asked.json`, keyed by repo root); the manager decides.
+
+0. Opt in, after the manager agrees: create an empty `docs/.project-docs`. Commit it if every clone should be checked; gitignore it to keep the check local. Deleting it opts out. The first Stop after that adopts the current findings as the baseline in `docs/.drift-state` without blocking; only findings that appear after that block.
 
 1. Run `docs_drift.py` with no flags for the full list: one `=== check: N ===` block per check, every finding under it. The hook's notice gives only the count.
 2. Group findings by fix, not by file. `dangling` -> repoint the link, or declare the outside name's root in `docs/.external-roots`. `orphan` -> something in docs, scripts or `CLAUDE.md` names the file, or move it. `uncovered` -> the directory's README names it (`docs_readme.py --write` regenerates a README that carries the index markers). `index-vs-file` -> fix the index row or the file's `status`. `stale-date` -> update the header date. `duplicate-id` -> `docs_renumber.py`. `paper-source` -> `paper.py fetch`, or `no-source:` in the directory README.

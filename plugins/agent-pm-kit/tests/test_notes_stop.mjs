@@ -16,6 +16,7 @@ test("notes-stop: marked README regenerated with a notice, unmarked README untou
   try {
     const w = (rel, text) => { fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true }); fs.writeFileSync(path.join(root, rel), text); };
     w("pyproject.toml", "[project]\nname = \"x\"\n"); // project root marker
+    w("docs/.project-docs", ""); // opted in
     w("docs/plan/README.md", `---\nkind: plan\none_line: plans\n---\n# Plans\n\n${BEGIN}\n${END}\n`);
     w("docs/plan/alpha.md", "---\nkind: plan\none_line: the alpha plan\n---\n# Alpha\n");
     const unmarked = "---\nkind: reference\none_line: refs\n---\n# Refs\n\n[a](a.md)\n";
@@ -38,63 +39,51 @@ test("notes-stop: marked README regenerated with a notice, unmarked README untou
   }
 });
 
-// Seeding nudge: one PM notice per project, never a block, never repeated. The index names every file, so orphan and uncovered stay silent; `dangling` adds two unresolved links, the only findings.
+// Opt-in: drift runs only under docs/.project-docs. The index names every file, so orphan and uncovered stay silent; `dangling` adds two unresolved links, the only findings.
 const ALPHA = (dangling) => `---\nkind: plan\none_line: the alpha plan\n---\n# Alpha\n\n${dangling ? "[gone](missing.md) [also gone](also-missing.md)\n" : "Settled.\n"}`;
-function corpus(write, dangling) {
+function corpus(write, dangling, optedIn = true) {
   write("proj/pyproject.toml", "[project]\nname = \"x\"\n"); // project root marker
-  write("proj/docs/README.md", "# Docs\n\n[alpha](plan/alpha.md)\n");
+  write("proj/docs/README.md", `# Docs\n\n[alpha](plan/alpha.md)\n${BEGIN}\n`); // an index marker: an opted-out run must not rewrite it either
   write("proj/docs/plan/README.md", "# Plans\n\n- alpha.md\n");
   write("proj/docs/plan/alpha.md", ALPHA(dangling));
+  if (optedIn) write("proj/docs/.project-docs", "");
 }
-const driftState = (home) => JSON.parse(fs.readFileSync(path.join(home, "proj", "docs", ".drift-state"), "utf8"));
+const docsDir = (home) => path.join(home, "proj", "docs");
+const driftState = (home) => JSON.parse(fs.readFileSync(path.join(docsDir(home), ".drift-state"), "utf8"));
 const stopRun = (run, home, extra = {}) => run(HOOK, [], { input: stopPayload(home, { cwd: path.join(home, "proj"), ...extra }) });
+const asked = (home) => JSON.parse(fs.readFileSync(path.join(home, ".agent-pm-kit", "project-docs-asked.json"), "utf8"));
 
-test("notes-stop: seeding with findings owes the PM one non-blocking nudge; later Stops and a docs edit adding no finding stay silent", () => {
+test("notes-stop: not opted in -> no tool, no file in the project, never a block; the PM is offered opt-in once, a worker never", () => {
+  withHome(({ home, run, write }) => {
+    corpus(write, true, false);
+    const before = fs.readdirSync(docsDir(home)).sort(), readme = fs.readFileSync(path.join(docsDir(home), "README.md"), "utf8");
+    assert.equal(stopRun(run, home, { agent_id: "w1" }).out, ""); // worker: silent, offer not used up
+    assert.equal(fs.existsSync(path.join(home, ".agent-pm-kit", "project-docs-asked.json")), false);
+    const first = stopRun(run, home);
+    assert.equal(first.rc, 0, first.err);
+    const out = JSON.parse(first.out);
+    assert.equal(out.decision, undefined, first.out);
+    assert.match(out.hookSpecificOutput.additionalContext, /has not opted into project-docs drift checks.*create docs\/\.project-docs.*once per project/s);
+    assert.ok(asked(home)[path.join(home, "proj")], JSON.stringify(asked(home)));
+    write("proj/docs/plan/alpha.md", ALPHA(true) + "[new](new-missing.md)\n"); // a change that would block an opted-in project
+    assert.equal(stopRun(run, home).out, ""); // asked once
+    assert.deepEqual(fs.readdirSync(docsDir(home)).sort(), before); // no .drift-state, no stamp
+    assert.equal(fs.readFileSync(path.join(docsDir(home), "README.md"), "utf8"), readme); // no index rewrite
+  });
+});
+
+test("notes-stop: opted in -> the first run seeds the baseline silently; a new finding blocks; unchanged corpus stays silent", () => {
   withHome(({ home, run, write }) => {
     corpus(write, true);
     const first = stopRun(run, home);
     assert.equal(first.rc, 0, first.err);
-    const out = JSON.parse(first.out);
-    assert.equal(out.decision, undefined, first.out); // a notice, not a block
-    assert.match(out.hookSpecificOutput.additionalContext, /has 2 existing finding\(s\) \(now the baseline; only new ones will block\)\. To tidy them, follow skill project-docs "Adopting an existing project"; ask the manager first\./);
-    assert.equal(driftState(home).nudged, true);
+    assert.doesNotMatch(first.out, /block|additionalContext/); // seeding: at most the index notice
+    assert.equal(driftState(home).baseline.length, 2);
     assert.equal(stopRun(run, home).out, "");
-    write("proj/docs/plan/alpha.md", ALPHA(true) + "More prose.\n"); // changed corpus, same two findings
-    assert.equal(stopRun(run, home).out, "");
-  });
-});
-
-test("notes-stop: seeding with no findings says nothing and records no nudge", () => {
-  withHome(({ home, run, write }) => {
-    corpus(write, false);
-    assert.equal(stopRun(run, home).out, "");
-    assert.equal("nudged" in driftState(home), false);
-  });
-});
-
-test("notes-stop: a worker's seeding run stays silent; the PM's next Stop delivers the owed nudge once", () => {
-  withHome(({ home, run, write }) => {
-    corpus(write, true);
-    assert.equal(stopRun(run, home, { agent_id: "w1" }).out, ""); // worker session
-    assert.equal(driftState(home).nudged, false);
-    const pm = JSON.parse(stopRun(run, home).out);
-    assert.match(pm.hookSpecificOutput.additionalContext, /has 2 existing finding\(s\)/);
-    assert.equal(driftState(home).nudged, true);
-    assert.equal(stopRun(run, home).out, "");
-  });
-});
-
-test("notes-stop: a block in the same Stop keeps the nudge owed; the next PM Stop delivers it without a second block", () => {
-  withHome(({ home, run, write }) => {
-    corpus(write, true);
-    stopRun(run, home, { agent_id: "w1" }); // worker seeds: owed
-    write("proj/docs/plan/alpha.md", ALPHA(true) + "[new](new-missing.md)\n"); // one fresh finding
+    write("proj/docs/plan/alpha.md", ALPHA(true) + "[new](new-missing.md)\n");
     const blocked = JSON.parse(stopRun(run, home).out);
     assert.equal(blocked.decision, "block");
     assert.match(blocked.reason, /new-missing\.md/);
-    assert.equal(driftState(home).nudged, false);
-    const notice = JSON.parse(stopRun(run, home).out).hookSpecificOutput.additionalContext;
-    assert.match(notice, /has 3 existing finding\(s\)/); // 2 seeded + the one that blocked, now the baseline
-    assert.equal(stopRun(run, home).out, "");
+    assert.equal(fs.existsSync(path.join(home, ".agent-pm-kit", "project-docs-asked.json")), false); // opted in: never offered
   });
 });

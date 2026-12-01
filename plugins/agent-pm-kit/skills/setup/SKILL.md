@@ -75,7 +75,7 @@ Offer each separately; nothing is installed without a yes.
 
 Tell the user, short: what changed (CLAUDE.md block, settings keys, jobs, config links), the backup dirs and `T restore <dir>`, that imported rules load in the next session, and that the reply language is the plugin option `reply_language` (`/plugin` -> agent-pm-kit -> configure; a BCP-47 tag such as `en` or `zh-TW`; empty = no language hook).
 
-Also say that project-docs offers tidying of an unorganised `docs/` once per project, at its first use; setup asks nothing about it.
+Also say that project-docs checks a `docs/` tree only in a project that opted in (`docs/.project-docs`); in a project with `docs/*.md` that has not, it offers the check to the PM once, and the manager decides. Setup asks nothing about it.
 
 ## 9. Install report (optional)
 

@@ -12,17 +12,18 @@
 // because they can lose data (a stranded stub holds the only copy of a note); drift findings
 // are always re-derivable, so they wait for the next turn.
 //
-// Cost control: each half is skipped unless its own tree exists, and each has a cheap gate
+// Cost control: each half is skipped unless its own tree exists (drift: the docs/.project-docs opt-in marker), and each has a cheap gate
 // ahead of `uv run` -- a substring sweep for notes, an mtime fingerprint for drift. Turns that
 // touched neither pay a few stats.
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runTool } from "../../../lib/run-tool.mjs"; // uv from tools.json or PATH, the one way node starts a Python tool
-import { PM, role } from "../../../hooks/sticky.mjs"; // PM | Worker: the seeding nudge is the PM's
+import { PM, role } from "../../../hooks/sticky.mjs"; // PM | Worker: the opt-in offer is the PM's
+import { stateRoot } from "../../../lib/paths.mjs";
 
 // The tools ship beside this hook: the plugin root moves per version, so no home-relative path.
 const TOOLS = join(dirname(fileURLToPath(import.meta.url)), "..", "tools");
@@ -187,7 +188,7 @@ function annotatedFilesMoved(root) {
 // block at the bottom); Claude's event-shaped notice is applied there and nowhere else.
 // notice -> top-level systemMessage: the user's screen only (hooks docs); the model never sees it.
 // context -> Stop hookSpecificOutput.additionalContext: reaches the model and continues the turn once (same loop guards as a block);
-// only for a message owed once by state (the adopt nudge) -- a condition that persists would re-continue every Stop.
+// only for a message owed once by state (the opt-in offer) -- a condition that persists would re-continue every Stop.
 function tell(message) {
   return { kind: "context", message };
 }
@@ -318,21 +319,34 @@ function regenerateIndexes(root, readmes) {
   return `${r.stdout || ""}`.split("\n").map((l) => l.match(/^ {2}(\S+README\.md|README\.md)\s+\d+ row/)?.[1]).filter(Boolean);
 }
 
-// Seeding a corpus that predates the skill adopts its findings silently; the PM is then owed one notice that tidying is on offer (skill project-docs, "Adopting an existing project").
-// `nudged`: false = owed, true = delivered, absent = never owed. Set true only when the notice is emitted; a block or a worker session leaves it owed for the next PM Stop.
-const nudgeText = (n) => `project-docs: this project's docs/ has ${n} existing finding(s) (now the baseline; only new ones will block). `
-  + `To tidy them, follow skill project-docs "Adopting an existing project"; ask the manager first.`;
+// Opt-in marker: the drift half runs only where `docs/.project-docs` exists. The hook never writes it (the manager's decision, made by
+// creating it); one stat decides, so a project that did not opt in gets no uv start and no file. Whether it is committed is the project's choice.
+// Not docs/.drift-state (machine state, rewritten every docs change: unfit to commit) nor a CLAUDE.md field (often local, prose to parse).
+export const OPT_IN = ".project-docs";
+// Projects already offered the opt-in, keyed by repo root; in the plugin state root, never in the project.
+const askedFile = () => join(stateRoot(), "project-docs-asked.json");
+const offerText = "project-docs: this project's docs/ has Markdown files but has not opted into project-docs drift checks, so none run here. "
+  + `The manager decides: to opt in, create docs/${OPT_IN} (skill project-docs "Adopting an existing project"). This offer is made once per project.`;
 const pmSession = (ev) => role(ev ?? {}) === PM;
 
-// One outcome per Stop: notices merge into one message, never two objects on stdout.
-function merge(...outs) {
-  const os = outs.filter(Boolean), msgs = os.map((o) => o.message);
-  if (!msgs.length) return undefined;
-  return os.some((o) => o.kind === "context") ? tell(msgs.join("\n")) : say(msgs.join("\n"));
+// One PM notice per project that has docs/*.md and no marker; workers neither get nor use it up. Cheapest test first.
+function offerOptIn(root, ev) {
+  if (!pmSession(ev)) return undefined;
+  let asked = {};
+  try {
+    asked = JSON.parse(readFileSync(askedFile(), "utf8"));
+  } catch {
+    /* absent or unreadable: nothing asked yet */
+  }
+  if (asked[root] || !docsFingerprint(root)) return undefined;
+  mkdirSync(stateRoot(), { recursive: true });
+  writeFileSync(askedFile(), JSON.stringify({ ...asked, [root]: new Date().toISOString().slice(0, 10) }));
+  return tell(offerText);
 }
 
 function driftCheck(root, ev, ctx) {
   if (!existsSync(join(root, "docs"))) return undefined;
+  if (!existsSync(join(root, "docs", OPT_IN))) return offerOptIn(root, ev);
   const readmes = [];
   let fingerprint = docsFingerprint(root, readmes);
   if (!fingerprint) return undefined;
@@ -344,12 +358,7 @@ function driftCheck(root, ev, ctx) {
   } catch {
     /* unreadable state must not stop the check from working */
   }
-  if (state.fingerprint === fingerprint) {
-    // Corpus unchanged: only an owed nudge can still be due (a worker seeded it, or a block deferred it).
-    if (state.nudged !== false || !pmSession(ev)) return undefined;
-    writeFileSync(statePath, JSON.stringify({ ...state, nudged: true }));
-    return tell(nudgeText((state.baseline || []).length));
-  }
+  if (state.fingerprint === fingerprint) return undefined;
 
   const regenerated = regenerateIndexes(root, readmes);
   if (regenerated.length) fingerprint = docsFingerprint(root); // the rewrite moved mtimes: store the corpus as it now stands
@@ -373,17 +382,12 @@ function driftCheck(root, ev, ctx) {
   const known = new Set(state.baseline || []);
   const fresh = seeding ? [] : findings.filter((f) => !known.has(f));
 
-  // Seeding owes the PM its notice only when there was something to adopt; it goes out in this run unless a block takes the outcome (then it stays owed).
-  let nudged = seeding ? (findings.length ? false : undefined) : state.nudged;
-  const deliver = nudged === false && !fresh.length && pmSession(ev);
-  if (deliver) nudged = true;
-
   // A fixed finding leaves the baseline; one raised and declined joins it, so it is reported
   // once instead of on every document edit. Nothing is stored that cannot be recomputed --
   // docs_drift.py is read-only and rebuilds the whole set from the corpus.
-  writeFileSync(statePath, JSON.stringify({ fingerprint, baseline: findings, nudged }));
+  writeFileSync(statePath, JSON.stringify({ fingerprint, baseline: findings }));
 
-  if (!fresh.length) return merge(rewrote, deliver ? tell(nudgeText(findings.length)) : undefined);
+  if (!fresh.length) return rewrote;
   const report = fresh.join("\n");
   const n = fresh.length;
   return blockOnce(root, report,
