@@ -6,7 +6,7 @@
 
 Per account: plan (accounts.json, else unknown), used5 / used7, the week's linear share, the report's forecast (same function and windows), the mode.
 
-Reads <state>/usage-log.jsonl (the sampler writes it every minute) and accounts.json; never polls. Claude and Codex accounts; a reading older than --stale minutes is flagged.
+Reads <state>/usage-log.jsonl (the sampler writes it every minute) and accounts.json; never polls. Claude and Codex accounts, Antigravity quota groups (acct = group); a reading older than --stale minutes is flagged.
   rate    = used7 rise per hour over the report's 7 d window (RATE_S, 24 h; shorter while the week is younger), from quota_pool.forecast
   need    = (100 - used7) / hours to the 7 d reset; ratio = rate / need
   linear  = 100 x hours elapsed since the 7 d window began / 168; ahead = used7 - linear (points)
@@ -68,7 +68,7 @@ def account(fc5, fc7, now):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--platform", choices=[p for p in q.PLATFORMS], default=q.DEFAULT_PLATFORM, help="accounts of this platform (default %(default)s)")
+    ap.add_argument("--platform", choices=list(q.PLATFORMS + q.WINDOW_PLATFORMS), default=q.DEFAULT_PLATFORM, help="accounts of this platform (default %(default)s)")
     ap.add_argument("--stale", type=float, default=None, metavar="MIN",
                     help="flag a reading older than this many minutes (default: the platform's sampler cadence in quota_sample.PLATFORMS + 2, at least 5)")
     a = ap.parse_args()
@@ -76,7 +76,7 @@ def main():
         import quota_sample
         a.stale = max(5.0, quota_sample.PLATFORMS.get(a.platform, {}).get("cadence_s", 60) / 60 + 2)
     now = time.time()
-    rows = q.load_samples(now - 8 * 86400, platform=a.platform)
+    rows = q.load_meters(a.platform, now - 8 * 86400)  # antigravity: one "account" per quota group
     pol = q.policies()
     by = {}
     for f in qpool.forecasts(rows, qpool.accounts(rows), qr.RATE_S):

@@ -16,7 +16,7 @@ Repository: https://github.com/WavJaby/agent-pm-kit. License: MIT (see LICENSE).
 1. `claude plugin marketplace add WavJaby/agent-pm-kit`
 2. `claude plugin install agent-pm-kit@agent-pm-kit`
 3. Start a new Claude Code session; the hooks and the launcher start with it.
-4. Run `/agent-pm-kit:setup`. It backs up CLAUDE.md and settings.json, compares the plugin's rules with your CLAUDE.md, imports them on your choice, merges the statusline snippet, and offers the scheduled jobs (quota sampler, keep-alive).
+4. Run `/agent-pm-kit:setup`. It backs up CLAUDE.md and settings.json, compares the plugin's rules with your CLAUDE.md, imports them on your choice, merges the statusline snippet, and offers the scheduled jobs (quota sampler, keep-alive). If the Antigravity CLI (`agy`) is installed, it also asks whether the sampler should record Antigravity quota by running the official `agy -p /usage` every 5 minutes (0 tokens; never touches its sign-in); off unless you say yes.
 
 ## Update
 

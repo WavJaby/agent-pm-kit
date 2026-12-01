@@ -57,6 +57,24 @@ def tool(name):
     return stored if isinstance(stored, str) and os.path.isfile(stored) else shutil.which(name)
 
 
+def agy_installed():
+    """-> where Antigravity's installer puts agy (antigravity.google/docs/getting-started, CLI tab): Windows %LOCALAPPDATA%\\agy\\bin, else ~/.local/bin."""
+    if os.name == "nt":
+        return os.path.join(os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), "AppData", "Local"), "agy", "bin", "agy.exe")
+    return os.path.join(os.path.expanduser("~"), ".local", "bin", "agy")
+
+
+def agy_path():
+    """-> the Antigravity CLI: tools.json / PATH (tool), else the installer's directory (often off PATH); None when absent."""
+    p = tool("agy")
+    return p if p else (agy_installed() if os.path.isfile(agy_installed()) else None)
+
+
+def antigravity_on():
+    """True only when setup recorded the user's yes to the Antigravity sampler (setup.json "antigravity": true)."""
+    return read_json(os.path.join(state_root(), "setup.json")).get("antigravity") is True
+
+
 CREATE_NO_WINDOW = 0x08000000  # Windows: a node child of a console-less sampler would open a window
 
 

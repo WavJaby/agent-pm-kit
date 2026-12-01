@@ -1,6 +1,6 @@
 """Shared loaders + fit for the quota tools: quota samples, per-minute API-dollar spend per model family, interval regression.
 
-Reads: <state>/usage-log.jsonl (<state> = _paths.STATE; rows t, used7, reset, used5, reset5, acct; no platform field = claude; platform codex rows from quota_codex_sample.py, antigravity window rows (no shipped writer); written by usage_refresh.py --all-accounts: one series per acct, interleaved),
+Reads: <state>/usage-log.jsonl (<state> = _paths.STATE; rows t, used7, reset, used5, reset5, acct; no platform field = claude; platform codex rows from quota_codex_sample.py, antigravity window rows from quota_antigravity_sample.py (opt-in); written by usage_refresh.py --all-accounts: one series per acct, interleaved),
 <config dir>/projects/**/*.jsonl for every _paths.config_dirs() (assistant message usage; a projects dir shared by junction is read once, so the path names no account),
 $CODEX_HOME/{sessions/**,archived_sessions}/rollout-*.jsonl (codex spend, plain files only; parsed by quota_parse_codex; read only for platform codex),
 ~/.t3/userdata/statev2.sqlite (antigravity tokens: the turns T3 ran; parsed by quota_parse_t3, opened mode=ro),

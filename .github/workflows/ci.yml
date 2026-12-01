@@ -28,6 +28,7 @@ jobs:
       - uses: astral-sh/setup-uv@v6  # test_hooks.mjs runs the launcher's python entry through uv, the one runner
       - run: python -I -m compileall -q plugins tools  # every .py parses on this matrix Python (3.11 = the minimum): 3.12-only syntax (same-quote nested f-strings) fails here, not deep in a selftest
       - run: python -I "$SCRIPTS/quota_sample.py" --selftest
+      - run: python -I "$SCRIPTS/quota_antigravity_sample.py" --selftest  # fake agy only; never runs agy
       - run: python -I "$SCRIPTS/usage_refresh.py" --selftest
       - run: python -I plugins/agent-pm-kit/tools/accounts.py --selftest
       - run: python -I plugins/agent-pm-kit/tools/setup.py --selftest  # fixture homes only; never the runner's config dir

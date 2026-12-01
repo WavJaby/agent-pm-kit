@@ -6,6 +6,7 @@ the attempt term keeps a failing sampler at its own cadence (a broken codex is r
 Due samplers run in parallel, each with its own timeout; one failure never stops the others. Exit 1 if any due sampler failed, else 0.
 Children start with CREATE_NO_WINDOW; their output goes to temp files, not pipes (_paths.run_no_pipes), and is not echoed (stdout carries account keys); only platform, rc and last stderr line print. A timeout kills the child's tree.
 Overlap guard: a lock file holding the pid; a run that finds a live holder exits 0; a lock whose pid is gone, or older than LOCK_STALE_S, is taken over.
+Opt-in platforms (enabled callable false) are skipped and print 'off'.
 Scheduled every minute by tools/schedule.py: `node <state>/launch.mjs sample --write`, which runs this file through `uv run --no-project --quiet`; 3 min limit.
 
 Reads: the usage log (tail first, whole file only for a platform the tail lacks), the state file
@@ -25,7 +26,10 @@ PLATFORMS = {
                    argv=lambda log: [sys.executable, "-I", os.path.join(HERE, "usage_refresh.py"), "--force", "--log-every", "50", "--all-accounts"] + (["--log", log] if log else [])),
     "codex": dict(cadence_s=300, timeout_s=30, basis="active account/rateLimits/read via codex app-server (no model call); 300 s = waybar-quota POLL_SECS (Claude's usage endpoint 429s below ~5 min; Codex's limit unknown); 30 s = 20 s exchange bound + start-up",
                   argv=lambda log: [sys.executable, "-I", os.path.join(HERE, "quota_codex_sample.py"), "--write"] + (["--log", log] if log else [])),
-}
+    "antigravity": dict(cadence_s=300, timeout_s=50, enabled=_paths.antigravity_on,
+                        basis="official agy `/usage` (slash command, 0 tokens, ~2 s); opt-in (setup.json antigravity). 300 s: windows are 5 h / weekly -> 60 readings per 5 h window suffice for the forecast fit, a fifth of the agy spawns of 60 s; cost: a reset or jump shows up to 5 min late. 50 s = the sampler's 40 s backstop + start-up",
+                        argv=lambda log: [sys.executable, "-I", os.path.join(HERE, "quota_antigravity_sample.py"), "--write"] + (["--log", log] if log else [])),
+}  # enabled: callable; False -> the platform is skipped (opt-in samplers). Absent = always on
 DUE_SLACK_S = 15  # minute-trigger jitter: a row written 50-59 s ago at a 60 s cadence is due (usage_refresh writes at >= --log-every 50)
 TAIL_BYTES = 1 << 20  # ~1 MB of log = hours of rows at today's ~3 rows/min
 STATE_DIR = os.path.join(_paths.CACHE, "quota-sample")
@@ -162,6 +166,10 @@ def sample(platforms, log, state_dir, write, now=None, out=print):
     now = time.time() if now is None else now
     os.makedirs(state_dir, exist_ok=True)
     state_path = os.path.join(state_dir, "state.json")
+    off = [p for p in platforms if not PLATFORMS[p].get("enabled", lambda: True)()]
+    for p in off:
+        out(f"{p}: off (opt-in, not recorded by setup)")
+    platforms = [p for p in platforms if p not in off]
     rows = due_list(now, newest_rows(log or q.LOG, platforms), load_state(state_path), platforms)
     for p, age, due in rows:
         out(f"{p}: {'due' if due else 'not due'} (age {'never' if age is None else f'{age:.0f} s'}, cadence {PLATFORMS[p]['cadence_s']} s)")
@@ -242,6 +250,11 @@ def selftest():
             n0, msgs = os.path.getsize(log2), []
             rc = sample(["okp"], log2, sd, write=True, now=time.time() + 120, out=msgs.append)  # +120 s: okp due again
             verdict("lock live: sample() exits 0, runs nothing", rc == 0 and os.path.getsize(log2) == n0 and any("holds the lock" in m for m in msgs))
+            PLATFORMS = {**PLATFORMS, "offp": dict(cadence_s=60, timeout_s=20, basis="t", enabled=lambda: False, argv=lambda lg: ok + [lg])}
+            n0, msgs = os.path.getsize(log2), []
+            rc = sample(["offp"], log2, os.path.join(d, "st-off"), write=True, out=msgs.append)
+            verdict("opt-in off: not run, rc 0, nothing written", rc == 0 and os.path.getsize(log2) == n0 and any("offp: off" in m for m in msgs))
+            verdict("antigravity is opt-in (enabled = setup record)", real["antigravity"].get("enabled") is _paths.antigravity_on)
             r = subprocess.run([sys.executable, os.path.abspath(__file__), "--platform", "nosuch"], capture_output=True, text=True)
             verdict("unknown platform refused (rc 2)", r.returncode == 2 and "unknown platform nosuch" in r.stderr)
             dead = subprocess.Popen([sys.executable, "-c", "pass"]); dead.wait()

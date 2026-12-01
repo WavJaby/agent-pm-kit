@@ -5,13 +5,13 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 ## [Unreleased]
 
 ### Added
-None.
+- Antigravity quota sampler, opt-in: setup asks only when the Antigravity CLI (`agy`) is installed. On a yes the `sample` job runs the official `agy -p /usage` every 5 minutes (a slash command: no model turn, 0 tokens) and the Antigravity tab of the quota report and `quota_status.py --platform antigravity` show its 5 h and weekly limits per model group. It only runs the unmodified `agy`; it never reads or sends its sign-in.
 
 ### Fixed
 None.
 
 ### Action needed
-None.
+None (the Antigravity sampler is opt-in: rerun `/agent-pm-kit:setup` to turn it on).
 
 ## [0.1.7] - 2026-12-01
 
