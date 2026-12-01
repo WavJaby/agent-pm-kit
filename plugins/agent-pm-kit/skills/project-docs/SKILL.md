@@ -19,6 +19,8 @@ Boundary tests, in order -- the first that answers decides:
 - Work not going to happen now? -> `report/`.
 - Constrains how any future turn works? -> the project's `CLAUDE.md`.
 
+Recall a memory tool injects (claude-mem, the harness auto-memory, any session-start summary of past work) is `history`-tier: it has no retraction, so it may hold a claim `docs/` already retired. On a conflict `docs/` wins; a recalled fact worth keeping is written to its home above, never left to the memory tool.
+
 A superseded claim is retired inline, at the claim -- never only in frontmatter. See [references/memory.md](references/memory.md) for what each of `HANDOFF.md` / `memory/M<n>.md` / `report/R<n>.md` / `plan/<topic>/` holds, when one `memory/` entry should bundle more than one fact, and the `! RETRACTED` / `! UNKNOWN` markers.
 
 ## What a project `CLAUDE.md` holds
