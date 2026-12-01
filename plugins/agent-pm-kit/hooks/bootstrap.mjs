@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: MIT
 // SessionStart hook: points the stable launcher at this plugin version. Writes <state>/root (this plugin root) and <state>/launch.mjs (copy of lib/launch.mjs), each only when its bytes differ.
 // Also: <state>/probe.json (P1 for the install report), <state>/options.json (userConfig for Bash-run tools, SessionStart only) and one setup nudge per plugin version while the shipped rules differ from those setup last recorded.
+// Update notice: <state>/plugin-version holds the version the last PM session start saw; the Action needed items of the versions after it go to the PM once (CHANGELOG.md of this plugin root).
 // Root from the module URL, not CLAUDE_PLUGIN_ROOT: same value inside Claude, and tests need no env. Several config dirs on different versions: last session start wins.
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { actionSince } from "../lib/changelog.mjs";
 import { replyLanguage } from "../lib/options.mjs";
 import { stateRoot } from "../lib/paths.mjs";
 import { rulesSha } from "../lib/rules.mjs";
@@ -39,6 +41,23 @@ function nudge(state) {
   return `${what} Tell the Manager once, in this turn's closing message: run \`/agent-pm-kit:setup\` to review the rules against their CLAUDE.md and import them (it backs up CLAUDE.md and settings.json first). Do not run setup yourself.`;
 }
 
+/** Action needed items since the version recorded at the last PM session start -> notice text, else "". Records the installed version either way; nothing recorded (first install) -> silent. */
+function updateNotice(state, root) {
+  const installed = readJson(path.join(root, ".claude-plugin", "plugin.json")).version;
+  if (!installed) return "";
+  const mark = path.join(state, "plugin-version");
+  let recorded = "";
+  try { recorded = fs.readFileSync(mark, "utf8").trim(); } catch { }
+  if (recorded === installed) return "";
+  let items = [];
+  if (recorded) {
+    try { items = actionSince(fs.readFileSync(path.join(root, "CHANGELOG.md"), "utf8"), recorded, installed); } catch { } // no CHANGELOG in this copy: nothing to relay
+  }
+  sync(mark, Buffer.from(installed + "\n", "utf8"));
+  if (!items.length) return "";
+  return `agent-pm-kit is now ${installed} (was ${recorded}). Action needed for the Manager:\n${items.map((i) => `- ${i}`).join("\n")}\nRelay each item to the Manager once, in this turn's closing message. Do not act on them yourself.`;
+}
+
 try {
   const state = stateRoot();
   fs.mkdirSync(state, { recursive: true });
@@ -52,11 +71,12 @@ try {
   // Bash-tool processes get no plugin variables and a user_config placeholder in skill text stays literal when unset (Bash: bad substitution): tools read the option here.
   // SessionStart only: a script run of this hook (empty stdin) has no option env and would blank it.
   if (p.hook_event_name === "SessionStart") sync(path.join(state, "options.json"), Buffer.from(JSON.stringify({ reply_language: replyLanguage() }) + "\n"));
-  // Only a SessionStart payload spends the nudge: a script or `schedule.py install` (empty stdin) would use it up unseen.
-  // PM sessions a person reads only: a worker would swallow it too.
+  // Only a SessionStart payload spends the notices: a script or `schedule.py install` (empty stdin) would use them up unseen.
+  // PM sessions a person reads only: a worker would swallow them too, and would record the version before the PM saw it.
+  // One additionalContext per run: the notices are joined, so stdout stays one JSON object.
   if (p.hook_event_name === "SessionStart" && replyIsRead() && role(p) === PM) {
-    const text = nudge(state);
-    if (text) addContext("SessionStart", sticky("bootstrap", PM, text));
+    const notes = [updateNotice(state, root), nudge(state)].filter(Boolean).map((text) => sticky("bootstrap", PM, text));
+    if (notes.length) addContext("SessionStart", notes.join("\n\n"));
   }
 } catch (e) {
   process.stderr.write(`bootstrap hook: ${e?.message ?? e} (ignored)\n`); // Windows: rename over a file another process holds open fails; the next session retries

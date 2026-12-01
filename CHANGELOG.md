@@ -1,0 +1,106 @@
+# Changelog
+
+Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a Changelog. `Action needed` lists what a user must do after updating; the session-start notice relays those items to the PM.
+
+## [Unreleased]
+
+### Added
+- Session start after an update tells the PM the Action needed items of the versions since the last recorded version, once. The first session only records the version and relays nothing.
+
+### Fixed
+None.
+
+### Action needed
+None.
+
+## [0.1.5] - 2026-12-01
+
+### Added
+- project-docs checks run only in projects that opt in with an empty `docs/.project-docs`; elsewhere no tool runs and no file is written. The PM is offered the opt-in once per project.
+- Pre-commit gate chains an existing `pre-commit` hook and runs it first; `git_hooks.py --uninstall` restores it.
+- Keep-alive stops after a maximum number of idle wakes or failed sends; `tick.log` rotates.
+
+### Fixed
+- Worker role is set only by the plugin's own dispatch signals: agent id, delegated-thread id, or the exact brief header. Other prompts count as PM.
+- A config dir counts as an account only if it holds `.claude.json`; claude-mem directories are not taken for accounts.
+- Tool headers declare `requires-python >=3.11`, so `uv run` stops early on older Python.
+- `quota_status` and pace print full account keys.
+- Pre-commit gate runs its tools with the launcher's `uv`.
+- Hostname redaction matches whole tokens only.
+
+### Action needed
+- Projects that already used project-docs drift checks: create an empty `docs/.project-docs` to keep them checked.
+
+## [0.1.4] - 2026-12-01
+
+### Added
+- `worker.caps_k`: per-family worker context caps in thousand tokens, `{default, <family>}`. Replaces the four `worker.cap_*` keys.
+- `"off"` for one entry of `context.bands_k` or `worker.caps_k` removes that band or cap reminder.
+- `config.py set KEY VALUE --for DURATION | --until WHEN`: temporary override of any config key. The permanent value returns when it expires; pace prints one "override expired" line.
+- T3 Code PM sessions self-queue `/compact` at the land and stop rules. `setup.py t3 yes|no` records the answer; `no` keeps asking the manager.
+- Config keys `pace.check_s` (pace throttle) and `pace.stale_min` (stale age).
+- A config entry may list `choices`. `report.default_range` must name a quota-report preset; `config.py show` lists any other value, and it is ignored.
+- `setup` records a declined rules import. The setup nudge returns only when the shipped rules change, and says so.
+
+### Fixed
+- Context bands ignore `autoCompactWindow`: it is not read and does not clamp them. Bands are pacing reminders only.
+
+### Action needed
+- `worker.cap_*` keys are replaced by `worker.caps_k` (thousand tokens, per model family). Old keys are ignored, so re-set any custom cap in `worker.caps_k`.
+
+## [0.1.3] - 2026-12-01
+
+### Added
+- Per-family PM context bands in thousand tokens: `context.bands_k` `{default, <family>}` with `[scope, land, stop]`. Measured defaults: default and opus 270/300/320, fable 280/330/350.
+- Config keys: dict values merge per entry, so an override replaces only the entries it names. `config.py set|get|unset KEY.SUB` addresses one entry.
+- Keys moved to config: `context.warn_k`, `routing.sprint`, `routing.research`, `fit.min_intervals`, `report.default_range`.
+- Account policy override can expire: `config.py accounts NAME --policy X --until WHEN | --for DURATION`. An expired override is dropped and pace prints one line.
+- project-docs offers its tidying check once per project, at first seeding.
+
+### Fixed
+- project-docs: the one-time adopt nudge reaches the model as additional context. Stop notices no longer use `systemMessage`, a Stop field Claude Code does not document.
+
+### Action needed
+- `context.band_*` keys are replaced by `context.bands_k`, which takes thousand tokens per family as `[scope, land, stop]`, not fractions of the auto-compact window. Old keys are ignored, so re-set any custom band in `context.bands_k`.
+
+## [0.1.2] - not released
+
+Never tagged and never set in the manifest: its changes ship in 0.1.3.
+
+### Added
+None.
+
+### Fixed
+None.
+
+### Action needed
+None.
+
+## [0.1.1] - 2026-12-01
+
+### Added
+None.
+
+### Fixed
+- Tools run on Python 3.11: 3.12-only f-string syntax is removed from the quota report modules.
+- Windows: tools set stdout and stderr to UTF-8 at import; pipes no longer default to the ANSI code page.
+- Quota report uses the first headless browser that passes a probe page.
+- Report render failures exit with the browser's code and stderr. A corrupt stamp fails instead of raising.
+
+### Action needed
+None.
+
+## [0.1.0] - 2026-12-01
+
+### Added
+- Rules and the `setup` skill: merges the PM and worker rules into CLAUDE.md on request, after backing up CLAUDE.md and settings.json.
+- delegation-orchestrator skill: quota pacing across several accounts.
+- Quota sampler, status line, tabbed HTML quota report, keep-alive, launcher.
+- project-docs and design-principles skills.
+- Platforms: Windows and Linux verified; macOS selftests run in CI only.
+
+### Fixed
+None.
+
+### Action needed
+None.
