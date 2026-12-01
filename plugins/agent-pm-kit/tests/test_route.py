@@ -184,17 +184,56 @@ class Ties(unittest.TestCase):
     S = np.array([[1.0] * 10, [0.0] * 6 + [2.0] * 4, [0.0] * 9 + [5.0]])
     MEANS = np.array([1.0, 0.8, 0.5])
     KEYS = [("A",), ("B",), ("C",)]
+    P80 = [(0.4, 0.6)] * 3  # all P intervals overlap
+    ALL = [True] * 3
 
     def test_incumbent_in_tie_set_kept(self):
-        self.assertEqual(rm.choose(self.MEANS, self.S, self.KEYS, ("B",), [5, 2, 0]), (1, True))
+        self.assertEqual(rm.choose(self.MEANS, self.S, self.P80, self.KEYS, ("B",), [5, 2, 0], self.ALL), (1, True))
 
     def test_incumbent_outside_tie_set_gives_fewest_n(self):
-        self.assertEqual(rm.choose(self.MEANS, self.S, self.KEYS, ("C",), [5, 2, 0]), (1, True))
-        self.assertEqual(rm.choose(self.MEANS, self.S, self.KEYS, None, [2, 2, 0]), (0, True))  # equal n -> rank order
+        self.assertEqual(rm.choose(self.MEANS, self.S, self.P80, self.KEYS, ("C",), [5, 2, 0], self.ALL), (1, True))
+        self.assertEqual(rm.choose(self.MEANS, self.S, self.P80, self.KEYS, None, [2, 2, 0], self.ALL), (0, True))  # equal n -> rank order
 
     def test_clear_lead_flips(self):
         S = np.array([[1.0] * 10, [0.0] * 8 + [2.0] * 2])  # P(A > B) = 0.8 = TIE_PROB: not a tie
-        self.assertEqual(rm.choose(np.array([1.0, 0.4]), S, self.KEYS[:2], ("B",), [5, 0]), (0, False))
+        self.assertEqual(rm.choose(np.array([1.0, 0.4]), S, self.P80[:2], self.KEYS[:2], ("B",), [5, 0], self.ALL[:2]), (0, False))
+
+    def test_explore_only_where_p_overlaps(self):
+        # B tied by score but its P interval (0.7-0.9) misses A's (0.4-0.6): fewest-n exploration keeps A despite B's n 0
+        self.assertEqual(rm.choose(self.MEANS, self.S, [(0.4, 0.6), (0.7, 0.9), (0.4, 0.6)], self.KEYS, None, [5, 0, 0], self.ALL), (0, True))
+
+    def test_unscored_never_chosen(self):
+        # A unscored: leader = B (top scored); C outside B's tie set? P(B > C): B {0 x6, 2 x4} vs C {0 x9, 5}: B > C at draws 7..9 = 3 of 10 -> 0.3 < 0.8 -> tied; C n 0 -> C
+        self.assertEqual(rm.choose(self.MEANS, self.S, self.P80, self.KEYS, None, [0, 2, 0], [False, True, True]), (2, True))
+        self.assertEqual(rm.choose(self.MEANS, self.S, self.P80, self.KEYS, ("A",), [0, 2, 0], [False, True, False]), (1, False))  # unscored incumbent ignored
+        self.assertEqual(rm.choose(self.MEANS, self.S, self.P80, self.KEYS, None, [0, 0, 0], [False] * 3), (None, False))
+
+
+class Unscored(unittest.TestCase):
+    """R4 bounded shape: no benchmark prior for bounded, seeds on haiku max only -> opus / gpt chains unscored, BEST = haiku max (the only scored cell)."""
+    H = rl.candidate("claude-haiku-5-5 max claude-code @a1")
+    O = rl.candidate("claude-opus-5-5 medium claude-code @a1")
+    G = rl.candidate("gpt-6.1-sol medium codex @codex")
+
+    def test_rule(self):
+        self.assertEqual([rm.scored(src, n) for src, n in (("none", 0), ("unscored", 0), ("none", 0.5), ("tb", 0), ("fallback:f", 0), ("tb~", 0))],
+                         [False, False, True, True, True, True])
+
+    def test_bounded_without_prior(self):
+        r = rm.rank("bounded", [self.H, self.O, self.G], rm.seed_obs(10), NO_BENCH, draws=400)
+        flags = {e["key"]: e["scored"] for e in r["chains"]}
+        h, o, g = (rl.cand_str(c) for c in (self.H, self.O, self.G))
+        self.assertEqual({k for k, v in flags.items() if v}, {(h,)})  # chains count scored only if both links are
+        self.assertEqual((r["chains"][r["pick"]]["key"], r["best"]["chain"]), ((h,), [self.H]))
+        self.assertIn((o, g), flags)
+
+    def test_prior_scores_a_cell_without_outcomes(self):
+        # bounded proxied by tb: opus max / haiku max have exact rows -> both scored with no outcome; sonnet (lowest-of-vendor 'unscored') stays unscored
+        S = rl.candidate("claude-sonnet-5-5 max claude-code @a1")
+        cs = [rl.candidate("claude-opus-5-5 max claude-code @a1"), rl.candidate("claude-haiku-5-5 max claude-code @a1"), S]
+        r = rm.rank("bounded", cs, [], bench(TB), draws=400)
+        self.assertEqual({e["key"][0] for e in r["chains"] if len(e["key"]) == 1 and e["scored"]}, {rl.cand_str(c) for c in cs[:2]})
+        self.assertNotEqual(r["chains"][r["pick"]]["key"][0], rl.cand_str(S))
 
 
 class Gates(unittest.TestCase):
@@ -213,7 +252,7 @@ class Gates(unittest.TestCase):
     def test_gated_best_reported_and_next_picked(self):
         # same cell on two budgets: a1 in Stop (price 1 when unconstrained), a2 priced 3 -> best = a1 alone (equal P, lower lambda), gated; pick = a2 alone
         a1, a2 = self.cand("opus", "claude-code", "a1"), self.cand("opus", "claude-code", "a2")
-        r = rm.rank("bounded", [a1, a2], [], NO_BENCH, prices={"a2": 3.0}, blocked={"a1": "Stop"}, draws=200)
+        r = rm.rank("bounded", [a1, a2], [obs("o", "bounded", ("opus", "high", "claude-code"), 1)], NO_BENCH, prices={"a2": 3.0}, blocked={"a1": "Stop"}, draws=200)  # one outcome: scored
         self.assertEqual((r["best"]["chain"], r["best"]["gate"]), ([a1], "@a1 Stop"))
         self.assertEqual([e["chain"] for e in r["chains"]], [[a2]])
         self.assertEqual((r["pick"], r["tie"], r["gated"]), (0, False, {rl.cand_str(a1): "@a1 Stop"}))
@@ -283,6 +322,11 @@ class Cli(unittest.TestCase):
                              ([[self.C1]], 0, "opus low claude-code", {self.C2: "forbidden model=haiku"}))
 
 
+class Kinds(unittest.TestCase):
+    def test_one_definition(self):
+        self.assertIs(bl.KINDS, rl.KINDS)
+
+
 class Pin(unittest.TestCase):
     def test_parse(self):
         self.assertEqual(rt.parse_pin("claude-opus-5-5 low"), ("opus", "low", "claude-code"))
@@ -316,6 +360,14 @@ class Price(unittest.TestCase):
     def test_burn_unlimited_free(self):
         self.assertEqual(qs.price(dict(self.S, mode="Sprint"), "burn"), (0.0, None))
         self.assertEqual(qs.price(dict(self.S, mode="Sprint"), "unlimited"), (0.0, None))
+
+    def test_savings_floor_one_rule(self):
+        # Savings by ahead with ratio 0 (the Antigravity 2026-12-02 shape) priced 0 before: floor = mode.savings_ratio 1.3 for every platform / group; a larger term wins
+        cfg = {"mode.savings_ratio": 1.3}
+        self.assertEqual(qs.price(dict(self.S, mode="Savings", ratio=0.0, ratio5=None, ahead=16.3), "pace", cfg), (1.3, None))
+        self.assertEqual(qs.price(dict(self.S, mode="Savings", ratio=18.5, ratio5=None), "pace", cfg), (18.5, None))
+        self.assertEqual(qs.price(dict(self.S, mode="Savings", ratio=None, ratio5=None), "pace", cfg), (1.3, None))
+        self.assertEqual(qs.price(dict(self.S, ratio=0.0, ratio5=None), "pace", cfg), (0.0, None))  # Normal / Sprint: no floor
 
     def test_catch_up_behind_uses_linear_share(self):
         # behind: 7 d term = 30 / 40 = 0.75; the 5 h ratio 1.2 still binds -> 1.2; without it 0.75. At or past linear: pace rule (0.8 vs 0.5 -> 0.8)

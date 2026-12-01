@@ -13,9 +13,9 @@ Library: no CLI. The maintainer check is tools/bench_refresh.py.
 """
 import datetime, json, math, os, re
 import _paths
+from route_log import KINDS  # noqa: F401  the one kind list (route_log); kind_proxy is checked against it
 
 SHIPPED = os.path.join(_paths.PLUGIN_ROOT, "skills", "delegation-orchestrator", "data", "benchmarks.json")
-KINDS = ("mechanical", "bounded", "unknown", "design", "research", "review", "test", "plan")  # routing-plan §3.5 kind list
 EFFORTS = ("low", "medium", "high", "xhigh", "max", "default")  # default = the source's API-default settings (no effort)
 HARNESSES = ("any", "claude-code", "codex", "antigravity")  # any = the source fixes no harness
 QUALITY = ("good", "fair", "poor", "none")

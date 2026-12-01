@@ -16,7 +16,7 @@ Reads <state>/usage-log.jsonl (the sampler writes it every minute) and accounts.
   line    = "<acct> <mode> (<why>) plan P policy P: ..."; mode differs from table -> why = "<policy>; table <row>: <its why>". The first two tokens are what the pace hook reads.
   The end-of-week burst (§2.1) is not applied here.
   price   = scarcity of the budget for route.py: max(ratio, ratio5) with the policy applied: burn / unlimited -> 0; catch-up behind the linear share -> the 7 d term is used7 / linear
-            (< 1 while behind); none = no rate in either window (route.py reads it as 1, on pace). gate = Stop / Hold5h (applied mode) or a stale reading: no price, the budget's candidates are dropped.
+            (< 1 while behind); applied mode Savings -> at least mode.savings_ratio (same row for every platform and group); none = no rate in either window (route.py reads it as 1, on pace). gate = Stop / Hold5h (applied mode) or a stale reading: no price, the budget's candidates are dropped.
   --json  = one object per account and quota group of every platform (or --platform's only): the figures above + platform, acct, policy, plan, price, gate, age_min, stale, t3_provider.
   forecast lines: "  forecast <5h|7d> <state>: <verdict>"; state = quota_report.meter_state code (unstarted | expired | full | short | idle | lasts | out), the field a reader keys on; verdict = quota_report text, English.
 Exit 1 when no account has a reading.
@@ -97,8 +97,9 @@ def account(fc5, fc7, now, policy="pace", cfg=None):
             "rate5": rate5, "need5": need5, "ratio5": ratio5, "left5": left5, "early5": early5, "table": row[0], "mode": name, "why": why}
 
 
-def price(s, policy):
-    """-> (price, gate) of one account's figures (module docstring): gate = applied mode Stop / Hold5h, else None with the scarcity price (None = no rate)."""
+def price(s, policy, cfg=None):
+    """-> (price, gate) of one account's figures (module docstring): gate = applied mode Stop / Hold5h, else None with the scarcity price (None = no rate).
+    Applied mode Savings -> at least mode.savings_ratio: the row's own boundary, so a Savings budget (by ratio or by ahead) never prices below on-pace."""
     if s["mode"] in ("Stop", "Hold5h"):
         return None, s["mode"]
     if policy in ("burn", "unlimited"):
@@ -107,6 +108,8 @@ def price(s, policy):
     if policy == "catch-up" and s["ahead"] is not None and s["ahead"] < 0:
         r7 = s["used7"] / s["linear"] if s["linear"] else 0.0
     vals = [v for v in (r7, s["ratio5"]) if v is not None]
+    if s["mode"] == "Savings":
+        vals.append((cfg or _config.effective("delegation-orchestrator"))["mode.savings_ratio"])
     return (max(vals) if vals else None), None
 
 
@@ -134,7 +137,7 @@ def statuses(platform, now, stale=None, cfg=None, log=None):
         policy = q.policy_of(pol, ac, now)
         s = account(fc.get("5h"), fc["7d"], now, policy, cfg)
         age = (now - fc["7d"]["t"]) / 60
-        pr, gate = price(s, policy)
+        pr, gate = price(s, policy, cfg)
         if gate is None and age > stale:
             gate = f"stale reading {age:.0f} min"
         out.append({**s, "platform": platform, "acct": ac, "policy": policy, "plan": q.plan_of(pol, ac), "price": pr, "gate": gate, "age_min": round(age, 1),

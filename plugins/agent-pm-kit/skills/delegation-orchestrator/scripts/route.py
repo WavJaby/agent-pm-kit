@@ -7,7 +7,9 @@
 rank / pick: chains s -> t for a task kind; pick writes the dispatch row. record / audit: outcomes and open attempts.
 
 rank KIND: chains over the candidates, best first: P final (80 % interval over the Laplace draws), E[%5h], score, own outcomes vs prior n0, prior source; then BEST.
-  BEST = the chosen chain: top unless the top set is a tie (P(top beats next) < route_model.TIE_PROB) -> the incumbent (last dispatch of this kind) when tied, else the fewest own outcomes.
+  BEST = the chosen chain among scored ones: top unless the top set is a tie (P(top beats next) < route_model.TIE_PROB) -> the incumbent (last dispatch of this kind) when tied,
+  else the fewest own outcomes among tied chains whose P 80 % interval overlaps the top's. Unscored chain (a link with neither own outcomes in the kind nor a benchmark prior for it):
+  listed with prior 'UNSCORED', never BEST (route.pin may still name it); no scored chain available -> BEST none.
   Sensitivity: the top chain at sigma_u x0.5 and x2; FLIP when it changes.
   Observational: own outcomes were not randomised (the easier tasks went to the cheaper model); kind and the x features are the only adjustment.
 pick KIND --task T: rank, then append the dispatch row of BEST (route_log.dispatch_row: chain, candidate s, rank, score, best + gate, tie).
@@ -152,7 +154,7 @@ def run_rank(a):
 def _summary(e):
     P = np.asarray(e["P"])
     return {"chain": [rl.cand_str(c) for c in e["chain"]], "P": round(float(P.mean()), 3), "P80": [round(float(np.quantile(P, q)), 3) for q in (0.1, 0.9)],
-            "cost": round(e["cost"], 2), "priced": e["priced"], "score": round(float(np.mean(e["S"])), 3), "own_n": round(e["own_n"], 1), "n0": e["n0"], "prior": e["src"]}
+            "cost": round(e["cost"], 2), "priced": e["priced"], "score": round(float(np.mean(e["S"])), 3), "own_n": round(e["own_n"], 1), "n0": e["n0"], "prior": e["src"], "scored": e["scored"]}
 
 
 def _top_key(r):
@@ -203,9 +205,9 @@ def print_report(rep, res):
     for i, e in enumerate(rep["chains"], 1):
         p80 = f"({e['P80'][0]:.2f}-{e['P80'][1]:.2f})"
         cost = f"{e['cost']:.2f}" + ("" if e["priced"] else "?")
-        print(f"{i:>2}  {' -> '.join(e['chain']):<58} {e['P']:.2f} {p80:<11} {cost:>5} {e['score']:>6.2f}  {e['own_n']:g}/{'+'.join(map(str, e['n0']))}   {'+'.join(e['prior'])}")
+        print(f"{i:>2}  {' -> '.join(e['chain']):<58} {e['P']:.2f} {p80:<11} {cost:>5} {e['score']:>6.2f}  {e['own_n']:g}/{'+'.join(map(str, e['n0']))}   {'+'.join(e['prior'])}{'' if e['scored'] else '  UNSCORED'}")
     if rep["pick"] is None:
-        print("BEST none: every candidate gated")
+        print("BEST none: every candidate gated" if not res["chains"] else "BEST none: no scored chain available (own outcomes or a benchmark prior for the kind); route.pin can name one")
     else:
         why = "" if not rep["tie"] else "  (tie: incumbent or fewest own outcomes)"
         print(f"BEST {' -> '.join(rl.cand_str(c) for c in res['chains'][rep['pick']]['chain'])}{why}")
@@ -236,7 +238,7 @@ def cmd_pick(a):
     run = run_rank(a)
     res = run["res"]
     if res["pick"] is None:
-        raise ValueError("every candidate gated: nothing to dispatch")
+        raise ValueError("no scored chain available (every candidate gated, or none has own outcomes or a prior for the kind): nothing to dispatch; route.pin can name one")
     e = res["chains"][res["pick"]]
     row = rl.dispatch_row(time.time(), a.task, a.kind, e["chain"][0], chain=e["chain"], files=a.files, root_cause=a.root_cause, rank=res["pick"] + 1,
                           score=float(np.mean(e["S"])), best=None if res["best"] is None else {k: res["best"][k] for k in ("chain", "gate")}, tie=res["tie"], session=a.session)

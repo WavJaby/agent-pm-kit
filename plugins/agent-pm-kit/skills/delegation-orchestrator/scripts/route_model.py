@@ -319,22 +319,34 @@ def gate(cand, kind, providers=None, forbid=(), blocked=None):
     return None
 
 
-def choose(mean_scores, S, chain_keys, incumbent, own_n, tie_prob=TIE_PROB):
-    """Incumbent hysteresis + fewest-n exploration. mean_scores, S (chains x draws), keys in rank order (index 0 = top). Tie set = top + every chain j with P(S_top > S_j) < tie_prob.
-    -> (index, tie): the incumbent when in the tie set, else the fewest own outcomes (rank order breaks equal n)."""
-    top = int(np.argmax(mean_scores))
-    tied = [j for j in range(len(mean_scores)) if j == top or float(np.mean(S[top] > S[j])) < tie_prob]
+def scored(src, own_n):
+    """A (cell, kind) is scored when it has own outcomes (seeds count) or a benchmark prior for the kind (label not none / unscored). Unscored = P is the bare prior:
+    every unscored cell ties with every other, so it may never be BEST or an exploration pick (only route.pin names it)."""
+    return own_n > 0 or src not in ("none", "unscored")
+
+
+def choose(mean_scores, S, p80, chain_keys, incumbent, own_n, is_scored, tie_prob=TIE_PROB):
+    """Incumbent hysteresis + fewest-n exploration over scored chains only. mean_scores, S (chains x draws), p80 [(lo, hi)] of P, keys in rank order.
+    Leader = top scored; tie set = leader + every scored j with P(S_lead > S_j) < tie_prob. -> (index, tie): the incumbent when in the tie set, else the fewest own
+    outcomes among tied chains whose P interval overlaps the leader's (rank order breaks equal n). No scored chain -> (None, False)."""
+    pool = [j for j in range(len(mean_scores)) if is_scored[j]]
+    if not pool:
+        return None, False
+    top = max(pool, key=lambda j: mean_scores[j])
+    tied = [j for j in pool if j == top or float(np.mean(S[top] > S[j])) < tie_prob]
     if len(tied) == 1:
         return top, False
     if incumbent is not None and incumbent in [chain_keys[j] for j in tied]:
         return chain_keys.index(incumbent), True
-    return min(tied, key=lambda j: (own_n[j], -mean_scores[j])), True
+    lo, hi = p80[top]
+    near = [j for j in tied if p80[j][0] <= hi and p80[j][1] >= lo]
+    return min(near, key=lambda j: (own_n[j], -mean_scores[j])), True
 
 
 def rank(kind, cands, obs, bench, prices=None, files=None, root_cause=None, sigma_u=SIGMA_TASK, providers=None, forbid=(), blocked=None,
          incumbent=None, pm_price=1.0, tie_prob=TIE_PROB, draws=DRAWS):
     """-> {chains: [..] best first (available only), pick: index, tie, best: {chain, gate, entry}, gated: {cand: reason}}. bench = bench_view().
-    prices: {budget: scarcity price} (quota_status 'price'); missing = 1 (on pace). best = the top chain over every candidate, gated ones included, each budget at its price (none: 1); entry = its scored chain."""
+    prices: {budget: scarcity price} (quota_status 'price'); missing = 1 (on pace). best = the top scored chain over every candidate, gated ones included, each budget at its price (none: 1); entry = its scored chain."""
     prices = prices or {}
     x = features(files, root_cause)
     gated = {rl.cand_str(c): gate(c, kind, providers, forbid, blocked) for c in cands}
@@ -364,12 +376,13 @@ def rank(kind, cands, obs, bench, prices=None, files=None, root_cause=None, sigm
                 out.append({"chain": chain, "key": tuple(rl.cand_str(c) for c in chain), "S": sc, "P": p_f, "P_s": p_s,
                             "cost": cs + (0 if t is None else float(np.mean(1 - p_s)) * ct), "priced": all(cost_of(cell_of(c))[1] for c in chain),
                             "own_n": sum(own.get(cell_of(c), 0) for c in chain),
+                            "scored": all(scored(m.pri[(cell_of(c), kind)][2], own.get(cell_of(c), 0)) for c in chain),
                             "n0": [m.pri[(cell_of(c), kind)][1] for c in chain], "src": [m.pri[(cell_of(c), kind)][2] for c in chain]})
         out.sort(key=lambda e: -float(np.mean(e["S"])))
         return out
 
     full = score_all(cands)
-    best = full[0] if full else None
+    best = next((e for e in full if e["scored"]), None)  # unscored chains are never best (choose())
     best_gate = None if best is None else next((gated[k] for k in best["key"] if gated[k]), None)
     avail = score_all([c for c in cands if not gated[rl.cand_str(c)]])
     res = {"chains": avail, "pick": None, "tie": False, "gated": {k: v for k, v in gated.items() if v},
@@ -377,5 +390,6 @@ def rank(kind, cands, obs, bench, prices=None, files=None, root_cause=None, sigm
     if avail:
         means = np.array([float(np.mean(e["S"])) for e in avail])
         S = np.array([e["S"] for e in avail])
-        res["pick"], res["tie"] = choose(means, S, [e["key"] for e in avail], incumbent, [e["own_n"] for e in avail], tie_prob)
+        p80 = [tuple(float(np.quantile(e["P"], q)) for q in (0.1, 0.9)) for e in avail]
+        res["pick"], res["tie"] = choose(means, S, p80, [e["key"] for e in avail], incumbent, [e["own_n"] for e in avail], [e["scored"] for e in avail], tie_prob)
     return res
