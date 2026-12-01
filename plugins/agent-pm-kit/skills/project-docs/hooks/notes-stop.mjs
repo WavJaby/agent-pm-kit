@@ -22,6 +22,7 @@ import { existsSync, readFileSync, readdirSync, realpathSync, statSync, writeFil
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runTool } from "../../../lib/run-tool.mjs"; // uv from tools.json or PATH, the one way node starts a Python tool
+import { PM, role } from "../../../hooks/sticky.mjs"; // PM | Worker: the seeding nudge is the PM's
 
 // The tools ship beside this hook: the plugin root moves per version, so no home-relative path.
 const TOOLS = join(dirname(fileURLToPath(import.meta.url)), "..", "tools");
@@ -310,6 +311,18 @@ function regenerateIndexes(root, readmes) {
   return `${r.stdout || ""}`.split("\n").map((l) => l.match(/^ {2}(\S+README\.md|README\.md)\s+\d+ row/)?.[1]).filter(Boolean);
 }
 
+// Seeding a corpus that predates the skill adopts its findings silently; the PM is then owed one notice that tidying is on offer (skill project-docs, "Adopting an existing project").
+// `nudged`: false = owed, true = delivered, absent = never owed. Set true only when the notice is emitted; a block or a worker session leaves it owed for the next PM Stop.
+const nudgeText = (n) => `project-docs: this project's docs/ has ${n} existing finding(s) (now the baseline; only new ones will block). `
+  + `To tidy them, follow skill project-docs "Adopting an existing project"; ask the manager first.`;
+const pmSession = (ev) => role(ev ?? {}) === PM;
+
+// One outcome per Stop: notices merge into one message, never two objects on stdout.
+function merge(...outs) {
+  const msgs = outs.filter(Boolean).map((o) => o.message);
+  return msgs.length ? say(msgs.join("\n")) : undefined;
+}
+
 function driftCheck(root, ev, ctx) {
   if (!existsSync(join(root, "docs"))) return undefined;
   const readmes = [];
@@ -323,7 +336,12 @@ function driftCheck(root, ev, ctx) {
   } catch {
     /* unreadable state must not stop the check from working */
   }
-  if (state.fingerprint === fingerprint) return undefined;
+  if (state.fingerprint === fingerprint) {
+    // Corpus unchanged: only an owed nudge can still be due (a worker seeded it, or a block deferred it).
+    if (state.nudged !== false || !pmSession(ev)) return undefined;
+    writeFileSync(statePath, JSON.stringify({ ...state, nudged: true }));
+    return say(nudgeText((state.baseline || []).length));
+  }
 
   const regenerated = regenerateIndexes(root, readmes);
   if (regenerated.length) fingerprint = docsFingerprint(root); // the rewrite moved mtimes: store the corpus as it now stands
@@ -347,12 +365,17 @@ function driftCheck(root, ev, ctx) {
   const known = new Set(state.baseline || []);
   const fresh = seeding ? [] : findings.filter((f) => !known.has(f));
 
+  // Seeding owes the PM its notice only when there was something to adopt; it goes out in this run unless a block takes the outcome (then it stays owed).
+  let nudged = seeding ? (findings.length ? false : undefined) : state.nudged;
+  const deliver = nudged === false && !fresh.length && pmSession(ev);
+  if (deliver) nudged = true;
+
   // A fixed finding leaves the baseline; one raised and declined joins it, so it is reported
   // once instead of on every document edit. Nothing is stored that cannot be recomputed --
   // docs_drift.py is read-only and rebuilds the whole set from the corpus.
-  writeFileSync(statePath, JSON.stringify({ fingerprint, baseline: findings }));
+  writeFileSync(statePath, JSON.stringify({ fingerprint, baseline: findings, nudged }));
 
-  if (!fresh.length) return rewrote;
+  if (!fresh.length) return merge(rewrote, deliver ? say(nudgeText(findings.length)) : undefined);
   const report = fresh.join("\n");
   const n = fresh.length;
   return blockOnce(root, report,

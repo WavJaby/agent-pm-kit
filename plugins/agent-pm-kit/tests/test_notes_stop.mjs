@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { PLUGIN } from "./harness.mjs";
+import { PLUGIN, stopPayload, withHome } from "./harness.mjs";
 
 const HOOK = path.join(PLUGIN, "skills", "project-docs", "hooks", "notes-stop.mjs");
 const BEGIN = "<!-- index:begin -->", END = "<!-- index:end -->";
@@ -36,4 +36,65 @@ test("notes-stop: marked README regenerated with a notice, unmarked README untou
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+// Seeding nudge: one PM notice per project, never a block, never repeated. The index names every file, so orphan and uncovered stay silent; `dangling` adds two unresolved links, the only findings.
+const ALPHA = (dangling) => `---\nkind: plan\none_line: the alpha plan\n---\n# Alpha\n\n${dangling ? "[gone](missing.md) [also gone](also-missing.md)\n" : "Settled.\n"}`;
+function corpus(write, dangling) {
+  write("proj/pyproject.toml", "[project]\nname = \"x\"\n"); // project root marker
+  write("proj/docs/README.md", "# Docs\n\n[alpha](plan/alpha.md)\n");
+  write("proj/docs/plan/README.md", "# Plans\n\n- alpha.md\n");
+  write("proj/docs/plan/alpha.md", ALPHA(dangling));
+}
+const driftState = (home) => JSON.parse(fs.readFileSync(path.join(home, "proj", "docs", ".drift-state"), "utf8"));
+const stopRun = (run, home, extra = {}) => run(HOOK, [], { input: stopPayload(home, { cwd: path.join(home, "proj"), ...extra }) });
+
+test("notes-stop: seeding with findings owes the PM one non-blocking nudge; later Stops and a docs edit adding no finding stay silent", () => {
+  withHome(({ home, run, write }) => {
+    corpus(write, true);
+    const first = stopRun(run, home);
+    assert.equal(first.rc, 0, first.err);
+    const out = JSON.parse(first.out);
+    assert.equal(out.decision, undefined, first.out); // a notice, not a block
+    assert.match(out.hookSpecificOutput.systemMessage, /has 2 existing finding\(s\) \(now the baseline; only new ones will block\)\. To tidy them, follow skill project-docs "Adopting an existing project"; ask the manager first\./);
+    assert.equal(driftState(home).nudged, true);
+    assert.equal(stopRun(run, home).out, "");
+    write("proj/docs/plan/alpha.md", ALPHA(true) + "More prose.\n"); // changed corpus, same two findings
+    assert.equal(stopRun(run, home).out, "");
+  });
+});
+
+test("notes-stop: seeding with no findings says nothing and records no nudge", () => {
+  withHome(({ home, run, write }) => {
+    corpus(write, false);
+    assert.equal(stopRun(run, home).out, "");
+    assert.equal("nudged" in driftState(home), false);
+  });
+});
+
+test("notes-stop: a worker's seeding run stays silent; the PM's next Stop delivers the owed nudge once", () => {
+  withHome(({ home, run, write }) => {
+    corpus(write, true);
+    assert.equal(stopRun(run, home, { agent_id: "w1" }).out, ""); // worker session
+    assert.equal(driftState(home).nudged, false);
+    const pm = JSON.parse(stopRun(run, home).out);
+    assert.match(pm.hookSpecificOutput.systemMessage, /has 2 existing finding\(s\)/);
+    assert.equal(driftState(home).nudged, true);
+    assert.equal(stopRun(run, home).out, "");
+  });
+});
+
+test("notes-stop: a block in the same Stop keeps the nudge owed; the next PM Stop delivers it without a second block", () => {
+  withHome(({ home, run, write }) => {
+    corpus(write, true);
+    stopRun(run, home, { agent_id: "w1" }); // worker seeds: owed
+    write("proj/docs/plan/alpha.md", ALPHA(true) + "[new](new-missing.md)\n"); // one fresh finding
+    const blocked = JSON.parse(stopRun(run, home).out);
+    assert.equal(blocked.decision, "block");
+    assert.match(blocked.reason, /new-missing\.md/);
+    assert.equal(driftState(home).nudged, false);
+    const notice = JSON.parse(stopRun(run, home).out).hookSpecificOutput.systemMessage;
+    assert.match(notice, /has 3 existing finding\(s\)/); // 2 seeded + the one that blocked, now the baseline
+    assert.equal(stopRun(run, home).out, "");
+  });
 });
