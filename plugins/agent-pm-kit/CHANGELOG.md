@@ -13,6 +13,19 @@ None.
 ### Action needed
 None.
 
+## [0.1.10] - 2026-12-02
+
+### Added
+- Routing log: `route_log.py` records each worker dispatch and its outcome in `<state>/routing/log.jsonl` (local only); a brief may carry a `Kind:` line; `quota_fit.py --by-task` shows the kind.
+- Routing model (not yet used for dispatch): `route.py rank|pick|record|audit` scores each model chain by expected success minus priced quota cost, with public benchmark priors (`data/benchmarks.json`: LMArena and Epoch, with attribution) and the escalation history as down-weighted seeds; unscored candidates are listed but never picked; a `SUBSTITUTE` line explains a blocked best choice.
+- `quota_status.py --json` for every platform, with a per-account `price`; config keys `route.pin`, `route.forbid`, `route.seed_weight_n`.
+
+### Fixed
+None.
+
+### Action needed
+None.
+
 ## [0.1.9] - 2026-12-02
 
 ### Added
