@@ -136,6 +136,16 @@ uv run $T/selftest.py              # the whole lifecycle in a throwaway repo; ex
 
 Everything is read-only without `--write` (`docs_index.py` writes only its own index; `docs_drift.py` never writes at all).
 
+## Adopting an existing project
+
+For a `docs/` that predates the skill. The first Stop that sees the corpus adopts its current findings as the baseline in `docs/.drift-state` without blocking; only findings that appear after that block. Seeding with findings also owes the PM one notice that tidying is available, delivered once (`nudged` in `.drift-state`); ask the manager before tidying.
+
+1. Run `docs_drift.py` with no flags for the full list: one `=== check: N ===` block per check, every finding under it. The hook's notice gives only the count.
+2. Group findings by fix, not by file. `dangling` -> repoint the link, or declare the outside name's root in `docs/.external-roots`. `orphan` -> something in docs, scripts or `CLAUDE.md` names the file, or move it. `uncovered` -> the directory's README names it (`docs_readme.py --write` regenerates a README that carries the index markers). `index-vs-file` -> fix the index row or the file's `status`. `stale-date` -> update the header date. `duplicate-id` -> `docs_renumber.py`. `paper-source` -> `paper.py fetch`, or `no-source:` in the directory README.
+3. Propose a plan to the manager, no edits yet: `kind` (one of the nine) and `one_line` per file as one JSON map for `docs_frontmatter.py`; moves into the decay directories (`docs_move.py OLD:NEW ...`); `docs_readme.py` for the indexes. Each tool prints its plan without `--write`.
+4. After the manager agrees, apply one tool at a time, in this order: `docs_frontmatter.py --write`, `docs_move.py --write`, `docs_readme.py --write`. Read each printed plan before adding `--write`.
+5. Re-run `docs_drift.py`. The baseline shrinks at the first Stop after the next `docs/` change, when the hook rewrites `.drift-state` with the findings that remain. Running `docs_drift.py` by hand never touches the baseline.
+
 ## Reusable scripts
 
 - Turn repeated, high-return command sequences into maintained scripts: diagnostics, queries, validation, data transforms, synchronisation, benchmark orchestration, stable multi-step workflows. High-return = removes recurring command construction, prevents operator error, standardises evidence, or avoids repeated expensive discovery. Not a one-liner, not a one-off.
