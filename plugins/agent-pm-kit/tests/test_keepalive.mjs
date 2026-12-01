@@ -77,15 +77,16 @@ test("tick: no wake before IDLE, one wake per idle stretch, a new turn end re-op
   run(["tick"]);
   assert.equal(calls().length, 0);
 
-  patchReg({ armed_at: now() - IDLE - 5 }); // just past the threshold
+  // Bounds use the measured elapsed time, not a fixed slack: a loaded CI host can spend seconds in one spawn.
+  const t0 = now(), armed = t0 - IDLE - 5;
+  patchReg({ armed_at: armed }); // just past the threshold
   assert.equal(run(["tick"]).rc, 0); // job env: no T3CODE_CLI_PATH, PATH without t3 -> stored path used
   const [c] = calls();
   assert.equal(c.length, 4);
   assert.deepEqual(c.slice(0, 3), ["thread", "send", THREAD]);
   const idle = Number(c[3].match(WAKE)?.[1]);
-  assert.ok(idle >= IDLE + 5 && idle <= IDLE + 8, c[3]);
-  const base = readReg().sent_for;
-  assert.ok(Math.abs(base - (now() - IDLE - 5)) <= 2);
+  assert.ok(idle >= IDLE + 5 && idle <= IDLE + 5 + (now() - t0) + 1, c[3]);
+  assert.equal(readReg().sent_for, armed); // the wake is marked for this idle stretch's base
 
   run(["tick"]);
   assert.equal(calls().length, 1); // same stretch: no second wake
@@ -93,12 +94,13 @@ test("tick: no wake before IDLE, one wake per idle stretch, a new turn end re-op
   stop(now() - 10); // a turn ended: idle again from here
   run(["tick"]);
   assert.equal(calls().length, 1);
-  stop(now() - IDLE - 1);
+  const t1 = now();
+  stop(t1 - IDLE - 1);
   run(["tick"]);
   assert.equal(calls().length, 2);
   assert.equal(log().length, 2);
-  // +1 or +2: the wall clock may cross a second between stop() and the tick's own now()
-  assert.match(log()[1], new RegExp(`${SID} idle (${IDLE + 1}|${IDLE + 2})s send ok$`));
+  const m = log()[1].match(new RegExp(`${SID} idle (\\d+)s send ok$`));
+  assert.ok(m && +m[1] >= IDLE + 1 && +m[1] <= IDLE + 1 + (now() - t1) + 1, log()[1]); // +elapsed: seconds the tick took to read its clock
 }));
 
 test("tick: failed send logged, retried next tick", () => withHome(({ run, t3, calls, readReg, patchReg, setRc, log }) => {
