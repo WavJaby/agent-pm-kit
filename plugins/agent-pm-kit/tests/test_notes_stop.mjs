@@ -26,7 +26,7 @@ test("notes-stop: marked README regenerated with a notice, unmarked README untou
     assert.equal(r.status, 0, r.stderr);
     const out = JSON.parse(r.stdout);
     assert.equal(out.decision, undefined, r.stdout); // no block
-    assert.match(out.hookSpecificOutput.systemMessage, /regenerated the index of docs\/plan\/README\.md/);
+    assert.match(out.systemMessage, /regenerated the index of docs\/plan\/README\.md/);
     const readme = fs.readFileSync(path.join(root, "docs/plan/README.md"), "utf8");
     assert.ok(readme.includes("| [`alpha.md`](alpha.md) | plan | the alpha plan |"), readme);
     assert.equal(fs.readFileSync(path.join(root, "docs/ref/README.md"), "utf8"), unmarked);
@@ -56,7 +56,7 @@ test("notes-stop: seeding with findings owes the PM one non-blocking nudge; late
     assert.equal(first.rc, 0, first.err);
     const out = JSON.parse(first.out);
     assert.equal(out.decision, undefined, first.out); // a notice, not a block
-    assert.match(out.hookSpecificOutput.systemMessage, /has 2 existing finding\(s\) \(now the baseline; only new ones will block\)\. To tidy them, follow skill project-docs "Adopting an existing project"; ask the manager first\./);
+    assert.match(out.hookSpecificOutput.additionalContext, /has 2 existing finding\(s\) \(now the baseline; only new ones will block\)\. To tidy them, follow skill project-docs "Adopting an existing project"; ask the manager first\./);
     assert.equal(driftState(home).nudged, true);
     assert.equal(stopRun(run, home).out, "");
     write("proj/docs/plan/alpha.md", ALPHA(true) + "More prose.\n"); // changed corpus, same two findings
@@ -78,7 +78,7 @@ test("notes-stop: a worker's seeding run stays silent; the PM's next Stop delive
     assert.equal(stopRun(run, home, { agent_id: "w1" }).out, ""); // worker session
     assert.equal(driftState(home).nudged, false);
     const pm = JSON.parse(stopRun(run, home).out);
-    assert.match(pm.hookSpecificOutput.systemMessage, /has 2 existing finding\(s\)/);
+    assert.match(pm.hookSpecificOutput.additionalContext, /has 2 existing finding\(s\)/);
     assert.equal(driftState(home).nudged, true);
     assert.equal(stopRun(run, home).out, "");
   });
@@ -93,7 +93,7 @@ test("notes-stop: a block in the same Stop keeps the nudge owed; the next PM Sto
     assert.equal(blocked.decision, "block");
     assert.match(blocked.reason, /new-missing\.md/);
     assert.equal(driftState(home).nudged, false);
-    const notice = JSON.parse(stopRun(run, home).out).hookSpecificOutput.systemMessage;
+    const notice = JSON.parse(stopRun(run, home).out).hookSpecificOutput.additionalContext;
     assert.match(notice, /has 3 existing finding\(s\)/); // 2 seeded + the one that blocked, now the baseline
     assert.equal(stopRun(run, home).out, "");
   });

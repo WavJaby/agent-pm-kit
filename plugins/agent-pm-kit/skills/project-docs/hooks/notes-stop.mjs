@@ -185,6 +185,13 @@ function annotatedFilesMoved(root) {
 
 // Outcomes, not writes. The CLI or an adapter serialises the first one exactly once (see the entry
 // block at the bottom); Claude's event-shaped notice is applied there and nowhere else.
+// notice -> top-level systemMessage: the user's screen only (hooks docs); the model never sees it.
+// context -> Stop hookSpecificOutput.additionalContext: reaches the model and continues the turn once (same loop guards as a block);
+// only for a message owed once by state (the adopt nudge) -- a condition that persists would re-continue every Stop.
+function tell(message) {
+  return { kind: "context", message };
+}
+
 function say(message) {
   return { kind: "notice", message };
 }
@@ -319,8 +326,9 @@ const pmSession = (ev) => role(ev ?? {}) === PM;
 
 // One outcome per Stop: notices merge into one message, never two objects on stdout.
 function merge(...outs) {
-  const msgs = outs.filter(Boolean).map((o) => o.message);
-  return msgs.length ? say(msgs.join("\n")) : undefined;
+  const os = outs.filter(Boolean), msgs = os.map((o) => o.message);
+  if (!msgs.length) return undefined;
+  return os.some((o) => o.kind === "context") ? tell(msgs.join("\n")) : say(msgs.join("\n"));
 }
 
 function driftCheck(root, ev, ctx) {
@@ -340,7 +348,7 @@ function driftCheck(root, ev, ctx) {
     // Corpus unchanged: only an owed nudge can still be due (a worker seeded it, or a block deferred it).
     if (state.nudged !== false || !pmSession(ev)) return undefined;
     writeFileSync(statePath, JSON.stringify({ ...state, nudged: true }));
-    return say(nudgeText((state.baseline || []).length));
+    return tell(nudgeText((state.baseline || []).length));
   }
 
   const regenerated = regenerateIndexes(root, readmes);
@@ -375,7 +383,7 @@ function driftCheck(root, ev, ctx) {
   // docs_drift.py is read-only and rebuilds the whole set from the corpus.
   writeFileSync(statePath, JSON.stringify({ fingerprint, baseline: findings, nudged }));
 
-  if (!fresh.length) return merge(rewrote, deliver ? say(nudgeText(findings.length)) : undefined);
+  if (!fresh.length) return merge(rewrote, deliver ? tell(nudgeText(findings.length)) : undefined);
   const report = fresh.join("\n");
   const n = fresh.length;
   return blockOnce(root, report,
@@ -443,7 +451,9 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
       const o = notesStop(JSON.parse(raw));
       if (o?.kind === "block") process.stdout.write(JSON.stringify({ decision: "block", reason: o.reason }));
       else if (o?.kind === "notice") {
-        process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "Stop", systemMessage: o.message } }));
+        process.stdout.write(JSON.stringify({ systemMessage: o.message }));
+      } else if (o?.kind === "context") {
+        process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "Stop", additionalContext: o.message } }));
       }
     } catch {
       /* a broken hook must never trap the turn */
