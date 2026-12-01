@@ -68,7 +68,8 @@ function run(script, args) {
 /** {ctx, band, accts: {acct: {mode, use, fc7, st7, stale}}} from the two tools' text (formats: their --help). st7 = the 7d forecast's state code; fc7 its text. Pure. */
 export function summarize(ctxText, quotaText) {
   const parent = ctxText.split("\n").find((l) => l.startsWith("parent ")) ?? "";
-  const m = parent.match(/ctx (\S+) .*?band: (.*)$/);
+  const ctx = parent.match(/ctx (\S+)/)?.[1];
+  const band = parent.match(/ band: (.*)$/)?.[1].trim();
   const accts = {};
   let cur;
   for (const l of quotaText.split("\n")) {
@@ -80,7 +81,8 @@ export function summarize(ctxText, quotaText) {
     const f = l.match(/^\s+forecast 7d (\w+): (.*)$/);
     if (f && cur) [cur.st7, cur.fc7] = [f[1], f[2].trim()];
   }
-  return { ctx: m?.[1] ?? "?", band: m?.[2]?.trim() ?? "context_usage gave no parent line", accts };
+  // no band part on a parent line = bands "off" for this family: band "" (line() drops it)
+  return { ctx: ctx ?? "?", band: band ?? (ctx ? "" : "context_usage gave no parent line"), accts };
 }
 
 /** The 7d forecast runs out before the reset or is used up: quota_status state codes, never its (localisable) text. */
@@ -91,7 +93,7 @@ function runsOut(x) {
 
 export function line(s) {
   const a = Object.entries(s.accts).map(([id, x]) => `${id} ${x.mode} ${x.use}${runsOut(x) ? ` (7d: ${x.fc7})` : ""}${x.stale ? " STALE" : ""}`);
-  return `pace: ctx ${s.ctx}, band ${s.band}; ${a.join("; ") || "no quota reading"}`;
+  return `pace: ctx ${s.ctx}${s.band ? `, band ${s.band}` : ""}; ${a.join("; ") || "no quota reading"}`;
 }
 
 /** Config part of the state: display line, stored change key, live overrides. {} when config cannot be read: a broken file must not silence the quota line. */
@@ -106,7 +108,7 @@ export function diff(old, cur) {
   for (const [name, o] of Object.entries(old.ovr ?? {})) {
     if (o.until <= cur.t && cur.ovr?.[name]?.until !== o.until) out.push(`CHANGE ${name}: policy ${o.policy} expired at ${localWhen(o.until, cur.t)} -> pace`);
   }
-  if (old.band !== cur.band) out.push(`CHANGE context band -> ${cur.band}`);
+  if (old.band !== cur.band) out.push(`CHANGE context band -> ${cur.band || "off"}`);
   for (const [id, x] of Object.entries(cur.accts)) {
     const o = old.accts?.[id];
     if (!o) continue;

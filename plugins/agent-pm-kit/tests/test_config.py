@@ -261,6 +261,9 @@ class NoNumbersInText(unittest.TestCase):
                         unit = [s for s in UNIT if k.endswith(s)]
                         self.assertTrue(unit, f"numeric key {k} has no unit suffix ({', '.join(UNIT)})")
                         out.append((k, UNIT[unit[0]](v)))
+                    elif isinstance(v, dict) and k.endswith("_k"):  # `default` + family entries (worker.caps_k): every numeric leaf
+                        leaves = [x for e in v.values() for x in (e.values() if isinstance(e, dict) else [e]) if type(x) in (int, float)]
+                        out += [(f"{k} {x}", UNIT["_k"](x)) for x in leaves]
         return out
 
     def test_skill_and_rule_text_name_keys_not_numbers(self):
@@ -278,7 +281,7 @@ class NoNumbersInText(unittest.TestCase):
         # the patterns must catch the forms the old text used
         pats = dict(self.patterns())
         for k, text in (("mode.savings_ratio", "ratio > 1.3, or"), ("mode.ahead_max_pts", "ahead ≥ 10 (used7"), ("fit.min_intervals", "has >= 20 new intervals;"),
-                        ("worker.cap_impl_other_k", "| ~300k |"), ("worker.wrap_up_pct", "about 70 % of it"), ("mode.sprint_reset_h", "within 24 h with")):
+                        ("worker.caps_k 300", "| ~300k |"), ("worker.wrap_up_pct", "about 70 % of it"), ("mode.sprint_reset_h", "within 24 h with")):
             self.assertRegex(text, pats[k], k)
 
 

@@ -58,9 +58,9 @@ class Parity(unittest.TestCase):
     def test_config_effective_equal(self):
         # hooks read lib/config.mjs, tools read scripts/_config.py: same files, same rules (ignore: unknown key, other type, other list shape, other dict value kind, bool for a number; a dict merges over the default entries)
         skill = "delegation-orchestrator"
-        user = {"mode.savings_ratio": 2, "mode.sprint_ratio": "0.5", "context.bands_k": {"default": [1, 2, 3], "fable": [7, 8, 9]}, "report.default_range": {"5h": "3d"},
+        user = {"mode.savings_ratio": 2, "mode.sprint_ratio": "0.5", "context.bands_k": {"default": [1, 2, 3], "fable": "off"}, "worker.caps_k": {"haiku": {"impl": 9}, "opus": "off"}, "report.default_range": {"5h": "3d"},
                 "fit.min_intervals": 30, "routing.research": {"a": 1},
-                "worker.cap_tooling_k": True, "routing.design": "opus high", "no.such": 1}
+                "worker.wrap_up_pct": True, "routing.design": "opus high", "no.such": 1}
         with tempfile.TemporaryDirectory() as d:
             os.makedirs(os.path.join(d, ".agent-pm-kit", skill))
             with open(os.path.join(d, ".agent-pm-kit", skill, "config.json"), "w", encoding="utf-8") as f:
@@ -73,9 +73,9 @@ class Parity(unittest.TestCase):
             with open(os.path.join(ROOT, "skills", skill, "config.defaults.json"), encoding="utf-8") as f:
                 d0 = json.load(f)
             self.assertEqual([eff["mode.savings_ratio"], eff["routing.design"]], [2, "opus high"])  # valid overrides
-            for k in ("context.bands_k", "report.default_range"):  # dicts: named entries replaced, the rest keep their defaults
+            for k in ("context.bands_k", "worker.caps_k", "report.default_range"):  # dicts: named entries replaced, the rest keep their defaults
                 self.assertEqual(eff[k], {**d0[k]["value"], **user[k]})
-            for k in ("mode.sprint_ratio", "worker.cap_tooling_k", "routing.research"):  # ignored -> shipped value
+            for k in ("mode.sprint_ratio", "worker.wrap_up_pct", "routing.research"):  # ignored -> shipped value
                 self.assertEqual(eff[k], d0[k]["value"])
             self.assertNotIn("no.such", eff)
 

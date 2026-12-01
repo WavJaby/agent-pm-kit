@@ -89,7 +89,7 @@ Only what cannot be made ready goes to Opus directly: an unsplittable 13+ file c
 - Line 2, right under `Role:`: `Task: <name>`. One name per piece of work, reused unchanged by every session of it: continuations, retries, escalations and its plan round (`Task: <name>` + `Phase: plan`). `quota_fit.py --by-task` groups sessions by it to cost a whole task; a missing or varied name makes the task uncountable.
 - Contents: goal; what is already ruled out; files and functions from the plan round; output path; gates (the project's definition of done); state-note path.
 - Do not repeat the worker rules or the efficiency block for a Claude worker whose working directory loads them. If it may not (a working directory outside the project may not load the project CLAUDE.md), name the file it must read first.
-- A non-Claude worker (*Start a worker on another provider*) loads none of them and gets no session-start note: paste `rules/worker.md` into its brief, with its `worker.*` cap values.
+- A non-Claude worker (*Start a worker on another provider*) loads none of them and gets no session-start note: paste `rules/worker.md` into its brief, with its `worker.caps_k` values for its model family and `worker.wrap_up_pct`.
 - Name the documents that govern the task (plan section, decision record, rule) and the project's decision principles, so the worker checks itself against them instead of sending the question back.
 - State that merging, pushing and landing are the PM's.
 - First line: `Role: implementer | researcher | designer | reviewer | tester` (`rules/worker.md`). The role table carries what the worker may and may not do, the hand-back shape and the report size: do not restate them. With write-scope enforcement the role also selects the write allow-list.

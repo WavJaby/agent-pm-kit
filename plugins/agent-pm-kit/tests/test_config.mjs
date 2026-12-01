@@ -40,15 +40,20 @@ test("session-note PM: no line while every value is default and no account is lo
     "account policies: default pace; work burn plan max5x provider p1. Change with tools/config.py set|accounts.");
 }));
 
-test("session-note Worker: one cap line from the config, the user's override included, model named when the payload has it", () => withHome(({ home, run, write }) => {
-  write(`.agent-pm-kit/${SKILL}/config.json`, { "worker.cap_tooling_k": 123 });
-  const r = run(hook("session-note.mjs"), [], { input: startPayload(home, "startup", { agent_id: "a1", model: "claude-haiku-5-5" }) });
-  const line = ctxOf(r).split("\n")[2];
-  assert.match(line, /^Context cap, soft \(rules section Worker\): /);
+test("session-note Worker: cap line for the session's family; a family override keeps default's other sub-keys; off -> no cap line", () => withHome(({ home, run, write }) => {
+  const caps = D["worker.caps_k"].value;
+  const lineFor = (model) => ctxOf(run(hook("session-note.mjs"), [], { input: startPayload(home, "startup", { agent_id: "a1", ...(model ? { model } : {}) }) })).split("\n")[2];
+  write(`.agent-pm-kit/${SKILL}/config.json`, { "worker.caps_k": { haiku: { impl: 123 } } });
+  const line = lineFor("claude-haiku-5-5");
+  assert.match(line, /^Context cap, soft \(rules section Worker\) \(this session runs claude-haiku-5-5\): /);
   assert.ok(line.includes(`${D["worker.wrap_up_pct"].value} % of it`), line);
-  assert.ok(line.includes(`${D["worker.cap_impl_haiku_k"].value}k on Haiku, ${D["worker.cap_impl_other_k"].value}k on other models`), line);
-  assert.ok(line.includes("tooling or refactor: 123k"), line);
-  assert.ok(line.endsWith("This session runs claude-haiku-5-5."), line);
+  assert.ok(line.includes("Implementation: 123k;"), line);
+  assert.ok(line.includes(`tooling or refactor: ${caps.default.tooling}k`), line); // sub-key from default
+  assert.ok(lineFor("claude-opus-5-5").includes(`Implementation: ${caps.default.impl}k;`));
+  assert.ok(lineFor("").includes(`Implementation: ${caps.default.impl}k;`));
+  write(`.agent-pm-kit/${SKILL}/config.json`, { "worker.caps_k": { haiku: "off" } });
+  assert.equal(lineFor("claude-haiku-5-5"), undefined); // note only: no cap line
+  assert.ok(lineFor("claude-opus-5-5").startsWith("Context cap"));
 }));
 
 test("policyOf: a live override keeps its end; a passed, equal or non-number end reads pace; no end is permanent", () => {

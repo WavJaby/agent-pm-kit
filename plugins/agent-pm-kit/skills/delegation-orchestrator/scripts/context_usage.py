@@ -10,7 +10,7 @@ and a verdict against --warn-tokens. --active lists every session written in the
 their context cap show up too.
 
 --state prints the PM's derived session state, one line each (the half of its record no one types; the project's handoff holds the typed half):
-  parent <id> ctx <N>K (written <age> ago) band: <rule> -- the PM transcript's context (same sum as above) and its pacing band; model = the transcript's last main-thread model.
+  parent <id> ctx <N>K (written <age> ago) band: <rule> -- the PM transcript's context (same sum as above) and its pacing band; model = the transcript's last main-thread model; no band part when the family's entry is "off".
     Bands = config key context.bands_k [scope, land, stop] in thousand tokens, the family's entry else `default` (bands_for) (tools/config.py show). Pure pacing reminders: autoCompactWindow is not read.
     Below scope normal; scope: no new side lines + no tool output over ~2K tokens; land: merge/land/dispatch/answer only + tell the manager /compact is clean; stop: finish the handoff write and stop.
   child <task> active|ended|stopped-mid-turn <age> ago ctx <N>K [<id>] -- one per worker transcript written within --hours, newest per task name (continuations share it).
@@ -141,14 +141,15 @@ def child_name(prompt):
 
 
 def bands_for(fam, cfg=None):
-    """[scope, land, stop] thousand tokens for model family fam: its context.bands_k entry, else `default` (config validity guarantees `default`)."""
-    b = (cfg or _config.effective("delegation-orchestrator"))["context.bands_k"]
-    return b.get(fam) or b["default"]
+    """[scope, land, stop] thousand tokens for model family fam: its context.bands_k entry, else `default` (_config.for_family)."""
+    return _config.for_family((cfg or _config.effective("delegation-orchestrator"))["context.bands_k"], fam)
 
 
 def band(tokens, fam, cfg=None):
-    """(threshold tokens, rule) of the highest band reached for model family fam; threshold 0 = normal. cfg = effective config; None reads it."""
+    """(threshold tokens, rule) of the highest band reached for model family fam; threshold 0 = normal; None when the family's bands are "off". cfg = effective config; None reads it."""
     ks = bands_for(fam, cfg)
+    if ks is None:
+        return None
     for i, rule in BANDS:
         at = ks[i] * 1000
         if tokens >= at:
@@ -216,9 +217,12 @@ def parent_line(path, now):
     if tokens is None:
         return f"parent {sid}: no main-thread usage in {path}"
     age = ago(now, os.path.getmtime(path))
-    at, rule = band(tokens, family(model))
-    at = f"{at // 1000}K: " if at else ""
-    return f"parent {sid} ctx {tokens // 1000}K (written {age} ago) band: {at}{rule}"
+    head = f"parent {sid} ctx {tokens // 1000}K (written {age} ago)"
+    b = band(tokens, family(model))
+    if b is None:  # bands "off" for this family: context only
+        return head
+    at, rule = b
+    return f"{head} band: {at // 1000}K: {rule}" if at else f"{head} band: {rule}"
 
 
 def child_lines(files, kinds, now):

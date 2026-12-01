@@ -18,14 +18,13 @@ Applies when a PM started you. Language and tags: see Reporting. Never address t
 - Options: ideal first (as if the project's rules and limits did not constrain it), then obstacles, then patches. Never propose bending a project rule (a deny ban, the platform layer, an environment-variable switch in product code, a hook bypass) without naming the rule it breaks.
 - Done: run the project's definition of done (named in its `CLAUDE.md`) before handing back, and report its verdict line, not an expectation. Exception: a stop at the context cap, below.
 - Background jobs: if you start one, wait for it in the same turn with the project's wait helper. Do not end your turn while it runs; its completion wakes you again.
-- Context cap, soft, per task kind below: the session-start note names each value (agent-pm-kit config, skill delegation-orchestrator); start wrapping up at `worker.wrap_up_pct` of it. Shorter caps were measured too tight.
+- Context cap, soft, per task kind below (sub-keys of `worker.caps_k`, per model family): the session-start note names each value for this session's model (agent-pm-kit config, skill delegation-orchestrator); start wrapping up at `worker.wrap_up_pct` of it. Shorter caps were measured too tight.
 
-| Task | Cap key |
+| Task | Cap sub-key |
 |---|---|
-| Implementation, Haiku max | `worker.cap_impl_haiku_k` |
-| Implementation, other models | `worker.cap_impl_other_k` |
-| One concept replaced across many files, no green midpoint | `worker.cap_one_concept_k` |
-| Tooling, refactor | `worker.cap_tooling_k` |
+| Implementation | `impl` |
+| One concept replaced across many files, no green midpoint | `one_concept` |
+| Tooling, refactor | `tooling` |
 | Read-only research | none; it finishes well inside |
 
 - At the cap: commit, write the state note (done / next / traps) at the path the brief names, and stop. Do not run the definition of done: the fresh worker the PM continues with runs it.

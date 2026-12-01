@@ -89,7 +89,7 @@ def parse_value(text):
 def why_ignored(d, key, v):
     if key not in d:
         return "unknown key"
-    return f"wrong type: {json.dumps(v)}, default {json.dumps(d[key]['value'])}" if not _config.valid(d[key]["value"], v) else None
+    return f"wrong type: {json.dumps(v)}, default {json.dumps(d[key]['value'])}" if not _config.valid_for(d[key], v) else None
 
 
 def cmd_show(skill, doc):
@@ -120,7 +120,7 @@ def cmd_set(key, value, skill):
         else:
             whole.pop(sub, None)
         value = whole
-    if value is not None and not _config.valid(d[key]["value"], value):
+    if value is not None and not _config.valid_for(d[key], value):
         raise UsageError(f"{key}: {json.dumps(value)} does not match the default's type ({json.dumps(d[key]['value'])})")
     u = _config.user(s)
     if value is None or value == d[key]["value"]:

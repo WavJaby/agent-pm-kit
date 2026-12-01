@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // SessionStart hook: what to load first, by role. PM: + one line of non-default config values and account policies (lib/config.mjs). Worker: + its context caps. Never fails the session.
-import { configLine, effective } from "../lib/config.mjs";
+import { configLine, effective, family, forFamily } from "../lib/config.mjs";
 import { PM, WORKER, addContext, isDirectRun, readPayload, role, sticky } from "./sticky.mjs";
 
 const NOTE = {
@@ -11,13 +11,15 @@ const NOTE = {
     "Follow your brief: role, scope, paths and definition of done are there and in the rules section Worker. Load agent-pm-kit:project-docs only before creating, moving or restructuring files under docs/. You do not need delegation-orchestrator. Report to the PM in English.",
 };
 
-/** Worker context caps from the delegation-orchestrator config (worker.* keys), one line; model = SessionStart payload model, when given. */
+/** Worker context caps for the session's model family (worker.caps_k via forFamily, worker.wrap_up_pct), one line; model = SessionStart payload model ("" -> `default` entry). "" when the family's caps are "off". */
 export function capLine(model) {
   const c = effective("delegation-orchestrator");
-  const k = (key) => `${c[key]}k`;
-  const on = model ? ` This session runs ${model}.` : "";
-  return `Context cap, soft (rules section Worker): start wrapping up at ${c["worker.wrap_up_pct"]} % of it. Implementation: ${k("worker.cap_impl_haiku_k")} on Haiku, ${k("worker.cap_impl_other_k")} on other models; ` +
-    `one concept replaced across many files: ${k("worker.cap_one_concept_k")}; tooling or refactor: ${k("worker.cap_tooling_k")}; read-only research: none.${on}`;
+  const caps = forFamily(c["worker.caps_k"], family(model));
+  if (!caps) return "";
+  const k = (sub) => (typeof caps[sub] === "number" ? `${caps[sub]}k` : "unset");
+  const on = model ? ` (this session runs ${model})` : "";
+  return `Context cap, soft (rules section Worker)${on}: start wrapping up at ${c["worker.wrap_up_pct"]} % of it. Implementation: ${k("impl")}; ` +
+    `one concept replaced across many files: ${k("one_concept")}; tooling or refactor: ${k("tooling")}; read-only research: none.`;
 }
 
 if (isDirectRun(import.meta.url)) {

@@ -39,14 +39,31 @@ export function kind(v) {
   return null;
 }
 const isDict = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
-const valid = (d, v) => kind(v) !== null && JSON.stringify(kind(v)) === JSON.stringify(kind(d));
+// = _config.valid_for: v keeps the default's kind; an entry shipped with allow_off also takes "off" as any dict entry.
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const valid = (e, v) => {
+  if (e.allow_off && isDict(v) && isDict(e.value)) return Object.values(v).every((x) => x === "off" || (kind(x) !== null && same(["dict", kind(x)], kind(e.value))));
+  return kind(v) !== null && same(kind(v), kind(e.value));
+};
 // A dict override replaces only the entries it names (one family's bands, not all); any other value replaces whole. Same as _config.merge.
 const merge = (d, v) => (isDict(d) ? { ...d, ...v } : v);
 
 /** {key: value} with the user's valid overrides applied. */
 export function effective(skill) {
   const d = defaults(skill), u = readJson(userFile(skill));
-  return Object.fromEntries(Object.entries(d).map(([k, e]) => [k, k in u && valid(e.value, u[k]) ? merge(e.value, u[k]) : e.value]));
+  return Object.fromEntries(Object.entries(d).map(([k, e]) => [k, k in u && valid(e, u[k]) ? merge(e.value, u[k]) : e.value]));
+}
+
+/** Model families = quota_parse.PRICE keys (tests/test_parity.py holds them equal); family(model) = the first one the id contains, as quota_parse.family. */
+export const FAMILIES = ["fable", "opus", "sonnet", "haiku"];
+export const family = (model) => FAMILIES.find((f) => String(model ?? "").toLowerCase().includes(f)) ?? null;
+
+/** Per-family value of a `default` + family-entries key = _config.for_family: family entry else `default`, a dict entry's missing sub-keys from `default`; null = "off". */
+export function forFamily(v, fam) {
+  const d = v.default;
+  const e = fam && fam in v ? v[fam] : d;
+  if (e === "off") return null;
+  return isDict(e) && isDict(d) ? { ...d, ...e } : e;
 }
 
 /** [[key, value, default]] of the effective values that differ from the shipped ones. */

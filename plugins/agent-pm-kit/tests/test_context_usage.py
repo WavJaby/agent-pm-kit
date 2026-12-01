@@ -96,6 +96,14 @@ class ConfigDirs(unittest.TestCase):
         self.assertIn("parent cccccccc ctx 70K (written", self.ctx("--state", "--session", C, cfg_env=self.dir_x))
         self.assertIn("parent cccccccc ctx 60K (written", self.ctx("--state", "--session", C))
 
+    def test_bands_off_parent_line_has_ctx_only(self):
+        cfgdir = os.path.join(self.home, ".agent-pm-kit", "delegation-orchestrator")
+        os.makedirs(cfgdir)
+        with open(os.path.join(cfgdir, "config.json"), "w", encoding="utf-8") as f:
+            json.dump({"context.bands_k": {"opus": "off"}}, f)
+        line = self.ctx("--state", "--session", A).splitlines()[0]
+        self.assertRegex(line, r"^parent aaaaaaaa ctx 90K \(written [^)]*\)$")
+
     def test_parent_line_matches_pace_regex(self):
         line = self.ctx("--state", "--session", A).splitlines()[0]
         self.assertIn("parent aaaaaaaa ctx 90K (written", line)
@@ -113,7 +121,7 @@ class ConfigDirs(unittest.TestCase):
 
 
 class Bands(unittest.TestCase):
-    CFG = {"context.bands_k": {"default": [100, 200, 300], "haiku": [50, 60, 70]}}  # fixture values, not the shipped ones
+    CFG = {"context.bands_k": {"default": [100, 200, 300], "haiku": [50, 60, 70], "fable": "off"}}  # fixture values, not the shipped ones
 
     def rule(self, i):
         return dict(context_usage.BANDS)[i]
@@ -129,6 +137,9 @@ class Bands(unittest.TestCase):
         self.assertEqual(context_usage.band(65_000, "haiku", self.CFG), (60_000, self.rule(1)))
         self.assertEqual(context_usage.band(65_000, "sonnet", self.CFG), (0, "normal"))
         self.assertEqual(context_usage.band(150_000, None, self.CFG), (100_000, self.rule(0)))  # unknown model -> default
+
+    def test_off_family_has_no_band(self):
+        self.assertIsNone(context_usage.band(900_000, "fable", self.CFG))
 
 
 if __name__ == "__main__":
