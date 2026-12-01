@@ -13,6 +13,22 @@ None.
 ### Action needed
 None.
 
+## [0.1.9] - 2026-12-02
+
+### Added
+- Account policy `unlimited` (`tools/config.py accounts NAME --policy unlimited`, with `--until` / `--for` like the others): no pacing at all; only the account's real limits (5 h or 7 d at 100 %) stop new workers.
+
+### Changed
+- `quota_status.py` applies each account's policy itself and prints the result as the account's mode; when the policy changed the table row, the reason names both (`Sprint (burn; table Savings: ...)`). The pace hook and the skill use that mode, so every PM reads the same policy the same way. `burn` now means Sprint unless the account is stopped or held, `catch-up` Sprint while the week is behind its even share.
+- `quota_status.py` also prints the 5 h window's rate, need and ratio; the pace line shows a 5 h forecast that runs out.
+
+### Fixed
+- The 5 h window now changes the mode before it hits 100 %: a new row Hold5h (config key `mode.hold5h_early_h`) holds new workers on an account whose 5 h forecast runs out before its reset, until the forecast recovers or the window resets. Before, only 100 % counted, so workers started on such an account (even on `burn`) and hit the limit mid-task.
+- The pace line no longer drops an account whose mode is `keep` (no 7 d rate yet).
+
+### Action needed
+None.
+
 ## [0.1.8] - 2026-12-02
 
 ### Added

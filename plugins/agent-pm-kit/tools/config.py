@@ -14,7 +14,7 @@ Skill config: shipped skills/<skill>/config.defaults.json ({key: {value, doc}}) 
   --skill is needed only when two skills ship the same key.
 Account policy: <state>/accounts.json "accounts" {acct: {plan, policy, policy_until, t3_provider}}; NAME as tools/accounts.py list prints it.
   accounts                  every logged-in account: NAME, acct, policy in force (unlisted = pace), an override's end (`until` or `expired`), plan, t3_provider.
-  accounts NAME [--policy pace|catch-up|burn] [--until WHEN | --for DURATION] [--plan LABEL] [--provider ID]
+  accounts NAME [--policy pace|catch-up|burn|unlimited] [--until WHEN | --for DURATION] [--plan LABEL] [--provider ID]
                             set fields; an empty value removes the field. An account without a login on record: exit 2.
                             --policy alone is permanent. With --until or --for it is an override: the account reads pace once its end has passed.
                             WHEN: HH:MM (local; today, or tomorrow once that time has passed) or an ISO-8601 datetime still in the future (else exit 2). DURATION: 30m, 3h or 2d from now.
@@ -35,9 +35,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _config  # noqa: E402
 import _paths  # noqa: E402
 import accounts as acc  # noqa: E402  NAME -> account, the one discovery
-import quota_lib as q  # noqa: E402  the one reader of an account's policy in force (policy_of, policy_expired)
+import quota_lib as q  # noqa: E402  the one reader of an account's policy in force (policy_of, policy_expired) and the policy names (POLICIES)
 
-POLICIES = ("pace", "catch-up", "burn")  # delegation-orchestrator SKILL §2.1; unlisted account = pace
 PLAN_FIELDS = {"plan": "plan", "provider": "t3_provider"}  # flag -> accounts.json key
 UNIT_S = {"m": 60, "h": 3600, "d": 86400}  # --for units, seconds
 
@@ -261,8 +260,8 @@ def cmd_accounts(name, fields, expiry, now):
     if not c["acct"]:
         raise UsageError(f"{name!r} has no login on record ({c['dir']}): log in once, then set its policy")
     if any(v is not None for v in (*fields.values(), expiry)):
-        if fields["policy"] and fields["policy"] not in POLICIES:
-            raise UsageError(f"policy {fields['policy']!r}: one of {', '.join(POLICIES)}")
+        if fields["policy"] and fields["policy"] not in q.POLICIES:
+            raise UsageError(f"policy {fields['policy']!r}: one of {', '.join(q.POLICIES)}")
         if expiry not in (None, "") and not fields["policy"]:
             raise UsageError("--until/--for needs --policy: the override names the policy it holds")
         expire_stale(entries, now)
@@ -310,7 +309,7 @@ def main(argv=None):
     p.add_argument("--skill")
     p = sub.add_parser("accounts", help="list or set account policy (with an optional end), plan, t3_provider by NAME")
     p.add_argument("name", metavar="NAME", nargs="?")
-    p.add_argument("--policy", help=f"one of {', '.join(POLICIES)}; empty removes; alone it is permanent")
+    p.add_argument("--policy", help=f"one of {', '.join(q.POLICIES)}; empty removes; alone it is permanent")
     end = p.add_mutually_exclusive_group()
     end.add_argument("--until", metavar="WHEN", help="the override ends at WHEN: HH:MM (local; today, or tomorrow once passed) or an ISO-8601 datetime in the future; empty removes the end")
     end.add_argument("--for", dest="duration", metavar="DURATION", help="the override ends DURATION from now: count + m, h or d (30m, 3h, 2d); empty removes the end")

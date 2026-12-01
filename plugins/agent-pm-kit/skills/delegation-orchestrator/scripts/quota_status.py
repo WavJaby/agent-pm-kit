@@ -2,15 +2,19 @@
 # requires-python = ">=3.11"
 # dependencies = ["numpy"]
 # ///
-"""Per-account quota verdict for the PM: used %, linear share, forecast and SKILL.md §2 mode.
+"""Per-account quota verdict: used %, forecasts, SKILL.md §2 mode with the §2.1 policy applied.
 
-Per account: plan (accounts.json, else unknown), used5 / used7, the week's linear share, the report's forecast (same function and windows), the mode.
+Per account: plan (accounts.json, else unknown), policy, used5 / used7, the week's linear share, the report's forecast (same function and windows), the mode.
 
 Reads <state>/usage-log.jsonl (the sampler writes it every minute) and accounts.json; never polls. Claude and Codex accounts, Antigravity quota groups (acct = group); a reading older than --stale minutes is flagged.
   rate    = used7 rise per hour over the report's 7 d window (RATE_S, 24 h; shorter while the week is younger), from quota_pool.forecast
   need    = (100 - used7) / hours to the 7 d reset; ratio = rate / need
+  rate5, need5, ratio5 = the same for the 5 h window (RATE_S 5h = 1 h); early5 = hours the 5 h forecast runs out before its reset (forecast 5h state out), the number its forecast line prints
   linear  = 100 x hours elapsed since the 7 d window began / 168; ahead = used7 - linear (points)
-  mode    = first matching row of SKILL.md §2: Stop, Savings, Sprint, Normal; thresholds = config keys mode.* (tools/config.py show). The end-of-week burst and the burn / catch-up policies are not applied here: the policy is printed, the PM applies §2.1.
+  table   = first matching §2 row: Stop (used5 or used7 = 100), Hold5h (early5 >= mode.hold5h_early_h), Savings, Sprint, Normal; keep = no 7 d rate yet. Thresholds = config keys mode.* (tools/config.py show).
+  mode    = table with the policy applied (§2.1): pace = table; catch-up = Sprint while used7 < linear, else table; burn = Sprint unless Stop or Hold5h; unlimited = Sprint unless Stop (Hold5h ignored). Unknown policy = pace.
+  line    = "<acct> <mode> (<why>) plan P policy P: ..."; mode differs from table -> why = "<policy>; table <row>: <its why>". The first two tokens are what the pace hook reads.
+  The end-of-week burst (§2.1) is not applied here.
   forecast lines: "  forecast <5h|7d> <state>: <verdict>"; state = quota_report.meter_state code (unstarted | expired | full | short | idle | lasts | out), the field a reader keys on; verdict = quota_report text, English.
 Exit 1 when no account has a reading.
 
@@ -32,12 +36,14 @@ import quota_report as qr
 WEEK_H = q.WINDOW_S["7d"] / 3600
 
 
-def mode(used5, used7, ratio, ahead, left_h, cfg=None):
+def table(used5, used7, ratio, ahead, left_h, early5, cfg=None):
     """First matching row of SKILL.md §2 -> (name, why). cfg = the skill's effective config (mode.* keys); None reads it."""
     c = cfg or _config.effective("delegation-orchestrator")
-    sav, spr, ahead_max, reset_h, left_pct = (c[k] for k in ("mode.savings_ratio", "mode.sprint_ratio", "mode.ahead_max_pts", "mode.sprint_reset_h", "mode.sprint_left_pct"))
+    sav, spr, ahead_max, reset_h, left_pct, early_max = (c[k] for k in ("mode.savings_ratio", "mode.sprint_ratio", "mode.ahead_max_pts", "mode.sprint_reset_h", "mode.sprint_left_pct", "mode.hold5h_early_h"))
     if (used5 or 0) >= 100 or used7 >= 100:  # the account's real limits, not a tunable
         return "Stop", f"used5 {used5} used7 {used7}"
+    if early5 is not None and early5 >= early_max:
+        return "Hold5h", f"5h runs out {early5:.1f} h before its reset >= {early_max} h"
     if ratio is not None and ratio > sav:
         return "Savings", f"ratio {ratio:.2f} > {sav}"
     if ahead is not None and ahead >= ahead_max:
@@ -51,19 +57,40 @@ def mode(used5, used7, ratio, ahead, left_h, cfg=None):
     return "Normal", f"ratio {ratio:.2f}"
 
 
-def account(fc5, fc7, now):
-    """One account's figures from its two forecast rows."""
-    used7, reset = fc7["used"], fc7["reset"]
-    left = (reset - now) / 3600 if reset else None
-    need = (100 - used7) / max(left, 0.1) if left is not None else None
-    linear = q.linear_pct("7d", reset, now)
+def apply_policy(policy, row, ahead):
+    """§2.1 policy over the table row -> (name, why). Stop holds for every policy, Hold5h for all but unlimited; pace and an unknown policy = the table."""
+    name, why = row
+    keep = {"unlimited": ("Stop",), "burn": ("Stop", "Hold5h")}.get(policy)
+    if policy == "catch-up" and ahead is not None and ahead < 0:  # behind the linear share; at or past it catch-up is pace
+        keep = ("Stop", "Hold5h")
+    if keep is None or name in keep or name == "Sprint":
+        return row
+    return "Sprint", f"{policy}; table {name}: {why}"
+
+
+def per_hour(fc, now):
+    """rate, need (%/h), ratio and hours to reset of one forecast row; None where not defined. A negative rate (a reading went down) is no rate."""
+    if not fc:
+        return None, None, None, None
+    left = (fc["reset"] - now) / 3600 if fc["reset"] else None
+    need = (100 - fc["used"]) / max(left, 0.1) if left is not None else None
+    rate = fc["rate"] if fc["rate"] is not None and fc["rate"] >= 0 else None
+    return rate, need, (rate / need if rate is not None and need else None), left
+
+
+def account(fc5, fc7, now, policy="pace", cfg=None):
+    """One account's figures from its two forecast rows; mode = table row with policy applied."""
+    used7 = fc7["used"]
+    rate, need, ratio, left = per_hour(fc7, now)
+    rate5, need5, ratio5, left5 = per_hour(fc5, now)
+    linear = q.linear_pct("7d", fc7["reset"], now)
     ahead = used7 - linear if linear is not None else None
-    rate = fc7["rate"]
-    if rate is not None and rate < 0:
-        rate = None
-    ratio = rate / need if rate is not None and need else None
-    name, why = mode(fc5["used"] if fc5 else None, used7, ratio, ahead, left if left is not None else WEEK_H)
-    return {"used5": fc5["used"] if fc5 else None, "used7": used7, "linear": linear, "ahead": ahead, "left": left, "need": need, "rate": rate, "ratio": ratio, "mode": name, "why": why}
+    early5 = (fc5["reset"] - fc5["out"]) / 3600 if fc5 and qr.meter_state(fc5, now) == "out" and fc5["reset"] else None  # the 5h forecast line's own number; expired / no reset -> none
+    used5 = fc5["used"] if fc5 else None
+    row = table(used5, used7, ratio, ahead, left if left is not None else WEEK_H, early5, cfg)
+    name, why = apply_policy(policy, row, ahead)
+    return {"used5": used5, "used7": used7, "linear": linear, "ahead": ahead, "left": left, "need": need, "rate": rate, "ratio": ratio,
+            "rate5": rate5, "need5": need5, "ratio5": ratio5, "left5": left5, "early5": early5, "table": row[0], "mode": name, "why": why}
 
 
 def main():
@@ -87,10 +114,12 @@ def main():
         if "7d" not in fc:
             continue
         shown += 1
-        s = account(fc.get("5h"), fc["7d"], now)
+        policy = q.policy_of(pol, ac, now)
+        s = account(fc.get("5h"), fc["7d"], now, policy)
         age = (now - fc["7d"]["t"]) / 60
-        print(f"{ac or '?'} {s['mode']} ({s['why']}) plan {q.plan_of(pol, ac) or 'unknown'} policy {q.policy_of(pol, ac)}: used5 {s['used5']} used7 {s['used7']} linear {n(s['linear'])} ahead {'-' if s['ahead'] is None else format(s['ahead'], '+.1f')}; "
-              f"rate {n(s['rate'], 2)} need {n(s['need'], 2)} %/h ratio {n(s['ratio'], 2)}; 7d reset in {n(s['left'])} h"
+        print(f"{ac or '?'} {s['mode']} ({s['why']}) plan {q.plan_of(pol, ac) or 'unknown'} policy {policy}: used5 {'-' if s['used5'] is None else s['used5']} used7 {s['used7']} linear {n(s['linear'])} ahead {'-' if s['ahead'] is None else format(s['ahead'], '+.1f')}; "
+              f"rate {n(s['rate'], 2)} need {n(s['need'], 2)} %/h ratio {n(s['ratio'], 2)}; 7d reset in {n(s['left'])} h; "
+              f"rate5 {n(s['rate5'], 2)} need5 {n(s['need5'], 2)} %/h ratio5 {n(s['ratio5'], 2)}; 5h reset in {n(s['left5'])} h"
               + (f"; STALE reading {age:.0f} min old" if age > a.stale else ""))
         for qq in ("5h", "7d"):
             if qq in fc:

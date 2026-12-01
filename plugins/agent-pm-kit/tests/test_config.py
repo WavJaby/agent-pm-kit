@@ -159,6 +159,17 @@ class Cli(unittest.TestCase):
         self.assertEqual(self.cfg("accounts", "work", "--policy", "catch-up").returncode, 0)  # a plain set replaces the override
         self.assertEqual(self.accounts()[acct], {"policy": "catch-up"})
 
+    def test_every_policy_name_accepted_unknown_exit_2(self):
+        acct = self.login_work()
+        for pol in ("pace", "catch-up", "burn", "unlimited"):  # SKILL §2.1; quota_status.apply_policy handles each
+            self.assertEqual(self.cfg("accounts", "work", "--policy", pol).returncode, 0, pol)
+            self.assertEqual(self.accounts()[acct], {"policy": pol})
+        self.assertEqual(self.cfg("accounts", "work", "--policy", "unlimited", "--for", "2h").returncode, 0)  # an override like the others
+        self.assertIn("policy unlimited until ", self.cfg("accounts").stdout)
+        r = self.cfg("accounts", "work", "--policy", "turbo")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("unlimited", r.stderr)  # the error lists the names
+
     def test_end_flags_errors_exit_2_and_write_nothing(self):
         acct = self.login_work()
         self.assertEqual(self.cfg("accounts", "work", "--policy", "burn", "--for", "2h").returncode, 0)
@@ -202,7 +213,10 @@ class Expiry(unittest.TestCase):
             "permanent": {"policy": "burn"},
             "bad_end": {"policy": "burn", "policy_until": "tomorrow"},  # not a number: fail-safe pace
             "pace_live": {"policy": "pace", "policy_until": now + 60},
+            "unlimited_live": {"policy": "unlimited", "policy_until": now + 60},  # twin case in tests/test_config.mjs
         }
+        self.assertEqual(q.policy_of(pol, "unlimited_live", now), "unlimited")
+        self.assertEqual(q.policy_of(pol, "unlimited_live", now + 61), "pace")
         self.assertEqual(q.policy_of(pol, "live", now), "burn")
         self.assertEqual(q.policy_of(pol, "passed", now), "pace")
         self.assertEqual(q.policy_of(pol, "equal", now), "pace")

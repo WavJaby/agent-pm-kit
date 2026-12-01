@@ -41,6 +41,7 @@ jobs:
       - run: T="$(python -c 'import tempfile; print(tempfile.mkdtemp())')" && HOME="$T" USERPROFILE="$T" uv run "$SCRIPTS/quota_report_check.py" --selftest --lang zh-TW
       - run: python plugins/agent-pm-kit/tests/test_parity.py
       - run: python plugins/agent-pm-kit/tests/test_config.py  # temp HOME only
+      - run: python plugins/agent-pm-kit/tests/test_quota_status.py  # mode table + policies on fixtures; temp HOME only
       - run: python plugins/agent-pm-kit/tests/test_schedule.py  # renders job files of all 3 OS; never installs
       - run: python plugins/agent-pm-kit/tests/test_usage_schema.py
       - run: node --test "plugins/agent-pm-kit/tests/*.mjs"

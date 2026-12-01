@@ -65,6 +65,8 @@ test("policyOf: a live override keeps its end; a passed, equal or non-number end
   assert.deepEqual(policyOf({ policy: "burn", policy_until: null }, now), { policy: "burn" });
   assert.deepEqual(policyOf({ policy: "burn", policy_until: "tomorrow" }, now), { policy: "pace" }); // fail-safe
   assert.deepEqual(policyOf({}, now), { policy: "pace" }); // unlisted
+  assert.deepEqual(policyOf({ policy: "unlimited", policy_until: now + 60 }, now), { policy: "unlimited", until: now + 60 }); // twin case in tests/test_config.py
+  assert.deepEqual(policyOf({ policy: "unlimited", policy_until: now + 60 }, now + 61), { policy: "pace" });
 });
 
 test("localWhen: local HH:MM; the date added when the moment is not today; a non-number as-is", () => {

@@ -21,8 +21,8 @@ test("summarize: ctx, band, one entry per account with its 7d forecast and stale
   const s = summarize(CTX, QUOTA);
   assert.equal(s.ctx, "45K");
   assert.equal(s.band, "under 50 % (fixture rule)");
-  assert.deepEqual(s.accts["0123ab"], { mode: "Normal", use: "5h 12% 7d 34%", fc7: "lasts to the reset (about 80% then)", st7: "lasts", stale: false });
-  assert.deepEqual(s.accts["4567cd"], { mode: "Stop", use: "5h 100% 7d 80%", fc7: "", st7: "", stale: true });
+  assert.deepEqual(s.accts["0123ab"], { mode: "Normal", use: "5h 12% 7d 34%", fc5: "", st5: "", fc7: "lasts to the reset (about 80% then)", st7: "lasts", stale: false });
+  assert.deepEqual(s.accts["4567cd"], { mode: "Stop", use: "5h 100% 7d 80%", fc5: "", st5: "", fc7: "", st7: "", stale: true });
   assert.deepEqual(summarize("", ""), { ctx: "?", band: "context_usage gave no parent line", accts: {} });
 });
 
@@ -45,6 +45,21 @@ test("line: names each account, its runs-out forecast and a stale reading; no ac
   assert.equal(line(summarize(CTX, QUOTA)), "pace: ctx 45K, band under 50 % (fixture rule); 0123ab Normal 5h 12% 7d 34%; 4567cd Stop 5h 100% 7d 80% STALE");
   assert.match(line(summarize(CTX, QUOTA.replace(RUNS_OUT[0], RUNS_OUT[1]))), /0123ab Normal 5h 12% 7d 34% \(7d: runs out 1.5 h before the reset\)/);
   assert.equal(line(summarize("", "")), "pace: ctx ?, band context_usage gave no parent line; no quota reading");
+});
+
+test("summarize + line: any mode word quota_status prints (Hold5h, a policy-applied Sprint, keep) and a 5h forecast that runs out", () => {
+  const q = [
+    "aaaa00000001 Hold5h (5h runs out 0.8 h before its reset >= 0.25 h) plan pro policy burn: used5 88 used7 52 linear 84.0 ahead -32.0; rate5 10.00 need5 6.00 %/h ratio5 1.67; 5h reset in 2.0 h",
+    "  forecast 5h out: runs out 0.8 h before the reset (12-02 02:51)",
+    "  forecast 7d lasts: lasts to the reset (about 77% then)",
+    "bbbb00000002 Sprint (burn; table Savings: ratio 12.45 > 1.3) plan max5x policy burn: used5 22 used7 90 linear 55.5 ahead +34.5",
+    "  forecast 5h lasts: lasts to the reset (about 36% then)",
+    "cccc00000003 keep (no rate yet) plan pro policy pace: used5 - used7 3 linear 1.0 ahead +2.0",
+  ].join("\n");
+  const s = summarize(CTX, q);
+  assert.deepEqual(Object.fromEntries(Object.entries(s.accts).map(([k, v]) => [k, v.mode])), { aaaa00000001: "Hold5h", bbbb00000002: "Sprint", cccc00000003: "keep" });
+  assert.equal(line(s), "pace: ctx 45K, band under 50 % (fixture rule); aaaa00000001 Hold5h 5h 88% 7d 52% (5h: runs out 0.8 h before the reset (12-02 02:51)); bbbb00000002 Sprint 5h 22% 7d 90%; cccc00000003 keep 5h -% 7d 3%");
+  assert.match(diff(summarize(CTX, q.replace("Hold5h (", "Sprint (")), s).join("\n"), /CHANGE aaaa00000001 mode Sprint -> Hold5h: apply .* §2 row Hold5h/);
 });
 
 test("diff: no change -> none; band, mode, forecast flip and a newly stale reading each name their transition", () => {

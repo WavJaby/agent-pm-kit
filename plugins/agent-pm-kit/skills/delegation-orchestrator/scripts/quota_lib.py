@@ -404,6 +404,7 @@ def row_platform(r):
 
 
 POLICY_FILE = _paths.ACCOUNTS  # "accounts": {acct: {plan, policy, policy_until, t3_provider, cfg, ...}}, owned by the orchestrator (SKILL.md §2.1)
+POLICIES = ("pace", "catch-up", "burn", "unlimited")  # SKILL.md §2.1, applied by quota_status.apply_policy; unlisted account = pace; tools/config.py accepts these
 
 
 def policies():

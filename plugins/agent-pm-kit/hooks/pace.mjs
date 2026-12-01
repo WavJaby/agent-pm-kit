@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
-// PM pacing hook. `prompt` (UserPromptSubmit) adds one line every turn: context and its pacing band, each account's §2 mode, 5h / 7d, 7d forecast.
+// PM pacing hook. `prompt` (UserPromptSubmit) adds one line every turn: context and its pacing band, each account's mode (§2 row with its §2.1 policy applied, as quota_status prints it), 5h / 7d, a 5h or 7d forecast that runs out.
 // `tool` (PostToolUse, every tool) measures at most once per CHECK_S and speaks only on a change: band, an account's mode, a 7d forecast flipping lasts <-> runs out, a stale reading.
 // Also a CHANGE line when the skill config or a stored account policy changed (lib/config.mjs storedKey: <state>/<skill>/config.json, <state>/accounts.json), and one line when an account's policy override or a temporary config override passes its end.
-// Numbers and rules come from the delegation-orchestrator tools shipped in this plugin (context_usage.py --state: band = its BANDS rule; quota_status.py: §2 mode); no second copy here.
+// Numbers and rules come from the delegation-orchestrator tools shipped in this plugin (context_usage.py --state: band = its BANDS rule; quota_status.py: §2 mode, policy applied); no second copy here.
 // Both tools run at once through lib/run-tool.mjs (uv run). Silent without the usage log (the sampler has not written one yet), for Workers and for print-mode runs.
 // Failure policy: any error -> exit 0 silently (never blocks a prompt or a tool).
 // Usage: node pace.mjs prompt|tool < hook-payload.json
@@ -66,7 +66,7 @@ function run(script, args) {
   });
 }
 
-/** {ctx, band, accts: {acct: {mode, use, fc7, st7, stale}}} from the two tools' text (formats: their --help). st7 = the 7d forecast's state code; fc7 its text. Pure. */
+/** {ctx, band, accts: {acct: {mode, use, fc5, st5, fc7, st7, stale}}} from the two tools' text (formats: their --help). mode = quota_status's policy-applied mode, whatever its name; st5 / st7 = a forecast's state code, fc5 / fc7 its text. Pure. */
 export function summarize(ctxText, quotaText) {
   const parent = ctxText.split("\n").find((l) => l.startsWith("parent ")) ?? "";
   const ctx = parent.match(/ctx (\S+)/)?.[1];
@@ -74,27 +74,28 @@ export function summarize(ctxText, quotaText) {
   const accts = {};
   let cur;
   for (const l of quotaText.split("\n")) {
-    // account = quota_status's full key (12 hex) or `?` for one without a key: a prefix would merge two accounts that share it
-    const h = l.match(/^(\S+) (Stop|Savings|Sprint|Normal)\b.*?used5 (\d+) used7 (\d+)/);
+    // account = quota_status's full key (12 hex) or `?` for one without a key: a prefix would merge two accounts that share it. Mode = any word: the row names live in quota_status only
+    const h = l.match(/^(\S+) (\w+) \(.*?used5 (\S+) used7 (\S+)/);
     if (h) {
-      cur = accts[h[1]] = { mode: h[2], use: `5h ${h[3]}% 7d ${h[4]}%`, fc7: "", st7: "", stale: /stale/i.test(l) };
+      cur = accts[h[1]] = { mode: h[2], use: `5h ${h[3]}% 7d ${h[4]}%`, fc5: "", st5: "", fc7: "", st7: "", stale: /stale/i.test(l) };
       continue;
     }
-    const f = l.match(/^\s+forecast 7d (\w+): (.*)$/);
-    if (f && cur) [cur.st7, cur.fc7] = [f[1], f[2].trim()];
+    const f = l.match(/^\s+forecast (5h|7d) (\w+): (.*)$/);
+    if (f && cur) [cur[`st${f[1][0]}`], cur[`fc${f[1][0]}`]] = [f[2], f[3].trim()];
   }
   // no band part on a parent line = bands "off" for this family: band "" (line() drops it)
   return { ctx: ctx ?? "?", band: band ?? (ctx ? "" : "context_usage gave no parent line"), accts };
 }
 
-/** The 7d forecast runs out before the reset or is used up: quota_status state codes, never its (localisable) text. */
+/** A window's forecast (w = "5" | "7") runs out before the reset or is used up: quota_status state codes, never its (localisable) text. */
 const OUT_STATES = new Set(["out", "full"]);
-function runsOut(x) {
-  return OUT_STATES.has(x?.st7);
+function runsOut(x, w = "7") {
+  return OUT_STATES.has(x?.[`st${w}`]);
 }
 
 export function line(s) {
-  const a = Object.entries(s.accts).map(([id, x]) => `${id} ${x.mode} ${x.use}${runsOut(x) ? ` (7d: ${x.fc7})` : ""}${x.stale ? " STALE" : ""}`);
+  const fc = (x, w) => (runsOut(x, w) ? ` (${w}${w === "5" ? "h" : "d"}: ${x[`fc${w}`]})` : "");
+  const a = Object.entries(s.accts).map(([id, x]) => `${id} ${x.mode} ${x.use}${fc(x, "5")}${fc(x, "7")}${x.stale ? " STALE" : ""}`);
   return `pace: ctx ${s.ctx}${s.band ? `, band ${s.band}` : ""}; ${a.join("; ") || "no quota reading"}`;
 }
 
