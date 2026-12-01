@@ -28,7 +28,7 @@ import _config
 import _paths
 import quota_lib as q
 import quota_pool as qp
-from quota_pool import MIN_ACCT_INTERVALS, MIN_RATE_SPAN_S, accounts, kind, midnight_of, model_spend, priced_recs, spend_groups
+from quota_pool import COND_MAX, EST_BAND_MAX, MIN_ACCT_INTERVALS, MIN_RATE_SPAN_S, UNPRICED, WEIGHT_DP, accounts, kind, midnight_of, model_spend, spend_groups, usable
 import strings
 import quota_parse_codex
 from quota_series import MIN_DOLLARS
@@ -37,8 +37,6 @@ boot_band = q.boot_band  # memoized quota_numeric.boot_band; its key is quota_nu
 kernel_ratio_band = q.ratio_band  # memoized quota_numeric.ratio_band (hourly trend; the per-interval ratio_band below is another function); same key rule
 
 FAM_ORDER = ["opus", "fable", "haiku", "sonnet"]  # fixed categorical slots 1-4, never by rank
-# token-type fit counts as identified only if the normalised design is well conditioned and every band excludes 0
-COND_MAX = 30.0
 TOD_DAYS = 7  # days with their own hue on the time-of-day chart; + "older" = 8 legend entries (categorical cap)
 WEEKLY_CAP_PCT = None  # optional 7-day used-% ceiling drawn as a reference line on the 7-day chart; None: no line
 FABLE_CAP_PCT = q.FABLE_ALLOWANCE_PCT  # Fable's cap as % of seven_day: its share of used7 tops out here; reference line on the 7-day chart
@@ -66,8 +64,6 @@ TOK_DEFAULT = "opus"  # token-type fit shown first; the switch offers every mode
 # forecast rate windows (--rate5 / --rate7). 5h: used5 moves ~5-20 %/h under load, so 1 h gathers enough integer steps that +-1 % rounding is <= ~20 % of the rate, and still follows a change of pace.
 # 7d: used7 moves ~0-2 %/h, so 24 h gathers ~10-30 steps and spans one daily load cycle (a shorter window swings with time of day).
 RATE_S = {"5h": 3600, "7d": 86400}
-WEIGHT_DP = 3  # %/$ weights and bands are judged and shown at 3 decimals; quota_report_check re-derives the estimates from the same digits
-EST_BAND_MAX = 2.0  # a judgement, not measured: a weight whose 90th percentile is more than 2x its 10th (hi > EST_BAND_MAX x lo) is not used; a fallback or derived weight takes its place, else a dash
 EST_FLOOR = 0.01  # estimates below this show as "<0.01 %"
 MODE_INPUTS = '<input type="radio" name="qmode" id="qm-est" class="qm-in" checked><input type="radio" name="qmode" id="qm-usd" class="qm-in">'  # quota-estimate mode default, no-JS safe
 
@@ -555,65 +551,23 @@ def chart_data(accts, sers, sus_hr, tzs, tz_local):
     return hourly, tod
 
 
-# --- quota estimate: spend x fitted %/$ weight; the weights are exactly the rows the fit table shows ---
-def usable(row):
-    """(w, lo, hi) %/$ -> (True, '') when the band excludes 0 and is at most x EST_BAND_MAX wide, else (False, reason). Judged at the shown precision."""
-    w, lo, hi = (round(v, WEIGHT_DP) for v in row)
-    if w <= 0 or lo <= 0:
-        return False, t("qm_rule_zero")
-    if hi > EST_BAND_MAX * lo:
-        return False, t("qm_rule_wide", band=EST_BAND_MAX)
-    return True, ""
+# --- quota estimate (quota_pool.estimate): amount x fitted weight; the weights are exactly the rows the fit table shows; here only its words ---
+def rule_txt(rule):
+    """quota_pool.usable's broken rule -> its words."""
+    return t("qm_rule_zero") if rule == "zero" else t("qm_rule_wide", band=EST_BAND_MAX)
 
 
-def ratio_of(pool5, pool7):
-    """Opus 5h/7d ratio from the pooled Opus rows -> (R, R_lo, R_hi), band = lo5/hi7 .. hi5/lo7; None unless both Opus rows are usable."""
-    a, b = pool5.get("opus"), pool7.get("opus")
-    if a is None or b is None or not usable(a)[0] or not usable(b)[0]:
-        return None
-    return a[0] / b[0], a[1] / b[2], a[2] / b[1]
-
-
-def displayed(rows):
-    """Fit rows at the precision the page shows, so every estimate can be re-derived from the page's own digits."""
-    return {fam: tuple(round(v, WEIGHT_DP) for v in row) for fam, row in rows.items()}
-
-
-def weight_ctx(fit5, fit7, acct5, acct7):
-    """{'5h': (pooled {fam: row}, {acct: {fam: row}}), '7d': (...), 'ratio': Opus 5h/7d ratio or None}: the rows the fit table shows, at the shown precision."""
-    p5, p7 = displayed(fit5), displayed(fit7)
-    return {"5h": (p5, {ac: displayed(r) for ac, r in acct5.items()}), "7d": (p7, {ac: displayed(r) for ac, r in acct7.items()}), "ratio": ratio_of(p5, p7)}
-
-
-def resolve(ctx, win, ac, fam):
-    """-> (row or None, basis, why). Basis: own (the account's usable row) | pooled | fallback (the account's row is unusable, pooled used) | derived (7d only) | none."""
-    pool, per = ctx[win]
-    own = per.get(ac, {}).get(fam)
-    why_own = "" if own is None or usable(own)[0] else t("qm_why_band", lo=own[1], hi=own[2], why=usable(own)[1])
-    if own is not None and not why_own:
-        return own, "own", ""
-    pooled = pool.get(fam)
-    if pooled is not None and usable(pooled)[0]:
-        return pooled, ("fallback" if own is not None else "pooled"), ""
-    why = t("qm_why_nofit") if pooled is None else t("qm_why_band", lo=pooled[1], hi=pooled[2], why=usable(pooled)[1])
-    why = f"{why_own}{t('sep')}{why}" if why_own else why
-    return derive(ctx, fam, why) if win == "7d" else (None, "none", why)
-
-
-def derive(ctx, fam, why):
-    """7d weight = the model's pooled 5h weight / the Opus 5h/7d ratio; band = the 5h band over the ratio band (corners). why: the 7d reasons so far, kept in the tooltip."""
-    five, r = ctx["5h"][0].get(fam), ctx["ratio"]
-    if five is None or not usable(five)[0]:
-        return None, "none", f"{why}{t('sep')}{t('qm_why_no5h')}"
-    if r is None:
-        return None, "none", f"{why}{t('sep')}{t('qm_why_noratio')}"
-    R, Rlo, Rhi = r
-    w5, lo5, hi5 = five
-    row = (w5 / R, lo5 / Rhi, hi5 / Rlo)
-    ok, band_why = usable(row)
-    if not ok:
-        return None, "none", f"{why}{t('sep')}{t('qm_why_derived_band', lo=row[1], hi=row[2], why=band_why)}"
-    return row, "derived", ""
+def why_txt(why):
+    """quota_pool.resolve reasons -> one tooltip text, in order."""
+    def one(key, *v):
+        if key in ("own_band", "band"):
+            return t("qm_why_band", lo=v[0], hi=v[1], why=rule_txt(v[2]))
+        if key == "derived_band":
+            return t("qm_why_derived_band", lo=v[0], hi=v[1], why=rule_txt(v[2]))
+        if key == "free_band":
+            return t("qm_why_band", lo=v[0], hi=v[1], why=rule_txt(v[2])) + t("sep") + t("qm_why_free")
+        return t({"nofit": "qm_why_nofit", "no5h": "qm_why_no5h", "noratio": "qm_why_noratio", "unp": "qm_why_unp", "free": "qm_why_free"}[key])
+    return t("sep").join(one(*w) for w in why)
 
 
 def scope_label(ctx, basis, ac):
@@ -626,31 +580,25 @@ def scope_label(ctx, basis, ac):
         return t("qm_basis_fallback", a=ac)
     if basis == "derived":
         return t("qm_basis_derived", r=ctx["ratio"][0])
+    if basis == "free":
+        return t("qm_basis_free")
     return t("qm_basis_none")
 
 
-def term_est(ctx, win, ac, fam, usd):
-    """One (account, model) spend -> (estimate % or None, weight basis, tooltip line)."""
-    row, basis, why = resolve(ctx, win, ac, fam)
-    head = f"{win} {fam} · {scope_label(ctx, basis, ac)}"
+def term_line(ctx, win, detail):
+    """One quota_pool.estimate detail -> its tooltip line."""
+    ac, m, amt, row, basis, why, v = detail
+    head = f"{win} {m} · {scope_label(ctx, basis, ac)}"
     if row is None:
-        return None, basis, f"{head}: {why}"
+        return f"{head}: {why_txt(why)}"
     w, lo, hi = row
-    return usd * w, basis, f"{head}: " + t("qm_term", w=w, lo=lo, hi=hi, usd=usd, v=usd * w)
+    return f"{head}: " + (t("qm_term_free", w=w, lo=lo, hi=hi, mt=amt, v=v) if basis == "free" else t("qm_term", w=w, lo=lo, hi=hi, usd=amt, v=v))
 
 
 def group_est(ctx, win, terms):
-    """[(acct, fam, $)] -> (estimate % or None, tooltip lines, sorted weight bases). None as soon as one term has no usable weight: never a partial sum."""
-    total, lines, bases, ok = 0.0, [], set(), True
-    for ac, fam, usd in terms:
-        v, basis, line = term_est(ctx, win, ac, fam, usd)
-        lines.append(line)
-        bases.add(basis)
-        if v is None:
-            ok = False
-        else:
-            total += v
-    return (total if ok else None), lines, sorted(bases)
+    """[(owner, model, amount)] -> (estimate % or None, tooltip lines, sorted weight bases): quota_pool.estimate in words."""
+    v, details, bases = qp.estimate(ctx, win, terms)
+    return v, [term_line(ctx, win, d) for d in details], bases
 
 
 def pct_txt(v):
@@ -661,10 +609,8 @@ def pct_txt(v):
 
 
 def sub_terms(d, acct=None, fam=None):
-    """{(acct, fam): $} -> [(acct, fam, $)], optionally restricted to one account and/or one model."""
+    """{(acct, fam): amount} -> [(acct, fam, amount)], optionally restricted to one account and/or one model."""
     return [(ac, f, c) for (ac, f), c in d.items() if (acct is None or ac == acct) and (fam is None or f == fam)]
-
-
 
 
 def dual(ctx, terms, usd_txt, label=None):
@@ -701,7 +647,7 @@ def est_bar(ctx, terms, lab, cls):
 def weights_head(ctx, ivs5, ivs7):
     """Header above the estimate tables: every weight the estimates use (pooled, then per-account rows) and the window of the fit intervals."""
     def item(fam, row):
-        return t("qm_item", fam=fam, w=row[0], lo=row[1], hi=row[2], mark="" if usable(row)[0] else t("qm_not_used"))
+        return t("qm_item", fam=fam, w=row[0], lo=row[1], hi=row[2], mark=t("qm_not_used") if usable(row) else "")
     parts = []
     for win in ("5h", "7d"):
         pool, per = ctx[win]
@@ -712,15 +658,15 @@ def weights_head(ctx, ivs5, ivs7):
     wins = [t("qm_win", win=win, n=len(ivs), t0=f"{datetime.fromtimestamp(ivs[0][0]):%m-%d %H:%M}", t1=f"{datetime.fromtimestamp(ivs[-1][1]):%m-%d %H:%M}") if ivs else t("qm_win_none", win=win)
             for win, ivs in (("5h", ivs5), ("7d", ivs7))]
     r = ctx["ratio"]
-    ratio = t("qm_ratio", r=r[0], lo=r[1], hi=r[2]) if r else t("qm_ratio_none")
+    ratio = t("qm_ratio", m=ctx["ref"] or "–", r=r[0], lo=r[1], hi=r[2]) if r else t("qm_ratio_none", m=ctx["ref"] or "–")
     return t("qm_head", weights=t("sep").join(parts) or t("qm_none"), ratio=ratio, windows=t("sep").join(wins), band=EST_BAND_MAX)
 
 
 # --- Fable 7 d: Fable's share of used7 from the model-scoped fields (row fable7); direct fit + remainder fit on the same intervals ---
 def fable_mult(res_d, res_r):
-    """Fable %/$ ÷ Opus %/$ (7 d, same intervals) -> (M, lo, hi), band lo_F/hi_O .. hi_F/lo_O (the rule of ratio_of). None unless both rows are usable."""
-    a, b = displayed(res_d).get(q.FABLE), displayed(res_r).get("opus")
-    if a is None or b is None or not usable(a)[0] or not usable(b)[0]:
+    """Fable %/$ ÷ Opus %/$ (7 d, same intervals) -> (M, lo, hi), band lo_F/hi_O .. hi_F/lo_O (the rule of quota_pool.ratio_of). None unless both rows are usable."""
+    a, b = qp.displayed(res_d).get(q.FABLE), qp.displayed(res_r).get("opus")
+    if a is None or b is None or usable(a) or usable(b):
         return None
     return a[0] / b[0], a[1] / b[2], a[2] / b[1]
 
@@ -834,7 +780,6 @@ def forecast_html(fcs, multi, rates, now_t=0, platform=q.DEFAULT_PLATFORM):
 
 # --- quota tiles and platform sections: every platform runs the same code on load_meters rows; what a platform lacks (tokens, $) is named, never drawn empty ---
 NM = {"5h": "nm5", "7d": "nm7"}
-UNPRICED = "(unpriced)"  # fit column of the unpriced MTok (unpriced_check); never a model name
 PLAT_COLS = tuple(f"--d{i}" for i in range(1, 8))  # hues of a platform's models: the page's 7 categorical slots, fixed order
 PLAT_OTHER = "--mu"
 
@@ -917,13 +862,12 @@ def model_hours(recs):
 
 
 def platform_view(pool, a, now_t):
-    """One non-claude pool (quota_pool.platform_pool) + what its blocks read beyond it: hourly / time-of-day chart data, unpriced-column check, qdata block."""
+    """One non-claude pool (quota_pool.platform_pool) + what its blocks read beyond it: hourly / time-of-day chart data (flagged hours marked, as on claude's), qdata block."""
     d, rows, accts, recs = dict(pool), pool["rows"], pool["accts"], pool["recs"]
     tz_local = datetime.now().astimezone().tzinfo
-    d["hourly"], tod = chart_data(accts, d["sers"], {}, page_tzs(tz_local), tz_local)
-    d["unp"] = {qq: unpriced_check(rows, recs, qq, w) for qq, w in {"5h": a.window5, "7d": a.window7}.items()}
+    d["hourly"], tod = chart_data(accts, d["sers"], d["sus_hr"], page_tzs(tz_local), tz_local)
     fams, cols, hours = model_hours(recs)
-    d["qdata"] = {**series_qdata(rows, rows[0]["t"] if rows else now_t, accts, d["fcs"], d["hourly"], {}, d["platform"]), "tod": tod, "fams": fams, "cols": cols, "spend": hours}
+    d["qdata"] = {**series_qdata(rows, rows[0]["t"] if rows else now_t, accts, d["fcs"], d["hourly"], d["sus_line"], d["platform"]), "tod": tod, "fams": fams, "cols": cols, "spend": hours}
     return d
 
 
@@ -950,21 +894,24 @@ def spend_tables(d, now_t):
 
 
 def fit_table(d):
-    """Fits of one platform: a row per quota and model with its samples; a model below MIN_ACCT_INTERVALS samples shows "n samples, needs k", never a weight."""
-    p, rows = d["platform"], []
+    """Fits of one platform (quota_pool.pool_fits): a row per quota and model with its samples, then the per-owner rows; every weight the estimates may use is a row here. No fitted row: "n samples, needs k" below MIN_ACCT_INTERVALS, else "not fitted"."""
+    p, rows, f = d["platform"], [], d["fits"]
     if not d["priced"]:  # availability "no": left out of the platform tab; the availability table (All) says why
         return ""
-    for qq, f in d["fits"].items():
-        for m in sorted(f["samples"], key=lambda k: (-f["samples"][k], k)):
-            n = f["samples"][m]
-            w = f["fit"].get(m)
-            if n < MIN_ACCT_INTERVALS or w is None:
-                rows.append([qq, model_label(p, m), t("pf_few", n=n, k=MIN_ACCT_INTERVALS) if n < MIN_ACCT_INTERVALS else t("pf_nofit"), "–", "–", n, "–"])
-            else:
-                dw, dlo, dhi = inv(*w)
-                ok, why = usable(w)
-                rows.append([qq, model_label(p, m), f"{dw:.2f}", f"{dlo:.2f}..{fmt_inf(dhi)}", band3(*w), n, f"{f['rms']:.2f}" + ("" if ok else t("sep") + why)])
-    head = t("sep").join(t("pf_kept", nm=t(NM[qq]), k=f["n_kept"], n=f["n_all"], out=f["n_all"] - f["n_kept"]) for qq, f in d["fits"].items())
+
+    def line(label, m, w, n, rms):
+        if w is None:
+            return [label, model_label(p, m), t("pf_few", n=n, k=MIN_ACCT_INTERVALS) if n < MIN_ACCT_INTERVALS else t("pf_nofit"), "–", "–", n, "–"]
+        dw, dlo, dhi = inv(*w)
+        rule = usable(w)
+        return [label, model_label(p, m), f"{dw:.2f}", f"{dlo:.2f}..{fmt_inf(dhi)}", band3(*w), n, f"{rms or 0:.2f}" + (t("sep") + rule_txt(rule) if rule else "")]
+    for qq in q.QUOTAS:
+        smp, fit, rms = f["samples"][qq], f["fit" + qq[0]], f["rms" + qq[0]]
+        rows += [line(qq, m, fit.get(m), smp[m], rms) for m in sorted(smp, key=lambda k: (-smp[k], k))]
+    for (qq, ac), (fit, rms, _) in f["acct_fits"].items():
+        smp = f["acct_samples"][qq, ac]
+        rows += [line(t("acct_row", k=qq, a=ac), m, w, smp.get(m, 0), rms) for m, w in fit.items()]
+    head = t("sep").join(t("pf_kept", nm=t(NM[qq]), k=f["n_kept"][qq], n=f["n_all"][qq], out=f["n_all"][qq] - f["n_kept"][qq]) for qq in q.QUOTAS)
     return pooled(f"{p}-fit", f'<h3>{icon(PLATFORM_MARK[p])}{t("h_pf", p=PLATFORM_NAME[p])}</h3><p class="muted">{head}{t("pf_rule", k=MIN_ACCT_INTERVALS)}</p>{table(T["th_pf"], rows, "pfit")}')
 
 
@@ -1018,44 +965,6 @@ def group_tables(d, now_t, top=15):
             + pooled(f"{p}-sess", f'<h3>{ic}{t("h_sess")}</h3>' + details(t("tbl", n=len(s_rows)), table(T["th_psess"], s_rows, "psess", kind="history"), "history") + sess_count(p, len(by_s), sum(g["usd"] for _, g in by_s), tot / 1e6))
             + (pooled(f"{p}-task", f'<h3>{ic}{t("h_ptask")}</h3>' + table(T["th_ptask"], t_rows, "ptask") + f'<p class="muted">{t("pt_cap", a=tagged / tot if tot else 0)}</p>')
                if any(k is not None for k, _ in tasks) else ""))  # no task tag at all: availability "no", left out of the tab
-
-
-def plat_weight(d, qq, m):
-    """%/$ weight of model m on one non-claude platform -> (weight or None, kept samples). Shown only from MIN_ACCT_INTERVALS samples and a usable band (the claude estimate's rule)."""
-    f = d["fits"][qq]
-    n, w = f["samples"].get(m, 0), f["fit"].get(m)
-    return (w[0] if w is not None and n >= MIN_ACCT_INTERVALS and usable(w)[0] else None), n
-
-
-def plat_pct(d, qq, recs):
-    """One conversation's share of one quota window on a non-claude platform, per account or group -> [(owner, value or None, why, few)], few = {model: its own samples}.
-    Free model: 0 under rule "keep", the free %/MTok weight under "exclude" (free_check); unpriced: no weight; a model below MIN_ACCT_INTERVALS samples: why "few", listed in few; enough samples but no usable weight: why "few", few empty. Never a partial sum, never a split by $."""
-    out = []
-    for ac in dict.fromkeys(r[5] for r in recs):
-        v, why, few = 0.0, None, {}
-        for _, m, _, tok, usd, owner in recs:
-            if owner != ac:
-                continue
-            if usd is None:
-                why = "unp"
-            elif m in quota_parse_codex.CODEX_FREE:
-                c = d["free"][qq]
-                if c and c["rule"] == "exclude":
-                    w = c["w"]
-                    if w and usable(w)[0]:
-                        v += w[0] * sum(tok) / 1e6
-                    else:
-                        why = why or "free"
-            else:
-                w, n = plat_weight(d, qq, m)
-                if w is None:
-                    if n < MIN_ACCT_INTERVALS:
-                        few[m] = n
-                    why = why if why == "unp" else "few"
-                else:
-                    v += w * usd
-        out.append((ac, None if why else v, why, few))
-    return out
 
 
 def pct_seg(per, multi, seg="acct_seg"):
@@ -1113,12 +1022,13 @@ def conv_bar_name(name, models, limit=46):
     return cut_cols(f"{cut_cols(name, 14)}…{sep}{ms}", limit)
 
 
-def _pack_plat_pct(per):
+def pack_pct(per):
+    """quota_pool.owner_pct -> the qdata bin form {owner: [value, why, [[model, samples]]]} (page script convPctAgg)."""
     return {ac: [None if v is None else round(v, 8), why or "", [[m, n] for m, n in few.items()]] for ac, v, why, few in per}
 
 
 def conv_rows(d):
-    """Mixed-list rows of one non-claude platform: one per conversation (session file) -> [conv_row], with per-hour additive bins (plat_pct is linear over records per owner/window)."""
+    """Mixed-list rows of one non-claude platform: one per conversation (session file) -> [conv_row], with per-hour additive bins (quota_pool.owner_pct is linear over records per owner/window)."""
     p, sess, by = d["platform"], d["sess"], collections.defaultdict(list)
     for r in d["recs"]:
         by[r[2]].append(r)
@@ -1132,14 +1042,14 @@ def conv_rows(d):
         models = list(dict.fromkeys(r[1] for r in rs))
         m = sess[f]
         name = " ".join((m["title"] or m["prompt"] or m["id"]).split())[:80]
-        pct = [pct_seg(plat_pct(d, qq, rs), multi, "grp_seg" if seg == "grp" else "acct_seg") for qq in q.QUOTAS]
+        pct = [pct_seg(qp.owner_pct(d["ctx"], qq, qp.terms_of(rs)), multi, "grp_seg" if seg == "grp" else "acct_seg") for qq in q.QUOTAS]
         by_h = collections.defaultdict(list)
         for r in rs:
             by_h[int(r[0] // 3600) * 3600].append(r)
         bins = []
         for h in sorted(by_h):
             hrs = by_h[h]
-            p5, p7 = _pack_plat_pct(plat_pct(d, "5h", hrs)), _pack_plat_pct(plat_pct(d, "7d", hrs))
+            p5, p7 = (pack_pct(qp.owner_pct(d["ctx"], qq, qp.terms_of(hrs))) for qq in q.QUOTAS)
             owners = [[ac, p5[ac], p7[ac]] for ac in dict.fromkeys(r[5] for r in hrs)]
             bins.append([h, round(sum(r[4] for r in hrs if r[4] is not None), 6), int(any(r[4] is not None for r in hrs)),
                          round(sum(sum(r[3]) for r in hrs) / 1e6, 6), list(dict.fromkeys(r[1] for r in hrs)), owners])
@@ -1148,16 +1058,14 @@ def conv_rows(d):
 
 
 def claude_conv_rows(by_s, sess, sess_af, ctx, multi, recs=()):
-    """Mixed-list rows of claude: one per conversation -> [conv_row], with per-hour additive bins when recs are supplied (group_est is linear over records per account/window)."""
+    """Mixed-list rows of claude: one per conversation -> [conv_row], with per-hour additive bins when recs are supplied (quota_pool.owner_pct is linear over records per account/window)."""
     by_h = collections.defaultdict(lambda: collections.defaultdict(list))
     for r in recs:
         by_h[r[2]][int(r[0] // 3600) * 3600].append(r)
     out = []
     for f, (c, tk) in by_s.items():
         m = sess[f]
-        owners = list(dict.fromkeys(ac for ac, _ in sess_af[f]))
-        pct = [Raw(t("seg_sep").join(f'<span class="cpct" data-acct="{esc(ac)}" data-why="" data-n="" data-v="">{t("acct_seg", a=esc(ac)) if multi else ""}{pct_txt(group_est(ctx, win, sub_terms(sess_af[f], acct=ac))[0])}</span>'
-                                for ac in owners)) for win in q.QUOTAS]  # the claude estimate, per account
+        pct = [pct_seg(qp.owner_pct(ctx, win, sub_terms(sess_af[f])), multi) for win in q.QUOTAS]
         models = [x for x in FAM_ORDER if any(fam == x for _, fam in sess_af[f])]
         name = " ".join((m["title"] or m["prompt"] or m["id"]).split())[:80]
         bins = None
@@ -1168,12 +1076,8 @@ def claude_conv_rows(by_s, sess, sess_af, ctx, multi, recs=()):
                 baf = collections.defaultdict(float)
                 for _, fam, _, _, cc, ac in hrs:
                     baf[(ac, fam)] += cc
-                ho = []
-                for ac in dict.fromkeys(r[5] for r in hrs):
-                    e5 = group_est(ctx, "5h", sub_terms(baf, acct=ac))[0]
-                    e7 = group_est(ctx, "7d", sub_terms(baf, acct=ac))[0]
-                    ho.append([ac, [None if e5 is None else round(e5, 8), "" if e5 is not None else "none", []],
-                               [None if e7 is None else round(e7, 8), "" if e7 is not None else "none", []]])
+                p5, p7 = (pack_pct(qp.owner_pct(ctx, qq, sub_terms(baf))) for qq in q.QUOTAS)
+                ho = [[ac, p5[ac], p7[ac]] for ac in dict.fromkeys(r[5] for r in hrs)]
                 bins.append([h, round(sum(r[4] for r in hrs), 6), 1, round(sum(sum(r[3]) for r in hrs) / 1e6, 6),
                              [x for x in FAM_ORDER if any(r[1] == x for r in hrs)], ho])
         out.append(conv_row(q.DEFAULT_PLATFORM, models, m["project"], name, c, True, tk / 1e6, pct, bins, multi, "acct"))
@@ -1264,37 +1168,20 @@ def today_all(claude_today, others, now_t):
     return pooled("today-all", table(T["th_today_all"], rows, "todayall") + f'<p class="muted">{t("ta_cap")}</p>')
 
 
-def unpriced_check(rows, recs, qq, win):
-    """Could the unpriced tokens be a fitted unknown, so that no interval is left out? Fit over every interval with one more column, the unpriced MTok, then four conditions, all required:
-    the column-normalised design is conditioned below COND_MAX; the unpriced weight is usable (band excludes 0, not wider than EST_BAND_MAX); no priced model's weight is negative or crosses 0;
-    and each priced model's band from the intervals without unpriced responses (a direct measurement of the same weight) overlaps its band here, with at least MIN_ACCT_INTERVALS such samples to compare.
-    -> None without unpriced records, else {n, cond, fit, clean {model: (band row, samples)}, why [reasons it is not used]}."""
-    priced, unp = priced_recs(recs), [r for r in recs if r[4] is None]
-    if not priced or not unp:
-        return None
-    spend = q.spend_buckets(priced)
-    clean_iv, _ = q.split_priced(q.intervals(rows, spend, qq, win), recs)
-    cfit = q.fit(clean_iv)[0]
-    for ts, _, _, tok, _, ac in unp:
-        spend[ac][(int(ts // 60), UNPRICED)] += sum(tok) / 1e6
-    ivs = q.intervals(rows, spend, qq, win)
-    fit, rms, n, cond = q.fit(ivs, with_cond=True)
-    clean = {m: (cfit[m], sum(iv[2].get(m, 0) > 0 for iv in clean_iv)) for m in cfit}
-    why = []
-    if UNPRICED not in fit or cond is None:
-        why.append(t("pu_none"))
-    else:
-        if cond >= COND_MAX:
-            why.append(t("pu_cond", c=cond, m=COND_MAX))
-        ok, txt = usable(fit[UNPRICED])
-        if not ok:
-            why.append(t("pu_band", why=txt))
-        why += [t("pu_neg", m=m) for m, v in fit.items() if m != UNPRICED and v[1] <= 0]
-        compared = [m for m, (_, k) in clean.items() if k >= MIN_ACCT_INTERVALS and m in fit]
-        why += [t("pu_differs", m=m, a=clean[m][0][1], b=clean[m][0][2], c=fit[m][1], d=fit[m][2]) for m in compared if clean[m][0][1] > fit[m][2] or fit[m][1] > clean[m][0][2]]
-        if not compared:
-            why.append(t("pu_few", n=max((k for _, k in clean.values()), default=0), k=MIN_ACCT_INTERVALS))
-    return {"n": len(ivs), "cond": cond, "rms": rms, "fit": fit, "clean": clean, "why": why}
+def pu_why(w):
+    """One quota_pool.unpriced_check reason (key, *values) -> its words."""
+    key, *v = w
+    if key == "none":
+        return t("pu_none")
+    if key == "cond":
+        return t("pu_cond", c=v[0], m=COND_MAX)
+    if key == "band":
+        return t("pu_band", why=rule_txt(v[0]))
+    if key == "neg":
+        return t("pu_neg", m=v[0])
+    if key == "differs":
+        return t("pu_differs", m=v[0], a=v[1], b=v[2], c=v[3], d=v[4])
+    return t("pu_few", n=v[0], k=MIN_ACCT_INTERVALS)
 
 
 def unpriced_table(d):
@@ -1307,7 +1194,7 @@ def unpriced_table(d):
         for m in sorted({UNPRICED, *c["fit"]}, key=lambda k: (k != UNPRICED, k)):  # the unpriced row is there even when the column was dropped: it carries the verdict
             clean, w = c["clean"].get(m), c["fit"].get(m)
             rows.append([qq, t("pu_col") if m == UNPRICED else model_label(p, m), c["n"], "–" if c["cond"] is None else f"{c['cond']:.2f}", band(w) if w else "–", (band(clean[0]) + t("pu_n", n=clean[1])) if clean else "–",
-                         ((t("sep").join(c["why"]) or t("pu_ok")) if m == UNPRICED else "")])
+                         ((t("sep").join(pu_why(w) for w in c["why"]) or t("pu_ok")) if m == UNPRICED else "")])
     if not rows:
         return ""
     used = any(c and not c["why"] for c in d["unp"].values())
@@ -1340,7 +1227,7 @@ def tok_section(d):
         else:
             price = quota_parse_codex.CODEX_PRICE[m][0] if m in quota_parse_codex.CODEX_PRICE else None
             unit = dict(zip(("input", "output", "cache_read"), price)) if price else {}
-            body.append(f'<div class="ptok" data-model="{esc(m)}" data-n="{v["n"]}" data-fit="1">' + tok_block(d["rows"], d["recs"], m, d["fits"]["5h"]["fit"], 0, ivs=v["ivs"], unit=unit, platform=p) + "</div>")
+            body.append(f'<div class="ptok" data-model="{esc(m)}" data-n="{v["n"]}" data-fit="1">' + tok_block(d["rows"], d["recs"], m, d["fits"]["fit5"], 0, ivs=v["ivs"], unit=unit, platform=p) + "</div>")
     return pooled(f"{p}-tok", f'<h3>{icon(PLATFORM_MARK[p])}{t("h_tok")}</h3>' + details(t("tok_open"), f'<p class="muted">{t("ptok_cap")}</p>', "reference") + "".join(body))
 
 
@@ -1389,10 +1276,11 @@ def avail_cell(d, key):
         hrs = {qq: d["hours"][qq] for qq in q.QUOTAS}  # (usable, left out) per window
         return "partly", t("sep").join(f"{qq} " + (t("av_hours", n=n, left=left) if n >= TREND_MIN_PTS else t("pf_few", n=n, k=TREND_MIN_PTS)) for qq, (n, left) in hrs.items())
     if key == "fit":
-        best = {qq: max(f["samples"].values(), default=0) for qq, f in d["fits"].items()}
-        return "partly", t("sep").join(f"{qq} " + (t("av_fit", k=d["fits"][qq]["n_kept"], n=d["fits"][qq]["n_all"]) if n >= MIN_ACCT_INTERVALS else few(n)) for qq, n in best.items())
+        f = d["fits"]
+        best = {qq: max(smp.values(), default=0) for qq, smp in f["samples"].items()}
+        return "partly", t("sep").join(f"{qq} " + (t("av_fit", k=f["n_kept"][qq], n=f["n_all"][qq]) if n >= MIN_ACCT_INTERVALS else few(n)) for qq, n in best.items())
     if key == "est":  # the weights need MIN_ACCT_INTERVALS samples per window; below that the cell says how many
-        best = {qq: max(f["samples"].values(), default=0) for qq, f in d["fits"].items()}
+        best = {qq: max(smp.values(), default=0) for qq, smp in d["fits"]["samples"].items()}
         return "no", t("sep").join(f"{qq} " + (t("av_est") if n >= MIN_ACCT_INTERVALS else few(n)) for qq, n in best.items())
     if key == "tok":
         best = max((v["n"] for v in d["toks"].values()), default=0)
@@ -1485,6 +1373,8 @@ def excl_why(w, apre):
         return apre(ac) + t("r_hourly", pre=pre, kind=flag_name(kd), why=flag_why(info))
     if tag == "spend":
         return apre(ac) + t("r_spend", m=MIN_DOLLARS)
+    if tag == "left":
+        return apre(ac) + pre + t("r_left")
     return apre(ac) + pre + (t("r_nostep") if tag == "nostep" else reason(info))
 
 
@@ -1507,10 +1397,10 @@ def build(a, pool, others, now):
     fit5, rms5, n5, fl5, sig5 = fp["fit5"], fp["rms5"], fp["n5"], fp["fl5"], fp["sig5"]
     fit7, rms7, n7, fl7, sig7 = fp["fit7"], fp["rms7"], fp["n7"], fp["fl7"], fp["sig7"]
     ls5, ls7, fab_d, fable_d, fable_r, n7_all = fp["ls5"], fp["ls7"], fp["fab_d"], fp["fable_d"], fp["fable_r"], fp["n7_all"]
-    acct_fits, acct_fit5, acct_fit7 = fp["acct_fits"], fp["acct_fit5"], fp["acct_fit7"]
+    acct_fits, acct_fit5 = fp["acct_fits"], fp["acct_fit5"]
     fable_top = fable_head(fable_d[0], fable_r[0], len(fab_d), n7_all)
     xn, xb = pool["xcheck"]
-    ctx = weight_ctx(fit5, fit7, acct_fit5, acct_fit7)
+    ctx = pool["ctx"]
     sus_line, sus_hr, sers = pool["sus_line"], pool["sus_hr"], pool["sers"]
     excluded = [(t0, t1, s, du, excl_why(w, apre)) for t0, t1, s, du, w in pool["excluded"]]
     excluded.sort(key=lambda e: e[0])
@@ -1587,21 +1477,22 @@ def build(a, pool, others, now):
     fit_items5 = [(f"5h {f}", f"f-{f}", *inv(*fit5[f])) for f in fams if f in fit5]
     fit_items7 = [(f"7d {f}", f"f-{f}", *inv(*fit7[f])) for f in fams if f in fit7]
 
-    def frow(k, f, w, lo, hi, n, rms):
+    def frow(k, f, w, lo, hi, n, rms, smp):
         dw, dlo, dhi = inv(w, lo, hi)
-        return [k, ml(f), f"{dw:.2f}", f"{dlo:.2f}", fmt_inf(dhi), f"{100 * dw:.0f}", f"{w:.3f}", f"{lo:.3f}..{hi:.3f}", n, f"{rms:.2f}"]
-    fit_rows = [frow(k, f, w, lo, hi, n, rms) for k, fit, n, rms in (("5h", fit5, n5, rms5), ("7d", fit7, n7, rms7),
-                                                                       (t("ls_old", k="5h"), ls5[0], ls5[2], ls5[1]), (t("ls_old", k="7d"), ls7[0], ls7[2], ls7[1]))
+        return [k, ml(f), f"{dw:.2f}", f"{dlo:.2f}", fmt_inf(dhi), f"{100 * dw:.0f}", f"{w:.3f}", f"{lo:.3f}..{hi:.3f}", n, f"{rms:.2f}", smp.get(f, 0)]
+    smp5, smp7 = fp["samples"]["5h"], fp["samples"]["7d"]
+    fit_rows = [frow(k, f, w, lo, hi, n, rms, smp) for k, fit, n, rms, smp in (("5h", fit5, n5, rms5, smp5), ("7d", fit7, n7, rms7, smp7),
+                                                                                 (t("ls_old", k="5h"), ls5[0], ls5[2], ls5[1], smp5), (t("ls_old", k="7d"), ls7[0], ls7[2], ls7[1], smp7))
                 for f, (w, lo, hi) in fit.items()]
     cnt = lambda fl, kd: sum(k == kd for k, *_ in fl.values())
     fit_note = (t("fit_note", c=q.HUBER_C, sd=q.ROUND_SD)
                 + t("sep").join(t("fit_note_q", nm=nm, other=cnt(fl, "other"), out=cnt(fl, "outlier"), n=len(ivs), sg=sg or 0) for nm, fl, ivs, sg in (("5h", fl5, ivs5, sig5), ("7d", fl7, ivs7, sig7), ("Fable 7d", fable_d[3], fab_d, fable_d[4])))
                 + t("fit_rules", rb=q.ROUND_BOUND, k=q.OUTLIER_K, share=q.OTHER_LOCAL_SHARE, tail=q.OTHER_TAIL_K))
     if q.FABLE in fable_d[0]:  # Fable 7 d rows: not estimate weights; their labels stay outside quota_report_check's 5h/7d weight pattern
-        fit_rows.append(frow(t("fable_lab"), q.FABLE, *fable_d[0][q.FABLE], fable_d[2], fable_d[1]))
-    fit_rows += [frow(t("fable_rem_lab"), f, *fable_r[0][f], fable_r[2], fable_r[1]) for f in FAM_ORDER if f in fable_r[0]]
+        fit_rows.append(frow(t("fable_lab"), q.FABLE, *fable_d[0][q.FABLE], fable_d[2], fable_d[1], qp.samples(fab_d, [q.FABLE])))
+    fit_rows += [frow(t("fable_rem_lab"), f, *fable_r[0][f], fable_r[2], fable_r[1], qp.samples(fp["fab_r"], fable_r[0])) for f in FAM_ORDER if f in fable_r[0]]
     for (k, ac), (fit, rms, n) in acct_fits.items():  # shown after the pooled rows; the estimates use these same rows (acct_fits above)
-        fit_rows += [frow(t("acct_row", k=k, a=ac), f, w, lo, hi, n, rms) for f, (w, lo, hi) in fit.items()]
+        fit_rows += [frow(t("acct_row", k=k, a=ac), f, w, lo, hi, n, rms, fp["acct_samples"][k, ac]) for f, (w, lo, hi) in fit.items()]
     # spend + quota per account; combined $ only (a combined % has no meaning across separate quotas)
     acct_c = collections.defaultdict(float)
     for *_, c, ac in recs:
@@ -2084,16 +1975,14 @@ function convPctAgg(bins,wi,multi,seg){const ord=[],by=new Map();
   if(w==='unp')s.why='unp';
   else if(w==='few'){if(s.why!=='unp')s.why='few';for(const [m,n] of fs)if(!s.few.has(m))s.few.set(m,n)}
   else if(w==='free'){if(!s.why)s.why='free'}
-  else if(w==='none')s.why='none';
   else if(val!=null)s.v+=val}
  const segs=ord.map(ac=>{const s=by.get(ac),pre=multi?fill(seg==='grp'?T.grp_seg:T.acct_seg,{a:ac}):'';
   let txt,dn='',dv='';
   if(!s.why){txt=pctTxtJs(s.v);dv=s.v.toFixed(6)}
-  else if(s.why==='none'){txt=T.qm_none}
   else if(s.why==='unp'){txt=T.conv_unp}
   else if(s.why==='free'){txt=T.conv_free}
   else if(s.why==='few'){if(s.few.size){txt=fill(T.conv_few,{items:[...s.few].map(([m,n])=>fill(T.conv_few_m,{m,n,k:R.MIN_ACCT_INTERVALS})).join(T.sep)});dn=String(Math.min(...s.few.values()))}else txt=T.conv_band}
-  return {plain:pre+txt,html:'<span class=' + `"cpct" data-acct="${esc(ac)}" data-why="${s.why==='none'?'':s.why}" data-n="${dn}" data-v="${dv}">${esc(pre+txt)}</span>`}});
+  return {plain:pre+txt,html:'<span class=' + `"cpct" data-acct="${esc(ac)}" data-why="${s.why}" data-n="${dn}" data-v="${dv}">${esc(pre+txt)}</span>`}});
  return {plain:segs.map(s=>s.plain).join(T.seg_sep),html:segs.map(s=>s.html).join(T.seg_sep)}}
 function renderConv(){
  const flt=document.getElementById('conv-filter'),barBox=document.querySelector('[data-block="conv-bars"]'),tblBox=document.querySelector('[data-block="conv"]');

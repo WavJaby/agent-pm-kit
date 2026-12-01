@@ -43,8 +43,8 @@ import quota_parse as qp  # transcript title selftest (title_selftest)
 import quota_codex_sample as qs
 import quota_status as qst  # theoretical usage tick agreement (meter_tick_selftest)
 import quota_series as qs_series  # flags per plan (plan_selftest)
-from quota_pool import MIN_ACCT_INTERVALS, XCHK_TOL
-from quota_report import EST_BAND_MAX, EST_FLOOR, FABLE_CAP_PCT, H, PAD_B, PAD_L, PAD_R, PAD_T, QUOTA_MIN_PTS, RATE_S, RESET_PAD, SLOT_IDS, TREND_MIN_PTS, WINDOW7_S, dual, flag_name, group_est, plotted, t, trended, usable, weight_ctx  # one source for the chart geometry, the chart rules and the estimate rule: a copy here would drift silently
+from quota_pool import MIN_ACCT_INTERVALS, XCHK_TOL, usable, weight_ctx
+from quota_report import EST_BAND_MAX, EST_FLOOR, FABLE_CAP_PCT, H, PAD_B, PAD_L, PAD_R, PAD_T, QUOTA_MIN_PTS, RATE_S, RESET_PAD, SLOT_IDS, TREND_MIN_PTS, WINDOW7_S, dual, flag_name, group_est, plotted, t, trended  # one source for the chart geometry, the chart rules and the estimate rule: a copy here would drift silently
 
 BASE = H - PAD_B
 QUOTA_USED = {k: v[0] for k, v in q.QUOTAS.items()}
@@ -947,7 +947,7 @@ def set_lang(code):
     assert pre[0][1] == pre[1][1], "acct_seg and grp_seg must share their suffix"
     LANG_RE.update(
         seg_acct=re.compile(r"^(?:.* )?(?:" + "|".join(re.escape(a) for a, _ in pre) + r")(.+?)" + re.escape(pre[0][1])),  # t("acct_seg") / t("grp_seg") prefix (the label, if any, precedes the first one)
-        acct_row=re.compile(r"(5h|7d)(?:" + re.escape(qr.T["acct_row"].split("{k}")[1].split("{a}")[0]) + r"(\S+))?"),  # t("acct_row") fit-table label
+        acct_row=re.compile(r"(5h|7d)(?:" + re.escape(qr.T["acct_row"].split("{k}")[1].split("{a}")[0]) + r"(.+))?"),  # t("acct_row") fit-table label
         band3=re.compile(r"(-?[\d.]+)" + re.escape(t("lp")) + r"(-?[\d.]+)\.\.(-?[\d.]+)" + re.escape(t("rp"))))  # quota_report.band3
 
 
@@ -1002,10 +1002,16 @@ def shown_pct(text):
     return EST_FLOOR if text.startswith("<") else float(text.split()[0])
 
 
-def ratio_check(fit):
-    """Opus 5h/7d ratio from the pooled Opus rows the page shows (the rule of quota_report.ratio_of) -> (R, R_lo, R_hi) or None."""
-    a, b = fit.get(("5h", None, "opus")), fit.get(("7d", None, "opus"))
-    if not a or not b or not usable(a)[0] or not usable(b)[0]:
+def ref_check(page):
+    """Ratio model of a Claude page (quota_pool.ref_model's rule): the per-model table's model with the most $, ties by name; None without one."""
+    rows = [(re.sub(r"<[^>]*>", "", qr.ICON_RE.sub("", n)), usd) for n, usd, *_ in table_models(page)[:-1] if usd]
+    return min(rows, key=lambda r: (-r[1], r[0]))[0] if rows else None
+
+
+def ratio_check(fit, ref):
+    """ref's 5h/7d ratio from its pooled rows the page shows (the rule of quota_pool.ratio_of) -> (R, R_lo, R_hi) or None."""
+    a, b = fit.get(("5h", None, ref)), fit.get(("7d", None, ref))
+    if not a or not b or usable(a) or usable(b):
         return None
     return a[0] / b[0], a[1] / b[2], a[2] / b[1]
 
@@ -1013,16 +1019,16 @@ def ratio_check(fit):
 def resolve_check(fit, ratio, win, ac, fam):
     """The order of quota_report.resolve, re-derived from the displayed rows: own usable row; else pooled (fallback if the own row is unusable); else (7d) pooled 5h over the ratio. -> (row or None, basis)."""
     own = fit.get((win, ac, fam))
-    if own and usable(own)[0]:
+    if own and not usable(own):
         return own, "own"
     pooled = fit.get((win, None, fam))
-    if pooled and usable(pooled)[0]:
+    if pooled and not usable(pooled):
         return pooled, ("fallback" if own else "pooled")
     if win == "7d" and ratio:
         five = fit.get(("5h", None, fam))
-        if five and usable(five)[0]:
+        if five and not usable(five):
             row = (five[0] / ratio[0], five[1] / ratio[2], five[2] / ratio[1])
-            if usable(row)[0]:
+            if not usable(row):
                 return row, "derived"
     return None, "none"
 
@@ -1040,11 +1046,11 @@ def expected_terms(fit, ratio, win, spend):
     return total, sorted(bases)
 
 
-def check_est(sec_fit, page):
+def check_est(sec_fit, page, ref):
     """Estimate cells re-derived from the fit table and data-spend: each term's weight by resolve_check's rule (own usable row, pooled fallback, 7d derived), a sum per window, a dash iff a term has none;
     the data-basis marker must name the bases used; session, account and model tables add up to the same totals when no dash remains. -> 1 on FAIL."""
     fit = fit_rows(sec_fit)
-    ratio = ratio_check(fit)
+    ratio = ratio_check(fit, ref)
     bad = dashes = cells = 0
     for m in EST_RE.finditer(page):
         cells += 1
@@ -1103,14 +1109,14 @@ def check_est(sec_fit, page):
     return int(bool(bad))
 
 
-def check_mode(page, fit):
+def check_mode(page, fit, ref):
     """Mode toggle: quota-estimate mode is the default radio; localStorage read and written inside try/catch; the header names every pooled weight the estimates use. -> 1 on FAIL."""
     radio = '<input type="radio" name="qmode" id="qm-est" class="qm-in" checked><input type="radio" name="qmode" id="qm-usd" class="qm-in">' in page
     store = "try{return localStorage.getItem" in page and "try{localStorage.setItem" in page
     mh = re.search(r'<p class="muted qhead">(.*?)</p>', page, re.S)
     head = htmllib.unescape(mh.group(1)) if mh else ""
     pooled = [w for (_, ac, _), (w, _, _) in fit.items() if ac is None]
-    ratio = ratio_check(fit)
+    ratio = ratio_check(fit, ref)
     names = bool(pooled) and all(f"{w:.3f}" in head for w in pooled) and (ratio is None or f"{ratio[0]:.2f}" in head)
     ok = radio and store and names
     print(f"{'PASS' if ok else 'FAIL'} mode toggle: est default {radio}, localStorage in try/catch {store}, header names {len(pooled)} pooled weights {names}")
@@ -1128,7 +1134,7 @@ def est_selftest():
     The second cell adds sonnet $1.00, which has no weight in any window (no pooled row, nothing to derive from): both windows dash."""
     ctx = weight_ctx({"opus": (0.50, 0.48, 0.52), "fable": (0.20, 0.19, 0.21)},
                      {"opus": (0.05, 0.048, 0.052), "fable": (0.04, -0.01, 0.09)},
-                     {"A": {"opus": (0.60, -0.30, 0.90)}}, {})
+                     {"A": {"opus": (0.60, -0.30, 0.90)}}, {}, "opus")
     spend = [("A", "opus", 2.00), ("A", "fable", 5.00)]
     v5, _, b5 = group_est(ctx, "5h", spend)
     v7, _, b7 = group_est(ctx, "7d", spend)
@@ -1143,14 +1149,14 @@ def est_selftest():
                "<tr><td>7d</td><td>fable</td><td>25.00</td><td>-10.00</td><td>90.00</td><td>2500</td><td>0.040</td><td>-0.010..0.090</td><td>40</td><td>1.00</td></tr>"
                f"<tr><td>{t('acct_row', k='5h', a='A')}</td><td>opus</td><td>1.67</td><td>-3.33</td><td>3.33</td><td>167</td><td>0.600</td><td>-0.300..0.900</td><td>40</td><td>1.00</td></tr>")
     cells = dual(ctx, spend, "$7.00") + dual(ctx, spend2, "$8.00")
-    bad_ok = check_est(fit_txt, cells)
-    bad_value = broken(check_est, fit_txt, cells.replace("5h 2.00 %", "5h 2.50 %"))
-    bad_basis = broken(check_est, fit_txt, cells.replace('data-basis="5h=fallback,pooled;7d=derived,pooled"', 'data-basis="5h=own,pooled;7d=derived,pooled"'))
+    bad_ok = check_est(fit_txt, cells, "opus")
+    bad_value = broken(check_est, fit_txt, cells.replace("5h 2.00 %", "5h 2.50 %"), "opus")
+    bad_basis = broken(check_est, fit_txt, cells.replace('data-basis="5h=fallback,pooled;7d=derived,pooled"', 'data-basis="5h=own,pooled;7d=derived,pooled"'), "opus")
     # two accounts (B: no own rows -> pooled opus 0.500 / 0.050; hand: B $1.00 -> 5h 0.50 %, 7d 0.05 %): one segment per account, never "5h 2.50 %" summed
     two = dual(ctx, spend + [("B", "opus", 1.00)], "$8.00")
     two_txt = re.search(r'<span class="q-est"[^>]*>([^<]*)</span>', two).group(1)
-    ok_two = two_txt == t("acct_seg", a="A") + "5h 2.00 % · 7d 0.20 %" + t("seg_sep") + t("acct_seg", a="B") + "5h 0.50 % · 7d 0.05 %" and check_est(fit_txt, two) == 0
-    bad_sum = broken(check_est, fit_txt, two.replace(two_txt, "5h 2.50 % · 7d 0.25 %"))  # the cross-account sum the page must never show
+    ok_two = two_txt == t("acct_seg", a="A") + "5h 2.00 % · 7d 0.20 %" + t("seg_sep") + t("acct_seg", a="B") + "5h 0.50 % · 7d 0.05 %" and check_est(fit_txt, two, "opus") == 0
+    bad_sum = broken(check_est, fit_txt, two.replace(two_txt, "5h 2.50 % · 7d 0.25 %"), "opus")  # the cross-account sum the page must never show
     ok = ok_report and bad_ok == 0 and bad_value >= 1 and bad_basis >= 1 and ok_two and bad_sum >= 1
     print(f"{'PASS' if ok else 'FAIL'} estimate selftest: 5h {v5} (hand 2.00), 7d {v7} (hand 0.20), bases {b5} / {b7}, sonnet cell dashes {d5 is None and d7 is None}, checker agrees {bad_ok == 0}, corrupted value and basis caught {bad_value >= 1 and bad_basis >= 1}; "
           f"two accounts per segment {ok_two} ({two_txt!r}), summed % caught {bad_sum >= 1}")
@@ -2552,8 +2558,9 @@ def check_free(sec, rows, responses, windows, tags=None):
 
 
 def check_pfit(page, rows, responses, windows, tags=None):
-    """Fit table vs the intervals without unpriced responses, counted here per account (a model's spend and unpriced responses stay in their own account): a row per quota x priced model with its samples; below MIN_ACCT_INTERVALS samples the row says so and carries no weight;
-    from there on it carries a weight, and $/% = 1 / weight (both at the shown digits). tags: one per response, the account it belongs to (None = one account, codex). -> 1 on FAIL."""
+    """Fit table vs the intervals without unpriced responses, counted here per account (a model's spend and unpriced responses stay in their own account): a row per quota x priced model with its samples (per-owner rows aside);
+    a row without a weight says why: "n samples, needs k" below MIN_ACCT_INTERVALS, else not fitted; a row with one shows $/% = 1 / weight (both at the shown digits) at any sample count (the estimate rule judges the band, quota_pool.usable).
+    tags: one per response, the account it belongs to (None = one account, codex). -> 1 on FAIL."""
     accts = qr.accounts(rows)
     who = [g[3] for g in tags] if tags is not None else [q.CODEX_ACCT] * len(responses)
     spend = {ac: {} for ac in accts}
@@ -2561,7 +2568,7 @@ def check_pfit(page, rows, responses, windows, tags=None):
         if usd is not None and m not in qc.CODEX_FREE and ac in spend:
             k = (int(ts // 60), m)
             spend[ac][k] = spend[ac].get(k, 0.0) + usd
-    got = {(r[0], htmllib.unescape(r[1])): r for r in cells_of(plain(page), "pfit")}
+    got = {(r[0], htmllib.unescape(r[1])): r for r in cells_of(plain(page), "pfit") if r[0] in windows}
     models = {m for _, m, _, usd in responses if usd is not None and m not in qc.CODEX_FREE}
     rules = {qq: free_rule_truth(rows, responses, who, qq, windows[qq]) for qq in windows}
     bad = int(set(got) != {(qq, m) for qq in windows for m in models})
@@ -2569,9 +2576,9 @@ def check_pfit(page, rows, responses, windows, tags=None):
     for (qq, m), r in got.items():
         n = sum(iv[2].get(m, 0) > 0 for ac in accts for iv in unpriced_free(q.intervals_by_acct(rows, spend, qq, windows[qq]).get(ac, []), [x for x, a in zip(responses, who) if a == ac], rules[qq]))
         ok = int(r[5]) == n
-        if n < MIN_ACCT_INTERVALS:
+        if r[4] == "–":
             few += 1
-            ok = ok and r[2] == t("pf_few", n=n, k=MIN_ACCT_INTERVALS) and r[3] == r[4] == "–"
+            ok = ok and r[2] == (t("pf_few", n=n, k=MIN_ACCT_INTERVALS) if n < MIN_ACCT_INTERVALS else t("pf_nofit")) and r[3] == "–"
         else:
             full += 1
             w = LANG_RE["band3"].fullmatch(r[4])
@@ -2579,7 +2586,7 @@ def check_pfit(page, rows, responses, windows, tags=None):
         bad += not ok
         if not ok:
             print(f"FAIL fit row {qq} {m}: {r}, expected {n} samples")
-    print(f"{'FAIL' if bad else 'PASS'} platform fits: {len(got)} rows, {few} below {MIN_ACCT_INTERVALS} samples (no weight shown), {full} with a weight")
+    print(f"{'FAIL' if bad else 'PASS'} platform fits: {len(got)} rows, {few} without a weight (reason shown), {full} with a weight")
     return int(bool(bad))
 
 
@@ -3012,11 +3019,12 @@ def unpriced_selftest():
             if m:
                 recs.append((B + 1800 * k + 900, "rev", "f", (int(m * 1e6), 0, 0, 0, 0), None, "c"))
             used += recs[-1 - bool(m)][4] * (w_mixed if m else w_clean) + 0.8 * m
-        return qr.unpriced_check(rows, recs, "5h", 1800)
+        c = qpool.unpriced_check(rows, recs, "5h", 1800)
+        return {**c, "why": [qr.pu_why(w) for w in c["why"]]}
     odd = lambda k: (k // 2) % 3 + 1 if k % 2 else 0
     good, differs, few, colin = run(80, 0.5, 0.5, odd), run(80, 1.0, 0.3, odd), run(20, 0.5, 0.5, odd), run(80, 0.5, 0.5, lambda k: 2)
     w = {k: v[0] for k, v in good["fit"].items()}
-    ok = {"consistent": good["why"] == [] and good["n"] == 80 and abs(w["sol"] - 0.5) < 1e-6 and abs(w[qr.UNPRICED] - 0.8) < 1e-6 and good["clean"]["sol"][1] == 40,
+    ok = {"consistent": good["why"] == [] and good["n"] == 80 and abs(w["sol"] - 0.5) < 1e-6 and abs(w[qpool.UNPRICED] - 0.8) < 1e-6 and good["clean"]["sol"][1] == 40,
           "inconsistent": any("sol" in x and re.fullmatch(tmpl_re("pu_differs"), x) for x in differs["why"]), "few": any(t("pu_few", n=10, k=MIN_ACCT_INTERVALS) == x for x in few["why"]), "collinear": bool(colin["why"])}
     print(f"{'PASS' if all(ok.values()) else 'FAIL'} unpriced column: {ok}; inconsistent case {differs['why']}")
     return int(not all(ok.values()))
@@ -3030,7 +3038,7 @@ def platforms_selftest(prices):
     prices: the antigravity table t3_usage and t3_truth read: {} = no price (every antigravity model unpriced; the no-price breaks), SYNTH_PRICE = one model priced by hand, one unpriced (the priced breaks).
     Codex: samples every 60 s for 12 h from B (a whole UTC hour), one 5 h window; every 30 min used5 +2, gpt-6.1-sol 400000 output tokens = $4 (10 / MTok), so 0.5 %/$ = $2.00/%; gpt-6-luna 1000000 output = $0.50 (0.5 / MTok)
     and +1 more used5 in half hours 0, 1, 2. codex-auto-review (free under the ChatGPT sign-in written in the try block) in half hours 3, 7 and 10. used7 = half hours done // 2.
-    Hand: 24 intervals 5 h, 3 left out -> sol 21 samples (weight 0.500), luna 3 -> "needs 20"; 7 d hours 1, 3 and 5 left out -> sol 9, luna 1 (of hours 0 and 1). Spend sol 24 x 4 = 96, luna 1.50, total 97.50, unpriced 3 responses.
+    Hand: 24 intervals 5 h, 3 left out -> sol 21 samples (weight 0.500), luna 3 (weight 2.000, exact data -> a zero-width band, used: the estimate judges the band, not the count); 7 d hours 1, 3 and 5 left out -> sol 9, luna 1 (of hours 0 and 1; $0.50, under $1: not fitted, "needs 20"). Spend sol 24 x 4 = 96, luna 1.50, total 97.50, unpriced 3 responses.
     The last codex row's reading is 1 h old (read_t). used5 at the end 48 + 3 = 51, left 49.
     Antigravity, 15 min for 2 h, last reading at now: Gemini 5 h 10 -> 22 (+1.5 a row): 6 %/h over the last hour, reset +1 h -> lasts at 28 %; weekly 1 -> 5: 2 %/h, reset +100 h -> out 47.5 h after now.
     Claude and GPT: 0 and no reset -> unstarted. Old Models: 40 %, reset before now -> expired, no % shown; its weekly has no reading -> no tile value."""
@@ -3068,9 +3076,9 @@ def platforms_selftest(prices):
         try:
             q.load_meters = lambda platform=q.DEFAULT_PLATFORM, since=0: load(platform, since, log=p_log)
             q.PLATFORM_USAGE.update(codex=lambda since=0: q.codex_usage(since, d), antigravity=lambda since=0: q.t3_usage("antigravity", since, db, prices))
-            args = argparse.Namespace(since=None, window5=1800, window7=WINDOW7_S)
+            args = argparse.Namespace(since=None, window5=1800, window7=WINDOW7_S, rate5=RATE_S["5h"], rate7=RATE_S["7d"])
             rows_c = q.load_meters()
-            others = {p: qr.platform_view(qpool.platform_pool(p, args, RATE_S), args, end) for p in ("codex", "antigravity")}
+            others = {p: qr.platform_view(qpool.platform_pool(p, args, end), args, end) for p in ("codex", "antigravity")}
             (truth, tags), ag_truth = codex_truth(end, d), t3_truth(end, db, prices)
             usd_shipped = {r[1]: r[3] for r in t3_truth(end, db)[0]}  # the shipped table, for one broken copy only (the temp database is gone after this block)
         finally:
@@ -3078,13 +3086,13 @@ def platforms_selftest(prices):
             q.PLATFORM_USAGE.update(usage_of)
             q.CODEX_HOME = home
     cx, ag = others["codex"], others["antigravity"]
-    f5 = cx["fits"]["5h"]
-    sol, want_f = f5["fit"]["gpt-6.1-sol"][0], {f["acct"] + f["quota"]: f for f in ag["fcs"]}
+    f5 = cx["fits"]
+    sol, want_f = f5["fit5"]["gpt-6.1-sol"][0], {f["acct"] + f["quota"]: f for f in ag["fcs"]}
     g5, g7 = want_f["Gemini Models5h"], want_f["Gemini Models7d"]
     ms = {m["model"]: m for m in qpool.model_spend(cx["recs"], end)}
     usd_hand = {"claude-opus-5-5": None, "gemini-3.8-flash": 0.74 if "gemini-3.8-flash" in prices else None, "gemini-4-neon": None}  # flash with SYNTH_PRICE: (600 x 1000 + 50 x 2000 + 400 x 100) / 1e6 = 0.74; no price: None
-    hand = {"fit sol 0.5": abs(sol - 0.5) < 1e-6, "kept 21 of 24": (f5["n_kept"], f5["n_all"]) == (21, 24), "samples 5h": f5["samples"] == {"gpt-6.1-sol": 21, "gpt-6-luna": 3},
-            "samples 7d": cx["fits"]["7d"]["samples"] == {"gpt-6.1-sol": 9, "gpt-6-luna": 1}, "hours 9 + 3": cx["hours"]["5h"] == [9, 3],
+    hand = {"fit sol 0.5": abs(sol - 0.5) < 1e-6, "kept 21 of 24": (f5["n_kept"]["5h"], f5["n_all"]["5h"]) == (21, 24), "samples 5h": f5["samples"]["5h"] == {"gpt-6.1-sol": 21, "gpt-6-luna": 3},
+            "samples 7d": f5["samples"]["7d"] == {"gpt-6.1-sol": 9, "gpt-6-luna": 1}, "hours 9 + 3": cx["hours"]["5h"] == (9, 3),
             "spend": abs(ms["gpt-6.1-sol"]["usd"] - 96) < 1e-9 and abs(ms["gpt-6-luna"]["usd"] - 1.5) < 1e-9 and ms["codex-auto-review"]["usd"] == 0.0 and ms["codex-auto-review"]["n"] == 3,
             "gemini 5h": g5["status"] == "lasts" and abs(g5["rate"] - 6) < 1e-9 and abs(g5["at_reset"] - 28) < 1e-9, "gemini 7d": g7["status"] == "out" and abs(g7["rate"] - 2) < 1e-9 and abs(g7["out"] - (end + 47.5 * 3600)) < 1e-6,
             "t3 tokens": sorted((r[1], r[3], r[5]) for r in ag["recs"]) == [("claude-opus-5-5", (10, 5, 0, 0, 0), "Claude and GPT models"), ("gemini-3.8-flash", (600, 50, 400, 0, 0), "Gemini Models"), ("gemini-4-neon", (1500, 100, 3000, 500, 0), "Gemini Models")],
@@ -3125,7 +3133,7 @@ def platforms_selftest(prices):
               "unpriced note on free": lambda: check_pspend(csec + '<p class="unpriced" data-n="3"></p>', truth, end),
               "model dropped": lambda: check_pspend(re.sub(r"<tr><td>[^\n]{0,200}?codex-auto-review</td>.*?</tr>", "", csec, count=1), truth, end),
               "fit sample count": lambda: check_pfit(s("<td>21</td>", "<td>23</td>"), cx["rows"], truth, {"5h": 1800, "7d": WINDOW7_S}),
-              "fit below k shown": lambda: check_pfit(s(t("pf_few", n=3, k=MIN_ACCT_INTERVALS), "2.00"), cx["rows"], truth, {"5h": 1800, "7d": WINDOW7_S}),
+              "unfitted row's reason wrong": lambda: check_pfit(s(t("pf_few", n=1, k=MIN_ACCT_INTERVALS), t("pf_nofit")), cx["rows"], truth, {"5h": 1800, "7d": WINDOW7_S}),
               "fit weight": lambda: check_pfit(s("<td>2.00</td>", "<td>2.40</td>"), cx["rows"], truth, {"5h": 1800, "7d": WINDOW7_S}),
               "no-price text gone": lambda: check_noprice(s(t("src_noprice"), ""), "antigravity", 2),
               "no-price section with a $": lambda: check_noprice(s(t("src_noprice"), t("src_noprice") + " $12"), "antigravity", 2),
@@ -3172,16 +3180,17 @@ def platforms_selftest(prices):
     seg = re.search(r'<span class="cpct" [^>]*>[^<]*</span>', tpage).group(0)
     t_tabs = lambda pg: check_tabs(pg, tdoms)
     t_conv = lambda pg: check_conv(pg) + check_conv_bars(pg) + check_nosum(pg)
-    tab_good = t_tabs(tpage) + t_conv(tpage) == 0 and few is not None
+    tab_good = t_tabs(tpage) + t_conv(tpage) == 0 and (few is not None or not prices)  # a few-samples cell: the priced antigravity model below $1 (no fit, no 5h weight to derive from); without prices every codex weight is usable
     good = good and tab_good
     breaks.update({"tab shows a block of another tab": lambda: t_tabs(s('<section data-pv="codex">', '<section data-pv="codex antigravity">', tpage)),
                    "All lacks the conversation list": lambda: t_tabs(s('<section data-pv="all"><h2 id="sec-conv">', '<section data-pv="claude"><h2 id="sec-conv">', tpage)),
                    "hash does not select the tab": lambda: check_tabs(tpage, {**tdoms, "codex": tdoms["antigravity"]}),
                    "conversation row missing": lambda: t_conv(re.sub(r'<tr class="conv" [^>]*data-platform="codex".*?</tr>', "", tpage, count=1, flags=re.S)),
                    "conversation $ off": lambda: t_conv(re.sub(r'(<tr class="conv" [^>]*data-usd=")[\d.]+', r"\g<1>999", tpage, count=1)),
-                   "% cell repeats an account": lambda: t_conv(s(seg, seg + t("seg_sep") + seg, tpage)),
-                   "few samples shows a value": lambda: t_conv(s(few.group(0), few.group(1) + "0.50 %</span>", tpage)),
-                   "few samples count off": lambda: t_conv(s(few.group(0), few.group(1) + few.group(2).replace("/", "1 /", 1) + "</span>", tpage))})
+                   "% cell repeats an account": lambda: t_conv(s(seg, seg + t("seg_sep") + seg, tpage))})
+    if few:
+        breaks.update({"few samples shows a value": lambda: t_conv(s(few.group(0), few.group(1) + "0.50 %</span>", tpage)),
+                       "few samples count off": lambda: t_conv(s(few.group(0), few.group(1) + few.group(2).replace("/", "1 /", 1) + "</span>", tpage))})
     print(f"{'PASS' if tab_good else 'FAIL'} tabs selftest: every tab's visible headings, All's blocks, conversation rows per platform, no-%-sum and few-samples cells on the synthetic page")
     caught = {}
     for k, fn in breaks.items():
@@ -3281,9 +3290,38 @@ def check_tabs(page, tab_doms):
     return int(bool(bad))
 
 
+def fit_facts(page, p):
+    """Weights, samples and ratio model of one platform as its page shows them -> (fit {(window, owner or None, model): (w, lo, hi)}, samples {(window, model): n}, ref model or None).
+    claude: sec-fit table (weight cols 6-7, samples last) + ref_check; others: the pfit table (band3, samples) + the pspend table's model with the most $."""
+    fit, smp = {}, {}
+    if p == "claude":
+        sec = plain(page).split('<h2 id="sec-fit"', 1)[1].split("<h2", 1)[0] if '<h2 id="sec-fit"' in page else ""
+        rows = [[htmllib.unescape(re.sub(r"<[^>]*>", "", c)) for c in re.findall(r"<td>(.*?)</td>", r, re.S)] for r in re.findall(r"<tr>(.*?)</tr>", sec, re.S)]
+        for r in rows:
+            m = LANG_RE["acct_row"].fullmatch(r[0]) if len(r) == 11 else None
+            if m and ".." in r[7]:
+                lo, hi = r[7].split("..")
+                fit[m.group(1), m.group(2), r[1]] = (float(r[6]), float(lo), float(hi))
+                if m.group(2) is None:
+                    smp[m.group(1), r[1]] = int(r[10])
+        return fit, smp, ref_check(page)
+    sec = plain(platform_sec(page, p)[1])
+    for r in cells_of(sec, "pfit"):
+        r = [htmllib.unescape(re.sub(r"<[^>]*>", "", c)) for c in r]
+        m = LANG_RE["acct_row"].fullmatch(r[0])
+        w = LANG_RE["band3"].fullmatch(r[4])
+        if m and w:
+            fit[m.group(1), m.group(2), r[1]] = tuple(map(float, w.groups()))
+        if m and m.group(2) is None:
+            smp[m.group(1), r[1]] = int(r[5])
+    usd = [(htmllib.unescape(re.sub(r"<[^>]*>", "", r[0])), float(r[5])) for r in cells_of(sec, "pspend") if re.fullmatch(r"[\d.]+", r[5] or "") and r[0] != t("ps_total")]
+    return fit, smp, (min(usd, key=lambda x: (-x[1], x[0]))[0] if usd else None)
+
+
 def check_conv(page):
     """All tab's conversation list: per platform, rows = that platform's own session list (sessn marker: count, $, MTok); sorted by $ then MTok;
-    a "few samples" cell lists every model of the row below MIN_ACCT_INTERVALS with its own count (the platform's fit table), in the row's model order; none listed = conv_band. -> 1 on FAIL."""
+    a "few samples" cell lists, in the row's model order, every priced model of the cell's owner that resolves to no weight (resolve_check on the fit table the page shows) and has fewer than MIN_ACCT_INTERVALS samples, each with its own count; none = conv_band.
+    Owner's models: antigravity = the row's models of the owner's quota group; else every model of the row. A lacking model without a fit-table row has no count to compare: that cell is skipped. -> 1 on FAIL."""
     bad = 0
     rows = [(dict(FULL_ATTR.findall(a)), body) for a, body in re.findall(r'<tr class="conv" ([^>]*)>(.*?)</tr>', page, re.S)]
     key = [(-float(a["data-usd"]), -float(a["data-mtok"])) for a, _ in rows]
@@ -3298,14 +3336,11 @@ def check_conv(page):
         ok = len(mine) == int(d["data-n"]) and abs(usd - float(d["data-usd"])) <= 1e-6 * len(mine) + 0.01 and abs(mt - float(d["data-mtok"])) <= 1e-6 * len(mine) + 0.01
         bad += not ok
         print(f"{'PASS' if ok else 'FAIL'} conversations {p}: {len(mine)} rows / {d['data-n']} sessions, ${usd:.2f} / {float(d['data-usd']):.2f}, MTok {mt:.2f} / {float(d['data-mtok']):.2f}")
-    samples = {}
-    for p in qr.PLATFORM_NAME:
-        sec = platform_sec(page, p)[1] if p != "claude" else ""
-        for c in cells_of(plain(sec), "pfit"):
-            if len(c) >= 6:
-                samples[p, c[0], htmllib.unescape(c[1])] = (int(c[5]), re.fullmatch(tmpl_re("pf_few"), c[2]) is not None or c[2] == qr.t("pf_nofit"))
-    n_few = 0
+    facts = {p: fit_facts(page, p) for p in qr.PLATFORM_NAME}
+    n_few = skipped = 0
     for a, body in rows:
+        p = a["data-platform"]
+        fit, smp, ref = facts[p]
         tds = re.findall(r"<td>(.*?)</td>", body, re.S)
         for qq, td in zip(q.QUOTAS, tds[6:8]):
             for sa, txt in re.findall(r'<span class="cpct" ([^>]*)>(.*?)</span>', td, re.S):
@@ -3313,13 +3348,20 @@ def check_conv(page):
                 if s["data-why"] != "few":
                     continue
                 n_few += 1
-                lack = [(m, samples[a["data-platform"], qq, m][0]) for m in htmllib.unescape(a["data-models"]).split("|") if samples.get((a["data-platform"], qq, m)) and samples[a["data-platform"], qq, m][0] < qr.MIN_ACCT_INTERVALS]
+                owner = htmllib.unescape(s["data-acct"]) or None
+                models = [m for m in htmllib.unescape(a["data-models"]).split("|") if p not in q.WINDOW_PLATFORMS or q.quota_group(m) == owner]
+                priced = [m for m in models if m not in qc.CODEX_FREE and (qq, m) in smp or (qq, None, m) in fit]
+                lack = [m for m in priced if resolve_check(fit, ratio_check(fit, ref), qq, owner, m)[0] is None]
+                if any((qq, m) not in smp for m in lack):
+                    skipped += 1
+                    continue
+                lack = [(m, smp[qq, m]) for m in lack if smp[qq, m] < qr.MIN_ACCT_INTERVALS]
                 want = qr.t("conv_few", items=t("sep").join(qr.t("conv_few_m", m=m, n=n, k=qr.MIN_ACCT_INTERVALS) for m, n in lack)) if lack else qr.t("conv_band")
                 ok = htmllib.unescape(seg_acct().sub("", txt)) == want and s["data-v"] == ""
                 bad += not ok
                 if not ok:
                     print(f"FAIL conversation few-samples cell {htmllib.unescape(txt)!r}, expected {want!r}")
-    print(f"{'PASS' if not bad else 'FAIL'} conversations: {n_few} few-samples cells list each lacking model with its own count (of {qr.MIN_ACCT_INTERVALS})")
+    print(f"{'PASS' if not bad else 'FAIL'} conversations: {n_few} few-samples cells list each weightless model with its own count (of {qr.MIN_ACCT_INTERVALS}), {skipped} without a count to compare")
     return int(bool(bad))
 
 
@@ -3439,7 +3481,7 @@ def conv_filter_selftest():
     """All-tab conversation date filter (item 4): hand-derived records over 3+ days & 2 platforms (claude + codex), presets (today/yesterday/7d/30d/all), custom range, midnight split across UTC vs PT, non-additive fallback, empty range, fold, URL fragment restore, no range controls on All; broken control per rule. -> 1 on FAIL."""
     ts = lambda y, m, d, H, M=0: datetime(y, m, d, H, M, tzinfo=timezone.utc).timestamp()
     now = ts(2026, 11, 25, 12, 0)  # 2026-11-25 12:00 UTC = 2026-11-25 04:00 PT
-    ctx = weight_ctx({"opus": (0.50, 0.48, 0.52)}, {"opus": (0.05, 0.048, 0.052)}, {}, {})
+    ctx = weight_ctx({"opus": (0.50, 0.48, 0.52)}, {"opus": (0.05, 0.048, 0.052)}, {}, {}, "opus")
     # Claude records: c-mid spans PT midnight (02:30Z = Nov 24 18:30 PT, $10; 10:30Z = Nov 25 02:30 PT, $4); c-old40 on Oct 16 ($3)
     c_recs = [
         (ts(2026, 11, 25, 2, 30), "opus", "c-mid", (1_000_000, 0, 0, 0, 0), 10.0, "A"),
@@ -3462,9 +3504,7 @@ def conv_filter_selftest():
             (ts(2026, 11, 15, 12, 0), "gpt-6.1-sol", "x-old10", (1_000_000, 0, 0, 0, 0), 5.0, "codex"),
         ],
         "sess": {k: {"project": "C", "title": k, "prompt": "", "id": k} for k in ("x-span", "x-old10")},
-        "fits": {"5h": {"fit": {"gpt-6.1-sol": (0.5, 0.48, 0.52)}, "samples": {"gpt-6.1-sol": 25}},
-                 "7d": {"fit": {}, "samples": {"gpt-6.1-sol": 3}}},
-        "free": {"5h": None, "7d": None},
+        "ctx": weight_ctx({"gpt-6.1-sol": (0.5, 0.48, 0.52)}, {}, {}, {}, "gpt-6.1-sol", samples={"5h": {"gpt-6.1-sol": 25}, "7d": {"gpt-6.1-sol": 3}}),
     }
     conv = qr.all_conv_rows(by_s, c_sess, sess_af, ctx, False, {"codex": cx}, c_recs)
     # Also one non-additive conversation (Nov 25, $2) to verify non-additive fallback ("–" + title) on filtered ranges vs full text on "all"
@@ -3798,8 +3838,9 @@ def check_page(f):
             dom_default = dom
     bad += check_fc_stamps(only(render(f, "p=claude&tz=utc"), q.DEFAULT_PLATFORM), ends, now_t, timezone.utc, "#tz=utc")[0]  # run-out labels follow the page time zone
     bad += check_forecast(s, rows_rep)
-    bad += check_est(sec("sec-fit"), s)
-    bad += check_mode(s, fit_rows(sec("sec-fit")))
+    ref = ref_check(s)
+    bad += check_est(sec("sec-fit"), s, ref)
+    bad += check_mode(s, fit_rows(sec("sec-fit")), ref)
     m_ac = re.search(r'<table class="accts"[^>]*>.*?</table>', s, re.S)  # the accounts table sits beside the model table (sec-permodel)
     ac = m_ac.group(0) if m_ac else ""
     na_rows = len(re.findall(r"<tr><td>", ac)) - 1  # minus the total row
