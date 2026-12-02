@@ -11,12 +11,13 @@ Reads <state>/usage-log.jsonl (the sampler writes it every minute) and accounts.
   need    = (100 - used7) / hours to the 7 d reset; ratio = rate / need
   rate5, need5, ratio5 = the same for the 5 h window (RATE_S 5h = 1 h); early5 = hours the 5 h forecast runs out before its reset (forecast 5h state out), the number its forecast line prints
   linear  = 100 x hours elapsed since the 7 d window began / 168; ahead = used7 - linear (points)
-  table   = first matching §2 row: Stop (used5 or used7 = 100), Hold5h (early5 >= mode.hold5h_early_h), Savings, Sprint, Normal; keep = no 7 d rate yet. Thresholds = config keys mode.* (tools/config.py show).
-  mode    = table with the policy applied (§2.1): pace = table; catch-up = Sprint while used7 < linear, else table; burn = Sprint unless Stop or Hold5h; unlimited = Sprint unless Stop (Hold5h ignored). Unknown policy = pace.
+  table   = first matching §2 row: Stop (used5 or used7 = 100), Hold5h (early5 >= mode.hold5h_early_h), Savings (ratio > mode.savings_ratio or ahead >= mode.ahead_max_pts), Sprint (ahead <= -mode.ahead_max_pts, also without a rate; ratio < mode.sprint_ratio; reset clause),
+            keep (no 7 d rate yet, |ahead| < mode.ahead_max_pts), Normal. Thresholds = config keys mode.* (tools/config.py show).
+  reset_at = the manager's early 7 d reset (tools/config.py accounts --reset-at): while in force, need, ratio, linear and ahead count toward it (linear over the provider window's start .. reset_at); gone once it passes or the window resets.
+  mode    = table with the policy applied (§2.1): pace = table; burn = Sprint unless Stop or Hold5h; unlimited = Sprint unless Stop (Hold5h ignored). Unknown or retired policy (catch-up) = pace; a stored retired policy prints a "note" line.
   line    = "<acct> <mode> (<why>) plan P policy P: ..."; mode differs from table -> why = "<policy>; table <row>: <its why>". The first two tokens are what the pace hook reads.
   The end-of-week burst (§2.1) is not applied here.
-  price   = scarcity of the budget for route.py: max(ratio, ratio5) with the policy applied: burn / unlimited -> 0; catch-up behind the linear share -> the 7 d term is used7 / linear
-            (< 1 while behind); applied mode Savings -> at least mode.savings_ratio (same row for every platform and group); none = no rate in either window (route.py reads it as 1, on pace). gate = Stop / Hold5h (applied mode) or a stale reading: no price, the budget's candidates are dropped.
+  price   = scarcity of the budget for route.py: max(ratio, ratio5) with the policy applied: burn / unlimited -> 0; applied mode Savings -> at least mode.savings_ratio (same row for every platform and group); none = no rate in either window (route.py reads it as 1, on pace). gate = Stop / Hold5h (applied mode) or a stale reading: no price, the budget's candidates are dropped.
   --json  = one object per account and quota group of every platform (or --platform's only): the figures above + platform, acct, policy, plan, price, gate, age_min, stale, t3_provider.
   forecast lines: "  forecast <5h|7d> <state>: <verdict>"; state = quota_report.meter_state code (unstarted | expired | full | short | idle | lasts | out), the field a reader keys on; verdict = quota_report text, English.
 Exit 1 when no account has a reading.
@@ -52,6 +53,8 @@ def table(used5, used7, ratio, ahead, left_h, early5, cfg=None):
         return "Savings", f"ratio {ratio:.2f} > {sav}"
     if ahead is not None and ahead >= ahead_max:
         return "Savings", f"ahead {ahead:+.1f} >= {ahead_max}"
+    if ahead is not None and ahead <= -ahead_max:  # mirror of the Savings ahead clause; holds without a rate (a week far behind after an early reset)
+        return "Sprint", f"ahead {ahead:+.1f} <= -{ahead_max}"
     if ratio is None:
         return "keep", "no rate yet"
     if ratio < spr:
@@ -61,12 +64,10 @@ def table(used5, used7, ratio, ahead, left_h, early5, cfg=None):
     return "Normal", f"ratio {ratio:.2f}"
 
 
-def apply_policy(policy, row, ahead):
+def apply_policy(policy, row):
     """§2.1 policy over the table row -> (name, why). Stop holds for every policy, Hold5h for all but unlimited; pace and an unknown policy = the table."""
     name, why = row
     keep = {"unlimited": ("Stop",), "burn": ("Stop", "Hold5h")}.get(policy)
-    if policy == "catch-up" and ahead is not None and ahead < 0:  # behind the linear share; at or past it catch-up is pace
-        keep = ("Stop", "Hold5h")
     if keep is None or name in keep or name == "Sprint":
         return row
     return "Sprint", f"{policy}; table {name}: {why}"
@@ -82,17 +83,22 @@ def per_hour(fc, now):
     return rate, need, (rate / need if rate is not None and need else None), left
 
 
-def account(fc5, fc7, now, policy="pace", cfg=None):
-    """One account's figures from its two forecast rows; mode = table row with policy applied."""
+def account(fc5, fc7, now, policy="pace", cfg=None, reset_at=None):
+    """One account's figures from its two forecast rows; mode = table row with policy applied. reset_at (epoch s, in force) replaces the 7 d reset: need and ratio toward it, linear over window start .. reset_at."""
     used7 = fc7["used"]
+    if reset_at is not None and fc7["reset"] is not None:
+        start = fc7["reset"] - q.WINDOW_S["7d"]
+        fc7 = {**fc7, "reset": reset_at}
+        linear = max(0.0, min(100.0, 100.0 * (now - start) / max(reset_at - start, 1)))
+    else:
+        linear = q.linear_pct("7d", fc7["reset"], now)
     rate, need, ratio, left = per_hour(fc7, now)
     rate5, need5, ratio5, left5 = per_hour(fc5, now)
-    linear = q.linear_pct("7d", fc7["reset"], now)
     ahead = used7 - linear if linear is not None else None
     early5 = (fc5["reset"] - fc5["out"]) / 3600 if fc5 and qr.meter_state(fc5, now) == "out" and fc5["reset"] else None  # the 5h forecast line's own number; expired / no reset -> none
     used5 = fc5["used"] if fc5 else None
     row = table(used5, used7, ratio, ahead, left if left is not None else WEEK_H, early5, cfg)
-    name, why = apply_policy(policy, row, ahead)
+    name, why = apply_policy(policy, row)
     return {"used5": used5, "used7": used7, "linear": linear, "ahead": ahead, "left": left, "need": need, "rate": rate, "ratio": ratio,
             "rate5": rate5, "need5": need5, "ratio5": ratio5, "left5": left5, "early5": early5, "table": row[0], "mode": name, "why": why}
 
@@ -105,8 +111,6 @@ def price(s, policy, cfg=None):
     if policy in ("burn", "unlimited"):
         return 0.0, None
     r7 = s["ratio"]
-    if policy == "catch-up" and s["ahead"] is not None and s["ahead"] < 0:
-        r7 = s["used7"] / s["linear"] if s["linear"] else 0.0
     vals = [v for v in (r7, s["ratio5"]) if v is not None]
     if s["mode"] == "Savings":
         vals.append((cfg or _config.effective("delegation-orchestrator"))["mode.savings_ratio"])
@@ -134,14 +138,18 @@ def statuses(platform, now, stale=None, cfg=None, log=None):
     for ac, fc in by.items():
         if "7d" not in fc:
             continue
-        policy = q.policy_of(pol, ac, now)
-        s = account(fc.get("5h"), fc["7d"], now, policy, cfg)
+        latest = fc["7d"]["reset"]
+        policy = q.policy_of(pol, ac, now, latest)
+        ra = q.reset_at_of(pol, ac, now, latest)
+        s = account(fc.get("5h"), fc["7d"], now, policy, cfg, ra)
+        stored = (pol.get(ac) or {}).get("policy")
         age = (now - fc["7d"]["t"]) / 60
         pr, gate = price(s, policy, cfg)
         if gate is None and age > stale:
             gate = f"stale reading {age:.0f} min"
         out.append({**s, "platform": platform, "acct": ac, "policy": policy, "plan": q.plan_of(pol, ac), "price": pr, "gate": gate, "age_min": round(age, 1),
-                    "stale": age > stale, "t3_provider": (pol.get(ac) or {}).get("t3_provider"), "fc": fc})
+                    "stale": age > stale, "t3_provider": (pol.get(ac) or {}).get("t3_provider"), "fc": fc,
+                    "reset_at": ra, "retired": stored if stored in q.RETIRED else None})
     return out
 
 
@@ -152,7 +160,10 @@ def print_text(sts, now):
         print(f"{ac or '?'} {s['mode']} ({s['why']}) plan {s['plan'] or 'unknown'} policy {s['policy']}: used5 {'-' if s['used5'] is None else s['used5']} used7 {s['used7']} linear {n(s['linear'])} ahead {'-' if s['ahead'] is None else format(s['ahead'], '+.1f')}; "
               f"rate {n(s['rate'], 2)} need {n(s['need'], 2)} %/h ratio {n(s['ratio'], 2)}; 7d reset in {n(s['left'])} h; "
               f"rate5 {n(s['rate5'], 2)} need5 {n(s['need5'], 2)} %/h ratio5 {n(s['ratio5'], 2)}; 5h reset in {n(s['left5'])} h"
+              + (f"; reset_at {datetime.fromtimestamp(s['reset_at']):%m-%d %H:%M}" if s["reset_at"] else "")
               + (f"; STALE reading {s['age_min']:.0f} min old" if s["stale"] else ""))
+        if s["retired"]:
+            print(f"  note policy {s['retired']} retired -> pace; set --reset-at for an early reset, unlimited for a rush (tools/config.py accounts)")
         for qq in ("5h", "7d"):
             if qq in fc:
                 f = fc[qq]

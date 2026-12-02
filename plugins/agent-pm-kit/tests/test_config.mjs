@@ -65,7 +65,10 @@ test("policyOf: a live override keeps its end; a passed, equal or non-number end
   assert.deepEqual(policyOf({ policy: "burn", policy_until: null }, now), { policy: "burn" });
   assert.deepEqual(policyOf({ policy: "burn", policy_until: "tomorrow" }, now), { policy: "pace" }); // fail-safe
   assert.deepEqual(policyOf({}, now), { policy: "pace" }); // unlisted
+  assert.deepEqual(policyOf({ policy: "catch-up" }, now), { policy: "pace" }); // retired, as quota_lib.RETIRED
   assert.deepEqual(policyOf({ policy: "unlimited", policy_until: now + 60 }, now), { policy: "unlimited", until: now + 60 }); // twin case in tests/test_config.py
+  assert.deepEqual(policyOf({ policy: "burn", policy_until: now + 60, policy_end: "7d_reset" }, now), { policy: "burn", until: now + 60, end: "7d_reset" }); // ends at the 7d reset
+  assert.deepEqual(policyOf({ policy: "burn", policy_until: now - 60, policy_end: "7d_reset" }, now), { policy: "pace" }); // reset passed: pace, as quota_lib.policy_of
   assert.deepEqual(policyOf({ policy: "unlimited", policy_until: now + 60 }, now + 61), { policy: "pace" });
 });
 
@@ -86,13 +89,24 @@ test("configLine + safeConfigState: each account's policy in force at now; a liv
   inHome(home, () => {
     const noon = at(2026, 12, 1, 12, 0);
     assert.equal(configLine(noon), "account policies: old pace; work burn until 17:30 plan max5x. Change with tools/config.py set|accounts.");
-    assert.deepEqual(activeOverrides(noon), { work: { policy: "burn", until: at(2026, 12, 1, 17, 30) } });
+    assert.deepEqual(activeOverrides(noon), { work: { policy: "burn", until: at(2026, 12, 1, 17, 30), acct: key("uuid-work") } });
     assert.equal(configLine(at(2026, 12, 1, 18, 0)), "account policies: old pace; work pace plan max5x. Change with tools/config.py set|accounts.");
     // a swallowed error here would silence the expiry line: the state must carry all three parts
     const state = safeConfigState(noon);
     assert.equal(state.cfg, configLine(noon));
     assert.equal(typeof state.key, "string");
-    assert.deepEqual(state.ovr, { work: { policy: "burn", until: at(2026, 12, 1, 17, 30) } });
+    assert.deepEqual(state.ovr, { work: { policy: "burn", until: at(2026, 12, 1, 17, 30), acct: key("uuid-work") } });
+  });
+}));
+
+test("configLine + activeOverrides: a retired catch-up reads pace; a live --reset-at is listed and tracked, a passed one is gone", () => withHome(({ home, write }) => {
+  write(".claude-work/.claude.json", { oauthAccount: { accountUuid: "uuid-work" } });
+  write(".agent-pm-kit/accounts.json", { accounts: { [key("uuid-work")]: { policy: "catch-up", reset_at: at(2026, 12, 1, 17, 30), reset_ref: at(2026, 12, 3, 9, 0) } } });
+  inHome(home, () => {
+    const noon = at(2026, 12, 1, 12, 0);
+    assert.equal(configLine(noon), "account policies: work pace reset-at 17:30. Change with tools/config.py set|accounts.");
+    assert.deepEqual(activeOverrides(noon), { "reset-at:work": { until: at(2026, 12, 1, 17, 30), acct: key("uuid-work") } });
+    assert.deepEqual(activeOverrides(at(2026, 12, 1, 18, 0)), {});
   });
 }));
 

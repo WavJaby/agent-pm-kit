@@ -5,13 +5,22 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 ## [Unreleased]
 
 ### Added
-None.
+- Settings snippet: `permissions.allow` rules for the plugin's `tools/config.py` (`uv run --no-project --quiet` and `python` forms), so auto mode no longer blocks a PM setting an account policy or a config key.
+
+### Changed
+- Account policy `catch-up` is retired: a stored one reads `pace` (quota_status prints a note; the next `tools/config.py` write drops it). Policies are `pace`, `burn`, `unlimited`.
+- Mode table: Sprint also when `ahead <= -mode.ahead_max_pts` (mirror of the Savings clause), with or without a 7 d rate; `keep` only without a rate and within `mode.ahead_max_pts` of the linear share. Order: Stop, Hold5h, Savings, Sprint, keep, Normal.
+- `tools/config.py accounts NAME --reset-at WHEN`: the manager's early 7 d reset. While ahead, quota_status computes need, ratio, linear share and ahead toward it; it ends when WHEN passes or the 7 d window resets, and the pace hook says so once.
+- `pace` hook: a manager prompt gets a pace note only when something needs action -- an account whose applied mode is not Normal / keep (Stop / Hold5h: no new worker there; Savings: fewer workers, ahead / ratio shown; Sprint: dispatch more there), a stale reading, or a context band past normal. All quiet -> no note. `CHANGE` lines are unchanged.
+- Account policy: `burn` and `unlimited` set without `--until` / `--for` end at the account's next 7 d reset (from its latest usage reading; none: 7 d from now), or earlier when the window resets first, and read `pace` after it; the pace hook says so once (`CHANGE <name>: 7d reset at HH:MM -> policy burn ended, now pace`). Set it again after the reset to keep it, or pass `--until ""` for a permanent one.
 
 ### Fixed
 None.
 
 ### Action needed
-None.
+- Policy `catch-up` is retired: set `--reset-at` for an early reset, `unlimited` for a rush.
+- Run `/agent-pm-kit:setup` step 5 (settings snippets) to add the `tools/config.py` allow rules to your settings.json.
+- A permanent `burn` / `unlimited` set before this version stays permanent; set it again to have it end at the next 7 d reset.
 
 ## [0.1.10] - 2026-12-02
 

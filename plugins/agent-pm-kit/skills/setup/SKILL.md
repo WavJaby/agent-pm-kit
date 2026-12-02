@@ -47,7 +47,7 @@ Then run `T apply --choice import`, `T apply --choice merge --rules a,b`, or `T 
 
 ## 5. Settings snippets
 
-Run `T settings --keys permissions,attribution`. Arrays are appended (missing items only), absent keys set; the JSON lists `added` and `conflicts`. For each conflict ask the user with both values (`current`, `snippet`); for each one they want replaced run `T settings --keys permissions,attribution --take <path>[,<path>]`. The snippets: deny rules for git commands that skip hooks or signing, and empty commit/PR attribution (no agent attribution lines).
+Run `T settings --keys permissions,attribution`. Arrays are appended (missing items only), absent keys set; the JSON lists `added` and `conflicts`. For each conflict ask the user with both values (`current`, `snippet`); for each one they want replaced run `T settings --keys permissions,attribution --take <path>[,<path>]`. The snippets: deny rules for git commands that skip hooks or signing, empty commit/PR attribution (no agent attribution lines), and allow rules `Bash(uv run --no-project --quiet *agent-pm-kit*/tools/config.py*)` + `Bash(python *agent-pm-kit*/tools/config.py*)`, so the PM's `tools/config.py` runs (an account policy the manager states, a config key) are not stopped by auto mode's classifier; they admit only the plugin's config tool, run as the delegation-orchestrator skill tells the PM to.
 
 ## 6. Config dirs of several accounts
 

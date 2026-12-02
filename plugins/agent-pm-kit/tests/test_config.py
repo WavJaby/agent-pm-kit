@@ -119,15 +119,15 @@ class Cli(unittest.TestCase):
         os.makedirs(os.path.join(self.home, ".claude-nologin"))
         with open(os.path.join(self.home, ".claude-work", ".claude.json"), "w", encoding="utf-8") as f:
             json.dump({"oauthAccount": {"accountUuid": "uuid-work"}}, f)
-        r = self.cfg("accounts", "work", "--policy", "burn", "--plan", "max5x")
+        r = self.cfg("accounts", "work", "--policy", "pace", "--plan", "max5x")
         self.assertEqual(r.returncode, 0, r.stderr)
         accounts = os.path.join(self.home, ".agent-pm-kit", "accounts.json")
         with open(accounts, encoding="utf-8") as f:
-            self.assertEqual(json.load(f), {"accounts": {acct: {"policy": "burn", "plan": "max5x"}}})
-        self.assertIn(f"work         {acct} policy burn plan max5x", self.cfg("accounts").stdout)
+            self.assertEqual(json.load(f), {"accounts": {acct: {"policy": "pace", "plan": "max5x"}}})
+        self.assertIn(f"work         {acct} policy pace plan max5x", self.cfg("accounts").stdout)
         self.assertEqual(self.cfg("accounts", "work", "--plan", "").returncode, 0)  # empty removes the field
         with open(accounts, encoding="utf-8") as f:
-            self.assertEqual(json.load(f)["accounts"][acct], {"policy": "burn"})
+            self.assertEqual(json.load(f)["accounts"][acct], {"policy": "pace"})
         self.assertEqual(self.cfg("accounts", "work", "--policy", "sometimes").returncode, 2)
         self.assertEqual(self.cfg("accounts", "nologin", "--policy", "burn").returncode, 2)  # no acct key to store under
         self.assertEqual(self.cfg("accounts", "nosuch", "--policy", "burn").returncode, 2)
@@ -156,19 +156,95 @@ class Cli(unittest.TestCase):
         self.assertEqual(self.cfg("accounts", "work", "--until", "").returncode, 0)  # the end goes, the policy stays
         self.assertEqual(self.accounts()[acct], {"policy": "burn"})
         self.assertEqual(self.cfg("accounts", "work", "--policy", "burn", "--for", "30m").returncode, 0)
-        self.assertEqual(self.cfg("accounts", "work", "--policy", "catch-up").returncode, 0)  # a plain set replaces the override
-        self.assertEqual(self.accounts()[acct], {"policy": "catch-up"})
+        self.assertEqual(self.cfg("accounts", "work", "--policy", "pace").returncode, 0)  # a plain set replaces the override
+        self.assertEqual(self.accounts()[acct], {"policy": "pace"})
 
     def test_every_policy_name_accepted_unknown_exit_2(self):
         acct = self.login_work()
-        for pol in ("pace", "catch-up", "burn", "unlimited"):  # SKILL §2.1; quota_status.apply_policy handles each
-            self.assertEqual(self.cfg("accounts", "work", "--policy", pol).returncode, 0, pol)
+        for pol in ("pace", "burn", "unlimited"):  # SKILL §2.1; quota_status.apply_policy handles each
+            self.assertEqual(self.cfg("accounts", "work", "--policy", pol, "--until", "").returncode, 0, pol)  # --until "": permanent, burn too
             self.assertEqual(self.accounts()[acct], {"policy": pol})
         self.assertEqual(self.cfg("accounts", "work", "--policy", "unlimited", "--for", "2h").returncode, 0)  # an override like the others
         self.assertIn("policy unlimited until ", self.cfg("accounts").stdout)
         r = self.cfg("accounts", "work", "--policy", "turbo")
         self.assertEqual(r.returncode, 2)
         self.assertIn("unlimited", r.stderr)  # the error lists the names
+
+    def write_log(self, acct, reset):
+        os.makedirs(os.path.join(self.home, ".agent-pm-kit"), exist_ok=True)
+        with open(os.path.join(self.home, ".agent-pm-kit", "usage-log.jsonl"), "w", encoding="utf-8") as f:
+            for t, r in ((time.time() - 7200, reset - 7 * 86400), (time.time() - 60, reset)):  # the latest reading's window is the one in force
+                f.write(json.dumps({"t": t, "acct": acct, "used5": 1, "reset5": t + 3600, "used7": 5, "reset": r}) + "\n")
+
+    def test_burn_and_unlimited_without_end_stop_at_the_7d_reset(self):
+        acct = self.login_work()
+        reset = int(time.time()) + 3 * 86400
+        self.write_log(acct, reset)
+        for pol in ("burn", "unlimited"):
+            self.assertEqual(self.cfg("accounts", "work", "--policy", pol).returncode, 0, pol)
+            self.assertEqual(self.accounts()[acct], {"policy": pol, "policy_until": reset, "policy_end": "7d_reset"})
+            self.assertIn(f"policy {pol} until ", self.cfg("accounts").stdout)
+            self.assertIn("(7d reset)", self.cfg("accounts").stdout)
+            e = self.accounts()
+            self.assertEqual(q.policy_of(e, acct, reset - 1), pol)
+            self.assertEqual(q.policy_of(e, acct, reset), "pace")  # the reset passed: pace (twin: tests/test_config.mjs policyOf)
+        self.assertEqual(self.cfg("accounts", "work", "--policy", "burn", "--for", "2h").returncode, 0)  # an explicit end is the manager's: no reset marker
+        self.assertNotIn("policy_end", self.accounts()[acct])
+        self.assertEqual(self.cfg("accounts", "work", "--policy", "pace").returncode, 0)  # other policies stay permanent
+        self.assertEqual(self.accounts()[acct], {"policy": "pace"})
+
+    def test_burn_without_reading_ends_within_one_week(self):
+        acct = self.login_work()
+        b = time.time()
+        self.assertEqual(self.cfg("accounts", "work", "--policy", "burn").returncode, 0)  # no usage log: now + 7 d, the latest a reset can be
+        e = self.accounts()[acct]
+        self.assertEqual(set(e), {"policy", "policy_until"})
+        self.assertTrue(int(b) + 7 * 86400 <= e["policy_until"] <= time.time() + 7 * 86400)
+        self.write_log(acct, int(time.time()) - 60)  # a reading whose reset has passed: the same bound
+        self.assertEqual(self.cfg("accounts", "work", "--policy", "burn").returncode, 0)
+        self.assertNotIn("policy_end", self.accounts()[acct])
+
+    def test_burn_ends_early_when_the_window_resets_before_its_end(self):
+        acct = self.login_work()
+        reset = int(time.time()) + 3 * 86400
+        self.write_log(acct, reset)
+        self.assertEqual(self.cfg("accounts", "work", "--policy", "burn").returncode, 0)
+        self.write_log(acct, int(time.time()) + 7 * 86400)  # the manager's early reset: used7 94 -> 3, resets_at a week out
+        self.assertIn("policy pace (burn ended: the 7d window reset early)", self.cfg("accounts").stdout)
+        self.assertEqual(self.cfg("accounts", "work", "--plan", "pro").returncode, 0)  # the next write drops it
+        self.assertEqual(self.accounts()[acct], {"plan": "pro"})
+
+    def test_catch_up_retired_rejected_and_dropped_on_write(self):
+        acct = self.login_work()
+        r = self.cfg("accounts", "work", "--policy", "catch-up")
+        self.assertEqual(r.returncode, 2)
+        self.assertNotIn("catch-up", r.stderr.split(":")[-1])  # the choices listed no longer name it
+        os.makedirs(os.path.join(self.home, ".agent-pm-kit"), exist_ok=True)
+        with open(os.path.join(self.home, ".agent-pm-kit", "accounts.json"), "w", encoding="utf-8") as f:
+            json.dump({"accounts": {acct: {"policy": "catch-up", "plan": "max5x"}}}, f)
+        self.assertIn("policy pace plan max5x", self.cfg("accounts").stdout)  # read as pace
+        self.assertEqual(self.cfg("accounts", "work", "--provider", "p1").returncode, 0)
+        self.assertEqual(self.accounts()[acct], {"plan": "max5x", "t3_provider": "p1"})
+
+    def test_reset_at_stored_with_its_reference_listed_and_removed(self):
+        acct = self.login_work()
+        reset = int(time.time()) + 3 * 86400
+        self.write_log(acct, reset)
+        b = time.time()
+        self.assertEqual(self.cfg("accounts", "work", "--reset-at", "09:00").returncode, 0)
+        e = self.accounts()[acct]
+        self.assertEqual(e["reset_ref"], reset)
+        self.assertTrue(b < e["reset_at"] <= b + 86400)
+        self.assertNotIn("policy", e)  # independent of --policy
+        self.assertIn(" reset-at ", self.cfg("accounts").stdout)
+        self.write_log(acct, int(time.time()) + 7 * 86400)  # the window reset: reset_at ends
+        self.assertNotIn(" reset-at ", self.cfg("accounts").stdout)
+        self.assertEqual(self.cfg("accounts", "work", "--plan", "pro").returncode, 0)
+        self.assertEqual(self.accounts()[acct], {"plan": "pro"})
+        self.assertEqual(self.cfg("accounts", "work", "--reset-at", "09:00").returncode, 0)
+        self.assertEqual(self.cfg("accounts", "work", "--reset-at", "").returncode, 0)
+        self.assertEqual(self.accounts()[acct], {"plan": "pro"})
+        self.assertEqual(self.cfg("accounts", "work", "--reset-at", "2000-01-01T00:00").returncode, 2)  # past
 
     def test_end_flags_errors_exit_2_and_write_nothing(self):
         acct = self.login_work()
@@ -260,12 +336,12 @@ class Expiry(unittest.TestCase):
             "live": {"policy": "burn", "policy_until": datetime(2026, 12, 1, 20, 0).timestamp()},  # after NOW (18:05)
             "passed": {"policy": "burn", "policy_until": datetime(2026, 12, 1, 9, 0).timestamp()},
             "later": {"policy": "burn", "policy_until": datetime(2026, 12, 3, 9, 0).timestamp()},
-            "permanent": {"policy": "catch-up"},
+            "permanent": {"policy": "pace"},
         }
         self.assertEqual(cfgtool.policy_text(entries, "live", now), "policy burn until 20:00")
         self.assertEqual(cfgtool.policy_text(entries, "passed", now), "policy pace (burn expired at 09:00)")
         self.assertEqual(cfgtool.policy_text(entries, "later", now), "policy burn until 2026-12-03 09:00")
-        self.assertEqual(cfgtool.policy_text(entries, "permanent", now), "policy catch-up")
+        self.assertEqual(cfgtool.policy_text(entries, "permanent", now), "policy pace")
         self.assertEqual(cfgtool.policy_text(entries, "unlisted", now), "policy pace")
 
     def test_expire_stale_drops_whole_override(self):

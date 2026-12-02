@@ -114,12 +114,14 @@ export function accountPolicies() {
   return candidates().filter((c) => c.acct).map((c) => ({ name: c.name, ...(listed[c.acct] ?? {}) }));
 }
 
-/** Stored entry -> policy in force at now (epoch s): {policy}, or {policy, until} while an override is live. policy_until at or before now, or not a number, reads pace: a burn must not persist on a bad end. */
+/** Stored entry -> policy in force at now (epoch s): {policy}, or {policy, until} while an override is live (+ end: "7d_reset" when tools/config.py set it to the account's 7 d reset). policy_until at or before now, or not a number, reads pace: a burn must not persist on a bad end. */
+export const RETIRED = ["catch-up"]; // = quota_lib.RETIRED: read as pace, never written
+
 export function policyOf(entry = {}, now = nowS()) {
-  const policy = entry.policy || "pace";
+  const policy = RETIRED.includes(entry.policy) ? "pace" : entry.policy || "pace";
   if (entry.policy_until === undefined || entry.policy_until === null) return { policy };
   const until = entry.policy_until;
-  return live(until, now) ? { policy, until } : { policy: "pace" };
+  return live(until, now) ? { policy, until, ...(entry.policy_end ? { end: entry.policy_end } : {}) } : { policy: "pace" };
 }
 
 /** Epoch s -> local HH:MM, the date added when it is not today (as tools/config.py local_when). Not a number: shown as-is. */
@@ -131,9 +133,18 @@ export function localWhen(ts, now = nowS()) {
   return t.toDateString() === n.toDateString() ? hm : `${t.getFullYear()}-${p2(t.getMonth() + 1)}-${p2(t.getDate())} ${hm}`;
 }
 
-/** Live overrides at now: {name: {policy, until}}. An override that has passed is absent, so two of these maps differ by its expiry. */
+/** Live overrides at now: {name: {policy, until, end?, acct}} + live early resets {"reset-at:name": {until, acct}} (config.py --reset-at). One that has passed is absent, so two of these maps differ by its expiry.
+ * Time rule only: a window that resets before the end is seen in quota_status's policy (pace hook diff). */
 export function activeOverrides(now = nowS()) {
-  return Object.fromEntries(accountPolicies().map((a) => [a.name, policyOf(a, now)]).filter(([, p]) => p.until !== undefined));
+  const listed = readJson(accountsFile()).accounts ?? {};
+  const out = {};
+  for (const c of candidates().filter((x) => x.acct)) {
+    const e = listed[c.acct] ?? {};
+    const p = policyOf(e, now);
+    if (p.until !== undefined) out[c.name] = { ...p, acct: c.acct };
+    if (live(e.reset_at, now)) out[`reset-at:${c.name}`] = { until: e.reset_at, acct: c.acct };
+  }
+  return out;
 }
 
 /** The stored user state the pace hook compares: the raw user config files + the raw account entries. An expiry is not stored, so it does not move this key. */
@@ -151,7 +162,7 @@ export function configLine(now = nowS()) {
   const tmp = Object.entries(activeTemps(now)).map(([a, t]) => `${a.split(":")[1]}=${JSON.stringify(t.value)} until ${localWhen(t.until, now)}`);
   const accts = accountPolicies().map((a) => {
     const p = policyOf(a, now);
-    return [a.name, p.policy, p.until !== undefined && `until ${localWhen(p.until, now)}`, a.plan && `plan ${a.plan}`, a.t3_provider && `provider ${a.t3_provider}`].filter(Boolean).join(" ");
+    return [a.name, p.policy, p.until !== undefined && `until ${localWhen(p.until, now)}${p.end === "7d_reset" ? " (7d reset)" : ""}`, live(a.reset_at, now) && `reset-at ${localWhen(a.reset_at, now)}`, a.plan && `plan ${a.plan}`, a.t3_provider && `provider ${a.t3_provider}`].filter(Boolean).join(" ");
   });
   const out = [];
   if (parts.length) out.push(`config (non-default): ${parts.join("; ")}`);

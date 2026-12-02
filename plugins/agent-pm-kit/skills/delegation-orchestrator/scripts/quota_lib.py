@@ -403,8 +403,9 @@ def row_platform(r):
     return r.get("platform", DEFAULT_PLATFORM)
 
 
-POLICY_FILE = _paths.ACCOUNTS  # "accounts": {acct: {plan, policy, policy_until, t3_provider, cfg, ...}}, owned by the orchestrator (SKILL.md §2.1)
-POLICIES = ("pace", "catch-up", "burn", "unlimited")  # SKILL.md §2.1, applied by quota_status.apply_policy; unlisted account = pace; tools/config.py accepts these
+POLICY_FILE = _paths.ACCOUNTS  # "accounts": {acct: {plan, policy, policy_until, policy_end, t3_provider, cfg, ...}}, owned by the orchestrator (SKILL.md §2.1)
+POLICIES = ("pace", "burn", "unlimited")  # SKILL.md §2.1, applied by quota_status.apply_policy; unlisted account = pace; tools/config.py accepts these
+RETIRED = ("catch-up",)  # read as pace, never written: tools/config.py drops them on its next write; pace's Sprint row covers catch-up (tune mode.sprint_ratio)
 
 
 def policies():
@@ -418,10 +419,38 @@ def policy_expired(entry, now=None):
     return until is not None and not _config.live(until, now)
 
 
-def policy_of(pol, ac, now=None):
-    """The one reader of an account's policy in force: stored policy; pace when unlisted or its override has expired. Read-only: config.py drops expired overrides on its next write."""
+def window_reset_since(ref_reset, latest_reset):
+    """The 7 d window reset after a reference reading: the latest reading's resets_at lies past ref's (beyond RESET_JITTER_S). None on either side -> False."""
+    return ref_reset is not None and latest_reset is not None and not same_window(ref_reset, latest_reset) and latest_reset > ref_reset
+
+
+def policy_of(pol, ac, now=None, latest_reset=None):
+    """The one reader of an account's policy in force: stored policy; pace when unlisted, retired, its override has expired, or (policy_end 7d_reset) its 7 d window reset before policy_until (latest_reset = the account's latest 7 d resets_at, when the caller has it).
+    Read-only: config.py drops expired overrides on its next write."""
     e = pol.get(ac) or {}
-    return "pace" if policy_expired(e, now) else (e.get("policy") or "pace")
+    if policy_expired(e, now) or (e.get("policy_end") == "7d_reset" and window_reset_since(e.get("policy_until"), latest_reset)):
+        return "pace"
+    p = e.get("policy") or "pace"
+    return "pace" if p in RETIRED else p
+
+
+def reset_at_of(pol, ac, now=None, latest_reset=None):
+    """Manager's early 7 d reset (config.py accounts --reset-at) in force -> epoch s, else None: gone once that time passes or the window resets after reset_ref (provider resets_at when it was set)."""
+    e = pol.get(ac) or {}
+    at = e.get("reset_at")
+    if not _config.live(at, now) or window_reset_since(e.get("reset_ref"), latest_reset):
+        return None
+    return at
+
+
+def latest_reset(acct, log=LOG, platform=DEFAULT_PLATFORM):
+    """acct's latest 7 d resets_at in the usage log; None without a log or a reading."""
+    try:
+        rows = [r for r in load_samples(log=log, platform=platform) if r.get("acct") == acct]
+    except OSError:
+        return None
+    r = rows[-1].get("reset") if rows else None
+    return r if isinstance(r, (int, float)) and not isinstance(r, bool) else None
 
 
 def canon_plan(v):

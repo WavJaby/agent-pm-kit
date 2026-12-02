@@ -369,12 +369,10 @@ class Price(unittest.TestCase):
         self.assertEqual(qs.price(dict(self.S, mode="Savings", ratio=None, ratio5=None), "pace", cfg), (1.3, None))
         self.assertEqual(qs.price(dict(self.S, ratio=0.0, ratio5=None), "pace", cfg), (0.0, None))  # Normal / Sprint: no floor
 
-    def test_catch_up_behind_uses_linear_share(self):
-        # behind: 7 d term = 30 / 40 = 0.75; the 5 h ratio 1.2 still binds -> 1.2; without it 0.75. At or past linear: pace rule (0.8 vs 0.5 -> 0.8)
+    def test_retired_catch_up_prices_as_pace(self):
+        # catch-up is retired (read as pace): max(ratio 0.8, ratio5 1.2) = 1.2 behind the linear share too; without the 5 h term 0.8
         self.assertEqual(qs.price(dict(self.S, mode="Sprint"), "catch-up"), (1.2, None))
-        self.assertEqual(qs.price(dict(self.S, mode="Sprint", ratio5=None), "catch-up"), (0.75, None))
-        self.assertEqual(qs.price(dict(self.S, ahead=2.0, ratio5=0.5), "catch-up"), (0.8, None))
-
+        self.assertEqual(qs.price(dict(self.S, mode="Sprint", ratio5=None), "catch-up"), (0.8, None))
 
 if __name__ == "__main__":
     unittest.main()

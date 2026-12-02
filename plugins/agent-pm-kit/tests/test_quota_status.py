@@ -9,6 +9,7 @@ import json, os, subprocess, sys, tempfile, time, unittest
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 SCRIPTS = os.path.join(ROOT, "skills", "delegation-orchestrator", "scripts")
 sys.path.insert(0, SCRIPTS)
+import quota_lib as q  # noqa: E402
 import quota_pool as qpool  # noqa: E402
 import quota_report as qr  # noqa: E402
 import quota_status as qs  # noqa: E402
@@ -36,7 +37,7 @@ def status(policy, cfg=CFG, **kw):
 
 class Table(unittest.TestCase):
     def test_incident_holds_on_every_policy_but_unlimited(self):
-        for pol in ("pace", "catch-up", "burn"):
+        for pol in ("pace", "burn"):
             s = status(pol)
             self.assertEqual((s["mode"], s["table"]), ("Hold5h", "Hold5h"), pol)
             self.assertAlmostEqual(s["early5"], 0.8, places=6)  # 2.0 h - 12 % / 10 %/h
@@ -60,7 +61,9 @@ class Table(unittest.TestCase):
         self.assertEqual(status("burn", **fine)["mode"], "Sprint")  # table Sprint (ratio 0.51)
         self.assertEqual(status("pace", **fine)["mode"], "Sprint")
         self.assertIsNone(status("pace", **fine)["early5"])
-        normal = dict(fine, used7_day_ago=12)  # 40 % in 24 h = 1.667 %/h; ratio = 1.667 / 1.79 = 0.93: Normal; linear 84.0, ahead -32
+        behind = dict(fine, used7_day_ago=12)  # 40 % in 24 h = 1.667 %/h; ratio = 1.667 / 1.79 = 0.93 (Normal band) but linear 84.0, ahead -32 <= -10
+        self.assertEqual(status("pace", **behind)["mode"], "Sprint")
+        normal = dict(fine, used7_day_ago=39, left7_h=80)  # 13 % / 24 h = 0.542 %/h; need 48 / 80 = 0.6; ratio 0.90; linear 100 x 88 / 168 = 52.4, ahead -0.4
         self.assertEqual(status("pace", **normal)["mode"], "Normal")
         s = status("burn", **normal)
         self.assertEqual(s["mode"], "Sprint")  # burn: the 7 d window resets early, so its ratio does not pace it
@@ -69,20 +72,48 @@ class Table(unittest.TestCase):
     def test_savings_skipped_by_burn_and_unlimited_kept_by_pace(self):
         sav = dict(u5_hour_ago=86, used7=95, used7_day_ago=30)  # 65 % in 24 h = 2.71 %/h; need 5 / 26.8 = 0.19; ratio 14.5 > 1.3
         self.assertEqual(status("pace", **sav)["mode"], "Savings")
-        self.assertEqual(status("catch-up", **sav)["mode"], "Savings")  # ahead +11 >= 0: catch-up is pace
         for pol in ("burn", "unlimited"):
             s = status(pol, **sav)
             self.assertEqual(s["mode"], "Sprint", pol)
             self.assertTrue(s["why"].startswith(f"{pol}; table Savings: ratio "), s["why"])
 
-    def test_catch_up_sprints_only_below_linear(self):
-        normal = dict(u5_hour_ago=86, used7_day_ago=12)  # Normal, ahead -32 (see above)
-        self.assertEqual(status("catch-up", **normal)["mode"], "Sprint")
-        ahead = dict(u5_hour_ago=86, used7=86, used7_day_ago=50, left7_h=40)  # linear = 100 x 128 / 168 = 76.2, ahead +9.8 (< 10: no Savings); 36 % / 24 h = 1.5 %/h, need 14 / 40 = 0.35, ratio 4.3: Savings
-        self.assertEqual(status("catch-up", **ahead)["mode"], "Savings")
+    def test_catch_up_retired_reads_pace(self):
+        self.assertNotIn("catch-up", q.POLICIES)
+        self.assertEqual(q.policy_of({"a": {"policy": "catch-up"}}, "a", NOW), "pace")
+        self.assertEqual(q.policy_of({"a": {"policy": "catch-up", "policy_until": NOW + H}}, "a", NOW), "pace")
+
+    def test_linear_position_without_a_rate(self):
+        """Sprint mirrors the Savings ahead clause and holds without a 7 d rate; keep only near the linear share. 63 h left -> linear 100 x 105 / 168 = 62.5."""
+        fc7 = lambda used, left_h: {"used": used, "reset": NOW + left_h * H, "rate": None}  # noqa: E731  no rate: a window too young for one
+        s = qs.account(None, fc7(5, 63), NOW, "pace", CFG)  # after an early reset: used7 5, ahead -57.5, need 95 / 63 = 1.51 %/h
+        self.assertEqual((s["mode"], s["ratio"]), ("Sprint", None))
+        self.assertAlmostEqual(s["ahead"], -57.5)
+        self.assertEqual(qs.account(None, fc7(0, 167.9), NOW, "pace", CFG)["mode"], "keep")  # window start: linear 0.06, ahead ~0
+        self.assertEqual(qs.account(None, fc7(74.5, 63), NOW, "pace", CFG)["mode"], "Savings")  # ahead +12 >= 10
+
+    def test_reset_at_paces_toward_the_early_reset_hold5h_still_holds(self):
+        """Incident account (pro, formerly burn), manager resets early in 5 h. Window start = reset - 168 h = NOW - 141.2 h; linear = 100 x 141.2 / 146.2 = 96.6."""
+        fc = {f["quota"]: f for f in qpool.forecasts(rows(), ["a"], qr.RATE_S)}
+        s = qs.account(fc["5h"], fc["7d"], NOW, "pace", CFG, reset_at=NOW + 5 * H)
+        self.assertEqual(s["mode"], "Hold5h")  # the 5 h forecast still runs out 0.8 h early
+        self.assertAlmostEqual(s["left"], 5.0)
+        self.assertAlmostEqual(s["need"], 48 / 5)
+        self.assertAlmostEqual(s["linear"], 100 * 141.2 / 146.2)
+        fine = {f["quota"]: f for f in qpool.forecasts(rows(u5_hour_ago=86), ["a"], qr.RATE_S)}
+        self.assertEqual(qs.account(fine["5h"], fine["7d"], NOW, "pace", CFG, reset_at=NOW + 5 * H)["mode"], "Sprint")  # ratio 0.917 / 9.6 = 0.1
+
+    def test_reset_at_and_reset_ended_burn_expire_by_time_or_window(self):
+        r7 = NOW + 26.8 * H
+        pol = {"a": {"reset_at": NOW + 5 * H, "reset_ref": r7, "policy": "burn", "policy_until": r7, "policy_end": "7d_reset"}}
+        self.assertEqual((q.reset_at_of(pol, "a", NOW, r7), q.policy_of(pol, "a", NOW, r7)), (NOW + 5 * H, "burn"))
+        self.assertEqual(q.reset_at_of(pol, "a", NOW + 5 * H, r7), None)  # its time passed
+        early = NOW + 3 * H + 168 * H  # reset 3 h from now: used7 94 -> 3, the new window ends a week later
+        self.assertEqual((q.reset_at_of(pol, "a", NOW + 3 * H, early), q.policy_of(pol, "a", NOW + 3 * H, early)), (None, "pace"))
+        self.assertEqual(q.policy_of(pol, "a", NOW + 3 * H, r7 + q.RESET_JITTER_S), "burn")  # resets_at jitter is the same window
+        self.assertEqual(q.policy_of(pol, "a", r7, r7), "pace")  # the reset time passed without a newer reading
 
     def test_stop_only_at_the_real_limits(self):
-        for pol in ("pace", "catch-up", "burn", "unlimited"):
+        for pol in ("pace", "burn", "unlimited"):
             self.assertEqual(status(pol, used5=100, u5_hour_ago=90)["mode"], "Stop", pol)
             self.assertEqual(status(pol, used7=100, used7_day_ago=80, u5_hour_ago=86)["mode"], "Stop", pol)
         self.assertEqual(status("unlimited", used5=99, u5_hour_ago=70)["mode"], "Sprint")  # 29 %/h: 1 % lasts 2 min, reset in 2 h -> Hold5h in the table, ignored

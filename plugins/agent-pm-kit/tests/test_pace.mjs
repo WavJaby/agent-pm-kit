@@ -21,8 +21,8 @@ test("summarize: ctx, band, one entry per account with its 7d forecast and stale
   const s = summarize(CTX, QUOTA);
   assert.equal(s.ctx, "45K");
   assert.equal(s.band, "under 50 % (fixture rule)");
-  assert.deepEqual(s.accts["0123ab"], { mode: "Normal", use: "5h 12% 7d 34%", fc5: "", st5: "", fc7: "lasts to the reset (about 80% then)", st7: "lasts", stale: false });
-  assert.deepEqual(s.accts["4567cd"], { mode: "Stop", use: "5h 100% 7d 80%", fc5: "", st5: "", fc7: "", st7: "", stale: true });
+  assert.deepEqual(s.accts["0123ab"], { mode: "Normal", use: "5h 12% 7d 34%", ahead: "-0.5", ratio: "-", policy: "x", resetAt: false, fc5: "", st5: "", fc7: "lasts to the reset (about 80% then)", st7: "lasts", stale: false });
+  assert.deepEqual(s.accts["4567cd"], { mode: "Stop", use: "5h 100% 7d 80%", ahead: "+1.0", ratio: "-", policy: "y", resetAt: false, fc5: "", st5: "", fc7: "", st7: "", stale: true });
   assert.deepEqual(summarize("", ""), { ctx: "?", band: "context_usage gave no parent line", accts: {} });
 });
 
@@ -41,10 +41,25 @@ test("summarize: full account keys sharing a 6-char prefix stay apart; an unkeye
   assert.deepEqual(diff(s, summarize(CTX, q.replace("Savings", "Normal"))).filter((l) => l.includes("mode")).map((l) => l.split(":")[0]), ["CHANGE aaaa00000006 mode Savings -> Normal"]);
 });
 
-test("line: names each account, its runs-out forecast and a stale reading; no accounts -> no quota reading", () => {
-  assert.equal(line(summarize(CTX, QUOTA)), "pace: ctx 45K, band under 50 % (fixture rule); 0123ab Normal 5h 12% 7d 34%; 4567cd Stop 5h 100% 7d 80% STALE");
-  assert.match(line(summarize(CTX, QUOTA.replace(RUNS_OUT[0], RUNS_OUT[1]))), /0123ab Normal 5h 12% 7d 34% \(7d: runs out 1.5 h before the reset\)/);
-  assert.equal(line(summarize("", "")), "pace: ctx ?, band context_usage gave no parent line; no quota reading");
+const QUIET_CTX = CTX.replace("under 50 % (fixture rule)", "normal");
+const STOP = "no new worker on this account";
+
+test("line: silent when every applied mode is Normal / keep, no reading is stale and the band is normal (or off)", () => {
+  const q = [QUOTA.split("\n")[0], RUNS_OUT[1], "cccc00000003 keep (no rate yet) plan pro policy pace: used5 - used7 3 linear 1.0 ahead +2.0"].join("\n");
+  assert.equal(line(summarize(QUIET_CTX, q)), ""); // a Normal row whose 7d forecast runs out stays quiet: the mode table owns the thresholds
+  assert.equal(line(summarize(QUIET_CTX.replace(" band: normal", ""), q)), ""); // bands off for this family
+  assert.equal(line(summarize(QUIET_CTX, "")), ""); // no quota reading: nothing to act on
+});
+
+test("line: each action case in words -- band rule, Stop, stale, Savings with ahead and ratio", () => {
+  assert.equal(line({ stale_min: 7, ...summarize(CTX, QUOTA) }), [
+    "pace: action needed",
+    "- ctx 45K, band: under 50 % (fixture rule)",
+    `- 4567cd Stop 5h 100% 7d 80%: ${STOP}; reading older than 7 min: check the usage-sample task before pacing on it`,
+  ].join("\n"));
+  const sav = "aaaa00000006 Savings (ratio 1.50 > 1.3) plan max policy pace: used5 3 used7 40 linear 30.0 ahead +10.0; rate 1.00 need 0.67 %/h ratio 1.50; 7d reset in 90.0 h; rate5 1.00 need5 2.00 %/h ratio5 0.50; 5h reset in 2.0 h";
+  assert.equal(line(summarize(QUIET_CTX, [sav, `  ${RUNS_OUT[1]}`].join("\n"))), "pace: action needed\n- aaaa00000006 Savings 5h 3% 7d 40% (7d: runs out 1.5 h before the reset): fewer workers here (ahead +10.0, ratio 1.50)");
+  assert.equal(line(summarize(QUIET_CTX, QUOTA.split("\n")[0] + " STALE")).split("\n")[1], "- 0123ab Normal 5h 12% 7d 34%: reading older than pace.stale_min min: check the usage-sample task before pacing on it");
 });
 
 test("summarize + line: any mode word quota_status prints (Hold5h, a policy-applied Sprint, keep) and a 5h forecast that runs out", () => {
@@ -55,11 +70,41 @@ test("summarize + line: any mode word quota_status prints (Hold5h, a policy-appl
     "bbbb00000002 Sprint (burn; table Savings: ratio 12.45 > 1.3) plan max5x policy burn: used5 22 used7 90 linear 55.5 ahead +34.5",
     "  forecast 5h lasts: lasts to the reset (about 36% then)",
     "cccc00000003 keep (no rate yet) plan pro policy pace: used5 - used7 3 linear 1.0 ahead +2.0",
+    "dddd00000004 Turbo (a row this hook does not know) plan pro policy pace: used5 1 used7 1 linear 1.0 ahead +0.0",
   ].join("\n");
-  const s = summarize(CTX, q);
-  assert.deepEqual(Object.fromEntries(Object.entries(s.accts).map(([k, v]) => [k, v.mode])), { aaaa00000001: "Hold5h", bbbb00000002: "Sprint", cccc00000003: "keep" });
-  assert.equal(line(s), "pace: ctx 45K, band under 50 % (fixture rule); aaaa00000001 Hold5h 5h 88% 7d 52% (5h: runs out 0.8 h before the reset (12-02 02:51)); bbbb00000002 Sprint 5h 22% 7d 90%; cccc00000003 keep 5h -% 7d 3%");
-  assert.match(diff(summarize(CTX, q.replace("Hold5h (", "Sprint (")), s).join("\n"), /CHANGE aaaa00000001 mode Sprint -> Hold5h: apply .* §2 row Hold5h/);
+  const s = summarize(QUIET_CTX, q);
+  assert.deepEqual(Object.fromEntries(Object.entries(s.accts).map(([k, v]) => [k, v.mode])), { aaaa00000001: "Hold5h", bbbb00000002: "Sprint", cccc00000003: "keep", dddd00000004: "Turbo" });
+  assert.equal(s.accts.aaaa00000001.ratio, "-"); // ratio5 is not ratio
+  assert.equal(line(s), [
+    "pace: action needed",
+    "- aaaa00000001 Hold5h 5h 88% 7d 52% (5h: runs out 0.8 h before the reset (12-02 02:51)): no new worker on this account until its 5h reset",
+    "- bbbb00000002 Sprint 5h 22% 7d 90%: quota would be left unused: dispatch more here",
+    "- dddd00000004 Turbo 5h 1% 7d 1%: apply skill agent-pm-kit:delegation-orchestrator §2 row Turbo",
+  ].join("\n"));
+  assert.match(diff(summarize(CTX, q.replace("Hold5h (", "Sprint (")), summarize(CTX, q)).join("\n"), /CHANGE aaaa00000001 mode Sprint -> Hold5h: apply .* §2 row Hold5h/);
+});
+
+test("diff: an override that ended at the 7d reset says so; any other end keeps the expiry line", () => {
+  const t = 1_800_000_000;
+  const old = { t: t - 60, band: "", accts: {}, ovr: { work: { policy: "burn", until: t - 30, end: "7d_reset" }, alt: { policy: "unlimited", until: t - 30 } } };
+  const out = diff(old, { t, band: "", accts: {}, ovr: {} });
+  const hm = new Date((t - 30) * 1000).toTimeString().slice(0, 5);
+  assert.deepEqual(out, [`CHANGE work: 7d reset at ${hm} -> policy burn ended, now pace`, `CHANGE alt: policy unlimited expired at ${hm} -> pace`]);
+  assert.deepEqual(diff({ ...old, t: t - 120 }, { t: t - 60, band: "", accts: {}, ovr: old.ovr }), []); // still live: nothing
+});
+
+test("diff: the 7d window resetting before the end (quota_status policy burn -> pace, reset_at gone) is announced once, the later time end stays silent", () => {
+  const t = 1_800_000_000, R = t + 3 * 86400;
+  const ovr = { work: { policy: "burn", until: R, end: "7d_reset", acct: "a1" }, "reset-at:alt": { until: R, acct: "a2" } };
+  const acc = (policy, resetAt) => ({ a1: { mode: "Sprint", policy }, a2: { mode: "Normal", policy: "pace", resetAt } });
+  const s0 = { t, band: "", accts: acc("burn", true), ovr };
+  const s1 = { t: t + 60, band: "", accts: acc("pace", false), ovr }; // used7 94 -> 3: the early reset; node still sees both live
+  const hm = new Date((t + 60) * 1000).toTimeString().slice(0, 5);
+  assert.deepEqual(diff(s0, s1).filter((l) => !l.includes(" mode ")), [`CHANGE work: 7d reset at ${hm} -> policy burn ended, now pace`, `CHANGE alt: early 7d reset seen at ${hm} -> reset-at cleared, pacing to the provider's reset`]);
+  assert.deepEqual(s1.ended, ["work", "reset-at:alt"]);
+  const s2 = { t: R + 60, band: "", accts: acc("pace", false), ovr: {} };
+  assert.deepEqual(diff(s1, s2), []); // the stored end passes later: already announced
+  assert.deepEqual(diff({ ...s0, ovr: { "reset-at:alt": ovr["reset-at:alt"] } }, { ...s2, accts: acc("burn", true) }), [`CHANGE alt: early 7d reset time ${new Date(R * 1000).toTimeString().slice(0, 5)} passed -> reset-at cleared, pacing to the provider's reset`]);
 });
 
 test("diff: no change -> none; band, mode, forecast flip and a newly stale reading each name their transition", () => {
@@ -75,8 +120,8 @@ test("diff: no change -> none; band, mode, forecast flip and a newly stale readi
 });
 
 test("runs-out keys on the state code, never on the text: localised text is ignored, a used-up week counts", () => {
-  const at = (fc) => line(summarize(CTX, QUOTA.replace(RUNS_OUT[0], fc)));
-  assert.match(at("forecast 7d out: 重置前 1.5 h 用完"), /0123ab Normal 5h 12% 7d 34% \(7d: 重置前 1.5 h 用完\)/);
+  const at = (fc) => line(summarize(CTX, QUOTA.replace("Normal", "Savings").replace(RUNS_OUT[0], fc)));
+  assert.match(at("forecast 7d out: 重置前 1.5 h 用完"), /0123ab Savings 5h 12% 7d 34% \(7d: 重置前 1.5 h 用完\)/);
   assert.match(at("forecast 7d full: used up"), /\(7d: used up\)/);
   assert.doesNotMatch(at("forecast 7d lasts: runs out (text says so, state does not)"), /\(7d:/);
   assert.doesNotMatch(at("forecast 7d idle: 用完"), /\(7d:/);
@@ -107,7 +152,7 @@ test("pace hook: with a log, prompt measures (real uv + tools) and writes the se
   assert.equal(r.rc, 0, r.err);
   const ctx = JSON.parse(r.out).hookSpecificOutput;
   assert.equal(ctx.hookEventName, "UserPromptSubmit");
-  assert.match(ctx.additionalContext, /^\[automatic sticky note · hook:pace · for the PM · not a message from the Manager\]\npace: ctx \S+, band .+; no quota reading$/);
+  assert.match(ctx.additionalContext, /^\[automatic sticky note · hook:pace · for the PM · not a message from the Manager\]\npace: action needed\n- ctx \S+, band: .+$/);
   const file = path.join(state, "cache", "pace", `${SID}.json`);
   const before = fs.readFileSync(file, "utf8");
   assert.equal(typeof JSON.parse(before).t, "number");

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// PM pacing hook. `prompt` (UserPromptSubmit) adds one line every turn: context and its pacing band, each account's mode (§2 row with its §2.1 policy applied, as quota_status prints it), 5h / 7d, a 5h or 7d forecast that runs out.
+// PM pacing hook. `prompt` (UserPromptSubmit) speaks only when something needs action: an account whose applied mode (quota_status: §2 row with its §2.1 policy) is not Normal / keep, a stale reading, a context band other than normal -- each with its action in words. All quiet -> nothing; the PM still runs quota_status before each dispatch (SKILL.md §1).
 // `tool` (PostToolUse, every tool) measures at most once per CHECK_S and speaks only on a change: band, an account's mode, a 7d forecast flipping lasts <-> runs out, a stale reading.
 // Also a CHANGE line when the skill config or a stored account policy changed (lib/config.mjs storedKey: <state>/<skill>/config.json, <state>/accounts.json), and one line when an account's policy override or a temporary config override passes its end.
 // Numbers and rules come from the delegation-orchestrator tools shipped in this plugin (context_usage.py --state: band = its BANDS rule; quota_status.py: §2 mode, policy applied); no second copy here.
@@ -21,6 +21,19 @@ const SKILL = "delegation-orchestrator";
 // pace.check_s (tool-hook throttle) and pace.stale_min (quota_status --stale): config keys, derivations in their docs; read per run (an unreadable user file reads as the shipped values).
 const TOOL_TIMEOUT_MS = 8_000; // settings timeout is 15 s
 
+/** A window's forecast (w = "5" | "7") runs out before the reset or is used up: quota_status state codes, never its (localisable) text. */
+const OUT_STATES = new Set(["out", "full"]);
+
+/** Applied mode -> the action in words. Normal / keep need none. Thresholds stay in quota_status (config mode.*): this only names what its row means. */
+const ACTIONS = {
+  Stop: () => "no new worker on this account",
+  Hold5h: () => "no new worker on this account until its 5h reset",
+  Savings: (x) => `fewer workers here (ahead ${x.ahead}, ratio ${x.ratio})`,
+  Sprint: () => "quota would be left unused: dispatch more here",
+};
+const QUIET = new Set(["Normal", "keep"]);
+const QUIET_BANDS = new Set(["", "normal"]); // "" = bands off for this family; "normal" = context_usage below its first band
+
 if (isDirectRun(import.meta.url)) {
   try {
     const p = readPayload();
@@ -41,10 +54,10 @@ export async function pace(p, mode) {
   if (mode === "tool" && now - (old.t ?? 0) < cfg["pace.check_s"]) return;
   const cur = { t: now, stale_min: cfg["pace.stale_min"], ...(await measure(p, cfg["pace.stale_min"])), ...safeConfigState(now) };
   mkdirSync(STATE_DIR, { recursive: true });
+  const changes = old.t === undefined ? [] : diff(old, cur); // sets cur.ended: written with cur
   writeFileSync(file, JSON.stringify(cur));
-  const changes = old.t === undefined ? [] : diff(old, cur);
-  if (mode === "prompt") addContext("UserPromptSubmit", sticky("pace", PM, [line(cur), ...changes].join("\n")));
-  else if (changes.length) addContext("PostToolUse", sticky("pace", PM, [...changes, line(cur)].join("\n")));
+  const text = (mode === "prompt" ? [line(cur), ...changes] : changes.length ? [...changes, line(cur)] : []).filter(Boolean).join("\n");
+  if (text) addContext(mode === "prompt" ? "UserPromptSubmit" : "PostToolUse", sticky("pace", PM, text));
 }
 
 /** Both tools at once; their text goes to summarize(). */
@@ -66,7 +79,7 @@ function run(script, args) {
   });
 }
 
-/** {ctx, band, accts: {acct: {mode, use, fc5, st5, fc7, st7, stale}}} from the two tools' text (formats: their --help). mode = quota_status's policy-applied mode, whatever its name; st5 / st7 = a forecast's state code, fc5 / fc7 its text. Pure. */
+/** {ctx, band, accts: {acct: {mode, use, ahead, ratio, policy, resetAt, fc5, st5, fc7, st7, stale}}} from the two tools' text (formats: their --help). mode = quota_status's policy-applied mode, whatever its name; st5 / st7 = a forecast's state code, fc5 / fc7 its text. Pure. */
 export function summarize(ctxText, quotaText) {
   const parent = ctxText.split("\n").find((l) => l.startsWith("parent ")) ?? "";
   const ctx = parent.match(/ctx (\S+)/)?.[1];
@@ -77,7 +90,8 @@ export function summarize(ctxText, quotaText) {
     // account = quota_status's full key (12 hex) or `?` for one without a key: a prefix would merge two accounts that share it. Mode = any word: the row names live in quota_status only
     const h = l.match(/^(\S+) (\w+) \(.*?used5 (\S+) used7 (\S+)/);
     if (h) {
-      cur = accts[h[1]] = { mode: h[2], use: `5h ${h[3]}% 7d ${h[4]}%`, fc5: "", st5: "", fc7: "", st7: "", stale: /stale/i.test(l) };
+      const num = (k) => l.match(new RegExp(` ${k} ([^\\s;]+)`))?.[1] ?? "-"; // " ratio " never matches ratio5
+      cur = accts[h[1]] = { mode: h[2], use: `5h ${h[3]}% 7d ${h[4]}%`, ahead: num("ahead"), ratio: num("ratio"), policy: l.match(/ policy (\S+): used5 /)?.[1] ?? "", resetAt: / reset_at \d/.test(l), fc5: "", st5: "", fc7: "", st7: "", stale: /stale/i.test(l) };
       continue;
     }
     const f = l.match(/^\s+forecast (5h|7d) (\w+): (.*)$/);
@@ -87,16 +101,20 @@ export function summarize(ctxText, quotaText) {
   return { ctx: ctx ?? "?", band: band ?? (ctx ? "" : "context_usage gave no parent line"), accts };
 }
 
-/** A window's forecast (w = "5" | "7") runs out before the reset or is used up: quota_status state codes, never its (localisable) text. */
-const OUT_STATES = new Set(["out", "full"]);
 function runsOut(x, w = "7") {
   return OUT_STATES.has(x?.[`st${w}`]);
 }
 
+/** "" when nothing needs action; else "pace: action needed" + one line per item (context band, then each account with its action). */
 export function line(s) {
   const fc = (x, w) => (runsOut(x, w) ? ` (${w}${w === "5" ? "h" : "d"}: ${x[`fc${w}`]})` : "");
-  const a = Object.entries(s.accts).map(([id, x]) => `${id} ${x.mode} ${x.use}${fc(x, "5")}${fc(x, "7")}${x.stale ? " STALE" : ""}`);
-  return `pace: ctx ${s.ctx}${s.band ? `, band ${s.band}` : ""}; ${a.join("; ") || "no quota reading"}`;
+  const items = QUIET_BANDS.has(s.band) ? [] : [`ctx ${s.ctx}, band: ${s.band}`];
+  for (const [id, x] of Object.entries(s.accts)) {
+    const act = QUIET.has(x.mode) ? [] : [ACTIONS[x.mode]?.(x) ?? `apply skill agent-pm-kit:delegation-orchestrator §2 row ${x.mode}`];
+    if (x.stale) act.push(`reading older than ${s.stale_min ?? "pace.stale_min"} min: check the usage-sample task before pacing on it`);
+    if (act.length) items.push(`${id} ${x.mode} ${x.use}${fc(x, "5")}${fc(x, "7")}: ${act.join("; ")}`);
+  }
+  return items.length ? ["pace: action needed", ...items.map((i) => `- ${i}`)].join("\n") : "";
 }
 
 /** Config part of the state: display line, stored change key, live overrides. {} when config cannot be read: a broken file must not silence the quota line. */
@@ -108,8 +126,21 @@ export function safeConfigState(now) {
 export function diff(old, cur) {
   const out = [];
   if (old.key !== undefined && cur.key !== undefined && old.key !== cur.key) out.push(`CHANGE config: ${cur.cfg || "every value is the default, no account policy"}`);
+  // An override ends by its time (node reads the end) or, when tied to the 7 d window (burn / unlimited set without an end, --reset-at), as soon as quota_status shows the window reset first: its policy reads pace, or reset_at is gone.
+  // cur.ended keeps the names already announced, so the later time end of an early-ended one stays silent.
+  cur.ended = (old.ended ?? []).filter((n) => cur.ovr?.[n]);
   for (const [name, o] of Object.entries(old.ovr ?? {})) {
-    if (o.until <= cur.t && cur.ovr?.[name]?.until !== o.until) out.push(`CHANGE ${name}: policy ${o.policy} expired at ${localWhen(o.until, cur.t)} -> pace`);
+    if (old.ended?.includes(name)) continue;
+    const was = old.accts?.[o.acct], now = cur.accts?.[o.acct];
+    const reset = name.startsWith("reset-at:");
+    const byWindow = Boolean(was && now && (reset ? was.resetAt && !now.resetAt : o.end === "7d_reset" && was.policy === o.policy && now.policy === "pace"));
+    const byTime = o.until <= cur.t && cur.ovr?.[name]?.until !== o.until;
+    if (!byWindow && !byTime) continue;
+    if (cur.ovr?.[name]) cur.ended.push(name);
+    const at = localWhen(byTime ? o.until : cur.t, cur.t), who = reset ? name.slice("reset-at:".length) : name;
+    if (reset) out.push(`CHANGE ${who}: early 7d reset ${byTime ? `time ${at} passed` : `seen at ${at}`} -> reset-at cleared, pacing to the provider's reset`);
+    else if (o.end === "7d_reset") out.push(`CHANGE ${who}: 7d reset at ${at} -> policy ${o.policy} ended, now pace`);
+    else out.push(`CHANGE ${who}: policy ${o.policy} expired at ${at} -> pace`);
   }
   for (const [id, o] of Object.entries(old.tmp ?? {})) {
     if (o.until <= cur.t && cur.tmp?.[id]?.until !== o.until) out.push(`CHANGE ${id.split(":")[1]} override expired at ${localWhen(o.until, cur.t)}`);
