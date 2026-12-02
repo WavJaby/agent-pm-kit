@@ -104,13 +104,21 @@ class Table(unittest.TestCase):
 
     def test_reset_at_and_reset_ended_burn_expire_by_time_or_window(self):
         r7 = NOW + 26.8 * H
-        pol = {"a": {"reset_at": NOW + 5 * H, "reset_ref": r7, "policy": "burn", "policy_until": r7, "policy_end": "7d_reset"}}
-        self.assertEqual((q.reset_at_of(pol, "a", NOW, r7), q.policy_of(pol, "a", NOW, r7)), (NOW + 5 * H, "burn"))
-        self.assertEqual(q.reset_at_of(pol, "a", NOW + 5 * H, r7), None)  # its time passed
+        entry = {"reset_at": NOW + 5 * H, "reset_ref": r7, "policy": "burn", "policy_until": r7, "policy_end": "7d_reset"}
+        pol = {"a": dict(entry)}
+        self.assertEqual((q.reset_at_of(pol, "a", NOW), q.policy_of(pol, "a", NOW)), (NOW + 5 * H, "burn"))  # readers: time rule
+        self.assertEqual(q.reset_at_of(pol, "a", NOW + 5 * H), None)  # its time passed
+        self.assertEqual(q.policy_of(pol, "a", r7), "pace")  # the reset time passed without a newer reading
+        self.assertFalse(q.end_at_window_reset(pol, {"a": r7 + q.RESET_JITTER_S}))  # resets_at jitter is the same window: nothing written
+        self.assertEqual(pol, {"a": entry})
         early = NOW + 3 * H + 168 * H  # reset 3 h from now: used7 94 -> 3, the new window ends a week later
-        self.assertEqual((q.reset_at_of(pol, "a", NOW + 3 * H, early), q.policy_of(pol, "a", NOW + 3 * H, early)), (None, "pace"))
-        self.assertEqual(q.policy_of(pol, "a", NOW + 3 * H, r7 + q.RESET_JITTER_S), "burn")  # resets_at jitter is the same window
-        self.assertEqual(q.policy_of(pol, "a", r7, r7), "pace")  # the reset time passed without a newer reading
+        self.assertTrue(q.end_at_window_reset(pol, {"a": early}))  # the writer drops both; the entry was nothing else
+        self.assertEqual(pol, {})
+        self.assertEqual((q.reset_at_of(pol, "a", NOW + 3 * H), q.policy_of(pol, "a", NOW + 3 * H)), (None, "pace"))
+        pol = {"a": {"reset_at": NOW + 5 * H}, "b": {"policy": "burn"}}  # reset-at set before any reading; b not window-bound
+        self.assertTrue(q.end_at_window_reset(pol, {"a": r7, "b": early}))
+        self.assertEqual(pol, {"a": {"reset_at": NOW + 5 * H, "reset_ref": r7}, "b": {"policy": "burn"}})
+        self.assertFalse(q.end_at_window_reset(pol, {}))  # no reading: nothing to decide
 
     def test_stop_only_at_the_real_limits(self):
         for pol in ("pace", "burn", "unlimited"):

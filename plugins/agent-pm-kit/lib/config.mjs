@@ -114,7 +114,7 @@ export function accountPolicies() {
   return candidates().filter((c) => c.acct).map((c) => ({ name: c.name, ...(listed[c.acct] ?? {}) }));
 }
 
-/** Stored entry -> policy in force at now (epoch s): {policy}, or {policy, until} while an override is live (+ end: "7d_reset" when tools/config.py set it to the account's 7 d reset). policy_until at or before now, or not a number, reads pace: a burn must not persist on a bad end. */
+/** Stored entry -> policy in force at now (epoch s): {policy}, or {policy, until} while an override is live (+ end: "7d_reset" when tools/config.py set it to the account's 7 d reset; the sampler removes it at an earlier window reset). policy_until at or before now, or not a number, reads pace: a burn must not persist on a bad end. */
 export const RETIRED = ["catch-up"]; // = quota_lib.RETIRED: read as pace, never written
 
 export function policyOf(entry = {}, now = nowS()) {
@@ -133,23 +133,23 @@ export function localWhen(ts, now = nowS()) {
   return t.toDateString() === n.toDateString() ? hm : `${t.getFullYear()}-${p2(t.getMonth() + 1)}-${p2(t.getDate())} ${hm}`;
 }
 
-/** Live overrides at now: {name: {policy, until, end?, acct}} + live early resets {"reset-at:name": {until, acct}} (config.py --reset-at). One that has passed is absent, so two of these maps differ by its expiry.
- * Time rule only: a window that resets before the end is seen in quota_status's policy (pace hook diff). */
+/** Live overrides at now: {name: {policy, until, end?}} + live early resets {"reset-at:name": {until}} (config.py --reset-at). One that has passed or was removed is absent, so two of these maps differ by its end.
+ * Time rule only: the end at a 7 d window reset is written into accounts.json by the sampler (quota_lib.end_at_window_reset). */
 export function activeOverrides(now = nowS()) {
   const listed = readJson(accountsFile()).accounts ?? {};
   const out = {};
   for (const c of candidates().filter((x) => x.acct)) {
     const e = listed[c.acct] ?? {};
     const p = policyOf(e, now);
-    if (p.until !== undefined) out[c.name] = { ...p, acct: c.acct };
-    if (live(e.reset_at, now)) out[`reset-at:${c.name}`] = { until: e.reset_at, acct: c.acct };
+    if (p.until !== undefined) out[c.name] = p;
+    if (live(e.reset_at, now)) out[`reset-at:${c.name}`] = { until: e.reset_at };
   }
   return out;
 }
 
-/** The stored user state the pace hook compares: the raw user config files + the raw account entries. An expiry is not stored, so it does not move this key. */
+/** The stored user state the pace hook compares: the raw user config files + the raw account entries. An expiry is not stored, so it does not move this key; reset_ref is the sampler's bookkeeping (never shown), so its fill does not either. */
 export function storedKey() {
-  return JSON.stringify({ config: skills().map((s) => [s, readJson(userFile(s))]), accounts: accountPolicies() });
+  return JSON.stringify({ config: skills().map((s) => [s, readJson(userFile(s))]), accounts: accountPolicies().map(({ reset_ref, ...a }) => a) });
 }
 
 /** One line for the PM: non-default config values + each account's policy in force at now (`burn until 17:30`); "" when every value is default and no account is logged in. */

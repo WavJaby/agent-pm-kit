@@ -89,13 +89,13 @@ test("configLine + safeConfigState: each account's policy in force at now; a liv
   inHome(home, () => {
     const noon = at(2026, 12, 1, 12, 0);
     assert.equal(configLine(noon), "account policies: old pace; work burn until 17:30 plan max5x. Change with tools/config.py set|accounts.");
-    assert.deepEqual(activeOverrides(noon), { work: { policy: "burn", until: at(2026, 12, 1, 17, 30), acct: key("uuid-work") } });
+    assert.deepEqual(activeOverrides(noon), { work: { policy: "burn", until: at(2026, 12, 1, 17, 30) } });
     assert.equal(configLine(at(2026, 12, 1, 18, 0)), "account policies: old pace; work pace plan max5x. Change with tools/config.py set|accounts.");
     // a swallowed error here would silence the expiry line: the state must carry all three parts
     const state = safeConfigState(noon);
     assert.equal(state.cfg, configLine(noon));
     assert.equal(typeof state.key, "string");
-    assert.deepEqual(state.ovr, { work: { policy: "burn", until: at(2026, 12, 1, 17, 30), acct: key("uuid-work") } });
+    assert.deepEqual(state.ovr, { work: { policy: "burn", until: at(2026, 12, 1, 17, 30) } });
   });
 }));
 
@@ -105,8 +105,11 @@ test("configLine + activeOverrides: a retired catch-up reads pace; a live --rese
   inHome(home, () => {
     const noon = at(2026, 12, 1, 12, 0);
     assert.equal(configLine(noon), "account policies: work pace reset-at 17:30. Change with tools/config.py set|accounts.");
-    assert.deepEqual(activeOverrides(noon), { "reset-at:work": { until: at(2026, 12, 1, 17, 30), acct: key("uuid-work") } });
+    assert.deepEqual(activeOverrides(noon), { "reset-at:work": { until: at(2026, 12, 1, 17, 30) } });
     assert.deepEqual(activeOverrides(at(2026, 12, 1, 18, 0)), {});
+    const k = storedKey();
+    write(".agent-pm-kit/accounts.json", { accounts: { [key("uuid-work")]: { policy: "catch-up", reset_at: at(2026, 12, 1, 17, 30) } } }); // before the sampler filled reset_ref
+    assert.equal(storedKey(), k); // reset_ref: the sampler's bookkeeping, no CHANGE config line
   });
 }));
 

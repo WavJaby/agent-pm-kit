@@ -2,7 +2,7 @@
 
 Default: read-only (library; no CLI)
 """
-import functools, json, os, re, shutil, signal, subprocess, sys, tempfile
+import contextlib, functools, json, os, re, shutil, signal, subprocess, sys, tempfile, time
 
 
 def utf8_stdio():
@@ -43,6 +43,45 @@ def read_json(path):
     except (OSError, ValueError):
         return {}
     return v if isinstance(v, dict) else {}
+
+
+def write_json(path, obj):
+    """Temp + replace: a hook or the sampler reading mid-write sees the old or the new file, never half."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=os.path.basename(path) + ".", suffix=".tmp", dir=os.path.dirname(path))
+    with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+        json.dump(obj, f, indent=2, ensure_ascii=False)
+        f.write("\n")
+    os.replace(tmp, path)
+
+
+LOCK_WAIT_S = 10  # a holder does one read + one write (ms); 10 s rides out a stalled disk, then the caller fails loudly instead of overwriting
+LOCK_STALE_S = 60  # a lock file this old outlived any update (ms): its holder died mid-update -> taken over. Two takers of one stale lock can both win: accepted, only after a crash
+
+
+@contextlib.contextmanager
+def locked(path):
+    """Exclusive read-modify-write of path between processes (tools/config.py and the sampler on accounts.json): holds <path>.lock, created exclusively, removed on exit. TimeoutError after LOCK_WAIT_S."""
+    lock, end = path + ".lock", time.monotonic() + LOCK_WAIT_S
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    while True:
+        try:
+            os.close(os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+            break
+        except FileExistsError:
+            try:
+                if time.time() - os.path.getmtime(lock) > LOCK_STALE_S:
+                    os.remove(lock)
+                    continue
+            except FileNotFoundError:
+                continue  # released meanwhile
+            if time.monotonic() > end:
+                raise TimeoutError(f"{lock} held for over {LOCK_WAIT_S} s; remove it if no config.py or sampler runs")
+            time.sleep(0.05)
+    try:
+        yield
+    finally:
+        os.remove(lock)
 
 
 def reply_language():

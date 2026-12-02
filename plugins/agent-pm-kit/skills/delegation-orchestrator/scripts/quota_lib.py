@@ -424,33 +424,82 @@ def window_reset_since(ref_reset, latest_reset):
     return ref_reset is not None and latest_reset is not None and not same_window(ref_reset, latest_reset) and latest_reset > ref_reset
 
 
-def policy_of(pol, ac, now=None, latest_reset=None):
-    """The one reader of an account's policy in force: stored policy; pace when unlisted, retired, its override has expired, or (policy_end 7d_reset) its 7 d window reset before policy_until (latest_reset = the account's latest 7 d resets_at, when the caller has it).
+def policy_of(pol, ac, now=None):
+    """The one reader of an account's policy in force: stored policy; pace when unlisted, retired or its override has expired. Time rule only: an end at a 7 d window reset is written into the file (end_at_window_reset).
     Read-only: config.py drops expired overrides on its next write."""
     e = pol.get(ac) or {}
-    if policy_expired(e, now) or (e.get("policy_end") == "7d_reset" and window_reset_since(e.get("policy_until"), latest_reset)):
+    if policy_expired(e, now):
         return "pace"
     p = e.get("policy") or "pace"
     return "pace" if p in RETIRED else p
 
 
-def reset_at_of(pol, ac, now=None, latest_reset=None):
-    """Manager's early 7 d reset (config.py accounts --reset-at) in force -> epoch s, else None: gone once that time passes or the window resets after reset_ref (provider resets_at when it was set)."""
-    e = pol.get(ac) or {}
-    at = e.get("reset_at")
-    if not _config.live(at, now) or window_reset_since(e.get("reset_ref"), latest_reset):
-        return None
-    return at
+def reset_at_of(pol, ac, now=None):
+    """Manager's early 7 d reset (config.py accounts --reset-at) in force -> epoch s, else None once that time passes. Its end at a window reset is written into the file (end_at_window_reset)."""
+    at = (pol.get(ac) or {}).get("reset_at")
+    return at if _config.live(at, now) else None
 
 
-def latest_reset(acct, log=LOG, platform=DEFAULT_PLATFORM):
-    """acct's latest 7 d resets_at in the usage log; None without a log or a reading."""
+def window_bound(e):
+    """Entry holds a field that ends at its account's 7 d window reset: a policy_end 7d_reset override or a reset_at."""
+    return isinstance(e, dict) and (e.get("policy_end") == "7d_reset" or "reset_at" in e)
+
+
+def end_at_window_reset(entries, resets):
+    """The one writer of the 7 d window-reset end (quota_sample --write after each Claude sampling). entries = accounts.json "accounts", changed in place; resets = {acct: 7 d resets_at of its newest reading}.
+    Per account with a reading: a policy_end 7d_reset override whose window reset before policy_until -> dropped whole (policy too); a reset_at whose window reset after reset_ref -> dropped with reset_ref; a reset_at without reset_ref (set before any reading) -> reset_ref = that reading's reset.
+    -> True when entries changed."""
+    changed = False
+    for acct in list(entries):
+        e, r = entries[acct], resets.get(acct)
+        if r is None or not window_bound(e):
+            continue
+        if e.get("policy_end") == "7d_reset" and window_reset_since(e.get("policy_until"), r):
+            for k in ("policy", "policy_until", "policy_end"):
+                e.pop(k, None)
+            changed = True
+        if "reset_at" in e:
+            if e.get("reset_ref") is None:
+                e["reset_ref"] = r
+                changed = True
+            elif window_reset_since(e["reset_ref"], r):
+                e.pop("reset_at")
+                e.pop("reset_ref")
+                changed = True
+        if not e:
+            entries.pop(acct)
+    return changed
+
+
+TAIL_BYTES = 1 << 20  # ~1 MB of log = hours of rows at today's ~3 rows/min: holds every sampling account's newest row
+
+
+def latest_resets(accts, log=LOG, platform=DEFAULT_PLATFORM):
+    """-> {acct: 7 d resets_at of its newest valid reading} for accts; absent = no reading. Reads the log's last TAIL_BYTES, the whole log only when an account is missing there; {} without a log."""
+    want, found = set(accts), {}
+
+    def scan(lines):
+        for line in lines:
+            try:
+                r = json.loads(line)
+            except ValueError:
+                continue
+            if sample_ok(r) and row_platform(r) == platform and r.get("acct") in want and _num(r.get("reset")):
+                found[r["acct"]] = r["reset"]  # log is append-only in t order: the last one wins
+
     try:
-        rows = [r for r in load_samples(log=log, platform=platform) if r.get("acct") == acct]
+        size = os.path.getsize(log)
+        with open(log, "rb") as f:
+            f.seek(max(0, size - TAIL_BYTES))
+            tail = f.read().decode("utf-8", "ignore").splitlines()
+        scan(tail[1:] if size > TAIL_BYTES else tail)  # the first tail line may be cut
+        if size > TAIL_BYTES and want - set(found):
+            found.clear()
+            with open(log, encoding="utf-8-sig", errors="ignore") as f:
+                scan(f)
     except OSError:
-        return None
-    r = rows[-1].get("reset") if rows else None
-    return r if isinstance(r, (int, float)) and not isinstance(r, bool) else None
+        return {}
+    return found
 
 
 def canon_plan(v):

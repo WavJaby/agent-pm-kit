@@ -13,7 +13,7 @@ Reads <state>/usage-log.jsonl (the sampler writes it every minute) and accounts.
   linear  = 100 x hours elapsed since the 7 d window began / 168; ahead = used7 - linear (points)
   table   = first matching §2 row: Stop (used5 or used7 = 100), Hold5h (early5 >= mode.hold5h_early_h), Savings (ratio > mode.savings_ratio or ahead >= mode.ahead_max_pts), Sprint (ahead <= -mode.ahead_max_pts, also without a rate; ratio < mode.sprint_ratio; reset clause),
             keep (no 7 d rate yet, |ahead| < mode.ahead_max_pts), Normal. Thresholds = config keys mode.* (tools/config.py show).
-  reset_at = the manager's early 7 d reset (tools/config.py accounts --reset-at): while in force, need, ratio, linear and ahead count toward it (linear over the provider window's start .. reset_at); gone once it passes or the window resets.
+  reset_at = the manager's early 7 d reset (tools/config.py accounts --reset-at): while in force, need, ratio, linear and ahead count toward it (linear over the provider window's start .. reset_at); gone once it passes (its end at a window reset: the sampler removes it from accounts.json).
   mode    = table with the policy applied (§2.1): pace = table; burn = Sprint unless Stop or Hold5h; unlimited = Sprint unless Stop (Hold5h ignored). Unknown or retired policy (catch-up) = pace; a stored retired policy prints a "note" line.
   line    = "<acct> <mode> (<why>) plan P policy P: ..."; mode differs from table -> why = "<policy>; table <row>: <its why>". The first two tokens are what the pace hook reads.
   The end-of-week burst (§2.1) is not applied here.
@@ -138,9 +138,8 @@ def statuses(platform, now, stale=None, cfg=None, log=None):
     for ac, fc in by.items():
         if "7d" not in fc:
             continue
-        latest = fc["7d"]["reset"]
-        policy = q.policy_of(pol, ac, now, latest)
-        ra = q.reset_at_of(pol, ac, now, latest)
+        policy = q.policy_of(pol, ac, now)
+        ra = q.reset_at_of(pol, ac, now)
         s = account(fc.get("5h"), fc["7d"], now, policy, cfg, ra)
         stored = (pol.get(ac) or {}).get("policy")
         age = (now - fc["7d"]["t"]) / 60

@@ -16,14 +16,14 @@ Account policy: <state>/accounts.json "accounts" {acct: {plan, policy, policy_un
   accounts                  every logged-in account: NAME, acct, policy in force (unlisted = pace), an override's end (`until` or `expired`), plan, t3_provider.
   accounts NAME [--policy pace|burn|unlimited] [--until WHEN | --for DURATION] [--reset-at WHEN] [--plan LABEL] [--provider ID]
                             set fields; an empty value removes the field. An account without a login on record: exit 2.
-                            --policy alone is permanent, except burn and unlimited: they end at the account's next 7 d reset (resets_at of its latest usage-log reading; no reading -> now + 7 d), stored as policy_until + policy_end "7d_reset".
+                            --policy alone is permanent, except burn and unlimited: they end at the account's next 7 d reset (resets_at of its latest usage-log reading while still ahead; none -> now + 7 d), stored as policy_until + policy_end "7d_reset".
                             Keep burn across a reset: set it again after the reset, or --until "" for a permanent one. With --until or --for it is an override: the account reads pace once its end has passed.
                             WHEN: HH:MM (local; today, or tomorrow once that time has passed) or an ISO-8601 datetime still in the future (else exit 2). DURATION: 30m, 3h or 2d from now.
                             --until "" or --for "" removes the end (permanent). --until or --for without --policy: exit 2.
-                            --reset-at WHEN: the manager will reset the account's 7 d window early at WHEN; quota_status paces the week toward it (need, ratio, linear, ahead). Stored as reset_at + reset_ref (resets_at
-                            of the latest reading); it ends when WHEN passes or the window resets. "" removes it. Independent of --policy.
+                            --reset-at WHEN: the manager will reset the account's 7 d window early at WHEN; quota_status paces the week toward it (need, ratio, linear, ahead). Stored as reset_at + reset_ref (resets_at of the latest reading while still ahead;
+                            none -> the sampler fills it from the next reading); it ends when WHEN passes or the window resets. WHEN after the provider's own 7 d reset of the latest reading: exit 2. "" removes it. Independent of --policy.
                             catch-up is retired: read as pace, and every write drops it (pace's Sprint row covers it; tune mode.sprint_ratio).
-                            Readers never rewrite the file; the next write drops every expired override, its policy included, every ended reset_at and every retired policy.
+                            Readers apply the time rule only and never rewrite the file. The sampler (quota_sample.py --write) writes the end at a 7 d window reset within a minute of the reading; the next config.py write drops every expired override, its policy included, every passed reset_at and every retired policy. Both write under <state>/accounts.json.lock.
 Hooks deliver the result: the PM's session start names every non-default value and each account's policy; the pace hook adds a CHANGE line when either file changes, and one line when an override ends.
 
 Reads: skills/*/config.defaults.json, <state>/<skill>/config.json, <state>/accounts.json, <state>/usage-log.jsonl (7 d reset of a burn), lib/account.mjs candidates
@@ -48,16 +48,6 @@ UNIT_S = {"m": 60, "h": 3600, "d": 86400}  # --for units, seconds
 
 class UsageError(Exception):
     pass
-
-
-def write_json(path, obj):
-    """Temp + replace: a hook or the sampler reading mid-write sees the old or the new file, never half."""
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = f"{path}.{os.getpid()}.tmp"
-    with open(tmp, "w", encoding="utf-8", newline="\n") as f:
-        json.dump(obj, f, indent=2, ensure_ascii=False)
-        f.write("\n")
-    os.replace(tmp, path)
 
 
 def skill_of(key, skill):
@@ -152,7 +142,7 @@ def cmd_set_temp(addr, value, until, skill, now):
     u = _config.user(s)
     drop_temps(u, None, now)
     u.setdefault(_config.TEMP, {})[addr] = {"value": value, "until": until}
-    write_json(_config.user_file(s), u)
+    _paths.write_json(_config.user_file(s), u)
     print(f"{addr} = {json.dumps(value)} until {local_when(until, now)}; then {json.dumps(_config.effective(s, until)[key] if sub is None else _config.effective(s, until)[key].get(sub))}")
     return 0
 
@@ -177,7 +167,7 @@ def cmd_set(key, value, skill):
         u.pop(key, None)
     else:
         u[key] = value
-    write_json(_config.user_file(s), u)
+    _paths.write_json(_config.user_file(s), u)
     print(f"{key} = {json.dumps(_config.effective(s)[key])}  ({'default' if key not in u else 'user'})")
     return 0
 
@@ -227,25 +217,22 @@ def expiry_of(a, now):
     return None
 
 
-def reset_end(acct, now):
-    """-> (epoch s, "7d_reset") = the 7 d reset of acct's latest usage-log reading when still ahead; else (now + 7 d, None): the latest a reset can be."""
-    reset = q.latest_reset(acct)
-    if reset is not None and reset > now:
-        return int(reset), "7d_reset"
-    return int(now + q.WINDOW_S["7d"]), None
+def latest_reset(acct):
+    """acct's 7 d resets_at of its newest usage-log reading; None without one."""
+    return q.latest_resets([acct]).get(acct)
 
 
 def expire_stale(entries, now):
-    """Write-time cleanup: an expired override (its end passed, or its 7 d window reset) goes whole, policy included -- keeping the policy would revive it once policy_until is gone; an ended reset_at and a retired policy go too."""
+    """Write-time cleanup by the time rule: an expired override goes whole, policy included -- keeping the policy would revive it once policy_until is gone; a passed reset_at and a retired policy go too.
+    The end at a 7 d window reset is the sampler's (quota_lib.end_at_window_reset), written within a minute of the reading."""
     for acct in list(entries):
         e = entries[acct]
         if e.get("policy") in q.RETIRED:
             e.pop("policy")
-        if "reset_at" in e and q.reset_at_of(entries, acct, now, q.latest_reset(acct)) is None:
+        if "reset_at" in e and q.reset_at_of(entries, acct, now) is None:
             e.pop("reset_at")
             e.pop("reset_ref", None)
-        ended = e.get("policy_end") == "7d_reset" and q.window_reset_since(e.get("policy_until"), q.latest_reset(acct))
-        if q.policy_expired(e, now) or ended:
+        if q.policy_expired(e, now):
             entries[acct].pop("policy", None)
             entries[acct].pop("policy_until", None)
             entries[acct].pop("policy_end", None)
@@ -261,8 +248,6 @@ def policy_text(entries, acct, now):
     when = local_when(e["policy_until"], now)
     if q.policy_expired(e, now):
         return f"policy {q.policy_of(entries, acct, now)} ({e.get('policy') or 'pace'} expired at {when})"
-    if e.get("policy_end") == "7d_reset" and q.window_reset_since(e["policy_until"], q.latest_reset(acct)):
-        return f"policy pace ({e.get('policy') or 'pace'} ended: the 7d window reset early)"
     return f"policy {q.policy_of(entries, acct, now)} until {when}" + (" (7d reset)" if e.get("policy_end") == "7d_reset" else "")
 
 
@@ -274,7 +259,7 @@ def cmd_accounts(name, fields, expiry, now, reset_at=None):
         for c in acc.usage_refresh.candidates():
             if c["acct"]:
                 e = entries.get(c["acct"], {})
-                ra = q.reset_at_of(entries, c["acct"], now, q.latest_reset(c["acct"]))
+                ra = q.reset_at_of(entries, c["acct"], now)
                 print(f"{c['name']:<12} {c['acct']} " + policy_text(entries, c["acct"], now) + (f" reset-at {local_when(ra, now)}" if ra else "") + "".join(f" {f} {e[k]}" for f, k in PLAN_FIELDS.items() if e.get(k)))
         return 0
     try:
@@ -288,45 +273,56 @@ def cmd_accounts(name, fields, expiry, now, reset_at=None):
             raise UsageError(f"policy {fields['policy']!r}: one of {', '.join(q.POLICIES)}")
         if expiry not in (None, "") and not fields["policy"]:
             raise UsageError("--until/--for needs --policy: the override names the policy it holds")
-        expire_stale(entries, now)
-        e = entries.setdefault(c["acct"], {})
-        if fields["policy"] is not None:
-            if fields["policy"]:
-                e["policy"] = fields["policy"]
-            else:
-                e.pop("policy", None)
-            e.pop("policy_until", None)  # a plain set or a removal replaces any override
-            e.pop("policy_end", None)
-            if fields["policy"] in RESET_ENDED and expiry is None:
-                e["policy_until"], end = reset_end(c["acct"], now)
-                if end:
-                    e["policy_end"] = end
-        for f, k in PLAN_FIELDS.items():
-            if fields[f] == "":
-                e.pop(k, None)
-            elif fields[f] is not None:
-                e[k] = fields[f]
-        if expiry == "":
-            e.pop("policy_until", None)
-        elif expiry is not None:
-            e["policy_until"] = expiry
-        if expiry is not None:
-            e.pop("policy_end", None)  # an explicit end is the manager's, not the reset's
-        if reset_at == "":
-            e.pop("reset_at", None)
-            e.pop("reset_ref", None)
-        elif reset_at is not None:
-            e["reset_at"] = reset_at
-            ref = q.latest_reset(c["acct"])
-            if ref is not None:
-                e["reset_ref"] = ref
-            else:
-                e.pop("reset_ref", None)
-        if not e:
-            entries.pop(c["acct"])
-        write_json(_paths.ACCOUNTS, pol)
+        # provider's 7 d reset of the newest reading, while still ahead; a passed one names an old window -> None (the sampler fills reset_ref from the next reading)
+        ref = latest_reset(c["acct"]) if reset_at or fields["policy"] in RESET_ENDED else None
+        ref = ref if ref is not None and ref > now else None
+        if reset_at and ref is not None and reset_at > ref:
+            raise UsageError(f"--reset-at {local_when(reset_at, now)} is after the provider's own 7 d reset at {local_when(ref, now)}: the window resets there first; give an earlier time")
+        with _paths.locked(_paths.ACCOUNTS):
+            pol = _paths.read_json(_paths.ACCOUNTS)  # re-read under the lock: the sampler may have written since
+            entries = pol.setdefault("accounts", {})
+            update_entry(entries, c["acct"], fields, expiry, reset_at, ref, now)
+            _paths.write_json(_paths.ACCOUNTS, pol)
     print(f"{name} {c['acct']} " + json.dumps(entries.get(c["acct"], {})))
     return 0
+
+
+def update_entry(entries, acct, fields, expiry, reset_at, ref, now):
+    """The write of cmd_accounts on entries (changed in place): expired overrides dropped first, then the given fields. ref = the provider's 7 d reset still ahead, or None."""
+    expire_stale(entries, now)
+    e = entries.setdefault(acct, {})
+    if fields["policy"] is not None:
+        if fields["policy"]:
+            e["policy"] = fields["policy"]
+        else:
+            e.pop("policy", None)
+        e.pop("policy_until", None)  # a plain set or a removal replaces any override
+        e.pop("policy_end", None)
+        if fields["policy"] in RESET_ENDED and expiry is None:  # ends at the provider's 7 d reset; none known -> now + 7 d, the latest a reset can be
+            e["policy_until"] = int(ref) if ref is not None else int(now + q.WINDOW_S["7d"])
+            if ref is not None:
+                e["policy_end"] = "7d_reset"
+    for f, k in PLAN_FIELDS.items():
+        if fields[f] == "":
+            e.pop(k, None)
+        elif fields[f] is not None:
+            e[k] = fields[f]
+    if expiry == "":
+        e.pop("policy_until", None)
+    elif expiry is not None:
+        e["policy_until"] = expiry
+    if expiry is not None:
+        e.pop("policy_end", None)  # an explicit end is the manager's, not the reset's
+    if reset_at == "":
+        e.pop("reset_at", None)
+        e.pop("reset_ref", None)
+    elif reset_at is not None:
+        e["reset_at"] = reset_at
+        e.pop("reset_ref", None)
+        if ref is not None:
+            e["reset_ref"] = ref
+    if not e:
+        entries.pop(acct)
 
 
 def main(argv=None):

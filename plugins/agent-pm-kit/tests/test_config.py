@@ -15,6 +15,8 @@ sys.path.insert(0, os.path.dirname(TOOL))  # in process: the same parse and list
 sys.path.insert(0, os.path.join(ROOT, "skills", SKILL, "scripts"))
 import config as cfgtool  # noqa: E402
 import quota_lib as q  # noqa: E402  the one reader of an account's policy in force
+import quota_sample  # noqa: E402  the one writer of the end at a 7 d window reset
+import _paths  # noqa: E402
 
 
 def defaults():
@@ -204,15 +206,25 @@ class Cli(unittest.TestCase):
         self.assertEqual(self.cfg("accounts", "work", "--policy", "burn").returncode, 0)
         self.assertNotIn("policy_end", self.accounts()[acct])
 
+    def sampler_pass(self):
+        """The sampler's write after a Claude sampling, on this temp HOME's files. -> True when it rewrote accounts.json."""
+        st = os.path.join(self.home, ".agent-pm-kit")
+        return quota_sample.end_window_overrides(os.path.join(st, "accounts.json"), os.path.join(st, "usage-log.jsonl"))
+
     def test_burn_ends_early_when_the_window_resets_before_its_end(self):
         acct = self.login_work()
         reset = int(time.time()) + 3 * 86400
         self.write_log(acct, reset)
-        self.assertEqual(self.cfg("accounts", "work", "--policy", "burn").returncode, 0)
-        self.write_log(acct, int(time.time()) + 7 * 86400)  # the manager's early reset: used7 94 -> 3, resets_at a week out
-        self.assertIn("policy pace (burn ended: the 7d window reset early)", self.cfg("accounts").stdout)
-        self.assertEqual(self.cfg("accounts", "work", "--plan", "pro").returncode, 0)  # the next write drops it
-        self.assertEqual(self.accounts()[acct], {"plan": "pro"})
+        self.assertEqual(self.cfg("accounts", "work", "--policy", "burn", "--plan", "max5x").returncode, 0)
+        self.assertFalse(self.sampler_pass())  # same window: nothing to write
+        self.assertIn("policy burn until ", self.cfg("accounts").stdout)
+        self.write_log(acct, int(time.time()) + 7 * 86400)  # the manager's early reset: resets_at a week out
+        self.assertIn("policy burn until ", self.cfg("accounts").stdout)  # readers: time rule only, until the sampler writes
+        self.assertTrue(self.sampler_pass())
+        self.assertEqual(self.accounts()[acct], {"plan": "max5x"})  # the override went whole, the plan stays
+        self.assertIn("policy pace", self.cfg("accounts").stdout)
+        self.assertEqual(self.cfg("accounts", "work", "--policy", "burn").returncode, 0)  # set again in the new window: ends at its reset
+        self.assertEqual(self.accounts()[acct]["policy_end"], "7d_reset")
 
     def test_catch_up_retired_rejected_and_dropped_on_write(self):
         acct = self.login_work()
@@ -237,7 +249,9 @@ class Cli(unittest.TestCase):
         self.assertTrue(b < e["reset_at"] <= b + 86400)
         self.assertNotIn("policy", e)  # independent of --policy
         self.assertIn(" reset-at ", self.cfg("accounts").stdout)
-        self.write_log(acct, int(time.time()) + 7 * 86400)  # the window reset: reset_at ends
+        self.write_log(acct, int(time.time()) + 7 * 86400)  # the window reset: the sampler ends reset_at
+        self.assertTrue(self.sampler_pass())
+        self.assertNotIn(acct, self.accounts())  # nothing else was stored
         self.assertNotIn(" reset-at ", self.cfg("accounts").stdout)
         self.assertEqual(self.cfg("accounts", "work", "--plan", "pro").returncode, 0)
         self.assertEqual(self.accounts()[acct], {"plan": "pro"})
@@ -245,6 +259,48 @@ class Cli(unittest.TestCase):
         self.assertEqual(self.cfg("accounts", "work", "--reset-at", "").returncode, 0)
         self.assertEqual(self.accounts()[acct], {"plan": "pro"})
         self.assertEqual(self.cfg("accounts", "work", "--reset-at", "2000-01-01T00:00").returncode, 2)  # past
+
+    def test_reset_at_after_the_provider_reset_exit_2(self):
+        acct = self.login_work()
+        reset = int(time.time()) + 3 * 86400
+        self.write_log(acct, reset)
+        after = datetime.fromtimestamp(reset + 3600).isoformat(timespec="minutes")
+        r = self.cfg("accounts", "work", "--reset-at", after)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("after the provider's own 7 d reset", r.stderr)
+        self.assertFalse(os.path.exists(os.path.join(self.home, ".agent-pm-kit", "accounts.json")))  # nothing written
+
+    def test_reset_at_without_a_live_reading_gets_its_reference_from_the_sampler(self):
+        acct = self.login_work()
+        self.write_log(acct, int(time.time()) - 60)  # newest reading's reset passed: it names an old window
+        self.assertEqual(self.cfg("accounts", "work", "--reset-at", "2099-01-01T00:00").returncode, 0)  # no live provider reset: no bound
+        self.assertNotIn("reset_ref", self.accounts()[acct])
+        reset = int(time.time()) + 3 * 86400
+        self.write_log(acct, reset)  # the next reading: the window in force
+        self.assertTrue(self.sampler_pass())
+        self.assertEqual(self.accounts()[acct]["reset_ref"], reset)
+        self.write_log(acct, reset + 7 * 86400)  # that window reset: the reset-at ends
+        self.assertTrue(self.sampler_pass())
+        self.assertNotIn(acct, self.accounts())
+
+    def test_accounts_lock_live_waits_stale_taken_over(self):
+        path = os.path.join(self.home, "accounts.json")
+        lock = path + ".lock"
+        open(lock, "w").close()
+        old = time.time() - _paths.LOCK_STALE_S - 1
+        os.utime(lock, (old, old))
+        with _paths.locked(path):  # stale: taken over
+            self.assertTrue(os.path.exists(lock))
+        self.assertFalse(os.path.exists(lock))
+        open(lock, "w").close()  # live holder
+        wait, _paths.LOCK_WAIT_S = _paths.LOCK_WAIT_S, 0.2
+        try:
+            with self.assertRaises(TimeoutError):
+                with _paths.locked(path):
+                    pass
+        finally:
+            _paths.LOCK_WAIT_S = wait
+        self.assertTrue(os.path.exists(lock))  # a waiter never removes a live lock
 
     def test_end_flags_errors_exit_2_and_write_nothing(self):
         acct = self.login_work()

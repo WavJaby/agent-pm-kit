@@ -21,8 +21,8 @@ test("summarize: ctx, band, one entry per account with its 7d forecast and stale
   const s = summarize(CTX, QUOTA);
   assert.equal(s.ctx, "45K");
   assert.equal(s.band, "under 50 % (fixture rule)");
-  assert.deepEqual(s.accts["0123ab"], { mode: "Normal", use: "5h 12% 7d 34%", ahead: "-0.5", ratio: "-", policy: "x", resetAt: false, fc5: "", st5: "", fc7: "lasts to the reset (about 80% then)", st7: "lasts", stale: false });
-  assert.deepEqual(s.accts["4567cd"], { mode: "Stop", use: "5h 100% 7d 80%", ahead: "+1.0", ratio: "-", policy: "y", resetAt: false, fc5: "", st5: "", fc7: "", st7: "", stale: true });
+  assert.deepEqual(s.accts["0123ab"], { mode: "Normal", use: "5h 12% 7d 34%", ahead: "-0.5", ratio: "-", fc5: "", st5: "", fc7: "lasts to the reset (about 80% then)", st7: "lasts", stale: false });
+  assert.deepEqual(s.accts["4567cd"], { mode: "Stop", use: "5h 100% 7d 80%", ahead: "+1.0", ratio: "-", fc5: "", st5: "", fc7: "", st7: "", stale: true });
   assert.deepEqual(summarize("", ""), { ctx: "?", band: "context_usage gave no parent line", accts: {} });
 });
 
@@ -93,18 +93,27 @@ test("diff: an override that ended at the 7d reset says so; any other end keeps 
   assert.deepEqual(diff({ ...old, t: t - 120 }, { t: t - 60, band: "", accts: {}, ovr: old.ovr }), []); // still live: nothing
 });
 
-test("diff: the 7d window resetting before the end (quota_status policy burn -> pace, reset_at gone) is announced once, the later time end stays silent", () => {
+test("diff: the sampler removing a window-bound override before its end (7d window reset) is announced; a timed one removed early is not", () => {
   const t = 1_800_000_000, R = t + 3 * 86400;
-  const ovr = { work: { policy: "burn", until: R, end: "7d_reset", acct: "a1" }, "reset-at:alt": { until: R, acct: "a2" } };
-  const acc = (policy, resetAt) => ({ a1: { mode: "Sprint", policy }, a2: { mode: "Normal", policy: "pace", resetAt } });
-  const s0 = { t, band: "", accts: acc("burn", true), ovr };
-  const s1 = { t: t + 60, band: "", accts: acc("pace", false), ovr }; // used7 94 -> 3: the early reset; node still sees both live
+  const ovr = { work: { policy: "burn", until: R, end: "7d_reset" }, "reset-at:alt": { until: R }, timed: { policy: "burn", until: R } };
+  const s0 = { t, band: "", accts: {}, ovr };
+  const s1 = { t: t + 60, band: "", accts: {}, ovr: {} }; // accounts.json rewritten: all three gone before R
   const hm = new Date((t + 60) * 1000).toTimeString().slice(0, 5);
-  assert.deepEqual(diff(s0, s1).filter((l) => !l.includes(" mode ")), [`CHANGE work: 7d reset at ${hm} -> policy burn ended, now pace`, `CHANGE alt: early 7d reset seen at ${hm} -> reset-at cleared, pacing to the provider's reset`]);
-  assert.deepEqual(s1.ended, ["work", "reset-at:alt"]);
-  const s2 = { t: R + 60, band: "", accts: acc("pace", false), ovr: {} };
-  assert.deepEqual(diff(s1, s2), []); // the stored end passes later: already announced
-  assert.deepEqual(diff({ ...s0, ovr: { "reset-at:alt": ovr["reset-at:alt"] } }, { ...s2, accts: acc("burn", true) }), [`CHANGE alt: early 7d reset time ${new Date(R * 1000).toTimeString().slice(0, 5)} passed -> reset-at cleared, pacing to the provider's reset`]);
+  assert.deepEqual(diff(s0, s1), [`CHANGE work: 7d reset at ${hm} -> policy burn ended, now pace`, `CHANGE alt: early 7d reset seen at ${hm} -> reset-at cleared, pacing to the provider's reset`]); // timed: a manager removal, CHANGE config names it
+  assert.deepEqual(diff(s1, { t: R + 60, band: "", accts: {}, ovr: {} }), []); // gone from the stored state: its time end has nothing left to announce
+  assert.deepEqual(diff({ ...s0, ovr: { "reset-at:alt": ovr["reset-at:alt"] } }, { t: R + 60, band: "", accts: {}, ovr: {} }), [`CHANGE alt: early 7d reset time ${new Date(R * 1000).toTimeString().slice(0, 5)} passed -> reset-at cleared, pacing to the provider's reset`]);
+});
+
+test("diff: a burn set again after an early 7d-reset end is announced when that one ends too", () => {
+  const t = 1_800_000_000, R = t + 86400, R2 = t + 7 * 86400;
+  const burn = (until) => ({ work: { policy: "burn", until, end: "7d_reset" } });
+  const s0 = { t, band: "", accts: {}, ovr: burn(R) };
+  const s1 = { t: t + 60, band: "", accts: {}, ovr: {} }; // the early reset: the sampler removed it
+  const s2 = { t: t + 120, band: "", accts: {}, ovr: burn(R2) }; // set again in the new window
+  const s3 = { t: R2 + 60, band: "", accts: {}, ovr: {} };
+  assert.equal(diff(s0, s1).length, 1);
+  assert.deepEqual(diff(s1, s2), []);
+  assert.deepEqual(diff(s2, s3), [`CHANGE work: 7d reset at ${new Date(R2 * 1000).toTimeString().slice(0, 5)} -> policy burn ended, now pace`]);
 });
 
 test("diff: no change -> none; band, mode, forecast flip and a newly stale reading each name their transition", () => {
@@ -194,6 +203,6 @@ test("summarize: numbers come from after `policy <p>:`, never from the reason th
     "bbbb00000002 Sprint (burn; table Savings: ratio 12.45 > 1.3) plan max5x policy burn: used5 22 used7 90 linear 55.5 ahead +34.5; rate 1.00 need 1.25 %/h ratio 0.80",
   ].join("\n");
   const a = summarize(CTX, q).accts;
-  assert.deepEqual([a.aaaa00000001.use, a.aaaa00000001.ratio, a.aaaa00000001.policy], ["5h 100% 7d 70%", "0.58", "pace"]);
-  assert.deepEqual([a.bbbb00000002.use, a.bbbb00000002.ratio, a.bbbb00000002.ahead, a.bbbb00000002.policy], ["5h 22% 7d 90%", "0.80", "+34.5", "burn"]);
+  assert.deepEqual([a.aaaa00000001.use, a.aaaa00000001.ratio], ["5h 100% 7d 70%", "0.58"]);
+  assert.deepEqual([a.bbbb00000002.use, a.bbbb00000002.ratio, a.bbbb00000002.ahead], ["5h 22% 7d 90%", "0.80", "+34.5"]);
 });

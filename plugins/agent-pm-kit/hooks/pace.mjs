@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // PM pacing hook. `prompt` (UserPromptSubmit) speaks only when something needs action: an account whose applied mode (quota_status: §2 row with its §2.1 policy) is not Normal / keep, a stale reading, a context band other than normal -- each with its action in words. All quiet -> nothing; the PM still runs quota_status before each dispatch (SKILL.md §1).
 // `tool` (PostToolUse, every tool) measures at most once per CHECK_S and speaks only on a change: band, an account's mode, a 7d forecast flipping lasts <-> runs out, a stale reading.
-// Also a CHANGE line when the skill config or a stored account policy changed (lib/config.mjs storedKey: <state>/<skill>/config.json, <state>/accounts.json), and one line when an account's policy override or a temporary config override passes its end.
+// Also a CHANGE line when the skill config or a stored account policy changed (lib/config.mjs storedKey: <state>/<skill>/config.json, <state>/accounts.json), and one line when an account's policy override or a temporary config override passes its end, or the sampler ends an override at a 7 d window reset.
 // Numbers and rules come from the delegation-orchestrator tools shipped in this plugin (context_usage.py --state: band = its BANDS rule; quota_status.py: §2 mode, policy applied); no second copy here.
 // Both tools run at once through lib/run-tool.mjs (uv run). Silent without the usage log (the sampler has not written one yet), for Workers and for print-mode runs.
 // Failure policy: any error -> exit 0, logged to hook-errors.log (lib/hook-errors.mjs); never blocks a prompt or a tool.
@@ -55,7 +55,7 @@ export async function pace(p, mode) {
   if (mode === "tool" && now - (old.t ?? 0) < cfg["pace.check_s"]) return;
   const cur = { t: now, stale_min: cfg["pace.stale_min"], ...(await measure(p, cfg["pace.stale_min"])), ...safeConfigState(now) };
   mkdirSync(STATE_DIR, { recursive: true });
-  const changes = old.t === undefined ? [] : diff(old, cur); // sets cur.ended: written with cur
+  const changes = old.t === undefined ? [] : diff(old, cur);
   writeFileSync(file, JSON.stringify(cur));
   const text = (mode === "prompt" ? [line(cur), ...changes] : changes.length ? [...changes, line(cur)] : []).filter(Boolean).join("\n");
   if (text) addContext(mode === "prompt" ? "UserPromptSubmit" : "PostToolUse", sticky("pace", PM, text));
@@ -80,7 +80,7 @@ function run(script, args) {
   });
 }
 
-/** {ctx, band, accts: {acct: {mode, use, ahead, ratio, policy, resetAt, fc5, st5, fc7, st7, stale}}} from the two tools' text (formats: their --help). mode = quota_status's policy-applied mode, whatever its name; st5 / st7 = a forecast's state code, fc5 / fc7 its text. Pure. */
+/** {ctx, band, accts: {acct: {mode, use, ahead, ratio, fc5, st5, fc7, st7, stale}}} from the two tools' text (formats: their --help). mode = quota_status's policy-applied mode, whatever its name; st5 / st7 = a forecast's state code, fc5 / fc7 its text. Pure. */
 export function summarize(ctxText, quotaText) {
   const parent = ctxText.split("\n").find((l) => l.startsWith("parent ")) ?? "";
   const ctx = parent.match(/ctx (\S+)/)?.[1];
@@ -94,7 +94,7 @@ export function summarize(ctxText, quotaText) {
     if (h) {
       const tail = h[6];
       const num = (k) => tail.match(new RegExp(` ${k} ([^\\s;]+)`))?.[1] ?? "-"; // " ratio " never matches ratio5
-      cur = accts[h[1]] = { mode: h[2], use: `5h ${h[4]}% 7d ${h[5]}%`, ahead: num("ahead"), ratio: num("ratio"), policy: h[3], resetAt: / reset_at \d/.test(tail), fc5: "", st5: "", fc7: "", st7: "", stale: /stale/i.test(l) };
+      cur = accts[h[1]] = { mode: h[2], use: `5h ${h[4]}% 7d ${h[5]}%`, ahead: num("ahead"), ratio: num("ratio"), fc5: "", st5: "", fc7: "", st7: "", stale: /stale/i.test(l) };
       continue;
     }
     const f = l.match(/^\s+forecast (5h|7d) (\w+): (.*)$/);
@@ -130,17 +130,13 @@ export function safeConfigState(now) {
 export function diff(old, cur) {
   const out = [];
   if (old.key !== undefined && cur.key !== undefined && old.key !== cur.key) out.push(`CHANGE config: ${cur.cfg || "every value is the default, no account policy"}`);
-  // An override ends by its time (node reads the end) or, when tied to the 7 d window (burn / unlimited set without an end, --reset-at), as soon as quota_status shows the window reset first: its policy reads pace, or reset_at is gone.
-  // cur.ended keeps the names already announced, so the later time end of an early-ended one stays silent.
-  cur.ended = (old.ended ?? []).filter((n) => cur.ovr?.[n]);
+  // The stored state is the one truth (readers: time rule only). An override ends by its time, or -- tied to the 7 d window (burn / unlimited set without an end, --reset-at) -- when the sampler removes it from accounts.json at a window reset (quota_lib.end_at_window_reset).
+  // ! a removal by config.py before the end reads the same as the sampler's; config.py's own output and the CHANGE config line name it.
   for (const [name, o] of Object.entries(old.ovr ?? {})) {
-    if (old.ended?.includes(name)) continue;
-    const was = old.accts?.[o.acct], now = cur.accts?.[o.acct];
     const reset = name.startsWith("reset-at:");
-    const byWindow = Boolean(was && now && (reset ? was.resetAt && !now.resetAt : o.end === "7d_reset" && was.policy === o.policy && now.policy === "pace"));
     const byTime = o.until <= cur.t && cur.ovr?.[name]?.until !== o.until;
+    const byWindow = !byTime && !cur.ovr?.[name] && (reset || o.end === "7d_reset");
     if (!byWindow && !byTime) continue;
-    if (cur.ovr?.[name]) cur.ended.push(name);
     const at = localWhen(byTime ? o.until : cur.t, cur.t), who = reset ? name.slice("reset-at:".length) : name;
     if (reset) out.push(`CHANGE ${who}: early 7d reset ${byTime ? `time ${at} passed` : `seen at ${at}`} -> reset-at cleared, pacing to the provider's reset`);
     else if (o.end === "7d_reset") out.push(`CHANGE ${who}: 7d reset at ${at} -> policy ${o.policy} ended, now pace`);
