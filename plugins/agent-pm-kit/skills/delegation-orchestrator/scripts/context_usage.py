@@ -63,11 +63,31 @@ ACTIVE_SECS = 600  # a worker transcript written this recently is active; longes
 CHILDREN_SHOWN = 10
 
 
-def project_dirs(cwd):
-    """<cfg>/projects/<project> of every local config dir that has one, CLAUDE_CONFIG_DIR first; <project> = cwd with every non-alphanumeric character replaced by '-'."""
-    key = "".join(c if c.isalnum() else "-" for c in os.path.abspath(cwd))
+def local_roots():
+    """<cfg>/projects of every local config dir, CLAUDE_CONFIG_DIR first."""
     env = os.environ.get("CLAUDE_CONFIG_DIR")
-    return [os.path.join(root, key) for m, root in usage_roots(first=os.path.abspath(env) if env else None) if m == LOCAL and os.path.isdir(os.path.join(root, key))]
+    return [root for m, root in usage_roots(first=os.path.abspath(env) if env else None) if m == LOCAL]
+
+
+def project_dirs(cwd):
+    """<root>/<project> of every local config dir that has one, for cwd or else its nearest ancestor that has one; <project> = the dir with every non-alphanumeric character replaced by '-'.
+    Ancestors: a shell that cd'd into a subdir of the project still names the project the session was started in."""
+    roots, d = local_roots(), os.path.abspath(cwd)
+    while True:
+        key = "".join(c if c.isalnum() else "-" for c in d)
+        found = [os.path.join(r, key) for r in roots if os.path.isdir(os.path.join(r, key))]
+        up = os.path.dirname(d)
+        if found or up == d:
+            return found
+        d = up
+
+
+def session_dirs(dirs, session):
+    """[dir of the session's transcript]: dirs when one holds it, else any project dir of any local config dir (a session id is unique); dirs unchanged when none does."""
+    if session_path(dirs, session):
+        return dirs
+    hit = next((p for r in local_roots() for p in glob.glob(os.path.join(glob.escape(r), "*", session + ".jsonl"))), None)
+    return [os.path.dirname(hit)] if hit else dirs
 
 
 def last_usage(path):
@@ -312,20 +332,24 @@ def measure(path):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--session", help="session id (transcript file stem); default: the newest transcript in the project dir -- check the printed id")
-    ap.add_argument("--cwd", default=os.getcwd(), help="project working directory that names the transcript dir (default: current dir)")
+    ap.add_argument("--cwd", default=os.getcwd(), help="project working directory that names the transcript dir, else its nearest ancestor with one (default: current dir)")
     ap.add_argument("--active", type=float, metavar="MIN", help="list every session written in the last MIN minutes instead of one session")
     ap.add_argument("--warn-tokens", type=int, default=None, help="verdict threshold in tokens (default: config key context.warn_k x 1000)")
     ap.add_argument("--json", action="store_true", help="print JSON instead of text")
     ap.add_argument("--state", action="store_true", help="print the PM's parent / child / quota lines (see the description) instead of one session's report")
     ap.add_argument("--hours", type=float, default=12, help="--state: transcripts written within this many hours count (default 12)")
-    ap.add_argument("--transcript", help="transcript path (a hook's transcript_path): sets the project dir and --session from it, so a session whose shell moved to another cwd is still found")
+    ap.add_argument("--transcript", help="transcript path (a hook's transcript_path): sets --session from its stem and the project dir from it when the file exists; else the session is looked up in every project dir, so a session whose shell moved to another cwd is still found")
     a = ap.parse_args()
     if a.warn_tokens is None:
         a.warn_tokens = _config.get("delegation-orchestrator", "context.warn_k") * 1000
 
     dirs = project_dirs(a.cwd)
-    if a.transcript:
-        dirs, a.session = [os.path.dirname(a.transcript)], os.path.splitext(os.path.basename(a.transcript))[0]
+    if a.transcript:  # a harness may derive transcript_path from the shell's current cwd: a dir that need not exist -> only its stem counts then
+        a.session = os.path.splitext(os.path.basename(a.transcript))[0]
+        if os.path.isfile(a.transcript):
+            dirs = [os.path.dirname(a.transcript)]
+    if a.session:
+        dirs = session_dirs(dirs, a.session)
     if a.state:
         print("\n".join(state_lines(dirs, a.session, a.hours, time.time())))
         return

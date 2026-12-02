@@ -8,7 +8,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 None.
 
 ### Fixed
-None.
+- Pace hook: `ctx ?, band: context_usage gave no parent line` while the session's shell sat in a subdirectory of the project. `context_usage.py` now finds the session when the hook's `transcript_path` names a directory that does not exist (looks the session id up in every project dir) and resolves `--cwd` to its nearest ancestor with transcripts, so `--active` works from a subdirectory too.
 
 ### Action needed
 None.

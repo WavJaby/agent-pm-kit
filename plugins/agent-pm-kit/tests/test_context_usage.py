@@ -92,6 +92,16 @@ class ConfigDirs(unittest.TestCase):
         self.assertIn("parent bbbbbbbb ctx 120K (written", self.ctx("--state", "--session", B))
         self.assertIn("parent bbbbbbbb ctx 120K (written", self.ctx("--state", "--transcript", self.b))
 
+    def test_shell_in_project_subdir_still_finds_session(self):
+        # the shell cd'd into <proj>/sub: the harness's transcript_path is keyed by the subdir and does not exist
+        sub = os.path.join(self.cwd, "plugins", "kit")
+        os.makedirs(sub)
+        ghost = os.path.join(self.dir_x, "projects", project_key(sub), B + ".jsonl")
+        self.assertIn("parent bbbbbbbb ctx 120K (written", self.ctx("--state", "--cwd", sub, "--transcript", ghost))
+        self.assertIn("parent aaaaaaaa ctx 90K (written", self.ctx("--state", "--cwd", sub, "--session", A))
+        self.assertIn("parent bbbbbbbb ctx 120K (written", self.ctx("--state", "--cwd", sub))
+        self.assertIn("bbbbbbbb", self.ctx("--active", "60", "--cwd", sub))
+
     def test_claude_config_dir_is_searched_first(self):
         # same session id in both dirs: CLAUDE_CONFIG_DIR's copy wins; without it ~/.claude is listed first
         write_transcript(os.path.join(self.dir_a, "projects", self.key, C + ".jsonl"), 60_000, time.time() - 300)
