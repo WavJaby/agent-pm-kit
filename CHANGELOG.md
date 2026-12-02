@@ -8,6 +8,17 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 None.
 
 ### Fixed
+None.
+
+### Action needed
+None.
+
+## [0.1.13] - 2026-12-02
+
+### Added
+None.
+
+### Fixed
 - Account lines name the account three ways at once: `quota_status.py` prints `<12-hex key> [<NAME>, <t3_provider>]` (and `--json` gains `name`), the pace hook keeps that label beside the hash, the session-start account policies show `NAME (<12-hex key>)`. A PM matching a NAME + provider from the session note against a hash-only pace line had routed workers to the wrong account.
 
 ### Action needed
