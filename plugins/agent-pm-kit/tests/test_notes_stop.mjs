@@ -89,6 +89,25 @@ test("notes-stop: opted in -> the first run seeds the baseline silently; a new f
   });
 });
 
+// .project-docs unreadable when the areas are read (a directory: readFileSync throws EISDIR on every OS): the new finding must not be baselined, so it blocks once the file reads again.
+test("notes-stop: an areas read that throws leaves the baseline unwritten; the finding is reported on the next run", () => {
+  withHome(({ home, run, write }) => {
+    corpus(write, true);
+    stopRun(run, home); // seed: the 2 dangling links
+    write("proj/docs/plan/alpha.md", ALPHA(true) + "[new](new-missing.md)\n");
+    const optIn = path.join(docsDir(home), ".project-docs");
+    fs.rmSync(optIn);
+    fs.mkdirSync(optIn);
+    stopRun(run, home); // the areas read throws
+    assert.equal(driftState(home).baseline.length, 2); // baseline unchanged
+    fs.rmSync(optIn, { recursive: true });
+    write("proj/docs/.project-docs", "");
+    const blocked = JSON.parse(stopRun(run, home).out);
+    assert.equal(blocked.decision, "block");
+    assert.match(blocked.reason, /new-missing\.md/);
+  });
+});
+
 // Area ownership: docs/.project-docs lists `<area> <owner>`; this session's owner is the `Owner:` line in its HANDOFF ## Now.
 test("notes-stop: a new finding in an area another session owns warns, never blocks; in my own area it blocks", () => {
   withHome(({ home, run, write }) => {

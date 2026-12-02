@@ -387,10 +387,10 @@ function driftCheck(root, ev, ctx) {
   // A fixed finding leaves the baseline; one raised and declined joins it, so it is reported
   // once instead of on every document edit. Nothing is stored that cannot be recomputed --
   // docs_drift.py is read-only and rebuilds the whole set from the corpus.
-  writeFileSync(statePath, JSON.stringify({ fingerprint, baseline: findings }));
-
   // Area ownership: a finding in an area another session owns is that session's to fix -> warn, never block this Stop.
+  // ! read the areas before the baseline write: a read that throws after it leaves the fresh findings baselined, never reported.
   const areas = parseAreas(readFileSync(join(root, "docs", OPT_IN), "utf8"));
+  writeFileSync(statePath, JSON.stringify({ fingerprint, baseline: findings }));
   const me = ownerOf(ev?.cwd ?? root);
   const theirs = fresh.filter((f) => { const o = areaOwner(areas, findingPath(f)); return o && o !== me; });
   const mine = fresh.filter((f) => !theirs.includes(f));
