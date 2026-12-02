@@ -14,16 +14,17 @@ Skill config: shipped skills/<skill>/config.defaults.json ({key: {value, doc}}) 
   --skill is needed only when two skills ship the same key.
 Account policy: <state>/accounts.json "accounts" {acct: {plan, policy, policy_until, policy_end, reset_at, reset_ref, t3_provider}}; NAME as tools/accounts.py list prints it.
   accounts                  every logged-in account: NAME, acct, policy in force (unlisted = pace), an override's end (`until` or `expired`), plan, t3_provider.
-  accounts NAME [--policy pace|burn|unlimited] [--until WHEN | --for DURATION] [--reset-at WHEN] [--plan LABEL] [--provider ID]
+  accounts NAME [--policy pace|burn|unlimited|stop] [--until WHEN | --for DURATION] [--reset-at WHEN] [--plan LABEL] [--provider ID]
                             set fields; an empty value removes the field. An account without a login on record: exit 2.
-                            --policy alone is permanent, except burn and unlimited: they end at the account's next 7 d reset (resets_at of its latest usage-log reading while still ahead; none -> now + 7 d), stored as policy_until + policy_end "7d_reset".
+                            --policy alone is permanent, except burn, unlimited and stop: burn and unlimited end at the account's next 7 d reset (resets_at of its latest usage-log reading while still ahead; none -> now + 7 d), stored as policy_until + policy_end "7d_reset".
+                            stop alone ends at its even rate (7 d used at or under its linear share, ahead <= 0) or at that reset, stored as policy_until + policy_end "even". Set while already at or under its even rate, it ends at the next sampling; use --until / --for to hold it while behind.
                             Keep burn across a reset: set it again after the reset, or --until "" for a permanent one. With --until or --for it is an override: the account reads pace once its end has passed.
                             WHEN: HH:MM (local; today, or tomorrow once that time has passed) or an ISO-8601 datetime still in the future (else exit 2). DURATION: 30m, 3h or 2d from now.
                             --until "" or --for "" removes the end (permanent). --until or --for without --policy: exit 2.
                             --reset-at WHEN: the manager will reset the account's 7 d window early at WHEN; quota_status paces the week toward it (need, ratio, linear, ahead). Stored as reset_at + reset_ref (resets_at of the latest reading while still ahead;
                             none -> the sampler fills it from the next reading); it ends when WHEN passes or the window resets. WHEN after the provider's own 7 d reset of the latest reading: exit 2. "" removes it. Independent of --policy.
                             catch-up is retired: read as pace, and every write drops it (pace's Sprint row covers it; tune mode.sprint_ratio).
-                            Readers apply the time rule only and never rewrite the file. The sampler (quota_sample.py --write) writes the end at a 7 d window reset within a minute of the reading; the next config.py write drops every expired override, its policy included, every passed reset_at and every retired policy. Both write under <state>/accounts.json.lock.
+                            Readers apply the time rule only and never rewrite the file. The sampler (quota_sample.py --write) writes the end at a 7 d window reset (and stop's even-rate end) within a minute of the reading; the next config.py write drops every expired override, its policy included, every passed reset_at and every retired policy. Both write under <state>/accounts.json.lock.
 Hooks deliver the result: the PM's session start names every non-default value and each account's policy; the pace hook adds a CHANGE line when either file changes, and one line when an override ends.
 
 Reads: skills/*/config.defaults.json, <state>/<skill>/config.json, <state>/accounts.json, <state>/usage-log.jsonl (7 d reset of a burn), lib/account.mjs candidates
@@ -42,7 +43,7 @@ import accounts as acc  # noqa: E402  NAME -> account, the one discovery
 import quota_lib as q  # noqa: E402  the one reader of an account's policy in force (policy_of, policy_expired) and the policy names (POLICIES)
 
 PLAN_FIELDS = {"plan": "plan", "provider": "t3_provider"}  # flag -> accounts.json key
-RESET_ENDED = ("burn", "unlimited")  # set without an end -> they end at the account's next 7 d reset: a spend-everything week must not roll into the next one unasked
+END_AT_RESET = {"burn": "7d_reset", "unlimited": "7d_reset", "stop": "even"}  # set without an end -> policy_until = the account's next 7 d reset; policy_end = how the sampler ends it early. A spend-everything week must not roll into the next one unasked
 UNIT_S = {"m": 60, "h": 3600, "d": 86400}  # --for units, seconds
 
 
@@ -219,12 +220,12 @@ def expiry_of(a, now):
 
 def latest_reset(acct):
     """acct's 7 d resets_at of its newest usage-log reading; None without one."""
-    return q.latest_resets([acct]).get(acct)
+    return (q.latest_7d([acct]).get(acct) or {}).get("reset")
 
 
 def expire_stale(entries, now):
     """Write-time cleanup by the time rule: an expired override goes whole, policy included -- keeping the policy would revive it once policy_until is gone; a passed reset_at and a retired policy go too.
-    The end at a 7 d window reset is the sampler's (quota_lib.end_at_window_reset), written within a minute of the reading."""
+    The end at a 7 d window reset or stop's even rate is the sampler's (quota_lib.end_at_window_reset, end_at_even_rate), written within a minute of the reading."""
     for acct in list(entries):
         e = entries[acct]
         if e.get("policy") in q.RETIRED:
@@ -248,7 +249,7 @@ def policy_text(entries, acct, now):
     when = local_when(e["policy_until"], now)
     if q.policy_expired(e, now):
         return f"policy {q.policy_of(entries, acct, now)} ({e.get('policy') or 'pace'} expired at {when})"
-    return f"policy {q.policy_of(entries, acct, now)} until {when}" + (" (7d reset)" if e.get("policy_end") == "7d_reset" else "")
+    return f"policy {q.policy_of(entries, acct, now)} until {when}" + {"7d_reset": " (7d reset)", "even": " (even rate or 7d reset)"}.get(e.get("policy_end"), "")
 
 
 def cmd_accounts(name, fields, expiry, now, reset_at=None):
@@ -274,7 +275,7 @@ def cmd_accounts(name, fields, expiry, now, reset_at=None):
         if expiry not in (None, "") and not fields["policy"]:
             raise UsageError("--until/--for needs --policy: the override names the policy it holds")
         # provider's 7 d reset of the newest reading, while still ahead; a passed one names an old window -> None (the sampler fills reset_ref from the next reading)
-        ref = latest_reset(c["acct"]) if reset_at or fields["policy"] in RESET_ENDED else None
+        ref = latest_reset(c["acct"]) if reset_at or fields["policy"] in END_AT_RESET else None
         ref = ref if ref is not None and ref > now else None
         if reset_at and ref is not None and reset_at > ref:
             raise UsageError(f"--reset-at {local_when(reset_at, now)} is after the provider's own 7 d reset at {local_when(ref, now)}: the window resets there first; give an earlier time")
@@ -298,10 +299,10 @@ def update_entry(entries, acct, fields, expiry, reset_at, ref, now):
             e.pop("policy", None)
         e.pop("policy_until", None)  # a plain set or a removal replaces any override
         e.pop("policy_end", None)
-        if fields["policy"] in RESET_ENDED and expiry is None:  # ends at the provider's 7 d reset; none known -> now + 7 d, the latest a reset can be
+        if fields["policy"] in END_AT_RESET and expiry is None:  # ends at the provider's 7 d reset; none known -> now + 7 d, the latest a reset can be
             e["policy_until"] = int(ref) if ref is not None else int(now + q.WINDOW_S["7d"])
-            if ref is not None:
-                e["policy_end"] = "7d_reset"
+            if ref is not None or fields["policy"] == "stop":  # stop's even end needs no reset reading; burn / unlimited mark the reset only when it is known
+                e["policy_end"] = END_AT_RESET[fields["policy"]]
     for f, k in PLAN_FIELDS.items():
         if fields[f] == "":
             e.pop(k, None)

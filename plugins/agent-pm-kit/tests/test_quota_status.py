@@ -30,9 +30,9 @@ def rows(acct="a", u5_hour_ago=78, used5=88, left5_h=2.0, used7=52, used7_day_ag
             {"t": NOW, "acct": acct, "used5": used5, "reset5": r5, "used7": used7, "reset": r7}]
 
 
-def status(policy, cfg=CFG, **kw):
+def status(policy, cfg=CFG, even=False, **kw):
     fc = {f["quota"]: f for f in qpool.forecasts(rows(**kw), ["a"], qr.RATE_S)}
-    return qs.account(fc.get("5h"), fc["7d"], NOW, policy, cfg)
+    return qs.account(fc.get("5h"), fc["7d"], NOW, policy, cfg, even=even)
 
 
 class Table(unittest.TestCase):
@@ -109,19 +109,19 @@ class Table(unittest.TestCase):
         self.assertEqual((q.reset_at_of(pol, "a", NOW), q.policy_of(pol, "a", NOW)), (NOW + 5 * H, "burn"))  # readers: time rule
         self.assertEqual(q.reset_at_of(pol, "a", NOW + 5 * H), None)  # its time passed
         self.assertEqual(q.policy_of(pol, "a", r7), "pace")  # the reset time passed without a newer reading
-        self.assertFalse(q.end_at_window_reset(pol, {"a": r7 + q.RESET_JITTER_S}))  # resets_at jitter is the same window: nothing written
+        self.assertFalse(q.end_at_window_reset(pol, {"a": {"used": 52, "reset": r7 + q.RESET_JITTER_S}}))  # resets_at jitter is the same window: nothing written
         self.assertEqual(pol, {"a": entry})
         early = NOW + 3 * H + 168 * H  # reset 3 h from now: used7 94 -> 3, the new window ends a week later
-        self.assertTrue(q.end_at_window_reset(pol, {"a": early}))  # the writer drops both; the entry was nothing else
+        self.assertTrue(q.end_at_window_reset(pol, {"a": {"used": 3, "reset": early}}))  # the writer drops both; the entry was nothing else
         self.assertEqual(pol, {})
         self.assertEqual((q.reset_at_of(pol, "a", NOW + 3 * H), q.policy_of(pol, "a", NOW + 3 * H)), (None, "pace"))
         pol = {"a": {"reset_at": NOW + 5 * H}, "b": {"policy": "burn"}}  # reset-at set before any reading; b not window-bound
-        self.assertTrue(q.end_at_window_reset(pol, {"a": r7, "b": early}))
+        self.assertTrue(q.end_at_window_reset(pol, {"a": {"used": 52, "reset": r7}, "b": {"used": 3, "reset": early}}))
         self.assertEqual(pol, {"a": {"reset_at": NOW + 5 * H, "reset_ref": r7}, "b": {"policy": "burn"}})
         self.assertFalse(q.end_at_window_reset(pol, {}))  # no reading: nothing to decide
 
     def test_stop_only_at_the_real_limits(self):
-        for pol in ("pace", "burn", "unlimited"):
+        for pol in ("pace", "burn", "unlimited", "stop"):
             self.assertEqual(status(pol, used5=100, u5_hour_ago=90)["mode"], "Stop", pol)
             self.assertEqual(status(pol, used7=100, used7_day_ago=80, u5_hour_ago=86)["mode"], "Stop", pol)
         self.assertEqual(status("unlimited", used5=99, u5_hour_ago=70)["mode"], "Sprint")  # 29 %/h: 1 % lasts 2 min, reset in 2 h -> Hold5h in the table, ignored
@@ -135,12 +135,73 @@ class Table(unittest.TestCase):
         self.assertEqual(status("bogus", u5_hour_ago=86, used7=95, used7_day_ago=30)["mode"], "Savings")
 
 
+class Stop(unittest.TestCase):
+    def test_stop_is_stop_on_every_row(self):
+        for kw in ({}, dict(u5_hour_ago=86, used7=95), dict(used5=100, u5_hour_ago=90)):  # Hold5h row, Savings row, a real limit
+            s = status("stop", **kw)
+            self.assertEqual(s["mode"], "Stop", kw)
+            self.assertTrue(s["why"].startswith("stop; table "), kw)
+        self.assertEqual(qs.apply_policy("stop", ("Normal", "ratio 1.00")), ("Stop", "stop; table Normal: ratio 1.00"))
+        self.assertEqual(qs.apply_policy("stop", ("Stop", "used7 100")), ("Stop", "stop; table Stop: used7 100"))
+
+    def test_stop_with_even_end_reads_pace_at_ahead_zero(self):
+        # reset 84 h ahead of NOW: even share = 100 x 84 / 168 = 50.0 %; 5 h fine (86 % an hour ago: 2 %/h, 12 % left lasts 6 h > 2 h)
+        fine = dict(u5_hour_ago=86, left7_h=84)
+        self.assertEqual(status("stop", used7=51, even=True, **fine)["mode"], "Stop")  # ahead +1: still stop
+        s = status("stop", used7=50, even=True, **fine)  # ahead 0.0: the stop has ended
+        self.assertEqual((s["ahead"], s["policy"]), (0.0, "pace"))
+        self.assertNotEqual(s["mode"], "Stop")
+        self.assertFalse(s["why"].startswith("stop"))
+        self.assertEqual(status("stop", used7=50, **fine)["policy"], "stop")  # without the even end the policy is never read as pace
+
+
+class EndRules(unittest.TestCase):
+    """quota_lib's even share and the sampler's two ends (stop's even rate, the 7 d window reset) on hand-built entries."""
+
+    def test_even_share_measured_to_the_reset_or_reset_at(self):
+        self.assertEqual(q.even_share(NOW + 84 * H, NOW), 50.0)  # 84 of 168 h elapsed
+        self.assertAlmostEqual(q.even_share(NOW + 84 * H, NOW, reset_at=NOW + 42 * H), 100 * 84 / 126)  # window start NOW - 84 h; reset_at 126 h after it
+        self.assertIsNone(q.even_share(None, NOW))
+
+    def test_stop_even_ends_at_ahead_zero_not_before(self):
+        r = NOW + 84 * H
+        pol = {"a": {"policy": "stop", "policy_until": NOW + 7 * 86400, "policy_end": "even", "plan": "max5x"}}
+        self.assertTrue(q.stop_even(pol, "a"))
+        self.assertFalse(q.stop_even(pol, "b"))
+        self.assertFalse(q.end_at_even_rate(pol, {"a": {"used": 51, "reset": r}}, NOW))  # ahead +1: kept
+        self.assertEqual(pol["a"]["policy"], "stop")
+        self.assertTrue(q.end_at_even_rate(pol, {"a": {"used": 50, "reset": r}}, NOW))  # ahead 0: policy, policy_until, policy_end dropped; the rest stays
+        self.assertEqual(pol, {"a": {"plan": "max5x"}})
+
+    def test_even_end_measured_toward_reset_at_in_force(self):
+        r = NOW + 84 * H
+        pol = {"a": {"policy": "stop", "policy_until": r, "policy_end": "even"}}
+        self.assertFalse(q.end_at_even_rate(pol, {"a": {"used": 60, "reset": r}}, NOW))  # provider reset: share 50, ahead +10
+        pol = {"a": {"policy": "stop", "policy_until": r, "policy_end": "even", "reset_at": NOW + 42 * H}}
+        self.assertTrue(q.end_at_even_rate(pol, {"a": {"used": 60, "reset": r}}, NOW))  # toward reset_at: share 66.7, ahead -6.7
+
+    def test_even_end_needs_a_reading_with_used7(self):
+        pol = {"a": {"policy": "stop", "policy_until": NOW + 7 * 86400, "policy_end": "even"}}
+        self.assertFalse(q.end_at_even_rate(pol, {}, NOW))  # no reading: nothing to decide
+        self.assertFalse(q.end_at_even_rate(pol, {"a": {"used": None, "reset": NOW + 84 * H}}, NOW))  # newest row lacks used7
+        self.assertEqual(pol["a"]["policy"], "stop")
+
+    def test_stop_even_also_ends_at_its_7d_reset(self):
+        r7 = NOW + 84 * H
+        pol = {"a": {"policy": "stop", "policy_until": r7, "policy_end": "even"}}
+        self.assertFalse(q.end_at_window_reset(pol, {"a": {"used": 90, "reset": r7 + q.RESET_JITTER_S}}))  # same window
+        self.assertTrue(q.end_at_window_reset(pol, {"a": {"used": 3, "reset": r7 + 168 * H}}))  # window reset: dropped whole
+        self.assertEqual(pol, {})
+        self.assertTrue(q.window_bound({"policy_end": "even"}))
+        self.assertFalse(q.window_bound({"policy": "stop"}))
+
+
 class Printed(unittest.TestCase):
     """quota_status.py's real output under a temp HOME, read back by hooks/pace.mjs summarize(): the parser and the printer stay in step."""
 
     def test_pace_parser_reads_applied_mode_and_5h_forecast(self):
         work = hashlib.sha256(b"uuid-work").hexdigest()[:12]  # lib/account.mjs key of ~/.claude-work -> NAME work
-        accts = {work: "burn", "bbbb00000002": "burn", "cccc00000003": "unlimited"}
+        accts = {work: "burn", "bbbb00000002": "burn", "cccc00000003": "unlimited", "dddd00000004": "stop"}
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as home:
             st = os.path.join(home, ".agent-pm-kit")
             os.makedirs(st)
@@ -149,7 +210,7 @@ class Printed(unittest.TestCase):
                 json.dump({"oauthAccount": {"accountUuid": "uuid-work"}}, f)
             now = int(time.time())
             shift = lambda rs: [{**r, "t": r["t"] - NOW + now, "reset5": r["reset5"] - NOW + now, "reset": r["reset"] - NOW + now} for r in rs]
-            log = shift(rows(work)) + shift(rows("bbbb00000002", u5_hour_ago=86, used7=95)) + shift(rows("cccc00000003"))
+            log = shift(rows(work)) + shift(rows("bbbb00000002", u5_hour_ago=86, used7=95)) + shift(rows("cccc00000003")) + shift(rows("dddd00000004"))
             with open(os.path.join(st, "usage-log.jsonl"), "w", encoding="utf-8") as f:
                 f.writelines(json.dumps(r) + "\n" for r in sorted(log, key=lambda r: r["t"]))
             with open(os.path.join(st, "accounts.json"), "w", encoding="utf-8") as f:
@@ -162,13 +223,14 @@ class Printed(unittest.TestCase):
         p = subprocess.run(["node", "--input-type=module", "-e", js], cwd=ROOT, input=r.stdout, capture_output=True, text=True, encoding="utf-8", timeout=60)
         self.assertEqual(p.returncode, 0, p.stderr)
         got = json.loads(p.stdout)
-        self.assertEqual({k: v["mode"] for k, v in got.items()}, {work: "Hold5h", "bbbb00000002": "Sprint", "cccc00000003": "Sprint"}, r.stdout)
+        self.assertEqual({k: v["mode"] for k, v in got.items()}, {work: "Hold5h", "bbbb00000002": "Sprint", "cccc00000003": "Sprint", "dddd00000004": "Stop"}, r.stdout)
         # label: name + provider, provider only ("-" = no config dir holds the key), none at all; never guessed
-        self.assertEqual({k: v["label"] for k, v in got.items()}, {work: "work, prov_w", "bbbb00000002": "", "cccc00000003": "-, prov_c"}, r.stdout)
+        self.assertEqual({k: v["label"] for k, v in got.items()}, {work: "work, prov_w", "bbbb00000002": "", "cccc00000003": "-, prov_c", "dddd00000004": ""}, r.stdout)
         self.assertEqual(got[work]["st5"], "out")
         self.assertEqual(got[work]["use"], "5h 88% 7d 52%")
         self.assertIn("burn; table Savings: ", r.stdout)  # bbbb00000002: printed mode differs from the table row -> both named
         self.assertIn("unlimited; table Hold5h: ", r.stdout)
+        self.assertIn("stop; table Hold5h: ", r.stdout)  # dddd00000004: stop on the table's Hold5h row
 
 
 if __name__ == "__main__":

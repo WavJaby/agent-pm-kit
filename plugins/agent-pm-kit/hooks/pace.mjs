@@ -135,16 +135,17 @@ export function safeConfigState(now) {
 export function diff(old, cur) {
   const out = [];
   if (old.key !== undefined && cur.key !== undefined && old.key !== cur.key) out.push(`CHANGE config: ${cur.cfg || "every value is the default, no account policy"}`);
-  // The stored state is the one truth (readers: time rule only). An override ends by its time, or -- tied to the 7 d window (burn / unlimited set without an end, --reset-at) -- when the sampler removes it from accounts.json at a window reset (quota_lib.end_at_window_reset).
+  // The stored state is the one truth (readers: time rule only). An override ends by its time, or -- tied to the 7 d window (burn / unlimited / stop set without an end, --reset-at) -- when the sampler removes it from accounts.json at a window reset, or for stop ("even") at its even rate (quota_lib.end_at_window_reset, end_at_even_rate).
   // ! a removal by config.py before the end reads the same as the sampler's; config.py's own output and the CHANGE config line name it.
   for (const [name, o] of Object.entries(old.ovr ?? {})) {
     const reset = name.startsWith("reset-at:");
     const byTime = o.until <= cur.t && cur.ovr?.[name]?.until !== o.until;
-    const byWindow = !byTime && !cur.ovr?.[name] && (reset || o.end === "7d_reset");
+    const byWindow = !byTime && !cur.ovr?.[name] && (reset || o.end === "7d_reset" || o.end === "even");
     if (!byWindow && !byTime) continue;
     const at = localWhen(byTime ? o.until : cur.t, cur.t), who = reset ? name.slice("reset-at:".length) : name;
     if (reset) out.push(`CHANGE ${who}: early 7d reset ${byTime ? `time ${at} passed` : `seen at ${at}`} -> reset-at cleared, pacing to the provider's reset`);
     else if (o.end === "7d_reset") out.push(`CHANGE ${who}: 7d reset at ${at} -> policy ${o.policy} ended, now pace`);
+    else if (o.end === "even") out.push(`CHANGE ${who}: even rate or 7d reset at ${at} -> policy ${o.policy} ended, now pace`);
     else out.push(`CHANGE ${who}: policy ${o.policy} expired at ${at} -> pace`);
   }
   for (const [id, o] of Object.entries(old.tmp ?? {})) {

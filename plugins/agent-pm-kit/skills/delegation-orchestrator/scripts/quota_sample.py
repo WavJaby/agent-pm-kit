@@ -10,7 +10,7 @@ Opt-in platforms (enabled callable false) are skipped and print 'off'.
 Scheduled every minute by tools/schedule.py: `node <state>/launch.mjs sample --write`, which runs this file through `uv run --no-project --quiet`; 3 min limit.
 
 Reads: the usage log (tail first, whole file only for a platform the tail lacks), the state file, accounts.json
-Window-reset end: after a Claude sampling, accounts.json is rewritten when an account's 7 d window reset ended a stored override (quota_lib.end_at_window_reset, the one writer of that rule; readers apply the time rule only).
+Window-reset end: after a Claude sampling, accounts.json is rewritten when a stored override ended at an account's 7 d window reset (quota_lib.end_at_window_reset) or stop's even rate (quota_lib.end_at_even_rate); one writer per rule, readers apply the time rule only.
 
 Writes: with --write, runs the samplers (they append rows to the log), stamps attempts in the state file and writes accounts.json on a window-reset end; default dry-run prints what is due and writes nothing
 Default: dry-run
@@ -162,19 +162,22 @@ def save_state(path, state):
     os.replace(tmp, path)
 
 
-def end_window_overrides(accounts, log):
-    """accounts.json: quota_lib.end_at_window_reset with each window-bound account's newest reading, under the file's lock. -> True when it rewrote the file.
+def end_window_overrides(accounts, log, now):
+    """accounts.json: quota_lib.end_at_window_reset and end_at_even_rate with each window-bound account's newest reading, under the file's lock. -> True when it rewrote the file.
     The log is read outside the lock: the readings do not depend on the file, and the lock holds only the read-modify-write."""
     entries = _paths.read_json(accounts).get("accounts")
     pending = [a for a, e in entries.items() if q.window_bound(e)] if isinstance(entries, dict) else []
     if not pending:
         return False
-    resets = q.latest_resets(pending, log)
-    if not resets:
+    latest = q.latest_7d(pending, log)
+    if not latest:
         return False
     with _paths.locked(accounts):
         obj = _paths.read_json(accounts)
-        if not isinstance(obj.get("accounts"), dict) or not q.end_at_window_reset(obj["accounts"], resets):
+        if not isinstance(obj.get("accounts"), dict):
+            return False
+        ended = [q.end_at_window_reset(obj["accounts"], latest), q.end_at_even_rate(obj["accounts"], latest, now)]  # both run: each rule ends its own overrides
+        if not any(ended):
             return False
         _paths.write_json(accounts, obj)
     return True
@@ -213,7 +216,7 @@ def sample(platforms, log, state_dir, write, now=None, out=print, accounts=_path
         rc |= code != 0
     if "claude" in names:
         try:
-            if end_window_overrides(accounts, log or q.LOG):
+            if end_window_overrides(accounts, log or q.LOG, now):
                 out("accounts: 7d window reset -> ended overrides / reset-at written")
         except (OSError, TimeoutError) as e:
             out(f"accounts: window-reset end not written: {e}")
@@ -292,9 +295,9 @@ def selftest():
             fake = [sys.executable, "-c", "import sys,json;open(sys.argv[1],'a').write(''.join(json.dumps(r)+'\\n' for r in json.load(open(sys.argv[2]))))"]
             fakes = PLATFORMS
             PLATFORMS = {"claude": dict(cadence_s=60, timeout_s=20, basis="t", argv=lambda lg: fake + [lg, rows])}
-            def pass_with(resets, t):
+            def pass_with(resets, t, used=1):
                 with open(rows, "w") as f:
-                    json.dump([{"t": t, "acct": a, "used7": 1, "reset": r} for a, r in resets.items()], f)
+                    json.dump([{"t": t, "acct": a, "used7": used, "reset": r} for a, r in resets.items()], f)
                 msgs = []
                 return sample(["claude"], wlog, ws, write=True, now=t, out=msgs.append, accounts=accts), msgs, _paths.read_json(accts)
             rc, msgs, got = pass_with({"burn": R + q.RESET_JITTER_S, "early": R, "perm": R}, now)  # same window (jitter): only the missing reset_ref is filled
@@ -305,6 +308,13 @@ def selftest():
             before = open(accts, encoding="utf-8").read()
             rc, msgs, got = pass_with({"burn": R2 + 7 * 86400}, now + 240)  # nothing window-bound left
             verdict("window end: nothing window-bound -> file untouched", rc == 0 and open(accts, encoding="utf-8").read() == before)
+            # stop's even end: 4 of 7 d elapsed = even share 57.1 %; used7 90 is ahead (kept), used7 40 is behind (dropped with its policy_until / policy_end)
+            stop = {"policy": "stop", "policy_until": R, "policy_end": "even"}
+            _paths.write_json(accts, {"accounts": {"stopper": dict(stop)}, "dirs": ["x"]})
+            rc, msgs, got = pass_with({"stopper": R}, now + 360, used=90)
+            verdict("stop even end: ahead +33 keeps the stop", rc == 0 and got["accounts"] == {"stopper": stop})
+            rc, msgs, got = pass_with({"stopper": R}, now + 480, used=40)
+            verdict("stop even end: ahead -17 drops it, and the empty entry with it", rc == 0 and "stopper" not in got["accounts"])
             PLATFORMS = fakes
             r = subprocess.run([sys.executable, os.path.abspath(__file__), "--platform", "nosuch"], capture_output=True, text=True)
             verdict("unknown platform refused (rc 2)", r.returncode == 2 and "unknown platform nosuch" in r.stderr)

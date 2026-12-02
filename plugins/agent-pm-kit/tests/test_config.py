@@ -163,7 +163,7 @@ class Cli(unittest.TestCase):
 
     def test_every_policy_name_accepted_unknown_exit_2(self):
         acct = self.login_work()
-        for pol in ("pace", "burn", "unlimited"):  # SKILL §2.1; quota_status.apply_policy handles each
+        for pol in ("pace", "burn", "unlimited", "stop"):  # SKILL §2.1; quota_status.apply_policy handles each
             self.assertEqual(self.cfg("accounts", "work", "--policy", pol, "--until", "").returncode, 0, pol)  # --until "": permanent, burn too
             self.assertEqual(self.accounts()[acct], {"policy": pol})
         self.assertEqual(self.cfg("accounts", "work", "--policy", "unlimited", "--for", "2h").returncode, 0)  # an override like the others
@@ -172,11 +172,11 @@ class Cli(unittest.TestCase):
         self.assertEqual(r.returncode, 2)
         self.assertIn("unlimited", r.stderr)  # the error lists the names
 
-    def write_log(self, acct, reset):
+    def write_log(self, acct, reset, used7=5):
         os.makedirs(os.path.join(self.home, ".agent-pm-kit"), exist_ok=True)
         with open(os.path.join(self.home, ".agent-pm-kit", "usage-log.jsonl"), "w", encoding="utf-8") as f:
             for t, r in ((time.time() - 7200, reset - 7 * 86400), (time.time() - 60, reset)):  # the latest reading's window is the one in force
-                f.write(json.dumps({"t": t, "acct": acct, "used5": 1, "reset5": t + 3600, "used7": 5, "reset": r}) + "\n")
+                f.write(json.dumps({"t": t, "acct": acct, "used5": 1, "reset5": t + 3600, "used7": used7, "reset": r}) + "\n")
 
     def test_burn_and_unlimited_without_end_stop_at_the_7d_reset(self):
         acct = self.login_work()
@@ -206,10 +206,42 @@ class Cli(unittest.TestCase):
         self.assertEqual(self.cfg("accounts", "work", "--policy", "burn").returncode, 0)
         self.assertNotIn("policy_end", self.accounts()[acct])
 
+    def test_stop_alone_ends_at_its_even_rate_or_the_7d_reset(self):
+        acct = self.login_work()
+        reset = int(time.time()) + 3 * 86400
+        self.write_log(acct, reset)
+        self.assertEqual(self.cfg("accounts", "work", "--policy", "stop").returncode, 0)
+        self.assertEqual(self.accounts()[acct], {"policy": "stop", "policy_until": reset, "policy_end": "even"})
+        self.assertIn("policy stop until ", self.cfg("accounts").stdout)
+        self.assertIn("(even rate or 7d reset)", self.cfg("accounts").stdout)
+        e = self.accounts()
+        self.assertEqual(q.policy_of(e, acct, reset - 1), "stop")  # in force until the file drops it or the reset
+        self.assertEqual(q.policy_of(e, acct, reset), "pace")  # twin: tests/test_config.mjs policyOf
+
+    def test_stop_with_for_or_until_is_a_plain_time_end(self):
+        acct = self.login_work()
+        self.write_log(acct, int(time.time()) + 3 * 86400)
+        self.assertEqual(self.cfg("accounts", "work", "--policy", "stop", "--for", "2h").returncode, 0)
+        self.assertEqual(set(self.accounts()[acct]), {"policy", "policy_until"})  # an explicit end: no even marker
+        self.assertEqual(self.cfg("accounts", "work", "--until", "").returncode, 0)  # the end goes: permanent
+        self.assertEqual(self.accounts()[acct], {"policy": "stop"})
+
+    def test_stop_ends_when_the_sampler_sees_used7_at_its_even_rate(self):
+        acct = self.login_work()
+        reset = int(time.time()) + 3 * 86400  # 4 of 7 d elapsed: even share 57.1 %
+        self.write_log(acct, reset, used7=90)
+        self.assertEqual(self.cfg("accounts", "work", "--policy", "stop").returncode, 0)
+        self.assertFalse(self.sampler_pass())  # ahead +33: stays
+        self.assertEqual(self.accounts()[acct]["policy_end"], "even")
+        self.write_log(acct, reset, used7=40)
+        self.assertTrue(self.sampler_pass())  # ahead -17: policy, policy_until, policy_end dropped; the empty entry goes
+        self.assertNotIn(acct, self.accounts())
+        self.assertIn("policy pace", self.cfg("accounts").stdout)
+
     def sampler_pass(self):
         """The sampler's write after a Claude sampling, on this temp HOME's files. -> True when it rewrote accounts.json."""
         st = os.path.join(self.home, ".agent-pm-kit")
-        return quota_sample.end_window_overrides(os.path.join(st, "accounts.json"), os.path.join(st, "usage-log.jsonl"))
+        return quota_sample.end_window_overrides(os.path.join(st, "accounts.json"), os.path.join(st, "usage-log.jsonl"), time.time())
 
     def test_burn_ends_early_when_the_window_resets_before_its_end(self):
         acct = self.login_work()

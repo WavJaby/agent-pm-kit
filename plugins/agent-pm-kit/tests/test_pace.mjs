@@ -114,6 +114,14 @@ test("diff: an override that ended at the 7d reset says so; any other end keeps 
   assert.deepEqual(diff({ ...old, t: t - 120 }, { t: t - 60, band: "", accts: {}, ovr: old.ovr }), []); // still live: nothing
 });
 
+test("diff: a stop override ended at its even rate or 7d reset says so, by the sampler or by its time", () => {
+  const t = 1_800_000_000;
+  const old = { t: t - 60, band: "", accts: {}, ovr: { work: { policy: "stop", until: t + 3600, end: "even" }, alt: { policy: "stop", until: t - 30, end: "even" } } };
+  const at = (s) => new Date(s * 1000).toTimeString().slice(0, 5);
+  assert.deepEqual(diff(old, { t, band: "", accts: {}, ovr: {} }), [`CHANGE work: even rate or 7d reset at ${at(t)} -> policy stop ended, now pace`, `CHANGE alt: even rate or 7d reset at ${at(t - 30)} -> policy stop ended, now pace`]);
+  assert.deepEqual(diff({ ...old, t: t - 120 }, { t: t - 60, band: "", accts: {}, ovr: old.ovr }), []); // still live: nothing
+});
+
 test("diff: the sampler removing a window-bound override before its end (7d window reset) is announced; a timed one removed early is not", () => {
   const t = 1_800_000_000, R = t + 3 * 86400;
   const ovr = { work: { policy: "burn", until: R, end: "7d_reset" }, "reset-at:alt": { until: R }, timed: { policy: "burn", until: R } };

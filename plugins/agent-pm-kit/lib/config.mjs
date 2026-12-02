@@ -114,7 +114,7 @@ export function accountPolicies() {
   return candidates().filter((c) => c.acct).map((c) => ({ name: c.name, acct: c.acct, ...(listed[c.acct] ?? {}) }));
 }
 
-/** Stored entry -> policy in force at now (epoch s): {policy}, or {policy, until} while an override is live (+ end: "7d_reset" when tools/config.py set it to the account's 7 d reset; the sampler removes it at an earlier window reset). policy_until at or before now, or not a number, reads pace: a burn must not persist on a bad end. */
+/** Stored entry -> policy in force at now (epoch s): {policy}, or {policy, until} while an override is live (+ end: "7d_reset" or "even" when tools/config.py set it to the account's 7 d reset; the sampler removes it at an earlier window reset, or for "even" at stop's even rate). policy_until at or before now, or not a number, reads pace: a burn must not persist on a bad end. */
 export const RETIRED = ["catch-up"]; // = quota_lib.RETIRED: read as pace, never written
 
 export function policyOf(entry = {}, now = nowS()) {
@@ -134,7 +134,7 @@ export function localWhen(ts, now = nowS()) {
 }
 
 /** Live overrides at now: {name: {policy, until, end?}} + live early resets {"reset-at:name": {until}} (config.py --reset-at). One that has passed or was removed is absent, so two of these maps differ by its end.
- * Time rule only: the end at a 7 d window reset is written into accounts.json by the sampler (quota_lib.end_at_window_reset). */
+ * Time rule only: the ends at a 7 d window reset or stop's even rate are written into accounts.json by the sampler (quota_lib.end_at_window_reset, end_at_even_rate). */
 export function activeOverrides(now = nowS()) {
   const listed = readJson(accountsFile()).accounts ?? {};
   const out = {};
@@ -162,7 +162,7 @@ export function configLine(now = nowS()) {
   const tmp = Object.entries(activeTemps(now)).map(([a, t]) => `${a.split(":")[1]}=${JSON.stringify(t.value)} until ${localWhen(t.until, now)}`);
   const accts = accountPolicies().map((a) => {
     const p = policyOf(a, now);
-    return [`${a.name} (${a.acct})`, p.policy, p.until !== undefined && `until ${localWhen(p.until, now)}${p.end === "7d_reset" ? " (7d reset)" : ""}`, live(a.reset_at, now) && `reset-at ${localWhen(a.reset_at, now)}`, a.plan && `plan ${a.plan}`, a.t3_provider && `provider ${a.t3_provider}`].filter(Boolean).join(" ");
+    return [`${a.name} (${a.acct})`, p.policy, p.until !== undefined && `until ${localWhen(p.until, now)}${({ "7d_reset": " (7d reset)", even: " (even rate or 7d reset)" })[p.end] ?? ""}`, live(a.reset_at, now) && `reset-at ${localWhen(a.reset_at, now)}`, a.plan && `plan ${a.plan}`, a.t3_provider && `provider ${a.t3_provider}`].filter(Boolean).join(" ");
   });
   const out = [];
   if (parts.length) out.push(`config (non-default): ${parts.join("; ")}`);

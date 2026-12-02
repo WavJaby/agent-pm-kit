@@ -56,6 +56,16 @@ def linear_pct(quota, reset, now):
         return None
     win = WINDOW_S[quota]
     return max(0.0, min(100.0, 100.0 * (now - (reset - win)) / win))
+
+
+def even_share(reset, now, reset_at=None):
+    """Even-pace share (%) of the 7 d window elapsed at now: measured to reset_at (an early reset in force) when given, else to the provider's reset (linear_pct). None without a reset to measure to."""
+    if reset_at is not None and reset is not None:
+        start = reset - WINDOW_S["7d"]
+        return max(0.0, min(100.0, 100.0 * (now - start) / max(reset_at - start, 1)))
+    return linear_pct("7d", reset, now)
+
+
 PLATFORMS = ("claude", "codex")  # spend-fit platforms (token/$ data): quota_fit --platform takes these; quota_series adds WINDOW_PLATFORMS
 WINDOW_PLATFORMS = ("antigravity",)  # per-window rows {group, window, used_pct, reset_t}; tokens from T3 turns (t3_usage), $ only for a model in T3_PRICE: outside PLATFORMS, quota_fit rejects them
 WINDOW_QUOTAS = {"5h": "5h", "weekly": "7d"}  # WINDOW_PLATFORMS window name -> QUOTAS key (load_meters)
@@ -404,7 +414,7 @@ def row_platform(r):
 
 
 POLICY_FILE = _paths.ACCOUNTS  # "accounts": {acct: {plan, policy, policy_until, policy_end, t3_provider, cfg, ...}}, owned by the orchestrator (SKILL.md §2.1)
-POLICIES = ("pace", "burn", "unlimited")  # SKILL.md §2.1, applied by quota_status.apply_policy; unlisted account = pace; tools/config.py accepts these
+POLICIES = ("pace", "burn", "unlimited", "stop")  # SKILL.md §2.1, applied by quota_status.apply_policy; unlisted account = pace; tools/config.py accepts these
 RETIRED = ("catch-up",)  # read as pace, never written: tools/config.py drops them on its next write; pace's Sprint row covers catch-up (tune mode.sprint_ratio)
 
 
@@ -425,7 +435,7 @@ def window_reset_since(ref_reset, latest_reset):
 
 
 def policy_of(pol, ac, now=None):
-    """The one reader of an account's policy in force: stored policy; pace when unlisted, retired or its override has expired. Time rule only: an end at a 7 d window reset is written into the file (end_at_window_reset).
+    """The one reader of an account's policy in force: stored policy; pace when unlisted, retired or its override has expired. Time rule only: the ends at a 7 d window reset and stop's even rate are written into the file (end_at_window_reset, end_at_even_rate).
     Read-only: config.py drops expired overrides on its next write."""
     e = pol.get(ac) or {}
     if policy_expired(e, now):
@@ -441,20 +451,20 @@ def reset_at_of(pol, ac, now=None):
 
 
 def window_bound(e):
-    """Entry holds a field that ends at its account's 7 d window reset: a policy_end 7d_reset override or a reset_at."""
-    return isinstance(e, dict) and (e.get("policy_end") == "7d_reset" or "reset_at" in e)
+    """Entry holds a field the sampler ends: a policy_end 7d_reset / even override (7 d window reset; even also its even rate), or a reset_at."""
+    return isinstance(e, dict) and (e.get("policy_end") in ("7d_reset", "even") or "reset_at" in e)
 
 
-def end_at_window_reset(entries, resets):
-    """The one writer of the 7 d window-reset end (quota_sample --write after each Claude sampling). entries = accounts.json "accounts", changed in place; resets = {acct: 7 d resets_at of its newest reading}.
-    Per account with a reading: a policy_end 7d_reset override whose window reset before policy_until -> dropped whole (policy too); a reset_at whose window reset after reset_ref -> dropped with reset_ref; a reset_at without reset_ref (set before any reading) -> reset_ref = that reading's reset.
+def end_at_window_reset(entries, latest):
+    """The one writer of the 7 d window-reset end (quota_sample --write after each Claude sampling). entries = accounts.json "accounts", changed in place; latest = latest_7d {acct: {used, reset}} of the newest reading.
+    Per account with a reading: a policy_end 7d_reset or even override whose window reset before policy_until -> dropped whole (policy too); a reset_at whose window reset after reset_ref -> dropped with reset_ref; a reset_at without reset_ref (set before any reading) -> reset_ref = that reading's reset.
     -> True when entries changed."""
     changed = False
     for acct in list(entries):
-        e, r = entries[acct], resets.get(acct)
+        e, r = entries[acct], (latest.get(acct) or {}).get("reset")
         if r is None or not window_bound(e):
             continue
-        if e.get("policy_end") == "7d_reset" and window_reset_since(e.get("policy_until"), r):
+        if e.get("policy_end") in ("7d_reset", "even") and window_reset_since(e.get("policy_until"), r):
             for k in ("policy", "policy_until", "policy_end"):
                 e.pop(k, None)
             changed = True
@@ -471,12 +481,38 @@ def end_at_window_reset(entries, resets):
     return changed
 
 
+def stop_even(pol, ac):
+    """Stop that ends at the even rate: policy_end "even" (tools/config.py --policy stop alone). Readers: stop until policy_until or until the file drops it; quota_status reads it as pace once ahead <= 0."""
+    e = pol.get(ac) or {}
+    return e.get("policy") == "stop" and e.get("policy_end") == "even"
+
+
+def end_at_even_rate(entries, latest, now):
+    """The one writer of stop's even-rate end (quota_sample --write, with end_at_window_reset). A stop with policy_end "even" -> policy, policy_until, policy_end dropped once used7 <= the even share of its newest reading (even_share, toward reset_at when in force: the ahead quota_status prints).
+    latest as end_at_window_reset; no reading or no reset ahead -> kept. -> True when entries changed."""
+    changed = False
+    for acct in list(entries):
+        e, rd = entries[acct], latest.get(acct) or {}
+        if not stop_even(entries, acct) or rd.get("used") is None or rd.get("reset") is None:
+            continue
+        share = even_share(rd["reset"], now, reset_at_of(entries, acct, now))
+        if share is None or rd["used"] > share:
+            continue
+        for k in ("policy", "policy_until", "policy_end"):
+            e.pop(k, None)
+        changed = True
+        if not e:
+            entries.pop(acct)
+    return changed
+
+
 TAIL_BYTES = 1 << 20  # ~1 MB of log = hours of rows at today's ~3 rows/min: holds every sampling account's newest row
 
 
-def latest_resets(accts, log=LOG, platform=DEFAULT_PLATFORM):
-    """-> {acct: 7 d resets_at of its newest valid reading} for accts; absent = no reading. Reads the log's last TAIL_BYTES, the whole log only when an account is missing there; {} without a log."""
+def latest_7d(accts, log=LOG, platform=DEFAULT_PLATFORM):
+    """-> {acct: {"used": 7 d used %, "reset": 7 d resets_at}} of its newest valid reading for accts (used None when that row lacks it); absent = no reading. Reads the log's last TAIL_BYTES, the whole log only when an account is missing there; {} without a log."""
     want, found = set(accts), {}
+    used_key, reset_key = QUOTAS["7d"]
 
     def scan(lines):
         for line in lines:
@@ -484,8 +520,8 @@ def latest_resets(accts, log=LOG, platform=DEFAULT_PLATFORM):
                 r = json.loads(line)
             except ValueError:
                 continue
-            if sample_ok(r) and row_platform(r) == platform and r.get("acct") in want and _num(r.get("reset")):
-                found[r["acct"]] = r["reset"]  # log is append-only in t order: the last one wins
+            if sample_ok(r) and row_platform(r) == platform and r.get("acct") in want and _num(r.get(reset_key)):
+                found[r["acct"]] = {"used": r.get(used_key) if _num(r.get(used_key)) else None, "reset": r[reset_key]}  # log is append-only in t order: the last one wins
 
     try:
         size = os.path.getsize(log)
