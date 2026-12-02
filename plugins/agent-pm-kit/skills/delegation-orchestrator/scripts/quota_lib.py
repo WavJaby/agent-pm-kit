@@ -1008,6 +1008,7 @@ def _intervals(rows, spend, quota, window, skipped, clock):
 
 # fit, boot_band, ratio_band: numerics in quota_numeric.py; their memo key is that file's sha256 and nothing else (not this module, not quota_report)
 fit = memo(quota_numeric.fit, code=(quota_numeric.__file__,))
+fit_by_hour = memo(quota_numeric.fit_by_hour, code=(quota_numeric.__file__,))
 boot_band = memo(quota_numeric.boot_band, code=(quota_numeric.__file__,))
 ratio_band = memo(quota_numeric.ratio_band, code=(quota_numeric.__file__,))
 
