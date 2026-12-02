@@ -5,6 +5,17 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 ## [Unreleased]
 
 ### Added
+None.
+
+### Fixed
+None.
+
+### Action needed
+None.
+
+## [0.1.12] - 2026-12-02
+
+### Added
 - Worker rules: an unavailable external resource -> one bounded retry, then hand back `blocked on <X>`; secret-like values masked when printing config or env files; links into another checkout count as writing outside scope; toolchain env vars or a second toolchain count as an install / host-settings change.
 - Several PMs on one repo: `docs/.project-docs` may list `<area> <owner>` lines and a session names itself with `Owner:` in its HANDOFF `## Now`; a new drift finding in another owner's area warns instead of blocking the Stop.
 - `lease.py` (delegation-orchestrator): take / release / show a lease on a shared resource (device, build host, port) under `~/.agent-pm-kit/leases/`; skill section "Several PM sessions on one repo or resource".
