@@ -514,6 +514,11 @@ def detected_plans():
     return {c["acct"]: canon_plan(c["tier"]) for c in _paths.account_entries() if c.get("acct") and c.get("tier")}
 
 
+def name_of(ac):
+    """acct -> account NAME (lib/account.mjs nameOf = tools/accounts.py list); None for a key no config dir holds (Codex, Antigravity group, logged out): never guessed."""
+    return next((c.get("name") for c in _paths.account_entries() if ac and c.get("acct") == ac), None)
+
+
 def plan_of(pol, ac):
     """The one plan resolver (badge, tabs, fits, quota_status): accounts.json "plan" when set, else the detected tier of ac; None = neither, so the account is never pooled."""
     return canon_plan((pol.get(ac) or {}).get("plan")) or detected_plans().get(ac)

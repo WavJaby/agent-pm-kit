@@ -4,7 +4,7 @@ Expected values are derived by hand from the fixture numbers (comments next to e
 Reads: skills/delegation-orchestrator/scripts/quota_status.py, hooks/pace.mjs (node)
 Default: read-only (temp HOME only)
 """
-import json, os, subprocess, sys, tempfile, time, unittest
+import hashlib, json, os, subprocess, sys, tempfile, time, unittest
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 SCRIPTS = os.path.join(ROOT, "skills", "delegation-orchestrator", "scripts")
@@ -139,17 +139,21 @@ class Printed(unittest.TestCase):
     """quota_status.py's real output under a temp HOME, read back by hooks/pace.mjs summarize(): the parser and the printer stay in step."""
 
     def test_pace_parser_reads_applied_mode_and_5h_forecast(self):
-        accts = {"aaaa00000001": "burn", "bbbb00000002": "burn", "cccc00000003": "unlimited"}
+        work = hashlib.sha256(b"uuid-work").hexdigest()[:12]  # lib/account.mjs key of ~/.claude-work -> NAME work
+        accts = {work: "burn", "bbbb00000002": "burn", "cccc00000003": "unlimited"}
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as home:
             st = os.path.join(home, ".agent-pm-kit")
             os.makedirs(st)
+            os.makedirs(os.path.join(home, ".claude-work"))
+            with open(os.path.join(home, ".claude-work", ".claude.json"), "w", encoding="utf-8") as f:
+                json.dump({"oauthAccount": {"accountUuid": "uuid-work"}}, f)
             now = int(time.time())
             shift = lambda rs: [{**r, "t": r["t"] - NOW + now, "reset5": r["reset5"] - NOW + now, "reset": r["reset"] - NOW + now} for r in rs]
-            log = shift(rows("aaaa00000001")) + shift(rows("bbbb00000002", u5_hour_ago=86, used7=95)) + shift(rows("cccc00000003"))
+            log = shift(rows(work)) + shift(rows("bbbb00000002", u5_hour_ago=86, used7=95)) + shift(rows("cccc00000003"))
             with open(os.path.join(st, "usage-log.jsonl"), "w", encoding="utf-8") as f:
                 f.writelines(json.dumps(r) + "\n" for r in sorted(log, key=lambda r: r["t"]))
             with open(os.path.join(st, "accounts.json"), "w", encoding="utf-8") as f:
-                json.dump({"accounts": {k: {"policy": p, "plan": "pro"} for k, p in accts.items()}}, f)
+                json.dump({"accounts": {k: {"policy": p, "plan": "pro", **({"t3_provider": "prov_w"} if k == work else {"t3_provider": "prov_c"} if k == "cccc00000003" else {})} for k, p in accts.items()}}, f)
             env = {k: v for k, v in os.environ.items() if k not in ("CLAUDE_CONFIG_DIR", "T3CODE_THREAD_ID")}
             env.update(HOME=home, USERPROFILE=home)
             r = subprocess.run([sys.executable, "-I", os.path.join(SCRIPTS, "quota_status.py")], env=env, capture_output=True, text=True, encoding="utf-8", timeout=120)
@@ -158,9 +162,11 @@ class Printed(unittest.TestCase):
         p = subprocess.run(["node", "--input-type=module", "-e", js], cwd=ROOT, input=r.stdout, capture_output=True, text=True, encoding="utf-8", timeout=60)
         self.assertEqual(p.returncode, 0, p.stderr)
         got = json.loads(p.stdout)
-        self.assertEqual({k: v["mode"] for k, v in got.items()}, {"aaaa00000001": "Hold5h", "bbbb00000002": "Sprint", "cccc00000003": "Sprint"}, r.stdout)
-        self.assertEqual(got["aaaa00000001"]["st5"], "out")
-        self.assertEqual(got["aaaa00000001"]["use"], "5h 88% 7d 52%")
+        self.assertEqual({k: v["mode"] for k, v in got.items()}, {work: "Hold5h", "bbbb00000002": "Sprint", "cccc00000003": "Sprint"}, r.stdout)
+        # label: name + provider, provider only ("-" = no config dir holds the key), none at all; never guessed
+        self.assertEqual({k: v["label"] for k, v in got.items()}, {work: "work, prov_w", "bbbb00000002": "", "cccc00000003": "-, prov_c"}, r.stdout)
+        self.assertEqual(got[work]["st5"], "out")
+        self.assertEqual(got[work]["use"], "5h 88% 7d 52%")
         self.assertIn("burn; table Savings: ", r.stdout)  # bbbb00000002: printed mode differs from the table row -> both named
         self.assertIn("unlimited; table Hold5h: ", r.stdout)
 

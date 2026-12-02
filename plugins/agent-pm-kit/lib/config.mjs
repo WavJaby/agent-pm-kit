@@ -108,10 +108,10 @@ export function changed(skill, now = nowS()) {
   return Object.keys(d).filter((k) => JSON.stringify(eff[k]) !== JSON.stringify(d[k].value)).map((k) => [k, eff[k], d[k].value]);
 }
 
-/** Every logged-in account: name (= tools/accounts.py NAME) + its accounts.json entry as stored; unlisted -> the name only. */
+/** Every logged-in account: name (= tools/accounts.py NAME), acct (12 hex) + its accounts.json entry as stored; unlisted -> name + acct only. */
 export function accountPolicies() {
   const listed = readJson(accountsFile()).accounts ?? {};
-  return candidates().filter((c) => c.acct).map((c) => ({ name: c.name, ...(listed[c.acct] ?? {}) }));
+  return candidates().filter((c) => c.acct).map((c) => ({ name: c.name, acct: c.acct, ...(listed[c.acct] ?? {}) }));
 }
 
 /** Stored entry -> policy in force at now (epoch s): {policy}, or {policy, until} while an override is live (+ end: "7d_reset" when tools/config.py set it to the account's 7 d reset; the sampler removes it at an earlier window reset). policy_until at or before now, or not a number, reads pace: a burn must not persist on a bad end. */
@@ -147,9 +147,9 @@ export function activeOverrides(now = nowS()) {
   return out;
 }
 
-/** The stored user state the pace hook compares: the raw user config files + the raw account entries. An expiry is not stored, so it does not move this key; reset_ref is the sampler's bookkeeping (never shown), so its fill does not either. */
+/** The stored user state the pace hook compares: the raw user config files + the raw account entries. An expiry is not stored, so it does not move this key; acct is shown, not stored; reset_ref is the sampler's bookkeeping (never shown), so its fill does not either. */
 export function storedKey() {
-  return JSON.stringify({ config: skills().map((s) => [s, readJson(userFile(s))]), accounts: accountPolicies().map(({ reset_ref, ...a }) => a) });
+  return JSON.stringify({ config: skills().map((s) => [s, readJson(userFile(s))]), accounts: accountPolicies().map(({ reset_ref, acct, ...a }) => a) });
 }
 
 /** One line for the PM: non-default config values + each account's policy in force at now (`burn until 17:30`); "" when every value is default and no account is logged in. */
@@ -162,7 +162,7 @@ export function configLine(now = nowS()) {
   const tmp = Object.entries(activeTemps(now)).map(([a, t]) => `${a.split(":")[1]}=${JSON.stringify(t.value)} until ${localWhen(t.until, now)}`);
   const accts = accountPolicies().map((a) => {
     const p = policyOf(a, now);
-    return [a.name, p.policy, p.until !== undefined && `until ${localWhen(p.until, now)}${p.end === "7d_reset" ? " (7d reset)" : ""}`, live(a.reset_at, now) && `reset-at ${localWhen(a.reset_at, now)}`, a.plan && `plan ${a.plan}`, a.t3_provider && `provider ${a.t3_provider}`].filter(Boolean).join(" ");
+    return [`${a.name} (${a.acct})`, p.policy, p.until !== undefined && `until ${localWhen(p.until, now)}${p.end === "7d_reset" ? " (7d reset)" : ""}`, live(a.reset_at, now) && `reset-at ${localWhen(a.reset_at, now)}`, a.plan && `plan ${a.plan}`, a.t3_provider && `provider ${a.t3_provider}`].filter(Boolean).join(" ");
   });
   const out = [];
   if (parts.length) out.push(`config (non-default): ${parts.join("; ")}`);

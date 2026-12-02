@@ -37,7 +37,7 @@ test("session-note PM: no line while every value is default and no account is lo
   write(".agent-pm-kit/accounts.json", { accounts: { [key("uuid-work")]: { policy: "burn", plan: "max5x", t3_provider: "p1" } } });
   const line = note().split("\n")[2];
   assert.equal(line, `config (non-default): ${SKILL} mode.savings_ratio=1.5 (default ${D["mode.savings_ratio"].value}). ` +
-    "account policies: default pace; work burn plan max5x provider p1. Change with tools/config.py set|accounts.");
+    `account policies: default (${key("uuid-default")}) pace; work (${key("uuid-work")}) burn plan max5x provider p1. Change with tools/config.py set|accounts.`);
 }));
 
 test("session-note Worker: cap line for the session's family; a family override keeps default's other sub-keys; off -> no cap line", () => withHome(({ home, run, write }) => {
@@ -88,9 +88,9 @@ test("configLine + safeConfigState: each account's policy in force at now; a liv
   } });
   inHome(home, () => {
     const noon = at(2026, 12, 1, 12, 0);
-    assert.equal(configLine(noon), "account policies: old pace; work burn until 17:30 plan max5x. Change with tools/config.py set|accounts.");
+    assert.equal(configLine(noon), `account policies: old (${key("uuid-old")}) pace; work (${key("uuid-work")}) burn until 17:30 plan max5x. Change with tools/config.py set|accounts.`);
     assert.deepEqual(activeOverrides(noon), { work: { policy: "burn", until: at(2026, 12, 1, 17, 30) } });
-    assert.equal(configLine(at(2026, 12, 1, 18, 0)), "account policies: old pace; work pace plan max5x. Change with tools/config.py set|accounts.");
+    assert.equal(configLine(at(2026, 12, 1, 18, 0)), `account policies: old (${key("uuid-old")}) pace; work (${key("uuid-work")}) pace plan max5x. Change with tools/config.py set|accounts.`);
     // a swallowed error here would silence the expiry line: the state must carry all three parts
     const state = safeConfigState(noon);
     assert.equal(state.cfg, configLine(noon));
@@ -104,7 +104,7 @@ test("configLine + activeOverrides: a retired catch-up reads pace; a live --rese
   write(".agent-pm-kit/accounts.json", { accounts: { [key("uuid-work")]: { policy: "catch-up", reset_at: at(2026, 12, 1, 17, 30), reset_ref: at(2026, 12, 3, 9, 0) } } });
   inHome(home, () => {
     const noon = at(2026, 12, 1, 12, 0);
-    assert.equal(configLine(noon), "account policies: work pace reset-at 17:30. Change with tools/config.py set|accounts.");
+    assert.equal(configLine(noon), `account policies: work (${key("uuid-work")}) pace reset-at 17:30. Change with tools/config.py set|accounts.`);
     assert.deepEqual(activeOverrides(noon), { "reset-at:work": { until: at(2026, 12, 1, 17, 30) } });
     assert.deepEqual(activeOverrides(at(2026, 12, 1, 18, 0)), {});
     const k = storedKey();

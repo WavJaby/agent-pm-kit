@@ -80,7 +80,7 @@ function run(script, args) {
   });
 }
 
-/** {ctx, band, accts: {acct: {mode, use, ahead, ratio, fc5, st5, fc7, st7, stale}}} from the two tools' text (formats: their --help). mode = quota_status's policy-applied mode, whatever its name; st5 / st7 = a forecast's state code, fc5 / fc7 its text. Pure. */
+/** {ctx, band, accts: {acct: {label, mode, use, ahead, ratio, fc5, st5, fc7, st7, stale}}} from the two tools' text (formats: their --help). mode = quota_status's policy-applied mode, whatever its name; st5 / st7 = a forecast's state code, fc5 / fc7 its text. Pure. */
 export function summarize(ctxText, quotaText) {
   const parent = ctxText.split("\n").find((l) => l.startsWith("parent ")) ?? "";
   const ctx = parent.match(/ctx (\S+)/)?.[1];
@@ -88,13 +88,13 @@ export function summarize(ctxText, quotaText) {
   const accts = {};
   let cur;
   for (const l of quotaText.split("\n")) {
-    // account = quota_status's full key (12 hex) or `?` for one without a key: a prefix would merge two accounts that share it. Mode = any word: the row names live in quota_status only
+    // account = quota_status's full key (12 hex) or `?` for one without a key: a prefix would merge two accounts that share it. label = its optional "[name, t3_provider]", kept verbatim. Mode = any word: the row names live in quota_status only
     // numbers only from after "policy <p>: ": the reason in parentheses may repeat them ("Stop (used5 100 used7 70)", "table Savings: ratio 12.45") and read as "70)" or the table's ratio
-    const h = l.match(/^(\S+) (\w+) \(.*? policy (\S+): used5 (\S+) used7 (\S+)(.*)$/);
+    const h = l.match(/^(\S+)(?: \[([^\]]*)\])? (\w+) \(.*? policy (\S+): used5 (\S+) used7 (\S+)(.*)$/);
     if (h) {
-      const tail = h[6];
+      const tail = h[7];
       const num = (k) => tail.match(new RegExp(` ${k} ([^\\s;]+)`))?.[1] ?? "-"; // " ratio " never matches ratio5
-      cur = accts[h[1]] = { mode: h[2], use: `5h ${h[4]}% 7d ${h[5]}%`, ahead: num("ahead"), ratio: num("ratio"), fc5: "", st5: "", fc7: "", st7: "", stale: /stale/i.test(l) };
+      cur = accts[h[1]] = { label: h[2] ?? "", mode: h[3], use: `5h ${h[5]}% 7d ${h[6]}%`, ahead: num("ahead"), ratio: num("ratio"), fc5: "", st5: "", fc7: "", st7: "", stale: /stale/i.test(l) };
       continue;
     }
     const f = l.match(/^\s+forecast (5h|7d) (\w+): (.*)$/);
@@ -102,6 +102,11 @@ export function summarize(ctxText, quotaText) {
   }
   // no band part on a parent line = bands "off" for this family: band "" (line() drops it)
   return { ctx: ctx ?? "?", band: band ?? (ctx ? "" : "context_usage gave no parent line"), accts };
+}
+
+/** Account as routing names it: hash + quota_status's [name, t3_provider] label when it printed one. */
+function who(id, x) {
+  return x?.label ? `${id} [${x.label}]` : id;
 }
 
 /** True when window w's forecast runs out or is used up (OUT_STATES). */
@@ -116,7 +121,7 @@ export function line(s) {
   for (const [id, x] of Object.entries(s.accts)) {
     const act = QUIET.has(x.mode) ? [] : [ACTIONS[x.mode]?.(x) ?? `apply skill agent-pm-kit:delegation-orchestrator §2 row ${x.mode}`];
     if (x.stale) act.push(`reading older than ${s.stale_min ?? "pace.stale_min"} min: check the usage-sample task before pacing on it`);
-    if (act.length) items.push(`${id} ${x.mode} ${x.use}${fc(x, "5")}${fc(x, "7")}: ${act.join("; ")}`);
+    if (act.length) items.push(`${who(id, x)} ${x.mode} ${x.use}${fc(x, "5")}${fc(x, "7")}: ${act.join("; ")}`);
   }
   return items.length ? ["pace: action needed", ...items.map((i) => `- ${i}`)].join("\n") : "";
 }
@@ -149,9 +154,9 @@ export function diff(old, cur) {
   for (const [id, x] of Object.entries(cur.accts)) {
     const o = old.accts?.[id];
     if (!o) continue;
-    if (o.mode !== x.mode) out.push(`CHANGE ${id} mode ${o.mode} -> ${x.mode}: apply skill agent-pm-kit:delegation-orchestrator §2 row ${x.mode} to new workers on this account`);
-    if (runsOut(o) !== runsOut(x)) out.push(`CHANGE ${id} 7d forecast: ${x.fc7}`);
-    if (!o.stale && x.stale) out.push(`CHANGE ${id} quota reading older than ${cur.stale_min} min: check the usage-sample task before pacing on it`);
+    if (o.mode !== x.mode) out.push(`CHANGE ${who(id, x)} mode ${o.mode} -> ${x.mode}: apply skill agent-pm-kit:delegation-orchestrator §2 row ${x.mode} to new workers on this account`);
+    if (runsOut(o) !== runsOut(x)) out.push(`CHANGE ${who(id, x)} 7d forecast: ${x.fc7}`);
+    if (!o.stale && x.stale) out.push(`CHANGE ${who(id, x)} quota reading older than ${cur.stale_min} min: check the usage-sample task before pacing on it`);
   }
   return out;
 }

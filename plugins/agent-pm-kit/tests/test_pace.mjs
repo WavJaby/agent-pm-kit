@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { diff, line, summarize } from "../hooks/pace.mjs";
 import { SID, hook, withHome } from "./harness.mjs";
 
-// context_usage.py --state parent line (its format: parent <sid> ctx <N>K (written <age> ago) band: <rule>) and quota_status.py account lines (<acct key, 12 hex, or ?> <mode> ... used5 N used7 N; indented "forecast <5h|7d> <state>: <text>" line).
+// context_usage.py --state parent line (its format: parent <sid> ctx <N>K (written <age> ago) band: <rule>) and quota_status.py account lines (<acct key, 12 hex, or ?> [optional [name, t3_provider] label] <mode> ... used5 N used7 N; indented "forecast <5h|7d> <state>: <text>" line).
 const CTX = `parent ${SID} ctx 45K (written 2 min ago) band: under 50 % (fixture rule)\nchild none written in the window`;
 const QUOTA = [
   "0123ab Normal (fixture) plan Max policy x: used5 12 used7 34 linear 1.0 ahead -0.5",
@@ -21,9 +21,30 @@ test("summarize: ctx, band, one entry per account with its 7d forecast and stale
   const s = summarize(CTX, QUOTA);
   assert.equal(s.ctx, "45K");
   assert.equal(s.band, "under 50 % (fixture rule)");
-  assert.deepEqual(s.accts["0123ab"], { mode: "Normal", use: "5h 12% 7d 34%", ahead: "-0.5", ratio: "-", fc5: "", st5: "", fc7: "lasts to the reset (about 80% then)", st7: "lasts", stale: false });
-  assert.deepEqual(s.accts["4567cd"], { mode: "Stop", use: "5h 100% 7d 80%", ahead: "+1.0", ratio: "-", fc5: "", st5: "", fc7: "", st7: "", stale: true });
+  assert.deepEqual(s.accts["0123ab"], { label: "", mode: "Normal", use: "5h 12% 7d 34%", ahead: "-0.5", ratio: "-", fc5: "", st5: "", fc7: "lasts to the reset (about 80% then)", st7: "lasts", stale: false });
+  assert.deepEqual(s.accts["4567cd"], { label: "", mode: "Stop", use: "5h 100% 7d 80%", ahead: "+1.0", ratio: "-", fc5: "", st5: "", fc7: "", st7: "", stale: true });
   assert.deepEqual(summarize("", ""), { ctx: "?", band: "context_usage gave no parent line", accts: {} });
+});
+
+test("summarize + line + diff: the [name, t3_provider] label stays beside the hash; a line without one reads as before", () => {
+  const q = [
+    "eeee00000005 [alt, claudeAgent_alt] Sprint (burn; table Savings: ratio 2.00) plan max5x policy burn: used5 3 used7 40 linear 30.0 ahead +10.0; rate 1.00 need 0.50 %/h ratio 2.00",
+    "bbbb00000002 [work] Stop (used5 100) plan pro policy pace: used5 100 used7 50 linear 1.0 ahead +1.0",
+    "cccc00000003 [-, codexAgent] Stop (used5 100) plan pro policy pace: used5 100 used7 50 linear 1.0 ahead +1.0",
+    "dddd00000004 Stop (used5 100) plan pro policy pace: used5 100 used7 50 linear 1.0 ahead +1.0",
+  ].join("\n");
+  const quiet = CTX.replace("under 50 % (fixture rule)", "normal");
+  const s = summarize(quiet, q);
+  assert.deepEqual(Object.fromEntries(Object.entries(s.accts).map(([k, x]) => [k, [x.label, x.mode, x.ratio]])), {
+    "eeee00000005": ["alt, claudeAgent_alt", "Sprint", "2.00"],
+    bbbb00000002: ["work", "Stop", "-"],
+    cccc00000003: ["-, codexAgent", "Stop", "-"],
+    dddd00000004: ["", "Stop", "-"],
+  });
+  assert.deepEqual(line(s).split("\n").slice(1).map((l) => l.split(" 5h ")[0]), [
+    "- eeee00000005 [alt, claudeAgent_alt] Sprint", "- bbbb00000002 [work] Stop", "- cccc00000003 [-, codexAgent] Stop", "- dddd00000004 Stop"]);
+  assert.deepEqual(diff(s, summarize(quiet, q.replace("] Sprint (", "] Normal ("))).filter((l) => l.includes(" mode ")).map((l) => l.split(":")[0]),
+    ["CHANGE eeee00000005 [alt, claudeAgent_alt] mode Sprint -> Normal"]);
 });
 
 test("summarize: full account keys sharing a 6-char prefix stay apart; an unkeyed `?` account keeps its own forecast (#7)", () => {

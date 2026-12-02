@@ -15,10 +15,11 @@ Reads <state>/usage-log.jsonl (the sampler writes it every minute) and accounts.
             keep (no 7 d rate yet, |ahead| < mode.ahead_max_pts), Normal. Thresholds = config keys mode.* (tools/config.py show).
   reset_at = the manager's early 7 d reset (tools/config.py accounts --reset-at): while in force, need, ratio, linear and ahead count toward it (linear over the provider window's start .. reset_at); gone once it passes (its end at a window reset: the sampler removes it from accounts.json).
   mode    = table with the policy applied (§2.1): pace = table; burn = Sprint unless Stop or Hold5h; unlimited = Sprint unless Stop (Hold5h ignored). Unknown or retired policy (catch-up) = pace; a stored retired policy prints a "note" line.
-  line    = "<acct> <mode> (<why>) plan P policy P: ..."; mode differs from table -> why = "<policy>; table <row>: <its why>". The first two tokens are what the pace hook reads.
+  line    = "<acct> [<name>, <t3_provider>] <mode> (<why>) plan P policy P: ..."; mode differs from table -> why = "<policy>; table <row>: <its why>". acct + mode are what the pace hook reads.
+  label   = account NAME (tools/accounts.py list) + accounts.json t3_provider, the two names routing uses beside the hash; an unknown one is left out ("[name]", "[-, provider]"), no label when both are.
   The end-of-week burst (§2.1) is not applied here.
   price   = scarcity of the budget for route.py: max(ratio, ratio5) with the policy applied: burn / unlimited -> 0; applied mode Savings -> at least mode.savings_ratio (same row for every platform and group); none = no rate in either window (route.py reads it as 1, on pace). gate = Stop / Hold5h (applied mode) or a stale reading: no price, the budget's candidates are dropped.
-  --json  = one object per account and quota group of every platform (or --platform's only): the figures above + platform, acct, policy, plan, price, gate, age_min, stale, t3_provider.
+  --json  = one object per account and quota group of every platform (or --platform's only): the figures above + platform, acct, name, policy, plan, price, gate, age_min, stale, t3_provider.
   forecast lines: "  forecast <5h|7d> <state>: <verdict>"; state = quota_report.meter_state code (unstarted | expired | full | short | idle | lasts | out), the field a reader keys on; verdict = quota_report text, English.
 Exit 1 when no account has a reading.
 
@@ -124,7 +125,7 @@ def stale_default(platform):
 
 
 def statuses(platform, now, stale=None, cfg=None, log=None):
-    """-> one dict per account (antigravity: per quota group) of platform with a 7 d reading: account() figures + platform, acct, policy, plan, price, gate, age_min, stale, t3_provider, fc."""
+    """-> one dict per account (antigravity: per quota group) of platform with a 7 d reading: account() figures + platform, acct, name, policy, plan, price, gate, age_min, stale, t3_provider, fc."""
     stale = stale_default(platform) if stale is None else stale
     log = log or q.LOG
     if not os.path.exists(log):  # no sampler yet: no reading
@@ -146,17 +147,24 @@ def statuses(platform, now, stale=None, cfg=None, log=None):
         pr, gate = price(s, policy, cfg)
         if gate is None and age > stale:
             gate = f"stale reading {age:.0f} min"
-        out.append({**s, "platform": platform, "acct": ac, "policy": policy, "plan": q.plan_of(pol, ac), "price": pr, "gate": gate, "age_min": round(age, 1),
+        out.append({**s, "platform": platform, "acct": ac, "name": q.name_of(ac), "policy": policy, "plan": q.plan_of(pol, ac), "price": pr, "gate": gate, "age_min": round(age, 1),
                     "stale": age > stale, "t3_provider": (pol.get(ac) or {}).get("t3_provider"), "fc": fc,
                     "reset_at": ra, "retired": stored if stored in q.RETIRED else None})
     return out
+
+
+def label(s):
+    """" [name, provider]" beside the hash; unknown parts left out (never guessed), "" when both are."""
+    if s["t3_provider"]:
+        return f" [{s['name'] or '-'}, {s['t3_provider']}]"
+    return f" [{s['name']}]" if s["name"] else ""
 
 
 def print_text(sts, now):
     n = lambda v, p=1: "-" if v is None else f"{v:.{p}f}"  # noqa: E731
     for s in sts:
         ac, fc = s["acct"], s["fc"]
-        print(f"{ac or '?'} {s['mode']} ({s['why']}) plan {s['plan'] or 'unknown'} policy {s['policy']}: used5 {'-' if s['used5'] is None else s['used5']} used7 {s['used7']} linear {n(s['linear'])} ahead {'-' if s['ahead'] is None else format(s['ahead'], '+.1f')}; "
+        print(f"{ac or '?'}{label(s)} {s['mode']} ({s['why']}) plan {s['plan'] or 'unknown'} policy {s['policy']}: used5 {'-' if s['used5'] is None else s['used5']} used7 {s['used7']} linear {n(s['linear'])} ahead {'-' if s['ahead'] is None else format(s['ahead'], '+.1f')}; "
               f"rate {n(s['rate'], 2)} need {n(s['need'], 2)} %/h ratio {n(s['ratio'], 2)}; 7d reset in {n(s['left'])} h; "
               f"rate5 {n(s['rate5'], 2)} need5 {n(s['need5'], 2)} %/h ratio5 {n(s['ratio5'], 2)}; 5h reset in {n(s['left5'])} h"
               + (f"; reset_at {datetime.fromtimestamp(s['reset_at']):%m-%d %H:%M}" if s["reset_at"] else "")
@@ -168,8 +176,6 @@ def print_text(sts, now):
                 f = fc[qq]
                 at = f" ({datetime.fromtimestamp(f['out']):%m-%d %H:%M})" if f["status"] == "out" else ""
                 print(f"  forecast {qq} {qr.meter_state(f, now)}: {qr.fc_verdict(f, now)}{at}")
-        if s["t3_provider"]:
-            print(f"  t3_provider {s['t3_provider']}")
 
 
 def main():
