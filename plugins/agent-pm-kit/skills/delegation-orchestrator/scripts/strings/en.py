@@ -99,7 +99,7 @@ T = {
     "aria_fit5": "5-hour quota %/$ per model", "aria_fit7": "7-day quota %/$ per model", "aria_tok": "{fam} %/MTok per token type",
     "aria_sess": "API-equivalent spend per conversation (top ones)",
     "samples_tbl": "Table: samples ({n} rows, 1 in 10)", "th_time": "Time",
-    "tbl": "Table: per conversation ({n} rows)", "th_hour": "Hour",
+    "tbl": "Table: per conversation ({n} rows)", "ptask_open": "Table: per task ({n} rows)", "th_hour": "Hour",
     "h_fit": "API-equivalent spend per 1% of quota ($/%), per model",
     "fit_cap": "The fit is still done in %/$ (robust regression of each interval's quota rise on per-model spend) and shown inverted, $/% = 1/w, band 1/p90..1/p10; a smaller value = less local spend per 1% of quota (e.g. another client is using it too). Point = fitted value, bar = bootstrap 10-90 %. 5h and 7d have separate scales.",
     "fit_note": "Huber IRLS (c = {c:g}, scale = 1.4826 MAD, floored at the &#177;1 % rounding error sd {sd:.2f}); bootstrap over the robust fit.",

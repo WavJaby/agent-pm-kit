@@ -49,7 +49,8 @@ UPLOT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "vendor", "
 STALE_IMPORT_S = 1800
 PCT_HEADROOM = 0.1  # 10 % air above the series max so the top step is not glued to the frame
 HOURLY_YMAX_Q = 0.95  # hourly $/% row axis = this quantile (nearest rank) of the in-range drawn values (points + trend, both accounts); values above it are off scale (top edge, marked, real value in the tooltip). Rule, not measured on a fixed set: a 7 d row had q95 35.8 vs max 4711 (one near-zero trend spike, which set the old axis to $10000); a single hour is 1 of ~1000 values
-DETAIL_OPEN = {"chart": True, "history": False, "reference": False}  # THE folding rule: data tables take no <details> (table(kind="data")); long history lists sit in details "history" (closed, row count in the summary; table(kind="history")); method / notes prose in "reference" (closed); charts in "chart" (open); quota_report_check.table_check + details_check enforce it
+BOUNDED, GROWING = "bounded", "growing"  # table row count: fixed set (models, accounts, windows, kinds) | grows with time or use (hours, intervals, sessions, tasks, conversations, samples, excluded stretches)
+DETAIL_OPEN = {"chart": True, "growing": False, "reference": False}  # THE folding rule (table_block): a growing table sits in details "growing" (closed, row count in the summary); a bounded table sits in no details; method / notes prose in "reference" (closed); charts in "chart" (open); quota_report_check.table_check + details_check enforce it
 RESET_PAD = 0.02  # a group's right edge lies past its latest point (now, a projection end, any account's reset) by this fraction of the span from the left edge to that point (~ share of the plot width): a reset stays off the border
 W, H, PAD_L, PAD_R, PAD_T, PAD_B = 720, 220, 52, 16, 14, 34  # W: server-drawn charts (fits, sessions); script charts take their card's width (>= MIN_CHART_W) and these H / PAD
 MIN_CHART_W = 420  # px: below this an hour bar or a time label no longer fits; the card grid wraps to one column first
@@ -535,18 +536,21 @@ class Raw(str):
     """Pre-built HTML cell or header: table() leaves it unescaped."""
 
 
-def table(head, rows, cls="", kind="data"):
-    """kind -> data-class on the <table>: "data" = bounded rows, shown directly, never inside a <details>; "history" = a long list, only inside details "history" (see DETAIL_OPEN)."""
-    if kind not in ("data", "history"):
-        raise ValueError(f"table kind {kind!r} not data/history")
+def table(head, rows, cls="", growing=None, lead=""):
+    """growing=None: bounded row set (models, accounts, windows, kinds), shown in place. growing=<summary key> (e.g. "tbl"): row count grows with time or use, folded by table_block; the key formats n=len(rows). lead: HTML before the table, in the same block (the list's caption)."""
     cell_html = lambda c: str(c) if isinstance(c, Raw) else esc(str(c))
     th = "".join(f"<th>{cell_html(h)}</th>" for h in head)
     tr = "".join("<tr>" + "".join(f"<td>{cell_html(c)}</td>" for c in r) + "</tr>" for r in rows)
-    return f'<table class="{cls}" data-class="{kind}"><thead><tr>{th}</tr></thead><tbody>{tr}</tbody></table>'
+    return table_block(f'<table class="{cls}" data-class="{BOUNDED if growing is None else GROWING}"><thead><tr>{th}</tr></thead><tbody>{tr}</tbody></table>', len(rows), growing, lead)
+
+
+def table_block(markup, n, growing=None, lead=""):
+    """THE folding rule; every table goes through it (table, conv_table). Bounded -> lead + markup in place; growing -> closed details "growing" with summary t(growing, n=n), so the row count is always shown. markup = one <table> carrying its data-class."""
+    return lead + markup if growing is None else details(t(growing, n=n), lead + markup, GROWING)
 
 
 def details(summary, inner, cls):
-    """Collapsible block of class cls (DETAIL_OPEN: default open state; the toggle stays). data-class = the checker's anchor. Charts inside a closed block are not measured: no chart in a "history" or "reference" block."""
+    """Collapsible block of class cls (DETAIL_OPEN: default open state; the toggle stays). data-class = the checker's anchor. Charts inside a closed block are not measured: no chart in a "growing" or "reference" block."""
     if cls not in DETAIL_OPEN:
         raise ValueError(f"details class {cls!r} not in DETAIL_OPEN")
     return f'<details data-class="{cls}"{" open" if DETAIL_OPEN[cls] else ""}><summary>{esc(summary)}</summary>{inner}</details>'
@@ -814,7 +818,7 @@ def forecast_html(fcs, multi, rates, now_t=0, platform=q.DEFAULT_PLATFORM):
         rows.append(f'<tr class="fc {cls}" data-status="{st}" data-platform="{platform}" {attrs}>' + "".join(f"<td>{c}</td>" for c in (
             *([icon(*meter_icons(platform, f["acct"] or "")) + esc(f["acct"] or "?")] if multi else []), f["quota"], pct_used(f["used"]), rate, tm(f["out"]) if st == "out" else "–", tm(f["reset"]), verdict)) + "</tr>")
     head = "".join(f"<th>{h}</th>" for h in (T["th_fc"] if multi else T["th_fc"][1:]))
-    return f'<table class="fc" data-class="data"><thead><tr>{head}</tr></thead><tbody>{"".join(rows)}</tbody></table><p class="muted">{t("fc_cap" if platform in q.PLATFORMS else "fc_cap_win", r5=rates["5h"] / 3600, r7=rates["7d"] / 3600)}</p>'
+    return f'<table class="fc" data-class="{BOUNDED}"><thead><tr>{head}</tr></thead><tbody>{"".join(rows)}</tbody></table><p class="muted">{t("fc_cap" if platform in q.PLATFORMS else "fc_cap_win", r5=rates["5h"] / 3600, r7=rates["7d"] / 3600)}</p>'
 
 
 # --- one page: a tab per pool + All, the same fixed section list in every tab; what a tab lacks is an explicit empty state (cannot / few), never a missing block ---
@@ -1223,7 +1227,7 @@ def model_table_item(v, env):
 
 
 def model_hours_item(v, env):
-    """Per hour and model: priced $ (history table; the hour's estimate per model is the sec-stack estimate chart, so these cells carry no estimate of their own)."""
+    """Per hour and model: priced $ (growing table; the hour's estimate per model is the sec-stack estimate chart, so these cells carry no estimate of their own)."""
     p, fams = v["platform"], [m for m, _ in v["hues"]]
     usd = collections.defaultdict(lambda: collections.defaultdict(float))
     for r in qp.priced_recs(v["recs"]):
@@ -1232,7 +1236,7 @@ def model_hours_item(v, env):
     if not hours:
         return empty("few", "u_hours", 0, 1)
     rows = [[f"{datetime.fromtimestamp(h):%m-%d %H}:00"] + [f"{usd[h][m]:.2f}" if usd[h].get(m) else "–" for m in fams] for h in hours]
-    return ok(pooled("permodel-hourly", details(t("tbl_hour", n=len(rows)), table([t("th_hour")] + [model_label(p, m) for m in fams], rows, kind="history"), "history")))
+    return ok(pooled("permodel-hourly", table([t("th_hour")] + [model_label(p, m) for m in fams], rows, growing="tbl_hour")))
 
 
 def owners_item(v, env):
@@ -1291,7 +1295,7 @@ def sess_bars_item(v, env):
 
 
 def sess_table_item(v, env):
-    """Conversation table of one pool (history): kind, project, title, session, responses, priced $, unpriced MTok, MTok, token share; past --top one folded row."""
+    """Conversation table of one pool (growing): kind, project, title, session, responses, priced $, unpriced MTok, MTok, token share; past --top one folded row."""
     recs, sess, top = v["recs"], v["sess"], env["top"]
     if not recs:
         return empty("few", "u_records", 0, 1)
@@ -1301,7 +1305,7 @@ def sess_table_item(v, env):
     if by_s[top:]:
         rest = {k: sum(g[k] for _, g in by_s[top:]) for k in ("n", "usd", "tok", "utok", "nf")}
         rows.append(["", "", t("sess_other", n=len(by_s) - top), "", *group_cells(rest, tot)])
-    return ok(pooled("sess-table", details(t("tbl", n=len(rows)), table(T["th_psess"], rows, "psess", kind="history"), "history")))
+    return ok(pooled("sess-table", table(T["th_psess"], rows, "psess", growing="tbl")))
 
 
 def tasks_item(v, env):
@@ -1314,7 +1318,7 @@ def tasks_item(v, env):
     t_n = collections.Counter(sess[f]["task"] for f in {r[2] for r in recs})
     rows = [[k, t_n[k], *group_cells(g, tot)] for k, g in tasks]
     tagged = sum(g["tok"] for k, g in tasks if k is not None)
-    return ok(pooled("task", table(T["th_ptask"], rows, "ptask") + f'<p class="muted">{t("pt_cap", a=tagged / tot if tot else 0)}</p>'))
+    return ok(pooled("task", table(T["th_ptask"], rows, "ptask", growing="ptask_open") + f'<p class="muted">{t("pt_cap", a=tagged / tot if tot else 0)}</p>'))
 
 
 def fit_dots_item(v, env):
@@ -1439,24 +1443,24 @@ def excl_why(w, apre):
 
 
 def series_item(v, env):
-    """Clock-hour 5 h series of every owner (history table): start local / PT, $, +%, $/%."""
+    """Clock-hour 5 h series of every owner (growing table): start local / PT, $, +%, $/%."""
     e = no_price(v)
     if e:
         return e
     ser = sorted((t0, s, du, ac) for (nm, ac), sr in v["sers"].items() if nm == "5h" for t0, s, du in sr)
     if not ser:
         return empty("few", "u_hours", 0, 1)
-    return ok(details(t("hourly_open", n=len(ser)), f'<p class=muted>{t("hourly_cap", m=MIN_DOLLARS)}</p>' + pooled("hourly-series", table(T["th_series"], [[ac, f"{datetime.fromtimestamp(t0):%m-%d %H:%M}", f"{datetime.fromtimestamp(t0, q.PACIFIC):%H:%M}", f"{s:.1f}", du, f"{s / du:.2f}" if du >= 1 else "–"] for t0, s, du, ac in ser], kind="history")), "history"))
+    return ok(pooled("hourly-series", table(T["th_series"], [[ac, f"{datetime.fromtimestamp(t0):%m-%d %H:%M}", f"{datetime.fromtimestamp(t0, q.PACIFIC):%H:%M}", f"{s:.1f}", du, f"{s / du:.2f}" if du >= 1 else "–"] for t0, s, du, ac in ser], growing="hourly_open", lead=f'<p class=muted>{t("hourly_cap", m=MIN_DOLLARS)}</p>')))
 
 
 def excluded_item(v, env):
-    """Excluded stretches (fit flags, flagged hours, left-out and skipped intervals) with their reasons (history table); none is content: a table of 0 rows. They exclude hours from $ fits: no price -> cannot."""
+    """Excluded stretches (fit flags, flagged hours, left-out and skipped intervals) with their reasons (growing table); none is content: a table of 0 rows. They exclude hours from $ fits: no price -> cannot."""
     e = no_price(v)
     if e:
         return e
     apre = (lambda ac: t("acct_pre", a=ac)) if v["multi"] else (lambda ac: "")
     ex = sorted(((t0, t1, s, du, excl_why(w, apre)) for t0, t1, s, du, w in v["excluded"]), key=lambda e: e[0])
-    return ok(details(t("excl_open", n=len(ex)), f'<p class="muted excl">{t("excl_cap")}</p>' + pooled("excl-table", table(T["th_excl"], [[f"{datetime.fromtimestamp(t0):%m-%d %H:%M}", f"{datetime.fromtimestamp(t1):%m-%d %H:%M}", "" if s is None else f"{s:.1f}", "" if du is None else du, html.unescape(why)] for t0, t1, s, du, why in ex], "excl", kind="history")), "history"))
+    return ok(pooled("excl-table", table(T["th_excl"], [[f"{datetime.fromtimestamp(t0):%m-%d %H:%M}", f"{datetime.fromtimestamp(t1):%m-%d %H:%M}", "" if s is None else f"{s:.1f}", "" if du is None else du, html.unescape(why)] for t0, t1, s, du, why in ex], "excl", growing="excl_open", lead=f'<p class="muted excl">{t("excl_cap")}</p>')))
 
 
 def machines_item(v, env):
@@ -1490,7 +1494,7 @@ def methods_item(tab, env):
         fable = f'<li>{t("m_fable", allow=q.FABLE_ALLOWANCE_PCT, xchk=t("xchk", n=xn, bad=xb))}</li>' if v["platform"] == q.DEFAULT_PLATFORM else ""
         sample = rows[::10]
         parts.append(head + f'<p class="muted qhead">{esc(weights_head(v["ctx"], fp["ivs5"], fp["ivs7"]))}</p><ul>{fable}<li>{win}</li></ul>'
-                     + details(t("samples_tbl", n=len(sample)), table([t("th_time"), "used5", "used7", t("th_fable7")], [[f"{datetime.fromtimestamp(r['t']):%m-%d %H:%M}", "–" if r.get("used5") is None else f"{r['used5']:g}", "–" if r.get("used7") is None else f"{r['used7']:g}", "–" if r.get("fable7") is None else f"{r['fable7']:g}"] for r in sample], kind="history"), "history"))
+                     + table([t("th_time"), "used5", "used7", t("th_fable7")], [[f"{datetime.fromtimestamp(r['t']):%m-%d %H:%M}", "–" if r.get("used5") is None else f"{r['used5']:g}", "–" if r.get("used7") is None else f"{r['used7']:g}", "–" if r.get("fable7") is None else f"{r['fable7']:g}"] for r in sample], growing="samples_tbl"))
     notes = "<ul>" + "".join(f"<li>{t(k)}</li>" for k in ("m_round", "m_inv", "m_clients", "m_price", "m_jitter", "m_est", "m_range")) + "</ul>"
     return ok(pooled("methods", details(t("methods_open"), notes + "".join(parts), "reference")))
 
@@ -1658,7 +1662,7 @@ def conv_bars(rows, top=15, tok=False):
 
 
 def conv_table(rows, static=False):
-    """Full conversation table of a tab (history), sorted by $ then MTok, no cap. Its rows are the page script's (renderConv, from the pools' qdata conv rows, for the date range): static=True writes them here too (the checker's selftest fragments).
+    """Full conversation table of a tab (growing), sorted by $ then MTok, no cap. Its rows are the page script's (renderConv, from the pools' qdata conv rows, for the date range): static=True writes them here too (the checker's selftest fragments).
     A copy in every tab's HTML would repeat each pool's rows in All (~1 MB per 1000 conversations)."""
     rows = sorted(rows, key=lambda r: (-r["usd"], -r["mtok"]))
     head = "".join(f"<th>{esc(h)}</th>" for h in T["th_conv"])
@@ -1670,8 +1674,8 @@ def conv_table(rows, static=False):
                  f"{r['usd']:.2f}" if r["priced"] else "–", f"{r['mtok']:.2f}", *r["pct"]]
         a = f'data-platform="{p}" data-usd="{r["usd"]:.6f}" data-mtok="{r["mtok"]:.6f}" data-models="{esc("|".join(r["models"]))}"'
         tr_rows.append(f'<tr class="conv" {a}>' + "".join(f"<td>{cell_html(c)}</td>" for c in cells) + "</tr>")
-    tbl = f'<table class="conv wide" data-class="history"><thead><tr>{head}</tr></thead><tbody class="conv-body">{"".join(tr_rows)}</tbody></table>'
-    return pooled("conv", f'<p class="muted">{t("conv_cap", k=MIN_ACCT_INTERVALS)}</p>' + details(t("conv_open", n=len(rows)), tbl, "history"))
+    tbl = f'<table class="conv wide" data-class="{GROWING}"><thead><tr>{head}</tr></thead><tbody class="conv-body">{"".join(tr_rows)}</tbody></table>'
+    return pooled("conv", f'<p class="muted">{t("conv_cap", k=MIN_ACCT_INTERVALS)}</p>' + table_block(tbl, len(rows), "conv_open"))
 
 
 def conv_items(tab, top):
