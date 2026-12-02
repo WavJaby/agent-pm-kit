@@ -9,6 +9,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - Several PMs on one repo: `docs/.project-docs` may list `<area> <owner>` lines and a session names itself with `Owner:` in its HANDOFF `## Now`; a new drift finding in another owner's area warns instead of blocking the Stop.
 - `lease.py` (delegation-orchestrator): take / release / show a lease on a shared resource (device, build host, port) under `~/.agent-pm-kit/leases/`; skill section "Several PM sessions on one repo or resource".
 - Settings snippet: `permissions.allow` rules for the plugin's `tools/config.py` (`uv run --no-project --quiet` and `python` forms), so auto mode no longer blocks a PM setting an account policy or a config key.
+- `quota_fit.py --by-hour [--week] [--tz local|utc|pt]`: quota per $ by hour of day with the model mix held fixed (factor per hour, spend-weighted mean 1, per-hour and simultaneous 80 % bands, one verdict line). On the maintainer's data no hour differs beyond noise.
 
 ### Changed
 - Account policy `catch-up` is retired: a stored one reads `pace` (quota_status prints a note; the next `tools/config.py` write drops it). Policies are `pace`, `burn`, `unlimited`.
