@@ -234,6 +234,11 @@ test("no hook spawns uv directly: Python tools start through lib/run-tool.mjs (t
   }
 });
 
+test("hook errors: only config-links writes stderr from hooks/ (its manual relink); every other hook error goes through hookError (lib/hook-errors.mjs)", () => {
+  const direct = fs.readdirSync(path.join(PLUGIN, "hooks")).filter((n) => n.endsWith(".mjs") && /process\.stderr\.write/.test(fs.readFileSync(path.join(PLUGIN, "hooks", n), "utf8")));
+  assert.deepEqual(direct, ["config-links.mjs"]);
+});
+
 test("duplicateKeys: a repeated key in one object is found; the same key in sibling objects or array items is not", () => {
   assert.deepEqual(duplicateKeys('{"a":1,"a":2}'), ["a"]);
   assert.deepEqual(duplicateKeys('{"a":{"x":1},"b":{"x":2}}'), []);

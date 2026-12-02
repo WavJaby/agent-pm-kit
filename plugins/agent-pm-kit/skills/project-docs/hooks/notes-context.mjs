@@ -16,6 +16,7 @@ import { readFileSync, existsSync, realpathSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { addContext } from "../../../hooks/sticky.mjs";
+import { hookError } from "../../../lib/hook-errors.mjs";
 
 // Same marker list, same order, as notes.py's ROOT_MARKERS -- all three walkers have to agree
 // on where a project starts or a file resolves to notes in one place and not the other. Git is
@@ -86,8 +87,8 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
       const file = ev?.tool_input?.file_path;
       const text = file ? hiddenContext([file], ev.hook_event_name) : "";
       if (text) addContext(ev.hook_event_name, text);
-    } catch {
-      /* silent by design */
+    } catch (e) {
+      hookError("notes-context", e); // silent to the turn, logged
     }
     process.exit(0);
   });

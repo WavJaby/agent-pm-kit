@@ -9,11 +9,12 @@
 //        node config-links.mjs relink   (manual, no stdin): also makes missing links and junctions; refuses what it cannot make safe; exit 1 while anything is left
 // session-start: while broken, every session start gets the report as additionalContext.
 // stop: blocks the stop once per new breakage (state.reported) so the PM sees the reason and tells the Manager; stop_hook_active or an already-reported signature -> silent.
-// PM sessions only speak (a Worker cannot reach the Manager); check + repair run in every session. Never fails the session.
+// PM sessions only speak (a Worker cannot reach the Manager); check + repair run in every session. Never fails the session; an error is logged (lib/hook-errors.mjs).
 import { createHash } from "node:crypto";
 import { existsSync, linkSync, lstatSync, mkdirSync, readFileSync, renameSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PM, addContext, block as blockStop, isDirectRun, readPayload, role, sticky } from "./sticky.mjs";
+import { hookError } from "../lib/hook-errors.mjs";
 import { stateRoot } from "../lib/paths.mjs";
 
 // fix text names the stable launcher, not this versioned path: old plugin roots are deleted on update
@@ -138,7 +139,9 @@ if (isDirectRun(import.meta.url)) {
     else if (mode === "session-start" || mode === "stop") hook(mode, readPayload());
     else throw new Error(`unknown mode ${mode}`);
   } catch (e) {
-    process.stderr.write(`config-links: ${e?.message ?? e}\n`);
-    process.exitCode = mode === "relink" ? 1 : 0;
+    if (mode === "relink") { // manual run: the user reads the error here
+      process.stderr.write(`config-links: ${e?.message ?? e}\n`);
+      process.exitCode = 1;
+    } else hookError("config-links", e);
   }
 }

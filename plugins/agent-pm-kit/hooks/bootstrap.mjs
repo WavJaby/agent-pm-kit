@@ -7,6 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { actionSince } from "../lib/changelog.mjs";
+import { hookError } from "../lib/hook-errors.mjs";
 import { replyLanguage } from "../lib/options.mjs";
 import { stateRoot } from "../lib/paths.mjs";
 import { rulesSha } from "../lib/rules.mjs";
@@ -81,5 +82,5 @@ try {
     if (notes.length) addContext("SessionStart", notes.join("\n\n"));
   }
 } catch (e) {
-  process.stderr.write(`bootstrap hook: ${e?.message ?? e} (ignored)\n`); // Windows: rename over a file another process holds open fails; the next session retries
+  hookError("bootstrap", e); // Windows: rename over a file another process holds open fails; the next session retries
 }

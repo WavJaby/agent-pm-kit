@@ -36,7 +36,7 @@ VERBOSE = False
 
 
 def run(args: list[str], cwd: Path, check: bool = False) -> subprocess.CompletedProcess:
-    p = subprocess.run(args, cwd=cwd, capture_output=True, text=True)
+    p = subprocess.run(args, cwd=cwd, capture_output=True, text=True, stdin=subprocess.DEVNULL)  # an inherited open stdin blocked a commit hook (bootstrap read it) for 34 min
     if VERBOSE:
         print(f"    $ {' '.join(args[:3])} ... -> {p.returncode}")
     if check and p.returncode != 0:

@@ -2,10 +2,11 @@
 // SessionStart hook: appends {t, session_id, acct, cfg, source, thread} to <state>/session-acct.jsonl so quota tools can attribute each transcript to the account it ran under.
 // Needed because config dirs may share one projects dir, so a transcript's path does not name its account. acct/cfg = lib/account.mjs current() (same key as usage-log rows).
 // thread = T3CODE_THREAD_ID ('' outside T3): a delegated child's id starts with thread:delegated-task:, quota_lib tells delegated children apart by it.
-// Every source (startup/resume/clear/compact) logs a row: a resumed session may run under another config dir than it started in. Never fails the session.
+// Every source (startup/resume/clear/compact) logs a row: a resumed session may run under another config dir than it started in. Never fails the session; an error is logged (lib/hook-errors.mjs).
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { current } from "../lib/account.mjs";
+import { hookError } from "../lib/hook-errors.mjs";
 import { stateRoot } from "../lib/paths.mjs";
 
 try {
@@ -15,5 +16,5 @@ try {
   mkdirSync(stateRoot(), { recursive: true });
   appendFileSync(join(stateRoot(), "session-acct.jsonl"), JSON.stringify(row) + "\n"); // one write per row: O_APPEND keeps concurrent rows whole
 } catch (e) {
-  process.stderr.write(`session-acct hook: ${e?.message ?? e} (ignored)\n`);
+  hookError("session-acct", e);
 }

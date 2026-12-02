@@ -24,6 +24,7 @@ import { fileURLToPath } from "node:url";
 import { runTool } from "../../../lib/run-tool.mjs"; // uv from tools.json or PATH, the one way node starts a Python tool
 import { PM, role } from "../../../hooks/sticky.mjs"; // PM | Worker: the opt-in offer is the PM's
 import { stateRoot } from "../../../lib/paths.mjs";
+import { hookError } from "../../../lib/hook-errors.mjs";
 import { findHandoff, nowSection } from "../../../hooks/handoff-state.mjs"; // own identity: `Owner:` line in HANDOFF ## Now
 
 // The tools ship beside this hook: the plugin root moves per version, so no home-relative path.
@@ -491,8 +492,8 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
       } else if (o?.kind === "context") {
         process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "Stop", additionalContext: o.message } }));
       }
-    } catch {
-      /* a broken hook must never trap the turn */
+    } catch (e) {
+      hookError("notes-stop", e); // a broken hook must never trap the turn: logged, exit 0
     }
     process.exit(0);
   });

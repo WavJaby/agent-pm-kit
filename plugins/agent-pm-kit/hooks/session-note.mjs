@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
-// SessionStart hook: what to load first, by role. PM: + one line of non-default config values and account policies (lib/config.mjs). Worker: + its context caps. Never fails the session.
+// SessionStart hook: what to load first, by role. PM: + one line of non-default config values and account policies (lib/config.mjs), + one line of hook errors since the last start (lib/hook-errors.mjs). Worker: + its context caps. Never fails the session; an error is logged.
 import { configLine, effective, family, forFamily } from "../lib/config.mjs";
-import { PM, WORKER, addContext, isDirectRun, readPayload, role, sticky } from "./sticky.mjs";
+import { hookError, markHookErrorsReported, unreportedHookErrors } from "../lib/hook-errors.mjs";
+import { hookErrorLog } from "../lib/paths.mjs";
+import { PM, WORKER, addContext, isDirectRun, readPayload, replyIsRead, role, sticky } from "./sticky.mjs";
 
 const NOTE = {
   [PM]:
@@ -22,14 +24,27 @@ export function capLine(model) {
     `one concept replaced across many files: ${k("one_concept")}; tooling or refactor: ${k("tooling")}; read-only research: none.`;
 }
 
+/** One line for the hook errors since the last session start, "" when none. Moves the mark when it reports. Never throws: a broken log is noted on stderr; a mark that cannot be written leaves the rows to be reported again. */
+function errorLine() {
+  let f;
+  try { f = unreportedHookErrors(); } catch (e) { hookError("session-note:errors", e); return ""; }
+  if (!f) return "";
+  try { markHookErrorsReported(f.newest); } catch (e) { hookError("session-note:errors", e); }
+  const hooks = [...new Set(f.rows.map((r) => r.hook))].join(", ");
+  const last = f.rows[f.rows.length - 1];
+  return `Hook errors: ${f.floor ? "at least " : ""}${f.rows.length} new since the last session start (${hooks}). Newest, ${last.hook}: "${last.msg}" at ${last.t}. Log: ${hookErrorLog()}. Relay to the Manager once, in this turn's closing message.`;
+}
+
 if (isDirectRun(import.meta.url)) {
   try {
     const p = readPayload();
     const r = role(p);
     let extra = "";
-    try { extra = r === PM ? configLine() : capLine(typeof p.model === "string" ? p.model : ""); } catch (e) { process.stderr.write(`session-note hook: config: ${e?.message ?? e} (skipped)\n`); }
-    addContext("SessionStart", sticky("session-note", r, extra ? `${NOTE[r]}\n${extra}` : NOTE[r]));
+    try { extra = r === PM ? configLine() : capLine(typeof p.model === "string" ? p.model : ""); } catch (e) { hookError("session-note:config", e); }
+    // Only a SessionStart payload that a person reads spends the report: a script run (empty stdin) or print mode would use it up unseen.
+    const errors = r === PM && p.hook_event_name === "SessionStart" && replyIsRead() ? errorLine() : "";
+    addContext("SessionStart", sticky("session-note", r, [NOTE[r], extra, errors].filter(Boolean).join("\n")));
   } catch (e) {
-    process.stderr.write(`session-note hook: ${e?.message ?? e} (ignored)\n`);
+    hookError("session-note", e);
   }
 }
