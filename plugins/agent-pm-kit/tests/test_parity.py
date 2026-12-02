@@ -135,6 +135,7 @@ class Parity(unittest.TestCase):
         for rel, text in (
             (os.path.join("skills", "project-docs", "tools", "git_hooks.py"), "$HOME/." + name + "/launch.mjs"),
             (os.path.join("settings", "snippets.json"), "$HOME/." + name + "/launch.mjs"),
+            (os.path.join("settings", "snippets.json"), "*" + name + "*/tools/config.py*)"),  # permissions.allow: the plugin root path holds the name
             (os.path.join("skills", "project-docs", "hooks", "pre-commit"), "~/." + name + "/root"),
         ):
             with self.subTest(file=rel):
