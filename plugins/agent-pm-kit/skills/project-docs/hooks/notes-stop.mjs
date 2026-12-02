@@ -24,6 +24,7 @@ import { fileURLToPath } from "node:url";
 import { runTool } from "../../../lib/run-tool.mjs"; // uv from tools.json or PATH, the one way node starts a Python tool
 import { PM, role } from "../../../hooks/sticky.mjs"; // PM | Worker: the opt-in offer is the PM's
 import { stateRoot } from "../../../lib/paths.mjs";
+import { findHandoff, nowSection } from "../../../hooks/handoff-state.mjs"; // own identity: `Owner:` line in HANDOFF ## Now
 
 // The tools ship beside this hook: the plugin root moves per version, so no home-relative path.
 const TOOLS = join(dirname(fileURLToPath(import.meta.url)), "..", "tools");
@@ -387,11 +388,42 @@ function driftCheck(root, ev, ctx) {
   // docs_drift.py is read-only and rebuilds the whole set from the corpus.
   writeFileSync(statePath, JSON.stringify({ fingerprint, baseline: findings }));
 
-  if (!fresh.length) return rewrote;
-  const report = fresh.join("\n");
-  const n = fresh.length;
+  // Area ownership: a finding in an area another session owns is that session's to fix -> warn, never block this Stop.
+  const areas = parseAreas(readFileSync(join(root, "docs", OPT_IN), "utf8"));
+  const me = ownerOf(ev?.cwd ?? root);
+  const theirs = fresh.filter((f) => { const o = areaOwner(areas, findingPath(f)); return o && o !== me; });
+  const mine = fresh.filter((f) => !theirs.includes(f));
+  const warned = theirs.length
+    ? say(`project-docs: ${theirs.length} new drift finding(s) in areas another session owns (docs/${OPT_IN}); not blocking, tell their owner.\n\n${theirs.join("\n")}`)
+    : undefined;
+  if (!mine.length) return warned ?? rewrote;
+  const report = mine.join("\n");
+  const n = mine.length;
   return blockOnce(root, report,
     `project-docs: docs_drift reports ${n} new finding(s) since the last document change.\n\n${report}`, ev, ctx);
+}
+
+// docs/.project-docs body: one `<docs-relative path prefix> <owner>` per line; `#` comments and blank lines skipped. Empty file = opted in,
+// nothing owned -> every finding is this session's. Longest prefix wins; `plan/` owns plan/x.md, `plan/x.md` owns that file alone.
+export function parseAreas(text) {
+  return text.split(/\r?\n/).map((l) => l.replace(/#.*/, "").trim()).filter(Boolean)
+    .map((l) => l.split(/\s+/)).filter((p) => p.length >= 2).map(([area, owner]) => ({ area: area.replace(/^(\.\/)?(docs\/)?/, ""), owner }))
+    .sort((a, b) => b.area.length - a.area.length);
+}
+export const areaOwner = (areas, rel) =>
+  rel === undefined ? undefined : areas.find((a) => rel === a.area || rel.startsWith(a.area.endsWith("/") ? a.area : `${a.area}/`))?.owner;
+// Finding line "<path>: ..." -> docs-relative path; docs_drift prints some relative to the repo root (docs/x), some to docs/.
+const findingPath = (f) => f.trim().match(/^([^\s:`]+\.\w+):/)?.[1]?.replace(/^docs\//, "");
+// This session's owner name: an `Owner: <name>` line in the `## Now` of the HANDOFF nearest cwd. Per checkout -> per PM, since each PM works
+// in its own checkout (worktree) and docs/ is local to it; needs no env var (T3 threads cannot set one) and no session id the agent never sees.
+// No Owner line -> no identity: every owned area counts as another's (warn), unowned areas still block.
+export function ownerOf(cwd) {
+  try {
+    const h = findHandoff(cwd);
+    return h ? nowSection(h.text).match(/^\s*[-*]?\s*Owner:\s*(\S+)/im)?.[1] : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 // Blocking the stop is what makes this a "tidy up before you stop" hook rather than a note
