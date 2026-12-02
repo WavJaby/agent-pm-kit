@@ -493,6 +493,17 @@ def sample_ok(r):
             and (r.get("used5") is None or _num(r["used5"])) and isinstance(r.get("scoped") or {}, dict))
 
 
+def window_ok(r):
+    """WINDOW_PLATFORMS row shape (load_windows, load_meters): finite numeric t, str group, window, used_pct numeric or null, reset_t numeric or null."""
+    return (_num(r.get("t")) and isinstance(r.get("group"), str) and isinstance(r.get("window"), str)
+            and (r.get("used_pct") is None or _num(r["used_pct"])) and (r.get("reset_t") is None or _num(r["reset_t"])))
+
+
+def row_ok(r):
+    """Any usage-log row valid for its kind: a WINDOW_PLATFORMS row by window_ok, every other row by sample_ok."""
+    return isinstance(r, dict) and (window_ok(r) if r.get("platform") in WINDOW_PLATFORMS else sample_ok(r))
+
+
 def load_samples(since=0, log=LOG, platform=DEFAULT_PLATFORM):
     """-> rows of one platform sorted by t; every row has "acct" (rows logged before the sampler recorded it (before ACCT_CUTOFF) take the first logged acct: they belong to the original account) and "fable7" (fable7(), None without scoped)."""
     rows, bad = [], 0
@@ -502,14 +513,14 @@ def load_samples(since=0, log=LOG, platform=DEFAULT_PLATFORM):
         except ValueError:
             bad += line.endswith("\n") and bool(line.strip())  # an unterminated last line is a write in progress, not damage
             continue
-        if not sample_ok(r):
+        if not row_ok(r):
             bad += 1
             continue
         if r["t"] >= since and row_platform(r) == platform:
             rows.append(r)
     if bad and log not in _MALFORMED_SEEN:  # one line per log and process: the report loads each platform separately
         _MALFORMED_SEEN.add(log)
-        print(f"quota_lib: {log}: skipped {bad} malformed row(s) (non-numeric t, missing or non-numeric used7/used5, or not JSON)", file=sys.stderr)
+        print(f"quota_lib: {log}: skipped {bad} malformed row(s) (not JSON, or fields invalid for the row's kind: sample_ok / window_ok)", file=sys.stderr)
     rows.sort(key=lambda r: r["t"])
     first = next((r["acct"] for r in rows if r.get("acct")), None)
     for r in rows:
@@ -520,7 +531,7 @@ def load_samples(since=0, log=LOG, platform=DEFAULT_PLATFORM):
 
 def load_windows(platform, since=0, log=LOG):
     """-> rows of one WINDOW_PLATFORMS platform with t >= since, sorted by t. No acct: a row is one (group, window) reading."""
-    return sorted((r for r in _jsonl(log) if r.get("platform") == platform and r.get("t", 0) >= since), key=lambda r: r["t"])
+    return sorted((r for r in _jsonl(log) if isinstance(r, dict) and r.get("platform") == platform and window_ok(r) and r["t"] >= since), key=lambda r: r["t"])
 
 
 def load_meters(platform=DEFAULT_PLATFORM, since=0, log=LOG):

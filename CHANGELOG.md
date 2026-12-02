@@ -20,7 +20,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - Account policy: `burn` and `unlimited` set without `--until` / `--for` end at the account's next 7 d reset (from its latest usage reading; none: 7 d from now), or earlier when the window resets first, and read `pace` after it; the pace hook says so once (`CHANGE <name>: 7d reset at HH:MM -> policy burn ended, now pace`). Set it again after the reset to keep it, or pass `--until ""` for a permanent one.
 
 ### Fixed
-None.
+- quota_lib usage-log loader: Antigravity window rows (`quota_antigravity_sample.py`) are validated by their own shape (`window_ok`) instead of counted as malformed, so `quota_status.py` no longer warns about thousands of valid rows; `load_windows` drops a bad window row instead of crashing `load_meters`.
 
 ### Action needed
 - Rerun /agent-pm-kit:setup to review the changed worker rules.

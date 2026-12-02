@@ -45,5 +45,39 @@ class UsageNowSchema(unittest.TestCase):
         self.assertFalse(u.fresh(doc, "five_hour", 300, doc["written_at"] + 400))
 
 
+class UsageLogRowKinds(unittest.TestCase):
+    """load_samples judges each usage-log row by its kind: an antigravity window row is valid, not malformed."""
+    ROWS = [{"t": 100, "used7": 10, "reset": 900, "used5": 1, "reset5": 200, "acct": "a"},
+            {"t": 110, "platform": "codex", "used7": 5, "reset": 900, "acct": "c"},
+            {"t": 120, "platform": "antigravity", "group": "G", "window": "weekly", "used_pct": 1.4, "reset_t": None},
+            {"t": 130, "platform": "antigravity", "group": "G", "window": "5h", "used_pct": "x", "reset_t": None},  # bad window row
+            {"t": "x", "used7": 1},  # bad sample row
+            {"t": 140, "acct": "a"}]  # no used7
+
+    def load(self, platform):
+        import io
+        import tempfile
+        from contextlib import redirect_stderr
+        import quota_lib as q
+        d = tempfile.mkdtemp()
+        log = os.path.join(d, "usage-log.jsonl")
+        with open(log, "w", encoding="utf-8") as f:
+            f.write("".join(json.dumps(r) + "\n" for r in self.ROWS) + "{torn\n")
+        err = io.StringIO()
+        q._MALFORMED_SEEN.discard(log)
+        with redirect_stderr(err):
+            rows = q.load_meters(platform, log=log) if platform == "antigravity" else q.load_samples(log=log, platform=platform)
+        return rows, err.getvalue()
+
+    def test_window_rows_are_not_counted_malformed(self):
+        rows, err = self.load("claude")
+        self.assertEqual([r["t"] for r in rows], [100])
+        self.assertIn("skipped 4 malformed", err)  # bad window row, t "x", no used7, torn line; the valid window row is not counted
+
+    def test_load_meters_drops_a_bad_window_row(self):
+        rows, _ = self.load("antigravity")
+        self.assertEqual([(r["t"], r["used7"]) for r in rows], [(120, 1.4)])
+
+
 if __name__ == "__main__":
     unittest.main()
