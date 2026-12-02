@@ -20,6 +20,9 @@ const STATE_DIR = join(stateRoot(), "cache", "pace");
 const SKILL = "delegation-orchestrator";
 // pace.check_s (tool-hook throttle) and pace.stale_min (quota_status --stale): config keys, derivations in their docs; read per run (an unreadable user file reads as the shipped values).
 const TOOL_TIMEOUT_MS = 8_000; // settings timeout is 15 s
+// A window's forecast (w = "5" | "7") runs out before the reset or is used up: quota_status state codes, never its (localisable) text.
+// ! declared above the direct-run block: a const below it is in its TDZ when the entry runs, and the error is swallowed (fail-silent).
+const OUT_STATES = new Set(["out", "full"]);
 
 if (isDirectRun(import.meta.url)) {
   try {
@@ -87,8 +90,7 @@ export function summarize(ctxText, quotaText) {
   return { ctx: ctx ?? "?", band: band ?? (ctx ? "" : "context_usage gave no parent line"), accts };
 }
 
-/** A window's forecast (w = "5" | "7") runs out before the reset or is used up: quota_status state codes, never its (localisable) text. */
-const OUT_STATES = new Set(["out", "full"]);
+/** True when window w's forecast runs out or is used up (OUT_STATES). */
 function runsOut(x, w = "7") {
   return OUT_STATES.has(x?.[`st${w}`]);
 }

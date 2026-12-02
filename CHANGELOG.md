@@ -13,6 +13,17 @@ None.
 ### Action needed
 None.
 
+## [0.1.11] - 2026-12-02
+
+### Added
+None.
+
+### Fixed
+- The pace hook printed nothing since 0.1.9: a module constant was read before its declaration and the error was swallowed by the hook's fail-silent policy, so no quota, mode or context-band reminder reached any PM. A test now runs the hook with an account in the log.
+
+### Action needed
+None.
+
 ## [0.1.10] - 2026-12-02
 
 ### Added

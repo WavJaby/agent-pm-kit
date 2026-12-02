@@ -116,6 +116,16 @@ test("pace hook: with a log, prompt measures (real uv + tools) and writes the se
   assert.equal(fs.readFileSync(file, "utf8"), before);
 }));
 
+test("pace hook: with an account in the log, the direct run measures without a swallowed error (module-level consts initialised before the entry)", () => withHome(({ home, run, write }) => {
+  const now = Math.floor(Date.now() / 1000);
+  write(".agent-pm-kit/usage-log.jsonl", [0, 1800, 3600].map((ago) => JSON.stringify({ t: now - 3600 + ago, used5: 10 + ago / 600, reset5: now + 7200, used7: 20 + ago / 3600, reset: now + 86400, acct: "aaaa00000001" })).join("\n") + "\n");
+  const input = { session_id: SID, cwd: home, transcript_path: path.join(home, "t.jsonl"), prompt: "hi" };
+  const r = run(hook("pace.mjs"), ["prompt"], { input });
+  assert.equal(r.rc, 0);
+  assert.doesNotMatch(r.err, /pace hook:/, r.err);
+  assert.match(JSON.parse(r.out).hookSpecificOutput.additionalContext, /aaaa00000001/);
+}));
+
 test("pace hook: an unknown mode exits 0 with a stderr note and no output", () => withHome(({ home, run, write }) => {
   write(".agent-pm-kit/usage-log.jsonl", "");
   const r = run(hook("pace.mjs"), ["nope"], { input: { session_id: SID, cwd: home, prompt: "hi" } });
