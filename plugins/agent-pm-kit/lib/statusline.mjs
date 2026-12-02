@@ -186,9 +186,9 @@ function readJson(file) {
 
 /**
  * statusLine stdin JSON -> { out, usage }. usage = usage-now.json content to write, or null (no stdin rate_limits: no write).
- * Pure apart from reads (settings.json, usage-now.json) and git; now and ancestors injected for tests.
+ * Pure apart from reads (settings.json, usage-now.json) and git; now, ancestors and git (cwd -> { branch, dirty }) injected for tests.
  */
-export function render({ raw = "", dir, now, fallbackCwd = process.cwd(), ancestors = () => [] }) {
+export function render({ raw = "", dir, now, fallbackCwd = process.cwd(), ancestors = () => [], git = gitState }) {
   if (!raw.trim()) return { out: "Claude", usage: null };
   const j = parseObject(raw);
 
@@ -211,7 +211,7 @@ export function render({ raw = "", dir, now, fallbackCwd = process.cwd(), ancest
   // ---- directory, git, session age
   const cwd = j?.cwd ? String(j.cwd) : j?.workspace?.current_dir ? String(j.workspace.current_dir) : fallbackCwd;
   const leaf = leafOf(cwd);
-  const { branch, dirty } = gitState(cwd);
+  const { branch, dirty } = git(cwd);
   let elapsed = null;
   const start = j?.session?.start_time;
   if (start && start !== "null") {

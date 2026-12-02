@@ -20,6 +20,8 @@ const OWNED = ["five_hour", "seven_day", "written_at", "session_id", "source"];
 const cases = loadCases();
 const caseNamed = (n) => cases.find((c) => c.name === n);
 const owned = (u) => (u == null ? null : Object.fromEntries(OWNED.map((k) => [k, u[k] ?? null])));
+// Fixed git result per case (= what workspace.mjs builds): render() then spawns no git, so no subprocess timeout under load.
+const gitOf = (c) => () => (c.cwd_kind === "repo" ? { branch: c.branch, dirty: c.dirty ? "*" : "" } : { branch: "", dirty: "" });
 const readJsonOrNull = (f) => (fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, "utf8")) : null);
 
 function withHome(fn) {
@@ -51,7 +53,7 @@ for (const c of cases) {
   test(`statusline parity: ${c.name}`, () => {
     const ws = makeWorkspace(c);
     try {
-      const { out, usage } = render({ raw: ws.stdin, dir: ws.dir, now: c.now, fallbackCwd: ws.cwd, ancestors: () => [] });
+      const { out, usage } = render({ raw: ws.stdin, dir: ws.dir, now: c.now, fallbackCwd: ws.cwd, ancestors: () => [], git: gitOf(c) });
       assert.equal(out, c.expected.output);
       const after = usage ?? readJsonOrNull(path.join(ws.dir, "usage-now.json"));
       assert.deepEqual(owned(after), owned(c.expected.usage_now));
@@ -65,7 +67,7 @@ test("stdin write keeps scoped/scoped_weekly of usage-now.json", () => {
   const c = caseNamed("full-stdin");
   const ws = makeWorkspace({ ...c, usage_now: "shared" });
   try {
-    const { usage } = render({ raw: ws.stdin, dir: ws.dir, now: c.now, fallbackCwd: ws.cwd, ancestors: () => [] });
+    const { usage } = render({ raw: ws.stdin, dir: ws.dir, now: c.now, fallbackCwd: ws.cwd, ancestors: () => [], git: gitOf(c) });
     const shared = JSON.parse(fs.readFileSync(SHARED_USAGE, "utf8"));
     assert.deepEqual(usage.scoped, shared.scoped);
     assert.deepEqual(usage.scoped_weekly, shared.scoped_weekly);
@@ -115,8 +117,8 @@ test("⚡ marker before the directory when an ancestor has --dangerously-skip-pe
   const c = caseNamed("dirty-no-rates");
   const ws = makeWorkspace(c);
   try {
-    const on = render({ raw: ws.stdin, dir: ws.dir, now: c.now, fallbackCwd: ws.cwd, ancestors: () => ["claude --dangerously-skip-permissions"] }).out;
-    const off = render({ raw: ws.stdin, dir: ws.dir, now: c.now, fallbackCwd: ws.cwd, ancestors: () => ["claude"] }).out;
+    const on = render({ raw: ws.stdin, dir: ws.dir, now: c.now, fallbackCwd: ws.cwd, ancestors: () => ["claude --dangerously-skip-permissions"], git: gitOf(c) }).out;
+    const off = render({ raw: ws.stdin, dir: ws.dir, now: c.now, fallbackCwd: ws.cwd, ancestors: () => ["claude"], git: gitOf(c) }).out;
     assert.equal(on.replace(SKIP_MARK, ""), c.expected.output);
     assert.ok(on.includes(`${SKIP_MARK}${CYAN}proj-x`), "marker sits before the cyan leaf");
     assert.equal(off, c.expected.output);
