@@ -47,6 +47,23 @@ class Lease(unittest.TestCase):
             f.write("{broken")
         self.assertTrue(L.take(self.d, "host", "ui-pm", H, "")[0])
 
+    def test_first_take_race_one_winner(self):
+        """Race shape: B reads the name absent, then A's first take lands before B's create. B must see A's live lease, not an empty file it reads as free."""
+        real = os.link
+        def link_after_a(src, dst):
+            os.link = real  # A's own take links with the real call
+            ok_a, _ = L.take(self.d, "phone", "api-pm", H, "", T0)
+            self.assertTrue(ok_a)
+            return real(src, dst)
+        os.link = link_after_a
+        try:
+            ok_b, cur = L.take(self.d, "phone", "ui-pm", H, "", T0)
+        finally:
+            os.link = real
+        self.assertEqual((ok_b, cur["holder"]), (False, "api-pm"))
+        self.assertEqual(L.read(os.path.join(self.d, "phone.json"))["holder"], "api-pm")
+        self.assertEqual(sorted(os.listdir(self.d)), ["phone.json"])  # no temp file left by either taker
+
     def test_show_marks_expired(self):
         L.take(self.d, "a", "x", H, "n", T0)
         rows = L.show(self.d, T0 + 2 * H)

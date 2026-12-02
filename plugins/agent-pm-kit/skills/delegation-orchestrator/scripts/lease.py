@@ -4,7 +4,7 @@
 Resources: a physical device, a build host, a port.
 
 One file per resource: <dir>/<resource>.json = {"resource", "holder", "since", "until", "note"}; times ISO-8601 UTC. A lease past `until` is free.
-take = request: creates the file exclusively; held by another holder and not expired -> exit 1 and prints the holder; the same holder renews.
+take = request: the first take links a complete temp file to the name (fails if it exists), so no reader sees it empty; held by another holder and not expired -> exit 1 and prints the holder; the same holder renews.
 release = only the holder may (or --force, the manager's call); show = list leases, expired ones marked.
 Default dir <state>/leases: per OS user, so every session on this machine reads it. Sessions on two machines -> --dir on a path both read.
 Race: two takes of an expired lease can both read it expired; the second os.replace wins and the first's show reveals it. Accepted: leases change at human pace.
@@ -13,7 +13,7 @@ Reads: <dir>/*.json
 Writes: <dir>/<resource>.json (take, release)
 Default: read-only
 """
-import argparse, datetime as dt, json, os, re, sys
+import argparse, datetime as dt, json, os, re, sys, tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _paths  # noqa: E402
 
@@ -76,17 +76,19 @@ def take(dirpath, resource, holder, length, note, t=None):
         return False, cur
     lease = {"resource": resource, "holder": holder, "since": cur["since"] if cur and cur.get("holder") == holder and not expired(cur, t) else iso(t),
              "until": iso(t + length), "note": note}
-    if cur is None and not os.path.exists(path):
-        try:  # exclusive create: two first takes cannot both win
-            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL)
-        except FileExistsError:
-            return take(dirpath, resource, holder, length, note, t)
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(lease, f)
-        return True, lease
-    tmp = f"{path}.{os.getpid()}.tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
+    fd, tmp = tempfile.mkstemp(prefix=resource + ".", suffix=".tmp", dir=dirpath)  # unique per take, also between threads of one process
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
         json.dump(lease, f)
+    if cur is None and not os.path.exists(path):
+        # first take: link appears whole and fails if the name exists -> two first takes cannot both win.
+        # ! not O_EXCL + write: the empty file in between reads unreadable = free, and a second taker wins too
+        try:
+            os.link(tmp, path)
+        except FileExistsError:
+            os.remove(tmp)
+            return take(dirpath, resource, holder, length, note, t)
+        os.remove(tmp)
+        return True, lease
     os.replace(tmp, path)
     return True, lease
 
