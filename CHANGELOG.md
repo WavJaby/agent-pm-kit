@@ -5,6 +5,17 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 ## [Unreleased]
 
 ### Added
+None.
+
+### Fixed
+None.
+
+### Action needed
+None.
+
+## [0.1.14] - 2026-12-03
+
+### Added
 - Account policy `stop` (`tools/config.py accounts NAME --policy stop`): no new worker on the account whatever its quota. Alone, it ends at the account's even rate (7 d use at or under its linear share) or its 7 d reset; `--until` / `--for` end it by time.
 
 ### Fixed
