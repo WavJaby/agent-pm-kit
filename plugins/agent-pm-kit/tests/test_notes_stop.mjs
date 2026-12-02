@@ -5,6 +5,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { test } from "node:test";
 import { PLUGIN, stopPayload, withHome } from "./harness.mjs";
 
@@ -86,4 +87,33 @@ test("notes-stop: opted in -> the first run seeds the baseline silently; a new f
     assert.match(blocked.reason, /new-missing\.md/);
     assert.equal(fs.existsSync(path.join(home, ".agent-pm-kit", "project-docs-asked.json")), false); // opted in: never offered
   });
+});
+
+// Area ownership: docs/.project-docs lists `<area> <owner>`; this session's owner is the `Owner:` line in its HANDOFF ## Now.
+test("notes-stop: a new finding in an area another session owns warns, never blocks; in my own area it blocks", () => {
+  withHome(({ home, run, write }) => {
+    corpus(write, true);
+    write("proj/docs/.project-docs", "# area owner\nplan/ api-pm\n");
+    write("proj/docs/HANDOFF.md", "# Handoff\n\n## Now\n\n- Owner: ui-pm\n");
+    stopRun(run, home); // seed
+    write("proj/docs/plan/alpha.md", ALPHA(true) + "[new](new-missing.md)\n");
+    const warned = JSON.parse(stopRun(run, home).out);
+    assert.equal(warned.decision, undefined, JSON.stringify(warned));
+    assert.match(warned.systemMessage, /another session owns.*new-missing\.md/s);
+    write("proj/docs/HANDOFF.md", "# Handoff\n\n## Now\n\n- Owner: api-pm\n");
+    write("proj/docs/plan/alpha.md", ALPHA(true) + "[new](new-missing.md) [newer](newer-missing.md)\n");
+    const blocked = JSON.parse(stopRun(run, home).out);
+    assert.equal(blocked.decision, "block");
+    assert.match(blocked.reason, /newer-missing\.md/);
+  });
+});
+
+test("notes-stop: parseAreas / areaOwner -- longest prefix, comments, docs/ prefix, empty file owns nothing", async () => {
+  const { parseAreas, areaOwner } = await import(pathToFileURL(HOOK).href);
+  const a = parseAreas("# c\nplan/ x\r\ndocs/plan/b.md y\n\nreport z # tail\n");
+  assert.equal(areaOwner(a, "plan/a.md"), "x");
+  assert.equal(areaOwner(a, "plan/b.md"), "y");
+  assert.equal(areaOwner(a, "report/R1.md"), "z");
+  assert.equal(areaOwner(a, "reports/R1.md"), undefined);
+  assert.equal(areaOwner(parseAreas(""), "plan/a.md"), undefined);
 });
