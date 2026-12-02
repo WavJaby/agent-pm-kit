@@ -5,7 +5,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 ## [Unreleased]
 
 ### Added
-None.
+- Hook errors are logged: a hook that fails still exits 0 without blocking, and now also adds one row to `<state>/hook-errors.log` (newest 200 kept). The next PM session start reports the new rows once in its sticky note: count, hooks, newest message, log path.
 
 ### Fixed
 None.

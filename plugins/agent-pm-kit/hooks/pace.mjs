@@ -4,13 +4,14 @@
 // Also a CHANGE line when the skill config or a stored account policy changed (lib/config.mjs storedKey: <state>/<skill>/config.json, <state>/accounts.json), and one line when an account's policy override or a temporary config override passes its end.
 // Numbers and rules come from the delegation-orchestrator tools shipped in this plugin (context_usage.py --state: band = its BANDS rule; quota_status.py: §2 mode, policy applied); no second copy here.
 // Both tools run at once through lib/run-tool.mjs (uv run). Silent without the usage log (the sampler has not written one yet), for Workers and for print-mode runs.
-// Failure policy: any error -> exit 0 silently (never blocks a prompt or a tool).
+// Failure policy: any error -> exit 0, logged to hook-errors.log (lib/hook-errors.mjs); never blocks a prompt or a tool.
 // Usage: node pace.mjs prompt|tool < hook-payload.json
 import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PM, addContext, isDirectRun, readPayload, replyIsRead, role, sticky } from "./sticky.mjs";
+import { hookError } from "../lib/hook-errors.mjs";
 import { home, stateRoot, usageLog } from "../lib/paths.mjs";
 import { activeOverrides, activeTemps, configLine, effective, localWhen, storedKey } from "../lib/config.mjs";
 import { toolArgv } from "../lib/run-tool.mjs";
@@ -21,7 +22,7 @@ const SKILL = "delegation-orchestrator";
 // pace.check_s (tool-hook throttle) and pace.stale_min (quota_status --stale): config keys, derivations in their docs; read per run (an unreadable user file reads as the shipped values).
 const TOOL_TIMEOUT_MS = 8_000; // settings timeout is 15 s
 // A window's forecast (w = "5" | "7") runs out before the reset or is used up: quota_status state codes, never its (localisable) text.
-// ! declared above the direct-run block: a const below it is in its TDZ when the entry runs, and the error is swallowed (fail-silent).
+// ! declared above the direct-run block: a const below it is in its TDZ when the entry runs, and the error is logged to hook-errors.log while the hook stays silent.
 const OUT_STATES = new Set(["out", "full"]);
 
 if (isDirectRun(import.meta.url)) {
@@ -29,7 +30,7 @@ if (isDirectRun(import.meta.url)) {
     const p = readPayload();
     if (replyIsRead() && role(p) === PM) await pace(p, process.argv[2]);
   } catch (e) {
-    process.stderr.write(`pace hook: ${e?.message ?? e} (ignored)\n`);
+    hookError("pace", e);
   }
 }
 

@@ -2,12 +2,13 @@
 // PM-state hook for a project whose docs/HANDOFF.md has a `## Now` section. `session-start` (SessionStart, matcher compact) re-injects `## Now` (cut at NOW_CAP) and `context_usage.py --state`;
 // `pre-compact` (PreCompact) adds the guidance text to the compaction summary.
 // Scope: PM session (sticky.mjs role) whose cwd, or an ancestor up to the repo root (.git), holds docs/HANDOFF.md with `## Now`; otherwise silent.
-// HANDOFF is read as text and never executed: no command named by a project file runs. Never blocks a compaction. Failure policy: any error -> exit 0 silently.
+// HANDOFF is read as text and never executed: no command named by a project file runs. Never blocks a compaction. Failure policy: any error -> exit 0, logged (lib/hook-errors.mjs).
 // Usage: node handoff-state.mjs session-start|pre-compact < hook-payload.json
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PM, addContext, isDirectRun, readPayload, role, sticky } from "./sticky.mjs";
+import { hookError } from "../lib/hook-errors.mjs";
 import { runTool } from "../lib/run-tool.mjs";
 
 const SCRIPTS = fileURLToPath(new URL("../skills/delegation-orchestrator/scripts/", import.meta.url));
@@ -23,7 +24,7 @@ if (isDirectRun(import.meta.url)) {
   try {
     handle(process.argv[2], readPayload());
   } catch (e) {
-    process.stderr.write(`handoff-state hook: ${e?.message ?? e} (ignored)\n`);
+    hookError("handoff-state", e);
   }
 }
 
