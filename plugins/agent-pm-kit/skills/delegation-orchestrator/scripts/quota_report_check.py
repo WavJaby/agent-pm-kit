@@ -12,7 +12,7 @@ Forecast: every row of the forecast table re-derived from the log (base sample, 
 Forecast lines (check_fc_stamps): each used-% chart's stamped projection runs from the row's last sample to the row's end (run-out at 100 %, else % at reset), clipped to the range; end label (page tz), reset and run-out marks and y max (0-100) checked in the default, all and tz=utc views.
 Checks: one step line per account and quota window in range (stamp wins); hourly points start at minute 00 (qdata); accounts, fit and machines tables.
 Tabs (one page, no iframe): each pool tab gets its own checks on its pane, rendered alone (#tab=<key>): Claude (check_claude_tab) as below; Codex / Antigravity (check_platform): the chart, range, marks, axis and forecast checks, tiles re-derived from the log (check_tiles), spend by model added up from the rollouts / T3 turns (check_pspend), fit samples recounted without intervals that hold an unpriced response (check_pfit), groups, stacks, free-model and unpriced-column checks, token-type blocks.
-Layout: each block's data-scope / data-place (pooled = full width, no cols / mbars ancestor; acct = its account's column); every details open per its data-class (quota_report.DETAIL_OPEN); data tables in no details, history lists folded with their row count in the summary (table_check); visible charts measured > 0 px. Per-model bars: stamped names and values = the permodel table's cells (one bar per model with spend).
+Layout: each block's data-scope / data-place (pooled = full width, no cols / mbars ancestor; acct = its account's column); every details open per its data-class (quota_report.DETAIL_OPEN); bounded tables in no details, growing tables folded with their row count in the summary (table_check); visible charts measured > 0 px. Per-model bars: stamped names and values = the permodel table's cells (one bar per model with spend).
 Shell and sections: the tab row = the log's plans + platforms with a reading (check_shell); controls one row per group, page-wide (controls_check); every tab the same section ids (SECTION_IDS, sec-extra only where CHECK_CAPS extra) and items, each content xor one empty state, expected cannot / few re-derived from the pool's own data (check_sections); All = union of the pool tabs (check_union). Marks: each quota-% and hourly chart's flag counts = the flagged intervals in its range (qdata), its legend lists exactly the marks it drew; the hourly y axis re-derived, the dots' median not squashed at the bottom.
 Chart slots (quota_report.slot_div): expected set = quota charts + SLOT_IDS per account (+ spend charts in a report); drawn iff plotted(data-n); trend iff trended(data-trend) and the stamp carries a trend; an absent chart or trend carries its reason.
 Real-log checks: no clock interval spans a reset or an account switch; machines table: one row per machine (local + quota-remote/ host directories).
@@ -477,28 +477,28 @@ class _Tree(HTMLParser):
 
 
 def table_check(page):
-    """Table kinds (quota_report.table kind = data-class): every <table> is "data" or "history"; a data table sits in no <details>; a history table sits in a folded "history" list whose summary carries the table's row count. -> 1 on FAIL."""
+    """Table kinds (quota_report.table_block): every <table> is "bounded" or "growing"; a bounded table sits in no <details>; a growing table sits directly in a folded "growing" list whose summary carries the table's row count. -> 1 on FAIL."""
     tr = _Tree()
     tr.feed(page)
     tr.close()
     bad = []
     for tb in tr.tabs:
-        if tb["cls"] not in ("data", "history"):
+        if tb["cls"] not in (qr.BOUNDED, qr.GROWING):
             bad.append(f"table data-class {tb['cls']!r} unclassified")
-        elif tb["cls"] == "data" and tb["nest"]:
-            bad.append(f"data table inside details {tb['nest']}")
-        elif tb["cls"] == "history" and "history" not in tb["nest"]:
-            bad.append("history table outside a history list")
+        elif tb["cls"] == qr.BOUNDED and tb["nest"]:
+            bad.append(f"bounded table inside details {tb['nest']}")
+        elif tb["cls"] == qr.GROWING and tb["nest"][-1:] != [qr.GROWING]:
+            bad.append(f"growing table not folded (innermost details {tb['nest'][-1:] or 'none'})")
     for d in tr.dets:
-        if d["cls"] != "history":
+        if d["cls"] != qr.GROWING:
             continue
-        rows = sum(tb["rows"] for tb in tr.tabs if tb["inside"] == d["id"] and tb["cls"] == "history")
+        rows = sum(tb["rows"] for tb in tr.tabs if tb["inside"] == d["id"] and tb["cls"] == qr.GROWING)
         if str(rows) not in re.findall(r"\d+", d["summary"]):
-            bad.append(f"history summary {d['summary']!r} lacks its row count {rows}")
+            bad.append(f"growing summary {d['summary']!r} lacks its row count {rows}")
     for b in bad[:5]:
         print("FAIL table kinds: " + b)
-    n_data, n_hist = sum(tb["cls"] == "data" for tb in tr.tabs), sum(tb["cls"] == "history" for tb in tr.tabs)
-    print(f"{'FAIL' if bad else 'PASS'} table kinds: {n_data} data tables (none inside details), {n_hist} history tables in {sum(d['cls'] == 'history' for d in tr.dets)} folded lists, row counts in their summaries")
+    n_bnd, n_grw = sum(tb["cls"] == qr.BOUNDED for tb in tr.tabs), sum(tb["cls"] == qr.GROWING for tb in tr.tabs)
+    print(f"{'FAIL' if bad else 'PASS'} table kinds: {n_bnd} bounded tables (none inside details), {n_grw} growing tables in {sum(d['cls'] == qr.GROWING for d in tr.dets)} folded lists, row counts in their summaries")
     return int(bool(bad))
 
 
@@ -2419,7 +2419,7 @@ def layout_selftest():
     pages = {"pool": '<div class="cols"><div data-scope="pooled" data-place="full"></div><div data-scope="acct" data-acct="A" data-place="col"></div></div>',
              "mbars": '<div class="mbars"><div data-scope="pooled" data-place="full"></div></div>',
              "col": '<div class="cols"><div data-scope="acct" data-acct="B" data-place="col"></div><div data-scope="acct" data-acct="A" data-place="col"></div></div>',
-             "history_open": '<details data-class="history" open><summary>s</summary></details>',
+             "growing_open": '<details data-class="growing" open><summary>s</summary></details>',
              "chart_closed": '<details data-class="chart"><summary>s</summary></details>',
              "no_class": '<details open><summary>s</summary></details>'}
     ok_good = check_layout(good, ["A", "B"]) == 0
@@ -2430,18 +2430,22 @@ def layout_selftest():
 
 
 def table_selftest():
-    """Table kinds on synthetic pages: a correct page PASSes; a data table inside a history list, a history summary without its row count, an unclassified table and a history table outside a history list each FAIL. -> 1 when the checker disagrees."""
-    dat = '<table class="y" data-class="data"><thead><tr><th>a</th></tr></thead><tbody><tr><td>3</td></tr></tbody></table>'
-    hist = ('<details data-class="history"><summary>' + t("tbl", n=2) + '</summary><table class="x" data-class="history"><thead><tr><th>a</th></tr></thead>'
-            '<tbody><tr><td>1</td></tr><tr><td>2</td></tr></tbody></table></details>')
-    pages = {"data_in_list": '<details data-class="history"><summary>' + t("tbl", n=1) + '</summary>' + dat + "</details>",
-             "count": hist.replace(t("tbl", n=2), t("tbl", n=3)),
-             "unclassified": dat.replace(' data-class="data"', ""),
-             "history_outside": '<table class="x" data-class="history"><tbody><tr><td>1</td></tr></tbody></table>'}
-    ok_good = table_check(hist + dat) == 0
+    """Table kinds on synthetic pages: a correct page PASSes; a bounded table inside a list, a growing table outside a fold, a growing table in an open chart, a fold summary without its row count and an unclassified table each FAIL. qr.table folds a growing table and leaves a bounded one in place. -> 1 when the checker disagrees."""
+    bnd = '<table class="y" data-class="bounded"><thead><tr><th>a</th></tr></thead><tbody><tr><td>3</td></tr></tbody></table>'
+    grw = ('<details data-class="growing"><summary>' + t("tbl", n=2) + '</summary><table class="x" data-class="growing"><thead><tr><th>a</th></tr></thead>'
+           '<tbody><tr><td>1</td></tr><tr><td>2</td></tr></tbody></table></details>')
+    pages = {"bounded_in_list": '<details data-class="growing"><summary>' + t("tbl", n=1) + '</summary>' + bnd + "</details>",
+             "count": grw.replace(t("tbl", n=2), t("tbl", n=3)),
+             "unclassified": bnd.replace(' data-class="bounded"', ""),
+             "growing_outside": '<table class="x" data-class="growing"><tbody><tr><td>1</td></tr></tbody></table>',
+             "growing_in_chart": '<details data-class="chart" open><summary>s</summary><table class="x" data-class="growing"><tbody><tr><td>1</td></tr></tbody></table></details>'}
+    ok_good = table_check(grw + bnd) == 0
     caught = {k: broken(table_check, v) == 1 for k, v in pages.items()}
-    ok = ok_good and all(caught.values())
-    print(f"{'PASS' if ok else 'FAIL'} table kinds selftest: correct page passes {ok_good}; wrong pages caught {caught}")
+    rule = qr.table(["a"], [["1"], ["2"]], "x", growing="tbl") + qr.table(["a"], [["1"]], "y")
+    ok_rule = (table_check(rule) == 0 and f'<details data-class="growing"><summary>{t("tbl", n=2)}</summary>' in rule
+               and 'data-class="bounded"' in rule and rule.count("<details") == 1)
+    ok = ok_good and ok_rule and all(caught.values())
+    print(f"{'PASS' if ok else 'FAIL'} table kinds selftest: correct page passes {ok_good}; qr.table folds growing, bounded in place {ok_rule}; wrong pages caught {caught}")
     return int(not ok)
 
 
@@ -2450,18 +2454,18 @@ def conv_few_selftest():
     row = lambda w, m, state, n: f"<tr><td>{w}</td><td>{m}</td><td>{state}</td>" + "<td>–</td>" * 7 + f"<td>{n}</td></tr>"  # quota_report.fit_table_item: a model without a weight, 11 cells
     pf = "".join(row(w, m, t("pf_few", n=n, k=20), n) for w in ("5h", "7d") for m, n in (("gpt-6.1-sol", 10), ("gpt-6-luna", 0)))
     head = "<tr>" + "".join(f"<th>{h}</th>" for h in range(11)) + "</tr>"
-    sec = f'<table class="fit" data-class="data"><thead>{head}</thead><tbody>{pf}</tbody></table>'
+    sec = f'<table class="fit" data-class="bounded"><thead>{head}</thead><tbody>{pf}</tbody></table>'
 
     def conv(text):
         span = f'<span class="cpct" data-acct="" data-why="few" data-n="0" data-v="">{text}</span>'
         cells = "".join(f"<td>{x}</td>" for x in ("a", "b", "c", "d", "1.00", "1.00")) + f"<td>{span}</td><td>{span}</td>"
-        return ('<table class="conv wide" data-class="history"><tbody><tr class="conv" data-platform="codex" data-usd="1.000000" data-mtok="1.000000" data-models="gpt-6.1-sol|gpt-6-luna">'
+        return ('<table class="conv wide" data-class="growing"><tbody><tr class="conv" data-platform="codex" data-usd="1.000000" data-mtok="1.000000" data-models="gpt-6.1-sol|gpt-6-luna">'
                 + cells + "</tr></tbody></table>")
 
     ok_good = check_conv(conv(few_txt(("gpt-6.1-sol", 10), ("gpt-6-luna", 0))) + sec) == 0
     caught = broken(check_conv, conv(t("conv_few", items="0 / 20")) + sec) == 1
     pf_band = "".join(row(w, m, t("pf_nofit"), 25) for w in ("5h", "7d") for m in ("gpt-6.1-sol", "gpt-6-luna"))
-    band_sec = f'<table class="fit" data-class="data"><thead>{head}</thead><tbody>{pf_band}</tbody></table>'
+    band_sec = f'<table class="fit" data-class="bounded"><thead>{head}</thead><tbody>{pf_band}</tbody></table>'
     band = check_conv(conv(t("conv_band")) + band_sec) == 0  # 25 samples each, no usable weight: no model listed -> conv_band
     ok = ok_good and caught and band
     print(f"{'PASS' if ok else 'FAIL'} conversation few-samples selftest: per-model counts pass {ok_good}; the unnamed 0 / 20 cell caught {caught}; enough samples without a usable weight reads conv_band {band}")
