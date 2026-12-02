@@ -8,6 +8,9 @@ Huber robust fit, other-machine intervals excluded, bootstrap 10-90 %.
 
 Fits: per account, then pooled per plan (quota_lib.plan_of: accounts.json "plan", else the tier the CLI recorded); accounts of different or unknown plans are never pooled.
 
+--by-hour: per plan, one weight set per family x one factor per hour of day (interval midpoint, --tz), so the model mix is held fixed; factor 1 = spend-weighted average hour, < 1 = more $ per % (cheaper).
+Same robust path and flags as the plain fit (flagged intervals dropped first); sparse hours shrink toward 1; bootstrap 10-90 %. Verdict: hours whose simultaneous 80 % band (max-t over hours) excludes 1, or none.
+
 --by-task: one report per plan, over the plan's accounts only (a task that ran on two plans appears in both, each with that plan's $); same --since/--until; est = $ x the plan's pooled 5h and 7d weights of that window (the plan's pooled line of a plain run with the same flags).
 A task is a worker brief's `Task:` line, else an older brief pattern (quota_lib.task_of); only worker sessions (subagent or T3 delegated child) carry one.
 Per task: sessions, $ and est 5h / 7d per model, plan share (share of $ in Phase: plan sessions), first/last time, task_src (line | legacy = older pattern, weaker), kind (its Kind: line; mixed when sessions disagree).
@@ -20,7 +23,7 @@ Writes: the cache <state>/cache/quota-report/cache.bin (--no-cache rebuilds it).
 Default: mutating
 """
 import argparse, collections, os, statistics, sys
-from datetime import datetime
+from datetime import datetime, timezone
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _config  # noqa: E402
 import quota_lib as q
@@ -41,9 +44,13 @@ def main():
     ap.add_argument("--min-acct", type=int, default=_config.get("delegation-orchestrator", "fit.min_intervals"), help="intervals an account needs for its own fit (default: config key fit.min_intervals)")
     ap.add_argument("--by-task", action="store_true", help="per task (worker Task: line or older brief pattern): kind (Kind: line), sessions, $, est 5h/7d per model, plan share, first/last, task_src; then the mix summary")
     ap.add_argument("--verbose", action="store_true", help="--by-task: list each task's session ids")
+    ap.add_argument("--by-hour", action="store_true", help="per plan: hour-of-day factor on %%/$ with the model mix held fixed (one weight set x one factor per hour), 10-90 %% band, intervals, $; verdict names hours whose simultaneous 80 %% band excludes 1")
+    ap.add_argument("--tz", choices=["local", "utc", "pt"], default="local", help="--by-hour: clock of the hour (interval midpoint); pt = America/Los_Angeles (fixed UTC-8 without tzdata)")
     ap.add_argument("--no-cache", action="store_true", help="ignore the cache (<state>/cache/quota-report/cache.bin), recompute everything and replace it; output is the same (claude only)")
     ap.add_argument("--platform", choices=q.PLATFORMS, default=q.DEFAULT_PLATFORM, help="claude (transcripts + usage-log rows, default) or codex (~/.codex rollouts + codex rows, no cache; families are model names)")
     a = ap.parse_args()
+    if a.by_task and a.by_hour:
+        ap.error("--by-task and --by-hour are separate reports")
     if a.by_task and a.platform != "claude":
         ap.error("--by-task reads Claude transcripts only")
     q.configure(rebuild=a.no_cache)
@@ -51,6 +58,9 @@ def main():
     until = q.parse_since(a.until) if a.until else float("inf")
     if a.by_task:
         by_task(a, since, until)
+        return
+    if a.by_hour:
+        by_hour(a, since, until)
         return
     rows = [r for r in q.load_samples(since, platform=a.platform) if r["t"] <= until]
     unp = {}
@@ -92,6 +102,43 @@ def fit_print(a, ivs):
         print(f"least squares: {n0} intervals, rms {rms0:.2f}%")
         for f, (w, lo, hi) in res0.items():
             print(f"  {f}: {w:.3f} %/$  (10-90 %: {lo:.3f}..{hi:.3f})  = {dpp(w, lo, hi)}")
+
+
+def by_hour(a, since, until):
+    """--by-hour: per plan (q.by_plan, never pooled across plans), local spend -> intervals -> q.fit_by_hour -> print_by_hour."""
+    rows = [r for r in q.load_samples(since, platform=a.platform) if r["t"] <= until]
+    spend = {ac: {k: v for k, v in b.items() if k[0] * 60 < until} for ac, b in q.load_spend(since, a.platform, local_only=True).items()}
+    tz = {"local": None, "utc": timezone.utc, "pt": q.PACIFIC}[a.tz]
+    for key, rs in q.by_plan(rows, q.policies()).items():
+        ivs = q.intervals(rs, spend, "7d" if a.week else "5h", a.window)
+        hours = [datetime.fromtimestamp((t0 + t1) / 2, tz).hour for t0, t1, _, _ in ivs]
+        print(f"== plan {key} ({'7d' if a.week else '5h'} quota, tz {a.tz}): {len(ivs)} intervals")
+        print_by_hour(q.fit_by_hour(ivs, hours, exclude=EXCLUDE_KINDS[a.exclude]))
+
+
+def hour_verdict(hours):
+    """fit_by_hour "hours" -> verdict line from the simultaneous 80 % band (all hours at once): hours wholly below 1 (cheaper: less quota per $) or above 1 (dearer)."""
+    lo = [h[0] for h in hours if h and h[7] < 1]
+    hi = [h[0] for h in hours if h and h[6] > 1]
+    if not lo and not hi:
+        return "verdict: no hour differs beyond noise (every simultaneous 80 % band includes 1.0)"
+    f = lambda hs: ", ".join(f"{h:02d}" for h in hs) or "none"
+    return f"verdict (simultaneous 80 % band excludes 1): cheaper than average, more $ per %: {f(lo)}; dearer: {f(hi)}"
+
+
+def print_by_hour(r):
+    """Text of --by-hour for one plan."""
+    if not r["w"]:
+        print(f"  no fit: {r['n']} usable intervals")
+        return
+    print(f"  {r['n']} intervals used, sigma {r['sigma']:.2f}%; family weights at the average hour: " + ", ".join(f"{f} {w:.3f} %/$ ({lo:.3f}..{hi:.3f})" for f, (w, lo, hi) in r["w"].items()))
+    print("  factor = this hour's %/$ over the spend-weighted average, same model mix; < 1 = more value per $")
+    print("  10-90 % = per-hour bootstrap band; simult. = 80 % band holding for all hours at once (24 per-hour bands exclude 1 for ~5 hours by chance alone)")
+    print(f"  {'hour':>4}  {'factor':>6}  {'10-90 %':>13}  {'simult. 80 %':>13}  {'n':>4}  {'$':>8}")
+    for h in r["hours"]:
+        if h:
+            print(f"  {h[0]:>4}  {h[1]:>6.2f}  {h[2]:>5.2f}..{h[3]:<6.2f}  {h[6]:>5.2f}..{h[7]:<6.2f}  {h[4]:>4}  {h[5]:>8.2f}")
+    print("  " + hour_verdict(r["hours"]))
 
 
 def by_task(a, since, until):

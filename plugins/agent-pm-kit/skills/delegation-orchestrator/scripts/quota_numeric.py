@@ -5,6 +5,7 @@ and their constants only: nothing outside may change one without changing this f
 --selftest checks it). Loading, presentation and the page template stay out, so editing them keeps the memo warm.
 """
 import random
+import statistics
 
 # LOWESS (local linear, tricube kernel, Cleveland bisquare robustness iterations): the time-of-day trend on the hourly %/$.
 # The over-time hourly charts use ratio_band (kernel sums, below) on the same TREND_SPAN_S kernel instead.
@@ -294,3 +295,86 @@ def fit(ivs, boots=300, min_dollars=1.0, seed=1, with_cond=False, robust=True, w
     rms = float(np.sqrt((r ** 2).mean()))
     cond = float(np.linalg.cond(Xk[rows] / np.linalg.norm(Xk[rows], axis=0))) if with_cond else None
     return (res, rms, len(rows)) + tail(cond, flags, sigma)
+
+
+# Hour-of-day model: du_i = m_{hour(i)} x sum_f w_f x_if. Bilinear -> alternating Huber (huber_b): w given m (columns x_f m_h), then m given w (columns pred_i on hour h).
+# HOUR_PRIOR_N: shrinkage of m_h toward 1 = HOUR_PRIOR_N pseudo-intervals per hour of typical size (median pred) at factor exactly 1; a 1-interval hour lands near
+#   halfway between its own ratio and 1, a 20-interval hour moves ~5 %. Hours with no interval stay at 1 (no value printed); a resample that misses an hour
+#   puts 1 into its band -> sparse hours get bands pulled over 1, the conservative side.
+# Normalisation: spend-weighted mean of m = 1 ("average hour" = the mix-adjusted mean %/$), the scale moved into w. Arithmetic, not geometric: a sparse hour may fit m <= 0.
+# HOUR_ALT_ITERS / HOUR_ALT_TOL: a member stops when its max |dm| <= tol, 1000x below the printed 0.01.
+HOURS = 24
+HOUR_PRIOR_N = 1.0
+HOUR_ALT_ITERS = 100
+HOUR_ALT_TOL = 1e-5
+HOUR_SIMUL = 0.8  # joint coverage of the simultaneous band = the 10-90 % convention of every other band here
+
+
+def _hour_solve_b(X, H, Y, prior_n):
+    """Stack X (B, n, p) spend per family, H (B, n) hour index, Y (B, n) du -> (w (B, p), m (B, HOURS), sigma (B,)), m normalised (comment above)."""
+    import numpy as np
+    B, n, p = X.shape
+    oh = (H[..., None] == np.arange(HOURS)).astype(float)  # (B, n, 24)
+    sp = (oh * X.sum(-1)[..., None]).sum(1)  # spend per hour (B, 24)
+    m = np.ones((B, HOURS))
+    act = np.ones(B, bool)  # each member stops at its own convergence (as huber_b): a stack-wide stop ran every member to the slowest one's count
+    for _ in range(HOUR_ALT_ITERS):
+        Xa, Ha, Ya0, oa, spa, ma = X[act], H[act], Y[act], oh[act], sp[act], m[act]
+        b = len(Xa)
+        w = huber_b(Xa * np.take_along_axis(ma, Ha, 1)[..., None], Ya0)[0]
+        pred = (Xa @ w[..., None])[..., 0]
+        pos = np.where(pred > 0, pred, np.nan)
+        c = np.sqrt(prior_n) * np.nan_to_num(np.nanmedian(pos, axis=1), nan=1.0)  # (b,)
+        Z = np.concatenate([oa * pred[..., None], np.eye(HOURS)[None] * c[:, None, None]], 1)
+        Ya = np.concatenate([Ya0, np.broadcast_to(c[:, None], (b, HOURS))], 1)
+        m2 = huber_b(Z, Ya)[0] if prior_n > 0 else _lstsq_b(Z[:, :n], Ya0)
+        m2 = np.where(spa > 0, m2, 1.0)
+        m2 = m2 / ((spa * m2).sum(1) / spa.sum(1))[:, None]
+        conv = np.abs(m2 - ma).max(1) <= HOUR_ALT_TOL
+        m[act] = m2
+        act[np.flatnonzero(act)[conv]] = False
+        if not act.any():
+            break
+    w = huber_b(X * np.take_along_axis(m, H, 1)[..., None], Y)[0]
+    return w, m, _scale_b(Y - (X * np.take_along_axis(m, H, 1)[..., None] @ w[..., None])[..., 0])
+
+
+def fit_by_hour(ivs, hours, boots=300, seed=1, exclude=EXCLUDE, prior_n=HOUR_PRIOR_N):
+    """Mix-adjusted hour-of-day factor. ivs as fit; hours[i] = hour 0-23 of interval i (caller's time zone). Intervals flagged by fit (kinds in exclude) are dropped first;
+    families = those fit weights (spend of others ignored). Bootstrap resamples intervals (random.Random(seed), as fit).
+    -> {"w": {family: (w, p10, p90)}, "hours": [(hour, m, p10, p90, n intervals, $, simultaneous lo, hi) or None per hour], "n": intervals used, "flags": fit's flags, "sigma": robust scale}."""
+    import numpy as np
+    base, _, _, flags, _ = fit(ivs, with_flags=True, exclude=exclude, seed=seed)  # same flags as the plain fit (they read its p90 band)
+    fams = sorted(base)
+    rows = [i for i in range(len(ivs)) if not (i in flags and flags[i][0] in exclude)]
+    empty = {"w": {}, "hours": [None] * HOURS, "n": len(rows), "flags": flags, "sigma": None}
+    if not fams or len(rows) <= len(fams):
+        return empty
+    X = np.array([[ivs[i][2].get(f, 0.0) for f in fams] for i in rows])
+    H = np.array([hours[i] for i in rows], dtype=np.intp)
+    Y = np.array([ivs[i][3] for i in rows], float)
+    w, m, sigma = (v[0] for v in _hour_solve_b(X[None], H[None], Y[None], prior_n))
+    n = len(Y)
+    draw = random.Random(seed).randrange
+    idx = np.array([[draw(n) for _ in range(n)] for _ in range(boots)], dtype=np.intp).reshape(boots, n)
+    step = max(1, BOOT_CHUNK // ((n + HOURS) * max(HOURS, len(fams))))  # largest stacked design per member: Z (n + 24, 24)
+    parts = [_hour_solve_b(X[idx[i:i + step]], H[idx[i:i + step]], Y[idx[i:i + step]], prior_n) for i in range(0, boots, step)]
+    bw = np.concatenate([p[0] for p in parts]) if parts else np.empty((0, len(fams)))
+    bm = np.concatenate([p[1] for p in parts]) if parts else np.empty((0, HOURS))
+    pct = lambda v: tuple(map(float, np.percentile(v, [10, 90]))) if len(v) else (float("nan"),) * 2
+    # Simultaneous band (the verdict reads this one): 24 per-hour 10-90 % bands exclude 1 for ~5 hours under no effect at all -> Sidak over the k present hours,
+    # z = Phi^-1(1 - (1 - HOUR_SIMUL^(1/k)) / 2). sd_h = max(bootstrap sd, sigma / sqrt(sum pred^2 of the hour) = the LS sd of m_h given w): with ~6 intervals
+    # an hour the bootstrap sd came out at about half the analytic one (synthetic null test: 3 of 24 hours falsely flagged by a bootstrap max-t band).
+    pred = X @ w  # at factor 1
+    k = sum(1 for h in range(HOURS) if (H == h).any())
+    z = statistics.NormalDist().inv_cdf(1 - (1 - HOUR_SIMUL ** (1 / k)) / 2)
+    out_h = []
+    for h in range(HOURS):
+        sel = H == h
+        if not sel.any():
+            out_h.append(None)
+            continue
+        ss = float((pred[sel] ** 2).sum())
+        sd = max(float(bm[:, h].std()) if len(bm) > 1 else 0.0, sigma / np.sqrt(ss) if ss > 0 else float("inf"))
+        out_h.append((h, float(m[h]), *pct(bm[:, h]), int(sel.sum()), float(X[sel].sum()), float(m[h]) - z * sd, float(m[h]) + z * sd))
+    return {"w": {f: (float(w[j]), *pct(bw[:, j])) for j, f in enumerate(fams)}, "hours": out_h, "n": n, "flags": flags, "sigma": float(sigma)}
