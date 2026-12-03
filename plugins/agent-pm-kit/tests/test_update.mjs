@@ -150,60 +150,120 @@ test("update notice: upgrade without action items, downgrade and a copy without 
   assert.equal(recordOf(state), "0.1.5");
 }));
 
-// Migrations: fixture registry entry in a plugin copy; its probe appends to <project>/probes.log, so the log length = runner spawns for that project.
+// Migrations: the session hooks never wait on Python. Each plugin copy keeps the real runner as tools/migrate_real.py (the test runs it synchronously) and gets a fixture tools/migrate.py,
+// the one bootstrap starts detached: it appends its argv to <home>/spawns.log after RUNNER_SLEEP_S, so a test sees what was started and waits for it before the temp home goes.
 const MIGRATION = `import os
 VERSION = "0.1.5"
 SCOPE = "project"
 SUMMARY = "Create done.flag."
 WHILE_PENDING = "fixture feature off."
 def pending(root):
-    open(os.path.join(root, "probes.log"), "a").write("x\\n")
     return not os.path.exists(os.path.join(root, "done.flag"))
 def plan(root):
     return []
 def apply(root):
     open(os.path.join(root, "done.flag"), "w").close()
 `;
-function migratingPlugin(home, name, version) {
+const RUNNER = (home, sleepS) => `import os, sys, time
+time.sleep(${sleepS})
+with open(${JSON.stringify(path.join(home, "spawns.log"))}, "a") as f:
+    f.write(" ".join(sys.argv[1:]) + "\\n")
+`;
+function migratingPlugin(home, name, version, sleepS = 0) {
   const hookFile = fakePlugin(home, name, version, FIXTURE);
+  const tools = path.join(home, name, "tools");
+  fs.renameSync(path.join(tools, "migrate.py"), path.join(tools, "migrate_real.py"));
+  fs.writeFileSync(path.join(tools, "migrate.py"), RUNNER(home, sleepS));
   fs.writeFileSync(path.join(home, name, "migrations", "0.1.5_flag.py"), MIGRATION);
   return hookFile;
 }
 const project = (home, name) => { const d = path.join(home, name); fs.mkdirSync(path.join(d, ".git"), { recursive: true }); return d; };
-const probes = (dir) => { try { return fs.readFileSync(path.join(dir, "probes.log"), "utf8").trim().split("\n").length; } catch { return 0; } };
+const spawns = (home) => { try { return fs.readFileSync(path.join(home, "spawns.log"), "utf8").trim().split("\n").filter(Boolean); } catch { return []; } };
+/** Blocks until n fixture runners have finished (completion marker, not a guessed delay); the deadline only stops a hung test. */
+function awaitSpawns(home, n) {
+  const end = Date.now() + 300_000;
+  while (spawns(home).length < n && Date.now() < end) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+  return spawns(home);
+}
+/** The real runner, synchronous: what the detached one does in a session. */
+const record = (exec, home, name, dir) => exec("uv", ["run", "--no-project", "--quiet", path.join(home, name, "tools", "migrate_real.py"), "list", "--project", dir, "--record"]);
+const prompt = (home, cwd, extra = {}) => ({ session_id: "0e69b4ff-1111-4222-8333-444455556666", transcript_path: path.join(home, "t.jsonl"), cwd, hook_event_name: "UserPromptSubmit", prompt: "hi", ...extra });
+const paceOf = (home, name) => path.join(home, name, "hooks", "pace.mjs");
+const recordFile = (state) => JSON.parse(fs.readFileSync(path.join(state, "migrations.json"), "utf8"));
 
-test("migrations: a pending one reaches the PM once per project per version, with its degraded mode", () => withHome(({ home, run }) => {
+test("migrations: bootstrap starts the runner detached when the record is stale, and only then", () => withHome(({ home, state, run, exec }) => {
+  const hookFile = migratingPlugin(home, "plugin", "0.1.5");
+  const a = project(home, "a");
+  const r = run(hookFile, [], { input: startPayload(home, "startup", { cwd: a }) });
+  assert.equal(r.rc, 0, r.err);
+  assert.ok(!context(r.out).includes("migrations pending"), r.out); // nothing recorded yet: nothing to say
+  assert.deepEqual(awaitSpawns(home, 1), [`list --project ${a} --record`]);
+  assert.equal(record(exec, home, "plugin", a).rc, 0);
+  run(hookFile, [], { input: startPayload(home, "resume", { cwd: a, agent_id: "worker-1" }) });
+  run(hookFile, [], { input: startPayload(home, "resume", { cwd: a }) });
+  assert.equal(spawns(home).length, 1); // record current: no spawn (worker start: none either)
+  assert.equal(recordFile(state).projects[a].checked, "0.1.5");
+}));
+
+test("migrations: a recorded notice reaches the PM once per project per version, at the next prompt or start", () => withHome(({ home, run, exec }) => {
   const hookFile = migratingPlugin(home, "plugin", "0.1.5");
   const a = project(home, "a"), b = project(home, "b");
-  const r = run(hookFile, [], { input: startPayload(home, "startup", { cwd: path.join(a) }) });
+  assert.equal(record(exec, home, "plugin", a).rc, 0);
+  assert.equal(run(paceOf(home, "plugin"), ["prompt"], { input: prompt(home, a, { agent_id: "worker-1" }) }).out, ""); // workers never consume it
+  assert.equal(run(paceOf(home, "plugin"), ["tool"], { input: prompt(home, a) }).out, ""); // PostToolUse does not deliver
+  const r = run(paceOf(home, "plugin"), ["prompt"], { input: prompt(home, a) });
   assert.equal(r.rc, 0, r.err);
   const text = context(r.out);
+  assert.ok(text.startsWith(HEADER), text);
   assert.ok(text.includes(`agent-pm-kit 0.1.5 has migrations pending for ${a}:`), text);
   assert.ok(text.includes("- 0.1.5_flag (project): Create done.flag. Until it runs: fixture feature off. Preview: "), text);
   assert.ok(!text.includes("--all"), text); // one pending: no set form
-  assert.equal(probes(a), 1);
-  const again = run(hookFile, [], { input: startPayload(home, "resume", { cwd: a }) });
-  assert.ok(!context(again.out).includes("migrations pending"), again.out); // declined or ignored: not re-asked this version
-  assert.equal(probes(a), 1); // no spawn
-  const other = run(hookFile, [], { input: startPayload(home, "startup", { cwd: b }) });
-  assert.ok(context(other.out).includes(`pending for ${b}:`), other.out); // projects independent
+  assert.equal(run(paceOf(home, "plugin"), ["prompt"], { input: prompt(home, a) }).out, ""); // second prompt: nothing
+  assert.ok(!context(run(hookFile, [], { input: startPayload(home, "resume", { cwd: a }) }).out).includes("migrations pending")); // nor the next start
+  assert.equal(record(exec, home, "plugin", b).rc, 0);
+  assert.ok(context(run(hookFile, [], { input: startPayload(home, "startup", { cwd: b }) }).out).includes(`pending for ${b}:`)); // projects independent; a start delivers too
+  assert.equal(spawns(home).length, 0); // every start found a current record
   const bumped = migratingPlugin(home, "plugin2", "0.1.6");
-  const next = run(bumped, [], { input: startPayload(home, "startup", { cwd: a }) });
-  assert.ok(context(next.out).includes("0.1.5_flag"), next.out); // asked again at the next version
+  assert.ok(!context(run(bumped, [], { input: startPayload(home, "startup", { cwd: a }) }).out).includes("migrations pending")); // 0.1.5's record is not 0.1.6's
+  assert.deepEqual(awaitSpawns(home, 1), [`list --project ${a} --record`]); // re-checked at the new version
+  assert.equal(record(exec, home, "plugin2", a).rc, 0);
+  assert.ok(context(run(paceOf(home, "plugin2"), ["prompt"], { input: prompt(home, a) }).out).includes("0.1.5_flag")); // asked again
 }));
 
-test("migrations: several pending -> the --all form; workers and a failing runner record nothing", () => withHome(({ home, state, run }) => {
-  const hookFile = migratingPlugin(home, "plugin", "0.1.6");
+test("migrations: several pending -> the --all form; a failing runner records nothing", () => withHome(({ home, state, run, exec }) => {
+  migratingPlugin(home, "plugin", "0.1.6");
   fs.writeFileSync(path.join(home, "plugin", "migrations", "0.1.6_second.py"), MIGRATION.replace('"0.1.5"', '"0.1.6"').replace(/done\.flag/g, "two.flag"));
   const a = project(home, "a");
-  run(hookFile, [], { input: startPayload(home, "startup", { cwd: a, agent_id: "worker-1" }) });
-  assert.equal(probes(a), 0);
-  const text = context(run(hookFile, [], { input: startPayload(home, "startup", { cwd: a }) }).out);
+  assert.equal(record(exec, home, "plugin", a).rc, 0);
+  const text = context(run(paceOf(home, "plugin"), ["prompt"], { input: prompt(home, a) }).out);
   assert.ok(text.includes(" plan --all ") && text.includes(" apply --all "), text);
   fs.writeFileSync(path.join(home, "plugin", "migrations", "0.1.7_bad.py"), "VERSION = 1\n");
   const b = project(home, "b");
-  const r = run(hookFile, [], { input: startPayload(home, "startup", { cwd: b }) });
+  assert.equal(record(exec, home, "plugin", b).rc, 2);
+  assert.equal(recordFile(state).projects[b], undefined); // retried next start
+}));
+
+test("migrations: bootstrap returns without waiting for the runner", () => withHome(({ home, run }) => {
+  const a = project(home, "a");
+  const idleHook = migratingPlugin(home, "idle", "0.1.5");
+  fs.mkdirSync(path.join(home, ".agent-pm-kit"), { recursive: true });
+  fs.writeFileSync(path.join(home, ".agent-pm-kit", "migrations.json"), JSON.stringify({ projects: { [a]: { checked: "0.1.5", pending: [] } } }));
+  const idle = [];
+  for (let i = 0; i < 5; i++) {
+    const t = performance.now();
+    run(idleHook, [], { input: startPayload(home, "resume", { cwd: a }) });
+    idle.push(performance.now() - t);
+  }
+  const idleMax = Math.max(...idle);
+  // fixture runner sleeps 10x the slowest idle run: a hook that waited for it could not return before the marker
+  const sleepS = Math.ceil(idleMax * 10) / 1000;
+  const hookFile = migratingPlugin(home, "plugin", "0.1.6", sleepS);
+  const t = performance.now();
+  const r = run(hookFile, [], { input: startPayload(home, "startup", { cwd: a }) });
+  const took = performance.now() - t;
+  console.log(`bootstrap idle ${idle.map((x) => x.toFixed(0)).join("/")} ms, with runner start ${took.toFixed(0)} ms, runner sleeps ${sleepS} s`);
   assert.equal(r.rc, 0, r.err);
-  assert.ok(!context(r.out).includes("migrations pending"), r.out);
-  assert.equal(JSON.parse(fs.readFileSync(path.join(state, "migrations.json"), "utf8")).projects[b], undefined); // retried next start
+  assert.equal(spawns(home).length, 0, "bootstrap returned after the runner finished");
+  assert.ok(took < sleepS * 1000, `${took} ms >= runner sleep ${sleepS} s`);
+  assert.equal(awaitSpawns(home, 1).length, 1);
 }));

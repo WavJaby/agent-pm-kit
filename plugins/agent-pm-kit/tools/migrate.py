@@ -8,20 +8,24 @@ apply(root) = does it, verifies, restores what it changed on failure and raises.
 Migrations are kept indefinitely: the probe is cheap, so no deletion release and no second notice path.
 One plugin version runs for every project (no per-project pin) -> a declined migration leaves new code on old state: features that depend on one check its pending() state or a marker it writes, never the plugin version.
 
-usage: migrate.py list [--project DIR] | plan ID|--all [--project DIR] | apply ID|--all [--project DIR]
+usage: migrate.py list [--project DIR] [--record] | plan ID|--all [--project DIR] | apply ID|--all [--project DIR]
   list: JSON array of pending migrations, version order: {id, version, scope, summary, while_pending}
+    --record: also stores it for the session hooks: <state>/migrations.json projects[DIR] = {checked: plugin version, pending: [...]}, under the file's lock, atomic; any failure -> nothing written (the next session start retries)
   plan: JSON array of {id, pending, lines}: ID alone, --all = every pending one
   apply: every pending one up to ID (--all: all), version order, one at a time, each verified -> JSON {applied: [ids]};
     first failure -> that one restored by its apply, earlier ones stay applied, later ones not run: {applied, failed, error}, exit 1
 --project defaults to the current directory. Exit 2: unknown id or a malformed registry entry.
 
 Reads: migrations/*.py, whatever each migration's pending/plan reads
-Writes: apply only, whatever the migration changes
+Writes: apply: whatever the migration changes; list --record: <state>/migrations.json
 Default: read-only
 """
 import argparse, importlib.util, json, os, sys
 
-REGISTRY = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "migrations")
+PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+REGISTRY = os.path.join(PLUGIN_ROOT, "migrations")
+sys.path.insert(0, os.path.join(PLUGIN_ROOT, "skills", "delegation-orchestrator", "scripts"))
+import _paths  # noqa: E402  state root, read_json, write_json, locked: the one implementation
 SCOPES = ("global", "project")
 
 
@@ -56,12 +60,27 @@ def pending(mods, project):
     return [m for m in mods if m.pending(root_of(m, project))]
 
 
+def record(project, found):
+    """projects[project] = {checked, pending} in <state>/migrations.json; replaces any delivered mark (a new check is a new notice). No plugin version -> ValueError, nothing written."""
+    version = _paths.read_json(os.path.join(PLUGIN_ROOT, ".claude-plugin", "plugin.json")).get("version")
+    if not version:
+        raise ValueError("no plugin version in .claude-plugin/plugin.json")
+    path = os.path.join(_paths.state_root(), "migrations.json")
+    with _paths.locked(path):
+        rec = _paths.read_json(path)
+        projects = rec.get("projects") if isinstance(rec.get("projects"), dict) else {}
+        projects[project] = {"checked": version, "pending": found}
+        rec["projects"] = projects
+        _paths.write_json(path, rec)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="per-version migrations of user data")
     ap.add_argument("cmd", choices=("list", "plan", "apply"))
     ap.add_argument("id", nargs="?")
     ap.add_argument("--all", action="store_true", help="plan/apply: every pending migration")
     ap.add_argument("--project", default=os.getcwd())
+    ap.add_argument("--record", action="store_true", help="list: store the result in <state>/migrations.json for the session hooks")
     a = ap.parse_args(argv)
     project = os.path.abspath(a.project)
     try:
@@ -70,7 +89,10 @@ def main(argv=None):
         print(json.dumps({"error": str(e)}))
         return 2
     if a.cmd == "list":
-        print(json.dumps([{"id": m.ID, "version": m.VERSION, "scope": m.SCOPE, "summary": m.SUMMARY, "while_pending": m.WHILE_PENDING} for m in pending(mods, project)]))
+        found = [{"id": m.ID, "version": m.VERSION, "scope": m.SCOPE, "summary": m.SUMMARY, "while_pending": m.WHILE_PENDING} for m in pending(mods, project)]
+        if a.record:
+            record(project, found)
+        print(json.dumps(found))
         return 0
     byid = {m.ID: m for m in mods}
     if a.all == bool(a.id):

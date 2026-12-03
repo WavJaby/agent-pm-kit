@@ -5,6 +5,7 @@
 // Numbers and rules come from the delegation-orchestrator tools shipped in this plugin (context_usage.py --state: band = its BANDS rule; quota_status.py: §2 mode, policy applied); no second copy here.
 // Both tools run at once through lib/run-tool.mjs (uv run). Silent without the usage log (the sampler has not written one yet), for Workers and for print-mode runs.
 // Failure policy: any error -> exit 0, logged to hook-errors.log (lib/hook-errors.mjs); never blocks a prompt or a tool.
+// prompt also delivers a recorded migration notice once (lib/migrations.mjs), even without the usage log.
 // Usage: node pace.mjs prompt|tool < hook-payload.json
 import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -15,7 +16,9 @@ import { hookError } from "../lib/hook-errors.mjs";
 import { home, stateRoot, usageLog } from "../lib/paths.mjs";
 import { activeOverrides, activeTemps, configLine, effective, localWhen, storedKey } from "../lib/config.mjs";
 import { toolArgv } from "../lib/run-tool.mjs";
+import { deliverNotice } from "../lib/migrations.mjs";
 
+const PLUGIN_ROOT = fileURLToPath(new URL("..", import.meta.url));
 const SCRIPTS = fileURLToPath(new URL("../skills/delegation-orchestrator/scripts/", import.meta.url));
 const STATE_DIR = join(stateRoot(), "cache", "pace");
 const SKILL = "delegation-orchestrator";
@@ -38,27 +41,37 @@ const QUIET_BANDS = new Set(["", "normal"]); // "" = bands off for this family; 
 if (isDirectRun(import.meta.url)) {
   try {
     const p = readPayload();
-    if (replyIsRead() && role(p) === PM) await pace(p, process.argv[2]);
+    if (replyIsRead() && role(p) === PM) {
+      const mode = process.argv[2];
+      // a recorded migration notice rides the first prompt after the runner finished (lib/migrations.mjs); pace's own failure must not swallow it
+      const notice = mode === "prompt" ? safe(() => deliverNotice(stateRoot(), PLUGIN_ROOT, p.cwd), "") : "";
+      const text = [notice && sticky("bootstrap", PM, notice), await pace(p, mode).catch((e) => (hookError("pace", e), ""))].filter(Boolean).join("\n\n");
+      if (text) addContext(mode === "prompt" ? "UserPromptSubmit" : "PostToolUse", text);
+    }
   } catch (e) {
     hookError("pace", e);
   }
 }
 
-/** One hook run. prompt always measures; tool measures unless the last measure is younger than pace.check_s. */
+function safe(fn, dflt) {
+  try { return fn(); } catch (e) { hookError("pace", e); return dflt; }
+}
+
+/** One hook run -> sticky text, "" when silent. prompt always measures; tool measures unless the last measure is younger than pace.check_s. */
 export async function pace(p, mode) {
   if (mode !== "prompt" && mode !== "tool") throw new Error(`unknown mode ${mode}`);
-  if (!existsSync(usageLog())) return;
+  if (!existsSync(usageLog())) return "";
   const file = join(STATE_DIR, `${/^[0-9a-f-]{36}$/.test(p.session_id ?? "") ? p.session_id : "unknown"}.json`);
   const old = readState(file);
   const now = Date.now() / 1000;
   const cfg = effective(SKILL, now);
-  if (mode === "tool" && now - (old.t ?? 0) < cfg["pace.check_s"]) return;
+  if (mode === "tool" && now - (old.t ?? 0) < cfg["pace.check_s"]) return "";
   const cur = { t: now, stale_min: cfg["pace.stale_min"], ...(await measure(p, cfg["pace.stale_min"])), ...safeConfigState(now) };
   mkdirSync(STATE_DIR, { recursive: true });
   const changes = old.t === undefined ? [] : diff(old, cur);
   writeFileSync(file, JSON.stringify(cur));
   const text = (mode === "prompt" ? [line(cur), ...changes] : changes.length ? [...changes, line(cur)] : []).filter(Boolean).join("\n");
-  if (text) addContext(mode === "prompt" ? "UserPromptSubmit" : "PostToolUse", sticky("pace", PM, text));
+  return text ? sticky("pace", PM, text) : "";
 }
 
 /** Both tools at once; their text goes to summarize(). */
