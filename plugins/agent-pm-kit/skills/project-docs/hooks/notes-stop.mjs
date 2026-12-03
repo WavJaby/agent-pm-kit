@@ -75,6 +75,22 @@ node "$HOME/.agent-pm-kit/launch.mjs" pre-commit "$@" || exit $?
 const GATE_LEGACY_LINE = "# project-docs:pre-commit-shim";
 const GATE_CHAINED = "pre-commit.project-docs-chained";
 
+// Git's common dir, where config and hooks live. `.git` is a directory, or a file in a linked worktree (`gitdir: <dir>`); that dir's `commondir`
+// names the common dir (a submodule's gitdir has none: it is the common dir). null: no .git, or a file that is not a gitdir pointer.
+function commonGitDir(root) {
+  const dotgit = join(root, ".git");
+  try {
+    if (statSync(dotgit).isDirectory()) return dotgit;
+    const m = readFileSync(dotgit, "utf8").match(/^gitdir:\s*(.+)$/m);
+    if (!m) return null;
+    const gitdir = resolve(root, m[1].trim());
+    const commondir = join(gitdir, "commondir");
+    return existsSync(commondir) ? resolve(gitdir, readFileSync(commondir, "utf8").trim()) : gitdir;
+  } catch {
+    return null;
+  }
+}
+
 // Is the pre-commit gate actually installed? Git hooks are per-clone, never committed, and
 // gone after a fresh clone -- so the one thing standing between an agent-facing note and the
 // repository is also the easiest thing to be silently absent. Nothing else would report it.
@@ -84,16 +100,18 @@ const GATE_CHAINED = "pre-commit.project-docs-chained";
 // of the config file for the same reason -- spawning `git config` on every turn to learn a
 // setting almost nobody sets is the wrong trade.
 function gateStatus(root) {
-  let dir = join(root, ".git", "hooks");
+  const common = commonGitDir(root);
+  if (!common) return null; // no .git at all: not a git project, nothing to report
+  let dir = join(common, "hooks");
   try {
-    const cfg = readFileSync(join(root, ".git", "config"), "utf8");
+    const cfg = readFileSync(join(common, "config"), "utf8");
     const m = cfg.match(/^\s*hooksPath\s*=\s*(.+)$/m);
     if (m) {
       const p = m[1].trim();
       dir = p.match(/^([A-Za-z]:)?[\\/]/) ? p : join(root, p);
     }
   } catch {
-    return null; // no .git at all: not a git project, nothing to report
+    return null;
   }
   const chained = existsSync(join(dir, GATE_CHAINED));
   let text;

@@ -149,6 +149,36 @@ test("notes-stop: a new finding in an area another session owns warns, never blo
   });
 });
 
+test("notes-stop: linked worktree (.git is a file): gate status reads the common git dir -- missing and foreign hooks reported, an installed gate silent", () => withHome(({ home, run }) => {
+  const env = { ...process.env, HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: home, GIT_CONFIG_NOSYSTEM: "1",
+    GIT_AUTHOR_NAME: "fixture", GIT_AUTHOR_EMAIL: "fixture@example.invalid", GIT_COMMITTER_NAME: "fixture", GIT_COMMITTER_EMAIL: "fixture@example.invalid" };
+  const git = (cwd, ...args) => {
+    const r = spawnSync("git", args, { cwd, encoding: "utf8", env });
+    assert.equal(r.status, 0, `git ${args.join(" ")}: ${r.stderr}`);
+  };
+  const main = path.join(home, "main");
+  const wt = path.join(home, "wt");
+  fs.mkdirSync(main);
+  git(main, "init", "-q");
+  git(main, "commit", "-q", "--allow-empty", "-m", "init");
+  git(main, "worktree", "add", "-q", wt, "-b", "wt");
+  fs.mkdirSync(path.join(wt, "docs", ".agent", "hidden-note"), { recursive: true }); // the notes tree: the gate check runs only where it exists
+  const gateOf = () => {
+    const r = run(HOOK, [], { input: stopPayload(home, { cwd: wt }) });
+    assert.equal(r.rc, 0, r.err);
+    return r.out;
+  };
+  const hookFile = path.join(main, ".git", "hooks", "pre-commit"); // git reads hooks from the common dir, not the worktree's .git file
+  assert.match(gateOf(), /no pre-commit hook is installed/);
+  fs.writeFileSync(hookFile, "#!/bin/sh\necho other-tool\n");
+  assert.match(gateOf(), /the pre-commit hook has no project-docs gate/);
+  const installer = path.join(PLUGIN, "skills", "project-docs", "tools", "git_hooks.py");
+  const inst = spawnSync("uv", ["run", "--no-project", "--quiet", installer, "--init"], { cwd: wt, encoding: "utf8", env });
+  assert.equal(inst.status, 0, inst.stderr);
+  assert.match(fs.readFileSync(hookFile, "utf8"), /project-docs pre-commit/); // the installer wrote the same dir the status reads
+  assert.doesNotMatch(gateOf(), /pre-commit/);
+}));
+
 test("notes-stop: parseAreas / areaOwner -- longest prefix, comments, docs/ prefix, empty file owns nothing", async () => {
   const { parseAreas, areaOwner } = await import(pathToFileURL(HOOK).href);
   const a = parseAreas("# c\nplan/ x\r\ndocs/plan/b.md y\n\nreport z # tail\n");
