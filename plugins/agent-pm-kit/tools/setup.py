@@ -16,7 +16,7 @@ a different scalar is a conflict, listed and kept unless its dotted path is in -
 `links plan|apply [--primary DIR] [--share LIST]`: one setup for several Claude config dirs (lib/account.mjs candidates). Default share: CLAUDE.md + settings.json (hard links), plugins, skills, agents, commands (junctions); projects only when listed. Never credentials or .claude.json.
   plan: per mirror dir and item: new | identical | differs (both texts) | empty-dir | linked | real-dir | primary-lacks | absent | foreign-link | type-mismatch. A mirror on another volume, or with a blocking link, is excluded (manifest lists are shared by all mirrors).
   apply: backs up what it replaces (<state>/backup/<time>/; `restore DIR` undoes it), writes <state>/config-links.json, runs `config-links relink` through the launcher. What relink refuses is reported, not forced.
-`report [--out F] [--probe-poll]`: runs the shipped selftests + probes P1-P3, prints a Markdown report redacted of home paths, user and host names, emails, UUIDs, account hashes, tokens.
+`report [--out F] [--probe-poll]`: runs the shipped selftests + probes P1-P3, prints a Markdown report redacted of home paths, user and host names, emails, UUIDs, account hashes, tokens. `## Other tools`: enabled plugin keys, skill dir names, claude-mem / knowledge-graph notes; read-only.
 `file-report F [--repo OWNER/NAME]`: files F as an issue labelled install-report with gh; no gh or gh fails -> prints the prefilled issue URL. Run it only after the user said yes.
 
 Reads: rules/*.md, settings/snippets.json, .claude-plugin/plugin.json, <config>/{CLAUDE.md,settings.json}, every account's config dir, <state>/{probe.json,options.json,setup.json,session-acct.jsonl,usage-log.jsonl,config-links.json}, PATH
@@ -761,6 +761,30 @@ def probes(cfg, poll):
     return out
 
 
+CM_NOTE = ("hidden notes miss Reads that claude-mem's file-read gate denies; `CLAUDE_MEM_FILE_READ_GATE_ENABLED=false` in `~/.claude-mem/settings.json` "
+           "turns the gate off if notes matter more")  # R8 row 4
+KG_NOTE = "one design corpus per project: pick kg or project-docs per repo"  # R8 row 7
+
+
+def other_tools(cfg):
+    """-> lines of `## Other tools`. Read-only, names only: collision notes, enabled plugin keys (value true; own plugin left out), skill dir names."""
+    plugins = read_json(os.path.join(cfg, "settings.json")).get("enabledPlugins")
+    enabled = sorted(k for k, v in (plugins if isinstance(plugins, dict) else {}).items() if v is True)
+    lines = []
+    if any(k.startswith("claude-mem@") for k in enabled) or os.path.isdir(os.path.join(os.path.expanduser("~"), ".claude-mem")):
+        lines.append(f"- claude-mem: {CM_NOTE}")
+    if any(k.startswith("knowledge-graph@") for k in enabled):
+        lines.append(f"- knowledge-graph: {KG_NOTE}")
+    lines += [f"- enabled plugin: `{k}`" for k in enabled if k.split("@")[0] != NAME]
+    # label says 'skill dir', not 'user skill': redactor() masks the account-name token (`user` on some accounts)
+    skills = os.path.join(cfg, "skills")
+    try:
+        lines += [f"- skill dir: `{n}`" for n in sorted(os.listdir(skills)) if not n.startswith(".") and os.path.isdir(os.path.join(skills, n))]
+    except OSError:
+        pass
+    return lines or ["- none detected"]
+
+
 def build_report(cfg, checks, poll=False):
     tools = check()
     lines = [f"# {NAME} install report", "",
@@ -768,6 +792,7 @@ def build_report(cfg, checks, poll=False):
              f"- os: {platform.system()} {platform.release()} ({platform.machine()})",
              f"- python: {platform.python_version()}"]
     lines += [f"- {t}: {v['version'] if v else 'missing'}" for t, v in tools.items()]
+    lines += ["", "## Other tools", ""] + other_tools(cfg)
     lines += ["", "## Selftests", "", "| check | rc | s | verdict |", "|---|---|---|---|"]
     red = redactor()
     for label, argv in checks:
@@ -1122,6 +1147,42 @@ def selftest():
             fr = {}
         ok(fr.get("filed") is None and fr.get("url", "").startswith("https://github.com/someone/agent-pm-kit/issues/new?labels=install-report"), f"file-report {r.stdout!r} {r.stderr[-200:]}")
         ok(os.path.basename(home).lower() not in fr.get("url", "").lower() and "y.io" not in fr.get("url", ""), "file-report URL holds personal data")
+    # other tools: one report run per fixture home; labels avoid words the redactor masks (the home basename is a name token)
+    with tempfile.TemporaryDirectory() as d:
+        check = os.path.join(d, "pass.py")
+        with open(check, "w", encoding="utf-8") as f:
+            f.write("print('PASS other tools fake')\n")
+        cases = [
+            # label, settings.json, skill dirs, ~/.claude-mem exists, must list, must not list
+            ("case-two", {"enabledPlugins": {"plain-one@market": True, "plain-two@market": True, "off@market": False, f"{NAME}@market": True}}, ["my-skill"], False,
+             ["`plain-one@market`", "`plain-two@market`", "`my-skill`"], ["off@market", f"{NAME}@market", "file-read gate", "one design corpus", "none detected"]),
+            ("case-collision", {"enabledPlugins": {"claude-mem@thedotmack": True, "knowledge-graph@kg-market": True}}, [], False,
+             ["file-read gate", "one design corpus", "`claude-mem@thedotmack`", "`knowledge-graph@kg-market`"], ["none detected"]),
+            ("case-cm-dir", {}, [], True, ["file-read gate"], ["one design corpus", "none detected"]),
+            ("case-none", {}, [], False, ["- none detected"], ["file-read gate", "one design corpus", "enabled plugin", "skill dir"]),
+        ]
+        for label, settings, skills, cm_dir, must, must_not in cases:
+            home = os.path.join(d, label)
+            cfg = os.path.join(home, ".claude")
+            os.makedirs(cfg)
+            if settings:
+                with open(os.path.join(cfg, "settings.json"), "w", encoding="utf-8") as f:
+                    json.dump(settings, f)
+            for s in skills:
+                os.makedirs(os.path.join(cfg, "skills", s))
+            if cm_dir:
+                os.makedirs(os.path.join(home, ".claude-mem"))
+            env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CONFIG_DIR"}
+            env.update(HOME=home, USERPROFILE=home)
+            r = subprocess.run([sys.executable, "-I", os.path.abspath(__file__), "report", "--fake-check", check], env=env, capture_output=True, text=True, encoding="utf-8")
+            rep = r.stdout
+            sec = rep[rep.find("## Other tools"):rep.find("## Selftests")]
+            ok(r.returncode == 0 and "## Other tools" in rep and "## Selftests" in rep, f"other tools {label}: rc {r.returncode}: {r.stderr[-200:]}")
+            for m in must:
+                ok(m in sec, f"other tools {label}: {m!r} not listed in {sec!r}")
+            for m in must_not:
+                ok(m not in sec, f"other tools {label}: {m!r} listed in {sec!r}")
+            ok(home.lower() not in rep.lower(), f"other tools {label}: home path in the report")
     hardlink_write_selftest(ok)
     links_selftest(ok, run)
     real_after = {t: hashlib.sha256(read_bytes(os.path.join(real, t)) or b"").hexdigest() for t in TARGETS}
