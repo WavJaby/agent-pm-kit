@@ -34,8 +34,10 @@ from pathlib import Path
 from _project import (
     HEADING_DECOR,
     HEADING_HASHES,
+    INDEX as INDEX_REL,
     MD_HREF,
     MD_MENTION,
+    PLAN,
     SECTION_ID_BODY,
     SECTION_ID_END,
     repo_root,
@@ -44,10 +46,10 @@ from _project import (
 ROOT = repo_root()
 DOCS = ROOT / "docs"
 SRC = ROOT / "src"
-INDEX = DOCS / ".index.json"
+INDEX = DOCS / INDEX_REL
 
 # The indexes that claim to describe other documents. Both hand-maintained today.
-INDEX_FILES = ("README.md", "plan/README.md")
+INDEX_FILES = ("README.md", f"{PLAN}/README.md")
 # Everything that can name a document -- a gate manifest citing an evidence file is a reference
 # like any other, and an orphan check blind to them would condemn load-bearing evidence.
 REFERRERS = ("docs", "scripts", "CLAUDE.md", "AGENTS.md")

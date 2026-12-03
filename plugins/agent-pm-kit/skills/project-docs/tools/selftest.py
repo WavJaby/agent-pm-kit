@@ -30,6 +30,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from _project import NOTES
+
 TOOLS = Path(__file__).resolve().parent
 FAILURES: list[str] = []
 VERBOSE = False
@@ -263,33 +265,33 @@ def docs_move_leg(tmp: Path) -> None:
     """A directory move that also changes depth, cited from outside and from inside itself."""
     print("\ndocs_move: a directory, one level deeper")
     root = tmp / "docs-proj"
-    (root / "docs" / "plan" / "topic" / "evidence").mkdir(parents=True)
+    (root / "docs" / ".agent" / "plan" / "topic" / "evidence").mkdir(parents=True)
     (root / "private").mkdir()
     (root / "private" / "x.json").write_text("{}", encoding="utf-8")
-    (root / "docs" / "HANDOFF.md").write_text(
-        "Plan: [topic](plan/topic/README.md), evidence `docs/plan/topic/evidence/e.md`.\n", encoding="utf-8")
-    readme = root / "docs" / "plan" / "topic" / "README.md"
+    (root / "docs" / ".agent" / "HANDOFF.md").write_text(
+        "Plan: [topic](plan/topic/README.md), evidence `docs/.agent/plan/topic/evidence/e.md`.\n", encoding="utf-8")
+    readme = root / "docs" / ".agent" / "plan" / "topic" / "README.md"
     readme.write_text(
         "See [evidence](./evidence/e.md) and [sibling](evidence/e.md). Uses `.worktreeinclude` and `.md` files.\n"
-        "Back to [handoff](../../HANDOFF.md). Raw [data](../../../private/x.json). Self `docs/plan/topic/README.md`.\n",
+        "Back to [handoff](../../HANDOFF.md). Raw [data](../../../../private/x.json). Self `docs/.agent/plan/topic/README.md`.\n",
         encoding="utf-8")
-    (root / "docs" / "plan" / "topic" / "evidence" / "e.md").write_text("Up [readme](../README.md).\n", encoding="utf-8")
+    (root / "docs" / ".agent" / "plan" / "topic" / "evidence" / "e.md").write_text("Up [readme](../README.md).\n", encoding="utf-8")
     run(["git", "init", "-q"], root, check=True)
-    out = tool("docs_move.py", "--write", "plan/topic:archive/old/topic", cwd=root)
-    moved = root / "docs" / "archive" / "old" / "topic"
+    out = tool("docs_move.py", "--write", ".agent/plan/topic:.agent/archive/old/topic", cwd=root)
+    moved = root / "docs" / ".agent" / "archive" / "old" / "topic"
     text = (moved / "README.md").read_text(encoding="utf-8") if (moved / "README.md").is_file() else ""
-    handoff = (root / "docs" / "HANDOFF.md").read_text(encoding="utf-8")
+    handoff = (root / "docs" / ".agent" / "HANDOFF.md").read_text(encoding="utf-8")
     check("the directory moved", (moved / "evidence" / "e.md").is_file(), out.stdout + out.stderr)
     # rel(old) from a file inside the moved directory is ".", and a "." prefix matched every
     # `.dotfile` token and every `./x` link -- 20 corrupted references in one real archive move.
     check("a `.dotfile` token inside the directory is not a path", "`.worktreeinclude`" in text and "`.md`" in text, text)
     check("an internal relative link stays as written", "](./evidence/e.md)" in text and "](evidence/e.md)" in text, text)
     check("an outbound link follows the new depth", "](../../../HANDOFF.md)" in text, text)
-    check("an outbound link to a non-doc file follows too", "](../../../../private/x.json)" in text, text)
-    check("an absolute self-reference is rewritten", "`docs/archive/old/topic/README.md`" in text, text)
+    check("an outbound link to a non-doc file follows too", "](../../../../../private/x.json)" in text, text)
+    check("an absolute self-reference is rewritten", "`docs/.agent/archive/old/topic/README.md`" in text, text)
     check("a file inside links back unchanged", "](../README.md)" in (moved / "evidence" / "e.md").read_text(encoding="utf-8"))
     check("inbound references are rewritten", "](archive/old/topic/README.md)" in handoff
-          and "`docs/archive/old/topic/evidence/e.md`" in handoff, handoff)
+          and "`docs/.agent/archive/old/topic/evidence/e.md`" in handoff, handoff)
 
     print("\ndocs_drift: an unreadable directory among the sources")
     # Python 3.11's Path.rglob raises on a dangling junction/symlink (a broken package-cache entry did it) and took the whole
@@ -311,7 +313,7 @@ def docs_drift_external_leg(tmp: Path) -> None:
     """A name outside the corpus resolves from a declared external root, root-relative, and from no other place."""
     print("\ndocs_drift: external roots")
     root = tmp / "ext-proj"
-    (root / "docs" / "memory").mkdir(parents=True)
+    (root / "docs" / ".agent" / "memory").mkdir(parents=True)
     (root / "pyproject.toml").write_text('[project]\nname = "ext"\n', encoding="utf-8")
     ext, other = tmp / "ext-root", tmp / "other-root"
     (ext / "tooling").mkdir(parents=True)
@@ -319,7 +321,7 @@ def docs_drift_external_leg(tmp: Path) -> None:
     (ext / "AGENTS.md").write_text("rules\n", encoding="utf-8")
     (ext / "tooling" / "flaky.md").write_text("flaky\n", encoding="utf-8")
     (other / "only-flag.md").write_text("flag\n", encoding="utf-8")
-    (root / "docs" / "memory" / "M1.md").write_text(
+    (root / "docs" / ".agent" / "memory" / "M1.md").write_text(
         "Rules in `AGENTS.md`. Link [flaky](tooling/flaky.md) and mention `tooling/flaky.md`.\n"
         "Bare `flaky.md` is not searched for under a root. Shorthand `state/x.md`, a file nowhere `nowhere.md`,\n"
         "and a flag-only name `only-flag.md`.\n",
@@ -340,9 +342,9 @@ def docs_drift_external_leg(tmp: Path) -> None:
           "names `flaky.md`" in flagged, flagged)
     check("a shorthand and an absent file stay dangling",
           "`state/x.md`" in flagged and "`nowhere.md`" in flagged, flagged)
-    (root / "docs" / ".external-roots").write_text(f"# declared once for the corpus\n\n{ext}\n", encoding="utf-8")
+    (root / "docs" / ".agent" / ".external-roots").write_text(f"# declared once for the corpus\n\n{ext}\n", encoding="utf-8")
     declared = drift()
-    check("docs/.external-roots declares the same root without a flag",
+    check("docs/.agent/.external-roots declares the same root without a flag",
           "=== dangling:" in declared and "AGENTS.md" not in declared and "tooling/flaky.md" not in declared, declared)
     both = drift("--external-root", str(other))
     check("a flag adds to the declared roots",
@@ -355,20 +357,20 @@ def docs_drift_archive_leg(tmp: Path) -> None:
     """`kind: archive` exempts a document as a source from dangling and duplicate-id; a live copy of its text is still judged."""
     print("\ndocs_drift: archive exemption")
     root = tmp / "archive-proj"
-    (root / "docs" / "archive").mkdir(parents=True)
+    (root / "docs" / ".agent" / "archive").mkdir(parents=True)
     (root / "pyproject.toml").write_text('[project]\nname = "arch"\n', encoding="utf-8")
     body = "Names `gone.md`, links [gone](gone-link.md).\n\n## R1 first\n\n## R1 second\n"
-    (root / "docs" / "archive" / "old.md").write_text(
+    (root / "docs" / ".agent" / "archive" / "old.md").write_text(
         "---\nkind: archive\none_line: Retired plan kept as history\n---\n\n" + body, encoding="utf-8")
-    (root / "docs" / "live.md").write_text(
+    (root / "docs" / ".agent" / "live.md").write_text(
         "---\nkind: durable-decision\none_line: Live copy of the same text\n---\n\n" + body
         + "A live link into the archive still resolves: [old](archive/old.md).\n", encoding="utf-8")
     p = tool("docs_drift.py", "--only", "dangling", "--only", "duplicate-id", cwd=root)
     text = p.stdout + p.stderr
     # The live copy is the control: it proves the checks ran over this text, so the silence below is the exemption.
     check("a live document's dangling names are still reported",
-          "live.md: names `gone.md`" in text and "live.md: links to `gone-link.md`" in text, text)
-    check("a live document's repeated section id is still reported", "live.md: section id `R1`" in text, text)
+          ".agent/live.md: names `gone.md`" in text and ".agent/live.md: links to `gone-link.md`" in text, text)
+    check("a live document's repeated section id is still reported", ".agent/live.md: section id `R1`" in text, text)
     check("an archive document reports no dangling name and no repeated id", "archive/old.md" not in text, text)
     check("a live link into an archive document still resolves", "links to `archive/old.md`" not in text, text)
 
@@ -378,16 +380,16 @@ def docs_drift_deleted_leg(tmp: Path) -> None:
     print("\ndocs_drift: deleted paths")
     root = tmp / "deleted-proj"
     (root / "src").mkdir(parents=True)
-    (root / "docs" / "plan").mkdir(parents=True)
+    (root / "docs" / ".agent" / "plan").mkdir(parents=True)
     (root / "pyproject.toml").write_text('[project]\nname = "del"\n', encoding="utf-8")
     body = "".join(f"line {i} of the moved file\n" for i in range(20))  # rename detection needs content to match
     for name, text in (("gone.c", "int gone;\n"), ("gone.h", "#pragma once\n"), ("moved.c", body), ("kept.c", "int kept;\n")):
         (root / "src" / name).write_text(text, encoding="utf-8")
     names = "`src/gone.c:12`, `src/gone.h`, `src/moved.c`, `src/kept.c`, `src/never.c`, `./src/gone.c`, `src/gone.c/.h`\n"
     plan = ("---\nkind: plan\none_line: Live plan\nstatus: live\n---\n\n" + names)
-    (root / "docs" / "plan" / "live.md").write_text(plan, encoding="utf-8")
-    (root / "docs" / "plan" / "done.md").write_text(plan.replace("status: live", "status: done, landed"), encoding="utf-8")
-    (root / "docs" / "plan" / "old.md").write_text(plan.replace("kind: plan", "kind: archive"), encoding="utf-8")
+    (root / "docs" / ".agent" / "plan" / "live.md").write_text(plan, encoding="utf-8")
+    (root / "docs" / ".agent" / "plan" / "done.md").write_text(plan.replace("status: live", "status: done, landed"), encoding="utf-8")
+    (root / "docs" / ".agent" / "plan" / "old.md").write_text(plan.replace("kind: plan", "kind: archive"), encoding="utf-8")
 
     def drift() -> str:
         p = tool("docs_drift.py", "--only", "deleted-path", cwd=root)
@@ -406,12 +408,51 @@ def docs_drift_deleted_leg(tmp: Path) -> None:
     run(["git", "commit", "-q", "-m", "remove and move"], root, check=True)
     sha = run(["git", "log", "-1", "--format=%h"], root).stdout.strip()
     text = drift()
-    check("a deleted path is reported with its commit", f"plan/live.md: names `src/gone.c`, deleted in {sha} (" in text, text)
+    check("a deleted path is reported with its commit", f".agent/plan/live.md: names `src/gone.c`, deleted in {sha} (" in text, text)
     check("`x.c/.h` names both files", "names `src/gone.h`" in text, text)
     check("a rename names its target", "names `src/moved.c`, deleted in" in text and "renamed to `src/sub/moved2.c`" in text, text)
     check("an existing path and a never-existing path are silent", "kept.c" not in text and "never.c" not in text, text)
     check("a done plan and an archive are silent", "done.md" not in text and "old.md" not in text, text)
     check("one finding per path, not per spelling", "=== deleted-path: 3 ===" in text, text)
+
+
+def repo_root_leg(tmp: Path) -> None:
+    """docs/.agent holds its own .git; a cwd inside it must still resolve to the project above, not to the private repo."""
+    print("\n_project: the private corpus is not a project root")
+    root = tmp / "root-proj"
+    (root / "docs" / NOTES).mkdir(parents=True)
+    (root / "docs" / ".agent" / "plan" / "topic").mkdir(parents=True)
+    run(["git", "init", "-q", "."], root / "docs" / ".agent", check=True)
+    for cwd in (root / "docs" / ".agent" / "plan" / "topic", root / "docs" / ".agent"):
+        probe = subprocess.run([sys.executable, "-c", "import _project; print(_project.repo_root())"], cwd=cwd,
+                               capture_output=True, text=True, env={**os.environ, "PYTHONPATH": str(TOOLS)})
+        check(f"cwd {cwd.relative_to(root).as_posix()} resolves to the project root",
+              probe.returncode == 0 and Path(probe.stdout.strip()).resolve() == root.resolve(), probe.stdout + probe.stderr)
+
+
+def docs_readme_leg(tmp: Path) -> None:
+    """The public index never names docs/.agent; the private index names its own tree and never a .git dir."""
+    print("\ndocs_readme: public and private listings")
+    root = tmp / "readme-proj"
+    marker = "<!-- index:begin -->\n<!-- index:end -->\n"
+    (root / "docs" / "reference" / "topic").mkdir(parents=True)
+    (root / "docs" / ".agent" / "plan" / "p1").mkdir(parents=True)
+    (root / "docs" / ".agent" / ".git").mkdir()
+    (root / "pyproject.toml").write_text('[project]\nname = "readme"\n', encoding="utf-8")
+    (root / "docs" / "README.md").write_text("# Public\n\n" + marker, encoding="utf-8")
+    (root / "docs" / ".agent" / "README.md").write_text("# Private\n\n" + marker, encoding="utf-8")
+    (root / "docs" / "reference" / "topic" / "README.md").write_text(
+        "---\nkind: reference\none_line: Public topic\n---\n\n" + marker, encoding="utf-8")
+    (root / "docs" / ".agent" / "plan" / "README.md").write_text("# Plans\n\n" + marker, encoding="utf-8")
+    (root / "docs" / ".agent" / "plan" / "p1" / "README.md").write_text(
+        "---\nkind: plan\none_line: Private plan\n---\n\n" + marker, encoding="utf-8")
+    out = tool("docs_readme.py", "--write", cwd=root)
+    public = (root / "docs" / "README.md").read_text(encoding="utf-8")
+    private = (root / "docs" / ".agent" / "README.md").read_text(encoding="utf-8")
+    check("the public index names its public section", "reference/" in public, public)
+    check("the public index never names .agent", ".agent" not in public, public)
+    check("the private index names its own section", "plan/" in private and "reference/" not in private, private)
+    check("no listing names a .git dir", ".git" not in public + private, out.stdout + out.stderr)
 
 
 def main() -> int:
@@ -516,6 +557,8 @@ def main() -> int:
         docs_drift_external_leg(tmp)
         docs_drift_archive_leg(tmp)
         docs_drift_deleted_leg(tmp)
+        repo_root_leg(tmp)
+        docs_readme_leg(tmp)
 
         print("\nthe instruction file's flags")
         # Two ways to name a flag that no tool has, and only one of them is drift: the entry

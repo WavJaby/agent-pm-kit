@@ -36,7 +36,7 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
-from _project import HEADING_DECOR, HEADING_HASHES, SECTION_ID_BODY, SECTION_ID_END, repo_root
+from _project import HEADING_DECOR, HEADING_HASHES, INDEX as INDEX_REL, SECTION_ID_BODY, SECTION_ID_END, repo_root
 
 ROOT = repo_root()
 DOCS = ROOT / "docs"
@@ -56,7 +56,7 @@ def _files() -> list[Path]:
             # `.index.json` is derived from the corpus by query/docs_index.py -- rewriting it
             # here would put a hand-edited value where the extractor's is the only true one.
             out += [p for p in target.rglob("*")
-                    if p.is_file() and ".uv-cache" not in p.parts and p.name != ".index.json"
+                    if p.is_file() and ".uv-cache" not in p.parts and p != DOCS / INDEX_REL
                     and p.suffix in {".md", ".py", ".json", ".txt"}]
     return sorted(out)
 

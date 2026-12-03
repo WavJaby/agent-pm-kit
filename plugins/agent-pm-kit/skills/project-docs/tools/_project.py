@@ -15,21 +15,57 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-# Strongest first. `docs/hidden-note` is the notes tree itself, so a project that has one is
+# --- docs layout: visibility = location ----------------------------------------------------
+# docs/ is the tracked public half; docs/.agent/ is the gitignored private corpus, its own local
+# git repo. Values are docs-relative posix paths: a tool joins one to its own DOCS root. Private
+# paths are constants here so no tool re-types them.
+PRIVATE = ".agent"
+PUBLIC_KINDS = frozenset({"reference", "index"})  # kinds allowed outside PRIVATE; any other kind there is a finding
+PLAN = f"{PRIVATE}/plan"
+HANDOFF = f"{PRIVATE}/HANDOFF.md"
+NOTES = f"{PRIVATE}/hidden-note"
+PAPERS = f"{PRIVATE}/papers"
+OPT_IN = f"{PRIVATE}/.project-docs"
+DRIFT_STATE = f"{PRIVATE}/.drift-state"
+INDEX = f"{PRIVATE}/.index.json"
+EXTERNAL_ROOTS = f"{PRIVATE}/.external-roots"
+DENYLIST = f"{PRIVATE}/.public-denylist"
+# Not documents: a paper's own LaTeX, machine output and the hidden-notes stub tree live under docs/
+# and none is prose anyone maintains here. Prefixes, so `reports/x` and `.agent/hidden-note/x` both match.
+UNMANAGED = ("reports", NOTES)
+
+
+def is_private(rel: str) -> bool:
+    """`rel`: docs-relative posix path. True for docs/.agent itself and everything under it."""
+    return rel.split("/", 1)[0] == PRIVATE
+
+
+def is_unmanaged(rel: str) -> bool:
+    return any(rel == u or rel.startswith(u + "/") for u in UNMANAGED)
+
+
+# Strongest first. `docs/.agent/hidden-note` is the notes tree itself, so a project that has one is
 # unambiguous. Git is the weakest, not a requirement: version control says nothing about
 # whether a directory is a project, and requiring it refused a perfectly good non-git checkout
 # with the notes tree sitting right there. The hooks carry this same list, same order.
-ROOT_MARKERS = ("docs/hidden-note", "pyproject.toml", ".git")
+ROOT_MARKERS = (f"docs/{NOTES}", "pyproject.toml", ".git")
+
+
+def _private_repo(directory: Path) -> bool:
+    """docs/.agent holds the private corpus's own .git: never the project root, the project is above it."""
+    return directory.name == PRIVATE and directory.parent.name == "docs"
 
 
 def repo_root() -> Path:
     for directory in [Path.cwd(), *Path.cwd().parents]:
+        if _private_repo(directory):
+            continue
         if any((directory / marker).exists() for marker in ROOT_MARKERS):
             return directory
     raise SystemExit(
         "no project root above the working directory: looked for "
         + ", ".join(ROOT_MARKERS)
-        + "\n`mkdir -p docs/hidden-note` at the project root opts in -- it is the marker and the tree."
+        + f"\n`mkdir -p docs/{NOTES}` at the project root opts in -- it is the marker and the tree."
     )
 
 
@@ -53,7 +89,7 @@ def package_root(repo: Path) -> Path:
 # Name rules alone scanned gitignored data: on one repo 212 of 223 "tools" were copies under `private/` (lab runs, pilots), 33 s a run.
 # An ignored tree is reported collapsed (`private/`), so a `.agent` nested *inside* one is not seen -- the house location is never there.
 # Outside git there is nothing to ask, so the name-rule walk is the whole rule.
-DOT_DIRS_KEPT = {".agent"}
+DOT_DIRS_KEPT = {PRIVATE}
 PRUNED = {"__pycache__", "docs"}
 
 
