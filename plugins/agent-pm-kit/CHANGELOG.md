@@ -5,15 +5,16 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 ## [Unreleased]
 
 ### Added
-- Per-version migrations: `migrations/<version>_<slug>.py` (state probe `pending`, `plan`, `apply` that restores on failure, `WHILE_PENDING` = what stays off until it runs) and the runner `tools/migrate.py list | plan ID|--all | apply ID|--all [--project DIR]`. The first PM session start in a project after a plugin update lists its pending migrations for the Manager to approve; later starts at the same version spawn nothing. No migration ships yet.
+- Per-version migrations: `migrations/<version>_<slug>.py` (state probe `pending`, `plan`, `apply` that restores on failure, `WHILE_PENDING` = what stays off until it runs) and the runner `tools/migrate.py list | plan ID|--all | apply ID|--all [--project DIR]`. The first PM session start in a project after a plugin update lists its pending migrations for the Manager to approve; later starts at the same version spawn nothing.
 - project-docs tools and hooks: private paths come from one table (`_project.py`; the hooks read its JS mirror `DOCS_TABLE` in `lib/paths.mjs`; `test_parity.py` holds both equal). The private corpus is `docs/.agent/`, whose own `.git` never marks a project root; `docs/hidden-note` no longer marks one either (`docs/.agent/hidden-note` does). Notes and paper tools read `docs/.agent/hidden-note` and `docs/.agent/papers`; trees still under `docs/hidden-note` or `docs/papers` are not read. This change moves no files.
 
 ### Fixed
 - `context_usage --state` classifies workers by their session-acct thread, else by a brief behind the T3 sender line: delegated children are listed again (each unnamed one on its own line), and the parent pick skips them.
 - History loads (no session-acct row) classify a delegated child behind its T3 sender line: delegated flag and task name, as a session-acct row does.
+- pre-commit gate shares the hook file: a marked block (`# >>> project-docs pre-commit >>>`) in the shell pre-commit replaces the whole-file shim and its renamed chained hook. `--init` no longer erases another tool's block, and the gate no longer hides a block another tool appends (the shim's `exec` ended the hook); `--uninstall` removes only the block.
 
 ### Action needed
-None.
+- Migration `0.1.18_precommit_block`: listed at session start for a project that still has the old shim or a chained hook. Approve it, or run `migrate.py apply 0.1.18_precommit_block --project <repo>`; it converts the shim and folds the chained hook back into `pre-commit`.
 
 ## [0.1.17] - 2026-12-03
 

@@ -2,20 +2,15 @@
 # /// script
 # requires-python = ">=3.11"
 # ///
-"""Install, verify and remove the project-docs git hooks. Read-only unless --init or --uninstall.
+"""Install, verify and remove the project-docs pre-commit gate. Read-only unless --init or --uninstall.
 
-A pre-commit gate is the one place that can stop an agent-facing note reaching the repository,
-and it is also the easiest thing in this whole mechanism to have silently absent: git hooks are
-per-clone, never committed, and gone the moment someone clones fresh. Nothing reports that.
-So this is checkable, and the Stop hook checks it.
+A pre-commit gate is the one place that can stop an agent-facing note reaching the repository, and it is also the easiest thing in this whole mechanism to have silently absent: git hooks are per-clone, never committed, and gone the moment someone clones fresh. Nothing reports that. So this is checkable, and the Stop hook checks it.
 
-**What is installed is a shim, not a copy.** The logic stays in the plugin (`hooks/pre-commit`, run as the `pre-commit` entry of `lib/launch.mjs`) and the file in `.git/hooks/` only calls the launcher, which runs the plugin root the last session start recorded, so the shim survives a plugin upgrade or move. A copy would be a second version that ages -- exactly the defect the corpus rules exist to prevent -- and a symlink needs privileges this platform does not reliably grant.
+**The gate is a marked block, not a file of its own.** `.git/hooks/pre-commit` is one file per repository, shared with other tools (code-review-graph, knowledge-graph, husky). --init adds the block to a shell hook (creates `#!/bin/sh` when there is none) and leaves the rest of the file byte for byte; --uninstall removes only the block, and deletes a file left with nothing but its shebang. The block calls the launcher, which runs the plugin root the last session start recorded, so it survives a plugin upgrade. A copy would be a second version that ages; a symlink needs privileges this platform does not reliably grant.
 
-! `core.hooksPath`, if a project sets it, makes git ignore `.git/hooks` entirely. Installing
-there would then be invisible and would look installed. This checks for it and installs into
-whichever directory git is actually reading.
+! `core.hooksPath`, if a project sets it, makes git ignore `.git/hooks` entirely. Installing there would then be invisible and would look installed. This checks for it and installs into whichever directory git is actually reading.
 
-Another tool's pre-commit (code-review-graph, husky, ...) is chained, never replaced: --init renames it to `pre-commit.project-docs-chained` beside the shim, the shim runs it first and stops on its failure, then runs the gate. --uninstall puts it back unchanged.
+! A pre-commit that is not a shell script (the pre-commit framework's Python hook) cannot take a shell block: --init refuses and says what to wire by hand. A failing hook above the block still stops the commit with its own status: the block's first line checks it before the gate runs.
 
 Default: read-only
 """
@@ -24,138 +19,280 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
 
-from _project import NOTES as NOTES_REL, repo_root
+from _project import PRIVATE, repo_root
 
-REPO = repo_root()
-NOTES = REPO / "docs" / NOTES_REL
-MARK = "project-docs:pre-commit-shim"
-CHAINED = "pre-commit.project-docs-chained"  # the foreign hook --init found, renamed (mode and bytes kept); the shim runs it first
-# Fixed text, no path: lib/launch.mjs resolves the plugin root at run time, so this never goes stale on a plugin move. The guard names the fix when the launcher is gone; without it every commit dies with an opaque node error.
-SHIM = """#!/bin/sh
-# project-docs:pre-commit-shim -- installed by `git_hooks.py --init`; do not edit. `git commit --no-verify` skips the gate for one commit.
-c="$(dirname "$0")/pre-commit.project-docs-chained"; if [ -f "$c" ]; then "$c" "$@" || exit $?; fi
-[ -f "$HOME/.agent-pm-kit/launch.mjs" ] || { echo 'project-docs gate: $HOME/.agent-pm-kit/launch.mjs missing; enable agent-pm-kit in a Claude session, or delete .git/hooks/pre-commit' >&2; exit 1; }
-exec node "$HOME/.agent-pm-kit/launch.mjs" pre-commit "$@"
+BEGIN = "# >>> project-docs pre-commit >>>"
+END = "# <<< project-docs pre-commit <<<"
+# The block text. hooks/notes-stop.mjs GATE_BLOCK must equal it (tests/test_parity.py holds them equal).
+# No backticks and no `${` in it: the JS copy is a template literal.
+BLOCK = """# >>> project-docs pre-commit >>>
+# do not edit: git_hooks.py --init rewrites this block; git commit --no-verify skips the gate for one commit
+pd=$?; [ "$pd" -eq 0 ] || exit "$pd"  # a hook above that failed stops the commit with its own status
+[ -f "$HOME/.agent-pm-kit/launch.mjs" ] || { echo 'project-docs gate: ~/.agent-pm-kit/launch.mjs missing; enable agent-pm-kit in a Claude session, or run git_hooks.py --uninstall' >&2; exit 1; }
+node "$HOME/.agent-pm-kit/launch.mjs" pre-commit "$@" || exit $?
+# <<< project-docs pre-commit <<<
 """
+FRESH = "#!/bin/sh\n" + BLOCK
+LEGACY_LINE = "# project-docs:pre-commit-shim"  # the whole-file shim of 0.1.17 and older, on line 2; migrations/0.1.18_precommit_block.py converts it
+CHAINED = "pre-commit.project-docs-chained"  # 0.1.17's renamed foreign hook; --init and that migration fold it back into pre-commit
+SHELL = re.compile(r"#!\s*(?:\S*/)?(?:env\s+(?:-\S+\s+)*)?(?:sh|bash|dash|zsh|ksh)(?:\s|$)")
 
 
-def hooks_dir() -> tuple[Path, str]:
-    """(directory git actually reads, why). `core.hooksPath` wins over `.git/hooks`."""
-    configured = subprocess.run(["git", "config", "--get", "core.hooksPath"],
-                                cwd=REPO, capture_output=True, text=True).stdout.strip()
-    if configured:
-        p = Path(configured)
-        return (p if p.is_absolute() else REPO / p), "core.hooksPath"
-    common = subprocess.run(["git", "rev-parse", "--git-common-dir"],
-                            cwd=REPO, capture_output=True, text=True).stdout.strip() or ".git"
-    p = Path(common)
-    return (p if p.is_absolute() else REPO / p) / "hooks", "git-common-dir"
+class GateError(Exception):
+    """A refusal: the message is the cause and the fix, printed as is."""
 
 
-def notes_ignored() -> bool:
-    """Is the notes tree kept out of git?
+def hooks_dir(repo: Path) -> Path:
+    """Directory git reads hooks from: `core.hooksPath` (any config scope), else `<common dir>/hooks`. One git spawn (was two, ~100 ms each): `rev-parse --git-path` resolves worktrees and relative or global hooksPath.
 
-    The gate stops an unextracted marker reaching a commit, and that is worth nothing if the
-    **stubs themselves** are committed -- they are the agent-facing half in full. Measured on a
-    fresh project: `extract --write` created the notes tree and the very next `git add -A`
-    committed it, because a new repo has no reason to ignore a directory it has never seen.
+    No repository (rc 128, e.g. an empty `.git` dir): `.git/hooks`.
     """
-    rel = (NOTES.relative_to(REPO) / ".probe").as_posix()
-    return subprocess.run(["git", "check-ignore", "-q", rel],
-                          cwd=REPO, capture_output=True).returncode == 0
+    out = subprocess.run(["git", "rev-parse", "--git-path", "hooks"],
+                         cwd=repo, capture_output=True, text=True).stdout.strip()
+    if not out:
+        return repo / ".git" / "hooks"
+    p = Path(out)
+    return p if p.is_absolute() else repo / p
 
 
-def ignore_notes() -> None:
-    """Add the notes tree to `.gitignore`, once.
+def corpus_ignored(repo: Path) -> bool:
+    """Is docs/.agent/ kept out of git? Probes a file under it: one `/docs/.agent/` line covers the tree; the old `docs/.agent/hidden-note/` line does not.
 
-    `.gitignore` rather than `.git/info/exclude`: the tree must stay out of the repository for
-    **everyone** who clones it, and an exclude file is per-clone -- the same reason the gate
-    itself has to be re-installed per clone, which is the failure this is preventing.
+    The gate stops an unextracted marker reaching a commit, and that is worth nothing if the **stubs themselves** are committed -- they are the agent-facing half in full. Measured on a fresh project: `extract --write` created the notes tree and the very next `git add -A` committed it, because a new repo has no reason to ignore a directory it has never seen.
     """
-    target = REPO / ".gitignore"
-    line = f"{NOTES.relative_to(REPO).as_posix()}/"
-    existing = target.read_text(encoding="utf-8") if target.is_file() else ""
-    if line in existing.split():
+    return subprocess.run(["git", "check-ignore", "-q", f"docs/{PRIVATE}/x"], cwd=repo, capture_output=True).returncode == 0
+
+
+def ignore_corpus(repo: Path) -> None:
+    """Append `/docs/.agent/` to .gitignore unless git already ignores the corpus (by any line, e.g. `docs/`). Existing lines are never edited.
+
+    `.gitignore` rather than `.git/info/exclude`: the tree must stay out of the repository for **everyone** who clones it, and an exclude file is per-clone -- the same reason the gate itself has to be re-installed per clone, which is the failure this is preventing.
+    """
+    if corpus_ignored(repo):
         return
-    sep = "" if not existing or existing.endswith("\n") else "\n"
-    target.write_text(
-        f"{existing}{sep}\n# Agent-facing engineering notes (project-docs). Never shipped.\n{line}\n",
-        encoding="utf-8")
-    print(f"added `{line}` to .gitignore")
+    target = repo / ".gitignore"
+    existing = _read(target) or ""  # bytes as they are: CRLF lines stay CRLF
+    lead = "" if not existing else "\n" if existing.endswith("\n") else "\n\n"
+    _write(target, f"{existing}{lead}# Private project-docs corpus (agent-facing): never shipped.\n/docs/{PRIVATE}/\n")
+    print(f"added `/docs/{PRIVATE}/` to .gitignore")
 
 
-def state() -> tuple[str, str]:
+def _read(path: Path) -> str | None:
+    """File as text, no newline translation: a foreign hook comes back byte for byte. None: no file."""
+    return path.read_bytes().decode("utf-8", "surrogateescape") if path.is_file() else None
+
+
+def _write(path: Path, text: str) -> None:
+    path.write_bytes(text.encode("utf-8", "surrogateescape"))
+
+
+def _legacy(text: str) -> bool:
+    """The old whole-file shim. Its marker counts on the first three lines only: a foreign hook that quotes it further down is not ours."""
+    return any(line.startswith(LEGACY_LINE) for line in text.split("\n", 3)[:3])
+
+
+def _span(text: str) -> tuple[int, int] | None:
+    """(start, end) of the gate in text: the exact block, else an edited one from its BEGIN line to its END line. None: absent."""
+    k = text.find(BLOCK)
+    if k >= 0:
+        return k, k + len(BLOCK)
+    b = text.find(BEGIN)
+    if b < 0:
+        return None
+    e = text.find(END, b)
+    if e < 0:
+        raise GateError(f"`{BEGIN}` has no `{END}` after it: delete both marker lines and what lies between them by hand, then re-run --init")
+    nl = text.find("\n", e)
+    return b, (len(text) if nl < 0 else nl + 1)
+
+
+def _trailing_exit(text: str) -> int | None:
+    """Offset of a top-level `exit` that ends the hook (only blank or comment lines after it), else None.
+
+    The block goes above it: after an `exit` the block would never run, and the gate would vanish silently.
+    """
+    lines = text.split("\n")
+    starts, pos = [], 0
+    for line in lines:
+        starts.append(pos)
+        pos += len(line) + 1
+    for i in range(len(lines) - 1, -1, -1):
+        line = lines[i]
+        if line.strip() and not line.lstrip().startswith("#"):
+            return starts[i] if re.match(r"exit(\s|;|$)", line) else None
+    return None
+
+
+def _is_shell(text: str) -> bool:
+    first = text.split("\n", 1)[0]
+    return not first.startswith("#!") or SHELL.match(first) is not None
+
+
+def compose(target: Path, pre: str | None, folded: str | None) -> tuple[str, list[str]]:
+    """(text pre-commit must hold, what changes). Pure: writes nothing; raises GateError to refuse.
+
+    The hook to keep is the chained one of the old layout if present (it ran first before), else pre-commit itself, unless pre-commit is the old shim (all of it ours, dropped).
+    """
+    if folded is not None and pre is not None and not _legacy(pre):
+        raise GateError(f"{CHAINED} and {target.name} both hold a hook: merge them by hand, then delete {CHAINED}")
+    legacy = pre is not None and _legacy(pre)
+    base = folded if folded is not None else ("" if pre is None or legacy else pre)
+    notes = []
+    if legacy:
+        notes.append(f"old shim in {target} replaced by the block")
+    if folded is not None:
+        notes.append(f"{CHAINED} folded in above the block; it runs first")
+    if base.strip() == "":
+        if not notes:
+            notes.append(f"created {target}")
+        return FRESH, notes
+    if not _is_shell(base):
+        first = base.split("\n", 1)[0]
+        raise GateError(f"{target} is not a shell script ({first}), so the gate cannot be added to it: have that tool run `node ~/.agent-pm-kit/launch.mjs pre-commit` itself, or leave the gate out of this repository")
+    span = _span(base)
+    if span is None:
+        at = _trailing_exit(base)
+        at = len(base) if at is None else at
+        notes.append(f"block added to {target}" + (" above its trailing exit" if at < len(base) else ""))
+        return base[:at] + "\n" + BLOCK + base[at:], notes
+    s, e = span
+    new = base[:s] + BLOCK + base[e:]
+    notes.append(f"{target}: block {'already current' if new == base else 'rewritten'}")
+    return new, notes
+
+
+def classify(text: str | None, chained: bool) -> str:
+    """ok | missing | foreign | stale for pre-commit text (None: no file).
+
+    hooks/notes-stop.mjs gateStatus repeats these tests in this order: one answer for --init and the Stop check.
+    """
+    if text is None:
+        return "stale" if chained else "missing"
+    if BLOCK in text:
+        return "stale" if chained else "ok"
+    return "stale" if (BEGIN in text or _legacy(text) or chained) else "foreign"
+
+
+def state(repo: Path) -> tuple[str, str]:
     """(ok|missing|foreign|stale|leaky, one-line detail)."""
-    directory, why = hooks_dir()
+    directory = hooks_dir(repo)
     target = directory / "pre-commit"
-    if not target.exists():
-        return "missing", f"no pre-commit in {directory} (chosen by {why})"
-    text = target.read_text(encoding="utf-8", errors="ignore")
-    if MARK not in text:
-        # Someone else's hook, or the older copy-install. Never overwritten: --init chains it.
-        return "foreign", f"{target} exists but was not installed by this tool (--init chains it)"
-    if text != SHIM:
-        return "stale", f"{target} was written by an older version of this tool; re-run --init"
-    if not notes_ignored():
-        return "leaky", f"the gate is installed but {NOTES.relative_to(REPO).as_posix()}/ is not gitignored"
-    chain = f" (after chained {CHAINED})" if (directory / CHAINED).exists() else ""
-    return "ok", f"{target} -> node ~/.agent-pm-kit/launch.mjs pre-commit{chain}"
-
-
-def install() -> int:
-    status, detail = state()
-    directory, _ = hooks_dir()
-    target, chained = directory / "pre-commit", directory / CHAINED
+    status = classify(_read(target), (directory / CHAINED).exists())
+    if status == "missing":
+        return status, f"no pre-commit in {directory}"
     if status == "foreign":
-        if chained.exists():
-            print(f"refusing: {detail}, and {chained} already holds a chained hook; merge them by hand")
-            return 1
-        target.rename(chained)  # kept as it was; the shim runs it first
-        print(f"chained the existing hook: {chained} runs before the gate")
-    directory.mkdir(parents=True, exist_ok=True)
-    target.write_text(SHIM, encoding="utf-8", newline="\n")  # LF on every OS: git's sh reads the file
-    # Git for Windows runs hooks through sh and does not need the bit, but a POSIX checkout
-    # silently skips a hook that is not executable -- which reads as "the gate does not work".
-    os.chmod(target, os.stat(target).st_mode | 0o111)
-    print(f"installed {target} -> node ~/.agent-pm-kit/launch.mjs pre-commit")
-    if not notes_ignored():
-        ignore_notes()
-    return 0
+        return status, f"{target} has no project-docs block (--init adds one)"
+    if status == "stale":
+        return status, f"{target} holds an older gate (old shim, edited block or leftover {CHAINED}); re-run --init"
+    if not corpus_ignored(repo):
+        return "leaky", f"the gate is installed but docs/{PRIVATE}/ is not gitignored"
+    return "ok", f"{target} -> node ~/.agent-pm-kit/launch.mjs pre-commit"
 
 
-def uninstall() -> int:
-    """Remove the shim; a chained hook goes back to `pre-commit` unchanged. Never touches a hook it did not install."""
-    directory, _ = hooks_dir()
+def legacy_pending(repo: Path) -> bool:
+    """The old shim is in pre-commit, or its chained hook is left beside it: what migration 0.1.18_precommit_block converts."""
+    directory = hooks_dir(repo)
+    text = _read(directory / "pre-commit")
+    return (text is not None and _legacy(text)) or (directory / CHAINED).exists()
+
+
+def plan(repo: Path) -> list[str]:
+    """Dry run of install(): what it would change; a refusal comes back as a line. Writes nothing."""
+    directory = hooks_dir(repo)
     target, chained = directory / "pre-commit", directory / CHAINED
-    if target.exists() and MARK not in target.read_text(encoding="utf-8", errors="ignore"):
-        print(f"refusing: {target} was not installed by this tool")
-        return 1
-    if target.exists():
-        target.unlink()
-        print(f"removed {target}")
+    try:
+        return compose(target, _read(target), _read(chained))[1]
+    except GateError as e:
+        return [f"refused: {e}"]
+
+
+def install(repo: Path) -> list[str]:
+    """Add or update the gate in pre-commit. Returns the changes; raises GateError to refuse.
+
+    A failed write or verify is undone before the error propagates.
+    """
+    directory = hooks_dir(repo)
+    target, chained = directory / "pre-commit", directory / CHAINED
+    pre, folded = _read(target), _read(chained)
+    new, notes = compose(target, pre, folded)
+    if new == pre and folded is None:
+        return notes
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+        _write(target, new)
+        # Git skips a hook without the execute bit on POSIX, silently: "the gate does not run" would read as "no gate".
+        os.chmod(target, os.stat(target).st_mode | 0o111)
+        if folded is not None:
+            chained.unlink()
+        status = classify(_read(target), chained.exists())
+        if status != "ok":
+            raise GateError(f"verify failed: {target} reads back as {status}")
+    except Exception:
+        if pre is None:
+            target.unlink(missing_ok=True)
+        else:
+            _write(target, pre)
+        if folded is not None:
+            _write(chained, folded)
+        raise
+    return notes + [f"installed {target} -> node ~/.agent-pm-kit/launch.mjs pre-commit"]
+
+
+def remove(repo: Path) -> list[str]:
+    """Delete the gate block and nothing else. Refuses a hook without the block, and a chained hook left from the old layout."""
+    directory = hooks_dir(repo)
+    target, chained = directory / "pre-commit", directory / CHAINED
+    text = _read(target)
+    if text is None:
+        return [f"no pre-commit in {directory}: nothing to remove"]
     if chained.exists():
-        chained.rename(target)
-        print(f"restored {target} (the hook chained at --init)")
-    return 0
+        raise GateError(f"{CHAINED} is left over from the old layout: run `git_hooks.py --init` first (it folds that hook into the block), then --uninstall")
+    span = _span(text)
+    if span is None:
+        if _legacy(text):  # the old whole-file shim: every byte of it is ours
+            target.unlink()
+            return [f"removed {target} (old whole-file shim)"]
+        raise GateError(f"{target} has no project-docs block: not installed by this tool, nothing removed")
+    s, e = span
+    if s > 0 and text[s - 1] == "\n":  # the newline --init put in front of the block goes with it
+        s -= 1
+    rest = text[:s] + text[e:]
+    lines = [line for line in rest.split("\n") if line.strip()]
+    if not lines or (len(lines) == 1 and lines[0].startswith("#!")):
+        target.unlink()
+        return [f"removed {target}: nothing else was in it"]
+    _write(target, rest)
+    return [f"removed the project-docs block from {target}"]
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--init", action="store_true", help="install the shim; an existing foreign pre-commit is chained (run first), not replaced")
-    ap.add_argument("--uninstall", action="store_true", help="remove the shim and restore a chained hook")
+    ap.add_argument("--init", action="store_true", help="add the gate block to pre-commit (created if absent); another shell hook keeps its body, the block goes after it")
+    ap.add_argument("--uninstall", action="store_true", help="remove the gate block; a file left with only its shebang is deleted")
     ap.add_argument("--check", action="store_true", help="exit 1 unless the gate is installed")
     args = ap.parse_args()
 
-    if args.init:
-        return install()
-    if args.uninstall:
-        return uninstall()
-    status, detail = state()
+    repo = repo_root()
+    try:
+        if args.init:
+            for line in install(repo):
+                print(line)
+            ignore_corpus(repo)
+            return 0
+        if args.uninstall:
+            for line in remove(repo):
+                print(line)
+            return 0
+    except GateError as e:
+        print(f"refusing: {e}")
+        return 1
+    status, detail = state(repo)
     print(f"pre-commit gate: {status} -- {detail}")
     if status != "ok":
         print(f'  install it: uv run "{Path(__file__).resolve()}" --init')

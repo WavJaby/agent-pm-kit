@@ -1,6 +1,6 @@
 """Holds the facts that exist once per runtime equal: name, home, state root, accounts file, usage log, config dirs, effective skill config, keep-alive tick interval; the quota_report string tables have the same keys and format fields in every language.
 
-Reads: lib/paths.mjs, skills/project-docs/tools/_project.py, lib/account.mjs, lib/config.mjs, scripts/_config.py, skills/*/config.defaults.json, lib/keepalive.mjs, tools/schedule.py, scripts/_paths.py, scripts/strings/*.py, plugin.json, marketplace.json (repo root, when present), skills/project-docs/tools/git_hooks.py, skills/project-docs/hooks/pre-commit, settings/snippets.json
+Reads: lib/paths.mjs, skills/project-docs/tools/_project.py, lib/account.mjs, lib/config.mjs, scripts/_config.py, skills/*/config.defaults.json, lib/keepalive.mjs, tools/schedule.py, scripts/_paths.py, scripts/strings/*.py, plugin.json, marketplace.json (repo root, when present), skills/project-docs/tools/git_hooks.py, skills/project-docs/hooks/pre-commit, skills/project-docs/hooks/notes-stop.mjs, settings/snippets.json
 Default: read-only
 """
 import importlib, json, os, re, shutil, string, subprocess, sys, tempfile, unittest
@@ -181,6 +181,17 @@ class Parity(unittest.TestCase):
         sys.path.insert(0, os.path.join(ROOT, "tools"))
         import schedule
         self.assertEqual(schedule.JOBS["keepalive"]["interval_s"], poll)
+
+
+class GateBlock(unittest.TestCase):
+    def test_block_text_equal(self):
+        # --init writes git_hooks.BLOCK; the Stop check tests hooks/notes-stop.mjs GATE_BLOCK. Two texts = the two checks disagree about the gate.
+        sys.path.insert(0, os.path.join(ROOT, "skills", "project-docs", "tools"))
+        import git_hooks
+        with open(os.path.join(ROOT, "skills", "project-docs", "hooks", "notes-stop.mjs"), encoding="utf-8") as f:
+            m = re.search(r"^const GATE_BLOCK = `([^`]*)`;", f.read(), re.M)
+        self.assertIsNotNone(m)
+        self.assertEqual(m.group(1), git_hooks.BLOCK)
 
 
 def shape(v):

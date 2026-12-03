@@ -63,6 +63,18 @@ const PRUNED = new Set(["__pycache__", "docs"]);
 // One entry per language backend in tools/_lang.py -- the hooks cannot import it, so this list is repeated here and in notes-context.mjs and has to stay the same.
 const SOURCE_SUFFIXES = [".py", ".java"];
 
+// The gate block git_hooks.py --init writes; equal to git_hooks.BLOCK (tests/test_parity.py). Template literal: no backticks, no `${`.
+const GATE_BEGIN = "# >>> project-docs pre-commit >>>";
+const GATE_BLOCK = `# >>> project-docs pre-commit >>>
+# do not edit: git_hooks.py --init rewrites this block; git commit --no-verify skips the gate for one commit
+pd=$?; [ "$pd" -eq 0 ] || exit "$pd"  # a hook above that failed stops the commit with its own status
+[ -f "$HOME/.agent-pm-kit/launch.mjs" ] || { echo 'project-docs gate: ~/.agent-pm-kit/launch.mjs missing; enable agent-pm-kit in a Claude session, or run git_hooks.py --uninstall' >&2; exit 1; }
+node "$HOME/.agent-pm-kit/launch.mjs" pre-commit "$@" || exit $?
+# <<< project-docs pre-commit <<<
+`;
+const GATE_LEGACY_LINE = "# project-docs:pre-commit-shim";
+const GATE_CHAINED = "pre-commit.project-docs-chained";
+
 // Is the pre-commit gate actually installed? Git hooks are per-clone, never committed, and
 // gone after a fresh clone -- so the one thing standing between an agent-facing note and the
 // repository is also the easiest thing to be silently absent. Nothing else would report it.
@@ -83,20 +95,25 @@ function gateStatus(root) {
   } catch {
     return null; // no .git at all: not a git project, nothing to report
   }
+  const chained = existsSync(join(dir, GATE_CHAINED));
+  let text;
   try {
-    return readFileSync(join(dir, "pre-commit"), "utf8").includes("project-docs:pre-commit-shim")
-      ? "ok" : "foreign";
+    text = readFileSync(join(dir, "pre-commit"), "utf8");
   } catch {
-    return "missing";
+    return chained ? "stale" : "missing";
   }
+  // The same tests in the same order as git_hooks.classify(): --init and this check must not disagree.
+  if (text.includes(GATE_BLOCK)) return chained ? "stale" : "ok";
+  const legacy = text.split("\n", 3).some((l) => l.startsWith(GATE_LEGACY_LINE));
+  return text.includes(GATE_BEGIN) || legacy || chained ? "stale" : "foreign";
 }
 
 function gateCheck(root) {
   const s = gateStatus(root);
   if (s === null || s === "ok") return undefined;
-  const why = s === "missing"
-    ? "no pre-commit hook is installed"
-    : "the pre-commit hook was not installed by project-docs, so the gate may not run";
+  const why = s === "missing" ? "no pre-commit hook is installed"
+    : s === "stale" ? "the project-docs gate in pre-commit is out of date"
+    : "the pre-commit hook has no project-docs gate, so the gate may not run";
   return say(`project-docs: ${why}. Nothing stops an unextracted \`@@\` note from being `
            + `committed. Install it: \`uv run "${join(TOOLS, "git_hooks.py")}" --init\``);
 }
