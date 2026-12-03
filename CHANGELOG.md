@@ -5,7 +5,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 ## [Unreleased]
 
 ### Added
-None.
+- `docs_drift.py` `deleted-path` check: a live plan or doc naming a repo path that is gone now but was deleted (or renamed) in git history is reported with the commit, date and rename target; a path never in history stays silent.
 
 ### Fixed
 None.
