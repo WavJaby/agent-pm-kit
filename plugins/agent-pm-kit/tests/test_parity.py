@@ -1,4 +1,4 @@
-"""Holds the facts that exist once per runtime equal: name, home, state root, accounts file, usage log, config dirs, effective skill config, keep-alive tick interval; the quota_report string tables have the same keys and format fields in every language.
+"""Holds the facts that exist once per runtime equal: name, home, state root, accounts file, usage log, lock stale age, config dirs, effective skill config, keep-alive tick interval; the quota_report string tables have the same keys and format fields in every language.
 
 Reads: lib/paths.mjs, skills/project-docs/tools/_project.py, lib/account.mjs, lib/config.mjs, scripts/_config.py, skills/*/config.defaults.json, lib/keepalive.mjs, tools/schedule.py, scripts/_paths.py, scripts/strings/*.py, plugin.json, marketplace.json (repo root, when present), skills/project-docs/tools/git_hooks.py, skills/project-docs/hooks/pre-commit, skills/project-docs/hooks/notes-stop.mjs, settings/snippets.json
 Default: read-only
@@ -17,11 +17,11 @@ def run(argv, home):
 
 def node_paths(home):
     url = "file:///" + os.path.join(ROOT, "lib", "paths.mjs").replace("\\", "/").lstrip("/")
-    return run([shutil.which("node"), "--input-type=module", "-e", f"import * as p from {json.dumps(url)}; console.log(JSON.stringify([p.NAME, p.home(), p.stateRoot(), p.accountsFile(), p.usageLog()]))"], home)
+    return run([shutil.which("node"), "--input-type=module", "-e", f"import * as p from {json.dumps(url)}; console.log(JSON.stringify([p.NAME, p.home(), p.stateRoot(), p.accountsFile(), p.usageLog(), p.LOCK_STALE_MS]))"], home)
 
 
 def python_paths(home):
-    code = f"import sys, json; sys.path.insert(0, {SCRIPTS!r}); import _paths as p; print(json.dumps([p.NAME, p.HOME, p.STATE, p.ACCOUNTS, p.LOG]))"
+    code = f"import sys, json; sys.path.insert(0, {SCRIPTS!r}); import _paths as p; print(json.dumps([p.NAME, p.HOME, p.STATE, p.ACCOUNTS, p.LOG, p.LOCK_STALE_S * 1000]))"
     return run([sys.executable, "-c", code], home)
 
 
