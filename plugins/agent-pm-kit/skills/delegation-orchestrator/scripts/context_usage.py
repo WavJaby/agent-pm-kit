@@ -14,12 +14,12 @@ their context cap show up too.
     In a T3 PM session (T3CODE_THREAD_ID set, not a delegated thread; setup.json t3 not false) the land and stop rules self-queue /compact instead of asking the manager.
     Bands = config key context.bands_k [scope, land, stop] in thousand tokens, the family's entry else `default` (bands_for) (tools/config.py show). Pure pacing reminders: autoCompactWindow is not read.
     Below scope normal; scope: no new side lines + no tool output over ~2K tokens; land: merge/land/dispatch/answer only + tell the manager /compact is clean; stop: finish the handoff write and stop.
-  child <task> active|ended|stopped-mid-turn <age> ago ctx <N>K [<id>] -- one per worker transcript written within --hours, newest per task name (continuations share it).
+  child <task> active|ended|stopped-mid-turn <age> ago ctx <N>K [<id>] -- one per worker transcript written within --hours, newest per task name (continuations share it); task ? = no Task: line, one line each.
     active = written < 10 min ago; ended = last record is an end_turn; stopped-mid-turn = neither (interrupted, or a wait longer than 10 min).
   quota <acct> 5h N% 7d N% (7d reset in <t>; read <age> ago) -- per account in <state>/accounts.json, from its usage-now.json as last written by usage_refresh.py / the statusline (not refreshed here).
-  The PM session is --session, else the newest transcript within --hours whose first prompt is not a worker brief ("Act as the ...").
+  The PM session is --session, else the newest transcript within --hours that is not a worker (quota_lib.is_worker: session-acct thread row, else a brief behind its T3 sender line).
 
-Reads: <cfg>/projects/<project>/<session>.jsonl for every config dir (CLAUDE_CONFIG_DIR first, then _paths.config_dirs()); --state also <state>/accounts.json, ~/<cfg>/usage-now.json, delegation-orchestrator config (context.bands_k, context.warn_k)
+Reads: <cfg>/projects/<project>/<session>.jsonl for every config dir (CLAUDE_CONFIG_DIR first, then _paths.config_dirs()); --state also <state>/accounts.json, <state>/session-acct.jsonl, ~/<cfg>/usage-now.json, delegation-orchestrator config (context.bands_k, context.warn_k)
 Default: read-only
 """
 import argparse
@@ -33,7 +33,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _config  # noqa: E402
 import _paths  # noqa: E402
-from quota_lib import LOCAL, PRICE, T3_DELEGATED_PREFIX, family, is_brief, task_of, usage_roots  # noqa: E402
+from quota_lib import LOCAL, PRICE, T3_DELEGATED_PREFIX, family, is_worker, session_threads, strip_sender, task_of, usage_roots  # noqa: E402
 
 # Context window per model family: 1M for every current model (claude-api skill shared/models.md: Fable 5.2, Opus 5.5, Sonnet 5.5, Haiku 5.5).
 # Auto-compact fires at ~97 % of the window.
@@ -168,11 +168,11 @@ def first_prompt(path):
     return None
 
 
-def child_name(prompt):
-    """A worker brief's task name (quota_lib.task_of: Task: line, else the older pattern); "?" if none; None = not a worker brief."""
-    if not is_brief(prompt):
+def child_name(prompt, thread=None):
+    """A worker's task name: quota_lib.task_of on the prompt minus its sender line (Task: line, else the older pattern); "?" if none; None = not a worker (quota_lib.is_worker)."""
+    if not is_worker(thread, prompt):
         return None
-    return task_of(prompt)["task"] or "?"
+    return task_of(strip_sender(prompt))["task"] or "?"
 
 
 def bands_for(fam, cfg=None):
@@ -264,7 +264,7 @@ def child_lines(files, kinds, now):
     seen, rows = set(), []
     for p in files:
         name = kinds[p]
-        if name is None or name in seen:  # a continuation worker reuses its task name: the newest transcript speaks for the task
+        if name is None or (name in seen and name != "?"):  # a continuation worker reuses its task name: the newest transcript speaks for the task; "?" = no Task: line, one line each
             continue
         seen.add(name)
         tokens, _, ended = tail_state(p)
@@ -310,7 +310,8 @@ def session_path(dirs, session):
 
 def state_lines(dirs, session, hours, now):
     files = sorted((p for p in transcripts(dirs) if now - os.path.getmtime(p) <= hours * 3600), key=os.path.getmtime, reverse=True)
-    kinds = {p: child_name(first_prompt(p)) for p in files}
+    threads = session_threads()  # session-acct: session id -> T3 thread, the recorded role of each session
+    kinds = {p: child_name(first_prompt(p), threads.get(os.path.splitext(os.path.basename(p))[0])) for p in files}
     path = session_path(dirs, session) if session else next((p for p in files if kinds[p] is None), None)
     head = parent_line(path, now) if path else "parent: no non-worker transcript in the window; pass --session"
     return [head] + child_lines(files, kinds, now) + quota_lines(now)

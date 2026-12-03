@@ -8,7 +8,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 None.
 
 ### Fixed
-None.
+- `context_usage --state` classifies workers by their session-acct thread, else by a brief behind the T3 sender line: delegated children are listed again (each unnamed one on its own line), and the parent pick skips them.
 
 ### Action needed
 None.

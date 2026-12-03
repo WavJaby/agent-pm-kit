@@ -767,6 +767,24 @@ def is_brief(prompt):
     return bool(BRIEF_HEAD_RE.match(t) or ROLE_LINE_RE.match(t))
 
 
+# T3 sender line on a delegated child's first prompt: `[T3 Code: the agent in T3 thread "<id>" sent this message, not the user.]`. Only that leading line goes; is_brief runs on the rest.
+# Same pattern as hooks/sticky.mjs SENDER_LINE (stripSenderHeader): keep equal. quota_parse_codex.T3_SENDER_RE is a second copy that also keeps the thread id.
+SENDER_LINE_RE = re.compile(r'^\s*\[T3 Code: the agent in T3 thread "[^"\n]*" sent this message, not the user\.\]\r?\n')
+
+
+def strip_sender(first):
+    """First prompt minus its leading T3 sender line; other text unchanged."""
+    return SENDER_LINE_RE.sub("", first or "")
+
+
+def is_worker(thread, first):
+    """True for a T3 worker session. thread = its session-acct thread, None when no row carries one.
+    A row decides on its own (recorded fact: delegated prefix = child). No row: the first prompt is a brief once its sender line is stripped."""
+    if thread is not None:
+        return thread.startswith(T3_DELEGATED_PREFIX)
+    return is_brief(strip_sender(first))
+
+
 # Brief markers in a worker's first prompt: whole line `Task: <name>`, optional `Phase: plan`. Older briefs: "task `<name>`" or a state-note
 # path state/<name>.md, read only in briefs (is_brief; the PM's first prompt is the manager's own words). `<name>` is a placeholder.
 TASK_LINE_RE = re.compile(r"^Task: (?!<)(\S+)", re.M)

@@ -21,9 +21,9 @@ def project_key(cwd):
     return "".join(c if c.isalnum() else "-" for c in os.path.abspath(cwd))
 
 
-def write_transcript(path, tokens, mtime):
+def write_transcript(path, tokens, mtime, prompt="plan the release"):
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    rows = [{"type": "user", "message": {"role": "user", "content": "plan the release"}},
+    rows = [{"type": "user", "message": {"role": "user", "content": prompt}},
             {"type": "assistant", "isSidechain": False,
              "message": {"model": MODEL, "stop_reason": "end_turn",
                          "usage": {"input_tokens": 1, "cache_read_input_tokens": tokens - 1, "cache_creation_input_tokens": 0}}}]
@@ -144,6 +144,26 @@ class ConfigDirs(unittest.TestCase):
         ids = [line.split()[0] for line in self.ctx("--active", "60").splitlines()]
         self.assertEqual(sorted(ids), ["aaaaaaaa", "bbbbbbbb"])
 
+    def test_worker_by_sender_stripped_brief_or_session_acct_thread(self):
+        now = time.time()
+        sender = '[T3 Code: the agent in T3 thread "pm-thread-1" sent this message, not the user.]\n'
+        brief = sender + "\nAct as the implementer sub-agent for this task.\n\nRole: implementer\nTask: rel-notes\n\nWrite the notes."
+        pm = sender + "\nReview the release plan."  # a PM launched by another agent: sender line, no brief
+        proj = os.path.join(self.dir_a, "projects", self.key)
+        write_transcript(os.path.join(proj, "dddddddd-worker.jsonl"), 30_000, now - 30, prompt=brief)
+        write_transcript(os.path.join(proj, "eeeeeeee-pm.jsonl"), 40_000, now - 20, prompt=pm)
+        write_transcript(os.path.join(proj, "gggggggg-delegated.jsonl"), 50_000, now - 10)  # plain prompts: only the session-acct rows make them children
+        write_transcript(os.path.join(proj, "hhhhhhhh-delegated.jsonl"), 60_000, now - 5)
+        os.makedirs(os.path.join(self.home, ".agent-pm-kit"), exist_ok=True)
+        with open(os.path.join(self.home, ".agent-pm-kit", "session-acct.jsonl"), "w", encoding="utf-8") as f:
+            for sid in ("gggggggg-delegated", "hhhhhhhh-delegated"):
+                f.write(json.dumps({"t": now - 10, "session_id": sid, "acct": "a1", "cfg": ".claude", "source": "startup",
+                                    "thread": "thread:delegated-task:command%3Amcp%3Aabc"}) + "\n")
+        out = self.ctx("--state")
+        self.assertIn("parent eeeeeeee ctx 40K (written", out)  # newest non-worker: the brief and the delegated rows are workers
+        self.assertIn("child rel-notes active", out)  # sender line + brief -> child
+        self.assertEqual(out.count("child ? active"), 2)  # two delegated children with no Task: line -> one line each
+
 
 class Bands(unittest.TestCase):
     CFG = {"context.bands_k": {"default": [100, 200, 300], "haiku": [50, 60, 70], "fable": "off"}}  # fixture values, not the shipped ones
@@ -169,6 +189,21 @@ class Bands(unittest.TestCase):
 
     def test_off_family_has_no_band(self):
         self.assertIsNone(context_usage.band(900_000, "fable", self.CFG))
+
+
+class Workers(unittest.TestCase):
+    def test_is_worker_row_decides_else_brief_after_leading_sender_line(self):
+        from quota_lib import is_worker, strip_sender  # imported here: the other classes stay green on a tree without them
+        sender = '[T3 Code: the agent in T3 thread "pm-thread-1" sent this message, not the user.]\n'
+        brief = "Act as the reviewer sub-agent for this task.\n\nTask: x"
+        self.assertTrue(is_worker(None, brief))  # no row: the brief itself
+        self.assertTrue(is_worker(None, sender + "\n" + brief))  # no row: the brief behind the sender line
+        self.assertFalse(is_worker(None, sender + "\nReview it."))  # no row, no brief: a PM started by an agent
+        self.assertFalse(is_worker(None, "Owner note.\n" + sender + "\n" + brief))  # only the first line is a sender line
+        self.assertTrue(is_worker("thread:delegated-task:x", "Review it."))  # a delegated row decides, brief or not
+        self.assertFalse(is_worker("0e69b4ff-1111-4222-8333-444455556666", brief))  # a row that is not delegated decides
+        self.assertEqual(strip_sender(sender + "\n" + brief), "\n" + brief)  # exactly the one leading line goes
+        self.assertEqual(strip_sender("no sender\nline"), "no sender\nline")
 
 
 if __name__ == "__main__":
