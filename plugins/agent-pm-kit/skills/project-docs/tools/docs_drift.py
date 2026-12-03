@@ -501,12 +501,9 @@ def check_stale_symbols(paths: list[Path], limit: int, extra_roots: list[Path]) 
 
     for pkg in sorted(p.name for p in SRC.iterdir() if (p / "__init__.py").is_file()):
         walk(griffe.load(pkg, search_paths=[str(SRC)]))
-    # `--source-root` is for an **editable source dependency** -- a path dependency declared in
-    # pyproject.toml, not a wheel -- whose internals the corpus cites with the same authority as
-    # `src/`. Loading only `src/` reported seven live the dependency symbols as gone (`_EXTENSION_NAME`,
-    # `copy_rows_from`, `reset_rows`, `ensure_fault_flag`, `canonical_device`, `padded_capacity`,
-    # `transcription_model`), which is the check being narrow, not the docs being stale. Each root
-    # is the directory the package sits *in*, so `third_party/<dep>` holds `the dependency/`.
+    # `--source-root` = an editable source dependency (path dependency in pyproject.toml, not a wheel) the corpus cites
+    # like `src/`; loading only `src/` reported its live symbols as gone -> check too narrow, not docs stale.
+    # Each root is the directory the package sits *in* (`third_party/<dep>` holds `<dep>/`).
     for root in extra_roots:
         for pkg in sorted(p.name for p in root.iterdir() if (p / "__init__.py").is_file()):
             walk(griffe.load(pkg, search_paths=[str(root)]))
@@ -515,12 +512,8 @@ def check_stale_symbols(paths: list[Path], limit: int, extra_roots: list[Path]) 
     # identifier exist", never where. `test/` matters more than it looks: thirteen findings were
     # fixtures and helpers a document names because that is where the behaviour is pinned
     # (`spill_claims_per_row`, `condition_span_bounds`, `background_workers`).
-    # `src/` and the dependency go through this pass as well, not only griffe: griffe's members are
-    # modules, classes, functions and attributes, **never parameters**, so a keyword-only
-    # argument a document names by its real name (`background_workers`, `preparation_service.py`)
-    # read as deleted code. Anything under a virtualenv or a dependency cache is skipped -- those
-    # are torch and huggingface, not this project, and `third_party/<dep>/.venv` should not
-    # exist at all (`CLAUDE.md`).
+    # `src/` and the source roots go through this pass too, not only griffe: griffe never lists parameters, so a
+    # keyword-only argument a doc names read as deleted code. Virtualenvs and dependency caches are skipped (third-party code).
     sources = [p for root in (ROOT / "scripts", ROOT / "test", SRC, *extra_roots) for p in _walk(root, (".py",))[0]]
     for script in sources:
         try:
@@ -559,8 +552,9 @@ def check_stale_symbols(paths: list[Path], limit: int, extra_roots: list[Path]) 
                 if shaped and base not in names:
                     cited[base].add(f"{here}:{i}")
     ranked = sorted(cited.items(), key=lambda kv: -len(kv[1]))
-    rows = [f"`{name}` cited in {len(places)} place(s), no such symbol in src/, "
-            f"third_party/<dep> or scripts/ -- e.g. {sorted(places)[0]}"
+    rel = lambda r: r.relative_to(ROOT).as_posix() + "/" if r.is_relative_to(ROOT) else r.as_posix()  # noqa: E731
+    where = ", ".join(rel(r) for r in (SRC, *extra_roots, ROOT / "scripts", ROOT / "test"))
+    rows = [f"`{name}` cited in {len(places)} place(s), no such symbol in {where} -- e.g. {sorted(places)[0]}"
             for name, places in ranked[:limit]]
     # The summary counts rows, so a silently truncated list reads as a finding count and stops
     # anyone looking further. It did: `stale-symbol 25` was quoted as the size of this problem in
