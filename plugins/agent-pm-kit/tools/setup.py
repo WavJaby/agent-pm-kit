@@ -624,7 +624,8 @@ def name_re(n):
 
 
 def redactor():
-    """-> f(text) replacing everything that identifies the machine or the person."""
+    """-> f(text) replacing everything that identifies the machine or the person.
+    Account name (home basename, USERNAME, USER): masked as a path segment or as an identity field's value, never as a bare word (`user` is English). Host name: whole token anywhere."""
     home = os.path.expanduser("~")
     subs = []
     for h in {home, os.path.realpath(home)}:
@@ -632,10 +633,8 @@ def redactor():
             if len(v) > 3:
                 subs.append(v)
     subs.sort(key=len, reverse=True)
-    names = set()
-    for v in (os.path.basename(home.rstrip("\\/")), os.environ.get("USERNAME"), os.environ.get("USER"), platform.node(), platform.node().split(".")[0]):
-        if v and len(v) >= 3:
-            names.add(v)
+    accounts = {v for v in (os.path.basename(home.rstrip("\\/")), os.environ.get("USERNAME"), os.environ.get("USER")) if v and len(v) >= 3}
+    hosts = {v for v in (platform.node(), platform.node().split(".")[0]) if v and len(v) >= 3}
     pats = [
         (re.compile(r"\b[\w.+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}\b", re.I), "<email>"),
         (re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.I), "<uuid>"),
@@ -643,13 +642,21 @@ def redactor():
         (re.compile(r"\b(?:sk-ant-|ghp_|github_pat_|xox[bp]-)[\w-]{10,}"), "<token>"),
         (re.compile(r"(?i)(?:\b[a-z]:(?:[\\/]{1,4})users|(?<![\w.])/(?:home|Users))[\\/]{1,4}(?!public\b)[\w.-]+"), "~"),  # another user's home
     ]
+    if accounts:
+        alt = "|".join(re.escape(a) for a in sorted(accounts, key=len, reverse=True))
+        pats += [
+            # path segment: /c/Users/user/x, x\user\y
+            (re.compile(rf"(?:(?<=[\\/])(?:{alt})(?![\w.-])|(?<![\w.-])(?:{alt})(?=[\\/]))", re.I), "<name>"),
+            # identity field: USERNAME=user, "user": "user", account: user
+            (re.compile(rf"(\b(?:user|username|logname|login|account)\b[\"']?\s*[=:]\s*[\"`]?)(?:{alt})(?![\w.-])", re.I), r"\1<name>"),
+        ]
 
     def f(text):
         for s in subs:
             text = re.sub(re.escape(s), "~", text, flags=re.I)
         for p, r in pats:
             text = p.sub(r, text)
-        for n in names:
+        for n in hosts:
             text = name_re(n).sub("<name>", text)
         return text
     return f
@@ -776,7 +783,6 @@ def other_tools(cfg):
     if any(k.startswith("knowledge-graph@") for k in enabled):
         lines.append(f"- knowledge-graph: {KG_NOTE}")
     lines += [f"- enabled plugin: `{k}`" for k in enabled if k.split("@")[0] != NAME]
-    # label says 'skill dir', not 'user skill': redactor() masks the account-name token (`user` on some accounts)
     skills = os.path.join(cfg, "skills")
     try:
         lines += [f"- skill dir: `{n}`" for n in sorted(os.listdir(skills)) if not n.startswith(".") and os.path.isdir(os.path.join(skills, n))]
@@ -1135,6 +1141,27 @@ def selftest():
         red = redactor()
         for s in ("C:\\" + "Users\\someone\\x", "/" + "home/someone/x", "/" + "Users/someone/x", "x@" + "y.io"):
             ok("someone" not in red(s) and "y.io" not in red(s), f"redact {s!r} -> {red(s)!r}")
+        # account `user` is an English word: masked as a path segment or an identity field, kept in prose
+        def as_account(name):
+            keys = ("HOME", "USERPROFILE", "USERNAME", "USER")
+            saved = {k: os.environ.get(k) for k in keys}
+            try:
+                acct_home = os.path.join(tempfile.gettempdir(), name)  # its basename is the account name
+                os.environ.update(HOME=acct_home, USERPROFILE=acct_home, USERNAME=name, USER=name)
+                return redactor()
+            finally:
+                for k, v in saved.items():
+                    if v is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = v
+        red_user = as_account("user")
+        prose = "the user skill, `user` label, user-level, a user said"
+        ok(red_user(prose) == prose, f"account user: prose changed -> {red_user(prose)!r}")
+        segs = red_user("/c/Users/user/notes.md and x\\user\\y")
+        ok(segs == "/c/Users/<name>/notes.md and x\\<name>\\y", f"account user: path segment -> {segs!r}")
+        ident = red_user('USERNAME=user "user": "user" account: user')
+        ok(ident == 'USERNAME=<name> "user": "<name>" account: <name>', f"account user: identity field -> {ident!r}")
         # file-report without gh (empty PATH): prefilled URL, redacted again, nothing sent
         rf = os.path.join(home, "r.md")
         with open(rf, "w", encoding="utf-8") as f:
@@ -1147,7 +1174,7 @@ def selftest():
             fr = {}
         ok(fr.get("filed") is None and fr.get("url", "").startswith("https://github.com/someone/agent-pm-kit/issues/new?labels=install-report"), f"file-report {r.stdout!r} {r.stderr[-200:]}")
         ok(os.path.basename(home).lower() not in fr.get("url", "").lower() and "y.io" not in fr.get("url", ""), "file-report URL holds personal data")
-    # other tools: one report run per fixture home; labels avoid words the redactor masks (the home basename is a name token)
+    # other tools: one report run per fixture home; the home basename (the account name) is masked only as a path segment or identity value
     with tempfile.TemporaryDirectory() as d:
         check = os.path.join(d, "pass.py")
         with open(check, "w", encoding="utf-8") as f:
