@@ -1,6 +1,6 @@
 """Holds the facts that exist once per runtime equal: name, home, state root, accounts file, usage log, config dirs, effective skill config, keep-alive tick interval; the quota_report string tables have the same keys and format fields in every language.
 
-Reads: lib/paths.mjs, lib/account.mjs, lib/config.mjs, scripts/_config.py, skills/*/config.defaults.json, lib/keepalive.mjs, tools/schedule.py, scripts/_paths.py, scripts/strings/*.py, plugin.json, marketplace.json (repo root, when present), skills/project-docs/tools/git_hooks.py, skills/project-docs/hooks/pre-commit, settings/snippets.json
+Reads: lib/paths.mjs, skills/project-docs/tools/_project.py, lib/account.mjs, lib/config.mjs, scripts/_config.py, skills/*/config.defaults.json, lib/keepalive.mjs, tools/schedule.py, scripts/_paths.py, scripts/strings/*.py, plugin.json, marketplace.json (repo root, when present), skills/project-docs/tools/git_hooks.py, skills/project-docs/hooks/pre-commit, settings/snippets.json
 Default: read-only
 """
 import importlib, json, os, re, shutil, string, subprocess, sys, tempfile, unittest
@@ -297,6 +297,54 @@ class ScriptHeaders(unittest.TestCase):
                         with self.subTest(file=p):
                             self.assertRegex(m.group(1), r'(?m)^# requires-python = ">=3\.11"\s*$')
         self.assertGreater(seen, 5)
+
+
+class DocsLayout(unittest.TestCase):
+    """docs layout: lib/paths.mjs (DOCS_TABLE, projectRoot) and _project.py hold one table and one root walk; both root finders agree on one fixture tree."""
+    TOOLS = os.path.join(ROOT, "skills", "project-docs", "tools")
+    # _project.py's docs-layout names; lib/paths.mjs DOCS_TABLE must have exactly these keys
+    NAMES = {"PRIVATE", "PUBLIC_KINDS", "PLAN", "HANDOFF", "NOTES", "PAPERS", "OPT_IN", "DRIFT_STATE", "INDEX", "EXTERNAL_ROOTS", "DENYLIST", "UNMANAGED", "ROOT_MARKERS"}
+
+    @staticmethod
+    def node(expr):
+        url = "file:///" + os.path.join(ROOT, "lib", "paths.mjs").replace("\\", "/").lstrip("/")
+        code = f"import * as p from {json.dumps(url)}; console.log(JSON.stringify({expr}))"
+        return json.loads(subprocess.run([shutil.which("node"), "--input-type=module", "-e", code], capture_output=True, text=True, encoding="utf-8", check=True).stdout)
+
+    def test_table_equal(self):
+        sys.path.insert(0, self.TOOLS)
+        import _project
+
+        def plain(v):
+            return sorted(v) if isinstance(v, frozenset) else list(v) if isinstance(v, tuple) else v
+
+        js = self.node("p.DOCS_TABLE")
+        self.assertEqual(set(js), self.NAMES)
+        self.assertEqual(js, {k: plain(getattr(_project, k)) for k in self.NAMES})
+
+    def test_root_finders_equal(self):
+        # one tree: project root (pyproject.toml), private corpus repo docs/.agent (.git) holding docs/.agent/plan; cwd at the root, in the private repo, below it
+        sys.path.insert(0, self.TOOLS)
+        import _project
+
+        def norm(p):
+            return os.path.normcase(os.path.realpath(p))
+
+        with tempfile.TemporaryDirectory() as d:
+            d = os.path.realpath(d)
+            os.makedirs(os.path.join(d, "docs", ".agent", ".git"))
+            os.makedirs(os.path.join(d, "docs", ".agent", "plan"))
+            open(os.path.join(d, "pyproject.toml"), "w").close()
+            for cwd in (d, os.path.join(d, "docs", ".agent"), os.path.join(d, "docs", ".agent", "plan")):
+                with self.subTest(cwd=os.path.relpath(cwd, d)):
+                    js_root = self.node(f"p.projectRoot({json.dumps(cwd)})")
+                    prev = os.getcwd()
+                    os.chdir(cwd)
+                    try:
+                        py_root = str(_project.repo_root())
+                    finally:
+                        os.chdir(prev)
+                    self.assertEqual([norm(js_root), norm(py_root)], [norm(d), norm(d)])
 
 
 if __name__ == "__main__":

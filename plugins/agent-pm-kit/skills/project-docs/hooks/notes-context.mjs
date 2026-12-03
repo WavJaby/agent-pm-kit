@@ -1,7 +1,7 @@
 // Surface a file's hidden notes at the moment they can still change what happens:
 // PreToolUse on Edit/Write (before the change is written) and PostToolUse on Read.
 //
-// Reads only docs/hidden-note/.notes-index.json -- no uv, no Python, no griffe. This runs on every
+// Reads only docs/.agent/hidden-note/.notes-index.json -- no uv, no Python, no griffe. This runs on every
 // Read and every Edit, so anything slower than a small JSON read would cost more than the
 // notes are worth. The index is rebuilt by notes.py on every write, so it cannot go stale
 // relative to the stubs.
@@ -13,27 +13,11 @@
 // The stdin entry runs only when this file is the process entry point.
 
 import { readFileSync, existsSync, realpathSync } from "node:fs";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { dirname, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { addContext } from "../../../hooks/sticky.mjs";
 import { hookError } from "../../../lib/hook-errors.mjs";
-
-// Same marker list, same order, as notes.py's ROOT_MARKERS -- all three walkers have to agree
-// on where a project starts or a file resolves to notes in one place and not the other. Git is
-// the weakest marker, not a requirement: a non-git checkout holding the notes tree is a
-// hidden-notes project and used to be refused outright.
-const ROOT_MARKERS = ["docs/hidden-note", "pyproject.toml", ".git"];
-
-function repoRoot(from) {
-  let dir = resolve(from);
-  for (let i = 0; i < 40; i++) {
-    if (ROOT_MARKERS.some((m) => existsSync(join(dir, ...m.split("/"))))) return dir;
-    const up = dirname(dir);
-    if (up === dir) return null;
-    dir = up;
-  }
-  return null;
-}
+import { docsPaths, projectRoot } from "../../../lib/paths.mjs";
 
 // One entry per language backend in tools/_lang.py -- the hooks cannot import it, so this list is repeated here and in notes-stop.mjs and has to stay the same.
 const SOURCE_SUFFIXES = [".py", ".java"];
@@ -41,10 +25,10 @@ const SOURCE_SUFFIXES = [".py", ".java"];
 // Notes section for one file; "" when it has none. Throws on a broken index: hiddenContext drops that file only.
 function section(file, event) {
   if (!SOURCE_SUFFIXES.some((s) => file.endsWith(s))) return "";
-  const root = repoRoot(dirname(file));
+  const root = projectRoot(dirname(file));
   if (!root) return "";
 
-  const indexPath = join(root, "docs", "hidden-note", ".notes-index.json");
+  const indexPath = docsPaths(root).notesIndex;
   if (!existsSync(indexPath)) return "";
   const index = JSON.parse(readFileSync(indexPath, "utf8"));
 
