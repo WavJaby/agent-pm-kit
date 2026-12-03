@@ -5,6 +5,17 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 ## [Unreleased]
 
 ### Added
+None.
+
+### Fixed
+None.
+
+### Action needed
+None.
+
+## [0.1.17] - 2026-12-03
+
+### Added
 - handoff-state hook: a `## Now` over `handoff.now_max_kb` (new config key, default 3 KB = the SKILL §7 limit) puts a warning naming its size ahead of the post-compaction block, telling the PM to move old entries to `memory/` or the archive; before, it was only cut silently at 9,000 characters.
 - delegation-orchestrator §5 step 4: a merged feature is recorded once in `memory/`, and overlapping live plan slices are marked `superseded by <id>`, found by concept.
 - Rule decision-gate Communication: a plan slice is reported done / not done only after a concept check against `git log` (deleted and renamed paths too) and `memory/`, never by grepping the plan's proposed file names.
