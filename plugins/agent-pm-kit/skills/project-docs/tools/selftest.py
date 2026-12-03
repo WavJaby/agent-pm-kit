@@ -373,6 +373,47 @@ def docs_drift_archive_leg(tmp: Path) -> None:
     check("a live link into an archive document still resolves", "links to `archive/old.md`" not in text, text)
 
 
+def docs_drift_deleted_leg(tmp: Path) -> None:
+    """A live doc naming a path gone now but in git history is reported, with the rename; a never-existing path and a closed doc are not."""
+    print("\ndocs_drift: deleted paths")
+    root = tmp / "deleted-proj"
+    (root / "src").mkdir(parents=True)
+    (root / "docs" / "plan").mkdir(parents=True)
+    (root / "pyproject.toml").write_text('[project]\nname = "del"\n', encoding="utf-8")
+    body = "".join(f"line {i} of the moved file\n" for i in range(20))  # rename detection needs content to match
+    for name, text in (("gone.c", "int gone;\n"), ("gone.h", "#pragma once\n"), ("moved.c", body), ("kept.c", "int kept;\n")):
+        (root / "src" / name).write_text(text, encoding="utf-8")
+    names = "`src/gone.c:12`, `src/gone.h`, `src/moved.c`, `src/kept.c`, `src/never.c`, `./src/gone.c`, `src/gone.c/.h`\n"
+    plan = ("---\nkind: plan\none_line: Live plan\nstatus: live\n---\n\n" + names)
+    (root / "docs" / "plan" / "live.md").write_text(plan, encoding="utf-8")
+    (root / "docs" / "plan" / "done.md").write_text(plan.replace("status: live", "status: done, landed"), encoding="utf-8")
+    (root / "docs" / "plan" / "old.md").write_text(plan.replace("kind: plan", "kind: archive"), encoding="utf-8")
+
+    def drift() -> str:
+        p = tool("docs_drift.py", "--only", "deleted-path", cwd=root)
+        return p.stdout + p.stderr
+
+    outside = drift()
+    check("outside git, the check runs and reports nothing", "=== deleted-path: 0 ===" in outside, outside)
+    new_project(root)
+    run(["git", "add", "src"], root, check=True)
+    run(["git", "commit", "-q", "-m", "add"], root, check=True)
+    (root / "src" / "gone.c").unlink()
+    (root / "src" / "gone.h").unlink()
+    (root / "src" / "sub").mkdir()
+    (root / "src" / "moved.c").rename(root / "src" / "sub" / "moved2.c")
+    run(["git", "add", "-A", "src"], root, check=True)
+    run(["git", "commit", "-q", "-m", "remove and move"], root, check=True)
+    sha = run(["git", "log", "-1", "--format=%h"], root).stdout.strip()
+    text = drift()
+    check("a deleted path is reported with its commit", f"plan/live.md: names `src/gone.c`, deleted in {sha} (" in text, text)
+    check("`x.c/.h` names both files", "names `src/gone.h`" in text, text)
+    check("a rename names its target", "names `src/moved.c`, deleted in" in text and "renamed to `src/sub/moved2.c`" in text, text)
+    check("an existing path and a never-existing path are silent", "kept.c" not in text and "never.c" not in text, text)
+    check("a done plan and an archive are silent", "done.md" not in text and "old.md" not in text, text)
+    check("one finding per path, not per spelling", "=== deleted-path: 3 ===" in text, text)
+
+
 def main() -> int:
     global VERBOSE
     ap = argparse.ArgumentParser(description=__doc__,
@@ -474,6 +515,7 @@ def main() -> int:
         docs_move_leg(tmp)
         docs_drift_external_leg(tmp)
         docs_drift_archive_leg(tmp)
+        docs_drift_deleted_leg(tmp)
 
         print("\nthe instruction file's flags")
         # Two ways to name a flag that no tool has, and only one of them is drift: the entry
