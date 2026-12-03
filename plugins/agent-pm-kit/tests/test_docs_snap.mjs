@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
-// docs-snap (Stop, PreCompact): a changed private corpus is committed once per turn; no-op without docs/.agent/.git; silent on a held lock and on a lock refusal; any other commit failure is logged.
+// docs-snap (Stop, PreCompact): a changed private corpus is committed once per turn; no-op without docs/.agent/.git; silent on a fresh lock and on a lock refusal; a stale lock is one hook-errors row per session; any other commit failure is logged.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { SID, hook, stopPayload, withHome } from "./harness.mjs";
+import { SID, hook, rows, stopPayload, withHome } from "./harness.mjs";
 
 const DOCS_SNAP = hook("docs-snap.mjs");
 // Temp HOME and XDG home: no global config; GIT_CONFIG_NOSYSTEM: no system config; identity from env (no config spawns: each process costs seconds on slow hosts).
@@ -117,6 +117,32 @@ test("no docs/.agent/.git (a clone, an unmigrated project) and no project root: 
   assert.equal(fs.existsSync(path.join(priv, ".git")), false);
   const outside = snapRun(run, home, stopPayload(home, { cwd: home }));
   assert.deepEqual([outside.rc, outside.out, outside.err], [0, "", ""]);
+}));
+
+const OTHER_SID = SID.replace(/^0/, "1"); // another session, same shape: built at run time, lint_public allows only its exact synthetic UUIDs
+test("index.lock stale: one hook-errors row per session and lock, naming the path; the lock stays; another session gets its own row", () => withHome(({ home, write, run, state }) => {
+  const { proj, priv, git } = corpus(home, write);
+  write("proj/docs/.agent/plan/a.md", "plan v2\n");
+  const lock = path.join(priv, ".git", "index.lock");
+  fs.writeFileSync(lock, "");
+  const old = new Date(Date.now() - 10 * 60_000); // past LOCK_STALE_MS
+  fs.utimesSync(lock, old, old);
+  const log = path.join(state, "hook-errors.log");
+  const input = stopPayload(home, { cwd: proj });
+  const first = snapRun(run, home, input);
+  assert.deepEqual([first.rc, first.out], [0, ""]);
+  const logged = rows(log);
+  assert.equal(logged.length, 1);
+  assert.equal(logged[0].hook, "docs-snap");
+  assert.match(logged[0].msg, /^stale index\.lock at /);
+  assert.ok(logged[0].msg.includes(lock), logged[0].msg);
+  snapRun(run, home, input);
+  assert.equal(rows(log).length, 1, "same session, next Stop: no repeat");
+  snapRun(run, home, { ...input, session_id: OTHER_SID });
+  assert.equal(rows(log).length, 2, "another session reports it once");
+  assert.ok(fs.existsSync(lock), "the hook never removes the lock");
+  assert.equal(git("rev-list", "--count", "HEAD"), "1");
+  assert.match(git("status", "--porcelain"), /plan\/a\.md$/);
 }));
 
 test("a commit that fails for another reason is not silent: exit 0, a stderr note and one hook-errors.log row; nothing committed, changes staged", () => withHome(({ home, write, run, state }) => {
