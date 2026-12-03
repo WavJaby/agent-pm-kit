@@ -449,6 +449,7 @@ UNIT = {
     "_h": lambda v: rf"(?<![\w.]){v} ?(h|hours?)\b",
     "_pct": lambda v: rf"(?<![\w.]){v} ?%",
     "_k": lambda v: rf"(?<![\w.]){v} ?[kK]\b",
+    "_kb": lambda v: rf"(?<![\w.]){v} ?(KB|kB|kilobytes?)\b",
     "_intervals": lambda v: rf"(?<![\w.]){v} (?:new )?intervals",
     "_pts": lambda v: rf"(?:[≥>]=? ?{v}(?![\w.]?\d)|(?<![\w.]){v} points)",
     "_wakes": lambda v: rf"(?<![\w.]){v} (?:\w+ )?wakes",

@@ -42,6 +42,21 @@ test("handoff-state session-start: PM with a HANDOFF gets ## Now and the context
   assert.equal(run(hook("handoff-state.mjs"), ["session-start"], { input: { ...input, cwd: home } }).out, "");
 }));
 
+test("handoff-state session-start: `## Now` over handoff.now_max_kb (3 KB shipped, UTF-8 bytes) warns with its size before the block; at or under it, no warning; a user value moves the limit", () => withHome(({ home, state, run, write }) => {
+  write("repo/.git/HEAD", "x");
+  const input = { session_id: SID, cwd: path.join(home, "repo"), hook_event_name: "SessionStart", source: "compact" };
+  const ctx = () => JSON.parse(run(hook("handoff-state.mjs"), ["session-start"], { input }).out).hookSpecificOutput.additionalContext;
+  write("repo/docs/HANDOFF.md", `## Now\n${"x".repeat(3_072 - 7)}\n## Later\n`); // exactly 3,072 bytes
+  assert.doesNotMatch(ctx(), /WARNING/);
+  write("repo/docs/HANDOFF.md", `## Now\n${"注".repeat(1_100)}\n## Later\n`); // 1,100 chars, 3,307 bytes
+  assert.match(ctx(), /\nWARNING: docs\/HANDOFF\.md `## Now` is 3\.2 KB, limit 3 KB \(handoff\.now_max_kb\): .* memory\/ .*\n\ndocs\/HANDOFF\.md\n## Now\n/);
+  write("repo/docs/HANDOFF.md", `## Now\n${"x".repeat(20_000)}\n`); // over NOW_CAP: size is the full section, not the cut
+  assert.match(ctx(), /is 19\.5 KB/);
+  fs.mkdirSync(path.join(state, "delegation-orchestrator"), { recursive: true });
+  fs.writeFileSync(path.join(state, "delegation-orchestrator", "config.json"), JSON.stringify({ "handoff.now_max_kb": 30 }));
+  assert.doesNotMatch(ctx(), /WARNING/);
+}));
+
 test("handoff-state pre-compact: guidance on stdout for manual and auto; a plain text block, never a decision", () => withHome(({ home, run, write }) => {
   write("repo/.git/HEAD", "x");
   write("repo/docs/HANDOFF.md", HANDOFF);

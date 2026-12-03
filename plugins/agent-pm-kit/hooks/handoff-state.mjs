@@ -8,6 +8,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PM, addContext, isDirectRun, readPayload, role, sticky } from "./sticky.mjs";
+import { effective } from "../lib/config.mjs";
 import { hookError } from "../lib/hook-errors.mjs";
 import { runTool } from "../lib/run-tool.mjs";
 
@@ -59,17 +60,29 @@ function ancestors(cwd) {
 
 /** The `## Now` section, cut at NOW_CAP characters; the cut names the file that holds the rest. */
 export function nowSection(text) {
+  const s = rawNow(text);
+  return s.length > NOW_CAP ? `${s.slice(0, NOW_CAP)}\n[cut at ${NOW_CAP} characters; the rest is in docs/HANDOFF.md]` : s;
+}
+
+/** The whole `## Now` section, up to the next H2. */
+function rawNow(text) {
   const a = text.search(NOW);
   const b = text.indexOf("\n## ", a + 1);
-  const s = text.slice(a, b < 0 ? undefined : b).trimEnd();
-  return s.length > NOW_CAP ? `${s.slice(0, NOW_CAP)}\n[cut at ${NOW_CAP} characters; the rest is in docs/HANDOFF.md]` : s;
+  return text.slice(a, b < 0 ? undefined : b).trimEnd();
+}
+
+/** Warning line (with trailing blank line) when `## Now` exceeds maxKb KB of UTF-8; "" otherwise. Measured before the NOW_CAP cut, so the cut never hides the overflow. */
+export function sizeWarning(text, maxKb) {
+  const kb = Buffer.byteLength(rawNow(text), "utf8") / 1024;
+  if (!(kb > maxKb)) return "";
+  return `WARNING: docs/HANDOFF.md \`## Now\` is ${kb.toFixed(1)} KB, limit ${maxKb} KB (handoff.now_max_kb): it is a state snapshot, not a log. Move finished and old entries to memory/ or the archive now; past ${NOW_CAP} characters the re-injection below drops them.\n\n`;
 }
 
 function sessionStart(p, h) {
   const ctx =
     "Post-compaction state for the PM. The summary is not a state carrier; this is. " +
     "Before acting on anything the summary lists as pending, check it against this block, and read every worker thread's status if the summary mentions a Manager interrupt.\n\n" +
-    `docs/HANDOFF.md\n${nowSection(h.text)}\n\n$ context_usage.py --state\n${contextUsage(h.root, p)}`;
+    `${sizeWarning(h.text, effective("delegation-orchestrator")["handoff.now_max_kb"])}docs/HANDOFF.md\n${nowSection(h.text)}\n\n$ context_usage.py --state\n${contextUsage(h.root, p)}`;
   addContext("SessionStart", sticky("handoff-state", PM, ctx));
 }
 
