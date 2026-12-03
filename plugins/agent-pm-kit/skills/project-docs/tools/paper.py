@@ -3,13 +3,13 @@
 # requires-python = ">=3.11"
 # dependencies = ["pymupdf>=1.24"]
 # ///
-"""Fetch a paper's own source into `docs/papers/` and read it locally.
+"""Fetch a paper's own source into `docs/.agent/papers/` and read it locally.
 
 An abstract is a search result, never evidence (SKILL.md). This tool covers the step that
 turns one into the other: get the source, then answer questions from it rather than from a
 remote reader that answers only what it was asked.
 
-  fetch     arXiv e-print -> docs/papers/<slug>_<id>/source/, then report what is readable
+  fetch     arXiv e-print -> docs/.agent/papers/<slug>_<id>/source/, then report what is readable
   outline   section tree across every .tex, in \\input order, with labels
   tables    every table/figure/algorithm float: label, caption, file:line
   figures   per figure file: which recovery tier reaches its numbers, and reach it
@@ -45,9 +45,9 @@ import urllib.request
 from collections.abc import Iterator
 from pathlib import Path
 
-from _project import repo_root
+from _project import PAPERS as PAPERS_REL, repo_root
 
-PAPERS = repo_root() / "docs" / "papers"
+PAPERS = repo_root() / "docs" / PAPERS_REL
 ARXIV_EPRINT = "https://arxiv.org/e-print/{id}"
 # arXiv asks for a contactable agent on automated fetches; a bare urllib UA gets 403.
 USER_AGENT = "project-docs-paper/1.0 (agent tooling; one e-print per invocation)"
@@ -364,7 +364,7 @@ def main() -> int:
     for command, help_text in (("status", "what is readable, without re-downloading"),
                                ("outline", "section tree in \\input order, with labels")):
         p = sub.add_parser(command, help=help_text)
-        p.add_argument("paper", help="slug, directory name, or path under docs/papers/")
+        p.add_argument("paper", help=f"slug, directory name, or path under docs/{PAPERS_REL}/")
 
     p = sub.add_parser("tables", help="every table/figure/algorithm float")
     p.add_argument("paper")

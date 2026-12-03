@@ -28,10 +28,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-from _project import repo_root
+from _project import NOTES as NOTES_REL, repo_root
 
 REPO = repo_root()
-NOTES = REPO / "docs" / "hidden-note"
+NOTES = REPO / "docs" / NOTES_REL
 MARK = "project-docs:pre-commit-shim"
 CHAINED = "pre-commit.project-docs-chained"  # the foreign hook --init found, renamed (mode and bytes kept); the shim runs it first
 # Fixed text, no path: lib/launch.mjs resolves the plugin root at run time, so this never goes stale on a plugin move. The guard names the fix when the launcher is gone; without it every commit dies with an opaque node error.
@@ -61,7 +61,7 @@ def notes_ignored() -> bool:
 
     The gate stops an unextracted marker reaching a commit, and that is worth nothing if the
     **stubs themselves** are committed -- they are the agent-facing half in full. Measured on a
-    fresh project: `extract --write` created `docs/hidden-note/` and the very next `git add -A`
+    fresh project: `extract --write` created the notes tree and the very next `git add -A`
     committed it, because a new repo has no reason to ignore a directory it has never seen.
     """
     rel = (NOTES.relative_to(REPO) / ".probe").as_posix()

@@ -1,7 +1,7 @@
 """Python backend: griffe reads symbols, mypy's stubgen writes the `.pyi` skeleton, docstrings carry the notes.
 
 Loads go through `griffe.visit(identity, filepath=..., code=...)`, which is *told* the module name instead of resolving one against a search path.
-That is what lets a stub sit at a location Python cannot name (`docs/hidden-note/scripts/.agent/query/run.pyi`) and still key its notes by the file's real identity, and what makes a standalone script's stub readable at all -- `griffe.load` reads a top-level `.py` and a `.pyi` inside a package, but **a bare top-level `.pyi` raises**, which is exactly what a script's stub is.
+That is what lets a stub sit at a location Python cannot name (`docs/.agent/hidden-note/scripts/.agent/query/run.pyi`) and still key its notes by the file's real identity, and what makes a standalone script's stub readable at all -- `griffe.load` reads a top-level `.py` and a `.pyi` inside a package, but **a bare top-level `.pyi` raises**, which is exactly what a script's stub is.
 """
 
 from __future__ import annotations

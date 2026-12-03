@@ -1,6 +1,6 @@
 """Java backend: tree-sitter reads symbols, Javadoc blocks carry the notes, the stub is a `.java` skeleton.
 
-The stub is Javadoc's own idea run backwards. Javadoc reads `/** */` blocks off an interface and publishes them for people who cannot see the source; here the source is what ships, and the `/** */` blocks that must *not* ship are lifted onto a signatures-only skeleton in `docs/hidden-note/`, readable by the agent alone.
+The stub is Javadoc's own idea run backwards. Javadoc reads `/** */` blocks off an interface and publishes them for people who cannot see the source; here the source is what ships, and the `/** */` blocks that must *not* ship are lifted onto a signatures-only skeleton in `docs/.agent/hidden-note/`, readable by the agent alone.
 The skeleton is legal Java syntax -- a method with no body is what an interface or an abstract class declares -- so the same parser reads source and stub, and a key computed from either is the same key.
 
 tree-sitter rather than a Java-in-Python parser: `javalang` stops at Java 8 (no records, sealed types, switch expressions, text blocks), and tree-sitter's per-language grammar is the same API the next language will use.
