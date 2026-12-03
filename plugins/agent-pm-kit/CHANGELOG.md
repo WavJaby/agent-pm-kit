@@ -8,7 +8,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 None.
 
 ### Fixed
-None.
+- `quota_report_check.py --selftest` no longer fails intermittently on Windows at "cache rebuild (--no-cache)": it proved the cache file was replaced by a changed mtime, which two saves within one Windows file-time tick leave equal; it now checks that the memo entries written before the rebuild are gone.
 
 ### Action needed
 None.

@@ -2177,11 +2177,13 @@ def cache_selftest():
         bad += not ok
         print(f"{'PASS' if ok else 'FAIL'} cache memo: fit, boot_band and ratio_band equal cache-free results, second call from the memo")
         q.configure(enabled=False)
-        before = os.stat(cache).st_mtime_ns
+        # replaced = the memo entries above are gone; not an mtime compare: Windows file times tick coarsely, two saves within one tick keep st_mtime_ns equal
+        had_memo = bool(q._load(cache)["memo"])
         q.configure(rebuild=True, path=cache)  # CLI --no-cache: reads nothing, replaces the file
         got = q.load_usage(0, roots=roots, resolve=lambda sid, t: "A", acct_log=log)
         q.configure(enabled=False)
-        ok = got == load(False) and os.stat(cache).st_mtime_ns != before and set(q._load(cache)["files"]) == {s1, c1} and not q._load(cache)["memo"]
+        after = q._load(cache)
+        ok = got == load(False) and had_memo and set(after["files"]) == {s1, c1} and not after["memo"]
         bad += not ok
         print(f"{'PASS' if ok else 'FAIL'} cache rebuild (--no-cache): equal to cache-free, file replaced with only this run's entries")
         q.configure(enabled=False)  # saves the temp store while its directory still exists; the real cache stays untouched by later selftests
