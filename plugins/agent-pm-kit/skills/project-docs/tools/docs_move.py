@@ -4,25 +4,14 @@
 # ///
 """Move a document, data file or directory and rewrite every reference. Dry-run by default.
 
-A path is a path: a `.sql` dump cited by a stage log and a `.md` cited by an index break the same
-way, so the rewrite rule does not care about the suffix. Only two things are `.md`-specific and
-both are guarded below -- the ambiguous-basename check, and repointing the moved file's own
-outbound relative links, which a `.json` does not have.
+Move and rewrite are one operation: a hand move left `docs/model-workers-inventory.md` named with authority by documents nobody updated.
 
-Moving a file by hand is what produced two of the dangling references the drift gate reports:
-`docs/model-workers-inventory.md` and `docs/mt3_pop_music_failure_analysis.md` are both named
-with authority by documents that were never updated when the target moved or was renamed. The
-move and the rewrite have to be one operation or the second half does not happen.
+One rule for every reference, any suffix, inbound or outbound: resolve the token before the move (the way docs_drift does: relative to the citing file, then docs-relative, then root-relative); it must name an existing file or directory. Map that target and the citing file through the moves; if the token as written still resolves to the mapped target from the citing file's new place, it stays, else it is rewritten in the form it was written in (relative stays relative, docs-relative stays docs-relative, `docs/...` stays root-relative).
+=> a whole tree moved together keeps every link inside it unchanged; a moved file's links out of the tree follow its new depth; a token naming nothing that exists (another repo's path, a skill's own `references/`) is never touched.
 
-References are rewritten in three shapes, because the corpus uses all three:
+Tokens: a link target `[text](path)`, or a whole backticked span `` `path/with/slash` `` (optional `#anchor` / `:line` tail). A backticked single segment (`plan`, `data/`, `doc.md`) is a word, not a citation -- rewritten only when the move renames its target's basename, since a bare basename otherwise still resolves by name. A `kind: archive` doc is a verbatim copy: only tokens whose target moves are rewritten there.
 
-  [text](path/to/doc.md)   a link, and its path is relative to the citing file
-  `path/to/doc.md`         a backticked path
-  `doc.md`                 a bare basename, left alone unless the basename itself changes
-
-The last is why a rename is riskier than a move: `PLAN.md`, `README.md` and `EVIDENCE.md` each
-name six or more files here, so a bare mention cannot be rewritten safely and is reported for a
-human instead.
+A rename is riskier than a move: `PLAN.md`, `README.md` and `EVIDENCE.md` each name six or more files in a corpus, so a bare mention cannot be attributed and the move refuses unless --allow-basename-change.
 
 Default: dry-run
 """
@@ -38,9 +27,14 @@ from pathlib import Path
 
 from _project import repo_root
 
-# Everything that can name a document, not only prose: a gate manifest or a script comment
-# citing an evidence file is a reference like any other, and breaking one is silent.
+# Everything that can name a document, not only prose: a gate manifest or a script comment citing an evidence file is a reference like any other.
 SCAN = ("docs", "scripts", "CLAUDE.md", "AGENTS.md")
+SUFFIXES = {".md", ".py", ".json", ".txt"}
+LINK = re.compile(r"(\]\()([^)\s]+)(\))")
+SPAN = re.compile(r"(`)([^`\n]+)(`)")
+PATH_TOKEN = re.compile(r"([A-Za-z0-9_./-]+)((?:#|:)[^`\s]*)?")
+EXTERNAL = re.compile(r"[a-z][a-z0-9+.-]*:|#|/|<")  # URL, in-page anchor, absolute path, placeholder
+ARCHIVE = re.compile(r"^kind:\s*archive\s*$", re.M)
 
 
 def _files(root: Path) -> list[Path]:
@@ -51,56 +45,114 @@ def _files(root: Path) -> list[Path]:
             out.append(target)
         elif target.is_dir():
             out += [p for p in target.rglob("*")
-                    if p.is_file() and ".uv-cache" not in p.parts and p.suffix in {".md", ".py", ".json", ".txt"}]
+                    if p.is_file() and not {".uv-cache", ".git"} & set(p.parts) and p.suffix in SUFFIXES]
     return sorted(out)
 
 
 def _read(path: Path) -> str | None:
+    """Text with line endings as stored (newline=""): a rewrite must not turn CRLF files into LF or back."""
     try:
-        return path.read_text(encoding="utf-8")
+        with open(path, encoding="utf-8", newline="") as f:
+            return f.read()
     except (OSError, UnicodeDecodeError):
         return None
 
 
-def _rewrite(root: Path, text: str, citing: Path, old: str, new: str, *, directory: bool = False) -> tuple[str, int]:
-    """Rewrite references to `old` (docs-relative) as `new`, from `citing`'s point of view.
+def _within(path: str, base: str) -> bool:
+    return path == base or path.startswith(base + "/")
 
-    A **directory** move must also rewrite everything *inside* it: renaming `reports/` to `data/`
-    left `docs/reports/output-retain.txt` in four documents, because only references to the moved
-    path itself were matched and every reference here names a file, not the directory. So a
-    directory match accepts a path tail.
-    """
+
+class _Moves:
+    """Repo-relative posix (old, new) pairs; answers where a pre-move path goes and what exists after."""
+
+    def __init__(self, root: Path, pairs: list[tuple[str, str]]):
+        self.root = root
+        self.pairs = [(posixpath.normpath(f"docs/{o}"), posixpath.normpath(f"docs/{n}")) for o, n in pairs]
+
+    def after(self, path: str) -> str:
+        for old, new in sorted(self.pairs, key=lambda p: -len(p[0])):
+            if _within(path, old):
+                return new + path[len(old):]
+        return path
+
+    def exists_before(self, path: str) -> bool:
+        return (self.root / path).exists()
+
+    def exists_after(self, path: str) -> bool:
+        for old, new in sorted(self.pairs, key=lambda p: -len(p[1])):
+            if _within(path, new):
+                return (self.root / (old + path[len(new):])).exists()
+        if any(_within(new, path) for _, new in self.pairs):
+            return True  # a parent directory of a destination is created by the move
+        if any(_within(path, old) for old, _ in self.pairs):
+            return False
+        return (self.root / path).exists()
+
+
+def _resolve(citing_dir: str, name: str, exists) -> tuple[str, str] | None:
+    """(form, repo-relative target) of the first candidate that exists; order as docs_drift._resolve. None = names nothing here."""
+    for form, cand in (("rel", posixpath.join(citing_dir, name)), ("docs", posixpath.join("docs", name)), ("root", name)):
+        cand = posixpath.normpath(cand)
+        if cand != ".." and not cand.startswith("../") and exists(cand):
+            return form, cand
+    return None
+
+
+def _retarget(name: str, old_dir: str, new_dir: str, moves: _Moves, *, archive: bool, word: bool) -> str | None:
+    """New spelling of path token `name` cited from old_dir (pre-move) / new_dir (post-move), or None to leave it."""
+    hit = _resolve(old_dir, name.rstrip("/") or name, moves.exists_before)
+    if not hit:
+        return None
+    form, target = hit
+    goal = moves.after(target)
+    if (archive or word) and goal == target:
+        return None
+    if word and posixpath.basename(goal) == posixpath.basename(target):
+        return None
+    now = _resolve(new_dir, name.rstrip("/") or name, moves.exists_after)
+    if now and now[1] == goal:
+        return None
+    if form == "rel":
+        spelled = posixpath.relpath(goal, new_dir or ".")
+        if name.startswith("./") and not spelled.startswith("../"):
+            spelled = "./" + spelled
+    elif form == "docs" and _within(goal, "docs"):
+        spelled = posixpath.relpath(goal, "docs")
+    else:
+        spelled = goal
+    return spelled + ("/" if name.endswith("/") and not spelled.endswith("/") else "")
+
+
+def _rewrite(text: str, old_dir: str, new_dir: str, moves: _Moves, *, archive: bool) -> tuple[str, int]:
+    """Rewrite every link target and backticked path in `text`; dirs are repo-relative. -> (text, references rewritten)."""
     hits = 0
-    ROOT, DOCS = root, root / "docs"
-    here = citing.parent
-    old_abs, new_abs = f"docs/{old}", f"docs/{new}"
 
-    def rel(target: str) -> str:
-        try:
-            return posixpath.relpath(f"docs/{target}", here.relative_to(ROOT).as_posix())
-        except ValueError:
-            return f"docs/{target}"
+    def token(raw: str, link: bool) -> str | None:
+        if link:
+            if EXTERNAL.match(raw):
+                return None
+            path, _, anchor = raw.partition("#")
+            tail = f"#{anchor}" if anchor else ""
+        else:
+            m = PATH_TOKEN.fullmatch(raw)
+            if not m or raw.startswith("/"):
+                return None
+            path, tail = m.group(1), m.group(2) or ""
+        if not path or path in {".", ".."}:
+            return None
+        new = _retarget(path, old_dir, new_dir, moves, archive=archive, word=not link and "/" not in path.rstrip("/"))
+        return None if new is None else new + tail
 
-    forms = [(old_abs, new_abs), (old, new)]
-    # A file inside a moved directory moves with it: its relative links into the directory stay valid, and its links out are
-    # repointed in main(). From inside, rel(old) is "." or "..", and that prefix matched every `.dotfile` token and `./x` link
-    # (20 corrupted references in one archive move) -- so the relative form is only for citing files outside the directory.
-    inside = directory and (DOCS / old) in citing.parents
-    if citing.suffix == ".md" and DOCS in citing.parents and not inside:
-        forms.insert(0, (rel(old), rel(new)))
-    table: dict[str, str] = {}
-    for was, becomes in forms:
-        if was != becomes and was in text:
-            table.setdefault(was, becomes)
-    if not table:
-        return text, 0
-    # Only inside a link target or backticks -- never bare prose, where the same string can be part of a sentence about something else.
-    # One pass over all forms: form by form, a span the relative form produced (`../plan` -> `plan`) was matched again by the docs-relative
-    # form (`plan` -> `.agent/plan`) whenever the new path contains the old one.
-    tail = r"[A-Za-z0-9_./-]*" if directory else ""
-    alt = "|".join(re.escape(w) for w in sorted(table, key=len, reverse=True))
-    pattern = re.compile(rf"(\]\(|`)({alt})({tail}(?:#[^)`]*)?)(\)|`)")
-    text, hits = pattern.subn(lambda m: f"{m.group(1)}{table[m.group(2)]}{m.group(3)}{m.group(4)}", text)
+    def sub(m: re.Match, link: bool) -> str:
+        nonlocal hits
+        new = token(m.group(2), link)
+        if new is None or new == m.group(2):
+            return m.group(0)
+        hits += 1
+        return f"{m.group(1)}{new}{m.group(3)}"
+
+    text = LINK.sub(lambda m: sub(m, True), text)
+    text = SPAN.sub(lambda m: sub(m, False), text)
     return text, hits
 
 
@@ -125,19 +177,16 @@ def main() -> int:
 
 
 def move(root: Path, pairs: list[tuple[str, str]], *, write: bool, allow_basename_change: bool = False, say=print) -> int:
-    """Move docs-relative OLD -> NEW pairs under root/docs and rewrite every reference; write False = report only. -> references rewritten.
-    Invalid pair -> SystemExit before anything changes. The one mover: docs migrations import this, never a second copy."""
+    """Move docs-relative OLD -> NEW pairs under root/docs together and rewrite every reference; write False = report only. -> references rewritten.
+    Invalid pair -> SystemExit before anything changes. Pairs are applied as one move (each token resolved once against the whole mapping). The one mover:
+    docs migrations import this, never a second copy."""
     ROOT, DOCS = root, root / "docs"
     for old, new in pairs:
         if not (DOCS / old).exists():
             raise SystemExit(f"docs/{old} does not exist")
         if (DOCS / new).exists():
             raise SystemExit(f"docs/{new} already exists; refusing to overwrite")
-        # A rename is only unsafe when the *old* basename is ambiguous. `PLAN.md`, `README.md`
-        # and `EVIDENCE.md` each name six or more files here, so a bare mention of one cannot be
-        # attributed to a single document and must not be rewritten. A distinctive name like
-        # `vram-accounting.md` has exactly one referent, so rewriting every mention of it is
-        # sound -- and refusing was blocking the whole `x.md` -> `x/README.md` shape.
+        # Only an ambiguous *old* basename makes a rename unsafe: a distinctive name has one referent, so its bare mentions are rewritten.
         if Path(old).name != Path(new).name and not allow_basename_change:
             twins = [p for p in DOCS.rglob(Path(old).name) if ".uv-cache" not in p.parts]
             if len(twins) > 1:
@@ -150,22 +199,20 @@ def move(root: Path, pairs: list[tuple[str, str]], *, write: bool, allow_basenam
                     "--allow-basename-change if none of them means this document:\n  "
                     + "\n  ".join(bare[:12]))
 
-    moved_dirs = {old for old, _ in pairs if (DOCS / old).is_dir()}
+    moves = _Moves(root, pairs)
     edits: dict[Path, str] = {}
     total = 0
     for citing in _files(root):
-        try:
-            text = original = citing.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
+        text = _read(citing)
+        if text is None:
             continue
-        count = 0
-        for old, new in pairs:
-            text, n = _rewrite(root, text, citing, old, new, directory=(DOCS / old).is_dir() or old in moved_dirs)
-            count += n
-        if count and text != original:
-            edits[citing] = text
+        rel = citing.relative_to(ROOT).as_posix()
+        archive = citing.suffix == ".md" and bool(ARCHIVE.search(text[:400]))
+        new, count = _rewrite(text, posixpath.dirname(rel), posixpath.dirname(moves.after(rel)), moves, archive=archive)
+        if count:
+            edits[citing] = new
             total += count
-            say(f"  {citing.relative_to(ROOT).as_posix()}: {count} reference(s)")
+            say(f"  {rel}: {count} reference(s)")
 
     say(f"\n{len(pairs)} file(s) to move, {total} reference(s) to rewrite in {len(edits)} file(s):")
     for old, new in pairs:
@@ -173,37 +220,10 @@ def move(root: Path, pairs: list[tuple[str, str]], *, write: bool, allow_basenam
     if not write:
         return total
 
-    # A moved file's *own* outbound relative links change too: `../report/R19.md` is correct
-    # from `run-evidence/` and wrong from `plan/paging/evidence/`. Rewriting only the inbound
-    # half is the same mistake as moving without rewriting at all, one level down -- it broke a
-    # link the moment the first evidence file went two directories deeper.
-    # A directory move does this for every document inside it, for links that leave the directory (inside ones move along).
-    # Applied on top of the inbound edits: writing the two separately let the later write discard the earlier one.
-    for old, new in pairs:
-        members = [(old, new)] if (DOCS / old).suffix == ".md" else \
-            [(f"{old}/{p.relative_to(DOCS / old).as_posix()}", f"{new}/{p.relative_to(DOCS / old).as_posix()}") for p in sorted((DOCS / old).rglob("*.md"))] if (DOCS / old).is_dir() else []
-        for file_old, file_new in members:
-            source = DOCS / file_old
-            old_dir, new_dir = posixpath.dirname(file_old), posixpath.dirname(file_new)
-            if old_dir == new_dir:
-                continue
-            def repoint(match: re.Match, o=old_dir, n=new_dir, d=old if (DOCS / old).is_dir() else None) -> str:
-                target = posixpath.normpath(posixpath.join(o, match.group(2)))  # docs-relative, may climb out of docs
-                if d and (target == d or target.startswith(d + "/")):
-                    return match.group(0)  # moves with the directory, still valid
-                if not (DOCS / target).exists():
-                    return match.group(0)  # not ours to guess; the drift gate reports it
-                return f"{match.group(1)}{posixpath.relpath(target, n) if n else target}{match.group(3)}"
-            text = edits.get(source) or source.read_text(encoding="utf-8")
-            # Markdown link targets of any file type, plus backticked .md paths; never URLs or in-page anchors.
-            text = re.sub(r"(\]\()(?![a-z]+:|#|/)([^)\s#]+)((?:#[^)]*)?\))", repoint, text)
-            text = re.sub(r"(`)([A-Za-z0-9_./-]+\.md)((?:#[^`]*)?`)", repoint, text)
-            edits[source] = text
-
-    # References first: a rewrite that fails leaves every path still pointing at a file that is
-    # still there. Moving first would leave the window in the other order.
+    # References first: a rewrite that fails leaves every path still pointing at a file that is still there.
     for path, text in edits.items():
-        path.write_text(text, encoding="utf-8")
+        with open(path, "w", encoding="utf-8", newline="") as f:
+            f.write(text)
     for old, new in pairs:
         (DOCS / new).parent.mkdir(parents=True, exist_ok=True)
         shutil.move(DOCS / old, DOCS / new)

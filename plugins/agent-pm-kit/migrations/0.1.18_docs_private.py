@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 """docs/ (wholly gitignored) -> docs/.agent/ (private corpus, own local git repo); the product .gitignore then ignores only /docs/.agent/.
 
-Order is the safety: (1) refuse before anything changes, (2) move every first-level entry through docs_move.move (links rewritten), (3) only then rewrite the
+Order is the safety: (1) refuse before anything changes, (2) move every first-level entry through one docs_move.move (links rewritten), (3) only then rewrite the
 .gitignore line -- the other way round a `git add -A` between the two steps would stage the whole corpus, (4) verify nothing under docs/ is visible to git, else
 restore the line and the files and raise, (5) git init docs/.agent + its .gitignore + baseline commit, no remote.
 """
@@ -96,11 +96,11 @@ def apply(root):
         raise RuntimeError(f"refused, nothing moved: {why}")
     move, quiet = _mover(), (lambda *_: None)
     entries = _entries(root)
-    done = []
+    moved = False
     try:
-        for e in entries:  # (2) one at a time: each move sees the tree the previous one left, so relative links stay exact
-            move(root, [(e, f".agent/{e}")], write=True, allow_basename_change=True, say=quiet)
-            done.append(e)
+        # (2) one move of every entry together: links between entries stay as written, only links into the tree from outside and out of it change
+        move(root, [(e, f".agent/{e}") for e in entries], write=True, allow_basename_change=True, say=quiet)
+        moved = True
         lines, i = _ignore_line(root)  # (3) only after every entry is under .agent/
         old = lines[i]
         lines[i] = NEW_IGNORE
@@ -110,9 +110,9 @@ def apply(root):
             lines[i] = old
             (root / ".gitignore").write_text("\n".join(lines), encoding="utf-8")
             raise RuntimeError(f"verify failed, .gitignore restored: {err}")
-    except BaseException as ex:  # files back in reverse order; docs_move refuses by SystemExit -> the runner's RuntimeError
-        for e in reversed(done):
-            move(root, [(f".agent/{e}", e)], write=True, allow_basename_change=True, say=quiet)
+    except BaseException as ex:  # files back by the inverse move; docs_move refuses by SystemExit -> the runner's RuntimeError
+        if moved:
+            move(root, [(f".agent/{e}", e) for e in entries], write=True, allow_basename_change=True, say=quiet)
         agent = root / "docs" / ".agent"
         if agent.is_dir() and not any(agent.iterdir()):
             agent.rmdir()
