@@ -184,3 +184,36 @@ SECTION_ID_END = r"(?![A-Za-z0-9])"  # zero-width: never changes what the id gro
 MD_HREF = re.compile(r"\]\(([A-Za-z0-9_./-]+\.md)(?:#[^)]*)?\)")
 MD_MENTION = re.compile(r"`([A-Za-z0-9_./-]+\.md)`")
 FRONTMATTER = re.compile(r"\A---\n(.*?)\n---\n", re.S)
+
+
+# --- leak predicate: one direction, public -> private -------------------------------------
+# A path naming the private half: any path-shaped token with a `.agent/` segment. A link or backtick that
+# resolves under docs/.agent/ necessarily spells the segment, so the literal is the whole test, and it also
+# catches prose (`see .agent/plan/x.md`) and `scripts/.agent/` (agent-only, gitignored by house policy too).
+_PRIVATE_PATH = re.compile(rf"(?<![\w.-])((?:[\w.-]+/)*{re.escape(PRIVATE)}/[\w./-]*)")
+_SECTION_DEF = re.compile(rf"^{HEADING_HASHES}{HEADING_DECOR}({SECTION_ID_BODY}){SECTION_ID_END}", re.M)
+_SECTION_CITE = re.compile(rf"(?<![\w.-])({SECTION_ID_BODY}){SECTION_ID_END}")
+
+
+def section_ids(text: str) -> set[str]:
+    """Section ids a document defines (its headings)."""
+    return set(_SECTION_DEF.findall(text))
+
+
+def private_refs(text: str, rel: str, private_ids: frozenset[str] | set[str] = frozenset()) -> list[tuple[int, str]]:
+    """(1-based line, target) per reference from a public doc into the private corpus; [] for a private doc (private may cite public).
+
+    `rel`: docs-relative posix path of the doc. Target = the path as resolved docs-relative when it is relative to the doc, else as written.
+    `private_ids`: ids defined only in private docs (caller subtracts public definitions); a citation of one is a leak, a reader of the clone cannot follow it.
+    """
+    if is_private(rel):
+        return []
+    import posixpath
+    out = []
+    for no, line in enumerate(text.splitlines(), 1):
+        for m in _PRIVATE_PATH.finditer(line):
+            name = m.group(1)
+            local = posixpath.normpath(posixpath.join(posixpath.dirname(rel), name))
+            out.append((no, local if is_private(local) else name))
+        out += [(no, i) for i in _SECTION_CITE.findall(line) if i in private_ids]
+    return out
