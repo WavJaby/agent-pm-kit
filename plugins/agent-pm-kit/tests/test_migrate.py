@@ -42,6 +42,12 @@ class Migrate(unittest.TestCase):
         os.makedirs(os.path.join(self.plugin, "tools"))
         os.makedirs(os.path.join(self.plugin, "migrations"))
         shutil.copy(TOOL, os.path.join(self.plugin, "tools"))
+        scripts = os.path.join(self.plugin, "skills", "delegation-orchestrator", "scripts")
+        os.makedirs(scripts)
+        shutil.copy(os.path.join(os.path.dirname(os.path.dirname(TOOL)), "skills", "delegation-orchestrator", "scripts", "_paths.py"), scripts)
+        os.makedirs(os.path.join(self.plugin, ".claude-plugin"))
+        with open(os.path.join(self.plugin, ".claude-plugin", "plugin.json"), "w") as f:
+            json.dump({"version": "0.3.0"}, f)
         self.home = os.path.join(self.tmp, "home")
         self.a = os.path.join(self.tmp, "a")
         self.b = os.path.join(self.tmp, "b")
@@ -126,6 +132,19 @@ class Migrate(unittest.TestCase):
     def test_apply_that_leaves_it_pending_fails(self):
         self.add("0.1.9_noop", FLAG.format(v="0.1.9", scope="project", name="x").replace('open(os.path.join(root, "x"), "w").close()', "pass"))
         self.assertEqual(self.run_("apply", "0.1.9_noop", "--project", self.a)[0], 1)
+
+    def test_list_record_stores_pending_per_project_and_failure_writes_nothing(self):
+        self.flag("0.1.0", "one")
+        rec = os.path.join(self.home, ".agent-pm-kit", "migrations.json")
+        self.assertEqual(self.run_("list", "--project", self.a, "--record")[0], 0)
+        with open(rec, encoding="utf-8") as f:
+            got = json.load(f)["projects"][os.path.abspath(self.a)]
+        self.assertEqual(got["checked"], "0.3.0")
+        self.assertEqual([m["id"] for m in got["pending"]], ["0.1.0_one"])
+        self.add("0.2.0_bad", "VERSION = 1\n")
+        self.assertEqual(self.run_("list", "--project", self.b, "--record")[0], 2)
+        with open(rec, encoding="utf-8") as f:
+            self.assertNotIn(os.path.abspath(self.b), json.load(f)["projects"])
 
     def test_unknown_id_and_malformed_entry_exit_2(self):
         self.flag("0.1.9", "nine")
