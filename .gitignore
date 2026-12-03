@@ -1,4 +1,4 @@
-docs/
+/docs/.agent/
 CLAUDE.md
 scripts/.agent/
 __pycache__/
