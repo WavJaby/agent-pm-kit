@@ -228,6 +228,50 @@ class DocsPrivate(unittest.TestCase):
         self.assertNotIn(".drift-state", committed)
         self.assertEqual(self.mig("list")[1], [])  # pending false afterwards
 
+    def test_real_corpus_lines_only_real_citations_rewritten(self):
+        """Lines taken from the agent-pm-kit corpus the first 0.1.18 apply corrupted (234 lines); each wrong rewrite now stays as written."""
+        arc = "---\nkind: archive\none_line: x\n---\n"
+        unchanged = {
+            # a skill's own references/ dir: no segment boundary made `reference` match `references`
+            "docs/archive/rs/SKILL.md": "Shared prompt guidance for both modes lives in `references/prompting.md` and `references/sample-prompts.md`.\n",
+            # bare words: `plan` names the moved docs/plan, still a JSON field name in prose; `data/` is layout prose
+            "docs/archive/cm/diff.md": arc + "-- Proposal items carry a second, plan-status tag: `plan` (already in the agreed plan -- cite the section), `new`, `replan`\n",
+            "docs/plan/docs-hygiene/README.md": "| `docs/.agent/` (gitignored) | today's fixed first level unchanged: `HANDOFF.md`, `data/`, dotfiles\n",
+            # a verbatim archive copy citing its origin repo's docs/plan/
+            "docs/archive/cm/map.md": arc + "- Origin `CLAUDE.md`: global Communication. Origin `docs/plan/origin-next/diagnostics-f4.md` \"global 'one variable'\": now DP Evidence.\n",
+            # a branch name, and links between entries that move together
+            "docs/HANDOFF.md": "# Handoff\n\n## Now\n\n[a](plan/a.md)\r\n`archive-exempt` merged 82ce949 (plugin + live project-docs; drift 118 -> 42).\r\n",
+            "docs/plan/plugin/README.md": "| [`report-unify.md`](report-unify.md) | plan | Quota report as one template |\n",
+            "docs/archive/out/README.md": "| [`plan-final/`](plan-final/) | index | Imported copies. |\n",
+        }
+        rewritten = {
+            "docs/report/R2.md": ("B project-docs + `plan/docs-hygiene/README.md` fixes (concept check vs `git log`)\n",
+                                  "B project-docs + `.agent/plan/docs-hygiene/README.md` fixes (concept check vs `git log`)\n"),
+            "docs/archive/qr/README.md": (arc + "Inventory: `docs/plan/plugin/inventory-docs.md`.\n",  # resolves into this project's moved tree
+                                          arc + "Inventory: `docs/.agent/plan/plugin/inventory-docs.md`.\n"),
+            "docs/plan/b.md": ("Repo [readme](../../README.md), not `plan/b.md`.\n",  # leaves the tree: one level deeper now
+                               "Repo [readme](../../../README.md), not `.agent/plan/b.md`.\n"),
+        }
+        for rel, text in unchanged.items():
+            self.w(rel, text)
+        for rel, (text, _) in rewritten.items():
+            self.w(rel, text)
+        for rel in ("plan/plugin/report-unify.md", "plan/plugin/inventory-docs.md", "archive/out/plan-final/x.md"):
+            self.w(f"docs/{rel}", "# x\n")
+        rc, out = self.mig("apply", DOCS_ID)
+        self.assertEqual((rc, out), (0, {"applied": [DOCS_ID]}), out)
+
+        def raw(rel):
+            with open(os.path.join(self.p, *rel.split("/")), encoding="utf-8", newline="") as fh:
+                return fh.read()
+        for rel, text in unchanged.items():
+            self.assertEqual(raw(rel.replace("docs/", "docs/.agent/", 1)), text, rel)  # CRLF lines kept byte for byte too
+        for rel, (_, text) in rewritten.items():
+            self.assertEqual(raw(rel.replace("docs/", "docs/.agent/", 1)), text, rel)
+        for rel, link in (("plan/plugin/README.md", "report-unify.md"), ("archive/out/README.md", "plan-final"), ("HANDOFF.md", "plan/a.md")):
+            self.assertTrue(os.path.exists(os.path.join(self.p, "docs", ".agent", os.path.dirname(rel), link)), (rel, link))
+        self.assertEqual(self.r("CLAUDE.md"), "Plan: `docs/.agent/plan/a.md`.\n")
+
     def test_refuses_tracked_file_under_docs(self):
         self.git("add", "-f", "docs/reference/r.md")
         self.git("commit", "-qm", "track one")
