@@ -138,5 +138,125 @@ class Migrate(unittest.TestCase):
         self.assertEqual(self.run_("list", "--project", self.a)[0], 2)
 
 
+DOCS_ID = "0.1.18_docs_private"
+
+
+class DocsPrivate(unittest.TestCase):
+    """The shipped 0.1.18_docs_private through the real migrate.py on a fixture repo whose docs/ is wholly gitignored."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.p = os.path.join(self.tmp, "proj")
+        ident = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com", "GIT_CONFIG_NOSYSTEM": "1"}
+        self.env = {**os.environ, "HOME": self.tmp, "USERPROFILE": self.tmp, **ident}
+        self.w(".gitignore", "node_modules/\ndocs/\nCLAUDE.md\n")
+        self.w("README.md", "# x\n")
+        self.git("init", "-q")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "init")
+        self.w("CLAUDE.md", "Plan: `docs/plan/a.md`.\n")  # local, ignored; cites the corpus
+        self.w("docs/HANDOFF.md", "# Handoff\n\n## Now\n\n[a](plan/a.md)\n")
+        self.w("docs/plan/a.md", "# A\n\n[handoff](../HANDOFF.md) [ref](../reference/r.md)\n")
+        self.w("docs/reference/r.md", "# R\n")
+        self.w("docs/.public-denylist", "secretword\n")
+        self.w("docs/.drift-state", "{}")
+        self.w("docs/data/blob.bin", "x")
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def w(self, rel, text):
+        f = os.path.join(self.p, *rel.split("/"))
+        os.makedirs(os.path.dirname(f), exist_ok=True)
+        with open(f, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text)
+
+    def r(self, rel):
+        with open(os.path.join(self.p, *rel.split("/")), encoding="utf-8") as fh:
+            return fh.read()
+
+    def git(self, *args, cwd=None):
+        return subprocess.run(["git", "-C", cwd or self.p, *args], capture_output=True, text=True, env=self.env, check=True).stdout
+
+    def mig(self, *args):
+        r = subprocess.run([sys.executable, "-I", TOOL, *args, "--project", self.p], capture_output=True, text=True, env=self.env)
+        return r.returncode, json.loads(r.stdout)
+
+    def tree(self):
+        out = []
+        for d, _, files in os.walk(os.path.join(self.p, "docs")):
+            out += sorted(os.path.relpath(os.path.join(d, f), self.p).replace("\\", "/") for f in files)
+        return sorted(out), self.r(".gitignore")
+
+    def assertRefused(self, why, pending=True):
+        before = self.tree()
+        self.assertIn(why, self.mig("plan", DOCS_ID)[1][0]["lines"][0])
+        rc, out = self.mig("apply", DOCS_ID)
+        if pending:
+            self.assertEqual((rc, out["failed"]), (1, DOCS_ID))
+            self.assertIn(why, out["error"])
+        else:
+            self.assertEqual((rc, out), (0, {"applied": []}))  # not pending: the runner never calls apply
+        self.assertEqual(self.tree(), before)  # nothing moved, .gitignore untouched
+
+    def test_listed_and_plan_names_every_entry_writes_nothing(self):
+        self.assertIn(DOCS_ID, [m["id"] for m in self.mig("list")[1]])
+        before = self.tree()
+        rc, out = self.mig("plan", DOCS_ID)
+        self.assertEqual(rc, 0)
+        lines = out[0]["lines"]
+        for e in (".drift-state", ".public-denylist", "HANDOFF.md", "data", "plan", "reference"):
+            self.assertIn(f"move docs/{e} -> docs/.agent/{e}", lines)
+        self.assertIn(".gitignore line 2: docs/ -> /docs/.agent/", lines)
+        self.assertEqual(self.tree(), before)
+
+    def test_apply_moves_rewrites_ignores_and_inits_the_private_repo(self):
+        rc, out = self.mig("apply", DOCS_ID)
+        self.assertEqual((rc, out), (0, {"applied": [DOCS_ID]}), out)
+        self.assertEqual(sorted(os.listdir(os.path.join(self.p, "docs"))), [".agent"])
+        self.assertEqual(self.r(".gitignore"), "node_modules/\n/docs/.agent/\nCLAUDE.md\n")
+        self.assertEqual(self.r("CLAUDE.md"), "Plan: `docs/.agent/plan/a.md`.\n")
+        self.assertIn("[a](plan/a.md)", self.r("docs/.agent/HANDOFF.md"))  # links resolve from the new place
+        self.assertIn("[handoff](../HANDOFF.md) [ref](../reference/r.md)", self.r("docs/.agent/plan/a.md"))
+        self.assertEqual(self.git("status", "--porcelain", "--untracked-files=all"), " M .gitignore\n")  # product repo: only the narrowed line, nothing under docs/
+        priv = os.path.join(self.p, "docs", ".agent")
+        self.assertEqual(len(self.git("log", "--oneline", cwd=priv).splitlines()), 1)
+        self.assertEqual(self.git("remote", cwd=priv), "")
+        committed = self.git("ls-files", cwd=priv).split()
+        self.assertIn("HANDOFF.md", committed)
+        self.assertNotIn("data/blob.bin", committed)  # private .gitignore: data and derived state
+        self.assertNotIn(".drift-state", committed)
+        self.assertEqual(self.mig("list")[1], [])  # pending false afterwards
+
+    def test_refuses_tracked_file_under_docs(self):
+        self.git("add", "-f", "docs/reference/r.md")
+        self.git("commit", "-qm", "track one")
+        self.assertRefused("tracked under docs/: docs/reference/r.md")
+
+    def test_refuses_existing_private_dir(self):
+        self.w("docs/.agent/x.md", "# x\n")  # also not pending: plan names the refusal, apply skips it
+        self.assertRefused("docs/.agent already exists", pending=False)
+
+    def test_refuses_foreign_checkout(self):
+        self.w("docs/papers/upstream/.git/HEAD", "ref: refs/heads/main\n")
+        self.assertRefused("docs/papers/upstream holds its own .git")
+
+    def test_refuses_unknown_gitignore_form(self):
+        self.w(".gitignore", "node_modules/\ndocs/*\nCLAUDE.md\n")
+        self.assertRefused("unknown form")
+
+    def test_verify_failure_restores_gitignore_and_files(self):
+        # a later negation re-includes the new private dir: invisible under docs/, visible once the line narrows to /docs/.agent/
+        self.w(".gitignore", "node_modules/\ndocs/\nCLAUDE.md\n!docs/.agent/\n")
+        before, claude = self.tree(), self.r("CLAUDE.md")
+        rc, out = self.mig("apply", DOCS_ID)
+        self.assertEqual(rc, 1)
+        self.assertIn("verify failed, .gitignore restored", out["error"])
+        self.assertEqual(self.tree(), before)
+        self.assertEqual(self.r("CLAUDE.md"), claude)  # references rewritten back
+        self.assertIn("[handoff](../HANDOFF.md)", self.r("docs/plan/a.md"))
+        self.assertTrue(self.mig("list")[1])  # still pending
+
+
 if __name__ == "__main__":
     unittest.main()

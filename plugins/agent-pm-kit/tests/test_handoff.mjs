@@ -44,6 +44,15 @@ test("handoff-state session-start: PM with a HANDOFF gets ## Now and the context
   assert.equal(run(hook("handoff-state.mjs"), ["session-start"], { input: { ...input, cwd: home } }).out, "");
 }));
 
+test("handoff-state: old layout docs/HANDOFF.md (migration 0.1.18_docs_private pending) -> silent on session-start, never reported missing", () => withHome(({ home, run, write }) => {
+  write("repo/.git/HEAD", "x");
+  write("repo/docs/HANDOFF.md", HANDOFF);
+  const input = { session_id: SID, cwd: path.join(home, "repo"), transcript_path: path.join(home, "t.jsonl"), hook_event_name: "SessionStart", source: "compact" };
+  const r = run(hook("handoff-state.mjs"), ["session-start"], { input });
+  assert.equal(r.rc, 0, r.err);
+  assert.equal(r.out, "");
+}));
+
 test("handoff-state session-start: `## Now` over handoff.now_max_kb (3 KB shipped, UTF-8 bytes) warns with its size before the block; at or under it, no warning; a user value moves the limit", () => withHome(({ home, state, run, write }) => {
   write("repo/.git/HEAD", "x");
   const input = { session_id: SID, cwd: path.join(home, "repo"), hook_event_name: "SessionStart", source: "compact" };

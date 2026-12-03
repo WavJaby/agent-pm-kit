@@ -38,17 +38,15 @@ from pathlib import Path
 
 from _project import repo_root
 
-ROOT = repo_root()
-DOCS = ROOT / "docs"
 # Everything that can name a document, not only prose: a gate manifest or a script comment
 # citing an evidence file is a reference like any other, and breaking one is silent.
 SCAN = ("docs", "scripts", "CLAUDE.md", "AGENTS.md")
 
 
-def _files() -> list[Path]:
+def _files(root: Path) -> list[Path]:
     out: list[Path] = []
     for entry in SCAN:
-        target = ROOT / entry
+        target = root / entry
         if target.is_file():
             out.append(target)
         elif target.is_dir():
@@ -64,7 +62,7 @@ def _read(path: Path) -> str | None:
         return None
 
 
-def _rewrite(text: str, citing: Path, old: str, new: str, *, directory: bool = False) -> tuple[str, int]:
+def _rewrite(root: Path, text: str, citing: Path, old: str, new: str, *, directory: bool = False) -> tuple[str, int]:
     """Rewrite references to `old` (docs-relative) as `new`, from `citing`'s point of view.
 
     A **directory** move must also rewrite everything *inside* it: renaming `reports/` to `data/`
@@ -73,6 +71,7 @@ def _rewrite(text: str, citing: Path, old: str, new: str, *, directory: bool = F
     directory match accepts a path tail.
     """
     hits = 0
+    ROOT, DOCS = root, root / "docs"
     here = citing.parent
     old_abs, new_abs = f"docs/{old}", f"docs/{new}"
 
@@ -89,15 +88,19 @@ def _rewrite(text: str, citing: Path, old: str, new: str, *, directory: bool = F
     inside = directory and (DOCS / old) in citing.parents
     if citing.suffix == ".md" and DOCS in citing.parents and not inside:
         forms.insert(0, (rel(old), rel(new)))
+    table: dict[str, str] = {}
     for was, becomes in forms:
-        if was == becomes or was not in text:
-            continue
-        # Only inside a link target or backticks -- never bare prose, where the same string can
-        # be part of a sentence about something else.
-        tail = r"[A-Za-z0-9_./-]*" if directory else ""
-        pattern = re.compile(rf"(\]\(|`){re.escape(was)}({tail}(?:#[^)`]*)?)(\)|`)")
-        text, n = pattern.subn(rf"\g<1>{becomes}\g<2>\g<3>", text)
-        hits += n
+        if was != becomes and was in text:
+            table.setdefault(was, becomes)
+    if not table:
+        return text, 0
+    # Only inside a link target or backticks -- never bare prose, where the same string can be part of a sentence about something else.
+    # One pass over all forms: form by form, a span the relative form produced (`../plan` -> `plan`) was matched again by the docs-relative
+    # form (`plan` -> `.agent/plan`) whenever the new path contains the old one.
+    tail = r"[A-Za-z0-9_./-]*" if directory else ""
+    alt = "|".join(re.escape(w) for w in sorted(table, key=len, reverse=True))
+    pattern = re.compile(rf"(\]\(|`)({alt})({tail}(?:#[^)`]*)?)(\)|`)")
+    text, hits = pattern.subn(lambda m: f"{m.group(1)}{table[m.group(2)]}{m.group(3)}{m.group(4)}", text)
     return text, hits
 
 
@@ -109,12 +112,23 @@ def main() -> int:
                         help="the basename changes and its bare mentions were read; none means this document")
     parser.add_argument("--write", action="store_true", help="apply; default prints the plan and changes nothing")
     args = parser.parse_args()
-
     pairs: list[tuple[str, str]] = []
-    for move in args.moves:
-        old, _, new = move.partition(":")
+    for move_ in args.moves:
+        old, _, new = move_.partition(":")
         if not new:
-            raise SystemExit(f"'{move}' is not OLD:NEW")
+            raise SystemExit(f"'{move_}' is not OLD:NEW")
+        pairs.append((old, new))
+    move(repo_root(), pairs, write=args.write, allow_basename_change=args.allow_basename_change)
+    if not args.write:
+        print("\nDry run. Nothing changed. Pass --write to apply.")
+    return 0
+
+
+def move(root: Path, pairs: list[tuple[str, str]], *, write: bool, allow_basename_change: bool = False, say=print) -> int:
+    """Move docs-relative OLD -> NEW pairs under root/docs and rewrite every reference; write False = report only. -> references rewritten.
+    Invalid pair -> SystemExit before anything changes. The one mover: docs migrations import this, never a second copy."""
+    ROOT, DOCS = root, root / "docs"
+    for old, new in pairs:
         if not (DOCS / old).exists():
             raise SystemExit(f"docs/{old} does not exist")
         if (DOCS / new).exists():
@@ -124,42 +138,40 @@ def main() -> int:
         # attributed to a single document and must not be rewritten. A distinctive name like
         # `vram-accounting.md` has exactly one referent, so rewriting every mention of it is
         # sound -- and refusing was blocking the whole `x.md` -> `x/README.md` shape.
-        if Path(old).name != Path(new).name and not args.allow_basename_change:
+        if Path(old).name != Path(new).name and not allow_basename_change:
             twins = [p for p in DOCS.rglob(Path(old).name) if ".uv-cache" not in p.parts]
             if len(twins) > 1:
-                bare = sorted({p.relative_to(ROOT).as_posix() for p in _files()
+                bare = sorted({p.relative_to(ROOT).as_posix() for p in _files(root)
                                if re.search(rf"`{re.escape(Path(old).name)}`", _read(p) or "")})
                 raise SystemExit(
-                    f"'{move}' renames, and `{Path(old).name}` names {len(twins)} files here "
+                    f"'{old}:{new}' renames, and `{Path(old).name}` names {len(twins)} files here "
                     "-- a bare mention cannot be attributed, so it cannot be rewritten safely.\n"
                     f"{len(bare)} file(s) mention it barely; read them, and pass "
                     "--allow-basename-change if none of them means this document:\n  "
                     + "\n  ".join(bare[:12]))
-        pairs.append((old, new))
 
     moved_dirs = {old for old, _ in pairs if (DOCS / old).is_dir()}
     edits: dict[Path, str] = {}
     total = 0
-    for citing in _files():
+    for citing in _files(root):
         try:
             text = original = citing.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             continue
         count = 0
         for old, new in pairs:
-            text, n = _rewrite(text, citing, old, new, directory=(DOCS / old).is_dir() or old in moved_dirs)
+            text, n = _rewrite(root, text, citing, old, new, directory=(DOCS / old).is_dir() or old in moved_dirs)
             count += n
         if count and text != original:
             edits[citing] = text
             total += count
-            print(f"  {citing.relative_to(ROOT).as_posix()}: {count} reference(s)")
+            say(f"  {citing.relative_to(ROOT).as_posix()}: {count} reference(s)")
 
-    print(f"\n{len(pairs)} file(s) to move, {total} reference(s) to rewrite in {len(edits)} file(s):")
+    say(f"\n{len(pairs)} file(s) to move, {total} reference(s) to rewrite in {len(edits)} file(s):")
     for old, new in pairs:
-        print(f"  docs/{old} -> docs/{new}")
-    if not args.write:
-        print("\nDry run. Nothing changed. Pass --write to apply.")
-        return 0
+        say(f"  docs/{old} -> docs/{new}")
+    if not write:
+        return total
 
     # A moved file's *own* outbound relative links change too: `../report/R19.md` is correct
     # from `run-evidence/` and wrong from `plan/paging/evidence/`. Rewriting only the inbound
@@ -195,9 +207,9 @@ def main() -> int:
     for old, new in pairs:
         (DOCS / new).parent.mkdir(parents=True, exist_ok=True)
         shutil.move(DOCS / old, DOCS / new)
-    print(f"\nRewrote {total} reference(s), moved {len(pairs)} file(s). "
-          "Run the drift gate to confirm nothing dangles.")
-    return 0
+    say(f"\nRewrote {total} reference(s), moved {len(pairs)} file(s). "
+        "Run the drift gate to confirm nothing dangles.")
+    return total
 
 
 if __name__ == "__main__":
