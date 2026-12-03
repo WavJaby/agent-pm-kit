@@ -1,6 +1,6 @@
 {
   "name": "agent-pm-kit",
-  "version": "0.1.15",
+  "version": "0.1.16",
   "description": "PM and worker rules, quota sampling and delegation tools for Claude Code",
   "author": { "name": "WavJaby" },
   "repository": "https://github.com/WavJaby/agent-pm-kit",
