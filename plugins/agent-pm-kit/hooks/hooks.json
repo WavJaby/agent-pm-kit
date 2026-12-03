@@ -30,7 +30,8 @@
       {
         "matcher": "manual|auto",
         "hooks": [
-          { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/handoff-state.mjs", "pre-compact"], "timeout": 30 }
+          { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/handoff-state.mjs", "pre-compact"], "timeout": 30 },
+          { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/docs-snap.mjs"], "timeout": 35 }
         ]
       }
     ],
@@ -66,7 +67,8 @@
       {
         "hooks": [
           { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/skills/project-docs/hooks/notes-stop.mjs"], "timeout": 130 },
-          { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/last-stop.mjs"], "timeout": 10 }
+          { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/last-stop.mjs"], "timeout": 10 },
+          { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/docs-snap.mjs"], "timeout": 35 }
         ]
       },
       {

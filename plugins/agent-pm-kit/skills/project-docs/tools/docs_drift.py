@@ -44,11 +44,16 @@ from _project import (
     MD_MENTION,
     PAPERS,
     PLAN,
+    PRIVATE,
+    PUBLIC_KINDS,
     SECTION_ID_BODY,
     SECTION_ID_END,
+    is_private,
     is_unmanaged,
     package_root,
+    private_refs,
     repo_root,
+    section_ids,
 )
 
 ROOT = repo_root()
@@ -603,6 +608,73 @@ def check_section_ids(paths: list[Path]) -> list[str]:
     return out
 
 
+def _staged_public() -> dict[str, str] | None:
+    """docs-relative path -> index blob text of each staged public `.md` under docs/; None outside git."""
+    names = _git("diff", "--cached", "--name-only", "-z", "--diff-filter=ACMR", "--", "docs")
+    if names is None:
+        return None
+    out = {}
+    for name in filter(None, names.split("\0")):
+        rel = name.removeprefix("docs/")
+        if name.endswith(".md") and not is_private(rel):
+            out[rel] = _git("show", f":{name}") or ""
+    return out
+
+
+def _public_texts(paths: list[Path], staged: bool) -> dict[str, str]:
+    """docs-relative path -> text of the public docs judged: the index blobs of staged ones under --staged, else every one in the tree."""
+    if staged:
+        return _staged_public() or {}
+    return {rel: _text(p) for p in paths if not is_private(rel := p.relative_to(DOCS).as_posix())}
+
+
+def check_leak(paths: list[Path], staged: bool) -> list[str]:
+    """A public doc citing the private half: a path under docs/.agent/, or a section id defined only in a private doc.
+
+    One direction: private may cite public. A clone has no `.agent/`, so every such citation dangles there and names what was meant to stay home.
+    """
+    private_ids: set[str] = set()
+    public_ids: set[str] = set()
+    for p in paths:
+        (private_ids if is_private(p.relative_to(DOCS).as_posix()) else public_ids).update(section_ids(_text(p)))
+    only_private = frozenset(private_ids - public_ids)
+    out = []
+    for rel, text in sorted(_public_texts(paths, staged).items()):
+        if is_unmanaged(rel):
+            continue
+        out += [f"{rel}:{no}: cites private `{target}`" for no, target in private_refs(text, rel, only_private)]
+    return out
+
+
+def check_visibility(paths: list[Path], staged: bool) -> list[str]:
+    """The private half reachable by git, or a private kind in the public half.
+
+    - files under docs/.agent/ that `git add -A` would pick up (not ignored);
+    - anything under docs/.agent in the index: a tracked file, or a gitlink (mode 160000: `git add -f docs/.agent` on its own repo);
+    - a public doc whose `kind` is not a public kind.
+    No git -> only the kind rule.
+    """
+    out = []
+    private = f"docs/{PRIVATE}"
+    if (ROOT / private).exists():
+        loose = _git("ls-files", "-z", "--others", "--exclude-standard", "--", private)
+        if loose:
+            n = len(list(filter(None, loose.split("\0"))))
+            out.append(f"{private}/: not gitignored, `git add -A` would add {n} entr{'y' if n == 1 else 'ies'} -- ignore `/{private}/`")
+    for line in filter(None, (_git("ls-files", "-s", "-z", "--", private) or "").split("\0")):
+        meta, name = line.split("\t", 1)
+        if meta.split()[0] == "160000":
+            out.append(f"{name}: staged or tracked as a gitlink (its own repo added with -f) -- `git rm --cached {name}`")
+        else:
+            out.append(f"{name}: private file is tracked -- `git rm --cached {name}`")
+    for rel, text in sorted(_public_texts(paths, staged).items()):
+        front = FRONTMATTER.match(text)
+        kind = re.search(r"^kind:\s*(\S+)", front.group(1), re.M) if front else None
+        if kind and kind.group(1) not in PUBLIC_KINDS and not is_unmanaged(rel):
+            out.append(f"{rel}: kind `{kind.group(1)}` outside {PRIVATE}/ -- public kinds: {', '.join(sorted(PUBLIC_KINDS))}")
+    return out
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--only", action="append", help="run only these checks (repeatable)")
@@ -615,6 +687,8 @@ def main() -> int:
                         help="directory outside the corpus that a name may resolve under, root-relative, e.g. "
                              "`project-docs/SKILL.md` (repeatable; added to docs/.agent/.external-roots; relative to"
                              "the project root)")
+    parser.add_argument("--staged", action="store_true",
+                        help="leak/visibility judge the index blobs of staged public docs, not the tree; exit 1 on any finding (the pre-commit gate)")
     args = parser.parse_args()
 
     paths = _docs()
@@ -630,6 +704,8 @@ def main() -> int:
         "paper-source": lambda: check_paper_source(paths),
         "duplicate-id": lambda: check_section_ids(paths),
         "stale-symbol": lambda: check_stale_symbols(paths, args.symbol_limit, extra_roots),
+        "leak": lambda: check_leak(paths, args.staged),
+        "visibility": lambda: check_visibility(paths, args.staged),
     }
     extra_roots = [d for d in ((ROOT / r) for r in args.source_root) if d.is_dir()]
     selected = args.only or list(checks)
@@ -646,7 +722,7 @@ def main() -> int:
             for line in found:
                 print(f"  {line}")
     print(f"\n{len(paths)} documents, {total} findings. Read-only: nothing was changed.")
-    return 0
+    return 1 if args.staged and total else 0
 
 
 if __name__ == "__main__":

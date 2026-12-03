@@ -266,6 +266,7 @@ test("hooks.json: no duplicate keys; exec form; the (event, matcher, script, arg
     ["SessionStart", null, "config-links.mjs", ["session-start"]],
     ["SessionStart", "compact", "handoff-state.mjs", ["session-start"]],
     ["PreCompact", "manual|auto", "handoff-state.mjs", ["pre-compact"]],
+    ["PreCompact", "manual|auto", "docs-snap.mjs", []],
     ["SessionStart", "startup|resume|clear|compact", "language-note.mjs", []],
     ["UserPromptSubmit", null, "pace.mjs", ["prompt"]],
     ["PostToolUse", null, "pace.mjs", ["tool"]],
@@ -273,6 +274,7 @@ test("hooks.json: no duplicate keys; exec form; the (event, matcher, script, arg
     ["PreToolUse", "Edit|Write", "notes-context.mjs", []],
     ["Stop", null, "notes-stop.mjs", []],
     ["Stop", null, "last-stop.mjs", []],
+    ["Stop", null, "docs-snap.mjs", []],
     ["Stop", null, "config-links.mjs", ["stop"]],
     ["Stop", null, "lang-check.mjs", []],
   ];
