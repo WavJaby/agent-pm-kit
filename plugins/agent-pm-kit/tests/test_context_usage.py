@@ -206,5 +206,31 @@ class Workers(unittest.TestCase):
         self.assertEqual(strip_sender("no sender\nline"), "no sender\nline")
 
 
+class HistoryWorkers(unittest.TestCase):
+    def test_sender_line_stripped_before_brief_detection(self):
+        import quota_lib as q  # imported here: the other classes stay green on a tree without it
+        sender = '[T3 Code: the agent in T3 thread "pm-thread-1" sent this message, not the user.]\n\n'
+        tmp = tempfile.mkdtemp(prefix="ctx-history-test-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        prompts = {"aaaaaaaa-line": sender + "Act as the implementer sub-agent for this task.\n\nRole: implementer\nTask: rel-notes\n\nWrite the notes.",
+                   "bbbbbbbb-legacy": sender + "Act as the tester sub-agent for this task.\n\nRole: tester\nWork on task `legacy-x`.",
+                   "cccccccc-pm": sender + "Review the release plan.",  # a PM launched by another agent: sender line, no brief
+                   "dddddddd-plain": "plan the release"}
+        for sid, prompt in prompts.items():  # compact JSON: quota_parse reads a user row only when it holds '"type":"user"' (T3 and Claude write it so)
+            path = os.path.join(tmp, "projects", "proj", sid + ".jsonl")
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(json.dumps({"type": "user", "message": {"role": "user", "content": prompt}}, separators=(",", ":")) + "\n")
+            os.utime(path, (time.time() - 10, time.time() - 10))
+        saved, q._store = q._store, lambda: None  # no cache: the test writes nothing under the state dir
+        self.addCleanup(setattr, q, "_store", saved)
+        _, sess = q.load_usage(roots=[(q.LOCAL, os.path.join(tmp, "projects"))], resolve=lambda sid, t: "a1", acct_log=os.path.join(tmp, "no-session-acct.jsonl"))
+        by_id = {m["id"]: m for m in sess.values()}
+        self.assertEqual([by_id[s]["delegated"] for s in prompts], [True, True, False, False])
+        self.assertEqual((by_id["aaaaaaaa-line"]["task"], by_id["aaaaaaaa-line"]["task_src"]), ("rel-notes", "line"))  # sender line + composed brief -> its Task: line
+        self.assertEqual((by_id["bbbbbbbb-legacy"]["task"], by_id["bbbbbbbb-legacy"]["task_src"]), ("legacy-x", "legacy"))  # older pattern behind the sender line
+        self.assertIsNone(by_id["cccccccc-pm"]["task"])
+
+
 if __name__ == "__main__":
     unittest.main()

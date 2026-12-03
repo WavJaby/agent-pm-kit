@@ -767,14 +767,11 @@ def is_brief(prompt):
     return bool(BRIEF_HEAD_RE.match(t) or ROLE_LINE_RE.match(t))
 
 
-# T3 sender line on a delegated child's first prompt: `[T3 Code: the agent in T3 thread "<id>" sent this message, not the user.]`. Only that leading line goes; is_brief runs on the rest.
-# Same pattern as hooks/sticky.mjs SENDER_LINE (stripSenderHeader): keep equal. quota_parse_codex.T3_SENDER_RE is a second copy that also keeps the thread id.
-SENDER_LINE_RE = re.compile(r'^\s*\[T3 Code: the agent in T3 thread "[^"\n]*" sent this message, not the user\.\]\r?\n')
-
-
+# T3 sender line on a delegated child's first prompt: the pattern is quota_parse_codex.T3_SENDER_RE (the one Python copy; quota_lib imports that module, not the reverse).
+# Only that leading line goes; is_brief runs on the rest.
 def strip_sender(first):
     """First prompt minus its leading T3 sender line; other text unchanged."""
-    return SENDER_LINE_RE.sub("", first or "")
+    return quota_parse_codex.T3_SENDER_RE.sub("", first or "")
 
 
 def is_worker(thread, first):
@@ -866,12 +863,13 @@ def load_usage(since=0, roots=None, resolve=None, acct_log=SESSION_ACCT):
         sess[f] = meta
     briefs = {task: results[tid] for tid, task in uses.items() if results.get(tid, "").startswith(T3_DELEGATED_PREFIX)}
     for meta in sess.values():
+        first = strip_sender(meta["first"]).lstrip()  # T3's sender line stands in front of the composed brief: classify the brief behind it (lstrip: the anchored matches need it at 0)
         if not meta["child"]:  # subagent transcripts keep their own kind (quota_report.kind checks child first)
             if meta["machine"] == LOCAL and meta["id"] in threads:  # the session-acct row: a recorded fact
                 meta["delegated"] = threads[meta["id"]].startswith(T3_DELEGATED_PREFIX)
             else:  # history: an exact delegate_task brief (T3 composed the first prompt from it), else the regex fallback
-                meta["delegated"] = brief_core(meta["first"]) in briefs or bool(DELEGATED_RE.match(meta["first"] or ""))
-        meta.update(task_of(meta["first"]) if meta["child"] or meta["delegated"] else NO_TASK)
+                meta["delegated"] = brief_core(first) in briefs or bool(DELEGATED_RE.match(first))
+        meta.update(task_of(first) if meta["child"] or meta["delegated"] else NO_TASK)
     return recs, sess
 
 

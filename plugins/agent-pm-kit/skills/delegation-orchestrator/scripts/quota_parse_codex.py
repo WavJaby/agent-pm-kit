@@ -44,7 +44,9 @@ CONTEXT_PREFIXES = ("# AGENTS.md instructions", "<")  # user-role items the clie
 FIRST_CHARS = 4000  # first-prompt characters kept: the brief's Task: / Phase: lines stand at its top (quota_lib.task_of); bounds the cache entry
 GUARDIAN = "guardian_review"  # thread_source of approval reviews: their first user item is the reviewed conversation, not a prompt
 EMPTY_META = {"id": "", "child": False, "parent": None, "thread_source": "", "project": "", "first": "", "sender": ""}  # child = session_meta source.subagent (spawned thread or guardian review); sender = T3 thread that sent the first prompt
-T3_SENDER_RE = re.compile(r'\[T3 Code: the agent in T3 thread "([^"]+)" sent this message, not the user\.\]\s*')  # T3's prefix on a prompt an agent sent (delegate_task): stripped from first, its thread kept as sender
+# T3 sender line on a prompt an agent sent (delegate_task): `[T3 Code: the agent in T3 thread "<id>" sent this message, not the user.]` + newline. The only Python copy.
+# quota_lib.strip_sender and parse_rollout (sender = group 1) use it. Same text as hooks/sticky.mjs SENDER_LINE; tests/test_parity.py holds them equal.
+T3_SENDER_RE = re.compile(r'^\s*\[T3 Code: the agent in T3 thread "([^"\n]*)" sent this message, not the user\.\]\r?\n')
 TAIL_BYTES = 1 << 16  # first read of latest_reading's backward scan; doubles until a reading is found or the file starts (I/O step, not a tuning result)
 
 
@@ -121,7 +123,8 @@ def parse_rollout(path):
                 if not meta["first"]:
                     text = next((x["text"] for x in pl.get("content") or [] if isinstance(x, dict) and x.get("text") and not x["text"].startswith(CONTEXT_PREFIXES)), "")
                     m = T3_SENDER_RE.match(text)
-                    meta.update(first=text[m.end() if m else 0:][:FIRST_CHARS], sender=m.group(1) if m else "")
+                    rest = text[m.end():].lstrip() if m else text  # the brief: lstrip drops the blank line after the sender line
+                    meta.update(first=rest[:FIRST_CHARS], sender=m.group(1) if m else "")
             elif kind == "turn_context":
                 models[pl.get("turn_id")] = pl.get("model")
             elif kind == "token_usage_record" and isinstance(pl.get("usage"), dict):

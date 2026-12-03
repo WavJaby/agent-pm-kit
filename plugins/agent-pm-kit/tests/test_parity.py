@@ -105,6 +105,27 @@ class Parity(unittest.TestCase):
         self.assertEqual(node, [quota_lib.is_brief(s) for s in samples])
         self.assertEqual(node, [True, False, True, True, True, False, False, False, False])
 
+    def test_sender_line_equal(self):
+        # hooks (sticky.mjs stripSenderHeader) and tools (quota_parse_codex.T3_SENDER_RE, quota_lib.strip_sender) match the T3 sender line by one pattern: same verdict and same text on every sample
+        samples = ['[T3 Code: the agent in T3 thread "pm-thread-1" sent this message, not the user.]\n\nAct as the implementer sub-agent for this task.\n\nTask: x',
+                   '[T3 Code: the agent in T3 thread "" sent this message, not the user.]\nRole: tester',  # empty id: still a sender line
+                   '  [T3 Code: the agent in T3 thread "t" sent this message, not the user.]\r\nhello',
+                   '[T3 Code: the agent in T3 thread "t" sent this message, not the user.]',  # no newline
+                   '[T3 Code: the agent in T3 thread "t" sent this message, not the user.] \nhello',  # space before the newline
+                   'Owner note.\n[T3 Code: the agent in T3 thread "t" sent this message, not the user.]\nhello',  # not the first line
+                   '[T3 Code: the agent in T3 thread "a"b" sent this message, not the user.]\nhello',  # quote in the id
+                   'Act as the reviewer and check this', ""]
+        url = "file:///" + os.path.join(ROOT, "hooks", "sticky.mjs").replace("\\", "/").lstrip("/")
+        node = run([shutil.which("node"), "--input-type=module", "-e",
+                    f"import {{ stripSenderHeader }} from {json.dumps(url)}; console.log(JSON.stringify({json.dumps(samples)}.map((s) => stripSenderHeader(s))))"], ROOT)
+        sys.path.insert(0, SCRIPTS)
+        import quota_lib
+        import quota_parse_codex
+        self.assertEqual(node, [quota_lib.strip_sender(s) for s in samples])
+        hit = [n != s for n, s in zip(node, samples)]
+        self.assertEqual([quota_parse_codex.T3_SENDER_RE.match(s) is not None for s in samples], hit)
+        self.assertEqual(hit, [True, True, True, False, False, False, False, False, False])
+
     def test_no_user_config_placeholder(self):
         # ${user_config.*} stays literal when the option is unset (Bash: bad substitution); tools read <state>/options.json instead
         hits = []
