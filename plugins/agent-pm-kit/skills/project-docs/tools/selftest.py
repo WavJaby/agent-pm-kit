@@ -12,7 +12,7 @@ failures are all quiet needs a suite more than most.
 
 It builds a fresh project in a temp directory and drives the real entry points -- `uv run
 notes.py`, `git commit` -- rather than importing anything, because the failures being guarded
-against live in the wiring: what stubgen emits, what git stages, what the shim execs.
+against live in the wiring: what stubgen emits, what git stages, what the gate block runs.
 
 Nothing outside the temp directory is read or written; the current project is untouched.
 
@@ -30,7 +30,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from _project import NOTES, private_refs
+from _project import NOTES, PRIVATE, private_refs
 
 TOOLS = Path(__file__).resolve().parent
 FAILURES: list[str] = []
@@ -534,6 +534,118 @@ def docs_readme_leg(tmp: Path) -> None:
     check("no listing names a .git dir", ".git" not in public + private, out.stdout + out.stderr)
 
 
+# Literals of the gate block: the selftest states what the hook must hold; it does not import the text it tests.
+BEGIN_LINE = "# >>> project-docs pre-commit >>>"
+END_LINE = "# <<< project-docs pre-commit <<<"
+LAUNCH_LINE = 'node "$HOME/.agent-pm-kit/launch.mjs" pre-commit "$@" || exit $?'
+# The whole-file shim of 0.1.17 and older, byte for byte: the fixture the migration converts.
+LEGACY_SHIM = r"""#!/bin/sh
+# project-docs:pre-commit-shim -- installed by `git_hooks.py --init`; do not edit. `git commit --no-verify` skips the gate for one commit.
+c="$(dirname "$0")/pre-commit.project-docs-chained"; if [ -f "$c" ]; then "$c" "$@" || exit $?; fi
+[ -f "$HOME/.agent-pm-kit/launch.mjs" ] || { echo 'project-docs gate: $HOME/.agent-pm-kit/launch.mjs missing; enable agent-pm-kit in a Claude session, or delete .git/hooks/pre-commit' >&2; exit 1; }
+exec node "$HOME/.agent-pm-kit/launch.mjs" pre-commit "$@"
+"""
+CHAINED_NAME = "pre-commit.project-docs-chained"
+MIGRATION = "0.1.18_precommit_block"
+MIGRATE = TOOLS.parents[2] / "tools" / "migrate.py"
+
+
+def migrate(root: Path, *args: str) -> tuple[int, object]:
+    """tools/migrate.py <args> --project root -> (exit code, parsed stdout)."""
+    p = run([sys.executable, str(MIGRATE), *args, "--project", str(root)], root)
+    return p.returncode, json.loads(p.stdout)
+
+
+def git_repo(root: Path) -> Path:
+    """A fresh repository with an identity; returns its root."""
+    root.mkdir()
+    for args in (["init", "-q", "."], ["config", "user.email", "t@example.com"], ["config", "user.name", "t"]):
+        run(["git", *args], root, check=True)
+    return root
+
+
+def migration_leg(tmp: Path) -> None:
+    """tools/migrate.py on the real registry: the old shim and the chained layout convert; a refused one is left as it was."""
+    print("\nmigration 0.1.18_precommit_block")
+    foreign = "#!/bin/sh\necho ran > foreign.log\nexit ${FOREIGN_RC:-0}\n"
+
+    repo = git_repo(tmp / "mig-shim")
+    hook = repo / ".git" / "hooks" / "pre-commit"
+    hook.write_text(LEGACY_SHIM, encoding="utf-8", newline="\n")
+    check("the old shim is pending", MIGRATION in [m["id"] for m in migrate(repo, "list")[1]])
+    rc, plans = migrate(repo, "plan", MIGRATION)
+    check("plan describes the change and writes nothing",
+          rc == 0 and plans[0]["pending"] and bool(plans[0]["lines"]) and hook.read_text(encoding="utf-8") == LEGACY_SHIM, str(plans))
+    rc, out = migrate(repo, "apply", MIGRATION)
+    check("apply converts the shim", rc == 0 and out == {"applied": [MIGRATION]}, str(out))
+    text = hook.read_text(encoding="utf-8")
+    check("the shim is gone and the file is shell + block",
+          text.startswith(f"#!/bin/sh\n{BEGIN_LINE}\n") and "pre-commit-shim" not in text and "exec" not in text, text)
+    check("nothing is pending afterwards", migrate(repo, "list")[1] == [])
+    (repo / "a.txt").write_text("x\n", encoding="utf-8")
+    run(["git", "add", "a.txt"], repo, check=True)
+    check("the converted gate lets a clean commit land", run(["git", "commit", "-q", "-m", "clean"], repo).returncode == 0)
+
+    repo = git_repo(tmp / "mig-chained")
+    hook = repo / ".git" / "hooks" / "pre-commit"
+    chained = hook.with_name(CHAINED_NAME)
+    hook.write_text(LEGACY_SHIM, encoding="utf-8", newline="\n")
+    chained.write_text(foreign, encoding="utf-8", newline="\n")
+    rc, out = migrate(repo, "apply", MIGRATION)
+    check("apply folds the chained hook into the file", rc == 0 and out == {"applied": [MIGRATION]}, str(out))
+    text = hook.read_text(encoding="utf-8")
+    check("the chained file is gone and its body sits above the block",
+          not chained.exists() and text.index("echo ran") < text.index(BEGIN_LINE), text)
+    (repo / "a.txt").write_text("x\n", encoding="utf-8")
+    run(["git", "add", "a.txt"], repo, check=True)
+    os.environ["FOREIGN_RC"] = "3"
+    try:
+        failed = run(["git", "commit", "-q", "-m", "folded fails"], repo)
+    finally:
+        del os.environ["FOREIGN_RC"]
+    check("the folded hook still blocks a commit when it fails", failed.returncode != 0)
+    check("and lets it through when it passes", run(["git", "commit", "-q", "-m", "folded passes"], repo).returncode == 0)
+    check("--uninstall returns the folded hook byte for byte",
+          tool("git_hooks.py", "--uninstall", cwd=repo).returncode == 0 and hook.read_text(encoding="utf-8") == foreign)
+
+    repo = git_repo(tmp / "mig-python")
+    hook = repo / ".git" / "hooks" / "pre-commit"
+    chained = hook.with_name(CHAINED_NAME)
+    hook.write_text(LEGACY_SHIM, encoding="utf-8", newline="\n")
+    chained.write_text("#!/usr/bin/env python3\nprint('not shell')\n", encoding="utf-8", newline="\n")
+    before = (hook.read_bytes(), chained.read_bytes())
+    rc, out = migrate(repo, "apply", MIGRATION)
+    check("a chained non-shell hook refuses the migration: exit 1, cause named",
+          rc == 1 and out.get("failed") == MIGRATION and "not a shell script" in out.get("error", ""), str(out))
+    check("both files are left as they were", (hook.read_bytes(), chained.read_bytes()) == before)
+    check("it stays pending", MIGRATION in [m["id"] for m in migrate(repo, "list")[1]])
+
+
+def gitignore_leg(tmp: Path) -> None:
+    """--init's .gitignore line: /docs/.agent/ appended unless git already ignores the corpus; existing bytes never change; a second --init changes nothing."""
+    print("\ngitignore")
+    block = b"# Private project-docs corpus (agent-facing): never shipped.\n/docs/.agent/\n"
+    cases = [  # (name, seed .gitignore bytes or None, line appended?)
+        ("fresh repo", None, True),
+        ("docs/ already ignores the corpus", b"docs/\n", False),
+        ("only the old hidden-note line", b"docs/.agent/hidden-note/\n", True),
+        ("old line, CRLF endings", b"docs/.agent/hidden-note/\r\nbuild/\r\n", True),
+    ]
+    for i, (name, seed, appended) in enumerate(cases):
+        repo = git_repo(tmp / f"ignore-{i}")
+        before = seed or b""
+        if seed is not None:
+            (repo / ".gitignore").write_bytes(seed)
+        tool("git_hooks.py", "--init", cwd=repo)
+        after = (repo / ".gitignore").read_bytes()
+        lead = b"" if not before else b"\n" if before.endswith(b"\n") else b"\n\n"
+        expect = before + lead + block if appended else before
+        check(f"{name}: --init {'appends one /docs/.agent/ line' if appended else 'writes nothing'}", after == expect, repr(after))
+        check(f"{name}: git ignores docs/.agent/", run(["git", "check-ignore", "-q", "docs/.agent/x"], repo).returncode == 0)
+        tool("git_hooks.py", "--init", cwd=repo)
+        check(f"{name}: a second --init changes nothing", (repo / ".gitignore").read_bytes() == after)
+
+
 def main() -> int:
     global VERBOSE
     ap = argparse.ArgumentParser(description=__doc__,
@@ -559,13 +671,14 @@ def main() -> int:
         print("\ninstall")
         out = tool("git_hooks.py", "--init", cwd=root).stdout
         hook = root / ".git" / "hooks" / "pre-commit"
-        check("the shim is installed", hook.is_file() and "pre-commit-shim" in hook.read_text())
-        check("the shim execs the launcher, it is not a copy",
-              hook.is_file() and "exec" in hook.read_text() and len(hook.read_text()) < 600)
+        text = hook.read_text(encoding="utf-8")
+        check("a new repo gets a shell hook holding the marked block",
+              text.startswith(f"#!/bin/sh\n{BEGIN_LINE}\n") and text.endswith(f"{END_LINE}\n"), text)
+        # Not a copy, and no exec: exec ends the hook, so whatever another tool appends after it never runs.
+        check("the block calls the launcher and never execs", LAUNCH_LINE in text and "exec" not in text, text)
         # A fresh project has no reason to ignore a directory it has never seen, and the stub
         # tree is the agent-facing half in full -- committing it defeats the entire mechanism.
-        check("the notes tree is gitignored", f"docs/{NOTES}/" in
-              (root / ".gitignore").read_text(encoding="utf-8"), out)
+        check("the private corpus is gitignored", run(["git", "check-ignore", "-q", f"docs/{PRIVATE}/x"], root).returncode == 0, out)
         check("state reports ok", "ok" in tool("git_hooks.py", cwd=root).stdout)
 
         print("\nthe gate")
@@ -696,15 +809,17 @@ def main() -> int:
         shutil.rmtree(root / "private")
         shutil.rmtree(root / "scripts")
 
-        print("\nforeign hook: chained, then restored")
-        # Another tool's hook (code-review-graph installs one): it keeps running, and a failure in either blocks the commit.
+        print("\nforeign hook: the block joins it, in the same file")
+        # Another tool's shell hook ending in `exit`: the block goes above that exit, or it never runs.
         foreign = "#!/bin/sh\necho ran > foreign.log\nexit ${FOREIGN_RC:-0}\n"
         hook.write_text(foreign, encoding="utf-8", newline="\n")
         check("a foreign hook is reported", "foreign" in tool("git_hooks.py", cwd=root).stdout)
-        check("--init chains it", tool("git_hooks.py", "--init", cwd=root).returncode == 0
-              and "pre-commit-shim" in hook.read_text() and "ok" in tool("git_hooks.py", cwd=root).stdout)
-        chained = hook.with_name("pre-commit.project-docs-chained")
-        check("the foreign hook is kept byte for byte", chained.is_file() and chained.read_bytes() == foreign.encode())
+        check("--init adds the block to it", tool("git_hooks.py", "--init", cwd=root).returncode == 0
+              and "ok" in tool("git_hooks.py", cwd=root).stdout)
+        grown = hook.read_text(encoding="utf-8")
+        check("both kept: the foreign body, then the block, then its exit",
+              grown.startswith("#!/bin/sh\necho ran > foreign.log\n\n" + BEGIN_LINE + "\n")
+              and grown.endswith("\n" + END_LINE + "\nexit ${FOREIGN_RC:-0}\n"), grown)
         (root / "src" / "demo" / "thing.py").write_text("x = 1\n", encoding="utf-8")  # no marker: the gate passes
         run(["git", "add", "src"], root, check=True)
         os.environ["FOREIGN_RC"] = "3"
@@ -717,14 +832,59 @@ def main() -> int:
         passed = run(["git", "commit", "-q", "-m", "both pass"], root)
         check("both pass -> the commit lands, the foreign hook ran", passed.returncode == 0 and (root / "foreign.log").is_file(), passed.stderr)
         (root / "foreign.log").unlink(missing_ok=True)
-        check("--init again leaves the chain alone", tool("git_hooks.py", "--init", cwd=root).returncode == 0 and chained.read_bytes() == foreign.encode())
-        check("--uninstall restores the foreign hook unchanged", tool("git_hooks.py", "--uninstall", cwd=root).returncode == 0
-              and hook.read_bytes() == foreign.encode() and not chained.exists())
-        check("--uninstall refuses a hook it did not install", tool("git_hooks.py", "--uninstall", cwd=root).returncode != 0 and hook.is_file())
+
+        print("\nthe block's own gate")
+        marked = root / "src" / "demo" / "marked.py"
+        marked.write_text(SOURCE, encoding="utf-8")  # unextracted markers: the block's gate refuses; the foreign hook passes
+        run(["git", "add", "src/demo/marked.py"], root, check=True)
+        gate = run(["git", "commit", "-q", "-m", "block fails"], root)
+        check("a failing block stops the commit although the foreign hook passes",
+              gate.returncode != 0 and (root / "foreign.log").is_file(), gate.stdout + gate.stderr)
+        run(["git", "reset", "-q", "--", "src/demo/marked.py"], root, check=True)
+        marked.unlink()
+        (root / "foreign.log").unlink(missing_ok=True)
+
+        before = hook.read_bytes()
+        check("--init again changes nothing", tool("git_hooks.py", "--init", cwd=root).returncode == 0 and hook.read_bytes() == before)
+        hook.write_bytes(before.replace(LAUNCH_LINE.encode(), (LAUNCH_LINE + " # edited").encode()))
+        check("an edited block is reported stale", "stale" in tool("git_hooks.py", cwd=root).stdout)
+        check("--init rewrites the block to its shipped text",
+              tool("git_hooks.py", "--init", cwd=root).returncode == 0 and hook.read_bytes() == before)
+        check("--uninstall leaves the foreign hook byte for byte", tool("git_hooks.py", "--uninstall", cwd=root).returncode == 0
+              and hook.read_bytes() == foreign.encode())
+        check("--uninstall refuses a hook without the block", tool("git_hooks.py", "--uninstall", cwd=root).returncode != 0
+              and hook.read_bytes() == foreign.encode())
+        python_hook = "#!/usr/bin/env python3\nprint('not ours')\n"
+        hook.write_text(python_hook, encoding="utf-8", newline="\n")
+        refused = tool("git_hooks.py", "--init", cwd=root)
+        check("a non-shell pre-commit is refused and left alone",
+              refused.returncode != 0 and "refusing" in refused.stdout and hook.read_text(encoding="utf-8") == python_hook,
+              refused.stdout + refused.stderr)
+
+        print("\nforeign hook with no exit")
+        # Its last command's status is the hook's status. Appended after it, the block must keep that status or the failure passes.
+        implicit = '#!/bin/sh\necho ran > foreign.log\n[ "${FOREIGN_RC:-0}" -eq 0 ]\n'
+        hook.write_text(implicit, encoding="utf-8", newline="\n")
+        tool("git_hooks.py", "--init", cwd=root)
+        (root / "src" / "demo" / "implicit.py").write_text("z = 3\n", encoding="utf-8")
+        run(["git", "add", "src/demo/implicit.py"], root, check=True)
+        os.environ["FOREIGN_RC"] = "3"
+        try:
+            implicit_fail = run(["git", "commit", "-q", "-m", "implicit fails"], root)
+        finally:
+            del os.environ["FOREIGN_RC"]
+        check("a failing hook with no exit still blocks the commit", implicit_fail.returncode != 0)
+        implicit_pass = run(["git", "commit", "-q", "-m", "implicit passes"], root)
+        check("and the commit lands when it passes", implicit_pass.returncode == 0, implicit_pass.stderr)
+        check("--uninstall returns that hook byte for byte",
+              tool("git_hooks.py", "--uninstall", cwd=root).returncode == 0 and hook.read_text(encoding="utf-8") == implicit)
         tool("git_hooks.py", "--init", cwd=root)
         (root / ".gitignore").write_text("", encoding="utf-8")
         check("an unignored notes tree is reported as leaky",
               "leaky" in tool("git_hooks.py", cwd=root).stdout)
+
+        migration_leg(tmp)
+        gitignore_leg(tmp)
     finally:
         if args.keep:
             print(f"\nkept: {root}")

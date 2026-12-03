@@ -1,5 +1,5 @@
 #!/bin/sh
-# project-docs pre-commit gate. Run by lib/launch.mjs (`pre-commit` entry) from the shim that `git_hooks.py --init` writes to .git/hooks. Not a symlink target: the launcher finds the current plugin root. Skip once with `git commit --no-verify`.
+# project-docs pre-commit gate. Run by lib/launch.mjs (`pre-commit` entry) from the block that `git_hooks.py --init` writes into .git/hooks/pre-commit. Not a symlink target: the launcher finds the current plugin root. Skip once with `git commit --no-verify`.
 #
 # It **checks and fails; it never rewrites**. A hook that rewrites leaves the staged content
 # different from what was reviewed, and here it would be worse than usual: `extract --write`
