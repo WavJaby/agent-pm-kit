@@ -42,13 +42,22 @@ export const DOCS_TABLE = Object.freeze({
 // The candidate docs/.agent holds the private corpus's own .git: it never marks a project root.
 export const isPrivateRepo = (dir) => path.basename(dir) === PRIVATE && path.basename(path.dirname(dir)) === "docs";
 
-/** Nearest dir at or above cwd holding a ROOT_MARKERS entry, skipping docs/.agent candidates; null when none. Mirror of _project.repo_root. */
-export function projectRoot(cwd) {
+// The one root walk: nearest dir at or above cwd holding one of markers (names relative to that dir); null when none. docs/.agent candidates never match.
+// projectRoot = ROOT_MARKERS (mirror of _project.repo_root); the migration key = [".git"] (lib/migrations.mjs).
+export function findRoot(cwd, markers) {
   for (let dir = path.resolve(cwd); ; dir = path.dirname(dir)) {
-    if (!isPrivateRepo(dir) && DOCS_TABLE.ROOT_MARKERS.some((m) => existsSync(path.join(dir, m)))) return dir;
+    if (!isPrivateRepo(dir) && markers.some((m) => existsSync(path.join(dir, m)))) return dir;
     if (path.dirname(dir) === dir) return null;
   }
 }
+
+/** Nearest dir at or above cwd holding a ROOT_MARKERS entry, skipping docs/.agent candidates; null when none. Mirror of _project.repo_root. */
+export function projectRoot(cwd) {
+  return findRoot(cwd, DOCS_TABLE.ROOT_MARKERS);
+}
+
+// A lock this old outlived its holder. = _paths.LOCK_STALE_S (seconds) in skills/delegation-orchestrator/scripts/_paths.py; test_parity holds them equal.
+export const LOCK_STALE_MS = 60_000;
 
 /** Absolute paths of the docs-layout files of the project at root. prefix "codex-" -> .codex-drift-state. */
 export function docsPaths(root, prefix = "") {

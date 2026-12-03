@@ -93,7 +93,7 @@ test("index.lock held: exit 0, silent, no commit, file still dirty; the next Sto
   assert.equal(git("status", "--porcelain"), "");
 }));
 
-test("git refuses the commit on a ref lock: exit 0, silent, no commit, changes staged; the next Stop commits them", () => withHome(({ home, write, run }) => {
+test("git refuses the commit on a ref lock: exit 0, silent, no commit, changes staged; the next Stop commits them", () => withHome(({ home, write, run, state }) => {
   const { proj, priv, git } = corpus(home, write);
   write("proj/docs/.agent/plan/a.md", "plan v2\n");
   const lock = path.join(priv, ".git", `${git("symbolic-ref", "HEAD")}.lock`); // refs/heads/<branch>.lock
@@ -101,6 +101,7 @@ test("git refuses the commit on a ref lock: exit 0, silent, no commit, changes s
   const input = stopPayload(home, { cwd: proj });
   const refused = snapRun(run, home, input);
   assert.deepEqual([refused.rc, refused.out, refused.err], [0, "", ""]);
+  assert.equal(fs.existsSync(path.join(state, "hook-errors.log")), false, "a held lock writes no row");
   assert.equal(git("rev-list", "--count", "HEAD"), "1");
   assert.match(git("status", "--porcelain"), /plan\/a\.md$/);
   fs.rmSync(lock);
@@ -135,6 +136,31 @@ test("index.lock stale: one hook-errors row per session and lock, naming the pat
   assert.equal(logged.length, 1);
   assert.equal(logged[0].hook, "docs-snap");
   assert.match(logged[0].msg, /^stale index\.lock at /);
+  assert.ok(logged[0].msg.includes(lock), logged[0].msg);
+  snapRun(run, home, input);
+  assert.equal(rows(log).length, 1, "same session, next Stop: no repeat");
+  snapRun(run, home, { ...input, session_id: OTHER_SID });
+  assert.equal(rows(log).length, 2, "another session reports it once");
+  assert.ok(fs.existsSync(lock), "the hook never removes the lock");
+  assert.equal(git("rev-list", "--count", "HEAD"), "1");
+  assert.match(git("status", "--porcelain"), /plan\/a\.md$/);
+}));
+
+test("ref lock git names, stale: one hook-errors row per session naming the path; the lock stays; nothing committed; another session gets its own row", () => withHome(({ home, write, run, state }) => {
+  const { proj, priv, git } = corpus(home, write);
+  write("proj/docs/.agent/plan/a.md", "plan v2\n");
+  const lock = path.join(priv, ".git", `${git("symbolic-ref", "HEAD")}.lock`); // refs/heads/<branch>.lock
+  fs.writeFileSync(lock, "");
+  const old = new Date(Date.now() - 10 * 60_000); // past LOCK_STALE_MS
+  fs.utimesSync(lock, old, old);
+  const log = path.join(state, "hook-errors.log");
+  const input = stopPayload(home, { cwd: proj });
+  const first = snapRun(run, home, input);
+  assert.deepEqual([first.rc, first.out], [0, ""]);
+  const logged = rows(log);
+  assert.equal(logged.length, 1);
+  assert.equal(logged[0].hook, "docs-snap");
+  assert.match(logged[0].msg, /^stale \S+\.lock at /);
   assert.ok(logged[0].msg.includes(lock), logged[0].msg);
   snapRun(run, home, input);
   assert.equal(rows(log).length, 1, "same session, next Stop: no repeat");
