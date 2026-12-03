@@ -1,13 +1,17 @@
 #!/usr/bin/env python
 """Fails when a file git would publish holds personal content.
 
-Scans tracked and untracked-not-ignored files. --history scans every blob of every commit reachable from REV (default HEAD): a value removed in a later commit is still published with the history a clone gets. Generic patterns only; personal words live in the untracked docs/.public-denylist (one regex per line, `#` comments, case-insensitive; --denylist FILE replaces the path), absent in a clone and in CI: the summary line says whether it was read.
+Scans tracked and untracked-not-ignored files. Under docs/ it also applies the project-docs leak predicate (`_project.private_refs`, the one docs_drift uses): a public doc citing the private corpus docs/.agent/ is a hit, and so is any path under docs/.agent itself (file or gitlink). --history scans every blob of every commit reachable from REV (default HEAD): a value removed in a later commit is still published with the history a clone gets. Generic patterns only; personal words live in the untracked docs/.public-denylist (one regex per line, `#` comments, case-insensitive; --denylist FILE replaces the path), absent in a clone and in CI: the summary line says whether it was read.
 Reads: git ls-files (working tree) or git rev-list/ls-tree/cat-file (--history); docs/.public-denylist
 Default: read-only
 """
 import argparse, os, re, shutil, subprocess, sys, tempfile
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+LIB = os.path.join(ROOT, "plugins", "agent-pm-kit", "skills", "project-docs", "tools")
+sys.path.insert(0, LIB)
+from _project import PRIVATE, is_private, private_refs, section_ids  # noqa: E402  one leak predicate, shared with docs_drift
+
 DENYLIST = os.path.join(ROOT, "docs", ".public-denylist")
 PATTERNS = {
     "home path": re.compile(r"(?i)(?:\b[a-z]:(?:[\\/]{1,4})users|(?<![\w.])/(?:home|Users))[\\/]{1,4}(?!public\b|runner)[a-z0-9_][\w.-]*"),
@@ -45,16 +49,51 @@ def scan(name, text, pats):
                     yield no, kind, m.group()
 
 
+def private_ids(public_texts):
+    """Section ids defined in the local private corpus and in none of `public_texts`; empty in a clone (no docs/.agent)."""
+    ids = set()
+    for here, dirs, names in os.walk(os.path.join(ROOT, "docs", PRIVATE)):
+        dirs[:] = [d for d in dirs if d != ".git"]
+        for n in names:
+            if n.endswith(".md"):
+                with open(os.path.join(here, n), encoding="utf-8", errors="replace") as f:
+                    ids |= section_ids(f.read())
+    for text in public_texts:
+        ids -= section_ids(text)
+    return frozenset(ids)
+
+
+def is_public_doc(path):
+    return path.startswith("docs/") and not is_private(path[len("docs/"):])
+
+
+def leaks(path, text, ids, gitlink=False):
+    """(line no, kind, match) per private reference from a docs/ path; a path under docs/.agent is itself one (line 0)."""
+    if not path.startswith("docs/"):
+        return []
+    rel = path[len("docs/"):]
+    if is_private(rel):
+        return [(0, "private gitlink" if gitlink else "private path", path)]
+    return [(no, "private ref", target) for no, target in private_refs(text, rel, ids)] if path.endswith(".md") else []
+
+
 def worktree(pats):
     hits = n = 0
+    texts = {}  # path -> text; None = a directory git lists as one entry (gitlink, or a nested repo it would add as one)
     for name in filter(None, git("ls-files", "-z", "--cached", "--others", "--exclude-standard").decode().split("\0")):
-        path = os.path.join(ROOT, name)
-        if not os.path.isfile(path):  # deleted, not yet staged
-            continue
-        n += 1
-        with open(path, "rb") as f:
-            text = f.read().decode("utf-8", "replace")
-        for no, kind, match in scan(name, text, pats):
+        path = os.path.join(ROOT, name.rstrip("/"))
+        if os.path.isdir(path):
+            texts[name.rstrip("/")] = None
+        elif os.path.isfile(path):  # else deleted, not yet staged
+            n += 1
+            with open(path, "rb") as f:
+                texts[name] = f.read().decode("utf-8", "replace")
+    ids = private_ids(t for p, t in texts.items() if t and is_public_doc(p))
+    for name, text in texts.items():
+        found = leaks(name, text or "", ids, gitlink=text is None)
+        if text is not None:
+            found = [*scan(name, text, pats), *found]
+        for no, kind, match in found:
             hits += 1
             print(f"{name}:{no}: {kind}: {match}")
     return hits, n
@@ -76,17 +115,25 @@ def blobs(shas):
 def history(rev, pats):
     """Every (path, blob) of every commit up to rev; each hit is reported once, at the oldest commit holding that blob at that path."""
     commits = git("rev-list", "--reverse", rev).decode().split()  # oldest first
-    first = {}
+    first, links = {}, {}
     for c in commits:
         for ent in filter(None, git("ls-tree", "-r", "-z", c).decode("utf-8", "replace").split("\0")):
             meta, path = ent.split("\t", 1)
             _, kind, sha = meta.split()
             if kind == "blob":
                 first.setdefault((path, sha), c)
+            elif kind == "commit":  # gitlink: its content is another repo; its path alone may be the leak
+                links.setdefault(path, c)
     got = blobs(sorted({sha for _, sha in first}))
+    text = {sha: raw.decode("utf-8", "replace") for sha, raw in got.items()}
+    ids = private_ids(text[sha] for path, sha in first if is_public_doc(path))
     hits = 0
+    for path, c in links.items():
+        for no, kind, match in leaks(path, "", ids, gitlink=True):
+            hits += 1
+            print(f"{c[:7]} {path}:{no}: {kind}: {match}")
     for (path, sha), c in first.items():
-        for no, kind, match in scan(path, got[sha].decode("utf-8", "replace"), pats):
+        for no, kind, match in [*scan(path, text[sha], pats), *leaks(path, text[sha], ids)]:
             hits += 1
             print(f"{c[:7]} {path}:{no}: {kind}: {match}")
     return hits, len(commits), len(got)
@@ -111,13 +158,22 @@ def selftest():
         return subprocess.run([sys.executable, os.path.join(repo, "tools", "lint_public.py"), *args],
                               cwd=repo, capture_output=True, text=True)
 
-    def make(repo, texts):
+    def make(repo, texts, name="notes.txt"):
+        """Commit each (msg, text) to `name` in turn; text None deletes it. The tool and its _project import ride along."""
         os.makedirs(os.path.join(repo, "tools"))
         shutil.copy(os.path.abspath(__file__), os.path.join(repo, "tools", "lint_public.py"))
+        lib = os.path.join(repo, os.path.relpath(LIB, ROOT))
+        os.makedirs(lib)
+        shutil.copy(os.path.join(LIB, "_project.py"), os.path.join(lib, "_project.py"))
         git_in(repo, "init", "-q")
+        target = os.path.join(repo, *name.split("/"))
+        os.makedirs(os.path.dirname(target), exist_ok=True)
         for msg, text in texts:
-            with open(os.path.join(repo, "notes.txt"), "w", encoding="utf-8") as f:
-                f.write(text)
+            if text is None:
+                os.remove(target)
+            else:
+                with open(target, "w", encoding="utf-8") as f:
+                    f.write(text)
             git_in(repo, "add", "-A")
             git_in(repo, "commit", "-q", "-m", msg)
 
@@ -132,6 +188,19 @@ def selftest():
         make(clean, [("only", "nothing personal\n")])
         r = lint_in(clean, "--history")
         check("clean history passes", r.returncode == 0 and " 0 hits, 1 commits" in r.stdout, r.stdout + r.stderr)
+        # The leak predicate: a public doc that once linked the private corpus stays published in history.
+        leak = os.path.join(tmp, "leak")
+        make(leak, [("leak", "See [plan](.agent/plan/x.md).\n"), ("fixed", "See the plan.\n")], name="docs/guide.md")
+        first = git_in(leak, "rev-parse", "HEAD~1")
+        r = lint_in(leak, "--history")
+        check("history blob citing docs/.agent fails --history", r.returncode == 1
+              and f"{first[:7]} docs/guide.md:1: private ref: .agent/plan/x.md" in r.stdout, r.stdout + r.stderr)
+        check("its fixed working tree passes", lint_in(leak).returncode == 0, lint_in(leak).stdout)
+        tracked = os.path.join(tmp, "tracked")
+        make(tracked, [("add", "# handoff\n"), ("remove", None)], name="docs/.agent/HANDOFF.md")
+        r = lint_in(tracked, "--history")
+        check("a private file once tracked fails --history", r.returncode == 1
+              and "docs/.agent/HANDOFF.md:0: private path" in r.stdout, r.stdout + r.stderr)
     print(f"lint_public selftest: {len(fails)} FAIL")
     return 1 if fails else 0
 

@@ -6,6 +6,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 
 ### Added
 - project-docs tools: private paths come from one table (`_project.py`). The private corpus is `docs/.agent/`, whose own `.git` never marks a project root; `docs/hidden-note` no longer marks one either (`docs/.agent/hidden-note` does). Notes and paper tools read `docs/.agent/hidden-note` and `docs/.agent/papers`; trees still under `docs/hidden-note` or `docs/papers` are not read. This change moves no files.
+- project-docs leak gate: `docs_drift.py` checks `leak` (a public doc citing `docs/.agent/` by path, or a section id defined only in a private doc) and `visibility` (`docs/.agent/` not gitignored, tracked, or added as a gitlink; a public doc of a non-public kind). `--staged` judges the staged blobs and exits 1 on a finding; the pre-commit gate runs it. `tools/lint_public.py` applies the same predicate to `docs/`, also with `--history`.
 
 ### Fixed
 - `context_usage --state` classifies workers by their session-acct thread, else by a brief behind the T3 sender line: delegated children are listed again (each unnamed one on its own line), and the parent pick skips them.

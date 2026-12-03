@@ -30,7 +30,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from _project import NOTES
+from _project import NOTES, private_refs
 
 TOOLS = Path(__file__).resolve().parent
 FAILURES: list[str] = []
@@ -416,6 +416,85 @@ def docs_drift_deleted_leg(tmp: Path) -> None:
     check("one finding per path, not per spelling", "=== deleted-path: 3 ===" in text, text)
 
 
+def docs_drift_leak_leg(tmp: Path) -> None:
+    """leak: a public doc citing docs/.agent/ by link, backticked path or private-only section id; never the reverse. visibility: the private half reachable by git."""
+    print("\ndocs_drift: leak and visibility")
+    root = tmp / "leak-proj"
+    root.mkdir()
+    new_project(root)
+    docs = root / "docs"
+    (docs / ".agent" / "plan").mkdir(parents=True)
+    (docs / ".agent" / "HANDOFF.md").write_text("# Handoff\n", encoding="utf-8")
+    (docs / ".agent" / "plan" / "x.md").write_text(
+        "---\nkind: plan\n---\n\n## M3 private finding\n\n## R2 shared id\n\nPublic side: [guide](../../link.md), `docs/link.md`, R2. Own side: `docs/.agent/HANDOFF.md`, M3.\n", encoding="utf-8")
+    ref = "---\nkind: reference\n---\n\n"
+    (docs / "link.md").write_text(ref + "## R2 public id\n\nSee [the plan](.agent/plan/x.md).\n", encoding="utf-8")
+    (docs / "tick.md").write_text(ref + "Handoff: `docs/.agent/HANDOFF.md`.\n", encoding="utf-8")
+    (docs / "cite.md").write_text(ref + "Measured in M3; R2 is public.\n", encoding="utf-8")
+
+    def drift(check_name: str, *extra: str) -> tuple[str, int]:
+        p = tool("docs_drift.py", "--only", check_name, *extra, cwd=root)
+        return p.stdout + p.stderr, p.returncode
+
+    text, _ = drift("leak")
+    check("public doc linking .agent/plan/x.md -> leak", "link.md:7: cites private `.agent/plan/x.md`" in text, text)
+    check("public doc backticking the private HANDOFF path -> leak", "tick.md:5: cites private `docs/.agent/HANDOFF.md`" in text, text)
+    check("public doc citing an id defined only privately -> leak; one defined publicly too is not", "cite.md:5: cites private `M3`" in text and "`R2`" not in text, text)
+    check("private doc linking public -> no leak", "x.md:" not in text, text)
+    # The callers skip private docs too; the predicate must hold the direction on its own (lint_public and future callers rely on it).
+    own = private_refs("`docs/.agent/HANDOFF.md`, [p](../plan/x.md), M3\n", ".agent/plan/x.md", frozenset({"M3"}))
+    check("private_refs on a private doc -> []", own == [], str(own))
+    check("exactly those three leaks", "=== leak: 3 ===" in text, text)
+
+    def visibility() -> tuple[str, int]:
+        text, _ = drift("visibility")
+        found = text.split("=== visibility: ", 1)[1].split(" ", 1)[0] if "=== visibility: " in text else "?"
+        return text, int(found) if found.isdigit() else -1
+
+    text, n = visibility()
+    check("docs/.agent not gitignored -> visibility 1", n == 1 and "docs/.agent/: not gitignored" in text, text)
+    (root / ".gitignore").write_text("/docs/.agent/\n", encoding="utf-8")
+    text, n = visibility()
+    check("docs/.agent gitignored -> visibility 0", n == 0, text)
+    run(["git", "add", "-f", "docs/.agent/HANDOFF.md"], root, check=True)
+    text, n = visibility()
+    check("tracked private file -> visibility 1", n == 1 and "docs/.agent/HANDOFF.md: private file is tracked" in text, text)
+    run(["git", "rm", "-q", "--cached", "docs/.agent/HANDOFF.md"], root, check=True)
+    (docs / "plan.md").write_text("---\nkind: plan\n---\n\nA plan outside .agent.\n", encoding="utf-8")
+    text, n = visibility()
+    check("`kind: plan` outside .agent/ -> visibility 1", n == 1 and "plan.md: kind `plan` outside .agent/" in text, text)
+    (docs / "plan.md").unlink()
+    private = docs / ".agent"
+    run(["git", "init", "-q", "."], private, check=True)
+    run(["git", "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "base"], private, check=True)
+    run(["git", "add", "-f", "docs/.agent"], root, check=True)
+    text, n = visibility()
+    check("`git add -f docs/.agent` (gitlink) -> visibility 1", n == 1 and "docs/.agent: staged or tracked as a gitlink" in text, text)
+    run(["git", "rm", "-q", "-f", "--cached", "docs/.agent"], root, check=True)
+    text, code = drift("leak", "--staged")
+    check("--staged with nothing staged -> 0 findings, exit 0", code == 0 and "=== leak: 0 ===" in text, text)
+
+
+def pre_commit_leak_leg(root: Path) -> None:
+    """The installed gate refuses a staged leak, judged on the index blob, not the work tree."""
+    print("\npre-commit: leak")
+    guide = root / "docs" / "guide.md"
+    guide.write_text("See [the plan](.agent/plan/x.md).\n", encoding="utf-8")
+    run(["git", "add", "docs/guide.md"], root, check=True)
+    refused = run(["git", "commit", "-q", "-m", "leak"], root)
+    check("staged leak -> pre-commit exit 1", refused.returncode != 0 and "cites private `.agent/plan/x.md`" in refused.stdout + refused.stderr,
+          refused.stdout + refused.stderr)
+    guide.write_text("See the plan.\n", encoding="utf-8")  # fixed in the tree, not re-staged
+    still = run(["git", "commit", "-q", "-m", "leak"], root)
+    check("the staged blob is judged, not the fixed work tree",
+          still.returncode != 0 and "guide.md:1: cites private" in still.stdout + still.stderr, still.stdout + still.stderr)
+    run(["git", "add", "docs/guide.md"], root, check=True)
+    landed = run(["git", "commit", "-q", "-m", "public guide"], root)
+    check("the fixed doc commits", landed.returncode == 0, landed.stdout + landed.stderr)
+    run(["git", "rm", "-q", "docs/guide.md"], root, check=True)
+    run(["git", "commit", "-q", "-m", "drop guide"], root, check=True)
+
+
 def repo_root_leg(tmp: Path) -> None:
     """docs/.agent holds its own .git; a cwd inside it must still resolve to the project above, not to the private repo."""
     print("\n_project: the private corpus is not a project root")
@@ -552,11 +631,13 @@ def main() -> int:
         grep = run(["git", "grep", "-q", "module-level note", "HEAD"], root)
         check("no note text reached the repository", grep.returncode != 0)
 
+        pre_commit_leak_leg(root)
         java_leg(root)
         docs_move_leg(tmp)
         docs_drift_external_leg(tmp)
         docs_drift_archive_leg(tmp)
         docs_drift_deleted_leg(tmp)
+        docs_drift_leak_leg(tmp)
         repo_root_leg(tmp)
         docs_readme_leg(tmp)
 

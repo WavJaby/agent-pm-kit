@@ -32,6 +32,9 @@ status=0
 # 2. A staged tool that does not say whether running it is safe.
 "$UV" run --no-project --quiet "$TOOLS/tool_inventory.py" --check --staged || status=1
 
+# 3. The private half leaking: a staged public doc citing docs/.agent/, or docs/.agent itself reachable by git (not ignored, tracked, gitlink).
+"$UV" run --no-project --quiet "$TOOLS/docs_drift.py" --staged --only leak --only visibility || status=1
+
 [ "$status" -eq 0 ] || echo "
 pre-commit: refusing. Nothing was changed. Fix the above, re-stage, and commit again."
 exit "$status"
