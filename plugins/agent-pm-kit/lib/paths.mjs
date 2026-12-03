@@ -27,6 +27,8 @@ export const DOCS_TABLE = Object.freeze({
   PLAN: `${PRIVATE}/plan`,
   HANDOFF: `${PRIVATE}/HANDOFF.md`,
   NOTES,
+  NOTES_INDEX: `${NOTES}/.notes-index.json`,
+  NOTES_HASHES: `${NOTES}/.notes-hashes.json`,
   PAPERS: `${PRIVATE}/papers`,
   OPT_IN: `${PRIVATE}/.project-docs`,
   DRIFT_STATE: `${PRIVATE}/.drift-state`,
@@ -57,9 +59,8 @@ export function docsPaths(root, prefix = "") {
     privateDir: path.join(docs, PRIVATE),
     handoff: path.join(docs, DOCS_TABLE.HANDOFF),
     notes,
-    // notes.py spells these names too; S0a2 moves them into _project.py, then test_parity.py covers them.
-    notesIndex: path.join(notes, ".notes-index.json"),
-    notesHashes: path.join(notes, ".notes-hashes.json"),
+    notesIndex: path.join(docs, DOCS_TABLE.NOTES_INDEX),
+    notesHashes: path.join(docs, DOCS_TABLE.NOTES_HASHES),
     optIn: path.join(docs, DOCS_TABLE.OPT_IN),
     driftState: path.join(docs, PRIVATE, `.${prefix}drift-state`),
   };
