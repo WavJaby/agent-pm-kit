@@ -225,7 +225,7 @@ def java_leg(root: Path) -> None:
     check("java markers count as pending", tool(N, "pending", cwd=root).returncode == 1)
     written = tool(N, "extract", "--write", cwd=root)
     check("java extraction writes without orphans", "0 orphaned" in written.stdout, written.stdout + written.stderr)
-    stub_path = root / "docs" / "hidden-note" / "src" / "main" / "java" / "demo" / "Thing.java"
+    stub_path = root / "docs" / NOTES / "src" / "main" / "java" / "demo" / "Thing.java"
     check("the java stub mirrors the repository with its own suffix", stub_path.is_file(), str(list((root / "docs").rglob("*"))))
     stub = stub_path.read_text(encoding="utf-8") if stub_path.is_file() else ""
     check("the stub is a signatures-only skeleton", "public void run();" in stub and "int x = 1" not in stub, stub)
@@ -485,7 +485,7 @@ def main() -> int:
               hook.is_file() and "exec" in hook.read_text() and len(hook.read_text()) < 600)
         # A fresh project has no reason to ignore a directory it has never seen, and the stub
         # tree is the agent-facing half in full -- committing it defeats the entire mechanism.
-        check("the notes tree is gitignored", "docs/hidden-note/" in
+        check("the notes tree is gitignored", f"docs/{NOTES}/" in
               (root / ".gitignore").read_text(encoding="utf-8"), out)
         check("state reports ok", "ok" in tool("git_hooks.py", cwd=root).stdout)
 
@@ -512,7 +512,7 @@ def main() -> int:
         check("extraction writes without orphans", "orphaned" in written.stdout
               and "0 orphaned" in written.stdout, written.stdout + written.stderr)
 
-        stub_dir = root / "docs" / "hidden-note" / "src" / "demo"
+        stub_dir = root / "docs" / NOTES / "src" / "demo"
         check("the tree mirrors the repository", (stub_dir / "thing.pyi").is_file(),
               str(list(root.rglob("*.pyi"))))
         stub = (stub_dir / "thing.pyi").read_text(encoding="utf-8") if (stub_dir / "thing.pyi").is_file() else ""

@@ -8,12 +8,12 @@
 """Hidden engineering notes kept beside the source as annotated, signatures-only stubs.
 
 Source comments stay for human readers: relationships, flow, architecture, purpose.
-Everything written for the agent -- experiment data, traps, measurements, "tried this, it did not work" -- lives under `docs/hidden-note/`, which is gitignored and ships nowhere.
+Everything written for the agent -- experiment data, traps, measurements, "tried this, it did not work" -- lives under `docs/.agent/hidden-note/`, which is gitignored and ships nowhere.
 
 **One core, one backend per language.** This file knows symbols, keys, digests and reports; how a language spells a definition, a doc block or a stub is a `Backend` in `_lang_<language>.py` (`_lang.py` is the contract).
 Python stubs are `.pyi` written by stubgen with docstrings as notes; Java stubs are `.java` skeletons written from a tree-sitter parse with Javadoc blocks as notes. Both parse with the same function that parses their source, so a key is the same key in either tree.
 
-**The tree mirrors the repository, not one package.** `src/resonforge/audio/buffer.py` is at `docs/hidden-note/src/resonforge/audio/buffer.pyi`, `scripts/.agent/query/run.py` at `docs/hidden-note/scripts/.agent/query/run.pyi` -- dot intact -- and `src/main/java/com/x/Foo.java` at `docs/hidden-note/src/main/java/com/x/Foo.java`.
+**The tree mirrors the repository, not one package.** `src/resonforge/audio/buffer.py` is at `docs/.agent/hidden-note/src/resonforge/audio/buffer.pyi`, `scripts/.agent/query/run.py` at `docs/.agent/hidden-note/scripts/.agent/query/run.pyi` -- dot intact -- and `src/main/java/com/x/Foo.java` at `docs/.agent/hidden-note/src/main/java/com/x/Foo.java`.
 A file's identity is its repo-relative path, dotted, and that identity is the note-key prefix in both trees.
 
 Notes are keyed by *qualified name*, never line number: a stub is regenerated freely, and a note must not follow the formatting. A symbol that disappears produces an orphan, and an orphan blocks the write -- a renamed symbol nearly always still wants its note, so re-homing it is a decision, not a cleanup.
@@ -38,10 +38,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from _lang import Backend, Cut, Symbol, backend_for, backends, source_suffixes, stub_suffixes
-from _project import code_files, repo_root
+from _project import NOTES as NOTES_REL, NOTES_HASHES, NOTES_INDEX, code_files, repo_root
 
 REPO = repo_root()
-NOTES = REPO / "docs" / "hidden-note"
+NOTES = REPO / "docs" / NOTES_REL
 BACKENDS = backends()
 SOURCE_SUFFIXES = source_suffixes()
 STUB_SUFFIXES = stub_suffixes()
@@ -563,8 +563,8 @@ def _regenerate(
     return 0
 
 
-INDEX = NOTES / ".notes-index.json"
-HASHES = NOTES / ".notes-hashes.json"
+INDEX = REPO / "docs" / NOTES_INDEX
+HASHES = REPO / "docs" / NOTES_HASHES
 
 
 def _digest(text: str) -> str:
@@ -863,7 +863,7 @@ def cmd_rehome(args: argparse.Namespace) -> int:
     """
     old, new = _stub_path(args.old), _stub_path(args.new)
 
-    # A dotted prefix names a directory in the mirror through any module under it, because the mirror's shape is the repository's and not the dotted name's -- `scripts.agent.query` is `docs/hidden-note/scripts/.agent/query`, dot restored.
+    # A dotted prefix names a directory in the mirror through any module under it, because the mirror's shape is the repository's and not the dotted name's -- `scripts.agent.query` is `docs/.agent/hidden-note/scripts/.agent/query`, dot restored.
     def _dir_of(prefix: str) -> Path:
         under = _modules(prefix)
         if not under:
