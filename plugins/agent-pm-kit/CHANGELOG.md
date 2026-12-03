@@ -5,17 +5,19 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 ## [Unreleased]
 
 ### Added
-- Per-version migrations: `migrations/<version>_<slug>.py` (state probe `pending`, `plan`, `apply` that restores on failure, `WHILE_PENDING` = what stays off until it runs) and the runner `tools/migrate.py list | plan ID|--all | apply ID|--all [--project DIR]`. The first PM session start in a project after a plugin update lists its pending migrations for the Manager to approve; later starts at the same version spawn nothing. No migration ships yet.
+- Per-version migrations: `migrations/<version>_<slug>.py` (state probe `pending`, `plan`, `apply` that restores on failure, `WHILE_PENDING` = what stays off until it runs) and the runner `tools/migrate.py list | plan ID|--all | apply ID|--all [--project DIR]`. The first PM session start in a project after a plugin update lists its pending migrations for the Manager to approve; later starts at the same version spawn nothing. First migration: `0.1.18_docs_private`.
 - project-docs tools and hooks: private paths come from one table (`_project.py`; the hooks read its JS mirror `DOCS_TABLE` in `lib/paths.mjs`; `test_parity.py` holds both equal). The private corpus is `docs/.agent/`, whose own `.git` never marks a project root; `docs/hidden-note` no longer marks one either (`docs/.agent/hidden-note` does). Notes and paper tools read `docs/.agent/hidden-note` and `docs/.agent/papers`; trees still under `docs/hidden-note` or `docs/papers` are not read. This change moves no files.
 - project-docs leak gate: `docs_drift.py` checks `leak` (a public doc citing `docs/.agent/` by path, or a section id defined only in a private doc) and `visibility` (`docs/.agent/` not gitignored, tracked, or added as a gitlink; a public doc of a non-public kind). `--staged` judges the staged blobs and exits 1 on a finding; the pre-commit gate runs it. `tools/lint_public.py` applies the same predicate to `docs/`, also with `--history`.
 - Docs history: a Stop and PreCompact hook (`hooks/docs-snap.mjs`) commits the private corpus `docs/.agent/` when `git status` shows changes; subject = session id + changed first-level names, no trailer; no-op without that repo; silent while a git lock is held (the next Stop retries).
+- Migration `0.1.18_docs_private` (project): every first-level entry of a wholly gitignored `docs/` moves into `docs/.agent/` through `docs_move` (references rewritten), then the `.gitignore` line `docs/` becomes `/docs/.agent/`, then nothing under `docs/` may be visible to git (else line and files restored), then `docs/.agent` gets its own git repo (no remote, `.gitignore` for `data/` and derived state) and a baseline commit. Refuses with nothing moved when a file under `docs/` is tracked, `docs/.agent` exists, a nested `.git` sits under `docs/`, or the `.gitignore` line has another form. Until it runs, docs hooks and tools see an empty corpus. `docs_move.move` is importable; its reference rewrite is one pass, so a rewritten span is no longer rewritten again when the new path contains the old one.
+- `tools/lint_public.py` reads the denylist from `docs/.agent/.public-denylist`.
 
 ### Fixed
 - `context_usage --state` classifies workers by their session-acct thread, else by a brief behind the T3 sender line: delegated children are listed again (each unnamed one on its own line), and the parent pick skips them.
 - History loads (no session-acct row) classify a delegated child behind its T3 sender line: delegated flag and task name, as a session-acct row does.
 
 ### Action needed
-None.
+- Projects using project-docs: run migration `0.1.18_docs_private` (offered at session start). Preview first: `migrate.py plan 0.1.18_docs_private`, then `migrate.py apply 0.1.18_docs_private`. To publish a doc afterwards: `docs_move.py --write .agent/reference/x.md:reference/x.md`, then `docs_drift.py --only leak`.
 
 ## [0.1.17] - 2026-12-03
 

@@ -59,6 +59,22 @@ const listing = (home) => [fs.readdirSync(docsDir(home)).sort(), fs.readdirSync(
 const stopRun = (run, home, extra = {}) => run(HOOK, [], { input: stopPayload(home, { cwd: path.join(home, "proj"), ...extra }) });
 const asked = (home) => JSON.parse(fs.readFileSync(path.join(home, ".agent-pm-kit", "project-docs-asked.json"), "utf8"));
 
+test("notes-stop: old layout (corpus at docs/, migration 0.1.18_docs_private pending) -> silent for the PM, no file written", () => {
+  withHome(({ home, run, write }) => {
+    write("proj/pyproject.toml", "[project]\nname = \"x\"\n");
+    write("proj/docs/HANDOFF.md", "# H\n\n## Now\n\n[gone](missing.md)\n");
+    write("proj/docs/.project-docs", "");
+    write("proj/docs/hidden-note/x.pyi", "def f(): ...\n");
+    write("proj/docs/plan/a.md", ALPHA(true));
+    const before = fs.readdirSync(docsDir(home)).sort();
+    const r = stopRun(run, home);
+    assert.equal(r.rc, 0, r.err);
+    assert.equal(r.out, "");
+    assert.deepEqual(fs.readdirSync(docsDir(home)).sort(), before);
+    assert.equal(fs.existsSync(path.join(home, ".agent-pm-kit", "project-docs-asked.json")), false);
+  });
+});
+
 test("notes-stop: not opted in -> no tool, no file in the project, never a block; the PM is offered opt-in once, a worker never", () => {
   withHome(({ home, run, write }) => {
     corpus(write, true, false);

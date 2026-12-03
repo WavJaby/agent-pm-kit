@@ -1,8 +1,8 @@
 #!/usr/bin/env python
 """Fails when a file git would publish holds personal content.
 
-Scans tracked and untracked-not-ignored files. Under docs/ it also applies the project-docs leak predicate (`_project.private_refs`, the one docs_drift uses): a public doc citing the private corpus docs/.agent/ is a hit, and so is any path under docs/.agent itself (file or gitlink). --history scans every blob of every commit reachable from REV (default HEAD): a value removed in a later commit is still published with the history a clone gets. Generic patterns only; personal words live in the untracked docs/.public-denylist (one regex per line, `#` comments, case-insensitive; --denylist FILE replaces the path), absent in a clone and in CI: the summary line says whether it was read.
-Reads: git ls-files (working tree) or git rev-list/ls-tree/cat-file (--history); docs/.public-denylist
+Scans tracked and untracked-not-ignored files. Under docs/ it also applies the project-docs leak predicate (`_project.private_refs`, the one docs_drift uses): a public doc citing the private corpus docs/.agent/ is a hit, and so is any path under docs/.agent itself (file or gitlink). --history scans every blob of every commit reachable from REV (default HEAD): a value removed in a later commit is still published with the history a clone gets. Generic patterns only; personal words live in the private docs/.agent/.public-denylist (one regex per line, `#` comments, case-insensitive; --denylist FILE replaces the path), absent in a clone and in CI: the summary line says whether it was read.
+Reads: git ls-files (working tree) or git rev-list/ls-tree/cat-file (--history); docs/.agent/.public-denylist
 Default: read-only
 """
 import argparse, os, re, shutil, subprocess, sys, tempfile
@@ -10,9 +10,9 @@ import argparse, os, re, shutil, subprocess, sys, tempfile
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 LIB = os.path.join(ROOT, "plugins", "agent-pm-kit", "skills", "project-docs", "tools")
 sys.path.insert(0, LIB)
-from _project import PRIVATE, is_private, private_refs, section_ids  # noqa: E402  one leak predicate, shared with docs_drift
+from _project import DENYLIST as DENYLIST_REL, PRIVATE, is_private, private_refs, section_ids  # noqa: E402  one leak predicate, shared with docs_drift
 
-DENYLIST = os.path.join(ROOT, "docs", ".public-denylist")
+DENYLIST = os.path.join(ROOT, "docs", *DENYLIST_REL.split("/"))
 PATTERNS = {
     "home path": re.compile(r"(?i)(?:\b[a-z]:(?:[\\/]{1,4})users|(?<![\w.])/(?:home|Users))[\\/]{1,4}(?!public\b|runner)[a-z0-9_][\w.-]*"),
     "email": re.compile(r"(?i)\b[\w.+-]+@(?!example\.)[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}\b"),
@@ -208,7 +208,7 @@ def selftest():
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--history", nargs="?", const="HEAD", metavar="REV", help="scan every commit reachable from REV (default HEAD) instead of the working tree")
-    ap.add_argument("--denylist", default=DENYLIST, metavar="FILE", help="personal patterns (default docs/.public-denylist)")
+    ap.add_argument("--denylist", default=DENYLIST, metavar="FILE", help="personal patterns (default docs/.agent/.public-denylist)")
     ap.add_argument("--selftest", action="store_true", help="check --history against throwaway repos")
     a = ap.parse_args()
     if a.selftest:
