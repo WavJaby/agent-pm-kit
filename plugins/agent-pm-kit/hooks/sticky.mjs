@@ -27,6 +27,7 @@ export function isBrief(prompt) {
 
 // T3 sender line that Codex keeps in a delegated first prompt: `[T3 Code: the agent in T3 thread "<id>" sent this message, not the user.]`.
 // Only that one leading line goes; callers apply isBrief to the result. Claude's role() does not strip it (unchanged).
+// Same text as quota_parse_codex.T3_SENDER_RE (the one Python copy); tests/test_parity.py holds them equal.
 const SENDER_LINE = /^\s*\[T3 Code: the agent in T3 thread "[^"\n]*" sent this message, not the user\.\]\r?\n/;
 export function stripSenderHeader(text) {
   return text.replace(SENDER_LINE, "");

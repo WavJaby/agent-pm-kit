@@ -9,6 +9,7 @@ None.
 
 ### Fixed
 - `context_usage --state` classifies workers by their session-acct thread, else by a brief behind the T3 sender line: delegated children are listed again (each unnamed one on its own line), and the parent pick skips them.
+- History loads (no session-acct row) classify a delegated child behind its T3 sender line: delegated flag and task name, as a session-acct row does.
 
 ### Action needed
 None.
