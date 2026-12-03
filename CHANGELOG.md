@@ -2,6 +2,15 @@
 
 Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a Changelog. `Action needed` lists what a user must do after updating; the session-start notice relays those items to the PM.
 
+## [Unreleased]
+
+### Fixed
+- Migrations keyed a session started inside `docs/.agent` by that directory, not the project: one root walk (`findRoot` in `lib/paths.mjs`) serves project-docs and migrations, both skipping `docs/.agent`. A project may see its migration notice once more.
+- docs-snap: a stale git lock (`index.lock`, `refs/heads/<branch>.lock`) stopped docs commits silently; now one hook-errors row per session names the lock (never removed).
+- notes-stop: in a git worktree (`.git` is a file) the Stop gate check was skipped; it now reads the common git dir.
+- docs_drift orphan check no longer flags `docs/.agent/README.md` (the private corpus's top index).
+- Install report: an account name that is a common word (`user`) masked that word everywhere; the name is now masked only as a path segment or identity value.
+
 ## [0.1.18] - 2026-12-04
 
 ### Added
