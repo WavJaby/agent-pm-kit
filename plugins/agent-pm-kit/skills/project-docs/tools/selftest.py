@@ -375,6 +375,23 @@ def docs_drift_archive_leg(tmp: Path) -> None:
     check("a live link into an archive document still resolves", "links to `archive/old.md`" not in text, text)
 
 
+def docs_drift_orphan_leg(tmp: Path) -> None:
+    """A corpus-root README (docs/README.md, docs/.agent/README.md) is never an orphan; another unnamed document still is."""
+    print("\ndocs_drift: root indexes are not orphans")
+    root = tmp / "orphan-proj"
+    (root / "docs" / ".agent").mkdir(parents=True)
+    (root / "pyproject.toml").write_text('[project]\nname = "orphan"\n', encoding="utf-8")
+    (root / "docs" / "README.md").write_text("# Public index\n", encoding="utf-8")
+    (root / "docs" / ".agent" / "README.md").write_text("# Private index\n", encoding="utf-8")
+    (root / "docs" / ".agent" / "lone.md").write_text("# Nothing names this\n", encoding="utf-8")
+    p = tool("docs_drift.py", "--only", "orphan", cwd=root)
+    text = p.stdout + p.stderr
+    # The control: the unnamed document is reported, so the silence on the two indexes is the exemption, not a check that did not run.
+    check("an unnamed private document is still an orphan", "  .agent/lone.md: nothing in docs" in text, text)
+    check("the private corpus's top README is not an orphan", "  .agent/README.md:" not in text, text)
+    check("the public top README is not an orphan", "  README.md:" not in text, text)
+
+
 def docs_drift_deleted_leg(tmp: Path) -> None:
     """A live doc naming a path gone now but in git history is reported, with the rename; a never-existing path and a closed doc are not."""
     print("\ndocs_drift: deleted paths")
@@ -749,6 +766,7 @@ def main() -> int:
         docs_move_leg(tmp)
         docs_drift_external_leg(tmp)
         docs_drift_archive_leg(tmp)
+        docs_drift_orphan_leg(tmp)
         docs_drift_deleted_leg(tmp)
         docs_drift_leak_leg(tmp)
         repo_root_leg(tmp)

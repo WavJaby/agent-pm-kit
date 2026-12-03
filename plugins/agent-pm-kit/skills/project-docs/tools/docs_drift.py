@@ -267,7 +267,8 @@ def check_orphans(inbound: dict[str, set[str]], named_dirs: set[str]) -> list[st
         rel = path.relative_to(DOCS).as_posix()
         if inbound.get(rel) or is_unmanaged(rel):
             continue
-        if path.name == "README.md" and (posixpath.dirname(rel) in named_dirs or not posixpath.dirname(rel)):
+        # Corpus-root indexes are reached by being the root: docs/README.md, and docs/.agent/README.md (the private corpus's top index).
+        if path.name == "README.md" and (posixpath.dirname(rel) in named_dirs or posixpath.dirname(rel) in ("", PRIVATE)):
             continue
         out.append(f"{rel}: nothing in docs, scripts or CLAUDE.md names it")
     return out
