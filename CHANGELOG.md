@@ -5,7 +5,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 ## [Unreleased]
 
 ### Added
-- project-docs tools: private paths come from one table (`_project.py`). The private corpus is `docs/.agent/`, whose own `.git` never marks a project root; `docs/hidden-note` no longer marks one either (`docs/.agent/hidden-note` does). This change moves no files.
+- project-docs tools and hooks: private paths come from one table (`_project.py`; the hooks read its JS mirror `DOCS_TABLE` in `lib/paths.mjs`; `test_parity.py` holds both equal). The private corpus is `docs/.agent/`, whose own `.git` never marks a project root; `docs/hidden-note` no longer marks one either (`docs/.agent/hidden-note` does). This change moves no files.
 
 ### Fixed
 - `context_usage --state` classifies workers by their session-acct thread, else by a brief behind the T3 sender line: delegated children are listed again (each unnamed one on its own line), and the parent pick skips them.

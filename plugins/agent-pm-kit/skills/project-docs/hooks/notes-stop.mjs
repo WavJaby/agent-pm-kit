@@ -23,7 +23,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runTool } from "../../../lib/run-tool.mjs"; // uv from tools.json or PATH, the one way node starts a Python tool
 import { PM, role } from "../../../hooks/sticky.mjs"; // PM | Worker: the opt-in offer is the PM's
-import { stateRoot } from "../../../lib/paths.mjs";
+import { DOCS_TABLE, docsPaths, projectRoot, stateRoot } from "../../../lib/paths.mjs";
 import { hookError } from "../../../lib/hook-errors.mjs";
 import { findHandoff, nowSection } from "../../../hooks/handoff-state.mjs"; // own identity: `Owner:` line in HANDOFF ## Now
 
@@ -38,22 +38,7 @@ const DRIFT_PY = join(TOOLS, "docs_drift.py");
 const DRIFT_CHECKS = ["dangling", "orphan", "uncovered", "paper-source", "duplicate-id",
                       "stale-date", "index-vs-file"];
 
-// Same marker list, same order, as notes.py's ROOT_MARKERS -- all three walkers have to agree
-// on where a project starts or a file resolves to notes in one place and not the other. Git is
-// the weakest marker, not a requirement: a non-git checkout holding the notes tree is a
-// hidden-notes project and used to be refused outright.
-const ROOT_MARKERS = ["docs/hidden-note", "pyproject.toml", ".git"];
-
-function repoRoot(from) {
-  let dir = resolve(from);
-  for (let i = 0; i < 40; i++) {
-    if (ROOT_MARKERS.some((m) => existsSync(join(dir, ...m.split("/"))))) return dir;
-    const up = dirname(dir);
-    if (up === dir) return null;
-    dir = up;
-  }
-  return null;
-}
+// Project root and its markers: lib/paths.mjs (projectRoot, DOCS_TABLE.ROOT_MARKERS), the same walk as _project.repo_root.
 
 // A plain substring sweep, ahead of `uv run`. Turns where nobody wrote a marker are the
 // overwhelming majority, and this is the difference between paying ~1.4s of uv startup on
@@ -73,7 +58,7 @@ function repoRoot(from) {
 // about which files are annotatable is how a marker gets written in a place nothing sweeps.
 // Subtractive by design -- no tree is named, because naming `src/` is what made the agent
 // tooling invisible. `docs/` is pruned because the notes tree lives inside it.
-const DOT_DIRS_KEPT = new Set([".agent"]);
+const DOT_DIRS_KEPT = new Set([DOCS_TABLE.PRIVATE]);
 const PRUNED = new Set(["__pycache__", "docs"]);
 // One entry per language backend in tools/_lang.py -- the hooks cannot import it, so this list is repeated here and in notes-context.mjs and has to stay the same.
 const SOURCE_SUFFIXES = [".py", ".java"];
@@ -176,7 +161,7 @@ function markedFiles(root) {
 // costs a few file reads instead of starting Python. Only a file whose bytes moved is worth
 // the precise per-symbol comparison, and only annotated files are looked at at all.
 function annotatedFilesMoved(root) {
-  const p = join(root, "docs", "hidden-note", ".notes-hashes.json");
+  const p = docsPaths(root).notesHashes;
   if (!existsSync(p)) return false;
   const { files = {} } = JSON.parse(readFileSync(p, "utf8"));
   return Object.entries(files).some(([rel, digest]) => {
@@ -203,7 +188,7 @@ function say(message) {
 // turnKey: guard identity; default is Claude's prompt_id || session_id. statePrefix: basename prefix
 // for hook-owned stamps ("" = Claude names; "codex-" -> .codex-notes-stop-state, .codex-drift-state).
 export function notesStop(ev, { turnKey, statePrefix = "" } = {}) {
-  const root = repoRoot(ev?.cwd || process.cwd());
+  const root = projectRoot(ev?.cwd || process.cwd());
   if (!root) return undefined;
   const ctx = { key: turnKey ?? (ev?.prompt_id || ev?.session_id || ""), prefix: statePrefix };
   // Notes first: they are the half that can lose data. A drift finding is recomputed from the
@@ -227,7 +212,7 @@ export function notesStop(ev, { turnKey, statePrefix = "" } = {}) {
 //
 // ! do not defer indefinitely. A marker sits in a human-facing doc block (docstring, Javadoc) and is one `--no-verify` from shipping. A session is fine; a month is not.
 function notesCheck(root, ev, ctx) {
-  if (!existsSync(join(root, "docs", "hidden-note"))) return undefined;
+  if (!existsSync(docsPaths(root).notes)) return undefined;
 
   // Drift in notes that already exist is the half that loses data, so it still blocks, and it
   // goes first: only one JSON object may reach stdout, and a stranded stub outranks a
@@ -269,7 +254,7 @@ function notesCheck(root, ev, ctx) {
 // readmes (optional out-param): every docs/**/README.md seen, for regenerateIndexes.
 function docsFingerprint(root, readmes = []) {
   const parts = [];
-  const stack = [join(root, "docs")];
+  const stack = [docsPaths(root).docs];
   while (stack.length) {
     const dir = stack.pop();
     let entries;
@@ -281,7 +266,7 @@ function docsFingerprint(root, readmes = []) {
     for (const e of entries) {
       const p = join(dir, e.name);
       if (e.isDirectory()) {
-        if (e.name !== "src" && !e.name.startsWith(".")) stack.push(p);
+        if (e.name !== "src" && (!e.name.startsWith(".") || e.name === DOCS_TABLE.PRIVATE)) stack.push(p); // docs/.agent is corpus too; other dot-dirs (.git) are not
       } else if (e.name.endsWith(".md")) {
         const s = statSync(p);
         parts.push(`${p}:${s.size}:${s.mtimeMs}`);
@@ -321,17 +306,25 @@ function regenerateIndexes(root, readmes) {
   return `${r.stdout || ""}`.split("\n").map((l) => l.match(/^ {2}(\S+README\.md|README\.md)\s+\d+ row/)?.[1]).filter(Boolean);
 }
 
-// Opt-in marker: the drift half runs only where `docs/.project-docs` exists. The hook never writes it (the manager's decision, made by
+// Opt-in marker: the drift half runs only where `docs/.agent/.project-docs` exists. The hook never writes it (the manager's decision, made by
 // creating it); one stat decides, so a project that did not opt in gets no uv start and no file. Whether it is committed is the project's choice.
 // Not docs/.drift-state (machine state, rewritten every docs change: unfit to commit) nor a CLAUDE.md field (often local, prose to parse).
-export const OPT_IN = ".project-docs";
 // Projects already offered the opt-in, keyed by repo root; in the plugin state root, never in the project.
 const askedFile = () => join(stateRoot(), "project-docs-asked.json");
-const offerText = "project-docs: this project's docs/ has Markdown files but has not opted into project-docs drift checks, so none run here. "
-  + `The manager decides: to opt in, create docs/${OPT_IN} (skill project-docs "Adopting an existing project"). This offer is made once per project.`;
+const offerText = "project-docs: this project's docs/.agent/ has Markdown files but has not opted into project-docs drift checks, so none run here. "
+  + `The manager decides: to opt in, create docs/${DOCS_TABLE.OPT_IN} (skill project-docs "Adopting an existing project"). This offer is made once per project.`;
 const pmSession = (ev) => role(ev ?? {}) === PM;
 
-// One PM notice per project that has docs/*.md and no marker; workers neither get nor use it up. Cheapest test first.
+// The offer keys on the private corpus's own markdown (docs/.agent/*.md): public docs alone never ask for the private checks.
+function hasPrivateMd(root) {
+  try {
+    return readdirSync(docsPaths(root).privateDir).some((n) => n.endsWith(".md"));
+  } catch {
+    return false;
+  }
+}
+
+// One PM notice per project that has docs/.agent/*.md and no marker; workers neither get nor use it up. Cheapest test first.
 function offerOptIn(root, ev) {
   if (!pmSession(ev)) return undefined;
   let asked = {};
@@ -340,20 +333,20 @@ function offerOptIn(root, ev) {
   } catch {
     /* absent or unreadable: nothing asked yet */
   }
-  if (asked[root] || !docsFingerprint(root)) return undefined;
+  if (asked[root] || !hasPrivateMd(root)) return undefined;
   mkdirSync(stateRoot(), { recursive: true });
   writeFileSync(askedFile(), JSON.stringify({ ...asked, [root]: new Date().toISOString().slice(0, 10) }));
   return tell(offerText);
 }
 
 function driftCheck(root, ev, ctx) {
-  if (!existsSync(join(root, "docs"))) return undefined;
-  if (!existsSync(join(root, "docs", OPT_IN))) return offerOptIn(root, ev);
+  if (!existsSync(docsPaths(root).docs)) return undefined;
+  if (!existsSync(docsPaths(root).optIn)) return offerOptIn(root, ev);
   const readmes = [];
   let fingerprint = docsFingerprint(root, readmes);
   if (!fingerprint) return undefined;
 
-  const statePath = join(root, "docs", `.${ctx.prefix}drift-state`);
+  const statePath = docsPaths(root, ctx.prefix).driftState;
   let state = { fingerprint: "", baseline: [] };
   try {
     if (existsSync(statePath)) state = JSON.parse(readFileSync(statePath, "utf8"));
@@ -389,13 +382,13 @@ function driftCheck(root, ev, ctx) {
   // docs_drift.py is read-only and rebuilds the whole set from the corpus.
   // Area ownership: a finding in an area another session owns is that session's to fix -> warn, never block this Stop.
   // ! read the areas before the baseline write: a read that throws after it leaves the fresh findings baselined, never reported.
-  const areas = parseAreas(readFileSync(join(root, "docs", OPT_IN), "utf8"));
+  const areas = parseAreas(readFileSync(docsPaths(root).optIn, "utf8"));
   writeFileSync(statePath, JSON.stringify({ fingerprint, baseline: findings }));
   const me = ownerOf(ev?.cwd ?? root);
   const theirs = fresh.filter((f) => { const o = areaOwner(areas, findingPath(f)); return o && o !== me; });
   const mine = fresh.filter((f) => !theirs.includes(f));
   const warned = theirs.length
-    ? say(`project-docs: ${theirs.length} new drift finding(s) in areas another session owns (docs/${OPT_IN}); not blocking, tell their owner.\n\n${theirs.join("\n")}`)
+    ? say(`project-docs: ${theirs.length} new drift finding(s) in areas another session owns (docs/${DOCS_TABLE.OPT_IN}); not blocking, tell their owner.\n\n${theirs.join("\n")}`)
     : undefined;
   if (!mine.length) return warned ?? rewrote;
   const report = mine.join("\n");
@@ -445,9 +438,10 @@ const MAX_BLOCKS = 3;
 function blockOnce(root, key, reason, ev, ctx) {
   const prompt = ctx.key;
   // One guard for both halves -- that is what "one block channel" means, and it is why the
-  // count caps at MAX_BLOCKS total rather than MAX_BLOCKS each. `docs/hidden-note` when the project
-  // has a notes tree, `docs/` when it only has a corpus.
-  const home = existsSync(join(root, "docs", "hidden-note")) ? join(root, "docs", "hidden-note") : join(root, "docs");
+  // count caps at MAX_BLOCKS total rather than MAX_BLOCKS each. `docs/.agent/hidden-note` when the project
+  // has a notes tree, `docs/.agent/` when it only has a corpus.
+  const dp = docsPaths(root);
+  const home = existsSync(dp.notes) ? dp.notes : dp.privateDir;
   const stamp = join(home, `.${ctx.prefix}notes-stop-state`);
   let state = { prompt: "", count: 0, key: "" };
   try {
