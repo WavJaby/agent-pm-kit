@@ -2,7 +2,7 @@
 
 Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a Changelog. `Action needed` lists what a user must do after updating; the session-start notice relays those items to the PM.
 
-## [Unreleased]
+## [0.1.18] - 2026-12-04
 
 ### Added
 - Per-version migrations: `migrations/<version>_<slug>.py` (state probe `pending`, `plan`, `apply` that restores on failure, `WHILE_PENDING` = what stays off until it runs) and the runner `tools/migrate.py list [--record] | plan ID|--all | apply ID|--all [--project DIR]`. The first PM session start in a project after a plugin update starts `migrate.py list --record` in the background (session start never waits on Python); the PM's next prompt or session start lists the pending migrations once for the Manager to approve; later starts at the same version spawn nothing. First migration: `0.1.18_docs_private`.
@@ -11,6 +11,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - Docs history: a Stop and PreCompact hook (`hooks/docs-snap.mjs`) commits the private corpus `docs/.agent/` when `git status` shows changes; subject = session id + changed first-level names, no trailer; no-op without that repo; silent while a git lock is held (the next Stop retries).
 - Migration `0.1.18_docs_private` (project): every first-level entry of a wholly gitignored `docs/` moves into `docs/.agent/` through `docs_move` (references rewritten), then the `.gitignore` line `docs/` becomes `/docs/.agent/`, then nothing under `docs/` may be visible to git (else line and files restored), then `docs/.agent` gets its own git repo (no remote, `.gitignore` for `data/` and derived state) and a baseline commit. Refuses with nothing moved when a file under `docs/` is tracked, `docs/.agent` exists, a nested `.git` sits under `docs/`, or the `.gitignore` line has another form. Until it runs, docs hooks and tools see an empty corpus. `docs_move.move` is importable.
 - `tools/lint_public.py` reads the denylist from `docs/.agent/.public-denylist`.
+- Setup: the install report's `## Other tools` names the enabled plugins and skill dirs of the config dir, followed by the agent's `Possible conflicts` view (marked as judgment); outside T3 Code, setup names what stays off from the one `Cannot:` list in `claude-code.md`. Step 7 lists pending migrations and applies each only on a yes.
 
 ### Fixed
 - `docs_move` (and migration `0.1.18_docs_private` through it) rewrote tokens that were not citations: a prefix match without a segment boundary (`references/x.md` for a moved `reference`), bare words (`plan`), branch names, another repo's paths inside `kind: archive` copies -- 234 corrupted lines on one corpus. A token is now resolved before the move as `docs_drift` does (relative, docs-relative, root-relative) and rewritten only when it names an existing path and no longer resolves to that path's new place; the form it was written in is kept, a backticked single segment is never a citation, archive docs change only for targets that move, and line endings are kept. Several pairs in one call are one move; the migration moves every entry in one call, so links between entries stay as written (same corpus: 29 lines, all real citations).
