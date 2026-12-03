@@ -20,7 +20,7 @@ The rest were added because they *do* decay, and storing them as prose is what l
   hardcoded word list. That check saw **45%** of rows; the row `CLAUDE.md` calls the next step
   ("**P0, the next step**") was invisible to it. The vocabulary is borrowed rather than
   invented: STALE's CUPMem adjudicates every write into {KEEP, STALE, REPLACE, UNKNOWN} and
-  measured 8.7% -> 68.0% doing so (`docs/papers/stale-memory_2605.06527`).
+  measured 8.7% -> 68.0% doing so (`docs/.agent/papers/stale-memory_2605.06527`).
 - `measured` -- the validity window of a number: when, on what host, on what build. Four
   entries had lost it, and **every missing qualifier was still sitting in the source
   document**: it is dropped at extraction, because the scope reads as context belonging to the

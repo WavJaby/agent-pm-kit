@@ -30,7 +30,7 @@ import re
 import sys
 from pathlib import Path
 
-from _project import FRONTMATTER, repo_root
+from _project import FRONTMATTER, is_private, is_unmanaged, repo_root
 
 ROOT = repo_root()
 DOCS = ROOT / "docs"
@@ -51,8 +51,15 @@ def _sort_key(name: str) -> tuple:
     return (0, m.group(1), int(m.group(2)), m.group(3)) if m else (1, name, 0, "")
 
 
+def _lists(sub: Path, parent: str) -> bool:
+    """A subdirectory a listing names: same half as its parent (the public root never names .agent), no unmanaged or dot dirs."""
+    rel = sub.relative_to(DOCS).as_posix()
+    return sub.is_dir() and not sub.name.startswith(".") and not is_unmanaged(rel) and is_private(rel) == is_private(parent)
+
+
 def render(directory: Path) -> str | None:
     rows = []
+    parent = directory.relative_to(DOCS).as_posix()
     for child in sorted(directory.glob("*.md"), key=lambda p: _sort_key(p.name)):
         if child.name == "README.md":
             continue
@@ -60,8 +67,7 @@ def render(directory: Path) -> str | None:
         # Listed either way. A child with no frontmatter is a gap someone has to fill, and
         # leaving it out of the table would hide exactly the document nobody has classified.
         rows.append((child.name, f.get("kind", "**?**"), f.get("one_line", "**no frontmatter**")))
-    for sub in sorted(d for d in directory.iterdir()
-                      if d.is_dir() and d.name not in {"reports", "hidden-note"}):
+    for sub in sorted(d for d in directory.iterdir() if _lists(d, parent)):
         entry = sub / "README.md"
         f = _fields(entry) if entry.exists() else {}
         rows.append((f"{sub.name}/", f.get("kind", "—"), f.get("one_line", "")))

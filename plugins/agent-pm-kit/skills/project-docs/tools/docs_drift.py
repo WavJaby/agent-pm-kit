@@ -36,13 +36,17 @@ from collections import defaultdict
 from pathlib import Path
 
 from _project import (
+    EXTERNAL_ROOTS as EXTERNAL_ROOTS_REL,
     FRONTMATTER,
     HEADING_DECOR,
     HEADING_HASHES,
     MD_HREF,
     MD_MENTION,
+    PAPERS,
+    PLAN,
     SECTION_ID_BODY,
     SECTION_ID_END,
+    is_unmanaged,
     package_root,
     repo_root,
 )
@@ -53,10 +57,10 @@ SRC = package_root(ROOT)
 
 # The indexes that claim to describe other documents. Both are hand-maintained today; the whole
 # point of the gate is that this is exactly the state that rots.
-INDEXES = (DOCS / "README.md", DOCS / "plan" / "README.md")
+INDEXES = (DOCS / "README.md", DOCS / PLAN / "README.md")
 
 # Declared, not derived: the directories outside the corpus that a name may resolve under (see `_external_roots`).
-EXTERNAL_ROOTS = DOCS / ".external-roots"
+EXTERNAL_ROOTS = DOCS / EXTERNAL_ROOTS_REL
 
 ISO_DATE = re.compile(r"\b(20\d{2}-\d{2}-\d{2})\b")
 HEADER_DATE = re.compile(r"^(?:Updated|Written|Measured|Opened|Decided|Read):\s*(20\d{2}-\d{2}-\d{2})", re.M)
@@ -98,7 +102,7 @@ def _walk(root: Path, suffixes: tuple[str, ...] | None = None) -> tuple[list[Pat
     files: list[Path] = []
     dirs_seen: list[Path] = []
     for here, dirs, names in os.walk(root, onerror=lambda error: None):
-        dirs[:] = [d for d in dirs if d not in {".venv", ".uv-cache"}]
+        dirs[:] = [d for d in dirs if d not in {".venv", ".uv-cache", ".git"}]  # .git: docs/.agent's own repo, never a document
         dirs_seen += [Path(here, d) for d in dirs]
         files += [Path(here, n) for n in names if suffixes is None or n.endswith(suffixes)]
     return sorted(files), sorted(dirs_seen)
@@ -110,8 +114,11 @@ def _docs() -> list[Path]:
 
 
 def _is_paper_source(path: Path) -> bool:
-    parts = path.relative_to(DOCS).parts
-    return len(parts) > 3 and parts[0] == "papers" and parts[2] == "source"
+    rel = path.relative_to(DOCS).as_posix()
+    if not rel.startswith(PAPERS + "/"):
+        return False
+    parts = rel[len(PAPERS) + 1:].split("/")  # <paper>/source/<file>
+    return len(parts) > 2 and parts[1] == "source"
 
 
 def _text(path: Path) -> str:
@@ -253,7 +260,7 @@ def check_orphans(inbound: dict[str, set[str]], named_dirs: set[str]) -> list[st
     out = []
     for path in _docs():
         rel = path.relative_to(DOCS).as_posix()
-        if inbound.get(rel) or rel.split("/")[0] in UNMANAGED:
+        if inbound.get(rel) or is_unmanaged(rel):
             continue
         if path.name == "README.md" and (posixpath.dirname(rel) in named_dirs or not posixpath.dirname(rel)):
             continue
@@ -262,7 +269,7 @@ def check_orphans(inbound: dict[str, set[str]], named_dirs: set[str]) -> list[st
 
 
 def _external_roots(flags: list[str]) -> list[tuple[str, Path]]:
-    """(as written, resolved) per external root: the lines of docs/.external-roots, then --external-root.
+    """(as written, resolved) per external root: the lines of docs/.agent/.external-roots, then --external-root.
 
     A root is a directory outside the corpus that a name may resolve under, root-relative. A relative
     entry is from the project root; an absolute one (drive or UNC) replaces it, as pathlib joins do.
@@ -424,13 +431,6 @@ def check_deleted_paths(paths: list[Path], external: list[tuple[str, Path]]) -> 
     return sorted(out)
 
 
-# Not documents: a paper's own LaTeX, machine output, and the hidden-notes stub tree all live
-# under docs/ and none of them is prose anyone maintains here. Excluding them is a decision, not
-# an accident of file extension -- before this they were simply never matched, which is the
-# same result reached by not thinking about it.
-UNMANAGED = ("reports", "hidden-note")
-
-
 def check_paper_source(paths: list[Path]) -> list[str]:
     """A `kind: paper-study` directory holding no copy of the paper it studies.
 
@@ -471,7 +471,7 @@ def check_uncovered(paths: list[Path]) -> list[str]:
     out = []
     for path in paths:
         rel = path.relative_to(DOCS).as_posix()
-        if path.name == "README.md" or rel.split("/")[0] in UNMANAGED:
+        if path.name == "README.md" or is_unmanaged(rel):
             continue
         readme = path.parent / "README.md"
         if not readme.exists():
@@ -613,7 +613,7 @@ def main() -> int:
                              "path dependency (repeatable; relative to the project root)")
     parser.add_argument("--external-root", action="append", default=[], metavar="DIR",
                         help="directory outside the corpus that a name may resolve under, root-relative, e.g. "
-                             "`project-docs/SKILL.md` (repeatable; added to docs/.external-roots; relative to "
+                             "`project-docs/SKILL.md` (repeatable; added to docs/.agent/.external-roots; relative to"
                              "the project root)")
     args = parser.parse_args()
 
