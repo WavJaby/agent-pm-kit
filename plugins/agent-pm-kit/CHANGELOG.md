@@ -5,6 +5,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 ## [Unreleased]
 
 ### Added
+- Per-version migrations: `migrations/<version>_<slug>.py` (state probe `pending`, `plan`, `apply` that restores on failure, `WHILE_PENDING` = what stays off until it runs) and the runner `tools/migrate.py list | plan ID|--all | apply ID|--all [--project DIR]`. The first PM session start in a project after a plugin update lists its pending migrations for the Manager to approve; later starts at the same version spawn nothing. No migration ships yet.
 - project-docs tools: private paths come from one table (`_project.py`). The private corpus is `docs/.agent/`, whose own `.git` never marks a project root; `docs/hidden-note` no longer marks one either (`docs/.agent/hidden-note` does). This change moves no files.
 
 ### Fixed

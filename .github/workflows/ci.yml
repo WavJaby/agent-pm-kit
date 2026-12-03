@@ -47,6 +47,7 @@ jobs:
       - run: python plugins/agent-pm-kit/tests/test_route_log.py  # routing log rows, attempts, audit, Kind: line, --by-task kind; temp state only
       - run: uv run plugins/agent-pm-kit/tests/test_quota_fit_hour.py  # quota_fit --by-hour: hour factor with mix held fixed, synthetic known effects
       - run: uv run plugins/agent-pm-kit/tests/test_route.py  # routing model: prior, MAP + Laplace, chains, ties, gates, CLI; numpy via its PEP 723 header; temp state only
+      - run: python plugins/agent-pm-kit/tests/test_migrate.py  # migration runner on fixture registries; temp HOME and projects only
       - run: python plugins/agent-pm-kit/tests/test_lease.py  # shared-resource lease: take, renew, expiry, release; temp dir only
       - run: python plugins/agent-pm-kit/tests/test_benchmarks.py  # routing priors: shipped-file rules, local merge, check CLI; temp state only
       - run: python tools/bench_refresh.py check  # routing priors: schema, licence, D3 exclusion, price coverage, staleness warning
