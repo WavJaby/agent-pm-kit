@@ -32,6 +32,12 @@ def write_transcript(path, tokens, mtime, prompt="plan the release"):
     os.utime(path, (mtime, mtime))
 
 
+def compact_row(t, sidechain=False):
+    """A compact_boundary record stamped at epoch t (what Claude Code appends on /compact)."""
+    return {"type": "system", "subtype": "compact_boundary", "isSidechain": sidechain, "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(t)) + ".000Z",
+            "compactMetadata": {"trigger": "manual", "preTokens": 90_000, "postTokens": 9_000}}
+
+
 def write_settings(cfg, window):
     os.makedirs(cfg, exist_ok=True)
     with open(os.path.join(cfg, ".claude.json"), "w", encoding="utf-8") as f:  # what makes a ~/.claude-* sibling a config dir (lib/account.mjs candidates)
@@ -73,13 +79,16 @@ class ConfigDirs(unittest.TestCase):
             os.rmdir(link) if os.name == "nt" else os.unlink(link)
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    def ctx(self, *args, cfg_env=None, extra={}):
+    def run_ctx(self, *args, cfg_env=None, extra={}):
         env = {k: v for k, v in os.environ.items() if k not in ("CLAUDE_CONFIG_DIR", "T3CODE_THREAD_ID")}
         env.update(HOME=self.home, USERPROFILE=self.home)
         if cfg_env:
             env["CLAUDE_CONFIG_DIR"] = cfg_env
         env.update(extra)
-        r = subprocess.run([sys.executable, CTX, "--cwd", self.cwd, *args], env=env, capture_output=True, text=True, encoding="utf-8")
+        return subprocess.run([sys.executable, CTX, "--cwd", self.cwd, *args], env=env, capture_output=True, text=True, encoding="utf-8")
+
+    def ctx(self, *args, cfg_env=None, extra={}):
+        r = self.run_ctx(*args, cfg_env=cfg_env, extra=extra)
         self.assertEqual(r.returncode, 0, r.stderr)
         return r.stdout
 
@@ -120,14 +129,14 @@ class ConfigDirs(unittest.TestCase):
     def test_t3_pm_session_gets_self_compact_text_unless_setup_said_no(self):
         write_transcript(os.path.join(self.dir_a, "projects", self.key, C + ".jsonl"), 1_000_000, time.time() - 60)  # above every shipped stop band
         stop = lambda **e: self.ctx("--state", "--session", C, extra=e).splitlines()[0]
-        self.assertIn("ask for /compact", stop())
+        self.assertIn("ask the manager for /compact or an extension", stop())
         self.assertIn("t3_thread_send mode queue", stop(T3CODE_THREAD_ID="0e69b4ff-1111-4222-8333-444455556666"))
-        self.assertIn("ask for /compact", stop(T3CODE_THREAD_ID="thread:delegated-task:x"))  # a worker thread is no PM session
+        self.assertIn("ask the manager for /compact or an extension", stop(T3CODE_THREAD_ID="thread:delegated-task:x"))  # a worker thread is no PM session
         state = os.path.join(self.home, ".agent-pm-kit")
         os.makedirs(state, exist_ok=True)
         with open(os.path.join(state, "setup.json"), "w", encoding="utf-8") as f:
             json.dump({"t3": False}, f)
-        self.assertIn("ask for /compact", stop(T3CODE_THREAD_ID="0e69b4ff-1111-4222-8333-444455556666"))
+        self.assertIn("ask the manager for /compact or an extension", stop(T3CODE_THREAD_ID="0e69b4ff-1111-4222-8333-444455556666"))
 
     def test_parent_line_matches_pace_regex(self):
         line = self.ctx("--state", "--session", A).splitlines()[0]
@@ -164,6 +173,58 @@ class ConfigDirs(unittest.TestCase):
         self.assertIn("child rel-notes active", out)  # sender line + brief -> child
         self.assertEqual(out.count("child ? active"), 2)  # two delegated children with no Task: line -> one line each
 
+    # --extend: the manager's yes for one PM session; the state file lives under the temp HOME
+    def a_path(self):
+        return os.path.join(self.dir_a, "projects", self.key, A + ".jsonl")
+
+    def extend_state(self):
+        with open(os.path.join(self.home, ".agent-pm-kit", "context-extend.json"), encoding="utf-8") as f:
+            return json.load(f)
+
+    def test_extend_quiet_below_k_then_stop_text_t3_and_not(self):
+        self.assertEqual(len(self.ctx("--extend", "100", "--session", A).splitlines()), 1)  # one confirmation line
+        line = self.ctx("--state", "--session", A).splitlines()[0]  # A is at 90K
+        self.assertEqual(PACE_RE.search(line).group(2), "normal (extended to 100K by the manager)")
+        write_transcript(self.a_path(), 120_000, time.time() - 60)  # the session grows past K
+        stop = "finish the current handoff Now write, then ask the manager for /compact or an extension (manager away: auto-compact takes it)"
+        self.assertIn(f"band: 100K: extension 100K reached: {stop}", self.ctx("--state", "--session", A).splitlines()[0])
+        t3 = self.ctx("--state", "--session", A, extra={"T3CODE_THREAD_ID": "0e69b4ff-1111-4222-8333-444455556666"}).splitlines()[0]
+        self.assertIn("band: 100K: extension 100K reached: finish the current handoff Now write, then queue /compact + a continuation line to this thread", t3)
+        self.assertIn("unless the manager extends", t3)
+
+    def test_extend_refused_at_or_below_current_context_and_for_a_bad_k(self):
+        for k in ("90", "0", "x"):  # A is at 90K: 90 is not above it; 0 and x are no K
+            r = self.run_ctx("--extend", k, "--session", A)
+            self.assertEqual(r.returncode, 2, k)
+            self.assertEqual(len(r.stderr.splitlines()), 1, r.stderr)
+        self.assertFalse(os.path.exists(os.path.join(self.home, ".agent-pm-kit", "context-extend.json")))  # a refusal writes nothing
+
+    def test_extend_off_clears_and_default_session_is_the_one_state_names(self):
+        self.assertIn("bbbbbbbb", self.ctx("--extend", "200"))  # no --session: B, the newest PM transcript (120K)
+        self.assertEqual(list(self.extend_state()), [B])
+        self.ctx("--extend", "off", "--session", B)
+        self.assertEqual(self.extend_state(), {})
+        self.assertTrue(self.ctx("--state", "--session", B).splitlines()[0].endswith("band: normal"))
+
+    def test_extend_compaction_after_set_voids_it_and_the_next_write_drops_it(self):
+        self.ctx("--extend", "100", "--session", A)
+        with open(self.a_path(), "a", encoding="utf-8") as f:
+            f.write(json.dumps(compact_row(time.time() + 60)) + "\n")  # a main-thread /compact after set
+        self.assertTrue(self.ctx("--state", "--session", A).splitlines()[0].endswith("band: normal"))  # void: the bands apply again
+        self.ctx("--extend", "200", "--session", B)
+        self.assertEqual(list(self.extend_state()), [B])  # the next write drops A's void entry
+
+    def test_extend_only_a_main_thread_compaction_after_set_ends_it(self):
+        self.ctx("--extend", "100", "--session", A)
+        with open(self.a_path(), encoding="utf-8") as f:
+            text = f.read()
+        with open(self.a_path(), "w", encoding="utf-8") as f:  # an older compaction before the usage row, a subagent's compaction after set
+            f.write(json.dumps(compact_row(time.time() - 3600)) + "\n" + text + json.dumps(compact_row(time.time() + 60, sidechain=True)) + "\n")
+        self.assertIn("band: normal (extended to 100K by the manager)", self.ctx("--state", "--session", A))
+        with open(self.a_path(), "a", encoding="utf-8") as f:
+            f.write(json.dumps(compact_row(time.time() + 60)) + "\n")  # the main thread's, after set
+        self.assertTrue(self.ctx("--state", "--session", A).splitlines()[0].endswith("band: normal"))
+
 
 class Bands(unittest.TestCase):
     CFG = {"context.bands_k": {"default": [100, 200, 300], "haiku": [50, 60, 70], "fable": "off"}}  # fixture values, not the shipped ones
@@ -189,6 +250,19 @@ class Bands(unittest.TestCase):
 
     def test_off_family_has_no_band(self):
         self.assertIsNone(context_usage.band(900_000, "fable", self.CFG))
+
+    def test_extension_normal_below_k_then_stop_text_from_k(self):
+        b = lambda t, **e: context_usage.band(t, "opus", self.CFG, **e)
+        self.assertEqual(b(99_999, ext=100), (0, "normal (extended to 100K by the manager)"))
+        self.assertEqual(b(250_000, ext=300), (0, "normal (extended to 300K by the manager)"))  # the configured land band (200K) does not apply
+        self.assertEqual(b(100_000, ext=100), (100_000, "extension 100K reached: " + self.rule(2)))
+        self.assertEqual(b(100_000, ext=100, t3=True), (100_000, "extension 100K reached: " + context_usage.T3_RULES[2]))
+        self.assertIsNone(context_usage.band(900_000, "fable", self.CFG, ext=100))  # bands off for the family: no extension either
+
+    def test_land_and_stop_texts_name_the_extension(self):
+        self.assertIn("work in flight needs more room -> ask the manager to extend (context_usage.py --extend K)", self.rule(1))
+        self.assertIn("ask the manager to extend first", context_usage.T3_RULES[1])
+        self.assertTrue(context_usage.T3_RULES[2].endswith("unless the manager extends"))
 
 
 class Workers(unittest.TestCase):
