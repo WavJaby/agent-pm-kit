@@ -164,7 +164,7 @@ function walkFiles(root, dir, out) {
 // ignored trees with a kept dot-dir in their own path (`scripts/.agent/`); gitignored data (`private/`) is never source.
 // Measured on one repo: name rules alone swept 5,484 .py, 5,441 of them under `private/`. ~0.05 s per git call.
 function gitLs(root, args) {
-  const done = spawnSync("git", ["-C", root, "ls-files", "-z", ...args], { encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
+  const done = spawnSync("git", ["-C", root, "ls-files", "-z", ...args], { encoding: "utf8", windowsHide: true, maxBuffer: 256 * 1024 * 1024 });
   return done.status === 0 ? done.stdout.split("\0").filter(Boolean) : null;
 }
 

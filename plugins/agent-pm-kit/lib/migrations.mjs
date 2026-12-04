@@ -3,9 +3,9 @@
 // the runner writes <state>/migrations.json {projects: {<project root>: {checked: version, pending: [{id, scope, summary, while_pending}]}}} (failure -> nothing, next start retries);
 // the PM's next hook that adds context (bootstrap at a later start, pace on UserPromptSubmit) delivers it once per project per version and marks it {delivered: version}.
 // Lock: <file>.lock created exclusively, the protocol of _paths.locked (the runner's side); a hook never waits on it: held -> no delivery this time, the next hook tries again.
-import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { startDetached } from "./detach.mjs";
 import { LOCK_STALE_MS, projectRoot } from "./paths.mjs";
 import { toolArgv } from "./run-tool.mjs";
 
@@ -25,9 +25,7 @@ export function startCheck(state, root, cwd) {
   const project = migrationProject(cwd);
   if (readJson(recordFile(state)).projects?.[project]?.checked === installed) return;
   const [cmd, ...args] = toolArgv(path.join(root, "tools", "migrate.py"), ["list", "--project", project, "--record"]);
-  const child = spawn(cmd, args, { detached: true, stdio: "ignore", windowsHide: true });
-  child.on("error", () => { }); // no uv: nothing recorded, the next start retries
-  child.unref();
+  startDetached(cmd, args); // no uv: nothing recorded, the next start retries
 }
 
 /** Pending notice for cwd's project when recorded for the installed version and not yet delivered -> text, marked delivered; else "". */

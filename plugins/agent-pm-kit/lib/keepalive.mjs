@@ -74,9 +74,9 @@ function send(t3, thread, msg) {
   let r;
   if (process.platform === "win32" && /\.(cmd|bat)$/i.test(t3)) {
     const env = { ...process.env, KA_T3: t3, KA_THREAD: thread, KA_MSG: msg };
-    r = spawnSync(process.env.ComSpec ?? "cmd.exe", ["/d", "/s", "/c", '""%KA_T3%" thread send "%KA_THREAD%" "%KA_MSG%""'], { env, windowsVerbatimArguments: true, stdio: "ignore", timeout: 60_000 });
+    r = spawnSync(process.env.ComSpec ?? "cmd.exe", ["/d", "/s", "/c", '""%KA_T3%" thread send "%KA_THREAD%" "%KA_MSG%""'], { env, windowsVerbatimArguments: true, stdio: "ignore", windowsHide: true, timeout: 60_000 });
   } else {
-    r = spawnSync(t3, ["thread", "send", thread, msg], { stdio: "ignore", timeout: 60_000 });
+    r = spawnSync(t3, ["thread", "send", thread, msg], { stdio: "ignore", windowsHide: true, timeout: 60_000 });
   }
   return r.status ?? 1;
 }

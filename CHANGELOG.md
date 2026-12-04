@@ -17,6 +17,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - Account policy `catch-up` (retired) loses its read-time shim: `RETIRED` in quota_lib and config.mjs, the drop on write and quota_status's `note` line. Migration `0.1.19_catch_up_pace` (global) rewrites a stored `catch-up` to `pace` in `accounts.json`; until it runs, a stored `catch-up` is an unknown policy: the table row, shown as `policy catch-up`.
 
 ### Fixed
+- Windows: the migration runner a PM session start launches no longer opens a visible Windows Terminal window: `lib/detach.mjs` starts it through a detached node launcher that runs it with a hidden console its whole subtree inherits (a detached `uv` left its `python` child to allocate a new, shown console). keepalive, notes-stop and statusline child processes also start hidden.
 - Migrations keyed a session started inside `docs/.agent` by that directory, not the project: one root walk (`findRoot` in `lib/paths.mjs`) serves project-docs and migrations, both skipping `docs/.agent`. A project may see its migration notice once more.
 - docs-snap: a stale git lock (`index.lock`, `refs/heads/<branch>.lock`) stopped docs commits silently; now one hook-errors row per session names the lock (never removed).
 - notes-stop: in a git worktree (`.git` is a file) the Stop gate check was skipped; it now reads the common git dir.
