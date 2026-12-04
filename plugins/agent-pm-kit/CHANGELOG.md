@@ -19,6 +19,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 
 ### Removed
 - Task attribution drops the older brief patterns (a backticked task name, a `state/<name>.md` path) and the `task_src` field. A worker brief without its `Task: <name>` line is untaskable: `quota_fit.py --by-task` counts it as untagged, `context_usage.py` shows `?`. `--by-task` loses its src column. Old sessions lose task attribution.
+- Claude sessions with no session-acct row count as delegated only by an exact `delegate_task` brief: the prompt-shape fallback (`DELEGATED_RE`) is removed on that side. Codex keeps it, its only delegation signal.
 
 ### Fixed
 - Windows: the migration runner a PM session start launches no longer opens a visible Windows Terminal window: `lib/detach.mjs` starts it through a detached node launcher that runs it with a hidden console its whole subtree inherits (a detached `uv` left its `python` child to allocate a new, shown console). keepalive, notes-stop and statusline child processes also start hidden.

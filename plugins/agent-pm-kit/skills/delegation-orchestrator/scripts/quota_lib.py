@@ -734,7 +734,7 @@ def account_map(log=SESSION_ACCT, home=HOME, samples=LOG):
 T3_DELEGATED_PREFIX = "thread:delegated-task:"
 # T3 composes a child's first prompt as this preamble (when delegate_task sets a role) followed by the task text.
 T3_ROLE_PREAMBLE_RE = re.compile(r"Act as the \S+ sub-agent for this task\.\n\n")
-# FALLBACK for sessions with neither a session-acct thread nor a delegate_task brief in any transcript (history). Not exact: children that open otherwise are missed, owner prompts that match are misread.
+# Codex only (codex_usage): a rollout has no delegate_task record, so this prompt shape is the fallback signal. Not exact: children that open otherwise are missed, owner prompts that match are misread.
 DELEGATED_RE = re.compile(r"(Act as|You are) (the |an? )?\S*\s*(sub-?agent|child)", re.I)
 
 
@@ -823,7 +823,7 @@ def load_usage(since=0, roots=None, resolve=None, acct_log=SESSION_ACCT):
     resolve: (session_id, t) -> acct (default account_map()[0]); a subagent file takes its parent session's id.
     records: list of (epoch_s, family, session_path, tokens tuple in TOKEN_TYPES order, $, acct).
     sessions: {path: {project, machine, child, parent, title, prompt, delegated, id, acct}}; project = remote:<host>/<hash> for imports;
-    child = file under <session>/subagents/; delegated = T3 delegated child: its session-acct thread (acct_log), else an exact delegate_task brief (brief_core), else DELEGATED_RE on the first prompt; acct = acct of its last record.
+    child = file under <session>/subagents/; delegated = T3 delegated child: its session-acct thread (acct_log), else an exact delegate_task brief (brief_core); acct = acct of its last record.
     task, phase, task_kind = task_of(first prompt) for worker sessions only (child or delegated); NO_TASK otherwise, so a manager prompt that pastes a Task: line stays untagged.
     Dedup by (message id, requestId) across all roots, since resumed transcripts repeat messages.
     Transcripts are parsed per file through the cache (_transcript); dedup, `since` and attribution run here in file order, so the result does not depend on the cache."""
@@ -860,8 +860,8 @@ def load_usage(since=0, roots=None, resolve=None, acct_log=SESSION_ACCT):
         if not meta["child"]:  # subagent transcripts keep their own kind (quota_report.kind checks child first)
             if meta["machine"] == LOCAL and meta["id"] in threads:  # the session-acct row: a recorded fact
                 meta["delegated"] = threads[meta["id"]].startswith(T3_DELEGATED_PREFIX)
-            else:  # history: an exact delegate_task brief (T3 composed the first prompt from it), else the regex fallback
-                meta["delegated"] = brief_core(first) in briefs or bool(DELEGATED_RE.match(first))
+            else:  # history: an exact delegate_task brief (T3 composed the first prompt from it); no prompt-shape regex: an owner prompt that looks like a brief is misread (do not add it back)
+                meta["delegated"] = brief_core(first) in briefs
         meta.update(task_of(first) if meta["child"] or meta["delegated"] else NO_TASK)
     return recs, sess
 
@@ -932,6 +932,7 @@ def codex_usage(since=0, root=None, auth=None):
                 recs.append((t, model or NO_TURN, path, tok, usd, CODEX_ACCT))
                 if path not in sess:
                     review = m["thread_source"] == quota_parse_codex.GUARDIAN
+                    # Codex only: a rollout has no delegate_task record, so the T3 sender line or the prompt shape is its one delegation signal; Claude history has no shape fallback
                     sess[path] = _session(m["id"] or os.path.basename(path), "" if review else m["first"], m["thread_source"] if review else "", m["project"], m["child"], m["parent"],
                                           not m["child"] and bool(m["sender"] or DELEGATED_RE.match(m["first"])))
     return recs, sess, {}
