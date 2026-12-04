@@ -782,19 +782,17 @@ def is_worker(thread, first):
     return is_brief(strip_sender(first))
 
 
-# Brief markers in a worker's first prompt: whole line `Task: <name>`, optional `Phase: plan`. Older briefs: "task `<name>`" or a state-note
-# path state/<name>.md, read only in briefs (is_brief; the PM's first prompt is the manager's own words). `<name>` is a placeholder.
+# Task = whole `Task: <name>` line of a worker brief (`<name>` = placeholder, no match), optional `Phase: plan`. No such line = untaskable; no older-pattern
+# fallback (task `x`, state/x.md): do not add one back.
 TASK_LINE_RE = re.compile(r"^Task: (?!<)(\S+)", re.M)
 PHASE_LINE_RE = re.compile(r"^Phase: (\S+)", re.M)
 KIND_LINE_RE = re.compile(r"^Kind: (?!<)(\S+)[ \t\r]*$", re.M)  # routing kind; whole line, so prose "Kind: of ..." is none
-LEGACY_TASK_RE = re.compile(r"task `([^`\s]+)`", re.I)
-LEGACY_STATE_RE = re.compile(r"state[/\\]([\w.-]+)\.md")
-NO_TASK = {"task": None, "phase": None, "task_kind": None, "task_src": "none"}
+NO_TASK = {"task": None, "phase": None, "task_kind": None}
 
 
 def task_of(first):
-    """First prompt -> {task, phase, task_kind, task_src}: 'line' = Task: line (phase = its Phase: line or None), 'legacy' = older pattern (worker briefs only, phase None),
-    'none' = task None. task_kind = the Kind: line (raw, no check against the kind list) when a task is found, else None. Key is task_kind, not kind: quota_pool.kind() is the session type (main/subagent/delegated).
+    """First prompt -> {task, phase, task_kind}: task = its Task: line (phase = its Phase: line or None); no such line -> NO_TASK (untaskable).
+    task_kind = the Kind: line (raw, no check against the kind list) when a task is found, else None. Key is task_kind, not kind: quota_pool.kind() is the session type (main/subagent/delegated).
     First match wins. Which sessions count as workers is the caller's rule (load_usage)."""
     text = first or ""
     kd = KIND_LINE_RE.search(text)
@@ -802,10 +800,7 @@ def task_of(first):
     m = TASK_LINE_RE.search(text)
     if m:
         ph = PHASE_LINE_RE.search(text)
-        return {"task": m.group(1), "phase": ph.group(1) if ph else None, "task_kind": kind, "task_src": "line"}
-    m = (LEGACY_TASK_RE.search(text) or LEGACY_STATE_RE.search(text)) if is_brief(text) else None
-    if m:
-        return {"task": m.group(1), "phase": None, "task_kind": kind, "task_src": "legacy"}
+        return {"task": m.group(1), "phase": ph.group(1) if ph else None, "task_kind": kind}
     return dict(NO_TASK)
 
 
@@ -831,7 +826,7 @@ def load_usage(since=0, roots=None, resolve=None, acct_log=SESSION_ACCT):
     records: list of (epoch_s, family, session_path, tokens tuple in TOKEN_TYPES order, $, acct).
     sessions: {path: {project, machine, child, parent, title, prompt, delegated, id, acct}}; project = remote:<host>/<hash> for imports;
     child = file under <session>/subagents/; delegated = T3 delegated child: its session-acct thread (acct_log), else an exact delegate_task brief (brief_core), else DELEGATED_RE on the first prompt; acct = acct of its last record.
-    task, phase, task_kind, task_src = task_of(first prompt) for worker sessions only (child or delegated); NO_TASK otherwise, so a manager prompt that pastes a Task: line stays untagged.
+    task, phase, task_kind = task_of(first prompt) for worker sessions only (child or delegated); NO_TASK otherwise, so a manager prompt that pastes a Task: line stays untagged.
     Dedup by (message id, requestId) across all roots, since resumed transcripts repeat messages.
     Transcripts are parsed per file through the cache (_transcript); dedup, `since` and attribution run here in file order, so the result does not depend on the cache."""
     recs, sess, seen = [], {}, set()
@@ -906,7 +901,7 @@ def _rollout_parsed(path, st):
 def _session(sid, first, title="", project="", child=False, parent=None, delegated=False):
     """Session entry of a non-claude platform, load_usage's shape (what quota_report's kind, session label and task readers use)."""
     tags = task_of(first) if child or delegated else NO_TASK
-    if tags["task_src"] == "line" and not re.search(rf"^Task: {re.escape(tags['task'])}\s*$", first, re.M):  # "Task: observe the ..." is prose (Codex briefs of 2026-10), not a name
+    if tags["task"] is not None and not re.search(rf"^Task: {re.escape(tags['task'])}\s*$", first, re.M):  # "Task: observe the ..." is prose (Codex briefs of 2026-10), not a name
         tags = NO_TASK
     return {"project": project, "machine": LOCAL, "child": child, "parent": parent, "title": title, "prompt": first[:160], "first": first, "delegated": delegated, "id": sid, "acct": None, **tags}
 

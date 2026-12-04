@@ -23,7 +23,7 @@ T = {
     "th_pkind": ["Kind", "sessions", "responses", "priced $", "unpriced MTok", "MTok", "token share"],
     "th_psess": ["Kind", "Project", "Title / first prompt", "session", "responses", "priced $", "unpriced MTok", "MTok", "token share"],
     "th_ptask": ["Task", "sessions", "responses", "priced $", "unpriced MTok", "MTok", "token share"],
-    "pt_cap": "Task = the Task: line of a delegation brief (older briefs read in the old format); only sub-agent and delegated sessions have one. Tokens with a task tag: {a:.1%}.",
+    "pt_cap": "Task = the Task: line of a delegation brief (no such line: untaskable); only sub-agent and delegated sessions have one. Tokens with a task tag: {a:.1%}.",
     "pk_codex": "subagent = the rollout's session_meta marks a sub-agent (guardian_review approval reviews included); delegated = the first prompt matches the delegation pattern (inferred: rollouts keep no delegation record).",
     "pk_antigravity": "delegated = a thread T3 delegated (recorded). Sub-agents Antigravity starts itself have no separate record.",
     "ps_free": "free", "h_free": "Quota cost of the free model (measured, vs the official claim)", "th_free": ["Quota", "column", "intervals", "condition no.", "weight over all intervals (10–90 %)", "verdict and fit rule"],

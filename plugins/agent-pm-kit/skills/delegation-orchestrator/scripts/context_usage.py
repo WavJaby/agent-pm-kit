@@ -174,7 +174,7 @@ def first_prompt(path):
 
 
 def child_name(prompt, thread=None):
-    """A worker's task name: quota_lib.task_of on the prompt minus its sender line (Task: line, else the older pattern); "?" if none; None = not a worker (quota_lib.is_worker)."""
+    """A worker's task name: quota_lib.task_of on the prompt minus its sender line (its Task: line); "?" if none; None = not a worker (quota_lib.is_worker)."""
     if not is_worker(thread, prompt):
         return None
     return task_of(strip_sender(prompt))["task"] or "?"

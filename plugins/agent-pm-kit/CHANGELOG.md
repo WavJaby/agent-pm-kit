@@ -15,6 +15,9 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - docs_drift `deleted-path` check removed: its GONE / MOVED cases are `docs_links.py check`'s, one resolver for a cited path's fate.
 - Shipped text (project-docs skill and references, delegation-orchestrator, setup, decision-gate rule) follows the 0.1.18 private layout: visibility = location; `docs/.agent/` holds HANDOFF, memory, report, plan, papers, reference, archive, hidden-note and data, `docs/` outside it is public (reference, index kinds only).
 
+### Removed
+- Task attribution drops the older brief patterns (a backticked task name, a `state/<name>.md` path) and the `task_src` field. A worker brief without its `Task: <name>` line is untaskable: `quota_fit.py --by-task` counts it as untagged, `context_usage.py` shows `?`. `--by-task` loses its src column. Old sessions lose task attribution.
+
 ### Fixed
 - Migrations keyed a session started inside `docs/.agent` by that directory, not the project: one root walk (`findRoot` in `lib/paths.mjs`) serves project-docs and migrations, both skipping `docs/.agent`. A project may see its migration notice once more.
 - docs-snap: a stale git lock (`index.lock`, `refs/heads/<branch>.lock`) stopped docs commits silently; now one hook-errors row per session names the lock (never removed).

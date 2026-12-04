@@ -12,8 +12,8 @@ Fits: per account, then pooled per plan (quota_lib.plan_of: accounts.json "plan"
 Same robust path and flags as the plain fit (flagged intervals dropped first); sparse hours shrink toward 1; bootstrap 10-90 %. Verdict: hours whose simultaneous 80 % band (max-t over hours) excludes 1, or none.
 
 --by-task: one report per plan, over the plan's accounts only (a task that ran on two plans appears in both, each with that plan's $); same --since/--until; est = $ x the plan's pooled 5h and 7d weights of that window (the plan's pooled line of a plain run with the same flags).
-A task is a worker brief's `Task:` line, else an older brief pattern (quota_lib.task_of); only worker sessions (subagent or T3 delegated child) carry one.
-Per task: sessions, $ and est 5h / 7d per model, plan share (share of $ in Phase: plan sessions), first/last time, task_src (line | legacy = older pattern, weaker), kind (its Kind: line; mixed when sessions disagree).
+A task is a worker brief's `Task:` line (quota_lib.task_of); a worker brief without one is untaskable; only worker sessions (subagent or T3 delegated child) carry one.
+Per task: sessions, $ and est 5h / 7d per model, plan share (share of $ in Phase: plan sessions), first/last time, kind (its Kind: line; mixed when sessions disagree).
 Sorted by total $. Summary per model mix: task count, median and mean est per task. Mix: <family>-only; plan+haiku (a plan session, every other session haiku, the plan session not haiku);
 haiku->opus escalation (only haiku and opus, haiku first); mixed (anything else). --verbose lists each task's session ids.
 Not counted: PM review cost (the PM session carries no task; not attributable yet, printed as a note, never estimated).
@@ -42,7 +42,7 @@ def main():
     ap.add_argument("--exclude", choices=["none", "other", "both"], default="other", help="flag kinds dropped before the refit: none = Huber only, other = rises mostly unexplained by local spend and above the prediction band (default, q.EXCLUDE), both = also residual outliers")
     ap.add_argument("--variants", action="store_true", help="print all three --exclude variants")
     ap.add_argument("--min-acct", type=int, default=_config.get("delegation-orchestrator", "fit.min_intervals"), help="intervals an account needs for its own fit (default: config key fit.min_intervals)")
-    ap.add_argument("--by-task", action="store_true", help="per task (worker Task: line or older brief pattern): kind (Kind: line), sessions, $, est 5h/7d per model, plan share, first/last, task_src; then the mix summary")
+    ap.add_argument("--by-task", action="store_true", help="per task (worker Task: line): kind (Kind: line), sessions, $, est 5h/7d per model, plan share, first/last; then the mix summary")
     ap.add_argument("--verbose", action="store_true", help="--by-task: list each task's session ids")
     ap.add_argument("--by-hour", action="store_true", help="per plan: hour-of-day factor on %%/$ with the model mix held fixed (one weight set x one factor per hour), 10-90 %% band, intervals, $; verdict names hours whose simultaneous 80 %% band excludes 1")
     ap.add_argument("--tz", choices=["local", "utc", "pt"], default="local", help="--by-hour: clock of the hour (interval midpoint); pt = America/Los_Angeles (fixed UTC-8 without tzdata)")
@@ -163,7 +163,7 @@ def by_task(a, since, until):
 def task_rows(recs, sess, w5, w7):
     """Records (load_usage, filtered) + sessions + pooled weights {family: %/$} -> (tasks, untagged).
     tasks: one dict per task name, sorted by total $ then name. by_fam {family: ($, est 5h, est 7d)} with None where no weight; est5 / est7 None when no family has one;
-    missing = families whose est is left out; plan = share of $ in Phase: plan sessions; first / last epoch s; src = Counter of task_src over its sessions; kind = its Kind: line (mixed when sessions disagree, None when none); mix; sessions (for --verbose).
+    missing = families whose est is left out; plan = share of $ in Phase: plan sessions; first / last epoch s; kind = its Kind: line (mixed when sessions disagree, None when none); mix; sessions (for --verbose).
     untagged: {sessions (count), usd, worker (count of worker sessions with no task name), worker_usd, remote_usd}: records of sessions without a task
     (manager sessions, worker sessions with no name, remote imports: usage only, no prompts)."""
     grp, un = {}, {"sessions": set(), "usd": 0.0, "remote_usd": 0.0, "worker": set(), "worker_usd": 0.0}
@@ -182,7 +182,7 @@ def task_rows(recs, sess, w5, w7):
         if m.get("task_kind"):
             g["kinds"].add(m["task_kind"])
         g["recs"].append((t, fam, m.get("phase") == "plan", c))
-        s = g["sess"].setdefault(f, {"label": f"{m['parent']}/{m['id']}" if m.get("parent") else m["id"], "phase": m.get("phase"), "src": m.get("task_src"),
+        s = g["sess"].setdefault(f, {"label": f"{m['parent']}/{m['id']}" if m.get("parent") else m["id"], "phase": m.get("phase"),
                                      "usd": 0.0, "fams": set(), "first": t, "last": t})
         s["usd"] += c
         s["fams"].add(fam)
@@ -201,7 +201,6 @@ def task_rows(recs, sess, w5, w7):
         tasks.append({"task": name, "kind": kinds[0] if len(kinds) == 1 else "mixed" if kinds else None, "n": len(g["sess"]), "total": total, "by_fam": byf, "est5": sum(e5) if e5 else None, "est7": sum(e7) if e7 else None,
                       "missing": sorted(f for f, v in byf.items() if v[1] is None or v[2] is None),
                       "plan": sum(c for _, _, p, c in g["recs"] if p) / total if total else None, "first": min(ts), "last": max(ts),
-                      "src": collections.Counter(s["src"] for s in g["sess"].values()),
                       "mix": mix_of([(t, fam, p) for t, fam, p, _ in g["recs"]]), "sessions": sorted(g["sess"].values(), key=lambda s: s["first"])})
     tasks.sort(key=lambda d: (-d["total"], d["task"]))
     un["sessions"], un["worker"] = len(un["sessions"]), len(un["worker"])
@@ -237,7 +236,7 @@ def print_by_task(tasks, un, w, a, total):
     pf = lambda v: "n/a" if v is None else f"{v:.2f}"
     fmt = lambda d: ", ".join(f"{f} {v:.3f}" for f, v in sorted(d.items())) or "none"
     print(f"weights %/$ (pooled, exclude={a.exclude}, window {a.window} s): 5h {fmt(w['5h'])}; 7d {fmt(w['7d'])}")
-    print("est = $ x weight, in % of the quota window; plan = share of $ in Phase: plan sessions; src: line = Task: line, legacy = older brief pattern (weaker); kind = the brief's Kind: line (mixed = sessions disagree)")
+    print("est = $ x weight, in % of the quota window; plan = share of $ in Phase: plan sessions; kind = the brief's Kind: line (mixed = sessions disagree)")
     g = lambda s: "-" if s is None else f"{s[0]:.2f} / {s[1]:.2f}"
     print("mix summary, est per task (median / mean):")
     for lab, n, s5, s7 in mix_summary(tasks):
@@ -249,17 +248,16 @@ def print_by_task(tasks, un, w, a, total):
     print("not counted: PM review cost (the PM session carries no task; not attributable yet, not estimated)")
     if not tasks:
         print("no task-tagged worker sessions in this window")
-    print(f"{'task':<26} {'kind':<10} {'sess':>4}  {'total $':>9}  {'est 5h':>7}  {'est 7d':>7}  {'plan':>4}  {'first..last':<11}  {'src':<14} {'mix':<22} models [est 5h, est 7d]")
+    print(f"{'task':<26} {'kind':<10} {'sess':>4}  {'total $':>9}  {'est 5h':>7}  {'est 7d':>7}  {'plan':>4}  {'first..last':<11}  {'mix':<22} models [est 5h, est 7d]")
     star = False
     for d in tasks:
         star = star or bool(d["missing"])
         models = "; ".join(f"{f} ${u:.2f} [5h {pf(e5)} 7d {pf(e7)}]" for f, (u, e5, e7) in sorted(d["by_fam"].items()))
-        src = ",".join(f"{k}:{v}" for k, v in sorted(d["src"].items()))
         plan = "-" if d["plan"] is None else f"{d['plan']:.0%}"
         print(f"{d['task']:<26} {(d['kind'] or '-'):<10} {d['n']:>3} sess ${d['total']:>8.2f}  est 5h {pf(d['est5'])}{'*' if d['missing'] else ''}  7d {pf(d['est7'])}  plan {plan:>4}  "
-              f"{datetime.fromtimestamp(d['first']):%m-%d %H:%M}..{datetime.fromtimestamp(d['last']):%H:%M}  {src:<14} {d['mix']:<22} {models}")
+              f"{datetime.fromtimestamp(d['first']):%m-%d %H:%M}..{datetime.fromtimestamp(d['last']):%H:%M}  {d['mix']:<22} {models}")
         for s in d["sessions"] if a.verbose else []:
-            print(f"    {s['label']}  phase {s['phase'] or '-'}  {s['src']}  ${s['usd']:.2f}  {'/'.join(sorted(s['fams']))}  "
+            print(f"    {s['label']}  phase {s['phase'] or '-'}  ${s['usd']:.2f}  {'/'.join(sorted(s['fams']))}  "
                   f"{datetime.fromtimestamp(s['first']):%m-%d %H:%M}..{datetime.fromtimestamp(s['last']):%H:%M}")
     if star:
         print("* a family with $ but no weight in this window: its $ is left out of that est")
