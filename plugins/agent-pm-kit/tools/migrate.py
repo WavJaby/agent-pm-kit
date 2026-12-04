@@ -5,14 +5,15 @@
 Registry: <plugin>/migrations/<version>_<slug>.py, id = file stem. Module contract: VERSION (dotted, = the file's prefix), SCOPE ("global" | "project"), SUMMARY (one line), WHILE_PENDING (one line: what is off or degraded in that root until it runs);
 pending(root) -> bool = cheap state probe, no writes (state, not version: a project that skipped releases gets every step it lacks, in version order); plan(root) -> list of str = dry run;
 apply(root) = does it, verifies, restores what it changed on failure and raises. root = the project dir for SCOPE project, the user's home for SCOPE global.
+Optional KIND = "script" (default) | "guided": a guided migration is a PM playbook, not a script. It has PLAYBOOK (path relative to the plugin root, must exist) instead of apply(); pending and plan work as above; the runner's `apply` mutates nothing and reports the playbook path.
 Migrations are kept indefinitely: the probe is cheap, so no deletion release and no second notice path.
 One plugin version runs for every project (no per-project pin) -> a declined migration leaves new code on old state: features that depend on one check its pending() state or a marker it writes, never the plugin version.
 
 usage: migrate.py list [--project DIR] [--record] | plan ID|--all [--project DIR] | apply ID|--all [--project DIR]
-  list: JSON array of pending migrations, version order: {id, version, scope, summary, while_pending}
+  list: JSON array of pending migrations, version order: {id, version, scope, kind, summary, while_pending}
     --record: also stores it for the session hooks: <state>/migrations.json projects[DIR] = {checked: plugin version, pending: [...]}, under the file's lock, atomic; any failure -> nothing written (the next session start retries)
   plan: JSON array of {id, pending, lines}: ID alone, --all = every pending one
-  apply: every pending one up to ID (--all: all), version order, one at a time, each verified -> JSON {applied: [ids]};
+  apply: every pending one up to ID (--all: all), version order, one at a time, each verified -> JSON {applied: [ids]}; a guided one is not run and not counted applied: {applied, guided: [{id, playbook: absolute path}]} (the PM follows the playbook, the manager approves per project);
     first failure -> that one restored by its apply, earlier ones stay applied, later ones not run: {applied, failed, error}, exit 1
 --project defaults to the current directory. Exit 2: unknown id or a malformed registry entry.
 
@@ -27,6 +28,7 @@ REGISTRY = os.path.join(PLUGIN_ROOT, "migrations")
 sys.path.insert(0, os.path.join(PLUGIN_ROOT, "skills", "delegation-orchestrator", "scripts"))
 import _paths  # noqa: E402  state root, read_json, write_json, locked: the one implementation
 SCOPES = ("global", "project")
+KINDS = ("script", "guided")
 
 
 def _vkey(v):
@@ -48,8 +50,15 @@ def load():
         if getattr(m, "SCOPE", None) not in SCOPES or not getattr(m, "SUMMARY", "") or not getattr(m, "WHILE_PENDING", "") or not mid.startswith(f"{getattr(m, 'VERSION', '?')}_"):
             raise ValueError(f"{name}: needs VERSION = file prefix, SCOPE in {SCOPES}, SUMMARY, WHILE_PENDING")
         _vkey(m.VERSION)
+        m.KIND = getattr(m, "KIND", "script")
+        if m.KIND not in KINDS or (m.KIND == "guided") != bool(getattr(m, "PLAYBOOK", "")) or (m.KIND == "guided" and not os.path.isfile(playbook_path(m))):
+            raise ValueError(f"{name}: KIND in {KINDS}; guided needs PLAYBOOK = an existing file relative to the plugin root, script takes none")
         out.append(m)
     return sorted(out, key=lambda m: (_vkey(m.VERSION), m.ID))
+
+
+def playbook_path(m):
+    return os.path.join(PLUGIN_ROOT, *m.PLAYBOOK.split("/"))
 
 
 def root_of(m, project):
@@ -89,7 +98,7 @@ def main(argv=None):
         print(json.dumps({"error": str(e)}))
         return 2
     if a.cmd == "list":
-        found = [{"id": m.ID, "version": m.VERSION, "scope": m.SCOPE, "summary": m.SUMMARY, "while_pending": m.WHILE_PENDING} for m in pending(mods, project)]
+        found = [{"id": m.ID, "version": m.VERSION, "scope": m.SCOPE, "kind": m.KIND, "summary": m.SUMMARY, "while_pending": m.WHILE_PENDING} for m in pending(mods, project)]
         if a.record:
             record(project, found)
         print(json.dumps(found))
@@ -110,18 +119,21 @@ def main(argv=None):
     if a.id:
         t = byid[a.id]
         todo = [m for m in todo if (_vkey(m.VERSION), m.ID) <= (_vkey(t.VERSION), t.ID)]
-    done = []
+    done, guided = [], []
     for m in todo:
         r = root_of(m, project)
+        if m.KIND == "guided":  # a playbook the PM runs with the manager's approval: nothing to execute or verify here
+            guided.append({"id": m.ID, "playbook": playbook_path(m)})
+            continue
         try:
             m.apply(r)
             if m.pending(r):
                 raise RuntimeError("still pending after apply")
         except Exception as e:
-            print(json.dumps({"applied": done, "failed": m.ID, "error": f"{type(e).__name__}: {e}"}))
+            print(json.dumps({"applied": done, **({"guided": guided} if guided else {}), "failed": m.ID, "error": f"{type(e).__name__}: {e}"}))
             return 1
         done.append(m.ID)
-    print(json.dumps({"applied": done}))
+    print(json.dumps({"applied": done, **({"guided": guided} if guided else {})}))
     return 0
 
 
