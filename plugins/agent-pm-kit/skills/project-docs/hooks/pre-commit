@@ -24,7 +24,7 @@ command -v "$UV" >/dev/null 2>&1 || { echo "pre-commit: uv not found (~/.agent-p
 
 status=0
 
-# 1. Notes written but not yet moved into the stubs. They are not lost -- they are readable in
+# 1. Notes written but not yet moved into the notes store. They are not lost -- they are readable in
 #    the source exactly as they stand -- but a commit is one of the boundaries where the write
 #    is worth paying, because the source is about to be published to everyone else.
 "$UV" run --no-project --quiet "$TOOLS/notes.py" pending --staged || status=1

@@ -6,13 +6,13 @@
 
 Every case here is a defect that was found by hand, once, and would have shipped silently:
 markers swallowed by the first one in a docstring, a tool's `Default:` deleted by the strip
-that removed the note above it, a note on a private symbol coming back as an orphan and
-blocking the write, the stub tree itself landing in the first commit. A mechanism whose
-failures are all quiet needs a suite more than most.
+that removed the note above it, a note on a private symbol with no key, the notes tree
+itself landing in the first commit. A mechanism whose failures are all quiet needs a suite
+more than most.
 
 It builds a fresh project in a temp directory and drives the real entry points -- `uv run
 notes.py`, `git commit` -- rather than importing anything, because the failures being guarded
-against live in the wiring: what stubgen emits, what git stages, what the gate block runs.
+against live in the wiring: what the parser keys, what git stages, what the gate block runs.
 
 Nothing outside the temp directory is read or written; the current project is untouched.
 
@@ -72,8 +72,7 @@ SOURCE = '''"""What the module does.
 @@ module-level note: measured 41.2 ms on the reference host
 """
 
-# Declared on purpose: `__all__` is what makes stubgen omit `_private` even under
-# --include-private, and it omits functions while keeping private classes.
+# Declared on purpose: a private function outside `__all__` still keys its note.
 __all__ = ["WINDOW", "widen", "Reader", "Config"]
 
 from dataclasses import dataclass
@@ -209,7 +208,7 @@ public class Thing<T> extends Base {
 
 
 def java_leg(root: Path) -> None:
-    """The same lifecycle through the Java backend: Javadoc markers, a `.java` skeleton stub, stale/lost/stranded, a rename carried across."""
+    """The same lifecycle through the Java backend: Javadoc markers, a `.note` file, stale/lost/stranded, a rename carried across."""
     src_dir = root / "src" / "main" / "java" / "demo"
     src_dir.mkdir(parents=True)
     src = src_dir / "Thing.java"
@@ -224,15 +223,17 @@ def java_leg(root: Path) -> None:
     check("a same-line Javadoc on an enum constant is seen", any(s.endswith(".E.A") for s in seen), str(seen))
     check("java markers count as pending", tool(N, "pending", cwd=root).returncode == 1)
     written = tool(N, "extract", "--write", cwd=root)
-    check("java extraction writes without orphans", "0 orphaned" in written.stdout, written.stdout + written.stderr)
-    stub_path = root / "docs" / NOTES / "src" / "main" / "java" / "demo" / "Thing.java"
-    check("the java stub mirrors the repository with its own suffix", stub_path.is_file(), str(list((root / "docs").rglob("*"))))
-    stub = stub_path.read_text(encoding="utf-8") if stub_path.is_file() else ""
-    check("the stub is a signatures-only skeleton", "public void run();" in stub and "int x = 1" not in stub, stub)
-    check("a replaced note keeps only the replacement", "second marker replaces" in stub and "scheduler" not in stub, stub)
-    check("a note on a same-line enum constant survives", "A is the default" in stub, stub)
-    check("a note on a nested class method survives", "tried int here" in stub, stub)
-    check("the file-level note sits before `package`", stub.index("file note") < stub.index("package demo;"), stub)
+    check("java extraction writes", written.returncode == 0, written.stdout + written.stderr)
+    note_path = root / "docs" / NOTES / "src" / "main" / "java" / "demo" / "Thing.java.note"
+    check("the java .note mirrors the repository", note_path.is_file(), str(list((root / "docs").rglob("*"))))
+    note = note_path.read_text(encoding="utf-8") if note_path.is_file() else ""
+    check("every java note under its symbol, in source order, a replaced one keeping only the replacement", note == (
+        "## <module>\nfile note: reads the telemetry table\n\n"
+        "## Thing\nclass note: the cache is per-request\n\n"
+        "## Thing.base\npure note on a field\n\n"
+        "## Thing.run()\nsecond marker replaces the first\n\n"
+        "## Thing.Inner.g\ntried int here, overflowed\n\n"
+        "## Thing.E.A\nA is the default\n"), note)
     after = src.read_text(encoding="utf-8")
     check("the java source keeps its human Javadoc", "Human text stays." in after and "A Thing does things." in after, after)
     check("a Javadoc that was only a note is gone, code intact", "/** @@" not in after and "private Base base;" in after and "enum E { A, B;" in after, after)
@@ -258,7 +259,7 @@ def java_leg(root: Path) -> None:
     accepted = tool(N, "renames", "--accept", "--write", cwd=root).stdout
     # 7 markers, 6 notes: `@@replace` folded two markers on `run()` into one note.
     check("accepting the proposal carries every note", "6 notes re-homed" in accepted, accepted)
-    check("the old stub is retired", not stub_path.exists() and "0 stranded" in tool(N, "stale", cwd=root).stdout)
+    check("the old .note file is retired", not note_path.exists() and "0 stranded" in tool(N, "stale", cwd=root).stdout)
 
 
 THING_JAVA = "package demo;\n\npublic class Thing {\n    public int run() {\n        return 1;\n    }\n}\n"
@@ -296,11 +297,11 @@ def code_root_leg(tmp: Path) -> None:
     pending = tool(N, "pending", cwd=proj)
     check("without --checkout the code root's primary checkout is read, and holds no marker", pending.returncode == 1 and "@code" not in pending.stdout, pending.stdout + pending.stderr)
     written = tool(N, "extract", "--checkout", str(wt), "--write", cwd=proj)
-    check("extraction from the worktree writes without orphans", "0 orphaned" in written.stdout, written.stdout + written.stderr)
-    check("the code-root note is filed under @code/, mirroring the checkout", (hub / "@code" / thing.with_suffix(".java")).is_file(), str(sorted(p.relative_to(hub) for p in hub.rglob("*.java"))))
-    check("the project file's note keeps its project-relative key", (hub / "scripts" / "Host.java").is_file() and not (hub / "src").exists(), str(sorted(p.relative_to(hub) for p in hub.rglob("*.java"))))
+    check("extraction from the worktree writes", written.returncode == 0, written.stdout + written.stderr)
+    check("the code-root note is filed under @code/, mirroring the checkout", (hub / "@code" / thing.with_name(thing.name + ".note")).is_file(), str(sorted(p.relative_to(hub) for p in hub.rglob("*.note"))))
+    check("the project file's note keeps its project-relative key", (hub / "scripts" / "Host.java.note").is_file() and not (hub / "src").exists(), str(sorted(p.relative_to(hub) for p in hub.rglob("*.note"))))
     keys = sorted(json.loads(index_path.read_text(encoding="utf-8"))) if index_path.is_file() else []
-    check("the index keys follow the stub tree", keys == ["@code/src/main/java/demo/Thing.java", "scripts/Host.java"], str(keys))
+    check("the index keys follow the notes tree", keys == ["@code/src/main/java/demo/Thing.java", "scripts/Host.java"], str(keys))
     check("the worktree source is stripped, the primary checkout untouched", (wt / thing).read_text(encoding="utf-8") == THING_JAVA and (code / thing).read_text(encoding="utf-8") == THING_JAVA)
 
     print("\ncode root: stale judges the primary checkout only")
@@ -332,7 +333,7 @@ def code_root_leg(tmp: Path) -> None:
     check("the staged rename is proposed with @code/ identities",
           "STRANDED @code.src.main.java.demo.Thing" in moved and "-> @code.src.main.java.demo.Thing2" in moved, moved)
     accepted = tool(N, "renames", "--accept", "--write", cwd=proj).stdout
-    check("accepting it re-files the note", "1 notes re-homed" in accepted and (hub / "@code" / "src/main/java/demo/Thing2.java").is_file() and not (hub / "@code" / thing).exists(), accepted)
+    check("accepting it re-files the note", "1 notes re-homed" in accepted and (hub / "@code" / "src/main/java/demo/Thing2.java.note").is_file() and not (hub / "@code" / thing.with_name(thing.name + ".note")).exists(), accepted)
 
     print("\ncode root: refusals")
     foreign = git_repo(tmp / "cr-foreign")
@@ -347,6 +348,25 @@ def code_root_leg(tmp: Path) -> None:
     (proj / "@code" / "Bad.java").write_text(HOST_JAVA, encoding="utf-8")
     clash = tool(N, "pending", cwd=proj)
     check("a project directory named @code is refused", clash.returncode != 0 and "collides" in clash.stdout + clash.stderr, clash.stdout + clash.stderr)
+
+
+def same_stem_leg(tmp: Path) -> None:
+    """`a.py` and `a.java` in one directory share the identity `src.a` (suffix stripped), so their note keys would collide: refused, never one file silently dropped.
+    Two separate `.note` files (`a.py.note`, `a.java.note`) need an identity that keeps the suffix -- an open decision."""
+    print("\nsame stem, two languages")
+    proj = git_repo(tmp / "ss-proj")
+    (proj / "src").mkdir()
+    (proj / "src" / "a.py").write_text('def f():\n    """@@ python note"""\n    return 1\n', encoding="utf-8")
+    (proj / "src" / "a.java").write_text("class a {\n    /** @@ java note */\n    void g() {}\n}\n", encoding="utf-8")
+    written = tool("notes.py", "extract", "--write", cwd=proj)
+    check("one identity for two source files is refused, nothing written", written.returncode != 0 and "one notes identity 'src.a'" in written.stderr
+          and not (proj / "docs" / NOTES).exists(), written.stdout + written.stderr)
+    (proj / "src" / "a.java").rename(proj / "src" / "b.java")
+    written = tool("notes.py", "extract", "--write", cwd=proj)
+    hub = proj / "docs" / NOTES / "src"
+    got = {p.name: p.read_text(encoding="utf-8") for p in hub.glob("*.note")} if hub.is_dir() else {}
+    check("the .note name keeps the source's full name", written.returncode == 0 and got == {"a.py.note": "## f\npython note\n", "b.java.note": "## a.g\njava note\n"},
+          f"{got}\n{written.stdout}{written.stderr}")
 
 
 def plain_worktree_leg(tmp: Path) -> None:
@@ -367,20 +387,22 @@ def plain_worktree_leg(tmp: Path) -> None:
     check("--checkout of a plain project's worktree reads its markers under the project's own identities", seen == ["src.main.java.demo.Thing.Thing.run"], dry.stdout + dry.stderr)
 
 
-STORE_PY = ('"""Tool.\n\n@@ module trap: cold start 3 s\n"""\n\n\n'
-            'def first() -> int:\n    """First.\n\n    @@ first trap\n    ## not a heading\n    """\n    return 1\n\n\n'
-            'def second() -> int:\n    """@@ second trap"""\n    return 2\n')
-STORE_THING = ('package demo;\n\npublic class Thing {\n'
-               '    /** @@ retry bound */\n    private int max = 3;\n\n'
-               '    /**\n     * @@ run trap\n     * ## not a heading\n     * \\## already escaped\n     */\n    public void run() {}\n\n'
-               '    /** @@ stop trap */\n    public void stop() {}\n}\n')
-STORE_HOST = 'package host;\n\npublic class Host {\n    /** @@ host trap */\n    public void go() {}\n}\n'
+# The retired stub tree, written literally: what the stub-era extract left behind. Sources have moved on since -- two functions swapped, a field renamed away, one file gone -- so stub order and source order part.
+STORE_PY = 'def second() -> int:\n    return 2\n\n\ndef first() -> int:\n    return 1\n'
+STORE_PYI = ('"""module trap: cold start 3 s"""\n\n'
+             'def first() -> int:\n    """\n    first trap\n    ## not a heading\n    """\n\n'
+             'def second() -> int:\n    """second trap"""\n')
+STORE_THING = 'package demo;\n\npublic class Thing {\n    private int limit = 3;\n\n    public void run() {}\n\n    public void stop() {}\n}\n'
+STORE_THING_STUB = ('package demo;\n\npublic class Thing {\n'
+                    '    /** retry bound */\n    private int max;\n'
+                    '    /**\n     * run trap\n     * ## not a heading\n     * \\## already escaped\n     */\n    public void run();\n'
+                    '    /** stop trap */\n    public void stop();\n}\n')
+STORE_HOST_STUB = 'package host;\n\npublic class Host {\n    /** host trap */\n    public void go();\n}\n'
 # Reads the store through notes.py's own reader; argv: tools dir, cwd: the fixture project.
 STORE_READER = """import json, sys
 sys.path.insert(0, sys.argv[1])
 import notes
-modules = sorted({notes._stub_identity(p) for p in notes.NOTES.rglob("*.note")})
-print(json.dumps({name: text for m in modules for name, text in notes._store_read(m).items()}))
+print(json.dumps({name: text for m in sorted(notes._note_paths()) for name, text in notes._store_read(m).items()}))
 """
 STORE_THING_ID = "@code.src.main.java.demo.Thing.Thing"
 STORE_NOTES = {
@@ -388,45 +410,40 @@ STORE_NOTES = {
     STORE_THING_ID + ".stop": "stop trap",
     STORE_THING_ID + ".max": "retry bound",
     "scripts.tool": "module trap: cold start 3 s",
-    "scripts.tool.first": "first trap\n## not a heading",
     "scripts.tool.second": "second trap",
+    "scripts.tool.first": "first trap\n## not a heading",
     "src.main.java.host.Host.Host.go": "host trap",
 }
 
 
 def note_store_leg(tmp: Path) -> None:
-    """Stubs -> `.note` files: Python, Java and an `@code/` file, with literal file text, the reader's map and `query --all` on the stubs."""
-    print("\nnote store: migrate-store round trip")
+    """Retired stubs -> `.note` files: Python, Java and an `@code/` file, with literal file text, the reader's map and `query --all` on the store."""
+    print("\nnote store: migrate-store from the retired stub tree")
     N = "notes.py"
     proj, code = tmp / "ns-proj", tmp / "ns-code"
     (proj / "docs" / PRIVATE).mkdir(parents=True)
     (proj / "docs" / PRIVATE / ".code-root").write_text(f"{code}\n", encoding="utf-8")
-    script, host = proj / "scripts" / "tool.py", proj / "src" / "main" / "java" / "host" / "Host.java"
-    thing = code / "src" / "main" / "java" / "demo" / "Thing.java"
     git_repo(code)
-    for path, text in ((script, STORE_PY), (host, STORE_HOST), (thing, STORE_THING)):
+    hub = proj / "docs" / NOTES
+    for path, text in ((proj / "scripts" / "tool.py", STORE_PY), (code / "src" / "main" / "java" / "demo" / "Thing.java", STORE_THING),
+                       (hub / "scripts" / "tool.pyi", STORE_PYI), (hub / "@code" / "src" / "main" / "java" / "demo" / "Thing.java", STORE_THING_STUB),
+                       (hub / "src" / "main" / "java" / "host" / "Host.java", STORE_HOST_STUB)):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
-    written = tool(N, "extract", "--write", cwd=proj)
-    check("the fixture's stubs are written", written.returncode == 0 and "wrote 3 stubs" in written.stdout, written.stdout + written.stderr)
-    # After extraction, so stub order and source order part: two functions swapped, the field (first in the stub) renamed away, one source file gone.
-    head, rest = script.read_text(encoding="utf-8").split("def first")
-    first, second = rest.split("def second")
-    script.write_text(f"{head}def second{second.rstrip()}\n\n\ndef first{first.rstrip()}\n", encoding="utf-8")
-    thing.write_text(thing.read_text(encoding="utf-8").replace("int max", "int limit"), encoding="utf-8")
-    host.unlink()
-    hub = proj / "docs" / NOTES
     stubs = sorted(p for p in hub.rglob("*") if p.suffix in (".pyi", ".java"))
     before = [p.read_bytes() for p in stubs]
-    store = [hub / "@code" / "src" / "main" / "java" / "demo" / "Thing.note", hub / "scripts" / "tool.note", hub / "src" / "main" / "java" / "host" / "Host.note"]
+    store = [hub / "@code" / "src" / "main" / "java" / "demo" / "Thing.java.note", hub / "scripts" / "tool.py.note", hub / "src" / "main" / "java" / "host" / "Host.java.note"]
+    check("before migration no command sees a stub's notes", tool(N, "query", "--all", cwd=proj).stdout == "no notes\n")
 
     dry = tool(N, "migrate-store", cwd=proj)
-    listing = (f"docs/{NOTES}/@code/src/main/java/demo/Thing.note  (3 notes)\n    Thing.run\n    Thing.stop\n    Thing.max\n"
-               f"docs/{NOTES}/scripts/tool.note  (3 notes)\n    <module>\n    second\n    first\n"
-               f"docs/{NOTES}/src/main/java/host/Host.note  (1 notes)\n    Host.go\n"
-               "\n7 notes in 3 files\nread-only; pass --write to write the .note files\n")
+    listing = (f"docs/{NOTES}/@code/src/main/java/demo/Thing.java.note  (3 notes)\n    Thing.run\n    Thing.stop\n    Thing.max\n"
+               f"docs/{NOTES}/scripts/tool.py.note  (3 notes)\n    <module>\n    second\n    first\n"
+               f"docs/{NOTES}/src/main/java/host/Host.java.note  (1 notes)\n    Host.go\n"
+               "\n7 notes in 3 files from 3 stubs; 0 other .note file(s) kept\nread-only; pass --write to write the .note files\n")
     check("migrate-store lists symbols per file, in source order", dry.stdout == listing, dry.stdout + dry.stderr)
     check("the dry run writes nothing", not list(hub.rglob("*.note")))
+    planned = tool(N, "migrate-store", "--json", cwd=proj)
+    check("--json is the plan as {qualified name: text}", planned.returncode == 0 and json.loads(planned.stdout or "null") == STORE_NOTES, planned.stdout + planned.stderr)
 
     migrated = tool(N, "migrate-store", "--write", cwd=proj)
     expected = [b"## Thing.run\nrun trap\n\\## not a heading\n\\\\## already escaped\n\n## Thing.stop\nstop trap\n\n## Thing.max\nretry bound\n",
@@ -434,7 +451,7 @@ def note_store_leg(tmp: Path) -> None:
                 b"## Host.go\nhost trap\n"]
     got = [p.read_bytes() if p.is_file() else None for p in store]
     check("--write writes one .note per annotated file, text literal", migrated.returncode == 0 and got == expected, f"{got}\n{migrated.stdout}{migrated.stderr}")
-    check("the stubs are left as they were", [p.read_bytes() for p in stubs] == before and len(stubs) >= 3)
+    check("the stubs are left as they were", [p.read_bytes() for p in stubs] == before and len(stubs) == 3)
 
     reader = tmp / "ns-reader.py"
     reader.write_text(STORE_READER, encoding="utf-8")
@@ -443,14 +460,16 @@ def note_store_leg(tmp: Path) -> None:
         return run(["uv", "run", "--no-project", "--with-requirements", str(TOOLS / N), "python", str(reader), str(TOOLS)], proj)
 
     back = read_store()
-    check("the reader returns every note under its qualified name", back.returncode == 0 and json.loads(back.stdout) == STORE_NOTES, back.stdout + back.stderr)
+    check("the reader returns every note under its qualified name", back.returncode == 0 and json.loads(back.stdout or "null") == STORE_NOTES, back.stdout + back.stderr)
     queried = tool(N, "query", "--all", cwd=proj).stdout
     blocks = [f"=== {name} ===\n{text}\n\n" for name, text in STORE_NOTES.items()]
-    check("`query --all` on the stubs lists the same notes, the source-less one included", all(b in queried for b in blocks) and len(queried) == sum(map(len, blocks)), queried)
+    check("`query --all` reads the store, the source-less file included", all(b in queried for b in blocks) and len(queried) == sum(map(len, blocks)), queried)
+    stale = tool(N, "stale", cwd=proj).stdout
+    check("the source-less file reads STRANDED", "STRANDED src.main.java.host.Host" in stale, stale)
 
     print("\nnote store: refusals and reruns")
     twin = hub / "scripts" / "tool.java"
-    twin.write_text("class tool {\n    /** twin note */\n    void f() {}\n}\n", encoding="utf-8")
+    twin.write_text("class tool {\n    /** twin note */\n    void f();\n}\n", encoding="utf-8")
     refused = tool(N, "migrate-store", "--write", cwd=proj)
     check("two annotated stubs of one identity are refused, store untouched", refused.returncode != 0 and "sharing one identity 'scripts.tool'" in refused.stderr
           and [p.read_bytes() for p in store] == expected, refused.stdout + refused.stderr)
@@ -459,10 +478,19 @@ def note_store_leg(tmp: Path) -> None:
         store[2].write_text(bad, encoding="utf-8")
         broken = read_store()
         check(f"a .note with a heading error is refused ({message})", broken.returncode != 0 and message in broken.stderr, broken.stdout + broken.stderr)
-    dropped = tool(N, "drop", "scripts.tool", "scripts.tool.first", "scripts.tool.second", "--write", cwd=proj)
+    store[2].write_bytes(expected[2])
     again = tool(N, "migrate-store", "--write", cwd=proj)
-    check("a rerun rewrites from the stubs and removes the .note of an emptied one", dropped.returncode == 0 and again.returncode == 0
-          and [p.read_bytes() if p.is_file() else None for p in store] == [expected[0], None, expected[2]], dropped.stdout + dropped.stderr + again.stdout + again.stderr)
+    check("a rerun changes nothing", again.returncode == 0 and [p.read_bytes() for p in store] == expected, again.stdout + again.stderr)
+    # A user who updated and ran `extract` before the migration: the .note file it started is merged, never overwritten.
+    store[1].write_bytes(expected[1] + b"\n## first.extra\nwritten after the update\n")
+    (hub / "scripts" / "tool.pyi").unlink()
+    kept = tool(N, "migrate-store", "--write", cwd=proj)
+    check("a .note no stub feeds is kept as it is", kept.returncode == 0 and "1 other .note file(s) kept" in kept.stdout
+          and store[1].read_bytes() == expected[1] + b"\n## first.extra\nwritten after the update\n", kept.stdout + kept.stderr)
+    store[0].write_bytes(expected[0].replace(b"stop trap", b"stop trap, edited after the update"))
+    clash = tool(N, "migrate-store", "--write", cwd=proj)
+    check("a name stub and .note hold with different text is refused, store untouched", clash.returncode != 0 and "Thing.Thing.stop differ" in clash.stderr
+          and b"edited after the update" in store[0].read_bytes(), clash.stdout + clash.stderr)
 
 
 def docs_move_leg(tmp: Path) -> None:
@@ -1053,7 +1081,7 @@ def main() -> int:
               text.startswith(f"#!/bin/sh\n{BEGIN_LINE}\n") and text.endswith(f"{END_LINE}\n"), text)
         # Not a copy, and no exec: exec ends the hook, so whatever another tool appends after it never runs.
         check("the block calls the launcher and never execs", LAUNCH_LINE in text and "exec" not in text, text)
-        # A fresh project has no reason to ignore a directory it has never seen, and the stub
+        # A fresh project has no reason to ignore a directory it has never seen, and the notes
         # tree is the agent-facing half in full -- committing it defeats the entire mechanism.
         check("the private corpus is gitignored", run(["git", "check-ignore", "-q", f"docs/{PRIVATE}/x"], root).returncode == 0, out)
         check("state reports ok", "ok" in tool("git_hooks.py", cwd=root).stdout)
@@ -1078,26 +1106,23 @@ def main() -> int:
         # rest inside its text as a literal `@@`, and 9 of 25 notes were lost that way.
         check("every marker in a docstring is seen", seen == 9, f"saw {seen} of 9\n{extract.stdout}")
         written = tool("notes.py", "extract", "--write", cwd=root)
-        check("extraction writes without orphans", "orphaned" in written.stdout
-              and "0 orphaned" in written.stdout, written.stdout + written.stderr)
+        check("extraction writes", written.returncode == 0 and "wrote 2 .note files" in written.stdout, written.stdout + written.stderr)
 
-        stub_dir = root / "docs" / NOTES / "src" / "demo"
-        check("the tree mirrors the repository", (stub_dir / "thing.pyi").is_file(),
-              str(list(root.rglob("*.pyi"))))
-        stub = (stub_dir / "thing.pyi").read_text(encoding="utf-8") if (stub_dir / "thing.pyi").is_file() else ""
-        # stubgen drops `_`-prefixed members unless asked; a note on one then has no home and
-        # comes back as an orphan, which blocks the write. Private code is where traps live.
-        check("a note on a private symbol survives", "_private" in stub, stub)
-        check("a note on an attribute survives", "attribute note" in stub, stub)
-        check("a note on a method survives", "a note on a method" in stub, stub)
-        # griffe calls a `@property` an attribute while the stub text still has it as a `def`.
-        # Placed as an attribute, the docstring lands at the def's own indent with the `: ...`
-        # stripped -- the stub stops parsing and the write is refused for the whole file.
-        check("a note on a property survives", "a note on a property" in stub, stub)
-        # stubgen writes a defaulted field as `flag: bool = ...`. Those three characters are a
-        # DEFAULT, not a body: stripping them the way a `def`'s body is stripped leaves
-        # `flag: bool =`, the stub stops parsing, and the whole file's write is refused.
-        check("a note on a defaulted field survives", "a note on a defaulted field" in stub, stub)
+        note_dir = root / "docs" / NOTES / "src" / "demo"
+        note_path = note_dir / "thing.py.note"
+        check("the tree mirrors the repository", note_path.is_file() and (note_dir / "cli.py.note").is_file(),
+              str(list((root / "docs").rglob("*"))))
+        note = note_path.read_text(encoding="utf-8") if note_path.is_file() else ""
+        # Every kind of symbol keys its note under its own heading, in source order; two markers in one docstring are one note.
+        check("every symbol kind keys its note, in source order", note == (
+            "## <module>\nmodule-level note: measured 41.2 ms on the reference host\n\n"
+            "## WINDOW\nattribute note\n\n"
+            "## widen\nfirst note about widen\n\nsecond note about widen\n\n"
+            "## _private\na note on a private symbol\n\n"
+            "## Reader.read\na note on a method\n\n"
+            "## Reader.size\na note on a property\n\n"
+            "## Config.flag\na note on a defaulted field\n"), note)
+        check("the store holds notes only, no code", "def " not in note and "return" not in note, note)
 
         source = (root / "src" / "demo" / "thing.py").read_text(encoding="utf-8")
         check("the source keeps its human docstrings", "Return the widened value." in source)
@@ -1116,7 +1141,7 @@ def main() -> int:
         check("a commit without notes is allowed", clean.returncode == 0,
               clean.stdout + clean.stderr)
         tracked = run(["git", "ls-files"], root).stdout.split()
-        check("the stub tree is not tracked",
+        check("the notes tree is not tracked",
               not any(t.startswith("docs/") for t in tracked), str(tracked))
         grep = run(["git", "grep", "-q", "module-level note", "HEAD"], root)
         check("no note text reached the repository", grep.returncode != 0)
@@ -1125,6 +1150,7 @@ def main() -> int:
         java_leg(root)
         code_root_leg(tmp)
         plain_worktree_leg(tmp)
+        same_stem_leg(tmp)
         note_store_leg(tmp)
         docs_move_leg(tmp)
         docs_drift_external_leg(tmp)

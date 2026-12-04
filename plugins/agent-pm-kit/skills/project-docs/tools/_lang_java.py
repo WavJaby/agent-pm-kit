@@ -1,7 +1,4 @@
-"""Java backend: tree-sitter reads symbols, Javadoc blocks carry the notes, the stub is a `.java` skeleton.
-
-The stub is Javadoc's own idea run backwards. Javadoc reads `/** */` blocks off an interface and publishes them for people who cannot see the source; here the source is what ships, and the `/** */` blocks that must *not* ship are lifted onto a signatures-only skeleton in `docs/.agent/hidden-note/`, readable by the agent alone.
-The skeleton is legal Java syntax -- a method with no body is what an interface or an abstract class declares -- so the same parser reads source and stub, and a key computed from either is the same key.
+"""Java backend: tree-sitter reads symbols, Javadoc blocks carry the notes.
 
 tree-sitter rather than a Java-in-Python parser: `javalang` stops at Java 8 (no records, sealed types, switch expressions, text blocks), and tree-sitter's per-language grammar is the same API the next language will use.
 
@@ -10,7 +7,7 @@ The file-level note is a `/**` block *before* `package` -- the only position no 
 
 Keys: `<identity>.Outer.Inner.method`. A method is keyed by bare name unless the class overloads it, then by `name(Type,Type)` with qualifying prefixes dropped (`Map<String,T>`, not `java.util.Map<String,T>`) so the key stays one dotted path.
 Adding the first overload of an annotated method therefore re-keys its note -- reported as LOST, and the body digest proposes the new key by itself.
-A field declaration with several declarators (`int a, b;`) is one symbol per declarator; its Javadoc attaches to the first. The stub emits one declarator per line so each can carry its own note.
+A field declaration with several declarators (`int a, b;`) is one symbol per declarator; its Javadoc attaches to the first.
 """
 
 from __future__ import annotations
@@ -21,7 +18,7 @@ from pathlib import Path
 import tree_sitter_java
 from tree_sitter import Language, Node, Parser
 
-from _lang import Backend, Cut, Doc, Symbol, indent_of
+from _lang import Backend, Cut, Doc, Symbol
 
 _PARSER = Parser(Language(tree_sitter_java.language()))
 
@@ -29,9 +26,8 @@ TYPE_DECLS = {"class_declaration", "interface_declaration", "enum_declaration",
               "record_declaration", "annotation_type_declaration"}
 FIELD_DECLS = {"field_declaration", "constant_declaration"}
 COMMENTS = {"block_comment", "line_comment"}
-# Not declarations a note can own: initializer blocks have no name, and a record's compact constructor (`R { ... }`) has no signature a bodiless stub could spell.
+# Not declarations a note can own: initializer blocks and a record's compact constructor (`R { ... }`) have no signature of their own to key.
 UNKEYED = {"block", "static_initializer", "compact_constructor_declaration", ";"}
-INDENT = "    "
 
 
 def _text(node: Node) -> str:
@@ -147,55 +143,9 @@ def _module_doc(root: Node) -> Doc | None:
     return None
 
 
-def _header(src: bytes, node: Node, upto: Node | None) -> list[str]:
-    """The declaration's text up to (not including) `upto`, re-flowed so its continuation lines lose the source indent."""
-    end = upto.start_byte if upto is not None else node.end_byte
-    text = src[node.start_byte:end].decode("utf-8").rstrip()
-    col = node.start_point.column
-    parts = text.splitlines()
-    return [parts[0].strip()] + [p[col:] if p[:col].strip() == "" else p.lstrip() for p in parts[1:]]
-
-
-def _emit(body: Node, src: bytes, depth: int, out: list[str]) -> None:
-    pad = INDENT * depth
-    constants = [d for d in _decls(body) if d.type == "enum_constant"]
-    # One constant per line, so each can carry its own Javadoc in the stub.
-    for i, c in enumerate(constants):
-        out.append(pad + _text(c.child_by_field_name("name")) + ("," if i + 1 < len(constants) else ";"))
-    for d in _decls(body):
-        if d.type == "enum_constant":
-            continue
-        if d.type in TYPE_DECLS:
-            inner = d.child_by_field_name("body")
-            head = _header(src, d, inner)
-            out.extend(pad + h for h in head[:-1])
-            out.append(pad + head[-1] + " {")
-            if inner is not None:
-                _emit(inner, src, depth + 1, out)
-            out.append(pad + "}")
-        elif d.type in FIELD_DECLS:
-            decls = d.children_by_field_name("declarator")
-            if not decls:
-                continue
-            head = _header(src, d, decls[0])
-            for v in decls:
-                n = v.child_by_field_name("name")
-                if n is not None:
-                    out.append(pad + " ".join(h for h in head).strip() + " " + _text(n) + ";")
-        elif d.child_by_field_name("name") is not None:
-            block = d.child_by_field_name("body")
-            head = _header(src, d, block)
-            if block is None and head[-1].endswith(";"):
-                head[-1] = head[-1][:-1].rstrip()
-            out.extend(pad + h for h in head[:-1])
-            # A bodiless method is legal (abstract/interface); a bodiless constructor is not, so it keeps an empty body.
-            out.append(pad + head[-1] + (" {}" if d.type == "constructor_declaration" else ";"))
-
-
 class JavaBackend(Backend):
     name = "java"
     source_suffixes = (".java",)
-    stub_suffix = ".java"
 
     def skip(self, path: Path) -> bool:
         return path.name in ("package-info.java", "module-info.java")
@@ -214,35 +164,6 @@ class JavaBackend(Backend):
         out[identity] = Symbol(identity, "module", 0, 0, None, _module_doc(root), members)
         _walk(root, identity, out)
         return out
-
-    def stubs(self, sources: dict[str, Path], repo: Path) -> dict[str, str]:
-        out = {}
-        for identity, path in sources.items():
-            src = path.read_bytes()
-            root = self._tree(src.decode("utf-8", errors="ignore")).root_node
-            lines: list[str] = []
-            pkg = next((d for d in root.named_children if d.type == "package_declaration"), None)
-            if pkg is not None:
-                lines += [_text(pkg), ""]
-            _emit(root, src, 0, lines)
-            out[identity] = "\n".join(lines) + "\n"
-        return out
-
-    def transplant(self, stub: str, notes: dict[str, str], identity: str) -> str:
-        objs = self.parse(stub, identity)
-        lines = stub.splitlines()
-        insertions = []
-        for path, note in notes.items():
-            sym = objs.get(path)
-            if sym is None or sym.doc is not None or sym.kind == "module":
-                continue
-            insertions.append((sym.lineno - 1, note))
-        for at, note in sorted(insertions, reverse=True):
-            lines[at:at] = _javadoc(note, indent_of(lines[at]))
-        mod = objs.get(identity)
-        if mod is not None and mod.doc is None and identity in notes:
-            lines[0:0] = [*_javadoc(notes[identity], ""), ""]
-        return "\n".join(lines) + "\n"
 
     def strip(self, text: str, cuts: list[Cut]) -> str:
         """Byte-range based, on the comment node itself, so a Javadoc that shares a line with code (`/** @@ x */ A,` in an enum) is cut exactly and the code around it is untouched.
@@ -291,10 +212,6 @@ class JavaBackend(Backend):
 
     def default_package(self, repo: Path) -> str | None:
         return "src" if (repo / "src").is_dir() else None
-
-
-def _javadoc(note: str, indent: str) -> list[str]:
-    return [indent + "/**", *(f"{indent} * {ln}".rstrip() for ln in note.strip().splitlines()), indent + " */"]
 
 
 def _nodes(node: Node):

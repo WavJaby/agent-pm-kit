@@ -385,5 +385,98 @@ class CatchUpPace(unittest.TestCase):
         self.assertEqual(self.raw(), "{not json")
 
 
+NOTES_ID = "0.1.19_notes_store"
+HUB = "docs/.agent/hidden-note"
+
+
+class NotesStore(unittest.TestCase):
+    """The shipped 0.1.19_notes_store through the real migrate.py on a fixture project holding a stub-era notes tree: stubs -> .note files, stubs gone, `query --all` text as the stubs held it."""
+
+    FILES = {
+        "pyproject.toml": '[project]\nname = "demo"\n',
+        "src/demo/thing.py": "def widen(x):\n    return x * 2\n\n\nclass Reader:\n    def read(self):\n        return 1\n",
+        "src/main/java/demo/Thing.java": "package demo;\n\npublic class Thing {\n    public void run() {}\n}\n",
+        f"{HUB}/src/demo/thing.pyi": 'def widen(x) -> None:\n    """widen trap: overflows past 2**31"""\n\nclass Reader:\n    def read(self) -> None:\n        """read trap"""\n',
+        f"{HUB}/src/main/java/demo/Thing.java": "package demo;\n\npublic class Thing {\n    /** run trap */\n    public void run();\n}\n",
+        f"{HUB}/src/gone.pyi": '"""a file since deleted"""\n',
+        f"{HUB}/.notes-index.json": "{}",
+    }
+    QUERY = ("=== src.demo.thing.widen ===\nwiden trap: overflows past 2**31\n\n=== src.demo.thing.Reader.read ===\nread trap\n\n"
+             "=== src.gone ===\na file since deleted\n\n=== src.main.java.demo.Thing.Thing.run ===\nrun trap\n\n")
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.p = os.path.join(self.tmp, "proj")
+        self.env = {**os.environ, "HOME": self.tmp, "USERPROFILE": self.tmp}
+        for rel, text in self.FILES.items():
+            f = os.path.join(self.p, *rel.split("/"))
+            os.makedirs(os.path.dirname(f), exist_ok=True)
+            with open(f, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(text)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def mig(self, *args):
+        r = subprocess.run([sys.executable, "-I", TOOL, *args, "--project", self.p], capture_output=True, text=True, env=self.env)
+        return r.returncode, json.loads(r.stdout)
+
+    def tree(self):
+        out = {}
+        for d, _, files in os.walk(os.path.join(self.p, *HUB.split("/"))):
+            for f in files:
+                path = os.path.join(d, f)
+                with open(path, "rb") as fh:
+                    out[os.path.relpath(path, self.p).replace("\\", "/")] = fh.read()
+        return out
+
+    def query(self):
+        notes_py = os.path.join(os.path.dirname(os.path.dirname(TOOL)), "skills", "project-docs", "tools", "notes.py")
+        return subprocess.run(["uv", "run", notes_py, "query", "--all"], cwd=self.p, capture_output=True, text=True, encoding="utf-8", env=self.env).stdout
+
+    def test_listed_and_plan_names_every_file_writes_nothing(self):
+        self.assertIn(NOTES_ID, [m["id"] for m in self.mig("list")[1]])
+        before = self.tree()
+        rc, out = self.mig("plan", NOTES_ID)
+        self.assertEqual(rc, 0)
+        lines = out[0]["lines"]
+        for line in (f"{HUB}/src/demo/thing.py.note  (2 notes)", f"{HUB}/src/main/java/demo/Thing.java.note  (1 notes)", f"{HUB}/src/gone.py.note  (1 notes)", "then delete 3 stub file(s)"):
+            self.assertIn(line, lines)
+        self.assertEqual(self.tree(), before)
+        self.assertEqual(self.query(), "no notes\n")  # notes.py no longer reads a stub
+
+    def test_apply_writes_the_store_deletes_the_stubs_and_keeps_every_note(self):
+        self.assertEqual(self.mig("apply", NOTES_ID), (0, {"applied": [NOTES_ID]}))
+        tree = self.tree()
+        self.assertEqual(sorted(k for k in tree if not k.endswith(".json")), [f"{HUB}/src/demo/thing.py.note", f"{HUB}/src/gone.py.note", f"{HUB}/src/main/java/demo/Thing.java.note"])
+        self.assertEqual(tree[f"{HUB}/src/demo/thing.py.note"], b"## widen\nwiden trap: overflows past 2**31\n\n## Reader.read\nread trap\n")
+        self.assertEqual(tree[f"{HUB}/src/main/java/demo/Thing.java.note"], b"## Thing.run\nrun trap\n")
+        self.assertEqual(self.query(), self.QUERY)
+        self.assertEqual(json.loads(tree[f"{HUB}/.notes-index.json"]), {
+            "src/demo/thing.py": {"src.demo.thing.widen": "widen trap: overflows past 2**31", "src.demo.thing.Reader.read": "read trap"},
+            "src/main/java/demo/Thing.java": {"src.main.java.demo.Thing.Thing.run": "run trap"}})
+        self.assertEqual(self.mig("list")[1], [])  # pending false afterwards
+
+    def test_failure_restores_the_tree(self):
+        with open(os.path.join(self.p, *f"{HUB}/src/demo/thing.pyi".split("/")), "a", encoding="utf-8") as fh:
+            fh.write("def broken(:\n")
+        before = self.tree()
+        rc, out = self.mig("apply", NOTES_ID)
+        self.assertEqual((rc, out["failed"]), (1, NOTES_ID))
+        self.assertIn("does not parse", out["error"])
+        self.assertEqual(self.tree(), before)
+
+    def test_verify_failure_after_the_write_restores_the_tree(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("notes_store_migration", os.path.join(os.path.dirname(os.path.dirname(TOOL)), "migrations", f"{NOTES_ID}.py"))
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        m._verify = lambda root, expected: "forced"
+        before = self.tree()
+        with self.assertRaisesRegex(RuntimeError, "restored: verify failed: forced"):
+            m.apply(self.p)
+        self.assertEqual(self.tree(), before)
+
+
 if __name__ == "__main__":
     unittest.main()

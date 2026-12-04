@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["griffe>=1.0", "tree-sitter>=0.23,<0.26", "tree-sitter-java>=0.23"]
+# dependencies = ["tree-sitter>=0.23,<0.26", "tree-sitter-java>=0.23"]
 # ///
 # Deps = docs_links.py's (citation states parse cited symbols through the same `_lang` backends).
 """The docs as a graph: walk edges to get oriented instead of writing greps.
