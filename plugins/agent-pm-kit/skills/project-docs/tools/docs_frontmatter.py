@@ -30,7 +30,9 @@ The rest were added because they *do* decay, and storing them as prose is what l
 - `superseded_by` / `retires_when` -- the successor, and the condition that ends this entry.
   An entry that cannot say what would retire it is never retired.
 
-Flat scalars only, and all five optional. **The body must read correctly with the whole block
+- `code_at` -- the code commit the body was last reviewed against; written by `docs_links.py affirm`, never typed. CHANGED = a cited path differs since it.
+
+Flat scalars only, and all optional. **The body must read correctly with the whole block
 stripped** -- frontmatter locates a document, it never explains one. Reasoning stays in prose.
 
 `part_of` is accepted but expected to be rare: the default parent is the `README.md` in the
@@ -75,7 +77,7 @@ KINDS = {
 STATUSES = {"live", "stale", "superseded", "unknown"}
 
 # Order is fixed so a diff of two files compares the same line to the same line.
-OPTIONAL = ("status", "measured", "derived_from", "superseded_by", "retires_when", "part_of")
+OPTIONAL = ("status", "measured", "derived_from", "superseded_by", "retires_when", "part_of", "code_at")
 
 
 def _split(text: str) -> tuple[str | None, str]:

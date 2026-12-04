@@ -48,6 +48,7 @@ from _project import (
     PUBLIC_KINDS,
     SECTION_ID_BODY,
     SECTION_ID_END,
+    git,
     is_private,
     is_unmanaged,
     package_root,
@@ -344,99 +345,6 @@ def check_dangling(paths: list[Path], external: list[tuple[str, Path]]) -> list[
     return out
 
 
-# A backticked repo path: at least one `/`, optional `:line` / `::symbol` tail. `.md` names are `dangling`'s.
-SOURCE_PATH = re.compile(r"`(?:\./)?([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+)(?::[^`]*)?`")
-SIBLING_EXT = re.compile(r"^(.+?)(\.[A-Za-z0-9]+)((?:/\.[A-Za-z0-9]+)+)$")  # `src/kb.c/.h` -> src/kb.c + src/kb.h
-# First word of `status:`. `stale`/`superseded` are the skill's own; `done` is what plan corpora write in practice.
-CLOSED_STATUS = {"done", "stale", "superseded"}
-
-
-def _source_paths(text: str) -> set[str]:
-    out = set()
-    for name in SOURCE_PATH.findall(text):
-        m = SIBLING_EXT.match(name)
-        names = [m.group(1) + ext for ext in (m.group(2), *m.group(3).split("/")[1:])] if m else [name]
-        # `..` = written relative to the document, not the repo root; as a pathspec it is outside the repository and fails the whole git call.
-        out |= {n for n in names if not n.endswith(".md") and ".." not in n.split("/")}
-    return out
-
-
-def _is_live(path: Path) -> bool:
-    text = _text(path)
-    if _is_archive(path):
-        return False
-    front = FRONTMATTER.match(text)
-    status = re.search(r"^status:\s*([A-Za-z-]+)", front.group(1), re.M) if front else None
-    return not (status and status.group(1).lower() in CLOSED_STATUS)
-
-
-def _git(*args: str, stdin: str | None = None) -> str | None:
-    """stdout of `git -C ROOT ...`, or None when git is absent or ROOT is no work tree."""
-    import subprocess
-    try:
-        done = subprocess.run(["git", "-C", str(ROOT), "-c", "core.quotePath=false", "--literal-pathspecs", *args],
-                              input=stdin, capture_output=True, text=True, encoding="utf-8", errors="replace")
-    except OSError:
-        return None
-    return done.stdout if done.returncode == 0 else None
-
-
-def _removed(names: set[str]) -> dict[str, tuple[str, str, str | None]]:
-    """path -> (short sha, date, rename target or None) of the newest commit in HEAD's history that removed it.
-
-    Two batched git calls, never one per path. A pathspec-limited `log` finds the deleting commits cheaply but cannot see a rename whose target is
-    outside the pathspec (it reads as D), so `show -M` re-reads only those commits unlimited. Measured on a 4k-commit repo: unlimited
-    `log -M` 4.1 s (8.3 s with --all, which also walks checkpoint refs), pathspec log 0.8 s. HEAD, not --all: a deletion on an unmerged branch says nothing about this tree.
-    """
-    log = _git("log", "--relative", "--no-renames", "--diff-filter=D", "--name-status", "--format=%x01%h %as",
-               "--stdin", stdin="HEAD\n--\n" + "\n".join(sorted(names)) + "\n")  # stdin: no argv length cap
-    if not log:
-        return {}
-    found: dict[str, tuple[str, str]] = {}
-    commit = ("", "")
-    for line in log.splitlines():
-        if line.startswith("\x01"):
-            sha, date = line[1:].split(" ", 1)
-            commit = (sha, date)
-        elif line.startswith("D\t"):
-            found.setdefault(line[2:], commit)  # log is newest first
-    renamed: dict[tuple[str, str], str] = {}
-    shown = _git("show", "--relative", "-M", "--name-status", "--format=%x01%h",
-                 *sorted({sha for sha, _ in found.values()})) if found else None
-    sha = ""
-    for line in (shown or "").splitlines():
-        if line.startswith("\x01"):
-            sha = line[1:]
-        elif line.startswith("R"):
-            _status, old, new = line.split("\t")
-            renamed[(sha, old)] = new
-    return {name: (sha, date, renamed.get((sha, name))) for name, (sha, date) in found.items()}
-
-
-def check_deleted_paths(paths: list[Path], external: list[tuple[str, Path]]) -> list[str]:
-    """A live document naming a repo path (backticked, with `/`, not `.md`) that is gone now but existed in git history.
-
-    Absence alone is no finding: a plan names files not yet built. Gone-but-once-there is: the plan predates a change that removed or renamed it.
-    Live = not `kind: archive` and `status` not done/stale/superseded. A name under an external root exists there. No git -> no findings.
-    """
-    roots = [root for _w, root in external if root.is_dir()]
-    named: dict[str, set[str]] = defaultdict(set)
-    for path in [*paths, *(f for f in (ROOT / "CLAUDE.md", ROOT / "AGENTS.md") if f.is_file())]:
-        if not _is_live(path):
-            continue
-        label = path.relative_to(DOCS).as_posix() if DOCS in path.parents else path.relative_to(ROOT).as_posix()
-        for name in _source_paths(_text(path)):
-            if not (ROOT / name).exists() and not any((root / name).exists() for root in roots):
-                named[name].add(label)
-    removed = _removed(set(named)) if named else {}
-    out = []
-    for name in sorted(removed):
-        sha, date, new = removed[name]
-        tail = f", renamed to `{new}`" if new else ""
-        out += [f"{label}: names `{name}`, deleted in {sha} ({date}){tail}" for label in sorted(named[name])]
-    return sorted(out)
-
-
 def check_paper_source(paths: list[Path]) -> list[str]:
     """A `kind: paper-study` directory holding no copy of the paper it studies.
 
@@ -611,14 +519,14 @@ def check_section_ids(paths: list[Path]) -> list[str]:
 
 def _staged_public() -> dict[str, str] | None:
     """docs-relative path -> index blob text of each staged public `.md` under docs/; None outside git."""
-    names = _git("diff", "--cached", "--name-only", "-z", "--diff-filter=ACMR", "--", "docs")
+    names = git(ROOT, "diff", "--cached", "--name-only", "-z", "--diff-filter=ACMR", "--", "docs")
     if names is None:
         return None
     out = {}
     for name in filter(None, names.split("\0")):
         rel = name.removeprefix("docs/")
         if name.endswith(".md") and not is_private(rel):
-            out[rel] = _git("show", f":{name}") or ""
+            out[rel] = git(ROOT, "show", f":{name}") or ""
     return out
 
 
@@ -658,11 +566,11 @@ def check_visibility(paths: list[Path], staged: bool) -> list[str]:
     out = []
     private = f"docs/{PRIVATE}"
     if (ROOT / private).exists():
-        loose = _git("ls-files", "-z", "--others", "--exclude-standard", "--", private)
+        loose = git(ROOT, "ls-files", "-z", "--others", "--exclude-standard", "--", private)
         if loose:
             n = len(list(filter(None, loose.split("\0"))))
             out.append(f"{private}/: not gitignored, `git add -A` would add {n} entr{'y' if n == 1 else 'ies'} -- ignore `/{private}/`")
-    for line in filter(None, (_git("ls-files", "-s", "-z", "--", private) or "").split("\0")):
+    for line in filter(None, (git(ROOT, "ls-files", "-s", "-z", "--", private) or "").split("\0")):
         meta, name = line.split("\t", 1)
         if meta.split()[0] == "160000":
             out.append(f"{name}: staged or tracked as a gitlink (its own repo added with -f) -- `git rm --cached {name}`")
@@ -699,7 +607,6 @@ def main() -> int:
         "stale-date": lambda: check_stale_header_date(paths),
         "index-vs-file": lambda: check_index_vs_file(paths),
         "dangling": lambda: check_dangling(paths, external),
-        "deleted-path": lambda: check_deleted_paths(paths, external),
         "orphan": lambda: check_orphans(inbound, named_dirs),
         "uncovered": lambda: check_uncovered(paths),
         "paper-source": lambda: check_paper_source(paths),

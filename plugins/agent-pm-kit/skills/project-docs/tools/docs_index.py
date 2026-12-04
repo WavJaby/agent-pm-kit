@@ -42,6 +42,7 @@ from _project import (
     SECTION_ID_END,
     repo_root,
 )
+from docs_links import citations
 
 ROOT = repo_root()
 DOCS = ROOT / "docs"
@@ -132,6 +133,7 @@ def build() -> dict:
     claims = _index_claims(known)
     inbound: dict[str, set[str]] = defaultdict(set)
     entries: dict[str, dict] = {}
+    cited_by: dict[str, set[str]] = defaultdict(set)
 
     for path in paths:
         here = rel(path)
@@ -180,6 +182,9 @@ def build() -> dict:
             elif not (ROOT / name).exists():
                 unresolved.add(name)
 
+        code = [{"path": c.path, "symbol": c.symbol, "form": c.form, "line": c.line} for c in citations(path, text)]
+        for c in code:
+            cited_by[c["path"]].add(here)
         entries[here] = {
             "lines": len(lines),
             "title": title,
@@ -191,6 +196,7 @@ def build() -> dict:
             "section_ids": section_ids,
             "sections": sections,
             "symbols": sorted(cited),
+            "code": code,  # path citations, grammar `_project.code_citations`; states come from `docs_links.py check`
             "links_out": sorted(out_links),
             "unresolved": sorted(unresolved),
             "index_claims": claims.get(here, []),
@@ -217,7 +223,7 @@ def build() -> dict:
                     entries[target_doc]["links_in"].append(path.relative_to(ROOT).as_posix())
     for entry in entries.values():
         entry["links_in"] = sorted(set(entry["links_in"]))
-    return {"docs": entries}
+    return {"docs": entries, "cited_by": {p: sorted(d) for p, d in sorted(cited_by.items())}}
 
 
 def judgement_gaps(index: dict) -> list[str]:
@@ -252,6 +258,7 @@ def main() -> int:
     print(f"  {sum(len(e['section_ids']) for e in entries.values())} sections carry an id "
           f"({sum(len(e['sections']) for e in entries.values())} H2 sections in total)")
     print(f"  {sum(len(e['symbols']) for e in entries.values())} resolved code citations")
+    print(f"  {sum(len(e['code']) for e in entries.values())} path citations to {len(index['cited_by'])} code paths")
     print(f"  {sum(1 for e in entries.values() if e['index_claims'])} named by a hand-maintained index")
 
     if args.gaps:

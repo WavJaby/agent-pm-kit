@@ -4,7 +4,11 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 
 ## [Unreleased]
 
+### Added
+- project-docs `docs_links.py`: doc -> code citations (`[label](path)`, `[label](path#Symbol)`, backticked paths; line fragments refused) resolved against git as OK / CHANGED (since the doc's new `code_at` frontmatter field) / GONE (deleting commit) / MOVED (rename target) / UNRESOLVED (symbol not found by the Python/Java backend). `affirm DOC` sets `code_at` to HEAD, refused while a citation is not OK, a cited path is uncommitted, or the commit is not in HEAD's history; `check --since BASE` for a done step; `--json`; code root elsewhere via `docs/.agent/.code-root`. `docs_index.py` records each doc's citations and the reverse map code path -> docs.
+
 ### Changed
+- docs_drift `deleted-path` check removed: its GONE / MOVED cases are `docs_links.py check`'s, one resolver for a cited path's fate.
 - Shipped text (project-docs skill and references, delegation-orchestrator, setup, decision-gate rule) follows the 0.1.18 private layout: visibility = location; `docs/.agent/` holds HANDOFF, memory, report, plan, papers, reference, archive, hidden-note and data, `docs/` outside it is public (reference, index kinds only).
 
 ### Fixed

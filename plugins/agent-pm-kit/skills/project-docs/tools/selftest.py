@@ -392,45 +392,114 @@ def docs_drift_orphan_leg(tmp: Path) -> None:
     check("the public top README is not an orphan", "  README.md:" not in text, text)
 
 
-def docs_drift_deleted_leg(tmp: Path) -> None:
-    """A live doc naming a path gone now but in git history is reported, with the rename; a never-existing path and a closed doc are not."""
-    print("\ndocs_drift: deleted paths")
-    root = tmp / "deleted-proj"
+def docs_links_leg(tmp: Path) -> None:
+    """S1 gate: a doc citing src/a.c sees edit -> CHANGED, affirm -> OK, rename -> MOVED + new path, delete -> GONE + sha; plus the grammar edges."""
+    print("\ndocs_links: citation states")
+    root = tmp / "links-proj"
     (root / "src").mkdir(parents=True)
-    (root / "docs" / ".agent" / "plan").mkdir(parents=True)
-    (root / "pyproject.toml").write_text('[project]\nname = "del"\n', encoding="utf-8")
-    body = "".join(f"line {i} of the moved file\n" for i in range(20))  # rename detection needs content to match
-    for name, text in (("gone.c", "int gone;\n"), ("gone.h", "#pragma once\n"), ("moved.c", body), ("kept.c", "int kept;\n")):
-        (root / "src" / name).write_text(text, encoding="utf-8")
-    names = "`src/gone.c:12`, `src/gone.h`, `src/moved.c`, `src/kept.c`, `src/never.c`, `./src/gone.c`, `src/gone.c/.h`\n"
-    plan = ("---\nkind: plan\none_line: Live plan\nstatus: live\n---\n\n" + names)
-    (root / "docs" / ".agent" / "plan" / "live.md").write_text(plan, encoding="utf-8")
-    (root / "docs" / ".agent" / "plan" / "done.md").write_text(plan.replace("status: live", "status: done, landed"), encoding="utf-8")
-    (root / "docs" / ".agent" / "plan" / "old.md").write_text(plan.replace("kind: plan", "kind: archive"), encoding="utf-8")
+    plan_dir = root / "docs" / PRIVATE / "plan"
+    plan_dir.mkdir(parents=True)
+    (root / "pyproject.toml").write_text('[project]\nname = "links"\n', encoding="utf-8")
+    body = "".join(f"line {i} of a.c\n" for i in range(20))  # rename detection needs content to match
+    (root / "src" / "a.c").write_text(body, encoding="utf-8")
+    (root / "src" / "m.py").write_text("def f():\n    return 1\n\n\nclass K:\n    def g(self):\n        pass\n", encoding="utf-8")
+    (root / "src" / "gone.c").write_text("int gone;\n", encoding="utf-8")
+    (root / "src" / "gone.h").write_text("#pragma once\n", encoding="utf-8")
+    doc = plan_dir / "p.md"
 
-    def drift() -> str:
-        p = tool("docs_drift.py", "--only", "deleted-path", cwd=root)
-        return p.stdout + p.stderr
+    def links(*args: str) -> tuple[str, int]:
+        p = tool("docs_links.py", *args, cwd=root)
+        return p.stdout + p.stderr, p.returncode
 
-    outside = drift()
-    check("outside git, the check runs and reports nothing", "=== deleted-path: 0 ===" in outside, outside)
+    def states() -> dict[tuple[str, str | None], dict]:
+        p = tool("docs_links.py", "check", "--json", f"docs/{PRIVATE}/plan/p.md", cwd=root)
+        out = p.stdout  # stderr carries uv's install lines
+        try:
+            return {(r["path"], r["symbol"]): r for r in json.loads(out)["citations"]}
+        except ValueError:
+            return {("error", out): {}}
+
     new_project(root)
-    run(["git", "add", "src"], root, check=True)
+    run(["git", "add", "src", "pyproject.toml"], root, check=True)
     run(["git", "commit", "-q", "-m", "add"], root, check=True)
+    first = run(["git", "rev-parse", "HEAD"], root).stdout.strip()
+    doc.write_text(f"---\nkind: plan\none_line: Cites code\nstatus: live\ncode_at: {first}\n---\n\n"
+                   "Uses [a](src/a.c), [f](src/m.py#f), [g](src/m.py#K.g), [nope](src/m.py#missing), [line](src/a.c#12), "
+                   "[later](src/never.c), `src/gone.c/.h`, `src/notyet.c`, [doc](other.md), ![img](src/img.c), `[x](src/fenced.c)`.\n",
+                   encoding="utf-8")
+    s = states()
+    check("unchanged code is OK", s.get(("src/a.c", None), {}).get("state") == "OK", str(s))
+    check("a symbol the backend finds is OK", s.get(("src/m.py", "f"), {}).get("state") == "OK"
+          and s.get(("src/m.py", "K.g"), {}).get("state") == "OK", str(s))
+    check("a symbol not found is UNRESOLVED", s.get(("src/m.py", "missing"), {}).get("state") == "UNRESOLVED", str(s))
+    check("a line citation is refused", s.get(("src/a.c", "12"), {}).get("state") == "LINE", str(s))
+    check("a declared link to a path never built is UNRESOLVED; a mention of one is silent",
+          s.get(("src/never.c", None), {}).get("state") == "UNRESOLVED" and ("src/notyet.c", None) not in s, str(s))
+    check("md links, images and code spans are not citations", ("other.md", None) not in s and ("src/fenced.c", None) not in s
+          and ("src/img.c", None) not in s, str(s))
+
+    (root / "src" / "a.c").write_text(body + "edited\n", encoding="utf-8")
+    run(["git", "commit", "-qam", "edit a"], root, check=True)
+    check("edit -> CHANGED", states().get(("src/a.c", None), {}).get("state") == "CHANGED")
+    since, rc = links("check", "--since", "HEAD~1")
+    check("--since names the doc citing the changed path, exit 1", rc == 1 and "CHANGED" in since and "src/a.c" in since
+          and "m.py" not in since, since)
+    out, rc = links("affirm", f"docs/{PRIVATE}/plan/p.md")
+    check("affirm refuses while a citation does not resolve", rc != 0 and "missing" in out and first in doc.read_text(encoding="utf-8"), out)
+    text = doc.read_text(encoding="utf-8")
+    doc.write_text(text.replace(", [nope](src/m.py#missing), [line](src/a.c#12), [later](src/never.c)", ""), encoding="utf-8")
+    (root / "src" / "a.c").write_text(body + "dirty\n", encoding="utf-8")
+    out, rc = links("affirm", f"docs/{PRIVATE}/plan/p.md")
+    check("affirm refuses while a cited path has uncommitted changes", rc != 0 and "uncommitted" in out, out)
+    run(["git", "checkout", "--", "src/a.c"], root, check=True)
+    out, rc = links("affirm", f"docs/{PRIVATE}/plan/p.md", "--at", "nosuchrev")
+    check("affirm refuses a rev that is not a commit", rc != 0, out)
+    run(["git", "checkout", "-qb", "side"], root, check=True)
+    (root / "src" / "side.c").write_text("int s;\n", encoding="utf-8")
+    run(["git", "add", "src"], root, check=True)
+    run(["git", "commit", "-qm", "side"], root, check=True)
+    side = run(["git", "rev-parse", "HEAD"], root).stdout.strip()
+    run(["git", "checkout", "-q", "-"], root, check=True)
+    out, rc = links("affirm", f"docs/{PRIVATE}/plan/p.md", "--at", side)
+    check("affirm refuses a commit not in HEAD's history", rc != 0 and "not in HEAD's history" in out, out)
+    out, rc = links("affirm", f"docs/{PRIVATE}/plan/p.md")
+    head = run(["git", "rev-parse", "HEAD"], root).stdout.strip()
+    check("affirm sets code_at = HEAD", rc == 0 and f"code_at: {head}" in doc.read_text(encoding="utf-8"), out)
+    check("affirm -> OK", states().get(("src/a.c", None), {}).get("state") == "OK")
+    out, rc = links("check", "--since", "HEAD~1")
+    check("--since is silent once affirmed", rc == 0, out)
+
+    (root / "src" / "sub").mkdir()
+    (root / "src" / "a.c").rename(root / "src" / "sub" / "a2.c")
     (root / "src" / "gone.c").unlink()
     (root / "src" / "gone.h").unlink()
-    (root / "src" / "sub").mkdir()
-    (root / "src" / "moved.c").rename(root / "src" / "sub" / "moved2.c")
+    s = states()
+    check("an uncommitted deletion is GONE (worktree)", s.get(("src/gone.c", None), {}).get("detail", {}).get("sha") == "worktree", str(s))
     run(["git", "add", "-A", "src"], root, check=True)
-    run(["git", "commit", "-q", "-m", "remove and move"], root, check=True)
+    run(["git", "commit", "-qm", "move and delete"], root, check=True)
     sha = run(["git", "log", "-1", "--format=%h"], root).stdout.strip()
-    text = drift()
-    check("a deleted path is reported with its commit", f".agent/plan/live.md: names `src/gone.c`, deleted in {sha} (" in text, text)
-    check("`x.c/.h` names both files", "names `src/gone.h`" in text, text)
-    check("a rename names its target", "names `src/moved.c`, deleted in" in text and "renamed to `src/sub/moved2.c`" in text, text)
-    check("an existing path and a never-existing path are silent", "kept.c" not in text and "never.c" not in text, text)
-    check("a done plan and an archive are silent", "done.md" not in text and "old.md" not in text, text)
-    check("one finding per path, not per spelling", "=== deleted-path: 3 ===" in text, text)
+    s = states()
+    moved, gone = s.get(("src/a.c", None), {}), s.get(("src/gone.c", None), {})
+    check("rename -> MOVED + new path", moved.get("state") == "MOVED" and moved["detail"].get("new") == "src/sub/a2.c", str(moved))
+    check("delete -> GONE + sha", gone.get("state") == "GONE" and gone["detail"].get("sha") == sha, str(gone))
+    check("`x.c/.h` names both files", s.get(("src/gone.h", None), {}).get("state") == "GONE", str(s))
+    out, rc = links("affirm", f"docs/{PRIVATE}/plan/p.md")
+    check("affirm refuses while a cited path is GONE/MOVED", rc != 0, out)
+
+    for name, front in (("done.md", "status: done, landed"), ("old.md", "kind: archive")):
+        (plan_dir / name).write_text(f"---\n{front}\n---\n\n`src/gone.c`\n", encoding="utf-8")
+    out, _rc = links("check")
+    check("default set skips a done plan and an archive", "p.md" in out and "done.md" not in out and "old.md" not in out, out)
+
+    elsewhere = tmp / "links-code"
+    elsewhere.mkdir()
+    for name in ("src", ".git"):
+        shutil.move(root / name, elsewhere / name)  # a move, not copy + rmtree: git objects are read-only on Windows
+    out, _rc = links("check")
+    check("without the code root, nothing resolves to GONE", "GONE" not in out, out)
+    (root / "docs" / PRIVATE / ".code-root").write_text(f"# code checkout\n{elsewhere.as_posix()}\n", encoding="utf-8")
+    out, _rc = links("check")
+    check("docs/.agent/.code-root points at a checkout elsewhere", f"deleted in {sha}" in out, out)
 
 
 def docs_drift_leak_leg(tmp: Path) -> None:
@@ -767,7 +836,7 @@ def main() -> int:
         docs_drift_external_leg(tmp)
         docs_drift_archive_leg(tmp)
         docs_drift_orphan_leg(tmp)
-        docs_drift_deleted_leg(tmp)
+        docs_links_leg(tmp)
         docs_drift_leak_leg(tmp)
         repo_root_leg(tmp)
         docs_readme_leg(tmp)
