@@ -13,6 +13,7 @@ will eventually not be.
 from __future__ import annotations
 
 import bisect
+import json
 import os
 import re
 import subprocess
@@ -461,6 +462,28 @@ STATE_VALUES: dict[str, str | None] = {
 }
 STATE_LINE = re.compile(r"^State:[ \t]*(.*?)[ \t]*$")  # matched per line (fenced blocks are skipped by the caller); group 1 = the value as written
 AWAY_MARK = re.compile(r"! AWAY (\d{4}-\d{2}-\d{2}): (\S.*?)[ \t]*$")  # searched per line, anywhere in it; group 2 = `what -- why -- evidence`, not split here
+
+
+# Manager requests (docs_state.py rec): a request id is `req:<n>`, project-wide sequence; a message key is `<session id first 8>.m<n>`.
+REQ_ID = re.compile(r"(?<![A-Za-z0-9_])req:(\d+)(?![A-Za-z0-9_])")  # searched per line; group 1 = n. Only prose counts: callers blank code spans and fences (`prose`), where `req:41` is an example
+MSG_KEY = re.compile(r"[0-9A-Za-z-]{8}\.m[1-9]\d*")  # fullmatch
+
+
+def read_ledger(path: Path) -> list[dict]:
+    """Rows of the ledger JSONL in file order; absent file -> none, a torn or non-object line is skipped (hooks/dispatch-log.mjs `readLedger` does the same)."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return []
+    rows = []
+    for line in text.split("\n"):
+        try:
+            row = json.loads(line) if line.strip() else None
+        except ValueError:
+            continue
+        if isinstance(row, dict):
+            rows.append(row)
+    return rows
 
 
 def state_problem(value: str) -> str | None:
