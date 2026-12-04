@@ -17,7 +17,7 @@ Python stubs are `.pyi` written by stubgen with docstrings as notes; Java stubs 
 A file's identity is its repo-relative path, dotted, and that identity is the note-key prefix in both trees.
 
 **Project and code root.** The project (`PROJECT`) owns the corpus and the notes tree. Its code root (`CODE`, `docs/.agent/.code-root`, else the project itself) is the checkout the corpus cites -- a repository elsewhere, possibly on a WSL share.
-Files of the project keep the keys above. Files of any other checkout of the code root, primary or worktree, are keyed under the reserved prefix `@code/`: `src/main/java/com/x/Foo.java` of the code root is `docs/.agent/hidden-note/@code/src/main/java/com/x/Foo.java`, identity `@code.src.main.java.com.x.Foo` (the same rule as the hooks, `codeKey` in lib/paths.mjs). A project file or directory named `@code` is refused.
+Files of the code root's checkouts, primary or worktree (a `.code-root` other than the project), are keyed under the reserved prefix `@code/`: `src/main/java/com/x/Foo.java` of the code root is `docs/.agent/hidden-note/@code/src/main/java/com/x/Foo.java`, identity `@code.src.main.java.com.x.Foo`. Every other file keeps its project-relative key, a worktree of the project included. The rule is `_project.index_key`, the hooks' rule (`indexKey` in lib/paths.mjs). A project file or directory named `@code` is refused.
 `--checkout DIR` (extract, pending) reads markers from a worktree of the code root instead of its primary checkout. Every other command, `stale` included, judges the primary checkout only.
 
 Notes are keyed by *qualified name*, never line number: a stub is regenerated freely, and a note must not follow the formatting. A symbol that disappears produces an orphan, and an orphan blocks the write -- a renamed symbol nearly always still wants its note, so re-homing it is a decision, not a cleanup.
@@ -41,13 +41,12 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from _lang import Backend, Cut, Symbol, backend_for, backends, source_suffixes, stub_suffixes
-from _project import NOTES as NOTES_REL, NOTES_HASHES, NOTES_INDEX, canon_path, code_files, code_key, code_root, git_checkout, repo_root
+from _project import CODE_PREFIX, NOTES as NOTES_REL, NOTES_HASHES, NOTES_INDEX, canon_path, code_files, code_key, code_root, git_checkout, index_key, repo_root
 
 PROJECT = repo_root()  # the corpus root: docs/ and the notes tree live here
 CODE = code_root(PROJECT, None)  # the code checkout the corpus cites; the project itself without .code-root
 CHECKOUT = CODE  # the checkout whose files are read: --checkout of extract and pending, else CODE. Every other command judges the primary checkout only
 NOTES = PROJECT / "docs" / NOTES_REL
-CODE_PREFIX = "@code"  # key prefix of every checkout of the code root other than the project's own; the hooks' keyOf (notes-context.mjs) is the same rule
 BACKENDS = backends()
 SOURCE_SUFFIXES = source_suffixes()
 STUB_SUFFIXES = stub_suffixes()
@@ -61,7 +60,7 @@ def _same(a: Path, b: Path) -> bool:
 class _Mod:
     """One annotatable source file: its identity, where it lives, which language reads it.
 
-    `key` is the file's index key and its place in the notes tree: relative to `root` (the checkout it was found in), `@code/`-prefixed unless that is the project. `overlay`: the primary checkout underneath a worktree run, present so the index keeps the notes of files the worktree lacks; never scanned for markers.
+    `key` is the file's index key (`_key`) and its place in the notes tree. `root`: the checkout it was found in. `overlay`: the primary checkout underneath a worktree run, present so the index keeps the notes of files the worktree lacks; never scanned for markers.
     """
 
     module: str
@@ -72,10 +71,12 @@ class _Mod:
     overlay: bool = False
 
 
-def _key(path: Path, root: Path) -> str:
-    """Index key of a source file found under `root`: project-relative for the project's own checkout, `@code/<rel>` for any other (code root, primary or worktree)."""
-    rel = path.relative_to(root).as_posix()
-    return rel if _same(root, PROJECT) else f"{CODE_PREFIX}/{rel}"
+def _key(path: Path) -> str:
+    """Index key of a source file: `_project.index_key`, the hooks' rule. A file no rule places stops the run: its notes would be filed where no hook looks."""
+    found = index_key(PROJECT, path)
+    if not isinstance(found, dict):
+        raise SystemExit(f"{path}: no notes key ({found}): neither a checkout of the project nor of its code root")
+    return found["key"]
 
 
 def _ident(key: str) -> str:
@@ -85,11 +86,6 @@ def _ident(key: str) -> str:
     Anchoring on a package root instead would give `src/` a shorter name than everywhere else, which is the kind of exception that makes the next tree the special case.
     """
     return ".".join(p.lstrip(".") for p in Path(key).with_suffix("").parts)
-
-
-def _module_name(path: Path, root: Path) -> str:
-    """Identity for a source file found under `root` (the project or a checkout of the code root)."""
-    return _ident(_key(path, root))
 
 
 def _top(identity: str) -> str:
@@ -133,10 +129,10 @@ def _registry(checkout: Path) -> dict[str, _Mod]:
             backend = backend_for(path)
             if backend is None or backend.skip(path) or any(path.is_relative_to(r) for r in inner):
                 continue
-            key = _key(path, root)
+            key = _key(path)
             if len(walks) > 1 and _same(root, PROJECT) and key.split("/", 1)[0] == CODE_PREFIX:
                 raise SystemExit(f"{path}: a project file or directory named '{CODE_PREFIX}' collides with the code root's key prefix; rename it")
-            module = _module_name(path, root)
+            module = _ident(key)
             out[module] = _Mod(module, path, backend, key, root, overlay)
     return out
 
@@ -836,7 +832,7 @@ def _git_renames(root: Path) -> dict[str, tuple[str, str]]:
     while i < len(parts) - 2:
         if parts[i].startswith("R"):
             # "R095" -> keep the score: it is git's similarity judgement, the only match degree anywhere in this tool, and it is what tells a certain pairing from a marginal one before you accept it.
-            renames[_key(root / parts[i + 1], root)] = (_key(root / parts[i + 2], root), parts[i][1:] or "100")
+            renames[_key(root / parts[i + 1])] = (_key(root / parts[i + 2]), parts[i][1:] or "100")
             i += 3
         else:
             i += 2

@@ -87,11 +87,12 @@ export function docsPaths(root, prefix = "") {
   };
 }
 
-// --- code root (S3): which checkout a source file belongs to ---
+// --- code root (S3) and notes key (S5b): which checkout a source file belongs to, and the key its notes sit under ---
 // codeKey(project, file) -> {checkout, rel} for a file in the project's code root or a worktree of it (rel: relative to its checkout).
 // Else a reason: "not-a-source" | "no-code-root" | "unreadable-gitdir" | "foreign".
 // Python twin: _project.code_key; test_parity.py holds both equal. The code root is the checkout .code-root names, else the project itself, and must be a checkout (.git dir or file).
-// In-tree (under the project, not under the code root): "foreign" with no code-root gitdir read; such a file's notes key stays project-relative.
+// A file under the project is judged by the nearest checkout inside the project (the walk stops at it): a worktree of the code root nested in the project is the code root's; no checkout in reach: "foreign", no gitdir read.
+// indexKey(project, file) -> {key, checkout}: `@code/<rel>` iff the code root is declared and is not the project, and the file's checkout is it or a worktree of it; else project-relative.
 // canonPath: forward slashes, no `.`/`..`/empty segments, no trailing slash.
 // UNC host lower-cased, wsl$ = wsl.localhost, WSL distro lower-cased (measured: //wsl.localhost/debian resolves like /Debian), rest case-sensitive; drive letter upper-cased.
 // Split by hand: node's path.posix.normalize collapses a leading //, so UNC cannot go through it.
@@ -172,9 +173,13 @@ function commonDir(dir) {
   return up !== null && up.slice(up.lastIndexOf("/") + 1) === "worktrees" ? parentDir(up) : target;
 }
 
-// Nearest dir at or above the file's dir that holds .git (dir or file); null when none. The walk stops there: an unreadable .git is the answer, not a reason to look higher.
-function nearestCheckout(file) {
-  for (let dir = parentDir(file); dir !== null; dir = parentDir(dir)) if (existsSync(child(dir, ".git"))) return dir;
+// Nearest dir at or above the file's dir that holds .git (dir or file); null when none. bound: the walk stops after it (inclusive).
+// The first .git found is the answer, readable or not: an unreadable .git is never a reason to look higher.
+function nearestCheckout(file, bound = null) {
+  for (let dir = parentDir(file); dir !== null; dir = parentDir(dir)) {
+    if (existsSync(child(dir, ".git"))) return dir;
+    if (dir === bound) break;
+  }
   return null;
 }
 
@@ -185,23 +190,46 @@ function codeRootEntry(root) {
   return readFileSync(f, "utf8").split("\n").map((l) => l.trim()).find((l) => l && !l.startsWith("#")) ?? null;
 }
 
+// Canonical code root of the project at base: the checkout .code-root names, else base. null: none declared and base holds no .git.
+function codeRootOf(base) {
+  const entry = codeRootEntry(base);
+  if (entry === null) return existsSync(child(base, ".git")) ? base : null;
+  return canonPath(absolute(base, entry));
+}
+
+const relOf = (f, d) => f.slice(d.endsWith("/") ? d.length : d.length + 1); // canonical f below canonical dir d
+
 export function codeKey(project, file) {
   if (!SOURCE_SUFFIXES.some((x) => String(file).endsWith(x))) return "not-a-source";
   if (project == null) return "no-code-root";
   const base = canonPath(project);
-  const entry = codeRootEntry(base);
-  if (entry === null && !existsSync(child(base, ".git"))) return "no-code-root";
-  const root = entry === null ? base : canonPath(absolute(base, entry));
+  const root = codeRootOf(base);
+  if (root === null) return "no-code-root";
   const f = canonPath(absolute(base, String(file)));
-  if (under(f, base) && !under(f, root)) return "foreign"; // in-tree: no code-root gitdir read
-  const rootCommon = commonDir(root);
-  if (rootCommon === null) return "unreadable-gitdir";
-  const checkout = nearestCheckout(f);
-  if (checkout === null) return "foreign";
+  const checkout = nearestCheckout(f, under(f, base) ? base : null);
+  if (checkout === null) return "foreign"; // no checkout in reach: no gitdir read
   const common = commonDir(checkout);
-  if (common === null) return "unreadable-gitdir";
+  const rootCommon = commonDir(root);
+  if (common === null || rootCommon === null) return "unreadable-gitdir";
   if (common !== rootCommon) return "foreign";
-  return { checkout, rel: f.slice(checkout.endsWith("/") ? checkout.length : checkout.length + 1) };
+  return { checkout, rel: relOf(f, checkout) };
+}
+
+// Notes key of a source file (S5b): {key, checkout}, else "unreadable-gitdir" | "unmapped" | "not-a-source". Python twin: _project.index_key; test_parity.py holds both equal.
+// key = `@code/<rel>` iff the project declares a code root other than itself and the file's checkout is that root or a worktree of it.
+// Else project-relative: rel to the file's checkout when that is a checkout of the project's own repo (primary or worktree, nested or not); else rel to the project, for a file in its tree.
+export function indexKey(project, file) {
+  if (!SOURCE_SUFFIXES.some((x) => String(file).endsWith(x))) return "not-a-source";
+  if (project == null) return "unmapped";
+  const base = canonPath(project);
+  const f = canonPath(absolute(base, String(file)));
+  const found = codeKey(base, f);
+  if (found === "unreadable-gitdir") return found;
+  if (typeof found === "object") return { key: codeRootOf(base) !== base && found.checkout !== base ? `@code/${found.rel}` : found.rel, checkout: found.checkout };
+  const checkout = nearestCheckout(f, under(f, base) ? base : null);
+  const own = commonDir(base);
+  if (checkout !== null && own !== null && commonDir(checkout) === own) return { key: relOf(f, checkout), checkout };
+  return under(f, base) ? { key: relOf(f, base), checkout: base } : "unmapped";
 }
 
 // --- which project's notes a source file gets (the hook's pick; projectRoot stays as it is: the drift and snap hooks still read a worktree as no corpus) ---

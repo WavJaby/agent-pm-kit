@@ -159,12 +159,14 @@ def selftest():
                               cwd=repo, capture_output=True, text=True)
 
     def make(repo, texts, name="notes.txt"):
-        """Commit each (msg, text) to `name` in turn; text None deletes it. The tool and its _project import ride along."""
+        """Commit each (msg, text) to `name` in turn; text None deletes it. The tool and the project-docs modules it imports ride along."""
         os.makedirs(os.path.join(repo, "tools"))
         shutil.copy(os.path.abspath(__file__), os.path.join(repo, "tools", "lint_public.py"))
         lib = os.path.join(repo, os.path.relpath(LIB, ROOT))
         os.makedirs(lib)
-        shutil.copy(os.path.join(LIB, "_project.py"), os.path.join(lib, "_project.py"))
+        for mod in os.listdir(LIB):  # _project imports its siblings (_lang and the backends it loads)
+            if mod.endswith(".py"):
+                shutil.copy(os.path.join(LIB, mod), os.path.join(lib, mod))
         git_in(repo, "init", "-q")
         target = os.path.join(repo, *name.split("/"))
         os.makedirs(os.path.dirname(target), exist_ok=True)
