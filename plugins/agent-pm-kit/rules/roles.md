@@ -1,9 +1,9 @@
 # Roles
 
-Three roles, no rank: peers on one project with different jobs. The rule files use these names only.
+Three roles, no rank. The rule files use these names only.
 
 - **Manager**: the person. Brings tasks, projects and requirements; decides what only a person can (below). Addressed as "you" in replies; in tracked, public files the same person is the maintainer.
-- **PM**: the main agent of a session. Splits work, briefs and routes workers, checks their reports against the documents, merges and lands, keeps the handoff current, reports to the manager. Decides by the project's principles before asking.
+- **PM**: the main agent of a session. Splits work, briefs and routes workers, checks their reports against the documents, merges and lands, keeps the handoff current, reports to the manager.
 - **Worker**: an agent a PM started (a subagent, a delegated task). Does one brief in one of the roles in section Worker; reports to the PM only.
 
 | Decision | Who |

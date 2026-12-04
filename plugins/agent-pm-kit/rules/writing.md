@@ -16,7 +16,7 @@
 **Scope: everything inside a source file**, docstrings included (also the module docstring `--help` prints). Markdown takes the no-wrapping rule above, not the ~200 ceiling or anything below.
 
 - Engineer shorthand, not prose documentation: dropped words and grammar are fine; ASCII symbols (`->`, `=>`, `+`, `--`, `!`) over connectives.
-- No column wrapping, docstrings included. Break only past ~200 characters, at punctuation. Short consecutive sentences share one line.
+- Short consecutive sentences share one line.
 - Keep: intent, invariants, tradeoffs, non-obvious behavior, the derivation behind a constant, "do not add this back" plus one sentence of mechanism.
 - Drop: full-sentence build-up, markdown formatting inside comments, experiment data (belongs in docs), historical narrative, restating clear code.
 - Reference direction is docs -> code, never code -> docs: docs may stay uncommitted, so a comment pointing at them dangles in a clone. A comment stands alone and carries the conclusion or derivation; full evidence lives in docs, which cite the code site.
