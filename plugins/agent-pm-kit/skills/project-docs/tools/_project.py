@@ -449,6 +449,30 @@ def brief_nodes(text: str) -> list[str]:
     return m.group(1).split() if m else []
 
 
+# Item state: one `State: <value>` line inside an id'd section (the section is the item); the value grammar is this table, the only place it is written.
+# keyword -> fullmatch regex of the argument after the keyword, None = no argument.
+STATE_VALUES: dict[str, str | None] = {
+    "queued": None,
+    "held": r"\S.*",  # <blocker>
+    "ask": r"\S.*",  # <question; options at X>
+    "manager": r"\S.*",  # <action owed by the manager>
+    "dropped": r"\d{4}-\d{2}-\d{2} \S.*",  # <date> <why>
+}
+STATE_LINE = re.compile(r"^State:[ \t]*(.*?)[ \t]*$")  # matched per line (fenced blocks are skipped by the caller); group 1 = the value as written
+AWAY_MARK = re.compile(r"! AWAY (\d{4}-\d{2}-\d{2}): (\S.*?)[ \t]*$")  # searched per line, anywhere in it; group 2 = `what -- why -- evidence`, not split here
+
+
+def state_problem(value: str) -> str | None:
+    """Why a `State:` value is not in the STATE_VALUES grammar; None when it is."""
+    keyword, _, arg = value.partition(" ")
+    if keyword not in STATE_VALUES:
+        return f"unknown state `{keyword}`; known: {', '.join(STATE_VALUES)}"
+    pattern = STATE_VALUES[keyword]
+    if pattern is None:
+        return f"`{keyword}` takes no argument" if arg.strip() else None
+    return None if re.fullmatch(pattern, arg.strip()) else f"`{keyword}` argument must match `{pattern}`"
+
+
 # Two different things, and conflating them buried the real hits under 26 false ones. A
 # markdown link is a path and must resolve from the citing file's directory; a backticked
 # mention is usually conversational ("see `PLAN.md`") and resolves by basename anywhere, since

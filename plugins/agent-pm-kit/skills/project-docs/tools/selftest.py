@@ -988,6 +988,72 @@ def docs_graph_leg(tmp: Path) -> None:
     check("docs_frontmatter refuses a relation type that has its own field", p.returncode != 0 and "derived_from" in p.stdout, p.stdout + p.stderr)
 
 
+def docs_state_leg(tmp: Path) -> None:
+    """G3a gate: `State:` lines + `! AWAY` markers -> section attrs; drift check `state` fires on a bad value, a stray `State:`, a second one; fences and archive docs are skipped."""
+    print("\nstate: State: / ! AWAY in the graph, drift check `state`")
+    root = tmp / "state-proj"
+    topic = root / "docs" / PRIVATE / "plan" / "topic"
+    topic.mkdir(parents=True)
+    new_project(root)
+    (topic / "README.md").write_text("# Topic\n", encoding="utf-8")
+    lines = [
+        "# Plan",                                          # 1
+        "! AWAY 2026-12-03: top -- why -- ev",             # 2  doc level: no section around it
+        "State: queued",                                   # 3  outside an id'd section
+        "",                                                # 4
+        "## S1 Good",                                      # 5
+        "State: held P0 probe",                            # 6
+        "",                                                # 7
+        "## S2 Bad",                                       # 8
+        "State: waiting",                                  # 9  unknown keyword
+        "",                                                # 10
+        "## S3 Outer",                                     # 11
+        "State: dropped 2026-12-05 no longer needed",      # 12
+        "! AWAY 2026-12-05: chose A -- cheaper -- R3",     # 13 belongs to S3, not to S3-1
+        "",                                                # 14
+        "### S3-1 Inner",                                  # 15
+        "State: queued",                                   # 16
+        "State: queued",                                   # 17 second State: in S3-1
+        "",                                                # 18
+        "## S4 Missing argument",                          # 19
+        "State: held",                                     # 20 `held` needs a blocker
+        "",                                                # 21
+        "```",                                             # 22
+        "State: nothing",                                  # 23 fenced: not a State: line
+        "```",                                             # 24
+        "",                                                # 25
+        "## S5 Away only",                                 # 26
+        "! AWAY 2026-12-04: x -- y -- z",                  # 27
+    ]
+    (topic / "a.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    (topic / "old.md").write_text("---\nkind: archive\n---\n# Old\n\n## S1 Done\nState: waiting\n", encoding="utf-8")
+
+    g = json.loads(tool("docs_graph.py", "json", cwd=root).stdout)
+    t = f"{PRIVATE}/plan/topic/a.md"
+    nodes = {n["id"]: n for n in g["nodes"]}
+    state = {i.removeprefix(f"{t}#"): n["state"] for i, n in nodes.items() if i.startswith(f"{t}#") and "state" in n}
+    check("graph: section attr `state` = the value as written, innermost section, fence skipped", state == {
+        "S1": "held P0 probe", "S2": "waiting", "S3": "dropped 2026-12-05 no longer needed", "S3-1": "queued", "S4": "held"}, str(state))
+    away = {i.removeprefix(f"{t}#") if i != t else "": n["away"] for i, n in nodes.items() if i.startswith(t) and "away" in n}
+    check("graph: `! AWAY` parsed into date / text / line on its innermost section, doc node when outside every section", away == {
+        "": [{"date": "2026-12-03", "text": "top -- why -- ev", "line": 2}],
+        "S3": [{"date": "2026-12-05", "text": "chose A -- cheaper -- R3", "line": 13}],
+        "S5": [{"date": "2026-12-04", "text": "x -- y -- z", "line": 27}]}, str(away))
+
+    p = tool("docs_drift.py", "--only", "state", cwd=root)
+    found = [ln.strip() for ln in p.stdout.splitlines() if ln.startswith("  ")]
+    pre = f"{PRIVATE}/plan/topic/a.md"
+    check("drift state: stray, bad keyword, second, missing argument -- each once; fence and archive exempt", "=== state: 4 ===" in p.stdout and found == [
+        f"{pre}:3: `State:` outside an id'd section",
+        f"{pre}:9: `State: waiting`: unknown state `waiting`; known: queued, held, ask, manager, dropped",
+        f"{pre}:17: second `State:` in section S3-1",
+        f"{pre}:20: `State: held`: `held` argument must match `\\S.*`"], p.stdout + p.stderr)
+    from _project import state_problem
+    check("state grammar: queued bare, held/ask/manager need an argument, dropped needs date + why",
+          [state_problem(v) is None for v in ("queued", "queued x", "held P0", "ask q?", "manager do it", "dropped 2026-12-05 why", "dropped why", "dropped 2026-12-05", "")]
+          == [True, False, True, True, True, True, False, False, False])
+
+
 def docs_drift_leak_leg(tmp: Path) -> None:
     """leak: a public doc citing docs/.agent/ by link, backticked path or private-only section id; never the reverse. visibility: the private half reachable by git."""
     print("\ndocs_drift: leak and visibility")
@@ -1326,6 +1392,7 @@ def main() -> int:
         docs_drift_orphan_leg(tmp)
         docs_links_leg(tmp)
         docs_graph_leg(tmp)
+        docs_state_leg(tmp)
         docs_drift_leak_leg(tmp)
         repo_root_leg(tmp)
         docs_readme_leg(tmp)

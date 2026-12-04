@@ -31,7 +31,10 @@ around NODE [--depth N]: one line each --
   code <STATE> <path#Symbol> [detail]                  for a doc: its citations; for a code node: who cites it
 Ids are printed without the leading `.agent/` where that is unambiguous; NODE accepts either form.
 
-json: {"schema": 1, "nodes": [{id, type, title?, kind?, status?, one_line?, doc?, line?, end?, bytes?, lines?}],
+Item marks (see `_marks`): a section's `State:` line -> section attr `state` (the value as written); `! AWAY <date>: ...` markers -> attr `away`
+  [{date, text, line}] on the innermost id'd section around them, on the doc node when there is none.
+
+json: {"schema": 1, "nodes": [{id, type, title?, kind?, status?, one_line?, doc?, line?, end?, bytes?, lines?, state?, away?}],
        "edges": [{from, to, type, line?, rel?, state?, detail?, source?}], "findings": [str]}
   parent edges carry source = location | frontmatter | section | file; cites edges carry state + detail (docs_links.Row.detail).
 
@@ -52,6 +55,7 @@ from collections import defaultdict, deque
 from pathlib import Path
 
 from _project import (
+    AWAY_MARK,
     HEADING_DECOR,
     HEADING_HASHES,
     FIELD_RELATIONS,
@@ -61,8 +65,10 @@ from _project import (
     RELATION_TYPE,
     SECTION_ID_BODY,
     SECTION_ID_END,
+    STATE_LINE,
     frontmatter,
     prose,
+    state_problem,
 )
 from docs_drift import _docs
 from docs_index import resolve as resolve_doc
@@ -81,16 +87,20 @@ def _rel(path: Path) -> str:
     return path.relative_to(DOCS).as_posix()
 
 
-def _sections(lines: list[str]) -> list[tuple[str, int, int, int]]:
-    """(id, level, first line, last line) per id-bearing heading; a section ends before the next heading of its level or higher."""
-    heads: list[tuple[int, int, str | None]] = []  # (line, level, id or None)
+def _unfenced(lines: list[str]):
+    """(1-based line number, line) outside fenced code blocks; the fence lines themselves are skipped too."""
     fenced = False
     for no, line in enumerate(lines, 1):
         if FENCE.match(line):
             fenced = not fenced
-            continue
-        if fenced:
-            continue
+        elif not fenced:
+            yield no, line
+
+
+def _sections(lines: list[str]) -> list[tuple[str, int, int, int]]:
+    """(id, level, first line, last line) per id-bearing heading; a section ends before the next heading of its level or higher."""
+    heads: list[tuple[int, int, str | None]] = []  # (line, level, id or None)
+    for no, line in _unfenced(lines):
         h = HEADING.match(line)
         if h:
             m = SECTION.match(line)
@@ -102,6 +112,38 @@ def _sections(lines: list[str]) -> list[tuple[str, int, int, int]]:
         end = next((n - 1 for n, lv, _ in heads[i + 1:] if lv <= level), len(lines))
         out.append((sid, level, no, end))
     return out
+
+
+def _marks(lines: list[str], sections: list[tuple[str, int, int, int]]) -> tuple[dict[str, str], dict[str | None, list[dict]], list[tuple[int, str]]]:
+    """Item marks of one doc: (`State:` value per section id, `! AWAY` markers per section id (None = outside every id'd section), problems).
+
+    A line belongs to the innermost id'd section around it. `State:` is judged against STATE_VALUES; one outside an id'd section, a second one in a section and a bad value are
+    problems (line, text), which docs_drift check `state` reports. The graph keeps the value as written, so a consumer sees what the doc says.
+    """
+    state: dict[str, str] = {}
+    away: dict[str | None, list[dict]] = {}
+    problems: list[tuple[int, str]] = []
+    for no, line in _unfenced(lines):
+        s = STATE_LINE.match(line)
+        a = AWAY_MARK.search(line)
+        if not (s or a):
+            continue
+        around = [sec for sec in sections if sec[2] < no <= sec[3]]
+        sid = max(around, key=lambda sec: sec[2])[0] if around else None
+        if a:
+            away.setdefault(sid, []).append({"date": a.group(1), "text": a.group(2), "line": no})
+        if not s:
+            continue
+        if sid is None:
+            problems.append((no, "`State:` outside an id'd section"))
+        elif sid in state:
+            problems.append((no, f"second `State:` in section {sid}"))
+        else:
+            reason = state_problem(s.group(1))
+            if reason:
+                problems.append((no, f"`State: {s.group(1)}`: {reason}"))
+            state[sid] = s.group(1)
+    return state, away, problems
 
 
 def _location_parent(doc: str, known: set[str]) -> str | None:
@@ -170,10 +212,13 @@ def build(states: bool = True, code_flag: str | None = None) -> Graph:
         title = next((ln[2:].strip() for ln in lines[:30] if ln.startswith("# ")), None)
         g.node(doc, "doc", title=title, kind=scalar(fields, "kind"), status=scalar(fields, "status"), one_line=scalar(fields, "one_line"),
                bytes=sizes[doc], lines=len(text.splitlines()))
-        for sid, _level, first, last in _sections(lines):
+        sections = _sections(lines)
+        state, away, _problems = _marks(lines, sections)  # problems: docs_drift check `state`
+        g.node(doc, "doc", away=away.get(None))
+        for sid, _level, first, last in sections:
             if f"{doc}#{sid}" in g.nodes:
                 continue  # duplicate id: docs_drift's duplicate-id; the first one is the anchor
-            g.node(f"{doc}#{sid}", "section", doc=doc, line=first, end=last)
+            g.node(f"{doc}#{sid}", "section", doc=doc, line=first, end=last, state=state.get(sid), away=away.get(sid))
             g.edge(f"{doc}#{sid}", doc, "parent", source="section")
 
     for doc, text in sorted(texts.items()):
