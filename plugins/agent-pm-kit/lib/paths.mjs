@@ -87,12 +87,13 @@ export function docsPaths(root, prefix = "") {
   };
 }
 
-// --- code root (S3) and notes key (S5b): which checkout a source file belongs to, and the key its notes sit under ---
-// codeKey(project, file) -> {checkout, rel} for a file in the project's code root or a worktree of it (rel: relative to its checkout).
-// Else a reason: "not-a-source" | "no-code-root" | "unreadable-gitdir" | "foreign".
-// Python twin: _project.code_key; test_parity.py holds both equal. The code root is the checkout .code-root names, else the project itself, and must be a checkout (.git dir or file).
-// A file under the project is judged by the nearest checkout inside the project (the walk stops at it): a worktree of the code root nested in the project is the code root's; no checkout in reach: "foreign", no gitdir read.
-// indexKey(project, file) -> {key, checkout}: `@code/<rel>` iff the code root is declared and is not the project, and the file's checkout is it or a worktree of it; else project-relative.
+// --- code root (S3) and notes key (S5b, S5c): which checkout a source file belongs to, and the key its notes sit under ---
+// placeOf(base, root, f) (S5c): the one resolver. {role: "code" | "project", checkout} | "unreadable-gitdir" | "foreign". root = canonical code root, may be missing.
+// Nearest checkout C, walk bounded at the project. None: "unreadable-gitdir" iff f is under root and root's gitdir is unreadable, else "foreign" (no gitdir read).
+// C = project: role "code" iff root is the project itself, else role "project" with no read of root's gitdir (a project file never fails on the code root).
+// C other: gitdir unreadable -> "unreadable-gitdir"; common dir = root's -> "code"; = project's -> "project"; else "foreign" (root unreadable -> "unreadable-gitdir").
+// codeKey(project, file) -> {checkout, rel} for role "code" (a file in the code root or a worktree of it); else "not-a-source" | "no-code-root" | "unreadable-gitdir" | "foreign".
+// Python twin: _project._place, code_key, index_key; test_parity.py holds both equal. The code root is the checkout .code-root names, else the project itself, and must be a checkout (.git dir or file).
 // canonPath: forward slashes, no `.`/`..`/empty segments, no trailing slash.
 // UNC host lower-cased, wsl$ = wsl.localhost, WSL distro lower-cased (measured: //wsl.localhost/debian resolves like /Debian), rest case-sensitive; drive letter upper-cased.
 // Split by hand: node's path.posix.normalize collapses a leading //, so UNC cannot go through it.
@@ -200,6 +201,21 @@ function codeRootOf(base) {
 const relOf = (f, d) => f.slice(d.endsWith("/") ? d.length : d.length + 1); // canonical f below canonical dir d
 export const CODE_KEY = "@code/"; // notes-key prefix of a file in the code root (Python: _project.CODE_PREFIX without the slash)
 
+function placeOf(base, root, f) {
+  const checkout = nearestCheckout(f, under(f, base) ? base : null);
+  if (checkout === null) return under(f, root) && commonDir(root) === null ? "unreadable-gitdir" : "foreign";
+  if (checkout === base) {
+    if (root !== base) return { role: "project", checkout };
+    return commonDir(base) === null ? "unreadable-gitdir" : { role: "code", checkout };
+  }
+  const common = commonDir(checkout);
+  if (common === null) return "unreadable-gitdir";
+  const rootCommon = commonDir(root);
+  if (rootCommon !== null && rootCommon === common) return { role: "code", checkout };
+  if (common === commonDir(base)) return { role: "project", checkout };
+  return rootCommon === null ? "unreadable-gitdir" : "foreign";
+}
+
 export function codeKey(project, file) {
   if (!SOURCE_SUFFIXES.some((x) => String(file).endsWith(x))) return "not-a-source";
   if (project == null) return "no-code-root";
@@ -207,13 +223,10 @@ export function codeKey(project, file) {
   const root = codeRootOf(base);
   if (root === null) return "no-code-root";
   const f = canonPath(absolute(base, String(file)));
-  const checkout = nearestCheckout(f, under(f, base) ? base : null);
-  if (checkout === null) return "foreign"; // no checkout in reach: no gitdir read
-  const common = commonDir(checkout);
-  const rootCommon = commonDir(root);
-  if (common === null || rootCommon === null) return "unreadable-gitdir";
-  if (common !== rootCommon) return "foreign";
-  return { checkout, rel: relOf(f, checkout) };
+  const p = placeOf(base, root, f);
+  if (typeof p === "string") return p;
+  if (p.role === "project") return "foreign"; // the project's own checkout is not the code root's, even when both share one repo (S5c)
+  return { checkout: p.checkout, rel: relOf(f, p.checkout) };
 }
 
 // Notes key of a source file (S5b): {key, checkout}, else "unreadable-gitdir" | "unmapped" | "not-a-source". Python twin: _project.index_key; test_parity.py holds both equal.
@@ -224,12 +237,10 @@ export function indexKey(project, file) {
   if (project == null) return "unmapped";
   const base = canonPath(project);
   const f = canonPath(absolute(base, String(file)));
-  const found = codeKey(base, f);
-  if (found === "unreadable-gitdir") return found;
-  if (typeof found === "object") return { key: codeRootOf(base) !== base && found.checkout !== base ? `${CODE_KEY}${found.rel}` : found.rel, checkout: found.checkout };
-  const checkout = nearestCheckout(f, under(f, base) ? base : null);
-  const own = commonDir(base);
-  if (checkout !== null && own !== null && commonDir(checkout) === own) return { key: relOf(f, checkout), checkout };
+  const root = codeRootOf(base);
+  const p = root === null ? "foreign" : placeOf(base, root, f); // no code root declared, no .git: no checkout can be the project's
+  if (p === "unreadable-gitdir") return p;
+  if (typeof p === "object") return { key: p.role === "code" && root !== base ? `${CODE_KEY}${relOf(f, p.checkout)}` : relOf(f, p.checkout), checkout: p.checkout };
   return under(f, base) ? { key: relOf(f, base), checkout: base } : "unmapped";
 }
 

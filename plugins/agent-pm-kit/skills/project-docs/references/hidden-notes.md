@@ -67,9 +67,10 @@ private static final int MAX_RETRIES = 3;
 - `docs/.agent/.code-root` names a checkout the corpus cites: first non-comment line, absolute or relative to the project root. No file: no code root, and keys stay project-relative.
 - Key rule (`_project.index_key`, `indexKey` in `plugins/agent-pm-kit/lib/paths.mjs`; test_parity holds them equal). Identity is the git common dir, so a worktree of the code root counts and a clone does not.
   - File of the code root or of a worktree of it: key `@code/<rel>`, note file `docs/.agent/hidden-note/@code/<rel>.note`, identity `@code.<dotted rel>`.
-  - Every other file: project-relative key, worktrees of the project included.
+  - Every other file: project-relative key, worktrees of the project included. The project's own checkout stays project-relative even when the code root is another worktree of the same repo; that code-root worktree keeps `@code/`.
 - A project file or directory named `@code` is refused when a code root is declared.
 - `extract --checkout DIR` and `pending --checkout DIR` read markers from a worktree of the code root (`DIR` must be one, `_check_checkout`). Every other command reads the primary checkout only.
+- Unreachable code root (path missing, or its gitdir unreadable): it costs only the files that need it. Files under it, and files in another checkout (their identity cannot be checked against the code root's), get `error:gitdir`. The project's own checkout never reads the code root's gitdir, and its worktrees keep project-relative keys.
 
 ### Rust (`tools/_lang_rust.py`; full table in its module docstring)
 
@@ -105,7 +106,7 @@ Notes come from `docs/.agent/hidden-note/.notes-index.json`, which every `notes.
 
 ### `.hook-log`
 
-`docs/.agent/hidden-note/.hook-log`: one JSON row per source file per hook call, `{time, session, event, file, checkout, outcome}`. Written only where the project has `hidden-note/`. Rotated to `.hook-log.1` at 1 MiB (one kept).
+`docs/.agent/hidden-note/.hook-log`: one JSON row per source file per hook call, `{time, session, event, tool, file, checkout, outcome}`. `tool` is the call's tool name: `Edit`, `Write` or `MultiEdit` (PreToolUse), `Read` (PostToolUse), `null` when the call has none. Written only where the project has `hidden-note/`. Rotated to `.hook-log.1` at 1 MiB (one kept). Stop reads the session's `Edit`/`Write`/`MultiEdit` rows from both generations (see Acting on a report).
 
 | outcome | meaning |
 |---|---|
@@ -114,7 +115,7 @@ Notes come from `docs/.agent/hidden-note/.notes-index.json`, which every `notes.
 | `no-index` | no `.notes-index.json` yet |
 | `unmapped` | no corpus holds the file; the row goes to the cwd corpus, if any |
 | `truncated` | notes cut by the 9,500-character cap |
-| `error:gitdir` | a git dir the key decision reads is unreadable |
+| `error:gitdir` | a gitdir the key decision needs is unreadable: the file's own checkout, or the code root where the file's identity depends on it |
 | `error:codeKey` | key computation threw: a bug |
 | `error:index` | `.notes-index.json` unreadable or malformed |
 
@@ -135,6 +136,8 @@ Run `extract --write` before a compact, before a commit, or at a stopping point.
 ## Acting on a report
 
 The Stop hook (`notesStop` in `hooks/notes-stop.mjs`) runs `notes.py stale` when an annotated file's bytes changed. `STALE`, `STRANDED` and `LOST` block the turn, once per distinct report per user message, and at most 3 blocks per user message (`MAX_BLOCKS`); after that they arrive as system messages. Pending markers and the gate status are reported without blocking. The docs drift check runs when none of these fire.
+
+Code-root markers: the sweep covers the project's own checkout only. A code root is a UNC walk, slow on WSL, so Stop checks code-root files only when this session edited them: its `Edit`/`Write`/`MultiEdit` targets in `.hook-log` (both generations) that key `@code/` and hold a marker. A code-root file changed by a shell command or by another session is not checked; `notes.py pending --checkout DIR` (the code root or one of its worktrees) lists its markers.
 
 | report | means | do |
 |---|---|---|
