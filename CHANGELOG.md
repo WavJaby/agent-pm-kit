@@ -16,6 +16,9 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - Shipped text (project-docs skill and references, delegation-orchestrator, setup, decision-gate rule) follows the 0.1.18 private layout: visibility = location; `docs/.agent/` holds HANDOFF, memory, report, plan, papers, reference, archive, hidden-note and data, `docs/` outside it is public (reference, index kinds only).
 - Account policy `catch-up` (retired) loses its read-time shim: `RETIRED` in quota_lib and config.mjs, the drop on write and quota_status's `note` line. Migration `0.1.19_catch_up_pace` (global) rewrites a stored `catch-up` to `pace` in `accounts.json`; until it runs, a stored `catch-up` is an unknown policy: the table row, shown as `policy catch-up`.
 
+### Removed
+- Task attribution drops the older brief patterns (a backticked task name, a `state/<name>.md` path) and the `task_src` field. A worker brief without its `Task: <name>` line is untaskable: `quota_fit.py --by-task` counts it as untagged, `context_usage.py` shows `?`. `--by-task` loses its src column. Old sessions lose task attribution.
+
 ### Fixed
 - Windows: the migration runner a PM session start launches no longer opens a visible Windows Terminal window: `lib/detach.mjs` starts it through a detached node launcher that runs it with a hidden console its whole subtree inherits (a detached `uv` left its `python` child to allocate a new, shown console). keepalive, notes-stop and statusline child processes also start hidden.
 - Migrations keyed a session started inside `docs/.agent` by that directory, not the project: one root walk (`findRoot` in `lib/paths.mjs`) serves project-docs and migrations, both skipping `docs/.agent`. A project may see its migration notice once more.

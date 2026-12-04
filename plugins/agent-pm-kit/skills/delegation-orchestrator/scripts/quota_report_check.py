@@ -18,7 +18,7 @@ Chart slots (quota_report.slot_div): expected set = quota charts + SLOT_IDS per 
 Real-log checks: no clock interval spans a reset or an account switch; machines table: one row per machine (local + quota-remote/ host directories).
 Estimates (quota-estimate mode, Claude tabs): every cell re-derived from the fit-table weights and its data-spend (sum of spend x %/$, dash iff a term has no usable weight); the owner and model tables add up; mode toggle and the methods' weight header present.
 Fable 7 d: the header multiplier and band re-derived from the displayed direct and Opus-remainder rows; the insufficiency marker vs data-n / data-min; data-n re-derived from the log's joined 7 d intervals; the used7 Fable paths end at each account's last fable7 (cap line at FABLE_CAP_PCT); the scoped_w cross-check counts re-derived from the log.
---selftest: synthetic interleaved two-account log in a temp dir: per-account series and intervals, one path per account, per-account "other client" flag, session -> account attribution, synthetic fit (+2 % on $0 flagged, +8 % outlier kept), remote import, low-data account page, batched fit/LOWESS solvers equal the per-problem loops, cache equal to cold (transcript fresh/append/shrink/rewrite/mtime/corrupt; fit and band memo; --no-cache rebuild); Fable 7 d (constructed weights exact, page checks pass, corrupted copies FAIL); worker task parse (line / legacy / none, context_usage child names) and the --by-task rollup (hand numbers).
+--selftest: synthetic interleaved two-account log in a temp dir: per-account series and intervals, one path per account, per-account "other client" flag, session -> account attribution, synthetic fit (+2 % on $0 flagged, +8 % outlier kept), remote import, low-data account page, batched fit/LOWESS solvers equal the per-problem loops, cache equal to cold (transcript fresh/append/shrink/rewrite/mtime/corrupt; fit and band memo; --no-cache rebuild); Fable 7 d (constructed weights exact, page checks pass, corrupted copies FAIL); worker task parse (line / none, context_usage child names) and the --by-task rollup (hand numbers).
 Exit 1 on any FAIL, 2 on a usage error.
 
 Language: the page's own html lang picks the string table (quota_report.set_lang); --selftest builds its pages in --lang (default <state>/options.json reply_language, else English).
@@ -1370,25 +1370,25 @@ SYN_C, SYN_D, SYN_E = "cccc00000003", "dddd00000004", "eeee00000005"  # plan_sel
 
 def task_selftest():
     """Worker task parse and the --by-task rollup on temp transcripts. Expected values are written out here by hand, not taken from quota_lib or quota_fit.
-    Parse: line, placeholder, legacy (task `x`, state path), none; context_usage.child_name agrees (one parser). Rollup, task qtc-fixture: three worker sessions with the T3 role preamble:
+    Parse: line, placeholder, older patterns (task `x`, state path) untaskable, prose none; context_usage.child_name agrees (one parser). Rollup, task qtc-fixture: three worker sessions with the T3 role preamble:
     s1 Phase: plan on opus (1000 in, 500 out: (1000 x 4 + 500 x 20) / 1e6 = 0.014 $), s2 haiku (2000 in, 1000 out: (2000 x 0.10 + 1000 x 0.50) / 1e6 = 0.0007 $),
-    s3 haiku (3000 in, 1000 out: (3000 x 0.10 + 1000 x 0.50) / 1e6 = 0.0008 $). Total 0.0155 $, plan share 0.014 / 0.0155, mix plan+haiku, src line x3, first 10:00Z, last 10:20Z.
+    s3 haiku (3000 in, 1000 out: (3000 x 0.10 + 1000 x 0.50) / 1e6 = 0.0008 $). Total 0.0155 $, plan share 0.014 / 0.0155, mix plan+haiku, first 10:00Z, last 10:20Z.
     Weights set by the test: 5h opus 2.0, haiku 0.5 %/$; 7d opus 0.5, haiku 0.1 %/$ -> est 5h 0.014 x 2.0 + 0.0015 x 0.5 = 0.02875 %, est 7d 0.014 x 0.5 + 0.0015 x 0.1 = 0.00715 %.
     Decoy: a manager session pasting 'Task: qtc-fixture' on a line -> untagged (not a worker), opus 1000 in / 1000 out = (4000 + 20000) / 1e6 = 0.024 $, outside the task.
     w-none: a reviewer worker (T3 preamble) with no task name -> untagged and counted as a worker with no name, opus 1000 / 1000 = 0.024 $."""
     ts0 = datetime(2026, 11, 20, 10, 0, tzinfo=timezone.utc).timestamp()  # 10:00Z, derived here
-    cases = [  # (first prompt, expected (task, phase, task_src))
-        ("Act as the implementer sub-agent for this task.\n\nRole: implementer\nTask: qtc-fixture\nPhase: plan\n\nGoal: x", ("qtc-fixture", "plan", "line")),
-        ("Act as the test sub-agent for this task.\n\nRole: tester\nTask: <name>\n", (None, None, "none")),
-        ("Act as the test sub-agent for this task.\n\nWrite the report for task `old-one` now.", ("old-one", None, "legacy")),
-        ("Act as the test sub-agent for this task.\n\nNotes: docs\\plan\\demo-app\\state\\old-two.md", ("old-two", None, "legacy")),
-        ("Owner: write up task `not-a-brief` for me", (None, None, "none")),
-        ("Owner note.\r\nTask: crlf-name\r\nPhase: plan\r\n", ("crlf-name", "plan", "line")),  # task_of reads any prompt; load_usage gates to workers
+    cases = [  # (first prompt, expected (task, phase))
+        ("Act as the implementer sub-agent for this task.\n\nRole: implementer\nTask: qtc-fixture\nPhase: plan\n\nGoal: x", ("qtc-fixture", "plan")),
+        ("Act as the test sub-agent for this task.\n\nRole: tester\nTask: <name>\n", (None, None)),
+        ("Act as the test sub-agent for this task.\n\nWrite the report for task `old-one` now.", (None, None)),  # older pattern: untaskable
+        ("Act as the test sub-agent for this task.\n\nNotes: docs\\plan\\demo-app\\state\\old-two.md", (None, None)),  # older pattern: untaskable
+        ("Owner: write up task `not-a-brief` for me", (None, None)),
+        ("Owner note.\r\nTask: crlf-name\r\nPhase: plan\r\n", ("crlf-name", "plan")),  # task_of reads any prompt; load_usage gates to workers
     ]
-    ok_parse = all(tuple(q.task_of(p)[k] for k in ("task", "phase", "task_src")) == want for p, want in cases)
+    ok_parse = all(tuple(q.task_of(p)[k] for k in ("task", "phase")) == want for p, want in cases)
     child = [cu.child_name(cases[i][0]) for i in (0, 1, 2, 4)]
-    ok_child = child == ["qtc-fixture", "?", "old-one", None]
-    print(f"{'PASS' if ok_parse and ok_child else 'FAIL'} task parse: {len(cases)} prompt cases; child_name {child} (expect ['qtc-fixture', '?', 'old-one', None])")
+    ok_child = child == ["qtc-fixture", "?", "?", None]
+    print(f"{'PASS' if ok_parse and ok_child else 'FAIL'} task parse: {len(cases)} prompt cases; child_name {child} (expect ['qtc-fixture', '?', '?', None])")
     pre = "Act as the implementer sub-agent for this task.\n\n"
     head = lambda text, ts: {"type": "user", "timestamp": ts, "message": {"role": "user", "content": text}}
     use = lambda mid, model, i, o, ts: {"type": "assistant", "timestamp": ts, "requestId": "req-" + mid,
@@ -1408,10 +1408,10 @@ def task_selftest():
                 fh.write("\n".join(json.dumps(r, separators=(",", ":"), ensure_ascii=False) for r in recs_) + "\n")
         recs, sess = q.load_usage(0, roots=[(q.LOCAL, os.path.join(d, "projects"))], resolve=lambda sid, t: "A", acct_log=os.path.join(d, "absent.jsonl"))
     tasks, un = qf.task_rows(recs, sess, {"opus": 2.0, "haiku": 0.5}, {"opus": 0.5, "haiku": 0.1})
-    t = tasks[0] if len(tasks) == 1 else {"task": None, "n": 0, "total": 0.0, "by_fam": {}, "est5": None, "est7": None, "missing": None, "plan": None, "first": 0, "last": 0, "src": {}, "mix": None}
+    t = tasks[0] if len(tasks) == 1 else {"task": None, "n": 0, "total": 0.0, "by_fam": {}, "est5": None, "est7": None, "missing": None, "plan": None, "first": 0, "last": 0, "mix": None}
     ok_t = (t["task"] == "qtc-fixture" and t["n"] == 3 and abs(t["by_fam"]["opus"][0] - 0.014) < 1e-12 and abs(t["by_fam"]["haiku"][0] - 0.0015) < 1e-12
             and abs(t["total"] - 0.0155) < 1e-12 and abs(t["est5"] - 0.02875) < 1e-12 and abs(t["est7"] - 0.00715) < 1e-12 and abs(t["plan"] - 0.014 / 0.0155) < 1e-12
-            and t["first"] == ts0 and t["last"] == ts0 + 1200 and dict(t["src"]) == {"line": 3} and t["mix"] == "plan+haiku" and t["missing"] == [])
+            and t["first"] == ts0 and t["last"] == ts0 + 1200 and t["mix"] == "plan+haiku" and t["missing"] == [])
     ok_un = (un["sessions"] == 2 and abs(un["usd"] - 0.048) < 1e-12 and un["worker"] == 1 and abs(un["worker_usd"] - 0.024) < 1e-12 and un["remote_usd"] == 0)
     summ = {lab: (n, s5, s7) for lab, n, s5, s7 in qf.mix_summary(tasks)}
     near = lambda x, y: abs(x - y) < 1e-12
@@ -1421,7 +1421,7 @@ def task_selftest():
                  ([(1, "haiku", False), (2, "opus", False)], "haiku->opus escalation"), ([(1, "opus", False), (2, "haiku", False)], "mixed"), ([(1, "fable", False)], "fable-only")]
     ok_mix = all(qf.mix_of(items) == want for items, want in mix_cases)
     print(f"{'PASS' if ok_t and ok_un and ok_sum and ok_mix else 'FAIL'} by-task rollup: qtc-fixture {t['n']} sessions, ${t['total']:.4f} (opus {t['by_fam'].get('opus', (0,))[0]:.4f}, haiku {t['by_fam'].get('haiku', (0,))[0]:.4f}), "
-          f"est 5h {t['est5']} / 7d {t['est7']} %, plan {t['plan']:.4f}, mix {t['mix']}, src {dict(t['src'])}; untagged {un['sessions']} sessions ${un['usd']:.3f}, of them {un['worker']} worker ${un['worker_usd']:.3f}; mix cases {sum(qf.mix_of(i) == w for i, w in mix_cases)}/{len(mix_cases)}")
+          f"est 5h {t['est5']} / 7d {t['est7']} %, plan {t['plan']:.4f}, mix {t['mix']}; untagged {un['sessions']} sessions ${un['usd']:.3f}, of them {un['worker']} worker ${un['worker_usd']:.3f}; mix cases {sum(qf.mix_of(i) == w for i, w in mix_cases)}/{len(mix_cases)}")
     return int(not (ok_parse and ok_child and ok_t and ok_un and ok_sum and ok_mix))
 
 
@@ -1694,7 +1694,7 @@ def plan_selftest():
     rows.sort(key=lambda r: r["t"])
     recs = [(base + i * 60 + 30, "opus", f"s-{ac}", (1000, 0, 0, 0, 0), 1.0, ac) for i in range(360) for ac in step]
     sess = {f"s-{ac}": {"project": "p", "machine": q.LOCAL, "child": False, "parent": None, "title": "", "prompt": f"prompt {ac}", "first": "", "delegated": True, "id": f"s-{ac}", "acct": ac,
-                        "task": "shared", "phase": None, "task_src": "line"} for ac in step}
+                        "task": "shared", "phase": None} for ac in step}
     saved = {n: getattr(q, n) for n in ("load_samples", "load_usage", "load_meters", "policies", "configure", "usage_roots", "PLATFORM_USAGE")}
     saved_entries = _paths.account_entries
     argv = sys.argv
@@ -2955,12 +2955,9 @@ def check_icons(page, dom, icons=None):
 
 
 def task_line(first):
-    """Task name of a worker's first prompt: a line that is exactly `Task: <name>` (written from the rule, not imported); older brief patterns as q.task_of reads them."""
+    """Task name of a worker's first prompt: a line that is exactly `Task: <name>` (written from the rule, not imported); no such line = None (older patterns untaskable)."""
     m = re.search(r"^Task: ([^\s<]\S*)[ \t]*$", first, re.M)
-    if m:
-        return m.group(1)
-    got = q.task_of(first)
-    return got["task"] if got["task_src"] == "legacy" else None
+    return m.group(1) if m else None
 
 
 def rollout_tag(path):

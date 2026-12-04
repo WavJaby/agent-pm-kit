@@ -287,7 +287,7 @@ class HistoryWorkers(unittest.TestCase):
         tmp = tempfile.mkdtemp(prefix="ctx-history-test-")
         self.addCleanup(shutil.rmtree, tmp, True)
         prompts = {"aaaaaaaa-line": sender + "Act as the implementer sub-agent for this task.\n\nRole: implementer\nTask: rel-notes\n\nWrite the notes.",
-                   "bbbbbbbb-legacy": sender + "Act as the tester sub-agent for this task.\n\nRole: tester\nWork on task `legacy-x`.",
+                   "bbbbbbbb-older": sender + "Act as the tester sub-agent for this task.\n\nRole: tester\nWork on task `older-x`.",
                    "cccccccc-pm": sender + "Review the release plan.",  # a PM launched by another agent: sender line, no brief
                    "dddddddd-plain": "plan the release"}
         for sid, prompt in prompts.items():  # compact JSON: quota_parse reads a user row only when it holds '"type":"user"' (T3 and Claude write it so)
@@ -301,8 +301,8 @@ class HistoryWorkers(unittest.TestCase):
         _, sess = q.load_usage(roots=[(q.LOCAL, os.path.join(tmp, "projects"))], resolve=lambda sid, t: "a1", acct_log=os.path.join(tmp, "no-session-acct.jsonl"))
         by_id = {m["id"]: m for m in sess.values()}
         self.assertEqual([by_id[s]["delegated"] for s in prompts], [True, True, False, False])
-        self.assertEqual((by_id["aaaaaaaa-line"]["task"], by_id["aaaaaaaa-line"]["task_src"]), ("rel-notes", "line"))  # sender line + composed brief -> its Task: line
-        self.assertEqual((by_id["bbbbbbbb-legacy"]["task"], by_id["bbbbbbbb-legacy"]["task_src"]), ("legacy-x", "legacy"))  # older pattern behind the sender line
+        self.assertEqual(by_id["aaaaaaaa-line"]["task"], "rel-notes")  # sender line + composed brief -> its Task: line
+        self.assertIsNone(by_id["bbbbbbbb-older"]["task"])  # older pattern behind the sender line: untaskable, no fallback
         self.assertIsNone(by_id["cccccccc-pm"]["task"])
 
 

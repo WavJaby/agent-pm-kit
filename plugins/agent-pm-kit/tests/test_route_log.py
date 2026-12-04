@@ -103,14 +103,14 @@ class Attempts(unittest.TestCase):
 class TaskKind(unittest.TestCase):
     def test_kind_with_task_line(self):
         got = q.task_of("Role: implementer\nTask: r2-x\nKind: bounded\nPhase: plan\nbody")
-        self.assertEqual(got, {"task": "r2-x", "phase": "plan", "task_kind": "bounded", "task_src": "line"})
+        self.assertEqual(got, {"task": "r2-x", "phase": "plan", "task_kind": "bounded"})
 
     def test_crlf_brief(self):
         self.assertEqual(q.task_of("Task: r2-x\r\nKind: research\r\n")["task_kind"], "research")
 
-    def test_kind_on_legacy_brief(self):
+    def test_older_brief_is_untaskable(self):
         got = q.task_of("Role: researcher\nRead state/old-one.md first.\nKind: unknown")
-        self.assertEqual((got["task"], got["task_src"], got["task_kind"]), ("old-one", "legacy", "unknown"))
+        self.assertEqual(got, {"task": None, "phase": None, "task_kind": None})  # no Task: line: no task, so no kind
 
     def test_placeholder_and_prose_are_no_kind(self):
         self.assertIsNone(q.task_of("Task: x\nKind: <kind>")["task_kind"])
@@ -118,7 +118,7 @@ class TaskKind(unittest.TestCase):
         self.assertIsNone(q.task_of("Task: x")["task_kind"])
 
     def test_no_task_has_no_kind(self):
-        self.assertEqual(q.task_of("no brief here\nKind: bounded"), {"task": None, "phase": None, "task_kind": None, "task_src": "none"})
+        self.assertEqual(q.task_of("no brief here\nKind: bounded"), {"task": None, "phase": None, "task_kind": None})
 
 
 class ByTaskKind(unittest.TestCase):
@@ -126,7 +126,7 @@ class ByTaskKind(unittest.TestCase):
         recs, sess = [], {}
         for name, task, kind, usd in [("s1", "t-one", "bounded", 1.0), ("s2", "t-one", "bounded", 2.0), ("s3", "t-two", None, 3.0),
                                       ("s4", "t-three", "research", 4.0), ("s5", "t-three", "design", 5.0)]:
-            sess[name] = {"task": task, "task_kind": kind, "phase": None, "task_src": "line", "machine": q.LOCAL, "child": True,
+            sess[name] = {"task": task, "task_kind": kind, "phase": None, "machine": q.LOCAL, "child": True,
                           "parent": None, "delegated": False, "id": name}
             recs.append((1000.0, "opus", name, (1, 1, 1, 1, 1), usd, "aaaa00000001"))
         return recs, sess

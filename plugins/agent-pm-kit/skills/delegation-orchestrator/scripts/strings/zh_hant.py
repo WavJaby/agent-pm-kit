@@ -25,7 +25,7 @@ T = {
     "th_pkind": ["類型", "session 數", "回應數", "已定價 $", "未定價 MTok", "MTok", "token 占比"],
     "th_psess": ["類型", "專案", "標題 / 第一則提示", "session", "回應數", "已定價 $", "未定價 MTok", "MTok", "token 占比"],
     "th_ptask": ["任務", "session 數", "回應數", "已定價 $", "未定價 MTok", "MTok", "token 占比"],
-    "pt_cap": "任務 = 委派簡報中的 Task: 行（較舊的簡報用舊格式判讀），只有子代理與委派的 session 有。有任務標記的 token 占 {a:.1%}。",
+    "pt_cap": "任務 = 委派簡報中的 Task: 行（無此行則不歸任務），只有子代理與委派的 session 有。有任務標記的 token 占 {a:.1%}。",
     "pk_codex": "subagent = rollout 的 session_meta 記為子代理（含 guardian_review 核准審查）；delegated = 第一則提示符合委派句型（推測，rollout 沒有委派紀錄）。",
     "pk_antigravity": "delegated = T3 委派的 thread（有紀錄）。Antigravity 自己啟動的子代理沒有分開的紀錄。",
     "ps_free": "免費", "h_free": "免費模型的額度成本（量測，對照官方說法）", "th_free": ["額度", "欄", "區間數", "條件數", "全部區間的權重（10–90 %）", "判定與擬合規則"],
