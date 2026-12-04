@@ -11,18 +11,23 @@ their context cap show up too.
 
 --state prints the PM's derived session state, one line each (the half of its record no one types; the project's handoff holds the typed half):
   parent <id> ctx <N>K (written <age> ago) band: <rule> -- the PM transcript's context (same sum as above) and its pacing band; model = the transcript's last main-thread model; no band part when the family's entry is "off".
-    In a T3 PM session (T3CODE_THREAD_ID set, not a delegated thread; setup.json t3 not false) the land and stop rules self-queue /compact instead of asking the manager.
+    In a T3 PM session (T3CODE_THREAD_ID set, not a delegated thread; setup.json t3 not false) the land and stop rules self-queue /compact instead of asking the manager (stop: unless the manager extends).
     Bands = config key context.bands_k [scope, land, stop] in thousand tokens, the family's entry else `default` (bands_for) (tools/config.py show). Pure pacing reminders: autoCompactWindow is not read.
-    Below scope normal; scope: no new side lines + no tool output over ~2K tokens; land: merge/land/dispatch/answer only + tell the manager /compact is clean; stop: finish the handoff write and stop.
+    Below scope normal; scope: no new side lines + no tool output over ~2K tokens; land: merge/land/dispatch/answer only + tell the manager /compact is clean, and ask to extend when the work in flight needs more room; stop: finish the handoff write, then ask for /compact or an extension.
+    A live --extend replaces the three: normal below K, the stop text from K.
   child <task> active|ended|stopped-mid-turn <age> ago ctx <N>K [<id>] -- one per worker transcript written within --hours, newest per task name (continuations share it); task ? = no Task: line, one line each.
     active = written < 10 min ago; ended = last record is an end_turn; stopped-mid-turn = neither (interrupted, or a wait longer than 10 min).
   quota <acct> 5h N% 7d N% (7d reset in <t>; read <age> ago) -- per account in <state>/accounts.json, from its usage-now.json as last written by usage_refresh.py / the statusline (not refreshed here).
   The PM session is --session, else the newest transcript within --hours that is not a worker (quota_lib.is_worker: session-acct thread row, else a brief behind its T3 sender line).
 
-Reads: <cfg>/projects/<project>/<session>.jsonl for every config dir (CLAUDE_CONFIG_DIR first, then _paths.config_dirs()); --state also <state>/accounts.json, <state>/session-acct.jsonl, ~/<cfg>/usage-now.json, delegation-orchestrator config (context.bands_k, context.warn_k)
+--extend K|off [--session ID]: the manager's yes to more room (K in thousand tokens); prints one line. The session's band reads "normal (extended to <K>K by the manager)" below K, then "extension <K>K reached: " + the stop rule.
+  Stored in <state>/context-extend.json as {session id: {"k", "set"}}; a main-thread compaction after set ends it, and each write drops the void entries. K at or below the session's context: refused, exit 2. off clears. Default session: the one --state names.
+
+Reads: <cfg>/projects/<project>/<session>.jsonl for every config dir (CLAUDE_CONFIG_DIR first, then _paths.config_dirs()); --state also <state>/context-extend.json, <state>/accounts.json, <state>/session-acct.jsonl, ~/<cfg>/usage-now.json, delegation-orchestrator config (context.bands_k, context.warn_k)
 Default: read-only
 """
 import argparse
+import datetime
 import glob
 import json
 import os
@@ -39,16 +44,16 @@ from quota_lib import LOCAL, PRICE, T3_DELEGATED_PREFIX, family, is_worker, sess
 # Auto-compact fires at ~97 % of the window.
 WINDOW = {"fable": 1_000_000, "opus": 1_000_000, "sonnet": 1_000_000, "haiku": 1_000_000}
 TAIL_BYTES = 4 << 20  # the last main-thread assistant message is always within the tail; whole-file scan only for compact boundaries
-# --state pacing bands: index into bands_for(family) ([scope, land, stop], thousand tokens; defaults + derivation in the key's doc) + rule, highest first. Rule text: SKILL.md section 7.
+# --state pacing bands: index into bands_for(family) ([scope, land, stop], thousand tokens; defaults + derivation in the key's doc) + rule, highest first. Rule text: SKILL.md section 7. A live extension (extension_of) replaces the bands in band(); the land and stop texts name it.
 BANDS = [
-    (2, "finish the current handoff Now write, then stop (manager present: ask for /compact)"),  # stop: one report cycle left
-    (1, "merge/land/dispatch/answer only; tell the manager once that /compact is clean"),  # land: two to four report cycles left
+    (2, "finish the current handoff Now write, then ask the manager for /compact or an extension (manager away: auto-compact takes it)"),  # stop: one report cycle left
+    (1, "merge/land/dispatch/answer only; tell the manager once that /compact is clean; work in flight needs more room -> ask the manager to extend (context_usage.py --extend K)"),  # land: two to four report cycles left
     (0, "no new side lines; no tool output over ~2K tokens into the PM"),  # scope: top of the measured cost optimum, stop growing the scope
 ]
 # Same bands in a T3 PM session (t3_session): the PM compacts itself (references/t3.md Compact at a clean point) instead of asking the manager.
 T3_RULES = {
-    2: "finish the current handoff Now write, then queue /compact + a continuation line to this thread (t3_thread_send mode queue; references/t3.md Compact at a clean point)",
-    1: "merge/land/dispatch/answer only; at the next clean point self-queue /compact (references/t3.md Compact at a clean point)",
+    2: "finish the current handoff Now write, then queue /compact + a continuation line to this thread (t3_thread_send mode queue; references/t3.md Compact at a clean point) unless the manager extends",
+    1: "merge/land/dispatch/answer only; at the next clean point self-queue /compact (references/t3.md Compact at a clean point); work in flight needs more room -> ask the manager to extend first",
 }
 
 
@@ -83,10 +88,10 @@ def project_dirs(cwd):
 
 
 def session_dirs(dirs, session):
-    """[dir of the session's transcript]: dirs when one holds it, else any project dir of any local config dir (a session id is unique); dirs unchanged when none does."""
+    """[dir of the session's transcript]: dirs when one holds it, else the project dir find_transcript finds (a session id is unique); dirs unchanged when none does."""
     if session_path(dirs, session):
         return dirs
-    hit = next((p for r in local_roots() for p in glob.glob(os.path.join(glob.escape(r), "*", session + ".jsonl"))), None)
+    hit = find_transcript(session)
     return [os.path.dirname(hit)] if hit else dirs
 
 
@@ -180,16 +185,92 @@ def bands_for(fam, cfg=None):
     return _config.for_family((cfg or _config.effective("delegation-orchestrator"))["context.bands_k"], fam)
 
 
-def band(tokens, fam, cfg=None, t3=False):
-    """(threshold tokens, rule) of the highest band reached for model family fam; threshold 0 = normal; None when the family's bands are "off". cfg = effective config; None reads it. t3: T3_RULES text."""
+def rule_text(i, t3=False):
+    """Rule text of band index i (BANDS); the T3_RULES text instead when t3 and it has one."""
+    rule = dict(BANDS)[i]
+    return T3_RULES.get(i, rule) if t3 else rule
+
+
+def band(tokens, fam, cfg=None, t3=False, ext=None):
+    """(threshold tokens, rule) of the highest band reached for model family fam; threshold 0 = normal; None when the family's bands are "off". cfg = effective config; None reads it. t3: T3_RULES text. ext: the session's live extension in thousand tokens (extension_of): normal below it, the stop rule from it; the configured bands do not apply."""
     ks = bands_for(fam, cfg)
     if ks is None:
         return None
-    for i, rule in BANDS:
+    if ext:
+        if tokens < ext * 1000:
+            return 0, f"normal (extended to {ext}K by the manager)"
+        return ext * 1000, f"extension {ext}K reached: {rule_text(2, t3)}"  # 2 = the stop band
+    for i, _ in BANDS:
         at = ks[i] * 1000
         if tokens >= at:
-            return at, (T3_RULES.get(i, rule) if t3 else rule)
+            return at, rule_text(i, t3)
     return 0, "normal"
+
+
+def extend_file():
+    """<state>/context-extend.json: {full session id: {"k": thousand tokens, "set": ISO-UTC}}, one entry per PM session (--extend); read at call time, so a test's HOME applies."""
+    return os.path.join(_paths.state_root(), "context-extend.json")
+
+
+def utc_epoch(stamp):
+    """Epoch s of an ISO-8601 UTC stamp ('...Z' or '+00:00': transcript timestamps, set); None when it does not parse. Same parse as quota_parse."""
+    try:
+        return datetime.datetime.fromisoformat(str(stamp).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def iso_utc(t):
+    """Epoch s -> ISO-8601 UTC with milliseconds and Z, the form of a transcript timestamp."""
+    return datetime.datetime.fromtimestamp(t, datetime.timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def entry_of(e):
+    """(thousand tokens, set epoch) of a well-formed extension entry, else None."""
+    if not isinstance(e, dict) or type(e.get("k")) is not int or e["k"] < 1:
+        return None
+    t = utc_epoch(e.get("set"))
+    return None if t is None else (e["k"], t)
+
+
+def compacted_after(path, since):
+    """True when the transcript has a main-thread compact_boundary newer than epoch since: a compaction ends an extension (subagent sidechains do not)."""
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            if '"compact_boundary"' not in line:
+                continue
+            try:
+                o = json.loads(line)
+            except Exception:
+                continue
+            t = utc_epoch(o.get("timestamp"))
+            if o.get("subtype") == "compact_boundary" and not o.get("isSidechain") and t is not None and t > since:
+                return True
+    return False
+
+
+def extension_of(sid, path):
+    """Thousand tokens of session sid's live extension, None when none; void (None) once its transcript at path has a main-thread compaction newer than set."""
+    got = entry_of(_paths.read_json(extend_file()).get(sid))
+    return None if got is None or compacted_after(path, got[1]) else got[0]
+
+
+def find_transcript(session):
+    """The session's transcript in the project dirs of any local config dir (a session id is unique); None when none holds it."""
+    return next((p for r in local_roots() for p in glob.glob(os.path.join(glob.escape(r), "*", glob.escape(session) + ".jsonl"))), None)
+
+
+def pruned_extensions():
+    """The state file's entries minus malformed and void ones (a compaction after set in the session's transcript); an entry whose transcript is not found is kept."""
+    out = {}
+    for sid, e in _paths.read_json(extend_file()).items():
+        got = entry_of(e)
+        if got is None:
+            continue
+        t = find_transcript(sid)
+        if not (t and compacted_after(t, got[1])):
+            out[sid] = e
+    return out
 
 
 def tail_state(path):
@@ -253,7 +334,7 @@ def parent_line(path, now):
         return f"parent {sid}: no main-thread usage in {path}"
     age = ago(now, os.path.getmtime(path))
     head = f"parent {sid} ctx {tokens // 1000}K (written {age} ago)"
-    b = band(tokens, family(model), t3=t3_session())
+    b = band(tokens, family(model), t3=t3_session(), ext=extension_of(os.path.splitext(os.path.basename(path))[0], path))
     if b is None:  # bands "off" for this family: context only
         return head
     at, rule = b
@@ -308,13 +389,59 @@ def session_path(dirs, session):
     return next((p for p in (os.path.join(d, session + ".jsonl") for d in dirs) if os.path.exists(p)), None)
 
 
-def state_lines(dirs, session, hours, now):
+def recent(dirs, hours, now):
+    """(transcripts written within hours, newest first; {path: child_name}: task name, None = the PM, "?" = a worker with no Task: line)."""
     files = sorted((p for p in transcripts(dirs) if now - os.path.getmtime(p) <= hours * 3600), key=os.path.getmtime, reverse=True)
     threads = session_threads()  # session-acct: session id -> T3 thread, the recorded role of each session
-    kinds = {p: child_name(first_prompt(p), threads.get(os.path.splitext(os.path.basename(p))[0])) for p in files}
-    path = session_path(dirs, session) if session else next((p for p in files if kinds[p] is None), None)
+    return files, {p: child_name(first_prompt(p), threads.get(os.path.splitext(os.path.basename(p))[0])) for p in files}
+
+
+def pm_path(dirs, session, files, kinds):
+    """The PM transcript: --session's, else the newest non-worker one in files (None = none)."""
+    return session_path(dirs, session) if session else next((p for p in files if kinds[p] is None), None)
+
+
+def state_lines(dirs, session, hours, now):
+    files, kinds = recent(dirs, hours, now)
+    path = pm_path(dirs, session, files, kinds)
     head = parent_line(path, now) if path else "parent: no non-worker transcript in the window; pass --session"
     return [head] + child_lines(files, kinds, now) + quota_lines(now)
+
+
+def refuse(msg):
+    """One line on stderr, exit 2: a --extend the manager cannot have."""
+    print(msg, file=sys.stderr)
+    sys.exit(2)
+
+
+def extend(a, dirs, now):
+    """--extend K|off: store or clear the PM session's extension (--session, else the one --state names); prints one line."""
+    if a.session:
+        path = session_path(dirs, a.session)
+    else:
+        files, kinds = recent(dirs, a.hours, now)
+        path = pm_path(dirs, None, files, kinds)
+    if not path:
+        sys.exit("no transcript for --extend: pass --session, or no non-worker transcript in the window")
+    sid = os.path.splitext(os.path.basename(path))[0]
+    entries = pruned_extensions()
+    if a.extend == "off":
+        entries.pop(sid, None)
+        _paths.write_json(extend_file(), entries)
+        print(f"extension of {sid[:8]} cleared")
+        return
+    try:
+        k = int(a.extend)
+    except ValueError:
+        k = 0
+    if k < 1:
+        refuse(f"--extend takes thousand tokens (a whole number above 0) or off, not {a.extend!r}")
+    tokens = tail_state(path)[0] or 0
+    if k * 1000 <= tokens:
+        refuse(f"refused: {sid[:8]} is at {tokens // 1000}K already; --extend {k}K must be above that")
+    entries[sid] = {"k": k, "set": iso_utc(now)}
+    _paths.write_json(extend_file(), entries)
+    print(f"extension of {sid[:8]} set to {k}K: normal below it, the stop text from it; a compaction ends it; --extend off clears")
 
 
 def measure(path):
@@ -340,6 +467,7 @@ def main():
     ap.add_argument("--state", action="store_true", help="print the PM's parent / child / quota lines (see the description) instead of one session's report")
     ap.add_argument("--hours", type=float, default=12, help="--state: transcripts written within this many hours count (default 12)")
     ap.add_argument("--transcript", help="transcript path (a hook's transcript_path): sets --session from its stem and the project dir from it when the file exists; else the session is looked up in every project dir, so a session whose shell moved to another cwd is still found")
+    ap.add_argument("--extend", metavar="K|off", help="manager's yes to more room: this PM session's band reads normal until K thousand tokens, then the stop text; off clears; prints one line (see the description)")
     a = ap.parse_args()
     if a.warn_tokens is None:
         a.warn_tokens = _config.get("delegation-orchestrator", "context.warn_k") * 1000
@@ -351,6 +479,8 @@ def main():
             dirs = [os.path.dirname(a.transcript)]
     if a.session:
         dirs = session_dirs(dirs, a.session)
+    if a.extend is not None:
+        return extend(a, dirs, time.time())
     if a.state:
         print("\n".join(state_lines(dirs, a.session, a.hours, time.time())))
         return

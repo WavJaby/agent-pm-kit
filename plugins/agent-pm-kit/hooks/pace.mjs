@@ -36,7 +36,7 @@ const ACTIONS = {
   Sprint: () => "quota would be left unused: dispatch more here",
 };
 const QUIET = new Set(["Normal", "keep"]);
-const QUIET_BANDS = new Set(["", "normal"]); // "" = bands off for this family; "normal" = context_usage below its first band
+const quietBand = (b) => b === "" || String(b).startsWith("normal"); // "" = bands off for this family; "normal", plain or "normal (extended to K by the manager)" = below its first band
 
 if (isDirectRun(import.meta.url)) {
   try {
@@ -130,7 +130,7 @@ function runsOut(x, w = "7") {
 /** "" when nothing needs action; else "pace: action needed" + one line per item (context band, then each account with its action). */
 export function line(s) {
   const fc = (x, w) => (runsOut(x, w) ? ` (${w}${w === "5" ? "h" : "d"}: ${x[`fc${w}`]})` : "");
-  const items = QUIET_BANDS.has(s.band) ? [] : [`ctx ${s.ctx}, band: ${s.band}`];
+  const items = quietBand(s.band) ? [] : [`ctx ${s.ctx}, band: ${s.band}`];
   for (const [id, x] of Object.entries(s.accts)) {
     const act = QUIET.has(x.mode) ? [] : [ACTIONS[x.mode]?.(x) ?? `apply skill agent-pm-kit:delegation-orchestrator §2 row ${x.mode}`];
     if (x.stale) act.push(`reading older than ${s.stale_min ?? "pace.stale_min"} min: check the usage-sample task before pacing on it`);
