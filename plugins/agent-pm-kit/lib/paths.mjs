@@ -91,6 +91,7 @@ export function docsPaths(root, prefix = "") {
 // codeKey(project, file) -> {checkout, rel} for a file in the project's code root or a worktree of it (rel: relative to its checkout).
 // Else a reason: "not-a-source" | "no-code-root" | "unreadable-gitdir" | "foreign".
 // Python twin: _project.code_key; test_parity.py holds both equal. The code root is the checkout .code-root names, else the project itself, and must be a checkout (.git dir or file).
+// In-tree (under the project, not under the code root): "foreign" with no code-root gitdir read; such a file's notes key stays project-relative.
 // canonPath: forward slashes, no `.`/`..`/empty segments, no trailing slash.
 // UNC host lower-cased, wsl$ = wsl.localhost, WSL distro lower-cased (measured: //wsl.localhost/debian resolves like /Debian), rest case-sensitive; drive letter upper-cased.
 // Split by hand: node's path.posix.normalize collapses a leading //, so UNC cannot go through it.
@@ -123,6 +124,7 @@ function normSegs(parts, rooted) {
 const isAbs = (p) => /^([A-Za-z]:)?[\\/]/.test(p);
 const absolute = (base, p) => (isAbs(p) ? p : `${base}/${p}`);
 const child = (dir, name) => (dir.endsWith("/") ? `${dir}${name}` : `${dir}/${name}`);
+const under = (f, d) => f === d || f.startsWith(d.endsWith("/") ? d : `${d}/`); // canonical: f is d or below it
 const isDir = (p) => {
   try {
     return statSync(p).isDirectory();
@@ -189,13 +191,46 @@ export function codeKey(project, file) {
   const base = canonPath(project);
   const entry = codeRootEntry(base);
   if (entry === null && !existsSync(child(base, ".git"))) return "no-code-root";
-  const rootCommon = commonDir(entry === null ? base : canonPath(absolute(base, entry)));
-  if (rootCommon === null) return "unreadable-gitdir";
+  const root = entry === null ? base : canonPath(absolute(base, entry));
   const f = canonPath(absolute(base, String(file)));
+  if (under(f, base) && !under(f, root)) return "foreign"; // in-tree: no code-root gitdir read
+  const rootCommon = commonDir(root);
+  if (rootCommon === null) return "unreadable-gitdir";
   const checkout = nearestCheckout(f);
   if (checkout === null) return "foreign";
   const common = commonDir(checkout);
   if (common === null) return "unreadable-gitdir";
   if (common !== rootCommon) return "foreign";
   return { checkout, rel: f.slice(checkout.endsWith("/") ? checkout.length : checkout.length + 1) };
+}
+
+// --- which project's notes a source file gets (the hook's pick; projectRoot stays as it is: the drift and snap hooks still read a worktree as no corpus) ---
+const hasCorpus = (root) => existsSync(docsPaths(root).privateDir);
+
+// Corpus covering dir: projectRoot(dir) when it holds docs/.agent; a worktree maps to its main checkout first, when that holds one. Canonical root; null: none.
+// unreadable: dir is a worktree whose gitdir cannot be read, so its checkout cannot be placed.
+function corpusOf(dir) {
+  const found = projectRoot(dir);
+  if (found === null) return { root: null, unreadable: false };
+  const root = canonPath(found);
+  let unreadable = false;
+  const dotgit = child(root, ".git");
+  if (existsSync(dotgit) && !isDir(dotgit)) { // a .git file: worktree (or submodule)
+    const common = commonDir(root);
+    if (common === null) unreadable = true;
+    else if (common.endsWith("/.git") && hasCorpus(parentDir(common))) return { root: parentDir(common), unreadable: false };
+  }
+  return hasCorpus(root) ? { root, unreadable: false } : { root: null, unreadable };
+}
+
+// {project, cwdProject, unreadable}. (a) the file's own corpus; (b) else the cwd's corpus when its codeKey holds the file or the file is in its tree; (c) else project null.
+// cwdProject: where an unmapped or error row goes. unreadable: a gitdir the decision needed is unreadable, so the row is error:gitdir, not unmapped.
+export function notesProject(file, cwd) {
+  const own = corpusOf(path.dirname(file));
+  if (own.root !== null) return { project: own.root, cwdProject: null, unreadable: false };
+  const cwdProject = cwd ? corpusOf(cwd).root : null;
+  if (cwdProject === null) return { project: null, cwdProject: null, unreadable: own.unreadable };
+  const ck = codeKey(cwdProject, file);
+  if (typeof ck === "object" || under(canonPath(path.resolve(file)), cwdProject)) return { project: cwdProject, cwdProject, unreadable: false };
+  return { project: null, cwdProject, unreadable: own.unreadable || ck === "unreadable-gitdir" };
 }

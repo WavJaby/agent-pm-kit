@@ -211,6 +211,7 @@ def code_files(repo: Path, *, suffixes: tuple[str, ...] = (".py",), skip_dunder_
 # --- code root: which checkout a source file belongs to -----------------------------------------
 # code_key(project, file) -> {"checkout", "rel"} for a file in the project's code root or a worktree of it (rel: relative to its checkout); else a reason:
 # "not-a-source" | "no-code-root" | "unreadable-gitdir" | "foreign". JS twin: codeKey in lib/paths.mjs; test_parity.py holds both equal. Same rules as canonPath there.
+# In-tree (under the project, not under the code root): "foreign" with no code-root gitdir read; such a file's notes key stays project-relative.
 _WSL_HOST = re.compile(r"wsl(?:\.localhost|\$)$", re.IGNORECASE)
 _DISTRO = re.compile(r"//wsl\.localhost/[^/]+")
 _ABS = re.compile(r"(?:[A-Za-z]:)?[\\/]")
@@ -259,6 +260,11 @@ def _absolute(base: str, p: str) -> str:
 
 def _child(d: str, name: str) -> str:
     return d + name if d.endswith("/") else f"{d}/{name}"
+
+
+def _under(f: str, d: str) -> bool:
+    """f is d or below it (canonical paths)."""
+    return f == d or f.startswith(d if d.endswith("/") else d + "/")
 
 
 def _parent(c: str) -> str | None:
@@ -341,10 +347,13 @@ def code_key(project: Path | str | None, file: Path | str) -> dict[str, str] | s
     entry = _declared_code_root(base)
     if entry is None and not os.path.exists(_child(base, ".git")):
         return "no-code-root"
-    root_common = _common_dir(base if entry is None else canon_path(_absolute(base, entry)))
+    root = base if entry is None else canon_path(_absolute(base, entry))
+    f = canon_path(_absolute(base, os.fspath(file)))
+    if _under(f, base) and not _under(f, root):
+        return "foreign"  # in-tree: no code-root gitdir read
+    root_common = _common_dir(root)
     if root_common is None:
         return "unreadable-gitdir"
-    f = canon_path(_absolute(base, os.fspath(file)))
     checkout = _nearest_checkout(f)
     if checkout is None:
         return "foreign"
