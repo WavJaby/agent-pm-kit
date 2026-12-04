@@ -15,7 +15,9 @@ SUMMARY = "HANDOFF retired: its items move to `State:` lines, ledger records, me
 WHILE_PENDING = "the session-start hook injects no project state (`docs_state.py show`) and the Stop hook does not block on an unrecorded manager message; HANDOFF.md, where present, is no longer injected."
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "skills" / "project-docs" / "tools"))
-from _project import HANDOFF, LEDGER, PRIVATE, read_ledger  # noqa: E402  the one definition of the paths and the ledger reader
+from _project import LEDGER, PRIVATE, read_ledger  # noqa: E402  the one definition of the paths and the ledger reader
+
+HANDOFF = f"{PRIVATE}/HANDOFF.md"  # the retired file this migration detects; no longer a project-docs constant
 
 
 def _adopted(root):
