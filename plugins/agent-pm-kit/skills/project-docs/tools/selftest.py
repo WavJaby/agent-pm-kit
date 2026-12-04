@@ -261,6 +261,94 @@ def java_leg(root: Path) -> None:
     check("the old stub is retired", not stub_path.exists() and "0 stranded" in tool(N, "stale", cwd=root).stdout)
 
 
+THING_JAVA = "package demo;\n\npublic class Thing {\n    public int run() {\n        return 1;\n    }\n}\n"
+THING_MARKED = THING_JAVA.replace("    public int run", "    /** @@ the scheduler calls this without arguments */\n    public int run")
+HOST_JAVA = "package host;\n\npublic class Host {\n    public void go() {}\n}\n"
+HOST_MARKED = HOST_JAVA.replace("    public void go", "    /** @@ NOTE */\n    public void go")
+
+
+def code_root_leg(tmp: Path) -> None:
+    """A project whose code lives in another repository: its notes under `@code/`, extraction from a worktree of it, `stale` against the primary checkout only."""
+    print("\ncode root: @code/ keys, --checkout, primary-only judgement")
+    N = "notes.py"
+    proj, code, wt = tmp / "cr-proj", tmp / "cr-code", tmp / "cr-wt"
+    thing = Path("src/main/java/demo/Thing.java")
+    declared = proj / "docs" / PRIVATE / ".code-root"
+    declared.parent.mkdir(parents=True)  # no .git in the project: a host dir whose corpus is the marker, like demo
+    declared.write_text(f"{code}\n", encoding="utf-8")
+    (proj / "scripts").mkdir()
+    (proj / "scripts" / "Host.java").write_text(HOST_MARKED.replace("NOTE", "host trap: the exit code is swallowed"), encoding="utf-8")
+    git_repo(code)
+    (code / thing.parent).mkdir(parents=True)
+    (code / thing).write_text(THING_JAVA, encoding="utf-8")
+    (code / "scripts").mkdir()
+    (code / "scripts" / "Host.java").write_text(HOST_JAVA, encoding="utf-8")  # same relative path as the project's own file
+    run(["git", "add", "-A"], code, check=True)
+    run(["git", "commit", "-qm", "base"], code, check=True)
+    run(["git", "worktree", "add", "-q", str(wt), "-b", "feature"], code, check=True)
+    (wt / thing).write_text(THING_MARKED, encoding="utf-8")
+    hub = proj / "docs" / NOTES
+    index_path = hub / ".notes-index.json"
+
+    dry = tool(N, "extract", "--checkout", str(wt), cwd=proj)
+    seen = sorted(line.split()[1] for line in dry.stdout.splitlines() if line.startswith("append"))
+    check("--checkout reads the worktree's markers and the project's own", seen == ["@code.src.main.java.demo.Thing.Thing.run", "scripts.Host.Host.go"], dry.stdout + dry.stderr)
+    pending = tool(N, "pending", cwd=proj)
+    check("without --checkout the code root's primary checkout is read, and holds no marker", pending.returncode == 1 and "@code" not in pending.stdout, pending.stdout + pending.stderr)
+    written = tool(N, "extract", "--checkout", str(wt), "--write", cwd=proj)
+    check("extraction from the worktree writes without orphans", "0 orphaned" in written.stdout, written.stdout + written.stderr)
+    check("the code-root note is filed under @code/, mirroring the checkout", (hub / "@code" / thing.with_suffix(".java")).is_file(), str(sorted(p.relative_to(hub) for p in hub.rglob("*.java"))))
+    check("the project file's note keeps its project-relative key", (hub / "scripts" / "Host.java").is_file() and not (hub / "src").exists(), str(sorted(p.relative_to(hub) for p in hub.rglob("*.java"))))
+    keys = sorted(json.loads(index_path.read_text(encoding="utf-8"))) if index_path.is_file() else []
+    check("the index keys follow the stub tree", keys == ["@code/src/main/java/demo/Thing.java", "scripts/Host.java"], str(keys))
+    check("the worktree source is stripped, the primary checkout untouched", (wt / thing).read_text(encoding="utf-8") == THING_JAVA and (code / thing).read_text(encoding="utf-8") == THING_JAVA)
+
+    print("\ncode root: stale judges the primary checkout only")
+    base = tool(N, "stale", cwd=proj).stdout
+    check("a fresh extraction is not stale", "0 stale, 0 lost, 0 stranded" in base, base)
+    (wt / thing).write_text(THING_JAVA.replace("return 1", "return 2"), encoding="utf-8")
+    check("an edit in the worktree is not judged", "0 stale, 0 lost, 0 stranded" in tool(N, "stale", cwd=proj).stdout)
+    (code / thing).write_text(THING_JAVA.replace("return 1", "return 3"), encoding="utf-8")
+    edited = tool(N, "stale", cwd=proj).stdout
+    check("an edit in the primary checkout is", "STALE   @code.src.main.java.demo.Thing.Thing.run\n" in edited, edited)
+    tool(N, "ok", "--all", "--write", cwd=proj)
+    (wt / thing).write_text(THING_JAVA, encoding="utf-8")
+
+    print("\ncode root: one relative path, two files")
+    (wt / "scripts" / "Host.java").write_text(HOST_MARKED.replace("NOTE", "code-root note"), encoding="utf-8")
+    run(["git", "add", "scripts/Host.java"], wt, check=True)
+    (wt / thing).write_text(THING_MARKED, encoding="utf-8")  # unstaged: --staged must not see it
+    staged = tool(N, "pending", "--checkout", str(wt), "--staged", cwd=proj)
+    check("pending --staged reads the worktree's own index", staged.returncode == 1 and "@code/scripts/Host.java" in staged.stdout and "Thing" not in staged.stdout, staged.stdout + staged.stderr)
+    (wt / thing).write_text(THING_JAVA, encoding="utf-8")
+    tool(N, "extract", "--checkout", str(wt), "--write", cwd=proj)
+    index = json.loads(index_path.read_text(encoding="utf-8"))
+    check("scripts/Host.java of the project and of the code root are two keys",
+          "host trap" in json.dumps(index.get("scripts/Host.java")) and "code-root note" in json.dumps(index.get("@code/scripts/Host.java")), str(index))
+
+    print("\ncode root: a rename in the code root pairs under @code/")
+    run(["git", "mv", str(thing), "src/main/java/demo/Thing2.java"], code, check=True)
+    moved = tool(N, "stale", cwd=proj).stdout
+    check("the staged rename is proposed with @code/ identities",
+          "STRANDED @code.src.main.java.demo.Thing" in moved and "-> @code.src.main.java.demo.Thing2" in moved, moved)
+    accepted = tool(N, "renames", "--accept", "--write", cwd=proj).stdout
+    check("accepting it re-files the note", "1 notes re-homed" in accepted and (hub / "@code" / "src/main/java/demo/Thing2.java").is_file() and not (hub / "@code" / thing).exists(), accepted)
+
+    print("\ncode root: refusals")
+    foreign = git_repo(tmp / "cr-foreign")
+    (foreign / "Other.java").write_text(HOST_JAVA, encoding="utf-8")
+    refused = tool(N, "pending", "--checkout", str(foreign), cwd=proj)
+    check("a checkout of another repository is refused", refused.returncode != 0 and "not a worktree of the code root" in refused.stdout + refused.stderr, refused.stdout + refused.stderr)
+    declared.write_text(f"{tmp / 'cr-missing'}\n", encoding="utf-8")
+    gone = tool(N, "pending", cwd=proj)
+    check("a code root that is not a directory is an error, not an empty tree", gone.returncode != 0 and "is not a directory" in gone.stdout + gone.stderr, gone.stdout + gone.stderr)
+    declared.write_text(f"{code}\n", encoding="utf-8")
+    (proj / "@code").mkdir()
+    (proj / "@code" / "Bad.java").write_text(HOST_JAVA, encoding="utf-8")
+    clash = tool(N, "pending", cwd=proj)
+    check("a project directory named @code is refused", clash.returncode != 0 and "collides" in clash.stdout + clash.stderr, clash.stdout + clash.stderr)
+
+
 def docs_move_leg(tmp: Path) -> None:
     """A directory move that also changes depth, cited from outside and from inside itself."""
     print("\ndocs_move: a directory, one level deeper")
@@ -919,6 +1007,7 @@ def main() -> int:
 
         pre_commit_leak_leg(root)
         java_leg(root)
+        code_root_leg(tmp)
         docs_move_leg(tmp)
         docs_drift_external_leg(tmp)
         docs_drift_archive_leg(tmp)
