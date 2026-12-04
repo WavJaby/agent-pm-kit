@@ -1,0 +1,39 @@
+{
+ "env": {
+  "ENTRY": "t3-code"
+ },
+ "payload": {
+  "session_id": "<uuid:de5340d9>",
+  "transcript_path": "<HOME>\\.claude\\projects\\E--projects-p0b-work\\<uuid:de5340d9>.jsonl",
+  "cwd": "<HOME>\\p0b-work",
+  "prompt_id": "<uuid:d9afabe5>",
+  "permission_mode": "auto",
+  "effort": {
+   "level": "medium"
+  },
+  "hook_event_name": "PostToolUse",
+  "tool_name": "mcp__t3-code__delegate_task",
+  "tool_input": {
+   "task": "Role: tester\nTask: delegate-smoke-test\n\nReply with exactly \"ok\" and end your turn. No tool calls, no file changes.",
+   "isolation": "worktree",
+   "title": "delegate smoke test",
+   "role": "test",
+   "target": {
+    "providerInstanceId": "claudeAgent",
+    "model": "claude-haiku-5-5",
+    "options": {
+     "effort": "low"
+    }
+   },
+   "mode": "wait",
+   "timeoutMs": 45000
+  },
+  "tool_response": "{\"taskId\":\"node:delegated-task:command%3Amcp%3A<uuid:f802e5f2>%3Adelegate-task%3A<uuid:6ca55ac5>\",\"childThreadId\":\"thread:delegated-task:command%3Amcp%3A<uuid:f802e5f2>%3Adelegate-task%3A<uuid:6ca55ac5>\",\"link\":\"[delegate smoke test](t3-thread://v2/<uuid:9004fb3a>/thread:delegated-task:command%3Amcp%3A<uuid:f802e5f2>%3Adelegate-task%3A<uuid:6ca55ac5>)\",\"childRunId\":\"run:thread:thread%3Adelegated-task%3Acommand%253Amcp%253A<uuid:f802e5f2>%253Adelegate-task%253A<uuid:6ca55ac5>:ordinal:1\",\"childNodeId\":\"node:delegated-task:command%3Amcp%3A<uuid:f802e5f2>%3Adelegate-task%3A<uuid:6ca55ac5>\",\"status\":\"completed\",\"workState\":\"result_available\",\"hasPendingChildRuns\":false,\"latestTerminalRunId\":\"run:thread:thread%3Adelegated-task%3Acommand%253Amcp%253A<uuid:f802e5f2>%253Adelegate-task%253A<uuid:6ca55ac5>:ordinal:1\",\"latestTerminalStatus\":\"completed\",\"latestTerminalSummary\":null,\"latestTerminalResultContextTransferId\":null,\"providerInstanceId\":\"claudeAgent\",\"model\":\"claude-haiku-5-5\",\"executedModel\":\"claude-haiku-5-5\",\"options\":[{\"id\":\"effort\",\"value\":\"low\"}],\"summary\":\"ok\",\"resultContextTransferId\":null,\"hasPendingQuestion\":false,\"pendingApproval\":null,\"waitTimedOut\":false}",
+  "tool_use_id": "toolu_01QhBAenfTDognSUZRwoqnwY",
+  "duration_ms": 26815,
+  "mcp_server": {
+   "name": "t3-code",
+   "source": "dynamic"
+  }
+ }
+}

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Worker dispatch and completion rows in the project ledger (docs/.agent/data/ledger.jsonl, append-only JSONL), PM sessions only: workers write no state.
-// post-tool (PostToolUse, matcher Agent|mcp__t3-code__delegate_task): `dispatch` row from the brief + the tool result; a foreground Agent also completes here -> `report` row.
-// stop (Stop): `report` rows for the completions the transcript received (sticky.completions), one per (id, status): a row already in the ledger is not written again.
+// post-tool (PostToolUse, matcher Agent|mcp__t3-code__delegate_task): `dispatch` row from the brief + the tool result; a task that completes inside the call (foreground Agent, delegate_task mode "wait" with a result) also gets its `report` row here: no notification or relay follows.
+// stop (Stop): `report` rows for the completions the transcript received (sticky.completions), one per (id, status), only for ids the ledger holds a `dispatch` row of (earlier completions of the same transcript are not history to backfill); a row already in the ledger is not written again.
+// Results: Agent tool_response = object; delegate_task tool_response = JSON string under T3 (P0b item 1b), a content-block array [{type:"text", text}] in the P0 echo server; the result carries no worktree path / branch in either runtime.
 // Rows: dispatch {t, ts, session, tool, id, thread?, task, role, nodes, model?, isolation?}, report {t, ts, session, id, status}. id = Agent agentId | delegate_task taskId = the id a completion names.
 // No docs/.agent in the project (or no project): silent no-op. A malformed payload or result is one hookError row; the hook always exits 0.
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
@@ -36,9 +37,12 @@ export function postToolRows(p, ts = new Date().toISOString()) {
     dispatch = { tool: "Agent", id: r.agentId, ...parseBrief(String(input.prompt ?? "")), model: r.resolvedModel, isolation: input.isolation };
     if (r.status === "completed") rows.push({ t: "report", id: r.agentId, status: "completed" }); // foreground: no notification follows
   } else if (p.tool_name === "mcp__t3-code__delegate_task") {
-    const r = JSON.parse(p.tool_response?.[0]?.text); // no text block -> JSON.parse throws too
+    const text = typeof p.tool_response === "string" ? p.tool_response : p.tool_response?.[0]?.text;
+    if (typeof text !== "string") throw new Error("delegate_task result without text");
+    const r = JSON.parse(text);
     if (typeof r.taskId !== "string") throw new Error("delegate_task result without taskId");
     dispatch = { tool: "delegate_task", id: r.taskId, thread: r.childThreadId, ...parseBrief(String(input.task ?? "")), model: input.target?.model, isolation: input.isolation };
+    if (input.mode === "wait" && r.workState === "result_available") rows.push({ t: "report", id: r.taskId, status: r.status }); // waited and finished (a timeout or a question ends the wait without a result: the relay reports it later); workState value seen for completed only
   } else {
     throw new Error(`unexpected tool ${p.tool_name}`);
   }
@@ -47,10 +51,11 @@ export function postToolRows(p, ts = new Date().toISOString()) {
 
 const key = (r) => `${r.id} ${r.status}`;
 
-/** Report rows for the completions in the transcript that the ledger does not hold yet. */
+/** Report rows for the completions in the transcript of a dispatched worker that the ledger does not hold yet. */
 export function stopRows(p, ledgerRows, ts = new Date().toISOString()) {
   const known = new Set(ledgerRows.filter((r) => r.t === "report").map(key));
-  return completions(p.transcript_path).filter((c) => !known.has(key(c))).map((c) => ({ t: "report", ts, session: p.session_id ?? null, ...c }));
+  const dispatched = new Set(ledgerRows.filter((r) => r.t === "dispatch").map((r) => r.id));
+  return completions(p.transcript_path).filter((c) => dispatched.has(c.id) && !known.has(key(c))).map((c) => ({ t: "report", ts, session: p.session_id ?? null, ...c }));
 }
 
 /** Rows of the ledger; a torn line is skipped. Absent file: none. */
