@@ -8,9 +8,11 @@
 //
 // Project = notesProject (lib/paths.mjs): the file's own corpus (a worktree maps to its main checkout), else the session's (ev.cwd) when its code root holds the file or the file is in its tree.
 // Key = indexKey (lib/paths.mjs): @code/<rel> for a checkout or worktree of a declared code root other than the project; project-relative for the project's own checkouts and worktrees.
-// Each source file of a project with hidden-note/ appends one row to its .hook-log: outcome hit | no-notes | no-index | unmapped | truncated | error:<where>. A failure never blocks an edit: it is logged, and the output stays empty.
+// Each source file of a project with hidden-note/ appends one row to its .hook-log: {time, session, event, tool, file, checkout, outcome}; outcome hit | no-notes | no-index | unmapped | truncated | error:<where>.
+// tool = the tool name (Edit, Write, MultiEdit, Read): notes-stop reads the session's edit rows to find the code-root files it must check for @@ markers (P-c).
+// A failure never blocks an edit: it is logged, and the output stays empty.
 //
-// Importable: hiddenContext(files, event, cwd, session) for other agent adapters.
+// Importable: hiddenContext(files, event, cwd, session, tool) for other agent adapters.
 // The stdin entry runs only when this file is the process entry point.
 
 import { appendFileSync, existsSync, readFileSync, realpathSync, renameSync, statSync } from "node:fs";
@@ -92,7 +94,7 @@ function pack(recs, event) {
   }
 }
 
-// One row per file: {time, session, event, file, checkout, outcome}. Only where the project keeps notes (hidden-note/ exists).
+// One row per file: {time, session, event, tool, file, checkout, outcome}. Only where the project keeps notes (hidden-note/ exists).
 function logOutcome(project, row) {
   const dir = docsPaths(project).notes;
   if (!existsSync(dir)) return;
@@ -106,7 +108,7 @@ function logOutcome(project, row) {
 }
 
 // Notes for the files, in order, within TEXT_CAP ("" when none). Each source file of a project logs one outcome row there.
-export function hiddenContext(files, event, cwd, session = null) {
+export function hiddenContext(files, event, cwd, session = null, tool = null) {
   const recs = [];
   for (const file of files) {
     try {
@@ -119,7 +121,7 @@ export function hiddenContext(files, event, cwd, session = null) {
   const { text, cut } = pack(recs, event);
   for (const u of cut) u.r.outcome = "truncated";
   const time = new Date().toISOString();
-  for (const r of recs) logOutcome(r.project, { time, session: session ?? null, event: event ?? null, file: r.file, checkout: r.checkout, outcome: r.outcome });
+  for (const r of recs) logOutcome(r.project, { time, session: session ?? null, event: event ?? null, tool: tool ?? null, file: r.file, checkout: r.checkout, outcome: r.outcome });
   return text;
 }
 
@@ -131,7 +133,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
     try {
       const ev = JSON.parse(raw);
       const file = ev?.tool_input?.file_path;
-      const text = file ? hiddenContext([file], ev.hook_event_name, ev.cwd, ev.session_id) : "";
+      const text = file ? hiddenContext([file], ev.hook_event_name, ev.cwd, ev.session_id, ev.tool_name) : "";
       if (text) addContext(ev.hook_event_name, text);
     } catch (e) {
       hookError("notes-context", e); // silent to the turn, logged

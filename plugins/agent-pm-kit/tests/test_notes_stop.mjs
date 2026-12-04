@@ -2,12 +2,13 @@
 // project-docs notes-stop: a docs change regenerates READMEs that carry index markers (no block), and leaves unmarked ones alone. Runs uv (docs_readme.py, docs_drift.py).
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { test } from "node:test";
-import { PLUGIN, stopPayload, withHome } from "./harness.mjs";
+import { PLUGIN, SID, stopPayload, withHome } from "./harness.mjs";
 
 const HOOK = path.join(PLUGIN, "skills", "project-docs", "hooks", "notes-stop.mjs");
 const BEGIN = "<!-- index:begin -->", END = "<!-- index:end -->";
@@ -188,3 +189,98 @@ test("notes-stop: parseAreas / areaOwner -- longest prefix, comments, docs/ pref
   assert.equal(areaOwner(a, "reports/R1.md"), undefined);
   assert.equal(areaOwner(parseAreas(""), "plan/a.md"), undefined);
 });
+
+// S8 (P-c): the Stop check reads a code-root file only where this session's own Edit/Write calls named it, in the outcome log.
+// Fixtures laid out as git lays them out (checkout: .git dir; worktree: .git file, gitdir:), no git binary; T4b runs git init, for Python's view of the code root.
+const CONTEXT = path.join(PLUGIN, "skills", "project-docs", "hooks", "notes-context.mjs");
+const sha16 = (text) => createHash("sha1").update(text).digest("hex").slice(0, 16);
+// Test spy, preloaded with NODE_OPTIONS=--import: logs every fs read and spawn of the hook, and of the tools it starts, to $SPY_LOG.
+const SPY = `import fs from "node:fs";
+import cp from "node:child_process";
+import { syncBuiltinESMExports } from "node:module";
+const log = (line) => fs.appendFileSync(process.env.SPY_LOG, line + "\\n");
+const read = fs.readFileSync, spawn = cp.spawnSync;
+fs.readFileSync = (p, ...a) => { log("read " + String(p)); return read(p, ...a); };
+cp.spawnSync = (cmd, args, ...a) => { log("spawn " + [cmd, ...(Array.isArray(args) ? args : [])].join(" ")); return spawn(cmd, args, ...a); };
+syncBuiltinESMExports();
+`;
+function projFixture(h, repo) {
+  h.write("proj/pyproject.toml", "[project]\nname = \"x\"\n"); // project root marker
+  h.write("proj/docs/.agent/.code-root", repo);
+  h.write("proj/docs/.agent/hidden-note/.keep", ""); // the notes tree: notes-stop checks only where it exists
+  return path.join(h.home, "proj");
+}
+function worktreeFixture(h) {
+  const repo = path.join(h.home, "code", "repo");
+  fs.mkdirSync(path.join(repo, ".git", "worktrees", "land"), { recursive: true });
+  h.write("code/wt/land/.git", `gitdir: ${path.join(repo, ".git", "worktrees", "land").split(path.sep).join("/")}\n`);
+  return repo;
+}
+// One hook run under the spy: exit, output, and the paths it read and the commands it spawned.
+function spied(h, file, input) {
+  const spy = h.write("spy.mjs", SPY), log = path.join(h.home, "spy.log");
+  const r = h.run(file, [], { input, extraEnv: { NODE_OPTIONS: `--import ${pathToFileURL(spy).href}`, SPY_LOG: log } });
+  const lines = fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n") : [];
+  return { ...r, reads: lines.filter((l) => l.startsWith("read ")).map((l) => l.slice(5)), spawns: lines.filter((l) => l.startsWith("spawn ")).map((l) => l.slice(6)) };
+}
+// The PreToolUse / PostToolUse notes-context run that logs one row, as Claude delivers it.
+const logRow = (h, file, cwd, tool = "Edit", event = "PreToolUse", session = SID) =>
+  h.run(CONTEXT, [], { input: { session_id: session, cwd, hook_event_name: event, tool_name: tool, tool_input: { file_path: file } } });
+const stopSpied = (h, proj) => spied(h, HOOK, stopPayload(h.home, { cwd: proj }));
+
+test("notes-stop: a marker in a code-root worktree file this session edited is reported by its @code/ key; that file is read, and nothing spawns wsl", () => withHome((h) => {
+  const repo = worktreeFixture(h);
+  const proj = projFixture(h, repo);
+  const edited = h.write("code/wt/land/src/x.py", "def run():\n    return 1  # @@ marker\n");
+  assert.equal(logRow(h, edited, proj).rc, 0);
+  const r = stopSpied(h, proj);
+  assert.equal(r.rc, 0, r.err);
+  assert.match(JSON.parse(r.out).systemMessage, /1 file\(s\) carry unextracted `@@` notes \(@code\/src\/x\.py\)/);
+  assert.match(JSON.parse(r.out).systemMessage, /--checkout <worktree>/); // extract reads the primary by default: a worktree's marker needs its checkout
+  assert.ok(r.reads.includes(edited), "the edited file is read");
+  assert.deepEqual(r.spawns.filter((s) => /wsl/i.test(s)), []);
+}));
+
+test("notes-stop: a code-root file this session did not edit (never named, only read, or edited in another session) is not read and not reported", () => withHome((h) => {
+  const proj = projFixture(h, worktreeFixture(h));
+  const edited = h.write("code/wt/land/src/x.py", "# @@ edited here\n");
+  const untouched = h.write("code/repo/src/untouched.py", "# @@ never named, in the primary checkout\n"); // a scan of the code root reads this
+  const readOnly = h.write("code/wt/land/src/read.py", "# @@ only read\n");
+  const elsewhere = h.write("code/wt/land/src/elsewhere.py", "# @@ another session's edit\n");
+  logRow(h, edited, proj);
+  logRow(h, readOnly, proj, "Read", "PostToolUse");
+  logRow(h, elsewhere, proj, "Edit", "PreToolUse", "another-session");
+  const r = stopSpied(h, proj);
+  assert.equal(r.rc, 0, r.err);
+  assert.match(JSON.parse(r.out).systemMessage, /1 file\(s\) carry unextracted `@@` notes \(@code\/src\/x\.py\)/);
+  assert.ok(r.reads.includes(edited));
+  for (const f of [untouched, readOnly, elsewhere]) assert.equal(r.reads.includes(f), false, `read: ${f}`);
+  assert.doesNotMatch(r.out, /untouched|read\.py|elsewhere/);
+}));
+
+test("notes-stop: an annotated code-root file whose bytes are unchanged starts no notes.py stale run", () => withHome((h) => {
+  const repo = worktreeFixture(h);
+  const proj = projFixture(h, repo);
+  const text = "def run():\n    return 1\n";
+  h.write("code/repo/src/x.py", text);
+  h.write("proj/docs/.agent/hidden-note/.notes-hashes.json", { files: { "@code/src/x.py": sha16(text) }, symbols: {}, bodies: {} });
+  const r = stopSpied(h, proj);
+  assert.equal(r.rc, 0, r.err);
+  assert.equal(r.out, "");
+  assert.deepEqual(r.spawns.filter((s) => /notes\.py/.test(s)), []);
+}));
+
+test("notes-stop: an annotated code-root file that moved is STRANDED: notes.py reports its .note file and the stop is blocked", () => withHome((h) => {
+  const repo = path.join(h.home, "code", "repo");
+  h.write("code/repo/src/y.py", "def run():\n    return 1\n"); // the file moved here; src/x.py is gone
+  assert.equal(spawnSync("git", ["init", "-q", repo], { encoding: "utf8" }).status, 0);
+  const proj = projFixture(h, repo);
+  h.write("proj/docs/.agent/hidden-note/@code/src/x.py.note", "## run\nthe note for run\n");
+  h.write("proj/docs/.agent/hidden-note/.notes-index.json", { "@code/src/x.py": { run: "the note for run" } });
+  h.write("proj/docs/.agent/hidden-note/.notes-hashes.json", { files: { "@code/src/x.py": sha16("gone") }, symbols: {}, bodies: {} });
+  const r = stopSpied(h, proj);
+  assert.ok(r.out, r.err);
+  const out = JSON.parse(r.out);
+  assert.equal(out.decision, "block", r.out);
+  assert.match(out.reason, /STRANDED .*x\.py\.note/);
+}));
