@@ -1,5 +1,7 @@
 # Where a fact goes, and how to retire one
 
+Paths are under `docs/.agent/` (the private corpus) unless written `docs/`.
+
 ## Where a fact goes
 
 Boundary tests, in order -- the first that answers decides:
@@ -23,7 +25,7 @@ A fact that seems to fit two is usually two facts: the conclusion (`memory/`) an
 
 The boundary test above answers *whether* something belongs in `memory/`; it says nothing about *how many files*. Splitting by mechanism instead of by reader produces exactly the fragmentation the id scheme exists to prevent: two files that are never read apart, cross-linking each other, existing only because two different mechanisms happened to surface in the same investigation.
 
-**Find the candidate before testing it.** `docs/memory/README.md`'s generated index is every entry's `one_line` in one table -- scan that, not the files, for anything topically adjacent to the new fact. That table is the whole candidate set; nothing else in the corpus is cheap enough to scan first. No candidate -> new file, no test needed. A candidate -> run the fold test below on it.
+**Find the candidate before testing it.** `docs/.agent/memory/README.md`'s generated index is every entry's `one_line` in one table -- scan that, not the files, for anything topically adjacent to the new fact. That table is the whole candidate set; nothing else in the corpus is cheap enough to scan first. No candidate -> new file, no test needed. A candidate -> run the fold test below on it.
 
 **The `one_line` field is the test, not just a label for one.** It isn't frozen at creation -- it's a declared field, not a derived one (see the frontmatter rules), so it stays in sync with the file's current scope the same way any hand-written field does. When a new fact looks like it belongs beside an existing entry, don't reason about it in the abstract -- try to rewrite that entry's `one_line` to cover both:
 
