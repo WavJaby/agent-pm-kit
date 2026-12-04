@@ -38,6 +38,9 @@ json: {"schema": 1, "nodes": [{id, type, title?, kind?, status?, one_line?, doc?
        "edges": [{from, to, type, line?, rel?, state?, detail?, source?}], "findings": [str]}
   parent edges carry source = location | frontmatter | section | file; cites edges carry state + detail (docs_links.Row.detail).
 
+git_state(code, commits) / state_anomalies(g, gs): library calls for `docs_state.py`, no subcommand. Per node landed / review (+ branches) / gone from the recorded sha,
+  plus worktrees, unpushed branches, merge / rebase / cherry-pick in progress (see their docstrings).
+
 path A B: shortest path over all edges, either direction; prints `A -type-> B` / `A <-type- B` steps.
 
 Reads: docs/, git history of the code root (citation states)
@@ -72,7 +75,7 @@ from _project import (
 )
 from docs_drift import _docs
 from docs_index import resolve as resolve_doc
-from _project import code_root
+from _project import code_root, git
 from docs_links import DOCS, ROOT, Row, citations, load, resolve, scalar
 
 SCHEMA = 1
@@ -320,6 +323,82 @@ def build(states: bool = True, code_flag: str | None = None) -> Graph:
                 g.edge(target, r.path, "parent", source="file")
         g.edge(r.doc, target, "cites", line=r.line, state=r.state, detail=r.detail)
     return g
+
+
+# --- git state ----------------------------------------------------------------------------
+
+DEFAULT_BRANCH_FALLBACK = ("main", "master")  # tried in order when origin/HEAD is unset; the first that exists as a local branch
+IN_PROGRESS_MARKERS = ("MERGE_HEAD", "rebase-merge", "rebase-apply", "CHERRY_PICK_HEAD")  # git-dir entries present while an operation is unfinished (state Q4)
+
+
+def _default_branch(code: Path) -> str | None:
+    """Ref commits must be reachable from to count as landed: the `origin/HEAD` target, else the first existing of DEFAULT_BRANCH_FALLBACK; None when neither."""
+    out = git(code, "symbolic-ref", "-q", "refs/remotes/origin/HEAD")
+    if out and out.strip():
+        return out.strip().removeprefix("refs/remotes/")
+    return next((b for b in DEFAULT_BRANCH_FALLBACK if git(code, "rev-parse", "--verify", "-q", f"refs/heads/{b}") is not None), None)
+
+
+def _worktrees(code: Path) -> list[dict]:
+    """`worktree list --porcelain` -> [{path, head, branch | None (detached / bare)}]; blocks are blank-line separated."""
+    found: list[dict] = []
+    for block in (git(code, "worktree", "list", "--porcelain") or "").split("\n\n"):
+        fields = dict(ln.partition(" ")[::2] for ln in block.strip().split("\n") if ln)
+        if "worktree" in fields:
+            branch = fields.get("branch")
+            found.append({"path": fields["worktree"], "head": fields.get("HEAD"), "branch": branch.removeprefix("refs/heads/") if branch else None})
+    return found
+
+
+def _unpushed(code: Path) -> list[dict]:
+    """Local branches ahead of their upstream: [{branch, ahead}]. A branch with no upstream has nothing to be ahead of and is not listed."""
+    ahead = []
+    for ln in (git(code, "for-each-ref", "--format=%(refname:short)\t%(upstream:track,nobracket)", "refs/heads") or "").splitlines():
+        name, _, track = ln.partition("\t")
+        m = re.match(r"ahead (\d+)", track)
+        if m:
+            ahead.append({"branch": name, "ahead": int(m.group(1))})
+    return ahead
+
+
+def _in_progress(code: Path) -> list[str]:
+    """Markers of IN_PROGRESS_MARKERS present in the code root's own git dir (per worktree: `--git-path`)."""
+    present = []
+    for marker in IN_PROGRESS_MARKERS:
+        out = git(code, "rev-parse", "--git-path", marker)
+        if out and (code / out.strip()).exists():  # relative to the code root, or absolute (joins keep the absolute one)
+            present.append(marker)
+    return present
+
+
+def git_state(code: Path, commits: dict[str, str]) -> dict:
+    """What git says about the code root. `commits` = node id -> recorded sha (the ledger's `commit` rows, read by the caller).
+    -> {default: ref | None, nodes: {node: {sha, state: landed | review | gone, branches}}, worktrees, unpushed: [{branch, ahead}], in_progress: [marker], anomalies: [str]}
+    landed = sha reachable from `default`; review = on local branches only (`branches`: those containing it, maybe none); gone = sha not in the object database.
+    No default branch -> anomaly, and the nodes whose sha exists are left out (nothing to judge them against)."""
+    default = _default_branch(code)
+    nodes: dict[str, dict] = {}
+    anomalies: list[str] = []
+    if default is None:
+        anomalies.append(f"no default branch ({', '.join(['origin/HEAD', *DEFAULT_BRANCH_FALLBACK])} all absent): landing not judged")
+    for node, sha in sorted(commits.items()):
+        if git(code, "cat-file", "-e", f"{sha}^{{commit}}") is None:
+            nodes[node] = {"sha": sha, "state": "gone", "branches": []}
+            anomalies.append(f"{node}: recorded commit {sha} is not in the repository")
+        elif default is not None:
+            if git(code, "merge-base", "--is-ancestor", sha, default) is not None:
+                nodes[node] = {"sha": sha, "state": "landed", "branches": []}
+            else:
+                held = (git(code, "for-each-ref", "--format=%(refname:short)", "--contains", sha, "refs/heads") or "").split()
+                nodes[node] = {"sha": sha, "state": "review", "branches": held}
+    return {"default": default, "nodes": nodes, "worktrees": _worktrees(code), "unpushed": _unpushed(code),
+            "in_progress": _in_progress(code), "anomalies": anomalies}
+
+
+def state_anomalies(g: Graph, gs: dict) -> list[str]:
+    """Join of `git_state` and the graph: a node still typed `State: queued` whose commit is on the default branch (the work landed, the node says it has not started)."""
+    return [f"{node}: `State: queued` but commit {r['sha']} is on {gs['default']}" for node, r in gs["nodes"].items()
+            if r["state"] == "landed" and (g.nodes.get(node, {}).get("state") or "").split(" ")[0] == "queued"]
 
 
 # --- queries ------------------------------------------------------------------------------

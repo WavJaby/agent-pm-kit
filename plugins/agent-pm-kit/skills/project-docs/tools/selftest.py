@@ -1054,6 +1054,86 @@ def docs_state_leg(tmp: Path) -> None:
           == [True, False, True, True, True, True, False, False, False])
 
 
+def git_state_leg(tmp: Path) -> None:
+    """G3b gate: `git_state` in a temp repo -- landed, review + branch, gone (gc'd), queued + landed join, origin/HEAD default + unpushed, no default branch, in-progress markers (per worktree)."""
+    print("\ngit_state: landed / review / gone, worktrees, unpushed, in-progress markers")
+    root = tmp / "gs-proj"
+    (root / "docs" / PRIVATE).mkdir(parents=True)
+
+    def repo(path: Path, branch: str) -> None:
+        run(["git", "init", "-q", "-b", branch, "."], path, check=True)
+        run(["git", "config", "user.email", "t@example.com"], path, check=True)
+        run(["git", "config", "user.name", "t"], path, check=True)
+
+    def commit(path: Path, name: str) -> str:
+        (path / name).write_text(name, encoding="utf-8")
+        run(["git", "add", name], path, check=True)
+        run(["git", "commit", "-qm", name], path, check=True)
+        return run(["git", "rev-parse", "HEAD"], path, check=True).stdout.strip()
+
+    repo(root, "main")
+    base = commit(root, "base")
+    run(["git", "checkout", "-qb", "feat"], root, check=True)
+    review = commit(root, "feat")
+    run(["git", "checkout", "-q", "main"], root, check=True)
+    run(["git", "checkout", "-qb", "lost"], root, check=True)
+    lost = commit(root, "lost")
+    run(["git", "checkout", "-q", "main"], root, check=True)
+    run(["git", "branch", "-qD", "lost"], root, check=True)
+    run(["git", "reflog", "expire", "--expire=now", "--all"], root, check=True)
+    run(["git", "gc", "-q", "--prune=now"], root, check=True)
+    landed = commit(root, "landed")
+    wt = tmp / "gs-wt"
+    run(["git", "worktree", "add", "-q", str(wt), "-b", "wtb"], root, check=True)
+    check("setup: the deleted branch's commit is gone after gc", run(["git", "cat-file", "-e", f"{lost}^{{commit}}"], root).returncode != 0)
+
+    cwd = os.getcwd()
+    os.chdir(root)  # docs_links resolves ROOT at import: needs a project above the cwd
+    try:
+        import docs_graph as dg
+    finally:
+        os.chdir(cwd)
+    L, R, X = "p.md#L", "p.md#R", "p.md#X"
+    gs = dg.git_state(root, {L: landed, R: review, X: lost})
+    check("git_state: sha on main -> landed; sha on an unmerged branch -> review + that branch; gc'd sha -> gone + anomaly", gs["default"] == "main" and gs["nodes"] == {
+        L: {"sha": landed, "state": "landed", "branches": []},
+        R: {"sha": review, "state": "review", "branches": ["feat"]},
+        X: {"sha": lost, "state": "gone", "branches": []}} and gs["anomalies"] == [f"{X}: recorded commit {lost} is not in the repository"], str(gs))
+    check("git_state: worktree list (main + linked), no upstream -> no unpushed, nothing in progress",
+          sorted(w["branch"] for w in gs["worktrees"]) == ["main", "wtb"] and gs["unpushed"] == [] and gs["in_progress"] == [], str(gs))
+
+    g = dg.Graph()
+    for nid, st in ((L, "queued"), (R, "queued"), (X, "queued")):
+        g.node(nid, "section", state=st)
+    check("queued + landed -> anomaly; queued + review / gone -> none", dg.state_anomalies(g, gs) == [f"{L}: `State: queued` but commit {landed} is on main"])
+    g.node(L, "section", state="held P0 probe")
+    check("held + landed -> no anomaly", dg.state_anomalies(g, gs) == [])
+
+    run(["git", "update-ref", "refs/remotes/origin/main", base], root, check=True)
+    run(["git", "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"], root, check=True)
+    for key, value in (("remote.origin.url", "."), ("remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"), ("branch.main.remote", "origin"), ("branch.main.merge", "refs/heads/main")):
+        run(["git", "config", key, value], root, check=True)
+    gs = dg.git_state(root, {L: landed, "p.md#B": base})
+    check("origin/HEAD is the default: a commit past origin/main -> review on main, the base -> landed; main is 1 ahead of its upstream",
+          gs["default"] == "origin/main" and gs["nodes"] == {
+              L: {"sha": landed, "state": "review", "branches": ["main", "wtb"]},
+              "p.md#B": {"sha": base, "state": "landed", "branches": []}} and gs["unpushed"] == [{"branch": "main", "ahead": 1}], str(gs))
+
+    (root / ".git" / "MERGE_HEAD").write_text(base + "\n", encoding="utf-8")
+    check("MERGE_HEAD present -> in progress; the linked worktree has its own git dir and stays clear",
+          dg.git_state(root, {})["in_progress"] == ["MERGE_HEAD"] and dg.git_state(wt, {})["in_progress"] == [])
+    (root / ".git" / "rebase-merge").mkdir()
+    check("rebase-merge dir adds its marker", dg.git_state(root, {})["in_progress"] == ["MERGE_HEAD", "rebase-merge"])
+
+    odd = tmp / "gs-trunk"
+    odd.mkdir()
+    repo(odd, "trunk")
+    only = commit(odd, "only")
+    gs = dg.git_state(odd, {"p.md#T": only})
+    check("no origin/HEAD, no main / master -> anomaly, existing sha not judged", gs["default"] is None and gs["nodes"] == {} and gs["anomalies"] == [
+        "no default branch (origin/HEAD, main, master all absent): landing not judged"], str(gs))
+
+
 def docs_drift_leak_leg(tmp: Path) -> None:
     """leak: a public doc citing docs/.agent/ by link, backticked path or private-only section id; never the reverse. visibility: the private half reachable by git."""
     print("\ndocs_drift: leak and visibility")
@@ -1393,6 +1473,7 @@ def main() -> int:
         docs_links_leg(tmp)
         docs_graph_leg(tmp)
         docs_state_leg(tmp)
+        git_state_leg(tmp)
         docs_drift_leak_leg(tmp)
         repo_root_leg(tmp)
         docs_readme_leg(tmp)
