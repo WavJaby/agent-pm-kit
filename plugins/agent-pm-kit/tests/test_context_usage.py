@@ -173,6 +173,54 @@ class ConfigDirs(unittest.TestCase):
         self.assertIn("child rel-notes active", out)  # sender line + brief -> child
         self.assertEqual(out.count("child ? active"), 2)  # two delegated children with no Task: line -> one line each
 
+    # worker lines: ledger dispatch/report rows (hooks/dispatch-log.mjs) of the project --cwd is in, account from session-acct rows
+    @staticmethod
+    def iso(t):
+        return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(t)) + ".000Z"
+
+    def write_ledger(self, rows):
+        path = os.path.join(self.cwd, "docs", ".agent", "data", "ledger.jsonl")
+        os.makedirs(os.path.dirname(path))
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("".join(json.dumps(r) + "\n" for r in rows))
+
+    def worker_out(self):
+        return [line for line in self.ctx("--state").splitlines() if line.startswith("worker")]
+
+    def test_worker_lines_running_reported_and_account_from_session_acct(self):
+        now, iso = time.time(), self.iso
+        d = lambda **r: {"t": "dispatch", "session": A, "role": "implementer", "nodes": [], **r}
+        self.write_ledger([
+            d(ts=iso(now - 120), tool="delegate_task", id="node:delegated-task:run12345", thread="thread:delegated-task:run12345", task="impl-x", nodes=["G3e", "G3c"], model="claude-sonnet-5-5"),
+            d(ts=iso(now - 3600), tool="Agent", id="c7d8e9f0", task="audit", role="researcher", model="claude-opus-5-5"),
+            {"t": "report", "ts": iso(now - 600), "session": A, "id": "c7d8e9f0", "status": "completed"},
+            d(ts=iso(now - 20 * 3600), tool="Agent", id="lost0001", task="lost-one"),  # no report ever: running however old
+            d(ts=iso(now - 20 * 3600), tool="Agent", id="old00001", task="old-done"),
+            {"t": "report", "ts": iso(now - 19 * 3600), "session": A, "id": "old00001", "status": "completed"},  # reported outside --hours 12: not listed
+        ])
+        os.makedirs(os.path.join(self.home, ".agent-pm-kit"), exist_ok=True)
+        with open(os.path.join(self.home, ".agent-pm-kit", "session-acct.jsonl"), "w", encoding="utf-8") as f:
+            for sid, thread, acct in ((A, "", "fedcba9876543210"), ("iiiiiiii-worker", "thread:delegated-task:run12345", "abcdef0123456789")):
+                f.write(json.dumps({"t": now - 3000, "session_id": sid, "acct": acct, "cfg": ".claude", "source": "startup", "thread": thread}) + "\n")
+        self.assertEqual(self.worker_out(), [
+            "worker impl-x running 2m ago claude-sonnet-5-5 acct abcdef nodes G3e,G3c [run12345]",  # delegate_task: the worker thread's session-acct row
+            "worker lost-one running 20h00m ago ? acct fedcba nodes - [lost0001]",  # native Agent: the dispatching session's row; no model recorded
+            "worker audit reported:completed 10m ago claude-opus-5-5 acct fedcba nodes - [c7d8e9f0]",
+        ])
+        self.assertIn("child thread status, account, worktree: not derivable locally (T3 state) -> project handoff", self.ctx("--state"))  # G3f changes this line, not G3e
+
+    def test_worker_lines_capped_at_ten_with_a_more_line(self):
+        now = time.time()
+        self.write_ledger([{"t": "dispatch", "ts": self.iso(now - 60 * (i + 1)), "session": A, "tool": "Agent", "id": f"w{i:07d}", "task": f"t{i}", "nodes": []} for i in range(12)])
+        out = self.worker_out()
+        self.assertEqual((len(out), out[0], out[-2], out[-1]), (11, "worker t0 running 1m ago ? acct ? nodes - [w0000000]", "worker t9 running 10m ago ? acct ? nodes - [w0000009]", "worker (+2 more)"))
+
+    def test_no_ledger_or_no_dispatch_row_leaves_state_output_unchanged(self):
+        before = self.ctx("--state")
+        self.assertEqual(self.worker_out(), [])
+        self.write_ledger([{"t": "req", "ts": self.iso(time.time()), "id": "req:1"}])  # a ledger with no dispatch row
+        self.assertEqual(self.ctx("--state").splitlines()[1:], before.splitlines()[1:])  # all but the parent line (its age may tick)
+
     # --extend: the manager's yes for one PM session; the state file lives under the temp HOME
     def a_path(self):
         return os.path.join(self.dir_a, "projects", self.key, A + ".jsonl")
