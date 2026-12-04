@@ -30,7 +30,7 @@ Bash `run_in_background` with a command that exits on the result file and prints
 `CronCreate` one-shot (`recurring: false`), cron pinned to about 50 min ahead on a minute that is not :00 or :30, prompt `[keepalive] check workers/jobs; one line`. Scheduled prompts fire only while the session is idle and live only in this session. On each wake, while workers or builds run, arm the next one; when none runs, `CronDelete` the pending one. Not idle-aware: a wake soon after a real turn costs one cache-read turn. No recurring job: it fires up to half its period late (max 30 min), past the 1 h TTL.
 
 ## Compact at a clean point
-Cannot: no tool runs `/compact`, and a scheduled or cross-session `/compact` arrives as plain text. Tell the manager that `/compact` is clean now; the manager's next message after it is the continuation, and the SessionStart `compact` hook re-injects the handoff `Now`.
+Cannot: no tool runs `/compact`, and a scheduled or cross-session `/compact` arrives as plain text. Check the clean point (§7): `node "<plugin>/hooks/project-state.mjs" pending "<transcript>"` (the line with this session's path is in the SessionStart injection), then `docs_state.py show --clean --messages <keys>`; exit 0 = clean. Tell the manager that `/compact` is clean now. The manager's next message after it is the continuation (a manager message like any other: record it); the SessionStart `compact` hook injects `docs_state.py show` and `context_usage.py --state`, so the PM needs nothing from the summary.
 
 ## Set the PM's own effort
 Cannot mid-session: the PM runs at the effort it started with (`claude --effort <level>`). Give a turn that needs high effort to a worker started with `effort: "high"` instead.

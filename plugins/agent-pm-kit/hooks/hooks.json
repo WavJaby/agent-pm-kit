@@ -20,9 +20,9 @@
         ]
       },
       {
-        "matcher": "compact",
+        "matcher": "startup|resume|clear|compact",
         "hooks": [
-          { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/handoff-state.mjs", "session-start"], "timeout": 30 }
+          { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/project-state.mjs", "session-start"], "timeout": 45 }
         ]
       }
     ],
@@ -30,7 +30,7 @@
       {
         "matcher": "manual|auto",
         "hooks": [
-          { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/handoff-state.mjs", "pre-compact"], "timeout": 30 },
+          { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/project-state.mjs", "pre-compact"], "timeout": 10 },
           { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/docs-snap.mjs"], "timeout": 35 }
         ]
       }

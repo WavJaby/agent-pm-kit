@@ -30,7 +30,6 @@ from _lang import source_suffixes  # light at import: the backends load on first
 PRIVATE = ".agent"
 PUBLIC_KINDS = frozenset({"reference", "index"})  # kinds allowed outside PRIVATE; any other kind there is a finding
 PLAN = f"{PRIVATE}/plan"
-HANDOFF = f"{PRIVATE}/HANDOFF.md"
 NOTES = f"{PRIVATE}/hidden-note"
 NOTES_INDEX = f"{NOTES}/.notes-index.json"
 NOTES_HASHES = f"{NOTES}/.notes-hashes.json"

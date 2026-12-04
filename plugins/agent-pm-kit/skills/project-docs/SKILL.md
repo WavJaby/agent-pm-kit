@@ -1,6 +1,6 @@
 ---
 name: project-docs
-description: 'How a project''s `docs/` corpus is organised and kept honest: the decay-based split (HANDOFF / memory / report / plan / papers / reference / archive), the two frontmatter fields, section ids, the rule that an abstract is never evidence about a paper, the hidden engineering notes kept as one `.note` file per source file under docs/.agent/hidden-note/ (Python, Java, Rust), and the docstring shape a runnable tool needs so its inventory can be derived rather than maintained. Read this before creating a document or a directory under docs/, before writing or changing a command-line tool, before turning a repeated command sequence into a script or replacing/deleting an agent-only tool, before editing a project CLAUDE.md, before moving/splitting/renumbering one, before citing a paper found by keyword search, to write a `@@` note deliberately, or to act on a STALE / LOST / STRANDED report.'
+description: 'How a project''s `docs/` corpus is organised and kept honest: the decay-based split (memory / report / plan / papers / reference / archive; item state as `State:` lines, derived by `docs_state.py show`), the two frontmatter fields, section ids, the rule that an abstract is never evidence about a paper, the hidden engineering notes kept as one `.note` file per source file under docs/.agent/hidden-note/ (Python, Java, Rust), and the docstring shape a runnable tool needs so its inventory can be derived rather than maintained. Read this before creating a document or a directory under docs/, before writing or changing a command-line tool, before turning a repeated command sequence into a script or replacing/deleting an agent-only tool, before editing a project CLAUDE.md, before moving/splitting/renumbering one, before citing a paper found by keyword search, to write a `@@` note deliberately, or to act on a STALE / LOST / STRANDED report.'
 ---
 
 # Project docs
@@ -21,14 +21,14 @@ The corpus is split by **how content decays**, not by topic: a fact goes where i
 Boundary tests, in order -- the first that answers decides:
 
 - Stops being true if one symbol is deleted? -> hidden note.
-- Tells the *next* action? -> `HANDOFF.md`.
+- The state of a work item (queued, held, asked, with the manager)? -> a `State:` line under its id'd heading in its plan; the next action is derived (`docs_state.py show`), never written down.
 - A decision or finding still true next month? -> `memory/`.
 - Work not going to happen now? -> `report/`.
 - Constrains how any future turn works? -> the project's `CLAUDE.md`.
 
 Recall a memory tool injects (claude-mem, the harness auto-memory, any session-start summary of past work) is `history`-tier: it has no retraction, so it may hold a claim `docs/` already retired. On a conflict `docs/` wins; a recalled fact worth keeping is written to its home above.
 
-A superseded claim is retired inline, at the claim -- never only in frontmatter. [references/memory.md](references/memory.md): what each of `HANDOFF.md` / `memory/M<n>.md` / `report/R<n>.md` / `plan/<topic>/` holds, when one `memory/` entry bundles more than one fact, the `! RETRACTED` / `! UNKNOWN` markers.
+A superseded claim is retired inline, at the claim -- never only in frontmatter. [references/memory.md](references/memory.md): what each of `memory/M<n>.md` / `report/R<n>.md` / `plan/<topic>/` holds, when one `memory/` entry bundles more than one fact, the `! RETRACTED` / `! UNKNOWN` markers.
 
 ## What a project `CLAUDE.md` holds
 
@@ -41,7 +41,7 @@ The directory says what a document is *about*; `kind` in its frontmatter says wh
 
 - **One topic, one directory, whatever the file count** -- else a later move rewrites every reference.
 - **Evidence lives in the working set that produced it**: `plan/<topic>/evidence/`, `reference/<topic>/evidence/`. No top-level evidence directory.
-- **The first level of `docs/.agent/` is fixed** -- `HANDOFF.md`, `README.md`, the directories in the tree below, and the tool dotfiles (`.index.json`, `.external-roots`, `.public-denylist`), nothing else. A new subject joins the section for how its content decays.
+- **The first level of `docs/.agent/` is fixed** -- `README.md`, the directories in the tree below, and the tool dotfiles (`.index.json`, `.external-roots`, `.public-denylist`), nothing else. A new subject joins the section for how its content decays.
 - **A working set's caveats travel with the working set**, at the head of the file -- never only in `CLAUDE.md`.
 
 ## Frontmatter: what cannot be derived, and nothing else
@@ -86,7 +86,6 @@ A section that other documents cite carries an id in its heading -- `R<n>`, `T<n
 docs/
 ├── reference/<topic>/  published reference (public kind, see Visibility)
 └── .agent/             private corpus: gitignored, own local git repo
-    ├── HANDOFF.md      current mainline only, bounded
     ├── README.md       generated index of the sections below
     ├── memory/    M<n>.md  durable decisions and traps, one entry per file
     ├── report/    R<n>.md  found mid-task, not scheduled, one per file
@@ -95,7 +94,7 @@ docs/
     ├── reference/<topic>/   how a subsystem works, settled, + evidence/ (until published)
     ├── archive/<topic>/     closed or superseded, kept as history
     ├── hidden-note/         notes tree mirroring the repo -- the notes tool owns it
-    └── data/                machine output; not documents, excluded from the index
+    └── data/                machine output (the state ledger); not documents, excluded from the index
 ```
 
 ## Links and names
@@ -128,6 +127,7 @@ uv run $T/docs_index.py            # the single extractor -> docs/.agent/.index.
 uv run $T/docs_drift.py            # what the docs claim vs what is true (read-only)
 uv run $T/docs_links.py check      # doc -> code citations vs git (--since BASE, --json); `affirm DOC` sets code_at
 uv run $T/docs_graph.py around NODE  # parent chain, children, neighbours, code status (path A B, json)
+uv run $T/docs_state.py show       # project state derived from State: lines, ledger, git (--clean, --filter, --plan); `rec` records a turn's requests, item state, commits; `adopt` starts enforcement
 uv run $T/docs_frontmatter.py      # apply kind/one_line from a JSON map (--write)
 uv run $T/docs_readme.py           # regenerate a directory listing (--write; the Stop hook runs it after a docs change)
 uv run $T/docs_move.py             # move a doc or directory + rewrite every reference
@@ -138,7 +138,9 @@ uv run $T/git_hooks.py --init      # install the pre-commit gate: a marked block
 uv run $T/selftest.py              # the whole lifecycle in a throwaway repo; exits 1 on failure
 ```
 
-Everything is read-only without `--write` (`docs_index.py` writes only its own index; `docs_drift.py` never writes).
+Everything is read-only without `--write` (`docs_index.py` writes only its own index; `docs_drift.py` never writes), except `docs_state.py`: `show` is read-only, `rec` and `adopt` write the ledger and `State:` lines.
+
+- `docs_state.py`: the project's state is a view over the graph, git and the ledger (`data/ledger.jsonl`, append-only), nothing a PM keeps by hand. `show` prints one line per item, groups `!` anomaly, running, review, request, held, ask, manager, away, next, report, git; `--clean` is the clean-point check for compaction. `rec` = one call per turn, JSON on stdin: `msgs` (manager requests by message key), `state` (`State:` lines), `commits` (item -> hash); `adopt` writes the ledger's `adopt` row, from which the Stop hook blocks a turn with an unrecorded manager message. Shapes and output: `--help`.
 
 - `paper.py fetch`: HTTP 403 -> no e-print, use the remote-reader fallback. `outline` follows `\input` order, so an appendix or commented-out section shows where it sits. `tables` is the inventory for a reading subagent: every float. `figures --extract`: text layer, or a rendered PNG for `Read`.
 - `docs_drift.py` checks `leak`, `visibility`, `stale-date`, `index-vs-file`, `dangling`, `orphan`, `uncovered`, `duplicate-id`, `stale-symbol`, `graph`, `state`, `paper-source` (`--only` selects, `--quiet` counts, `--symbol-limit` bounds). Also scans `CLAUDE.md`.
@@ -160,7 +162,7 @@ The Stop hook's drift check runs only in a project that opted in; elsewhere it s
 
 0. Opt in, after the manager agrees: create an empty `docs/.agent/.project-docs` (local to this checkout; deleting it opts out). The first Stop after that adopts the current findings as the baseline in `docs/.agent/.drift-state` without blocking; only findings that appear after that block.
 
-   Several PM sessions on one docs tree: the marker may list areas, one `<docs-relative path prefix> <owner>` per line (`plan/ api-pm`, `reference/build.md ui-pm`; `#` comments; longest prefix wins). Empty file = opted in, nothing owned: every finding is this session's. A session's owner name is the `Owner: <name>` line in its `docs/.agent/HANDOFF.md` `## Now`, the HANDOFF nearest its cwd -- one per checkout, so each PM works in its own checkout. A new finding in another owner's area is a warning and does not block this Stop; unowned areas and the session's own still block. No `Owner:` line -> every owned area counts as another's.
+   Several PM sessions on one docs tree: the marker may list areas, one `<docs-relative path prefix> <owner>` per line (`plan/ api-pm`, `reference/build.md ui-pm`; `#` comments; longest prefix wins). Empty file = opted in, nothing owned: every finding is this session's. A session's owner name is the `owner: <name>` line of the `.project-docs` of the checkout at its cwd -- one per checkout, so each PM works in its own checkout. A new finding in another owner's area is a warning and does not block this Stop; unowned areas and the session's own still block. No `owner:` line -> every owned area counts as another's.
 
 1. Run `docs_drift.py` with no flags for the full list (the hook's notice gives only the count).
 2. Group findings by fix, not by file. `dangling` -> repoint the link, or declare the outside name's root in `docs/.agent/.external-roots`. `docs_links.py` `GONE` / `MOVED` -> repoint to the rename target or successor, or mark the plan `status: superseded` / `stale` if the change it planned landed differently. `orphan` -> something in docs, scripts or `CLAUDE.md` names the file, or move it. `uncovered` -> the directory's README names it (`docs_readme.py --write` regenerates a README that carries the index markers). `index-vs-file` -> fix the index row or the file's `status`. `stale-date` -> update the header date. `duplicate-id` -> `docs_renumber.py`. `paper-source` -> `paper.py fetch`, or `no-source:` in the directory README.

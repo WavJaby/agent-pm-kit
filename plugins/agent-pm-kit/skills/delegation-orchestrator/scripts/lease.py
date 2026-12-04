@@ -130,7 +130,7 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd")
     p = sub.add_parser("take", help="request or renew a lease; exit 1 when another holder has it")
     p.add_argument("resource", type=name)
-    p.add_argument("--holder", type=name, required=True, help="who holds it: the PM's owner name (HANDOFF `Owner:`)")
+    p.add_argument("--holder", type=name, required=True, help="who holds it: the PM's owner name (`owner:` line of docs/.agent/.project-docs)")
     p.add_argument("--for", dest="length", type=duration, default=duration("2h"), help="lease length, N m|h|d (default 2h); renew with another take")
     p.add_argument("--note", default="", help="what it is used for")
     p = sub.add_parser("release", help="give a lease back; exit 1 when another holder has it")

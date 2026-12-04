@@ -1,8 +1,8 @@
 # Where a fact goes, and how to retire one
 
-Paths are under `docs/.agent/` (the private corpus) unless written `docs/`. The boundary tests are in SKILL.md, "Where a fact goes". A fact that seems to fit two is usually two facts: the conclusion (`memory/`) and the next step it implies (`HANDOFF.md`).
+Paths are under `docs/.agent/` (the private corpus) unless written `docs/`. The boundary tests are in SKILL.md, "Where a fact goes". A fact that seems to fit two is usually two facts: the conclusion (`memory/`) and the next step it implies (a `State:` line on the plan item).
 
-- `HANDOFF.md` -- current mainline only: accepted evidence, open decisions, the exact next step. Highest churn; a superseded stop point is **deleted** once its durable conclusion has moved to `memory/`. Growth-only means it's being used as a log.
+- Item state -- no document of its own: a `State:` line right under the id'd heading of the plan item (`queued`, `held <blocker>`, `ask <question>`, `manager <action>`, `dropped <date> <why>`; grammar `STATE_VALUES` in `_project.py`). Manager requests, dispatch / report rows and recorded commits live in the ledger (`data/ledger.jsonl`); `docs_state.py show` derives the next step, running workers, merges owed and open requests. A conclusion that outlives the item moves to `memory/`; a state line is deleted when its item lands.
 - `memory/M<n>.md` -- one durable decision, reusable finding, rejected approach or trap per entry (more than one: below). Append-mostly. Historical paths/versions/timings are *what was true then*, never quoted as current.
   - ! **fails at extraction, not at writing**: extraction copies a measurement's conclusion and drops its scope ("on this host", "pre-refactor build"); then the working set is deleted. ⇒ **an extracted measurement restates its own date/host/build in the first sentence of the entry**, not a reference back (`report/` has its `**Found <date>**` header).
 - `report/R<n>.md` -- one finding per file, mid-task and too large for the active goal: measurement, mechanism, what the plan covers, recommendation with timing. **Nothing here is scheduled** -- once scheduled it moves to its own working set and leaves a pointer. Not a backlog: superseded + uncited -> deleted; superseded + cited -> retired in place. Each entry states what would retire it.
@@ -31,7 +31,7 @@ Retrieval does not fix a superseded claim: the document is found and is wrong wh
 ! RETRACTED <date> -- "aggregate latency declines monotonically 2->16".
   Valid: measured <date>, this host, pre-refactor build.
   Superseded by: [[M69]]. Do not quote.
-  Checked: HANDOFF (already struck), [[M5]] (chain updated), [[M40]] (demoted).
+  Checked: the plan (already struck), [[M5]] (chain updated), [[M40]] (demoted).
 
 ! UNKNOWN <date> -- the 2.67 GiB figure is wrong (actual ~5.5 GiB); no
   re-measurement on the current build. Do not quote either number.

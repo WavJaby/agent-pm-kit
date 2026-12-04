@@ -34,6 +34,20 @@ def apply(root):
     raise RuntimeError("verify failed")
 '''
 
+# KIND = "guided": a PM playbook, no apply(); pending follows a marker file.
+GUIDED = '''import os
+VERSION = "0.1.9"
+SCOPE = "project"
+KIND = "guided"
+PLAYBOOK = "{playbook}"
+SUMMARY = "follow the playbook."
+WHILE_PENDING = "playbook not followed."
+def pending(root):
+    return not os.path.exists(os.path.join(root, "done.flag"))
+def plan(root):
+    return ["follow " + PLAYBOOK]
+'''
+
 
 class Migrate(unittest.TestCase):
     def setUp(self):
@@ -146,6 +160,34 @@ class Migrate(unittest.TestCase):
         with open(rec, encoding="utf-8") as f:
             self.assertNotIn(os.path.abspath(self.b), json.load(f)["projects"])
 
+    def guided(self, v="0.1.9", playbook="play.md", make=True):
+        if make:
+            with open(os.path.join(self.plugin, "play.md"), "w") as f:
+                f.write("# playbook\n")
+        self.add(f"{v}_guide", GUIDED.format(playbook=playbook).replace("0.1.9", v))
+
+    def test_guided_is_listed_with_its_kind_and_apply_only_reports_the_playbook(self):
+        self.flag("0.1.8", "eight")
+        self.guided()
+        rc, out = self.run_("list", "--project", self.a)
+        self.assertEqual((rc, [(m["id"], m["kind"]) for m in out]), (0, [("0.1.8_eight", "script"), ("0.1.9_guide", "guided")]))
+        rc, out = self.run_("apply", "--all", "--project", self.a)
+        self.assertEqual((rc, out), (0, {"applied": ["0.1.8_eight"], "guided": [{"id": "0.1.9_guide", "playbook": os.path.join(self.plugin, "play.md")}]}))
+        self.assertEqual(sorted(os.listdir(self.a)), ["eight.flag"])  # the guided one wrote nothing
+        self.assertEqual([m["id"] for m in self.run_("list", "--project", self.a)[1]], ["0.1.9_guide"])  # still pending: only the probe ends it
+        self.assertEqual(self.run_("plan", "0.1.9_guide", "--project", self.a)[1][0]["lines"], ["follow play.md"])
+        open(os.path.join(self.a, "done.flag"), "w").close()
+        self.assertEqual(self.run_("apply", "--all", "--project", self.a), (0, {"applied": []}))  # not pending: no playbook reported
+
+    def test_guided_entry_needs_an_existing_playbook_and_a_script_takes_none(self):
+        self.guided(make=False)  # PLAYBOOK names a file that is absent
+        self.assertEqual(self.run_("list", "--project", self.a)[0], 2)
+        self.guided()  # a script (no KIND guided) that names a PLAYBOOK
+        self.add("0.1.9_guide", GUIDED.format(playbook="play.md").replace('KIND = "guided"', "KIND = 'script'  # same-size rewrites inside one second reuse a stale .pyc"))
+        self.assertEqual(self.run_("list", "--project", self.a)[0], 2)
+        self.add("0.1.9_guide", GUIDED.format(playbook=""))  # guided with an empty PLAYBOOK
+        self.assertEqual(self.run_("list", "--project", self.a)[0], 2)
+
     def test_unknown_id_and_malformed_entry_exit_2(self):
         self.flag("0.1.9", "nine")
         self.assertEqual(self.run_("plan", "0.9_nope")[0], 2)
@@ -245,7 +287,7 @@ class DocsPrivate(unittest.TestCase):
         self.assertIn("HANDOFF.md", committed)
         self.assertNotIn("data/blob.bin", committed)  # private .gitignore: data and derived state
         self.assertNotIn(".drift-state", committed)
-        self.assertEqual(self.mig("list")[1], [])  # pending false afterwards
+        self.assertNotIn(DOCS_ID, [m["id"] for m in self.mig("list")[1]])  # this migration no longer pending; the project is still pending 0.1.20_handoff_retire (docs/.agent without an adopt row)
 
     def test_real_corpus_lines_only_real_citations_rewritten(self):
         """Lines taken from the agent-pm-kit corpus the first 0.1.18 apply corrupted (234 lines); each wrong rewrite now stays as written."""
@@ -455,7 +497,7 @@ class NotesStore(unittest.TestCase):
         self.assertEqual(json.loads(tree[f"{HUB}/.notes-index.json"]), {
             "src/demo/thing.py": {"src.demo.thing.widen": "widen trap: overflows past 2**31", "src.demo.thing.Reader.read": "read trap"},
             "src/main/java/demo/Thing.java": {"src.main.java.demo.Thing.Thing.run": "run trap"}})
-        self.assertEqual(self.mig("list")[1], [])  # pending false afterwards
+        self.assertNotIn(NOTES_ID, [m["id"] for m in self.mig("list")[1]])  # this migration no longer pending; the project is still pending 0.1.20_handoff_retire (docs/.agent without an adopt row)
 
     def test_failure_restores_the_tree(self):
         with open(os.path.join(self.p, *f"{HUB}/src/demo/thing.pyi".split("/")), "a", encoding="utf-8") as fh:
@@ -476,6 +518,73 @@ class NotesStore(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "restored: verify failed: forced"):
             m.apply(self.p)
         self.assertEqual(self.tree(), before)
+
+
+HANDOFF_ID = "0.1.20_handoff_retire"
+PLAYBOOK_PATH = os.path.join(os.path.dirname(os.path.dirname(TOOL)), "skills", "setup", "references", "handoff-retire.md")
+ADOPT_ROW = '{"t": "adopt", "ts": "2026-12-05T00:00:00Z"}\n'
+
+
+class HandoffRetire(unittest.TestCase):
+    """The shipped 0.1.20_handoff_retire (guided) through the real migrate.py: each pending condition fires on its own, the not-pending cases stay silent, apply prints the playbook and writes nothing."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.p = os.path.join(self.tmp, "proj")
+        os.makedirs(self.p)
+        self.env = {**os.environ, "HOME": self.tmp, "USERPROFILE": self.tmp}
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def w(self, rel, text):
+        f = os.path.join(self.p, *rel.split("/"))
+        os.makedirs(os.path.dirname(f), exist_ok=True)
+        with open(f, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text)
+
+    def mig(self, *args):
+        r = subprocess.run([sys.executable, "-I", TOOL, *args, "--project", self.p], capture_output=True, text=True, env=self.env)
+        return r.returncode, json.loads(r.stdout)
+
+    def pending(self):
+        return HANDOFF_ID in [m["id"] for m in self.mig("list")[1]]
+
+    def files(self):
+        return sorted(os.path.relpath(os.path.join(d, f), self.p) for d, _, fs in os.walk(self.p) for f in fs)
+
+    def test_nothing_under_docs_is_not_pending(self):
+        self.assertFalse(self.pending())
+        self.w("docs/reference/r.md", "# R\n")  # public docs without docs/.agent: no private corpus to migrate
+        self.assertFalse(self.pending())
+
+    def test_handoff_present_is_pending_even_when_adopted(self):
+        self.w("docs/.agent/HANDOFF.md", "# Handoff\n")
+        self.w("docs/.agent/data/ledger.jsonl", ADOPT_ROW)
+        self.assertTrue(self.pending())
+        self.assertEqual(self.mig("plan", HANDOFF_ID)[1][0]["lines"], [
+            "follow skills/setup/references/handoff-retire.md (PM playbook, manager approval per project)",
+            "docs/.agent/HANDOFF.md: classify every item, then delete it once `docs_state.py show` covers it"])
+
+    def test_private_corpus_without_adopt_row_is_pending(self):
+        self.w("docs/.agent/plan/a.md", "# A\n")
+        self.assertTrue(self.pending())
+        self.w("docs/.agent/data/ledger.jsonl", '{"t": "msg", "key": "a1b2c3d4.9f3e21aa"}\ntorn line\n')  # other rows and a torn line are not an adopt row
+        self.assertTrue(self.pending())
+        self.assertEqual(self.mig("plan", HANDOFF_ID)[1][0]["lines"][1:], ["docs/.agent/data/ledger.jsonl: no `adopt` row: `docs_state.py adopt`"])
+
+    def test_adopted_without_handoff_is_not_pending(self):
+        self.w("docs/.agent/plan/a.md", "# A\n")
+        self.w("docs/.agent/data/ledger.jsonl", '{"t": "msg", "key": "a1b2c3d4.9f3e21aa"}\n' + ADOPT_ROW)
+        self.assertFalse(self.pending())
+
+    def test_apply_prints_the_playbook_and_writes_nothing(self):
+        self.w("docs/.agent/HANDOFF.md", "# Handoff\n")
+        before = self.files()
+        self.assertEqual(self.mig("apply", HANDOFF_ID), (0, {"applied": [], "guided": [{"id": HANDOFF_ID, "playbook": PLAYBOOK_PATH}]}))
+        self.assertTrue(os.path.isfile(PLAYBOOK_PATH))
+        self.assertEqual(self.files(), before)
+        self.assertTrue(self.pending())  # ends only when the PM deletes HANDOFF and adopts
 
 
 if __name__ == "__main__":

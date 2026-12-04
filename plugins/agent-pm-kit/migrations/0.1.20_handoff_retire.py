@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: MIT
+"""0.1.20: HANDOFF retires; project state is derived from `State:` lines, the ledger and git (`docs_state.py show`), manager requests are recorded per turn.
+
+Guided (KIND = "guided"): the work is a PM playbook, skills/setup/references/handoff-retire.md, not a script; migrate.py `apply` prints its path and changes nothing.
+pending: docs/.agent/HANDOFF.md exists, or docs/.agent/ exists and the ledger holds no `adopt` row (the row `docs_state.py adopt` writes). plan: what the probe found.
+"""
+import os, sys
+from pathlib import Path
+
+VERSION = "0.1.20"
+SCOPE = "project"
+KIND = "guided"
+PLAYBOOK = "skills/setup/references/handoff-retire.md"
+SUMMARY = "HANDOFF retired: its items move to `State:` lines, ledger records, memory and plans; `docs_state.py adopt` starts enforcing request recording; HANDOFF.md is deleted once `docs_state.py show` covers it. Playbook, approved per project."
+WHILE_PENDING = "the session-start hook injects no project state (`docs_state.py show`) and the Stop hook does not block on an unrecorded manager message; HANDOFF.md, where present, is no longer injected."
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "skills" / "project-docs" / "tools"))
+from _project import LEDGER, PRIVATE, read_ledger  # noqa: E402  the one definition of the paths and the ledger reader
+
+HANDOFF = f"{PRIVATE}/HANDOFF.md"  # the retired file this migration detects; no longer a project-docs constant
+
+
+def _adopted(root):
+    return any(r.get("t") == "adopt" for r in read_ledger(Path(root) / "docs" / LEDGER))
+
+
+def pending(root):
+    docs = Path(root) / "docs"
+    return (docs / HANDOFF).is_file() or ((docs / PRIVATE).is_dir() and not _adopted(root))
+
+
+def plan(root):
+    docs = Path(root) / "docs"
+    lines = [f"follow {PLAYBOOK} (PM playbook, manager approval per project)"]
+    if (docs / HANDOFF).is_file():
+        lines.append(f"docs/{HANDOFF}: classify every item, then delete it once `docs_state.py show` covers it")
+    if (docs / PRIVATE).is_dir() and not _adopted(root):
+        lines.append(f"docs/{LEDGER}: no `adopt` row: `docs_state.py adopt`")
+    return lines

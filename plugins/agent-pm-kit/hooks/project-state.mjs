@@ -1,16 +1,31 @@
 // SPDX-License-Identifier: MIT
-// Manager-request gate of the project state (README graph-state Q8), PM sessions of an adopted project (ledger `adopt` row); otherwise no output, no block. Workers have no manager messages.
+// PM-state hooks of a project whose docs/.agent exists (README graph-state Q2, Q4, Q8); workers get nothing (no manager messages, no project state to carry).
+// session-start (SessionStart startup|resume|clear|compact): injects `docs_state.py show` + `context_usage.py --state` + the PM's transcript path (the argument of `pending`); the project's state is derived, never a file the PM keeps. No adopt row needed: a project without one shows what `show` can derive.
+// pre-compact (PreCompact): guidance text for the compaction summary (thread only; state is re-derived after it).
+// Manager-request gate, projects with a ledger `adopt` row only (otherwise no output, no block):
 // stop (Stop): blocks every Stop while a manager message since the `adopt` point has no ledger `msg` row (sticky.managerMessages minus recorded keys); `stop_hook_active` is ignored on purpose: no escape, a manager interrupt ends a loop (P0b Items 7-9).
 // prompt (UserPromptSubmit): injects the current message's key as additionalContext, found by the same managerMessages the Stop gate uses (sticky.promptMessage), so the PM can record in the same turn. No record yet / not a manager message -> no hint; Stop blocks once.
 // pending <transcript> (CLI): the unrecorded keys, one per line, for `docs_state.py show --clean --messages <keys>` (the PM's clean-point check, no hook payload). Run from inside the project.
-// Failure policy: any error in a hook mode -> exit 0, logged (lib/hook-errors.mjs): the gate fails open, visibly.
-// Usage: node project-state.mjs stop|prompt < hook-payload.json ; node project-state.mjs pending <transcript.jsonl>
+// Failure policy: any error in a hook mode -> exit 0, logged (lib/hook-errors.mjs): the gate fails open, visibly; a compaction is never blocked.
+// Usage: node project-state.mjs session-start|pre-compact|stop|prompt < hook-payload.json ; node project-state.mjs pending <transcript.jsonl>
 import { existsSync } from "node:fs";
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { hookError } from "../lib/hook-errors.mjs";
 import { docsPaths, projectRoot } from "../lib/paths.mjs";
+import { runTool } from "../lib/run-tool.mjs";
 import { readLedger } from "./dispatch-log.mjs";
 import { PM, addContext, block, isDirectRun, managerMessages, promptMessage, readPayload, role, sticky } from "./sticky.mjs";
 
+const SELF = fileURLToPath(import.meta.url);
+const STATE_PY = fileURLToPath(new URL("../skills/project-docs/tools/docs_state.py", import.meta.url));
+const USAGE_PY = fileURLToPath(new URL("../skills/delegation-orchestrator/scripts/context_usage.py", import.meta.url));
+// Each tool's output is bounded by the tool itself (docs_state show --max-chars 6000, context_usage ~3000), so header + both stay under the 10,000-character hook output cap; the two timeouts sum under hooks.json's 45 s.
+const TOOL_TIMEOUT_MS = 20_000;
+// PreCompact stdout becomes summary instructions (10,000-character cap per hook).
+const GUIDANCE =
+  "PM: project state (open items, manager requests, running workers, merges owed, worktrees) is derived from docs/.agent by `docs_state.py show` and from the session by `context_usage.py --state`, and re-injected after this compaction by the SessionStart hook; no file carries it. " +
+  "The summary carries the current conversation thread only (what the Manager asked last, in their words; what is half-done in this turn). Do not copy worker lists, land queues, quota or disk state into it.";
 const REASON_TEXT_CHARS = 80; // enough to recognise the message in the block reason, not to restate it
 const REC_SHAPE = '{"msgs": {"<key>": null | [{"text": "<request, one line>", "at": "<node>", "record": "<decision line>"}]}}';
 
@@ -35,8 +50,40 @@ export function blockReason(missing) {
   return `unrecorded manager messages: ${list}. Record them now with one docs_state.py rec call (stdin JSON, a key per message, null = plain acknowledgement): ${REC_SHAPE}`;
 }
 
+/** Root of the project at cwd when it has a private corpus (docs/.agent), else null. */
+function corpusRoot(cwd) {
+  const root = projectRoot(resolve(cwd ?? process.cwd()));
+  return root !== null && existsSync(docsPaths(root).privateDir) ? root : null;
+}
+
+/** stdout of a project tool run at root, or the reason it did not produce any (fails open: the reason is the text). */
+function tool(name, script, args, root) {
+  const r = runTool(script, args, { cwd: root, encoding: "utf8", timeout: TOOL_TIMEOUT_MS, windowsHide: true });
+  if (r.error) return `${name} not run: ${r.error.code ?? r.error.message}`;
+  if (r.status !== 0) return `${name} failed (rc=${r.status}): ${(r.stderr ?? "").trim().split("\n").pop()}`;
+  return r.stdout.trim();
+}
+
+/** SessionStart: the derived project state, then the session half, then how the PM reaches its own transcript (`pending` needs it; the hook payload is the only place it is known). */
+function sessionStart(p, root) {
+  const sid = /^[0-9a-f-]{36}$/.test(p.session_id ?? "") ? ["--session", p.session_id] : [];
+  const lead = p.source === "compact"
+    ? "Post-compaction state for the PM. The summary is not a state carrier; this is. Before acting on anything the summary lists as pending, check it against this block, and read every worker thread's status if the summary mentions a Manager interrupt."
+    : "Project state for the PM, derived from the docs graph, git and the ledger.";
+  const parts = [lead, `$ docs_state.py show` + "\n" + tool("docs_state", STATE_PY, ["show"], root), `$ context_usage.py --state` + "\n" + tool("context_usage", USAGE_PY, ["--state", "--cwd", root, ...sid], root)];
+  if (p.transcript_path) parts.push(`This session's transcript, input of the clean-point check (unrecorded manager message keys for docs_state.py show --clean --messages): node "${SELF}" pending "${p.transcript_path}"`);
+  addContext("SessionStart", sticky("project-state", PM, parts.join("\n\n")));
+}
+
 function handle(mode, p) {
   if (role(p) !== PM) return;
+  if (mode === "session-start" || mode === "pre-compact") {
+    const root = corpusRoot(p.cwd);
+    if (root === null) return;
+    if (mode === "session-start") sessionStart(p, root);
+    else process.stdout.write(sticky("project-state", PM, GUIDANCE));
+    return;
+  }
   const a = adoption(p.cwd ?? process.cwd());
   if (!a) return;
   if (mode === "stop") {
@@ -58,7 +105,7 @@ if (isDirectRun(import.meta.url)) {
   const [mode, arg] = process.argv.slice(2);
   try {
     if (mode === "pending") pending(arg);
-    else if (mode === "stop" || mode === "prompt") handle(mode, readPayload());
+    else if (["session-start", "pre-compact", "stop", "prompt"].includes(mode)) handle(mode, readPayload());
     else throw new Error(`unknown mode ${mode}`);
   } catch (e) {
     hookError(`project-state ${mode}`, e);
