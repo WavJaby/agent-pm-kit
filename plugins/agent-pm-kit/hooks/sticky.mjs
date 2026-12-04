@@ -56,12 +56,56 @@ export function replyIsRead(env = process.env) {
   return Boolean(env.T3CODE_THREAD_ID) || env.CLAUDE_CODE_ENTRYPOINT !== PRINT_ENTRYPOINT;
 }
 
+/** Text of a message content: a string as is, a block array as its text blocks joined by a space (image blocks add an empty part), anything else "". */
+const contentText = (c) => (typeof c === "string" ? c : Array.isArray(c) ? c.map((x) => x?.text ?? "").join(" ") : "");
+
 /** Text of a user record that is a prompt; undefined for tool results, meta records and harness tags. */
 export function promptText(o) {
   if (o?.type !== "user" || o.isMeta) return undefined;
-  const c = o.message?.content;
-  const t = (typeof c === "string" ? c : Array.isArray(c) ? c.map((x) => x?.text ?? "").join(" ") : "").trim();
+  const t = contentText(o.message?.content).trim();
   return t && !t.startsWith("<") ? t : undefined;
+}
+
+/** Records that carry text into the session, in transcript order: every `user` record and every `queued_command` attachment (a message absorbed mid-turn has no `user` record). The one record reader; a torn last line is skipped, a missing file yields nothing. */
+export function* inputRecords(path) {
+  let text;
+  try { text = readFileSync(path, "utf8"); } catch (e) { if (e.code === "ENOENT") return; throw e; }
+  for (const l of text.split("\n")) {
+    if (!l.includes('"user"') && !l.includes('"queued_command"')) continue; // cheap filter before the parse: transcripts hold mostly assistant and tool records
+    let o;
+    try { o = JSON.parse(l); } catch { continue; }
+    if (o?.type === "user" || (o?.type === "attachment" && o.attachment?.type === "queued_command")) yield o;
+  }
+}
+
+/** Text of an inputRecords record, untrimmed (promptText drops the records a reader of notifications needs). */
+export const recordText = (o) => contentText(o.type === "user" ? o.message?.content : o.attachment?.prompt);
+
+// Native `<task-notification>`: origin.kind marks it (on the record, or on the attachment when absorbed mid-turn); id = the launching Agent's agentId.
+const NOTIFICATION_ID = /<task-id>([^<]+)<\/task-id>/;
+const NOTIFICATION_STATUS = /<status>([^<]+)<\/status>/;
+// T3 completion relay, first line: `Delegated task <taskId> (<title>) in child thread <childThreadId> [<status>]:`; the report follows. Shape from the recorded relay (P0 Items 3c); title may hold parentheses.
+const RELAY = /^Delegated task (\S+) \(.*\) in child thread \S+ \[([^\]]+)\]:$/;
+
+/** Worker completions the session received: [{id, status}] in transcript order, one per (id, status). Native task-notification and T3 relay read through inputRecords; a record that claims either kind but does not parse is skipped. */
+export function completions(path) {
+  const out = [];
+  const seen = new Set();
+  for (const o of inputRecords(path)) {
+    const text = recordText(o);
+    let id;
+    let status;
+    if ((o.origin ?? o.attachment?.origin)?.kind === "task-notification") {
+      id = NOTIFICATION_ID.exec(text)?.[1];
+      status = NOTIFICATION_STATUS.exec(text)?.[1];
+    } else if (text.startsWith("Delegated task ")) {
+      [, id, status] = RELAY.exec(text.split("\n", 1)[0].trimEnd()) ?? [];
+    }
+    if (!id || !status || seen.has(`${id} ${status}`)) continue;
+    seen.add(`${id} ${status}`);
+    out.push({ id, status });
+  }
+  return out;
 }
 
 /** First prompt of a transcript, read in chunks up to the first hit (pasted or meta records can push it past any fixed head). */

@@ -1,0 +1,38 @@
+{
+ "env": {
+  "T3": "thread:delegated-task:command%3Amcp%3A79a3ae86-2e8d-4f71-b7b7-6b0ea5be6299%3Adelegate-task%3A1b7a0dd4-9261-44d9-867d-5d7c74a91f03",
+  "ENTRY": "t3-code"
+ },
+ "payload": {
+  "session_id": "<uuid:3ae3de31>",
+  "transcript_path": "<HOME>\\.claude-acct2\\projects\\C--Users-user-AppData-Local-Temp-p0tmp-work\\<uuid:3ae3de31>.jsonl",
+  "cwd": "<HOME>\\AppData\\Local\\Temp\\p0tmp\\work",
+  "scratchpad_dir": "<HOME>\\AppData\\Local\\Temp\\claude\\30c973dd9eaae9d3\\<uuid:3ae3de31>\\scratchpad",
+  "prompt_id": "<uuid:1fc27db7>",
+  "permission_mode": "bypassPermissions",
+  "effort": {
+   "level": "medium"
+  },
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Agent",
+  "tool_input": {
+   "description": "Reply with DONE",
+   "prompt": "Reply with the single word DONE",
+   "subagent_type": "general-purpose",
+   "run_in_background": true
+  },
+  "tool_response": {
+   "isAsync": true,
+   "status": "async_launched",
+   "agentId": "ab2e6441633e15b58",
+   "description": "Reply with DONE",
+   "resolvedModel": "claude-haiku-5-5",
+   "prompt": "Reply with the single word DONE",
+   "outputFile": "<HOME>\\AppData\\Local\\Temp\\claude\\30c973dd9eaae9d3\\<uuid:3ae3de31>\\tasks\\ab2e6441633e15b58.output",
+   "canReadOutputFile": true,
+   "canContinueAgent": true
+  },
+  "tool_use_id": "toolu_01KHeSsfwiib6ZFE1mQx686B",
+  "duration_ms": 17
+ }
+}

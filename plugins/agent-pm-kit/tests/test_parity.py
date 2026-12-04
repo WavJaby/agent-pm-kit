@@ -130,6 +130,18 @@ class Parity(unittest.TestCase):
         self.assertEqual([quota_parse_codex.T3_SENDER_RE.match(s) is not None for s in samples], hit)
         self.assertEqual(hit, [True, True, True, False, False, False, False, False, False])
 
+    def test_brief_nodes_equal(self):
+        # hooks (dispatch-log.mjs parseBrief) and tools (_project.brief_nodes) read the brief's `Nodes:` line by one rule: same list on every sample
+        samples = ["Role: implementer\nTask: x\nNodes: G3c D5 Q8\n\nbody", "Nodes:G3c", "Nodes:\tG3c \t D5  ", "Nodes: G3c\r\nbody", "Nodes:", "Nodes: A\nNodes: B",
+                   "  Nodes: A", "nodes: A", "no line", ""]
+        url = "file:///" + os.path.join(ROOT, "hooks", "dispatch-log.mjs").replace("\\", "/").lstrip("/")
+        node = run([shutil.which("node"), "--input-type=module", "-e",
+                    f"import {{ parseBrief }} from {json.dumps(url)}; console.log(JSON.stringify({json.dumps(samples)}.map((s) => parseBrief(s).nodes)))"], ROOT)
+        sys.path.insert(0, os.path.join(ROOT, "skills", "project-docs", "tools"))
+        import _project
+        self.assertEqual(node, [_project.brief_nodes(s) for s in samples])
+        self.assertEqual(node, [["G3c", "D5", "Q8"], ["G3c"], ["G3c", "D5"], ["G3c"], [], ["A"], [], [], [], []])
+
     def test_no_user_config_placeholder(self):
         # ${user_config.*} stays literal when the option is unset (Bash: bad substitution); tools read <state>/options.json instead
         hits = []
@@ -318,7 +330,7 @@ class DocsLayout(unittest.TestCase):
     """docs layout: lib/paths.mjs (DOCS_TABLE, projectRoot) and _project.py hold one table and one root walk; both root finders agree on one fixture tree."""
     TOOLS = os.path.join(ROOT, "skills", "project-docs", "tools")
     # _project.py's docs-layout names; lib/paths.mjs DOCS_TABLE must have exactly these keys
-    NAMES = {"PRIVATE", "PUBLIC_KINDS", "PLAN", "HANDOFF", "NOTES", "NOTES_INDEX", "NOTES_HASHES", "PAPERS", "OPT_IN", "DRIFT_STATE", "INDEX", "EXTERNAL_ROOTS", "DENYLIST", "CODE_ROOT", "UNMANAGED", "ROOT_MARKERS"}
+    NAMES = {"PRIVATE", "PUBLIC_KINDS", "PLAN", "HANDOFF", "NOTES", "NOTES_INDEX", "NOTES_HASHES", "PAPERS", "OPT_IN", "DRIFT_STATE", "INDEX", "EXTERNAL_ROOTS", "DENYLIST", "LEDGER", "CODE_ROOT", "UNMANAGED", "ROOT_MARKERS"}
 
     @staticmethod
     def node(expr):
