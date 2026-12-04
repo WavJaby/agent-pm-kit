@@ -377,7 +377,7 @@ class DocsLayout(unittest.TestCase):
 
 
 class CodeRoot(unittest.TestCase):
-    """S3 code-root resolver: canonPath, gitdirTarget, codeKey (lib/paths.mjs) answer like canon_path, gitdir_target, code_key (_project.py) on every row.
+    """S3 code-root resolver and S5b notes key: canonPath, gitdirTarget, codeKey, indexKey (lib/paths.mjs) answer like canon_path, gitdir_target, code_key, index_key (_project.py) on every row.
     Rows are literal: expected values are written here, never taken from the code under test. Disk rows run on temp fixtures (fake .git files), so no WSL is needed in CI;
     UNC spellings are pure rows (canon, gitdir), because a real WSL share cannot be read here. SOURCE_SUFFIXES (the hooks' list) equals every backend's suffixes (S1)."""
 
@@ -398,10 +398,12 @@ class CodeRoot(unittest.TestCase):
             with open(p, "w", encoding="utf-8", newline="\n") as f:
                 f.write(text)
 
-        for rel in ("code/.git/worktrees/wt", "code/.git/worktrees/wtb", "other/.git", "proj3/docs/.agent", "proj4/.git", "proj4/docs/.agent"):
+        for rel in ("code/.git/worktrees/wt", "code/.git/worktrees/wtb", "other/.git", "proj3/docs/.agent", "proj4/.git", "proj4/docs/.agent",
+                    "proj4/.git/worktrees/w4", "proj4/.git/worktrees/w5", "proj6/.git/worktrees/w6", "proj6/docs/.agent"):
             put(rel)
         for rel in ("code/src/a.py", "code/README.md", "wt/src/a.py", "wtb/src/a.py", "other/src/x.py", "proj/src/host.py", "proj3/src/x.py", "proj4/src/own.py",
-                    "broken/src/a.py", "broken2/src/a.py", "nochk/src/a.py", "proj5/src/own.py", "proj/nested/src/a.py"):
+                    "broken/src/a.py", "broken2/src/a.py", "nochk/src/a.py", "proj5/src/own.py", "proj/nested/src/a.py",
+                    "proj4wt/src/own.py", "proj4/wt5/src/own.py", "proj6/src/own.py", "proj6wt/src/own.py"):
             put(rel, "")
         put("wt/.git", f"gitdir: {T}/code/.git/worktrees/wt\n")
         put("wtb/.git", f"gitdir: {T}\\code\\.git\\worktrees\\wtb\n")
@@ -411,35 +413,40 @@ class CodeRoot(unittest.TestCase):
         put("proj2/docs/.agent/.code-root", "../code\n")
         put("proj5/docs/.agent/.code-root", f"{T}/broken\n")
         put("proj/nested/.git", f"gitdir: {T}/code/.git/worktrees/wt\n")  # a worktree of the code root, nested in the project tree
+        put("proj4wt/.git", f"gitdir: {T}/proj4/.git/worktrees/w4\n")  # a worktree of a project without .code-root (its own repo)
+        put("proj4/wt5/.git", f"gitdir: {T}/proj4/.git/worktrees/w5\n")  # the same, nested in the project tree
+        put("proj6/docs/.agent/.code-root", f"{T}/code\n")  # a project with its own repo and a code root
+        put("proj6wt/.git", f"gitdir: {T}/proj6/.git/worktrees/w6\n")  # a worktree of that project's own repo, not of the code root
         return T
 
     @staticmethod
     def rows(T: str) -> list[tuple[str, str, list, object]]:
         """(lib/paths.mjs name, _project.py name, args, expected)."""
-        code, proj, proj2, proj3, proj4, proj5 = (f"{T}/code", f"{T}/proj", f"{T}/proj2", f"{T}/proj3", f"{T}/proj4", f"{T}/proj5")
+        code, proj, proj2, proj3, proj4, proj5, proj6 = (f"{T}/code", f"{T}/proj", f"{T}/proj2", f"{T}/proj3", f"{T}/proj4", f"{T}/proj5", f"{T}/proj6")
         at_code = {"checkout": code, "rel": "src/a.py"}
         at_wt = {"checkout": f"{T}/wt", "rel": "src/a.py"}
         C = ("canonPath", "canon_path")
         G = ("gitdirTarget", "gitdir_target")
         K = ("codeKey", "code_key")
+        I = ("indexKey", "index_key")
         return [
             # canonical spellings: wsl$ = wsl.localhost, / or \, host and distro case, dot segments, drive letter, POSIX, a non-WSL UNC share
-            (*C, ["\\\\wsl$\\Debian\\home\\wavjaby\\demo-next\\repo"], "//wsl.localhost/debian/home/wavjaby/demo-next/repo"),
-            (*C, ["//wsl.localhost/Debian/home/wavjaby/demo-next/repo/"], "//wsl.localhost/debian/home/wavjaby/demo-next/repo"),
-            (*C, ["//WSL.LOCALHOST/Debian/home/WavJaby"], "//wsl.localhost/debian/home/WavJaby"),
-            (*C, ["\\\\wsl.localhost\\Debian\\home\\u\\.\\x\\..\\y"], "//wsl.localhost/debian/home/u/y"),
-            (*C, ["\\\\wsl$\\Debian\\..\\..\\etc"], "//wsl.localhost/debian/etc"),
-            (*C, ["e:\\projects\\agent-pm-kit\\"], "E:/projects/agent-pm-kit"),
+            (*C, ["\\\\wsl$\\Distro\\u\\code\\repo"], "//wsl.localhost/distro/u/code/repo"),
+            (*C, ["//wsl.localhost/Distro/u/code/repo/"], "//wsl.localhost/distro/u/code/repo"),
+            (*C, ["//WSL.LOCALHOST/Distro/u/Dev"], "//wsl.localhost/distro/u/Dev"),
+            (*C, ["\\\\wsl.localhost\\Distro\\u\\.\\x\\..\\y"], "//wsl.localhost/distro/u/y"),
+            (*C, ["\\\\wsl$\\Distro\\..\\..\\etc"], "//wsl.localhost/distro/etc"),
+            (*C, ["e:\\proj\\agent-pm-kit\\"], "E:/proj/agent-pm-kit"),
             (*C, ["E:/x//y"], "E:/x/y"),
-            (*C, ["/home/runner/repo/.git/worktrees/x"], "/home/runner/repo/.git/worktrees/x"),
+            (*C, ["/srv/u/repo/.git/worktrees/x"], "/srv/u/repo/.git/worktrees/x"),
             (*C, ["\\\\SERVER\\Share\\Dir"], "//server/Share/Dir"),
             (*C, ["../code/./src"], "../code/src"),
             # gitdir of a worktree: POSIX under a WSL checkout maps to its distro; native POSIX as is; drive gitdir as is; relative to the .git file; POSIX under a drive: unmappable
-            (*G, ["/home/runner/demo-next/repo/.git/worktrees/land", "//wsl.localhost/debian/home/wavjaby/demo-next/wt/land"], "//wsl.localhost/debian/home/wavjaby/demo-next/repo/.git/worktrees/land"),
-            (*G, ["/home/runner/repo/.git/worktrees/x", "/home/runner/wt"], "/home/runner/repo/.git/worktrees/x"),
-            (*G, ["E:\\projects\\repo\\.git\\worktrees\\x", "//wsl.localhost/debian/x"], "E:/projects/repo/.git/worktrees/x"),
+            (*G, ["/srv/u/code/.git/worktrees/land", "//wsl.localhost/distro/u/code/wt/land"], "//wsl.localhost/distro/srv/u/code/.git/worktrees/land"),
+            (*G, ["/srv/u/repo/.git/worktrees/x", "/srv/u/wt"], "/srv/u/repo/.git/worktrees/x"),
+            (*G, ["E:\\proj\\repo\\.git\\worktrees\\x", "//wsl.localhost/distro/x"], "E:/proj/repo/.git/worktrees/x"),
             (*G, ["../.git/modules/sub", "E:/super/sub"], "E:/super/.git/modules/sub"),
-            (*G, ["/home/runner/repo/.git/worktrees/x", "E:/projects/wt"], None),
+            (*G, ["/srv/u/repo/.git/worktrees/x", "E:/proj/wt"], None),
             # disk, temp fixtures: repo file, worktree file, both slash styles, relative .code-root, host project file, foreign repo, no checkout above
             # not a source, no .code-root, missing gitdir, no gitdir line, unreadable code root
             (*K, [proj, f"{T}/code/src/a.py"], at_code),
@@ -455,12 +462,34 @@ class CodeRoot(unittest.TestCase):
             (*K, [proj, f"{T}/code/README.md"], "not-a-source"),
             (*K, [proj3, f"{T}/proj3/src/x.py"], "no-code-root"),
             (*K, [proj4, f"{T}/proj4/src/own.py"], {"checkout": f"{T}/proj4", "rel": "src/own.py"}),
+            (*K, [proj4, f"{T}/proj4wt/src/own.py"], {"checkout": f"{T}/proj4wt", "rel": "src/own.py"}),
+            (*K, [proj6, f"{T}/proj6wt/src/own.py"], "foreign"),
             (*K, [proj, f"{T}/broken/src/a.py"], "unreadable-gitdir"),
             (*K, [proj, f"{T}/broken2/src/a.py"], "unreadable-gitdir"),
-            # in-tree (under the project, not under the code root): "foreign" with no code-root gitdir read -- proj5's code root is unreadable; proj's code root has a worktree nested in proj
+            # in-tree: judged by the checkouts inside the project only. proj5 has none: "foreign", no code-root gitdir read (its code root is unreadable).
+            # proj's code root has a worktree nested in proj: that worktree is the code root's (S5b; was "foreign")
             (*K, [proj5, f"{T}/proj5/src/own.py"], "foreign"),
-            (*K, [proj, f"{T}/proj/nested/src/a.py"], "foreign"),
+            (*K, [proj, f"{T}/proj/nested/src/a.py"], {"checkout": f"{T}/proj/nested", "rel": "src/a.py"}),
             (*K, [proj5, f"{T}/code/src/a.py"], "unreadable-gitdir"),
+            # notes key (S5b): @code/ only for the declared code root's checkouts (primary, worktree, nested); the project's own checkouts and worktrees, and its tree, keep project-relative keys
+            (*I, [proj, f"{T}/code/src/a.py"], {"key": "@code/src/a.py", "checkout": code}),
+            (*I, [proj, f"{T}/wt/src/a.py"], {"key": "@code/src/a.py", "checkout": f"{T}/wt"}),
+            (*I, [proj, f"{T}/wtb/src/a.py"], {"key": "@code/src/a.py", "checkout": f"{T}/wtb"}),
+            (*I, [proj2, f"{T}/wt/src/a.py"], {"key": "@code/src/a.py", "checkout": f"{T}/wt"}),
+            (*I, [proj, f"{T}/proj/nested/src/a.py"], {"key": "@code/src/a.py", "checkout": f"{T}/proj/nested"}),
+            (*I, [proj, f"{T}/proj/src/host.py"], {"key": "src/host.py", "checkout": proj}),
+            (*I, [proj3, f"{T}/proj3/src/x.py"], {"key": "src/x.py", "checkout": f"{T}/proj3"}),
+            (*I, [proj4, f"{T}/proj4/src/own.py"], {"key": "src/own.py", "checkout": f"{T}/proj4"}),
+            (*I, [proj4, f"{T}/proj4wt/src/own.py"], {"key": "src/own.py", "checkout": f"{T}/proj4wt"}),
+            (*I, [proj4, f"{T}/proj4/wt5/src/own.py"], {"key": "src/own.py", "checkout": f"{T}/proj4/wt5"}),
+            (*I, [proj6, f"{T}/proj6/src/own.py"], {"key": "src/own.py", "checkout": f"{T}/proj6"}),
+            (*I, [proj6, f"{T}/proj6wt/src/own.py"], {"key": "src/own.py", "checkout": f"{T}/proj6wt"}),
+            (*I, [proj5, f"{T}/proj5/src/own.py"], {"key": "src/own.py", "checkout": f"{T}/proj5"}),
+            (*I, [proj, f"{T}/other/src/x.py"], "unmapped"),
+            (*I, [proj, f"{T}/nochk/src/a.py"], "unmapped"),
+            (*I, [proj, f"{T}/broken/src/a.py"], "unreadable-gitdir"),
+            (*I, [proj5, f"{T}/code/src/a.py"], "unreadable-gitdir"),
+            (*I, [proj, f"{T}/code/README.md"], "not-a-source"),
         ]
 
     def test_rows_equal(self):

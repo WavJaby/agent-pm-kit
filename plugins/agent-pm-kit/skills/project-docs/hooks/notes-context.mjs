@@ -7,18 +7,18 @@
 // relative to the stubs.
 //
 // Project = notesProject (lib/paths.mjs): the file's own corpus (a worktree maps to its main checkout), else the session's (ev.cwd) when its code root holds the file or the file is in its tree.
-// A file of a code root's checkout (or a worktree of it) other than the project's own checkout is keyed @code/<rel>; a project file keeps its project-relative key.
+// Key = indexKey (lib/paths.mjs): @code/<rel> for a checkout or worktree of a declared code root other than the project; project-relative for the project's own checkouts and worktrees.
 // Each source file of a project with hidden-note/ appends one row to its .hook-log: outcome hit | no-notes | no-index | unmapped | truncated | error:<where>. A failure never blocks an edit: it is logged, and the output stays empty.
 //
 // Importable: hiddenContext(files, event, cwd, session) for other agent adapters.
 // The stdin entry runs only when this file is the process entry point.
 
 import { appendFileSync, existsSync, readFileSync, realpathSync, renameSync, statSync } from "node:fs";
-import { isAbsolute, join, relative, sep } from "node:path";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { addContext } from "../../../hooks/sticky.mjs";
 import { hookError } from "../../../lib/hook-errors.mjs";
-import { canonPath, codeKey, docsPaths, notesProject, SOURCE_SUFFIXES } from "../../../lib/paths.mjs";
+import { docsPaths, indexKey, notesProject, SOURCE_SUFFIXES } from "../../../lib/paths.mjs";
 
 const TEXT_CAP = 9_500; // injected text, chars; past it the cut symbols are listed and their files marked truncated
 const LOG_ROTATE = 1024 * 1024; // .hook-log -> .hook-log.1 at 1 MiB; one rotation kept
@@ -29,18 +29,11 @@ const lede = (key, event) =>
     ? `Hidden notes for ${key} -- read before changing it; one may record why the obvious change was already tried and reverted.`
     : `Hidden notes for ${key}.`;
 
-// Index key of file in project, and the checkout it sits in; {outcome} when it has none.
+// Index key of file in project, and the checkout it sits in; {outcome} when it has none. The rule is indexKey's (lib/paths.mjs).
 function keyOf(project, file) {
-  const ck = codeKey(project, file);
-  if (typeof ck === "object") {
-    // the project's own checkout keeps project-relative keys; any other checkout of the code root (main or worktree) is @code/
-    return ck.checkout === canonPath(project) ? { key: ck.rel, checkout: ck.checkout } : { key: `@code/${ck.rel}`, checkout: ck.checkout };
-  }
-  if (ck === "unreadable-gitdir") return { outcome: "error:gitdir" };
-  // foreign | no-code-root: a file inside the project tree keeps its project-relative key; anywhere else it is not this project's
-  const rel = relative(project, file);
-  if (rel === "" || isAbsolute(rel) || rel.split(sep)[0] === "..") return { outcome: "unmapped" };
-  return { key: rel.split(sep).join("/"), checkout: canonPath(project) };
+  const k = indexKey(project, file);
+  if (typeof k === "object") return k;
+  return { outcome: k === "unreadable-gitdir" ? "error:gitdir" : "unmapped" };
 }
 
 // [symbol, text] pairs the index holds for key. Throws on an unreadable or malformed index (outcome error:index).

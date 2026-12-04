@@ -274,7 +274,7 @@ def code_root_leg(tmp: Path) -> None:
     proj, code, wt = tmp / "cr-proj", tmp / "cr-code", tmp / "cr-wt"
     thing = Path("src/main/java/demo/Thing.java")
     declared = proj / "docs" / PRIVATE / ".code-root"
-    declared.parent.mkdir(parents=True)  # no .git in the project: a host dir whose corpus is the marker, like demo
+    declared.parent.mkdir(parents=True)  # no .git in the project: a host dir whose corpus is the marker (docs on the host, code in another repo)
     declared.write_text(f"{code}\n", encoding="utf-8")
     (proj / "scripts").mkdir()
     (proj / "scripts" / "Host.java").write_text(HOST_MARKED.replace("NOTE", "host trap: the exit code is swallowed"), encoding="utf-8")
@@ -347,6 +347,24 @@ def code_root_leg(tmp: Path) -> None:
     (proj / "@code" / "Bad.java").write_text(HOST_JAVA, encoding="utf-8")
     clash = tool(N, "pending", cwd=proj)
     check("a project directory named @code is refused", clash.returncode != 0 and "collides" in clash.stdout + clash.stderr, clash.stdout + clash.stderr)
+
+
+def plain_worktree_leg(tmp: Path) -> None:
+    """A project without .code-root whose own repo has a worktree: the worktree's notes key project-relative, as the primary's (`@code/` is for a declared code root only)."""
+    print("\nplain worktree: project-relative keys, no @code/")
+    N = "notes.py"
+    proj, wt = tmp / "pw-proj", tmp / "pw-wt"
+    thing = Path("src/main/java/demo/Thing.java")
+    git_repo(proj)
+    (proj / thing.parent).mkdir(parents=True)
+    (proj / thing).write_text(THING_JAVA, encoding="utf-8")
+    run(["git", "add", "-A"], proj, check=True)
+    run(["git", "commit", "-qm", "base"], proj, check=True)
+    run(["git", "worktree", "add", "-q", str(wt), "-b", "feature"], proj, check=True)
+    (wt / thing).write_text(THING_MARKED, encoding="utf-8")
+    dry = tool(N, "extract", "--checkout", str(wt), cwd=proj)
+    seen = sorted(line.split()[1] for line in dry.stdout.splitlines() if line.startswith("append"))
+    check("--checkout of a plain project's worktree reads its markers under the project's own identities", seen == ["src.main.java.demo.Thing.Thing.run"], dry.stdout + dry.stderr)
 
 
 def docs_move_leg(tmp: Path) -> None:
@@ -1008,6 +1026,7 @@ def main() -> int:
         pre_commit_leak_leg(root)
         java_leg(root)
         code_root_leg(tmp)
+        plain_worktree_leg(tmp)
         docs_move_leg(tmp)
         docs_drift_external_leg(tmp)
         docs_drift_archive_leg(tmp)
