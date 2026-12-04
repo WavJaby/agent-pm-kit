@@ -6,27 +6,23 @@
 // notes are worth. The index is rebuilt by notes.py on every write, so it cannot go stale
 // relative to the stubs.
 //
-// Project = the session's (ev.cwd), else the file's own. A file of a code root's checkout (or a worktree of it) other
-// than the project's own checkout is keyed @code/<rel>; a project file keeps its project-relative key.
-// Each source file of a project with hidden-note/ appends one row to its .hook-log: outcome hit | no-notes | no-index |
-// unmapped | truncated | error:<where>. A failure never blocks an edit: it is logged, and the output stays empty.
+// Project = notesProject (lib/paths.mjs): the file's own corpus (a worktree maps to its main checkout), else the session's (ev.cwd) when its code root holds the file or the file is in its tree.
+// A file of a code root's checkout (or a worktree of it) other than the project's own checkout is keyed @code/<rel>; a project file keeps its project-relative key.
+// Each source file of a project with hidden-note/ appends one row to its .hook-log: outcome hit | no-notes | no-index | unmapped | truncated | error:<where>. A failure never blocks an edit: it is logged, and the output stays empty.
 //
 // Importable: hiddenContext(files, event, cwd, session) for other agent adapters.
 // The stdin entry runs only when this file is the process entry point.
 
 import { appendFileSync, existsSync, readFileSync, realpathSync, renameSync, statSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, sep } from "node:path";
+import { isAbsolute, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { addContext } from "../../../hooks/sticky.mjs";
 import { hookError } from "../../../lib/hook-errors.mjs";
-import { canonPath, codeKey, docsPaths, projectRoot, SOURCE_SUFFIXES } from "../../../lib/paths.mjs";
+import { canonPath, codeKey, docsPaths, notesProject, SOURCE_SUFFIXES } from "../../../lib/paths.mjs";
 
 const TEXT_CAP = 9_500; // injected text, chars; past it the cut symbols are listed and their files marked truncated
 const LOG_ROTATE = 1024 * 1024; // .hook-log -> .hook-log.1 at 1 MiB; one rotation kept
 const SEP = "\n\n";
-
-// Project whose notes apply: the session's, else the file's own; null when neither holds one.
-const projectOf = (file, cwd) => (cwd && projectRoot(cwd)) || projectRoot(dirname(file)) || null;
 
 const lede = (key, event) =>
   event === "PreToolUse"
@@ -57,12 +53,14 @@ function notesOf(indexPath, key) {
   return Object.entries(notes).map(([name, text]) => [name, text.trim()]); // a non-string text throws here too
 }
 
-// One file's outcome and notes: {file, project, key, checkout, outcome, entries}. null: not a source file, or no project above it.
+// One file's outcome and notes: {file, project, key, checkout, outcome, entries}. null: not a source file, or no project to log to.
 function record(file, cwd) {
   if (!SOURCE_SUFFIXES.some((s) => file.endsWith(s))) return null;
-  const project = projectOf(file, cwd);
-  if (!project) return null;
-  const r = { file, project, key: null, checkout: null, outcome: null, entries: [] };
+  const { project, cwdProject, unreadable } = notesProject(file, cwd);
+  const logTo = project ?? cwdProject; // unmapped and error rows land in the session's log
+  if (!logTo) return null;
+  const r = { file, project: logTo, key: null, checkout: null, outcome: null, entries: [] };
+  if (project === null) return { ...r, outcome: unreadable ? "error:gitdir" : "unmapped" };
   let m;
   try {
     m = keyOf(project, file);

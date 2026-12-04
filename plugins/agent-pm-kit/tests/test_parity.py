@@ -401,7 +401,7 @@ class CodeRoot(unittest.TestCase):
         for rel in ("code/.git/worktrees/wt", "code/.git/worktrees/wtb", "other/.git", "proj3/docs/.agent", "proj4/.git", "proj4/docs/.agent"):
             put(rel)
         for rel in ("code/src/a.py", "code/README.md", "wt/src/a.py", "wtb/src/a.py", "other/src/x.py", "proj/src/host.py", "proj3/src/x.py", "proj4/src/own.py",
-                    "broken/src/a.py", "broken2/src/a.py", "nochk/src/a.py"):
+                    "broken/src/a.py", "broken2/src/a.py", "nochk/src/a.py", "proj5/src/own.py", "proj/nested/src/a.py"):
             put(rel, "")
         put("wt/.git", f"gitdir: {T}/code/.git/worktrees/wt\n")
         put("wtb/.git", f"gitdir: {T}\\code\\.git\\worktrees\\wtb\n")
@@ -410,6 +410,7 @@ class CodeRoot(unittest.TestCase):
         put("proj/docs/.agent/.code-root", f"# code checkout\n{T}/code\n")
         put("proj2/docs/.agent/.code-root", "../code\n")
         put("proj5/docs/.agent/.code-root", f"{T}/broken\n")
+        put("proj/nested/.git", f"gitdir: {T}/code/.git/worktrees/wt\n")  # a worktree of the code root, nested in the project tree
         return T
 
     @staticmethod
@@ -456,6 +457,9 @@ class CodeRoot(unittest.TestCase):
             (*K, [proj4, f"{T}/proj4/src/own.py"], {"checkout": f"{T}/proj4", "rel": "src/own.py"}),
             (*K, [proj, f"{T}/broken/src/a.py"], "unreadable-gitdir"),
             (*K, [proj, f"{T}/broken2/src/a.py"], "unreadable-gitdir"),
+            # in-tree (under the project, not under the code root): "foreign" with no code-root gitdir read -- proj5's code root is unreadable; proj's code root has a worktree nested in proj
+            (*K, [proj5, f"{T}/proj5/src/own.py"], "foreign"),
+            (*K, [proj, f"{T}/proj/nested/src/a.py"], "foreign"),
             (*K, [proj5, f"{T}/code/src/a.py"], "unreadable-gitdir"),
         ]
 
