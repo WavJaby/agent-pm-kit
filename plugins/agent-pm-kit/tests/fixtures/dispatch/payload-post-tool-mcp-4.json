@@ -1,0 +1,34 @@
+{
+ "env": {
+  "T3": "thread:delegated-task:command%3Amcp%3A79a3ae86-2e8d-4f71-b7b7-6b0ea5be6299%3Adelegate-task%3A1b7a0dd4-9261-44d9-867d-5d7c74a91f03",
+  "ENTRY": "t3-code"
+ },
+ "payload": {
+  "session_id": "<uuid:f038ff71>",
+  "transcript_path": "<HOME>\\.claude-acct2\\projects\\C--Users-user-AppData-Local-Temp-p0tmp-work\\<uuid:f038ff71>.jsonl",
+  "cwd": "<HOME>\\AppData\\Local\\Temp\\p0tmp\\work",
+  "scratchpad_dir": "<HOME>\\AppData\\Local\\Temp\\claude\\30c973dd9eaae9d3\\<uuid:f038ff71>\\scratchpad",
+  "prompt_id": "<uuid:f4cb2ece>",
+  "permission_mode": "bypassPermissions",
+  "effort": {
+   "level": "medium"
+  },
+  "hook_event_name": "PostToolUse",
+  "tool_name": "mcp__p0echo__echo",
+  "tool_input": {
+   "text": "hello"
+  },
+  "tool_response": [
+   {
+    "type": "text",
+    "text": "echoed:hello"
+   }
+  ],
+  "tool_use_id": "toolu_01UDNUYBTW8yY4XHB9gYi1g3",
+  "duration_ms": 11,
+  "mcp_server": {
+   "name": "p0echo",
+   "source": "dynamic"
+  }
+ }
+}

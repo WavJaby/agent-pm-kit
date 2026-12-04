@@ -35,6 +35,7 @@ export const DOCS_TABLE = Object.freeze({
   INDEX: `${PRIVATE}/.index.json`,
   EXTERNAL_ROOTS: `${PRIVATE}/.external-roots`,
   DENYLIST: `${PRIVATE}/.public-denylist`,
+  LEDGER: `${PRIVATE}/data/ledger.jsonl`, // append-only JSONL of machine-written state rows (dispatch, report, ...); data/ is machine output, not documents
   CODE_ROOT: `${PRIVATE}/.code-root`, // the code checkout this corpus cites when it is not the project root; read by codeKey
   UNMANAGED: ["reports", NOTES],
   ROOT_MARKERS: [`docs/${PRIVATE}`, ".git", "pyproject.toml"], // [corpus, repo, project]: the repo bounds the corpus search; project applies only with no repo above cwd
@@ -83,6 +84,7 @@ export function docsPaths(root, prefix = "") {
     notesIndex: path.join(docs, DOCS_TABLE.NOTES_INDEX),
     notesHashes: path.join(docs, DOCS_TABLE.NOTES_HASHES),
     optIn: path.join(docs, DOCS_TABLE.OPT_IN),
+    ledger: path.join(docs, DOCS_TABLE.LEDGER),
     driftState: path.join(docs, PRIVATE, `.${prefix}drift-state`),
   };
 }

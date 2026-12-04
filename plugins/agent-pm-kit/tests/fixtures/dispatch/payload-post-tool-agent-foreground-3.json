@@ -1,0 +1,81 @@
+{
+ "env": {
+  "T3": "thread:delegated-task:command%3Amcp%3A79a3ae86-2e8d-4f71-b7b7-6b0ea5be6299%3Adelegate-task%3A1b7a0dd4-9261-44d9-867d-5d7c74a91f03",
+  "ENTRY": "t3-code"
+ },
+ "payload": {
+  "session_id": "<uuid:f038ff71>",
+  "transcript_path": "<HOME>\\.claude-acct2\\projects\\C--Users-user-AppData-Local-Temp-p0tmp-work\\<uuid:f038ff71>.jsonl",
+  "cwd": "<HOME>\\AppData\\Local\\Temp\\p0tmp\\work",
+  "scratchpad_dir": "<HOME>\\AppData\\Local\\Temp\\claude\\30c973dd9eaae9d3\\<uuid:f038ff71>\\scratchpad",
+  "prompt_id": "<uuid:f4cb2ece>",
+  "permission_mode": "bypassPermissions",
+  "effort": {
+   "level": "medium"
+  },
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Agent",
+  "tool_input": {
+   "description": "Single-word reply check",
+   "prompt": "Reply with the single word OK",
+   "subagent_type": "general-purpose",
+   "run_in_background": false
+  },
+  "tool_response": {
+   "status": "completed",
+   "prompt": "Reply with the single word OK",
+   "agentId": "a9324718b940a995d",
+   "agentType": "general-purpose",
+   "harnessNoteCount": 0,
+   "harnessTailCount": 0,
+   "harnessSectionHash": "056f371b8718da5c",
+   "content": [
+    {
+     "type": "text",
+     "text": "OK"
+    }
+   ],
+   "resolvedModel": "claude-haiku-5-5",
+   "totalDurationMs": 1333,
+   "totalTokens": 32997,
+   "totalToolUseCount": 0,
+   "usage": {
+    "output_tokens_details": {
+     "thinking_tokens": 0
+    },
+    "input_tokens": 2,
+    "cache_creation_input_tokens": 32991,
+    "cache_read_input_tokens": 0,
+    "output_tokens": 4,
+    "server_tool_use": {
+     "web_search_requests": 0,
+     "web_fetch_requests": 0
+    },
+    "service_tier": "standard",
+    "cache_creation": {
+     "ephemeral_1h_input_tokens": 0,
+     "ephemeral_5m_input_tokens": 32991
+    },
+    "inference_geo": "global",
+    "iterations": [
+     {
+      "input_tokens": 2,
+      "output_tokens": 4,
+      "cache_read_input_tokens": 0,
+      "cache_creation_input_tokens": 32991,
+      "cache_creation": {
+       "ephemeral_5m_input_tokens": 32991,
+       "ephemeral_1h_input_tokens": 0
+      },
+      "type": "message"
+     }
+    ],
+    "speed": "standard",
+    "fallback_credit": null
+   },
+   "canContinueAgent": true
+  },
+  "tool_use_id": "toolu_017n6pEmDni1dS73txNnsAZA",
+  "duration_ms": 1335
+ }
+}

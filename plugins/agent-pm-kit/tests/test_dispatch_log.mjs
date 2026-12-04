@@ -1,0 +1,204 @@
+// SPDX-License-Identifier: MIT
+// hooks/dispatch-log.mjs (ledger dispatch / report rows) and the sticky.mjs readers it uses (inputRecords, completions), on the recorded P0 fixtures in fixtures/dispatch/.
+// The fixtures cut long text ("...[N chars cut]"): where a field the parser needs sits in the cut part (status, title), the test restores it with a literal tail.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { completions, inputRecords } from "../hooks/sticky.mjs";
+import { hook, rows, withHome } from "./harness.mjs";
+
+const FIX = fileURLToPath(new URL("./fixtures/dispatch/", import.meta.url));
+const payload = (n) => JSON.parse(fs.readFileSync(path.join(FIX, n), "utf8")).payload;
+const records = (n) => fs.readFileSync(path.join(FIX, n), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+const restore = (text, tail) => text.replace(/\.\.\.\[\d+ chars cut\]$/, tail);
+const NOTIFIED = "\n</output-file>\n<status>completed</status>\n</task-notification>"; // what the cut part of a task-notification held (P0 Items 3b)
+const TASK_ID = "node:delegated-task:command%3Amcp%3Ae8c2a3b2-8a72-490d-a77e-20360cb78050%3Adelegate-task%3A4ec3e421-fe77-4aa6-89f9-f96bfce9dee5";
+const THREAD_ID = TASK_ID.replace("node:", "thread:");
+const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+
+// Project with a corpus (docs/.agent) and a repo; the hook runs from its root. ledger(): rows written so far ([] when none).
+function project(h, { corpus = true } = {}) {
+  const proj = path.join(h.home, "proj");
+  fs.mkdirSync(path.join(proj, ".git"), { recursive: true });
+  if (corpus) fs.mkdirSync(path.join(proj, "docs", ".agent"), { recursive: true });
+  const file = path.join(proj, "docs", ".agent", "data", "ledger.jsonl");
+  return { proj, file, ledger: () => (fs.existsSync(file) ? rows(file) : []), errors: () => (fs.existsSync(path.join(h.state, "hook-errors.log")) ? rows(path.join(h.state, "hook-errors.log")) : []) };
+}
+const postTool = (h, p, input) => h.run(hook("dispatch-log.mjs"), ["post-tool"], { input: { ...input, cwd: p.proj } });
+const stop = (h, p, transcript, extra = {}) => h.run(hook("dispatch-log.mjs"), ["stop"], { input: { session_id: "s1", transcript_path: transcript, cwd: p.proj, hook_event_name: "Stop", stop_hook_active: false, ...extra } });
+const noTs = (r) => { assert.match(r.ts, ISO); const { ts, ...rest } = r; return rest; };
+
+// delegate_task PostToolUse payload built from the recorded call (tool_input of the assistant record, result of the user record) in the block-array shape of payload-post-tool-mcp-4
+function delegatePayload(taskOverride) {
+  const [call, result] = records("t3-delegate-task-call.jsonl");
+  const input = call.message.content[0].input;
+  return {
+    ...payload("payload-post-tool-mcp-4.json"),
+    tool_name: "mcp__t3-code__delegate_task",
+    tool_input: taskOverride === undefined ? input : { ...input, task: taskOverride },
+    tool_response: [{ type: "text", text: JSON.stringify(result.mcpMeta.structuredContent) }],
+  };
+}
+
+test("dispatch-log post-tool: background Agent -> one dispatch row with task, role, nodes, id, model, isolation", () => withHome((h) => {
+  const p = project(h);
+  const base = payload("payload-post-tool-agent-background-1.json");
+  const brief = "Role: reviewer\nTask: graph-state\nNodes: G3c D5 Q8\n\nbody";
+  const r = postTool(h, p, { ...base, tool_input: { ...base.tool_input, prompt: brief, isolation: "worktree" } });
+  assert.equal(r.rc, 0);
+  assert.equal(r.out, "");
+  assert.deepEqual(p.ledger().map(noTs), [{ t: "dispatch", session: "<uuid:3ae3de31>", tool: "Agent", id: "ab2e6441633e15b58", task: "graph-state", role: "reviewer", nodes: ["G3c", "D5", "Q8"], model: "claude-haiku-5-5", isolation: "worktree" }]);
+}));
+
+test("dispatch-log post-tool: a brief with no Role / Task / Nodes line -> role implementer, task null, nodes []", () => withHome((h) => {
+  const p = project(h);
+  postTool(h, p, payload("payload-post-tool-agent-background-1.json"));
+  const [row] = p.ledger();
+  assert.deepEqual([row.role, row.task, row.nodes], ["implementer", null, []]);
+  assert.equal("isolation" in row, false); // absent -> omitted
+}));
+
+test("dispatch-log post-tool: foreground Agent -> dispatch then report completed, same id", () => withHome((h) => {
+  const p = project(h);
+  postTool(h, p, payload("payload-post-tool-agent-foreground-3.json"));
+  assert.deepEqual(p.ledger().map(noTs), [
+    { t: "dispatch", session: "<uuid:f038ff71>", tool: "Agent", id: "a9324718b940a995d", task: null, role: "implementer", nodes: [], model: "claude-haiku-5-5" },
+    { t: "report", session: "<uuid:f038ff71>", id: "a9324718b940a995d", status: "completed" },
+  ]);
+}));
+
+test("dispatch-log post-tool: delegate_task (block array result) -> dispatch with taskId as id, thread, role implementer, isolation worktree", () => withHome((h) => {
+  const p = project(h);
+  const r = postTool(h, p, delegatePayload());
+  assert.equal(r.rc, 0);
+  assert.deepEqual(p.ledger().map(noTs), [{ t: "dispatch", session: "<uuid:f038ff71>", tool: "delegate_task", id: TASK_ID, thread: THREAD_ID, task: "plugin-s3", role: "implementer", nodes: [], model: "claude-opus-5-5", isolation: "worktree" }]);
+}));
+
+test("dispatch-log post-tool: unparsable result text, a result without an id, a malformed payload -> one hookError row each, exit 0, no ledger", () => withHome((h) => {
+  const p = project(h);
+  const bad = delegatePayload();
+  const cases = [
+    { ...bad, tool_response: [{ type: "text", text: "not json" }] },
+    { ...bad, tool_response: [{ type: "text", text: "{}" }] },
+    { ...payload("payload-post-tool-agent-background-1.json"), tool_response: {} },
+    "{not json",
+  ];
+  for (const [i, input] of cases.entries()) {
+    const r = typeof input === "string" ? h.run(hook("dispatch-log.mjs"), ["post-tool"], { input }) : postTool(h, p, input);
+    assert.equal(r.rc, 0, `case ${i}`);
+    assert.equal(r.out, "");
+    assert.equal(p.errors().length, i + 1, `case ${i}`);
+  }
+  assert.deepEqual(p.errors().map((e) => e.hook), Array(4).fill("dispatch-log post-tool"));
+  assert.match(p.errors()[0].msg, /JSON/);
+  assert.equal(p.ledger().length, 0);
+}));
+
+test("dispatch-log: no docs/.agent -> nothing written, no error; a native subagent (agent_id) writes nothing", () => withHome((h) => {
+  const bare = project(h, { corpus: false });
+  assert.equal(postTool(h, bare, delegatePayload()).rc, 0);
+  assert.equal(fs.existsSync(path.join(bare.proj, "docs")), false);
+  assert.equal(bare.errors().length, 0);
+  const p = project(h);
+  postTool(h, p, { ...delegatePayload(), agent_id: "a1" });
+  assert.equal(p.ledger().length, 0);
+}));
+
+// A transcript of the recorded completions, cut text restored: two native notifications (the second named in the P0 stop payload), one T3 relay.
+function transcript(h, extra = []) {
+  const notes = records("task-notification.jsonl").map((o) => ({ ...o, message: { ...o.message, content: restore(o.message.content, `x${NOTIFIED}`) } }));
+  const [relay] = records("t3-completion-relay.jsonl");
+  const t3 = { ...relay, message: { ...relay.message, content: restore(relay.message.content, `eep-alive) in child thread ${THREAD_ID} [completed]:\nreport body`) } };
+  return h.write("t.jsonl", [...notes, t3, ...extra].map((o) => JSON.stringify(o)).join("\n") + "\n");
+}
+const REPORTS = [
+  { t: "report", session: "s1", id: "brvjhebns", status: "completed" },
+  { t: "report", session: "s1", id: "ab2e6441633e15b58", status: "completed" },
+  { t: "report", session: "s1", id: TASK_ID, status: "completed" },
+];
+
+test("dispatch-log stop: native notifications and the T3 relay -> one report each; a second Stop writes no second row", () => withHome((h) => {
+  const p = project(h);
+  const t = transcript(h);
+  assert.equal(stop(h, p, t).rc, 0);
+  assert.deepEqual(p.ledger().map(noTs), REPORTS);
+  assert.equal(stop(h, p, t, { stop_hook_active: true }).out, "");
+  assert.equal(p.ledger().length, 3);
+}));
+
+test("dispatch-log stop: a repeated notification in the transcript -> no second row; a new status of the same id -> a row", () => withHome((h) => {
+  const p = project(h);
+  const [, dup] = records("task-notification.jsonl");
+  const again = { ...dup, message: { ...dup.message, content: restore(dup.message.content, `x${NOTIFIED}`) } };
+  const failed = { ...again, message: { ...again.message, content: again.message.content.replace("completed", "killed") } };
+  stop(h, p, transcript(h, [again, failed]));
+  assert.deepEqual(p.ledger().map(noTs), [...REPORTS, { t: "report", session: "s1", id: "ab2e6441633e15b58", status: "killed" }]);
+}));
+
+test("dispatch-log stop: a notification without id or status and a relay with a cut first line are skipped, the rest written; a missing transcript writes nothing", () => withHome((h) => {
+  const p = project(h);
+  const [, n] = records("task-notification.jsonl");
+  const noId = { ...n, message: { ...n.message, content: "<task-notification>\n<status>completed</status>\n</task-notification>" } };
+  const noStatus = { ...n, message: { ...n.message, content: "<task-notification>\n<task-id>zzz</task-id>\n</task-notification>" } };
+  const [relay] = records("t3-completion-relay.jsonl"); // as recorded: the status is in the cut part
+  stop(h, p, transcript(h, [noId, noStatus, relay]));
+  assert.deepEqual(p.ledger().map(noTs), REPORTS);
+  const q = project(h);
+  assert.equal(stop(h, q, path.join(h.home, "absent.jsonl")).rc, 0);
+  assert.equal(q.errors().length, 0);
+}));
+
+test("dispatch-log stop: rows already in the ledger are kept and counted; a torn line in the ledger is skipped", () => withHome((h) => {
+  const p = project(h);
+  fs.mkdirSync(path.dirname(p.file), { recursive: true });
+  const first = JSON.stringify({ t: "report", ts: "2026-12-05T00:00:00.000Z", session: "s0", id: "brvjhebns", status: "completed" });
+  fs.writeFileSync(p.file, `${first}\n{"t":"rep\n`);
+  stop(h, p, transcript(h));
+  const lines = fs.readFileSync(p.file, "utf8").split("\n");
+  assert.equal(lines[0], first);
+  assert.equal(lines[1], '{"t":"rep');
+  assert.deepEqual(lines.slice(2, 4).map((l) => noTs(JSON.parse(l))), REPORTS.slice(1)); // brvjhebns not written again
+  assert.equal(p.errors().length, 0);
+}));
+
+test("dispatch-log stop: a malformed Stop payload -> one hookError row, exit 0; a worker session writes nothing", () => withHome((h) => {
+  const p = project(h);
+  const r = h.run(hook("dispatch-log.mjs"), ["stop"], { input: "{not json" });
+  assert.equal(r.rc, 0);
+  assert.equal(p.errors().length, 1);
+  assert.equal(p.errors()[0].hook, "dispatch-log stop");
+  stop(h, p, transcript(h), { agent_id: "a1" });
+  assert.equal(p.ledger().length, 0);
+}));
+
+test("dispatch-log: an unknown mode is one hookError row, exit 0", () => withHome((h) => {
+  const p = project(h);
+  const r = h.run(hook("dispatch-log.mjs"), ["bogus"], { input: { cwd: p.proj } });
+  assert.equal(r.rc, 0);
+  assert.match(p.errors()[0].msg, /unknown mode bogus/);
+}));
+
+test("inputRecords: every user record and every queued_command attachment, in order; other records, other attachments and a torn last line are skipped", () => withHome((h) => {
+  const steer = records("mid-turn-steer.jsonl"); // [0] queue-operation enqueue, [1] probe steer attachment, [2] queue-operation remove, [3] manager attachment, [4] relay, [5] notification, [6] image
+  const user = { type: "user", message: { role: "user", content: "hello" } };
+  const toolResult = { type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "t", content: "ok" }] } };
+  const lines = [{ type: "assistant", message: {} }, steer[0], steer[1], { type: "attachment", attachment: { type: "hook_success" } }, user, toolResult, steer[3]].map((o) => JSON.stringify(o));
+  const f = h.write("t.jsonl", `${lines.join("\n")}\n{"type":"user","mess`);
+  assert.deepEqual([...inputRecords(f)].map((o) => (o.type === "user" ? "user" : o.attachment.delivery_id)), ["<uuid:129d1f7f>", "user", "user", "<uuid:f5679151>"]);
+  assert.deepEqual([...inputRecords(path.join(h.home, "absent.jsonl"))], []);
+}));
+
+test("completions: a native notification and a T3 relay absorbed mid-turn (queued_command attachments) are read like user records", () => withHome((h) => {
+  const steer = records("mid-turn-steer.jsonl");
+  const [relay, native] = [steer[4], steer[5]];
+  const att = (o, prompt) => ({ ...o, attachment: { ...o.attachment, prompt } });
+  const nativeFull = att(native, restore(native.attachment.prompt, `x${NOTIFIED}`));
+  const relayFull = att(relay, restore(relay.attachment.prompt, `) in child thread thread:delegated-task:x [completed]:\nreport`));
+  const f = h.write("t.jsonl", [native, relay, nativeFull, relayFull].map((o) => JSON.stringify(o)).join("\n")); // the cut originals carry no status: skipped
+  assert.deepEqual(completions(f), [
+    { id: "a9f28e62ea933a593", status: "completed" },
+    { id: "node:delegated-task:command%3Amcp%3Ae0fc07f0-0c0f-4919-a44a-7b6cb8ae03ed%3Adelegate-task%3A81ab6954-fe49-4b4e-9349-52e7dac2ec1e", status: "completed" },
+  ]);
+}));
