@@ -1,0 +1,242 @@
+// SPDX-License-Identifier: MIT
+// Manager-request gate (graph-state Q8): sticky.mjs managerMessages / promptMessage and hooks/project-state.mjs (stop, prompt, pending), on the recorded P0 / P0b transcripts and payloads in fixtures/messages/ (+ fixtures/dispatch/).
+// Fixture uuids are redacted to `<uuid:xxxxxxxx>`; the test restores each to a full uuid whose first 8 chars are the placeholder's, so every expected key is `de5340d9.<8 hex of the record uuid in the fixture>` (the session = the transcript file name).
+// The P0 headless fixtures (manager-plain, paste-only, slash-command-args) were cut without the `uuid` of their user records: `withIds` adds the literal ids `a0000001...` in file order.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { BUILTIN_COMMANDS, MESSAGE_KEY, SCHEDULED_LINE, T3_HEADER, managerMessages, promptMessage } from "../hooks/sticky.mjs";
+import { hook, rows, withHome } from "./harness.mjs";
+
+const FIX = fileURLToPath(new URL("./fixtures/", import.meta.url));
+const uuid = (head) => `${head}-1111-4222-8333-444455556666`; // synthetic tail, so no full uuid is spelled in the file
+const SESSION = uuid("de5340d9");
+const restore = (t) => t.replace(/<uuid:([0-9a-f]{8})>/g, "$1-1111-4222-8333-444455556666");
+const lines = (dir, n) => restore(fs.readFileSync(path.join(FIX, dir, n), "utf8")).trim().split("\n").map((l) => JSON.parse(l));
+const payload = (n) => { const o = JSON.parse(restore(fs.readFileSync(path.join(FIX, "messages", n), "utf8"))); return o.payload ?? o; };
+const withIds = (recs) => recs.map((o, i) => (o.type === "user" && !o.uuid ? { ...o, uuid: uuid(`a000000${i + 1}`) } : o));
+const text = (o) => (typeof o.message.content === "string" ? o.message.content : o.message.content.map((x) => x.text ?? "").join(" ")).trim();
+
+// Project with a corpus and an `adopt` row at `adoptTs`; the transcript lives at <home>/t<n>/<session>.jsonl (the session = the file name).
+let seq = 0; // several projects per test: each its own directory and transcript
+function project(h, recs, { adoptTs = "2026-12-04T00:00:00.000Z", adopt = true, msgKeys = [] } = {}) {
+  const n = seq++;
+  const proj = path.join(h.home, `proj${n}`);
+  fs.mkdirSync(path.join(proj, ".git"), { recursive: true });
+  fs.mkdirSync(path.join(proj, "docs", ".agent", "data"), { recursive: true });
+  const ledger = [...(adopt ? [{ t: "adopt", ts: adoptTs }] : []), ...msgKeys.map((key) => ({ t: "msg", key, session: key.slice(0, 8), ts: adoptTs, reqs: null }))];
+  fs.writeFileSync(path.join(proj, "docs", ".agent", "data", "ledger.jsonl"), ledger.map((r) => `${JSON.stringify(r)}\n`).join(""));
+  const transcript = path.join(h.home, `t${n}`, `${SESSION}.jsonl`);
+  fs.mkdirSync(path.dirname(transcript), { recursive: true });
+  fs.writeFileSync(transcript, recs.map((o) => `${JSON.stringify(o)}\n`).join(""));
+  return { proj, transcript, errors: () => (fs.existsSync(path.join(h.state, "hook-errors.log")) ? rows(path.join(h.state, "hook-errors.log")) : []) };
+}
+const stop = (h, p, extra = {}, env = {}) => h.run(hook("project-state.mjs"), ["stop"], { input: { ...payload("payload-stop-block-active-false-29.json"), ...extra, session_id: SESSION, transcript_path: p.transcript, cwd: p.proj }, extraEnv: env });
+const prompt = (h, p, name, extra = {}) => h.run(hook("project-state.mjs"), ["prompt"], { input: { ...payload(name), ...extra, session_id: SESSION, transcript_path: p.transcript, cwd: p.proj } });
+const pending = (h, p, ...args) => h.run(hook("project-state.mjs"), ["pending", ...args], { cwd: p.proj });
+const reasonKeys = (r) => [...JSON.parse(r.out).reason.matchAll(/(?<![\w.])([0-9A-Za-z-]{8}\.[0-9a-f]{8}) "/g)].map((m) => m[1]);
+const hintKey = (r) => JSON.parse(r.out).hookSpecificOutput.additionalContext.match(/message key (\S+):/)[1];
+
+const KEY_HI = "de5340d9.6f77006c"; // user record `hi`, t3-stop-block-loop PM:345
+const KEY_AGAIN = "de5340d9.e04c58da"; // user record `再一則`, PM:395
+const KEY_STEER = "de5340d9.9c7f6e1d"; // attachment source_uuid of the steer `插話測試`, t3-steer-attachment PM:92 (the attachment's own uuid 98e2dbff is not the key)
+const KEY_IMAGE = "de5340d9.7d4b2ea5"; // image-only user record, t3-image-only PM:103
+const LOOP = () => lines("messages", "t3-stop-block-loop.jsonl");
+
+// Classification of every recorded kind (README Q8 stages 1-3, P0.md Message kinds, P0b.md Classifier consequences): [fixture dir, file, expected manager keys].
+const MANAGER = [
+  // kind: plain with T3 UI-context headers (3 records, ids added), zh-TW
+  ["messages", "manager-plain.jsonl", ["de5340d9.a0000001", "de5340d9.a0000002", "de5340d9.a0000003"], true],
+  // kind: plain `hi` and `再一則`; the stop-hook feedback, the interrupt and the assistant records between them are not messages
+  ["messages", "t3-stop-block-loop.jsonl", [KEY_HI, KEY_AGAIN]],
+  // kind: steer attachment (commandMode prompt, no origin); the tool_result before it is not a message
+  ["messages", "t3-steer-attachment.jsonl", [KEY_STEER]],
+  // kind: image-only under T3 (text = T3 boilerplate + attachment path); its isMeta `[Image: source: ...]` companion is not
+  ["messages", "t3-image-only.jsonl", [KEY_IMAGE]],
+  // kind: paste-only (`<pasted_content` envelope)
+  ["messages", "paste-only.jsonl", ["de5340d9.a0000001"], true],
+  // kind: non-built-in slash command: `/p0cmd alpha beta` and the args-less `/agent-pm-kit:setup` envelope; the isMeta expansion between them is not
+  ["messages", "slash-command-args.jsonl", ["de5340d9.a0000001", "de5340d9.a0000003"], true],
+  // mid-turn steers: manager text x2 and an image array; the relay and the task-notification attachment (origin) are not
+  ["dispatch", "mid-turn-steer.jsonl", ["de5340d9.1633d459", "de5340d9.a91e7d0c", "de5340d9.69d9362b"]],
+];
+for (const [d, file, expected, ids] of MANAGER) {
+  test(`managerMessages: ${file} -> ${expected.join(", ")}`, () => withHome((h) => {
+    const recs = ids ? withIds(lines(d, file)) : lines(d, file);
+    const p = project(h, recs);
+    assert.deepEqual(managerMessages(p.transcript).map((m) => m.key), expected);
+  }));
+}
+
+// Not manager messages, each from a recorded fixture: relayed agent message, completion relay, T3 notes (+ interrupt, compact summary, peer hand-back), scheduled-task wake, self-queued `/compact` + continuation, `/compact 測試` envelope (+ stdout, caveat, summary), hook feedback, task-notification.
+const EXCLUDED = [
+  ["messages", "t3-relayed-agent-message.jsonl"], ["dispatch", "t3-completion-relay.jsonl"], ["messages", "t3-system-notes.jsonl"], ["messages", "t3-scheduled-wake.jsonl"],
+  ["messages", "t3-self-queued-compact-continuation.jsonl"], ["messages", "t3-slash-compact-args.jsonl"], ["messages", "stop-hook-feedback.jsonl"], ["dispatch", "task-notification.jsonl"],
+];
+for (const [d, file] of EXCLUDED) {
+  test(`managerMessages: ${file} -> none`, () => withHome((h) => {
+    const p = project(h, withIds(lines(d, file)));
+    assert.deepEqual(managerMessages(p.transcript), []);
+  }));
+}
+
+test("managerMessages: T3 image-only text keeps the attachment line, drops the boilerplate line", () => withHome((h) => {
+  const p = project(h, lines("messages", "t3-image-only.jsonl"));
+  const [m] = managerMessages(p.transcript);
+  assert.match(m.text, /^\[Attached image "image\.png" is saved at: .*\.png\]$/);
+  assert.equal(m.text.includes("User attached"), false);
+  assert.match(m.raw, /^\[User attached one or more files without additional text\./); // raw = what UserPromptSubmit `prompt` holds
+}));
+
+test("managerMessages: a sticky note behind an unknown `[T3 Code: ...]` header is not a message; plain text behind one is, header dropped", () => withHome((h) => {
+  const user = (id, t, extra = {}) => ({ type: "user", uuid: uuid(id), promptSource: "sdk", message: { role: "user", content: t }, ...extra });
+  const note = "[automatic sticky note · hook:keepalive · for the PM · not a message from the Manager] [keepalive] automated idle wake (600 s since the last turn end)";
+  const p = project(h, [
+    user("b0000001", `[T3 Code: a wording not seen yet]\n\n${note}`),
+    user("b0000002", note), // bare keepalive wake
+    user("b0000003", "[T3 Code: a wording not seen yet]\n\nplease do X"),
+    user("b0000004", "Delegated task t (x) in child thread c [completed]:\nreport"),
+    user("b0000005", "real message", { origin: { kind: "peer" } }), // any origin
+    user("b0000006", "real message", { promptSource: "system" }),
+    user("b0000007", "<local-command-stdout>ok</local-command-stdout>"),
+    user("b0000008", "<command-message>model</command-message>\n<command-name>/model</command-name>\n<command-args>opus</command-args>"), // built-in, name after message
+    user("b0000009", "  Note: Stop on this thread also stopped these delegated tasks"),
+    user("b000000a", "Context handoff (delta_since_target_last_seen):\n..."),
+    user("b000000b", "[T3 Code: scheduled task \"scheduled-task:x\" sent this prompt, not the user typing in this chat.]\n\nwake"),
+    user("b000000c", "real", { rowSource: "harness" }),
+    user("b000000d", "real", { isCompactSummary: true }),
+    { type: "attachment", attachment: { type: "queued_command", prompt: "steer", commandMode: "bash", source_uuid: uuid("b000000e") } },
+  ]);
+  assert.deepEqual(managerMessages(p.transcript).map((m) => [m.key, m.text]), [["de5340d9.b0000003", "please do X"]]);
+}));
+
+test("managerMessages: sinceTs keeps the messages at or after it; a record without an id is skipped", () => withHome((h) => {
+  const p = project(h, LOOP());
+  assert.deepEqual(managerMessages(p.transcript, "2026-12-04T21:41:36.872Z").map((m) => m.key), [KEY_AGAIN]); // `再一則` timestamp, inclusive
+  assert.deepEqual(managerMessages(p.transcript, "2026-12-04T21:41:36.873Z").map((m) => m.key), []);
+  const bare = project(h, lines("messages", "manager-plain.jsonl")); // P0 cut: no uuid
+  assert.deepEqual(managerMessages(bare.transcript), []);
+}));
+
+test("constants: T3_HEADER = sender line | scheduled line; every built-in command is a bare name; MESSAGE_KEY shape", () => {
+  assert.equal(T3_HEADER.test('[T3 Code: the agent in T3 thread "x" sent this message, not the user.]\nbody'), true);
+  assert.equal(T3_HEADER.test('[T3 Code: scheduled task "x" sent this prompt, not the user typing in this chat.]\nbody'), true);
+  assert.equal(SCHEDULED_LINE.test('[T3 Code: the agent in T3 thread "x" sent this message, not the user.]\nbody'), false);
+  assert.ok(BUILTIN_COMMANDS.includes("compact") && BUILTIN_COMMANDS.every((c) => /^[a-z]+$/.test(c)));
+  assert.deepEqual(["de5340d9.6f77006c", "de5340d9.m7", "de5340d9.6F77006C", "de5340d.6f77006c"].map((k) => MESSAGE_KEY.test(k)), [true, false, false, false]);
+});
+
+// --- Stop gate
+test("stop: two unrecorded messages -> block naming both keys, texts and the rec input shape", () => withHome((h) => {
+  const p = project(h, LOOP());
+  const r = stop(h, p);
+  assert.equal(r.rc, 0);
+  assert.deepEqual(JSON.parse(r.out), {
+    decision: "block",
+    reason: `unrecorded manager messages: ${KEY_HI} "hi"; ${KEY_AGAIN} "再一則". Record them now with one docs_state.py rec call (stdin JSON, a key per message, null = plain acknowledgement): {"msgs": {"<key>": null | [{"text": "<request, one line>", "at": "<node>", "record": "<decision line>"}]}}`,
+  });
+}));
+
+test("stop: stop_hook_active:true with the keys still missing -> blocks again; every key recorded -> no output", () => withHome((h) => {
+  const again = payload("payload-stop-block-active-true-30.json");
+  assert.equal(again.stop_hook_active, true);
+  const p = project(h, LOOP());
+  assert.deepEqual(reasonKeys(stop(h, p, again)), [KEY_HI, KEY_AGAIN]);
+  const done = project(h, LOOP(), { msgKeys: [KEY_HI, KEY_AGAIN] });
+  assert.equal(stop(h, done, again).out, "");
+  const one = project(h, LOOP(), { msgKeys: [KEY_HI] });
+  assert.deepEqual(reasonKeys(stop(h, one)), [KEY_AGAIN]); // all unrecorded since adoption are named, not only this turn's
+}));
+
+test("stop: messages before the adopt row are never checked", () => withHome((h) => {
+  const p = project(h, LOOP(), { adoptTs: "2026-12-04T21:40:00.000Z" }); // between `hi` and `再一則`
+  assert.deepEqual(reasonKeys(stop(h, p)), [KEY_AGAIN]);
+}));
+
+test("stop: no adopt row, no docs/.agent, or a worker session -> no output, no block", () => withHome((h) => {
+  const p = project(h, LOOP(), { adopt: false });
+  assert.deepEqual([stop(h, p).rc, stop(h, p).out], [0, ""]);
+  const ok = project(h, LOOP());
+  assert.equal(stop(h, { ...ok, proj: path.join(h.home, "elsewhere") }).out, "");
+  const w = stop(h, ok, {}, { T3CODE_THREAD_ID: "thread:delegated-task:x" });
+  assert.deepEqual([w.rc, w.out], [0, ""]);
+}));
+
+test("stop: malformed payload -> one hookError row, exit 0, no block", () => withHome((h) => {
+  const p = project(h, LOOP());
+  const r = h.run(hook("project-state.mjs"), ["stop"], { input: "not json" });
+  assert.deepEqual([r.rc, r.out], [0, ""]);
+  assert.equal(p.errors().length, 1);
+  assert.equal(p.errors()[0].hook, "project-state stop");
+}));
+
+// --- UserPromptSubmit key hint: the same key the Stop gate names
+test("prompt hint: plain message -> additionalContext key = the Stop key", () => withHome((h) => {
+  const p = project(h, LOOP());
+  const r = prompt(h, p, "payload-ups-plain-28.json");
+  assert.equal(r.rc, 0);
+  assert.equal(JSON.parse(r.out).hookSpecificOutput.hookEventName, "UserPromptSubmit");
+  assert.equal(hintKey(r), KEY_HI);
+  assert.ok(reasonKeys(stop(h, p)).includes(hintKey(r)));
+  assert.equal(hintKey(prompt(h, p, "payload-ups-plain-33.json")), KEY_AGAIN);
+}));
+
+test("prompt hint: steer (prompt_id of the running turn) -> the attachment's key = the Stop key", () => withHome((h) => {
+  const steer = lines("messages", "t3-steer-attachment.jsonl");
+  const p = project(h, steer);
+  const ups = payload("payload-ups-steer-9.json");
+  assert.equal(ups.prompt_id, uuid("d9afabe5")); // = promptId of the running turn's tool_result record PM:91
+  const r = prompt(h, p, "payload-ups-steer-9.json");
+  assert.equal(hintKey(r), KEY_STEER);
+  assert.deepEqual(reasonKeys(stop(h, p)), [KEY_STEER]);
+}));
+
+test("prompt hint: T3 image-only message -> its key", () => withHome((h) => {
+  const p = project(h, lines("messages", "t3-image-only.jsonl"));
+  assert.equal(hintKey(prompt(h, p, "payload-ups-image-only-11.json")), KEY_IMAGE);
+}));
+
+test("prompt hint: no record yet (steer attachment not written), not a manager message, not adopted, worker -> no output", () => withHome((h) => {
+  const steer = lines("messages", "t3-steer-attachment.jsonl");
+  const before = project(h, steer.filter((o) => o.type !== "attachment" || o.attachment.type !== "queued_command"));
+  assert.deepEqual([prompt(h, before, "payload-ups-steer-9.json").rc, prompt(h, before, "payload-ups-steer-9.json").out], [0, ""]); // Stop blocks once instead
+  const wake = lines("messages", "t3-scheduled-wake.jsonl").find((o) => o.type === "user" && o.promptSource === "sdk");
+  const w = project(h, [wake]);
+  assert.equal(prompt(h, w, "payload-ups-plain-28.json", { prompt: text(wake), prompt_id: wake.promptId }).out, ""); // scheduled wake: the classifier says not manager
+  const na = project(h, LOOP(), { adopt: false });
+  assert.equal(prompt(h, na, "payload-ups-plain-28.json").out, "");
+  const ok = project(h, LOOP());
+  const wk = h.run(hook("project-state.mjs"), ["prompt"], { input: { ...payload("payload-ups-plain-28.json"), transcript_path: ok.transcript, cwd: ok.proj }, extraEnv: { T3CODE_THREAD_ID: "thread:delegated-task:x" } });
+  assert.equal(wk.out, "");
+}));
+
+test("prompt hint: an equal text sent earlier does not win over the current record, and a later steer wins over the turn's own message", () => withHome((h) => {
+  const user = (id, promptId, t) => ({ type: "user", uuid: uuid(id), promptId, promptSource: "sdk", message: { role: "user", content: t } });
+  const steer = (id, t) => ({ type: "attachment", attachment: { type: "queued_command", prompt: t, commandMode: "prompt", source_uuid: uuid(id) } });
+  const older = project(h, [user("c0000001", "p1", "ok"), steer("c0000002", "好"), user("c0000003", "p2", "好")]);
+  assert.equal(promptMessage(older.transcript, undefined, { prompt_id: "p2", prompt: "好" }).key, "de5340d9.c0000003"); // the steer "好" of turn p1 is older
+  const later = project(h, [user("c0000004", "p3", "好"), steer("c0000005", "好")]);
+  assert.equal(promptMessage(later.transcript, undefined, { prompt_id: "p3", prompt: "好" }).key, "de5340d9.c0000005"); // same prompt_id, the steer came after the turn's own message
+}));
+
+// --- pending CLI: the unrecorded keys for `docs_state.py show --clean --messages`
+test("pending: prints the unrecorded keys one per line; recorded ones and a non-adopted project print nothing", () => withHome((h) => {
+  const p = project(h, LOOP());
+  assert.deepEqual(pending(h, p, p.transcript), { rc: 0, out: `${KEY_HI}\n${KEY_AGAIN}\n`, err: "" });
+  const one = project(h, LOOP(), { msgKeys: [KEY_HI] });
+  assert.equal(pending(h, one, one.transcript).out, `${KEY_AGAIN}\n`);
+  const all = project(h, LOOP(), { msgKeys: [KEY_HI, KEY_AGAIN] });
+  assert.equal(pending(h, all, all.transcript).out, "");
+  const na = project(h, LOOP(), { adopt: false });
+  assert.equal(pending(h, na, na.transcript).out, "");
+}));
+
+test("pending: no transcript argument -> exit 1 with the usage, one hookError row", () => withHome((h) => {
+  const p = project(h, LOOP());
+  const r = pending(h, p);
+  assert.equal(r.rc, 1);
+  assert.match(r.err, /usage: project-state\.mjs pending <transcript\.jsonl>/);
+  assert.equal(r.out, "");
+}));

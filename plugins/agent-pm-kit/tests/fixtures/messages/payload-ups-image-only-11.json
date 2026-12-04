@@ -1,0 +1,15 @@
+{
+ "n": 11,
+ "ev": "UserPromptSubmit",
+ "at": "2026-12-04T21:35:55.592Z",
+ "payload": {
+  "session_id": "<uuid:de5340d9>",
+  "transcript_path": "<HOME>\\.claude\\projects\\E--projects-p0b-scratch\\<uuid:de5340d9>.jsonl",
+  "cwd": "E:\\projects\\p0b-scratch",
+  "prompt_id": "<uuid:caaba57d>",
+  "permission_mode": "auto",
+  "hook_event_name": "UserPromptSubmit",
+  "prompt": "[User attached one or more files without additional text. Respond using the conversation context and the attached files.]\n\n[Attached image \"image.png\" is saved at: <HOME>\\.t3\\userdata\\attachments\\<uuid:ebfc9006>-<uuid:0a47f45f>.png]",
+  "session_title": "派遣 Worker 確認回覆"
+ }
+}

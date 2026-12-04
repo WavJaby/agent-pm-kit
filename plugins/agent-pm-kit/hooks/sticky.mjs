@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Shared by every text-emitting hook: the sticky-note header, the role detector, the hook I/O. Header text and role rule live here only.
 import { closeSync, openSync, readFileSync, readSync, realpathSync } from "node:fs";
+import { basename } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { fileURLToPath } from "node:url";
 
@@ -106,6 +107,69 @@ export function completions(path) {
     out.push({ id, status });
   }
   return out;
+}
+
+// --- Manager messages (README graph-state Q8): which input records are the manager's words, and the key that names each. The one classifier; JS only, `docs_state.py` takes keys as input.
+// Header lines T3 puts in front of a message it did not receive from the manager: a relayed agent message (SENDER_LINE) and a scheduled-task wake (a standing prompt written earlier). Built from both `.source`s: no wording typed twice.
+export const SCHEDULED_LINE = /^\s*\[T3 Code: scheduled task "[^"\n]*" sent this prompt, not the user typing in this chat\.\]\r?\n/;
+export const T3_HEADER = new RegExp(`${SENDER_LINE.source}|${SCHEDULED_LINE.source}`);
+// Any other leading `[T3 Code: ...]` line (a wording not seen yet): stripped, so the prefix tests below still see what follows it.
+const T3_OTHER_HEADER = /^\s*\[T3 Code: [^\n]*\]\r?\n/;
+// T3-written text that arrives as a user message (P0 / P0b fixtures: completion relay, stop note, context handoff; keepalive = tests/test_keepalive.mjs shape, envelope unrecorded): a wording change makes one read as a manager message = a visible false block.
+export const T3_INJECTED = ["Delegated task ", "Note: Stop on this thread", "Context handoff (", "[automatic sticky note ·"];
+// Commands the harness runs itself, no model turn: their record is not a request, whatever the args. Only `compact` is measured (P0b Item 3b); the rest is the harness's local-command set, to re-check against a fixture when one shows up.
+export const BUILTIN_COMMANDS = ["agents", "clear", "compact", "config", "context", "cost", "doctor", "exit", "help", "hooks", "mcp", "memory", "model", "permissions", "plugin", "resume", "rewind", "status", "theme", "usage", "vim"];
+const LOCAL_STDOUT = "<local-command-stdout>";
+const COMMAND_NAME = /<command-name>\/([^<\s]+)<\/command-name>/;
+// Under T3 an image-only message carries this boilerplate line before the attachment line (P0b Item 3a); the request text keeps the path.
+const ATTACH_BOILERPLATE = /^\[User attached one or more files without additional text\.[^\]\n]*\]\r?\n+/;
+/** `<session id first 8>.<record id first 8 hex>`; = _project.MSG_KEY (tests/test_parity.py). */
+export const MESSAGE_KEY = /^[0-9A-Za-z-]{8}\.[0-9a-f]{8}$/;
+
+const hasToolResult = (o) => Array.isArray(o.message?.content) && o.message.content.some((x) => x?.type === "tool_result");
+
+/** Why an inputRecords record is not a manager message, or null: structural fields first (they separate every non-T3 kind), then text (nothing else separates T3-injected text from the manager's). text = recordText(o). */
+function notManager(o, text) {
+  const a = o.attachment;
+  if (o.isMeta || o.isCompactSummary || o.promptSource === "system" || o.origin || a?.origin) return "structural";
+  if (o.rowSource === "harness" || o.rowSource === "hook" || hasToolResult(o)) return "structural";
+  if (a && a.commandMode !== undefined && a.commandMode !== "prompt") return "structural";
+  if (T3_HEADER.test(text)) return "t3-header";
+  const body = text.replace(T3_OTHER_HEADER, "").trimStart();
+  if (T3_INJECTED.some((p) => body.startsWith(p))) return "t3-injected";
+  if (body.startsWith(LOCAL_STDOUT) || (body.startsWith("<command-") && BUILTIN_COMMANDS.includes(COMMAND_NAME.exec(body)?.[1]))) return "local-command";
+  return null;
+}
+
+/**
+ * Manager messages of a transcript in order, with timestamp >= sinceTs (ISO string; undefined = all): [{key, ts, text, raw, promptId?, steer}].
+ * key = session (transcript file name, = the hook's session_id) first 8 + the record id first 8: the `user` record `uuid`, a steer attachment's `source_uuid` (it has no promptId and no `user` record follows it).
+ * text = what the manager wrote (T3 image boilerplate and an unknown T3 header dropped); raw = the record text as written, trimmed (what the UserPromptSubmit `prompt` holds). A record without an id cannot be keyed or recorded: skipped.
+ */
+export function managerMessages(path, sinceTs) {
+  const session = basename(path ?? "", ".jsonl").slice(0, 8);
+  const out = [];
+  for (const o of inputRecords(path)) {
+    const written = recordText(o);
+    if (notManager(o, written)) continue;
+    const raw = written.trim();
+    const id = o.type === "user" ? o.uuid : o.attachment.source_uuid;
+    const ts = o.timestamp ?? o.attachment?.timestamp; // the attachment's own record has no timestamp in the early shape (P0 mid-turn-steer): the one nested in it is its enqueue time
+    if (typeof id !== "string" || (sinceTs && ts && ts < sinceTs)) continue;
+    const text = raw.replace(T3_OTHER_HEADER, "").replace(ATTACH_BOILERPLATE, "").trim();
+    out.push({ key: `${session}.${id.slice(0, 8)}`, ts, text, raw, ...(o.type === "user" ? { promptId: o.promptId } : {}), steer: o.type === "attachment" });
+  }
+  return out;
+}
+
+/** The message a UserPromptSubmit payload {prompt_id, prompt} announces, or undefined: a `user` record of that prompt_id whose text is the prompt, else (a steer shares the running turn's prompt_id) a queued_command attachment with that text; the later of the two in the transcript wins (an equal text sent in an earlier turn is older). Nothing found -> undefined (the Stop gate is the authority). */
+export function promptMessage(path, sinceTs, { prompt_id, prompt }) {
+  const text = (prompt ?? "").trim();
+  const all = managerMessages(path, sinceTs);
+  const own = all.findLast((m) => !m.steer && m.promptId === prompt_id && m.raw === text);
+  const steer = all.findLast((m) => m.steer && m.raw === text);
+  if (own && steer) return all.indexOf(steer) > all.indexOf(own) ? steer : own;
+  return own ?? steer;
 }
 
 /** First prompt of a transcript, read in chunks up to the first hit (pasted or meta records can push it past any fixed head). */

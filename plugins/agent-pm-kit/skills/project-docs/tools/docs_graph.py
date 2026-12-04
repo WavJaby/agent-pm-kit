@@ -36,12 +36,12 @@ Ids are printed without the leading `.agent/` where that is unambiguous; NODE ac
 Item marks (see `_marks`): a section's `State:` line -> section attr `state` (the value as written); `! AWAY <date>: ...` markers -> attr `away`
   [{date, text, line}] on the innermost id'd section around them, on the doc node when there is none.
 
-Request nodes (`req:<n>`): attrs `text`, `msg` (message key), `at` (node it concerns), `src` (locator of the original message), `state` open | closed, `closed_by`
+Request nodes (`req:<n>`): attrs `text`, `msg` (message key), `at` (node it concerns), `state` open | closed, `closed_by`
   (first citing doc, or the landed sha via `close_by_landing`).
 
   A section's `title` = its heading text (id included).
 
-json: {"schema": 1, "nodes": [{id, type, title?, kind?, status?, one_line?, doc?, line?, end?, bytes?, lines?, state?, away?, text?, msg?, at?, src?, closed_by?}],
+json: {"schema": 1, "nodes": [{id, type, title?, kind?, status?, one_line?, doc?, line?, end?, bytes?, lines?, state?, away?, text?, msg?, at?, closed_by?}],
        "edges": [{from, to, type, line?, rel?, state?, detail?, source?}], "findings": [str]}
   parent edges carry source = location | frontmatter | section | file; cites edges carry state + detail (docs_links.Row.detail).
 
@@ -248,7 +248,7 @@ def build(states: bool = True, code_flag: str | None = None) -> Graph:
     for row in read_ledger(DOCS / LEDGER):  # manager requests: ledger `req` rows are their only home; open until a doc cites them or their commit lands (`close_by_landing`)
         if row.get("t") == "req" and isinstance(row.get("id"), str) and row["id"] not in g.nodes:
             at = row.get("at")
-            g.node(row["id"], "request", text=row.get("text"), msg=row.get("msg"), at=(lookup(g, at) or at) if at else None, src=row.get("src"), state="open")
+            g.node(row["id"], "request", text=row.get("text"), msg=row.get("msg"), at=(lookup(g, at) or at) if at else None, state="open")
 
     for doc, text in sorted(texts.items()):
         fields = frontmatter(text)

@@ -464,9 +464,9 @@ STATE_LINE = re.compile(r"^State:[ \t]*(.*?)[ \t]*$")  # matched per line (fence
 AWAY_MARK = re.compile(r"! AWAY (\d{4}-\d{2}-\d{2}): (\S.*?)[ \t]*$")  # searched per line, anywhere in it; group 2 = `what -- why -- evidence`, not split here
 
 
-# Manager requests (docs_state.py rec): a request id is `req:<n>`, project-wide sequence; a message key is `<session id first 8>.m<n>`.
+# Manager requests (docs_state.py rec): a request id is `req:<n>`, project-wide sequence; a message key is `<session id first 8>.<record id first 8 hex>` (hooks/sticky.mjs `messageKey`; the key is also the locator of the original message, so a request carries no `src`).
 REQ_ID = re.compile(r"(?<![A-Za-z0-9_])req:(\d+)(?![A-Za-z0-9_])")  # searched per line; group 1 = n. Callers blank fenced blocks (`prose(text, spans=False)`), where `req:41` is an example; an inline code span counts (docs write ids in backticks)
-MSG_KEY = re.compile(r"[0-9A-Za-z-]{8}\.m[1-9]\d*")  # fullmatch
+MSG_KEY = re.compile(r"[0-9A-Za-z-]{8}\.[0-9a-f]{8}")  # fullmatch; = sticky.mjs MESSAGE_KEY (tests/test_parity.py)
 
 
 def read_ledger(path: Path) -> list[dict]:

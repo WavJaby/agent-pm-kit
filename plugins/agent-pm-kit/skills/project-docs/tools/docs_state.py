@@ -9,13 +9,13 @@
 `Default: mutating` is the tool's weakest guarantee: `rec` and `adopt` write (ledger, docs); `show` never writes (its `--clean` / `--json` / `--filter` / `--plan` / `--max-chars` only change what is printed).
 
 The ledger (docs/.agent/data/ledger.jsonl, append-only JSONL) is the only home of state that no document carries: manager requests, the commit that implemented an item, the
-adoption mark. Rows: `adopt` {t, ts}; `msg` {t, key, session, ts, reqs: [req ids] | null}; `req` {t, id: "req:<n>", ts, session, msg, text, at?, src?};
+adoption mark. Rows: `adopt` {t, ts}; `msg` {t, key, session, ts, reqs: [req ids] | null}; `req` {t, id: "req:<n>", ts, session, msg, text, at?};
 `commit` {t, node, sha, ts, session}; hooks/dispatch-log.mjs adds `dispatch` and `report`. Node ids in rows are graph ids (`.agent/plan/x.md#S1`); the input accepts any form `docs_graph.py around` accepts.
 
 adopt: writes the `adopt` row (once; a second call changes nothing). From it on the project enforces request recording; `rec` refuses before it.
 
 rec: ONE call per turn, before the reply text, JSON on stdin, every key optional:
-  {"msgs":    {"<session8>.m<n>": null | [{"text": "<request, one line>", "at": "<node>", "record": "<decision line>", "src": {<locator of the original message>}}]},
+  {"msgs":    {"<session8>.<record8>": null | [{"text": "<request, one line>", "at": "<node>", "record": "<decision line>"}]},
    "state":   {"<doc>#<section id>": "<State value> | null"},
    "commits": {"<doc>#<section id>" | "req:<n>": "<sha or unique prefix>"}}
   msgs: null = a plain acknowledgement, recorded as such; a list = one `req` row per request (id = max in the ledger + 1). `at` alone: open request attached to that node.
@@ -43,7 +43,8 @@ show [--filter GROUP]... [--plan DOC] [--max-chars N] [--json] [--clean [--messa
   `(+N: docs_state.py show --filter <group>)`. `--filter` shows only the named groups, uncapped. `--max-chars` (default 6000; 0 = none) drops lines from the tail, last group first, into the same `(+N: ...)` lines.
   `--plan DOC`: only the items of that doc (no git / report group). `--json`: {groups: {group: [line]}, hidden: {group: N}}.
   `--clean`: prints `clean` and exits 0, or the reasons and exits 1: a merge / rebase / cherry-pick in progress in the code root, or a manager message with no ledger `msg` row. The messages are classified by the
-  Stop-hook (JS, the one classifier), so the caller passes their keys: `--messages a1b2c3d4.m7 ...`; without it the message check is not made and the output says so.
+  Stop-hook's classifier (JS, the only one), so the caller passes their keys: `--messages $(node <plugin>/hooks/project-state.mjs pending <transcript.jsonl>)` prints the unrecorded ones (an empty list = checked, none missing);
+  without `--messages` the message check is not made and the output says so.
 
 Reads: docs/.agent/data/ledger.jsonl, docs/ (the graph), git of the code root
 Default: mutating
@@ -88,7 +89,7 @@ LOCK = f"{LEDGER.rpartition('/')[0]}/.ledger.lock"  # docs-relative, next to the
 LOCK_TIMEOUT_S = 30  # a holder keeps the lock for one ledger append + a few file replaces (milliseconds); 30 s is slow-disk headroom, not a tuned value
 LOCK_POLL_S = 0.05
 INPUT_KEYS = ("msgs", "state", "commits")
-REQUEST_KEYS = ("text", "at", "record", "src")
+REQUEST_KEYS = ("text", "at", "record")
 SHA = re.compile(r"[0-9a-fA-F]{4,40}")
 
 
@@ -143,7 +144,7 @@ def _now_iso(now: datetime) -> str:
 
 
 def _validate(payload: object, g: Graph, code: Path) -> dict:
-    """Input -> plan {msgs: {key: None | [{text, at, record, src}]}, state: {node: value | None}, commits: {node: full sha}}, nodes canonical; every problem listed, then RecError."""
+    """Input -> plan {msgs: {key: None | [{text, at, record}]}, state: {node: value | None}, commits: {node: full sha}}, nodes canonical; every problem listed, then RecError."""
     errors: list[str] = []
     if not isinstance(payload, dict) or not set(payload) <= set(INPUT_KEYS):
         raise RecError(f"input must be a JSON object with keys from {', '.join(INPUT_KEYS)}")
@@ -155,7 +156,7 @@ def _validate(payload: object, g: Graph, code: Path) -> dict:
 
     for key, reqs in payload.get("msgs", {}).items():
         if not MSG_KEY.fullmatch(key):
-            errors.append(f"msgs {key!r}: key must be <session id first 8>.m<n>")
+            errors.append(f"msgs {key!r}: key must be <session id first 8>.<record id first 8 hex>")
         if reqs is None:
             plan["msgs"][key] = None
             continue
@@ -168,13 +169,11 @@ def _validate(payload: object, g: Graph, code: Path) -> dict:
             if not isinstance(req, dict) or not set(req) <= set(REQUEST_KEYS):
                 errors.append(f"{where}: an object with keys from {', '.join(REQUEST_KEYS)}")
                 continue
-            text, at, record, src = (req.get(k) for k in REQUEST_KEYS)
+            text, at, record = (req.get(k) for k in REQUEST_KEYS)
             if not isinstance(text, str) or not text.strip() or "\n" in text:
                 errors.append(f"{where}: `text` must be one non-empty line")
             if record is not None and (not isinstance(record, str) or not record.strip() or "\n" in record or not at):
                 errors.append(f"{where}: `record` must be one non-empty line and needs `at`")
-            if src is not None and not isinstance(src, dict):
-                errors.append(f"{where}: `src` must be an object")
             node = None
             if at is not None:
                 node = lookup(g, at) if isinstance(at, str) else None
@@ -182,7 +181,7 @@ def _validate(payload: object, g: Graph, code: Path) -> dict:
                     errors.append(f"{where}: `at` {at!r} is not a doc or section of the graph")
                 elif record is not None and g.nodes[node]["type"] != "section":
                     errors.append(f"{where}: `record` needs `at` to be an id'd section, got {short(g, node)}")
-            planned.append({"text": text, "at": node, "record": record, "src": src})
+            planned.append({"text": text, "at": node, "record": record})
         plan["msgs"][key] = planned
 
     for node_in, value in payload.get("state", {}).items():
@@ -306,7 +305,7 @@ def record(payload: object, now: datetime | None = None) -> list[str]:
                 next_id += 1
                 ids.append(rid)
                 new_rows.append({"t": "req", "id": rid, "ts": ts, "session": key.partition(".")[0], "msg": key, "text": req["text"],
-                                 **{k: req[k] for k in ("at", "src") if req[k] is not None}})
+                                 **({"at": req["at"]} if req["at"] is not None else {})})
                 where = short(g, req["at"]) if req["at"] else None
                 if req["record"]:
                     ops.setdefault(g.nodes[req["at"]]["doc"], []).append(("record", req["at"].partition("#")[2], f"- {today} [user] {req['record']} ({rid})"))
@@ -555,7 +554,7 @@ def main() -> int:
     sh.add_argument("--max-chars", type=int, default=DEFAULT_MAX_CHARS, help="output bound, tail cut into `(+N: ...)` lines; 0 = none")
     sh.add_argument("--json", action="store_true", help="{groups, hidden} instead of lines")
     sh.add_argument("--clean", action="store_true", help="print `clean` and exit 0, or the reasons and exit 1 (compaction precondition)")
-    sh.add_argument("--messages", nargs="*", metavar="KEY", help="with --clean: the session's manager message keys (<session8>.m<n>) to check against the ledger")
+    sh.add_argument("--messages", nargs="*", metavar="KEY", help="with --clean: the session's manager message keys (<session8>.<record8>; `project-state.mjs pending <transcript>` lists the unrecorded ones) to check against the ledger")
     args = parser.parse_args()
     try:
         if args.command == "show":
@@ -563,7 +562,7 @@ def main() -> int:
             if args.clean:
                 bad = [k for k in args.messages or [] if not MSG_KEY.fullmatch(k)]
                 if bad:
-                    raise RecError(f"--messages {bad}: keys must be <session id first 8>.m<n>")
+                    raise RecError(f"--messages {bad}: keys must be <session id first 8>.<record id first 8 hex>")
                 reasons = clean_reasons(gs, rows, args.messages)
                 print("\n".join(reasons) if reasons else "clean" + ("" if args.messages is not None else " (manager messages not checked: pass --messages KEY...)"))
                 return 1 if reasons else 0
