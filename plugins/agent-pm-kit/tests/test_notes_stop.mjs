@@ -236,6 +236,7 @@ test("notes-stop: a marker in a code-root worktree file this session edited is r
   const r = stopSpied(h, proj);
   assert.equal(r.rc, 0, r.err);
   assert.match(JSON.parse(r.out).systemMessage, /1 file\(s\) carry unextracted `@@` notes \(@code\/src\/x\.py\)/);
+  assert.match(JSON.parse(r.out).systemMessage, /--checkout <worktree>/); // extract reads the primary by default: a worktree's marker needs its checkout
   assert.ok(r.reads.includes(edited), "the edited file is read");
   assert.deepEqual(r.spawns.filter((s) => /wsl/i.test(s)), []);
 }));
