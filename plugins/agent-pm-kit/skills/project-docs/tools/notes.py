@@ -22,9 +22,12 @@ Files of the code root's checkouts, primary or worktree (a `.code-root` other th
 
 Notes are keyed by *qualified name*, never line number: a stub is regenerated freely, and a note must not follow the formatting. A symbol that disappears produces an orphan, and an orphan blocks the write -- a renamed symbol nearly always still wants its note, so re-homing it is a decision, not a cleanup.
 
-  sync   regenerate signatures, carry notes across   (read-only unless --write)
-  drift  what changed since the last sync            (read-only)
-  query  read notes back                             (read-only)
+  sync           regenerate signatures, carry notes across   (read-only unless --write)
+  drift          what changed since the last sync            (read-only)
+  query          read notes back                             (read-only)
+  migrate-store  copy every stub's notes into `.note` files  (read-only unless --write)
+
+**`.note` store.** One per annotated source file, at the stub's own path with suffix `.note`: a `## <symbol>` heading (the name below the file's identity, `<module>` for the file's own note) and the note text under it, symbols in source order. A note line that would read as a heading is written with a leading backslash. Every other command still reads the stubs.
 
 Default: read-only
 """
@@ -224,15 +227,18 @@ def _load_src(module: str) -> dict[str, Symbol]:
 
 
 def _docs(module: str) -> dict[str, str]:
-    """Existing notes for a module, read from its stub.
+    """Existing notes for a module, read from its stub."""
+    stub = _stub_path(module)
+    return _stub_notes(stub, module, _backend_of(module)) if stub.exists() else {}
+
+
+def _stub_notes(stub: Path, module: str, backend: Backend) -> dict[str, str]:
+    """Notes one stub holds, by qualified name.
 
     A stub that exists but will not parse is fatal, never "no notes": regenerating over it would destroy every note it holds, and the failure would look like a clean run.
     """
-    stub = _stub_path(module)
-    if not stub.exists():
-        return {}
     try:
-        members = _backend_of(module).parse(_read(stub), module)
+        members = backend.parse(_read(stub), module)
     except Exception as exc:  # each parser raises its own types on bad syntax
         raise SystemExit(
             f"{stub} exists but does not parse ({exc}).\n"
@@ -244,6 +250,97 @@ def _docs(module: str) -> dict[str, str]:
 def _modules(package: str) -> list[str]:
     """Every module under a dotted prefix. `scripts` and `src.resonforge.audio` both work."""
     return sorted(m for m in _reg() if m == package or m.startswith(f"{package}."))
+
+
+# --- .note store ----------------------------------------------------------------------
+#
+# Notes without signatures: `## <symbol>` + text, one file per source file. Same {qualified name: text} map as `_docs`.
+NOTE_SUFFIX = ".note"
+MODULE_HEADING = "<module>"  # the file's own note; `<` starts no symbol name
+# A note line reading as a heading gains one backslash on write and loses it on read; one already escaped gains another, so every text round-trips.
+_HEADING_LIKE = re.compile(r"^(\\*## )", re.MULTILINE)
+_ESCAPED = re.compile(r"^\\(\\*## )", re.MULTILINE)
+
+
+def _store_path(module: str) -> Path:
+    return _stub_path(module).with_suffix(NOTE_SUFFIX)
+
+
+def _symbol(module: str, name: str) -> str:
+    """Heading of a note: the qualified name below its module."""
+    return MODULE_HEADING if name == module else name.removeprefix(f"{module}.")
+
+
+def _store_order(module: str, notes: dict[str, str]) -> list[str]:
+    """Names in source order. One the source no longer has (renamed, file gone) goes last, in the order given."""
+    symbols = _load_src(module) if module in _reg() else {}
+    return sorted(notes, key=lambda n: (0, symbols[n].lineno) if n in symbols else (1, 0))
+
+
+def _store_read(module: str) -> dict[str, str]:
+    """Notes of a module from its `.note` file. Text outside a heading, or a heading twice, is fatal: either would drop a note silently."""
+    path = _store_path(module)
+    if not path.exists():
+        return {}
+    sections: dict[str, list[str]] = {}
+    body: list[str] | None = None
+    for line in path.read_text(encoding="utf-8").split("\n"):
+        if line.startswith("## "):
+            symbol = line[3:].strip()
+            name = module if symbol == MODULE_HEADING else f"{module}.{symbol}"
+            if name in sections:
+                raise SystemExit(f"{path}: '## {symbol}' appears twice; merge the two by hand")
+            body = sections[name] = []
+        elif body is not None:
+            body.append(line)
+        elif line.strip():
+            raise SystemExit(f"{path}: text before the first '## ' heading; repair by hand")
+    return {name: _ESCAPED.sub(r"\1", "\n".join(lines).strip("\n")) for name, lines in sections.items()}
+
+
+def _store_write(module: str, notes: dict[str, str]) -> None:
+    """Replace a module's `.note` file; no notes, no file."""
+    path = _store_path(module)
+    if not notes:
+        path.unlink(missing_ok=True)
+        return
+    sections = []
+    for name in _store_order(module, notes):
+        text = _HEADING_LIKE.sub(r"\\\1", notes[name].strip("\n"))
+        sections.append(f"## {_symbol(module, name)}\n{text}\n")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(sections), encoding="utf-8", newline="\n")
+
+
+def cmd_migrate_store(args: argparse.Namespace) -> int:
+    """Every stub's notes into its `.note` file, stranded stubs included. Stubs are left in place and stay authoritative, so a rerun rewrites from them.
+
+    Walks stub files, not source modules: each is parsed by its own suffix, so a stub whose source changed language or vanished is still read.
+    """
+    found: dict[str, list[tuple[Path, dict[str, str]]]] = {}
+    for stub in _stub_files():
+        module = _stub_identity(stub)
+        found.setdefault(module, []).append((stub, _stub_notes(stub, module, backend_for(stub))))
+    plan: dict[str, dict[str, str]] = {}
+    for module, stubs in sorted(found.items()):
+        annotated = [(stub, notes) for stub, notes in stubs if notes]
+        if len(annotated) > 1:
+            raise SystemExit(f"{' and '.join(str(s) for s, _n in annotated)}: annotated stubs sharing one identity '{module}' "
+                             "would share one .note file; merge them by hand")
+        plan[module] = annotated[0][1] if annotated else {}
+    for module, notes in plan.items():
+        if notes:
+            print(f"{_store_path(module).relative_to(PROJECT).as_posix()}  ({len(notes)} notes)")
+            for name in _store_order(module, notes):
+                print(f"    {_symbol(module, name)}")
+    print(f"\n{sum(map(len, plan.values()))} notes in {sum(1 for n in plan.values() if n)} files")
+    if not args.write:
+        print("read-only; pass --write to write the .note files")
+        return 0
+    for module, notes in plan.items():
+        _store_write(module, notes)
+    print("written; stubs left in place")
+    return 0
 
 
 # --- @@ markers -----------------------------------------------------------------------
@@ -997,17 +1094,20 @@ def cmd_drift(args: argparse.Namespace) -> int:
 
 
 def cmd_query(args: argparse.Namespace) -> int:
+    if args.all:
+        notes = [(name, text) for name, (_module, text) in _all_notes().items()]
+    else:
+        notes = [item for module in _modules(args.package) for item in _docs(module).items()]
+    needle = (args.symbol or "").lower()
     hits = 0
-    for module in _modules(args.package):
-        for path, note in _docs(module).items():
-            needle = args.symbol.lower()
-            # Match the note body too: half of what you look for is a symptom ("zeros", "float64"), not the symbol name you would have guessed.
-            if needle not in path.lower() and needle not in note.lower():
-                continue
-            print(f"=== {path} ===\n{note.strip()}\n")
-            hits += 1
+    for path, note in notes:
+        # Match the note body too: half of what you look for is a symptom ("zeros", "float64"), not the symbol name you would have guessed.
+        if needle not in path.lower() and needle not in note.lower():
+            continue
+        print(f"=== {path} ===\n{note.strip()}\n")
+        hits += 1
     if not hits:
-        print(f"no notes matching {args.symbol!r}")
+        print("no notes" if args.all else f"no notes matching {args.symbol!r}")
     return 0
 
 
@@ -1080,14 +1180,20 @@ def main() -> int:
     p_stale.set_defaults(func=cmd_stale)
 
     p_query = sub.add_parser("query", help="read notes back")
-    p_query.add_argument("symbol", help="substring of a qualified name or a note body")
+    what = p_query.add_mutually_exclusive_group(required=True)
+    what.add_argument("symbol", nargs="?", help="substring of a qualified name or a note body")
+    what.add_argument("--all", action="store_true", help="every note in the tree, source gone included; no --package")
     p_query.set_defaults(func=cmd_query, needs_package=True)
+
+    p_migrate = sub.add_parser("migrate-store", help="copy every stub's notes into .note files (stubs stay)")
+    p_migrate.add_argument("--write", action="store_true", help="apply; default is read-only")
+    p_migrate.set_defaults(func=cmd_migrate_store)
 
     args = parser.parse_args()
     if getattr(args, "checkout", None):
         CHECKOUT = Path(args.checkout).absolute()
         _check_checkout(CHECKOUT)
-    if getattr(args, "needs_package", False):
+    if getattr(args, "needs_package", False) and not getattr(args, "all", False):
         _need_package(args)
     return args.func(args)
 
