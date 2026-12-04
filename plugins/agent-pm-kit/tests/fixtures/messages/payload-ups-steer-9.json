@@ -1,0 +1,15 @@
+{
+ "n": 9,
+ "ev": "UserPromptSubmit",
+ "at": "2026-12-04T21:34:05.186Z",
+ "payload": {
+  "session_id": "<uuid:de5340d9>",
+  "transcript_path": "<HOME>\\.claude\\projects\\E--projects-p0b-scratch\\<uuid:de5340d9>.jsonl",
+  "cwd": "E:\\projects\\p0b-scratch",
+  "prompt_id": "<uuid:d9afabe5>",
+  "permission_mode": "auto",
+  "hook_event_name": "UserPromptSubmit",
+  "prompt": "插話測試",
+  "session_title": "派遣 Worker 確認回覆"
+ }
+}

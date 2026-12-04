@@ -1180,7 +1180,7 @@ def docs_request_leg(tmp: Path) -> None:
 
     # --- adopt gate
     before = snapshot()
-    p = rec({"msgs": {"a1b2c3d4.m1": None}})
+    p = rec({"msgs": {"a1b2c3d4.00000001": None}})
     check("rec before adopt -> exit 2, nothing written", p.returncode == 2 and "not adopted" in p.stderr and snapshot() == before, p.stderr)
     p = tool("docs_state.py", "adopt", cwd=root)
     check("adopt writes one `adopt` row", p.returncode == 0 and [{k: v for k, v in r.items() if k != "ts"} for r in rows()] == [{"t": "adopt"}], p.stdout + p.stderr)
@@ -1189,15 +1189,15 @@ def docs_request_leg(tmp: Path) -> None:
 
     # --- the Q8 example: requests (closed with a record / open attached), ack, State insert / replace / delete, commit by sha prefix
     today = date.today().isoformat()
-    p = rec({"msgs": {"a1b2c3d4.m7": [{"text": "keep manual compaction", "at": f"{P}#D6", "record": "O3: manual compaction stays; no Now write first"},
+    p = rec({"msgs": {"a1b2c3d4.00000007": [{"text": "keep manual compaction", "at": f"{P}#D6", "record": "O3: manual compaction stays; no Now write first"},
                                       {"text": "probe the Stop payload", "at": f"{P}#P0"}],
-                      "a1b2c3d4.m8": None},
+                      "a1b2c3d4.00000008": None},
              "state": {f"{P}#S1": "ask which option?", f"{P}#S2": "held P0", f"{P}#S3": None},
              "commits": {f"{P}#S1": main_sha[:7]}})
     check("rec: output lines", p.returncode == 0 and p.stdout.splitlines() == [
-        f'+ req:1 a1b2c3d4.m7 "keep manual compaction" -> {P}#D6 closed',
-        f'+ req:2 a1b2c3d4.m7 "probe the Stop payload" open @{P}#P0',
-        "= a1b2c3d4.m8 null",
+        f'+ req:1 a1b2c3d4.00000007 "keep manual compaction" -> {P}#D6 closed',
+        f'+ req:2 a1b2c3d4.00000007 "probe the Stop payload" open @{P}#P0',
+        "= a1b2c3d4.00000008 null",
         f"~ {P}#S1 State: (none) -> ask which option?",
         f"~ {P}#S2 State: queued -> held P0",
         f"- {P}#S3 State: queued",
@@ -1205,10 +1205,10 @@ def docs_request_leg(tmp: Path) -> None:
         "open requests: 1 (docs_state.py show --filter request)"], p.stdout + p.stderr)
     got = rows()
     check("rec: ledger rows (ts dropped; sha prefix stored full)", all(re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z", r.pop("ts")) for r in got) and got[1:] == [
-        {"t": "req", "id": "req:1", "session": "a1b2c3d4", "msg": "a1b2c3d4.m7", "text": "keep manual compaction", "at": f"{N}#D6"},
-        {"t": "req", "id": "req:2", "session": "a1b2c3d4", "msg": "a1b2c3d4.m7", "text": "probe the Stop payload", "at": f"{N}#P0"},
-        {"t": "msg", "key": "a1b2c3d4.m7", "session": "a1b2c3d4", "reqs": ["req:1", "req:2"]},
-        {"t": "msg", "key": "a1b2c3d4.m8", "session": "a1b2c3d4", "reqs": None},
+        {"t": "req", "id": "req:1", "session": "a1b2c3d4", "msg": "a1b2c3d4.00000007", "text": "keep manual compaction", "at": f"{N}#D6"},
+        {"t": "req", "id": "req:2", "session": "a1b2c3d4", "msg": "a1b2c3d4.00000007", "text": "probe the Stop payload", "at": f"{N}#P0"},
+        {"t": "msg", "key": "a1b2c3d4.00000007", "session": "a1b2c3d4", "reqs": ["req:1", "req:2"]},
+        {"t": "msg", "key": "a1b2c3d4.00000008", "session": "a1b2c3d4", "reqs": None},
         {"t": "commit", "node": f"{N}#S1", "sha": main_sha, "session": "a1b2c3d4"}] and len(main_sha) == 40, str(got))
     check("rec: doc lines (State inserted / replaced / deleted, record appended as the section's last line)", plan.read_text(encoding="utf-8") == (
         "# Plan\n\n## S1 First\nState: ask which option?\n\ntext one\n\n## S2 Second\nState: held P0\n\ntext two\n\n## S3 Third\nbody three\n\n"
@@ -1220,8 +1220,8 @@ def docs_request_leg(tmp: Path) -> None:
     g = json.loads(tool("docs_graph.py", "json", cwd=root).stdout)
     nodes = {n["id"]: n for n in g["nodes"]}
     check("graph: request nodes carry text / msg / at / state / closed_by", {k: v for k, v in nodes.items() if k.startswith("req:")} == {
-        "req:1": {"id": "req:1", "type": "request", "text": "keep manual compaction", "msg": "a1b2c3d4.m7", "at": f"{N}#D6", "state": "closed", "closed_by": N},
-        "req:2": {"id": "req:2", "type": "request", "text": "probe the Stop payload", "msg": "a1b2c3d4.m7", "at": f"{N}#P0", "state": "open"}}, str(nodes))
+        "req:1": {"id": "req:1", "type": "request", "text": "keep manual compaction", "msg": "a1b2c3d4.00000007", "at": f"{N}#D6", "state": "closed", "closed_by": N},
+        "req:2": {"id": "req:2", "type": "request", "text": "probe the Stop payload", "msg": "a1b2c3d4.00000007", "at": f"{N}#P0", "state": "open"}}, str(nodes))
     cites = [(e["from"], e["to"], e["line"]) for e in g["edges"] if e["to"].startswith("req:")]
     check("graph: `req:` cites edge from the citing doc, with its line", cites == [(N, "req:1", 18)], str(cites))
     check("graph: unknown id -> one finding each, plain or in an inline code span; fenced block and archive doc ignored", [f for f in g["findings"] if "req:" in f] == [
@@ -1232,14 +1232,15 @@ def docs_request_leg(tmp: Path) -> None:
     (topic / "old.md").unlink()
 
     # --- refusals: exit 2 and every file byte-identical, though the payload also holds a valid request
-    good = {"a1b2c3d4.m30": [{"text": "valid part"}]}
+    good = {"a1b2c3d4.00000030": [{"text": "valid part"}]}
     for name, payload in (
             ("invalid State value", {"msgs": good, "state": {f"{P}#S2": "waiting"}}),
-            ("unknown `at`", {"msgs": {"a1b2c3d4.m30": [{"text": "x", "at": f"{P}#Z9"}]}}),
+            ("unknown `at`", {"msgs": {"a1b2c3d4.00000030": [{"text": "x", "at": f"{P}#Z9"}]}}),
             ("unknown `commits` node", {"msgs": good, "commits": {f"{P}#Z9": main_sha}}),
             ("unresolvable sha", {"msgs": good, "commits": {f"{P}#S1": "deadbeef"}}),
-            ("re-recorded key", {"msgs": {"a1b2c3d4.m7": None}}),
-            ("malformed key", {"msgs": {"m7": None}})):
+            ("re-recorded key", {"msgs": {"a1b2c3d4.00000007": None}}),
+            ("malformed key", {"msgs": {"m7": None}}),
+            ("old .m<n> key form", {"msgs": {"a1b2c3d4.m7": None}})):
         before = snapshot()
         p = rec(payload)
         check(f"refused: {name} -> exit 2, files byte-identical", p.returncode == 2 and p.stderr.startswith("refused:") and snapshot() == before, f"rc={p.returncode} {p.stderr}")
@@ -1256,7 +1257,7 @@ def docs_request_leg(tmp: Path) -> None:
             "def boom(*a, **k): raise OSError('disk gone')\n"
             "os.replace = boom\n"
             "docs_state.record(json.loads(sys.stdin.read()))\n")
-    p = py(boom, json.dumps({"msgs": {"a1b2c3d4.m9": [{"text": "lost write", "at": f"{P}#D6", "record": "never lands"}]}}))
+    p = py(boom, json.dumps({"msgs": {"a1b2c3d4.00000009": [{"text": "lost write", "at": f"{P}#D6", "record": "never lands"}]}}))
     g = json.loads(tool("docs_graph.py", "json", cwd=root).stdout)
     req3 = next((n for n in g["nodes"] if n["id"] == "req:3"), {})
     check("os.replace raises -> ledger row present, doc unchanged, request open, no temp file left",
@@ -1266,7 +1267,7 @@ def docs_request_leg(tmp: Path) -> None:
     # --- concurrent rec: ids allocated under the lock
     procs = [subprocess.Popen(["uv", "run", str(TOOLS / "docs_state.py"), "rec"], cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for _ in range(4)]
     for i, pr in enumerate(procs):
-        pr.stdin.write(json.dumps({"msgs": {f"a1b2c3d4.m4{i}": [{"text": f"concurrent {i}"}]}}))
+        pr.stdin.write(json.dumps({"msgs": {f"a1b2c3d4.0000004{i}": [{"text": f"concurrent {i}"}]}}))
         pr.stdin.close()
     done = [(pr.wait(), pr.stderr.read()) for pr in procs]
     ids = sorted(r["id"] for r in rows() if r.get("t") == "req" and r["text"].startswith("concurrent"))
@@ -1342,10 +1343,10 @@ def docs_show_leg(tmp: Path) -> None:
     gone = "0" * 40
     ledger_rows = [
         {"t": "adopt", "ts": "2026-12-05T00:00:00.000Z"},
-        {"t": "req", "id": "req:1", "text": "review me", "msg": "a1b2c3d4.m1"},
-        {"t": "req", "id": "req:2", "text": "open one", "msg": "a1b2c3d4.m1", "at": f"{N}#D1"},
-        {"t": "req", "id": "req:3", "text": "closed by citation", "msg": "a1b2c3d4.m1"},
-        {"t": "msg", "key": "a1b2c3d4.m1", "reqs": ["req:1", "req:2", "req:3"]},
+        {"t": "req", "id": "req:1", "text": "review me", "msg": "a1b2c3d4.00000001"},
+        {"t": "req", "id": "req:2", "text": "open one", "msg": "a1b2c3d4.00000001", "at": f"{N}#D1"},
+        {"t": "req", "id": "req:3", "text": "closed by citation", "msg": "a1b2c3d4.00000001"},
+        {"t": "msg", "key": "a1b2c3d4.00000001", "reqs": ["req:1", "req:2", "req:3"]},
         {"t": "dispatch", "id": "agent-run", "role": "implementer", "nodes": [f"{P}#S2"], "task": "build thing", "model": "sonnet"},
         {"t": "dispatch", "id": "agent-nonode", "task": "no nodes"},
         {"t": "dispatch", "id": "agent-done", "role": "implementer", "nodes": [f"{P}#S11"], "task": "t"},
@@ -1414,12 +1415,12 @@ def docs_show_leg(tmp: Path) -> None:
     check("--json: groups + hidden", json.loads(p.stdout) == {"groups": {"ask": [f"ask {P}#S4 which option?"]}, "hidden": {"ask": 0}}, p.stdout + p.stderr)
 
     # --clean: clean / unrecorded message / merge in progress, each shown to fire
-    p = tool("docs_state.py", "show", "--clean", "--messages", "a1b2c3d4.m1", cwd=root)
+    p = tool("docs_state.py", "show", "--clean", "--messages", "a1b2c3d4.00000001", cwd=root)
     check("--clean, every message recorded -> `clean`, exit 0", p.returncode == 0 and p.stdout.strip() == "clean", p.stdout + p.stderr)
     p = tool("docs_state.py", "show", "--clean", cwd=root)
     check("--clean without --messages -> exit 0 and says the message check was not made", p.returncode == 0 and p.stdout.startswith("clean (manager messages not checked"), p.stdout + p.stderr)
-    p = tool("docs_state.py", "show", "--clean", "--messages", "a1b2c3d4.m1", "a1b2c3d4.m2", cwd=root)
-    check("--clean, message a1b2c3d4.m2 has no ledger `msg` row -> exit 1 naming it", p.returncode == 1 and p.stdout.strip() == "unrecorded manager messages: a1b2c3d4.m2 (record with docs_state.py rec)", p.stdout + p.stderr)
+    p = tool("docs_state.py", "show", "--clean", "--messages", "a1b2c3d4.00000001", "a1b2c3d4.00000002", cwd=root)
+    check("--clean, message a1b2c3d4.00000002 has no ledger `msg` row -> exit 1 naming it", p.returncode == 1 and p.stdout.strip() == "unrecorded manager messages: a1b2c3d4.00000002 (record with docs_state.py rec)", p.stdout + p.stderr)
     p = tool("docs_state.py", "show", "--clean", "--messages", "m2", cwd=root)
     check("--clean, malformed key -> exit 2", p.returncode == 2, p.stdout + p.stderr)
     run(["git", "checkout", "-qb", "c1"], root, check=True)
@@ -1428,13 +1429,13 @@ def docs_show_leg(tmp: Path) -> None:
     commit("x.txt", "two")
     run(["git", "checkout", "-q", "c1"], root, check=True)
     merge = run(["git", "merge", "c2"], root)
-    p = tool("docs_state.py", "show", "--clean", "--messages", "a1b2c3d4.m1", cwd=root)
+    p = tool("docs_state.py", "show", "--clean", "--messages", "a1b2c3d4.00000001", cwd=root)
     shown = tool("docs_state.py", "show", "--filter", "git", cwd=root)
     check("--clean, merge in progress (conflicted `git merge`) -> exit 1 naming MERGE_HEAD; the git group lists it first",
           merge.returncode != 0 and p.returncode == 1 and p.stdout.strip() == "git operation in progress in the code root: MERGE_HEAD" and shown.stdout.splitlines()[0] == "git in-progress MERGE_HEAD",
           p.stdout + p.stderr + shown.stdout)
     run(["git", "merge", "--abort"], root, check=True)
-    p = tool("docs_state.py", "show", "--clean", "--messages", "a1b2c3d4.m1", cwd=root)
+    p = tool("docs_state.py", "show", "--clean", "--messages", "a1b2c3d4.00000001", cwd=root)
     check("--clean after the merge is aborted -> `clean`, exit 0", p.returncode == 0 and p.stdout.strip() == "clean", p.stdout + p.stderr)
 
 

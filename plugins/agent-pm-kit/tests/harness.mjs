@@ -25,8 +25,8 @@ export function withHome(fn) {
   const env = { ...process.env, HOME: home, USERPROFILE: home };
   for (const k of AMBIENT) delete env[k];
   const state = path.join(home, "." + NAME);
-  const run = (file, args = [], { input = "", extraEnv = {} } = {}) => {
-    const r = spawnSync(process.execPath, [file, ...args], { input: typeof input === "string" ? input : JSON.stringify(input), env: { ...env, ...extraEnv }, encoding: "utf8" });
+  const run = (file, args = [], { input = "", extraEnv = {}, cwd } = {}) => {
+    const r = spawnSync(process.execPath, [file, ...args], { input: typeof input === "string" ? input : JSON.stringify(input), env: { ...env, ...extraEnv }, encoding: "utf8", cwd });
     return { rc: r.status, out: r.stdout, err: r.stderr };
   };
   const exec = (cmd, args = [], { extraEnv = {} } = {}) => {  // any program (uv, python) under the same temp home
