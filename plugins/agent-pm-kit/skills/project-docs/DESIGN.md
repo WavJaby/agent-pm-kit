@@ -32,112 +32,63 @@ One corpus kept 26 traps inside a 531-line inventory that was loaded on every si
 
 Two measurements on one corpus back the rules in `references/memory.md`: every unqualified figure a sweep found in `memory/` had lost its qualifier at extraction, not at writing, and the missing qualifier was still sitting in the source document -- the basis for restating a measurement's date/host/build in the entry itself rather than referencing it. Separately, of 27 hand-written cross-references to a retracted claim, 24 shared no identifier and no measurement at all with the retraction -- the basis for enumerating dependants by hand instead of searching for the retracted term.
 
-## Hidden notes: measurements, rejected designs, guards, traps
+## Hidden notes: decisions, measurements, rejected designs
 
-Specific to the hidden-notes mechanism (`notes.py`, the hooks); usage is in [references/hidden-notes.md](references/hidden-notes.md).
+Specific to the hidden-notes mechanism (`notes.py`, the hooks); usage is in [references/hidden-notes.md](references/hidden-notes.md). Mechanism-level rationale sits at its code site (`MARKER`, `_doc_notes`, `cmd_extract`, `_write_index`, `blockOnce`); this section holds what spans them.
 
-### Measurements
+### Decisions
 
-Taken 2026-09-07 on a sample project (123 `.py` files under `src/`) unless noted.
+**Notes only, never stubs.** One `.note` file per source file: `## <symbol>` sections of note text, no signatures. Rejected: signatures-only stubs beside every source file, carrying the notes. A stub is a second copy of the code: it must be regenerated (`sync`) and reconciled (`transplant`; an orphan state that blocked writes), it needs stub generators (stubgen, mypy, griffe), and it conflicts whenever branches disagree on signatures. A store of notes holds no code, so branches that disagree on code never conflict on it, and a symbol that disappears keeps its note as LOST for a decision instead of blocking the write (`notes.py` module docstring, `_store_write`).
 
-**Marker collision sweep**, `rg -F -c` over `src scripts test`:
+**Keys are qualified names, never line numbers.** A note follows its symbol, not its position. A renamed symbol usually still needs its note, so re-homing it is a decision, not a cleanup (`_lost_notes`, `cmd_stale`).
 
-| candidate | hits | verdict |
-|---|---|---|
-| `@@` | 0 | chosen |
-| `@docs`, `@note`, `#%%` | 0 | fine, but no better |
-| `#!` | 4 | shebang |
-| `::` | 7 | |
-| `#:` | **85** | Sphinx attribute doc comments -- disqualified |
+**One identity rule for every language.** Repo-relative path, dotted, suffix dropped (`_ident`). Dropping the suffix is why `a.py` and `a.java` in one directory cannot coexist: `_registry` refuses the pair. Keeping the suffix would lift that limit and change every existing key.
 
-Also owned by the ecosystem and unavailable: `>>>` (doctest), and the `type`, `fmt`, `noqa`, `pragma` comment directives.
+**`@code/` keeps two trees apart, by repo identity.** A declared code root's checkouts and their worktrees take the reserved prefix; the project's own files keep project-relative keys (`_project.index_key`, `indexKey`). Identity is the git common dir, so a worktree of the code root counts and a clone of it does not.
 
-**Stop hook's git-tracked blind spot**, measured on one project: 109 of 289 `.py` files, and 1 of 11 note-bearing files, were untracked -- i.e. everything under a gitignored `scripts/`, `test/` or `docs/` is invisible to the gate.
+**The read hooks answer from a JSON index.** `.notes-index.json` is rebuilt wholesale by every write, so it cannot hold a stale entry, and the hooks never start Python or uv (`notes-context.mjs` header). Measured: a `uv` start costs ~1.4 s per call, which the index read avoids.
 
-**Hook cost:**
+**Digests merge; they are not rebuilt.** `.notes-hashes.json` records each symbol's source as it stood when its note was last affirmed (written, edited, `@@ok`). A later change flags STALE. Rebuilding on every write would re-stamp every note, and STALE could never fire (`_write_index`).
 
-| path | cost |
-|---|---|
-| Stop, no marker and nothing moved | 0.096s |
-| Stop, something moved -> `stale` | 0.45s |
-| Stop, a marker to extract -> `uv run` | 1.4s |
-| read side (`PreToolUse`/`PostToolUse`) | ~0.1s, never starts Python |
-| `extract` read-only sweep of 123 files | 0.27s |
-| `docs_drift.py`, seven gating checks | 0.95s |
-| `docs_drift.py`, `stale-symbol` too (loads griffe) | 2.5s |
+**Two digests, two questions.** Staleness compares span digests: the signature is included, so a changed signature is a real change. Renames compare body digests: the signature is excluded, so a renamed function with the same body matches exactly. A span contains the name, so it can never match across a rename (`_spans`, `_bodies`).
 
-The 1.4s is `uv` startup, not work. Both hooks answer a cheap question first -- "does any `.py` or `.java` file contain `@@`", "did any annotated file's bytes move" -- so a turn where neither is true never reaches Python at all. Without the prescan every turn cost 1.4s.
+**Renames are proposals; the tool never applies one.** Two exact signals: a unique byte-identical body, or a staged git rename with its similarity score. An automatic move that is wrong files a note under the wrong symbol with no report (`cmd_renames`).
 
-**git rename detection**, measured on a fixture:
+**Writes are ordered by what a failure costs.** Store write and read-back, then the marker leaves the source, then the digests. A failure between the first two duplicates a note, which is recoverable; the reverse order loses it (`cmd_extract`).
 
-| situation | `git diff --cached -M --name-status` |
-|---|---|
-| move, unstaged | nothing -- ` D old` + `?? new`; an untracked file is not a rename candidate |
-| move, staged | `R100 old new` |
-| move **+ symbol renamed**, 30-line file | `R095` -- still pairs |
-| same, 2-line file | `A` + `D` |
+**Extraction is deferred; the Stop hook reports, never extracts.** Stripping a marker forces a re-read of the file before its next edit: median file ~2,000 tokens, largest ~70,000 (measured). An unextracted marker is already the note, in plain view in the source (`notesCheck`).
 
-The 2-line result is a similarity artifact, not a limitation: one changed line out of two is under the 50% default. Do not cite it as "git loses the pairing when a symbol is renamed".
+**Doc blocks, not plain comments.** A note moves with its symbol because the language owns the doc block. A marker in a plain comment is attributed by position, and a marker left unextracted while code is inserted above its target re-homed onto the wrong symbol (`_doc_notes`).
+
+**Markers and commands are complements, chosen by when you know.** The marker folds into the edit already being made, because the note was injected before the Edit. The command serves a stop-time report, where the file is out of context; it also covers N notes at once and a note whose symbol is already deleted. Both go through `_move` (`OPS`).
+
+**The store never copies source documentation.** A copy would be maintained twice and would never update; the store holds notes only (`_store_write`).
+
+**Project root by marker set.** `docs/.agent`, `.git`, `pyproject.toml`, strongest first (`ROOT_MARKERS`); both hooks walk the same list. Rejected: git alone, which refuses a non-git checkout that holds a complete notes tree.
 
 ### Rejected
 
-**Keeping `docs/.agent/hidden-note` synchronised in real time.** The goal itself is wrong. A rename is a delete plus a create, and nothing can pair the resulting orphan with the new symbol automatically, so an automatic sync either refuses forever or silently discards the note. The invariant to hold is **never silently wrong**, not *always in sync*: a stale tree that says so is safe. Everything reports; nothing re-homes itself.
+**Real-time sync of the notes tree.** A rename is a delete plus a create, and nothing pairs them automatically, so a sync either refuses forever or silently discards the note. The invariant is never silently wrong, not always in sync: every state is reported, nothing re-homes itself.
 
-**Git as the sole project-root marker.** `git rev-parse --show-toplevel` was the original root finder, and it refused outright in a non-git checkout that had a complete `docs/.agent/hidden-note` sitting in it. Version control says nothing about whether a directory is a Python project. Replaced by one walk over `ROOT_MARKERS` = `docs/.agent`, `.git`, `pyproject.toml` (corpus, repo, project; the repo bounds the corpus search) -- strongest first, because a project that already has the notes tree is unambiguous. Both hooks walk the same list; all three must agree or a file resolves to notes in one place and not the other. A submodule with its own `pyproject.toml` still resolves to itself, as it did under git.
+**`FileChanged` as the watcher.** Its matcher takes literal filenames only; `src/**/*.py` cannot be expressed.
 
-**`FileChanged` as the watcher.** Its matcher is literal filenames only -- `src/**/*.py` cannot be expressed. Dead end.
+**`PostToolUse` on Edit/Write as the sync trigger.** A bulk rename through Bash fires no Edit event. The Stop hook sees the settled filesystem.
 
-**`PostToolUse` on `Edit`/`Write` as the sync trigger.** A bulk rename or `sed -i` through Bash produces no Edit event, so a per-edit hook misses exactly the case it most needs to catch. `Stop` sees the filesystem after everything settles.
+**Extraction on every Stop.** See Extraction: the cost lands on files the turn has just finished.
 
-**A backslash-delimited marker (`\DOCS:APPEND\`).** Measured in docstrings: single backslash is an invalid escape (`SyntaxWarning`), doubled is legal, and a marker *ending* in a backslash before the closing quotes is a hard `SyntaxError`. Two spelling rules by location, one of them fatal. ! SUPERSEDED 2026-12-04 by the doc-block design (`references/hidden-notes.md`: `@@` lives in doc blocks, never plain comments). Confining the marker to `#` comments deletes the whole problem class, and this project's ruff selection has no `W`, so the warning form would have passed its own gate silently.
+**Unbounded Stop-block chain.** Rounds are wanted, an endless chain is not: at most 3 blocks per user message. The guard is keyed on `prompt_id`, not on the report text: a report declined once must come back on the next message (`blockOnce`).
 
-**`--include-docstrings` on stubgen.** Copies source docstrings into the notes tree: the same text maintained twice, and the copy never updates. Every docstring under `docs/.agent/hidden-note` is hand-written by construction instead.
+**Backslash-delimited marker.** A trailing backslash before the closing quotes is a SyntaxError; a single one is a SyntaxWarning. `@@` was chosen by a collision sweep on a sample project: 0 hits, where `#:` had 85 (Sphinx attribute docs), `::` 7 and `#!` 4 (shebang) (`MARKER`).
 
-**Span digests for rename matching.** A span includes the signature line, which is precisely what a rename changes -- the digest can never match across the thing it exists to detect. Body digests (signature excluded) are stored separately for matching; spans still include it, because for *staleness* a changed signature is a real change.
+### Measurements
 
-**Keying the Stop-block loop guard on the report text.** A problem declined once then went silent forever, across sessions, from a stamp file on disk -- the exact failure the mechanism exists to prevent. Keyed on `prompt_id` instead: blocks once per user message, and a report left unfixed returns next turn.
-
-**A marker as the only way to re-home.** `@@move` costs a Read, an Edit and a strip pass, while a re-home is usually decided from a stop-time *report* with the file out of context: `move <old> <new> --write` is one call and leaves the source alone; `renames --accept --write` takes every proposal at once. Both funnel through the same `_move`.
-
-**An unbounded block chain.** Rounds are wanted -- fixing one report uncovers the next -- but not without end. Capped at 3 interruptions per `prompt_id`; past that reports arrive as systemMessage and the turn ends. Safe because the block never held state: markers stay unstripped, stubs stay stranded, digests are only re-stamped by an explicit affirmation.
-
-**Retiring `@@ok` / `@@drop` / `@@move` in favour of the commands.** Tried and reverted in the same session. Premise (a state change always answers a report) is false: the read hook injects notes *before* the Edit, so the answer is usually known while editing; the marker folds into that edit at no extra call and prevents the Stop interruption a command can only follow. Complements chosen by *when you know*, one implementation (`_move`, one override map). The commands stay the only route for N notes at once and for a note whose symbol is already deleted.
-
-**Auto-applying a rename proposal.** A wrong auto-move silently files a measurement under the wrong function.
-
-**N calls for a bulk change.** Measured on a 6-note fixture: a sweep that edits every body put all 6 in STALE, and `@@ok` on each would have been 6 Edits. `ok --all --write` is one call, and `move --stdin` takes the ambiguous rename case -- where identical bodies make every digest non-unique -- as piped pairs. Affirmation only re-stamps digests and never touches note text, so the worst case of a wrong bulk affirm is the state the note was already in.
+- Git-tracked blind spot: on one project 109 of 289 `.py` files and 1 of 11 note-bearing files were tracked. The Stop hook therefore covers gitignored trees; the gate cannot (`hooks/pre-commit` header).
+- Hook prescan: both hooks answer a cheap question first (any `@@` in a source file; any annotated file's digest moved). Without it every turn paid the ~1.4 s `uv` start.
+- Git rename detection: `diff --cached -M` pairs a staged move (`R100`; `R095` for a move plus a renamed symbol in a 30-line file). An unstaged move reads as delete plus untracked and pairs with nothing. A 2-line file reads as `A` + `D` because one changed line of two is under git's 50% default: similarity decides, not the rename.
 
 ### The selftest
 
-`selftest.py` builds a fresh git project in a temp directory and drives the real entry points -- `uv run notes.py`, `git commit`, the installed shim -- through the whole lifecycle: install, a note refused at commit, extraction, the source keeping only its human half, the stub tree staying out of git, and the refusals (`--no-verify`, a foreign hook, an unignored notes tree). Nothing outside the temp directory is touched. Run it before shipping a change to `notes.py` or the hooks.
-
-**Every case in it is a defect that was found by hand and would have shipped silently**: markers after the first swallowed by the first one, a tool's `Default:` deleted by the strip that removed the note above it, a note on a private symbol returning as an orphan and blocking the write, the stub tree itself landing in a new project's first commit.
-
-! **it was shown to respond before being trusted.** Reverting each of three fixes was measured to turn the corresponding checks red -- dropping `--include-private` fails six, reading only the first marker fails one, letting the strip eat the declaration fails four -- and restoring them returns it to green.
-
-### Guards, and the evidence each one fires
-
-Each was made to fire deliberately.
-
-| guard | shown by |
-|---|---|
-| stripping markers must leave `ast.dump` identical | sabotaged `_strip` twice -- once breaking syntax, once staying valid but changing a literal. Both refused; source byte-identical after. A parse-only check passes the second. |
-| the AST check's own parse is guarded | before it, a strip that broke syntax surfaced as a raw `IndentationError` from inside the check -- reads like a bug in the user's code, not a refusal |
-| stub written and verified *before* source is stripped | a failure between them duplicates the note, which is recoverable; the reverse order loses it |
-| orphans block the write | fired for real during testing on a leftover note; write refused, marker left in source, nothing lost |
-| a block owned by no symbol is left in source | stripping it would delete the only copy of a note that reached no stub |
-| unparseable stub is fatal, never "no notes" | regenerating over it would destroy every note it holds and look like a clean run |
-| digest proposal must be unique | two bodies of `return None` share a digest; the report says so and proposes nothing |
-| `rehome` refuses a nested move | destination inside the source means files get moved into themselves and a partial run looks finished |
-| griffe `KeyError` -> a sentence | a directory with no `__init__.py` (PEP 420) otherwise reports as `KeyError: 'audio'` |
-
-### Traps hit while building this
-
-- griffe reports a **decorated** symbol's `lineno` at its first decorator. Anchoring a docstring there wedges it between `@classmethod` and `def` -- invalid syntax, and the file then fails to parse on the next run, which is how notes get lost.
-- An **attribute** docstring must sit at the attribute's own indent, not the body indent, and attributes have no `:`/`...` terminator to scan to.
-- `@dataclass` synthesises `__init__`, which otherwise appears as a new unannotated symbol on every run and trains you to ignore the list.
-- mypy ships compiled, so `python -m mypy.stubgen` has no code object; call `generate_stubs(parse_options([...]))` directly.
-- `sed` on these files under Git Bash injected a NUL byte and silently applied neither replacement. Use the editing tools.
+`selftest.py` drives the real entry points (`uv run notes.py`, `git commit`, the installed gate) in a temp directory: extraction, the store, STALE / LOST / STRANDED, the Python legs in `main`, the Java and Rust legs (`java_leg`, `rust_leg`), the code root and same-stem legs (`code_root_leg`, `same_stem_leg`), the migration (`migration_leg`) and the commit gate. Nothing outside the temp directory is touched. Run it before shipping a change to `notes.py` or the hooks.
 
 ## Tool docstring: measurements
 
@@ -146,8 +97,8 @@ Each was made to fire deliberately.
 
 ## Hidden notes: languages
 
-`notes.py` is a language-neutral core over one `Backend` per language: `tools/_lang.py` is the contract, `_lang_python.py` and `_lang_java.py` the implementations. The core owns keys, digests, the index, every report and every command; a backend owns how its language spells a definition, a doc block and a stub.
+`notes.py` is a language-neutral core over one `Backend` per language. `tools/_lang.py` is the contract (its docstring holds the identity rule and what each method owes the core); `_lang_python.py`, `_lang_java.py` and `_lang_rust.py` are the implementations. The core owns keys, digests, the index, every report and every command; a backend owns how its language spells a definition and a doc block.
 
-A backend provides `parse` (source *or* stub text -> symbols with their doc blocks; one function for both, so a key is the same in either tree), `stubs` (signatures-only text), `transplant` (notes into stub text), `strip` (note half out of source doc blocks), `shape` (the code with documentation set aside: the invariant `extract` checks before writing a source file), `skip`, `default_package`, plus its suffixes.
+Parsers: Python reads with the stdlib `ast`, so the tool needs no third-party parser; its keys follow griffe's static visitor, re-derived on `ast` (`_lang_python.py` header). Java and Rust use tree-sitter: `javalang` stops at Java 8 (`_lang_java.py` header).
 
-Adding a language: one `_lang_<name>.py`, one line in `backends()` in `_lang.py`, its suffix in `SOURCE_SUFFIXES` (`lib/paths.mjs`; the hooks cannot import Python), and a leg in `selftest.py` -- a backend without one has not been shown to work.
+Adding a language: one `_lang_<name>.py`, one line in `backends()` in `_lang.py`, its suffix in `SOURCE_SUFFIXES` (`lib/paths.mjs`; the hooks cannot import Python, and `test_parity.py` holds the two equal), and a selftest leg. A backend without a leg has not been shown to work.

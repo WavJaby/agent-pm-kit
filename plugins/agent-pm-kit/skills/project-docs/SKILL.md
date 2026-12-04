@@ -1,6 +1,6 @@
 ---
 name: project-docs
-description: 'How a project''s `docs/` corpus is organised and kept honest: the decay-based split (HANDOFF / memory / report / plan / papers / reference / archive), the two frontmatter fields, section ids, the rule that an abstract is never evidence about a paper, the hidden engineering notes kept as annotated signatures-only stubs under docs/.agent/hidden-note/ (Python .pyi, Java skeletons), and the docstring shape a runnable tool needs so its inventory can be derived rather than maintained. Read this before creating a document or a directory under docs/, before writing or changing a command-line tool, before turning a repeated command sequence into a script or replacing/deleting an agent-only tool, before editing a project CLAUDE.md, before moving/splitting/renumbering one, before citing a paper found by keyword search, to write a `@@` note deliberately, or to act on a STALE / LOST / STRANDED / ORPHAN report.'
+description: 'How a project''s `docs/` corpus is organised and kept honest: the decay-based split (HANDOFF / memory / report / plan / papers / reference / archive), the two frontmatter fields, section ids, the rule that an abstract is never evidence about a paper, the hidden engineering notes kept as one `.note` file per source file under docs/.agent/hidden-note/ (Python, Java, Rust), and the docstring shape a runnable tool needs so its inventory can be derived rather than maintained. Read this before creating a document or a directory under docs/, before writing or changing a command-line tool, before turning a repeated command sequence into a script or replacing/deleting an agent-only tool, before editing a project CLAUDE.md, before moving/splitting/renumbering one, before citing a paper found by keyword search, to write a `@@` note deliberately, or to act on a STALE / LOST / STRANDED report.'
 ---
 
 # Project docs
@@ -209,7 +209,7 @@ Default: read-only
 
 Also required for discovery: `if __name__ == "__main__"` and at least one `add_argument`. `Default:` prints in `--help`: the person running the command needs it first.
 
-**Traps do not go here**: they are hidden notes on the symbol they concern (interim docstring exception: see Hidden notes).
+**Traps do not go here**: they are hidden notes on the symbol they concern.
 
 Enforced by `tool_inventory.py --check`, which exits 1 on: no docstring, a first line over the limit, no `Default:`, or a `Default:` outside the three values. Prose style, flag naming and whether `Reads:` applies are left alone.
 
@@ -227,8 +227,5 @@ The skill's own tools count as tools (`docs_drift.py --source-root` is legitimat
 
 ## Hidden notes
 
-Source comments are for the human engineer. Everything written for *you* -- experiment data, measurements, traps, "tried it, reverted it, here is why" -- goes in a parallel tree of annotated, signatures-only stubs under `docs/.agent/hidden-note/` (`.pyi` with docstrings for Python, a `.java` skeleton with Javadoc for Java). The read hook injects a file's notes before an `Edit`/`Write` and after a `Read`.
-
-Interim, until the project's language has a hidden-notes backend (Rust and WSL do not yet; exception accepted by the manager 2026-12-04 until that backend lands): a trap may sit in the tool's docstring instead. Move it to a hidden note once the backend works, and delete the docstring copy in the same change.
-
-[references/hidden-notes.md](references/hidden-notes.md): which tree a fact belongs in, how to write a note (`@@`, `@@replace`, `@@drop`, `@@move`, `@@ok`), the three ways in, the commit gate that keeps notes out of the repository, how to act on a `STALE` / `LOST` / `STRANDED` / `ORPHAN` report from the Stop hook, and what a new language backend has to provide.
+Source comments are for the human engineer. Everything written for *you* -- experiment data, measurements, traps, "tried it, reverted it, here is why" -- is a hidden note: a `@@` marker in the doc block of the symbol it concerns, moved by `notes.py extract --write` into `docs/.agent/hidden-note/<repo-relative path>.note` (`## <symbol>` sections, no signatures). The read hook injects a file's notes before an `Edit`/`Write` and after a `Read`.
+[references/hidden-notes.md](references/hidden-notes.md): where a fact goes, the `@@` forms, the store and key rules (`@code/`, Rust), the hook outcome log, the commit gate, how to act on a `STALE` / `LOST` / `STRANDED` report, the commands, the migration and the language backend contract.
