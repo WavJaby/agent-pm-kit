@@ -10,11 +10,13 @@ Nodes (id = what NODE accepts):
   doc      docs-relative path                  .agent/plan/x/README.md
   section  doc#ID, a heading's section id       .agent/plan/x/README.md#S1
   code     cited path, or path#Symbol           src/a.c, src/m.py#K.g
+  request  `req:<n>`, a manager request         req:41   (rows of the ledger `req` type, written by `docs_state.py rec`)
 
 Edges (from -> to):
   link      doc -> doc / doc#ID   markdown link `[t](x.md)`, `[t](x.md#R2)`
   mention   doc -> doc            backticked `dir/x.md` resolving as a path (no basename search)
   cites     doc -> code           `docs_links` citation, with its state OK/CHANGED/GONE/MOVED/UNRESOLVED/LINE
+  cites     doc -> request        a `req:<n>` token in prose (code spans, fences and archive docs excluded); an id the ledger lacks is a finding
   relation  doc -> doc            frontmatter `relations:` entry {type, to}; also `superseded_by`, `derived_from` when they name a doc
   parent    child -> parent       location: `<dir>/README.md` parents the docs of its dir and the READMEs of its sub-dirs (nearest
                                   README above when a dir has none; never across the docs/.agent boundary); frontmatter `parent:` overrides;
@@ -34,11 +36,14 @@ Ids are printed without the leading `.agent/` where that is unambiguous; NODE ac
 Item marks (see `_marks`): a section's `State:` line -> section attr `state` (the value as written); `! AWAY <date>: ...` markers -> attr `away`
   [{date, text, line}] on the innermost id'd section around them, on the doc node when there is none.
 
-json: {"schema": 1, "nodes": [{id, type, title?, kind?, status?, one_line?, doc?, line?, end?, bytes?, lines?, state?, away?}],
+Request nodes (`req:<n>`): attrs `text`, `msg` (message key), `at` (node it concerns), `src` (locator of the original message), `state` open | closed, `closed_by`
+  (first citing doc, or the landed sha via `close_by_landing`).
+
+json: {"schema": 1, "nodes": [{id, type, title?, kind?, status?, one_line?, doc?, line?, end?, bytes?, lines?, state?, away?, text?, msg?, at?, src?, closed_by?}],
        "edges": [{from, to, type, line?, rel?, state?, detail?, source?}], "findings": [str]}
   parent edges carry source = location | frontmatter | section | file; cites edges carry state + detail (docs_links.Row.detail).
 
-git_state(code, commits) / state_anomalies(g, gs): library calls for `docs_state.py`, no subcommand. Per node landed / review (+ branches) / gone from the recorded sha,
+git_state(code, commits) / state_anomalies(g, gs) / close_by_landing(g, gs): library calls for `docs_state.py`, no subcommand. Per node landed / review (+ branches) / gone from the recorded sha,
   plus worktrees, unpushed branches, merge / rebase / cherry-pick in progress (see their docstrings).
 
 path A B: shortest path over all edges, either direction; prints `A -type-> B` / `A <-type- B` steps.
@@ -62,15 +67,18 @@ from _project import (
     HEADING_DECOR,
     HEADING_HASHES,
     FIELD_RELATIONS,
+    LEDGER,
     MD_MENTION,
     PRIVATE,
     RELATION_RESERVED as RESERVED,
     RELATION_TYPE,
+    REQ_ID,
     SECTION_ID_BODY,
     SECTION_ID_END,
     STATE_LINE,
     frontmatter,
     prose,
+    read_ledger,
     state_problem,
 )
 from docs_drift import _docs
@@ -117,6 +125,17 @@ def _sections(lines: list[str]) -> list[tuple[str, int, int, int]]:
     return out
 
 
+def _owner(sections: list[tuple[str, int, int, int]], no: int) -> str | None:
+    """Id of the innermost id'd section around line `no` (a heading line is not inside its own section); None when there is none."""
+    around = [sec for sec in sections if sec[2] < no <= sec[3]]
+    return max(around, key=lambda sec: sec[2])[0] if around else None
+
+
+def state_line_no(lines: list[str], sections: list[tuple[str, int, int, int]], sid: str) -> int | None:
+    """1-based line of the first `State:` line of section `sid` (fenced blocks skipped), None when it has none; `docs_state.py rec` edits there."""
+    return next((no for no, line in _unfenced(lines) if STATE_LINE.match(line) and _owner(sections, no) == sid), None)
+
+
 def _marks(lines: list[str], sections: list[tuple[str, int, int, int]]) -> tuple[dict[str, str], dict[str | None, list[dict]], list[tuple[int, str]]]:
     """Item marks of one doc: (`State:` value per section id, `! AWAY` markers per section id (None = outside every id'd section), problems).
 
@@ -131,8 +150,7 @@ def _marks(lines: list[str], sections: list[tuple[str, int, int, int]]) -> tuple
         a = AWAY_MARK.search(line)
         if not (s or a):
             continue
-        around = [sec for sec in sections if sec[2] < no <= sec[3]]
-        sid = max(around, key=lambda sec: sec[2])[0] if around else None
+        sid = _owner(sections, no)
         if a:
             away.setdefault(sid, []).append({"date": a.group(1), "text": a.group(2), "line": no})
         if not s:
@@ -224,10 +242,24 @@ def build(states: bool = True, code_flag: str | None = None) -> Graph:
             g.node(f"{doc}#{sid}", "section", doc=doc, line=first, end=last, state=state.get(sid), away=away.get(sid))
             g.edge(f"{doc}#{sid}", doc, "parent", source="section")
 
+    for row in read_ledger(DOCS / LEDGER):  # manager requests: ledger `req` rows are their only home; open until a doc cites them or their commit lands (`close_by_landing`)
+        if row.get("t") == "req" and isinstance(row.get("id"), str) and row["id"] not in g.nodes:
+            at = row.get("at")
+            g.node(row["id"], "request", text=row.get("text"), msg=row.get("msg"), at=(lookup(g, at) or at) if at else None, src=row.get("src"), state="open")
+
     for doc, text in sorted(texts.items()):
         fields = frontmatter(text)
         body = prose(text.replace("\r\n", "\n"))
         for no, line in enumerate(body.split("\n"), 1):
+            if scalar(fields, "kind") != "archive":  # history: its citations neither close nor dangle (drift exempts archives the same way)
+                for n in dict.fromkeys(REQ_ID.findall(line)):
+                    rid = f"req:{n}"
+                    if rid not in g.nodes:
+                        g.findings.append(f"{doc}:{no}: cites `{rid}`: no such request in the ledger")
+                        continue
+                    g.edge(doc, rid, "cites", line=no)
+                    if g.nodes[rid]["state"] == "open":
+                        g.node(rid, "request", state="closed", closed_by=doc)
             for m in DOC_LINK.finditer(line):
                 target = resolve_doc(doc, m.group(1), known)
                 if target is None:
@@ -401,10 +433,20 @@ def state_anomalies(g: Graph, gs: dict) -> list[str]:
             if r["state"] == "landed" and (g.nodes.get(node, {}).get("state") or "").split(" ")[0] == "queued"]
 
 
+def close_by_landing(g: Graph, gs: dict) -> None:
+    """Request nodes still open whose recorded commit (a ledger `commit` row keyed `req:<n>`) is landed -> `closed`, `closed_by` = the sha. A commit on an unmerged branch closes nothing: `gs` carries it as `review`."""
+    for node, r in gs["nodes"].items():
+        n = g.nodes.get(node)
+        if n and n["type"] == "request" and n["state"] == "open" and r["state"] == "landed":
+            g.node(node, "request", state="closed", closed_by=r["sha"])
+
+
 # --- queries ------------------------------------------------------------------------------
 
-def find(g: Graph, name: str) -> str:
-    """NODE argument -> node id: id as printed (with or without `.agent/`), `docs/`-prefixed, a file path, or `doc#Section`."""
+def lookup(g: Graph, name: str) -> str | None:
+    """NODE argument -> node id: id as printed (with or without `.agent/`), `docs/`-prefixed, a file path, or `doc#Section`; None when no node matches."""
+    if name in g.nodes:
+        return name
     head, sep, frag = name.partition("#") if ".md#" in name else (name, "", "")
     cands = [head, head.removeprefix("docs/"), f"{PRIVATE}/{head.removeprefix('docs/')}"]
     p = Path(head)
@@ -421,7 +463,15 @@ def find(g: Graph, name: str) -> str:
         nid = f"{c}{sep}{frag}"
         if nid in g.nodes:
             return nid
-    raise SystemExit(f"no node `{name}` (a doc path, doc#Section, or a cited code path)")
+    return None
+
+
+def find(g: Graph, name: str) -> str:
+    """`lookup` for a command-line NODE: no match exits."""
+    nid = lookup(g, name)
+    if nid is None:
+        raise SystemExit(f"no node `{name}` (a doc path, doc#Section, or a cited code path)")
+    return nid
 
 
 def short(g: Graph, nid: str) -> str:
@@ -492,7 +542,7 @@ def around(g: Graph, nid: str, depth: int) -> list[str]:
                 for e in edges:
                     other = e["to"] if direction == "out" else e["from"]
                     at = f" L{e['line']}" if e.get("line") else ""
-                    if e["type"] == "cites" and here == nid:  # the node's own code status; a doc cited from code nowhere
+                    if e["type"] == "cites" and here == nid and g.nodes[e["to"]]["type"] != "request":  # the node's own code status; a doc cited from code nowhere
                         if ("code", other) not in printed:
                             printed.add(("code", other))
                             lines.append(f"code {e.get('state') or '?'} {s(other)}{at}{_state_tail(e)}")

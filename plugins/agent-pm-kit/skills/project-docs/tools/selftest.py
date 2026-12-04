@@ -24,10 +24,12 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
+from datetime import date
 from pathlib import Path
 
 from _project import NOTES, PRIVATE, brief_nodes, private_refs
@@ -1134,6 +1136,163 @@ def git_state_leg(tmp: Path) -> None:
         "no default branch (origin/HEAD, main, master all absent): landing not judged"], str(gs))
 
 
+def docs_request_leg(tmp: Path) -> None:
+    """G3h gate: `docs_state.py rec` / `adopt` and the request nodes of `docs_graph.build` in a temp code repo -- the Q8 example, refusals leave every file byte-identical, the lock, atomic write order, closure by citation / landing, implementer anomaly."""
+    print("\nrec: requests, State lines, commits, ledger lock, request nodes")
+    root = tmp / "req-proj"
+    topic = root / "docs" / PRIVATE / "plan" / "topic"
+    topic.mkdir(parents=True)
+    (root / "pyproject.toml").write_text('[project]\nname = "demo"\n', encoding="utf-8")
+    for cmd in (["git", "init", "-q", "-b", "main", "."], ["git", "config", "user.email", "t@example.com"], ["git", "config", "user.name", "t"]):
+        run(cmd, root, check=True)
+
+    def commit(name: str) -> str:
+        (root / name).write_text(name, encoding="utf-8")
+        run(["git", "add", name], root, check=True)
+        run(["git", "commit", "-qm", name], root, check=True)
+        return run(["git", "rev-parse", "HEAD"], root, check=True).stdout.strip()
+
+    main_sha = commit("base")
+    run(["git", "checkout", "-qb", "feat"], root, check=True)
+    feat_sha = commit("feat")
+    run(["git", "checkout", "-q", "main"], root, check=True)
+    plan = topic / "p.md"
+    plan.write_text("# Plan\n\n## S1 First\ntext one\n\n## S2 Second\nState: queued\n\ntext two\n\n## S3 Third\nState: queued\nbody three\n\n"
+                    "## D6 Decision\nbody six\n\n## P0 Probe\ntail\n", encoding="utf-8")
+    P = "plan/topic/p.md"
+    N = f"{PRIVATE}/{P}"  # graph id
+    ledger = root / "docs" / PRIVATE / "data" / "ledger.jsonl"
+
+    def rec(payload: object) -> subprocess.CompletedProcess:
+        return subprocess.run(["uv", "run", str(TOOLS / "docs_state.py"), "rec"], cwd=root, input=json.dumps(payload), capture_output=True, text=True)
+
+    def snapshot() -> dict[str, bytes]:
+        return {str(f.relative_to(root)): f.read_bytes() for f in (root / "docs").rglob("*") if f.is_file()}
+
+    def rows() -> list[dict]:
+        return [json.loads(ln) for ln in ledger.read_text(encoding="utf-8").splitlines()] if ledger.exists() else []
+
+    def py(code: str, stdin: str = "") -> subprocess.CompletedProcess:
+        """Code run in the project's cwd with the tools importable: docs_links binds ROOT at import, one project per process."""
+        return subprocess.run([sys.executable, "-c", f"import sys; sys.path.insert(0, {str(TOOLS)!r})\n{code}"], cwd=root, input=stdin, capture_output=True, text=True)
+
+    # --- adopt gate
+    before = snapshot()
+    p = rec({"msgs": {"a1b2c3d4.m1": None}})
+    check("rec before adopt -> exit 2, nothing written", p.returncode == 2 and "not adopted" in p.stderr and snapshot() == before, p.stderr)
+    p = tool("docs_state.py", "adopt", cwd=root)
+    check("adopt writes one `adopt` row", p.returncode == 0 and [{k: v for k, v in r.items() if k != "ts"} for r in rows()] == [{"t": "adopt"}], p.stdout + p.stderr)
+    p = tool("docs_state.py", "adopt", cwd=root)
+    check("second adopt changes nothing", p.returncode == 0 and p.stdout.startswith("already adopted") and len(rows()) == 1, p.stdout + p.stderr)
+
+    # --- the Q8 example: requests (closed with a record / open attached), ack, State insert / replace / delete, commit by sha prefix
+    today = date.today().isoformat()
+    p = rec({"msgs": {"a1b2c3d4.m7": [{"text": "keep manual compaction", "at": f"{P}#D6", "record": "O3: manual compaction stays; no Now write first"},
+                                      {"text": "probe the Stop payload", "at": f"{P}#P0"}],
+                      "a1b2c3d4.m8": None},
+             "state": {f"{P}#S1": "ask which option?", f"{P}#S2": "held P0", f"{P}#S3": None},
+             "commits": {f"{P}#S1": main_sha[:7]}})
+    check("rec: output lines", p.returncode == 0 and p.stdout.splitlines() == [
+        f'+ req:1 a1b2c3d4.m7 "keep manual compaction" -> {P}#D6 closed',
+        f'+ req:2 a1b2c3d4.m7 "probe the Stop payload" open @{P}#P0',
+        "= a1b2c3d4.m8 null",
+        f"~ {P}#S1 State: (none) -> ask which option?",
+        f"~ {P}#S2 State: queued -> held P0",
+        f"- {P}#S3 State: queued",
+        f"> {P}#S1 {main_sha[:7]} landed",
+        "open requests: 1 (docs_state.py show --filter request)"], p.stdout + p.stderr)
+    got = rows()
+    check("rec: ledger rows (ts dropped; sha prefix stored full)", all(re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z", r.pop("ts")) for r in got) and got[1:] == [
+        {"t": "req", "id": "req:1", "session": "a1b2c3d4", "msg": "a1b2c3d4.m7", "text": "keep manual compaction", "at": f"{N}#D6"},
+        {"t": "req", "id": "req:2", "session": "a1b2c3d4", "msg": "a1b2c3d4.m7", "text": "probe the Stop payload", "at": f"{N}#P0"},
+        {"t": "msg", "key": "a1b2c3d4.m7", "session": "a1b2c3d4", "reqs": ["req:1", "req:2"]},
+        {"t": "msg", "key": "a1b2c3d4.m8", "session": "a1b2c3d4", "reqs": None},
+        {"t": "commit", "node": f"{N}#S1", "sha": main_sha, "session": "a1b2c3d4"}] and len(main_sha) == 40, str(got))
+    check("rec: doc lines (State inserted / replaced / deleted, record appended as the section's last line)", plan.read_text(encoding="utf-8") == (
+        "# Plan\n\n## S1 First\nState: ask which option?\n\ntext one\n\n## S2 Second\nState: held P0\n\ntext two\n\n## S3 Third\nbody three\n\n"
+        f"## D6 Decision\nbody six\n- {today} [user] O3: manual compaction stays; no Now write first (req:1)\n\n## P0 Probe\ntail\n"))
+
+    # --- request nodes, req: cites edges, unknown id
+    (topic / "q.md").write_text("# Q\n\nCites req:77 and `req:88` here.\n\n```\nreq:99\n```\n", encoding="utf-8")
+    (topic / "old.md").write_text("---\nkind: archive\n---\n# Old\n\nreq:55\n", encoding="utf-8")
+    g = json.loads(tool("docs_graph.py", "json", cwd=root).stdout)
+    nodes = {n["id"]: n for n in g["nodes"]}
+    check("graph: request nodes carry text / msg / at / state / closed_by", {k: v for k, v in nodes.items() if k.startswith("req:")} == {
+        "req:1": {"id": "req:1", "type": "request", "text": "keep manual compaction", "msg": "a1b2c3d4.m7", "at": f"{N}#D6", "state": "closed", "closed_by": N},
+        "req:2": {"id": "req:2", "type": "request", "text": "probe the Stop payload", "msg": "a1b2c3d4.m7", "at": f"{N}#P0", "state": "open"}}, str(nodes))
+    cites = [(e["from"], e["to"], e["line"]) for e in g["edges"] if e["to"].startswith("req:")]
+    check("graph: `req:` cites edge from the citing doc, with its line", cites == [(N, "req:1", 18)], str(cites))
+    check("graph: unknown id -> one finding; code span, fence and archive doc ignored", [f for f in g["findings"] if "req:" in f] == [
+        f"{PRIVATE}/plan/topic/q.md:3: cites `req:77`: no such request in the ledger"], str(g["findings"]))
+    p = tool("docs_graph.py", "around", "req:1", cwd=root)
+    check("around a request node: kind column and the citing doc", p.stdout.splitlines()[0] == "node req:1 request" and f"1 in cites {P} L18" in p.stdout, p.stdout + p.stderr)
+    (topic / "q.md").unlink()
+    (topic / "old.md").unlink()
+
+    # --- refusals: exit 2 and every file byte-identical, though the payload also holds a valid request
+    good = {"a1b2c3d4.m30": [{"text": "valid part"}]}
+    for name, payload in (
+            ("invalid State value", {"msgs": good, "state": {f"{P}#S2": "waiting"}}),
+            ("unknown `at`", {"msgs": {"a1b2c3d4.m30": [{"text": "x", "at": f"{P}#Z9"}]}}),
+            ("unknown `commits` node", {"msgs": good, "commits": {f"{P}#Z9": main_sha}}),
+            ("unresolvable sha", {"msgs": good, "commits": {f"{P}#S1": "deadbeef"}}),
+            ("re-recorded key", {"msgs": {"a1b2c3d4.m7": None}}),
+            ("malformed key", {"msgs": {"m7": None}})):
+        before = snapshot()
+        p = rec(payload)
+        check(f"refused: {name} -> exit 2, files byte-identical", p.returncode == 2 and p.stderr.startswith("refused:") and snapshot() == before, f"rc={p.returncode} {p.stderr}")
+
+    # --- the latest commit row per node wins; an unmerged branch is `review`
+    p = rec({"commits": {f"{P}#S1": feat_sha[:7]}})
+    check("second commits entry for a node wins; branch not on main -> review + branch", p.returncode == 0 and p.stdout.splitlines()[0] == f"> {P}#S1 {feat_sha[:7]} review feat", p.stdout + p.stderr)
+    check("ledger reader: commit_pairs keeps the latest row", py("import docs_state, json\nfrom docs_links import DOCS\nfrom _project import LEDGER, read_ledger\n"
+                                                              "print(json.dumps(docs_state.commit_pairs(read_ledger(DOCS / LEDGER))))").stdout.strip() == json.dumps({f"{N}#S1": feat_sha}))
+
+    # --- os.replace raises: ledger first, so the request exists and stays open; the doc is untouched
+    before_doc = plan.read_bytes()
+    boom = ("import os, json, sys, docs_state\n"
+            "def boom(*a, **k): raise OSError('disk gone')\n"
+            "os.replace = boom\n"
+            "docs_state.record(json.loads(sys.stdin.read()))\n")
+    p = py(boom, json.dumps({"msgs": {"a1b2c3d4.m9": [{"text": "lost write", "at": f"{P}#D6", "record": "never lands"}]}}))
+    g = json.loads(tool("docs_graph.py", "json", cwd=root).stdout)
+    req3 = next((n for n in g["nodes"] if n["id"] == "req:3"), {})
+    check("os.replace raises -> ledger row present, doc unchanged, request open, no temp file left",
+          p.returncode != 0 and "disk gone" in p.stderr and plan.read_bytes() == before_doc and req3.get("text") == "lost write" and req3.get("state") == "open"
+          and not list(topic.glob(".*.tmp")), f"{p.stderr} {req3}")
+
+    # --- concurrent rec: ids allocated under the lock
+    procs = [subprocess.Popen(["uv", "run", str(TOOLS / "docs_state.py"), "rec"], cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for _ in range(4)]
+    for i, pr in enumerate(procs):
+        pr.stdin.write(json.dumps({"msgs": {f"a1b2c3d4.m4{i}": [{"text": f"concurrent {i}"}]}}))
+        pr.stdin.close()
+    done = [(pr.wait(), pr.stderr.read()) for pr in procs]
+    ids = sorted(r["id"] for r in rows() if r.get("t") == "req" and r["text"].startswith("concurrent"))
+    check("four concurrent rec -> four distinct ids, next after the highest", all(rc == 0 for rc, _ in done) and ids == ["req:4", "req:5", "req:6", "req:7"], f"{done} {ids}")
+
+    # --- closure: a commit row for req:<n> on main closes it, on an unmerged branch it stays open (review); an implementer report with no commit row is an anomaly
+    ledger_rows = [{"t": "dispatch", "id": "agent-impl", "role": "implementer", "nodes": [f"{P}#S2", "src/x.py"], "task": "t"}, {"t": "report", "id": "agent-impl", "status": "completed"},
+                   {"t": "dispatch", "id": "agent-res", "role": "researcher", "nodes": [f"{P}#S3"], "task": "t"}, {"t": "report", "id": "agent-res", "status": "completed"}]
+    with open(ledger, "a", encoding="utf-8") as f:
+        f.write("".join(json.dumps(r) + "\n" for r in ledger_rows))
+    join = ("import docs_graph as dg, docs_state as ds, json\n"
+            "from docs_links import DOCS, ROOT\nfrom _project import LEDGER, code_root, read_ledger\n"
+            "rows = read_ledger(DOCS / LEDGER)\ng = dg.build(states=False)\n"
+            "gs = dg.git_state(code_root(ROOT, None), ds.commit_pairs(rows))\ndg.close_by_landing(g, gs)\n"
+            "print(json.dumps({'req': {k: [n['state'], n.get('closed_by')] for k, n in g.nodes.items() if n['type'] == 'request'},\n"
+            "                  'review': {k: v['branches'] for k, v in gs['nodes'].items() if v['state'] == 'review'}, 'anomalies': ds.ledger_anomalies(g, rows)}))\n")
+    first = json.loads(py(join).stdout)
+    check("implementer report without a commit row -> anomaly; researcher report -> none", first["anomalies"] == [f"{N}#S2: implementer report agent-impl has no recorded commit"], str(first))
+    p = rec({"commits": {"req:2": main_sha[:7], "req:3": feat_sha[:7], f"{N}#S2": main_sha[:7]}})
+    check("rec commits for requests: landed / review lines, open count, no anomaly line", p.returncode == 0 and p.stdout.splitlines() == [
+        f"> req:2 {main_sha[:7]} landed", f"> req:3 {feat_sha[:7]} review feat", f"> {P}#S2 {main_sha[:7]} landed",
+        "open requests: 5 (docs_state.py show --filter request)"], p.stdout + p.stderr)
+    after = json.loads(py(join).stdout)
+    check("request closed by citation (req:1) or by a landed commit (req:2); an unmerged branch leaves it open (req:3, review on feat)",
+          after["req"]["req:1"] == ["closed", N] and after["req"]["req:2"] == ["closed", main_sha] and after["req"]["req:3"] == ["open", None]
+          and after["review"] == {f"{N}#S1": ["feat"], "req:3": ["feat"]} and after["anomalies"] == [], str(after))
+
+
 def docs_drift_leak_leg(tmp: Path) -> None:
     """leak: a public doc citing docs/.agent/ by link, backticked path or private-only section id; never the reverse. visibility: the private half reachable by git."""
     print("\ndocs_drift: leak and visibility")
@@ -1474,6 +1633,7 @@ def main() -> int:
         docs_graph_leg(tmp)
         docs_state_leg(tmp)
         git_state_leg(tmp)
+        docs_request_leg(tmp)
         docs_drift_leak_leg(tmp)
         repo_root_leg(tmp)
         docs_readme_leg(tmp)
