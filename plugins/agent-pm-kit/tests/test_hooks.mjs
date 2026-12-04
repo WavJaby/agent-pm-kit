@@ -271,7 +271,7 @@ test("hooks.json: no duplicate keys; exec form; the (event, matcher, script, arg
     ["UserPromptSubmit", null, "pace.mjs", ["prompt"]],
     ["PostToolUse", null, "pace.mjs", ["tool"]],
     ["PostToolUse", "Read", "notes-context.mjs", []],
-    ["PreToolUse", "Edit|Write", "notes-context.mjs", []],
+    ["PreToolUse", "Edit|Write|MultiEdit", "notes-context.mjs", []],
     ["Stop", null, "notes-stop.mjs", []],
     ["Stop", null, "last-stop.mjs", []],
     ["Stop", null, "docs-snap.mjs", []],
@@ -298,7 +298,7 @@ function notesFixture(h) {
   h.write("code/wt/land/src/Canary.java", "class Canary {}");
   return f;
 }
-const notesRun = (h, file, cwd, event = "PostToolUse") => h.run(NOTES, [], { input: { session_id: SID, cwd, hook_event_name: event, tool_input: { file_path: file } } });
+const notesRun = (h, file, cwd, event = "PostToolUse", tool = undefined) => h.run(NOTES, [], { input: { session_id: SID, cwd, hook_event_name: event, tool_name: tool, tool_input: { file_path: file } } });
 const notesLog = (f) => rows(path.join(f.proj, "docs", ".agent", "hidden-note", ".hook-log"));
 
 test("notes-context: a code-root file and its worktree file both get the @code/ note; rows hit, with their checkouts", () => withHome((h) => {
@@ -316,7 +316,22 @@ test("notes-context: a code-root file and its worktree file both get the @code/ 
   assert.match(a.checkout, /code\/repo$/);
   assert.match(b.checkout, /code\/wt\/land$/);
   assert.deepEqual([a.file, a.session, a.event], [repoFile, SID, "PostToolUse"]);
-  assert.deepEqual(Object.keys(a), ["time", "session", "event", "file", "checkout", "outcome"]);
+  assert.deepEqual(Object.keys(a), ["time", "session", "event", "tool", "file", "checkout", "outcome"]);
+}));
+
+// The row names the tool, so notes-stop can tell this session's edits from its reads (S8). A Read row carries Read; a call with no tool name carries null.
+test("notes-context: the log row carries the tool name: Edit, Write and MultiEdit rows for their targets, Read for a read, null without one", () => withHome((h) => {
+  const f = notesFixture(h);
+  h.write(INDEX, { "@code/src/Canary.java": { "Canary.run": `${CANARY}: tool` } });
+  const repoFile = path.join(f.repo, "src", "Canary.java");
+  notesRun(h, repoFile, f.proj, "PreToolUse", "Edit");
+  notesRun(h, repoFile, f.proj, "PreToolUse", "Write");
+  notesRun(h, repoFile, f.proj, "PreToolUse", "MultiEdit");
+  notesRun(h, repoFile, f.proj, "PostToolUse", "Read");
+  notesRun(h, repoFile, f.proj, "PostToolUse");
+  assert.deepEqual(notesLog(f).map((r) => [r.event, r.tool, r.session]), [
+    ["PreToolUse", "Edit", SID], ["PreToolUse", "Write", SID], ["PreToolUse", "MultiEdit", SID], ["PostToolUse", "Read", SID], ["PostToolUse", null, SID],
+  ]);
 }));
 
 test("notes-context: a project's own file keeps its project-relative key, with .code-root or without git; cwd missing -> the file's own project", () => withHome((h) => {

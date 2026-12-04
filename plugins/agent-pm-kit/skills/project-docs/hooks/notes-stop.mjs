@@ -23,7 +23,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runTool } from "../../../lib/run-tool.mjs"; // uv from tools.json or PATH, the one way node starts a Python tool
 import { PM, role } from "../../../hooks/sticky.mjs"; // PM | Worker: the opt-in offer is the PM's
-import { DOCS_TABLE, docsPaths, projectRoot, SOURCE_SUFFIXES, stateRoot } from "../../../lib/paths.mjs";
+import { CODE_KEY, DOCS_TABLE, docsPaths, indexKey, keyPath, projectRoot, SOURCE_SUFFIXES, stateRoot } from "../../../lib/paths.mjs";
 import { hookError } from "../../../lib/hook-errors.mjs";
 import { findHandoff, nowSection } from "../../../hooks/handoff-state.mjs"; // own identity: `Owner:` line in HANDOFF ## Now
 
@@ -182,26 +182,73 @@ function codeFiles(root) {
   return rel.filter((p) => SOURCE_SUFFIXES.some((s) => p.endsWith(s)) && keptParts(p.split("/").slice(0, -1)));
 }
 
+// Project files: the full sweep, as before. A byte-level test: notes.py decides what is really a marker.
+function hasMarker(abs) {
+  try {
+    return readFileSync(abs, "utf8").includes("@@");
+  } catch {
+    return false; // --cached lists a file deleted in the work tree
+  }
+}
+
 function markedFiles(root) {
-  return codeFiles(root).filter((p) => {
+  return codeFiles(root).filter((p) => hasMarker(join(root, p)));
+}
+
+// Code-root files (P-c): never swept. A walk of a code root is a UNC walk (841 files ~11 s, A§1), and the only code-root markers this session can have
+// written sit in its own Edit/Write targets, which the outcome log names. Both log generations: a rotation can split one session's rows.
+const EDIT_TOOLS = new Set(["Edit", "Write", "MultiEdit"]);
+function sessionEdits(root, sid) {
+  const files = new Set();
+  for (const name of [".hook-log.1", ".hook-log"]) {
+    let text;
     try {
-      return readFileSync(join(root, p), "utf8").includes("@@");
+      text = readFileSync(join(docsPaths(root).notes, name), "utf8");
     } catch {
-      return false; // --cached lists a file deleted in the work tree
+      continue;
     }
-  });
+    for (const line of text.split("\n")) {
+      if (!line.includes(sid)) continue; // one substring test before the parse: most rows belong to other sessions
+      let row;
+      try {
+        row = JSON.parse(line);
+      } catch {
+        continue; // a torn line from a concurrent append
+      }
+      if (row.session === sid && EDIT_TOOLS.has(row.tool)) files.add(row.file);
+    }
+  }
+  return files;
+}
+
+// One `@code/<rel>` label per notes key that holds a marker (a worktree copy and the primary share their key). Files outside the code root are the sweep's.
+function markedCodeFiles(root, sid) {
+  if (!sid) return [];
+  const keys = new Set();
+  for (const file of sessionEdits(root, sid)) {
+    let m;
+    try {
+      m = indexKey(root, file);
+    } catch (e) {
+      hookError("notes-stop.code", e); // one unreadable gitdir costs this file, not the sweep
+      continue;
+    }
+    if (typeof m === "object" && m.key.startsWith(CODE_KEY) && hasMarker(file)) keys.add(m.key);
+  }
+  return [...keys];
 }
 
 // Could any note be stale? Answered from the file-level digests alone, so the common case
 // costs a few file reads instead of starting Python. Only a file whose bytes moved is worth
 // the precise per-symbol comparison, and only annotated files are looked at at all.
+// Keys resolve through keyPath, so a `@code/` entry reads the code-root file it names. Before, it read a path that never exists and always said "moved".
 function annotatedFilesMoved(root) {
   const p = docsPaths(root).notesHashes;
   if (!existsSync(p)) return false;
   const { files = {} } = JSON.parse(readFileSync(p, "utf8"));
-  return Object.entries(files).some(([rel, digest]) => {
-    const abs = join(root, rel);
-    if (!existsSync(abs)) return true;
+  return Object.entries(files).some(([key, digest]) => {
+    const abs = keyPath(root, key);
+    if (abs === null || !existsSync(abs)) return true; // no code root, or the file is gone: notes.py says which
     return createHash("sha1").update(readFileSync(abs)).digest("hex").slice(0, 16) !== digest;
   });
 }
@@ -267,14 +314,15 @@ function notesCheck(root, ev, ctx) {
     }
   }
 
-  // Pending markers: a plain substring sweep, no `uv`, no write. Never blocks.
-  const marked = markedFiles(root);
+  // Pending markers: a plain substring sweep, no `uv`, no write. Never blocks. Project files: the full sweep; code-root files: this session's edits only.
+  const marked = [...new Set([...markedFiles(root), ...markedCodeFiles(root, ev?.session_id)])];
   if (!marked.length) return gateCheck(root);
   const shown = marked.slice(0, 3).join(", ");
+  const worktree = marked.some((m) => m.startsWith(CODE_KEY)) ? " A code-root file in a worktree: `--checkout <worktree>`." : "";
   return say(`project-docs: ${marked.length} file(s) carry unextracted \`@@\` notes `
            + `(${shown}${marked.length > 3 ? `, +${marked.length - 3}` : ""}). `
            + "They are still readable in the source. Run `notes.py extract --write` at a "
-           + "stopping point -- before a commit or a compact.");
+           + "stopping point -- before a commit or a compact." + worktree);
 }
 
 // The corpus can only change when a file does, so a Stop after a pure code turn must not pay

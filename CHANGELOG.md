@@ -10,6 +10,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - project-docs `docs_graph.py`: the corpus as one graph -- docs, section ids and cited code as nodes; links, doc mentions, code citations (with their `docs_links` state), frontmatter `relations:` / `superseded_by` / `derived_from` and hierarchy (directory `README.md` parents its docs, frontmatter `parent:` overrides) as edges. `around NODE [--depth N]` prints parent chain, children, neighbours and code status one line each; `path A B`; `json`. Bad edges never stop the load: `docs_drift.py --only graph` lists them.
 - project-docs `notes.py query --all` lists every note in the tree.
 - project-docs hidden notes: each Read/Edit of a source file appends one outcome row (`hit`, `no-notes`, `no-index`, `unmapped`, `truncated`, `error:<where>`) to `docs/.agent/hidden-note/.hook-log` (one rotation at 1 MB); injected text is capped at 9,500 chars, and the cut symbols are listed.
+- project-docs hidden notes, Stop: a code-root file is checked for unextracted `@@` markers only when this session's Edit / Write / MultiEdit named it (the outcome log's `tool` field); the project tree keeps its full sweep. `@code/` entries of `.notes-hashes.json` resolve through the code root, so an unchanged annotated file no longer starts `notes.py stale`. `MultiEdit` joins the PreToolUse matcher.
 
 ### Changed
 - Frontmatter `part_of` renamed `parent` (no corpus used it); `relations` is the one list field.

@@ -198,6 +198,7 @@ function codeRootOf(base) {
 }
 
 const relOf = (f, d) => f.slice(d.endsWith("/") ? d.length : d.length + 1); // canonical f below canonical dir d
+export const CODE_KEY = "@code/"; // notes-key prefix of a file in the code root (Python: _project.CODE_PREFIX without the slash)
 
 export function codeKey(project, file) {
   if (!SOURCE_SUFFIXES.some((x) => String(file).endsWith(x))) return "not-a-source";
@@ -225,11 +226,20 @@ export function indexKey(project, file) {
   const f = canonPath(absolute(base, String(file)));
   const found = codeKey(base, f);
   if (found === "unreadable-gitdir") return found;
-  if (typeof found === "object") return { key: codeRootOf(base) !== base && found.checkout !== base ? `@code/${found.rel}` : found.rel, checkout: found.checkout };
+  if (typeof found === "object") return { key: codeRootOf(base) !== base && found.checkout !== base ? `${CODE_KEY}${found.rel}` : found.rel, checkout: found.checkout };
   const checkout = nearestCheckout(f, under(f, base) ? base : null);
   const own = commonDir(base);
   if (checkout !== null && own !== null && commonDir(checkout) === own) return { key: relOf(f, checkout), checkout };
   return under(f, base) ? { key: relOf(f, base), checkout: base } : "unmapped";
+}
+
+// Inverse of indexKey: the path a notes key names (`@code/<rel>` under the code root, else under the project). null: a code key with no code root.
+// JS only: notes.py resolves keys through its registry, and the Stop hook cannot import it.
+export function keyPath(project, key) {
+  const base = canonPath(project);
+  if (!key.startsWith(CODE_KEY)) return path.join(base, key);
+  const root = codeRootOf(base);
+  return root === null ? null : path.join(root, key.slice(CODE_KEY.length));
 }
 
 // --- which project's notes a source file gets (the hook's pick; projectRoot stays as it is: the drift and snap hooks still read a worktree as no corpus) ---
