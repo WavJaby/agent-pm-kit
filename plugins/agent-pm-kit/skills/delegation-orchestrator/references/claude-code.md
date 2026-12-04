@@ -1,11 +1,11 @@
 # Binding: Claude Code
 
-Load when the session has no T3 Code tools. One section per concept of `SKILL.md` §11; the rule lives there, the calls here. Each call below is in the Claude Code docs (code.claude.com) or the tool's own description; a call marked "if available" is not, and is used only after the tool list or `claude --help` shows it.
+Load when the session has no T3 Code tools. Calls per `SKILL.md` §11 concept. A call marked "if available" is undocumented: use it only after the tool list or `claude --help` shows it.
 
 Cannot: a worker on another provider; compacting the PM's own context; changing the PM's own effort mid-session; injecting a wake from outside the session (the `keepalive` job needs a `t3` CLI).
 
 ## Start a worker
-`Agent` with `model` (an alias: `haiku`, `sonnet`, `opus`), `effort` (`low` .. `max`), `isolation: "worktree"` for a repo-writing role (the worktree branches from the default branch; one with no changes is removed). It runs in the background; its report arrives as a completion notification in a later turn. Stop one no longer needed with `TaskStop`.
+`Agent` with `model` (an alias: `haiku`, `sonnet`, `opus`), `effort` (`low` .. `max`), `isolation: "worktree"` for a repo-writing role (the worktree branches from the default branch; one with no changes is removed). It runs in the background; its report arrives as a completion notification. Stop one no longer needed with `TaskStop`.
 
 ## Start a worker on another provider
 Cannot. Route the slice to a Claude model by §3 and say so in the reply.
