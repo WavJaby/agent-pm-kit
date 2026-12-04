@@ -1,44 +1,31 @@
 # Where a fact goes, and how to retire one
 
-Paths are under `docs/.agent/` (the private corpus) unless written `docs/`.
-
-## Where a fact goes
-
-Boundary tests, in order -- the first that answers decides:
-
-- Would it stop being true if one symbol were deleted? -> hidden note on that symbol.
-- Does it tell the *next* action? -> `HANDOFF.md`.
-- Is it a decision or finding that will still be true next month? -> `memory/`.
-- Is it work that is *not* going to happen now? -> `report/`.
-- Does it constrain how any future turn works? -> the project's `CLAUDE.md`.
-
-A fact that seems to fit two is usually two facts: the conclusion (`memory/`) and the next step it implies (`HANDOFF.md`).
+Paths are under `docs/.agent/` (the private corpus) unless written `docs/`. The boundary tests are in SKILL.md, "Where a fact goes". A fact that seems to fit two is usually two facts: the conclusion (`memory/`) and the next step it implies (`HANDOFF.md`).
 
 - `HANDOFF.md` -- current mainline only: accepted evidence, open decisions, the exact next step. Highest churn; a superseded stop point is **deleted** once its durable conclusion has moved to `memory/`. Growth-only means it's being used as a log.
-- `memory/M<n>.md` -- one durable decision, reusable finding, rejected approach or trap per entry -- see "One entry, more than one fact" below for when an entry holds more than one. Append-mostly. Historical paths/versions/timings are *what was true then*, never quoted as current.
-  - ! **fails at extraction, not at writing.** A measurement is qualified in the working set ("on this host", "pre-refactor build") -- extraction copies the conclusion and drops the scope, then the working set is deleted and the validity window is gone.
-  - ⇒ **an extracted measurement restates its own date/host/build in the entry**, not a reference back. `report/` doesn't have this defect (its `**Found <date>**` header covers it); `memory/` has no equivalent, so **put the qualifier in the first sentence**.
+- `memory/M<n>.md` -- one durable decision, reusable finding, rejected approach or trap per entry (more than one: below). Append-mostly. Historical paths/versions/timings are *what was true then*, never quoted as current.
+  - ! **fails at extraction, not at writing**: extraction copies a measurement's conclusion and drops its scope ("on this host", "pre-refactor build"); then the working set is deleted. ⇒ **an extracted measurement restates its own date/host/build in the first sentence of the entry**, not a reference back (`report/` has its `**Found <date>**` header).
 - `report/R<n>.md` -- one finding per file, mid-task and too large for the active goal: measurement, mechanism, what the plan covers, recommendation with timing. **Nothing here is scheduled** -- once scheduled it moves to its own working set and leaves a pointer. Not a backlog: superseded + uncited -> deleted; superseded + cited -> retired in place. Each entry states what would retire it.
-- `plan/<topic>/` -- one directory per plan. `plan/README.md` is the **only** home for status (`planning`/`progress`/`done`) -- status never appears in a path, since it changes and a path encoding it forces a breaking rename.
+- `plan/<topic>/` -- one directory per plan. `plan/README.md` is the **only** home for status (`planning`/`progress`/`done`); status never appears in a path.
 
 ## One entry, more than one fact
 
-The boundary test above answers *whether* something belongs in `memory/`; it says nothing about *how many files*. Splitting by mechanism instead of by reader produces exactly the fragmentation the id scheme exists to prevent: two files that are never read apart, cross-linking each other, existing only because two different mechanisms happened to surface in the same investigation.
+Split by reader, not by mechanism: two files never read apart, cross-linking each other, are the fragmentation the id scheme exists to prevent.
 
-**Find the candidate before testing it.** `docs/.agent/memory/README.md`'s generated index is every entry's `one_line` in one table -- scan that, not the files, for anything topically adjacent to the new fact. That table is the whole candidate set; nothing else in the corpus is cheap enough to scan first. No candidate -> new file, no test needed. A candidate -> run the fold test below on it.
+**Find the candidate first**: scan `docs/.agent/memory/README.md`'s generated index (every entry's `one_line` in one table) for anything topically adjacent. No candidate -> new file. A candidate -> fold test:
 
-**The `one_line` field is the test, not just a label for one.** It isn't frozen at creation -- it's a declared field, not a derived one (see the frontmatter rules), so it stays in sync with the file's current scope the same way any hand-written field does. When a new fact looks like it belongs beside an existing entry, don't reason about it in the abstract -- try to rewrite that entry's `one_line` to cover both:
+**Try to rewrite that entry's `one_line` to cover both** (`one_line` is a declared field, kept in sync with the file's scope):
 
-- Still <=15 words, still one thesis (no bare "and" stapling two unrelated conclusions together) -> it passes. Merge: add a `##` subsection to the existing file, no new id, and commit the rewritten `one_line`.
-- Doesn't fit without breaking the cap, or only fits by joining two conclusions nobody would cite as one idea -> it fails on its own. That failure *is* the signal to open a new file -- not a separate judgment call.
+- Still <=15 words, still one thesis (no bare "and" stapling two unrelated conclusions) -> merge: add a `##` subsection to the existing file, no new id, commit the rewritten `one_line`.
+- Doesn't fit the cap, or only by joining two conclusions nobody would cite as one idea -> new file.
 
-`docs_frontmatter.py` already enforces the 15-word ceiling, so this is the existing gate doing double duty as the dry run, not a new mechanism. An entry earns its id at the level a reader would cite it: "two Windows path-restore traps on this project's cache trees" (`M78`) is one citable idea told through two mechanisms, folded into one `one_line` on the second fact's arrival. A `one_line` that keeps holding as one sentence across several folds is doing its job; the day it can't is the entry telling you it drifted from one idea into a grab-bag -- split the *last* fact folded in back out, not an arbitrary one.
+An entry earns its id at the level a reader would cite it: "two Windows path-restore traps on this project's cache trees" (`M78`) is one citable idea told through two mechanisms. The day a `one_line` can't hold as one sentence, split the *last* fact folded in back out.
 
 ## Retiring a claim: mark it where it is claimed
 
-A superseded claim is the corpus's characteristic defect, and retrieval does not fix it: the document is found perfectly and is wrong when read alone. Recording the retraction only in the document that *does* the retracting leaves every stating document intact and quotable.
+Retrieval does not fix a superseded claim: the document is found and is wrong when read alone. A retraction recorded only in the retracting document leaves every stating document quotable.
 
-**The marker goes inline, at the claim, not in frontmatter** -- status is per claim, and one file routinely has a retired half and a live half. Three markers, fixed prefixes so a plain string search finds every one (`! SUPERSEDED <date> by <id>` -- the claim was true and a later decision replaced it; follow it with the current rule or the pointer; use `! RETRACTED` when the claim was wrong):
+**The marker goes inline, at the claim, not in frontmatter** -- status is per claim; one file often has a retired half and a live half. Fixed prefixes, so a plain string search finds every one: `! SUPERSEDED <date> by <id>` (true then, a later decision replaced it; follow with the current rule or the pointer), `! RETRACTED` (the claim was wrong), `! UNKNOWN` (known bad, no established replacement):
 
 ```markdown
 ! RETRACTED <date> -- "aggregate latency declines monotonically 2->16".
@@ -50,16 +37,12 @@ A superseded claim is the corpus's characteristic defect, and retrieval does not
   re-measurement on the current build. Do not quote either number.
 ```
 
-Each line earns its place:
-
-- `Valid:` -- the claim's own validity window; true then, so this is expiry, not error, and the reason a reader shouldn't discard the whole file.
+- `Valid:` -- the claim's own validity window (expiry, not error).
 - `Superseded by:` -- the reader's next step.
-- `Checked:` -- **the load-bearing one**: a retraction isn't finished until every document that reasoned *from* the claim has been visited and marked. Without it, nobody can tell a completed closure from an abandoned one.
+- `Checked:` -- **load-bearing**: a retraction is finished only when every document that reasoned *from* the claim has been visited and marked; without it a completed closure looks like an abandoned one.
 
-`! UNKNOWN` exists because the alternative is worse. A value known bad with no established replacement otherwise stays unmarked and keeps being quoted; a corpus with only "live" and "struck through elsewhere" has nowhere to put it.
+**A file carrying a retraction says so in its `one_line`**: the generated index is what a reader scans before opening anything.
 
-**A file carrying a retraction says so in its `one_line`.** The generated index table is what a reader scans before opening anything, so a `one_line` that still advertises a retired claim misleads at the cheapest point in the path.
+! **when a claim is retracted, enumerate the dependent documents by hand; do not search for the retracted term.** The dangerous dependants have no lexical overlap -- a document that had quoted the number would already be citing its source.
 
-! **when a claim is retracted, enumerate the dependent documents by hand; do not search for the retracted term.** The dangerous dependants are precisely the ones with no lexical overlap -- a document that had quoted the number would already be citing its source.
-
-! **a correction reaches the file it is written in, and no further.** Downstream documents that composed the claim into a further conclusion are left unrepaired, merely uncertain. Retracting a claim in a widely-cited document therefore owes an explicit list of dependants, not a note.
+! **a correction reaches the file it is written in, and no further.** Retracting a claim in a widely-cited document owes an explicit list of dependants, not a note.
