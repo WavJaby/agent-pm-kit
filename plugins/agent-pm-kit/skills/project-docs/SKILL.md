@@ -56,6 +56,9 @@ measured: <date>, this host, pre-refactor build   # the number's validity window
 derived_from: plan/backfill/README.md          # where it was extracted from
 superseded_by: M69          # required when status is superseded
 retires_when: re-measured on a GPU host
+parent: ../README.md        # only where the location default is wrong
+relations:                  # typed edges to other docs; the one list field
+  - {type: extends, to: ../other/README.md}
 ---
 ```
 
@@ -63,14 +66,16 @@ retires_when: re-measured on a GPU host
 
 **`kind` and `one_line` are required; the rest are optional, written only where they apply** -- every field here fails the derivability test, none recoverable from the document's own text. Everything that *can* be derived, is: dates, links, section ids, code citations (`docs_index.py`); directory listings, between `<!-- index:begin -->`/`<!-- index:end -->` (`docs_readme.py`). Hand-typing a derivable field just drifts stale.
 
-**Flat scalars only; the body must read correctly with the whole block stripped.** Frontmatter locates a document, never explains one.
+**Flat scalars (except `relations`); the body must read correctly with the whole block stripped.** Frontmatter locates a document, never explains one.
 
 Four decay fields, each optional and written only where it applies:
 
 - **`status`** -- `live` still governs answers · `stale` was true then, archived not deleted, never quoted as current · `superseded` has a successor and must name it · `unknown` is known bad with no established replacement -- the state a corpus with only "live" and "struck through elsewhere" has nowhere to put.
 - **`measured`** -- validity window: when, host, build. Exists because extraction drops the working set's "on this host" qualifier once the working set is deleted.
-- **`derived_from`** -- source document, named. Not a traversable edge, just where to re-check after the set it came from closes.
+- **`derived_from`** -- source document, named: where to re-check after the set it came from closes. A graph edge when it names a doc, never a parent.
 - **`retires_when`** -- the condition that ends the entry. Can't say what retires it -> never gets retired.
+
+Two graph fields (see Graph): **`parent`** -- one doc path, only where the location default is wrong; **`relations`** -- `- {type: <word>, to: <doc>}` lines, free lowercase types, never one that has its own field (`superseded_by`, `derived_from`, `parent`).
 
 One link field, written by a tool, never typed: **`code_at`** -- the code commit the body was last reviewed against (`docs_links.py affirm`, see Code citations).
 
@@ -102,6 +107,10 @@ Links to a file in the corpus are written relative to the file that contains the
 
 A doc cites code root-relative: `[label](src/a.c)` for a file, `[label](src/m.py#Class.method)` for a symbol (the qualified name inside the file; a symbol survives edits elsewhere in the file). Line fragments (`src/a.c#12`) are refused: one inserted line shifts every later one. A backticked path with a `/` (`src/a.c`, `src/kb.c/.h`) counts as a mention: checked too, but a mention of a path that never existed is silent (a plan names files not yet built). `docs_links.py check` resolves each to `OK` / `CHANGED` (the path differs since the doc's `code_at`) / `GONE` (deleting commit) / `MOVED` (rename target) / `UNRESOLVED` (symbol not found by the Python/Java backend; C and others are path-level) / `LINE`. After reviewing a doc against the code: `docs_links.py affirm DOC` sets `code_at` to HEAD; it refuses while a citation is not OK, a cited path has uncommitted changes, or `--at REV` is not in HEAD's history (a doc is never ahead of the code). Done step of a code change: `docs_links.py check --since <base>` lists docs citing a path changed since `<base>`; edit and affirm each, silent when none. A corpus whose checkout lives elsewhere (docs on the host, code in WSL) names it in `docs/.agent/.code-root` (first non-`#` line) or `--code-root DIR`.
 
+### Graph
+
+`docs_graph.py` reads the corpus as one graph: nodes = docs, their section ids (`doc#R2`) and cited code (`path`, `path#Symbol`); edges = markdown links (to a doc or `doc#ID`), backticked doc paths (`mention`), code citations (`cites`, with the `docs_links` state), `relations` and `superseded_by`/`derived_from` (`relation`), and hierarchy (`parent`: a directory's `README.md` parents its docs and the sub-directory READMEs, nearest README above when a directory has none, never across `docs/.agent/`; frontmatter `parent:` overrides). Orient by walking it: `around NODE [--depth N]` prints the parent chain, children, neighbours and code status one line each; `path A B` the shortest edge path; `json` the whole graph for other tools. A bad edge (missing target, malformed `relations` entry, unknown section anchor, parent cycle) never stops the load: it is dropped and reported by `docs_drift.py --only graph`.
+
 ## Papers: an abstract is a search result, never evidence
 
 A keyword, author or metadata search returns titles and abstracts only -- nothing from that result may be used for a judgment, a design decision, a measurement comparison, a protocol choice or a citation until the full text has been fetched and read. See [references/papers.md](references/papers.md) for the three-step workflow, where a paper-search MCP (Undermind and anything like it) fits, and how to recover a figure's numbers when the chart itself is a picture.
@@ -119,6 +128,7 @@ uv run $T/paper.py figures <paper> --extract       # tier 2 text, or render for 
 uv run $T/docs_index.py            # the single extractor -> docs/.agent/.index.json
 uv run $T/docs_drift.py            # what the docs claim vs what is true (read-only)
 uv run $T/docs_links.py check      # doc -> code citations vs git (--since BASE, --json); `affirm DOC` sets code_at
+uv run $T/docs_graph.py around NODE  # parent chain, children, neighbours, code status (path A B, json)
 uv run $T/docs_frontmatter.py      # apply kind/one_line from a JSON map (--write)
 uv run $T/docs_readme.py           # regenerate a directory listing (--write; the Stop hook runs it after a docs change)
 uv run $T/docs_move.py             # move a doc or directory + rewrite every reference
@@ -136,7 +146,7 @@ uv run $T/selftest.py              # the whole lifecycle in a throwaway repo; ex
   - `figures --extract` -- text layer, or a rendered PNG for `Read` (`Read` can't open a PDF without `pdftoppm`); PyMuPDF for both.
 - `docs_drift.py`'s `paper-source` check is the gate under the papers rule: a `kind: paper-study` document whose directory holds no `source/*.tex` and no PDF cannot be re-checked. A paper with no e-print declares `no-source:` in its directory README -- visible, so it can be re-examined, rather than silently exempt.
 - `docs_index.py` is the **single** extractor: dates, status markers, section ids, H2 spans, resolved code citations, inbound and outbound links, what each hand index claims. `docs_drift.py` consumes it, so there is no second route to the same quantity.
-- `docs_drift.py` checks `leak`, `visibility`, `stale-date`, `index-vs-file`, `dangling`, `orphan`, `uncovered`, `duplicate-id`, `stale-symbol` (`--only` selects, `--quiet` counts, `--symbol-limit` bounds). Also scans `CLAUDE.md`. A cited code path's fate is `docs_links.py`'s, not a drift check (Code citations).
+- `docs_drift.py` checks `leak`, `visibility`, `stale-date`, `index-vs-file`, `dangling`, `orphan`, `uncovered`, `duplicate-id`, `stale-symbol`, `graph` (`--only` selects, `--quiet` counts, `--symbol-limit` bounds). Also scans `CLAUDE.md`. A cited code path's fate is `docs_links.py`'s, not a drift check (Code citations).
 - `docs_links.py check` with no doc named reads every live doc (not `kind: archive`, `status` not done/stale/superseded) plus `CLAUDE.md` / `AGENTS.md`; exit 1 when any citation is not OK. A doc without `code_at` is judged by existence only (never `CHANGED`), unless `--since` gives the baseline. `docs_index.py` records each doc's citations (`code`) and the reverse map code path -> docs (`cited_by`). Run by hand; the Stop hook does not run it.
   - `--source-root DIR` (repeatable) -- add a package root the corpus cites as its own, or its symbols read as deleted code. `kind: archive` documents are exempt from `stale-symbol`, `dangling` and `duplicate-id` (their own references and ids are not judged; links into them still resolve).
   - `--external-root DIR` (repeatable) and `docs/.agent/.external-roots` -- roots for `dangling`, see Links and names. Kept apart from `--source-root`: that one feeds the symbol set `stale-symbol` matches against, and merged, a root of scripts would make a deleted symbol that a script still defines read as live.
@@ -150,7 +160,7 @@ uv run $T/selftest.py              # the whole lifecycle in a throwaway repo; ex
 - `docs_move.py` also rewrites the moved file's **own** outbound links (they change when its depth does), and paths *inside* a moved directory. Refuses a move that also renames unless `--allow-basename-change` -- a bare mention in `PLAN.md`/`README.md`/`EVIDENCE.md`-style files can't be rewritten safely otherwise.
 - `docs_split.py` refuses while any id in the file is duplicated: two files cannot share a name. It rewrites `.md` and `.json`; a match inside a `.py` is reported, not rewritten -- prose *about* the corpus is not a reference to follow.
 - `docs_renumber.py` groups mentions by attribution strength and **refuses to write while any mention in the owning file is unclassified** -- `--ref` follows the renamed heading, `--keep` stays with the id. `--prefix` when substituting the token would make the heading false.
-- `docs_frontmatter.py` rejects a `kind` outside the nine and a `one_line` over 15 words, and refuses to write while any entry is invalid. `part_of` is accepted but expected to be rare -- the default parent is the `README.md` beside the file.
+- `docs_frontmatter.py` rejects a `kind` outside the nine and a `one_line` over 15 words, and refuses to write while any entry is invalid. `parent` and `relations` are accepted (Graph); `parent` is expected to be rare -- the default is the `README.md` beside the file.
 - `docs_readme.py` never touches prose outside the markers; a README with no markers is skipped and reported, so nothing inserts itself into a file that did not ask. A child with no frontmatter is listed as a gap, not omitted.
 
 Everything is read-only without `--write` (`docs_index.py` writes only its own index; `docs_drift.py` never writes at all).

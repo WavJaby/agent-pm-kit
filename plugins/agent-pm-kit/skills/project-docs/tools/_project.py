@@ -211,6 +211,55 @@ SECTION_ID_END = r"(?![A-Za-z0-9])"  # zero-width: never changes what the id gro
 MD_HREF = re.compile(r"\]\(([A-Za-z0-9_./-]+\.md)(?:#[^)]*)?\)")
 MD_MENTION = re.compile(r"`([A-Za-z0-9_./-]+\.md)`")
 FRONTMATTER = re.compile(r"\A---\n(.*?)\n---\n", re.S)
+_FLOW_MAP = re.compile(r"^\{(.*)\}$")
+# Graph frontmatter (docs_graph reads, docs_frontmatter writes): a `relations:` type is a free lowercase word. Scalars that already name
+# another doc are read as relation edges themselves, so `relations:` never carries them (or an edge type) under a second name.
+RELATION_TYPE = re.compile(r"[a-z][a-z0-9_-]*")
+FIELD_RELATIONS = ("superseded_by", "derived_from")
+RELATION_RESERVED = frozenset({*FIELD_RELATIONS, "parent", "link", "mention", "cites"})
+
+
+def frontmatter(text: str) -> dict[str, str | list]:
+    """The frontmatter block: flat `key: value` scalars, plus one list form (`relations:`) whose items are `- {type: a, to: b}` or `- type: a` + indented `to: b`.
+
+    Tolerant: a line it cannot read is skipped, a list item it cannot read is kept as its raw string; the caller judges entries (the graph reports them).
+    """
+    m = FRONTMATTER.match(text.replace("\r\n", "\n"))
+    if not m:
+        return {}
+    out: dict[str, str | list] = {}
+    key = None  # the list being filled, if any
+    for line in m.group(1).splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if key and line[:1] in " \t-":
+            items = out[key]
+            assert isinstance(items, list)
+            if stripped.startswith("- "):
+                body = stripped[2:].strip()
+                flow = _FLOW_MAP.match(body)
+                if flow:
+                    items.append({k.strip(): v.strip() for k, _, v in (p.partition(":") for p in flow.group(1).split(",")) if _})
+                elif ":" in body:
+                    k, _, v = body.partition(":")
+                    items.append({k.strip(): v.strip()})
+                else:
+                    items.append(body)
+            elif ":" in stripped and items and isinstance(items[-1], dict):
+                k, _, v = stripped.partition(":")
+                items[-1][k.strip()] = v.strip()
+            continue
+        k, sep, v = line.partition(":")
+        if not sep:
+            continue
+        key = None
+        if v.strip():
+            out[k.strip()] = v.strip()
+        else:
+            key = k.strip()
+            out[key] = []
+    return out
 
 
 # --- leak predicate: one direction, public -> private -------------------------------------
@@ -276,19 +325,24 @@ def _citable(path: str) -> bool:
             and "." not in parts and not path.endswith(".md") and "" not in parts)
 
 
-def code_citations(text: str, local: Callable[[str], bool] = lambda _p: False) -> list[Citation]:
-    """Every code citation in a doc, first occurrence per (path, symbol, form). `local(target)`: True when a link target is a corpus file next to the doc -> not code."""
+def prose(text: str) -> str:
+    """text with fenced blocks and code spans blanked to spaces: same length, same line breaks, so offsets and line numbers still hold."""
     def blank(m: re.Match[str]) -> str:
         return re.sub(r"[^\n]", " ", m.group(0))
 
-    prose = _CODE_SPAN.sub(blank, _FENCE.sub(blank, text))
+    return _CODE_SPAN.sub(blank, _FENCE.sub(blank, text))
+
+
+def code_citations(text: str, local: Callable[[str], bool] = lambda _p: False) -> list[Citation]:
+    """Every code citation in a doc, first occurrence per (path, symbol, form). `local(target)`: True when a link target is a corpus file next to the doc -> not code."""
+    prose_text = prose(text)
     starts = [0, *(i + 1 for i, c in enumerate(text) if c == "\n")]
 
     def line_of(offset: int) -> int:
         return bisect.bisect_right(starts, offset)
 
     out: dict[tuple[str, str | None, str], Citation] = {}
-    for m in _CITE_LINK.finditer(prose):
+    for m in _CITE_LINK.finditer(prose_text):
         url = text[m.start(2):m.end(2)]
         if "://" in url or url.startswith(("#", "mailto:")):
             continue

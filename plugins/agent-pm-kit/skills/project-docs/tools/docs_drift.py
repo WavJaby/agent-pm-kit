@@ -584,6 +584,16 @@ def check_visibility(paths: list[Path], staged: bool) -> list[str]:
     return out
 
 
+def check_graph() -> list[str]:
+    """A bad edge in the docs graph: a `relations:` entry or `parent:` naming no doc, a malformed entry, a link anchor that is a section id the target lacks, a parent cycle.
+
+    The graph loads anyway (the edge is dropped, a bad parent falls back to location); this is where the drop is seen. Citation states are not resolved here.
+    """
+    from docs_graph import build  # imports this module: deferred, not at the top
+
+    return build(states=False).findings
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--only", action="append", help="run only these checks (repeatable)")
@@ -614,6 +624,7 @@ def main() -> int:
         "stale-symbol": lambda: check_stale_symbols(paths, args.symbol_limit, extra_roots),
         "leak": lambda: check_leak(paths, args.staged),
         "visibility": lambda: check_visibility(paths, args.staged),
+        "graph": check_graph,
     }
     extra_roots = [d for d in ((ROOT / r) for r in args.source_root) if d.is_dir()]
     selected = args.only or list(checks)

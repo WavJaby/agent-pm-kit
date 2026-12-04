@@ -6,8 +6,10 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 
 ### Added
 - project-docs `docs_links.py`: doc -> code citations (`[label](path)`, `[label](path#Symbol)`, backticked paths; line fragments refused) resolved against git as OK / CHANGED (since the doc's new `code_at` frontmatter field) / GONE (deleting commit) / MOVED (rename target) / UNRESOLVED (symbol not found by the Python/Java backend). `affirm DOC` sets `code_at` to HEAD, refused while a citation is not OK, a cited path is uncommitted, or the commit is not in HEAD's history; `check --since BASE` for a done step; `--json`; code root elsewhere via `docs/.agent/.code-root`. `docs_index.py` records each doc's citations and the reverse map code path -> docs.
+- project-docs `docs_graph.py`: the corpus as one graph -- docs, section ids and cited code as nodes; links, doc mentions, code citations (with their `docs_links` state), frontmatter `relations:` / `superseded_by` / `derived_from` and hierarchy (directory `README.md` parents its docs, frontmatter `parent:` overrides) as edges. `around NODE [--depth N]` prints parent chain, children, neighbours and code status one line each; `path A B`; `json`. Bad edges never stop the load: `docs_drift.py --only graph` lists them.
 
 ### Changed
+- Frontmatter `part_of` renamed `parent` (no corpus used it); `relations` is the one list field.
 - docs_drift `deleted-path` check removed: its GONE / MOVED cases are `docs_links.py check`'s, one resolver for a cited path's fate.
 - Shipped text (project-docs skill and references, delegation-orchestrator, setup, decision-gate rule) follows the 0.1.18 private layout: visibility = location; `docs/.agent/` holds HANDOFF, memory, report, plan, papers, reference, archive, hidden-note and data, `docs/` outside it is public (reference, index kinds only).
 
