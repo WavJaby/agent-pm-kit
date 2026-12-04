@@ -32,13 +32,12 @@ import functools
 import hashlib
 import json
 import re
-import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
 
 from _lang import Backend, Cut, Symbol, backend_for, backends, source_suffixes, stub_suffixes
-from _project import NOTES as NOTES_REL, NOTES_HASHES, NOTES_INDEX, code_files, repo_root
+from _project import NOTES as NOTES_REL, NOTES_HASHES, NOTES_INDEX, code_files, git_checkout, repo_root
 
 REPO = repo_root()
 NOTES = REPO / "docs" / NOTES_REL
@@ -686,9 +685,10 @@ def cmd_pending(args: argparse.Namespace) -> int:
     """
     marked = _marked()
     if args.staged:
-        out = subprocess.run(["git", "diff", "--cached", "--name-only", "--diff-filter=ACM"],
-                             cwd=REPO, capture_output=True, text=True)
-        staged = {(REPO / line).resolve() for line in out.stdout.split() if line.endswith(SOURCE_SUFFIXES)}
+        names = git_checkout(REPO, "diff", "--cached", "--name-only", "--diff-filter=ACM")
+        if names is None:
+            raise SystemExit("pending --staged: not a git checkout, so there is no staged set to check")
+        staged = {(REPO / line).resolve() for line in names.split() if line.endswith(SOURCE_SUFFIXES)}
         marked = [m for m in marked if _registry()[m].source.resolve() in staged]
     marked = [m for m in marked if _doc_notes(m)]
     if not marked:
@@ -750,9 +750,7 @@ def _git_renames() -> dict[str, tuple[str, str]]:
     Only the staged index pairs: an untracked new file is not a rename candidate, so an unstaged move reads as ` D old` + `?? new` and git offers nothing.
     Similarity, not name, is what git matches on, so a file that was moved *and* had a symbol renamed still pairs (measured at R095 on a 30-line file) -- the pairing survives exactly the case where matching by qualified name cannot.
     """
-    out = subprocess.run(["git", "diff", "--cached", "-M", "--name-status", "-z"],
-                         capture_output=True, text=True, cwd=REPO)
-    parts = out.stdout.split("\0")
+    parts = (git_checkout(REPO, "diff", "--cached", "-M", "--name-status", "-z") or "").split("\0")
     renames = {}
     i = 0
     while i < len(parts) - 2:

@@ -76,19 +76,17 @@ const GATE_LEGACY_LINE = "# project-docs:pre-commit-shim";
 const GATE_CHAINED = "pre-commit.project-docs-chained";
 
 // Git's common dir, where config and hooks live. `.git` is a directory, or a file in a linked worktree (`gitdir: <dir>`); that dir's `commondir`
-// names the common dir (a submodule's gitdir has none: it is the common dir). null: no .git, or a file that is not a gitdir pointer.
+// names the common dir (a submodule's gitdir has none: it is the common dir). null: no .git at all. A .git that is present but is no gitdir pointer throws:
+// null would read as "not a git project" and the gate check would go quiet on a checkout git cannot read.
 function commonGitDir(root) {
   const dotgit = join(root, ".git");
-  try {
-    if (statSync(dotgit).isDirectory()) return dotgit;
-    const m = readFileSync(dotgit, "utf8").match(/^gitdir:\s*(.+)$/m);
-    if (!m) return null;
-    const gitdir = resolve(root, m[1].trim());
-    const commondir = join(gitdir, "commondir");
-    return existsSync(commondir) ? resolve(gitdir, readFileSync(commondir, "utf8").trim()) : gitdir;
-  } catch {
-    return null;
-  }
+  if (!existsSync(dotgit)) return null;
+  if (statSync(dotgit).isDirectory()) return dotgit;
+  const m = readFileSync(dotgit, "utf8").match(/^gitdir:\s*(.+)$/m);
+  if (!m) throw new Error(`git cannot read the checkout ${root}: ${dotgit} is a file, not a gitdir pointer`);
+  const gitdir = resolve(root, m[1].trim());
+  const commondir = join(gitdir, "commondir");
+  return existsSync(commondir) ? resolve(gitdir, readFileSync(commondir, "utf8").trim()) : gitdir;
 }
 
 // Is the pre-commit gate actually installed? Git hooks are per-clone, never committed, and
@@ -163,9 +161,13 @@ function walkFiles(root, dir, out) {
 // Same rule as _project.code_files, which carries the reasoning: in a git work tree, what git considers the project plus
 // ignored trees with a kept dot-dir in their own path (`scripts/.agent/`); gitignored data (`private/`) is never source.
 // Measured on one repo: name rules alone swept 5,484 .py, 5,441 of them under `private/`. ~0.05 s per git call.
+// `safe.directory` per call: a UNC checkout is owned by the distro user, and git refuses it without its own path listed.
+// A .git that git cannot read throws instead of walking (_project._checkout_fault): the walk would sweep what git excludes.
 function gitLs(root, args) {
-  const done = spawnSync("git", ["-C", root, "ls-files", "-z", ...args], { encoding: "utf8", windowsHide: true, maxBuffer: 256 * 1024 * 1024 });
-  return done.status === 0 ? done.stdout.split("\0").filter(Boolean) : null;
+  const done = spawnSync("git", ["-C", root, "-c", `safe.directory=${root}`, "ls-files", "-z", ...args], { encoding: "utf8", windowsHide: true, maxBuffer: 256 * 1024 * 1024 });
+  if (done.status === 0) return done.stdout.split("\0").filter(Boolean);
+  if (existsSync(join(root, ".git"))) throw new Error(`git cannot read the checkout ${root}: ${(done.stderr || done.error?.message || "").trim()}`);
+  return null; // no .git: not a checkout, so codeFiles walks by name rules
 }
 
 function codeFiles(root) {

@@ -969,20 +969,44 @@ def main() -> int:
         check("gitignored data is not inventoried", not any(p.startswith("private/") for p in paths), str(paths))
         check("an ignored .agent tree still is", "scripts/.agent/query/probe.py" in paths, str(paths) + listed.stderr)
         sys.path.insert(0, str(TOOLS))
-        from _project import code_files
+        from _project import code_files, git_checkout
         py_side = sorted(p.relative_to(root).as_posix() for p in code_files(root, suffixes=(".py", ".java")))
         js = run(["node", str(TOOLS.parent / "hooks" / "notes-stop.mjs"), "--code-files", str(root)], root)
         js_side = sorted(json.loads(js.stdout or "null") or [])
         check("the hook's walker agrees with code_files", py_side == js_side, f"py {py_side}\njs {js_side}\n{js.stderr}")
-        # The probe must be able to see the difference: the name-rule walk (the rule before, and the rule outside git) sweeps it.
-        os.environ["GIT_DIR"] = str(root / "no-such-git-dir")
+        # The probe must be able to see the difference: outside git (no .git at all) the name-rule walk sweeps it.
+        bare = tmp / "bare"
+        (bare / "private" / "run-01").mkdir(parents=True)
+        (bare / "private" / "run-01" / "copy.py").write_text(tool_text, encoding="utf-8")
+        os.environ["GIT_DIR"] = str(tmp / "no-such-git-dir")
         try:
-            outside = [p.relative_to(root).as_posix() for p in code_files(root)]
+            outside = [p.relative_to(bare).as_posix() for p in code_files(bare)]
         finally:
             del os.environ["GIT_DIR"]
         check("outside git the data copy would be swept", "private/run-01/copy.py" in outside, str(outside))
         shutil.rmtree(root / "private")
         shutil.rmtree(root / "scripts")
+
+        print("\na checkout git cannot read is an error, not a walk")
+        # .git points nowhere: git refuses it, so the walk must not stand in for git (it would find lib.rs).
+        broken = tmp / "broken"
+        broken.mkdir()
+        (broken / ".git").write_text("gitdir: /nonexistent\n", encoding="utf-8")
+        (broken / "lib.rs").write_text("fn main() {}\n", encoding="utf-8")
+        try:
+            found = code_files(broken, suffixes=(".rs",))
+            outcome = f"walked {[p.name for p in found]}"
+        except SystemExit as e:
+            outcome = f"raised: {e}"
+        check("code_files raises on a .git git cannot read", outcome.startswith("raised"), outcome)
+        try:
+            outcome = f"answered {git_checkout(broken, 'ls-files')!r}"
+        except SystemExit as e:
+            outcome = f"raised: {e}"
+        check("git_checkout raises on the same checkout", outcome.startswith("raised"), outcome)
+        hooked = run(["node", str(TOOLS.parent / "hooks" / "notes-stop.mjs"), "--code-files", str(broken)], broken)
+        check("the hook's walker refuses it too", hooked.returncode != 0 and "git cannot read" in hooked.stderr,
+              f"rc {hooked.returncode}\n{hooked.stdout}{hooked.stderr}")
 
         print("\nforeign hook: the block joins it, in the same file")
         # Another tool's shell hook ending in `exit`: the block goes above that exit, or it never runs.
