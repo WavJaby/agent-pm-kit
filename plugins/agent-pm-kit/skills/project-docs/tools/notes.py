@@ -16,6 +16,10 @@ Python stubs are `.pyi` written by stubgen with docstrings as notes; Java stubs 
 **The tree mirrors the repository, not one package.** `src/resonforge/audio/buffer.py` is at `docs/.agent/hidden-note/src/resonforge/audio/buffer.pyi`, `scripts/.agent/query/run.py` at `docs/.agent/hidden-note/scripts/.agent/query/run.pyi` -- dot intact -- and `src/main/java/com/x/Foo.java` at `docs/.agent/hidden-note/src/main/java/com/x/Foo.java`.
 A file's identity is its repo-relative path, dotted, and that identity is the note-key prefix in both trees.
 
+**Project and code root.** The project (`PROJECT`) owns the corpus and the notes tree. Its code root (`CODE`, `docs/.agent/.code-root`, else the project itself) is the checkout the corpus cites -- a repository elsewhere, possibly on a WSL share.
+Files of the project keep the keys above. Files of any other checkout of the code root, primary or worktree, are keyed under the reserved prefix `@code/`: `src/main/java/com/x/Foo.java` of the code root is `docs/.agent/hidden-note/@code/src/main/java/com/x/Foo.java`, identity `@code.src.main.java.com.x.Foo` (the same rule as the hooks, `codeKey` in lib/paths.mjs). A project file or directory named `@code` is refused.
+`--checkout DIR` (extract, pending) reads markers from a worktree of the code root instead of its primary checkout. Every other command, `stale` included, judges the primary checkout only.
+
 Notes are keyed by *qualified name*, never line number: a stub is regenerated freely, and a note must not follow the formatting. A symbol that disappears produces an orphan, and an orphan blocks the write -- a renamed symbol nearly always still wants its note, so re-homing it is a decision, not a cleanup.
 
   sync   regenerate signatures, carry notes across   (read-only unless --write)
@@ -37,53 +41,118 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from _lang import Backend, Cut, Symbol, backend_for, backends, source_suffixes, stub_suffixes
-from _project import NOTES as NOTES_REL, NOTES_HASHES, NOTES_INDEX, code_files, git_checkout, repo_root
+from _project import NOTES as NOTES_REL, NOTES_HASHES, NOTES_INDEX, canon_path, code_files, code_key, code_root, git_checkout, repo_root
 
-REPO = repo_root()
-NOTES = REPO / "docs" / NOTES_REL
+PROJECT = repo_root()  # the corpus root: docs/ and the notes tree live here
+CODE = code_root(PROJECT, None)  # the code checkout the corpus cites; the project itself without .code-root
+CHECKOUT = CODE  # the checkout whose files are read: --checkout of extract and pending, else CODE. Every other command judges the primary checkout only
+NOTES = PROJECT / "docs" / NOTES_REL
+CODE_PREFIX = "@code"  # key prefix of every checkout of the code root other than the project's own; the hooks' keyOf (notes-context.mjs) is the same rule
 BACKENDS = backends()
 SOURCE_SUFFIXES = source_suffixes()
 STUB_SUFFIXES = stub_suffixes()
 
 
+def _same(a: Path, b: Path) -> bool:
+    return canon_path(a) == canon_path(b)
+
+
 @dataclass(frozen=True)
 class _Mod:
-    """One annotatable source file: its identity, where it lives, which language reads it."""
+    """One annotatable source file: its identity, where it lives, which language reads it.
+
+    `key` is the file's index key and its place in the notes tree: relative to `root` (the checkout it was found in), `@code/`-prefixed unless that is the project. `overlay`: the primary checkout underneath a worktree run, present so the index keeps the notes of files the worktree lacks; never scanned for markers.
+    """
 
     module: str
     source: Path
     backend: Backend
+    key: str
+    root: Path
+    overlay: bool = False
 
 
-def _module_name(path: Path) -> str:
-    """Identity for a source file: its repo-relative path, dotted, leading dots stripped.
+def _key(path: Path, root: Path) -> str:
+    """Index key of a source file found under `root`: project-relative for the project's own checkout, `@code/<rel>` for any other (code root, primary or worktree)."""
+    rel = path.relative_to(root).as_posix()
+    return rel if _same(root, PROJECT) else f"{CODE_PREFIX}/{rel}"
 
-    One rule for every tree and every language. `src/resonforge/audio/buffer.py` is `src.resonforge.audio.buffer` and `scripts/.agent/query/run.py` is `scripts.agent.query.run` -- the dot goes because `.agent.query.run` is not a legal dotted name, and nothing else changes.
+
+def _ident(key: str) -> str:
+    """Identity for an index key: dotted, suffix and leading dots stripped.
+
+    One rule for every tree and every language. `src/resonforge/audio/buffer.py` is `src.resonforge.audio.buffer` and `scripts/.agent/query/run.py` is `scripts.agent.query.run` -- the dot goes because `.agent.query.run` is not a legal dotted name, and nothing else changes. A code-root file is `@code.src.resonforge.audio.buffer`.
     Anchoring on a package root instead would give `src/` a shorter name than everywhere else, which is the kind of exception that makes the next tree the special case.
     """
-    return ".".join(p.lstrip(".") for p in path.relative_to(REPO).with_suffix("").parts)
+    return ".".join(p.lstrip(".") for p in Path(key).with_suffix("").parts)
+
+
+def _module_name(path: Path, root: Path) -> str:
+    """Identity for a source file found under `root` (the project or a checkout of the code root)."""
+    return _ident(_key(path, root))
+
+
+def _top(identity: str) -> str:
+    """The tree an identity sits in: its first part, and under `@code` the first part below it -- `@code` alone would be the whole code root."""
+    parts = identity.split(".")
+    return ".".join(parts[:2] if parts[0] == CODE_PREFIX else parts[:1])
+
+
+def _walks(checkout: Path) -> list[tuple[Path, bool]]:
+    """(root, overlay) of every tree a run reads: the project; the code root's primary checkout when `checkout` is another one; `checkout` itself when it is not the project."""
+    walks = [(PROJECT, False)]
+    if not _same(CODE, PROJECT) and not _same(CODE, checkout):
+        walks.append((CODE, True))
+    if not _same(checkout, PROJECT):
+        walks.append((checkout, False))
+    return walks
+
+
+def _check_checkout(checkout: Path) -> None:
+    """`--checkout` must be the code root or a worktree of it: one probe file through `code_key`, which reads the gitdirs."""
+    if _same(checkout, CODE):
+        return
+    probe = next(iter(code_files(checkout, suffixes=SOURCE_SUFFIXES)), None)
+    if probe is None:
+        raise SystemExit(f"--checkout {checkout}: no source files, so it cannot be told from a foreign checkout")
+    found = code_key(PROJECT, probe)
+    if not isinstance(found, dict) or not _same(found["checkout"], checkout):
+        raise SystemExit(f"--checkout {checkout}: not a worktree of the code root {CODE} ({found if isinstance(found, str) else 'a checkout inside another'})")
 
 
 @functools.cache
-def _registry() -> dict[str, _Mod]:
-    out = {}
-    for path in code_files(REPO, suffixes=SOURCE_SUFFIXES):
-        backend = backend_for(path)
-        if backend is None or backend.skip(path):
-            continue
-        out[_module_name(path)] = _Mod(_module_name(path), path, backend)
+def _registry(checkout: Path) -> dict[str, _Mod]:
+    """Every annotatable file by identity, for a run whose code files are read from `checkout`. Later trees win: the checkout over the primary underneath it."""
+    walks = _walks(checkout)
+    out: dict[str, _Mod] = {}
+    for root, overlay in walks:
+        if len(walks) > 1 and not root.is_dir():
+            raise SystemExit(f"{root} is not a directory (docs/.agent/.code-root names the code root)")
+        inner = [r for r, _o in walks if r != root and r.is_relative_to(root)]  # a code root nested in the project is swept by its own walk
+        for path in code_files(root, suffixes=SOURCE_SUFFIXES):
+            backend = backend_for(path)
+            if backend is None or backend.skip(path) or any(path.is_relative_to(r) for r in inner):
+                continue
+            key = _key(path, root)
+            if len(walks) > 1 and _same(root, PROJECT) and key.split("/", 1)[0] == CODE_PREFIX:
+                raise SystemExit(f"{path}: a project file or directory named '{CODE_PREFIX}' collides with the code root's key prefix; rename it")
+            module = _module_name(path, root)
+            out[module] = _Mod(module, path, backend, key, root, overlay)
     return out
 
 
+def _reg() -> dict[str, _Mod]:
+    return _registry(CHECKOUT)
+
+
 def _rel(module: str) -> Path:
-    """Repo-relative path of the module's source, suffix stripped. The mirror's shape."""
-    return _registry()[module].source.relative_to(REPO).with_suffix("")
+    """Notes-tree-relative path of the module's source, suffix stripped. The mirror's shape."""
+    return Path(_reg()[module].key).with_suffix("")
 
 
-def _module_of_source(rel_posix: str) -> str | None:
-    """Module owning a repo-relative source path, as the index and git report it."""
-    p = (REPO / rel_posix)
-    return next((m for m, e in _registry().items() if e.source == p), None)
+def _module_of_source(key: str) -> str | None:
+    """Module owning an index key, as the index and git report it."""
+    return next((m for m, e in _reg().items() if e.key == key), None)
 
 
 def _stub_files() -> list[Path]:
@@ -107,15 +176,15 @@ def _stub_paths() -> dict[str, Path]:
 
 def _stub_path(module: str) -> Path:
     """Where this module's stub sits: mirrored from its source when it has one, else wherever the tree already holds it."""
-    if module in _registry():
-        entry = _registry()[module]
+    if module in _reg():
+        entry = _reg()[module]
         return NOTES / _rel(module).with_suffix(entry.backend.stub_suffix)
     return _stub_paths().get(module, NOTES / Path(*module.split(".")))
 
 
 def _backend_of(module: str) -> Backend:
-    if module in _registry():
-        return _registry()[module].backend
+    if module in _reg():
+        return _reg()[module].backend
     b = backend_for(_stub_path(module))
     if b is None:
         raise SystemExit(f"{module}: no language backend for {_stub_path(module)}")
@@ -125,7 +194,7 @@ def _backend_of(module: str) -> Backend:
 def _owning_module(qualified: str) -> str | None:
     """Module of a note key, by longest prefix. Keys are `<identity>.<symbol>`, both trees."""
     parts = qualified.split(".")
-    reg = _registry()
+    reg = _reg()
     while parts:
         if ".".join(parts) in reg:
             return ".".join(parts)
@@ -137,14 +206,15 @@ def _default_package() -> str | None:
     """The `--package` default: the first backend with an unambiguous answer, in registration order.
 
     Whole-repo runs are rarely what you want -- annotate a subtree at a time -- but guessing wrong is worse than not guessing, so ambiguity leaves --package required.
+    The project's own tree only: a code root's files are `@code.<path>` and are always named, since the project and its code root are two trees to choose between.
     """
-    return next((p for b in BACKENDS.values() if (p := b.default_package(REPO))), None)
+    return next((p for b in BACKENDS.values() if (p := b.default_package(PROJECT))), None)
 
 
-def _src_path(module: str) -> Path:
-    entry = _registry().get(module)
+def _src_path(module: str, checkout: Path) -> Path:
+    entry = _registry(checkout).get(module)
     # A module that is not in the registry has no source file; returning a path that cannot exist keeps every `.exists()` caller working without a second code path.
-    return entry.source if entry else REPO / "\0nonexistent"
+    return entry.source if entry else PROJECT / "\0nonexistent"
 
 
 def _read(path: Path) -> str:
@@ -154,7 +224,7 @@ def _read(path: Path) -> str:
 
 
 def _load_src(module: str) -> dict[str, Symbol]:
-    return _registry()[module].backend.parse(_read(_src_path(module)), module)
+    return _reg()[module].backend.parse(_read(_src_path(module, CHECKOUT)), module)
 
 
 def _docs(module: str) -> dict[str, str]:
@@ -177,7 +247,7 @@ def _docs(module: str) -> dict[str, str]:
 
 def _modules(package: str) -> list[str]:
     """Every module under a dotted prefix. `scripts` and `src.resonforge.audio` both work."""
-    return sorted(m for m in _registry() if m == package or m.startswith(f"{package}."))
+    return sorted(m for m in _reg() if m == package or m.startswith(f"{package}."))
 
 
 # --- @@ markers -----------------------------------------------------------------------
@@ -203,7 +273,7 @@ def _doc_notes(module: str) -> list[dict]:
 
     A marker is `@@<verb>` at the **start of a line** inside the block; everything from there to the end of the block is the note, and everything above it stays as the human documentation. `@@` mid-sentence is prose, not a marker.
     """
-    declared = _registry()[module].backend.declared
+    declared = _reg()[module].backend.declared
     out: list[dict] = []
     for target, sym in _load_src(module).items():
         doc = sym.doc
@@ -224,7 +294,7 @@ def _doc_notes(module: str) -> list[dict]:
             verb, head = m.group(1), m.group(2)
             if verb not in OPS:
                 known = ", ".join(sorted(name for name in OPS if name))
-                raise SystemExit(f"{_src_path(module)}:{doc.lineno + at}: unknown op '@@{verb}' (known: {known})")
+                raise SystemExit(f"{_src_path(module, CHECKOUT)}:{doc.lineno + at}: unknown op '@@{verb}' (known: {known})")
             op = OPS[verb]
             arg, _, head = head.partition(" ") if op == "move" else ("", "", head)
             text = "\n".join([head.strip(), *clean[at + 1:stop]]).strip()
@@ -248,7 +318,7 @@ def _marked() -> list[str]:
     No --package here on purpose: a marker lands wherever the code being written is, and requiring the author to also name the package is exactly the extra step this mechanism exists to remove.
     A plain substring test first, so a parser only ever loads the files that could carry a note; `_doc_notes` decides what is really a marker.
     """
-    return sorted(module for module, entry in _registry().items() if "@@" in _read(entry.source))
+    return sorted(module for module, entry in _reg().items() if not entry.overlay and "@@" in _read(entry.source))
 
 
 def _move(
@@ -300,14 +370,14 @@ def _commit(stub_notes, affirmed, retire) -> int:
 
     Only packages with a source file regenerate: a stranded module in `stub_notes` (a note moved *out* of it) has nothing to regenerate from, and its stub is retired or deleted by hand as the STRANDED report says.
     """
-    packages = {m.rsplit(".", 1)[0] if "." in m else m for m in stub_notes if m in _registry()}
+    packages = {m.rsplit(".", 1)[0] if "." in m else m for m in stub_notes if m in _reg()}
     for package in sorted(packages):
         if _regenerate(package, write=True, accept_orphans=False, verbose=False,
                        overrides=stub_notes) != 0:
             return 1
     for module in sorted(retire):
         _stub_path(module).unlink(missing_ok=True)
-        print(f"retired {_stub_path(module).relative_to(REPO)}")
+        print(f"retired {_stub_path(module).relative_to(PROJECT)}")
     _write_index(affirmed)
     return 0
 
@@ -435,7 +505,7 @@ def cmd_extract(args: argparse.Namespace) -> int:
     found = 0
 
     for module in _marked():
-        path = _src_path(module)
+        path = _src_path(module, CHECKOUT)
         entries = _doc_notes(module)
         if not entries:
             continue  # `@@` in prose or a string, not a marker
@@ -456,7 +526,7 @@ def cmd_extract(args: argparse.Namespace) -> int:
                 notes[target] = body
             else:
                 notes[target] = f"{notes[target]}\n\n{body}" if target in notes else body
-        edits[path] = _registry()[module].backend.strip(_read(path), _cuts(entries))
+        edits[path] = _reg()[module].backend.strip(_read(path), _cuts(entries))
 
     print(f"\n{found} markers in {len(edits)} files")
     if not found:
@@ -494,7 +564,7 @@ def cmd_extract(args: argparse.Namespace) -> int:
 
     for module in sorted(retire):
         _stub_path(module).unlink(missing_ok=True)
-        print(f"retired {_stub_path(module).relative_to(REPO)}")
+        print(f"retired {_stub_path(module).relative_to(PROJECT)}")
 
     # Last, and only now: the digests must describe the source as it will sit on disk, with the markers already gone.
     _write_index(affirmed)
@@ -522,13 +592,16 @@ def _regenerate(
         return 1
     texts: dict[str, str] = {}
     for backend in BACKENDS.values():
-        mine = {m: _registry()[m].source for m in modules if _registry()[m].backend is backend}
-        if mine:
-            texts.update(backend.stubs(mine, REPO))
+        by_root: dict[Path, dict[str, Path]] = {}  # identities are relative to the checkout a file was found in
+        for m in modules:
+            if _reg()[m].backend is backend:
+                by_root.setdefault(_reg()[m].root, {})[m] = _reg()[m].source
+        for root, mine in by_root.items():
+            texts.update(backend.stubs(mine, root))
     carried = orphaned = added = 0
     pending: list[tuple[Path, str, Backend, str]] = []
     for module in modules:
-        backend = _registry()[module].backend
+        backend = _reg()[module].backend
         new = backend.parse(texts[module], module)
         old = overrides[module] if module in overrides else _docs(module)
         orphans = sorted(set(old) - set(new))
@@ -558,12 +631,12 @@ def _regenerate(
             raise SystemExit(f"{dest}: generated stub does not parse ({exc}); nothing written") from exc
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_text(text, encoding="utf-8")
-    print(f"wrote {len(pending)} stubs under {NOTES.relative_to(REPO)}")
+    print(f"wrote {len(pending)} stubs under {NOTES.relative_to(PROJECT)}")
     return 0
 
 
-INDEX = REPO / "docs" / NOTES_INDEX
-HASHES = REPO / "docs" / NOTES_HASHES
+INDEX = PROJECT / "docs" / NOTES_INDEX
+HASHES = PROJECT / "docs" / NOTES_HASHES
 
 
 def _digest(text: str) -> str:
@@ -575,7 +648,7 @@ def _spans(module: str) -> dict[str, str]:
 
     Includes the signature line, deliberately: for staleness a changed signature is a change the note may no longer describe. That is also why it is useless for matching a rename -- see _bodies.
     """
-    lines = _read(_src_path(module)).splitlines()
+    lines = _read(_src_path(module, CHECKOUT)).splitlines()
     objs = _load_src(module)
     out = {}
     for path, sym in objs.items():
@@ -596,7 +669,7 @@ def _bodies(module: str) -> dict[str, str]:
     A rename changes the signature line and nothing else, so a span digest that includes it can never match across one -- matching renames on _spans is self-defeating. Excluding the signature makes "same code, new name" an exact comparison.
     Attributes are left out: they are one line, most of which is the name, so what would remain matches far too much to be evidence of anything.
     """
-    lines = _read(_src_path(module)).splitlines()
+    lines = _read(_src_path(module, CHECKOUT)).splitlines()
     out = {}
     for path, sym in _load_src(module).items():
         if sym.body_lineno and sym.body_lineno <= sym.endlineno:
@@ -609,13 +682,13 @@ def _stranded() -> list[tuple[Path, str]]:
 
     A renamed or deleted file leaves its stub holding the only copy of every note in it, and the orphan guard cannot see it -- orphans are computed per module, and a module with no source is never visited. Without this the notes are not lost so much as unreachable, and the run that stranded them reports success.
     """
-    return [(stub, module) for module, stub in sorted(_stub_paths().items()) if module not in _registry()]
+    return [(stub, module) for module, stub in sorted(_stub_paths().items()) if module not in _reg()]
 
 
 def _report_stranded() -> int:
     for stub, module in _stranded():
         first = next(iter(_docs(module).values()), "").strip().splitlines()
-        print(f"STRANDED {module}  ({stub.relative_to(REPO)} has no source file)"
+        print(f"STRANDED {module}  ({stub.relative_to(PROJECT)} has no source file)"
               + (f"\n         {first[0]}" if first else ""))
     n = len(_stranded())
     if n:
@@ -648,11 +721,11 @@ def _write_index(affirmed: set[str] | None = None) -> None:
     modules: dict[str, str] = {}
     # A stranded stub has no source to key an index entry on or to digest. Skipping it here keeps the index publishable; _report_stranded is what makes it visible.
     for module in sorted(_stub_paths()):
-        if module not in _registry():
+        if module not in _reg():
             continue
         notes = _docs(module)
         if notes:
-            key = _src_path(module).relative_to(REPO).as_posix()
+            key = _reg()[module].key
             index[key] = notes
             modules[key] = module
     INDEX.write_text(json.dumps(index, indent=1, ensure_ascii=False), encoding="utf-8")
@@ -666,7 +739,7 @@ def _write_index(affirmed: set[str] | None = None) -> None:
             if name in current and (name not in symbols or name in (affirmed or ())):
                 symbols[name] = current[name]
     # File-level digests exist so the Stop hook can answer "could anything be stale?" without starting Python at all; only a file whose digest moved is worth the precise per-symbol comparison.
-    files = {key: _digest(_read(REPO / key)) for key in index}
+    files = {key: _digest(_read(_src_path(modules[key], CHECKOUT))) for key in index}
     # Body digests are the rename-matching key and follow the same affirm-time rule as the span digests: what the code looked like when the note was last vouched for.
     bodies = {k: v for k, v in prior.get("bodies", {}).items() if any(k in notes for notes in index.values())}
     for key, module in modules.items():
@@ -685,11 +758,17 @@ def cmd_pending(args: argparse.Namespace) -> int:
     """
     marked = _marked()
     if args.staged:
-        names = git_checkout(REPO, "diff", "--cached", "--name-only", "--diff-filter=ACM")
-        if names is None:
+        # Each tree the run reads is its own repository: the index of one says nothing about another. Git paths are relative to the repository root, which is the walk root here.
+        staged: set[Path] = set()
+        asked = False
+        for root, overlay in _walks(CHECKOUT):
+            names = None if overlay else git_checkout(root, "diff", "--cached", "--name-only", "--diff-filter=ACM")
+            if names is not None:
+                asked = True
+                staged |= {(root / line).resolve() for line in names.split() if line.endswith(SOURCE_SUFFIXES)}
+        if not asked:
             raise SystemExit("pending --staged: not a git checkout, so there is no staged set to check")
-        staged = {(REPO / line).resolve() for line in names.split() if line.endswith(SOURCE_SUFFIXES)}
-        marked = [m for m in marked if _registry()[m].source.resolve() in staged]
+        marked = [m for m in marked if _reg()[m].source.resolve() in staged]
     marked = [m for m in marked if _doc_notes(m)]
     if not marked:
         print("no unextracted markers" + (" in staged files" if args.staged else ""))
@@ -698,10 +777,10 @@ def cmd_pending(args: argparse.Namespace) -> int:
         for e in _doc_notes(module):
             first = e["text"].splitlines()[0] if e["text"] else "(no text)"
             print(f"{e['op']:8}{e['target']}\n        {first}")
-    where = _registry()[marked[0]].source.relative_to(REPO).as_posix()
+    where = _reg()[marked[0]].key
     print(f"\n{len(marked)} file(s) carry unextracted notes, e.g. {where}")
     print("They are readable in the source as they stand. To move them into the stubs:")
-    print(f'  uv run "{Path(__file__).resolve()}" extract --write')
+    print(f'  uv run "{Path(__file__).resolve()}" extract' + (f' --checkout "{CHECKOUT}"' if not _same(CHECKOUT, CODE) else "") + " --write")
     print("then re-stage the files it rewrites.")
     return 1
 
@@ -732,8 +811,9 @@ def cmd_stale(args: argparse.Namespace) -> int:
     for name in sorted(in_place):
         print(f"LOST    {name}\n        {in_place[name].strip().splitlines()[0]}")
 
-    if lost or _git_renames():
-        proposals, ambiguous = _proposals(lost, _git_renames())
+    renames = _renames()
+    if lost or renames:
+        proposals, ambiguous = _proposals(lost, renames)
         for name, n in ambiguous:
             print(f"?       {name}: {n} symbols share its digest -- too ambiguous to propose")
         for old, new, why in proposals:
@@ -744,23 +824,28 @@ def cmd_stale(args: argparse.Namespace) -> int:
     return 0
 
 
-def _git_renames() -> dict[str, tuple[str, str]]:
-    """Repo-relative old -> (new, score) for renames git can pair, as `R<score> old new`.
+def _git_renames(root: Path) -> dict[str, tuple[str, str]]:
+    """Index key of old -> (key of new, score) for the renames git can pair in the repository at `root`, as `R<score> old new`.
 
     Only the staged index pairs: an untracked new file is not a rename candidate, so an unstaged move reads as ` D old` + `?? new` and git offers nothing.
     Similarity, not name, is what git matches on, so a file that was moved *and* had a symbol renamed still pairs (measured at R095 on a 30-line file) -- the pairing survives exactly the case where matching by qualified name cannot.
     """
-    parts = (git_checkout(REPO, "diff", "--cached", "-M", "--name-status", "-z") or "").split("\0")
+    parts = (git_checkout(root, "diff", "--cached", "-M", "--name-status", "-z") or "").split("\0")
     renames = {}
     i = 0
     while i < len(parts) - 2:
         if parts[i].startswith("R"):
             # "R095" -> keep the score: it is git's similarity judgement, the only match degree anywhere in this tool, and it is what tells a certain pairing from a marginal one before you accept it.
-            renames[parts[i + 1]] = (parts[i + 2], parts[i][1:] or "100")
+            renames[_key(root / parts[i + 1], root)] = (_key(root / parts[i + 2], root), parts[i][1:] or "100")
             i += 3
         else:
             i += 2
     return renames
+
+
+def _renames() -> dict[str, tuple[str, str]]:
+    """`_git_renames` over every repository the run reads. A rename across two of them is two changes, never a pair."""
+    return {old: new for root, overlay in _walks(CHECKOUT) if not overlay for old, new in _git_renames(root).items()}
 
 
 def _lost_notes() -> dict[str, str]:
@@ -788,7 +873,7 @@ def cmd_renames(args: argparse.Namespace) -> int:
         print("no digests yet; nothing to match against")
         return 0
     lost = _lost_notes()
-    renames = _git_renames()
+    renames = _renames()
     if not lost and not renames:
         print("no lost notes")
         return 0
@@ -826,9 +911,9 @@ def _proposals(lost: dict[str, str], renames: dict[str, tuple[str, str]]):
     """(proposals, ambiguous) -- see cmd_renames for what the two signals are and why."""
     stored = json.loads(HASHES.read_text(encoding="utf-8")).get("bodies", {})
     # Candidate digests from every top-level tree that holds notes or gained a renamed file. Only reached when something is actually lost, so the cost lands on a rare path. No `src/` prefix here: a rename inside scripts/ or test/ is the same event.
-    roots = {n.split(".")[0] for n in lost} | {
-        _module_name(REPO / v).split(".")[0]
-        for v, _score in renames.values() if (REPO / v).is_file()
+    roots = {_top(n) for n in lost} | {
+        _top(_ident(v))
+        for v, _score in renames.values() if _ident(v) in _reg()
     }
     seen: dict[str, list[str]] = {}
     for root in sorted(roots):
@@ -848,7 +933,7 @@ def _proposals(lost: dict[str, str], renames: dict[str, tuple[str, str]]):
     for old, (new, score) in sorted(renames.items()):
         if not (old.endswith(SOURCE_SUFFIXES) and new.endswith(SOURCE_SUFFIXES)):
             continue
-        om, nm = _module_name(REPO / old), _module_name(REPO / new)
+        om, nm = _ident(old), _ident(new)
         if om != nm and _stub_path(om).exists():
             proposals.append((om, nm, f"git: staged file rename, similarity {score}%"))
     return proposals, ambiguous
@@ -880,7 +965,7 @@ def cmd_rehome(args: argparse.Namespace) -> int:
                              "move the specific subtrees rather than the enclosing one")
         pairs = [(p, new_dir / p.relative_to(old_dir)) for p in sorted(old_dir.rglob("*")) if p.is_file()]
     else:
-        raise SystemExit(f"no stub or stub directory for '{args.old}' under {NOTES.relative_to(REPO)}")
+        raise SystemExit(f"no stub or stub directory for '{args.old}' under {NOTES.relative_to(PROJECT)}")
 
     for src, dest in pairs:
         exists = " (destination exists -- refusing)" if dest.exists() else ""
@@ -937,11 +1022,12 @@ def _need_package(args: argparse.Namespace) -> None:
 
 
 def main() -> int:
+    global CHECKOUT
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument(
         "--package",
         default=_default_package(),
-        help="dotted repo-relative prefix, e.g. src.pkg or src.main.java.com.x (default: %(default)s)",
+        help="dotted path prefix, e.g. src.pkg or src.main.java.com.x; `@code.src.pkg` for the code root (default: %(default)s)",
     )
     sub = parser.add_subparsers(dest="cmd", required=True)
 
@@ -957,6 +1043,7 @@ def main() -> int:
 
     p_extract = sub.add_parser("extract", help="move @@ markers from source doc blocks into the stubs")
     p_extract.add_argument("--write", action="store_true", help="apply; default is read-only")
+    p_extract.add_argument("--checkout", metavar="DIR", help="read the code root's markers from this worktree of it (default: the code root)")
     p_extract.set_defaults(func=cmd_extract)
 
     p_renames = sub.add_parser("renames", help="propose where lost notes went (read-only)")
@@ -990,6 +1077,7 @@ def main() -> int:
 
     p_pending = sub.add_parser("pending", help="markers written but not yet extracted (exit 1 if any)")
     p_pending.add_argument("--staged", action="store_true", help="only files staged for commit")
+    p_pending.add_argument("--checkout", metavar="DIR", help="read the code root's markers from this worktree of it (default: the code root)")
     p_pending.set_defaults(func=cmd_pending)
 
     p_stale = sub.add_parser("stale", help="notes whose symbol changed since the note was affirmed")
@@ -1000,6 +1088,9 @@ def main() -> int:
     p_query.set_defaults(func=cmd_query, needs_package=True)
 
     args = parser.parse_args()
+    if getattr(args, "checkout", None):
+        CHECKOUT = Path(args.checkout).absolute()
+        _check_checkout(CHECKOUT)
     if getattr(args, "needs_package", False):
         _need_package(args)
     return args.func(args)
