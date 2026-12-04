@@ -30,7 +30,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from _project import NOTES, PRIVATE, private_refs
+from _project import NOTES, PRIVATE, brief_nodes, private_refs
 
 TOOLS = Path(__file__).resolve().parent
 FAILURES: list[str] = []
@@ -921,6 +921,7 @@ def docs_graph_leg(tmp: Path) -> None:
         "sub/README.md": "# Sub\n",
         "sub/c.md": "---\nparent: ../a.md\n---\n# C\n",
         "sub/h.md": "# H\n\n`docs/.agent/plan/topic/b.md` mentioned.\n",
+        "big.md": "# Big\n\n" + "x" * 2552 + "\n",  # 2560 bytes (2563 with CRLF on Windows) -> 2.5KB; 3 lines
     }
     for name, text in files.items():
         (topic / name).write_text(text, encoding="utf-8")
@@ -957,14 +958,19 @@ def docs_graph_leg(tmp: Path) -> None:
     p = tool("docs_graph.py", "around", "plan/topic/a.md", cwd=root)
     out = p.stdout.splitlines()
     check("around: node, up, down, out/in edges, code status, one line each",
-          out[:2] == ["node plan/topic/a.md plan", "up plan/topic/README.md"] and "down plan/topic/sub/c.md" in out
+          out[0].startswith("node plan/topic/a.md plan ") and out[1] == "up plan/topic/README.md" and "down plan/topic/sub/c.md" in out
           and "1 out link plan/topic/b.md#S1 L11" in out and "1 out relation:extends plan/topic/b.md" in out
           and any(ln.startswith("code CHANGED src/a.c L11") for ln in out), p.stdout + p.stderr)
     p = tool("docs_graph.py", "around", "src/a.c", cwd=root)
     check("around a code node: who cites it, with state", "code CHANGED plan/topic/a.md L11" in p.stdout, p.stdout + p.stderr)
+    check("around a code node: size = file lines", p.stdout.splitlines()[0] == "node src/a.c code 1L", p.stdout + p.stderr)
     p = tool("docs_graph.py", "around", f"docs/{PRIVATE}/plan/topic/b.md#S1", cwd=root)
-    check("around doc#Section: parent = its doc, inbound link", p.stdout.splitlines()[:2] == ["node plan/topic/b.md#S1 section", "up plan/topic/b.md"]
+    check("around doc#Section: size = L<first>-<end>, parent = its doc, inbound link", p.stdout.splitlines()[:2] == ["node plan/topic/b.md#S1 section L3-6", "up plan/topic/b.md"]
           and "1 in link plan/topic/a.md L11" in p.stdout, p.stdout + p.stderr)
+    p = tool("docs_graph.py", "around", "plan/topic/big.md", cwd=root)
+    check("around doc: size = <KB> <lines>L", p.stdout.splitlines()[0] == "node plan/topic/big.md 2.5KB 3L", p.stdout + p.stderr)
+    check("brief Nodes: line -> ids in order (CRLF ok)", brief_nodes("Task: graph-state\nNodes: req:41 plan/x/README.md#G2a src/a.c\r\n") == ["req:41", "plan/x/README.md#G2a", "src/a.c"]
+          and brief_nodes("Task: x\nsee Nodes: y\n") == [] and brief_nodes("Task: x\n") == [])
     p = tool("docs_graph.py", "path", "plan/topic/sub/h.md", "src/a.c", cwd=root)
     check("path: shortest edge path, either direction", p.stdout.splitlines() == [
         "plan/topic/sub/h.md -mention-> plan/topic/b.md", "plan/topic/b.md <-link- plan/topic/a.md",

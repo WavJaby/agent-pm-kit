@@ -445,6 +445,15 @@ SECTION_ID_END = r"(?![A-Za-z0-9])"  # zero-width: never changes what the id gro
 # markdown link is a path and must resolve from the citing file's directory; a backticked
 # mention is usually conversational ("see `PLAN.md`") and resolves by basename anywhere, since
 # `PLAN.md`, `README.md` and `EVIDENCE.md` each name six or more files in a tree this size.
+NODES_LINE = re.compile(r"^Nodes:[ \t]*(.*)$", re.M)  # brief line 3: `Nodes: <item id> [<context ids>...]`, space separated
+
+
+def brief_nodes(text: str) -> list[str]:
+    """Node ids on the brief's `Nodes:` line, in order (first = work item); [] when there is no such line."""
+    m = NODES_LINE.search(text)
+    return m.group(1).split() if m else []
+
+
 MD_HREF = re.compile(r"\]\(([A-Za-z0-9_./-]+\.md)(?:#[^)]*)?\)")
 MD_MENTION = re.compile(r"`([A-Za-z0-9_./-]+\.md)`")
 FRONTMATTER = re.compile(r"\A---\n(.*?)\n---\n", re.S)

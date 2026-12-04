@@ -25,12 +25,13 @@ parent cycle) is a finding (`docs_drift.py --only graph`), never a refused load;
 A link to a missing doc is `docs_drift`'s `dangling`, not repeated here.
 
 around NODE [--depth N]: one line each --
-  node <id> <kind> <status>       up <parent> (chain, nearest first)       down <child>
+  node <id> <kind> <status> <size>  size: doc `<KB> <lines>L`, section `L<first>-<end>`, code file `<lines>L`
+                                  up <parent> (chain, nearest first)       down <child>
   <d> out|in <type>[:<rel>] <other> [L<line>]          d = hops (1 unless --depth > 1); `via <id>` when d > 1
   code <STATE> <path#Symbol> [detail]                  for a doc: its citations; for a code node: who cites it
 Ids are printed without the leading `.agent/` where that is unambiguous; NODE accepts either form.
 
-json: {"schema": 1, "nodes": [{id, type, title?, kind?, status?, one_line?, doc?, line?, end?}],
+json: {"schema": 1, "nodes": [{id, type, title?, kind?, status?, one_line?, doc?, line?, end?, bytes?, lines?}],
        "edges": [{from, to, type, line?, rel?, state?, detail?, source?}], "findings": [str]}
   parent edges carry source = location | frontmatter | section | file; cites edges carry state + detail (docs_links.Row.detail).
 
@@ -146,19 +147,29 @@ class Graph:
         return {"schema": SCHEMA, "nodes": sorted(self.nodes.values(), key=lambda n: n["id"]), "edges": self.edges, "findings": self.findings}
 
 
+def _code_lines(code: Path, rel: str, counted: dict[str, int | None]) -> int | None:
+    """Line count of a cited code file under the code root; None when it is not a file (GONE). Memoised in `counted`."""
+    if rel not in counted:
+        f = code / rel
+        counted[rel] = len(f.read_text(encoding="utf-8", errors="ignore").splitlines()) if f.is_file() else None
+    return counted[rel]
+
+
 def build(states: bool = True, code_flag: str | None = None) -> Graph:
     """The whole graph. states=False skips the git resolution of citations (no `state` on cites edges): the drift check needs only findings."""
     g = Graph()
     paths = _docs()
     known = {_rel(p) for p in paths}
     texts = {_rel(p): p.read_text(encoding="utf-8", errors="ignore") for p in paths}
+    sizes = {_rel(p): p.stat().st_size for p in paths}  # on-disk bytes (read_text's newline translation would skew them)
     overrides: dict[str, tuple[str, str]] = {}  # doc -> (parent target, as written)
 
     for doc, text in sorted(texts.items()):
         fields = frontmatter(text)
         lines = text.replace("\r\n", "\n").split("\n")
         title = next((ln[2:].strip() for ln in lines[:30] if ln.startswith("# ")), None)
-        g.node(doc, "doc", title=title, kind=scalar(fields, "kind"), status=scalar(fields, "status"), one_line=scalar(fields, "one_line"))
+        g.node(doc, "doc", title=title, kind=scalar(fields, "kind"), status=scalar(fields, "status"), one_line=scalar(fields, "one_line"),
+               bytes=sizes[doc], lines=len(text.splitlines()))
         for sid, _level, first, last in _sections(lines):
             if f"{doc}#{sid}" in g.nodes:
                 continue  # duplicate id: docs_drift's duplicate-id; the first one is the anchor
@@ -251,10 +262,11 @@ def build(states: bool = True, code_flag: str | None = None) -> Graph:
         rows = resolve(code, load(paths))
     else:  # no states: every citation, unjudged
         rows = [Row(doc, c.path, c.symbol, c.form, c.line, state=None) for doc, text in texts.items() for c in citations(DOCS / doc, text)]
+    counted: dict[str, int | None] = {}
     for r in rows:
         if r.doc not in g.nodes:
             continue
-        g.node(r.path, "code")
+        g.node(r.path, "code", lines=_code_lines(code, r.path, counted))
         target = r.path
         if r.symbol:
             target = f"{r.path}#{r.symbol}"
@@ -322,11 +334,20 @@ def _edges_of(g: Graph, nid: str, out: dict, inc: dict) -> tuple[list[dict], lis
     return o, [e for e in inc[nid] if e["type"] != "parent"]
 
 
+def _size(n: dict) -> str:
+    """Size column of the node line: doc `<KB> <lines>L`, section `L<first>-<end>`, code file `<lines>L`; '' otherwise."""
+    if n["type"] == "section":
+        return f"L{n['line']}-{n['end']}"
+    if n["type"] == "doc" and "bytes" in n:
+        return f"{n['bytes'] / 1024:.1f}KB {n['lines']}L"
+    return f"{n['lines']}L" if "lines" in n else ""
+
+
 def around(g: Graph, nid: str, depth: int) -> list[str]:
     out, inc = _index(g)
     s = lambda x: short(g, x)  # noqa: E731
     n = g.nodes[nid]
-    lines = [" ".join(x for x in ("node", s(nid), n.get("kind", "" if n["type"] == "doc" else n["type"]), n.get("status", "")) if x)]
+    lines = [" ".join(x for x in ("node", s(nid), n.get("kind", "" if n["type"] == "doc" else n["type"]), n.get("status", ""), _size(n)) if x)]
     if n.get("one_line"):
         lines[0] += f" -- {n['one_line']}"
     parent_of = {e["from"]: e["to"] for e in g.edges if e["type"] == "parent"}
