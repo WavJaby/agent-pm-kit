@@ -93,7 +93,7 @@ A keyword, author or metadata search returns titles and abstracts only -- nothin
 
 ## Tools
 
-Global, beside this file in `tools/`; run from anywhere inside the project -- root is the nearest ancestor holding `docs/.agent`; else the nearest holding `.git`; else `pyproject.toml`. `uv` resolves each tool's own dependencies from inline PEP 723 metadata; nothing touches the project environment.
+Global, beside this file in `tools/`; run from anywhere inside the project -- root is the nearest `docs/.agent` inside the nearest git repo (else that repo's root); with no repo above, the nearest `docs/.agent`, else `pyproject.toml`. `uv` resolves each tool's own dependencies from inline PEP 723 metadata; nothing touches the project environment.
 
 ```bash
 T=<skill-dir>/tools   # <skill-dir>: the base directory the harness prints when this skill loads

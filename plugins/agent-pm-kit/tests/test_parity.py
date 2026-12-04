@@ -347,6 +347,9 @@ class DocsLayout(unittest.TestCase):
             "git only, pyproject in a package": ([".git", "packages/app/src"], ["packages/app/pyproject.toml"], ".", ["packages/app/src"]),
             "git worktree: .git is a file": (["wt/src"], ["wt/.git"], "wt", ["wt/src"]),
             "marker inside the corpus": ([".git", "docs/.agent/.git", "docs/.agent/papers/x/.git"], ["docs/.agent/papers/x/pyproject.toml"], ".", ["docs/.agent/papers/x"]),
+            "nested repo: docs/.agent above a nested .git": (["docs/.agent/plan", "S/.git", "S/src"], [], "S", ["S", "S/src"]),
+            "nested repo: cwd in the corpus resolves to the corpus owner": (["docs/.agent/plan", "S/.git", "S/src"], [], ".", ["docs/.agent/plan"]),
+            "no .git anywhere: docs/.agent beats a nearer pyproject.toml": (["docs/.agent/plan", "pkg/src"], ["pkg/pyproject.toml"], ".", ["pkg/src"]),
         }
         for name, (dirs, files, root, cwds) in cases.items():
             with self.subTest(case=name), tempfile.TemporaryDirectory() as d:

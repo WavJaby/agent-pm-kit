@@ -46,9 +46,9 @@ def is_unmanaged(rel: str) -> bool:
     return any(rel == u or rel.startswith(u + "/") for u in UNMANAGED)
 
 
-# Each marker is searched over the whole ancestor chain before the next, strongest first: docs/.agent (the corpus
-# owns its project), then .git, then pyproject.toml, so a non-git checkout still counts. The hooks read this list
-# through lib/paths.mjs DOCS_TABLE.ROOT_MARKERS, same order; test_parity.py holds both equal.
+# (corpus, repo, project). The nearest .git that is not the corpus's own is the repo; it bounds the corpus search: the nearest
+# docs/.agent inside it wins, else the repo. No repo above cwd: the nearest docs/.agent, else the nearest pyproject.toml, so a
+# non-git checkout still counts. The hooks read this list through lib/paths.mjs DOCS_TABLE.ROOT_MARKERS; test_parity.py holds both equal.
 ROOT_MARKERS = (f"docs/{PRIVATE}", ".git", "pyproject.toml")
 
 
@@ -57,19 +57,29 @@ def _private_repo(directory: Path) -> bool:
     return directory.name == PRIVATE and directory.parent.name == "docs"
 
 
-def repo_root() -> Path:
+def _find_root(markers: tuple[str, ...], bound: Path | None = None) -> Path | None:
+    """Nearest dir at or above cwd holding one of markers; bound: stop after it (inclusive), None = whole chain. Dirs at or below the topmost docs/.agent are the corpus: never candidates."""
     chain = [Path.cwd(), *Path.cwd().parents]
-    # At or below the highest docs/.agent on the chain = the private corpus (its own .git, its own markers): never a root.
-    top = max((i for i, d in enumerate(chain) if _private_repo(d)), default=-1)
-    for marker in ROOT_MARKERS:  # each marker over the whole chain before the next
-        for directory in chain[top + 1:]:
-            if (directory / marker).exists():
-                return directory
-    raise SystemExit(
-        "no project root above the working directory: looked for "
-        + ", ".join(ROOT_MARKERS)
-        + f"\n`mkdir -p docs/{PRIVATE}` at the project root opts in -- that dir is the marker."
-    )
+    dirs = chain[max((i for i, d in enumerate(chain) if _private_repo(d)), default=-1) + 1:]
+    scope = dirs if bound is None else dirs[: dirs.index(bound) + 1]
+    return next((d for d in scope if any((d / m).exists() for m in markers)), None)
+
+
+def repo_root() -> Path:
+    corpus, repo, project = ROOT_MARKERS
+    git = _find_root((repo,))  # the nearest .git that is not the corpus's own
+    root = _find_root((corpus,), bound=git)  # bounded by the repo; the whole chain with none
+    if root is None:
+        root = git
+    if root is None:
+        root = _find_root((project,))
+    if root is None:
+        raise SystemExit(
+            "no project root above the working directory: looked for "
+            + ", ".join(ROOT_MARKERS)
+            + f"\n`mkdir -p docs/{PRIVATE}` at the project root opts in -- that dir is the marker."
+        )
+    return root
 
 
 def package_root(repo: Path) -> Path:

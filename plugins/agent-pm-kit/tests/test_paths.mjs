@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// One project key (lib/paths.mjs): projectRoot = nearest docs/.agent, else nearest .git, else nearest pyproject.toml; migrationProject = projectRoot, cwd when none.
+// One project key (lib/paths.mjs): projectRoot = nearest docs/.agent inside the nearest git repo, else that repo; with no repo, nearest docs/.agent, else nearest pyproject.toml. migrationProject = projectRoot, cwd when none.
 // The private corpus (docs/.agent, its own .git) never counts as a root, nor does anything at or below it.
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -30,12 +30,24 @@ test("monorepo: docs/.agent at the repo root beats a pyproject.toml below it, fr
   }
 }));
 
-// Tier order: docs/.agent beats a nearer .git, even one nested under it (the corpus walk has no git bound).
-test("tier order: a docs/.agent above a nearer .git is the project root", () => tree(({ p, mk }) => {
-  mk("repo/docs/.agent");
+// The corpus search stops at the nearest .git: a docs/.agent above it belongs to another project. Without the bound, the outer corpus keyed the nested repo,
+// so docs-snap, git hooks and the gate acted on the outer root.
+test("nested repo: a docs/.agent above it is not this repo's corpus; the nested repo is the root", () => tree(({ p, mk }) => {
+  mk("repo/docs/.agent/plan");
   mk("repo/sub/.git");
   mk("repo/sub/src");
-  assert.equal(paths.projectRoot(p("repo/sub/src")), p("repo"));
+  assert.equal(paths.projectRoot(p("repo/sub/src")), p("repo/sub"));
+  assert.equal(migrationProject(p("repo/sub/src")), p("repo/sub"));
+  assert.equal(paths.projectRoot(p("repo/docs/.agent/plan")), p("repo")); // no .git above the corpus owner: its corpus, unbounded
+}));
+
+// No repo above cwd: the corpus is searched over the whole chain before pyproject.toml, even when pyproject.toml is nearer.
+test("no .git anywhere: docs/.agent beats a nearer pyproject.toml", () => tree(({ p, mk, touch }) => {
+  mk("docs/.agent/plan");
+  touch("pkg/pyproject.toml");
+  mk("pkg/src");
+  assert.equal(paths.projectRoot(p("pkg/src")), p());
+  assert.equal(migrationProject(p("pkg/src")), p());
 }));
 
 // Tier order: .git beats a nearer pyproject.toml, so a monorepo without a corpus has one key: the repo root.

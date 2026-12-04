@@ -157,7 +157,7 @@ Fixing one report can uncover the next, and each is raised -- up to **3 interrup
 
 ## Commands
 
-In `tools/`, beside `SKILL.md`. Run from anywhere inside the project -- the root is the nearest ancestor holding `docs/.agent`; else `.git`; else `pyproject.toml`, so git is not required. `uv` resolves its own dependencies from inline PEP 723 metadata, so nothing touches the project environment.
+In `tools/`, beside `SKILL.md`. Run from anywhere inside the project -- the root is the nearest `docs/.agent` inside the nearest git repo (else that repo); with no repo, the nearest `docs/.agent`, else `pyproject.toml`, so git is not required. `uv` resolves its own dependencies from inline PEP 723 metadata, so nothing touches the project environment.
 
 ```bash
 N=<skill-dir>/tools/notes.py
