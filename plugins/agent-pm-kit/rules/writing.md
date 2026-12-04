@@ -11,6 +11,13 @@
   **Length only hints that a line covers more than one subject:** ~200 characters in source, where a comma or a dash may also carry the break; ~400 in markdown, where only a full stop may. Past it, look for the subject change; none -> leave the line whole. A longer sentence stays whole; a table row, a fenced block or a format with required line breaks never breaks. Git commit bodies keep the 72-character limit (Git).
   **"It was already wrapped at N" is not a reason to keep it**: re-flow it in the same edit. Editors soft-wrap; a hard break as layout is false for every other window width.
 
+## Instruction files
+
+Rules, skills, references, briefs, prompts.
+
+- Keep a line only if an agent without it would act differently: behaviour-changing rules, checklists, commands, paths, keys, thresholds, each with a one-clause reason. A failure that actually happened keeps one line. Cut what a capable agent does anyway, explanations of why a tool exists, history, and anything stated elsewhere.
+- Describe the current design only. No transition text ("if it still holds the old X, update it"): existing content is handled by a migration or reported to the user, never by an instruction line.
+
 ## Code comments and docstrings
 
 **Scope: everything inside a source file**, docstrings included (also the module docstring `--help` prints). Markdown takes the no-wrapping rule above, not the ~200 ceiling or anything below.

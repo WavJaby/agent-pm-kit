@@ -11,6 +11,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 
 ### Changed
 - Frontmatter `part_of` renamed `parent` (no corpus used it); `relations` is the one list field.
+- Rules: decision-gate 6 removes the old by default (no fallback, shim or dual path; a risky removal goes to the manager; docs retire the old inline; one main line per concept, a second path needs an accepted reason); writing.md adds `## Instruction files` (keep a line only if an agent would act differently without it; current design only, no transition text). Skills, rules and references cut to what changes behaviour; setup reports existing content (the user's own or an older pm-kit version's) with a proposed action and writes only the user's choice.
 - docs_drift `deleted-path` check removed: its GONE / MOVED cases are `docs_links.py check`'s, one resolver for a cited path's fate.
 - Shipped text (project-docs skill and references, delegation-orchestrator, setup, decision-gate rule) follows the 0.1.18 private layout: visibility = location; `docs/.agent/` holds HANDOFF, memory, report, plan, papers, reference, archive, hidden-note and data, `docs/` outside it is public (reference, index kinds only).
 
