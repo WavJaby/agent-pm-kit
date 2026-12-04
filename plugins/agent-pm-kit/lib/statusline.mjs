@@ -161,7 +161,7 @@ export function ancestorArgs(psText, ppid) {
 function parentArgs() {
   if (process.platform === "win32") return [];
   try {
-    return ancestorArgs(execFileSync("ps", ["-A", "-o", "pid=,ppid=,args="], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 2000 }), process.ppid);
+    return ancestorArgs(execFileSync("ps", ["-A", "-o", "pid=,ppid=,args="], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], windowsHide: true, timeout: 2000 }), process.ppid);
   } catch {
     return [];
   }
