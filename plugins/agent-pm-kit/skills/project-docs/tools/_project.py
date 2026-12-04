@@ -440,11 +440,6 @@ HEADING_DECOR = r"\s+(?:[*_`~ ]*)"  # bold/code/tilde decoration between the has
 # letter (`R18b`) is the convention for splitting one entry into its finding and its close-out.
 SECTION_ID_BODY = r"[A-Z]\d+[a-z]?(?:-[A-Za-z0-9]+)*"
 SECTION_ID_END = r"(?![A-Za-z0-9])"  # zero-width: never changes what the id group captures
-
-# Two different things, and conflating them buried the real hits under 26 false ones. A
-# markdown link is a path and must resolve from the citing file's directory; a backticked
-# mention is usually conversational ("see `PLAN.md`") and resolves by basename anywhere, since
-# `PLAN.md`, `README.md` and `EVIDENCE.md` each name six or more files in a tree this size.
 NODES_LINE = re.compile(r"^Nodes:[ \t]*(.*)$", re.M)  # brief line 3: `Nodes: <item id> [<context ids>...]`, space separated
 
 
@@ -454,6 +449,10 @@ def brief_nodes(text: str) -> list[str]:
     return m.group(1).split() if m else []
 
 
+# Two different things, and conflating them buried the real hits under 26 false ones. A
+# markdown link is a path and must resolve from the citing file's directory; a backticked
+# mention is usually conversational ("see `PLAN.md`") and resolves by basename anywhere, since
+# `PLAN.md`, `README.md` and `EVIDENCE.md` each name six or more files in a tree this size.
 MD_HREF = re.compile(r"\]\(([A-Za-z0-9_./-]+\.md)(?:#[^)]*)?\)")
 MD_MENTION = re.compile(r"`([A-Za-z0-9_./-]+\.md)`")
 FRONTMATTER = re.compile(r"\A---\n(.*?)\n---\n", re.S)
