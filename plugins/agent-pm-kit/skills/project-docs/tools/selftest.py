@@ -1109,7 +1109,9 @@ def git_state_leg(tmp: Path) -> None:
         g.node(nid, "section", state=st)
     check("queued + landed -> anomaly; queued + review / gone -> none", dg.state_anomalies(g, gs) == [f"{L}: `State: queued` but commit {landed} is on main"])
     g.node(L, "section", state="held P0 probe")
-    check("held + landed -> no anomaly", dg.state_anomalies(g, gs) == [])
+    check("held + landed -> anomaly", dg.state_anomalies(g, gs) == [f"{L}: `State: held` but commit {landed} is on main"])
+    g.node(L, "section", state="ask manager")
+    check("ask + landed -> no anomaly", dg.state_anomalies(g, gs) == [])
 
     run(["git", "update-ref", "refs/remotes/origin/main", base], root, check=True)
     run(["git", "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"], root, check=True)
@@ -1284,9 +1286,9 @@ def docs_request_leg(tmp: Path) -> None:
     first = json.loads(py(join).stdout)
     check("implementer report without a commit row -> anomaly; researcher report -> none", first["anomalies"] == [f"{N}#S2: implementer report agent-impl has no recorded commit"], str(first))
     p = rec({"commits": {"req:2": main_sha[:7], "req:3": feat_sha[:7], f"{N}#S2": main_sha[:7]}})
-    check("rec commits for requests: landed / review lines, open count, no anomaly line", p.returncode == 0 and p.stdout.splitlines() == [
+    check("rec commits for requests: landed / review lines, open count, S2 typed held but landed -> anomaly line", p.returncode == 0 and p.stdout.splitlines() == [
         f"> req:2 {main_sha[:7]} landed", f"> req:3 {feat_sha[:7]} review feat", f"> {P}#S2 {main_sha[:7]} landed",
-        "open requests: 5 (docs_state.py show --filter request)"], p.stdout + p.stderr)
+        "open requests: 5 (docs_state.py show --filter request)", f"! {N}#S2: `State: held` but commit {main_sha} is on main"], p.stdout + p.stderr)
     after = json.loads(py(join).stdout)
     check("request closed by citation (req:1) or by a landed commit (req:2); an unmerged branch leaves it open (req:3, review on feat)",
           after["req"]["req:1"] == ["closed", N] and after["req"]["req:2"] == ["closed", main_sha] and after["req"]["req:3"] == ["open", None]

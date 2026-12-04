@@ -432,9 +432,13 @@ def git_state(code: Path, commits: dict[str, str]) -> dict:
 
 
 def state_anomalies(g: Graph, gs: dict) -> list[str]:
-    """Join of `git_state` and the graph: a node still typed `State: queued` whose commit is on the default branch (the work landed, the node says it has not started)."""
-    return [f"{node}: `State: queued` but commit {r['sha']} is on {gs['default']}" for node, r in gs["nodes"].items()
-            if r["state"] == "landed" and (g.nodes.get(node, {}).get("state") or "").split(" ")[0] == "queued"]
+    """Join of `git_state` and the graph: a node still typed `State: queued` / `held` whose commit is on the default branch (the work landed, the node says it has not started or is parked)."""
+    out = []
+    for node, r in gs["nodes"].items():
+        kw = (g.nodes.get(node, {}).get("state") or "").split(" ")[0]
+        if r["state"] == "landed" and kw in ("queued", "held"):
+            out.append(f"{node}: `State: {kw}` but commit {r['sha']} is on {gs['default']}")
+    return out
 
 
 def close_by_landing(g: Graph, gs: dict) -> None:
