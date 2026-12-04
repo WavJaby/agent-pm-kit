@@ -296,10 +296,23 @@ class HistoryWorkers(unittest.TestCase):
             with open(path, "w", encoding="utf-8") as f:
                 f.write(json.dumps({"type": "user", "message": {"role": "user", "content": prompt}}, separators=(",", ":")) + "\n")
             os.utime(path, (time.time() - 10, time.time() - 10))
+        # the owner's delegate_task calls record the two briefs as T3 composed them (task text: no preamble, no sender line) = the history evidence for aaaa and bbbb
+        owner = [{"type": "user", "message": {"role": "user", "content": "Owner: dispatch the two briefs."}},
+                 {"type": "assistant", "message": {"id": "own-1", "role": "assistant", "content": [
+                     {"type": "tool_use", "id": "tu-a", "name": "mcp__t3-code__delegate_task", "input": {"task": "Role: implementer\nTask: rel-notes\n\nWrite the notes.", "role": "implementer"}},
+                     {"type": "tool_use", "id": "tu-b", "name": "mcp__t3-code__delegate_task", "input": {"task": "Role: tester\nWork on task `older-x`.", "role": "tester"}}]}},
+                 {"type": "user", "message": {"role": "user", "content": [
+                     {"type": "tool_result", "tool_use_id": "tu-a", "content": json.dumps({"childThreadId": "thread:delegated-task:command%3Amcp%3Aaaaaaaa"})},
+                     {"type": "tool_result", "tool_use_id": "tu-b", "content": json.dumps({"childThreadId": "thread:delegated-task:command%3Amcp%3Abbbbbbbb"})}]}}]
+        path = os.path.join(tmp, "projects", "proj", "eeeeeeee-owner.jsonl")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("\n".join(json.dumps(r, separators=(",", ":")) for r in owner) + "\n")
+        os.utime(path, (time.time() - 10, time.time() - 10))
         saved, q._store = q._store, lambda: None  # no cache: the test writes nothing under the state dir
         self.addCleanup(setattr, q, "_store", saved)
         _, sess = q.load_usage(roots=[(q.LOCAL, os.path.join(tmp, "projects"))], resolve=lambda sid, t: "a1", acct_log=os.path.join(tmp, "no-session-acct.jsonl"))
         by_id = {m["id"]: m for m in sess.values()}
+        # brief_core matches the recorded brief only once the sender line is gone (and the lstrip): aaaa/bbbb True via that; cccc has no brief
         self.assertEqual([by_id[s]["delegated"] for s in prompts], [True, True, False, False])
         self.assertEqual(by_id["aaaaaaaa-line"]["task"], "rel-notes")  # sender line + composed brief -> its Task: line
         self.assertIsNone(by_id["bbbbbbbb-older"]["task"])  # older pattern behind the sender line: untaskable, no fallback

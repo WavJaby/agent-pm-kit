@@ -1177,10 +1177,10 @@ def est_selftest():
 
 def kind_selftest():
     """Delegated-child classification on synthetic transcripts. Expected values are written out by hand here, not taken from quota_lib.
-    c1 recorded child: session-acct thread 'thread:delegated-task:...'; its prompt matches neither the brief nor DELEGATED_RE -> delegated (the record decides).
-    m1 recorded main: thread = a plain UUID; its prompt 'Act as the test sub-agent ...' matches DELEGATED_RE -> not delegated (the record beats the regex).
-    L1 legacy, no row: its first prompt is the task text exactly (no preamble, no regex match) that parent P delegated, and P's result returned a delegated thread -> delegated by brief evidence.
-    L2 legacy, no row, no brief: 'Act as a reviewer sub-agent ...' -> delegated by the DELEGATED_RE fallback.
+    c1 recorded child: session-acct thread 'thread:delegated-task:...'; no brief behind it -> delegated (the record decides).
+    m1 recorded main: thread = a plain UUID; its prompt 'Act as the test sub-agent ...' -> not delegated (the row decides; prompt shape is no evidence).
+    L1 legacy, no row: its first prompt is the task text exactly (no preamble) that parent P delegated, and P's result returned a delegated thread -> delegated by brief evidence.
+    L2 legacy, no row, no brief: 'Act as a reviewer sub-agent ...' -> not delegated (prompt shape alone is no evidence; guards against a fallback coming back).
     P: no row, an owner prompt; its delegate_task call created L1 -> not delegated."""
     import tempfile
     brief = "Demo-app implementation child: slice X9 of the snapshot build dirs. Read first: CLAUDE.md. No repo edits outside the slice."
@@ -1220,10 +1220,9 @@ def kind_selftest():
             fh.write("\n".join(json.dumps(r) for r in rows) + "\n")
         _, sess = q.load_usage(0, roots=[(q.LOCAL, os.path.join(d, "projects"))], resolve=lambda sid, t: "A", acct_log=log)
     got = {m["id"]: m["delegated"] for m in sess.values()}
-    want = {"c1": True, "m1": False, "L1": True, "L2": True, "P": False}
-    regex_alone = bool(q.DELEGATED_RE.match(brief))  # False by construction: L1 is delegated only through the brief evidence
-    ok = got == want and not regex_alone
-    print(f"{'PASS' if ok else 'FAIL'} delegated classification: {got} (expect {want}); the regex alone would call L1 {regex_alone}")
+    want = {"c1": True, "m1": False, "L1": True, "L2": False, "P": False}  # L2: prompt shape without a brief is no evidence
+    ok = got == want
+    print(f"{'PASS' if ok else 'FAIL'} delegated classification: {got} (expect {want})")
     return int(not ok)
 
 
@@ -1393,11 +1392,19 @@ def task_selftest():
     head = lambda text, ts: {"type": "user", "timestamp": ts, "message": {"role": "user", "content": text}}
     use = lambda mid, model, i, o, ts: {"type": "assistant", "timestamp": ts, "requestId": "req-" + mid,
                                         "message": {"id": mid, "model": model, "usage": {"input_tokens": i, "output_tokens": o}}}
+    # T3 composes each child's first prompt from its delegate_task brief: the owner's calls and their results are the evidence, not the prompt shape
+    dispatch = {"tu-s1": "Role: implementer\nTask: qtc-fixture\nPhase: plan\n\nGoal: plan the change.", "tu-s2": "Role: implementer\nTask: qtc-fixture\n\nGoal: implement.",
+                "tu-s3": "Role: implementer\nTask: qtc-fixture\n\nGoal: continue after review.", "tu-w": "Review the diff of the last merge."}
+    dispatch_recs = [{"type": "assistant", "timestamp": "2026-11-20T10:05:00Z", "requestId": "req-pm-1",
+                      "message": {"id": "pm-1", "model": "claude-opus-5-5", "usage": {"input_tokens": 1000, "output_tokens": 1000},
+                                  "content": [{"type": "tool_use", "id": tid, "name": "mcp__t3-code__delegate_task", "input": {"task": task, "role": "implementation"}} for tid, task in dispatch.items()]}},
+                     {"type": "user", "timestamp": "2026-11-20T10:05:01Z", "message": {"role": "user", "content": [
+                         {"type": "tool_result", "tool_use_id": tid, "content": json.dumps({"childThreadId": "thread:delegated-task:command%3Amcp%3A" + tid})} for tid in dispatch]}}]
     files = {
         "s1": [head(pre + "Role: implementer\nTask: qtc-fixture\nPhase: plan\n\nGoal: plan the change.", "2026-11-20T10:00:00Z"), use("s1-1", "claude-opus-5-5", 1000, 500, "2026-11-20T10:00:00Z")],
         "s2": [head(pre + "Role: implementer\nTask: qtc-fixture\n\nGoal: implement.", "2026-11-20T10:10:00Z"), use("s2-1", "claude-haiku-5-5", 2000, 1000, "2026-11-20T10:10:00Z")],
         "s3": [head(pre + "Role: implementer\nTask: qtc-fixture\n\nGoal: continue after review.", "2026-11-20T10:20:00Z"), use("s3-1", "claude-haiku-5-5", 3000, 1000, "2026-11-20T10:20:00Z")],
-        "pm": [head("Owner: this brief is for you to dispatch.\n\nTask: qtc-fixture\nPhase: plan", "2026-11-20T10:05:00Z"), use("pm-1", "claude-opus-5-5", 1000, 1000, "2026-11-20T10:05:00Z")],
+        "pm": [head("Owner: this brief is for you to dispatch.\n\nTask: qtc-fixture\nPhase: plan", "2026-11-20T10:05:00Z"), *dispatch_recs],
         "w": [head("Act as the reviewer sub-agent for this task.\n\nReview the diff of the last merge.", "2026-11-20T10:30:00Z"), use("w-1", "claude-opus-5-5", 1000, 1000, "2026-11-20T10:30:00Z")],
     }
     with tempfile.TemporaryDirectory() as d:
