@@ -1,36 +1,18 @@
 # Hidden notes
 
-`docs/.agent/hidden-note/` **mirrors the repository**, each stub in its language's own syntax, every doc block in it hand-written. Python: a `.pyi` whose docstrings are the notes. Java: a `.java` skeleton whose Javadoc blocks are the notes. The hooks run everything below; the commands are for inspection and repair.
+Notes for the agent live in `docs/.agent/hidden-note/`, one `.note` file per annotated source file: the file's repo-relative path plus `.note` (`src/mypackage/audio/buffer.py` -> `docs/.agent/hidden-note/src/mypackage/audio/buffer.py.note`). Each file holds `## <symbol>` sections of note text. No signatures are stored. The hooks read and write the store; you write `@@` markers in source; `tools/notes.py` runs everything else.
 
-The mirror is repo-relative, so the path in the tree is the path in the repo:
+## Which tree a fact goes in
 
-| source | stub |
-| --- | --- |
-| `src/mypackage/audio/buffer.py` | `docs/.agent/hidden-note/src/mypackage/audio/buffer.pyi` |
-| `scripts/.agent/query/run.py` | `docs/.agent/hidden-note/scripts/.agent/query/run.pyi` |
-| `src/main/java/com/x/Foo.java` | `docs/.agent/hidden-note/src/main/java/com/x/Foo.java` |
+- The next engineer needs it to use or change this code correctly: source comment.
+- A number, a measurement, a failed attempt, a trap: hidden note.
+- A decision that outlives this file, or a note that still makes sense with the symbol deleted: `docs/.agent/memory/`.
 
-Both `src/` and `scripts/` are swept (a flat project is swept from its root). Notes are keyed by the file's repo-relative path, dotted, in both trees and every language (`scripts.agent.query.run.probe_function`, `src.main.java.com.x.Foo.Foo.run`; a Java class reads its file name twice).
-
-! **`--package` is a top-level flag and selects the root**: `notes.py --package scripts drift`. It defaults to the single top-level Python package under `src/`, else to `src` when a Java tree is there, so `scripts/` is opt-in for the commands that take a package. `extract` and `stale` scan everything and need no flag.
-
-## Which tree does this fact go in
-
-First test that answers, decides:
-
-- Does the next engineer need it to *use or change* this code correctly? -> source comment.
-- Is it a number, a measurement, a failed attempt, or a trap? -> hidden note.
-- Is it a decision that outlives this file? -> `docs/.agent/memory/`.
-
-Keep the *conclusion* in source ("window must be >= 4096"), the *evidence* in the note ("2048 drifts 3 cents"). If the note would still make sense with the symbol deleted, it belongs in `docs/.agent/memory/`.
-
-Never restate the signature, the types, or what the code plainly does: such notes look useful and carry nothing. A note records what the code cannot say: a number, what was tried and reverted, why the obvious change is wrong.
-
-**Do not go looking for notes** (the read hook delivers them). Spend a call on `query` only to search *across* files for a half-remembered symptom ("float64", "ghosting").
+Keep the conclusion in source ("window must be >= 4096"), the evidence in the note ("2048 drifts 3 cents"). Never restate the signature or what the code plainly does. Do not go looking for notes: the read hook delivers them. Use `query <substring>` only to search across files for a half-remembered symptom.
 
 ## Writing a note
 
-Inline, in the edit you were already making. Nothing else.
+A marker is `@@` at the start of a line inside a doc block: a Python module, class, function or attribute docstring (an attribute's docstring is the string literal on the line below it, at the attribute's own indent), or a Java `/** */` block immediately before a declaration (a `/** */` before `package` is the file's note). Text from the marker to the end of the block is the note; text above the marker stays as human documentation.
 
 ```python
 WINDOW: int = 4096
@@ -54,12 +36,7 @@ def analyse(self, hop: int) -> list[float]:
  * @@ 3 chosen because 4 overflowed the request buffer
  */
 private static final int MAX_RETRIES = 3;
-
-/** @@ the no-arg overload is what the scheduler calls; do not remove it */
-public void run() { ... }
 ```
-
-**A note lives in the doc block of the thing it is about** -- the docstring in Python, the Javadoc `/** */` immediately before the declaration in Java. Above the marker = human documentation, stays; marker to end of block = the note, moves to the stub. A block that was *only* a note is deleted outright.
 
 | form | effect |
 |---|---|
@@ -67,106 +44,144 @@ public void run() { ... }
 | `@@replace text` | overwrite it |
 | `@@drop` | delete it |
 | `@@move old.qualified.Name` | re-home that note onto this symbol |
-| `@@move old.module` | re-home every note in that file onto this one |
-| `@@ok` | the code changed, the note is still right |
+| `@@move old.module` | re-home every note of that file onto this file |
+| `@@ok` | the code changed, the note still holds |
 
-**Marker or command: whichever you already know.** In the file already (notes were injected before the Edit): say affirmed / wrong / obsolete / re-homed in the same edit, at no extra call. The `ok` / `drop` / `move` commands are for a stop-time report about a file not in context, for N notes at once, or for a note whose symbol is already deleted.
+- Only a marker at the start of a line inside a doc block counts. `@@` mid-sentence, in a URL, or in a plain `#` / `//` comment is ignored. Rust reads `///` runs and `//!`, not `/** */`.
+- A block may hold several markers. Each note runs to the next marker or to the trailing declaration block (Python `Reads:` / `Default:` lines).
+- An unknown verb is refused with file and line.
+- Java: a method is keyed by bare name unless its class overloads it, then by `name(Type,Type)`. Adding the first overload re-keys the note: it reads LOST with a proposal.
+- Markers stay in source until extracted. A Python docstring prints in `--help`; a Javadoc is published by `javadoc`.
+- Note already in context (injected before the Edit): write the marker in that edit. Note named by a stop-time report, file not in context: use the command.
 
-- Fires only at the **start of a line inside a doc block** (after the ` * ` leader in Javadoc) -- `@@` mid-sentence, in a URL, or in a pasted diff never triggers.
-- **Doc blocks, never plain comments.** Ownership is the language's own: Python's module docstring = the file's note, a function's = that function's, an attribute's = the string literal at its own indent below; Java's `/** */` before `package` = the file's note, before a declaration = that declaration's, and a field with several declarators (`int a, b;`) gives it to `a`.
-- Java keys a method by bare name unless the class overloads it, then by `name(Type,Type)` -- `Foo.run()` and `Foo.run(int,Map<String,T>)`. Adding the first overload re-keys the existing note; it comes back as `LOST` with a proposal.
-- ! **the note is visible until it is extracted**: a docstring prints in `--help` / `__doc__`, a Javadoc is what `javadoc` publishes.
-- Unknown verbs, and a `@@move` matching nothing, are refused with file and line.
+## Store and keys
 
-## Three ways in, and only three
+- Identity: repo-relative path, dotted, suffix and leading dots dropped (`src/a/b.py` -> `src.a.b`; `scripts/.agent/q/run.py` -> `scripts.agent.q.run`).
+- Note key: identity + `.` + qualified name (`src.a.b.Picker.analyse`). Keys never use line numbers.
+- `.note` file: `## <symbol>` names the symbol below the identity; `## <module>` is the file's own note. Symbols in source order; names the source no longer has go last. A note line that starts with `## ` is stored with one leading backslash.
+- No notes: no file. A `.note` with text before its first heading, or a heading twice, is refused (`_parse_store`): repair it by hand. Never author a note in a `.note` file: write the marker.
+- Two source files with one identity (`a.py` and `a.java` in one directory): every command refuses until one is renamed (`_registry`).
 
-1. **Create: `@@` in the doc block, while changing that code.** No command creates a note.
-2. **Operate on existing notes: the CLI** (`ok` / `drop` / `move` / `rehome`; stubs only, never the source).
-3. **Hand-editing a stub: repair only**, when a stub will not parse (`notes.py` then refuses: "exists but does not parse … refusing to regenerate over unreadable notes"). Put the doc block where the language expects one: a Python docstring inside the body for a function or class, or for an attribute a string literal on the line below **at the attribute's own indent**; a Javadoc on the lines immediately above the declaration. Never hand-edit to *author* a note.
+### Code root and `@code/`
 
-## The commit gate
+- `docs/.agent/.code-root` names a checkout the corpus cites: first non-comment line, absolute or relative to the project root. No file: no code root, and keys stay project-relative.
+- Key rule (`_project.index_key`, `indexKey` in `plugins/agent-pm-kit/lib/paths.mjs`; test_parity holds them equal). Identity is the git common dir, so a worktree of the code root counts and a clone does not.
+  - File of the code root or of a worktree of it: key `@code/<rel>`, note file `docs/.agent/hidden-note/@code/<rel>.note`, identity `@code.<dotted rel>`.
+  - Every other file: project-relative key, worktrees of the project included.
+- A project file or directory named `@code` is refused when a code root is declared.
+- `extract --checkout DIR` and `pending --checkout DIR` read markers from a worktree of the code root (`DIR` must be one, `_check_checkout`). Every other command reads the primary checkout only.
 
-**A hidden note must never reach the repository.**
+### Rust (`tools/_lang_rust.py`; full table in its module docstring)
 
-`hooks/pre-commit` refuses a commit whose **staged** files carry unextracted notes or an undeclared `Default:`. It checks and fails, **never rewrites** (a rewriting hook would strip markers from files the author never staged). `--no-verify` skips it deliberately.
+| item | key |
+|---|---|
+| `//!` at file head | the identity (file note) |
+| `mod m { }` | `m` |
+| struct, enum, union, trait, type alias | `Name` |
+| field | `Type.$field` (`$` occurs in no identifier) |
+| enum variant | `Enum.Variant` |
+| const, static | `NAME` (`const _` is not keyed) |
+| free fn | `name` |
+| inherent method | `Type.name` |
+| trait impl method | `Type<Trait>.name` |
+| trait member | `Trait.name` |
+| `macro_rules! m` | `m!` |
 
-Install with `git_hooks.py --init`, which adds a **marked block** (`# >>> project-docs pre-commit >>>` ... `# <<< project-docs pre-commit <<<`) to `pre-commit`, creating a `#!/bin/sh` file if there is none. The block calls the plugin launcher (`node ~/.agent-pm-kit/launch.mjs pre-commit`), so it survives a plugin upgrade. Another tool's shell hook is kept: the block goes after its body (above a trailing `exit`), and a failure there still stops the commit. A non-shell hook is refused, never rewritten. `--uninstall` removes only the block. It installs wherever git reads hooks from (`core.hooksPath` included).
+- Doc block: the contiguous `///` run directly above the item; attributes between them are skipped. `r#` is dropped from names.
+- Collision: generic arguments are added to the colliding members (`Foo<u32>.new`); then each `cfg` is appended (`Type.name[cfg(unix)]`; several: `[cfg(all(a,b))]`). Still equal: refused, naming both lines. Never an ordinal.
+- Not keyed: macro invocations, `use`, items inside a function body, tuple-struct fields, fields of a struct-like variant, bodiless `mod m;`, anything inside an ERROR range.
+- Partial parse: an ERROR range gets no keys; clean items outside it are keyed. `stale` prints `PARTIAL <module>` with the line ranges. A note inside such a range reads LOST, and the PARTIAL line above it says why.
+- Gap: `_project._SYMBOL` does not match `[cfg(...)]`, so a docs citation of a cfg-suffixed symbol is not recognised.
 
-The Stop hook reports when the gate is absent: git hooks are per-clone and gone after a fresh clone.
+## Lookup: which notes a file gets
 
-! the gate only sees what git tracks -- everything under a gitignored `scripts/`, `test/` or `docs/.agent/` is covered by the Stop hook and by nothing else.
+Read hook (`notes-context.mjs`, `record`; `notesProject` and `indexKey` in `lib/paths.mjs`), per source file:
 
-## Extraction is deferred, on purpose
+1. Project = the file's own corpus (nearest root holding `docs/.agent`). A worktree maps to its primary checkout's corpus when that holds one.
+2. Else the session's cwd corpus, when the file is in its code root (or a worktree of it) or under its tree.
+3. Else `unmapped`.
 
-The Stop hook **reports** unextracted markers; it does not extract: stripping the marker from source forces a re-read before the next edit of that file (median file ~2,000 tokens, largest measured **~70,000**). An unextracted marker is already the note; only automatic injection waits.
+Notes come from `docs/.agent/hidden-note/.notes-index.json`, which every `notes.py` write rebuilds. It holds stored notes only: a marker in source is not injected until `extract --write`. Injected text is capped at 9,500 characters; symbols cut by the cap are listed at the end and their file logs `truncated`.
 
-⇒ run `notes.py extract --write` where the write is free or already paid: **before a compact**, **before a commit**, or at any stopping point.
+### `.hook-log`
 
-! **do not defer indefinitely**: an unextracted note prints in `--help`, renders in `javadoc`, and is one `git commit --no-verify` from shipping. A session is fine; a month is not.
+`docs/.agent/hidden-note/.hook-log`: one JSON row per source file per hook call, `{time, session, event, file, checkout, outcome}`. Written only where the project has `hidden-note/`. Rotated to `.hook-log.1` at 1 MiB (one kept).
+
+| outcome | meaning |
+|---|---|
+| `hit` | notes injected |
+| `no-notes` | the index holds no notes under this key |
+| `no-index` | no `.notes-index.json` yet |
+| `unmapped` | no corpus holds the file; the row goes to the cwd corpus, if any |
+| `truncated` | notes cut by the 9,500-character cap |
+| `error:gitdir` | a git dir the key decision reads is unreadable |
+| `error:codeKey` | key computation threw: a bug |
+| `error:index` | `.notes-index.json` unreadable or malformed |
+
+A bug also writes one row to the hook-errors log (`lib/hook-errors.mjs`); the hook output stays empty.
+
+## Commit gate
+
+- `hooks/pre-commit` runs `notes.py pending --staged`: a commit whose staged files hold unextracted `@@` markers fails. The gate checks and fails; it never rewrites. `--no-verify` skips it.
+- `git_hooks.py --init` adds a marked block to `.git/hooks/pre-commit` (it calls `node ~/.agent-pm-kit/launch.mjs pre-commit`); `--uninstall` removes only the block. Hooks are per clone: the Stop hook reports a missing or out-of-date gate.
+- The gate sees git-tracked files only. Markers under a gitignored `scripts/`, `test/` or `docs/.agent/` are covered by the Stop hook's pending report and nothing else.
+
+## Extraction
+
+`extract --write` writes and reads back every `.note` file first, then strips the markers from source, then updates the digests. A source file whose code would change outside doc blocks is refused (`Backend.shape`); its notes are already in the store.
+
+Run `extract --write` before a compact, before a commit, or at a stopping point. The Stop hook never extracts. Do not leave markers past the session: a marker in source is one `--no-verify` from shipping.
 
 ## Acting on a report
 
-The Stop hook blocks the turn and hands you one of these. The turn simply has not ended: keep working normally (read, follow relations, edit, test) and stop when the work is done.
-
-`notes-stop.mjs` runs notes first; if they report nothing, `docs_drift.py` runs the seven gating checks (`dangling`, `orphan`, `uncovered`, `paper-source`, `duplicate-id`, `stale-date`, `index-vs-file`; not `stale-symbol`).
-
-- A finding raised and then declined joins the baseline: reported once, not on every document edit.
-- It only looks when a document moved (mtime/size fingerprint of `docs/**/*.md` plus `CLAUDE.md`/`AGENTS.md`). ! The fingerprint does **not** cover `scripts/`, which `orphan` and `uncovered` also read as referrers: after deleting a reference only from a script, run `docs_drift.py` by hand.
-
-A note's key encodes both the symbol and where its file sits, so each report says which half broke.
+The Stop hook (`notesStop` in `hooks/notes-stop.mjs`) runs `notes.py stale` when an annotated file's bytes changed. `STALE`, `STRANDED` and `LOST` block the turn, once per distinct report per user message, and at most 3 blocks per user message (`MAX_BLOCKS`); after that they arrive as system messages. Pending markers and the gate status are reported without blocking. The docs drift check runs when none of these fire.
 
 | report | means | do |
 |---|---|---|
-| `STALE` | symbol still there, its source moved since the note was affirmed | re-read it, then `@@ok` / `@@replace` if you are in the file, else `ok <name>... --write` |
-| `LOST` | symbol gone, file is not -- renamed in place, moved to another file, or deleted | `@@move <old>` at the new symbol, or `move <old> <new> --write`; gone for good -> `drop <name> --write` |
-| `STRANDED`, renamed | the file moved or was renamed | `@@move <old.module>` in the new file's **module docstring**, or `move <old.module> <new.module> --write` |
-| `STRANDED`, deleted | the file is gone for good | read the notes, then delete the stub by hand; it is the only copy |
-| `ORPHAN` | a note's symbol vanished during a sync | re-home it; `--accept-orphans` discards the text with it |
-| `proposal:` | the tool found where it probably went | confirm, then `renames --accept --write` for all of them |
+| `STALE <name>` | the symbol's source changed since its note was last affirmed (`stale` judges the primary checkout, so a note extracted on an unmerged branch stays STALE until the branch lands) | re-read it; `@@ok` or `@@replace` in the file; else `ok <name>... --write` |
+| `LOST <name>` | symbol gone from a file that still exists: renamed in place, moved, deleted, or re-keyed by a first overload | `@@move <old>` in the new symbol's doc block, or `move <old> <new> --write`; gone for good: `drop <name>... --write` |
+| `STRANDED <module>` | `.note` file whose source file is gone | renamed: `@@move <old.module>` in the new file's module doc, or `rehome <old.module> <new.module> --write` (directories too); deleted: `query --all`, then delete the `.note` file (it may hold the only copy) |
+| `PARTIAL <module>` | lines the grammar could not read; no keys there | informational; never blocks |
+| `proposal:` | where a LOST note probably went | confirm, then `renames --accept --write` |
+| `? <name>: N symbols share its digest` | identical bodies: no proposal | `move --stdin --write` with `OLD NEW` pairs from whatever knows the pairing |
 
-A **directory** move reports as several `STRANDED` and has no marker form: `notes.py rehome old.package new.package --write`.
+- Proposals come from two signals and the tool never applies one. Digest: exactly one symbol in the tree has the note's affirmed body, byte for byte, signature excluded. Git: a staged rename (`git diff --cached -M`), file-level, score shown. An unstaged move pairs with nothing.
+- Reordering functions changes no digest and is not reported. Moving a function to another file reads LOST with a digest proposal.
 
-A `proposal:` comes from one of two exact signals, never fuzzy matching, and never applies itself:
-
-- **digest** -- exactly one symbol in the repo now has that note's old body, byte for byte, signature excluded.
-- **git** -- the move was staged, so `git diff --cached -M` pairs it (`similarity 095%`). An *unstaged* move pairs with nothing.
-
-**Bulk**: one call, never N:
-
-| situation | one call |
-|---|---|
-| many notes stale after a sweep | `ok --all --write` (prints each; read them) |
-| notes on symbols you deleted | `drop <name>... --write` |
-| many renames, bodies distinct | `renames --accept --write` |
-| many renames, bodies identical -> ambiguous | pipe the pairing into `notes.py move --stdin --write`, one `OLD NEW` pair per line |
-
-Byte-identical bodies produce `? N symbols share its digest` and no proposal: take the pairing from whatever knows it (the rename's sed script, a git diff, a loop over names) via `--stdin`.
-
-Reordering functions inside a file changes no digest and is not reported. Moving one to another file is `LOST` with a proposal.
-
-Up to **3 interruptions per user message**; past that they arrive as notes and the turn ends. Whatever is still open is raised again on your next message.
+Bulk, one call each: `ok --all --write` for many STALE after a sweep (read the list first); `drop <name>... --write` for notes on deleted symbols; `renames --accept --write` for renames with distinct bodies; `move --stdin --write` for renames with identical bodies.
 
 ## Commands
 
-In `tools/`, beside `SKILL.md`; project root as in SKILL.md, Tools (git not required).
+In `tools/`, beside `SKILL.md`; project root as in SKILL.md, Tools. Git not required.
 
 ```bash
 N=<skill-dir>/tools/notes.py
-uv run $N query <substring>   # matches qualified names AND note bodies
-uv run $N stale               # stale + lost + stranded, with proposals
-uv run $N renames             # just the rename proposals
-uv run $N extract             # what the @@ markers would do
-uv run $N extract --write     # markers -> stubs, then strip them from source
-uv run $N ok --all            # --write affirms every stale note at once
-uv run $N drop <name>...      # --write deletes notes, incl. ones whose symbol is gone
-uv run $N move <old> <new>    # --write re-homes one note, source untouched
-uv run $N move --stdin        # --write takes OLD NEW pairs from a pipe
-uv run $N renames --accept    # --write applies every proposal at once
-uv run $N rehome <old> <new>  # --write moves a stub subtree
-uv run $N drift -v            # orphans + symbols with no note yet
-uv run $N sync --write        # regenerate signatures, carry notes
+uv run $N extract [--write] [--checkout DIR]    # markers -> .note files, then out of source
+uv run $N pending [--staged] [--checkout DIR]   # unextracted markers; exit 1 if any
+uv run $N stale                                 # STALE / LOST / STRANDED / PARTIAL, with proposals
+uv run $N renames [--accept --write]            # proposals for LOST notes
+uv run $N query [--all] [substring]             # substring: names and note bodies; --all: every note, source gone included
+uv run $N ok [--all | name...] --write          # affirm: the code moved, the note still holds
+uv run $N drop <name>... --write
+uv run $N move <old> <new> --write              # --stdin: OLD NEW pairs, one per line
+uv run $N rehome <old> <new> --write            # a .note file or a subtree
+uv run $N migrate-store [--json] [--write]      # retired stub tree -> .note files; stubs stay
 ```
 
-Everything is read-only without `--write`. `extract` takes no `--package`; `sync`/`drift`/`query` take a subpackage: `--package src.mypackage.audio` or `--package src.main.java.com.x`.
+Everything is read-only without `--write`. `--package` (top level: dotted prefix such as `src.pkg`, `src.main.java.com.x`, or `@code.src.pkg`) is needed only by `query <substring>`, and only where no unambiguous default exists (`Backend.default_package`).
 
-It never copies source documentation into this tree, and cannot pair a symbol that was renamed *and* re-annotated: that shows as one orphan plus one unannotated symbol; connecting them is your judgement.
+## Migration `0.1.19_notes_store`
+
+A project whose notes tree still holds `.pyi` or `.java` stub files is pending (`plugins/agent-pm-kit/migrations/0.1.19_notes_store.py`). The migration copies the tree aside, runs `migrate-store --json` for the expected notes, runs `migrate-store --write`, requires `query --all` to list exactly the expected notes, then deletes the stubs and the directories they empty. Any failure restores the copy and raises. A `.note` file written before it runs is merged; a name both hold with different text is refused: merge by hand, then rerun. Until it runs, notes held only in stubs are invisible to `notes.py` and the hooks.
+
+## Languages
+
+`tools/_lang.py` is the `Backend` contract:
+
+- `parse(text, identity)`: symbols keyed by qualified name, the module under its identity; raises on text that will not parse (Rust does not raise: see `partial`).
+- `partial(text)`: line ranges that `parse` skipped.
+- `strip(text, cuts)`: removes the note half of each doc block, keeps the human half.
+- `shape(text)`: the code with documentation set aside; `extract` requires it identical before and after.
+- `skip(path)`, `default_package(repo)`, `declared` (trailing `Key:` lines another tool owns).
+
+A new language: `tools/_lang_<name>.py`; one entry in `backends()` (`_lang.py`); its suffix in `SOURCE_SUFFIXES` (`lib/paths.mjs`; `plugins/agent-pm-kit/tests/test_parity.py` holds it equal to `_lang.source_suffixes()`); a selftest leg in `tools/selftest.py`.
