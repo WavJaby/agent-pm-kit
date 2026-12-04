@@ -369,10 +369,10 @@ class Price(unittest.TestCase):
         self.assertEqual(qs.price(dict(self.S, mode="Savings", ratio=None, ratio5=None), "pace", cfg), (1.3, None))
         self.assertEqual(qs.price(dict(self.S, ratio=0.0, ratio5=None), "pace", cfg), (0.0, None))  # Normal / Sprint: no floor
 
-    def test_retired_catch_up_prices_as_pace(self):
-        # catch-up is retired (read as pace): max(ratio 0.8, ratio5 1.2) = 1.2 behind the linear share too; without the 5 h term 0.8
-        self.assertEqual(qs.price(dict(self.S, mode="Sprint"), "catch-up"), (1.2, None))
-        self.assertEqual(qs.price(dict(self.S, mode="Sprint", ratio5=None), "catch-up"), (0.8, None))
+    def test_unknown_policy_prices_as_pace(self):
+        # no shim: an unknown stored name is neither burn nor unlimited, so priced by the ratios: max(ratio 0.8, ratio5 1.2) = 1.2; without the 5 h term 0.8
+        self.assertEqual(qs.price(dict(self.S, mode="Sprint"), "nope"), (1.2, None))
+        self.assertEqual(qs.price(dict(self.S, mode="Sprint", ratio5=None), "nope"), (0.8, None))
 
 if __name__ == "__main__":
     unittest.main()

@@ -23,8 +23,7 @@ Account policy: <state>/accounts.json "accounts" {acct: {plan, policy, policy_un
                             --until "" or --for "" removes the end (permanent). --until or --for without --policy: exit 2.
                             --reset-at WHEN: the manager will reset the account's 7 d window early at WHEN; quota_status paces the week toward it (need, ratio, linear, ahead). Stored as reset_at + reset_ref (resets_at of the latest reading while still ahead;
                             none -> the sampler fills it from the next reading); it ends when WHEN passes or the window resets. WHEN after the provider's own 7 d reset of the latest reading: exit 2. "" removes it. Independent of --policy.
-                            catch-up is retired: read as pace, and every write drops it (pace's Sprint row covers it; tune mode.sprint_ratio).
-                            Readers apply the time rule only and never rewrite the file. The sampler (quota_sample.py --write) writes the end at a 7 d window reset (and stop's even-rate end) within a minute of the reading; the next config.py write drops every expired override, its policy included, every passed reset_at and every retired policy. Both write under <state>/accounts.json.lock.
+                            Readers apply the time rule only and never rewrite the file. The sampler (quota_sample.py --write) writes the end at a 7 d window reset (and stop's even-rate end) within a minute of the reading; the next config.py write drops every expired override, its policy included, and every passed reset_at. Both write under <state>/accounts.json.lock.
 Hooks deliver the result: the PM's session start names every non-default value and each account's policy; the pace hook adds a CHANGE line when either file changes, and one line when an override ends.
 
 Reads: skills/*/config.defaults.json, <state>/<skill>/config.json, <state>/accounts.json, <state>/usage-log.jsonl (7 d reset of a burn), lib/account.mjs candidates
@@ -224,12 +223,10 @@ def latest_reset(acct):
 
 
 def expire_stale(entries, now):
-    """Write-time cleanup by the time rule: an expired override goes whole, policy included -- keeping the policy would revive it once policy_until is gone; a passed reset_at and a retired policy go too.
+    """Write-time cleanup by the time rule: an expired override goes whole, policy included -- keeping the policy would revive it once policy_until is gone; a passed reset_at goes too.
     The end at a 7 d window reset or stop's even rate is the sampler's (quota_lib.end_at_window_reset, end_at_even_rate), written within a minute of the reading."""
     for acct in list(entries):
         e = entries[acct]
-        if e.get("policy") in q.RETIRED:
-            e.pop("policy")
         if "reset_at" in e and q.reset_at_of(entries, acct, now) is None:
             e.pop("reset_at")
             e.pop("reset_ref", None)

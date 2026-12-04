@@ -321,5 +321,69 @@ class DocsPrivate(unittest.TestCase):
         self.assertTrue(self.mig("list")[1])  # still pending
 
 
+CATCH_UP_ID = "0.1.19_catch_up_pace"
+
+
+class CatchUpPace(unittest.TestCase):
+    """The shipped 0.1.19_catch_up_pace through the real migrate.py on a temp HOME: catch-up -> pace, every other field and key kept; a file without one is never written."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.home = os.path.join(self.tmp, "home")
+        self.proj = os.path.join(self.tmp, "proj")
+        self.file = os.path.join(self.home, ".agent-pm-kit", "accounts.json")
+        os.makedirs(os.path.dirname(self.file))
+        os.makedirs(self.proj)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def store(self, text):
+        with open(self.file, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+
+    def raw(self):
+        with open(self.file, encoding="utf-8") as f:
+            return f.read()
+
+    def mig(self, *args):
+        env = {**os.environ, "HOME": self.home, "USERPROFILE": self.home}
+        r = subprocess.run([sys.executable, "-I", TOOL, *args, "--project", self.proj], capture_output=True, text=True, env=env)
+        return r.returncode, json.loads(r.stdout)
+
+    def test_rewrites_catch_up_to_pace_and_keeps_the_rest(self):
+        self.store(json.dumps({"accounts": {
+            "aaa111": {"policy": "catch-up", "plan": "max5x", "reset_at": 1900000000, "reset_ref": 1899000000},
+            "bbb222": {"policy": "catch-up", "policy_until": 1900000000},
+            "ccc333": {"policy": "burn", "policy_until": 1900000000, "policy_end": "7d_reset"},
+            "ddd444": {"plan": "pro"}, "eee555": "junk"}, "dirs": ["/x/.claude-work"], "acct_cutoff": 1800000000}))
+        before = self.raw()
+        self.assertIn(CATCH_UP_ID, [m["id"] for m in self.mig("list")[1]])
+        rc, plans = self.mig("plan", CATCH_UP_ID)
+        self.assertEqual((rc, plans[0]["pending"], len(plans[0]["lines"])), (0, True, 1))
+        self.assertTrue(plans[0]["lines"][0].endswith("policy catch-up -> pace for aaa111, bbb222"), plans[0]["lines"])
+        self.assertEqual(self.raw(), before)  # plan writes nothing
+        self.assertEqual(self.mig("apply", CATCH_UP_ID), (0, {"applied": [CATCH_UP_ID]}))
+        self.assertEqual(json.loads(self.raw()), {"accounts": {
+            "aaa111": {"policy": "pace", "plan": "max5x", "reset_at": 1900000000, "reset_ref": 1899000000},
+            "bbb222": {"policy": "pace", "policy_until": 1900000000},
+            "ccc333": {"policy": "burn", "policy_until": 1900000000, "policy_end": "7d_reset"},
+            "ddd444": {"plan": "pro"}, "eee555": "junk"}, "dirs": ["/x/.claude-work"], "acct_cutoff": 1800000000})
+        self.assertEqual(self.mig("list")[1], [])  # pending false afterwards
+
+    def test_nothing_to_rewrite_writes_nothing(self):
+        self.store('{"accounts": {"ccc333": {"policy": "burn"}}}\n')
+        before = self.raw()
+        self.assertEqual(self.mig("list")[1], [])
+        self.assertEqual(self.mig("apply", CATCH_UP_ID), (0, {"applied": []}))
+        self.assertEqual(self.raw(), before)
+
+    def test_unparsable_file_is_not_pending_and_never_rewritten(self):
+        self.store("{not json")
+        self.assertEqual(self.mig("list")[1], [])
+        self.assertEqual(self.mig("apply", CATCH_UP_ID), (0, {"applied": []}))
+        self.assertEqual(self.raw(), "{not json")
+
+
 if __name__ == "__main__":
     unittest.main()
