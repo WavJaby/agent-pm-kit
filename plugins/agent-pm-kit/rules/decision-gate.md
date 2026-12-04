@@ -30,12 +30,12 @@
 - Look continuously for architectural simplifications, stronger requirements, better long-term designs and violations of these principles, beyond the file and this turn's goal. Meaningful findings are high priority.
 - Raising an out-of-scope finding is never itself out of scope. Neither fix it silently mid-task nor ignore it: finish the goal, then report it in the end-of-turn summary -- what, where (file/symbol), why it matters -- for the manager to decide. A separate-session tool (e.g. the desktop app's `start_session` card), when available, hands it off.
 - Active goal: keep momentum; adopt a clearly superior in-scope design directly when no new authority is needed. No active goal: pause and discuss the finding, benefits, costs, direction.
-- A finding that would substantially expand or disrupt the goal: finish, then record it as `docs/report/R<n>.md` (project-docs).
+- A finding that would substantially expand or disrupt the goal: finish, then record it as `docs/.agent/report/R<n>.md` (project-docs).
 - No reports for minor cleanup or obvious changes. Discuss materially broader implementation before starting it.
 
 # Knowledge layout
 
 - `docs/` is split by how content decays, not by topic: a fact goes where it stops being re-derived, one home, elsewhere a pointer. The `agent-pm-kit:project-docs` skill owns the layout, what a project `CLAUDE.md` holds, and the rules for tools and reusable scripts: read it before creating, moving, splitting or renumbering anything under `docs/`, editing a project `CLAUDE.md`, or writing, replacing or deleting a tool.
 - Turn repeated, high-return command sequences into maintained scripts; extend an existing one first.
-- Local by default: `docs/`, the project `CLAUDE.md` and agent-only tools (`scripts/.agent/`) are agent working state, gitignored unless the project says otherwise. Commit them only when the manager says to. Anything tracked (code, tests, CI, public tools) must not depend on a local file: a clone may not have it.
+- Local by default: `docs/.agent/` is private agent state (gitignored, its own local repo, snapshotted by the docs-snap hook); `docs/` outside it is public dev docs, tracked. The project `CLAUDE.md` and agent-only tools (`scripts/.agent/`) are agent working state, gitignored unless the project says otherwise. Commit agent state only when the manager says to. Anything tracked (code, tests, CI, public tools, public docs) must not depend on a local file: a clone may not have it.
 - Where a fact lives: harness auto-memory = cross-project facts about the manager and their feedback (write directly); project `docs/` (incl. its `memory` kind) = facts about one project; `CLAUDE.md` = rules, changed only after explaining why the rule is durable and getting the manager's confirmation. Same fact in two homes -> keep the more specific one, point from the other.
