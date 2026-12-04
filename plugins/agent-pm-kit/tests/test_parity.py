@@ -11,6 +11,7 @@ import importlib, json, os, re, shutil, string, subprocess, sys, tempfile, unitt
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 SCRIPTS = os.path.join(ROOT, "skills", "delegation-orchestrator", "scripts")
+PROJECT_DOCS_TOOLS = os.path.join(ROOT, "skills", "project-docs", "tools")
 
 
 def run(argv, home):
@@ -255,11 +256,11 @@ class Strings(unittest.TestCase):
 
 
 class SkillText(unittest.TestCase):
-    """delegation-orchestrator ships generic: every file it names exists; no host history, account hash or CJK outside the zh string table."""
+    """delegation-orchestrator ships generic: every file it names exists (its own, or a project-docs tool it tells the PM to run); no host history, account hash or CJK outside the zh string table."""
     SKILL = os.path.join(ROOT, "skills", "delegation-orchestrator")
     BINDINGS = tuple(os.path.join("references", n) for n in ("t3.md", "claude-code.md", "antigravity.md"))
     DOCS = ("SKILL.md", os.path.join("references", "measurements.md"), os.path.join("references", "quota-report-cache.md"), *BINDINGS)
-    NOT_PLUGIN = {"CLAUDE.md", "HANDOFF.md", "SKILL.md"}  # the user's or project's files, or the doc itself
+    NOT_PLUGIN = {"CLAUDE.md", "SKILL.md"}  # the user's or project's files, or the doc itself
     # synthetic acct keys of the selftests (fixed fixtures, and sha256("uuid-default")[:12] of fake_claude.py)
     SYNTHETIC_ACCTS = {"444455556666", "aaaa00000001", "aaaa00000006", "bbbb00000002", "cccc00000003", "dddd00000004", "eeee00000005", "7bc0261905eb"}
     PATH = re.compile(r"(~/|<)?(\$\{CLAUDE_PLUGIN_ROOT\}/)?((?:[\w.-]+/)*[\w-]+\.(?:py|mjs|md))\b")
@@ -278,7 +279,7 @@ class SkillText(unittest.TestCase):
                 home, rooted, rel = m.groups()
                 if home or os.path.basename(rel) in self.NOT_PLUGIN:
                     continue  # ~/.agent-pm-kit/... is created at run time; <...> is a placeholder
-                bases = (ROOT,) if rooted else (ROOT, self.SKILL, SCRIPTS)
+                bases = (ROOT,) if rooted else (ROOT, self.SKILL, SCRIPTS, PROJECT_DOCS_TOOLS)
                 with self.subTest(doc=doc, path=rel):
                     self.assertTrue(any(os.path.isfile(os.path.join(b, rel)) for b in bases), f"{rel} named in {doc} does not exist")
 
