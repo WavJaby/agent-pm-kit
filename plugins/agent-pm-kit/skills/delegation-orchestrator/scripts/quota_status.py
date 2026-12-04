@@ -14,7 +14,7 @@ Reads <state>/usage-log.jsonl (the sampler writes it every minute) and accounts.
   table   = first matching §2 row: Stop (used5 or used7 = 100), Hold5h (early5 >= mode.hold5h_early_h), Savings (ratio > mode.savings_ratio or ahead >= mode.ahead_max_pts), Sprint (ahead <= -mode.ahead_max_pts, also without a rate; ratio < mode.sprint_ratio; reset clause),
             keep (no 7 d rate yet, |ahead| < mode.ahead_max_pts), Normal. Thresholds = config keys mode.* (tools/config.py show).
   reset_at = the manager's early 7 d reset (tools/config.py accounts --reset-at): while in force, need, ratio, linear and ahead count toward it (linear over the provider window's start .. reset_at); gone once it passes (its end at a window reset: the sampler removes it from accounts.json).
-  mode    = table with the policy applied (§2.1): pace = table; burn = Sprint unless Stop or Hold5h; unlimited = Sprint unless Stop (Hold5h ignored); stop = Stop on every row, until its even rate (ahead <= 0 -> pace). Unknown or retired policy (catch-up) = pace; a stored retired policy prints a "note" line.
+  mode    = table with the policy applied (§2.1): pace = table; burn = Sprint unless Stop or Hold5h; unlimited = Sprint unless Stop (Hold5h ignored); stop = Stop on every row, until its even rate (ahead <= 0 -> pace). Unknown policy = table, as pace.
   line    = "<acct> [<name>, <t3_provider>] <mode> (<why>) plan P policy P: ..."; mode differs from table -> why = "<policy>; table <row>: <its why>". acct + mode are what the pace hook reads.
   label   = account NAME (tools/accounts.py list) + accounts.json t3_provider, the two names routing uses beside the hash; an unknown one is left out ("[name]", "[-, provider]"), no label when both are.
   The end-of-week burst (§2.1) is not applied here.
@@ -145,14 +145,13 @@ def statuses(platform, now, stale=None, cfg=None, log=None):
         ra = q.reset_at_of(pol, ac, now)
         s = account(fc.get("5h"), fc["7d"], now, policy, cfg, ra, even=q.stop_even(pol, ac))
         policy = s["policy"]  # a stop at its even rate reads pace
-        stored = (pol.get(ac) or {}).get("policy")
         age = (now - fc["7d"]["t"]) / 60
         pr, gate = price(s, policy, cfg)
         if gate is None and age > stale:
             gate = f"stale reading {age:.0f} min"
         out.append({**s, "platform": platform, "acct": ac, "name": q.name_of(ac), "policy": policy, "plan": q.plan_of(pol, ac), "price": pr, "gate": gate, "age_min": round(age, 1),
                     "stale": age > stale, "t3_provider": (pol.get(ac) or {}).get("t3_provider"), "fc": fc,
-                    "reset_at": ra, "retired": stored if stored in q.RETIRED else None})
+                    "reset_at": ra})
     return out
 
 
@@ -172,8 +171,6 @@ def print_text(sts, now):
               f"rate5 {n(s['rate5'], 2)} need5 {n(s['need5'], 2)} %/h ratio5 {n(s['ratio5'], 2)}; 5h reset in {n(s['left5'])} h"
               + (f"; reset_at {datetime.fromtimestamp(s['reset_at']):%m-%d %H:%M}" if s["reset_at"] else "")
               + (f"; STALE reading {s['age_min']:.0f} min old" if s["stale"] else ""))
-        if s["retired"]:
-            print(f"  note policy {s['retired']} retired -> pace; set --reset-at for an early reset, unlimited for a rush (tools/config.py accounts)")
         for qq in ("5h", "7d"):
             if qq in fc:
                 f = fc[qq]

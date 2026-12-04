@@ -258,17 +258,15 @@ class Cli(unittest.TestCase):
         self.assertEqual(self.cfg("accounts", "work", "--policy", "burn").returncode, 0)  # set again in the new window: ends at its reset
         self.assertEqual(self.accounts()[acct]["policy_end"], "7d_reset")
 
-    def test_catch_up_retired_rejected_and_dropped_on_write(self):
+    def test_unknown_stored_policy_reads_as_stored_and_survives_a_write(self):
+        """No shim: a stored name outside POLICIES reads as itself (quota_lib.policy_of), and a write drops only expired overrides, so it stays until the owner changes it."""
         acct = self.login_work()
-        r = self.cfg("accounts", "work", "--policy", "catch-up")
-        self.assertEqual(r.returncode, 2)
-        self.assertNotIn("catch-up", r.stderr.split(":")[-1])  # the choices listed no longer name it
         os.makedirs(os.path.join(self.home, ".agent-pm-kit"), exist_ok=True)
         with open(os.path.join(self.home, ".agent-pm-kit", "accounts.json"), "w", encoding="utf-8") as f:
-            json.dump({"accounts": {acct: {"policy": "catch-up", "plan": "max5x"}}}, f)
-        self.assertIn("policy pace plan max5x", self.cfg("accounts").stdout)  # read as pace
+            json.dump({"accounts": {acct: {"policy": "nope", "plan": "max5x"}}}, f)
+        self.assertIn("policy nope plan max5x", self.cfg("accounts").stdout)
         self.assertEqual(self.cfg("accounts", "work", "--provider", "p1").returncode, 0)
-        self.assertEqual(self.accounts()[acct], {"plan": "max5x", "t3_provider": "p1"})
+        self.assertEqual(self.accounts()[acct], {"policy": "nope", "plan": "max5x", "t3_provider": "p1"})
 
     def test_reset_at_stored_with_its_reference_listed_and_removed(self):
         acct = self.login_work()

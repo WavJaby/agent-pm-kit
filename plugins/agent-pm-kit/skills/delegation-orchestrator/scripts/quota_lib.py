@@ -415,7 +415,6 @@ def row_platform(r):
 
 POLICY_FILE = _paths.ACCOUNTS  # "accounts": {acct: {plan, policy, policy_until, policy_end, t3_provider, cfg, ...}}, owned by the orchestrator (SKILL.md §2.1)
 POLICIES = ("pace", "burn", "unlimited", "stop")  # SKILL.md §2.1, applied by quota_status.apply_policy; unlisted account = pace; tools/config.py accepts these
-RETIRED = ("catch-up",)  # read as pace, never written: tools/config.py drops them on its next write; pace's Sprint row covers catch-up (tune mode.sprint_ratio)
 
 
 def policies():
@@ -435,13 +434,12 @@ def window_reset_since(ref_reset, latest_reset):
 
 
 def policy_of(pol, ac, now=None):
-    """The one reader of an account's policy in force: stored policy; pace when unlisted, retired or its override has expired. Time rule only: the ends at a 7 d window reset and stop's even rate are written into the file (end_at_window_reset, end_at_even_rate).
+    """The one reader of an account's policy in force: stored policy; pace when unlisted or its override has expired. An unknown stored name is returned as stored (apply_policy keeps the table row). Time rule only: the ends at a 7 d window reset and stop's even rate are written into the file (end_at_window_reset, end_at_even_rate).
     Read-only: config.py drops expired overrides on its next write."""
     e = pol.get(ac) or {}
     if policy_expired(e, now):
         return "pace"
-    p = e.get("policy") or "pace"
-    return "pace" if p in RETIRED else p
+    return e.get("policy") or "pace"
 
 
 def reset_at_of(pol, ac, now=None):

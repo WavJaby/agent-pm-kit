@@ -77,10 +77,10 @@ class Table(unittest.TestCase):
             self.assertEqual(s["mode"], "Sprint", pol)
             self.assertTrue(s["why"].startswith(f"{pol}; table Savings: ratio "), s["why"])
 
-    def test_catch_up_retired_reads_pace(self):
-        self.assertNotIn("catch-up", q.POLICIES)
-        self.assertEqual(q.policy_of({"a": {"policy": "catch-up"}}, "a", NOW), "pace")
-        self.assertEqual(q.policy_of({"a": {"policy": "catch-up", "policy_until": NOW + H}}, "a", NOW), "pace")
+    def test_unknown_stored_policy_reads_as_the_table_row(self):
+        """No shim: a stored name outside POLICIES is returned as stored and keeps the table row (apply_policy). Fixture `normal` of test_5h_fine_follows_7d: table Normal, so an unknown name reads Normal, as pace does."""
+        self.assertEqual(q.policy_of({"a": {"policy": "nope"}}, "a", NOW), "nope")
+        self.assertEqual(status("nope", u5_hour_ago=86, used7_day_ago=39, left7_h=80)["mode"], "Normal")
 
     def test_linear_position_without_a_rate(self):
         """Sprint mirrors the Savings ahead clause and holds without a 7 d rate; keep only near the linear share. 63 h left -> linear 100 x 105 / 168 = 62.5."""

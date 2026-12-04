@@ -115,10 +115,8 @@ export function accountPolicies() {
 }
 
 /** Stored entry -> policy in force at now (epoch s): {policy}, or {policy, until} while an override is live (+ end: "7d_reset" or "even" when tools/config.py set it to the account's 7 d reset; the sampler removes it at an earlier window reset, or for "even" at stop's even rate). policy_until at or before now, or not a number, reads pace: a burn must not persist on a bad end. */
-export const RETIRED = ["catch-up"]; // = quota_lib.RETIRED: read as pace, never written
-
 export function policyOf(entry = {}, now = nowS()) {
-  const policy = RETIRED.includes(entry.policy) ? "pace" : entry.policy || "pace";
+  const policy = entry.policy || "pace"; // an unknown name is returned as stored (= quota_lib.policy_of)
   if (entry.policy_until === undefined || entry.policy_until === null) return { policy };
   const until = entry.policy_until;
   return live(until, now) ? { policy, until, ...(entry.policy_end ? { end: entry.policy_end } : {}) } : { policy: "pace" };
