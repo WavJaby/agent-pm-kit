@@ -120,6 +120,19 @@ test("no docs/.agent/.git (a clone, an unmigrated project) and no project root: 
   assert.deepEqual([outside.rc, outside.out, outside.err], [0, "", ""]);
 }));
 
+// Fails before the fix: projectRoot stopped at packages/app (its pyproject.toml), where docs/.agent does not exist -- no commit, no row.
+test("monorepo: cwd in a package below the repo root: the corpus at the repo root is committed", () => withHome(({ home, write, run }) => {
+  const { proj, git } = corpus(home, write);
+  write("proj/packages/app/pyproject.toml", "[project]\nname = \"app\"\n");
+  fs.mkdirSync(path.join(proj, "packages", "app", "src"), { recursive: true });
+  write("proj/docs/.agent/plan/a.md", "plan v2\n");
+  const r = snapRun(run, home, stopPayload(home, { cwd: path.join(proj, "packages", "app", "src") }));
+  assert.deepEqual([r.rc, r.out, r.err], [0, "", ""]);
+  assert.equal(git("rev-list", "--count", "HEAD"), "2");
+  assert.equal(git("log", "-1", "--format=%B"), `docs(snap): ${SID} plan`);
+  assert.equal(git("status", "--porcelain"), "");
+}));
+
 const OTHER_SID = SID.replace(/^0/, "1"); // another session, same shape: built at run time, lint_public allows only its exact synthetic UUIDs
 test("index.lock stale: one hook-errors row per session and lock, naming the path; the lock stays; another session gets its own row", () => withHome(({ home, write, run, state }) => {
   const { proj, priv, git } = corpus(home, write);

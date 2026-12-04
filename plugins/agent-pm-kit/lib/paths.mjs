@@ -36,24 +36,31 @@ export const DOCS_TABLE = Object.freeze({
   EXTERNAL_ROOTS: `${PRIVATE}/.external-roots`,
   DENYLIST: `${PRIVATE}/.public-denylist`,
   UNMANAGED: ["reports", NOTES],
-  ROOT_MARKERS: [`docs/${NOTES}`, "pyproject.toml", ".git"], // strongest first
+  ROOT_MARKERS: [`docs/${PRIVATE}`, ".git", "pyproject.toml"], // strongest first: each marker is searched over the whole ancestor chain before the next
 });
 
-// The candidate docs/.agent holds the private corpus's own .git: it never marks a project root.
+// The candidate docs/.agent holds the private corpus's own .git: it never marks a project root. Nor does anything at or below docs/.agent.
 export const isPrivateRepo = (dir) => path.basename(dir) === PRIVATE && path.basename(path.dirname(dir)) === "docs";
 
-// The one root walk: nearest dir at or above cwd holding one of markers (names relative to that dir); null when none. docs/.agent candidates never match.
-// projectRoot = ROOT_MARKERS (mirror of _project.repo_root); the migration key = [".git"] (lib/migrations.mjs).
+// Nearest dir at or above cwd holding one of markers (names relative to that dir); null when none. Candidates at or below a docs/.agent on the chain are skipped:
+// the corpus is never a root, whatever it holds.
 export function findRoot(cwd, markers) {
+  const chain = [];
   for (let dir = path.resolve(cwd); ; dir = path.dirname(dir)) {
-    if (!isPrivateRepo(dir) && markers.some((m) => existsSync(path.join(dir, m)))) return dir;
-    if (path.dirname(dir) === dir) return null;
+    chain.push(dir);
+    if (path.dirname(dir) === dir) break;
   }
+  const top = chain.findLastIndex(isPrivateRepo); // the highest docs/.agent on the chain
+  return chain.slice(top + 1).find((dir) => markers.some((m) => existsSync(path.join(dir, m)))) ?? null;
 }
 
-/** Nearest dir at or above cwd holding a ROOT_MARKERS entry, skipping docs/.agent candidates; null when none. Mirror of _project.repo_root. */
+/** Project root: nearest dir holding docs/.agent, else nearest .git, else nearest pyproject.toml; null when none. One findRoot per ROOT_MARKERS entry, in order. Mirror of _project.repo_root. */
 export function projectRoot(cwd) {
-  return findRoot(cwd, DOCS_TABLE.ROOT_MARKERS);
+  for (const marker of DOCS_TABLE.ROOT_MARKERS) {
+    const root = findRoot(cwd, [marker]);
+    if (root) return root;
+  }
+  return null;
 }
 
 // A lock this old outlived its holder. = _paths.LOCK_STALE_S (seconds) in skills/delegation-orchestrator/scripts/_paths.py; test_parity holds them equal.

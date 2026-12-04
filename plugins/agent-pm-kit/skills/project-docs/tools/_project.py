@@ -46,11 +46,10 @@ def is_unmanaged(rel: str) -> bool:
     return any(rel == u or rel.startswith(u + "/") for u in UNMANAGED)
 
 
-# Strongest first. `docs/.agent/hidden-note` is the notes tree itself, so a project that has one is
-# unambiguous. Git is the weakest, not a requirement: version control says nothing about
-# whether a directory is a project, and requiring it refused a perfectly good non-git checkout
-# with the notes tree sitting right there. The hooks carry this same list, same order.
-ROOT_MARKERS = (f"docs/{NOTES}", "pyproject.toml", ".git")
+# Each marker is searched over the whole ancestor chain before the next, strongest first: docs/.agent (the corpus
+# owns its project), then .git, then pyproject.toml, so a non-git checkout still counts. The hooks read this list
+# through lib/paths.mjs DOCS_TABLE.ROOT_MARKERS, same order; test_parity.py holds both equal.
+ROOT_MARKERS = (f"docs/{PRIVATE}", ".git", "pyproject.toml")
 
 
 def _private_repo(directory: Path) -> bool:
@@ -59,15 +58,17 @@ def _private_repo(directory: Path) -> bool:
 
 
 def repo_root() -> Path:
-    for directory in [Path.cwd(), *Path.cwd().parents]:
-        if _private_repo(directory):
-            continue
-        if any((directory / marker).exists() for marker in ROOT_MARKERS):
-            return directory
+    chain = [Path.cwd(), *Path.cwd().parents]
+    # At or below the highest docs/.agent on the chain = the private corpus (its own .git, its own markers): never a root.
+    top = max((i for i, d in enumerate(chain) if _private_repo(d)), default=-1)
+    for marker in ROOT_MARKERS:  # each marker over the whole chain before the next
+        for directory in chain[top + 1:]:
+            if (directory / marker).exists():
+                return directory
     raise SystemExit(
         "no project root above the working directory: looked for "
         + ", ".join(ROOT_MARKERS)
-        + f"\n`mkdir -p docs/{NOTES}` at the project root opts in -- it is the marker and the tree."
+        + f"\n`mkdir -p docs/{PRIVATE}` at the project root opts in -- that dir is the marker."
     )
 
 

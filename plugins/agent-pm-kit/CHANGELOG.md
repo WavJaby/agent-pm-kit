@@ -10,6 +10,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - notes-stop: in a git worktree (`.git` is a file) the Stop gate check was skipped; it now reads the common git dir.
 - docs_drift orphan check no longer flags `docs/.agent/README.md` (the private corpus's top index).
 - Install report: an account name that is a common word (`user`) masked that word everywhere; the name is now masked only as a path segment or identity value.
+- Project root is one key for every tool: nearest `docs/.agent`, else `.git`, else `pyproject.toml` (was nearest of any). A monorepo package's `pyproject.toml` hid the repo's corpus (docs-snap committed nothing); a non-git project's migration key is its root, not the session's subdir.
 
 ## [0.1.18] - 2026-12-04
 
