@@ -21,14 +21,13 @@ Read only when a threshold is questioned. Each figure: date, scope. All were mea
 - 2026-11-04, Opus-equivalent quota: Haiku $0.020, Sonnet $0.097, Opus low $0.127 per call.
 - A long implementation slice took Haiku 6 rounds; with ~$2.5 of PM steering per round, that is about what a stronger model needs in 1-2 rounds.
 - 2026-11-07, 20 Haiku max and 69 Opus low implementation rounds: per completed slice including PM dispatch, Haiku ~$3.0 and Opus ~$9.6 (API $, ~3.3x quota). Wall time 64 vs 72 min.
-- Opus low costs ~3.2x per completed slice including PM overhead, for a modest gain in one-round completion (2026-11-07).
 
 ## Routing evidence
 
 - 2026-11-07, file-count rule: about 12 files or fewer, design decided: Haiku max DONE 3/9; Opus 14/32. 13+ files: Opus DONE 13/37; Haiku 1/11. One-round DONE: Opus 39 %, Haiku 20 % (z ~1.8, small n). Untested predictors: runtime vs unit gates, root cause vs known design, build count.
 - Break-even: a Haiku round ~$1.4 including the PM, against an Opus slice ~$9.6, so retrying matches Opus only after ~6-7 Haiku rounds. PM context growth and delay are not in that figure.
 - Task-type rule (14 d to 2026-11-24, 5 h % per task, median, `quota_fit.py --by-task`): opus-only 2.45, haiku-only 1.09, Haiku escalated to Opus 4.81 (~2 Opus tasks) in 14 of 90 Haiku-started tasks -> expected Haiku-first cost ~1.69, ~1.45x the tasks per quota, biased toward Haiku (smaller tasks, PM review uncounted).
-- Thresholds (ratio 0.7 and 1.3; ahead 10 points; used7 100) are first guesses (2026-11-07), to be re-fit from measured burn. The 7 d stop line is 100 % because quota left at reset is lost and running out only pauses work.
+- Thresholds (ratio, ahead, used7 keys in `config.defaults.json`) are first guesses (2026-11-07), to be re-fit from measured burn. The 7 d stop line is 100 % because quota left at reset is lost and running out only pauses work.
 - 5 h : 7 d exchange rate (2026-11-21, two accounts): 7-11 points of 5 h per point of 7 d, varying by account and hour. Hence "measure it from the account's own log".
 
 ## Output per session (2026-11-02 to 2026-11-05, uncontrolled)
@@ -40,7 +39,7 @@ Haiku max n=12, 146 calls, 266k output tokens; Haiku xhigh n=16, 83 calls, 135k;
 - Caps are set by restart cost, not task size. A 150k implementation cap was tried on 2026-11-04: ~60k startup plus note re-reading left about one useful step per round. Too tight.
 - Haiku max's own output fills about half its context, so 300k bought 24-40 calls where Opus low gets 150+; hence ~450k.
 - Agents overshoot a target by 40-50 %: start wrapping up at ~70 % of the cap.
-- PM bands (`context.bands_k`, read by `context_usage.py` `band`): absolute tokens, not fractions of the auto-compact window W, so they need no `autoCompactWindow` and do not scale with a large W (fractions fit at W = 350K put scope at ~690K for W = 967K, ~3x past the optimum). Measured on an Opus-class PM: cost optimum 230-260K, <= 5 % worse up to ~340-405K; one report cycle adds ~10-20K. Re-fit 2026-12-01 per family from all PM transcripts of the maintainer's three config dirs (model f(C) = cr(P+C)/2 + base + K(C) g/(C-P), K = summary out + C cr + post-compact cache write 2x in + recovery excess cr P): Opus 69k calls, 120 compactions, growth 1.47K/call (flat 100K-1M), restart prompt 74K, report cycle 13.6K mean -> optimum 233K, <= 1 % 208-268K, <= 5 % 178-333K (bracket 212-422K by how post-compact turns are charged); Fable 5.4k calls, 21 compactions, growth 1.60K/call, restart 85K, cycle 9.7K -> optimum 240K, <= 1 % 205-285K, <= 5 % 175-365K. Compacting at 967K costs 30-63 % more per call than at the optimum. Latency: Opus median 3.9 s/call under 50K vs 7.6 s above 600K, mostly longer output (fit 1.42 s + 0.14 s/100K ctx + 8.8 s/1K out); a compaction pauses ~58-81 s; time-only optimum is flat (540-860K) and worsens steeply below ~200K, so experience sets a floor of ~250K and cost the ceiling. Shipped bands: scope = top of the <= 1 % plateau, stop = top of the <= 5 % band minus one report cycle, land 2-3 cycles before: opus = default = [270, 300, 320]K, fable [280, 330, 350]K. Not measured: answer quality vs context, Haiku/Sonnet PM compactions (Haiku's x5 price above 100K puts its optimum under 100K). Evidence: docs of the maintainer's working corpus (ctx-optimum note), not shipped.
+- PM bands (`context.bands_k`, read by `context_usage.py` `band`): absolute tokens, not fractions of the auto-compact window W, so they need no `autoCompactWindow` and do not scale with a large W (fractions fit at W = 350K put scope at ~690K for W = 967K, ~3x past the optimum). Measured on an Opus-class PM: cost optimum 230-260K, <= 5 % worse up to ~340-405K; one report cycle adds ~10-20K. Re-fit 2026-12-01 per family from all PM transcripts of the maintainer's three config dirs (model f(C) = cr(P+C)/2 + base + K(C) g/(C-P), K = summary out + C cr + post-compact cache write 2x in + recovery excess cr P): Opus 69k calls, 120 compactions, growth 1.47K/call (flat 100K-1M), restart prompt 74K, report cycle 13.6K mean -> optimum 233K, <= 1 % 208-268K, <= 5 % 178-333K (bracket 212-422K by how post-compact turns are charged); Fable 5.4k calls, 21 compactions, growth 1.60K/call, restart 85K, cycle 9.7K -> optimum 240K, <= 1 % 205-285K, <= 5 % 175-365K. Compacting at 967K costs 30-63 % more per call than at the optimum. Latency: Opus median 3.9 s/call under 50K vs 7.6 s above 600K, mostly longer output (fit 1.42 s + 0.14 s/100K ctx + 8.8 s/1K out); a compaction pauses ~58-81 s; time-only optimum is flat (540-860K) and worsens steeply below ~200K, so experience sets a floor of ~250K and cost the ceiling. Shipped bands: scope = top of the <= 1 % plateau, stop = top of the <= 5 % band minus one report cycle, land 2-3 cycles before: `context.bands_k` in `config.defaults.json` (fit at the time). Not measured: answer quality vs context, Haiku/Sonnet PM compactions (Haiku's x5 price above 100K puts its optimum under 100K). Evidence: docs of the maintainer's working corpus (ctx-optimum note), not shipped.
 
 ## Cache TTL
 
@@ -56,8 +55,8 @@ Haiku max n=12, 146 calls, 266k output tokens; Haiku xhigh n=16, 83 calls, 135k;
 ## Session mix and tool results (2026-11-03 to 2026-11-04)
 
 - Workers: 14 M cache-write and 6.6 M output tokens over the same 5,294 calls; reads dominate.
-- The PM's Read results were 1.8 MB, mostly HANDOFF's long lines (HANDOFF was then 378 KB): one reason to bound HANDOFF.
-- Worker tool-result bytes: shell commands into a VM 6.5 MB, Read 4.4 MB, Grep 0.6 MB; 717 Write calls, many only to stage VM scripts (stdin heredocs replaced staged scripts).
+- The PM's Read results were 1.8 MB, mostly HANDOFF's long lines: one reason to bound HANDOFF.
+- Worker tool-result bytes: shell commands into a VM 6.5 MB, Read 4.4 MB, Grep 0.6 MB; 717 Write calls, many only to stage VM scripts.
 - Haiku sessions run more turns: one Haiku max slice had 1,168 turns and 610 M cache reads.
 - Share of the PM's estimate after dedup: PM ~60 %, Sonnet workers ~22 %, Opus workers ~15 %, Haiku workers ~4 % (estimate, API-price ratios).
 - Dispatch estimate: context ~ 60k startup + calls x output per call (Haiku max 1.8k mean, 4-6k in thinking-heavy phases) + tool results.
@@ -69,7 +68,7 @@ Haiku max n=12, 146 calls, 266k output tokens; Haiku xhigh n=16, 83 calls, 135k;
 - `usage_refresh.py` returns that cache if under 5 min old, else polls account-level `get_usage` through `claude -p` (no model call). Measured: T3 and Agent SDK sessions and `claude -p` never refresh the status-line cache, only an interactive TUI does; hence the poll.
 - Trust a reading only if `written_at` is recent and `resets_at` is in the future.
 
-## Moved from code comments and references
+## Derivations behind code constants
 
 Code keeps the derivation; each entry names its site.
 
@@ -90,6 +89,10 @@ Live data: ~4,300 transcripts, 6.9 GB. Warm = all entries and memo hits.
 | comment-only edit to `quota_report.py` or `quota_lib.py` | 2.0 s, warm |
 | edit inside `quota_parse.py` | 12.5 s: parse misses, numerics hit |
 | edit inside `quota_numeric.py` | 15-31 s: numerics miss, parse hits (31 s with the hourly kernel-ratio band) |
-| cold, `--no-cache` (all misses) | 25-40 s; one earlier run 114 s |
+| cold, `--no-cache` (all misses) | 25-40 s |
 
 The cold run is two parts: parse (about 12.5 s here) and numerics. OS file-cache state moves the parse part most (22 s to 85 s seen with a cold disk).
+
+Log format change (`QRC1` -> `QRC2`): full parse 67 s idle / 102 s under load, 97 MB for 240k records (all config dirs, since 0).
+
+Why the cache key is module files, not `inspect.getsource` of named functions: a name list misses default arguments (`fit(exclude=EXCLUDE)`), methods on the store object and module constants read at call time. A file hash cannot miss a definition inside its file; the import rule below keeps each file dependency-closed.
