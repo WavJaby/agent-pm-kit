@@ -663,30 +663,30 @@ def docs_move_leg(tmp: Path) -> None:
     (root / "docs" / ".agent" / "plan" / "topic" / "evidence").mkdir(parents=True)
     (root / "private").mkdir()
     (root / "private" / "x.json").write_text("{}", encoding="utf-8")
-    (root / "docs" / ".agent" / "HANDOFF.md").write_text(
+    (root / "docs" / ".agent" / "STATUS.md").write_text(
         "Plan: [topic](plan/topic/README.md), evidence `docs/.agent/plan/topic/evidence/e.md`.\n", encoding="utf-8")
     readme = root / "docs" / ".agent" / "plan" / "topic" / "README.md"
     readme.write_text(
         "See [evidence](./evidence/e.md) and [sibling](evidence/e.md). Uses `.worktreeinclude` and `.md` files.\n"
-        "Back to [handoff](../../HANDOFF.md). Raw [data](../../../../private/x.json). Self `docs/.agent/plan/topic/README.md`.\n",
+        "Back to [status](../../STATUS.md). Raw [data](../../../../private/x.json). Self `docs/.agent/plan/topic/README.md`.\n",
         encoding="utf-8")
     (root / "docs" / ".agent" / "plan" / "topic" / "evidence" / "e.md").write_text("Up [readme](../README.md).\n", encoding="utf-8")
     run(["git", "init", "-q"], root, check=True)
     out = tool("docs_move.py", "--write", ".agent/plan/topic:.agent/archive/old/topic", cwd=root)
     moved = root / "docs" / ".agent" / "archive" / "old" / "topic"
     text = (moved / "README.md").read_text(encoding="utf-8") if (moved / "README.md").is_file() else ""
-    handoff = (root / "docs" / ".agent" / "HANDOFF.md").read_text(encoding="utf-8")
+    status_text = (root / "docs" / ".agent" / "STATUS.md").read_text(encoding="utf-8")
     check("the directory moved", (moved / "evidence" / "e.md").is_file(), out.stdout + out.stderr)
     # rel(old) from a file inside the moved directory is ".", and a "." prefix matched every
     # `.dotfile` token and every `./x` link -- 20 corrupted references in one real archive move.
     check("a `.dotfile` token inside the directory is not a path", "`.worktreeinclude`" in text and "`.md`" in text, text)
     check("an internal relative link stays as written", "](./evidence/e.md)" in text and "](evidence/e.md)" in text, text)
-    check("an outbound link follows the new depth", "](../../../HANDOFF.md)" in text, text)
+    check("an outbound link follows the new depth", "](../../../STATUS.md)" in text, text)
     check("an outbound link to a non-doc file follows too", "](../../../../../private/x.json)" in text, text)
     check("an absolute self-reference is rewritten", "`docs/.agent/archive/old/topic/README.md`" in text, text)
     check("a file inside links back unchanged", "](../README.md)" in (moved / "evidence" / "e.md").read_text(encoding="utf-8"))
-    check("inbound references are rewritten", "](archive/old/topic/README.md)" in handoff
-          and "`docs/.agent/archive/old/topic/evidence/e.md`" in handoff, handoff)
+    check("inbound references are rewritten", "](archive/old/topic/README.md)" in status_text
+          and "`docs/.agent/archive/old/topic/evidence/e.md`" in status_text, status_text)
 
     print("\ndocs_drift: an unreadable directory among the sources")
     # Python 3.11's Path.rglob raises on a dangling junction/symlink (a broken package-cache entry did it) and took the whole
@@ -1447,12 +1447,12 @@ def docs_drift_leak_leg(tmp: Path) -> None:
     new_project(root)
     docs = root / "docs"
     (docs / ".agent" / "plan").mkdir(parents=True)
-    (docs / ".agent" / "HANDOFF.md").write_text("# Handoff\n", encoding="utf-8")
+    (docs / ".agent" / "STATUS.md").write_text("# Status\n", encoding="utf-8")
     (docs / ".agent" / "plan" / "x.md").write_text(
-        "---\nkind: plan\n---\n\n## M3 private finding\n\n## R2 shared id\n\nPublic side: [guide](../../link.md), `docs/link.md`, R2. Own side: `docs/.agent/HANDOFF.md`, M3.\n", encoding="utf-8")
+        "---\nkind: plan\n---\n\n## M3 private finding\n\n## R2 shared id\n\nPublic side: [guide](../../link.md), `docs/link.md`, R2. Own side: `docs/.agent/STATUS.md`, M3.\n", encoding="utf-8")
     ref = "---\nkind: reference\n---\n\n"
     (docs / "link.md").write_text(ref + "## R2 public id\n\nSee [the plan](.agent/plan/x.md).\n", encoding="utf-8")
-    (docs / "tick.md").write_text(ref + "Handoff: `docs/.agent/HANDOFF.md`.\n", encoding="utf-8")
+    (docs / "tick.md").write_text(ref + "Status: `docs/.agent/STATUS.md`.\n", encoding="utf-8")
     (docs / "cite.md").write_text(ref + "Measured in M3; R2 is public.\n", encoding="utf-8")
 
     def drift(check_name: str, *extra: str) -> tuple[str, int]:
@@ -1461,11 +1461,11 @@ def docs_drift_leak_leg(tmp: Path) -> None:
 
     text, _ = drift("leak")
     check("public doc linking .agent/plan/x.md -> leak", "link.md:7: cites private `.agent/plan/x.md`" in text, text)
-    check("public doc backticking the private HANDOFF path -> leak", "tick.md:5: cites private `docs/.agent/HANDOFF.md`" in text, text)
+    check("public doc backticking the private STATUS.md path -> leak", "tick.md:5: cites private `docs/.agent/STATUS.md`" in text, text)
     check("public doc citing an id defined only privately -> leak; one defined publicly too is not", "cite.md:5: cites private `M3`" in text and "`R2`" not in text, text)
     check("private doc linking public -> no leak", "x.md:" not in text, text)
     # The callers skip private docs too; the predicate must hold the direction on its own (lint_public and future callers rely on it).
-    own = private_refs("`docs/.agent/HANDOFF.md`, [p](../plan/x.md), M3\n", ".agent/plan/x.md", frozenset({"M3"}))
+    own = private_refs("`docs/.agent/STATUS.md`, [p](../plan/x.md), M3\n", ".agent/plan/x.md", frozenset({"M3"}))
     check("private_refs on a private doc -> []", own == [], str(own))
     check("exactly those three leaks", "=== leak: 3 ===" in text, text)
 
@@ -1479,10 +1479,10 @@ def docs_drift_leak_leg(tmp: Path) -> None:
     (root / ".gitignore").write_text("/docs/.agent/\n", encoding="utf-8")
     text, n = visibility()
     check("docs/.agent gitignored -> visibility 0", n == 0, text)
-    run(["git", "add", "-f", "docs/.agent/HANDOFF.md"], root, check=True)
+    run(["git", "add", "-f", "docs/.agent/STATUS.md"], root, check=True)
     text, n = visibility()
-    check("tracked private file -> visibility 1", n == 1 and "docs/.agent/HANDOFF.md: private file is tracked" in text, text)
-    run(["git", "rm", "-q", "--cached", "docs/.agent/HANDOFF.md"], root, check=True)
+    check("tracked private file -> visibility 1", n == 1 and "docs/.agent/STATUS.md: private file is tracked" in text, text)
+    run(["git", "rm", "-q", "--cached", "docs/.agent/STATUS.md"], root, check=True)
     (docs / "plan.md").write_text("---\nkind: plan\n---\n\nA plan outside .agent.\n", encoding="utf-8")
     text, n = visibility()
     check("`kind: plan` outside .agent/ -> visibility 1", n == 1 and "plan.md: kind `plan` outside .agent/" in text, text)

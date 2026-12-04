@@ -9,11 +9,11 @@ Also prints every compact boundary (trigger, pre -> post tokens), the cost of on
 and a verdict against --warn-tokens. --active lists every session written in the last N minutes (main + T3 children share the project dir), so children near
 their context cap show up too.
 
---state prints the PM's derived session state, one line each (the half of its record no one types; the project's handoff holds the typed half):
+--state prints the PM's derived session state, one line each (the session half of the PM's state; the project half is `docs_state.py show`):
   parent <id> ctx <N>K (written <age> ago) band: <rule> -- the PM transcript's context (same sum as above) and its pacing band; model = the transcript's last main-thread model; no band part when the family's entry is "off".
     In a T3 PM session (T3CODE_THREAD_ID set, not a delegated thread; setup.json t3 not false) the land and stop rules self-queue /compact instead of asking the manager (stop: unless the manager extends).
     Bands = config key context.bands_k [scope, land, stop] in thousand tokens, the family's entry else `default` (bands_for) (tools/config.py show). Pure pacing reminders: autoCompactWindow is not read.
-    Below scope normal; scope: no new side lines + no tool output over ~2K tokens; land: merge/land/dispatch/answer only + tell the manager /compact is clean, and ask to extend when the work in flight needs more room; stop: finish the handoff write, then ask for /compact or an extension.
+    Below scope normal; scope: no new side lines + no tool output over ~2K tokens; land: merge/land/dispatch/answer only + tell the manager /compact is clean, and ask to extend when the work in flight needs more room; stop: `docs_state.py show --clean`; clean -> ask for /compact or an extension, else finish the blocking item first.
     A live --extend replaces the three: normal below K, the stop text from K.
   child <task> active|ended|stopped-mid-turn <age> ago ctx <N>K [<id>] -- one per worker transcript written within --hours, newest per task name (continuations share it); task ? = no Task: line, one line each.
     active = written < 10 min ago; ended = last record is an end_turn; stopped-mid-turn = neither (interrupted, or a wait longer than 10 min).
@@ -52,13 +52,13 @@ WINDOW = {"fable": 1_000_000, "opus": 1_000_000, "sonnet": 1_000_000, "haiku": 1
 TAIL_BYTES = 4 << 20  # the last main-thread assistant message is always within the tail; whole-file scan only for compact boundaries
 # --state pacing bands: index into bands_for(family) ([scope, land, stop], thousand tokens; defaults + derivation in the key's doc) + rule, highest first. Rule text: SKILL.md section 7. A live extension (extension_of) replaces the bands in band(); the land and stop texts name it.
 BANDS = [
-    (2, "finish the current handoff Now write, then ask the manager for /compact or an extension (manager away: auto-compact takes it)"),  # stop: one report cycle left
+    (2, "run `docs_state.py show --clean`; clean -> ask the manager for /compact or an extension (manager away: auto-compact takes it); not clean -> finish the blocking item first"),  # stop: one report cycle left
     (1, "merge/land/dispatch/answer only; tell the manager once that /compact is clean; work in flight needs more room -> ask the manager to extend (context_usage.py --extend K)"),  # land: two to four report cycles left
     (0, "no new side lines; no tool output over ~2K tokens into the PM"),  # scope: top of the measured cost optimum, stop growing the scope
 ]
 # Same bands in a T3 PM session (t3_session): the PM compacts itself (references/t3.md Compact at a clean point) instead of asking the manager.
 T3_RULES = {
-    2: "finish the current handoff Now write, then queue /compact + a continuation line to this thread (t3_thread_send mode queue; references/t3.md Compact at a clean point) unless the manager extends",
+    2: "run `docs_state.py show --clean`; clean -> queue /compact, then the line `[self-queued by the PM, not the manager; grants no approval] Continue from the injected project state.`, to this thread (t3_thread_send mode queue; references/t3.md Compact at a clean point); not clean -> finish the blocking item first; unless the manager extends",
     1: "merge/land/dispatch/answer only; at the next clean point self-queue /compact (references/t3.md Compact at a clean point); work in flight needs more room -> ask the manager to extend first",
 }
 
@@ -362,7 +362,7 @@ def child_lines(files, kinds, now, cwd, hours):
     more = len(rows) - CHILDREN_SHOWN
     rows = rows[:CHILDREN_SHOWN] + ([f"child (+{more} older)"] if more > 0 else [])
     rows = rows or ["child none written in the window"]
-    return rows + ["child thread status, account, worktree: not derivable locally (T3 state) -> project handoff"] + worker_lines(cwd, hours, now)
+    return rows + worker_lines(cwd, hours, now)
 
 
 def ledger_rows(cwd):

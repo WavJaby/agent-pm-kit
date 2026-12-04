@@ -28,7 +28,7 @@ function corpus(home, write, { repo = true } = {}) {
   const priv = path.join(proj, "docs", ".agent");
   write("proj/.git/HEAD", "ref: refs/heads/main\n");
   write("proj/docs/.agent/plan/a.md", "plan v1\n");
-  write("proj/docs/.agent/HANDOFF.md", "## Now\n");
+  write("proj/docs/.agent/STATUS.md", "## Now\n");
   if (repo) {
     git(priv, "init", "-q");
     git(priv, "add", "-A");
@@ -60,10 +60,10 @@ test("Stop again with nothing changed: no commit, no output", () => withHome(({ 
 
 test("PreCompact: the same commit as Stop; a changed root-level file is named by its file name", () => withHome(({ home, write, run }) => {
   const { proj, git } = corpus(home, write);
-  write("proj/docs/.agent/HANDOFF.md", "## Now\nstep 2\n");
+  write("proj/docs/.agent/STATUS.md", "## Now\nstep 2\n");
   const r = snapRun(run, home, pre(home, proj));
   assert.deepEqual([r.rc, r.out, r.err], [0, "", ""]);
-  assert.equal(git("log", "-1", "--format=%B"), `docs(snap): ${SID} HANDOFF.md`);
+  assert.equal(git("log", "-1", "--format=%B"), `docs(snap): ${SID} STATUS.md`);
   assert.equal(git("status", "--porcelain"), "");
 }));
 

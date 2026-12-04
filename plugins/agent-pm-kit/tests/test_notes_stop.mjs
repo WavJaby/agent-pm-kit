@@ -63,7 +63,7 @@ const asked = (home) => JSON.parse(fs.readFileSync(path.join(home, ".agent-pm-ki
 test("notes-stop: old layout (corpus at docs/, migration 0.1.18_docs_private pending) -> silent for the PM, no file written", () => {
   withHome(({ home, run, write }) => {
     write("proj/pyproject.toml", "[project]\nname = \"x\"\n");
-    write("proj/docs/HANDOFF.md", "# H\n\n## Now\n\n[gone](missing.md)\n");
+    write("proj/docs/NOTES.md", "# H\n\n[gone](missing.md)\n");
     write("proj/docs/.project-docs", "");
     write("proj/docs/hidden-note/x.pyi", "def f(): ...\n");
     write("proj/docs/plan/a.md", ALPHA(true));
@@ -131,18 +131,17 @@ test("notes-stop: an areas read that throws leaves the baseline unwritten; the f
   });
 });
 
-// Area ownership: docs/.agent/.project-docs lists `<area> <owner>` (areas are docs-relative); this session's owner is the `Owner:` line in its HANDOFF ## Now.
+// Area ownership: docs/.agent/.project-docs lists `<area> <owner>` (areas are docs-relative); this session's owner is the `owner:` line of the same file.
 test("notes-stop: a new finding in an area another session owns warns, never blocks; in my own area it blocks", () => {
   withHome(({ home, run, write }) => {
     corpus(write, true);
-    write("proj/docs/.agent/.project-docs", "# area owner\n.agent/plan/ api-pm\n");
-    write("proj/docs/.agent/HANDOFF.md", "# Handoff\n\n## Now\n\n- Owner: ui-pm\n");
+    write("proj/docs/.agent/.project-docs", "# area owner\n.agent/plan/ api-pm\nowner: ui-pm\n");
     stopRun(run, home); // seed
     write("proj/docs/.agent/plan/alpha.md", ALPHA(true) + "[new](new-missing.md)\n");
     const warned = JSON.parse(stopRun(run, home).out);
     assert.equal(warned.decision, undefined, JSON.stringify(warned));
     assert.match(warned.systemMessage, /another session owns.*new-missing\.md/s);
-    write("proj/docs/.agent/HANDOFF.md", "# Handoff\n\n## Now\n\n- Owner: api-pm\n");
+    write("proj/docs/.agent/.project-docs", "# area owner\n.agent/plan/ api-pm\nowner: api-pm\n");
     write("proj/docs/.agent/plan/alpha.md", ALPHA(true) + "[new](new-missing.md) [newer](newer-missing.md)\n");
     const blocked = JSON.parse(stopRun(run, home).out);
     assert.equal(blocked.decision, "block");
@@ -188,6 +187,8 @@ test("notes-stop: parseAreas / areaOwner -- longest prefix, comments, docs/ pref
   assert.equal(areaOwner(a, "report/R1.md"), "z");
   assert.equal(areaOwner(a, "reports/R1.md"), undefined);
   assert.equal(areaOwner(parseAreas(""), "plan/a.md"), undefined);
+  assert.equal(areaOwner(parseAreas("owner: ui-pm\nplan/ x\n"), "plan/a.md"), "x"); // the owner line is not an area
+  assert.equal(areaOwner(parseAreas("owner: ui-pm\n"), "owner:/a.md"), undefined);
 });
 
 // S8 (P-c): the Stop check reads a code-root file only where this session's own Edit/Write calls named it, in the outcome log.
