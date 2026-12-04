@@ -1222,8 +1222,8 @@ def docs_request_leg(tmp: Path) -> None:
         "req:2": {"id": "req:2", "type": "request", "text": "probe the Stop payload", "msg": "a1b2c3d4.m7", "at": f"{N}#P0", "state": "open"}}, str(nodes))
     cites = [(e["from"], e["to"], e["line"]) for e in g["edges"] if e["to"].startswith("req:")]
     check("graph: `req:` cites edge from the citing doc, with its line", cites == [(N, "req:1", 18)], str(cites))
-    check("graph: unknown id -> one finding; code span, fence and archive doc ignored", [f for f in g["findings"] if "req:" in f] == [
-        f"{PRIVATE}/plan/topic/q.md:3: cites `req:77`: no such request in the ledger"], str(g["findings"]))
+    check("graph: unknown id -> one finding each, plain or in an inline code span; fenced block and archive doc ignored", [f for f in g["findings"] if "req:" in f] == [
+        f"{PRIVATE}/plan/topic/q.md:3: cites `req:77`: no such request in the ledger", f"{PRIVATE}/plan/topic/q.md:3: cites `req:88`: no such request in the ledger"], str(g["findings"]))
     p = tool("docs_graph.py", "around", "req:1", cwd=root)
     check("around a request node: kind column and the citing doc", p.stdout.splitlines()[0] == "node req:1 request" and f"1 in cites {P} L18" in p.stdout, p.stdout + p.stderr)
     (topic / "q.md").unlink()
@@ -1291,6 +1291,149 @@ def docs_request_leg(tmp: Path) -> None:
     check("request closed by citation (req:1) or by a landed commit (req:2); an unmerged branch leaves it open (req:3, review on feat)",
           after["req"]["req:1"] == ["closed", N] and after["req"]["req:2"] == ["closed", main_sha] and after["req"]["req:3"] == ["open", None]
           and after["review"] == {f"{N}#S1": ["feat"], "req:3": ["feat"]} and after["anomalies"] == [], str(after))
+
+
+def docs_show_leg(tmp: Path) -> None:
+    """G3d gate: `docs_state.py show` -- every group's line shape, per-plan / total / report caps with their `(+N: ...)` lines, `--filter` / `--plan` / `--max-chars` / `--json`, and `--clean` exit codes."""
+    print("\nshow: groups, caps, overflow lines, --clean")
+    root = tmp / "show-proj"
+    agent = root / "docs" / PRIVATE
+    (agent / "plan" / "topic").mkdir(parents=True)
+    (agent / "report").mkdir()
+    (agent / "data").mkdir()
+    (root / "pyproject.toml").write_text('[project]\nname = "demo"\n', encoding="utf-8")
+    for cmd in (["git", "init", "-q", "-b", "main", "."], ["git", "config", "user.email", "t@example.com"], ["git", "config", "user.name", "t"]):
+        run(cmd, root, check=True)
+
+    def commit(name: str, text: str | None = None) -> str:
+        (root / name).write_text(text or name, encoding="utf-8")
+        run(["git", "add", name], root, check=True)
+        run(["git", "commit", "-qm", name], root, check=True)
+        return run(["git", "rev-parse", "HEAD"], root, check=True).stdout.strip()
+
+    main_sha = commit("base")
+    run(["git", "checkout", "-qb", "feat"], root, check=True)
+    feat_sha = commit("feat")
+    run(["git", "checkout", "-q", "main"], root, check=True)
+    run(["git", "worktree", "add", "-q", str(tmp / "wt-feat"), "feat"], root, check=True)
+    run(["git", "worktree", "add", "-q", "-b", "done", str(tmp / "wt-done"), "main"], root, check=True)
+
+    P = "plan/topic/p.md"
+    N = f"{PRIVATE}/{P}"
+    plan_lines = ["---", "kind: plan", "one_line: demo plan", "status: live", "---", "", "# P", ""]
+    for sid, title, body in (("S1", "First", "State: queued"), ("S2", "Second", "State: queued"), ("S10", "Tenth", "State: queued"), ("S3", "Held", "State: held waiting for X"),
+                             ("S4", "Ask", "State: ask which option?"), ("S5", "Manager", "State: manager approve the merge"), ("S8", "Landed", "State: queued"),
+                             ("S9", "Held with commit", "State: held review owed"), ("S11", "Review", "body"), ("S12", "Gone", "body"), ("S13", "Thirteenth", "State: queued"),
+                             ("D1", "Decision", "! AWAY 2026-12-01: chose A -- manager away -- test\nCites `req:3` and `req:99`.")):
+        plan_lines += [f"## {sid} {title}", body, ""]
+    (agent / P).write_text("\n".join(plan_lines), encoding="utf-8")
+    cite_line = "\n".join(plan_lines).split("\n").index("Cites `req:3` and `req:99`.") + 1
+    for name, titles, extra in (("q", ["Q1", "Q2", "Q3", "Q4", "Q5"], ["relations:", "  - {type: after, to: r.md}"]), ("r", ["T1", "T2", "T3", "T4"], [])):
+        body = ["---", "kind: plan", f"one_line: plan {name}", "status: live", *extra, "---", "", f"# {name}", ""]
+        for t in titles:
+            body += [f"## {t} Item {t}", "State: queued", ""]
+        (agent / "plan" / "topic" / f"{name}.md").write_text("\n".join(body), encoding="utf-8")
+    for n in range(1, 8):
+        (agent / "report" / f"R{n}.md").write_text(f"---\nkind: unscheduled-finding\none_line: finding {n}\nstatus: live\n---\n\n# R{n} finding\n", encoding="utf-8")
+    (agent / "report" / "R0.md").write_text("---\nkind: unscheduled-finding\none_line: closed one\nstatus: stale\n---\n\n# R0\n", encoding="utf-8")  # a stale report is not state
+
+    gone = "0" * 40
+    ledger_rows = [
+        {"t": "adopt", "ts": "2026-12-05T00:00:00.000Z"},
+        {"t": "req", "id": "req:1", "text": "review me", "msg": "a1b2c3d4.m1"},
+        {"t": "req", "id": "req:2", "text": "open one", "msg": "a1b2c3d4.m1", "at": f"{N}#D1"},
+        {"t": "req", "id": "req:3", "text": "closed by citation", "msg": "a1b2c3d4.m1"},
+        {"t": "msg", "key": "a1b2c3d4.m1", "reqs": ["req:1", "req:2", "req:3"]},
+        {"t": "dispatch", "id": "agent-run", "role": "implementer", "nodes": [f"{P}#S2"], "task": "build thing", "model": "sonnet"},
+        {"t": "dispatch", "id": "agent-nonode", "task": "no nodes"},
+        {"t": "dispatch", "id": "agent-done", "role": "implementer", "nodes": [f"{P}#S11"], "task": "t"},
+        {"t": "dispatch", "id": "agent-bad", "role": "implementer", "nodes": [f"{P}#S13"], "task": "t"},
+        {"t": "report", "id": "agent-done", "status": "completed"},
+        {"t": "report", "id": "agent-bad", "status": "completed"},
+        {"t": "commit", "node": f"{N}#S8", "sha": main_sha},
+        {"t": "commit", "node": f"{N}#S9", "sha": feat_sha},
+        {"t": "commit", "node": f"{N}#S11", "sha": feat_sha},
+        {"t": "commit", "node": f"{N}#S12", "sha": gone},
+        {"t": "commit", "node": "req:1", "sha": feat_sha},
+    ]
+    (agent / "data" / "ledger.jsonl").write_text("".join(json.dumps(r) + "\n" for r in ledger_rows), encoding="utf-8")
+
+    f7 = feat_sha[:7]
+    expected = [
+        f"! {N}#S12: recorded commit {gone} is not in the repository",
+        f"! {N}#S8: `State: queued` but commit {main_sha} is on main",
+        "! agent-nonode: dispatch brief has no `Nodes:` line",
+        f"! {N}#S13: implementer report agent-bad has no recorded commit",
+        f"! {N}:{cite_line}: cites `req:99`: no such request in the ledger",
+        f"running {P}#S2 implementer agent-run build thing sonnet",
+        "running - implementer agent-nonode no nodes",
+        f"review {P}#S11 {f7} feat",
+        f"review req:1 {f7} feat",
+        f'request req:2 open @{P}#D1 "open one"',
+        f"held {P}#S3 waiting for X",
+        f"held {P}#S9 review owed ({f7} on feat)",
+        f"ask {P}#S4 which option?",
+        f"manager {P}#S5 approve the merge",
+        f"away {P}#D1 2026-12-01 chose A -- manager away -- test",
+        f"next {P}#S1 S1 First", f"next {P}#S10 S10 Tenth", f"next {P}#S13 S13 Thirteenth",
+        "next plan/topic/r.md#T1 T1 Item T1", "next plan/topic/r.md#T2 T2 Item T2", "next plan/topic/r.md#T3 T3 Item T3",
+        "next plan/topic/q.md#Q1 Q1 Item Q1", "next plan/topic/q.md#Q2 Q2 Item Q2",
+        "(+4: docs_state.py show --filter next)",
+        "report report/R7.md finding 7", "report report/R6.md finding 6", "report report/R5.md finding 5", "report report/R4.md finding 4", "report report/R3.md finding 3",
+        "(+2: docs_state.py show --filter report)",
+    ]
+    p = tool("docs_state.py", "show", cwd=root)
+    got = p.stdout.splitlines()
+    worktrees = got[len(expected):]
+    check("show: every group in order -- anomaly (gone sha, queued+landed, no Nodes, implementer w/o commit, unknown req:), running, review, request, held, ask, manager, away, "
+          "next (3 per plan, 8 in all, plan order by `after`), report (5 newest, stale excluded) with `(+N: ...)` lines", p.returncode == 0 and got[:len(expected)] == expected, "\n".join(got) + p.stderr)
+    check("show: git group lists the linked worktrees (unmerged branch, removable merged one), not the main one",
+          sorted((w.split()[2], w.split()[-1]) for w in worktrees) == [("done", "removable"), ("feat", "unmerged")] and all(w.startswith("git worktree ") for w in worktrees), str(worktrees))  # git's list order is its own
+    check("show: default output fits 6000 chars", len(p.stdout) <= 6000, str(len(p.stdout)))
+
+    p = tool("docs_state.py", "show", "--filter", "request", "--filter", "next", cwd=root)
+    out = p.stdout.splitlines()
+    check("--filter: only the named groups, uncapped (3 + 4 + 5 queued items = 12 `next` lines, no overflow line)",
+          out[0].startswith("request req:2") and [ln.split()[0] for ln in out[1:]] == ["next"] * 12 and "(+" not in p.stdout, p.stdout)
+    p = tool("docs_state.py", "show", "--plan", "plan/topic/q.md", cwd=root)
+    check("--plan: that doc's items only, capped as usual, no git / report", p.stdout.splitlines() == [
+        "next plan/topic/q.md#Q1 Q1 Item Q1", "next plan/topic/q.md#Q2 Q2 Item Q2", "next plan/topic/q.md#Q3 Q3 Item Q3", "(+2: docs_state.py show --filter next)"], p.stdout + p.stderr)
+
+    # --max-chars: the tail goes first and every cut line is counted into its group's overflow line (shown + hidden is conserved)
+    def totals(out: str) -> int:
+        lines = out.splitlines()
+        return sum(not ln.startswith("(+") for ln in lines) + sum(int(m.group(1)) for ln in lines if (m := re.match(r"\(\+(\d+): ", ln)))
+
+    p = tool("docs_state.py", "show", "--max-chars", "700", cwd=root)
+    last_group = p.stdout.splitlines()[-1]
+    check("--max-chars 700: output within the bound, the tail group cut into `(+N: ...)`, lines + hidden conserved",
+          len(p.stdout) <= 700 and last_group.startswith("(+") and "--filter" in last_group and totals(p.stdout) == totals("\n".join(got) + "\n"), f"{len(p.stdout)}\n{p.stdout}")
+    p = tool("docs_state.py", "show", "--json", "--filter", "ask", cwd=root)
+    check("--json: groups + hidden", json.loads(p.stdout) == {"groups": {"ask": [f"ask {P}#S4 which option?"]}, "hidden": {"ask": 0}}, p.stdout + p.stderr)
+
+    # --clean: clean / unrecorded message / merge in progress, each shown to fire
+    p = tool("docs_state.py", "show", "--clean", "--messages", "a1b2c3d4.m1", cwd=root)
+    check("--clean, every message recorded -> `clean`, exit 0", p.returncode == 0 and p.stdout.strip() == "clean", p.stdout + p.stderr)
+    p = tool("docs_state.py", "show", "--clean", cwd=root)
+    check("--clean without --messages -> exit 0 and says the message check was not made", p.returncode == 0 and p.stdout.startswith("clean (manager messages not checked"), p.stdout + p.stderr)
+    p = tool("docs_state.py", "show", "--clean", "--messages", "a1b2c3d4.m1", "a1b2c3d4.m2", cwd=root)
+    check("--clean, message a1b2c3d4.m2 has no ledger `msg` row -> exit 1 naming it", p.returncode == 1 and p.stdout.strip() == "unrecorded manager messages: a1b2c3d4.m2 (record with docs_state.py rec)", p.stdout + p.stderr)
+    p = tool("docs_state.py", "show", "--clean", "--messages", "m2", cwd=root)
+    check("--clean, malformed key -> exit 2", p.returncode == 2, p.stdout + p.stderr)
+    run(["git", "checkout", "-qb", "c1"], root, check=True)
+    commit("x.txt", "one")
+    run(["git", "checkout", "-qb", "c2", "main"], root, check=True)
+    commit("x.txt", "two")
+    run(["git", "checkout", "-q", "c1"], root, check=True)
+    merge = run(["git", "merge", "c2"], root)
+    p = tool("docs_state.py", "show", "--clean", "--messages", "a1b2c3d4.m1", cwd=root)
+    shown = tool("docs_state.py", "show", "--filter", "git", cwd=root)
+    check("--clean, merge in progress (conflicted `git merge`) -> exit 1 naming MERGE_HEAD; the git group lists it first",
+          merge.returncode != 0 and p.returncode == 1 and p.stdout.strip() == "git operation in progress in the code root: MERGE_HEAD" and shown.stdout.splitlines()[0] == "git in-progress MERGE_HEAD",
+          p.stdout + p.stderr + shown.stdout)
+    run(["git", "merge", "--abort"], root, check=True)
+    p = tool("docs_state.py", "show", "--clean", "--messages", "a1b2c3d4.m1", cwd=root)
+    check("--clean after the merge is aborted -> `clean`, exit 0", p.returncode == 0 and p.stdout.strip() == "clean", p.stdout + p.stderr)
 
 
 def docs_drift_leak_leg(tmp: Path) -> None:
@@ -1634,6 +1777,7 @@ def main() -> int:
         docs_state_leg(tmp)
         git_state_leg(tmp)
         docs_request_leg(tmp)
+        docs_show_leg(tmp)
         docs_drift_leak_leg(tmp)
         repo_root_leg(tmp)
         docs_readme_leg(tmp)

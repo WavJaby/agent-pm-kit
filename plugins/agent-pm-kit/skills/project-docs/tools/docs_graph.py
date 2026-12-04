@@ -16,7 +16,7 @@ Edges (from -> to):
   link      doc -> doc / doc#ID   markdown link `[t](x.md)`, `[t](x.md#R2)`
   mention   doc -> doc            backticked `dir/x.md` resolving as a path (no basename search)
   cites     doc -> code           `docs_links` citation, with its state OK/CHANGED/GONE/MOVED/UNRESOLVED/LINE
-  cites     doc -> request        a `req:<n>` token in prose (code spans, fences and archive docs excluded); an id the ledger lacks is a finding
+  cites     doc -> request        a `req:<n>` token in prose or an inline code span (fenced blocks and archive docs excluded); an id the ledger lacks is a finding
   relation  doc -> doc            frontmatter `relations:` entry {type, to}; also `superseded_by`, `derived_from` when they name a doc
   parent    child -> parent       location: `<dir>/README.md` parents the docs of its dir and the READMEs of its sub-dirs (nearest
                                   README above when a dir has none; never across the docs/.agent boundary); frontmatter `parent:` overrides;
@@ -38,6 +38,8 @@ Item marks (see `_marks`): a section's `State:` line -> section attr `state` (th
 
 Request nodes (`req:<n>`): attrs `text`, `msg` (message key), `at` (node it concerns), `src` (locator of the original message), `state` open | closed, `closed_by`
   (first citing doc, or the landed sha via `close_by_landing`).
+
+  A section's `title` = its heading text (id included).
 
 json: {"schema": 1, "nodes": [{id, type, title?, kind?, status?, one_line?, doc?, line?, end?, bytes?, lines?, state?, away?, text?, msg?, at?, src?, closed_by?}],
        "edges": [{from, to, type, line?, rel?, state?, detail?, source?}], "findings": [str]}
@@ -87,7 +89,8 @@ from _project import code_root, git
 from docs_links import DOCS, ROOT, Row, citations, load, resolve, scalar
 
 SCHEMA = 1
-SECTION = re.compile(rf"^({HEADING_HASHES}){HEADING_DECOR}({SECTION_ID_BODY}){SECTION_ID_END}")
+UNKNOWN_REQUEST = "no such request in the ledger"  # tail of the finding for a cited `req:<n>` the ledger lacks; `docs_state.py show` lists those findings as anomalies by it
+SECTION =re.compile(rf"^({HEADING_HASHES}){HEADING_DECOR}({SECTION_ID_BODY}){SECTION_ID_END}")
 HEADING = re.compile(r"^(#{1,6})\s")
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 DOC_LINK = re.compile(r"(?<!!)\[[^\]\n]*\]\(([^)\s#]+\.md)(?:#([^)\s]*))?\)")
@@ -239,7 +242,7 @@ def build(states: bool = True, code_flag: str | None = None) -> Graph:
         for sid, _level, first, last in sections:
             if f"{doc}#{sid}" in g.nodes:
                 continue  # duplicate id: docs_drift's duplicate-id; the first one is the anchor
-            g.node(f"{doc}#{sid}", "section", doc=doc, line=first, end=last, state=state.get(sid), away=away.get(sid))
+            g.node(f"{doc}#{sid}", "section", doc=doc, line=first, end=last, title=lines[first - 1].lstrip("# ").strip(), state=state.get(sid), away=away.get(sid))
             g.edge(f"{doc}#{sid}", doc, "parent", source="section")
 
     for row in read_ledger(DOCS / LEDGER):  # manager requests: ledger `req` rows are their only home; open until a doc cites them or their commit lands (`close_by_landing`)
@@ -250,12 +253,13 @@ def build(states: bool = True, code_flag: str | None = None) -> Graph:
     for doc, text in sorted(texts.items()):
         fields = frontmatter(text)
         body = prose(text.replace("\r\n", "\n"))
+        cited = prose(text.replace("\r\n", "\n"), spans=False).split("\n")  # ids are written in backticks: only fences are examples
         for no, line in enumerate(body.split("\n"), 1):
             if scalar(fields, "kind") != "archive":  # history: its citations neither close nor dangle (drift exempts archives the same way)
-                for n in dict.fromkeys(REQ_ID.findall(line)):
+                for n in dict.fromkeys(REQ_ID.findall(cited[no - 1])):
                     rid = f"req:{n}"
                     if rid not in g.nodes:
-                        g.findings.append(f"{doc}:{no}: cites `{rid}`: no such request in the ledger")
+                        g.findings.append(f"{doc}:{no}: cites `{rid}`: {UNKNOWN_REQUEST}")
                         continue
                     g.edge(doc, rid, "cites", line=no)
                     if g.nodes[rid]["state"] == "open":
