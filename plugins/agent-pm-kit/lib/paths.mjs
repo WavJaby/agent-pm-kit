@@ -1,6 +1,6 @@
 // Paths shared by every node entry point. NAME and the state root exist a second time in scripts/_paths.py; tests/test_parity.py holds them equal.
 // The docs table (DOCS_TABLE, projectRoot, docsPaths) exists a second time in skills/project-docs/tools/_project.py; the same test holds it equal.
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -35,6 +35,7 @@ export const DOCS_TABLE = Object.freeze({
   INDEX: `${PRIVATE}/.index.json`,
   EXTERNAL_ROOTS: `${PRIVATE}/.external-roots`,
   DENYLIST: `${PRIVATE}/.public-denylist`,
+  CODE_ROOT: `${PRIVATE}/.code-root`, // the code checkout this corpus cites when it is not the project root; read by codeKey
   UNMANAGED: ["reports", NOTES],
   ROOT_MARKERS: [`docs/${PRIVATE}`, ".git", "pyproject.toml"], // [corpus, repo, project]: the repo bounds the corpus search; project applies only with no repo above cwd
 });
@@ -84,4 +85,117 @@ export function docsPaths(root, prefix = "") {
     optIn: path.join(docs, DOCS_TABLE.OPT_IN),
     driftState: path.join(docs, PRIVATE, `.${prefix}drift-state`),
   };
+}
+
+// --- code root (S3): which checkout a source file belongs to ---
+// codeKey(project, file) -> {checkout, rel} for a file in the project's code root or a worktree of it (rel: relative to its checkout).
+// Else a reason: "not-a-source" | "no-code-root" | "unreadable-gitdir" | "foreign".
+// Python twin: _project.code_key; test_parity.py holds both equal. The code root is the checkout .code-root names, else the project itself, and must be a checkout (.git dir or file).
+// canonPath: forward slashes, no `.`/`..`/empty segments, no trailing slash.
+// UNC host lower-cased, wsl$ = wsl.localhost, WSL distro lower-cased (measured: //wsl.localhost/debian resolves like /Debian), rest case-sensitive; drive letter upper-cased.
+// Split by hand: node's path.posix.normalize collapses a leading //, so UNC cannot go through it.
+export function canonPath(p) {
+  const s = String(p).replace(/\\/g, "/");
+  if (s.startsWith("//")) {
+    const [host = "", share, ...rest] = s.slice(2).split("/");
+    const wsl = /^wsl(\.localhost|\$)$/i.test(host);
+    const head = `//${wsl ? "wsl.localhost" : host.toLowerCase()}` + (share ? `/${wsl ? share.toLowerCase() : share}` : "");
+    const out = normSegs(rest, true);
+    return out.length ? `${head}/${out.join("/")}` : head;
+  }
+  if (/^[A-Za-z]:(\/|$)/.test(s)) return `${s[0].toUpperCase()}:/${normSegs(s.slice(2).split("/"), true).join("/")}`;
+  if (s.startsWith("/")) return `/${normSegs(s.slice(1).split("/"), true).join("/")}`;
+  return normSegs(s.split("/"), false).join("/");
+}
+
+// `..` climbs only inside the path: a rooted path (drive, UNC share, /) stops at its root; a relative one keeps leading `..`.
+function normSegs(parts, rooted) {
+  const out = [];
+  for (const x of parts) {
+    if (x === "" || x === ".") continue;
+    if (x !== "..") out.push(x);
+    else if (out.length && out.at(-1) !== "..") out.pop();
+    else if (!rooted) out.push("..");
+  }
+  return out;
+}
+
+const isAbs = (p) => /^([A-Za-z]:)?[\\/]/.test(p);
+const absolute = (base, p) => (isAbs(p) ? p : `${base}/${p}`);
+const child = (dir, name) => (dir.endsWith("/") ? `${dir}${name}` : `${dir}/${name}`);
+const isDir = (p) => {
+  try {
+    return statSync(p).isDirectory();
+  } catch {
+    return false;
+  }
+};
+// Root of a canonical path: "/", "X:/", "//host/share" (or "//host"). Parent of a canonical dir; null at its root.
+const isRoot = (c) => c === "/" || /^[A-Z]:\/$/.test(c) || /^\/\/[^/]+(\/[^/]+)?$/.test(c);
+function parentDir(c) {
+  if (isRoot(c)) return null;
+  const p = c.slice(0, c.lastIndexOf("/"));
+  if (p === "") return "/";
+  return /^[A-Z]:$/.test(p) ? `${p}/` : p;
+}
+
+// The gitdir a .git file names, canonical, from its checkout dir (canonical). A POSIX gitdir is git's own path in a native checkout, and maps under the distro in a WSL checkout
+// (//wsl.localhost/<distro>/...); under a drive or other UNC checkout it cannot be mapped: null.
+export function gitdirTarget(raw, dir) {
+  const s = raw.replace(/\\/g, "/");
+  if (s.startsWith("//") || /^[A-Za-z]:\//.test(s)) return canonPath(s);
+  if (s.startsWith("/")) {
+    const distro = /^\/\/wsl\.localhost\/[^/]+/.exec(dir);
+    if (distro) return canonPath(distro[0] + s);
+    return dir.startsWith("/") && !dir.startsWith("//") ? canonPath(s) : null;
+  }
+  return canonPath(`${dir}/${s}`);
+}
+
+// Canonical git common dir of the checkout at dir: its .git dir, or for a .git file the gitdir it names, reduced to the common dir above worktrees/<name>.
+// null: .git missing, unreadable, no gitdir line, or the gitdir is not a dir. A submodule's gitdir (.git/modules/x) is its own common dir.
+function commonDir(dir) {
+  const dotgit = child(dir, ".git");
+  if (isDir(dotgit)) return canonPath(dotgit);
+  let text;
+  try {
+    text = readFileSync(dotgit, "utf8");
+  } catch {
+    return null;
+  }
+  const m = /^gitdir:[ \t]*(.*?)[ \t\r]*$/m.exec(text);
+  const target = m?.[1] ? gitdirTarget(m[1], dir) : null;
+  if (target === null || !isDir(target)) return null;
+  const up = parentDir(target);
+  return up !== null && up.slice(up.lastIndexOf("/") + 1) === "worktrees" ? parentDir(up) : target;
+}
+
+// Nearest dir at or above the file's dir that holds .git (dir or file); null when none. The walk stops there: an unreadable .git is the answer, not a reason to look higher.
+function nearestCheckout(file) {
+  for (let dir = parentDir(file); dir !== null; dir = parentDir(dir)) if (existsSync(child(dir, ".git"))) return dir;
+  return null;
+}
+
+// First non-comment line of docs/.agent/.code-root; null when the file is absent or holds no entry.
+function codeRootEntry(root) {
+  const f = `${root}/docs/${DOCS_TABLE.CODE_ROOT}`;
+  if (!existsSync(f)) return null;
+  return readFileSync(f, "utf8").split("\n").map((l) => l.trim()).find((l) => l && !l.startsWith("#")) ?? null;
+}
+
+export function codeKey(project, file) {
+  if (!SOURCE_SUFFIXES.some((x) => String(file).endsWith(x))) return "not-a-source";
+  if (project == null) return "no-code-root";
+  const base = canonPath(project);
+  const entry = codeRootEntry(base);
+  if (entry === null && !existsSync(child(base, ".git"))) return "no-code-root";
+  const rootCommon = commonDir(entry === null ? base : canonPath(absolute(base, entry)));
+  if (rootCommon === null) return "unreadable-gitdir";
+  const f = canonPath(absolute(base, String(file)));
+  const checkout = nearestCheckout(f);
+  if (checkout === null) return "foreign";
+  const common = commonDir(checkout);
+  if (common === null) return "unreadable-gitdir";
+  if (common !== rootCommon) return "foreign";
+  return { checkout, rel: f.slice(checkout.endsWith("/") ? checkout.length : checkout.length + 1) };
 }

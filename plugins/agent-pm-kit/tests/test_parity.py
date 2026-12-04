@@ -1,6 +1,10 @@
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["griffe>=1.0", "tree-sitter>=0.23,<0.26", "tree-sitter-java>=0.23"]
+# ///
 """Holds the facts that exist once per runtime equal: name, home, state root, accounts file, usage log, lock stale age, config dirs, effective skill config, keep-alive tick interval; the quota_report string tables have the same keys and format fields in every language.
 
-Reads: lib/paths.mjs, skills/project-docs/tools/_project.py, lib/account.mjs, lib/config.mjs, scripts/_config.py, skills/*/config.defaults.json, lib/keepalive.mjs, tools/schedule.py, scripts/_paths.py, scripts/strings/*.py, plugin.json, marketplace.json (repo root, when present), skills/project-docs/tools/git_hooks.py, skills/project-docs/hooks/pre-commit, skills/project-docs/hooks/notes-stop.mjs, settings/snippets.json
+Reads: lib/paths.mjs, skills/project-docs/tools/_project.py, skills/project-docs/tools/_lang.py, lib/account.mjs, lib/config.mjs, scripts/_config.py, skills/*/config.defaults.json, lib/keepalive.mjs, tools/schedule.py, scripts/_paths.py, scripts/strings/*.py, plugin.json, marketplace.json (repo root, when present), skills/project-docs/tools/git_hooks.py, skills/project-docs/hooks/pre-commit, skills/project-docs/hooks/notes-stop.mjs, settings/snippets.json
 Default: read-only
 """
 import importlib, json, os, re, shutil, string, subprocess, sys, tempfile, unittest
@@ -314,7 +318,7 @@ class DocsLayout(unittest.TestCase):
     """docs layout: lib/paths.mjs (DOCS_TABLE, projectRoot) and _project.py hold one table and one root walk; both root finders agree on one fixture tree."""
     TOOLS = os.path.join(ROOT, "skills", "project-docs", "tools")
     # _project.py's docs-layout names; lib/paths.mjs DOCS_TABLE must have exactly these keys
-    NAMES = {"PRIVATE", "PUBLIC_KINDS", "PLAN", "HANDOFF", "NOTES", "NOTES_INDEX", "NOTES_HASHES", "PAPERS", "OPT_IN", "DRIFT_STATE", "INDEX", "EXTERNAL_ROOTS", "DENYLIST", "UNMANAGED", "ROOT_MARKERS"}
+    NAMES = {"PRIVATE", "PUBLIC_KINDS", "PLAN", "HANDOFF", "NOTES", "NOTES_INDEX", "NOTES_HASHES", "PAPERS", "OPT_IN", "DRIFT_STATE", "INDEX", "EXTERNAL_ROOTS", "DENYLIST", "CODE_ROOT", "UNMANAGED", "ROOT_MARKERS"}
 
     @staticmethod
     def node(expr):
@@ -370,6 +374,112 @@ class DocsLayout(unittest.TestCase):
                 want = [norm(os.path.join(d, root))] * len(cwds)
                 self.assertEqual([norm(p) for p in js], want)
                 self.assertEqual([norm(p) for p in py], want)
+
+
+class CodeRoot(unittest.TestCase):
+    """S3 code-root resolver: canonPath, gitdirTarget, codeKey (lib/paths.mjs) answer like canon_path, gitdir_target, code_key (_project.py) on every row.
+    Rows are literal: expected values are written here, never taken from the code under test. Disk rows run on temp fixtures (fake .git files), so no WSL is needed in CI;
+    UNC spellings are pure rows (canon, gitdir), because a real WSL share cannot be read here. SOURCE_SUFFIXES (the hooks' list) equals every backend's suffixes (S1)."""
+
+    @staticmethod
+    def fixture(d: str) -> str:
+        """Fake checkouts under d (a realpath). code = repo; wt (gitdir with slashes) and wtb (gitdir with backslashes) = its worktrees;
+        other = foreign repo; broken = gitdir missing; broken2 = no gitdir line; proj* = projects."""
+        T = d.replace("\\", "/")
+        if T[1:2] == ":":
+            T = T[0].upper() + T[1:]
+
+        def put(rel: str, text: str | None = None) -> None:
+            p = os.path.join(d, *rel.split("/"))
+            if text is None:
+                os.makedirs(p, exist_ok=True)
+                return
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p, "w", encoding="utf-8", newline="\n") as f:
+                f.write(text)
+
+        for rel in ("code/.git/worktrees/wt", "code/.git/worktrees/wtb", "other/.git", "proj3/docs/.agent", "proj4/.git", "proj4/docs/.agent"):
+            put(rel)
+        for rel in ("code/src/a.py", "code/README.md", "wt/src/a.py", "wtb/src/a.py", "other/src/x.py", "proj/src/host.py", "proj3/src/x.py", "proj4/src/own.py",
+                    "broken/src/a.py", "broken2/src/a.py", "nochk/src/a.py"):
+            put(rel, "")
+        put("wt/.git", f"gitdir: {T}/code/.git/worktrees/wt\n")
+        put("wtb/.git", f"gitdir: {T}\\code\\.git\\worktrees\\wtb\n")
+        put("broken/.git", f"gitdir: {T}/nowhere/.git/worktrees/x\n")
+        put("broken2/.git", "not a gitdir line\n")
+        put("proj/docs/.agent/.code-root", f"# code checkout\n{T}/code\n")
+        put("proj2/docs/.agent/.code-root", "../code\n")
+        put("proj5/docs/.agent/.code-root", f"{T}/broken\n")
+        return T
+
+    @staticmethod
+    def rows(T: str) -> list[tuple[str, str, list, object]]:
+        """(lib/paths.mjs name, _project.py name, args, expected)."""
+        code, proj, proj2, proj3, proj4, proj5 = (f"{T}/code", f"{T}/proj", f"{T}/proj2", f"{T}/proj3", f"{T}/proj4", f"{T}/proj5")
+        at_code = {"checkout": code, "rel": "src/a.py"}
+        at_wt = {"checkout": f"{T}/wt", "rel": "src/a.py"}
+        C = ("canonPath", "canon_path")
+        G = ("gitdirTarget", "gitdir_target")
+        K = ("codeKey", "code_key")
+        return [
+            # canonical spellings: wsl$ = wsl.localhost, / or \, host and distro case, dot segments, drive letter, POSIX, a non-WSL UNC share
+            (*C, ["\\\\wsl$\\Debian\\home\\wavjaby\\demo-next\\repo"], "//wsl.localhost/debian/home/wavjaby/demo-next/repo"),
+            (*C, ["//wsl.localhost/Debian/home/wavjaby/demo-next/repo/"], "//wsl.localhost/debian/home/wavjaby/demo-next/repo"),
+            (*C, ["//WSL.LOCALHOST/Debian/home/WavJaby"], "//wsl.localhost/debian/home/WavJaby"),
+            (*C, ["\\\\wsl.localhost\\Debian\\home\\u\\.\\x\\..\\y"], "//wsl.localhost/debian/home/u/y"),
+            (*C, ["\\\\wsl$\\Debian\\..\\..\\etc"], "//wsl.localhost/debian/etc"),
+            (*C, ["e:\\projects\\agent-pm-kit\\"], "E:/projects/agent-pm-kit"),
+            (*C, ["E:/x//y"], "E:/x/y"),
+            (*C, ["/home/runner/repo/.git/worktrees/x"], "/home/runner/repo/.git/worktrees/x"),
+            (*C, ["\\\\SERVER\\Share\\Dir"], "//server/Share/Dir"),
+            (*C, ["../code/./src"], "../code/src"),
+            # gitdir of a worktree: POSIX under a WSL checkout maps to its distro; native POSIX as is; drive gitdir as is; relative to the .git file; POSIX under a drive: unmappable
+            (*G, ["/home/runner/demo-next/repo/.git/worktrees/land", "//wsl.localhost/debian/home/wavjaby/demo-next/wt/land"], "//wsl.localhost/debian/home/wavjaby/demo-next/repo/.git/worktrees/land"),
+            (*G, ["/home/runner/repo/.git/worktrees/x", "/home/runner/wt"], "/home/runner/repo/.git/worktrees/x"),
+            (*G, ["E:\\projects\\repo\\.git\\worktrees\\x", "//wsl.localhost/debian/x"], "E:/projects/repo/.git/worktrees/x"),
+            (*G, ["../.git/modules/sub", "E:/super/sub"], "E:/super/.git/modules/sub"),
+            (*G, ["/home/runner/repo/.git/worktrees/x", "E:/projects/wt"], None),
+            # disk, temp fixtures: repo file, worktree file, both slash styles, relative .code-root, host project file, foreign repo, no checkout above
+            # not a source, no .code-root, missing gitdir, no gitdir line, unreadable code root
+            (*K, [proj, f"{T}/code/src/a.py"], at_code),
+            (*K, [proj, f"{T}\\code\\src\\a.py"], at_code),
+            (*K, [proj, f"{T}/code/src/../src/a.py"], at_code),
+            (*K, [proj, f"{T}/wt/src/a.py"], at_wt),
+            (*K, [proj, f"{T}\\wt\\src\\a.py"], at_wt),
+            (*K, [proj, f"{T}/wtb/src/a.py"], {"checkout": f"{T}/wtb", "rel": "src/a.py"}),
+            (*K, [proj2, f"{T}/wt/src/a.py"], at_wt),
+            (*K, [proj, f"{T}/proj/src/host.py"], "foreign"),
+            (*K, [proj, f"{T}/other/src/x.py"], "foreign"),
+            (*K, [proj, f"{T}/nochk/src/a.py"], "foreign"),
+            (*K, [proj, f"{T}/code/README.md"], "not-a-source"),
+            (*K, [proj3, f"{T}/proj3/src/x.py"], "no-code-root"),
+            (*K, [proj4, f"{T}/proj4/src/own.py"], {"checkout": f"{T}/proj4", "rel": "src/own.py"}),
+            (*K, [proj, f"{T}/broken/src/a.py"], "unreadable-gitdir"),
+            (*K, [proj, f"{T}/broken2/src/a.py"], "unreadable-gitdir"),
+            (*K, [proj5, f"{T}/code/src/a.py"], "unreadable-gitdir"),
+        ]
+
+    def test_rows_equal(self):
+        with tempfile.TemporaryDirectory() as d:
+            T = self.fixture(os.path.realpath(d))
+            rows = self.rows(T)
+            self.assertGreaterEqual(len(rows), 10)
+            js = DocsLayout.node("[" + ",".join(f"p.{j}({', '.join(json.dumps(a) for a in args)})" for j, _, args, _ in rows) + "]")
+            sys.path.insert(0, DocsLayout.TOOLS)
+            import _project
+            py = [getattr(_project, k)(*args) for _, k, args, _ in rows]
+        for (j, _, args, want), a, b in zip(rows, js, py):
+            with self.subTest(fn=j, args=args):
+                self.assertEqual(a, want, "lib/paths.mjs")
+                self.assertEqual(b, want, "_project.py")
+
+    def test_source_suffixes_equal(self):
+        # S1: the hooks' list (lib/paths.mjs SOURCE_SUFFIXES) = every language backend's (_lang.source_suffixes()): a suffix added or dropped on one side turns this red
+        sys.path.insert(0, DocsLayout.TOOLS)
+        import _lang
+        js = DocsLayout.node("p.SOURCE_SUFFIXES")
+        self.assertTrue(js)
+        self.assertEqual(sorted(js), sorted(_lang.source_suffixes()))
 
 
 if __name__ == "__main__":
