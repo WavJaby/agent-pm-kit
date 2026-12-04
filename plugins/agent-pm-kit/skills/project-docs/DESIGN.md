@@ -66,7 +66,7 @@ Also owned by the ecosystem and unavailable: `>>>` (doctest), and the `type`, `f
 | `docs_drift.py`, seven gating checks | 0.95s |
 | `docs_drift.py`, `stale-symbol` too (loads griffe) | 2.5s |
 
-The 1.4s is `uv` startup, not work. Both hooks answer a cheap question first -- "does any `.py` contain `@@`", "did any annotated file's bytes move" -- so a turn where neither is true never reaches Python at all. Without the prescan every turn cost 1.4s.
+The 1.4s is `uv` startup, not work. Both hooks answer a cheap question first -- "does any `.py` or `.java` file contain `@@`", "did any annotated file's bytes move" -- so a turn where neither is true never reaches Python at all. Without the prescan every turn cost 1.4s.
 
 **git rename detection**, measured on a fixture:
 
@@ -89,7 +89,7 @@ The 2-line result is a similarity artifact, not a limitation: one changed line o
 
 **`PostToolUse` on `Edit`/`Write` as the sync trigger.** A bulk rename or `sed -i` through Bash produces no Edit event, so a per-edit hook misses exactly the case it most needs to catch. `Stop` sees the filesystem after everything settles.
 
-**A backslash-delimited marker (`\DOCS:APPEND\`).** Measured in docstrings: single backslash is an invalid escape (`SyntaxWarning`), doubled is legal, and a marker *ending* in a backslash before the closing quotes is a hard `SyntaxError`. Two spelling rules by location, one of them fatal. Confining the marker to `#` comments deletes the whole problem class, and this project's ruff selection has no `W`, so the warning form would have passed its own gate silently.
+**A backslash-delimited marker (`\DOCS:APPEND\`).** Measured in docstrings: single backslash is an invalid escape (`SyntaxWarning`), doubled is legal, and a marker *ending* in a backslash before the closing quotes is a hard `SyntaxError`. Two spelling rules by location, one of them fatal. ! SUPERSEDED 2026-12-04 by the doc-block design (`references/hidden-notes.md`: `@@` lives in doc blocks, never plain comments). Confining the marker to `#` comments deletes the whole problem class, and this project's ruff selection has no `W`, so the warning form would have passed its own gate silently.
 
 **`--include-docstrings` on stubgen.** Copies source docstrings into the notes tree: the same text maintained twice, and the copy never updates. Every docstring under `docs/.agent/hidden-note` is hand-written by construction instead.
 
@@ -138,3 +138,16 @@ Each was made to fire deliberately.
 - `@dataclass` synthesises `__init__`, which otherwise appears as a new unannotated symbol on every run and trains you to ignore the list.
 - mypy ships compiled, so `python -m mypy.stubgen` has no code object; call `generate_stubs(parse_options([...]))` directly.
 - `sed` on these files under Git Bash injected a NUL byte and silently applied neither replacement. Use the editing tools.
+
+## Tool docstring: measurements
+
+- `Reads:` is not derivable: only 7 of 36 tools named their data source anywhere in code; the rest go through a shared API.
+- Phantom flags (`--check` on the Script inventory): one corpus named 163 flags, 4 defined nowhere, each in a gate or measurement entry; one had never existed across three weeks of snapshots.
+
+## Hidden notes: languages
+
+`notes.py` is a language-neutral core over one `Backend` per language: `tools/_lang.py` is the contract, `_lang_python.py` and `_lang_java.py` the implementations. The core owns keys, digests, the index, every report and every command; a backend owns how its language spells a definition, a doc block and a stub.
+
+A backend provides `parse` (source *or* stub text -> symbols with their doc blocks; one function for both, so a key is the same in either tree), `stubs` (signatures-only text), `transplant` (notes into stub text), `strip` (note half out of source doc blocks), `shape` (the code with documentation set aside: the invariant `extract` checks before writing a source file), `skip`, `default_package`, plus its suffixes.
+
+Adding a language: one `_lang_<name>.py`, one line in `backends()` in `_lang.py`, its suffix in the `SOURCE_SUFFIXES` list both hooks carry (they cannot import Python), and a leg in `selftest.py` -- a backend without one has not been shown to work.
