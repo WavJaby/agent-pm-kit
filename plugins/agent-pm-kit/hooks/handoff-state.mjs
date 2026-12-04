@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: MIT
 // PM-state hook for a project whose docs/.agent/HANDOFF.md has a `## Now` section. `session-start` (SessionStart, matcher compact) re-injects `## Now` (cut at NOW_CAP) and `context_usage.py --state`;
 // `pre-compact` (PreCompact) adds the guidance text to the compaction summary.
-// Scope: PM session (sticky.mjs role) whose cwd, or an ancestor up to the repo root (.git), holds docs/.agent/HANDOFF.md with `## Now`; otherwise silent.
+// Scope: PM session (sticky.mjs role) whose project root (lib/paths.mjs projectRoot) holds docs/.agent/HANDOFF.md with `## Now`; otherwise silent.
 // HANDOFF is read as text and never executed: no command named by a project file runs. Never blocks a compaction. Failure policy: any error -> exit 0, logged (lib/hook-errors.mjs).
 // Usage: node handoff-state.mjs session-start|pre-compact < hook-payload.json
 import { existsSync, readFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PM, addContext, isDirectRun, readPayload, role, sticky } from "./sticky.mjs";
 import { effective } from "../lib/config.mjs";
 import { hookError } from "../lib/hook-errors.mjs";
-import { DOCS_TABLE, docsPaths, isPrivateRepo } from "../lib/paths.mjs";
+import { DOCS_TABLE, docsPaths, projectRoot } from "../lib/paths.mjs";
 import { runTool } from "../lib/run-tool.mjs";
 
 const SCRIPTS = fileURLToPath(new URL("../skills/delegation-orchestrator/scripts/", import.meta.url));
@@ -39,27 +39,14 @@ function handle(mode, p) {
   else process.stdout.write(sticky("handoff-state", PM, GUIDANCE));
 }
 
-/** {root, text} of the nearest docs/.agent/HANDOFF.md with a `## Now` heading, from cwd up to the repo root; no repo above cwd -> cwd only. */
+/** {root, text} of the project root's docs/.agent/HANDOFF.md when it has a `## Now` heading; undefined otherwise. Root: lib/paths.mjs projectRoot, the one key every tool uses. */
 export function findHandoff(cwd) {
-  for (const dir of ancestors(resolve(cwd ?? ""))) {
-    const file = docsPaths(dir).handoff;
-    if (!existsSync(file)) continue;
-    const text = readFileSync(file, "utf8").replace(/\r\n/g, "\n");
-    if (NOW.test(text)) return { root: dir, text };
-  }
-  return undefined;
-}
-
-/** cwd, then its parents, ending at the first directory that holds .git (the repo root). A docs/.agent candidate is skipped: its .git is the private corpus's. */
-function ancestors(cwd) {
-  const out = [];
-  for (let d = cwd; ; d = dirname(d)) {
-    if (!isPrivateRepo(d)) {
-      out.push(d);
-      if (existsSync(join(d, ".git"))) return out;
-    }
-    if (dirname(d) === d) return [cwd];
-  }
+  const root = projectRoot(resolve(cwd ?? ""));
+  if (!root) return undefined;
+  const file = docsPaths(root).handoff;
+  if (!existsSync(file)) return undefined;
+  const text = readFileSync(file, "utf8").replace(/\r\n/g, "\n");
+  return NOW.test(text) ? { root, text } : undefined;
 }
 
 /** The `## Now` section, cut at NOW_CAP characters; the cut names the file that holds the rest. */

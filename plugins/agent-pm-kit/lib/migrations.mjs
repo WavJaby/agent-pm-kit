@@ -6,16 +6,16 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { LOCK_STALE_MS, findRoot } from "./paths.mjs";
+import { LOCK_STALE_MS, projectRoot } from "./paths.mjs";
 import { toolArgv } from "./run-tool.mjs";
 
 const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch { return {}; } };
 const installedVersion = (root) => readJson(path.join(root, ".claude-plugin", "plugin.json")).version;
 const recordFile = (state) => path.join(state, "migrations.json");
 
-/** cwd's repo root (first ancestor holding .git; docs/.agent skipped), else cwd. Same key the runner gets as --project. */
+/** cwd's project root (projectRoot), else cwd. Same key the runner gets as --project. */
 export function migrationProject(cwd) {
-  return findRoot(cwd, [".git"]) ?? path.resolve(cwd);
+  return projectRoot(cwd) ?? path.resolve(cwd);
 }
 
 /** Starts the runner for cwd's project when its record is older than the installed version; returns at once (detached, no stdio). */

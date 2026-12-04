@@ -46,11 +46,10 @@ def is_unmanaged(rel: str) -> bool:
     return any(rel == u or rel.startswith(u + "/") for u in UNMANAGED)
 
 
-# Strongest first. `docs/.agent/hidden-note` is the notes tree itself, so a project that has one is
-# unambiguous. Git is the weakest, not a requirement: version control says nothing about
-# whether a directory is a project, and requiring it refused a perfectly good non-git checkout
-# with the notes tree sitting right there. The hooks carry this same list, same order.
-ROOT_MARKERS = (f"docs/{NOTES}", "pyproject.toml", ".git")
+# (corpus, repo, project). The nearest .git that is not the corpus's own is the repo; it bounds the corpus search: the nearest
+# docs/.agent inside it wins, else the repo. No repo above cwd: the nearest docs/.agent, else the nearest pyproject.toml, so a
+# non-git checkout still counts. The hooks read this list through lib/paths.mjs DOCS_TABLE.ROOT_MARKERS; test_parity.py holds both equal.
+ROOT_MARKERS = (f"docs/{PRIVATE}", ".git", "pyproject.toml")
 
 
 def _private_repo(directory: Path) -> bool:
@@ -58,17 +57,29 @@ def _private_repo(directory: Path) -> bool:
     return directory.name == PRIVATE and directory.parent.name == "docs"
 
 
+def _find_root(markers: tuple[str, ...], bound: Path | None = None) -> Path | None:
+    """Nearest dir at or above cwd holding one of markers; bound: stop after it (inclusive), None = whole chain. Dirs at or below the topmost docs/.agent are the corpus: never candidates."""
+    chain = [Path.cwd(), *Path.cwd().parents]
+    dirs = chain[max((i for i, d in enumerate(chain) if _private_repo(d)), default=-1) + 1:]
+    scope = dirs if bound is None else dirs[: dirs.index(bound) + 1]
+    return next((d for d in scope if any((d / m).exists() for m in markers)), None)
+
+
 def repo_root() -> Path:
-    for directory in [Path.cwd(), *Path.cwd().parents]:
-        if _private_repo(directory):
-            continue
-        if any((directory / marker).exists() for marker in ROOT_MARKERS):
-            return directory
-    raise SystemExit(
-        "no project root above the working directory: looked for "
-        + ", ".join(ROOT_MARKERS)
-        + f"\n`mkdir -p docs/{NOTES}` at the project root opts in -- it is the marker and the tree."
-    )
+    corpus, repo, project = ROOT_MARKERS
+    git = _find_root((repo,))  # the nearest .git that is not the corpus's own
+    root = _find_root((corpus,), bound=git)  # bounded by the repo; the whole chain with none
+    if root is None:
+        root = git
+    if root is None:
+        root = _find_root((project,))
+    if root is None:
+        raise SystemExit(
+            "no project root above the working directory: looked for "
+            + ", ".join(ROOT_MARKERS)
+            + f"\n`mkdir -p docs/{PRIVATE}` at the project root opts in -- that dir is the marker."
+        )
+    return root
 
 
 def package_root(repo: Path) -> Path:

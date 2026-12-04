@@ -334,28 +334,42 @@ class DocsLayout(unittest.TestCase):
         self.assertEqual(js, {k: plain(getattr(_project, k)) for k in self.NAMES})
 
     def test_root_finders_equal(self):
-        # one tree: project root (pyproject.toml), private corpus repo docs/.agent (.git) holding docs/.agent/plan; cwd at the root, in the private repo, below it
+        # each case: fixture dirs/files, the root both finders reach from every cwd; a corpus (docs/.agent, its own .git) is never a root
         sys.path.insert(0, self.TOOLS)
         import _project
 
         def norm(p):
             return os.path.normcase(os.path.realpath(p))
 
-        with tempfile.TemporaryDirectory() as d:
-            d = os.path.realpath(d)
-            os.makedirs(os.path.join(d, "docs", ".agent", ".git"))
-            os.makedirs(os.path.join(d, "docs", ".agent", "plan"))
-            open(os.path.join(d, "pyproject.toml"), "w").close()
-            for cwd in (d, os.path.join(d, "docs", ".agent"), os.path.join(d, "docs", ".agent", "plan")):
-                with self.subTest(cwd=os.path.relpath(cwd, d)):
-                    js_root = self.node(f"p.projectRoot({json.dumps(cwd)})")
-                    prev = os.getcwd()
-                    os.chdir(cwd)
-                    try:
-                        py_root = str(_project.repo_root())
-                    finally:
-                        os.chdir(prev)
-                    self.assertEqual([norm(js_root), norm(py_root)], [norm(d), norm(d)])
+        cases = {
+            "corpus and pyproject at the root": (["docs/.agent/.git", "docs/.agent/plan"], ["pyproject.toml"], ".", [".", "docs/.agent", "docs/.agent/plan"]),
+            "monorepo: corpus at the root, pyproject in a package": ([".git", "docs/.agent/.git", "packages/app/src"], ["packages/app/pyproject.toml"], ".", ["packages/app/src", "packages/app"]),
+            "git only, pyproject in a package": ([".git", "packages/app/src"], ["packages/app/pyproject.toml"], ".", ["packages/app/src"]),
+            "git worktree: .git is a file": (["wt/src"], ["wt/.git"], "wt", ["wt/src"]),
+            "marker inside the corpus": ([".git", "docs/.agent/.git", "docs/.agent/papers/x/.git"], ["docs/.agent/papers/x/pyproject.toml"], ".", ["docs/.agent/papers/x"]),
+            "nested repo: docs/.agent above a nested .git": (["docs/.agent/plan", "S/.git", "S/src"], [], "S", ["S", "S/src"]),
+            "nested repo: cwd in the corpus resolves to the corpus owner": (["docs/.agent/plan", "S/.git", "S/src"], [], ".", ["docs/.agent/plan"]),
+            "no .git anywhere: docs/.agent beats a nearer pyproject.toml": (["docs/.agent/plan", "pkg/src"], ["pkg/pyproject.toml"], ".", ["pkg/src"]),
+        }
+        for name, (dirs, files, root, cwds) in cases.items():
+            with self.subTest(case=name), tempfile.TemporaryDirectory() as d:
+                d = os.path.realpath(d)
+                for rel in dirs:
+                    os.makedirs(os.path.join(d, rel))
+                for rel in files:
+                    open(os.path.join(d, rel), "w").close()
+                js = self.node("[" + ",".join(f"p.projectRoot({json.dumps(os.path.join(d, c))})" for c in cwds) + "]")
+                py = []
+                prev = os.getcwd()
+                try:
+                    for c in cwds:
+                        os.chdir(os.path.join(d, c))
+                        py.append(str(_project.repo_root()))
+                finally:
+                    os.chdir(prev)
+                want = [norm(os.path.join(d, root))] * len(cwds)
+                self.assertEqual([norm(p) for p in js], want)
+                self.assertEqual([norm(p) for p in py], want)
 
 
 if __name__ == "__main__":

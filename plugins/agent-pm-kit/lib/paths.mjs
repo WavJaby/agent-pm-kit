@@ -36,24 +36,31 @@ export const DOCS_TABLE = Object.freeze({
   EXTERNAL_ROOTS: `${PRIVATE}/.external-roots`,
   DENYLIST: `${PRIVATE}/.public-denylist`,
   UNMANAGED: ["reports", NOTES],
-  ROOT_MARKERS: [`docs/${NOTES}`, "pyproject.toml", ".git"], // strongest first
+  ROOT_MARKERS: [`docs/${PRIVATE}`, ".git", "pyproject.toml"], // [corpus, repo, project]: the repo bounds the corpus search; project applies only with no repo above cwd
 });
 
-// The candidate docs/.agent holds the private corpus's own .git: it never marks a project root.
+// The candidate docs/.agent holds the private corpus's own .git: it never marks a project root. Nor does anything at or below docs/.agent.
 export const isPrivateRepo = (dir) => path.basename(dir) === PRIVATE && path.basename(path.dirname(dir)) === "docs";
 
-// The one root walk: nearest dir at or above cwd holding one of markers (names relative to that dir); null when none. docs/.agent candidates never match.
-// projectRoot = ROOT_MARKERS (mirror of _project.repo_root); the migration key = [".git"] (lib/migrations.mjs).
-export function findRoot(cwd, markers) {
+// Nearest dir at or above cwd holding one of markers (names relative to that dir); null when none. Dirs at or below the topmost docs/.agent on the chain are the corpus:
+// never candidates. bound: the search stops after that dir (inclusive); null = the whole chain.
+export function findRoot(cwd, markers, bound = null) {
+  const chain = [];
   for (let dir = path.resolve(cwd); ; dir = path.dirname(dir)) {
-    if (!isPrivateRepo(dir) && markers.some((m) => existsSync(path.join(dir, m)))) return dir;
-    if (path.dirname(dir) === dir) return null;
+    chain.push(dir);
+    if (path.dirname(dir) === dir) break;
   }
+  const dirs = chain.slice(chain.findLastIndex(isPrivateRepo) + 1);
+  const scope = dirs.slice(0, bound ? dirs.indexOf(bound) + 1 : dirs.length);
+  return scope.find((dir) => markers.some((m) => existsSync(path.join(dir, m)))) ?? null;
 }
 
-/** Nearest dir at or above cwd holding a ROOT_MARKERS entry, skipping docs/.agent candidates; null when none. Mirror of _project.repo_root. */
+// One key for every tool, [corpus, repo, project] = ROOT_MARKERS. The nearest .git that is not the corpus's own is the repo; it bounds the corpus search:
+// the nearest docs/.agent inside it, else the repo. No repo above cwd: the nearest docs/.agent, else the nearest pyproject.toml. Mirror of _project.repo_root.
 export function projectRoot(cwd) {
-  return findRoot(cwd, DOCS_TABLE.ROOT_MARKERS);
+  const [corpus, repo, project] = DOCS_TABLE.ROOT_MARKERS;
+  const git = findRoot(cwd, [repo]);
+  return findRoot(cwd, [corpus], git) ?? git ?? findRoot(cwd, [project]);
 }
 
 // A lock this old outlived its holder. = _paths.LOCK_STALE_S (seconds) in skills/delegation-orchestrator/scripts/_paths.py; test_parity holds them equal.
