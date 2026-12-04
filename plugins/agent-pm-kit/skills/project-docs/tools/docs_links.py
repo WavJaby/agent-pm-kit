@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["tree-sitter>=0.23,<0.26", "tree-sitter-java>=0.23"]
+# dependencies = ["tree-sitter>=0.23,<0.26", "tree-sitter-java>=0.23", "tree-sitter-rust==0.24.*"]
 # ///
 # Backend deps = notes.py's parse deps (same `_lang` backends); tree-sitter core cap: see notes.py header.
 """Resolve doc -> code citations against git: OK, CHANGED, GONE, MOVED, UNRESOLVED.

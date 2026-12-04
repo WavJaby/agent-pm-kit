@@ -1,10 +1,11 @@
 #!/usr/bin/env python
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["tree-sitter>=0.23,<0.26", "tree-sitter-java>=0.23"]
+# dependencies = ["tree-sitter>=0.23,<0.26", "tree-sitter-java>=0.23", "tree-sitter-rust==0.24.*"]
 # ///
 # tree-sitter core capped at <0.26: under core 0.26.0 a node returned by child_by_field_name points at freed memory, so reading `.text` on it faults the interpreter (0xC0000005) instead of raising -- `parse` dies on any file holding a class body, and the caller sees a segfault with no traceback.
 # tree-sitter-java is built against the older ABI and 0.23.5 is its latest release, so the cap lifts only when a grammar built for 0.26 ships. 0.24.0 and 0.25.2 both parse this repo's Java clean.
+# tree-sitter-rust 0.24.x is the series measured against core 0.25.2 (841 files, 2 with ERROR ranges); re-run the corpus gate on a bump, a newer grammar may read `safe fn` or cxx `type X;`.
 """Hidden engineering notes kept out of the source, one `.note` file per annotated source file.
 
 Source comments stay for human readers: relationships, flow, architecture, purpose.
@@ -835,6 +836,11 @@ def cmd_stale(args: argparse.Namespace) -> int:
         if module is None:
             continue
         current = _spans(module)
+        # A file the grammar read only in part has no key for what sits in its ERROR ranges: a note there would otherwise read LOST with no hint why.
+        gaps = _reg()[module].backend.partial(_read(_src_path(module, CHECKOUT)))
+        if gaps:
+            spans = ", ".join(f"{a}-{z}" if z > a else str(a) for a, z in gaps)
+            print(f"PARTIAL {module}\n        unparsed lines, no keys there: {spans}")
         for name in notes:
             if name in stored and name in current and stored[name] != current[name]:
                 hits += 1
