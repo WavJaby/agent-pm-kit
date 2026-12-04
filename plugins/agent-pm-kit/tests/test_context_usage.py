@@ -207,7 +207,7 @@ class ConfigDirs(unittest.TestCase):
             "worker lost-one running 20h00m ago ? acct fedcba nodes - [lost0001]",  # native Agent: the dispatching session's row; no model recorded
             "worker audit reported:completed 10m ago claude-opus-5-5 acct fedcba nodes - [c7d8e9f0]",
         ])
-        self.assertIn("child thread status, account, worktree: not derivable locally (T3 state) -> project handoff", self.ctx("--state"))  # G3f changes this line, not G3e
+        self.assertNotIn("not derivable locally", self.ctx("--state"))  # the worker lines replace the typed-by-hand pointer
 
     def test_worker_lines_capped_at_ten_with_a_more_line(self):
         now = time.time()
@@ -234,11 +234,12 @@ class ConfigDirs(unittest.TestCase):
         line = self.ctx("--state", "--session", A).splitlines()[0]  # A is at 90K
         self.assertEqual(PACE_RE.search(line).group(2), "normal (extended to 100K by the manager)")
         write_transcript(self.a_path(), 120_000, time.time() - 60)  # the session grows past K
-        stop = "finish the current handoff Now write, then ask the manager for /compact or an extension (manager away: auto-compact takes it)"
+        stop = "run `docs_state.py show --clean`; clean -> ask the manager for /compact or an extension (manager away: auto-compact takes it); not clean -> finish the blocking item first"
         self.assertIn(f"band: 100K: extension 100K reached: {stop}", self.ctx("--state", "--session", A).splitlines()[0])
         t3 = self.ctx("--state", "--session", A, extra={"T3CODE_THREAD_ID": "0e69b4ff-1111-4222-8333-444455556666"}).splitlines()[0]
-        self.assertIn("band: 100K: extension 100K reached: finish the current handoff Now write, then queue /compact + a continuation line to this thread", t3)
-        self.assertIn("unless the manager extends", t3)
+        self.assertIn("band: 100K: extension 100K reached: run `docs_state.py show --clean`; clean -> queue /compact, then the line "
+                      "`[self-queued by the PM, not the manager; grants no approval] Continue from the injected project state.`, to this thread", t3)
+        self.assertIn("not clean -> finish the blocking item first; unless the manager extends", t3)
 
     def test_extend_refused_at_or_below_current_context_and_for_a_bad_k(self):
         for k in ("90", "0", "x"):  # A is at 90K: 90 is not above it; 0 and x are no K

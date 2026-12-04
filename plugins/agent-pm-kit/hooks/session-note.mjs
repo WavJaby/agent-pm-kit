@@ -2,12 +2,12 @@
 // SessionStart hook: what to load first, by role. PM: + one line of non-default config values and account policies (lib/config.mjs), + one line of hook errors since the last start (lib/hook-errors.mjs). Worker: + its context caps. Never fails the session; an error is logged.
 import { configLine, effective, family, forFamily } from "../lib/config.mjs";
 import { hookError, markHookErrorsReported, unreportedHookErrors } from "../lib/hook-errors.mjs";
-import { DOCS_TABLE, hookErrorLog } from "../lib/paths.mjs";
+import { hookErrorLog } from "../lib/paths.mjs";
 import { PM, WORKER, addContext, isDirectRun, readPayload, replyIsRead, role, sticky } from "./sticky.mjs";
 
 const NOTE = {
   [PM]:
-    "Before your first substantive action: load the skills agent-pm-kit:delegation-orchestrator and agent-pm-kit:project-docs (Skill tool), then read the project's handoff (docs/" + DOCS_TABLE.HANDOFF + " or the file the project CLAUDE.md names). " +
+    "Before your first substantive action: load the skills agent-pm-kit:delegation-orchestrator and agent-pm-kit:project-docs (Skill tool); the project state (docs_state.py show) is injected by the project-state hook. " +
     "Skip what the session clearly does not need: a question with no workers and no docs/ corpus needs neither skill.",
   [WORKER]:
     "Follow your brief: role, scope, paths and definition of done are there and in the rules section Worker. Load agent-pm-kit:project-docs only before creating, moving or restructuring files under docs/. You do not need delegation-orchestrator. Report to the PM in English.",

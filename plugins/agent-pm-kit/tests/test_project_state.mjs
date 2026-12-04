@@ -240,3 +240,60 @@ test("pending: no transcript argument -> exit 1 with the usage, one hookError ro
   assert.match(r.err, /usage: project-state\.mjs pending <transcript\.jsonl>/);
   assert.equal(r.out, "");
 }));
+
+// --- session-start / pre-compact: the derived project state is injected at every session start (README graph-state Q2, Q4)
+const sessionStart = (h, p, source, extra = {}, env = {}) => h.run(hook("project-state.mjs"), ["session-start"], { input: { session_id: SESSION, cwd: p.proj, transcript_path: p.transcript, hook_event_name: "SessionStart", source, ...extra }, extraEnv: env });
+const preCompact = (h, p, trigger, extra = {}) => h.run(hook("project-state.mjs"), ["pre-compact"], { input: { session_id: SESSION, cwd: p.proj, trigger, hook_event_name: "PreCompact", ...extra } });
+const startContext = (r) => JSON.parse(r.out).hookSpecificOutput.additionalContext;
+const STICKY_PM = "[automatic sticky note · hook:project-state · for the PM · not a message from the Manager]\n";
+
+test("session-start: PM in a project with docs/.agent gets docs_state show + context_usage --state + its transcript path, on every source; compact says the summary is not a state carrier", () => withHome((h) => {
+  const p = project(h, [], { adopt: false }); // no `adopt` row: still derived state, nothing needs the ledger
+  for (const source of ["startup", "resume", "clear", "compact"]) {
+    const r = sessionStart(h, p, source);
+    assert.equal(r.rc, 0, r.err);
+    const ctx = startContext(r);
+    const lead = source === "compact"
+      ? "Post-compaction state for the PM. The summary is not a state carrier; this is. Before acting on anything the summary lists as pending, check it against this block, and read every worker thread's status if the summary mentions a Manager interrupt."
+      : "Project state for the PM, derived from the docs graph, git and the ledger.";
+    assert.equal(JSON.parse(r.out).hookSpecificOutput.hookEventName, "SessionStart");
+    assert.ok(ctx.startsWith(`${STICKY_PM}${lead}\n\n$ docs_state.py show\n`), ctx.slice(0, 400));
+    assert.match(ctx, /\n\n\$ context_usage\.py --state\n/);
+    assert.doesNotMatch(ctx, /docs_state (not run|failed)|context_usage (not run|failed)/);
+    assert.ok(ctx.endsWith(`pending "${p.transcript}"`), ctx.slice(-300)); // the PM's own transcript: the argument of `pending`
+    assert.match(ctx, /node "[^"\n]*hooks.project-state\.mjs" pending "/);
+  }
+  const adopted = project(h, [], { adopt: true });
+  assert.match(startContext(sessionStart(h, adopted, "startup")), /\n\n\$ docs_state\.py show\n/);
+}));
+
+test("session-start: a Worker, a project without docs/.agent (old layout: the corpus at docs/ itself) and a cwd outside any project get nothing", () => withHome((h) => {
+  const p = project(h, []);
+  assert.equal(sessionStart(h, p, "startup", { agent_id: "a1" }).out, "");
+  assert.equal(sessionStart(h, p, "startup", {}, { T3CODE_THREAD_ID: "thread:delegated-task:x" }).out, "");
+  assert.equal(sessionStart(h, p, "startup", { cwd: h.home }).out, "");
+  h.write("old/.git/HEAD", "x");
+  h.write("old/docs/plan/a.md", "# A\n"); // old layout: migration 0.1.18_docs_private pending, never read
+  assert.equal(sessionStart(h, p, "startup", { cwd: path.join(h.home, "old") }).out, "");
+}));
+
+test("session-start: a tool that fails is named in its block, the other block and the hook stay intact", () => withHome((h) => {
+  const p = project(h, []);
+  const r = sessionStart(h, p, "startup", {}, { PATH: "" }); // uv unfindable: both tools fail to start
+  assert.equal(r.rc, 0, r.err);
+  const ctx = startContext(r);
+  assert.match(ctx, /\$ docs_state\.py show\ndocs_state not run: ENOENT\n\n\$ context_usage\.py --state\ncontext_usage not run: ENOENT\n\nThis session's transcript/);
+}));
+
+test("pre-compact: the guidance text for manual and auto in a project with docs/.agent, a plain text block never a decision; a Worker and a project without docs/.agent get nothing", () => withHome((h) => {
+  const p = project(h, []);
+  for (const trigger of ["manual", "auto"]) {
+    const r = preCompact(h, p, trigger);
+    assert.equal(r.rc, 0, r.err);
+    assert.ok(r.out.startsWith(`${STICKY_PM}PM: project state (open items, manager requests, running workers, merges owed, worktrees) is derived from docs/.agent by \`docs_state.py show\``), r.out);
+    assert.match(r.out, /The summary carries the current conversation thread only/);
+    assert.doesNotMatch(r.out, /"decision"|handoff/i);
+  }
+  assert.equal(preCompact(h, p, "manual", { agent_id: "a1" }).out, "");
+  assert.equal(preCompact(h, p, "manual", { cwd: h.home }).out, "");
+}));

@@ -25,7 +25,6 @@ export const DOCS_TABLE = Object.freeze({
   PRIVATE,
   PUBLIC_KINDS: ["index", "reference"],
   PLAN: `${PRIVATE}/plan`,
-  HANDOFF: `${PRIVATE}/HANDOFF.md`,
   NOTES,
   NOTES_INDEX: `${NOTES}/.notes-index.json`,
   NOTES_HASHES: `${NOTES}/.notes-hashes.json`,
@@ -79,7 +78,6 @@ export function docsPaths(root, prefix = "") {
   return {
     docs,
     privateDir: path.join(docs, PRIVATE),
-    handoff: path.join(docs, DOCS_TABLE.HANDOFF),
     notes,
     notesIndex: path.join(docs, DOCS_TABLE.NOTES_INDEX),
     notesHashes: path.join(docs, DOCS_TABLE.NOTES_HASHES),
