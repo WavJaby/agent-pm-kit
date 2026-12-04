@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 Every file change goes through the tool below (backs up first, changes only its marked block or the listed settings keys, idempotent). Talk to the user in the reply language the language hook names; none named: the language the user writes in. Ask with AskUserQuestion, one question per decision; never decide a choice the steps give to the user.
 
-**Existing content, one shape for every step:** whatever a target already holds -- the user's own text or settings, or what an older agent-pm-kit version wrote -- is the user's content. Per item, report what it is (`user's own` / `older pm-kit`) and the proposed action (`keep` / `replace` / `merge` / `drop`), then write only what the user chose. Never update or migrate it on your own.
+**Every step follows [references/update-protocol.md](references/update-protocol.md)**: existing content is the user's, reported with a proposed action; only the user's choice is written.
 
 Tool, called `T` below:
 
