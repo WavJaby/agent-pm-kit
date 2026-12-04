@@ -17,13 +17,15 @@ their context cap show up too.
     A live --extend replaces the three: normal below K, the stop text from K.
   child <task> active|ended|stopped-mid-turn <age> ago ctx <N>K [<id>] -- one per worker transcript written within --hours, newest per task name (continuations share it); task ? = no Task: line, one line each.
     active = written < 10 min ago; ended = last record is an end_turn; stopped-mid-turn = neither (interrupted, or a wait longer than 10 min).
+  worker <task> running|reported:<status> <age> ago <model> acct <hash6> nodes <ids|-> [<id tail>] -- one per ledger `dispatch` row (docs/.agent/data/ledger.jsonl of the project --cwd is in; hooks/dispatch-log.mjs): running = no `report` row for its id (always listed), reported = within --hours (age since the report); running first, then newest first, 10 lines + a "(+N more)" line.
+    acct = session-acct row of the worker's thread (delegate_task) or of the dispatching session (native Agent), `?` when none records it; no project ledger or no dispatch rows -> no worker lines.
   quota <acct> 5h N% 7d N% (7d reset in <t>; read <age> ago) -- per account in <state>/accounts.json, from its usage-now.json as last written by usage_refresh.py / the statusline (not refreshed here).
   The PM session is --session, else the newest transcript within --hours that is not a worker (quota_lib.is_worker: session-acct thread row, else a brief behind its T3 sender line).
 
 --extend K|off [--session ID]: the manager's yes to more room (K in thousand tokens); prints one line. The session's band reads "normal (extended to <K>K by the manager)" below K, then "extension <K>K reached: " + the stop rule.
   Stored in <state>/context-extend.json as {session id: {"k", "set"}}; a main-thread compaction after set ends it, and each write drops the void entries. K at or below the session's context: refused, exit 2. off clears. Default session: the one --state names.
 
-Reads: <cfg>/projects/<project>/<session>.jsonl for every config dir (CLAUDE_CONFIG_DIR first, then _paths.config_dirs()); --state also <state>/context-extend.json, <state>/accounts.json, <state>/session-acct.jsonl, ~/<cfg>/usage-now.json, delegation-orchestrator config (context.bands_k, context.warn_k)
+Reads: <cfg>/projects/<project>/<session>.jsonl for every config dir (CLAUDE_CONFIG_DIR first, then _paths.config_dirs()); --state also <project>/docs/.agent/data/ledger.jsonl,<state>/context-extend.json, <state>/accounts.json, <state>/session-acct.jsonl, ~/<cfg>/usage-now.json, delegation-orchestrator config (context.bands_k, context.warn_k)
 Default: read-only
 """
 import argparse
@@ -34,11 +36,15 @@ import os
 import re
 import sys
 import time
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _config  # noqa: E402
 import _paths  # noqa: E402
-from quota_lib import LOCAL, PRICE, T3_DELEGATED_PREFIX, family, is_worker, session_threads, strip_sender, task_of, usage_roots  # noqa: E402
+from quota_lib import LOCAL, PRICE, T3_DELEGATED_PREFIX, account_map, family, is_worker, session_threads, strip_sender, task_of, usage_roots  # noqa: E402
+
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "project-docs", "tools"))  # sibling skill of the same plugin: the ledger's one reader and path (appended: this dir's _config/_paths win)
+from _project import LEDGER, PRIVATE, read_ledger  # noqa: E402
 
 # Context window per model family: 1M for every current model (claude-api skill shared/models.md: Fable 5.2, Opus 5.5, Sonnet 5.5, Haiku 5.5).
 # Auto-compact fires at ~97 % of the window.
@@ -341,7 +347,7 @@ def parent_line(path, now):
     return f"{head} band: {at // 1000}K: {rule}" if at else f"{head} band: {rule}"
 
 
-def child_lines(files, kinds, now):
+def child_lines(files, kinds, now, cwd, hours):
     seen, rows = set(), []
     for p in files:
         name = kinds[p]
@@ -356,7 +362,53 @@ def child_lines(files, kinds, now):
     more = len(rows) - CHILDREN_SHOWN
     rows = rows[:CHILDREN_SHOWN] + ([f"child (+{more} older)"] if more > 0 else [])
     rows = rows or ["child none written in the window"]
-    return rows + ["child thread status, account, worktree: not derivable locally (T3 state) -> project handoff"]
+    return rows + ["child thread status, account, worktree: not derivable locally (T3 state) -> project handoff"] + worker_lines(cwd, hours, now)
+
+
+def ledger_rows(cwd):
+    """Rows of the project ledger (docs/.agent/data/ledger.jsonl) of the nearest ancestor of cwd that has docs/.agent; none when there is no such project or no ledger."""
+    d = os.path.abspath(cwd)
+    while not os.path.isdir(os.path.join(d, "docs", PRIVATE)):
+        up = os.path.dirname(d)
+        if up == d:
+            return []
+        d = up
+    return read_ledger(Path(d, "docs", LEDGER))
+
+
+def epoch(ts):
+    """ISO-8601 UTC string of a ledger row -> epoch seconds; None when absent or unparsable."""
+    try:
+        return datetime.datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp()
+    except (AttributeError, ValueError):
+        return None
+
+
+def worker_lines(cwd, hours, now):
+    """One `worker` line per ledger dispatch: running (no report row for its id) always, reported within hours; running first, newest first, CHILDREN_SHOWN lines.
+    task, nodes, model = the dispatch row; account = session-acct row of the worker's thread (delegate_task) or of the dispatching session (native Agent), "?" when none records it. No dispatch row -> no lines."""
+    rows = ledger_rows(cwd)
+    reports = {r.get("id"): r for r in rows if r.get("t") == "report"}
+    lines = []  # (running, ts, line)
+    resolve = None
+    for r in rows:
+        if r.get("t") != "dispatch" or not isinstance(r.get("id"), str):
+            continue
+        t, rep = epoch(r.get("ts")), reports.get(r["id"])
+        shown = epoch(rep.get("ts")) if rep else t
+        if rep and (shown is None or now - shown > hours * 3600):
+            continue
+        if resolve is None:
+            resolve, _ = account_map()
+            by_thread = {th: sid for sid, th in session_threads().items() if th}
+        sid = by_thread.get(r["thread"]) if r.get("thread") else r.get("session")
+        acct = resolve(sid, t or now) if sid else None
+        state = f"reported:{rep.get('status', '?')}" if rep else "running"
+        age = f" {ago(now, shown)} ago" if shown is not None else ""
+        lines.append((rep is None, shown or 0, f"worker {r.get('task') or '?'} {state}{age} {r.get('model') or '?'} acct {acct[:6] if acct else '?'} nodes {','.join(r.get('nodes') or []) or '-'} [{r['id'][-8:]}]"))
+    lines.sort(key=lambda x: (not x[0], -x[1]))
+    out = [x[2] for x in lines[:CHILDREN_SHOWN]]
+    return out + ([f"worker (+{len(lines) - CHILDREN_SHOWN} more)"] if len(lines) > CHILDREN_SHOWN else [])
 
 
 def quota_lines(now):
@@ -401,11 +453,11 @@ def pm_path(dirs, session, files, kinds):
     return session_path(dirs, session) if session else next((p for p in files if kinds[p] is None), None)
 
 
-def state_lines(dirs, session, hours, now):
+def state_lines(dirs, session, hours, now, cwd):
     files, kinds = recent(dirs, hours, now)
     path = pm_path(dirs, session, files, kinds)
     head = parent_line(path, now) if path else "parent: no non-worker transcript in the window; pass --session"
-    return [head] + child_lines(files, kinds, now) + quota_lines(now)
+    return [head] + child_lines(files, kinds, now, cwd, hours) + quota_lines(now)
 
 
 def refuse(msg):
@@ -482,7 +534,7 @@ def main():
     if a.extend is not None:
         return extend(a, dirs, time.time())
     if a.state:
-        print("\n".join(state_lines(dirs, a.session, a.hours, time.time())))
+        print("\n".join(state_lines(dirs, a.session, a.hours, time.time(), a.cwd)))
         return
     files = sorted(transcripts(dirs), key=os.path.getmtime, reverse=True)
     if not files:
