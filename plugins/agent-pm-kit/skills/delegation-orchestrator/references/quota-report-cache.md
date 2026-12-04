@@ -26,5 +26,5 @@ How the cache of the quota tools is keyed, what each kind of write costs, and it
 - An edit inside `quota_parse.py` or `quota_numeric.py` is a cold miss of that part by design: the file is the key. Fit and band share one file, so any numeric edit re-runs all numerics; splitting them was not measured.
 - A late or back-dated write into a completed interval invalidates the fits that cover it (the fit memo key is the interval input).
 - A rewrite that grows a transcript and keeps its first and last 4 KiB unchanged is not detected. Shrinks and mtime moves back are detected. Transcripts are append-only.
-- A log format change rebuilds the file: a full parse (cost: `measurements.md`, quota report cache).
+- A log format change rebuilds the file: a full parse (cost: `references/measurements.md`, quota report cache).
 - Between snapshots the log grows by the appended frames; compaction caps it at 2 x the snapshot, so a long-running machine rewrites the whole file once per such growth, not per run.
