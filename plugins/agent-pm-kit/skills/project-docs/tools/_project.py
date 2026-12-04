@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import bisect
 import re
+import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -87,15 +88,39 @@ def repo_root() -> Path:
     return root
 
 
-def git(root: Path, *args: str, stdin: str | None = None) -> str | None:
-    """stdout of `git -C root ...` (literal pathspecs, unquoted paths); None when git is absent, root is no work tree, or the command fails."""
-    import subprocess
+def _git_argv(root: Path, *args: str) -> list[str]:
+    """`git -C root ARGS` with `safe.directory=root` for this call only. A UNC checkout (wsl.localhost share) is owned by the distro user, and Windows git refuses it (rc 128, dubious ownership) unless its own path is listed. Per call: no config is written."""
+    return ["git", "-C", str(root), "-c", f"safe.directory={root}", *args]
+
+
+def _git_text(root: Path, *args: str, stdin: str | None = None) -> subprocess.CompletedProcess[str] | None:
+    """Text-mode `git -C root ...`; None when git cannot start. quotePath off: names come back raw, not C-quoted."""
     try:
-        done = subprocess.run(["git", "-C", str(root), "-c", "core.quotePath=false", "--literal-pathspecs", *args],
-                              input=stdin, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        return subprocess.run(_git_argv(root, "-c", "core.quotePath=false", "--literal-pathspecs", *args), input=stdin,
+                              capture_output=True, text=True, encoding="utf-8", errors="replace")
     except OSError:
         return None
-    return done.stdout if done.returncode == 0 else None
+
+
+def _checkout_fault(root: Path, detail: str) -> None:
+    """git could not answer for root. `.git` present: a checkout git cannot read is fatal -- a walk would sweep what git excludes, an empty answer would hide what git lists. No .git: returns, and the caller takes its no-git answer."""
+    if (root / ".git").exists():
+        raise SystemExit(f"git cannot read the checkout {root}: {detail}")
+
+
+def git(root: Path, *args: str, stdin: str | None = None) -> str | None:
+    """stdout of `git -C root ...` (literal pathspecs, unquoted paths); None when git is absent, root is no work tree, or the command fails. None is a probe's answer (`cat-file -e` of an unknown rev), so this never raises; a listing a tool depends on goes through `git_checkout`."""
+    done = _git_text(root, *args, stdin=stdin)
+    return done.stdout if done is not None and done.returncode == 0 else None
+
+
+def git_checkout(root: Path, *args: str) -> str | None:
+    """`git()` for an answer a tool depends on: git fails in a dir holding `.git` -> SystemExit (`_checkout_fault`). None only outside git, where the caller takes its no-git answer."""
+    done = _git_text(root, *args)
+    if done is not None and done.returncode == 0:
+        return done.stdout
+    _checkout_fault(root, done.stderr.strip() if done is not None else "git did not start")
+    return None
 
 
 def package_root(repo: Path) -> Path:
@@ -117,7 +142,7 @@ def package_root(repo: Path) -> Path:
 # ignored tree whose own path has a kept dot-dir (`scripts/.agent/` is gitignored by house policy yet is exactly what must be swept).
 # Name rules alone scanned gitignored data: on one repo 212 of 223 "tools" were copies under `private/` (lab runs, pilots), 33 s a run.
 # An ignored tree is reported collapsed (`private/`), so a `.agent` nested *inside* one is not seen -- the house location is never there.
-# Outside git there is nothing to ask, so the name-rule walk is the whole rule.
+# Outside git there is nothing to ask, so the name-rule walk is the whole rule. A .git that git cannot read is a fault, never a walk (_checkout_fault).
 DOT_DIRS_KEPT = {PRIVATE}
 PRUNED = {"__pycache__", "docs"}
 
@@ -141,15 +166,18 @@ def _walk(directory: Path, out: list[Path]) -> None:
 
 
 def _git_paths(repo: Path) -> list[Path] | None:
-    """Files git considers the project, plus ignored kept-dot-dir trees walked by name rules. None when repo is not a work tree."""
-    import subprocess
+    """Files git considers the project, plus ignored kept-dot-dir trees walked by name rules. None outside git (no .git, git refuses it): the name rules are then the whole rule. A .git git cannot read raises (`_checkout_fault`)."""
 
     def ls(*args: str) -> list[str] | None:
         try:
-            done = subprocess.run(["git", "-C", str(repo), "ls-files", "-z", *args], capture_output=True)
-        except OSError:
+            done = subprocess.run(_git_argv(repo, "ls-files", "-z", *args), capture_output=True)
+        except OSError as e:
+            _checkout_fault(repo, str(e))
             return None
-        return [p for p in done.stdout.decode("utf-8", "replace").split("\0") if p] if done.returncode == 0 else None
+        if done.returncode != 0:
+            _checkout_fault(repo, done.stderr.decode("utf-8", "replace").strip())
+            return None
+        return [p for p in done.stdout.decode("utf-8", "replace").split("\0") if p]
 
     listed = ls("--cached", "--others", "--exclude-standard")
     if listed is None:

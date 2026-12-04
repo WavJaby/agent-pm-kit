@@ -29,6 +29,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - docs_drift orphan check no longer flags `docs/.agent/README.md` (the private corpus's top index).
 - Install report: an account name that is a common word (`user`) masked that word everywhere; the name is now masked only as a path segment or identity value.
 - Project root is one key for every tool: the nearest `docs/.agent` inside the nearest git repo (a corpus above that repo is another project's), else that repo; with no repo, the nearest `docs/.agent`, else `pyproject.toml`. A monorepo package's `pyproject.toml` hid the repo's corpus (docs-snap committed nothing); a non-git project's migration key and PM handoff are its root, not the session's subdir.
+- git over a UNC checkout (wsl.localhost share): every git call carries `safe.directory=<root>`, so a WSL checkout lists instead of falling back to a walk. A `.git` git cannot read is an error in `code_files`, `notes.py` (`pending --staged`, renames) and the Stop hook, never a silent walk or empty answer.
 
 ## [0.1.18] - 2026-12-04
 
