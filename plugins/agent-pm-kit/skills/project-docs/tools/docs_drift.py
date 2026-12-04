@@ -594,6 +594,22 @@ def check_graph() -> list[str]:
     return build(states=False).findings
 
 
+def check_state(paths: list[Path]) -> list[str]:
+    """A `State:` line the item-state grammar rejects (STATE_VALUES), one outside an id'd section, or a second in one section.
+
+    Judged by the graph's own section walk (`docs_graph._marks`), so "inside a section" has one definition. An archive document is exempt.
+    """
+    from docs_graph import _marks, _sections  # imports this module: deferred, not at the top
+
+    out = []
+    for path in paths:
+        if _is_archive(path):
+            continue
+        lines = _text(path).replace("\r\n", "\n").split("\n")
+        out += [f"{path.relative_to(DOCS).as_posix()}:{no}: {text}" for no, text in _marks(lines, _sections(lines))[2]]
+    return out
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--only", action="append", help="run only these checks (repeatable)")
@@ -625,6 +641,7 @@ def main() -> int:
         "leak": lambda: check_leak(paths, args.staged),
         "visibility": lambda: check_visibility(paths, args.staged),
         "graph": check_graph,
+        "state": lambda: check_state(paths),
     }
     extra_roots = [d for d in ((ROOT / r) for r in args.source_root) if d.is_dir()]
     selected = args.only or list(checks)
