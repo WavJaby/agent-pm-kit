@@ -399,11 +399,13 @@ class CodeRoot(unittest.TestCase):
                 f.write(text)
 
         for rel in ("code/.git/worktrees/wt", "code/.git/worktrees/wtb", "other/.git", "proj3/docs/.agent", "proj4/.git", "proj4/docs/.agent",
-                    "proj4/.git/worktrees/w4", "proj4/.git/worktrees/w5", "proj6/.git/worktrees/w6", "proj6/docs/.agent"):
+                    "proj4/.git/worktrees/w4", "proj4/.git/worktrees/w5", "proj6/.git/worktrees/w6", "proj6/docs/.agent",
+                    "proj7/.git/worktrees/w7", "proj7/docs/.agent", "proj8/.git/worktrees/w8", "proj8/docs/.agent"):
             put(rel)
         for rel in ("code/src/a.py", "code/README.md", "wt/src/a.py", "wtb/src/a.py", "other/src/x.py", "proj/src/host.py", "proj3/src/x.py", "proj4/src/own.py",
                     "broken/src/a.py", "broken2/src/a.py", "nochk/src/a.py", "proj5/src/own.py", "proj/nested/src/a.py",
-                    "proj4wt/src/own.py", "proj4/wt5/src/own.py", "proj6/src/own.py", "proj6wt/src/own.py"):
+                    "proj4wt/src/own.py", "proj4/wt5/src/own.py", "proj6/src/own.py", "proj6wt/src/own.py",
+                    "proj7/src/own.py", "proj7wt/src/own.py", "proj8/src/own.py", "proj8wt/src/a.py"):
             put(rel, "")
         put("wt/.git", f"gitdir: {T}/code/.git/worktrees/wt\n")
         put("wtb/.git", f"gitdir: {T}\\code\\.git\\worktrees\\wtb\n")
@@ -417,12 +419,17 @@ class CodeRoot(unittest.TestCase):
         put("proj4/wt5/.git", f"gitdir: {T}/proj4/.git/worktrees/w5\n")  # the same, nested in the project tree
         put("proj6/docs/.agent/.code-root", f"{T}/code\n")  # a project with its own repo and a code root
         put("proj6wt/.git", f"gitdir: {T}/proj6/.git/worktrees/w6\n")  # a worktree of that project's own repo, not of the code root
+        put("proj7/docs/.agent/.code-root", f"{T}/gone\n")  # git checkout whose code root is missing: nothing exists at {T}/gone
+        put("proj7wt/.git", f"gitdir: {T}/proj7/.git/worktrees/w7\n")  # a worktree of proj7's own repo
+        put("proj8/docs/.agent/.code-root", f"{T}/proj8wt\n")  # the code root is a worktree of the project's own repo
+        put("proj8wt/.git", f"gitdir: {T}/proj8/.git/worktrees/w8\n")
         return T
 
     @staticmethod
     def rows(T: str) -> list[tuple[str, str, list, object]]:
         """(lib/paths.mjs name, _project.py name, args, expected)."""
-        code, proj, proj2, proj3, proj4, proj5, proj6 = (f"{T}/code", f"{T}/proj", f"{T}/proj2", f"{T}/proj3", f"{T}/proj4", f"{T}/proj5", f"{T}/proj6")
+        code, proj, proj2, proj3, proj4, proj5, proj6, proj7, proj8 = (f"{T}/code", f"{T}/proj", f"{T}/proj2", f"{T}/proj3", f"{T}/proj4", f"{T}/proj5", f"{T}/proj6",
+                                                                      f"{T}/proj7", f"{T}/proj8")
         at_code = {"checkout": code, "rel": "src/a.py"}
         at_wt = {"checkout": f"{T}/wt", "rel": "src/a.py"}
         C = ("canonPath", "canon_path")
@@ -490,6 +497,19 @@ class CodeRoot(unittest.TestCase):
             (*I, [proj, f"{T}/broken/src/a.py"], "unreadable-gitdir"),
             (*I, [proj5, f"{T}/code/src/a.py"], "unreadable-gitdir"),
             (*I, [proj, f"{T}/code/README.md"], "not-a-source"),
+            # S5c: git-checkout project, .code-root missing (gone). Its own checkout and its worktrees keep project-relative keys without reading the code root;
+            # a file under the missing root has no checkout in reach and is unreadable-gitdir (was foreign / unmapped)
+            (*K, [proj7, f"{T}/proj7/src/own.py"], "foreign"),
+            (*I, [proj7, f"{T}/proj7/src/own.py"], {"key": "src/own.py", "checkout": f"{T}/proj7"}),
+            (*K, [proj7, f"{T}/proj7wt/src/own.py"], "foreign"),
+            (*I, [proj7, f"{T}/proj7wt/src/own.py"], {"key": "src/own.py", "checkout": f"{T}/proj7wt"}),
+            (*K, [proj7, f"{T}/gone/src/a.py"], "unreadable-gitdir"),
+            (*I, [proj7, f"{T}/gone/src/a.py"], "unreadable-gitdir"),
+            # S5c: the code root is a worktree of the project's own repo (proj8wt of proj8). The project's checkout keeps its key; the code root's worktree stays @code/ (S5b)
+            (*K, [proj8, f"{T}/proj8/src/own.py"], "foreign"),
+            (*I, [proj8, f"{T}/proj8/src/own.py"], {"key": "src/own.py", "checkout": f"{T}/proj8"}),
+            (*K, [proj8, f"{T}/proj8wt/src/a.py"], {"checkout": f"{T}/proj8wt", "rel": "src/a.py"}),
+            (*I, [proj8, f"{T}/proj8wt/src/a.py"], {"key": "@code/src/a.py", "checkout": f"{T}/proj8wt"}),
         ]
 
     def test_rows_equal(self):

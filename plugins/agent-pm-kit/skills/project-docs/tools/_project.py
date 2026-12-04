@@ -211,10 +211,10 @@ def code_files(repo: Path, *, suffixes: tuple[str, ...] = (".py",), skip_dunder_
 
 
 # --- code root (S3) and notes key (S5b): which checkout a source file belongs to, and the key its notes sit under -----------------
-# code_key(project, file) -> {"checkout", "rel"} for a file in the project's code root or a worktree of it (rel: relative to its checkout); else a reason:
-# "not-a-source" | "no-code-root" | "unreadable-gitdir" | "foreign". JS twin: codeKey in lib/paths.mjs; test_parity.py holds both equal. Same rules as canonPath there.
-# A file under the project is judged by the nearest checkout inside the project (the walk stops at it): a worktree of the code root nested in the project is the code root's; no checkout in reach: "foreign", no gitdir read.
-# index_key(project, file) -> {"key", "checkout"}: `@code/<rel>` iff the code root is declared and is not the project, and the file's checkout is it or a worktree of it; else project-relative. JS twin: indexKey.
+# _place(base, root, f) (S5c): the one resolver, twin of placeOf in lib/paths.mjs. ("code" | "project", checkout) | "unreadable-gitdir" | "foreign". Same rules as there.
+# code_key(project, file) -> {"checkout", "rel"} for role "code" (a file in the code root or a worktree of it; rel relative to its checkout); else "not-a-source" | "no-code-root" | "unreadable-gitdir" | "foreign".
+# JS twin: codeKey in lib/paths.mjs; test_parity.py holds both equal. Same rules as canonPath there.
+# index_key(project, file) -> {"key", "checkout"}: `@code/<rel>` for role "code" when the code root is not the project; project-relative otherwise. JS twin: indexKey.
 _WSL_HOST = re.compile(r"wsl(?:\.localhost|\$)$", re.IGNORECASE)
 _DISTRO = re.compile(r"//wsl\.localhost/[^/]+")
 _ABS = re.compile(r"(?:[A-Za-z]:)?[\\/]")
@@ -355,6 +355,26 @@ def _rel(f: str, d: str) -> str:
     return f[len(d) + (0 if d.endswith("/") else 1):]
 
 
+def _place(base: str, root: str, f: str) -> tuple[str, str] | str:
+    """(base, root, f) -> ("code" | "project", checkout) | "unreadable-gitdir" | "foreign". S5c: the project's own checkout never reads root's gitdir."""
+    checkout = _nearest_checkout(f, base if _under(f, base) else None)
+    if checkout is None:
+        return "unreadable-gitdir" if _under(f, root) and _common_dir(root) is None else "foreign"
+    if checkout == base:
+        if root != base:
+            return ("project", checkout)
+        return "unreadable-gitdir" if _common_dir(base) is None else ("code", checkout)
+    common = _common_dir(checkout)
+    if common is None:
+        return "unreadable-gitdir"
+    root_common = _common_dir(root)
+    if root_common is not None and root_common == common:
+        return ("code", checkout)
+    if common == _common_dir(base):
+        return ("project", checkout)
+    return "unreadable-gitdir" if root_common is None else "foreign"
+
+
 def code_key(project: Path | str | None, file: Path | str) -> dict[str, str] | str:
     """(project, file) -> {"checkout", "rel"} for a file in the project's code root or a worktree of it; else a reason (see the section header)."""
     if not os.fspath(file).endswith(tuple(source_suffixes())):
@@ -366,14 +386,12 @@ def code_key(project: Path | str | None, file: Path | str) -> dict[str, str] | s
     if root is None:
         return "no-code-root"
     f = canon_path(_absolute(base, os.fspath(file)))
-    checkout = _nearest_checkout(f, base if _under(f, base) else None)
-    if checkout is None:
-        return "foreign"  # no checkout in reach: no gitdir read
-    common, root_common = _common_dir(checkout), _common_dir(root)
-    if common is None or root_common is None:
-        return "unreadable-gitdir"
-    if common != root_common:
-        return "foreign"
+    placed = _place(base, root, f)
+    if isinstance(placed, str):
+        return placed
+    role, checkout = placed
+    if role == "project":
+        return "foreign"  # the project's own checkout is not the code root's, even when both share one repo (S5c)
     return {"checkout": checkout, "rel": _rel(f, checkout)}
 
 
@@ -385,20 +403,15 @@ def index_key(project: Path | str | None, file: Path | str) -> dict[str, str] | 
         return "unmapped"
     base = canon_path(project)
     f = canon_path(_absolute(base, os.fspath(file)))
-    found = code_key(base, f)
-    if found == "unreadable-gitdir":
-        return found
-    if isinstance(found, dict):
-        declared = _code_root_of(base) != base
-        key = f"{CODE_PREFIX}/{found['rel']}" if declared and found["checkout"] != base else found["rel"]
-        return {"key": key, "checkout": found["checkout"]}
-    checkout = _nearest_checkout(f, base if _under(f, base) else None)
-    own = _common_dir(base)
-    if checkout is not None and own is not None and _common_dir(checkout) == own:
-        return {"key": _rel(f, checkout), "checkout": checkout}
-    if _under(f, base):
-        return {"key": _rel(f, base), "checkout": base}
-    return "unmapped"
+    root = _code_root_of(base)
+    placed = "foreign" if root is None else _place(base, root, f)  # no code root declared, no .git: no checkout can be the project's
+    if placed == "unreadable-gitdir":
+        return placed
+    if isinstance(placed, tuple):
+        role, checkout = placed
+        key = f"{CODE_PREFIX}/{_rel(f, checkout)}" if role == "code" and root != base else _rel(f, checkout)
+        return {"key": key, "checkout": checkout}
+    return {"key": _rel(f, base), "checkout": base} if _under(f, base) else "unmapped"
 
 
 # --- corpus grammar -----------------------------------------------------------------------

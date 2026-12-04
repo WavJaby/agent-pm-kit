@@ -458,3 +458,20 @@ test("notes-context: a code root whose .git file has a bad gitdir -> a file unde
   assert.deepEqual(notesLog({ proj }).map((x) => x.outcome), ["hit"]);
   assert.equal(fs.existsSync(path.join(h.state, "hook-errors.log")), false);
 }));
+
+// S5c: a git-checkout project whose code root is missing. Its own file still gets its note; only a file under the missing root is an error (error:gitdir, no output).
+test("notes-context: git-checkout project, .code-root missing -> its own file's note is injected (hit, no error); a file under the missing root -> error:gitdir", () => withHome((h) => {
+  const proj = path.join(h.home, "host");
+  fs.mkdirSync(path.join(proj, ".git"), { recursive: true }); // a git checkout: its own .git dir
+  fs.mkdirSync(path.join(proj, "docs", ".agent", "hidden-note"), { recursive: true });
+  h.write("host/docs/.agent/.code-root", path.join(h.home, "code", "gone")); // nothing exists there
+  h.write(INDEX, { "src/Plain.java": { "Plain.run": `${CANARY}: own` } });
+  const r = notesRun(h, h.write("host/src/Plain.java", "class Plain {}"), proj);
+  assert.equal(r.rc, 0);
+  assert.match(r.out, new RegExp(CANARY));
+  assert.doesNotMatch(r.err, /hook:/);
+  const gone = notesRun(h, path.join(h.home, "code", "gone", "src", "Canary.java"), proj);
+  assert.deepEqual([gone.rc, gone.out], [0, ""]);
+  assert.deepEqual(notesLog({ proj }).map((x) => x.outcome), ["hit", "error:gitdir"]);
+  assert.equal(fs.existsSync(path.join(h.state, "hook-errors.log")), false);
+}));
