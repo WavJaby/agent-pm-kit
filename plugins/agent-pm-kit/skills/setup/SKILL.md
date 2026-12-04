@@ -35,7 +35,7 @@ Run `T compare`. One row per section of the plugin's `rules/*.md`:
 - `differs`: same heading or some lines present; the row carries `rule_text` and `user_text`. Classify `user_text`: origin (`older pm-kit` wording, or `user's own`) and relation -- **contradicting** (following one breaks the other, e.g. a required commit trailer the rule forbids) or **compatible** (other wording, subset, superset).
 - `imported`: listed in the import block (an older pm-kit choice when its rule set differs from this version's).
 
-Show one table: rule file, section, status, origin, proposed action. Contradicting sections: both texts in full; compatible ones: one line on the difference. Also show each `~/.agent-pm-kit/rules/*.md` that differs from the plugin's copy (user-edited or older pm-kit): step 4's apply overwrites it.
+Show one table: rule file, section, status, origin, proposed action. Contradicting sections: both texts in full; compatible ones: one line on the difference. Also one row per `~/.agent-pm-kit/rules/*.md` that differs from the plugin's copy: origin (`user's own` / `older pm-kit`) and proposed action (`keep` / `replace`); ask per file.
 
 ## 4. Rules choice
 
@@ -45,7 +45,7 @@ Ask once, options ranked:
 2. **Per-rule merge**: the user picks rule files (`roles, reporting, writing, git, decision-gate, execution, worker`); recommend leaving out each file with a contradicting section. Edit the user's own text only for a specific change they ask for.
 3. **Skip** (reviewed, not imported): CLAUDE.md untouched; recorded as `rules: "declined"`, so the session-start nudge returns only when a version ships different rules.
 
-Then run `T apply --choice import`, `T apply --choice merge --rules a,b`, or `T apply --choice skip`. Every choice copies the rules to `~/.agent-pm-kit/rules/` and records `~/.agent-pm-kit/setup.json` {version, rules_sha, choice, rules}; apply rewrites only the marked block. `T remove` deletes the block and reverts what step 5 changed in settings.json where the value is still the one setup wrote.
+Then run `T apply --choice import`, `T apply --choice merge --rules a,b`, or `T apply --choice skip`. Every choice copies the rules to `~/.agent-pm-kit/rules/` and records `~/.agent-pm-kit/setup.json` {version, rules_sha, choice, rules}; apply rewrites only the marked block. Apply overwrites every rules copy: a file the user chose to keep is copied aside before apply and back after. `T remove` deletes the block and reverts what step 5 changed in settings.json where the value is still the one setup wrote.
 
 ## 5. Settings snippets
 
@@ -59,7 +59,7 @@ Run `T links plan`. `needed` false (one config dir): skip this step silently. Ot
 2. Ask once whether to share `projects` too (session history and `--resume` across accounts). Default: no.
 3. Run `T links plan --primary DIR`, plus `--share CLAUDE.md,settings.json,plugins,skills,agents,commands,projects` only on a yes to step 2. Show one table: mirror dir, item, status, detail. `differs`: both texts in full (`primary_text`, `mirror_text`) with a proposed keep. Each `excluded` reason as printed.
 4. Ask whether to apply. No: stop; nothing changed.
-5. Yes: run `T links apply --primary DIR` with the same `--share`. Show `backup`, `relink.fixed`, `relink.not_fixed`. Fix per `not_fixed` line: `is a real directory` -> move its contents into the primary (or aside), rerun apply; `hard link broken` -> copy the wanted file over the other, rerun apply; `other` -> show as printed.
+5. Yes: run `T links apply --primary DIR` with the same `--share`. Show `backup`, `relink.fixed`, `relink.not_fixed`. Per `not_fixed` line, report the item, its origin and the proposed fix; act only on the user's choice, then rerun apply: `is a real directory` -> move its contents into the primary, or aside; `hard link broken` -> copy the file the user picks over the other; `other` -> show as printed.
 6. Tell the user, short: CLAUDE.md and settings.json are hard links; plugins, skills, agents, commands are directory links (junctions on Windows); login state (`.claude.json`, credentials) is never linked; `T restore <backup>` undoes the step byte-identical; the SessionStart hook repairs one unambiguous break and reports the rest; a shared `plugins` gives every account the same plugins; a dir on another volume is excluded (hard links need one volume).
 
 ## 7. Scheduled jobs and status line

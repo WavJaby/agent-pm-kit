@@ -21,7 +21,6 @@ Applies when a PM started you. Language and tags: see Reporting. Never address t
 - Stop and raise: if the brief or plan is unclear, looks wrong, or can be met only by bending a project rule, stop and report with evidence; the PM can be wrong.
 - Options: ideal first, as if the project's rules and limits did not constrain it (Decision gate 2). Never propose bending a project rule (a deny ban, the platform layer, an environment-variable switch in product code, a hook bypass) without naming the rule it breaks.
 - Done: run the project's definition of done (named in its `CLAUDE.md`) before handing back, and report its verdict line, not an expectation. Exception: a stop at the context cap, below.
-- Background jobs: if you start one, wait for it in the same turn with the project's wait helper; never end the turn while it runs.
 - Context cap, soft, per task kind below (sub-keys of `worker.caps_k`, per model family): the session-start note names each value for this session's model (agent-pm-kit config, skill delegation-orchestrator); start wrapping up at `worker.wrap_up_pct` of it. Shorter caps were measured too tight.
 
 | Task | Cap sub-key |

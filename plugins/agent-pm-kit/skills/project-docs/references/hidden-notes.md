@@ -26,7 +26,7 @@ Keep the *conclusion* in source ("window must be >= 4096"), the *evidence* in th
 
 Never restate the signature, the types, or what the code plainly does: such notes look useful and carry nothing. A note records what the code cannot say: a number, what was tried and reverted, why the obvious change is wrong.
 
-**Do not go looking for notes**: the read hook injects a file's notes before an `Edit`/`Write` and after a `Read`. Spend a call on `query` only to search *across* files for a half-remembered symptom ("float64", "ghosting").
+**Do not go looking for notes** (the read hook delivers them). Spend a call on `query` only to search *across* files for a half-remembered symptom ("float64", "ghosting").
 
 ## Writing a note
 
@@ -167,14 +167,6 @@ uv run $N drift -v            # orphans + symbols with no note yet
 uv run $N sync --write        # regenerate signatures, carry notes
 ```
 
-Everything is read-only without `--write`. `extract` takes no `--package`; `sync`/`drift`/`query` do, and default to the repo's single top-level package -- name the subpackage, `--package src.mypackage.audio` or `--package src.main.java.com.x`. `--package` comes **before** the subcommand.
+Everything is read-only without `--write`. `extract` takes no `--package`; `sync`/`drift`/`query` take a subpackage: `--package src.mypackage.audio` or `--package src.main.java.com.x`.
 
 It never copies source documentation into this tree, and cannot pair a symbol that was renamed *and* re-annotated: that shows as one orphan plus one unannotated symbol; connecting them is your judgement.
-
-## Languages
-
-`notes.py` is a language-neutral core over one `Backend` per language: `tools/_lang.py` is the contract, `_lang_python.py` and `_lang_java.py` the implementations. The core owns keys, digests, the index, every report and every command; a backend owns how its language spells a definition, a doc block and a stub.
-
-A backend provides `parse` (source *or* stub text -> symbols with their doc blocks; one function for both, so a key is the same in either tree), `stubs` (signatures-only text), `transplant` (notes into stub text), `strip` (note half out of source doc blocks), `shape` (the code with documentation set aside: the invariant `extract` checks before writing a source file), `skip`, `default_package`, plus its suffixes.
-
-Adding a language: one `_lang_<name>.py`, one line in `backends()` in `_lang.py`, its suffix in the `SOURCE_SUFFIXES` list both hooks carry (they cannot import Python), and a leg in `selftest.py` -- a backend without one has not been shown to work.

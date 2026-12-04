@@ -155,8 +155,6 @@ Everything is read-only without `--write` (`docs_index.py` writes only its own i
 
 ## Adopting an existing project
 
-A wholly gitignored pre-0.1.18 `docs/` (flat: HANDOFF.md, plan/, memory/, ... at its top level) is the user's existing content: migration `0.1.18_docs_private`, offered at session start, previews with `tools/migrate.py plan 0.1.18_docs_private`; `apply`, only on the manager's yes, moves every first-level entry into `docs/.agent/` through `docs_move.py` (references rewritten) and gives `docs/.agent/` its own repo. It refuses with nothing moved when a file under `docs/` is tracked, `docs/.agent` exists, or a nested `.git` sits under `docs/`. Until it runs, docs hooks and tools see an empty corpus.
-
 The Stop hook's drift check runs only in a project that opted in; elsewhere it starts no tool and writes nothing. A project with `docs/.agent/*.md` that has not opted in gets one PM notice offering the check, once per project (`~/.agent-pm-kit/project-docs-asked.json`); the manager decides.
 
 0. Opt in, after the manager agrees: create an empty `docs/.agent/.project-docs` (local to this checkout; deleting it opts out). The first Stop after that adopts the current findings as the baseline in `docs/.agent/.drift-state` without blocking; only findings that appear after that block.
@@ -200,7 +198,7 @@ Default: read-only
 |---|---|---|---|
 | first line | the tool's purpose, **<= 15 words** | the listing, `--help` | yes |
 | prose after a blank line | how to use it and how to think about it | people, `--help` | yes |
-| **`Reads:`** | the shared data source it reads | the listing, an invocation-time hook | **no** -- only 7 of 36 tools name one anywhere in code; the rest go through a shared API |
+| **`Reads:`** | the shared data source it reads | the listing, an invocation-time hook | **no** -- most tools read through a shared API, not a path in code |
 | **`Default:`** | `read-only` / `dry-run` / `mutating` | the listing, anyone about to run it | **no** -- not inferable at all |
 
 `Default:` answers "what happens if I run this with no flags" -- whether running it is free, not whether it writes:
@@ -217,7 +215,7 @@ Enforced by `tool_inventory.py --check`, which exits 1 on: no docstring, a first
 
 ### A flag the instruction file names and no tool has
 
-`--check` also reads the project's `CLAUDE.md` / `AGENTS.md` and reports every `--flag` inside its **Script inventory** section that no tool defines. Measured on one corpus: 163 flags named, 4 defined nowhere, each in a gate or measurement entry, where a phantom flag reads as a check that runs (one had never existed across three weeks of snapshots).
+`--check` also reads the project's `CLAUDE.md` / `AGENTS.md` and reports every `--flag` inside its **Script inventory** section that no tool defines. A phantom flag reads as a check that runs.
 
 No hand-kept exception list; instead:
 
