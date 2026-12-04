@@ -1,7 +1,7 @@
 """The language boundary of the hidden-notes tool: what a backend owes the core, and nothing else.
 
 notes.py's core knows *symbols* -- a qualified name, where it sits in its file, what documentation it carries -- and never a parser.
-Everything that depends on how a language spells a definition or a doc comment lives in one `Backend` per language (`_lang_python.py`, `_lang_java.py`), and the core reaches it only through the methods below.
+Everything that depends on how a language spells a definition or a doc comment lives in one `Backend` per language (`_lang_python.py`, `_lang_java.py`, `_lang_rust.py`), and the core reaches it only through the methods below.
 This is what lets a note on a Java method and a note on a Python function share one index, one marker grammar, one stale/lost/stranded report and one set of commands.
 
 Identity is language-neutral and path-based: `src/main/java/com/x/Foo.java` is `src.main.java.com.x.Foo`, exactly as `src/pkg/mod.py` is `src.pkg.mod`.
@@ -80,6 +80,10 @@ class Backend:
         """
         raise NotImplementedError
 
+    def partial(self, text: str) -> tuple[tuple[int, int], ...]:
+        """1-based inclusive line ranges `parse` skipped because the grammar could not read them (every other symbol is still keyed); empty for a language whose `parse` raises instead."""
+        return ()
+
     def strip(self, text: str, cuts: list[Cut]) -> str:
         """Remove the note half of each cut doc block, keeping the human half verbatim; delete a block that was nothing but note."""
         raise NotImplementedError
@@ -109,8 +113,9 @@ def backends() -> dict[str, Backend]:
     """
     from _lang_java import JavaBackend
     from _lang_python import PythonBackend
+    from _lang_rust import RustBackend
 
-    return {b.name: b for b in (PythonBackend(), JavaBackend())}
+    return {b.name: b for b in (PythonBackend(), JavaBackend(), RustBackend())}
 
 
 def source_suffixes() -> tuple[str, ...]:

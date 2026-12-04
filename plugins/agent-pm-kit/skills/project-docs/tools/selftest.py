@@ -262,6 +262,167 @@ def java_leg(root: Path) -> None:
     check("the old .note file is retired", not note_path.exists() and "0 stranded" in tool(N, "stale", cwd=root).stdout)
 
 
+# One marked item per key row of `_lang_rust.py`'s table; the expected `.note` below spells every key literally.
+RUST_SOURCE = '''//! Demo crate.
+//! @@ file: the crate root note
+
+/// Config holder.
+/// @@ struct: owns the config
+#[derive(Debug)]
+pub struct Config<T> {
+    /// @@ field: seconds, not millis
+    pub timeout: u64,
+    /// @@ raw field: `r#` is not part of the key
+    pub r#type: T,
+}
+
+impl<T> Config<T> {
+    /// @@ inherent: builds the default
+    pub fn new() -> Self { todo!() }
+
+    /// Same name as the field.
+    /// @@ method: reads the field back
+    pub fn timeout(&self) -> u64 { self.timeout }
+}
+
+impl<T> Default for Config<T> {
+    /// @@ trait impl: qualified by the trait
+    fn default() -> Self { todo!() }
+}
+
+/// @@ enum: Fast skips the checksum
+pub enum Mode {
+    /// @@ variant: the default
+    Fast,
+    Slow,
+}
+
+/// @@ union: both views alias
+pub union Bits {
+    /// @@ union field
+    pub raw: u32,
+    pub half: [u16; 2],
+}
+
+/// @@ trait: implemented by every reader
+pub trait Source {
+    /// @@ assoc type
+    type Item;
+    /// @@ assoc const
+    const LIMIT: usize;
+    /// @@ trait method: blocks
+    fn read(&self) -> Self::Item;
+}
+
+/// @@ alias: shared handle
+pub type Handle = std::sync::Arc<u8>;
+
+/// @@ const: bytes
+pub const MAX: usize = 4;
+/// @@ static: process-wide
+pub static COUNTER: u8 = 0;
+/// @@ anonymous const: no key, stays in the source
+const _: () = ();
+
+/// @@ free fn: entry point
+pub fn run() {}
+
+/// @@ raw fn
+pub fn r#match() {}
+
+/// @@ macro: expands twice
+macro_rules! shout {
+    () => {};
+}
+
+pub mod inner {
+    //! @@ inline mod: its own note
+    /// @@ mod fn
+    pub fn helper() {}
+}
+
+/// @@ unix flavour
+#[cfg(unix)]
+pub fn platform() {}
+
+/// @@ windows flavour
+#[cfg(windows)]
+pub fn platform() {}
+
+pub struct Level;
+
+impl From<u8> for Level {
+    /// @@ from u8
+    fn from(_: u8) -> Self { Level }
+}
+
+impl From<u16> for Level {
+    /// @@ from u16
+    fn from(_: u16) -> Self { Level }
+}
+
+unsafe extern "C" {
+    /// @@ ffi fn
+    pub fn puts();
+    /// @@ unread: the grammar has no `safe fn`
+    safe fn getpid() -> i32;
+}
+'''
+
+RUST_KEYS = [
+    "<module>", "Config", "Config.$timeout", "Config.$type", "Config.new", "Config.timeout", "Config<Default>.default",
+    "Mode", "Mode.Fast", "Bits", "Bits.$raw", "Source", "Source.Item", "Source.LIMIT", "Source.read", "Handle", "MAX", "COUNTER",
+    "run", "match", "shout!", "inner", "inner.helper", "platform[cfg(unix)]", "platform[cfg(windows)]",
+    "Level<From<u8>>.from", "Level<From<u16>>.from", "puts",
+]
+RUST_NOTES = [
+    "file: the crate root note", "struct: owns the config", "field: seconds, not millis", "raw field: `r#` is not part of the key",
+    "inherent: builds the default", "method: reads the field back", "trait impl: qualified by the trait",
+    "enum: Fast skips the checksum", "variant: the default", "union: both views alias", "union field",
+    "trait: implemented by every reader", "assoc type", "assoc const", "trait method: blocks", "alias: shared handle",
+    "const: bytes", "static: process-wide", "free fn: entry point", "raw fn", "macro: expands twice",
+    "inline mod: its own note", "mod fn", "unix flavour", "windows flavour", "from u8", "from u16", "ffi fn",
+]
+
+
+def rust_leg(root: Path) -> None:
+    """The Rust backend end to end: every key row from `///` / `//!` runs into a `.note`, the source keeps its human half, a file the grammar reads in part keeps its clean items and says so, a CRLF file keeps its line endings."""
+    src_dir = root / "crates" / "demo" / "src"
+    src_dir.mkdir(parents=True)
+    src = src_dir / "lib.rs"
+    src.write_text(RUST_SOURCE, encoding="utf-8", newline="\n")
+    crlf = src_dir / "crlf.rs"
+    crlf.write_bytes(b"/// kept\r\n/// @@ crlf note\r\n/// second line\r\npub fn f() {}\r\n")
+    N = "notes.py"
+
+    print("\nrust: extraction")
+    dry = tool(N, "extract", cwd=root)
+    seen = [line.split()[1] for line in dry.stdout.splitlines() if line.startswith(("append", "replace"))]
+    check("every marker on a keyed item is seen: 28 + the CRLF file's", len(seen) == 29, dry.stdout)
+    written = tool(N, "extract", "--write", cwd=root)
+    check("rust extraction writes", written.returncode == 0 and "wrote 2 .note files" in written.stdout, written.stdout + written.stderr)
+    note_dir = root / "docs" / NOTES / "crates" / "demo" / "src"
+    note = (note_dir / "lib.rs.note").read_text(encoding="utf-8") if (note_dir / "lib.rs.note").is_file() else ""
+    check("every key row files its note under its literal key, in source order", note == "\n".join(f"## {k}\n{t}\n" for k, t in zip(RUST_KEYS, RUST_NOTES, strict=True)), note)
+    after = src.read_text(encoding="utf-8")
+    check("the source keeps its human doc lines", "/// Config holder.\n#[derive(Debug)]" in after and "/// Same name as the field.\n    pub fn timeout" in after and "//! Demo crate.\n" in after, after)
+    check("a doc that was only a note is gone, code intact", "pub struct Config<T> {\n    pub timeout: u64,\n    pub r#type: T,\n}" in after and "pub mod inner {\n    pub fn helper() {}\n}" in after, after)
+    check("`const _` and an item inside an ERROR range keep their marker and have no key", after.count("@@") == 2 and "no key" in after and "the grammar has no `safe fn`" in after, after)
+    check("the CRLF file keeps its line endings", crlf.read_bytes() == b"/// kept\r\npub fn f() {}\r\n", repr(crlf.read_bytes()))
+    check("its note text is the lines between the marker and the end of the block", "## f\ncrlf note\nsecond line\n" in (note_dir / "crlf.rs.note").read_text(encoding="utf-8"))
+    check("nothing is pending once extracted; the two unkeyed markers are not notes", tool(N, "pending", cwd=root).returncode == 0)
+
+    print("\nrust: query round trip + drift")
+    queried = tool(N, "query", "--all", cwd=root).stdout
+    check("query reads each note back under its key", all(f"=== crates.demo.src.lib.{k} ===\n{t}\n" in queried for k, t in zip(RUST_KEYS[1:], RUST_NOTES[1:], strict=True)), queried)
+    stale = tool(N, "stale", cwd=root).stdout
+    check("a file read in part says so, with the lines", "PARTIAL crates.demo.src.lib\n        unparsed lines, no keys there: " in stale and "0 stale, 0 lost, 0 stranded" in stale, stale)
+    body = after.replace("pub fn run() {}", "pub fn run() { () }").replace("pub timeout: u64", "pub secs: u64")
+    src.write_text(body, encoding="utf-8", newline="\n")
+    stale = tool(N, "stale", cwd=root).stdout
+    check("an edited fn reports STALE, a renamed field LOST", "STALE   crates.demo.src.lib.run" in stale and "LOST    crates.demo.src.lib.Config.$timeout" in stale, stale)
+
+
 THING_JAVA = "package demo;\n\npublic class Thing {\n    public int run() {\n        return 1;\n    }\n}\n"
 THING_MARKED = THING_JAVA.replace("    public int run", "    /** @@ the scheduler calls this without arguments */\n    public int run")
 HOST_JAVA = "package host;\n\npublic class Host {\n    public void go() {}\n}\n"
@@ -1148,6 +1309,7 @@ def main() -> int:
 
         pre_commit_leak_leg(root)
         java_leg(root)
+        rust_leg(root)
         code_root_leg(tmp)
         plain_worktree_leg(tmp)
         same_stem_leg(tmp)
@@ -1203,7 +1365,7 @@ def main() -> int:
         check("an ignored .agent tree still is", "scripts/.agent/query/probe.py" in paths, str(paths) + listed.stderr)
         sys.path.insert(0, str(TOOLS))
         from _project import code_files, git_checkout
-        py_side = sorted(p.relative_to(root).as_posix() for p in code_files(root, suffixes=(".py", ".java")))
+        py_side = sorted(p.relative_to(root).as_posix() for p in code_files(root, suffixes=(".py", ".java", ".rs")))  # the hook's SOURCE_SUFFIXES, spelled out: this script loads no backend (no parser deps)
         js = run(["node", str(TOOLS.parent / "hooks" / "notes-stop.mjs"), "--code-files", str(root)], root)
         js_side = sorted(json.loads(js.stdout or "null") or [])
         check("the hook's walker agrees with code_files", py_side == js_side, f"py {py_side}\njs {js_side}\n{js.stderr}")
