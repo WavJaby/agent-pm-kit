@@ -281,3 +281,113 @@ test("hooks.json: no duplicate keys; exec form; the (event, matcher, script, arg
   const key = (t) => JSON.stringify(t);
   assert.deepEqual(tuples.map(key).sort(), expected.map(key).sort());
 });
+
+// notes-context (S4): a project with .code-root -> a checkout (.git dir) and a worktree (.git file, gitdir:) laid out as git writes them; no git binary.
+const NOTES = path.join(PLUGIN, "skills", "project-docs", "hooks", "notes-context.mjs");
+const INDEX = "demo/docs/.agent/hidden-note/.notes-index.json"; // relative to the temp home
+const CAP = 9_500; // injected-text cap, chars
+const MB = 1024 * 1024; // log rotation size, bytes
+const CANARY = "S4-CANARY";
+function notesFixture(h) {
+  const f = { proj: path.join(h.home, "demo"), repo: path.join(h.home, "demo-next", "repo"), wt: path.join(h.home, "demo-next", "wt", "land") };
+  fs.mkdirSync(path.join(f.repo, ".git", "worktrees", "land"), { recursive: true }); // checkout's common dir + the worktree's admin dir
+  fs.mkdirSync(path.join(f.proj, "docs", ".agent", "hidden-note"), { recursive: true });
+  h.write("demo/docs/.agent/.code-root", f.repo);
+  h.write("demo-next/repo/src/Canary.java", "class Canary {}");
+  h.write("demo-next/wt/land/.git", `gitdir: ${path.join(f.repo, ".git", "worktrees", "land").split(path.sep).join("/")}\n`);
+  h.write("demo-next/wt/land/src/Canary.java", "class Canary {}");
+  return f;
+}
+const notesRun = (h, file, cwd, event = "PostToolUse") => h.run(NOTES, [], { input: { session_id: SID, cwd, hook_event_name: event, tool_input: { file_path: file } } });
+const notesLog = (f) => rows(path.join(f.proj, "docs", ".agent", "hidden-note", ".hook-log"));
+
+test("notes-context: a code-root file and its worktree file both get the @code/ note; rows hit, with their checkouts", () => withHome((h) => {
+  const f = notesFixture(h);
+  h.write(INDEX, { "@code/src/Canary.java": { "Canary.run": `${CANARY}: the obvious change was tried and reverted` } });
+  const repoFile = path.join(f.repo, "src", "Canary.java"), wtFile = path.join(f.wt, "src", "Canary.java");
+  for (const file of [repoFile, wtFile]) {
+    const r = notesRun(h, file, f.proj);
+    assert.equal(r.rc, 0);
+    assert.match(r.out, new RegExp(CANARY));
+  }
+  assert.match(JSON.parse(notesRun(h, wtFile, f.proj, "PreToolUse").out).hookSpecificOutput.additionalContext, /read before changing it/);
+  const [a, b] = notesLog(f);
+  assert.deepEqual([a.outcome, b.outcome], ["hit", "hit"]);
+  assert.match(a.checkout, /demo-next\/repo$/);
+  assert.match(b.checkout, /demo-next\/wt\/land$/);
+  assert.deepEqual([a.file, a.session, a.event], [repoFile, SID, "PostToolUse"]);
+  assert.deepEqual(Object.keys(a), ["time", "session", "event", "file", "checkout", "outcome"]);
+}));
+
+test("notes-context: a project's own file keeps its project-relative key, with .code-root or without git; cwd missing -> the file's own project", () => withHome((h) => {
+  const f = notesFixture(h);
+  h.write(INDEX, { "src/Plain.java": { "Plain.run": `${CANARY}: project key` } });
+  const own = h.write("demo/src/Plain.java", "class Plain {}");
+  assert.match(notesRun(h, own, f.proj).out, new RegExp(CANARY));
+  assert.match(notesLog(f)[0].checkout, /demo$/);
+  h.write("plain/docs/.agent/hidden-note/.notes-index.json", { "src/P.py": { "P.f": `${CANARY}: plain` } });
+  const plain = h.write("plain/src/P.py", "def f():\n    pass\n");
+  assert.match(notesRun(h, plain, path.join(h.home, "plain")).out, /S4-CANARY: plain/);
+  const noCwd = h.run(NOTES, [], { input: { session_id: SID, hook_event_name: "PostToolUse", tool_input: { file_path: plain } } });
+  assert.match(noCwd.out, /S4-CANARY: plain/);
+}));
+
+test("notes-context: invalid index JSON -> no output, outcome error:index", () => withHome((h) => {
+  const f = notesFixture(h);
+  h.write(INDEX, "{not json");
+  const r = notesRun(h, path.join(f.repo, "src", "Canary.java"), f.proj);
+  assert.deepEqual([r.rc, r.out], [0, ""]);
+  assert.equal(notesLog(f)[0].outcome, "error:index");
+}));
+
+test("notes-context: an unannotated file -> no output, outcome no-notes", () => withHome((h) => {
+  const f = notesFixture(h);
+  h.write(INDEX, { "@code/src/Other.java": { "Other.run": CANARY } });
+  const r = notesRun(h, path.join(f.repo, "src", "Canary.java"), f.proj);
+  assert.deepEqual([r.rc, r.out], [0, ""]);
+  assert.equal(notesLog(f)[0].outcome, "no-notes");
+}));
+
+test("notes-context: past the 9,500-char cap the rest is listed as cut, and the row says truncated", () => withHome((h) => {
+  const f = notesFixture(h);
+  // 40 symbols x 400 chars: 16 000 chars, well past the cap
+  h.write(INDEX, { "@code/src/Canary.java": Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`Canary.m${i}`, `${CANARY} ${"x".repeat(400)}`])) });
+  const r = notesRun(h, path.join(f.repo, "src", "Canary.java"), f.proj);
+  const text = JSON.parse(r.out).hookSpecificOutput.additionalContext;
+  assert.ok(text.length <= CAP, String(text.length));
+  assert.match(text, /--- Canary\.m0\n/);
+  assert.doesNotMatch(text, /--- Canary\.m39\n/);
+  assert.match(text, /Not shown, over the 9500-char cap: .*Canary\.m39/);
+  assert.equal(notesLog(f)[0].outcome, "truncated");
+}));
+
+test("notes-context: no-index, unmapped (foreign checkout) and error:gitdir rows; none of them prints notes", () => withHome((h) => {
+  const f = notesFixture(h); // no index file yet
+  h.write("demo-next/wt/land/.git", "gitdir: /nonexistent/gitdir\n"); // the worktree's gitdir cannot be read
+  fs.mkdirSync(path.join(h.home, "other", ".git"), { recursive: true }); // a checkout that is neither the code root nor the project
+  const foreign = h.write("other/src/X.java", "class X {}");
+  const outs = [path.join(f.repo, "src", "Canary.java"), path.join(f.wt, "src", "Canary.java"), foreign].map((file) => notesRun(h, file, f.proj));
+  assert.deepEqual(outs.map((r) => [r.rc, r.out]), [[0, ""], [0, ""], [0, ""]]);
+  const log = notesLog(f);
+  assert.deepEqual(log.map((r) => r.outcome), ["no-index", "error:gitdir", "unmapped"]);
+  assert.deepEqual([log[1].checkout, log[2].checkout], [null, null]);
+}));
+
+test("notes-context: .hook-log rotates to .hook-log.1 at 1 MB; the new log holds only the new row", () => withHome((h) => {
+  const f = notesFixture(h);
+  const log = path.join(f.proj, "docs", ".agent", "hidden-note", ".hook-log");
+  fs.writeFileSync(log, `${"x".repeat(MB)}\n`);
+  assert.equal(notesRun(h, path.join(f.repo, "src", "Canary.java"), f.proj).rc, 0);
+  assert.equal(fs.statSync(`${log}.1`).size, MB + 1);
+  assert.deepEqual(notesLog(f).map((r) => r.outcome), ["no-index"]);
+}));
+
+test("notes-context: a failed log write keeps the notes in the output and reports through hook-errors", () => withHome((h) => {
+  const f = notesFixture(h);
+  h.write(INDEX, { "@code/src/Canary.java": { "Canary.run": CANARY } });
+  fs.mkdirSync(path.join(f.proj, "docs", ".agent", "hidden-note", ".hook-log")); // a directory where the log file goes
+  const r = notesRun(h, path.join(f.repo, "src", "Canary.java"), f.proj);
+  assert.equal(r.rc, 0);
+  assert.match(r.out, new RegExp(CANARY));
+  assert.match(r.err, /notes-context\.log hook:/);
+}));

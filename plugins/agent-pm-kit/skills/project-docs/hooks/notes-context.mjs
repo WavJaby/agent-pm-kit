@@ -6,56 +6,130 @@
 // notes are worth. The index is rebuilt by notes.py on every write, so it cannot go stale
 // relative to the stubs.
 //
-// Fail-safe: any error exits 0 with no output, which is indistinguishable from "no notes".
-// A broken hook must never block an edit.
+// Project = the session's (ev.cwd), else the file's own. A file of a code root's checkout (or a worktree of it) other
+// than the project's own checkout is keyed @code/<rel>; a project file keeps its project-relative key.
+// Each source file of a project with hidden-note/ appends one row to its .hook-log: outcome hit | no-notes | no-index |
+// unmapped | truncated | error:<where>. A failure never blocks an edit: it is logged, and the output stays empty.
 //
-// Importable: hiddenContext(files, event) for other agent adapters.
+// Importable: hiddenContext(files, event, cwd, session) for other agent adapters.
 // The stdin entry runs only when this file is the process entry point.
 
-import { readFileSync, existsSync, realpathSync } from "node:fs";
-import { dirname, relative, sep } from "node:path";
+import { appendFileSync, existsSync, readFileSync, realpathSync, renameSync, statSync } from "node:fs";
+import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { addContext } from "../../../hooks/sticky.mjs";
 import { hookError } from "../../../lib/hook-errors.mjs";
-import { docsPaths, projectRoot, SOURCE_SUFFIXES } from "../../../lib/paths.mjs";
+import { canonPath, codeKey, docsPaths, projectRoot, SOURCE_SUFFIXES } from "../../../lib/paths.mjs";
 
-// Notes section for one file; "" when it has none. Throws on a broken index: hiddenContext drops that file only.
-function section(file, event) {
-  if (!SOURCE_SUFFIXES.some((s) => file.endsWith(s))) return "";
-  const root = projectRoot(dirname(file));
-  if (!root) return "";
+const TEXT_CAP = 9_500; // injected text, chars; past it the cut symbols are listed and their files marked truncated
+const LOG_ROTATE = 1024 * 1024; // .hook-log -> .hook-log.1 at 1 MiB; one rotation kept
+const SEP = "\n\n";
 
-  const indexPath = docsPaths(root).notesIndex;
-  if (!existsSync(indexPath)) return "";
-  const index = JSON.parse(readFileSync(indexPath, "utf8"));
+// Project whose notes apply: the session's, else the file's own; null when neither holds one.
+const projectOf = (file, cwd) => (cwd && projectRoot(cwd)) || projectRoot(dirname(file)) || null;
 
-  const key = relative(root, file).split(sep).join("/");
-  const notes = index[key];
-  if (!notes) return "";
+const lede = (key, event) =>
+  event === "PreToolUse"
+    ? `Hidden notes for ${key} -- read before changing it; one may record why the obvious change was already tried and reverted.`
+    : `Hidden notes for ${key}.`;
 
-  const body = Object.entries(notes)
-    .map(([name, text]) => `--- ${name}\n${text.trim()}`)
-    .join("\n\n");
-
-  const lede =
-    event === "PreToolUse"
-      ? `Hidden notes for ${key} -- read before changing it; one may record why the obvious change was already tried and reverted.`
-      : `Hidden notes for ${key}.`;
-  return `${lede}\n\n${body}`;
+// Index key of file in project, and the checkout it sits in; {outcome} when it has none.
+function keyOf(project, file) {
+  const ck = codeKey(project, file);
+  if (typeof ck === "object") {
+    // the project's own checkout keeps project-relative keys; any other checkout of the code root (main or worktree) is @code/
+    return ck.checkout === canonPath(project) ? { key: ck.rel, checkout: ck.checkout } : { key: `@code/${ck.rel}`, checkout: ck.checkout };
+  }
+  if (ck === "unreadable-gitdir") return { outcome: "error:gitdir" };
+  // foreign | no-code-root: a file inside the project tree keeps its project-relative key; anywhere else it is not this project's
+  const rel = relative(project, file);
+  if (rel === "" || isAbsolute(rel) || rel.split(sep)[0] === "..") return { outcome: "unmapped" };
+  return { key: rel.split(sep).join("/"), checkout: canonPath(project) };
 }
 
-// Sections of the given files in order, joined by a blank line; "" when none. One file's failure drops only that file.
-export function hiddenContext(files, event) {
-  const out = [];
-  for (const file of files) {
-    try {
-      const s = section(file, event);
-      if (s) out.push(s);
-    } catch {
-      /* silent by design */
+// [symbol, text] pairs the index holds for key. Throws on an unreadable or malformed index (outcome error:index).
+function notesOf(indexPath, key) {
+  const index = JSON.parse(readFileSync(indexPath, "utf8"));
+  if (typeof index !== "object" || index === null || Array.isArray(index)) throw new TypeError("index is not an object");
+  const notes = index[key];
+  if (notes === undefined) return [];
+  if (typeof notes !== "object" || notes === null || Array.isArray(notes)) throw new TypeError(`notes of ${key} are not an object`);
+  return Object.entries(notes).map(([name, text]) => [name, text.trim()]); // a non-string text throws here too
+}
+
+// One file's outcome and notes: {file, project, key, checkout, outcome, entries}. null: not a source file, or no project above it.
+function record(file, cwd) {
+  if (!SOURCE_SUFFIXES.some((s) => file.endsWith(s))) return null;
+  const project = projectOf(file, cwd);
+  if (!project) return null;
+  const r = { file, project, key: null, checkout: null, outcome: null, entries: [] };
+  let m;
+  try {
+    m = keyOf(project, file);
+  } catch {
+    return { ...r, outcome: "error:codeKey" };
+  }
+  if (m.outcome) return { ...r, outcome: m.outcome };
+  Object.assign(r, { key: m.key, checkout: m.checkout });
+  const index = docsPaths(project).notesIndex;
+  if (!existsSync(index)) return { ...r, outcome: "no-index" };
+  try {
+    r.entries = notesOf(index, m.key);
+  } catch {
+    return { ...r, outcome: "error:index" };
+  }
+  return { ...r, outcome: r.entries.length ? "hit" : "no-notes" };
+}
+
+// Whole symbols in record order, the lede on each file's first. Keeps the longest prefix whose text plus cut list fits TEXT_CAP;
+// the cut symbols are listed after it and their files marked truncated. Body lengths come from prefix sums; the cut list is rebuilt per candidate, cheap for a file's few hundred notes.
+function pack(recs, event) {
+  const units = [];
+  for (const r of recs) {
+    r.entries.forEach(([name, text], i) => units.push({ r, name, label: `${r.key} ${name}`, text: `${i ? "" : lede(r.key, event) + SEP}--- ${name}\n${text}` }));
+  }
+  const at = [0]; // at[k]: length of the first k units joined by SEP
+  units.forEach((u, i) => at.push(at[i] + (i ? SEP.length : 0) + u.text.length));
+  for (let k = units.length; ; k--) {
+    const cut = units.slice(k);
+    const footer = cut.length ? `Not shown, over the ${TEXT_CAP}-char cap: ${cut.map((u) => u.label).join("; ")}` : "";
+    const total = at[k] + ((at[k] && footer) ? SEP.length : 0) + footer.length;
+    if (total <= TEXT_CAP || k === 0) {
+      const body = units.slice(0, k).map((u) => u.text).join(SEP);
+      return { text: [body, footer].filter(Boolean).join(SEP).slice(0, TEXT_CAP), cut };
     }
   }
-  return out.join("\n\n");
+}
+
+// One row per file: {time, session, event, file, checkout, outcome}. Only where the project keeps notes (hidden-note/ exists).
+function logOutcome(project, row) {
+  const dir = docsPaths(project).notes;
+  if (!existsSync(dir)) return;
+  const log = join(dir, ".hook-log");
+  try {
+    if (existsSync(log) && statSync(log).size >= LOG_ROTATE) renameSync(log, `${log}.1`);
+    appendFileSync(log, `${JSON.stringify(row)}\n`);
+  } catch (e) {
+    hookError("notes-context.log", e); // the hook output is unaffected
+  }
+}
+
+// Notes for the files, in order, within TEXT_CAP ("" when none). Each source file of a project logs one outcome row there.
+export function hiddenContext(files, event, cwd, session = null) {
+  const recs = [];
+  for (const file of files) {
+    try {
+      const r = record(file, cwd);
+      if (r) recs.push(r);
+    } catch (e) {
+      hookError("notes-context", e); // a bug, not a file state: one hook-errors row, the output is unaffected
+    }
+  }
+  const { text, cut } = pack(recs, event);
+  for (const u of cut) u.r.outcome = "truncated";
+  const time = new Date().toISOString();
+  for (const r of recs) logOutcome(r.project, { time, session: session ?? null, event: event ?? null, file: r.file, checkout: r.checkout, outcome: r.outcome });
+  return text;
 }
 
 // Direct entry only (Claude hook): stdin JSON -> one file -> one envelope. Importing runs nothing.
@@ -66,7 +140,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
     try {
       const ev = JSON.parse(raw);
       const file = ev?.tool_input?.file_path;
-      const text = file ? hiddenContext([file], ev.hook_event_name) : "";
+      const text = file ? hiddenContext([file], ev.hook_event_name, ev.cwd, ev.session_id) : "";
       if (text) addContext(ev.hook_event_name, text);
     } catch (e) {
       hookError("notes-context", e); // silent to the turn, logged
