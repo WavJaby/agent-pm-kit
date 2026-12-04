@@ -502,6 +502,93 @@ def docs_links_leg(tmp: Path) -> None:
     check("docs/.agent/.code-root points at a checkout elsewhere", f"deleted in {sha}" in out, out)
 
 
+def docs_graph_leg(tmp: Path) -> None:
+    """G gate: hierarchy by location, `parent:` override, link + citation + relation edges, bad edges -> findings (load still succeeds), around/path output."""
+    print("\ndocs_graph: nodes, edges, findings")
+    root = tmp / "graph-proj"
+    topic = root / "docs" / PRIVATE / "plan" / "topic"
+    (topic / "sub").mkdir(parents=True)
+    (root / "src").mkdir()
+    new_project(root)
+    (root / "src" / "a.c").write_text("int a;\n", encoding="utf-8")
+    run(["git", "add", "src", "pyproject.toml"], root, check=True)
+    run(["git", "commit", "-qm", "code"], root, check=True)
+    (root / "src" / "a.c").write_text("int a = 1;\n", encoding="utf-8")
+    run(["git", "commit", "-qam", "edit"], root, check=True)
+    first = run(["git", "rev-parse", "HEAD~1"], root).stdout.strip()
+    files = {
+        "README.md": "# Topic\n\nIndex.\n",
+        "a.md": f"---\nkind: plan\ncode_at: {first}\nrelations:\n  - {{type: extends, to: b.md}}\n  - type: blocks\n    to: sub/c.md\n---\n# A\n\n"
+                "See [b's S1](b.md#S1) and [b missing](b.md#S9), cites [a](src/a.c).\n",
+        "b.md": "# B\n\n## S1 First\n\ntext\n\n## S2 Second\n\nmore\n",
+        "d.md": "---\nrelations:\n  - {type: extends, to: nowhere.md}\n  - {type: Bad Type, to: a.md}\n  - just-a-string\n  - {type: parent, to: a.md}\n---\n# D\n",
+        "e.md": "---\nparent: f.md\n---\n# E\n",
+        "f.md": "---\nparent: e.md\n---\n# F\n",
+        "g.md": "---\nparent: missing.md\n---\n# G\n",
+        "sub/README.md": "# Sub\n",
+        "sub/c.md": "---\nparent: ../a.md\n---\n# C\n",
+        "sub/h.md": "# H\n\n`docs/.agent/plan/topic/b.md` mentioned.\n",
+    }
+    for name, text in files.items():
+        (topic / name).write_text(text, encoding="utf-8")
+
+    p = tool("docs_graph.py", "json", cwd=root)
+    try:
+        g = json.loads(p.stdout)
+    except ValueError:
+        check("docs_graph json loads despite bad edges", False, p.stdout + p.stderr)
+        return
+    check("docs_graph json loads despite bad edges", p.returncode == 0 and g.get("schema") == 1, p.stderr)
+    t = f"{PRIVATE}/plan/topic/"
+    edges = {(e["from"].removeprefix(t), e["to"].removeprefix(t), e["type"], e.get("rel")) for e in g["edges"]}
+    parent = {e["from"].removeprefix(t): (e["to"].removeprefix(t), e.get("source")) for e in g["edges"] if e["type"] == "parent"}
+    check("location: dir README parents its docs and the sub-dir README", parent.get("b.md") == ("README.md", "location")
+          and parent.get("sub/README.md") == ("README.md", "location") and parent.get("sub/h.md") == ("sub/README.md", "location"), str(parent))
+    check("frontmatter parent: overrides location", parent.get("sub/c.md") == ("a.md", "frontmatter"), str(parent))
+    check("link to a section id -> doc#ID edge", ("a.md", "b.md#S1", "link", None) in edges, str(edges))
+    check("backticked docs/ path -> mention edge", ("sub/h.md", "b.md", "mention", None) in edges, str(edges))
+    check("relations, both list forms -> relation edges", ("a.md", "b.md", "relation", "extends") in edges
+          and ("a.md", "sub/c.md", "relation", "blocks") in edges, str(edges))
+    cites = [e for e in g["edges"] if e["type"] == "cites"]
+    check("citation edge carries docs_links state", [(e["to"], e.get("state")) for e in cites] == [("src/a.c", "CHANGED")], str(cites))
+    found = "\n".join(g["findings"])
+    for what, needle in (("anchor missing", "no section S9"), ("relation target missing", "nowhere.md"), ("bad relation type", "Bad Type"),
+                         ("entry not a mapping", "just-a-string"), ("reserved relation type", "`parent` has its own field"),
+                         ("parent target missing", "missing.md"), ("parent cycle", "closes a cycle")):
+        check(f"bad edge -> finding: {what}", needle in found, found)
+    check("cycle: the dropped override falls back to location", parent.get("e.md") == ("README.md", "location")
+          and parent.get("f.md") == ("e.md", "frontmatter"), str(parent))
+    drift = tool("docs_drift.py", "--only", "graph", cwd=root)
+    check("docs_drift --only graph lists the same findings", f"=== graph: {len(g['findings'])} ===" in drift.stdout, drift.stdout + drift.stderr)
+
+    p = tool("docs_graph.py", "around", "plan/topic/a.md", cwd=root)
+    out = p.stdout.splitlines()
+    check("around: node, up, down, out/in edges, code status, one line each",
+          out[:2] == ["node plan/topic/a.md plan", "up plan/topic/README.md"] and "down plan/topic/sub/c.md" in out
+          and "1 out link plan/topic/b.md#S1 L11" in out and "1 out relation:extends plan/topic/b.md" in out
+          and any(ln.startswith("code CHANGED src/a.c L11") for ln in out), p.stdout + p.stderr)
+    p = tool("docs_graph.py", "around", "src/a.c", cwd=root)
+    check("around a code node: who cites it, with state", "code CHANGED plan/topic/a.md L11" in p.stdout, p.stdout + p.stderr)
+    p = tool("docs_graph.py", "around", f"docs/{PRIVATE}/plan/topic/b.md#S1", cwd=root)
+    check("around doc#Section: parent = its doc, inbound link", p.stdout.splitlines()[:2] == ["node plan/topic/b.md#S1 section", "up plan/topic/b.md"]
+          and "1 in link plan/topic/a.md L11" in p.stdout, p.stdout + p.stderr)
+    p = tool("docs_graph.py", "path", "plan/topic/sub/h.md", "src/a.c", cwd=root)
+    check("path: shortest edge path, either direction", p.stdout.splitlines() == [
+        "plan/topic/sub/h.md -mention-> plan/topic/b.md", "plan/topic/b.md <-link- plan/topic/a.md",
+        "plan/topic/a.md -cites-> src/a.c"], p.stdout + p.stderr)
+
+    data = tmp / "graph-front.json"
+    data.write_text(json.dumps({f"{t}g.md": {"kind": "plan", "one_line": "G", "parent": "a.md", "relations": [{"type": "blocks", "to": "b.md"}]}}), encoding="utf-8")
+    p = tool("docs_frontmatter.py", str(data), "--write", cwd=root)
+    g = json.loads(tool("docs_graph.py", "json", cwd=root).stdout)
+    edges = {(e["from"].removeprefix(t), e["to"].removeprefix(t), e["type"], e.get("rel")) for e in g["edges"]}
+    check("docs_frontmatter writes parent + relations the graph reads", p.returncode == 0 and ("g.md", "a.md", "parent", None) in edges
+          and ("g.md", "b.md", "relation", "blocks") in edges and not any(f.startswith(f"{t}g.md") for f in g["findings"]), p.stdout + p.stderr)
+    data.write_text(json.dumps({f"{t}g.md": {"kind": "plan", "one_line": "G", "relations": [{"type": "derived_from", "to": "b.md"}]}}), encoding="utf-8")
+    p = tool("docs_frontmatter.py", str(data), cwd=root)
+    check("docs_frontmatter refuses a relation type that has its own field", p.returncode != 0 and "derived_from" in p.stdout, p.stdout + p.stderr)
+
+
 def docs_drift_leak_leg(tmp: Path) -> None:
     """leak: a public doc citing docs/.agent/ by link, backticked path or private-only section id; never the reverse. visibility: the private half reachable by git."""
     print("\ndocs_drift: leak and visibility")
@@ -837,6 +924,7 @@ def main() -> int:
         docs_drift_archive_leg(tmp)
         docs_drift_orphan_leg(tmp)
         docs_links_leg(tmp)
+        docs_graph_leg(tmp)
         docs_drift_leak_leg(tmp)
         repo_root_leg(tmp)
         docs_readme_leg(tmp)

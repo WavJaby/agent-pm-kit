@@ -43,7 +43,7 @@ import sys
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from _project import CODE_ROOT as CODE_ROOT_REL, FRONTMATTER, Citation, code_citations, git, repo_root
+from _project import CODE_ROOT as CODE_ROOT_REL, FRONTMATTER, Citation, code_citations, frontmatter, git, repo_root
 from docs_drift import _docs
 
 ROOT = repo_root()
@@ -74,16 +74,15 @@ def code_root(flag: str | None) -> Path:
 
 # --- docs side ----------------------------------------------------------------------------
 
-def front(text: str) -> dict[str, str]:
-    m = FRONTMATTER.match(text.replace("\r\n", "\n"))
-    if not m:
-        return {}
-    return {k.strip(): v.strip() for k, _, v in (ln.partition(":") for ln in m.group(1).splitlines()) if _}
+def scalar(fields: dict, name: str) -> str:
+    """A scalar field; '' when absent or written as a list."""
+    value = fields.get(name, "")
+    return value if isinstance(value, str) else ""
 
 
 def live(text: str) -> bool:
-    f = front(text)
-    return f.get("kind") != "archive" and (f.get("status", "").split() or [""])[0].rstrip(",").lower() not in CLOSED_STATUS
+    f = frontmatter(text)
+    return scalar(f, "kind") != "archive" and (scalar(f, "status").split() or [""])[0].rstrip(",").lower() not in CLOSED_STATUS
 
 
 def label(path: Path) -> str:
@@ -242,7 +241,7 @@ def load(paths: list[Path]) -> dict[str, tuple[list[Citation], str | None]]:
     out = {}
     for p in paths:
         text = p.read_text(encoding="utf-8", errors="ignore")
-        out[label(p)] = (citations(p, text), front(text).get("code_at") or None)
+        out[label(p)] = (citations(p, text), scalar(frontmatter(text), "code_at") or None)
     return out
 
 

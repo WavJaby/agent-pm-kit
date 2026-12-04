@@ -32,12 +32,13 @@ The rest were added because they *do* decay, and storing them as prose is what l
 
 - `code_at` -- the code commit the body was last reviewed against; written by `docs_links.py affirm`, never typed. CHANGED = a cited path differs since it.
 
-Flat scalars only, and all optional. **The body must read correctly with the whole block
+Flat scalars except `relations`, and all optional. **The body must read correctly with the whole block
 stripped** -- frontmatter locates a document, it never explains one. Reasoning stays in prose.
 
-`part_of` is accepted but expected to be rare: the default parent is the `README.md` in the
-same directory, which is right for seven of the nine multi-file directories here. Write it only
-where that default is wrong.
+Graph fields (`docs_graph.py`): `parent` -- one doc path, written only where the location default is wrong (the default parent is the
+`README.md` of the doc's directory, or of the nearest directory above that has one). `relations` -- the one list field: typed edges
+to other docs, `[{"type": "extends", "to": "../x.md"}]` in the JSON map, written as `- {type: extends, to: ../x.md}` lines. Types are
+free lowercase words; `superseded_by` / `derived_from` / `parent` already have their own field and are refused as a type.
 
 Default: dry-run
 """
@@ -49,7 +50,7 @@ import json
 import sys
 from pathlib import Path
 
-from _project import repo_root
+from _project import RELATION_RESERVED as RESERVED, RELATION_TYPE, repo_root
 
 ROOT = repo_root()
 DOCS = ROOT / "docs"
@@ -77,7 +78,7 @@ KINDS = {
 STATUSES = {"live", "stale", "superseded", "unknown"}
 
 # Order is fixed so a diff of two files compares the same line to the same line.
-OPTIONAL = ("status", "measured", "derived_from", "superseded_by", "retires_when", "part_of", "code_at")
+OPTIONAL = ("status", "measured", "derived_from", "superseded_by", "retires_when", "parent", "code_at")
 
 
 def _split(text: str) -> tuple[str | None, str]:
@@ -92,7 +93,7 @@ def _split(text: str) -> tuple[str | None, str]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("data", help="JSON: {docs-relative path: {kind, one_line, part_of?}}")
+    parser.add_argument("data", help="JSON: {docs-relative path: {kind, one_line, parent?, relations?}}")
     parser.add_argument("--write", action="store_true", help="apply; default prints the plan")
     args = parser.parse_args()
 
@@ -118,7 +119,7 @@ def main() -> int:
             continue
         # This tool rewrites the whole block, so a mistyped field name is not ignored -- it is
         # deleted, silently, and the next reader sees a document that never had it. Refuse.
-        unknown = sorted(set(fields) - {"kind", "one_line", *OPTIONAL})
+        unknown = sorted(set(fields) - {"kind", "one_line", "relations", *OPTIONAL})
         if unknown:
             problems.append(f"{rel}: unknown field(s) {', '.join(unknown)} -- this tool rewrites "
                             f"the block, so an unrecognised name would be dropped, not kept")
@@ -130,6 +131,13 @@ def main() -> int:
         if status == "superseded" and not str(fields.get("superseded_by") or "").strip():
             problems.append(f"{rel}: status is superseded with no superseded_by -- a reader who "
                             f"remembers the finding must be given its successor, not nothing")
+            continue
+
+        relations = fields.get("relations") or []
+        bad = [r for r in relations if not (isinstance(r, dict) and set(r) == {"type", "to"} and RELATION_TYPE.fullmatch(str(r["type"]))
+                                             and str(r["to"]).strip() and r["type"] not in RESERVED)] if isinstance(relations, list) else [relations]
+        if bad:
+            problems.append(f"{rel}: relations entries {bad} -- each needs exactly a lowercase `type` (not {sorted(RESERVED)}) and a `to`")
             continue
 
         text = path.read_text(encoding="utf-8")
@@ -145,6 +153,8 @@ def main() -> int:
             value = str(fields.get(name) or "").strip()
             if value:
                 lines.append(f"{name}: {value}")
+        if relations:
+            lines += ["relations:", *(f"  - {{type: {r['type']}, to: {str(r['to']).strip()}}}" for r in relations)]
         planned.append((path, "---\n" + "\n".join(lines) + "\n---\n" + body))
         print(f"  {rel:58} {kind}" + ("   (replacing existing frontmatter)" if existing else ""))
 

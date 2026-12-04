@@ -1,0 +1,423 @@
+#!/usr/bin/env python
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["griffe>=1.0", "tree-sitter>=0.23,<0.26", "tree-sitter-java>=0.23"]
+# ///
+# Deps = docs_links.py's (citation states parse cited symbols through the same `_lang` backends).
+"""The docs as a graph: walk edges to get oriented instead of writing greps.
+
+Nodes (id = what NODE accepts):
+  doc      docs-relative path                  .agent/plan/x/README.md
+  section  doc#ID, a heading's section id       .agent/plan/x/README.md#S1
+  code     cited path, or path#Symbol           src/a.c, src/m.py#K.g
+
+Edges (from -> to):
+  link      doc -> doc / doc#ID   markdown link `[t](x.md)`, `[t](x.md#R2)`
+  mention   doc -> doc            backticked `dir/x.md` resolving as a path (no basename search)
+  cites     doc -> code           `docs_links` citation, with its state OK/CHANGED/GONE/MOVED/UNRESOLVED/LINE
+  relation  doc -> doc            frontmatter `relations:` entry {type, to}; also `superseded_by`, `derived_from` when they name a doc
+  parent    child -> parent       location: `<dir>/README.md` parents the docs of its dir and the READMEs of its sub-dirs (nearest
+                                  README above when a dir has none; never across the docs/.agent boundary); frontmatter `parent:` overrides;
+                                  a section's parent = its doc, `path#Symbol`'s = `path`
+
+Tolerant: a bad edge (relation or parent target missing, malformed relations entry, link anchor that is a section id the target lacks,
+parent cycle) is a finding (`docs_drift.py --only graph`), never a refused load; the edge is dropped (a bad `parent:` falls back to location).
+A link to a missing doc is `docs_drift`'s `dangling`, not repeated here.
+
+around NODE [--depth N]: one line each --
+  node <id> <kind> <status>       up <parent> (chain, nearest first)       down <child>
+  <d> out|in <type>[:<rel>] <other> [L<line>]          d = hops (1 unless --depth > 1); `via <id>` when d > 1
+  code <STATE> <path#Symbol> [detail]                  for a doc: its citations; for a code node: who cites it
+Ids are printed without the leading `.agent/` where that is unambiguous; NODE accepts either form.
+
+json: {"schema": 1, "nodes": [{id, type, title?, kind?, status?, one_line?, doc?, line?, end?}],
+       "edges": [{from, to, type, line?, rel?, state?, detail?, source?}], "findings": [str]}
+  parent edges carry source = location | frontmatter | section | file; cites edges carry state + detail (docs_links.Row.detail).
+
+path A B: shortest path over all edges, either direction; prints `A -type-> B` / `A <-type- B` steps.
+
+Reads: docs/, git history of the code root (citation states)
+Default: read-only
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import posixpath
+import re
+import sys
+from collections import defaultdict, deque
+from pathlib import Path
+
+from _project import (
+    HEADING_DECOR,
+    HEADING_HASHES,
+    FIELD_RELATIONS,
+    MD_MENTION,
+    PRIVATE,
+    RELATION_RESERVED as RESERVED,
+    RELATION_TYPE,
+    SECTION_ID_BODY,
+    SECTION_ID_END,
+    frontmatter,
+    prose,
+)
+from docs_drift import _docs
+from docs_index import resolve as resolve_doc
+from docs_links import DOCS, ROOT, Row, citations, code_root, load, resolve, scalar
+
+SCHEMA = 1
+SECTION = re.compile(rf"^({HEADING_HASHES}){HEADING_DECOR}({SECTION_ID_BODY}){SECTION_ID_END}")
+HEADING = re.compile(r"^(#{1,6})\s")
+FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+DOC_LINK = re.compile(r"(?<!!)\[[^\]\n]*\]\(([^)\s#]+\.md)(?:#([^)\s]*))?\)")
+SECTION_ANCHOR = re.compile(rf"{SECTION_ID_BODY}")
+
+
+def _rel(path: Path) -> str:
+    return path.relative_to(DOCS).as_posix()
+
+
+def _sections(lines: list[str]) -> list[tuple[str, int, int, int]]:
+    """(id, level, first line, last line) per id-bearing heading; a section ends before the next heading of its level or higher."""
+    heads: list[tuple[int, int, str | None]] = []  # (line, level, id or None)
+    fenced = False
+    for no, line in enumerate(lines, 1):
+        if FENCE.match(line):
+            fenced = not fenced
+            continue
+        if fenced:
+            continue
+        h = HEADING.match(line)
+        if h:
+            m = SECTION.match(line)
+            heads.append((no, len(h.group(1)), m.group(2) if m else None))
+    out = []
+    for i, (no, level, sid) in enumerate(heads):
+        if sid is None:
+            continue
+        end = next((n - 1 for n, lv, _ in heads[i + 1:] if lv <= level), len(lines))
+        out.append((sid, level, no, end))
+    return out
+
+
+def _location_parent(doc: str, known: set[str]) -> str | None:
+    """Nearest README.md at or above the doc's directory (above it, for a README itself); never across the docs/.agent boundary."""
+    d = posixpath.dirname(doc)
+    if posixpath.basename(doc) == "README.md":
+        if not d:
+            return None
+        d = posixpath.dirname(d)
+    while True:
+        cand = posixpath.join(d, "README.md") if d else "README.md"
+        if cand != doc and cand in known:
+            return cand
+        if not d or d == PRIVATE:
+            return None
+        d = posixpath.dirname(d)
+
+
+def _target(here: str, name: str, known: set[str]) -> str | None:
+    """A doc reference written in `here` (link-relative, docs-relative or `docs/`-prefixed) -> doc id, or a bare `<value>.md` basename when unique."""
+    found = resolve_doc(here, name, known)
+    if found or "/" in name:
+        return found
+    hits = [k for k in known if posixpath.basename(k) == (name if name.endswith(".md") else name + ".md")]
+    return hits[0] if len(hits) == 1 else None
+
+
+class Graph:
+    def __init__(self) -> None:
+        self.nodes: dict[str, dict] = {}
+        self.edges: list[dict] = []
+        self.findings: list[str] = []
+
+    def node(self, nid: str, ntype: str, **attrs) -> dict:
+        n = self.nodes.setdefault(nid, {"id": nid, "type": ntype})
+        n.update({k: v for k, v in attrs.items() if v not in (None, "")})
+        return n
+
+    def edge(self, a: str, b: str, etype: str, **attrs) -> None:
+        self.edges.append({"from": a, "to": b, "type": etype, **{k: v for k, v in attrs.items() if v not in (None, "", {})}})
+
+    def as_json(self) -> dict:
+        return {"schema": SCHEMA, "nodes": sorted(self.nodes.values(), key=lambda n: n["id"]), "edges": self.edges, "findings": self.findings}
+
+
+def build(states: bool = True, code_flag: str | None = None) -> Graph:
+    """The whole graph. states=False skips the git resolution of citations (no `state` on cites edges): the drift check needs only findings."""
+    g = Graph()
+    paths = _docs()
+    known = {_rel(p) for p in paths}
+    texts = {_rel(p): p.read_text(encoding="utf-8", errors="ignore") for p in paths}
+    overrides: dict[str, tuple[str, str]] = {}  # doc -> (parent target, as written)
+
+    for doc, text in sorted(texts.items()):
+        fields = frontmatter(text)
+        lines = text.replace("\r\n", "\n").split("\n")
+        title = next((ln[2:].strip() for ln in lines[:30] if ln.startswith("# ")), None)
+        g.node(doc, "doc", title=title, kind=scalar(fields, "kind"), status=scalar(fields, "status"), one_line=scalar(fields, "one_line"))
+        for sid, _level, first, last in _sections(lines):
+            if f"{doc}#{sid}" in g.nodes:
+                continue  # duplicate id: docs_drift's duplicate-id; the first one is the anchor
+            g.node(f"{doc}#{sid}", "section", doc=doc, line=first, end=last)
+            g.edge(f"{doc}#{sid}", doc, "parent", source="section")
+
+    for doc, text in sorted(texts.items()):
+        fields = frontmatter(text)
+        body = prose(text.replace("\r\n", "\n"))
+        for no, line in enumerate(body.split("\n"), 1):
+            for m in DOC_LINK.finditer(line):
+                target = resolve_doc(doc, m.group(1), known)
+                if target is None:
+                    continue  # missing doc -> `dangling`; outside the corpus -> not a node
+                anchor = m.group(2) or ""
+                if SECTION_ANCHOR.fullmatch(anchor):
+                    if f"{target}#{anchor}" not in g.nodes:
+                        g.findings.append(f"{doc}:{no}: link to `{target}#{anchor}`: no section {anchor} there")
+                        g.edge(doc, target, "link", line=no)
+                        continue
+                    g.edge(doc, f"{target}#{anchor}", "link", line=no)
+                else:
+                    g.edge(doc, target, "link", line=no)
+        for no, line in enumerate(text.split("\n"), 1):
+            for name in MD_MENTION.findall(line):
+                if "/" in name:
+                    target = resolve_doc(doc, name, known)
+                    if target and target != doc:
+                        g.edge(doc, target, "mention", line=no)
+
+        for name in FIELD_RELATIONS:
+            value = scalar(fields, name)
+            target = _target(doc, value.split()[0], known) if value else None
+            if target and target != doc:
+                g.edge(doc, target, "relation", rel=name)
+        rels = fields.get("relations")
+        if rels is not None and not isinstance(rels, list):
+            g.findings.append(f"{doc}: relations: must be a list of {{type, to}}, got `{rels}`")
+            rels = []
+        for entry in rels or []:
+            if not (isinstance(entry, dict) and set(entry) == {"type", "to"} and RELATION_TYPE.fullmatch(entry["type"]) and entry["to"]):
+                g.findings.append(f"{doc}: relations entry `{entry}`: needs exactly `type` (lowercase word) and `to`")
+                continue
+            if entry["type"] in RESERVED:
+                g.findings.append(f"{doc}: relations type `{entry['type']}` has its own field or edge; write it there")
+                continue
+            to, _, anchor = entry["to"].partition("#")
+            target = resolve_doc(doc, to, known)
+            if target is None:
+                g.findings.append(f"{doc}: relation {entry['type']} -> `{entry['to']}`: no such doc")
+                continue
+            g.edge(doc, f"{target}#{anchor}" if anchor else target, "relation", rel=entry["type"])
+
+        parent = scalar(fields, "parent")
+        if parent:
+            target = resolve_doc(doc, parent, known)
+            if target is None or target == doc:
+                g.findings.append(f"{doc}: parent `{parent}`: no such doc" if target is None else f"{doc}: parent is itself")
+            else:
+                overrides[doc] = (target, parent)
+        elif "parent" in fields:
+            g.findings.append(f"{doc}: parent: must be one doc path")
+
+    # Hierarchy: location, overrides on top; an override that closes a cycle is dropped (finding) and that doc falls back to location.
+    location = {d: _location_parent(d, known) for d in known}
+    while True:
+        parents = {d: (overrides[d][0] if d in overrides else location[d]) for d in known}
+        cycle = None
+        for start in sorted(known):
+            seen: list[str] = []
+            cur: str | None = start
+            while cur is not None and cur not in seen:
+                seen.append(cur)
+                cur = parents[cur]
+            if cur is not None:
+                cycle = seen[seen.index(cur):]
+                break
+        if cycle is None:
+            break
+        drop = min(d for d in cycle if d in overrides)  # location parents only go up: every cycle holds an override
+        g.findings.append(f"{drop}: parent `{overrides[drop][1]}` closes a cycle ({' -> '.join([*cycle, cycle[0]])}); location parent used")
+        del overrides[drop]
+    for d in sorted(known):
+        if parents[d]:
+            g.edge(d, parents[d], "parent", source="frontmatter" if d in overrides else "location")
+
+    # Code: citations as edges, state per citing doc (each doc has its own code_at).
+    code = code_root(code_flag)
+    if states and code.is_dir():
+        rows = resolve(code, load(paths))
+    else:  # no states: every citation, unjudged
+        rows = [Row(doc, c.path, c.symbol, c.form, c.line, state=None) for doc, text in texts.items() for c in citations(DOCS / doc, text)]
+    for r in rows:
+        if r.doc not in g.nodes:
+            continue
+        g.node(r.path, "code")
+        target = r.path
+        if r.symbol:
+            target = f"{r.path}#{r.symbol}"
+            if target not in g.nodes:
+                g.node(target, "code")
+                g.edge(target, r.path, "parent", source="file")
+        g.edge(r.doc, target, "cites", line=r.line, state=r.state, detail=r.detail)
+    return g
+
+
+# --- queries ------------------------------------------------------------------------------
+
+def find(g: Graph, name: str) -> str:
+    """NODE argument -> node id: id as printed (with or without `.agent/`), `docs/`-prefixed, a file path, or `doc#Section`."""
+    head, sep, frag = name.partition("#") if ".md#" in name else (name, "", "")
+    cands = [head, head.removeprefix("docs/"), f"{PRIVATE}/{head.removeprefix('docs/')}"]
+    p = Path(head)
+    if p.exists():
+        try:
+            cands.append(_rel(p.resolve()))
+        except ValueError:
+            pass
+        try:
+            cands.append(p.resolve().relative_to(ROOT).as_posix())
+        except ValueError:
+            pass
+    for c in cands:
+        nid = f"{c}{sep}{frag}"
+        if nid in g.nodes:
+            return nid
+    raise SystemExit(f"no node `{name}` (a doc path, doc#Section, or a cited code path)")
+
+
+def short(g: Graph, nid: str) -> str:
+    """`.agent/x` -> `x` when no public node has that id."""
+    if nid.startswith(PRIVATE + "/"):
+        bare = nid[len(PRIVATE) + 1:]
+        if bare not in g.nodes:
+            return bare
+    return nid
+
+
+def _index(g: Graph) -> tuple[dict[str, list[dict]], dict[str, list[dict]]]:
+    out, inc = defaultdict(list), defaultdict(list)
+    for e in g.edges:
+        out[e["from"]].append(e)
+        inc[e["to"]].append(e)
+    return out, inc
+
+
+def _state_tail(e: dict) -> str:
+    d = e.get("detail") or {}
+    tail = {"GONE": lambda: f"deleted {d.get('sha')}", "MOVED": lambda: f"-> {d.get('new')} {d.get('sha')}",
+            "CHANGED": lambda: f"since {str(d.get('since'))[:10]}"}.get(e.get("state") or "", lambda: d.get("reason", ""))()
+    return f" {tail}" if tail else ""
+
+
+def _edges_of(g: Graph, nid: str, out: dict, inc: dict) -> tuple[list[dict], list[dict]]:
+    """(outgoing, incoming) non-hierarchy edges; a section's outgoing = its doc's edges written inside its line span."""
+    node = g.nodes[nid]
+    if node["type"] == "section":
+        o = [e for e in out[node["doc"]] if e["type"] != "parent" and node["line"] <= e.get("line", 0) <= node["end"]]
+    else:
+        o = [e for e in out[nid] if e["type"] != "parent"]
+    return o, [e for e in inc[nid] if e["type"] != "parent"]
+
+
+def around(g: Graph, nid: str, depth: int) -> list[str]:
+    out, inc = _index(g)
+    s = lambda x: short(g, x)  # noqa: E731
+    n = g.nodes[nid]
+    lines = [" ".join(x for x in ("node", s(nid), n.get("kind", "" if n["type"] == "doc" else n["type"]), n.get("status", "")) if x)]
+    if n.get("one_line"):
+        lines[0] += f" -- {n['one_line']}"
+    parent_of = {e["from"]: e["to"] for e in g.edges if e["type"] == "parent"}
+    cur, seen = parent_of.get(nid), {nid}
+    while cur and cur not in seen:
+        seen.add(cur)
+        lines.append(f"up {s(cur)}")
+        cur = parent_of.get(cur)
+    lines += [f"down {s(e['from'])}" for e in sorted(inc[nid], key=lambda e: e["from"]) if e["type"] == "parent"]
+
+    printed: set[tuple] = set()
+    frontier, visited = [nid], {nid}
+    for d in range(1, depth + 1):
+        nxt = []
+        for here in frontier:
+            o, i = _edges_of(g, here, out, inc)
+            for direction, edges in (("out", o), ("in", i)):
+                for e in edges:
+                    other = e["to"] if direction == "out" else e["from"]
+                    at = f" L{e['line']}" if e.get("line") else ""
+                    if e["type"] == "cites" and here == nid:  # the node's own code status; a doc cited from code nowhere
+                        if ("code", other) not in printed:
+                            printed.add(("code", other))
+                            lines.append(f"code {e.get('state') or '?'} {s(other)}{at}{_state_tail(e)}")
+                        continue
+                    kind = e["type"] + (f":{e['rel']}" if e.get("rel") else "")
+                    key = (direction, kind, other)
+                    if key in printed or other == nid:
+                        continue
+                    printed.add(key)
+                    via = f" via {s(here)}" if d > 1 else ""
+                    lines.append(f"{d} {direction} {kind} {s(other)}{at}{via}")
+                    if other not in visited:
+                        visited.add(other)
+                        nxt.append(other)
+        frontier = nxt
+    return lines
+
+
+def path(g: Graph, a: str, b: str) -> list[str] | None:
+    adj: dict[str, list[tuple[str, dict, bool]]] = defaultdict(list)
+    for e in g.edges:
+        adj[e["from"]].append((e["to"], e, True))
+        adj[e["to"]].append((e["from"], e, False))
+    prev: dict[str, tuple[str, dict, bool] | None] = {a: None}
+    queue = deque([a])
+    while queue:
+        cur = queue.popleft()
+        if cur == b:
+            break
+        for other, e, forward in adj[cur]:
+            if other not in prev:
+                prev[other] = (cur, e, forward)
+                queue.append(other)
+    if b not in prev:
+        return None
+    steps, cur = [], b
+    while prev[cur] is not None:
+        frm, e, forward = prev[cur]  # type: ignore[misc]
+        kind = e["type"] + (f":{e['rel']}" if e.get("rel") else "")
+        steps.append(f"{short(g, frm)} -{kind}-> {short(g, cur)}" if forward else f"{short(g, frm)} <-{kind}- {short(g, cur)}")
+        cur = frm
+    return steps[::-1] or [short(g, a)]
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--code-root", metavar="DIR", help="code checkout the docs cite (default: as docs_links.py)")
+    sub = parser.add_subparsers(dest="command", required=True)
+    a = sub.add_parser("around", help="a node's parent chain, children, neighbours and code status, one line each")
+    a.add_argument("node", help="doc path, doc#Section, or cited code path")
+    a.add_argument("--depth", type=int, default=1, help="hops of neighbours (default: %(default)s)")
+    sub.add_parser("json", help="the whole graph as JSON (schema in the description)")
+    p = sub.add_parser("path", help="shortest edge path between two nodes, either direction")
+    p.add_argument("a")
+    p.add_argument("b")
+    args = parser.parse_args()
+
+    g = build(code_flag=args.code_root)
+    if args.command == "json":
+        print(json.dumps(g.as_json(), indent=1, ensure_ascii=False))
+        return 0
+    if args.command == "around":
+        print("\n".join(around(g, find(g, args.node), max(1, args.depth))))
+        return 0
+    steps = path(g, find(g, args.a), find(g, args.b))
+    if steps is None:
+        print("no path")
+        return 1
+    print("\n".join(steps))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
