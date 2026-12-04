@@ -229,6 +229,6 @@ The skill's own tools count as tools (`docs_drift.py --source-root` is legitimat
 
 Source comments are for the human engineer. Everything written for *you* -- experiment data, measurements, traps, "tried it, reverted it, here is why" -- goes in a parallel tree of annotated, signatures-only stubs under `docs/.agent/hidden-note/` (`.pyi` with docstrings for Python, a `.java` skeleton with Javadoc for Java). The read hook injects a file's notes before an `Edit`/`Write` and after a `Read`.
 
-Interim, until the project's language has a hidden-notes backend (Rust and WSL do not yet, 2026-11-24): a trap may sit in the tool's docstring instead. Move it to a hidden note once the backend works, and delete the docstring copy in the same change.
+Interim, until the project's language has a hidden-notes backend (Rust and WSL do not yet; exception accepted by the manager 2026-12-04 until that backend lands): a trap may sit in the tool's docstring instead. Move it to a hidden note once the backend works, and delete the docstring copy in the same change.
 
 [references/hidden-notes.md](references/hidden-notes.md): which tree a fact belongs in, how to write a note (`@@`, `@@replace`, `@@drop`, `@@move`, `@@ok`), the three ways in, the commit gate that keeps notes out of the repository, how to act on a `STALE` / `LOST` / `STRANDED` / `ORPHAN` report from the Stop hook, and what a new language backend has to provide.
