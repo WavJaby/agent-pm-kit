@@ -12,7 +12,10 @@ will eventually not be.
 
 from __future__ import annotations
 
+import bisect
 import re
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
 # --- docs layout: visibility = location ----------------------------------------------------
@@ -32,6 +35,8 @@ DRIFT_STATE = f"{PRIVATE}/.drift-state"
 INDEX = f"{PRIVATE}/.index.json"
 EXTERNAL_ROOTS = f"{PRIVATE}/.external-roots"
 DENYLIST = f"{PRIVATE}/.public-denylist"
+# Python-only (no hook reads it, so not in lib/paths.mjs DOCS_TABLE): the code checkout this corpus cites, when it is not ROOT (docs on the host, checkout in WSL).
+CODE_ROOT = f"{PRIVATE}/.code-root"
 # Not documents: a paper's own LaTeX, machine output and the hidden-notes stub tree live under docs/
 # and none is prose anyone maintains here. Prefixes, so `reports/x` and `.agent/hidden-note/x` both match.
 UNMANAGED = ("reports", NOTES)
@@ -80,6 +85,17 @@ def repo_root() -> Path:
             + f"\n`mkdir -p docs/{PRIVATE}` at the project root opts in -- that dir is the marker."
         )
     return root
+
+
+def git(root: Path, *args: str, stdin: str | None = None) -> str | None:
+    """stdout of `git -C root ...` (literal pathspecs, unquoted paths); None when git is absent, root is no work tree, or the command fails."""
+    import subprocess
+    try:
+        done = subprocess.run(["git", "-C", str(root), "-c", "core.quotePath=false", "--literal-pathspecs", *args],
+                              input=stdin, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    return done.stdout if done.returncode == 0 else None
 
 
 def package_root(repo: Path) -> Path:
@@ -228,3 +244,63 @@ def private_refs(text: str, rel: str, private_ids: frozenset[str] | set[str] = f
             out.append((no, local if is_private(local) else name))
         out += [(no, i) for i in _SECTION_CITE.findall(line) if i in private_ids]
     return out
+
+
+# --- code citations: doc -> code ----------------------------------------------------------
+# Two forms, one result type. A link `[label](path)` / `[label](path#Symbol)` is a declared citation: path code-root-relative
+# POSIX, fragment = qualified name inside the file (a symbol key survives edits elsewhere in the file). A line fragment
+# (`path#12`, `path#12-20`) is refused: one inserted line shifts every later one. A backticked path with a `/` (`src/a.c`,
+# `src/a.c:12`, `src/a.c#Sym`, `src/kb.c/.h` = both files) is a mention: a guess that it names code, so an absent path never
+# in history is silent for it. `.md` targets, URLs, anchors, `..` and absolute paths are never citations.
+_FENCE = re.compile(r"^( {0,3})(`{3,}|~{3,}).*?^\1\2[`~]*[ \t]*$", re.M | re.S)
+_CODE_SPAN = re.compile(r"(`+)(?!`).+?(?<!`)\1", re.S)
+_CITE_LINK = re.compile(r"(?<!!)\[([^\]\n]+)\]\(([^)\s]+)\)")
+_LINE_FRAGMENT = re.compile(r"[1-9]\d*(?:-[1-9]\d*)?")
+_SYMBOL = r"[A-Za-z_$][\w$.]*"
+_CITE_MENTION = re.compile(rf"`(?:\./)?([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+)(?:#({_SYMBOL})|:[^`]*)?`")
+_SIBLING_EXT = re.compile(r"^(.+?)(\.[A-Za-z0-9]+)((?:/\.[A-Za-z0-9]+)+)$")
+
+
+@dataclass(frozen=True)
+class Citation:
+    path: str  # code-root-relative POSIX
+    symbol: str | None  # None = whole file
+    form: str  # link | mention
+    line: int  # 1-based line in the doc
+    refused: bool = False  # line-number fragment
+
+
+def _citable(path: str) -> bool:
+    parts = path.split("/")
+    return (bool(path) and "\\" not in path and ":" not in path and not path.startswith("/") and ".." not in parts
+            and "." not in parts and not path.endswith(".md") and "" not in parts)
+
+
+def code_citations(text: str, local: Callable[[str], bool] = lambda _p: False) -> list[Citation]:
+    """Every code citation in a doc, first occurrence per (path, symbol, form). `local(target)`: True when a link target is a corpus file next to the doc -> not code."""
+    def blank(m: re.Match[str]) -> str:
+        return re.sub(r"[^\n]", " ", m.group(0))
+
+    prose = _CODE_SPAN.sub(blank, _FENCE.sub(blank, text))
+    starts = [0, *(i + 1 for i, c in enumerate(text) if c == "\n")]
+
+    def line_of(offset: int) -> int:
+        return bisect.bisect_right(starts, offset)
+
+    out: dict[tuple[str, str | None, str], Citation] = {}
+    for m in _CITE_LINK.finditer(prose):
+        url = text[m.start(2):m.end(2)]
+        if "://" in url or url.startswith(("#", "mailto:")):
+            continue
+        path, _, fragment = url.partition("#")
+        if not _citable(path) or local(path):
+            continue
+        refused = bool(_LINE_FRAGMENT.fullmatch(fragment))
+        out.setdefault((path, fragment or None, "link"), Citation(path, fragment or None, "link", line_of(m.start()), refused))
+    for m in _CITE_MENTION.finditer(text):
+        name, symbol = m.group(1), m.group(2)
+        sib = _SIBLING_EXT.match(name)
+        for path in ([sib.group(1) + ext for ext in (sib.group(2), *sib.group(3).split("/")[1:])] if sib else [name]):
+            if _citable(path):
+                out.setdefault((path, symbol, "mention"), Citation(path, symbol, "mention", line_of(m.start())))
+    return list(out.values())
