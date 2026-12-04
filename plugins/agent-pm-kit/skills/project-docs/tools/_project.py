@@ -13,11 +13,14 @@ will eventually not be.
 from __future__ import annotations
 
 import bisect
+import os
 import re
 import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+
+from _lang import source_suffixes  # light at import: the backends load on first call
 
 # --- docs layout: visibility = location ----------------------------------------------------
 # docs/ is the tracked public half; docs/.agent/ is the gitignored private corpus, its own local
@@ -36,7 +39,7 @@ DRIFT_STATE = f"{PRIVATE}/.drift-state"
 INDEX = f"{PRIVATE}/.index.json"
 EXTERNAL_ROOTS = f"{PRIVATE}/.external-roots"
 DENYLIST = f"{PRIVATE}/.public-denylist"
-# Python-only (no hook reads it, so not in lib/paths.mjs DOCS_TABLE): the code checkout this corpus cites, when it is not ROOT (docs on the host, checkout in WSL).
+# The code checkout this corpus cites when it is not the project root (docs on the host, checkout in WSL). Read by code_root and code_key; lib/paths.mjs DOCS_TABLE.CODE_ROOT is the same name.
 CODE_ROOT = f"{PRIVATE}/.code-root"
 # Not documents: a paper's own LaTeX, machine output and the hidden-notes stub tree live under docs/
 # and none is prose anyone maintains here. Prefixes, so `reports/x` and `.agent/hidden-note/x` both match.
@@ -203,6 +206,154 @@ def code_files(repo: Path, *, suffixes: tuple[str, ...] = (".py",), skip_dunder_
              if p.suffix in suffixes and not (skip_dunder_init and p.name == "__init__.py")
              and _kept(p.relative_to(repo).parts[:-1]) and p.is_file()}  # is_file: --cached still lists a file deleted in the work tree
     return sorted(found)
+
+
+# --- code root: which checkout a source file belongs to -----------------------------------------
+# code_key(project, file) -> {"checkout", "rel"} for a file in the project's code root or a worktree of it (rel: relative to its checkout); else a reason:
+# "not-a-source" | "no-code-root" | "unreadable-gitdir" | "foreign". JS twin: codeKey in lib/paths.mjs; test_parity.py holds both equal. Same rules as canonPath there.
+_WSL_HOST = re.compile(r"wsl(?:\.localhost|\$)$", re.IGNORECASE)
+_DISTRO = re.compile(r"//wsl\.localhost/[^/]+")
+_ABS = re.compile(r"(?:[A-Za-z]:)?[\\/]")
+_DRIVE = re.compile(r"[A-Za-z]:(?:/|$)")
+_ROOT = re.compile(r"/|[A-Z]:/|//[^/]+(?:/[^/]+)?")  # a canonical root, fullmatch
+
+
+def _segs(parts: list[str], rooted: bool) -> list[str]:
+    """`.` and empty dropped; `..` climbs only inside the path: a rooted path stops at its root, a relative one keeps leading `..`."""
+    out: list[str] = []
+    for x in parts:
+        if x in ("", "."):
+            continue
+        if x != "..":
+            out.append(x)
+        elif out and out[-1] != "..":
+            out.pop()
+        elif not rooted:
+            out.append("..")
+    return out
+
+
+def canon_path(p: str | os.PathLike) -> str:
+    """Comparison key: forward slashes, no `.`/`..`/empty segments; UNC host lower-cased, wsl$ = wsl.localhost, WSL distro lower-cased, rest case-sensitive; drive letter upper-cased."""
+    s = os.fspath(p).replace("\\", "/")
+    if s.startswith("//"):
+        parts = s[2:].split("/")
+        host = parts[0]
+        share = parts[1] if len(parts) > 1 else ""
+        wsl = _WSL_HOST.match(host) is not None
+        head = "//" + ("wsl.localhost" if wsl else host.lower())
+        if share:
+            head += "/" + (share.lower() if wsl else share)
+        out = _segs(parts[2:], rooted=True)
+        return head + "/" + "/".join(out) if out else head
+    if _DRIVE.match(s):
+        return s[0].upper() + ":/" + "/".join(_segs(s[2:].split("/"), rooted=True))
+    if s.startswith("/"):
+        return "/" + "/".join(_segs(s[1:].split("/"), rooted=True))
+    return "/".join(_segs(s.split("/"), rooted=False))
+
+
+def _absolute(base: str, p: str) -> str:
+    return p if _ABS.match(p) else f"{base}/{p}"
+
+
+def _child(d: str, name: str) -> str:
+    return d + name if d.endswith("/") else f"{d}/{name}"
+
+
+def _parent(c: str) -> str | None:
+    """Parent of a canonical dir; None at its root."""
+    if _ROOT.fullmatch(c):
+        return None
+    p = c[: c.rfind("/")]
+    if p == "":
+        return "/"
+    if re.fullmatch(r"[A-Z]:", p):
+        return p + "/"
+    return p
+
+
+def gitdir_target(raw: str, d: str) -> str | None:
+    """The gitdir a .git file names, canonical, from its checkout dir d (canonical). POSIX: as is in a native checkout, under the distro in a WSL checkout; else None (cannot map)."""
+    s = raw.replace("\\", "/")
+    if s.startswith("//") or re.match(r"[A-Za-z]:/", s):
+        return canon_path(s)
+    if s.startswith("/"):
+        distro = _DISTRO.match(d)
+        if distro:
+            return canon_path(distro.group(0) + s)
+        return canon_path(s) if d.startswith("/") and not d.startswith("//") else None
+    return canon_path(f"{d}/{s}")
+
+
+def _common_dir(d: str) -> str | None:
+    """Canonical git common dir of the checkout at d: its .git dir, or the gitdir a .git file names reduced to the common dir above worktrees/<name>.
+    None: missing, unreadable, no gitdir line, or not a dir."""
+    dotgit = _child(d, ".git")
+    if os.path.isdir(dotgit):
+        return canon_path(dotgit)
+    try:
+        with open(dotgit, encoding="utf-8") as f:
+            text = f.read()
+    except OSError:
+        return None
+    m = re.search(r"^gitdir:[ \t]*(.*?)[ \t\r]*$", text, re.M)
+    target = gitdir_target(m.group(1), d) if m and m.group(1) else None
+    if target is None or not os.path.isdir(target):
+        return None
+    up = _parent(target)
+    return _parent(up) if up is not None and up.rsplit("/", 1)[-1] == "worktrees" else target
+
+
+def _nearest_checkout(f: str) -> str | None:
+    """Nearest dir at or above f's dir that holds .git (dir or file); None when none. The walk stops there: an unreadable .git is the answer."""
+    d = _parent(f)
+    while d is not None:
+        if os.path.exists(_child(d, ".git")):
+            return d
+        d = _parent(d)
+    return None
+
+
+def _declared_code_root(project) -> str | None:
+    """First non-comment line of docs/.agent/.code-root; None when the file is absent or holds no entry."""
+    declared = f"{os.fspath(project)}/docs/{CODE_ROOT}"
+    if not os.path.exists(declared):
+        return None
+    with open(declared, encoding="utf-8") as f:
+        lines = [ln.strip() for ln in f.read().split("\n")]
+    return next((ln for ln in lines if ln and not ln.startswith("#")), None)
+
+
+def code_root(project: Path, flag: str | None) -> Path:
+    """The code checkout the docs cite: `flag` (--code-root), else docs/.agent/.code-root, else the project. An absolute entry replaces project, as pathlib joins do."""
+    entry = flag if flag is not None else _declared_code_root(project)
+    return project / entry if entry else project
+
+
+def code_key(project: Path | str | None, file: Path | str) -> dict[str, str] | str:
+    """(project, file) -> {"checkout", "rel"} for a file in the project's code root or a worktree of it; else a reason (see the section header)."""
+    if not os.fspath(file).endswith(tuple(source_suffixes())):
+        return "not-a-source"
+    if project is None:
+        return "no-code-root"
+    base = canon_path(project)
+    entry = _declared_code_root(base)
+    if entry is None and not os.path.exists(_child(base, ".git")):
+        return "no-code-root"
+    root_common = _common_dir(base if entry is None else canon_path(_absolute(base, entry)))
+    if root_common is None:
+        return "unreadable-gitdir"
+    f = canon_path(_absolute(base, os.fspath(file)))
+    checkout = _nearest_checkout(f)
+    if checkout is None:
+        return "foreign"
+    common = _common_dir(checkout)
+    if common is None:
+        return "unreadable-gitdir"
+    if common != root_common:
+        return "foreign"
+    return {"checkout": checkout, "rel": f[len(checkout) + (0 if checkout.endswith("/") else 1):]}
 
 
 # --- corpus grammar -----------------------------------------------------------------------

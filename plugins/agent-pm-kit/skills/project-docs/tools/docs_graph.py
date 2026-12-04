@@ -65,7 +65,8 @@ from _project import (
 )
 from docs_drift import _docs
 from docs_index import resolve as resolve_doc
-from docs_links import DOCS, ROOT, Row, citations, code_root, load, resolve, scalar
+from _project import code_root
+from docs_links import DOCS, ROOT, Row, citations, load, resolve, scalar
 
 SCHEMA = 1
 SECTION = re.compile(rf"^({HEADING_HASHES}){HEADING_DECOR}({SECTION_ID_BODY}){SECTION_ID_END}")
@@ -245,7 +246,7 @@ def build(states: bool = True, code_flag: str | None = None) -> Graph:
             g.edge(d, parents[d], "parent", source="frontmatter" if d in overrides else "location")
 
     # Code: citations as edges, state per citing doc (each doc has its own code_at).
-    code = code_root(code_flag)
+    code = code_root(ROOT, code_flag)
     if states and code.is_dir():
         rows = resolve(code, load(paths))
     else:  # no states: every citation, unjudged

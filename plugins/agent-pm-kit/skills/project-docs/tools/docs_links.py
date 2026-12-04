@@ -43,7 +43,7 @@ import sys
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from _project import CODE_ROOT as CODE_ROOT_REL, FRONTMATTER, Citation, code_citations, frontmatter, git, repo_root
+from _project import CODE_ROOT, FRONTMATTER, Citation, code_citations, code_root, frontmatter, git, repo_root
 from docs_drift import _docs
 
 ROOT = repo_root()
@@ -62,14 +62,6 @@ class Row:
     line: int
     state: str = "OK"
     detail: dict = field(default_factory=dict)
-
-
-def code_root(flag: str | None) -> Path:
-    entry = flag
-    declared = DOCS / CODE_ROOT_REL
-    if entry is None and declared.is_file():
-        entry = next((ln.strip() for ln in declared.read_text(encoding="utf-8").splitlines() if ln.strip() and not ln.lstrip().startswith("#")), None)
-    return ROOT / entry if entry else ROOT  # absolute entry (drive, UNC) replaces ROOT, as pathlib joins do
 
 
 # --- docs side ----------------------------------------------------------------------------
@@ -300,7 +292,7 @@ def affirm(code: Path, doc: Path, rev: str) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--code-root", metavar="DIR", help=f"code checkout the docs cite (default: docs/{CODE_ROOT_REL} or the project root)")
+    parser.add_argument("--code-root", metavar="DIR", help=f"code checkout the docs cite (default: docs/{CODE_ROOT} or the project root)")
     sub = parser.add_subparsers(dest="command", required=True)
     c = sub.add_parser("check", help="resolve citations; exit 1 when any is not OK")
     c.add_argument("docs", nargs="*", help="docs to check (path, docs-relative or root-relative); default: every live doc + CLAUDE.md/AGENTS.md")
@@ -312,7 +304,7 @@ def main() -> int:
     a.add_argument("--at", default="HEAD", metavar="REV", help="commit to record (default: %(default)s); must be in HEAD's history")
     args = parser.parse_args()
 
-    code = code_root(args.code_root)
+    code = code_root(ROOT, args.code_root)
     if not code.is_dir():
         raise SystemExit(f"code root {code} is not a directory")
     if args.command == "affirm":
