@@ -4,6 +4,9 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 
 ## [Unreleased]
 
+### Changed
+- Shipped text (project-docs skill and references, delegation-orchestrator, setup, decision-gate rule) follows the 0.1.18 private layout: visibility = location; `docs/.agent/` holds HANDOFF, memory, report, plan, papers, reference, archive, hidden-note and data, `docs/` outside it is public (reference, index kinds only).
+
 ### Fixed
 - Migrations keyed a session started inside `docs/.agent` by that directory, not the project: one root walk (`findRoot` in `lib/paths.mjs`) serves project-docs and migrations, both skipping `docs/.agent`. A project may see its migration notice once more.
 - docs-snap: a stale git lock (`index.lock`, `refs/heads/<branch>.lock`) stopped docs commits silently; now one hook-errors row per session names the lock (never removed).

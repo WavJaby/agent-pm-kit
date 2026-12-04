@@ -87,9 +87,9 @@ The 2-line result is a similarity artifact, not a limitation: one changed line o
 
 ### Rejected
 
-**Keeping `docs/hidden-note` synchronised in real time.** The goal itself is wrong. A rename is a delete plus a create, and nothing can pair the resulting orphan with the new symbol automatically, so an automatic sync either refuses forever or silently discards the note. The invariant to hold is **never silently wrong**, not *always in sync*: a stale tree that says so is safe. Everything reports; nothing re-homes itself.
+**Keeping `docs/.agent/hidden-note` synchronised in real time.** The goal itself is wrong. A rename is a delete plus a create, and nothing can pair the resulting orphan with the new symbol automatically, so an automatic sync either refuses forever or silently discards the note. The invariant to hold is **never silently wrong**, not *always in sync*: a stale tree that says so is safe. Everything reports; nothing re-homes itself.
 
-**Git as the sole project-root marker.** `git rev-parse --show-toplevel` was the original root finder, and it refused outright in a non-git checkout that had a complete `docs/hidden-note` sitting in it. Version control says nothing about whether a directory is a Python project. Replaced by one walk over `ROOT_MARKERS` = `docs/hidden-note`, `pyproject.toml`, `.git` -- strongest first, because a project that already has the notes tree is unambiguous. Both hooks walk the same list; all three must agree or a file resolves to notes in one place and not the other. A submodule with its own `pyproject.toml` still resolves to itself, as it did under git.
+**Git as the sole project-root marker.** `git rev-parse --show-toplevel` was the original root finder, and it refused outright in a non-git checkout that had a complete `docs/.agent/hidden-note` sitting in it. Version control says nothing about whether a directory is a Python project. Replaced by one walk over `ROOT_MARKERS` = `docs/.agent`, `.git`, `pyproject.toml` (corpus, repo, project; the repo bounds the corpus search) -- strongest first, because a project that already has the notes tree is unambiguous. Both hooks walk the same list; all three must agree or a file resolves to notes in one place and not the other. A submodule with its own `pyproject.toml` still resolves to itself, as it did under git.
 
 **`FileChanged` as the watcher.** Its matcher is literal filenames only -- `src/**/*.py` cannot be expressed. Dead end.
 
@@ -97,7 +97,7 @@ The 2-line result is a similarity artifact, not a limitation: one changed line o
 
 **A backslash-delimited marker (`\DOCS:APPEND\`).** Measured in docstrings: single backslash is an invalid escape (`SyntaxWarning`), doubled is legal, and a marker *ending* in a backslash before the closing quotes is a hard `SyntaxError`. Two spelling rules by location, one of them fatal. Confining the marker to `#` comments deletes the whole problem class, and this project's ruff selection has no `W`, so the warning form would have passed its own gate silently.
 
-**`--include-docstrings` on stubgen.** Copies source docstrings into the notes tree: the same text maintained twice, and the copy never updates. Every docstring under `docs/hidden-note` is hand-written by construction instead.
+**`--include-docstrings` on stubgen.** Copies source docstrings into the notes tree: the same text maintained twice, and the copy never updates. Every docstring under `docs/.agent/hidden-note` is hand-written by construction instead.
 
 **Span digests for rename matching.** A span includes the signature line, which is precisely what a rename changes -- the digest can never match across the thing it exists to detect. Body digests (signature excluded) are stored separately for matching; spans still include it, because for *staleness* a changed signature is a real change.
 

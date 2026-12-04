@@ -2,7 +2,7 @@
 
 A keyword, author or metadata search returns titles and abstracts. **Nothing from that result may be used for a judgment, a design decision, a measurement comparison, a protocol choice or a citation until the full text has been fetched and read.** Three steps, in order:
 
-1. **Download the source** into `docs/papers/<paper>/`. **LaTeX first** -- arXiv `/e-print` -- and PDF only when no source is published. LaTeX is greppable, carries tables and equations as text, and has no column order or ligature reflow to misread; a PDF extraction silently merges columns and drops subscripts, which is how a tolerance or an exponent gets quoted wrong.
+1. **Download the source** into `docs/.agent/papers/<paper>/`. **LaTeX first** -- arXiv `/e-print` -- and PDF only when no source is published. LaTeX is greppable, carries tables and equations as text, and has no column order or ligature reflow to misread; a PDF extraction silently merges columns and drops subscripts, which is how a tolerance or an exponent gets quoted wrong.
 2. **Read it in a subagent**, the way a web query tool is used: hand the subagent the exact question and let it search the downloaded text. The paper stays out of the main context, and the answer comes back as a quote with its location.
 3. **Only what the subagent quotes may be used.** A claim resting on the abstract, the title, a search snippet, or recollection of the paper is not evidence -- state it as unverified, or do not state it.
 
@@ -17,7 +17,7 @@ A literature MCP (Undermind and anything like it) is a **discovery** layer. It c
 | `search_papers`, `find_papers_by_author`, `lookup_papers_by_metadata`, `launch_deep_search` | before step 1 -- returns titles and abstracts, which is exactly what this section forbids using |
 | `read_pdfs` | a **fallback** for step 2, not the default |
 
-`read_pdfs` clears the abstract bar (full text) but reads the publisher's **PDF** -- what step 1 prefers LaTeX over -- and leaves **no local copy**: `docs/papers/<paper>/` stays empty, so a second question costs a second remote read. Use it when the source isn't published, the PDF is paywalled and already uploaded, or to triage several papers before committing to one. **The moment a number/protocol/claim is going to be used, it gets downloaded and read locally.**
+`read_pdfs` clears the abstract bar (full text) but reads the publisher's **PDF** -- what step 1 prefers LaTeX over -- and leaves **no local copy**: `docs/.agent/papers/<paper>/` stays empty, so a second question costs a second remote read. Use it when the source isn't published, the PDF is paywalled and already uploaded, or to triage several papers before committing to one. **The moment a number/protocol/claim is going to be used, it gets downloaded and read locally.**
 
 **The two readers fail in opposite directions.** Neither hallucinated; every number they both reported agreed. What differed is what each cannot see:
 

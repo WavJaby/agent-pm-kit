@@ -4,15 +4,15 @@ Sections: which tree a fact goes in · writing a note · the three ways in · th
 
 Source comments are for the human engineer: relationships, flow, architecture, purpose. Everything written for *you* -- experiment data, measurements, traps, "tried it, reverted it, here is why" -- goes in a parallel tree of annotated, signatures-only stubs that is gitignored and ships nowhere.
 
-`docs/hidden-note/` **mirrors the repository**, each stub in its language's own syntax, and every doc block in it was hand-written. Python: a `.pyi` whose docstrings are the notes. Java: a `.java` skeleton -- Javadoc's idea run backwards, an interface-shaped file whose `/** */` blocks are for the agent instead of the public -- whose Javadoc blocks are the notes. The hooks run everything below; the commands are for inspection and repair.
+`docs/.agent/hidden-note/` **mirrors the repository**, each stub in its language's own syntax, and every doc block in it was hand-written. Python: a `.pyi` whose docstrings are the notes. Java: a `.java` skeleton -- Javadoc's idea run backwards, an interface-shaped file whose `/** */` blocks are for the agent instead of the public -- whose Javadoc blocks are the notes. The hooks run everything below; the commands are for inspection and repair.
 
 The mirror is repo-relative, so the path in the tree is the path in the repo:
 
 | source | stub |
 | --- | --- |
-| `src/mypackage/audio/buffer.py` | `docs/hidden-note/src/mypackage/audio/buffer.pyi` |
-| `scripts/.agent/query/run.py` | `docs/hidden-note/scripts/.agent/query/run.pyi` |
-| `src/main/java/com/x/Foo.java` | `docs/hidden-note/src/main/java/com/x/Foo.java` |
+| `src/mypackage/audio/buffer.py` | `docs/.agent/hidden-note/src/mypackage/audio/buffer.pyi` |
+| `scripts/.agent/query/run.py` | `docs/.agent/hidden-note/scripts/.agent/query/run.pyi` |
+| `src/main/java/com/x/Foo.java` | `docs/.agent/hidden-note/src/main/java/com/x/Foo.java` |
 
 Both `src/` and `scripts/` are swept (a flat project is swept from its root) -- `scripts/.agent` starts with a dot, the same reason ripgrep/ruff skip it by default. Notes are keyed by the file's identity -- its repo-relative path, dotted -- in both trees and every language (`scripts.agent.query.run.probe_function`, `src.main.java.com.x.Foo.Foo.run`), including for directories Python could never name. A Java class reads its file name twice; that is one naming rule for every language, not a bug.
 
@@ -24,9 +24,9 @@ Ask what the reader needs it for. First test that answers, decides:
 
 - Does the next engineer need it to *use or change* this code correctly? -> source comment.
 - Is it a number, a measurement, a failed attempt, or a trap? -> hidden note.
-- Is it a decision that outlives this file? -> `docs/memory/`.
+- Is it a decision that outlives this file? -> `docs/.agent/memory/`.
 
-A source comment saying "window=2048 drifts 3 cents" is in the wrong tree: it dates, it bloats the diff, and it is not what a human reader needs to change the function. Keep the *conclusion* in source ("window must be >= 4096"), the *evidence* in the note. If the note would still make sense with the symbol deleted, it belongs in `docs/memory/`.
+A source comment saying "window=2048 drifts 3 cents" is in the wrong tree: it dates, it bloats the diff, and it is not what a human reader needs to change the function. Keep the *conclusion* in source ("window must be >= 4096"), the *evidence* in the note. If the note would still make sense with the symbol deleted, it belongs in `docs/.agent/memory/`.
 
 Do not restate the signature, the types, or what the code plainly does -- that is the one failure mode worth naming, because it produces notes that look useful and carry nothing. A note earns its place by recording something the code cannot say: a number, what was tried and reverted, why the obvious change is wrong.
 
@@ -98,7 +98,7 @@ Install with `git_hooks.py --init`, which adds a **marked block** (`# >>> projec
 
 **The Stop hook reports when the gate is absent**, because git hooks are per-clone, never committed, and gone after a fresh clone -- the one thing standing between a note and the repository is also the easiest thing to be silently missing. That check is two file reads inline, not a `uv run`, so an ordinary turn still costs no Python.
 
-! it only sees what git tracks -- everything under a gitignored `scripts/`, `test/` or `docs/` is covered by the Stop hook and by nothing else.
+! it only sees what git tracks -- everything under a gitignored `scripts/`, `test/` or `docs/.agent/` is covered by the Stop hook and by nothing else.
 
 ## Extraction is deferred, on purpose
 
