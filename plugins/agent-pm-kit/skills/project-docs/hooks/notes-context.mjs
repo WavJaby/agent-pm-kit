@@ -17,10 +17,7 @@ import { dirname, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { addContext } from "../../../hooks/sticky.mjs";
 import { hookError } from "../../../lib/hook-errors.mjs";
-import { docsPaths, projectRoot } from "../../../lib/paths.mjs";
-
-// One entry per language backend in tools/_lang.py -- the hooks cannot import it, so this list is repeated here and in notes-stop.mjs and has to stay the same.
-const SOURCE_SUFFIXES = [".py", ".java"];
+import { docsPaths, projectRoot, SOURCE_SUFFIXES } from "../../../lib/paths.mjs";
 
 // Notes section for one file; "" when it has none. Throws on a broken index: hiddenContext drops that file only.
 function section(file, event) {

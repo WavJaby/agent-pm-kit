@@ -150,4 +150,4 @@ Each was made to fire deliberately.
 
 A backend provides `parse` (source *or* stub text -> symbols with their doc blocks; one function for both, so a key is the same in either tree), `stubs` (signatures-only text), `transplant` (notes into stub text), `strip` (note half out of source doc blocks), `shape` (the code with documentation set aside: the invariant `extract` checks before writing a source file), `skip`, `default_package`, plus its suffixes.
 
-Adding a language: one `_lang_<name>.py`, one line in `backends()` in `_lang.py`, its suffix in the `SOURCE_SUFFIXES` list both hooks carry (they cannot import Python), and a leg in `selftest.py` -- a backend without one has not been shown to work.
+Adding a language: one `_lang_<name>.py`, one line in `backends()` in `_lang.py`, its suffix in `SOURCE_SUFFIXES` (`lib/paths.mjs`; the hooks cannot import Python), and a leg in `selftest.py` -- a backend without one has not been shown to work.

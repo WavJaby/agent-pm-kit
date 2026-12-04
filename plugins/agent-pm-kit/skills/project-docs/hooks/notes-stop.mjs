@@ -23,7 +23,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runTool } from "../../../lib/run-tool.mjs"; // uv from tools.json or PATH, the one way node starts a Python tool
 import { PM, role } from "../../../hooks/sticky.mjs"; // PM | Worker: the opt-in offer is the PM's
-import { DOCS_TABLE, docsPaths, projectRoot, stateRoot } from "../../../lib/paths.mjs";
+import { DOCS_TABLE, docsPaths, projectRoot, SOURCE_SUFFIXES, stateRoot } from "../../../lib/paths.mjs";
 import { hookError } from "../../../lib/hook-errors.mjs";
 import { findHandoff, nowSection } from "../../../hooks/handoff-state.mjs"; // own identity: `Owner:` line in HANDOFF ## Now
 
@@ -60,8 +60,6 @@ const DRIFT_CHECKS = ["dangling", "orphan", "uncovered", "paper-source", "duplic
 // tooling invisible. `docs/` is pruned because the notes tree lives inside it.
 const DOT_DIRS_KEPT = new Set([DOCS_TABLE.PRIVATE]);
 const PRUNED = new Set(["__pycache__", "docs"]);
-// One entry per language backend in tools/_lang.py -- the hooks cannot import it, so this list is repeated here and in notes-context.mjs and has to stay the same.
-const SOURCE_SUFFIXES = [".py", ".java"];
 
 // The gate block git_hooks.py --init writes; equal to git_hooks.BLOCK (tests/test_parity.py). Template literal: no backticks, no `${`.
 const GATE_BEGIN = "# >>> project-docs pre-commit >>>";
