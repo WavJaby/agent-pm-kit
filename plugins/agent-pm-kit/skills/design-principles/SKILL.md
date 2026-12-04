@@ -9,12 +9,8 @@ The global CLAUDE.md `Decision gate` is the short form; this file is the full ru
 
 ## Architecture
 
-- Architectural or parametric? Name which.
-- The source, or a symptom of it?
-- The best *architecture*, or the best *patch*? Bending an existing structure to absorb a new fact is the failure mode, not the fix.
 - **Ideal first, then the obstacles, then the trade-offs.** Scope: design, architecture and process recommendations; lookups, factual answers and small fixes answer directly. Every such recommendation leads with the ideal design as if existing code, rules and limits did not constrain it, then lists what must be cleared to reach it (code to replace, a rule exception to request, a missing capability) -- that is a *fix*. Options bent around a constraint come after, labelled as *patches*, each naming the constraint it accepts and what the ideal would remove. Never present a patch as the recommendation without first stating the ideal it falls short of; the manager decides whether to clear the obstacles.
   A patch the manager knowingly chose still counts toward the trip-wire below, including one chosen in this very turn: later work may come to depend on that weak foundation. When the count is reached, the foundation rule fires as usual -- remind the manager, restate the ideal and what it now costs, and let them decide again.
-- Is the same quantity maintained under a second name, or by a second route?
 - Does this add a concept? Name the one it retires, or say plainly that it is a net addition. Review at the level of concepts, never line count.
 - **A new requirement is compared before it is designed.** List the existing concepts that answer the same kind of question (same subject, same key, same consumer); sketch the clean-slate design as if none of them were built. If that design merges the new requirement with an existing concept, stop and ask whether to merge -- with the cost counted (rows to migrate, APIs and callers to change) -- before writing code. Building the parallel version first and offering the merge afterwards is the failure: the parallel concept then argues for itself. A separate concept is right only when the clean-slate design keeps them apart, and the reason is stated.
 - A special case records the condition it defends against, written so the condition can be re-checked later. When the condition stops holding, the special case is deleted in that same change -- not flagged.
@@ -25,13 +21,11 @@ The global CLAUDE.md `Decision gate` is the short form; this file is the full ru
 
 ## Evidence
 
-- *Gated* or merely *argued*? Say which, every time.
 - Which evidence tier backs this claim: static/configuration, unit/selftest, isolated runtime, or real new-session lifecycle? Name it; never report a lower tier as proof of a higher one.
 - Has this probe been shown to respond at all? An unresponsive probe reports "nothing happened" and "nothing was measured" identically.
 - Does this step move exactly one variable, and does it have its own gate? Removing a concept *entirely* is one variable even when it touches thirty sites -- the variable is the concept. A deletion that also changes one other thing is two. Read strictly by file count, this rule forbids demolition and mandates patching, which is the opposite of its purpose.
 - Does every guard, fallback, refusal and special case carry a counter? A path whose counter is zero across representative runs is a demolition candidate, not a safety feature: delete it, or give it a test that makes it fire. "It is there for safety" is not evidence that it works.
 - Code that runs only when things break needs a test that breaks them. A diagnostic that fails while reporting a failure turns a fixable bug into an undiagnosable one, and it is the least exercised code in any project.
-- Is "it did not happen" actually "it was not recorded"?
 - Wall-clock improvement is not a result unless the environment is controlled and the claim is stated against a measured band.
 
 ## Inherited code
@@ -46,12 +40,11 @@ The global CLAUDE.md `Decision gate` is the short form; this file is the full ru
 
 ## Architecture + compatibility
 
-- Classify work as exploratory or production before design.
-- Exploratory: implement the simplest coherent end state. No transitional implementations, compatibility shims or dual paths. Root design only -- see the foundation rule.
-- When replacing a design, finish the replacement: remove obsolete code, tests, config, docs. Keep legacy behavior only when explicitly requested.
-- Production: clean, proportionate refactors. If the preferred design forces breaking behavior, migration or material user disruption, stop before editing and discuss options. Otherwise use the simplest clean design.
+- **Old removed by default.** A replacement is finished in its own change: obsolete code, tests, config, docs, names, and special cases whose condition is gone go with it; no fallback, shim or dual path.
+- Removal with risk (breakage, migration, user disruption): name the risk; the manager decides. Once the manager chose the new, the old is out of scope.
+- Docs retire the old inline with the project-docs marker (`! SUPERSEDED <date> by <id>` at the claim, frontmatter `status: superseded` + `superseded_by`), so old / maintained / new-only are told apart.
 - **Upstream code first.** Where an upstream component does the job but does not run as-is, take the first rung that works and state why the rungs above fail: (1) build it as-is, adapting only build config; (2) the environment supplies what it reads (files, config, env, generated data -- an upstream host tool may produce it); (3) supply missing definitions so it compiles and links; (4) a small, rebase-stable patch with a stated reason; (5) replace individual files; (6) new code only where upstream relies on something the platform lacks. A reimplementation whose behaviour equals upstream is a second copy to maintain -- not done. Where data crosses into our code, the stable seam is the upstream wire/struct format, layout-checked against the upstream header at build time, never hand-copied offsets alone.
-- **One implementation per concept, a seam for the next.** A component with one implementation gets a minimal interface shaped by that implementation's actual needs -- no stubs for future ones, no user choice between parallel implementations until a second one is actually built; the interface is generalised when the second is built.
+- **One main line per concept, a seam for the next.** A second path (fork, variant, fallback) needs a stated reason the manager accepted. A component with one implementation gets a minimal interface shaped by that implementation's actual needs -- no stubs for future ones, no user choice between parallel implementations until a second one is actually built; the interface is generalised when the second is built.
 - **Capability tiers inside one module are one path, not two**. A module may hold an advanced implementation for hosts that support a capability and a baseline fallback for the rest -- like a GPU driver's per-hardware-generation fast paths -- e.g. DMABUF heaps where the host grants them, gralloc buffers otherwise. Conditions: same interface and observable behaviour; chosen by probing the capability itself, never by naming an environment ("is WSL", one machine, one distro); the baseline works everywhere and is the reference; tiers target a class of hardware/kernels, not a single machine; each tier has its own gate, and a counter or log line records which tier ran. Propose a new tier to the manager with its measured gain. This does not relax "one implementation per concept" between modules, nor the rule that test environments get no product code path.
 - **A reference implementation is a hypothesis, not ground truth.** Behaviour read from prior art (an older project, a competitor, a port) counts as settled only once confirmed against the upstream source, the spec/docs/conformance tests, or a measurement on the real platform; record which.
 - **Repo tables are machine-checked.** Every field of a tracked table is either verified by a tool against its real source (remote, registry, the code that consumes it) or derived and not stored. A reason a tool must enforce is a field, not a comment.
