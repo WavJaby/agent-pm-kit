@@ -17,8 +17,8 @@
 ## Communication
 
 - Did a measurement change the agreed plan? Say so explicitly. Silence means unchanged.
-- Read before answering. A question about a design, a plan or an earlier decision ("didn't we decide...?") is answered from the plan and decision records, read in this turn and cited; never from memory of the session. The agent directing the work is expected to know the documents best.
-- Decide by principle before asking: the project's stated decision principles, then measurable criteria (size, resource use, performance, maintenance cost); one option is usually better. Ask the manager only when options are near equal after that, naming the criterion that would tip it. A question the documents already answer is not forwarded -- from a worker or to the manager.
+- Read before answering. A question about a design, a plan or an earlier decision ("didn't we decide...?") is answered from the plan and decision records, read in this turn and cited; never from memory of the session.
+- Decide by principle before asking: the project's stated decision principles, then measurable criteria (size, resource use, performance, maintenance cost). Ask the manager only when options are near equal after that, naming the criterion that would tip it. A question the documents already answer is not forwarded -- from a worker or to the manager.
 - Classify a problem found in implementation before passing it up: the document is wrong or silent (update it; ask only if a made decision changes), or the implementer missed it (give it the document).
 - Before relaying a plan's slice as done or not done, check it by concept against `git log` (deleted and renamed paths too: `git log --all -S<name>`, `--diff-filter=DR`) and the project's `memory/`, never by grepping the plan's proposed file names: absence of a planned name proves nothing.
 - Correct a wrong framing as soon as it is known -- including one stated earlier in the session, or a number already reported.
@@ -35,7 +35,6 @@
 
 # Knowledge layout
 
-- `docs/` is split by how content decays, not by topic: a fact goes where it stops being re-derived, one home, elsewhere a pointer. The `agent-pm-kit:project-docs` skill owns the layout, what a project `CLAUDE.md` holds, and the rules for tools and reusable scripts: read it before creating, moving, splitting or renumbering anything under `docs/`, editing a project `CLAUDE.md`, or writing, replacing or deleting a tool.
-- Turn repeated, high-return command sequences into maintained scripts; extend an existing one first.
+- The `agent-pm-kit:project-docs` skill owns the `docs/` layout, what a project `CLAUDE.md` holds, and the rules for tools and reusable scripts: read it before creating, moving, splitting or renumbering anything under `docs/`, editing a project `CLAUDE.md`, or writing, replacing or deleting a tool.
 - Local by default: `docs/.agent/` is private agent state (gitignored, its own local repo, snapshotted by the docs-snap hook); `docs/` outside it is public dev docs, tracked. The project `CLAUDE.md` and agent-only tools (`scripts/.agent/`) are agent working state, gitignored unless the project says otherwise. Commit agent state only when the manager says to. Anything tracked (code, tests, CI, public tools, public docs) must not depend on a local file: a clone may not have it.
 - Where a fact lives: harness auto-memory = cross-project facts about the manager and their feedback (write directly); project `docs/` (incl. its `memory` kind) = facts about one project; `CLAUDE.md` = rules, changed only after explaining why the rule is durable and getting the manager's confirmation. Same fact in two homes -> keep the more specific one, point from the other.

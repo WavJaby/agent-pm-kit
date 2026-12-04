@@ -1,18 +1,12 @@
 # project-docs: design record
 
-Not loaded with the skill. Read before changing the skill itself, not before using it -- nothing here is needed to follow SKILL.md or its references.
-
-Per-mechanism rationale for the hidden-notes tool lives in the code comments, at the site it constrains -- `MARKER` and `_strip` and `_bodies` and `blockOnce` each carry their own. This file holds what no single code site owns: measurements, rejected alternatives, and cross-cutting rules that apply to the skill as a whole rather than to one tool.
+Not loaded with the skill: read before changing the skill itself. Holds what no single code site owns (per-mechanism rationale lives at its code site: `MARKER`, `_strip`, `_bodies`, `blockOnce`): measurements, rejected alternatives, cross-cutting rules.
 
 ## Why prose is unwrapped
 
-Applies to every file under `docs/` and to this skill's own files (`SKILL.md`, `references/*.md`) -- the actionable rule is stated once, in [SKILL.md](SKILL.md); this section is the derivation, kept here rather than in SKILL.md because the rule doesn't need re-arguing on every load, only on the rare occasion someone questions or changes it.
-
-No official Anthropic guidance says hard-wrapping input text helps or hurts a model reading it -- what Claude's own docs cover is the opposite direction, how a prompt's markdown style leans the model's *output* style. Absent that, the case here is mechanical, not measured: a newline is a token like any other, so a wrap inserted only for a human's line width changes the token sequence for no reason the model needs, the same way any other incidental formatting change can shift output (documented elsewhere as measurable, e.g. accuracy deltas from adding whitespace around operators in code). The concrete cost we *have* measured is downstream of that same fact, not a restatement of it: any tool that reads this corpus by line -- grep, a diff, `stale-symbol` -- treats a wrap as a content boundary, so reflowing a paragraph can silently move a match across it (2026-09-10: one rewrap dropped six `stale-symbol` findings and read as an improvement). Unwrapping removes a variable neither the model nor these tools should have had to deal with; it is a simplification, not a tuned parameter.
+Rule in [SKILL.md](SKILL.md); this is the derivation. No official Anthropic guidance says hard-wrapping input helps or hurts a model reading it; the model-side case is mechanical, not measured (a wrap changes the token sequence for no reason the model needs). Measured cost: any tool reading the corpus by line -- grep, a diff, `stale-symbol` -- treats a wrap as a content boundary, so a reflow can silently move a match across it (2026-09-10: one rewrap dropped six `stale-symbol` findings and read as an improvement). A simplification, not a tuned parameter.
 
 ## SKILL.md and references: measurements and rejected designs
-
-Everything in this section is why a rule elsewhere in the skill reads the way it does. The rule itself is stated once, where it applies; this is the evidence, kept out of the load path.
 
 ### Paper readers and figure text layers (2026-09-09)
 
@@ -40,11 +34,11 @@ Two measurements on one corpus back the rules in `references/memory.md`: every u
 
 ## Hidden notes: measurements, rejected designs, guards, traps
 
-Everything below this point is specific to the hidden-notes mechanism (`notes.py`, the hooks) -- read it before changing that tool, not before using it as documented in [references/hidden-notes.md](references/hidden-notes.md).
+Specific to the hidden-notes mechanism (`notes.py`, the hooks); usage is in [references/hidden-notes.md](references/hidden-notes.md).
 
 ### Measurements
 
-Taken 2026-09-07 on a sample project (123 `.py` files under `src/`) unless noted. Numbers date; the conclusions they support are what matters.
+Taken 2026-09-07 on a sample project (123 `.py` files under `src/`) unless noted.
 
 **Marker collision sweep**, `rg -F -c` over `src scripts test`:
 
@@ -103,13 +97,13 @@ The 2-line result is a similarity artifact, not a limitation: one changed line o
 
 **Keying the Stop-block loop guard on the report text.** A problem declined once then went silent forever, across sessions, from a stamp file on disk -- the exact failure the mechanism exists to prevent. Keyed on `prompt_id` instead: blocks once per user message, and a report left unfixed returns next turn.
 
-**A marker as the only way to re-home.** `@@move` costs a Read plus an Edit, then a second write pass to strip what it just wrote. But a re-home is decided from a *report*, at stop time, with the file usually nowhere near context -- so `move <old> <new> --write` is one call and leaves the source alone, and `renames --accept --write` takes every proposal at once. Both funnel through the same `_move`; the marker is now the convenience for when you happen to be editing that file already, not the primary route.
+**A marker as the only way to re-home.** `@@move` costs a Read, an Edit and a strip pass, while a re-home is usually decided from a stop-time *report* with the file out of context: `move <old> <new> --write` is one call and leaves the source alone; `renames --accept --write` takes every proposal at once. Both funnel through the same `_move`.
 
 **An unbounded block chain.** Rounds are wanted -- fixing one report uncovers the next -- but not without end. Capped at 3 interruptions per `prompt_id`; past that reports arrive as systemMessage and the turn ends. Safe because the block never held state: markers stay unstripped, stubs stay stranded, digests are only re-stamped by an explicit affirmation.
 
-**Retiring `@@ok` / `@@drop` / `@@move` in favour of the commands.** Tried and reverted in the same session. The argument was that a state change is always an answer to a report, so the marker only ever costs a Read plus an Edit plus a strip pass -- but that premise is false: the read hook injects a file's notes *before* the Edit, so at the moment of changing code the answer is usually already known, the marker folds into an edit being made anyway at no extra call, and it lands before the Stop hook has anything to report. A marker written in time prevents the interruption; a command can only ever follow one. They are complements chosen by *when you know*, not duplicates -- both entry points funnel through the same `_move` and the same override map, so there is one implementation, not two. The commands remain the only route for N notes at once, and for a note whose symbol is already deleted (`@@drop` has nowhere to be written).
+**Retiring `@@ok` / `@@drop` / `@@move` in favour of the commands.** Tried and reverted in the same session. Premise (a state change always answers a report) is false: the read hook injects notes *before* the Edit, so the answer is usually known while editing; the marker folds into that edit at no extra call and prevents the Stop interruption a command can only follow. Complements chosen by *when you know*, one implementation (`_move`, one override map). The commands stay the only route for N notes at once and for a note whose symbol is already deleted.
 
-**Auto-applying a rename proposal.** A wrong auto-move files a measurement under the wrong function. Silently wrong beats loudly broken only for people who do not have to trust the result later.
+**Auto-applying a rename proposal.** A wrong auto-move silently files a measurement under the wrong function.
 
 **N calls for a bulk change.** Measured on a 6-note fixture: a sweep that edits every body put all 6 in STALE, and `@@ok` on each would have been 6 Edits. `ok --all --write` is one call, and `move --stdin` takes the ambiguous rename case -- where identical bodies make every digest non-unique -- as piped pairs. Affirmation only re-stamps digests and never touches note text, so the worst case of a wrong bulk affirm is the state the note was already in.
 
@@ -117,13 +111,13 @@ The 2-line result is a similarity artifact, not a limitation: one changed line o
 
 `selftest.py` builds a fresh git project in a temp directory and drives the real entry points -- `uv run notes.py`, `git commit`, the installed shim -- through the whole lifecycle: install, a note refused at commit, extraction, the source keeping only its human half, the stub tree staying out of git, and the refusals (`--no-verify`, a foreign hook, an unignored notes tree). Nothing outside the temp directory is touched. Run it before shipping a change to `notes.py` or the hooks.
 
-**Every case in it is a defect that was found by hand and would have shipped silently**: markers after the first swallowed by the first one, a tool's `Default:` deleted by the strip that removed the note above it, a note on a private symbol returning as an orphan and blocking the write, the stub tree itself landing in a new project's first commit. A mechanism whose failures are all quiet needs a suite more than a noisy one does.
+**Every case in it is a defect that was found by hand and would have shipped silently**: markers after the first swallowed by the first one, a tool's `Default:` deleted by the strip that removed the note above it, a note on a private symbol returning as an orphan and blocking the write, the stub tree itself landing in a new project's first commit.
 
-! **it was shown to respond before being trusted.** Reverting each of three fixes was measured to turn the corresponding checks red -- dropping `--include-private` fails six, reading only the first marker fails one, letting the strip eat the declaration fails four -- and restoring them returns it to green. A suite that has only ever passed has proved nothing.
+! **it was shown to respond before being trusted.** Reverting each of three fixes was measured to turn the corresponding checks red -- dropping `--include-private` fails six, reading only the first marker fails one, letting the strip eat the declaration fails four -- and restoring them returns it to green.
 
 ### Guards, and the evidence each one fires
 
-Every one of these has been made to fire deliberately. A guard nobody has seen fire is not known to work.
+Each was made to fire deliberately.
 
 | guard | shown by |
 |---|---|

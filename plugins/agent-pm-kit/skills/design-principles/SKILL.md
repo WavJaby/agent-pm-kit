@@ -5,7 +5,7 @@ description: The full rules behind the Decision gate in the global CLAUDE.md. Lo
 
 # Design principles
 
-The global CLAUDE.md `Decision gate` is the short form; this file is the full rule behind each line. Run it before any non-trivial decision, and again before reporting one done. Each bullet in Architecture, Evidence and Inherited code is a question to answer, not a rule to recall. Communication rules stay in CLAUDE.md (`Communication`); editing and permission rules in CLAUDE.md (`Execution`).
+The global CLAUDE.md `Decision gate` is the short form; this file is the full rule behind each line. Each bullet in Architecture, Evidence and Inherited code is a question to answer, not a rule to recall. Communication rules stay in CLAUDE.md (`Communication`); editing and permission rules in CLAUDE.md (`Execution`).
 
 ## Architecture
 
@@ -18,10 +18,10 @@ The global CLAUDE.md `Decision gate` is the short form; this file is the full ru
 - Does this add a concept? Name the one it retires, or say plainly that it is a net addition. Review at the level of concepts, never line count.
 - **A new requirement is compared before it is designed.** List the existing concepts that answer the same kind of question (same subject, same key, same consumer); sketch the clean-slate design as if none of them were built. If that design merges the new requirement with an existing concept, stop and ask whether to merge -- with the cost counted (rows to migrate, APIs and callers to change) -- before writing code. Building the parallel version first and offering the merge afterwards is the failure: the parallel concept then argues for itself. A separate concept is right only when the clean-slate design keeps them apart, and the reason is stated.
 - A special case records the condition it defends against, written so the condition can be re-checked later. When the condition stops holding, the special case is deleted in that same change -- not flagged.
-- Names move with behaviour, in the same change. A stale name is not cosmetic: it is the entry point through which the next person adds a special case to a mechanism that no longer exists.
+- Names move with behaviour, in the same change. A stale name is where the next person adds a special case to a mechanism that no longer exists.
 - **Foundation rule.** When a problem's variables multiply, or the work turns into successive narrow fixes, stop. Write down the symptoms and the goal, demolish the unstable structure back to a foundation that holds, strengthen that, then re-plan the rebuild from the evidence and the problems actually hit.
-  Proposing to delete unreasonable or superseded code is correct and wanted; continuing to patch on top of it is the error. Never hang a counterweight on the other side of a leaning building.
-- **Trip-wire.** "Too many variables" is a feeling and arrives too late, so demolish when any of these is simply *true*: a third narrow fix in the same area; the same quantity appearing under a second name; a fix whose justification is "the other path already handles this"; a fix that cannot be explained without recounting history. A condemned building is reached because no single moment ever felt bad enough.
+  Proposing to delete unreasonable or superseded code is correct and wanted; continuing to patch on top of it is the error.
+- **Trip-wire.** "Too many variables" is a feeling and arrives too late, so demolish when any of these is simply *true*: a third narrow fix in the same area; the same quantity appearing under a second name; a fix whose justification is "the other path already handles this"; a fix that cannot be explained without recounting history.
 
 ## Evidence
 
@@ -35,8 +35,6 @@ The global CLAUDE.md `Decision gate` is the short form; this file is the full ru
 - Wall-clock improvement is not a result unless the environment is controlled and the claim is stated against a measured band.
 
 ## Inherited code
-
-Every question above assumes the design is known. In an unfamiliar codebase it is not -- and that is exactly why patching starts.
 
 - Before the first change: inventory the concepts; find every concept with more than one implementation; instrument the guards and run one representative workload; list which invariants are *asserted* and which are merely assumed. Measurement before design opinion, and no patch before this pass.
 
@@ -60,12 +58,10 @@ Every question above assumes the design is known. In an unfamiliar codebase it i
 
 ## Optimisation
 
-The goal is a clean foundation that is then fast, never speed carved into a structure nobody can hold in their head. Structure first, and optimisation taken in the largest slice available.
-
 - **Structure is the substrate, not the trade-off.** Modules with one responsibility each, a stated seam between layers (backend / frontend, engine / policy, domain / transport), one concept in one place. An optimisation that blurs a seam is refused even when it is faster; the seam is what makes the next optimisation possible at all.
-- **Go for the biggest slice.** Rank candidates by what they remove from the total, measure before choosing, and stop when the next slice is a rounding error. Percent-level carving at the edges is not the work -- it costs structure, and it spends the attention the big slice needed.
-- **Prefer deleting a path to speeding one up.** A mechanism that disappears is faster, smaller and unbreakable at once. The best optimisation retires a concept; the second best fits inside one that already exists.
+- **Go for the biggest slice.** Rank candidates by what they remove from the total, measure before choosing, and stop when the next slice is a rounding error. Percent-level carving at the edges costs structure and spends the attention the big slice needed.
+- **Prefer deleting a path to speeding one up.** The best optimisation retires a concept; the second best fits inside one that already exists.
 - **Never add a mechanism to make an exceptional path fast.** Recovery, retry, rollback and degradation paths carry their cost by definition. Reduce how often they run, or accept the cost; do not grow the design to shave one.
-- **No path may bypass its own abstraction.** A special case that reaches under the layer it belongs to -- calling the engine directly because the interface cannot express it -- is a structural defect wearing a performance excuse. Extend the interface or leave the slow path alone.
-- **An optimisation that costs a guarantee needs that guarantee named and the manager's decision.** Determinism, exactness, reproducibility and "loses no work" are properties somebody paid for; trading one is a product decision, never an implementation detail.
-- Say which kind a proposal is -- structural, or a measured slice -- and what it costs in the other currency. "Faster and messier" and "cleaner and slower" are both legitimate; conflating them is not.
+- **No path may bypass its own abstraction.** A special case that reaches under the layer it belongs to -- calling the engine directly because the interface cannot express it -- is a structural defect. Extend the interface or leave the slow path alone.
+- **An optimisation that costs a guarantee needs that guarantee named and the manager's decision.** Determinism, exactness, reproducibility and "loses no work" included.
+- Say which kind a proposal is -- structural, or a measured slice -- and what it costs in the other currency; never conflate the two.
