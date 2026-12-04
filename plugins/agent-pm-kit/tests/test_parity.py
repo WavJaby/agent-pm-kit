@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["griffe>=1.0", "tree-sitter>=0.23,<0.26", "tree-sitter-java>=0.23"]
+# dependencies = ["tree-sitter>=0.23,<0.26", "tree-sitter-java>=0.23"]
 # ///
 """Holds the facts that exist once per runtime equal: name, home, state root, accounts file, usage log, lock stale age, config dirs, effective skill config, keep-alive tick interval; the quota_report string tables have the same keys and format fields in every language.
 

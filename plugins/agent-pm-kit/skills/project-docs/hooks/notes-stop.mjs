@@ -1,4 +1,4 @@
-// Two checks at the end of a turn: @@ markers out of source comments and into the stubs, and
+// Two checks at the end of a turn: @@ markers out of source comments and into the notes store, and
 // the docs corpus against what is true. One hook, deliberately.
 //
 // Stop is the right checkpoint rather than PostToolUse on Edit: a bulk rename or a `sed -i`
@@ -9,7 +9,7 @@
 // instead of three, and keep two state files neither of which knows the other blocked. So
 // there is one block channel, one loop guard, and at most one JSON object on stdout per
 // invocation -- a second write is not "two reports", it is malformed output. Notes go first
-// because they can lose data (a stranded stub holds the only copy of a note); drift findings
+// because they can lose data (a stranded .note file holds the only copy of a note); drift findings
 // are always re-derivable, so they wait for the next turn.
 //
 // Cost control: each half is skipped unless its own tree exists (drift: the docs/.project-docs opt-in marker), and each has a cheap gate
@@ -227,7 +227,7 @@ export function notesStop(ev, { turnKey, statePrefix = "" } = {}) {
   if (!root) return undefined;
   const ctx = { key: turnKey ?? (ev?.prompt_id || ev?.session_id || ""), prefix: statePrefix };
   // Notes first: they are the half that can lose data. A drift finding is recomputed from the
-  // corpus on the next turn; a stranded stub holding the only copy of a note is not.
+  // corpus on the next turn; a stranded .note file holding the only copy of a note is not.
   return notesCheck(root, ev, ctx) ?? driftCheck(root, ev, ctx);
 }
 
@@ -238,7 +238,7 @@ export function notesStop(ev, { turnKey, statePrefix = "" } = {}) {
 // editing yourself.
 //
 // Deferring loses nothing. **An unextracted marker is already the note**, sitting in the
-// source where anyone reading the file sees it -- more visible than the stub, not less. The
+// source where anyone reading the file sees it -- more visible than the store, not less. The
 // only thing waiting on extraction is automatic injection when the file is next read.
 //
 // So extraction moves to boundaries where the write is free or already paid: before a
@@ -250,15 +250,14 @@ function notesCheck(root, ev, ctx) {
   if (!existsSync(docsPaths(root).notes)) return undefined;
 
   // Drift in notes that already exist is the half that loses data, so it still blocks, and it
-  // goes first: only one JSON object may reach stdout, and a stranded stub outranks a
+  // goes first: only one JSON object may reach stdout, and a stranded .note file outranks a
   // reminder.
   if (annotatedFilesMoved(root)) {
     const s = runTool(NOTES_PY, ["stale"], { cwd: root, encoding: "utf8", timeout: 120000 });
     const report = `${s.stdout || ""}`.trim();
-    // Three losses, one report. STRANDED: a renamed or deleted file leaves its stub holding
+    // Three losses, one report. STRANDED: a renamed or deleted file leaves its .note file holding
     // the only copy of every note in it. LOST: a symbol renamed in place, which is neither
-    // stale nor stranded and was invisible here until it got its own line. Orphans are
-    // computed per module, so neither surfaces on its own.
+    // stale nor stranded.
     if (/^(STALE|STRANDED|LOST)/m.test(report)) {
       // A note describing code that no longer exists is worse than no note, and an
       // unreachable one is worse still -- and blocking the stop is the only channel that
@@ -466,7 +465,7 @@ export function ownerOf(cwd) {
 // is not wanted is an unbounded chain, so a user message gets at most MAX_BLOCKS of them.
 // Past that the reports keep coming as systemMessage and the turn is allowed to end -- nothing
 // is dropped, because nothing was ever stored in the block itself: unstripped @@ markers stay
-// in the source, stranded stubs stay on disk, and a digest is only re-stamped by an explicit
+// in the source, stranded .note files stay on disk, and a digest is only re-stamped by an explicit
 // affirmation. The next user message resets the count and raises whatever is still open.
 const MAX_BLOCKS = 3;
 

@@ -1,20 +1,16 @@
-"""Python backend: griffe reads symbols, mypy's stubgen writes the `.pyi` skeleton, docstrings carry the notes.
+"""Python backend: the stdlib `ast` reads symbols, docstrings carry the notes.
 
-Loads go through `griffe.visit(identity, filepath=..., code=...)`, which is *told* the module name instead of resolving one against a search path.
-That is what lets a stub sit at a location Python cannot name (`docs/.agent/hidden-note/scripts/.agent/query/run.pyi`) and still key its notes by the file's real identity, and what makes a standalone script's stub readable at all -- `griffe.load` reads a top-level `.py` and a `.pyi` inside a package, but **a bare top-level `.pyi` raises**, which is exactly what a script's stub is.
+The symbol model is griffe's static visitor (griffe 1.x `agents/visitor.py`), re-derived on `ast` so the tool needs no third-party parser and every key written under griffe stays the same key:
+members of a module or class are its defs, classes and `Name` assignments found anywhere in its body except inside a function; a class also gets `self.<name>` assignments of its `__init__`; `@property` / `cached_property` make an attribute spanning the def line (decorators excluded), its setter/deleter adds nothing; `@overload` defs add nothing; an import shadows a name as an alias, which never keys a note; a reassignment under `if` / `except` keeps the first, any other the last; a decorated def or class starts at its first decorator; an attribute's docstring is the string statement right after it.
 """
 
 from __future__ import annotations
 
 import ast
-import contextlib
-import io
+import inspect
 import re
-import tempfile
 import textwrap
 from pathlib import Path
-
-import griffe
 
 from _lang import Backend, Cut, Doc, Symbol, indent_of
 
@@ -22,16 +18,204 @@ from _lang import Backend, Cut, Doc, Symbol, indent_of
 SYNTHETIC = {"__init__", "__post_init__", "__eq__", "__hash__", "__repr__"}
 
 QUOTES = ('"""', "'''", '"', "'")
+PROPERTY = {"property", "functools.cached_property", "cached_property.cached_property"}
+OVERLOAD = {"typing.overload", "typing_extensions.overload"}
+_ALIAS = "alias"  # kind of an import-bound name: occupies the name, never keys a note
 
 
-def _members(obj) -> dict[str, object]:
-    """qualified name -> griffe object, recursive, aliases skipped.
+class _Obj:
+    """One node of the symbol tree while it is built: griffe's Object reduced to what a note key and a digest read."""
 
-    Unresolved import aliases (`np` -> numpy, when numpy is not on the search path) raise AliasResolutionError on almost any attribute access, so they never enter.
-    """
-    out: dict[str, object] = {}
+    def __init__(self, name: str, kind: str, parent: _Obj | None, lineno: int = 0, endlineno: int = 0,
+                 doc: ast.Constant | None = None, target: str = "") -> None:
+        self.name, self.kind, self.parent = name, kind, parent
+        self.lineno, self.endlineno, self.doc, self.target = lineno, endlineno, doc, target
+        self.members: dict[str, _Obj] = {}
+        self.imports: dict[str, str] = {}
+        self.labels: set[str] = set()
+
+    @property
+    def path(self) -> str:
+        return f"{self.parent.path}.{self.name}" if self.parent else self.name
+
+    def resolve(self, name: str) -> str:
+        """griffe `Object.resolve`: member (alias -> its target), import, enclosing class name, then the parent scope; unresolved -> the bare name (a builtin)."""
+        if name in self.members:
+            m = self.members[name]
+            return m.target if m.kind == _ALIAS else m.path
+        if name in self.imports:
+            return self.imports[name]
+        if self.parent is None:
+            return name
+        if name == self.parent.name and self.parent.kind != "module":
+            return self.parent.path
+        return self.parent.resolve(name)
+
+
+def _children(node: ast.AST):
+    """griffe `ast_children`: AST-valued fields in field order, lists flattened."""
+    for field in node._fields:
+        value = getattr(node, field, None)
+        if isinstance(value, ast.AST):
+            yield value
+        elif isinstance(value, list):
+            yield from (c for c in value if isinstance(c, ast.AST))
+
+
+def _string(node: ast.AST | None) -> ast.Constant | None:
+    if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
+        return node.value
+    return None
+
+
+def _first_doc(node: ast.AST) -> ast.Constant | None:
+    body = getattr(node, "body", None)
+    return _string(body[0]) if isinstance(body, list) and body else None
+
+
+def _dotted(node: ast.AST, scope: _Obj) -> str | None:
+    """Canonical path of a decorator expression: call stripped, leftmost name resolved in `scope`."""
+    if isinstance(node, ast.Call):
+        node = node.func
+    if isinstance(node, ast.Name):
+        return scope.resolve(node.id)
+    if isinstance(node, ast.Attribute):
+        head = _dotted(node.value, scope)
+        return f"{head}.{node.attr}" if head else None
+    return None
+
+
+def _target_name(node: ast.AST) -> str:
+    """griffe `get_name`: `Name` or dotted `Attribute`; anything else raises KeyError, which drops the whole assignment."""
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        return f"{_target_name(node.value)}.{node.attr}"
+    raise KeyError(type(node))
+
+
+class _Visitor:
+    def __init__(self, identity: str) -> None:
+        self.module = self.current = _Obj(identity, "module", None)
+        self.parents: dict[int, ast.AST] = {}
+
+    def visit(self, node: ast.AST) -> None:
+        handler = getattr(self, f"visit_{type(node).__name__}", None)
+        if handler:
+            handler(node)
+        else:
+            self.generic(node)
+
+    def generic(self, node: ast.AST) -> None:
+        for child in _children(node):
+            self.parents[id(child)] = node
+            self.visit(child)
+
+    def _next(self, node: ast.AST) -> ast.AST | None:
+        siblings = list(_children(self.parents[id(node)]))
+        at = next(i for i, s in enumerate(siblings) if s is node)
+        return siblings[at + 1] if at + 1 < len(siblings) else None
+
+    def visit_Module(self, node: ast.Module) -> None:
+        self.module.doc = _first_doc(node)
+        self.generic(node)
+
+    def visit_ClassDef(self, node: ast.ClassDef) -> None:
+        lineno = node.decorator_list[0].lineno if node.decorator_list else node.lineno
+        cls = _Obj(node.name, "class", self.current, lineno, node.end_lineno or 0, _first_doc(node))
+        self.current.members[node.name] = cls
+        self.current = cls
+        self.generic(node)
+        self.current = cls.parent
+
+    def visit_FunctionDef(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
+        scope = self.current
+        paths = [_dotted(d, scope) for d in node.decorator_list]
+        if any(p in PROPERTY for p in paths):
+            attr = _Obj(node.name, "attribute", scope, node.lineno, node.end_lineno or 0, _first_doc(node))
+            attr.labels.add("property")
+            scope.members[node.name] = attr
+            return
+        if any(p in OVERLOAD for p in paths):
+            return
+        own = f"{scope.path}.{node.name}"
+        existing = scope.members.get(node.name)
+        if existing is not None and "property" in existing.labels and any(p in (f"{own}.setter", f"{own}.deleter") for p in paths):
+            return
+        lineno = node.decorator_list[0].lineno if node.decorator_list else node.lineno
+        func = _Obj(node.name, "function", scope, lineno, node.end_lineno or 0, _first_doc(node))
+        scope.members[node.name] = func
+        if scope.kind == "class" and node.name == "__init__":
+            self.current = func
+            self.generic(node)
+            self.current = scope
+
+    visit_AsyncFunctionDef = visit_FunctionDef
+
+    def visit_TypeAlias(self, node: ast.AST) -> None:
+        name = node.name.id
+        self.current.members[name] = _Obj(name, "type alias", self.current, node.lineno, node.end_lineno or 0, _string(self._next(node)))
+
+    def visit_Import(self, node: ast.Import) -> None:
+        for alias in node.names:
+            path = alias.name if alias.asname else alias.name.split(".", 1)[0]
+            name = alias.asname or path.split(".", 1)[0]
+            self.current.imports[name] = path
+            self.current.members[name] = _Obj(name, _ALIAS, self.current, target=path)
+
+    def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
+        base = node.module or ""
+        if node.level:  # relative: resolved against the module's own dotted identity, as griffe does
+            parts = self.module.path.split(".")[: -node.level]
+            base = ".".join([*parts, *([base] if base else [])])
+        for alias in node.names:
+            path = f"{base}.{alias.name}" if base else alias.name
+            if alias.name == "*":
+                name, path = path.replace(".", "/"), path.replace(".*", "")
+            else:
+                name = alias.asname or alias.name
+                self.current.imports[name] = path
+            if path != f"{self.current.path}.{name}":
+                self.current.members[name] = _Obj(name, _ALIAS, self.current, target=path)
+
+    def visit_Assign(self, node: ast.Assign | ast.AnnAssign) -> None:
+        parent = self.current
+        try:
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            names = [_target_name(t) for t in targets]
+        except KeyError:
+            return
+        if parent.kind == "function":
+            if parent.name != "__init__":
+                return
+            names = [n.split(".", 1)[1] for n in names if n.startswith("self.")]
+            parent = parent.parent
+        if not names or parent is None:
+            return
+        # One docstring and one label set for every name of the assignment, as in griffe: a docstring forwarded from an earlier binding of one name carries to the names after it.
+        doc = _string(self._next(node))
+        labels: set[str] = set()
+        for name in names:
+            if "." in name:
+                continue
+            if name in parent.members:
+                if isinstance(self.parents[id(node)], (ast.If, ast.ExceptHandler)):
+                    continue  # griffe prefers the no-exception, first-branch binding
+                existing = parent.members[name]
+                if existing.kind != _ALIAS:
+                    labels |= existing.labels
+                    doc = doc or existing.doc
+            attr = parent.members[name] = _Obj(name, "attribute", parent, node.lineno, node.end_lineno or 0, doc)
+            attr.labels |= labels
+
+    visit_AnnAssign = visit_Assign
+
+
+def _members(obj: _Obj) -> dict[str, _Obj]:
+    """qualified name -> object, recursive; aliases and SYNTHETIC names skipped, with everything under them."""
+    out: dict[str, _Obj] = {}
     for name, member in obj.members.items():
-        if member.is_alias or name in SYNTHETIC:
+        if member.kind == _ALIAS or name in SYNTHETIC:
             continue
         out[member.path] = member
         out.update(_members(member))
@@ -62,54 +246,18 @@ def _doc_lines(lines: list[str], first: int, last: int) -> tuple[str, ...]:
     return (head.strip(), *body)
 
 
-def _body_lineno(lines: list[str], obj) -> int | None:
+def _body_lineno(lines: list[str], obj: _Obj) -> int | None:
     """First line of a def/class body: the line after the header's terminating `:`."""
-    if obj.kind.value not in ("function", "class") or not obj.lineno or not obj.endlineno:
+    if obj.kind not in ("function", "class") or not obj.lineno or not obj.endlineno:
         return None
     start = next((i for i in range(obj.lineno - 1, min(obj.endlineno, len(lines)))
                   if lines[i].rstrip().endswith(":")), None)
     return start + 2 if start is not None and start + 1 < obj.endlineno else None
 
 
-def _blank_dunder_all(text: str) -> str:
-    """The module's source with any top-level `__all__` assignment blanked out.
-
-    ! **`--include-private` stops working for functions the moment a module declares `__all__`.**
-    stubgen drops a module-level name outside `__all__` through a check `--include-private` does not reach, and applies that check to functions but **not** to classes -- so a file with `__all__` emits `_Slot` and silently omits `_helper`.
-    A note on the function then has no home and returns as an ORPHAN saying the symbol is gone, while it is sitting in the source. Measured on one module: three private functions omitted, three private dataclasses kept, same file, same flag.
-    Blanked rather than deleted so line numbers do not move, and only in the temporary copy stubgen reads. `__all__` carries no signature, so nothing a stub is for is lost with it.
-    """
-    try:
-        tree = ast.parse(text)
-    except SyntaxError:
-        return text
-    lines = text.splitlines(keepends=True)
-    for node in tree.body:
-        targets = (node.targets if isinstance(node, ast.Assign)
-                   else [node.target] if isinstance(node, ast.AnnAssign) else [])
-        if any(isinstance(t, ast.Name) and t.id == "__all__" for t in targets):
-            for i in range(node.lineno - 1, node.end_lineno or node.lineno):
-                lines[i] = "\n"
-    return "".join(lines)
-
-
-def _genrel(path: Path, repo: Path) -> Path:
-    """Where stubgen writes this file's stub, relative to its output directory.
-
-    stubgen names its output from the file's **package context**, so this has to reproduce that rather than choose it: walk up while `__init__.py` exists, and the stub is named relative to the first directory that is not a package. A file in no package is written as a bare stem.
-    """
-    top = path.parent
-    while top != repo and (top.parent / "__init__.py").is_file():
-        top = top.parent
-    if not (top / "__init__.py").is_file():
-        return Path(path.name).with_suffix(".pyi")
-    return path.relative_to(top.parent).with_suffix(".pyi")
-
-
 class PythonBackend(Backend):
     name = "python"
     source_suffixes = (".py",)
-    stub_suffix = ".pyi"
     # The trailing `Key: value` block a runnable tool declares (see `tool_inventory.py`). A note must not run into it: they are two different tails of the same docstring, read by two tools.
     declared = re.compile(r"^[A-Z][A-Za-z]+:\s+\S")
 
@@ -117,105 +265,25 @@ class PythonBackend(Backend):
         return path.stem == "__init__"
 
     def parse(self, text: str, identity: str) -> dict[str, Symbol]:
-        mod = griffe.visit(identity, filepath=Path(*identity.split(".")).with_suffix(".py"), code=text)
+        visitor = _Visitor(identity)
+        visitor.visit(ast.parse(text))
+        mod = visitor.module
         lines = text.splitlines()
-        out: dict[str, Symbol] = {}
         objs = _members(mod)
-        # **The module is a symbol like any other**, and its docstring is a file-level note. It is not in `mod.members` -- nothing is its own member -- so it is added here or a marker written at module scope has no possible owner.
-        # Added unconditionally, docstring or not: `sync` computes orphans as `set(old) - set(new)`, so a key that appears only when a note exists would report every file-level note as an orphan on the next sync and block the write.
+        # **The module is a symbol like any other**, and its docstring is a file-level note. Nothing is its own member, so it is added here or a marker written at module scope has no possible owner.
         objs[mod.path] = mod
+        out: dict[str, Symbol] = {}
         for path, obj in objs.items():
             doc = None
-            if obj.docstring is not None and obj.docstring.lineno:
-                first, last = obj.docstring.lineno, obj.docstring.endlineno or obj.docstring.lineno
-                doc = Doc(obj.docstring.value, first, last, _doc_lines(lines, first, last))
-            members = tuple(n for n, m in obj.members.items() if not getattr(m, "is_alias", False)) if obj.kind.value == "module" else ()
-            out[path] = Symbol(path, obj.kind.value, obj.lineno or 0, obj.endlineno or 0,
-                               _body_lineno(lines, obj), doc, members)
+            if obj.doc is not None:
+                first, last = obj.doc.lineno, obj.doc.end_lineno or obj.doc.lineno
+                doc = Doc(inspect.cleandoc(obj.doc.value.rstrip()), first, last, _doc_lines(lines, first, last))
+            members = tuple(n for n, m in obj.members.items() if m.kind != _ALIAS) if obj.kind == "module" else ()
+            out[path] = Symbol(path, obj.kind, obj.lineno, obj.endlineno, _body_lineno(lines, obj), doc, members)
         return out
-
-    def stubs(self, sources: dict[str, Path], repo: Path) -> dict[str, str]:
-        # mypy ships compiled, so `-m mypy.stubgen` has no code object -- call the API.
-        from mypy.stubgen import generate_stubs, parse_options
-
-        # No --include-docstrings: source docstrings belong to the human reader and stay in the source. Copying them here would maintain the same text twice, and the copy never updates -- transplant always prefers the note already in the tree.
-        # `--include-private` is required, not cosmetic: stubgen omits `_`-prefixed members by default, so a note on a private symbol had no home in the stub and came back as an **orphan**, which blocks the write -- and private implementation detail is exactly where traps live. Measured: migrating 25 traps produced 2 orphans, both private functions.
-        # Necessary and NOT sufficient -- see `_blank_dunder_all`, which is why stubgen reads a staged copy rather than the source tree.
-        # The layout is reproduced rather than flattened: stubgen names a module by walking up while `__init__.py` exists, the same rule `_genrel` uses. The `__init__.py` markers are recreated empty -- only their existence is read.
-        out: dict[str, str] = {}
-        with tempfile.TemporaryDirectory() as staging, tempfile.TemporaryDirectory() as gen:
-            staged = []
-            for identity, src in sources.items():
-                rel = src.relative_to(repo)
-                dest = Path(staging) / rel
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                dest.write_text(_blank_dunder_all(src.read_text(encoding="utf-8", errors="ignore")), encoding="utf-8")
-                staged.append(str(dest))
-                for parent in rel.parents:
-                    if (repo / parent / "__init__.py").is_file():
-                        marker = Path(staging) / parent / "__init__.py"
-                        marker.parent.mkdir(parents=True, exist_ok=True)
-                        marker.touch()
-            with contextlib.redirect_stdout(io.StringIO()):  # "Processed N modules" is not a result
-                generate_stubs(parse_options(["--include-private", "-o", gen, *staged]))
-            for identity, src in sources.items():
-                out[identity] = (Path(gen) / _genrel(src, repo)).read_text(encoding="utf-8")
-        return out
-
-    def transplant(self, stub: str, notes: dict[str, str], identity: str) -> str:
-        """Insert each note as a docstring under its symbol in freshly generated stub text.
-
-        Anchoring is by qualified name: the stub is parsed and each symbol's line in *this* text is used, so the line number never outlives the call.
-        """
-        objs = self.parse(stub, identity)
-        lines = stub.splitlines()
-
-        def anchor(sym: Symbol) -> tuple[int, bool] | None:
-            """(index of the line the docstring goes *after*, is it a def or class).
-
-            An attribute is a single line and owns the string literal directly beneath it, so it anchors on itself, at its own indent.
-            A def or class does not: griffe reports a decorated symbol's lineno at its first decorator, so anchoring there would wedge the docstring between `@classmethod` and `def` -- invalid syntax, the file then fails to parse on the next run, and that is how notes get lost.
-            In stub text every definition terminates in `: ...` or `:`, including one whose signature wraps over several lines, so scan down to that terminator instead.
-            ! **the two cannot be told apart by kind.** A `@property` is a `def` in the text and an *attribute* in the model; treated as an attribute its docstring goes in at the def's own indent while the `: ...` body is stripped off, and the stub stops parsing. So the text decides: a line that opens a definition is a definition.
-            """
-            start = sym.lineno
-            head = lines[start - 1].lstrip() if 0 < start <= len(lines) else ""
-            opens_def = head.startswith(("def ", "async def ", "class ", "@"))
-            if sym.kind == "attribute" and not opens_def:
-                return start - 1, False
-            for i in range(start - 1, min(start + 30, len(lines))):
-                if lines[i].rstrip().endswith(("...", ":")):
-                    return i, True
-            return None
-
-        # The module's own note has no anchor line -- a module docstring is the file's *first statement*, so it is prepended rather than inserted.
-        mod = objs.get(identity)
-        module_note = notes.get(identity) if mod is not None and mod.doc is None else None
-
-        insertions: list[tuple[int, str, bool]] = []
-        for path, note in notes.items():
-            sym = objs.get(path)
-            if sym is None or sym.kind == "module" or not sym.lineno or sym.doc is not None:
-                continue
-            placed = anchor(sym)
-            if placed is not None:
-                insertions.append((placed[0], note, placed[1]))
-
-        for at, note, nested in sorted(insertions, reverse=True):
-            head = lines[at]
-            # A def/class docstring sits inside the body (+4); an attribute docstring is a sibling statement and must stay at the attribute's own indent.
-            indent = " " * (len(head) - len(head.lstrip()) + (4 if nested else 0))
-            body = "\n".join(indent + ln if ln else "" for ln in note.strip().splitlines())
-            # The trailing `...` is a *body* -- `def f() -> int: ...` -- and the docstring replaces it. On an attribute the same three characters are a **default value** (`flag: bool = ...`), and stripping them leaves `flag: bool =`, which does not parse. Guarded on `nested` rather than on the text, because the two are spelled identically.
-            if nested and head.rstrip().endswith("..."):
-                lines[at] = head.rstrip()[: -len("...")].rstrip()
-            lines[at + 1 : at + 1] = [f'{indent}"""', body, f'{indent}"""']
-        if module_note:
-            lines[0:0] = ['"""', module_note.strip(), '"""', ""]
-        return "\n".join(lines) + "\n"
 
     def strip(self, text: str, cuts: list[Cut]) -> str:
-        """Line-based on purpose: re-emitting the human half from griffe's cleaned value would reformat a docstring the author wrote and did not ask to have rewritten."""
+        """Line-based on purpose: re-emitting the human half from the cleaned value would reformat a docstring the author wrote and did not ask to have rewritten."""
         lines = text.splitlines()
         for cut in sorted(cuts, key=lambda c: -c.first):
             first, last, marker = cut.first, cut.last, cut.marker

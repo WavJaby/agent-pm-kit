@@ -1,10 +1,10 @@
 // Surface a file's hidden notes at the moment they can still change what happens:
 // PreToolUse on Edit/Write (before the change is written) and PostToolUse on Read.
 //
-// Reads only docs/.agent/hidden-note/.notes-index.json -- no uv, no Python, no griffe. This runs on every
+// Reads only docs/.agent/hidden-note/.notes-index.json -- no uv, no Python, no parser. This runs on every
 // Read and every Edit, so anything slower than a small JSON read would cost more than the
 // notes are worth. The index is rebuilt by notes.py on every write, so it cannot go stale
-// relative to the stubs.
+// relative to the .note files.
 //
 // Project = notesProject (lib/paths.mjs): the file's own corpus (a worktree maps to its main checkout), else the session's (ev.cwd) when its code root holds the file or the file is in its tree.
 // Key = indexKey (lib/paths.mjs): @code/<rel> for a checkout or worktree of a declared code root other than the project; project-relative for the project's own checkouts and worktrees.

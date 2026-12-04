@@ -43,7 +43,7 @@ DENYLIST = f"{PRIVATE}/.public-denylist"
 CODE_ROOT = f"{PRIVATE}/.code-root"
 # Key prefix of the code root's checkouts in the notes index (`@code/<rel>`); lib/paths.mjs indexKey is the same rule.
 CODE_PREFIX = "@code"
-# Not documents: a paper's own LaTeX, machine output and the hidden-notes stub tree live under docs/
+# Not documents: a paper's own LaTeX, machine output and the hidden-notes tree live under docs/
 # and none is prose anyone maintains here. Prefixes, so `reports/x` and `.agent/hidden-note/x` both match.
 UNMANAGED = ("reports", NOTES)
 

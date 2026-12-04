@@ -63,7 +63,7 @@ def hooks_dir(repo: Path) -> Path:
 def corpus_ignored(repo: Path) -> bool:
     """Is docs/.agent/ kept out of git? Probes a file under it: one `/docs/.agent/` line covers the tree; the old `docs/.agent/hidden-note/` line does not.
 
-    The gate stops an unextracted marker reaching a commit, and that is worth nothing if the **stubs themselves** are committed -- they are the agent-facing half in full. Measured on a fresh project: `extract --write` created the notes tree and the very next `git add -A` committed it, because a new repo has no reason to ignore a directory it has never seen.
+    The gate stops an unextracted marker reaching a commit, and that is worth nothing if the **notes tree itself** is committed -- they are the agent-facing half in full. Measured on a fresh project: `extract --write` created the notes tree and the very next `git add -A` committed it, because a new repo has no reason to ignore a directory it has never seen.
     """
     return subprocess.run(["git", "check-ignore", "-q", f"docs/{PRIVATE}/x"], cwd=repo, capture_output=True).returncode == 0
 
