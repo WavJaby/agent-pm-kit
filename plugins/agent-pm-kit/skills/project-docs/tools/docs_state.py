@@ -4,7 +4,9 @@
 # dependencies = ["tree-sitter>=0.23,<0.26", "tree-sitter-java>=0.23", "tree-sitter-rust==0.24.*"]
 # ///
 # Deps = docs_graph.py's (it builds the graph through docs_links, whose citation states parse cited symbols through the same `_lang` backends).
-"""Record manager requests, item state and commit hashes into the docs ledger.
+"""Record and show project state: manager requests, item state, commits (docs ledger).
+
+`Default: mutating` is the tool's weakest guarantee: `rec` and `adopt` write (ledger, docs); `show` never writes (its `--clean` / `--json` / `--filter` / `--plan` / `--max-chars` only change what is printed).
 
 The ledger (docs/.agent/data/ledger.jsonl, append-only JSONL) is the only home of state that no document carries: manager requests, the commit that implemented an item, the
 adoption mark. Rows: `adopt` {t, ts}; `msg` {t, key, session, ts, reqs: [req ids] | null}; `req` {t, id: "req:<n>", ts, session, msg, text, at?, src?};
@@ -26,6 +28,23 @@ are appended in one write, then each changed doc is replaced via temp file + os.
 Output, one line per change: `+ req:<n> <key> "<text>" -> <at> closed | open @<at> | open`, `= <key> null`, `~ <node> State: <old> -> <new>`, `- <node> State: <old>`, `> <node> <sha7> landed | review <branches> | gone`,
 then `open requests: N` and a `!` line per anomaly of the touched nodes.
 
+show [--filter GROUP]... [--plan DOC] [--max-chars N] [--json] [--clean [--messages KEY...]]: the project state, derived from the graph (`State:` lines, request nodes, docs), git and the ledger; read-only.
+  One line per item `<group> <node> <detail>` (`! <text>` for an anomaly), groups in this order, nothing stored:
+  `!` anomaly   contradictions: a landed commit under `State: queued`, a recorded commit git cannot resolve, an implementer report with no commit row, a dispatch with no `Nodes:` line, a cited unknown `req:<n>`
+  running       dispatch rows with no report row yet: `<item> <role> <id> <task> [model]`
+  review        an item or request whose recorded commit is on an unmerged branch (merge owed): `<node> <sha7> <branches>`
+  request       open manager requests (a request in review is listed there only): `req:<n> open [@<node>] "<text>"`
+  held / ask / manager   items typed `State: held|ask|manager <text>` (`held` with a recorded unmerged commit also names it)
+  away          `! AWAY` markers: `<node> <date> <what -- why -- evidence>`
+  next          `State: queued` items of live plans (kind plan, status live), plan order = `relations: {type: after}`, then document order; not running, in review or already landed
+  report        live `kind: unscheduled-finding` docs, newest R<n> first
+  git           merge / rebase / cherry-pick in progress, linked worktrees (`removable` = clean and merged into the default branch), branches ahead of their upstream
+  Caps (the plan, Q2): anomaly, running, review, request, held, ask, manager, away uncapped (each line is an action owed); next 3 per plan and 8 in all; report 5 newest; git 8. A capped group ends in
+  `(+N: docs_state.py show --filter <group>)`. `--filter` shows only the named groups, uncapped. `--max-chars` (default 6000; 0 = none) drops lines from the tail, last group first, into the same `(+N: ...)` lines.
+  `--plan DOC`: only the items of that doc (no git / report group). `--json`: {groups: {group: [line]}, hidden: {group: N}}.
+  `--clean`: prints `clean` and exits 0, or the reasons and exits 1: a merge / rebase / cherry-pick in progress in the code root, or a manager message with no ledger `msg` row. The messages are classified by the
+  Stop-hook (JS, the one classifier), so the caller passes their keys: `--messages a1b2c3d4.m7 ...`; without it the message check is not made and the output says so.
+
 Reads: docs/.agent/data/ledger.jsonl, docs/ (the graph), git of the code root
 Default: mutating
 """
@@ -43,7 +62,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from _project import LEDGER, MSG_KEY, PRIVATE, REQ_ID, STATE_LINE, code_root, git, read_ledger, state_problem
-from docs_graph import Graph, _sections, build, close_by_landing, git_state, lookup, short, state_anomalies, state_line_no
+from docs_graph import UNKNOWN_REQUEST, Graph, _sections, build, close_by_landing, git_state, lookup, short, state_anomalies, state_line_no
 from docs_links import DOCS, ROOT
 
 try:  # capability probe, not an OS name: POSIX advisory locks when the module exists, the Windows byte-range lock otherwise
@@ -103,14 +122,15 @@ def commit_pairs(rows: list[dict]) -> dict[str, str]:
 
 
 def ledger_anomalies(g: Graph, rows: list[dict]) -> list[str]:
-    """An implementer (dispatch row `role`) whose `report` row exists but whose item (first dispatch node) has no `commit` row: the hand-back hash was never recorded.
-
-    Other roles hand back no commit. A dispatch without nodes names no item and is judged elsewhere (brief without `Nodes:`).
+    """Contradictions of the ledger itself: a dispatch whose brief had no `Nodes:` line (it names no item), and an implementer (dispatch row `role`) whose `report` row exists
+    but whose item (first dispatch node) has no `commit` row: the hand-back hash was never recorded. Other roles hand back no commit.
     """
     committed = {lookup(g, node) or node for node in commit_pairs(rows)}
     reported = {r.get("id") for r in rows if r.get("t") == "report"}
     out = []
     for r in rows:
+        if r.get("t") == "dispatch" and not r.get("nodes"):
+            out.append(f"{r.get('id')}: dispatch brief has no `Nodes:` line")
         if r.get("t") == "dispatch" and r.get("role") == "implementer" and r.get("id") in reported and r.get("nodes"):
             item = lookup(g, r["nodes"][0]) or r["nodes"][0]
             if item not in committed:
@@ -321,10 +341,7 @@ def record(payload: object, now: datetime | None = None) -> list[str]:
             _replace(DOCS / doc, data)
 
     out += [f"{sym} {short(g, node)} {tail}" for node, (sym, tail) in ((n, state_notes[n]) for n in plan["state"])]
-    after = read_ledger(ledger)
-    g2 = build(states=False)
-    gs = git_state(code, commit_pairs(after))
-    close_by_landing(g2, gs)
+    g2, gs, after = load_state(code)
     for node, sha in plan["commits"].items():
         r = gs["nodes"].get(node)
         out.append(f"> {short(g, node)} {sha[:7]} " + (f"{r['state']}{' ' + ','.join(r['branches']) if r['state'] == 'review' and r['branches'] else ''}" if r else "(no default branch: landing not judged)"))
@@ -353,13 +370,214 @@ def adopt(now: datetime | None = None) -> str:
     return f"adopted {ts}"
 
 
+def load_state(code: Path) -> tuple[Graph, dict, list[dict]]:
+    """(graph with request nodes closed by landing, `git_state` of the code root, ledger rows): the one derivation `rec` and `show` both read."""
+    rows = read_ledger(DOCS / LEDGER)
+    g = build(states=False)
+    gs = git_state(code, commit_pairs(rows))
+    close_by_landing(g, gs)
+    return g, gs, rows
+
+
+# --- show ---------------------------------------------------------------------------------
+
+GROUPS = ("anomaly", "running", "review", "request", "held", "ask", "manager", "away", "next", "report", "git")  # print order = priority: a char-bound cut takes the tail first
+NEXT_PER_PLAN = 3  # caps below: the plan's Q2 -- every uncapped group's line is an action owed, so those are never cut by count; these three are the groups that grow without an action behind them
+CAPS = {"next": 8, "report": 5, "git": 8}  # next: in all (NEXT_PER_PLAN per plan); report: newest; git: lines
+DEFAULT_MAX_CHARS = 6000  # plan Q2: state output + context_usage --state stay under the 10,000-char hook-injection limit
+TEXT_MAX = 100  # request text / task / title clipped here: the line is a pointer, the node holds the full text
+PLAN_KIND, REPORT_KIND = "plan", "unscheduled-finding"
+DEAD_STATUS = ("stale", "superseded")  # a doc with such a status, or kind archive, is history: its items are not state
+
+
+def _clip(text: object) -> str:
+    s = " ".join(str(text).split())
+    return s if len(s) <= TEXT_MAX else s[: TEXT_MAX - 3] + "..."
+
+
+def _live(g: Graph, doc: str) -> bool:
+    n = g.nodes.get(doc, {})
+    return n.get("kind") != "archive" and n.get("status") not in DEAD_STATUS
+
+
+def _plan_order(g: Graph, plans: set[str]) -> list[str]:
+    """Live plans, each after the plans its `relations: {type: after, to: X}` names (depth first), otherwise by doc id; a cycle falls back to doc id order for the rest."""
+    after: dict[str, list[str]] = {}
+    for e in g.edges:
+        if e["type"] == "relation" and e.get("rel") == "after":
+            after.setdefault(e["from"], []).append(e["to"].partition("#")[0])
+    out: list[str] = []
+    seen: set[str] = set()
+
+    def visit(doc: str) -> None:
+        if doc in seen:
+            return
+        seen.add(doc)
+        for target in after.get(doc, []):
+            if target in plans:
+                visit(target)
+        out.append(doc)
+
+    for doc in sorted(plans):
+        visit(doc)
+    return out
+
+
+def _worktree_lines(gs: dict, default: str | None) -> list[str]:
+    """Linked worktrees (the first `worktree list` entry is the main one): `removable` = clean and HEAD merged into the default branch, else `unmerged` / `dirty`."""
+    out = []
+    for wt in gs["worktrees"][1:]:
+        merged = default is not None and wt["head"] and git(Path(wt["path"]), "merge-base", "--is-ancestor", wt["head"], default) is not None
+        dirty = bool((git(Path(wt["path"]), "status", "--porcelain") or "").strip())
+        out.append(f"git worktree {wt['branch'] or '(detached)'} {wt['path']} " + ("dirty" if dirty else "removable" if merged else "unmerged"))
+    return out
+
+
+def derive(g: Graph, gs: dict, rows: list[dict], plan: str | None = None, capped: bool = True) -> tuple[dict[str, list[str]], dict[str, int]]:
+    """Every group's lines in order and the count each cap hid (module docstring, `show`). `plan` = a doc id: only that doc's items, no git / report group."""
+    s = lambda n: short(g, n)  # noqa: E731
+
+    def keep(nid: str) -> bool:
+        if plan is None:
+            return True
+        node = g.nodes.get(nid, {})
+        at = node.get("at") if node.get("type") == "request" else None
+        return any(x == plan or (x or "").startswith(plan + "#") for x in (nid, at))
+
+    groups: dict[str, list[str]] = {name: [] for name in GROUPS}
+    hidden = {name: 0 for name in GROUPS}
+    sections = [(nid, n) for nid, n in g.nodes.items() if n["type"] == "section" and _live(g, n["doc"]) and keep(nid)]
+    by_state = lambda kw: [(nid, (n["state"].partition(" ")[2]).strip()) for nid, n in sections if (n.get("state") or "").partition(" ")[0] == kw]  # noqa: E731
+    in_review = {nid: r for nid, r in gs["nodes"].items() if r["state"] == "review"}
+
+    anomalies = [*gs["anomalies"], *state_anomalies(g, gs), *ledger_anomalies(g, rows), *[f for f in g.findings if f.endswith(UNKNOWN_REQUEST)]]
+    groups["anomaly"] = [f"! {a}" for a in dict.fromkeys(anomalies) if plan is None or a.startswith(plan + "#") or a.startswith(plan + ":")]
+
+    reported = {r.get("id") for r in rows if r.get("t") == "report"}
+    running: dict[str, dict] = {}
+    for r in rows:
+        if r.get("t") == "dispatch" and r.get("id") not in reported:
+            running[r.get("id")] = r  # one line per task id; a re-dispatch of the id replaces the row
+    busy: set[str] = set()
+    for r in running.values():
+        item = (lookup(g, r["nodes"][0]) or r["nodes"][0]) if r.get("nodes") else None
+        if item:
+            busy.add(item)
+        if keep(item) if item else plan is None:
+            groups["running"].append(f"running {s(item) if item else '-'} {r.get('role') or 'implementer'} {r.get('id')} {_clip(r.get('task') or '')}" + (f" {r['model']}" if r.get("model") else ""))
+
+    held = dict(by_state("held"))
+    for nid, r in in_review.items():
+        where = f"{r['sha'][:7]} {','.join(r['branches']) or '(no local branch)'}"
+        if nid not in held and keep(nid):
+            groups["review"].append(f"review {s(nid)} {where}")
+    for nid, blocker in held.items():
+        r = in_review.get(nid)
+        groups["held"].append(f"held {s(nid)} {_clip(blocker)}" + (f" ({r['sha'][:7]} on {','.join(r['branches']) or '(no local branch)'})" if r else ""))
+    for nid, n in g.nodes.items():
+        if n["type"] == "request" and n["state"] == "open" and nid not in in_review and keep(nid):
+            groups["request"].append(f"request {nid} open" + (f" @{s(n['at'])}" if n.get("at") else "") + f" {json.dumps(_clip(n.get('text') or ''), ensure_ascii=False)}")
+    groups["ask"] = [f"ask {s(nid)} {_clip(q)}" for nid, q in by_state("ask")]
+    groups["manager"] = [f"manager {s(nid)} {_clip(a)}" for nid, a in by_state("manager")]
+    for nid, n in g.nodes.items():
+        if n["type"] in ("doc", "section") and _live(g, n.get("doc", nid)) and keep(nid):
+            groups["away"] += [f"away {s(nid)} {a['date']} {_clip(a['text'])}" for a in n.get("away") or []]
+
+    plans = {d for d, n in g.nodes.items() if n["type"] == "doc" and n.get("kind") == PLAN_KIND and n.get("status") in (None, "live")}
+    queued = {d: [(nid, n) for nid, n in sections if n["doc"] == d and n.get("state") == "queued" and nid not in busy and nid not in gs["nodes"]] for d in plans}
+    for d in _plan_order(g, plans):
+        take = queued[d][:NEXT_PER_PLAN] if capped else queued[d]
+        hidden["next"] += len(queued[d]) - len(take)
+        groups["next"] += [f"next {s(nid)} {_clip(n['title'])}" for nid, n in take]
+
+    if plan is None:
+        reports = sorted((d for d, n in g.nodes.items() if n["type"] == "doc" and n.get("kind") == REPORT_KIND and _live(g, d)),
+                         key=lambda d: -int(m.group(1)) if (m := re.search(r"R(\d+)\.md$", d)) else 0)
+        groups["report"] = [f"report {s(d)} {_clip(g.nodes[d].get('one_line') or g.nodes[d].get('title') or '')}" for d in reports]
+        groups["git"] = [*(f"git in-progress {m}" for m in gs["in_progress"]), *_worktree_lines(gs, gs["default"]),
+                         *(f"git unpushed {u['branch']} ahead {u['ahead']}" for u in gs["unpushed"])]
+
+    if capped:
+        for name, cap in CAPS.items():
+            total = len(groups[name])
+            if total > cap:
+                hidden[name] += total - cap
+                groups[name] = groups[name][:cap]
+    return groups, hidden
+
+
+def _flat(names: list[str], groups: dict[str, list[str]], hidden: dict[str, int]) -> list[str]:
+    return [line for n in names for line in [*groups[n], *([f"(+{hidden[n]}: docs_state.py show --filter {n})"] if hidden[n] else [])]]
+
+
+def view(g: Graph, gs: dict, rows: list[dict], filters: tuple[str, ...] = (), max_chars: int = DEFAULT_MAX_CHARS, plan: str | None = None) -> tuple[dict[str, list[str]], dict[str, int]]:
+    """`derive`, then the groups in `filters` (all when empty; named groups are uncapped) cut from the tail, last group first, until the output fits `max_chars` (0 = no bound).
+    A cut line is counted into its group's `(+N: ...)` line, never dropped silently."""
+    groups, hidden = derive(g, gs, rows, plan, capped=not filters)
+    names = [n for n in GROUPS if not filters or n in filters]
+    groups = {n: groups[n] for n in names}
+    hidden = {n: hidden[n] for n in names}
+    while max_chars and sum(len(line) + 1 for line in _flat(names, groups, hidden)) > max_chars:
+        victim = next((n for n in reversed(names) if groups[n]), None)
+        if victim is None:
+            break
+        groups[victim].pop()
+        hidden[victim] += 1
+    return groups, hidden
+
+
+def show(g: Graph, gs: dict, rows: list[dict], filters: tuple[str, ...] = (), max_chars: int = DEFAULT_MAX_CHARS, plan: str | None = None) -> list[str]:
+    """The output lines of `docs_state.py show` (module docstring)."""
+    groups, hidden = view(g, gs, rows, filters, max_chars, plan)
+    return _flat(list(groups), groups, hidden) or ["no open state"]
+
+
+def clean_reasons(gs: dict, rows: list[dict], messages: list[str] | None) -> list[str]:
+    """Why the project is not at a clean point (compaction precondition): a git operation unfinished in the code root, a manager message with no ledger `msg` row. [] = clean."""
+    reasons = []
+    if gs["in_progress"]:
+        reasons.append(f"git operation in progress in the code root: {', '.join(gs['in_progress'])}")
+    recorded = {r.get("key") for r in rows if r.get("t") == "msg"}
+    missing = [k for k in messages or [] if k not in recorded]
+    if missing:
+        reasons.append(f"unrecorded manager messages: {', '.join(missing)} (record with docs_state.py rec)")
+    return reasons
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("rec", help="record the turn's requests / State lines / commits: JSON on stdin (module description)")
-    sub.add_parser("adopt", help="write the `adopt` row: the project enforces request recording from now on")
+    sub.add_parser("rec", help="MUTATES: record the turn's requests / State lines / commits: JSON on stdin (module description)")
+    sub.add_parser("adopt", help="MUTATES: write the `adopt` row: the project enforces request recording from now on")
+    sh = sub.add_parser("show", help="read-only: the project state derived from graph, git and ledger (module description)")
+    sh.add_argument("--filter", action="append", choices=GROUPS, default=[], metavar="GROUP", help=f"only this group, uncapped; repeatable; one of {', '.join(GROUPS)}")
+    sh.add_argument("--plan", metavar="DOC", help="only the items of this doc")
+    sh.add_argument("--max-chars", type=int, default=DEFAULT_MAX_CHARS, help="output bound, tail cut into `(+N: ...)` lines; 0 = none")
+    sh.add_argument("--json", action="store_true", help="{groups, hidden} instead of lines")
+    sh.add_argument("--clean", action="store_true", help="print `clean` and exit 0, or the reasons and exit 1 (compaction precondition)")
+    sh.add_argument("--messages", nargs="*", metavar="KEY", help="with --clean: the session's manager message keys (<session8>.m<n>) to check against the ledger")
     args = parser.parse_args()
     try:
+        if args.command == "show":
+            g, gs, rows = load_state(code_root(ROOT, None))
+            if args.clean:
+                bad = [k for k in args.messages or [] if not MSG_KEY.fullmatch(k)]
+                if bad:
+                    raise RecError(f"--messages {bad}: keys must be <session id first 8>.m<n>")
+                reasons = clean_reasons(gs, rows, args.messages)
+                print("\n".join(reasons) if reasons else "clean" + ("" if args.messages is not None else " (manager messages not checked: pass --messages KEY...)"))
+                return 1 if reasons else 0
+            plan = None
+            if args.plan:
+                plan = lookup(g, args.plan)
+                if plan is None or g.nodes[plan]["type"] != "doc":
+                    raise RecError(f"--plan {args.plan!r}: not a doc of the graph")
+            if args.json:
+                groups, hidden = view(g, gs, rows, tuple(args.filter), args.max_chars, plan)
+                print(json.dumps({"groups": groups, "hidden": hidden}, ensure_ascii=False, indent=1))
+            else:
+                print("\n".join(show(g, gs, rows, tuple(args.filter), args.max_chars, plan)))
+            return 0
         if args.command == "adopt":
             print(adopt())
             return 0

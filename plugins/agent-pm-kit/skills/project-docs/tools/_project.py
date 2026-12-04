@@ -465,7 +465,7 @@ AWAY_MARK = re.compile(r"! AWAY (\d{4}-\d{2}-\d{2}): (\S.*?)[ \t]*$")  # searche
 
 
 # Manager requests (docs_state.py rec): a request id is `req:<n>`, project-wide sequence; a message key is `<session id first 8>.m<n>`.
-REQ_ID = re.compile(r"(?<![A-Za-z0-9_])req:(\d+)(?![A-Za-z0-9_])")  # searched per line; group 1 = n. Only prose counts: callers blank code spans and fences (`prose`), where `req:41` is an example
+REQ_ID = re.compile(r"(?<![A-Za-z0-9_])req:(\d+)(?![A-Za-z0-9_])")  # searched per line; group 1 = n. Callers blank fenced blocks (`prose(text, spans=False)`), where `req:41` is an example; an inline code span counts (docs write ids in backticks)
 MSG_KEY = re.compile(r"[0-9A-Za-z-]{8}\.m[1-9]\d*")  # fullmatch
 
 
@@ -618,12 +618,13 @@ def _citable(path: str) -> bool:
             and "." not in parts and not path.endswith(".md") and "" not in parts)
 
 
-def prose(text: str) -> str:
-    """text with fenced blocks and code spans blanked to spaces: same length, same line breaks, so offsets and line numbers still hold."""
+def prose(text: str, spans: bool = True) -> str:
+    """text with fenced blocks and (spans=True) code spans blanked to spaces: same length, same line breaks, so offsets and line numbers still hold."""
     def blank(m: re.Match[str]) -> str:
         return re.sub(r"[^\n]", " ", m.group(0))
 
-    return _CODE_SPAN.sub(blank, _FENCE.sub(blank, text))
+    unfenced = _FENCE.sub(blank, text)
+    return _CODE_SPAN.sub(blank, unfenced) if spans else unfenced
 
 
 def code_citations(text: str, local: Callable[[str], bool] = lambda _p: False) -> list[Citation]:
