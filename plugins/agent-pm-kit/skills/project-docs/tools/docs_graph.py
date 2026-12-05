@@ -52,23 +52,23 @@ git_state(code, commits) / state_anomalies(g, gs) / close_by_landing(g, gs): lib
 
 path A B: shortest path over all edges, either direction; prints `A -type-> B` / `A <-type- B` steps.
 
-candidates: `split <id>  <one_line>`, `code <path>  <first docstring line>`, `merge <id> + <id>  <one_line> | <one_line>`, one per candidate.
-  Nominations only: an agent judges each (one proposition per node); nothing is written. Rules, measured distribution, cutoff: candidates().
+candidates: `size <id>  <KB> <lines>L  <one_line>`, `growth <id>  +<KB> since <sha> (<n> commits)  <one_line>`, `unmeasurable <id>  <why>`.
+  Nominations only: an agent judges each (one proposition per node); nothing is written. Limits and their derivation: candidates().
 
-Reads: docs/, git history of the code root (citation states), module docstrings of the code root (candidates)
+Reads: docs/, git history of the code root (citation states), git history of the repos holding the docs (candidates)
 Default: read-only
 """
 
 from __future__ import annotations
 
 import argparse
-import ast
 import json
+import math
 import posixpath
 import re
+import subprocess
 import sys
 from collections import defaultdict, deque
-from itertools import combinations
 from pathlib import Path
 
 from _project import (
@@ -95,9 +95,8 @@ from _project import (
 from docs_data import changed_after, refs as data_refs
 from docs_drift import _docs
 from docs_index import resolve as resolve_doc
-from _project import code_files, code_root, git
+from _project import _git_argv, code_root, git
 from docs_links import DOCS, ROOT, Row, citations, load, resolve, scalar
-from tool_inventory import first_line
 
 SCHEMA = 1
 UNKNOWN_REQUEST = "no such request in the ledger"  # tail of the finding for a cited `req:<n>` the ledger lacks; `docs_state.py show` lists those findings as anomalies by it
@@ -623,60 +622,134 @@ def path(g: Graph, a: str, b: str) -> list[str] | None:
 
 # --- candidates (read-only) ----------------------------------------------------------------
 
-MERGE_CUTOFF = 0.5  # strict: more than half of the combined vocabulary shared; derivation in candidates()
-TOKEN = re.compile(r"[a-z0-9]+")
-JOINER = re.compile(r"\s(?:and|plus|\+)\s")  # `;` is tested apart: it always joins two clauses
+# Size: a doc one `Read` call cannot take whole (handoff-retire step 7's definition), from the harness's Read limits:
+READ_MAX_LINES = 2000  # Read returns the first 2000 lines unless given offset/limit (Claude Code Read tool description)
+READ_MAX_TOKENS = 25_000  # Read refuses a file whose content exceeds this many tokens (Claude Code default, env CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS); V6b: an ATL README over ~25k tokens refused, a 67 KB doc read whole
+BYTES_PER_TOKEN = 4  # the harness's rough token estimate (characters / 4) for English prose; CJK text runs fewer bytes per token, so this under-nominates it
+READ_MAX_BYTES = READ_MAX_TOKENS * BYTES_PER_TOKEN
+# Growth: bytes added since the commit where the doc's one_line took its current value. V6 (evidence/v6, 2026-12-06, this corpus, two revisions):
+# the distribution has one gap, largest below it 4110 B (docs-hygiene README pre-split, history-censored) and smallest above it 11427 B
+# (12-layout-v2.md, judged mixed); above it also graph-state README 18272 B (mixed, a ground-truth split) and P0.md 12374 B (a stub filled with
+# results, one_line still true: the one false hit). Threshold = geometric midpoint of the gap edges (the values span a x3 jump, so the scale is
+# multiplicative): sqrt(4110 * 11427) ~= 6853 B. Re-derive when a corpus with longer history shows where its gap sits.
+GROWTH_GAP = (4110, 11427)
+GROWTH_MIN_BYTES = round(math.sqrt(GROWTH_GAP[0] * GROWTH_GAP[1]))
+ONE_LINE_FIELD = re.compile(rb"^one_line:[ \t]*(.*?)[ \t]*$", re.M)
 
 
-def joins_two(text: str) -> bool:
-    """True when `text` states two predicates: a `;`, or a conjunction with two or more words on each side."""
-    return ";" in text or any(len(text[:m.start()].split()) >= 2 and len(text[m.end():].split()) >= 2 for m in JOINER.finditer(text))
+def _one_line_of(blob: bytes) -> bytes | None:
+    """The frontmatter one_line value of a doc's bytes (CR dropped), None when there is none."""
+    m = re.match(rb"---\n(.*?)\n---\n", blob, re.S)
+    f = ONE_LINE_FIELD.search(m.group(1)) if m else None
+    return f.group(1).strip(b"'\"") if f else None
 
 
-def jaccard(a: str, b: str) -> float:
-    """Token-set Jaccard, |A & B| / |A | B|; tokens are lowercase [a-z0-9]+ runs, no stopword list."""
-    x, y = set(TOKEN.findall(a.lower())), set(TOKEN.findall(b.lower()))
-    return len(x & y) / len(x | y) if x | y else 0.0
+def _repo_of(doc: str) -> tuple[Path, str]:
+    """(repo root, repo-relative path) holding a docs-relative doc: docs/.agent's own repo when it has one, else the project."""
+    private = DOCS / PRIVATE
+    if (doc == PRIVATE or doc.startswith(PRIVATE + "/")) and (private / ".git").exists():
+        return private, doc[len(PRIVATE) + 1:]
+    return ROOT, f"docs/{doc}"
 
 
-def _module_lines(code: Path) -> list[tuple[str, str]]:
-    """(path, first docstring line) per Python module of the code root; a file that does not parse is skipped."""
-    out = []
-    for f in code_files(code) if code.is_dir() else []:
-        try:
-            out.append((f.relative_to(code).as_posix(), first_line(ast.parse(f.read_text(encoding="utf-8", errors="ignore")))))
-        except (OSError, SyntaxError, ValueError):  # ValueError: a null byte
+class _History:
+    """One repo's first-parent history as (sha, parents, [(status, path, old path)]), newest first, read once; blobs through one cat-file process."""
+
+    def __init__(self, repo: Path):
+        self.repo, self.commits, self._cat = repo, [], None
+        out = git(repo, "log", "--first-parent", "--diff-merges=first-parent", "-M", "--name-status", "-z", "--format=%x01%H %P", "HEAD")
+        for chunk in (out or "").split("\x01")[1:]:
+            head, _, rest = chunk.partition("\x00")  # `-z`: "<sha> <parents>\0\n<status>\0<path>\0..."
+            sha, *parents = head.split()
+            fields, changes, i = rest.lstrip("\n").split("\x00"), [], 0
+            while i < len(fields) and fields[i]:
+                st = fields[i].strip()
+                if st[:1] in "RC":
+                    changes.append((st[0], fields[i + 2], fields[i + 1]))
+                    i += 3
+                else:
+                    changes.append((st[:1], fields[i + 1], None))
+                    i += 2
+            self.commits.append((sha, parents, changes))
+
+    def blob(self, sha: str, path: str) -> bytes | None:
+        if self._cat is None:
+            self._cat = subprocess.Popen(_git_argv(self.repo, "cat-file", "--batch"), stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        self._cat.stdin.write(f"{sha}:{path}\n".encode())
+        self._cat.stdin.flush()
+        head = self._cat.stdout.readline().split()
+        if len(head) < 3 or head[1] != b"blob":
+            return None
+        data = self._cat.stdout.read(int(head[2]))
+        self._cat.stdout.read(1)
+        return data.replace(b"\r", b"")
+
+    def close(self) -> None:
+        if self._cat is not None:
+            self._cat.stdin.close()
+            self._cat.wait()
+
+
+def growth(hist: _History, path: str, now: bytes) -> tuple[int, str, int] | str:
+    """(bytes added, sha where the one_line took its current value, commits since) or the reason growth is unmeasurable.
+
+    Walks the commits touching `path` newest first (renames followed) while each version's one_line equals the work tree's; the oldest such
+    version is the baseline. Unmeasurable: never committed, or the walk reaches the history's root commit with the value unchanged (the doc
+    predates the history, so any growth before it is invisible). A work-tree one_line differing from HEAD's is a fresh baseline: growth 0.
+    """
+    cur, base, since, touched = _one_line_of(now), None, 0, False
+    for sha, parents, changes in hist.commits:
+        hit = next((c for c in changes if c[1] == path), None)
+        if hit is None:
             continue
-    return out
+        touched = True
+        blob = hist.blob(sha, path)
+        if blob is None or _one_line_of(blob) != cur:
+            break
+        base = (len(blob), sha)
+        since += 1
+        if not parents:
+            return "history starts with its current one_line"
+        if hit[0] in "RC":
+            path = hit[2]
+        elif hit[0] == "A":
+            break
+    if not touched:
+        return "never committed"
+    return (len(now) - base[0], base[1][:7], since - 1) if base else (0, "work tree", 0)
 
 
-def candidates(g: Graph, code: Path) -> list[str]:
-    """Split, code and merge candidates, one line each. Nominations only: an agent judges, nothing is written.
+def candidates(g: Graph) -> list[str]:
+    """Split nominations among live docs, one line each. Nominations only: an agent judges (one proposition per node), nothing is written.
 
-    split: a live doc whose one_line joins_two (a `;`, or and/plus/+ with 2+ words on each side). Sections carry no one_line, so none are tested.
-    code: joins_two on each Python module's first docstring line (tool_inventory.first_line, the line its inventory reads).
-    merge: two live docs of one kind, kind not `index`, jaccard > MERGE_CUTOFF. Code modules have no kind, so they are not merge pairs.
-
-    Measured 2026-12-05 on main 53ea4b6: 152 live docs, 151 with one_line and a kind (the 152nd: rule-sync SKILL.md, neither).
-      same-kind pairs 2268; excluding index 2037 (index one_lines name their directory: 69 of the 91 pairs >= 0.5 were index READMEs `Imported copies under reference/<x>/...`).
-      jaccard over 2037 pairs: p50 0.043  p75 0.083  p90 0.143  p95 0.200  p98 0.333  p99 0.500  max 0.714
-      histogram per 0.1 from 0: 1638 280 60 24 13 21 0 1 0 0
-      >= 0.5: 22 pairs = 21 `S<n> implementer state` siblings at exactly 0.5 + `Manager decisions of <date>` at 0.714. > 0.5: 1 pair (the date one).
-    Cutoff: strict majority, jaccard > 0.5 = more than half the combined vocabulary shared. Principle, not fitted: the corpus shows where it cuts.
-      Exactly 0.5 is one swapped word in a three-word line (2 shared of 4): siblings differing in scope, which stay separate (kg rule: different scope, different node).
-      On this corpus every pair above the cutoff is a sibling, for the agent to reject.
-    Not candidates: sections (no one_line), archived docs (retired = history, not restructured), code modules as merge pairs (no kind).
+    size: a doc one Read cannot take whole: more than READ_MAX_LINES lines, or more than READ_MAX_BYTES bytes (READ_MAX_TOKENS at BYTES_PER_TOKEN).
+    growth: >= GROWTH_MIN_BYTES added since the commit where the doc's one_line took its current value (git of the repo holding the doc,
+      docs/.agent's own when it has one; first-parent history, renames followed, CR dropped). A doc whose growth cannot be measured is listed
+      as `unmeasurable` with the reason (growth()), never skipped silently.
+    Retired 2026-12-06 (plan docs-hygiene L7b, measured V5b/V6/V6b): the `one_line` wording split (conjunction / `;`), the one_line Jaccard
+      merge and the module-docstring wording split. 0 real of 78 nominations; wording cannot see whether the content outgrew the line.
+      A doc or module that outgrows its one_line is asked about at write time instead (the project-docs Stop hook, oneLineCheck).
+    Not candidates: sections (no one_line), archived docs (retired = history, not restructured), docs without a one_line (drift's job).
     """
     docs = sorted((n for n in g.nodes.values() if n["type"] == "doc" and n.get("one_line") and not is_archived(n["id"])), key=lambda n: n["id"])
-    lines = [f"split  {short(g, n['id'])}  {n['one_line']}" for n in docs if joins_two(n["one_line"])]
-    lines += [f"code   {rel}  {line}" for rel, line in _module_lines(code) if joins_two(line)]
-    for a, b in combinations(docs, 2):
-        kind = a.get("kind")
-        if kind in (None, "index") or kind != b.get("kind"):
-            continue
-        if jaccard(a["one_line"], b["one_line"]) > MERGE_CUTOFF:
-            lines.append(f"merge  {short(g, a['id'])} + {short(g, b['id'])}  {a['one_line']} | {b['one_line']}")
-    return lines
+    lines = [f"size   {short(g, n['id'])}  {n['bytes'] / 1024:.1f}KB {n['lines']}L  {n['one_line']}"
+             for n in docs if n["lines"] > READ_MAX_LINES or n["bytes"] > READ_MAX_BYTES]
+    hists: dict[Path, _History] = {}
+    unmeasurable = []
+    try:
+        for n in docs:
+            repo, path_ = _repo_of(n["id"])
+            if repo not in hists:
+                hists[repo] = _History(repo)
+            r = growth(hists[repo], path_, (DOCS / n["id"]).read_bytes().replace(b"\r", b""))
+            if isinstance(r, str):
+                unmeasurable.append(f"unmeasurable  {short(g, n['id'])}  {r}")
+            elif r[0] >= GROWTH_MIN_BYTES:
+                lines.append(f"growth {short(g, n['id'])}  +{r[0] / 1024:.1f}KB since {r[1]} ({r[2]} commits)  {n['one_line']}")
+    finally:
+        for h in hists.values():
+            h.close()
+    return lines + unmeasurable
 
 
 def main() -> int:
@@ -690,11 +763,11 @@ def main() -> int:
     p = sub.add_parser("path", help="shortest edge path between two nodes, either direction")
     p.add_argument("a")
     p.add_argument("b")
-    sub.add_parser("candidates", help="split, code and merge candidates among live docs and code modules, one line each (nominations only)")
+    sub.add_parser("candidates", help="split nominations among live docs by size and growth, one line each (nominations only)")
     args = parser.parse_args()
 
     if args.command == "candidates":  # no citation states needed: skip the git resolution
-        print("\n".join(candidates(build(states=False, code_flag=args.code_root), code_root(ROOT, args.code_root)) or ["none"]))
+        print("\n".join(candidates(build(states=False, code_flag=args.code_root)) or ["none"]))
         return 0
     g = build(code_flag=args.code_root)
     if args.command == "json":

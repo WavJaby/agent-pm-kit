@@ -285,3 +285,43 @@ test("notes-stop: an annotated code-root file that moved is STRANDED: notes.py r
   assert.equal(out.decision, "block", r.out);
   assert.match(out.reason, /STRANDED .*x\.py\.note/);
 }));
+
+// Write-time one_line check: a doc created, a `##`/`###` heading added, a top-level symbol added to a .py with a module docstring -> one
+// reminder (context, never a block) naming each file, once per change. Drift may block first on the new doc; the reminder then waits for a later Stop.
+const REMINDER = /changed what these files hold/;
+const contextOf = (r) => { try { return JSON.parse(r.out).hookSpecificOutput?.additionalContext ?? ""; } catch { return ""; } };
+test("notes-stop: one_line reminder -- created doc, new section, new symbol in a docstring module; once per change; moves, archive, code without docstring silent", () => {
+  withHome(({ home, run, write }) => {
+    corpus(write, false);
+    const proj = path.join(home, "proj");
+    const git = (...a) => assert.equal(spawnSync("git", ["-C", proj, "-c", "user.email=t@example.com", "-c", "user.name=t", ...a], { encoding: "utf8" }).status, 0, a.join(" "));
+    write("proj/src/mod.py", '#!/usr/bin/env python\n"""Read the config once."""\n\ndef load():\n    return 1\n');
+    write("proj/src/plain.py", "def a():\n    return 1\n");
+    git("init", "-q", ".");
+    git("add", "-A");
+    git("commit", "-qm", "base");
+    const seed = stopRun(run, home);
+    assert.equal(seed.rc, 0, seed.err);
+    assert.doesNotMatch(seed.out, REMINDER); // first run seeds silently
+
+    write("proj/docs/.agent/plan/alpha.md", ALPHA(false) + "\n## Rollout\n\n```\n## not a heading\n```\n");
+    write("proj/docs/.agent/plan/beta.md", "---\nkind: plan\none_line: the beta plan\n---\n# Beta\n");
+    write("proj/docs/.agent/archive/plan/old.md", "---\nkind: plan\none_line: old\n---\n# Old\n");
+    write("proj/src/mod.py", '#!/usr/bin/env python\n"""Read the config once."""\n\ndef load():\n    return 1\n\n\nclass Cache:\n    pass\n');
+    write("proj/src/plain.py", "def a():\n    return 1\n\n\ndef b():\n    return 2\n");
+    let ctx = "";
+    for (let i = 0; i < 3 && !ctx; i++) ctx = contextOf(stopRun(run, home)); // a drift block on beta.md comes first
+    assert.match(ctx, REMINDER);
+    assert.match(ctx, /plan\/alpha\.md: new section\(s\) ## Rollout\n/);
+    assert.match(ctx, /plan\/beta\.md: created/);
+    assert.match(ctx, /src\/mod\.py: new symbol\(s\) Cache\n?/);
+    assert.doesNotMatch(ctx, /not a heading|archive|plain\.py|load/);
+
+    assert.doesNotMatch(stopRun(run, home).out, REMINDER); // once per change
+    fs.renameSync(path.join(proj, "docs/.agent/plan/beta.md"), path.join(proj, "docs/.agent/plan/gamma.md"));
+    for (let i = 0; i < 2; i++) assert.doesNotMatch(stopRun(run, home).out, REMINDER); // a move is no creation (twice: a drift block would defer it)
+    git("add", "-A");
+    git("commit", "-qm", "land");
+    assert.doesNotMatch(stopRun(run, home).out, REMINDER); // committing adds nothing
+  });
+});
