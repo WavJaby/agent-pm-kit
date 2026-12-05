@@ -5,13 +5,13 @@ A project's state is no longer a written `Now`: item state is a `State:` line on
 `T` = `<plugin>/skills/project-docs/tools`; run each tool as `uv run $T/docs_state.py ...` from inside the project. `H` = `<plugin>/hooks`. Large HANDOFF files (tens of KB): one worker per section, the PM merges the classification list.
 
 1. Snapshot. `docs/.agent` is its own repo: `git -C docs/.agent status` clean, else commit; note the HEAD sha and tell the manager the restore command `git -C docs/.agent show <sha>:HANDOFF.md`.
-2. Adopt: `uv run $T/docs_state.py adopt`. `rec` refuses before this row exists, so it comes first; from its timestamp the Stop hook (`H/project-state.mjs`) blocks a turn that ends with an unrecorded manager message, which includes the message approving this migration. Key of that message: `node $H/project-state.mjs pending <this session's transcript.jsonl>` (empty output = none unrecorded). Every `rec` below puts its requests under that key.
+2. Adopt: `uv run $T/docs_state.py adopt`. `rec` refuses before this row exists, so it comes first; from its timestamp the Stop hook (`H/project-state.mjs`) blocks a turn that ends with an unrecorded manager message. The message approving this migration predates the adopt row: the gate never checks it and `pending` prints no key for it, so what it asked for is recorded without `msgs` (the plan edit and `State:` lines carry it; cite the approval there), or run adopt before asking for the approval. A later message's key: `node $H/project-state.mjs pending <this session's transcript.jsonl>` (empty output = none unrecorded); `rec` puts that message's requests under it.
 3. Classify every line of `docs/.agent/HANDOFF.md` (all sections, not only `Now`) into a list, one row per item, before editing anything:
 
 | HANDOFF item | Becomes | How |
 |---|---|---|
 | decision | plan or memory entry, `<date> [user]` | edit the plan section, or `memory/M<n>.md` |
-| manager request not yet acted on | open request | `rec` `msgs` list under the step 2 key, `at` = the node it concerns when one exists |
+| manager request not yet acted on | open request | `rec` `msgs` list under the key of a post-adopt message (step 2), `at` = the node it concerns when one exists; asked before adopt: no key, carry it as `State: queued` on its item |
 | open question | `State: ask <question; options at X>` on the item | `rec` `state`; no fitting item -> `report/R<n>.md` |
 | action owed by the manager | `State: manager <action>` | `rec` `state` |
 | follow-up | `report/R<n>.md`, `kind: unscheduled-finding` | one file each |
@@ -26,12 +26,12 @@ A project's state is no longer a written `Now`: item state is a `State:` line on
 
 ```
 uv run $T/docs_state.py rec <<'EOF'
-{"msgs": {"<key from step 2>": [{"text": "<request, one line>", "at": "plan/x/README.md#S3"}]},
+{"msgs": {"<key of a post-adopt message>": [{"text": "<request, one line>", "at": "plan/x/README.md#S3"}]},
  "state": {"plan/x/README.md#S3": "queued"},
  "commits": {"plan/x/README.md#S2": "<sha>"}}
 EOF
 ```
 
 5. Gate, every line checked by the PM: `uv run $T/docs_state.py show` lists each open item the HANDOFF named, under the group of its row in the classification list; no `!` line the classification does not explain. `uv run $T/docs_drift.py`: 0 new findings.
-6. Delete `docs/.agent/HANDOFF.md` only after step 5 passes. The docs-snap hook commits the deletion; the restore command from step 1 stays valid.
+6. Delete `docs/.agent/HANDOFF.md` only after step 5 passes. The docs-snap hook commits the deletion; the restore command from step 1 stays valid. Then rewrite every backticked mention of the deleted file as plain text (`HANDOFF.md (retired)`: a backticked path is a citation, so each one now dangles) and run `uv run $T/docs_drift.py` again: 0 new findings against the step 5 run.
 7. Report to the manager: items moved per kind (counts), `show` output size (`wc -c`, limit 6000), anything left unclassified. The injection of `show` at session start, and with it the end of reading HANDOFF, is `H/project-state.mjs` `session-start`, shipped in the same plugin version as this migration.
