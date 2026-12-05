@@ -52,18 +52,23 @@ git_state(code, commits) / state_anomalies(g, gs) / close_by_landing(g, gs): lib
 
 path A B: shortest path over all edges, either direction; prints `A -type-> B` / `A <-type- B` steps.
 
-Reads: docs/, git history of the code root (citation states)
+candidates: `split <id>  <one_line>`, `code <path>  <first docstring line>`, `merge <id> + <id>  <one_line> | <one_line>`, one per candidate.
+  Nominations only: an agent judges each (one proposition per node); nothing is written. Rules, measured distribution, cutoff: candidates().
+
+Reads: docs/, git history of the code root (citation states), module docstrings of the code root (candidates)
 Default: read-only
 """
 
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import posixpath
 import re
 import sys
 from collections import defaultdict, deque
+from itertools import combinations
 from pathlib import Path
 
 from _project import (
@@ -90,8 +95,9 @@ from _project import (
 from docs_data import changed_after, refs as data_refs
 from docs_drift import _docs
 from docs_index import resolve as resolve_doc
-from _project import code_root, git
+from _project import code_files, code_root, git
 from docs_links import DOCS, ROOT, Row, citations, load, resolve, scalar
+from tool_inventory import first_line
 
 SCHEMA = 1
 UNKNOWN_REQUEST = "no such request in the ledger"  # tail of the finding for a cited `req:<n>` the ledger lacks; `docs_state.py show` lists those findings as anomalies by it
@@ -615,6 +621,64 @@ def path(g: Graph, a: str, b: str) -> list[str] | None:
     return steps[::-1] or [short(g, a)]
 
 
+# --- candidates (read-only) ----------------------------------------------------------------
+
+MERGE_CUTOFF = 0.5  # strict: more than half of the combined vocabulary shared; derivation in candidates()
+TOKEN = re.compile(r"[a-z0-9]+")
+JOINER = re.compile(r"\s(?:and|plus|\+)\s")  # `;` is tested apart: it always joins two clauses
+
+
+def joins_two(text: str) -> bool:
+    """True when `text` states two predicates: a `;`, or a conjunction with two or more words on each side."""
+    return ";" in text or any(len(text[:m.start()].split()) >= 2 and len(text[m.end():].split()) >= 2 for m in JOINER.finditer(text))
+
+
+def jaccard(a: str, b: str) -> float:
+    """Token-set Jaccard, |A & B| / |A | B|; tokens are lowercase [a-z0-9]+ runs, no stopword list."""
+    x, y = set(TOKEN.findall(a.lower())), set(TOKEN.findall(b.lower()))
+    return len(x & y) / len(x | y) if x | y else 0.0
+
+
+def _module_lines(code: Path) -> list[tuple[str, str]]:
+    """(path, first docstring line) per Python module of the code root; a file that does not parse is skipped."""
+    out = []
+    for f in code_files(code) if code.is_dir() else []:
+        try:
+            out.append((f.relative_to(code).as_posix(), first_line(ast.parse(f.read_text(encoding="utf-8", errors="ignore")))))
+        except (OSError, SyntaxError, ValueError):  # ValueError: a null byte
+            continue
+    return out
+
+
+def candidates(g: Graph, code: Path) -> list[str]:
+    """Split, code and merge candidates, one line each. Nominations only: an agent judges, nothing is written.
+
+    split: a live doc whose one_line joins_two (a `;`, or and/plus/+ with 2+ words on each side). Sections carry no one_line, so none are tested.
+    code: joins_two on each Python module's first docstring line (tool_inventory.first_line, the line its inventory reads).
+    merge: two live docs of one kind, kind not `index`, jaccard > MERGE_CUTOFF. Code modules have no kind, so they are not merge pairs.
+
+    Measured 2026-12-05 on main 53ea4b6: 152 live docs, 151 with one_line and a kind (the 152nd: rule-sync SKILL.md, neither).
+      same-kind pairs 2268; excluding index 2037 (index one_lines name their directory: 69 of the 91 pairs >= 0.5 were index READMEs `Imported copies under reference/<x>/...`).
+      jaccard over 2037 pairs: p50 0.043  p75 0.083  p90 0.143  p95 0.200  p98 0.333  p99 0.500  max 0.714
+      histogram per 0.1 from 0: 1638 280 60 24 13 21 0 1 0 0
+      >= 0.5: 22 pairs = 21 `S<n> implementer state` siblings at exactly 0.5 + `Manager decisions of <date>` at 0.714. > 0.5: 1 pair (the date one).
+    Cutoff: strict majority, jaccard > 0.5 = more than half the combined vocabulary shared. Principle, not fitted: the corpus shows where it cuts.
+      Exactly 0.5 is one swapped word in a three-word line (2 shared of 4): siblings differing in scope, which stay separate (kg rule: different scope, different node).
+      On this corpus every pair above the cutoff is a sibling, for the agent to reject.
+    Not candidates: sections (no one_line), archived docs (retired = history, not restructured), code modules as merge pairs (no kind).
+    """
+    docs = sorted((n for n in g.nodes.values() if n["type"] == "doc" and n.get("one_line") and not is_archived(n["id"])), key=lambda n: n["id"])
+    lines = [f"split  {short(g, n['id'])}  {n['one_line']}" for n in docs if joins_two(n["one_line"])]
+    lines += [f"code   {rel}  {line}" for rel, line in _module_lines(code) if joins_two(line)]
+    for a, b in combinations(docs, 2):
+        kind = a.get("kind")
+        if kind in (None, "index") or kind != b.get("kind"):
+            continue
+        if jaccard(a["one_line"], b["one_line"]) > MERGE_CUTOFF:
+            lines.append(f"merge  {short(g, a['id'])} + {short(g, b['id'])}  {a['one_line']} | {b['one_line']}")
+    return lines
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--code-root", metavar="DIR", help="code checkout the docs cite (default: as docs_links.py)")
@@ -626,8 +690,12 @@ def main() -> int:
     p = sub.add_parser("path", help="shortest edge path between two nodes, either direction")
     p.add_argument("a")
     p.add_argument("b")
+    sub.add_parser("candidates", help="split, code and merge candidates among live docs and code modules, one line each (nominations only)")
     args = parser.parse_args()
 
+    if args.command == "candidates":  # no citation states needed: skip the git resolution
+        print("\n".join(candidates(build(states=False, code_flag=args.code_root), code_root(ROOT, args.code_root)) or ["none"]))
+        return 0
     g = build(code_flag=args.code_root)
     if args.command == "json":
         print(json.dumps(g.as_json(), indent=1, ensure_ascii=False))

@@ -133,6 +133,7 @@ uv run $T/docs_index.py            # the single extractor -> docs/.agent/.index.
 uv run $T/docs_drift.py            # what the docs claim vs what is true (read-only)
 uv run $T/docs_links.py check      # doc -> code citations vs git (--since BASE, --json); `affirm DOC` sets code_at
 uv run $T/docs_graph.py around NODE  # parent chain, children, neighbours, code status (path A B, json)
+uv run $T/docs_graph.py candidates # split / code / merge nominations, one line each (read-only: an agent judges, nothing is applied)
 uv run $T/docs_state.py show       # project state derived from State: lines, ledger, git (--clean, --filter, --plan); `rec` records a turn's requests, item state, commits; `adopt` starts enforcement
 uv run $T/docs_frontmatter.py      # apply kind/one_line from a JSON map (--write)
 uv run $T/docs_readme.py           # regenerate a directory listing (--write; no hook writes it: the Stop drift gate surfaces `generated-stale`, the agent runs --write)
