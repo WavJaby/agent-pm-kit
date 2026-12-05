@@ -1087,38 +1087,56 @@ def docs_graph_leg(tmp: Path) -> None:
 
 
 def docs_candidates_leg(tmp: Path) -> None:
-    """V4 gate: `docs_graph.py candidates` nominates one split (`;`), one code split and one merge, and nothing else: a one-word-before-`and` line, an archived twin and a plain module stay off, and nothing is written."""
-    print("\ndocs_graph candidates: split, code and merge nominations")
+    """L7b gate: `docs_graph.py candidates` nominates by size (one Read cannot take it) and by growth since the one_line last changed (git of docs/.agent's own repo, renames followed); a doc whose growth history is censored or absent is listed as unmeasurable; nothing is written."""
+    print("\ndocs_graph candidates: size and growth nominations")
     root = tmp / "candidates-proj"
-    topic = root / "docs" / PRIVATE / "plan" / "topic"
+    corpus = root / "docs" / PRIVATE
+    topic = corpus / "plan" / "topic"
     topic.mkdir(parents=True)
-    (root / "docs" / PRIVATE / "archive" / "plan" / "topic").mkdir(parents=True)
-    new_project(root)  # also makes src/demo
-    doc = "---\nkind: plan\none_line: {}\n---\n\n# T\n"
-    ledger = "Ledger rows are written by docs_state rec, read by the graph"
-    for path, one_line in {
-        topic / "split.md": "Drop the legacy ledger; move the state notes to memory",
-        topic / "a.md": ledger,
-        topic / "b.md": ledger + " tool",  # one word apart from a.md: near-identical
-        topic / "scope.md": "Scope and limits of the quota sampler",  # one word before `and`: not two predicates
-        root / "docs" / PRIVATE / "archive" / "plan" / "topic" / "old.md": ledger + " tool",  # twin of b.md, but retired
-    }.items():
-        path.write_text(doc.format(one_line), encoding="utf-8")
-    (root / "src" / "demo" / "cut.py").write_text('"""Parse the log; print the summary."""\n', encoding="utf-8")
-    (root / "src" / "demo" / "plain.py").write_text('"""Read the config once."""\n', encoding="utf-8")
-    before = {p: p.read_bytes() for p in (root / "docs").rglob("*") if p.is_file()}
+    new_project(root)
+    for args in (["init", "-q", "."], ["config", "user.email", "t@example.com"], ["config", "user.name", "t"]):
+        run(["git", *args], corpus, check=True)
+    # Growth amounts: the two edges of the gap plan docs-hygiene V6 measured (4110 B judged below, 11427 B above); the threshold sits between them.
+    below, above = 4110, 11427
+    # Size limits of the harness Read tool: 2000 lines, 25000 tokens at ~4 bytes per token.
+    read_lines, read_bytes = 2000, 25_000 * 4
+    doc = lambda one_line, body="": f"---\nkind: plan\none_line: {one_line}\n---\n\n# T\n{body}"  # noqa: E731
+    pad = lambda n: "y" * (n - 1) + "\n"  # noqa: E731  exactly n bytes
+
+    def commit(msg: str) -> None:
+        run(["git", "add", "-A"], corpus, check=True)
+        run(["git", "commit", "-qm", msg], corpus, check=True)
+
+    (topic / "old.md").write_text(doc("Present when the history starts"), encoding="utf-8")
+    commit("root: history starts with old.md")
+    for name in ("grown", "steady", "reworded", "moved-from"):
+        (topic / f"{name}.md").write_text(doc(f"The {name} plan"), encoding="utf-8")
+    commit("add four docs")
+    (topic / "grown.md").write_text(doc("The grown plan", pad(above)), encoding="utf-8")
+    (topic / "steady.md").write_text(doc("The steady plan", pad(below)), encoding="utf-8")
+    (topic / "reworded.md").write_text(doc("The reworded plan, now covering more", pad(above)), encoding="utf-8")
+    (topic / "old.md").write_text(doc("Present when the history starts", pad(above)), encoding="utf-8")
+    (topic / "moved-from.md").write_text(doc("The moved-from plan", pad(above)), encoding="utf-8")
+    commit("grow and reword")
+    run(["git", "mv", "plan/topic/moved-from.md", "plan/topic/moved.md"], corpus, check=True)
+    commit("rename only: the growth sits before it, so only a followed rename sees it")
+    (topic / "fresh.md").write_text(doc("Never committed", pad(above)), encoding="utf-8")
+    (topic / "long.md").write_text(doc("Many short lines", "l\n" * (read_lines + 1)), encoding="utf-8")
+    (topic / "wide.md").write_text(doc("Few long lines", pad(read_bytes + 1)), encoding="utf-8")
+    before = {p: p.read_bytes() for p in (root / "docs").rglob("*") if p.is_file() and ".git" not in p.parts}
 
     p = tool("docs_graph.py", "candidates", cwd=root)
     lines = p.stdout.splitlines()
+    by = lambda kind: sorted(ln.split()[1] for ln in lines if ln.split()[0] == kind)  # noqa: E731
     check("candidates exits 0", p.returncode == 0, p.stdout + p.stderr)
-    check("split: `;` joins two predicates -> a split line", "split  plan/topic/split.md  Drop the legacy ledger; move the state notes to memory" in lines, p.stdout + p.stderr)
-    check("code: first docstring line joins two predicates -> a code line; plain module not listed",
-          "code   src/demo/cut.py  Parse the log; print the summary." in lines and not any("plain.py" in ln for ln in lines), p.stdout)
-    check("merge: one word apart, same kind, both live -> the one merge line; the archived twin is not paired",
-          [ln for ln in lines if ln.startswith("merge  ")] == [f"merge  plan/topic/a.md + plan/topic/b.md  {ledger} | {ledger} tool"], p.stdout)
-    check("non-candidate: one word before `and`, no twin -> no line", not any("scope.md" in ln for ln in lines), p.stdout)
-    check("exactly the three nominations", len(lines) == 3, p.stdout)
-    check("read-only: no file written", before == {p: p.read_bytes() for p in (root / "docs").rglob("*") if p.is_file()}, p.stdout)
+    check("size: over Read's line limit and over its byte budget -> both listed; nothing else", by("size") == ["plan/topic/long.md", "plan/topic/wide.md"], p.stdout)
+    check("growth: above the gap since the one_line was set, also across a rename -> listed; below it, or reworded -> not",
+          by("growth") == ["plan/topic/grown.md", "plan/topic/moved.md"], p.stdout)
+    check("growth line carries the bytes added (independent: the padding written)", any(ln.startswith(f"growth plan/topic/grown.md  +{above / 1024:.1f}KB since ") for ln in lines), p.stdout)
+    check("unmeasurable: history starts with the doc's one_line, or never committed -> listed with the reason",
+          {ln.split()[1]: ln.split("  ", 2)[2] for ln in lines if ln.startswith("unmeasurable")}.get("plan/topic/old.md") == "history starts with its current one_line"
+          and any(ln.startswith("unmeasurable  plan/topic/fresh.md  never committed") for ln in lines), p.stdout)
+    check("read-only: no file written", before == {p: p.read_bytes() for p in (root / "docs").rglob("*") if p.is_file() and ".git" not in p.parts}, p.stdout)
 
 
 def docs_state_leg(tmp: Path) -> None:

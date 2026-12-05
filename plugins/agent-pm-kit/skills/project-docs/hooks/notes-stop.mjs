@@ -1,5 +1,5 @@
-// Two checks at the end of a turn: @@ markers out of source comments and into the notes store, and
-// the docs corpus against what is true. One hook, deliberately.
+// Three checks at the end of a turn: @@ markers out of source comments and into the notes store, the docs corpus against what is true,
+// and a reminder to re-check the one_line of a doc or module this turn grew (oneLineCheck). One hook, deliberately.
 //
 // Stop is the right checkpoint rather than PostToolUse on Edit: a bulk rename or a `sed -i`
 // run through Bash produces no Edit event at all, so a per-edit hook would miss exactly the
@@ -274,7 +274,13 @@ export function notesStop(ev, { turnKey, statePrefix = "" } = {}) {
   const ctx = { key: turnKey ?? (ev?.prompt_id || ev?.session_id || ""), prefix: statePrefix };
   // Notes first: they are the half that can lose data. A drift finding is recomputed from the
   // corpus on the next turn; a stranded .note file holding the only copy of a note is not.
-  return notesCheck(root, ev, ctx) ?? driftCheck(root, ev, ctx);
+  const base = notesCheck(root, ev, ctx) ?? driftCheck(root, ev, ctx);
+  if (base?.kind === "block") return base;
+  // The one_line reminder outranks a notice (one object per invocation): its snapshot advances only when it is delivered, so a block above
+  // just defers it; a notice it displaces is appended, never dropped (the drift warn is one-shot).
+  const nudge = oneLineCheck(root, ctx);
+  if (!nudge) return base;
+  return base ? tell(`${nudge.message}\n\n${base.message}`) : nudge;
 }
 
 // **This hook no longer extracts.** It used to run `extract --write` at every Stop, and that
@@ -333,7 +339,21 @@ function notesCheck(root, ev, ctx) {
 // *only* from `scripts/` is not noticed until the next document edit. Walking every project's
 // `scripts/` on every Stop is the wrong trade for that; `docs_drift.py` run by hand is exact.
 function docsFingerprint(root) {
-  const parts = [];
+  const parts = docsStats(root).map(({ p, sig }) => `${p}:${sig}`);
+  if (!parts.length) return null;
+  for (const name of ["CLAUDE.md", "AGENTS.md"]) {
+    const p = join(root, name);
+    if (existsSync(p)) {
+      const s = statSync(p);
+      parts.push(`${p}:${s.size}:${s.mtimeMs}`);
+    }
+  }
+  return createHash("sha1").update(parts.sort().join("\n")).digest("hex").slice(0, 16);
+}
+
+// Every docs/**/*.md (docs/.agent included, other dot-dirs and `src` dirs skipped) with its stat signature `size:mtime`.
+function docsStats(root) {
+  const out = [];
   const stack = [docsPaths(root).docs];
   while (stack.length) {
     const dir = stack.pop();
@@ -349,19 +369,11 @@ function docsFingerprint(root) {
         if (e.name !== "src" && (!e.name.startsWith(".") || e.name === DOCS_TABLE.PRIVATE)) stack.push(p); // docs/.agent is corpus too; other dot-dirs (.git) are not
       } else if (e.name.endsWith(".md")) {
         const s = statSync(p);
-        parts.push(`${p}:${s.size}:${s.mtimeMs}`);
+        out.push({ p, sig: `${s.size}:${s.mtimeMs}` });
       }
     }
   }
-  if (!parts.length) return null;
-  for (const name of ["CLAUDE.md", "AGENTS.md"]) {
-    const p = join(root, name);
-    if (existsSync(p)) {
-      const s = statSync(p);
-      parts.push(`${p}:${s.size}:${s.mtimeMs}`);
-    }
-  }
-  return createHash("sha1").update(parts.sort().join("\n")).digest("hex").slice(0, 16);
+  return out;
 }
 
 function parseFindings(out) {
@@ -444,7 +456,7 @@ function driftCheck(root, ev, ctx) {
   // Area ownership: a finding in an area another session owns is that session's to fix -> warn, never block this Stop.
   // ! read the areas before the baseline write: a read that throws after it leaves the fresh findings baselined, never reported.
   const areas = parseAreas(readFileSync(docsPaths(root).optIn, "utf8"));
-  writeFileSync(statePath, JSON.stringify({ fingerprint, baseline: findings }));
+  writeFileSync(statePath, JSON.stringify({ ...state, fingerprint, baseline: findings })); // ...state: keeps the one_line snapshot (oneLineCheck)
   const me = ownerOf(ev?.cwd ?? root);
   const theirs = fresh.filter((f) => { const o = areaOwner(areas, findingPath(f)); return o && o !== me; });
   const mine = fresh.filter((f) => !theirs.includes(f));
@@ -456,6 +468,143 @@ function driftCheck(root, ev, ctx) {
   const n = mine.length;
   return blockOnce(root, report,
     `project-docs: docs_drift reports ${n} new finding(s) since the last document change.\n\n${report}`, ev, ctx);
+}
+
+// --- write-time one_line check ---
+// A doc or module whose one_line no longer states its whole content is cheapest to fix while that content is still in context, so the Stop
+// after the change asks. A reminder (context to the model), never a block: there is no deterministic check an agent could clear, it judges.
+// Triggers, each diffed against a per-file snapshot {sig, one, parts} kept under `oneLine` in .drift-state (already ignored by the corpus repo):
+//   doc created (docs/**/*.md outside archive/; a new path whose one_line + headings equal a vanished one's is a move, silent);
+//   a `##`/`###` heading added to a doc; a top-level def/class added to a .py file that carries a module docstring.
+// Once per file per change: the snapshot advances only when the reminder is delivered (a block in front of it defers it). Opted-in projects only; the first run seeds silently.
+// Bounded cost, no corpus read: docs = the stat walk the drift fingerprint already pays + one read per changed doc; code = two git calls
+// (files differing from HEAD, untracked) + one `git show HEAD:` per changed file with no snapshot yet. Not a docs/.agent HEAD diff: docs-snap
+// commits that repo in the same Stop, in parallel. Python only (the module docstring is what tool_inventory reads); a code root elsewhere (.code-root) is not diffed.
+const ONE_LINE_FM = /^one_line:[ \t]*(.*?)[ \t]*$/m;
+const SECTION_HEAD = /^(#{2,3})[ \t]+(.+?)[ \t]*$/;
+const FENCE_MD = /^ {0,3}(`{3,}|~{3,})/;
+const PY_SYMBOL = /^(?:async[ \t]+def|def|class)[ \t]+([A-Za-z_]\w*)/gm;
+const PY_DOC_OPEN = /^[rRuUbB]{0,2}("""|'''|"|')/;
+const SHOWN = 5; // names listed per file in the reminder; the rest as +N
+
+// -> {one: frontmatter one_line | null, parts: ["## H", ...]} (fenced blocks skipped).
+export function mdShape(text) {
+  const t = text.replace(/\r\n/g, "\n");
+  const end = t.startsWith("---\n") ? t.indexOf("\n---", 3) : -1;
+  const parts = [];
+  let fence = null;
+  for (const ln of t.split("\n")) {
+    const f = FENCE_MD.exec(ln);
+    if (f) {
+      if (!fence) fence = f[1][0];
+      else if (f[1][0] === fence) fence = null;
+      continue;
+    }
+    const h = fence ? null : SECTION_HEAD.exec(ln);
+    if (h) parts.push(`${h[1]} ${h[2]}`);
+  }
+  return { one: end > 0 ? ONE_LINE_FM.exec(t.slice(0, end))?.[1] ?? null : null, parts };
+}
+
+// -> {one: module docstring first line | null (no docstring), parts: top-level def/class names}. Line-based: a module docstring is the
+// first statement, so only blank and `#` lines (shebang, PEP 723 block) may precede it.
+export function pyShape(text) {
+  const lines = text.replace(/\r\n/g, "\n").split("\n");
+  let i = 0;
+  while (i < lines.length && (!lines[i].trim() || lines[i].startsWith("#"))) i++;
+  const m = PY_DOC_OPEN.exec(lines[i] ?? "");
+  let one = null;
+  if (m) {
+    const rest = lines[i].slice(m[0].length);
+    const close = rest.indexOf(m[1]);
+    one = (close >= 0 ? rest.slice(0, close) : rest).trim();
+    if (!one && close < 0) one = (lines.slice(i + 1).find((l) => l.trim()) ?? "").split(m[1])[0].trim();
+  }
+  return { one, parts: [...text.matchAll(PY_SYMBOL)].map((x) => x[1]) };
+}
+
+function gitList(root, args) {
+  const done = spawnSync("git", ["-C", root, "-c", `safe.directory=${root}`, ...args, "-z"], { encoding: "utf8", windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
+  return done.status === 0 ? done.stdout.split("\0").filter(Boolean) : [];
+}
+
+function headText(root, rel) {
+  const done = spawnSync("git", ["-C", root, "-c", `safe.directory=${root}`, "show", `HEAD:${rel}`], { encoding: "utf8", windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
+  return done.status === 0 ? done.stdout : ""; // untracked or no HEAD: every symbol is new
+}
+
+const named = (xs) => xs.slice(0, SHOWN).join(", ") + (xs.length > SHOWN ? `, +${xs.length - SHOWN}` : "");
+const sigOf = (abs) => { const s = statSync(abs); return `${s.size}:${s.mtimeMs}`; };
+
+function oneLineCheck(root, ctx) {
+  const dp = docsPaths(root, ctx.prefix);
+  if (!existsSync(dp.optIn)) return undefined;
+  let state = {};
+  try {
+    state = JSON.parse(readFileSync(dp.driftState, "utf8"));
+  } catch {
+    /* absent or unreadable: seed */
+  }
+  const seeding = !state.oneLine;
+  const old = state.oneLine ?? {};
+  const now = {};
+  const hits = [];
+  const created = [];
+  const relOf = (abs) => abs.slice(root.length + 1).replaceAll("\\", "/");
+
+  for (const { p, sig } of docsStats(root)) {
+    const rel = relOf(p);
+    if (rel.split("/").includes("archive")) continue; // retired: moved there, never written there
+    const prev = old[rel];
+    if (prev?.sig === sig) {
+      now[rel] = prev;
+      continue;
+    }
+    let shape;
+    try {
+      shape = mdShape(readFileSync(p, "utf8"));
+    } catch {
+      continue;
+    }
+    now[rel] = { sig, ...shape };
+    if (!prev) created.push(rel);
+    else {
+      const added = shape.parts.filter((h) => !prev.parts.includes(h));
+      if (added.length) hits.push(`${rel}: new section(s) ${named(added)}`);
+    }
+  }
+  const same = (a, b) => a.one === b.one && a.parts.join("\n") === b.parts.join("\n");
+  const vanished = Object.entries(old).filter(([rel]) => rel.endsWith(".md") && !(rel in now)).map(([, v]) => v);
+  for (const rel of created) if (!vanished.some((v) => same(v, now[rel]))) hits.push(`${rel}: created`);
+
+  const changedPy = new Set([...gitList(root, ["diff", "--name-only", "HEAD"]), ...gitList(root, ["ls-files", "--others", "--exclude-standard"])]);
+  for (const rel of changedPy) {
+    if (!rel.endsWith(".py") || !keptParts(rel.split("/").slice(0, -1))) continue;
+    const abs = join(root, rel);
+    let sig, text;
+    try {
+      sig = sigOf(abs);
+      text = readFileSync(abs, "utf8");
+    } catch {
+      continue; // deleted in the work tree
+    }
+    const prev = old[rel];
+    if (prev?.sig === sig) {
+      now[rel] = prev;
+      continue;
+    }
+    const shape = pyShape(text);
+    now[rel] = { sig, ...shape };
+    const before = prev ? prev.parts : pyShape(headText(root, rel)).parts;
+    const added = shape.parts.filter((s) => !before.includes(s));
+    if (shape.one !== null && added.length) hits.push(`${rel}: new symbol(s) ${named(added)}`);
+  }
+
+  if (seeding || JSON.stringify(now) !== JSON.stringify(old)) writeFileSync(dp.driftState, JSON.stringify({ ...state, oneLine: now }));
+  if (seeding || !hits.length) return undefined;
+  return tell("project-docs: this turn changed what these files hold. Does each one's `one_line` (for code: the module docstring's first line) "
+    + "still state its whole content? Rewrite it, or split at a seam (skill project-docs). A reminder, nothing blocks; asked once per change.\n"
+    + hits.map((h) => `- ${h}`).join("\n"));
 }
 
 // docs/.agent/.project-docs body: one `<docs-relative path prefix> <owner>` per line, plus at most one `owner: <name>` line (this checkout's PM, ownerOf); `#` comments and blank lines skipped. Empty file = opted in,
