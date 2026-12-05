@@ -37,7 +37,7 @@ show [--filter GROUP]... [--plan DOC] [--max-chars N] [--json] [--clean [--messa
   held / ask / manager   items typed `State: held|ask|manager <text>` (`held` with a recorded unmerged commit also names it)
   away          `! AWAY` markers: `<node> <date> <what -- why -- evidence>`
   next          `State: queued` items of live plans (kind plan, status live), plan order = `relations: {type: after}`, then document order; not running, in review or already landed
-  report        live docs under report/ (kind derived from the path) whose `## R<n>` section has an open `State:` or none yet (closed = `dropped`; done = moved to archive/report/), newest R<n> first, `[<state>]` when set
+  report        live docs under report/ (kind derived from the path) whose `## R<n>` section has no `State:`, or an open one no other group shows (`held` / `ask` / `manager` list it there; closed = `dropped`; done = moved to archive/report/), newest R<n> first, `[<state>]` when set
   git           merge / rebase / cherry-pick in progress, linked worktrees (`removable` = clean and merged into the default branch), branches ahead of their upstream
   Caps (the plan, Q2): anomaly, running, review, request, held, ask, manager, away uncapped (each line is an action owed); next 3 per plan and 8 in all; report 5 newest; git 8. A capped group ends in
   `(+N: docs_state.py show --filter <group>)`. `--filter` shows only the named groups, uncapped. `--max-chars` (default 6000; 0 = none) drops lines from the tail, last group first, into the same `(+N: ...)` lines.
@@ -390,6 +390,7 @@ TEXT_MAX = 100  # request text / task / title clipped here: the line is a pointe
 PLAN_KIND, REPORT_KIND = "plan", "unscheduled-finding"
 DEAD_STATUS = ("superseded",)  # a doc with this status, or one under archive/, is history: its items are not state
 CLOSED_STATES = ("dropped",)  # a report whose State keyword is one of these is closed; it belongs in archive/report/
+SECTION_GROUPS = ("held", "ask", "manager")  # State keywords that list their section in that group (derive); a report under one is listed there only
 
 
 def _clip(text: object) -> str:
@@ -499,7 +500,7 @@ def derive(g: Graph, gs: dict, rows: list[dict], plan: str | None = None, capped
 
     if plan is None:
         reports = sorted((d for d, n in g.nodes.items() if n["type"] == "doc" and n.get("kind") == REPORT_KIND and _live(g, d)
-                          and (_report_state(g, d) or "").partition(" ")[0] not in CLOSED_STATES),
+                          and (_report_state(g, d) or "").partition(" ")[0] not in CLOSED_STATES + SECTION_GROUPS),
                          key=lambda d: -int(m.group(1)) if (m := re.search(r"R(\d+)\.md$", d)) else 0)
         groups["report"] = [f"report {s(d)}" + (f" [{st}]" if (st := _report_state(g, d)) else "") + f" {_clip(g.nodes[d].get('one_line') or g.nodes[d].get('title') or '')}" for d in reports]
         groups["git"] = [*(f"git in-progress {m}" for m in gs["in_progress"]), *_worktree_lines(gs, gs["default"]),
