@@ -52,7 +52,7 @@ import json
 import sys
 from pathlib import Path
 
-from _project import KINDS, RELATION_RESERVED as RESERVED, RELATION_TYPE, STATUSES, location_kind, repo_root
+from _project import KINDS, ONE_LINE_MAX_WORDS, RELATION_RESERVED as RESERVED, RELATION_TYPE, STATUSES, location_kind, repo_root
 
 ROOT = repo_root()
 DOCS = ROOT / "docs"
@@ -99,8 +99,8 @@ def main() -> int:
         if not one_line:
             problems.append(f"{rel}: one_line is empty")
             continue
-        if len(one_line.split()) > 15:
-            problems.append(f"{rel}: one_line is {len(one_line.split())} words, over 15")
+        if len(one_line.split()) > ONE_LINE_MAX_WORDS:
+            problems.append(f"{rel}: one_line is {len(one_line.split())} words, over {ONE_LINE_MAX_WORDS}")
             continue
         # This tool rewrites the whole block, so a mistyped field name is not ignored -- it is
         # deleted, silently, and the next reader sees a document that never had it. Refuse.

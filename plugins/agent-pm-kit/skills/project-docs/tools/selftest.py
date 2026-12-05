@@ -704,6 +704,47 @@ def docs_move_leg(tmp: Path) -> None:
     check("drift survives it", "Traceback" not in drift.stderr and drift.returncode in (0, 1), drift.stderr[-800:])
 
 
+def docs_archive_leg(tmp: Path) -> None:
+    """--archive: mirrored targets for a file and a directory, refusals, and the ledger's node fields following the move."""
+    print("\ndocs_move --archive: mirrored path, refusals, ledger")
+    root = tmp / "archive-move-proj"
+    agent = root / "docs" / PRIVATE
+    (agent / "plan" / "x").mkdir(parents=True)
+    (agent / "report").mkdir()
+    (agent / "archive" / "report").mkdir(parents=True)
+    (agent / "plan" / "x" / "a.md").write_text("---\nkind: plan\none_line: A\n---\n## S1 one\nState: queued\n", encoding="utf-8")
+    (agent / "plan" / "x" / "b.md").write_text("Sibling [a](a.md#S1).\n", encoding="utf-8")
+    (agent / "report" / "R1.md").write_text("## R1 r\n", encoding="utf-8")
+    (agent / "report" / "R2.md").write_text("## R2 r\n", encoding="utf-8")
+    (agent / "archive" / "report" / "R2.md").write_text("## R2 old\n", encoding="utf-8")
+    (agent / "README.md").write_text("[r1](report/R1.md), [plan](plan/x/a.md#S1)\n", encoding="utf-8")
+    rows = [{"t": "adopt"}, {"t": "req", "id": 1, "text": "t", "at": f"{PRIVATE}/plan/x/a.md#S1"},
+            {"t": "commit", "node": f"{PRIVATE}/plan/x/a.md#S1", "sha": "0" * 40},
+            {"t": "dispatch", "id": "d", "nodes": [f"{PRIVATE}/plan/x/b.md", "src/y.py"]},
+            {"t": "commit", "node": f"{PRIVATE}/plan/xy.md#S1", "sha": "1" * 40}]  # prefix twin of plan/x: must not move
+    ledger = agent / ".ledger.jsonl"
+    before = "".join(json.dumps(r) + "\n" for r in rows)
+    ledger.write_text(before, encoding="utf-8")
+    run(["git", "init", "-q"], root, check=True)
+    dry = tool("docs_move.py", "--archive", f"{PRIVATE}/plan/x", cwd=root)
+    check("--archive dry run: mirrored target, ledger fields counted, nothing changed",
+          f"docs/{PRIVATE}/plan/x -> docs/{PRIVATE}/archive/plan/x" in dry.stdout and "3 node field(s)" in dry.stdout
+          and (agent / "plan" / "x" / "a.md").is_file() and ledger.read_text(encoding="utf-8") == before, dry.stdout + dry.stderr)
+    out = tool("docs_move.py", "--archive", "--write", f"{PRIVATE}/plan/x", f"{PRIVATE}/report/R1.md", cwd=root)
+    got = [json.loads(ln) for ln in ledger.read_text(encoding="utf-8").splitlines()]
+    check("--archive: a directory moves whole, a file to its mirror, kind kept",
+          (agent / "archive" / "plan" / "x" / "b.md").is_file() and (agent / "archive" / "report" / "R1.md").is_file()
+          and "kind: plan" in (agent / "archive" / "plan" / "x" / "a.md").read_text(encoding="utf-8"), out.stdout + out.stderr)
+    index = (agent / "README.md").read_text(encoding="utf-8")
+    check("--archive: inbound links follow", index == "[r1](archive/report/R1.md), [plan](archive/plan/x/a.md#S1)\n", index)
+    check("ledger: node / at / nodes follow the move, anchors kept, other rows and fields untouched", got == [
+        rows[0], {**rows[1], "at": f"{PRIVATE}/archive/plan/x/a.md#S1"}, {**rows[2], "node": f"{PRIVATE}/archive/plan/x/a.md#S1"},
+        {**rows[3], "nodes": [f"{PRIVATE}/archive/plan/x/b.md", "src/y.py"]}, rows[4]], str(got))
+    for arg, why in ((f"{PRIVATE}/archive/plan/x", "already under"), (f"{PRIVATE}/report/R2.md", "already exists"), ("reference/pub.md", "is not under")):
+        p = tool("docs_move.py", "--archive", "--write", arg, cwd=root)
+        check(f"--archive refuses {arg}: {why}", p.returncode != 0 and why in p.stdout + p.stderr and (agent / "report" / "R2.md").is_file(), p.stdout + p.stderr)
+
+
 def docs_drift_external_leg(tmp: Path) -> None:
     """A name outside the corpus resolves from a declared external root, root-relative, and from no other place."""
     print("\ndocs_drift: external roots")
@@ -1978,6 +2019,7 @@ def main() -> int:
         same_stem_leg(tmp)
         note_store_leg(tmp)
         docs_move_leg(tmp)
+        docs_archive_leg(tmp)
         docs_drift_external_leg(tmp)
         docs_drift_archive_leg(tmp)
         docs_layout_leg(tmp)

@@ -57,37 +57,13 @@ import json
 import os
 import re
 import sys
-import time
-from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
-from _project import LEDGER, MSG_KEY, PRIVATE, REQ_ID, STATE_LINE, code_root, git, is_archived, read_ledger, state_problem
+from _project import LEDGER, LOCK, MSG_KEY, PRIVATE, REQ_ID, STATE_LINE, code_root, git, is_archived, ledger_lock, read_ledger, state_problem
 from docs_graph import UNKNOWN_REQUEST, Graph, _sections, build, close_by_landing, git_state, lookup, short, state_anomalies, state_line_no
 from docs_links import DOCS, ROOT
 
-try:  # capability probe, not an OS name: POSIX advisory locks when the module exists, the Windows byte-range lock otherwise
-    import fcntl
-
-    def _lock(f) -> None:
-        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-
-    def _unlock(f) -> None:
-        fcntl.flock(f, fcntl.LOCK_UN)
-except ImportError:
-    import msvcrt
-
-    def _lock(f) -> None:
-        f.seek(0)
-        msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
-
-    def _unlock(f) -> None:
-        f.seek(0)
-        msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
-
-LOCK = f"{LEDGER.rpartition('/')[0]}/.ledger.lock"  # docs-relative, next to the ledger
-LOCK_TIMEOUT_S = 30  # a holder keeps the lock for one ledger append + a few file replaces (milliseconds); 30 s is slow-disk headroom, not a tuned value
-LOCK_POLL_S = 0.05
 INPUT_KEYS = ("msgs", "state", "commits")
 REQUEST_KEYS = ("text", "at", "record")
 SHA = re.compile(r"[0-9a-fA-F]{4,40}")
@@ -95,26 +71,6 @@ SHA = re.compile(r"[0-9a-fA-F]{4,40}")
 
 class RecError(Exception):
     """Input or ledger state `rec` refuses: exit 2, nothing written."""
-
-
-@contextmanager
-def ledger_lock():
-    path = DOCS / LOCK
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "a+b") as f:
-        deadline = time.monotonic() + LOCK_TIMEOUT_S
-        while True:
-            try:
-                _lock(f)
-                break
-            except OSError:
-                if time.monotonic() > deadline:
-                    raise SystemExit(f"ledger lock {LOCK} busy for {LOCK_TIMEOUT_S}s")
-                time.sleep(LOCK_POLL_S)
-        try:
-            yield
-        finally:
-            _unlock(f)
 
 
 def commit_pairs(rows: list[dict]) -> dict[str, str]:
@@ -286,7 +242,7 @@ def record(payload: object, now: datetime | None = None) -> list[str]:
     prefixes = {k.partition(".")[0] for k in plan["msgs"]}
     session = prefixes.pop() if len(prefixes) == 1 else None  # rows know only the 8-char prefix of the PM's session id: the message keys carry it
 
-    with ledger_lock():
+    with ledger_lock(DOCS):
         rows = read_ledger(ledger)
         taken = {r.get("key") for r in rows if r.get("t") == "msg"}
         if taken & set(plan["msgs"]):
@@ -359,7 +315,7 @@ def adopt(now: datetime | None = None) -> str:
     ledger = DOCS / LEDGER
     if not (DOCS / PRIVATE).is_dir():
         raise RecError(f"no docs/{PRIVATE} in this project")
-    with ledger_lock():
+    with ledger_lock(DOCS):
         found = next((r for r in read_ledger(ledger) if r.get("t") == "adopt"), None)
         if found:
             return f"already adopted {found.get('ts')}"

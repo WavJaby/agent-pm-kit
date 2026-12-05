@@ -41,14 +41,13 @@ import subprocess
 import sys
 from pathlib import Path
 
-from _project import code_files, repo_root
+from _project import ONE_LINE_MAX_WORDS, code_files, repo_root
 
 REPO = repo_root()
 
 # Declared, not derived: a trailing `Key: value` block at the end of the module docstring.
 FIELD = re.compile(r"^([A-Z][A-Za-z]+):\s+(.*)$")
 DEFAULTS = {"read-only", "dry-run", "mutating"}
-ONE_LINE_MAX_WORDS = 15
 
 # There is deliberately **no list of "mutating" flag names** here. The first version had one
 # (`--write`, `--execute`, `--apply`, `--delete`, `--download`, `--fix`) and asked for a
