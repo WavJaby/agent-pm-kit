@@ -11,12 +11,15 @@ One rule for every reference, any suffix, inbound or outbound: resolve the token
 
 Tokens: a link target `[text](path)`, or a whole backticked span `` `path/with/slash` `` (optional `#anchor` / `:line` tail). A backticked single segment (`plan`, `data/`, `doc.md`) is a word, not a citation -- rewritten only when the move renames its target's basename, since a bare basename otherwise still resolves by name. A doc under `docs/.agent/archive/` is a verbatim copy: only tokens whose target moves are rewritten there.
 
-Rewritten: .md / .json under docs/ and the root CLAUDE.md / AGENTS.md (`rewritable`). A match anywhere else scanned (scripts/, code, .txt, the project's own docs) is listed for a hand check, never rewritten.
+Rewritten: .md / .json under docs/ and the root CLAUDE.md / AGENTS.md (`rewritable`). A match anywhere else scanned (scripts/, code, .txt, the project's own docs) is listed for a hand check, never rewritten. Exception: when a doc moves into archive/, CLAUDE.md / AGENTS.md are listed, not rewritten -- a project rule naming the retired doc would otherwise name history as current (the manager decides its new text; drift `dangling` keeps it visible).
+Every README with index markers on the parent chains of the old and the new paths is regenerated after the move (`docs_readme.refresh`); none is created (archive/ is exempt from `uncovered` and `orphan`).
 Own docs (`_project.own_roots`, declared in docs/.agent/.external-roots) are read-only: a pair moving into or out of one is refused. Line endings are kept per file.
 
 Pairs: `OLD:NEW` in one argument, or `OLD NEW` as two (Git Bash rewrites a colon pair of paths into a `;` list).
 
-`--archive DOC...` retires instead: each target is the doc's mirrored path under docs/.agent/archive/ (`.agent/plan/x/a.md` -> `.agent/archive/plan/x/a.md`), a directory moving whole; kind and status stay, the path is the retirement. Every README with index markers on the targets' parent chain is regenerated; none is created (archive/ is exempt from `uncovered` and `orphan`). Refused: a doc outside docs/.agent/, one already archived, a target that exists.
+`--archive DOC...` retires instead: each target is the doc's mirrored path under docs/.agent/archive/ (`.agent/plan/x/a.md` -> `.agent/archive/plan/x/a.md`), a directory moving whole; kind and status stay, the path is the retirement. Refused: a doc outside docs/.agent/, one already archived, a target that exists.
+
+`--copied-from SRC DOC...` moves nothing: text copied out of SRC into each DOC (HANDOFF rows homed in report/, memory/, a plan) has its tokens respelled from SRC's directory to DOC's by the same rule (`rebase`); tokens written for DOC stay.
 
 The ledger (docs/.agent/.ledger.jsonl) is a citation store too: its `node` / `at` / `nodes` fields naming a moved doc or `doc#id` anchor (docs-relative, bare or `docs/` form) are rewritten in place under the ledger lock, so one move updates every citation. In place, not an appended `moved` row: every reader (docs_state, the hooks) would otherwise have to replay the mapping. The rows' content is unchanged; the docs/.agent repo keeps the old text.
 
@@ -35,7 +38,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from _project import ARCHIVE, EXTERNAL_ROOTS, INDEX_BEGIN, LEDGER, PRIVATE, is_archived, is_own, ledger_lock, own_roots, read_doc, read_ledger, repo_root, write_doc
+from _project import ARCHIVE, EXTERNAL_ROOTS, LEDGER, PRIVATE, is_archived, is_own, ledger_lock, own_roots, read_doc, read_ledger, repo_root, write_doc
 
 # Everything that can name a document is scanned: a script naming an evidence file is a reference too, listed for a hand check (`rewritable`).
 INSTRUCTION_FILES = ("CLAUDE.md", "AGENTS.md")
@@ -114,8 +117,9 @@ def _resolve(citing_dir: str, name: str, exists) -> tuple[str, str] | None:
     return None
 
 
-def _retarget(name: str, old_dir: str, new_dir: str, moves: _Moves, *, archive: bool, word: bool) -> str | None:
-    """New spelling of path token `name` cited from old_dir (pre-move) / new_dir (post-move), or None to leave it."""
+def _retarget(name: str, old_dir: str, new_dir: str, moves: _Moves, *, archive: bool, word: bool, rebase: bool = False) -> str | None:
+    """New spelling of path token `name` cited from old_dir (pre-move) / new_dir (post-move), or None to leave it. rebase: a token that resolves
+    from new_dir at all stays (it was written there)."""
     hit = _resolve(old_dir, name.rstrip("/") or name, moves.exists_before)
     if not hit:
         return None
@@ -126,7 +130,7 @@ def _retarget(name: str, old_dir: str, new_dir: str, moves: _Moves, *, archive: 
     if word and posixpath.basename(goal) == posixpath.basename(target):
         return None
     now = _resolve(new_dir, name.rstrip("/") or name, moves.exists_after)
-    if now and now[1] == goal:
+    if now and (rebase or now[1] == goal):
         return None
     if form == "rel":
         spelled = posixpath.relpath(goal, new_dir or ".")
@@ -139,7 +143,7 @@ def _retarget(name: str, old_dir: str, new_dir: str, moves: _Moves, *, archive: 
     return spelled + ("/" if name.endswith("/") and not spelled.endswith("/") else "")
 
 
-def _rewrite(text: str, old_dir: str, new_dir: str, moves: _Moves, *, archive: bool) -> tuple[str, int]:
+def _rewrite(text: str, old_dir: str, new_dir: str, moves: _Moves, *, archive: bool, rebase: bool = False) -> tuple[str, int]:
     """Rewrite every link target and backticked path in `text`; dirs are repo-relative. -> (text, references rewritten)."""
     hits = 0
 
@@ -156,7 +160,7 @@ def _rewrite(text: str, old_dir: str, new_dir: str, moves: _Moves, *, archive: b
             path, tail = m.group(1), m.group(2) or ""
         if not path or path in {".", ".."}:
             return None
-        new = _retarget(path, old_dir, new_dir, moves, archive=archive, word=not link and "/" not in path.rstrip("/"))
+        new = _retarget(path, old_dir, new_dir, moves, archive=archive, word=not link and "/" not in path.rstrip("/"), rebase=rebase)
         return None if new is None else new + tail
 
     def sub(m: re.Match, link: bool) -> str:
@@ -181,16 +185,47 @@ def main() -> int:
                         help="each argument is a docs-relative doc or directory under .agent/, moved to its mirrored path under .agent/archive/")
     parser.add_argument("--allow-basename-change", action="store_true",
                         help="the basename changes and its bare mentions were read; none means this document")
+    parser.add_argument("--copied-from", metavar="SRC",
+                        help="nothing moves: each argument is a docs-relative doc holding text copied out of SRC (e.g. HANDOFF rows into report/R40.md); "
+                             "its paths written relative to SRC are respelled for its own location")
     parser.add_argument("--write", action="store_true", help="apply; default prints the plan and changes nothing")
     args = parser.parse_args()
     root = repo_root()
+    if args.copied_from:
+        rebase(root, args.copied_from, args.moves, write=args.write)
+        if not args.write:
+            print("\nDry run. Nothing changed. Pass --write to apply.")
+        return 0
     pairs = [archive_pair(a) for a in args.moves] if args.archive else move_pairs(args.moves)
     move(root, pairs, write=args.write, allow_basename_change=args.allow_basename_change)
-    if args.archive:
-        _archive_indexes(root / "docs", pairs, write=args.write)
+    import docs_readme  # its DOCS is repo_root()'s, the same root main() moves under; move() itself takes any root (0.1.18), so the refresh is here
+    docs_readme.refresh([p for pair in pairs for p in pair], write=args.write)
     if not args.write:
         print("\nDry run. Nothing changed. Pass --write to apply.")
     return 0
+
+
+def rebase(root: Path, src: str, docs: list[str], *, write: bool, say=print) -> int:
+    """Text copied out of docs-relative `src` into each of `docs` keeps paths written relative to src's directory, which dangle from the new one
+    (V8c: 70 findings from HANDOFF rows homed in report/). The move rule with no move: a token that resolves from src's directory and no longer
+    resolves to the same file from the doc's is respelled in its form; a token that resolves from the doc's directory (written for the doc
+    itself) or not from src's stays. -> references rewritten. A doc outside docs/, under an own-docs root, or missing -> SystemExit before anything changes."""
+    own = own_roots(root / "docs")
+    src = posixpath.normpath(src.replace("\\", "/"))
+    targets = [posixpath.normpath(d.replace("\\", "/")) for d in docs]
+    for d in targets:
+        if is_own(d, own) or not (root / "docs" / d).is_file():
+            raise SystemExit(f"docs/{d}: not a document of the corpus")
+    total = 0
+    for d in targets:
+        path = root / "docs" / d
+        text, nl = read_doc(path)
+        new, count = _rewrite(text, posixpath.dirname(f"docs/{src}"), posixpath.dirname(f"docs/{d}"), _Moves(root, []), archive=False, rebase=True)
+        say(f"  docs/{d}: {count} reference(s) respelled from docs/{src}'s directory")
+        if write and count:
+            write_doc(path, new, nl)
+        total += count
+    return total
 
 
 def move_pairs(args: list[str]) -> list[tuple[str, str]]:
@@ -225,35 +260,6 @@ def archive_pair(doc: str) -> tuple[str, str]:
     if is_archived(doc):
         raise SystemExit(f"'{doc}' is already under {ARCHIVE}/")
     return doc, f"{ARCHIVE}/{doc[len(PRIVATE) + 1:]}"
-
-
-def _archive_chain(pairs: list[tuple[str, str]]) -> list[str]:
-    """Docs-relative directories from ARCHIVE down to each target's parent, parents first, once each."""
-    out: dict[str, None] = {}
-    for _old, new in pairs:
-        parts = posixpath.dirname(new).split("/")
-        for i in range(len(ARCHIVE.split("/")), len(parts) + 1):
-            out["/".join(parts[:i])] = None
-    return list(out)
-
-
-def _archive_indexes(docs: Path, pairs: list[tuple[str, str]], *, write: bool) -> None:
-    """--archive regenerates every README with index markers on the targets' parent chain (else `generated-stale`). It creates none: archive/
-    is exempt from `uncovered` and `orphan`, so a new archive dir needs no listing."""
-    import docs_readme  # its DOCS is repo_root()'s, the same root main() moves under
-
-    for d in _archive_chain(pairs):
-        readme = docs / d / "README.md"
-        found = _read(readme) if readme.is_file() else None
-        if not found or INDEX_BEGIN not in found[0]:
-            continue
-        if not write:
-            print(f"  docs/{d}/README.md: index to regenerate")
-            continue
-        new, _why = docs_readme.regenerate(readme, found[0])
-        if new is not None and new != found[0]:
-            write_doc(readme, new, found[1])
-            print(f"  docs/{d}/README.md: index regenerated")
 
 
 def _ledger_rows(rows: list[dict], moves: _Moves) -> int:
@@ -323,6 +329,10 @@ def move(root: Path, pairs: list[tuple[str, str]], *, write: bool, allow_basenam
                     + "\n  ".join(bare[:12]))
 
     moves = _Moves(root, pairs)
+    # A project rule (CLAUDE.md / AGENTS.md) naming a doc that is being retired must not become a rule naming history ("start every session at
+    # archive/legacy/HANDOFF.md"): what replaces it is the manager's decision, so it is listed and left to dangle, where drift `dangling` shows it.
+    # A live private doc moving under archive/; a whole old-layout tree moving into docs/.agent (0.1.18: `archive` -> `.agent/archive`) retires nothing.
+    retiring = any(old.startswith(PRIVATE + "/") and not is_archived(old) and is_archived(new) for old, new in pairs)
     edits: dict[Path, tuple[str, str]] = {}
     listed: list[str] = []
     total = 0
@@ -335,7 +345,9 @@ def move(root: Path, pairs: list[tuple[str, str]], *, write: bool, allow_basenam
         new, count = _rewrite(found[0], posixpath.dirname(rel), posixpath.dirname(moves.after(rel)), moves, archive=archive)
         if not count:
             continue
-        if rewritable(rel) and not (rel.startswith("docs/") and is_own(rel[len("docs/"):], own)):  # own docs: listed, never rewritten
+        if retiring and rel in INSTRUCTION_FILES:
+            listed.append(f"{rel}: {count} reference(s), not rewritten -- a project rule naming a doc moved into archive/: the manager decides its new text")
+        elif rewritable(rel) and not (rel.startswith("docs/") and is_own(rel[len("docs/"):], own)):  # own docs: listed, never rewritten
             edits[citing] = (new, found[1])
             total += count
             say(f"  {rel}: {count} reference(s)")

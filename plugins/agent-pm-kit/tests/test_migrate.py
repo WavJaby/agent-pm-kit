@@ -300,6 +300,7 @@ class DocsPrivate(unittest.TestCase):
         priv = os.path.join(self.p, "docs", ".agent")
         self.assertEqual(len(self.git("log", "--oneline", cwd=priv).splitlines()), 1)
         self.assertEqual(self.git("remote", cwd=priv), "")
+        self.assertEqual(self.git("config", "--local", "core.autocrlf", cwd=priv).strip(), "false")  # never inherited from the host
         committed = self.git("ls-files", cwd=priv).split()
         self.assertIn("HANDOFF.md", committed)
         self.assertIn("data/blob.bin", committed)  # data/ is no longer ignored: an ordinary dir, its files tracked
@@ -427,6 +428,27 @@ class DocsPrivate(unittest.TestCase):
         self.assertTrue(lines[0].startswith("mkdocs.yml: the project has its own documentation system. The Manager decides"), lines)
         self.w("docs/.agent/.external-roots", "docs/reference\n")
         self.assertFalse(any("mkdocs.yml" in line for line in self.mig("plan", DOCS_ID)[1][0]["lines"]))
+
+    def test_an_empty_public_dir_counts_as_absent_and_is_removed(self):
+        self.hybrid()
+        os.makedirs(os.path.join(self.p, "docs", "hidden-note", "src"))  # empty at every depth, both sides: no refusal, no merge
+        self.w("docs/.agent/hidden-note/src/a.py.note", "## f\n")
+        lines = self.mig("plan", DOCS_ID)[1][0]["lines"]
+        self.assertIn("remove docs/hidden-note (an empty directory)", lines)
+        self.assertFalse(any(line.startswith("refuse") for line in lines), lines)
+        self.assertEqual(self.mig("apply", DOCS_ID), (0, {"applied": [DOCS_ID]}))
+        self.assertEqual(sorted(os.listdir(os.path.join(self.p, "docs"))), [".agent"])
+        self.assertEqual(self.r("docs/.agent/hidden-note/src/a.py.note"), "## f\n")
+
+    def test_an_empty_public_dir_alone_is_not_pending(self):
+        self.hybrid()
+        for rel in ("plan", "data"):
+            shutil.rmtree(os.path.join(self.p, "docs", rel))
+        os.remove(os.path.join(self.p, "docs", ".public-denylist"))
+        os.remove(os.path.join(self.p, "docs", ".ledger.lock"))
+        os.remove(os.path.join(self.p, "docs", ".drift-state"))
+        os.makedirs(os.path.join(self.p, "docs", "hidden-note"))
+        self.assertNotIn(DOCS_ID, [m["id"] for m in self.mig("list")[1]])
 
     def test_hybrid_layout_refuses_an_entry_on_both_sides(self):
         self.hybrid()
@@ -697,6 +719,22 @@ class HandoffRetire(unittest.TestCase):
         self.w("docs/.agent/plan/a.md", "# A\n")
         self.w("docs/.agent/.ledger.jsonl", '{"t": "msg", "key": "a1b2c3d4.9f3e21aa"}\n' + ADOPT_ROW)
         self.assertFalse(self.pending())
+
+    def test_before_0_1_18_it_is_listed_after_it_and_sized_as_the_corpus_after_its_move(self):
+        self.w("docs/HANDOFF.md", "# Handoff\n")  # layout (a): no docs/.agent yet; 10 + 4 + 4 bytes in 3 docs
+        self.w("docs/plan/a.md", "# A\n")
+        self.w("docs/memory/M1.md", "# M\n")
+        ids = [m["id"] for m in self.mig("list")[1]]
+        self.assertEqual([i for i in ids if i in (DOCS_ID, HANDOFF_ID)], [DOCS_ID, HANDOFF_ID])  # one notice carries both, options included
+        lines = self.mig("plan", HANDOFF_ID)[1][0]["lines"]
+        self.assertIn("runs after 0.1.18_docs_private (pending): apply that first; the sizes below are the corpus after its move", lines)
+        self.assertIn("corpus size for option a: 3 docs, 1 KB under docs/.agent, HANDOFF 1 KB", lines)
+
+    def test_a_hybrid_corpus_is_sized_with_its_public_entries(self):
+        self.w("docs/.agent/HANDOFF.md", "# Handoff\n")
+        self.w("docs/plan/a.md", "# A\n")  # public, moved in by 0.1.18
+        self.w("docs/plan/b.md", "# B\n")
+        self.assertIn("corpus size for option a: 3 docs, 1 KB under docs/.agent, HANDOFF 1 KB", self.mig("plan", HANDOFF_ID)[1][0]["lines"])
 
     def test_apply_prints_the_playbook_and_writes_nothing(self):
         self.w("docs/.agent/HANDOFF.md", "# Handoff\n")

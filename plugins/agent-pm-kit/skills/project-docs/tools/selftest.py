@@ -32,7 +32,7 @@ import tempfile
 from datetime import date
 from pathlib import Path
 
-from _project import NOTES, PRIVATE, brief_nodes, dispatch_nodes, private_refs
+from _project import NOTES, ONE_LINE_MAX_WORDS, PRIVATE, brief_nodes, dispatch_nodes, private_refs
 
 TOOLS = Path(__file__).resolve().parent
 FAILURES: list[str] = []
@@ -839,12 +839,12 @@ def docs_layout_leg(tmp: Path) -> None:
     p = tool("docs_drift.py", "--only", "kind", "--only", "archive-mirror", cwd=root)
     text = p.stdout + p.stderr
     a = PRIVATE
-    check("drift kind: restated x2, contradicted, retired kind, retired status, legacy archive kind -- each once; clean docs silent",
-          "=== kind: 6 ===" in text and f"{a}/memory/M2.md: kind `durable-decision` restates its path" in text
+    check("drift kind: restated x2, contradicted, retired kind, retired status -- each once; clean docs and archive docs (legacy kind kept) silent",
+          "=== kind: 5 ===" in text and f"{a}/memory/M2.md: kind `durable-decision` restates its path" in text
           and f"{a}/report/R1.md: kind `plan` contradicts its path (`unscheduled-finding`)" in text
           and f"{a}/plan/t/a.md: kind `run-evidence` is not one of" in text and f"{a}/plan/t/b.md: status `stale`" in text
-          and f"{a}/archive/legacy/scratch/y.md: kind `archive`" in text and f"{a}/papers/p/README.md: kind `paper-study` restates" in text
-          and not any(f"{a}/{c}" in text for c in ("memory/M1.md", "plan/t/c.md", "reference/t/e.md", "archive/plan/t/old.md")), text)
+          and f"{a}/papers/p/README.md: kind `paper-study` restates" in text
+          and not any(f"{a}/{c}:" in text for c in ("memory/M1.md", "plan/t/c.md", "reference/t/e.md", "archive/plan/t/old.md", "archive/legacy/scratch/y.md")), text)
     check("drift archive-mirror: a doc outside legacy/ mirroring no live dir, once", "=== archive-mirror: 1 ===" in text and f"{a}/archive/scratch/x.md" in text, text)
     check("drift kind: a working-set README with index markers writes its own kind (plan), no contradiction", f"{a}/plan/t/README.md" not in text, text)
 
@@ -853,7 +853,7 @@ def docs_layout_leg(tmp: Path) -> None:
                           ({"memory/M1.md": {"kind": "durable-decision", "one_line": "x"}}, "the path already says"),
                           ({"plan/t/c.md": {"kind": "run-evidence", "one_line": "x"}}, "is not one of"),
                           ({"plan/t/c.md": {"kind": "archive", "one_line": "x"}}, "is not one of"),
-                          ({"plan/t/c.md": {"kind": None, "one_line": "x"}}, "is not one of"),
+                          ({"plan/t/c.md": {"kind": None, "one_line": "x"}}, "kind is missing and the path states none"),
                           ({"plan/t/c.md": {"kind": "state", "one_line": "x", "status": "stale"}}, "status 'stale'")):
         data.write_text(json.dumps({f"{a}/{k}": v for k, v in entry.items()}), encoding="utf-8")
         p = tool("docs_frontmatter.py", str(data), cwd=root)
@@ -904,12 +904,14 @@ def migration_tools_leg(tmp: Path) -> None:
     check("docs_frontmatter: null deletes a field", m2.read_text(encoding="utf-8") == "---\nkind: plan\none_line: two\n---\n\n# m2\n", m2.read_text(encoding="utf-8"))
     check("docs_frontmatter refuses per entry: bad entries listed, files untouched, the rest written, exit 1",
           p.returncode == 1 and "REFUSED .agent/plan/t/m3.md: status 'stale'" in p.stdout and m3.read_bytes() == m3_before
-          and "REFUSED .agent/plan/t/m4.md: field(s) date in the file" in p.stdout, p.stdout + p.stderr)
+          and "1 entry refused" in p.stdout, p.stdout + p.stderr)
+    check("docs_frontmatter: a stray field the entry does not name is kept, unjudged; the named field is written",
+          m4.read_text(encoding="utf-8") == "---\nkind: plan\none_line: four again\ndate: 2026-11-01\n---\n\n# m4\n", m4.read_text(encoding="utf-8"))
     check("docs_frontmatter: a CRLF doc stays CRLF, an LF doc stays LF", endings(m1) == "crlf" and endings(m2) == "lf", f"{endings(m1)} {endings(m2)}")
     data.write_text(json.dumps({f"{a}/plan/t/m4.md": {"date": None, "measured": "2026-11-01"}}), encoding="utf-8")
     p = tool("docs_frontmatter.py", str(data), "--write", cwd=root)
     check("docs_frontmatter: a stray field in the file is deleted by null, its value moved", p.returncode == 0
-          and m4.read_text(encoding="utf-8") == "---\nkind: plan\none_line: four\nmeasured: 2026-11-01\n---\n\n# m4\n", m4.read_text(encoding="utf-8") + p.stdout)
+          and m4.read_text(encoding="utf-8") == "---\nkind: plan\none_line: four again\nmeasured: 2026-11-01\n---\n\n# m4\n", m4.read_text(encoding="utf-8") + p.stdout)
 
     # 2 docs_readme / docs_renumber keep endings; 6 docs_readme resolves a root-relative dir
     rd = put(f"docs/{a}/plan/t/README.md", "---\nkind: index\none_line: t\n---\n\n<!-- index:begin -->\n<!-- index:end -->\n", crlf=True)
@@ -973,9 +975,13 @@ def migration_tools_leg(tmp: Path) -> None:
     check("docs_move: bare and docs/ ledger nodes follow the move in their own form", got == [
         {**rows[0], "nodes": ["archive/report/R27.md#R27", "plan/t/m1.md"]}, {**rows[1], "node": "archive/report/R27.md#R27"},
         {**rows[2], "node": "docs/.agent/archive/report/R27.md"}], str(got) + p.stdout + p.stderr)
-    check("docs_move: a script outside docs/ is listed, not rewritten; CLAUDE.md is rewritten",
+    check("docs_move: a script outside docs/ is listed, not rewritten; CLAUDE.md naming a doc moved into archive/ is listed, not rewritten",
           "docs/.agent/report/R27.md" in script.read_text(encoding="utf-8") and "scripts/.agent/importer.py: 1 reference(s), not rewritten" in p.stdout
-          and "`docs/.agent/archive/report/R27.md`" in (root / "CLAUDE.md").read_text(encoding="utf-8"), p.stdout + p.stderr)
+          and "CLAUDE.md: 1 reference(s), not rewritten -- a project rule naming a doc moved into archive/" in p.stdout
+          and (root / "CLAUDE.md").read_text(encoding="utf-8") == "Inbox `docs/.agent/report/R27.md`.\n", p.stdout + p.stderr)
+    put("CLAUDE.md", "Plans `docs/.agent/plan/t/m2.md`.\n")
+    p = tool("docs_move.py", "--write", f"{a}/plan/t/m2.md", f"{a}/plan/u/m2.md", cwd=root)
+    check("docs_move: a move that retires nothing still rewrites CLAUDE.md", "`docs/.agent/plan/u/m2.md`" in (root / "CLAUDE.md").read_text(encoding="utf-8"), p.stdout + p.stderr)
     arc = agent / "archive"
     d = tool("docs_drift.py", "--only", "orphan", "--only", "uncovered", cwd=root)
     check("docs_move --archive: no archive README created; archive/ is exempt from orphan and uncovered",
@@ -994,34 +1000,114 @@ def migration_tools_leg(tmp: Path) -> None:
           and "next plan/t/note.md" not in p.stdout, p.stdout + p.stderr)
 
 
+def migration_fixes_leg(tmp: Path) -> None:
+    """V8d-2: an untouched over-long one_line no longer refuses an entry and is drift `one-line`; the frontmatter dry run lists only its map;
+    move / frontmatter regenerate the marked READMEs they affect; `docs_move --copied-from` respells copied paths; drift is silent on a project
+    file with an invalid escape."""
+    print("\nmigration fixes: one_line, README refresh, copied rows, quiet drift")
+    root = tmp / "v8d-proj"
+    agent = root / "docs" / PRIVATE
+    for d in ("plan/t", "plan/v", "report"):
+        (agent / d).mkdir(parents=True)
+    new_project(root)
+    a = PRIVATE
+    marker = "<!-- index:begin -->\n<!-- index:end -->\n"
+    long_line = " ".join(["word"] * (ONE_LINE_MAX_WORDS + 1))  # one word over the limit, whatever the limit is
+    put = lambda rel, text: (agent / rel).write_text(text, encoding="utf-8")  # noqa: E731
+    put("plan/t/README.md", "---\nkind: index\none_line: t\n---\n\n" + marker)
+    put("plan/v/README.md", "---\nkind: index\none_line: v\n---\n\n" + marker)
+    put("plan/t/long.md", f"---\nkind: working-state\none_line: {long_line}\n---\n\n# long\n")
+    put("plan/t/other.md", "---\nkind: plan\none_line: other\n---\n\n# other\n")
+    tool("docs_readme.py", "--write", cwd=root)
+
+    d = tool("docs_drift.py", "--only", "one-line", cwd=root)
+    check("drift one-line: an over-long one_line is a finding, at the write path's limit",
+          "=== one-line: 1 ===" in d.stdout and f"{a}/plan/t/long.md: one_line is {ONE_LINE_MAX_WORDS + 1} words, over {ONE_LINE_MAX_WORDS}" in d.stdout, d.stdout + d.stderr)
+    data = tmp / "v8d-front.json"
+    data.write_text(json.dumps({f"{a}/plan/t/long.md": {"kind": "state"}}), encoding="utf-8")
+    p = tool("docs_frontmatter.py", str(data), cwd=root)
+    check("docs_frontmatter dry run: lists only the docs of its map", p.returncode == 0 and "plan/t/long.md" in p.stdout and "other.md" not in p.stdout
+          and "README.md: index may change" in p.stdout, p.stdout + p.stderr)
+    p = tool("docs_frontmatter.py", str(data), "--write", cwd=root)
+    long_text = (agent / "plan" / "t" / "long.md").read_text(encoding="utf-8")
+    check("docs_frontmatter: an untouched over-long one_line does not refuse the entry's other field",
+          p.returncode == 0 and long_text.startswith(f"---\nkind: state\none_line: {long_line}\n---"), long_text + p.stdout)
+    readme_t = (agent / "plan" / "t" / "README.md").read_text(encoding="utf-8")
+    check("docs_frontmatter --write regenerates the marked README listing the doc", "| [`long.md`](long.md) | state |" in readme_t, readme_t + p.stdout)
+    data.write_text(json.dumps({f"{a}/plan/t/other.md": {"one_line": long_line}}), encoding="utf-8")
+    p = tool("docs_frontmatter.py", str(data), cwd=root)
+    check("docs_frontmatter: a named over-long one_line is still refused", p.returncode == 1 and "one_line is" in p.stdout and "REFUSED" in p.stdout, p.stdout)
+
+    p = tool("docs_move.py", "--write", f"{a}/plan/t/other.md", f"{a}/plan/v/other.md", cwd=root)
+    readme_t = (agent / "plan" / "t" / "README.md").read_text(encoding="utf-8")
+    readme_v = (agent / "plan" / "v" / "README.md").read_text(encoding="utf-8")
+    check("docs_move (plain): both the source and the target listing are regenerated",
+          "other.md" not in readme_t and "[`other.md`](other.md)" in readme_v, readme_t + readme_v + p.stdout + p.stderr)
+    d = tool("docs_drift.py", "--only", "generated-stale", cwd=root)
+    check("no generated-stale finding left after the tools ran", "=== generated-stale: 0 ===" in d.stdout, d.stdout + d.stderr)
+
+    put("HANDOFF.md", "# Handoff\n")
+    row = "- follow-up: see `plan/v/other.md` and [t](plan/t/long.md); `.agent/plan/t/README.md` stays; `nowhere/x.md` names nothing\n"
+    put("report/R1.md", "---\none_line: copied row\n---\n\n## R1 copied\nState: queued\n\nOwn link [up](../plan/v/README.md).\n" + row)
+    dry = tool("docs_move.py", "--copied-from", f"{a}/HANDOFF.md", f"{a}/report/R1.md", cwd=root)
+    p = tool("docs_move.py", "--copied-from", f"{a}/HANDOFF.md", f"{a}/report/R1.md", "--write", cwd=root)
+    r1 = (agent / "report" / "R1.md").read_text(encoding="utf-8")
+    check("docs_move --copied-from: paths written relative to the source respelled for the doc; own, docs-relative and unknown ones kept",
+          "`../plan/v/other.md`" in r1 and "[t](../plan/t/long.md)" in r1 and "[up](../plan/v/README.md)" in r1 and "`.agent/plan/t/README.md`" in r1
+          and "`nowhere/x.md`" in r1 and "2 reference(s)" in dry.stdout, r1 + dry.stdout + p.stdout + p.stderr)
+
+    (root / "scripts").mkdir()
+    (root / "scripts" / "esc.py").write_text('PATH = "C:\\in"\n', encoding="utf-8")  # '\i' is an invalid escape: a SyntaxWarning on parse
+    d = tool("docs_drift.py", "--only", "stale-symbol", cwd=root)
+    check("drift: no SyntaxWarning from a project file on stderr", "SyntaxWarning" not in d.stderr and "=== stale-symbol" in d.stdout, d.stderr)
+
+
 def docs_landed_leg(tmp: Path) -> None:
-    """docs_landed: commits since a date naming the item's id, a backticked identifier or a branch the section names; others and older ones not listed."""
+    """docs_landed: commits since a date naming the item (id, backticked identifier, branch) or a feature word of its section, ranked; a term matching
+    most of the window or the default branch name dropped; an external root that is a git repo searched too; older and unrelated commits not listed."""
     print("\ndocs_landed: candidate commits for an item")
     root = tmp / "landed-proj"
     root.mkdir()
     new_project(root)
+    def commit(repo: Path, msg: str, date: str) -> None:
+        (repo / "f.txt").write_text(msg, encoding="utf-8")
+        run(["git", "add", "f.txt"], repo, check=True)
+        subprocess.run(["git", "commit", "-qm", msg], cwd=repo, check=True, capture_output=True, stdin=subprocess.DEVNULL,
+                       env={**os.environ, "GIT_AUTHOR_DATE": f"{date}T12:00:00", "GIT_COMMITTER_DATE": f"{date}T12:00:00"})
+    commit(root, "old: cpu_governor tweak", "2026-11-01")
+    default = run(["git", "branch", "--show-current"], root, check=True).stdout.strip()
     doc = root / "docs" / ".agent" / "plan" / "cpu.md"
     doc.parent.mkdir(parents=True)
-    doc.write_text("---\nkind: plan\none_line: cpu\n---\n\n## O1 fund the patch\nState: ask fund it?\n\nTouches `cpu_governor` on branch cpu-fix.\n\n"
-                   "## O2 other\n\n`unrelated_name`\n", encoding="utf-8")
-    def commit(msg: str, date: str) -> None:
-        (root / "f.txt").write_text(msg, encoding="utf-8")
-        run(["git", "add", "f.txt"], root, check=True)
-        subprocess.run(["git", "commit", "-qm", msg], cwd=root, check=True, capture_output=True, stdin=subprocess.DEVNULL,
-                       env={**os.environ, "GIT_AUTHOR_DATE": f"{date}T12:00:00", "GIT_COMMITTER_DATE": f"{date}T12:00:00"})
-    commit("old: cpu_governor tweak", "2026-11-01")
-    commit("docs only", "2026-11-28")
+    doc.write_text("---\nkind: plan\none_line: cpu\n---\n\n## O1 fund the patch\nState: ask fund it?\n\n"
+                   f"Touches `cpu_governor` on branch cpu-fix. The kernel patch lands on {default}.\n\n## O2 other\n\n`unrelated_name`\n", encoding="utf-8")
+    commit(root, "kernel docs only", "2026-11-28")
     run(["git", "checkout", "-qb", "cpu-fix"], root, check=True)
-    commit("lower the clock", "2026-11-29")  # named only by its branch
-    commit("O1: cap cpu_governor", "2026-11-29")
+    commit(root, "lower the clock", "2026-11-29")  # named only by its branch
+    commit(root, "O1: cap cpu_governor", "2026-11-29")
     run(["git", "checkout", "-q", "-"], root, check=True)  # back on the default branch: cpu-fix unmerged, every commit on it a candidate
-    commit("unrelated_name fix", "2026-11-30")  # O2's name, not O1's
+    commit(root, "unrelated_name fix", "2026-11-30")  # O2's name, not O1's
+    commit(root, "kernel: governor patch", "2026-11-30")  # a feature word of O1 ("patch"), no name
+    commit(root, "kernel: tune", "2026-11-30")  # "kernel" is in 4 of the window's 7 commits: more than half -> dropped, this one unlisted
+    commit(root, "kernel: log", "2026-11-30")
     p = tool("docs_landed.py", "plan/cpu.md#O1", "--since", "2026-11-15", cwd=root)
     out = p.stdout
-    check("docs_landed: names = id, backticked identifier, branch the section names", "names: O1, cpu_governor, cpu-fix" in out, out + p.stderr)
+    cands = [ln for ln in out.splitlines() if ln[:1].isdigit()]
+    check("docs_landed: names = id, backticked identifier, branches the section names", f"names: O1, cpu_governor, cpu-fix, {default};" in out, out + p.stderr)
     check("docs_landed: lists the branch commit and the id/identifier commit since the date, nothing older or unrelated",
-          "lower the clock  <- cpu-fix" in out and "cpu-fix O1: cap" in out and "O1: cap cpu_governor  <- O1, cpu_governor, cpu-fix" in out
-          and "old:" not in out and "docs only" not in out and "unrelated_name fix" not in out, out + p.stderr)
+          any("lower the clock  <- cpu-fix" in ln for ln in cands) and any("cpu-fix O1: cap cpu_governor  <- O1, cpu_governor, cpu-fix" in ln for ln in cands)
+          and "old:" not in out and "unrelated_name fix" not in out, out + p.stderr)
+    check("docs_landed: a feature word of the section finds a commit that names nothing", any("kernel: governor patch  <- -  ~ patch" in ln for ln in cands), out)
+    check("docs_landed: the default branch name and a word in most of the window are dropped, their only matches unlisted",
+          f"dropped (match most of the window or the default branch): {default}, kernel" in out and "kernel: tune" not in out and "docs only" not in out, out)
+    check("docs_landed: the commit naming the id and an identifier ranks first", bool(cands) and "O1: cap cpu_governor" in cands[0], out)
+    ext = tmp / "landed-ext"
+    ext.mkdir()
+    new_project(ext)
+    commit(ext, "port cpu_governor to the second repo", "2026-11-30")
+    (root / "docs" / ".agent" / ".external-roots").write_text(f"{ext.as_posix()}\n", encoding="utf-8")
+    p = tool("docs_landed.py", "plan/cpu.md#O1", "--since", "2026-11-15", cwd=root)
+    check("docs_landed: an external root that is a git repo is searched too, its candidates labelled by repo",
+          "landed-ext:HEAD port cpu_governor to the second repo" in p.stdout and "landed-proj:cpu-fix O1: cap" in p.stdout, p.stdout + p.stderr)
     p = tool("docs_landed.py", "plan/cpu.md#O9", "--since", "2026-11-15", cwd=root)
     check("docs_landed: an unknown id is refused", p.returncode != 0 and "no heading with id O9" in p.stderr, p.stdout + p.stderr)
 
@@ -2086,6 +2172,10 @@ def incremental_migration_leg(tmp: Path) -> None:
     put("report/R1.md", "---\nkind: plan\none_line: kind contradicts the path\n---\n\n# R1\n")  # legacy 1: kind
     put("plan/t/a.md", "# no frontmatter at all\n")                                            # legacy 2: no one_line
     put("plan/t/b.md", "---\none_line: no kind in a working set\n---\n\n# b\n")                # legacy 3: no kind
+    (agent / "archive" / "plan" / "t").mkdir(parents=True)
+    (agent / "archive" / "legacy").mkdir()
+    put("archive/plan/t/old.md", "---\nkind: working-state\none_line: archived as-is, kind kept\nstatus: done\n---\n\n# old\n")  # history: not legacy
+    put("archive/legacy/HANDOFF.md", "---\nkind: archive\n---\n\n# Handoff\n")  # older layout, never re-sorted: not legacy
     opt = agent / ".project-docs"
     opt.write_bytes(b"owner: pm-a\r\nplan/ pm-a\r\nmigration: incremental\r\n")
 
@@ -2410,6 +2500,7 @@ def main() -> int:
         migration_tools_leg(tmp)
         docs_drift_orphan_leg(tmp)
         docs_landed_leg(tmp)
+        migration_fixes_leg(tmp)
         docs_links_leg(tmp)
         docs_graph_leg(tmp)
         docs_candidates_leg(tmp)
