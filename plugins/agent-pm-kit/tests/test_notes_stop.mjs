@@ -191,6 +191,18 @@ test("notes-stop: parseAreas / areaOwner -- longest prefix, comments, docs/ pref
   assert.equal(areaOwner(parseAreas("owner: ui-pm\n"), "owner:/a.md"), undefined);
 });
 
+test("notes-stop: drift baseline keys drop line numbers and compare by count per key", async () => {
+  const { driftKey, freshFindings } = await import(pathToFileURL(HOOK).href);
+  assert.equal(driftKey(".agent/plan/a.md:99: table 80% numeric"), ".agent/plan/a.md: table 80% numeric");
+  assert.equal(driftKey("x.md: id S2 used at line 4 and again at 17"), "x.md: id S2 used at line and again at");
+  assert.equal(driftKey("  `f` cited in 2 place(s) -- e.g. plan/b.md:18"), "  `f` cited in 2 place(s) -- e.g. plan/b.md");
+  const base = ["plan/a.md:99: table", "plan/a.md: [x](m.md) does not exist"];
+  assert.deepEqual(freshFindings(["plan/a.md:98: table", "plan/a.md: [x](m.md) does not exist"], base), []); // lines shifted: nothing new
+  const two = ["plan/a.md:98: table", "plan/a.md:120: table", "plan/a.md: [x](m.md) does not exist"];
+  assert.deepEqual(freshFindings(two, base), ["plan/a.md:98: table", "plan/a.md:120: table"]); // count rose: every line of that key
+  assert.deepEqual(freshFindings([], base), []);
+});
+
 // S8 (P-c): the Stop check reads a code-root file only where this session's own Edit/Write calls named it, in the outcome log.
 // Fixtures laid out as git lays them out (checkout: .git dir; worktree: .git file, gitdir:), no git binary; T4b runs git init, for Python's view of the code root.
 const CONTEXT = path.join(PLUGIN, "skills", "project-docs", "hooks", "notes-context.mjs");

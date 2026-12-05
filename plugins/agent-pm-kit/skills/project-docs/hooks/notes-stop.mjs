@@ -376,6 +376,17 @@ function docsStats(root) {
   return out;
 }
 
+// Baseline key of a finding: its text without line numbers (`path.md:12` -> `path.md`, `line 12` / `again at 12` -> bare words), so an edit that
+// only shifts lines re-fires nothing. Several findings may share a key (two dangling links on one target): compared by count per key, so a
+// second identical finding is still new. When a key's count rises, every finding with that key is reported: which one is new is unknowable.
+export const driftKey = (f) => f.replace(/(\.\w+):\d+\b/g, "$1").replace(/\b(line|again at) \d+\b/g, "$1");
+
+export function freshFindings(findings, baseline) {
+  const count = (list) => list.reduce((m, f) => m.set(driftKey(f), (m.get(driftKey(f)) || 0) + 1), new Map());
+  const was = count(baseline), now = count(findings);
+  return findings.filter((f) => now.get(driftKey(f)) > (was.get(driftKey(f)) || 0));
+}
+
 function parseFindings(out) {
   return out
     .split("\n")
@@ -447,8 +458,7 @@ function driftCheck(root, ev, ctx) {
   // designed around -- so the first run adopts whatever is already there and blocks only on
   // what appears afterwards.
   const seeding = !state.fingerprint;
-  const known = new Set(state.baseline || []);
-  const fresh = seeding ? [] : findings.filter((f) => !known.has(f));
+  const fresh = seeding ? [] : freshFindings(findings, state.baseline || []);
 
   // A fixed finding leaves the baseline; one raised and declined joins it, so it is reported
   // once instead of on every document edit. Nothing is stored that cannot be recomputed --

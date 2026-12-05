@@ -11,7 +11,7 @@ VERSION = "0.1.20"
 SCOPE = "project"
 KIND = "guided"
 PLAYBOOK = "skills/setup/references/handoff-retire.md"
-SUMMARY = "HANDOFF retired: its items move to `State:` lines, ledger records, memory and plans; `docs_state.py adopt` starts enforcing request recording; HANDOFF.md is deleted once `docs_state.py show` covers it. Playbook, approved per project."
+SUMMARY = "HANDOFF retired: its open frontier moves to `State:` lines, ledger records, memory and plans; `docs_state.py adopt` starts enforcing request recording; HANDOFF.md then moves verbatim to archive/legacy/ once `docs_state.py show` covers the frontier. Playbook, approved per project."
 WHILE_PENDING = "the session-start hook injects no project state (`docs_state.py show`) and the Stop hook does not block on an unrecorded manager message; HANDOFF.md, where present, is no longer injected."
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "skills" / "project-docs" / "tools"))
@@ -33,7 +33,7 @@ def plan(root):
     docs = Path(root) / "docs"
     lines = [f"follow {PLAYBOOK} (PM playbook, manager approval per project)"]
     if (docs / HANDOFF).is_file():
-        lines.append(f"docs/{HANDOFF}: classify every item, then delete it once `docs_state.py show` covers it")
+        lines.append(f"docs/{HANDOFF}: classify its open frontier, then move it to archive/legacy/ once `docs_state.py show` covers that")
     if (docs / PRIVATE).is_dir() and not _adopted(root):
         lines.append(f"docs/{LEDGER}: no `adopt` row: `docs_state.py adopt`")
     return lines
