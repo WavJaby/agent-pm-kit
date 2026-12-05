@@ -18,6 +18,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -222,18 +223,90 @@ def repo_root() -> Path:
     return root
 
 
+# --- git runner: git runs where the files live ------------------------------------------------------------------------------------
+# A code root on a WSL distro's UNC share (\\wsl.localhost\<d>\..., \\wsl$\<d>\...) runs git inside that distro: Windows git reads every object over 9P
+# (`status` 2.2-3.7 s vs 0.14-0.6 s per call), cannot read WSL symlinks and applies the host's core.autocrlf, so it reports clean worktrees `dirty`.
+# Tier = capability probe, memoized per distro per process: the root's own path names the distro AND `wsl.exe -d <d> --exec git --version` answers
+# rc 0 + `git version`. Never an env var or "is this host WSL". Probe failed -> host tier for the process, recorded (`git_runner`); a failing call on
+# the WSL tier is not retried on the host (same VM serves 9P; no mechanism for an exceptional path). `--no-optional-locks` on every call: a read
+# never refreshes an index, and a killed call leaves no index.lock.
+_PROBES: dict[str, str | None] = {}  # distro -> None (git answers in it) | why not
+_PROBE_LOCK = threading.Lock()  # git_state calls git from a thread pool: one probe per distro
+
+
+def _wsl_share(path: str | os.PathLike) -> re.Match[str] | None:
+    """Match of `\\\\wsl.localhost\\<d>` / `\\\\wsl$\\<d>` (either slash) at the start of path: group 1 = the slash, group 2 = the distro."""
+    return _WSL_SHARE.match(os.fspath(path))
+
+
+def to_runner(path: str | os.PathLike) -> str:
+    """A Windows path -> the path the root's git runner sees: under a WSL share -> the distro's POSIX path; anything else unchanged. For `-C` only (pathspecs stay relative)."""
+    s = os.fspath(path)
+    m = _wsl_share(s)
+    return (s[m.end():].replace("\\", "/") or "/") if m else s
+
+
+def to_host(root: str | os.PathLike, path: str) -> str:
+    """A POSIX path git printed for root -> the same file seen from Windows, under root's share (distro and slash spelling from root, never from the environment). Any other root or path unchanged.
+    Both runners print POSIX for a WSL checkout: worktrees added inside WSL are recorded as /home/..., the WSL runner prints every path so."""
+    m = _wsl_share(root)
+    if not m or not path.startswith("/") or path.startswith("//"):
+        return path
+    return m.group(0) + path.replace("/", m.group(1))
+
+
+def _probe_wsl(distro: str) -> str | None:
+    """None when `git --version` answers inside distro, else why not. rc and text both: a missing distro answers rc -1 with UTF-16 text on stdout."""
+    try:
+        done = subprocess.run(["wsl.exe", "-d", distro, "--exec", "git", "--version"], capture_output=True)
+    except OSError as e:
+        return f"wsl.exe did not start ({e})"
+    if done.returncode == 0 and done.stdout.startswith(b"git version"):
+        return None
+    text = (done.stdout or done.stderr).replace(b"\0", b"").decode("utf-8", "replace").strip()
+    return f"rc {done.returncode}" + (f": {text[:120]}" if text else "")
+
+
+def git_runner(root: str | os.PathLike) -> tuple[str, str | None]:
+    """(runner, fallback) for root: ("wsl:<distro>", None) | ("host", None) | ("host", why the WSL probe failed) for a WSL root that fell back."""
+    m = _wsl_share(root)
+    if not m:
+        return "host", None
+    distro = m.group(2)
+    with _PROBE_LOCK:
+        if distro not in _PROBES:
+            _PROBES[distro] = _probe_wsl(distro)
+        why = _PROBES[distro]
+    return ("host", why) if why else (f"wsl:{distro}", None)
+
+
 def _git_argv(root: Path, *args: str) -> list[str]:
-    """`git -C root ARGS` with `safe.directory=root` for this call only. A UNC checkout (wsl.localhost share) is owned by the distro user, and Windows git refuses it (rc 128, dubious ownership) unless its own path is listed. Per call: no config is written."""
-    return ["git", "-C", str(root), "-c", f"safe.directory={root}", *args]
+    """argv of `git ARGS` run in root by its runner (`git_runner`).
+    WSL: `wsl.exe -d <d> --exec git -C <posix>` (`--exec`: no shell, args arrive verbatim; the distro user owns the checkout, so no safe.directory).
+    Host: `git -C root` with `safe.directory=root` for this call only: Windows git refuses a checkout another user owns (a WSL share: rc 128, dubious ownership) unless its own path is listed; no config is written."""
+    runner, _ = git_runner(root)
+    if runner != "host":
+        return ["wsl.exe", "-d", runner.removeprefix("wsl:"), "--exec", "git", "-C", to_runner(root), "--no-optional-locks", *args]
+    return ["git", "-C", str(root), "-c", f"safe.directory={root}", "--no-optional-locks", *args]
+
+
+def _git_run(root: Path, *args: str, stdin: bytes | None = None) -> subprocess.CompletedProcess[bytes]:
+    """`git ARGS` in root, bytes in and out; OSError when the runner cannot start. The one transport: every one-shot git call goes through here."""
+    return subprocess.run(_git_argv(root, *args), input=stdin, capture_output=True)
+
+
+def _text(b: bytes) -> str:
+    """UTF-8 (replace) with universal newlines: what text-mode subprocess gave before the transport went bytes."""
+    return b.decode("utf-8", "replace").replace("\r\n", "\n").replace("\r", "\n")
 
 
 def _git_text(root: Path, *args: str, stdin: str | None = None) -> subprocess.CompletedProcess[str] | None:
-    """Text-mode `git -C root ...`; None when git cannot start. quotePath off: names come back raw, not C-quoted."""
+    """Text-mode `git -C root ...`; None when git cannot start. quotePath off: names come back raw, not C-quoted. stdin goes as UTF-8 with `\\n` (a WSL git keeps a `\\r`)."""
     try:
-        return subprocess.run(_git_argv(root, "-c", "core.quotePath=false", "--literal-pathspecs", *args), input=stdin,
-                              capture_output=True, text=True, encoding="utf-8", errors="replace")
+        done = _git_run(root, "-c", "core.quotePath=false", "--literal-pathspecs", *args, stdin=None if stdin is None else stdin.encode("utf-8"))
     except OSError:
         return None
+    return subprocess.CompletedProcess(done.args, done.returncode, _text(done.stdout), _text(done.stderr))
 
 
 def _checkout_fault(root: Path, detail: str) -> None:
@@ -304,7 +377,7 @@ def _git_paths(repo: Path) -> list[Path] | None:
 
     def ls(*args: str) -> list[str] | None:
         try:
-            done = subprocess.run(_git_argv(repo, "ls-files", "-z", *args), capture_output=True)
+            done = _git_run(repo, "ls-files", "-z", *args)
         except OSError as e:
             _checkout_fault(repo, str(e))
             return None
@@ -344,8 +417,9 @@ def code_files(repo: Path, *, suffixes: tuple[str, ...] = (".py",), skip_dunder_
 # code_key(project, file) -> {"checkout", "rel"} for role "code" (a file in the code root or a worktree of it; rel relative to its checkout); else "not-a-source" | "no-code-root" | "unreadable-gitdir" | "foreign".
 # JS twin: codeKey in lib/paths.mjs; test_parity.py holds both equal. Same rules as canonPath there.
 # index_key(project, file) -> {"key", "checkout"}: `@code/<rel>` for role "code" when the code root is not the project; project-relative otherwise. JS twin: indexKey.
-_WSL_HOST = re.compile(r"wsl(?:\.localhost|\$)$", re.IGNORECASE)
-_DISTRO = re.compile(r"//wsl\.localhost/[^/]+")
+_WSL_HOST_NAME = r"wsl(?:\.localhost|\$)"  # WSL's UNC host, either spelling: the one definition of "a WSL share" (JS twin in lib/paths.mjs)
+_WSL_HOST = re.compile(_WSL_HOST_NAME + "$", re.IGNORECASE)
+_WSL_SHARE = re.compile(r"([\\/])\1" + _WSL_HOST_NAME + r"\1([^\\/]+)", re.IGNORECASE)  # one distro's root share, raw or canonical spelling
 _ABS = re.compile(r"(?:[A-Za-z]:)?[\\/]")
 _DRIVE = re.compile(r"[A-Za-z]:(?:/|$)")
 _ROOT = re.compile(r"/|[A-Z]:/|//[^/]+(?:/[^/]+)?")  # a canonical root, fullmatch
@@ -417,7 +491,7 @@ def gitdir_target(raw: str, d: str) -> str | None:
     if s.startswith("//") or re.match(r"[A-Za-z]:/", s):
         return canon_path(s)
     if s.startswith("/"):
-        distro = _DISTRO.match(d)
+        distro = _wsl_share(d)
         if distro:
             return canon_path(distro.group(0) + s)
         return canon_path(s) if d.startswith("/") and not d.startswith("//") else None

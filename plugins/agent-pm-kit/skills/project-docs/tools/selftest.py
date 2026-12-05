@@ -1586,6 +1586,48 @@ def git_state_leg(tmp: Path) -> None:
         "no default branch (origin/HEAD, main, master all absent): landing not judged"], str(gs))
     check("next line: the heading after its id, decoration and separator dropped; a bare id heading adds nothing",
           ds._heading_rest({"title": "**R10**: Fix the cap"}, "x.md#R10") == "Fix the cap" and ds._heading_rest({"title": "R10"}, "x.md#R10") == "")
+    runner_leg(root, gs)
+
+
+def runner_leg(root: Path, gs: dict) -> None:
+    """R28: git runs where the files live. Tier by probe (stubbed, counted: the guard is shown to fire both ways), paths across the seam, the fallback line."""
+    import _project as pj
+    import docs_graph as dg
+    import docs_state as ds
+
+    check("a plain checkout runs host git, recorded", gs["runner"] == {"name": "host", "fallback": None}, str(gs["runner"]))
+    unc, legacy = r"\\wsl.localhost\Distro\a b\ü", r"\\wsl$\Other\srv"
+    check("to_runner: share -> distro POSIX path (spaces, non-ASCII kept); share root -> /; other paths unchanged",
+          [pj.to_runner(unc), pj.to_runner(legacy), pj.to_runner("//wsl.localhost/Distro"), pj.to_runner(str(root))] == ["/a b/ü", "/srv", "/", str(root)])
+    check("to_host(to_runner(p)) == p in either spelling; a POSIX path under a non-WSL root, or a UNC path, unchanged",
+          pj.to_host(unc, pj.to_runner(unc)) == unc and pj.to_host(legacy, pj.to_runner(legacy)) == legacy
+          and pj.to_host(root, "/srv/x") == "/srv/x" and pj.to_host(unc, "//host/s") == "//host/s")
+    real_probe, calls = pj._probe_wsl, []
+    try:
+        for answer in (None, "rc -1: WSL_E_DISTRO_NOT_FOUND"):
+            pj._PROBES.clear()
+            pj._probe_wsl = lambda d, a=answer: calls.append(d) or a
+            argv, again = pj._git_argv(Path(unc), "status"), pj._git_argv(Path(unc + r"\sub"), "status")
+            if answer is None:
+                check("WSL root + probe ok -> wsl.exe --exec git, POSIX -C, no safe.directory, --no-optional-locks",
+                      argv == ["wsl.exe", "-d", "Distro", "--exec", "git", "-C", "/a b/ü", "--no-optional-locks", "status"] and pj.git_runner(unc) == ("wsl:Distro", None), str(argv))
+            else:
+                check("WSL root + probe failed -> host argv with safe.directory, reason recorded",
+                      argv[:2] == ["git", "-C"] and f"safe.directory={Path(unc)}" in argv and pj.git_runner(unc) == ("host", answer), str(argv))
+            check("probe memoized per distro per process (one call for two roots on one share)", calls == ["Distro"], str(calls))
+            calls.clear()
+        host = pj._git_argv(root, "status")
+        check("non-WSL root -> host argv, probe never asked", host[:2] == ["git", "-C"] and "--no-optional-locks" in host and calls == [], str(calls))
+    finally:
+        pj._probe_wsl = real_probe
+        pj._PROBES.clear()
+    missing = pj._probe_wsl("NoSuchDistro-selftest")  # real wsl.exe: rc -1 + UTF-16 text; no wsl.exe: OSError. Either -> not None
+    check("real probe of a missing distro -> refused with a reason (rc + text checked, not error parsing)", isinstance(missing, str) and missing, repr(missing))
+    fb = {**gs, "worktrees": gs["worktrees"][:1], "unpushed": [], "in_progress": [], "runner": {"name": "host", "fallback": "rc -1"}}
+    lines = ds.derive(dg.Graph(), fb, [])[0]["git"]
+    check("WSL root fell back -> one git line first naming the reason; host / wsl runners print none",
+          lines == ["git runner host: wsl.exe probe failed (rc -1); worktree dirty may be false (symlinks, autocrlf)"]
+          and ds.derive(dg.Graph(), {**fb, "runner": {"name": "wsl:D", "fallback": None}}, [])[0]["git"] == [], str(lines))
 
 
 def git_cache_leg(tmp: Path) -> None:
@@ -1928,7 +1970,7 @@ def docs_show_leg(tmp: Path) -> None:
     check("--max-chars 700: output within the bound, the tail group cut into `(+N: ...)`, lines + hidden conserved",
           len(p.stdout) <= 700 and last_group.startswith("(+") and "--filter" in last_group and totals(p.stdout) == totals("\n".join(got) + "\n"), f"{len(p.stdout)}\n{p.stdout}")
     p = tool("docs_state.py", "show", "--json", "--filter", "ask", cwd=root)
-    check("--json: groups + hidden", json.loads(p.stdout) == {"groups": {"ask": [f"ask {P}#S4 which option?", "ask report/R8.md#R8 which way?"]}, "hidden": {"ask": 0}}, p.stdout + p.stderr)
+    check("--json: groups + hidden + git_runner", json.loads(p.stdout) == {"groups": {"ask": [f"ask {P}#S4 which option?", "ask report/R8.md#R8 which way?"]}, "hidden": {"ask": 0}, "git_runner": "host"}, p.stdout + p.stderr)
 
     # --clean: clean / unrecorded message / merge in progress, each shown to fire
     p = tool("docs_state.py", "show", "--clean", "--messages", "a1b2c3d4.00000001", cwd=root)
