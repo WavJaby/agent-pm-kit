@@ -1467,6 +1467,64 @@ def git_state_leg(tmp: Path) -> None:
     gs = dg.git_state(odd, {"p.md#T": only})
     check("no origin/HEAD, no main / master -> anomaly, existing sha not judged", gs["default"] is None and gs["nodes"] == {} and gs["anomalies"] == [
         "no default branch (origin/HEAD, main, master all absent): landing not judged"], str(gs))
+    check("next line: the heading after its id, decoration and separator dropped; a bare id heading adds nothing",
+          ds._heading_rest({"title": "**R10**: Fix the cap"}, "x.md#R10") == "Fix the cap" and ds._heading_rest({"title": "R10"}, "x.md#R10") == "")
+
+
+def git_cache_leg(tmp: Path) -> None:
+    """git_state's per-code-root cache: answers reused while the tips they depend on are unchanged, recomputed when one moves (landed: the default branch rewound; ahead: the branch tip).
+    Forged entries prove a hit is read without asking git; the true counts come from the commits this leg makes."""
+    print("\ngit_state cache: reused on unchanged tips, recomputed when a tip moves")
+    root = tmp / "gc-proj"
+    (root / "docs" / PRIVATE).mkdir(parents=True)
+    run(["git", "init", "-q", "-b", "main", "."], root, check=True)
+    for key, value in (("user.email", "t@example.com"), ("user.name", "t"), ("remote.origin.url", "."), ("remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"),
+                       ("branch.main.remote", "origin"), ("branch.main.merge", "refs/heads/main")):
+        run(["git", "config", key, value], root, check=True)
+
+    def commit(name: str) -> str:
+        (root / name).write_text(name, encoding="utf-8")
+        run(["git", "add", name], root, check=True)
+        run(["git", "commit", "-qm", name], root, check=True)
+        return run(["git", "rev-parse", "HEAD"], root, check=True).stdout.strip()
+
+    base = commit("base")
+    run(["git", "update-ref", "refs/remotes/origin/main", base], root, check=True)
+    run(["git", "checkout", "-qb", "feat"], root, check=True)
+    feat = commit("feat")
+    run(["git", "checkout", "-q", "main"], root, check=True)
+    commit("m1")  # main 1 ahead of origin/main
+    import docs_graph as dg  # imported by git_state_leg (needs a project above the cwd at first import)
+    F = "p.md#F"
+    gs = dg.git_state(root, {F: feat})
+    cache_file = dg.git_cache_file(root)
+    check("miss: review sha judged, main 1 ahead, cache written", gs["nodes"][F]["state"] == "review" and gs["unpushed"] == [{"branch": "main", "ahead": 1}]
+          and cache_file.is_file(), str(gs))
+    cache = json.loads(cache_file.read_text(encoding="utf-8"))
+    cache["landed"]["shas"] = [feat]
+    cache["ahead"]["refs/heads/main"][2] = 7
+    cache_file.write_text(json.dumps(cache), encoding="utf-8")
+    gs = dg.git_state(root, {F: feat})
+    check("hit (no tip moved): the cached answers are used as stored", gs["nodes"][F]["state"] == "landed" and gs["unpushed"] == [{"branch": "main", "ahead": 7}], str(gs))
+    commit("m2")
+    gs = dg.git_state(root, {F: feat})
+    check("main moved forward: ahead recounted (2); landed kept (the old tip is an ancestor of the new one)",
+          gs["unpushed"] == [{"branch": "main", "ahead": 2}] and gs["nodes"][F]["state"] == "landed", str(gs))
+    run(["git", "reset", "-q", "--hard", base], root, check=True)
+    gs = dg.git_state(root, {F: feat})
+    check("main rewound: the landed entry is void (judged again: review), main at its upstream -> not ahead",
+          gs["nodes"][F] == {"sha": feat, "state": "review", "branches": ["feat"]} and gs["unpushed"] == [], str(gs))
+    commit("m3")
+    budget, dg.ARGV_BUDGET = dg.ARGV_BUDGET, 0
+    try:
+        gs = dg.git_state(root, {F: feat})
+    finally:
+        dg.ARGV_BUDGET = budget
+    check("moved refs past the argv budget: counted over all of refs/heads instead, same answer", gs["unpushed"] == [{"branch": "main", "ahead": 1}], str(gs))
+    cache_file.unlink()
+    cache_file.mkdir()  # the cache path cannot be written
+    gs = dg.git_state(root, {F: feat})
+    check("unwritable cache: the state is still derived", gs["nodes"][F]["state"] == "review" and gs["unpushed"] == [{"branch": "main", "ahead": 1}], str(gs))
 
 
 def docs_request_leg(tmp: Path) -> None:
@@ -1669,8 +1727,8 @@ def docs_show_leg(tmp: Path) -> None:
         for t in titles:
             body += [f"## {t} Item {t}", "State: queued", ""]
         (agent / "plan" / "topic" / f"{name}.md").write_text("\n".join(body), encoding="utf-8")
-    for n in range(1, 8):  # kind derived from report/; R7 has an open State, the rest none yet
-        state = "State: queued\n" if n == 7 else ""
+    for n in range(1, 8):  # kind derived from report/; R1 is queued (older than the 5 newest: the report cap would hide it), the rest have no State yet
+        state = "State: queued\n" if n == 1 else ""
         (agent / "report" / f"R{n}.md").write_text(f"---\none_line: finding {n}\n---\n\n## R{n} finding\n{state}", encoding="utf-8")
     (agent / "report" / "R0.md").write_text("---\none_line: closed one\n---\n\n## R0 closed\nState: dropped 2026-12-01 fixed\n", encoding="utf-8")  # closed State: not listed
     (agent / "archive" / "report").mkdir(parents=True)
@@ -1716,29 +1774,32 @@ def docs_show_leg(tmp: Path) -> None:
         "ask report/R8.md#R8 which way?",
         f"manager {P}#S5 approve the merge",
         f"away {P}#D1 2026-12-01 chose A -- manager away -- test",
-        f"next {P}#S1 S1 First", f"next {P}#S10 S10 Tenth", f"next {P}#S13 S13 Thirteenth",
-        "next plan/topic/r.md#T1 T1 Item T1", "next plan/topic/r.md#T2 T2 Item T2", "next plan/topic/r.md#T3 T3 Item T3",
-        "next plan/topic/q.md#Q1 Q1 Item Q1", "next plan/topic/q.md#Q2 Q2 Item Q2",
-        "(+4: docs_state.py show --filter next)",
-        "report report/R7.md [queued] finding 7", "report report/R6.md finding 6", "report report/R5.md finding 5", "report report/R4.md finding 4", "report report/R3.md finding 3",
-        "(+2: docs_state.py show --filter report)",
+        f"next {P}#S1 First", f"next {P}#S10 Tenth", f"next {P}#S13 Thirteenth",
+        "next plan/topic/r.md#T1 Item T1", "next plan/topic/r.md#T2 Item T2", "next plan/topic/r.md#T3 Item T3",
+        "next plan/topic/q.md#Q1 Item Q1", "next plan/topic/q.md#Q2 Item Q2",
+        "(+5: docs_state.py show --filter next)",
+        "report report/R7.md finding 7", "report report/R6.md finding 6", "report report/R5.md finding 5", "report report/R4.md finding 4", "report report/R3.md finding 3",
+        "(+1: docs_state.py show --filter report)",
     ]
     p = tool("docs_state.py", "show", cwd=root)
     got = p.stdout.splitlines()
     worktrees = got[len(expected):]
     check("show: every group in order -- anomaly (gone sha, queued+landed, no Nodes, implementer w/o commit, unknown req:), running, review, request, held, ask, manager, away, "
-          "next (3 per plan, 8 in all, plan order by `after`), report (5 newest; no State or an open one no other group shows; dropped, archived and held/ask/manager excluded) with `(+N: ...)` lines", p.returncode == 0 and got[:len(expected)] == expected, "\n".join(got) + p.stderr)
+          "next (3 per plan, 8 in all, plan order by `after`, the heading after its id), report (5 newest; no State or an open one no other group shows; dropped, archived, held/ask/manager and queued excluded) with `(+N: ...)` lines", p.returncode == 0 and got[:len(expected)] == expected, "\n".join(got) + p.stderr)
     check("show: git group lists the linked worktrees (unmerged branch, removable merged one), not the main one",
           sorted((w.split()[2], w.split()[-1]) for w in worktrees) == [("done", "removable"), ("feat", "unmerged")] and all(w.startswith("git worktree ") for w in worktrees), str(worktrees))  # git's list order is its own
     check("show: default output fits 6000 chars", len(p.stdout) <= 6000, str(len(p.stdout)))
 
     p = tool("docs_state.py", "show", "--filter", "request", "--filter", "next", cwd=root)
     out = p.stdout.splitlines()
-    check("--filter: only the named groups, uncapped (3 + 4 + 5 queued items = 12 `next` lines, no overflow line)",
-          out[0].startswith("request req:2") and [ln.split()[0] for ln in out[1:]] == ["next"] * 12 and "(+" not in p.stdout, p.stdout)
+    check("--filter: only the named groups, uncapped (3 + 4 + 5 plan items + 1 queued report = 13 `next` lines, no overflow line)",
+          out[0].startswith("request req:2") and [ln.split()[0] for ln in out[1:]] == ["next"] * 13 and "(+" not in p.stdout, p.stdout)
+    # A queued item homed in report/ (no fitting plan) is queue, not a finding: under the report group's 5-newest cap, 24 of them were listed nowhere in one migration.
+    check("--filter next: a queued report older than the 5 newest is listed in `next`, after the plans, never in `report`",
+          out[-1] == "next report/R1.md#R1 finding" and "report/R1.md" not in tool("docs_state.py", "show", "--filter", "report", cwd=root).stdout, p.stdout)
     p = tool("docs_state.py", "show", "--plan", "plan/topic/q.md", cwd=root)
     check("--plan: that doc's items only, capped as usual, no git / report", p.stdout.splitlines() == [
-        "next plan/topic/q.md#Q1 Q1 Item Q1", "next plan/topic/q.md#Q2 Q2 Item Q2", "next plan/topic/q.md#Q3 Q3 Item Q3", "(+2: docs_state.py show --filter next)"], p.stdout + p.stderr)
+        "next plan/topic/q.md#Q1 Item Q1", "next plan/topic/q.md#Q2 Item Q2", "next plan/topic/q.md#Q3 Item Q3", "(+2: docs_state.py show --filter next)"], p.stdout + p.stderr)
 
     # --max-chars: the tail goes first and every cut line is counted into its group's overflow line (shown + hidden is conserved)
     def totals(out: str) -> int:
@@ -2415,6 +2476,7 @@ def main() -> int:
         docs_candidates_leg(tmp)
         docs_state_leg(tmp)
         git_state_leg(tmp)
+        git_cache_leg(tmp)
         docs_request_leg(tmp)
         docs_show_leg(tmp)
         derived_landing_leg(tmp)
