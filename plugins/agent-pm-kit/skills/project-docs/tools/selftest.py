@@ -32,7 +32,7 @@ import tempfile
 from datetime import date
 from pathlib import Path
 
-from _project import NOTES, PRIVATE, brief_nodes, private_refs
+from _project import NOTES, PRIVATE, brief_nodes, dispatch_nodes, private_refs
 
 TOOLS = Path(__file__).resolve().parent
 FAILURES: list[str] = []
@@ -1237,6 +1237,9 @@ def docs_graph_leg(tmp: Path) -> None:
     check("around doc: size = <KB> <lines>L", p.stdout.splitlines()[0] == "node plan/topic/big.md 2.5KB 3L", p.stdout + p.stderr)
     check("brief Nodes: line -> ids in order (CRLF ok)", brief_nodes("Task: graph-state\nNodes: req:41 plan/x/README.md#G2a src/a.c\r\n") == ["req:41", "plan/x/README.md#G2a", "src/a.c"]
           and brief_nodes("Task: x\nsee Nodes: y\n") == [] and brief_nodes("Task: x\n") == [])
+    check("brief Nodes: line split on commas too; a stored pre-split dispatch row is normalised on read",
+          brief_nodes("Nodes: a.md#V8b, b.md#L11,c.md#S1\n") == ["a.md#V8b", "b.md#L11", "c.md#S1"]
+          and dispatch_nodes({"nodes": ["a.md#V8b,", "b.md#L11"]}) == ["a.md#V8b", "b.md#L11"] and dispatch_nodes({}) == [])
     p = tool("docs_graph.py", "path", "plan/topic/sub/h.md", "src/a.c", cwd=root)
     check("path: shortest edge path, either direction", p.stdout.splitlines() == [
         "plan/topic/sub/h.md -mention-> plan/topic/b.md", "plan/topic/b.md <-link- plan/topic/a.md",
@@ -1774,6 +1777,116 @@ def docs_show_leg(tmp: Path) -> None:
     check("--clean after the merge is aborted -> `clean`, exit 0", p.returncode == 0 and p.stdout.strip() == "clean", p.stdout + p.stderr)
 
 
+def derived_landing_leg(tmp: Path) -> None:
+    """V8b-2: landed derived from the branch a dispatch row recorded (no `commit` row), `in use` worktrees, `Nodes:` comma normalisation, the undefined-node anomaly,
+    and the landed-under-open-State anomaly gated on the State line's last write (docs repo commit time) vs the merge time. All times are fixed commit dates."""
+    print("\nshow: branch-derived landing, in-use worktrees, Nodes normalisation, State-write gate")
+    root = tmp / "derived-proj"
+    agent = root / "docs" / PRIVATE
+    (agent / "plan" / "t").mkdir(parents=True)
+    (root / "pyproject.toml").write_text('[project]\nname = "demo"\n', encoding="utf-8")
+    (root / ".gitignore").write_text(f"docs/{PRIVATE}/\n", encoding="utf-8")
+    D_TIP, D_WRITE0, D_MERGE, D_WRITE1 = "2026-01-01T00:00:00Z", "2026-01-01T12:00:00Z", "2026-01-02T00:00:00Z", "2026-01-03T00:00:00Z"  # tip < first State write < merge < rewrite
+
+    def git_at(when: str, args: list[str], cwd: Path) -> str:
+        env = {**os.environ, "GIT_AUTHOR_DATE": when, "GIT_COMMITTER_DATE": when}
+        p = subprocess.run(["git", *args], cwd=cwd, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        if p.returncode != 0:
+            raise SystemExit(f"setup command failed: git {args}\n{p.stderr}")
+        return p.stdout.strip()
+
+    for repo_dir in (root, agent):
+        for cmd in (["init", "-q", "-b", "main", "."], ["config", "user.email", "t@example.com"], ["config", "user.name", "t"]):
+            git_at(D_TIP, cmd, repo_dir)
+    git_at(D_TIP, ["add", ".gitignore", "pyproject.toml"], root)
+    git_at(D_TIP, ["commit", "-qm", "base"], root)
+    base = git_at(D_TIP, ["rev-parse", "HEAD"], root)
+    tips = {}
+    for b in ("wa", "wb", "wc", "wd"):  # one commit each, dated before every State write
+        git_at(D_TIP, ["checkout", "-qb", b, base], root)
+        (root / f"{b}.txt").write_text(b, encoding="utf-8")
+        git_at(D_TIP, ["add", f"{b}.txt"], root)
+        git_at(D_TIP, ["commit", "-qm", b], root)
+        tips[b] = git_at(D_TIP, ["rev-parse", "HEAD"], root)
+    git_at(D_TIP, ["checkout", "-q", "main"], root)
+    for b in ("wa", "wb"):
+        git_at(D_MERGE, ["merge", "-q", "--no-ff", "-m", f"merge {b}", b], root)
+    main_head = git_at(D_MERGE, ["rev-parse", "HEAD"], root)
+    wt_c, wt_e, wt_f = tmp / "dl-wt-c", tmp / "dl-wt-e", tmp / "dl-wt-f"
+    git_at(D_MERGE, ["worktree", "add", "-q", str(wt_c), "wc"], root)
+    git_at(D_MERGE, ["worktree", "add", "-q", "-b", "we", str(wt_e), "main"], root)  # fresh worktree of a running worker: clean, at main's HEAD
+    git_at(D_MERGE, ["worktree", "add", "-q", "-b", "wf", str(wt_f), "main"], root)  # same shape, no dispatch: removable
+
+    P = "plan/t/p.md"
+    N = f"{PRIVATE}/{P}"
+
+    def write_plan(a2_state: str) -> None:
+        lines = ["---", "kind: plan", "one_line: derived landing plan", "status: live", "---", "", "# P", ""]
+        for sid, state in (("A1", "manager verify on hardware"), ("A2", a2_state), ("A3", "queued"), ("A4", "queued"), ("A5", "queued")):
+            lines += [f"## {sid} Item {sid}", f"State: {state}", ""]
+        (agent / P).write_text("\n".join(lines), encoding="utf-8")
+
+    write_plan("manager verify the release")
+    git_at(D_WRITE0, ["add", P], agent)
+    git_at(D_WRITE0, ["commit", "-qm", "plan"], agent)
+    wt = lambda path, branch, b=base: {"path": str(path), "branch": branch, "base": b}  # noqa: E731
+    ledger_rows = [
+        {"t": "adopt", "ts": "2026-01-01T00:00:00.000Z"},
+        {"t": "dispatch", "id": "dA", "role": "implementer", "nodes": [f"{P}#A1"], "task": "a", "worktrees": [wt(root / "gone-a", "wa")]},
+        {"t": "dispatch", "id": "dB", "role": "implementer", "nodes": [f"{P}#A2"], "task": "b", "worktrees": [wt(root / "gone-b", "wb")]},
+        {"t": "dispatch", "id": "dC", "role": "implementer", "nodes": [f"{P}#A3"], "task": "c", "worktrees": [wt(wt_c, "wc")]},
+        {"t": "dispatch", "id": "dD", "role": "implementer", "nodes": [f"{P}#A4"], "task": "d", "worktrees": [wt(root / "gone-d", "wd")]},
+        {"t": "dispatch", "id": "dE", "role": "implementer", "nodes": [f"{P}#A5,", f"{P}#A1"], "task": "e", "worktrees": [wt(wt_e, "we", main_head)]},  # pre-split row: trailing comma
+        {"t": "dispatch", "id": "dF", "role": "researcher", "nodes": [f"{P}#Z9"], "task": "f"},
+        {"t": "report", "id": "dA", "status": "completed"},
+        {"t": "report", "id": "dB", "status": "completed"},
+        {"t": "report", "id": "dD", "status": "completed"},
+    ]
+    (agent / ".ledger.jsonl").write_text("".join(json.dumps(r) + "\n" for r in ledger_rows), encoding="utf-8")
+
+    def show() -> list[str]:
+        p = tool("docs_state.py", "show", "--max-chars", "0", cwd=root)
+        if p.returncode != 0:
+            check("show runs", False, p.stderr)
+        return p.stdout.splitlines()
+
+    out = show()
+    a1 = f"! {N}#A1: `State: manager` but commit {tips['wa']} is on main"
+    a2 = f"! {N}#A2: `State: manager` but commit {tips['wb']} is on main"
+    check("dispatch branch merged, no commit row -> landed: open State written before the merge -> anomaly (merge time judged, not the earlier tip time)", a1 in out and a2 in out, "\n".join(out))
+    check("reported implementers whose branch carries commits -> no `no recorded commit` anomaly", not any("has no recorded commit" in ln for ln in out), "\n".join(out))
+    check("dispatch branch with a commit, unmerged, running -> `running`, no review line", f"running {P}#A3 implementer dC c" in out and not any(ln.startswith(f"review {P}#A3") for ln in out), "\n".join(out))
+    check("dispatch branch with a commit, unmerged, reported -> review naming the branch", f"review {P}#A4 {tips['wd'][:7]} wd" in out, "\n".join(out))
+    check("landed / running / in-review items are not `next`; the untouched-by-landing queued item with a running dispatch is not either", not any(ln.startswith("next ") for ln in out), "\n".join(out))
+    check("pre-split ledger row `#A5,` -> normalised on read: running line names A5, no undefined-node anomaly for it", f"running {P}#A5 implementer dE e" in out and not any("#A5," in ln for ln in out), "\n".join(out))
+    check("dispatch node no doc defines -> `!` anomaly naming node and dispatch", f"! {P}#Z9: dispatch dF names no id'd section or request" in out, "\n".join(out))
+    labels = {Path(ln.split()[3]).name: ln.split(" ", 4)[-1] for ln in out if ln.startswith("git worktree ")}
+    check("worktree of a running dispatch -> `in use` (fresh at main's HEAD and unmerged alike); same shape with no dispatch -> removable",
+          labels == {"dl-wt-c": "in use", "dl-wt-e": "in use", "dl-wt-f": "removable"}, str(labels))
+
+    write_plan("manager verify the release on hardware")  # A2's State rewritten after the merge
+    git_at(D_WRITE1, ["commit", "-qam", "revisit A2"], agent)
+    out = show()
+    check("State line rewritten after the landing -> its anomaly clears; the untouched one stays", a1 in out and a2 not in out, "\n".join(out))
+    (agent / ".ledger.jsonl").write_text("".join(json.dumps(r) + "\n" for r in [*ledger_rows, {"t": "report", "id": "dE", "status": "completed"}]), encoding="utf-8")
+    out = show()
+    labels = {Path(ln.split()[3]).name: ln.split(" ", 4)[-1] for ln in out if ln.startswith("git worktree ")}
+    check("dispatch reported -> its worktree is no longer `in use` (clean, at main -> removable)", labels.get("dl-wt-e") == "removable", str(labels))
+
+    # parallel dispatches in one window record several worktrees: every one stays in use, none derives a landing (wa is merged: A6 would read landed)
+    (agent / P).write_text((agent / P).read_text(encoding="utf-8") + "\n## A6 Item A6\nState: queued\n", encoding="utf-8")
+    git_at(D_WRITE0, ["commit", "-qam", "A6"], agent)  # written before the merges: a wrongly derived landing of A6 would show as its anomaly
+    text = (agent / P).read_text(encoding="utf-8").replace("State: manager verify on hardware\n", "State: manager verify on hardware again\n")  # A1 rewritten, not committed yet
+    (agent / P).write_text(text, encoding="utf-8")
+    parallel = {"t": "dispatch", "id": "dG", "role": "implementer", "nodes": [f"{P}#A6"], "task": "g", "worktrees": [wt(wt_f, "wf"), wt(root / "gone-a", "wa")]}
+    (agent / ".ledger.jsonl").write_text("".join(json.dumps(r) + "\n" for r in [*ledger_rows, {"t": "report", "id": "dE", "status": "completed"}, parallel]), encoding="utf-8")
+    out = show()
+    labels = {Path(ln.split()[3]).name: ln.split(" ", 4)[-1] for ln in out if ln.startswith("git worktree ")}
+    check("several worktrees on one running dispatch -> each `in use`; no landing derived from an ambiguous record", labels.get("dl-wt-f") == "in use" and f"running {P}#A6 implementer dG g" in out
+          and not any(f"{N}#A6:" in ln for ln in out), str(labels) + "\n" + "\n".join(out))
+    check("State line changed since the last docs commit counts as written now -> the anomaly clears", a1 not in out, "\n".join(out))
+
+
 def docs_drift_leak_leg(tmp: Path) -> None:
     """leak: a public doc citing docs/.agent/ by link, backticked path or private-only section id; never the reverse. visibility: the private half reachable by git."""
     print("\ndocs_drift: leak and visibility")
@@ -2222,6 +2335,7 @@ def main() -> int:
         git_state_leg(tmp)
         docs_request_leg(tmp)
         docs_show_leg(tmp)
+        derived_landing_leg(tmp)
         docs_drift_leak_leg(tmp)
         repo_root_leg(tmp)
         docs_readme_leg(tmp)

@@ -3,13 +3,19 @@
 // post-tool (PostToolUse, matcher Agent|mcp__t3-code__delegate_task): `dispatch` row from the brief + the tool result; a task that completes inside the call (foreground Agent, delegate_task mode "wait" with a result) also gets its `report` row here: no notification or relay follows.
 // stop (Stop): `report` rows for the completions the transcript received (sticky.completions), one per (id, status), only for ids the ledger holds a `dispatch` row of (earlier completions of the same transcript are not history to backfill); a row already in the ledger is not written again.
 // Results: Agent tool_response = object; delegate_task tool_response = JSON string under T3 (P0b item 1b), a content-block array [{type:"text", text}] in the P0 echo server; the result carries no worktree path / branch in either runtime.
-// Rows: dispatch {t, ts, session, tool, id, thread?, task, role, nodes, model?, isolation?}, report {t, ts, session, id, status}. id = Agent agentId | delegate_task taskId = the id a completion names.
+// Worktree: with isolation "worktree" the call itself creates the worker's linked worktree, so the dispatch row records the linked worktrees of the code root whose admin
+// entry (<common dir>/worktrees/<name>/gitdir, written once by `git worktree add`) was created between the call's tool_use record (transcript timestamp) and now, minus those an
+// earlier dispatch row holds: [{path, branch, base}] (base = the branch's sha now, before the worker commits). The branch is read here, not at creation: T3 renames
+// t3/<hex> to its task-named branch seconds after creating it (measured 2026-12-06: created, renamed 5 s later, dispatch row 45 s after creation). Several in one
+// window (parallel calls) are all recorded: `docs_state.py show` keeps every one `in use` and derives a landing only from a sole one.
+// Rows: dispatch {t, ts, session, tool, id, thread?, task, role, nodes, model?, isolation?, worktrees?}, report {t, ts, session, id, status}. id = Agent agentId | delegate_task taskId = the id a completion names.
 // No docs/.agent in the project (or no project): silent no-op. A malformed payload or result is one hookError row; the hook always exits 0.
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname } from "node:path";
 import { hookError } from "../lib/hook-errors.mjs";
 import { acquire, release } from "../lib/lockfile.mjs";
-import { docsPaths, projectRoot } from "../lib/paths.mjs";
+import { codeCommonDir, docsPaths, gitdirTarget, projectRoot } from "../lib/paths.mjs";
 import { PM, completions, isDirectRun, readPayload, role } from "./sticky.mjs";
 
 const LOCK_WAIT_MS = 2000; // a holder keeps the ledger lock for milliseconds; 2 s rides out a slow disk, then the hook gives up waiting
@@ -17,13 +23,14 @@ const ROLES =["implementer", "researcher", "designer", "reviewer", "tester"]; //
 const ROLE_LINE = new RegExp(`^Role: (${ROLES.join("|")})[ \\t\\r]*$`, "m");
 const TASK_LINE = /^Task:[ \t]*(.*)$/m;
 export const NODES_LINE = /^Nodes:[ \t]*(.*)$/m; // = _project.NODES_LINE; tests/test_parity.py holds them equal
+const NODES_SEP = /[\s,]+/; // = _project.NODES_SEP: spaces and/or commas; a comma is never part of an id
 
 /** {task, role, nodes} of a brief; role absent -> implementer (rules section Worker), Task/Nodes absent -> null / []. */
 export function parseBrief(text) {
   return {
     task: TASK_LINE.exec(text)?.[1].trim() || null,
     role: ROLE_LINE.exec(text)?.[1] ?? "implementer",
-    nodes: NODES_LINE.exec(text)?.[1].split(/\s+/).filter(Boolean) ?? [],
+    nodes: NODES_LINE.exec(text)?.[1].split(NODES_SEP).filter(Boolean) ?? [],
   };
 }
 
@@ -49,6 +56,53 @@ export function postToolRows(p, ts = new Date().toISOString()) {
     throw new Error(`unexpected tool ${p.tool_name}`);
   }
   return [{ t: "dispatch", ...dispatch }, ...rows].map((r) => ({ ...base, ...r })); // JSON.stringify drops the undefined optional fields
+}
+
+/** Time (ms) of the transcript's assistant record holding tool_use `id`: when the call started. null: not found. */
+export function toolUseTime(transcript, id) {
+  let text;
+  try { text = readFileSync(transcript, "utf8"); } catch { return null; }
+  for (const l of text.split("\n")) {
+    if (!id || !l.includes(id) || !l.includes('"tool_use"')) continue;
+    let o;
+    try { o = JSON.parse(l); } catch { continue; }
+    if (o?.type === "assistant" && Array.isArray(o.message?.content) && o.message.content.some((b) => b?.type === "tool_use" && b.id === id)) return Date.parse(o.timestamp) || null;
+  }
+  return null;
+}
+
+/** Linked worktrees of the git common dir `common` whose admin entry was created in [sinceMs, untilMs] and whose path is not in `claimed`: [{path, branch?, base?}] (header comment). */
+export function newWorktrees(common, sinceMs, untilMs, claimed) {
+  let names;
+  try { names = readdirSync(`${common}/worktrees`); } catch { return []; }
+  const out = [];
+  for (const name of names.sort()) {
+    const admin = `${common}/worktrees/${name}`;
+    let born, raw, head;
+    try {
+      born = statSync(`${admin}/gitdir`).mtimeMs;
+      raw = readFileSync(`${admin}/gitdir`, "utf8").trim();
+      head = readFileSync(`${admin}/HEAD`, "utf8").trim();
+    } catch { continue; }
+    const wt = gitdirTarget(raw, admin)?.replace(/\/\.git$/, "");
+    if (!wt || born < sinceMs || born > untilMs || claimed.has(wt)) continue;
+    const branch = /^ref: refs\/heads\/(.+)$/.exec(head)?.[1];
+    const rev = spawnSync("git", ["-C", wt, "rev-parse", "--verify", "-q", "HEAD"], { encoding: "utf8" });
+    const base = rev.status === 0 ? rev.stdout.trim() : undefined;
+    out.push({ path: wt, ...(branch ? { branch } : {}), ...(base ? { base } : {}) });
+  }
+  return out;
+}
+
+/** The rows with the worktrees the call created added to its dispatch row (header comment), when the call asked for worktree isolation; else unchanged. */
+export function withWorktrees(rows, p, root, ledgerRows, now = Date.now()) {
+  if (p.tool_input?.isolation !== "worktree") return rows;
+  const since = toolUseTime(p.transcript_path, p.tool_use_id);
+  const common = codeCommonDir(root);
+  if (since === null || common === null) return rows;
+  const claimed = new Set(ledgerRows.flatMap((r) => (r.t === "dispatch" && Array.isArray(r.worktrees) ? r.worktrees.map((w) => w?.path) : [])));
+  const found = newWorktrees(common, Math.floor(since), now, claimed);
+  return found.length ? rows.map((r) => (r.t === "dispatch" ? { ...r, worktrees: found } : r)) : rows;
 }
 
 const key = (r) => `${r.id} ${r.status}`;
@@ -78,7 +132,7 @@ function main(mode) {
   const root = projectRoot(p.cwd ?? process.cwd());
   if (root === null || !existsSync(docsPaths(root).privateDir)) return;
   const file = docsPaths(root).ledger;
-  const rows = mode === "stop" ? stopRows(p, readLedger(file)) : postToolRows(p);
+  const rows = mode === "stop" ? stopRows(p, readLedger(file)) : withWorktrees(postToolRows(p), p, root, readLedger(file));
   if (!rows.length) return;
   mkdirSync(dirname(file), { recursive: true });
   const lock = docsPaths(root).ledgerLock;

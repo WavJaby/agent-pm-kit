@@ -258,6 +258,12 @@ export function keyPath(project, key) {
 // --- which project's notes a source file gets (the hook's pick; projectRoot stays as it is: the drift and snap hooks still read a worktree as no corpus) ---
 const hasCorpus = (root) => existsSync(docsPaths(root).privateDir);
 
+// Canonical git common dir of the project's code root (docs/.agent/.code-root, else the project itself); null: no readable repo.
+export function codeCommonDir(root) {
+  const code = codeRootOf(canonPath(root));
+  return code === null ? null : commonDir(code);
+}
+
 // Corpus covering dir: projectRoot(dir) when it holds docs/.agent; a worktree maps to its main checkout first, when that holds one. Canonical root; null: none.
 // unreadable: dir is a worktree whose gitdir cannot be read, so its checkout cannot be placed.
 function corpusOf(dir) {

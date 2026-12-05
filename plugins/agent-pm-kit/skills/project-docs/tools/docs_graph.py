@@ -47,7 +47,7 @@ json: {"schema": 1, "nodes": [{id, type, title?, kind?, status?, one_line?, doc?
        "edges": [{from, to, type, line?, rel?, state?, detail?, source?}], "findings": [str]}
   parent edges carry source = location | frontmatter | section | file; cites edges carry state + detail (docs_links.Row.detail).
 
-git_state(code, commits) / state_anomalies(g, gs) / close_by_landing(g, gs): library calls for `docs_state.py`, no subcommand. Per node landed / review (+ branches) / gone from the recorded sha,
+git_state(code, commits) / landed_at / state_written_at / close_by_landing(g, gs): library calls for `docs_state.py`, no subcommand. Per node landed / review (+ branches) / gone from the recorded sha,
   plus worktrees, unpushed branches, merge / rebase / cherry-pick in progress (see their docstrings).
 
 path A B: shortest path over all edges, either direction; prints `A -type-> B` / `A <-type- B` steps.
@@ -68,6 +68,7 @@ import posixpath
 import re
 import subprocess
 import sys
+import time
 from collections import defaultdict, deque
 from pathlib import Path
 
@@ -89,6 +90,7 @@ from _project import (
     frontmatter,
     is_archived,
     prose,
+    read_doc,
     read_ledger,
     state_problem,
 )
@@ -392,7 +394,7 @@ DEFAULT_BRANCH_FALLBACK = ("main", "master")  # tried in order when origin/HEAD 
 IN_PROGRESS_MARKERS = ("MERGE_HEAD", "rebase-merge", "rebase-apply", "CHERRY_PICK_HEAD")  # git-dir entries present while an operation is unfinished (state Q4)
 
 
-def _default_branch(code: Path) -> str | None:
+def default_branch(code: Path) -> str | None:
     """Ref commits must be reachable from to count as landed: the `origin/HEAD` target, else the first existing of DEFAULT_BRANCH_FALLBACK; None when neither."""
     out = git(code, "symbolic-ref", "-q", "refs/remotes/origin/HEAD")
     if out and out.strip():
@@ -434,10 +436,10 @@ def _in_progress(code: Path) -> list[str]:
 
 def git_state(code: Path, commits: dict[str, str]) -> dict:
     """What git says about the code root. `commits` = node id -> recorded sha (the ledger's `commit` rows, read by the caller).
-    -> {default: ref | None, nodes: {node: {sha, state: landed | review | gone, branches}}, worktrees, unpushed: [{branch, ahead}], in_progress: [marker], anomalies: [str]}
+    -> {default: ref | None, code: str, nodes: {node: {sha, state: landed | review | gone, branches}}, worktrees, unpushed: [{branch, ahead}], in_progress: [marker], anomalies: [str]}
     landed = sha reachable from `default`; review = on local branches only (`branches`: those containing it, maybe none); gone = sha not in the object database.
     No default branch -> anomaly, and the nodes whose sha exists are left out (nothing to judge them against)."""
-    default = _default_branch(code)
+    default = default_branch(code)
     nodes: dict[str, dict] = {}
     anomalies: list[str] = []
     if default is None:
@@ -452,18 +454,45 @@ def git_state(code: Path, commits: dict[str, str]) -> dict:
             else:
                 held = (git(code, "for-each-ref", "--format=%(refname:short)", "--contains", sha, "refs/heads") or "").split()
                 nodes[node] = {"sha": sha, "state": "review", "branches": held}
-    return {"default": default, "nodes": nodes, "worktrees": _worktrees(code), "unpushed": _unpushed(code),
+    return {"default": default, "code": str(code), "nodes": nodes, "worktrees": _worktrees(code), "unpushed": _unpushed(code),
             "in_progress": _in_progress(code), "anomalies": anomalies}
 
 
-def state_anomalies(g: Graph, gs: dict) -> list[str]:
-    """Join of `git_state` and the graph: a node still typed `State: queued` / `held` whose commit is on the default branch (the work landed, the node says it has not started or is parked)."""
-    out = []
-    for node, r in gs["nodes"].items():
-        kw = (g.nodes.get(node, {}).get("state") or "").split(" ")[0]
-        if r["state"] == "landed" and kw in ("queued", "held"):
-            out.append(f"{node}: `State: {kw}` but commit {r['sha']} is on {gs['default']}")
-    return out
+def landed_at(code: Path, sha: str, default: str) -> int | None:
+    """Unix time `sha` reached `default`: committer time of the first-parent commit of `default` that brought it in (the merge), or of `sha` itself when it sits on
+    that first-parent line (fast-forward, rebase, squash: no merge commit to read). None when git cannot say (sha not on `default`)."""
+    chain = (git(code, "rev-list", "--first-parent", "--ancestry-path", "--reverse", f"{sha}..{default}") or "").split()
+    if chain:
+        first = chain[0]
+        if (git(code, "rev-parse", "-q", "--verify", f"{first}^1") or "").strip() != sha:
+            sha = first  # the merge commit; else sha was on the first-parent line and landed as itself
+    elif git(code, "merge-base", "--is-ancestor", sha, default) is None:
+        return None
+    out = git(code, "show", "-s", "--format=%ct", sha)
+    return int(out.strip()) if out and out.strip().isdigit() else None
+
+
+def state_written_at(node: str) -> int | None:
+    """Unix time the item's `State:` line was last written: committer time of the commit that last changed that line in the repo holding the doc (`_repo_of`:
+    docs/.agent's own repo, snapshotted by the docs-snap hook at every Stop). A line changed since the last commit counts as written now; None when no repo holds
+    the doc, the section has no State line, or git cannot blame it. Covers every writer (`rec`, a hand edit, a move), which the ledger does not."""
+    doc, _, sid = node.partition("#")
+    try:
+        text, _nl = read_doc(DOCS / doc)
+    except (OSError, UnicodeDecodeError):
+        return None
+    lines = text.split("\n")
+    no = state_line_no(lines, _sections(lines), sid)
+    if not no:
+        return None
+    repo, rel = _repo_of(doc)
+    out = git(repo, "blame", "--porcelain", "-L", f"{no},{no}", "--", rel)
+    if out is None:
+        return None
+    if re.match(r"0{40} ", out):
+        return int(time.time())  # not committed yet: written after the last snapshot
+    m = re.search(r"^committer-time (\d+)$", out, re.M)
+    return int(m.group(1)) if m else None
 
 
 def close_by_landing(g: Graph, gs: dict) -> None:

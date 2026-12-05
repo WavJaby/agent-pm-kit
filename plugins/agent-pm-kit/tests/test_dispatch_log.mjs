@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { completions, inputRecords } from "../hooks/sticky.mjs";
@@ -136,6 +136,41 @@ test("dispatch-log: no docs/.agent -> nothing written, no error; a native subage
   const p = project(h);
   postTool(h, p, { ...delegatePayload(), agent_id: "a1" });
   assert.equal(p.ledger().length, 0);
+}));
+
+// isolation worktree in a real repo: the worktree created after the call's tool_use record is recorded with branch + base; one created before the call, or one an earlier
+// dispatch row holds, is not. Nodes split on commas too.
+test("dispatch-log post-tool: isolation worktree -> dispatch row records the worktree created during the call (path, branch, base); older and claimed ones excluded", () => withHome((h) => {
+  const proj = path.join(h.home, "wproj");
+  fs.mkdirSync(path.join(proj, "docs", ".agent"), { recursive: true });
+  const git = (...args) => { const r = spawnSync("git", ["-C", proj, ...args], { encoding: "utf8" }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
+  git("init", "-q", "-b", "main");
+  git("config", "user.email", "t@example.com");
+  git("config", "user.name", "t");
+  fs.writeFileSync(path.join(proj, "a.txt"), "a");
+  git("add", "a.txt");
+  git("commit", "-qm", "a");
+  const base = git("rev-parse", "HEAD");
+  const older = path.join(h.home, "wt-older");
+  git("worktree", "add", "-q", "-b", "older", older);
+  const start = Date.now();
+  fs.utimesSync(path.join(proj, ".git", "worktrees", "wt-older", "gitdir"), new Date(start - 3_600_000), new Date(start - 3_600_000)); // an hour before the call: outside its window
+  const callTs = new Date(start).toISOString();
+  const tr = h.write("pm.jsonl", JSON.stringify({ type: "assistant", timestamp: callTs, message: { role: "assistant", content: [{ type: "tool_use", id: "toolu_w1", name: "mcp__t3-code__delegate_task", input: {} }] } }) + "\n");
+  const fresh = path.join(h.home, "wt-fresh");
+  git("worktree", "add", "-q", "-b", "t3/fresh", fresh);
+  const p = { proj, file: path.join(proj, "docs", ".agent", ".ledger.jsonl") };
+  const call = (id) => ({ ...delegatePayload("Role: implementer\nNodes: plan/x.md#V8b, plan/x.md#L11\n"), tool_use_id: id, transcript_path: tr, tool_response: [{ type: "text", text: JSON.stringify({ taskId: `task-${id}` }) }] });
+  assert.equal(postTool(h, p, call("toolu_w1")).rc, 0);
+  const [row] = rows(p.file);
+  assert.deepEqual(row.nodes, ["plan/x.md#V8b", "plan/x.md#L11"]);
+  assert.equal(row.worktrees.length, 1);
+  assert.equal(row.worktrees[0].path.toLowerCase(), fresh.replace(/\\/g, "/").toLowerCase());
+  assert.deepEqual([row.worktrees[0].branch, row.worktrees[0].base], ["t3/fresh", base]);
+  postTool(h, p, call("toolu_w1")); // same window again: the fresh worktree is claimed by the first row
+  assert.equal("worktrees" in rows(p.file)[1], false);
+  postTool(h, p, { ...call("toolu_none") }); // tool_use not in the transcript: start unknown -> nothing recorded
+  assert.equal("worktrees" in rows(p.file)[2], false);
 }));
 
 // A transcript of the recorded completions, cut text restored: two native notifications (the second named in the P0 stop payload), one T3 relay.
