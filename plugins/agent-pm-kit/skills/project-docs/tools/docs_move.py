@@ -15,7 +15,7 @@ Rewritten: .md / .json under docs/ and the root CLAUDE.md / AGENTS.md (`rewritab
 
 Pairs: `OLD:NEW` in one argument, or `OLD NEW` as two (Git Bash rewrites a colon pair of paths into a `;` list).
 
-`--archive DOC...` retires instead: each target is the doc's mirrored path under docs/.agent/archive/ (`.agent/plan/x/a.md` -> `.agent/archive/plan/x/a.md`), a directory moving whole; kind and status stay, the path is the retirement. Each archive directory the move creates gets a README with index markers, and every marked README on the targets' parent chain is regenerated. Refused: a doc outside docs/.agent/, one already archived, a target that exists.
+`--archive DOC...` retires instead: each target is the doc's mirrored path under docs/.agent/archive/ (`.agent/plan/x/a.md` -> `.agent/archive/plan/x/a.md`), a directory moving whole; kind and status stay, the path is the retirement. Every README with index markers on the targets' parent chain is regenerated; none is created (archive/ is exempt from `uncovered` and `orphan`). Refused: a doc outside docs/.agent/, one already archived, a target that exists.
 
 The ledger (docs/.agent/.ledger.jsonl) is a citation store too: its `node` / `at` / `nodes` fields naming a moved doc or `doc#id` anchor (docs-relative, bare or `docs/` form) are rewritten in place under the ledger lock, so one move updates every citation. In place, not an appended `moved` row: every reader (docs_state, the hooks) would otherwise have to replay the mapping. The rows' content is unchanged; the docs/.agent repo keeps the old text.
 
@@ -34,7 +34,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from _project import ARCHIVE, INDEX_BEGIN, INDEX_END, LEDGER, PRIVATE, is_archived, ledger_lock, location_kind, read_doc, read_ledger, repo_root, write_doc
+from _project import ARCHIVE, INDEX_BEGIN, LEDGER, PRIVATE, is_archived, ledger_lock, read_doc, read_ledger, repo_root, write_doc
 
 # Everything that can name a document is scanned: a script naming an evidence file is a reference too, listed for a hand check (`rewritable`).
 INSTRUCTION_FILES = ("CLAUDE.md", "AGENTS.md")
@@ -184,10 +184,9 @@ def main() -> int:
     args = parser.parse_args()
     root = repo_root()
     pairs = [archive_pair(a) for a in args.moves] if args.archive else move_pairs(args.moves)
-    made = _new_archive_dirs(root / "docs", pairs) if args.archive else []
     move(root, pairs, write=args.write, allow_basename_change=args.allow_basename_change)
     if args.archive:
-        _archive_indexes(root / "docs", pairs, made, write=args.write)
+        _archive_indexes(root / "docs", pairs, write=args.write)
     if not args.write:
         print("\nDry run. Nothing changed. Pass --write to apply.")
     return 0
@@ -237,27 +236,13 @@ def _archive_chain(pairs: list[tuple[str, str]]) -> list[str]:
     return list(out)
 
 
-def _new_archive_dirs(docs: Path, pairs: list[tuple[str, str]]) -> list[str]:
-    """The archive directories this move creates (none existed before it)."""
-    return [d for d in _archive_chain(pairs) if not (docs / d).exists()]
-
-
-def _archive_indexes(docs: Path, pairs: list[tuple[str, str]], made: list[str], *, write: bool) -> None:
-    """--archive keeps the archive tree indexed: each directory the move created gets a README with index markers (an unlisted archive dir is an
-    `uncovered` finding per doc), and every README with markers on the targets' parent chain is regenerated (else `generated-stale`)."""
+def _archive_indexes(docs: Path, pairs: list[tuple[str, str]], *, write: bool) -> None:
+    """--archive regenerates every README with index markers on the targets' parent chain (else `generated-stale`). It creates none: archive/
+    is exempt from `uncovered` and `orphan`, so a new archive dir needs no listing."""
     import docs_readme  # its DOCS is repo_root()'s, the same root main() moves under
 
-    for d in made:
-        live = d[len(ARCHIVE) + 1:]
-        body = f"# {live} (archived)\n\n{INDEX_BEGIN}\n{INDEX_END}\n"
-        kind = "" if location_kind(f"{d}/README.md", body) else "kind: index\n"
-        if write:
-            write_doc(docs / d / "README.md", f"---\n{kind}one_line: Retired docs of {live}/, mirrored path, listing generated\n---\n\n{body}")
-        print(f"  docs/{d}/README.md: {'created' if write else 'to create'} (index markers)")
     for d in _archive_chain(pairs):
         readme = docs / d / "README.md"
-        if d in made and not write:
-            continue
         found = _read(readme) if readme.is_file() else None
         if not found or INDEX_BEGIN not in found[0]:
             continue

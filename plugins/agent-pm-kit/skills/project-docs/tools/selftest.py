@@ -977,11 +977,9 @@ def migration_tools_leg(tmp: Path) -> None:
           "docs/.agent/report/R27.md" in script.read_text(encoding="utf-8") and "scripts/.agent/importer.py: 1 reference(s), not rewritten" in p.stdout
           and "`docs/.agent/archive/report/R27.md`" in (root / "CLAUDE.md").read_text(encoding="utf-8"), p.stdout + p.stderr)
     arc = agent / "archive"
-    zr = (arc / "plan" / "z" / "README.md").read_text(encoding="utf-8") if (arc / "plan" / "z" / "README.md").is_file() else ""
-    rr = (arc / "report" / "README.md").read_text(encoding="utf-8") if (arc / "report" / "README.md").is_file() else ""
-    check("docs_move --archive: each new archive dir gets an index README listing its docs, kind only where the path states none",
-          "kind: index" in zr and "[`a.md`](a.md)" in zr and "kind:" not in rr and "[`R27.md`](R27.md)" in rr
-          and "[`plan/`](plan/)" in (arc / "README.md").read_text(encoding="utf-8") if (arc / "README.md").is_file() else False, zr + rr + p.stdout)
+    d = tool("docs_drift.py", "--only", "orphan", "--only", "uncovered", cwd=root)
+    check("docs_move --archive: no archive README created; archive/ is exempt from orphan and uncovered",
+          not list(arc.rglob("README.md")) and "archive/" not in d.stdout, p.stdout + d.stdout + d.stderr)
     p = tool("docs_move.py", "--write", f"{a}/plan/other.md", f"{a}/plan/t/other.md", cwd=root)
     check("docs_move: OLD NEW as two arguments", p.returncode == 0 and (agent / "plan" / "t" / "other.md").is_file(), p.stdout + p.stderr)
     p = tool("docs_move.py", f"{a}/plan/t/other.md;{a}/plan/x.md", cwd=root)
@@ -994,6 +992,38 @@ def migration_tools_leg(tmp: Path) -> None:
     check("show: `State: queued` in a non-plan doc -> one `!` line; in a live plan -> next",
           f"! {a}/plan/t/note.md#O1: `State: queued` in a doc that is not a live plan (kind state)" in p.stdout and "next plan/t/live.md#S5" in p.stdout
           and "next plan/t/note.md" not in p.stdout, p.stdout + p.stderr)
+
+
+def docs_landed_leg(tmp: Path) -> None:
+    """docs_landed: commits since a date naming the item's id, a backticked identifier or a branch the section names; others and older ones not listed."""
+    print("\ndocs_landed: candidate commits for an item")
+    root = tmp / "landed-proj"
+    root.mkdir()
+    new_project(root)
+    doc = root / "docs" / ".agent" / "plan" / "cpu.md"
+    doc.parent.mkdir(parents=True)
+    doc.write_text("---\nkind: plan\none_line: cpu\n---\n\n## O1 fund the patch\nState: ask fund it?\n\nTouches `cpu_governor` on branch cpu-fix.\n\n"
+                   "## O2 other\n\n`unrelated_name`\n", encoding="utf-8")
+    def commit(msg: str, date: str) -> None:
+        (root / "f.txt").write_text(msg, encoding="utf-8")
+        run(["git", "add", "f.txt"], root, check=True)
+        subprocess.run(["git", "commit", "-qm", msg], cwd=root, check=True, capture_output=True, stdin=subprocess.DEVNULL,
+                       env={**os.environ, "GIT_AUTHOR_DATE": f"{date}T12:00:00", "GIT_COMMITTER_DATE": f"{date}T12:00:00"})
+    commit("old: cpu_governor tweak", "2026-11-01")
+    commit("docs only", "2026-11-28")
+    run(["git", "checkout", "-qb", "cpu-fix"], root, check=True)
+    commit("lower the clock", "2026-11-29")  # named only by its branch
+    commit("O1: cap cpu_governor", "2026-11-29")
+    run(["git", "checkout", "-q", "-"], root, check=True)  # back on the default branch: cpu-fix unmerged, every commit on it a candidate
+    commit("unrelated_name fix", "2026-11-30")  # O2's name, not O1's
+    p = tool("docs_landed.py", "plan/cpu.md#O1", "--since", "2026-11-15", cwd=root)
+    out = p.stdout
+    check("docs_landed: names = id, backticked identifier, branch the section names", "names: O1, cpu_governor, cpu-fix" in out, out + p.stderr)
+    check("docs_landed: lists the branch commit and the id/identifier commit since the date, nothing older or unrelated",
+          "lower the clock  <- cpu-fix" in out and "cpu-fix O1: cap" in out and "O1: cap cpu_governor  <- O1, cpu_governor, cpu-fix" in out
+          and "old:" not in out and "docs only" not in out and "unrelated_name fix" not in out, out + p.stderr)
+    p = tool("docs_landed.py", "plan/cpu.md#O9", "--since", "2026-11-15", cwd=root)
+    check("docs_landed: an unknown id is refused", p.returncode != 0 and "no heading with id O9" in p.stderr, p.stdout + p.stderr)
 
 
 def docs_drift_orphan_leg(tmp: Path) -> None:
@@ -1011,6 +1041,13 @@ def docs_drift_orphan_leg(tmp: Path) -> None:
     check("an unnamed private document is still an orphan", "  .agent/lone.md: nothing in docs" in text, text)
     check("the private corpus's top README is not an orphan", "  .agent/README.md:" not in text, text)
     check("the public top README is not an orphan", "  README.md:" not in text, text)
+    ev = root / "docs" / ".agent" / "plan" / "t" / "evidence"
+    ev.mkdir(parents=True)
+    (ev / "run.md").write_text("# Uncited run\n", encoding="utf-8")
+    p = tool("docs_drift.py", "--only", "orphan", "--only", "uncovered", cwd=root)
+    text = p.stdout + p.stderr
+    check("an evidence doc is exempt from uncovered only: nothing citing it is still an orphan",
+          "evidence/run.md: nothing in docs" in text and "evidence/run.md: no README" not in text, text)
 
 
 def docs_links_leg(tmp: Path) -> None:
@@ -2177,6 +2214,7 @@ def main() -> int:
         docs_layout_leg(tmp)
         migration_tools_leg(tmp)
         docs_drift_orphan_leg(tmp)
+        docs_landed_leg(tmp)
         docs_links_leg(tmp)
         docs_graph_leg(tmp)
         docs_candidates_leg(tmp)

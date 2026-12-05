@@ -269,8 +269,9 @@ class DocsPrivate(unittest.TestCase):
         rc, out = self.mig("plan", DOCS_ID)
         self.assertEqual(rc, 0)
         lines = out[0]["lines"]
-        for e in (".drift-state", ".public-denylist", "HANDOFF.md", "data", "plan", "reference"):
+        for e in (".public-denylist", "HANDOFF.md", "data", "plan", "reference"):
             self.assertIn(f"move docs/{e} -> docs/.agent/{e}", lines)
+        self.assertIn("remove docs/.drift-state (pre-0.1.18 Stop baseline; the first Stop re-seeds it)", lines)
         self.assertIn(".gitignore line 2: docs/ -> /docs/.agent/", lines)
         self.assertEqual(self.tree(), before)
 
@@ -291,7 +292,7 @@ class DocsPrivate(unittest.TestCase):
         self.assertIn("data/blob.bin", committed)  # data/ is no longer ignored: an ordinary dir, its files tracked
         self.assertNotIn(".ledger.lock", committed)  # derived state stays ignored
         self.assertEqual(self.r("docs/.agent/.gitignore"), FRESH_IGNORE)
-        self.assertNotIn(".drift-state", committed)
+        self.assertFalse(os.path.exists(os.path.join(priv, ".drift-state")))  # old-layout baseline dropped, re-seeded by the first Stop
         self.assertNotIn(DOCS_ID, [m["id"] for m in self.mig("list")[1]])  # this migration no longer pending; the project is still pending 0.1.20_handoff_retire (docs/.agent without an adopt row)
 
     def test_real_corpus_lines_only_real_citations_rewritten(self):
@@ -343,9 +344,69 @@ class DocsPrivate(unittest.TestCase):
         self.git("commit", "-qm", "track one")
         self.assertRefused("tracked under docs/: docs/reference/r.md")
 
-    def test_refuses_existing_private_dir(self):
-        self.w("docs/.agent/x.md", "# x\n")  # also not pending: plan names the refusal, apply skips it
+    def test_existing_private_dir_with_only_public_entries_is_not_pending(self):
+        for rel in ("docs/HANDOFF.md", "docs/.public-denylist", "docs/.ledger.lock"):
+            os.remove(os.path.join(self.p, *rel.split("/")))
+        for rel in ("plan", "data"):
+            shutil.rmtree(os.path.join(self.p, "docs", rel))
+        self.w("docs/.agent/x.md", "# x\n")  # README / reference/ in public docs/ are legal: plan names the refusal, apply skips it
+        self.w("docs/README.md", "# Public\n")
         self.assertRefused("docs/.agent already exists", pending=False)
+
+    def hybrid(self):
+        """Layout (b): docs/.agent holds its own entries (here a repo with a crlf .gitignore lacking lines) while decay dirs sit in public docs/."""
+        self.w("docs/.agent/README.md", "# Private\n\n[plan a](../plan/a.md)\n")
+        self.w("docs/.agent/.codex-drift-state", "{}")
+        os.remove(os.path.join(self.p, "docs", "HANDOFF.md"))
+        self.w("docs/.agent/HANDOFF.md", "# Handoff\n\n[a](../plan/a.md)\n")
+
+    def test_hybrid_layout_moves_public_entries_into_the_existing_private_dir_and_commits(self):
+        self.hybrid()
+        priv = os.path.join(self.p, "docs", ".agent")
+        with open(os.path.join(priv, ".gitignore"), "w", encoding="utf-8", newline="") as fh:
+            fh.write("data/\r\n")
+        self.git("init", "-q", cwd=priv)
+        self.git("add", "-A", cwd=priv)
+        self.git("commit", "-qm", "before", cwd=priv)
+        self.assertIn(DOCS_ID, [m["id"] for m in self.mig("list")[1]])
+        rc, out = self.mig("apply", DOCS_ID)
+        self.assertEqual((rc, out), (0, {"applied": [DOCS_ID]}), out)
+        self.assertEqual(sorted(os.listdir(os.path.join(self.p, "docs"))), [".agent"])
+        self.assertIn("[a](plan/a.md)", self.r("docs/.agent/HANDOFF.md"))  # the private side's links follow the move
+        self.assertIn("[plan a](plan/a.md)", self.r("docs/.agent/README.md"))
+        self.assertFalse(os.path.exists(os.path.join(priv, ".codex-drift-state")))
+        self.assertFalse(os.path.exists(os.path.join(priv, ".drift-state")))
+        with open(os.path.join(priv, ".gitignore"), encoding="utf-8", newline="") as fh:
+            self.assertEqual(fh.read(), "data/\r\n" + "".join(f"{p}\r\n" for p in FRESH_IGNORE.splitlines()))  # lines added, CRLF kept
+        self.assertEqual(len(self.git("log", "--oneline", cwd=priv).splitlines()), 2)  # committed into the existing repo, not re-inited
+        self.assertIn("plan/a.md", self.git("ls-files", cwd=priv).split())
+        self.assertEqual(self.r(".gitignore"), "node_modules/\n/docs/.agent/\nCLAUDE.md\n")
+
+    def test_hybrid_layout_refuses_an_entry_on_both_sides(self):
+        self.hybrid()
+        self.w("docs/.agent/plan/b.md", "# b\n")
+        self.assertRefused("docs/plan and docs/.agent/plan both exist")
+
+    def test_host_folder_without_a_repo_skips_the_gitignore_step(self):
+        shutil.rmtree(os.path.join(self.p, ".git"), onerror=lambda f, path, _: (os.chmod(path, 0o666), f(path)))  # git objects are read-only on Windows
+        with open(os.path.join(self.p, ".gitignore"), "w", encoding="utf-8", newline="") as fh:
+            fh.write("docs/\r\n")
+        rc, out = self.mig("plan", DOCS_ID)
+        self.assertTrue(any(ln.endswith("is not a git work tree: no .gitignore step") for ln in out[0]["lines"]), out)
+        rc, out = self.mig("apply", DOCS_ID)
+        self.assertEqual((rc, out), (0, {"applied": [DOCS_ID]}), out)
+        self.assertEqual(sorted(os.listdir(os.path.join(self.p, "docs"))), [".agent"])
+        with open(os.path.join(self.p, ".gitignore"), encoding="utf-8", newline="") as fh:
+            self.assertEqual(fh.read(), "docs/\r\n")  # untouched
+        self.assertEqual(len(self.git("log", "--oneline", cwd=os.path.join(self.p, "docs", ".agent")).splitlines()), 1)
+
+    def test_gitignore_rewrite_keeps_crlf(self):
+        with open(os.path.join(self.p, ".gitignore"), "w", encoding="utf-8", newline="") as fh:
+            fh.write("node_modules/\r\ndocs/\r\nCLAUDE.md\r\n")
+        rc, out = self.mig("apply", DOCS_ID)
+        self.assertEqual((rc, out), (0, {"applied": [DOCS_ID]}), out)
+        with open(os.path.join(self.p, ".gitignore"), encoding="utf-8", newline="") as fh:
+            self.assertEqual(fh.read(), "node_modules/\r\n/docs/.agent/\r\nCLAUDE.md\r\n")
 
     def test_refuses_foreign_checkout(self):
         self.w("docs/papers/upstream/.git/HEAD", "ref: refs/heads/main\n")
@@ -569,7 +630,7 @@ class HandoffRetire(unittest.TestCase):
         self.assertTrue(self.pending())
         self.assertEqual(self.mig("plan", HANDOFF_ID)[1][0]["lines"], [
             "follow skills/setup/references/handoff-retire.md (PM playbook, manager approval per project)",
-            "docs/.agent/HANDOFF.md: classify every item, then delete it once `docs_state.py show` covers it"])
+            "docs/.agent/HANDOFF.md: classify its open frontier, then move it to archive/legacy/ once `docs_state.py show` covers that"])
 
     def test_private_corpus_without_adopt_row_is_pending(self):
         self.w("docs/.agent/plan/a.md", "# A\n")
@@ -598,7 +659,7 @@ OLD_IGNORE = "data/\n.*drift-state\n.index.json\nhidden-note/.notes-index.json\n
 
 
 class DataDotfile(unittest.TestCase):
-    """The shipped 0.1.20_data_dotfile through the real migrate.py on a fixture corpus (a git repo, as 0.1.18 leaves it): the ledger moves beside the state and is tracked, data/ goes when empty, a second apply changes nothing, two ledgers refuse."""
+    """The shipped 0.1.20_data_dotfile through the real migrate.py on a fixture corpus (a git repo, as 0.1.18 leaves it): the ledger moves beside the state and is tracked, data/ goes when empty, a second apply changes nothing, two ledgers merge by ts or refuse on overlap."""
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
@@ -684,13 +745,28 @@ class DataDotfile(unittest.TestCase):
         self.assertEqual(os.listdir(os.path.join(self.priv, "data")), ["import-2026-12-01.json"])
         self.assertEqual(self.r("docs/.agent/.ledger.jsonl"), ADOPT_ROW)
 
-    def test_both_ledgers_refuse_and_change_nothing(self):
-        self.w("docs/.agent/.ledger.jsonl", '{"t": "msg", "key": "a1b2c3d4.9f3e21aa"}\n')
+    def test_both_ledgers_disjoint_in_time_are_merged_older_first(self):
+        later = '{"t": "msg", "key": "a1b2c3d4.9f3e21aa", "ts": "2026-12-06T10:00:00Z"}\n{"t": "torn'  # written by new hooks while pending; a torn tail kept as is
+        self.w("docs/.agent/.ledger.jsonl", later)
+        self.assertIn("merge docs/.agent/data/ledger.jsonl into docs/.agent/.ledger.jsonl by ts (disjoint spans), then remove it", self.mig("plan", DATA_ID)[1][0]["lines"])
+        self.assertEqual(self.mig("apply", DATA_ID), (0, {"applied": [DATA_ID]}))
+        self.assertEqual(self.r("docs/.agent/.ledger.jsonl"), ADOPT_ROW + later)
+        self.assertFalse(os.path.exists(os.path.join(self.priv, "data")))
+
+    def test_the_dot_ledger_older_goes_first(self):
+        earlier = '{"t": "msg", "key": "k", "ts": "2026-12-01T00:00:00+00:00"}'  # no trailing newline: one is added between the files
+        self.w("docs/.agent/.ledger.jsonl", earlier)
+        self.assertEqual(self.mig("apply", DATA_ID), (0, {"applied": [DATA_ID]}))
+        self.assertEqual(self.r("docs/.agent/.ledger.jsonl"), earlier + "\n" + ADOPT_ROW)
+
+    def test_both_ledgers_overlapping_in_time_refuse_and_change_nothing(self):
+        self.w("docs/.agent/data/ledger.jsonl", ADOPT_ROW + '{"t": "msg", "key": "x", "ts": "2026-12-07T00:00:00Z"}\n')
+        self.w("docs/.agent/.ledger.jsonl", '{"t": "msg", "key": "a1b2c3d4.9f3e21aa", "ts": "2026-12-06T00:00:00Z"}\n')
         before = self.tree()
-        self.assertIn("both exist", self.mig("plan", DATA_ID)[1][0]["lines"][0])
+        self.assertIn("overlap", self.mig("plan", DATA_ID)[1][0]["lines"][0])
         rc, out = self.mig("apply", DATA_ID)
         self.assertEqual((rc, out["failed"]), (1, DATA_ID))
-        self.assertIn("both docs/.agent/data/ledger.jsonl and docs/.agent/.ledger.jsonl exist", out["error"])
+        self.assertIn("spans 2026-12-05T00:00:00+00:00..2026-12-07T00:00:00+00:00 and docs/.agent/.ledger.jsonl spans 2026-12-06", out["error"])
         self.assertEqual(self.tree(), before)
 
     def test_a_stale_ignore_file_alone_is_pending_and_gets_fixed(self):

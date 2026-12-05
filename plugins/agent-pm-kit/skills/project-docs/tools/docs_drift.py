@@ -271,12 +271,14 @@ def check_orphans(inbound: dict[str, set[str]], named_dirs: set[str]) -> list[st
     implemented, so the convention's own form went unseen and reported six index pages that every
     parent already listed. A check that does not implement the rule its docstring states is worse
     than one that states nothing.
+
+    Archive exempt: a retired doc is found by its mirrored path, not by citation; an archived doc nothing links is the normal case.
     """
     named_dirs = set(named_dirs) | {posixpath.dirname(r) for r in inbound}
     out = []
     for path in _docs():
         rel = path.relative_to(DOCS).as_posix()
-        if inbound.get(rel) or is_unmanaged(rel):
+        if inbound.get(rel) or is_unmanaged(rel) or is_archived(rel):
             continue
         # Corpus-root indexes are reached by being the root: docs/README.md, and docs/.agent/README.md (the private corpus's top index).
         if path.name == "README.md" and (posixpath.dirname(rel) in named_dirs or posixpath.dirname(rel) in ("", PRIVATE)):
@@ -392,11 +394,14 @@ def check_uncovered(paths: list[Path]) -> list[str]:
     Coverage is per directory, not global. The top index names sections; each section's README
     names its files. Demanding that one index name all 89 documents is what a hand-maintained
     index cannot do, and it is the reason the two here covered 19 of 65.
+
+    Exempt: archive/ (found by its mirrored path) and any `evidence/` dir (found through the doc that cites it; an evidence doc nothing cites
+    is still an `orphan`, so only the listing is waived).
     """
     out = []
     for path in paths:
         rel = path.relative_to(DOCS).as_posix()
-        if path.name == "README.md" or is_unmanaged(rel):
+        if path.name == "README.md" or is_unmanaged(rel) or is_archived(rel) or "evidence" in rel.split("/")[:-1]:
             continue
         readme = path.parent / "README.md"
         if not readme.exists():

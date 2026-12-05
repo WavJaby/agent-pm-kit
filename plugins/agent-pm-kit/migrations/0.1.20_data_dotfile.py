@@ -3,10 +3,12 @@
 
 Tracked from then on: docs/.agent/.gitignore loses its `data/` line and ignores `.ledger.lock` (_project.py LEDGER_LOCK). The retired lock data/.ledger.lock is removed (the new one is created on demand). data/ is removed only when empty; other files there become tracked (move them out first).
 Sorts before 0.1.20_handoff_retire ("data_dotfile" < "handoff_retire"): that probe reads the ledger at LEDGER, so the move must come first.
-pending: the old ledger or old lock exists, or the ignore file lists `data/` or lacks `.ledger.lock`. plan: the steps; both ledgers present -> refuse.
-apply: both present -> refuse, nothing changed. Else move the ledger, remove the old lock, rewrite the ignore file, remove data/ when empty, verify (bytes equal, old files gone, ledger not ignored, lock ignored); any failure -> everything restored, raise.
+pending: the old ledger or old lock exists, or the ignore file lists `data/` or lacks `.ledger.lock`. plan: the steps.
+Both ledgers present (hooks of the new release wrote the dot file while this was pending): merged by `ts`, the older file's rows first, each file's own order kept.
+Expected disjoint in time; overlapping spans -> refuse naming both spans, nothing changed (interleaving rows of two writers is a judgment, not a sort).
+apply: move (or merge) the ledger, remove the old lock, rewrite the ignore file, remove data/ when empty, verify (bytes equal, old files gone, ledger not ignored, lock ignored); any failure -> everything restored, raise.
 """
-import os, subprocess, sys
+import datetime, json, os, subprocess, sys
 from pathlib import Path
 
 VERSION = "0.1.20"
@@ -66,6 +68,28 @@ def _verify(root, ledger):
     return None
 
 
+def _span(data):
+    """(first, last) `ts` of a ledger's rows as datetimes; rows without a parsable ts are skipped; none -> None."""
+    out = []
+    for line in data.decode("utf-8").split("\n"):
+        try:
+            ts = json.loads(line).get("ts") if line.strip() else None
+            out.append(datetime.datetime.fromisoformat(ts.replace("Z", "+00:00")))
+        except (ValueError, AttributeError, TypeError):
+            continue
+    return (min(out), max(out)) if out else None
+
+
+def _merged(old, new):
+    """Bytes of both ledgers in time order (older file first), or raise RuntimeError naming overlapping spans."""
+    a, b = _span(old), _span(new)
+    if a and b and a[0] <= b[1] and b[0] <= a[1]:
+        raise RuntimeError(f"docs/{OLD_LEDGER} spans {a[0].isoformat()}..{a[1].isoformat()} and docs/{LEDGER} spans {b[0].isoformat()}..{b[1].isoformat()}: "
+                           "the two overlap; merge them by hand (nothing changed)")
+    first, second = (new, old) if a and b and b[1] < a[0] else (old, new)
+    return first + (b"" if not first or first.endswith(b"\n") else b"\n") + second
+
+
 def pending(root):
     docs = Path(root) / "docs"
     return (docs / OLD_LEDGER).is_file() or (docs / OLD_LOCK).is_file() or _stale(_lines(docs))
@@ -74,10 +98,14 @@ def pending(root):
 def plan(root):
     docs = Path(root) / "docs"
     old, new, lock, data = docs / OLD_LEDGER, docs / LEDGER, docs / OLD_LOCK, docs / DATA
-    if old.is_file() and new.exists():
-        return [f"refuse: docs/{OLD_LEDGER} and docs/{LEDGER} both exist; merge or remove one by hand (nothing changed)"]
     lines = []
-    if old.is_file():
+    if old.is_file() and new.is_file():
+        try:
+            _merged(old.read_bytes(), new.read_bytes())
+        except RuntimeError as ex:
+            return [f"refuse: {ex}"]
+        lines.append(f"merge docs/{OLD_LEDGER} into docs/{LEDGER} by ts (disjoint spans), then remove it")
+    elif old.is_file():
         lines.append(f"move docs/{OLD_LEDGER} -> docs/{LEDGER}")
     if lock.is_file():
         lines.append(f"remove docs/{OLD_LOCK} (retired; docs/{PRIVATE}/{LOCK_IGNORE_LINE} is created on demand)")
@@ -95,15 +123,23 @@ def plan(root):
 def apply(root):
     docs = Path(root) / "docs"
     old, new, lock, data, ignore = docs / OLD_LEDGER, docs / LEDGER, docs / OLD_LOCK, docs / DATA, docs / IGNORE
-    if old.is_file() and new.exists():
-        raise RuntimeError(f"both docs/{OLD_LEDGER} and docs/{LEDGER} exist: merge or remove one by hand; nothing changed")
+    new_bytes = new.read_bytes() if old.is_file() and new.is_file() else None
     ledger = old.read_bytes() if old.is_file() else None
+    if new_bytes is not None:
+        ledger = _merged(ledger, new_bytes)  # refuses on overlap before anything changes
     lock_bytes = lock.read_bytes() if lock.is_file() else None
     ign_bytes = ignore.read_bytes() if ignore.is_file() else None
     data_existed = data.is_dir()
     moved = False
+    old_bytes = old.read_bytes() if old.is_file() else None
     try:
-        if ledger is not None:
+        if new_bytes is not None:
+            tmp = new.with_name(f"{new.name}.merge.tmp")
+            tmp.write_bytes(ledger)
+            os.replace(tmp, new)
+            moved = True
+            old.unlink()
+        elif ledger is not None:
             os.replace(old, new)  # same directory tree: a rename, the bytes stay
             moved = True
         if lock_bytes is not None:
@@ -119,7 +155,10 @@ def apply(root):
     except BaseException as ex:
         if data_existed:
             data.mkdir(exist_ok=True)
-        if moved and new.is_file():
+        if new_bytes is not None and moved:
+            old.write_bytes(old_bytes)
+            new.write_bytes(new_bytes)
+        elif moved and new.is_file():
             os.replace(new, old)
         if lock_bytes is not None and not lock.exists():
             lock.write_bytes(lock_bytes)
