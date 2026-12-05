@@ -37,7 +37,7 @@ show [--filter GROUP]... [--plan DOC] [--max-chars N] [--json] [--clean [--messa
   held / ask / manager   items typed `State: held|ask|manager <text>` (`held` with a recorded unmerged commit also names it)
   away          `! AWAY` markers: `<node> <date> <what -- why -- evidence>`
   next          `State: queued` items of live plans (kind plan, status live), plan order = `relations: {type: after}`, then document order; not running, in review or already landed
-  report        live `kind: unscheduled-finding` docs, newest R<n> first
+  report        live docs under report/ (kind derived from the path) whose `## R<n>` section has an open `State:` or none yet (closed = `dropped`; done = moved to archive/report/), newest R<n> first, `[<state>]` when set
   git           merge / rebase / cherry-pick in progress, linked worktrees (`removable` = clean and merged into the default branch), branches ahead of their upstream
   Caps (the plan, Q2): anomaly, running, review, request, held, ask, manager, away uncapped (each line is an action owed); next 3 per plan and 8 in all; report 5 newest; git 8. A capped group ends in
   `(+N: docs_state.py show --filter <group>)`. `--filter` shows only the named groups, uncapped. `--max-chars` (default 6000; 0 = none) drops lines from the tail, last group first, into the same `(+N: ...)` lines.
@@ -62,7 +62,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
-from _project import LEDGER, MSG_KEY, PRIVATE, REQ_ID, STATE_LINE, code_root, git, read_ledger, state_problem
+from _project import LEDGER, MSG_KEY, PRIVATE, REQ_ID, STATE_LINE, code_root, git, is_archived, read_ledger, state_problem
 from docs_graph import UNKNOWN_REQUEST, Graph, _sections, build, close_by_landing, git_state, lookup, short, state_anomalies, state_line_no
 from docs_links import DOCS, ROOT
 
@@ -388,7 +388,8 @@ CAPS = {"next": 8, "report": 5, "git": 8}  # next: in all (NEXT_PER_PLAN per pla
 DEFAULT_MAX_CHARS = 6000  # plan Q2: state output + context_usage --state stay under the 10,000-char hook-injection limit
 TEXT_MAX = 100  # request text / task / title clipped here: the line is a pointer, the node holds the full text
 PLAN_KIND, REPORT_KIND = "plan", "unscheduled-finding"
-DEAD_STATUS = ("stale", "superseded")  # a doc with such a status, or kind archive, is history: its items are not state
+DEAD_STATUS = ("superseded",)  # a doc with this status, or one under archive/, is history: its items are not state
+CLOSED_STATES = ("dropped",)  # a report whose State keyword is one of these is closed; it belongs in archive/report/
 
 
 def _clip(text: object) -> str:
@@ -398,7 +399,12 @@ def _clip(text: object) -> str:
 
 def _live(g: Graph, doc: str) -> bool:
     n = g.nodes.get(doc, {})
-    return n.get("kind") != "archive" and n.get("status") not in DEAD_STATUS
+    return not is_archived(doc) and n.get("status") not in DEAD_STATUS
+
+
+def _report_state(g: Graph, doc: str) -> str | None:
+    """`State:` of the report's own `## R<n>` section (id = file stem); None = none yet."""
+    return g.nodes.get(f"{doc}#{doc.rsplit('/', 1)[-1].removesuffix('.md')}", {}).get("state")
 
 
 def _plan_order(g: Graph, plans: set[str]) -> list[str]:
@@ -492,9 +498,10 @@ def derive(g: Graph, gs: dict, rows: list[dict], plan: str | None = None, capped
         groups["next"] += [f"next {s(nid)} {_clip(n['title'])}" for nid, n in take]
 
     if plan is None:
-        reports = sorted((d for d, n in g.nodes.items() if n["type"] == "doc" and n.get("kind") == REPORT_KIND and _live(g, d)),
+        reports = sorted((d for d, n in g.nodes.items() if n["type"] == "doc" and n.get("kind") == REPORT_KIND and _live(g, d)
+                          and (_report_state(g, d) or "").partition(" ")[0] not in CLOSED_STATES),
                          key=lambda d: -int(m.group(1)) if (m := re.search(r"R(\d+)\.md$", d)) else 0)
-        groups["report"] = [f"report {s(d)} {_clip(g.nodes[d].get('one_line') or g.nodes[d].get('title') or '')}" for d in reports]
+        groups["report"] = [f"report {s(d)}" + (f" [{st}]" if (st := _report_state(g, d)) else "") + f" {_clip(g.nodes[d].get('one_line') or g.nodes[d].get('title') or '')}" for d in reports]
         groups["git"] = [*(f"git in-progress {m}" for m in gs["in_progress"]), *_worktree_lines(gs, gs["default"]),
                          *(f"git unpushed {u['branch']} ahead {u['ahead']}" for u in gs["unpushed"])]
 

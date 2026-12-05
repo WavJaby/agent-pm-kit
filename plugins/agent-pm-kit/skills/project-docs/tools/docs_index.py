@@ -40,6 +40,7 @@ from _project import (
     PLAN,
     SECTION_ID_BODY,
     SECTION_ID_END,
+    location_kind,
     repo_root,
 )
 from docs_links import citations
@@ -229,13 +230,14 @@ def build() -> dict:
 def judgement_gaps(index: dict) -> list[str]:
     """What no extraction can supply. These are the questions an agent has to be asked.
 
-    `kind` and `one_line` are never derivable -- a document's job is not stated in its own text
-    in any regular way. `status` is derivable only where a marker exists; where none does, the
+    `one_line` is never derivable; `kind` is, only where the path states it (`location_kind`) -- elsewhere a document's job is not
+    stated in its own text in any regular way. `status` is derivable only where a marker exists; where none does, the
     file is silent and guessing is how an index starts lying.
     """
     gaps = []
     for path, entry in sorted(index["docs"].items()):
-        missing = ["kind", "one_line"]
+        derived = location_kind(path, (DOCS / path).read_text(encoding="utf-8", errors="ignore"))
+        missing = ["one_line"] if derived else ["kind", "one_line"]
         if not entry["markers"] and not entry["status_line"]:
             missing.append("status (no marker, no Status: line -- the file says nothing)")
         gaps.append(f"{path}: {', '.join(missing)}")

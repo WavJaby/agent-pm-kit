@@ -12,13 +12,15 @@ that. Every field below fails that test in the other direction: it cannot be rec
 the document's own text, which is why it has to be written.
 
 `kind` and `one_line` are the original two: a document's job, and what it is for. Neither
-decays.
+decays. `kind` is written only where the path does not already state it (`_project.location_kind`: memory/, report/, top-level
+reference/ docs, papers/<p>/README.md, index READMEs, and their archive/ mirrors derive it); a written kind the path contradicts or
+restates is refused -- a field that can disagree with its own path is a second name for one fact.
 
 The rest were added because they *do* decay, and storing them as prose is what let them rot. Each one was a measured defect first:
 
 - `status` -- was a prose cell in a hand-written table, recovered by substring-matching a
   hardcoded word list. That check saw **45%** of rows; the row `CLAUDE.md` calls the next step
-  ("**P0, the next step**") was invisible to it. The vocabulary is borrowed rather than
+  ("**P0, the next step**") was invisible to it. Retirement is not a status: it is the path (`archive/`), so `stale` is gone. The vocabulary is borrowed rather than
   invented: STALE's CUPMem adjudicates every write into {KEEP, STALE, REPLACE, UNKNOWN} and
   measured 8.7% -> 68.0% doing so (`docs/.agent/papers/stale-memory_2605.06527`).
 - `measured` -- the validity window of a number: when, on what host, on what build. Four
@@ -50,32 +52,10 @@ import json
 import sys
 from pathlib import Path
 
-from _project import RELATION_RESERVED as RESERVED, RELATION_TYPE, repo_root
+from _project import KINDS, RELATION_RESERVED as RESERVED, RELATION_TYPE, STATUSES, location_kind, repo_root
 
 ROOT = repo_root()
 DOCS = ROOT / "docs"
-
-KINDS = {
-    "working-state",        # the current mainline; changes as work advances
-    "durable-decision",     # conclusions, rejected approaches, traps -- true next month
-    "unscheduled-finding",  # identified, deliberately not planned
-    "plan",                 # a proposed or in-progress change
-    "run-evidence",         # numbers from an actual run
-    "paper-study",          # notes on an external paper
-    "archive",              # explicitly superseded, kept as history
-    "reference",            # how a subsystem works; stable explanation
-    "index",                # its job is to list other documents
-}
-
-# Borrowed from STALE's CUPMem write-side adjudicator, not invented here: every write is
-# resolved into exactly one of these, which is what took it from 8.7% to 68.0%. The names are
-# theirs; only the spelling is ours.
-#   live       KEEP     -- still the basis for an answer
-#   stale      STALE    -- archived, not deleted; true then, do not quote as current
-#   superseded REPLACE  -- a successor exists and `superseded_by` names it
-#   unknown    UNKNOWN  -- known bad, no established replacement. The state a corpus with only
-#                          "live" and "struck through elsewhere" has nowhere to put.
-STATUSES = {"live", "stale", "superseded", "unknown"}
 
 # Order is fixed so a diff of two files compares the same line to the same line.
 OPTIONAL = ("status", "measured", "derived_from", "superseded_by", "retires_when", "parent", "code_at")
@@ -93,7 +73,7 @@ def _split(text: str) -> tuple[str | None, str]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("data", help="JSON: {docs-relative path: {kind, one_line, parent?, relations?}}")
+    parser.add_argument("data", help="JSON: {docs-relative path: {kind?, one_line, parent?, relations?}}; kind only where the path states none")
     parser.add_argument("--write", action="store_true", help="apply; default prints the plan")
     args = parser.parse_args()
 
@@ -107,8 +87,13 @@ def main() -> int:
             problems.append(f"{rel}: no such document")
             continue
         kind = fields.get("kind")
-        if kind not in KINDS:
-            problems.append(f"{rel}: kind {kind!r} is not one of the nine")
+        derived = location_kind(rel, path.read_text(encoding="utf-8", errors="ignore"))
+        if derived and kind:
+            problems.append(f"{rel}: kind {kind!r} -- the path already says {derived!r}; kind is written only inside a working set, omit it"
+                            if kind == derived else f"{rel}: kind {kind!r} contradicts its path, which says {derived!r}")
+            continue
+        if not derived and kind not in KINDS:
+            problems.append(f"{rel}: kind {kind!r} is not one of {sorted(KINDS)}")
             continue
         one_line = (fields.get("one_line") or "").strip()
         if not one_line:
@@ -148,7 +133,7 @@ def main() -> int:
         if body.lstrip("\n").startswith("---"):
             problems.append(f"{rel}: frontmatter is malformed; repair it by hand before rewriting")
             continue
-        lines = [f"kind: {kind}", f"one_line: {one_line}"]
+        lines = [*([f"kind: {kind}"] if kind else []), f"one_line: {one_line}"]
         for name in OPTIONAL:
             value = str(fields.get(name) or "").strip()
             if value:
@@ -156,7 +141,7 @@ def main() -> int:
         if relations:
             lines += ["relations:", *(f"  - {{type: {r['type']}, to: {str(r['to']).strip()}}}" for r in relations)]
         planned.append((path, "---\n" + "\n".join(lines) + "\n---\n" + body))
-        print(f"  {rel:58} {kind}" + ("   (replacing existing frontmatter)" if existing else ""))
+        print(f"  {rel:58} {kind or derived + ' (from path)'}" + ("   (replacing existing frontmatter)" if existing else ""))
 
     if problems:
         print(f"\n{len(problems)} problem(s):")

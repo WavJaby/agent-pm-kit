@@ -755,19 +755,71 @@ def docs_drift_archive_leg(tmp: Path) -> None:
     (root / "docs" / ".agent" / "archive").mkdir(parents=True)
     (root / "pyproject.toml").write_text('[project]\nname = "arch"\n', encoding="utf-8")
     body = "Names `gone.md`, links [gone](gone-link.md).\n\n## R1 first\n\n## R1 second\n"
-    (root / "docs" / ".agent" / "archive" / "old.md").write_text(
-        "---\nkind: archive\none_line: Retired plan kept as history\n---\n\n" + body, encoding="utf-8")
+    (root / "docs" / ".agent" / "archive" / "plan").mkdir()
+    (root / "docs" / ".agent" / "archive" / "plan" / "old.md").write_text(
+        "---\nkind: plan\none_line: Retired plan kept as history\n---\n\n" + body, encoding="utf-8")
     (root / "docs" / ".agent" / "live.md").write_text(
         "---\nkind: durable-decision\none_line: Live copy of the same text\n---\n\n" + body
-        + "A live link into the archive still resolves: [old](archive/old.md).\n", encoding="utf-8")
+        + "A live link into the archive still resolves: [old](archive/plan/old.md).\n", encoding="utf-8")
     p = tool("docs_drift.py", "--only", "dangling", "--only", "duplicate-id", cwd=root)
     text = p.stdout + p.stderr
     # The live copy is the control: it proves the checks ran over this text, so the silence below is the exemption.
     check("a live document's dangling names are still reported",
           ".agent/live.md: names `gone.md`" in text and ".agent/live.md: links to `gone-link.md`" in text, text)
     check("a live document's repeated section id is still reported", ".agent/live.md: section id `R1`" in text, text)
-    check("an archive document reports no dangling name and no repeated id", "archive/old.md" not in text, text)
-    check("a live link into an archive document still resolves", "links to `archive/old.md`" not in text, text)
+    check("an archive document reports no dangling name and no repeated id", "archive/plan/old.md" not in text, text)
+    check("a live link into an archive document still resolves", "links to `archive/plan/old.md`" not in text, text)
+
+
+def docs_layout_leg(tmp: Path) -> None:
+    """Layout v2: kind derived from location (written only in working sets), retired = under archive/ mirroring the live tree; drift `kind` / `archive-mirror`, docs_frontmatter refusals."""
+    print("\nlayout: kind from location, archive by path")
+    root = tmp / "layout-proj"
+    agent = root / "docs" / PRIVATE
+    for d in ("memory", "report", "plan/t", "reference/t", "papers/p", "archive/plan/t", "archive/scratch", "archive/legacy/scratch"):
+        (agent / d).mkdir(parents=True)
+    (root / "pyproject.toml").write_text('[project]\nname = "layout"\n', encoding="utf-8")
+    docs = {
+        "memory/M1.md": "one_line: derived, nothing written",                 # clean
+        "memory/M2.md": "kind: durable-decision\none_line: restated",         # restates its path
+        "report/R1.md": "kind: plan\none_line: contradicted",                 # contradicts its path
+        "plan/t/a.md": "kind: run-evidence\none_line: retired kind name",     # old vocabulary
+        "plan/t/b.md": "kind: evidence\none_line: new name\nstatus: stale",   # retired status
+        "plan/t/c.md": "kind: state\none_line: clean working-set kind",       # clean
+        "reference/t/e.md": "kind: evidence\none_line: working set",          # clean: reference/<t>/ writes its kind
+        "papers/p/README.md": "kind: paper-study\none_line: restated",        # restates its path
+        "archive/plan/t/old.md": "kind: plan\none_line: mirrored, clean",     # clean
+        "archive/scratch/x.md": "one_line: mirrors nothing",                    # archive-mirror
+        "archive/legacy/scratch/y.md": "kind: archive\none_line: legacy",     # legacy: no mirror finding; old kind still one
+    }
+    for rel, front in docs.items():
+        (agent / rel).write_text(f"---\n{front}\n---\n\n# x\n", encoding="utf-8")
+    p = tool("docs_drift.py", "--only", "kind", "--only", "archive-mirror", cwd=root)
+    text = p.stdout + p.stderr
+    a = PRIVATE
+    check("drift kind: restated x2, contradicted, retired kind, retired status, legacy archive kind -- each once; clean docs silent",
+          "=== kind: 6 ===" in text and f"{a}/memory/M2.md: kind `durable-decision` restates its path" in text
+          and f"{a}/report/R1.md: kind `plan` contradicts its path (`unscheduled-finding`)" in text
+          and f"{a}/plan/t/a.md: kind `run-evidence` is not one of" in text and f"{a}/plan/t/b.md: status `stale`" in text
+          and f"{a}/archive/legacy/scratch/y.md: kind `archive`" in text and f"{a}/papers/p/README.md: kind `paper-study` restates" in text
+          and not any(f"{a}/{c}" in text for c in ("memory/M1.md", "plan/t/c.md", "reference/t/e.md", "archive/plan/t/old.md")), text)
+    check("drift archive-mirror: a doc outside legacy/ mirroring no live dir, once", "=== archive-mirror: 1 ===" in text and f"{a}/archive/scratch/x.md" in text, text)
+
+    data = tmp / "layout-front.json"
+    for entry, needle in (({"memory/M1.md": {"kind": "plan", "one_line": "x"}}, "contradicts its path"),
+                          ({"memory/M1.md": {"kind": "durable-decision", "one_line": "x"}}, "the path already says"),
+                          ({"plan/t/c.md": {"kind": "run-evidence", "one_line": "x"}}, "is not one of"),
+                          ({"plan/t/c.md": {"kind": "archive", "one_line": "x"}}, "is not one of"),
+                          ({"plan/t/c.md": {"one_line": "x"}}, "is not one of"),
+                          ({"plan/t/c.md": {"kind": "state", "one_line": "x", "status": "stale"}}, "status 'stale'")):
+        data.write_text(json.dumps({f"{a}/{k}": v for k, v in entry.items()}), encoding="utf-8")
+        p = tool("docs_frontmatter.py", str(data), cwd=root)
+        check(f"docs_frontmatter refuses {entry}", p.returncode != 0 and needle in p.stdout, p.stdout + p.stderr)
+    data.write_text(json.dumps({f"{a}/memory/M1.md": {"one_line": "derived kind"}, f"{a}/plan/t/c.md": {"kind": "evidence", "one_line": "written kind"}}), encoding="utf-8")
+    p = tool("docs_frontmatter.py", str(data), "--write", cwd=root)
+    m1, c = (agent / "memory" / "M1.md").read_text(encoding="utf-8"), (agent / "plan" / "t" / "c.md").read_text(encoding="utf-8")
+    check("docs_frontmatter writes no kind where the path states one, the written one in a working set",
+          p.returncode == 0 and m1.startswith("---\none_line: derived kind\n---") and c.startswith("---\nkind: evidence\n"), p.stdout + p.stderr + m1 + c)
 
 
 def docs_drift_orphan_leg(tmp: Path) -> None:
@@ -881,8 +933,9 @@ def docs_links_leg(tmp: Path) -> None:
     out, rc = links("affirm", f"docs/{PRIVATE}/plan/p.md")
     check("affirm refuses while a cited path is GONE/MOVED", rc != 0, out)
 
-    for name, front in (("done.md", "status: done, landed"), ("old.md", "kind: archive")):
-        (plan_dir / name).write_text(f"---\n{front}\n---\n\n`src/gone.c`\n", encoding="utf-8")
+    (plan_dir / "done.md").write_text("---\nstatus: done, landed\n---\n\n`src/gone.c`\n", encoding="utf-8")
+    (plan_dir.parent / "archive" / "plan").mkdir(parents=True)
+    (plan_dir.parent / "archive" / "plan" / "old.md").write_text("---\nkind: plan\n---\n\n`src/gone.c`\n", encoding="utf-8")  # archived = path, not a field
     out, _rc = links("check")
     check("default set skips a done plan and an archive", "p.md" in out and "done.md" not in out and "old.md" not in out, out)
 
@@ -1028,7 +1081,9 @@ def docs_state_leg(tmp: Path) -> None:
         "! AWAY 2026-12-04: x -- y -- z",                  # 27
     ]
     (topic / "a.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
-    (topic / "old.md").write_text("---\nkind: archive\n---\n# Old\n\n## S1 Done\nState: waiting\n", encoding="utf-8")
+    archived = topic.parents[1] / "archive" / "plan" / "topic"
+    archived.mkdir(parents=True)
+    (archived / "old.md").write_text("---\nkind: plan\n---\n# Old\n\n## S1 Done\nState: waiting\n", encoding="utf-8")
 
     g = json.loads(tool("docs_graph.py", "json", cwd=root).stdout)
     t = f"{PRIVATE}/plan/topic/a.md"
@@ -1223,7 +1278,8 @@ def docs_request_leg(tmp: Path) -> None:
 
     # --- request nodes, req: cites edges, unknown id
     (topic / "q.md").write_text("# Q\n\nCites req:77 and `req:88` here.\n\n```\nreq:99\n```\n", encoding="utf-8")
-    (topic / "old.md").write_text("---\nkind: archive\n---\n# Old\n\nreq:55\n", encoding="utf-8")
+    (topic.parents[1] / "archive" / "plan" / "topic").mkdir(parents=True, exist_ok=True)
+    (topic.parents[1] / "archive" / "plan" / "topic" / "old.md").write_text("---\nkind: plan\n---\n# Old\n\nreq:55\n", encoding="utf-8")
     g = json.loads(tool("docs_graph.py", "json", cwd=root).stdout)
     nodes = {n["id"]: n for n in g["nodes"]}
     check("graph: request nodes carry text / msg / at / state / closed_by", {k: v for k, v in nodes.items() if k.startswith("req:")} == {
@@ -1236,7 +1292,7 @@ def docs_request_leg(tmp: Path) -> None:
     p = tool("docs_graph.py", "around", "req:1", cwd=root)
     check("around a request node: kind column and the citing doc", p.stdout.splitlines()[0] == "node req:1 request" and f"1 in cites {P} L18" in p.stdout, p.stdout + p.stderr)
     (topic / "q.md").unlink()
-    (topic / "old.md").unlink()
+    (topic.parents[1] / "archive" / "plan" / "topic" / "old.md").unlink()
 
     # --- refusals: exit 2 and every file byte-identical, though the payload also holds a valid request
     good = {"a1b2c3d4.00000030": [{"text": "valid part"}]}
@@ -1343,9 +1399,12 @@ def docs_show_leg(tmp: Path) -> None:
         for t in titles:
             body += [f"## {t} Item {t}", "State: queued", ""]
         (agent / "plan" / "topic" / f"{name}.md").write_text("\n".join(body), encoding="utf-8")
-    for n in range(1, 8):
-        (agent / "report" / f"R{n}.md").write_text(f"---\nkind: unscheduled-finding\none_line: finding {n}\nstatus: live\n---\n\n# R{n} finding\n", encoding="utf-8")
-    (agent / "report" / "R0.md").write_text("---\nkind: unscheduled-finding\none_line: closed one\nstatus: stale\n---\n\n# R0\n", encoding="utf-8")  # a stale report is not state
+    for n in range(1, 8):  # kind derived from report/; R7 has an open State, the rest none yet
+        state = "State: queued\n" if n == 7 else ""
+        (agent / "report" / f"R{n}.md").write_text(f"---\none_line: finding {n}\n---\n\n## R{n} finding\n{state}", encoding="utf-8")
+    (agent / "report" / "R0.md").write_text("---\none_line: closed one\n---\n\n## R0 closed\nState: dropped 2026-12-01 fixed\n", encoding="utf-8")  # closed State: not listed
+    (agent / "archive" / "report").mkdir(parents=True)
+    (agent / "archive" / "report" / "R9.md").write_text("---\none_line: done one\n---\n\n## R9 done\n", encoding="utf-8")  # done = archived: not listed
 
     gone = "0" * 40
     ledger_rows = [
@@ -1389,14 +1448,14 @@ def docs_show_leg(tmp: Path) -> None:
         "next plan/topic/r.md#T1 T1 Item T1", "next plan/topic/r.md#T2 T2 Item T2", "next plan/topic/r.md#T3 T3 Item T3",
         "next plan/topic/q.md#Q1 Q1 Item Q1", "next plan/topic/q.md#Q2 Q2 Item Q2",
         "(+4: docs_state.py show --filter next)",
-        "report report/R7.md finding 7", "report report/R6.md finding 6", "report report/R5.md finding 5", "report report/R4.md finding 4", "report report/R3.md finding 3",
+        "report report/R7.md [queued] finding 7", "report report/R6.md finding 6", "report report/R5.md finding 5", "report report/R4.md finding 4", "report report/R3.md finding 3",
         "(+2: docs_state.py show --filter report)",
     ]
     p = tool("docs_state.py", "show", cwd=root)
     got = p.stdout.splitlines()
     worktrees = got[len(expected):]
     check("show: every group in order -- anomaly (gone sha, queued+landed, no Nodes, implementer w/o commit, unknown req:), running, review, request, held, ask, manager, away, "
-          "next (3 per plan, 8 in all, plan order by `after`), report (5 newest, stale excluded) with `(+N: ...)` lines", p.returncode == 0 and got[:len(expected)] == expected, "\n".join(got) + p.stderr)
+          "next (3 per plan, 8 in all, plan order by `after`), report (5 newest, open State or none; dropped and archived excluded) with `(+N: ...)` lines", p.returncode == 0 and got[:len(expected)] == expected, "\n".join(got) + p.stderr)
     check("show: git group lists the linked worktrees (unmerged branch, removable merged one), not the main one",
           sorted((w.split()[2], w.split()[-1]) for w in worktrees) == [("done", "removable"), ("feat", "unmerged")] and all(w.startswith("git worktree ") for w in worktrees), str(worktrees))  # git's list order is its own
     check("show: default output fits 6000 chars", len(p.stdout) <= 6000, str(len(p.stdout)))
@@ -1781,6 +1840,7 @@ def main() -> int:
         docs_move_leg(tmp)
         docs_drift_external_leg(tmp)
         docs_drift_archive_leg(tmp)
+        docs_layout_leg(tmp)
         docs_drift_orphan_leg(tmp)
         docs_links_leg(tmp)
         docs_graph_leg(tmp)

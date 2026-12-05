@@ -78,7 +78,9 @@ from _project import (
     SECTION_ID_BODY,
     SECTION_ID_END,
     STATE_LINE,
+    doc_kind,
     frontmatter,
+    is_archived,
     prose,
     read_ledger,
     state_problem,
@@ -234,7 +236,7 @@ def build(states: bool = True, code_flag: str | None = None) -> Graph:
         fields = frontmatter(text)
         lines = text.replace("\r\n", "\n").split("\n")
         title = next((ln[2:].strip() for ln in lines[:30] if ln.startswith("# ")), None)
-        g.node(doc, "doc", title=title, kind=scalar(fields, "kind"), status=scalar(fields, "status"), one_line=scalar(fields, "one_line"),
+        g.node(doc, "doc", title=title, kind=doc_kind(doc, text, scalar(fields, "kind")), status=scalar(fields, "status"), one_line=scalar(fields, "one_line"),
                bytes=sizes[doc], lines=len(text.splitlines()))
         sections = _sections(lines)
         state, away, _problems = _marks(lines, sections)  # problems: docs_drift check `state`
@@ -255,7 +257,7 @@ def build(states: bool = True, code_flag: str | None = None) -> Graph:
         body = prose(text.replace("\r\n", "\n"))
         cited = prose(text.replace("\r\n", "\n"), spans=False).split("\n")  # ids are written in backticks: only fences are examples
         for no, line in enumerate(body.split("\n"), 1):
-            if scalar(fields, "kind") != "archive":  # history: its citations neither close nor dangle (drift exempts archives the same way)
+            if not is_archived(doc):  # history: its citations neither close nor dangle (drift exempts archives the same way)
                 for n in dict.fromkeys(REQ_ID.findall(cited[no - 1])):
                     rid = f"req:{n}"
                     if rid not in g.nodes:

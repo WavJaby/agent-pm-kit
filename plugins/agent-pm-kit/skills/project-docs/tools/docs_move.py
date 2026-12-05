@@ -9,7 +9,7 @@ Move and rewrite are one operation: a hand move left `docs/model-workers-invento
 One rule for every reference, any suffix, inbound or outbound: resolve the token before the move (the way docs_drift does: relative to the citing file, then docs-relative, then root-relative); it must name an existing file or directory. Map that target and the citing file through the moves; if the token as written still resolves to the mapped target from the citing file's new place, it stays, else it is rewritten in the form it was written in (relative stays relative, docs-relative stays docs-relative, `docs/...` stays root-relative).
 => a whole tree moved together keeps every link inside it unchanged; a moved file's links out of the tree follow its new depth; a token naming nothing that exists (another repo's path, a skill's own `references/`) is never touched.
 
-Tokens: a link target `[text](path)`, or a whole backticked span `` `path/with/slash` `` (optional `#anchor` / `:line` tail). A backticked single segment (`plan`, `data/`, `doc.md`) is a word, not a citation -- rewritten only when the move renames its target's basename, since a bare basename otherwise still resolves by name. A `kind: archive` doc is a verbatim copy: only tokens whose target moves are rewritten there.
+Tokens: a link target `[text](path)`, or a whole backticked span `` `path/with/slash` `` (optional `#anchor` / `:line` tail). A backticked single segment (`plan`, `data/`, `doc.md`) is a word, not a citation -- rewritten only when the move renames its target's basename, since a bare basename otherwise still resolves by name. A doc under `docs/.agent/archive/` is a verbatim copy: only tokens whose target moves are rewritten there.
 
 A rename is riskier than a move: `PLAN.md`, `README.md` and `EVIDENCE.md` each name six or more files in a corpus, so a bare mention cannot be attributed and the move refuses unless --allow-basename-change.
 
@@ -25,7 +25,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from _project import repo_root
+from _project import is_archived, repo_root
 
 # Everything that can name a document, not only prose: a gate manifest or a script comment citing an evidence file is a reference like any other.
 SCAN = ("docs", "scripts", "CLAUDE.md", "AGENTS.md")
@@ -34,7 +34,6 @@ LINK = re.compile(r"(\]\()([^)\s]+)(\))")
 SPAN = re.compile(r"(`)([^`\n]+)(`)")
 PATH_TOKEN = re.compile(r"([A-Za-z0-9_./-]+)((?:#|:)[^`\s]*)?")
 EXTERNAL = re.compile(r"[a-z][a-z0-9+.-]*:|#|/|<")  # URL, in-page anchor, absolute path, placeholder
-ARCHIVE = re.compile(r"^kind:\s*archive\s*$", re.M)
 
 
 def _files(root: Path) -> list[Path]:
@@ -207,7 +206,7 @@ def move(root: Path, pairs: list[tuple[str, str]], *, write: bool, allow_basenam
         if text is None:
             continue
         rel = citing.relative_to(ROOT).as_posix()
-        archive = citing.suffix == ".md" and bool(ARCHIVE.search(text[:400]))
+        archive = citing.suffix == ".md" and rel.startswith("docs/") and is_archived(rel[len("docs/"):])
         new, count = _rewrite(text, posixpath.dirname(rel), posixpath.dirname(moves.after(rel)), moves, archive=archive)
         if count:
             edits[citing] = new
