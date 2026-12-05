@@ -9,14 +9,15 @@
 // t3/<hex> to its task-named branch seconds after creating it (measured 2026-12-06: created, renamed 5 s later, dispatch row 45 s after creation). Several in one
 // window (parallel calls) are all recorded: `docs_state.py show` keeps every one `in use` and derives a landing only from a sole one.
 // Rows: dispatch {t, ts, session, tool, id, thread?, task, role, nodes, model?, isolation?, worktrees?}, report {t, ts, session, id, status}. id = Agent agentId | delegate_task taskId = the id a completion names.
+// post-tool also reminds the PM (additionalContext) while `migration: incremental` is set: the dispatched task migrates the legacy docs it touches (migrationReminder).
 // No docs/.agent in the project (or no project): silent no-op. A malformed payload or result is one hookError row; the hook always exits 0.
 import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname } from "node:path";
 import { hookError } from "../lib/hook-errors.mjs";
 import { acquire, release } from "../lib/lockfile.mjs";
-import { codeCommonDir, docsPaths, gitdirTarget, projectRoot } from "../lib/paths.mjs";
-import { PM, completions, isDirectRun, readPayload, role } from "./sticky.mjs";
+import { codeCommonDir, DOCS_TABLE, docsPaths, gitdirTarget, migrationMode, projectRoot } from "../lib/paths.mjs";
+import { PM, addContext, completions, isDirectRun, readPayload, role, sticky } from "./sticky.mjs";
 
 const LOCK_WAIT_MS = 2000; // a holder keeps the ledger lock for milliseconds; 2 s rides out a slow disk, then the hook gives up waiting
 const ROLES =["implementer", "researcher", "designer", "reviewer", "tester"]; // the five worker roles (rules section Worker)
@@ -114,6 +115,16 @@ export function stopRows(p, ledgerRows, ts = new Date().toISOString()) {
   return completions(p.transcript_path).filter((c) => dispatched.has(c.id) && !known.has(key(c))).map((c) => ({ t: "report", ts, session: p.session_id ?? null, ...c }));
 }
 
+/** PM reminder after a dispatch while the project runs an incremental docs migration (`migration: incremental`, L11); "" otherwise. Static text: the legacy
+ *  list is Python's (`docs_state.py show --filter migration`), a hook must not wait on it. */
+export function migrationReminder(root, rows) {
+  if (migrationMode(root) !== "incremental") return "";
+  const nodes = rows.find((r) => r.t === "dispatch")?.nodes ?? [];
+  return `Incremental docs migration is on (docs/${DOCS_TABLE.OPT_IN}): this task migrates the legacy docs it touches. ` +
+    `If the brief does not name them, send the worker the legacy docs among its item's docs${nodes.length ? ` (${nodes.join(", ")})` : ""} and the docs it will edit, ` +
+    "from `docs_state.py show --filter migration`, with the playbook's Incremental section (setup references/handoff-retire.md) as the how.";
+}
+
 /** Rows of the ledger; a torn line is skipped. Absent file: none. */
 export function readLedger(file) {
   let text;
@@ -133,6 +144,10 @@ function main(mode) {
   if (root === null || !existsSync(docsPaths(root).privateDir)) return;
   const file = docsPaths(root).ledger;
   const rows = mode === "stop" ? stopRows(p, readLedger(file)) : withWorktrees(postToolRows(p), p, root, readLedger(file));
+  if (mode === "post-tool") {
+    const note = migrationReminder(root, rows);
+    if (note) addContext("PostToolUse", sticky("dispatch-log", PM, note));
+  }
   if (!rows.length) return;
   mkdirSync(dirname(file), { recursive: true });
   const lock = docsPaths(root).ledgerLock;

@@ -6,11 +6,12 @@ Registry: <plugin>/migrations/<version>_<slug>.py, id = file stem. Module contra
 pending(root) -> bool = cheap state probe, no writes (state, not version: a project that skipped releases gets every step it lacks, in version order); plan(root) -> list of str = dry run;
 apply(root) = does it, verifies, restores what it changed on failure and raises. root = the project dir for SCOPE project, the user's home for SCOPE global.
 Optional KIND = "script" (default) | "guided": a guided migration is a PM playbook, not a script. It has PLAYBOOK (path relative to the plugin root, must exist) instead of apply(); pending and plan work as above; the runner's `apply` mutates nothing and reports the playbook path.
+Optional OPTIONS = tuple of >= 2 one-line choices (e.g. full now / incremental / later): the notice relays them and the Manager picks one; the PM never picks for them.
 Migrations are kept indefinitely: the probe is cheap, so no deletion release and no second notice path.
 One plugin version runs for every project (no per-project pin) -> a declined migration leaves new code on old state: features that depend on one check its pending() state or a marker it writes, never the plugin version.
 
 usage: migrate.py list [--project DIR] [--record] | plan ID|--all [--project DIR] | apply ID|--all [--project DIR]
-  list: JSON array of pending migrations, version order: {id, version, scope, kind, summary, while_pending}
+  list: JSON array of pending migrations, version order: {id, version, scope, kind, summary, while_pending, options?}
     --record: also stores it for the session hooks: <state>/migrations.json projects[DIR] = {checked: plugin version, pending: [...]}, under the file's lock, atomic; any failure -> nothing written (the next session start retries)
   plan: JSON array of {id, pending, lines}: ID alone, --all = every pending one
   apply: every pending one up to ID (--all: all), version order, one at a time, each verified -> JSON {applied: [ids]}; a guided one is not run and not counted applied: {applied, guided: [{id, playbook: absolute path}]} (the PM follows the playbook, the manager approves per project);
@@ -53,6 +54,9 @@ def load():
         m.KIND = getattr(m, "KIND", "script")
         if m.KIND not in KINDS or (m.KIND == "guided") != bool(getattr(m, "PLAYBOOK", "")) or (m.KIND == "guided" and not os.path.isfile(playbook_path(m))):
             raise ValueError(f"{name}: KIND in {KINDS}; guided needs PLAYBOOK = an existing file relative to the plugin root, script takes none")
+        m.OPTIONS = getattr(m, "OPTIONS", ())
+        if not isinstance(m.OPTIONS, tuple) or not all(isinstance(o, str) and o for o in m.OPTIONS) or len(m.OPTIONS) == 1:
+            raise ValueError(f"{name}: OPTIONS = a tuple of two or more non-empty strings, or absent")
         out.append(m)
     return sorted(out, key=lambda m: (_vkey(m.VERSION), m.ID))
 
@@ -98,7 +102,8 @@ def main(argv=None):
         print(json.dumps({"error": str(e)}))
         return 2
     if a.cmd == "list":
-        found = [{"id": m.ID, "version": m.VERSION, "scope": m.SCOPE, "kind": m.KIND, "summary": m.SUMMARY, "while_pending": m.WHILE_PENDING} for m in pending(mods, project)]
+        found = [{"id": m.ID, "version": m.VERSION, "scope": m.SCOPE, "kind": m.KIND, "summary": m.SUMMARY, "while_pending": m.WHILE_PENDING,
+                  **({"options": list(m.OPTIONS)} if m.OPTIONS else {})} for m in pending(mods, project)]
         if a.record:
             record(project, found)
         print(json.dumps(found))

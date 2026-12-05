@@ -56,8 +56,8 @@ import json
 import sys
 from pathlib import Path
 
-from _project import (FRONTMATTER, KINDS, ONE_LINE_MAX_WORDS, RELATION_RESERVED as RESERVED, RELATION_TYPE, STATUSES, frontmatter, location_kind,
-                      read_doc, repo_root, write_doc)
+from _project import (FRONTMATTER, KINDS, ONE_LINE_MAX_WORDS, RELATION_RESERVED as RESERVED, RELATION_TYPE, STATUSES, frontmatter, is_own, location_kind,
+                      own_roots, read_doc, repo_root, write_doc)
 
 ROOT = repo_root()
 DOCS = ROOT / "docs"
@@ -76,8 +76,12 @@ def main() -> int:
     planned: list[tuple[Path, str, str]] = []
     problems: list[str] = []
 
+    own = own_roots(DOCS)
     for rel, fields in sorted(entries.items()):
         path = DOCS / rel
+        if is_own(rel, own):
+            problems.append(f"{rel}: the project's own docs (an own-docs root in .external-roots) are read-only")
+            continue
         if not path.is_file():
             problems.append(f"{rel}: no such document")
             continue
@@ -92,7 +96,7 @@ def main() -> int:
 
     covered = {p.relative_to(DOCS).as_posix() for p, _, _ in planned} | {r for r in entries}
     missing = sorted({p.relative_to(DOCS).as_posix() for p in DOCS.rglob("*.md")
-                      if ".uv-cache" not in p.parts} - covered)
+                      if ".uv-cache" not in p.parts and not is_own(p.relative_to(DOCS).as_posix(), own)} - covered)
     print(f"\n{len(planned)} document(s) to annotate; {len(missing)} not covered by this data:")
     for rel in missing:
         print(f"  {rel}")

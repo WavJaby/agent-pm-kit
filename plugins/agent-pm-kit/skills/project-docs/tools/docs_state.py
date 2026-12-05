@@ -6,7 +6,8 @@
 # Deps = docs_graph.py's (it builds the graph through docs_links, whose citation states parse cited symbols through the same `_lang` backends).
 """Record and show project state: manager requests, item state, commits (docs ledger).
 
-`Default: mutating` is the tool's weakest guarantee: `rec` and `adopt` write (ledger, docs); `show` never writes (its `--clean` / `--json` / `--filter` / `--plan` / `--max-chars` only change what is printed).
+`Default: mutating` is the tool's weakest guarantee: `rec` and `adopt` write (ledger, docs); `show` writes one thing only, the removal of a finished incremental migration's
+`migration:` line (group `migration` below); its `--clean` / `--json` / `--filter` / `--plan` / `--max-chars` only change what is printed.
 
 The ledger (docs/.agent/.ledger.jsonl, append-only JSONL, tracked by the docs/.agent repo) is the only home of state that no document carries: manager requests, the commit that implemented an item, the
 adoption mark. Rows: `adopt` {t, ts}; `msg` {t, key, session, ts, reqs: [req ids] | null}; `req` {t, id: "req:<n>", ts, session, msg, text, at?};
@@ -28,9 +29,11 @@ are appended in one write, then each changed doc is replaced via temp file + os.
 Output, one line per change: `+ req:<n> <key> "<text>" -> <at> closed | open @<at> | open`, `= <key> null`, `~ <node> State: <old> -> <new>`, `- <node> State: <old>`, `> <node> <sha7> landed | review <branches> | gone`,
 then `open requests: N` and a `!` line per anomaly of the touched nodes.
 
-show [--filter GROUP]... [--plan DOC] [--max-chars N] [--json] [--clean [--messages KEY...]]: the project state, derived from the graph (`State:` lines, request nodes, docs), git and the ledger; read-only.
+show [--filter GROUP]... [--plan DOC] [--max-chars N] [--json] [--clean [--messages KEY...]]: the project state, derived from the graph (`State:` lines, request nodes, docs), git and the ledger.
   One line per item `<group> <node> <detail>` (`! <text>` for an anomaly), groups in this order, nothing stored:
   `!` anomaly   contradictions: a landed commit under an open `State:` (queued, held, ask, manager) not rewritten since the landing, a recorded commit git cannot resolve, an implementer report with no commit, a dispatch with no `Nodes:` line or naming an item no doc defines, a cited unknown `req:<n>`, a `State: queued` item in a live doc that is not a live plan (no group would list it)
+  migration     `migration: incremental` in docs/.agent/.project-docs (L11): one line, the count of legacy docs left (`docs_drift.legacy_docs`, derived, never stored);
+                `--filter migration` adds a line per doc with its reason. None left -> the line is removed from .project-docs and the group says so once. Not with `--plan`.
   running       dispatch rows with no report row yet: `<item> <role> <id> <task> [model]`
   review        an item or request whose recorded commit is on an unmerged branch (merge owed): `<node> <sha7> <branches>`
   request       open manager requests (a request in review is listed there only): `req:<n> open [@<node>] "<text>"`
@@ -48,7 +51,8 @@ show [--filter GROUP]... [--plan DOC] [--max-chars N] [--json] [--clean [--messa
   Stop-hook's classifier (JS, the only one), so the caller passes their keys: `--messages $(node <plugin>/hooks/project-state.mjs pending <transcript.jsonl>)` prints the unrecorded ones (an empty list = checked, none missing);
   without `--messages` the message check is not made and the output says so.
 
-Reads: docs/.agent/.ledger.jsonl, docs/ (the graph), git of the code root
+Reads: docs/.agent/.ledger.jsonl, docs/.agent/.project-docs, docs/ (the graph), git of the code root
+Writes: rec / adopt: ledger, docs; show: only the removal of a finished `migration:` line in .project-docs
 Default: mutating
 """
 
@@ -62,7 +66,8 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from _project import LEDGER, MSG_KEY, PRIVATE, REQ_ID, STATE_LINE, code_root, dispatch_nodes, git, is_archived, ledger_lock, read_doc, read_ledger, state_problem, write_doc
+from _project import (INCREMENTAL, LEDGER, MSG_KEY, OPT_IN, PRIVATE, REQ_ID, STATE_LINE, clear_migration, code_root, dispatch_nodes, git, is_archived, ledger_lock,
+                      migration_mode, read_doc, read_ledger, state_problem, write_doc)
 from docs_graph import (UNKNOWN_REQUEST, Graph, _sections, build, close_by_landing, default_branch, git_state, landed_at, lookup, short, state_line_no,
                         state_written_at)
 from docs_links import DOCS, ROOT
@@ -380,7 +385,7 @@ def load_state(code: Path) -> tuple[Graph, dict, list[dict]]:
 
 # --- show ---------------------------------------------------------------------------------
 
-GROUPS = ("anomaly", "running", "review", "request", "held", "ask", "manager", "away", "next", "report", "git")  # print order = priority: a char-bound cut takes the tail first
+GROUPS = ("anomaly", "migration", "running", "review", "request", "held", "ask", "manager", "away", "next", "report", "git")  # print order = priority: a char-bound cut takes the tail first
 NEXT_PER_PLAN = 3  # caps below: the plan's Q2 -- every uncapped group's line is an action owed, so those are never cut by count; these three are the groups that grow without an action behind them
 CAPS = {"next": 8, "report": 5, "git": 8}  # next: in all (NEXT_PER_PLAN per plan); report: newest; git: lines
 DEFAULT_MAX_CHARS = 6000  # plan Q2: state output + context_usage --state stay under the 10,000-char hook-injection limit
@@ -537,10 +542,40 @@ def _flat(names: list[str], groups: dict[str, list[str]], hidden: dict[str, int]
     return [line for n in names for line in [*groups[n], *([f"(+{hidden[n]}: docs_state.py show --filter {n})"] if hidden[n] else [])]]
 
 
-def view(g: Graph, gs: dict, rows: list[dict], filters: tuple[str, ...] = (), max_chars: int = DEFAULT_MAX_CHARS, plan: str | None = None) -> tuple[dict[str, list[str]], dict[str, int]]:
+def migration_state() -> tuple[str | None, dict[str, str], bool]:
+    """(mode, legacy docs -> reason, cleared) of an incremental migration (L11). The one write `show` makes: `incremental` with no legacy doc left ->
+    the `migration:` line is removed from .project-docs (cleared = True, mode None). Any other mode value is returned as written, nothing counted."""
+    mode = migration_mode(DOCS)
+    if mode != INCREMENTAL:
+        return mode, {}, False
+    from docs_drift import _docs, legacy_docs  # the one definition of "legacy"; deferred like docs_graph's own import of it
+
+    legacy = legacy_docs(_docs())
+    if legacy:
+        return mode, legacy, False
+    return None, {}, clear_migration(DOCS)
+
+
+def migration_lines(state: tuple[str | None, dict[str, str], bool] | None, capped: bool) -> list[str]:
+    """The `migration` group: one line when capped (mode + count), + one `migration <doc> <reason>` line per legacy doc under `--filter migration`."""
+    mode, legacy, cleared = state or (None, {}, False)
+    if cleared:
+        return [f"migration {INCREMENTAL} done: no legacy doc left; the `migration:` line was removed from docs/{OPT_IN}"]
+    if mode is None:
+        return []
+    if mode != INCREMENTAL:
+        return [f"migration `{mode}`: not a mode (only `{INCREMENTAL}`) -- fix the `migration:` line of docs/{OPT_IN}"]
+    head = (f"migration {INCREMENTAL}: {len(legacy)} legacy doc(s) left; each task migrates the legacy docs it touches (setup handoff-retire.md, Incremental)"
+            + (" -- docs_state.py show --filter migration lists them" if capped else ""))
+    return [head] if capped else [head, *(f"migration {rel} {why}" for rel, why in legacy.items())]
+
+
+def view(g: Graph, gs: dict, rows: list[dict], filters: tuple[str, ...] = (), max_chars: int = DEFAULT_MAX_CHARS, plan: str | None = None,
+         migration: tuple[str | None, dict[str, str], bool] | None = None) -> tuple[dict[str, list[str]], dict[str, int]]:
     """`derive`, then the groups in `filters` (all when empty; named groups are uncapped) cut from the tail, last group first, until the output fits `max_chars` (0 = no bound).
-    A cut line is counted into its group's `(+N: ...)` line, never dropped silently."""
+    A cut line is counted into its group's `(+N: ...)` line, never dropped silently. `migration` = `migration_state()` (None: no group; `--plan` passes none)."""
     groups, hidden = derive(g, gs, rows, plan, capped=not filters)
+    groups["migration"] = migration_lines(migration, capped=not filters)
     names = [n for n in GROUPS if not filters or n in filters]
     groups = {n: groups[n] for n in names}
     hidden = {n: hidden[n] for n in names}
@@ -553,9 +588,10 @@ def view(g: Graph, gs: dict, rows: list[dict], filters: tuple[str, ...] = (), ma
     return groups, hidden
 
 
-def show(g: Graph, gs: dict, rows: list[dict], filters: tuple[str, ...] = (), max_chars: int = DEFAULT_MAX_CHARS, plan: str | None = None) -> list[str]:
+def show(g: Graph, gs: dict, rows: list[dict], filters: tuple[str, ...] = (), max_chars: int = DEFAULT_MAX_CHARS, plan: str | None = None,
+         migration: tuple[str | None, dict[str, str], bool] | None = None) -> list[str]:
     """The output lines of `docs_state.py show` (module docstring)."""
-    groups, hidden = view(g, gs, rows, filters, max_chars, plan)
+    groups, hidden = view(g, gs, rows, filters, max_chars, plan, migration)
     return _flat(list(groups), groups, hidden) or ["no open state"]
 
 
@@ -576,7 +612,7 @@ def main() -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("rec", help="MUTATES: record the turn's requests / State lines / commits: JSON on stdin (module description)")
     sub.add_parser("adopt", help="MUTATES: write the `adopt` row: the project enforces request recording from now on")
-    sh = sub.add_parser("show", help="read-only: the project state derived from graph, git and ledger (module description)")
+    sh = sub.add_parser("show", help="the project state derived from graph, git and ledger (module description)")
     sh.add_argument("--filter", action="append", choices=GROUPS, default=[], metavar="GROUP", help=f"only this group, uncapped; repeatable; one of {', '.join(GROUPS)}")
     sh.add_argument("--plan", metavar="DOC", help="only the items of this doc")
     sh.add_argument("--max-chars", type=int, default=DEFAULT_MAX_CHARS, help="output bound, tail cut into `(+N: ...)` lines; 0 = none")
@@ -599,11 +635,12 @@ def main() -> int:
                 plan = lookup(g, args.plan)
                 if plan is None or g.nodes[plan]["type"] != "doc":
                     raise RecError(f"--plan {args.plan!r}: not a doc of the graph")
+            migration = migration_state() if plan is None else None
             if args.json:
-                groups, hidden = view(g, gs, rows, tuple(args.filter), args.max_chars, plan)
+                groups, hidden = view(g, gs, rows, tuple(args.filter), args.max_chars, plan, migration)
                 print(json.dumps({"groups": groups, "hidden": hidden}, ensure_ascii=False, indent=1))
             else:
-                print("\n".join(show(g, gs, rows, tuple(args.filter), args.max_chars, plan)))
+                print("\n".join(show(g, gs, rows, tuple(args.filter), args.max_chars, plan, migration)))
             return 0
         if args.command == "adopt":
             print(adopt())

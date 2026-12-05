@@ -2071,6 +2071,88 @@ def docs_data_leg(tmp: Path) -> None:
     check("graph: data changed after the doc -> STALE", [e.get("state") for e in edges] == ["STALE"], str(edges))
 
 
+def incremental_migration_leg(tmp: Path) -> None:
+    """L11: `migration: incremental` in .project-docs -> `show` carries one line with the legacy docs left (derived, never stored), lists them under
+    `--filter migration`, and removes the flag line once none is left (the rest of the file byte for byte)."""
+    print("\nincremental migration: derived progress, flag removed at zero")
+    root = tmp / "incr-proj"
+    agent = root / "docs" / PRIVATE
+    for d in ("memory", "report", "plan/t"):
+        (agent / d).mkdir(parents=True)
+    new_project(root)
+    put = lambda rel, text: (agent / rel).write_text(text, encoding="utf-8")  # noqa: E731
+    put("memory/M1.md", "---\none_line: clean, kind from the path\n---\n\n# M1\n")
+    put("plan/t/README.md", "---\nkind: plan\none_line: clean working-set README\n---\n\n# t\n")
+    put("report/R1.md", "---\nkind: plan\none_line: kind contradicts the path\n---\n\n# R1\n")  # legacy 1: kind
+    put("plan/t/a.md", "# no frontmatter at all\n")                                            # legacy 2: no one_line
+    put("plan/t/b.md", "---\none_line: no kind in a working set\n---\n\n# b\n")                # legacy 3: no kind
+    opt = agent / ".project-docs"
+    opt.write_bytes(b"owner: pm-a\r\nplan/ pm-a\r\nmigration: incremental\r\n")
+
+    def migration_lines(*extra: str) -> list[str]:
+        p = tool("docs_state.py", "show", *extra, cwd=root)
+        return [line for line in (p.stdout + p.stderr).splitlines() if line.startswith("migration")]
+
+    head = migration_lines()
+    check("show: one line naming the mode and the 3 legacy docs left",
+          len(head) == 1 and head[0].startswith("migration incremental: 3 legacy doc(s) left") and "--filter migration" in head[0], str(head))
+    listed = migration_lines("--filter", "migration")
+    check("show --filter migration: one line per legacy doc with its reason",
+          len(listed) == 4 and f"migration {PRIVATE}/report/R1.md kind `plan` contradicts its path (`unscheduled-finding`)" in listed
+          and f"migration {PRIVATE}/plan/t/a.md no `one_line`" in listed and f"migration {PRIVATE}/plan/t/b.md no `kind` (its path states none)" in listed, str(listed))
+    check("show leaves the flag while legacy docs remain", opt.read_bytes().endswith(b"migration: incremental\r\n"))
+    put("report/R1.md", "---\none_line: kind dropped\n---\n\n# R1\n")
+    put("plan/t/a.md", "---\nkind: state\none_line: migrated in its task\n---\n\n# a\n")
+    put("plan/t/b.md", "---\nkind: evidence\none_line: migrated in its task\n---\n\n# b\n")
+    done = migration_lines()
+    check("show at zero: says the migration is done and removes the flag line, the rest kept byte for byte",
+          done == [f"migration incremental done: no legacy doc left; the `migration:` line was removed from docs/{PRIVATE}/.project-docs"]
+          and opt.read_bytes() == b"owner: pm-a\r\nplan/ pm-a\r\n", f"{done} {opt.read_bytes()!r}")
+    check("show without the flag: no migration line", migration_lines() == [])
+
+
+def own_docs_leg(tmp: Path) -> None:
+    """L12: an `.external-roots` line inside docs/ declares the project's own docs read-only: drift neither walks nor judges them, they stay citable
+    (relative link and root-relative name), the move and frontmatter tools refuse them; a line inside docs/.agent is a finding."""
+    print("\nown docs: declared read-only via .external-roots")
+    root = tmp / "own-proj"
+    plan = root / "docs" / PRIVATE / "plan" / "t"
+    site = root / "docs" / "site"
+    plan.mkdir(parents=True)
+    site.mkdir(parents=True)
+    new_project(root)
+    # Human-written: a private kind in public docs/ (visibility), a dangling link, a repeated id, no README (uncovered), nothing cites other.md (orphan).
+    (site / "guide.md").write_text("---\nkind: plan\n---\n\n# Guide\n\n[gone](nowhere.md)\n\n## S1 one\n\n## S1 again\n", encoding="utf-8")
+    (site / "other.md").write_text("# Other\n", encoding="utf-8")
+    (plan / "README.md").write_text("---\nkind: plan\none_line: set\n---\n\n# t\n\n[a](a.md)\n", encoding="utf-8")
+    (plan / "a.md").write_text("---\nkind: plan\none_line: cites the own docs\n---\n\n# A\n\nSee [guide](../../../site/guide.md) and `other.md`.\n", encoding="utf-8")
+    only = [a for c in ("dangling", "orphan", "uncovered", "visibility", "duplicate-id", "kind", "graph") for a in ("--only", c)]
+
+    def drift() -> str:
+        p = tool("docs_drift.py", *only, cwd=root)
+        return p.stdout + p.stderr
+
+    bare = drift()
+    check("undeclared, the human docs are judged like ours (control)",
+          "site/guide.md: links to `nowhere.md`" in bare and "site/guide.md: kind `plan` outside" in bare and "site/guide.md: section id `S1`" in bare
+          and "site/other.md" in bare, bare)
+    (root / "docs" / PRIVATE / ".external-roots").write_text("# the project's own docs site\ndocs/site\n", encoding="utf-8")
+    declared = drift()
+    check("declared: no finding about the own docs, the checks still ran", "=== dangling:" in declared and "site/" not in declared, declared)
+    check("declared: a relative link and a root-relative name into them still resolve",
+          "links to `../../../site/guide.md`" not in declared and "`other.md`" not in declared, declared)
+    (root / "docs" / PRIVATE / ".external-roots").write_text("docs/site\ndocs/.agent/plan\n", encoding="utf-8")
+    inside = drift()
+    check("a root at or inside docs/.agent is a finding, not an own-docs root", "external root `docs/.agent/plan` is inside docs/.agent" in inside, inside)
+    p = tool("docs_move.py", f"{PRIVATE}/plan/t/a.md", "site/a.md", cwd=root)
+    check("docs_move refuses a move into the own docs", p.returncode != 0 and "read-only" in p.stdout + p.stderr and (plan / "a.md").is_file(), p.stdout + p.stderr)
+    data = tmp / "own-front.json"
+    data.write_text(json.dumps({"site/guide.md": {"one_line": "x"}}), encoding="utf-8")
+    p = tool("docs_frontmatter.py", str(data), "--write", cwd=root)
+    check("docs_frontmatter refuses an own doc and leaves it as written",
+          p.returncode != 0 and "read-only" in p.stdout and (site / "guide.md").read_text(encoding="utf-8").startswith("---\nkind: plan\n---"), p.stdout + p.stderr)
+
+
 def generated_stale_leg(tmp: Path) -> None:
     """Drift `generated-stale`: one stale + one fresh index block, one stale + one fresh data block, one refused data block, archive exempt."""
     print("\ndocs_drift: generated-stale")
@@ -2341,6 +2423,8 @@ def main() -> int:
         docs_readme_leg(tmp)
         docs_data_leg(tmp)
         generated_stale_leg(tmp)
+        incremental_migration_leg(tmp)
+        own_docs_leg(tmp)
 
         print("\nthe instruction file's flags")
         # Two ways to name a flag that no tool has, and only one of them is drift: the entry

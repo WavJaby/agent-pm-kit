@@ -55,12 +55,15 @@ from _project import (
     SECTION_ID_BODY,
     SECTION_ID_END,
     doc_kind,
+    external_root_entries,
     frontmatter,
     git,
     is_archived,
+    is_own,
     is_private,
     is_unmanaged,
     location_kind,
+    own_roots,
     package_root,
     private_refs,
     repo_root,
@@ -125,8 +128,10 @@ def _walk(root: Path, suffixes: tuple[str, ...] | None = None) -> tuple[list[Pat
 
 
 def _docs() -> list[Path]:
-    """Managed markdown only: `papers/<paper>/source/` is the fetched e-print verbatim (authors' template READMEs etc.), not ours to index or link."""
-    return [p for p in _walk(DOCS, (".md",))[0] if not _is_paper_source(p)]
+    """Managed markdown only: `papers/<paper>/source/` is the fetched e-print verbatim (authors' template READMEs etc.), not ours to index or link;
+    a declared own-docs root (`_project.own_roots`) is the project's own system: outside the corpus, cited like any external root."""
+    own = own_roots(DOCS)
+    return [p for p in _walk(DOCS, (".md",))[0] if not _is_paper_source(p) and not is_own(p.relative_to(DOCS).as_posix(), own)]
 
 
 def _is_paper_source(path: Path) -> bool:
@@ -294,11 +299,7 @@ def _external_roots(flags: list[str]) -> list[tuple[str, Path]]:
     entry is from the project root; an absolute one (drive or UNC) replaces it, as pathlib joins do.
     Declared, not derived: the names are in the text, the places they name are not.
     """
-    written = []
-    if EXTERNAL_ROOTS.is_file():
-        written += [line.strip() for line in _text(EXTERNAL_ROOTS).splitlines()
-                    if line.strip() and not line.lstrip().startswith("#")]
-    return [(entry, ROOT / entry) for entry in [*written, *flags]]
+    return [(entry, ROOT / entry) for entry in [*external_root_entries(DOCS), *flags]]
 
 
 def check_dangling(paths: list[Path], external: list[tuple[str, Path]]) -> list[str]:
@@ -319,14 +320,24 @@ def check_dangling(paths: list[Path], external: list[tuple[str, Path]]) -> list[
     basenames = {Path(d).name for d in docs}
     out = []
     roots = []
+    private = (DOCS / PRIVATE).resolve()
     for written, root in external:
-        if root.is_dir():
-            roots.append(root)
-        else:
+        if not root.is_dir():
             out.append(f"external root `{written}` is not a directory -- names that resolve only under it are dangling")
+        elif root.resolve() == private or private in root.resolve().parents:
+            out.append(f"external root `{written}` is inside docs/{PRIVATE} -- the corpus is never its own external root; drop the line")
+        else:
+            roots.append(root)
+    own = own_roots(DOCS)
 
-    def outside(name: str) -> bool:
-        return any((root / name).is_file() for root in roots)
+    def outside(name: str, here: str = "") -> bool:
+        """Under an external root, root-relative; or (own-docs roots) a relative link from `here` landing on a file of one."""
+        if any((root / name).is_file() for root in roots):
+            return True
+        if not own:
+            return False
+        cand = posixpath.normpath(posixpath.join(posixpath.dirname(here), name))
+        return is_own(cand, own) and (DOCS / cand).is_file()
 
     # `CLAUDE.md` and `AGENTS.md` are scanned too, and they earn it: the corpus split
     # `PROJECT_MEMORY.md` and `REPORT.md` into `memory/` and `report/`, and **eight** references
@@ -341,7 +352,7 @@ def check_dangling(paths: list[Path], external: list[tuple[str, Path]]) -> list[
         label = here or path.relative_to(ROOT).as_posix()
         text = _text(path)
         for name in sorted(set(MD_HREF.findall(text))):
-            if _resolve(here, name, docs) is None and not (ROOT / name).exists() and not outside(name):
+            if _resolve(here, name, docs) is None and not (ROOT / name).exists() and not outside(name, here):
                 out.append(f"{label}: links to `{name}`, which does not exist")
         for name in sorted(set(MD_MENTION.findall(text))):
             if (ROOT / name).exists():
@@ -350,7 +361,7 @@ def check_dangling(paths: list[Path], external: list[tuple[str, Path]]) -> list[
             # one. Skipping those was how `docs/model-workers-inventory.md` -- named by
             # forcing-stream-extraction and absent from the tree -- read as no finding at all.
             if "/" in name:
-                if _resolve(here, name, docs) is None and not outside(name):
+                if _resolve(here, name, docs) is None and not outside(name, here):
                     out.append(f"{label}: names `{name}`, which does not exist")
             elif name not in basenames and not outside(name):
                 out.append(f"{label}: names `{name}`, and no file of that name exists anywhere")
@@ -658,6 +669,27 @@ def check_archive_mirror(paths: list[Path]) -> list[str]:
         if len(rest) > 1 and rest[0] not in LIVE_TOPS or len(rest) == 1 and rest[0] != "README.md":
             out.append(f"{rel}: mirrors no live dir ({', '.join(LIVE_TOPS)}) -- `{LEGACY}/` holds older layouts")
     return out
+
+
+def legacy_docs(paths: list[Path]) -> dict[str, str]:
+    """Docs still in an older layout -> the first reason: the progress of an incremental migration (`migration: incremental`, L11), derived, never stored.
+    Layout = the `kind` and `archive-mirror` findings, plus frontmatter: a live private doc with no `one_line`, or no `kind` where its path states none
+    (the fields docs_frontmatter.py requires). Archive docs need no frontmatter (history); public and own-docs docs are not ours to lay out."""
+    out: dict[str, str] = {}
+    for line in [*check_kind(paths), *check_archive_mirror(paths)]:
+        rel, _, why = line.partition(": ")
+        out.setdefault(rel, why)
+    for path in paths:
+        rel = path.relative_to(DOCS).as_posix()
+        if rel in out or not is_private(rel) or is_unmanaged(rel) or is_archived(rel):
+            continue
+        text = _text(path)
+        fields = frontmatter(text)
+        if not str(fields.get("one_line") or "").strip():
+            out[rel] = "no `one_line`"
+        elif not location_kind(rel, text) and not str(fields.get("kind") or "").strip():
+            out[rel] = "no `kind` (its path states none)"
+    return dict(sorted(out.items()))
 
 
 DATA_TABLE_SHARE = 0.5

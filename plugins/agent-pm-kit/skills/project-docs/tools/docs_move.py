@@ -11,7 +11,8 @@ One rule for every reference, any suffix, inbound or outbound: resolve the token
 
 Tokens: a link target `[text](path)`, or a whole backticked span `` `path/with/slash` `` (optional `#anchor` / `:line` tail). A backticked single segment (`plan`, `data/`, `doc.md`) is a word, not a citation -- rewritten only when the move renames its target's basename, since a bare basename otherwise still resolves by name. A doc under `docs/.agent/archive/` is a verbatim copy: only tokens whose target moves are rewritten there.
 
-Rewritten: .md / .json under docs/ and the root CLAUDE.md / AGENTS.md (`rewritable`). A match anywhere else scanned (scripts/, code, .txt) is listed for a hand check, never rewritten. Line endings are kept per file.
+Rewritten: .md / .json under docs/ and the root CLAUDE.md / AGENTS.md (`rewritable`). A match anywhere else scanned (scripts/, code, .txt, the project's own docs) is listed for a hand check, never rewritten.
+Own docs (`_project.own_roots`, declared in docs/.agent/.external-roots) are read-only: a pair moving into or out of one is refused. Line endings are kept per file.
 
 Pairs: `OLD:NEW` in one argument, or `OLD NEW` as two (Git Bash rewrites a colon pair of paths into a `;` list).
 
@@ -34,7 +35,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from _project import ARCHIVE, INDEX_BEGIN, LEDGER, PRIVATE, is_archived, ledger_lock, read_doc, read_ledger, repo_root, write_doc
+from _project import ARCHIVE, EXTERNAL_ROOTS, INDEX_BEGIN, LEDGER, PRIVATE, is_archived, is_own, ledger_lock, own_roots, read_doc, read_ledger, repo_root, write_doc
 
 # Everything that can name a document is scanned: a script naming an evidence file is a reference too, listed for a hand check (`rewritable`).
 INSTRUCTION_FILES = ("CLAUDE.md", "AGENTS.md")
@@ -300,7 +301,10 @@ def move(root: Path, pairs: list[tuple[str, str]], *, write: bool, allow_basenam
     Invalid pair -> SystemExit before anything changes. Pairs are applied as one move (each token resolved once against the whole mapping). The one mover:
     docs migrations import this, never a second copy."""
     ROOT, DOCS = root, root / "docs"
+    own = own_roots(DOCS)
     for old, new in pairs:
+        if is_own(old, own) or is_own(new, own):
+            raise SystemExit(f"'{old}:{new}': the project's own docs (an own-docs root in docs/{EXTERNAL_ROOTS}) are read-only: no move into or out of them")
         if not (DOCS / old).exists():
             raise SystemExit(f"docs/{old} does not exist")
         if (DOCS / new).exists():
@@ -331,7 +335,7 @@ def move(root: Path, pairs: list[tuple[str, str]], *, write: bool, allow_basenam
         new, count = _rewrite(found[0], posixpath.dirname(rel), posixpath.dirname(moves.after(rel)), moves, archive=archive)
         if not count:
             continue
-        if rewritable(rel):
+        if rewritable(rel) and not (rel.startswith("docs/") and is_own(rel[len("docs/"):], own)):  # own docs: listed, never rewritten
             edits[citing] = (new, found[1])
             total += count
             say(f"  {rel}: {count} reference(s)")
