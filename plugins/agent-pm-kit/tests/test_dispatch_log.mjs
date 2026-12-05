@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { spawn } from "node:child_process";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { completions, inputRecords } from "../hooks/sticky.mjs";
@@ -260,4 +261,46 @@ test("completions: a native notification and a T3 relay absorbed mid-turn (queue
     { id: "a9f28e62ea933a593", status: "completed" },
     { id: "node:delegated-task:command%3Amcp%3Ae0fc07f0-0c0f-4919-a44a-7b6cb8ae03ed%3Adelegate-task%3A81ab6954-fe49-4b4e-9349-52e7dac2ec1e", status: "completed" },
   ]);
+}));
+
+// Ledger lock (lib/lockfile.mjs, the protocol of _paths.locked): the hook waits <= 2 s for docs/.agent/.ledger.lock, then appends anyway.
+const dispatchInput = (h, p) => {
+  const base = payload("payload-post-tool-agent-background-1.json");
+  return { ...base, tool_input: { ...base.tool_input, prompt: "Role: reviewer\nTask: locked\nNodes: A1\n\nbody" }, cwd: p.proj };
+};
+const lockOf = (p) => path.join(p.proj, "docs", ".agent", ".ledger.lock");
+const timed = (f) => { const t = Date.now(); const r = f(); return { ...r, ms: Date.now() - t }; };
+
+test("dispatch-log: a held ledger lock -> the hook waits and its row lands after the release; the lock is gone afterwards", () => withHome((h) => {
+  const p = project(h);
+  fs.writeFileSync(lockOf(p), "");
+  const holder = spawn(process.execPath, ["-e", `setTimeout(() => require("node:fs").rmSync(${JSON.stringify(lockOf(p))}), 700)`], { stdio: "ignore" });
+  const r = timed(() => h.run(hook("dispatch-log.mjs"), ["post-tool"], { input: dispatchInput(h, p) }));
+  holder.kill();
+  assert.equal(r.rc, 0);
+  assert.ok(r.ms >= 600, `hook returned after ${r.ms} ms, before the holder released`);
+  assert.deepEqual(p.ledger().map((x) => x.t), ["dispatch"]);
+  assert.equal(fs.existsSync(lockOf(p)), false);
+}));
+
+test("dispatch-log: a ledger lock held past 2 s -> the row is appended anyway after the wait, the foreign lock stays", () => withHome((h) => {
+  const p = project(h);
+  fs.writeFileSync(lockOf(p), "");
+  const r = timed(() => h.run(hook("dispatch-log.mjs"), ["post-tool"], { input: dispatchInput(h, p) }));
+  assert.equal(r.rc, 0);
+  assert.ok(r.ms >= 1900, `hook gave up after ${r.ms} ms`);
+  assert.deepEqual(p.ledger().map((x) => x.t), ["dispatch"]);
+  assert.equal(fs.existsSync(lockOf(p)), true);
+}));
+
+test("dispatch-log: a stale ledger lock (older than LOCK_STALE_MS) is reclaimed at once and removed after the append", () => withHome((h) => {
+  const p = project(h);
+  fs.writeFileSync(lockOf(p), "");
+  const old = new Date(Date.now() - 10 * 60_000);
+  fs.utimesSync(lockOf(p), old, old);
+  const r = timed(() => h.run(hook("dispatch-log.mjs"), ["post-tool"], { input: dispatchInput(h, p) }));
+  assert.equal(r.rc, 0);
+  assert.ok(r.ms < 1500, `hook waited ${r.ms} ms on a stale lock`);
+  assert.deepEqual(p.ledger().map((x) => x.t), ["dispatch"]);
+  assert.equal(fs.existsSync(lockOf(p)), false);
 }));

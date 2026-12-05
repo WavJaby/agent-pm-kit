@@ -47,6 +47,20 @@ class Parity(unittest.TestCase):
             self.assertEqual(node_paths(d), python_paths(d))
             self.assertEqual(node_paths(d)[1], d)
 
+    def test_lock_protocol_equal(self):
+        # lib/lockfile.mjs and _paths.locked are one exclusive-create protocol: same file mode, poll interval, stale age (test_paths_equal) and the ledger lock path of both runtimes
+        url = "file:///" + os.path.join(ROOT, "lib", "lockfile.mjs").replace("\\", "/").lstrip("/")
+        node = run([shutil.which("node"), "--input-type=module", "-e", f"import * as l from {json.dumps(url)}; console.log(JSON.stringify([l.LOCK_MODE, l.LOCK_POLL_MS]))"], ROOT)
+        sys.path.insert(0, SCRIPTS)
+        import _paths
+        self.assertEqual(node, [_paths.LOCK_MODE, round(_paths.LOCK_POLL_S * 1000)])
+        with tempfile.TemporaryDirectory() as d:  # the file _paths.locked creates carries that mode (POSIX; Windows reports no group/other bits)
+            lock = os.path.join(d, "x.lock")
+            with _paths.locked(os.path.join(d, "x"), lock=lock):
+                if os.name == "posix":
+                    self.assertEqual(os.stat(lock).st_mode & 0o777 & ~_paths.LOCK_MODE, 0)  # no bit beyond LOCK_MODE (the umask may drop some)
+            self.assertFalse(os.path.exists(lock))
+
     def test_config_dirs_equal(self):
         with tempfile.TemporaryDirectory() as d:
             for sub in (".claude", ".claude-x", os.path.join("elsewhere", ".claude-y"), os.path.join(".agent-pm-kit")):
@@ -342,7 +356,7 @@ class DocsLayout(unittest.TestCase):
     """docs layout: lib/paths.mjs (DOCS_TABLE, projectRoot) and _project.py hold one table and one root walk; both root finders agree on one fixture tree."""
     TOOLS = os.path.join(ROOT, "skills", "project-docs", "tools")
     # _project.py's docs-layout names; lib/paths.mjs DOCS_TABLE must have exactly these keys
-    NAMES = {"PRIVATE", "PUBLIC_KINDS", "PLAN", "NOTES", "NOTES_INDEX", "NOTES_HASHES", "PAPERS", "OPT_IN", "DRIFT_STATE", "INDEX", "EXTERNAL_ROOTS", "DENYLIST", "LEDGER", "CODE_ROOT", "UNMANAGED", "ROOT_MARKERS"}
+    NAMES = {"PRIVATE", "PUBLIC_KINDS", "PLAN", "NOTES", "NOTES_INDEX", "NOTES_HASHES", "PAPERS", "OPT_IN", "DRIFT_STATE", "INDEX", "EXTERNAL_ROOTS", "DENYLIST", "LEDGER", "LEDGER_LOCK", "CODE_ROOT", "UNMANAGED", "ROOT_MARKERS"}
 
     @staticmethod
     def node(expr):

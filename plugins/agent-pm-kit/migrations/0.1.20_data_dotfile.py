@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 """0.1.20: the project ledger leaves data/ for a dotfile beside the other machine state: docs/.agent/data/ledger.jsonl -> docs/.agent/.ledger.jsonl.
 
-Tracked from then on: docs/.agent/.gitignore loses its `data/` line and ignores `.ledger.lock` (docs_state.py LOCK). The retired lock data/.ledger.lock is removed (the new one is created on demand). data/ is removed only when empty; other files there become tracked (move them out first).
+Tracked from then on: docs/.agent/.gitignore loses its `data/` line and ignores `.ledger.lock` (_project.py LEDGER_LOCK). The retired lock data/.ledger.lock is removed (the new one is created on demand). data/ is removed only when empty; other files there become tracked (move them out first).
 Sorts before 0.1.20_handoff_retire ("data_dotfile" < "handoff_retire"): that probe reads the ledger at LEDGER, so the move must come first.
 pending: the old ledger or old lock exists, or the ignore file lists `data/` or lacks `.ledger.lock`. plan: the steps; both ledgers present -> refuse.
 apply: both present -> refuse, nothing changed. Else move the ledger, remove the old lock, rewrite the ignore file, remove data/ when empty, verify (bytes equal, old files gone, ledger not ignored, lock ignored); any failure -> everything restored, raise.
@@ -22,7 +22,7 @@ OLD_LOCK = f"{PRIVATE}/data/.ledger.lock"  # the retired lock: content-free, doc
 DATA = f"{PRIVATE}/data"
 IGNORE = f"{PRIVATE}/.gitignore"  # written by 0.1.18_docs_private (PRIVATE_IGNORE)
 OLD_IGNORE_LINE = "data/"
-LOCK_IGNORE_LINE = ".ledger.lock"  # basename of docs_state.py LOCK, beside LEDGER
+LOCK_IGNORE_LINE = ".ledger.lock"  # basename of _project.py LEDGER_LOCK, beside LEDGER
 
 
 def _lines(docs):

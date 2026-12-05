@@ -2,11 +2,12 @@
 // Migration notice, split so no hook waits on Python: bootstrap starts `tools/migrate.py list --record` detached when a project's record is older than the installed version;
 // the runner writes <state>/migrations.json {projects: {<project root>: {checked: version, pending: [{id, scope, summary, while_pending}]}}} (failure -> nothing, next start retries);
 // the PM's next hook that adds context (bootstrap at a later start, pace on UserPromptSubmit) delivers it once per project per version and marks it {delivered: version}.
-// Lock: <file>.lock created exclusively, the protocol of _paths.locked (the runner's side); a hook never waits on it: held -> no delivery this time, the next hook tries again.
+// Lock: <file>.lock, lib/lockfile.mjs = the protocol of _paths.locked (the runner's side); a hook never waits on it: held -> no delivery this time, the next hook tries again.
 import fs from "node:fs";
 import path from "node:path";
 import { startDetached } from "./detach.mjs";
-import { LOCK_STALE_MS, projectRoot } from "./paths.mjs";
+import { acquire, release } from "./lockfile.mjs";
+import { projectRoot } from "./paths.mjs";
 import { toolArgv } from "./run-tool.mjs";
 
 const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch { return {}; } };
@@ -37,12 +38,7 @@ export function deliverNotice(state, root, cwd) {
   const peek = readJson(file).projects?.[project];
   if (peek?.checked !== installed || peek.delivered === installed || !peek.pending?.length) return ""; // the common path takes no lock
   const lock = file + ".lock";
-  try {
-    fs.closeSync(fs.openSync(lock, "wx"));
-  } catch {
-    try { if (Date.now() - fs.statSync(lock).mtimeMs > LOCK_STALE_MS) fs.rmSync(lock, { force: true }); } catch { }
-    return "";
-  }
+  if (!acquire(lock)) return "";
   let list;
   try {
     const rec = readJson(file);
@@ -54,7 +50,7 @@ export function deliverNotice(state, root, cwd) {
     fs.writeFileSync(tmp, JSON.stringify(rec, null, 2) + "\n");
     try { fs.renameSync(tmp, file); } catch (e) { fs.rmSync(tmp, { force: true }); throw e; }
   } finally {
-    fs.rmSync(lock, { force: true });
+    release(lock);
   }
   const script = path.join(root, "tools", "migrate.py");
   const cmd = (verb, id) => `\`uv run --no-project --quiet "${script}" ${verb} ${id} --project "${project}"\``;

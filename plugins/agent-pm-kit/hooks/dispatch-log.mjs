@@ -8,10 +8,12 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { hookError } from "../lib/hook-errors.mjs";
+import { acquire, release } from "../lib/lockfile.mjs";
 import { docsPaths, projectRoot } from "../lib/paths.mjs";
 import { PM, completions, isDirectRun, readPayload, role } from "./sticky.mjs";
 
-const ROLES = ["implementer", "researcher", "designer", "reviewer", "tester"]; // the five worker roles (rules section Worker)
+const LOCK_WAIT_MS = 2000; // a holder keeps the ledger lock for milliseconds; 2 s rides out a slow disk, then the hook gives up waiting
+const ROLES =["implementer", "researcher", "designer", "reviewer", "tester"]; // the five worker roles (rules section Worker)
 const ROLE_LINE = new RegExp(`^Role: (${ROLES.join("|")})[ \\t\\r]*$`, "m");
 const TASK_LINE = /^Task:[ \t]*(.*)$/m;
 export const NODES_LINE = /^Nodes:[ \t]*(.*)$/m; // = _project.NODES_LINE; tests/test_parity.py holds them equal
@@ -79,7 +81,13 @@ function main(mode) {
   const rows = mode === "stop" ? stopRows(p, readLedger(file)) : postToolRows(p);
   if (!rows.length) return;
   mkdirSync(dirname(file), { recursive: true });
-  appendFileSync(file, rows.map((r) => `${JSON.stringify(r)}\n`).join("")); // one write: O_APPEND keeps concurrent rows whole
+  const lock = docsPaths(root).ledgerLock;
+  const held = acquire(lock, LOCK_WAIT_MS); // not acquired in time: append anyway (a hook must never hang a session; the row can then race a ledger rewrite, rarer than losing the row)
+  try {
+    appendFileSync(file, rows.map((r) => `${JSON.stringify(r)}\n`).join("")); // one write: O_APPEND keeps concurrent rows whole
+  } finally {
+    if (held) release(lock);
+  }
 }
 
 if (isDirectRun(import.meta.url)) {

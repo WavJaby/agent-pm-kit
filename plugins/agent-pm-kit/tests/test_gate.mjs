@@ -15,7 +15,7 @@ const HAS_UV = spawnSync("uv", ["--version"]).status === 0;
 function copyPlugin(dest) {
   fs.cpSync(PLUGIN, dest, {
     recursive: true,
-    filter: (src) => !/(^|[\\/])(__pycache__|\.ruff_cache|delegation-orchestrator)([\\/]|$)/.test(src),
+    filter: (src) => !/(^|[\\/])(__pycache__|\.ruff_cache)([\\/]|$)/.test(src),
   });
 }
 
