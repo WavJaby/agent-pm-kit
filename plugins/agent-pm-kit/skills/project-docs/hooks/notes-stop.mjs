@@ -33,9 +33,9 @@ const DRIFT_PY = join(TOOLS, "docs_drift.py");
 
 // `stale-symbol` is deliberately absent: it is a list to read, not a number to drive to zero
 // (a large residue is structural -- telemetry keys, third-party APIs, dynamic attributes), and
-// it is the only check that loads griffe, which is 2.5s against 0.95s for these seven.
+// it is the only check that loads griffe, which is 2.5s against 0.95s for these eight.
 const DRIFT_CHECKS = ["dangling", "orphan", "uncovered", "paper-source", "duplicate-id",
-                      "stale-date", "index-vs-file"];
+                      "stale-date", "index-vs-file", "generated-stale"];
 
 // Project root and its markers: lib/paths.mjs (projectRoot, DOCS_TABLE.ROOT_MARKERS), the same walk as _project.repo_root.
 
@@ -332,8 +332,7 @@ function notesCheck(root, ev, ctx) {
 // `uncovered` also count a gate manifest or a script as a referrer, so a reference deleted
 // *only* from `scripts/` is not noticed until the next document edit. Walking every project's
 // `scripts/` on every Stop is the wrong trade for that; `docs_drift.py` run by hand is exact.
-// readmes (optional out-param): every docs/**/README.md seen, for regenerateIndexes.
-function docsFingerprint(root, readmes = []) {
+function docsFingerprint(root) {
   const parts = [];
   const stack = [docsPaths(root).docs];
   while (stack.length) {
@@ -351,7 +350,6 @@ function docsFingerprint(root, readmes = []) {
       } else if (e.name.endsWith(".md")) {
         const s = statSync(p);
         parts.push(`${p}:${s.size}:${s.mtimeMs}`);
-        if (e.name === "README.md") readmes.push(p);
       }
     }
   }
@@ -371,20 +369,6 @@ function parseFindings(out) {
     .split("\n")
     .map((l) => l.trimEnd())
     .filter((l) => l.trim() && !/^===/.test(l) && !/Read-only: nothing was changed\.$/.test(l));
-}
-
-// Same marker as docs_readme.py BEGIN: a README that carries it opted into a generated listing.
-const INDEX_BEGIN = "<!-- index:begin -->";
-const README_PY = join(TOOLS, "docs_readme.py");
-
-// A stale generated listing needs no judgment, so it is fixed here instead of blocking the turn to ask for `docs_readme.py --write`.
-// Only when a README carries the marker: docs_readme writes nothing else, and an unmarked corpus pays no uv start. -> the README paths rewritten.
-function regenerateIndexes(root, readmes) {
-  if (!readmes.some((p) => { try { return readFileSync(p, "utf8").includes(INDEX_BEGIN); } catch { return false; } })) return [];
-  const r = runTool(README_PY, ["--write"], { cwd: root, encoding: "utf8", timeout: 120000 });
-  if (r.status !== 0) return [];
-  // plan lines: "  <docs-relative path>   N row(s)", printed before the write
-  return `${r.stdout || ""}`.split("\n").map((l) => l.match(/^ {2}(\S+README\.md|README\.md)\s+\d+ row/)?.[1]).filter(Boolean);
 }
 
 // Opt-in marker: the drift half runs only where `docs/.agent/.project-docs` exists. The hook never writes it (the manager's decision, made by
@@ -423,8 +407,7 @@ function offerOptIn(root, ev) {
 function driftCheck(root, ev, ctx) {
   if (!existsSync(docsPaths(root).docs)) return undefined;
   if (!existsSync(docsPaths(root).optIn)) return offerOptIn(root, ev);
-  const readmes = [];
-  let fingerprint = docsFingerprint(root, readmes);
+  const fingerprint = docsFingerprint(root);
   if (!fingerprint) return undefined;
 
   const statePath = docsPaths(root, ctx.prefix).driftState;
@@ -436,10 +419,7 @@ function driftCheck(root, ev, ctx) {
   }
   if (state.fingerprint === fingerprint) return undefined;
 
-  const regenerated = regenerateIndexes(root, readmes);
-  if (regenerated.length) fingerprint = docsFingerprint(root); // the rewrite moved mtimes: store the corpus as it now stands
-  const rewrote = regenerated.length ? say(`project-docs: regenerated the index of ${regenerated.map((p) => `docs/${p}`).join(", ")} (docs_readme.py; re-read before editing).`) : undefined;
-
+  // Generated blocks (index:, data:) are never written here: drift `generated-stale` reports them, the agent runs the tool's --write.
   const r = runTool(DRIFT_PY, DRIFT_CHECKS.flatMap((c) => ["--only", c]), {
     cwd: root,
     encoding: "utf8",
@@ -447,7 +427,7 @@ function driftCheck(root, ev, ctx) {
   });
   // A check that cannot run reports nothing and must not be mistaken for a clean corpus, but
   // it also must not trap the turn. Leave the fingerprint alone so the next Stop retries.
-  if (r.status !== 0) return rewrote;
+  if (r.status !== 0) return undefined;
   const findings = parseFindings(`${r.stdout || ""}`);
 
   // **The baseline is what makes this a hook rather than a gate.** A project adopting the skill
@@ -471,7 +451,7 @@ function driftCheck(root, ev, ctx) {
   const warned = theirs.length
     ? say(`project-docs: ${theirs.length} new drift finding(s) in areas another session owns (docs/${DOCS_TABLE.OPT_IN}); not blocking, tell their owner.\n\n${theirs.join("\n")}`)
     : undefined;
-  if (!mine.length) return warned ?? rewrote;
+  if (!mine.length) return warned;
   const report = mine.join("\n");
   const n = mine.length;
   return blockOnce(root, report,

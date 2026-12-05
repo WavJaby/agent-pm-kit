@@ -1693,6 +1693,41 @@ def docs_data_leg(tmp: Path) -> None:
     check("graph: data changed after the doc -> STALE", [e.get("state") for e in edges] == ["STALE"], str(edges))
 
 
+def generated_stale_leg(tmp: Path) -> None:
+    """Drift `generated-stale`: one stale + one fresh index block, one stale + one fresh data block, one refused data block, archive exempt."""
+    print("\ndocs_drift: generated-stale")
+    root = tmp / "gen-proj"
+    docs = root / "docs"
+    plan = docs / ".agent" / "plan" / "p"
+    (plan / "evidence").mkdir(parents=True)
+    (docs / ".agent" / "archive" / "plan").mkdir(parents=True)
+    (docs / "reference" / "a").mkdir(parents=True)
+    (root / "pyproject.toml").write_text('[project]\nname = "gen"\n', encoding="utf-8")
+    marker = "<!-- index:begin -->\n<!-- index:end -->\n"
+    (docs / "reference" / "a" / "README.md").write_text("---\nkind: reference\none_line: A\n---\n\n" + marker, encoding="utf-8")
+    (docs / "reference" / "a" / "n.md").write_text("---\none_line: N\n---\n\n# N\n", encoding="utf-8")
+    (docs / "reference" / "README.md").write_text("# Ref\n\n" + marker, encoding="utf-8")
+    (plan / "evidence" / "runs.csv").write_text("# uv run bench.py\narm,ms\na,1\n", encoding="utf-8")
+    block = "<!-- data:begin evidence/runs.csv -->\n{}\n<!-- data:end -->\n"
+    (plan / "stale.md").write_text("# S\n\n" + block.format("| old |"), encoding="utf-8")
+    (plan / "fresh.md").write_text("# F\n\n" + block.format("| arm | ms |\n| --- | --- |\n| a | 1 |"), encoding="utf-8")
+    (plan / "refused.md").write_text("# R\n\n<!-- data:begin evidence/none.csv -->\n| keep |\n<!-- data:end -->\n", encoding="utf-8")
+    (docs / ".agent" / "archive" / "plan" / "old.md").write_text("# O\n\n<!-- data:begin x.csv -->\n| keep |\n<!-- data:end -->\n", encoding="utf-8")
+    tool("docs_readme.py", "--write", "reference", cwd=root)  # fresh index; reference/a stays stale
+    drift = lambda: tool("docs_drift.py", "--only", "generated-stale", cwd=root).stdout  # noqa: E731
+    out = drift()
+    check("generated-stale: stale index block found", "reference/a/README.md: index block stale" in out, out)
+    check("generated-stale: fresh index block not reported", "reference/README.md:" not in out, out)
+    check("generated-stale: stale data block found", ".agent/plan/p/stale.md: data block stale" in out, out)
+    check("generated-stale: fresh data block not reported", "fresh.md" not in out, out)
+    check("generated-stale: refused data block is its own finding", ".agent/plan/p/refused.md:3:" in out and "data block refused" in out, out)
+    check("generated-stale: archive exempt, exactly three findings", "=== generated-stale: 3 ===" in out and "archive" not in out, out)
+    tool("docs_readme.py", "--write", cwd=root)
+    tool("docs_data.py", "--write", ".agent/plan/p/stale.md", cwd=root)
+    out = drift()
+    check("generated-stale: --write clears the stale findings, the refusal stays", "=== generated-stale: 1 ===" in out and "refused.md" in out, out)
+
+
 # Literals of the gate block: the selftest states what the hook must hold; it does not import the text it tests.
 BEGIN_LINE = "# >>> project-docs pre-commit >>>"
 END_LINE = "# <<< project-docs pre-commit <<<"
@@ -1922,6 +1957,7 @@ def main() -> int:
         repo_root_leg(tmp)
         docs_readme_leg(tmp)
         docs_data_leg(tmp)
+        generated_stale_leg(tmp)
 
         print("\nthe instruction file's flags")
         # Two ways to name a flag that no tool has, and only one of them is drift: the entry

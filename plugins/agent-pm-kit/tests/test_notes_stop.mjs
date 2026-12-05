@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// project-docs notes-stop: a docs change regenerates READMEs that carry index markers (no block), and leaves unmarked ones alone. Runs uv (docs_readme.py, docs_drift.py).
+// project-docs notes-stop: drift on docs change (baseline, opt-in, areas), generated blocks reported never written, `@@` notes. Runs uv (docs_drift.py, notes.py).
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -13,29 +13,29 @@ import { PLUGIN, SID, stopPayload, withHome } from "./harness.mjs";
 const HOOK = path.join(PLUGIN, "skills", "project-docs", "hooks", "notes-stop.mjs");
 const BEGIN = "<!-- index:begin -->", END = "<!-- index:end -->";
 
-test("notes-stop: marked README regenerated with a notice, unmarked README untouched, the turn is not blocked", () => {
+test("notes-stop: a stale index block is never rewritten; once seeded, a new one blocks as drift `generated-stale`", () => {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "notes-stop-")));
   try {
     const w = (rel, text) => { fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true }); fs.writeFileSync(path.join(root, rel), text); };
+    const stop = () => spawnSync(process.execPath, [HOOK], { input: JSON.stringify({ cwd: root, session_id: "s", hook_event_name: "Stop" }), encoding: "utf8", timeout: 240000 });
     w("pyproject.toml", "[project]\nname = \"x\"\n"); // project root marker
     w("docs/.agent/.project-docs", ""); // opted in
-    w("docs/.agent/plan/README.md", `---\nkind: plan\none_line: plans\n---\n# Plans\n\n${BEGIN}\n${END}\n`);
+    const marked = `---\nkind: plan\none_line: plans\n---\n# Plans\n\n${BEGIN}\n${END}\n`;
+    w("docs/.agent/plan/README.md", marked);
     w("docs/.agent/plan/alpha.md", "---\nkind: plan\none_line: the alpha plan\n---\n# Alpha\n");
-    const unmarked = "---\nkind: reference\none_line: refs\n---\n# Refs\n\n[a](a.md)\n";
-    w("docs/ref/README.md", unmarked);
-    w("docs/ref/a.md", "---\nkind: reference\none_line: a\n---\n# A\n");
-    w("docs/README.md", "---\nkind: index\none_line: top\n---\n# Docs\n\n[ref/](ref/)\n");
-    const r = spawnSync(process.execPath, [HOOK], { input: JSON.stringify({ cwd: root, session_id: "s", hook_event_name: "Stop" }), encoding: "utf8", timeout: 240000 });
+    const seed = stop();
+    assert.equal(seed.status, 0, seed.stderr);
+    assert.doesNotMatch(seed.stdout, /block/); // seeding: the stale block joins the baseline
+    w("docs/.agent/plan/beta.md", "---\nkind: plan\none_line: the beta plan\n---\n# Beta\n");
+    w("docs/.agent/plan/README.md", marked.replace("# Plans", "# Plans v2")); // the README's finding line is unchanged; a new stale README blocks below
+    w("docs/.agent/sub/README.md", `---\nkind: plan\none_line: sub\n---\n# Sub\n\n${BEGIN}\n${END}\n`);
+    w("docs/.agent/sub/gamma.md", "---\nkind: plan\none_line: gamma\n---\n# Gamma\n");
+    const r = stop();
     assert.equal(r.status, 0, r.stderr);
     const out = JSON.parse(r.stdout);
-    assert.equal(out.decision, undefined, r.stdout); // no block
-    assert.match(out.systemMessage, /regenerated the index of docs\/\.agent\/plan\/README\.md/);
-    const readme = fs.readFileSync(path.join(root, "docs/.agent/plan/README.md"), "utf8");
-    assert.ok(readme.includes("| [`alpha.md`](alpha.md) | plan | the alpha plan |"), readme);
-    assert.equal(fs.readFileSync(path.join(root, "docs/ref/README.md"), "utf8"), unmarked);
-    // nothing changed since: the next Stop is silent and starts no tool
-    const again = spawnSync(process.execPath, [HOOK], { input: JSON.stringify({ cwd: root, session_id: "s", hook_event_name: "Stop" }), encoding: "utf8", timeout: 240000 });
-    assert.equal(again.stdout, "");
+    assert.equal(out.decision, "block", r.stdout);
+    assert.match(out.reason, /sub\/README\.md: index block stale/);
+    assert.equal(fs.readFileSync(path.join(root, "docs/.agent/plan/README.md"), "utf8"), marked.replace("# Plans", "# Plans v2")); // never written by the hook
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -100,7 +100,7 @@ test("notes-stop: opted in -> the first run seeds the baseline silently; a new f
     corpus(write, true);
     const first = stopRun(run, home);
     assert.equal(first.rc, 0, first.err);
-    assert.doesNotMatch(first.out, /block|additionalContext/); // seeding: at most the index notice
+    assert.doesNotMatch(first.out, /block|additionalContext/); // seeding is silent
     assert.equal(danglingSeeded(home), 2); // the two dangling links are seeded
     assert.equal(stopRun(run, home).out, "");
     write("proj/docs/.agent/plan/alpha.md", ALPHA(true) + "[new](new-missing.md)\n");

@@ -78,6 +78,18 @@ def render(directory: Path) -> str | None:
     return "\n".join(out)
 
 
+def regenerate(readme: Path, text: str) -> tuple[str | None, str | None]:
+    """(text with the index block re-rendered, None) or (None, why skipped). The one splice `--write` and drift `generated-stale` share."""
+    if BEGIN not in text or END not in text:
+        return None, "no index markers"
+    table = render(readme.parent)
+    if table is None:
+        return None, "nothing to list"
+    head, rest = text.split(BEGIN, 1)
+    _old, tail = rest.split(END, 1)
+    return f"{head}{BEGIN}\n{table}\n{END}{tail}", None
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("dirs", nargs="*", help="docs-relative directories; default every one holding a README")
@@ -94,18 +106,11 @@ def main() -> int:
             skipped.append(f"{directory.relative_to(DOCS)}: no README.md")
             continue
         text = readme.read_text(encoding="utf-8")
-        if BEGIN not in text or END not in text:
-            skipped.append(f"{readme.relative_to(DOCS).as_posix()}: no index markers")
-            continue
-        table = render(directory)
-        if table is None:
-            skipped.append(f"{readme.relative_to(DOCS).as_posix()}: nothing to list")
-            continue
-        head, rest = text.split(BEGIN, 1)
-        _old, tail = rest.split(END, 1)
-        new = f"{head}{BEGIN}\n{table}\n{END}{tail}"
-        if new != text:
-            planned.append((readme, new, table.count("\n") - 1))
+        new, why = regenerate(readme, text)
+        if new is None:
+            skipped.append(f"{readme.relative_to(DOCS).as_posix()}: {why}")
+        elif new != text:
+            planned.append((readme, new, new.split(BEGIN, 1)[1].split(END, 1)[0].count("\n") - 3))
 
     for readme, _new, rows in planned:
         print(f"  {readme.relative_to(DOCS).as_posix():40} {rows} row(s)")
