@@ -17,13 +17,16 @@ import json
 import os
 import re
 import subprocess
-import time
+import sys
 from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
 from _lang import source_suffixes  # light at import: the backends load on first call
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "delegation-orchestrator" / "scripts"))  # the plugin's one lock implementation
+import _paths  # noqa: E402
 
 # --- docs layout: visibility = location ----------------------------------------------------
 # docs/ is the tracked public half; docs/.agent/ is the gitignored private corpus, its own local
@@ -529,49 +532,18 @@ REQ_ID = re.compile(r"(?<![A-Za-z0-9_])req:(\d+)(?![A-Za-z0-9_])")  # searched p
 MSG_KEY = re.compile(r"[0-9A-Za-z-]{8}\.[0-9a-f]{8}")  # fullmatch; = sticky.mjs MESSAGE_KEY (tests/test_parity.py)
 
 
-try:  # capability probe, not an OS name: POSIX advisory locks when the module exists, the Windows byte-range lock otherwise
-    import fcntl
-
-    def _lock(f) -> None:
-        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-
-    def _unlock(f) -> None:
-        fcntl.flock(f, fcntl.LOCK_UN)
-except ImportError:
-    import msvcrt
-
-    def _lock(f) -> None:
-        f.seek(0)
-        msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
-
-    def _unlock(f) -> None:
-        f.seek(0)
-        msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
-
-LOCK = f"{LEDGER.rpartition('/')[0]}/.ledger.lock"  # docs-relative, next to the ledger
-LOCK_TIMEOUT_S = 30  # a holder keeps the lock for one ledger append + a few file replaces (milliseconds); 30 s is slow-disk headroom, not a tuned value
-LOCK_POLL_S = 0.05
+LEDGER_LOCK = f"{LEDGER.rpartition('/')[0]}/.ledger.lock"  # docs-relative, next to the ledger; lib/paths.mjs DOCS_TABLE.LEDGER_LOCK is the same name
+LEDGER_LOCK_WAIT_S = 30  # a holder keeps the lock for one ledger append + a few file replaces (milliseconds); 30 s is slow-disk headroom, not a tuned value
 
 
 @contextmanager
 def ledger_lock(docs: Path):
-    """Exclusive OS lock on LOCK under `docs`, released when the process dies (never stale). Every ledger writer takes it except the dispatch hook, whose O_APPEND rows stay whole."""
-    path = docs / LOCK
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "a+b") as f:
-        deadline = time.monotonic() + LOCK_TIMEOUT_S
-        while True:
-            try:
-                _lock(f)
-                break
-            except OSError:
-                if time.monotonic() > deadline:
-                    raise SystemExit(f"ledger lock {LOCK} busy for {LOCK_TIMEOUT_S}s")
-                time.sleep(LOCK_POLL_S)
-        try:
+    """Exclusive lock file LEDGER_LOCK under `docs` (_paths.locked: exclusive create, a lock older than _paths.LOCK_STALE_S is taken over). Every ledger writer takes it, the dispatch hook (lib/lockfile.mjs, waits <= 2 s then appends anyway) included."""
+    try:
+        with _paths.locked(str(docs / LEDGER), lock=str(docs / LEDGER_LOCK), wait=LEDGER_LOCK_WAIT_S):
             yield
-        finally:
-            _unlock(f)
+    except TimeoutError as e:
+        raise SystemExit(f"ledger lock busy: {e}")
 
 
 def read_ledger(path: Path) -> list[dict]:

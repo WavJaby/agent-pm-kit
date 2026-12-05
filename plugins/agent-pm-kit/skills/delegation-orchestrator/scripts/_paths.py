@@ -59,14 +59,18 @@ LOCK_WAIT_S = 10  # a holder does one read + one write (ms); 10 s rides out a st
 LOCK_STALE_S = 60  # a lock file this old outlived any update (ms): its holder died mid-update -> taken over. Two takers of one stale lock can both win: accepted, only after a crash
 
 
+LOCK_MODE = 0o600  # = lib/lockfile.mjs LOCK_MODE; test_parity holds them equal
+LOCK_POLL_S = 0.05  # = LOCK_POLL_MS
+
+
 @contextlib.contextmanager
-def locked(path):
-    """Exclusive read-modify-write of path between processes (tools/config.py and the sampler on accounts.json): holds <path>.lock, created exclusively, removed on exit. TimeoutError after LOCK_WAIT_S."""
-    lock, end = path + ".lock", time.monotonic() + LOCK_WAIT_S
+def locked(path, *, lock=None, wait=LOCK_WAIT_S):
+    """Exclusive read-modify-write of path between processes (tools/config.py and the sampler on accounts.json, every ledger writer via _project.ledger_lock): holds `lock` (default <path>.lock), created exclusively, removed on exit. TimeoutError after `wait` s. The node half is lib/lockfile.mjs."""
+    lock, end = lock or path + ".lock", time.monotonic() + wait
     os.makedirs(os.path.dirname(path), exist_ok=True)
     while True:
         try:
-            os.close(os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+            os.close(os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, LOCK_MODE))
             break
         except FileExistsError:
             try:
@@ -76,8 +80,8 @@ def locked(path):
             except FileNotFoundError:
                 continue  # released meanwhile
             if time.monotonic() > end:
-                raise TimeoutError(f"{lock} held for over {LOCK_WAIT_S} s; remove it if no config.py or sampler runs")
-            time.sleep(0.05)
+                raise TimeoutError(f"{lock} held for over {wait} s; remove it if no tool or hook that takes it runs")
+            time.sleep(LOCK_POLL_S)
     try:
         yield
     finally:

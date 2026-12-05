@@ -216,21 +216,15 @@ def _ledger_rows(rows: list[dict], moves: _Moves) -> int:
 
 
 def _rewrite_ledger(docs: Path, moves: _Moves) -> None:
-    """Under the ledger lock: re-read, rewrite, replace via temp file. The dispatch hook appends without the lock, so the file's size is
-    re-checked just before the replace and the pass repeats if a row arrived; the window left is one stat + one rename."""
+    """Under the ledger lock (every writer, the dispatch hook included, takes it): re-read, rewrite, replace via temp file."""
     ledger = docs / LEDGER
     with ledger_lock(docs):
-        while True:
-            size = ledger.stat().st_size
-            rows = read_ledger(ledger)
-            if not _ledger_rows(rows, moves):
-                return
-            tmp = ledger.with_name(f".{ledger.name}.{os.getpid()}.tmp")
-            tmp.write_text("".join(f"{json.dumps(r, ensure_ascii=False)}\n" for r in rows), encoding="utf-8", newline="")
-            if ledger.stat().st_size == size:
-                os.replace(tmp, ledger)
-                return
-            tmp.unlink()
+        rows = read_ledger(ledger)
+        if not _ledger_rows(rows, moves):
+            return
+        tmp = ledger.with_name(f".{ledger.name}.{os.getpid()}.tmp")
+        tmp.write_text("".join(f"{json.dumps(r, ensure_ascii=False)}\n" for r in rows), encoding="utf-8", newline="")
+        os.replace(tmp, ledger)
 
 
 def move(root: Path, pairs: list[tuple[str, str]], *, write: bool, allow_basename_change: bool = False, say=print) -> int:

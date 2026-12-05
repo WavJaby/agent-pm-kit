@@ -1389,7 +1389,7 @@ def docs_request_leg(tmp: Path) -> None:
     # --- the latest commit row per node wins; an unmerged branch is `review`
     p = rec({"commits": {f"{P}#S1": feat_sha[:7]}})
     check("second commits entry for a node wins; branch not on main -> review + branch", p.returncode == 0 and p.stdout.splitlines()[0] == f"> {P}#S1 {feat_sha[:7]} review feat", p.stdout + p.stderr)
-    check("ledger lock sits beside the ledger, the name the corpus .gitignore ignores", py("import docs_state\nprint(docs_state.LOCK)").stdout.strip() == f"{PRIVATE}/.ledger.lock")
+    check("ledger lock sits beside the ledger, the name the corpus .gitignore ignores", py("import _project\nprint(_project.LEDGER_LOCK)").stdout.strip() == f"{PRIVATE}/.ledger.lock")
     check("ledger reader: commit_pairs keeps the latest row", py("import docs_state, json\nfrom docs_links import DOCS\nfrom _project import LEDGER, read_ledger\n"
                                                               "print(json.dumps(docs_state.commit_pairs(read_ledger(DOCS / LEDGER))))").stdout.strip() == json.dumps({f"{N}#S1": feat_sha}))
 

@@ -23,7 +23,7 @@ rec: ONE call per turn, before the reply text, JSON on stdin, every key optional
     A key recorded before is refused (checked under the lock).
   state: replaces or inserts the `State:` line right under the heading (STATE_VALUES grammar); null deletes it.
   commits: the sha resolves in the code root and is stored full; the latest row per node wins. `commit_pairs(rows)` -> {node: sha} feeds `docs_graph.git_state`.
-All input is validated first: any error -> exit 2, nothing written. Then, under an OS lock on docs/.agent/.ledger.lock (released when the process dies, so never stale): ids are allocated, all ledger rows
+All input is validated first: any error -> exit 2, nothing written. Then, under the lock file docs/.agent/.ledger.lock (_project.ledger_lock): ids are allocated, all ledger rows
 are appended in one write, then each changed doc is replaced via temp file + os.replace. Ledger first on purpose: a crash in between leaves an open request, never a citation of an unknown id.
 Output, one line per change: `+ req:<n> <key> "<text>" -> <at> closed | open @<at> | open`, `= <key> null`, `~ <node> State: <old> -> <new>`, `- <node> State: <old>`, `> <node> <sha7> landed | review <branches> | gone`,
 then `open requests: N` and a `!` line per anomaly of the touched nodes.
@@ -60,7 +60,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from _project import LEDGER, LOCK, MSG_KEY, PRIVATE, REQ_ID, STATE_LINE, code_root, git, is_archived, ledger_lock, read_ledger, state_problem
+from _project import LEDGER, MSG_KEY, PRIVATE, REQ_ID, STATE_LINE, code_root, git, is_archived, ledger_lock, read_ledger, state_problem
 from docs_graph import UNKNOWN_REQUEST, Graph, _sections, build, close_by_landing, git_state, lookup, short, state_anomalies, state_line_no
 from docs_links import DOCS, ROOT
 
