@@ -25,9 +25,9 @@ function project(h, recs, { adoptTs = "2026-12-04T00:00:00.000Z", adopt = true, 
   const n = seq++;
   const proj = path.join(h.home, `proj${n}`);
   fs.mkdirSync(path.join(proj, ".git"), { recursive: true });
-  fs.mkdirSync(path.join(proj, "docs", ".agent", "data"), { recursive: true });
+  fs.mkdirSync(path.join(proj, "docs", ".agent"), { recursive: true });
   const ledger = [...(adopt ? [{ t: "adopt", ts: adoptTs }] : []), ...msgKeys.map((key) => ({ t: "msg", key, session: key.slice(0, 8), ts: adoptTs, reqs: null }))];
-  fs.writeFileSync(path.join(proj, "docs", ".agent", "data", "ledger.jsonl"), ledger.map((r) => `${JSON.stringify(r)}\n`).join(""));
+  fs.writeFileSync(path.join(proj, "docs", ".agent", ".ledger.jsonl"),ledger.map((r) => `${JSON.stringify(r)}\n`).join(""));
   const transcript = path.join(h.home, `t${n}`, `${SESSION}.jsonl`);
   fs.mkdirSync(path.dirname(transcript), { recursive: true });
   fs.writeFileSync(transcript, recs.map((o) => `${JSON.stringify(o)}\n`).join(""));

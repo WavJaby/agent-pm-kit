@@ -1,7 +1,7 @@
 # Retire HANDOFF (migration 0.1.20_handoff_retire, guided)
 
 PM playbook, one project at a time, run only after the manager approves it for that project (`update-protocol.md`). `migrate.py apply` prints this file's path and changes nothing.
-A project's state is no longer a written `Now`: item state is a `State:` line on the item's heading, manager requests and commits are ledger rows (`docs/.agent/data/ledger.jsonl`), and `docs_state.py show` derives the rest from graph, ledger and git.
+A project's state is no longer a written `Now`: item state is a `State:` line on the item's heading, manager requests and commits are ledger rows (`docs/.agent/.ledger.jsonl`), and `docs_state.py show` derives the rest from graph, ledger and git.
 `T` = `<plugin>/skills/project-docs/tools`; run each tool as `uv run $T/docs_state.py ...` from inside the project. `H` = `<plugin>/hooks`. Large HANDOFF files (tens of KB): one worker per section, the PM merges the classification list.
 
 1. Snapshot. `docs/.agent` is its own repo: `git -C docs/.agent status` clean, else commit; note the HEAD sha and tell the manager the restore command `git -C docs/.agent show <sha>:HANDOFF.md`.

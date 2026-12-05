@@ -8,7 +8,7 @@
 
 `Default: mutating` is the tool's weakest guarantee: `rec` and `adopt` write (ledger, docs); `show` never writes (its `--clean` / `--json` / `--filter` / `--plan` / `--max-chars` only change what is printed).
 
-The ledger (docs/.agent/data/ledger.jsonl, append-only JSONL) is the only home of state that no document carries: manager requests, the commit that implemented an item, the
+The ledger (docs/.agent/.ledger.jsonl, append-only JSONL, tracked by the docs/.agent repo) is the only home of state that no document carries: manager requests, the commit that implemented an item, the
 adoption mark. Rows: `adopt` {t, ts}; `msg` {t, key, session, ts, reqs: [req ids] | null}; `req` {t, id: "req:<n>", ts, session, msg, text, at?};
 `commit` {t, node, sha, ts, session}; hooks/dispatch-log.mjs adds `dispatch` and `report`. Node ids in rows are graph ids (`.agent/plan/x.md#S1`); the input accepts any form `docs_graph.py around` accepts.
 
@@ -23,7 +23,7 @@ rec: ONE call per turn, before the reply text, JSON on stdin, every key optional
     A key recorded before is refused (checked under the lock).
   state: replaces or inserts the `State:` line right under the heading (STATE_VALUES grammar); null deletes it.
   commits: the sha resolves in the code root and is stored full; the latest row per node wins. `commit_pairs(rows)` -> {node: sha} feeds `docs_graph.git_state`.
-All input is validated first: any error -> exit 2, nothing written. Then, under an OS lock on data/.ledger.lock (released when the process dies, so never stale): ids are allocated, all ledger rows
+All input is validated first: any error -> exit 2, nothing written. Then, under an OS lock on docs/.agent/.ledger.lock (released when the process dies, so never stale): ids are allocated, all ledger rows
 are appended in one write, then each changed doc is replaced via temp file + os.replace. Ledger first on purpose: a crash in between leaves an open request, never a citation of an unknown id.
 Output, one line per change: `+ req:<n> <key> "<text>" -> <at> closed | open @<at> | open`, `= <key> null`, `~ <node> State: <old> -> <new>`, `- <node> State: <old>`, `> <node> <sha7> landed | review <branches> | gone`,
 then `open requests: N` and a `!` line per anomaly of the touched nodes.
@@ -46,7 +46,7 @@ show [--filter GROUP]... [--plan DOC] [--max-chars N] [--json] [--clean [--messa
   Stop-hook's classifier (JS, the only one), so the caller passes their keys: `--messages $(node <plugin>/hooks/project-state.mjs pending <transcript.jsonl>)` prints the unrecorded ones (an empty list = checked, none missing);
   without `--messages` the message check is not made and the output says so.
 
-Reads: docs/.agent/data/ledger.jsonl, docs/ (the graph), git of the code root
+Reads: docs/.agent/.ledger.jsonl, docs/ (the graph), git of the code root
 Default: mutating
 """
 

@@ -1,0 +1,128 @@
+# SPDX-License-Identifier: MIT
+"""0.1.20: the project ledger leaves data/ for a dotfile beside the other machine state: docs/.agent/data/ledger.jsonl -> docs/.agent/.ledger.jsonl.
+
+Tracked from then on: docs/.agent/.gitignore loses its `data/` line and ignores `.ledger.lock` (docs_state.py LOCK). The retired lock data/.ledger.lock is removed (the new one is created on demand). data/ is removed only when empty; other files there become tracked (move them out first).
+Sorts before 0.1.20_handoff_retire ("data_dotfile" < "handoff_retire"): that probe reads the ledger at LEDGER, so the move must come first.
+pending: the old ledger or old lock exists, or the ignore file lists `data/` or lacks `.ledger.lock`. plan: the steps; both ledgers present -> refuse.
+apply: both present -> refuse, nothing changed. Else move the ledger, remove the old lock, rewrite the ignore file, remove data/ when empty, verify (bytes equal, old files gone, ledger not ignored, lock ignored); any failure -> everything restored, raise.
+"""
+import os, subprocess, sys
+from pathlib import Path
+
+VERSION = "0.1.20"
+SCOPE = "project"
+SUMMARY = "Project ledger: docs/.agent/data/ledger.jsonl -> docs/.agent/.ledger.jsonl, tracked by the docs/.agent repo; the retired data/.ledger.lock goes; data/ removed once empty; the corpus .gitignore drops `data/` and ignores `.ledger.lock`."
+WHILE_PENDING = "the tools read and write the ledger at its new path: they see no requests and no adopt row, `rec` refuses, and a new row starts a second ledger file that makes this migration refuse."
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "skills" / "project-docs" / "tools"))
+from _project import LEDGER, PRIVATE  # noqa: E402  the new home: the one definition the tools read
+
+OLD_LEDGER = f"{PRIVATE}/data/ledger.jsonl"  # the retired home, frozen here
+OLD_LOCK = f"{PRIVATE}/data/.ledger.lock"  # the retired lock: content-free, docs_state.py recreates the new one on demand
+DATA = f"{PRIVATE}/data"
+IGNORE = f"{PRIVATE}/.gitignore"  # written by 0.1.18_docs_private (PRIVATE_IGNORE)
+OLD_IGNORE_LINE = "data/"
+LOCK_IGNORE_LINE = ".ledger.lock"  # basename of docs_state.py LOCK, beside LEDGER
+
+
+def _lines(docs):
+    f = docs / IGNORE
+    return f.read_text(encoding="utf-8").splitlines() if f.is_file() else None
+
+
+def _stale(lines):
+    return lines is not None and (OLD_IGNORE_LINE in lines or LOCK_IGNORE_LINE not in lines)
+
+
+def _rewritten(lines):
+    return [ln for ln in lines if ln != OLD_IGNORE_LINE] + ([] if LOCK_IGNORE_LINE in lines else [LOCK_IGNORE_LINE])
+
+
+def _ignored(repo, rel):
+    """git's pattern verdict for rel in the corpus repo; --no-index: the pattern alone, tracked or not."""
+    r = subprocess.run(["git", "-C", str(repo), "check-ignore", "-q", "--no-index", rel], capture_output=True)
+    if r.returncode not in (0, 1):
+        raise RuntimeError(f"git check-ignore {rel}: exit {r.returncode}: {r.stderr.decode(errors='replace').strip()[-300:]}")
+    return r.returncode == 0
+
+
+def _verify(root, ledger):
+    """None when the end state holds, else the first difference. ledger = the bytes the moved ledger must hold; None = nothing moved."""
+    docs = Path(root) / "docs"
+    new = docs / LEDGER
+    if ledger is not None and (not new.is_file() or new.read_bytes() != ledger):
+        return f"docs/{LEDGER} does not hold the moved ledger"
+    for gone in (OLD_LEDGER, OLD_LOCK):
+        if (docs / gone).exists():
+            return f"docs/{gone} still exists"
+    if _stale(_lines(docs)):
+        return f"docs/{IGNORE} still lists `{OLD_IGNORE_LINE}` or lacks `{LOCK_IGNORE_LINE}`"
+    repo = docs / PRIVATE
+    if (repo / ".git").exists():  # git judges the ignore file itself
+        if _ignored(repo, Path(LEDGER).name):
+            return f"docs/{LEDGER} is ignored: the corpus repo would not track it"
+        if not _ignored(repo, LOCK_IGNORE_LINE):
+            return f"docs/{PRIVATE}/{LOCK_IGNORE_LINE} is not ignored"
+    return None
+
+
+def pending(root):
+    docs = Path(root) / "docs"
+    return (docs / OLD_LEDGER).is_file() or (docs / OLD_LOCK).is_file() or _stale(_lines(docs))
+
+
+def plan(root):
+    docs = Path(root) / "docs"
+    old, new, lock, data = docs / OLD_LEDGER, docs / LEDGER, docs / OLD_LOCK, docs / DATA
+    if old.is_file() and new.exists():
+        return [f"refuse: docs/{OLD_LEDGER} and docs/{LEDGER} both exist; merge or remove one by hand (nothing changed)"]
+    lines = []
+    if old.is_file():
+        lines.append(f"move docs/{OLD_LEDGER} -> docs/{LEDGER}")
+    if lock.is_file():
+        lines.append(f"remove docs/{OLD_LOCK} (retired; docs/{PRIVATE}/{LOCK_IGNORE_LINE} is created on demand)")
+    if data.is_dir():
+        others = sorted(p.name for p in data.iterdir() if p not in (old, lock))
+        lines.append(f"keep docs/{DATA}/: {len(others)} other file(s) ({', '.join(others[:5])}), tracked from now on: move them out first" if others
+                     else f"remove docs/{DATA}/ (empty after the moves)")
+    ign = _lines(docs)
+    if _stale(ign):
+        steps = ([f"drop `{OLD_IGNORE_LINE}`"] if OLD_IGNORE_LINE in ign else []) + ([f"add `{LOCK_IGNORE_LINE}`"] if LOCK_IGNORE_LINE not in ign else [])
+        lines.append(f"docs/{IGNORE}: " + ", ".join(steps))
+    return lines
+
+
+def apply(root):
+    docs = Path(root) / "docs"
+    old, new, lock, data, ignore = docs / OLD_LEDGER, docs / LEDGER, docs / OLD_LOCK, docs / DATA, docs / IGNORE
+    if old.is_file() and new.exists():
+        raise RuntimeError(f"both docs/{OLD_LEDGER} and docs/{LEDGER} exist: merge or remove one by hand; nothing changed")
+    ledger = old.read_bytes() if old.is_file() else None
+    lock_bytes = lock.read_bytes() if lock.is_file() else None
+    ign_bytes = ignore.read_bytes() if ignore.is_file() else None
+    data_existed = data.is_dir()
+    moved = False
+    try:
+        if ledger is not None:
+            os.replace(old, new)  # same directory tree: a rename, the bytes stay
+            moved = True
+        if lock_bytes is not None:
+            lock.unlink()
+        ign = _lines(docs)
+        if _stale(ign):
+            ignore.write_text("".join(f"{ln}\n" for ln in _rewritten(ign)), encoding="utf-8", newline="\n")
+        if data.is_dir() and not any(data.iterdir()):
+            data.rmdir()
+        err = _verify(root, ledger)
+        if err:
+            raise RuntimeError(f"verify failed: {err}")
+    except BaseException as ex:
+        if data_existed:
+            data.mkdir(exist_ok=True)
+        if moved and new.is_file():
+            os.replace(new, old)
+        if lock_bytes is not None and not lock.exists():
+            lock.write_bytes(lock_bytes)
+        if ign_bytes is not None:
+            ignore.write_bytes(ign_bytes)
+        raise RuntimeError(f"ledger move restored: {ex}") from ex

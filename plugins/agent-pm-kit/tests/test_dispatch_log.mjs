@@ -23,7 +23,7 @@ function project(h, { corpus = true } = {}) {
   const proj = path.join(h.home, "proj");
   fs.mkdirSync(path.join(proj, ".git"), { recursive: true });
   if (corpus) fs.mkdirSync(path.join(proj, "docs", ".agent"), { recursive: true });
-  const file = path.join(proj, "docs", ".agent", "data", "ledger.jsonl");
+  const file = path.join(proj, "docs", ".agent", ".ledger.jsonl");
   return { proj, file, ledger: () => (fs.existsSync(file) ? rows(file) : []), errors: () => (fs.existsSync(path.join(h.state, "hook-errors.log")) ? rows(path.join(h.state, "hook-errors.log")) : []) };
 }
 const postTool = (h, p, input) => h.run(hook("dispatch-log.mjs"), ["post-tool"], { input: { ...input, cwd: p.proj } });

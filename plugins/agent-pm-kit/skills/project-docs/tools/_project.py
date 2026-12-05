@@ -39,7 +39,7 @@ DRIFT_STATE = f"{PRIVATE}/.drift-state"
 INDEX = f"{PRIVATE}/.index.json"
 EXTERNAL_ROOTS = f"{PRIVATE}/.external-roots"
 DENYLIST = f"{PRIVATE}/.public-denylist"
-LEDGER = f"{PRIVATE}/data/ledger.jsonl"  # append-only JSONL of machine-written state rows; lib/paths.mjs DOCS_TABLE.LEDGER is the same name
+LEDGER = f"{PRIVATE}/.ledger.jsonl"  # append-only JSONL of machine-written state rows, tracked by the docs/.agent repo (manager requests live nowhere else); lib/paths.mjs DOCS_TABLE.LEDGER is the same name
 # The code checkout this corpus cites when it is not the project root (docs on the host, checkout in WSL). Read by code_root and code_key; lib/paths.mjs DOCS_TABLE.CODE_ROOT is the same name.
 CODE_ROOT = f"{PRIVATE}/.code-root"
 # Key prefix of the code root's checkouts in the notes index (`@code/<rel>`); lib/paths.mjs indexKey is the same rule.

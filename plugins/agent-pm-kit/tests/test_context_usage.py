@@ -179,8 +179,8 @@ class ConfigDirs(unittest.TestCase):
         return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(t)) + ".000Z"
 
     def write_ledger(self, rows):
-        path = os.path.join(self.cwd, "docs", ".agent", "data", "ledger.jsonl")
-        os.makedirs(os.path.dirname(path))
+        path = os.path.join(self.cwd, "docs", ".agent", ".ledger.jsonl")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w", encoding="utf-8") as f:
             f.write("".join(json.dumps(r) + "\n" for r in rows))
 
