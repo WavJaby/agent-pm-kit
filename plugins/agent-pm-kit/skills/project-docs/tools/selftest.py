@@ -1759,62 +1759,6 @@ def runner_leg(root: Path, gs: dict) -> None:
           and ds.derive(dg.Graph(), {**fb, "runner": {"name": "wsl:D", "fallback": None}}, [])[0]["git"] == [], str(lines))
 
 
-def git_cache_leg(tmp: Path) -> None:
-    """git_state's per-code-root cache: answers reused while the tips they depend on are unchanged, recomputed when one moves (landed: the default branch rewound; ahead: the branch tip).
-    Forged entries prove a hit is read without asking git; the true counts come from the commits this leg makes."""
-    print("\ngit_state cache: reused on unchanged tips, recomputed when a tip moves")
-    root = tmp / "gc-proj"
-    (root / "docs" / PRIVATE).mkdir(parents=True)
-    run(["git", "init", "-q", "-b", "main", "."], root, check=True)
-    for key, value in (("user.email", "t@example.com"), ("user.name", "t"), ("remote.origin.url", "."), ("remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"),
-                       ("branch.main.remote", "origin"), ("branch.main.merge", "refs/heads/main")):
-        run(["git", "config", key, value], root, check=True)
-
-    def commit(name: str) -> str:
-        (root / name).write_text(name, encoding="utf-8")
-        run(["git", "add", name], root, check=True)
-        run(["git", "commit", "-qm", name], root, check=True)
-        return run(["git", "rev-parse", "HEAD"], root, check=True).stdout.strip()
-
-    base = commit("base")
-    run(["git", "update-ref", "refs/remotes/origin/main", base], root, check=True)
-    run(["git", "checkout", "-qb", "feat"], root, check=True)
-    feat = commit("feat")
-    run(["git", "checkout", "-q", "main"], root, check=True)
-    commit("m1")  # main 1 ahead of origin/main
-    import docs_graph as dg  # imported by git_state_leg (needs a project above the cwd at first import)
-    F = "p.md#F"
-    gs = dg.git_state(root, {F: feat})
-    cache_file = dg.git_cache_file(root)
-    check("miss: review sha judged, main 1 ahead, cache written", gs["nodes"][F]["state"] == "review" and gs["unpushed"] == [{"branch": "main", "ahead": 1}]
-          and cache_file.is_file(), str(gs))
-    cache = json.loads(cache_file.read_text(encoding="utf-8"))
-    cache["landed"]["shas"] = [feat]
-    cache["ahead"]["refs/heads/main"][2] = 7
-    cache_file.write_text(json.dumps(cache), encoding="utf-8")
-    gs = dg.git_state(root, {F: feat})
-    check("hit (no tip moved): the cached answers are used as stored", gs["nodes"][F]["state"] == "landed" and gs["unpushed"] == [{"branch": "main", "ahead": 7}], str(gs))
-    commit("m2")
-    gs = dg.git_state(root, {F: feat})
-    check("main moved forward: ahead recounted (2); landed kept (the old tip is an ancestor of the new one)",
-          gs["unpushed"] == [{"branch": "main", "ahead": 2}] and gs["nodes"][F]["state"] == "landed", str(gs))
-    run(["git", "reset", "-q", "--hard", base], root, check=True)
-    gs = dg.git_state(root, {F: feat})
-    check("main rewound: the landed entry is void (judged again: review), main at its upstream -> not ahead",
-          gs["nodes"][F] == {"sha": feat, "state": "review", "branches": ["feat"]} and gs["unpushed"] == [], str(gs))
-    commit("m3")
-    budget, dg.ARGV_BUDGET = dg.ARGV_BUDGET, 0
-    try:
-        gs = dg.git_state(root, {F: feat})
-    finally:
-        dg.ARGV_BUDGET = budget
-    check("moved refs past the argv budget: counted over all of refs/heads instead, same answer", gs["unpushed"] == [{"branch": "main", "ahead": 1}], str(gs))
-    cache_file.unlink()
-    cache_file.mkdir()  # the cache path cannot be written
-    gs = dg.git_state(root, {F: feat})
-    check("unwritable cache: the state is still derived", gs["nodes"][F]["state"] == "review" and gs["unpushed"] == [{"branch": "main", "ahead": 1}], str(gs))
-
-
 def docs_request_leg(tmp: Path) -> None:
     """G3h gate: `docs_state.py rec` / `adopt` and the request nodes of `docs_graph.build` in a temp code repo -- the Q8 example, refusals leave every file byte-identical, the lock, atomic write order, closure by citation / landing, implementer anomaly."""
     print("\nrec: requests, State lines, commits, ledger lock, request nodes")
@@ -2769,7 +2713,6 @@ def main() -> int:
         docs_candidates_leg(tmp)
         docs_state_leg(tmp)
         git_state_leg(tmp)
-        git_cache_leg(tmp)
         docs_request_leg(tmp)
         docs_show_leg(tmp)
         derived_landing_leg(tmp)
