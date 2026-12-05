@@ -100,7 +100,7 @@ from _project import (
 from docs_data import changed_after, refs as data_refs
 from docs_drift import _docs
 from docs_index import resolve as resolve_doc
-from _project import _git_argv, code_root, git
+from _project import _git_argv, code_root, git, git_runner, to_host
 import _paths  # noqa: E402  -- on sys.path via _project: the plugin's per-user state dir and its JSON writer
 from docs_links import DOCS, ROOT, Row, citations, load, resolve, scalar
 
@@ -426,27 +426,14 @@ def default_branch(code: Path, refs: dict[str, dict] | None = None) -> str | Non
     return ref.removeprefix("refs/remotes/").removeprefix("refs/heads/") if ref else None
 
 
-WSL_SHARE = re.compile(r"^([\\/])\1(?:wsl\.localhost|wsl\$)\1[^\\/]+", re.IGNORECASE)  # \\wsl.localhost\<distro> or \\wsl$\<distro> (either slash): WSL's UNC share of one distro's root
-
-
-def wsl_path(code: Path, path: str) -> str:
-    """A POSIX path git printed for a code root opened from Windows over WSL's UNC share -> the same file under that share; any other root or path unchanged.
-    A worktree added inside WSL is recorded as /home/...: Windows git cannot open it, so it read `unmerged` and never `removable` / `dirty`.
-    Distro and share spelling come from the code root's own path, never from the environment (several distros may be installed)."""
-    m = WSL_SHARE.match(str(code))
-    if not m or not path.startswith("/") or path.startswith("//"):
-        return path
-    return m.group(0) + path.replace("/", m.group(1))
-
-
 def _worktrees(code: Path) -> list[dict]:
-    """`worktree list --porcelain` -> [{path, head, branch | None (detached / bare)}]; blocks are blank-line separated. Paths through `wsl_path`."""
+    """`worktree list --porcelain` -> [{path, head, branch | None (detached / bare)}]; blocks are blank-line separated. Paths through `to_host`: a worktree added inside WSL is recorded as /home/...; read as is, it never resolved, so it read `unmerged` and never `removable` / `dirty`."""
     found: list[dict] = []
     for block in (git(code, "worktree", "list", "--porcelain") or "").split("\n\n"):
         fields = dict(ln.partition(" ")[::2] for ln in block.strip().split("\n") if ln)
         if "worktree" in fields:
             branch = fields.get("branch")
-            found.append({"path": wsl_path(code, fields["worktree"]), "head": fields.get("HEAD"), "branch": branch.removeprefix("refs/heads/") if branch else None})
+            found.append({"path": to_host(code, fields["worktree"]), "head": fields.get("HEAD"), "branch": branch.removeprefix("refs/heads/") if branch else None})
     return found
 
 
@@ -472,7 +459,7 @@ def _unpushed(code: Path, refs: dict[str, dict], cached: object) -> tuple[list[d
 def _in_progress(code: Path) -> list[str]:
     """Markers of IN_PROGRESS_MARKERS present in the code root's own git dir (per worktree: `--git-path`)."""
     out = (git(code, "rev-parse", *(a for m in IN_PROGRESS_MARKERS for a in ("--git-path", m))) or "").splitlines()  # one line per marker, in order
-    return [m for m, p in zip(IN_PROGRESS_MARKERS, out) if (code / p.strip()).exists()]  # relative to the code root, or absolute (joins keep the absolute one)
+    return [m for m, p in zip(IN_PROGRESS_MARKERS, out) if (code / to_host(code, p.strip())).exists()]  # relative to the code root, or absolute (POSIX from a WSL checkout -> its share; a join keeps an absolute path)
 
 
 def _commits_present(code: Path, shas: list[str]) -> set[str]:
@@ -516,7 +503,7 @@ def git_cache_file(code: Path) -> Path:
 def git_state(code: Path, commits: dict[str, str], refs: dict[str, dict] | None = None) -> dict:
     """What git says about the code root. `commits` = node id -> recorded sha (the ledger's `commit` rows, read by the caller); `refs` = `git_refs(code)` when the caller has it.
     -> {default: ref | None, code: str, nodes: {node: {sha, state: landed | review | gone, branches}}, worktrees: [{path, head, branch} + {merged, dirty} on linked ones],
-        unpushed: [{branch, ahead}], in_progress: [marker], anomalies: [str]}
+        unpushed: [{branch, ahead}], in_progress: [marker], anomalies: [str], runner: {name: "wsl:<distro>" | "host", fallback: why a WSL root runs host git | None}}
     landed = sha reachable from `default`; review = on local branches only (`branches`: those containing it, maybe none); gone = sha not in the object database.
     No default branch -> anomaly, and the nodes whose sha exists are left out (nothing to judge them against); worktrees then never read as merged.
     Cost: on a code root behind a network share (a WSL checkout opened from Windows) a git call takes 0.1 to several seconds, and the walks (landed, ahead) took most of the SessionStart hook's budget.
@@ -549,7 +536,8 @@ def git_state(code: Path, commits: dict[str, str], refs: dict[str, dict] | None 
                 nodes[node] = judged[sha].result()
         listed, ahead = unpushed.result()
         result = {"default": default, "code": str(code), "nodes": nodes, "worktrees": [w if isinstance(w, dict) else w.result() for w in worktrees],
-                  "unpushed": listed, "in_progress": in_progress.result(), "anomalies": anomalies}
+                  "unpushed": listed, "in_progress": in_progress.result(), "anomalies": anomalies,
+                  "runner": dict(zip(("name", "fallback"), git_runner(code)))}
     anomalies += [f"{node}: recorded commit {r['sha']} is not in the repository" for node, r in nodes.items() if r["state"] == "gone"]
     landed = sorted({r["sha"] for r in nodes.values() if r["state"] == "landed"})
     fresh = {"code": str(code), "ahead": ahead, "landed": {"default": default, "tip": tip, "shas": landed} if default is not None and tip else None}

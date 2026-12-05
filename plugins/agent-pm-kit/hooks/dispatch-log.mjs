@@ -88,7 +88,8 @@ export function newWorktrees(common, sinceMs, untilMs, claimed) {
     const wt = gitdirTarget(raw, admin)?.replace(/\/\.git$/, "");
     if (!wt || born < sinceMs || born > untilMs || claimed.has(wt)) continue;
     const branch = /^ref: refs\/heads\/(.+)$/.exec(head)?.[1];
-    const rev = spawnSync("git", ["-C", wt, "rev-parse", "--verify", "-q", "HEAD"], { encoding: "utf8" });
+    // safe.directory for this call only: a worktree another user owns (a WSL checkout seen from Windows) is refused rc 128 (dubious ownership) without it
+    const rev = spawnSync("git", ["-C", wt, "-c", `safe.directory=${wt}`, "rev-parse", "--verify", "-q", "HEAD"], { encoding: "utf8" });
     const base = rev.status === 0 ? rev.stdout.trim() : undefined;
     out.push({ path: wt, ...(branch ? { branch } : {}), ...(base ? { base } : {}) });
   }

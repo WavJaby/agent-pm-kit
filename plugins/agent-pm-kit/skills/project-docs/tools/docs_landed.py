@@ -41,7 +41,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _project import (HEADING_DECOR, HEADING_HASHES, PRIVATE, SECTION_ID_BODY, SECTION_ID_END, code_root, external_root_entries, git, read_doc,  # noqa: E402
-                      repo_root)
+                      repo_root, to_host)
 
 MIN_NAME = 4  # shorter backticked spans and words (`ok`, `-n`, `x`, "fix", "the") match nearly every commit: noise, not a name
 HEADING = re.compile(rf"^({HEADING_HASHES}){HEADING_DECOR}({SECTION_ID_BODY}){SECTION_ID_END}")
@@ -149,8 +149,9 @@ def repos(root: Path, flag: str | None) -> list[Path]:
         if real == docs or docs in real.parents or not real.is_dir():
             continue
         top = git(real, "rev-parse", "--show-toplevel")
-        if top and top.strip() not in seen:
-            seen[top.strip()] = real
+        key = to_host(real, top.strip()) if top else None  # a WSL runner prints POSIX: back onto the root's share, comparable with host-run answers
+        if key and key not in seen:
+            seen[key] = real
     return list(seen.values())
 
 

@@ -42,12 +42,12 @@ show [--filter GROUP]... [--plan DOC] [--max-chars N] [--json] [--clean [--messa
   next          `State: queued` items of live plans (kind plan, status live), plan order = `relations: {type: after}`, then of live reports, R<n> ascending; document order
                 within a doc; not running, in review or already landed: `<node> <heading text after the id>`
   report        live docs under report/ (kind derived from the path) whose `## R<n>` section has no `State:`, or an open one no other group shows (`held` / `ask` / `manager` / `next` list it there; closed = `dropped`; done = moved to archive/report/), newest R<n> first, `[<state>]` when set
-  git           merge / rebase / cherry-pick in progress, linked worktrees (`in use` = recorded by a running dispatch; `removable` = clean and merged into the default branch), branches ahead of their upstream
+  git           a WSL code root whose distro failed the git probe (`git runner host: ...`: host git, worktree `dirty` may be false), merge / rebase / cherry-pick in progress, linked worktrees (`in use` = recorded by a running dispatch; `removable` = clean and merged into the default branch), branches ahead of their upstream
   Landed is judged per item from git: the ledger's `commit` rows (`rec commits`, manual landings) and the branch a dispatch row recorded (`worktrees`,
   dispatch-log.mjs): that branch merged into the default branch = landed, reported and unmerged = review, no hand `rec` needed (`branch_landings`).
   Caps (the plan, Q2): anomaly, running, review, request, held, ask, manager, away uncapped (each line is an action owed); next 3 per plan and 8 in all; report 5 newest; git 8. A capped group ends in
   `(+N: docs_state.py show --filter <group>)`. `--filter` shows only the named groups, uncapped. `--max-chars` (default 6000; 0 = none) drops lines from the tail, last group first, into the same `(+N: ...)` lines.
-  `--plan DOC`: only the items of that doc (no git / report group). `--json`: {groups: {group: [line]}, hidden: {group: N}}.
+  `--plan DOC`: only the items of that doc (no git / report group). `--json`: {groups: {group: [line]}, hidden: {group: N}, git_runner: "wsl:<distro>" | "host"}.
   `--clean`: prints `clean` and exits 0, or the reasons and exits 1: a merge / rebase / cherry-pick in progress in the code root, or a manager message with no ledger `msg` row. The messages are classified by the
   Stop-hook's classifier (JS, the only one), so the caller passes their keys: `--messages $(node <plugin>/hooks/project-state.mjs pending <transcript.jsonl>)` prints the unrecorded ones (an empty list = checked, none missing);
   without `--messages` the message check is not made and the output says so.
@@ -538,7 +538,9 @@ def derive(g: Graph, gs: dict, rows: list[dict], plan: str | None = None, capped
         listed = sorted((d for d in reports if (st := _report_state(g, d) or "") != QUEUED and st.partition(" ")[0] not in CLOSED_STATES + SECTION_GROUPS),
                         key=lambda d: -_report_no(d))  # queued exactly as `next` reads it: a report `next` does not list stays here
         groups["report"] = [f"report {s(d)}" + (f" [{st}]" if (st := _report_state(g, d)) else "") + f" {_clip(g.nodes[d].get('one_line') or g.nodes[d].get('title') or '')}" for d in listed]
-        groups["git"] = [*(f"git in-progress {m}" for m in gs["in_progress"]), *_worktree_lines(gs, list(running.values())),
+        fallback = gs["runner"]["fallback"]  # first: it qualifies the worktree verdicts below
+        groups["git"] = [*([f"git runner host: wsl.exe probe failed ({fallback}); worktree dirty may be false (symlinks, autocrlf)"] if fallback else []),
+                         *(f"git in-progress {m}" for m in gs["in_progress"]), *_worktree_lines(gs, list(running.values())),
                          *(f"git unpushed {u['branch']} ahead {u['ahead']}" for u in gs["unpushed"])]
 
     if capped:
@@ -650,7 +652,7 @@ def main() -> int:
             migration = migration_state() if plan is None else None
             if args.json:
                 groups, hidden = view(g, gs, rows, tuple(args.filter), args.max_chars, plan, migration)
-                print(json.dumps({"groups": groups, "hidden": hidden}, ensure_ascii=False, indent=1))
+                print(json.dumps({"groups": groups, "hidden": hidden, "git_runner": gs["runner"]["name"]}, ensure_ascii=False, indent=1))
             else:
                 print("\n".join(show(g, gs, rows, tuple(args.filter), args.max_chars, plan, migration)))
             return 0
