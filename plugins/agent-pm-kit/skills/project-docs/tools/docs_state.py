@@ -10,7 +10,7 @@
 
 The ledger (docs/.agent/.ledger.jsonl, append-only JSONL, tracked by the docs/.agent repo) is the only home of state that no document carries: manager requests, the commit that implemented an item, the
 adoption mark. Rows: `adopt` {t, ts}; `msg` {t, key, session, ts, reqs: [req ids] | null}; `req` {t, id: "req:<n>", ts, session, msg, text, at?};
-`commit` {t, node, sha, ts, session}; hooks/dispatch-log.mjs adds `dispatch` and `report`. Node ids in rows are graph ids (`.agent/plan/x.md#S1`); the input accepts any form `docs_graph.py around` accepts.
+`commit` {t, node, sha, ts, session}; hooks/dispatch-log.mjs adds `dispatch` (with `worktrees` [{path, branch, base}] when the call created one) and `report`. Node ids in rows are graph ids (`.agent/plan/x.md#S1`); the input accepts any form `docs_graph.py around` accepts.
 
 adopt: writes the `adopt` row (once; a second call changes nothing). From it on the project enforces request recording; `rec` refuses before it.
 
@@ -30,7 +30,7 @@ then `open requests: N` and a `!` line per anomaly of the touched nodes.
 
 show [--filter GROUP]... [--plan DOC] [--max-chars N] [--json] [--clean [--messages KEY...]]: the project state, derived from the graph (`State:` lines, request nodes, docs), git and the ledger; read-only.
   One line per item `<group> <node> <detail>` (`! <text>` for an anomaly), groups in this order, nothing stored:
-  `!` anomaly   contradictions: a landed commit under an open `State:` (queued, held, ask, manager), a recorded commit git cannot resolve, an implementer report with no commit row, a dispatch with no `Nodes:` line, a cited unknown `req:<n>`, a `State: queued` item in a live doc that is not a live plan (no group would list it)
+  `!` anomaly   contradictions: a landed commit under an open `State:` (queued, held, ask, manager) not rewritten since the landing, a recorded commit git cannot resolve, an implementer report with no commit, a dispatch with no `Nodes:` line or naming an item no doc defines, a cited unknown `req:<n>`, a `State: queued` item in a live doc that is not a live plan (no group would list it)
   running       dispatch rows with no report row yet: `<item> <role> <id> <task> [model]`
   review        an item or request whose recorded commit is on an unmerged branch (merge owed): `<node> <sha7> <branches>`
   request       open manager requests (a request in review is listed there only): `req:<n> open [@<node>] "<text>"`
@@ -38,7 +38,9 @@ show [--filter GROUP]... [--plan DOC] [--max-chars N] [--json] [--clean [--messa
   away          `! AWAY` markers: `<node> <date> <what -- why -- evidence>`
   next          `State: queued` items of live plans (kind plan, status live), plan order = `relations: {type: after}`, then document order; not running, in review or already landed
   report        live docs under report/ (kind derived from the path) whose `## R<n>` section has no `State:`, or an open one no other group shows (`held` / `ask` / `manager` list it there; closed = `dropped`; done = moved to archive/report/), newest R<n> first, `[<state>]` when set
-  git           merge / rebase / cherry-pick in progress, linked worktrees (`removable` = clean and merged into the default branch), branches ahead of their upstream
+  git           merge / rebase / cherry-pick in progress, linked worktrees (`in use` = recorded by a running dispatch; `removable` = clean and merged into the default branch), branches ahead of their upstream
+  Landed is judged per item from git: the ledger's `commit` rows (`rec commits`, manual landings) and the branch a dispatch row recorded (`worktrees`,
+  dispatch-log.mjs): that branch merged into the default branch = landed, reported and unmerged = review, no hand `rec` needed (`branch_landings`).
   Caps (the plan, Q2): anomaly, running, review, request, held, ask, manager, away uncapped (each line is an action owed); next 3 per plan and 8 in all; report 5 newest; git 8. A capped group ends in
   `(+N: docs_state.py show --filter <group>)`. `--filter` shows only the named groups, uncapped. `--max-chars` (default 6000; 0 = none) drops lines from the tail, last group first, into the same `(+N: ...)` lines.
   `--plan DOC`: only the items of that doc (no git / report group). `--json`: {groups: {group: [line]}, hidden: {group: N}}.
@@ -60,8 +62,9 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from _project import LEDGER, MSG_KEY, PRIVATE, REQ_ID, STATE_LINE, code_root, git, is_archived, ledger_lock, read_doc, read_ledger, state_problem, write_doc
-from docs_graph import UNKNOWN_REQUEST, Graph, _sections, build, close_by_landing, git_state, lookup, short, state_line_no
+from _project import LEDGER, MSG_KEY, PRIVATE, REQ_ID, STATE_LINE, code_root, dispatch_nodes, git, is_archived, ledger_lock, read_doc, read_ledger, state_problem, write_doc
+from docs_graph import (UNKNOWN_REQUEST, Graph, _sections, build, close_by_landing, default_branch, git_state, landed_at, lookup, short, state_line_no,
+                        state_written_at)
 from docs_links import DOCS, ROOT
 
 INPUT_KEYS = ("msgs", "state", "commits")
@@ -82,30 +85,44 @@ OPEN_STATES = ("queued", "held", "ask", "manager")  # State keywords that say th
 
 
 def state_anomalies(g: Graph, gs: dict) -> list[str]:
-    """Join of `git_state` and the graph: a node whose `State:` is open (OPEN_STATES) while its recorded commit is on the default branch -- the work
-    landed, the line still says it waits. A stale `manager` line once had a PM report "blocked on a decision" for work merged a week earlier."""
+    """Join of `git_state` and the graph: a node whose `State:` is open (OPEN_STATES) while its commit is on the default branch and the `State:` line was
+    not rewritten after the landing (`landed_at` vs `state_written_at`) -- the work landed, the line still says it waits. A stale `manager` line once had a PM
+    report "blocked on a decision" for work merged a week earlier. A line written after the landing is a revisited state (a manager action that follows a landing:
+    verify, release) and passes; either time unknown (no docs repo, sha not on the default branch any more) -> flagged, as before the refinement."""
     out = []
     for node, r in gs["nodes"].items():
         kw = (g.nodes.get(node, {}).get("state") or "").split(" ")[0]
         if r["state"] == "landed" and kw in OPEN_STATES:
+            landed, written = landed_at(Path(gs["code"]), r["sha"], gs["default"]), state_written_at(node)
+            if landed is not None and written is not None and written > landed:
+                continue
             out.append(f"{node}: `State: {kw}` but commit {r['sha']} is on {gs['default']}")
     return out
 
 
-def ledger_anomalies(g: Graph, rows: list[dict]) -> list[str]:
-    """Contradictions of the ledger itself: a dispatch whose brief had no `Nodes:` line (it names no item), and an implementer (dispatch row `role`) whose `report` row exists
-    but whose item (first dispatch node) has no `commit` row: the hand-back hash was never recorded. Other roles hand back no commit.
+def ledger_anomalies(g: Graph, rows: list[dict], landed: object = ()) -> list[str]:
+    """Contradictions of the ledger itself: a dispatch whose brief had no `Nodes:` line (it names no item); a dispatch node that resolves to no id'd section or
+    request of the graph (the first node, the work item, always; a context node when it is id-shaped: `doc#id` or `req:<n>` -- a doc or code path may be context);
+    and an implementer (dispatch row `role`) whose `report` row exists but whose item (first dispatch node) has neither a `commit` row nor a commit judged in
+    `landed` (the nodes of `git_state`, branch-derived landings included): the hand-back was never recorded. Other roles hand back no commit.
+    A dispatch to an item no doc defines is how a decision taken outside the plan shows up: the item is worked on, no `State:` line can ever say so.
     Dispatches appended before the `adopt` row are not judged: they predate the brief and recording rules, and an append-only ledger could never clear them.
     """
-    committed = {lookup(g, node) or node for node in commit_pairs(rows)}
+    committed = {lookup(g, node) or node for node in commit_pairs(rows)} | set(landed)
     reported = {r.get("id") for r in rows if r.get("t") == "report"}
     start = next((i for i, r in enumerate(rows) if r.get("t") == "adopt"), 0)
     out = []
     for r in rows[start:]:
-        if r.get("t") == "dispatch" and not r.get("nodes"):
+        nodes = dispatch_nodes(r)
+        if r.get("t") == "dispatch" and not nodes:
             out.append(f"{r.get('id')}: dispatch brief has no `Nodes:` line")
-        if r.get("t") == "dispatch" and r.get("role") == "implementer" and r.get("id") in reported and r.get("nodes"):
-            item = lookup(g, r["nodes"][0]) or r["nodes"][0]
+        for i, name in enumerate(nodes if r.get("t") == "dispatch" else []):
+            if i == 0 or "#" in name or REQ_ID.fullmatch(name):
+                node = lookup(g, name)
+                if node is None or g.nodes[node]["type"] not in ("section", "request"):
+                    out.append(f"{name}: dispatch {r.get('id')} names no id'd section or request")
+        if r.get("t") == "dispatch" and r.get("role") == "implementer" and r.get("id") in reported and nodes:
+            item = lookup(g, nodes[0]) or nodes[0]
             if item not in committed:
                 out.append(f"{item}: implementer report {r['id']} has no recorded commit")
     return list(dict.fromkeys(out))
@@ -301,7 +318,7 @@ def record(payload: object, now: datetime | None = None) -> list[str]:
         out.append(f"> {short(g, node)} {sha[:7]} " + (f"{r['state']}{' ' + ','.join(r['branches']) if r['state'] == 'review' and r['branches'] else ''}" if r else "(no default branch: landing not judged)"))
     out.append(f"open requests: {sum(1 for n in g2.nodes.values() if n['type'] == 'request' and n['state'] == 'open')} (docs_state.py show --filter request)")
     mine = tuple(f"{n}:" for n in dict.fromkeys(touched))
-    for a in [*gs["anomalies"], *state_anomalies(g2, gs), *ledger_anomalies(g2, after)]:
+    for a in [*gs["anomalies"], *state_anomalies(g2, gs), *ledger_anomalies(g2, after, gs["nodes"])]:
         if a.startswith(mine) or not re.match(r"\S+: ", a):
             out.append(f"! {a}")
     return out
@@ -324,11 +341,39 @@ def adopt(now: datetime | None = None) -> str:
     return f"adopted {ts}"
 
 
+def dispatch_worktree(row: dict) -> dict | None:
+    """The worktree a dispatch row recorded (`worktrees`: dispatch-log.mjs, the linked worktrees created during the call, {path, branch, base}): the only one;
+    None when there is none or several (parallel dispatches in one window are not told apart: none of them derives a landing, all of them stay `in use`)."""
+    wts = row.get("worktrees")
+    return wts[0] if isinstance(wts, list) and len(wts) == 1 and isinstance(wts[0], dict) else None
+
+
+def branch_landings(g: Graph, code: Path, rows: list[dict], default: str | None) -> dict[str, str]:
+    """node -> branch tip for each dispatch whose recorded branch carries work (tip differs from `base`, the sha at dispatch: a fresh branch sits on the default
+    branch and would read as merged) and is reported or already merged into `default`; a later dispatch of the same item wins. Fed to `git_state` beside the
+    ledger `commit` rows, which win over it: merged -> landed, reported and unmerged -> review (merge owed), running and unmerged -> nothing here (the item stays
+    `running`). A deleted branch is not judged: its tip is gone with it (`rec commits` records such a landing by hand)."""
+    reported = {r.get("id") for r in rows if r.get("t") == "report"}
+    out: dict[str, str] = {}
+    for r in rows:
+        wt = dispatch_worktree(r) if r.get("t") == "dispatch" else None
+        nodes = dispatch_nodes(r)
+        if not wt or not nodes or not isinstance(wt.get("branch"), str) or not isinstance(wt.get("base"), str):
+            continue
+        tip = (git(code, "rev-parse", "-q", "--verify", f"refs/heads/{wt['branch']}^{{commit}}") or "").strip()
+        if not tip or tip == wt["base"]:
+            continue
+        if r.get("id") in reported or (default is not None and git(code, "merge-base", "--is-ancestor", tip, default) is not None):
+            out[lookup(g, nodes[0]) or nodes[0]] = tip
+    return out
+
+
 def load_state(code: Path) -> tuple[Graph, dict, list[dict]]:
-    """(graph with request nodes closed by landing, `git_state` of the code root, ledger rows): the one derivation `rec` and `show` both read."""
+    """(graph with request nodes closed by landing, `git_state` of the code root, ledger rows): the one derivation `rec` and `show` both read.
+    Commits judged = branch-derived landings (`branch_landings`) overlaid by the ledger's `commit` rows (a hand `rec commits` wins)."""
     rows = read_ledger(DOCS / LEDGER)
     g = build(states=False)
-    gs = git_state(code, commit_pairs(rows))
+    gs = git_state(code, {**branch_landings(g, code, rows, default_branch(code)), **commit_pairs(rows)})
     close_by_landing(g, gs)
     return g, gs, rows
 
@@ -384,10 +429,22 @@ def _plan_order(g: Graph, plans: set[str]) -> list[str]:
     return out
 
 
-def _worktree_lines(gs: dict, default: str | None) -> list[str]:
-    """Linked worktrees (the first `worktree list` entry is the main one): `removable` = clean and HEAD merged into the default branch, else `unmerged` / `dirty`."""
+def _canon(path: str) -> str:
+    return os.path.normcase(os.path.normpath(path))
+
+
+def _worktree_lines(gs: dict, default: str | None, running: list[dict]) -> list[str]:
+    """Linked worktrees (the first `worktree list` entry is the main one): `in use` = its path or branch is recorded by a running dispatch (`worktrees` of a
+    dispatch row with no report row: a fresh worktree is clean and at the default branch's HEAD, so it reads as merged while its worker reads), else `removable` =
+    clean and HEAD merged into the default branch, else `unmerged` / `dirty`."""
+    held = [w for r in running for w in (r.get("worktrees") or []) if isinstance(w, dict)]
+    paths = {_canon(w["path"]) for w in held if isinstance(w.get("path"), str)}
+    branches = {w["branch"] for w in held if isinstance(w.get("branch"), str)}
     out = []
     for wt in gs["worktrees"][1:]:
+        if _canon(wt["path"]) in paths or (wt["branch"] and wt["branch"] in branches):
+            out.append(f"git worktree {wt['branch'] or '(detached)'} {wt['path']} in use")
+            continue
         merged = default is not None and wt["head"] and git(Path(wt["path"]), "merge-base", "--is-ancestor", wt["head"], default) is not None
         dirty = bool((git(Path(wt["path"]), "status", "--porcelain") or "").strip())
         out.append(f"git worktree {wt['branch'] or '(detached)'} {wt['path']} " + ("dirty" if dirty else "removable" if merged else "unmerged"))
@@ -411,7 +468,7 @@ def derive(g: Graph, gs: dict, rows: list[dict], plan: str | None = None, capped
     by_state = lambda kw: [(nid, (n["state"].partition(" ")[2]).strip()) for nid, n in sections if (n.get("state") or "").partition(" ")[0] == kw]  # noqa: E731
     in_review = {nid: r for nid, r in gs["nodes"].items() if r["state"] == "review"}
 
-    anomalies = [*gs["anomalies"], *state_anomalies(g, gs), *ledger_anomalies(g, rows), *[f for f in g.findings if f.endswith(UNKNOWN_REQUEST)]]
+    anomalies = [*gs["anomalies"], *state_anomalies(g, gs), *ledger_anomalies(g, rows, gs["nodes"]), *[f for f in g.findings if f.endswith(UNKNOWN_REQUEST)]]
     groups["anomaly"] = [f"! {a}" for a in dict.fromkeys(anomalies) if plan is None or a.startswith(plan + "#") or a.startswith(plan + ":")]
 
     reported = {r.get("id") for r in rows if r.get("t") == "report"}
@@ -421,7 +478,8 @@ def derive(g: Graph, gs: dict, rows: list[dict], plan: str | None = None, capped
             running[r.get("id")] = r  # one line per task id; a re-dispatch of the id replaces the row
     busy: set[str] = set()
     for r in running.values():
-        item = (lookup(g, r["nodes"][0]) or r["nodes"][0]) if r.get("nodes") else None
+        nodes = dispatch_nodes(r)
+        item = (lookup(g, nodes[0]) or nodes[0]) if nodes else None
         if item:
             busy.add(item)
         if keep(item) if item else plan is None:
@@ -463,7 +521,7 @@ def derive(g: Graph, gs: dict, rows: list[dict], plan: str | None = None, capped
                           and (_report_state(g, d) or "").partition(" ")[0] not in CLOSED_STATES + SECTION_GROUPS),
                          key=lambda d: -int(m.group(1)) if (m := re.search(r"R(\d+)\.md$", d)) else 0)
         groups["report"] = [f"report {s(d)}" + (f" [{st}]" if (st := _report_state(g, d)) else "") + f" {_clip(g.nodes[d].get('one_line') or g.nodes[d].get('title') or '')}" for d in reports]
-        groups["git"] = [*(f"git in-progress {m}" for m in gs["in_progress"]), *_worktree_lines(gs, gs["default"]),
+        groups["git"] = [*(f"git in-progress {m}" for m in gs["in_progress"]), *_worktree_lines(gs, gs["default"], list(running.values())),
                          *(f"git unpushed {u['branch']} ahead {u['ahead']}" for u in gs["unpushed"])]
 
     if capped:

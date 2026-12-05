@@ -505,13 +505,20 @@ HEADING_DECOR = r"\s+(?:[*_`~ ]*)"  # bold/code/tilde decoration between the has
 # letter (`R18b`) is the convention for splitting one entry into its finding and its close-out.
 SECTION_ID_BODY = r"[A-Z]\d+[a-z]?(?:-[A-Za-z0-9]+)*"
 SECTION_ID_END = r"(?![A-Za-z0-9])"  # zero-width: never changes what the id group captures
-NODES_LINE = re.compile(r"^Nodes:[ \t]*(.*)$", re.M)  # brief line 3: `Nodes: <item id> [<context ids>...]`, space separated
+NODES_LINE = re.compile(r"^Nodes:[ \t]*(.*)$", re.M)  # brief line 3: `Nodes: <item id> [<context ids>...]`, separated by spaces and/or commas
+NODES_SEP = re.compile(r"[\s,]+")  # = dispatch-log.mjs NODES_SEP; a comma is never part of an id (`a#V8b, b#L11` once stored `a#V8b,`)
 
 
 def brief_nodes(text: str) -> list[str]:
     """Node ids on the brief's `Nodes:` line, in order (first = work item); [] when there is no such line."""
     m = NODES_LINE.search(text)
-    return m.group(1).split() if m else []
+    return [n for n in NODES_SEP.split(m.group(1)) if n] if m else []
+
+
+def dispatch_nodes(row: dict) -> list[str]:
+    """Nodes of a ledger `dispatch` row, split as `brief_nodes` splits: rows written before the comma split hold `a#V8b,`; normalised on read, the ledger stays append-only."""
+    nodes = row.get("nodes")
+    return [n for raw in nodes if isinstance(raw, str) for n in NODES_SEP.split(raw) if n] if isinstance(nodes, list) else []
 
 
 # Item state: one `State: <value>` line inside an id'd section (the section is the item); the value grammar is this table, the only place it is written.
