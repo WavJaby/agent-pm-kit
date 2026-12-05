@@ -111,6 +111,20 @@ test("notes-stop: opted in -> the first run seeds the baseline silently; a new f
   });
 });
 
+// A baseline written under another check list (an older hook): the next run re-seeds silently, so a newly added check's standing residue never blocks.
+test("notes-stop: a baseline from a different check list re-seeds silently", () => {
+  withHome(({ home, run, write }) => {
+    corpus(write, true);
+    stopRun(run, home); // seed
+    const statePath = path.join(privDir(home), ".drift-state");
+    fs.writeFileSync(statePath, JSON.stringify({ ...driftState(home), checks: "dangling" }));
+    write("proj/docs/.agent/plan/alpha.md", ALPHA(true) + "[new](new-missing.md)\n");
+    assert.doesNotMatch(stopRun(run, home).out, /block/);
+    assert.equal(danglingSeeded(home), 3); // the new finding joined the re-seeded baseline
+    assert.notEqual(driftState(home).checks, "dangling");
+  });
+});
+
 // .project-docs unreadable when the areas are read (a directory: readFileSync throws EISDIR on every OS): the new finding must not be baselined, so it blocks once the file reads again.
 test("notes-stop: an areas read that throws leaves the baseline unwritten; the finding is reported on the next run", () => {
   withHome(({ home, run, write }) => {

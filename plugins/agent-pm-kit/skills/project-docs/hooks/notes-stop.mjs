@@ -33,9 +33,10 @@ const DRIFT_PY = join(TOOLS, "docs_drift.py");
 
 // `stale-symbol` is deliberately absent: it is a list to read, not a number to drive to zero
 // (a large residue is structural -- telemetry keys, third-party APIs, dynamic attributes), and
-// it is the only check that loads griffe, which is 2.5s against 0.95s for these eight.
+// it is the only check that loads griffe, which is 2.5s against 0.95s for the others.
+// `data-table` blocks like the rest: a new numeric table without a data file is new drift; the baseline holds the existing ones.
 const DRIFT_CHECKS = ["dangling", "orphan", "uncovered", "paper-source", "duplicate-id",
-                      "stale-date", "index-vs-file", "generated-stale"];
+                      "stale-date", "index-vs-file", "generated-stale", "data-table"];
 
 // Project root and its markers: lib/paths.mjs (projectRoot, DOCS_TABLE.ROOT_MARKERS), the same walk as _project.repo_root.
 
@@ -457,7 +458,9 @@ function driftCheck(root, ev, ctx) {
   // has a standing residue, and blocking on it every turn forever is the failure this was
   // designed around -- so the first run adopts whatever is already there and blocks only on
   // what appears afterwards.
-  const seeding = !state.fingerprint;
+  // A changed check list re-seeds too: a newly added check's standing residue is not new drift.
+  const checks = DRIFT_CHECKS.join(",");
+  const seeding = !state.fingerprint || state.checks !== checks;
   const fresh = seeding ? [] : freshFindings(findings, state.baseline || []);
 
   // A fixed finding leaves the baseline; one raised and declined joins it, so it is reported
@@ -466,7 +469,7 @@ function driftCheck(root, ev, ctx) {
   // Area ownership: a finding in an area another session owns is that session's to fix -> warn, never block this Stop.
   // ! read the areas before the baseline write: a read that throws after it leaves the fresh findings baselined, never reported.
   const areas = parseAreas(readFileSync(docsPaths(root).optIn, "utf8"));
-  writeFileSync(statePath, JSON.stringify({ ...state, fingerprint, baseline: findings })); // ...state: keeps the one_line snapshot (oneLineCheck)
+  writeFileSync(statePath, JSON.stringify({ ...state, fingerprint, checks, baseline: findings })); // ...state: keeps the one_line snapshot (oneLineCheck)
   const me = ownerOf(ev?.cwd ?? root);
   const theirs = fresh.filter((f) => { const o = areaOwner(areas, findingPath(f)); return o && o !== me; });
   const mine = fresh.filter((f) => !theirs.includes(f));
