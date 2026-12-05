@@ -109,7 +109,11 @@ A doc cites code root-relative: `[label](src/a.c)` for a file, `[label](src/m.py
 
 ### Graph
 
-`docs_graph.py` reads the corpus as one graph: nodes = docs, their section ids (`doc#R2`) and cited code (`path`, `path#Symbol`); edges = markdown links, backticked doc paths (`mention`), code citations (`cites`), `relations` and `superseded_by`/`derived_from` (`relation`), and hierarchy (`parent`: a directory's `README.md` parents its docs and the sub-directory READMEs, nearest README above when a directory has none, never across `docs/.agent/`; frontmatter `parent:` overrides). Orient by walking it: `around NODE [--depth N]` (parent chain, children, neighbours, code status), `path A B` (shortest edge path), `json`. A bad edge never stops the load: `docs_drift.py --only graph` reports it.
+`docs_graph.py` reads the corpus as one graph: nodes = docs, their section ids (`doc#R2`) cited code (`path`, `path#Symbol`) and data files (`.csv`/`.jsonl`, Measurements); edges = markdown links, backticked doc paths (`mention`), code citations (`cites`), `relations` and `superseded_by`/`derived_from` (`relation`), and hierarchy (`parent`: a directory's `README.md` parents its docs and the sub-directory READMEs, nearest README above when a directory has none, never across `docs/.agent/`; frontmatter `parent:` overrides). Orient by walking it: `around NODE [--depth N]` (parent chain, children, neighbours, code status), `path A B` (shortest edge path), `json`. A bad edge never stops the load: `docs_drift.py --only graph` reports it.
+
+### Measurements
+
+A measurement is a data file (`.csv` / `.jsonl`, in the working set's `evidence/`) plus the command that produced it: a csv's first line `# <command>`, or `<stem>.cmd` beside the file. A table of measured values is never typed: it is generated between `<!-- data:begin evidence/x.csv [cols=a,b] [where=col=value] -->` and `<!-- data:end -->` by `docs_data.py --write` (path relative to the doc; a hand edit inside is overwritten). The graph holds the data file as a node with a `cites` edge from the section around the marker (or around a link to the file), `STALE` when the data changed after the doc. A hand-typed table that is mostly numbers is drift check `data-table`.
 
 ## Papers: an abstract is a search result, never evidence
 
@@ -132,6 +136,7 @@ uv run $T/docs_graph.py around NODE  # parent chain, children, neighbours, code 
 uv run $T/docs_state.py show       # project state derived from State: lines, ledger, git (--clean, --filter, --plan); `rec` records a turn's requests, item state, commits; `adopt` starts enforcement
 uv run $T/docs_frontmatter.py      # apply kind/one_line from a JSON map (--write)
 uv run $T/docs_readme.py           # regenerate a directory listing (--write; the Stop hook runs it after a docs change)
+uv run $T/docs_data.py             # regenerate tables between data: markers from their .csv/.jsonl (--write)
 uv run $T/docs_move.py             # move a doc or directory + rewrite every reference
 uv run $T/docs_split.py            # cut one document into a file per section
 uv run $T/docs_renumber.py         # renumber a section id + classify every mention
@@ -145,12 +150,13 @@ Everything is read-only without `--write` (`docs_index.py` writes only its own i
 - `docs_state.py`: the project's state is a view over the graph, git and the ledger (`.ledger.jsonl`, append-only), nothing a PM keeps by hand. `show` prints one line per item, groups `!` anomaly, running, review, request, held, ask, manager, away, next, report (a live `report/R<n>.md` whose `## R<n>` section has an open `State:` or none yet; `dropped` = closed), git; `--clean` is the clean-point check for compaction. `rec` = one call per turn, JSON on stdin: `msgs` (manager requests by message key), `state` (`State:` lines), `commits` (item -> hash); `adopt` writes the ledger's `adopt` row, from which the Stop hook blocks a turn with an unrecorded manager message. Shapes and output: `--help`.
 
 - `paper.py fetch`: HTTP 403 -> no e-print, use the remote-reader fallback. `outline` follows `\input` order, so an appendix or commented-out section shows where it sits. `tables` is the inventory for a reading subagent: every float. `figures --extract`: text layer, or a rendered PNG for `Read`.
-- `docs_drift.py` checks `leak`, `visibility`, `stale-date`, `index-vs-file`, `dangling`, `orphan`, `uncovered`, `duplicate-id`, `stale-symbol`, `graph`, `state`, `kind`, `archive-mirror`, `paper-source` (`--only` selects, `--quiet` counts, `--symbol-limit` bounds). Also scans `CLAUDE.md`.
+- `docs_drift.py` checks `leak`, `visibility`, `stale-date`, `index-vs-file`, `dangling`, `orphan`, `uncovered`, `duplicate-id`, `stale-symbol`, `graph`, `state`, `kind`, `archive-mirror`, `data-table`, `paper-source` (`--only` selects, `--quiet` counts, `--symbol-limit` bounds). Also scans `CLAUDE.md`.
   - `state`: a `State:` line outside the grammar (`STATE_VALUES` in `_project.py`: `queued`, `held <blocker>`, `ask <question>`, `manager <action>`, `dropped <date> <why>`), outside an id'd section, or a second one in a section; an `! AWAY <date>: what -- why -- evidence` marker is parsed into the graph (node attr `away`), the `State:` value into node attr `state`.
   - `paper-source`: a live paper-study document (derived or written kind) whose directory holds no `source/*.tex` and no PDF; a paper with no e-print declares `no-source:` in its directory README.
   - `--source-root DIR` (repeatable): a package root the corpus cites as its own, else its symbols read as deleted code. `--external-root DIR` (repeatable) and `docs/.agent/.external-roots`: roots for `dangling`. Keep the two apart. Documents under `archive/` are exempt from `stale-symbol`, `dangling`, `duplicate-id` and `state` (links into them still resolve).
   - `kind`: a private doc whose written `kind` restates or contradicts its path, or is outside the vocabulary (retired names `archive`, `run-evidence`, `working-state` included), or whose `status` is outside `live`/`superseded`/`unknown` (`stale` -> move to `archive/`).
   - `archive-mirror`: a doc under `archive/` outside `legacy/` whose first path part is not a live top-level dir (`memory`, `report`, `plan`, `papers`, `reference`).
+  - `data-table`: a table outside `data:` markers whose body cells (first column excluded) are >= 50 % numbers (`DATA_TABLE_SHARE`, derivation in its docstring). Existing ones sit in the baseline; a new one blocks at Stop. Fix: data file + command, then `docs_data.py`.
   - `stale-symbol` is **a list to read, not a number to drive to zero** (telemetry keys, third-party APIs). ! Line-scoped: reads only lines containing `.py`, so **a reflow that moves a symbol off its line drops it silently**; never quote a `stale-symbol` delta across a reflowed edit.
   - `orphan` counts a *directory* reference; a document naming itself doesn't count.
 - `docs_links.py check` with no doc named reads every live doc (not under `archive/`, `status` not done/superseded) plus `CLAUDE.md` / `AGENTS.md`; exit 1 when any citation is not OK. A doc without `code_at` is judged by existence only, unless `--since` gives the baseline. Run by hand; the Stop hook does not run it.
@@ -158,6 +164,7 @@ Everything is read-only without `--write` (`docs_index.py` writes only its own i
 - `docs_move.py` also rewrites the moved file's own outbound links and paths inside a moved directory. Refuses a move that also renames unless `--allow-basename-change`.
 - `docs_split.py` refuses while any id in the file is duplicated. It rewrites `.md` and `.json`; a match inside a `.py` is reported, not rewritten.
 - `docs_renumber.py` refuses to write while any mention in the owning file is unclassified: `--ref` follows the renamed heading, `--keep` stays with the id. `--prefix` when substituting the token would make the heading false.
+- `docs_data.py` refuses (doc untouched, exit 1) a data file with no provenance, a missing file, a path outside `docs/`, a suffix other than `.csv`/`.jsonl`, an unknown arg or column, malformed jsonl, an unclosed marker.
 - `docs_readme.py` never touches prose outside the markers; a README with no markers is skipped and reported. A child with no frontmatter is listed as a gap.
 
 ## Adopting an existing project

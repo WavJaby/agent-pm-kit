@@ -1627,6 +1627,72 @@ def docs_readme_leg(tmp: Path) -> None:
     check("no listing names a .git dir", ".git" not in public + private, out.stdout + out.stderr)
 
 
+def docs_data_leg(tmp: Path) -> None:
+    """Generated data tables: regenerate between markers (cols/where, csv + jsonl), one refusal per cause, drift `data-table`, graph data nodes + STALE."""
+    print("\ndocs_data: generated tables, refusals, data-table, graph")
+    root = tmp / "data-proj"
+    plan = root / "docs" / ".agent" / "plan" / "p"
+    (plan / "evidence").mkdir(parents=True)
+    (root / "pyproject.toml").write_text('[project]\nname = "data"\n', encoding="utf-8")
+    (plan / "evidence" / "runs.csv").write_text("# uv run bench.py --arms a,b\narm,host,ms\na,h1,12.5\nb,h1,9.1\nb,h2,8.7\n", encoding="utf-8")
+    (plan / "evidence" / "ev.jsonl").write_text('{"k": "x", "n": 1}\n{"k": "y", "n": 2, "extra": [1]}\n', encoding="utf-8")
+    (plan / "evidence" / "ev.cmd").write_text("uv run ev.py\n", encoding="utf-8")
+    good = ("# P\n\n## S1 Runs\n\n<!-- data:begin evidence/runs.csv cols=host,ms where=arm=b -->\n| stale | hand |\n<!-- data:end -->\n\n"
+            "## S2 Events\n\nSee [raw](evidence/ev.jsonl).\n\n<!-- data:begin evidence/ev.jsonl -->\n<!-- data:end -->\n\n"
+            "## S3 Hand\n\n| arm | ms | n |\n| --- | --- | --- |\n| a | 12.5 ms | 3 |\n| b | 9.1 ms | 3 |\n")
+    (plan / "x.md").write_text(good, encoding="utf-8")
+    dry = tool("docs_data.py", cwd=root)
+    check("docs_data dry run: plans the doc, changes nothing", dry.returncode == 0 and "plan/p/x.md: regenerate" in dry.stdout
+          and (plan / "x.md").read_text(encoding="utf-8") == good, dry.stdout + dry.stderr)
+    tool("docs_data.py", "--write", cwd=root)
+    text = (plan / "x.md").read_text(encoding="utf-8")
+    check("csv: cols= and where= select, hand rows overwritten", "| host | ms |\n| --- | --- |\n| h1 | 9.1 |\n| h2 | 8.7 |\n<!-- data:end -->" in text and "stale" not in text, text)
+    check("jsonl: keys in first-seen order, non-scalars as JSON", "| k | n | extra |" in text and '| y | 2 | [1] |' in text, text)
+    again = tool("docs_data.py", cwd=root)
+    check("regenerated doc is a fixed point", "0 doc(s) to regenerate, 0 refused" in again.stdout, again.stdout)
+
+    (plan / "evidence" / "bare.csv").write_text("a,b\n1,2\n", encoding="utf-8")
+    (plan / "evidence" / "bad.jsonl").write_text('{"a": 1}\nnot json\n', encoding="utf-8")
+    (plan / "evidence" / "bad.cmd").write_text("uv run bad.py\n", encoding="utf-8")
+    refusals = {
+        "no provenance": ("evidence/bare.csv", "no provenance"),
+        "missing file": ("evidence/none.csv", "no such file"),
+        "unknown column": ("evidence/runs.csv cols=host,nope", "no column nope"),
+        "unknown arg": ("evidence/runs.csv sort=ms", "expected one of"),
+        "where without value": ("evidence/runs.csv where=arm", "where= needs col=value"),
+        "outside docs/": ("../../../../x.csv", "outside docs/"),
+        "unknown suffix": ("evidence/x.tsv", "suffix not one of"),
+        "malformed jsonl": ("evidence/bad.jsonl", "not JSON"),
+    }
+    for i, (name, (spec, why)) in enumerate(refusals.items()):
+        body = f"# R\n\n<!-- data:begin {spec} -->\n| keep |\n<!-- data:end -->\n"
+        (plan / f"r{i}.md").write_text(body, encoding="utf-8")
+        out = tool("docs_data.py", "--write", f".agent/plan/p/r{i}.md", cwd=root)
+        check(f"refused, doc untouched: {name}", out.returncode == 1 and "REFUSED" in out.stdout and why in out.stdout
+              and (plan / f"r{i}.md").read_text(encoding="utf-8") == body, out.stdout + out.stderr)
+    (plan / "open.md").write_text("# O\n\n<!-- data:begin evidence/runs.csv -->\n| keep |\n", encoding="utf-8")
+    out = tool("docs_data.py", "--write", ".agent/plan/p/open.md", cwd=root)
+    check("refused: data:begin with no data:end", out.returncode == 1 and "no `data:end`" in out.stdout, out.stdout)
+    for i in range(len(refusals)):
+        (plan / f"r{i}.md").unlink()
+    (plan / "open.md").unlink()
+
+    drift = tool("docs_drift.py", "--only", "data-table", cwd=root).stdout
+    check("drift data-table: the hand numeric table, not the generated ones", "=== data-table: 1 ===" in drift and "plan/p/x.md:" in drift, drift)
+
+    data = plan / "evidence" / "runs.csv"
+    st = (plan / "x.md").stat().st_mtime
+    os.utime(data, (st - 100, st - 100))
+    graph = lambda: json.loads(tool("docs_graph.py", "json", cwd=root).stdout)  # noqa: E731
+    edges = [e for e in graph()["edges"] if e["to"] == ".agent/plan/p/evidence/runs.csv"]
+    check("graph: data node, cites edge from the marker's section, OK when older", len(edges) == 1 and edges[0]["from"] == ".agent/plan/p/x.md#S1"
+          and edges[0]["type"] == "cites" and edges[0].get("state") == "OK", str(edges))
+    check("graph: a prose link to .jsonl is a cites edge too", sum(e["to"].endswith("ev.jsonl") for e in graph()["edges"]) == 2)
+    os.utime(data, (st + 100, st + 100))
+    edges = [e for e in graph()["edges"] if e["to"] == ".agent/plan/p/evidence/runs.csv"]
+    check("graph: data changed after the doc -> STALE", [e.get("state") for e in edges] == ["STALE"], str(edges))
+
+
 # Literals of the gate block: the selftest states what the hook must hold; it does not import the text it tests.
 BEGIN_LINE = "# >>> project-docs pre-commit >>>"
 END_LINE = "# <<< project-docs pre-commit <<<"
@@ -1855,6 +1921,7 @@ def main() -> int:
         docs_drift_leak_leg(tmp)
         repo_root_leg(tmp)
         docs_readme_leg(tmp)
+        docs_data_leg(tmp)
 
         print("\nthe instruction file's flags")
         # Two ways to name a flag that no tool has, and only one of them is drift: the entry

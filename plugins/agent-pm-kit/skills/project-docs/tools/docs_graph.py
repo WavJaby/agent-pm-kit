@@ -11,12 +11,14 @@ Nodes (id = what NODE accepts):
   section  doc#ID, a heading's section id       .agent/plan/x/README.md#S1
   code     cited path, or path#Symbol           src/a.c, src/m.py#K.g
   request  `req:<n>`, a manager request         req:41   (rows of the ledger `req` type, written by `docs_state.py rec`)
+  data     docs-relative .csv / .jsonl          .agent/plan/x/evidence/runs.csv
 
 Edges (from -> to):
   link      doc -> doc / doc#ID   markdown link `[t](x.md)`, `[t](x.md#R2)`
   mention   doc -> doc            backticked `dir/x.md` resolving as a path (no basename search)
   cites     doc -> code           `docs_links` citation, with its state OK/CHANGED/GONE/MOVED/UNRESOLVED/LINE
-  cites     doc -> request        a `req:<n>` token in prose or an inline code span (fenced blocks and archive docs excluded); an id the ledger lacks is a finding
+  cites     section|doc -> data   a `docs_data.py` marker or a link to .csv/.jsonl; state OK / STALE (data changed after the doc) / GONE
+  cites     doc -> request       a `req:<n>` token in prose or an inline code span (fenced blocks and archive docs excluded); an id the ledger lacks is a finding
   relation  doc -> doc            frontmatter `relations:` entry {type, to}; also `superseded_by`, `derived_from` when they name a doc
   parent    child -> parent       location: `<dir>/README.md` parents the docs of its dir and the READMEs of its sub-dirs (nearest
                                   README above when a dir has none; never across the docs/.agent boundary); frontmatter `parent:` overrides;
@@ -85,6 +87,7 @@ from _project import (
     read_ledger,
     state_problem,
 )
+from docs_data import changed_after, refs as data_refs
 from docs_drift import _docs
 from docs_index import resolve as resolve_doc
 from _project import code_root, git
@@ -360,6 +363,21 @@ def build(states: bool = True, code_flag: str | None = None) -> Graph:
                 g.node(target, "code")
                 g.edge(target, r.path, "parent", source="file")
         g.edge(r.doc, target, "cites", line=r.line, state=r.state, detail=r.detail)
+
+    # Data files: a `data:` marker or a link to .csv/.jsonl -> `cites` edge from the innermost id'd section (else the doc); state = STALE when the
+    # data changed after the doc (docs_data.changed_after), GONE when missing, OK otherwise.
+    for doc, text in sorted(texts.items()):
+        lines = text.replace("\r\n", "\n").split("\n")
+        sections = None
+        for no, rel in data_refs(doc, text):
+            sections = sections if sections is not None else _sections(lines)
+            sid = _owner(sections, no)
+            g.node(rel, "data")
+            state = None
+            if states:
+                newer = changed_after(DOCS / doc, DOCS / rel)
+                state = "GONE" if newer is None else "STALE" if newer else "OK"
+            g.edge(f"{doc}#{sid}" if sid and f"{doc}#{sid}" in g.nodes else doc, rel, "cites", line=no, state=state)
     return g
 
 
@@ -555,7 +573,7 @@ def around(g: Graph, nid: str, depth: int) -> list[str]:
                     if e["type"] == "cites" and here == nid and g.nodes[e["to"]]["type"] != "request":  # the node's own code status; a doc cited from code nowhere
                         if ("code", other) not in printed:
                             printed.add(("code", other))
-                            lines.append(f"code {e.get('state') or '?'} {s(other)}{at}{_state_tail(e)}")
+                            lines.append(f"{g.nodes[e['to']]['type']} {e.get('state') or '?'} {s(other)}{at}{_state_tail(e)}")  # code | data
                         continue
                     kind = e["type"] + (f":{e['rel']}" if e.get("rel") else "")
                     key = (direction, kind, other)
