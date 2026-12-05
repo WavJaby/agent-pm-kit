@@ -243,6 +243,19 @@ test("migrations: several pending -> the --all form; a failing runner records no
   assert.equal(recordFile(state).projects[b], undefined); // retried next start
 }));
 
+test("migrations: a pending one with options -> the notice lists them for the Manager to pick; one without names none", () => withHome(({ home, state, run }) => {
+  migratingPlugin(home, "plugin", "0.1.5");
+  const a = project(home, "a");
+  const entry = (id, extra = {}) => ({ id, scope: "project", summary: "S.", while_pending: "W.", ...extra });
+  fs.mkdirSync(state, { recursive: true });
+  fs.writeFileSync(path.join(state, "migrations.json"), JSON.stringify({ projects: { [a]: { checked: "0.1.5", pending: [entry("0.1.4_plain"), entry("0.1.5_guided", { options: ["a) full now", "b) incremental", "c) later"] })] } } }));
+  const text = context(run(paceOf(home, "plugin"), ["prompt"], { input: prompt(home, a) }).out);
+  assert.ok(text.includes("- 0.1.5_guided (project): S. Until it runs: W. Preview: "), text);
+  assert.ok(text.includes(" Options, the Manager picks one (never pick for them): a) full now; b) incremental; c) later."), text);
+  assert.equal(text.split("Options,").length, 2, text); // only the entry that declares them
+  assert.ok(text.includes("(one with options: which option)"), text);
+}));
+
 test("migrations: bootstrap returns without waiting for the runner", () => withHome(({ home, run }) => {
   const a = project(home, "a");
   const idleHook = migratingPlugin(home, "idle", "0.1.5");

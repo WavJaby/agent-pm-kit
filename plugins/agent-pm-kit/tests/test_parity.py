@@ -156,6 +156,17 @@ class Parity(unittest.TestCase):
         self.assertEqual(node, [_project.MSG_KEY.fullmatch(s) is not None for s in samples])
         self.assertEqual(node, [True, True, False, False, False, False, False, False, False, False, True, False])
 
+    def test_migration_line_equal(self):
+        # hooks (lib/paths.mjs MIGRATION_LINE, dispatch reminder) and tools (_project.MIGRATION_LINE, docs_state show) read one `migration:` line rule
+        samples = ["migration: incremental", "migration:incremental", "Migration: Incremental", "migration:", "migration: a b", " migration: x", "migrations: x", "owner: x", ""]
+        url = "file:///" + os.path.join(ROOT, "lib", "paths.mjs").replace("\\", "/").lstrip("/")
+        node = run([shutil.which("node"), "--input-type=module", "-e",
+                    f"import {{ MIGRATION_LINE }} from {json.dumps(url)}; console.log(JSON.stringify({json.dumps(samples)}.map((s) => MIGRATION_LINE.exec(s)?.[1] ?? null)))"], ROOT)
+        sys.path.insert(0, os.path.join(ROOT, "skills", "project-docs", "tools"))
+        import _project
+        self.assertEqual(node, [(m.group(1) if (m := _project.MIGRATION_LINE.match(s)) else None) for s in samples])
+        self.assertEqual(node, ["incremental", "incremental", "Incremental", None, None, None, None, None, None])
+
     def test_brief_nodes_equal(self):
         # hooks (dispatch-log.mjs parseBrief) and tools (_project.brief_nodes) read the brief's `Nodes:` line by one rule: same list on every sample
         samples = ["Role: implementer\nTask: x\nNodes: G3c D5 Q8\n\nbody", "Nodes:G3c", "Nodes:\tG3c \t D5  ", "Nodes: G3c\r\nbody", "Nodes:", "Nodes: A\nNodes: B",

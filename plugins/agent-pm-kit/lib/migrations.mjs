@@ -55,6 +55,7 @@ export function deliverNotice(state, root, cwd) {
   const script = path.join(root, "tools", "migrate.py");
   const cmd = (verb, id) => `\`uv run --no-project --quiet "${script}" ${verb} ${id} --project "${project}"\``;
   const all = list.length > 1 ? ` All ${list.length} as one set, version order, stopping at the first failure: preview ${cmd("plan", "--all")}, apply ${cmd("apply", "--all")}.` : "";
-  return `agent-pm-kit ${installed} has migrations pending for ${project}:\n${list.map((m) => `- ${m.id} (${m.scope}): ${m.summary} Until it runs: ${m.while_pending} Preview: ${cmd("plan", m.id)}`).join("\n")}\n` +
-    `Run the preview, then ask the Manager in this turn's closing message whether to apply; apply only after a yes: ${cmd("apply", "<id>")}.${all} Declined: the project stays as "Until it runs" says, and is asked again at the next plugin version.`;
+  const options = (m) => (m.options?.length ? ` Options, the Manager picks one (never pick for them): ${m.options.join("; ")}.` : "");
+  return `agent-pm-kit ${installed} has migrations pending for ${project}:\n${list.map((m) => `- ${m.id} (${m.scope}): ${m.summary} Until it runs: ${m.while_pending} Preview: ${cmd("plan", m.id)}${options(m)}`).join("\n")}\n` +
+    `Run the preview, then ask the Manager in this turn's closing message whether to apply (one with options: which option); apply only after a yes: ${cmd("apply", "<id>")}.${all} Declined: the project stays as "Until it runs" says, and is asked again at the next plugin version.`;
 }

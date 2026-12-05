@@ -189,6 +189,7 @@ test("notes-stop: parseAreas / areaOwner -- longest prefix, comments, docs/ pref
   assert.equal(areaOwner(parseAreas(""), "plan/a.md"), undefined);
   assert.equal(areaOwner(parseAreas("owner: ui-pm\nplan/ x\n"), "plan/a.md"), "x"); // the owner line is not an area
   assert.equal(areaOwner(parseAreas("owner: ui-pm\n"), "owner:/a.md"), undefined);
+  assert.deepEqual(parseAreas("migration: incremental\nplan/ x\n").map((r) => r.area), ["plan/"]); // a keyed setting is not an area `migration:` owned by `incremental`
 });
 
 test("notes-stop: drift baseline keys drop line numbers and compare by count per key", async () => {

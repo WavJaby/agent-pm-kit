@@ -69,6 +69,22 @@ export function projectRoot(cwd) {
   return findRoot(cwd, [corpus], git) ?? git ?? findRoot(cwd, [project]);
 }
 
+// docs/.agent/.project-docs lines, `#` comments stripped: a keyed line `<key>: <value>` is a setting (owner, migration), every other line an area `<prefix> <owner>`.
+export const KEYED_LINE = /^[A-Za-z][\w-]*:/;
+export const MIGRATION_LINE = /^migration:\s*(\S+)$/i; // = _project.MIGRATION_LINE (test_parity.py); `incremental` = L11 incremental docs migration
+export const optInLines = (text) => text.split(/\r?\n/).map((l) => l.replace(/#.*/, "").trim()).filter(Boolean);
+
+/** Value of the `migration:` line of the project's .project-docs, lower-cased (= _project.migration_mode); null = none or no file. */
+export function migrationMode(root) {
+  let text;
+  try { text = readFileSync(docsPaths(root).optIn, "utf8"); } catch { return null; }
+  for (const l of optInLines(text)) {
+    const m = MIGRATION_LINE.exec(l);
+    if (m) return m[1].toLowerCase();
+  }
+  return null;
+}
+
 // A lock this old outlived its holder. = _paths.LOCK_STALE_S (seconds) in skills/delegation-orchestrator/scripts/_paths.py; test_parity holds them equal.
 export const LOCK_STALE_MS = 60_000;
 

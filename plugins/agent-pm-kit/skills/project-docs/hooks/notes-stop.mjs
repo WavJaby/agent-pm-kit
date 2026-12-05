@@ -23,7 +23,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runTool } from "../../../lib/run-tool.mjs"; // uv from tools.json or PATH, the one way node starts a Python tool
 import { PM, role } from "../../../hooks/sticky.mjs"; // PM | Worker: the opt-in offer is the PM's
-import { CODE_KEY, DOCS_TABLE, docsPaths, indexKey, keyPath, projectRoot, SOURCE_SUFFIXES, stateRoot } from "../../../lib/paths.mjs";
+import { CODE_KEY, DOCS_TABLE, docsPaths, indexKey, KEYED_LINE, keyPath, optInLines, projectRoot, SOURCE_SUFFIXES, stateRoot } from "../../../lib/paths.mjs";
 import { hookError } from "../../../lib/hook-errors.mjs";
 
 // The tools ship beside this hook: the plugin root moves per version, so no home-relative path.
@@ -617,12 +617,12 @@ function oneLineCheck(root, ctx) {
     + hits.map((h) => `- ${h}`).join("\n"));
 }
 
-// docs/.agent/.project-docs body: one `<docs-relative path prefix> <owner>` per line, plus at most one `owner: <name>` line (this checkout's PM, ownerOf); `#` comments and blank lines skipped. Empty file = opted in,
+// docs/.agent/.project-docs body: one `<docs-relative path prefix> <owner>` per line, plus keyed settings (lib/paths.mjs KEYED_LINE): at most one `owner: <name>` line (this checkout's PM, ownerOf)
+// and `migration: incremental` (migrationMode); `#` comments and blank lines skipped. Empty file = opted in,
 // nothing owned -> every finding is this session's. Longest prefix wins; `plan/` owns plan/x.md, `plan/x.md` owns that file alone.
 const OWNER_LINE = /^owner:\s*(\S+)/i;
-const optInLines = (text) => text.split(/\r?\n/).map((l) => l.replace(/#.*/, "").trim()).filter(Boolean);
 export function parseAreas(text) {
-  return optInLines(text).filter((l) => !OWNER_LINE.test(l))
+  return optInLines(text).filter((l) => !KEYED_LINE.test(l))
     .map((l) => l.split(/\s+/)).filter((p) => p.length >= 2).map(([area, owner]) => ({ area: area.replace(/^(\.\/)?(docs\/)?/, ""), owner }))
     .sort((a, b) => b.area.length - a.area.length);
 }

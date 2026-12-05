@@ -122,6 +122,70 @@ def is_unmanaged(rel: str) -> bool:
     return any(rel == u or rel.startswith(u + "/") for u in UNMANAGED)
 
 
+def setting_lines(path: Path) -> list[str]:
+    """Lines of a dotfile setting (`.external-roots`, `.project-docs`): `#` comment and surrounding blanks stripped, empty ones dropped; absent file -> []."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return []
+    return [line for raw in text.splitlines() if (line := raw.split("#", 1)[0].strip())]
+
+
+def external_root_entries(docs: Path) -> list[str]:
+    """Entries of docs/.agent/.external-roots as written: one directory per line, relative to the project root (= docs.parent) or absolute; a line starting with `#` is a comment (a path may hold `#`)."""
+    try:
+        text = (docs / EXTERNAL_ROOTS).read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return []
+    return [line.strip() for line in text.splitlines() if line.strip() and not line.lstrip().startswith("#")]
+
+
+def own_roots(docs: Path) -> list[str]:
+    """Docs-relative prefixes of the project's own, human-maintained documentation system: `.external-roots` entries that resolve inside docs/
+    but outside docs/.agent ("" = every public doc). Read-only for every tool: not walked as the corpus, not judged by drift, never moved or
+    rewritten by a migration; a name under one resolves like any external root. An entry at or inside docs/.agent is not one (drift `dangling` reports it)."""
+    base = docs.resolve()
+    out = []
+    for entry in external_root_entries(docs):
+        target = (docs.parent / entry).resolve()
+        if target != base and base not in target.parents:
+            continue
+        rel = target.relative_to(base).as_posix() if target != base else ""
+        if not is_private(rel or "."):
+            out.append(rel)
+    return out
+
+
+def is_own(rel: str, roots: list[str]) -> bool:
+    """`rel` (docs-relative posix) lies under one of `own_roots`; docs/.agent never does."""
+    return not is_private(rel) and any(r == "" or rel == r or rel.startswith(r + "/") for r in roots)
+
+
+# `.project-docs` keyed lines: `<key>: <value>`; every other non-comment line is an area `<prefix> <owner>` (notes-stop.mjs parseAreas, which skips keyed lines).
+MIGRATION_LINE = re.compile(r"^migration:\s*(\S+)$", re.I)  # = lib/paths.mjs MIGRATION_LINE (tests/test_parity.py); `incremental` = L11 mode
+INCREMENTAL = "incremental"
+
+
+def migration_mode(docs: Path) -> str | None:
+    """Value of the `migration:` line of docs/.agent/.project-docs, lower-cased; None = no line (no migration under way)."""
+    return next((m.group(1).lower() for line in setting_lines(docs / OPT_IN) if (m := MIGRATION_LINE.match(line))), None)
+
+
+def clear_migration(docs: Path) -> bool:
+    """Delete every `migration:` line of docs/.agent/.project-docs, the rest kept byte for byte (line endings too). -> True when one was deleted."""
+    path = docs / OPT_IN
+    try:
+        text, nl = read_doc(path)
+    except OSError:
+        return False
+    lines = text.split("\n")
+    kept = [line for line in lines if not MIGRATION_LINE.match(line.split("#", 1)[0].strip())]
+    if len(kept) == len(lines):
+        return False
+    write_doc(path, "\n".join(kept), nl)
+    return True
+
+
 # (corpus, repo, project). The nearest .git that is not the corpus's own is the repo; it bounds the corpus search: the nearest
 # docs/.agent inside it wins, else the repo. No repo above cwd: the nearest docs/.agent, else the nearest pyproject.toml, so a
 # non-git checkout still counts. The hooks read this list through lib/paths.mjs DOCS_TABLE.ROOT_MARKERS; test_parity.py holds both equal.

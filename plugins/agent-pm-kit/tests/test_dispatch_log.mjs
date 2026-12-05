@@ -60,6 +60,23 @@ test("dispatch-log post-tool: background Agent -> one dispatch row with task, ro
   assert.deepEqual(p.ledger().map(noTs), [{ t: "dispatch", session: "<uuid:3ae3de31>", tool: "Agent", id: "ab2e6441633e15b58", task: "graph-state", role: "reviewer", nodes: ["G3c", "D5", "Q8"], model: "claude-haiku-5-5", isolation: "worktree" }]);
 }));
 
+test("dispatch-log post-tool: `migration: incremental` in .project-docs -> the row as always plus one PM reminder naming the brief's nodes; no flag -> no output", () => withHome((h) => {
+  const p = project(h);
+  const base = payload("payload-post-tool-agent-background-1.json");
+  const input = { ...base, tool_input: { ...base.tool_input, prompt: "Role: implementer\nTask: t\nNodes: plan/x.md#S1 plan/x.md#S2\n\nbody" } };
+  fs.writeFileSync(path.join(p.proj, "docs", ".agent", ".project-docs"), "owner: pm-a # this checkout\r\nmigration: Incremental\r\n");
+  const r = postTool(h, p, input);
+  assert.equal(r.rc, 0, r.err);
+  const out = JSON.parse(r.out).hookSpecificOutput;
+  assert.equal(out.hookEventName, "PostToolUse");
+  assert.ok(out.additionalContext.startsWith("[automatic sticky note · hook:dispatch-log · for the PM"), out.additionalContext);
+  assert.ok(out.additionalContext.includes("Incremental docs migration is on") && out.additionalContext.includes("(plan/x.md#S1, plan/x.md#S2)")
+    && out.additionalContext.includes("docs_state.py show --filter migration"), out.additionalContext);
+  assert.equal(p.ledger().length, 1); // the dispatch row is written as without the flag
+  fs.writeFileSync(path.join(p.proj, "docs", ".agent", ".project-docs"), "owner: pm-a\n# migration: incremental\n"); // commented out = off
+  assert.equal(postTool(h, p, input).out, "");
+}));
+
 test("dispatch-log post-tool: a brief with no Role / Task / Nodes line -> role implementer, task null, nodes []", () => withHome((h) => {
   const p = project(h);
   postTool(h, p, payload("payload-post-tool-agent-background-1.json"));

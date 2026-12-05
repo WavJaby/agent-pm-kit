@@ -11,6 +11,8 @@ rewritten), (4) only then rewrite the .gitignore line -- the other way round a `
 keeping the file's line endings, (5) verify nothing under docs/ is visible to git, else restore the line, the files and the baselines and raise,
 (6) git init docs/.agent (or commit, when it already is a repo) + its .gitignore, no remote.
 A host folder that is not a git repo (docs on the host, code elsewhere): steps (4) and (5) do not apply and are skipped; the rest runs.
+The project's own documentation system (an own-docs root declared in docs/.agent/.external-roots, `_project.own_roots`) is no entry: it never makes the
+layout hybrid and never moves; an entry holding a declared root deeper down refuses. A doc-site config (SITE_CONFIGS) with nothing declared: `plan` asks first.
 """
 import os, subprocess, sys
 from pathlib import Path
@@ -30,6 +32,8 @@ NARROW_FORMS = ("/docs/.agent/", "docs/.agent/", "/docs/.agent", "docs/.agent") 
 # Machine data and derived state the hooks/tools rewrite: never snapshot. `*` covers the hook prefix (.codex-drift-state). The ledger (.ledger.jsonl) is tracked, not listed: its rows are the only home of manager requests.
 PRIVATE_IGNORE = (".*drift-state", ".index.json", "hidden-note/.notes-index.json", ".*notes-stop-state", ".ledger.lock")
 OLD_BASELINES = (".drift-state", ".codex-drift-state")
+# A documentation site generator's config: the project keeps its own docs system (mkdocs, Docusaurus, Sphinx, mdBook, VitePress, Antora). Only offers the declaration; never decides.
+SITE_CONFIGS = ("mkdocs.yml", "mkdocs.yaml", "docusaurus.config.js", "docusaurus.config.ts", "conf.py", "book.toml", ".vitepress", "antora.yml")
 
 
 def _tools():
@@ -46,8 +50,19 @@ def _git(root, *args, check=False):
     return r
 
 
+def _own(docs):
+    """(own_roots, is_own) of the project: its own documentation system, declared read-only in docs/.agent/.external-roots, is never ours to move."""
+    if str(TOOLS) not in sys.path:
+        sys.path.insert(0, str(TOOLS))
+    import _project
+    return _project.own_roots(docs), _project.is_own
+
+
 def _hybrid(docs):
-    return (docs / ".agent").is_dir() and any((docs / m).exists() for m in PRIVATE_ONLY)
+    if not (docs / ".agent").is_dir():
+        return False
+    roots, is_own = _own(docs)
+    return any((docs / m).exists() and not is_own(m, roots) for m in PRIVATE_ONLY)
 
 
 def pending(root):
@@ -56,7 +71,14 @@ def pending(root):
 
 
 def _entries(root):
-    return sorted(p.name for p in (Path(root) / "docs").iterdir() if p.name != ".agent" and p.name not in OLD_BASELINES)
+    docs = Path(root) / "docs"
+    roots, is_own = _own(docs)
+    return sorted(p.name for p in docs.iterdir() if p.name != ".agent" and p.name not in OLD_BASELINES and not is_own(p.name, roots))
+
+
+def _sites(root):
+    """Config files of a documentation site generator at the project root or in docs/ (L12: the project's own system, offered read-only)."""
+    return [f"{d}{n}" for d in ("", "docs/") for n in SITE_CONFIGS if (Path(root) / d / n).exists()]
 
 
 def _baselines(root):
@@ -86,7 +108,11 @@ def _refusal(root):
     agent = docs / ".agent"
     if agent.exists() and not _hybrid(docs):
         return "docs/.agent already exists"
+    roots = _own(docs)[0]
     for e in _entries(root):
+        inside = [r for r in roots if r.startswith(e + "/")]
+        if inside:
+            return f"docs/{e} holds the declared own-docs root docs/{inside[0]}: moving it would move that root; move the rest of docs/{e} by hand"
         if (agent / e).exists():
             return f"docs/{e} and docs/.agent/{e} both exist: merge them by hand"
     for e in _entries(root):
@@ -104,11 +130,14 @@ def _refusal(root):
 
 
 def plan(root):
+    docs = Path(root) / "docs"
+    sites = [] if _own(docs)[0] else _sites(root)
+    own = [f"{', '.join(sites)}: the project has its own documentation system. The Manager decides before applying: declare its directory read-only "
+           f"(a line in docs/.agent/.external-roots, skill project-docs \"Own docs\"; never moved or judged), or let it move into docs/.agent"] if sites else []
     why = _refusal(root)
     if why:
-        return [f"refuse: {why}"]
-    docs = Path(root) / "docs"
-    lines = [f"move docs/{e} -> docs/.agent/{e}" for e in _entries(root)]
+        return [*own, f"refuse: {why}"]
+    lines = [*own, *(f"move docs/{e} -> docs/.agent/{e}" for e in _entries(root))]
     lines += [f"remove {f.relative_to(root).as_posix()} (pre-0.1.18 Stop baseline; the first Stop re-seeds it)" for f in _baselines(root)]
     if not _in_repo(root):
         lines.append(f"{root} is not a git work tree: no .gitignore step")
@@ -116,6 +145,8 @@ def plan(root):
         old = _ignore_line(root)
         lines.append(f".gitignore line {old[1] + 1}: {old[0][old[1]].strip()} -> {NEW_IGNORE}" if old[1] is not None
                      else f".gitignore already ignores {NEW_IGNORE}: unchanged")
+        if old[1] is not None:
+            lines += [f"docs/{r}: declared own docs, stay in place; the narrowed line no longer hides them from git" for r in _own(docs)[0]]
     if (docs / ".agent" / ".git").exists():
         lines.append(f"docs/.agent is a repo: .gitignore gains any of {', '.join(PRIVATE_IGNORE)} it lacks; commit the merge")
     else:
@@ -124,7 +155,8 @@ def plan(root):
 
 
 def _verify(root, first):
-    st = _git(root, "status", "--porcelain", "--untracked-files=all", "--", "docs").stdout.strip()
+    own = [f":(exclude)docs/{r}" for r in _own(Path(root) / "docs")[0]]  # the project's own docs: its git state is the project's, not the corpus's
+    st = _git(root, "status", "--porcelain", "--untracked-files=all", "--", "docs", *own).stdout.strip()
     if st:
         return f"visible to git after the rewrite: {st.splitlines()[:5]}"
     if first and _git(root, "check-ignore", "-q", f"docs/.agent/{first}").returncode:

@@ -188,6 +188,19 @@ class Migrate(unittest.TestCase):
         self.add("0.1.9_guide", GUIDED.format(playbook=""))  # guided with an empty PLAYBOOK
         self.assertEqual(self.run_("list", "--project", self.a)[0], 2)
 
+    def test_options_are_listed_and_recorded_for_the_notice_and_one_option_is_malformed(self):
+        self.guided()
+        self.add("0.1.9_guide", GUIDED.format(playbook="play.md") + 'OPTIONS = ("a) full now", "b) incremental", "c) later")\n')
+        rc, out = self.run_("list", "--project", self.a, "--record")
+        self.assertEqual((rc, out[0]["options"]), (0, ["a) full now", "b) incremental", "c) later"]))
+        state = os.path.join(self.home, ".agent-pm-kit", "migrations.json")
+        with open(state, encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["projects"][os.path.abspath(self.a)]["pending"][0]["options"], ["a) full now", "b) incremental", "c) later"])
+        self.flag("0.1.8", "eight")
+        self.assertNotIn("options", self.run_("list", "--project", self.a)[1][0])  # none declared: no key
+        self.add("0.1.9_guide", GUIDED.format(playbook="play.md") + 'OPTIONS = ("only one choice is no choice at all",)\n')
+        self.assertEqual(self.run_("list", "--project", self.a)[0], 2)
+
     def test_unknown_id_and_malformed_entry_exit_2(self):
         self.flag("0.1.9", "nine")
         self.assertEqual(self.run_("plan", "0.9_nope")[0], 2)
@@ -381,6 +394,39 @@ class DocsPrivate(unittest.TestCase):
         self.assertEqual(len(self.git("log", "--oneline", cwd=priv).splitlines()), 2)  # committed into the existing repo, not re-inited
         self.assertIn("plan/a.md", self.git("ls-files", cwd=priv).split())
         self.assertEqual(self.r(".gitignore"), "node_modules/\n/docs/.agent/\nCLAUDE.md\n")
+
+    def test_a_declared_own_docs_root_is_never_a_hybrid_entry(self):
+        self.hybrid()
+        self.w("docs/.agent/.external-roots", "# the project's ADR folder, kept by people\ndocs/plan\n")
+        self.assertRefused("docs/.agent already exists", pending=False)  # plan/ was the only private-only entry left in public docs/
+
+    def test_a_declared_own_docs_root_stays_while_the_rest_moves(self):
+        self.hybrid()
+        self.w("docs/memory/M1.md", "# M1\n")
+        self.w("docs/.agent/.external-roots", "docs/plan\n")
+        rc, out = self.mig("plan", DOCS_ID)
+        self.assertEqual(rc, 0)
+        self.assertIn("move docs/memory -> docs/.agent/memory", out[0]["lines"])
+        self.assertFalse(any(line.startswith("move docs/plan") for line in out[0]["lines"]), out[0]["lines"])
+        self.assertIn("docs/plan: declared own docs, stay in place; the narrowed line no longer hides them from git", out[0]["lines"])
+        self.assertEqual(self.mig("apply", DOCS_ID), (0, {"applied": [DOCS_ID]}))
+        self.assertEqual(self.r("docs/plan/a.md"), "# A\n\n[handoff](../HANDOFF.md) [ref](../reference/r.md)\n")  # never moved, never rewritten
+        self.assertTrue(os.path.isfile(os.path.join(self.p, "docs", ".agent", "memory", "M1.md")))
+        self.assertEqual(self.git("status", "--porcelain", "--untracked-files=all", "--", "docs").split(), ["??", "docs/plan/a.md"])  # the project's to track
+
+    def test_an_entry_holding_a_declared_root_deeper_down_refuses(self):
+        self.hybrid()
+        self.w("docs/plan/site/index.md", "# site\n")
+        self.w("docs/.agent/.external-roots", "docs/plan/site\n")
+        self.assertRefused("docs/plan holds the declared own-docs root docs/plan/site")
+
+    def test_a_doc_site_config_is_named_in_the_plan_until_declared(self):
+        self.hybrid()
+        self.w("mkdocs.yml", "site_name: x\n")
+        lines = self.mig("plan", DOCS_ID)[1][0]["lines"]
+        self.assertTrue(lines[0].startswith("mkdocs.yml: the project has its own documentation system. The Manager decides"), lines)
+        self.w("docs/.agent/.external-roots", "docs/reference\n")
+        self.assertFalse(any("mkdocs.yml" in line for line in self.mig("plan", DOCS_ID)[1][0]["lines"]))
 
     def test_hybrid_layout_refuses_an_entry_on_both_sides(self):
         self.hybrid()
@@ -628,16 +674,24 @@ class HandoffRetire(unittest.TestCase):
         self.w("docs/.agent/HANDOFF.md", "# Handoff\n")
         self.w("docs/.agent/.ledger.jsonl", ADOPT_ROW)
         self.assertTrue(self.pending())
-        self.assertEqual(self.mig("plan", HANDOFF_ID)[1][0]["lines"], [
-            "follow skills/setup/references/handoff-retire.md (PM playbook, manager approval per project)",
-            "docs/.agent/HANDOFF.md: classify its open frontier, then move it to archive/legacy/ once `docs_state.py show` covers that"])
+        lines = self.mig("plan", HANDOFF_ID)[1][0]["lines"]
+        self.assertTrue(lines[0].startswith("follow skills/setup/references/handoff-retire.md (PM playbook, manager approval per project); the Manager picks one of: a) full now"), lines)
+        self.assertEqual(lines[1:], ["corpus size for option a: 1 docs, 1 KB under docs/.agent, HANDOFF 1 KB",  # 11 bytes, rounded up
+                                     "docs/.agent/HANDOFF.md: classify its open frontier, then move it to archive/legacy/ once `docs_state.py show` covers that"])
+
+    def test_the_three_options_reach_the_list_for_the_notice(self):
+        self.w("docs/.agent/HANDOFF.md", "# Handoff\n")
+        entry = next(m for m in self.mig("list")[1] if m["id"] == HANDOFF_ID)
+        self.assertEqual([o[:3] for o in entry["options"]], ["a) ", "b) ", "c) "])
+        self.assertIn("migration: incremental", entry["options"][1])
 
     def test_private_corpus_without_adopt_row_is_pending(self):
         self.w("docs/.agent/plan/a.md", "# A\n")
         self.assertTrue(self.pending())
         self.w("docs/.agent/.ledger.jsonl", '{"t": "msg", "key": "a1b2c3d4.9f3e21aa"}\ntorn line\n')  # other rows and a torn line are not an adopt row
         self.assertTrue(self.pending())
-        self.assertEqual(self.mig("plan", HANDOFF_ID)[1][0]["lines"][1:], ["docs/.agent/.ledger.jsonl: no `adopt` row: `docs_state.py adopt`"])
+        self.assertEqual(self.mig("plan", HANDOFF_ID)[1][0]["lines"][1:], ["corpus size for option a: 1 docs, 1 KB under docs/.agent",
+                                                                          "docs/.agent/.ledger.jsonl: no `adopt` row: `docs_state.py adopt`"])
 
     def test_adopted_without_handoff_is_not_pending(self):
         self.w("docs/.agent/plan/a.md", "# A\n")
