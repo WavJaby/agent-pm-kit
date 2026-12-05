@@ -14,7 +14,7 @@ A project's state is no longer a written `Now`: item state is a `State:` line on
 | manager request not yet acted on | open request | `rec` `msgs` list under the key of a post-adopt message (step 2), `at` = the node it concerns when one exists; asked before adopt: no key, carry it as `State: queued` on its item |
 | open question | `State: ask <question; options at X>` on the item | `rec` `state`; no fitting item -> `report/R<n>.md` |
 | action owed by the manager | `State: manager <action>` | `rec` `state` |
-| follow-up | `report/R<n>.md`, `kind: unscheduled-finding` | one file each |
+| follow-up | an item in its subsystem's plan (`State: queued` / `ask`); no topic yet -> `report/R<n>.md` (kind from the path), `## R<n>` heading + `State:` | one item or file each |
 | trap, precedent | `memory/M<n>.md`, or a hidden note when it concerns one symbol | per project-docs |
 | machine, app, line facts | `reference/` | settled facts only |
 | held or unmerged branch | ledger `commit` row | `rec` `commits`: item (or `req:<n>`) -> the branch head sha; add `State: held <why>` when the item says why |
@@ -35,7 +35,7 @@ EOF
 5. Gate, every line checked by the PM: `uv run $T/docs_state.py show` lists each open item the HANDOFF named, under the group of its row in the classification list; no `!` line the classification does not explain. `uv run $T/docs_drift.py`: 0 new findings.
 6. Delete `docs/.agent/HANDOFF.md` only after step 5 passes. The docs-snap hook commits the deletion; the restore command from step 1 stays valid. Then rewrite every backticked mention of the deleted file as plain text (`HANDOFF.md (retired)`: a backticked path is a citation, so each one now dangles) and run `uv run $T/docs_drift.py` again: 0 new findings against the step 5 run.
 7. Oversized docs, one worker (judgment work, not a tool run; skill project-docs governs moves and splits). Oversized = a doc under `docs/` an agent cannot take in one `Read` call (the harness truncates or refuses it): the cost is every later reader paging through it. Walk the docs largest first (`find docs -name '*.md' -printf '%s %p\n' | sort -rn`) until one reads whole. Size only nominates a doc; the worker decides what it does, in this order, by how its parts decay and are read (skill project-docs), never by byte count:
-   1. Whole doc done (`retires_when` met, its item done) -> `docs_move.py` into `archive/` (`kind: archive`, `status: stale`).
+   1. Whole doc done (`retires_when` met, its item done) -> `docs_move.py` to its mirrored path under `archive/` (`plan/x/a.md` -> `archive/plan/x/a.md`); kind and status unchanged, the path is the retirement.
    2. Decayed content inside a live doc (finished slices, superseded decisions, raw evidence, history) -> out to `archive/` or the doc's `evidence/`, a one-line pointer left behind. Often enough alone.
    3. Split only at a real seam: a section with its own id'd item or `State:` line, or one readers cite or read without the rest (incoming `#id` citations show it). Split into a directory whose `README.md` keeps frontmatter, preamble and an index; ids and `State:` lines move with their section.
    4. No seam (one cohesive module or design whose parts only make sense together): leave it whole and list it in the report with its size and why. Splitting it only moves the cost: every reader then opens all the pieces.

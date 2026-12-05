@@ -23,7 +23,7 @@ Boundary tests, in order -- the first that answers decides:
 - Stops being true if one symbol is deleted? -> hidden note.
 - The state of a work item (queued, held, asked, with the manager)? -> a `State:` line under its id'd heading in its plan; the next action is derived (`docs_state.py show`), never written down.
 - A decision or finding still true next month? -> `memory/`.
-- Work not going to happen now? -> `report/`.
+- Work not going to happen now? -> an id'd item in its subsystem's plan (`State: queued` accepted, `ask <do it?>` not yet); no topic yet -> `report/` as a short-lived inbox, moved to its topic once known, `archive/report/` once closed.
 - Constrains how any future turn works? -> the project's `CLAUDE.md`.
 
 Recall a memory tool injects (claude-mem, the harness auto-memory, any session-start summary of past work) is `history`-tier: it has no retraction, so it may hold a claim `docs/` already retired. On a conflict `docs/` wins; a recalled fact worth keeping is written to its home above.
@@ -35,9 +35,11 @@ A superseded claim is retired inline, at the claim -- never only in frontmatter.
 - A project `CLAUDE.md` (and its tracked `AGENTS.md`, when the project keeps one, for agents that do not load the global `CLAUDE.md`) holds what constrains how work is performed there: conventions, invariants, and the rules that apply before any document is opened. No run results, machine state, paths that rot, narrative history, or hand-written inventories of anything derivable from code. It changes when policy changes, not when work advances.
 - Restate nothing of this skill in a project `CLAUDE.md`.
 
-## Two axes, and neither encodes the other
+## Location first; `kind` only where the location is silent
 
-The directory says what a document is *about*; `kind` in its frontmatter says what it is *for*. One topic directory holding four kinds at once is correct. **A directory named after a kind is the mistake.**
+The directory says what a document is *about*, and where it already says what it is *for*, that is its kind: `memory/` = `durable-decision`, `report/` = `unscheduled-finding`, a doc directly in `reference/` = `reference`, `papers/<p>/README.md` = `paper-study`, a README carrying the index markers = `index` (`_project.location_kind`). `kind` is written only inside a working set -- `plan/<topic>/`, `reference/<topic>/`, `papers/<p>/` -- where one directory legitimately holds several purposes, and in public docs. **A directory named after a kind is the mistake; a written kind that restates or contradicts its path is the same mistake in the other direction.**
+
+**Retired = under `archive/`**, nothing else: no retired kind, no retired status. `archive/` mirrors the live tree -- a doc's archived path is its live path under `archive/` (`plan/x/s1.md` -> `archive/plan/x/s1.md`, `report/R20.md` -> `archive/report/R20.md`), so archiving and restoring are a prefix added or removed and links inside a moved subtree keep working. An archived doc keeps its kind. `archive/legacy/` holds anything from older layouts, as-is, never re-sorted.
 
 - **One topic, one directory, whatever the file count** -- else a later move rewrites every reference.
 - **Evidence lives in the working set that produced it**: `plan/<topic>/evidence/`, `reference/<topic>/evidence/`. No top-level evidence directory.
@@ -48,9 +50,9 @@ The directory says what a document is *about*; `kind` in its frontmatter says wh
 
 ```yaml
 ---
-kind: run-evidence          # one of the nine below
+kind: evidence              # only where the path states no kind (below)
 one_line: Verifies the quality-layer refactor is byte-identical   # <= 15 words
-status: live                # live | stale | superseded | unknown
+status: live                # live | superseded | unknown
 measured: <date>, this host, pre-refactor build   # the number's validity window
 derived_from: plan/backfill/README.md          # where it was extracted from
 superseded_by: M69          # required when status is superseded
@@ -61,15 +63,15 @@ relations:                  # typed edges to other docs; the one list field
 ---
 ```
 
-`kind` is one of `working-state` / `durable-decision` / `unscheduled-finding` / `plan` / `run-evidence` / `paper-study` / `archive` / `reference` / `index`. One value, not a list: mixed *content* is not mixed *purpose*.
+Written `kind` (working sets): `plan` / `evidence` (numbers from an actual run) / `state` (the current mainline) / `reference`, or any of the location kinds where a working-set file serves that purpose. One value, not a list: mixed *content* is not mixed *purpose*.
 
-**`kind` and `one_line` are required; the rest only where they apply.** Never hand-type a derivable field: dates, links, section ids, code citations come from `docs_index.py`; directory listings, between `<!-- index:begin -->`/`<!-- index:end -->`, from `docs_readme.py`.
+**`one_line` is required everywhere, `kind` only where the location states none; the rest only where they apply.** Never hand-type a derivable field: dates, links, section ids, code citations come from `docs_index.py`; directory listings, between `<!-- index:begin -->`/`<!-- index:end -->`, from `docs_readme.py`.
 
 **Flat scalars (except `relations`); the body must read correctly with the whole block stripped.** Frontmatter locates a document, never explains one.
 
 Four decay fields:
 
-- **`status`** -- `live` still governs answers · `stale` was true then, archived not deleted, never quoted as current · `superseded` has a successor and must name it · `unknown` is known bad with no established replacement.
+- **`status`** -- `live` (default, omitted) still governs answers · `superseded` has a successor and must name it (`superseded_by`, a pointer the location cannot carry) · `unknown` is known bad with no established replacement. No longer true and no successor -> move it to `archive/`.
 - **`measured`** -- validity window: when, host, build (extraction drops the working set's "on this host" qualifier once the set is deleted).
 - **`derived_from`** -- source document: where to re-check after the set it came from closes. A graph edge when it names a doc, never a parent.
 - **`retires_when`** -- the condition that ends the entry. Can't say what retires it -> never gets retired.
@@ -78,7 +80,7 @@ Two graph fields (see Graph): **`parent`** -- one doc path, only where the locat
 
 One link field, written by a tool, never typed: **`code_at`** -- the code commit the body was last reviewed against (`docs_links.py affirm`, see Code citations).
 
-! `docs_frontmatter.py` **rewrites the block wholesale**, so a mistyped field name is deleted rather than ignored. It refuses any key outside this set, a `status` outside the four, `superseded` with no `superseded_by`, a `kind` outside the nine and a `one_line` over 15 words.
+! `docs_frontmatter.py` **rewrites the block wholesale**, so a mistyped field name is deleted rather than ignored. It refuses any key outside this set, a `status` outside the three, `superseded` with no `superseded_by`, a `kind` the path already states (restated or contradicted), a missing or unknown `kind` where the path states none, and a `one_line` over 15 words.
 
 A section that other documents cite carries an id in its heading -- `R<n>`, `T<n>`, `S<n>`, `D<n>-<n>`; line numbers rot. An id must be unique within its file. **An id's namespace is its file**, so nothing is renumbered by pattern.
 
@@ -88,11 +90,11 @@ docs/
 └── .agent/             private corpus: gitignored, own local git repo
     ├── README.md       generated index of the sections below
     ├── memory/    M<n>.md  durable decisions and traps, one entry per file
-    ├── report/    R<n>.md  found mid-task, not scheduled, one per file
+    ├── report/    R<n>.md  inbox: a finding with no topic yet; `## R<n>` heading + `State:`
     ├── plan/<topic>/        a plan, its design and index, + evidence/
     ├── papers/<paper>/      the paper's own source + our reading, + evidence/
     ├── reference/<topic>/   how a subsystem works, settled, + evidence/ (until published)
-    ├── archive/<topic>/     closed or superseded, kept as history
+    ├── archive/             retired: mirrors the live tree (archive/plan/..., archive/report/R<n>.md); legacy/ = older layouts
     ├── hidden-note/         notes tree mirroring the repo -- the notes tool owns it
     └── data/                machine output (the state ledger); not documents, excluded from the index
 ```
@@ -140,16 +142,18 @@ uv run $T/selftest.py              # the whole lifecycle in a throwaway repo; ex
 
 Everything is read-only without `--write` (`docs_index.py` writes only its own index; `docs_drift.py` never writes), except `docs_state.py`: `show` is read-only, `rec` and `adopt` write the ledger and `State:` lines.
 
-- `docs_state.py`: the project's state is a view over the graph, git and the ledger (`data/ledger.jsonl`, append-only), nothing a PM keeps by hand. `show` prints one line per item, groups `!` anomaly, running, review, request, held, ask, manager, away, next, report, git; `--clean` is the clean-point check for compaction. `rec` = one call per turn, JSON on stdin: `msgs` (manager requests by message key), `state` (`State:` lines), `commits` (item -> hash); `adopt` writes the ledger's `adopt` row, from which the Stop hook blocks a turn with an unrecorded manager message. Shapes and output: `--help`.
+- `docs_state.py`: the project's state is a view over the graph, git and the ledger (`data/ledger.jsonl`, append-only), nothing a PM keeps by hand. `show` prints one line per item, groups `!` anomaly, running, review, request, held, ask, manager, away, next, report (a live `report/R<n>.md` whose `## R<n>` section has an open `State:` or none yet; `dropped` = closed), git; `--clean` is the clean-point check for compaction. `rec` = one call per turn, JSON on stdin: `msgs` (manager requests by message key), `state` (`State:` lines), `commits` (item -> hash); `adopt` writes the ledger's `adopt` row, from which the Stop hook blocks a turn with an unrecorded manager message. Shapes and output: `--help`.
 
 - `paper.py fetch`: HTTP 403 -> no e-print, use the remote-reader fallback. `outline` follows `\input` order, so an appendix or commented-out section shows where it sits. `tables` is the inventory for a reading subagent: every float. `figures --extract`: text layer, or a rendered PNG for `Read`.
-- `docs_drift.py` checks `leak`, `visibility`, `stale-date`, `index-vs-file`, `dangling`, `orphan`, `uncovered`, `duplicate-id`, `stale-symbol`, `graph`, `state`, `paper-source` (`--only` selects, `--quiet` counts, `--symbol-limit` bounds). Also scans `CLAUDE.md`.
+- `docs_drift.py` checks `leak`, `visibility`, `stale-date`, `index-vs-file`, `dangling`, `orphan`, `uncovered`, `duplicate-id`, `stale-symbol`, `graph`, `state`, `kind`, `archive-mirror`, `paper-source` (`--only` selects, `--quiet` counts, `--symbol-limit` bounds). Also scans `CLAUDE.md`.
   - `state`: a `State:` line outside the grammar (`STATE_VALUES` in `_project.py`: `queued`, `held <blocker>`, `ask <question>`, `manager <action>`, `dropped <date> <why>`), outside an id'd section, or a second one in a section; an `! AWAY <date>: what -- why -- evidence` marker is parsed into the graph (node attr `away`), the `State:` value into node attr `state`.
-  - `paper-source`: a `kind: paper-study` document whose directory holds no `source/*.tex` and no PDF; a paper with no e-print declares `no-source:` in its directory README.
-  - `--source-root DIR` (repeatable): a package root the corpus cites as its own, else its symbols read as deleted code. `--external-root DIR` (repeatable) and `docs/.agent/.external-roots`: roots for `dangling`. Keep the two apart. `kind: archive` documents are exempt from `stale-symbol`, `dangling` and `duplicate-id` (links into them still resolve).
+  - `paper-source`: a live paper-study document (derived or written kind) whose directory holds no `source/*.tex` and no PDF; a paper with no e-print declares `no-source:` in its directory README.
+  - `--source-root DIR` (repeatable): a package root the corpus cites as its own, else its symbols read as deleted code. `--external-root DIR` (repeatable) and `docs/.agent/.external-roots`: roots for `dangling`. Keep the two apart. Documents under `archive/` are exempt from `stale-symbol`, `dangling`, `duplicate-id` and `state` (links into them still resolve).
+  - `kind`: a private doc whose written `kind` restates or contradicts its path, or is outside the vocabulary (retired names `archive`, `run-evidence`, `working-state` included), or whose `status` is outside `live`/`superseded`/`unknown` (`stale` -> move to `archive/`).
+  - `archive-mirror`: a doc under `archive/` outside `legacy/` whose first path part is not a live top-level dir (`memory`, `report`, `plan`, `papers`, `reference`).
   - `stale-symbol` is **a list to read, not a number to drive to zero** (telemetry keys, third-party APIs). ! Line-scoped: reads only lines containing `.py`, so **a reflow that moves a symbol off its line drops it silently**; never quote a `stale-symbol` delta across a reflowed edit.
   - `orphan` counts a *directory* reference; a document naming itself doesn't count.
-- `docs_links.py check` with no doc named reads every live doc (not `kind: archive`, `status` not done/stale/superseded) plus `CLAUDE.md` / `AGENTS.md`; exit 1 when any citation is not OK. A doc without `code_at` is judged by existence only, unless `--since` gives the baseline. Run by hand; the Stop hook does not run it.
+- `docs_links.py check` with no doc named reads every live doc (not under `archive/`, `status` not done/superseded) plus `CLAUDE.md` / `AGENTS.md`; exit 1 when any citation is not OK. A doc without `code_at` is judged by existence only, unless `--since` gives the baseline. Run by hand; the Stop hook does not run it.
 - `tool_inventory.py` answers "is there already a tool for this" without a stored list: any `.py` with `__main__` and an argparse parser counts. `--check` exits 1 on what a human still owes; `--flags` shows the full flag surface.
 - `docs_move.py` also rewrites the moved file's own outbound links and paths inside a moved directory. Refuses a move that also renames unless `--allow-basename-change`.
 - `docs_split.py` refuses while any id in the file is duplicated. It rewrites `.md` and `.json`; a match inside a `.py` is reported, not rewritten.
@@ -165,8 +169,8 @@ The Stop hook's drift check runs only in a project that opted in; elsewhere it s
    Several PM sessions on one docs tree: the marker may list areas, one `<docs-relative path prefix> <owner>` per line (`plan/ api-pm`, `reference/build.md ui-pm`; `#` comments; longest prefix wins). Empty file = opted in, nothing owned: every finding is this session's. A session's owner name is the `owner: <name>` line of the `.project-docs` of the checkout at its cwd -- one per checkout, so each PM works in its own checkout. A new finding in another owner's area is a warning and does not block this Stop; unowned areas and the session's own still block. No `owner:` line -> every owned area counts as another's.
 
 1. Run `docs_drift.py` with no flags for the full list (the hook's notice gives only the count).
-2. Group findings by fix, not by file. `dangling` -> repoint the link, or declare the outside name's root in `docs/.agent/.external-roots`. `docs_links.py` `GONE` / `MOVED` -> repoint to the rename target or successor, or mark the plan `status: superseded` / `stale` if the change it planned landed differently. `orphan` -> something in docs, scripts or `CLAUDE.md` names the file, or move it. `uncovered` -> the directory's README names it (`docs_readme.py --write` regenerates a README that carries the index markers). `index-vs-file` -> fix the index row or the file's `status`. `stale-date` -> update the header date. `duplicate-id` -> `docs_renumber.py`. `paper-source` -> `paper.py fetch`, or `no-source:` in the directory README.
-3. Propose a plan to the manager, no edits yet: `kind` and `one_line` per file as one JSON map for `docs_frontmatter.py`; moves into the decay directories (`docs_move.py OLD:NEW ...`); `docs_readme.py` for the indexes.
+2. Group findings by fix, not by file. `dangling` -> repoint the link, or declare the outside name's root in `docs/.agent/.external-roots`. `docs_links.py` `GONE` / `MOVED` -> repoint to the rename target or successor, or mark the plan `status: superseded` (with `superseded_by`), or move it to `archive/` if the change it planned landed differently. `orphan` -> something in docs, scripts or `CLAUDE.md` names the file, or move it. `uncovered` -> the directory's README names it (`docs_readme.py --write` regenerates a README that carries the index markers). `index-vs-file` -> fix the index row or the file's `status`. `stale-date` -> update the header date. `duplicate-id` -> `docs_renumber.py`. `paper-source` -> `paper.py fetch`, or `no-source:` in the directory README.
+3. Propose a plan to the manager, no edits yet: `one_line` per file (`kind` only in working sets) as one JSON map for `docs_frontmatter.py`; moves into the decay directories (`docs_move.py OLD:NEW ...`); `docs_readme.py` for the indexes.
 4. After the manager agrees, apply one tool at a time, in this order: `docs_frontmatter.py --write`, `docs_move.py --write`, `docs_readme.py --write`. Read each printed plan before adding `--write`.
 5. Re-run `docs_drift.py`. The baseline shrinks at the first Stop after the next `docs/` change; running `docs_drift.py` by hand never touches it.
 

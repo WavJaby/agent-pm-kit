@@ -18,8 +18,8 @@ Each citation resolves to one state:
   UNRESOLVED  symbol not found by a language backend; source does not parse; declared link to a path never in history; `code_at` not a commit
   LINE        `path#12`: line citation, refused -- cite `path#Symbol`
 
-A mention whose path never existed is silent (a plan names files not yet built). Default doc set: every live doc (not `kind: archive`, `status` not
-done/stale/superseded) + `CLAUDE.md` / `AGENTS.md`; docs named on the command line are checked regardless of status.
+A mention whose path never existed is silent (a plan names files not yet built). Default doc set: every live doc (not under `archive/`, `status` not
+done/superseded) + `CLAUDE.md` / `AGENTS.md`; docs named on the command line are checked regardless of status.
 
 `code_at: <sha>` (frontmatter) = the code commit the doc was last reviewed against. `affirm DOC` sets it to HEAD (or `--at REV`) only when every
 citation then resolves OK and no cited path has uncommitted changes: a doc is never ahead of the code it describes.
@@ -43,14 +43,14 @@ import sys
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from _project import CODE_ROOT, FRONTMATTER, Citation, code_citations, code_root, frontmatter, git, repo_root
+from _project import CODE_ROOT, FRONTMATTER, Citation, code_citations, code_root, frontmatter, git, is_archived, repo_root
 from docs_drift import _docs
 
 ROOT = repo_root()
 DOCS = ROOT / "docs"
 STATES = ("OK", "CHANGED", "GONE", "MOVED", "UNRESOLVED", "LINE")
-# First word of `status:`. `stale`/`superseded` are the skill's own; `done` is what plan corpora write in practice.
-CLOSED_STATUS = {"done", "stale", "superseded"}
+# First word of `status:`. `superseded` is the skill's own; `done` is what plan corpora write in practice. Retired = under archive/, judged by path.
+CLOSED_STATUS = {"done", "superseded"}
 
 
 @dataclass
@@ -72,9 +72,9 @@ def scalar(fields: dict, name: str) -> str:
     return value if isinstance(value, str) else ""
 
 
-def live(text: str) -> bool:
+def live(path: Path, text: str) -> bool:
     f = frontmatter(text)
-    return scalar(f, "kind") != "archive" and (scalar(f, "status").split() or [""])[0].rstrip(",").lower() not in CLOSED_STATUS
+    return not (DOCS in path.parents and is_archived(path.relative_to(DOCS).as_posix())) and (scalar(f, "status").split() or [""])[0].rstrip(",").lower() not in CLOSED_STATUS
 
 
 def label(path: Path) -> str:
@@ -87,7 +87,7 @@ def citations(path: Path, text: str) -> list[Citation]:
 
 
 def default_docs() -> list[Path]:
-    return [p for p in [*_docs(), *(ROOT / n for n in ("CLAUDE.md", "AGENTS.md"))] if p.is_file() and live(p.read_text(encoding="utf-8", errors="ignore"))]
+    return [p for p in [*_docs(), *(ROOT / n for n in ("CLAUDE.md", "AGENTS.md"))] if p.is_file() and live(p, p.read_text(encoding="utf-8", errors="ignore"))]
 
 
 def named_doc(name: str) -> Path:

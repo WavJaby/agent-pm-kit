@@ -49,6 +49,60 @@ CODE_PREFIX = "@code"
 UNMANAGED = ("reports", NOTES)
 
 
+# --- kind and retirement: location first ---------------------------------------------------
+# Retired = under ARCHIVE, nothing else (no `kind: archive`, no `status: stale`). ARCHIVE mirrors the live tree: archived path = live path
+# under ARCHIVE, so archiving is a prefix added; LEGACY holds what came from older layouts and mirrors nothing.
+ARCHIVE = f"{PRIVATE}/archive"
+LEGACY = f"{ARCHIVE}/legacy"
+LIVE_TOPS = ("memory", "report", "plan", "papers", "reference")  # live top-level dirs ARCHIVE may mirror
+KINDS = frozenset({
+    "plan",                 # a proposed or in-progress change
+    "evidence",             # numbers from an actual run
+    "state",                # the current mainline; changes as work advances
+    "durable-decision",     # conclusions, rejected approaches, traps -- true next month; derived under memory/
+    "unscheduled-finding",  # identified, deliberately not planned; derived under report/
+    "paper-study",          # notes on an external paper; derived for papers/<p>/README.md
+    "reference",            # how a subsystem works; derived for reference/<doc>.md
+    "index",                # lists other documents; derived for a README carrying the index markers
+})
+STATUSES = frozenset({"live", "superseded", "unknown"})  # superseded needs superseded_by; retired = ARCHIVE, not a status
+INDEX_BEGIN, INDEX_END = "<!-- index:begin -->", "<!-- index:end -->"  # docs_readme.py regenerates between them
+
+
+def is_archived(rel: str) -> bool:
+    """`rel`: docs-relative posix path. True under ARCHIVE (legacy included)."""
+    return rel == ARCHIVE or rel.startswith(ARCHIVE + "/")
+
+
+def location_kind(rel: str, text: str = "") -> str | None:
+    """Kind the path (or the index markers) already states; None = working set or public doc, where `kind` is written.
+    Archived docs keep the kind of the live path they mirror; LEGACY mirrors nothing -> None."""
+    if rel.rsplit("/", 1)[-1] == "README.md" and INDEX_BEGIN in text and INDEX_END in text:
+        return "index"
+    if is_archived(rel):
+        if rel.startswith(LEGACY + "/"):
+            return None
+        rel = f"{PRIVATE}/{rel[len(ARCHIVE) + 1:]}"
+    parts = rel.split("/")
+    if parts[0] != PRIVATE or len(parts) < 3:
+        return None
+    top, rest = parts[1], parts[2:]
+    if top == "memory":
+        return "durable-decision"
+    if top == "report":
+        return "unscheduled-finding"
+    if top == "reference" and len(rest) == 1:
+        return "reference"
+    if top == "papers" and rest[1:] == ["README.md"]:
+        return "paper-study"
+    return None
+
+
+def doc_kind(rel: str, text: str, written: str | None) -> str | None:
+    """Effective kind: the location's where it states one, else the frontmatter's."""
+    return location_kind(rel, text) or written or None
+
+
 def is_private(rel: str) -> bool:
     """`rel`: docs-relative posix path. True for docs/.agent itself and everything under it."""
     return rel.split("/", 1)[0] == PRIVATE

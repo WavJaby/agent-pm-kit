@@ -30,19 +30,19 @@ import re
 import sys
 from pathlib import Path
 
-from _project import FRONTMATTER, is_private, is_unmanaged, repo_root
+from _project import FRONTMATTER, INDEX_BEGIN as BEGIN, INDEX_END as END, doc_kind, is_private, is_unmanaged, repo_root
 
 ROOT = repo_root()
 DOCS = ROOT / "docs"
-BEGIN, END = "<!-- index:begin -->", "<!-- index:end -->"
 
 
 def _fields(path: Path) -> dict[str, str]:
-    fm = FRONTMATTER.match(path.read_text(encoding="utf-8"))
-    if not fm:
-        return {}
-    return {k.strip(): v.strip()
-            for k, _, v in (line.partition(":") for line in fm.group(1).splitlines()) if v.strip()}
+    """Frontmatter scalars, `kind` = the effective one (`doc_kind`: the path's where it states one)."""
+    text = path.read_text(encoding="utf-8")
+    fm = FRONTMATTER.match(text)
+    out = {k.strip(): v.strip() for k, _, v in (line.partition(":") for line in fm.group(1).splitlines()) if v.strip()} if fm else {}
+    kind = doc_kind(path.relative_to(DOCS).as_posix(), text, out.get("kind"))
+    return {**out, "kind": kind} if kind else out
 
 
 def _sort_key(name: str) -> tuple:

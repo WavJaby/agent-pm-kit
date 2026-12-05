@@ -36,8 +36,13 @@ from collections import defaultdict
 from pathlib import Path
 
 from _project import (
+    ARCHIVE,
     EXTERNAL_ROOTS as EXTERNAL_ROOTS_REL,
     FRONTMATTER,
+    KINDS,
+    LEGACY,
+    LIVE_TOPS,
+    STATUSES,
     HEADING_DECOR,
     HEADING_HASHES,
     MD_HREF,
@@ -48,9 +53,13 @@ from _project import (
     PUBLIC_KINDS,
     SECTION_ID_BODY,
     SECTION_ID_END,
+    doc_kind,
+    frontmatter,
     git,
+    is_archived,
     is_private,
     is_unmanaged,
+    location_kind,
     package_root,
     private_refs,
     repo_root,
@@ -132,8 +141,8 @@ def _text(path: Path) -> str:
 
 
 def _is_archive(path: Path) -> bool:
-    """`kind: archive`: history. Its own references and ids are not judged by stale-symbol, dangling or duplicate-id."""
-    return bool(re.search(r"^kind:\s*archive\s*$", _text(path)[:400], re.M))
+    """Under archive/ (path, not a field): history. Its own references and ids are not judged by stale-symbol, dangling or duplicate-id."""
+    return is_archived(path.relative_to(DOCS).as_posix())
 
 
 def check_stale_header_date(paths: list[Path]) -> list[str]:
@@ -346,7 +355,7 @@ def check_dangling(paths: list[Path], external: list[tuple[str, Path]]) -> list[
 
 
 def check_paper_source(paths: list[Path]) -> list[str]:
-    """A `kind: paper-study` directory holding no copy of the paper it studies.
+    """A paper-study document's directory (kind from `doc_kind`; archived ones exempt) holding no copy of the paper it studies.
 
     Reading a paper produces notes; the notes are only re-checkable while the source they
     were taken from is still there. Without it the reading cannot be re-run, a quoted number
@@ -359,7 +368,8 @@ def check_paper_source(paths: list[Path]) -> list[str]:
     """
     out = []
     for path in paths:
-        if not re.search(r"^kind:\s*paper-study\s*$", _text(path)[:400], re.M):
+        rel, text = path.relative_to(DOCS).as_posix(), _text(path)
+        if is_archived(rel) or doc_kind(rel, text, str(frontmatter(text).get("kind") or "")) != "paper-study":
             continue
         directory = path.parent
         if (directory / "source").is_dir() and _walk(directory / "source", (".tex",))[0]:
@@ -445,7 +455,7 @@ def check_stale_symbols(paths: list[Path], limit: int, extra_roots: list[Path]) 
     cited: dict[str, set[str]] = defaultdict(set)
     for path in paths:
         here = path.relative_to(DOCS).as_posix()
-        # `kind: archive` records what was true then -- naming code that has since been deleted
+        # An archived doc records what was true then -- naming code that has since been deleted
         # is its job, not a defect, and the project rule says a historical fact is written as
         # what was true then. `ARCHITECTURE-BEFORE.md` exists to catalogue removed and dead
         # paths "with exact locations"; asking it whether they still exist is the wrong question.
@@ -610,6 +620,40 @@ def check_state(paths: list[Path]) -> list[str]:
     return out
 
 
+def check_kind(paths: list[Path]) -> list[str]:
+    """A private doc's written `kind` / `status` the vocabulary or the path refuses: a kind outside KINDS (retired names included), a kind the path
+    already states (`location_kind`) -- restated or contradicted -- and a status outside STATUSES (`stale` = move to archive/). Public docs: `visibility`."""
+    out = []
+    for path in paths:
+        rel = path.relative_to(DOCS).as_posix()
+        if not is_private(rel) or is_unmanaged(rel):
+            continue
+        text = _text(path)
+        fields = frontmatter(text)
+        kind, status = str(fields.get("kind") or "").strip(), str(fields.get("status") or "").strip()
+        derived = location_kind(rel, text)
+        if kind and derived:
+            out.append(f"{rel}: kind `{kind}` " + ("restates its path -- drop it" if kind == derived else f"contradicts its path (`{derived}`)"))
+        elif kind and kind not in KINDS:
+            out.append(f"{rel}: kind `{kind}` is not one of {', '.join(sorted(KINDS))}")
+        if status and status not in STATUSES:
+            out.append(f"{rel}: status `{status}` is not one of {', '.join(sorted(STATUSES))}" + (" -- retired = under archive/" if status == "stale" else ""))
+    return out
+
+
+def check_archive_mirror(paths: list[Path]) -> list[str]:
+    """A doc under archive/ outside legacy/ whose first path part is not a live top-level dir: archive mirrors the live tree, older layouts go to legacy/."""
+    out = []
+    for path in paths:
+        rel = path.relative_to(DOCS).as_posix()
+        if not rel.startswith(ARCHIVE + "/") or rel.startswith(LEGACY + "/"):
+            continue
+        rest = rel[len(ARCHIVE) + 1:].split("/")
+        if len(rest) > 1 and rest[0] not in LIVE_TOPS or len(rest) == 1 and rest[0] != "README.md":
+            out.append(f"{rel}: mirrors no live dir ({', '.join(LIVE_TOPS)}) -- `{LEGACY}/` holds older layouts")
+    return out
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--only", action="append", help="run only these checks (repeatable)")
@@ -642,6 +686,8 @@ def main() -> int:
         "visibility": lambda: check_visibility(paths, args.staged),
         "graph": check_graph,
         "state": lambda: check_state(paths),
+        "kind": lambda: check_kind(paths),
+        "archive-mirror": lambda: check_archive_mirror(paths),
     }
     extra_roots = [d for d in ((ROOT / r) for r in args.source_root) if d.is_dir()]
     selected = args.only or list(checks)
