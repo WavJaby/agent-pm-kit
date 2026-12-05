@@ -38,7 +38,7 @@ import re
 import sys
 from pathlib import Path
 
-from _project import git, repo_root
+from _project import git, read_doc, repo_root, write_doc
 
 ROOT = repo_root()
 DOCS = ROOT / "docs"
@@ -261,19 +261,19 @@ def main() -> int:
             refused.append(f"{path}: no such doc")
             continue
         doc = path.relative_to(DOCS).as_posix()
-        text = path.read_bytes().decode("utf-8")  # bytes: keep CRLF as written
+        text, nl = read_doc(path)
         new, why = regenerate(doc, text)
         refused += why
         if new != text:
-            planned.append((path, new))
-    for path, _new in planned:
+            planned.append((path, new, nl))
+    for path, _new, _nl in planned:
         print(f"  {path.relative_to(DOCS).as_posix()}: regenerate")
     for line in refused:
         print(f"  REFUSED {line}")
     print(f"\n{len(planned)} doc(s) to regenerate, {len(refused)} refused.")
     if args.write:
-        for path, new in planned:
-            path.write_bytes(new.encode("utf-8"))
+        for path, new, nl in planned:
+            write_doc(path, new, nl)
         print(f"regenerated {len(planned)} doc(s).")
     else:
         print("Dry run. Nothing changed. Pass --write to apply.")

@@ -563,6 +563,29 @@ def read_ledger(path: Path) -> list[dict]:
     return rows
 
 
+def read_doc(path: Path) -> tuple[str, str]:
+    """(text with \\n newlines, the file's newline). Every tool that rewrites a file reads it here and hands both to write_doc: tools edit \\n text,
+    the file keeps its CRLF or LF. Plain write_text translates \\n to os.linesep -> a Windows run turned 282 LF docs into CRLF whole-file diffs.
+    Mixed endings: the majority wins for the whole file. Raises OSError / UnicodeDecodeError like read_text."""
+    raw = path.read_bytes().decode("utf-8")
+    crlf = raw.count("\r\n")
+    return raw.replace("\r\n", "\n"), "\r\n" if crlf and crlf * 2 >= raw.count("\n") else "\n"
+
+
+def write_doc(path: Path, text: str, newline: str = "\n") -> None:
+    """Write \\n text with `newline` (read_doc's second value; a new file: LF, or the endings of the file it was cut from), through a temp file in the
+    same directory + os.replace: a reader sees the old file or the new one, never half. Creates missing parent directories."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    try:
+        text = text.replace("\r\n", "\n")  # a caller's stray CRLF must not become \r\r\n
+        tmp.write_bytes((text.replace("\n", newline) if newline != "\n" else text).encode("utf-8"))
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
 def state_problem(value: str) -> str | None:
     """Why a `State:` value is not in the STATE_VALUES grammar; None when it is."""
     keyword, _, arg = value.partition(" ")

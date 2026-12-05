@@ -4,21 +4,15 @@
 # ///
 """Split one document into a file per identified section, rewriting every reference.
 
-`REPORT.md` is twenty-two findings in one file: R1 through R20, each with its own status (R18
-DONE, R20 not scheduled), its own date, and 99 lines to itself at the median. One file-level
-`status` is false for all of them at once, which is the argument for the split.
+`REPORT.md` is twenty-two findings in one file: R1 through R20, each with its own status (R18 DONE, R20 not scheduled), its own date, and 99 lines to itself at the median. One file-level `status` is false for all of them at once, which is the argument for the split.
 
-The objection that killed splitting *by section* elsewhere -- 503 sections at a 23-line median,
-and an order that would have to be encoded in filenames -- does not apply here. `R18` is an
-**identity**, not a position: adding R21 renames nothing, and the file keeps its own number as
-its name. That is the same reason qualified names beat line numbers everywhere else in this
-tree.
+The objection that killed splitting *by section* elsewhere -- 503 sections at a 23-line median, and an order that would have to be encoded in filenames -- does not apply here. `R18` is an **identity**, not a position: adding R21 renames nothing, and the file keeps its own number as its name. That is the same reason qualified names beat line numbers everywhere else in this tree.
 
-Only sections whose heading carries an id are split out. Anything before the first one is the
-preamble and stays in the original file, which becomes the set's `README.md`.
+Only sections whose heading carries an id are split out. Anything before the first one is the preamble and goes to the set's `README.md`, with the source's frontmatter and index markers (the listing is generated). INTO = the source's own directory and the source is that directory's README.md: the README stays in place as the set README (`plan/x/README.md` -> `plan/x/<id>.md` + `plan/x/README.md`), so the topic keeps its index and nobody repoints to it. Otherwise INTO must be new or empty and the source is removed.
 
-References are rewritten in the same pass, for the same reason `docs_move.py` does it: doing
-the two halves separately is what left `docs/model-workers-inventory.md` dangling.
+Each section file gets stub frontmatter: `one_line` = the heading text after the id (first 15 words), `kind` = the source's, written only where the new location states none. Relative links inside a moved section follow its new depth (docs_move's rewrite, one implementation).
+
+References are rewritten in the same pass, for the same reason `docs_move.py` does it: doing the two halves separately is what left `docs/model-workers-inventory.md` dangling. Rewritten: what docs_move rewrites (`docs_move.rewritable`: .md / .json under docs/, the root CLAUDE.md / AGENTS.md); any other match is listed. Line endings: each file keeps its own; new files take the source's.
 
 Default: dry-run
 """
@@ -29,56 +23,63 @@ import argparse
 import posixpath
 import re
 import sys
-from pathlib import Path
 
 from _project import (
     FRONTMATTER,
     HEADING_DECOR,
     HEADING_HASHES,
+    INDEX_BEGIN,
+    INDEX_END,
+    ONE_LINE_MAX_WORDS,
     SECTION_ID_BODY,
     SECTION_ID_END,
+    doc_kind,
+    frontmatter,
+    location_kind,
+    read_doc,
     repo_root,
+    write_doc,
 )
+from docs_move import _files, _Moves, _read, _rewrite, rewritable
 
 ROOT = repo_root()
 DOCS = ROOT / "docs"
-SCAN = ("docs", "scripts", "CLAUDE.md", "AGENTS.md")
 
 # group 1 is the heading level, which is what decides where a split cuts.
 SECTION_ID = re.compile(rf"^({HEADING_HASHES}){HEADING_DECOR}({SECTION_ID_BODY}){SECTION_ID_END}")
 
 
-def _files() -> list[Path]:
-    out: list[Path] = []
-    for entry in SCAN:
-        target = ROOT / entry
-        if target.is_file():
-            out.append(target)
-        elif target.is_dir():
-            out += [p for p in target.rglob("*")
-                    if p.is_file() and ".uv-cache" not in p.parts
-                    and p.suffix in {".md", ".py", ".json", ".txt"}]
-    return sorted(out)
+def _one_line(heading: str, sid: str) -> str:
+    """Heading text after the id, markdown decoration and leading separators dropped, cut to the one_line budget; the id when nothing is left."""
+    m = SECTION_ID.match(heading)
+    rest = re.sub(r"[*_`~]", "", heading[m.end():] if m else heading).strip().lstrip(".:-–— ").strip()
+    words = rest.split()[:ONE_LINE_MAX_WORDS]
+    return " ".join(words) or sid
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("source", help="docs-relative file to split, e.g. REPORT.md")
-    parser.add_argument("into", help="docs-relative directory to split it into, e.g. report")
+    parser.add_argument("into", help="docs-relative directory to split it into, e.g. report; the source's own directory when the source is its README.md")
     parser.add_argument("--level", type=int, default=2, help="heading level that starts a section (default: %(default)s)")
     parser.add_argument("--write", action="store_true", help="apply; default prints the plan")
     args = parser.parse_args()
 
-    src = DOCS / args.source
+    source = posixpath.normpath(args.source.replace("\\", "/"))
+    into = posixpath.normpath(args.into.replace("\\", "/"))
+    src = DOCS / source
     if not src.is_file():
-        raise SystemExit(f"docs/{args.source} does not exist")
-    if (DOCS / args.into).exists() and any((DOCS / args.into).iterdir()):
-        raise SystemExit(f"docs/{args.into} already exists and is not empty")
+        raise SystemExit(f"docs/{source} does not exist")
+    in_place = into == posixpath.dirname(source)
+    if in_place and posixpath.basename(source) != "README.md":
+        raise SystemExit(f"into is docs/{source}'s own directory: allowed only when the source is that directory's README.md (it stays as the set README)")
+    if not in_place and (DOCS / into).exists() and any((DOCS / into).iterdir()):
+        raise SystemExit(f"docs/{into} already exists and is not empty")
 
-    text = src.read_text(encoding="utf-8")
+    text, nl = read_doc(src)
     fm = FRONTMATTER.match(text)
     body = text[fm.end():] if fm else text
-    lines = body.splitlines()
+    lines = body.split("\n")
 
     starts = [(i, m.group(2)) for i, line in enumerate(lines)
               if (m := SECTION_ID.match(line)) and len(m.group(1)) == args.level]
@@ -91,72 +92,88 @@ def main() -> int:
             raise SystemExit(f"id `{sid}` appears twice; resolve the duplicate before splitting "
                              "-- two files cannot share a name, and a reference to it is already ambiguous")
         seen[sid] = 1
+    taken = [f"{into}/{sid}.md" for _i, sid in starts if (DOCS / into / f"{sid}.md").exists()]
+    if taken:
+        raise SystemExit(f"target(s) already exist: {', '.join(taken)}")
 
-    preamble = "\n".join(lines[:starts[0][0]]).rstrip()
+    kind = doc_kind(source, text, str(frontmatter(text).get("kind") or "") or None)
+    # A general reference to the source belongs to the set, so it lands on the set's README; the moved sections' own links follow the new depth.
+    moves = _Moves(ROOT, [(source, f"{into}/README.md")])
+    old_dir, new_dir = posixpath.dirname(f"docs/{source}"), f"docs/{into}"
     pieces: list[tuple[str, str]] = []
+    unkinded: list[str] = []
+    relinked = 0
     for k, (i, sid) in enumerate(starts):
         end = starts[k + 1][0] if k + 1 < len(starts) else len(lines)
-        pieces.append((sid, "\n".join(lines[i:end]).rstrip() + "\n"))
+        chunk = "\n".join(lines[i:end]).rstrip() + "\n"
+        chunk, n = _rewrite(chunk, old_dir, new_dir, moves, archive=False)
+        relinked += n
+        rel = f"{into}/{sid}.md"
+        front = f"one_line: {_one_line(lines[i], sid)}\n"
+        if not location_kind(rel, chunk):
+            if kind:
+                front = f"kind: {kind}\n{front}"
+            else:
+                unkinded.append(rel)
+        pieces.append((sid, f"---\n{front}---\n\n{chunk}"))
+    preamble, n = _rewrite("\n".join(lines[:starts[0][0]]).rstrip(), old_dir, new_dir, moves, archive=False)
+    relinked += n
+    if INDEX_BEGIN not in preamble:
+        preamble = f"{preamble}\n\n{INDEX_BEGIN}\n{INDEX_END}" if preamble.strip() else f"\n{INDEX_BEGIN}\n{INDEX_END}"
+    readme_text = (fm.group(0) if fm else "") + preamble + "\n"
 
-    # A reference to `REPORT.md` R19 becomes a reference to `report/R19.md`. Both the prose form
-    # (`` `REPORT.md`, R11 ``) and the anchor form survive here, so both are rewritten.
-    old_name = args.source
-    edits: dict[Path, str] = {}
+    # A reference to `REPORT.md` R19 becomes a reference to `report/R19.md`. Both the prose form (`` `REPORT.md`, R11 ``) and the anchor form
+    # survive here, so both are rewritten.
+    edits: dict = {}
     manual: list[str] = []
     total = 0
-    for citing in _files():
+    for citing in _files(ROOT):
         if citing == src:
             continue
-        try:
-            content = citing.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
+        found = _read(citing)
+        if found is None:
             continue
+        content, cnl = found
         here = citing.relative_to(DOCS).as_posix() if DOCS in citing.parents else ""
         count = 0
-        # Section-specific references first, then whatever still names the old file. Doing only
-        # the first left fourteen bare `REPORT.md` mentions pointing at a file this command had
-        # just deleted -- the split repaired the references it understood and broke the rest.
-        # A general reference belongs to the set, so it lands on the set's README.
+        # Section-specific references first, then whatever still names the old file. Doing only the first left fourteen bare `REPORT.md`
+        # mentions pointing at a file this command had just deleted -- the split repaired the references it understood and broke the rest.
         for sid, _ in pieces:
-            target = f"{args.into}/{sid}.md"
+            target = f"{into}/{sid}.md"
             rel = posixpath.relpath(f"docs/{target}", posixpath.dirname(f"docs/{here}")) if here else f"docs/{target}"
             for pattern in (
-                rf"`{re.escape(old_name)}`((?:[^`\n]{{0,40}}?))\b{re.escape(sid)}\b",
-                rf"\]\({re.escape(old_name)}#[^)]*{re.escape(sid.lower())}[^)]*\)",
+                rf"`{re.escape(source)}`((?:[^`\n]{{0,40}}?))\b{re.escape(sid)}\b",
+                rf"\]\({re.escape(source)}#[^)]*{re.escape(sid.lower())}[^)]*\)",
             ):
-                # `rel` bound as a default: the lambda is called inside subn so late binding
-                # happens to work today, and would stop working the moment this is deferred.
-                content, n = re.subn(
-                    pattern,
-                    lambda m, to=rel: f"`{to}`" + (m.group(1) if m.lastindex else ""),
-                    content,
-                )
+                # `rel` bound as a default: the lambda is called inside subn; late binding would break the moment this is deferred.
+                content, n = re.subn(pattern, lambda m, to=rel: f"`{to}`" + (m.group(1) if m.lastindex else ""), content)
                 count += n
-        readme = posixpath.relpath(f"docs/{args.into}/README.md",
-                                   posixpath.dirname(f"docs/{here}")) if here else f"docs/{args.into}/README.md"
-        content, n = re.subn(rf"`(?:docs/)?{re.escape(old_name)}`", f"`{readme}`", content)
+        # Then every other form (relative link, docs-relative, `docs/...`) of a general reference, by docs_move's rule: it lands on the set README.
+        # In place the README is the source itself, so nothing changes.
+        rel_dir = posixpath.dirname(citing.relative_to(ROOT).as_posix())
+        content, n = _rewrite(content, rel_dir, rel_dir, moves, archive=False)
         count += n
         if not count:
             continue
-        # A `.md` or a `.json` manifest naming a document is a reference: something a reader or
-        # a gate follows, and rewriting it is the whole point. Prose *about* the corpus inside a
-        # tool's own docstring is not -- this script's own explanation of why REPORT.md is split
-        # matched three times, and rewriting it would have mangled the sentence that documents
-        # the behaviour. Code cannot be told apart from prose automatically, so it is reported.
-        if citing.suffix in {".md", ".json"}:
-            edits[citing] = content
+        rel_path = citing.relative_to(ROOT).as_posix()
+        if rewritable(rel_path):
+            edits[citing] = (content, cnl)
             total += count
-            print(f"  {citing.relative_to(ROOT).as_posix()}: {count} reference(s)")
+            print(f"  {rel_path}: {count} reference(s)")
         else:
-            manual.append(f"{citing.relative_to(ROOT).as_posix()}: {count} match(es), not rewritten")
+            manual.append(f"{rel_path}: {count} match(es), not rewritten")
 
-    print(f"\n{len(pieces)} section(s) out of docs/{args.source} into docs/{args.into}/:")
+    print(f"\n{len(pieces)} section(s) out of docs/{source} into docs/{into}/:")
     for sid, chunk in pieces:
-        print(f"  {args.into}/{sid}.md   {len(chunk.splitlines()):4} lines")
-    print(f"  {args.into}/README.md  {len(preamble.splitlines()):4} lines (preamble)")
-    print(f"{total} reference(s) to rewrite in {len(edits)} file(s)")
+        print(f"  {into}/{sid}.md   {len(chunk.splitlines()):4} lines")
+    print(f"  {into}/README.md  {len(preamble.splitlines()):4} lines (preamble + index{', the source in place' if in_place else ''})")
+    print(f"{relinked} link(s) inside moved sections follow the new depth; {total} reference(s) to rewrite in {len(edits)} file(s)")
+    if unkinded:
+        print(f"\nno kind for {len(unkinded)} file(s): the source has none and the location states none -- write one (docs_frontmatter.py):")
+        for rel in unkinded:
+            print(f"  {rel}")
     if manual:
-        print(f"\n{len(manual)} match(es) in code, left alone -- check by hand:")
+        print(f"\n{len(manual)} match(es) outside the rewritten set, left alone -- check by hand:")
         for line in manual:
             print(f"  {line}")
 
@@ -164,16 +181,18 @@ def main() -> int:
         print("\nDry run. Nothing changed. Pass --write to apply.")
         return 0
 
-    out = DOCS / args.into
-    out.mkdir(parents=True, exist_ok=True)
-    head = fm.group(1) if fm else ""
+    out = DOCS / into
     for sid, chunk in pieces:
-        (out / f"{sid}.md").write_text(chunk, encoding="utf-8")
-    (out / "README.md").write_text((f"---\n{head}\n---\n" if head else "") + preamble + "\n", encoding="utf-8")
-    for path, content in edits.items():
-        path.write_text(content, encoding="utf-8")
-    src.unlink()
-    print(f"\nwrote {len(pieces) + 1} file(s), rewrote {total} reference(s), removed docs/{args.source}.")
+        write_doc(out / f"{sid}.md", chunk, nl)
+    readme_path = out / "README.md"
+    import docs_readme  # the listing is generated from the new files' frontmatter, so after they exist
+    filled, _why = docs_readme.regenerate(readme_path, readme_text)
+    write_doc(readme_path, filled or readme_text, nl)
+    for path, (content, cnl) in edits.items():
+        write_doc(path, content, cnl)
+    if not in_place:
+        src.unlink()
+    print(f"\nwrote {len(pieces) + 1} file(s), rewrote {total} reference(s)" + ("." if in_place else f", removed docs/{source}."))
     return 0
 
 

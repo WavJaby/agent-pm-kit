@@ -44,7 +44,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from _lang import Backend, Cut, Symbol, backend_for, backends, source_suffixes
-from _project import CODE_PREFIX, NOTES as NOTES_REL, NOTES_HASHES, NOTES_INDEX, canon_path, code_files, code_key, code_root, git_checkout, index_key, repo_root
+from _project import CODE_PREFIX, NOTES as NOTES_REL, NOTES_HASHES, NOTES_INDEX, canon_path, code_files, code_key, code_root, git_checkout, index_key, repo_root, write_doc
 
 PROJECT = repo_root()  # the corpus root: docs/ and the notes tree live here
 CODE = code_root(PROJECT, None)  # the code checkout the corpus cites; the project itself without .code-root
@@ -764,7 +764,7 @@ def _write_index(affirmed: set[str] | None = None) -> None:
             key = _reg()[module].key
             index[key] = notes
             modules[key] = module
-    INDEX.write_text(json.dumps(index, indent=1, ensure_ascii=False), encoding="utf-8")
+    write_doc(INDEX, json.dumps(index, indent=1, ensure_ascii=False))
 
     prior = json.loads(HASHES.read_text(encoding="utf-8")) if HASHES.exists() else {}
     symbols = {k: v for k, v in prior.get("symbols", {}).items()
@@ -783,7 +783,7 @@ def _write_index(affirmed: set[str] | None = None) -> None:
         for name in index[key]:
             if name in current and (name not in bodies or name in (affirmed or ())):
                 bodies[name] = current[name]
-    HASHES.write_text(json.dumps({"files": files, "symbols": symbols, "bodies": bodies}, indent=1), encoding="utf-8")
+    write_doc(HASHES, json.dumps({"files": files, "symbols": symbols, "bodies": bodies}, indent=1))
 
 
 def cmd_pending(args: argparse.Namespace) -> int:
