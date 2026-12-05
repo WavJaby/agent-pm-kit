@@ -654,6 +654,30 @@ def check_archive_mirror(paths: list[Path]) -> list[str]:
     return out
 
 
+DATA_TABLE_SHARE = 0.5
+"""`data-table` threshold: numeric share of a table's body cells (first column = row label, excluded; `docs_data.numeric_share`).
+Derived from this skill's own corpus (agent-pm-kit docs/, 2026-12-05, every pipe table incl. archive): 370 tables; 312 below 0.1 (prose, config,
+option tables), 5 in [0.1,0.2), 3 in [0.2,0.3), 16 in [0.3,0.4) (mixed tables: a number column beside text), **0 in [0.4,0.5)**, 34 at >= 0.5 (result
+tables: runs, timings, counts). 0.5 = "mostly" and sits in the one empty band, so a small change to NUMBER or to a table moves no table across it."""
+
+
+def check_data_table(paths: list[Path]) -> list[str]:
+    """A markdown table whose body cells are mostly numeric (>= DATA_TABLE_SHARE) and that is not between `data:` markers: a measurement copied by
+    hand. Fix: put the numbers in a data file with its command and generate the table (`docs_data.py`). Archive documents are exempt (history)."""
+    from docs_data import numeric_share, tables
+
+    out = []
+    for path in paths:
+        if _is_archive(path):
+            continue
+        lines = _text(path).replace("\r\n", "\n").split("\n")
+        for no, body in tables(lines):
+            share = numeric_share(body)
+            if share >= DATA_TABLE_SHARE:
+                out.append(f"{path.relative_to(DOCS).as_posix()}:{no}: table {share:.0%} numeric, no `data:` marker -- generate it from a data file (docs_data.py)")
+    return out
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--only", action="append", help="run only these checks (repeatable)")
@@ -688,6 +712,7 @@ def main() -> int:
         "state": lambda: check_state(paths),
         "kind": lambda: check_kind(paths),
         "archive-mirror": lambda: check_archive_mirror(paths),
+        "data-table": lambda: check_data_table(paths),
     }
     extra_roots = [d for d in ((ROOT / r) for r in args.source_root) if d.is_dir()]
     selected = args.only or list(checks)
