@@ -131,7 +131,9 @@ const hasToolResult = (o) => Array.isArray(o.message?.content) && o.message.cont
 /** Why an inputRecords record is not a manager message, or null: structural fields first (they separate every non-T3 kind), then text (nothing else separates T3-injected text from the manager's). text = recordText(o). */
 function notManager(o, text) {
   const a = o.attachment;
-  if (o.isMeta || o.isCompactSummary || o.promptSource === "system" || o.origin || a?.origin) return "structural";
+  // origin = a producer other than the person (task-notification, peer), except kind `human`: the CLI stamps a typed prompt with it (M2 live run).
+  const produced = (x) => x && x.kind !== "human";
+  if (o.isMeta || o.isCompactSummary || o.promptSource === "system" || produced(o.origin) || produced(a?.origin)) return "structural";
   if (o.rowSource === "harness" || o.rowSource === "hook" || hasToolResult(o)) return "structural";
   if (a && a.commandMode !== undefined && a.commandMode !== "prompt") return "structural";
   if (T3_HEADER.test(text)) return "t3-header";

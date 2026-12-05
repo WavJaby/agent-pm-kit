@@ -61,6 +61,8 @@ const MANAGER = [
   ["messages", "slash-command-args.jsonl", ["de5340d9.a0000001", "de5340d9.a0000003"], true],
   // mid-turn steers: manager text x2 and an image array; the relay and the task-notification attachment (origin) are not
   ["dispatch", "mid-turn-steer.jsonl", ["de5340d9.1633d459", "de5340d9.a91e7d0c", "de5340d9.69d9362b"]],
+  // kind: Claude Code CLI typed prompt (`origin: {kind: "human"}`, M2 live run); the built-in `/plugin` envelope, its stdout and caveat are not
+  ["messages", "cli-typed-origin-human.jsonl", ["de5340d9.052885e4"]],
 ];
 for (const [d, file, expected, ids] of MANAGER) {
   test(`managerMessages: ${file} -> ${expected.join(", ")}`, () => withHome((h) => {
