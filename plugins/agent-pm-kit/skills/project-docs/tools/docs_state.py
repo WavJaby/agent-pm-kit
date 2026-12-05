@@ -125,11 +125,13 @@ def commit_pairs(rows: list[dict]) -> dict[str, str]:
 def ledger_anomalies(g: Graph, rows: list[dict]) -> list[str]:
     """Contradictions of the ledger itself: a dispatch whose brief had no `Nodes:` line (it names no item), and an implementer (dispatch row `role`) whose `report` row exists
     but whose item (first dispatch node) has no `commit` row: the hand-back hash was never recorded. Other roles hand back no commit.
+    Dispatches appended before the `adopt` row are not judged: they predate the brief and recording rules, and an append-only ledger could never clear them.
     """
     committed = {lookup(g, node) or node for node in commit_pairs(rows)}
     reported = {r.get("id") for r in rows if r.get("t") == "report"}
+    start = next((i for i, r in enumerate(rows) if r.get("t") == "adopt"), 0)
     out = []
-    for r in rows:
+    for r in rows[start:]:
         if r.get("t") == "dispatch" and not r.get("nodes"):
             out.append(f"{r.get('id')}: dispatch brief has no `Nodes:` line")
         if r.get("t") == "dispatch" and r.get("role") == "implementer" and r.get("id") in reported and r.get("nodes"):

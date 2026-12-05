@@ -1112,6 +1112,13 @@ def git_state_leg(tmp: Path) -> None:
     check("held + landed -> anomaly", dg.state_anomalies(g, gs) == [f"{L}: `State: held` but commit {landed} is on main"])
     g.node(L, "section", state="ask manager")
     check("ask + landed -> no anomaly", dg.state_anomalies(g, gs) == [])
+    os.chdir(root)
+    try:
+        import docs_state as ds
+    finally:
+        os.chdir(cwd)
+    pre = [{"t": "dispatch", "id": "old", "nodes": []}, {"t": "adopt", "ts": "2026-12-05T00:00:00.000Z"}, {"t": "dispatch", "id": "new", "nodes": []}]
+    check("ledger anomalies judge dispatches from the adopt row on only", ds.ledger_anomalies(g, pre) == ["new: dispatch brief has no `Nodes:` line"], str(ds.ledger_anomalies(g, pre)))
 
     run(["git", "update-ref", "refs/remotes/origin/main", base], root, check=True)
     run(["git", "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"], root, check=True)
