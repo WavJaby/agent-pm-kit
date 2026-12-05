@@ -20,11 +20,10 @@ from __future__ import annotations
 import argparse
 import os
 import re
-import subprocess
 import sys
 from pathlib import Path
 
-from _project import PRIVATE, repo_root
+from _project import PRIVATE, _git_run, git, repo_root, to_host
 
 BEGIN = "# >>> project-docs pre-commit >>>"
 END = "# <<< project-docs pre-commit <<<"
@@ -52,11 +51,10 @@ def hooks_dir(repo: Path) -> Path:
 
     No repository (rc 128, e.g. an empty `.git` dir): `.git/hooks`.
     """
-    out = subprocess.run(["git", "rev-parse", "--git-path", "hooks"],
-                         cwd=repo, capture_output=True, text=True).stdout.strip()
+    out = (git(repo, "rev-parse", "--git-path", "hooks") or "").strip()
     if not out:
         return repo / ".git" / "hooks"
-    p = Path(out)
+    p = Path(to_host(repo, out))  # a WSL runner prints a linked worktree's hooks dir as a POSIX path
     return p if p.is_absolute() else repo / p
 
 
@@ -65,7 +63,10 @@ def corpus_ignored(repo: Path) -> bool:
 
     The gate stops an unextracted marker reaching a commit, and that is worth nothing if the **notes tree itself** is committed -- they are the agent-facing half in full. Measured on a fresh project: `extract --write` created the notes tree and the very next `git add -A` committed it, because a new repo has no reason to ignore a directory it has never seen.
     """
-    return subprocess.run(["git", "check-ignore", "-q", f"docs/{PRIVATE}/x"], cwd=repo, capture_output=True).returncode == 0
+    try:  # the bare transport, not git(): check-ignore refuses git()'s --literal-pathspecs (rc 128)
+        return _git_run(repo, "check-ignore", "-q", f"docs/{PRIVATE}/x").returncode == 0
+    except OSError:
+        return False
 
 
 def ignore_corpus(repo: Path) -> None:

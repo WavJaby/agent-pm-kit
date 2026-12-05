@@ -37,11 +37,10 @@ import argparse
 import ast
 import json
 import re
-import subprocess
 import sys
 from pathlib import Path
 
-from _project import ONE_LINE_MAX_WORDS, code_files, repo_root
+from _project import ONE_LINE_MAX_WORDS, code_files, git, repo_root
 
 REPO = repo_root()
 
@@ -261,9 +260,8 @@ def main() -> int:
     if args.staged:
         # The only honest scope for a pre-commit gate: a commit must not fail over a file the
         # author did not touch.
-        out = subprocess.run(["git", "diff", "--cached", "--name-only", "--diff-filter=ACM"],
-                             cwd=REPO, capture_output=True, text=True)
-        staged = {line for line in out.stdout.split() if line.endswith(".py")}
+        out = git(REPO, "diff", "--cached", "--name-only", "--diff-filter=ACM") or ""
+        staged = {line for line in out.splitlines() if line.endswith(".py")}
         tools = [t for t in tools if t["path"] in staged]
     if args.json:
         print(json.dumps(tools, indent=2))

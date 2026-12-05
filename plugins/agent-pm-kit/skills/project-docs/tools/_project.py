@@ -255,16 +255,106 @@ def to_host(root: str | os.PathLike, path: str) -> str:
     return m.group(0) + path.replace("/", m.group(1))
 
 
+# WSL transport: one long-lived `wsl.exe -d <d> --exec sh -c COPROC_LOOP` per distro per process carries every one-shot git call, so a run pays one
+# wsl.exe launch (~0.2 s; launches serialize host-wide, ~0.18 s each) + in-VM git (ms) instead of a launch per call. Its first frame is the probe.
+# Request: `<n>\n` + n lines of POSIX-sh-quoted command (quoted args may hold newlines; `read` is the one exact reader every sh has, `head -c` is not).
+# Reply: `<rc> <stdout bytes> <stderr bytes>\n` + stdout + stderr, captured to temp files first (git output holds NUL: `ls-files -z`). The command
+# runs in a subshell: a builtin name or a `cd` in it cannot end or move the loop. EOF on stdin (this process exits) ends the loop and its temp dir.
+COPROC_LOOP = r"""t=$(mktemp -d) || exit 1
+trap 'rm -rf "$t"' EXIT
+trap 'exit 1' HUP INT TERM
+while IFS= read -r n; do
+  s=
+  while [ "$n" -gt 0 ] && IFS= read -r l; do s="$s$l
+"; n=$((n - 1)); done
+  (eval "$s") >"$t/o" 2>"$t/e" </dev/null
+  rc=$?
+  printf '%s %s %s\n' "$rc" $(wc -c <"$t/o") $(wc -c <"$t/e")
+  cat "$t/o" "$t/e"
+done"""
+# A frame not back in half the SessionStart hook's budget (hooks/project-state.mjs TOOL_TIMEOUT_MS = 20 s) = a hung coprocess: it is killed and the call
+# reruns per-call, with the other half for that rerun. Any one in-VM git call of these tools measured <= 0.6 s, so a live frame never comes near it.
+COPROC_FRAME_S = 10
+_FRAME_HEAD = re.compile(rb"\d+ +\d+ +\d+\n")  # rc is a sh `$?`: 0-255, never negative
+
+def _sq(b: bytes) -> bytes:
+    """POSIX sh single-quoted literal of b: no expansion inside; `'` closes, escapes, reopens."""
+    return b"'" + b.replace(b"'", b"'\\''") + b"'"
+
+
+class _CoprocDead(Exception):
+    """The coprocess stopped answering (exited, short or malformed frame, no frame within its deadline). Raised once, by the call that found it."""
+
+
+class _Coprocess:
+    """A shell running COPROC_LOOP over pipes: `run(argv)` = `argv` run in that shell, framed. One caller at a time (git_state calls from a thread pool).
+    Dead stays dead: a later `run` returns None and the caller takes the per-call path; nothing restarts it (an exceptional path gets no mechanism)."""
+
+    def __init__(self, argv: list[str], deadline: float = COPROC_FRAME_S):
+        self.proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)  # OSError: did not start
+        self.deadline = deadline
+        self.lock = threading.Lock()
+        self.dead: str | None = None
+        self.junk = b""  # what came instead of a header: a wsl.exe that failed prints its UTF-16 reason there
+
+    def run(self, argv: list[str], stdin: bytes | None = None) -> tuple[int, bytes, bytes] | None:
+        cmd = b" ".join(_sq(a.encode("utf-8")) for a in argv)
+        if stdin is not None:
+            cmd = b"printf %s " + _sq(stdin) + b" | " + cmd  # pipeline rc = the last command's
+        with self.lock:
+            if self.dead is not None:
+                return None
+            hung: list[bool] = []
+            timer = threading.Timer(self.deadline, lambda: hung.append(True) or self.proc.kill())
+            timer.start()
+            try:
+                self.proc.stdin.write(b"%d\n%s\n" % (cmd.count(b"\n") + 1, cmd))
+                self.proc.stdin.flush()
+                head = self.proc.stdout.readline()
+                if not _FRAME_HEAD.fullmatch(head):
+                    self.junk = head
+                    raise ValueError(f"bad header {head[:40]!r}" if head else "output closed")
+                rc, n_out, n_err = map(int, head.split())
+                out, err = self.proc.stdout.read(n_out), self.proc.stdout.read(n_err)
+                if (len(out), len(err)) != (n_out, n_err):
+                    raise ValueError(f"short frame ({len(out) + len(err)} of {n_out + n_err} bytes)")
+            except (OSError, ValueError) as e:
+                self.dead = f"no frame in {self.deadline:g} s" if hung else str(e) if isinstance(e, ValueError) else f"pipe failed ({e})"
+                if self.proc.poll() is None:
+                    self.proc.kill()
+                raise _CoprocDead(self.dead) from e
+            finally:
+                timer.cancel()
+            return rc, out, err
+
+
+_COPROCS: dict[str, _Coprocess] = {}  # distro -> its live coprocess (set by a successful probe)
+
+
+def _runner_git(root: str | os.PathLike, args: tuple[str, ...]) -> list[str]:
+    """`git ARGS` for root as the WSL runner runs it: POSIX `-C`, no safe.directory (the distro user owns the checkout)."""
+    return ["git", "-C", to_runner(root), "--no-optional-locks", *args]
+
+
 def _probe_wsl(distro: str) -> str | None:
-    """None when `git --version` answers inside distro, else why not. rc and text both: a missing distro answers rc -1 with UTF-16 text on stdout."""
+    """None when `git --version` answers inside distro through a fresh coprocess (kept in _COPROCS), else why not.
+    rc and text both: a missing distro answers rc -1 with UTF-16 text on stdout, which arrives as a malformed header."""
     try:
-        done = subprocess.run(["wsl.exe", "-d", distro, "--exec", "git", "--version"], capture_output=True)
+        co = _Coprocess(["wsl.exe", "-d", distro, "--exec", "sh", "-c", COPROC_LOOP])
     except OSError as e:
         return f"wsl.exe did not start ({e})"
-    if done.returncode == 0 and done.stdout.startswith(b"git version"):
+    try:
+        rc, out, err = co.run(["git", "--version"])
+    except _CoprocDead as e:
+        text = (co.junk + co.proc.stdout.read()).replace(b"\0", b"").decode("utf-8", "replace").strip()
+        return f"rc {co.proc.wait()}" + (f": {text[:120]}" if text else f" ({e})")
+    if rc == 0 and out.startswith(b"git version"):
+        _COPROCS[distro] = co
         return None
-    text = (done.stdout or done.stderr).replace(b"\0", b"").decode("utf-8", "replace").strip()
-    return f"rc {done.returncode}" + (f": {text[:120]}" if text else "")
+    co.proc.stdin.close()
+    co.proc.wait()
+    text = (out or err).decode("utf-8", "replace").strip()
+    return f"rc {rc}" + (f": {text[:120]}" if text else "")
 
 
 def git_runner(root: str | os.PathLike) -> tuple[str, str | None]:
@@ -286,12 +376,24 @@ def _git_argv(root: Path, *args: str) -> list[str]:
     Host: `git -C root` with `safe.directory=root` for this call only: Windows git refuses a checkout another user owns (a WSL share: rc 128, dubious ownership) unless its own path is listed; no config is written."""
     runner, _ = git_runner(root)
     if runner != "host":
-        return ["wsl.exe", "-d", runner.removeprefix("wsl:"), "--exec", "git", "-C", to_runner(root), "--no-optional-locks", *args]
+        return ["wsl.exe", "-d", runner.removeprefix("wsl:"), "--exec", *_runner_git(root, args)]
     return ["git", "-C", str(root), "-c", f"safe.directory={root}", "--no-optional-locks", *args]
 
 
 def _git_run(root: Path, *args: str, stdin: bytes | None = None) -> subprocess.CompletedProcess[bytes]:
-    """`git ARGS` in root, bytes in and out; OSError when the runner cannot start. The one transport: every one-shot git call goes through here."""
+    """`git ARGS` in root, bytes in and out; OSError when the runner cannot start. The one entry: every one-shot git call goes through here.
+    WSL tier: through the distro's coprocess; none live (probe stubbed, or it died / hung: one stderr line) -> one `wsl.exe` for this call, as `_git_argv`."""
+    runner, _ = git_runner(root)
+    co = _COPROCS.get(runner.removeprefix("wsl:")) if runner != "host" else None
+    if co is not None:
+        argv = _runner_git(root, args)
+        try:
+            framed = co.run(argv, stdin)
+        except _CoprocDead as e:
+            print(f"git coprocess {runner} stopped ({e}); later git calls start one wsl.exe each", file=sys.stderr)
+            framed = None
+        if framed is not None:
+            return subprocess.CompletedProcess(argv, *framed)
     return subprocess.run(_git_argv(root, *args), input=stdin, capture_output=True)
 
 
