@@ -61,6 +61,12 @@ ONE_LINE_MAX_WORDS = 15
 # read-only query tool saying so is information, not noise.
 
 
+def first_line(tree: ast.AST) -> str:
+    """First line of the module docstring, stripped; '' when there is none. docs_graph's candidates read it too."""
+    doc = (ast.get_docstring(tree) or "").strip()
+    return doc.splitlines()[0].strip() if doc else ""
+
+
 def _parse(path: Path) -> dict | None:
     try:
         tree = ast.parse(path.read_text(encoding="utf-8", errors="ignore"))
@@ -85,7 +91,7 @@ def _parse(path: Path) -> dict | None:
 
     doc = (ast.get_docstring(tree) or "").strip()
     lines = doc.splitlines()
-    one_line = lines[0].strip() if lines else ""
+    one_line = first_line(tree)
     # The trailing block only: a `Key: value` line in the middle of prose is prose.
     declared: dict[str, str] = {}
     for line in reversed(lines):
