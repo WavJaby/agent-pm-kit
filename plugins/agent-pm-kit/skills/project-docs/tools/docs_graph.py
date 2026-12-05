@@ -48,7 +48,7 @@ json: {"schema": 1, "nodes": [{id, type, title?, kind?, status?, one_line?, doc?
   parent edges carry source = location | frontmatter | section | file; cites edges carry state + detail (docs_links.Row.detail).
 
 git_state(code, commits) / landed_at / state_written_at / close_by_landing(g, gs): library calls for `docs_state.py`, no subcommand. Per node landed / review (+ branches) / gone from the recorded sha,
-  plus worktrees, unpushed branches, merge / rebase / cherry-pick in progress (see their docstrings). git_state caches its walks per code root under the plugin's per-user state dir (git_cache_file).
+  plus worktrees, unpushed branches, merge / rebase / cherry-pick in progress (see their docstrings).
 
 path A B: shortest path over all edges, either direction; prints `A -type-> B` / `A <-type- B` steps.
 
@@ -62,10 +62,8 @@ Default: read-only
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import math
-import os
 import posixpath
 import re
 import subprocess
@@ -101,7 +99,6 @@ from docs_data import changed_after, refs as data_refs
 from docs_drift import _docs
 from docs_index import resolve as resolve_doc
 from _project import _git_argv, code_root, git, git_runner, to_host
-import _paths  # noqa: E402  -- on sys.path via _project: the plugin's per-user state dir and its JSON writer
 from docs_links import DOCS, ROOT, Row, citations, load, resolve, scalar
 
 SCHEMA = 1
@@ -400,12 +397,10 @@ IN_PROGRESS_MARKERS = ("MERGE_HEAD", "rebase-merge", "rebase-apply", "CHERRY_PIC
 
 
 REFS_FORMAT = "%(objectname)\t%(refname)\t%(refname:short)\t%(upstream)\t%(symref)"  # tab: a refname holds no control character
-ARGV_BUDGET = 16_000  # chars of refnames one git call may take as arguments: half the Windows command-line limit (32,767), the rest left to git's own argv
 
 
 def git_refs(code: Path) -> dict[str, dict]:
-    """refname -> {sha, short, upstream, symref} of refs/heads and refs/remotes, in git's order (by refname): one git call.
-    Every cached git fact (`git_state`) is a function of these tips, so the listing is the cache's key."""
+    """refname -> {sha, short, upstream, symref} of refs/heads and refs/remotes, in git's order (by refname): one git call."""
     out: dict[str, dict] = {}
     for ln in (git(code, "for-each-ref", f"--format={REFS_FORMAT}", "refs/heads", "refs/remotes") or "").splitlines():
         sha, ref, short_name, upstream, symref = (ln.split("\t") + [""] * 5)[:5]
@@ -437,23 +432,18 @@ def _worktrees(code: Path) -> list[dict]:
     return found
 
 
-def _unpushed(code: Path, refs: dict[str, dict], cached: object) -> tuple[list[dict], dict[str, list]]:
-    """Local branches ahead of their upstream: ([{branch, ahead}], cache entry {refname: [tip, upstream tip, ahead]}).
-    A branch with no upstream, or whose upstream ref is gone, has nothing to be ahead of and is not listed.
-    `ahead` is a function of the two tips: a cached count is reused while both are unchanged, the rest are counted in one call (`upstream:track` walks both sides, seconds per call on a remote code root)."""
-    cached = cached if isinstance(cached, dict) else {}
-    keys = {ref: [r["sha"], refs[r["upstream"]]["sha"]] for ref, r in refs.items() if ref.startswith("refs/heads/") and r["upstream"] in refs}
-    ahead = {ref: c[2] for ref, key in keys.items() if isinstance(c := cached.get(ref), list) and len(c) == 3 and c[:2] == key and isinstance(c[2], int)}
-    miss = [ref for ref in keys if ref not in ahead]
-    if miss:
-        patterns = miss if sum(len(r) + 1 for r in miss) <= ARGV_BUDGET else ["refs/heads"]  # a pattern also matches refs below it: filtered by `miss`
-        for ln in (git(code, "for-each-ref", "--format=%(refname)\t%(upstream:track,nobracket)", *patterns) or "").splitlines():
-            ref, _, track = ln.partition("\t")
-            if ref in keys and ref not in ahead:
-                m = re.match(r"ahead (\d+)", track)
-                ahead[ref] = int(m.group(1)) if m else 0
-    listed = [{"branch": refs[ref]["short"], "ahead": ahead[ref]} for ref in keys if ahead.get(ref)]
-    return listed, {ref: [*keys[ref], n] for ref, n in ahead.items()}
+def _unpushed(code: Path, refs: dict[str, dict]) -> list[dict]:
+    """Local branches ahead of their upstream: [{branch, ahead}], counted in one call (`upstream:track` walks both sides).
+    A branch with no upstream, or whose upstream ref is gone, has nothing to be ahead of and is not listed."""
+    tracked = [ref for ref, r in refs.items() if ref.startswith("refs/heads/") and r["upstream"] in refs]
+    if not tracked:
+        return []
+    ahead: dict[str, int] = {}
+    for ln in (git(code, "for-each-ref", "--format=%(refname)\t%(upstream:track,nobracket)", "refs/heads") or "").splitlines():
+        ref, _, track = ln.partition("\t")
+        if m := re.match(r"ahead (\d+)", track):
+            ahead[ref] = int(m.group(1))
+    return [{"branch": refs[ref]["short"], "ahead": ahead[ref]} for ref in tracked if ahead.get(ref)]
 
 
 def _in_progress(code: Path) -> list[str]:
@@ -470,16 +460,6 @@ def _commits_present(code: Path, shas: list[str]) -> set[str]:
     return {sha for sha, ln in zip(shas, out) if ln == "commit"}
 
 
-def _landed_known(code: Path, cached: object, default: str, tip: str) -> set[str]:
-    """Shas a previous run found reachable from `default` at tip T0 (cache entry {default, tip, shas}).
-    Still landed when T0 is an ancestor of the current tip (one short walk, T0..tip); a rewound or replaced default branch, or another default, voids the entry."""
-    if not (isinstance(cached, dict) and cached.get("default") == default and isinstance(cached.get("shas"), list) and isinstance(t0 := cached.get("tip"), str)):
-        return set()
-    if t0 == tip or git(code, "merge-base", "--is-ancestor", t0, tip) is not None:
-        return {s for s in cached["shas"] if isinstance(s, str)}
-    return set()
-
-
 def _judge(code: Path, sha: str, tip: str) -> dict:
     """{sha, state: landed | review, branches} of one existing sha against the default branch's tip."""
     if git(code, "merge-base", "--is-ancestor", sha, tip) is not None:
@@ -494,58 +474,37 @@ def _worktree_probe(wt: dict, tip: str | None) -> dict:
     return {**wt, "merged": merged, "dirty": bool((git(Path(wt["path"]), "status", "--porcelain") or "").strip())}
 
 
-def git_cache_file(code: Path) -> Path:
-    """Per code root, under the plugin's per-user state dir (outside docs/.agent: its repo snapshots every file there)."""
-    key = hashlib.sha256(os.path.normcase(os.path.abspath(code)).encode("utf-8")).hexdigest()[:16]
-    return Path(_paths.state_root()) / "cache" / "git-state" / f"{key}.json"
-
-
 def git_state(code: Path, commits: dict[str, str], refs: dict[str, dict] | None = None) -> dict:
     """What git says about the code root. `commits` = node id -> recorded sha (the ledger's `commit` rows, read by the caller); `refs` = `git_refs(code)` when the caller has it.
     -> {default: ref | None, code: str, nodes: {node: {sha, state: landed | review | gone, branches}}, worktrees: [{path, head, branch} + {merged, dirty} on linked ones],
         unpushed: [{branch, ahead}], in_progress: [marker], anomalies: [str], runner: {name: "wsl:<distro>" | "host", fallback: why a WSL root runs host git | None}}
     landed = sha reachable from `default`; review = on local branches only (`branches`: those containing it, maybe none); gone = sha not in the object database.
     No default branch -> anomaly, and the nodes whose sha exists are left out (nothing to judge them against); worktrees then never read as merged.
-    Cost: on a code root behind a network share (a WSL checkout opened from Windows) a git call takes 0.1 to several seconds, and the walks (landed, ahead) took most of the SessionStart hook's budget.
-    So the walks' answers are cached per code root (`git_cache_file`) as functions of the ref tips (`_landed_known`, `_unpushed`): exact, recomputed when a tip they depend on moved.
-    Existence (`gone`), `review` and worktrees are asked every run; the independent calls run concurrently."""
+    Calls: one ref listing (passed in or taken here), one batched existence check, one in-progress call, one ahead count, one landed walk per existing sha; the independent calls run concurrently."""
     refs = git_refs(code) if refs is None else refs
     dref, default = _default_ref(refs), default_branch(code, refs)
     tip = refs[dref]["sha"] if dref in refs else None
     anomalies: list[str] = []
     if default is None:
         anomalies.append(f"no default branch ({', '.join(['origin/HEAD', *DEFAULT_BRANCH_FALLBACK])} all absent): landing not judged")
-    path = git_cache_file(code)
-    cache = _paths.read_json(str(path))
     shas = sorted(set(commits.values()))
     nodes: dict[str, dict] = {}
     with ThreadPoolExecutor() as pool:
         present = pool.submit(_commits_present, code, shas)
-        unpushed, in_progress = pool.submit(_unpushed, code, refs, cache.get("ahead")), pool.submit(_in_progress, code)
+        unpushed, in_progress = pool.submit(_unpushed, code, refs), pool.submit(_in_progress, code)
         found = _worktrees(code)
         worktrees = [found[0], *(pool.submit(_worktree_probe, wt, tip) for wt in found[1:])] if found else []
-        known = _landed_known(code, cache.get("landed"), default, tip) if default is not None and tip else set()
         exist = present.result()
-        judged = {sha: pool.submit(_judge, code, sha, tip) for sha in shas if sha in exist and sha not in known and default is not None and tip}
+        judged = {sha: pool.submit(_judge, code, sha, tip) for sha in shas if sha in exist and default is not None and tip}
         for node, sha in sorted(commits.items()):
             if sha not in exist:
                 nodes[node] = {"sha": sha, "state": "gone", "branches": []}
-            elif sha in known:
-                nodes[node] = {"sha": sha, "state": "landed", "branches": []}
             elif sha in judged:
                 nodes[node] = judged[sha].result()
-        listed, ahead = unpushed.result()
         result = {"default": default, "code": str(code), "nodes": nodes, "worktrees": [w if isinstance(w, dict) else w.result() for w in worktrees],
-                  "unpushed": listed, "in_progress": in_progress.result(), "anomalies": anomalies,
+                  "unpushed": unpushed.result(), "in_progress": in_progress.result(), "anomalies": anomalies,
                   "runner": dict(zip(("name", "fallback"), git_runner(code)))}
     anomalies += [f"{node}: recorded commit {r['sha']} is not in the repository" for node, r in nodes.items() if r["state"] == "gone"]
-    landed = sorted({r["sha"] for r in nodes.values() if r["state"] == "landed"})
-    fresh = {"code": str(code), "ahead": ahead, "landed": {"default": default, "tip": tip, "shas": landed} if default is not None and tip else None}
-    if fresh != cache:
-        try:
-            _paths.write_json(str(path), fresh)
-        except OSError:
-            pass  # an unwritable cache costs the next run its walks, nothing else
     return result
 
 
