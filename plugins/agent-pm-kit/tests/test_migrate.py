@@ -813,7 +813,8 @@ class DataDotfile(unittest.TestCase):
             "move docs/.agent/data/ledger.jsonl -> docs/.agent/.ledger.jsonl",
             "remove docs/.agent/data/.ledger.lock (retired; docs/.agent/.ledger.lock is created on demand)",
             "remove docs/.agent/data/ (empty after the moves)",
-            "docs/.agent/.gitignore: drop `data/`, add `.ledger.lock`"])
+            "docs/.agent/.gitignore: drop `data/`, add `.ledger.lock`",
+            "commit docs/.agent/.ledger.jsonl and docs/.agent/.gitignore in the docs/.agent repo"])
 
     def test_apply_moves_the_ledger_drops_data_and_the_ledger_is_tracked_the_lock_is_not(self):
         self.w("docs/.agent/.ledger.lock", "")  # machine state
@@ -821,8 +822,17 @@ class DataDotfile(unittest.TestCase):
         self.assertEqual(self.r("docs/.agent/.ledger.jsonl"), ADOPT_ROW)
         self.assertFalse(os.path.exists(os.path.join(self.priv, "data")))
         self.assertEqual(self.r("docs/.agent/.gitignore"), FRESH_IGNORE)
-        self.assertEqual(self.git("status", "--porcelain"), " M .gitignore\n?? .ledger.jsonl\n")  # ledger untracked and not ignored; lock ignored
+        self.assertEqual(self.git("status", "--porcelain"), "")  # ledger + ignore file committed; lock ignored
+        self.assertEqual(self.git("ls-files", ".ledger.jsonl", ".ledger.lock"), ".ledger.jsonl\n")
+        self.assertEqual(self.git("log", "-1", "--format=%s"), "docs: project ledger moved to .ledger.jsonl (migration 0.1.20_data_dotfile)\n")
         self.assertFalse(self.pending())
+
+    def test_the_commit_takes_only_its_own_paths(self):
+        self.w("docs/.agent/plan/b.md", "# B\n")  # unrelated work in progress in the corpus
+        self.git("add", "plan/b.md")
+        self.assertEqual(self.mig("apply", DATA_ID), (0, {"applied": [DATA_ID]}))
+        self.assertEqual(self.git("status", "--porcelain"), "A  plan/b.md\n")
+        self.assertEqual(self.git("show", "--name-only", "--format=", "HEAD"), ".gitignore\n.ledger.jsonl\n")
 
     def test_second_apply_changes_nothing(self):
         self.mig("apply", DATA_ID)

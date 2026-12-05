@@ -426,14 +426,27 @@ def default_branch(code: Path, refs: dict[str, dict] | None = None) -> str | Non
     return ref.removeprefix("refs/remotes/").removeprefix("refs/heads/") if ref else None
 
 
+WSL_SHARE = re.compile(r"^([\\/])\1(?:wsl\.localhost|wsl\$)\1[^\\/]+", re.IGNORECASE)  # \\wsl.localhost\<distro> or \\wsl$\<distro> (either slash): WSL's UNC share of one distro's root
+
+
+def wsl_path(code: Path, path: str) -> str:
+    """A POSIX path git printed for a code root opened from Windows over WSL's UNC share -> the same file under that share; any other root or path unchanged.
+    A worktree added inside WSL is recorded as /home/...: Windows git cannot open it, so it read `unmerged` and never `removable` / `dirty`.
+    Distro and share spelling come from the code root's own path, never from the environment (several distros may be installed)."""
+    m = WSL_SHARE.match(str(code))
+    if not m or not path.startswith("/") or path.startswith("//"):
+        return path
+    return m.group(0) + path.replace("/", m.group(1))
+
+
 def _worktrees(code: Path) -> list[dict]:
-    """`worktree list --porcelain` -> [{path, head, branch | None (detached / bare)}]; blocks are blank-line separated."""
+    """`worktree list --porcelain` -> [{path, head, branch | None (detached / bare)}]; blocks are blank-line separated. Paths through `wsl_path`."""
     found: list[dict] = []
     for block in (git(code, "worktree", "list", "--porcelain") or "").split("\n\n"):
         fields = dict(ln.partition(" ")[::2] for ln in block.strip().split("\n") if ln)
         if "worktree" in fields:
             branch = fields.get("branch")
-            found.append({"path": fields["worktree"], "head": fields.get("HEAD"), "branch": branch.removeprefix("refs/heads/") if branch else None})
+            found.append({"path": wsl_path(code, fields["worktree"]), "head": fields.get("HEAD"), "branch": branch.removeprefix("refs/heads/") if branch else None})
     return found
 
 

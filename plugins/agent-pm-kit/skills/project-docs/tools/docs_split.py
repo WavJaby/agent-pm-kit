@@ -12,7 +12,7 @@ Only sections whose heading carries an id are split out. Anything before the fir
 
 Each section file gets stub frontmatter: `one_line` = the heading text after the id (first 15 words), `kind` = the source's, written only where the new location states none. Relative links inside a moved section follow its new depth (docs_move's rewrite, one implementation).
 
-References are rewritten in the same pass, for the same reason `docs_move.py` does it: doing the two halves separately is what left `docs/model-workers-inventory.md` dangling. Rewritten: what docs_move rewrites (`docs_move.rewritable`: .md / .json under docs/, the root CLAUDE.md / AGENTS.md); any other match is listed. Line endings: each file keeps its own; new files take the source's.
+References are rewritten in the same pass, for the same reason `docs_move.py` does it: doing the two halves separately is what left `docs/model-workers-inventory.md` dangling. Rewritten: what docs_move rewrites (`docs_move.rewritable`: .md / .json under docs/, the root CLAUDE.md / AGENTS.md); any other match is listed. Ledger `node` / `at` / `nodes` fields follow too, under the ledger lock (`_project.rewrite_ledger_nodes`, docs_move's implementation): `<source>#<id>` of a split section -> `<into>/<id>.md#<id>`, any other naming of the source -> the set README. Line endings: each file keeps its own; new files take the source's.
 
 Default: dry-run
 """
@@ -30,6 +30,7 @@ from _project import (
     HEADING_HASHES,
     INDEX_BEGIN,
     INDEX_END,
+    LEDGER,
     ONE_LINE_MAX_WORDS,
     SECTION_ID_BODY,
     SECTION_ID_END,
@@ -38,6 +39,7 @@ from _project import (
     location_kind,
     read_doc,
     repo_root,
+    rewrite_ledger_nodes,
     write_doc,
 )
 from docs_move import _files, _Moves, _read, _rewrite, rewritable
@@ -163,6 +165,18 @@ def main() -> int:
         else:
             manual.append(f"{rel_path}: {count} match(es), not rewritten")
 
+    # Ledger rows cite sections as `doc#id` (commit, dispatch, request rows): a split section's anchor lands on its own file, anchor kept (the
+    # section heading, and so the graph node docs_state joins on, is `into/<id>.md#<id>`); any other naming of the source goes to the set README.
+    split_ids = {sid for sid, _ in pieces}
+    src_path = posixpath.normpath(f"docs/{source}")
+
+    def ledger_after(path: str, anchor: str) -> str:
+        return f"docs/{into}/{anchor}.md" if path == src_path and anchor in split_ids else moves.after(path)
+
+    ledger_hits = rewrite_ledger_nodes(DOCS, ledger_after, write=False)
+    if ledger_hits:
+        print(f"  docs/{LEDGER}: {ledger_hits} node field(s)")
+
     print(f"\n{len(pieces)} section(s) out of docs/{source} into docs/{into}/:")
     for sid, chunk in pieces:
         print(f"  {into}/{sid}.md   {len(chunk.splitlines()):4} lines")
@@ -189,6 +203,8 @@ def main() -> int:
         write_doc(path, content, cnl)
     if not in_place:
         src.unlink()
+    if ledger_hits:
+        rewrite_ledger_nodes(DOCS, ledger_after, write=True)
     import docs_readme  # listings are generated from the new files' frontmatter, so after they exist: the set README and every marked one above
     docs_readme.refresh([source, f"{into}/README.md"], write=True)
     print(f"\nwrote {len(pieces) + 1} file(s), rewrote {total} reference(s)" + ("." if in_place else f", removed docs/{source}."))

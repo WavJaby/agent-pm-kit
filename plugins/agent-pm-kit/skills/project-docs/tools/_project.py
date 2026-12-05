@@ -634,6 +634,54 @@ def read_ledger(path: Path) -> list[dict]:
     return rows
 
 
+def ledger_node_rows(rows: list[dict], after: Callable[[str, str], str]) -> int:
+    """Rewrite each row's `node` / `at` (str) and `nodes` (list) naming a relocated doc or `doc#anchor`, in place. -> fields changed.
+    `after(path, anchor)`: repo-relative `docs/...` path + anchor ('' when none) -> the path after the change (docs_move: the moved path; docs_split: `into/<id>.md` for a split section's anchor), the path itself when untouched; the anchor is kept.
+    A node is written in any form docs_graph.lookup reads -- docs-relative (`.agent/report/R27.md`), bare (`report/R27.md`, as a brief's `Nodes:` line
+    names it) or `docs/`-prefixed -- and keeps its form; a form the new path cannot take (bare, moved out of .agent/) falls back to docs-relative."""
+    def mapped(node):
+        if not isinstance(node, str):
+            return node
+        path, sep, anchor = node.partition("#")
+        for prefix, cand in (("", f"docs/{path}"), (f"{PRIVATE}/", f"docs/{PRIVATE}/{path}"), ("docs/", path)):
+            if not cand.startswith("docs/") or (moved := after(cand, anchor)) == cand:
+                continue
+            rel = moved[len("docs/"):]
+            if prefix == "docs/":
+                rel = moved
+            elif prefix and rel.startswith(prefix):
+                rel = rel[len(prefix):]
+            return rel + sep + anchor
+        return node
+    changed = 0
+    for row in rows:
+        for key in ("node", "at"):
+            if key in row and (new := mapped(row[key])) != row[key]:
+                row[key], changed = new, changed + 1
+        if isinstance(row.get("nodes"), list):
+            new = [mapped(n) for n in row["nodes"]]
+            changed += sum(a != b for a, b in zip(new, row["nodes"]))
+            row["nodes"] = new
+    return changed
+
+
+def rewrite_ledger_nodes(docs: Path, after: Callable[[str, str], str], *, write: bool) -> int:
+    """The ledger's node fields under `docs` through ledger_node_rows. -> fields changed (write False: counted, nothing written).
+    The ledger is a citation store: a doc tool that relocates a doc or section (docs_move, docs_split) rewrites its rows in place, not an appended `moved` row, so no reader replays a mapping.
+    Write: under the ledger lock (every writer, the dispatch hook included, takes it), re-read, rewrite, replace via temp file."""
+    ledger = docs / LEDGER
+    if not ledger.is_file():
+        return 0
+    if not write:
+        return ledger_node_rows(read_ledger(ledger), after)
+    with ledger_lock(docs):
+        rows = read_ledger(ledger)
+        changed = ledger_node_rows(rows, after)
+        if changed:
+            write_doc(ledger, "".join(f"{json.dumps(r, ensure_ascii=False)}\n" for r in rows))
+    return changed
+
+
 def read_doc(path: Path) -> tuple[str, str]:
     """(text with \\n newlines, the file's newline). Every tool that rewrites a file reads it here and hands both to write_doc: tools edit \\n text,
     the file keeps its CRLF or LF. Plain write_text translates \\n to os.linesep -> a Windows run turned 282 LF docs into CRLF whole-file diffs.

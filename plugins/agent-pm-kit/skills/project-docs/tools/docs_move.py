@@ -21,7 +21,7 @@ Pairs: `OLD:NEW` in one argument, or `OLD NEW` as two (Git Bash rewrites a colon
 
 `--copied-from SRC DOC...` moves nothing: text copied out of SRC into each DOC (HANDOFF rows homed in report/, memory/, a plan) has its tokens respelled from SRC's directory to DOC's by the same rule (`rebase`); tokens written for DOC stay.
 
-The ledger (docs/.agent/.ledger.jsonl) is a citation store too: its `node` / `at` / `nodes` fields naming a moved doc or `doc#id` anchor (docs-relative, bare or `docs/` form) are rewritten in place under the ledger lock, so one move updates every citation. In place, not an appended `moved` row: every reader (docs_state, the hooks) would otherwise have to replay the mapping. The rows' content is unchanged; the docs/.agent repo keeps the old text.
+The ledger (docs/.agent/.ledger.jsonl) is a citation store too: its `node` / `at` / `nodes` fields naming a moved doc or `doc#id` anchor (docs-relative, bare or `docs/` form) are rewritten in place under the ledger lock (`_project.rewrite_ledger_nodes`, shared with docs_split), so one move updates every citation. The rows' content is unchanged; the docs/.agent repo keeps the old text.
 
 A rename is riskier than a move: `PLAN.md`, `README.md` and `EVIDENCE.md` each name six or more files in a corpus, so a bare mention cannot be attributed and the move refuses unless --allow-basename-change.
 
@@ -31,14 +31,13 @@ Default: dry-run
 from __future__ import annotations
 
 import argparse
-import json
 import posixpath
 import re
 import shutil
 import sys
 from pathlib import Path
 
-from _project import ARCHIVE, EXTERNAL_ROOTS, LEDGER, PRIVATE, is_archived, is_own, ledger_lock, own_roots, read_doc, read_ledger, repo_root, write_doc
+from _project import ARCHIVE, EXTERNAL_ROOTS, LEDGER, PRIVATE, is_archived, is_own, own_roots, read_doc, repo_root, rewrite_ledger_nodes, write_doc
 
 # Everything that can name a document is scanned: a script naming an evidence file is a reference too, listed for a hand check (`rewritable`).
 INSTRUCTION_FILES = ("CLAUDE.md", "AGENTS.md")
@@ -262,46 +261,6 @@ def archive_pair(doc: str) -> tuple[str, str]:
     return doc, f"{ARCHIVE}/{doc[len(PRIVATE) + 1:]}"
 
 
-def _ledger_rows(rows: list[dict], moves: _Moves) -> int:
-    """Rewrite each row's `node` / `at` (str) and `nodes` (list) naming a moved doc or `doc#anchor`, in place. -> fields changed.
-    A node is written in any form docs_graph.lookup reads -- docs-relative (`.agent/report/R27.md`), bare (`report/R27.md`, as a brief's `Nodes:` line
-    names it) or `docs/`-prefixed -- and keeps its form; a form the moved path cannot take (bare, moved out of .agent/) falls back to docs-relative."""
-    def mapped(node):
-        if not isinstance(node, str):
-            return node
-        path, sep, anchor = node.partition("#")
-        for prefix, cand in (("", f"docs/{path}"), (f"{PRIVATE}/", f"docs/{PRIVATE}/{path}"), ("docs/", path)):
-            if not cand.startswith("docs/") or (moved := moves.after(cand)) == cand:
-                continue
-            rel = moved[len("docs/"):]
-            if prefix == "docs/":
-                rel = moved
-            elif prefix and rel.startswith(prefix):
-                rel = rel[len(prefix):]
-            return rel + sep + anchor
-        return node
-    changed = 0
-    for row in rows:
-        for key in ("node", "at"):
-            if key in row and (new := mapped(row[key])) != row[key]:
-                row[key], changed = new, changed + 1
-        if isinstance(row.get("nodes"), list):
-            new = [mapped(n) for n in row["nodes"]]
-            changed += sum(a != b for a, b in zip(new, row["nodes"]))
-            row["nodes"] = new
-    return changed
-
-
-def _rewrite_ledger(docs: Path, moves: _Moves) -> None:
-    """Under the ledger lock (every writer, the dispatch hook included, takes it): re-read, rewrite, replace via temp file."""
-    ledger = docs / LEDGER
-    with ledger_lock(docs):
-        rows = read_ledger(ledger)
-        if not _ledger_rows(rows, moves):
-            return
-        write_doc(ledger, "".join(f"{json.dumps(r, ensure_ascii=False)}\n" for r in rows))
-
-
 def move(root: Path, pairs: list[tuple[str, str]], *, write: bool, allow_basename_change: bool = False, say=print) -> int:
     """Move docs-relative OLD -> NEW pairs under root/docs together and rewrite every reference; write False = report only. -> references rewritten.
     Invalid pair -> SystemExit before anything changes. Pairs are applied as one move (each token resolved once against the whole mapping). The one mover:
@@ -354,8 +313,7 @@ def move(root: Path, pairs: list[tuple[str, str]], *, write: bool, allow_basenam
         else:
             listed.append(f"{rel}: {count} reference(s), not rewritten")
 
-    ledger = DOCS / LEDGER
-    ledger_hits = _ledger_rows(read_ledger(ledger), moves) if ledger.is_file() else 0
+    ledger_hits = rewrite_ledger_nodes(DOCS, lambda path, _anchor: moves.after(path), write=False)
     if ledger_hits:
         say(f"  docs/{LEDGER}: {ledger_hits} node field(s)")
     if listed:
@@ -375,7 +333,7 @@ def move(root: Path, pairs: list[tuple[str, str]], *, write: bool, allow_basenam
         (DOCS / new).parent.mkdir(parents=True, exist_ok=True)
         shutil.move(DOCS / old, DOCS / new)
     if ledger_hits:
-        _rewrite_ledger(DOCS, moves)
+        rewrite_ledger_nodes(DOCS, lambda path, _anchor: moves.after(path), write=True)
     say(f"\nRewrote {total} reference(s), moved {len(pairs)} file(s). "
         "Run the drift gate to confirm nothing dangles.")
     return total
