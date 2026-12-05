@@ -42,6 +42,7 @@ from _project import (
     SECTION_ID_END,
     location_kind,
     repo_root,
+    write_doc,
 )
 from docs_links import citations
 
@@ -270,7 +271,7 @@ def main() -> int:
             print(f"  {line}")
 
     if args.write:
-        INDEX.write_text(json.dumps(index, indent=1, ensure_ascii=False), encoding="utf-8")
+        write_doc(INDEX, json.dumps(index, indent=1, ensure_ascii=False))
         print(f"\nwrote {INDEX.relative_to(ROOT).as_posix()}")
     else:
         print("\nread-only; pass --write to save the index")

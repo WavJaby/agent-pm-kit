@@ -30,7 +30,7 @@ then `open requests: N` and a `!` line per anomaly of the touched nodes.
 
 show [--filter GROUP]... [--plan DOC] [--max-chars N] [--json] [--clean [--messages KEY...]]: the project state, derived from the graph (`State:` lines, request nodes, docs), git and the ledger; read-only.
   One line per item `<group> <node> <detail>` (`! <text>` for an anomaly), groups in this order, nothing stored:
-  `!` anomaly   contradictions: a landed commit under `State: queued`, a recorded commit git cannot resolve, an implementer report with no commit row, a dispatch with no `Nodes:` line, a cited unknown `req:<n>`
+  `!` anomaly   contradictions: a landed commit under an open `State:` (queued, held, ask, manager), a recorded commit git cannot resolve, an implementer report with no commit row, a dispatch with no `Nodes:` line, a cited unknown `req:<n>`, a `State: queued` item in a live doc that is not a live plan (no group would list it)
   running       dispatch rows with no report row yet: `<item> <role> <id> <task> [model]`
   review        an item or request whose recorded commit is on an unmerged branch (merge owed): `<node> <sha7> <branches>`
   request       open manager requests (a request in review is listed there only): `req:<n> open [@<node>] "<text>"`
@@ -60,8 +60,8 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from _project import LEDGER, MSG_KEY, PRIVATE, REQ_ID, STATE_LINE, code_root, git, is_archived, ledger_lock, read_ledger, state_problem
-from docs_graph import UNKNOWN_REQUEST, Graph, _sections, build, close_by_landing, git_state, lookup, short, state_anomalies, state_line_no
+from _project import LEDGER, MSG_KEY, PRIVATE, REQ_ID, STATE_LINE, code_root, git, is_archived, ledger_lock, read_doc, read_ledger, state_problem, write_doc
+from docs_graph import UNKNOWN_REQUEST, Graph, _sections, build, close_by_landing, git_state, lookup, short, state_line_no
 from docs_links import DOCS, ROOT
 
 INPUT_KEYS = ("msgs", "state", "commits")
@@ -76,6 +76,20 @@ class RecError(Exception):
 def commit_pairs(rows: list[dict]) -> dict[str, str]:
     """node -> sha from the ledger's `commit` rows, the latest row per node winning: the `commits` argument of `docs_graph.git_state`."""
     return {r["node"]: r["sha"] for r in rows if r.get("t") == "commit" and isinstance(r.get("node"), str) and isinstance(r.get("sha"), str)}
+
+
+OPEN_STATES = ("queued", "held", "ask", "manager")  # State keywords that say the work has not landed: each waits on a start, a blocker, a question or a decision
+
+
+def state_anomalies(g: Graph, gs: dict) -> list[str]:
+    """Join of `git_state` and the graph: a node whose `State:` is open (OPEN_STATES) while its recorded commit is on the default branch -- the work
+    landed, the line still says it waits. A stale `manager` line once had a PM report "blocked on a decision" for work merged a week earlier."""
+    out = []
+    for node, r in gs["nodes"].items():
+        kw = (g.nodes.get(node, {}).get("state") or "").split(" ")[0]
+        if r["state"] == "landed" and kw in OPEN_STATES:
+            out.append(f"{node}: `State: {kw}` but commit {r['sha']} is on {gs['default']}")
+    return out
 
 
 def ledger_anomalies(g: Graph, rows: list[dict]) -> list[str]:
@@ -174,12 +188,6 @@ def _validate(payload: object, g: Graph, code: Path) -> dict:
     return plan
 
 
-def _read_doc(doc: str) -> tuple[str, str]:
-    """(text with \\n newlines, the file's newline style): a CRLF doc stays CRLF."""
-    raw = (DOCS / doc).read_bytes().decode("utf-8")
-    return raw.replace("\r\n", "\n"), "\r\n" if "\r\n" in raw else "\n"
-
-
 def _edit(text: str, doc: str, ops: list[tuple]) -> tuple[str, dict[str, tuple[str, str]]]:
     """Apply ops [("state", sid, value | None) | ("record", sid, line)] to one doc's text -> (new text, {sid: (report symbol, `State: ...` tail)} per state op)."""
     notes: dict[str, tuple[str, str]] = {}
@@ -215,17 +223,6 @@ def _edit(text: str, doc: str, ops: list[tuple]) -> tuple[str, dict[str, tuple[s
             lines.insert(last, op[2])
         text = "\n".join(lines)
     return text, notes
-
-
-def _replace(path: Path, data: bytes) -> None:
-    """Temp file in the same directory + os.replace: a reader sees the old doc or the new one, never half."""
-    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    try:
-        tmp.write_bytes(data)
-        os.replace(tmp, path)
-    except BaseException:
-        tmp.unlink(missing_ok=True)
-        raise
 
 
 def record(payload: object, now: datetime | None = None) -> list[str]:
@@ -280,22 +277,22 @@ def record(payload: object, now: datetime | None = None) -> list[str]:
             new_rows.append({"t": "commit", "node": node, "sha": sha, "ts": ts, "session": session})
             touched.append(node)
 
-        edited: dict[str, bytes] = {}
+        edited: dict[str, tuple[str, str]] = {}
         state_notes: dict[str, tuple[str, str]] = {}  # node -> report line parts
         for doc, doc_ops in ops.items():  # all computed before the first write: a vanished section refuses the whole call
-            text, nl = _read_doc(doc)
+            text, nl = read_doc(DOCS / doc)
             new, notes = _edit(text, doc, doc_ops)
             state_notes.update({f"{doc}#{sid}": note for sid, note in notes.items()})
             if new != text:
-                edited[doc] = new.replace("\n", nl).encode("utf-8")
+                edited[doc] = (new, nl)
         ledger.parent.mkdir(parents=True, exist_ok=True)
         if new_rows:
             with open(ledger, "ab") as f:
                 f.write("".join(f"{json.dumps(r, ensure_ascii=False)}\n" for r in new_rows).encode("utf-8"))  # one write: the request exists before anything cites it
                 f.flush()
                 os.fsync(f.fileno())
-        for doc, data in edited.items():
-            _replace(DOCS / doc, data)
+        for doc, (new, nl) in edited.items():
+            write_doc(DOCS / doc, new, nl)
 
     out += [f"{sym} {short(g, node)} {tail}" for node, (sym, tail) in ((n, state_notes[n]) for n in plan["state"])]
     g2, gs, after = load_state(code)
@@ -448,7 +445,14 @@ def derive(g: Graph, gs: dict, rows: list[dict], plan: str | None = None, capped
             groups["away"] += [f"away {s(nid)} {a['date']} {_clip(a['text'])}" for a in n.get("away") or []]
 
     plans = {d for d, n in g.nodes.items() if n["type"] == "doc" and n.get("kind") == PLAN_KIND and n.get("status") in (None, "live")}
-    queued = {d: [(nid, n) for nid, n in sections if n["doc"] == d and n.get("state") == "queued" and nid not in busy and nid not in gs["nodes"]] for d in plans}
+    # `next` reads live plans only; a queued item anywhere else (a worker or state note, a plan with a status outside live) would be listed by no
+    # group at all -- 6 of 16 items in one migration were. Not history (archive / superseded are filtered above), so it is a contradiction.
+    for nid, n in sections:
+        if n.get("state") == "queued" and n["doc"] not in plans and g.nodes.get(n["doc"], {}).get("kind") != REPORT_KIND:
+            d = g.nodes.get(n["doc"], {})
+            why = f"status {d.get('status')}" if d.get("kind") == PLAN_KIND else f"kind {d['kind']}" if d.get("kind") else "no kind"
+            groups["anomaly"].append(f"! {nid}: `State: queued` in a doc that is not a live plan ({why}): `next` never lists it; move the item into a plan")
+    queued ={d: [(nid, n) for nid, n in sections if n["doc"] == d and n.get("state") == "queued" and nid not in busy and nid not in gs["nodes"]] for d in plans}
     for d in _plan_order(g, plans):
         take = queued[d][:NEXT_PER_PLAN] if capped else queued[d]
         hidden["next"] += len(queued[d]) - len(take)

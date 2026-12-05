@@ -853,7 +853,7 @@ def docs_layout_leg(tmp: Path) -> None:
                           ({"memory/M1.md": {"kind": "durable-decision", "one_line": "x"}}, "the path already says"),
                           ({"plan/t/c.md": {"kind": "run-evidence", "one_line": "x"}}, "is not one of"),
                           ({"plan/t/c.md": {"kind": "archive", "one_line": "x"}}, "is not one of"),
-                          ({"plan/t/c.md": {"one_line": "x"}}, "is not one of"),
+                          ({"plan/t/c.md": {"kind": None, "one_line": "x"}}, "is not one of"),
                           ({"plan/t/c.md": {"kind": "state", "one_line": "x", "status": "stale"}}, "status 'stale'")):
         data.write_text(json.dumps({f"{a}/{k}": v for k, v in entry.items()}), encoding="utf-8")
         p = tool("docs_frontmatter.py", str(data), cwd=root)
@@ -863,6 +863,137 @@ def docs_layout_leg(tmp: Path) -> None:
     m1, c = (agent / "memory" / "M1.md").read_text(encoding="utf-8"), (agent / "plan" / "t" / "c.md").read_text(encoding="utf-8")
     check("docs_frontmatter writes no kind where the path states one, the written one in a working set",
           p.returncode == 0 and m1.startswith("---\none_line: derived kind\n---") and c.startswith("---\nkind: evidence\n"), p.stdout + p.stderr + m1 + c)
+
+
+def migration_tools_leg(tmp: Path) -> None:
+    """V8a: the tool gaps two real-corpus migrations hit -- frontmatter merge + per-entry refusal, line endings kept by every writer, docs_split
+    links / stub frontmatter / set README, `show` anomaly for a stray queued item, docs_move OLD NEW + bare ledger nodes + rewrite scope + archive
+    READMEs, docs_readme root-relative dirs."""
+    print("\nmigration tools: frontmatter merge, line endings, split, show, move, readme")
+    root = tmp / "v8a-proj"
+    agent = root / "docs" / PRIVATE
+    for d in ("plan/t", "plan/s", "plan/u", "report", "memory"):
+        (agent / d).mkdir(parents=True)
+    (root / "scripts" / ".agent").mkdir(parents=True)
+    run(["git", "init", "-q"], root, check=True)
+    a = PRIVATE
+
+    def put(rel: str, text: str, crlf: bool = False) -> Path:
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(text.replace("\n", "\r\n" if crlf else "\n").encode("utf-8"))
+        return path
+
+    def endings(path: Path) -> str:
+        raw = path.read_bytes()
+        return "crlf" if raw.count(b"\r\n") == raw.count(b"\n") and b"\r\r" not in raw else "lf" if b"\r" not in raw else "mixed"
+
+    # 1+2 docs_frontmatter: merge keeps unnamed fields, null deletes, refusal per entry, line endings kept
+    m1 = put(f"docs/{a}/plan/t/m1.md", "---\nkind: plan\none_line: old\nstatus: unknown\nmeasured: 2026-12-01, host A\n---\n\n# m1\n", crlf=True)
+    m2 = put(f"docs/{a}/plan/t/m2.md", "---\nkind: plan\none_line: two\nstatus: unknown\n---\n\n# m2\n")
+    m3 = put(f"docs/{a}/plan/t/m3.md", "---\nkind: plan\none_line: three\n---\n\n# m3\n")
+    m4 = put(f"docs/{a}/plan/t/m4.md", "---\nkind: plan\none_line: four\ndate: 2026-11-01\n---\n\n# m4\n")
+    data = tmp / "v8a-front.json"
+    data.write_text(json.dumps({f"{a}/plan/t/m1.md": {"kind": "evidence", "one_line": "new line"}, f"{a}/plan/t/m2.md": {"status": None},
+                                f"{a}/plan/t/m3.md": {"status": "stale"}, f"{a}/plan/t/m4.md": {"one_line": "four again"}}), encoding="utf-8")
+    m3_before = m3.read_bytes()
+    p = tool("docs_frontmatter.py", str(data), "--write", cwd=root)
+    t1 = m1.read_bytes().decode("utf-8")
+    check("docs_frontmatter merges: fields the entry does not name are kept (measured, status)",
+          t1 == "---\r\nkind: evidence\r\none_line: new line\r\nstatus: unknown\r\nmeasured: 2026-12-01, host A\r\n---\r\n\r\n# m1\r\n", repr(t1) + p.stdout + p.stderr)
+    check("docs_frontmatter: null deletes a field", m2.read_text(encoding="utf-8") == "---\nkind: plan\none_line: two\n---\n\n# m2\n", m2.read_text(encoding="utf-8"))
+    check("docs_frontmatter refuses per entry: bad entries listed, files untouched, the rest written, exit 1",
+          p.returncode == 1 and "REFUSED .agent/plan/t/m3.md: status 'stale'" in p.stdout and m3.read_bytes() == m3_before
+          and "REFUSED .agent/plan/t/m4.md: field(s) date in the file" in p.stdout, p.stdout + p.stderr)
+    check("docs_frontmatter: a CRLF doc stays CRLF, an LF doc stays LF", endings(m1) == "crlf" and endings(m2) == "lf", f"{endings(m1)} {endings(m2)}")
+    data.write_text(json.dumps({f"{a}/plan/t/m4.md": {"date": None, "measured": "2026-11-01"}}), encoding="utf-8")
+    p = tool("docs_frontmatter.py", str(data), "--write", cwd=root)
+    check("docs_frontmatter: a stray field in the file is deleted by null, its value moved", p.returncode == 0
+          and m4.read_text(encoding="utf-8") == "---\nkind: plan\none_line: four\nmeasured: 2026-11-01\n---\n\n# m4\n", m4.read_text(encoding="utf-8") + p.stdout)
+
+    # 2 docs_readme / docs_renumber keep endings; 6 docs_readme resolves a root-relative dir
+    rd = put(f"docs/{a}/plan/t/README.md", "---\nkind: index\none_line: t\n---\n\n<!-- index:begin -->\n<!-- index:end -->\n", crlf=True)
+    p = tool("docs_readme.py", "--write", f"docs/{a}/plan/t", cwd=root)
+    check("docs_readme: a root-relative dir is resolved, the CRLF README stays CRLF",
+          p.returncode == 0 and "no README.md" not in p.stdout and "m1.md" in rd.read_text(encoding="utf-8") and endings(rd) == "crlf", p.stdout + p.stderr)
+    rl = put(f"docs/{a}/plan/README.md", "---\none_line: plans\n---\n\n<!-- index:begin -->\n<!-- index:end -->\n")
+    p = tool("docs_readme.py", "--write", f"{a}/plan", cwd=root)
+    check("docs_readme: an LF README stays LF (write_text wrote CRLF on Windows)", p.returncode == 0 and "t/" in rl.read_text(encoding="utf-8") and endings(rl) == "lf", p.stdout + p.stderr)
+    p = tool("docs_readme.py", "no/such/dir", cwd=root)
+    check("docs_readme: a dir that is not under docs/ is a clear error", p.returncode != 0 and "is not a directory under docs/" in p.stderr, p.stdout + p.stderr)
+    rn = put(f"docs/{a}/plan/t/rn.md", "---\nkind: plan\none_line: rn\n---\n\n## S1 a\n\n## S1 b\n", crlf=True)
+    p = tool("docs_renumber.py", "--write", f"{a}/plan/t/rn.md:8:S2", "--keep", f"{a}/plan/t/rn.md:*", cwd=root)
+    check("docs_renumber: a CRLF doc stays CRLF", p.returncode == 0 and "## S2 b" in rn.read_text(encoding="utf-8") and endings(rn) == "crlf", p.stdout + p.stderr)
+    rn2 = put(f"docs/{a}/plan/t/rn2.md", "---\nkind: plan\none_line: rn2\n---\n\n## S1 a\n\n## S1 b\n")
+    p = tool("docs_renumber.py", "--write", f"{a}/plan/t/rn2.md:8:S2", "--keep", f"{a}/plan/t/rn2.md:*", cwd=root)
+    check("docs_renumber: an LF doc stays LF", p.returncode == 0 and "## S2 b" in rn2.read_text(encoding="utf-8") and endings(rn2) == "lf", p.stdout + p.stderr)
+    data.write_text(json.dumps({f"{a}/plan/t/m3.md": {"one_line": "three again"}}), encoding="utf-8")
+    p = tool("docs_frontmatter.py", str(data), "--write", cwd=root)
+    check("docs_frontmatter: an LF doc it rewrites stays LF", p.returncode == 0 and "three again" in m3.read_text(encoding="utf-8") and endings(m3) == "lf", p.stdout + p.stderr)
+
+    # 3 docs_split: moved links follow depth, stub frontmatter, set README with index, exit 0; in place; kind only where the location states none
+    put(f"docs/{a}/plan/other.md", "---\nkind: plan\none_line: o\n---\n")
+    src = put(f"docs/{a}/plan/s/big.md", "---\nkind: plan\none_line: big plan\n---\n\nPreamble [o](../other.md).\n\n## S1 **First** part: the cut\n\nSee [o](../other.md).\n\n## S2 second\n\nText.\n", crlf=True)
+    put(f"docs/{a}/memory/M1.md", "---\none_line: m\n---\n\nSee `.agent/plan/s/big.md` S2 and [big](../plan/s/big.md).\n")
+    p = tool("docs_split.py", "--write", f"{a}/plan/s/big.md", f"{a}/plan/s/design", cwd=root)
+    design = agent / "plan" / "s" / "design"
+    s1 = (design / "S1.md").read_text(encoding="utf-8") if (design / "S1.md").is_file() else ""
+    readme = (design / "README.md").read_text(encoding="utf-8") if (design / "README.md").is_file() else ""
+    check("docs_split exits 0 after a successful write and removes the source", p.returncode == 0 and not src.exists(), p.stdout + p.stderr)
+    check("docs_split: a relative link in a moved section follows the new depth", "[o](../../other.md)" in s1, s1)
+    check("docs_split: stub frontmatter, one_line from the heading, the source's kind", s1.startswith("---\nkind: plan\none_line: First part: the cut\n---\n"), s1)
+    check("docs_split: the set README holds the source frontmatter, preamble (links rewritten) and a generated index",
+          readme.startswith("---\nkind: plan\none_line: big plan\n---\n") and "[o](../../other.md)" in readme and "[`S1.md`](S1.md)" in readme, readme)
+    check("docs_split: new files take the source's CRLF", endings(design / "S1.md") == "crlf" and endings(design / "README.md") == "crlf")
+    m1t = (agent / "memory" / "M1.md").read_text(encoding="utf-8")
+    check("docs_split: inbound references follow", "[big](../plan/s/design/README.md)" in m1t, m1t)
+    put(f"docs/{a}/plan/u/README.md", "---\nkind: plan\none_line: u\n---\n\n# u\n\n## R1 a finding\n\nx\n")
+    put(f"docs/{a}/plan/u/keep.md", "---\nkind: plan\none_line: keep\n---\n")
+    p = tool("docs_split.py", "--write", f"{a}/plan/u/README.md", f"{a}/plan/u", cwd=root)
+    u = (agent / "plan" / "u" / "README.md").read_text(encoding="utf-8")
+    check("docs_split in place: the source stays as the set README, index lists the new and existing files",
+          p.returncode == 0 and "## R1" not in u and "[`R1.md`](R1.md)" in u and "[`keep.md`](keep.md)" in u and (agent / "plan" / "u" / "R1.md").is_file(), u + p.stdout + p.stderr)
+    check("docs_split: an LF source gives LF files", endings(agent / "plan" / "u" / "README.md") == "lf" and endings(agent / "plan" / "u" / "R1.md") == "lf")
+    put(f"docs/{a}/plan/t/findings.md", "---\nkind: plan\none_line: f\n---\n\n## R7 a report\n\nx\n")
+    p = tool("docs_split.py", "--write", f"{a}/plan/t/findings.md", f"{a}/report/new", cwd=root)
+    r7 = (agent / "report" / "new" / "R7.md").read_text(encoding="utf-8") if (agent / "report" / "new" / "R7.md").is_file() else ""
+    check("docs_split: no kind written where the location states one", p.returncode == 0 and r7.startswith("---\none_line: a report\n---\n"), r7 + p.stdout + p.stderr)
+
+    # 5 docs_move: OLD NEW as two args, rewrite scope, bare ledger nodes, archive READMEs
+    put(f"docs/{a}/report/R27.md", "---\none_line: r27\n---\n\n## R27 x\n")
+    put(f"docs/{a}/plan/z/a.md", "---\nkind: plan\none_line: za\n---\n")
+    put("CLAUDE.md", "Inbox `docs/.agent/report/R27.md`.\n")
+    script = put("scripts/.agent/importer.py", "\"\"\"Imports `docs/.agent/report/R27.md` from the old layout, on purpose.\"\"\"\n")
+    rows = [{"t": "dispatch", "id": "d", "nodes": ["report/R27.md#R27", "plan/t/m1.md"]}, {"t": "commit", "node": "report/R27.md#R27", "sha": "0" * 40},
+            {"t": "commit", "node": "docs/.agent/report/R27.md", "sha": "1" * 40}]
+    ledger = agent / ".ledger.jsonl"
+    ledger.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    p = tool("docs_move.py", "--archive", "--write", f"{a}/report/R27.md", f"{a}/plan/z/a.md", cwd=root)
+    got = [json.loads(ln) for ln in ledger.read_text(encoding="utf-8").splitlines()]
+    check("docs_move: bare and docs/ ledger nodes follow the move in their own form", got == [
+        {**rows[0], "nodes": ["archive/report/R27.md#R27", "plan/t/m1.md"]}, {**rows[1], "node": "archive/report/R27.md#R27"},
+        {**rows[2], "node": "docs/.agent/archive/report/R27.md"}], str(got) + p.stdout + p.stderr)
+    check("docs_move: a script outside docs/ is listed, not rewritten; CLAUDE.md is rewritten",
+          "docs/.agent/report/R27.md" in script.read_text(encoding="utf-8") and "scripts/.agent/importer.py: 1 reference(s), not rewritten" in p.stdout
+          and "`docs/.agent/archive/report/R27.md`" in (root / "CLAUDE.md").read_text(encoding="utf-8"), p.stdout + p.stderr)
+    arc = agent / "archive"
+    zr = (arc / "plan" / "z" / "README.md").read_text(encoding="utf-8") if (arc / "plan" / "z" / "README.md").is_file() else ""
+    rr = (arc / "report" / "README.md").read_text(encoding="utf-8") if (arc / "report" / "README.md").is_file() else ""
+    check("docs_move --archive: each new archive dir gets an index README listing its docs, kind only where the path states none",
+          "kind: index" in zr and "[`a.md`](a.md)" in zr and "kind:" not in rr and "[`R27.md`](R27.md)" in rr
+          and "[`plan/`](plan/)" in (arc / "README.md").read_text(encoding="utf-8") if (arc / "README.md").is_file() else False, zr + rr + p.stdout)
+    p = tool("docs_move.py", "--write", f"{a}/plan/other.md", f"{a}/plan/t/other.md", cwd=root)
+    check("docs_move: OLD NEW as two arguments", p.returncode == 0 and (agent / "plan" / "t" / "other.md").is_file(), p.stdout + p.stderr)
+    p = tool("docs_move.py", f"{a}/plan/t/other.md;{a}/plan/x.md", cwd=root)
+    check("docs_move: a lone mangled argument names the two-argument form", p.returncode != 0 and "two arguments" in p.stderr, p.stdout + p.stderr)
+
+    # 4 show: a queued item outside a live plan is an anomaly; one in a live plan is `next`
+    put(f"docs/{a}/plan/t/note.md", "---\nkind: state\none_line: worker note\n---\n\n## O1 follow-up\nState: queued\n")
+    put(f"docs/{a}/plan/t/live.md", "---\nkind: plan\none_line: live plan\n---\n\n## S5 item\nState: queued\n")
+    p = tool("docs_state.py", "show", cwd=root)
+    check("show: `State: queued` in a non-plan doc -> one `!` line; in a live plan -> next",
+          f"! {a}/plan/t/note.md#O1: `State: queued` in a doc that is not a live plan (kind state)" in p.stdout and "next plan/t/live.md#S5" in p.stdout
+          and "next plan/t/note.md" not in p.stdout, p.stdout + p.stderr)
 
 
 def docs_drift_orphan_leg(tmp: Path) -> None:
@@ -1255,19 +1386,21 @@ def git_state_leg(tmp: Path) -> None:
     check("git_state: worktree list (main + linked), no upstream -> no unpushed, nothing in progress",
           sorted(w["branch"] for w in gs["worktrees"]) == ["main", "wtb"] and gs["unpushed"] == [] and gs["in_progress"] == [], str(gs))
 
-    g = dg.Graph()
-    for nid, st in ((L, "queued"), (R, "queued"), (X, "queued")):
-        g.node(nid, "section", state=st)
-    check("queued + landed -> anomaly; queued + review / gone -> none", dg.state_anomalies(g, gs) == [f"{L}: `State: queued` but commit {landed} is on main"])
-    g.node(L, "section", state="held P0 probe")
-    check("held + landed -> anomaly", dg.state_anomalies(g, gs) == [f"{L}: `State: held` but commit {landed} is on main"])
-    g.node(L, "section", state="ask manager")
-    check("ask + landed -> no anomaly", dg.state_anomalies(g, gs) == [])
     os.chdir(root)
     try:
         import docs_state as ds
     finally:
         os.chdir(cwd)
+    g = dg.Graph()
+    for nid, st in ((L, "queued"), (R, "queued"), (X, "queued")):
+        g.node(nid, "section", state=st)
+    check("queued + landed -> anomaly; queued + review / gone -> none", ds.state_anomalies(g, gs) == [f"{L}: `State: queued` but commit {landed} is on main"])
+    # Every open state waits on something; a landed commit under any of them is a line nobody updated (a PM reported "blocked on a decision" for work merged a week before).
+    for st, kw in (("held P0 probe", "held"), ("manager pick the cache layout", "manager"), ("ask keep the v1 format?", "ask")):
+        g.node(L, "section", state=st)
+        check(f"{kw} + landed -> one anomaly naming item and commit", ds.state_anomalies(g, gs) == [f"{L}: `State: {kw}` but commit {landed} is on main"], str(ds.state_anomalies(g, gs)))
+    g.nodes[L].pop("state")
+    check("no State + landed -> no anomaly", ds.state_anomalies(g, gs) == [])
     pre = [{"t": "dispatch", "id": "old", "nodes": []}, {"t": "adopt", "ts": "2026-12-05T00:00:00.000Z"}, {"t": "dispatch", "id": "new", "nodes": []}]
     check("ledger anomalies judge dispatches from the adopt row on only", ds.ledger_anomalies(g, pre) == ["new: dispatch brief has no `Nodes:` line"], str(ds.ledger_anomalies(g, pre)))
 
@@ -1360,7 +1493,8 @@ def docs_request_leg(tmp: Path) -> None:
         f"~ {P}#S2 State: queued -> held P0",
         f"- {P}#S3 State: queued",
         f"> {P}#S1 {main_sha[:7]} landed",
-        "open requests: 1 (docs_state.py show --filter request)"], p.stdout + p.stderr)
+        "open requests: 1 (docs_state.py show --filter request)",
+        f"! {N}#S1: `State: ask` but commit {main_sha} is on main"], p.stdout + p.stderr)  # an open state over landed work: rec reports the contradiction it wrote
     got = rows()
     check("rec: ledger rows (ts dropped; sha prefix stored full)", all(re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z", r.pop("ts")) for r in got) and got[1:] == [
         {"t": "req", "id": "req:1", "session": "a1b2c3d4", "msg": "a1b2c3d4.00000007", "text": "keep manual compaction", "at": f"{N}#D6"},
@@ -2041,6 +2175,7 @@ def main() -> int:
         docs_drift_external_leg(tmp)
         docs_drift_archive_leg(tmp)
         docs_layout_leg(tmp)
+        migration_tools_leg(tmp)
         docs_drift_orphan_leg(tmp)
         docs_links_leg(tmp)
         docs_graph_leg(tmp)

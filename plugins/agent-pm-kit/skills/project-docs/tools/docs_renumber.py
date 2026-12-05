@@ -36,7 +36,7 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
-from _project import HEADING_DECOR, HEADING_HASHES, INDEX as INDEX_REL, SECTION_ID_BODY, SECTION_ID_END, repo_root
+from _project import HEADING_DECOR, HEADING_HASHES, INDEX as INDEX_REL, SECTION_ID_BODY, SECTION_ID_END, read_doc, repo_root, write_doc
 
 ROOT = repo_root()
 DOCS = ROOT / "docs"
@@ -95,6 +95,12 @@ def _site(raw: str) -> tuple[str, str]:
     return file, line
 
 
+def _lines(path: Path, nls: dict[Path, str]) -> list[str]:
+    """The file's lines, split on \\n so the join restores it byte for byte; its line ending goes into `nls` for write_doc."""
+    text, nls[path] = read_doc(path)
+    return text.split("\n")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("renames", nargs="+", metavar="FILE:LINE:NEW",
@@ -111,6 +117,7 @@ def main() -> int:
     refs = {_site(r) for r in args.ref}
     keeps = {_site(k) for k in args.keep}
     edits: dict[Path, list[str]] = {}
+    nls: dict[Path, str] = {}  # each edited file's own line ending, kept on write
     unresolved: list[str] = []
 
     for raw in args.renames:
@@ -118,7 +125,7 @@ def main() -> int:
         path = DOCS / rel
         if not path.is_file():
             raise SystemExit(f"docs/{rel} does not exist")
-        lines = edits.get(path) or path.read_text(encoding="utf-8").splitlines()
+        lines = edits.get(path) or _lines(path, nls)
         edits[path] = lines
         if not 1 <= line_no <= len(lines):
             raise SystemExit(f"docs/{rel} has no line {line_no}")
@@ -168,7 +175,7 @@ def main() -> int:
                 key, wild = (cite.removeprefix("docs/"), str(i)), (cite.removeprefix("docs/"), "*")
                 mark = " "
                 if (key[0], key[1]) in refs:
-                    text_lines = edits.get(citing) or citing.read_text(encoding="utf-8").splitlines()
+                    text_lines = edits.get(citing) or _lines(citing, nls)
                     edits[citing] = text_lines
                     text_lines[i - 1] = pattern.sub(new, text_lines[i - 1])
                     mark = "R"
@@ -191,7 +198,7 @@ def main() -> int:
         return 0
 
     for path, lines in edits.items():
-        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        write_doc(path, "\n".join(lines), nls[path])
     print(f"Wrote {len(edits)} file(s). Run the drift gate to confirm the duplicate is gone and "
           "nothing new dangles.")
     return 0

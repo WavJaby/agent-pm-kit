@@ -80,7 +80,7 @@ Two graph fields (see Graph): **`parent`** -- one doc path, only where the locat
 
 One link field, written by a tool, never typed: **`code_at`** -- the code commit the body was last reviewed against (`docs_links.py affirm`, see Code citations).
 
-! `docs_frontmatter.py` **rewrites the block wholesale**, so a mistyped field name is deleted rather than ignored. It refuses any key outside this set, a `status` outside the three, `superseded` with no `superseded_by`, a `kind` the path already states (restated or contradicted), a missing or unknown `kind` where the path states none, and a `one_line` over 15 words.
+`docs_frontmatter.py` **merges** each map entry into the existing block: a named field is set, `null` deletes it, an unnamed field stays. The merged block must be valid, else that entry is refused (listed, file untouched) and the rest are applied, exit 1: any key outside this set (in the map or already in the file -- null it), a `status` outside the three, `superseded` with no `superseded_by`, a `kind` the path already states (restated or contradicted), a missing or unknown `kind` where the path states none, and a `one_line` over 15 words.
 
 A section that other documents cite carries an id in its heading -- `R<n>`, `T<n>`, `S<n>`, `D<n>-<n>`; line numbers rot. An id must be unique within its file. **An id's namespace is its file**, so nothing is renumbered by pattern.
 
@@ -135,7 +135,7 @@ uv run $T/docs_links.py check      # doc -> code citations vs git (--since BASE,
 uv run $T/docs_graph.py around NODE  # parent chain, children, neighbours, code status (path A B, json)
 uv run $T/docs_graph.py candidates # split nominations by size and growth, one line each (read-only: an agent judges, nothing is applied)
 uv run $T/docs_state.py show       # project state derived from State: lines, ledger, git (--clean, --filter, --plan); `rec` records a turn's requests, item state, commits; `adopt` starts enforcement
-uv run $T/docs_frontmatter.py      # apply kind/one_line from a JSON map (--write)
+uv run $T/docs_frontmatter.py      # merge fields from a JSON map into each block, null deletes (--write)
 uv run $T/docs_readme.py           # regenerate a directory listing (--write; no hook writes it: the Stop drift gate surfaces `generated-stale`, the agent runs --write)
 uv run $T/docs_data.py             # regenerate tables between data: markers from their .csv/.jsonl (--write)
 uv run $T/docs_move.py             # move a doc or directory + rewrite every reference
@@ -165,8 +165,9 @@ Everything is read-only without `--write` (`docs_index.py` writes only its own i
 - Write-time `one_line` check: the Stop hook (opted-in projects) reminds once per change, never blocks, when a turn created a doc, added a `##`/`###` heading to one, or added a top-level `def`/`class` to a Python module with a docstring: rewrite the `one_line` (docstring first line) or split at a seam while the content is in context. Snapshot under `oneLine` in `docs/.agent/.drift-state`; the first run seeds it silently.
 - `docs_links.py check` with no doc named reads every live doc (not under `archive/`, `status` not done/superseded) plus `CLAUDE.md` / `AGENTS.md`; exit 1 when any citation is not OK. A doc without `code_at` is judged by existence only, unless `--since` gives the baseline. Run by hand; the Stop hook does not run it.
 - `tool_inventory.py` answers "is there already a tool for this" without a stored list: any `.py` with `__main__` and an argparse parser counts. `--check` exits 1 on what a human still owes; `--flags` shows the full flag surface.
-- `docs_move.py` also rewrites the moved file's own outbound links and paths inside a moved directory. `--archive DOC...` derives each target (its mirrored path under `archive/`). Ledger `node` / `at` / `nodes` fields naming a moved doc or anchor are rewritten too, under the ledger lock. Refuses a move that also renames unless `--allow-basename-change`.
-- `docs_split.py` refuses while any id in the file is duplicated. It rewrites `.md` and `.json`; a match inside a `.py` is reported, not rewritten.
+- Every tool that rewrites a doc keeps its line endings (`_project.read_doc` / `write_doc`).
+- `docs_move.py` also rewrites the moved file's own outbound links and paths inside a moved directory. It rewrites `.md` / `.json` under `docs/` and the root `CLAUDE.md` / `AGENTS.md`; a match anywhere else (scripts, code) is listed for a hand check. Pairs: `OLD:NEW` or `OLD NEW` (two arguments; Git Bash mangles the colon form). `--archive DOC...` derives each target (its mirrored path under `archive/`) and gives each archive dir it creates an index README. Ledger `node` / `at` / `nodes` fields naming a moved doc or anchor (docs-relative or bare `report/R2.md` form) are rewritten too, under the ledger lock. Refuses a move that also renames unless `--allow-basename-change`.
+- `docs_split.py` refuses while any id in the file is duplicated. Each section file gets stub frontmatter (`one_line` from its heading, the source's `kind` where the location states none); links inside moved sections follow the new depth; the preamble becomes the set README with index markers. INTO = the source's own directory keeps a `README.md` source in place as the set README. Rewrite scope as `docs_move.py`.
 - `docs_renumber.py` refuses to write while any mention in the owning file is unclassified: `--ref` follows the renamed heading, `--keep` stays with the id. `--prefix` when substituting the token would make the heading false.
 - `docs_data.py` refuses (doc untouched, exit 1) a data file with no provenance, a missing file, a path outside `docs/`, a suffix other than `.csv`/`.jsonl`, an unknown arg or column, malformed jsonl, an unclosed marker.
 - `docs_readme.py` never touches prose outside the markers; a README with no markers is skipped and reported. A child with no frontmatter is listed as a gap.
@@ -181,7 +182,7 @@ The Stop hook's drift check runs only in a project that opted in; elsewhere it s
 
 1. Run `docs_drift.py` with no flags for the full list (the hook's notice gives only the count).
 2. Group findings by fix, not by file. `dangling` -> repoint the link, or declare the outside name's root in `docs/.agent/.external-roots`. `docs_links.py` `GONE` / `MOVED` -> repoint to the rename target or successor, or mark the plan `status: superseded` (with `superseded_by`), or move it to `archive/` if the change it planned landed differently. `orphan` -> something in docs, scripts or `CLAUDE.md` names the file, or move it. `uncovered` -> the directory's README names it (`docs_readme.py --write` regenerates a README that carries the index markers). `index-vs-file` -> fix the index row or the file's `status`. `stale-date` -> update the header date. `duplicate-id` -> `docs_renumber.py`. `paper-source` -> `paper.py fetch`, or `no-source:` in the directory README.
-3. Propose a plan to the manager, no edits yet: `one_line` per file (`kind` only in working sets) as one JSON map for `docs_frontmatter.py`; moves into the decay directories (`docs_move.py OLD:NEW ...`); `docs_readme.py` for the indexes.
+3. Propose a plan to the manager, no edits yet: `one_line` per file (`kind` only in working sets) as one JSON map for `docs_frontmatter.py`; moves into the decay directories (`docs_move.py OLD NEW ...`); `docs_readme.py` for the indexes.
 4. After the manager agrees, apply one tool at a time, in this order: `docs_frontmatter.py --write`, `docs_move.py --write`, `docs_readme.py --write`. Read each printed plan before adding `--write`.
 5. Re-run `docs_drift.py`. The baseline shrinks at the first Stop after the next `docs/` change; running `docs_drift.py` by hand never touches it.
 

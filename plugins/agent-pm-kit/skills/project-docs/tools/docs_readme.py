@@ -30,7 +30,7 @@ import re
 import sys
 from pathlib import Path
 
-from _project import FRONTMATTER, INDEX_BEGIN as BEGIN, INDEX_END as END, doc_kind, is_private, is_unmanaged, repo_root
+from _project import FRONTMATTER, INDEX_BEGIN as BEGIN, INDEX_END as END, doc_kind, is_private, is_unmanaged, read_doc, repo_root, write_doc
 
 ROOT = repo_root()
 DOCS = ROOT / "docs"
@@ -90,29 +90,39 @@ def regenerate(readme: Path, text: str) -> tuple[str | None, str | None]:
     return f"{head}{BEGIN}\n{table}\n{END}{tail}", None
 
 
+def _directory(arg: str) -> Path:
+    """A directory argument -> its path under docs/: docs-relative (`.agent/plan/x`), root-relative (`docs/.agent/plan/x`) or a filesystem path.
+    Not an existing directory under docs/ -> SystemExit naming the forms, never a misleading "no README.md"."""
+    for cand in (DOCS / arg, ROOT / arg, Path(arg)):
+        cand = cand.resolve()
+        if cand.is_dir() and (cand == DOCS.resolve() or DOCS.resolve() in cand.parents):
+            return DOCS / cand.relative_to(DOCS.resolve())
+    raise SystemExit(f"'{arg}' is not a directory under docs/ (docs-relative `.agent/plan/x`, root-relative `docs/.agent/plan/x` or a path)")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("dirs", nargs="*", help="docs-relative directories; default every one holding a README")
     parser.add_argument("--write", action="store_true", help="apply; default prints the plan")
     args = parser.parse_args()
 
-    targets = [DOCS / d for d in args.dirs] if args.dirs else sorted(
+    targets = [_directory(d) for d in args.dirs] if args.dirs else sorted(
         {p.parent for p in DOCS.rglob("README.md") if ".uv-cache" not in p.parts})
     skipped, planned = [], []
 
     for directory in targets:
         readme = directory / "README.md"
         if not readme.is_file():
-            skipped.append(f"{directory.relative_to(DOCS)}: no README.md")
+            skipped.append(f"{directory.relative_to(DOCS).as_posix()}: no README.md")
             continue
-        text = readme.read_text(encoding="utf-8")
+        text, nl = read_doc(readme)
         new, why = regenerate(readme, text)
         if new is None:
             skipped.append(f"{readme.relative_to(DOCS).as_posix()}: {why}")
         elif new != text:
-            planned.append((readme, new, new.split(BEGIN, 1)[1].split(END, 1)[0].count("\n") - 3))
+            planned.append((readme, new, new.split(BEGIN, 1)[1].split(END, 1)[0].count("\n") - 3, nl))
 
-    for readme, _new, rows in planned:
+    for readme, _new, rows, _nl in planned:
         print(f"  {readme.relative_to(DOCS).as_posix():40} {rows} row(s)")
     if skipped:
         print(f"\n{len(skipped)} skipped:")
@@ -122,8 +132,8 @@ def main() -> int:
     if not args.write:
         print("Dry run. Nothing changed. Pass --write to apply.")
         return 0
-    for readme, new, _rows in planned:
-        readme.write_text(new, encoding="utf-8")
+    for readme, new, _rows, nl in planned:
+        write_doc(readme, new, nl)
     print(f"regenerated {len(planned)} README(s).")
     return 0
 
