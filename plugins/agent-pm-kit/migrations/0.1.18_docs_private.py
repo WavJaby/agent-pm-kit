@@ -9,12 +9,13 @@ Order is the safety: (1) refuse before anything changes, (2) drop the pre-0.1.18
 line keys of the old layout, so every finding would re-fire; the first Stop re-seeds them), (3) move every entry through one docs_move.move (links
 rewritten), (4) only then rewrite the .gitignore line -- the other way round a `git add -A` between the two steps would stage the whole corpus --
 keeping the file's line endings, (5) verify nothing under docs/ is visible to git, else restore the line, the files and the baselines and raise,
-(6) git init docs/.agent (or commit, when it already is a repo) + its .gitignore, no remote.
+(6) git init docs/.agent (local core.autocrlf=false; or commit, when it already is a repo) + its .gitignore, no remote.
+An empty public directory (no file at any depth) counts as absent: it neither makes the layout hybrid nor refuses a merge; apply removes it.
 A host folder that is not a git repo (docs on the host, code elsewhere): steps (4) and (5) do not apply and are skipped; the rest runs.
 The project's own documentation system (an own-docs root declared in docs/.agent/.external-roots, `_project.own_roots`) is no entry: it never makes the
 layout hybrid and never moves; an entry holding a declared root deeper down refuses. A doc-site config (SITE_CONFIGS) with nothing declared: `plan` asks first.
 """
-import os, subprocess, sys
+import os, shutil, subprocess, sys
 from pathlib import Path
 
 VERSION = "0.1.18"
@@ -58,22 +59,37 @@ def _own(docs):
     return _project.own_roots(docs), _project.is_own
 
 
+def _present(p):
+    """An entry that holds something: an empty directory (no file at any depth, e.g. a hidden-note/ the notes hook created) counts as absent."""
+    return p.is_file() or p.is_dir() and any(f.is_file() for f in p.rglob("*"))
+
+
+def _empty_dirs(root):
+    """Public docs/ entries that are empty directories: removed by apply, never moved or refused over."""
+    docs = Path(root) / "docs"
+    if not docs.is_dir():
+        return []
+    roots, is_own = _own(docs)
+    return sorted(p.name for p in docs.iterdir() if p.name != ".agent" and p.is_dir() and not _present(p) and not is_own(p.name, roots))
+
+
 def _hybrid(docs):
     if not (docs / ".agent").is_dir():
         return False
     roots, is_own = _own(docs)
-    return any((docs / m).exists() and not is_own(m, roots) for m in PRIVATE_ONLY)
+    return any(_present(docs / m) and not is_own(m, roots) for m in PRIVATE_ONLY)
 
 
 def pending(root):
     docs = Path(root) / "docs"
-    return _hybrid(docs) or (any((docs / m).exists() for m in OLD_MARKERS) and not (docs / ".agent").exists())
+    return _hybrid(docs) or (any(_present(docs / m) for m in OLD_MARKERS) and not (docs / ".agent").exists())
 
 
 def _entries(root):
     docs = Path(root) / "docs"
     roots, is_own = _own(docs)
-    return sorted(p.name for p in docs.iterdir() if p.name != ".agent" and p.name not in OLD_BASELINES and not is_own(p.name, roots))
+    return sorted(p.name for p in docs.iterdir()
+                  if p.name != ".agent" and p.name not in OLD_BASELINES and not is_own(p.name, roots) and _present(p))
 
 
 def _sites(root):
@@ -138,6 +154,7 @@ def plan(root):
     if why:
         return [*own, f"refuse: {why}"]
     lines = [*own, *(f"move docs/{e} -> docs/.agent/{e}" for e in _entries(root))]
+    lines += [f"remove docs/{e} (an empty directory)" for e in _empty_dirs(root)]
     lines += [f"remove {f.relative_to(root).as_posix()} (pre-0.1.18 Stop baseline; the first Stop re-seeds it)" for f in _baselines(root)]
     if not _in_repo(root):
         lines.append(f"{root} is not a git work tree: no .gitignore step")
@@ -175,6 +192,8 @@ def _private_repo(priv, write_doc, read_doc):
     existed = (priv / ".git").exists()
     if not existed:
         _git(priv, "init", "-q", check=True)
+        # Local, not inherited: a host `core.autocrlf=true` warned on every commit and wrote CRLF on restore, while the tools write LF (read_doc/write_doc).
+        _git(priv, "config", "core.autocrlf", "false", check=True)
     _git(priv, "add", "-A", check=True)
     if existed and not _git(priv, "status", "--porcelain").stdout.strip():
         return
@@ -189,7 +208,7 @@ def apply(root):
         raise RuntimeError(f"refused, nothing moved: {why}")
     move, read_doc, write_doc = _tools()
     quiet = lambda *_: None  # noqa: E731
-    entries, baselines, repo = _entries(root), _baselines(root), _in_repo(root)
+    entries, baselines, repo, empty = _entries(root), _baselines(root), _in_repo(root), _empty_dirs(root)
     agent = root / "docs" / ".agent"
     agent_existed = agent.is_dir()
     ignore = root / ".gitignore"
@@ -198,6 +217,8 @@ def apply(root):
     try:
         for f in baselines:  # (2)
             f.unlink()
+        for e in empty:
+            shutil.rmtree(root / "docs" / e)
         # (3) one move of every entry together: links between entries stay as written, only links into the tree from outside and out of it change
         move(root, [(e, f".agent/{e}") for e in entries], write=True, allow_basename_change=True, say=quiet)
         moved = True
@@ -218,6 +239,8 @@ def apply(root):
             agent.rmdir()
         for f, b in baselines.items():
             f.write_bytes(b)
+        for e in empty:
+            (root / "docs" / e).mkdir(exist_ok=True)
         if isinstance(ex, SystemExit):
             raise RuntimeError(f"docs_move refused: {ex}") from ex
         raise

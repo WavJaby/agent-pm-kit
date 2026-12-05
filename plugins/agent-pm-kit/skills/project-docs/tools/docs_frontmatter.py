@@ -5,8 +5,9 @@
 """Apply the judgement fields as YAML frontmatter. Dry-run by default.
 
 Merge, not replace: each map entry names the fields to set; null deletes a field; a field the entry does not name stays as written (a wholesale
-rewrite once dropped `measured:` and `status:` from docs whose entry named kind + one_line). The merged block is validated per entry: a refused
-entry is listed and its file untouched, the rest are applied, exit 1.
+rewrite once dropped `measured:` and `status:` from docs whose entry named kind + one_line). Per entry, the fields it names and the presence of
+the required ones (`one_line`; `kind` where the path states none) are validated; a field it leaves alone is kept unjudged (drift reports it). A
+refused entry is listed and its file untouched, the rest are applied, exit 1. Marked index READMEs above each written doc are regenerated.
 
 **Nothing derivable is typed by hand.** Dates, links, section ids, code citations and inbound
 references are all read out of the files by `docs_index.py`. Two hand-maintained indexes in
@@ -94,29 +95,30 @@ def main() -> int:
         kind = frontmatter(new).get("kind")
         print(f"  {rel:58} {kind or str(location_kind(rel, new)) + ' (from path)'}")
 
-    covered = {p.relative_to(DOCS).as_posix() for p, _, _ in planned} | {r for r in entries}
-    missing = sorted({p.relative_to(DOCS).as_posix() for p in DOCS.rglob("*.md")
-                      if ".uv-cache" not in p.parts and not is_own(p.relative_to(DOCS).as_posix(), own)} - covered)
-    print(f"\n{len(planned)} document(s) to annotate; {len(missing)} not covered by this data:")
-    for rel in missing:
-        print(f"  {rel}")
+    # Only the docs the map names are listed: a per-task map of one entry once listed 1382 others. What is left to annotate is drift's answer
+    # (`docs_drift.legacy_docs`, `docs_state.py show --filter migration`), not this tool's.
+    print(f"\n{len(planned)} document(s) to annotate")
     # Refusal is per entry: one bad entry in a 773-entry migration map must not hold back the other 772; each refused one is listed, exit 1.
     if problems:
         print(f"\n{len(problems)} entr{'y' if len(problems) == 1 else 'ies'} refused, file(s) untouched:")
         for line in problems:
             print(f"  REFUSED {line}")
+    import docs_readme  # a listing row is the child's kind + one_line: the marked READMEs above each written doc change with it
+    written = [p.relative_to(DOCS).as_posix() for p, _, _ in planned]
     if not args.write:
+        docs_readme.refresh(written, write=False)
         print("\nDry run. Nothing changed. Pass --write to apply.")
         return 1 if problems else 0
     for path, new, nl in planned:
         write_doc(path, new, nl)
+    docs_readme.refresh(written, write=True)
     print(f"\nwrote frontmatter to {len(planned)} document(s)" + (f"; {len(problems)} refused." if problems else "."))
     return 1 if problems else 0
 
 
 def merge(rel: str, text: str, fields: dict) -> tuple[str, str | None]:
     """(text with `fields` merged into its frontmatter block, None) or ("", why refused). A map value null deletes that field; a field the map does not
-    name is kept as written. The merged block is what is validated, so a restated kind or a stale status already in the file refuses too (null it)."""
+    name is kept as written, unjudged (see _invalid)."""
     if not isinstance(fields, dict):
         return "", "entry is not a JSON object of fields"
     # A name outside the set is a typo in the map, never written: it would land in the block as a field nothing reads.
@@ -135,7 +137,7 @@ def merge(rel: str, text: str, fields: dict) -> tuple[str, str | None]:
         else:
             merged[name] = value if name == "relations" else str(value).strip()
     merged = {k: v for k, v in merged.items() if v not in ("", [])}
-    why = _invalid(rel, body, merged)
+    why = _invalid(rel, body, merged, set(fields))
     if why:
         return "", why
     lines = []
@@ -150,29 +152,30 @@ def merge(rel: str, text: str, fields: dict) -> tuple[str, str | None]:
     return "---\n" + "\n".join(lines) + "\n---\n" + body, None
 
 
-def _invalid(rel: str, body: str, merged: dict) -> str | None:
-    """Why the merged block is refused; None = valid."""
-    stray = sorted(set(merged) - set(KNOWN))
-    if stray:
-        return f"field(s) {', '.join(stray)} in the file are outside the frontmatter set; map each to null, or move its value to a known field"
+def _invalid(rel: str, body: str, merged: dict, named: set[str]) -> str | None:
+    """Why the merged block is refused; None = valid. Judged: each field the entry names, and the presence of the required ones (`one_line`
+    everywhere, `kind` where the path states none). A field the entry leaves alone is not judged: an untouched over-long `one_line` or legacy
+    `status` once refused an entry that only set `kind` (V8c: 87 of 104 refusals). Drift reports those (`kind`, `one-line`), each fixed by its own entry."""
     kind = merged.get("kind")
     derived = location_kind(rel, body)
-    if derived and kind:
+    if "kind" in named and derived and kind:
         return (f"kind {kind!r} -- the path already says {derived!r}; kind is written only inside a working set, map it to null" if kind == derived
                 else f"kind {kind!r} contradicts its path, which says {derived!r}")
-    if not derived and kind not in KINDS:
+    if not derived and not kind:
+        return f"kind is missing and the path states none: one of {sorted(KINDS)}"
+    if not derived and "kind" in named and kind not in KINDS:
         return f"kind {kind!r} is not one of {sorted(KINDS)}"
     one_line = merged.get("one_line") or ""
     if not one_line:
         return "one_line is empty"
-    if len(one_line.split()) > ONE_LINE_MAX_WORDS:
+    if "one_line" in named and len(one_line.split()) > ONE_LINE_MAX_WORDS:
         return f"one_line is {len(one_line.split())} words, over {ONE_LINE_MAX_WORDS}"
     status = merged.get("status") or ""
-    if status and status not in STATUSES:
+    if "status" in named and status and status not in STATUSES:
         return f"status {status!r} is not one of {sorted(STATUSES)}"
-    if status == "superseded" and not merged.get("superseded_by"):
+    if named & {"status", "superseded_by"} and status == "superseded" and not merged.get("superseded_by"):
         return "status is superseded with no superseded_by -- a reader who remembers the finding must be given its successor, not nothing"
-    relations = merged.get("relations") or []
+    relations = (merged.get("relations") or []) if "relations" in named else []
     bad = [r for r in relations if not (isinstance(r, dict) and set(r) == {"type", "to"} and RELATION_TYPE.fullmatch(str(r["type"]))
                                         and str(r["to"]).strip() and r["type"] not in RESERVED)] if isinstance(relations, list) else [relations]
     if bad:

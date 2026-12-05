@@ -20,6 +20,9 @@ never touched, so a README stays a document that happens to carry a table, not a
 A directory with no markers is skipped and reported. Adding them is the opt-in, and doing it by
 hand once is the point -- nothing here inserts itself into a file that did not ask.
 
+The tools that move or rewrite docs (docs_move, docs_frontmatter, docs_split) regenerate the listings they affect themselves (`refresh`); run this
+by hand after creating or editing a doc without them, or when drift reports `generated-stale`.
+
 Default: dry-run
 """
 
@@ -88,6 +91,36 @@ def regenerate(readme: Path, text: str) -> tuple[str | None, str | None]:
     head, rest = text.split(BEGIN, 1)
     _old, tail = rest.split(END, 1)
     return f"{head}{BEGIN}\n{table}\n{END}{tail}", None
+
+
+def refresh(rels: list[str], *, write: bool, say=print) -> int:
+    """The one way a doc-changing tool keeps listings current (docs_move, docs_frontmatter, docs_split call it after writing): every README with
+    index markers on the parent chain of each docs-relative path in `rels` -- its own directory's (lists it) and each ancestor's (lists a
+    subdirectory by its README, and a move adds or empties one) -- is regenerated. Pass old and new paths of a move. Creates no README.
+    write False: names the READMEs that may change (the files are not written yet, so nothing can be rendered). -> READMEs rewritten."""
+    dirs: dict[Path, None] = {}
+    for rel in rels:
+        parts = rel.strip("/").split("/")[:-1]
+        for i in range(len(parts), -1, -1):
+            dirs[DOCS.joinpath(*parts[:i])] = None
+    n = 0
+    for directory in dirs:
+        readme = directory / "README.md"
+        if not readme.is_file():
+            continue
+        text, nl = read_doc(readme)
+        if BEGIN not in text:
+            continue
+        rel = readme.relative_to(DOCS).as_posix()
+        if not write:
+            say(f"  docs/{rel}: index may change -- regenerated on --write")
+            continue
+        new, _why = regenerate(readme, text)
+        if new is not None and new != text:
+            write_doc(readme, new, nl)
+            say(f"  docs/{rel}: index regenerated")
+            n += 1
+    return n
 
 
 def _directory(arg: str) -> Path:

@@ -184,14 +184,13 @@ def main() -> int:
     out = DOCS / into
     for sid, chunk in pieces:
         write_doc(out / f"{sid}.md", chunk, nl)
-    readme_path = out / "README.md"
-    import docs_readme  # the listing is generated from the new files' frontmatter, so after they exist
-    filled, _why = docs_readme.regenerate(readme_path, readme_text)
-    write_doc(readme_path, filled or readme_text, nl)
+    write_doc(out / "README.md", readme_text, nl)
     for path, (content, cnl) in edits.items():
         write_doc(path, content, cnl)
     if not in_place:
         src.unlink()
+    import docs_readme  # listings are generated from the new files' frontmatter, so after they exist: the set README and every marked one above
+    docs_readme.refresh([source, f"{into}/README.md"], write=True)
     print(f"\nwrote {len(pieces) + 1} file(s), rewrote {total} reference(s)" + ("." if in_place else f", removed docs/{source}."))
     return 0
 

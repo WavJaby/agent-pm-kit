@@ -32,6 +32,7 @@ import os
 import posixpath
 import re
 import sys
+import warnings
 from collections import defaultdict
 from pathlib import Path
 
@@ -42,6 +43,7 @@ from _project import (
     KINDS,
     LEGACY,
     LIVE_TOPS,
+    ONE_LINE_MAX_WORDS,
     STATUSES,
     HEADING_DECOR,
     HEADING_HASHES,
@@ -458,7 +460,10 @@ def check_stale_symbols(paths: list[Path], limit: int, extra_roots: list[Path]) 
     sources = [p for root in (ROOT / "scripts", ROOT / "test", SRC, *extra_roots) for p in _walk(root, (".py",))[0]]
     for script in sources:
         try:
-            tree = ast.parse(script.read_text(encoding="utf-8", errors="ignore"))
+            # A project file with an invalid escape ('\i') makes ast warn on stderr: someone else's code, not a drift finding.
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", SyntaxWarning)
+                tree = ast.parse(script.read_text(encoding="utf-8", errors="ignore"))
         except (OSError, SyntaxError):
             continue
         for node in ast.walk(tree):
@@ -639,11 +644,13 @@ def check_state(paths: list[Path]) -> list[str]:
 
 def check_kind(paths: list[Path]) -> list[str]:
     """A private doc's written `kind` / `status` the vocabulary or the path refuses: a kind outside KINDS (retired names included), a kind the path
-    already states (`location_kind`) -- restated or contradicted -- and a status outside STATUSES (`stale` = move to archive/). Public docs: `visibility`."""
+    already states (`location_kind`) -- restated or contradicted -- and a status outside STATUSES (`stale` = move to archive/). Public docs: `visibility`.
+    Archive docs are exempt: retired = the path, not a field, and an archived doc keeps the kind and status it had (history, never rewritten), so
+    judging them would keep every archived legacy doc a finding forever and an incremental migration could never end."""
     out = []
     for path in paths:
         rel = path.relative_to(DOCS).as_posix()
-        if not is_private(rel) or is_unmanaged(rel):
+        if not is_private(rel) or is_unmanaged(rel) or is_archived(rel):
             continue
         text = _text(path)
         fields = frontmatter(text)
@@ -655,6 +662,19 @@ def check_kind(paths: list[Path]) -> list[str]:
             out.append(f"{rel}: kind `{kind}` is not one of {', '.join(sorted(KINDS))}")
         if status and status not in STATUSES:
             out.append(f"{rel}: status `{status}` is not one of {', '.join(sorted(STATUSES))}" + (" -- retired = under archive/" if status == "stale" else ""))
+    return out
+
+
+def check_one_line(paths: list[Path]) -> list[str]:
+    """A `one_line` over ONE_LINE_MAX_WORDS: the limit docs_frontmatter.py refuses on write, one constant. A doc carrying one was written by hand or
+    before the limit; the field no longer reads as one listing row. Fix: rewrite it (docs_frontmatter.py). Archive documents are exempt (history)."""
+    out = []
+    for path in paths:
+        if _is_archive(path):
+            continue
+        words = len(str(frontmatter(_text(path)).get("one_line") or "").split())
+        if words > ONE_LINE_MAX_WORDS:
+            out.append(f"{path.relative_to(DOCS).as_posix()}: one_line is {words} words, over {ONE_LINE_MAX_WORDS}")
     return out
 
 
@@ -673,8 +693,10 @@ def check_archive_mirror(paths: list[Path]) -> list[str]:
 
 def legacy_docs(paths: list[Path]) -> dict[str, str]:
     """Docs still in an older layout -> the first reason: the progress of an incremental migration (`migration: incremental`, L11), derived, never stored.
-    Layout = the `kind` and `archive-mirror` findings, plus frontmatter: a live private doc with no `one_line`, or no `kind` where its path states none
-    (the fields docs_frontmatter.py requires). Archive docs need no frontmatter (history); public and own-docs docs are not ours to lay out."""
+    Layout = the `kind` findings (live docs only, see check_kind) and `archive-mirror` findings (an archive doc outside legacy/ that mirrors no live dir:
+    it moves to legacy/), plus frontmatter: a live private doc with no `one_line`, or no `kind` where its path states none (the fields
+    docs_frontmatter.py requires). Archive docs need no kind or frontmatter (history), so a full migration reaches 0; public and own-docs docs are not
+    ours to lay out. An over-long `one_line` is drift (`one-line`), not legacy: the field exists, its wording is judged per task."""
     out: dict[str, str] = {}
     for line in [*check_kind(paths), *check_archive_mirror(paths)]:
         rel, _, why = line.partition(": ")
@@ -773,6 +795,7 @@ def main() -> int:
         "graph": check_graph,
         "state": lambda: check_state(paths),
         "kind": lambda: check_kind(paths),
+        "one-line": lambda: check_one_line(paths),
         "archive-mirror": lambda: check_archive_mirror(paths),
         "data-table": lambda: check_data_table(paths),
         "generated-stale": lambda: check_generated_stale(paths),
