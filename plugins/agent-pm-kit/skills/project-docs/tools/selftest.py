@@ -960,6 +960,22 @@ def migration_tools_leg(tmp: Path) -> None:
     p = tool("docs_split.py", "--write", f"{a}/plan/t/findings.md", f"{a}/report/new", cwd=root)
     r7 = (agent / "report" / "new" / "R7.md").read_text(encoding="utf-8") if (agent / "report" / "new" / "R7.md").is_file() else ""
     check("docs_split: no kind written where the location states one", p.returncode == 0 and r7.startswith("---\none_line: a report\n---\n"), r7 + p.stdout + p.stderr)
+    # 3b docs_split rewrites ledger nodes (V8e): a section's anchor -> its own file, anchor kept; the bare source -> the set README; each in its own form
+    put(f"docs/{a}/plan/w/big.md", "---\nkind: plan\none_line: w\n---\n\n## S1 one\n\nx\n\n## S2 two\n\ny\n")
+    split_rows = [{"t": "commit", "node": "plan/w/big.md#S1", "sha": "0" * 40},
+                  {"t": "dispatch", "id": "d", "nodes": [".agent/plan/w/big.md#S2", "plan/w/big.md", "plan/other.md"]},
+                  {"t": "request", "at": "docs/.agent/plan/w/big.md#S1"}]
+    split_ledger = agent / ".ledger.jsonl"
+    split_ledger.write_text("".join(json.dumps(r) + "\n" for r in split_rows), encoding="utf-8")
+    before = split_ledger.read_bytes()
+    dry = tool("docs_split.py", f"{a}/plan/w/big.md", f"{a}/plan/w/set", cwd=root)
+    check("docs_split dry run counts the ledger fields and writes nothing", "docs/.agent/.ledger.jsonl: 4 node field(s)" in dry.stdout and split_ledger.read_bytes() == before, dry.stdout + dry.stderr)
+    p = tool("docs_split.py", "--write", f"{a}/plan/w/big.md", f"{a}/plan/w/set", cwd=root)
+    got = [json.loads(ln) for ln in split_ledger.read_text(encoding="utf-8").splitlines()]
+    check("docs_split: ledger node / nodes / at naming a split section land on its file, the bare source on the set README", got == [
+        {**split_rows[0], "node": "plan/w/set/S1.md#S1"},
+        {**split_rows[1], "nodes": [".agent/plan/w/set/S2.md#S2", "plan/w/set/README.md", "plan/other.md"]},
+        {**split_rows[2], "at": "docs/.agent/plan/w/set/S1.md#S1"}], str(got) + p.stdout + p.stderr)
 
     # 5 docs_move: OLD NEW as two args, rewrite scope, bare ledger nodes, archive READMEs
     put(f"docs/{a}/report/R27.md", "---\none_line: r27\n---\n\n## R27 x\n")
@@ -1511,6 +1527,21 @@ def git_state_leg(tmp: Path) -> None:
         X: {"sha": lost, "state": "gone", "branches": []}} and gs["anomalies"] == [f"{X}: recorded commit {lost} is not in the repository"], str(gs))
     check("git_state: worktree list (main + linked), no upstream -> no unpushed, nothing in progress",
           sorted(w["branch"] for w in gs["worktrees"]) == ["main", "wtb"] and gs["unpushed"] == [] and gs["in_progress"] == [], str(gs))
+
+    # V8e: a code root opened over WSL's UNC share lists worktrees added inside WSL as POSIX paths; they map onto the same share and distro.
+    porcelain = "worktree //wsl.localhost/Distro/srv/repo\nHEAD aaa\nbranch refs/heads/main\n\nworktree /srv/wt-feat\nHEAD bbb\nbranch refs/heads/feat\n"
+    real_git = dg.git
+    dg.git = lambda _code, *args, **_kw: porcelain if args[:2] == ("worktree", "list") else None
+    try:
+        unc = dg._worktrees(Path(r"\\wsl.localhost\Distro\srv\repo"))
+        legacy = dg._worktrees(Path(r"\\wsl$\Other\srv\repo"))
+        plain = dg._worktrees(root)
+    finally:
+        dg.git = real_git
+    check("WSL UNC root: a POSIX worktree path -> the root's share and distro; the main entry git already spelled for Windows stays",
+          [w["path"] for w in unc] == ["//wsl.localhost/Distro/srv/repo", r"\\wsl.localhost\Distro\srv\wt-feat"], str(unc))
+    check("WSL root in the \\\\wsl$ spelling keeps that spelling and its own distro", legacy[1]["path"] == r"\\wsl$\Other\srv\wt-feat", str(legacy))
+    check("a root outside WSL's share: worktree paths unchanged", [w["path"] for w in plain] == ["//wsl.localhost/Distro/srv/repo", "/srv/wt-feat"], str(plain))
 
     os.chdir(root)
     try:
