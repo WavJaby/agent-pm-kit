@@ -96,7 +96,7 @@ docs/
     ├── reference/<topic>/   how a subsystem works, settled, + evidence/ (until published)
     ├── archive/             retired: mirrors the live tree (archive/plan/..., archive/report/R<n>.md); legacy/ = older layouts
     ├── hidden-note/         notes tree mirroring the repo -- the notes tool owns it
-    └── data/                machine output (the state ledger); not documents, excluded from the index
+    └── .ledger.jsonl        machine state: the ledger (requests, dispatch/report rows, commits); tracked, not a document
 ```
 
 ## Links and names
@@ -142,7 +142,7 @@ uv run $T/selftest.py              # the whole lifecycle in a throwaway repo; ex
 
 Everything is read-only without `--write` (`docs_index.py` writes only its own index; `docs_drift.py` never writes), except `docs_state.py`: `show` is read-only, `rec` and `adopt` write the ledger and `State:` lines.
 
-- `docs_state.py`: the project's state is a view over the graph, git and the ledger (`data/ledger.jsonl`, append-only), nothing a PM keeps by hand. `show` prints one line per item, groups `!` anomaly, running, review, request, held, ask, manager, away, next, report (a live `report/R<n>.md` whose `## R<n>` section has an open `State:` or none yet; `dropped` = closed), git; `--clean` is the clean-point check for compaction. `rec` = one call per turn, JSON on stdin: `msgs` (manager requests by message key), `state` (`State:` lines), `commits` (item -> hash); `adopt` writes the ledger's `adopt` row, from which the Stop hook blocks a turn with an unrecorded manager message. Shapes and output: `--help`.
+- `docs_state.py`: the project's state is a view over the graph, git and the ledger (`.ledger.jsonl`, append-only), nothing a PM keeps by hand. `show` prints one line per item, groups `!` anomaly, running, review, request, held, ask, manager, away, next, report (a live `report/R<n>.md` whose `## R<n>` section has an open `State:` or none yet; `dropped` = closed), git; `--clean` is the clean-point check for compaction. `rec` = one call per turn, JSON on stdin: `msgs` (manager requests by message key), `state` (`State:` lines), `commits` (item -> hash); `adopt` writes the ledger's `adopt` row, from which the Stop hook blocks a turn with an unrecorded manager message. Shapes and output: `--help`.
 
 - `paper.py fetch`: HTTP 403 -> no e-print, use the remote-reader fallback. `outline` follows `\input` order, so an appendix or commented-out section shows where it sits. `tables` is the inventory for a reading subagent: every float. `figures --extract`: text layer, or a rendered PNG for `Read`.
 - `docs_drift.py` checks `leak`, `visibility`, `stale-date`, `index-vs-file`, `dangling`, `orphan`, `uncovered`, `duplicate-id`, `stale-symbol`, `graph`, `state`, `kind`, `archive-mirror`, `paper-source` (`--only` selects, `--quiet` counts, `--symbol-limit` bounds). Also scans `CLAUDE.md`.

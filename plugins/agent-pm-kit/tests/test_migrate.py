@@ -200,6 +200,8 @@ class Migrate(unittest.TestCase):
 
 
 DOCS_ID = "0.1.18_docs_private"
+# the corpus .gitignore 0.1.18 writes; 0.1.20_data_dotfile leaves a corpus in this state
+FRESH_IGNORE = ".*drift-state\n.index.json\nhidden-note/.notes-index.json\n.*notes-stop-state\n.ledger.lock\n"
 
 
 class DocsPrivate(unittest.TestCase):
@@ -222,6 +224,7 @@ class DocsPrivate(unittest.TestCase):
         self.w("docs/.public-denylist", "secretword\n")
         self.w("docs/.drift-state", "{}")
         self.w("docs/data/blob.bin", "x")
+        self.w("docs/.ledger.lock", "")
 
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
@@ -285,7 +288,9 @@ class DocsPrivate(unittest.TestCase):
         self.assertEqual(self.git("remote", cwd=priv), "")
         committed = self.git("ls-files", cwd=priv).split()
         self.assertIn("HANDOFF.md", committed)
-        self.assertNotIn("data/blob.bin", committed)  # private .gitignore: data and derived state
+        self.assertIn("data/blob.bin", committed)  # data/ is no longer ignored: an ordinary dir, its files tracked
+        self.assertNotIn(".ledger.lock", committed)  # derived state stays ignored
+        self.assertEqual(self.r("docs/.agent/.gitignore"), FRESH_IGNORE)
         self.assertNotIn(".drift-state", committed)
         self.assertNotIn(DOCS_ID, [m["id"] for m in self.mig("list")[1]])  # this migration no longer pending; the project is still pending 0.1.20_handoff_retire (docs/.agent without an adopt row)
 
@@ -560,7 +565,7 @@ class HandoffRetire(unittest.TestCase):
 
     def test_handoff_present_is_pending_even_when_adopted(self):
         self.w("docs/.agent/HANDOFF.md", "# Handoff\n")
-        self.w("docs/.agent/data/ledger.jsonl", ADOPT_ROW)
+        self.w("docs/.agent/.ledger.jsonl", ADOPT_ROW)
         self.assertTrue(self.pending())
         self.assertEqual(self.mig("plan", HANDOFF_ID)[1][0]["lines"], [
             "follow skills/setup/references/handoff-retire.md (PM playbook, manager approval per project)",
@@ -569,13 +574,13 @@ class HandoffRetire(unittest.TestCase):
     def test_private_corpus_without_adopt_row_is_pending(self):
         self.w("docs/.agent/plan/a.md", "# A\n")
         self.assertTrue(self.pending())
-        self.w("docs/.agent/data/ledger.jsonl", '{"t": "msg", "key": "a1b2c3d4.9f3e21aa"}\ntorn line\n')  # other rows and a torn line are not an adopt row
+        self.w("docs/.agent/.ledger.jsonl", '{"t": "msg", "key": "a1b2c3d4.9f3e21aa"}\ntorn line\n')  # other rows and a torn line are not an adopt row
         self.assertTrue(self.pending())
-        self.assertEqual(self.mig("plan", HANDOFF_ID)[1][0]["lines"][1:], ["docs/.agent/data/ledger.jsonl: no `adopt` row: `docs_state.py adopt`"])
+        self.assertEqual(self.mig("plan", HANDOFF_ID)[1][0]["lines"][1:], ["docs/.agent/.ledger.jsonl: no `adopt` row: `docs_state.py adopt`"])
 
     def test_adopted_without_handoff_is_not_pending(self):
         self.w("docs/.agent/plan/a.md", "# A\n")
-        self.w("docs/.agent/data/ledger.jsonl", '{"t": "msg", "key": "a1b2c3d4.9f3e21aa"}\n' + ADOPT_ROW)
+        self.w("docs/.agent/.ledger.jsonl", '{"t": "msg", "key": "a1b2c3d4.9f3e21aa"}\n' + ADOPT_ROW)
         self.assertFalse(self.pending())
 
     def test_apply_prints_the_playbook_and_writes_nothing(self):
@@ -585,6 +590,138 @@ class HandoffRetire(unittest.TestCase):
         self.assertTrue(os.path.isfile(PLAYBOOK_PATH))
         self.assertEqual(self.files(), before)
         self.assertTrue(self.pending())  # ends only when the PM deletes HANDOFF and adopts
+
+
+DATA_ID = "0.1.20_data_dotfile"
+DATA_MIGRATION = os.path.join(os.path.dirname(os.path.dirname(TOOL)), "migrations", f"{DATA_ID}.py")
+OLD_IGNORE = "data/\n.*drift-state\n.index.json\nhidden-note/.notes-index.json\n.*notes-stop-state\n"  # 0.1.18 as released
+
+
+class DataDotfile(unittest.TestCase):
+    """The shipped 0.1.20_data_dotfile through the real migrate.py on a fixture corpus (a git repo, as 0.1.18 leaves it): the ledger moves beside the state and is tracked, data/ goes when empty, a second apply changes nothing, two ledgers refuse."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.p = os.path.join(self.tmp, "proj")
+        self.priv = os.path.join(self.p, "docs", ".agent")
+        ident = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com", "GIT_CONFIG_NOSYSTEM": "1"}
+        self.env = {**os.environ, "HOME": self.tmp, "USERPROFILE": self.tmp, **ident}
+        self.w("docs/.agent/.gitignore", OLD_IGNORE)
+        self.w("docs/.agent/data/ledger.jsonl", ADOPT_ROW)
+        self.w("docs/.agent/data/.ledger.lock", "")  # the retired lock: rec left it there
+        self.w("docs/.agent/plan/a.md", "# A\n")
+        self.git("init", "-q")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "init")  # the ledger is under data/ in the old ignore list: not committed
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def w(self, rel, text):
+        f = os.path.join(self.p, *rel.split("/"))
+        os.makedirs(os.path.dirname(f), exist_ok=True)
+        with open(f, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text)
+
+    def r(self, rel):
+        with open(os.path.join(self.p, *rel.split("/")), encoding="utf-8") as fh:
+            return fh.read()
+
+    def git(self, *args):
+        return subprocess.run(["git", "-C", self.priv, *args], capture_output=True, text=True, env=self.env, check=True).stdout
+
+    def mig(self, *args):
+        r = subprocess.run([sys.executable, "-I", TOOL, *args, "--project", self.p], capture_output=True, text=True, env=self.env)
+        return r.returncode, json.loads(r.stdout)
+
+    def pending(self):
+        return DATA_ID in [m["id"] for m in self.mig("list")[1]]
+
+    def tree(self):
+        files, dirs = {}, []
+        for d, subdirs, names in os.walk(os.path.join(self.p, "docs")):
+            subdirs[:] = [s for s in subdirs if s != ".git"]
+            dirs += [os.path.relpath(os.path.join(d, s), self.p) for s in subdirs]
+            for n in names:
+                with open(os.path.join(d, n), "rb") as fh:
+                    files[os.path.relpath(os.path.join(d, n), self.p).replace("\\", "/")] = fh.read()
+        return files, sorted(dirs)
+
+    def drop_old_state(self):
+        for rel in ("ledger.jsonl", ".ledger.lock"):
+            os.remove(os.path.join(self.priv, "data", rel))
+        os.rmdir(os.path.join(self.priv, "data"))
+
+    def test_listed_before_the_handoff_probe_and_the_plan_names_each_step(self):
+        self.w("docs/.agent/HANDOFF.md", "# Handoff\n")
+        ids = [m["id"] for m in self.mig("list")[1]]
+        self.assertLess(ids.index(DATA_ID), ids.index(HANDOFF_ID))  # the move runs before the handoff probe reads the ledger
+        self.assertEqual(self.mig("plan", DATA_ID)[1][0]["lines"], [
+            "move docs/.agent/data/ledger.jsonl -> docs/.agent/.ledger.jsonl",
+            "remove docs/.agent/data/.ledger.lock (retired; docs/.agent/.ledger.lock is created on demand)",
+            "remove docs/.agent/data/ (empty after the moves)",
+            "docs/.agent/.gitignore: drop `data/`, add `.ledger.lock`"])
+
+    def test_apply_moves_the_ledger_drops_data_and_the_ledger_is_tracked_the_lock_is_not(self):
+        self.w("docs/.agent/.ledger.lock", "")  # machine state
+        self.assertEqual(self.mig("apply", DATA_ID), (0, {"applied": [DATA_ID]}))
+        self.assertEqual(self.r("docs/.agent/.ledger.jsonl"), ADOPT_ROW)
+        self.assertFalse(os.path.exists(os.path.join(self.priv, "data")))
+        self.assertEqual(self.r("docs/.agent/.gitignore"), FRESH_IGNORE)
+        self.assertEqual(self.git("status", "--porcelain"), " M .gitignore\n?? .ledger.jsonl\n")  # ledger untracked and not ignored; lock ignored
+        self.assertFalse(self.pending())
+
+    def test_second_apply_changes_nothing(self):
+        self.mig("apply", DATA_ID)
+        before = self.tree()
+        self.assertEqual(self.mig("apply", DATA_ID), (0, {"applied": []}))
+        self.assertEqual(self.tree(), before)
+
+    def test_other_files_in_data_stay_and_the_plan_names_them(self):
+        self.w("docs/.agent/data/import-2026-12-01.json", "{}")
+        self.assertIn("keep docs/.agent/data/: 1 other file(s) (import-2026-12-01.json), tracked from now on: move them out first", self.mig("plan", DATA_ID)[1][0]["lines"])
+        self.assertEqual(self.mig("apply", DATA_ID), (0, {"applied": [DATA_ID]}))
+        self.assertEqual(os.listdir(os.path.join(self.priv, "data")), ["import-2026-12-01.json"])
+        self.assertEqual(self.r("docs/.agent/.ledger.jsonl"), ADOPT_ROW)
+
+    def test_both_ledgers_refuse_and_change_nothing(self):
+        self.w("docs/.agent/.ledger.jsonl", '{"t": "msg", "key": "a1b2c3d4.9f3e21aa"}\n')
+        before = self.tree()
+        self.assertIn("both exist", self.mig("plan", DATA_ID)[1][0]["lines"][0])
+        rc, out = self.mig("apply", DATA_ID)
+        self.assertEqual((rc, out["failed"]), (1, DATA_ID))
+        self.assertIn("both docs/.agent/data/ledger.jsonl and docs/.agent/.ledger.jsonl exist", out["error"])
+        self.assertEqual(self.tree(), before)
+
+    def test_a_stale_ignore_file_alone_is_pending_and_gets_fixed(self):
+        self.drop_old_state()
+        self.assertTrue(self.pending())
+        self.assertEqual(self.mig("apply", DATA_ID), (0, {"applied": [DATA_ID]}))
+        self.assertEqual(self.r("docs/.agent/.gitignore"), FRESH_IGNORE)
+        self.assertFalse(self.pending())
+
+    def test_a_retired_lock_alone_is_pending_and_removed_with_data(self):
+        os.remove(os.path.join(self.priv, "data", "ledger.jsonl"))
+        self.assertTrue(self.pending())
+        self.assertEqual(self.mig("apply", DATA_ID), (0, {"applied": [DATA_ID]}))
+        self.assertFalse(os.path.exists(os.path.join(self.priv, "data")))
+        self.assertFalse(self.pending())
+
+    def test_a_corpus_as_0_1_18_writes_it_now_is_not_pending(self):
+        self.drop_old_state()
+        self.w("docs/.agent/.gitignore", FRESH_IGNORE)
+        self.assertFalse(self.pending())
+
+    def test_failed_verify_restores_the_ledger_the_data_dir_and_the_ignore_file(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("data_dotfile_migration", DATA_MIGRATION)
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        m._verify = lambda root, ledger: "forced"
+        before = self.tree()
+        with self.assertRaisesRegex(RuntimeError, "ledger move restored: verify failed: forced"):
+            m.apply(self.p)
+        self.assertEqual(self.tree(), before)
 
 
 if __name__ == "__main__":

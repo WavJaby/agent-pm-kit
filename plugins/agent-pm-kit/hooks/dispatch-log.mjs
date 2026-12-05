@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Worker dispatch and completion rows in the project ledger (docs/.agent/data/ledger.jsonl, append-only JSONL), PM sessions only: workers write no state.
+// Worker dispatch and completion rows in the project ledger (docs/.agent/.ledger.jsonl, append-only JSONL), PM sessions only: workers write no state.
 // post-tool (PostToolUse, matcher Agent|mcp__t3-code__delegate_task): `dispatch` row from the brief + the tool result; a task that completes inside the call (foreground Agent, delegate_task mode "wait" with a result) also gets its `report` row here: no notification or relay follows.
 // stop (Stop): `report` rows for the completions the transcript received (sticky.completions), one per (id, status), only for ids the ledger holds a `dispatch` row of (earlier completions of the same transcript are not history to backfill); a row already in the ledger is not written again.
 // Results: Agent tool_response = object; delegate_task tool_response = JSON string under T3 (P0b item 1b), a content-block array [{type:"text", text}] in the P0 echo server; the result carries no worktree path / branch in either runtime.

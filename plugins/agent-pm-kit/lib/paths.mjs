@@ -34,7 +34,7 @@ export const DOCS_TABLE = Object.freeze({
   INDEX: `${PRIVATE}/.index.json`,
   EXTERNAL_ROOTS: `${PRIVATE}/.external-roots`,
   DENYLIST: `${PRIVATE}/.public-denylist`,
-  LEDGER: `${PRIVATE}/data/ledger.jsonl`, // append-only JSONL of machine-written state rows (dispatch, report, ...); data/ is machine output, not documents
+  LEDGER: `${PRIVATE}/.ledger.jsonl`, // append-only JSONL of machine-written state rows (dispatch, report, ...); tracked by the docs/.agent repo, the only home of manager requests
   CODE_ROOT: `${PRIVATE}/.code-root`, // the code checkout this corpus cites when it is not the project root; read by codeKey
   UNMANAGED: ["reports", NOTES],
   ROOT_MARKERS: [`docs/${PRIVATE}`, ".git", "pyproject.toml"], // [corpus, repo, project]: the repo bounds the corpus search; project applies only with no repo above cwd

@@ -17,7 +17,7 @@ their context cap show up too.
     A live --extend replaces the three: normal below K, the stop text from K.
   child <task> active|ended|stopped-mid-turn <age> ago ctx <N>K [<id>] -- one per worker transcript written within --hours, newest per task name (continuations share it); task ? = no Task: line, one line each.
     active = written < 10 min ago; ended = last record is an end_turn; stopped-mid-turn = neither (interrupted, or a wait longer than 10 min).
-  worker <task> running|reported:<status> <age> ago <model> acct <hash6> nodes <ids|-> [<id tail>] -- one per ledger `dispatch` row (docs/.agent/data/ledger.jsonl of the project --cwd is in; hooks/dispatch-log.mjs): running = no `report` row for its id (always listed), reported = within --hours (age since the report); running first, then newest first, 10 lines + a "(+N more)" line.
+  worker <task> running|reported:<status> <age> ago <model> acct <hash6> nodes <ids|-> [<id tail>] -- one per ledger `dispatch` row (docs/.agent/.ledger.jsonl of the project --cwd is in; hooks/dispatch-log.mjs): running = no `report` row for its id (always listed), reported = within --hours (age since the report); running first, then newest first, 10 lines + a "(+N more)" line.
     acct = session-acct row of the worker's thread (delegate_task) or of the dispatching session (native Agent), `?` when none records it; no project ledger or no dispatch rows -> no worker lines.
   quota <acct> 5h N% 7d N% (7d reset in <t>; read <age> ago) -- per account in <state>/accounts.json, from its usage-now.json as last written by usage_refresh.py / the statusline (not refreshed here).
   The PM session is --session, else the newest transcript within --hours that is not a worker (quota_lib.is_worker: session-acct thread row, else a brief behind its T3 sender line).
@@ -25,7 +25,7 @@ their context cap show up too.
 --extend K|off [--session ID]: the manager's yes to more room (K in thousand tokens); prints one line. The session's band reads "normal (extended to <K>K by the manager)" below K, then "extension <K>K reached: " + the stop rule.
   Stored in <state>/context-extend.json as {session id: {"k", "set"}}; a main-thread compaction after set ends it, and each write drops the void entries. K at or below the session's context: refused, exit 2. off clears. Default session: the one --state names.
 
-Reads: <cfg>/projects/<project>/<session>.jsonl for every config dir (CLAUDE_CONFIG_DIR first, then _paths.config_dirs()); --state also <project>/docs/.agent/data/ledger.jsonl,<state>/context-extend.json, <state>/accounts.json, <state>/session-acct.jsonl, ~/<cfg>/usage-now.json, delegation-orchestrator config (context.bands_k, context.warn_k)
+Reads: <cfg>/projects/<project>/<session>.jsonl for every config dir (CLAUDE_CONFIG_DIR first, then _paths.config_dirs()); --state also <project>/docs/.agent/.ledger.jsonl,<state>/context-extend.json, <state>/accounts.json, <state>/session-acct.jsonl, ~/<cfg>/usage-now.json, delegation-orchestrator config (context.bands_k, context.warn_k)
 Default: read-only
 """
 import argparse
@@ -366,7 +366,7 @@ def child_lines(files, kinds, now, cwd, hours):
 
 
 def ledger_rows(cwd):
-    """Rows of the project ledger (docs/.agent/data/ledger.jsonl) of the nearest ancestor of cwd that has docs/.agent; none when there is no such project or no ledger."""
+    """Rows of the project ledger (docs/.agent/.ledger.jsonl) of the nearest ancestor of cwd that has docs/.agent; none when there is no such project or no ledger."""
     d = os.path.abspath(cwd)
     while not os.path.isdir(os.path.join(d, "docs", PRIVATE)):
         up = os.path.dirname(d)

@@ -17,8 +17,8 @@ TOOLS = Path(__file__).resolve().parent.parent / "skills" / "project-docs" / "to
 OLD_MARKERS = ("HANDOFF.md", "hidden-note", ".project-docs")  # old-layout corpus at docs/ top level
 IGNORE_FORMS = ("docs/", "/docs", "docs", "/docs/")
 NEW_IGNORE = "/docs/.agent/"
-# Machine data and derived state the hooks/tools rewrite: never snapshot. `*` covers the hook prefix (.codex-drift-state).
-PRIVATE_IGNORE = ("data/", ".*drift-state", ".index.json", "hidden-note/.notes-index.json", ".*notes-stop-state")
+# Machine data and derived state the hooks/tools rewrite: never snapshot. `*` covers the hook prefix (.codex-drift-state). The ledger (.ledger.jsonl) is tracked, not listed: its rows are the only home of manager requests.
+PRIVATE_IGNORE = (".*drift-state", ".index.json", "hidden-note/.notes-index.json", ".*notes-stop-state", ".ledger.lock")
 
 
 def _mover():

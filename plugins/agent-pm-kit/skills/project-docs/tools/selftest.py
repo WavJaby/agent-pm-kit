@@ -1227,7 +1227,7 @@ def docs_request_leg(tmp: Path) -> None:
                     "## D6 Decision\nbody six\n\n## P0 Probe\ntail\n", encoding="utf-8")
     P = "plan/topic/p.md"
     N = f"{PRIVATE}/{P}"  # graph id
-    ledger = root / "docs" / PRIVATE / "data" / "ledger.jsonl"
+    ledger = root / "docs" / PRIVATE / ".ledger.jsonl"
 
     def rec(payload: object) -> subprocess.CompletedProcess:
         return subprocess.run(["uv", "run", str(TOOLS / "docs_state.py"), "rec"], cwd=root, input=json.dumps(payload), capture_output=True, text=True)
@@ -1313,6 +1313,7 @@ def docs_request_leg(tmp: Path) -> None:
     # --- the latest commit row per node wins; an unmerged branch is `review`
     p = rec({"commits": {f"{P}#S1": feat_sha[:7]}})
     check("second commits entry for a node wins; branch not on main -> review + branch", p.returncode == 0 and p.stdout.splitlines()[0] == f"> {P}#S1 {feat_sha[:7]} review feat", p.stdout + p.stderr)
+    check("ledger lock sits beside the ledger, the name the corpus .gitignore ignores", py("import docs_state\nprint(docs_state.LOCK)").stdout.strip() == f"{PRIVATE}/.ledger.lock")
     check("ledger reader: commit_pairs keeps the latest row", py("import docs_state, json\nfrom docs_links import DOCS\nfrom _project import LEDGER, read_ledger\n"
                                                               "print(json.dumps(docs_state.commit_pairs(read_ledger(DOCS / LEDGER))))").stdout.strip() == json.dumps({f"{N}#S1": feat_sha}))
 
@@ -1368,7 +1369,6 @@ def docs_show_leg(tmp: Path) -> None:
     agent = root / "docs" / PRIVATE
     (agent / "plan" / "topic").mkdir(parents=True)
     (agent / "report").mkdir()
-    (agent / "data").mkdir()
     (root / "pyproject.toml").write_text('[project]\nname = "demo"\n', encoding="utf-8")
     for cmd in (["git", "init", "-q", "-b", "main", "."], ["git", "config", "user.email", "t@example.com"], ["git", "config", "user.name", "t"]):
         run(cmd, root, check=True)
@@ -1428,7 +1428,7 @@ def docs_show_leg(tmp: Path) -> None:
         {"t": "commit", "node": f"{N}#S12", "sha": gone},
         {"t": "commit", "node": "req:1", "sha": feat_sha},
     ]
-    (agent / "data" / "ledger.jsonl").write_text("".join(json.dumps(r) + "\n" for r in ledger_rows), encoding="utf-8")
+    (agent / ".ledger.jsonl").write_text("".join(json.dumps(r) + "\n" for r in ledger_rows), encoding="utf-8")
 
     f7 = feat_sha[:7]
     expected = [
