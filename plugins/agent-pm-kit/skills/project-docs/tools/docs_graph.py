@@ -624,7 +624,7 @@ def path(g: Graph, a: str, b: str) -> list[str] | None:
 
 # Size: a doc one `Read` call cannot take whole (handoff-retire step 7's definition), from the harness's Read limits:
 READ_MAX_LINES = 2000  # Read returns the first 2000 lines unless given offset/limit (Claude Code Read tool description)
-READ_MAX_TOKENS = 25_000  # Read refuses a file whose content exceeds this many tokens (Claude Code default, env CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS); V6b: an ATL README over ~25k tokens refused, a 67 KB doc read whole
+READ_MAX_TOKENS = 25_000  # Read refuses a file whose content exceeds this many tokens (Claude Code default, env CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS); measured on a real corpus: a README over ~25k tokens refused, a 67 KB doc read whole
 BYTES_PER_TOKEN = 4  # the harness's rough token estimate (characters / 4) for English prose; CJK text runs fewer bytes per token, so this under-nominates it
 READ_MAX_BYTES = READ_MAX_TOKENS * BYTES_PER_TOKEN
 # Growth: bytes added since the commit where the doc's one_line took its current value. V6 (evidence/v6, 2026-12-06, this corpus, two revisions):
