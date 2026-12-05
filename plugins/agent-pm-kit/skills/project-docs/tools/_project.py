@@ -63,7 +63,7 @@ KINDS = frozenset({
     "unscheduled-finding",  # identified, deliberately not planned; derived under report/
     "paper-study",          # notes on an external paper; derived for papers/<p>/README.md
     "reference",            # how a subsystem works; derived for reference/<doc>.md
-    "index",                # lists other documents; derived for a README carrying the index markers
+    "index",                # lists other documents; derived for a README with the index markers at .agent/ or directly under a live top dir
 })
 STATUSES = frozenset({"live", "superseded", "unknown"})  # superseded needs superseded_by; retired = ARCHIVE, not a status
 INDEX_BEGIN, INDEX_END = "<!-- index:begin -->", "<!-- index:end -->"  # docs_readme.py regenerates between them
@@ -76,15 +76,19 @@ def is_archived(rel: str) -> bool:
 
 def location_kind(rel: str, text: str = "") -> str | None:
     """Kind the path (or the index markers) already states; None = working set or public doc, where `kind` is written.
+    Index markers derive `index` only at the .agent/ root or directly under a live top dir (archive/ mirrors both); a deeper README is a working-set doc and writes its own kind.
     Archived docs keep the kind of the live path they mirror; LEGACY mirrors nothing -> None."""
-    if rel.rsplit("/", 1)[-1] == "README.md" and INDEX_BEGIN in text and INDEX_END in text:
-        return "index"
     if is_archived(rel):
         if rel.startswith(LEGACY + "/"):
             return None
         rel = f"{PRIVATE}/{rel[len(ARCHIVE) + 1:]}"
     parts = rel.split("/")
-    if parts[0] != PRIVATE or len(parts) < 3:
+    if parts[0] != PRIVATE:
+        return None
+    home = len(parts) == 2 or (len(parts) == 3 and parts[1] in LIVE_TOPS)  # .agent/README.md, .agent/<live top>/README.md
+    if home and parts[-1] == "README.md" and INDEX_BEGIN in text and INDEX_END in text:
+        return "index"
+    if len(parts) < 3:
         return None
     top, rest = parts[1], parts[2:]
     if top == "memory":

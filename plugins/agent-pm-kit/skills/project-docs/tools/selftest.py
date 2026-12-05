@@ -794,6 +794,7 @@ def docs_layout_leg(tmp: Path) -> None:
     }
     for rel, front in docs.items():
         (agent / rel).write_text(f"---\n{front}\n---\n\n# x\n", encoding="utf-8")
+    (agent / "plan" / "t" / "README.md").write_text("---\nkind: plan\none_line: working-set README\n---\n\n# t\n\n<!-- index:begin -->\n<!-- index:end -->\n", encoding="utf-8")  # markers, but below a live top dir: writes its own kind
     p = tool("docs_drift.py", "--only", "kind", "--only", "archive-mirror", cwd=root)
     text = p.stdout + p.stderr
     a = PRIVATE
@@ -804,6 +805,7 @@ def docs_layout_leg(tmp: Path) -> None:
           and f"{a}/archive/legacy/scratch/y.md: kind `archive`" in text and f"{a}/papers/p/README.md: kind `paper-study` restates" in text
           and not any(f"{a}/{c}" in text for c in ("memory/M1.md", "plan/t/c.md", "reference/t/e.md", "archive/plan/t/old.md")), text)
     check("drift archive-mirror: a doc outside legacy/ mirroring no live dir, once", "=== archive-mirror: 1 ===" in text and f"{a}/archive/scratch/x.md" in text, text)
+    check("drift kind: a working-set README with index markers writes its own kind (plan), no contradiction", f"{a}/plan/t/README.md" not in text, text)
 
     data = tmp / "layout-front.json"
     for entry, needle in (({"memory/M1.md": {"kind": "plan", "one_line": "x"}}, "contradicts its path"),
@@ -1405,6 +1407,7 @@ def docs_show_leg(tmp: Path) -> None:
     (agent / "report" / "R0.md").write_text("---\none_line: closed one\n---\n\n## R0 closed\nState: dropped 2026-12-01 fixed\n", encoding="utf-8")  # closed State: not listed
     (agent / "archive" / "report").mkdir(parents=True)
     (agent / "archive" / "report" / "R9.md").write_text("---\none_line: done one\n---\n\n## R9 done\n", encoding="utf-8")  # done = archived: not listed
+    (agent / "report" / "R8.md").write_text("---\none_line: asked finding\n---\n\n## R8 asked\nState: ask which way?\n", encoding="utf-8")  # open State listed in ask: not again in report
 
     gone = "0" * 40
     ledger_rows = [
@@ -1442,6 +1445,7 @@ def docs_show_leg(tmp: Path) -> None:
         f"held {P}#S3 waiting for X",
         f"held {P}#S9 review owed ({f7} on feat)",
         f"ask {P}#S4 which option?",
+        "ask report/R8.md#R8 which way?",
         f"manager {P}#S5 approve the merge",
         f"away {P}#D1 2026-12-01 chose A -- manager away -- test",
         f"next {P}#S1 S1 First", f"next {P}#S10 S10 Tenth", f"next {P}#S13 S13 Thirteenth",
@@ -1455,7 +1459,7 @@ def docs_show_leg(tmp: Path) -> None:
     got = p.stdout.splitlines()
     worktrees = got[len(expected):]
     check("show: every group in order -- anomaly (gone sha, queued+landed, no Nodes, implementer w/o commit, unknown req:), running, review, request, held, ask, manager, away, "
-          "next (3 per plan, 8 in all, plan order by `after`), report (5 newest, open State or none; dropped and archived excluded) with `(+N: ...)` lines", p.returncode == 0 and got[:len(expected)] == expected, "\n".join(got) + p.stderr)
+          "next (3 per plan, 8 in all, plan order by `after`), report (5 newest; no State or an open one no other group shows; dropped, archived and held/ask/manager excluded) with `(+N: ...)` lines", p.returncode == 0 and got[:len(expected)] == expected, "\n".join(got) + p.stderr)
     check("show: git group lists the linked worktrees (unmerged branch, removable merged one), not the main one",
           sorted((w.split()[2], w.split()[-1]) for w in worktrees) == [("done", "removable"), ("feat", "unmerged")] and all(w.startswith("git worktree ") for w in worktrees), str(worktrees))  # git's list order is its own
     check("show: default output fits 6000 chars", len(p.stdout) <= 6000, str(len(p.stdout)))
@@ -1478,7 +1482,7 @@ def docs_show_leg(tmp: Path) -> None:
     check("--max-chars 700: output within the bound, the tail group cut into `(+N: ...)`, lines + hidden conserved",
           len(p.stdout) <= 700 and last_group.startswith("(+") and "--filter" in last_group and totals(p.stdout) == totals("\n".join(got) + "\n"), f"{len(p.stdout)}\n{p.stdout}")
     p = tool("docs_state.py", "show", "--json", "--filter", "ask", cwd=root)
-    check("--json: groups + hidden", json.loads(p.stdout) == {"groups": {"ask": [f"ask {P}#S4 which option?"]}, "hidden": {"ask": 0}}, p.stdout + p.stderr)
+    check("--json: groups + hidden", json.loads(p.stdout) == {"groups": {"ask": [f"ask {P}#S4 which option?", "ask report/R8.md#R8 which way?"]}, "hidden": {"ask": 0}}, p.stdout + p.stderr)
 
     # --clean: clean / unrecorded message / merge in progress, each shown to fire
     p = tool("docs_state.py", "show", "--clean", "--messages", "a1b2c3d4.00000001", cwd=root)
