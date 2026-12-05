@@ -39,8 +39,9 @@ show [--filter GROUP]... [--plan DOC] [--max-chars N] [--json] [--clean [--messa
   request       open manager requests (a request in review is listed there only): `req:<n> open [@<node>] "<text>"`
   held / ask / manager   items typed `State: held|ask|manager <text>` (`held` with a recorded unmerged commit also names it)
   away          `! AWAY` markers: `<node> <date> <what -- why -- evidence>`
-  next          `State: queued` items of live plans (kind plan, status live), plan order = `relations: {type: after}`, then document order; not running, in review or already landed
-  report        live docs under report/ (kind derived from the path) whose `## R<n>` section has no `State:`, or an open one no other group shows (`held` / `ask` / `manager` list it there; closed = `dropped`; done = moved to archive/report/), newest R<n> first, `[<state>]` when set
+  next          `State: queued` items of live plans (kind plan, status live), plan order = `relations: {type: after}`, then of live reports, R<n> ascending; document order
+                within a doc; not running, in review or already landed: `<node> <heading text after the id>`
+  report        live docs under report/ (kind derived from the path) whose `## R<n>` section has no `State:`, or an open one no other group shows (`held` / `ask` / `manager` / `next` list it there; closed = `dropped`; done = moved to archive/report/), newest R<n> first, `[<state>]` when set
   git           merge / rebase / cherry-pick in progress, linked worktrees (`in use` = recorded by a running dispatch; `removable` = clean and merged into the default branch), branches ahead of their upstream
   Landed is judged per item from git: the ledger's `commit` rows (`rec commits`, manual landings) and the branch a dispatch row recorded (`worktrees`,
   dispatch-log.mjs): that branch merged into the default branch = landed, reported and unmerged = review, no hand `rec` needed (`branch_landings`).
@@ -68,7 +69,7 @@ from pathlib import Path
 
 from _project import (INCREMENTAL, LEDGER, MSG_KEY, OPT_IN, PRIVATE, REQ_ID, STATE_LINE, clear_migration, code_root, dispatch_nodes, git, is_archived, ledger_lock,
                       migration_mode, read_doc, read_ledger, state_problem, write_doc)
-from docs_graph import (UNKNOWN_REQUEST, Graph, _sections, build, close_by_landing, default_branch, git_state, landed_at, lookup, short, state_line_no,
+from docs_graph import (UNKNOWN_REQUEST, Graph, _sections, build, close_by_landing, default_branch, git_refs, git_state, landed_at, lookup, short, state_line_no,
                         state_written_at)
 from docs_links import DOCS, ROOT
 
@@ -353,11 +354,11 @@ def dispatch_worktree(row: dict) -> dict | None:
     return wts[0] if isinstance(wts, list) and len(wts) == 1 and isinstance(wts[0], dict) else None
 
 
-def branch_landings(g: Graph, code: Path, rows: list[dict], default: str | None) -> dict[str, str]:
+def branch_landings(g: Graph, code: Path, rows: list[dict], default: str | None, refs: dict[str, dict]) -> dict[str, str]:
     """node -> branch tip for each dispatch whose recorded branch carries work (tip differs from `base`, the sha at dispatch: a fresh branch sits on the default
     branch and would read as merged) and is reported or already merged into `default`; a later dispatch of the same item wins. Fed to `git_state` beside the
     ledger `commit` rows, which win over it: merged -> landed, reported and unmerged -> review (merge owed), running and unmerged -> nothing here (the item stays
-    `running`). A deleted branch is not judged: its tip is gone with it (`rec commits` records such a landing by hand)."""
+    `running`). A deleted branch is not judged: its tip is gone with it (`rec commits` records such a landing by hand). `refs` = `git_refs(code)`: the branch tips."""
     reported = {r.get("id") for r in rows if r.get("t") == "report"}
     out: dict[str, str] = {}
     for r in rows:
@@ -365,7 +366,7 @@ def branch_landings(g: Graph, code: Path, rows: list[dict], default: str | None)
         nodes = dispatch_nodes(r)
         if not wt or not nodes or not isinstance(wt.get("branch"), str) or not isinstance(wt.get("base"), str):
             continue
-        tip = (git(code, "rev-parse", "-q", "--verify", f"refs/heads/{wt['branch']}^{{commit}}") or "").strip()
+        tip = (refs.get(f"refs/heads/{wt['branch']}") or {}).get("sha")
         if not tip or tip == wt["base"]:
             continue
         if r.get("id") in reported or (default is not None and git(code, "merge-base", "--is-ancestor", tip, default) is not None):
@@ -378,7 +379,8 @@ def load_state(code: Path) -> tuple[Graph, dict, list[dict]]:
     Commits judged = branch-derived landings (`branch_landings`) overlaid by the ledger's `commit` rows (a hand `rec commits` wins)."""
     rows = read_ledger(DOCS / LEDGER)
     g = build(states=False)
-    gs = git_state(code, {**branch_landings(g, code, rows, default_branch(code)), **commit_pairs(rows)})
+    refs = git_refs(code)
+    gs = git_state(code, {**branch_landings(g, code, rows, default_branch(code, refs), refs), **commit_pairs(rows)}, refs)
     close_by_landing(g, gs)
     return g, gs, rows
 
@@ -394,6 +396,7 @@ PLAN_KIND, REPORT_KIND = "plan", "unscheduled-finding"
 DEAD_STATUS = ("superseded",)  # a doc with this status, or one under archive/, is history: its items are not state
 CLOSED_STATES = ("dropped",)  # a report whose State keyword is one of these is closed; it belongs in archive/report/
 SECTION_GROUPS = ("held", "ask", "manager")  # State keywords that list their section in that group (derive); a report under one is listed there only
+QUEUED = "queued"  # the `next` keyword: a queued report is listed in `next` only -- under the report cap, queued reports older than the 5 newest were listed nowhere
 
 
 def _clip(text: object) -> str:
@@ -409,6 +412,17 @@ def _live(g: Graph, doc: str) -> bool:
 def _report_state(g: Graph, doc: str) -> str | None:
     """`State:` of the report's own `## R<n>` section (id = file stem); None = none yet."""
     return g.nodes.get(f"{doc}#{doc.rsplit('/', 1)[-1].removesuffix('.md')}", {}).get("state")
+
+
+def _report_no(doc: str) -> int:
+    return int(m.group(1)) if (m := re.search(r"R(\d+)\.md$", doc)) else 0
+
+
+def _heading_rest(n: dict, nid: str) -> str:
+    """A section's heading text after its id (the line already names the node): `## R10: Fix the cap` -> `Fix the cap`."""
+    sid, title = nid.rpartition("#")[2], n.get("title") or ""
+    rest = title.lstrip("*_`~ ")
+    return rest[len(sid):].lstrip("*_`~ :.-") if rest.startswith(sid) else title
 
 
 def _plan_order(g: Graph, plans: set[str]) -> list[str]:
@@ -438,10 +452,10 @@ def _canon(path: str) -> str:
     return os.path.normcase(os.path.normpath(path))
 
 
-def _worktree_lines(gs: dict, default: str | None, running: list[dict]) -> list[str]:
+def _worktree_lines(gs: dict, running: list[dict]) -> list[str]:
     """Linked worktrees (the first `worktree list` entry is the main one): `in use` = its path or branch is recorded by a running dispatch (`worktrees` of a
     dispatch row with no report row: a fresh worktree is clean and at the default branch's HEAD, so it reads as merged while its worker reads), else `removable` =
-    clean and HEAD merged into the default branch, else `unmerged` / `dirty`."""
+    clean and HEAD merged into the default branch, else `unmerged` / `dirty` (probed by `git_state`)."""
     held = [w for r in running for w in (r.get("worktrees") or []) if isinstance(w, dict)]
     paths = {_canon(w["path"]) for w in held if isinstance(w.get("path"), str)}
     branches = {w["branch"] for w in held if isinstance(w.get("branch"), str)}
@@ -450,9 +464,7 @@ def _worktree_lines(gs: dict, default: str | None, running: list[dict]) -> list[
         if _canon(wt["path"]) in paths or (wt["branch"] and wt["branch"] in branches):
             out.append(f"git worktree {wt['branch'] or '(detached)'} {wt['path']} in use")
             continue
-        merged = default is not None and wt["head"] and git(Path(wt["path"]), "merge-base", "--is-ancestor", wt["head"], default) is not None
-        dirty = bool((git(Path(wt["path"]), "status", "--porcelain") or "").strip())
-        out.append(f"git worktree {wt['branch'] or '(detached)'} {wt['path']} " + ("dirty" if dirty else "removable" if merged else "unmerged"))
+        out.append(f"git worktree {wt['branch'] or '(detached)'} {wt['path']} " + ("dirty" if wt["dirty"] else "removable" if wt["merged"] else "unmerged"))
     return out
 
 
@@ -508,25 +520,25 @@ def derive(g: Graph, gs: dict, rows: list[dict], plan: str | None = None, capped
             groups["away"] += [f"away {s(nid)} {a['date']} {_clip(a['text'])}" for a in n.get("away") or []]
 
     plans = {d for d, n in g.nodes.items() if n["type"] == "doc" and n.get("kind") == PLAN_KIND and n.get("status") in (None, "live")}
-    # `next` reads live plans only; a queued item anywhere else (a worker or state note, a plan with a status outside live) would be listed by no
+    reports = {d for d, n in g.nodes.items() if n["type"] == "doc" and n.get("kind") == REPORT_KIND and _live(g, d)}
+    # `next` reads live plans and reports; a queued item anywhere else (a worker or state note, a plan with a status outside live) would be listed by no
     # group at all -- 6 of 16 items in one migration were. Not history (archive / superseded are filtered above), so it is a contradiction.
     for nid, n in sections:
-        if n.get("state") == "queued" and n["doc"] not in plans and g.nodes.get(n["doc"], {}).get("kind") != REPORT_KIND:
+        if n.get("state") == QUEUED and n["doc"] not in plans and n["doc"] not in reports:
             d = g.nodes.get(n["doc"], {})
             why = f"status {d.get('status')}" if d.get("kind") == PLAN_KIND else f"kind {d['kind']}" if d.get("kind") else "no kind"
             groups["anomaly"].append(f"! {nid}: `State: queued` in a doc that is not a live plan ({why}): `next` never lists it; move the item into a plan")
-    queued ={d: [(nid, n) for nid, n in sections if n["doc"] == d and n.get("state") == "queued" and nid not in busy and nid not in gs["nodes"]] for d in plans}
-    for d in _plan_order(g, plans):
+    queued = {d: [(nid, n) for nid, n in sections if n["doc"] == d and n.get("state") == QUEUED and nid not in busy and nid not in gs["nodes"]] for d in plans | reports}
+    for d in [*_plan_order(g, plans), *sorted(reports, key=_report_no)]:
         take = queued[d][:NEXT_PER_PLAN] if capped else queued[d]
         hidden["next"] += len(queued[d]) - len(take)
-        groups["next"] += [f"next {s(nid)} {_clip(n['title'])}" for nid, n in take]
+        groups["next"] += [f"next {s(nid)} {_clip(_heading_rest(n, nid))}".rstrip() for nid, n in take]
 
     if plan is None:
-        reports = sorted((d for d, n in g.nodes.items() if n["type"] == "doc" and n.get("kind") == REPORT_KIND and _live(g, d)
-                          and (_report_state(g, d) or "").partition(" ")[0] not in CLOSED_STATES + SECTION_GROUPS),
-                         key=lambda d: -int(m.group(1)) if (m := re.search(r"R(\d+)\.md$", d)) else 0)
-        groups["report"] = [f"report {s(d)}" + (f" [{st}]" if (st := _report_state(g, d)) else "") + f" {_clip(g.nodes[d].get('one_line') or g.nodes[d].get('title') or '')}" for d in reports]
-        groups["git"] = [*(f"git in-progress {m}" for m in gs["in_progress"]), *_worktree_lines(gs, gs["default"], list(running.values())),
+        listed = sorted((d for d in reports if (st := _report_state(g, d) or "") != QUEUED and st.partition(" ")[0] not in CLOSED_STATES + SECTION_GROUPS),
+                        key=lambda d: -_report_no(d))  # queued exactly as `next` reads it: a report `next` does not list stays here
+        groups["report"] = [f"report {s(d)}" + (f" [{st}]" if (st := _report_state(g, d)) else "") + f" {_clip(g.nodes[d].get('one_line') or g.nodes[d].get('title') or '')}" for d in listed]
+        groups["git"] = [*(f"git in-progress {m}" for m in gs["in_progress"]), *_worktree_lines(gs, list(running.values())),
                          *(f"git unpushed {u['branch']} ahead {u['ahead']}" for u in gs["unpushed"])]
 
     if capped:
