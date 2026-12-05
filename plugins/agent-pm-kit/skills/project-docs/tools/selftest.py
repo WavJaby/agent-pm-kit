@@ -1587,6 +1587,135 @@ def git_state_leg(tmp: Path) -> None:
     check("next line: the heading after its id, decoration and separator dropped; a bare id heading adds nothing",
           ds._heading_rest({"title": "**R10**: Fix the cap"}, "x.md#R10") == "Fix the cap" and ds._heading_rest({"title": "R10"}, "x.md#R10") == "")
     runner_leg(root, gs)
+    coprocess_leg()
+
+
+def _local_sh() -> str | None:
+    """A POSIX sh on this host: PATH, else the one Git for Windows ships next to git (`Git/cmd/git.exe` -> `Git/bin/sh.exe` or `Git/usr/bin/sh.exe`)."""
+    found = shutil.which("sh")
+    if found or not shutil.which("git"):
+        return found
+    base = Path(shutil.which("git")).resolve().parents[1]
+    return next((str(p) for p in (base / "bin" / "sh.exe", base / "usr" / "bin" / "sh.exe") if p.is_file()), None)
+
+
+def framing_checks(co, where: str) -> None:
+    """The coprocess frame carries any git answer byte-exact: NUL + past the 64 KiB pipe buffer, empty, stderr only, rc 1 vs 128, stdin and args sh would expand."""
+    import threading as th
+
+    blob, arg = b"a'b\n\n$(x) `y` \\ \xc3\xbc", "a\n'$HOME' \"q\" \\"
+    cases = [
+        (["head", "-c", "70000", "/dev/zero"], None, (0, b"\0" * 70000, b"")),
+        (["printf", "%s", ""], None, (0, b"", b"")),
+        (["sh", "-c", "echo e >&2; exit 1"], None, (1, b"", b"e\n")),
+        (["sh", "-c", "exit 128"], None, (128, b"", b"")),
+        (["cat"], blob, (0, blob, b"")),
+        (["printf", "%s", arg], None, (0, arg.encode("utf-8"), b"")),
+        (["exit", "3"], None, (3, b"", b"")),  # a builtin name runs in a subshell: the loop survives (next case)
+        (["cd", "/"], None, (0, b"", b"")),
+    ]
+    got = [co.run(argv, stdin) for argv, stdin, _ in cases]
+    bad = [(c[0], g) for c, g in zip(cases, got) if g != c[2]]
+    check(f"coprocess frame byte-exact ({where}): NUL > 64 KiB, empty, stderr only, rc 1 / 128 / 3, stdin + args with quotes, $(), newlines; loop survives `exit`",
+          not bad and co.dead is None, repr(bad)[:300])
+    answers: dict[int, object] = {}
+    threads = [th.Thread(target=lambda i=i: answers.__setitem__(i, co.run(["printf", "%s", str(i)]))) for i in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    check(f"concurrent callers each get their own frame ({where})", answers == {i: (0, str(i).encode(), b"") for i in range(8)}, repr(answers)[:300])
+
+
+def coprocess_leg() -> None:
+    """R28-S2: one long-lived shell per distro carries the WSL tier's git calls. The shipped loop under a local sh; every way it can stop answering
+    (closed, malformed, short, hung, pipe gone) -> one reason, later calls None, `_git_run` reruns per-call; then the real wsl.exe, gated by the probe."""
+    import contextlib
+    import io
+    import time
+
+    import _project as pj
+
+    sh = _local_sh()
+    check("a local POSIX sh runs the transport test", sh is not None, "no sh on PATH or beside git")
+    if sh is None:
+        return
+    co = pj._Coprocess([sh, "-c", pj.COPROC_LOOP])
+    try:
+        framing_checks(co, "local sh")
+    finally:
+        co.proc.stdin.close()
+        co.proc.wait()
+    check("EOF on stdin ends the loop rc 0 (its temp dir trap runs)", co.proc.returncode == 0, str(co.proc.returncode))
+
+    py = [sys.executable, "-c"]
+    fakes = {  # fake coprocesses, one failure each; python, so kill() ends the pipe's only writer
+        "output closed": "import sys; sys.stdin.readline()",
+        "bad header": "import sys; sys.stdin.readline(); sys.stdout.buffer.write(b'W\\0S\\0L\\0\\n'); sys.stdout.flush()",
+        "short frame (3 of 10 bytes)": "import sys; sys.stdin.readline(); sys.stdout.buffer.write(b'0 10 0\\nabc'); sys.stdout.flush()",
+        "no frame in 0.5 s": "import sys, time; sys.stdin.readline(); time.sleep(60)",
+    }
+    for why, src in fakes.items():
+        fake = pj._Coprocess([*py, src], deadline=0.5)
+        t0 = time.monotonic()
+        try:
+            fake.run(["git", "status"])
+            raised = None
+        except pj._CoprocDead as e:
+            raised = str(e)
+        took = time.monotonic() - t0
+        check(f"coprocess stops answering -> _CoprocDead {why!r}, killed, later calls None (no hang: {took:.1f} s)",
+              raised is not None and raised.startswith(why) and fake.run(["git", "status"]) is None and fake.proc.wait() is not None and took < 5, f"{raised!r} {took:.1f}s")
+    gone = pj._Coprocess([*py, "pass"])
+    gone.proc.wait()
+    try:
+        gone.run(["git", "status"])
+        raised = None
+    except pj._CoprocDead as e:
+        raised = str(e)
+    check("coprocess already exited -> _CoprocDead (pipe failed or output closed)", raised is not None and (raised.startswith("pipe failed") or raised == "output closed"), repr(raised))
+
+    unc = r"\\wsl.localhost\Distro\repo"
+    real_probe, real_run = pj._probe_wsl, subprocess.run
+    calls: list[list[str]] = []
+    co = pj._Coprocess([sh, "-c", pj.COPROC_LOOP])
+    try:
+        pj._PROBES.clear()
+        pj._probe_wsl = lambda d: None
+        pj._COPROCS["Distro"] = co
+        pj.subprocess.run = lambda argv, **kw: calls.append(argv) or subprocess.CompletedProcess(argv, 0, b"per-call", b"")
+        framed = pj._git_run(Path(unc), "--version")
+        check("WSL root with a live coprocess -> the call goes through it (no subprocess.run), argv = git -C <posix> --no-optional-locks",
+              calls == [] and framed.args == ["git", "-C", "/repo", "--no-optional-locks", "--version"] and isinstance(framed.returncode, int) and framed.stdout + framed.stderr,
+              f"{calls} {framed.args} {framed.stdout[:40]!r}")
+        co.proc.kill()
+        co.proc.wait()
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            first, second = pj._git_run(Path(unc), "status"), pj._git_run(Path(unc), "status")
+        check("coprocess died mid-run -> this and later calls run one wsl.exe each (`_git_argv`), one stderr line naming why",
+              [c[:2] for c in calls] == [["wsl.exe", "-d"]] * 2 and first.stdout == second.stdout == b"per-call" and err.getvalue().count("\n") == 1 and "git coprocess wsl:Distro stopped" in err.getvalue(),
+              f"{calls} {err.getvalue()!r}")
+    finally:
+        pj._probe_wsl, pj.subprocess.run = real_probe, real_run
+        pj._PROBES.clear()
+        pj._COPROCS.pop("Distro", None)
+
+    try:  # real wsl.exe, gated by the same probe the product uses; prints which ran
+        listed = subprocess.run(["wsl.exe", "-l", "-q"], capture_output=True).stdout.replace(b"\0", b"").decode("utf-8", "replace").split()
+    except OSError:
+        listed = []
+    distro = listed[0] if listed else None
+    why = pj._probe_wsl(distro) if distro else "no wsl.exe or no distro"
+    if why is None:
+        try:
+            framing_checks(pj._COPROCS[distro], "real wsl.exe")
+        finally:
+            live = pj._COPROCS.pop(distro)
+            live.proc.stdin.close()
+            live.proc.wait()
+            pj._PROBES.clear()
+    print(f"  real wsl.exe coprocess: {'ran' if why is None else f'skipped ({why})'}")
 
 
 def runner_leg(root: Path, gs: dict) -> None:
