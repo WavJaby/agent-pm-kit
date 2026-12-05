@@ -147,8 +147,8 @@ def _text(path: Path) -> str:
 
 
 def _is_archive(path: Path) -> bool:
-    """Under archive/ (path, not a field): history. Its own references and ids are not judged by stale-symbol, dangling or duplicate-id."""
-    return is_archived(path.relative_to(DOCS).as_posix())
+    """Under archive/ (path, not a field): history. Its own references and ids are not judged by stale-symbol, dangling or duplicate-id. A path outside docs/ (root CLAUDE.md / AGENTS.md, scanned by dangling) is never archive."""
+    return DOCS in path.parents and is_archived(path.relative_to(DOCS).as_posix())
 
 
 def check_stale_header_date(paths: list[Path]) -> list[str]:

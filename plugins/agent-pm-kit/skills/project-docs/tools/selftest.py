@@ -2451,6 +2451,11 @@ def main() -> int:
         staged_drift = tool("tool_inventory.py", "--check", "--staged", cwd=root)
         check("--staged skips the document entirely",
               "--imaginary" not in staged_drift.stdout, staged_drift.stdout)
+        # The dangling check also reads the root CLAUDE.md, a path outside docs/: every per-path
+        # helper it reaches must take such a path, or drift dies and the Stop gate goes silent.
+        root_drift = tool("docs_drift.py", cwd=root)
+        check("docs_drift runs with a root CLAUDE.md present",
+              "Traceback" not in root_drift.stderr, root_drift.stderr[-600:])
         (root / "CLAUDE.md").unlink()
 
         print("\nwhat counts as source")
