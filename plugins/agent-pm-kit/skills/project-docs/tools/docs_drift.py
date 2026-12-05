@@ -45,6 +45,7 @@ from _project import (
     STATUSES,
     HEADING_DECOR,
     HEADING_HASHES,
+    INDEX_BEGIN,
     MD_HREF,
     MD_MENTION,
     PAPERS,
@@ -678,6 +679,30 @@ def check_data_table(paths: list[Path]) -> list[str]:
     return out
 
 
+def check_generated_stale(paths: list[Path]) -> list[str]:
+    """A generated block whose regeneration differs from what the doc holds: `index:` blocks (docs_readme.regenerate) and `data:` blocks
+    (docs_data.regenerate), rendered in-process by the tools' own functions. A `data:` block the tool refuses is its own finding; a doc with a
+    refusal is not judged stale (docs_data renders none of its blocks). Archive documents are exempt (history). Fix: run the tool with `--write`."""
+    import docs_data
+    import docs_readme
+
+    out = []
+    for path in paths:
+        if _is_archive(path):
+            continue
+        rel, text = path.relative_to(DOCS).as_posix(), _text(path)
+        if path.name == "README.md" and INDEX_BEGIN in text:
+            new, _why = docs_readme.regenerate(path, text)
+            if new is not None and new != text:
+                out.append(f"{rel}: index block stale -- run docs_readme.py --write")
+        if "<!-- data:begin" in text:
+            new, refused = docs_data.regenerate(rel, text)
+            out += [f"{line} -- data block refused (docs_data.py)" for line in refused]
+            if not refused and new != text:
+                out.append(f"{rel}: data block stale -- run docs_data.py --write")
+    return out
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--only", action="append", help="run only these checks (repeatable)")
@@ -713,6 +738,7 @@ def main() -> int:
         "kind": lambda: check_kind(paths),
         "archive-mirror": lambda: check_archive_mirror(paths),
         "data-table": lambda: check_data_table(paths),
+        "generated-stale": lambda: check_generated_stale(paths),
     }
     extra_roots = [d for d in ((ROOT / r) for r in args.source_root) if d.is_dir()]
     selected = args.only or list(checks)
