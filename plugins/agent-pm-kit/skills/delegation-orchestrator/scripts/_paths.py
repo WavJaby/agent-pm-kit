@@ -31,7 +31,7 @@ def personal_index():
 STATE = state_root()  # per OS user, shared by every config dir
 LOG = os.path.join(STATE, "usage-log.jsonl")
 SESSION_ACCT = os.path.join(STATE, "session-acct.jsonl")
-ACCOUNTS = os.path.join(STATE, "accounts.json")  # {"accounts": {acct: {plan, policy, policy_until, policy_end, t3_provider, cfg}}, "dirs": [abs dir], "acct_cutoff": epoch s}
+ACCOUNTS = os.path.join(STATE, "accounts.json")  # {"accounts": {acct: {plan, policy, policy_until, policy_end, t3_provider, cfg}}, "dirs": [abs dir]}
 REMOTE = os.path.join(STATE, "quota-remote")
 CACHE = os.path.join(STATE, "cache")
 TOOLS = os.path.join(STATE, "tools.json")  # {"claude", "node", "uv": abs path}, stored by tools/schedule.py install: launchd / systemd start with a minimal PATH

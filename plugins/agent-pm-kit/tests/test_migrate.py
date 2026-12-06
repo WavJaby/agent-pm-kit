@@ -534,7 +534,7 @@ class CatchUpPace(unittest.TestCase):
             "aaa111": {"policy": "catch-up", "plan": "max5x", "reset_at": 1900000000, "reset_ref": 1899000000},
             "bbb222": {"policy": "catch-up", "policy_until": 1900000000},
             "ccc333": {"policy": "burn", "policy_until": 1900000000, "policy_end": "7d_reset"},
-            "ddd444": {"plan": "pro"}, "eee555": "junk"}, "dirs": ["/x/.claude-work"], "acct_cutoff": 1800000000}))
+            "ddd444": {"plan": "pro"}, "eee555": "junk"}, "dirs": ["/x/.claude-work"]}))
         before = self.raw()
         self.assertIn(CATCH_UP_ID, [m["id"] for m in self.mig("list")[1]])
         rc, plans = self.mig("plan", CATCH_UP_ID)
@@ -546,7 +546,7 @@ class CatchUpPace(unittest.TestCase):
             "aaa111": {"policy": "pace", "plan": "max5x", "reset_at": 1900000000, "reset_ref": 1899000000},
             "bbb222": {"policy": "pace", "policy_until": 1900000000},
             "ccc333": {"policy": "burn", "policy_until": 1900000000, "policy_end": "7d_reset"},
-            "ddd444": {"plan": "pro"}, "eee555": "junk"}, "dirs": ["/x/.claude-work"], "acct_cutoff": 1800000000})
+            "ddd444": {"plan": "pro"}, "eee555": "junk"}, "dirs": ["/x/.claude-work"]})
         self.assertEqual(self.mig("list")[1], [])  # pending false afterwards
 
     def test_nothing_to_rewrite_writes_nothing(self):

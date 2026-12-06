@@ -2080,7 +2080,7 @@ def other_client_selftest(rows):
 
 
 def attribution_selftest():
-    """account_map on temp files: a session-acct row wins; no row -> before ACCT_CUTOFF default, after it the history.jsonl of B's config dir, else default."""
+    """account_map on temp files: a session-acct row wins; no row -> the history.jsonl of B's config dir, else default."""
     import tempfile, json
     with tempfile.TemporaryDirectory() as d:
         sa, ul = os.path.join(d, "session-acct.jsonl"), os.path.join(d, "usage-log.jsonl")
@@ -2090,10 +2090,9 @@ def attribution_selftest():
         open(os.path.join(d, ".claude-x", ".claude.json"), "w").write("{}")  # what makes a ~/.claude-* sibling a config dir (lib/account.mjs candidates)
         open(os.path.join(d, ".claude-x", "history.jsonl"), "w").write(json.dumps({"sessionId": "s-h"}))
         res, default = q.account_map(log=sa, home=d, samples=ul)
-        after, before = q.ACCT_CUTOFF + 60, q.ACCT_CUTOFF - 60
-        got = [res("s-a", after), res("s-b", before), res("s-h", after), res("s-h", before), res("s-x", after)]
-    ok = default == SYN_A and got == [SYN_A, SYN_B, SYN_B, SYN_A, SYN_A]
-    print(f"{'PASS' if ok else 'FAIL'} attribution: row A, row B, history after cutoff -> B, history before cutoff -> default, unknown -> default: {got}")
+        got = [res("s-a", 60), res("s-b", 60), res("s-h", 60), res("s-x", 60)]
+    ok = default == SYN_A and got == [SYN_A, SYN_B, SYN_B, SYN_A]
+    print(f"{'PASS' if ok else 'FAIL'} attribution: row A, row B, history -> B, unknown -> default: {got}")
     return int(not ok)
 
 

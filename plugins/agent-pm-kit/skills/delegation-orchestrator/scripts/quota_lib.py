@@ -25,8 +25,6 @@ from quota_numeric import EXCLUDE, FLAG_REASON, HUBER_C, OTHER_LOCAL_SHARE, OTHE
 HOME = _paths.HOME
 LOG = _paths.LOG
 SESSION_ACCT = _paths.SESSION_ACCT
-# epoch s; before it every session ran under the default config dir's account (a history older than the session-acct log). accounts.json "acct_cutoff"; unset = 0: no such history
-ACCT_CUTOFF = float(_paths.read_json(_paths.ACCOUNTS).get("acct_cutoff") or 0)
 DEFAULT_CFG = ".claude"
 # other machines on the same account: <state>/quota-remote/<host>/ = output of scripts/export_usage.py (transcript-shaped, usage only)
 REMOTE = _paths.REMOTE
@@ -593,7 +591,7 @@ def row_ok(r):
 
 
 def load_samples(since=0, log=LOG, platform=DEFAULT_PLATFORM):
-    """-> rows of one platform sorted by t; every row has "acct" (rows logged before the sampler recorded it (before ACCT_CUTOFF) take the first logged acct: they belong to the original account) and "fable7" (fable7(), None without scoped)."""
+    """-> rows of one platform sorted by t; every row has "acct" (rows logged before the sampler recorded it take the first logged acct: they belong to the original account) and "fable7" (fable7(), None without scoped)."""
     rows, bad = [], 0
     for line in open(log, encoding="utf-8-sig"):
         try:
@@ -705,7 +703,7 @@ def _jsonl(path):
 
 def account_map(log=SESSION_ACCT, home=HOME, samples=LOG):
     """-> (resolve(session_id, t) -> acct, default acct). Order: session-acct row (latest with row t <= t, else the session's first row);
-    no row and t < ACCT_CUTOFF -> default (the DEFAULT_CFG dir's acct, else the first acct in the usage log); no row after it -> the config dir whose history.jsonl names the session, else default."""
+    no row -> the config dir whose history.jsonl names the session, else default (the DEFAULT_CFG dir's acct, else the first acct in the usage log)."""
     by_sess, cfg_acct = collections.defaultdict(list), {}
     for r in _jsonl(log):
         if r.get("session_id") and r.get("acct"):
@@ -726,7 +724,7 @@ def account_map(log=SESSION_ACCT, home=HOME, samples=LOG):
         rs = by_sess.get(sid)
         if rs:
             return next((a for rt, a in reversed(rs) if rt <= t), rs[0][1])
-        return default if t < ACCT_CUTOFF else hist.get(sid, default)
+        return hist.get(sid, default)
     return resolve, default
 
 
