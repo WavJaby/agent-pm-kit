@@ -123,7 +123,7 @@ A keyword, author or metadata search returns titles and abstracts only -- nothin
 
 ## Tools
 
-Beside this file in `tools/`; run from anywhere inside the project -- root is the nearest `docs/.agent` inside the nearest git repo (else that repo's root); with no repo above, the nearest `docs/.agent`, else `pyproject.toml`.
+Beside this file in `tools/`; run from anywhere inside the project -- root is the nearest `docs/.agent` inside the nearest git repo (else that repo's root); with no repo above, the nearest `docs/.agent`, else `pyproject.toml`. The corpus belongs to the repo: from a linked worktree the same rule runs in its main checkout (cwd mapped to the same relative dir), so a worktree shares the main checkout's corpus, ledger and `.project-docs`; a worktree's own `docs/.agent` is refused. `--code-root .` checks the worktree's own code.
 
 ```bash
 T=<skill-dir>/tools   # <skill-dir>: the base directory the harness prints when this skill loads
@@ -185,7 +185,7 @@ The Stop hook's drift check runs only in a project that opted in; elsewhere it s
 
    The first Stop after the marker adopts the current findings as the baseline in `docs/.agent/.drift-state` without blocking; only findings that appear after that block. Findings are compared without line numbers, by count per remaining text: an edit that only shifts lines re-fires nothing. From the `adopt` row on, the Stop hook blocks a turn with an unrecorded manager message (`docs_state.py rec`).
 
-   Several PM sessions on one docs tree: the marker may list areas, one `<docs-relative path prefix> <owner>` per line (`plan/ api-pm`, `reference/build.md ui-pm`; `#` comments; longest prefix wins). Empty file = opted in, nothing owned: every finding is this session's. A session's owner name is the `owner: <name>` line of the `.project-docs` of the checkout at its cwd -- one per checkout, so each PM works in its own checkout. A new finding in another owner's area is a warning and does not block this Stop; unowned areas and the session's own still block. No `owner:` line -> every owned area counts as another's.
+   Several PM sessions on one docs tree: the marker may list areas, one `<docs-relative path prefix> <owner>` per line (`plan/ api-pm`, `reference/build.md ui-pm`; `#` comments; longest prefix wins). Empty file = opted in, nothing owned: every finding is this session's. Every checkout of the repo reads this one file. A session's owner name is the first `owner: <name> [<checkout>]` line whose checkout is the one at its cwd (absolute or relative to the project root; none = the project root's checkout), so each PM works in its own checkout or worktree and names it here. A new finding in another owner's area is a warning and does not block this Stop; unowned areas and the session's own still block. No `owner:` line -> every owned area counts as another's.
 
    `migration: incremental` in the same file: an incremental layout migration is under way (setup `references/handoff-retire.md`, option b); `docs_state.py show` reports the legacy docs left and removes the line when none is left.
 

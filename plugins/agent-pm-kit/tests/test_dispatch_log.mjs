@@ -158,6 +158,22 @@ test("dispatch-log: no docs/.agent -> nothing written, no error; a native subage
 
 // isolation worktree in a real repo: the worktree created after the call's tool_use record is recorded with branch + base; one created before the call, or one an earlier
 // dispatch row holds, is not. Nodes split on commas too.
+// P2b: the corpus belongs to the repo. A PM in a linked worktree (no docs/.agent of its own) and one in the main checkout append to the main checkout's one ledger.
+test("dispatch-log post-tool: from a linked worktree and from the main checkout -> both rows in the main checkout's ledger, none in the worktree", () => withHome((h) => {
+  const proj = path.join(h.home, "sproj"), wt = path.join(h.home, "swt");
+  const git = (...args) => { const r = spawnSync("git", ["-C", proj, "-c", "user.email=t@example.com", "-c", "user.name=t", ...args], { encoding: "utf8" }); assert.equal(r.status, 0, r.stderr); };
+  fs.mkdirSync(path.join(proj, "docs", ".agent"), { recursive: true });
+  git("init", "-q");
+  git("commit", "-q", "--allow-empty", "-m", "init");
+  git("worktree", "add", "-q", wt, "-b", "swt");
+  const base = payload("payload-post-tool-agent-background-1.json");
+  const at = (cwd, task) => h.run(hook("dispatch-log.mjs"), ["post-tool"], { input: { ...base, cwd, tool_input: { ...base.tool_input, prompt: `Role: implementer\nTask: ${task}\nNodes: plan/x.md#S1\n` } } });
+  assert.equal(at(wt, "from-wt").rc, 0);
+  assert.equal(at(proj, "from-main").rc, 0);
+  assert.deepEqual(rows(path.join(proj, "docs", ".agent", ".ledger.jsonl")).map((r) => r.task), ["from-wt", "from-main"]);
+  assert.equal(fs.existsSync(path.join(wt, "docs")), false);
+}));
+
 test("dispatch-log post-tool: isolation worktree -> dispatch row records the worktree created during the call (path, branch, base); older and claimed ones excluded", () => withHome((h) => {
   const proj = path.join(h.home, "wproj");
   fs.mkdirSync(path.join(proj, "docs", ".agent"), { recursive: true });

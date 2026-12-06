@@ -200,7 +200,7 @@ test("notes-stop: linked worktree (.git is a file): gate status reads the common
   git(main, "init", "-q");
   git(main, "commit", "-q", "--allow-empty", "-m", "init");
   git(main, "worktree", "add", "-q", wt, "-b", "wt");
-  fs.mkdirSync(path.join(wt, "docs", ".agent", "hidden-note"), { recursive: true }); // the notes tree: the gate check runs only where it exists
+  fs.mkdirSync(path.join(main, "docs", ".agent", "hidden-note"), { recursive: true }); // the notes tree, in the main checkout: the worktree reads its corpus (P2b); the gate check runs only where it exists
   const gateOf = () => {
     const r = run(HOOK, [], { input: stopPayload(home, { cwd: wt }) });
     assert.equal(r.rc, 0, r.err);
@@ -216,6 +216,26 @@ test("notes-stop: linked worktree (.git is a file): gate status reads the common
   assert.match(fs.readFileSync(hookFile, "utf8"), /project-docs pre-commit/); // the installer wrote the same dir the status reads
   assert.doesNotMatch(gateOf(), /pre-commit/);
 }));
+
+// P2b: one shared .project-docs for every checkout of the repo; `owner: <name> [<checkout>]` names whose PM each line is (no checkout = the project root's).
+test("notes-stop: ownerOf per checkout from the shared .project-docs -- bare line = main checkout, relative and absolute checkout keys, an unnamed worktree has no identity", async () => {
+  const { ownerOf } = await import(pathToFileURL(HOOK).href);
+  withHome(({ home }) => {
+    const git = (cwd, ...args) => { const r = spawnSync("git", ["-C", cwd, "-c", "user.email=t@example.com", "-c", "user.name=t", ...args], { encoding: "utf8" }); assert.equal(r.status, 0, r.stderr); };
+    const main = path.join(home, "main");
+    fs.mkdirSync(path.join(main, "docs", ".agent"), { recursive: true });
+    git(main, "init", "-q");
+    git(main, "commit", "-q", "--allow-empty", "-m", "init");
+    for (const w of ["wt-ui", "wt-api", "wt-none"]) git(main, "worktree", "add", "-q", path.join(home, w), "-b", w);
+    fs.mkdirSync(path.join(home, "wt-ui", "src"));
+    fs.writeFileSync(path.join(main, "docs", ".agent", ".project-docs"), `plan/ ui-pm\nowner: main-pm\nowner: ui-pm ../wt-ui # relative to the project root\nowner: api-pm ${path.join(home, "wt-api")}\n`);
+    assert.equal(ownerOf(main), "main-pm");
+    assert.equal(ownerOf(path.join(main, "docs", ".agent")), "main-pm"); // the corpus's own dir belongs to the main checkout
+    assert.equal(ownerOf(path.join(home, "wt-ui", "src")), "ui-pm");
+    assert.equal(ownerOf(path.join(home, "wt-api")), "api-pm");
+    assert.equal(ownerOf(path.join(home, "wt-none")), undefined);
+  });
+});
 
 test("notes-stop: parseAreas / areaOwner -- longest prefix, comments, docs/ prefix, empty file owns nothing", async () => {
   const { parseAreas, areaOwner } = await import(pathToFileURL(HOOK).href);

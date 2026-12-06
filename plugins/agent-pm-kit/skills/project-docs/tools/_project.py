@@ -244,22 +244,42 @@ def _private_repo(directory: Path) -> bool:
     return directory.name == PRIVATE and directory.parent.name == "docs"
 
 
-def _find_root(markers: tuple[str, ...], bound: Path | None = None) -> Path | None:
-    """Nearest dir at or above cwd holding one of markers; bound: stop after it (inclusive), None = whole chain. Dirs at or below the topmost docs/.agent are the corpus: never candidates."""
-    chain = [Path.cwd(), *Path.cwd().parents]
+def _find_root(markers: tuple[str, ...], bound: Path | None, start: Path) -> Path | None:
+    """Nearest dir at or above start holding one of markers; bound: stop after it (inclusive), None = whole chain. Dirs at or below the topmost docs/.agent are the corpus: never candidates."""
+    chain = [start, *start.parents]
     dirs = chain[max((i for i, d in enumerate(chain) if _private_repo(d)), default=-1) + 1:]
     scope = dirs if bound is None else dirs[: dirs.index(bound) + 1]
     return next((d for d in scope if any((d / m).exists() for m in markers)), None)
 
 
-def repo_root() -> Path:
+def main_checkout(checkout: Path) -> Path:
+    """The main worktree of the linked worktree at checkout (its .git file names <main>/.git/worktrees/<n>); else checkout itself.
+    Itself: a main checkout, a submodule (gitdir .git/modules/x), a worktree of a bare repo or of a submodule (no main checkout above the common dir), an unreadable gitdir. Twin: paths.mjs mainCheckout."""
+    if not (checkout / ".git").is_file():
+        return checkout
+    common = _common_dir(canon_path(checkout))
+    return Path(_parent(common)) if common is not None and common.endswith("/.git") else checkout
+
+
+def project_root(cwd: Path | None = None) -> Path | None:
+    """The project root of cwd (default: the process cwd); None when no marker is above it. Twin: paths.mjs projectRoot.
+    The corpus belongs to the repo, not the checkout: a linked worktree resolves in its main checkout (cwd mapped to the same relative dir there).
+    A worktree's own docs/.agent is never read: refused (SystemExit), its contents belong in the main checkout's corpus."""
+    cwd = Path(cwd).absolute() if cwd is not None else Path.cwd()
     corpus, repo, project = ROOT_MARKERS
-    git = _find_root((repo,))  # the nearest .git that is not the corpus's own
-    root = _find_root((corpus,), bound=git)  # bounded by the repo; the whole chain with none
-    if root is None:
-        root = git
-    if root is None:
-        root = _find_root((project,))
+    git = _find_root((repo,), None, cwd)  # the nearest .git that is not the corpus's own
+    start = cwd
+    if git is not None and (main := main_checkout(git)) != git:
+        if stray := _find_root((corpus,), git, cwd):
+            raise SystemExit(f"{stray / 'docs' / PRIVATE} is in a linked worktree: the corpus belongs to the repo and is read from the main checkout {main / 'docs' / PRIVATE}."
+                             " Move what it holds there, then delete it.")
+        start, git = main / cwd.relative_to(git), main
+    return _find_root((corpus,), git, start) or git or _find_root((project,), None, cwd)  # corpus bounded by the repo; the whole chain with none
+
+
+def repo_root() -> Path:
+    """project_root of the process cwd; SystemExit when there is none."""
+    root = project_root()
     if root is None:
         raise SystemExit(
             "no project root above the working directory: looked for "
@@ -688,8 +708,10 @@ def _declared_code_root(project) -> str | None:
 
 
 def code_root(project: Path, flag: str | None) -> Path:
-    """The code checkout the docs cite: `flag` (--code-root), else docs/.agent/.code-root, else the project. An absolute entry replaces project, as pathlib joins do."""
-    entry = flag if flag is not None else _declared_code_root(project)
+    """The code checkout the docs cite: `flag` (--code-root, relative to cwd like any CLI path: `--code-root .` in a worktree = that worktree), else docs/.agent/.code-root (relative to the project), else the project."""
+    if flag is not None:
+        return Path(flag).absolute()
+    entry = _declared_code_root(project)
     return project / entry if entry else project
 
 
