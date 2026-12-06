@@ -1,7 +1,7 @@
 #!/usr/bin/env python
-"""Per-dispatch token cost by phase, derived from the project ledger and the transcripts (no phase markers): one row per ledger `dispatch` row.
+"""Per-dispatch token cost by phase, derived from the ledger and transcripts (no phase markers).
 
-Phases (each = tokens of every response in the span, all token types, deduped as quota_lib.load_usage does, + its list-price $):
+One row per ledger `dispatch` row. Phases (each = tokens of every response in the span, all token types, deduped as quota_lib.load_usage does, + its list-price $):
   A  PM lookup: the PM transcript's main-thread responses from the dispatch's anchor to the dispatch tool_use (inclusive).
      Anchor = the PM transcript record of the newest ledger `msg` row (a recorded manager message, key <session 8>.<record uuid 8>) of the same session at or before the tool_use.
      Limit: one PM turn serving several requests cannot be split; dispatches with the same anchor each carry the whole span (`shared` = how many others share it): sums over A double count, medians do not.

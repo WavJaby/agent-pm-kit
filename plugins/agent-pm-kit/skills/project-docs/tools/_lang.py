@@ -11,6 +11,7 @@ A Java class therefore keys as `<identity>.Foo.method`, which reads twice as `Fo
 from __future__ import annotations
 
 import functools
+import importlib
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -62,10 +63,9 @@ class Cut:
 
 
 class Backend:
-    """What one language owes the core. Subclass per language; register in `BACKENDS`."""
+    """What one language owes the core. Subclass per language; register in `_LANGUAGES`."""
 
     name: str
-    source_suffixes: tuple[str, ...]
     # A trailing `Key: value` block at the end of a doc that belongs to *another* tool and a note must not swallow (Python: the `Reads:`/`Default:` lines `tool_inventory.py` reads). None when the language has no such convention.
     declared: re.Pattern[str] | None = None
 
@@ -104,27 +104,54 @@ def indent_of(line: str) -> str:
     return line[: len(line) - len(line.lstrip())]
 
 
+# One row per language: (module, class, suffixes), in registration order -- the order `default_package` is consulted in.
+# Listing suffixes imports no grammar, so a missing parser never hides a source file from the core.
+_LANGUAGES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    ("_lang_python", "PythonBackend", (".py",)),
+    ("_lang_java", "JavaBackend", (".java",)),
+    ("_lang_rust", "RustBackend", (".rs",)),
+)
+_UNAVAILABLE: dict[str, str] = {}  # module -> why its grammar did not import
+
+
+@functools.cache
+def _load(module: str, cls: str) -> Backend | None:
+    """One backend, imported on first use; None (reason in `_UNAVAILABLE`) when its grammar does not import."""
+    try:
+        return getattr(importlib.import_module(module), cls)()
+    except ImportError as error:
+        _UNAVAILABLE[module] = str(error)
+        return None
+
+
+def _owner(path: Path) -> tuple[str, str] | None:
+    return next(((module, cls) for module, cls, suffixes in _LANGUAGES if path.suffix in suffixes), None)
+
+
 @functools.cache
 def backends() -> dict[str, Backend]:
-    """Every language, in registration order -- the order `default_package` is consulted in.
+    """Every language whose grammar imports, in registration order.
 
     Loaded on first call, not at import: each backend imports this module for the types above, so an import-time load would re-enter a half-initialised module the moment a backend is imported directly (a test, a debug script).
-    Adding a language is one line here plus one `_lang_<name>.py`.
+    Adding a language is one row in `_LANGUAGES` plus one `_lang_<name>.py`.
     """
-    from _lang_java import JavaBackend
-    from _lang_python import PythonBackend
-    from _lang_rust import RustBackend
-
-    return {b.name: b for b in (PythonBackend(), JavaBackend(), RustBackend())}
+    return {b.name: b for b in (_load(module, cls) for module, cls, _ in _LANGUAGES) if b is not None}
 
 
 def source_suffixes() -> tuple[str, ...]:
-    return tuple(s for b in backends().values() for s in b.source_suffixes)
+    return tuple(s for _, _, suffixes in _LANGUAGES for s in suffixes)
 
 
 def backend_for(path: Path) -> Backend | None:
-    """The backend owning a source file, by suffix; None for anything else."""
-    for b in backends().values():
-        if path.suffix in b.source_suffixes:
-            return b
-    return None
+    """The backend owning a source file, by suffix; None for anything else or when its grammar does not import. Imports only that grammar."""
+    owner = _owner(path)
+    return _load(*owner) if owner else None
+
+
+def grammar_problem(path: Path) -> str | None:
+    """Why the grammar owning `path` does not import; None when it does or no backend owns `path`."""
+    owner = _owner(path)
+    if owner is None:
+        return None
+    _load(*owner)
+    return _UNAVAILABLE.get(owner[0])

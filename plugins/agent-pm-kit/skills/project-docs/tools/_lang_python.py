@@ -257,7 +257,6 @@ def _body_lineno(lines: list[str], obj: _Obj) -> int | None:
 
 class PythonBackend(Backend):
     name = "python"
-    source_suffixes = (".py",)
     # The trailing `Key: value` block a runnable tool declares (see `tool_inventory.py`). A note must not run into it: they are two different tails of the same docstring, read by two tools.
     declared = re.compile(r"^[A-Z][A-Za-z]+:\s+\S")
 

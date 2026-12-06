@@ -24,7 +24,7 @@ The project's own documentation system (a docs site, an ADR folder, a wiki expor
 | HANDOFF item | Becomes | How |
 |---|---|---|
 | decision | plan or memory entry, `<date> [user]` | edit the plan section, or `memory/M<n>.md` |
-| manager request not yet acted on | open request | `rec` `msgs` list under the key of a post-adopt message (step 2), `at` = the node it concerns when one exists; asked before adopt: no key, carry it as `State: queued` on its item |
+| manager request not yet acted on | open request | `rec` `msgs` list under the key of a post-adopt message (step 2), no `at` (an open request has none; `at` needs `record`); asked before adopt: no key, carry it as `State: queued` on its item |
 | open question | `State: ask <question; options at X>` on the item | `rec` `state`; no fitting item -> `report/R<n>.md` |
 | action owed by the manager | `State: manager <action>` | `rec` `state` |
 | follow-up | an item in its subsystem's plan (`State: queued` / `ask`); no topic yet -> `report/R<n>.md` (kind from the path), `## R<n>` heading + `State:` | one item or file each |

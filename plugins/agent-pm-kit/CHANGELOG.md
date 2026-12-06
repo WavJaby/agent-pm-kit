@@ -14,6 +14,12 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 ### Fixed
 - project-docs `docs_state.py show` group git: a T3 delegate's worktree read `removable` while its worker ran, so the PM could remove it mid-run. T3 `delegate_task` returns before T3 adds the worktree, so the dispatch row recorded none (40 of 46 worktree-isolated rows). The dispatch row now records `since` (the call's start), and `show` reads a linked worktree born after a running worktree-isolated dispatch that recorded none began, and recorded by no dispatch row, as `in use` (rows without `since`: their `ts`).
 - Worker intake can run as written. `rules/worker.md` Intake names `uv run --quiet` and where the path comes from: the one-line `Intake command` that `session-note` puts in the Worker note (SessionStart) and in a native role agent's note (SubagentStart). delegation-orchestrator §4 gives a non-Claude worker's brief the same command. Before, the rule named neither a runner nor a path: plain `python` fails (tree_sitter_java missing) and a worker has no `$T`.
+- project-docs `_lang.py`: a missing tree-sitter grammar no longer aborts. `backend_for` imports only the grammar its suffix needs; a citation whose grammar is absent reports `grammar for .java does not import: <why>` instead of a traceback.
+- project-docs `docs_index.py` and `docs_drift.py`: the `! SUPERSEDED` marker is read in the form the texts prescribe (`! SUPERSEDED <date> by <id>`, bold spellings too); the head check flags `! UNKNOWN` (known bad).
+- project-docs `docs_state.py rec`: `at` without `record` is refused; an open request is recorded without `at`.
+- project-docs: retire a doc with `docs_move.py --archive`, never by hand: `rm` leaves inbound links dangling until the Stop drift block catches them.
+- project-docs: `docs_state.py show` is documented as the one write it makes (the removal of a finished `migration:` line), not as read-only.
+- delegation-orchestrator `dispatch_cost.py`: the module docstring's first line is 14 words (the tool-convention limit is 15).
 
 ## [0.1.19] - 2026-12-07
 
