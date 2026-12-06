@@ -101,7 +101,13 @@ def session_dirs(dirs, session):
     return [os.path.dirname(hit)] if hit else dirs
 
 
-def last_usage(path):
+def agent_path(path, agent):
+    """Own transcript of native subagent `agent` of the session whose transcript is path (Claude Code 2.1.337 layout: <dir>/<session>/subagents/agent-<id>.jsonl; hooks get the parent's transcript_path + agent_id)."""
+    return os.path.join(os.path.dirname(path), os.path.splitext(os.path.basename(path))[0], "subagents", f"agent-{agent}.jsonl")
+
+
+def last_usage(path, sidechain=False):
+    """Last assistant record with usage of the file's own thread: main-thread records, or with sidechain=True (a subagent's own file, every record isSidechain) the sidechain ones."""
     with open(path, "rb") as f:
         f.seek(max(0, os.path.getsize(path) - TAIL_BYTES))
         lines = f.read().decode("utf-8", "replace").splitlines()
@@ -112,7 +118,7 @@ def last_usage(path):
             o = json.loads(line)
         except Exception:
             continue
-        if o.get("type") == "assistant" and not o.get("isSidechain") and (o.get("message") or {}).get("usage"):
+        if o.get("type") == "assistant" and bool(o.get("isSidechain")) == sidechain and (o.get("message") or {}).get("usage"):
             return o
     return None
 
@@ -491,8 +497,8 @@ def extend(a, dirs, now):
     print(f"extension of {sid[:8]} set to {k}K: normal below it, the stop text from it; a compaction ends it; --extend off clears")
 
 
-def measure(path):
-    o = last_usage(path)
+def measure(path, sidechain=False):
+    o = last_usage(path, sidechain)
     if not o:
         return None
     u = o["message"]["usage"]
@@ -514,6 +520,7 @@ def main():
     ap.add_argument("--state", action="store_true", help="print the PM's parent / child / quota lines (see the description) instead of one session's report")
     ap.add_argument("--hours", type=float, default=12, help="--state: transcripts written within this many hours count (default 12)")
     ap.add_argument("--transcript", help="transcript path (a hook's transcript_path): sets --session from its stem and the project dir from it when the file exists; else the session is looked up in every project dir, so a session whose shell moved to another cwd is still found")
+    ap.add_argument("--agent", metavar="ID", help="one-session report of native subagent ID of the session (--session / --transcript = its parent, a hook's agent_id): its own transcript <session>/subagents/agent-<ID>.jsonl")
     ap.add_argument("--extend", metavar="K|off", help="manager's yes to more room: this PM session's band reads normal until K thousand tokens, then the stop text; off clears; prints one line (see the description)")
     a = ap.parse_args()
     if a.warn_tokens is None:
@@ -547,9 +554,13 @@ def main():
     path = session_path(dirs, a.session) if a.session else files[0]
     if not path:
         sys.exit(f"no transcript {a.session}.jsonl in {', '.join(dirs)}")
-    r = measure(path)
+    if a.agent:
+        path = agent_path(path, a.agent)
+        if not os.path.isfile(path):
+            sys.exit(f"no subagent transcript {path}")
+    r = measure(path, sidechain=bool(a.agent))
     if not r:
-        sys.exit(f"no main-thread usage in {path}")
+        sys.exit(f"no {'subagent' if a.agent else 'main-thread'} usage in {path}")
     r["compacts"] = compacts(path)
     r["verdict"] = "compact-now" if r["tokens"] >= a.warn_tokens else "ok"
     if a.json:

@@ -119,13 +119,18 @@ def merge(default, v):
     return {**default, **v} if isinstance(default, dict) else v
 
 
-def for_family(v, fam):
-    """Per-family value of a `default` + family-entries key (context.bands_k, worker.caps_k): the family's entry else `default`; a dict entry fills missing sub-keys from `default` (a user `{"haiku": {"impl": 500}}` keeps default's other caps). None = "off" (reminder disabled)."""
+def for_family(v, fam, runtime=None):
+    """Per-family value of a `default` + family-entries key (context.bands_k, worker.caps_k): the family's entry else `default`; a dict entry fills missing sub-keys from `default` (a user `{"haiku": {"impl": 500}}` keeps default's other caps). None = "off" (reminder disabled).
+    runtime (e.g. "native"): an entry `<fam>:<runtime>` goes first, its missing sub-keys from the family's value. Flat entry names, not a nested object: a dict key's values share one kind (kind())."""
     d = v.get("default")
     e = v.get(fam, d) if fam else d
-    if e == "off":
+    r = v.get(f"{fam}:{runtime}") if fam and runtime else None
+    if r == "off" or (r is None and e == "off"):
         return None
-    return {**d, **e} if isinstance(e, dict) and isinstance(d, dict) else e
+    base = {**d, **e} if isinstance(e, dict) and isinstance(d, dict) else e
+    if r is None:
+        return base
+    return {**(base if isinstance(base, dict) else d), **r} if isinstance(r, dict) and isinstance(d, dict) else r
 
 
 def get(skill, key):

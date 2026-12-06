@@ -94,12 +94,16 @@ export function activeTemps(now = nowS()) {
 export const FAMILIES = ["fable", "opus", "sonnet", "haiku"];
 export const family = (model) => FAMILIES.find((f) => String(model ?? "").toLowerCase().includes(f)) ?? null;
 
-/** Per-family value of a `default` + family-entries key = _config.for_family: family entry else `default`, a dict entry's missing sub-keys from `default`; null = "off". */
-export function forFamily(v, fam) {
+/** Per-family value of a `default` + family-entries key = _config.for_family: family entry else `default`, a dict entry's missing sub-keys from `default`; null = "off".
+ *  runtime (e.g. "native"): an entry `<fam>:<runtime>` goes first, its missing sub-keys from the family's value. */
+export function forFamily(v, fam, runtime) {
   const d = v.default;
   const e = fam && fam in v ? v[fam] : d;
-  if (e === "off") return null;
-  return isDict(e) && isDict(d) ? { ...d, ...e } : e;
+  const r = fam && runtime ? v[`${fam}:${runtime}`] : undefined;
+  if (r === "off" || (r === undefined && e === "off")) return null;
+  const base = isDict(e) && isDict(d) ? { ...d, ...e } : e;
+  if (r === undefined) return base;
+  return isDict(r) && isDict(d) ? { ...(isDict(base) ? base : d), ...r } : r;
 }
 
 /** [[key, value, default]] of the effective values that differ from the shipped ones. */

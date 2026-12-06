@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { diff, line, summarize } from "../hooks/pace.mjs";
+import { diff, line, summarize, wrapNote } from "../hooks/pace.mjs";
 import { SID, hook, withHome } from "./harness.mjs";
 
 // context_usage.py --state parent line (its format: parent <sid> ctx <N>K (written <age> ago) band: <rule>) and quota_status.py account lines (<acct key, 12 hex, or ?> [optional [name, t3_provider] label] <mode> ... used5 N used7 N; indented "forecast <5h|7d> <state>: <text>" line).
@@ -236,3 +236,55 @@ test("summarize: numbers come from after `policy <p>:`, never from the reason th
   assert.deepEqual([a.aaaa00000001.use, a.aaaa00000001.ratio], ["5h 100% 7d 70%", "0.58"]);
   assert.deepEqual([a.bbbb00000002.use, a.bbbb00000002.ratio, a.bbbb00000002.ahead], ["5h 22% 7d 90%", "0.80", "+34.5"]);
 });
+
+// Worker wrap-up. Fixture caps: wrapNote takes them as arguments; the hook runs read the shipped worker.caps_k (haiku 200, haiku:native 150) and wrap_up_pct 70.
+test("wrapNote: silent below pct; WRAP once at pct of the cap; CAP once at the cap; a jump says CAP only; no cap -> silent", () => {
+  assert.deepEqual(wrapNote(104_999, 150, 70, "claude-haiku-5-5", 0), { said: 0, text: "" });
+  const w = wrapNote(105_000, 150, 70, "claude-haiku-5-5", 0);
+  assert.equal(w.said, 1);
+  assert.match(w.text, /^Context 105K, past 70 % of your 150K soft cap \(claude-haiku-5-5, implementation cap; .*\): start wrapping up/);
+  assert.deepEqual(wrapNote(140_000, 150, 70, "claude-haiku-5-5", 1), { said: 1, text: "" });
+  const c = wrapNote(150_000, 150, 70, "claude-haiku-5-5", 1);
+  assert.equal(c.said, 2);
+  assert.match(c.text, /^Context 150K reached your 150K soft cap .*At the cap \(rules section Worker\): commit, write the state note \(done \/ next \/ traps\) at the path the brief names, and stop; do not run the definition of done\.$/);
+  assert.deepEqual(wrapNote(400_000, 150, 70, "m", 2), { said: 2, text: "" });
+  assert.equal(wrapNote(400_000, 150, 70, "m", 0).said, 2);
+  assert.deepEqual(wrapNote(400_000, undefined, 70, "m", 0), { said: 0, text: "" });
+});
+
+const usage = (tokens, extra = {}) => JSON.stringify({ type: "assistant", ...extra, message: { model: "claude-haiku-5-5", stop_reason: "tool_use", usage: { input_tokens: 1000, cache_read_input_tokens: tokens - 1000, cache_creation_input_tokens: 0 } } });
+const brief = (role) => JSON.stringify({ type: "user", message: { content: `Act as the implementation sub-agent for this task.\n\nRole: ${role}\nTask: t` } });
+const wrapCtx = (r) => (r.out ? JSON.parse(r.out).hookSpecificOutput.additionalContext : "");
+
+test("pace hook, worker: a native pm-kit agent reads its own transcript against haiku:native 150K; once per check interval; other subagents and researchers get nothing", () => withHome(({ home, state, run, write }) => {
+  write("p/t.jsonl", usage(10_000) + "\n");
+  write("p/t/subagents/agent-a1.jsonl", usage(160_000, { isSidechain: true, agentId: "a1" }) + "\n");
+  const input = { session_id: SID, cwd: home, transcript_path: path.join(home, "p", "t.jsonl"), hook_event_name: "PostToolUse", agent_id: "a1", agent_type: "agent-pm-kit:implementer" };
+  const r = run(hook("pace.mjs"), ["tool"], { input });
+  assert.equal(r.rc, 0, r.err);
+  assert.match(wrapCtx(r), /^\[automatic sticky note · hook:pace · for the Worker · not a message from the Manager\]\nContext 160K reached your 150K soft cap \(claude-haiku-5-5, /);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(state, "cache", "pace", `worker-${SID}.a1.json`), "utf8")).said, 2);
+  assert.equal(run(hook("pace.mjs"), ["tool"], { input }).out, ""); // inside pace.check_s
+  for (const agent_type of ["Explore", "agent-pm-kit:researcher"]) {
+    assert.equal(run(hook("pace.mjs"), ["tool"], { input: { ...input, agent_id: "a2", agent_type } }).out, "");
+  }
+  assert.equal(fs.existsSync(path.join(state, "cache", "pace", `worker-${SID}.a2.json`)), false);
+  assert.equal(run(hook("pace.mjs"), ["prompt"], { input: { ...input, agent_id: "a3" } }).out, ""); // prompt mode: no worker check
+  const gone = run(hook("pace.mjs"), ["tool"], { input: { ...input, agent_id: "a4" } }); // no own transcript: unreadable -> silent, measured time kept, no error row
+  assert.deepEqual([gone.rc, gone.out], [0, ""]);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(state, "cache", "pace", `worker-${SID}.a4.json`), "utf8")).said, 0);
+  assert.equal(fs.existsSync(path.join(state, "hook-errors.log")), false);
+}));
+
+test("pace hook, worker: a delegated session reads its own transcript against the haiku entry (200K): WRAP at 70 %; a researcher brief is silent; the PM gets no worker text", () => withHome(({ home, state, run, write }) => {
+  const t = write("p/w.jsonl", [brief("implementer"), usage(150_000)].join("\n") + "\n");
+  const input = { session_id: SID, cwd: home, transcript_path: t, hook_event_name: "PostToolUse" };
+  const r = run(hook("pace.mjs"), ["tool"], { input, extraEnv: { T3CODE_THREAD_ID: "thread:delegated-task:x" } });
+  assert.equal(r.rc, 0, r.err);
+  assert.match(wrapCtx(r), /\nContext 150K, past 70 % of your 200K soft cap \(claude-haiku-5-5, .*\): start wrapping up/);
+  const res = write("p/r.jsonl", [brief("researcher"), usage(500_000)].join("\n") + "\n");
+  assert.equal(run(hook("pace.mjs"), ["tool"], { input: { ...input, session_id: SID.replace(/.$/, "1"), transcript_path: res } }).out, "");
+  const pm = write("p/pm.jsonl", [JSON.stringify({ type: "user", message: { content: "hello" } }), usage(500_000)].join("\n") + "\n");
+  assert.equal(run(hook("pace.mjs"), ["tool"], { input: { ...input, session_id: SID.replace(/.$/, "2"), transcript_path: pm } }).out, "");
+  assert.equal(fs.existsSync(path.join(state, "cache", "pace", `worker-${SID.replace(/.$/, "2")}.json`)), false);
+}));

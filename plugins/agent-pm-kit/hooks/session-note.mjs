@@ -45,24 +45,24 @@ export function agentNote(cwd, root = ROOT) {
   const mds = projectMds(cwd);
   const project = mds.length ? `Project instructions, not loaded for you: read first, before anything else (they name the definition of done): ${mds.join(", ")}.` : "";
   let caps = "";
-  try { caps = capLine(""); } catch (e) { hookError("session-note:config", e); }
+  try { caps = capLine("", "native"); } catch (e) { hookError("session-note:config", e); }
   return [head, project, caps, "Worker rules (rules/worker.md + the rule modules that bind workers):", workerRules(root, (n) => moduleOn(n))].filter(Boolean).join("\n");
 }
 
-/** Worker context caps, one line (worker.caps_k via forFamily, worker.wrap_up_pct). model = SessionStart payload model; a known family gets its own row.
+/** Worker context caps, one line (worker.caps_k via forFamily, worker.wrap_up_pct). model = SessionStart payload model; a known family gets its own row. runtime "native" = a native Agent role agent (its `<family>:native` entries).
  *  No model (startup, resume: the payload has none) or an unknown one: every family's row, the worker takes its own. "" when the caps are off (for the family, or for every family). */
-export function capLine(model) {
+export function capLine(model, runtime) {
   const c = effective("delegation-orchestrator");
   const pct = `start wrapping up at ${c["worker.wrap_up_pct"]} % of it`;
   const capOf = (caps, sub) => (typeof caps[sub] === "number" ? `${caps[sub]}k` : "unset");
   const fam = family(model);
   if (fam) {
-    const caps = forFamily(c["worker.caps_k"], fam);
+    const caps = forFamily(c["worker.caps_k"], fam, runtime);
     if (!caps) return "";
     return `Context cap, soft (rules section Worker) (this session runs ${model}): ${pct}. Implementation: ${capOf(caps, "impl")}; ` +
       `one concept replaced across many files: ${capOf(caps, "one_concept")}; tooling or refactor: ${capOf(caps, "tooling")}; read-only research: none.`;
   }
-  const rows = FAMILIES.map((f) => [f, forFamily(c["worker.caps_k"], f)]);
+  const rows = FAMILIES.map((f) => [f, forFamily(c["worker.caps_k"], f, runtime)]);
   if (rows.every(([, caps]) => !caps)) return "";
   const row = (caps) => (caps ? ["impl", "one_concept", "tooling"].map((sub) => capOf(caps, sub)).join(" / ") : "off");
   return `Context cap, soft (rules section Worker) (model not known here: take your family's row): ${pct}. ` +
