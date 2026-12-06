@@ -1,5 +1,7 @@
 #!/usr/bin/env python
-"""Personal memory store <state>/personal/ (rule personal-memory.md): validate entries, generate the index, import an entry, report the bound.
+"""Personal memory store: validate entries, generate the index, import an entry, report the bound.
+
+Store: <state>/personal/ (rule personal-memory.md).
 
 Store: entries/<slug>.md, one fact each, frontmatter name (= slug = file name), description (one line), type (user | feedback | tool | reference); feedback and tool bodies hold `Why:` and `How to apply:`.
 index/INDEX.md is generated only here: one line per entry `<slug> [type] -- description`, sorted by slug; never edited by hand.
