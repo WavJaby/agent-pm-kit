@@ -1202,7 +1202,7 @@ class RulesDir(unittest.TestCase):
 
 MODS_ID = "0.1.19_rules_modules"
 ALL_MODS = ["language", "reply-shape", "source-tags", "writing", "line-breaks", "commits", "efficiency"]  # rules/modules.json, manifest order (literal: the expectation, not a read of the code under test)
-CORE = ["decision-gate", "execution", "git", "roles", "worker"]
+CORE = ["decision-gate", "execution", "git", "personal-memory", "roles", "worker"]
 OLD_SET = CORE + ["reporting", "writing"]  # the rule files of 0.1.18 and earlier
 
 
@@ -1278,7 +1278,7 @@ class RulesModules(unittest.TestCase):
     def test_merge_maps_picked_files_to_modules_and_installs_the_whole_core(self):
         self.record({"version": "0.1.18", "rules_sha": "y" * 64, "choice": "merge", "rules": ["worker", "git", "reporting"]})
         text = "\n".join(self.mig("plan", MODS_ID)[1][0]["lines"])
-        self.assertIn("core rules install whole: also loads decision-gate, execution, roles", text)
+        self.assertIn("core rules install whole: also loads decision-gate, execution, personal-memory, roles", text)
         self.assertEqual(self.mig("apply", MODS_ID)[0], 0)
         rec = self.record()
         mods = ["language", "reply-shape", "source-tags", "commits"]

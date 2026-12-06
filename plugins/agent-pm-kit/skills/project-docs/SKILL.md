@@ -26,7 +26,7 @@ Boundary tests, in order -- the first that answers decides:
 - Work not going to happen now? -> an id'd item in its subsystem's plan (`State: queued` accepted, `ask <do it?>` not yet); no topic yet -> `report/` as a short-lived inbox, moved to its topic once known, `archive/report/` once closed.
 - Constrains how any future turn works? -> the project's `CLAUDE.md`.
 
-Recall a memory tool injects (claude-mem, the harness auto-memory, any session-start summary of past work) is `history`-tier: it has no retraction, so it may hold a claim `docs/` already retired. On a conflict `docs/` wins; a recalled fact worth keeping is written to its home above.
+Recall a memory tool injects (claude-mem, platform memory, any session-start summary of past work) is `history`-tier: it has no retraction, so it may hold a claim `docs/` already retired. On a conflict `docs/` wins; a recalled fact worth keeping is written to its home above.
 
 A superseded claim is retired inline, at the claim -- never only in frontmatter. [references/memory.md](references/memory.md): what each of `memory/M<n>.md` / `report/R<n>.md` / `plan/<topic>/` holds, when one `memory/` entry bundles more than one fact, the `! RETRACTED` / `! UNKNOWN` markers.
 
