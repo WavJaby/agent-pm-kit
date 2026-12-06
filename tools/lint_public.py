@@ -167,6 +167,9 @@ def selftest():
         for mod in os.listdir(LIB):  # _project imports its siblings (_lang and the backends it loads)
             if mod.endswith(".py"):
                 shutil.copy(os.path.join(LIB, mod), os.path.join(lib, mod))
+        paths = os.path.join(repo, os.path.relpath(LIB, ROOT), "..", "..", "delegation-orchestrator", "scripts")  # _project imports the plugin's one lock implementation from there
+        os.makedirs(paths)
+        shutil.copy(os.path.join(LIB, "..", "..", "delegation-orchestrator", "scripts", "_paths.py"), os.path.join(paths, "_paths.py"))
         git_in(repo, "init", "-q")
         target = os.path.join(repo, *name.split("/"))
         os.makedirs(os.path.dirname(target), exist_ok=True)

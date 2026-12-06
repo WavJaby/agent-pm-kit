@@ -17,7 +17,7 @@ test("notes-stop: a stale index block is never rewritten; once seeded, a new one
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "notes-stop-")));
   try {
     const w = (rel, text) => { fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true }); fs.writeFileSync(path.join(root, rel), text); };
-    const stop = () => spawnSync(process.execPath, [HOOK], { input: JSON.stringify({ cwd: root, session_id: "s", hook_event_name: "Stop" }), encoding: "utf8", timeout: 240000 });
+    const stop = () => spawnSync(process.execPath, [HOOK], { input: JSON.stringify({ cwd: root, session_id: "s", hook_event_name: "Stop", agent_id: "w1" }), encoding: "utf8", timeout: 240000 });
     w("pyproject.toml", "[project]\nname = \"x\"\n"); // project root marker
     w("docs/.agent/.project-docs", ""); // opted in
     const marked = `---\nkind: plan\none_line: plans\n---\n# Plans\n\n${BEGIN}\n${END}\n`;
