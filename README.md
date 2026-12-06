@@ -10,13 +10,29 @@ Repository: https://github.com/WavJaby/agent-pm-kit. License: MIT (see LICENSE).
 - Node 22 or newer (hooks and the launcher).
 - Python 3.11 or newer and `uv` (tools are PEP 723 scripts run through `uv run`).
 - git. On Windows, Git for Windows: its `sh` runs the pre-commit gate.
+- Optional, a project whose code lives in WSL: `wsl.exe` on the host, `git` and `sh` inside the distro (see Using project-docs in a project).
 
 ## Install
 
 1. `claude plugin marketplace add WavJaby/agent-pm-kit`
 2. `claude plugin install agent-pm-kit@agent-pm-kit`
 3. Start a new Claude Code session; the hooks and the launcher start with it.
-4. Run `/agent-pm-kit:setup`. It backs up CLAUDE.md and settings.json, compares the plugin's rules with your CLAUDE.md, links the ones you choose as `<config dir>/rules/agent-pm-kit` (a junction on Windows) without writing CLAUDE.md, merges the statusline snippet, and offers the scheduled jobs (quota sampler, keep-alive). If the Antigravity CLI (`agy`) is installed, it also asks whether the sampler should record Antigravity quota by running the official `agy -p /usage` every 5 minutes (0 tokens; never touches its sign-in); off unless you say yes.
+4. Run `/agent-pm-kit:setup`. Nothing is written without your yes. In order, it:
+   1. checks node, uv, claude and git, and stops naming the install page of a missing one;
+   2. backs up CLAUDE.md and settings.json to `~/.agent-pm-kit/backup/<time>/` (undo: `setup.py restore <dir>`), then lists pending migrations from an older pm-kit install for you to approve;
+   3. compares the plugin's rules with your CLAUDE.md, section by section (new / same / differs / imported), and marks contradicting sections;
+   4. links the rules you choose as `<config dir>/rules/agent-pm-kit` (a junction on Windows): all of them, a per-file pick, or none; CLAUDE.md is never written;
+   5. merges the settings snippets: deny rules for git commands that skip hooks or signing, empty commit/PR attribution, allow rules for the config tool; a conflicting value is shown with your current one and replaced only on your pick;
+   6. with several Claude config dirs (one per account), offers to share CLAUDE.md, settings.json, plugins, skills, agents and commands from one primary dir (hard links and junctions; login state is never linked);
+   7. offers the scheduled jobs (quota sampler, keep-alive for T3 Code), the platform icon download, the status line, and, when the Antigravity CLI (`agy`) is installed, recording Antigravity quota by running the official `agy -p /usage` every 5 minutes (0 tokens; never touches its sign-in);
+   8. summarises what changed, the backup dirs and how project-docs starts (below);
+   9. optionally runs every selftest and prepares a redacted install report (see OS status).
+
+## Using project-docs in a project
+
+project-docs runs only in a project that opted in (marker `docs/.agent/.project-docs`). In a git project with no `docs/.agent/`, or one whose `docs/.agent/*.md` has no marker, it offers itself to the PM once per project. On your yes the PM runs `docs_state.py init`, plus `--gate` if you also want the pre-commit gate: it creates `docs/.agent/` as its own local git repo (no remote), adds `/docs/.agent/` to the project `.gitignore`, writes the marker and starts the ledger. It writes nothing when it refuses (a pre-0.1.18 layout: run migration `0.1.18_docs_private` first; a pre-commit the gate cannot join), and a second run changes nothing. Deleting the marker opts out; `git_hooks.py --init` adds the gate later.
+
+Code in WSL or in a second repo: keep the project (docs and notes) on the host and name the checkout the docs cite in `docs/.agent/.code-root`, first non-`#` line, absolute or relative to the project root (one-off: `--code-root DIR`). Citations, landing checks and project state then read that checkout; hidden notes for its files are filed under `@code/<path>` (a worktree of it counts, a clone does not). A code root on a `\\wsl.localhost\<distro>\` (or `\\wsl$\<distro>\`) share runs git inside that distro through one long-lived `wsl.exe` per process; it needs `wsl.exe` on the host and `git` and `sh` inside the distro. When `wsl.exe -d <distro> --exec git --version` fails, Windows git reads the share instead (slower; `docs_state.py show --json` names the runner in `git_runner`).
 
 ## Update
 
