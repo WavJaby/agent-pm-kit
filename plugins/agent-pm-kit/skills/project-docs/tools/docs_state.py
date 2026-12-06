@@ -25,7 +25,7 @@ rec: ONE call per turn, before the reply text, JSON on stdin, every key optional
   {"msgs":    {"<session8>.<record8>": null | [{"text": "<request, one line>", "at": "<node>", "record": "<decision line>"}]},
    "state":   {"<doc>#<section id>": "<State value> | null"},
    "commits": {"<doc>#<section id>" | "req:<n>": "<sha or unique prefix>"}}
-  msgs: null = a plain acknowledgement, recorded as such; a list = one `req` row per request (id = max in the ledger + 1). `at` alone: open request attached to that node.
+  msgs: null = a reply that decides nothing ("got it", "thanks"), recorded as such; a reply that approves or picks (an AskUserQuestion answer included) is a request with `at` + `record`; a list = one `req` row per request (id = max in the ledger + 1). `at` alone: open request attached to that node.
     `at` + `record`: appends `- <date> [user] <record> (req:<n>)` as the last line of that section, which closes the request in the same call (a doc citing `req:<n>` is what closes it).
     A key recorded before is refused (checked under the lock).
   state: replaces or inserts the `State:` line right under the heading (STATE_VALUES grammar); null deletes it.
@@ -164,7 +164,7 @@ def _validate(payload: object, g: Graph, code: Path) -> dict:
             plan["msgs"][key] = None
             continue
         if not isinstance(reqs, list) or not reqs:
-            errors.append(f"msgs {key}: null (acknowledgement) or a non-empty list of requests")
+            errors.append(f"msgs {key}: null (a reply that decides nothing) or a non-empty list of requests")
             continue
         planned = []
         for i, req in enumerate(reqs):

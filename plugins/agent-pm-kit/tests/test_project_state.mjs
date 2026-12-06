@@ -43,7 +43,9 @@ const KEY_HI = "de5340d9.6f77006c"; // user record `hi`, t3-stop-block-loop PM:3
 const KEY_AGAIN = "de5340d9.e04c58da"; // user record `再一則`, PM:395
 const KEY_STEER = "de5340d9.9c7f6e1d"; // attachment source_uuid of the steer `插話測試`, t3-steer-attachment PM:92 (the attachment's own uuid 98e2dbff is not the key)
 const KEY_IMAGE = "de5340d9.7d4b2ea5"; // image-only user record, t3-image-only PM:103
+const KEY_ANSWER = "de5340d9.48f44fcb"; // the answer record's own uuid, t3-option-answer PM:27234 (not the asking assistant record 0a64a56c)
 const LOOP = () => lines("messages", "t3-stop-block-loop.jsonl");
+const ANSWER = () => lines("messages", "t3-option-answer.jsonl");
 
 // Classification of every recorded kind (README Q8 stages 1-3, P0.md Message kinds, P0b.md Classifier consequences): [fixture dir, file, expected manager keys].
 const MANAGER = [
@@ -63,6 +65,8 @@ const MANAGER = [
   ["dispatch", "mid-turn-steer.jsonl", ["de5340d9.1633d459", "de5340d9.a91e7d0c", "de5340d9.69d9362b"]],
   // kind: Claude Code CLI typed prompt (`origin: {kind: "human"}`, M2 live run); the built-in `/plugin` envelope, its stdout and caveat are not
   ["messages", "cli-typed-origin-human.jsonl", ["de5340d9.052885e4"]],
+  // kind: answer to the PM's AskUserQuestion options (T3, toolUseResult {questions, answers}); the Bash tool_result before it is not
+  ["messages", "t3-option-answer.jsonl", [KEY_ANSWER]],
 ];
 for (const [d, file, expected, ids] of MANAGER) {
   test(`managerMessages: ${file} -> ${expected.join(", ")}`, () => withHome((h) => {
@@ -122,6 +126,41 @@ test("managerMessages: sinceTs keeps the messages at or after it; a record witho
   assert.deepEqual(managerMessages(bare.transcript), []);
 }));
 
+// --- AskUserQuestion answers (D9-follow-ups R29): manager input like a typed prompt
+test("managerMessages: an option answer's text = `<header>: <chosen label>`, keyed by its own record; the Bash tool_result alone is no message", () => withHome((h) => {
+  const p = project(h, ANSWER());
+  assert.deepEqual(managerMessages(p.transcript).map((m) => [m.key, m.text, m.ts]), [[KEY_ANSWER, "驗證環境: 這個帳號 + 新的空專案（建議）", "2026-12-06T11:06:24.419Z"]]);
+  const bash = project(h, ANSWER().slice(0, 2));
+  assert.deepEqual(managerMessages(bash.transcript), []);
+}));
+
+test("managerMessages: an answer counts only when it answers an AskUserQuestion tool_use with answers; declined, errored or a Bash result of the same shape do not", () => withHome((h) => {
+  const ask = (id, questions) => ({ type: "assistant", uuid: uuid("e0000000"), message: { content: [{ type: "tool_use", id, name: "AskUserQuestion", input: { questions } }] } });
+  const bash = (id) => ({ type: "assistant", uuid: uuid("e0000001"), message: { content: [{ type: "tool_use", id, name: "Bash", input: { command: "ls" } }] } });
+  const result = (rid, toolId, toolUseResult, extra = {}) => ({ type: "user", uuid: uuid(rid), timestamp: "2026-12-06T12:00:00.000Z", message: { role: "user", content: [{ type: "tool_result", tool_use_id: toolId, content: "x", ...extra }] }, toolUseResult });
+  const Q = [{ question: "Which targets?", header: "Targets", multiSelect: true, options: [{ label: "A" }, { label: "B" }] }, { question: "Name?", options: [{ label: "x" }] }];
+  const p = project(h, [
+    ask("toolu_a1", Q),
+    result("e1000001", "toolu_a1", { questions: Q, answers: { "Which targets?": ["A", "B"], "Name?": "typed text" }, annotations: { "Name?": { notes: "keep it short" } } }), // desktop multi-select array; "Other" text, no header
+    ask("toolu_a2", Q),
+    result("e1000002", "toolu_a2", "User declined to answer questions", { is_error: true }), // declined / error: no answers
+    ask("toolu_a3", Q),
+    result("e1000003", "toolu_a3", { questions: Q, answers: {} }), // nothing chosen
+    bash("toolu_b1"),
+    result("e1000004", "toolu_b1", { questions: Q, answers: { "Name?": "x" } }), // answer shape, but it answers a Bash call
+    result("e1000005", "toolu_never_asked", { questions: Q, answers: { "Name?": "x" } }), // no tool_use before it
+  ]);
+  assert.deepEqual(managerMessages(p.transcript).map((m) => [m.key, m.text]), [["de5340d9.e1000001", "Targets: A, B; Name?: typed text (notes: keep it short)"]]);
+}));
+
+test("stop + pending: an unrecorded option answer blocks with its key and text; recorded -> no block, pending empty", () => withHome((h) => {
+  const p = project(h, ANSWER());
+  assert.equal(JSON.parse(stop(h, p).out).reason.startsWith(`unrecorded manager messages: ${KEY_ANSWER} "驗證環境: 這個帳號 + 新的空專案（建議）". `), true);
+  assert.equal(pending(h, p, p.transcript).out, `${KEY_ANSWER}\n`);
+  const done = project(h, ANSWER(), { msgKeys: [KEY_ANSWER] });
+  assert.deepEqual([stop(h, done).out, pending(h, done, done.transcript).out], ["", ""]);
+}));
+
 test("constants: T3_HEADER = sender line | scheduled line; every built-in command is a bare name; MESSAGE_KEY shape", () => {
   assert.equal(T3_HEADER.test('[T3 Code: the agent in T3 thread "x" sent this message, not the user.]\nbody'), true);
   assert.equal(T3_HEADER.test('[T3 Code: scheduled task "x" sent this prompt, not the user typing in this chat.]\nbody'), true);
@@ -137,7 +176,7 @@ test("stop: two unrecorded messages -> block naming both keys, texts and the rec
   assert.equal(r.rc, 0);
   assert.deepEqual(JSON.parse(r.out), {
     decision: "block",
-    reason: `unrecorded manager messages: ${KEY_HI} "hi"; ${KEY_AGAIN} "再一則". Record them now with one docs_state.py rec call (stdin JSON, a key per message, null = plain acknowledgement): {"msgs": {"<key>": null | [{"text": "<request, one line>", "at": "<node>", "record": "<decision line>"}]}}`,
+    reason: `unrecorded manager messages: ${KEY_HI} "hi"; ${KEY_AGAIN} "再一則". Record them now with one docs_state.py rec call (stdin JSON, a key per message, null = only a reply that decides nothing; a reply that approves or picks, an option answer included, = at + record): {"msgs": {"<key>": null | [{"text": "<request, one line>", "at": "<node>", "record": "<decision line>"}]}}`,
   });
 }));
 
