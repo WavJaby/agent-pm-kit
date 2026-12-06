@@ -2,6 +2,14 @@
 
 Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a Changelog. `Action needed` lists what a user must do after updating; the session-start notice relays those items to the PM.
 
+## [Unreleased]
+
+### Added
+- Project memory (I8): a PM session start in a project with `docs/.agent` tells once per project when Claude Code auto-memory is on (any settings layer, project `.claude/settings{,.local}.json` included), the project's Claude store `<config>/projects/<key>/memory` holds files, or Codex memories are on for the project (user config, the project's `.codex/config.toml` winning while trusted); it names the setup step and acts on nothing (`lib/memory.mjs`, `<state>/memory-notice.json`). Setup step 7b + `setup.py memory status|list|off|delete|remove`: Codex per project (`[features] memories`, `[memories] use_memories`, `generate_memories` = false in the tracked `<repo>/.codex/config.toml`, plus the `[projects.'<repo>'] trust_level = "trusted"` entry each Codex home needs to load it; another trust_level is reported, never overwritten), Antigravity workspace rule `.agents/rules/agent-pm-kit-memory.md`, each asked, backed up, reverted by `memory remove`; Claude store files listed, deleted only after the PM moved their facts, on a yes. Claude switch not built yet: a project's `settings.local.json` does not reach its linked worktrees.
+
+### Changed
+- rules/decision-gate.md "Where a fact lives": Claude Code auto-memory is per project and seen by that platform only; it holds facts about the manager, never a project fact.
+
 ## [0.1.19] - 2026-12-07
 
 ### Added
