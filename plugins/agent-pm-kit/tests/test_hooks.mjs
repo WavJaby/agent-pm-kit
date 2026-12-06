@@ -103,6 +103,28 @@ test("session-note SubagentStart: a pm-kit worker agent gets worker.md + the wor
   for (const t of ["general-purpose", "Explore", "other-plugin:reviewer"]) assert.equal(start(t).out, "", t);
 }));
 
+test("session-note SubagentStart: project CLAUDE.md files of cwd and its ancestors named as read-first, outermost first; none -> no line", () => withHome(({ home, run, write }) => {
+  const line = (cwd) => {
+    const r = run(hook("session-note.mjs"), [], { input: { session_id: SID, transcript_path: path.join(home, "t.jsonl"), cwd, agent_id: "a1", agent_type: "agent-pm-kit:implementer", hook_event_name: "SubagentStart" } });
+    return JSON.parse(r.out).hookSpecificOutput.additionalContext.split("\n").find((l) => l.startsWith("Project instructions"));
+  };
+  // Files above the temp home are the machine's, not the fixture's: listed by a walk of their own (names literal, outermost first).
+  const above = [];
+  for (let d = path.dirname(home); ; d = path.dirname(d)) {
+    above.unshift(...["CLAUDE.md", path.join(".claude", "CLAUDE.md"), "CLAUDE.local.md"].map((f) => path.join(d, f)).filter((f) => fs.existsSync(f)));
+    if (path.dirname(d) === d) break;
+  }
+  const expect = (files) => (files.length ? `Project instructions, not loaded for you: read first, before anything else (they name the definition of done): ${files.join(", ")}.` : undefined);
+  const sub = path.join(home, "proj", "pkg");
+  fs.mkdirSync(sub, { recursive: true });
+  assert.equal(line(sub), expect(above));
+  write(".claude/CLAUDE.md", "user file: the worker rules replace it\n");
+  write("proj/CLAUDE.md", "p\n");
+  write("proj/.claude/CLAUDE.md", "p2\n");
+  write("proj/pkg/CLAUDE.local.md", "l\n");
+  assert.equal(line(sub), expect([...above, path.join(home, "proj", "CLAUDE.md"), path.join(home, "proj", ".claude", "CLAUDE.md"), path.join(sub, "CLAUDE.local.md")]));
+}));
+
 test("agents/: one worker agent per role, CLAUDE.md omitted, Skill + Agent denied, PowerShell denied for the roles that run no Windows-native work", () => {
   const dir = path.join(PLUGIN, "agents");
   // Literal expectation: the five roles of rules/worker.md and hooks/sticky.mjs ROLE_LINE; PowerShell kept where a role builds or runs apps.
