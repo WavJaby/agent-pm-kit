@@ -41,7 +41,7 @@ function nudge(state) {
   const what = !done.rules_sha ? "agent-pm-kit is installed but its setup has not run."
     : done.rules === "declined" ? `The rules shipped by agent-pm-kit changed in version ${version} since the Manager reviewed and declined them.`
     : `The rules shipped by agent-pm-kit changed in version ${version}.`;
-  return `${what} Tell the Manager once, in this turn's closing message: run \`/agent-pm-kit:setup\` to review the rules against their CLAUDE.md and import them (it backs up CLAUDE.md and settings.json first). Do not run setup yourself.`;
+  return `${what} Tell the Manager once, in this turn's closing message: run \`/agent-pm-kit:setup\` to review the rules against their CLAUDE.md and link the chosen ones into the config dir's rules/ (it backs up CLAUDE.md and settings.json first and never writes CLAUDE.md). Do not run setup yourself.`;
 }
 
 /** Action needed items since the version recorded at the last PM session start -> notice text, else "". Records the installed version either way; nothing recorded (first install) -> silent. */

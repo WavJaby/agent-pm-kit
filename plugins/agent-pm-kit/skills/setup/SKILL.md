@@ -1,12 +1,12 @@
 ---
 name: setup
-description: Interactive install step of agent-pm-kit. Checks prerequisites, backs up CLAUDE.md and settings.json, compares the plugin's rules with the user's CLAUDE.md and imports them on the user's choice, merges settings snippets, links the config dirs of several accounts on the user's choice, offers the scheduled jobs and the status line, and optionally files an install report. Run only when the user invokes /agent-pm-kit:setup.
+description: Interactive install step of agent-pm-kit. Checks prerequisites, backs up CLAUDE.md and settings.json, compares the plugin's rules with the user's CLAUDE.md and links them into the config dir's rules/ on the user's choice, merges settings snippets, links the config dirs of several accounts on the user's choice, offers the scheduled jobs and the status line, and optionally files an install report. Run only when the user invokes /agent-pm-kit:setup.
 disable-model-invocation: true
 ---
 
 # agent-pm-kit setup
 
-Every file change goes through the tool below (backs up first, changes only its marked block or the listed settings keys, idempotent). Talk to the user in the reply language the language hook names; none named: the language the user writes in. Ask with AskUserQuestion, one question per decision; never decide a choice the steps give to the user.
+Every file change goes through the tool below (backs up first, changes only its own `rules/agent-pm-kit` link or the listed settings keys, never writes CLAUDE.md, idempotent). Talk to the user in the reply language the language hook names; none named: the language the user writes in. Ask with AskUserQuestion, one question per decision; never decide a choice the steps give to the user.
 
 **Every step follows [references/update-protocol.md](references/update-protocol.md)**: existing content is the user's, reported with a proposed action; only the user's choice is written.
 
@@ -28,12 +28,12 @@ Run `T backup` (copies `CLAUDE.md` and `settings.json` into `~/.agent-pm-kit/bac
 
 ## 3. Compare the rules
 
-Run `T compare`. One row per section of the plugin's `rules/*.md`:
+Run `T compare`. It exits 1 naming migration `0.1.21_rules_dir` when CLAUDE.md still holds the retired `<!-- agent-pm-kit:begin -->` import block: run step 7's migrations item for it first, then rerun. One row per section of the plugin's `rules/*.md`:
 
 - `new`: none of its lines is in the user's CLAUDE.md.
 - `same`: every line already present.
 - `differs`: same heading or some lines present; the row carries `rule_text` and `user_text`. Classify `user_text`: origin (`older pm-kit` wording, or `user's own`) and relation -- **contradicting** (following one breaks the other, e.g. a required commit trailer the rule forbids) or **compatible** (other wording, subset, superset).
-- `imported`: listed in the import block (an older pm-kit choice when its rule set differs from this version's).
+- `imported`: loaded through `<config>/rules/agent-pm-kit` (an older pm-kit choice when its rule set differs from this version's).
 
 Show one table: rule file, section, status, origin, proposed action. Contradicting sections: both texts in full; compatible ones: one line on the difference. Also one row per `~/.agent-pm-kit/rules/*.md` that differs from the plugin's copy: origin (`user's own` / `older pm-kit`) and proposed action (`keep` / `replace`); ask per file.
 
@@ -41,11 +41,11 @@ Show one table: rule file, section, status, origin, proposed action. Contradicti
 
 Ask once, options ranked:
 
-1. **Import all**: one marked block of `@~/.agent-pm-kit/rules/<rule>.md` lines at the end of CLAUDE.md. Recommend it when no section contradicts.
-2. **Per-rule merge**: the user picks rule files (`roles, reporting, writing, git, decision-gate, execution, worker`); recommend leaving out each file with a contradicting section. Edit the user's own text only for a specific change they ask for.
-3. **Skip** (reviewed, not imported): CLAUDE.md untouched; recorded as `rules: "declined"`, so the session-start nudge returns only when a version ships different rules.
+1. **Import all**: `<config>/rules/agent-pm-kit` links to `~/.agent-pm-kit/rules/` (Claude Code loads every `.md` under `<config>/rules/`). Recommend it when no section contradicts.
+2. **Per-rule merge**: the user picks rule files (`roles, reporting, writing, git, decision-gate, execution, worker`); the link goes to `~/.agent-pm-kit/rules-merge/`, hard links of the picked files only. Recommend leaving out each file with a contradicting section. Edit the user's own text only for a specific change they ask for.
+3. **Skip** (reviewed, not imported): no link made or changed; recorded as `rules: "declined"`, so the session-start nudge returns only when a version ships different rules.
 
-Then run `T apply --choice import`, `T apply --choice merge --rules a,b`, or `T apply --choice skip`. Every choice copies the rules to `~/.agent-pm-kit/rules/` and records `~/.agent-pm-kit/setup.json` {version, rules_sha, choice, rules}; apply rewrites only the marked block. Apply overwrites every rules copy: a file the user chose to keep is copied aside before apply and back after. `T remove` deletes the block and reverts what step 5 changed in settings.json where the value is still the one setup wrote.
+Then run `T apply --choice import`, `T apply --choice merge --rules a,b`, or `T apply --choice skip`. Every choice copies the rules to `~/.agent-pm-kit/rules/` and records `~/.agent-pm-kit/setup.json` {version, rules_sha, choice, rules}. The link goes into this config dir and every dir of its config-links group (step 6 shares CLAUDE.md, not `rules/`); `linked` lists the links made or changed. `conflicts` (rc 1, nothing changed): `rules/agent-pm-kit` is a real dir or a link elsewhere, the user's own; show `path` and `status`, propose moving it aside, act only on the user's choice, then rerun. Apply overwrites every rules copy: a file the user chose to keep is copied aside before apply and back after, in place (a merge pick is a hard link of it). `T remove` deletes only its own link and reverts what step 5 changed in settings.json where the value is still the one setup wrote.
 
 ## 5. Settings snippets
 
@@ -75,7 +75,7 @@ Offer each separately; nothing is installed without a yes.
 
 ## 8. Summary
 
-Tell the user, short: what changed (CLAUDE.md block, settings keys, jobs, config links), the backup dirs and `T restore <dir>`, that imported rules load in the next session, and that the reply language is the plugin option `reply_language` (`/plugin` -> agent-pm-kit -> configure; a BCP-47 tag such as `en` or `zh-TW`; empty = no language hook). T3 answer `no`: also print the `Cannot:` items as in step 7.
+Tell the user, short: what changed (`rules/agent-pm-kit` links, settings keys, jobs, config links), the backup dirs and `T restore <dir>`, that linked rules load in the next session, and that the reply language is the plugin option `reply_language` (`/plugin` -> agent-pm-kit -> configure; a BCP-47 tag such as `en` or `zh-TW`; empty = no language hook). T3 answer `no`: also print the `Cannot:` items as in step 7.
 
 Also say: project-docs checks a `docs/` tree only in a project that opted in (`docs/.agent/.project-docs`); in a project with `docs/.agent/*.md` that has not, it offers the check to the PM once, and the manager decides. Setup asks nothing about it.
 
