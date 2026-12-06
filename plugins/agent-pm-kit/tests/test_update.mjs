@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { actionSince, cmpVersion } from "../lib/changelog.mjs";
-import { PLUGIN, startPayload, withHome } from "./harness.mjs";
+import { PLUGIN, joinMigrate, startPayload, withHome } from "./harness.mjs";
 
 const FIXTURE = `# Changelog
 
@@ -90,6 +90,7 @@ test("update notice: upgrade relays the skipped versions' items to the PM once, 
   const hookFile = fakePlugin(home, "plugin", "0.1.5", FIXTURE);
   const r = run(hookFile, [], { input: startPayload(home) });
   assert.equal(r.rc, 0, r.err);
+  joinMigrate(state, home, "0.1.5");
   const text = context(r.out);
   assert.ok(text.startsWith(HEADER), text);
   assert.ok(text.includes("agent-pm-kit is now 0.1.5 (was 0.1.3). Action needed for the Manager:"), text);
@@ -105,6 +106,7 @@ test("update notice: first install records the version and says nothing about ac
   const hookFile = fakePlugin(home, "plugin", "0.1.5", FIXTURE);
   const r = run(hookFile, [], { input: startPayload(home) });
   assert.equal(r.rc, 0, r.err);
+  joinMigrate(state, home, "0.1.5");
   assert.equal(context(r.out).includes("Action needed"), false, r.out);
   assert.equal(recordOf(state), "0.1.5");
 }));
@@ -112,7 +114,10 @@ test("update notice: first install records the version and says nothing about ac
 test("update notice: an install from before the record (setup.json only) relays the items after setup.json's version", () => withHome(({ home, state, run, write }) => {
   write(".agent-pm-kit/setup.json", JSON.stringify({ version: "0.1.4", rules: "declined" }));
   const hookFile = fakePlugin(home, "plugin", "0.1.5", FIXTURE);
-  const text = context(run(hookFile, [], { input: startPayload(home) }).out);
+  const r = run(hookFile, [], { input: startPayload(home) });
+  assert.equal(r.rc, 0, r.err);
+  joinMigrate(state, home, "0.1.5");
+  const text = context(r.out);
   assert.ok(text.includes("agent-pm-kit is now 0.1.5 (was 0.1.4)."), text);
   assert.ok(text.includes("- 0.1.5: Create an empty docs/.project-docs"), text);
   assert.ok(!text.includes("worker.cap_*"), text); // 0.1.4 = setup.json's version: not relayed
@@ -126,6 +131,8 @@ test("update notice: worker starts and script runs neither record the version no
   run(hookFile, [], { input: "{}" });
   assert.equal(recordOf(state), "0.1.3");
   const pm = run(hookFile, [], { input: startPayload(home) });
+  assert.equal(pm.rc, 0, pm.err);
+  joinMigrate(state, home, "0.1.5");
   assert.ok(context(pm.out).includes("- 0.1.5: Create an empty docs/.project-docs"), pm.out);
   assert.equal(recordOf(state), "0.1.5");
 }));
@@ -134,11 +141,15 @@ test("update notice: upgrade without action items, downgrade and a copy without 
   write(".agent-pm-kit/plugin-version", "0.1.4\n");
   const noItems = fakePlugin(home, "no-items", "0.1.5", NO_ACTION_0_1_5);
   const r1 = run(noItems, [], { input: startPayload(home) });
+  assert.equal(r1.rc, 0, r1.err);
+  joinMigrate(state, home, "0.1.5");
   assert.equal(context(r1.out).includes("Action needed"), false, r1.out);
   assert.equal(recordOf(state), "0.1.5");
 
   const down = fakePlugin(home, "down", "0.1.4", FIXTURE);
   const r2 = run(down, [], { input: startPayload(home) });
+  assert.equal(r2.rc, 0, r2.err);
+  joinMigrate(state, home, "0.1.4");
   assert.equal(context(r2.out).includes("Action needed"), false, r2.out);
   assert.equal(recordOf(state), "0.1.4");
 
@@ -146,6 +157,7 @@ test("update notice: upgrade without action items, downgrade and a copy without 
   const noChangelog = fakePlugin(home, "no-changelog", "0.1.5", null);
   const r3 = run(noChangelog, [], { input: startPayload(home) });
   assert.equal(r3.rc, 0, r3.err);
+  joinMigrate(state, home, "0.1.5");
   assert.equal(context(r3.out).includes("Action needed"), false, r3.out);
   assert.equal(recordOf(state), "0.1.5");
 }));

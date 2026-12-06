@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { PLUGIN, hook, startPayload, withHome } from "./harness.mjs";
+import { PLUGIN, hook, joinMigrate, startPayload, withHome } from "./harness.mjs";
 
 const SKILL = fs.readFileSync(path.join(PLUGIN, "skills", "quota-report", "SKILL.md"), "utf8");
 
@@ -44,7 +44,11 @@ test("quota-report skill: prints only the report path, the page in the reply_lan
   const [env, marker] = browserProbe(home);
   const [cmd, ...args] = skillArgv();
   for (const [lang, htmlLang] of [[null, "en"], ["", "en"], ["en", "en"], ["zh-TW", "zh-Hant-TW"]]) {
-    if (lang !== null) assert.equal(run(hook("bootstrap.mjs"), [], { input: startPayload(home), extraEnv: { CLAUDE_PLUGIN_OPTION_REPLY_LANGUAGE: lang } }).rc, 0); // null: no session yet, no options.json
+    if (lang !== null) { // null: no session yet, no options.json
+      const b = run(hook("bootstrap.mjs"), [], { input: startPayload(home), extraEnv: { CLAUDE_PLUGIN_OPTION_REPLY_LANGUAGE: lang } });
+      assert.equal(b.rc, 0, b.err);
+      joinMigrate(state, home);
+    }
     const r = exec(cmd, args, { extraEnv: env });
     assert.equal(r.rc, 0, r.err);
     const lines = r.out.trim().split(/\r?\n/);

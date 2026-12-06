@@ -7,7 +7,8 @@ import path from "node:path";
 import { test } from "node:test";
 import { NAME } from "../lib/paths.mjs";
 import { isBrief } from "../hooks/sticky.mjs";
-import { PLUGIN, SID, hook, rows, startPayload, stopPayload, withHome } from "./harness.mjs";
+import { migrationProject } from "../lib/migrations.mjs";
+import { PLUGIN, PLUGIN_VERSION, SID, hook, joinMigrate, rows, startPayload, stopPayload, withHome } from "./harness.mjs";
 
 const KEY = "7bc0261905eb"; // sha256("uuid-default")[:12], independent implementation (hashlib)
 
@@ -168,10 +169,22 @@ test("bootstrap: pointer + launcher written, unchanged bytes not rewritten, stal
   assert.deepEqual(fs.readdirSync(state).sort(), ["launch.mjs", "probe.json", "root"]); // no temp file left; "{}" is no SessionStart: no nudge marker
 }));
 
+test("joinMigrate: throws naming the file when no record, returns on a current record with the lock free, throws 'held' while the lock exists", () => withHome(({ home, state }) => {
+  fs.mkdirSync(state, { recursive: true });
+  const file = path.join(state, "migrations.json");
+  assert.throws(() => joinMigrate(state, home, PLUGIN_VERSION, 0), (e) => e.message.includes(file));
+  fs.writeFileSync(file, JSON.stringify({ projects: { [migrationProject(home)]: { checked: PLUGIN_VERSION, pending: [] } } }));
+  joinMigrate(state, home, PLUGIN_VERSION, 0);
+  fs.writeFileSync(file + ".lock", "");
+  assert.throws(() => joinMigrate(state, home, PLUGIN_VERSION, 0), /lock held/);
+}));
+
 test("bootstrap: SessionStart writes options.json {reply_language} from the hook env (validated); a non-SessionStart run leaves it", () => withHome(({ home, state, run }) => {
   const opts = path.join(state, "options.json");
   const read = () => JSON.parse(fs.readFileSync(opts, "utf8"));
-  run(hook("bootstrap.mjs"), [], { input: startPayload(home), extraEnv: { CLAUDE_PLUGIN_OPTION_REPLY_LANGUAGE: "zh-TW" } });
+  const r0 = run(hook("bootstrap.mjs"), [], { input: startPayload(home), extraEnv: { CLAUDE_PLUGIN_OPTION_REPLY_LANGUAGE: "zh-TW" } });
+  assert.equal(r0.rc, 0, r0.err);
+  joinMigrate(state, home);
   assert.deepEqual(read(), { reply_language: "zh-TW" });
   const old = new Date(2000, 0, 1);
   fs.utimesSync(opts, old, old);
@@ -192,6 +205,8 @@ test("bootstrap: a run without a SessionStart payload (script, schedule install)
   }
   assert.equal(fs.existsSync(path.join(state, "setup-nudged")), false);
   const r = run(hook("bootstrap.mjs"), [], { input: startPayload(home) });
+  assert.equal(r.rc, 0, r.err);
+  joinMigrate(state, home);
   assert.match(JSON.parse(r.out).hookSpecificOutput.additionalContext, /setup has not run/);
 }));
 
@@ -201,14 +216,14 @@ test("bootstrap: setup nudge once per version for the PM, silent once setup reco
     assert.equal(r.rc, 0, r.err);
     return r.out ? JSON.parse(r.out).hookSpecificOutput.additionalContext : "";
   };
-  const version = JSON.parse(fs.readFileSync(path.join(PLUGIN, ".claude-plugin", "plugin.json"), "utf8")).version;
   assert.equal(ctx(startPayload(home, "startup", { agent_id: "a1" })), ""); // a worker neither gets nor uses up the nudge
   assert.equal(ctx(startPayload(home), { CLAUDE_CODE_ENTRYPOINT: "sdk-cli" }), ""); // print-mode script
   const first = ctx(startPayload(home));
+  joinMigrate(state, home);
   assert.match(first, /^\[automatic sticky note · hook:bootstrap · for the PM/);
   assert.match(first, /setup has not run[\s\S]*\/agent-pm-kit:setup/);
   assert.equal(ctx(startPayload(home)), ""); // once per version
-  assert.equal(fs.readFileSync(path.join(state, "setup-nudged"), "utf8"), version);
+  assert.equal(fs.readFileSync(path.join(state, "setup-nudged"), "utf8"), PLUGIN_VERSION);
   // setup recorded other rules (an older version's) -> the next version nudges with the changed wording
   write(`.${NAME}/setup.json`, { version: "0.0.1", rules_sha: "0".repeat(64), choice: "import", rules: [], modules: [] }); // a record with a module set: no rules-modules migration pending
   fs.writeFileSync(path.join(state, "setup-nudged"), "0.0.1");
@@ -219,7 +234,7 @@ test("bootstrap: setup nudge once per version for the PM, silent once setup reco
   assert.match(ctx(startPayload(home)), /changed in version .* since the Manager reviewed and declined them/);
   // setup recorded exactly these rules: silent even for a version never nudged
   const sha = spawnSync(process.execPath, ["--input-type=module", "-e", `import { rulesSha } from ${JSON.stringify(new URL("../lib/rules.mjs", import.meta.url).href)}; console.log(rulesSha(${JSON.stringify(PLUGIN)}));`], { encoding: "utf8" }).stdout.trim();
-  write(`.${NAME}/setup.json`, { version, rules_sha: sha, choice: "skip", rules: "declined", modules: [] });
+  write(`.${NAME}/setup.json`, { version: PLUGIN_VERSION, rules_sha: sha, choice: "skip", rules: "declined", modules: [] });
   fs.rmSync(path.join(state, "setup-nudged"));
   assert.equal(ctx(startPayload(home)), "");
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(state, "probe.json"), "utf8")), { reply_language_env: "absent" });
