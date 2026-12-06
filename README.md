@@ -22,11 +22,27 @@ Repository: https://github.com/WavJaby/agent-pm-kit. License: MIT (see LICENSE).
    2. backs up CLAUDE.md and settings.json to `~/.agent-pm-kit/backup/<time>/` (undo: `setup.py restore <dir>`), then lists pending migrations from an older pm-kit install for you to approve;
    3. compares the plugin's rules (core and every rule module) with your CLAUDE.md, section by section (new / same / differs / imported), and marks contradicting sections;
    4. links the rules as `<config dir>/rules/agent-pm-kit` (a junction on Windows): the core rules whole, or none; then asks one yes/no question per opt-in rule module (personal preferences, listed in `rules/modules.json`; one set per person, shared by every platform). CLAUDE.md is never written. The same import or skip for Antigravity (when `~/.gemini` exists: one `~/.gemini/config/rules/agent-pm-kit-<rule>.md` per installed rule file, importing it by its absolute path under `~/.agent-pm-kit/rules/`) and Codex (each Codex home: `AGENTS.override.md` generated from your `AGENTS.md` + the rules; `AGENTS.md` is never written). pm-kit rule text already in your Codex `AGENTS.md` or Antigravity `GEMINI.md` is shown and removed only on your yes;
-   5. merges the settings snippets: deny rules for git commands that skip hooks or signing, empty commit/PR attribution, allow rules for the config tool; a conflicting value is shown with your current one and replaced only on your pick. Codex gets the same git deny list as `<codex home>/rules/agent-pm-kit.rules` on your yes;
+   5. merges the settings snippets: deny rules for git commands that skip hooks or signing, empty commit/PR attribution (only with module `commits`), allow rules for the config tool; a conflicting value is shown with your current one and replaced only on your pick. Codex gets the same git deny list as `<codex home>/rules/agent-pm-kit.rules` on your yes;
    6. with several Claude config dirs (one per account), offers to share CLAUDE.md, settings.json, plugins, skills, agents and commands from one primary dir (hard links and junctions; login state is never linked);
    7. offers the scheduled jobs (quota sampler, keep-alive for T3 Code), the platform icon download, the status line, and, when the Antigravity CLI (`agy`) is installed, recording Antigravity quota by running the official `agy -p /usage` every 5 minutes (0 tokens; never touches its sign-in);
    8. summarises what changed, the backup dirs and how project-docs starts (below);
    9. optionally runs every selftest and prepares a redacted install report (see OS status).
+
+## Rule modules
+
+The core rules (`rules/*.md`: roles, decision-gate, execution, git, worker) are the kit's contract and install whole. Personal preferences are opt-in modules, one file each in `rules/modules/`, listed in `rules/modules.json`. Setup asks one yes/no question per module; the set is one per person, installed on every platform. Default: on for a fresh install, unless compare found a contradicting section in your CLAUDE.md (then off, both texts shown); an existing install keeps its current set. Change it by rerunning `/agent-pm-kit:setup`.
+
+| Module | Holds | Binds |
+|---|---|---|
+| `language` | English for code, identifiers, comments, docs and all worker traffic; your replies stay in the `reply_language` plugin option. Off: lang-check stops checking workers, the session and language notes drop the English line. | PM + workers |
+| `reply-shape` | Replies open with the answer: numbered steps, at most 5 options, one concrete next action, no closers. | PM |
+| `source-tags` | Every heading of a reply or report tagged with its source (`[run]`, `[code]`, `[infer]`...); proposal items tagged `plan` / `new` / `replan`. | PM + workers |
+| `writing` | Information-dense prose; shorthand code comments and docstrings. | PM + workers |
+| `line-breaks` | Never hard-wrap prose: one line per subject in source and markdown. | PM + workers |
+| `commits` | Conventional Commits, no agent attribution trailer, task-named branches; the empty `attribution` settings snippet is merged only while this is on. | PM + workers |
+| `efficiency` | Grep before reading, batch independent tool calls, one filter per call, logs to files. | PM + workers |
+
+`setup.py --selftest` keeps the split honest: the manifest names exactly the files in `rules/modules/`, no core rule names a module (a module may be off), and every rule line lives in one file only.
 
 ## Using project-docs in a project
 

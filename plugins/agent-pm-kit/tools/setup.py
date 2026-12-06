@@ -1902,6 +1902,68 @@ def modules_selftest(ok, run):
             ok(want in str(r) and want in str(r2) and tree_snapshot(h) == before, f"broken manifest {want!r}: {r!r:.200}")
 
 
+def rule_tree_problems(root=RULES_DIR):
+    """-> problems of a shipped rules tree (root = rules/: core *.md, modules.json, modules/*.md); [] = sound. Three invariants:
+    manifest keys == modules/*.md stems (a stray file is never installed, an entry without file breaks setup);
+    no core file names a module (`name`, name.md, modules/name, or its H1 title, case-sensitive) -- core is always installed, a module may be off -> dangling reference;
+    every line with a letter or digit lives once across all files (one home per rule; a copy in core survives the module being off, a copy in two modules drifts). Lines of markup only (`|---|`) are exempt."""
+    probs = []
+    try:
+        with open(os.path.join(root, "modules.json"), encoding="utf-8") as f:
+            keys = set(json.load(f))
+    except (OSError, ValueError, TypeError) as e:
+        return [f"modules.json: {e}"]
+    stems = {os.path.splitext(os.path.basename(p))[0] for p in glob.glob(os.path.join(root, "modules", "*.md"))}
+    probs += [f"modules/{n}.md: no modules.json entry" for n in sorted(stems - keys)]
+    probs += [f"modules.json: {n}: no modules/{n}.md" for n in sorted(keys - stems)]
+    texts = {f"modules/{n}.md": read_text(os.path.join(root, "modules", f"{n}.md")) for n in sorted(stems)}
+    core = {os.path.basename(p): read_text(p) for p in rule_files(root)}
+    for n in sorted(stems):
+        title = next((ln[2:].strip() for ln in texts[f"modules/{n}.md"].splitlines() if ln.startswith("# ")), None)
+        ref = re.compile("|".join([re.escape(f"`{n}`"), rf"\b{re.escape(n)}\.md\b", rf"\bmodules/{re.escape(n)}\b"] + ([rf"\b{re.escape(title)}\b"] if title else [])))
+        for fname, text in core.items():
+            for i, ln in enumerate(text.splitlines(), 1):
+                if ref.search(ln):
+                    probs.append(f"{fname}:{i}: names module {n}")
+    seen = {}
+    for fname, text in {**core, **texts}.items():
+        for i, ln in enumerate(text.splitlines(), 1):
+            if re.search(r"[^\W_]", ln):
+                seen.setdefault(ln.strip(), []).append(f"{fname}:{i}")
+    probs += [f"line in {len(at)} places ({', '.join(at)}): {ln[:80]}" for ln, at in seen.items() if len(at) > 1]
+    return probs
+
+
+def rule_tree_selftest(ok):
+    """rule_tree_problems on the shipped tree (sound) and on one mutated copy per invariant; each mutation must yield exactly its own problem."""
+    ok(rule_tree_problems() == [], f"shipped rules tree: {rule_tree_problems()}")
+    mods = list(manifest(RULES_DIR))
+    first, last = mods[0], mods[-1]
+    line = next(ln for ln in read_text(module_file(first, RULES_DIR)).splitlines() if ln.startswith("- "))
+    title = read_text(module_file(last, RULES_DIR)).splitlines()[0][2:]
+    git_lines = len(read_text(os.path.join(RULES_DIR, "git.md")).splitlines())
+    first_at = read_text(module_file(first, RULES_DIR)).splitlines().index(line) + 1
+    mutations = {
+        "stray module file": (lambda r: write_bytes(os.path.join(r, "modules", "stray.md"), b"# Stray\n\n- stray rule\n"), ["modules/stray.md: no modules.json entry"]),
+        "entry without file": (lambda r: os.remove(os.path.join(r, "modules", f"{first}.md")), [f"modules.json: {first}: no modules/{first}.md"]),
+        "core names a module (backticks)": (lambda r: append(os.path.join(r, "git.md"), f"- see `{first}`\n"), [f"git.md:{git_lines + 1}: names module {first}"]),
+        "core names a module (title)": (lambda r: append(os.path.join(r, "git.md"), f"- see {title}\n"), [f"git.md:{git_lines + 1}: names module {last}"]),
+        "line in two files": (lambda r: append(os.path.join(r, "git.md"), line + "\n"), [f"line in 2 places (git.md:{git_lines + 1}, modules/{first}.md:{first_at}): {line[:80]}"]),
+    }
+    for what, (mutate, want) in mutations.items():
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as h:
+            r = os.path.join(h, "rules")
+            shutil.copytree(RULES_DIR, r)
+            mutate(r)
+            got = rule_tree_problems(r)
+            ok(got == want, f"rule tree guard {what!r}: {got} != {want}")
+
+
+def append(path, text):
+    with open(path, "a", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+
+
 def spec_sha(mod_root, mods):
     """The rules_sha contract written out on its own (selftest expectation, not a call of rules_sha): core rules/*.md by name, modules.json, then each chosen module's file by name."""
     blobs = [(os.path.basename(f).encode(), read_bytes(f)) for f in sorted(glob.glob(os.path.join(RULES_DIR, "*.md")))]
@@ -2193,11 +2255,12 @@ def selftest():
     rules_link_selftest(ok, run)
     platforms_selftest(ok, run)
     modules_selftest(ok, run)
+    rule_tree_selftest(ok)
     real_after = {t: hashlib.sha256(read_bytes(os.path.join(real, t)) or b"").hexdigest() for t in TARGETS}
     ok(real_after == real_before, "the real config dir changed")
     ok((sorted(os.listdir(real_state)) if os.path.isdir(real_state) else None) == real_state_before, "the real state root changed")
     ok(real_other() == real_other_before, "a real Codex home or ~/.gemini changed")
-    print(f"{'FAIL' if fails else 'PASS'} selftest: {len(fails)} failures, rules, rules-link, rule modules, config-links, Antigravity and Codex fixture homes")
+    print(f"{'FAIL' if fails else 'PASS'} selftest: {len(fails)} failures, rules, rules-link, rule modules, rule tree guards, config-links, Antigravity and Codex fixture homes")
     return 1 if fails else 0
 
 
