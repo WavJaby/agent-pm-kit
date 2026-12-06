@@ -166,7 +166,7 @@ def is_own(rel: str, roots: list[str]) -> bool:
 # Entries never legal in public docs/ (only `reference` / `index` kinds are public, Visibility): one present there = a pre-0.1.18 layout, migration 0.1.18 moves it.
 PRIVATE_ONLY = ("memory", "report", "plan", "papers", "archive", "HANDOFF.md", "hidden-note", ".project-docs")
 # Machine data and derived state the hooks/tools rewrite: never snapshot. `*` covers the hook prefix (.codex-drift-state). The ledger (.ledger.jsonl) is tracked, not listed: its rows are the only home of manager requests.
-PRIVATE_IGNORE = (".*drift-state", ".index.json", "hidden-note/.notes-index.json", ".*notes-stop-state", ".ledger.lock")
+PRIVATE_IGNORE = (".*drift-state", ".index.json", "hidden-note/.notes-index.json", ".*notes-stop-state", ".ledger.lock", ".hook-log*")
 
 
 def present(p: Path) -> bool:

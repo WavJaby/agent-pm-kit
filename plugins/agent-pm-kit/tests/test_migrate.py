@@ -213,8 +213,10 @@ class Migrate(unittest.TestCase):
 
 
 DOCS_ID = "0.1.18_docs_private"
-# the corpus .gitignore 0.1.18 writes; 0.1.20_data_dotfile leaves a corpus in this state
-FRESH_IGNORE = ".*drift-state\n.index.json\nhidden-note/.notes-index.json\n.*notes-stop-state\n.ledger.lock\n"
+# the corpus .gitignore 0.1.18 (_project.init_private_repo) writes today
+FRESH_IGNORE = ".*drift-state\n.index.json\nhidden-note/.notes-index.json\n.*notes-stop-state\n.ledger.lock\n.hook-log*\n"
+# what 0.1.20_data_dotfile leaves: it adds only `.ledger.lock` to the older file
+DATA_DOTFILE_IGNORE = ".*drift-state\n.index.json\nhidden-note/.notes-index.json\n.*notes-stop-state\n.ledger.lock\n"
 
 
 class DocsPrivate(unittest.TestCase):
@@ -821,7 +823,7 @@ class DataDotfile(unittest.TestCase):
         self.assertEqual(self.mig("apply", DATA_ID), (0, {"applied": [DATA_ID]}))
         self.assertEqual(self.r("docs/.agent/.ledger.jsonl"), ADOPT_ROW)
         self.assertFalse(os.path.exists(os.path.join(self.priv, "data")))
-        self.assertEqual(self.r("docs/.agent/.gitignore"), FRESH_IGNORE)
+        self.assertEqual(self.r("docs/.agent/.gitignore"), DATA_DOTFILE_IGNORE)
         self.assertEqual(self.git("status", "--porcelain"), "")  # ledger + ignore file committed; lock ignored
         self.assertEqual(self.git("ls-files", ".ledger.jsonl", ".ledger.lock"), ".ledger.jsonl\n")
         self.assertEqual(self.git("log", "-1", "--format=%s"), "docs: project ledger moved to .ledger.jsonl (migration 0.1.20_data_dotfile)\n")
@@ -875,7 +877,7 @@ class DataDotfile(unittest.TestCase):
         self.drop_old_state()
         self.assertTrue(self.pending())
         self.assertEqual(self.mig("apply", DATA_ID), (0, {"applied": [DATA_ID]}))
-        self.assertEqual(self.r("docs/.agent/.gitignore"), FRESH_IGNORE)
+        self.assertEqual(self.r("docs/.agent/.gitignore"), DATA_DOTFILE_IGNORE)
         self.assertFalse(self.pending())
 
     def test_a_retired_lock_alone_is_pending_and_removed_with_data(self):

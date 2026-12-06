@@ -116,6 +116,7 @@ export function docsPaths(root, prefix = "") {
     ledger: path.join(docs, DOCS_TABLE.LEDGER),
     ledgerLock: path.join(docs, DOCS_TABLE.LEDGER_LOCK),
     driftState: path.join(docs, PRIVATE, `.${prefix}drift-state`),
+    hookLog: path.join(docs, PRIVATE, ".hook-log"), // notes-context rows; rotated to .hook-log.1
   };
 }
 

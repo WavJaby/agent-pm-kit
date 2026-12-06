@@ -195,30 +195,61 @@ function markedFiles(root) {
   return codeFiles(root).filter((p) => hasMarker(join(root, p)));
 }
 
-// Code-root files (P-c): never swept. A walk of a code root is a UNC walk (841 files ~11 s, A§1), and the only code-root markers this session can have
-// written sit in its own Edit/Write targets, which the outcome log names. Both log generations: a rotation can split one session's rows.
+// Edit/Write/MultiEdit rows of the notes-context log (docs/.agent/.hook-log), oldest first. Both generations: a rotation can split one session's rows.
+// keep: a substring test before the parse (most rows are Reads, or another session's).
 const EDIT_TOOLS = new Set(["Edit", "Write", "MultiEdit"]);
-function sessionEdits(root, sid) {
-  const files = new Set();
-  for (const name of [".hook-log.1", ".hook-log"]) {
+function editRows(root, keep) {
+  const rows = [];
+  const log = docsPaths(root).hookLog;
+  for (const name of [`${log}.1`, log]) {
     let text;
     try {
-      text = readFileSync(join(docsPaths(root).notes, name), "utf8");
+      text = readFileSync(name, "utf8");
     } catch {
       continue;
     }
     for (const line of text.split("\n")) {
-      if (!line.includes(sid)) continue; // one substring test before the parse: most rows belong to other sessions
+      if (!keep(line)) continue;
       let row;
       try {
         row = JSON.parse(line);
       } catch {
         continue; // a torn line from a concurrent append
       }
-      if (row.session === sid && EDIT_TOOLS.has(row.tool)) files.add(row.file);
+      if (EDIT_TOOLS.has(row.tool)) rows.push(row);
     }
   }
-  return files;
+  return rows;
+}
+
+// Code-root files (P-c): never swept. A walk of a code root is a UNC walk (841 files ~11 s, A§1), and the only code-root markers this session can have
+// written sit in its own Edit/Write targets, which the outcome log names.
+function sessionEdits(root, sid) {
+  return new Set(editRows(root, (l) => l.includes(sid)).filter((r) => r.session === sid).map((r) => r.file));
+}
+
+// A writer session is live while its transcript was written this recently. = context_usage.py ACTIVE_SECS (test_notes_stop holds them equal):
+// the longest normal silence of a working session is one foreground job wait (540 s).
+export const ACTIVE_SECS = 600;
+const liveAt = (transcript, now) => { try { return now - statSync(transcript).mtimeMs < ACTIVE_SECS * 1000; } catch { return false; } };
+
+// Root-relative paths (`docs/.agent/plan/x.md`, `src/m.py`) whose latest logged writer is another live session: their drift findings and one_line
+// reminders are that session's, delivered at its own Stop. A row without session or transcript (older rows), a writer gone quiet, and a file no
+// session logged (a Bash write) stay with whoever stops.
+function heldFiles(root, sid) {
+  const base = `${canonPath(root)}/`;
+  const latest = new Map();
+  for (const row of editRows(root, (l) => l.includes('"PreToolUse"'))) {
+    const f = typeof row.file === "string" ? canonPath(row.file) : "";
+    if (f.startsWith(base)) latest.set(f.slice(base.length), row);
+  }
+  const now = Date.now(), live = new Map(), held = new Set();
+  for (const [rel, row] of latest) {
+    if (!row.session || row.session === sid || !row.transcript) continue;
+    if (!live.has(row.transcript)) live.set(row.transcript, liveAt(row.transcript, now));
+    if (live.get(row.transcript)) held.add(rel);
+  }
+  return held;
 }
 
 // One `@code/<rel>` label per notes key that holds a marker (a worktree copy and the primary share their key). Files outside the code root are the sweep's.
@@ -272,7 +303,8 @@ function say(message) {
 export function notesStop(ev, { turnKey, statePrefix = "" } = {}) {
   const root = projectRoot(ev?.cwd || process.cwd());
   if (!root) return undefined;
-  const ctx = { key: turnKey ?? (ev?.prompt_id || ev?.session_id || ""), prefix: statePrefix };
+  let held;
+  const ctx = { key: turnKey ?? (ev?.prompt_id || ev?.session_id || ""), prefix: statePrefix, held: () => (held ??= heldFiles(root, ev?.session_id)) };
   // Notes first: they are the half that can lose data. A drift finding is recomputed from the
   // corpus on the next turn; a stranded .note file holding the only copy of a note is not.
   const base = notesCheck(root, ev, ctx) ?? driftCheck(root, ev, ctx);
@@ -469,7 +501,16 @@ function driftCheck(root, ev, ctx) {
   // A changed check list re-seeds too: a newly added check's standing residue is not new drift.
   const checks = DRIFT_CHECKS.join(",");
   const seeding = !state.fingerprint || state.checks !== checks;
-  const fresh = seeding ? [] : freshFindings(findings, state.baseline || []);
+  // Per-file delivery: a finding on a file another live session wrote last is held back for that session's Stop. Its file keeps the old baseline
+  // entries, and the fingerprint stays put while any held file's findings differ from them -- advancing it would make the writer's own Stop return
+  // early above and lose the finding. A finding with no file goes to whoever stops.
+  const held = seeding ? new Set() : ctx.held();
+  const isHeld = (f) => { const p = findingPath(f); return p !== undefined && held.has(`docs/${p}`); };
+  const old = state.baseline || [];
+  const heldNow = findings.filter(isHeld), heldOld = old.filter(isHeld);
+  const holding = freshFindings(heldNow, heldOld).length > 0 || freshFindings(heldOld, heldNow).length > 0;
+  const open = findings.filter((f) => !isHeld(f));
+  const fresh = seeding ? [] : freshFindings(open, old.filter((f) => !isHeld(f)));
 
   // A fixed finding leaves the baseline; one raised and declined joins it, so it is reported
   // once instead of on every document edit. Nothing is stored that cannot be recomputed --
@@ -477,7 +518,8 @@ function driftCheck(root, ev, ctx) {
   // Area ownership: a finding in an area another session owns is that session's to fix -> warn, never block this Stop.
   // ! read the areas before the baseline write: a read that throws after it leaves the fresh findings baselined, never reported.
   const areas = parseAreas(readFileSync(docsPaths(root).optIn, "utf8"));
-  writeFileSync(statePath, JSON.stringify({ ...state, fingerprint, checks, baseline: findings })); // ...state: keeps the one_line snapshot (oneLineCheck)
+  // ...state: keeps the one_line snapshot (oneLineCheck)
+  writeFileSync(statePath, JSON.stringify({ ...state, fingerprint: holding ? state.fingerprint : fingerprint, checks, baseline: [...open, ...heldOld] }));
   const me = ownerOf(ev?.cwd ?? root);
   const theirs = fresh.filter((f) => { const o = areaOwner(areas, findingPath(f)); return o && o !== me; });
   const mine = fresh.filter((f) => !theirs.includes(f));
@@ -568,6 +610,7 @@ function oneLineCheck(root, ctx) {
   }
   const seeding = !state.oneLine;
   const old = state.oneLine ?? {};
+  const held = seeding ? new Set() : ctx.held(); // another live session's files keep their old snapshot: the reminder waits for that session's Stop
   const now = {};
   const hits = [];
   const created = [];
@@ -577,8 +620,8 @@ function oneLineCheck(root, ctx) {
     const rel = relOf(p);
     if (rel.split("/").includes("archive")) continue; // retired: moved there, never written there
     const prev = old[rel];
-    if (prev?.sig === sig) {
-      now[rel] = prev;
+    if (prev?.sig === sig || held.has(rel)) {
+      if (prev) now[rel] = prev;
       continue;
     }
     let shape;
@@ -610,8 +653,8 @@ function oneLineCheck(root, ctx) {
       continue; // deleted in the work tree
     }
     const prev = old[rel];
-    if (prev?.sig === sig) {
-      now[rel] = prev;
+    if (prev?.sig === sig || held.has(rel)) {
+      if (prev) now[rel] = prev;
       continue;
     }
     const shape = pyShape(text);

@@ -303,7 +303,7 @@ function notesFixture(h) {
   return f;
 }
 const notesRun = (h, file, cwd, event = "PostToolUse", tool = undefined) => h.run(NOTES, [], { input: { session_id: SID, cwd, hook_event_name: event, tool_name: tool, tool_input: { file_path: file } } });
-const notesLog = (f) => rows(path.join(f.proj, "docs", ".agent", "hidden-note", ".hook-log"));
+const notesLog = (f) => rows(path.join(f.proj, "docs", ".agent", ".hook-log"));
 
 test("notes-context: a code-root file and its worktree file both get the @code/ note; rows hit, with their checkouts", () => withHome((h) => {
   const f = notesFixture(h);
@@ -320,7 +320,7 @@ test("notes-context: a code-root file and its worktree file both get the @code/ 
   assert.match(a.checkout, /code\/repo$/);
   assert.match(b.checkout, /code\/wt\/land$/);
   assert.deepEqual([a.file, a.session, a.event], [repoFile, SID, "PostToolUse"]);
-  assert.deepEqual(Object.keys(a), ["time", "session", "event", "tool", "file", "checkout", "outcome"]);
+  assert.deepEqual(Object.keys(a), ["time", "session", "transcript", "event", "tool", "file", "checkout", "outcome"]);
 }));
 
 // The row names the tool, so notes-stop can tell this session's edits from its reads (S8). A Read row carries Read; a call with no tool name carries null.
@@ -394,7 +394,7 @@ test("notes-context: no-index, unmapped (foreign checkout) and error:gitdir rows
 
 test("notes-context: .hook-log rotates to .hook-log.1 at 1 MB; the new log holds only the new row", () => withHome((h) => {
   const f = notesFixture(h);
-  const log = path.join(f.proj, "docs", ".agent", "hidden-note", ".hook-log");
+  const log = path.join(f.proj, "docs", ".agent", ".hook-log");
   fs.writeFileSync(log, `${"x".repeat(MB)}\n`);
   assert.equal(notesRun(h, path.join(f.repo, "src", "Canary.java"), f.proj).rc, 0);
   assert.equal(fs.statSync(`${log}.1`).size, MB + 1);
@@ -404,7 +404,7 @@ test("notes-context: .hook-log rotates to .hook-log.1 at 1 MB; the new log holds
 test("notes-context: a failed log write keeps the notes in the output and reports through hook-errors", () => withHome((h) => {
   const f = notesFixture(h);
   h.write(INDEX, { "@code/src/Canary.java": { "Canary.run": CANARY } });
-  fs.mkdirSync(path.join(f.proj, "docs", ".agent", "hidden-note", ".hook-log")); // a directory where the log file goes
+  fs.mkdirSync(path.join(f.proj, "docs", ".agent", ".hook-log")); // a directory where the log file goes
   const r = notesRun(h, path.join(f.repo, "src", "Canary.java"), f.proj);
   assert.equal(r.rc, 0);
   assert.match(r.out, new RegExp(CANARY));
@@ -420,7 +420,7 @@ test("notes-context: a plain project's worktree (no .code-root) reads the primar
   h.write("wt/feature/.git", `gitdir: ${admin.split(path.sep).join("/")}\n`);
   assert.match(notesRun(h, h.write("wt/feature/src/Canary.java", "class Canary {}"), wt).out, /S4-CANARY: primary/);
   assert.match(notesRun(h, h.write("main/src/Main.java", "class Main {}"), wt).out, /S4-CANARY: main tree/);
-  const [a, b] = rows(path.join(main, "docs", ".agent", "hidden-note", ".hook-log"));
+  const [a, b] = rows(path.join(main, "docs", ".agent", ".hook-log"));
   assert.deepEqual([a.outcome, b.outcome], ["hit", "hit"]);
   assert.match(a.checkout, /wt\/feature$/);
 }));
@@ -445,8 +445,8 @@ test("notes-context: cwd = project A, file in project B (own docs/.agent and not
   const r = notesRun(h, h.write("b/src/Canary.java", "class Canary {}"), path.join(h.home, "a"));
   assert.equal(r.rc, 0);
   assert.match(r.out, /S4-CANARY: project B/);
-  assert.equal(rows(path.join(h.home, "b", "docs", ".agent", "hidden-note", ".hook-log"))[0].outcome, "hit");
-  assert.equal(fs.existsSync(path.join(h.home, "a", "docs", ".agent", "hidden-note", ".hook-log")), false);
+  assert.equal(rows(path.join(h.home, "b", "docs", ".agent", ".hook-log"))[0].outcome, "hit");
+  assert.equal(fs.existsSync(path.join(h.home, "a", "docs", ".agent", ".hook-log")), false);
 }));
 
 test("notes-context: a code root whose .git file has a bad gitdir -> a file under the project root gets its note: outcome hit, no error", () => withHome((h) => {

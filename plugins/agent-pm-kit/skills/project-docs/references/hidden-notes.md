@@ -106,7 +106,7 @@ Notes come from `docs/.agent/hidden-note/.notes-index.json`, which every `notes.
 
 ### `.hook-log`
 
-`docs/.agent/hidden-note/.hook-log`: one JSON row per source file per hook call, `{time, session, event, tool, file, checkout, outcome}`. `tool` is the call's tool name: `Edit`, `Write` or `MultiEdit` (PreToolUse), `Read` (PostToolUse), `null` when the call has none. Written only where the project has `hidden-note/`. Rotated to `.hook-log.1` at 1 MiB (one kept). Stop reads the session's `Edit`/`Write`/`MultiEdit` rows from both generations (see Acting on a report).
+`docs/.agent/.hook-log`: one JSON row per source file per hook call, plus one per corpus `.md` (under the project's `docs/`) that an `Edit`/`Write`/`MultiEdit` targets, `{time, session, transcript, event, tool, file, checkout, outcome}`. `transcript` is the session's transcript path; `tool` is the call's tool name: `Edit`, `Write` or `MultiEdit` (PreToolUse), `Read` (PostToolUse), `null` when the call has none. Written wherever the project has `docs/.agent/`; ignored by the corpus repo. Rotated to `.hook-log.1` at 1 MiB (one kept). Stop reads the edit rows from both generations: the session's own, for code-root markers (see Acting on a report), and every session's, for the latest writer of each file: a drift finding or `one_line` reminder on a file another session wrote last waits for that session's Stop while its transcript was written in the last 600 s.
 
 | outcome | meaning |
 |---|---|
@@ -118,6 +118,7 @@ Notes come from `docs/.agent/hidden-note/.notes-index.json`, which every `notes.
 | `error:gitdir` | a gitdir the key decision needs is unreadable: the file's own checkout, or the code root where the file's identity depends on it |
 | `error:codeKey` | key computation threw: a bug |
 | `error:index` | `.notes-index.json` unreadable or malformed |
+| `doc` | a corpus `.md` an edit tool targets; no notes lookup |
 
 A bug also writes one row to the hook-errors log (`lib/hook-errors.mjs`); the hook output stays empty.
 
