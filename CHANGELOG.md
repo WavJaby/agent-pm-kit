@@ -2,6 +2,17 @@
 
 Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a Changelog. `Action needed` lists what a user must do after updating; the session-start notice relays those items to the PM.
 
+## [Unreleased]
+
+### Added
+None.
+
+### Fixed
+- Worker intake can run as written. `rules/worker.md` Intake names `uv run --quiet` and where the path comes from: the one-line `Intake command` that `session-note` puts in the Worker note (SessionStart) and in a native role agent's note (SubagentStart). delegation-orchestrator §4 gives a non-Claude worker's brief the same command. Before, the rule named neither a runner nor a path: plain `python` fails (tree_sitter_java missing) and a worker has no `$T`.
+
+### Action needed
+None.
+
 ## [0.1.19] - 2026-12-07
 
 ### Added

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// SessionStart hook: what to load first, by role. SubagentStart of a plugin worker agent (agents/<role>.md): agentNote, the rules that agent's omitted CLAUDE.md would have carried. Worker: "Report to the PM in English" only while rule module `language` is on (lib/modules.mjs). PM: + one line of non-default config values and account policies (lib/config.mjs), + one line of hook errors since the last start (lib/hook-errors.mjs). Worker: + its context caps. Never fails the session; an error is logged.
+// SessionStart hook: what to load first, by role. SubagentStart of a plugin worker agent (agents/<role>.md): agentNote, the rules that agent's omitted CLAUDE.md would have carried. Worker: "Report to the PM in English" only while rule module `language` is on (lib/modules.mjs). PM: + one line of non-default config values and account policies (lib/config.mjs), + one line of hook errors since the last start (lib/hook-errors.mjs). Worker: + its context caps + the intake command (uv runs this install's docs_graph.py). Never fails the session; an error is logged.
 import { configLine, effective, FAMILIES, family, forFamily } from "../lib/config.mjs";
 import { hookError, markHookErrorsReported, unreportedHookErrors } from "../lib/hook-errors.mjs";
 import fs from "node:fs";
@@ -36,7 +36,7 @@ export function projectMds(cwd) {
   }
 }
 
-/** SubagentStart note of a pm-kit worker agent (omitClaudeMd, Skill + Agent denied): what replaces CLAUDE.md and the skill listing (project CLAUDE.md files of cwd by path), + caps (payload has no model) + the worker rule set. root = plugin root. */
+/** SubagentStart note of a pm-kit worker agent (omitClaudeMd, Skill + Agent denied): what replaces CLAUDE.md and the skill listing (project CLAUDE.md files of cwd by path), + caps (payload has no model) + the intake command + the worker rule set. root = plugin root. */
 export function agentNote(cwd, root = ROOT) {
   const skill = (n) => path.join(root, "skills", n, "SKILL.md");
   const head = "pm-kit worker agent: no CLAUDE.md is loaded and the Skill and Agent tools are off. " +
@@ -46,7 +46,7 @@ export function agentNote(cwd, root = ROOT) {
   const project = mds.length ? `Project instructions, not loaded for you: read first, before anything else (they name the definition of done): ${mds.join(", ")}.` : "";
   let caps = "";
   try { caps = capLine("", "native"); } catch (e) { hookError("session-note:config", e); }
-  return [head, project, caps, "Worker rules (rules/worker.md + the rule modules that bind workers):", workerRules(root, (n) => moduleOn(n))].filter(Boolean).join("\n");
+  return [head, project, caps, intakeLine(root), "Worker rules (rules/worker.md + the rule modules that bind workers):", workerRules(root, (n) => moduleOn(n))].filter(Boolean).join("\n");
 }
 
 /** Worker context caps, one line (worker.caps_k via forFamily, worker.wrap_up_pct). model = SessionStart payload model; a known family gets its own row. runtime "native" = a native Agent role agent (its `<family>:native` entries).
@@ -67,6 +67,12 @@ export function capLine(model, runtime) {
   const row = (caps) => (caps ? ["impl", "one_concept", "tooling"].map((sub) => capOf(caps, sub)).join(" / ") : "off");
   return `Context cap, soft (rules section Worker) (model not known here: take your family's row): ${pct}. ` +
     `Implementation / one concept / tooling or refactor: ${rows.map(([f, caps]) => `${f} ${row(caps)}`).join("; ")}; read-only research: none.`;
+}
+
+/** Worker intake command for this install: uv runs it (plain python lacks the tree-sitter grammars). Forward slashes: one string for PowerShell and Git Bash. */
+function intakeLine(root) {
+  const tool = path.join(root, "skills", "project-docs", "tools", "docs_graph.py").split(path.sep).join("/");
+  return `Intake command: uv run --quiet "${tool}" around <id>, once per id on your brief's Nodes: line.`;
 }
 
 /** One line for the hook errors since the last session start, "" when none. Moves the mark when it reports. Never throws: a broken log is noted on stderr; a mark that cannot be written leaves the rows to be reported again. */
@@ -92,7 +98,8 @@ if (isDirectRun(import.meta.url)) {
       // Only a SessionStart payload that a person reads spends the report: a script run (empty stdin) or print mode would use it up unseen.
       const errors = r === PM && p.hook_event_name === "SessionStart" && replyIsRead() ? errorLine() : "";
       const note = r === WORKER && moduleOn("language") ? `${NOTE[r]} ${ENGLISH}` : NOTE[r];
-      addContext("SessionStart", sticky("session-note", r, [note, extra, errors].filter(Boolean).join("\n")));
+      const intake = r === WORKER ? intakeLine(ROOT) : "";
+      addContext("SessionStart", sticky("session-note", r, [note, extra, intake, errors].filter(Boolean).join("\n")));
     }
   } catch (e) {
     hookError("session-note", e);
