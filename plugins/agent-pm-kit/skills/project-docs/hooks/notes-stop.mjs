@@ -229,6 +229,12 @@ function sessionEdits(root, sid) {
   return new Set(editRows(root, (l) => l.includes(sid)).filter((r) => r.session === sid).map((r) => r.file));
 }
 
+// Root-relative paths this session wrote (Edit/Write targets under root; a worktree session's corpus edits land in the main checkout's docs/).
+function ownFiles(root, sid) {
+  const base = `${canonPath(root)}/`;
+  return new Set([...(sid ? sessionEdits(root, sid) : [])].filter((f) => typeof f === "string").map(canonPath).filter((f) => f.startsWith(base)).map((f) => f.slice(base.length)));
+}
+
 // A writer session is live while its transcript was written this recently. = context_usage.py ACTIVE_SECS (test_notes_stop holds them equal):
 // the longest normal silence of a working session is one foreground job wait (540 s).
 export const ACTIVE_SECS = 600;
@@ -309,8 +315,11 @@ export function notesStop(ev, { turnKey, statePrefix = "", mode = "stop" } = {})
   if (!root) return undefined;
   const pm = pmSession(ev);
   if (mode === "prompt" && !pm) return undefined;
-  let held;
-  const ctx = { key: turnKey ?? (ev?.prompt_id || ev?.session_id || ""), prefix: statePrefix, held: () => (held ??= heldFiles(root, ev?.session_id)), prompt: mode === "prompt" };
+  let held, own;
+  const ctx = {
+    key: turnKey ?? (ev?.prompt_id || ev?.session_id || ""), prefix: statePrefix, prompt: mode === "prompt", worker: !pm,
+    held: () => (held ??= heldFiles(root, ev?.session_id)), own: () => (own ??= ownFiles(root, ev?.session_id)),
+  };
   if (mode === "prompt") {
     const parts = [driftCheck(root, ev, ctx), oneLineCheck(root, ctx)].filter(Boolean).map((o) => o.message);
     return parts.length ? tell(parts.join("\n\n")) : undefined;
@@ -421,10 +430,15 @@ function docsStats(root) {
   return out;
 }
 
-// Baseline key of a finding: its text without line numbers (`path.md:12` -> `path.md`, `line 12` / `again at 12` -> bare words), so an edit that
-// only shifts lines re-fires nothing. Several findings may share a key (two dangling links on one target): compared by count per key, so a
-// second identical finding is still new. When a key's count rises, every finding with that key is reported: which one is new is unknowable.
-export const driftKey = (f) => f.replace(/(\.\w+):\d+\b/g, "$1").replace(/\b(line|again at) \d+\b/g, "$1");
+// Baseline key of a finding: its identity, not its wording -- file (line number dropped) + the message's first word (the kind: `links`, `names`,
+// `table`, ...) + its backticked targets. A tool release that rewords a message (R16: "anywhere" -> "in the corpus or a declared root") re-fires
+// nothing, nor does an edit that only shifts lines. Several findings may share a key (two numeric tables in one file): compared by count per key,
+// so a second one is still new. When a key's count rises, every finding with that key is reported: which one is new is unknowable.
+export const driftKey = (f) => {
+  const m = f.trim().match(/^(\S+?)(?::\d+)?:\s+(\S+)(.*)$/);
+  if (!m) return f.trim();
+  return [m[1], m[2].replace(/[`,]/g, ""), ...[...m[3].matchAll(/`([^`]*)`/g)].map((t) => t[1])].join(" | ");
+};
 
 export function freshFindings(findings, baseline) {
   const count = (list) => list.reduce((m, f) => m.set(driftKey(f), (m.get(driftKey(f)) || 0) + 1), new Map());
@@ -516,8 +530,13 @@ function driftCheck(root, ev, ctx) {
   // Per-file delivery: a finding on a file another live session wrote last is held back for that session's Stop. Its file keeps the old baseline
   // entries, and the fingerprint stays put while any held file's findings differ from them -- advancing it would make the writer's own Stop return
   // early above and lose the finding. A finding with no file goes to whoever stops.
+  // A worker's Stop blocks only on files it wrote this session: every other file's findings are held for the PM's next prompt the same way.
   const held = seeding ? new Set() : ctx.held();
-  const isHeld = (f) => { const p = findingPath(f); return p !== undefined && held.has(`docs/${p}`); };
+  const own = seeding || !ctx.worker ? undefined : ctx.own();
+  const isHeld = (f) => {
+    const p = findingPath(f);
+    return p !== undefined && (held.has(`docs/${p}`) || (own !== undefined && !own.has(`docs/${p}`)));
+  };
   const old = state.baseline || [];
   const heldNow = findings.filter(isHeld), heldOld = old.filter(isHeld);
   const holding = freshFindings(heldNow, heldOld).length > 0 || freshFindings(heldOld, heldNow).length > 0;
