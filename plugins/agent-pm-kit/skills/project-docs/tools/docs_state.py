@@ -6,8 +6,7 @@
 # Deps = docs_graph.py's (it builds the graph through docs_links, whose citation states parse cited symbols through the same `_lang` backends).
 """Record and show project state: manager requests, item state, commits (docs ledger).
 
-`Default: mutating` is the tool's weakest guarantee: `init`, `rec` and `adopt` write (ledger, docs; init also .gitignore, the docs/.agent repo, the pre-commit gate); `show` writes one thing only, the removal of a finished incremental migration's
-`migration:` line (group `migration` below); its `--clean` / `--json` / `--filter` / `--plan` / `--max-chars` only change what is printed.
+`Default: mutating` is the tool's weakest guarantee: `init`, `rec` and `adopt` write (ledger, docs; init also .gitignore, the docs/.agent repo, the pre-commit gate); `show` is read-only: its `--clean` / `--json` / `--filter` / `--plan` / `--max-chars` only change what is printed.
 
 The ledger (docs/.agent/.ledger.jsonl, append-only JSONL, tracked by the docs/.agent repo) is the only home of state that no document carries: manager requests, the commit that implemented an item, the
 adoption mark. Rows: `adopt` {t, ts}; `msg` {t, key, session, ts, reqs: [req ids] | null}; `req` {t, id: "req:<n>", ts, session, msg, text, at?};
@@ -38,12 +37,14 @@ All input is validated first: any error -> exit 2, nothing written. Then, under 
 are appended in one write, then each changed doc is replaced via temp file + os.replace. Ledger first on purpose: a crash in between leaves an open request, never a citation of an unknown id.
 Output, one line per change: `+ req:<n> <key> "<text>" -> <at> closed | open @<at> | open`, `= <key> null`, `~ <node> State: <old> -> <new>`, `- <node> State: <old>`, `> <node> <sha7> landed | review <branches> | gone`, `x <dispatch id> closed: <reason>`,
 then `open requests: N` and a `!` line per anomaly of the touched nodes.
+Every successful rec also finishes an incremental migration: `migration: incremental` with no legacy doc left -> the line is removed from docs/.agent/.project-docs (the rest byte for byte)
+and `migration incremental done: ...` printed; a rerun finds no line and prints nothing for it.
 
 show [--filter GROUP]... [--plan DOC] [--max-chars N] [--json] [--clean [--messages KEY...]]: the project state, derived from the graph (`State:` lines, request nodes, docs), git and the ledger.
   One line per item `<group> <node> <detail>` (`! <text>` for an anomaly), groups in this order, nothing stored:
   `!` anomaly   contradictions: a landed commit under an open `State:` (queued, held, ask, manager) not rewritten since the landing, a recorded commit git cannot resolve, an implementer report with no commit, a dispatch with no `Nodes:` line or naming an item no doc defines, a cited unknown `req:<n>`, a `State: queued` item in a live doc that is not a live plan (no group would list it)
   migration     `migration: incremental` in docs/.agent/.project-docs (L11): one line, the count of legacy docs left (`docs_drift.legacy_docs`, derived, never stored);
-                `--filter migration` adds a line per doc with its reason. None left -> the line is removed from .project-docs and the group says so once. Not with `--plan`.
+                `--filter migration` adds a line per doc with its reason. None left -> one line saying so; the next `rec` removes the `migration:` line. Not with `--plan`.
   running       dispatch rows with no report row yet (a cancel or `rec close` is one): `<item> <role> <id> <task> [model]`
   routing       one line: the open routing attempts of every project (<state>/routing/log.jsonl dispatch rows with no outcome; route_log.open_attempts), their task names, and the
                 `route.py record` call that closes one. Not with `--plan`.
@@ -65,7 +66,7 @@ show [--filter GROUP]... [--plan DOC] [--max-chars N] [--json] [--clean [--messa
   without `--messages` the message check is not made and the output says so.
 
 Reads: docs/.agent/.ledger.jsonl, docs/.agent/.project-docs, docs/ (the graph), git of the code root; show also ~/.agent-pm-kit/routing/log.jsonl
-Writes: rec / adopt: ledger, docs; init: docs/.agent (marker, ledger, .gitignore, its repo), the project .gitignore, with --gate the pre-commit hook; show: only the removal of a finished `migration:` line in .project-docs
+Writes: rec: ledger, docs, the removal of a finished `migration:` line in .project-docs; adopt: ledger; init: docs/.agent (marker, ledger, .gitignore, its repo), the project .gitignore, with --gate the pre-commit hook; show: nothing
 Default: mutating
 """
 
@@ -685,17 +686,22 @@ def _flat(names: list[str], groups: dict[str, list[str]], hidden: dict[str, int]
 
 
 def migration_state() -> tuple[str | None, dict[str, str], bool]:
-    """(mode, legacy docs -> reason, cleared) of an incremental migration (L11). The one write `show` makes: `incremental` with no legacy doc left ->
-    the `migration:` line is removed from .project-docs (cleared = True, mode None). Any other mode value is returned as written, nothing counted."""
+    """(mode, legacy docs -> reason, done) of an incremental migration (L11); read-only. done = `incremental` with no legacy doc left: `rec` removes the line
+    (finish_migration). Any other mode value is returned as written, nothing counted."""
     mode = migration_mode(DOCS)
     if mode != INCREMENTAL:
         return mode, {}, False
     from docs_drift import _docs, legacy_docs  # the one definition of "legacy"; deferred like docs_graph's own import of it
 
     legacy = legacy_docs(_docs())
-    if legacy:
-        return mode, legacy, False
-    return None, {}, clear_migration(DOCS)
+    return mode, legacy, not legacy
+
+
+def finish_migration() -> list[str]:
+    """`rec`'s migration step: a finished incremental migration -> its `migration:` line removed from .project-docs, one output line; else []."""
+    if not migration_state()[2] or not clear_migration(DOCS):
+        return []
+    return [f"migration {INCREMENTAL} done: no legacy doc left; removed the `migration:` line from docs/{OPT_IN}"]
 
 
 ROUTE_SCRIPTS = Path(__file__).resolve().parents[2] / "delegation-orchestrator" / "scripts"
@@ -720,9 +726,9 @@ def routing_lines(opens: list[dict] | None) -> list[str]:
 
 def migration_lines(state: tuple[str | None, dict[str, str], bool] | None, capped: bool) -> list[str]:
     """The `migration` group: one line when capped (mode + count), + one `migration <doc> <reason>` line per legacy doc under `--filter migration`."""
-    mode, legacy, cleared = state or (None, {}, False)
-    if cleared:
-        return [f"migration {INCREMENTAL} done: no legacy doc left; the `migration:` line was removed from docs/{OPT_IN}"]
+    mode, legacy, done = state or (None, {}, False)
+    if done:
+        return [f"migration {INCREMENTAL} done: no legacy doc left; the next `rec` removes the `migration:` line from docs/{OPT_IN}"]
     if mode is None:
         return []
     if mode != INCREMENTAL:
@@ -773,11 +779,11 @@ def clean_reasons(gs: dict, rows: list[dict], messages: list[str] | None) -> lis
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("rec", help="MUTATES: record the turn's requests / State lines / commits / closed dispatches: JSON on stdin (module description)")
+    sub.add_parser("rec", help="MUTATES: record the turn's requests / State lines / commits / closed dispatches: JSON on stdin; removes a finished `migration:` line (module description)")
     sub.add_parser("adopt", help="MUTATES: write the `adopt` row: the project enforces request recording from now on")
     ini = sub.add_parser("init", help="MUTATES: start project-docs here (docs/.agent + its repo, .gitignore, opt-in marker, adopt row); only after the manager's yes")
     ini.add_argument("--gate", action="store_true", help="also install the pre-commit gate (git_hooks.py --init); only on the manager's yes to it")
-    sh = sub.add_parser("show", help="the project state derived from graph, git and ledger (module description)")
+    sh = sub.add_parser("show", help="read-only: the project state derived from graph, git and ledger (module description)")
     sh.add_argument("--filter", action="append", choices=GROUPS, default=[], metavar="GROUP", help=f"only this group, uncapped; repeatable; one of {', '.join(GROUPS)}")
     sh.add_argument("--plan", metavar="DOC", help="only the items of this doc")
     sh.add_argument("--max-chars", type=int, default=DEFAULT_MAX_CHARS, help="output bound, tail cut into `(+N: ...)` lines; 0 = none")
@@ -818,7 +824,7 @@ def main() -> int:
             payload = json.load(sys.stdin)
         except ValueError as e:
             raise RecError(f"stdin is not JSON: {e}")
-        print("\n".join(record(payload)))
+        print("\n".join(record(payload) + finish_migration()))
         return 0
     except RecError as e:
         print(f"refused: {e}", file=sys.stderr)

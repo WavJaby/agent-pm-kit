@@ -2523,8 +2523,8 @@ def docs_data_leg(tmp: Path) -> None:
 
 def incremental_migration_leg(tmp: Path) -> None:
     """L11: `migration: incremental` in .project-docs -> `show` carries one line with the legacy docs left (derived, never stored), lists them under
-    `--filter migration`, and removes the flag line once none is left (the rest of the file byte for byte)."""
-    print("\nincremental migration: derived progress, flag removed at zero")
+    `--filter migration`, reports zero read-only; the next `rec` removes the flag line (the rest of the file byte for byte), a rerun is a no-op."""
+    print("\nincremental migration: derived progress, flag removed by rec at zero")
     root = tmp / "incr-proj"
     agent = root / "docs" / PRIVATE
     for d in ("memory", "report", "plan/t"):
@@ -2558,10 +2558,23 @@ def incremental_migration_leg(tmp: Path) -> None:
     put("report/R1.md", "---\none_line: kind dropped\n---\n\n# R1\n")
     put("plan/t/a.md", "---\nkind: state\none_line: migrated in its task\n---\n\n# a\n")
     put("plan/t/b.md", "---\nkind: evidence\none_line: migrated in its task\n---\n\n# b\n")
+    flagged = b"owner: pm-a\r\nplan/ pm-a\r\nmigration: incremental\r\n"
     done = migration_lines()
-    check("show at zero: says the migration is done and removes the flag line, the rest kept byte for byte",
-          done == [f"migration incremental done: no legacy doc left; the `migration:` line was removed from docs/{PRIVATE}/.project-docs"]
-          and opt.read_bytes() == b"owner: pm-a\r\nplan/ pm-a\r\n", f"{done} {opt.read_bytes()!r}")
+    check("show at zero: says the migration is done and that the next rec removes the line; the file byte-identical (show is read-only)",
+          done == [f"migration incremental done: no legacy doc left; the next `rec` removes the `migration:` line from docs/{PRIVATE}/.project-docs"]
+          and opt.read_bytes() == flagged, f"{done} {opt.read_bytes()!r}")
+    tool("docs_state.py", "adopt", cwd=root)
+
+    def rec_lines(key: str) -> tuple[int, list[str]]:
+        p = subprocess.run(["uv", "run", str(TOOLS / "docs_state.py"), "rec"], cwd=root, input=json.dumps({"msgs": {key: None}}), capture_output=True, text=True)
+        return p.returncode, [line for line in (p.stdout + p.stderr).splitlines() if line.startswith("migration")]
+
+    code, cleared = rec_lines("a1b2c3d4.00000001")
+    check("rec at zero: removes the flag line once and says so, the rest kept byte for byte",
+          code == 0 and cleared == [f"migration incremental done: no legacy doc left; removed the `migration:` line from docs/{PRIVATE}/.project-docs"]
+          and opt.read_bytes() == b"owner: pm-a\r\nplan/ pm-a\r\n", f"{code} {cleared} {opt.read_bytes()!r}")
+    code, again = rec_lines("a1b2c3d4.00000002")
+    check("rec rerun: no-op, no migration line", code == 0 and again == [] and opt.read_bytes() == b"owner: pm-a\r\nplan/ pm-a\r\n", f"{code} {again}")
     check("show without the flag: no migration line", migration_lines() == [])
 
 
