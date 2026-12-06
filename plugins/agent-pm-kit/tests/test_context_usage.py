@@ -274,6 +274,34 @@ class ConfigDirs(unittest.TestCase):
             f.write(json.dumps(compact_row(time.time() + 60)) + "\n")  # the main thread's, after set
         self.assertTrue(self.ctx("--state", "--session", A).splitlines()[0].endswith("band: normal"))
 
+    # --extend for a native worker: the PM's yes to a `need`, keyed by the agent id its cap message names
+    def agent_file(self, tokens):
+        p = os.path.join(self.dir_a, "projects", self.key, A, "subagents", "agent-w1.jsonl")
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        row = {"type": "assistant", "isSidechain": True, "agentId": "w1",
+               "message": {"model": MODEL, "usage": {"input_tokens": 1, "cache_read_input_tokens": tokens - 1, "cache_creation_input_tokens": 0}}}
+        with open(p, "w", encoding="utf-8") as f:
+            f.write(json.dumps(row) + "\n")
+        return p
+
+    def test_extend_an_agent_id_reads_its_own_transcript_and_its_own_compaction_ends_it(self):
+        p = self.agent_file(150_000)
+        r = self.run_ctx("--extend", "150", "--session", "w1")  # at 150K: not above its own context (the parent A is at 90K)
+        self.assertEqual((r.returncode, r.stderr.strip()), (2, "refused: w1 is at 150K already; --extend 150K must be above that"))
+        self.assertIn("extension of w1 set to 200K", self.ctx("--extend", "200", "--session", "w1"))
+        self.assertEqual(list(self.extend_state()), ["w1"])
+        self.assertEqual(json.loads(self.ctx("--json", "--session", A, "--agent", "w1"))["extend"], 200)
+        self.assertIsNone(json.loads(self.ctx("--json", "--session", A))["extend"])  # the parent's own key is unset
+        self.assertTrue(self.ctx("--state", "--session", A).splitlines()[0].endswith("band: normal"))  # a worker's grant never moves the PM band
+        with open(self.a_path(), "a", encoding="utf-8") as f:
+            f.write(json.dumps(compact_row(time.time() + 60)) + "\n")  # the parent's main-thread compaction: not the worker's
+        self.assertEqual(json.loads(self.ctx("--json", "--session", A, "--agent", "w1"))["extend"], 200)
+        with open(p, "a", encoding="utf-8") as f:
+            f.write(json.dumps(compact_row(time.time() + 60, sidechain=True)) + "\n")  # its own compaction
+        self.assertIsNone(json.loads(self.ctx("--json", "--session", A, "--agent", "w1"))["extend"])
+        self.ctx("--extend", "200", "--session", B)
+        self.assertEqual(list(self.extend_state()), [B])  # the next write drops the void w1 entry
+
 
 class Bands(unittest.TestCase):
     CFG = {"context.bands_k": {"default": [100, 200, 300], "haiku": [50, 60, 70], "fable": "off"}}  # fixture values, not the shipped ones

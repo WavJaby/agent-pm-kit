@@ -246,10 +246,18 @@ test("wrapNote: silent below pct; WRAP once at pct of the cap; CAP once at the c
   assert.deepEqual(wrapNote(140_000, 150, 70, "claude-haiku-5-5", 1), { said: 1, text: "" });
   const c = wrapNote(150_000, 150, 70, "claude-haiku-5-5", 1);
   assert.equal(c.said, 2);
-  assert.match(c.text, /^Context 150K reached your 150K soft cap .*At the cap \(rules section Worker\): commit, write the state note \(done \/ next \/ traps\) at the path the brief names, and stop; do not run the definition of done\.$/);
+  assert.match(c.text, /^Context 150K reached your 150K soft cap .*At the cap \(rules section Worker\): commit, write the state note \(done \/ next \/ traps\) at the path the brief names, then stop, or hand back `need <K>K: <reason>` \(K = total context to finish; id \?\) for the PM to extend or decline; never extend yourself; do not run the definition of done\.$/);
   assert.deepEqual(wrapNote(400_000, 150, 70, "m", 2), { said: 2, text: "" });
   assert.equal(wrapNote(400_000, 150, 70, "m", 0).said, 2);
   assert.deepEqual(wrapNote(400_000, undefined, 70, "m", 0), { said: 0, text: "" });
+});
+
+test("wrapNote, extension K: quiet below K (no WRAP), CAP from K naming the grant and the id", () => {
+  assert.deepEqual(wrapNote(199_999, 150, 70, "m", 0, 200, "a1"), { said: 0, text: "" });
+  const c = wrapNote(200_000, 150, 70, "m", 0, 200, "a1");
+  assert.equal(c.said, 2);
+  assert.match(c.text, /^Context 200K reached the 200K extension the PM granted \(m\)\. At the cap .*\(K = total context to finish; id a1\)/);
+  assert.deepEqual(wrapNote(250_000, 150, 70, "m", 2, 200, "a1"), { said: 2, text: "" });
 });
 
 const usage = (tokens, extra = {}) => JSON.stringify({ type: "assistant", ...extra, message: { model: "claude-haiku-5-5", stop_reason: "tool_use", usage: { input_tokens: 1000, cache_read_input_tokens: tokens - 1000, cache_creation_input_tokens: 0 } } });
@@ -274,6 +282,25 @@ test("pace hook, worker: a native pm-kit agent reads its own transcript against 
   assert.deepEqual([gone.rc, gone.out], [0, ""]);
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(state, "cache", "pace", `worker-${SID}.a4.json`), "utf8")).said, 0);
   assert.equal(fs.existsSync(path.join(state, "hook-errors.log")), false);
+}));
+
+test("pace hook, worker: the PM's extension of the agent id silences it below K and re-arms the cap text at K; a compaction in its own transcript ends it", () => withHome(({ home, state, run, write }) => {
+  write("p/t.jsonl", usage(10_000) + "\n");
+  const own = write("p/t/subagents/agent-a1.jsonl", usage(160_000, { isSidechain: true, agentId: "a1" }) + "\n");
+  const input = { session_id: SID, cwd: home, transcript_path: path.join(home, "p", "t.jsonl"), hook_event_name: "PostToolUse", agent_id: "a1", agent_type: "agent-pm-kit:implementer" };
+  const pace = path.join(state, "cache", "pace", `worker-${SID}.a1.json`);
+  assert.match(wrapCtx(run(hook("pace.mjs"), ["tool"], { input })), /reached your 150K soft cap .*; id a1\)/);
+  write(".agent-pm-kit/context-extend.json", JSON.stringify({ a1: { k: 200, set: new Date(Date.now() - 1000).toISOString() } }));
+  const again = () => { fs.writeFileSync(pace, JSON.stringify({ ...JSON.parse(fs.readFileSync(pace, "utf8")), t: 0 })); return wrapCtx(run(hook("pace.mjs"), ["tool"], { input })); }; // t 0: past pace.check_s
+  assert.equal(again(), ""); // 160K < 200K
+  const st = JSON.parse(fs.readFileSync(pace, "utf8"));
+  assert.deepEqual([st.said, st.ext], [0, 200]); // the grant re-armed the levels
+  fs.appendFileSync(own, usage(205_000, { isSidechain: true, agentId: "a1" }) + "\n");
+  assert.match(again(), /\nContext 205K reached the 200K extension the PM granted \(claude-haiku-5-5\)\. At the cap/);
+  assert.equal(again(), ""); // said once
+  fs.appendFileSync(own, JSON.stringify({ type: "system", subtype: "compact_boundary", isSidechain: true, timestamp: new Date(Date.now() + 60_000).toISOString(), compactMetadata: { postTokens: 9000 } }) + "\n" + usage(20_000, { isSidechain: true, agentId: "a1" }) + "\n");
+  assert.equal(again(), ""); // extension ended, back under the 150K cap
+  assert.deepEqual(JSON.parse(fs.readFileSync(pace, "utf8")).ext, null);
 }));
 
 test("pace hook, worker: a delegated session reads its own transcript against the haiku entry (200K): WRAP at 70 %; a researcher brief is silent; the PM gets no worker text", () => withHome(({ home, state, run, write }) => {

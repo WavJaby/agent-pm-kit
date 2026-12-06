@@ -22,8 +22,9 @@ their context cap show up too.
   quota <acct> 5h N% 7d N% (7d reset in <t>; read <age> ago) -- per account in <state>/accounts.json, from its usage-now.json as last written by usage_refresh.py / the statusline (not refreshed here).
   The PM session is --session, else the newest transcript within --hours that is not a worker (quota_lib.is_worker: session-acct thread row, else a brief behind its T3 sender line).
 
---extend K|off [--session ID]: the manager's yes to more room (K in thousand tokens); prints one line. The session's band reads "normal (extended to <K>K by the manager)" below K, then "extension <K>K reached: " + the stop rule.
-  Stored in <state>/context-extend.json as {session id: {"k", "set"}}; a main-thread compaction after set ends it, and each write drops the void entries. K at or below the session's context: refused, exit 2. off clears. Default session: the one --state names.
+--extend K|off [--session ID]: a yes to more room (K in thousand tokens); prints one line. The manager's for a PM session: its band reads "normal (extended to <K>K by the manager)" below K, then "extension <K>K reached: " + the stop rule.
+  The PM's for a worker that handed back `need <K>K` (ID = the id its cap message named: a delegated worker's session id, a native subagent's agent id): its wrap-up hook (hooks/pace.mjs) stays quiet below K, then says the cap text; the one-session report (--json) carries it as "extend".
+  Stored in <state>/context-extend.json as {session or agent id: {"k", "set"}}; a compaction of that thread after set ends it (a native subagent's: in its own transcript), and each write drops the void entries. K at or below the thread's context: refused, exit 2. off clears. Default session: the one --state names.
 
 Reads: <cfg>/projects/<project>/<session>.jsonl for every config dir (CLAUDE_CONFIG_DIR first, then _paths.config_dirs()); --state also <project>/docs/.agent/.ledger.jsonl,<state>/context-extend.json, <state>/accounts.json, <state>/session-acct.jsonl, ~/<cfg>/usage-now.json, delegation-orchestrator config (context.bands_k, context.warn_k)
 Default: read-only
@@ -220,7 +221,7 @@ def band(tokens, fam, cfg=None, t3=False, ext=None):
 
 
 def extend_file():
-    """<state>/context-extend.json: {full session id: {"k": thousand tokens, "set": ISO-UTC}}, one entry per PM session (--extend); read at call time, so a test's HOME applies."""
+    """<state>/context-extend.json: {full session or agent id: {"k": thousand tokens, "set": ISO-UTC}}, one entry per extended PM session or worker (--extend); read at call time, so a test's HOME applies."""
     return os.path.join(_paths.state_root(), "context-extend.json")
 
 
@@ -245,8 +246,8 @@ def entry_of(e):
     return None if t is None else (e["k"], t)
 
 
-def compacted_after(path, since):
-    """True when the transcript has a main-thread compact_boundary newer than epoch since: a compaction ends an extension (subagent sidechains do not)."""
+def compacted_after(path, since, sidechain=False):
+    """True when the transcript has a compact_boundary of its own thread newer than epoch since: a compaction ends an extension. Own thread = main-thread records, or with sidechain=True (a native subagent's own file) the sidechain ones; a subagent's compaction never ends its parent's."""
     with open(path, encoding="utf-8", errors="replace") as f:
         for line in f:
             if '"compact_boundary"' not in line:
@@ -256,15 +257,15 @@ def compacted_after(path, since):
             except Exception:
                 continue
             t = utc_epoch(o.get("timestamp"))
-            if o.get("subtype") == "compact_boundary" and not o.get("isSidechain") and t is not None and t > since:
+            if o.get("subtype") == "compact_boundary" and bool(o.get("isSidechain")) == sidechain and t is not None and t > since:
                 return True
     return False
 
 
-def extension_of(sid, path):
-    """Thousand tokens of session sid's live extension, None when none; void (None) once its transcript at path has a main-thread compaction newer than set."""
-    got = entry_of(_paths.read_json(extend_file()).get(sid))
-    return None if got is None or compacted_after(path, got[1]) else got[0]
+def extension_of(key, path, sidechain=False):
+    """Thousand tokens of the live extension of key (session id, or agent id with sidechain=True), None when none; void (None) once its transcript at path has a compaction of its own thread newer than set."""
+    got = entry_of(_paths.read_json(extend_file()).get(key))
+    return None if got is None or compacted_after(path, got[1], sidechain) else got[0]
 
 
 def find_transcript(session):
@@ -272,16 +273,25 @@ def find_transcript(session):
     return next((p for r in local_roots() for p in glob.glob(os.path.join(glob.escape(r), "*", glob.escape(session) + ".jsonl"))), None)
 
 
+def own_transcript(key):
+    """(transcript, sidechain) of key: a session's own file (find_transcript, False), else a native subagent's <session>/subagents/agent-<key>.jsonl in any local project dir (True); (None, False) when neither exists."""
+    t = find_transcript(key)
+    if t:
+        return t, False
+    pat = os.path.join("*", "*", "subagents", f"agent-{glob.escape(key)}.jsonl")
+    return next(((p, True) for r in local_roots() for p in glob.glob(os.path.join(glob.escape(r), pat))), (None, False))
+
+
 def pruned_extensions():
-    """The state file's entries minus malformed and void ones (a compaction after set in the session's transcript); an entry whose transcript is not found is kept."""
+    """The state file's entries minus malformed and void ones (a compaction of the thread after set); an entry whose transcript is not found is kept."""
     out = {}
-    for sid, e in _paths.read_json(extend_file()).items():
+    for key, e in _paths.read_json(extend_file()).items():
         got = entry_of(e)
         if got is None:
             continue
-        t = find_transcript(sid)
-        if not (t and compacted_after(t, got[1])):
-            out[sid] = e
+        t, side = own_transcript(key)
+        if not (t and compacted_after(t, got[1], side)):
+            out[key] = e
     return out
 
 
@@ -468,15 +478,18 @@ def refuse(msg):
 
 
 def extend(a, dirs, now):
-    """--extend K|off: store or clear the PM session's extension (--session, else the one --state names); prints one line."""
+    """--extend K|off: store or clear the extension of a PM session or worker (--session: a session or native agent id), else of the PM session --state names; prints one line."""
+    side = False
     if a.session:
         path = session_path(dirs, a.session)
+        if not path:
+            path, side = own_transcript(a.session)
     else:
         files, kinds = recent(dirs, a.hours, now)
         path = pm_path(dirs, None, files, kinds)
     if not path:
         sys.exit("no transcript for --extend: pass --session, or no non-worker transcript in the window")
-    sid = os.path.splitext(os.path.basename(path))[0]
+    sid = a.session if side else os.path.splitext(os.path.basename(path))[0]
     entries = pruned_extensions()
     if a.extend == "off":
         entries.pop(sid, None)
@@ -489,7 +502,7 @@ def extend(a, dirs, now):
         k = 0
     if k < 1:
         refuse(f"--extend takes thousand tokens (a whole number above 0) or off, not {a.extend!r}")
-    tokens = tail_state(path)[0] or 0
+    tokens = (measure(path, True) or {}).get("tokens", 0) if side else tail_state(path)[0] or 0
     if k * 1000 <= tokens:
         refuse(f"refused: {sid[:8]} is at {tokens // 1000}K already; --extend {k}K must be above that")
     entries[sid] = {"k": k, "set": iso_utc(now)}
@@ -521,7 +534,7 @@ def main():
     ap.add_argument("--hours", type=float, default=12, help="--state: transcripts written within this many hours count (default 12)")
     ap.add_argument("--transcript", help="transcript path (a hook's transcript_path): sets --session from its stem and the project dir from it when the file exists; else the session is looked up in every project dir, so a session whose shell moved to another cwd is still found")
     ap.add_argument("--agent", metavar="ID", help="one-session report of native subagent ID of the session (--session / --transcript = its parent, a hook's agent_id): its own transcript <session>/subagents/agent-<ID>.jsonl")
-    ap.add_argument("--extend", metavar="K|off", help="manager's yes to more room: this PM session's band reads normal until K thousand tokens, then the stop text; off clears; prints one line (see the description)")
+    ap.add_argument("--extend", metavar="K|off", help="yes to more room for a PM session (the manager's) or a worker (the PM's; --session = the id its `need` names): quiet until K thousand tokens, then the stop / cap text; off clears; prints one line (see the description)")
     a = ap.parse_args()
     if a.warn_tokens is None:
         a.warn_tokens = _config.get("delegation-orchestrator", "context.warn_k") * 1000
@@ -561,6 +574,7 @@ def main():
     r = measure(path, sidechain=bool(a.agent))
     if not r:
         sys.exit(f"no {'subagent' if a.agent else 'main-thread'} usage in {path}")
+    r["extend"] = extension_of(a.agent if a.agent else r["session"], path, bool(a.agent))
     r["compacts"] = compacts(path)
     r["verdict"] = "compact-now" if r["tokens"] >= a.warn_tokens else "ok"
     if a.json:

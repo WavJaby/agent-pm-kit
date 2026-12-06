@@ -15,10 +15,10 @@ Cannot. Route the slice to a Claude model by §3 and say so in the reply.
 - Another account, if available: a background session under that account's config dir, `uv run --no-project --quiet "${CLAUDE_PLUGIN_ROOT}/tools/accounts.py" run NAME -- --bg -w <task> -n <task> --model <alias> --effort <level> "<brief>"` (`--bg`, `-w`, `-n`, `--model`, `--effort` are each in `claude --help`; their combination with `--bg` is not documented). Background sessions are per config dir: `tools/accounts.py run NAME -- agents` / `logs <id>` / `stop <id>` reach them. The brief names a report file; the PM waits on it (*Wait for a background job*). Steering it: `ListAgents` lists local sessions of other config dirs too, so `SendMessage` by its `-n` name may reach it; delivery across config dirs is not documented, so the report file stays the channel.
 
 ## Steer a running worker
-`SendMessage` with `to` = the worker's name or agent id.
+`SendMessage` with `to` = the worker's name or agent id. It also continues a worker whose report already returned, with its context intact (Agent tool description; not probed here): the path for a granted `need` (SKILL §5 step 6), after `context_usage.py --extend K --session <agent id from its cap message>`. Whether that id equals the `agentId` the Agent result shows was not probed: send to the result's id or name.
 
 ## Continue a capped worker
-A new `Agent` call whose prompt names the capped branch and the state note committed in it; with `isolation: "worktree"` its worktree branches from the default branch, so the prompt's first step is `git merge <capped branch>` (SKILL §11). Same for an escalation. Never `SendMessage` to the capped worker: a send resumes it from its full transcript.
+A new `Agent` call whose prompt names the capped branch and the state note committed in it; with `isolation: "worktree"` its worktree branches from the default branch, so the prompt's first step is `git merge <capped branch>` (SKILL §11). Same for an escalation. Never `SendMessage` to the capped worker unless its `need` was granted: a send resumes it from its full transcript.
 
 ## Classify a failed worker
 The failure arrives in the worker's completion notification. Resuming by itself after a rate limit is not documented for an `Agent` worker: after the reset, check its worktree for running jobs of its own, then start a new `Agent` from its state note. A background session: `tools/accounts.py run NAME -- agents` shows its state; replace it only when it has stopped.
