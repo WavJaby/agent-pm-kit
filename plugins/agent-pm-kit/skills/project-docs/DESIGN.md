@@ -103,4 +103,4 @@ Specific to the hidden-notes mechanism (`notes.py`, the hooks); usage is in [ref
 
 Parsers: Python reads with the stdlib `ast`, so the tool needs no third-party parser; its keys follow griffe's static visitor, re-derived on `ast` (`_lang_python.py` header). Java and Rust use tree-sitter: `javalang` stops at Java 8 (`_lang_java.py` header).
 
-Adding a language: one `_lang_<name>.py`, one line in `backends()` in `_lang.py`, its suffix in `SOURCE_SUFFIXES` (`lib/paths.mjs`; the hooks cannot import Python, and `test_parity.py` holds the two equal), and a selftest leg. A backend without a leg has not been shown to work.
+Adding a language: one `_lang_<name>.py`, one row in `_LANGUAGES` (`_lang.py`), its suffix in `SOURCE_SUFFIXES` (`lib/paths.mjs`; the hooks cannot import Python, and `test_parity.py` holds the two equal), and a selftest leg. A backend without a leg has not been shown to work.

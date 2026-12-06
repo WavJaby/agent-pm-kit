@@ -40,6 +40,8 @@ from _project import (
     PLAN,
     SECTION_ID_BODY,
     SECTION_ID_END,
+    SUPERSEDED_MARK,
+    UNKNOWN_MARK,
     location_kind,
     repo_root,
     write_doc,
@@ -60,13 +62,12 @@ REFERRERS = ("docs", "scripts", "CLAUDE.md", "AGENTS.md")
 ISO_DATE = re.compile(r"\b(20\d{2}-\d{2}-\d{2})\b")
 HEADER_DATE = re.compile(r"^(?:Updated|Written|Measured|Opened|Decided|Read):\s*(20\d{2}-\d{2}-\d{2})", re.M)
 STATUS_LINE = re.compile(r"^Status:\s*(.+)$", re.M)
-# Three spellings of one concept, all present. Normalising them is a separate change; the
-# extractor has to read all three or it under-reports.
 MARKERS = {
-    "superseded": re.compile(r"\*\*\s*SUPERSEDED\b|\*\*Superseded\b|>\s*\*\*Superseded\b", re.I),
+    "superseded": SUPERSEDED_MARK,
     "closed": re.compile(r"\*\*(?:CLOSED|DONE|Landed|All \w+ landed)\b", re.I),
     "retracted": re.compile(r"\bRETRACTED\b", re.I),
     "correction": re.compile(r"^!\s+"),
+    "unknown": UNKNOWN_MARK,
 }
 SECTION_ID = re.compile(rf"^{HEADING_HASHES}{HEADING_DECOR}({SECTION_ID_BODY}){SECTION_ID_END}")
 HEADING = re.compile(r"^(#{1,3})\s+(.*)$")

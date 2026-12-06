@@ -1811,13 +1811,13 @@ def docs_request_leg(tmp: Path) -> None:
     # --- the Q8 example: requests (closed with a record / open attached), ack, State insert / replace / delete, commit by sha prefix
     today = date.today().isoformat()
     p = rec({"msgs": {"a1b2c3d4.00000007": [{"text": "keep manual compaction", "at": f"{P}#D6", "record": "O3: manual compaction stays; no Now write first"},
-                                      {"text": "probe the Stop payload", "at": f"{P}#P0"}],
+                                      {"text": "probe the Stop payload"}],
                       "a1b2c3d4.00000008": None},
              "state": {f"{P}#S1": "ask which option?", f"{P}#S2": "held P0", f"{P}#S3": None},
              "commits": {f"{P}#S1": main_sha[:7]}})
     check("rec: output lines", p.returncode == 0 and p.stdout.splitlines() == [
         f'+ req:1 a1b2c3d4.00000007 "keep manual compaction" -> {P}#D6 closed',
-        f'+ req:2 a1b2c3d4.00000007 "probe the Stop payload" open @{P}#P0',
+        '+ req:2 a1b2c3d4.00000007 "probe the Stop payload" open',
         "= a1b2c3d4.00000008 null",
         f"~ {P}#S1 State: (none) -> ask which option?",
         f"~ {P}#S2 State: queued -> held P0",
@@ -1828,7 +1828,7 @@ def docs_request_leg(tmp: Path) -> None:
     got = rows()
     check("rec: ledger rows (ts dropped; sha prefix stored full)", all(re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z", r.pop("ts")) for r in got) and got[1:] == [
         {"t": "req", "id": "req:1", "session": "a1b2c3d4", "msg": "a1b2c3d4.00000007", "text": "keep manual compaction", "at": f"{N}#D6"},
-        {"t": "req", "id": "req:2", "session": "a1b2c3d4", "msg": "a1b2c3d4.00000007", "text": "probe the Stop payload", "at": f"{N}#P0"},
+        {"t": "req", "id": "req:2", "session": "a1b2c3d4", "msg": "a1b2c3d4.00000007", "text": "probe the Stop payload"},
         {"t": "msg", "key": "a1b2c3d4.00000007", "session": "a1b2c3d4", "reqs": ["req:1", "req:2"]},
         {"t": "msg", "key": "a1b2c3d4.00000008", "session": "a1b2c3d4", "reqs": None},
         {"t": "commit", "node": f"{N}#S1", "sha": main_sha, "session": "a1b2c3d4"}] and len(main_sha) == 40, str(got))
@@ -1844,7 +1844,7 @@ def docs_request_leg(tmp: Path) -> None:
     nodes = {n["id"]: n for n in g["nodes"]}
     check("graph: request nodes carry text / msg / at / state / closed_by", {k: v for k, v in nodes.items() if k.startswith("req:")} == {
         "req:1": {"id": "req:1", "type": "request", "text": "keep manual compaction", "msg": "a1b2c3d4.00000007", "at": f"{N}#D6", "state": "closed", "closed_by": N},
-        "req:2": {"id": "req:2", "type": "request", "text": "probe the Stop payload", "msg": "a1b2c3d4.00000007", "at": f"{N}#P0", "state": "open"}}, str(nodes))
+        "req:2": {"id": "req:2", "type": "request", "text": "probe the Stop payload", "msg": "a1b2c3d4.00000007", "state": "open"}}, str(nodes))
     cites = [(e["from"], e["to"], e["line"]) for e in g["edges"] if e["to"].startswith("req:")]
     check("graph: `req:` cites edge from the citing doc, with its line", cites == [(N, "req:1", 18)], str(cites))
     check("graph: unknown id -> one finding each, plain or in an inline code span; fenced block and archive doc ignored", [f for f in g["findings"] if "req:" in f] == [
@@ -1859,6 +1859,7 @@ def docs_request_leg(tmp: Path) -> None:
     for name, payload in (
             ("invalid State value", {"msgs": good, "state": {f"{P}#S2": "waiting"}}),
             ("unknown `at`", {"msgs": {"a1b2c3d4.00000030": [{"text": "x", "at": f"{P}#Z9"}]}}),
+            ("`at` without `record`", {"msgs": {"a1b2c3d4.00000030": [{"text": "x", "at": f"{P}#D6"}]}}),
             ("unknown `commits` node", {"msgs": good, "commits": {f"{P}#Z9": main_sha}}),
             ("unresolvable sha", {"msgs": good, "commits": {f"{P}#S1": "deadbeef"}}),
             ("re-recorded key", {"msgs": {"a1b2c3d4.00000007": None}}),
@@ -1867,6 +1868,28 @@ def docs_request_leg(tmp: Path) -> None:
         before = snapshot()
         p = rec(payload)
         check(f"refused: {name} -> exit 2, files byte-identical", p.returncode == 2 and p.stderr.startswith("refused:") and snapshot() == before, f"rc={p.returncode} {p.stderr}")
+
+    # --- L3a F2: a missing grammar is a finding on its citation; a .py citation still resolves with tree_sitter_java blocked
+    (root / "l3afix").mkdir()
+    (root / "l3afix" / "x.py").write_text("def run():\n    return 1\n", encoding="utf-8")
+    (root / "l3afix" / "T.java").write_text("class T { void run() {} }\n", encoding="utf-8")
+    p = py("import sys; sys.modules['tree_sitter_java'] = None\n"
+           "from pathlib import Path\n"
+           "from docs_links import Symbols\n"
+           "s = Symbols(Path.cwd())\n"
+           "print(s.lookup('l3afix/x.py', 'run'))\n"
+           "print(s.lookup('l3afix/T.java', 'run'))\n")
+    out = p.stdout.splitlines()
+    check("F2: .py citation resolves; .java citation reports 'does not import' and names tree_sitter_java", p.returncode == 0 and len(out) == 2 and out[0] == "None" and "does not import" in out[1] and "tree_sitter_java" in out[1], p.stdout + p.stderr)
+    (root / "l3afix" / "x.py").unlink()
+    (root / "l3afix" / "T.java").unlink()
+    (root / "l3afix").rmdir()
+
+    # --- L3a F3: the head markers the index and the drift check read
+    p = py("from _project import SUPERSEDED_MARK, UNKNOWN_MARK\n"
+           "print(bool(SUPERSEDED_MARK.search('! SUPERSEDED 2026-12-01 by M5')), bool(UNKNOWN_MARK.search('! UNKNOWN 2026-12-01 -- figure wrong')))\n"
+           "print(bool(SUPERSEDED_MARK.search('! superseded 2026-12-01 by M5')), bool(SUPERSEDED_MARK.search('**SUPERSEDED** 2026-12-01')))\n")
+    check("F3: `! SUPERSEDED` and `! UNKNOWN` heads match; `! superseded` does not; bold `**SUPERSEDED**` still matches", p.returncode == 0 and p.stdout.splitlines() == ["True True", "False True"], p.stdout + p.stderr)
 
     # --- the latest commit row per node wins; an unmerged branch is `review`
     p = rec({"commits": {f"{P}#S1": feat_sha[:7]}})

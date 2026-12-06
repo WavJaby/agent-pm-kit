@@ -159,11 +159,14 @@ class Symbols:
     def lookup(self, path: str, symbol: str) -> str | None:
         """None = found or not checkable; else the reason it does not resolve."""
         if path not in self.cache:
-            from _lang import backend_for
+            from _lang import backend_for, grammar_problem
 
             target = self.code / path
             backend = backend_for(target)
-            if backend is None or not target.is_file():
+            why = grammar_problem(target) if backend is None and target.is_file() else None
+            if why:  # owned suffix, grammar missing: its symbols cannot resolve; the path itself still counts
+                self.cache[path] = f"grammar for {target.suffix} does not import: {why}"
+            elif backend is None or not target.is_file():
                 self.cache[path] = None  # no backend (C, TS today): path-level only
             else:
                 identity = posixpath.splitext(path)[0].replace("/", ".")

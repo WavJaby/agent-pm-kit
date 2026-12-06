@@ -145,7 +145,6 @@ def _module_doc(root: Node) -> Doc | None:
 
 class JavaBackend(Backend):
     name = "java"
-    source_suffixes = (".java",)
 
     def skip(self, path: Path) -> bool:
         return path.name in ("package-info.java", "module-info.java")

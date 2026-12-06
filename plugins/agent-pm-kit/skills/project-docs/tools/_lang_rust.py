@@ -297,7 +297,6 @@ def _errors(root: Node) -> list[tuple[int, int]]:
 
 class RustBackend(Backend):
     name = "rust"
-    source_suffixes = (".rs",)
 
     def parse(self, text: str, identity: str) -> dict[str, Symbol]:
         data = text.encode("utf-8")
