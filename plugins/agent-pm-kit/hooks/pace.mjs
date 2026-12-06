@@ -34,7 +34,7 @@ const OUT_STATES = new Set(["out", "full"]);
 /** Applied mode -> the action in words. Normal / keep need none. Thresholds stay in quota_status (config mode.*): this only names what its row means. */
 const ACTIONS = {
   Stop: () => "no new worker on this account",
-  Hold5h: () => "no new worker on this account until its 5h reset",
+  Hold5h: () => "no new worker on this account until the 5h forecast recovers or the 5h window resets",
   Savings: (x) => `fewer workers here (ahead ${x.ahead}, ratio ${x.ratio})`,
   Sprint: () => "quota would be left unused: dispatch more here",
 };

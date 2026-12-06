@@ -99,7 +99,7 @@ test("summarize + line: any mode word quota_status prints (Hold5h, a policy-appl
   assert.equal(s.accts.aaaa00000001.ratio, "-"); // ratio5 is not ratio
   assert.equal(line(s), [
     "pace: action needed",
-    "- aaaa00000001 Hold5h 5h 88% 7d 52% (5h: runs out 0.8 h before the reset (12-02 02:51)): no new worker on this account until its 5h reset",
+    "- aaaa00000001 Hold5h 5h 88% 7d 52% (5h: runs out 0.8 h before the reset (12-02 02:51)): no new worker on this account until the 5h forecast recovers or the 5h window resets",
     "- bbbb00000002 Sprint 5h 22% 7d 90%: quota would be left unused: dispatch more here",
     "- dddd00000004 Turbo 5h 1% 7d 1%: apply skill agent-pm-kit:delegation-orchestrator §2 row Turbo",
   ].join("\n"));

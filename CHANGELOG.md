@@ -25,6 +25,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - project-docs: `docs_state.py show` is documented as the one write it makes (the removal of a finished `migration:` line), not as read-only.
 - delegation-orchestrator `dispatch_cost.py`: the module docstring's first line is 14 words (the tool-convention limit is 15).
 - project-state Stop gate: the unrecorded-messages text names the open-request form (`text` only; `at` only with `record`), as delegation-orchestrator and `docs_state.py --help` do; before, it named only `null` and `at + record`.
+- delegation-orchestrator quota texts follow the code: Windows sampler named logon-bound (setup step 7, SKILL §10); Hold5h hook line ends at forecast recovery as well as the 5 h reset; attribution order, account-line key and label, remote-import single-default-account assumption, band and warn_k derivations, sampler forced poll, cache memo list, Antigravity reading rule and the `export_usage.py` name in comments.
 
 ### Action needed
 - Worker state notes written before this version: rename their `State:` line to `Status:`. Left as is, the item-state grammar reads that line (`docs_drift` check `state`).
