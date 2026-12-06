@@ -3,6 +3,7 @@
 // Also: <state>/probe.json (P1 for the install report), <state>/options.json (userConfig for Bash-run tools, SessionStart only) and one setup nudge per plugin version while the shipped rules differ from those setup last recorded.
 // Update notice: <state>/plugin-version holds the version the last PM session start saw; the Action needed items of the versions after it go to the PM once (CHANGELOG.md of this plugin root).
 // Migrations (lib/migrations.mjs): a PM session start delivers a recorded, undelivered notice for its project, and starts the runner detached when the project's record is older than the installed version; it never waits on it.
+// Project memory (lib/memory.mjs): a PM session start in a project with docs/.agent tells once per project when a platform memory is on or the project's Claude store holds files.
 // Root from the module URL, not CLAUDE_PLUGIN_ROOT: same value inside Claude, and tests need no env. Several config dirs on different versions: last session start wins.
 import fs from "node:fs";
 import path from "node:path";
@@ -10,9 +11,10 @@ import { fileURLToPath } from "node:url";
 import { actionSince } from "../lib/changelog.mjs";
 import { hookError } from "../lib/hook-errors.mjs";
 import { replyLanguage } from "../lib/options.mjs";
-import { stateRoot } from "../lib/paths.mjs";
+import { docsPaths, projectRoot, stateRoot } from "../lib/paths.mjs";
 import { rulesSha } from "../lib/rules.mjs";
 import { deliverNotice, startCheck } from "../lib/migrations.mjs";
+import { memoryNotice } from "../lib/memory.mjs";
 import { PM, addContext, readPayload, replyIsRead, role, sticky } from "./sticky.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -63,6 +65,12 @@ function updateNotice(state, root) {
   return `agent-pm-kit is now ${installed} (was ${recorded}). Action needed for the Manager:\n${items.map((i) => `- ${i}`).join("\n")}\nRelay each item to the Manager once, in this turn's closing message. Do not act on them yourself.`;
 }
 
+/** Memory notice for cwd's project when it has a docs/.agent corpus, else "". */
+function memory(state, cwd) {
+  const project = cwd ? projectRoot(path.resolve(cwd)) : null;
+  return project !== null && fs.existsSync(docsPaths(project).privateDir) ? memoryNotice(state, project, root) : "";
+}
+
 try {
   const state = stateRoot();
   fs.mkdirSync(state, { recursive: true });
@@ -80,7 +88,7 @@ try {
   // PM sessions a person reads only: a worker would swallow them too, and would record the version before the PM saw it.
   // One additionalContext per run: the notices are joined, so stdout stays one JSON object.
   if (p.hook_event_name === "SessionStart" && replyIsRead() && role(p) === PM) {
-    const notes = [updateNotice(state, root), deliverNotice(state, root, p.cwd), nudge(state)].filter(Boolean).map((text) => sticky("bootstrap", PM, text));
+    const notes = [updateNotice(state, root), deliverNotice(state, root, p.cwd), memory(state, p.cwd), nudge(state)].filter(Boolean).map((text) => sticky("bootstrap", PM, text));
     if (notes.length) addContext("SessionStart", notes.join("\n\n"));
     startCheck(state, root, p.cwd); // detached: its record is delivered by the next PM prompt (pace) or start
   }

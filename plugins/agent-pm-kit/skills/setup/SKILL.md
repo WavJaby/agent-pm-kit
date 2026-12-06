@@ -87,6 +87,17 @@ Offer each separately; nothing is installed without a yes.
 - Report icons: ask once whether to download the platform marks (Claude, Gemini; OpenAI and Antigravity have none there) from Simple Icons for the quota report (network: cdn.jsdelivr.net, a few KB; without them the report shows a letter mark). Only on a yes run `uv run --no-project --quiet "${CLAUDE_PLUGIN_ROOT}/skills/delegation-orchestrator/scripts/quota_report.py" --fetch-icons` and show its output. The marks are trademarks of their owners; Simple Icons lists them under CC0.
 - Status line: if `settings/snippets.json` has a `statusLine` key, run `T settings --keys statusLine`; a different existing status line is a conflict, handled as in step 5 (`--take statusLine.command` and the other listed paths).
 
+## 7b. Project memory
+
+For the project in cwd when it has `docs/.agent` (project facts live only there; a platform's own memory hides them from a PM on another platform). The session-start notice points here.
+
+1. `T memory status --project <main checkout root>`: per Claude config dir `on` + the project's store files; Codex: the project's `.codex/config.toml` keys and per Codex home `trusted` + `on`; Antigravity's workspace rule. Show it.
+2. Per platform, ask; act only on a yes (each backs up first; `T memory remove` reverts what still holds setup's bytes):
+   - Claude Code: no switch step yet (a project's `.claude/settings.local.json` does not reach its linked worktrees); say so.
+   - Codex: per project. `T memory off --platform codex --project <root>` writes `[features] memories`, `[memories] use_memories`, `generate_memories` = false into `<root>/.codex/config.toml` (tracked: commit it), and `[projects.'<root>'] trust_level = "trusted"` into each Codex home's `config.toml` that lacks it (Codex ignores an untrusted project's file); tell the user it writes that trust entry. `conflicts` (rc 1): a home with another `trust_level` for the project, kept; show it.
+   - Antigravity: no switch. `T memory off --platform antigravity --project <root>` writes `.agents/rules/agent-pm-kit-memory.md` telling the agent not to store project facts in Knowledge.
+3. Archive: `T memory list --project <root>` lists the Claude store files. You (not the tool) read each and move its facts into `docs/.agent` (project fact) or a cross-project home; then, on the user's yes, `T memory delete --project <root> --files <a>,<b>` (backup first; a file outside the store is refused). Codex and Antigravity stores are global: say entries are not identifiable per project.
+
 ## 8. Summary
 
 Tell the user, short: what changed (`rules/agent-pm-kit` links, settings keys, jobs, config links), the backup dirs and `T restore <dir>`, that linked rules load in the next session, and that the reply language is the plugin option `reply_language` (`/plugin` -> agent-pm-kit -> configure; a BCP-47 tag such as `en` or `zh-TW`; empty = no language hook). T3 answer `no`: also print the `Cannot:` items as in step 7.

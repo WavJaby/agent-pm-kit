@@ -1,0 +1,95 @@
+// SPDX-License-Identifier: MIT
+// Project memory detection (install-pass I8): project facts live only in docs/.agent; a platform memory on, or a non-empty Claude store for the project, hides facts from a PM on another platform.
+// Read-only; the switch and the archive are setup's (`setup.py memory`). One notice per project: <state>/memory-notice.json {projects: {<root>: true}}.
+import fs from "node:fs";
+import path from "node:path";
+import { candidates } from "./account.mjs";
+import { home } from "./paths.mjs";
+
+const readText = (f) => { try { return fs.readFileSync(f, "utf8").replace(/^﻿/, ""); } catch { return ""; } };
+const readJson = (f) => { try { return JSON.parse(readText(f)); } catch { return null; } };
+
+/** Claude Code's dir name for a project under <config>/projects/ (= setup.py project_key). */
+export const projectKey = (root) => path.resolve(root).replace(/[^A-Za-z0-9]/g, "-");
+
+// Project layers Claude Code reads at the checkout it runs in: a linked worktree does not read the main checkout's (probe 2026-12-07, 2.1.337).
+const PROJECT_SETTINGS = ["settings.json", "settings.local.json"];
+
+/** Per config dir {dir, on, files}: on = no settings layer (the dir's settings.json, root's .claude/settings{,.local}.json) sets autoMemoryEnabled false (env CLAUDE_CODE_DISABLE_AUTO_MEMORY set -> off); files = the project's store. */
+export function claudeMemory(root, env = process.env) {
+  const envOff = !["", "0", "false"].includes(env.CLAUDE_CODE_DISABLE_AUTO_MEMORY ?? "");
+  return candidates().map(({ dir }) => {
+    const store = path.join(dir, "projects", projectKey(root), "memory");
+    let files = [];
+    try { files = fs.readdirSync(store).filter((f) => fs.statSync(path.join(store, f)).isFile()).sort(); } catch { }
+    const layers = [path.join(dir, "settings.json"), ...PROJECT_SETTINGS.map((f) => path.join(root, ".claude", f))];
+    return { dir, on: !envOff && !layers.some((f) => readJson(f)?.autoMemoryEnabled === false), files };
+  });
+}
+
+// Codex memory keys: false in every one turns it off (= setup.py CODEX_OFF). The project layer <root>/.codex/config.toml counts only while a user config trusts root:
+// [projects.'<root>'] trust_level = "trusted" (probe codex-cli 0.174.0, 2026-12-07).
+const CODEX_KEYS = ["features.memories", "memories.use_memories", "memories.generate_memories"];
+
+/** config.toml text -> {"<table>.<key>": raw value} for flat `key = value` lines (comments dropped); a quoted table key keeps its quotes. Enough for these keys, not a TOML parser. */
+export function tomlFlat(toml) {
+  const out = {};
+  let table = "";
+  for (const raw of toml.split(/\r?\n/)) {
+    const line = raw.replace(/\s+#[^'"]*$/, "").replace(/^#.*/, "").trim();
+    const t = line.match(/^\[([^\[\]]+)\]$/);
+    if (t) { table = t[1].trim(); continue; }
+    const kv = line.match(/^([\w-]+)\s*=\s*(.+)$/);
+    if (kv) out[`${table}.${kv[1]}`] = kv[2].trim();
+  }
+  return out;
+}
+
+/** Root paths a config.toml trusts: [projects.'<path>'] or [projects."<path>"] tables with trust_level = "trusted". */
+export function trustedRoots(flat) {
+  const out = [];
+  for (const [k, v] of Object.entries(flat)) {
+    const m = k.match(/^projects\.(?:'([^']*)'|("(?:[^"\\]|\\.)*"))\.trust_level$/);
+    if (m && v === '"trusted"') out.push(m[1] ?? JSON.parse(m[2]));
+  }
+  return out;
+}
+
+const norm = (p) => (process.platform === "win32" ? path.resolve(p).toLowerCase() : path.resolve(p));
+
+/** Codex homes (CODEX_HOME, ~/.codex, ~/.codex-*) where memory is on for root: a key true in the user config, the project layer's value winning while trusted. */
+export function codexMemoryOn(root, env = process.env) {
+  const h = home();
+  let extra = [];
+  try { extra = fs.readdirSync(h).filter((n) => n.startsWith(".codex-")).map((n) => path.join(h, n)); } catch { }
+  const homes = [...new Set([env.CODEX_HOME, path.join(h, ".codex"), ...extra].filter(Boolean))];
+  const proj = tomlFlat(readText(path.join(root, ".codex", "config.toml")));
+  return homes.filter((d) => {
+    const user = tomlFlat(readText(path.join(d, "config.toml")));
+    const trusted = trustedRoots(user).some((r) => norm(r) === norm(root));
+    return CODEX_KEYS.some((k) => (trusted && proj[k] !== undefined ? proj[k] : user[k]) === "true");
+  });
+}
+
+/** Notice text for the project at root, once: "" when nothing is on and no store holds files, or when this project was already told. Marks it told. */
+export function memoryNotice(state, root, pluginRoot, env = process.env) {
+  if (!root) return "";
+  const file = path.join(state, "memory-notice.json");
+  const rec = readJson(file) ?? {};
+  if (rec.projects?.[root]) return "";
+  const claude = claudeMemory(root, env);
+  const on = claude.filter((c) => c.on).map((c) => c.dir);
+  const stored = claude.filter((c) => c.files.length).map((c) => `${c.dir} (${c.files.length} files)`);
+  const codex = codexMemoryOn(root, env);
+  if (!on.length && !stored.length && !codex.length) return "";
+  rec.projects = { ...rec.projects, [root]: true };
+  fs.writeFileSync(file, JSON.stringify(rec, null, 2) + "\n");
+  const tool = path.join(pluginRoot, "tools", "setup.py");
+  const parts = [
+    on.length && `Claude Code auto-memory is on (global) in: ${on.join(", ")}.`,
+    stored.length && `Claude memory files of this project: ${stored.join(", ")}.`,
+    codex.length && `Codex memories are on for this project in: ${codex.join(", ")}.`,
+  ].filter(Boolean);
+  return `Project facts of ${root} belong in docs/.agent, where every platform's PM reads them; a platform's own memory hides them from the others. ${parts.join(" ")} ` +
+    `Tell the Manager once, in this turn's closing message: the setup step "Project memory" (\`/agent-pm-kit:setup\`; status: \`uv run --no-project --quiet "${tool}" memory status --project "${root}"\`) turns it off per platform and archives the store into docs/.agent, on their yes. Do not act yourself.`;
+}
