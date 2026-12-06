@@ -114,6 +114,7 @@ Only what cannot be made ready goes to Opus directly: an unsplittable 13+ file c
 5. A worker that reports "completed" while it says a build or monitor still runs is not finished: wait for its continuation report. Never start a replacement in the same worktree: two workers on one branch overwrite each other.
 6. A worker that stopped at its context cap: *Continue a capped worker*. *Steer a running worker* only for a running worker or one that ended early with context to spare.
 7. A worker reported failed: *Classify a failed worker* before anything is started in its worktree.
+8. End a worker you no longer need with `task_cancel` (T3) or `TaskStop` (native): the hook or the notification ends its `running` line and frees its worktree. A worker lost without either (thread stopped, session gone): `rec` `close` {<id from its `running` line>: "<reason>"}.
 
 ## 6. Waiting and keep-alive
 

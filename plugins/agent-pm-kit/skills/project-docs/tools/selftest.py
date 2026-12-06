@@ -2166,6 +2166,33 @@ def derived_landing_leg(tmp: Path) -> None:
     labels = {Path(ln.split()[3]).name: ln.split(" ", 4)[-1] for ln in out if ln.startswith("git worktree ")}
     check("dispatch reported -> its worktree is no longer `in use` (clean, at main -> removable)", labels.get("dl-wt-e") == "removable", str(labels))
 
+    # R10: a cancelled / closed dispatch ends without a hand-back -- not running, no review, no missing-commit anomaly; its worktree is judged like any other
+    running_ids = lambda lines: [ln.split()[3] for ln in lines if ln.startswith("running ")]  # noqa: E731
+    ended = [{"t": "report", "id": "dC", "status": "cancelled", "reason": "wrong account"}, {"t": "report", "id": "dE", "status": "killed"}]
+    (agent / ".ledger.jsonl").write_text("".join(json.dumps(r) + "\n" for r in [*ledger_rows, *ended]), encoding="utf-8")
+    out = show()
+    labels = {Path(ln.split()[3]).name: ln.split(" ", 4)[-1] for ln in out if ln.startswith("git worktree ")}
+    check("cancelled / killed dispatch -> not running, no review line, no `no recorded commit` anomaly",
+          running_ids(out) == ["dF"] and not any(ln.startswith(f"review {P}#A3") for ln in out) and not any("has no recorded commit" in ln for ln in out), "\n".join(out))
+    check("cancelled dispatch's worktrees: clean at main -> removable; a commit not merged -> unmerged", labels == {"dl-wt-c": "unmerged", "dl-wt-e": "removable", "dl-wt-f": "removable"}, str(labels))
+
+    (agent / ".ledger.jsonl").write_text("".join(json.dumps(r) + "\n" for r in ledger_rows), encoding="utf-8")
+    rec = lambda payload: subprocess.run(["uv", "run", str(TOOLS / "docs_state.py"), "rec"], cwd=root, input=json.dumps(payload), capture_output=True, text=True)  # noqa: E731
+    p = rec({"close": {"dX": "lost"}})
+    check("rec close: an id no running dispatch has -> refused, nothing written", p.returncode == 2 and "close 'dX': no running dispatch" in p.stderr and len((agent / ".ledger.jsonl").read_text(encoding="utf-8").splitlines()) == len(ledger_rows), p.stdout + p.stderr)
+    p = rec({"close": {"dA": "done already"}})
+    check("rec close: a reported dispatch -> refused", p.returncode == 2 and "close 'dA': no running dispatch" in p.stderr, p.stdout + p.stderr)
+    p = rec({"close": {"dC": ""}})
+    check("rec close: empty reason -> refused", p.returncode == 2 and "close 'dC': the reason must be one non-empty line" in p.stderr, p.stdout + p.stderr)
+    p = rec({"close": {"dC": "thread stopped", f"{P}#A5": "session gone"}})
+    new = [json.loads(ln) for ln in (agent / ".ledger.jsonl").read_text(encoding="utf-8").splitlines()[len(ledger_rows):]]
+    check("rec close by id and by item -> one `closed` report row each with the reason; output names both",
+          p.returncode == 0 and [(r["t"], r["id"], r["status"], r["reason"]) for r in new] == [("report", "dC", "closed", "thread stopped"), ("report", "dE", "closed", "session gone")]
+          and "x dC closed: thread stopped" in p.stdout and "x dE closed: session gone" in p.stdout, p.stdout + p.stderr + str(new))
+    out = show()
+    labels = {Path(ln.split()[3]).name: ln.split(" ", 4)[-1] for ln in out if ln.startswith("git worktree ")}
+    check("after rec close: only the untouched dF running, dl-wt-e removable", running_ids(out) == ["dF"] and labels.get("dl-wt-e") == "removable", "\n".join(out) + str(labels))
+
     # parallel dispatches in one window record several worktrees: every one stays in use, none derives a landing (wa is merged: A6 would read landed)
     (agent / P).write_text((agent / P).read_text(encoding="utf-8") + "\n## A6 Item A6\nState: queued\n", encoding="utf-8")
     git_at(D_WRITE0, ["commit", "-qam", "A6"], agent)  # written before the merges: a wrongly derived landing of A6 would show as its anomaly
