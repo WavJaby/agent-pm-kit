@@ -2,7 +2,7 @@
 """Routing log: dispatch and outcome rows, attempts, and the open-attempt audit.
 
 Schema v1. dispatch = a brief went out: task, kind, x (files, root cause; null = unknown), chain s -> t, candidate dispatched (model, effort, harness, budget), rank, score, best + gate, tie, session, src.
-Hook rows (src "hook") come from the dispatch hook (hooks/dispatch-log.mjs) through `hook`: one JSON object on stdin, one row appended. Rank, score, best and tie stay null there: route.py rank prints them, nothing logs them.
+Hook rows (src "hook") come from the dispatch hook (hooks/dispatch-log.mjs) through `hook`: one JSON object on stdin, one row appended; the task is the brief's Task: name (quota_lib.worker_tags). Rank, score, best and tie stay null there: route.py rank prints them, nothing logs them.
 outcome = an attempt ended: done | fail | abandoned (a capped round writes no row). Outcomes carry no kind: join on task.
 Attempt = (task, candidate) from its first dispatch to its outcome; a repeat dispatch while open is a continuation, not a new attempt.
 audit = open attempts with each task's last worker activity (Claude transcripts via quota_lib.load_usage, cache off). The PM clears one with outcome --outcome abandoned.
@@ -177,11 +177,14 @@ def budget_of(d, state=None):
 
 
 def hook_row(d, state=None):
-    """Hook input {t, task, kind, session, model, effort, harness, provider} (dispatch-log.mjs routingInput) -> one validated dispatch row, src hook.
+    """Hook input {t, brief, kind, session, model, effort, harness, provider} (dispatch-log.mjs routingInput) -> one validated dispatch row, src hook.
+    task = the brief's Task: name (quota_lib.worker_tags, the transcript's rule); no Task: line -> None -> refused (ValueError).
     model -> its price family (quota_parse.family, the key route_model.model_key gives; no numpy here); absent model / effort -> '?'. files, root_cause: null."""
     model = d.get("model") or "?"
     cand = {"model": quota_parse.family(model) or model, "effort": d.get("effort") or "?", "harness": d.get("harness"), "budget": budget_of(d, state)}
-    return dispatch_row(d.get("t"), d.get("task"), d.get("kind"), cand, session=d.get("session"), src="hook")
+    brief = d.get("brief")
+    task = q.worker_tags(brief if isinstance(brief, str) else "")["task"]
+    return dispatch_row(d.get("t"), task, d.get("kind"), cand, session=d.get("session"), src="hook")
 
 
 def append(rows, state=None):
@@ -262,9 +265,9 @@ def _when(t):
 
 
 def cmd_hook(a):
-    """stdin: one JSON object (hook_row's input) -> its dispatch row appended; prints nothing."""
+    """stdin: one JSON object (hook_row's input, UTF-8 bytes) -> its dispatch row appended; prints nothing."""
     try:
-        d = json.load(sys.stdin)
+        d = json.loads(sys.stdin.buffer.read().decode("utf-8"))  # bytes: piped stdin takes the locale encoding (the ANSI code page on most Windows machines), a brief can hold any character
     except ValueError as e:
         raise ValueError(f"hook input: not JSON ({e})")
     if not isinstance(d, dict):

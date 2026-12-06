@@ -207,47 +207,47 @@ test("dispatch-log post-tool: Agent brief with Kind: -> one routing dispatch row
   const p = project(h);
   h.write(".agent-pm-kit/session-acct.jsonl", `${JSON.stringify({ t: 1, session_id: "<uuid:3ae3de31>", acct: "100000000001", cfg: ".claude", source: "startup", thread: "" })}\n`);
   const base = payload("payload-post-tool-agent-background-1.json");
-  postTool(h, p, { ...base, tool_input: { ...base.tool_input, prompt: "Role: reviewer\nTask: graph-state\nNodes: plan/x.md#G3c\nKind: bounded\n\nbody" } });
+  postTool(h, p, { ...base, tool_input: { ...base.tool_input, prompt: "Role: reviewer\nTask: graph-state\nKind: bounded\n\nbody" } });
   const cand = { model: "haiku", effort: "?", harness: "claude-code", budget: "100000000001" };
   assert.deepEqual(rows(ROUTING(h)).map(({ t, ...r }) => { assert.equal(typeof t, "number"); return r; }),
-    [{ v: 1, type: "dispatch", task: "plan_x.md#G3c", kind: "bounded", x: { files: null, root_cause: null }, chain: [cand], candidate: cand, rank: null, score: null, best: null, tie: null, session: "<uuid:3ae3de31>", src: "hook" }]);
+    [{ v: 1, type: "dispatch", task: "graph-state", kind: "bounded", x: { files: null, root_cause: null }, chain: [cand], candidate: cand, rank: null, score: null, best: null, tie: null, session: "<uuid:3ae3de31>", src: "hook" }]);
   assert.equal("kind" in p.ledger()[0], false);
   postTool(h, p, { ...base, tool_input: { ...base.tool_input, prompt: "Role: reviewer\nTask: graph-state\n\nbody" } });
   assert.equal(rows(ROUTING(h)).length, 1);
   assert.equal(p.ledger().length, 2);
 }));
 
-// The routing task is the brief's first Nodes id as one plain token (route_log: no space, no path): `/` and `\` become `_`, `#` and `.` stay. The Task: text is prose, as in real
-// briefs; the ledger row keeps it. The Effort: line feeds the candidate when the call names none.
-test("dispatch-log post-tool: real-shaped brief (free-text Task, Nodes ids with / and #) -> one routing row, task = the first Nodes id as one token; the ledger keeps the Task text", () => withHome((h) => {
+// The routing task is the Task: name read the transcript's way (route_log hook -> quota_lib.worker_tags): the first word of the line. Nodes ids and the rest of the brief do not
+// change it; the ledger row keeps the whole Task: line. The body holds a non-ASCII character: the brief is piped as UTF-8 and route_log must read it so.
+test("dispatch-log post-tool: real-shaped brief (free-text Task, Nodes ids with / and #, non-ASCII body) -> routing task = the first word of the Task: line; the ledger keeps the Task text", () => withHome((h) => {
   const p = project(h);
   const base = payload("payload-post-tool-agent-background-1.json");
-  const brief = "Role: implementer\nTask: route token and cap line (route-token-capline)\nNodes: plan/plugin/scenario-review.md#P4 plugins/agent-pm-kit/hooks/dispatch-log.mjs\nKind: bounded\nEffort: max\n\nbody";
+  const brief = "Role: implementer\nTask: what can be turned off for delegated workers (route-token-capline)\nNodes: plan/plugin/scenario-review.md#P4 plugins/agent-pm-kit/hooks/dispatch-log.mjs\nKind: bounded\nEffort: max\n\nbody ō";
   postTool(h, p, { ...base, tool_input: { ...base.tool_input, prompt: brief } });
-  assert.deepEqual(rows(ROUTING(h)).map((r) => [r.task, r.kind, r.candidate.effort]), [["plan_plugin_scenario-review.md#P4", "bounded", "max"]]);
-  assert.equal(p.ledger()[0].task, "route token and cap line (route-token-capline)");
+  assert.deepEqual(rows(ROUTING(h)).map((r) => [r.task, r.kind, r.candidate.effort]), [["what", "bounded", "max"]]);
+  assert.equal(p.ledger()[0].task, "what can be turned off for delegated workers (route-token-capline)");
   assert.equal(p.errors().length, 0);
 }));
 
 test("dispatch-log post-tool: delegate_task with Kind: -> model from target.model, effort from target.options over the brief's Effort:, budget = the accounts.json account of its providerInstanceId", () => withHome((h) => {
   const p = project(h);
   h.write(".agent-pm-kit/accounts.json", { accounts: { "200000000002": { t3_provider: "claudeAgent_claude_x" }, "100000000001": { t3_provider: "claudeAgent" } } });
-  const task = "Role: tester\nTask: t2\nNodes: plan/x.md#T2\nKind: test\nEffort: high\n\nbody";
+  const task = "Role: tester\nTask: t2\nKind: test\nEffort: high\n\nbody";
   postTool(h, p, waitedPayload((r) => r, { task, target: { providerInstanceId: "claudeAgent_claude_x", model: "claude-opus-5-5", options: { effort: "low" } } }));
   postTool(h, p, waitedPayload((r) => r, { task, target: { providerInstanceId: "claudeAgent", model: "claude-haiku-5-5" } }));
   assert.deepEqual(rows(ROUTING(h)).map((r) => [r.task, r.kind, r.candidate, r.session, r.src]),
-    [["plan_x.md#T2", "test", { model: "opus", effort: "low", harness: "claude-code", budget: "200000000002" }, "<uuid:de5340d9>", "hook"],
-     ["plan_x.md#T2", "test", { model: "haiku", effort: "high", harness: "claude-code", budget: "100000000001" }, "<uuid:de5340d9>", "hook"]]);
+    [["t2", "test", { model: "opus", effort: "low", harness: "claude-code", budget: "200000000002" }, "<uuid:de5340d9>", "hook"],
+     ["t2", "test", { model: "haiku", effort: "high", harness: "claude-code", budget: "100000000001" }, "<uuid:de5340d9>", "hook"]]);
 }));
 
-test("dispatch-log: no docs/.agent -> no ledger row, the Kind: brief's routing row still lands; a Nodes-less brief or a providerInstanceId with no harness -> one hookError row each, its ledger row kept", () => withHome((h) => {
+test("dispatch-log: no docs/.agent -> no ledger row, the Kind: brief's routing row still lands; a Task-less brief or a providerInstanceId with no harness -> one hookError row each, its ledger row kept", () => withHome((h) => {
   const bare = project(h, { corpus: false });
   const base = payload("payload-post-tool-agent-background-1.json");
-  postTool(h, bare, { ...base, tool_input: { ...base.tool_input, prompt: "Task: solo\nNodes: plan/x.md#S1\nKind: research" } });
+  postTool(h, bare, { ...base, tool_input: { ...base.tool_input, prompt: "Task: solo\nKind: research" } });
   assert.equal(fs.existsSync(path.join(bare.proj, "docs")), false);
-  assert.deepEqual(rows(ROUTING(h)).map((r) => [r.task, r.kind, r.candidate.harness]), [["plan_x.md#S1", "research", "claude-code"]]);
+  assert.deepEqual(rows(ROUTING(h)).map((r) => [r.task, r.kind, r.candidate.harness]), [["solo", "research", "claude-code"]]);
   const p = project(h);
-  postTool(h, p, { ...base, tool_input: { ...base.tool_input, prompt: "Task: solo\nKind: research\n" } }); // a plain Task but no Nodes line -> task null, route_log refuses it
+  postTool(h, p, { ...base, tool_input: { ...base.tool_input, prompt: "Nodes: plan/x.md#S1\nKind: research\n" } }); // no Task: line -> route_log refuses it; a Nodes line does not stand in for it
   postTool(h, p, waitedPayload((r) => r, { task: "Task: x\nKind: review", target: { providerInstanceId: "codex", model: "gpt-x" } })); // no harness known for codex here
   assert.equal(p.errors().length, 2);
   assert.equal(rows(ROUTING(h)).length, 1);

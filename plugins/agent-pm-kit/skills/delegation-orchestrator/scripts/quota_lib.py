@@ -802,6 +802,11 @@ def task_of(first):
     return dict(NO_TASK)
 
 
+def worker_tags(first):
+    """First prompt of a worker session -> task_of tags as load_usage reads them: T3 sender line stripped, lstrip, then task_of. The routing log's task is worker_tags(brief)["task"]."""
+    return task_of(strip_sender(first).lstrip())
+
+
 def _transcript(path, st):
     """Parsed entry of one transcript through the store: quota_parse.update decides reuse, extension or re-parse; st None = no cache (always from byte 0)."""
     s = os.stat(path)
@@ -862,7 +867,7 @@ def load_usage(since=0, roots=None, resolve=None, acct_log=SESSION_ACCT):
                 meta["delegated"] = threads[meta["id"]].startswith(T3_DELEGATED_PREFIX)
             else:  # history: an exact delegate_task brief (T3 composed the first prompt from it); no prompt-shape regex: an owner prompt that looks like a brief is misread (do not add it back)
                 meta["delegated"] = brief_core(first) in briefs
-        meta.update(task_of(first) if meta["child"] or meta["delegated"] else NO_TASK)
+        meta.update(worker_tags(meta["first"]) if meta["child"] or meta["delegated"] else NO_TASK)
     return recs, sess
 
 

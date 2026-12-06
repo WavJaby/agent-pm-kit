@@ -171,7 +171,7 @@ class Cli(unittest.TestCase):
 
     def test_hook_writes_dispatch_then_outcome_show_audit(self):
         with tempfile.TemporaryDirectory() as d:
-            r = self.run_hook(d, {"t": 100, "task": "cli-t", "kind": "bounded", "session": None, "model": "claude-haiku-5-5", "effort": "xhigh",
+            r = self.run_hook(d, {"t": 100, "brief": "Task: cli-t\nKind: bounded\n", "kind": "bounded", "session": None, "model": "claude-haiku-5-5", "effort": "xhigh",
                                   "harness": "claude-code", "provider": None})
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertEqual(r.stdout, "")
@@ -186,9 +186,9 @@ class Cli(unittest.TestCase):
             self.assertEqual((r.returncode, r.stdout.strip()), (0, "no open attempts"))
 
     def test_bad_hook_input_is_refused(self):  # kind outside the list, no task, not JSON, not an object: rc 2, nothing written
-        base = {"t": 1, "task": "x", "kind": "bounded", "session": None, "model": "claude-haiku-5-5", "effort": "?", "harness": "claude-code", "provider": None}
+        base = {"t": 1, "brief": "Task: x\nKind: bounded\n", "kind": "bounded", "session": None, "model": "claude-haiku-5-5", "effort": "?", "harness": "claude-code", "provider": None}
         with tempfile.TemporaryDirectory() as d:
-            for bad in ({**base, "kind": "bogus"}, {**base, "task": None}, {**base, "harness": "gpt"}):
+            for bad in ({**base, "kind": "bogus"}, {**base, "brief": "Kind: bounded\n"}, {**base, "harness": "gpt"}):
                 r = self.run_hook(d, bad)
                 self.assertEqual(r.returncode, 2, bad)
             r = subprocess.run([sys.executable, "-I", os.path.join(SCRIPTS, "route_log.py"), "--state", d, "hook"], input="[1]",
@@ -204,7 +204,7 @@ class Cli(unittest.TestCase):
                 f.write(json.dumps({"t": 1, "session_id": "s9", "acct": "old000000000"}) + "\n" + json.dumps({"t": 2, "session_id": "s9", "acct": "300000000003"}) + "\n")
             with open(os.path.join(d, "accounts.json"), "w", encoding="utf-8") as f:
                 json.dump({"accounts": {"200000000002": {"t3_provider": "claudeAgent_claude_x"}, "100000000001": {"t3_provider": "claudeAgent"}}}, f)
-            base = {"t": 100, "task": "hk-1", "kind": "review", "session": "s9", "model": "claude-haiku-5-5", "effort": "?", "harness": "claude-code", "provider": None}
+            base = {"t": 100, "brief": "Task: hk-1\nKind: review\n", "kind": "review", "session": "s9", "model": "claude-haiku-5-5", "effort": "?", "harness": "claude-code", "provider": None}
             cases = [
                 (base, {"model": "haiku", "effort": "?", "harness": "claude-code", "budget": "300000000003"}),
                 ({**base, "session": "nobody"}, {"model": "haiku", "effort": "?", "harness": "claude-code", "budget": "?"}),
@@ -223,6 +223,26 @@ class Cli(unittest.TestCase):
 
     def test_hand_rows_carry_no_src(self):
         self.assertNotIn("src", rl.dispatch_row(1, "t1", "bounded", S))
+
+    def test_hook_task_is_the_task_line_name(self):  # quota_lib.worker_tags: first word of the Task: line, behind a T3 sender line; placeholder or no Task: line -> refused
+        base = {"t": 1, "kind": "bounded", "session": None, "model": "claude-haiku-5-5", "effort": "?", "harness": "claude-code", "provider": None}
+        with tempfile.TemporaryDirectory() as d:
+            for brief, task in (("Role: implementer\nNodes: plan/x.md#P4\nTask: what can be turned off here\nKind: bounded\n", "what"),
+                                ("Task: plan_x-P4\nKind: bounded", "plan_x-P4"),
+                                ('[T3 Code: the agent in T3 thread "t-1" sent this message, not the user.]\nTask: sent-x\nKind: bounded\n', "sent-x")):
+                self.assertEqual(rl.hook_row({**base, "brief": brief}, d)["task"], task, brief)
+            for brief in ("Kind: bounded\n", "Task: <name>\nKind: bounded\n", "Nodes: plan/x.md#P4\nKind: bounded\n"):
+                with self.assertRaises(ValueError, msg=brief):
+                    rl.hook_row({**base, "brief": brief}, d)
+
+    def test_hook_reads_the_brief_as_utf8(self):  # the hook's stdin is the brief's UTF-8 bytes, whatever the locale encoding
+        obj = {"t": 1, "brief": "Task: utf8-x\nKind: bounded\nNote: ō\n", "kind": "bounded", "session": None, "model": "claude-haiku-5-5", "effort": "?",
+               "harness": "claude-code", "provider": None}
+        with tempfile.TemporaryDirectory() as d:
+            r = subprocess.run([sys.executable, "-I", os.path.join(SCRIPTS, "route_log.py"), "--state", d, "hook"], input=json.dumps(obj, ensure_ascii=False).encode("utf-8"),
+                               capture_output=True, timeout=120)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(rl.read_rows(d)[0][0]["task"], "utf8-x")
 
 
 if __name__ == "__main__":

@@ -14,7 +14,8 @@
 // Rows: dispatch {t, ts, session, tool, id, thread?, task, role, nodes, model?, isolation?, worktrees?}, report {t, ts, session, id, status, reason?}. id = Agent agentId | delegate_task taskId = the id a completion names.
 // post-tool also reminds the PM (additionalContext) while `migration: incremental` is set: the dispatched task migrates the legacy docs it touches (migrationReminder).
 // Routing (every PM dispatch whose brief has a `Kind:` line; a corpus or not, the routing log is cross-project): one `dispatch` row in <state>/routing/log.jsonl,
-// written by route_log.py `hook` (uv run; its row shape, budget mapping and writer lock). No Kind line -> no routing row. Task = the first Nodes id (routeTask); model, effort, harness and budget: routingInput.
+// written by route_log.py `hook` (uv run; its row shape, budget mapping and writer lock). No Kind line -> no routing row. Model, effort, harness and budget: routingInput.
+// The brief text goes to route_log, which reads the task name from its Task: line (no such line -> refused there, one hookError).
 // No docs/.agent in the project (or no project): no ledger row, silent no-op. A malformed payload or result, or a failed routing write, is one hookError row each; the hook always exits 0.
 import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
@@ -46,9 +47,6 @@ export function parseBrief(text) {
   };
 }
 
-/** Routing task of a brief: its first Nodes id with `/` and `\` as `_` (route_log takes one plain token: no space, no path); null without a Nodes id. */
-const routeTask = (nodes) => (nodes.length ? nodes[0].replace(/[\\/]/g, "_") : null);
-
 /** {kind, effort} of a brief: kind = its Kind: line or null, effort = its Effort: line or null. */
 export function parseRouting(text) {
   return { kind: KIND_LINE.exec(text)?.[1] ?? null, effort: EFFORT_LINE.exec(text)?.[1] ?? null };
@@ -61,8 +59,9 @@ export function harnessOf(provider) {
   throw new Error(`providerInstanceId ${JSON.stringify(provider)} has no routing harness`);
 }
 
-/** route_log.py hook input of a dispatch call (Agent or delegate_task) whose brief has a Kind: line; null otherwise. Task: routeTask (the first Nodes id); no Nodes line -> task null, route_log refuses it (one hookError).
- *  Model: the call's model (a native Agent: its resolved model), else '?'. Effort: target.options effort / thought_level, else the brief's Effort: line, else '?'. Native Agent -> provider null (budget = the session's account, route_log). */
+/** route_log.py hook input of a dispatch call (Agent or delegate_task) whose brief has a Kind: line; null otherwise. brief: the text; route_log reads the task name from its
+ *  Task: line (none -> it refuses the row, one hookError). Model: the call's model (a native Agent: its resolved model), else '?'. Effort: target.options effort /
+ *  thought_level, else the brief's Effort: line, else '?'. Native Agent -> provider null (budget = the session's account, route_log). */
 export function routingInput(p, ts = Date.now()) {
   const agent = p.tool_name === "Agent";
   if (!agent && p.tool_name !== "mcp__t3-code__delegate_task") return null;
@@ -75,7 +74,7 @@ export function routingInput(p, ts = Date.now()) {
   const provider = agent ? null : target.providerInstanceId ?? null;
   return {
     t: ts / 1000,
-    task: routeTask(parseBrief(text).nodes),
+    brief: text,
     kind,
     session: p.session_id ?? null,
     model: (agent ? input.model ?? p.tool_response?.resolvedModel : target.model) ?? "?",
