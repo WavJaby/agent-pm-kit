@@ -32,6 +32,7 @@ jobs:
       - run: python -I "$SCRIPTS/usage_refresh.py" --selftest
       - run: python -I plugins/agent-pm-kit/tools/accounts.py --selftest
       - run: python -I plugins/agent-pm-kit/tools/setup.py --selftest  # fixture homes only; never the runner's config dir
+      - run: python -I plugins/agent-pm-kit/tools/personal.py --selftest  # personal store: temp HOMEs only
       - run: python -I "$SCRIPTS/export_usage.py" --selftest
       - run: uv run plugins/agent-pm-kit/skills/project-docs/tools/selftest.py
       - run: uv run plugins/agent-pm-kit/skills/project-docs/tools/tool_inventory.py --check

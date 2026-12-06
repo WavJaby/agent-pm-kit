@@ -23,6 +23,11 @@ def state_root():
     return os.path.join(os.path.expanduser("~"), "." + NAME)
 
 
+def personal_index():
+    """-> <state>/personal/index/INDEX.md at call time: the personal store's generated index (tools/personal.py writes it, setup.py codex_override reads it)."""
+    return os.path.join(state_root(), "personal", "index", "INDEX.md")
+
+
 STATE = state_root()  # per OS user, shared by every config dir
 LOG = os.path.join(STATE, "usage-log.jsonl")
 SESSION_ACCT = os.path.join(STATE, "session-acct.jsonl")

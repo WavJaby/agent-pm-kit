@@ -15,7 +15,7 @@ The skill (skills/setup/SKILL.md) asks the user; this tool only does what a choi
 `--platform antigravity|codex` (default claude) on backup, compare, apply, remove, settings, drop-old: the same rules for the other platforms; one with no home (~/.gemini; CODEX_HOME, ~/.codex, ~/.codex-*) -> {"present": false}, nothing written.
   Antigravity: apply writes ~/.gemini/config/rules/agent-pm-kit-<rule>.md per installed rule file (`trigger: always_on` + `@[<rule>](<absolute path of <state>/rules/<rule>.md>)`, inlined at load);
   a state path holding ")" or a line break is refused (agy's include pattern ends the path at the first ")"; spaces and "(" pass).
-  Codex: apply generates <home>/AGENTS.override.md whole = AGENTS.md + the installed rule texts (Codex reads it instead of AGENTS.md); AGENTS.md is never written; setup.json keeps its sha (compare: agents_md_changed).
+  Codex: apply generates <home>/AGENTS.override.md whole = AGENTS.md + the installed rule texts + <state>/personal/index/INDEX.md when present (Codex reads it instead of AGENTS.md); AGENTS.md is never written; setup.json keeps its sha (compare: agents_md_changed).
   settings --platform codex: <home>/rules/agent-pm-kit.rules = prefix_rule(decision="forbidden") per snippets permissions.deny entry, checked with `codex execpolicy check` when codex is on PATH.
   compare lists `older_pm_kit` sections of the user's files (match same | differs); apply refuses while a `same` one is loaded; drop-old removes them (+ --sections named differs ones) on the user's yes.
   A file at setup's path that setup did not write = conflict, rc 1, nothing changed; a failed write puts every file of that apply back. backup --platform saves every file setup may write; `restore DIR` undoes.
@@ -50,7 +50,7 @@ from datetime import datetime
 
 PLUGIN_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 sys.path.insert(0, os.path.join(PLUGIN_ROOT, "skills", "delegation-orchestrator", "scripts"))
-from _paths import NAME, agy_path, config_dirs, state_root  # the one Python home of the name and the state root (lib/paths.mjs is the other)
+from _paths import NAME, agy_path, config_dirs, personal_index, state_root  # the one Python home of the name and the state root (lib/paths.mjs is the other)
 RULES_DIR = os.path.join(PLUGIN_ROOT, "rules")  # core rule files; modules.json + modules/ beside them (MOD_ROOT)
 MOD_ROOT = [RULES_DIR]  # one-item list: selftest --fake-modules points it at a fixture manifest
 MOD_FIELDS = {"question": str, "example": str, "binds": str, "settings_keys": list}
@@ -782,9 +782,12 @@ def ours_head(path, head):
 
 
 def codex_override(agents_md, rules):
-    """-> AGENTS.override.md bytes: header, the user's AGENTS.md as it is, each rule file's text from <state>/rules."""
+    """-> AGENTS.override.md bytes: header, the user's AGENTS.md as it is, each rule file's text from <state>/rules, then the personal store's INDEX.md when present.
+    Codex has no import syntax -> the index is copied in; personal.py sync regenerates the override through this function after each index change."""
     own = read_text(agents_md).rstrip("\n")
     parts = [OVR_HEAD] + ([own] if own.strip() else []) + [read_text(os.path.join(state_root(), "rules", f"{r}.md")).rstrip("\n") for r in rules]
+    index = read_text(personal_index()).rstrip("\n")
+    parts += [index] if index.strip() else []
     return ("\n\n".join(parts) + "\n").encode("utf-8")
 
 
