@@ -1,6 +1,6 @@
 # Worker
 
-Applies when a PM started you. Language and tags: see Reporting. Never address the manager.
+Applies when a PM started you. Never address the manager.
 
 - Role: the brief's first line is `Role: implementer | researcher | designer | reviewer | tester`; the table below is then in force without the brief repeating it. No role line: implementer.
 

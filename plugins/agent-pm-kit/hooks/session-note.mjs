@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
-// SessionStart hook: what to load first, by role. PM: + one line of non-default config values and account policies (lib/config.mjs), + one line of hook errors since the last start (lib/hook-errors.mjs). Worker: + its context caps. Never fails the session; an error is logged.
+// SessionStart hook: what to load first, by role. Worker: "Report to the PM in English" only while rule module `language` is on (lib/modules.mjs). PM: + one line of non-default config values and account policies (lib/config.mjs), + one line of hook errors since the last start (lib/hook-errors.mjs). Worker: + its context caps. Never fails the session; an error is logged.
 import { configLine, effective, FAMILIES, family, forFamily } from "../lib/config.mjs";
 import { hookError, markHookErrorsReported, unreportedHookErrors } from "../lib/hook-errors.mjs";
+import { moduleOn } from "../lib/modules.mjs";
 import { hookErrorLog } from "../lib/paths.mjs";
 import { PM, WORKER, addContext, isDirectRun, readPayload, replyIsRead, role, sticky } from "./sticky.mjs";
 
@@ -10,8 +11,9 @@ const NOTE = {
     "Before your first substantive action: load the skills agent-pm-kit:delegation-orchestrator and agent-pm-kit:project-docs (Skill tool); where the project has a docs/.agent corpus, the project-state hook injects its state (docs_state.py show). " +
     "Skip what the session clearly does not need: a question with no workers and no docs/ corpus needs neither skill.",
   [WORKER]:
-    "Follow your brief: role, scope, paths and definition of done are there and in the rules section Worker. Load agent-pm-kit:project-docs only before creating, moving or restructuring files under docs/. You do not need delegation-orchestrator. Report to the PM in English.",
+    "Follow your brief: role, scope, paths and definition of done are there and in the rules section Worker. Load agent-pm-kit:project-docs only before creating, moving or restructuring files under docs/. You do not need delegation-orchestrator.",
 };
+const ENGLISH = "Report to the PM in English.";
 
 /** Worker context caps, one line (worker.caps_k via forFamily, worker.wrap_up_pct). model = SessionStart payload model; a known family gets its own row.
  *  No model (startup, resume: the payload has none) or an unknown one: every family's row, the worker takes its own. "" when the caps are off (for the family, or for every family). */
@@ -52,7 +54,8 @@ if (isDirectRun(import.meta.url)) {
     try { extra = r === PM ? configLine() : capLine(typeof p.model === "string" ? p.model : ""); } catch (e) { hookError("session-note:config", e); }
     // Only a SessionStart payload that a person reads spends the report: a script run (empty stdin) or print mode would use it up unseen.
     const errors = r === PM && p.hook_event_name === "SessionStart" && replyIsRead() ? errorLine() : "";
-    addContext("SessionStart", sticky("session-note", r, [NOTE[r], extra, errors].filter(Boolean).join("\n")));
+    const note = r === WORKER && moduleOn("language") ? `${NOTE[r]} ${ENGLISH}` : NOTE[r];
+    addContext("SessionStart", sticky("session-note", r, [note, extra, errors].filter(Boolean).join("\n")));
   } catch (e) {
     hookError("session-note", e);
   }

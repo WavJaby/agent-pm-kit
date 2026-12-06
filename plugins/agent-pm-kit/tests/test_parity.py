@@ -254,6 +254,22 @@ class Parity(unittest.TestCase):
             self.assertEqual(js([]), py([]))
             self.assertNotEqual(py(["tidy"]), py([]))
 
+    def test_module_on_equal(self):
+        # hooks gate text on lib/modules.mjs moduleOn; setup gates module-owned settings keys on tools/setup.py module_on: one decision, two languages
+        url = "file:///" + os.path.join(ROOT, "lib", "modules.mjs").replace("\\", "/").lstrip("/")
+        sys.path.insert(0, os.path.join(ROOT, "tools"))
+        import setup
+        recs = [None, "{bad", {"choice": "import", "rules": ["roles"]}, {"choice": "skip", "rules": "declined"}, {"choice": "import", "modules": ["tidy"]},
+                {"choice": "import", "modules": []}, {"choice": "skip", "modules": ["tidy"]}, {"choice": "merge", "rules": ["git"]}, {"choice": "import", "modules": "tidy"}]
+        for rec in recs:
+            with tempfile.TemporaryDirectory() as d:
+                if rec is not None:
+                    with open(os.path.join(d, "setup.json"), "w", encoding="utf-8") as f:
+                        f.write(rec if isinstance(rec, str) else json.dumps(rec))
+                js = run([shutil.which("node"), "--input-type=module", "-e", f"import * as m from {json.dumps(url)}; console.log(JSON.stringify(m.moduleOn('tidy', {json.dumps(d)})))"], d)
+                py = setup.module_on("tidy", {} if not isinstance(rec, dict) else rec)
+                self.assertEqual(js, py, rec)
+
     def test_keepalive_poll_is_the_job_interval(self):
         # keepalive.mjs derives its idle threshold from the tick interval that schedule.py installs
         url = "file:///" + os.path.join(ROOT, "lib", "keepalive.mjs").replace("\\", "/").lstrip("/")

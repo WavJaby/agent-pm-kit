@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// lib/modules.mjs moduleOn: the chosen rule modules as setup.json records them; declined rules switch every module off.
+// lib/modules.mjs moduleOn: the chosen rule modules as setup.json records them; declined rules switch every module off; no recorded choice -> the default, on.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -26,9 +26,15 @@ test("moduleOn: rules declined (skip) -> every module off, even one the recorded
   assert.equal(moduleOn("tidy", d), false);
 }));
 
-test("moduleOn: no setup yet, an unreadable record or no modules list -> off", () => {
-  withState(undefined, (d) => assert.equal(moduleOn("tidy", d), false));
-  withState("{not json", (d) => assert.equal(moduleOn("tidy", d), false));
-  withState({ choice: "import", rules: ["roles"] }, (d) => assert.equal(moduleOn("tidy", d), false));
+test("moduleOn: an empty recorded set or a malformed one -> off", () => {
+  withState({ choice: "import", rules: ["roles"], modules: [] }, (d) => assert.equal(moduleOn("tidy", d), false));
   withState({ choice: "import", modules: "tidy" }, (d) => assert.equal(moduleOn("tidy", d), false)); // a string is not a set: no substring match
+});
+
+test("moduleOn: no choice recorded (no setup yet, a pre-module record, an unreadable record) -> on, the fresh-install default", () => {
+  withState(undefined, (d) => assert.equal(moduleOn("tidy", d), true));
+  withState({ choice: "import", rules: ["roles"] }, (d) => assert.equal(moduleOn("tidy", d), true));
+  withState({ choice: "skip", rules: "declined" }, (d) => assert.equal(moduleOn("tidy", d), true));
+  withState("{not json", (d) => assert.equal(moduleOn("tidy", d), true));
+  withState("null", (d) => assert.equal(moduleOn("tidy", d), true));
 });

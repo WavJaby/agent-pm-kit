@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Stop hook: blocks once when the closing message is in the wrong language for the role (PM -> reply_language, Worker -> English), judged by the Han share of its prose letters (cjk.mjs).
-// Runs only for a zh* reply_language: the thresholds were measured on zh vs English, and a Latin-script language cannot be told from English by script share. Unset or other -> silent.
+// Worker side only while rule module `language` is on (lib/modules.mjs): English for workers is that module's rule. Runs only for a zh* reply_language: the thresholds were measured on zh vs English, and a Latin-script language cannot be told from English by script share. Unset or other -> silent.
 // Fires at most once per stop chain: stop_hook_active -> silent. Print-mode script (replyIsRead) -> silent: a block would replace its output. Any error -> exit 0 and a hook-errors.log row (lib/hook-errors.mjs), never blocks.
 // Counter: one JSON line per block in <state>/lang-check.jsonl (numbers + session id, no text); src says which input was judged.
 // Usage: node lang-check.mjs [--log PATH] < hook-payload.json
@@ -10,6 +10,7 @@ import { dirname, join } from "node:path";
 import { PM, WORKER, block, isDirectRun, readPayload, replyIsRead, role, sticky } from "./sticky.mjs";
 import { cjkShare } from "./cjk.mjs";
 import { hookError } from "../lib/hook-errors.mjs";
+import { moduleOn } from "../lib/modules.mjs";
 import { replyLanguage } from "../lib/options.mjs";
 import { stateRoot } from "../lib/paths.mjs";
 
@@ -63,7 +64,7 @@ if (isDirectRun(import.meta.url)) {
     const p = readPayload();
     const lang = replyLanguage();
     const r = p.stop_hook_active || !replyIsRead() || !isChinese(lang) ? undefined : role(p);
-    if (NOTE[r]) {
+    if (NOTE[r] && (r !== WORKER || moduleOn("language"))) {
       const fromPayload = typeof p.last_assistant_message === "string";
       const v = languageVerdict(fromPayload ? p.last_assistant_message : lastText(p.transcript_path), r, lang);
       if (v) {

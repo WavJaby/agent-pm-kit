@@ -1,1 +1,44 @@
-{}
+{
+ "language": {
+  "question": "Code, docs and all worker traffic in English (your replies stay in the reply_language plugin option)?",
+  "example": "a worker reports in English while the PM answers you in zh-TW",
+  "binds": "all",
+  "settings_keys": []
+ },
+ "reply-shape": {
+  "question": "Replies open with the answer: numbered steps, at most 5 options, one next action, no closers?",
+  "example": "\"uv run x.py -- fixes the path; next: rerun the test\"",
+  "binds": "pm",
+  "settings_keys": []
+ },
+ "source-tags": {
+  "question": "Tag every heading of a reply or report with where its content comes from?",
+  "example": "## Result [run], - add X [new][infer]",
+  "binds": "all",
+  "settings_keys": []
+ },
+ "writing": {
+  "question": "Information-dense prose and shorthand code comments?",
+  "example": "\"Fails: cache stale -> rebuild\" rather than \"It seems the failure might be...\"",
+  "binds": "all",
+  "settings_keys": []
+ },
+ "line-breaks": {
+  "question": "Never hard-wrap prose: one line per subject in source and markdown?",
+  "example": "a 300-character paragraph stays one line",
+  "binds": "all",
+  "settings_keys": []
+ },
+ "commits": {
+  "question": "Conventional Commits, no agent attribution trailer (and empty attribution settings), no agent-named branches?",
+  "example": "fix(route): rank once per cell pair, no Co-authored-by line",
+  "binds": "all",
+  "settings_keys": ["attribution"]
+ },
+ "efficiency": {
+  "question": "Grep before reading, batch independent tool calls, one filter per call, logs to files?",
+  "example": "grep -n X f, then Read with offset/limit, not cat f",
+  "binds": "all",
+  "settings_keys": []
+ }
+}
