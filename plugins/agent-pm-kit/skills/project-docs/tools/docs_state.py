@@ -27,7 +27,7 @@ rec: ONE call per turn, before the reply text, JSON on stdin, every key optional
    "state":   {"<doc>#<section id>": "<State value> | null"},
    "commits": {"<doc>#<section id>" | "req:<n>": "<sha or unique prefix>"},
    "close":   {"<dispatch id>" | "<doc>#<section id>": "<reason, one line>"}}
-  msgs: null = a reply that decides nothing ("got it", "thanks"), recorded as such; a reply that approves or picks (an AskUserQuestion answer included) is a request with `at` + `record`; a list = one `req` row per request (id = max in the ledger + 1). `at` alone: open request attached to that node.
+  msgs: null = a reply that decides nothing ("got it", "thanks"), recorded as such; a reply that approves or picks (an AskUserQuestion answer included) is a request with `at` + `record`; a list = one `req` row per request (id = max in the ledger + 1). `at` without `record` is refused: an open request has no `at`.
     `at` + `record`: appends `- <date> [user] <record> (req:<n>)` as the last line of that section, which closes the request in the same call (a doc citing `req:<n>` is what closes it).
     A key recorded before is refused (checked under the lock).
   state: replaces or inserts the `State:` line right under the heading (STATE_VALUES grammar); null deletes it.
@@ -198,6 +198,8 @@ def _validate(payload: object, g: Graph, code: Path, rows: list[dict]) -> dict:
                 errors.append(f"{where}: `text` must be one non-empty line")
             if record is not None and (not isinstance(record, str) or not record.strip() or "\n" in record or not at):
                 errors.append(f"{where}: `record` must be one non-empty line and needs `at`")
+            if at is not None and record is None:
+                errors.append(f"{where}: `at` without `record`: add `record` (the decision line; it closes the request) or drop `at` (an open request)")
             node = None
             if at is not None:
                 node = lookup(g, at) if isinstance(at, str) else None

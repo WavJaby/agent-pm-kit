@@ -51,6 +51,8 @@ from _project import (
     MD_HREF,
     MD_MENTION,
     PAPERS,
+    SUPERSEDED_MARK,
+    UNKNOWN_MARK,
     PLAN,
     PRIVATE,
     PUBLIC_KINDS,
@@ -85,9 +87,6 @@ EXTERNAL_ROOTS = DOCS / EXTERNAL_ROOTS_REL
 
 ISO_DATE = re.compile(r"\b(20\d{2}-\d{2}-\d{2})\b")
 HEADER_DATE = re.compile(r"^(?:Updated|Written|Measured|Opened|Decided|Read):\s*(20\d{2}-\d{2}-\d{2})", re.M)
-# Three spellings of one concept, all present in the corpus. Normalising them is a separate
-# change; the gate has to read all three or it under-reports.
-SUPERSEDED = re.compile(r"\*\*\s*SUPERSEDED\b|\*\*Superseded\b|>\s*\*\*Superseded\b", re.I)
 # Anchored at the start of a line, optionally behind a heading marker or a list bullet: a
 # closure marker is a statement the document opens with, not a bolded word inside a sentence.
 # Unanchored, `a phase token (P1, **done**, 9 tests)` read as "this document is closed" -- and
@@ -200,9 +199,12 @@ def check_index_vs_file(paths: list[Path]) -> list[str]:
                 # twice the prose. 3,000/2,000 is what 40/25 lines were worth at the old width.
                 body = _text(target)
                 head, tail = body[:3000], body[-2000:]
-                if SUPERSEDED.search(head):
+                if SUPERSEDED_MARK.search(head):
                     out.append(f"{index.relative_to(ROOT).as_posix()}: calls `{name}` live; "
                                f"the file declares itself superseded")
+                elif UNKNOWN_MARK.search(head):
+                    out.append(f"{index.relative_to(ROOT).as_posix()}: calls `{name}` live; "
+                               f"the file marks a claim `! UNKNOWN` (known bad)")
                 elif CLOSED.search(head) or CLOSED.search(tail):
                     out.append(f"{index.relative_to(ROOT).as_posix()}: calls `{name}` live; "
                                f"the file reads closed (a DONE/CLOSED/landed marker at its head or tail)")

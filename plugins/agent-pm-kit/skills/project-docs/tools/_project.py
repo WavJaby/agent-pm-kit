@@ -24,7 +24,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-from _lang import source_suffixes  # light at import: the backends load on first call
+from _lang import source_suffixes  # light at import: no grammar loads here
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "delegation-orchestrator" / "scripts"))  # the plugin's one lock implementation
 import _paths  # noqa: E402
@@ -840,6 +840,9 @@ STATE_VALUES: dict[str, str | None] = {
 }
 STATE_LINE = re.compile(r"^State:[ \t]*(.*?)[ \t]*$")  # matched per line (fenced blocks are skipped by the caller); group 1 = the value as written
 AWAY_MARK = re.compile(r"! AWAY (\d{4}-\d{2}-\d{2}): (\S.*?)[ \t]*$")  # searched per line, anywhere in it; group 2 = `what -- why -- evidence`, not split here
+# Head markers read by docs_index and docs_drift. SUPERSEDED: `! SUPERSEDED <date> by <id>` (case-sensitive) or one of the three bold spellings the corpus already has. Three spellings of one concept; normalising them is a separate change, and the gate has to read all three or it under-reports.
+SUPERSEDED_MARK = re.compile(r"\*\*\s*SUPERSEDED\b|\*\*Superseded\b|>\s*\*\*Superseded\b|(?-i:!\s+SUPERSEDED\b)", re.I)
+UNKNOWN_MARK = re.compile(r"!\s+UNKNOWN\b")  # `! UNKNOWN <date> -- <why>`: the claim is known bad
 
 
 # Manager requests (docs_state.py rec): a request id is `req:<n>`, project-wide sequence; a message key is `<session id first 8>.<record id first 8 hex>` (hooks/sticky.mjs `messageKey`; the key is also the locator of the original message, so a request carries no `src`).
