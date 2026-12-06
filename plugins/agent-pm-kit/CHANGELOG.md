@@ -12,6 +12,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - rules/decision-gate.md "Where a fact lives": the personal store holds facts about the manager, their feedback and cross-project tool traps; platform memory is no home. project-docs names platform memory as `history`-tier recall. setup.py `codex_override` appends the personal INDEX.md when present.
 - project-docs: in a PM session the docs drift findings ("docs_drift reports N new finding(s)..."), the `one_line` reminder and the opt-in notice no longer arrive at Stop, where they started an extra model turn the UI collapses: `notes-stop.mjs prompt` (new UserPromptSubmit hook) adds them as context to the manager's next prompt. Same text, same "new since last report" baseline, each finding reported once; a live worker's files still go to that worker. A worker session keeps them at Stop, blocking, so it fixes its own links before handing back. `@@` note checks stay at Stop for both.
 - rules/decision-gate.md "Where a fact lives": Claude Code auto-memory is per project and seen by that platform only; it holds facts about the manager, never a project fact.
+- Worker state line renamed `State:` -> `Status:` (`rules/worker.md`): `State:` is the item-state grammar (`STATE_VALUES`, read inside id'd sections), so a worker's line in a note under `docs/` was taken for an item's state and fired the `state` drift check.
 
 ### Fixed
 - project-docs `docs_drift` dangling check: a markdown link resolves from its own file's directory when the target is a file in the repo, so `../../../../plugins/...` links from a plan no longer read as `does not exist`; a link that leaves the repo still dangles, since a clone lacks it. A bare name's finding now says what it searches (the corpus or a declared root), not `anywhere`.
@@ -24,6 +25,9 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - project-docs: `docs_state.py show` is documented as the one write it makes (the removal of a finished `migration:` line), not as read-only.
 - delegation-orchestrator `dispatch_cost.py`: the module docstring's first line is 14 words (the tool-convention limit is 15).
 - project-state Stop gate: the unrecorded-messages text names the open-request form (`text` only; `at` only with `record`), as delegation-orchestrator and `docs_state.py --help` do; before, it named only `null` and `at + record`.
+
+### Action needed
+- Worker state notes written before this version: rename their `State:` line to `Status:`. Left as is, the item-state grammar reads that line (`docs_drift` check `state`).
 
 ## [0.1.19] - 2026-12-07
 
