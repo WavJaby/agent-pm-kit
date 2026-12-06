@@ -792,16 +792,16 @@ def docs_drift_external_leg(tmp: Path) -> None:
 def docs_drift_links_leg(tmp: Path) -> None:
     """A link resolves from its own directory when the target is a repo file, dangles when it leaves the repo; a bare name is judged in the corpus or a declared root."""
     print("\ndocs_drift: links resolve from the citing file's directory")
-    root = tmp / "links-proj"
+    root = tmp / "drift-links-proj"
     (root / "docs" / ".agent" / "plan" / "x").mkdir(parents=True)
     (root / "docs" / "pub").mkdir(parents=True)
     (root / "plugins" / "skill" / "references").mkdir(parents=True)
     (root / "pyproject.toml").write_text('[project]\nname = "links"\n', encoding="utf-8")
     (root / "plugins" / "skill" / "references" / "guide.md").write_text("guide\n", encoding="utf-8")
-    (tmp / "links-outside.md").write_text("beside the repo, not in it\n", encoding="utf-8")
+    (tmp / "drift-links-outside.md").write_text("beside the repo, not in it\n", encoding="utf-8")
     (root / "docs" / ".agent" / "plan" / "x" / "M1.md").write_text(
         "Link [guide](../../../../plugins/skill/references/guide.md) and [gone](../../../../plugins/skill/references/gone.md).\n"
-        "Link [out](../../../../../links-outside.md) leaves the repo.\n"
+        "Link [out](../../../../../drift-links-outside.md) leaves the repo.\n"
         "Mention `plugins/skill/references/guide.md`, bare `guide.md`, and `nowhere.md`.\n", encoding="utf-8")
     (root / "docs" / "pub" / "cite.md").write_text("See [the plan](../.agent/plan/x/M1.md).\n", encoding="utf-8")
 
@@ -814,7 +814,7 @@ def docs_drift_links_leg(tmp: Path) -> None:
           "links to `../../../../plugins/skill/references/gone.md`, which does not exist" in dangling
           and "links to `../../../../plugins/skill/references/guide.md`" not in dangling, dangling)
     check("a link that leaves the repo is dangling though its file exists",
-          "links to `../../../../../links-outside.md`, which does not exist" in dangling, dangling)
+          "links to `../../../../../drift-links-outside.md`, which does not exist" in dangling, dangling)
     check("a root-relative mention of a repo file resolves; a bare name is judged in the corpus or a declared root",
           "names `plugins/skill/references/guide.md`" not in dangling
           and "names `guide.md`, and no file of that name in the corpus or a declared root" in dangling, dangling)
