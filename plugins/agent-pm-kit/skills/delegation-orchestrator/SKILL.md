@@ -9,7 +9,7 @@ PM-side rules only. Worker rules: `rules/worker.md` and the project CLAUDE.md, s
 
 Tools: every script below lives in `${CLAUDE_PLUGIN_ROOT}/skills/delegation-orchestrator/scripts/` and runs as `uv run --no-project --quiet "${CLAUDE_PLUGIN_ROOT}/skills/delegation-orchestrator/scripts/<name>.py" [args]`; `--help` on each defines its output. State root `~/.agent-pm-kit/` (one per OS user, shared by every config dir).
 
-Config: thresholds, context bands, worker caps and the routing table are keys (`mode.*`, `context.*`, `worker.*`, `routing.*`, `fit.*`, `report.*`, `pace.*`), named here by key only. Defaults and their meaning: `config.defaults.json` beside this file; the manager's changes: `~/.agent-pm-kit/delegation-orchestrator/config.json`. Values: `uv run --no-project --quiet "${CLAUDE_PLUGIN_ROOT}/tools/config.py" show --skill delegation-orchestrator` (once per session before the first dispatch: §3.1 needs the `routing.*` values); `set KEY VALUE` changes one (`--for 3h` / `--until HH:MM`: temporary, the permanent value returns at the end); `accounts NAME --policy P` sets an account's policy (§2.1). The session-start note names every non-default value and each account's policy; the `pace` hook adds a `CHANGE config` line when either changes.
+Config: thresholds, context bands, worker caps and the routing pins are keys (`mode.*`, `context.*`, `worker.*`, `route.*`, `fit.*`, `report.*`, `pace.*`), named here by key only. Defaults and their meaning: `config.defaults.json` beside this file; the manager's changes: `~/.agent-pm-kit/delegation-orchestrator/config.json`. Values: `uv run --no-project --quiet "${CLAUDE_PLUGIN_ROOT}/tools/config.py" show --skill delegation-orchestrator`; `set KEY VALUE` changes one (`--for 3h` / `--until HH:MM`: temporary, the permanent value returns at the end); `accounts NAME --policy P` sets an account's policy (§2.1). The session-start note names every non-default value and each account's policy; the `pace` hook adds a `CHANGE config` line when either changes.
 
 Platform: this file names concepts only (*italic*, defined in §11). At session start check the tool list: T3 Code tools present (`delegate_task`, `t3_thread_send`) -> load `references/t3.md`, else `references/claude-code.md`. The binding maps each §11 concept to concrete calls and lists what the platform cannot do; where it cannot, follow its fallback. Before routing a worker to Antigravity (T3 Code only) also load `references/antigravity.md`.
 
@@ -19,29 +19,28 @@ Platform: this file names concepts only (*italic*, defined in §11). At session 
    - Read both windows' time to reset, not only `ratio`: when an account's 7 d reset comes before its 5 h reset, §2.1 "End-of-week burst" decides, and it needs the 5 h : 7 d rate: `quota_series.py --rate 3` prints per account the rate and whether a burst fits the current 5 h window. Run it whenever a 7 d reset is within ~10 h.
    - No usage log yet (the `sample` job is not installed or has not run): say so, offer `/agent-pm-kit:setup` step 7, and use Normal.
 2. Use the mode `quota_status.py` prints. Run it before every dispatch even when the `pace` hook said nothing: the hook is silent while every account reads Normal / `keep` (§7). `keep` (no 7 d rate yet, under 1 h of rows, and within `mode.ahead_max_pts` of the linear share): keep the current mode.
-3. Route the slice (§3). If it routes to Opus outside Sprint, make it Haiku-ready first (§3.2).
+3. Route the slice: its kind, then `route.py rank <kind>` (§3.1). If BEST starts on Opus outside Sprint, make the slice Haiku-ready first (§3.2): that changes its kind.
 4. When the mode changes, state the mode and why in the reply. An explicit mode from the manager overrides the computed one until the manager changes it. A temporary account policy the manager states ("burn until 18:00") is written with `tools/config.py accounts NAME --policy burn --until 18:00` (`--for 2h` for a duration; §2.1), so it survives compaction and ends by itself.
 
 ## 2. Mode x model table
 
-| Row (check order) | Enter when | Implementation | Design or ambiguity | Research, plan, rebase | Escalation |
-|---|---|---|---|---|---|
-| Stop | used5 = 100 or used7 = 100 (the account's real limits; no margin below them) | no new worker; running workers finish | none | none | resume after `resets_at` |
-| Hold5h | the 5 h forecast runs out ≥ `mode.hold5h_early_h` hours before the 5 h reset | no new worker on this account; running workers finish | none here | none here | resume when the row clears (forecast recovers or the 5 h window resets); route new work to another account (§2.1) |
-| Savings | ratio > `mode.savings_ratio`, or ahead ≥ `mode.ahead_max_pts` (used7 minus the linear share, points) | by task type (§3.1) | `routing.design` | no new research workers; mechanical: `routing.mechanical` | one failed Haiku round -> `routing.escalation` |
-| Sprint | ahead ≤ -`mode.ahead_max_pts` (mirror of Savings; holds without a 7 d rate, e.g. a week far behind after an early reset); or ratio < `mode.sprint_ratio`; or seven-day reset within `mode.sprint_reset_h` hours with ≥ `mode.sprint_left_pct` % left and ratio ≤ `mode.savings_ratio` | `routing.sprint` for every slice (overrides §3.1); no fastMode unless the manager turns it on | `routing.design` | `routing.research`; keep every slot busy | none needed |
-| keep | no 7 d rate yet and \|ahead\| < `mode.ahead_max_pts` (a window start): keep the current mode (§1 step 2) | | | | |
-| Normal | `mode.sprint_ratio` ≤ ratio ≤ `mode.savings_ratio`, or no row above matches | by task type (§3.1) | `routing.design` | `routing.research`; mechanical: `routing.mechanical` | one failed Haiku round -> `routing.escalation` |
+| Row (check order) | Enter when | Workers |
+|---|---|---|
+| Stop | used5 = 100 or used7 = 100 (the account's real limits; no margin below them) | no new worker; running workers finish; resume after `resets_at` |
+| Hold5h | the 5 h forecast runs out ≥ `mode.hold5h_early_h` hours before the 5 h reset | no new worker on this account; running workers finish; resume when the row clears (forecast recovers or the 5 h window resets); route new work to another account (§2.1) |
+| Savings | ratio > `mode.savings_ratio`, or ahead ≥ `mode.ahead_max_pts` (used7 minus the linear share, points) | by kind (§3.1); no new research workers |
+| Sprint | ahead ≤ -`mode.ahead_max_pts` (mirror of Savings; holds without a 7 d rate, e.g. a week far behind after an early reset); or ratio < `mode.sprint_ratio`; or seven-day reset within `mode.sprint_reset_h` hours with ≥ `mode.sprint_left_pct` % left and ratio ≤ `mode.savings_ratio` | by kind (§3.1); keep every slot busy; no fastMode unless the manager turns it on |
+| keep | no 7 d rate yet and \|ahead\| < `mode.ahead_max_pts` (a window start): keep the current mode (§1 step 2) | |
+| Normal | `mode.sprint_ratio` ≤ ratio ≤ `mode.savings_ratio`, or no row above matches | by kind (§3.1) |
 
 - Standing pipeline: plan -> brief -> implement; with several accounts each model mostly runs on its own account.
-  1. Plan round (§3.2): an Opus worker turns 2-3 queued items into Haiku-ready briefs, one file per item in the project's plan dir. The PM checks each brief against the plan and decision records before dispatch (§5.3).
-  2. Implementation of a brief: model by task type (§3.1), one worker per brief. One failed Haiku round -> Opus low.
-  3. Design, ambiguity, root-causing an unknown failure, an unsplittable 13+ file change: Opus directly (§3).
+  1. Plan round (§3.2): a `plan` worker turns 2-3 queued items into Haiku-ready briefs, one file per item in the project's plan dir. The PM checks each brief against the plan and decision records before dispatch (§5.3).
+  2. Implementation of a brief: by kind (§3.1), one worker per brief. A failed round -> the chain's next step (§3.1).
+  3. Design, ambiguity, root-causing an unknown failure, an unsplittable 13+ file change: kind `design` or `unknown` directly, no plan round (§3.2).
   4. Account by model (§2.1, *Route a worker to an account*): Opus workers on a `burn` account first, Haiku workers on a `pace` account first (falling back to the other account when that account's mode is Stop, Hold5h or Savings), so each account's quota log is dominated by one model and per-model %/$ weights separate. Refit with `quota_fit.py` once an account has `fit.min_intervals` new intervals; report a model's weight to the manager when its 10-90 % band is within +-20 %.
   - Stop row still applies. Main agent: Opus.
 - Main agent effort (*Set the PM's own effort*): medium by default. Switch to high for a turn that judges a design, a rule conflict or a non-trivial diff, then back to medium, and say so in the reply. Basis: Claude Code keeps the prompt cache across effort changes on a subscription.
-- A failed round is one whose gates did not pass. A round stopped at the context cap with no failed gate is not a failure: it continues on Haiku from its state note.
-- Sonnet only if a measurement (`quota_fit.py --by-task`) shows it beats Opus low on a task type. Prefer Opus medium or high over xhigh or max for workers.
+- A failed round is one whose gates did not pass. A round stopped at the context cap with no failed gate is not a failure: it continues on the same model and effort from its state note.
 - Thresholds are first guesses, re-fit from measured burn (`references/measurements.md`); change them with `tools/config.py set`, never by editing a tool.
 - Concurrency: no quota-side worker-count cap in any mode. Target: each account's 7 d window at exactly 100 % at its reset, 5 h windows used as far as that needs; set the pace from `ratio` and `quota_series.py --rate`, starting as many workers as there is ready, independent, useful work and the machine admits. Machine limits stay: concurrent builders are bounded by build space, load and session responsiveness (too many builders stall every check), so quota beyond that goes to no-build work (design, research, review, tooling, runs). Haiku workers take no slot. A project may reserve a slot (e.g. one standing build-optimisation worker, named in the project's plan).
 
@@ -67,15 +66,22 @@ Platform: this file names concepts only (*italic*, defined in §11). At session 
 
 ### 3.1 Implementation and other work
 
-Route by task type, not file count; review the routing from `quota_fit.py --by-task` once tasks of each type have run. A Haiku task escalated to Opus costs about two Opus tasks: route where Haiku rarely fails, escalate early (`references/measurements.md`, "Routing evidence").
+Route by kind, not file count. The kind goes into the brief's `Kind:` line (§4); the list is route.py's (`route_log.KINDS`):
 
-Model and effort per class are config values:
+- `mechanical`: mechanical work (rebase, conflict resolution, status checks, scripted cleanup, bulk rename); doc work (merge, move, rewrite under stated rules).
+- `bounded`: a bounded tool or script change with the design decided and the files named; product-code implementation only when the plan round named files and functions and no root cause is open.
+- `unknown`: product-code implementation with an unknown inside it, a change spanning 13+ files that cannot be split, or a slice likely to need a manager decision mid-round.
+- `design`: the failure is design or ambiguity, not execution.
+- `research`: researcher role (read, measure, write a note).
+- `review`: reviewer role.
+- `test`: tester role (run gates, remote or VM runs, record verdicts).
+- `plan`: a plan round (§3.2).
 
-- `routing.mechanical`: mechanical work (rebase, conflict resolution, status checks, scripted cleanup, bulk rename); doc work (merge, move, rewrite under stated rules); tester role (run gates, remote or VM runs, record verdicts).
-- `routing.bounded`: a bounded tool or script change with the design decided and the files named; product-code implementation only when the plan round named files and functions and no root cause is open.
-- `routing.unknown`: product-code implementation with an unknown inside it, a change spanning 13+ files that cannot be split, or a slice likely to need a manager decision mid-round.
-- `routing.design`: the failure is design or ambiguity, not execution.
-- `routing.escalation`: one failed Haiku round (gates not passed) -> this model continues from the state note.
+1. `uv run --no-project --quiet "${CLAUDE_PLUGIN_ROOT}/skills/delegation-orchestrator/scripts/route.py" rank <kind>` (`--providers` = the harnesses this session can start; `--files N`, `--root-cause` when known). BEST is the pick: a chain `model effort harness @budget -> ...`; its first link is this dispatch's model, effort, harness and account (*Route a worker to an account*). A pinned kind shows the pin as BEST, with the data pick beside it on the `PIN` line.
+2. A `SUBSTITUTE` line: the best chain is gated (quota, `route.forbid`); dispatch the substitute and name it in the reply. `BEST none`: no scored chain and no pin for the kind; ask the manager for `route.pin.<kind>`.
+3. Escalation: a failed round (gates not passed) -> the chain's next step continues from the state note (§11 *Continue a capped worker*), after its `fail` is recorded (§5 step 4).
+
+`route.pin.<kind>` holds a kind's model and effort until the kind's own logged outcomes justify unpinning; the manager decides per kind (`tools/config.py set route.pin.<kind> off`). A Haiku task escalated to Opus costs about two Opus tasks: pin Haiku only where it rarely fails, escalate early (`references/measurements.md`, "Routing evidence").
 
 ### 3.2 Make a slice Haiku-ready
 
@@ -92,6 +98,7 @@ Only what cannot be made ready goes to Opus directly: an unsplittable 13+ file c
 - First line: `Role: implementer | researcher | designer | reviewer | tester` (`rules/worker.md`; its table carries permissions, hand-back shape and report size: do not restate them).
 - Line 2: `Task: <name>`, reused unchanged by every session of that work: continuations, retries, escalations and its plan round (`Task: <name>` + `Phase: plan`). `quota_fit.py --by-task` groups sessions by it; a missing or varied name makes the task uncountable.
 - Line 3: `Nodes: <item id> [<context ids>...]`, space separated, ids as `docs_graph.py around` takes them (`<doc>#<section id>`, a doc, a code path). The first id is the work item (one item per brief, §3.2), the rest are what the worker reads first; a request is a valid item (`req:<n>`). The dispatch hook logs the line with the task; a brief without it is an anomaly in `docs_state.py show`. It goes PM -> worker only: workers write no state and echo no id in commits or reports (`rules/worker.md` intake bullet).
+- Line 4: `Kind: <kind>` (§3.1), required for routing: the dispatch hook writes the routing row (task, kind, model, effort, harness, account) from it; a brief without it is not counted. Line 5: `Effort: <effort>` when the dispatch call carries none (a native Agent call: always; a T3 delegate takes it from `target.options`).
 - Contents: goal; what is already ruled out; files and functions from the plan round; output path; gates (the project's definition of done); state-note path (inside the worker's worktree, committed with its work, so a continuation reads it from the branch: §11 *Continue a capped worker*); the governing documents (plan section, decision record, rule) and the project's decision principles, so the worker checks itself instead of sending the question back; merging, pushing and landing are the PM's.
 - Do not repeat the worker rules or the efficiency block for a Claude worker whose working directory loads them. A working directory outside the project may not load the project CLAUDE.md: name the file it must read first.
 - A non-Claude worker (*Start a worker on another provider*) loads none of them and gets no session-start note: paste `rules/worker.md` into its brief, with its `worker.caps_k` values for its model family and `worker.wrap_up_pct`.
@@ -109,6 +116,7 @@ Only what cannot be made ready goes to Opus directly: an unsplittable 13+ file c
    Forward a choice only as Decision gate, Communication says. Novel major decisions (architecture change, dropping a target), deletions, installs and anything needing the manager's credentials still go to the manager.
 4. Merge, then start the next round, in one response. Routine updates to the manager carry only the result and the next step.
    - Record the report in the turn's one `docs_state.py rec` call (§7): `state` for the item (on landing `null`: it deletes the `State:` line; the grammar has no done value, `show` derives the landing from git and flags an open `State:` under a landed commit; the landing note is the `memory/` record below), and `commits` {<item id>: the implementer's hand-back hash} only where `show` cannot derive the landing. A dispatch with worktree isolation records its worktree and branch (dispatch hook); `show` reads that branch against the default branch: merged = landed, reported and unmerged = review, no hand row. `commits` is owed when the dispatch row holds no single worktree (no isolation, several parallel dispatches in one window), after a rebase, squash or cherry-pick landing (record the landed hash), and for a landing made without a dispatch. A reported implementer with neither shows as an anomaly.
+   - Routing outcome, every ended attempt: `route.py record "<Task name>" --outcome done|fail|abandoned` (done = gates passed and merged; fail = gates not passed; abandoned = cancelled, replaced or lost; a capped round records nothing). `docs_state.py show` lists the open attempts (`route.py audit`), so a missing record stays visible.
    - A merged feature: record the decision once in the project's `memory/` (skill `agent-pm-kit:project-docs`), then grep every live plan for the *concept* (not the plan's file names) and mark each overlapping slice inline `! SUPERSEDED <date> by <commit or memory id>` (project-docs marker). Why: an unmarked older plan read as current had the PM relay finished work as not done.
    - Re-pace on every report: re-run the §1 quota read in this same turn. Per account compare `ratio` and the 5 h headroom against minutes to its reset, then add or hold workers so each account lands on its policy target, within machine limits (extra burn to no-build work). State the numbers and the adjustment in the reply. Why: dispatch-time pacing alone first overran a 5 h window, then left a second account behind its 7 d target.
 5. A worker that reports "completed" while it says a build or monitor still runs is not finished: wait for its continuation report. Never start a replacement in the same worktree: two workers on one branch overwrite each other.
@@ -177,7 +185,7 @@ A decision only the manager can make blocks the work, or a long run finished, wh
 Each binding file has one section per concept below, under the same name: the calls, or what the platform cannot do and the fallback.
 
 ### Start a worker
-A fresh worker with the model and effort from §2-§3, in its own worktree for repo-writing roles; background where the binding offers it (the PM is told when it finishes), else foreground (the report is the call's result).
+A fresh worker with the model and effort of BEST's first link (§3.1), in its own worktree for repo-writing roles; background where the binding offers it (the PM is told when it finishes), else foreground (the report is the call's result).
 
 ### Start a worker on another provider
 A worker on a non-Claude model. It loads no Claude rule file (§4). Model names in §2 are Claude names: when an offered model has no match, say so and ask; never fall back silently.
@@ -189,7 +197,7 @@ Run a worker on the account §2.1 picked. Workers start with a fresh context, so
 A message into a worker that still runs, or ended early with context to spare.
 
 ### Continue a capped worker
-A NEW worker whose brief names the capped worker's branch and its state note (committed there, §4). A new worktree branches from the default branch and lacks the capped commits: the brief's first step is `git merge <capped branch>` in its own worktree (a fresh branch fast-forwards; two worktrees cannot check out one branch); the PM merges the capped branch first instead only when its work passes the gates on its own. Same for escalation after a failed round (§2 `routing.escalation`). Never resume the capped context: it caps again.
+A NEW worker whose brief names the capped worker's branch and its state note (committed there, §4). A new worktree branches from the default branch and lacks the capped commits: the brief's first step is `git merge <capped branch>` in its own worktree (a fresh branch fast-forwards; two worktrees cannot check out one branch); the PM merges the capped branch first instead only when its work passes the gates on its own. Same for escalation after a failed round (§3.1 step 3: the chain's next step). Never resume the capped context: it caps again.
 
 ### Classify a failed worker
 Tell a worker that resumes by itself (rate limit) from one that is gone (auth failure, crash) by its actual status, never by the notification text. Replace only a gone worker whose own jobs finished, from its state note, worktree state and job logs.

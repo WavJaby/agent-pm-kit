@@ -43,7 +43,7 @@ C_REF = 2.20  # median quota per successful task; fallback = opus-only median (5
 C_PM = 0.57  # PM steering per round: $2.5 of a $9.6 Opus slice (measurements.md 2026-11-07) x C_REF
 # Backfill, unit = attempt: Haiku-started tasks of quota_fit --by-task (all history 2026-10-16..12-02, both plans, task names deduplicated):
 # 202 haiku-only = attempt successes, 20 haiku->opus escalations = attempt failures; mixed tasks (no order) left out. Success = not escalated (no merge check): biased up.
-# Kind bounded + effort max = routing.bounded, the only kind Haiku was routed first on. Opus: no seed, no Opus attempt failure is recorded.
+# Kind bounded + effort max = route.pin.bounded's cell, the only kind Haiku was routed first on. Opus: no seed, no Opus attempt failure is recorded.
 # Not seeds: the 2026-11-07 one-round DONE counts (per round, not per attempt: a capped round continues).
 # Weight: config route.seed_weight_n = total pseudo-count per seed cell; each seed attempt counts seed_weight_n / n, so a cell's own logged outcomes outweigh the seed after ~that many.
 SEEDS = (("haiku", "max", "claude-code", "bounded", 202, 222),)

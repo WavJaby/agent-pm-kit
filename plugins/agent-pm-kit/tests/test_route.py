@@ -355,7 +355,7 @@ class Cli(unittest.TestCase):
     def test_pin_answers_when_no_scored_chain(self):
         # mechanical: no seed, no prior -> no scored chain. Old code printed 'BEST none' even with route.pin.mechanical set.
         H = "claude-haiku-5-5 high claude-code @a1"
-        cases = (({}, [self.C1], "BEST none: no scored chain available (own outcomes or a benchmark prior for the kind), and no route.pin.mechanical"),
+        cases = (({"route.pin": {"mechanical": "off"}}, [self.C1], "BEST none: no scored chain available (own outcomes or a benchmark prior for the kind), and no route.pin.mechanical"),
                  ({"route.pin": {"mechanical": "claude-haiku-5-5 high"}}, [self.C1], "BEST haiku high claude-code  (route.pin.mechanical; no scored chain; pin not available: not a candidate)"),
                  ({"route.pin": {"mechanical": "claude-haiku-5-5 high"}, "route.forbid": {"no-haiku": {"model": "haiku"}}}, [self.C1, H],
                   "BEST haiku high claude-code  (route.pin.mechanical; no scored chain; pin not available: forbidden model=haiku)"))

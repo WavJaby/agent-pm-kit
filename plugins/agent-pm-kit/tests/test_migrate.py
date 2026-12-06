@@ -1046,5 +1046,91 @@ class RulesDir(unittest.TestCase):
         self.assertNotIn(RULES_ID, [m["id"] for m in self.mig("list")[1]])
 
 
+PINS_ID = "0.1.21_routing_pins"
+
+
+class RoutingPins(unittest.TestCase):
+    """The shipped 0.1.21_routing_pins through the real migrate.py on a temp HOME: routing.<class> -> route.pin.<kind>, escalation / sprint dropped, other keys kept."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.home = os.path.join(self.tmp, "home")
+        self.proj = os.path.join(self.tmp, "proj")
+        self.file = os.path.join(self.home, ".agent-pm-kit", "delegation-orchestrator", "config.json")
+        os.makedirs(os.path.dirname(self.file))
+        os.makedirs(self.proj)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def store(self, obj):
+        with open(self.file, "w", encoding="utf-8", newline="\n") as f:
+            f.write(obj if isinstance(obj, str) else json.dumps(obj))
+
+    def raw(self):
+        with open(self.file, encoding="utf-8") as f:
+            return f.read()
+
+    def mig(self, *args):
+        env = {**os.environ, "HOME": self.home, "USERPROFILE": self.home}
+        r = subprocess.run([sys.executable, "-I", TOOL, *args, "--project", self.proj], capture_output=True, text=True, env=env)
+        return r.returncode, json.loads(r.stdout)
+
+    def test_converts_classes_drops_escalation_sprint_and_keeps_the_rest(self):
+        self.store({"mode.savings_ratio": 1.5, "routing.design": "opus high", "routing.bounded": "haiku max", "routing.unknown": "sonnet low",
+                    "routing.research": "opus low", "routing.escalation": "opus low", "routing.sprint": "opus medium", "routing.foo": "x y",
+                    "route.pin": {"research": "haiku high"},
+                    "_temp": {"routing.mechanical": {"value": "opus low", "until": 4e9}, "routing.test": {"value": "x y", "until": 1},
+                              "routing.design": {"value": "opus max", "until": 1}, "mode.sprint_ratio": {"value": 0.4, "until": 4e9}}})
+        before = self.raw()
+        self.assertIn(PINS_ID, [m["id"] for m in self.mig("list")[1]])
+        rc, plans = self.mig("plan", PINS_ID)
+        self.assertEqual((rc, plans[0]["pending"]), (0, True))
+        self.assertEqual(plans[0]["lines"][1:], [
+            "routing.design = 'opus high' -> route.pin.design",
+            "routing.bounded = 'haiku max': dropped (same as the shipped route.pin.bounded)",
+            "routing.unknown = 'sonnet low' -> route.pin.unknown",
+            "routing.research = 'opus low': dropped (route.pin.research = 'haiku high' already set)",
+            "routing.escalation = 'opus low': dropped (escalation = the next step of the route.py chain)",
+            "routing.sprint = 'opus medium': dropped (Sprint routes by kind like Normal)",
+            "routing.foo = 'x y': dropped (no such class or not a 'model effort' string)",
+            "temporary routing.mechanical = 'opus low' -> temporary route.pin.mechanical",
+            "temporary routing.test = 'x y': dropped (no such class or not a 'model effort' string)",
+            "temporary routing.design = 'opus max': dropped (expired)"])
+        self.assertEqual(self.raw(), before)  # plan writes nothing
+        self.assertEqual(self.mig("apply", PINS_ID), (0, {"applied": [PINS_ID]}))
+        self.assertEqual(json.loads(self.raw()), {
+            "mode.savings_ratio": 1.5, "route.pin": {"research": "haiku high", "design": "opus high", "unknown": "sonnet low"},
+            "_temp": {"mode.sprint_ratio": {"value": 0.4, "until": 4e9}, "route.pin.mechanical": {"value": "opus low", "until": 4e9}}})
+        with open(self.file + ".pre-0.1.21", encoding="utf-8") as f:
+            self.assertEqual(f.read(), before)  # backup = the original bytes
+        self.assertNotIn(PINS_ID, [m["id"] for m in self.mig("list")[1]])
+
+    def test_no_routing_key_or_unparsable_file_is_not_pending_and_never_written(self):
+        for text in ('{"route.pin": {"design": "opus high"}}\n', "{not json"):
+            self.store(text)
+            self.assertNotIn(PINS_ID, [m["id"] for m in self.mig("list")[1]])
+            self.assertEqual(self.mig("apply", PINS_ID), (0, {"applied": []}))
+            self.assertEqual(self.raw(), text)
+            self.assertFalse(os.path.exists(self.file + ".pre-0.1.21"))
+
+    def test_verify_failure_puts_the_original_bytes_back(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("pins_mig", os.path.join(os.path.dirname(os.path.dirname(TOOL)), "migrations", PINS_ID + ".py"))
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        P = m._lib()[1]
+        self.store({"routing.design": "opus high"})
+        before = self.raw()
+        real = P.write_json
+        P.write_json = lambda path, obj: real(path, {"routing.design": "left"})  # a write that leaves a routing key: verify must catch it
+        try:
+            with self.assertRaisesRegex(RuntimeError, "put back"):
+                m.apply(self.home)
+        finally:
+            P.write_json = real
+        self.assertEqual(self.raw(), before)
+
+
 if __name__ == "__main__":
     unittest.main()
