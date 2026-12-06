@@ -237,6 +237,22 @@ class Parity(unittest.TestCase):
         import setup
         self.assertEqual(node, setup.rules_sha())
         self.assertEqual(len(node), 64)
+        # with modules: a fixture root holding the core rules + a manifest of two modules, one chosen (plus a name the manifest lacks, ignored by both)
+        with tempfile.TemporaryDirectory() as d:
+            rules = os.path.join(d, "rules")
+            shutil.copytree(os.path.join(ROOT, "rules"), rules)
+            os.makedirs(os.path.join(rules, "modules"), exist_ok=True)
+            entry = {"question": "q?", "example": "e", "binds": "pm", "settings_keys": []}
+            with open(os.path.join(rules, "modules.json"), "w", encoding="utf-8") as f:
+                json.dump({"tidy": entry, "other": entry}, f)
+            for n in ("tidy", "other"):
+                with open(os.path.join(rules, "modules", f"{n}.md"), "w", encoding="utf-8") as f:
+                    f.write(f"# {n}\n\n- a line\n")
+            js = lambda mods: run([shutil.which("node"), "--input-type=module", "-e", f"import * as r from {json.dumps(url)}; console.log(JSON.stringify(r.rulesSha({json.dumps(d)}, {json.dumps(mods)})))"], d)
+            py = lambda mods: setup.rules_sha(mods, core_dir=rules, mod_root=rules)
+            self.assertEqual(js(["tidy", "gone"]), py(["tidy", "gone"]))
+            self.assertEqual(js([]), py([]))
+            self.assertNotEqual(py(["tidy"]), py([]))
 
     def test_keepalive_poll_is_the_job_interval(self):
         # keepalive.mjs derives its idle threshold from the tick interval that schedule.py installs
