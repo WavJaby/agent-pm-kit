@@ -13,21 +13,29 @@
 // window (parallel calls) are all recorded: `docs_state.py show` keeps every one `in use` and derives a landing only from a sole one.
 // Rows: dispatch {t, ts, session, tool, id, thread?, task, role, nodes, model?, isolation?, worktrees?}, report {t, ts, session, id, status, reason?}. id = Agent agentId | delegate_task taskId = the id a completion names.
 // post-tool also reminds the PM (additionalContext) while `migration: incremental` is set: the dispatched task migrates the legacy docs it touches (migrationReminder).
-// No docs/.agent in the project (or no project): silent no-op. A malformed payload or result is one hookError row; the hook always exits 0.
+// Routing (every PM dispatch whose brief has a `Kind:` line; a corpus or not, the routing log is cross-project): one `dispatch` row in <state>/routing/log.jsonl,
+// written by route_log.py `hook` (uv run; its row shape, budget mapping and writer lock). No Kind line -> no routing row. Model, effort, harness and budget: routingInput.
+// No docs/.agent in the project (or no project): no ledger row, silent no-op. A malformed payload or result, or a failed routing write, is one hookError row each; the hook always exits 0.
 import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname } from "node:path";
+import { fileURLToPath } from "node:url";
 import { hookError } from "../lib/hook-errors.mjs";
 import { acquire, release } from "../lib/lockfile.mjs";
 import { codeCommonDir, DOCS_TABLE, docsPaths, gitdirTarget, migrationMode, projectRoot } from "../lib/paths.mjs";
+import { runTool } from "../lib/run-tool.mjs";
 import { PM, addContext, completions, isDirectRun, readPayload, role, sticky } from "./sticky.mjs";
 
 const LOCK_WAIT_MS = 2000; // a holder keeps the ledger lock for milliseconds; 2 s rides out a slow disk, then the hook gives up waiting
+const ROUTE_LOG = fileURLToPath(new URL("../skills/delegation-orchestrator/scripts/route_log.py", import.meta.url));
+const ROUTE_TIMEOUT_MS = 60_000; // uv's cold start plus one Python import; a hung run is one hookError
 const ROLES =["implementer", "researcher", "designer", "reviewer", "tester"]; // the five worker roles (rules section Worker)
 const ROLE_LINE = new RegExp(`^Role: (${ROLES.join("|")})[ \\t\\r]*$`, "m");
 const TASK_LINE = /^Task:[ \t]*(.*)$/m;
 export const NODES_LINE = /^Nodes:[ \t]*(.*)$/m; // = _project.NODES_LINE; tests/test_parity.py holds them equal
 const NODES_SEP = /[\s,]+/; // = _project.NODES_SEP: spaces and/or commas; a comma is never part of an id
+const KIND_LINE = /^Kind: (?!<)(\S+)[ \t\r]*$/m; // = quota_lib.KIND_LINE_RE (whole line: prose "Kind: of ..." is none); the value is checked by route_log, not here
+const EFFORT_LINE = /^Effort: (\S+)[ \t\r]*$/m; // brief-side effort, used when the call's target.options names none
 
 /** {task, role, nodes} of a brief; role absent -> implementer (rules section Worker), Task/Nodes absent -> null / []. */
 export function parseBrief(text) {
@@ -36,6 +44,59 @@ export function parseBrief(text) {
     role: ROLE_LINE.exec(text)?.[1] ?? "implementer",
     nodes: NODES_LINE.exec(text)?.[1].split(NODES_SEP).filter(Boolean) ?? [],
   };
+}
+
+/** {kind, effort} of a brief: kind = its Kind: line or null, effort = its Effort: line or null. */
+export function parseRouting(text) {
+  return { kind: KIND_LINE.exec(text)?.[1] ?? null, effort: EFFORT_LINE.exec(text)?.[1] ?? null };
+}
+
+/** route harness of a T3 providerInstanceId: `antigravity`, `claudeAgent*` -> claude-code; any other id throws (one hookError row, no routing row). */
+export function harnessOf(provider) {
+  if (provider === "antigravity") return "antigravity";
+  if (typeof provider === "string" && provider.startsWith("claudeAgent")) return "claude-code";
+  throw new Error(`providerInstanceId ${JSON.stringify(provider)} has no routing harness`);
+}
+
+/** route_log.py hook input of a dispatch call (Agent or delegate_task) whose brief has a Kind: line; null otherwise. Model: the call's model (a native Agent: its
+ *  resolved model), else '?'. Effort: target.options effort / thought_level, else the brief's Effort: line, else '?'. Native Agent -> provider null (budget = the
+ *  session's account, route_log). Task absent -> task null: route_log refuses it (one hookError). */
+export function routingInput(p, ts = Date.now()) {
+  const agent = p.tool_name === "Agent";
+  if (!agent && p.tool_name !== "mcp__t3-code__delegate_task") return null;
+  const input = p.tool_input ?? {};
+  const text = String(agent ? input.prompt ?? "" : input.task ?? "");
+  const { kind, effort } = parseRouting(text);
+  if (!kind) return null;
+  const target = input.target ?? {};
+  const opts = target.options ?? {};
+  const provider = agent ? null : target.providerInstanceId ?? null;
+  return {
+    t: ts / 1000,
+    task: parseBrief(text).task,
+    kind,
+    session: p.session_id ?? null,
+    model: (agent ? input.model ?? p.tool_response?.resolvedModel : target.model) ?? "?",
+    effort: opts.effort ?? opts.thought_level ?? effort ?? "?",
+    harness: agent ? "claude-code" : harnessOf(provider),
+    provider,
+  };
+}
+
+/** Appends the routing row of one input (routingInput) through route_log.py hook; throws when the run fails (stderr named). */
+export function routingRow(input) {
+  const r = runTool(ROUTE_LOG, ["hook"], { input: JSON.stringify(input), encoding: "utf8", windowsHide: true, timeout: ROUTE_TIMEOUT_MS });
+  if (r.error || r.status !== 0) throw new Error(`route_log hook: ${r.error?.message ?? ((r.stderr ?? "").trim() || `rc ${r.status}`)}`);
+}
+
+/** Routing sink of a PostToolUse payload: the routing row when the brief has a Kind: line; a failure is one hookError row and never stops the ledger write. */
+function routingSink(p) {
+  try {
+    const input = routingInput(p);
+    if (input) routingRow(input);
+  } catch (e) {
+    hookError("dispatch-log routing", e);
+  }
 }
 
 /** Ledger rows of one PostToolUse payload; throws on a result the tool should not return (the caller logs it). */
@@ -160,6 +221,7 @@ function main(mode) {
   if (mode !== "stop" && mode !== "post-tool") throw new Error(`unknown mode ${mode}`);
   const p = readPayload();
   if (role(p) !== PM) return;
+  if (mode === "post-tool") routingSink(p);
   const root = projectRoot(p.cwd ?? process.cwd());
   if (root === null || !existsSync(docsPaths(root).privateDir)) return;
   const file = docsPaths(root).ledger;

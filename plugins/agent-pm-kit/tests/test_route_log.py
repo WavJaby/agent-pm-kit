@@ -3,7 +3,7 @@
 Reads: skills/delegation-orchestrator/scripts (route_log, quota_lib, quota_fit); temp directories only
 Default: read-only (library and CLI tests; writes temp files only, never the real state root)
 """
-import argparse, contextlib, io, os, subprocess, sys, tempfile, unittest
+import argparse, contextlib, io, json, os, subprocess, sys, tempfile, unittest
 from unittest import mock
 
 SCRIPTS = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "skills", "delegation-orchestrator", "scripts"))
@@ -159,11 +159,22 @@ class Cli(unittest.TestCase):
             self.assertEqual(r.returncode, 2)
             self.assertFalse(os.path.exists(rl.log_path(d)))
 
-    def test_dispatch_outcome_show_audit(self):
+    def run_hook(self, state, obj):
+        return subprocess.run([sys.executable, "-I", os.path.join(SCRIPTS, "route_log.py"), "--state", state, "hook"], input=json.dumps(obj),
+                              capture_output=True, text=True, encoding="utf-8", timeout=120)
+
+    def test_dispatch_subcommand_retired(self):  # the hand-written dispatch writer is gone; the dispatch row comes from the hook only
         with tempfile.TemporaryDirectory() as d:
-            r = self.run_cli(d, "dispatch", "--task", "cli-t", "--kind", "bounded", "--candidate", S, "--files", "7")
+            r = self.run_cli(d, "dispatch", "--task", "x", "--kind", "bounded", "--candidate", S)
+            self.assertEqual(r.returncode, 2)
+            self.assertFalse(os.path.exists(rl.log_path(d)))
+
+    def test_hook_writes_dispatch_then_outcome_show_audit(self):
+        with tempfile.TemporaryDirectory() as d:
+            r = self.run_hook(d, {"t": 100, "task": "cli-t", "kind": "bounded", "session": None, "model": "claude-haiku-5-5", "effort": "xhigh",
+                                  "harness": "claude-code", "provider": None})
             self.assertEqual(r.returncode, 0, r.stderr)
-            self.assertIn("dispatch cli-t bounded", r.stdout)
+            self.assertEqual(r.stdout, "")
             r = self.run_cli(d, "outcome", "cli-t", "--outcome", "done")
             self.assertEqual(r.returncode, 0, r.stderr)
             r = self.run_cli(d, "show")
@@ -174,11 +185,48 @@ class Cli(unittest.TestCase):
             r = self.run_cli(d, "audit")  # nothing open: no transcript read
             self.assertEqual((r.returncode, r.stdout.strip()), (0, "no open attempts"))
 
-    def test_bad_kind_is_refused(self):
+    def test_bad_hook_input_is_refused(self):  # kind outside the list, no task, not JSON, not an object: rc 2, nothing written
+        base = {"t": 1, "task": "x", "kind": "bounded", "session": None, "model": "claude-haiku-5-5", "effort": "?", "harness": "claude-code", "provider": None}
         with tempfile.TemporaryDirectory() as d:
-            r = self.run_cli(d, "dispatch", "--task", "x", "--kind", "bogus", "--candidate", S)
+            for bad in ({**base, "kind": "bogus"}, {**base, "task": None}, {**base, "harness": "gpt"}):
+                r = self.run_hook(d, bad)
+                self.assertEqual(r.returncode, 2, bad)
+            r = subprocess.run([sys.executable, "-I", os.path.join(SCRIPTS, "route_log.py"), "--state", d, "hook"], input="[1]",
+                               capture_output=True, text=True, encoding="utf-8", timeout=120)
             self.assertEqual(r.returncode, 2)
             self.assertFalse(os.path.exists(rl.log_path(d)))
+
+    def test_hook_row_fields_and_budget_sources(self):
+        # literal expectations: haiku family key; native Agent -> the session's account (session-acct.jsonl, last row of the session); T3 delegate -> the accounts.json
+        # account whose t3_provider is the call's providerInstanceId; antigravity -> its model's quota group (words of T3_GROUPS); unknown -> '?'
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "session-acct.jsonl"), "w", encoding="utf-8") as f:
+                f.write(json.dumps({"t": 1, "session_id": "s9", "acct": "old000000000"}) + "\n" + json.dumps({"t": 2, "session_id": "s9", "acct": "300000000003"}) + "\n")
+            with open(os.path.join(d, "accounts.json"), "w", encoding="utf-8") as f:
+                json.dump({"accounts": {"200000000002": {"t3_provider": "claudeAgent_claude_x"}, "100000000001": {"t3_provider": "claudeAgent"}}}, f)
+            base = {"t": 100, "task": "hk-1", "kind": "review", "session": "s9", "model": "claude-haiku-5-5", "effort": "?", "harness": "claude-code", "provider": None}
+            cases = [
+                (base, {"model": "haiku", "effort": "?", "harness": "claude-code", "budget": "300000000003"}),
+                ({**base, "session": "nobody"}, {"model": "haiku", "effort": "?", "harness": "claude-code", "budget": "?"}),
+                ({**base, "provider": "claudeAgent_claude_x", "model": "claude-opus-5-5", "effort": "low"}, {"model": "opus", "effort": "low", "harness": "claude-code", "budget": "200000000002"}),
+                ({**base, "harness": "antigravity", "provider": "antigravity", "model": "gemini-4-neon", "effort": "high"}, {"model": "gemini-4-neon", "effort": "high", "harness": "antigravity", "budget": "Gemini_Models"}),
+            ]
+            for obj, cand in cases:
+                row = rl.hook_row(obj, d)
+                self.assertEqual((row["src"], row["candidate"], row["chain"], row["kind"], row["x"], row["rank"], row["best"], row["tie"], row["session"]),
+                                 ("hook", cand, [cand], "review", {"files": None, "root_cause": None}, None, None, None, obj["session"]), obj)
+                self.assertEqual(rl.read_rows(d)[1], 0)  # hook_row only builds: nothing written
+            self.assertFalse(os.path.exists(rl.log_path(d)))
+            rl.append([rl.hook_row(base, d)], d)
+            rows, bad = rl.read_rows(d)
+            self.assertEqual((bad, rows[0]["src"], rows[0]["x"]), (0, "hook", {"files": None, "root_cause": None}))  # round trip through check_row keeps src
+
+    def test_hand_rows_carry_no_src(self):
+        self.assertNotIn("src", rl.dispatch_row(1, "t1", "bounded", S))
+
+
+if __name__ == "__main__":
+    unittest.main()
 
 
 if __name__ == "__main__":

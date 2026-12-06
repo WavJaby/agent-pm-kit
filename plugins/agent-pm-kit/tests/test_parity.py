@@ -179,6 +179,18 @@ class Parity(unittest.TestCase):
         self.assertEqual(node, [_project.brief_nodes(s) for s in samples])
         self.assertEqual(node, [["G3c", "D5", "Q8"], ["G3c"], ["G3c", "D5"], ["G3c"], [], ["A"], [], [], [], [], ["a.md#V8b", "b.md#L11"], ["A", "B", "C"]])
 
+    def test_brief_kind_equal(self):
+        # the dispatch hook (dispatch-log.mjs parseRouting) and quota_lib.task_of read the brief's `Kind:` line by one rule: same value on every sample
+        samples = ["Task: x\nKind: bounded", "Kind: bounded\r\n", "Kind: <kind>", "Kind: of the work is prose", "Kind:bounded", "Kind: review  ", "x\n  Kind: review",
+                   "kind: review", "Kind: a\nKind: b", ""]
+        url = "file:///" + os.path.join(ROOT, "hooks", "dispatch-log.mjs").replace("\\", "/").lstrip("/")
+        node = run([shutil.which("node"), "--input-type=module", "-e",
+                    f"import {{ parseRouting }} from {json.dumps(url)}; console.log(JSON.stringify({json.dumps(samples)}.map((s) => parseRouting(s).kind)))"], ROOT)
+        sys.path.insert(0, os.path.join(ROOT, "skills", "delegation-orchestrator", "scripts"))
+        import quota_lib
+        self.assertEqual(node, [(m.group(1) if (m := quota_lib.KIND_LINE_RE.search(s)) else None) for s in samples])
+        self.assertEqual(node, ["bounded", "bounded", None, None, None, "review", None, None, "a", None])
+
     def test_no_user_config_placeholder(self):
         # ${user_config.*} stays literal when the option is unset (Bash: bad substitution); tools read <state>/options.json instead
         hits = []
