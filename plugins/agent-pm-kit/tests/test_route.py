@@ -306,10 +306,15 @@ class Cli(unittest.TestCase):
             self.assertEqual((rep["outcomes"], rep["outcomes_eff"], [e["chain"] for e in rep["chains"]], rep["unscored"], rep["bench_age_days"], rep["no_prior"], rep["substitute"]),
                              (222, 10.0, [[self.C2]], 3, (datetime.date.today() - newest).days, True, None))
             self.assertFalse(os.path.exists(rl.log_path(d)))  # rank writes nothing
-            r = self.run_cli(d, "pick", "bounded", "--task", "cli-t", "--files", "3", "--cand", self.C1, "--cand", self.C2)
-            self.assertEqual(r.returncode, 0, r.stderr)
+            r = self.run_cli(d, "pick", "bounded", "--task", "cli-t", "--cand", self.C1, "--cand", self.C2)  # retired (same args the old pick answered 0 to): no dispatch row written here
+            self.assertEqual(r.returncode, 2)
+            self.assertFalse(os.path.exists(rl.log_path(d)))
+            r = self.run_cli(d, "rank", "bounded", "--cand", self.C1, "--cand", self.C2)
+            self.assertEqual((r.returncode, "BEST " in r.stdout), (0, True), r.stderr)
+            self.assertFalse(os.path.exists(rl.log_path(d)))
+            rl.append([rl.dispatch_row(1.0, "cli-t", "bounded", self.C1)], d)  # the dispatch hook's row (route_log hook), written here by the library
             rows, bad = rl.read_rows(d)
-            self.assertEqual((len(rows), bad, rows[0]["type"], rows[0]["rank"] is not None, rows[0]["best"] is not None), (1, 0, "dispatch", True, True))
+            self.assertEqual((len(rows), bad, rows[0]["type"]), (1, 0, "dispatch"))
             r = self.run_cli(d, "record", "cli-t", "--outcome", "done")
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertEqual(rl.open_attempts(rl.read_rows(d)[0]), [])

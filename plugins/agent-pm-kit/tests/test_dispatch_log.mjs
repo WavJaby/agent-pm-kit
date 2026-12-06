@@ -201,6 +201,47 @@ test("dispatch-log: no docs/.agent -> nothing written, no error; a native subage
   assert.equal(p.ledger().length, 0);
 }));
 
+// Routing: the brief's Kind: line -> one dispatch row in <state>/routing/log.jsonl (route_log hook). Expected values are literal (the fixture's session, model, account).
+const ROUTING = (h) => path.join(h.state, "routing", "log.jsonl");
+test("dispatch-log post-tool: Agent brief with Kind: -> one routing dispatch row (src hook, model family, effort ?, the session's account); the ledger row has no kind; no Kind: -> no routing row", () => withHome((h) => {
+  const p = project(h);
+  h.write(".agent-pm-kit/session-acct.jsonl", `${JSON.stringify({ t: 1, session_id: "<uuid:3ae3de31>", acct: "100000000001", cfg: ".claude", source: "startup", thread: "" })}\n`);
+  const base = payload("payload-post-tool-agent-background-1.json");
+  postTool(h, p, { ...base, tool_input: { ...base.tool_input, prompt: "Role: reviewer\nTask: graph-state\nKind: bounded\n\nbody" } });
+  const cand = { model: "haiku", effort: "?", harness: "claude-code", budget: "100000000001" };
+  assert.deepEqual(rows(ROUTING(h)).map(({ t, ...r }) => { assert.equal(typeof t, "number"); return r; }),
+    [{ v: 1, type: "dispatch", task: "graph-state", kind: "bounded", x: { files: null, root_cause: null }, chain: [cand], candidate: cand, rank: null, score: null, best: null, tie: null, session: "<uuid:3ae3de31>", src: "hook" }]);
+  assert.equal("kind" in p.ledger()[0], false);
+  postTool(h, p, { ...base, tool_input: { ...base.tool_input, prompt: "Role: reviewer\nTask: graph-state\n\nbody" } });
+  assert.equal(rows(ROUTING(h)).length, 1);
+  assert.equal(p.ledger().length, 2);
+}));
+
+test("dispatch-log post-tool: delegate_task with Kind: -> model from target.model, effort from target.options over the brief's Effort:, budget = the accounts.json account of its providerInstanceId", () => withHome((h) => {
+  const p = project(h);
+  h.write(".agent-pm-kit/accounts.json", { accounts: { "200000000002": { t3_provider: "claudeAgent_claude_x" }, "100000000001": { t3_provider: "claudeAgent" } } });
+  const task = "Role: tester\nTask: t2\nKind: test\nEffort: high\n\nbody";
+  postTool(h, p, waitedPayload((r) => r, { task, target: { providerInstanceId: "claudeAgent_claude_x", model: "claude-opus-5-5", options: { effort: "low" } } }));
+  postTool(h, p, waitedPayload((r) => r, { task, target: { providerInstanceId: "claudeAgent", model: "claude-haiku-5-5" } }));
+  assert.deepEqual(rows(ROUTING(h)).map((r) => [r.task, r.kind, r.candidate, r.session, r.src]),
+    [["t2", "test", { model: "opus", effort: "low", harness: "claude-code", budget: "200000000002" }, "<uuid:de5340d9>", "hook"],
+     ["t2", "test", { model: "haiku", effort: "high", harness: "claude-code", budget: "100000000001" }, "<uuid:de5340d9>", "hook"]]);
+}));
+
+test("dispatch-log: no docs/.agent -> no ledger row, the Kind: brief's routing row still lands; a Task-less brief or a providerInstanceId with no harness -> one hookError row each, its ledger row kept", () => withHome((h) => {
+  const bare = project(h, { corpus: false });
+  const base = payload("payload-post-tool-agent-background-1.json");
+  postTool(h, bare, { ...base, tool_input: { ...base.tool_input, prompt: "Task: solo\nKind: research" } });
+  assert.equal(fs.existsSync(path.join(bare.proj, "docs")), false);
+  assert.deepEqual(rows(ROUTING(h)).map((r) => [r.task, r.kind, r.candidate.harness]), [["solo", "research", "claude-code"]]);
+  const p = project(h);
+  postTool(h, p, { ...base, tool_input: { ...base.tool_input, prompt: "Kind: research\n" } }); // no Task: line -> route_log refuses it
+  postTool(h, p, waitedPayload((r) => r, { task: "Task: x\nKind: review", target: { providerInstanceId: "codex", model: "gpt-x" } })); // no harness known for codex here
+  assert.equal(p.errors().length, 2);
+  assert.equal(rows(ROUTING(h)).length, 1);
+  assert.deepEqual(p.ledger().map((r) => r.t), ["dispatch", "dispatch", "report"]); // the waited codex call: its dispatch and its report, both kept
+}));
+
 // isolation worktree in a real repo: the worktree created after the call's tool_use record is recorded with branch + base; one created before the call, or one an earlier
 // dispatch row holds, is not. Nodes split on commas too.
 // P2b: the corpus belongs to the repo. A PM in a linked worktree (no docs/.agent of its own) and one in the main checkout append to the main checkout's one ledger.

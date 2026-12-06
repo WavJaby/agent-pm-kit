@@ -4,7 +4,7 @@
 # ///
 """Worker routing: rank model chains per task kind, pick, record outcomes, audit.
 
-rank / pick: chains s -> t for a task kind; pick writes the dispatch row. record / audit: outcomes and open attempts.
+rank: chains s -> t for a task kind, printed; writes nothing (the dispatch row is the dispatch hook's: route_log hook). record / audit: outcomes and open attempts.
 
 rank KIND: the top scored chains over the candidates, best first: P final (80 % interval over the Laplace draws), E[%5h], score, own outcomes vs prior n0, prior source; then BEST.
   BEST = the chosen chain among scored ones: top unless the top set is a tie (P(top beats next) < route_model.TIE_PROB) -> the incumbent (last dispatch of this kind) when tied,
@@ -13,7 +13,6 @@ rank KIND: the top scored chains over the candidates, best first: P final (80 % 
   its reason printed), else BEST none, naming the missing pin.
   Sensitivity: the top chain at sigma_u x0.5 and x2; FLIP when it changes.
   Observational: own outcomes were not randomised (the easier tasks went to the cheaper model); kind and the x features are the only adjustment.
-pick KIND --task T: rank, then append the dispatch row of BEST (route_log.dispatch_row: chain, candidate s, rank, score, best + gate, tie).
 record TASK --outcome done|fail|abandoned: route_log outcome. audit: route_log audit. Both run route_log's own CLI (one implementation).
 Candidates: --cand 'model effort harness @budget' (repeat); default = every benchmark-row cell with a real effort (harness 'any' -> the vendor's: HARNESS_OF), every outcome cell
   and the pinned cell, x the budgets of its harness (quota_status.statuses; antigravity: the model's quota group only). A harness without a reading -> budget 'none', gated.
@@ -24,7 +23,7 @@ Config (tools/config.py): route.pin {kind: 'model effort[@harness]' | off} -> BE
 Data: route_model.SEEDS (backfill) + the log's closed attempts; benchmark prior via bench_lib.load (data/benchmarks.json + <state>/routing/benchmarks.local.json). A kind no source proxies prints 'no prior for kind X'.
 
 Reads: <state>/routing/log.jsonl, <state>/usage-log.jsonl, accounts.json, the benchmark files, delegation-orchestrator config (route.*, pace.stale_min); audit also reads Claude transcripts (route_log)
-Writes: <state>/routing/log.jsonl (pick, record)
+Writes: <state>/routing/log.jsonl (record)
 Default: read-only
 """
 import argparse, datetime, json, os, re, sys, time
@@ -45,18 +44,13 @@ PLATFORM_OF = {"claude-code": "claude", "codex": "codex", "antigravity": "antigr
 NO_READING = "none"  # budget token of a harness without any quota reading: its candidates are gated
 
 
-def budget_id(acct):
-    """quota_status acct (hash, or an Antigravity group name with spaces) -> one candidate token."""
-    return re.sub(r"\s+", "_", acct or "?")
-
-
 def budgets(cfg, now, state=None):
     """-> {harness: [{budget, group, price, gate, mode}]} from quota_status.statuses (every platform, <state>/usage-log.jsonl). Stale = older than max(pace.stale_min, the platform's cadence rule)."""
     import quota_status as qs
     out = {}
     for h, p in PLATFORM_OF.items():
         sts = qs.statuses(p, now, max(cfg["pace.stale_min"], qs.stale_default(p)), log=os.path.join(state or _paths.state_root(), "usage-log.jsonl"))
-        out[h] = [{"budget": budget_id(x["acct"]), "group": x["acct"], "price": x["price"], "gate": x["gate"], "mode": x["mode"]} for x in sts]
+        out[h] = [{"budget": rl.budget_id(x["acct"]), "group": x["acct"], "price": x["price"], "gate": x["gate"], "mode": x["mode"]} for x in sts]
     return out
 
 
@@ -244,19 +238,6 @@ def cmd_rank(a):
         print_report(rep, run["res"])
 
 
-def cmd_pick(a):
-    run = run_rank(a)
-    res = run["res"]
-    if res["pick"] is None:
-        raise ValueError("no scored chain available (every candidate gated, or none has own outcomes or a prior for the kind): nothing to dispatch; route.pin can name one")
-    e = res["chains"][res["pick"]]
-    row = rl.dispatch_row(time.time(), a.task, a.kind, e["chain"][0], chain=e["chain"], files=a.files, root_cause=a.root_cause, rank=res["pick"] + 1,
-                          score=float(np.mean(e["S"])), best=None if res["best"] is None else {k: res["best"][k] for k in ("chain", "gate")}, tie=res["tie"], session=a.session)
-    rl.append([row], a.state)
-    print_report(report(a, run), res)
-    print(f"dispatch {row['task']} {row['kind']} {rl.cand_str(row['candidate'])}")
-
-
 def _log_cli(a, args):
     rl.main((["--state", a.state] if a.state else []) + args)
 
@@ -273,21 +254,16 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--state", help="state root (default ~/.agent-pm-kit)")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name, fn, hlp in (("rank", cmd_rank, "rank chains for a kind (read-only)"), ("pick", cmd_pick, "rank, then append the dispatch row of BEST")):
-        p = sub.add_parser(name, help=hlp)
-        p.add_argument("kind", choices=rl.KINDS)
-        p.add_argument("--files", type=int, help=f"files the brief names (> {rm.WIDE_FILES} = wide)")
-        p.add_argument("--root-cause", action="store_true", help="the brief leaves a root cause open")
-        p.add_argument("--providers", nargs="+", choices=rl.HARNESSES, help="harnesses this session offers (default all)")
-        p.add_argument("--cand", action="append", help="candidate 'model effort harness @budget' (repeat; default: benchmark + outcome cells)")
-        p.add_argument("--sigma-task", type=float, default=rm.SIGMA_TASK, help=f"task-effect sd (default {rm.SIGMA_TASK}; unfitted)")
-        p.add_argument("--no-seeds", action="store_true", help="leave out the backfill seeds (own log only)")
-        if name == "rank":
-            p.add_argument("--json", action="store_true")
-        else:
-            p.add_argument("--task", required=True, help="task name: one token, no path")
-            p.add_argument("--session", help="thread or session id, when known")
-        p.set_defaults(run=fn)
+    p = sub.add_parser("rank", help="rank chains for a kind and print BEST (read-only; the dispatch row is the hook's)")
+    p.add_argument("kind", choices=rl.KINDS)
+    p.add_argument("--files", type=int, help=f"files the brief names (> {rm.WIDE_FILES} = wide)")
+    p.add_argument("--root-cause", action="store_true", help="the brief leaves a root cause open")
+    p.add_argument("--providers", nargs="+", choices=rl.HARNESSES, help="harnesses this session offers (default all)")
+    p.add_argument("--cand", action="append", help="candidate 'model effort harness @budget' (repeat; default: benchmark + outcome cells)")
+    p.add_argument("--sigma-task", type=float, default=rm.SIGMA_TASK, help=f"task-effect sd (default {rm.SIGMA_TASK}; unfitted)")
+    p.add_argument("--no-seeds", action="store_true", help="leave out the backfill seeds (own log only)")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(run=cmd_rank)
     r = sub.add_parser("record", help="append an outcome row (route_log outcome)")
     r.add_argument("task")
     r.add_argument("--outcome", required=True, choices=rl.OUTCOMES)

@@ -1,28 +1,30 @@
 #!/usr/bin/env python
 """Routing log: dispatch and outcome rows, attempts, and the open-attempt audit.
 
-Schema v1. dispatch = a brief went out: task, kind, x (files, root cause), chain s -> t, candidate dispatched, rank, score, best + gate, tie, session.
+Schema v1. dispatch = a brief went out: task, kind, x (files, root cause; null = unknown), chain s -> t, candidate dispatched (model, effort, harness, budget), rank, score, best + gate, tie, session, src.
+Hook rows (src "hook") come from the dispatch hook (hooks/dispatch-log.mjs) through `hook`: one JSON object on stdin, one row appended. Rank, score, best and tie stay null there: route.py rank prints them, nothing logs them.
 outcome = an attempt ended: done | fail | abandoned (a capped round writes no row). Outcomes carry no kind: join on task.
 Attempt = (task, candidate) from its first dispatch to its outcome; a repeat dispatch while open is a continuation, not a new attempt.
 audit = open attempts with each task's last worker activity (Claude transcripts via quota_lib.load_usage, cache off). The PM clears one with outcome --outcome abandoned.
 Local state only, never a repo: task names stay here (they may name private projects); budgets are acct hashes or quota groups.
-Rows written by this CLI leave rank, score, best and tie null; dispatch_row takes them when a caller knows them.
-dispatch and outcome append one row; show and audit only read; a bare run prints help.
+hook and outcome append one row; show and audit only read; a bare run prints help.
 
-Reads: <state>/routing/log.jsonl; audit also reads Claude transcripts (quota_lib.load_usage)
-Writes: <state>/routing/log.jsonl (dispatch, outcome)
+Reads: <state>/routing/log.jsonl; hook also reads <state>/accounts.json, <state>/session-acct.jsonl; audit also reads Claude transcripts (quota_lib.load_usage)
+Writes: <state>/routing/log.jsonl (hook, outcome)
 Default: read-only
 """
 import argparse, json, os, re, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _paths  # noqa: E402
 import quota_lib as q  # noqa: E402
+import quota_parse  # noqa: E402
 
 V = 1
 KINDS = ("mechanical", "bounded", "unknown", "design", "research", "review", "test", "plan")  # the one kind list; a brief's Kind: line is checked against it here
 HARNESSES = ("claude-code", "codex", "antigravity")
 OUTCOMES = ("done", "fail", "abandoned")  # done = gates passed and merged; fail = gates not passed; abandoned = cleared without a result
 TYPES = ("dispatch", "outcome")
+SRCS = ("hook",)  # dispatch rows written by the dispatch hook; hand-written or test rows carry no src
 CAND_KEYS = ("model", "effort", "harness", "budget")
 CAND_RE = re.compile(r"(\S+)\s+(\S+)\s+(\S+)\s+@(\S+)")  # candidate text: model effort harness @budget
 PLAIN_RE = re.compile(r"\S{1,200}")
@@ -99,17 +101,20 @@ def _best(b):
     return {"chain": _chain(b["chain"]), "gate": b["gate"]}
 
 
-def dispatch_row(t, task, kind, cand, chain=None, files=None, root_cause=None, rank=None, score=None, best=None, tie=None, session=None):
+def dispatch_row(t, task, kind, cand, chain=None, files=None, root_cause=None, rank=None, score=None, best=None, tie=None, session=None, src=None):
     """-> one validated dispatch row. cand: the candidate dispatched now (text or dict); chain: [s] or [s, t], default [cand]; best: {chain, gate} of the unconstrained best, or None.
-    rank, score, best, tie, session: None when unknown (hand-logged rows)."""
+    files, root_cause, rank, score, best, tie, session, src: None when unknown; src only on rows a writer tags (SRCS), absent otherwise."""
     cand = candidate(cand)
     chain = _chain(chain or [cand])
     if cand not in chain:
         raise ValueError("candidate is not in the chain")
-    return {"v": V, "type": "dispatch", "t": float(t), "task": _plain("task", task), "kind": _one("kind", kind, KINDS),
-            "x": {"files": _count("files", files), "root_cause": bool(_flag("root_cause", root_cause))}, "chain": chain, "candidate": cand,
-            "rank": _count("rank", rank), "score": _score(score), "best": _best(best), "tie": _flag("tie", tie),
-            "session": None if session is None else _plain("session", session)}
+    row = {"v": V, "type": "dispatch", "t": float(t), "task": _plain("task", task), "kind": _one("kind", kind, KINDS),
+           "x": {"files": _count("files", files), "root_cause": _flag("root_cause", root_cause)}, "chain": chain, "candidate": cand,
+           "rank": _count("rank", rank), "score": _score(score), "best": _best(best), "tie": _flag("tie", tie),
+           "session": None if session is None else _plain("session", session)}
+    if src is not None:
+        row["src"] = _one("src", src, SRCS)
+    return row
 
 
 def outcome_row(t, task, cand, outcome):
@@ -124,12 +129,59 @@ def check_row(r):
     if r["type"] == "dispatch":
         x = r.get("x") or {}
         return dispatch_row(r["t"], r["task"], r["kind"], r["candidate"], chain=r["chain"], files=x.get("files"), root_cause=x.get("root_cause"),
-                            rank=r.get("rank"), score=r.get("score"), best=r.get("best"), tie=r.get("tie"), session=r.get("session"))
+                            rank=r.get("rank"), score=r.get("score"), best=r.get("best"), tie=r.get("tie"), session=r.get("session"), src=r.get("src"))
     return outcome_row(r["t"], r["task"], r["candidate"], r["outcome"])
 
 
 def log_path(state=None):
     return os.path.join(state or _paths.state_root(), "routing", "log.jsonl")
+
+
+def budget_id(acct):
+    """quota_status acct (hash, or an Antigravity group name with spaces) -> one candidate token."""
+    return re.sub(r"\s+", "_", acct or "?")
+
+
+def _session_accts(session, state):
+    """acct values of the session's rows in <state>/session-acct.jsonl (session-acct hook), in file order; none when the session is None or absent."""
+    if session is None:
+        return []
+    try:
+        with open(os.path.join(state or _paths.state_root(), "session-acct.jsonl"), encoding="utf-8", errors="replace") as f:
+            lines = f.readlines()
+    except FileNotFoundError:
+        return []
+    out = []
+    for line in lines:
+        try:
+            r = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(r, dict) and r.get("session_id") == session and isinstance(r.get("acct"), str):
+            out.append(r["acct"])
+    return out
+
+
+def budget_of(d, state=None):
+    """Hook input -> the candidate's budget token. antigravity -> its model's quota group (quota_lib.quota_group); a T3 delegate -> the accounts.json
+    account whose t3_provider is the call's providerInstanceId; a native Agent (no provider) -> the dispatching session's account; none -> '?'."""
+    if d.get("harness") == "antigravity":
+        return budget_id(q.quota_group(d.get("model")))
+    provider = d.get("provider")
+    if provider is None:
+        accts = _session_accts(d.get("session"), state)
+    else:
+        accounts = _paths.read_json(os.path.join(state or _paths.state_root(), "accounts.json")).get("accounts")
+        accts = [k for k, v in (accounts if isinstance(accounts, dict) else {}).items() if isinstance(v, dict) and v.get("t3_provider") == provider]
+    return budget_id(accts[-1]) if accts else "?"
+
+
+def hook_row(d, state=None):
+    """Hook input {t, task, kind, session, model, effort, harness, provider} (dispatch-log.mjs routingInput) -> one validated dispatch row, src hook.
+    model -> its price family (quota_parse.family, the key route_model.model_key gives; no numpy here); absent model / effort -> '?'. files, root_cause: null."""
+    model = d.get("model") or "?"
+    cand = {"model": quota_parse.family(model) or model, "effort": d.get("effort") or "?", "harness": d.get("harness"), "budget": budget_of(d, state)}
+    return dispatch_row(d.get("t"), d.get("task"), d.get("kind"), cand, session=d.get("session"), src="hook")
 
 
 def append(rows, state=None):
@@ -209,10 +261,15 @@ def _when(t):
     return time.strftime("%m-%d %H:%M", time.localtime(t))
 
 
-def cmd_dispatch(a):
-    row = dispatch_row(time.time(), a.task, a.kind, a.candidate, chain=a.chain, files=a.files, root_cause=a.root_cause, session=a.session)
-    append([row], a.state)
-    print(f"dispatch {row['task']} {row['kind']} {cand_str(row['candidate'])}")
+def cmd_hook(a):
+    """stdin: one JSON object (hook_row's input) -> its dispatch row appended; prints nothing."""
+    try:
+        d = json.load(sys.stdin)
+    except ValueError as e:
+        raise ValueError(f"hook input: not JSON ({e})")
+    if not isinstance(d, dict):
+        raise ValueError("hook input: want one JSON object")
+    append([hook_row(d, a.state)], a.state)
 
 
 def cmd_outcome(a):
@@ -256,15 +313,8 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--state", help="state root (default ~/.agent-pm-kit); the log is <state>/routing/log.jsonl")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    d = sub.add_parser("dispatch", help="append a dispatch row (hand-logged: rank, score, best, tie left null)")
-    d.add_argument("--task", required=True, help="task name: one token, no path")
-    d.add_argument("--kind", required=True, choices=KINDS, help="the brief's Kind: line")
-    d.add_argument("--candidate", required=True, help="candidate dispatched: 'model effort harness @budget'")
-    d.add_argument("--chain", action="append", help="chain candidate, repeat for s then t (default: --candidate alone)")
-    d.add_argument("--files", type=int, help="files the brief names")
-    d.add_argument("--root-cause", action="store_true", help="the brief leaves a root cause open")
-    d.add_argument("--session", help="thread or session id, when known")
-    d.set_defaults(run=cmd_dispatch)
+    h = sub.add_parser("hook", help="append the dispatch row of one hook input (JSON object on stdin, from dispatch-log.mjs)")
+    h.set_defaults(run=cmd_hook)
     o = sub.add_parser("outcome", help="append an outcome row for an attempt")
     o.add_argument("task", help="task name")
     o.add_argument("--outcome", required=True, choices=OUTCOMES)
@@ -277,7 +327,7 @@ def main(argv=None):
     a = ap.parse_args(argv)
     try:
         a.run(a)
-    except ValueError as e:
+    except (ValueError, TypeError) as e:  # TypeError: a hook input's t or a field of the wrong type
         ap.error(str(e))
 
 
