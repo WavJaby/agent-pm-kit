@@ -224,14 +224,14 @@ class Cli(unittest.TestCase):
     def test_hand_rows_carry_no_src(self):
         self.assertNotIn("src", rl.dispatch_row(1, "t1", "bounded", S))
 
-    def test_hook_task_is_the_task_line_name(self):  # quota_lib.worker_tags: first word of the Task: line, behind a T3 sender line; placeholder or no Task: line -> refused
+    def test_hook_task_is_the_task_line_name(self):  # quota_lib.worker_tags: the Task: line's one token, behind a T3 sender line; placeholder, prose or no Task: line -> refused
         base = {"t": 1, "kind": "bounded", "session": None, "model": "claude-haiku-5-5", "effort": "?", "harness": "claude-code", "provider": None}
         with tempfile.TemporaryDirectory() as d:
-            for brief, task in (("Role: implementer\nNodes: plan/x.md#P4\nTask: what can be turned off here\nKind: bounded\n", "what"),
-                                ("Task: plan_x-P4\nKind: bounded", "plan_x-P4"),
+            for brief, task in (("Task: plan_x-P4\nKind: bounded", "plan_x-P4"),
                                 ('[T3 Code: the agent in T3 thread "t-1" sent this message, not the user.]\nTask: sent-x\nKind: bounded\n', "sent-x")):
                 self.assertEqual(rl.hook_row({**base, "brief": brief}, d)["task"], task, brief)
-            for brief in ("Kind: bounded\n", "Task: <name>\nKind: bounded\n", "Nodes: plan/x.md#P4\nKind: bounded\n"):
+            for brief in ("Kind: bounded\n", "Task: <name>\nKind: bounded\n", "Nodes: plan/x.md#P4\nKind: bounded\n",
+                          "Role: implementer\nNodes: plan/x.md#P4\nTask: what can be turned off here\nKind: bounded\n"):
                 with self.assertRaises(ValueError, msg=brief):
                     rl.hook_row({**base, "brief": brief}, d)
 

@@ -782,7 +782,7 @@ def is_worker(thread, first):
 
 # Task = whole `Task: <name>` line of a worker brief (`<name>` = placeholder, no match), optional `Phase: plan`. No such line = untaskable; no older-pattern
 # fallback (task `x`, state/x.md): do not add one back.
-TASK_LINE_RE = re.compile(r"^Task: (?!<)(\S+)", re.M)
+TASK_LINE_RE = re.compile(r"^Task: (?!<)(\S+)[ \t\r]*$", re.M)  # whole line, one token: "Task: observe the ..." is prose, no task (every platform, routing included)
 PHASE_LINE_RE = re.compile(r"^Phase: (\S+)", re.M)
 KIND_LINE_RE = re.compile(r"^Kind: (?!<)(\S+)[ \t\r]*$", re.M)  # routing kind; whole line, so prose "Kind: of ..." is none
 NO_TASK = {"task": None, "phase": None, "task_kind": None}
@@ -904,8 +904,6 @@ def _rollout_parsed(path, st):
 def _session(sid, first, title="", project="", child=False, parent=None, delegated=False):
     """Session entry of a non-claude platform, load_usage's shape (what quota_report's kind, session label and task readers use)."""
     tags = task_of(first) if child or delegated else NO_TASK
-    if tags["task"] is not None and not re.search(rf"^Task: {re.escape(tags['task'])}\s*$", first, re.M):  # "Task: observe the ..." is prose (Codex briefs of 2026-10), not a name
-        tags = NO_TASK
     return {"project": project, "machine": LOCAL, "child": child, "parent": parent, "title": title, "prompt": first[:160], "first": first, "delegated": delegated, "id": sid, "acct": None, **tags}
 
 
