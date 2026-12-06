@@ -11,7 +11,9 @@
 // earlier dispatch row holds: [{path, branch, base}] (base = the branch's sha now, before the worker commits). The branch is read here, not at creation: T3 renames
 // t3/<hex> to its task-named branch seconds after creating it (measured 2026-12-06: created, renamed 5 s later, dispatch row 45 s after creation). Several in one
 // window (parallel calls) are all recorded: `docs_state.py show` keeps every one `in use` and derives a landing only from a sole one.
-// Rows: dispatch {t, ts, session, tool, id, thread?, task, role, nodes, model?, isolation?, worktrees?}, report {t, ts, session, id, status, reason?}. id = Agent agentId | delegate_task taskId = the id a completion names.
+// since = the call's start (tool_use time), on every worktree-isolated row: T3 delegate_task returns before T3 adds the worktree (measured 2026-12-06: 40 of 46
+// such rows held none; branch created in the second the row was written), so `show` reads a worktree born after `since` and recorded by no row as that worker's, `in use`.
+// Rows: dispatch {t, ts, session, tool, id, thread?, task, role, nodes, model?, isolation?, since?, worktrees?}, report {t, ts, session, id, status, reason?}. id = Agent agentId | delegate_task taskId = the id a completion names.
 // post-tool also reminds the PM (additionalContext) while `migration: incremental` is set: the dispatched task migrates the legacy docs it touches (migrationReminder).
 // Routing (every PM dispatch whose brief has a `Kind:` line; a corpus or not, the routing log is cross-project): one `dispatch` row in <state>/routing/log.jsonl,
 // written by route_log.py `hook` (uv run; its row shape, budget mapping and writer lock). No Kind line -> no routing row. Model, effort, harness and budget: routingInput.
@@ -185,7 +187,8 @@ export function withWorktrees(rows, p, root, ledgerRows, now = Date.now()) {
   if (since === null || common === null) return rows;
   const claimed = new Set(ledgerRows.flatMap((r) => (r.t === "dispatch" && Array.isArray(r.worktrees) ? r.worktrees.map((w) => w?.path) : [])));
   const found = newWorktrees(common, Math.floor(since), now, claimed);
-  return found.length ? rows.map((r) => (r.t === "dispatch" ? { ...r, worktrees: found } : r)) : rows;
+  const add = { since: new Date(since).toISOString(), ...(found.length ? { worktrees: found } : {}) };
+  return rows.map((r) => (r.t === "dispatch" ? { ...r, ...add } : r));
 }
 
 const key = (r) => `${r.id} ${r.status}`;

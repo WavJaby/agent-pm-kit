@@ -2166,6 +2166,25 @@ def derived_landing_leg(tmp: Path) -> None:
     labels = {Path(ln.split()[3]).name: ln.split(" ", 4)[-1] for ln in out if ln.startswith("git worktree ")}
     check("dispatch reported -> its worktree is no longer `in use` (clean, at main -> removable)", labels.get("dl-wt-e") == "removable", str(labels))
 
+    # F12: T3 delegate_task returns before T3 adds the worktree -> the row (ledger 2026-12-06, task L3a-docs-review) holds isolation but no `worktrees`
+    t3_row = {"ts": "2026-12-06T19:51:26.079Z", "t": "dispatch", "tool": "delegate_task", "id": "dG", "task": "L3a-docs-review", "role": "researcher",
+              "nodes": [f"{P}#A3"], "model": "claude-haiku-5-5", "isolation": "worktree"}
+    done_rows = [*ledger_rows, {"t": "report", "id": "dE", "status": "completed"}]
+
+    def labels_with(*extra: dict) -> dict[str, str]:
+        (agent / ".ledger.jsonl").write_text("".join(json.dumps(r) + "\n" for r in [*done_rows, *extra]), encoding="utf-8")
+        return {Path(ln.split()[3]).name: ln.split(" ", 4)[-1] for ln in show() if ln.startswith("git worktree ")}
+    labels = labels_with(t3_row)
+    check("running worktree-isolated dispatch with no recorded worktree (T3 row, `ts` only) -> unrecorded worktrees born after it `in use`; one a dispatch row records (dE, reported) stays removable",
+          labels == {"dl-wt-c": "in use", "dl-wt-e": "removable", "dl-wt-f": "in use"}, str(labels))
+    labels = labels_with({**t3_row, "since": "2999-01-01T00:00:00.000Z"})  # `since` wins over `ts`: every worktree here was born before it
+    check("worktrees born before the dispatch's `since` -> not claimed by it (dl-wt-f removable)", labels.get("dl-wt-f") == "removable", str(labels))
+    labels = labels_with(t3_row, {"t": "report", "id": "dG", "status": "cancelled"})
+    check("the T3 dispatch cancelled -> its worktree is judged like any other (removable)", labels.get("dl-wt-f") == "removable", str(labels))
+    labels = labels_with({**t3_row, "isolation": "shared"})
+    check("running dispatch without worktree isolation -> claims no worktree", labels.get("dl-wt-f") == "removable", str(labels))
+    (agent / ".ledger.jsonl").write_text("".join(json.dumps(r) + "\n" for r in done_rows), encoding="utf-8")
+
     # R10: a cancelled / closed dispatch ends without a hand-back -- not running, no review, no missing-commit anomaly; its worktree is judged like any other
     running_ids = lambda lines: [ln.split()[3] for ln in lines if ln.startswith("running ")]  # noqa: E731
     ended = [{"t": "report", "id": "dC", "status": "cancelled", "reason": "wrong account"}, {"t": "report", "id": "dE", "status": "killed"}]

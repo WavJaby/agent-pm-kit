@@ -2,6 +2,11 @@
 
 Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a Changelog. `Action needed` lists what a user must do after updating; the session-start notice relays those items to the PM.
 
+## [Unreleased]
+
+### Fixed
+- project-docs `docs_state.py show` group git: a T3 delegate's worktree read `removable` while its worker ran, so the PM could remove it mid-run. T3 `delegate_task` returns before T3 adds the worktree, so the dispatch row recorded none (40 of 46 worktree-isolated rows). The dispatch row now records `since` (the call's start), and `show` reads a linked worktree born after a running worktree-isolated dispatch that recorded none began, and recorded by no dispatch row, as `in use` (rows without `since`: their `ts`).
+
 ## [0.1.19] - 2026-12-07
 
 ### Added

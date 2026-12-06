@@ -54,7 +54,7 @@ show [--filter GROUP]... [--plan DOC] [--max-chars N] [--json] [--clean [--messa
   next          `State: queued` items of live plans (kind plan, status live), plan order = `relations: {type: after}`, then of live reports, R<n> ascending; document order
                 within a doc; not running, in review or already landed: `<node> <heading text after the id>`
   report        live docs under report/ (kind derived from the path) whose `## R<n>` section has no `State:`, or an open one no other group shows (`held` / `ask` / `manager` / `next` list it there; closed = `dropped`; done = moved to archive/report/), newest R<n> first, `[<state>]` when set
-  git           a WSL code root whose distro failed the git probe (`git runner host: ...`: host git, worktree `dirty` may be false), merge / rebase / cherry-pick in progress, linked worktrees (`in use` = recorded by a running dispatch; `removable` = clean and merged into the default branch: a cancelled or closed worker's too), branches ahead of their upstream
+  git           a WSL code root whose distro failed the git probe (`git runner host: ...`: host git, worktree `dirty` may be false), merge / rebase / cherry-pick in progress, linked worktrees (`in use` = recorded by a running dispatch, or born after a running worktree-isolated dispatch that recorded none began and recorded by no dispatch; `removable` = clean and merged into the default branch: a cancelled or closed worker's too), branches ahead of their upstream
   Landed is judged per item from git: the ledger's `commit` rows (`rec commits`, manual landings) and the branch a dispatch row recorded (`worktrees`,
   dispatch-log.mjs): that branch merged into the default branch = landed, reported and unmerged = review, no hand `rec` needed (`branch_landings`).
   Caps (the plan, Q2): anomaly, running, review, request, held, ask, manager, away uncapped (each line is an action owed); next 3 per plan and 8 in all; report 5 newest; git 8. A capped group ends in
@@ -565,16 +565,33 @@ def _canon(path: str) -> str:
     return os.path.normcase(os.path.normpath(path))
 
 
-def _worktree_lines(gs: dict, running: list[dict]) -> list[str]:
+def _epoch(iso: object) -> float | None:
+    """ISO-8601 (`...Z`) -> epoch seconds; None when absent or malformed."""
+    try:
+        return datetime.fromisoformat(iso.replace("Z", "+00:00")).timestamp() if isinstance(iso, str) else None
+    except ValueError:
+        return None
+
+
+def _worktree_lines(gs: dict, running: list[dict], rows: list[dict]) -> list[str]:
     """Linked worktrees (the first `worktree list` entry is the main one): `in use` = its path or branch is recorded by a running dispatch (`worktrees` of a
-    dispatch row with no report row: a fresh worktree is clean and at the default branch's HEAD, so it reads as merged while its worker reads), else `removable` =
-    clean and HEAD merged into the default branch, else `unmerged` / `dirty` (probed by `git_state`)."""
+    dispatch row with no report row: a fresh worktree is clean and at the default branch's HEAD, so it reads as merged while its worker reads), or it was born
+    (`.git` written) after a running dispatch asked for isolation worktree but recorded none began (`since`, the call's start; `ts` on rows without it) and no
+    dispatch row records it: T3 delegate_task returns before T3 adds the worktree, so its row holds none (dispatch-log.mjs); else `removable` = clean and HEAD
+    merged into the default branch, else `unmerged` / `dirty` (probed by `git_state`)."""
     held = [w for r in running for w in (r.get("worktrees") or []) if isinstance(w, dict)]
     paths = {_canon(w["path"]) for w in held if isinstance(w.get("path"), str)}
     branches = {w["branch"] for w in held if isinstance(w.get("branch"), str)}
+    claimed = [w for r in rows if r.get("t") == "dispatch" for w in (r.get("worktrees") or []) if isinstance(w, dict)]
+    claimed_paths = {_canon(w["path"]) for w in claimed if isinstance(w.get("path"), str)}
+    claimed_branches = {w["branch"] for w in claimed if isinstance(w.get("branch"), str)}
+    starts = [t for r in running if r.get("isolation") == "worktree" and not r.get("worktrees") and (t := _epoch(r.get("since") or r.get("ts"))) is not None]
+    first = min(starts, default=None)
     out = []
     for wt in gs["worktrees"][1:]:
-        if _canon(wt["path"]) in paths or (wt["branch"] and wt["branch"] in branches):
+        unrecorded = _canon(wt["path"]) not in claimed_paths and not (wt["branch"] and wt["branch"] in claimed_branches)
+        late = first is not None and wt.get("born") is not None and wt["born"] >= first and unrecorded
+        if _canon(wt["path"]) in paths or (wt["branch"] and wt["branch"] in branches) or late:
             out.append(f"git worktree {wt['branch'] or '(detached)'} {wt['path']} in use")
             continue
         out.append(f"git worktree {wt['branch'] or '(detached)'} {wt['path']} " + ("dirty" if wt["dirty"] else "removable" if wt["merged"] else "unmerged"))
@@ -649,7 +666,7 @@ def derive(g: Graph, gs: dict, rows: list[dict], plan: str | None = None, capped
         groups["report"] = [f"report {s(d)}" + (f" [{st}]" if (st := _report_state(g, d)) else "") + f" {_clip(g.nodes[d].get('one_line') or g.nodes[d].get('title') or '')}" for d in listed]
         fallback = gs["runner"]["fallback"]  # first: it qualifies the worktree verdicts below
         groups["git"] = [*([f"git runner host: wsl.exe probe failed ({fallback}); worktree dirty may be false (symlinks, autocrlf)"] if fallback else []),
-                         *(f"git in-progress {m}" for m in gs["in_progress"]), *_worktree_lines(gs, list(running.values())),
+                         *(f"git in-progress {m}" for m in gs["in_progress"]), *_worktree_lines(gs, list(running.values()), rows),
                          *(f"git unpushed {u['branch']} ahead {u['ahead']}" for u in gs["unpushed"])]
 
     if capped:
