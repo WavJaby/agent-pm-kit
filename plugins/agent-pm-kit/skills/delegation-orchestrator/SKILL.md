@@ -27,7 +27,7 @@ Platform: this file names concepts only (*italic*, defined in §11). At session 
 | Row (check order) | Enter when | Workers |
 |---|---|---|
 | Stop | used5 = 100 or used7 = 100 (the account's real limits; no margin below them) | no new worker; running workers finish; resume after `resets_at` |
-| Hold5h | the 5 h forecast runs out ≥ `mode.hold5h_early_h` hours before the 5 h reset | no new worker on this account; running workers finish; resume when the row clears (forecast recovers or the 5 h window resets); route new work to another account (§2.1) |
+| Hold5h | the 5 h forecast runs out ≥ `mode.hold5h_early_h` hours before the 5 h reset | no new worker on this account; running workers finish; resume when the row clears (forecast recovers or the 5 h window resets); `route.py` drops its budgets |
 | Savings | ratio > `mode.savings_ratio`, or ahead ≥ `mode.ahead_max_pts` (used7 minus the linear share, points) | by kind (§3.1); no new research workers |
 | Sprint | ahead ≤ -`mode.ahead_max_pts` (mirror of Savings; holds without a 7 d rate, e.g. a week far behind after an early reset); or ratio < `mode.sprint_ratio`; or seven-day reset within `mode.sprint_reset_h` hours with ≥ `mode.sprint_left_pct` % left and ratio ≤ `mode.savings_ratio` | by kind (§3.1); keep every slot busy; no fastMode unless the manager turns it on |
 | keep | no 7 d rate yet and \|ahead\| < `mode.ahead_max_pts` (a window start): keep the current mode (§1 step 2) | |
@@ -37,7 +37,7 @@ Platform: this file names concepts only (*italic*, defined in §11). At session 
   1. Plan round (§3.2): a `plan` worker turns 2-3 queued items into Haiku-ready briefs, one file per item in the project's plan dir. The PM checks each brief against the plan and decision records before dispatch (§5.3).
   2. Implementation of a brief: by kind (§3.1), one worker per brief. A failed round -> the chain's next step (§3.1).
   3. Design, ambiguity, root-causing an unknown failure, an unsplittable 13+ file change: kind `design` or `unknown` directly, no plan round (§3.2).
-  4. Account by model (§2.1, *Route a worker to an account*): Opus workers on a `burn` account first, Haiku workers on a `pace` account first (falling back to the other account when that account's mode is Stop, Hold5h or Savings), so each account's quota log is dominated by one model and per-model %/$ weights separate. Refit with `quota_fit.py` once an account has `fit.min_intervals` new intervals; report a model's weight to the manager when its 10-90 % band is within +-20 %.
+  4. Account: BEST's `@budget` (§2.1). `route.separate` keeps each model on its class of account so per-model %/$ weights separate. Refit with `quota_fit.py` once an account has `fit.min_intervals` new intervals; report a model's weight to the manager when its 10-90 % band is within +-20 %.
   - Stop row still applies. Main agent: Opus.
 - Main agent effort (*Set the PM's own effort*): medium by default. Switch to high for a turn that judges a design, a rule conflict or a non-trivial diff, then back to medium, and say so in the reply. Basis: Claude Code keeps the prompt cache across effort changes on a subscription.
 - A failed round is one whose gates did not pass. A round stopped at the context cap with no failed gate is not a failure: it continues on the same model and effort from its state note.
@@ -59,7 +59,7 @@ Platform: this file names concepts only (*italic*, defined in §11). At session 
   - When the 7 d reset is within about two 5 h windows, compute the remainder each report: a burst begun in the last hour is limited by worker ramp-up, not quota.
   - After the 7 d reset the 5 h window is still high: few or no new workers on that account until the 5 h reset; not overspending.
   - Machine caps still hold: the burst goes first to no-build workers (review, design, research at high effort). Empty queue of useful work: say so and stop; never invent tasks.
-- New worker (Haiku workers: §2 pipeline step 4 takes precedence): an `unlimited` or `burn` account in Sprint first, then any account in Sprint (furthest behind its linear share first). Else the `pace` account with the lowest ratio whose mode is not Stop, Hold5h or Savings. Else another provider's own budget when its binding allows (Antigravity: `references/antigravity.md`). Else wait. Dispatch with *Route a worker to an account*.
+- New worker's account: `route.py rank` alone picks it, as BEST's `@budget` (its order and `route.separate`: `route.py --help`); never by hand. `BEST none` or a SUBSTITUTE with none available: wait. Dispatch with *Route a worker to an account*.
 - Switching the main session's account: prompt caches never cross organizations; the first turn on the other account re-writes the whole prefix (1 h write = 2x input). Switch only right after `/compact`.
 
 ## 3. Routing
@@ -191,7 +191,7 @@ A fresh worker with the model and effort of BEST's first link (§3.1), in its ow
 A worker on a non-Claude model. It loads no Claude rule file (§4). Model names in §2 are Claude names: when an offered model has no match, say so and ask; never fall back silently.
 
 ### Route a worker to an account
-Run a worker on the account §2.1 picked. Workers start with a fresh context, so routing costs no cache.
+Run a worker on the account `route.py rank` picked (BEST's `@budget`). Workers start with a fresh context, so routing costs no cache.
 
 ### Steer a running worker
 A message into a worker that still runs, or ended early with context to spare.

@@ -391,34 +391,114 @@ class Pin(unittest.TestCase):
 
 
 class Price(unittest.TestCase):
-    """quota_status.price: hand figures, one rule per branch."""
+    """quota_status.price: hand figures, one rule per branch. CFG = the shipped mode.* values, passed so a user config cannot move them."""
     S = {"mode": "Normal", "ratio": 0.8, "ratio5": 1.2, "ahead": -5.0, "used7": 30.0, "linear": 40.0}
+    CFG = {"mode.savings_ratio": 1.3, "mode.sprint_ratio": 0.7}
 
-    def test_pace_takes_larger_window(self):
-        self.assertEqual(qs.price(self.S, "pace"), (1.2, None))
-        self.assertEqual(qs.price(dict(self.S, ratio5=None), "pace"), (0.8, None))
-        self.assertEqual(qs.price(dict(self.S, ratio=None, ratio5=None), "pace"), (None, None))
+    def p(self, policy="pace", **kw):
+        return qs.price(dict(self.S, **kw), policy, self.CFG)
+
+    def test_normal_takes_larger_window_inside_its_band(self):
+        self.assertEqual(self.p(), (1.2, None))
+        self.assertEqual(self.p(ratio5=None), (0.8, None))
+        self.assertEqual(self.p(ratio=None, ratio5=None), (None, None))  # route.py reads it as 1
+        self.assertEqual(self.p(ratio5=2.0), (1.3, None))  # a fast 5 h window never prices a Normal account past a Savings one (band top = mode.savings_ratio)
+        self.assertEqual(self.p(mode="keep", ratio=None, ratio5=0.4), (0.7, None))  # band floor = mode.sprint_ratio: a non-Sprint account never before a Sprint one
 
     def test_gates_carry_no_price(self):
         for mode in ("Stop", "Hold5h"):
-            self.assertEqual(qs.price(dict(self.S, mode=mode), "burn"), (None, mode))
+            self.assertEqual(self.p("burn", mode=mode), (None, mode))
 
     def test_burn_unlimited_free(self):
-        self.assertEqual(qs.price(dict(self.S, mode="Sprint"), "burn"), (0.0, None))
-        self.assertEqual(qs.price(dict(self.S, mode="Sprint"), "unlimited"), (0.0, None))
+        self.assertEqual(self.p("burn", mode="Sprint"), (0.0, None))
+        self.assertEqual(self.p("unlimited", mode="Sprint"), (0.0, None))
 
-    def test_savings_floor_one_rule(self):
-        # Savings by ahead with ratio 0 (the Antigravity 2026-12-02 shape) priced 0 before: floor = mode.savings_ratio 1.3 for every platform / group; a larger term wins
-        cfg = {"mode.savings_ratio": 1.3}
-        self.assertEqual(qs.price(dict(self.S, mode="Savings", ratio=0.0, ratio5=None, ahead=16.3), "pace", cfg), (1.3, None))
-        self.assertEqual(qs.price(dict(self.S, mode="Savings", ratio=18.5, ratio5=None), "pace", cfg), (18.5, None))
-        self.assertEqual(qs.price(dict(self.S, mode="Savings", ratio=None, ratio5=None), "pace", cfg), (1.3, None))
-        self.assertEqual(qs.price(dict(self.S, ratio=0.0, ratio5=None), "pace", cfg), (0.0, None))  # Normal / Sprint: no floor
+    def test_sprint_band_top(self):
+        self.assertEqual(self.p(mode="Sprint", ratio=0.5, ratio5=None), (0.5, None))
+        self.assertEqual(self.p(mode="Sprint", ratio=0.5), (0.7, None))  # ratio5 1.2 capped at mode.sprint_ratio
+        self.assertEqual(self.p(mode="Sprint", ratio=None, ratio5=None, ahead=-20.0), (0.7, None))  # Sprint by ahead, no rate: was None (read as 1, Normal's place)
+
+    def test_savings_floor(self):
+        # Savings by ahead with ratio 0 (the Antigravity 2026-12-02 shape): floor = mode.savings_ratio 1.3 for every platform / group; a larger term wins
+        self.assertEqual(self.p(mode="Savings", ratio=0.0, ratio5=None, ahead=16.3), (1.3, None))
+        self.assertEqual(self.p(mode="Savings", ratio=18.5, ratio5=None), (18.5, None))
+        self.assertEqual(self.p(mode="Savings", ratio=None, ratio5=None), (1.3, None))
 
     def test_unknown_policy_prices_as_pace(self):
         # no shim: an unknown stored name is neither burn nor unlimited, so priced by the ratios: max(ratio 0.8, ratio5 1.2) = 1.2; without the 5 h term 0.8
-        self.assertEqual(qs.price(dict(self.S, mode="Sprint"), "nope"), (1.2, None))
-        self.assertEqual(qs.price(dict(self.S, mode="Sprint", ratio5=None), "nope"), (0.8, None))
+        self.assertEqual(self.p("nope"), (1.2, None))
+        self.assertEqual(self.p("nope", ratio5=None), (0.8, None))
+
+
+def bud(budget, mode, policy="pace", gate=None, ahead=0.0, price=None):
+    return {"budget": budget, "group": budget, "mode": mode, "policy": policy, "gate": gate, "ahead": ahead, "price": price}
+
+
+class AccountOrder(unittest.TestCase):
+    """The former SKILL §2.1 New-worker order, now route.py's: one cell on several budgets, prices from quota_status.price of hand figures; expected order written by the rule."""
+    CELL = ("opus", "high", "claude-code")
+    STATUS = {"burn": ("Sprint", "burn", 0.9, -2.0), "sprint": ("Sprint", "pace", 0.5, -12.0), "normal": ("Normal", "pace", 0.9, 1.0),
+              "savings": ("Savings", "pace", 0.2, 15.0), "hold": ("Hold5h", "pace", 0.9, 0.0), "stop": ("Stop", "pace", 0.9, 0.0)}
+
+    def rank(self, budgets):
+        prices, blocked = {}, {}
+        for b in budgets:
+            mode, pol, ratio, ahead = self.STATUS[b]
+            pr, gate = qs.price({"mode": mode, "ratio": ratio, "ratio5": None, "ahead": ahead}, pol, Price.CFG)
+            (blocked.__setitem__(b, gate) if gate else prices.__setitem__(b, pr))
+        cs = [rl.candidate({"model": "opus", "effort": "high", "harness": "claude-code", "budget": b}) for b in budgets]
+        r = rm.rank("bounded", cs, [obs("o", "bounded", self.CELL, 1)], NO_BENCH, prices=prices, blocked=blocked, draws=200)  # one outcome: scored
+        return [e["chain"][0]["budget"] for e in r["chains"]], r
+
+    def test_modes_order_accounts(self):
+        # burn / unlimited first (0), then Sprint (0.5), then Normal (0.9), Savings last (floor 1.3) although its ratio 0.2 is the lowest; Stop and Hold5h never
+        order, r = self.rank(["savings", "stop", "normal", "hold", "sprint", "burn"])
+        self.assertEqual(order, ["burn", "sprint", "normal", "savings"])
+        self.assertEqual((r["chains"][r["pick"]]["chain"][0]["budget"], r["tie"]), ("burn", False))
+        self.assertEqual(set(r["gated"].values()), {"@stop Stop", "@hold Hold5h"})
+
+    def test_equal_price_furthest_behind_first(self):
+        # two Sprint accounts at the band top 0.7 (Sprint by ahead, no rate): budget_order puts ahead -25 before -12; equal scores keep that order (choose)
+        bs = [bud("a", "Sprint", ahead=-12.0, price=0.7), bud("b", "Sprint", ahead=-25.0, price=0.7), bud("n", "Normal", ahead=0.0, price=None),
+              bud("s", "Stop", gate="Stop", price=None, ahead=-40.0), bud("z", "Sprint", "burn", ahead=3.0, price=0.0)]
+        self.assertEqual([b["budget"] for b in sorted(bs, key=rt.budget_order)], ["z", "b", "a", "n", "s"])
+        cs = [rl.candidate({"model": "opus", "effort": "high", "harness": "claude-code", "budget": b}) for b in ("b", "a")]
+        r = rm.rank("bounded", cs, [obs("o", "bounded", self.CELL, 1)], NO_BENCH, prices={"a": 0.7, "b": 0.7}, draws=200)
+        self.assertEqual((r["chains"][r["pick"]]["chain"][0]["budget"], r["tie"]), ("b", True))
+
+
+class Separate(unittest.TestCase):
+    """route.separate: Opus on burn, Haiku on pace first; the other class is the fallback while the own class has no usable budget."""
+    RULES = {"route.separate": {"opus": "burn", "haiku": "pace"}}
+
+    def run_sep(self, buds, cfg=None, models=("claude-opus-5-5", "claude-haiku-5-5", "claude-sonnet-5-5"), budgets=("B", "P")):
+        cs = [rl.candidate({"model": m, "effort": "high", "harness": "claude-code", "budget": b}) for m in models for b in budgets]
+        kept, dropped = rt.separate(cs, {"claude-code": buds}, cfg or self.RULES)
+        return sorted(f"{rm.model_key(c['model'])}@{c['budget']}" for c in kept), sorted(f"{rm.model_key(c['model'])}@{c['budget']}" for c in dropped)
+
+    def test_each_model_on_its_class(self):
+        kept, dropped = self.run_sep([bud("B", "Sprint", "burn"), bud("P", "Normal")])
+        self.assertEqual(dropped, ["haiku@B", "opus@P"])
+        self.assertEqual(kept, ["haiku@P", "opus@B", "sonnet@B", "sonnet@P"])  # sonnet: no rule, by price
+
+    def test_unlimited_is_burn_class(self):
+        self.assertEqual(self.run_sep([bud("B", "Sprint", "unlimited"), bud("P", "Normal")])[1], ["haiku@B", "opus@P"])
+
+    def test_fallback_when_own_class_unusable(self):
+        # pace account in Savings / Hold5h / stale -> Haiku may use burn; burn account in Stop -> Opus may use pace
+        for p in (bud("P", "Savings"), bud("P", "Hold5h", gate="Hold5h"), bud("P", "Normal", gate="stale reading 9 min")):
+            with self.subTest(p=p):
+                self.assertEqual(self.run_sep([bud("B", "Sprint", "burn"), p])[1], ["opus@P"])  # haiku@B kept: the fallback
+        self.assertEqual(self.run_sep([bud("B", "Stop", "burn", gate="Stop"), bud("P", "Normal")])[1], ["haiku@B"])
+
+    def test_off_and_unknown_budget(self):
+        self.assertEqual(self.run_sep([bud("B", "Sprint", "burn"), bud("P", "Normal")], {"route.separate": {"opus": "off", "haiku": "pace"}})[1], ["haiku@B"])
+        self.assertEqual(self.run_sep([bud("P", "Normal")], budgets=("X", "P"))[1], [])  # X has no reading: no class, kept; no burn budget: opus stays on P
+
+    def test_shipped_default(self):
+        import _config
+        self.assertEqual(_config.defaults("delegation-orchestrator")["route.separate"]["value"], {"opus": "burn", "haiku": "pace"})
+
 
 if __name__ == "__main__":
     unittest.main()
