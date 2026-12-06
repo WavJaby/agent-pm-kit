@@ -1,15 +1,15 @@
 # SPDX-License-Identifier: MIT
-"""0.1.21: the retired delegation-orchestrator keys routing.<class> -> route.pin.<kind> in <home>/.agent-pm-kit/delegation-orchestrator/config.json.
+"""0.1.19: the retired delegation-orchestrator keys routing.<class> -> route.pin.<kind> in <home>/.agent-pm-kit/delegation-orchestrator/config.json.
 
 pending: the user config holds a routing.* key, permanent or under "_temp" (a file that does not parse is not pending, so never rewritten).
 plan: one line per key: its value and where it goes. Classes mechanical, bounded, unknown, design, research -> the route.pin entry of the kind of the same name;
   escalation and sprint have no kind (escalation = the next step of route.py's chain; Sprint routes by kind like Normal) -> dropped.
   A route.pin entry the user already set wins (it is the newer setting) -> the routing value is dropped; a value equal to the shipped pin is dropped (the file keeps changed keys only); an expired temporary one is dropped.
-apply: copies the file to config.json.pre-0.1.21 (undo: copy it back), one atomic write, verifies no routing.* key is left and every converted pin reads back; any failure -> the original bytes written back, raise.
+apply: copies the file to config.json.pre-0.1.19 (undo: copy it back), one atomic write, verifies no routing.* key is left and every converted pin reads back; any failure -> the original bytes written back, raise.
 """
 import os, shutil, sys, time
 
-VERSION = "0.1.21"
+VERSION = "0.1.19"
 SCOPE = "global"  # root = the home directory
 SUMMARY = "delegation-orchestrator config: routing.<class> values -> route.pin.<kind>; routing.escalation and routing.sprint dropped."
 WHILE_PENDING = "the routing.* values are ignored (unknown keys): route.py uses the shipped route.pin defaults."

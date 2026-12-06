@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""0.1.20: HANDOFF retires; project state is derived from `State:` lines, the ledger and git (`docs_state.py show`), manager requests are recorded per turn.
+"""0.1.19: HANDOFF retires; project state is derived from `State:` lines, the ledger and git (`docs_state.py show`), manager requests are recorded per turn.
 
 Guided (KIND = "guided"): the work is a PM playbook, skills/setup/references/handoff-retire.md, not a script; migrate.py `apply` prints its path and changes nothing.
 pending: docs/.agent/HANDOFF.md exists, or docs/.agent/ exists and the ledger holds no `adopt` row (the row `docs_state.py adopt` writes), or 0.1.18
@@ -10,7 +10,7 @@ OPTIONS: full now / incremental / later (L11), relayed by the migration notice; 
 import importlib.util, os, sys
 from pathlib import Path
 
-VERSION = "0.1.20"
+VERSION = "0.1.19"
 SCOPE = "project"
 KIND = "guided"
 PLAYBOOK = "skills/setup/references/handoff-retire.md"

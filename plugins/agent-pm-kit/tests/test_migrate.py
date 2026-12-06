@@ -215,7 +215,7 @@ class Migrate(unittest.TestCase):
 DOCS_ID = "0.1.18_docs_private"
 # the corpus .gitignore 0.1.18 (_project.init_private_repo) writes today
 FRESH_IGNORE = ".*drift-state\n.index.json\nhidden-note/.notes-index.json\n.*notes-stop-state\n.ledger.lock\n.hook-log*\n"
-# what 0.1.20_data_dotfile leaves: it adds only `.ledger.lock` to the older file
+# what 0.1.19_data_dotfile leaves: it adds only `.ledger.lock` to the older file
 DATA_DOTFILE_IGNORE = ".*drift-state\n.index.json\nhidden-note/.notes-index.json\n.*notes-stop-state\n.ledger.lock\n"
 
 
@@ -309,7 +309,7 @@ class DocsPrivate(unittest.TestCase):
         self.assertNotIn(".ledger.lock", committed)  # derived state stays ignored
         self.assertEqual(self.r("docs/.agent/.gitignore"), FRESH_IGNORE)
         self.assertFalse(os.path.exists(os.path.join(priv, ".drift-state")))  # old-layout baseline dropped, re-seeded by the first Stop
-        self.assertNotIn(DOCS_ID, [m["id"] for m in self.mig("list")[1]])  # this migration no longer pending; the project is still pending 0.1.20_handoff_retire (docs/.agent without an adopt row)
+        self.assertNotIn(DOCS_ID, [m["id"] for m in self.mig("list")[1]])  # this migration no longer pending; the project is still pending 0.1.19_handoff_retire (docs/.agent without an adopt row)
 
     def test_real_corpus_lines_only_real_citations_rewritten(self):
         """Lines taken from the agent-pm-kit corpus the first 0.1.18 apply corrupted (234 lines); each wrong rewrite now stays as written."""
@@ -624,7 +624,9 @@ class NotesStore(unittest.TestCase):
         self.assertEqual(self.query(), "no notes\n")  # notes.py no longer reads a stub
 
     def test_apply_writes_the_store_deletes_the_stubs_and_keeps_every_note(self):
-        self.assertEqual(self.mig("apply", NOTES_ID), (0, {"applied": [NOTES_ID]}))
+        rc, out = self.mig("apply", NOTES_ID)
+        self.assertEqual((rc, out["applied"]), (0, [NOTES_ID]))
+        self.assertEqual([g["id"] for g in out["guided"]], [HANDOFF_ID])  # sorts before 0.1.19_notes_store: pending up to the target, guided -> listed, not run
         tree = self.tree()
         self.assertEqual(sorted(k for k in tree if not k.endswith(".json")), [f"{HUB}/src/demo/thing.py.note", f"{HUB}/src/gone.py.note", f"{HUB}/src/main/java/demo/Thing.java.note"])
         self.assertEqual(tree[f"{HUB}/src/demo/thing.py.note"], b"## widen\nwiden trap: overflows past 2**31\n\n## Reader.read\nread trap\n")
@@ -633,7 +635,7 @@ class NotesStore(unittest.TestCase):
         self.assertEqual(json.loads(tree[f"{HUB}/.notes-index.json"]), {
             "src/demo/thing.py": {"src.demo.thing.widen": "widen trap: overflows past 2**31", "src.demo.thing.Reader.read": "read trap"},
             "src/main/java/demo/Thing.java": {"src.main.java.demo.Thing.Thing.run": "run trap"}})
-        self.assertNotIn(NOTES_ID, [m["id"] for m in self.mig("list")[1]])  # this migration no longer pending; the project is still pending 0.1.20_handoff_retire (docs/.agent without an adopt row)
+        self.assertNotIn(NOTES_ID, [m["id"] for m in self.mig("list")[1]])  # this migration no longer pending; the project is still pending 0.1.19_handoff_retire (docs/.agent without an adopt row)
 
     def test_failure_restores_the_tree(self):
         with open(os.path.join(self.p, *f"{HUB}/src/demo/thing.pyi".split("/")), "a", encoding="utf-8") as fh:
@@ -656,13 +658,13 @@ class NotesStore(unittest.TestCase):
         self.assertEqual(self.tree(), before)
 
 
-HANDOFF_ID = "0.1.20_handoff_retire"
+HANDOFF_ID = "0.1.19_handoff_retire"
 PLAYBOOK_PATH = os.path.join(os.path.dirname(os.path.dirname(TOOL)), "skills", "setup", "references", "handoff-retire.md")
 ADOPT_ROW = '{"t": "adopt", "ts": "2026-12-05T00:00:00Z"}\n'
 
 
 class HandoffRetire(unittest.TestCase):
-    """The shipped 0.1.20_handoff_retire (guided) through the real migrate.py: each pending condition fires on its own, the not-pending cases stay silent, apply prints the playbook and writes nothing."""
+    """The shipped 0.1.19_handoff_retire (guided) through the real migrate.py: each pending condition fires on its own, the not-pending cases stay silent, apply prints the playbook and writes nothing."""
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
@@ -747,13 +749,13 @@ class HandoffRetire(unittest.TestCase):
         self.assertTrue(self.pending())  # ends only when the PM deletes HANDOFF and adopts
 
 
-DATA_ID = "0.1.20_data_dotfile"
+DATA_ID = "0.1.19_data_dotfile"
 DATA_MIGRATION = os.path.join(os.path.dirname(os.path.dirname(TOOL)), "migrations", f"{DATA_ID}.py")
 OLD_IGNORE = "data/\n.*drift-state\n.index.json\nhidden-note/.notes-index.json\n.*notes-stop-state\n"  # 0.1.18 as released
 
 
 class DataDotfile(unittest.TestCase):
-    """The shipped 0.1.20_data_dotfile through the real migrate.py on a fixture corpus (a git repo, as 0.1.18 leaves it): the ledger moves beside the state and is tracked, data/ goes when empty, a second apply changes nothing, two ledgers merge by ts or refuse on overlap."""
+    """The shipped 0.1.19_data_dotfile through the real migrate.py on a fixture corpus (a git repo, as 0.1.18 leaves it): the ledger moves beside the state and is tracked, data/ goes when empty, a second apply changes nothing, two ledgers merge by ts or refuse on overlap."""
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
@@ -826,7 +828,7 @@ class DataDotfile(unittest.TestCase):
         self.assertEqual(self.r("docs/.agent/.gitignore"), DATA_DOTFILE_IGNORE)
         self.assertEqual(self.git("status", "--porcelain"), "")  # ledger + ignore file committed; lock ignored
         self.assertEqual(self.git("ls-files", ".ledger.jsonl", ".ledger.lock"), ".ledger.jsonl\n")
-        self.assertEqual(self.git("log", "-1", "--format=%s"), "docs: project ledger moved to .ledger.jsonl (migration 0.1.20_data_dotfile)\n")
+        self.assertEqual(self.git("log", "-1", "--format=%s"), "docs: project ledger moved to .ledger.jsonl (migration 0.1.19_data_dotfile)\n")
         self.assertFalse(self.pending())
 
     def test_the_commit_takes_only_its_own_paths(self):
@@ -904,14 +906,14 @@ class DataDotfile(unittest.TestCase):
         self.assertEqual(self.tree(), before)
 
 
-HOOK_ID = "0.1.21_hook_log_ignore"
+HOOK_ID = "0.1.19_hook_log_ignore"
 HOOK_MIGRATION = os.path.join(os.path.dirname(os.path.dirname(TOOL)), "migrations", f"{HOOK_ID}.py")
 HOOK_ROW = '{"time": "2026-12-06T10:00:00Z", "session": "a1b2c3d4", "event": "PostToolUse", "tool": "Edit", "file": "plan/a.md", "outcome": "doc"}\n'
-HOOK_SUBJECT = "docs: notes hook log ignored and untracked (migration 0.1.21_hook_log_ignore)\n"
+HOOK_SUBJECT = "docs: notes hook log ignored and untracked (migration 0.1.19_hook_log_ignore)\n"
 
 
 class HookLogIgnore(unittest.TestCase):
-    """The shipped 0.1.21_hook_log_ignore through the real migrate.py on a fixture corpus as P5 leaves it (a git repo whose snapshots committed both logs, the ignore file without `.hook-log*`): the line is added, both logs leave the index and stay on disk with their newest rows, the commit takes only those paths, staged work refuses, a failed verify restores, a second apply changes nothing."""
+    """The shipped 0.1.19_hook_log_ignore through the real migrate.py on a fixture corpus as P5 leaves it (a git repo whose snapshots committed both logs, the ignore file without `.hook-log*`): the line is added, both logs leave the index and stay on disk with their newest rows, the commit takes only those paths, staged work refuses, a failed verify restores, a second apply changes nothing."""
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
@@ -919,8 +921,8 @@ class HookLogIgnore(unittest.TestCase):
         self.priv = os.path.join(self.p, "docs", ".agent")
         ident = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com", "GIT_CONFIG_NOSYSTEM": "1"}
         self.env = {**os.environ, "HOME": self.tmp, "USERPROFILE": self.tmp, **ident}
-        self.w("docs/.agent/.gitignore", DATA_DOTFILE_IGNORE)  # what 0.1.20 leaves: no .hook-log* yet
-        self.w("docs/.agent/.ledger.jsonl", ADOPT_ROW)  # adopted: 0.1.20_handoff_retire stays quiet
+        self.w("docs/.agent/.gitignore", DATA_DOTFILE_IGNORE)  # what 0.1.19 leaves: no .hook-log* yet
+        self.w("docs/.agent/.ledger.jsonl", ADOPT_ROW)  # adopted: 0.1.19_handoff_retire stays quiet
         self.w("docs/.agent/plan/a.md", "# A\n")
         self.w("docs/.agent/.hook-log", HOOK_ROW)
         self.w("docs/.agent/.hook-log.1", HOOK_ROW)
@@ -1040,13 +1042,13 @@ class HookLogIgnore(unittest.TestCase):
         self.assertFalse(self.pending())
 
 
-RULES_ID = "0.1.21_rules_dir"
+RULES_ID = "0.1.19_rules_dir"
 PLUGIN = os.path.dirname(os.path.dirname(TOOL))
 BLOCK_ALL = "<!-- agent-pm-kit:begin -->\n" + "".join(f"@~/.agent-pm-kit/rules/{n[:-3]}\n".replace("\n", ".md\n") for n in sorted(os.listdir(os.path.join(PLUGIN, "rules"))) if n.endswith(".md")) + "<!-- agent-pm-kit:end -->\n"
 
 
 class RulesDir(unittest.TestCase):
-    """The shipped 0.1.21_rules_dir through the real migrate.py on a temp HOME: the retired CLAUDE.md block -> a rules/agent-pm-kit link (junction on Windows); text outside the markers kept;
+    """The shipped 0.1.19_rules_dir through the real migrate.py on a temp HOME: the retired CLAUDE.md block -> a rules/agent-pm-kit link (junction on Windows); text outside the markers kept;
     a conflict or a failure changes nothing."""
 
     def setUp(self):
@@ -1198,14 +1200,14 @@ class RulesDir(unittest.TestCase):
         self.assertNotIn(RULES_ID, [m["id"] for m in self.mig("list")[1]])
 
 
-MODS_ID = "0.1.21_rules_modules"
+MODS_ID = "0.1.19_rules_modules"
 ALL_MODS = ["language", "reply-shape", "source-tags", "writing", "line-breaks", "commits", "efficiency"]  # rules/modules.json, manifest order (literal: the expectation, not a read of the code under test)
 CORE = ["decision-gate", "execution", "git", "roles", "worker"]
-OLD_SET = CORE + ["reporting", "writing"]  # the rule files of 0.1.20 and earlier
+OLD_SET = CORE + ["reporting", "writing"]  # the rule files of 0.1.18 and earlier
 
 
 class RulesModules(unittest.TestCase):
-    """The shipped 0.1.21_rules_modules through the real migrate.py on a temp HOME: a pre-module setup.json -> its module set (import all, skip none, merge by picked file),
+    """The shipped 0.1.19_rules_modules through the real migrate.py on a temp HOME: a pre-module setup.json -> its module set (import all, skip none, merge by picked file),
     <state>/rules = core + the set; rules_sha kept; a failure changes nothing."""
 
     def setUp(self):
@@ -1274,7 +1276,7 @@ class RulesModules(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_merge_maps_picked_files_to_modules_and_installs_the_whole_core(self):
-        self.record({"version": "0.1.20", "rules_sha": "y" * 64, "choice": "merge", "rules": ["worker", "git", "reporting"]})
+        self.record({"version": "0.1.18", "rules_sha": "y" * 64, "choice": "merge", "rules": ["worker", "git", "reporting"]})
         text = "\n".join(self.mig("plan", MODS_ID)[1][0]["lines"])
         self.assertIn("core rules install whole: also loads decision-gate, execution, roles", text)
         self.assertEqual(self.mig("apply", MODS_ID)[0], 0)
@@ -1284,7 +1286,7 @@ class RulesModules(unittest.TestCase):
         self.assertEqual(self.files(), sorted(CORE + mods))
 
     def test_skip_gets_no_module_and_stays_skip(self):
-        self.record({"version": "0.1.20", "rules_sha": "z" * 64, "choice": "skip", "rules": "declined"})
+        self.record({"version": "0.1.18", "rules_sha": "z" * 64, "choice": "skip", "rules": "declined"})
         self.assertEqual(self.mig("apply", MODS_ID)[0], 0)
         rec = self.record()
         self.assertEqual((rec["choice"], rec["modules"], rec["rules"]), ("skip", [], "declined"))
@@ -1307,7 +1309,7 @@ class RulesModules(unittest.TestCase):
         self.assertEqual(self.tree(), before)
 
     def test_write_failure_puts_every_file_back(self):
-        self.record({"version": "0.1.20", "rules_sha": "x" * 64, "choice": "import", "rules": OLD_SET})
+        self.record({"version": "0.1.18", "rules_sha": "x" * 64, "choice": "import", "rules": OLD_SET})
         before = self.tree()
         import importlib.util
         spec = importlib.util.spec_from_file_location("mods_mig", os.path.join(PLUGIN, "migrations", MODS_ID + ".py"))
@@ -1332,11 +1334,11 @@ class RulesModules(unittest.TestCase):
         self.assertIn(MODS_ID, [x["id"] for x in self.mig("list")[1]])
 
 
-PINS_ID = "0.1.21_routing_pins"
+PINS_ID = "0.1.19_routing_pins"
 
 
 class RoutingPins(unittest.TestCase):
-    """The shipped 0.1.21_routing_pins through the real migrate.py on a temp HOME: routing.<class> -> route.pin.<kind>, escalation / sprint dropped, other keys kept."""
+    """The shipped 0.1.19_routing_pins through the real migrate.py on a temp HOME: routing.<class> -> route.pin.<kind>, escalation / sprint dropped, other keys kept."""
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
@@ -1388,7 +1390,7 @@ class RoutingPins(unittest.TestCase):
         self.assertEqual(json.loads(self.raw()), {
             "mode.savings_ratio": 1.5, "route.pin": {"research": "haiku high", "design": "opus high", "unknown": "sonnet low"},
             "_temp": {"mode.sprint_ratio": {"value": 0.4, "until": 4e9}, "route.pin.mechanical": {"value": "opus low", "until": 4e9}}})
-        with open(self.file + ".pre-0.1.21", encoding="utf-8") as f:
+        with open(self.file + ".pre-0.1.19", encoding="utf-8") as f:
             self.assertEqual(f.read(), before)  # backup = the original bytes
         self.assertNotIn(PINS_ID, [m["id"] for m in self.mig("list")[1]])
 
@@ -1398,7 +1400,7 @@ class RoutingPins(unittest.TestCase):
             self.assertNotIn(PINS_ID, [m["id"] for m in self.mig("list")[1]])
             self.assertEqual(self.mig("apply", PINS_ID), (0, {"applied": []}))
             self.assertEqual(self.raw(), text)
-            self.assertFalse(os.path.exists(self.file + ".pre-0.1.21"))
+            self.assertFalse(os.path.exists(self.file + ".pre-0.1.19"))
 
     def test_verify_failure_puts_the_original_bytes_back(self):
         import importlib.util
