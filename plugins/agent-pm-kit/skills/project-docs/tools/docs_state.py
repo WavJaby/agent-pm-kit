@@ -6,7 +6,7 @@
 # Deps = docs_graph.py's (it builds the graph through docs_links, whose citation states parse cited symbols through the same `_lang` backends).
 """Record and show project state: manager requests, item state, commits (docs ledger).
 
-`Default: mutating` is the tool's weakest guarantee: `rec` and `adopt` write (ledger, docs); `show` writes one thing only, the removal of a finished incremental migration's
+`Default: mutating` is the tool's weakest guarantee: `init`, `rec` and `adopt` write (ledger, docs; init also .gitignore, the docs/.agent repo, the pre-commit gate); `show` writes one thing only, the removal of a finished incremental migration's
 `migration:` line (group `migration` below); its `--clean` / `--json` / `--filter` / `--plan` / `--max-chars` only change what is printed.
 
 The ledger (docs/.agent/.ledger.jsonl, append-only JSONL, tracked by the docs/.agent repo) is the only home of state that no document carries: manager requests, the commit that implemented an item, the
@@ -14,6 +14,12 @@ adoption mark. Rows: `adopt` {t, ts}; `msg` {t, key, session, ts, reqs: [req ids
 `commit` {t, node, sha, ts, session}; hooks/dispatch-log.mjs adds `dispatch` (with `worktrees` [{path, branch, base}] when the call created one) and `report`. Node ids in rows are graph ids (`.agent/plan/x.md#S1`); the input accepts any form `docs_graph.py around` accepts.
 
 adopt: writes the `adopt` row (once; a second call changes nothing). From it on the project enforces request recording; `rec` refuses before it.
+
+init [--gate]: the one entry into project-docs, from no docs/ at all or from a docs/.agent that never opted in; run only after the manager's yes. In order: refuse (nothing written) on a
+  pre-0.1.18 layout (a private-only entry in public docs/: migration 0.1.18_docs_private moves it) or, with --gate, on a pre-commit the gate cannot join (no git repo, a non-shell hook);
+  mkdir docs/.agent; opt-in marker docs/.agent/.project-docs (empty: opted in, nothing owned); the `adopt` row; in a git work tree `/docs/.agent/` in .gitignore unless git already
+  ignores it, verified; docs/.agent's own repo (`_project.init_private_repo`, the one 0.1.18 uses: its .gitignore, init or commit); --gate: `git_hooks.py --init`'s install.
+  Any failure restores what this run changed (a docs/ or docs/.agent it created is removed). Run again: changes nothing it finds done.
 
 rec: ONE call per turn, before the reply text, JSON on stdin, every key optional:
   {"msgs":    {"<session8>.<record8>": null | [{"text": "<request, one line>", "at": "<node>", "record": "<decision line>"}]},
@@ -53,7 +59,7 @@ show [--filter GROUP]... [--plan DOC] [--max-chars N] [--json] [--clean [--messa
   without `--messages` the message check is not made and the output says so.
 
 Reads: docs/.agent/.ledger.jsonl, docs/.agent/.project-docs, docs/ (the graph), git of the code root
-Writes: rec / adopt: ledger, docs; show: only the removal of a finished `migration:` line in .project-docs
+Writes: rec / adopt: ledger, docs; init: docs/.agent (marker, ledger, .gitignore, its repo), the project .gitignore, with --gate the pre-commit hook; show: only the removal of a finished `migration:` line in .project-docs
 Default: mutating
 """
 
@@ -63,15 +69,17 @@ import argparse
 import json
 import os
 import re
+import shutil
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from _project import (INCREMENTAL, LEDGER, MSG_KEY, OPT_IN, PRIVATE, REQ_ID, STATE_LINE, clear_migration, code_root, dispatch_nodes, git, is_archived, ledger_lock,
-                      migration_mode, read_doc, read_ledger, state_problem, write_doc)
+from _project import (INCREMENTAL, LEDGER, MSG_KEY, OPT_IN, PRIVATE, REQ_ID, STATE_LINE, clear_migration, code_root, dispatch_nodes, git, init_private_repo, is_archived,
+                      ledger_lock, migration_mode, misplaced_private, read_doc, read_ledger, state_problem, write_doc)
 from docs_graph import (UNKNOWN_REQUEST, Graph, _sections, build, close_by_landing, default_branch, git_refs, git_state, landed_at, lookup, short, state_line_no,
                         state_written_at)
 from docs_links import DOCS, ROOT
+from git_hooks import GateError, corpus_ignored, ignore_corpus, install as install_gate, plan as gate_plan
 
 INPUT_KEYS = ("msgs", "state", "commits")
 REQUEST_KEYS = ("text", "at", "record")
@@ -345,6 +353,69 @@ def adopt(now: datetime | None = None) -> str:
             f.flush()
             os.fsync(f.fileno())
     return f"adopted {ts}"
+
+
+def init(gate: bool) -> list[str]:
+    """`init [--gate]` (module docstring) -> one line per step. Refusals raise RecError before any write; a later failure restores and re-raises."""
+    priv = DOCS / PRIVATE
+    old = misplaced_private(DOCS)
+    if old:
+        raise RecError(f"docs/{old[0]} is a private-only entry in public docs/ (pre-0.1.18 layout): run migration 0.1.18_docs_private first "
+                       f"(`migrate.py apply 0.1.18_docs_private`, plugin tools/)")
+    if priv.exists() and not priv.is_dir():
+        raise RecError(f"docs/{PRIVATE} exists and is not a directory")
+    repo = (git(ROOT, "rev-parse", "--is-inside-work-tree") or "").strip() == "true"
+    if gate:
+        if not repo:
+            raise RecError(f"--gate: {ROOT} is not a git work tree, no pre-commit to install into; run without --gate")
+        refused = [line for line in gate_plan(ROOT) if line.startswith("refused:")]
+        if refused:
+            raise RecError(f"--gate {refused[0]}; run without --gate, or fix the hook first")
+    # What a failure restores: paths this run creates, bytes of files it edits.
+    created = [p for p in (DOCS, priv, priv / ".git") if not p.exists()]
+    edited = {f: f.read_bytes() for f in (ROOT / ".gitignore", priv / ".gitignore", DOCS / LEDGER, DOCS / OPT_IN) if f.is_file()}
+    out = []
+    try:
+        priv.mkdir(parents=True, exist_ok=True)
+        marker = DOCS / OPT_IN
+        if marker.exists():
+            out.append(f"docs/{OPT_IN}: present, kept")
+        else:
+            marker.write_bytes(b"")
+            out.append(f"docs/{OPT_IN}: created (opted in)")
+        out.append(adopt())
+        if repo:
+            out.append(ignore_corpus(ROOT) or f"docs/{PRIVATE}/ already gitignored")
+            if not corpus_ignored(ROOT):
+                raise RecError(f"verify failed: git does not ignore docs/{PRIVATE}/ after the .gitignore step")
+        else:
+            out.append(f"{ROOT} is not a git work tree: no .gitignore step")
+        out.append(init_private_repo(priv, "docs: start the private corpus (docs_state.py init)"))
+        if gate:
+            out += install_gate(ROOT)
+        else:
+            out.append("pre-commit gate: not installed (`git_hooks.py --init` installs it)")
+    except BaseException as e:
+        for p in reversed(created):
+            if p.exists():
+                _rmtree(p)
+        for f, b in edited.items():
+            if f.parent.exists():
+                f.write_bytes(b)
+        for f in (ROOT / ".gitignore", priv / ".gitignore", DOCS / LEDGER, DOCS / OPT_IN):
+            if f not in edited and f.is_file() and not any(c in f.parents for c in created):
+                f.unlink()
+        if isinstance(e, (GateError, RuntimeError, OSError)):
+            raise RecError(f"{type(e).__name__}: {e}; restored, nothing changed") from e
+        raise
+    return out
+
+
+def _rmtree(path: Path) -> None:
+    """rmtree that also removes read-only files (git writes its objects read-only; Windows refuses to delete those)."""
+    for f in path.rglob("*"):
+        os.chmod(f, 0o700)
+    shutil.rmtree(path)
 
 
 def dispatch_worktree(row: dict) -> dict | None:
@@ -626,6 +697,8 @@ def main() -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("rec", help="MUTATES: record the turn's requests / State lines / commits: JSON on stdin (module description)")
     sub.add_parser("adopt", help="MUTATES: write the `adopt` row: the project enforces request recording from now on")
+    ini = sub.add_parser("init", help="MUTATES: start project-docs here (docs/.agent + its repo, .gitignore, opt-in marker, adopt row); only after the manager's yes")
+    ini.add_argument("--gate", action="store_true", help="also install the pre-commit gate (git_hooks.py --init); only on the manager's yes to it")
     sh = sub.add_parser("show", help="the project state derived from graph, git and ledger (module description)")
     sh.add_argument("--filter", action="append", choices=GROUPS, default=[], metavar="GROUP", help=f"only this group, uncapped; repeatable; one of {', '.join(GROUPS)}")
     sh.add_argument("--plan", metavar="DOC", help="only the items of this doc")
@@ -658,6 +731,9 @@ def main() -> int:
             return 0
         if args.command == "adopt":
             print(adopt())
+            return 0
+        if args.command == "init":
+            print("\n".join(init(args.gate)))
             return 0
         try:
             payload = json.load(sys.stdin)

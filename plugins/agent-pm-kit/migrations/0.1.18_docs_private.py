@@ -25,21 +25,21 @@ WHILE_PENDING = "docs hooks and tools see an empty corpus (no drift, notes, hand
 
 TOOLS = Path(__file__).resolve().parent.parent / "skills" / "project-docs" / "tools"
 OLD_MARKERS = ("HANDOFF.md", "hidden-note", ".project-docs")  # layout (a): old-layout corpus at docs/ top level
-# layout (b): entries that are never legal in public docs/ (only `reference` and `index` kinds are public, see project-docs Visibility)
-PRIVATE_ONLY = ("memory", "report", "plan", "papers", "archive", *OLD_MARKERS)
+# layout (b): entries never legal in public docs/ = _project.PRIVATE_ONLY (misplaced_private), shared with `docs_state.py init`, which refuses on them
 IGNORE_FORMS = ("docs/", "/docs", "docs", "/docs/")
 NEW_IGNORE = "/docs/.agent/"
 NARROW_FORMS = ("/docs/.agent/", "docs/.agent/", "/docs/.agent", "docs/.agent")  # already narrowed: nothing to rewrite
-# Machine data and derived state the hooks/tools rewrite: never snapshot. `*` covers the hook prefix (.codex-drift-state). The ledger (.ledger.jsonl) is tracked, not listed: its rows are the only home of manager requests.
-PRIVATE_IGNORE = (".*drift-state", ".index.json", "hidden-note/.notes-index.json", ".*notes-stop-state", ".ledger.lock")
 OLD_BASELINES = (".drift-state", ".codex-drift-state")
 # A documentation site generator's config: the project keeps its own docs system (mkdocs, Docusaurus, Sphinx, mdBook, VitePress, Antora). Only offers the declaration; never decides.
 SITE_CONFIGS = ("mkdocs.yml", "mkdocs.yaml", "docusaurus.config.js", "docusaurus.config.ts", "conf.py", "book.toml", ".vitepress", "antora.yml")
 
 
+if str(TOOLS) not in sys.path:
+    sys.path.insert(0, str(TOOLS))
+from _project import PRIVATE_IGNORE, init_private_repo, misplaced_private, present as _present  # noqa: E402  the corpus layout and repo: one implementation
+
+
 def _tools():
-    if str(TOOLS) not in sys.path:
-        sys.path.insert(0, str(TOOLS))
     import docs_move, _project
     return docs_move.move, _project.read_doc, _project.write_doc
 
@@ -53,15 +53,8 @@ def _git(root, *args, check=False):
 
 def _own(docs):
     """(own_roots, is_own) of the project: its own documentation system, declared read-only in docs/.agent/.external-roots, is never ours to move."""
-    if str(TOOLS) not in sys.path:
-        sys.path.insert(0, str(TOOLS))
     import _project
     return _project.own_roots(docs), _project.is_own
-
-
-def _present(p):
-    """An entry that holds something: an empty directory (no file at any depth, e.g. a hidden-note/ the notes hook created) counts as absent."""
-    return p.is_file() or p.is_dir() and any(f.is_file() for f in p.rglob("*"))
 
 
 def _empty_dirs(root):
@@ -74,10 +67,7 @@ def _empty_dirs(root):
 
 
 def _hybrid(docs):
-    if not (docs / ".agent").is_dir():
-        return False
-    roots, is_own = _own(docs)
-    return any(_present(docs / m) and not is_own(m, roots) for m in PRIVATE_ONLY)
+    return (docs / ".agent").is_dir() and bool(misplaced_private(docs))
 
 
 def pending(root):
@@ -181,26 +171,6 @@ def _verify(root, first):
     return None
 
 
-def _private_repo(priv, write_doc, read_doc):
-    """docs/.agent/.gitignore holds every PRIVATE_IGNORE line (existing lines and endings kept); then init + baseline, or commit into the existing repo."""
-    ign = priv / ".gitignore"
-    text, nl = read_doc(ign) if ign.is_file() else ("", "\n")
-    have = {l.strip() for l in text.split("\n")}
-    missing = [p for p in PRIVATE_IGNORE if p not in have]
-    if missing:
-        write_doc(ign, text + ("" if not text or text.endswith("\n") else "\n") + "".join(f"{p}\n" for p in missing), nl)
-    existed = (priv / ".git").exists()
-    if not existed:
-        _git(priv, "init", "-q", check=True)
-        # Local, not inherited: a host `core.autocrlf=true` warned on every commit and wrote CRLF on restore, while the tools write LF (read_doc/write_doc).
-        _git(priv, "config", "core.autocrlf", "false", check=True)
-    _git(priv, "add", "-A", check=True)
-    if existed and not _git(priv, "status", "--porcelain").stdout.strip():
-        return
-    msg = "docs: public corpus entries merged into docs/.agent" if existed else "docs: baseline of the private corpus"
-    _git(priv, "commit", "-q", "-m", f"{msg} (migration 0.1.18_docs_private)", check=True)
-
-
 def apply(root):
     root = Path(root).resolve()
     why = _refusal(root)  # (1)
@@ -244,4 +214,5 @@ def apply(root):
         if isinstance(ex, SystemExit):
             raise RuntimeError(f"docs_move refused: {ex}") from ex
         raise
-    _private_repo(agent, write_doc, read_doc)  # (6)
+    msg = "docs: public corpus entries merged into docs/.agent" if (agent / ".git").exists() else "docs: baseline of the private corpus"
+    init_private_repo(agent, f"{msg} (migration 0.1.18_docs_private)")  # (6)

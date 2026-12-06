@@ -395,25 +395,32 @@ function parseFindings(out) {
     .filter((l) => l.trim() && !/^===/.test(l) && !/Read-only: nothing was changed\.$/.test(l));
 }
 
-// Opt-in marker: the drift half runs only where `docs/.agent/.project-docs` exists. The hook never writes it (the manager's decision, made by
-// creating it); one stat decides, so a project that did not opt in gets no uv start and no file. Whether it is committed is the project's choice.
+// Opt-in marker: the drift half runs only where `docs/.agent/.project-docs` exists. The hook never writes it (the manager's decision, carried out by `docs_state.py init` or
+// by hand); one stat decides, so a project that did not opt in gets no uv start and no file. Whether it is committed is the project's choice.
 // Not docs/.drift-state (machine state, rewritten every docs change: unfit to commit) nor a CLAUDE.md field (often local, prose to parse).
 // Projects already offered the opt-in, keyed by repo root; in the plugin state root, never in the project.
 const askedFile = () => join(stateRoot(), "project-docs-asked.json");
-const offerText = "project-docs: this project's docs/.agent/ has Markdown files but has not opted into project-docs drift checks, so none run here. "
-  + `The manager decides: to opt in, create docs/${DOCS_TABLE.OPT_IN} (skill project-docs "Adopting an existing project"). This offer is made once per project.`;
+const DOCS_STATE_PY = join(TOOLS, "docs_state.py");
+// The one entry for both cases is `docs_state.py init` (marker, adopt row, docs/.agent repo, .gitignore; --gate adds the pre-commit gate).
+export const offerText = (found) => `project-docs: ${found}, so no project-docs checks, request ledger or docs snapshots run here. `
+  + "The manager decides; ask in this turn's closing message: (1) start project-docs here? (2) also install the pre-commit gate (stops an unextracted `@@` note or a "
+  + `private-doc leak reaching a commit)? On a yes: \`uv run "${DOCS_STATE_PY}" init\`, plus \`--gate\` on a yes to (2); nothing is created without the yes `
+  + '(skill project-docs "Starting or adopting a project"). This offer is made once per project.';
 const pmSession = (ev) => role(ev ?? {}) === PM;
 
-// The offer keys on the private corpus's own markdown (docs/.agent/*.md): public docs alone never ask for the private checks.
-function hasPrivateMd(root) {
+// What the offer keys on: the private corpus's own markdown (docs/.agent/*.md; public docs alone never ask for the private checks), or a git repo with no
+// docs/.agent at all (a project that never heard of project-docs). docs/.agent without markdown (a notes tree only) is neither. null = no offer.
+function offerReason(root) {
+  let names;
   try {
-    return readdirSync(docsPaths(root).privateDir).some((n) => n.endsWith(".md"));
+    names = readdirSync(docsPaths(root).privateDir);
   } catch {
-    return false;
+    return existsSync(join(root, ".git")) ? "this git project has no docs/.agent/ corpus" : null;
   }
+  return names.some((n) => n.endsWith(".md")) ? `this project's docs/.agent/ has Markdown files but no opt-in marker docs/${DOCS_TABLE.OPT_IN}` : null;
 }
 
-// One PM notice per project that has docs/.agent/*.md and no marker; workers neither get nor use it up. Cheapest test first.
+// One PM notice per project; workers neither get nor use it up. Cheapest test first.
 function offerOptIn(root, ev) {
   if (!pmSession(ev)) return undefined;
   let asked = {};
@@ -422,15 +429,16 @@ function offerOptIn(root, ev) {
   } catch {
     /* absent or unreadable: nothing asked yet */
   }
-  if (asked[root] || !hasPrivateMd(root)) return undefined;
+  if (asked[root]) return undefined;
+  const found = offerReason(root);
+  if (!found) return undefined;
   mkdirSync(stateRoot(), { recursive: true });
   writeFileSync(askedFile(), JSON.stringify({ ...asked, [root]: new Date().toISOString().slice(0, 10) }));
-  return tell(offerText);
+  return tell(offerText(found));
 }
 
 function driftCheck(root, ev, ctx) {
-  if (!existsSync(docsPaths(root).docs)) return undefined;
-  if (!existsSync(docsPaths(root).optIn)) return offerOptIn(root, ev);
+  if (!existsSync(docsPaths(root).optIn)) return offerOptIn(root, ev); // no docs/ at all included: the offer reaches an empty project
   const fingerprint = docsFingerprint(root);
   if (!fingerprint) return undefined;
 

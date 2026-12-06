@@ -22,7 +22,7 @@ from _project import LEDGER, PRIVATE  # noqa: E402  the new home: the one defini
 OLD_LEDGER = f"{PRIVATE}/data/ledger.jsonl"  # the retired home, frozen here
 OLD_LOCK = f"{PRIVATE}/data/.ledger.lock"  # the retired lock: content-free, docs_state.py recreates the new one on demand
 DATA = f"{PRIVATE}/data"
-IGNORE = f"{PRIVATE}/.gitignore"  # written by 0.1.18_docs_private (PRIVATE_IGNORE)
+IGNORE = f"{PRIVATE}/.gitignore"  # written by _project.init_private_repo (PRIVATE_IGNORE)
 OLD_IGNORE_LINE = "data/"
 LOCK_IGNORE_LINE = ".ledger.lock"  # basename of _project.py LEDGER_LOCK, beside LEDGER
 

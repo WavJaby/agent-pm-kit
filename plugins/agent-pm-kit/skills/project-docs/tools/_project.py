@@ -162,6 +162,52 @@ def is_own(rel: str, roots: list[str]) -> bool:
     return not is_private(rel) and any(r == "" or rel == r or rel.startswith(r + "/") for r in roots)
 
 
+# --- the private corpus on disk: its layout faults and its own repo. One implementation for docs_state.py init and migration 0.1.18_docs_private. ---
+# Entries never legal in public docs/ (only `reference` / `index` kinds are public, Visibility): one present there = a pre-0.1.18 layout, migration 0.1.18 moves it.
+PRIVATE_ONLY = ("memory", "report", "plan", "papers", "archive", "HANDOFF.md", "hidden-note", ".project-docs")
+# Machine data and derived state the hooks/tools rewrite: never snapshot. `*` covers the hook prefix (.codex-drift-state). The ledger (.ledger.jsonl) is tracked, not listed: its rows are the only home of manager requests.
+PRIVATE_IGNORE = (".*drift-state", ".index.json", "hidden-note/.notes-index.json", ".*notes-stop-state", ".ledger.lock")
+
+
+def present(p: Path) -> bool:
+    """An entry that holds something: an empty directory (no file at any depth, e.g. a hidden-note/ the notes hook created) counts as absent."""
+    return p.is_file() or p.is_dir() and any(f.is_file() for f in p.rglob("*"))
+
+
+def misplaced_private(docs: Path) -> list[str]:
+    """PRIVATE_ONLY entries present in public docs/, the project's own docs (own_roots) excepted."""
+    roots = own_roots(docs)
+    return [m for m in PRIVATE_ONLY if present(docs / m) and not is_own(m, roots)]
+
+
+def init_private_repo(priv: Path, message: str) -> str:
+    """docs/.agent/.gitignore holds every PRIVATE_IGNORE line (existing lines and endings kept); then git init + commit of everything, or a commit into the existing repo. -> what it did.
+
+    Plain host git, not the runner: the corpus lives where the agent runs. Local core.autocrlf=false: a host `true` warned on every commit and wrote CRLF on restore, while the tools write LF.
+    """
+    def g(*args: str) -> subprocess.CompletedProcess[str]:
+        r = subprocess.run(["git", "-C", str(priv), *args], capture_output=True, text=True, encoding="utf-8")
+        if r.returncode:
+            raise RuntimeError(f"git {' '.join(args)} in {priv}: {r.stderr.strip()}")
+        return r
+
+    ign = priv / ".gitignore"
+    text, nl = read_doc(ign) if ign.is_file() else ("", "\n")
+    have = {line.strip() for line in text.split("\n")}
+    missing = [p for p in PRIVATE_IGNORE if p not in have]
+    if missing:
+        write_doc(ign, text + ("" if not text or text.endswith("\n") else "\n") + "".join(f"{p}\n" for p in missing), nl)
+    existed = (priv / ".git").exists()
+    if not existed:
+        g("init", "-q")
+        g("config", "core.autocrlf", "false")
+    g("add", "-A")
+    if existed and not g("status", "--porcelain").stdout.strip():
+        return f"docs/{PRIVATE} repo: nothing to commit"
+    g("commit", "-q", "-m", message)
+    return f"docs/{PRIVATE} repo: {'committed' if existed else 'created, baseline committed'}"
+
+
 # `.project-docs` keyed lines: `<key>: <value>`; every other non-comment line is an area `<prefix> <owner>` (notes-stop.mjs parseAreas, which skips keyed lines).
 MIGRATION_LINE = re.compile(r"^migration:\s*(\S+)$", re.I)  # = lib/paths.mjs MIGRATION_LINE (tests/test_parity.py); `incremental` = L11 mode
 INCREMENTAL = "incremental"
@@ -218,7 +264,7 @@ def repo_root() -> Path:
         raise SystemExit(
             "no project root above the working directory: looked for "
             + ", ".join(ROOT_MARKERS)
-            + f"\n`mkdir -p docs/{PRIVATE}` at the project root opts in -- that dir is the marker."
+            + f"\n`mkdir -p docs/{PRIVATE}` at the project root marks it as one (a git repo needs nothing); then `docs_state.py init` starts project-docs there."
         )
     return root
 
