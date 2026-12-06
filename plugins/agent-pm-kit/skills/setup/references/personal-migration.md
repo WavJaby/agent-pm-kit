@@ -1,0 +1,10 @@
+# Migrate platform memory (migration 0.1.20_personal_memory, guided)
+
+PM playbook, run once per host after the manager picks option a (`update-protocol.md`). `migrate.py apply` prints this file's path and changes nothing. `P` = `<plugin>/tools/personal.py`, run as `python P ...`.
+
+1. Report: `python P migrate plan` -> JSON {entries, counts}. Each entry: hash, sources (mirrored config dirs collapse to one hash), project, root, name, type, description, proposed {home, type}.
+2. Classify each entry by rule `personal-memory.md`: `store` (type user / feedback / tool / reference; a fact naming one project's code, paths or people is `project`), `project` (that project's `docs/.agent/memory/`), `skip` (stale, secret, the same fact in other words as another entry: keep one). Read the source file when the description does not settle it. Write the classification to a file in the session folder: `{"<hash>": {"home": "store", "type": "tool", "slug": "..."}, "<hash>": {"home": "project", "one_line": "<= 15 words"}, "<hash>": {"home": "skip"}}`. `slug` only on a name clash; `one_line` when the description is over 15 words; `root` when the plan's root is wrong or null.
+3. Preview: one table to the manager, a row per entry (project, name, home, type, one line why); nothing is written before their yes. Corrections go into the file.
+4. Backup: `git -C <store> status` clean (the store is a git repo); each target project's `docs/.agent` clean, else commit. Tell the manager the restore: `git -C <dir> reset --hard <sha>`.
+5. Apply: `python P migrate apply <file>`. Refused (rc 1, nothing written) when a pending entry lacks a classification, a slug clashes, a project has no `docs/.agent`, or a `one_line` is over 15 words: fix the file, rerun. Then `docs_readme.py --write` (skill project-docs) in each `readme_dirs` entry's project.
+6. Verify: the output's `verify.pending` is 0 and `python P migrate plan` lists none; a rerun writes nothing. The sources stay: setup step 7b `memory delete` archives them per project on the manager's yes.
