@@ -28,7 +28,7 @@ SESSION_ACCT = _paths.SESSION_ACCT
 # epoch s; before it every session ran under the default config dir's account (a history older than the session-acct log). accounts.json "acct_cutoff"; unset = 0: no such history
 ACCT_CUTOFF = float(_paths.read_json(_paths.ACCOUNTS).get("acct_cutoff") or 0)
 DEFAULT_CFG = ".claude"
-# other machines on the same account: <state>/quota-remote/<host>/ = output of scripts/export_usage.sh (transcript-shaped, usage only)
+# other machines on the same account: <state>/quota-remote/<host>/ = output of scripts/export_usage.py (transcript-shaped, usage only)
 REMOTE = _paths.REMOTE
 LOCAL = "local"
 
@@ -1120,7 +1120,7 @@ def _intervals(rows, spend, quota, window, skipped, clock):
     return out
 
 
-# fit, boot_band, ratio_band: numerics in quota_numeric.py; their memo key is that file's sha256 and nothing else (not this module, not quota_report)
+# fit, fit_by_hour, boot_band, ratio_band: numerics in quota_numeric.py; their memo key is that file's sha256 and nothing else (not this module, not quota_report)
 fit = memo(quota_numeric.fit, code=(quota_numeric.__file__,))
 fit_by_hour = memo(quota_numeric.fit_by_hour, code=(quota_numeric.__file__,))
 boot_band = memo(quota_numeric.boot_band, code=(quota_numeric.__file__,))

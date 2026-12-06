@@ -2135,7 +2135,7 @@ def robust_selftest():
 
 
 def remote_selftest():
-    """Synthetic local root + remote import root (export_usage.sh shape): remote spend is loaded with machine/project labels,
+    """Synthetic local root + remote import root (export_usage.py shape): remote spend is loaded with machine/project labels,
     a message present in both roots counts once (dedup key unchanged), subagents layer marks a child."""
     import tempfile, json
     u = {"input_tokens": 1000, "output_tokens": 1000}
