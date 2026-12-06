@@ -137,7 +137,7 @@ uv run $T/docs_links.py check      # doc -> code citations vs git (--since BASE,
 uv run $T/docs_graph.py around NODE  # parent chain, children, neighbours, code status (path A B, json)
 uv run $T/docs_graph.py candidates # split nominations by size and growth, one line each (read-only: an agent judges, nothing is applied)
 uv run $T/docs_landed.py plan/x.md#S3 --since 2026-11-20   # commits naming an item (id, backticked names, branches, feature words), ranked; code root + git external roots; the agent judges
-uv run $T/docs_state.py show       # project state derived from State: lines, ledger, git (--clean, --filter, --plan); `rec` records a turn's requests, item state, commits; `adopt` starts enforcement
+uv run $T/docs_state.py show       # project state derived from State: lines, ledger, git (--clean, --filter, --plan); `rec` records a turn's requests, item state, commits; `adopt` starts enforcement; `init [--gate]` starts project-docs in a project (Starting or adopting)
 uv run $T/docs_frontmatter.py      # merge fields from a JSON map into each block, null deletes (--write)
 uv run $T/docs_readme.py           # regenerate a directory listing (--write); docs_move / docs_frontmatter / docs_split do it for what they change, run it after a hand-made doc; no hook writes it
 uv run $T/docs_data.py             # regenerate tables between data: markers from their .csv/.jsonl (--write)
@@ -149,7 +149,7 @@ uv run $T/git_hooks.py --init      # install the pre-commit gate: a marked block
 uv run $T/selftest.py              # the whole lifecycle in a throwaway repo; exits 1 on failure
 ```
 
-Everything is read-only without `--write` (`docs_index.py` writes only its own index; `docs_drift.py` never writes), except `docs_state.py`: `show` is read-only, `rec` and `adopt` write the ledger and `State:` lines.
+Everything is read-only without `--write` (`docs_index.py` writes only its own index; `docs_drift.py` never writes), except `docs_state.py`: `show` is read-only, `rec` and `adopt` write the ledger and `State:` lines, `init` creates the corpus.
 
 - `docs_state.py`: the project's state is a view over the graph, git and the ledger (`.ledger.jsonl`, append-only), nothing a PM keeps by hand. `show` prints one line per item, groups `!` anomaly, running, review, request, held, ask, manager, away, next, report (a live `report/R<n>.md` whose `## R<n>` section has an open `State:` or none yet; `dropped` = closed), git; `--clean` is the clean-point check for compaction. `rec` = one call per turn, JSON on stdin: `msgs` (manager requests by message key), `state` (`State:` lines), `commits` (item -> hash, owed only where `show` cannot derive the landing from the branch a dispatch row recorded); `adopt` writes the ledger's `adopt` row, from which the Stop hook blocks a turn with an unrecorded manager message. Shapes and output: `--help`.
 
@@ -177,11 +177,13 @@ Everything is read-only without `--write` (`docs_index.py` writes only its own i
 - `docs_readme.py` never touches prose outside the markers; a README with no markers is skipped and reported. A child with no frontmatter is listed as a gap.
 - `docs_landed.py` lists candidates, never verdicts; recall is not promised (a rebased landing whose branch is gone and whose message names nothing of the section stays invisible). A term that matches more than half of the window's commits (and more than one) or is the default branch name is dropped: it cannot single out a commit. Candidates rank by the bits of their terms (log2 of window size over matches). A second code repo is searched when `.external-roots` names it (a git work tree outside `docs/`).
 
-## Adopting an existing project
+## Starting or adopting a project
 
-The Stop hook's drift check runs only in a project that opted in; elsewhere it starts no tool and writes nothing. A project with `docs/.agent/*.md` that has not opted in gets one PM notice offering the check, once per project (`~/.agent-pm-kit/project-docs-asked.json`); the manager decides.
+The Stop hook's drift check runs only in a project that opted in; elsewhere it starts no tool and writes nothing. Two kinds of project get one PM notice, once per project (`~/.agent-pm-kit/project-docs-asked.json`): a git project with no `docs/.agent/` at all, and one whose `docs/.agent/*.md` has no opt-in marker. The manager decides two things: start project-docs here, and whether to install the pre-commit gate.
 
-0. Opt in, after the manager agrees: create an empty `docs/.agent/.project-docs` (local to this checkout; deleting it opts out). The first Stop after that adopts the current findings as the baseline in `docs/.agent/.drift-state` without blocking; only findings that appear after that block. Findings are compared without line numbers, by count per remaining text: an edit that only shifts lines re-fires nothing.
+0. After the manager's yes: `docs_state.py init`, plus `--gate` on a yes to the gate. The one entry, from no `docs/` at all or from an existing `docs/.agent`: it creates `docs/.agent/` as its own local git repo (no remote; its `.gitignore` keeps machine state out), adds `/docs/.agent/` to the project `.gitignore` unless git already ignores it, writes the empty opt-in marker `docs/.agent/.project-docs` and the ledger's `adopt` row (before it, `rec` refuses), and with `--gate` runs `git_hooks.py --init`'s install. It refuses, writing nothing, on a pre-0.1.18 layout (private entries in public `docs/`: migration `0.1.18_docs_private` first) and on a pre-commit the gate cannot join; any later failure restores the project; a second run changes nothing. No gate now: `git_hooks.py --init` later. Deleting the marker opts out.
+
+   The first Stop after the marker adopts the current findings as the baseline in `docs/.agent/.drift-state` without blocking; only findings that appear after that block. Findings are compared without line numbers, by count per remaining text: an edit that only shifts lines re-fires nothing. From the `adopt` row on, the Stop hook blocks a turn with an unrecorded manager message (`docs_state.py rec`).
 
    Several PM sessions on one docs tree: the marker may list areas, one `<docs-relative path prefix> <owner>` per line (`plan/ api-pm`, `reference/build.md ui-pm`; `#` comments; longest prefix wins). Empty file = opted in, nothing owned: every finding is this session's. A session's owner name is the `owner: <name>` line of the `.project-docs` of the checkout at its cwd -- one per checkout, so each PM works in its own checkout. A new finding in another owner's area is a warning and does not block this Stop; unowned areas and the session's own still block. No `owner:` line -> every owned area counts as another's.
 

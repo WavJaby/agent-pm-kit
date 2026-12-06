@@ -69,18 +69,18 @@ def corpus_ignored(repo: Path) -> bool:
         return False
 
 
-def ignore_corpus(repo: Path) -> None:
-    """Append `/docs/.agent/` to .gitignore unless git already ignores the corpus (by any line, e.g. `docs/`). Existing lines are never edited.
+def ignore_corpus(repo: Path) -> str | None:
+    """Append `/docs/.agent/` to .gitignore unless git already ignores the corpus (by any line, e.g. `docs/`). Existing lines are never edited. -> what changed, None = nothing.
 
     `.gitignore` rather than `.git/info/exclude`: the tree must stay out of the repository for **everyone** who clones it, and an exclude file is per-clone -- the same reason the gate itself has to be re-installed per clone, which is the failure this is preventing.
     """
     if corpus_ignored(repo):
-        return
+        return None
     target = repo / ".gitignore"
     existing = _read(target) or ""  # bytes as they are: CRLF lines stay CRLF
     lead = "" if not existing else "\n" if existing.endswith("\n") else "\n\n"
     _write(target, f"{existing}{lead}# Private project-docs corpus (agent-facing): never shipped.\n/docs/{PRIVATE}/\n")
-    print(f"added `/docs/{PRIVATE}/` to .gitignore")
+    return f"added `/docs/{PRIVATE}/` to .gitignore"
 
 
 def _read(path: Path) -> str | None:
@@ -284,7 +284,9 @@ def main() -> int:
         if args.init:
             for line in install(repo):
                 print(line)
-            ignore_corpus(repo)
+            added = ignore_corpus(repo)
+            if added:
+                print(added)
             return 0
         if args.uninstall:
             for line in remove(repo):

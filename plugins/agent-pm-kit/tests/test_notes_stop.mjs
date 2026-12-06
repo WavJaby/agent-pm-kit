@@ -86,12 +86,36 @@ test("notes-stop: not opted in -> no tool, no file in the project, never a block
     assert.equal(first.rc, 0, first.err);
     const out = JSON.parse(first.out);
     assert.equal(out.decision, undefined, first.out);
-    assert.match(out.hookSpecificOutput.additionalContext, /has not opted into project-docs drift checks.*create docs\/\.agent\/\.project-docs.*once per project/s);
+    assert.match(out.hookSpecificOutput.additionalContext, /docs\/\.agent\/ has Markdown files but no opt-in marker docs\/\.agent\/\.project-docs.*docs_state\.py" init`.*`--gate`.*once per project/s);
     assert.ok(asked(home)[path.join(home, "proj")], JSON.stringify(asked(home)));
     write("proj/docs/.agent/plan/alpha.md", ALPHA(true) + "[new](new-missing.md)\n"); // a change that would block an opted-in project
     assert.equal(stopRun(run, home).out, ""); // asked once
     assert.deepEqual(listing(home), before); // no .drift-state, no stamp
     assert.equal(fs.readFileSync(path.join(docsDir(home), "README.md"), "utf8"), readme); // no index rewrite
+  });
+});
+
+test("notes-stop: a git project with no docs/ at all -> the PM is offered `docs_state.py init` once, nothing is created; a non-git folder is never offered", () => {
+  withHome(({ home, run, write }) => {
+    write("proj/README.md", "# x\n");
+    const g = spawnSync("git", ["init", "-q", path.join(home, "proj")], { encoding: "utf8" });
+    assert.equal(g.status, 0, g.stderr);
+    const before = fs.readdirSync(path.join(home, "proj")).sort();
+    assert.equal(stopRun(run, home, { agent_id: "w1" }).out, ""); // worker: silent, offer not used up
+    assert.equal(fs.existsSync(path.join(home, ".agent-pm-kit", "project-docs-asked.json")), false);
+    const first = stopRun(run, home);
+    assert.equal(first.rc, 0, first.err);
+    const ctx = JSON.parse(first.out).hookSpecificOutput.additionalContext;
+    assert.match(ctx, /this git project has no docs\/\.agent\/ corpus.*The manager decides.*docs_state\.py" init`, plus `--gate`.*nothing is created without the yes.*once per project/s);
+    assert.ok(asked(home)[path.join(home, "proj")], JSON.stringify(asked(home)));
+    assert.equal(stopRun(run, home).out, ""); // asked once
+    assert.deepEqual(fs.readdirSync(path.join(home, "proj")).sort(), before); // no docs/, nothing written into the project
+
+    write("plain/README.md", "# not a repo\n");
+    write("plain/pyproject.toml", "[project]\nname = \"y\"\n"); // a project root, but no git and no docs/.agent: nothing to offer
+    const plain = run(HOOK, [], { input: stopPayload(home, { cwd: path.join(home, "plain") }) });
+    assert.equal(plain.out, "", plain.err);
+    assert.equal(asked(home)[path.join(home, "plain")], undefined);
   });
 });
 

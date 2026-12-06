@@ -77,7 +77,7 @@ Offer each separately; nothing is installed without a yes.
 
 Tell the user, short: what changed (CLAUDE.md block, settings keys, jobs, config links), the backup dirs and `T restore <dir>`, that imported rules load in the next session, and that the reply language is the plugin option `reply_language` (`/plugin` -> agent-pm-kit -> configure; a BCP-47 tag such as `en` or `zh-TW`; empty = no language hook). T3 answer `no`: also print the `Cannot:` items as in step 7.
 
-Also say: project-docs checks a `docs/` tree only in a project that opted in (`docs/.agent/.project-docs`); in a project with `docs/.agent/*.md` that has not, it offers the check to the PM once, and the manager decides. Setup asks nothing about it.
+Also say: project-docs runs only in a project that opted in (`docs/.agent/.project-docs`); in a git project with no `docs/.agent/`, or one whose `docs/.agent/*.md` has no marker, it offers itself to the PM once per project, and on the manager's yes the PM runs `docs_state.py init` (`--gate` adds the pre-commit gate; skill project-docs "Starting or adopting a project"). Setup asks nothing about it.
 
 ## 9. Install report (optional)
 

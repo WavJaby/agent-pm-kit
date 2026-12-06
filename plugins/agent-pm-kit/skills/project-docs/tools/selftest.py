@@ -2597,6 +2597,99 @@ def gitignore_leg(tmp: Path) -> None:
         check(f"{name}: a second --init changes nothing", (repo / ".gitignore").read_bytes() == after)
 
 
+def init_leg(tmp: Path) -> None:
+    """`docs_state.py init`: an empty git project -> a checked private corpus (drift runs, `rec` accepted, docs-snap commits); --gate installs the gate, without it none;
+    refusals write nothing; a failure after the first write restores the project."""
+    print("\ninit: empty project -> private corpus")
+    ident = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com"}
+
+    def init(repo: Path, *extra: str) -> subprocess.CompletedProcess:
+        return tool("docs_state.py", "init", *extra, cwd=repo)
+
+    def files(repo: Path) -> list[str]:
+        return sorted(p.relative_to(repo).as_posix() for p in repo.rglob("*") if ".git" not in p.relative_to(repo).parts)
+
+    saved = {k: os.environ.get(k) for k in ident}
+    os.environ.update(ident)
+    try:
+        # Failure after the marker, adopt row and .gitignore line are written: docs/.agent/.git is a file git cannot read, so the corpus repo step fails.
+        repo = git_repo(tmp / "init-fail")
+        (repo / ".gitignore").write_bytes(b"build/\r\n")
+        (repo / "docs" / PRIVATE).mkdir(parents=True)
+        (repo / "docs" / PRIVATE / ".git").write_text("not a gitdir\n", encoding="utf-8")
+        p = init(repo)
+        check("init: a failing step (the corpus repo) -> exit 2, `restored, nothing changed`",
+              p.returncode == 2 and "restored, nothing changed" in p.stderr, p.stdout + p.stderr)
+        check("init: after the failure marker, ledger and corpus .gitignore are gone, .gitignore holds its old bytes",
+              files(repo) == [".gitignore", "docs", f"docs/{PRIVATE}"] and (repo / ".gitignore").read_bytes() == b"build/\r\n", str(files(repo)))
+
+        # Refusals: nothing written.
+        repo = git_repo(tmp / "init-old")
+        (repo / "docs" / "plan").mkdir(parents=True)
+        (repo / "docs" / "plan" / "a.md").write_text("# A\n", encoding="utf-8")
+        before = files(repo)
+        p = init(repo)
+        check("init: a pre-0.1.18 layout (docs/plan in public docs/) -> refused naming migration 0.1.18_docs_private, nothing written",
+              p.returncode == 2 and "0.1.18_docs_private" in p.stderr and files(repo) == before, p.stdout + p.stderr)
+        repo = git_repo(tmp / "init-pyhook")
+        hook = repo / ".git" / "hooks" / "pre-commit"
+        hook.write_text("#!/usr/bin/env python3\nprint('x')\n", encoding="utf-8", newline="\n")
+        p = init(repo, "--gate")
+        check("init --gate: a non-shell pre-commit -> refused before any write",
+              p.returncode == 2 and "not a shell script" in p.stderr and not (repo / "docs").exists() and not (repo / ".gitignore").exists()
+              and hook.read_text(encoding="utf-8") == "#!/usr/bin/env python3\nprint('x')\n", p.stdout + p.stderr)
+
+        # No: the manager said yes to project-docs, no to the gate.
+        repo = git_repo(tmp / "init-no")
+        priv = repo / "docs" / PRIVATE
+        rec = lambda: run_in(["uv", "run", str(TOOLS / "docs_state.py"), "rec"], repo, json.dumps({"msgs": {"abcd1234.0123abcd": None}}))  # noqa: E731
+        check("before init, `rec` refuses", rec().returncode == 2)
+        p = init(repo)
+        check("init: exit 0", p.returncode == 0, p.stdout + p.stderr)
+        rows = [json.loads(line) for line in (priv / ".ledger.jsonl").read_text(encoding="utf-8").splitlines()] if (priv / ".ledger.jsonl").is_file() else []
+        check("init: opt-in marker, one `adopt` row", (priv / ".project-docs").is_file() and [r["t"] for r in rows] == ["adopt"], str(rows))
+        check("init: /docs/.agent/ in .gitignore, git ignores the corpus",
+              "/docs/.agent/" in (repo / ".gitignore").read_text(encoding="utf-8") and run(["git", "check-ignore", "-q", "docs/.agent/x"], repo).returncode == 0)
+        log = run(["git", "log", "--format=%s", "--name-only"], priv).stdout
+        check("init: docs/.agent is its own repo, baseline holds marker, ledger, .gitignore",
+              all(n in log for n in (".project-docs", ".ledger.jsonl", ".gitignore")) and "docs_state.py init" in log, log)
+        check("init: the product repo sees only .gitignore", run(["git", "status", "--porcelain", "--untracked-files=all"], repo).stdout == "?? .gitignore\n",
+              run(["git", "status", "--porcelain"], repo).stdout)
+        check("init without --gate: no pre-commit installed", not (repo / ".git" / "hooks" / "pre-commit").exists())
+        p = tool("docs_drift.py", "--only", "visibility", cwd=repo)
+        check("drift runs on the new corpus: visibility 0", p.returncode == 0 and "=== visibility: 0 ===" in p.stdout, p.stdout + p.stderr)
+        p = rec()
+        check("after init, `rec` is accepted", p.returncode == 0, p.stdout + p.stderr)
+        (priv / "memory").mkdir()
+        (priv / "memory" / "M1.md").write_text("---\none_line: first memory\n---\n# M1\n", encoding="utf-8")
+        snap = run_in(["node", str(TOOLS.parents[2] / "hooks" / "docs-snap.mjs")], repo, json.dumps({"cwd": str(repo), "session_id": "init-leg", "hook_event_name": "Stop"}))
+        subjects = run(["git", "log", "--format=%s"], priv).stdout.splitlines()
+        check("docs-snap commits the new corpus on Stop", snap.returncode == 0 and subjects[0].startswith("docs(snap): init-leg") and len(subjects) == 2,
+              str(subjects) + snap.stderr)
+        state = (files(repo), (repo / ".gitignore").read_bytes(), len(subjects))
+        p = init(repo)
+        check("init again: exit 0, nothing changed", p.returncode == 0 and (files(repo), (repo / ".gitignore").read_bytes(),
+              len(run(["git", "log", "--format=%s"], priv).stdout.splitlines())) == state, p.stdout + p.stderr)
+
+        # Yes to the gate.
+        repo = git_repo(tmp / "init-yes")
+        p = init(repo, "--gate")
+        check("init --gate: exit 0, gate installed and checked ok",
+              p.returncode == 0 and BEGIN_LINE in (repo / ".git" / "hooks" / "pre-commit").read_text(encoding="utf-8")
+              and tool("git_hooks.py", "--check", cwd=repo).returncode == 0, p.stdout + p.stderr)
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
+def run_in(args: list[str], cwd: Path, stdin: str) -> subprocess.CompletedProcess:
+    """run() with stdin text instead of an empty stdin."""
+    return subprocess.run(args, cwd=cwd, capture_output=True, text=True, input=stdin)
+
+
 def main() -> int:
     global VERBOSE
     ap = argparse.ArgumentParser(description=__doc__,
@@ -2884,6 +2977,7 @@ def main() -> int:
 
         migration_leg(tmp)
         gitignore_leg(tmp)
+        init_leg(tmp)
     finally:
         if args.keep:
             print(f"\nkept: {root}")
