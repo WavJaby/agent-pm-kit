@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // SessionStart hook: what to load first, by role. PM: + one line of non-default config values and account policies (lib/config.mjs), + one line of hook errors since the last start (lib/hook-errors.mjs). Worker: + its context caps. Never fails the session; an error is logged.
-import { configLine, effective, family, forFamily } from "../lib/config.mjs";
+import { configLine, effective, FAMILIES, family, forFamily } from "../lib/config.mjs";
 import { hookError, markHookErrorsReported, unreportedHookErrors } from "../lib/hook-errors.mjs";
 import { hookErrorLog } from "../lib/paths.mjs";
 import { PM, WORKER, addContext, isDirectRun, readPayload, replyIsRead, role, sticky } from "./sticky.mjs";
@@ -13,15 +13,24 @@ const NOTE = {
     "Follow your brief: role, scope, paths and definition of done are there and in the rules section Worker. Load agent-pm-kit:project-docs only before creating, moving or restructuring files under docs/. You do not need delegation-orchestrator. Report to the PM in English.",
 };
 
-/** Worker context caps for the session's model family (worker.caps_k via forFamily, worker.wrap_up_pct), one line; model = SessionStart payload model ("" -> `default` entry). "" when the family's caps are "off". */
+/** Worker context caps, one line (worker.caps_k via forFamily, worker.wrap_up_pct). model = SessionStart payload model; a known family gets its own row.
+ *  No model (startup, resume: the payload has none) or an unknown one: every family's row, the worker takes its own. "" when the caps are off (for the family, or for every family). */
 export function capLine(model) {
   const c = effective("delegation-orchestrator");
-  const caps = forFamily(c["worker.caps_k"], family(model));
-  if (!caps) return "";
-  const k = (sub) => (typeof caps[sub] === "number" ? `${caps[sub]}k` : "unset");
-  const on = model ? ` (this session runs ${model})` : "";
-  return `Context cap, soft (rules section Worker)${on}: start wrapping up at ${c["worker.wrap_up_pct"]} % of it. Implementation: ${k("impl")}; ` +
-    `one concept replaced across many files: ${k("one_concept")}; tooling or refactor: ${k("tooling")}; read-only research: none.`;
+  const pct = `start wrapping up at ${c["worker.wrap_up_pct"]} % of it`;
+  const capOf = (caps, sub) => (typeof caps[sub] === "number" ? `${caps[sub]}k` : "unset");
+  const fam = family(model);
+  if (fam) {
+    const caps = forFamily(c["worker.caps_k"], fam);
+    if (!caps) return "";
+    return `Context cap, soft (rules section Worker) (this session runs ${model}): ${pct}. Implementation: ${capOf(caps, "impl")}; ` +
+      `one concept replaced across many files: ${capOf(caps, "one_concept")}; tooling or refactor: ${capOf(caps, "tooling")}; read-only research: none.`;
+  }
+  const rows = FAMILIES.map((f) => [f, forFamily(c["worker.caps_k"], f)]);
+  if (rows.every(([, caps]) => !caps)) return "";
+  const row = (caps) => (caps ? ["impl", "one_concept", "tooling"].map((sub) => capOf(caps, sub)).join(" / ") : "off");
+  return `Context cap, soft (rules section Worker) (model not known here: take your family's row): ${pct}. ` +
+    `Implementation / one concept / tooling or refactor: ${rows.map(([f, caps]) => `${f} ${row(caps)}`).join("; ")}; read-only research: none.`;
 }
 
 /** One line for the hook errors since the last session start, "" when none. Moves the mark when it reports. Never throws: a broken log is noted on stderr; a mark that cannot be written leaves the rows to be reported again. */

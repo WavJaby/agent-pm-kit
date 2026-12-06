@@ -15,6 +15,7 @@
 // post-tool also reminds the PM (additionalContext) while `migration: incremental` is set: the dispatched task migrates the legacy docs it touches (migrationReminder).
 // Routing (every PM dispatch whose brief has a `Kind:` line; a corpus or not, the routing log is cross-project): one `dispatch` row in <state>/routing/log.jsonl,
 // written by route_log.py `hook` (uv run; its row shape, budget mapping and writer lock). No Kind line -> no routing row. Model, effort, harness and budget: routingInput.
+// The brief text goes to route_log, which reads the task name from its Task: line (no such line -> refused there, one hookError).
 // No docs/.agent in the project (or no project): no ledger row, silent no-op. A malformed payload or result, or a failed routing write, is one hookError row each; the hook always exits 0.
 import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
@@ -58,9 +59,9 @@ export function harnessOf(provider) {
   throw new Error(`providerInstanceId ${JSON.stringify(provider)} has no routing harness`);
 }
 
-/** route_log.py hook input of a dispatch call (Agent or delegate_task) whose brief has a Kind: line; null otherwise. Model: the call's model (a native Agent: its
- *  resolved model), else '?'. Effort: target.options effort / thought_level, else the brief's Effort: line, else '?'. Native Agent -> provider null (budget = the
- *  session's account, route_log). Task absent -> task null: route_log refuses it (one hookError). */
+/** route_log.py hook input of a dispatch call (Agent or delegate_task) whose brief has a Kind: line; null otherwise. brief: the text; route_log reads the task name from its
+ *  Task: line (none -> it refuses the row, one hookError). Model: the call's model (a native Agent: its resolved model), else '?'. Effort: target.options effort /
+ *  thought_level, else the brief's Effort: line, else '?'. Native Agent -> provider null (budget = the session's account, route_log). */
 export function routingInput(p, ts = Date.now()) {
   const agent = p.tool_name === "Agent";
   if (!agent && p.tool_name !== "mcp__t3-code__delegate_task") return null;
@@ -73,7 +74,7 @@ export function routingInput(p, ts = Date.now()) {
   const provider = agent ? null : target.providerInstanceId ?? null;
   return {
     t: ts / 1000,
-    task: parseBrief(text).task,
+    brief: text,
     kind,
     session: p.session_id ?? null,
     model: (agent ? input.model ?? p.tool_response?.resolvedModel : target.model) ?? "?",

@@ -782,7 +782,7 @@ def is_worker(thread, first):
 
 # Task = whole `Task: <name>` line of a worker brief (`<name>` = placeholder, no match), optional `Phase: plan`. No such line = untaskable; no older-pattern
 # fallback (task `x`, state/x.md): do not add one back.
-TASK_LINE_RE = re.compile(r"^Task: (?!<)(\S+)", re.M)
+TASK_LINE_RE = re.compile(r"^Task: (?!<)(\S+)[ \t\r]*$", re.M)  # whole line, one token: "Task: observe the ..." is prose, no task (every platform, routing included)
 PHASE_LINE_RE = re.compile(r"^Phase: (\S+)", re.M)
 KIND_LINE_RE = re.compile(r"^Kind: (?!<)(\S+)[ \t\r]*$", re.M)  # routing kind; whole line, so prose "Kind: of ..." is none
 NO_TASK = {"task": None, "phase": None, "task_kind": None}
@@ -800,6 +800,11 @@ def task_of(first):
         ph = PHASE_LINE_RE.search(text)
         return {"task": m.group(1), "phase": ph.group(1) if ph else None, "task_kind": kind}
     return dict(NO_TASK)
+
+
+def worker_tags(first):
+    """First prompt of a worker session -> task_of tags as load_usage reads them: T3 sender line stripped, lstrip, then task_of. The routing log's task is worker_tags(brief)["task"]."""
+    return task_of(strip_sender(first).lstrip())
 
 
 def _transcript(path, st):
@@ -862,7 +867,7 @@ def load_usage(since=0, roots=None, resolve=None, acct_log=SESSION_ACCT):
                 meta["delegated"] = threads[meta["id"]].startswith(T3_DELEGATED_PREFIX)
             else:  # history: an exact delegate_task brief (T3 composed the first prompt from it); no prompt-shape regex: an owner prompt that looks like a brief is misread (do not add it back)
                 meta["delegated"] = brief_core(first) in briefs
-        meta.update(task_of(first) if meta["child"] or meta["delegated"] else NO_TASK)
+        meta.update(worker_tags(meta["first"]) if meta["child"] or meta["delegated"] else NO_TASK)
     return recs, sess
 
 
@@ -899,8 +904,6 @@ def _rollout_parsed(path, st):
 def _session(sid, first, title="", project="", child=False, parent=None, delegated=False):
     """Session entry of a non-claude platform, load_usage's shape (what quota_report's kind, session label and task readers use)."""
     tags = task_of(first) if child or delegated else NO_TASK
-    if tags["task"] is not None and not re.search(rf"^Task: {re.escape(tags['task'])}\s*$", first, re.M):  # "Task: observe the ..." is prose (Codex briefs of 2026-10), not a name
-        tags = NO_TASK
     return {"project": project, "machine": LOCAL, "child": child, "parent": parent, "title": title, "prompt": first[:160], "first": first, "delegated": delegated, "id": sid, "acct": None, **tags}
 
 

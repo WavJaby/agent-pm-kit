@@ -50,10 +50,18 @@ test("session-note Worker: cap line for the session's family; a family override 
   assert.ok(line.includes("Implementation: 123k;"), line);
   assert.ok(line.includes(`tooling or refactor: ${caps.default.tooling}k`), line); // sub-key from default
   assert.ok(lineFor("claude-opus-5-5").includes(`Implementation: ${caps.default.impl}k;`));
-  assert.ok(lineFor("").includes(`Implementation: ${caps.default.impl}k;`));
+  // no model (startup, resume: the payload has none): every family's row, the worker takes its own; the haiku override shows
+  const all = lineFor("");
+  assert.ok(all.startsWith("Context cap, soft (rules section Worker) (model not known here: take your family's row): "), all);
+  assert.ok(all.includes(`start wrapping up at ${D["worker.wrap_up_pct"].value} % of it. `), all);
+  const dflt = `${caps.default.impl}k / ${caps.default.one_concept}k / ${caps.default.tooling}k`;
+  assert.ok(all.includes(`Implementation / one concept / tooling or refactor: fable ${dflt}; opus ${dflt}; sonnet ${dflt}; haiku 123k / ${caps.default.one_concept}k / ${caps.default.tooling}k; read-only research: none.`), all);
   write(`.agent-pm-kit/${SKILL}/config.json`, { "worker.caps_k": { haiku: "off" } });
   assert.equal(lineFor("claude-haiku-5-5"), undefined); // note only: no cap line
   assert.ok(lineFor("claude-opus-5-5").startsWith("Context cap"));
+  assert.ok(lineFor("").includes("; haiku off; read-only research: none."), lineFor(""));
+  write(`.agent-pm-kit/${SKILL}/config.json`, { "worker.caps_k": { fable: "off", opus: "off", sonnet: "off", haiku: "off" } });
+  assert.equal(lineFor(""), undefined); // every family off: no cap line
 }));
 
 test("policyOf: a live override keeps its end; a passed, equal or non-number end reads pace; no end is permanent", () => {
