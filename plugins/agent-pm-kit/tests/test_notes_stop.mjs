@@ -30,6 +30,7 @@ test("notes-stop: a stale index block is never rewritten; once seeded, a new one
     w("docs/.agent/plan/README.md", marked.replace("# Plans", "# Plans v2")); // the README's finding line is unchanged; a new stale README blocks below
     w("docs/.agent/sub/README.md", `---\nkind: plan\none_line: sub\n---\n# Sub\n\n${BEGIN}\n${END}\n`);
     w("docs/.agent/sub/gamma.md", "---\nkind: plan\none_line: gamma\n---\n# Gamma\n");
+    logWrite(root, "docs/.agent/sub/README.md", "s", root); // the worker wrote it
     const r = stop();
     assert.equal(r.status, 0, r.stderr);
     const out = JSON.parse(r.stdout);
@@ -61,6 +62,9 @@ const stopRun = (run, home, extra = {}) => run(HOOK, [], { input: stopPayload(ho
 // PM: drift + one_line arrive as UserPromptSubmit context on the next prompt (`notes-stop.mjs prompt`); W: a worker's Stop, which keeps them.
 const promptRun = (run, home, extra = {}) => run(HOOK, ["prompt"], { input: stopPayload(home, { cwd: path.join(home, "proj"), hook_event_name: "UserPromptSubmit", ...extra }) });
 const W = { agent_id: "w1" };
+// A worker's Stop blocks only on files it wrote this session: the notes-context outcome row an Edit/Write leaves (docs/.agent/.hook-log).
+const logWrite = (home, rel, session = SID, proj = path.join(home, "proj")) =>
+  fs.appendFileSync(path.join(proj, "docs", ".agent", ".hook-log"), `${JSON.stringify({ session, event: "PreToolUse", tool: "Write", file: path.join(proj, rel) })}\n`);
 const asked = (home) => JSON.parse(fs.readFileSync(path.join(home, ".agent-pm-kit", "project-docs-asked.json"), "utf8"));
 
 test("notes-stop: old layout (corpus at docs/, migration 0.1.18_docs_private pending) -> silent for the PM, no file written", () => {
@@ -148,6 +152,7 @@ test("notes-stop: opted in, worker -> a new finding blocks its Stop as before; i
   withHome(({ home, run, write }) => {
     corpus(write, true);
     assert.equal(stopRun(run, home, W).out, ""); // seed
+    logWrite(home, "docs/.agent/plan/alpha.md");
     write("proj/docs/.agent/plan/alpha.md", ALPHA(true) + "[new](new-missing.md)\n");
     assert.equal(promptRun(run, home, W).out, ""); // prompt mode is the PM's
     const blocked = JSON.parse(stopRun(run, home, W).out);
@@ -176,6 +181,7 @@ test("notes-stop: an areas read that throws leaves the baseline unwritten; the f
     corpus(write, true);
     stopRun(run, home, W); // seed
     const seeded = driftState(home).baseline;
+    logWrite(home, "docs/.agent/plan/alpha.md");
     write("proj/docs/.agent/plan/alpha.md", ALPHA(true) + "[new](new-missing.md)\n");
     const optIn = path.join(privDir(home), ".project-docs");
     fs.rmSync(optIn);
@@ -196,6 +202,7 @@ test("notes-stop: a new finding in an area another session owns warns, never blo
     corpus(write, true);
     write("proj/docs/.agent/.project-docs", "# area owner\n.agent/plan/ api-pm\nowner: ui-pm\n");
     stopRun(run, home, W); // seed
+    logWrite(home, "docs/.agent/plan/alpha.md");
     write("proj/docs/.agent/plan/alpha.md", ALPHA(true) + "[new](new-missing.md)\n");
     const warned = JSON.parse(stopRun(run, home, W).out);
     assert.equal(warned.decision, undefined, JSON.stringify(warned));
@@ -258,6 +265,35 @@ test("notes-stop: ownerOf per checkout from the shared .project-docs -- bare lin
   });
 });
 
+// 2026-12-07 bug: a worker in a linked worktree (no docs/.agent there; the corpus is the main checkout's) was blocked at Stop by old findings in files it never
+// touched, which read as new because a docs_drift release reworded them. Now: identity survives a rewording, and a worker blocks only on files it wrote.
+test("notes-stop: worker in a linked worktree -- an untouched old finding reworded does not block; a new finding in a file it wrote does", () => withHome((h) => {
+  const git = (cwd, ...args) => { const r = spawnSync("git", ["-C", cwd, "-c", "user.email=t@example.com", "-c", "user.name=t", ...args], { encoding: "utf8" }); assert.equal(r.status, 0, r.stderr); };
+  corpus(h.write, true);
+  const proj = path.join(h.home, "proj"), wt = path.join(h.home, "wt");
+  git(proj, "init", "-q");
+  git(proj, "add", "pyproject.toml"); // docs/ stays uncommitted: the worktree has no corpus of its own
+  git(proj, "commit", "-q", "-m", "init");
+  git(proj, "worktree", "add", "-q", wt, "-b", "wt");
+  assert.equal(promptRun(h.run, h.home).out, ""); // PM seeds
+  const statePath = path.join(privDir(h.home), ".drift-state");
+  const st = driftState(h.home);
+  fs.writeFileSync(statePath, JSON.stringify({ ...st, baseline: st.baseline.map((f) => f.replace("which does not exist", "which is nowhere")) })); // older tool wording
+  h.write("proj/docs/.agent/README.md", "# Private corpus v2\n\n[alpha](plan/alpha.md) [plans](plan/README.md)\n"); // a docs change: drift runs again
+  const transcript = h.write("worker.jsonl", "{}\n");
+  const workerStop = () => stopRun(h.run, h.home, { cwd: wt, session_id: WORKER, agent_id: "w1", transcript_path: transcript });
+  const quiet = workerStop();
+  assert.equal(quiet.rc, 0, quiet.err);
+  assert.equal(blockReason(quiet), "", quiet.out);
+  assert.equal(contextOf(promptRun(h.run, h.home)), ""); // the PM: nothing new either
+
+  logWrite(h.home, "docs/.agent/plan/alpha.md", WORKER);
+  h.write("proj/docs/.agent/plan/alpha.md", NEW_DRIFT);
+  const blocked = blockReason(workerStop());
+  assert.match(blocked, /^project-docs: docs_drift reports 1 new finding\(s\) since the last document change\.\n\n.*new-missing\.md/s);
+  assert.doesNotMatch(blocked, /also-missing/);
+}));
+
 test("notes-stop: parseAreas / areaOwner -- longest prefix, comments, docs/ prefix, empty file owns nothing", async () => {
   const { parseAreas, areaOwner } = await import(pathToFileURL(HOOK).href);
   const a = parseAreas("# c\nplan/ x\r\ndocs/plan/b.md y\n\nreport z # tail\n");
@@ -271,11 +307,14 @@ test("notes-stop: parseAreas / areaOwner -- longest prefix, comments, docs/ pref
   assert.deepEqual(parseAreas("migration: incremental\nplan/ x\n").map((r) => r.area), ["plan/"]); // a keyed setting is not an area `migration:` owned by `incremental`
 });
 
-test("notes-stop: drift baseline keys drop line numbers and compare by count per key", async () => {
+test("notes-stop: drift baseline keys = file + kind + targets (no line numbers, no wording); compared by count per key", async () => {
   const { driftKey, freshFindings } = await import(pathToFileURL(HOOK).href);
-  assert.equal(driftKey(".agent/plan/a.md:99: table 80% numeric"), ".agent/plan/a.md: table 80% numeric");
-  assert.equal(driftKey("x.md: id S2 used at line 4 and again at 17"), "x.md: id S2 used at line and again at");
-  assert.equal(driftKey("  `f` cited in 2 place(s) -- e.g. plan/b.md:18"), "  `f` cited in 2 place(s) -- e.g. plan/b.md");
+  assert.equal(driftKey(".agent/plan/a.md:99: table 80% numeric, no `data:` marker"), ".agent/plan/a.md | table | data:");
+  assert.equal(driftKey(".agent/plan/a.md:7: table 55% numeric, no `data:` marker -- reworded"), ".agent/plan/a.md | table | data:");
+  assert.equal(driftKey("r/x.md: names `y.py`, and no file of that name exists anywhere"), "r/x.md | names | y.py");
+  assert.equal(driftKey("r/x.md: names `y.py`, and no file of that name in the corpus or a declared root"), "r/x.md | names | y.py"); // R16 rewording
+  assert.notEqual(driftKey("r/x.md: links to `y.md`, which does not exist"), driftKey("r/x.md: names `y.md`, which does not exist"));
+  assert.equal(driftKey("  `f` cited in 2 place(s)"), "`f` cited in 2 place(s)"); // no `<path>:` head: the whole text
   const base = ["plan/a.md:99: table", "plan/a.md: [x](m.md) does not exist"];
   assert.deepEqual(freshFindings(["plan/a.md:98: table", "plan/a.md: [x](m.md) does not exist"], base), []); // lines shifted: nothing new
   const two = ["plan/a.md:98: table", "plan/a.md:120: table", "plan/a.md: [x](m.md) does not exist"];
