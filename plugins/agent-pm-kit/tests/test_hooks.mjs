@@ -109,7 +109,7 @@ test("agents/: one worker agent per role, CLAUDE.md omitted, Skill + Agent denie
   const want = { implementer: ["Skill", "Agent"], researcher: ["Skill", "Agent", "PowerShell"], designer: ["Skill", "Agent", "PowerShell"], reviewer: ["Skill", "Agent", "PowerShell"], tester: ["Skill", "Agent"] };
   assert.deepEqual(fs.readdirSync(dir).sort(), Object.keys(want).map((r) => `${r}.md`).sort());
   for (const [r, deny] of Object.entries(want)) {
-    const t = fs.readFileSync(path.join(dir, `${r}.md`), "utf8");
+    const t = fs.readFileSync(path.join(dir, `${r}.md`), "utf8").replace(/\r\n/g, "\n"); // a core.autocrlf checkout writes CRLF
     const fm = Object.fromEntries(/^---\n([\s\S]*?)\n---\n/.exec(t)[1].split("\n").map((l) => [l.slice(0, l.indexOf(":")), l.slice(l.indexOf(":") + 1).trim()]));
     assert.equal(fm.name, r);
     assert.equal(fm.omitClaudeMd, "true", r);
