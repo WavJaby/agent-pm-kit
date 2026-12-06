@@ -176,7 +176,7 @@ test("stop: two unrecorded messages -> block naming both keys, texts and the rec
   assert.equal(r.rc, 0);
   assert.deepEqual(JSON.parse(r.out), {
     decision: "block",
-    reason: `unrecorded manager messages: ${KEY_HI} "hi"; ${KEY_AGAIN} "再一則". Record them now with one docs_state.py rec call (stdin JSON, a key per message, null = only a reply that decides nothing; a reply that approves or picks, an option answer included, = at + record): {"msgs": {"<key>": null | [{"text": "<request, one line>", "at": "<node>", "record": "<decision line>"}]}}`,
+    reason: `unrecorded manager messages: ${KEY_HI} "hi"; ${KEY_AGAIN} "再一則". Record them now with one docs_state.py rec call (stdin JSON, a key per message, null = only a reply that decides nothing; a reply that approves or picks, an option answer included, = at + record; a new request left open = text only, at only with record): {"msgs": {"<key>": null | [{"text": "<request, one line>", "at": "<node>", "record": "<decision line>"}]}}`,
   });
 }));
 

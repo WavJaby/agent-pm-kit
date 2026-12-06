@@ -47,7 +47,7 @@ export function unrecorded(transcriptPath, rows, since) {
 /** The Stop block reason: the missing keys with the start of each message, and the `rec` input shape. */
 export function blockReason(missing) {
   const list = missing.map((m) => `${m.key} ${JSON.stringify(m.text.replace(/\s+/g, " ").slice(0, REASON_TEXT_CHARS))}`).join("; ");
-  return `unrecorded manager messages: ${list}. Record them now with one docs_state.py rec call (stdin JSON, a key per message, null = only a reply that decides nothing; a reply that approves or picks, an option answer included, = at + record): ${REC_SHAPE}`;
+  return `unrecorded manager messages: ${list}. Record them now with one docs_state.py rec call (stdin JSON, a key per message, null = only a reply that decides nothing; a reply that approves or picks, an option answer included, = at + record; a new request left open = text only, at only with record): ${REC_SHAPE}`;
 }
 
 /** Root of the project at cwd when it has a private corpus (docs/.agent), else null. */
