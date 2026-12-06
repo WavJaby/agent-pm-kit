@@ -7,7 +7,7 @@ import { PM, WORKER, addContext, isDirectRun, readPayload, replyIsRead, role, st
 
 const NOTE = {
   [PM]:
-    "Before your first substantive action: load the skills agent-pm-kit:delegation-orchestrator and agent-pm-kit:project-docs (Skill tool); the project state (docs_state.py show) is injected by the project-state hook. " +
+    "Before your first substantive action: load the skills agent-pm-kit:delegation-orchestrator and agent-pm-kit:project-docs (Skill tool); where the project has a docs/.agent corpus, the project-state hook injects its state (docs_state.py show). " +
     "Skip what the session clearly does not need: a question with no workers and no docs/ corpus needs neither skill.",
   [WORKER]:
     "Follow your brief: role, scope, paths and definition of done are there and in the rules section Worker. Load agent-pm-kit:project-docs only before creating, moving or restructuring files under docs/. You do not need delegation-orchestrator. Report to the PM in English.",
