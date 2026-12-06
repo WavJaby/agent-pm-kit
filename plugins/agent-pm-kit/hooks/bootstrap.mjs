@@ -31,7 +31,7 @@ const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, "utf8")); }
 function nudge(state) {
   const version = readJson(path.join(root, ".claude-plugin", "plugin.json")).version ?? "";
   const done = readJson(path.join(state, "setup.json"));
-  if (done.rules_sha === rulesSha(root)) return "";
+  if (done.rules_sha === rulesSha(root, Array.isArray(done.modules) ? done.modules : [])) return "";
   const mark = path.join(state, "setup-nudged");
   let last = "";
   try { last = fs.readFileSync(mark, "utf8").trim(); } catch { }

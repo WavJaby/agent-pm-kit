@@ -920,7 +920,8 @@ class RulesDir(unittest.TestCase):
         for d in (self.cfg, self.proj, self.state_rules):
             os.makedirs(d)
         for n in os.listdir(os.path.join(PLUGIN, "rules")):
-            shutil.copy(os.path.join(PLUGIN, "rules", n), self.state_rules)
+            if n.endswith(".md"):  # core rule files: what an earlier setup copied there
+                shutil.copy(os.path.join(PLUGIN, "rules", n), self.state_rules)
         self.env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CONFIG_DIR"}
         self.env.update(HOME=self.home, USERPROFILE=self.home)
 
@@ -989,13 +990,26 @@ class RulesDir(unittest.TestCase):
         self.assertEqual(self.mig("apply", RULES_ID)[0], 0)
         self.assertEqual(self.raw(), b"A\n\nB\n")
 
-    def test_subset_block_links_rules_merge_with_the_listed_files_only(self):
+    def test_subset_block_links_every_rule_and_the_plan_names_the_added_ones(self):
+        # per-rule selection is retired: a block listing fewer rules gets the whole set, shown in the plan before the yes
         self.put(b"<!-- agent-pm-kit:begin -->\n@~/.agent-pm-kit/rules/worker.md\n@~/.agent-pm-kit/rules/git.md\n@~/.agent-pm-kit/rules/old-dropped.md\n<!-- agent-pm-kit:end -->\n")
+        text = "\n".join(self.mig("plan", RULES_ID)[1][0]["lines"])
+        added = sorted(n[:-3] for n in os.listdir(self.state_rules) if n not in ("git.md", "worker.md"))
+        self.assertIn("per-rule selection is retired, so the link also loads: " + ", ".join(added), text)
         self.assertEqual(self.mig("apply", RULES_ID)[0], 0)
-        self.assertEqual(sorted(os.listdir(self.link())), ["git.md", "worker.md"])
-        merge = os.path.join(self.home, ".agent-pm-kit", "rules-merge")
-        self.assertTrue(os.path.samefile(os.path.join(merge, "git.md"), os.path.join(self.state_rules, "git.md")))
+        self.assertEqual(sorted(os.listdir(self.link())), sorted(os.listdir(self.state_rules)))
         self.assertEqual(self.raw(), b"")
+
+    def test_empty_state_copy_refuses_and_changes_nothing(self):
+        self.put(BLOCK_ALL.encode())
+        for n in os.listdir(self.state_rules):
+            os.remove(os.path.join(self.state_rules, n))
+        before = self.tree()
+        self.assertIn("refused until fixed: " + self.state_rules + " holds no rule file", "\n".join(self.mig("plan", RULES_ID)[1][0]["lines"]))
+        rc, out = self.mig("apply", RULES_ID)
+        self.assertEqual((rc, out["applied"]), (1, []))
+        self.assertIn("holds no rule file", out["error"])
+        self.assertEqual(self.tree(), before)
 
     def test_hard_linked_mirror_keeps_one_file_and_gets_its_own_link(self):
         mirror = os.path.join(self.home, ".claude-mirror")

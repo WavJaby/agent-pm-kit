@@ -30,7 +30,7 @@ Then run `uv run --no-project --quiet "${CLAUDE_PLUGIN_ROOT}/tools/migrate.py" l
 
 ## 3. Compare the rules
 
-Run `T compare`. It exits 1 naming migration `0.1.21_rules_dir` when CLAUDE.md still holds the retired `<!-- agent-pm-kit:begin -->` import block (declined in step 2): the rules would load twice once linked, so steps 3-4 are skipped until it runs. One row per section of the plugin's `rules/*.md`:
+Run `T compare`. It exits 1 naming migration `0.1.21_rules_dir` when CLAUDE.md still holds the retired `<!-- agent-pm-kit:begin -->` import block (declined in step 2): the rules would load twice once linked, so steps 3-4 are skipped until it runs. It also exits 1 when `setup.json` still records the retired per-rule merge choice: the rule-modules migration converts that record; steps 3-4 wait for it the same way. One row per section of the plugin's core `rules/*.md` and of every rule module in `rules/modules.json` (chosen or not; module rows carry `"module": true`):
 
 - `new`: none of its lines is in the user's CLAUDE.md.
 - `same`: every line already present.
@@ -41,13 +41,14 @@ Show one table: rule file, section, status, origin, proposed action. Contradicti
 
 ## 4. Rules choice
 
-Ask once, options ranked:
+The core rules are the kit's contract: installed whole or not at all. Ask once, options ranked:
 
-1. **Import all**: `<config>/rules/agent-pm-kit` links to `~/.agent-pm-kit/rules/` (Claude Code loads every `.md` under `<config>/rules/`). Recommend it when no section contradicts.
-2. **Per-rule merge**: the user picks rule files (`roles, reporting, writing, git, decision-gate, execution, worker`); the link goes to `~/.agent-pm-kit/rules-merge/`, hard links of the picked files only. Recommend leaving out each file with a contradicting section. Edit the user's own text only for a specific change they ask for.
-3. **Skip** (reviewed, not imported): no link made or changed; recorded as `rules: "declined"`, so the session-start nudge returns only when a version ships different rules.
+1. **Import**: `<config>/rules/agent-pm-kit` links to `~/.agent-pm-kit/rules/` (Claude Code loads every `.md` under `<config>/rules/`). Recommend it when no core section contradicts.
+2. **Skip** (reviewed, not imported): no link made or changed; recorded as `rules: "declined"`, so the session-start nudge returns only when a version ships different rules. Recommend it when a core section contradicts and the user keeps their own text. Edit the user's own text only for a specific change they ask for.
 
-Then run `T apply --choice import`, `T apply --choice merge --rules a,b`, or `T apply --choice skip`. Every choice copies the rules to `~/.agent-pm-kit/rules/` and records `~/.agent-pm-kit/setup.json` {version, rules_sha, choice, rules}. The link goes into this config dir and every dir of its config-links group (step 6 shares CLAUDE.md, not `rules/`); `linked` lists the links made or changed. `conflicts` (rc 1, nothing changed): `rules/agent-pm-kit` is a real dir or a link elsewhere, the user's own; show `path` and `status`, propose moving it aside, act only on the user's choice, then rerun. Apply overwrites every rules copy: a file the user chose to keep is copied aside before apply and back after, in place (a merge pick is a hard link of it). `T remove` deletes only its own link and reverts what step 5 changed in settings.json where the value is still the one setup wrote.
+Then the rule modules: opt-in rule files for personal preferences, one yes/no question per entry of `rules/modules.json` (plugin root; it may list none: then ask nothing). Each question is the entry's `question`, its `example` in the description. Default (first option, "Recommended"): fresh install -> yes, unless compare found a contradicting user section in that module (then no, both texts shown); existing install -> its recorded `modules`. AskUserQuestion takes 4 questions per call: split larger sets. The set is one per person, shared by every platform below.
+
+Then run `T apply --choice import|skip --modules a,b` (`--modules ""` = none; omitted = the recorded set). Every choice installs `~/.agent-pm-kit/rules/` = core rules + the chosen modules, flat, nothing else, and records `~/.agent-pm-kit/setup.json` {version, rules_sha, choice, rules, modules}; `rules_sha` covers the core, the chosen modules and the module list, so the nudge returns when one of them changes. The link goes into this config dir and every dir of its config-links group (step 6 shares CLAUDE.md, not `rules/`); `linked` lists the links made or changed. `conflicts` (rc 1, nothing changed): `rules/agent-pm-kit` is a real dir or a link elsewhere, the user's own; show `path` and `status`, propose moving it aside, act only on the user's choice, then rerun. Apply overwrites every rules copy: a file the user chose to keep is copied aside before apply and back after. `T remove` deletes only its own link and reverts what step 5 changed in settings.json where the value is still the one setup wrote.
 
 ### Antigravity and Codex
 
@@ -55,7 +56,7 @@ Then the same for each other platform, `P` = `antigravity` (`~/.gemini`) or `cod
 
 1. `older_pm_kit` rows: sections of the user's own files the platform loads (Antigravity `GEMINI.md`/`AGENTS.md`, Codex `AGENTS.md`, e.g. written by a personal rule-sync) under a pm-kit heading. `match: same` = pm-kit text (origin `older pm-kit`); `match: differs` carries `user_text` + `rule_text`: classify origin and relation as in step 3. Show them; propose `drop` for `older pm-kit`. `apply` refuses while a `same` row is present (rules would load twice).
 2. On a yes: `T backup --platform P` (tell the dir and `T restore <dir>`), then `T drop-old --platform P [--sections <title>,..]` (`same` rows always, `differs` rows only when named). No: answer skip for P.
-3. Ask the rules choice as in step 4 and run `T apply --platform P --choice import|merge|skip [--rules a,b]` (backup first, as above). Antigravity: one `~/.gemini/config/rules/agent-pm-kit-<rule>.md` per picked rule, `trigger: always_on`, body `@[<rule>](~/.agent-pm-kit/rules/<rule>.md)` (inlined at load: updates need no rewrite). Codex: `AGENTS.md` is never written; `AGENTS.override.md` (Codex reads it instead of `AGENTS.md`) is generated whole = `AGENTS.md` + the picked rule texts, regenerated by every apply; compare's `agents_md_changed: true` = rerun apply. `conflicts` (rc 1, nothing changed): a file at our path not written by setup; handle as in step 4.
+3. Ask import or skip as in step 4 (the module set is step 4's, not asked again) and run `T apply --platform P --choice import|skip` (backup first, as above). Both install the step 4 set (core + chosen modules). Antigravity: one `~/.gemini/config/rules/agent-pm-kit-<rule>.md` per installed rule file, `trigger: always_on`, body `@[<rule>](<absolute path of ~/.agent-pm-kit/rules/<rule>.md>)` (inlined at load: updates need no rewrite; the absolute form is the one a live agy run loaded). Codex: `AGENTS.md` is never written; `AGENTS.override.md` (Codex reads it instead of `AGENTS.md`) is generated whole = `AGENTS.md` + the installed rule texts, regenerated by every apply; compare's `agents_md_changed: true` = rerun apply. `conflicts` (rc 1, nothing changed): a file at our path not written by setup; handle as in step 4.
 
 `T remove --platform P` deletes only setup's own files there.
 
