@@ -2328,6 +2328,24 @@ def pre_commit_leak_leg(root: Path) -> None:
     run(["git", "commit", "-q", "-m", "drop guide"], root, check=True)
 
 
+def docs_drift_index_unknown_leg(tmp: Path) -> None:
+    """index-vs-file, UNKNOWN branch: a live index row on a file whose head marks `! UNKNOWN`. SUPERSEDED is tried first and absent here."""
+    print("\ndocs_drift: index-vs-file, `! UNKNOWN` head")
+    root = tmp / "unknown-proj"
+    root.mkdir()
+    new_project(root)
+    docs = root / "docs"
+    docs.mkdir()
+    (docs / "README.md").write_text(
+        "# Index\n\n| Doc | Status |\n|---|---|\n| `held.md` | active |\n| `plain.md` | active |\n", encoding="utf-8")
+    (docs / "held.md").write_text("---\nkind: plan\n---\n\n! UNKNOWN 2026-12-01 -- figure wrong\n\nBody.\n", encoding="utf-8")
+    (docs / "plain.md").write_text("---\nkind: plan\n---\n\nBody.\n", encoding="utf-8")
+    p = tool("docs_drift.py", "--only", "index-vs-file", cwd=root)
+    expected = ("=== index-vs-file: 1 ===\n"
+                "  docs/README.md: calls `held.md` live; the file marks a claim `! UNKNOWN` (known bad)\n")
+    check("live row on a `! UNKNOWN` head -> that one finding, the UNKNOWN text; live plain file -> none", expected in p.stdout, p.stdout + p.stderr)
+
+
 def repo_root_leg(tmp: Path) -> None:
     """docs/.agent holds its own .git; a cwd inside it must still resolve to the project above, not to the private repo."""
     print("\n_project: the private corpus is not a project root")
@@ -2943,6 +2961,7 @@ def main() -> int:
         docs_show_leg(tmp)
         derived_landing_leg(tmp)
         docs_drift_leak_leg(tmp)
+        docs_drift_index_unknown_leg(tmp)
         repo_root_leg(tmp)
         shared_corpus_leg(tmp)
         docs_readme_leg(tmp)
