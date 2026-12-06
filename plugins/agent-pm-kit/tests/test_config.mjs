@@ -41,37 +41,32 @@ test("session-note PM: no line while every value is default and no account is lo
 }));
 
 test("session-note Worker: cap line for the session's family; a family override keeps default's other sub-keys; off -> no cap line", () => withHome(({ home, run, write }) => {
-  const caps = D["worker.caps_k"].value;
   const lineFor = (model) => ctxOf(run(hook("session-note.mjs"), [], { input: startPayload(home, "startup", { agent_id: "a1", ...(model ? { model } : {}) }) })).split("\n").find((l) => l.startsWith("Context cap"));
   write(`.agent-pm-kit/${SKILL}/config.json`, { "worker.caps_k": { haiku: { impl: 123 } } });
   const line = lineFor("claude-haiku-5-5");
   assert.match(line, /^Context cap, soft \(rules section Worker\) \(this session runs claude-haiku-5-5\): /);
   assert.ok(line.includes(`${D["worker.wrap_up_pct"].value} % of it`), line);
-  assert.ok(line.includes("Implementation: 123k;"), line);
-  assert.ok(line.includes(`tooling or refactor: ${caps.default.tooling}k`), line); // sub-key from default
-  assert.ok(lineFor("claude-opus-5-5").includes(`Implementation: ${caps.default.impl}k;`));
+  assert.ok(line.endsWith("% of it. By brief Kind: mechanical -> one_concept 450k; bounded, unknown, design, plan, review, test -> impl 123k; research -> none; tooling or refactor (your own choice): tooling 200k."), line); // one_concept, tooling from default
+  assert.ok(lineFor("claude-opus-5-5").includes("-> impl 300k;"));
   // no model (startup, resume: the payload has none): every family's row, the worker takes its own; the haiku override shows
   const all = lineFor("");
   assert.ok(all.startsWith("Context cap, soft (rules section Worker) (model not known here: take your family's row): "), all);
   assert.ok(all.includes(`start wrapping up at ${D["worker.wrap_up_pct"].value} % of it. `), all);
-  const dflt = `${caps.default.impl}k / ${caps.default.one_concept}k / ${caps.default.tooling}k`;
-  assert.ok(all.includes(`Implementation / one concept / tooling or refactor: fable ${dflt}; opus ${dflt}; sonnet ${dflt}; haiku 123k / ${caps.default.one_concept}k / ${caps.default.tooling}k; read-only research: none.`), all);
+  assert.ok(all.includes("By brief Kind: mechanical -> one_concept; bounded, unknown, design, plan, review, test -> impl; research -> none; tooling or refactor (your own choice): tooling. "), all);
+  assert.ok(all.endsWith("one_concept / impl / tooling: fable 450k / 300k / 200k; opus 450k / 300k / 200k; sonnet 450k / 300k / 200k; haiku 450k / 123k / 200k."), all);
   write(`.agent-pm-kit/${SKILL}/config.json`, { "worker.caps_k": { haiku: "off" } });
   assert.equal(lineFor("claude-haiku-5-5"), undefined); // note only: no cap line
   assert.ok(lineFor("claude-opus-5-5").startsWith("Context cap"));
-  assert.ok(lineFor("").includes("; haiku off; read-only research: none."), lineFor(""));
+  assert.ok(lineFor("").endsWith("; haiku off."), lineFor(""));
   write(`.agent-pm-kit/${SKILL}/config.json`, { "worker.caps_k": { fable: "off", opus: "off", sonnet: "off", haiku: "off" } });
   assert.equal(lineFor(""), undefined); // every family off: no cap line
 }));
 
 test("session-note caps by runtime: a native role agent (SubagentStart) shows the haiku:native row, a delegated session the haiku row", () => withHome(({ home, run }) => {
-  const caps = D["worker.caps_k"].value;
   const sub = ctxOf(run(hook("session-note.mjs"), [], { input: { session_id: "s", cwd: home, hook_event_name: "SubagentStart", agent_id: "a1", agent_type: "agent-pm-kit:implementer" } }));
-  const rest = `${caps.default.one_concept}k / ${caps.default.tooling}k`;
-  assert.ok(sub.includes(`; haiku 150k / ${rest};`), sub);
-  assert.ok(sub.includes(`opus ${caps.default.impl}k / ${rest};`), sub);
+  assert.ok(sub.includes("one_concept / impl / tooling: fable 450k / 300k / 200k; opus 450k / 300k / 200k; sonnet 450k / 300k / 200k; haiku 450k / 150k / 200k."), sub);
   const del = ctxOf(run(hook("session-note.mjs"), [], { input: startPayload(home, "startup", { model: "claude-haiku-5-5" }), extraEnv: { T3CODE_THREAD_ID: "thread:delegated-task:x" } }));
-  assert.ok(del.includes("Implementation: 200k;"), del);
+  assert.ok(del.includes("-> impl 200k;"), del);
 }));
 
 test("policyOf: a live override keeps its end; a passed, equal or non-number end reads pace; no end is permanent", () => {

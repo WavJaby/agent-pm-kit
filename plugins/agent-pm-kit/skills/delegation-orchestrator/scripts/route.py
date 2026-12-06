@@ -26,7 +26,7 @@ Config (tools/config.py): route.pin {kind: 'model effort[@harness]' | off} -> BE
   route.forbid {name: {model?, harness?, kind?} | off} -> gate; route.separate {family: burn | pace | off} -> separate(); route.seed_weight_n -> pseudo-count of the backfill seeds per cell.
 Data: route_model.SEEDS (backfill) + the log's closed attempts; benchmark prior via bench_lib.load (data/benchmarks.json + <state>/routing/benchmarks.local.json). A kind no source proxies prints 'no prior for kind X'.
 
-Reads: <state>/routing/log.jsonl, <state>/usage-log.jsonl, accounts.json, the benchmark files, delegation-orchestrator config (route.*, pace.stale_min); audit also reads Claude transcripts (route_log)
+Reads: <state>/routing/log.jsonl, <state>/usage-log.jsonl, accounts.json, the benchmark files, delegation-orchestrator config (route.*); audit also reads Claude transcripts (route_log)
 Writes: <state>/routing/log.jsonl (record)
 Default: read-only
 """
@@ -54,13 +54,13 @@ def budget_order(b):
     return (b["gate"] is not None, 1.0 if b["price"] is None else b["price"], 0.0 if b["ahead"] is None else b["ahead"])
 
 
-def budgets(cfg, now, state=None):
+def budgets(now, state=None):
     """-> {harness: [{budget, group, price, gate, mode, policy, ahead}] in budget_order} from quota_status.statuses (every platform, <state>/usage-log.jsonl).
-    Stale = older than max(pace.stale_min, the platform's cadence rule)."""
+    Stale = quota_status.stale_default: the platform's cadence rule."""
     import quota_status as qs
     out = {}
     for h, p in PLATFORM_OF.items():
-        sts = qs.statuses(p, now, max(cfg["pace.stale_min"], qs.stale_default(p)), log=os.path.join(state or _paths.state_root(), "usage-log.jsonl"))
+        sts = qs.statuses(p, now, log=os.path.join(state or _paths.state_root(), "usage-log.jsonl"))
         out[h] = sorted(({"budget": rl.budget_id(x["acct"]), "group": x["acct"], "price": x["price"], "gate": x["gate"], "mode": x["mode"], "policy": x["policy"], "ahead": x["ahead"]}
                          for x in sts), key=budget_order)
     return out
@@ -162,7 +162,7 @@ def run_rank(a):
     doc, _lp = bench_lib.load(a.state)
     view = rm.bench_view(doc)
     pin = parse_pin(cfg["route.pin"].get(a.kind, "off"))
-    buds = budgets(cfg, time.time(), a.state)
+    buds = budgets(time.time(), a.state)
     cands, prices, blocked = candidates(a, doc, obs, buds, pin)
     cands, apart = separate(cands, buds, cfg)
     if not cands:

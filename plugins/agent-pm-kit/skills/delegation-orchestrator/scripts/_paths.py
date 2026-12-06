@@ -123,6 +123,11 @@ def antigravity_on():
     return read_json(os.path.join(state_root(), "setup.json")).get("antigravity") is True
 
 
+def codex_on():
+    """True when the codex CLI is found (tools.json or PATH): the codex sampler runs only then, so a Claude-only host gets no rc 1 every 5 min."""
+    return tool("codex") is not None
+
+
 CREATE_NO_WINDOW = 0x08000000  # Windows: a node child of a console-less sampler would open a window
 
 

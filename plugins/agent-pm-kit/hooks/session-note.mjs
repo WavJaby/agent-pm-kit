@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { moduleOn } from "../lib/modules.mjs";
 import { NAME, claudeDir, hookErrorLog } from "../lib/paths.mjs";
 import { workerRules } from "../lib/rules.mjs";
+import { CAP_ROWS } from "../lib/worker-caps.mjs";
 import { PM, WORKER, addContext, isDirectRun, readPayload, replyIsRead, role, sticky } from "./sticky.mjs";
 
 const NOTE = {
@@ -49,24 +50,25 @@ export function agentNote(cwd, root = ROOT) {
   return [head, project, caps, intakeLine(root), "Worker rules (rules/worker.md + the rule modules that bind workers):", workerRules(root, (n) => moduleOn(n))].filter(Boolean).join("\n");
 }
 
-/** Worker context caps, one line (worker.caps_k via forFamily, worker.wrap_up_pct). model = SessionStart payload model; a known family gets its own row. runtime "native" = a native Agent role agent (its `<family>:native` entries).
- *  No model (startup, resume: the payload has none) or an unknown one: every family's row, the worker takes its own. "" when the caps are off (for the family, or for every family). */
+/** Worker context caps, one line (worker.caps_k via forFamily, worker.wrap_up_pct): the brief Kind -> sub-key rows of lib/worker-caps.mjs CAP_ROWS, + tooling (no Kind: the worker's own choice). model = SessionStart payload model; a known family gets its values inline. runtime "native" = a native Agent role agent (its `<family>:native` entries).
+ *  No model (startup, resume: the payload has none) or an unknown one: the rows by sub-key, then every family's values; the worker takes its own. "" when the caps are off (for the family, or for every family). */
 export function capLine(model, runtime) {
   const c = effective("delegation-orchestrator");
   const pct = `start wrapping up at ${c["worker.wrap_up_pct"]} % of it`;
   const capOf = (caps, sub) => (typeof caps[sub] === "number" ? `${caps[sub]}k` : "unset");
+  const subs = [...CAP_ROWS.map(([sub]) => sub).filter(Boolean), "tooling"];
+  const kinds = (val) => [...CAP_ROWS.map(([sub, ks]) => `${ks.join(", ")} -> ${sub ? `${sub}${val(sub)}` : "none"}`), `tooling or refactor (your own choice): tooling${val("tooling")}`].join("; ");
   const fam = family(model);
   if (fam) {
     const caps = forFamily(c["worker.caps_k"], fam, runtime);
     if (!caps) return "";
-    return `Context cap, soft (rules section Worker) (this session runs ${model}): ${pct}. Implementation: ${capOf(caps, "impl")}; ` +
-      `one concept replaced across many files: ${capOf(caps, "one_concept")}; tooling or refactor: ${capOf(caps, "tooling")}; read-only research: none.`;
+    return `Context cap, soft (rules section Worker) (this session runs ${model}): ${pct}. By brief Kind: ${kinds((sub) => ` ${capOf(caps, sub)}`)}.`;
   }
   const rows = FAMILIES.map((f) => [f, forFamily(c["worker.caps_k"], f, runtime)]);
   if (rows.every(([, caps]) => !caps)) return "";
-  const row = (caps) => (caps ? ["impl", "one_concept", "tooling"].map((sub) => capOf(caps, sub)).join(" / ") : "off");
-  return `Context cap, soft (rules section Worker) (model not known here: take your family's row): ${pct}. ` +
-    `Implementation / one concept / tooling or refactor: ${rows.map(([f, caps]) => `${f} ${row(caps)}`).join("; ")}; read-only research: none.`;
+  const row = (caps) => (caps ? subs.map((sub) => capOf(caps, sub)).join(" / ") : "off");
+  return `Context cap, soft (rules section Worker) (model not known here: take your family's row): ${pct}. By brief Kind: ${kinds(() => "")}. ` +
+    `${subs.join(" / ")}: ${rows.map(([f, caps]) => `${f} ${row(caps)}`).join("; ")}.`;
 }
 
 /** Worker intake command for this install: uv runs it (plain python lacks the tree-sitter grammars). Forward slashes: one string for PowerShell and Git Bash. */

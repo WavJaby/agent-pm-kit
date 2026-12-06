@@ -21,7 +21,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import quota_lib as q
 
 MIN_DOLLARS = 3.0  # below this an integer-% step dominates the ratio
-STOP5 = 90  # orchestrator skill section 2: the 5 h Stop row starts at used5 >= 90
+STOP5 = 100  # SKILL.md §2 Stop row: used5 = 100, no margin below it
 
 
 def series(since, window, min_dollars=MIN_DOLLARS, platform=q.DEFAULT_PLATFORM, unpriced=None):

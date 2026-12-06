@@ -329,10 +329,12 @@ def status(kind, jobs, prefix):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("mode", choices=["install", "uninstall", "status", "render"])
-    ap.add_argument("--job", action="append", choices=list(JOBS), help="job to act on (repeatable); default: all")
+    ap.add_argument("--job", action="append", choices=list(JOBS), help="job to act on (repeatable); install needs it (one job per offer), other modes default to all")
     ap.add_argument("--prefix", default=NAME, help=f"task name / label prefix (default {NAME}); tests use their own so a real install is never touched")
     ap.add_argument("--os", choices=["windows", "darwin", "linux", "cron"], help="render only: target OS (default this host)")
     a = ap.parse_args()
+    if a.mode == "install" and not a.job:  # each job is offered on its own (setup SKILL step 7): a bare install would add one nobody agreed to
+        ap.error("install needs --job sample or --job keepalive: one per command")
     jobs, kind = a.job or list(JOBS), os_kind()
     if a.mode == "render":
         ctx = ctx_for({t: shutil.which(t) or t for t in ("node", "uv", "claude")})

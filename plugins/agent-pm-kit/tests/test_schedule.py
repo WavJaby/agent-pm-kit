@@ -52,6 +52,22 @@ class Render(unittest.TestCase):
         self.assertIn('"/home/runner/a \\"b\\" 50%%/launch.mjs"', schedule.render("linux", "sample", ctx)["agent-pm-kit-sample.service"])
 
 
+class InstallNeedsJob(unittest.TestCase):
+    def test_bare_install_exits_2_and_installs_nothing(self):
+        err = io.StringIO()
+        with mock.patch("sys.argv", ["schedule.py", "install"]), mock.patch.object(schedule, "install") as inst, contextlib.redirect_stderr(err):
+            with self.assertRaises(SystemExit) as cm:
+                schedule.main()
+        self.assertEqual(cm.exception.code, 2)
+        inst.assert_not_called()
+        self.assertIn("install needs --job sample or --job keepalive: one per command", err.getvalue())
+
+    def test_install_with_job_reaches_install(self):
+        with mock.patch("sys.argv", ["schedule.py", "install", "--job", "sample"]), mock.patch.object(schedule, "install", return_value=0) as inst:
+            self.assertEqual(schedule.main(), 0)
+        self.assertEqual(inst.call_args.args[1], ["sample"])
+
+
 class NoSystemd(unittest.TestCase):
     def test_linux_without_systemd_prints_cron_and_fails(self):
         with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"HOME": home, "USERPROFILE": home}):

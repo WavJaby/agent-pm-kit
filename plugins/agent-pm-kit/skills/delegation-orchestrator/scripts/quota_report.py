@@ -2354,7 +2354,7 @@ def main():
         return
     set_lang(_paths.reply_language() if a.lang is None else a.lang)
     if not os.path.isfile(_paths.LOG):
-        raise SystemExit(f"quota_report: no usage log at {_paths.LOG}: the sampler has not run yet (tools/schedule.py install starts it)")
+        raise SystemExit(f"quota_report: no usage log at {_paths.LOG}: the sampler has not run yet (tools/schedule.py install --job sample starts it)")
     q.configure(rebuild=a.no_cache)
     if a.ledger is None:
         led = dc.ledger_of(os.getcwd())

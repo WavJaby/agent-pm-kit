@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { diff, line, summarize, wrapNote } from "../hooks/pace.mjs";
+import { capSub } from "../lib/worker-caps.mjs";
 import { SID, hook, withHome } from "./harness.mjs";
 
 // context_usage.py --state parent line (its format: parent <sid> ctx <N>K (written <age> ago) band: <rule>) and quota_status.py account lines (<acct key, 12 hex, or ?> [optional [name, t3_provider] label] <mode> ... used5 N used7 N; indented "forecast <5h|7d> <state>: <text>" line).
@@ -74,14 +75,14 @@ test("line: silent when every applied mode is Normal / keep, no reading is stale
 });
 
 test("line: each action case in words -- band rule, Stop, stale, Savings with ahead and ratio", () => {
-  assert.equal(line({ stale_min: 7, ...summarize(CTX, QUOTA) }), [
+  assert.equal(line(summarize(CTX, QUOTA)), [
     "pace: action needed",
     "- ctx 45K, band: under 50 % (fixture rule)",
-    `- 4567cd Stop 5h 100% 7d 80%: ${STOP}; reading older than 7 min: check the usage-sample task before pacing on it`,
+    `- 4567cd Stop 5h 100% 7d 80%: ${STOP}; quota reading STALE: check the usage-sample task before pacing on it`,
   ].join("\n"));
   const sav = "aaaa00000006 Savings (ratio 1.50 > 1.3) plan max policy pace: used5 3 used7 40 linear 30.0 ahead +10.0; rate 1.00 need 0.67 %/h ratio 1.50; 7d reset in 90.0 h; rate5 1.00 need5 2.00 %/h ratio5 0.50; 5h reset in 2.0 h";
   assert.equal(line(summarize(QUIET_CTX, [sav, `  ${RUNS_OUT[1]}`].join("\n"))), "pace: action needed\n- aaaa00000006 Savings 5h 3% 7d 40% (7d: runs out 1.5 h before the reset): fewer workers here (ahead +10.0, ratio 1.50)");
-  assert.equal(line(summarize(QUIET_CTX, QUOTA.split("\n")[0] + " STALE")).split("\n")[1], "- 0123ab Normal 5h 12% 7d 34%: reading older than pace.stale_min min: check the usage-sample task before pacing on it");
+  assert.equal(line(summarize(QUIET_CTX, QUOTA.split("\n")[0] + " STALE")).split("\n")[1], "- 0123ab Normal 5h 12% 7d 34%: quota reading STALE: check the usage-sample task before pacing on it");
 });
 
 test("summarize + line: any mode word quota_status prints (Hold5h, a policy-applied Sprint, keep) and a 5h forecast that runs out", () => {
@@ -149,12 +150,12 @@ test("diff: a burn set again after an early 7d-reset end is announced when that 
 test("diff: no change -> none; band, mode, forecast flip and a newly stale reading each name their transition", () => {
   const fresh = summarize(CTX, QUOTA.replace(" STALE", ""));
   assert.deepEqual(diff(fresh, summarize(CTX, QUOTA.replace(" STALE", ""))), []);
-  const cur = { stale_min: 7, ...summarize(CTX.replace("under 50 % (fixture rule)", "over 80 % (fixture rule)"), QUOTA.replace(RUNS_OUT[0], RUNS_OUT[1]).replace("Normal", "Savings")) }; // stale_min: the pace.stale_min value of that measure
+  const cur = summarize(CTX.replace("under 50 % (fixture rule)", "over 80 % (fixture rule)"), QUOTA.replace(RUNS_OUT[0], RUNS_OUT[1]).replace("Normal", "Savings"));
   assert.deepEqual(diff(fresh, cur), [
     "CHANGE context band -> over 80 % (fixture rule)",
     "CHANGE 0123ab mode Normal -> Savings: apply skill agent-pm-kit:delegation-orchestrator §2 row Savings to new workers on this account",
     "CHANGE 0123ab 7d forecast: runs out 1.5 h before the reset",
-    "CHANGE 4567cd quota reading older than 7 min: check the usage-sample task before pacing on it",
+    "CHANGE 4567cd quota reading STALE: check the usage-sample task before pacing on it",
   ]);
 });
 
@@ -242,11 +243,11 @@ test("wrapNote: silent below pct; WRAP once at pct of the cap; CAP once at the c
   assert.deepEqual(wrapNote(104_999, 150, 70, "claude-haiku-5-5", 0), { said: 0, text: "" });
   const w = wrapNote(105_000, 150, 70, "claude-haiku-5-5", 0);
   assert.equal(w.said, 1);
-  assert.match(w.text, /^Context 105K, past 70 % of your 150K soft cap \(claude-haiku-5-5, implementation cap; .*\): start wrapping up/);
+  assert.match(w.text, /^Context 105K, past 70 % of your 150K impl soft cap \(claude-haiku-5-5\): start wrapping up/);
   assert.deepEqual(wrapNote(140_000, 150, 70, "claude-haiku-5-5", 1), { said: 1, text: "" });
   const c = wrapNote(150_000, 150, 70, "claude-haiku-5-5", 1);
   assert.equal(c.said, 2);
-  assert.match(c.text, /^Context 150K reached your 150K soft cap .*At the cap \(rules section Worker\): commit, write the state note \(done \/ next \/ traps\) at the path the brief names, then stop, or hand back `need <K>K: <reason>` \(K = total context to finish; id \?\) for the PM to extend or decline; never extend yourself; do not run the definition of done\.$/);
+  assert.match(c.text, /^Context 150K reached your 150K impl soft cap \(claude-haiku-5-5\)\. At the cap \(rules section Worker\): commit, write the state note \(done \/ next \/ traps\) at the path the brief names, then stop, or hand back `need <K>K: <reason>` \(K = total context to finish; id \?\) for the PM to extend or decline; never extend yourself; do not run the definition of done\.$/);
   assert.deepEqual(wrapNote(400_000, 150, 70, "m", 2), { said: 2, text: "" });
   assert.equal(wrapNote(400_000, 150, 70, "m", 0).said, 2);
   assert.deepEqual(wrapNote(400_000, undefined, 70, "m", 0), { said: 0, text: "" });
@@ -261,7 +262,7 @@ test("wrapNote, extension K: quiet below K (no WRAP), CAP from K naming the gran
 });
 
 const usage = (tokens, extra = {}) => JSON.stringify({ type: "assistant", ...extra, message: { model: "claude-haiku-5-5", stop_reason: "tool_use", usage: { input_tokens: 1000, cache_read_input_tokens: tokens - 1000, cache_creation_input_tokens: 0 } } });
-const brief = (role) => JSON.stringify({ type: "user", message: { content: `Act as the implementation sub-agent for this task.\n\nRole: ${role}\nTask: t` } });
+const brief = (role, kind) => JSON.stringify({ type: "user", message: { content: `Act as the implementation sub-agent for this task.\n\nRole: ${role}\nTask: t${kind ? `\nKind: ${kind}` : ""}` } });
 const wrapCtx = (r) => (r.out ? JSON.parse(r.out).hookSpecificOutput.additionalContext : "");
 
 test("pace hook, worker: a native pm-kit agent reads its own transcript against haiku:native 150K; once per check interval; other subagents and researchers get nothing", () => withHome(({ home, state, run, write }) => {
@@ -270,7 +271,7 @@ test("pace hook, worker: a native pm-kit agent reads its own transcript against 
   const input = { session_id: SID, cwd: home, transcript_path: path.join(home, "p", "t.jsonl"), hook_event_name: "PostToolUse", agent_id: "a1", agent_type: "agent-pm-kit:implementer" };
   const r = run(hook("pace.mjs"), ["tool"], { input });
   assert.equal(r.rc, 0, r.err);
-  assert.match(wrapCtx(r), /^\[automatic sticky note · hook:pace · for the Worker · not a message from the Manager\]\nContext 160K reached your 150K soft cap \(claude-haiku-5-5, /);
+  assert.match(wrapCtx(r), /^\[automatic sticky note · hook:pace · for the Worker · not a message from the Manager\]\nContext 160K reached your 150K impl soft cap \(claude-haiku-5-5\)\. /);
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(state, "cache", "pace", `worker-${SID}.a1.json`), "utf8")).said, 2);
   assert.equal(run(hook("pace.mjs"), ["tool"], { input }).out, ""); // inside pace.check_s
   for (const agent_type of ["Explore", "agent-pm-kit:researcher"]) {
@@ -289,7 +290,7 @@ test("pace hook, worker: the PM's extension of the agent id silences it below K 
   const own = write("p/t/subagents/agent-a1.jsonl", usage(160_000, { isSidechain: true, agentId: "a1" }) + "\n");
   const input = { session_id: SID, cwd: home, transcript_path: path.join(home, "p", "t.jsonl"), hook_event_name: "PostToolUse", agent_id: "a1", agent_type: "agent-pm-kit:implementer" };
   const pace = path.join(state, "cache", "pace", `worker-${SID}.a1.json`);
-  assert.match(wrapCtx(run(hook("pace.mjs"), ["tool"], { input })), /reached your 150K soft cap .*; id a1\)/);
+  assert.match(wrapCtx(run(hook("pace.mjs"), ["tool"], { input })), /reached your 150K impl soft cap .*; id a1\)/);
   write(".agent-pm-kit/context-extend.json", JSON.stringify({ a1: { k: 200, set: new Date(Date.now() - 1000).toISOString() } }));
   const again = () => { fs.writeFileSync(pace, JSON.stringify({ ...JSON.parse(fs.readFileSync(pace, "utf8")), t: 0 })); return wrapCtx(run(hook("pace.mjs"), ["tool"], { input })); }; // t 0: past pace.check_s
   assert.equal(again(), ""); // 160K < 200K
@@ -308,10 +309,29 @@ test("pace hook, worker: a delegated session reads its own transcript against th
   const input = { session_id: SID, cwd: home, transcript_path: t, hook_event_name: "PostToolUse" };
   const r = run(hook("pace.mjs"), ["tool"], { input, extraEnv: { T3CODE_THREAD_ID: "thread:delegated-task:x" } });
   assert.equal(r.rc, 0, r.err);
-  assert.match(wrapCtx(r), /\nContext 150K, past 70 % of your 200K soft cap \(claude-haiku-5-5, .*\): start wrapping up/);
+  assert.match(wrapCtx(r), /\nContext 150K, past 70 % of your 200K impl soft cap \(claude-haiku-5-5\): start wrapping up/);
   const res = write("p/r.jsonl", [brief("researcher"), usage(500_000)].join("\n") + "\n");
   assert.equal(run(hook("pace.mjs"), ["tool"], { input: { ...input, session_id: SID.replace(/.$/, "1"), transcript_path: res } }).out, "");
   const pm = write("p/pm.jsonl", [JSON.stringify({ type: "user", message: { content: "hello" } }), usage(500_000)].join("\n") + "\n");
   assert.equal(run(hook("pace.mjs"), ["tool"], { input: { ...input, session_id: SID.replace(/.$/, "2"), transcript_path: pm } }).out, "");
   assert.equal(fs.existsSync(path.join(state, "cache", "pace", `worker-${SID.replace(/.$/, "2")}.json`)), false);
+  // brief Kind picks the cap row: mechanical -> one_concept (haiku has no own entry -> default 450K), research -> silent
+  const mech = write("p/m.jsonl", [brief("implementer", "mechanical"), usage(315_000)].join("\n") + "\n");
+  assert.match(wrapCtx(run(hook("pace.mjs"), ["tool"], { input: { ...input, session_id: SID.replace(/.$/, "3"), transcript_path: mech } })), /\nContext 315K, past 70 % of your 450K one_concept soft cap \(claude-haiku-5-5\): start wrapping up/);
+  const rk = write("p/k.jsonl", [brief("implementer", "research"), usage(500_000)].join("\n") + "\n");
+  assert.equal(run(hook("pace.mjs"), ["tool"], { input: { ...input, session_id: SID.replace(/.$/, "4"), transcript_path: rk } }).out, "");
 }));
+
+test("capSub: brief Kind -> worker.caps_k sub-key (lib/worker-caps.mjs)", () => {
+  assert.equal(capSub("mechanical"), "one_concept");
+  for (const k of ["bounded", "unknown", "design", "plan", "review", "test"]) assert.equal(capSub(k), "impl");
+  assert.equal(capSub("research"), null);
+  assert.equal(capSub(null), "impl"); // no Kind line
+  assert.equal(capSub("tooling"), "impl"); // tooling is no Kind: the worker picks that row itself
+});
+
+test("wrapNote names the sub-key its cap came from", () => {
+  const w = wrapNote(315_000, 450, 70, "claude-opus-5-5", 0, null, "?", "one_concept");
+  assert.equal(w.said, 1);
+  assert.match(w.text, /^Context 315K, past 70 % of your 450K one_concept soft cap \(claude-opus-5-5\): start wrapping up/);
+});
