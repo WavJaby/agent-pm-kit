@@ -4,7 +4,7 @@
 // pre-compact (PreCompact): guidance text for the compaction summary (thread only; state is re-derived after it).
 // Manager-request gate, projects with a ledger `adopt` row only (otherwise no output, no block):
 // stop (Stop): blocks every Stop while a manager message since the `adopt` point has no ledger `msg` row (sticky.managerMessages minus recorded keys); `stop_hook_active` is ignored on purpose: no escape, a manager interrupt ends a loop (P0b Items 7-9).
-// prompt (UserPromptSubmit): injects the current message's key as additionalContext, found by the same managerMessages the Stop gate uses (sticky.promptMessage), so the PM can record in the same turn. No record yet / not a manager message -> no hint; Stop blocks once.
+// prompt (UserPromptSubmit): injects the current message's key as additionalContext, found by the same managerMessages the Stop gate uses (sticky.promptMessage), so the PM can record in the same turn. A typed prompt is keyed by its promptId = payload prompt_id, so its hint needs no written record; an unwritten steer / not a manager message -> no hint, Stop blocks once.
 // pending <transcript> (CLI): the unrecorded keys, one per line, for `docs_state.py show --clean --messages <keys>` (the PM's clean-point check, no hook payload). Run from inside the project.
 // Failure policy: any error in a hook mode -> exit 0, logged (lib/hook-errors.mjs): the gate fails open, visibly; a compaction is never blocked.
 // Usage: node project-state.mjs session-start|pre-compact|stop|prompt < hook-payload.json ; node project-state.mjs pending <transcript.jsonl>

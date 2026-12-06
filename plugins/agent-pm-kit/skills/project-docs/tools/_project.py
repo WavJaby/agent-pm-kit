@@ -845,7 +845,7 @@ SUPERSEDED_MARK = re.compile(r"\*\*\s*SUPERSEDED\b|\*\*Superseded\b|>\s*\*\*Supe
 UNKNOWN_MARK = re.compile(r"!\s+UNKNOWN\b")  # `! UNKNOWN <date> -- <why>`: the claim is known bad
 
 
-# Manager requests (docs_state.py rec): a request id is `req:<n>`, project-wide sequence; a message key is `<session id first 8>.<record id first 8 hex>` (hooks/sticky.mjs `messageKey`; the key is also the locator of the original message, so a request carries no `src`).
+# Manager requests (docs_state.py rec): a request id is `req:<n>`, project-wide sequence; a message key is `<session id first 8>.<message id first 8 hex>` (hooks/sticky.mjs `managerMessages`: typed prompt promptId, option answer record uuid, steer source_uuid; the key is also the locator of the original message, so a request carries no `src`).
 REQ_ID = re.compile(r"(?<![A-Za-z0-9_])req:(\d+)(?![A-Za-z0-9_])")  # searched per line; group 1 = n. Callers blank fenced blocks (`prose(text, spans=False)`), where `req:41` is an example; an inline code span counts (docs write ids in backticks)
 MSG_KEY = re.compile(r"[0-9A-Za-z-]{8}\.[0-9a-f]{8}")  # fullmatch; = sticky.mjs MESSAGE_KEY (tests/test_parity.py)
 

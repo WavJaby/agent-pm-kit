@@ -3,7 +3,7 @@
 
 One row per ledger `dispatch` row. Phases (each = tokens of every response in the span, all token types, deduped as quota_lib.load_usage does, + its list-price $):
   A  PM lookup: the PM transcript's main-thread responses from the dispatch's anchor to the dispatch tool_use (inclusive).
-     Anchor = the PM transcript record of the newest ledger `msg` row (a recorded manager message, key <session 8>.<record uuid 8>) of the same session at or before the tool_use.
+     Anchor = the PM transcript record of the newest ledger `msg` row (a recorded manager message, key <session 8>.<id 8>: a typed prompt's promptId, an option answer's record uuid, a steer's source_uuid) of the same session at or before the tool_use.
      Limit: one PM turn serving several requests cannot be split; dispatches with the same anchor each carry the whole span (`shared` = how many others share it): sums over A double count, medians do not.
      No msg row before the tool_use (messages recorded before ledger msg rows existed, or not recorded yet) -> A unknown.
   B  brief: chars of the tool_use's brief (delegate_task `task`, Agent `prompt`); tokens = chars / CHARS_PER_TOKEN (estimate, no tokenizer).
@@ -44,7 +44,7 @@ STATE_NOTE_RE = re.compile(r"state note\W{0,3}\s*`?([^\s`(),;]*[\\/.][^\s`(),;]+
 # brief chars per token: median 2.82 over 23 workers' turn-1 content (system + tool schemas + CLAUDE.md + brief chars / measured turn-1 prompt tokens), Opus 2.81, Haiku 2.83; no offline tokenizer
 CHARS_PER_TOKEN = 2.8
 PHASES = ("A", "C1", "C2", "D")
-UUID8_RE = re.compile(r'"uuid":"([0-9a-f]{8})')
+UUID8_RE = re.compile(r'"(?:uuid|promptId)":"([0-9a-f]{8})')
 
 
 def _records(path, keep):
@@ -78,19 +78,18 @@ def _epoch(ts):
 
 def pm_scan(path, ids, keys):
     """One pass over a PM transcript -> ({ledger id: (tool_use epoch, tool name, brief)}, {msg key uuid8: epoch}).
-    ids = dispatch ids to find (a tool_result naming the id joins its tool_use); keys = uuid8 of the session's msg rows (user record uuid, a steer's source_uuid)."""
+    ids = dispatch ids to find (a tool_result naming the id joins its tool_use); keys = id8 of the session's msg rows (typed prompt promptId -> its turn's first record, option answer record uuid, steer source_uuid)."""
     uses, owner, stamps = {}, {}, {}
     want = set(keys)
     names = [f'"name":"{n}"' for n in DISPATCH_TOOLS]
 
     def keep(line):
-        m = UUID8_RE.search(line)
-        return bool(m and m.group(1) in want) or '"source_uuid"' in line or any(n in line for n in names) or any(i in line for i in ids)
+        return any(m in want for m in UUID8_RE.findall(line)) or '"source_uuid"' in line or any(n in line for n in names) or any(i in line for i in ids)
     for o, line in _records(path, keep):
         t = _epoch(o.get("timestamp"))
         if o.get("isSidechain") or t is None:
             continue
-        for u in (o.get("uuid"), (o.get("attachment") or {}).get("source_uuid")):
+        for u in (o.get("uuid"), o.get("promptId"), (o.get("attachment") or {}).get("source_uuid")):
             if isinstance(u, str) and u[:8] in want:
                 stamps.setdefault(u[:8], t)
         for b in _blocks(o):

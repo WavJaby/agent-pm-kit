@@ -176,7 +176,7 @@ function notManager(o, text, answer) {
 
 /**
  * Manager messages of a transcript in order, with timestamp >= sinceTs (ISO string; undefined = all): [{key, ts, text, raw, promptId?, steer}]. A message = a typed prompt, a steer, or an answer to the PM's AskUserQuestion options (answerText).
- * key = session (transcript file name, = the hook's session_id) first 8 + the record id first 8: the `user` record `uuid` (an option answer's own record, one per answer), a steer attachment's `source_uuid` (it has no promptId and no `user` record follows it).
+ * key = session (transcript file name, = the hook's session_id) first 8 + the message id first 8: a typed prompt's `promptId` (= the UserPromptSubmit payload `prompt_id`, so the hint keys it before its record is written), an option answer's own record `uuid` (it shares the turn's promptId, one per answer), a steer attachment's `source_uuid` (it shares the running turn's promptId and no `user` record follows it).
  * text = what the manager wrote (T3 image boilerplate and an unknown T3 header dropped; an option answer as answerText); raw = the record text as written, trimmed (what the UserPromptSubmit `prompt` holds; an option answer has no prompt: = text). A record without an id cannot be keyed or recorded: skipped.
  */
 export function managerMessages(path, sinceTs) {
@@ -192,7 +192,7 @@ export function managerMessages(path, sinceTs) {
     const written = answer ?? recordText(o);
     if (notManager(o, written, answer)) continue;
     const raw = written.trim();
-    const id = o.type === "user" ? o.uuid : o.attachment.source_uuid;
+    const id = o.type !== "user" ? o.attachment.source_uuid : answer !== undefined ? o.uuid : o.promptId;
     const ts = o.timestamp ?? o.attachment?.timestamp; // the attachment's own record has no timestamp in the early shape (P0 mid-turn-steer): the one nested in it is its enqueue time
     if (typeof id !== "string" || (sinceTs && ts && ts < sinceTs)) continue;
     const text = raw.replace(T3_OTHER_HEADER, "").replace(ATTACH_BOILERPLATE, "").trim();
@@ -201,14 +201,17 @@ export function managerMessages(path, sinceTs) {
   return out;
 }
 
-/** The message a UserPromptSubmit payload {prompt_id, prompt} announces, or undefined: a `user` record of that prompt_id whose text is the prompt, else (a steer shares the running turn's prompt_id) a queued_command attachment with that text; the later of the two in the transcript wins (an equal text sent in an earlier turn is older). Nothing found -> undefined (the Stop gate is the authority). */
+/** The message a UserPromptSubmit payload {prompt_id, prompt} announces, or undefined: a `user` record of that prompt_id whose text is the prompt, else (a steer shares the running turn's prompt_id) a queued_command attachment with that text; the later of the two in the transcript wins (an equal text sent in an earlier turn is older). No record of prompt_id at all -> a new typed prompt whose record is not written yet (UserPromptSubmit runs before the write, P0 live run 2026-12-07): its key from the payload, classified on its text alone. Else nothing found -> undefined (a steer whose attachment is not written: the Stop gate is the authority). */
 export function promptMessage(path, sinceTs, { prompt_id, prompt }) {
   const text = (prompt ?? "").trim();
   const all = managerMessages(path, sinceTs);
   const own = all.findLast((m) => !m.steer && m.promptId === prompt_id && m.raw === text);
   const steer = all.findLast((m) => m.steer && m.raw === text);
   if (own && steer) return all.indexOf(steer) > all.indexOf(own) ? steer : own;
-  return own ?? steer;
+  if (own || steer || typeof prompt_id !== "string") return own ?? steer;
+  for (const o of transcriptRecords(path)) if (o.promptId === prompt_id) return undefined; // the turn runs: a steer, or not a manager message
+  if (notManager({ type: "user", message: { role: "user", content: text } }, text, undefined)) return undefined;
+  return { key: `${basename(path ?? "", ".jsonl").slice(0, 8)}.${prompt_id.slice(0, 8)}`, text: text.replace(T3_OTHER_HEADER, "").replace(ATTACH_BOILERPLATE, "").trim(), raw: text, promptId: prompt_id, steer: false };
 }
 
 /** First prompt of a transcript, read in chunks up to the first hit (pasted or meta records can push it past any fixed head). */
