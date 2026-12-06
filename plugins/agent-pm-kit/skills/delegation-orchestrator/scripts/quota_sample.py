@@ -26,7 +26,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PLATFORMS = {
     "claude": dict(cadence_s=60, timeout_s=50, basis="per-minute readings to fit quota use against token counts; 50 s = 40 s poll bound (accounts run in parallel) + start-up",
                    argv=lambda log: [sys.executable, "-I", os.path.join(HERE, "usage_refresh.py"), "--force", "--log-every", "50", "--all-accounts"] + (["--log", log] if log else [])),
-    "codex": dict(cadence_s=300, timeout_s=30, basis="active account/rateLimits/read via codex app-server (no model call); 300 s = waybar-quota POLL_SECS (Claude's usage endpoint 429s below ~5 min; Codex's limit unknown); 30 s = 20 s exchange bound + start-up",
+    "codex": dict(cadence_s=300, timeout_s=30, enabled=_paths.codex_on, basis="active account/rateLimits/read via codex app-server (no model call); 300 s = waybar-quota POLL_SECS (its 429 note is for Claude's endpoint below ~5 min; the claude entry above polls every 60 s and succeeds, 60 rows/h per account); Codex's limit unknown; 30 s = 20 s exchange bound + start-up",
                   argv=lambda log: [sys.executable, "-I", os.path.join(HERE, "quota_codex_sample.py"), "--write"] + (["--log", log] if log else [])),
     "antigravity": dict(cadence_s=300, timeout_s=50, enabled=_paths.antigravity_on,
                         basis="official agy `/usage` (slash command, 0 tokens, ~2 s); opt-in (setup.json antigravity). 300 s: windows are 5 h / weekly -> 60 readings per 5 h window suffice for the forecast fit, a fifth of the agy spawns of 60 s; cost: a reset or jump shows up to 5 min late. 50 s = the sampler's 40 s backstop + start-up",

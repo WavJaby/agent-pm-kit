@@ -204,6 +204,8 @@ def main():
         print(json.dumps([{k: v for k, v in s.items() if k != "fc"} for s in sts], indent=1))
     else:
         print_text(sts, now)
+    if not sts and not os.path.exists(q.LOG):  # no sampler has written the log; stderr only (pace reads stdout)
+        print(f"no usage log at {q.LOG}: the usage-sample job has not written one; set it up (setup SKILL step 7)", file=sys.stderr)
     return 0 if sts else 1
 
 
