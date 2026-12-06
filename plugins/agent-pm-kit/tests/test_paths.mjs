@@ -2,6 +2,7 @@
 // One project key (lib/paths.mjs): projectRoot = nearest docs/.agent inside the nearest git repo, else that repo; with no repo, nearest docs/.agent, else nearest pyproject.toml. migrationProject = projectRoot, cwd when none.
 // The private corpus (docs/.agent, its own .git) never counts as a root, nor does anything at or below it.
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -104,4 +105,22 @@ test("findRoot: nearest dir holding any marker; null when none; a candidate at o
   assert.equal(paths.findRoot(p("docs/.agent"), ["x.marker"]), null);
   touch("docs/.agent/papers/x/x.marker");
   assert.equal(paths.findRoot(p("docs/.agent/papers/x"), ["x.marker"]), null);
+}));
+
+// P2b: the corpus belongs to the repo, not the checkout. A real `git worktree add`: from the worktree (any subdir) projectRoot is the main checkout's;
+// the worktree's own docs/.agent is never read. Fails before P2b: projectRoot(wt/src) was wt (its .git file marked the root).
+test("linked worktree (real git): projectRoot = the main checkout, from any subdir; a worktree's own docs/.agent is skipped", () => tree(({ p, mk }) => {
+  const git = (cwd, ...args) => { const r = spawnSync("git", ["-C", cwd, "-c", "user.email=t@example.com", "-c", "user.name=t", ...args], { encoding: "utf8" }); assert.equal(r.status, 0, r.stderr); };
+  mk("main");
+  git(p("main"), "init", "-q");
+  git(p("main"), "commit", "-q", "--allow-empty", "-m", "init");
+  git(p("main"), "worktree", "add", "-q", p("wt"), "-b", "wt");
+  mk("main/docs/.agent/plan");
+  mk("wt/src/deep");
+  const same = (a, b) => assert.equal(paths.canonPath(a).toLowerCase(), paths.canonPath(b).toLowerCase()); // git may respell the drive or case of the temp path
+  same(paths.mainCheckout(p("wt")), p("main"));
+  assert.equal(paths.mainCheckout(p("main")), p("main"));
+  for (const cwd of [p("wt"), p("wt/src/deep")]) same(paths.projectRoot(cwd), p("main"));
+  mk("wt/docs/.agent");
+  same(paths.projectRoot(p("wt/src")), p("main"));
 }));

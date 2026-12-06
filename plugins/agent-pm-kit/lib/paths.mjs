@@ -63,10 +63,24 @@ export function findRoot(cwd, markers, bound = null) {
 
 // One key for every tool, [corpus, repo, project] = ROOT_MARKERS. The nearest .git that is not the corpus's own is the repo; it bounds the corpus search:
 // the nearest docs/.agent inside it, else the repo. No repo above cwd: the nearest docs/.agent, else the nearest pyproject.toml. Mirror of _project.repo_root.
+// The corpus belongs to the repo, not the checkout: a linked worktree resolves in its main checkout, cwd mapped to the same relative dir there; the worktree's
+// own docs/.agent is never read (_project.repo_root refuses it; a hook only skips it, it never blocks a session on layout).
 export function projectRoot(cwd) {
   const [corpus, repo, project] = DOCS_TABLE.ROOT_MARKERS;
-  const git = findRoot(cwd, [repo]);
-  return findRoot(cwd, [corpus], git) ?? git ?? findRoot(cwd, [project]);
+  let git = findRoot(cwd, [repo]);
+  let start = cwd;
+  const main = git === null ? null : mainCheckout(git);
+  if (main !== null && main !== git) [start, git] = [path.join(main, path.relative(git, path.resolve(cwd))), main];
+  return findRoot(start, [corpus], git) ?? git ?? findRoot(cwd, [project]);
+}
+
+// The main worktree of the linked worktree at checkout (its .git file names <main>/.git/worktrees/<n>), native separators; else checkout itself.
+// Itself: a main checkout, a submodule, a worktree of a bare repo or of a submodule (no main checkout above the common dir), an unreadable gitdir. Twin: _project.main_checkout.
+export function mainCheckout(checkout) {
+  const dotgit = path.join(checkout, ".git");
+  if (!existsSync(dotgit) || isDir(dotgit)) return checkout;
+  const common = commonDir(canonPath(checkout));
+  return common !== null && common.endsWith("/.git") ? path.resolve(parentDir(common)) : checkout;
 }
 
 // docs/.agent/.project-docs lines, `#` comments stripped: a keyed line `<key>: <value>` is a setting (owner, migration), every other line an area `<prefix> <owner>`.
@@ -271,7 +285,7 @@ export function keyPath(project, key) {
   return root === null ? null : path.join(root, key.slice(CODE_KEY.length));
 }
 
-// --- which project's notes a source file gets (the hook's pick; projectRoot stays as it is: the drift and snap hooks still read a worktree as no corpus) ---
+// --- which project's notes a source file gets (the hook's pick) ---
 const hasCorpus = (root) => existsSync(docsPaths(root).privateDir);
 
 // Canonical git common dir of the project's code root (docs/.agent/.code-root, else the project itself); null: no readable repo.
@@ -280,20 +294,15 @@ export function codeCommonDir(root) {
   return code === null ? null : commonDir(code);
 }
 
-// Corpus covering dir: projectRoot(dir) when it holds docs/.agent; a worktree maps to its main checkout first, when that holds one. Canonical root; null: none.
-// unreadable: dir is a worktree whose gitdir cannot be read, so its checkout cannot be placed.
+// Corpus covering dir: projectRoot(dir) (a worktree already resolved in its main checkout) when it holds docs/.agent. Canonical root; null: none.
+// unreadable: no corpus, and the root is a checkout whose .git file names an unreadable gitdir, so it could not be placed.
 function corpusOf(dir) {
   const found = projectRoot(dir);
   if (found === null) return { root: null, unreadable: false };
   const root = canonPath(found);
-  let unreadable = false;
+  if (hasCorpus(root)) return { root, unreadable: false };
   const dotgit = child(root, ".git");
-  if (existsSync(dotgit) && !isDir(dotgit)) { // a .git file: worktree (or submodule)
-    const common = commonDir(root);
-    if (common === null) unreadable = true;
-    else if (common.endsWith("/.git") && hasCorpus(parentDir(common))) return { root: parentDir(common), unreadable: false };
-  }
-  return hasCorpus(root) ? { root, unreadable: false } : { root: null, unreadable };
+  return { root: null, unreadable: existsSync(dotgit) && !isDir(dotgit) && commonDir(root) === null };
 }
 
 // {project, cwdProject, unreadable}. (a) the file's own corpus; (b) else the cwd's corpus when its codeKey holds the file or the file is in its tree; (c) else project null.

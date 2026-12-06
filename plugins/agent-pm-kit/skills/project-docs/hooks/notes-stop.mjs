@@ -23,7 +23,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runTool } from "../../../lib/run-tool.mjs"; // uv from tools.json or PATH, the one way node starts a Python tool
 import { PM, role } from "../../../hooks/sticky.mjs"; // PM | Worker: the opt-in offer is the PM's
-import { CODE_KEY, DOCS_TABLE, docsPaths, indexKey, KEYED_LINE, keyPath, optInLines, projectRoot, SOURCE_SUFFIXES, stateRoot } from "../../../lib/paths.mjs";
+import { canonPath, CODE_KEY, DOCS_TABLE, docsPaths, findRoot, indexKey, KEYED_LINE, keyPath, optInLines, projectRoot, SOURCE_SUFFIXES, stateRoot } from "../../../lib/paths.mjs";
 import { hookError } from "../../../lib/hook-errors.mjs";
 
 // The tools ship beside this hook: the plugin root moves per version, so no home-relative path.
@@ -628,10 +628,10 @@ function oneLineCheck(root, ctx) {
     + hits.map((h) => `- ${h}`).join("\n"));
 }
 
-// docs/.agent/.project-docs body: one `<docs-relative path prefix> <owner>` per line, plus keyed settings (lib/paths.mjs KEYED_LINE): at most one `owner: <name>` line (this checkout's PM, ownerOf)
+// docs/.agent/.project-docs body: one `<docs-relative path prefix> <owner>` per line, plus keyed settings (lib/paths.mjs KEYED_LINE): `owner: <name> [<checkout>]` lines (one per checkout's PM, ownerOf)
 // and `migration: incremental` (migrationMode); `#` comments and blank lines skipped. Empty file = opted in,
 // nothing owned -> every finding is this session's. Longest prefix wins; `plan/` owns plan/x.md, `plan/x.md` owns that file alone.
-const OWNER_LINE = /^owner:\s*(\S+)/i;
+const OWNER_LINE = /^owner:\s*(\S+)(?:\s+(.+?))?\s*$/i; // name, checkout (absolute or relative to the project root; none = the project root's checkout)
 export function parseAreas(text) {
   return optInLines(text).filter((l) => !KEYED_LINE.test(l))
     .map((l) => l.split(/\s+/)).filter((p) => p.length >= 2).map(([area, owner]) => ({ area: area.replace(/^(\.\/)?(docs\/)?/, ""), owner }))
@@ -641,17 +641,27 @@ export const areaOwner = (areas, rel) =>
   rel === undefined ? undefined : areas.find((a) => rel === a.area || rel.startsWith(a.area.endsWith("/") ? a.area : `${a.area}/`))?.owner;
 // Finding line "<path>: ..." -> docs-relative path; docs_drift prints some relative to the repo root (docs/x), some to docs/.
 const findingPath = (f) => f.trim().match(/^([^\s:`]+\.\w+):/)?.[1]?.replace(/^docs\//, "");
-// This session's owner name: the `owner: <name>` line of the .project-docs of the project at cwd. Per checkout -> per PM, since each PM works
-// in its own checkout (worktree) and docs/.agent is local to it; needs no env var (T3 threads cannot set one) and no session id the agent never sees.
-// No owner line -> no identity: every owned area counts as another's (warn), unowned areas still block.
+// This session's owner name: the first `owner:` line of the project's (shared) .project-docs whose checkout is the checkout at cwd. Per checkout -> per PM:
+// each PM works in its own checkout, and every checkout of the repo reads the main checkout's corpus (projectRoot), so the line names its checkout.
+// Needs no env var (T3 threads cannot set one) and no session id the agent never sees. No matching line -> no identity: every owned area counts as another's (warn), unowned areas still block.
 export function ownerOf(cwd) {
   try {
-    const root = projectRoot(resolve(cwd ?? ""));
-    return root ? optInLines(readFileSync(docsPaths(root).optIn, "utf8")).map((l) => OWNER_LINE.exec(l)?.[1]).find(Boolean) : undefined;
+    const dir = resolve(cwd ?? "");
+    const root = projectRoot(dir);
+    if (!root) return undefined;
+    const checkout = (d) => real(findRoot(d, [DOCS_TABLE.ROOT_MARKERS[1]]) ?? d); // the corpus's own .git is never a checkout (findRoot)
+    const mine = checkout(dir);
+    for (const l of optInLines(readFileSync(docsPaths(root).optIn, "utf8"))) {
+      const m = OWNER_LINE.exec(l);
+      if (m && checkout(resolve(root, m[2] ?? ".")) === mine) return m[1];
+    }
+    return undefined;
   } catch {
     return undefined;
   }
 }
+// Canonical real path (true case on Windows), the path itself when it does not exist.
+const real = (p) => { try { return canonPath(realpathSync.native(p)); } catch { return canonPath(p); } };
 
 // Blocking the stop is what makes this a "tidy up before you stop" hook rather than a note
 // for next session: the turn does not end, the reason lands in context, and the model fixes

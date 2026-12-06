@@ -2273,6 +2273,40 @@ def repo_root_leg(tmp: Path) -> None:
               probe.returncode == 0 and Path(probe.stdout.strip()).resolve() == root.resolve(), probe.stdout + probe.stderr)
 
 
+def shared_corpus_leg(tmp: Path) -> None:
+    """P2b: the corpus belongs to the repo. From a real linked worktree (no docs/.agent of its own) every tool resolves the main checkout's corpus;
+    two checkouts writing requests at once share one ledger and one req:<n> sequence; a worktree's own docs/.agent is refused, never read."""
+    print("\nshared corpus: a linked worktree reads the main checkout's docs/.agent")
+    main, wt = git_repo(tmp / "sc-main"), tmp / "sc-wt"
+    (main / ".gitignore").write_text("/docs/.agent/\n", encoding="utf-8")
+    run(["git", "add", "-A"], main, check=True)
+    run(["git", "commit", "-qm", "base"], main, check=True)
+    plan = main / "docs" / PRIVATE / "plan"
+    plan.mkdir(parents=True)
+    (plan / "p.md").write_text("# Plan\n\n## P2 Shared item\nState: queued\n\nbody\n", encoding="utf-8")
+    check("adopt from the main checkout", tool("docs_state.py", "adopt", cwd=main).returncode == 0)
+    run(["git", "worktree", "add", "-q", str(wt), "-b", "feat"], main, check=True)
+    (wt / "src").mkdir()
+    probe = subprocess.run([sys.executable, "-c", "import _project; print(_project.repo_root())"], cwd=wt / "src",
+                           capture_output=True, text=True, env={**os.environ, "PYTHONPATH": str(TOOLS)})
+    check("repo_root from the worktree's src/ = the main checkout", probe.returncode == 0 and Path(probe.stdout.strip()).resolve() == main.resolve(), probe.stdout + probe.stderr)
+    around = tool("docs_graph.py", "around", "plan/p.md#P2", cwd=wt / "src")
+    check("docs_graph around from the worktree finds the main corpus's node", around.returncode == 0 and "P2" in around.stdout and "No node" not in around.stdout + around.stderr,
+          around.stdout + around.stderr)
+    procs = [subprocess.Popen(["uv", "run", str(TOOLS / "docs_state.py"), "rec"], cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+             for cwd in (main, wt)]
+    outs = [p.communicate(json.dumps({"msgs": {f"{s}.00000001": [{"text": f"from {s}"}]}})) for p, s in zip(procs, ("aaaaaaaa", "bbbbbbbb"))]
+    ids = sorted(re.findall(r"^\+ (req:\d+) ", "".join(o for o, _ in outs), re.M))
+    check("rec from both checkouts at once -> req:1 and req:2, no collision", all(p.returncode == 0 for p in procs) and ids == ["req:1", "req:2"], str(outs))
+    rows = [json.loads(ln) for ln in (main / "docs" / PRIVATE / ".ledger.jsonl").read_text(encoding="utf-8").splitlines()]
+    check("one ledger holds both checkouts' rows", sorted(r["text"] for r in rows if r["t"] == "req") == ["from aaaaaaaa", "from bbbbbbbb"], str(rows))
+    check("the worktree grew no corpus of its own", not (wt / "docs" / PRIVATE).exists())
+    (wt / "docs" / PRIVATE).mkdir(parents=True)
+    stray = tool("docs_state.py", "show", cwd=wt)
+    check("a worktree's own docs/.agent is refused", stray.returncode != 0 and "is in a linked worktree" in stray.stderr, stray.stdout + stray.stderr)
+    (wt / "docs" / PRIVATE).rmdir()
+
+
 def docs_readme_leg(tmp: Path) -> None:
     """The public index never names docs/.agent; the private index names its own tree and never a .git dir."""
     print("\ndocs_readme: public and private listings")
@@ -2811,6 +2845,7 @@ def main() -> int:
         derived_landing_leg(tmp)
         docs_drift_leak_leg(tmp)
         repo_root_leg(tmp)
+        shared_corpus_leg(tmp)
         docs_readme_leg(tmp)
         docs_data_leg(tmp)
         generated_stale_leg(tmp)

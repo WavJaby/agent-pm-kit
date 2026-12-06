@@ -424,6 +424,39 @@ class DocsLayout(unittest.TestCase):
                 self.assertEqual([norm(p) for p in js], want)
                 self.assertEqual([norm(p) for p in py], want)
 
+    def test_worktree_resolves_in_main_checkout(self):
+        # P2b: a linked worktree (.git file -> <main>/.git/worktrees/<n>) resolves in its main checkout, cwd mapped (nested corpus included);
+        # a submodule (.git file -> .git/modules/<x>) and a worktree of a bare repo (common dir not named .git) stay their own roots
+        sys.path.insert(0, self.TOOLS)
+        import _project
+
+        def norm(p):
+            return os.path.normcase(os.path.realpath(p))
+
+        with tempfile.TemporaryDirectory() as d:
+            d = os.path.realpath(d)
+            T = d.replace("\\", "/")
+            for rel in ("main/.git/worktrees/w", "main/docs/.agent/plan", "main/sub/docs/.agent", "main/.git/modules/m", "wt/sub/src", "wt/src", "main/m/src",
+                        "bare.git/worktrees/b", "bw/src"):
+                os.makedirs(os.path.join(d, rel))
+            for rel, text in (("wt/.git", f"gitdir: {T}/main/.git/worktrees/w\n"), ("main/m/.git", f"gitdir: {T}/main/.git/modules/m\n"),
+                              ("bw/.git", f"gitdir: {T}/bare.git/worktrees/b\n")):
+                with open(os.path.join(d, rel), "w", encoding="utf-8") as f:
+                    f.write(text)
+            cases = [("wt/src", "main"), ("wt", "main"), ("wt/sub/src", "main/sub"), ("main/m/src", "main/m"), ("bw/src", "bw")]
+            js = self.node("[" + ",".join(f"p.projectRoot({json.dumps(os.path.join(d, c))})" for c, _ in cases) + "]")
+            py = []
+            prev = os.getcwd()
+            try:
+                for c, _ in cases:
+                    os.chdir(os.path.join(d, c))
+                    py.append(str(_project.repo_root()))
+            finally:
+                os.chdir(prev)
+            want = [norm(os.path.join(d, r)) for _, r in cases]
+            self.assertEqual([norm(p) for p in js], want)
+            self.assertEqual([norm(p) for p in py], want)
+
 
 class CodeRoot(unittest.TestCase):
     """S3 code-root resolver and S5b notes key: canonPath, gitdirTarget, codeKey, indexKey (lib/paths.mjs) answer like canon_path, gitdir_target, code_key, index_key (_project.py) on every row.
