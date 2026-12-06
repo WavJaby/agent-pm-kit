@@ -116,6 +116,12 @@ def _resolve(here: str, name: str, docs: set[str]) -> str | None:
 IDENT = re.compile(r"`([A-Za-z_][A-Za-z0-9_.]*)(?:\(\))?`")
 
 
+def _beside(path: Path, name: str) -> bool:
+    """A link read as a renderer reads it: lexically from the citing file's directory. True when that lands on a file inside the repo (docs/ included)."""
+    target = Path(os.path.normpath(path.parent / name))
+    return ROOT in target.parents and target.is_file()
+
+
 def _walk(root: Path, suffixes: tuple[str, ...] | None = None) -> tuple[list[Path], list[Path]]:
     """(files, directories) under root, sorted; dependency trees pruned while walking. suffixes=None keeps every file.
     The one walker here: os.walk, not Path.rglob -- on 3.11 rglob raises on a dangling junction (a broken package-cache entry) and aborted the whole drift run."""
@@ -356,7 +362,7 @@ def check_dangling(paths: list[Path], external: list[tuple[str, Path]]) -> list[
         label = here or path.relative_to(ROOT).as_posix()
         text = _text(path)
         for name in sorted(set(MD_HREF.findall(text))):
-            if _resolve(here, name, docs) is None and not (ROOT / name).exists() and not outside(name, here):
+            if _resolve(here, name, docs) is None and not (ROOT / name).exists() and not outside(name, here) and not _beside(path, name):
                 out.append(f"{label}: links to `{name}`, which does not exist")
         for name in sorted(set(MD_MENTION.findall(text))):
             if (ROOT / name).exists():
@@ -368,7 +374,7 @@ def check_dangling(paths: list[Path], external: list[tuple[str, Path]]) -> list[
                 if _resolve(here, name, docs) is None and not outside(name, here):
                     out.append(f"{label}: names `{name}`, which does not exist")
             elif name not in basenames and not outside(name):
-                out.append(f"{label}: names `{name}`, and no file of that name exists anywhere")
+                out.append(f"{label}: names `{name}`, and no file of that name in the corpus or a declared root")
     return out
 
 

@@ -789,6 +789,42 @@ def docs_drift_external_leg(tmp: Path) -> None:
     check("a root that is not a directory is reported, not skipped", "is not a directory" in missing, missing)
 
 
+def docs_drift_links_leg(tmp: Path) -> None:
+    """A link resolves from its own directory when the target is a repo file, dangles when it leaves the repo; a bare name is judged in the corpus or a declared root."""
+    print("\ndocs_drift: links resolve from the citing file's directory")
+    root = tmp / "drift-links-proj"
+    (root / "docs" / ".agent" / "plan" / "x").mkdir(parents=True)
+    (root / "docs" / "pub").mkdir(parents=True)
+    (root / "plugins" / "skill" / "references").mkdir(parents=True)
+    (root / "pyproject.toml").write_text('[project]\nname = "links"\n', encoding="utf-8")
+    (root / "plugins" / "skill" / "references" / "guide.md").write_text("guide\n", encoding="utf-8")
+    (tmp / "drift-links-outside.md").write_text("beside the repo, not in it\n", encoding="utf-8")
+    (root / "docs" / ".agent" / "plan" / "x" / "M1.md").write_text(
+        "Link [guide](../../../../plugins/skill/references/guide.md) and [gone](../../../../plugins/skill/references/gone.md).\n"
+        "Link [out](../../../../../drift-links-outside.md) leaves the repo.\n"
+        "Mention `plugins/skill/references/guide.md`, bare `guide.md`, and `nowhere.md`.\n", encoding="utf-8")
+    (root / "docs" / "pub" / "cite.md").write_text("See [the plan](../.agent/plan/x/M1.md).\n", encoding="utf-8")
+
+    def drift(check_name: str) -> str:
+        p = tool("docs_drift.py", "--only", check_name, cwd=root)
+        return p.stdout + p.stderr
+
+    dangling = drift("dangling")
+    check("a link to a repo file beside the citing file is not dangling; a missing one is",
+          "links to `../../../../plugins/skill/references/gone.md`, which does not exist" in dangling
+          and "links to `../../../../plugins/skill/references/guide.md`" not in dangling, dangling)
+    check("a link that leaves the repo is dangling though its file exists",
+          "links to `../../../../../drift-links-outside.md`, which does not exist" in dangling, dangling)
+    check("a root-relative mention of a repo file resolves; a bare name is judged in the corpus or a declared root",
+          "names `plugins/skill/references/guide.md`" not in dangling
+          and "names `guide.md`, and no file of that name in the corpus or a declared root" in dangling, dangling)
+    check("exactly four dangling names; the public link into docs/.agent is not one",
+          "=== dangling: 4 ===" in dangling and "pub/cite.md" not in dangling, dangling)
+    leak = drift("leak")
+    check("the public link into docs/.agent is still a leak",
+          "=== leak: 1 ===" in leak and "pub/cite.md:1: cites private `.agent/plan/x/M1.md`" in leak, leak)
+
+
 def docs_drift_archive_leg(tmp: Path) -> None:
     """`kind: archive` exempts a document as a source from dangling and duplicate-id; a live copy of its text is still judged."""
     print("\ndocs_drift: archive exemption")
@@ -2946,6 +2982,7 @@ def main() -> int:
         docs_move_leg(tmp)
         docs_archive_leg(tmp)
         docs_drift_external_leg(tmp)
+        docs_drift_links_leg(tmp)
         docs_drift_archive_leg(tmp)
         docs_layout_leg(tmp)
         migration_tools_leg(tmp)
