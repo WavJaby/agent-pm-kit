@@ -60,6 +60,12 @@ Then the same for each other platform, `P` = `antigravity` (`~/.gemini`) or `cod
 
 `T remove --platform P` deletes only setup's own files there.
 
+### Personal memory store
+
+Every `apply ... --choice import` (any platform) creates the personal store `~/.agent-pm-kit/personal/` when absent: `entries/`, `index/INDEX.md` (header only), a local git repo (no remote); `store_created: true` in the output. An existing store is never written. Claude also gets `<config>/rules/agent-pm-kit-personal` -> `index/` in each group dir (output `personal.linked`; a real dir or foreign link there is a `conflicts` row, as in step 4); Antigravity `agent-pm-kit-personal.md` (`@[personal](<abs>/index/INDEX.md)`); Codex the index as the override's tail. Tell the user, in these words or close: "One private store for what agents should remember about you across projects: `~/.agent-pm-kit/personal/`. One fact per file in `entries/`; every session loads only the generated one-line index. The main agent writes an entry after your correction or your yes and runs `personal.py sync`; workers only propose. Project facts stay in each project's docs. You may edit or delete entries yourself, then run sync; it is a git repo, so every change can be undone."
+
+Codex only, after its import: ask "Let Codex write your personal store? Codex's sandbox writes only inside the workspace; yes adds `~/.agent-pm-kit/personal` to `[sandbox_workspace_write] writable_roots` in each Codex home's `config.toml`. No: a Codex session reads the store but cannot save a fact." Run `T apply --platform codex --choice import --store-root yes|no` (no removes only what setup added). `store_root.conflicts` (rc 1): `writable_roots` is not a one-line list; show the path, the user adds the store by hand. `T remove --platform codex` removes setup's entry; `T remove` removes the Claude junctions. Neither deletes the store.
+
 ## 5. Settings snippets
 
 Run `T settings --keys permissions,attribution`. Arrays get missing items appended, absent keys set; the JSON lists `added` and `conflicts`. A key a rule module owns (`attribution` <- module `commits`) is merged only while that module is on: off -> listed in `skipped`, and a value setup wrote there earlier is reverted where unchanged (`off_reverted`); say so in one line. Per conflict show `current` and `snippet`, with the origin of `current` (`older pm-kit` when setup.json `settings` records that setup wrote it, else `user's own`); for each the user wants replaced run `T settings --keys permissions,attribution --take <path>[,<path>]`. The snippets: deny rules for git commands that skip hooks or signing; empty commit/PR attribution (with module `commits`); allow rules `Bash(uv run --no-project --quiet *agent-pm-kit*/tools/config.py*)` + `Bash(python *agent-pm-kit*/tools/config.py*)` so the PM's config tool runs are not stopped by auto mode's classifier (they match only that tool).
@@ -100,7 +106,7 @@ For the project in cwd when it has `docs/.agent` (project facts live only there;
 
 ## 8. Summary
 
-Tell the user, short: what changed (`rules/agent-pm-kit` links, settings keys, jobs, config links), the backup dirs and `T restore <dir>`, that linked rules load in the next session, and that the reply language is the plugin option `reply_language` (`/plugin` -> agent-pm-kit -> configure; a BCP-47 tag such as `en` or `zh-TW`; empty = no language hook). T3 answer `no`: also print the `Cannot:` items as in step 7.
+Tell the user, short: what changed (`rules/agent-pm-kit` links, the personal store and its links, settings keys, jobs, config links), the backup dirs and `T restore <dir>`, that linked rules load in the next session, and that the reply language is the plugin option `reply_language` (`/plugin` -> agent-pm-kit -> configure; a BCP-47 tag such as `en` or `zh-TW`; empty = no language hook). T3 answer `no`: also print the `Cannot:` items as in step 7.
 
 Also say: project-docs runs only in a project that opted in (`docs/.agent/.project-docs`); in a git project with no `docs/.agent/`, or one whose `docs/.agent/*.md` has no marker, it offers itself to the PM once per project, and on the manager's yes the PM runs `docs_state.py init` (`--gate` adds the pre-commit gate; skill project-docs "Starting or adopting a project"). Setup asks nothing about it.
 
