@@ -20,3 +20,13 @@ export function rulesSha(root, modules = []) {
   for (const m of [...new Set(modules)].filter((m) => Object.hasOwn(listed, m)).sort()) put(`modules/${m}.md`, path.join(dir, "modules", `${m}.md`));
   return h.digest("hex");
 }
+
+/** Worker rule set, the text a native pm-kit worker agent gets in place of CLAUDE.md: rules/worker.md + each module of rules/modules.json (manifest order) whose binds is workers | all and that is on for this person (moduleOn).
+ *  worker.md always: it is the worker contract (role table), also pasted into a non-Claude worker's brief whatever the module choice. Parts joined by a blank line. */
+export function workerRules(root, on) {
+  const dir = path.join(root, "rules");
+  const parts = [fs.readFileSync(path.join(dir, "worker.md"), "utf8").trim()];
+  const listed = JSON.parse(fs.readFileSync(path.join(dir, "modules.json"), "utf8"));
+  for (const [name, m] of Object.entries(listed)) if ((m.binds === "workers" || m.binds === "all") && on(name)) parts.push(fs.readFileSync(path.join(dir, "modules", `${name}.md`), "utf8").trim());
+  return parts.join("\n\n");
+}

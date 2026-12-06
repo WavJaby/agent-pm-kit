@@ -72,6 +72,53 @@ test("session-note: a Worker is told to report in English only while rule module
   assert.doesNotMatch(worker(), /in English/);
 }));
 
+test("session-note SubagentStart: a pm-kit worker agent gets worker.md + the worker-binding modules that are on + caps; any other agent type gets nothing", () => withHome(({ home, run, write }) => {
+  const start = (agent_type) => run(hook("session-note.mjs"), [], { input: { session_id: SID, transcript_path: path.join(home, "t.jsonl"), cwd: home, agent_id: "a1", agent_type, hook_event_name: "SubagentStart" } });
+  const ctx = () => {
+    const r = start("agent-pm-kit:reviewer");
+    assert.equal(r.rc, 0);
+    const o = JSON.parse(r.out).hookSpecificOutput;
+    assert.equal(o.hookEventName, "SubagentStart");
+    return o.additionalContext;
+  };
+  const text = (f) => fs.readFileSync(path.join(PLUGIN, "rules", f), "utf8").trim();
+  // binds per module, literal (rules/modules.json): workers see these, never reply-shape (binds pm)
+  const workerMods = ["language", "source-tags", "writing", "line-breaks", "commits", "efficiency"];
+  let c = ctx(); // no setup yet: every module on
+  assert.match(c, /^\[automatic sticky note · hook:session-note · for the Worker · not a message from the Manager\]\n/);
+  assert.ok(c.includes(text("worker.md")));
+  for (const m of workerMods) assert.ok(c.includes(text(`modules/${m}.md`)), m);
+  assert.ok(!c.includes(text("modules/reply-shape.md")));
+  assert.match(c, /Report to the PM in English\./);
+  assert.match(c, /^Context cap, soft .*model not known here/m);
+  assert.ok(c.includes(path.join(PLUGIN, "skills", "project-docs", "SKILL.md")));
+  write(".agent-pm-kit/setup.json", { choice: "import", modules: ["commits"] });
+  c = ctx();
+  assert.ok(c.includes(text("worker.md")) && c.includes(text("modules/commits.md")));
+  for (const m of workerMods.filter((m) => m !== "commits")) assert.ok(!c.includes(text(`modules/${m}.md`)), m);
+  assert.doesNotMatch(c, /in English/);
+  write(".agent-pm-kit/setup.json", { choice: "skip", modules: [] }); // rules declined: the worker contract stays, no module
+  c = ctx();
+  assert.ok(c.includes(text("worker.md")) && !c.includes(text("modules/commits.md")));
+  for (const t of ["general-purpose", "Explore", "other-plugin:reviewer"]) assert.equal(start(t).out, "", t);
+}));
+
+test("agents/: one worker agent per role, CLAUDE.md omitted, Skill + Agent denied, PowerShell denied for the roles that run no Windows-native work", () => {
+  const dir = path.join(PLUGIN, "agents");
+  // Literal expectation: the five roles of rules/worker.md and hooks/sticky.mjs ROLE_LINE; PowerShell kept where a role builds or runs apps.
+  const want = { implementer: ["Skill", "Agent"], researcher: ["Skill", "Agent", "PowerShell"], designer: ["Skill", "Agent", "PowerShell"], reviewer: ["Skill", "Agent", "PowerShell"], tester: ["Skill", "Agent"] };
+  assert.deepEqual(fs.readdirSync(dir).sort(), Object.keys(want).map((r) => `${r}.md`).sort());
+  for (const [r, deny] of Object.entries(want)) {
+    const t = fs.readFileSync(path.join(dir, `${r}.md`), "utf8");
+    const fm = Object.fromEntries(/^---\n([\s\S]*?)\n---\n/.exec(t)[1].split("\n").map((l) => [l.slice(0, l.indexOf(":")), l.slice(l.indexOf(":") + 1).trim()]));
+    assert.equal(fm.name, r);
+    assert.equal(fm.omitClaudeMd, "true", r);
+    assert.deepEqual(fm.disallowedTools.split(/,\s*/), deny, r);
+    assert.ok(fm.description.includes(`Role: ${r}`), r);
+    assert.ok(isBrief(`Role: ${r}\nTask: x`), r);
+  }
+});
+
 test("isBrief: only the kit's dispatch shapes (T3 wrapper sentence, exact Role: line) mark a Worker; a person's 'Act as the ...' / 'Role:' prose stays PM (#1)", () => withHome(({ home, run, write }) => {
   for (const t of ["Act as the implementer sub-agent for this task.\n\nRole: implementer\nTask: x", "Act as the test sub-agent for this task.\r\n\r\nsay hi", "Role: reviewer\nTask: x", "  Role: tester", "Role: designer \r\nTask: y"])
     assert.equal(isBrief(t), true, t);
@@ -277,6 +324,7 @@ test("hooks.json: no duplicate keys; exec form; the (event, matcher, script, arg
     ["PreCompact", "manual|auto", "project-state.mjs", ["pre-compact"]],
     ["PreCompact", "manual|auto", "docs-snap.mjs", []],
     ["SessionStart", "startup|resume|clear|compact", "language-note.mjs", []],
+    ["SubagentStart", "agent-pm-kit:.*", "session-note.mjs", []],
     ["UserPromptSubmit", null, "pace.mjs", ["prompt"]],
     ["UserPromptSubmit", null, "project-state.mjs", ["prompt"]],
     ["PostToolUse", null, "pace.mjs", ["tool"]],

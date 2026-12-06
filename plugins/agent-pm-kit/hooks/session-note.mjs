@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: MIT
-// SessionStart hook: what to load first, by role. Worker: "Report to the PM in English" only while rule module `language` is on (lib/modules.mjs). PM: + one line of non-default config values and account policies (lib/config.mjs), + one line of hook errors since the last start (lib/hook-errors.mjs). Worker: + its context caps. Never fails the session; an error is logged.
+// SessionStart hook: what to load first, by role. SubagentStart of a plugin worker agent (agents/<role>.md): agentNote, the rules that agent's omitted CLAUDE.md would have carried. Worker: "Report to the PM in English" only while rule module `language` is on (lib/modules.mjs). PM: + one line of non-default config values and account policies (lib/config.mjs), + one line of hook errors since the last start (lib/hook-errors.mjs). Worker: + its context caps. Never fails the session; an error is logged.
 import { configLine, effective, FAMILIES, family, forFamily } from "../lib/config.mjs";
 import { hookError, markHookErrorsReported, unreportedHookErrors } from "../lib/hook-errors.mjs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { moduleOn } from "../lib/modules.mjs";
-import { hookErrorLog } from "../lib/paths.mjs";
+import { NAME, hookErrorLog } from "../lib/paths.mjs";
+import { workerRules } from "../lib/rules.mjs";
 import { PM, WORKER, addContext, isDirectRun, readPayload, replyIsRead, role, sticky } from "./sticky.mjs";
 
 const NOTE = {
@@ -14,6 +17,21 @@ const NOTE = {
     "Follow your brief: role, scope, paths and definition of done are there and in the rules section Worker. Load agent-pm-kit:project-docs only before creating, moving or restructuring files under docs/. You do not need delegation-orchestrator.",
 };
 const ENGLISH = "Report to the PM in English.";
+const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+// Plugin agent types (agents/<role>.md) start with this; any other subagent loads CLAUDE.md itself and gets nothing here.
+const AGENT_PREFIX = `${NAME}:`;
+
+/** SubagentStart note of a pm-kit worker agent (omitClaudeMd, Skill + Agent denied): what replaces CLAUDE.md and the skill listing, + caps (payload has no model) + the worker rule set. root = plugin root. */
+export function agentNote(root = ROOT) {
+  const skill = (n) => path.join(root, "skills", n, "SKILL.md");
+  const head = "pm-kit worker agent: no CLAUDE.md is loaded and the Skill and Agent tools are off. " +
+    "Read the project's CLAUDE.md (repository root) before the first edit: it names the definition of done. " +
+    `Skills by path: before creating, moving or restructuring files under docs/ read ${skill("project-docs")}; before a non-trivial design decision read ${skill("design-principles")}.` +
+    (moduleOn("language") ? ` ${ENGLISH}` : "");
+  let caps = "";
+  try { caps = capLine(""); } catch (e) { hookError("session-note:config", e); }
+  return [head, caps, "Worker rules (rules/worker.md + the rule modules that bind workers):", workerRules(root, (n) => moduleOn(n))].filter(Boolean).join("\n");
+}
 
 /** Worker context caps, one line (worker.caps_k via forFamily, worker.wrap_up_pct). model = SessionStart payload model; a known family gets its own row.
  *  No model (startup, resume: the payload has none) or an unknown one: every family's row, the worker takes its own. "" when the caps are off (for the family, or for every family). */
@@ -49,13 +67,17 @@ function errorLine() {
 if (isDirectRun(import.meta.url)) {
   try {
     const p = readPayload();
-    const r = role(p);
-    let extra = "";
-    try { extra = r === PM ? configLine() : capLine(typeof p.model === "string" ? p.model : ""); } catch (e) { hookError("session-note:config", e); }
-    // Only a SessionStart payload that a person reads spends the report: a script run (empty stdin) or print mode would use it up unseen.
-    const errors = r === PM && p.hook_event_name === "SessionStart" && replyIsRead() ? errorLine() : "";
-    const note = r === WORKER && moduleOn("language") ? `${NOTE[r]} ${ENGLISH}` : NOTE[r];
-    addContext("SessionStart", sticky("session-note", r, [note, extra, errors].filter(Boolean).join("\n")));
+    if (p.hook_event_name === "SubagentStart") {
+      if (typeof p.agent_type === "string" && p.agent_type.startsWith(AGENT_PREFIX)) addContext("SubagentStart", sticky("session-note", WORKER, agentNote()));
+    } else {
+      const r = role(p);
+      let extra = "";
+      try { extra = r === PM ? configLine() : capLine(typeof p.model === "string" ? p.model : ""); } catch (e) { hookError("session-note:config", e); }
+      // Only a SessionStart payload that a person reads spends the report: a script run (empty stdin) or print mode would use it up unseen.
+      const errors = r === PM && p.hook_event_name === "SessionStart" && replyIsRead() ? errorLine() : "";
+      const note = r === WORKER && moduleOn("language") ? `${NOTE[r]} ${ENGLISH}` : NOTE[r];
+      addContext("SessionStart", sticky("session-note", r, [note, extra, errors].filter(Boolean).join("\n")));
+    }
   } catch (e) {
     hookError("session-note", e);
   }

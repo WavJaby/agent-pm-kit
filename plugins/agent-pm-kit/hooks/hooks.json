@@ -26,6 +26,14 @@
         ]
       }
     ],
+    "SubagentStart": [
+      {
+        "matcher": "agent-pm-kit:.*",
+        "hooks": [
+          { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/session-note.mjs"], "timeout": 10 }
+        ]
+      }
+    ],
     "PreCompact": [
       {
         "matcher": "manual|auto",
