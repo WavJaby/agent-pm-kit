@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Worker dispatch and completion rows in the project ledger (docs/.agent/.ledger.jsonl, append-only JSONL), PM sessions only: workers write no state.
 // post-tool (PostToolUse, matcher Agent|mcp__t3-code__delegate_task): `dispatch` row from the brief + the tool result; a task that completes inside the call (foreground Agent, delegate_task mode "wait" with a result) also gets its `report` row here: no notification or relay follows.
+// post-tool (matcher mcp__t3-code__task_cancel): a `report` row status `cancelled` {reason?} for a dispatched task still running when T3 accepted the cancel (`cancel_requested`):
+// no relay follows a cancelled delegate (measured 2026-12-06 over the local transcripts: none after `cancel_requested`), so without the row it stays `running`. Native TaskStop
+// needs no row: the CLI delivers a task-notification `<status>killed</status>` for the agent at once (recorded 2026-10-20), which `stop` turns into the report.
 // stop (Stop): `report` rows for the completions the transcript received (sticky.completions), one per (id, status), only for ids the ledger holds a `dispatch` row of (earlier completions of the same transcript are not history to backfill); a row already in the ledger is not written again.
 // Results: Agent tool_response = object; delegate_task tool_response = JSON string under T3 (P0b item 1b), a content-block array [{type:"text", text}] in the P0 echo server; the result carries no worktree path / branch in either runtime.
 // Worktree: with isolation "worktree" the call itself creates the worker's linked worktree, so the dispatch row records the linked worktrees of the code root whose admin
@@ -8,7 +11,7 @@
 // earlier dispatch row holds: [{path, branch, base}] (base = the branch's sha now, before the worker commits). The branch is read here, not at creation: T3 renames
 // t3/<hex> to its task-named branch seconds after creating it (measured 2026-12-06: created, renamed 5 s later, dispatch row 45 s after creation). Several in one
 // window (parallel calls) are all recorded: `docs_state.py show` keeps every one `in use` and derives a landing only from a sole one.
-// Rows: dispatch {t, ts, session, tool, id, thread?, task, role, nodes, model?, isolation?, worktrees?}, report {t, ts, session, id, status}. id = Agent agentId | delegate_task taskId = the id a completion names.
+// Rows: dispatch {t, ts, session, tool, id, thread?, task, role, nodes, model?, isolation?, worktrees?}, report {t, ts, session, id, status, reason?}. id = Agent agentId | delegate_task taskId = the id a completion names.
 // post-tool also reminds the PM (additionalContext) while `migration: incremental` is set: the dispatched task migrates the legacy docs it touches (migrationReminder).
 // No docs/.agent in the project (or no project): silent no-op. A malformed payload or result is one hookError row; the hook always exits 0.
 import { spawnSync } from "node:child_process";
@@ -47,7 +50,7 @@ export function postToolRows(p, ts = new Date().toISOString()) {
     dispatch = { tool: "Agent", id: r.agentId, ...parseBrief(String(input.prompt ?? "")), model: r.resolvedModel, isolation: input.isolation };
     if (r.status === "completed") rows.push({ t: "report", id: r.agentId, status: "completed" }); // foreground: no notification follows
   } else if (p.tool_name === "mcp__t3-code__delegate_task") {
-    const text = typeof p.tool_response === "string" ? p.tool_response : p.tool_response?.[0]?.text;
+    const text = mcpText(p.tool_response);
     if (typeof text !== "string") throw new Error("delegate_task result without text");
     const r = JSON.parse(text);
     if (typeof r.taskId !== "string") throw new Error("delegate_task result without taskId");
@@ -57,6 +60,22 @@ export function postToolRows(p, ts = new Date().toISOString()) {
     throw new Error(`unexpected tool ${p.tool_name}`);
   }
   return [{ t: "dispatch", ...dispatch }, ...rows].map((r) => ({ ...base, ...r })); // JSON.stringify drops the undefined optional fields
+}
+
+/** Text of an MCP tool result: a JSON string under T3, a content-block array [{type:"text", text}] in the P0 echo server; undefined otherwise. */
+const mcpText = (r) => (typeof r === "string" ? r : r?.[0]?.text);
+
+/** The `cancelled` report row of a task_cancel payload (header comment) when T3 accepted the cancel of a dispatch the ledger holds with no report yet; else []. Throws on a result without taskId / status. */
+export function cancelRows(p, ledgerRows, ts = new Date().toISOString()) {
+  const text = mcpText(p.tool_response);
+  if (typeof text !== "string") throw new Error("task_cancel result without text");
+  const r = JSON.parse(text);
+  if (typeof r.taskId !== "string" || typeof r.status !== "string") throw new Error("task_cancel result without taskId or status");
+  const dispatched = ledgerRows.some((x) => x.t === "dispatch" && x.id === r.taskId);
+  const reported = ledgerRows.some((x) => x.t === "report" && x.id === r.taskId);
+  if (r.status !== "cancel_requested" || !dispatched || reported) return []; // `failed`: the task had already ended, its relay is the report
+  const reason = typeof p.tool_input?.reason === "string" && p.tool_input.reason.trim() ? p.tool_input.reason.trim() : undefined;
+  return [{ t: "report", ts, session: p.session_id ?? null, id: r.taskId, status: "cancelled", reason }];
 }
 
 /** Time (ms) of the transcript's assistant record holding tool_use `id`: when the call started. null: not found. */
@@ -144,8 +163,9 @@ function main(mode) {
   const root = projectRoot(p.cwd ?? process.cwd());
   if (root === null || !existsSync(docsPaths(root).privateDir)) return;
   const file = docsPaths(root).ledger;
-  const rows = mode === "stop" ? stopRows(p, readLedger(file)) : withWorktrees(postToolRows(p), p, root, readLedger(file));
-  if (mode === "post-tool") {
+  const cancel = mode === "post-tool" && p.tool_name === "mcp__t3-code__task_cancel";
+  const rows = mode === "stop" ? stopRows(p, readLedger(file)) : cancel ? cancelRows(p, readLedger(file)) : withWorktrees(postToolRows(p), p, root, readLedger(file));
+  if (mode === "post-tool" && !cancel) {
     const note = migrationReminder(root, rows);
     if (note) addContext("PostToolUse", sticky("dispatch-log", PM, note));
   }

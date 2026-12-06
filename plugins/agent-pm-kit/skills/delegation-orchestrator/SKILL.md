@@ -115,6 +115,7 @@ Only what cannot be made ready goes to Opus directly: an unsplittable 13+ file c
 6. A worker that stopped at its context cap: *Continue a capped worker*. *Steer a running worker* only for a running worker or one that ended early with context to spare.
 7. A worker reported failed: *Classify a failed worker* before anything is started in its worktree.
 8. A worker handed back `blocked on <X>`: `state` {item: `held <X>`} in the turn's `rec`, route other work; once X clears, continue it like a capped worker (*Continue a capped worker*).
+9. End a worker you no longer need with `task_cancel` (T3) or `TaskStop` (native): the hook or the notification ends its `running` line and frees its worktree. A worker lost without either (thread stopped, session gone): `rec` `close` {<id from its `running` line>: "<reason>"}.
 
 ## 6. Waiting and keep-alive
 

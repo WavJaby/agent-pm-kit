@@ -56,7 +56,7 @@
         ]
       },
       {
-        "matcher": "Agent|mcp__t3-code__delegate_task",
+        "matcher": "Agent|mcp__t3-code__delegate_task|mcp__t3-code__task_cancel",
         "hooks": [
           { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/dispatch-log.mjs", "post-tool"], "timeout": 10 }
         ]

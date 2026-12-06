@@ -146,6 +146,51 @@ test("dispatch-log post-tool: unparsable result text (block array or string), a 
   assert.equal(p.ledger().length, 0);
 }));
 
+// task_cancel PostToolUse payload built from the recorded call (input of the assistant record, toolUseResult of the user record: a JSON string, the T3 shape of payload-post-tool-delegate-task-wait-8)
+const CANCELLED = "node:delegated-task:command%3Amcp%3A<uuid:b6994a6a>%3Adelegate-task%3A<uuid:15eba543>";
+function cancelPayload(change = (r) => r) {
+  const [call, result] = records("t3-task-cancel-call.jsonl");
+  return { ...payload("payload-post-tool-delegate-task-wait-8.json"), tool_name: "mcp__t3-code__task_cancel", tool_input: call.message.content[0].input, tool_response: JSON.stringify(change(JSON.parse(result.toolUseResult))) };
+}
+const dispatchRow = (id) => `${JSON.stringify({ t: "dispatch", ts: "2026-12-01T19:00:00.000Z", session: "s0", tool: "delegate_task", id, role: "implementer", nodes: ["plan/x.md#S1"] })}\n`;
+
+test("dispatch-log post-tool: task_cancel accepted (cancel_requested) of a running dispatch -> one report row status cancelled with the reason, no dispatch row", () => withHome((h) => {
+  const p = project(h);
+  fs.writeFileSync(p.file, dispatchRow(CANCELLED));
+  fs.writeFileSync(path.join(p.proj, "docs", ".agent", ".project-docs"), "migration: incremental\n"); // the dispatch reminder is not a cancel's
+  const r = postTool(h, p, cancelPayload());
+  assert.equal(r.rc, 0, r.err);
+  assert.equal(r.out, "");
+  assert.deepEqual(p.ledger().slice(1).map(noTs), [{ t: "report", session: "<uuid:de5340d9>", id: CANCELLED, status: "cancelled", reason: "Manager: route to another account." }]);
+  postTool(h, p, cancelPayload()); // a second cancel of the same task: already ended
+  assert.equal(p.ledger().length, 2);
+  assert.equal(p.errors().length, 0);
+}));
+
+test("dispatch-log post-tool: task_cancel of a task the ledger has no dispatch of, of an already reported one, or answered `failed` -> nothing written, no error", () => withHome((h) => {
+  const p = project(h);
+  fs.writeFileSync(p.file, dispatchRow("node:other"));
+  postTool(h, p, cancelPayload()); // unknown task
+  assert.equal(p.ledger().length, 1);
+  fs.writeFileSync(p.file, dispatchRow(CANCELLED) + `${JSON.stringify({ t: "report", ts: "2026-12-01T19:05:00.000Z", session: "s0", id: CANCELLED, status: "failed" })}\n`);
+  postTool(h, p, cancelPayload()); // already reported (relay [failed])
+  fs.writeFileSync(p.file, dispatchRow(CANCELLED));
+  postTool(h, p, cancelPayload((r) => ({ ...r, status: "failed" }))); // T3's answer for a task that had already failed (recorded 2026-12-01)
+  assert.equal(p.ledger().length, 1);
+  assert.equal(p.errors().length, 0);
+}));
+
+test("dispatch-log post-tool: task_cancel result without taskId or status, or not JSON -> one hookError row each, nothing written", () => withHome((h) => {
+  const p = project(h);
+  fs.writeFileSync(p.file, dispatchRow(CANCELLED));
+  postTool(h, p, cancelPayload(() => ({ status: "cancel_requested" })));
+  postTool(h, p, { ...cancelPayload(), tool_response: "Error: task_not_found" });
+  assert.equal(p.errors().length, 2);
+  assert.equal(p.errors()[0].msg, "task_cancel result without taskId or status");
+  assert.match(p.errors()[1].msg, /JSON/);
+  assert.equal(p.ledger().length, 1);
+}));
+
 test("dispatch-log: no docs/.agent -> nothing written, no error; a native subagent (agent_id) writes nothing", () => withHome((h) => {
   const bare = project(h, { corpus: false });
   assert.equal(postTool(h, bare, delegatePayload()).rc, 0);
