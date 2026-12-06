@@ -22,13 +22,15 @@ It acts on this session's config dir (`CLAUDE_CONFIG_DIR`, else `~/.claude`); `-
 
 Run `T check`: `{node, uv, claude, git}` with path and version; rc 1 when one is missing. `uv` missing -> the command fails to start: tell the user to install uv (https://docs.astral.sh/uv/) and stop. Any other missing tool: name it and its install page (node 22+: https://nodejs.org; git: https://git-scm.com), then stop.
 
-## 2. Backup
+## 2. Backup, then pending migrations
 
 Run `T backup` (copies `CLAUDE.md` and `settings.json` into `~/.agent-pm-kit/backup/<time>/`, prints the dir). Tell the user the dir and the undo command `T restore <dir>` (byte-identical; a file that did not exist is removed again).
 
+Then run `uv run --no-project --quiet "${CLAUDE_PLUGIN_ROOT}/tools/migrate.py" list`, before any compare: a migration brings an older pm-kit layout to this version's, and the later steps read that layout (step 3 refuses while the retired import block of `0.1.21_rules_dir` is in CLAUDE.md). Nothing pending: say nothing. Per pending one: its id, what it changes (older pm-kit layout -> this version's), what stays off until it runs (`WHILE_PENDING`), proposed action; preview with `migrate.py plan <id>`, run `migrate.py apply <id>` only on a yes; one listing `options` is answered by the Manager's pick among them, never the PM's. No leaves it pending (listed again at the PM's session start after the next plugin update).
+
 ## 3. Compare the rules
 
-Run `T compare`. It exits 1 naming migration `0.1.21_rules_dir` when CLAUDE.md still holds the retired `<!-- agent-pm-kit:begin -->` import block: run step 7's migrations item for it first, then rerun. One row per section of the plugin's `rules/*.md`:
+Run `T compare`. It exits 1 naming migration `0.1.21_rules_dir` when CLAUDE.md still holds the retired `<!-- agent-pm-kit:begin -->` import block (declined in step 2): the rules would load twice once linked, so steps 3-4 are skipped until it runs. One row per section of the plugin's `rules/*.md`:
 
 - `new`: none of its lines is in the user's CLAUDE.md.
 - `same`: every line already present.
@@ -70,7 +72,6 @@ Offer each separately; nothing is installed without a yes.
 - T3 Code: detect it (`T3CODE_CLI_PATH` set, or `t3` on PATH). Not found: ask whether they use T3 Code; no -> skip `keepalive` and print each item of the `Cannot:` line of `skills/delegation-orchestrator/references/claude-code.md` (plugin root; the list lives only there) as one short sentence; yes -> tell them to put `t3` on PATH or set `T3CODE_CLI_PATH`, then rerun this step. Found: explain `keepalive` (wakes an idle T3 session before its prompt cache expires; one small turn per wake), install only on a yes. Record the answer with `T t3 yes` or `T t3 no`; `no` keeps the pacing bands' self-queued `/compact` text off even inside a T3 session.
 - Antigravity quota: run `T antigravity`. `{"agy": null}` -> skip silently. A path -> ask "Record Antigravity quota with the official agy CLI?": the `sample` job then runs the unmodified `agy -p /usage` every 5 min (slash command: no model turn, 0 tokens, ~2 s); it never reads or sends agy's sign-in. Record with `T antigravity yes|no`; yes needs the `sample` job.
 - Report icons: ask once whether to download the platform marks (Claude, Gemini; OpenAI and Antigravity have none there) from Simple Icons for the quota report (network: cdn.jsdelivr.net, a few KB; without them the report shows a letter mark). Only on a yes run `uv run --no-project --quiet "${CLAUDE_PLUGIN_ROOT}/skills/delegation-orchestrator/scripts/quota_report.py" --fetch-icons` and show its output. The marks are trademarks of their owners; Simple Icons lists them under CC0.
-- Migrations: run `uv run --no-project --quiet "${CLAUDE_PLUGIN_ROOT}/tools/migrate.py" list`. Nothing pending: say nothing. Per pending one: its id, what it changes (older pm-kit layout -> this version's), what stays off until it runs (`WHILE_PENDING`), proposed action; preview with `migrate.py plan <id>`, run `migrate.py apply <id>` only on a yes; one listing `options` is answered by the Manager's pick among them, never the PM's. No leaves it pending (listed again at the PM's session start after the next plugin update).
 - Status line: if `settings/snippets.json` has a `statusLine` key, run `T settings --keys statusLine`; a different existing status line is a conflict, handled as in step 5 (`--take statusLine.command` and the other listed paths).
 
 ## 8. Summary
