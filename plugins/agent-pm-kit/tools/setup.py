@@ -11,11 +11,15 @@ The skill (skills/setup/SKILL.md) asks the user; this tool only does what a choi
   The link goes into every dir of this config dir's config-links group (primary + mirrors share CLAUDE.md, not rules/). CLAUDE.md is never written. A rules/agent-pm-kit that is a real dir or a link elsewhere = conflict: JSON {conflicts}, rc 1, nothing changed.
   A CLAUDE.md still holding the retired @-import block (<!-- agent-pm-kit:begin --> .. end) -> compare and apply refuse until migration 0.1.19_rules_dir moved it. A setup.json from before modules (a choice, no "modules"; or choice "merge", per-rule merge retired) -> compare and apply refuse until migration 0.1.19_rules_modules converted it.
   Records <state>/setup.json {version, rules_sha, choice, rules, modules}; rules_sha covers core + chosen modules + the manifest; skip records rules "declined" (reviewed, not imported: the nudge returns only when the shipped rules change). A second run with the same choice changes no byte.
-`remove`: deletes our rules/agent-pm-kit link in each dir of the group (a real dir or foreign link is listed as kept) and reverts the recorded settings changes.
+  import also creates the personal store <state>/personal/ when absent (personal.py init_store: entries/, header-only index/INDEX.md, git repo; an existing store is never written)
+  and links <config>/rules/agent-pm-kit-personal -> <state>/personal/index/ per group dir (output "personal": {store_created, linked}; a real dir or foreign link there = conflict as above).
+`remove`: deletes our rules/agent-pm-kit and rules/agent-pm-kit-personal links in each dir of the group (never the store) (a real dir or foreign link is listed as kept) and reverts the recorded settings changes.
 `--platform antigravity|codex` (default claude) on backup, compare, apply, remove, settings, drop-old: the same rules for the other platforms; one with no home (~/.gemini; CODEX_HOME, ~/.codex, ~/.codex-*) -> {"present": false}, nothing written.
   Antigravity: apply writes ~/.gemini/config/rules/agent-pm-kit-<rule>.md per installed rule file (`trigger: always_on` + `@[<rule>](<absolute path of <state>/rules/<rule>.md>)`, inlined at load);
-  a state path holding ")" or a line break is refused (agy's include pattern ends the path at the first ")"; spaces and "(" pass).
+  plus agent-pm-kit-personal.md importing <state>/personal/index/INDEX.md the same way; a state path holding ")" or a line break is refused (agy's include pattern ends the path at the first ")"; spaces and "(" pass).
   Codex: apply generates <home>/AGENTS.override.md whole = AGENTS.md + the installed rule texts + <state>/personal/index/INDEX.md when present (Codex reads it instead of AGENTS.md); AGENTS.md is never written; setup.json keeps its sha (compare: agents_md_changed).
+  Import on either platform creates the personal store as Claude's does. --store-root yes|no (codex): adds / removes the store in each home's config.toml [sandbox_workspace_write] writable_roots
+  (setup.json platforms."codex-store-root"; a multi-line or non-list value = conflict, rc 1); remove --platform codex removes setup's entry.
   settings --platform codex: <home>/rules/agent-pm-kit.rules = prefix_rule(decision="forbidden") per snippets permissions.deny entry, checked with `codex execpolicy check` when codex is on PATH.
   compare lists `older_pm_kit` sections of the user's files (match same | differs); apply refuses while a `same` one is loaded; drop-old removes them (+ --sections named differs ones) on the user's yes.
   A file at setup's path that setup did not write = conflict, rc 1, nothing changed; a failed write puts every file of that apply back. backup --platform saves every file setup may write; `restore DIR` undoes.
@@ -42,7 +46,7 @@ a different scalar is a conflict, listed and kept unless its dotted path is in -
 `file-report F [--repo OWNER/NAME]`: files F as an issue labelled install-report with gh; no gh or gh fails -> prints the prefilled issue URL. Run it only after the user said yes.
 
 Reads: rules/*.md, rules/modules.json, rules/modules/*.md, settings/snippets.json, <config>/rules/agent-pm-kit, ~/.gemini, every Codex home, .claude-plugin/plugin.json, <config>/{CLAUDE.md,settings.json}, every account's config dir, <state>/{probe.json,options.json,setup.json,session-acct.jsonl,usage-log.jsonl,config-links.json}, PATH
-Writes: backup, restore, settings change the files named above; apply/remove: <state>/rules, <state>/setup.json, <config>/rules/agent-pm-kit per group dir; --platform: ~/.gemini/config/rules/agent-pm-kit-*.md, <codex home>/{AGENTS.override.md,rules/agent-pm-kit.rules}, drop-old: the user's AGENTS.md / GEMINI.md; links apply writes a backup, <state>/config-links.json and the links in each mirror dir; report writes --out; file-report creates a GitHub issue
+Writes: backup, restore, settings change the files named above; apply/remove: <state>/rules, <state>/setup.json, <config>/rules/agent-pm-kit{,-personal} per group dir, <state>/personal/ when absent; --platform: ~/.gemini/config/rules/agent-pm-kit-*.md, <codex home>/{AGENTS.override.md,rules/agent-pm-kit.rules,config.toml (--store-root)}, drop-old: the user's AGENTS.md / GEMINI.md; links apply writes a backup, <state>/config-links.json and the links in each mirror dir; report writes --out; file-report creates a GitHub issue
 Default: mutating
 """
 import argparse, glob, hashlib, json, os, platform, re, shutil, stat, subprocess, sys, tempfile, time, urllib.parse
@@ -57,6 +61,7 @@ MOD_FIELDS = {"question": str, "example": str, "binds": str, "settings_keys": li
 MOD_BINDS = ("pm", "workers", "all")
 SNIPPETS = os.path.join(PLUGIN_ROOT, "settings", "snippets.json")
 BEGIN, END = f"<!-- {NAME}:begin -->", f"<!-- {NAME}:end -->"  # retired @-import block: only detected (refusal) and removed (migration 0.1.19_rules_dir)
+PERSONAL_LINK = ("rules", f"{NAME}-personal")  # -> <store>/index: that dir holds only INDEX.md, so the recursive rules/ scan never loads an entry body
 RULES_LINK = ("rules", NAME)  # <config>/rules/agent-pm-kit: Claude Code loads every <config>/rules/**/*.md unconditionally, through a junction too (probe on 2.1.334); rule files carry no paths: frontmatter (buggy at user level)
 MIGRATION = "0.1.19_rules_dir"
 MODULES_MIGRATION = "0.1.19_rules_modules"
@@ -409,8 +414,25 @@ def compare(cfg):
 
 # ---- the rules link: <config>/rules/agent-pm-kit -> <state>/rules (import)
 
-def rules_link(cfg):
-    return os.path.join(cfg, *RULES_LINK)
+def rules_link(cfg, kind="rules"):
+    """-> <config>/rules/agent-pm-kit (kind rules) or <config>/rules/agent-pm-kit-personal (kind personal)."""
+    return os.path.join(cfg, *(RULES_LINK if kind == "rules" else PERSONAL_LINK))
+
+
+def link_dir(kind="rules"):
+    """-> the dir a link of kind points to: <state>/rules or the personal store's index/."""
+    return installed_dir() if kind == "rules" else os.path.dirname(personal_index())
+
+
+def personal_store():
+    return os.path.dirname(os.path.dirname(personal_index()))
+
+
+def init_store():
+    """-> True when this call created the personal store (personal.py init_store: the store's layout has one owner); an existing store is never written."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import personal
+    return personal.init_store()
 
 
 def installed_dir():
@@ -434,33 +456,33 @@ def link_target(p):
     return _key(os.path.join(os.path.dirname(p), t))
 
 
-def link_status(cfg):
-    """-> (status, target) of <config>/rules/agent-pm-kit: absent | ours (a link to <state>/rules, resolving or not) | foreign (a link elsewhere) | real (not a link)."""
-    p = rules_link(cfg)
+def link_status(cfg, kind="rules"):
+    """-> (status, target) of the kind's link: absent | ours (a link to link_dir(kind), resolving or not) | foreign (a link elsewhere) | real (not a link)."""
+    p, target = rules_link(cfg, kind), link_dir(kind)
     if not os.path.lexists(p):
         return "absent", None
     t = link_target(p)
     if t is None:
         return "real", None
-    ours = t == _key(installed_dir()) or (os.path.exists(p) and os.path.exists(installed_dir()) and canon(p) == canon(installed_dir()))
+    ours = t == _key(target) or (os.path.exists(p) and os.path.exists(target) and canon(p) == canon(target))
     return ("ours" if ours else "foreign"), t
 
 
-def link_conflicts(dirs):
-    """-> [{dir, path, status, target}] per dir whose rules/agent-pm-kit setup must not replace: a real dir or file, a link elsewhere."""
+def link_conflicts(dirs, kind="rules"):
+    """-> [{dir, path, status, target}] per dir whose link of kind setup must not replace: a real dir or file, a link elsewhere."""
     out = []
     for d in dirs:
-        st, t = link_status(d)
+        st, t = link_status(d, kind)
         if st in ("real", "foreign"):
-            out.append({"dir": d, "path": rules_link(d), "status": st, "target": t,
+            out.append({"dir": d, "path": rules_link(d, kind), "status": st, "target": t,
                         "detail": "not ours: never replaced; move it aside (or into ~/.agent-pm-kit/rules if it holds pm-kit rules), then rerun"})
     return out
 
 
-def linked_rules(cfg):
-    """-> rule names Claude loads through our link (the .md files readable through it); [] without one."""
-    p = rules_link(cfg)
-    if link_status(cfg)[0] != "ours" or not os.path.isdir(p):
+def linked_rules(cfg, kind="rules"):
+    """-> .md names Claude loads through our link of kind (rule names; INDEX for personal); [] without one."""
+    p = rules_link(cfg, kind)
+    if link_status(cfg, kind)[0] != "ours" or not os.path.isdir(p):
         return []
     return sorted(os.path.splitext(n)[0] for n in os.listdir(p) if n.endswith(".md"))
 
@@ -485,16 +507,16 @@ def make_dir_link(target, link):
         os.symlink(target, link, target_is_directory=True)
 
 
-def link_rules(dirs):
-    """Links rules/agent-pm-kit in each dir to <state>/rules. Caller checked link_conflicts. Verifies each dir (exactly the installed files load, each with <state>/rules' bytes);
+def link_rules(dirs, kind="rules"):
+    """Links the kind's link in each dir to link_dir(kind). Caller checked link_conflicts. Verifies each dir (exactly the target's .md files load, each with the target's bytes);
     any failure puts every dir's link back as it was, removes a rules/ dir this run made, then raises. -> dirs changed."""
-    target = installed_dir()
+    target = link_dir(kind)
     names = sorted(os.path.splitext(n)[0] for n in os.listdir(target) if n.endswith(".md")) if os.path.isdir(target) else []
-    before = {d: link_target(rules_link(d)) for d in dirs}  # None = absent: link_conflicts refused real dirs and foreign links
+    before = {d: link_target(rules_link(d, kind)) for d in dirs}  # None = absent: link_conflicts refused real dirs and foreign links
     changed, made = [], []
     try:
         for d in dirs:
-            p = rules_link(d)
+            p = rules_link(d, kind)
             if before[d] == _key(target):
                 continue
             if before[d] is not None:
@@ -505,12 +527,12 @@ def link_rules(dirs):
                 made.append(os.path.dirname(p))
             make_dir_link(target, p)
         for d in dirs:
-            got = linked_rules(d)
-            if got != names or any(read_bytes(os.path.join(rules_link(d), f"{n}.md")) != read_bytes(os.path.join(target, f"{n}.md")) for n in names):
-                raise OSError(f"{rules_link(d)}: verify failed: loads {got}, want {names}")
+            got = linked_rules(d, kind)
+            if got != names or any(read_bytes(os.path.join(rules_link(d, kind), f"{n}.md")) != read_bytes(os.path.join(target, f"{n}.md")) for n in names):
+                raise OSError(f"{rules_link(d, kind)}: verify failed: loads {got}, want {names}")
     except Exception:
         for d in changed:
-            p = rules_link(d)
+            p = rules_link(d, kind)
             if is_link(p):
                 remove_link(p)
             if before[d] is not None:
@@ -522,16 +544,16 @@ def link_rules(dirs):
     return changed
 
 
-def unlink_rules(cfg):
-    """-> {removed: [path], kept: [{path, status}]}: our link goes from each group dir; a real dir or a foreign link stays."""
+def unlink_rules(cfg, kind="rules"):
+    """-> {removed: [path], kept: [{path, status}]}: our link of kind goes from each group dir; a real dir or a foreign link stays. The store behind the personal link is never touched."""
     out = {"removed": [], "kept": []}
     for d in link_group(cfg):
-        st, _ = link_status(d)
+        st, _ = link_status(d, kind)
         if st == "ours":
-            remove_link(rules_link(d))
-            out["removed"].append(rules_link(d))
+            remove_link(rules_link(d, kind))
+            out["removed"].append(rules_link(d, kind))
         elif st != "absent":
-            out["kept"].append({"path": rules_link(d), "status": st})
+            out["kept"].append({"path": rules_link(d, kind), "status": st})
     return out
 
 
@@ -573,15 +595,19 @@ def apply(cfg, choice, modules=None):
     mods = recorded_modules() if modules is None else pick_modules(modules)
     dirs = link_group(cfg)
     refuse_legacy(dirs)
-    conflicts = link_conflicts(dirs) if choice == "import" else []
+    conflicts = link_conflicts(dirs) + link_conflicts(dirs, "personal") if choice == "import" else []
     if conflicts:
         return {"conflicts": conflicts}
     copy_rules(mods)
     changed = link_rules(dirs) if choice == "import" else []
+    personal = {}
+    if choice == "import":  # the index loads with the rules: without the personal-memory rule it would be an unexplained list
+        personal["store_created"] = init_store()
+        personal["linked"] = [rules_link(d, "personal") for d in link_rules(dirs, "personal")] if os.path.isdir(link_dir("personal")) else []
     rec = {"version": plugin_version(), "rules_sha": rules_sha(mods), "choice": choice, "rules": installed_names(mods) if choice == "import" else "declined", "modules": mods}
     kept = {k: v for k, v in setup_record().items() if k in ("settings", "t3", "antigravity", "platforms")}  # the other steps' records outlive a rules choice
     write_record({**rec, **kept})
-    return {"linked": [rules_link(d) for d in changed], **rec}
+    return {"linked": [rules_link(d) for d in changed], **({"personal": personal} if personal else {}), **rec}
 
 
 # ---- other platforms: Antigravity rule files, Codex AGENTS.override.md + deny rules. One source: <state>/rules (copy_rules).
@@ -606,10 +632,14 @@ def agy_file(rule):
     return os.path.join(gemini_dir(), "config", "rules", f"{NAME}-{rule}.md")
 
 
+PERSONAL = "personal"  # agy file agent-pm-kit-personal.md imports the store's INDEX.md (no rule file of that name)
+
+
 def agy_text(rule):
-    """Import form: Antigravity inlines @[label](path) at load -> <state>/rules stays the one copy, an update rewrites nothing here.
+    """Import form: Antigravity inlines @[label](path) at load -> <state>/rules (or the store's INDEX.md for PERSONAL) stays the one copy, an update rewrites nothing here.
     Absolute path: the only form a live agy run was shown to load (`~/` rests on docs alone). Forward slashes: a backslash is a markdown escape inside the link."""
-    path = os.path.abspath(os.path.join(installed_dir(), f"{rule}.md")).replace(os.sep, "/")
+    src = personal_index() if rule == PERSONAL else os.path.join(installed_dir(), f"{rule}.md")
+    path = os.path.abspath(src).replace(os.sep, "/")
     return f"---\ntrigger: always_on\n---\n\n@[{rule}]({path})\n".encode()
 
 
@@ -618,7 +648,7 @@ AGY_INCLUDE = re.compile(r"@\[([^\]]*)\]\(([^)]+)\)")  # agy's own include patte
 
 def refuse_agy_path():
     """A state path agy cannot carry in @[label](path): ")" ends it early, a line break leaves the line. Spaces and "(" pass the pattern."""
-    p = os.path.abspath(installed_dir())
+    p = os.path.abspath(state_root())  # <state>/rules and the personal store both live under it
     if any(c in p for c in ")\r\n"):
         raise SystemExit(f"{NAME}: {p} holds \")\" or a line break: Antigravity's include @[label](path) would end the path there and load nothing; "
                          "answer skip for Antigravity (the import needs a home path without \")\")")
@@ -764,6 +794,7 @@ def agy_status(path, rule, recorded):
 def agy_paths():
     """-> {rule: path} for every core rule and module plus every agent-pm-kit-*.md already in the rules dir."""
     out = {name: None for name, _, _ in all_sources()}
+    out[PERSONAL] = None
     for f in glob.glob(os.path.join(gemini_dir(), "config", "rules", f"{NAME}-*.md")):
         out[os.path.basename(f)[len(NAME) + 1:-3]] = None
     return {r: agy_file(r) for r in sorted(out)}
@@ -825,8 +856,9 @@ def platform_compare(plat):
     return {"present": True, "homes": out, "recorded": {k: rec.get(k) for k in ("choice", "rules")} if rec else None}
 
 
-def platform_apply(plat, choice):
-    """import: writes the pm-kit files of every target of plat from the installed set (core + the modules setup.json records); skip: records "declined", writes nothing.
+def platform_apply(plat, choice, store_root=None):
+    """import: writes the pm-kit files of every target of plat from the installed set (core + the modules setup.json records), creates the personal store when absent; skip: records "declined", writes nothing.
+    store_root (codex import only): True / False adds / removes the store in each home's writable_roots (codex_store_root); None leaves it.
     Conflicts -> {conflicts}, nothing changed. Refuses while a file the platform loads holds older pm-kit text (refuse_older). Absent platform -> {present: false}."""
     if not platform_compare(plat)["present"]:
         return {"present": False}
@@ -849,7 +881,7 @@ def platform_apply(plat, choice):
         plan, conflicts = [], []
         for r, p in agy_paths().items():
             st = agy_status(p, r, recorded)
-            want = agy_text(r) if r in rules else None
+            want = agy_text(r) if r in rules or r == PERSONAL else None
             if st == "conflict":
                 if want is not None:
                     conflicts.append({"path": p, "status": st, "detail": "not ours: never replaced; move it aside, then rerun"})
@@ -858,9 +890,10 @@ def platform_apply(plat, choice):
         if conflicts:
             return {"conflicts": conflicts}
         copy_rules(mods)
+        created = init_store()
         changed = write_set(plan)
         save_platform(plat, {**head, "dir": gemini_dir(), "files": {os.path.basename(p): sha(d) for p, d in plan if d is not None}})
-        return {"written": changed, **head}
+        return {"written": changed, "store_created": created, **head}
     homes = codex_homes()
     if rules is None:
         save_platform(plat, {**head, "homes": rec.get("homes") or {}})
@@ -870,10 +903,67 @@ def platform_apply(plat, choice):
     if conflicts:
         return {"conflicts": conflicts}
     copy_rules(mods)
+    created = init_store()  # before the overrides: each carries the store's INDEX.md as its tail
     plan = [(codex_paths(h)[1], codex_override(codex_paths(h)[0], rules)) for h in homes]
     changed = write_set(plan)
     save_platform(plat, {**head, "homes": {canon(h): {"agents_md_sha": sha(read_bytes(codex_paths(h)[0]))} for h in homes}})
-    return {"written": changed, **head}
+    out = {"written": changed, "store_created": created, **head}
+    if store_root is not None:
+        out["store_root"] = codex_store_root(store_root)
+    return out
+
+
+# ---- Codex writable root for the personal store (D2, on the user's yes). workspace-write lets Codex write only under the workspace, temp and
+# [sandbox_workspace_write] writable_roots (probe 2026-12-07, codex-cli 0.174.0, `codex sandbox`: a dir outside both denied, allowed once listed) -> a Codex PM can write entries and run sync.
+WR_TABLE, WR_KEY = "sandbox_workspace_write", "writable_roots"
+
+
+def store_root_value():
+    return personal_store().replace(os.sep, "/")
+
+
+def wr_line(items):
+    return f"{WR_KEY} = [" + ", ".join(json.dumps(x, ensure_ascii=False) for x in items) + "]"
+
+
+def wr_roots(text):
+    """-> (list of writable_roots, the key's line is one line) from config text; key absent -> ([], True)."""
+    import tomllib
+    try:
+        cur = (tomllib.loads(text).get(WR_TABLE) or {}).get(WR_KEY)
+    except ValueError:
+        return None, False
+    if cur is None:
+        return [], True
+    one = any(re.match(rf"\s*{WR_KEY}\s*=\s*\[[^\]]*\]\s*(#.*)?$", l) for l in text.splitlines())
+    return (cur if isinstance(cur, list) else None), one
+
+
+def codex_store_root(on):
+    """on: adds the store to writable_roots in each Codex home's config.toml (recorded in setup.json platforms."codex-store-root" per file: whether setup created the key);
+    off: removes what setup added. A config that is no TOML, a non-list value or a multi-line array -> conflict, kept. -> {written, conflicts}."""
+    rec = dict(platforms_record().get("codex-store-root") or {})
+    me, out = store_root_value(), {"written": [], "conflicts": []}
+    for h in codex_homes():
+        p = os.path.join(h, "config.toml")
+        text = (read_bytes(p) or b"").decode("utf-8-sig")
+        roots, one = wr_roots(text)
+        mine = [x for x in (roots or []) if isinstance(x, str) and canon(x) == canon(me)]
+        if on and mine or not on and canon(p) not in rec:
+            continue
+        if roots is None or not one:
+            out["conflicts"].append({"path": p, "detail": f"[{WR_TABLE}] {WR_KEY} is not a one-line list: add {me} by hand"})
+            continue
+        if on:
+            new, rec[canon(p)] = toml_set(text, WR_TABLE, wr_line(roots + [me]), WR_KEY), {"created_key": not roots}
+        else:
+            rest = [x for x in roots if x not in mine]
+            new = toml_set(text, WR_TABLE, wr_line(rest), WR_KEY) if rest or not rec[canon(p)].get("created_key") else toml_del(text, WR_TABLE, WR_KEY)
+            rec.pop(canon(p))
+        if write_if_changed(p, new.encode("utf-8")):
+            out["written"].append(p)
+    save_platform("codex-store-root", rec or None)
+    return out
 
 
 def deny_rules_text():
@@ -937,6 +1027,7 @@ def platform_remove(plat):
                 out["removed"] += write_set([(p, None)])
             elif st == "conflict":
                 out["kept"].append({"path": p, "status": st})
+    out["store_root"] = codex_store_root(False)
     save_platform(plat, None)
     save_platform("codex-deny", None)
     return out
@@ -946,7 +1037,7 @@ def platform_targets(plat):
     """-> every path setup may write for plat: what backup --platform saves."""
     if plat == "antigravity":
         return user_files(plat) + list(agy_paths().values())
-    return [p for h in codex_homes() for p in codex_paths(h)]
+    return [p for h in codex_homes() for p in (*codex_paths(h), os.path.join(h, "config.toml"))]
 
 
 def backup_files(paths):
@@ -1183,6 +1274,24 @@ def memory_targets(plat, root):
     if plat == "codex":
         return [codex_project_file(root)] + [os.path.join(h, "config.toml") for h in codex_homes()]
     return [os.path.join(root, *AGY_MEMORY_FILE)]
+
+
+def toml_del(text, header, key):
+    """-> text without the `key =` line under table [header]; a table left with no line goes too (setup made it). Line ends kept."""
+    lines, start = text.splitlines(keepends=True), None
+    for i, l in enumerate(lines):
+        m = re.match(r"\s*\[([^\[\]]+)\]\s*(#.*)?$", l)
+        if m:
+            start = i if m.group(1).strip() == header else None
+        elif start is not None and re.match(rf"\s*{re.escape(key)}\s*=", l):
+            del lines[i]
+            j = start + 1
+            while j < len(lines) and not lines[j].strip():
+                j += 1
+            if j == len(lines) or re.match(r"\s*\[", lines[j]):
+                del lines[start:j]
+            return "".join(lines)
+    return text
 
 
 def toml_set(text, header, line, key):
@@ -1919,12 +2028,66 @@ def rules_link_selftest(ok, run):
         run(h, "apply", "--choice", "import", "--config-dir", m)
         for d in (cfg, m):
             remove_link(rules_link(d))
+            remove_link(rules_link(d, "personal"))
         os.rmdir(os.path.dirname(rules_link(m)))
         write_bytes(os.path.join(m, "rules"), b"not a dir\n")
         before = tree_snapshot(h, skip=(f".{NAME}/backup", f".{NAME}/setup.json"))
         r = run(h, "apply", "--choice", "import", rc=1)  # primary first: its link is made, then the mirror's fails
         ok("put back" in str(r), f"rules link failure: message {r!r:.300}")
         ok(tree_snapshot(h, skip=(f".{NAME}/backup", f".{NAME}/setup.json")) == before and not os.path.lexists(rules_link(cfg)), "rules link failure: links not put back as they were")
+
+
+PERSONAL_HEAD = "<!-- generated by personal.py sync from ../entries/*.md; never edit by hand -->\n# Personal memory index\n"  # literal: an empty store's INDEX.md
+
+
+def personal_selftest(ok, run):
+    """Personal store: Claude apply creates it (entries/, header-only INDEX.md, git) and links its index/; an existing store is never written; remove takes the link, never the store;
+    Codex --store-root adds / removes the store in writable_roots, a multi-line array is a conflict. Expected bytes are literals."""
+    st = f".{NAME}"
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as h:
+        cfg = os.path.join(h, ".claude")
+        os.makedirs(cfg)
+        store = os.path.join(h, st, "personal")
+        a = run(h, "apply", "--choice", "import")
+        link = os.path.join(cfg, "rules", "agent-pm-kit-personal")
+        ok(a.get("personal") == {"store_created": True, "linked": [link]}, f"personal apply: {a.get('personal')}")
+        ok(sorted(os.listdir(link)) == ["INDEX.md"] and read_text(os.path.join(link, "INDEX.md")) == PERSONAL_HEAD and os.path.isdir(os.path.join(store, "entries")), "personal apply: store layout")
+        ok(not shutil.which("git") or os.path.isdir(os.path.join(store, ".git")), "personal apply: store is no git repo")
+        write_bytes(os.path.join(store, "entries", "who.md"), b"---\nname: who\ndescription: the manager\ntype: user\n---\n\nfact\n")
+        t1 = tree_snapshot(store)
+        a = run(h, "apply", "--choice", "import")
+        ok(a.get("personal") == {"store_created": False, "linked": []} and tree_snapshot(store) == t1, f"personal rerun wrote into the store: {a.get('personal')}")
+        rm = run(h, "remove")
+        ok(rm.get("personal_link") == {"removed": [link], "kept": []} and not os.path.lexists(link) and tree_snapshot(store) == t1, f"personal remove: {rm.get('personal_link')}")
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as h:  # a store the user made (no index/): untouched, nothing linked
+        os.makedirs(os.path.join(h, ".claude"))
+        write_bytes(os.path.join(h, st, "personal", "entries", "x.md"), b"mine\n")
+        t0 = tree_snapshot(os.path.join(h, st, "personal"))
+        a = run(h, "apply", "--choice", "import")
+        ok(a.get("personal") == {"store_created": False, "linked": []} and tree_snapshot(os.path.join(h, st, "personal")) == t0, f"personal foreign store: {a.get('personal')}")
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as h:  # Codex writable root
+        cx = os.path.join(h, ".codex")
+        cfgt = os.path.join(cx, "config.toml")
+        me = os.path.join(h, st, "personal").replace("\\", "/")
+        orig = b'model = "x"\n\n[sandbox_workspace_write]\nnetwork_access = true\n'
+        write_bytes(cfgt, orig)
+        a = run(h, "apply", "--platform", "codex", "--choice", "import", "--store-root", "yes")
+        want = b'model = "x"\n\n[sandbox_workspace_write]\nwritable_roots = ["' + me.encode() + b'"]\nnetwork_access = true\n'
+        ok(a.get("store_root") == {"written": [cfgt], "conflicts": []} and read_bytes(cfgt) == want, f"codex store root: {read_bytes(cfgt)!r}")
+        ok(read_text(os.path.join(cx, "AGENTS.override.md")).endswith("\n\n" + PERSONAL_HEAD), "codex: override lacks the index tail")
+        ok(run(h, "apply", "--platform", "codex", "--choice", "import", "--store-root", "yes")["store_root"]["written"] == [] and read_bytes(cfgt) == want, "codex store root: rerun wrote")
+        rm = run(h, "remove", "--platform", "codex")
+        ok(rm.get("store_root") == {"written": [cfgt], "conflicts": []} and read_bytes(cfgt) == orig and os.path.isdir(os.path.join(h, st, "personal")), f"codex store root remove: {read_bytes(cfgt)!r}")
+        write_bytes(cfgt, b"[sandbox_workspace_write]\nwritable_roots = ['C:/work']\n")  # the user's own root: appended to, kept on remove
+        run(h, "apply", "--platform", "codex", "--choice", "import", "--store-root", "yes")
+        ok(read_bytes(cfgt) == b'[sandbox_workspace_write]\nwritable_roots = ["C:/work", "' + me.encode() + b'"]\n', f"codex store root append: {read_bytes(cfgt)!r}")
+        run(h, "apply", "--platform", "codex", "--choice", "import", "--store-root", "no")
+        ok(read_bytes(cfgt) == b'[sandbox_workspace_write]\nwritable_roots = ["C:/work"]\n', f"codex store root no: {read_bytes(cfgt)!r}")
+        multi = b"[sandbox_workspace_write]\nwritable_roots = [\n  'C:/work',\n]\n"
+        write_bytes(cfgt, multi)
+        c = run(h, "apply", "--platform", "codex", "--choice", "import", "--store-root", "yes", rc=1)
+        ok([x["path"] for x in c.get("store_root", {}).get("conflicts", [])] == [cfgt] and read_bytes(cfgt) == multi, f"codex store root multi-line: {c.get('store_root')}")
+        ok("--store-root" in str(run(h, "apply", "--platform", "antigravity", "--choice", "import", "--store-root", "yes", rc=1)), "store-root accepted for antigravity")
 
 
 def platforms_selftest(ok, run):
@@ -1945,7 +2108,10 @@ def platforms_selftest(ok, run):
         bdir = run(h, "backup", "--platform", "antigravity").strip()
         before = no_state(tree_snapshot(h))
         a = run(h, "apply", "--platform", "antigravity", "--choice", "import")
-        ok(sorted(os.listdir(rd)) == [f"agent-pm-kit-{r}.md" for r in allr] and len(a.get("written", [])) == len(allr), f"agy import: {sorted(os.listdir(rd))}")
+        ok(sorted(os.listdir(rd)) == sorted(f"agent-pm-kit-{r}.md" for r in allr + ["personal"]) and len(a.get("written", [])) == len(allr) + 1, f"agy import: {sorted(os.listdir(rd))}")
+        idx_abs = os.path.join(h, st, "personal", "index", "INDEX.md").replace("\\", "/")
+        ok(read_bytes(os.path.join(rd, "agent-pm-kit-personal.md")) == b"---\ntrigger: always_on\n---\n\n@[personal](" + idx_abs.encode() + b")\n" and a.get("store_created") is True
+           and read_text(os.path.join(h, st, "personal", "index", "INDEX.md")) == PERSONAL_HEAD, f"agy import: personal file {read_bytes(os.path.join(rd, 'agent-pm-kit-personal.md'))!r}")
         git_abs = os.path.join(h, st, "rules", "git.md").replace("\\", "/")  # the absolute form, the only one a live agy run loaded
         ok(read_bytes(os.path.join(rd, "agent-pm-kit-git.md")) == b"---\ntrigger: always_on\n---\n\n@[git](" + git_abs.encode() + b")\n", f"agy import: file bytes {read_bytes(os.path.join(rd, 'agent-pm-kit-git.md'))!r}")
         ok(read_text(os.path.join(h, st, "rules", "git.md")) == git_txt, "agy import: the import target <state>/rules/git.md is missing")
@@ -2016,7 +2182,7 @@ def platforms_selftest(ok, run):
         # import: override = header + AGENTS.md + every rule; AGENTS.md untouched
         a = run(h, "apply", "--platform", "codex", "--choice", "import")
         ovr = read_text(os.path.join(cx, "AGENTS.override.md"))
-        ok(a.get("written") == [os.path.join(cx, "AGENTS.override.md")] and ovr.startswith(head + "\n\n# Mine\n\nKeep me.\n\n# Decision gate\n") and ovr.endswith(read_text(source_file(list(manifest())[-1])))
+        ok(a.get("written") == [os.path.join(cx, "AGENTS.override.md")] and ovr.startswith(head + "\n\n# Mine\n\nKeep me.\n\n# Decision gate\n") and ovr.endswith(read_text(source_file(list(manifest())[-1])).rstrip("\n") + "\n\n" + PERSONAL_HEAD)
            and git_txt in ovr, f"codex import: override {ovr[:200]!r}")
         ok(read_bytes(agents) == b"\xef\xbb\xbf# Mine\r\n\r\nKeep me.\r\n", "codex import: AGENTS.md written")
         t1 = tree_snapshot(h)
@@ -2098,17 +2264,17 @@ def modules_selftest(ok, run):
         os.makedirs(os.path.join(h, ".codex"))
         run(h, "apply", "--platform", "antigravity", "--choice", "import", *fm)
         rd = os.path.join(h, ".gemini", "config", "rules")
-        ok(sorted(os.listdir(rd)) == sorted(f"agent-pm-kit-{f}" for f in core + ["tidy.md"]), f"modules agy: {sorted(os.listdir(rd))}")
+        ok(sorted(os.listdir(rd)) == sorted(f"agent-pm-kit-{f}" for f in core + ["tidy.md", "personal.md"]), f"modules agy: {sorted(os.listdir(rd))}")
         tidy_abs = os.path.join(h, st, "rules", "tidy.md").replace("\\", "/")
         ok(read_bytes(os.path.join(rd, "agent-pm-kit-tidy.md")) == b"---\ntrigger: always_on\n---\n\n@[tidy](" + tidy_abs.encode() + b")\n", "modules agy: tidy file bytes")
         run(h, "apply", "--platform", "codex", "--choice", "import", *fm)
         ovr = read_text(os.path.join(h, ".codex", "AGENTS.override.md"))
-        ok(ovr.endswith("\n\n# Tidy\n\n- keep it tidy\n"), f"modules codex: override tail {ovr[-80:]!r}")
+        ok(ovr.endswith("\n\n# Tidy\n\n- keep it tidy\n\n" + PERSONAL_HEAD), f"modules codex: override tail {ovr[-80:]!r}")
         # skip records the set for the other platforms; none chosen -> their module files go
         sk = run(h, "apply", "--choice", "skip", "--modules", "", *fm)
         ok(sk["rules"] == "declined" and sk["modules"] == [] and not os.path.exists(os.path.join(state_rules, "tidy.md")), f"modules skip: {sk}")
         run(h, "apply", "--platform", "antigravity", "--choice", "import", *fm)
-        ok(sorted(os.listdir(rd)) == sorted(f"agent-pm-kit-{f}" for f in core), f"modules agy: unchosen module file left {sorted(os.listdir(rd))}")
+        ok(sorted(os.listdir(rd)) == sorted(f"agent-pm-kit-{f}" for f in core + ["personal.md"]), f"modules agy: unchosen module file left {sorted(os.listdir(rd))}")
         # a retired per-rule merge record: compare and apply refuse on every platform, nothing written
         rec = read_json(os.path.join(h, st, "setup.json"))
         write_bytes(os.path.join(h, st, "setup.json"), json.dumps({**rec, "choice": "merge", "rules": ["git"]}).encode())
@@ -2560,6 +2726,7 @@ def selftest():
     links_selftest(ok, run)
     rules_link_selftest(ok, run)
     platforms_selftest(ok, run)
+    personal_selftest(ok, run)
     modules_selftest(ok, run)
     rule_tree_selftest(ok)
     memory_selftest(ok, run)
@@ -2567,7 +2734,7 @@ def selftest():
     ok(real_after == real_before, "the real config dir changed")
     ok((sorted(os.listdir(real_state)) if os.path.isdir(real_state) else None) == real_state_before, "the real state root changed")
     ok(real_other() == real_other_before, "a real Codex home or ~/.gemini changed")
-    print(f"{'FAIL' if fails else 'PASS'} selftest: {len(fails)} failures, rules, rules-link, rule modules, rule tree guards, config-links, Antigravity and Codex fixture homes")
+    print(f"{'FAIL' if fails else 'PASS'} selftest: {len(fails)} failures, rules, rules-link, rule modules, rule tree guards, config-links, Antigravity and Codex fixture homes, personal store")
     return 1 if fails else 0
 
 
@@ -2585,11 +2752,13 @@ def platform_main(a, split):
         try:
             if a.modules is not None:
                 raise SystemExit("apply --platform takes no --modules: the set is one per person, chosen by `apply` (Claude) and recorded in setup.json")
-            out = platform_apply(plat, a.choice)
+            if a.store_root is not None and plat != "codex":
+                raise SystemExit("--store-root: Codex only (Claude and Antigravity read the store without a sandbox grant)")
+            out = platform_apply(plat, a.choice, None if a.store_root is None else a.store_root == "yes")
         except OSError as e:
             sys.exit(f"{NAME}: apply failed, every file put back as it was: {e}")
         emit(out)
-        return 1 if out.get("conflicts") else 0
+        return 1 if out.get("conflicts") or (out.get("store_root") or {}).get("conflicts") else 0
     elif a.mode == "remove":
         emit(platform_remove(plat))
     elif a.mode == "settings":
@@ -2620,6 +2789,7 @@ def main():
     ap.add_argument("--primary", help="links: the config dir the others link to (plan without it lists the dirs)")
     ap.add_argument("--share", default="", help="links: comma-separated items; default CLAUDE.md,settings.json,plugins,skills,agents,commands (add projects to share history)")
     ap.add_argument("--fake-volume", action="append", default=[], help=argparse.SUPPRESS)  # selftest: dir reported on another volume
+    ap.add_argument("--store-root", choices=["yes", "no"], help="apply --platform codex: the user's answer to letting Codex write the personal store (yes adds it to [sandbox_workspace_write] writable_roots, no removes what setup added); omitted = unchanged")
     ap.add_argument("--platform", choices=PLATFORMS, default="claude", help="backup, compare, apply, remove, settings, drop-old: claude (default; the config dir), antigravity (~/.gemini), codex (every Codex home); memory off: claude = <ROOT>/.claude/settings.json")
     ap.add_argument("--sections", default="", help="drop-old: comma-separated section titles compare listed as match differs, dropped too on the user's yes")
     ap.add_argument("--fail-write", action="append", default=[], help=argparse.SUPPRESS)  # selftest: a write to this path raises (restore path)
@@ -2724,7 +2894,7 @@ def main():
             write_record({**setup_record(), "antigravity": a.path == "yes"})
             emit({"antigravity": a.path == "yes", "agy": agy if a.path == "yes" else None})
     elif a.mode == "remove":
-        emit({"rules_link": unlink_rules(cfg), "settings": revert_settings(cfg)})
+        emit({"rules_link": unlink_rules(cfg), "personal_link": unlink_rules(cfg, "personal"), "settings": revert_settings(cfg)})
     elif a.mode == "settings":
         emit(settings(cfg, split(a.keys), split(a.take)))
     elif a.mode == "report":

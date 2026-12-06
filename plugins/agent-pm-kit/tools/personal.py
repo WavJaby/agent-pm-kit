@@ -4,6 +4,7 @@
 Store: <state>/personal/ (rule personal-memory.md).
 
 Store: entries/<slug>.md, one fact each, frontmatter name (= slug = file name), description (one line), type (user | feedback | tool | reference); feedback and tool bodies hold `Why:` and `How to apply:`.
+setup.py apply creates the store when absent (init_store: entries/, header-only INDEX.md, a local git repo) and never writes into an existing one.
 index/INDEX.md is generated only here: one line per entry `<slug> [type] -- description`, sorted by slug; never edited by hand.
 `check`: validates every entry -> JSON {entries, problems: [{file, problem}]}; rc 1 on a problem. Read-only.
 `sync`: check, then the bound (at most 100 entries, INDEX.md at most 12,000 B), then writes INDEX.md when changed and regenerates each Codex AGENTS.override.md that setup wrote
@@ -123,6 +124,19 @@ def git_commit(msg):
     r = g("-c", "user.name=personal.py", "-c", "user.email=personal@localhost", "commit", "-q", "-m", msg)
     if r.returncode:
         raise SystemExit(f"personal.py: git commit in {store()} failed: {r.stderr.strip()}")
+    return True
+
+
+def init_store():
+    """Creates <store>: entries/, index/INDEX.md (header only), a local git repo (D4: undo + history for a hand-edited store) with one commit. -> True when created.
+    Anything already at <store> -> False, nothing written: setup never writes into an existing store."""
+    if os.path.lexists(store()):
+        return False
+    os.makedirs(entries_dir())
+    setup.write_if_changed(personal_index(), index_text([]).encode("utf-8"))
+    if shutil.which("git"):
+        subprocess.run(["git", "init", "-q", store()], check=True, capture_output=True)
+        git_commit("init")
     return True
 
 
@@ -267,9 +281,19 @@ def selftest():
         ok(open(p, "rb").read() == before, "import overwrote an existing entry")
         run(hi, "import", src, "--type", "feedback", "--slug", "role-fb", rc=1)  # feedback without Why: -> refused
         ok(not os.path.exists(p.replace("role.md", "role-fb.md")), "invalid import left a file")
+
+        # import whose sync the bound refuses: the entry goes again, index unchanged
+        hf = os.path.join(tmp, "import-full")
+        for i in range(MAX_ENTRIES):
+            entry(hf, f"e{i:03d}")
+        run(hf, "sync")
+        before = index(hf)
+        out = run(hf, "import", src, "--type", "user", rc=1)
+        ok(out.get("error") == "sync refused, entry removed again" and out.get("bound", {}).get("entries") == MAX_ENTRIES + 1, f"import over bound: {out!r:.300}")
+        ok(not os.path.exists(os.path.join(hf, ".agent-pm-kit", "personal", "entries", "role.md")) and index(hf) == before, "import over bound: entry left or index changed")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    print(f"{'FAIL' if fails else 'PASS'} selftest: {len(fails)} failures, personal store: index, invalid frontmatter, bound, Codex override, import")
+    print(f"{'FAIL' if fails else 'PASS'} selftest: {len(fails)} failures, personal store: index, invalid frontmatter, bound, Codex override, import, import over bound")
     return 1 if fails else 0
 
 
