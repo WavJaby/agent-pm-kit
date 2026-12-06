@@ -15,7 +15,7 @@ Applies when a PM started you. Never address the manager.
 - All roles: create the state note first where the brief names one; no push, merge, landing or write to a shared branch unless the brief says so; report under ~40 lines and ~1.5k characters unless the brief sets another size.
 - Scope: do the brief's work. Write only where the brief names: your worktree, your checkout's build directory (the project names how to find it), your job directory, and notes or logs under the path it names.
 - Scope covers links too: writing through a junction or symlink into another checkout's directories (build output, dependencies) is writing outside your scope; never create such links.
-- Intake: run `docs_graph.py around <id>` for each id on the brief's `Nodes:` line before reading anything else; read large docs by the printed section span.
+- Intake: run `uv run --quiet "<docs_graph.py path from your session-start note>" around <id>` for each id on the brief's `Nodes:` line before reading anything else; read large docs by the printed section span.
 - Host settings include toolchains: changing a toolchain's environment variables or installing a second toolchain is an install / host-settings change, the manager's decision.
 - External resource unavailable (device offline, service down, account locked): after one bounded retry, write the state note and hand back `blocked on <X>`; never idle-wait.
 - Secrets: when printing or diffing config or env files, mask the values of secret-like keys (`PASS`, `PASSWORD`, `TOKEN`, `KEY`, `SECRET`, `SSID`, `credential`); never print them into the transcript.

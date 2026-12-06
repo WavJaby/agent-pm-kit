@@ -42,7 +42,7 @@ test("session-note PM: no line while every value is default and no account is lo
 
 test("session-note Worker: cap line for the session's family; a family override keeps default's other sub-keys; off -> no cap line", () => withHome(({ home, run, write }) => {
   const caps = D["worker.caps_k"].value;
-  const lineFor = (model) => ctxOf(run(hook("session-note.mjs"), [], { input: startPayload(home, "startup", { agent_id: "a1", ...(model ? { model } : {}) }) })).split("\n")[2];
+  const lineFor = (model) => ctxOf(run(hook("session-note.mjs"), [], { input: startPayload(home, "startup", { agent_id: "a1", ...(model ? { model } : {}) }) })).split("\n").find((l) => l.startsWith("Context cap"));
   write(`.agent-pm-kit/${SKILL}/config.json`, { "worker.caps_k": { haiku: { impl: 123 } } });
   const line = lineFor("claude-haiku-5-5");
   assert.match(line, /^Context cap, soft \(rules section Worker\) \(this session runs claude-haiku-5-5\): /);

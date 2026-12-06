@@ -73,6 +73,16 @@ test("session-note: a Worker is told to report in English only while rule module
   assert.doesNotMatch(worker(), /in English/);
 }));
 
+test("session-note: Worker notes (SessionStart, SubagentStart) carry one intake command line for this install's docs_graph.py under uv run; the PM note has none", () => withHome(({ home, run }) => {
+  const tool = `${PLUGIN.split(path.sep).join("/")}/skills/project-docs/tools/docs_graph.py`;
+  assert.ok(fs.existsSync(tool), tool);
+  const intake = `Intake command: uv run --quiet "${tool}" around <id>, once per id on your brief's Nodes: line.`;
+  const lines = (input) => JSON.parse(run(hook("session-note.mjs"), [], { input }).out).hookSpecificOutput.additionalContext.split("\n");
+  assert.equal(lines(startPayload(home, "startup", { agent_id: "a1" })).filter((l) => l === intake).length, 1);
+  assert.equal(lines({ session_id: SID, transcript_path: path.join(home, "t.jsonl"), cwd: home, agent_id: "a1", agent_type: "agent-pm-kit:implementer", hook_event_name: "SubagentStart" }).filter((l) => l === intake).length, 1);
+  assert.ok(!lines(startPayload(home)).some((l) => l.startsWith("Intake command")));
+}));
+
 test("session-note SubagentStart: a pm-kit worker agent gets worker.md + the worker-binding modules that are on + caps; any other agent type gets nothing", () => withHome(({ home, run, write }) => {
   const start = (agent_type) => run(hook("session-note.mjs"), [], { input: { session_id: SID, transcript_path: path.join(home, "t.jsonl"), cwd: home, agent_id: "a1", agent_type, hook_event_name: "SubagentStart" } });
   const ctx = () => {

@@ -9,6 +9,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 
 ### Fixed
 - project-docs `docs_state.py show` group git: a T3 delegate's worktree read `removable` while its worker ran, so the PM could remove it mid-run. T3 `delegate_task` returns before T3 adds the worktree, so the dispatch row recorded none (40 of 46 worktree-isolated rows). The dispatch row now records `since` (the call's start), and `show` reads a linked worktree born after a running worktree-isolated dispatch that recorded none began, and recorded by no dispatch row, as `in use` (rows without `since`: their `ts`).
+- Worker intake can run as written. `rules/worker.md` Intake names `uv run --quiet` and where the path comes from: the one-line `Intake command` that `session-note` puts in the Worker note (SessionStart) and in a native role agent's note (SubagentStart). delegation-orchestrator §4 gives a non-Claude worker's brief the same command. Before, the rule named neither a runner nor a path: plain `python` fails (tree_sitter_java missing) and a worker has no `$T`.
 
 ## [0.1.19] - 2026-12-07
 
