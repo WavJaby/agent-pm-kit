@@ -236,7 +236,19 @@ class Unscored(unittest.TestCase):
         self.assertNotEqual(r["chains"][r["pick"]]["key"][0], rl.cand_str(S))
 
 
-class Gates(unittest.TestCase):
+class Work(unittest.TestCase):
+    def test_chain_p_once_per_cell_pair(self):
+        # 2 cells x 2 budgets, a2 gated: chains depend on cells only -> 2 singles + 2 ordered pairs = 4 chain_p calls. Old code: per candidate pair (4 singles + 8 chains = 12)
+        # in the full pool, again (2 + 2) in the ungated pool = 16.
+        cs = [rl.candidate(f"{m} high claude-code @{b}") for m in ("claude-opus-5-5", "claude-haiku-5-5") for b in ("a1", "a2")]
+        calls, orig = [], rm.chain_p
+        rm.chain_p = lambda *a: calls.append(1) or orig(*a)
+        try:
+            r = rm.rank("bounded", cs, [], NO_BENCH, blocked={"a2": "Stop"}, draws=50)
+        finally:
+            rm.chain_p = orig
+        self.assertEqual((len(calls), len(r["chains"])), (4, 4))  # available: opus@a1, haiku@a1 and their 2 chains
+
     def cand(self, model, harness, budget):
         return rl.candidate({"model": model, "effort": "high", "harness": harness, "budget": budget})
 
@@ -290,9 +302,9 @@ class Cli(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr)
             rep = json.loads(r.stdout)
             newest = max(datetime.date.fromisoformat(x["fetched"]) for x in bl.read_doc(bl.SHIPPED)["sources"])
-            # seeds only, effective n = route.seed_weight_n 10; 2 singles + 2 chains; age in whole local days; bounded has no shipped prior
-            self.assertEqual((rep["outcomes"], rep["outcomes_eff"], len(rep["chains"]), rep["bench_age_days"], rep["no_prior"], rep["substitute"]),
-                             (222, 10.0, 4, (datetime.date.today() - newest).days, True, None))
+            # seeds only, effective n = route.seed_weight_n 10; 2 singles + 2 chains, only haiku max scored (bounded seed) -> 1 listed, 3 counted; age in whole local days; no shipped prior
+            self.assertEqual((rep["outcomes"], rep["outcomes_eff"], [e["chain"] for e in rep["chains"]], rep["unscored"], rep["bench_age_days"], rep["no_prior"], rep["substitute"]),
+                             (222, 10.0, [[self.C2]], 3, (datetime.date.today() - newest).days, True, None))
             self.assertFalse(os.path.exists(rl.log_path(d)))  # rank writes nothing
             r = self.run_cli(d, "pick", "bounded", "--task", "cli-t", "--files", "3", "--cand", self.C1, "--cand", self.C2)
             self.assertEqual(r.returncode, 0, r.stderr)
@@ -309,17 +321,46 @@ class Cli(unittest.TestCase):
             r = self.run_cli(d, "rank", "bounded", "--cand", "opus low")
             self.assertEqual(r.returncode, 2)
 
+    def config(self, d, cfg):
+        os.makedirs(os.path.join(d, ".agent-pm-kit", "delegation-orchestrator"))
+        with open(os.path.join(d, ".agent-pm-kit", "delegation-orchestrator", "config.json"), "w", encoding="utf-8") as f:
+            json.dump(cfg, f)
+
     def test_pin_and_forbid_from_config(self):
-        # user config pins bounded to opus low and forbids haiku: haiku candidates gated, BEST = opus low; the forbid gates the data best -> SUBSTITUTE
+        # user config pins bounded to opus low and forbids haiku: haiku candidates gated, BEST = opus low (unscored in bounded: not listed, counted); the forbid gates the data best
         with tempfile.TemporaryDirectory() as d:
-            os.makedirs(os.path.join(d, ".agent-pm-kit", "delegation-orchestrator"))
-            with open(os.path.join(d, ".agent-pm-kit", "delegation-orchestrator", "config.json"), "w", encoding="utf-8") as f:
-                json.dump({"route.pin": {"bounded": "claude-opus-5-5 low"}, "route.forbid": {"no-haiku": {"model": "haiku"}}}, f)
+            self.config(d, {"route.pin": {"bounded": "claude-opus-5-5 low"}, "route.forbid": {"no-haiku": {"model": "haiku"}}})
             r = self.run_cli(d, "rank", "bounded", "--cand", self.C1, "--cand", self.C2, "--json")
             self.assertEqual(r.returncode, 0, r.stderr)
             rep = json.loads(r.stdout)
-            self.assertEqual(([e["chain"] for e in rep["chains"]], rep["pick"], rep["pinned"]["cell"], rep["gated"]),
-                             ([[self.C1]], 0, "opus low claude-code", {self.C2: "forbidden model=haiku"}))
+            self.assertEqual(([e["chain"] for e in rep["chains"]], rep["unscored"], rep["pick"], rep["pinned"]["cell"], rep["gated"]),
+                             ([], 1, [self.C1], "opus low claude-code", {self.C2: "forbidden model=haiku"}))
+
+    def test_listing_scored_only(self):
+        # old code listed the unscored opus chains (marked UNSCORED) among the top 5, some above BEST; now: only haiku max listed, the 3 others on one count line before BEST
+        with tempfile.TemporaryDirectory() as d:
+            r = self.run_cli(d, "rank", "bounded", "--cand", self.C1, "--cand", self.C2)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            lines = r.stdout.splitlines()
+            best = next(i for i, ln in enumerate(lines) if ln.startswith("BEST "))
+            self.assertEqual(lines[best], f"BEST {self.C2}")
+            self.assertEqual([ln for ln in lines[:best] if "opus" in ln or "unscored" in ln.lower()],
+                             ["    3 unscored chain(s) not listed: a link has neither own outcomes in the kind nor a benchmark prior for it"])
+
+    def test_pin_answers_when_no_scored_chain(self):
+        # mechanical: no seed, no prior -> no scored chain. Old code printed 'BEST none' even with route.pin.mechanical set.
+        H = "claude-haiku-5-5 high claude-code @a1"
+        cases = (({}, [self.C1], "BEST none: no scored chain available (own outcomes or a benchmark prior for the kind), and no route.pin.mechanical"),
+                 ({"route.pin": {"mechanical": "claude-haiku-5-5 high"}}, [self.C1], "BEST haiku high claude-code  (route.pin.mechanical; no scored chain; pin not available: not a candidate)"),
+                 ({"route.pin": {"mechanical": "claude-haiku-5-5 high"}, "route.forbid": {"no-haiku": {"model": "haiku"}}}, [self.C1, H],
+                  "BEST haiku high claude-code  (route.pin.mechanical; no scored chain; pin not available: forbidden model=haiku)"))
+        for cfg, cands, want in cases:
+            with self.subTest(cfg=cfg), tempfile.TemporaryDirectory() as d:
+                if cfg:
+                    self.config(d, cfg)
+                r = self.run_cli(d, "rank", "mechanical", "--no-seeds", *[x for c in cands for x in ("--cand", c)])
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual([ln for ln in r.stdout.splitlines() if ln.startswith(("BEST", "PIN"))], [want])
 
 
 class Kinds(unittest.TestCase):
