@@ -904,6 +904,142 @@ class DataDotfile(unittest.TestCase):
         self.assertEqual(self.tree(), before)
 
 
+HOOK_ID = "0.1.21_hook_log_ignore"
+HOOK_MIGRATION = os.path.join(os.path.dirname(os.path.dirname(TOOL)), "migrations", f"{HOOK_ID}.py")
+HOOK_ROW = '{"time": "2026-12-06T10:00:00Z", "session": "a1b2c3d4", "event": "PostToolUse", "tool": "Edit", "file": "plan/a.md", "outcome": "doc"}\n'
+HOOK_SUBJECT = "docs: notes hook log ignored and untracked (migration 0.1.21_hook_log_ignore)\n"
+
+
+class HookLogIgnore(unittest.TestCase):
+    """The shipped 0.1.21_hook_log_ignore through the real migrate.py on a fixture corpus as P5 leaves it (a git repo whose snapshots committed both logs, the ignore file without `.hook-log*`): the line is added, both logs leave the index and stay on disk with their newest rows, the commit takes only those paths, staged work refuses, a failed verify restores, a second apply changes nothing."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.p = os.path.join(self.tmp, "proj")
+        self.priv = os.path.join(self.p, "docs", ".agent")
+        ident = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com", "GIT_CONFIG_NOSYSTEM": "1"}
+        self.env = {**os.environ, "HOME": self.tmp, "USERPROFILE": self.tmp, **ident}
+        self.w("docs/.agent/.gitignore", DATA_DOTFILE_IGNORE)  # what 0.1.20 leaves: no .hook-log* yet
+        self.w("docs/.agent/.ledger.jsonl", ADOPT_ROW)  # adopted: 0.1.20_handoff_retire stays quiet
+        self.w("docs/.agent/plan/a.md", "# A\n")
+        self.w("docs/.agent/.hook-log", HOOK_ROW)
+        self.w("docs/.agent/.hook-log.1", HOOK_ROW)
+        self.git("init", "-q")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "init")  # the snapshots committed both logs
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def w(self, rel, text):
+        f = os.path.join(self.p, *rel.split("/"))
+        os.makedirs(os.path.dirname(f), exist_ok=True)
+        with open(f, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text)
+
+    def r(self, rel):
+        with open(os.path.join(self.p, *rel.split("/")), encoding="utf-8") as fh:
+            return fh.read()
+
+    def git(self, *args):
+        return subprocess.run(["git", "-C", self.priv, *args], capture_output=True, text=True, env=self.env, check=True).stdout
+
+    def mig(self, *args):
+        r = subprocess.run([sys.executable, "-I", TOOL, *args, "--project", self.p], capture_output=True, text=True, env=self.env)
+        return r.returncode, json.loads(r.stdout)
+
+    def pending(self):
+        return HOOK_ID in [m["id"] for m in self.mig("list")[1]]
+
+    def tree(self):
+        files = {}
+        for d, subdirs, names in os.walk(os.path.join(self.p, "docs")):
+            subdirs[:] = [s for s in subdirs if s != ".git"]
+            for n in names:
+                with open(os.path.join(d, n), "rb") as fh:
+                    files[os.path.relpath(os.path.join(d, n), self.p).replace("\\", "/")] = fh.read()
+        return files
+
+    def test_listed_and_plan_names_each_step_writes_nothing(self):
+        self.assertTrue(self.pending())
+        index, tree = self.git("ls-files"), self.tree()
+        self.assertEqual(self.mig("plan", HOOK_ID)[1][0]["lines"], [
+            "docs/.agent/.gitignore: add `.hook-log*`",
+            "untrack docs/.agent/.hook-log, docs/.agent/.hook-log.1 (tracked; the files stay on disk)",
+            "commit the changes in the docs/.agent repo"])
+        self.assertEqual((self.git("ls-files"), self.tree()), (index, tree))
+
+    def test_apply_adds_the_line_untracks_both_logs_and_keeps_them_on_disk(self):
+        self.w("docs/.agent/.hook-log", HOOK_ROW * 2)  # rows written since the last snapshot
+        self.assertEqual(self.mig("apply", HOOK_ID), (0, {"applied": [HOOK_ID]}))
+        self.assertEqual(self.r("docs/.agent/.gitignore"), FRESH_IGNORE)
+        self.assertEqual(self.r("docs/.agent/.hook-log"), HOOK_ROW * 2)
+        self.assertEqual(self.r("docs/.agent/.hook-log.1"), HOOK_ROW)
+        self.assertEqual(self.git("ls-files"), ".gitignore\n.ledger.jsonl\nplan/a.md\n")
+        self.assertEqual(self.git("status", "--porcelain"), "")  # both logs are ignored now
+        self.assertEqual(self.git("log", "-1", "--format=%s"), HOOK_SUBJECT)
+        self.assertEqual(self.git("show", "--name-status", "--format=", "HEAD"), "M\t.gitignore\nD\t.hook-log\nD\t.hook-log.1\n")
+        self.assertFalse(self.pending())
+
+    def test_second_apply_changes_nothing(self):
+        self.mig("apply", HOOK_ID)
+        before = (self.tree(), self.git("ls-files"), self.git("log", "--format=%H"))
+        self.assertEqual(self.mig("apply", HOOK_ID), (0, {"applied": []}))
+        self.assertEqual((self.tree(), self.git("ls-files"), self.git("log", "--format=%H")), before)
+
+    def test_staged_work_of_another_writer_refuses_and_changes_nothing(self):
+        self.w("docs/.agent/plan/b.md", "# B\n")
+        self.git("add", "plan/b.md")
+        before = (self.tree(), self.git("ls-files", "-s"), self.git("status", "--porcelain"))
+        self.assertIn("refuse", self.mig("plan", HOOK_ID)[1][0]["lines"][0])
+        rc, out = self.mig("apply", HOOK_ID)
+        self.assertEqual((rc, out["failed"]), (1, HOOK_ID))
+        self.assertIn("staged changes", out["error"])
+        self.assertEqual((self.tree(), self.git("ls-files", "-s"), self.git("status", "--porcelain")), before)
+
+    def test_a_failed_verify_restores_the_ignore_file_and_the_index(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("hook_log_ignore_migration", HOOK_MIGRATION)
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        m._verify = lambda docs, tracked: "forced"
+        before = (self.tree(), self.git("ls-files", "-s"))
+        with self.assertRaisesRegex(RuntimeError, "restored: verify failed: forced"):
+            m.apply(self.p)
+        self.assertEqual((self.tree(), self.git("ls-files", "-s")), before)
+        self.assertEqual(self.git("status", "--porcelain"), "")
+
+    def test_the_line_present_with_the_log_still_tracked_is_pending_and_only_untracked(self):
+        self.w("docs/.agent/.gitignore", FRESH_IGNORE)  # docs_state.py init ran after P5; the snapshots kept tracking the log
+        self.assertTrue(self.pending())
+        self.assertEqual(self.mig("plan", HOOK_ID)[1][0]["lines"], [
+            "untrack docs/.agent/.hook-log, docs/.agent/.hook-log.1 (tracked; the files stay on disk)",
+            "commit the changes in the docs/.agent repo"])
+        self.assertEqual(self.mig("apply", HOOK_ID), (0, {"applied": [HOOK_ID]}))
+        self.assertEqual(self.git("ls-files"), ".gitignore\n.ledger.jsonl\nplan/a.md\n")
+        self.assertEqual(self.r("docs/.agent/.hook-log"), HOOK_ROW)
+        self.assertFalse(self.pending())
+
+    def test_already_ignored_and_untracked_is_not_pending(self):
+        self.w("docs/.agent/.gitignore", FRESH_IGNORE)
+        self.git("rm", "-q", "--cached", "--", ".hook-log", ".hook-log.1")
+        self.git("commit", "-qm", "untrack")
+        self.assertFalse(self.pending())
+
+    def test_no_repo_gets_the_line_and_keeps_the_log(self):
+        os.rename(os.path.join(self.priv, ".git"), os.path.join(self.tmp, "git-away"))  # git's read-only objects resist rmtree on Windows
+        self.assertEqual(self.mig("plan", HOOK_ID)[1][0]["lines"], ["docs/.agent/.gitignore: add `.hook-log*`"])
+        self.assertEqual(self.mig("apply", HOOK_ID), (0, {"applied": [HOOK_ID]}))
+        self.assertEqual(self.r("docs/.agent/.gitignore"), FRESH_IGNORE)
+        self.assertEqual(self.r("docs/.agent/.hook-log"), HOOK_ROW)
+
+    def test_no_ignore_file_and_no_tracked_log_is_not_pending(self):
+        os.remove(os.path.join(self.priv, ".gitignore"))
+        self.git("rm", "-q", "--cached", "--", ".hook-log", ".hook-log.1")
+        self.git("commit", "-qm", "untrack")
+        self.assertFalse(self.pending())
+
+
 RULES_ID = "0.1.21_rules_dir"
 PLUGIN = os.path.dirname(os.path.dirname(TOOL))
 BLOCK_ALL = "<!-- agent-pm-kit:begin -->\n" + "".join(f"@~/.agent-pm-kit/rules/{n[:-3]}\n".replace("\n", ".md\n") for n in sorted(os.listdir(os.path.join(PLUGIN, "rules"))) if n.endswith(".md")) + "<!-- agent-pm-kit:end -->\n"
