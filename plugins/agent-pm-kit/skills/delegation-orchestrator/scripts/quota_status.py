@@ -18,7 +18,9 @@ Reads <state>/usage-log.jsonl (the sampler writes it every minute) and accounts.
   line    = "<acct> [<name>, <t3_provider>] <mode> (<why>) plan P policy P: ..."; mode differs from table -> why = "<policy>; table <row>: <its why>". acct + mode are what the pace hook reads.
   label   = account NAME (tools/accounts.py list) + accounts.json t3_provider, the two names routing uses beside the hash; an unknown one is left out ("[name]", "[-, provider]"), no label when both are.
   The end-of-week burst (§2.1) is not applied here.
-  price   = scarcity of the budget for route.py: max(ratio, ratio5) with the policy applied: burn / unlimited -> 0; applied mode Savings -> at least mode.savings_ratio (same row for every platform and group); none = no rate in either window (route.py reads it as 1, on pace). gate = Stop / Hold5h (applied mode) or a stale reading: no price, the budget's candidates are dropped.
+  price   = the budget's place in route.py's account order (lambda = price / C_REF): burn / unlimited -> 0; else scarcity max(ratio, ratio5) clamped to the applied mode's band:
+            Sprint [0, mode.sprint_ratio], Normal / keep [mode.sprint_ratio, mode.savings_ratio], Savings [mode.savings_ratio, inf) -> burn / unlimited, then Sprint, then Normal, Savings last;
+            no rate: Sprint its top, Savings its floor, Normal / keep none (route.py reads it as 1, on pace). gate = Stop / Hold5h (applied mode) or a stale reading: no price, the budget's candidates are dropped.
   --json  = one object per account and quota group of every platform (or --platform's only): the figures above + platform, acct, name, policy, plan, price, gate, age_min, stale, t3_provider.
   forecast lines: "  forecast <5h|7d> <state>: <verdict>"; state = quota_report.meter_state code (unstarted | expired | full | short | idle | lasts | out), the field a reader keys on; verdict = quota_report text, English.
 Exit 1 when no account has a reading.
@@ -28,6 +30,7 @@ Default: read-only
 """
 import argparse
 import json
+import math
 import os
 import sys
 import time
@@ -106,18 +109,27 @@ def account(fc5, fc7, now, policy="pace", cfg=None, reset_at=None, even=False):
             "rate5": rate5, "need5": need5, "ratio5": ratio5, "left5": left5, "early5": early5, "table": row[0], "policy": policy, "mode": name, "why": why}
 
 
+def band(mode, cfg=None):
+    """Price band (lo, hi) of an applied mode: Sprint [0, mode.sprint_ratio], Savings [mode.savings_ratio, inf), others (Normal, keep) between. The mode's own row boundaries,
+    so the account order is the modes' order (Sprint before Normal before Savings) and scarcity only orders accounts inside one mode."""
+    c = cfg or _config.effective("delegation-orchestrator")
+    spr, sav = c["mode.sprint_ratio"], c["mode.savings_ratio"]
+    return {"Sprint": (0.0, spr), "Savings": (sav, math.inf)}.get(mode, (spr, sav))
+
+
 def price(s, policy, cfg=None):
-    """-> (price, gate) of one account's figures (module docstring): gate = applied mode Stop / Hold5h, else None with the scarcity price (None = no rate).
-    Applied mode Savings -> at least mode.savings_ratio: the row's own boundary, so a Savings budget (by ratio or by ahead) never prices below on-pace."""
+    """-> (price, gate) of one account's figures (module docstring): gate = applied mode Stop / Hold5h, else None with the price.
+    burn / unlimited -> 0 (first). Else scarcity max(ratio, ratio5) clamped to the applied mode's band(); no rate -> the band edge nearest on-pace (Sprint: its top, Savings: its floor),
+    None in Normal / keep (route.py reads it as 1, on pace)."""
     if s["mode"] in ("Stop", "Hold5h"):
         return None, s["mode"]
     if policy in ("burn", "unlimited"):
         return 0.0, None
-    r7 = s["ratio"]
-    vals = [v for v in (r7, s["ratio5"]) if v is not None]
-    if s["mode"] == "Savings":
-        vals.append((cfg or _config.effective("delegation-orchestrator"))["mode.savings_ratio"])
-    return (max(vals) if vals else None), None
+    lo, hi = band(s["mode"], cfg)
+    vals = [v for v in (s["ratio"], s["ratio5"]) if v is not None]
+    if not vals:
+        return {"Sprint": hi, "Savings": lo}.get(s["mode"]), None
+    return min(max(max(vals), lo), hi), None
 
 
 def stale_default(platform):

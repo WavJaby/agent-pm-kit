@@ -16,10 +16,14 @@ rank KIND: the top scored chains over the candidates, best first: P final (80 % 
 record TASK --outcome done|fail|abandoned: route_log outcome. audit: route_log audit. Both run route_log's own CLI (one implementation).
 Candidates: --cand 'model effort harness @budget' (repeat); default = every benchmark-row cell with a real effort (harness 'any' -> the vendor's: HARNESS_OF), every outcome cell
   and the pinned cell, x the budgets of its harness (quota_status.statuses; antigravity: the model's quota group only). A harness without a reading -> budget 'none', gated.
-Prices and gates: quota_status 'price' per budget (none = 1, on pace) and 'gate' (Stop, Hold5h, stale reading). Unconstrained best gated -> one SUBSTITUTE line:
+Account (the chain's @budget): one mechanism, the score. quota_status 'price' per budget (none = 1, on pace) puts burn / unlimited first (0), then Sprint, then Normal, Savings last
+  (price clamped to the applied mode's band; inside a band the lower scarcity first, equal prices: furthest behind its linear share first, budget_order); 'gate' (Stop, Hold5h,
+  stale reading) drops a budget. route.separate keeps each model family on its class of account (burn / pace) while that class has a usable budget, so each account's quota log
+  is dominated by one model (quota_fit weights): a hard preference, not a score term (its worth has no measured price); off once the weights are fitted.
+  Unconstrained best gated -> one SUBSTITUTE line:
   SUBSTITUTE best=<chain> (P, E%5h) blocked: <gate> -> using <chain> (P, E%5h); expected: P, cost, score deltas (used - best; a budget gated by quota has no price: scored at 1).
 Config (tools/config.py): route.pin {kind: 'model effort[@harness]' | off} -> BEST = the top available chain starting with that cell, the data pick printed beside it;
-  route.forbid {name: {model?, harness?, kind?} | off} -> gate; route.seed_weight_n -> pseudo-count of the backfill seeds per cell.
+  route.forbid {name: {model?, harness?, kind?} | off} -> gate; route.separate {family: burn | pace | off} -> separate(); route.seed_weight_n -> pseudo-count of the backfill seeds per cell.
 Data: route_model.SEEDS (backfill) + the log's closed attempts; benchmark prior via bench_lib.load (data/benchmarks.json + <state>/routing/benchmarks.local.json). A kind no source proxies prints 'no prior for kind X'.
 
 Reads: <state>/routing/log.jsonl, <state>/usage-log.jsonl, accounts.json, the benchmark files, delegation-orchestrator config (route.*, pace.stale_min); audit also reads Claude transcripts (route_log)
@@ -44,14 +48,42 @@ PLATFORM_OF = {"claude-code": "claude", "codex": "codex", "antigravity": "antigr
 NO_READING = "none"  # budget token of a harness without any quota reading: its candidates are gated
 
 
+def budget_order(b):
+    """Sort key of one budget: ungated first, then price (none = 1, on pace), then ahead (furthest behind its linear share first). Equal prices (two burn accounts at 0, Sprint
+    accounts at the band top) score equal, and an exact score tie keeps candidate order (route_model.choose): ahead is what then decides."""
+    return (b["gate"] is not None, 1.0 if b["price"] is None else b["price"], 0.0 if b["ahead"] is None else b["ahead"])
+
+
 def budgets(cfg, now, state=None):
-    """-> {harness: [{budget, group, price, gate, mode}]} from quota_status.statuses (every platform, <state>/usage-log.jsonl). Stale = older than max(pace.stale_min, the platform's cadence rule)."""
+    """-> {harness: [{budget, group, price, gate, mode, policy, ahead}] in budget_order} from quota_status.statuses (every platform, <state>/usage-log.jsonl).
+    Stale = older than max(pace.stale_min, the platform's cadence rule)."""
     import quota_status as qs
     out = {}
     for h, p in PLATFORM_OF.items():
         sts = qs.statuses(p, now, max(cfg["pace.stale_min"], qs.stale_default(p)), log=os.path.join(state or _paths.state_root(), "usage-log.jsonl"))
-        out[h] = [{"budget": rl.budget_id(x["acct"]), "group": x["acct"], "price": x["price"], "gate": x["gate"], "mode": x["mode"]} for x in sts]
+        out[h] = sorted(({"budget": rl.budget_id(x["acct"]), "group": x["acct"], "price": x["price"], "gate": x["gate"], "mode": x["mode"], "policy": x["policy"], "ahead": x["ahead"]}
+                         for x in sts), key=budget_order)
     return out
+
+
+FREE_POLICIES = ("burn", "unlimited")  # quota_status.price 0: the budgets route.separate calls "burn"
+
+
+def separate(cands, buds, cfg):
+    """route.separate {family: burn | pace | off}: a family's candidates on the other class's budgets are dropped while its own class has a budget of the same harness that is
+    not gated and not in Savings; else all stay (the fallback). Class: burn = policy burn / unlimited, pace = any other. A budget with no reading (--cand) has no class: kept.
+    -> (kept, dropped)."""
+    rules = {rm.model_key(f): c for f, c in cfg["route.separate"].items() if c != "off"}
+    cls = {b["budget"]: ("burn" if b["policy"] in FREE_POLICIES else "pace", h, not b["gate"] and b["mode"] != "Savings") for h, lst in buds.items() for b in lst}
+    kept, dropped = [], []
+    for c in cands:
+        want = rules.get(rm.model_key(c["model"]))
+        own = cls.get(c["budget"])
+        if want and own and own[0] != want and any(k == want and h == c["harness"] and ok for k, h, ok in cls.values()):
+            dropped.append(c)
+        else:
+            kept.append(c)
+    return kept, dropped
 
 
 def parse_pin(text):
@@ -132,6 +164,7 @@ def run_rank(a):
     pin = parse_pin(cfg["route.pin"].get(a.kind, "off"))
     buds = budgets(cfg, time.time(), a.state)
     cands, prices, blocked = candidates(a, doc, obs, buds, pin)
+    cands, apart = separate(cands, buds, cfg)
     if not cands:
         raise ValueError("no candidates: pass --cand, or add benchmark rows / outcomes")
     kw = dict(prices=prices, files=a.files, root_cause=a.root_cause, providers=a.providers, forbid=forbids(cfg), blocked=blocked, incumbent=incumbent(rows, a.kind))
@@ -146,7 +179,7 @@ def run_rank(a):
         elif res["pick"] is None:  # no data pick and no available pinned chain: the pin is still the manager's choice for the kind -> it is the answer, with why it is not available
             why = sorted({v for k, v in res["gated"].items() if rm.cell_of(rl.candidate(k)) == pin})
             res["pinned"]["fallback"] = "; ".join(why) or "not a candidate"
-    return {"res": res, "sens": sens, "view": view, "bad": bad, "n_obs": len(obs), "n_eff": round(sum(o["w"] for o in obs), 1), "buds": buds}
+    return {"res": res, "sens": sens, "view": view, "bad": bad, "n_obs": len(obs), "n_eff": round(sum(o["w"] for o in obs), 1), "buds": buds, "apart": apart}
 
 
 def _summary(e):
@@ -181,7 +214,8 @@ def report(a, run):
             "unscored": sum(not e["scored"] for e in res["chains"]), "pick": None if res["pick"] is None else [rl.cand_str(c) for c in res["chains"][res["pick"]]["chain"]], "tie": res["tie"],
             "best": None if res["best"] is None else {"chain": [rl.cand_str(c) for c in res["best"]["chain"]], "gate": res["best"]["gate"]},
             "substitute": substitute(res), "pinned": res["pinned"], "gated": res["gated"], "flip": {str(f): _top_key(s) != _top_key(res) for f, s in run["sens"].items()},
-            "budgets": {h: [{k: b[k] for k in ("budget", "mode", "price", "gate")} for b in lst] for h, lst in run["buds"].items()},
+            "budgets": {h: [{k: b[k] for k in ("budget", "mode", "policy", "price", "gate")} for b in lst] for h, lst in run["buds"].items()},
+            "separated": [rl.cand_str(c) for c in run["apart"]],
             "bench_age_days": None if newest is None else (datetime.date.today() - newest).days, "bad_rows": run["bad"]}
 
 
@@ -221,6 +255,8 @@ def print_report(rep, res):
         print(f"PIN route.pin.{rep['kind']} = {pn['cell']}" + (" (gated or not a candidate: data pick used)" if pn["index"] is None else "") + f"; data would pick {data}")
     if rep["substitute"]:
         print(substitute_line(rep["substitute"]))
+    if rep["separated"]:
+        print(f"separate: {len(rep['separated'])} candidate(s) kept off the other class's budgets (route.separate)")
     flips = [f for f, v in rep["flip"].items() if v]
     print("sensitivity sigma_u x0.5 / x2: " + ("FLIP at x" + ", x".join(flips) if flips else "same top"))
     for k, v in rep["gated"].items():
