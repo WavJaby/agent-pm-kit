@@ -219,14 +219,17 @@ test("dispatch-log post-tool: Agent brief with Kind: -> one routing dispatch row
 
 // The routing task is the Task: name read the transcript's way (route_log hook -> quota_lib.worker_tags): the first word of the line. Nodes ids and the rest of the brief do not
 // change it; the ledger row keeps the whole Task: line. The body holds a non-ASCII character: the brief is piped as UTF-8 and route_log must read it so.
-test("dispatch-log post-tool: real-shaped brief (free-text Task, Nodes ids with / and #, non-ASCII body) -> routing task = the first word of the Task: line; the ledger keeps the Task text", () => withHome((h) => {
+test("dispatch-log post-tool: real-shaped brief (Nodes ids with / and #, non-ASCII body) -> routing task = the Task: line's one token; a prose Task: line -> no routing row, one hookError, the ledger keeps its text", () => withHome((h) => {
   const p = project(h);
   const base = payload("payload-post-tool-agent-background-1.json");
-  const brief = "Role: implementer\nTask: what can be turned off for delegated workers (route-token-capline)\nNodes: plan/plugin/scenario-review.md#P4 plugins/agent-pm-kit/hooks/dispatch-log.mjs\nKind: bounded\nEffort: max\n\nbody ō";
-  postTool(h, p, { ...base, tool_input: { ...base.tool_input, prompt: brief } });
-  assert.deepEqual(rows(ROUTING(h)).map((r) => [r.task, r.kind, r.candidate.effort]), [["what", "bounded", "max"]]);
-  assert.equal(p.ledger()[0].task, "what can be turned off for delegated workers (route-token-capline)");
+  const brief = (task) => `Role: implementer\nTask: ${task}\nNodes: plan/plugin/scenario-review.md#P4 plugins/agent-pm-kit/hooks/dispatch-log.mjs\nKind: bounded\nEffort: max\n\nbody ō`;
+  postTool(h, p, { ...base, tool_input: { ...base.tool_input, prompt: brief("route-token-capline") } });
+  assert.deepEqual(rows(ROUTING(h)).map((r) => [r.task, r.kind, r.candidate.effort]), [["route-token-capline", "bounded", "max"]]);
   assert.equal(p.errors().length, 0);
+  postTool(h, p, { ...base, tool_input: { ...base.tool_input, prompt: brief("what can be turned off for delegated workers") } });
+  assert.equal(rows(ROUTING(h)).length, 1);
+  assert.equal(p.ledger().at(-1).task, "what can be turned off for delegated workers");
+  assert.equal(p.errors().length, 1);
 }));
 
 test("dispatch-log post-tool: delegate_task with Kind: -> model from target.model, effort from target.options over the brief's Effort:, budget = the accounts.json account of its providerInstanceId", () => withHome((h) => {
