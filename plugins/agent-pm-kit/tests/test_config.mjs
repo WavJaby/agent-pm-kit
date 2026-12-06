@@ -64,6 +64,16 @@ test("session-note Worker: cap line for the session's family; a family override 
   assert.equal(lineFor(""), undefined); // every family off: no cap line
 }));
 
+test("session-note caps by runtime: a native role agent (SubagentStart) shows the haiku:native row, a delegated session the haiku row", () => withHome(({ home, run }) => {
+  const caps = D["worker.caps_k"].value;
+  const sub = ctxOf(run(hook("session-note.mjs"), [], { input: { session_id: "s", cwd: home, hook_event_name: "SubagentStart", agent_id: "a1", agent_type: "agent-pm-kit:implementer" } }));
+  const rest = `${caps.default.one_concept}k / ${caps.default.tooling}k`;
+  assert.ok(sub.includes(`; haiku 150k / ${rest};`), sub);
+  assert.ok(sub.includes(`opus ${caps.default.impl}k / ${rest};`), sub);
+  const del = ctxOf(run(hook("session-note.mjs"), [], { input: startPayload(home, "startup", { model: "claude-haiku-5-5" }), extraEnv: { T3CODE_THREAD_ID: "thread:delegated-task:x" } }));
+  assert.ok(del.includes("Implementation: 200k;"), del);
+}));
+
 test("policyOf: a live override keeps its end; a passed, equal or non-number end reads pace; no end is permanent", () => {
   const now = 1000;
   assert.deepEqual(policyOf({ policy: "burn", policy_until: now + 60 }, now), { policy: "burn", until: now + 60 });

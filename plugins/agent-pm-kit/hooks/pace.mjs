@@ -6,15 +6,17 @@
 // Both tools run at once through lib/run-tool.mjs (uv run). Silent without the usage log (the sampler has not written one yet), for Workers and for print-mode runs.
 // Failure policy: any error -> exit 0, logged to hook-errors.log (lib/hook-errors.mjs); never blocks a prompt or a tool.
 // prompt also delivers a recorded migration notice once (lib/migrations.mjs), even without the usage log.
+// Worker wrap-up (wrapUp, `tool` only): a Worker session (role() Worker, not a native subagent) or a native pm-kit role agent (agent_type agent-pm-kit:<role>; other subagents get nothing) measures its own context at most once per pace.check_s
+// (context_usage.py --json, + --agent for a native one: its own transcript) against its worker.caps_k impl cap (forFamily, `native` runtime for a native agent; family from the measured model) and speaks once at worker.wrap_up_pct, once at the cap. Researchers: no cap, silent. No usage log needed.
 // Usage: node pace.mjs prompt|tool < hook-payload.json
 import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { PM, addContext, isDirectRun, readPayload, replyIsRead, role, sticky } from "./sticky.mjs";
+import { PM, WORKER, addContext, firstPrompt, isDirectRun, readPayload, replyIsRead, role, sticky } from "./sticky.mjs";
 import { hookError } from "../lib/hook-errors.mjs";
-import { home, stateRoot, usageLog } from "../lib/paths.mjs";
-import { activeOverrides, activeTemps, configLine, effective, localWhen, storedKey } from "../lib/config.mjs";
+import { NAME, home, stateRoot, usageLog } from "../lib/paths.mjs";
+import { activeOverrides, activeTemps, configLine, effective, family, forFamily, localWhen, storedKey } from "../lib/config.mjs";
 import { toolArgv } from "../lib/run-tool.mjs";
 import { deliverNotice } from "../lib/migrations.mjs";
 
@@ -37,11 +39,19 @@ const ACTIONS = {
 };
 const QUIET = new Set(["Normal", "keep"]);
 const quietBand = (b) => b === "" || String(b).startsWith("normal"); // "" = bands off for this family; "normal", plain or "normal (extended to K by the manager)" = below its first band
+const AGENT_PREFIX = `${NAME}:`; // native role agents (agents/<role>.md)
+const ROLE_LINE = /^Role: (\w+)/m; // brief role line; none = implementer (rules section Worker)
+const WRAP = 1, CAP = 2; // wrapUp levels, said once each
 
 if (isDirectRun(import.meta.url)) {
   try {
     const p = readPayload();
-    if (replyIsRead() && role(p) === PM) {
+    const r = role(p);
+    if (r === WORKER && process.argv[2] === "tool") {
+      // a Worker's own wrap-up; no replyIsRead gate: the text goes to the worker's context, never to a parsed reply
+      const text = await wrapUp(p).catch((e) => (hookError("pace", e), ""));
+      if (text) addContext("PostToolUse", text);
+    } else if (replyIsRead() && r === PM) {
       const mode = process.argv[2];
       // a recorded migration notice rides the first prompt after the runner finished (lib/migrations.mjs); pace's own failure must not swallow it
       const notice = mode === "prompt" ? safe(() => deliverNotice(stateRoot(), PLUGIN_ROOT, p.cwd), "") : "";
@@ -72,6 +82,57 @@ export async function pace(p, mode) {
   writeFileSync(file, JSON.stringify(cur));
   const text = (mode === "prompt" ? [line(cur), ...changes] : changes.length ? [...changes, line(cur)] : []).filter(Boolean).join("\n");
   return text ? sticky("pace", PM, text) : "";
+}
+
+/** Worker wrap-up text for one PostToolUse of a Worker payload, "" when silent (see the header). State <state>/cache/pace/worker-<session>[.<agent>].json = {t, said}: last measure time + highest level said. */
+export async function wrapUp(p) {
+  const agent = typeof p.agent_id === "string" && /^[\w-]+$/.test(p.agent_id) ? p.agent_id : "";
+  if (p.agent_id !== undefined && !(agent && String(p.agent_type ?? "").startsWith(AGENT_PREFIX))) return ""; // a subagent that is no pm-kit role agent (Explore, ...)
+  if (workerRole(p) === "researcher") return "";
+  const sid = /^[0-9a-f-]{36}$/.test(p.session_id ?? "") ? p.session_id : "unknown";
+  const file = join(STATE_DIR, `worker-${sid}${agent ? `.${agent}` : ""}.json`);
+  const old = readState(file);
+  const now = Date.now() / 1000;
+  const cfg = effective(SKILL, now);
+  if (now - (old.t ?? 0) < cfg["pace.check_s"]) return "";
+  const m = await ownContext(p, agent);
+  const caps = m && forFamily(cfg["worker.caps_k"], family(m.model), agent ? "native" : undefined);
+  const w = m && caps ? wrapNote(m.tokens, caps.impl, cfg["worker.wrap_up_pct"], m.model, old.said ?? 0) : { said: old.said ?? 0, text: "" };
+  mkdirSync(STATE_DIR, { recursive: true });
+  writeFileSync(file, JSON.stringify({ t: now, said: w.said }));
+  return w.text ? sticky("pace", WORKER, w.text) : "";
+}
+
+/** Brief role of a Worker payload: a native agent's from its agent_type, else the first prompt's `Role:` line, else implementer. */
+function workerRole(p) {
+  if (p.agent_id !== undefined) return String(p.agent_type ?? "").slice(AGENT_PREFIX.length);
+  return ROLE_LINE.exec(firstPrompt(p.transcript_path) ?? "")?.[1] ?? "implementer";
+}
+
+/** {tokens, model} of the worker's own context (context_usage.py --json; --agent for a native subagent, whose transcript_path is its parent's), null when not readable. */
+async function ownContext(p, agent) {
+  const args = ["--json", "--cwd", String(p.cwd ?? home())];
+  if (p.transcript_path) args.push("--transcript", p.transcript_path);
+  else if (/^[0-9a-f-]{36}$/.test(p.session_id ?? "")) args.push("--session", p.session_id);
+  else return null;
+  if (agent) args.push("--agent", agent);
+  try {
+    const r = JSON.parse(await run("context_usage.py", args));
+    return typeof r.tokens === "number" ? { tokens: r.tokens, model: r.model ?? "" } : null;
+  } catch { return null; }
+}
+
+/** Pure: tokens vs cap (thousand tokens; not a number = no cap -> silent) at pct -> {said, text}: the level reached (WRAP at pct of cap, CAP at cap) is said once, only when above `said`. */
+export function wrapNote(tokens, capK, pct, model, said) {
+  if (typeof capK !== "number") return { said, text: "" };
+  const k = Math.round(tokens / 1000);
+  const level = tokens >= capK * 1000 ? CAP : tokens >= (capK * 1000 * pct) / 100 ? WRAP : 0;
+  if (level <= said) return { said, text: "" };
+  const kinds = "implementation cap; a one-concept or tooling task goes by its own row in the session-start note";
+  const text = level === CAP
+    ? `Context ${k}K reached your ${capK}K soft cap (${model}, ${kinds}). At the cap (rules section Worker): commit, write the state note (done / next / traps) at the path the brief names, and stop; do not run the definition of done.`
+    : `Context ${k}K, past ${pct} % of your ${capK}K soft cap (${model}, ${kinds}): start wrapping up -- finish the current step, start nothing new, head for the report (rules section Worker).`;
+  return { said: level, text };
 }
 
 /** Both tools at once; their text goes to summarize(). */

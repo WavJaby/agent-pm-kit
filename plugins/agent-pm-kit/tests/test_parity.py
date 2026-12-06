@@ -104,6 +104,19 @@ class Parity(unittest.TestCase):
             self.assertEqual(eff["mode.sprint_ratio"], 0.4)  # a live temporary override applies over an ignored permanent one
             self.assertNotIn("no.such", eff)
 
+    def test_for_family_equal(self):
+        # forFamily (hooks) = _config.for_family (tools), incl. the runtime level `<fam>:native` (worker.caps_k): native entry -> family entry -> default, sub-keys merged; "off" at the first level present
+        v = {"default": {"impl": 300, "tooling": 200}, "haiku": {"impl": 200}, "haiku:native": {"impl": 150}, "opus": "off", "opus:native": {"impl": 90}, "sonnet:native": "off"}
+        cases = [["haiku", None], ["haiku", "native"], ["opus", None], ["opus", "native"], ["sonnet", None], ["sonnet", "native"], ["fable", "native"], [None, "native"]]
+        want = [{"impl": 200, "tooling": 200}, {"impl": 150, "tooling": 200}, None, {"impl": 90, "tooling": 200}, {"impl": 300, "tooling": 200}, None, {"impl": 300, "tooling": 200}, {"impl": 300, "tooling": 200}]
+        url = "file:///" + os.path.join(ROOT, "lib", "config.mjs").replace("\\", "/").lstrip("/")
+        with tempfile.TemporaryDirectory() as d:
+            node = run([shutil.which("node"), "--input-type=module", "-e", f"import {{ forFamily }} from {json.dumps(url)}; console.log(JSON.stringify({json.dumps(cases)}.map(([f, r]) => forFamily({json.dumps(v)}, f, r ?? undefined) ?? null)))"], d)
+        sys.path.insert(0, SCRIPTS)
+        import _config
+        self.assertEqual([_config.for_family(v, f, r) for f, r in cases], want)
+        self.assertEqual(node, want)
+
     def test_reply_language_rule_equal(self):
         # bootstrap.mjs validates with lib/options.mjs, the Python tools re-validate options.json with _paths.BCP47: one rule
         with open(os.path.join(ROOT, "lib", "options.mjs"), encoding="utf-8") as f:
