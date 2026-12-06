@@ -302,8 +302,10 @@ test("dispatch-log post-tool: isolation worktree -> dispatch row records the wor
   assert.equal(row.worktrees.length, 1);
   assert.equal(row.worktrees[0].path.toLowerCase(), fresh.replace(/\\/g, "/").toLowerCase());
   assert.deepEqual([row.worktrees[0].branch, row.worktrees[0].base], ["t3/fresh", base]);
+  assert.equal(row.since, callTs);
   postTool(h, p, call("toolu_w1")); // same window again: the fresh worktree is claimed by the first row
   assert.equal("worktrees" in rows(p.file)[1], false);
+  assert.equal(rows(p.file)[1].since, callTs, "the call's start is recorded even when no worktree is seen yet (T3 adds it after the call returns)");
   postTool(h, p, { ...call("toolu_none") }); // tool_use not in the transcript: start unknown -> nothing recorded
   assert.equal("worktrees" in rows(p.file)[2], false);
   // a worktree another user owns (WSL checkout seen from Windows): git's own test switch makes every repo foreign; base still recorded (safe.directory per call)

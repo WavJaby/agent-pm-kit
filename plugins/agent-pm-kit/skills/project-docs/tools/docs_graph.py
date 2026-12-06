@@ -469,9 +469,14 @@ def _judge(code: Path, sha: str, tip: str) -> dict:
 
 
 def _worktree_probe(wt: dict, tip: str | None) -> dict:
-    """wt + merged (HEAD reachable from the default branch's tip) + dirty (`status --porcelain` not empty), asked in the worktree itself."""
+    """wt + merged (HEAD reachable from the default branch's tip) + dirty (`status --porcelain` not empty), asked in the worktree itself, + born (epoch s the
+    worktree's `.git` file was written: once, by `git worktree add`; None unreadable)."""
     merged = tip is not None and bool(wt["head"]) and git(Path(wt["path"]), "merge-base", "--is-ancestor", wt["head"], tip) is not None
-    return {**wt, "merged": merged, "dirty": bool((git(Path(wt["path"]), "status", "--porcelain") or "").strip())}
+    try:
+        born = (Path(wt["path"]) / ".git").stat().st_mtime
+    except OSError:
+        born = None
+    return {**wt, "merged": merged, "dirty": bool((git(Path(wt["path"]), "status", "--porcelain") or "").strip()), "born": born}
 
 
 def git_state(code: Path, commits: dict[str, str], refs: dict[str, dict] | None = None) -> dict:
