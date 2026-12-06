@@ -364,6 +364,7 @@ test("hooks.json: no duplicate keys; exec form; the (event, matcher, script, arg
     ["SubagentStart", "agent-pm-kit:.*", "session-note.mjs", []],
     ["UserPromptSubmit", null, "pace.mjs", ["prompt"]],
     ["UserPromptSubmit", null, "project-state.mjs", ["prompt"]],
+    ["UserPromptSubmit", null, "notes-stop.mjs", ["prompt"]],
     ["PostToolUse", null, "pace.mjs", ["tool"]],
     ["PostToolUse", "Read", "notes-context.mjs", []],
     ["PostToolUse", "Agent|mcp__t3-code__delegate_task|mcp__t3-code__task_cancel", "dispatch-log.mjs", ["post-tool"]],

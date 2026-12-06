@@ -2,6 +2,11 @@
 
 Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a Changelog. `Action needed` lists what a user must do after updating; the session-start notice relays those items to the PM.
 
+## [Unreleased]
+
+### Changed
+- project-docs: in a PM session the docs drift findings ("docs_drift reports N new finding(s)..."), the `one_line` reminder and the opt-in notice no longer arrive at Stop, where they started an extra model turn the UI collapses: `notes-stop.mjs prompt` (new UserPromptSubmit hook) adds them as context to the manager's next prompt. Same text, same "new since last report" baseline, each finding reported once; a live worker's files still go to that worker. A worker session keeps them at Stop, blocking, so it fixes its own links before handing back. `@@` note checks stay at Stop for both.
+
 ## [0.1.19] - 2026-12-07
 
 ### Added

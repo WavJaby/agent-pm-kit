@@ -58,6 +58,9 @@ const driftState = (home) => JSON.parse(fs.readFileSync(path.join(privDir(home),
 const danglingSeeded = (home) => driftState(home).baseline.filter((f) => f.includes("does not exist")).length;
 const listing = (home) => [fs.readdirSync(docsDir(home)).sort(), fs.readdirSync(privDir(home)).sort()];
 const stopRun = (run, home, extra = {}) => run(HOOK, [], { input: stopPayload(home, { cwd: path.join(home, "proj"), ...extra }) });
+// PM: drift + one_line arrive as UserPromptSubmit context on the next prompt (`notes-stop.mjs prompt`); W: a worker's Stop, which keeps them.
+const promptRun = (run, home, extra = {}) => run(HOOK, ["prompt"], { input: stopPayload(home, { cwd: path.join(home, "proj"), hook_event_name: "UserPromptSubmit", ...extra }) });
+const W = { agent_id: "w1" };
 const asked = (home) => JSON.parse(fs.readFileSync(path.join(home, ".agent-pm-kit", "project-docs-asked.json"), "utf8"));
 
 test("notes-stop: old layout (corpus at docs/, migration 0.1.18_docs_private pending) -> silent for the PM, no file written", () => {
@@ -68,7 +71,7 @@ test("notes-stop: old layout (corpus at docs/, migration 0.1.18_docs_private pen
     write("proj/docs/hidden-note/x.pyi", "def f(): ...\n");
     write("proj/docs/plan/a.md", ALPHA(true));
     const before = fs.readdirSync(docsDir(home)).sort();
-    const r = stopRun(run, home);
+    const r = promptRun(run, home);
     assert.equal(r.rc, 0, r.err);
     assert.equal(r.out, "");
     assert.deepEqual(fs.readdirSync(docsDir(home)).sort(), before);
@@ -82,14 +85,14 @@ test("notes-stop: not opted in -> no tool, no file in the project, never a block
     const before = listing(home), readme = fs.readFileSync(path.join(docsDir(home), "README.md"), "utf8");
     assert.equal(stopRun(run, home, { agent_id: "w1" }).out, ""); // worker: silent, offer not used up
     assert.equal(fs.existsSync(path.join(home, ".agent-pm-kit", "project-docs-asked.json")), false);
-    const first = stopRun(run, home);
+    const first = promptRun(run, home);
     assert.equal(first.rc, 0, first.err);
     const out = JSON.parse(first.out);
     assert.equal(out.decision, undefined, first.out);
     assert.match(out.hookSpecificOutput.additionalContext, /docs\/\.agent\/ has Markdown files but no opt-in marker docs\/\.agent\/\.project-docs.*docs_state\.py" init`.*`--gate`.*once per project/s);
     assert.ok(asked(home)[path.join(home, "proj")], JSON.stringify(asked(home)));
     write("proj/docs/.agent/plan/alpha.md", ALPHA(true) + "[new](new-missing.md)\n"); // a change that would block an opted-in project
-    assert.equal(stopRun(run, home).out, ""); // asked once
+    assert.equal(promptRun(run, home).out, ""); // asked once
     assert.deepEqual(listing(home), before); // no .drift-state, no stamp
     assert.equal(fs.readFileSync(path.join(docsDir(home), "README.md"), "utf8"), readme); // no index rewrite
   });
@@ -103,12 +106,12 @@ test("notes-stop: a git project with no docs/ at all -> the PM is offered `docs_
     const before = fs.readdirSync(path.join(home, "proj")).sort();
     assert.equal(stopRun(run, home, { agent_id: "w1" }).out, ""); // worker: silent, offer not used up
     assert.equal(fs.existsSync(path.join(home, ".agent-pm-kit", "project-docs-asked.json")), false);
-    const first = stopRun(run, home);
+    const first = promptRun(run, home);
     assert.equal(first.rc, 0, first.err);
     const ctx = JSON.parse(first.out).hookSpecificOutput.additionalContext;
     assert.match(ctx, /this git project has no docs\/\.agent\/ corpus.*The manager decides.*docs_state\.py" init`, plus `--gate`.*nothing is created without the yes.*once per project/s);
     assert.ok(asked(home)[path.join(home, "proj")], JSON.stringify(asked(home)));
-    assert.equal(stopRun(run, home).out, ""); // asked once
+    assert.equal(promptRun(run, home).out, ""); // asked once
     assert.deepEqual(fs.readdirSync(path.join(home, "proj")).sort(), before); // no docs/, nothing written into the project
 
     write("plain/README.md", "# not a repo\n");
@@ -119,19 +122,37 @@ test("notes-stop: a git project with no docs/ at all -> the PM is offered `docs_
   });
 });
 
-test("notes-stop: opted in -> the first run seeds the baseline silently; a new finding blocks; unchanged corpus stays silent", () => {
+test("notes-stop: opted in, PM -> seeding silent; a new finding never blocks the PM's Stop; the next prompt carries the drift line once", () => {
   withHome(({ home, run, write }) => {
     corpus(write, true);
-    const first = stopRun(run, home);
+    const first = promptRun(run, home);
     assert.equal(first.rc, 0, first.err);
-    assert.doesNotMatch(first.out, /block|additionalContext/); // seeding is silent
+    assert.equal(first.out, ""); // seeding is silent
     assert.equal(danglingSeeded(home), 2); // the two dangling links are seeded
-    assert.equal(stopRun(run, home).out, "");
     write("proj/docs/.agent/plan/alpha.md", ALPHA(true) + "[new](new-missing.md)\n");
-    const blocked = JSON.parse(stopRun(run, home).out);
-    assert.equal(blocked.decision, "block");
-    assert.match(blocked.reason, /new-missing\.md/);
+    const stop = stopRun(run, home);
+    assert.equal(stop.rc, 0, stop.err);
+    assert.equal(stop.out, ""); // PM Stop: no block, no extra turn
+    const p = promptRun(run, home);
+    const out = JSON.parse(p.out);
+    assert.equal(out.decision, undefined, p.out);
+    assert.equal(out.hookSpecificOutput.hookEventName, "UserPromptSubmit");
+    assert.match(out.hookSpecificOutput.additionalContext, /^project-docs: docs_drift reports 1 new finding\(s\) since the last document change\.\n\n.*new-missing\.md/s);
+    assert.equal(promptRun(run, home).out, ""); // reported once
+    assert.equal(stopRun(run, home).out, "");
     assert.equal(fs.existsSync(path.join(home, ".agent-pm-kit", "project-docs-asked.json")), false); // opted in: never offered
+  });
+});
+
+test("notes-stop: opted in, worker -> a new finding blocks its Stop as before; its prompt run is silent", () => {
+  withHome(({ home, run, write }) => {
+    corpus(write, true);
+    assert.equal(stopRun(run, home, W).out, ""); // seed
+    write("proj/docs/.agent/plan/alpha.md", ALPHA(true) + "[new](new-missing.md)\n");
+    assert.equal(promptRun(run, home, W).out, ""); // prompt mode is the PM's
+    const blocked = JSON.parse(stopRun(run, home, W).out);
+    assert.equal(blocked.decision, "block");
+    assert.match(blocked.reason, /^project-docs: docs_drift reports 1 new finding\(s\) since the last document change\.\n\n.*new-missing\.md/s);
   });
 });
 
@@ -139,11 +160,11 @@ test("notes-stop: opted in -> the first run seeds the baseline silently; a new f
 test("notes-stop: a baseline from a different check list re-seeds silently", () => {
   withHome(({ home, run, write }) => {
     corpus(write, true);
-    stopRun(run, home); // seed
+    stopRun(run, home, W); // seed
     const statePath = path.join(privDir(home), ".drift-state");
     fs.writeFileSync(statePath, JSON.stringify({ ...driftState(home), checks: "dangling" }));
     write("proj/docs/.agent/plan/alpha.md", ALPHA(true) + "[new](new-missing.md)\n");
-    assert.doesNotMatch(stopRun(run, home).out, /block/);
+    assert.doesNotMatch(stopRun(run, home, W).out, /block/);
     assert.equal(danglingSeeded(home), 3); // the new finding joined the re-seeded baseline
     assert.notEqual(driftState(home).checks, "dangling");
   });
@@ -153,17 +174,17 @@ test("notes-stop: a baseline from a different check list re-seeds silently", () 
 test("notes-stop: an areas read that throws leaves the baseline unwritten; the finding is reported on the next run", () => {
   withHome(({ home, run, write }) => {
     corpus(write, true);
-    stopRun(run, home); // seed
+    stopRun(run, home, W); // seed
     const seeded = driftState(home).baseline;
     write("proj/docs/.agent/plan/alpha.md", ALPHA(true) + "[new](new-missing.md)\n");
     const optIn = path.join(privDir(home), ".project-docs");
     fs.rmSync(optIn);
     fs.mkdirSync(optIn);
-    stopRun(run, home); // the areas read throws
+    stopRun(run, home, W); // the areas read throws
     assert.deepEqual(driftState(home).baseline, seeded); // baseline unchanged
     fs.rmSync(optIn, { recursive: true });
     write("proj/docs/.agent/.project-docs", "");
-    const blocked = JSON.parse(stopRun(run, home).out);
+    const blocked = JSON.parse(stopRun(run, home, W).out);
     assert.equal(blocked.decision, "block");
     assert.match(blocked.reason, /new-missing\.md/);
   });
@@ -174,14 +195,14 @@ test("notes-stop: a new finding in an area another session owns warns, never blo
   withHome(({ home, run, write }) => {
     corpus(write, true);
     write("proj/docs/.agent/.project-docs", "# area owner\n.agent/plan/ api-pm\nowner: ui-pm\n");
-    stopRun(run, home); // seed
+    stopRun(run, home, W); // seed
     write("proj/docs/.agent/plan/alpha.md", ALPHA(true) + "[new](new-missing.md)\n");
-    const warned = JSON.parse(stopRun(run, home).out);
+    const warned = JSON.parse(stopRun(run, home, W).out);
     assert.equal(warned.decision, undefined, JSON.stringify(warned));
     assert.match(warned.systemMessage, /another session owns.*new-missing\.md/s);
     write("proj/docs/.agent/.project-docs", "# area owner\n.agent/plan/ api-pm\nowner: api-pm\n");
     write("proj/docs/.agent/plan/alpha.md", ALPHA(true) + "[new](new-missing.md) [newer](newer-missing.md)\n");
-    const blocked = JSON.parse(stopRun(run, home).out);
+    const blocked = JSON.parse(stopRun(run, home, W).out);
     assert.equal(blocked.decision, "block");
     assert.match(blocked.reason, /newer-missing\.md/);
   });
@@ -371,7 +392,7 @@ test("notes-stop: one_line reminder -- created doc, new section, new symbol in a
     git("init", "-q", ".");
     git("add", "-A");
     git("commit", "-qm", "base");
-    const seed = stopRun(run, home);
+    const seed = promptRun(run, home);
     assert.equal(seed.rc, 0, seed.err);
     assert.doesNotMatch(seed.out, REMINDER); // first run seeds silently
 
@@ -381,19 +402,19 @@ test("notes-stop: one_line reminder -- created doc, new section, new symbol in a
     write("proj/src/mod.py", '#!/usr/bin/env python\n"""Read the config once."""\n\ndef load():\n    return 1\n\n\nclass Cache:\n    pass\n');
     write("proj/src/plain.py", "def a():\n    return 1\n\n\ndef b():\n    return 2\n");
     let ctx = "";
-    for (let i = 0; i < 3 && !ctx; i++) ctx = contextOf(stopRun(run, home)); // a drift block on beta.md comes first
+    for (let i = 0; i < 3 && !ctx; i++) ctx = contextOf(promptRun(run, home)); // a drift block on beta.md comes first
     assert.match(ctx, REMINDER);
     assert.match(ctx, /plan\/alpha\.md: new section\(s\) ## Rollout\n/);
     assert.match(ctx, /plan\/beta\.md: created/);
     assert.match(ctx, /src\/mod\.py: new symbol\(s\) Cache\n?/);
     assert.doesNotMatch(ctx, /not a heading|archive|plain\.py|load/);
 
-    assert.doesNotMatch(stopRun(run, home).out, REMINDER); // once per change
+    assert.doesNotMatch(promptRun(run, home).out, REMINDER); // once per change
     fs.renameSync(path.join(proj, "docs/.agent/plan/beta.md"), path.join(proj, "docs/.agent/plan/gamma.md"));
-    for (let i = 0; i < 2; i++) assert.doesNotMatch(stopRun(run, home).out, REMINDER); // a move is no creation (twice: a drift block would defer it)
+    for (let i = 0; i < 2; i++) assert.doesNotMatch(promptRun(run, home).out, REMINDER); // a move is no creation (twice: a drift block would defer it)
     git("add", "-A");
     git("commit", "-qm", "land");
-    assert.doesNotMatch(stopRun(run, home).out, REMINDER); // committing adds nothing
+    assert.doesNotMatch(promptRun(run, home).out, REMINDER); // committing adds nothing
   });
 });
 
@@ -406,18 +427,18 @@ const ALPHA_REL = "docs/.agent/plan/alpha.md";
 const NEW_DRIFT = ALPHA(true) + "[new](new-missing.md)\n";
 function twoSessions(h) {
   corpus(h.write, true);
-  assert.equal(stopRun(h.run, h.home).out, ""); // PM seeds
+  assert.equal(promptRun(h.run, h.home).out, ""); // PM seeds
   const transcript = h.write("worker.jsonl", "{}\n"); // written just now: live
-  return { transcript, workerStop: () => stopRun(h.run, h.home, { session_id: WORKER, transcript_path: transcript }) };
+  return { transcript, workerStop: () => stopRun(h.run, h.home, { session_id: WORKER, agent_id: "w1", transcript_path: transcript }) };
 }
 const blockReason = (r) => { try { return JSON.parse(r.out).decision === "block" ? JSON.parse(r.out).reason : ""; } catch { return ""; } };
 
-test("notes-stop: a live worker's drift finding and one_line reminder skip the PM's Stops (fingerprint held) and reach the worker's Stop", () => withHome((h) => {
+test("notes-stop: a live worker's drift finding and one_line reminder skip the PM's prompt runs (fingerprint held) and reach the worker's Stop", () => withHome((h) => {
   const { transcript, workerStop } = twoSessions(h);
   assert.equal(writerRow(h, ALPHA_REL, WORKER, transcript).rc, 0);
   h.write(ALPHA_REL.replace("docs", "proj/docs"), NEW_DRIFT + "\n## Rollout\n");
   for (let i = 0; i < 2; i++) { // twice: the second PM Stop must not see an advanced fingerprint either
-    const pm = stopRun(h.run, h.home);
+    const pm = promptRun(h.run, h.home);
     assert.equal(pm.rc, 0, pm.err);
     assert.doesNotMatch(pm.out, /new-missing|Rollout/, pm.out);
   }
@@ -428,25 +449,25 @@ test("notes-stop: a live worker's drift finding and one_line reminder skip the P
   assert.match(ctx, /plan\/alpha\.md: new section\(s\) ## Rollout/);
 }));
 
-test("notes-stop: a worker whose transcript went quiet past ACTIVE_SECS no longer holds its file: the PM's Stop reports it", () => withHome((h) => {
+test("notes-stop: a worker whose transcript went quiet past ACTIVE_SECS no longer holds its file: the PM's next prompt reports it", () => withHome((h) => {
   const { transcript } = twoSessions(h);
   writerRow(h, ALPHA_REL, WORKER, transcript);
   h.write(ALPHA_REL.replace("docs", "proj/docs"), NEW_DRIFT);
   const quiet = new Date(Date.now() - 11 * 60_000); // 11 min > 600 s
   fs.utimesSync(transcript, quiet, quiet);
-  assert.match(blockReason(stopRun(h.run, h.home)), /new-missing\.md/);
+  assert.match(contextOf(promptRun(h.run, h.home)), /new-missing\.md/);
 }));
 
-test("notes-stop: a doc the PM wrote last (after a live worker) and a doc no session logged (a Bash write) are reported to the PM", () => withHome((h) => {
+test("notes-stop: a doc the PM wrote last (after a live worker) and a doc no session logged (a Bash write) are reported to the PM's next prompt", () => withHome((h) => {
   const { transcript } = twoSessions(h);
   writerRow(h, ALPHA_REL, WORKER, transcript);
   writerRow(h, ALPHA_REL, SID, path.join(h.home, "t.jsonl")); // the PM's own Write, after the worker's
   h.write(ALPHA_REL.replace("docs", "proj/docs"), NEW_DRIFT);
-  assert.match(blockReason(stopRun(h.run, h.home)), /new-missing\.md/);
+  assert.match(contextOf(promptRun(h.run, h.home)), /new-missing\.md/);
 
   writerRow(h, "docs/.agent/README.md", WORKER, transcript); // the worker is live and wrote something else
   h.write("proj/docs/.agent/plan/README.md", "# Plans\n\n- alpha.md\n[gone](bash-missing.md)\n"); // no row: written by a shell command
-  assert.match(blockReason(stopRun(h.run, h.home, { prompt_id: "p2" })), /bash-missing\.md/);
+  assert.match(contextOf(promptRun(h.run, h.home, { prompt_id: "p2" })), /bash-missing\.md/);
 }));
 
 test("notes-stop: ACTIVE_SECS equals context_usage.py ACTIVE_SECS", async () => {
