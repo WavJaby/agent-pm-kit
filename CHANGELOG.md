@@ -20,6 +20,9 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - rules/decision-gate.md "Where a fact lives": Claude Code auto-memory is per project and seen by that platform only; it holds facts about the manager, never a project fact.
 - Worker state line renamed `State:` -> `Status:` (`rules/worker.md`): `State:` is the item-state grammar (`STATE_VALUES`, read inside id'd sections), so a worker's line in a note under `docs/` was taken for an item's state and fired the `state` drift check.
 
+### Removed
+- `acct_cutoff` in `accounts.json` (L3c F15): nothing wrote it, so attribution of a session without a `session-acct.jsonl` row now always reads the config dirs' `history.jsonl`, else the default account. A value set by hand is ignored.
+
 ### Fixed
 - `quota_series.py --stop5` defaults to 100 (the account's real 5 h limit, no margin), as SKILL.md §2 states; it was 90.
 - The `sample` job runs the codex sampler only when the codex CLI is found (tools.json or PATH): a Claude-only host printed rc 1 every 5 min; now `codex: off`.

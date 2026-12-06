@@ -67,7 +67,7 @@ T = {
     "acct_pre": "account {a}: ", "acct_pol": "account {a} ({pol})",
     "h_accts": "Quota and spend per account",
     "th_accts": ["Account", "config dir", "policy", "$", "$ share", "used5", "used7", "5h $/% of the reference model (own fit)"], "acct_total": "total",
-    "accts_cap": "Spend is attributed to accounts per session ({state}/session-acct.jsonl; sessions without a record: before acct_cutoff in accounts.json -> default account, after it -> the config dir whose history.jsonl names the session, else the default account). Each account's quota is independent: $ is totalled, % is not. Policy from {state}/accounts.json (not listed = pace).",
+    "accts_cap": "Spend is attributed to accounts per session ({state}/session-acct.jsonl; sessions without a record: the config dir whose history.jsonl names the session, else the default account). Each account's quota is independent: $ is totalled, % is not. Policy from {state}/accounts.json (not listed = pace).",
     "flag_other": "other machine", "flag_outlier": "outlier (cause unknown)",
     "leg_other": "other machine (quota rise above the upper bound this machine's spend predicts; dropped from the fit)",
     "leg_outlier": "outlier (cause unknown) (real spend but a rise off the fit; Huber down-weighted, kept)",

@@ -69,7 +69,7 @@ T = {
     "acct_pre": "帳號 {a}：", "acct_pol": "帳號 {a}（{pol}）",
     "h_accts": "各帳號額度與花費",
     "th_accts": ["帳號", "設定目錄", "策略", "$", "$ 占比", "used5", "used7", "5h 參考模型 $/%（自身擬合）"], "acct_total": "合計",
-    "accts_cap": "花費依 session 歸屬帳號（{state}/session-acct.jsonl；無紀錄者：accounts.json 的 acct_cutoff 之前歸預設帳號，之後依各設定目錄的 history.jsonl，否則預設帳號）。各帳號額度獨立，只合計 $，不合計 %。策略取自 {state}/accounts.json（未列出 = pace）。",
+    "accts_cap": "花費依 session 歸屬帳號（{state}/session-acct.jsonl；無紀錄者：依各設定目錄的 history.jsonl，否則預設帳號）。各帳號額度獨立，只合計 $，不合計 %。策略取自 {state}/accounts.json（未列出 = pace）。",
     "flag_other": "其他機器", "flag_outlier": "離群值（原因不明）",
     "leg_other": "其他機器（額度上升超過本機花費的預測上界；已從擬合排除）",
     "leg_outlier": "離群值（原因不明）（有實際花費但上升超出擬合；Huber 降權，未排除）",
