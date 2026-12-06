@@ -8,6 +8,7 @@
 // prompt also delivers a recorded migration notice once (lib/migrations.mjs), even without the usage log.
 // Worker wrap-up (wrapUp, `tool` only): a Worker session (role() Worker, not a native subagent) or a native pm-kit role agent (agent_type agent-pm-kit:<role>; other subagents get nothing) measures its own context at most once per pace.check_s
 // (context_usage.py --json, + --agent for a native one: its own transcript) against its worker.caps_k impl cap (forFamily, `native` runtime for a native agent; family from the measured model) and speaks once at worker.wrap_up_pct, once at the cap. Researchers: no cap, silent. No usage log needed.
+// The cap text offers `need <K>K: <reason>` with the id the PM extends (session id; agent id for a native one). A live extension (the report's "extend", set by the PM with context_usage.py --extend K --session <id>) replaces the cap: quiet below K, the cap text from K; a changed extension re-arms the levels.
 // Usage: node pace.mjs prompt|tool < hook-payload.json
 import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -84,7 +85,7 @@ export async function pace(p, mode) {
   return text ? sticky("pace", PM, text) : "";
 }
 
-/** Worker wrap-up text for one PostToolUse of a Worker payload, "" when silent (see the header). State <state>/cache/pace/worker-<session>[.<agent>].json = {t, said}: last measure time + highest level said. */
+/** Worker wrap-up text for one PostToolUse of a Worker payload, "" when silent (see the header). State <state>/cache/pace/worker-<session>[.<agent>].json = {t, said, ext}: last measure time + highest level said under extension ext (null = none). */
 export async function wrapUp(p) {
   const agent = typeof p.agent_id === "string" && /^[\w-]+$/.test(p.agent_id) ? p.agent_id : "";
   if (p.agent_id !== undefined && !(agent && String(p.agent_type ?? "").startsWith(AGENT_PREFIX))) return ""; // a subagent that is no pm-kit role agent (Explore, ...)
@@ -97,9 +98,11 @@ export async function wrapUp(p) {
   if (now - (old.t ?? 0) < cfg["pace.check_s"]) return "";
   const m = await ownContext(p, agent);
   const caps = m && forFamily(cfg["worker.caps_k"], family(m.model), agent ? "native" : undefined);
-  const w = m && caps ? wrapNote(m.tokens, caps.impl, cfg["worker.wrap_up_pct"], m.model, old.said ?? 0) : { said: old.said ?? 0, text: "" };
+  const ext = m ? m.ext : old.ext ?? null;
+  const said = ext === (old.ext ?? null) ? old.said ?? 0 : 0; // a granted, changed or ended extension re-arms the levels
+  const w = m && caps ? wrapNote(m.tokens, caps.impl, cfg["worker.wrap_up_pct"], m.model, said, ext, agent || sid) : { said, text: "" };
   mkdirSync(STATE_DIR, { recursive: true });
-  writeFileSync(file, JSON.stringify({ t: now, said: w.said }));
+  writeFileSync(file, JSON.stringify({ t: now, said: w.said, ext }));
   return w.text ? sticky("pace", WORKER, w.text) : "";
 }
 
@@ -109,7 +112,7 @@ function workerRole(p) {
   return ROLE_LINE.exec(firstPrompt(p.transcript_path) ?? "")?.[1] ?? "implementer";
 }
 
-/** {tokens, model} of the worker's own context (context_usage.py --json; --agent for a native subagent, whose transcript_path is its parent's), null when not readable. */
+/** {tokens, model, ext} of the worker's own context (context_usage.py --json; --agent for a native subagent, whose transcript_path is its parent's; ext = its live extension K or null), null when not readable. */
 async function ownContext(p, agent) {
   const args = ["--json", "--cwd", String(p.cwd ?? home())];
   if (p.transcript_path) args.push("--transcript", p.transcript_path);
@@ -118,19 +121,21 @@ async function ownContext(p, agent) {
   if (agent) args.push("--agent", agent);
   try {
     const r = JSON.parse(await run("context_usage.py", args));
-    return typeof r.tokens === "number" ? { tokens: r.tokens, model: r.model ?? "" } : null;
+    return typeof r.tokens === "number" ? { tokens: r.tokens, model: r.model ?? "", ext: typeof r.extend === "number" ? r.extend : null } : null;
   } catch { return null; }
 }
 
-/** Pure: tokens vs cap (thousand tokens; not a number = no cap -> silent) at pct -> {said, text}: the level reached (WRAP at pct of cap, CAP at cap) is said once, only when above `said`. */
-export function wrapNote(tokens, capK, pct, model, said) {
+/** Pure: tokens vs cap (thousand tokens; not a number = no cap -> silent) at pct -> {said, text}: the level reached (WRAP at pct of cap, CAP at cap) is said once, only when above `said`.
+ * ext = the PM's extension K (null = none): replaces cap and WRAP -> quiet below K, CAP from K. id = what the PM passes to --extend --session. */
+export function wrapNote(tokens, capK, pct, model, said, ext = null, id = "?") {
   if (typeof capK !== "number") return { said, text: "" };
   const k = Math.round(tokens / 1000);
-  const level = tokens >= capK * 1000 ? CAP : tokens >= (capK * 1000 * pct) / 100 ? WRAP : 0;
+  const level = ext ? (tokens >= ext * 1000 ? CAP : 0) : tokens >= capK * 1000 ? CAP : tokens >= (capK * 1000 * pct) / 100 ? WRAP : 0;
   if (level <= said) return { said, text: "" };
   const kinds = "implementation cap; a one-concept or tooling task goes by its own row in the session-start note";
+  const atCap = `At the cap (rules section Worker): commit, write the state note (done / next / traps) at the path the brief names, then stop, or hand back \`need <K>K: <reason>\` (K = total context to finish; id ${id}) for the PM to extend or decline; never extend yourself; do not run the definition of done.`;
   const text = level === CAP
-    ? `Context ${k}K reached your ${capK}K soft cap (${model}, ${kinds}). At the cap (rules section Worker): commit, write the state note (done / next / traps) at the path the brief names, and stop; do not run the definition of done.`
+    ? `Context ${k}K reached ${ext ? `the ${ext}K extension the PM granted (${model})` : `your ${capK}K soft cap (${model}, ${kinds})`}. ${atCap}`
     : `Context ${k}K, past ${pct} % of your ${capK}K soft cap (${model}, ${kinds}): start wrapping up -- finish the current step, start nothing new, head for the report (rules section Worker).`;
   return { said: level, text };
 }

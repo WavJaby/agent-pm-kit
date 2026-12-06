@@ -31,5 +31,5 @@ Applies when a PM started you. Never address the manager.
 | Tooling, refactor | `tooling` |
 | Read-only research | none |
 
-- At the cap: commit, write the state note (done / next / traps) at the path the brief names, and stop. Do not run the definition of done: the fresh worker the PM continues with runs it.
+- At the cap: commit, write the state note (done / next / traps) at the path the brief names, then stop, or, when finishing in this context beats a fresh worker's restart, hand back `need <K>K: <reason>` (K = total context to finish, thousand tokens; with the id the cap message names). The PM extends and resumes you, or declines and continues with a fresh worker; never extend yourself. Do not run the definition of done: the worker that finishes runs it.
 - End the report with a state line and the verdict lines.
