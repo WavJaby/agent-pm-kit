@@ -396,3 +396,61 @@ test("notes-stop: one_line reminder -- created doc, new section, new symbol in a
     assert.doesNotMatch(stopRun(run, home).out, REMINDER); // committing adds nothing
   });
 });
+
+// Stop reminders go to the writer: two sessions share one corpus. The worker's Write rows are logged by notes-context (PreToolUse) with its transcript;
+// a writer is live while that transcript was written in the last ACTIVE_SECS.
+const WORKER = "worker-session";
+const writerRow = (h, rel, session, transcript) =>
+  h.run(CONTEXT, [], { input: { session_id: session, transcript_path: transcript, cwd: path.join(h.home, "proj"), hook_event_name: "PreToolUse", tool_name: "Write", tool_input: { file_path: path.join(h.home, "proj", rel) } } });
+const ALPHA_REL = "docs/.agent/plan/alpha.md";
+const NEW_DRIFT = ALPHA(true) + "[new](new-missing.md)\n";
+function twoSessions(h) {
+  corpus(h.write, true);
+  assert.equal(stopRun(h.run, h.home).out, ""); // PM seeds
+  const transcript = h.write("worker.jsonl", "{}\n"); // written just now: live
+  return { transcript, workerStop: () => stopRun(h.run, h.home, { session_id: WORKER, transcript_path: transcript }) };
+}
+const blockReason = (r) => { try { return JSON.parse(r.out).decision === "block" ? JSON.parse(r.out).reason : ""; } catch { return ""; } };
+
+test("notes-stop: a live worker's drift finding and one_line reminder skip the PM's Stops (fingerprint held) and reach the worker's Stop", () => withHome((h) => {
+  const { transcript, workerStop } = twoSessions(h);
+  assert.equal(writerRow(h, ALPHA_REL, WORKER, transcript).rc, 0);
+  h.write(ALPHA_REL.replace("docs", "proj/docs"), NEW_DRIFT + "\n## Rollout\n");
+  for (let i = 0; i < 2; i++) { // twice: the second PM Stop must not see an advanced fingerprint either
+    const pm = stopRun(h.run, h.home);
+    assert.equal(pm.rc, 0, pm.err);
+    assert.doesNotMatch(pm.out, /new-missing|Rollout/, pm.out);
+  }
+  const w = workerStop();
+  assert.match(blockReason(w), /new-missing\.md/, w.out);
+  let ctx = "";
+  for (let i = 0; i < 3 && !ctx; i++) ctx = contextOf(workerStop()); // the drift block comes first; the reminder follows
+  assert.match(ctx, /plan\/alpha\.md: new section\(s\) ## Rollout/);
+}));
+
+test("notes-stop: a worker whose transcript went quiet past ACTIVE_SECS no longer holds its file: the PM's Stop reports it", () => withHome((h) => {
+  const { transcript } = twoSessions(h);
+  writerRow(h, ALPHA_REL, WORKER, transcript);
+  h.write(ALPHA_REL.replace("docs", "proj/docs"), NEW_DRIFT);
+  const quiet = new Date(Date.now() - 11 * 60_000); // 11 min > 600 s
+  fs.utimesSync(transcript, quiet, quiet);
+  assert.match(blockReason(stopRun(h.run, h.home)), /new-missing\.md/);
+}));
+
+test("notes-stop: a doc the PM wrote last (after a live worker) and a doc no session logged (a Bash write) are reported to the PM", () => withHome((h) => {
+  const { transcript } = twoSessions(h);
+  writerRow(h, ALPHA_REL, WORKER, transcript);
+  writerRow(h, ALPHA_REL, SID, path.join(h.home, "t.jsonl")); // the PM's own Write, after the worker's
+  h.write(ALPHA_REL.replace("docs", "proj/docs"), NEW_DRIFT);
+  assert.match(blockReason(stopRun(h.run, h.home)), /new-missing\.md/);
+
+  writerRow(h, "docs/.agent/README.md", WORKER, transcript); // the worker is live and wrote something else
+  h.write("proj/docs/.agent/plan/README.md", "# Plans\n\n- alpha.md\n[gone](bash-missing.md)\n"); // no row: written by a shell command
+  assert.match(blockReason(stopRun(h.run, h.home, { prompt_id: "p2" })), /bash-missing\.md/);
+}));
+
+test("notes-stop: ACTIVE_SECS equals context_usage.py ACTIVE_SECS", async () => {
+  const { ACTIVE_SECS } = await import(pathToFileURL(HOOK).href);
+  const py = fs.readFileSync(path.join(PLUGIN, "skills", "delegation-orchestrator", "scripts", "context_usage.py"), "utf8");
+  assert.equal(ACTIVE_SECS, Number(py.match(/^ACTIVE_SECS = (\d+)\b/m)[1]));
+});
