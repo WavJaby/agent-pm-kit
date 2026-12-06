@@ -18,7 +18,7 @@ Cannot. Route the slice to a Claude model by §3 and say so in the reply.
 `SendMessage` with `to` = the worker's name or agent id.
 
 ## Continue a capped worker
-A new `Agent` call whose prompt names the state note. Never `SendMessage` to the capped worker: a send resumes it from its full transcript.
+A new `Agent` call whose prompt names the capped branch and the state note committed in it; with `isolation: "worktree"` its worktree branches from the default branch, so the prompt's first step is `git merge <capped branch>` (SKILL §11). Same for an escalation. Never `SendMessage` to the capped worker: a send resumes it from its full transcript.
 
 ## Classify a failed worker
 The failure arrives in the worker's completion notification. Resuming by itself after a rate limit is not documented for an `Agent` worker: after the reset, check its worktree for running jobs of its own, then start a new `Agent` from its state note. A background session: `tools/accounts.py run NAME -- agents` shows its state; replace it only when it has stopped.
@@ -27,7 +27,7 @@ The failure arrives in the worker's completion notification. Resuming by itself 
 Bash `run_in_background` with a command that exits on the result file and prints the verdict line (e.g. `until [ -f <result> ]; do sleep 5; done; grep -m1 <verdict> <result>`); its exit is the completion notification. One event per occurrence instead: `Monitor`.
 
 ## Keep the cache warm
-`CronCreate` one-shot (`recurring: false`), cron pinned to about 50 min ahead on a minute that is not :00 or :30, prompt `[keepalive] check workers/jobs; one line`. Scheduled prompts fire only while the session is idle and live only in this session. On each wake, while workers or builds run, arm the next one; when none runs, `CronDelete` the pending one. Not idle-aware: a wake soon after a real turn costs one cache-read turn. No recurring job: it fires up to half its period late (max 30 min), past the 1 h TTL.
+`CronCreate` one-shot (`recurring: false`), cron pinned to about 50 min ahead on a minute that is not :00 or :30, prompt `[keepalive] check workers/jobs; one line`. Scheduled prompts fire only while the session is idle and live only in this session. On each wake, while workers or builds run, arm the next one; when none runs, `CronDelete` the pending one. Not idle-aware: a wake soon after a real turn costs one cache-read turn. No recurring job: it fires up to half its period late (max 30 min), past the 1 h TTL. A fired prompt is recorded `isMeta` + `promptSource: "system"` (fixture `tests/fixtures/messages/cc-cron-wake.jsonl`): not a manager message, no `rec` key owed.
 
 ## Compact at a clean point
 Cannot: no tool runs `/compact`, and a scheduled or cross-session `/compact` arrives as plain text. Check the clean point (§7): `node "<plugin>/hooks/project-state.mjs" pending "<transcript>"` (the line with this session's path is in the SessionStart injection), then `docs_state.py show --clean --messages <keys>`; exit 0 = clean. Tell the manager that `/compact` is clean now. The manager's next message after it is the continuation (a manager message like any other: record it); the SessionStart `compact` hook injects `docs_state.py show` and `context_usage.py --state`, so the PM needs nothing from the summary.

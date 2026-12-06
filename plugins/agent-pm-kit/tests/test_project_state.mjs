@@ -76,9 +76,9 @@ for (const [d, file, expected, ids] of MANAGER) {
   }));
 }
 
-// Not manager messages, each from a recorded fixture: relayed agent message, completion relay, T3 notes (+ interrupt, compact summary, peer hand-back), scheduled-task wake, self-queued `/compact` + continuation, `/compact 測試` envelope (+ stdout, caveat, summary), hook feedback, task-notification.
+// Not manager messages, each from a recorded fixture: relayed agent message, completion relay, T3 notes (+ interrupt, compact summary, peer hand-back), scheduled-task wake, Claude Code CronCreate wake (isMeta + promptSource system; prompt text replaced by the claude-code.md keep-alive line), self-queued `/compact` + continuation, `/compact 測試` envelope (+ stdout, caveat, summary), hook feedback, task-notification.
 const EXCLUDED = [
-  ["messages", "t3-relayed-agent-message.jsonl"], ["dispatch", "t3-completion-relay.jsonl"], ["messages", "t3-system-notes.jsonl"], ["messages", "t3-scheduled-wake.jsonl"],
+  ["messages", "t3-relayed-agent-message.jsonl"], ["dispatch", "t3-completion-relay.jsonl"], ["messages", "t3-system-notes.jsonl"], ["messages", "t3-scheduled-wake.jsonl"], ["messages", "cc-cron-wake.jsonl"],
   ["messages", "t3-self-queued-compact-continuation.jsonl"], ["messages", "t3-slash-compact-args.jsonl"], ["messages", "stop-hook-feedback.jsonl"], ["dispatch", "task-notification.jsonl"],
 ];
 for (const [d, file] of EXCLUDED) {
