@@ -902,5 +902,149 @@ class DataDotfile(unittest.TestCase):
         self.assertEqual(self.tree(), before)
 
 
+RULES_ID = "0.1.21_rules_dir"
+PLUGIN = os.path.dirname(os.path.dirname(TOOL))
+BLOCK_ALL = "<!-- agent-pm-kit:begin -->\n" + "".join(f"@~/.agent-pm-kit/rules/{n[:-3]}\n".replace("\n", ".md\n") for n in sorted(os.listdir(os.path.join(PLUGIN, "rules"))) if n.endswith(".md")) + "<!-- agent-pm-kit:end -->\n"
+
+
+class RulesDir(unittest.TestCase):
+    """The shipped 0.1.21_rules_dir through the real migrate.py on a temp HOME: the retired CLAUDE.md block -> a rules/agent-pm-kit link (junction on Windows); text outside the markers kept;
+    a conflict or a failure changes nothing."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.home = os.path.join(self.tmp, "home")
+        self.proj = os.path.join(self.tmp, "proj")
+        self.cfg = os.path.join(self.home, ".claude")
+        self.state_rules = os.path.join(self.home, ".agent-pm-kit", "rules")
+        for d in (self.cfg, self.proj, self.state_rules):
+            os.makedirs(d)
+        for n in os.listdir(os.path.join(PLUGIN, "rules")):
+            shutil.copy(os.path.join(PLUGIN, "rules", n), self.state_rules)
+        self.env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CONFIG_DIR"}
+        self.env.update(HOME=self.home, USERPROFILE=self.home)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def mig(self, *args):
+        r = subprocess.run([sys.executable, "-I", TOOL, *args, "--project", self.proj], capture_output=True, text=True, env=self.env)
+        return r.returncode, json.loads(r.stdout)
+
+    def put(self, data, cfg=None):
+        with open(os.path.join(cfg or self.cfg, "CLAUDE.md"), "wb") as f:
+            f.write(data)
+
+    def raw(self, cfg=None):
+        with open(os.path.join(cfg or self.cfg, "CLAUDE.md"), "rb") as f:
+            return f.read()
+
+    def link(self, cfg=None):
+        return os.path.join(cfg or self.cfg, "rules", "agent-pm-kit")
+
+    def tree(self):
+        out = {}
+        for d, dirs, files in os.walk(self.home):
+            rel = os.path.relpath(d, self.home)
+            if rel.startswith(os.path.join(".agent-pm-kit", "backup")):
+                continue
+            for n in dirs + files:
+                p = os.path.join(d, n)
+                if os.path.islink(p) or os.path.isjunction(p):
+                    out[os.path.join(rel, n)] = os.readlink(p)
+                elif os.path.isfile(p):
+                    with open(p, "rb") as f:
+                        out[os.path.join(rel, n)] = f.read()
+                else:
+                    out[os.path.join(rel, n)] = "dir"
+        return out
+
+    def test_plan_shows_the_block_and_the_link_and_writes_nothing(self):
+        self.put(b"# Mine\n\nkeep\n\n" + BLOCK_ALL.encode())
+        before = self.tree()
+        self.assertIn(RULES_ID, [m["id"] for m in self.mig("list")[1]])
+        rc, plans = self.mig("plan", RULES_ID)
+        text = "\n".join(plans[0]["lines"])
+        self.assertEqual(rc, 0)
+        self.assertIn(BLOCK_ALL.rstrip(), text)
+        self.assertIn(f"{self.link()} -> {self.state_rules}", text)
+        self.assertNotIn("refused", text)
+        self.assertEqual(self.tree(), before)
+
+    def test_apply_removes_only_the_block_keeps_bom_and_crlf_and_links_every_rule(self):
+        mine = "﻿# Mine\r\n\r\nkeep\r\n".encode()
+        self.put(mine + b"\r\n" + BLOCK_ALL.replace("\n", "\r\n").encode())  # setup appended the block after one blank line
+        self.assertEqual(self.mig("apply", RULES_ID), (0, {"applied": [RULES_ID]}))
+        self.assertEqual(self.raw(), mine)
+        if os.name == "nt":
+            self.assertTrue(os.path.isjunction(self.link()))
+        self.assertEqual(sorted(os.listdir(self.link())), sorted(os.listdir(self.state_rules)))
+        with open(os.path.join(self.link(), "git.md"), "rb") as a, open(os.path.join(self.state_rules, "git.md"), "rb") as b:
+            self.assertEqual(a.read(), b.read())
+        self.assertEqual(self.mig("list")[1], [])
+        self.assertEqual(self.mig("apply", RULES_ID), (0, {"applied": []}))
+
+    def test_block_mid_file_text_on_both_sides_kept(self):
+        self.put(b"A\n\n<!-- agent-pm-kit:begin -->\n@~/.agent-pm-kit/rules/git.md\n<!-- agent-pm-kit:end -->\nB\n")
+        self.assertEqual(self.mig("apply", RULES_ID)[0], 0)
+        self.assertEqual(self.raw(), b"A\n\nB\n")
+
+    def test_subset_block_links_rules_merge_with_the_listed_files_only(self):
+        self.put(b"<!-- agent-pm-kit:begin -->\n@~/.agent-pm-kit/rules/worker.md\n@~/.agent-pm-kit/rules/git.md\n@~/.agent-pm-kit/rules/old-dropped.md\n<!-- agent-pm-kit:end -->\n")
+        self.assertEqual(self.mig("apply", RULES_ID)[0], 0)
+        self.assertEqual(sorted(os.listdir(self.link())), ["git.md", "worker.md"])
+        merge = os.path.join(self.home, ".agent-pm-kit", "rules-merge")
+        self.assertTrue(os.path.samefile(os.path.join(merge, "git.md"), os.path.join(self.state_rules, "git.md")))
+        self.assertEqual(self.raw(), b"")
+
+    def test_hard_linked_mirror_keeps_one_file_and_gets_its_own_link(self):
+        mirror = os.path.join(self.home, ".claude-mirror")
+        os.makedirs(mirror)
+        open(os.path.join(mirror, ".claude.json"), "w").close()
+        self.put(b"# Shared\n\n" + BLOCK_ALL.encode())
+        os.link(os.path.join(self.cfg, "CLAUDE.md"), os.path.join(mirror, "CLAUDE.md"))
+        self.assertEqual(self.mig("apply", RULES_ID)[0], 0)
+        self.assertTrue(os.path.samefile(os.path.join(self.cfg, "CLAUDE.md"), os.path.join(mirror, "CLAUDE.md")))
+        self.assertEqual(self.raw(mirror), b"# Shared\n")
+        for c in (self.cfg, mirror):
+            self.assertTrue(os.path.isfile(os.path.join(self.link(c), "roles.md")), c)
+
+    def test_real_dir_at_the_link_path_refuses_and_changes_nothing(self):
+        self.put(BLOCK_ALL.encode())
+        os.makedirs(self.link())
+        with open(os.path.join(self.link(), "mine.md"), "w") as f:
+            f.write("# my own\n")
+        before = self.tree()
+        self.assertIn("refused until fixed", "\n".join(self.mig("plan", RULES_ID)[1][0]["lines"]))
+        rc, out = self.mig("apply", RULES_ID)
+        self.assertEqual((rc, out["applied"]), (1, []))
+        self.assertIn("real", out["error"])
+        self.assertEqual(self.tree(), before)
+
+    def test_link_failure_puts_claude_md_back(self):
+        self.put(b"# Mine\n\n" + BLOCK_ALL.encode())
+        before = self.raw()
+        with open(os.path.join(self.cfg, "rules"), "w") as f:  # a file where the rules dir goes: the link cannot be made
+            f.write("x")
+        rc, out = self.mig("apply", RULES_ID)
+        self.assertEqual(rc, 1)
+        self.assertIn("put back", out["error"])
+        self.assertEqual(self.raw(), before)
+        self.assertIn(RULES_ID, [m["id"] for m in self.mig("list")[1]])
+
+    def test_unterminated_block_is_pending_and_refused(self):
+        self.put(b"# Mine\n<!-- agent-pm-kit:begin -->\n@~/.agent-pm-kit/rules/git.md\n")
+        before = self.raw()
+        self.assertIn(RULES_ID, [m["id"] for m in self.mig("list")[1]])
+        rc, out = self.mig("apply", RULES_ID)
+        self.assertEqual(rc, 1)
+        self.assertIn("without", out["error"])
+        self.assertEqual(self.raw(), before)
+
+    def test_no_block_is_not_pending(self):
+        self.put(b"# Mine\n")
+        self.assertNotIn(RULES_ID, [m["id"] for m in self.mig("list")[1]])
+
+
 if __name__ == "__main__":
     unittest.main()

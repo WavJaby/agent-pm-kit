@@ -1,6 +1,6 @@
 # agent-pm-kit
 
-agent-pm-kit is a Claude Code plugin for running one PM session with worker agents: role and reporting rules, quota sampling and an HTML quota report across accounts, a delegation skill for the PM, a project-docs corpus with a pre-commit gate, and a setup skill that imports the rules into your CLAUDE.md with your consent.
+agent-pm-kit is a Claude Code plugin for running one PM session with worker agents: role and reporting rules, quota sampling and an HTML quota report across accounts, a delegation skill for the PM, a project-docs corpus with a pre-commit gate, and a setup skill that loads the rules through your config dir's `rules/` with your consent (your CLAUDE.md is never written).
 
 Repository: https://github.com/WavJaby/agent-pm-kit. License: MIT (see LICENSE).
 
@@ -16,7 +16,7 @@ Repository: https://github.com/WavJaby/agent-pm-kit. License: MIT (see LICENSE).
 1. `claude plugin marketplace add WavJaby/agent-pm-kit`
 2. `claude plugin install agent-pm-kit@agent-pm-kit`
 3. Start a new Claude Code session; the hooks and the launcher start with it.
-4. Run `/agent-pm-kit:setup`. It backs up CLAUDE.md and settings.json, compares the plugin's rules with your CLAUDE.md, imports them on your choice, merges the statusline snippet, and offers the scheduled jobs (quota sampler, keep-alive). If the Antigravity CLI (`agy`) is installed, it also asks whether the sampler should record Antigravity quota by running the official `agy -p /usage` every 5 minutes (0 tokens; never touches its sign-in); off unless you say yes.
+4. Run `/agent-pm-kit:setup`. It backs up CLAUDE.md and settings.json, compares the plugin's rules with your CLAUDE.md, links the ones you choose as `<config dir>/rules/agent-pm-kit` (a junction on Windows) without writing CLAUDE.md, merges the statusline snippet, and offers the scheduled jobs (quota sampler, keep-alive). If the Antigravity CLI (`agy`) is installed, it also asks whether the sampler should record Antigravity quota by running the official `agy -p /usage` every 5 minutes (0 tokens; never touches its sign-in); off unless you say yes.
 
 ## Update
 
@@ -32,7 +32,7 @@ The external entry points (the git pre-commit shim, the statusline command, the 
 
 Steps 1-2 run while the plugin is still installed. `ROOT` is the plugin root the launcher pointer names: `ROOT=$(cat ~/.agent-pm-kit/root)` (PowerShell: `$ROOT = Get-Content ~/.agent-pm-kit/root`).
 
-1. Remove what setup added, then the scheduled jobs: `uv run --no-project --quiet "$ROOT/tools/setup.py" remove` (add `--config-dir DIR` for each other config dir setup ran in), then `uv run --no-project --quiet "$ROOT/tools/schedule.py" uninstall`. `remove` deletes the rules block from CLAUDE.md and reverts each settings.json change setup recorded (statusLine, attribution, permissions.deny items; a replaced value gets its old value back); a key you changed since is listed under `kept` and left for you. Run it before step 3: a statusLine that points at the deleted launcher fails on every refresh.
+1. Remove what setup added, then the scheduled jobs: `uv run --no-project --quiet "$ROOT/tools/setup.py" remove` (add `--config-dir DIR` for each other config dir setup ran in), then `uv run --no-project --quiet "$ROOT/tools/schedule.py" uninstall`. `remove` deletes the `rules/agent-pm-kit` link (only its own: a real dir or a link elsewhere is listed as kept; an install still holding the old CLAUDE.md import block: run migration `0.1.21_rules_dir` first) and reverts each settings.json change setup recorded (statusLine, attribution, permissions.deny items; a replaced value gets its old value back); a key you changed since is listed under `kept` and left for you. Run it before step 3: a statusLine that points at the deleted launcher fails on every refresh.
 2. `claude plugin uninstall agent-pm-kit`
 3. Delete `~/.agent-pm-kit` (`rm -rf ~/.agent-pm-kit`; PowerShell: `Remove-Item -Recurse ~/.agent-pm-kit`). Uninstall keeps it: usage log, account policy, keep-alive registrations, reports, rule copies. Config-dir links from `links apply` stay; they point at the primary's files and are harmless.
 4. In each project where the gate was installed, delete `.git/hooks/pre-commit`. Without the plugin its shim refuses every commit with "launch.mjs missing".
@@ -53,7 +53,7 @@ Global options (reply language) are plugin options: `/plugin` -> agent-pm-kit ->
 
 ## State
 
-The state root is `~/.agent-pm-kit`, one per OS user, shared by every Claude config dir. It holds the usage log, account policy (`accounts.json`), per-skill settings, keep-alive registrations, quota reports, report icons, the rule copies that setup imports, and `options.json` (a copy of the plugin options written at each session start, never edited: tools run from Bash read the reply language there).
+The state root is `~/.agent-pm-kit`, one per OS user, shared by every Claude config dir. It holds the usage log, account policy (`accounts.json`), per-skill settings, keep-alive registrations, quota reports, report icons, the rule copies the `rules/agent-pm-kit` link points at (`rules/`, `rules-merge/`), and `options.json` (a copy of the plugin options written at each session start, never edited: tools run from Bash read the reply language there).
 
 ## OS status
 
