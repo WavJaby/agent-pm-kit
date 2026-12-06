@@ -1367,6 +1367,85 @@ SYN_A, SYN_B = "aaaa00000001", "bbbb00000002"
 SYN_C, SYN_D, SYN_E = "cccc00000003", "dddd00000004", "eeee00000005"  # plan_selftest: plan pro, detected-tier plan, unknown plan
 
 
+def dispatch_selftest():
+    """dispatch_cost phases on temp transcripts + ledger, through quota_lib.load_usage (dedup, timestamps) and the report's dispatch item. Expected values written out here from the construction.
+    PM session (T0 = 10:00Z): response P0 at T0-10 s (1,000,000 tok, before the anchor), dispatch d0 (Agent, id ag0, no transcript) at T0-5 s (50,000), manager message uuid aaaaaaaa at T0 (ledger msg row),
+    P1 T0+10 (200,000), d1 delegate_task (id task-1, thread th-1) in P2 T0+20 (30,000), d2 Agent (id ag2) in P3 T0+30 (4,000). Expected A: d0 unknown (no msg row before it), d1 230K, d2 234K, shared 1 each.
+    Worker w1 (thread th-1, reported): R1 W0 50,000 Read; R2 W0+10 6,000 Write of the brief's state note notes/w1-state.md (not a first write); R3 W0+20 700,000 Edit; R4 W0+30 80,000.
+      -> C1 50K, C2 756K, calls 2, wall 21 s (from the brief record at W0-1), D 836K, share 756/836 = 90 %. Worker ag2 (sub-agent file, running: no report row): R1 90,000 Bash git commit; R2 3,000,000 -> C1 = C2 = 90K, calls 0, D 3.09M partial.
+    Briefs (chars / 2.8, rounded): d0 22 -> 8, d1 18 + 9 + 50 + 13 = 90 -> 32, d2 27 -> 10; median 10, n 3.
+    Medians: A (230K, 234K) -> 232K; C1 (50K, 90K) -> 70K; C2 (756K, 90K) -> 423K; D finished only -> 836K (n 1); share n 1 -> 90 %."""
+    import tempfile
+    import dispatch_cost as dc
+    t0 = datetime(2026, 11, 20, 10, 0, tzinfo=timezone.utc).timestamp()
+    pm, w1 = "pm-session", "w1-session"
+    brief1 = "Role: implementer\nTask: w1\nState note: notes/w1-state.md (outside the repo).\nDo the thing."
+    iso = lambda t: datetime.fromtimestamp(t, timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    n = iter(range(1000))
+
+    def resp(t, tok, *blocks, side=False):
+        i = next(n)
+        return {"type": "assistant", "timestamp": iso(t), "requestId": f"r{i}", "isSidechain": side, "uuid": f"b{i:07d}-x",
+                "message": {"id": f"m{i}", "model": "claude-opus-5-5", "usage": {"input_tokens": tok}, "content": list(blocks)}}
+    use = lambda uid, name, **inp: {"type": "tool_use", "id": uid, "name": name, "input": inp}
+    result = lambda t, uid, text, tur=None: {"type": "user", "timestamp": iso(t), "uuid": f"c{next(n):07d}-x", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": uid, "content": text}]}, **({"toolUseResult": tur} if tur else {})}
+    pm_lines = [resp(t0 - 10, 1_000_000), resp(t0 - 5, 50_000, use("tu0", "Agent", prompt="Role: tester\nTask: w0\n")), result(t0 - 4, "tu0", "started", {"agentId": "ag0"}),
+                {"type": "user", "timestamp": iso(t0), "uuid": "aaaaaaaa-msg", "message": {"role": "user", "content": "do w1 and w2"}},
+                resp(t0 + 10, 200_000), resp(t0 + 20, 30_000, use("tu1", "mcp__t3-code__delegate_task", task=brief1)), result(t0 + 21, "tu1", '{"taskId":"task-1","childThreadId":"th-1"}'),
+                resp(t0 + 30, 4_000, use("tu2", "Agent", prompt="Role: implementer\nTask: w2\n")), result(t0 + 31, "tu2", "started", {"agentId": "ag2"})]
+    w0 = t0 + 60
+    w1_lines = [{"type": "user", "timestamp": iso(w0 - 1), "uuid": "d0000000-x", "message": {"role": "user", "content": brief1}},
+                resp(w0, 50_000, use("x1", "Read", file_path="a.py")), resp(w0 + 10, 6_000, use("x2", "Write", file_path=os.path.join("C:" + os.sep, "wt", "notes", "w1-state.md"), content="s")),
+                resp(w0 + 20, 700_000, use("x3", "Edit", file_path="a.py")), resp(w0 + 30, 80_000)]
+    ag2_lines = [{"type": "user", "timestamp": iso(w0), "uuid": "e0000000-x", "isSidechain": True, "message": {"role": "user", "content": "Role: implementer\nTask: w2\n"}},
+                 resp(w0, 90_000, use("y1", "Bash", command="git add -A && git commit -m x"), side=True), resp(w0 + 40, 3_000_000, side=True)]
+    ledger = [{"t": "msg", "key": f"{pm[:8]}.aaaaaaaa", "session": pm[:8], "ts": iso(t0 + 500), "reqs": None},
+              {"t": "dispatch", "ts": iso(t0 - 4), "session": pm, "tool": "Agent", "id": "ag0", "task": "w0", "role": "tester"},
+              {"t": "dispatch", "ts": iso(t0 + 21), "session": pm, "tool": "delegate_task", "id": "task-1", "thread": "th-1", "task": "w1", "role": "implementer"},
+              {"t": "dispatch", "ts": iso(t0 + 31), "session": pm, "tool": "Agent", "id": "ag2", "task": "w2", "role": "implementer"},
+              {"t": "report", "ts": iso(t0 + 900), "session": pm, "id": "task-1", "status": "completed"}]
+    bad = 0
+
+    def check(name, ok, detail=""):
+        nonlocal bad
+        bad += not ok
+        print(f"{'PASS' if ok else 'FAIL'} dispatch: {name} {detail}")
+    with tempfile.TemporaryDirectory() as d:
+        proj = os.path.join(d, "projects", "p")
+        os.makedirs(os.path.join(proj, pm, "subagents"))
+        for path, lines in ((os.path.join(proj, pm + ".jsonl"), pm_lines), (os.path.join(proj, w1 + ".jsonl"), w1_lines), (os.path.join(proj, pm, "subagents", "agent-ag2.jsonl"), ag2_lines)):
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("\n".join(json.dumps(x, separators=(",", ":")) for x in lines) + "\n")
+        led = os.path.join(d, "ledger.jsonl")
+        with open(led, "w", encoding="utf-8") as f:
+            f.write("\n".join(map(json.dumps, ledger)) + "\n")
+        recs, sess = q.load_usage(0, roots=[(q.LOCAL, os.path.join(d, "projects"))], resolve=lambda sid, t: "A", acct_log=os.path.join(d, "absent.jsonl"))
+        ds = {x["task"]: x for x in dc.measure_ledger(led, recs, sess, threads={w1: "th-1"})}
+        tok = lambda x, k: None if x[k] is None else x[k]["tok"]
+        got = {k: (tok(x, "A"), x["shared"], tok(x, "C1"), tok(x, "C2"), x["calls"], x["wall_s"], tok(x, "D"), x["running"]) for k, x in ds.items()}
+        want = {"w0": (None, None, None, None, None, None, None, True), "w1": (230_000, 1, 50_000, 756_000, 2, 21.0, 836_000, False), "w2": (234_000, 1, 90_000, 90_000, 0, 0.0, 3_090_000, True)}
+        check("phases per dispatch (A, shared, C1, C2, calls, wall, D, running)", got == want, f"{got}")
+        b = {k: (x["B_chars"], x["B_tok"]) for k, x in ds.items()}
+        check("brief chars and token estimate", b == {"w0": (22, 8), "w1": (90, 32), "w2": (27, 10)}, str(b))
+        check("share finished only", ds["w1"]["share"] == 756_000 / 836_000 and ds["w2"]["share"] is None, f"{ds['w1']['share']} {ds['w2']['share']}")
+        med = dc.medians(list(ds.values()))
+        check("medians", (med["A"][:2], med["C1"][:2], med["C2"][:2], med["D"][:2], med["share"][0]) == ((2, 232_000), (2, 70_000), (2, 423_000), (1, 836_000), 1), str(med))
+        led_nomsg = os.path.join(d, "nomsg.jsonl")
+        with open(led_nomsg, "w", encoding="utf-8") as f:
+            f.write("\n".join(json.dumps(r) for r in ledger if r["t"] != "msg") + "\n")
+        none_a = all(x["A"] is None for x in dc.measure_ledger(led_nomsg, recs, sess, threads={w1: "th-1"}))
+        check("no msg row -> A unknown for every dispatch", none_a)
+        live = [{"platform": q.DEFAULT_PLATFORM, "recs": recs, "sess": sess}]
+        env = {"ledger": led, "dispatch": dc.measure_ledger(led, recs, sess, threads={w1: "th-1"})}
+        res = qr.dispatch_item({"pools": live, "all": False}, env)
+        cells = [[re.sub(r"<[^>]+>", "", c) for c in re.findall(r"<td>(.*?)</td>", r)] for r in re.findall(r"<tr>(.*?)</tr>", re.search(r'<table class="dsum"[^>]*>(.*?)</table>', res[1], re.S).group(1))] if res[0] == "ok" else []
+        shown = [(c[1], c[2]) for c in cells[1:]]  # (n, median) per phase row; thead row first
+        check("report summary table: n and median per phase", shown == [("2", "232K"), ("3", "10"), ("2", "70K"), ("2", "423K"), ("1", "836K"), ("1", "90%")], str(shown))
+        check("cannot without a Claude pool", qr.dispatch_item({"pools": [{"platform": "codex", "recs": [], "sess": {}}], "all": False}, env)[:3] == ("empty", "cannot", "why_nodispatch"))
+        check("few without a dispatch of the tab's PM sessions", qr.dispatch_item({"pools": live, "all": False}, {**env, "dispatch": []})[:3] == ("empty", "few", "u_dispatch"))
+    return bad
+
+
 def task_selftest():
     """Worker task parse and the --by-task rollup on temp transcripts. Expected values are written out here by hand, not taken from quota_lib or quota_fit.
     Parse: line, placeholder, older patterns (task `x`, state path) untaskable, prose none; context_usage.child_name agrees (one parser). Rollup, task qtc-fixture: three worker sessions with the T3 role preamble:
@@ -1743,7 +1822,7 @@ def plan_selftest():
         check("quota_fit --by-task per plan", w5 == truth and sorted(est) == [36.0, 36.0, 72.0, 90.0], f"weights {w5} est {est}")
         loads.clear()
         with tempfile.TemporaryDirectory() as d:  # an empty icons dir: the marks fall back to letters
-            page, tabs = qr.report(types.SimpleNamespace(since=str(base), out=None, window5=3600, window7=3600, top=15, rate5=RATE_S["5h"], rate7=RATE_S["7d"]), icon_dir=d)
+            page, tabs = qr.report(types.SimpleNamespace(since=str(base), out=None, window5=3600, window7=3600, top=15, rate5=RATE_S["5h"], rate7=RATE_S["7d"], ledger=None), icon_dir=d)
             f = os.path.join(d, "report.html")
             with open(f, "w", encoding="utf-8") as fh:
                 fh.write(page)
@@ -1956,7 +2035,7 @@ def _selftest_blocks():
     wins = {a.get("data-acct"): stamp_of(a)["wins"] for a, _ in slot_list(mini_dom(rows, rows[-1]["t"] + 600)) if a.get("data-slot") == "quota-used5"}
     ok3 = wins == {SYN_A: 1, SYN_B: 1}
     print(f"{'PASS' if ok3 else 'FAIL'} synthetic chart: step-line windows per account {wins} (expect 1 each: interleaving is no window boundary)")
-    return bad + (not ok) + (not ok2) + (not ok3) + plan_selftest() + icons_selftest() + samples_selftest() + other_client_selftest(rows) + attribution_selftest() + robust_selftest() + page_selftest(rows) + est_selftest() + kind_selftest() + batch_selftest() + cache_selftest() + cache_append_selftest() + key_scope_selftest() + fable_selftest() + forecast_selftest() + fc_line_selftest() + layout_selftest() + bars_selftest() + controls_selftest() + table_selftest() + conv_few_selftest() + conv_bars_selftest() + conv_filter_selftest() + meter_tick_selftest() + status_keys_selftest() + title_selftest() + marks_selftest(rows) + axis_selftest() + trend_ratio_selftest() + task_selftest() + check_codex() + codex_archived_selftest() + free_selftest() + platforms_selftest({}) + platforms_selftest(SYNTH_PRICE) + unpriced_selftest() + t3_absent_selftest() + rollout_cache_selftest() + browser_probe_selftest() + len(RENDER_ERRORS)
+    return bad + (not ok) + (not ok2) + (not ok3) + plan_selftest() + icons_selftest() + samples_selftest() + other_client_selftest(rows) + attribution_selftest() + dispatch_selftest() + robust_selftest() + page_selftest(rows) + est_selftest() + kind_selftest() + batch_selftest() + cache_selftest() + cache_append_selftest() + key_scope_selftest() + fable_selftest() + forecast_selftest() + fc_line_selftest() + layout_selftest() + bars_selftest() + controls_selftest() + table_selftest() + conv_few_selftest() + conv_bars_selftest() + conv_filter_selftest() + meter_tick_selftest() + status_keys_selftest() + title_selftest() + marks_selftest(rows) + axis_selftest() + trend_ratio_selftest() + task_selftest() + check_codex() + codex_archived_selftest() + free_selftest() + platforms_selftest({}) + platforms_selftest(SYNTH_PRICE) + unpriced_selftest() + t3_absent_selftest() + rollout_cache_selftest() + browser_probe_selftest() + len(RENDER_ERRORS)
 
 
 def has_trend(attrs, body):
@@ -3212,7 +3291,7 @@ def platforms_selftest(prices):
             q.load_usage = lambda since=0, **kw: ([], {})  # Claude: readings only (account A), no transcript
             q.policies = lambda: {}
             q.PLATFORM_USAGE.update(codex=lambda since=0: q.codex_usage(since, d), antigravity=lambda since=0: q.t3_usage("antigravity", since, db, prices))
-            args = argparse.Namespace(since=None, window5=1800, window7=WINDOW7_S, rate5=RATE_S["5h"], rate7=RATE_S["7d"], top=15)
+            args = argparse.Namespace(since=None, window5=1800, window7=WINDOW7_S, rate5=RATE_S["5h"], rate7=RATE_S["7d"], top=15, ledger=None)
             rows_c = q.load_meters()
             others = {p: qpool.platform_pool(p, args, end) for p in ("codex", "antigravity")}
             (truth, tags), ag_truth = codex_truth(end, d), t3_truth(end, db, prices)
@@ -3840,11 +3919,11 @@ def check_nosum(page):
     return int(bool(bad))
 
 
-SECTION_IDS = ("sec-meters", "sec-today", "sec-conv", "sec-quota", "sec-hourly", "sec-tod", "sec-stack", "sec-forecast", "sec-models", "sec-owners", "sec-sess", "sec-fit", "sec-tok", "sec-extra", "sec-series", "sec-machines", "sec-methods")  # from the plan's section table, not imported
+SECTION_IDS = ("sec-meters", "sec-today", "sec-conv", "sec-quota", "sec-hourly", "sec-tod", "sec-stack", "sec-forecast", "sec-models", "sec-owners", "sec-sess", "sec-dispatch", "sec-fit", "sec-tok", "sec-extra", "sec-series", "sec-machines", "sec-methods")  # from the plan's section table, not imported
 SECTION_ITEMS = {"sec-meters": ("meters",), "sec-today": ("today", "split", "dpp"), "sec-conv": ("conv-filter", "conv-bars", "conv"), "sec-quota": ("quota",), "sec-hourly": ("hourly",), "sec-tod": ("tod",),
-                 "sec-stack": ("stack-mtok", "stack-usd", "stack-est"), "sec-forecast": ("forecast",), "sec-models": ("model-bars", "model-table", "model-hours"), "sec-owners": ("owners",), "sec-sess": ("sess-bars", "sess-table", "tasks"),
+                 "sec-stack": ("stack-mtok", "stack-usd", "stack-est"), "sec-forecast": ("forecast",), "sec-models": ("model-bars", "model-table", "model-hours"), "sec-owners": ("owners",), "sec-sess": ("sess-bars", "sess-table", "tasks"), "sec-dispatch": ("dispatch",),
                  "sec-fit": ("fit-dots", "fit-table", "free", "unpriced"), "sec-tok": ("tok",), "sec-extra": ("extra",), "sec-series": ("series", "excluded"), "sec-machines": ("machines",), "sec-methods": ("methods", "prices")}
-CHECK_CAPS = {"claude": {"kinds", "machines", "extra"}, "codex": {"kinds", "free", "unpriced"}, "antigravity": {"kinds", "extra", "unpriced"}}  # what each source can ever produce (the plan's "cannot when" column), written here
+CHECK_CAPS = {"claude": {"kinds", "machines", "extra", "dispatch"}, "codex": {"kinds", "free", "unpriced"}, "antigravity": {"kinds", "extra", "unpriced"}}  # what each source can ever produce (the plan's "cannot when" column), written here
 PLAN_TIERS = ("max20x", "max5x", "pro")  # tab order of Claude plans, from the manager's D1 (All, Claude Max 5x, Claude Pro, Codex, Antigravity)
 ALL_POOLS_CANNOT = {"stack-est", "model-bars"}  # a % summed over a pool's models: never across pools
 
@@ -3900,7 +3979,7 @@ def pool_expect(pb, now, platform):
          "sess-bars": few("u_records", not recs), "sess-table": few("u_records", not recs), "tasks": None, "fit-dots": noprice if not priced else None, "fit-table": noprice if not priced else "ok",
          "free": "ok" if "free" in caps else ("cannot", "why_nofree"), "unpriced": "ok" if "unpriced" in caps else ("cannot", "why_allpriced"), "tok": few("u_records", not recs),
          "series": noprice if not priced else few("u_hours", not ser), "excluded": noprice if not priced else "ok", "machines": (few("u_readings", not pb["accts"]) if "machines" in caps else ("cannot", "why_local_only")), "methods": "ok", "prices": "ok",
-         "extra": "ok" if "extra" in caps else None}
+         "extra": "ok" if "extra" in caps else None, "dispatch": None if "dispatch" in caps else ("cannot", "why_nodispatch")}
     e["tod"] = e["hourly"]
     e["stack-usd"] = e["stack-mtok"] if e["stack-mtok"] != "ok" else noprice if not priced else "ok"
     e["stack-est"] = e["stack-usd"]

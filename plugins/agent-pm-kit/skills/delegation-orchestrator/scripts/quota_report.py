@@ -15,13 +15,14 @@ Every pool: a tile per account or group and window, quota over time, burn and pr
 (intervals with an unpriced response left out, and with a free one while its band excludes 0; the free-model and unpriced-column checks say why) and the quota estimate beside each spend figure (methods list the weights used).
 Antigravity tokens = the turns T3 ran (~/.t3 database); $ only for a model in quota_lib.T3_PRICE, else tokens only. Claude only: Fable's share of used7 (scoped.Fable) against Fable's cap on the 7 d chart, and the Fable 7 d fit (multiplier vs Opus); spend per machine.
 
-Reads: <state>/options.json (--lang default), <state>/icons/*.svg, <state>/usage-log.jsonl, <config dir>/projects/**/*.jsonl (via quota_lib), $CODEX_HOME/{sessions/**,archived_sessions}/rollout-*.jsonl, ~/.t3/userdata/statev2.sqlite (mode=ro), vendor/uplot, <state>/quota-remote/<host>/ imports, <state>/session-acct.jsonl, <config dir>/history.jsonl, <state>/accounts.json, <state>/cache/quota-report/cache.bin
+Reads: <state>/options.json (--lang default), <state>/icons/*.svg, <state>/usage-log.jsonl, <config dir>/projects/**/*.jsonl (via quota_lib), $CODEX_HOME/{sessions/**,archived_sessions}/rollout-*.jsonl, ~/.t3/userdata/statev2.sqlite (mode=ro), vendor/uplot, <state>/quota-remote/<host>/ imports, <state>/session-acct.jsonl, <config dir>/history.jsonl, <state>/accounts.json, <state>/cache/quota-report/cache.bin,
+  --ledger (default: the current dir's project docs/.agent/.ledger.jsonl) for the dispatch section: per ledger dispatch row the PM lookup, brief, worker turn 1, worker start-up and worker total (dispatch_cost), medians and a per-day trend
 Writes: the report file, --out (default <state>/reports/quota-<date>.html, overwritten on each run), and the cache (<state>/cache/quota-report/cache.bin; --no-cache rebuilds it)
 --fetch-icons: downloads the marks from Simple Icons (SIMPLE_ICONS, pinned version) into <state>/icons/, prints each saved or missing mark, writes no report; the only network access, and only with this flag.
 Page language: --lang (strings/<lang>.py), default <state>/options.json reply_language (the plugin option, saved by the SessionStart hook), else English. Prints the written path.
 Default: mutating
 """
-import argparse, base64, bisect, collections, html, json, math, os, re, sys, urllib.request, webbrowser
+import argparse, base64, bisect, collections, html, json, math, os, re, statistics, sys, urllib.request, webbrowser
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -32,6 +33,7 @@ import quota_pool as qp
 from quota_pool import COND_MAX, EST_BAND_MAX, MIN_ACCT_INTERVALS, MIN_RATE_SPAN_S, UNPRICED, WEIGHT_DP, accounts, kind, midnight_of, model_spend, spend_groups, usable
 import strings
 import quota_parse_codex
+import dispatch_cost as dc
 from quota_series import MIN_DOLLARS
 from quota_numeric import RATIO_MIN_DPCT, TREND_SPAN_S
 boot_band = q.boot_band  # memoized quota_numeric.boot_band; its key is quota_numeric.py only
@@ -828,19 +830,20 @@ PLAT_OTHER = "--mu"
 FAM_COLS = {f: f"--m{i + 1}" for i, f in enumerate(FAM_ORDER)}  # Claude families keep their fixed slots (f-opus = --m1 ...)
 ALL_TAB = "all"
 TIER_ORDER = ("max20x", "max5x", "pro")  # Claude plan tabs by tier, desc; other plan names after them by name; unknown plans last
-CAPS = {  # what a platform's source can ever produce (never a data count): kinds = main / sub-agent / delegated split, machines = remote import roots, extra = its sec-extra block, free / unpriced = the price source can mark a model free / leave it unpriced
-    "claude": {"kinds": True, "machines": True, "extra": "claude", "free": False, "unpriced": False},
-    "codex": {"kinds": True, "machines": False, "extra": None, "free": True, "unpriced": True},
-    "antigravity": {"kinds": True, "machines": False, "extra": "antigravity", "free": False, "unpriced": True},
+CAPS = {  # what a platform's source can ever produce (never a data count): kinds = main / sub-agent / delegated split, machines = remote import roots, extra = its sec-extra block, free / unpriced = the price source can mark a model free / leave it unpriced,
+    # dispatch = its PM transcripts carry the dispatch tool calls the ledger rows name (dispatch_cost)
+    "claude": {"kinds": True, "machines": True, "extra": "claude", "free": False, "unpriced": False, "dispatch": True},
+    "codex": {"kinds": True, "machines": False, "extra": None, "free": True, "unpriced": True, "dispatch": False},
+    "antigravity": {"kinds": True, "machines": False, "extra": "antigravity", "free": False, "unpriced": True, "dispatch": False},
 }
 SECTIONS = (  # THE section list: every tab renders every section and every item, in this order; sec-extra is left out only where no pool of the tab has CAPS extra (quota_report_check keeps its own copy)
     ("sec-meters", ("meters",)), ("sec-today", ("today", "split", "dpp")), ("sec-conv", ("conv-filter", "conv-bars", "conv")), ("sec-quota", ("quota",)),
     ("sec-hourly", ("hourly",)), ("sec-tod", ("tod",)), ("sec-stack", ("stack-mtok", "stack-usd", "stack-est")), ("sec-forecast", ("forecast",)),
     ("sec-models", ("model-bars", "model-table", "model-hours")), ("sec-owners", ("owners",)), ("sec-sess", ("sess-bars", "sess-table", "tasks")),
-    ("sec-fit", ("fit-dots", "fit-table", "free", "unpriced")), ("sec-tok", ("tok",)), ("sec-extra", ("extra",)), ("sec-series", ("series", "excluded")),
+    ("sec-dispatch", ("dispatch",)), ("sec-fit", ("fit-dots", "fit-table", "free", "unpriced")), ("sec-tok", ("tok",)), ("sec-extra", ("extra",)), ("sec-series", ("series", "excluded")),
     ("sec-machines", ("machines",)), ("sec-methods", ("methods", "prices")))
 SEC_HEAD = {"sec-meters": "h_meters", "sec-today": "h_today", "sec-conv": "h_conv", "sec-quota": "h_qsec", "sec-hourly": "h_hourly_d", "sec-tod": "h_tod", "sec-stack": "h_stack", "sec-forecast": "h_fc",
-            "sec-models": "h_permodel", "sec-owners": "h_accts", "sec-sess": "h_sess", "sec-fit": "h_fit", "sec-tok": "h_tok", "sec-extra": "h_extra", "sec-series": "h_hourly", "sec-machines": "h_machines", "sec-methods": "h_methods"}
+            "sec-models": "h_permodel", "sec-owners": "h_accts", "sec-sess": "h_sess", "sec-dispatch": "h_dispatch", "sec-fit": "h_fit", "sec-tok": "h_tok", "sec-extra": "h_extra", "sec-series": "h_hourly", "sec-machines": "h_machines", "sec-methods": "h_methods"}
 
 
 def pct_used(v):
@@ -1321,6 +1324,39 @@ def tasks_item(v, env):
     return ok(pooled("task", table(T["th_ptask"], rows, "ptask", growing="ptask_open") + f'<p class="muted">{t("pt_cap", a=tagged / tot if tot else 0)}</p>'))
 
 
+def dispatch_rows(live, ledger):
+    """Every ledger dispatch row whose PM transcript is among the Claude pools' records, measured once per report (dispatch_cost.measure); no ledger -> none."""
+    claude = [v for v in live if v["platform"] == q.DEFAULT_PLATFORM]
+    if not ledger or not claude:
+        return []
+    return dc.measure_ledger(ledger, [r for v in claude for r in v["recs"]], claude[0]["sess"])
+
+
+def dispatch_item(tab, env):
+    """Dispatch overhead per phase (dispatch_cost): medians, per-day medians (the trend) and one row per dispatch whose PM session spends in this tab's Claude pools.
+    No Claude pool -> cannot (CAPS dispatch); no such dispatch -> few."""
+    pools = [v for v in tab["pools"] if CAPS[v["platform"]]["dispatch"]]
+    if not pools:
+        return empty("cannot", "why_nodispatch")
+    paths = {r[2] for v in pools for r in v["recs"]}
+    ds = [d for d in env["dispatch"] if d["pm"] in paths]
+    if not ds:
+        return empty("few", "u_dispatch", 0, 1)
+    tok = lambda v: "–" if v is None else dc.ktok(v)
+    pct = lambda v: "–" if v is None else f"{v:.0%}"
+    med = dc.medians(ds)
+    usd = {k: [d[k]["usd"] for d in ds if d[k] is not None and not (k == "D" and d["running"])] for k in dc.PHASES}
+    fmt = {"B_tok": lambda v: "–" if v is None else f"{v:,.0f}", "share": pct}
+    summary = [[t(f"dph_{k}"), n, *(fmt.get(k, tok)(x) for x in (m, lo, hi)), f"{statistics.median(usd[k]):.2f}" if usd.get(k) else "–"] for k, (n, m, lo, hi) in med.items()]
+    days = [[day, len(g), *(fmt.get(k, tok)(dc.medians(g)[k][1]) for k in med)] for day, g in dc.by_day(ds)]
+    ph = lambda d, k: tok(d[k]["tok"]) if d[k] is not None else "–"
+    rows = [[f"{datetime.fromtimestamp(d['ts']):%m-%d %H:%M}" if d["ts"] else "–", d["task"] or "?", d["role"] or "?", d["model"] or "?", ph(d, "A"), "–" if d["shared"] is None else d["shared"],
+             "–" if d["B_chars"] is None else d["B_chars"], fmt["B_tok"](d["B_tok"]), ph(d, "C1"), ph(d, "C2"), "–" if d["calls"] is None else d["calls"],
+             "–" if d["wall_s"] is None else f"{d['wall_s']:.0f} s", ph(d, "D") + (f" ({t('d_running')})" if d["running"] and d["D"] else ""), pct(d["share"])] for d in reversed(ds)]
+    cap = f'<p class="muted">{esc(t("d_cap", ledger=env["ledger"], cpt=dc.CHARS_PER_TOKEN))}</p>'
+    return ok(pooled("dispatch", cap + table(T["th_dsum"], summary, "dsum") + table(T["th_dday"], days, "dday", growing="dday_open") + table(T["th_drow"], rows, "drow", growing="drow_open")))
+
+
 def fit_dots_item(v, env):
     """Pooled %/$ fits shown as $/% (1 / w, band 1/p90..1/p10), 5 h and 7 d: one dot + band per model."""
     e = no_price(v)
@@ -1775,6 +1811,8 @@ def tab_sections(tab, i, env):
                     r = methods_item(tab, env)
                 elif it == "prices":
                     r = prices_item(tab, env)
+                elif it == "dispatch":
+                    r = dispatch_item(tab, env)
                 else:
                     r = per_pool(tab, lambda v: pool_item(v, it, env), it in POOLS_RULE)
                 parts.append(item_html(it, r))
@@ -1824,7 +1862,8 @@ def report(a, now=None, icon_dir=None):
     all_recs = [r for v in live for r in v["recs"]]
     all_hues = model_hues(all_recs, ALL_TAB)
     blocks = {v["key"]: v["block"] for v in live}
-    env = {"now_t": now_t, "pol": pol, "rates": {"5h": a.rate5, "7d": a.rate7}, "top": a.top, "all_key": "*all", "all_hues": all_hues}
+    env = {"now_t": now_t, "pol": pol, "rates": {"5h": a.rate5, "7d": a.rate7}, "top": a.top, "all_key": "*all", "all_hues": all_hues, "ledger": a.ledger}
+    env["dispatch"] = dispatch_rows(live, a.ledger)
     qd = qdata_of(now_t, blocks, {tb["key"]: {"pools": [v["key"] for v in tb["pools"]], "tok": conv_tok(tb["pools"])} for tb in tabs}, all_block(list(blocks.values()), all_hues, hour_stacks(all_recs, all_hues)), a.top)
     body = "".join(f'<div class="tabp" data-tab="{esc(tb["key"])}" data-tabi="{i}">{tab_sections(tb, i, env)}</div><!--tabp-->' for i, tb in enumerate(tabs))
     claude = [v for v in live if v["platform"] == q.DEFAULT_PLATFORM]
@@ -2307,6 +2346,7 @@ def main():
     ap.add_argument("--top", type=int, default=15, help="conversations shown before folding into 'other'")
     ap.add_argument("--rate5", type=int, default=RATE_S["5h"], help="forecast burn-rate window for the 5h quota, seconds (default %(default)s)")
     ap.add_argument("--rate7", type=int, default=RATE_S["7d"], help="forecast burn-rate window for the 7d quota, seconds (default %(default)s)")
+    ap.add_argument("--ledger", help="project ledger for the dispatch section (default: docs/.agent/.ledger.jsonl of the current dir's project; none -> the section says so)")
     ap.add_argument("--no-cache", action="store_true", help="ignore the cache (<state>/cache/quota-report/cache.bin): full transcript parse, every fit and band recomputed, then the cache is replaced; output is the same")
     a = ap.parse_args()
     if a.fetch_icons:
@@ -2316,6 +2356,9 @@ def main():
     if not os.path.isfile(_paths.LOG):
         raise SystemExit(f"quota_report: no usage log at {_paths.LOG}: the sampler has not run yet (tools/schedule.py install starts it)")
     q.configure(rebuild=a.no_cache)
+    if a.ledger is None:
+        led = dc.ledger_of(os.getcwd())
+        a.ledger = str(led) if led is not None and led.is_file() else None
     out = out_path(a)
     os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
     page, _ = report(a)
