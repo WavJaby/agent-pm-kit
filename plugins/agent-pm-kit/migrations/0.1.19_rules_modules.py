@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""0.1.21: the rule files split into core + opt-in rule modules (rules/modules.json); setup.json records the person's module set ("modules"), per-rule merge is retired.
+"""0.1.19: the rule files split into core + opt-in rule modules (rules/modules.json); setup.json records the person's module set ("modules"), per-rule merge is retired.
 
 pending: <state>/setup.json records a rules choice and no "modules" (an older setup), or choice "merge" (tools/setup.py pre_modules; setup compare and apply refuse such a record).
 plan: the record before -> after, the module set and why (import -> every module; skip -> none; merge -> each module whose source rule file the merge picked:
@@ -10,7 +10,7 @@ through setup.write_set (verifies each file, puts every one back on failure), th
 """
 import importlib.util, json, os
 
-VERSION = "0.1.21"
+VERSION = "0.1.19"
 SCOPE = "global"  # root = the home directory
 SUMMARY = "Rules: reporting and writing split into opt-in modules (git and execution lose their preference lines to modules too); setup.json records your module set, matching what you had installed."
 WHILE_PENDING = "setup compare and apply refuse (they never guess a module set); the installed rule texts stay the old ones."

@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: MIT
-"""0.1.20: the project ledger leaves data/ for a dotfile beside the other machine state: docs/.agent/data/ledger.jsonl -> docs/.agent/.ledger.jsonl.
+"""0.1.19: the project ledger leaves data/ for a dotfile beside the other machine state: docs/.agent/data/ledger.jsonl -> docs/.agent/.ledger.jsonl.
 
 Tracked from then on: docs/.agent/.gitignore loses its `data/` line and ignores `.ledger.lock` (_project.py LEDGER_LOCK). The retired lock data/.ledger.lock is removed (the new one is created on demand). data/ is removed only when empty; other files there become tracked (move them out first).
-Sorts before 0.1.20_handoff_retire ("data_dotfile" < "handoff_retire"): that probe reads the ledger at LEDGER, so the move must come first.
+Sorts before 0.1.19_handoff_retire ("data_dotfile" < "handoff_retire"): that probe reads the ledger at LEDGER, so the move must come first.
 pending: the old ledger or old lock exists, or the ignore file lists `data/` or lacks `.ledger.lock`. plan: the steps.
 Both ledgers present (hooks of the new release wrote the dot file while this was pending): merged by `ts`, the older file's rows first, each file's own order kept.
 Expected disjoint in time; overlapping spans -> refuse naming both spans, nothing changed (interleaving rows of two writers is a judgment, not a sort).
@@ -11,7 +11,7 @@ apply: move (or merge) the ledger, remove the old lock, rewrite the ignore file,
 import datetime, json, os, subprocess, sys
 from pathlib import Path
 
-VERSION = "0.1.20"
+VERSION = "0.1.19"
 SCOPE = "project"
 SUMMARY = "Project ledger: docs/.agent/data/ledger.jsonl -> docs/.agent/.ledger.jsonl, tracked by the docs/.agent repo; the retired data/.ledger.lock goes; data/ removed once empty; the corpus .gitignore drops `data/` and ignores `.ledger.lock`."
 WHILE_PENDING = "the tools read and write the ledger at its new path: they see no requests and no adopt row, `rec` refuses, and a new row starts a second ledger file that makes this migration refuse."
@@ -187,4 +187,4 @@ def _commit(repo):
     if not paths or not git("status", "--porcelain", "--", *paths).strip():
         return
     git("add", "-A", "--", *paths)
-    git("commit", "-q", "-m", f"docs: project ledger moved to {Path(LEDGER).name} (migration 0.1.20_data_dotfile)", "--", *paths)
+    git("commit", "-q", "-m", f"docs: project ledger moved to {Path(LEDGER).name} (migration 0.1.19_data_dotfile)", "--", *paths)

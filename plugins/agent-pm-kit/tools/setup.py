@@ -9,7 +9,7 @@ The skill (skills/setup/SKILL.md) asks the user; this tool only does what a choi
   --modules: one set per person, shared by every platform (setup.json "modules"); omitted -> the recorded set (none recorded yet -> every module: the fresh-install default); "" -> none.
   Module questions come from rules/modules.json {name: {question, example, binds, settings_keys}}. A module is on = rules imported and the set names it; no set recorded yet -> on (module_on = lib/modules.mjs moduleOn).
   The link goes into every dir of this config dir's config-links group (primary + mirrors share CLAUDE.md, not rules/). CLAUDE.md is never written. A rules/agent-pm-kit that is a real dir or a link elsewhere = conflict: JSON {conflicts}, rc 1, nothing changed.
-  A CLAUDE.md still holding the retired @-import block (<!-- agent-pm-kit:begin --> .. end) -> compare and apply refuse until migration 0.1.21_rules_dir moved it. A setup.json from before modules (a choice, no "modules"; or choice "merge", per-rule merge retired) -> compare and apply refuse until migration 0.1.21_rules_modules converted it.
+  A CLAUDE.md still holding the retired @-import block (<!-- agent-pm-kit:begin --> .. end) -> compare and apply refuse until migration 0.1.19_rules_dir moved it. A setup.json from before modules (a choice, no "modules"; or choice "merge", per-rule merge retired) -> compare and apply refuse until migration 0.1.19_rules_modules converted it.
   Records <state>/setup.json {version, rules_sha, choice, rules, modules}; rules_sha covers core + chosen modules + the manifest; skip records rules "declined" (reviewed, not imported: the nudge returns only when the shipped rules change). A second run with the same choice changes no byte.
 `remove`: deletes our rules/agent-pm-kit link in each dir of the group (a real dir or foreign link is listed as kept) and reverts the recorded settings changes.
 `--platform antigravity|codex` (default claude) on backup, compare, apply, remove, settings, drop-old: the same rules for the other platforms; one with no home (~/.gemini; CODEX_HOME, ~/.codex, ~/.codex-*) -> {"present": false}, nothing written.
@@ -47,10 +47,10 @@ MOD_ROOT = [RULES_DIR]  # one-item list: selftest --fake-modules points it at a 
 MOD_FIELDS = {"question": str, "example": str, "binds": str, "settings_keys": list}
 MOD_BINDS = ("pm", "workers", "all")
 SNIPPETS = os.path.join(PLUGIN_ROOT, "settings", "snippets.json")
-BEGIN, END = f"<!-- {NAME}:begin -->", f"<!-- {NAME}:end -->"  # retired @-import block: only detected (refusal) and removed (migration 0.1.21_rules_dir)
+BEGIN, END = f"<!-- {NAME}:begin -->", f"<!-- {NAME}:end -->"  # retired @-import block: only detected (refusal) and removed (migration 0.1.19_rules_dir)
 RULES_LINK = ("rules", NAME)  # <config>/rules/agent-pm-kit: Claude Code loads every <config>/rules/**/*.md unconditionally, through a junction too (probe on 2.1.334); rule files carry no paths: frontmatter (buggy at user level)
-MIGRATION = "0.1.21_rules_dir"
-MODULES_MIGRATION = "0.1.21_rules_modules"
+MIGRATION = "0.1.19_rules_dir"
+MODULES_MIGRATION = "0.1.19_rules_modules"
 TARGETS = ("CLAUDE.md", "settings.json")
 PREREQS = ("node", "uv", "claude", "git")
 NT = os.name == "nt"
@@ -349,7 +349,7 @@ def read_text(path):
 
 
 def pre_modules(rec):
-    """A record from before rule modules: a rules choice without "modules", or choice merge (per-rule merge, retired). Migration 0.1.21_rules_modules converts it and reads it to do so."""
+    """A record from before rule modules: a rules choice without "modules", or choice merge (per-rule merge, retired). Migration 0.1.19_rules_modules converts it and reads it to do so."""
     return "choice" in rec and (rec["choice"] == "merge" or "modules" not in rec)
 
 

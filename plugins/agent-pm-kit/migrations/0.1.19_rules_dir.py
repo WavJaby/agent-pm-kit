@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""0.1.21: Claude rules load through <config>/rules/agent-pm-kit (a directory link to the state copy) instead of the @-import block setup wrote into the user's CLAUDE.md.
+"""0.1.19: Claude rules load through <config>/rules/agent-pm-kit (a directory link to the state copy) instead of the @-import block setup wrote into the user's CLAUDE.md.
 
 pending: a known config dir's CLAUDE.md (_paths.config_dirs: ~/.claude, ~/.claude-* with .claude.json, accounts.json dirs) holds <!-- agent-pm-kit:begin --> (a BEGIN without END counts: apply refuses until fixed by hand).
 plan: per config dir the block as it stands and the link it becomes (always <state>/rules with every rule file there: per-rule selection is retired, so a block listing fewer names the files it adds); conflicts named.
@@ -9,7 +9,7 @@ links each dir through tools/setup.py link_rules (the one implementation), verif
 """
 import importlib.util, os
 
-VERSION = "0.1.21"
+VERSION = "0.1.19"
 SCOPE = "global"  # root = the home directory
 SUMMARY = "Claude rules: the @-import block in CLAUDE.md -> a <config>/rules/agent-pm-kit directory link (junction on Windows); text outside the block kept."
 WHILE_PENDING = "the rules still load through the old block; setup compare and apply refuse until it runs."

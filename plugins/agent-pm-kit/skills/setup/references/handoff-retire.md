@@ -1,4 +1,4 @@
-# Retire HANDOFF (migration 0.1.20_handoff_retire, guided)
+# Retire HANDOFF (migration 0.1.19_handoff_retire, guided)
 
 PM playbook, one project at a time, run only after the manager approves it for that project (`update-protocol.md`). `migrate.py apply` prints this file's path and changes nothing.
 A project's state is no longer a written `Now`: item state is a `State:` line on the item's heading, manager requests and commits are ledger rows (`docs/.agent/.ledger.jsonl`), and `docs_state.py show` derives the rest from graph, ledger and git.

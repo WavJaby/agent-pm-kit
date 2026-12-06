@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""0.1.21: the notes-context hook log stays out of the docs snapshot in existing corpora.
+"""0.1.19: the notes-context hook log stays out of the docs snapshot in existing corpora.
 
 docs/.agent/.gitignore gains `.hook-log*` (_project.py PRIVATE_IGNORE, written by docs_state.py init for new corpora). A tracked .hook-log / .hook-log.1 leaves the index (git rm --cached: the files stay on disk, history keeps the old blobs).
 The ignore line alone does not untrack: docs-snap runs `git add -A`, so a tracked log is committed on every Stop that follows a write.
@@ -10,7 +10,7 @@ Then commit .gitignore and the untrack in the docs/.agent repo, without pathspec
 import subprocess, sys
 from pathlib import Path
 
-VERSION = "0.1.21"
+VERSION = "0.1.19"
 SCOPE = "project"
 SUMMARY = "Corpus .gitignore ignores `.hook-log*`; the tracked notes-context hook log (.hook-log, .hook-log.1) leaves the docs/.agent index and stays on disk."
 WHILE_PENDING = "the docs snapshot commits the notes-context hook log (docs/.agent/.hook-log) on every Stop that follows a write."
@@ -21,7 +21,7 @@ from _project import PRIVATE, read_doc, write_doc  # noqa: E402  the corpus dir 
 IGNORE = f"{PRIVATE}/.gitignore"  # docs-relative, written by _project.init_private_repo
 LINE = ".hook-log*"  # the PRIVATE_IGNORE entry: covers both logs below
 LOGS = (".hook-log", ".hook-log.1")  # lib/paths.mjs hookLog and its one rotation
-MESSAGE = "docs: notes hook log ignored and untracked (migration 0.1.21_hook_log_ignore)"
+MESSAGE = "docs: notes hook log ignored and untracked (migration 0.1.19_hook_log_ignore)"
 
 
 def _git(repo, *args, check=True):
