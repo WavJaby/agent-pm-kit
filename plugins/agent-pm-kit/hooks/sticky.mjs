@@ -67,16 +67,26 @@ export function promptText(o) {
   return t && !t.startsWith("<") ? t : undefined;
 }
 
-/** Records that carry text into the session, in transcript order: every `user` record and every `queued_command` attachment (a message absorbed mid-turn has no `user` record). The one record reader; a torn last line is skipped, a missing file yields nothing. */
-export function* inputRecords(path) {
+// The harness tool that puts options to the manager; its answer comes back as a tool_result in a `user` record.
+const ASK_TOOL = "AskUserQuestion";
+const isInput = (o) => o?.type === "user" || (o?.type === "attachment" && o.attachment?.type === "queued_command");
+const asksQuestion = (o) => o?.type === "assistant" && Array.isArray(o.message?.content) && o.message.content.some((x) => x?.type === "tool_use" && x.name === ASK_TOOL);
+
+/** The one record reader: input records (inputRecords) + assistant records holding an AskUserQuestion tool_use, in transcript order; a torn last line is skipped, a missing file yields nothing. */
+function* transcriptRecords(path) {
   let text;
   try { text = readFileSync(path, "utf8"); } catch (e) { if (e.code === "ENOENT") return; throw e; }
   for (const l of text.split("\n")) {
-    if (!l.includes('"user"') && !l.includes('"queued_command"')) continue; // cheap filter before the parse: transcripts hold mostly assistant and tool records
+    if (!l.includes('"user"') && !l.includes('"queued_command"') && !l.includes(`"${ASK_TOOL}"`)) continue; // cheap filter before the parse: transcripts hold mostly assistant and tool records
     let o;
     try { o = JSON.parse(l); } catch { continue; }
-    if (o?.type === "user" || (o?.type === "attachment" && o.attachment?.type === "queued_command")) yield o;
+    if (isInput(o) || asksQuestion(o)) yield o;
   }
+}
+
+/** Records that carry text into the session, in transcript order: every `user` record and every `queued_command` attachment (a message absorbed mid-turn has no `user` record). */
+export function* inputRecords(path) {
+  for (const o of transcriptRecords(path)) if (isInput(o)) yield o;
 }
 
 /** Text of an inputRecords record, untrimmed (promptText drops the records a reader of notifications needs). */
@@ -128,13 +138,34 @@ export const MESSAGE_KEY = /^[0-9A-Za-z-]{8}\.[0-9a-f]{8}$/;
 
 const hasToolResult = (o) => Array.isArray(o.message?.content) && o.message.content.some((x) => x?.type === "tool_result");
 
-/** Why an inputRecords record is not a manager message, or null: structural fields first (they separate every non-T3 kind), then text (nothing else separates T3-injected text from the manager's). text = recordText(o). */
-function notManager(o, text) {
+/**
+ * Text of a `user` record that answers an AskUserQuestion tool_use, or undefined. asked = Map tool_use id -> its `questions` input, from the assistant records before it: the match is the tool_use id, never the text.
+ * `<header>: <answer>` per answered question, joined by "; ": header = the question's chip label (else the question text); answer = the harness's `toolUseResult.answers` value (chosen label, or the typed "Other" text; a multi-select is one comma-joined string under T3 / sdk-ts, a label array under the desktop app: joined by ", "), + ` (notes: ...)` when the manager added a note.
+ * No answer (declined, cancelled, an error result, empty answers) -> undefined: the record stays a tool result.
+ */
+function answerText(o, asked) {
+  if (o.type !== "user" || !Array.isArray(o.message?.content)) return undefined;
+  const res = o.message.content.find((x) => x?.type === "tool_result" && asked.has(x.tool_use_id));
+  const answers = o.toolUseResult?.answers;
+  if (!res || res.is_error || !answers || typeof answers !== "object") return undefined;
+  const header = new Map((asked.get(res.tool_use_id) ?? []).map((q) => [q?.question, q?.header]));
+  const notes = o.toolUseResult.annotations ?? {};
+  const parts = Object.entries(answers).map(([q, a]) => [q, (Array.isArray(a) ? a.join(", ") : typeof a === "string" ? a : "").trim()]).filter(([, a]) => a).map(([q, a]) => {
+    const note = typeof notes[q]?.notes === "string" && notes[q].notes.trim() ? ` (notes: ${notes[q].notes.trim()})` : "";
+    return `${header.get(q) || q}: ${a}${note}`;
+  });
+  return parts.length ? parts.join("; ") : undefined;
+}
+
+/** Why an inputRecords record is not a manager message, or null: structural fields first (they separate every non-T3 kind), then text (nothing else separates T3-injected text from the manager's). text = recordText(o); answer = answerText(o) (an option answer is the manager's words in a tool_result: no text rule applies to it). */
+function notManager(o, text, answer) {
   const a = o.attachment;
   // origin = a producer other than the person (task-notification, peer), except kind `human`: the CLI stamps a typed prompt with it (M2 live run).
   const produced = (x) => x && x.kind !== "human";
   if (o.isMeta || o.isCompactSummary || o.promptSource === "system" || produced(o.origin) || produced(a?.origin)) return "structural";
-  if (o.rowSource === "harness" || o.rowSource === "hook" || hasToolResult(o)) return "structural";
+  if (o.rowSource === "harness" || o.rowSource === "hook") return "structural";
+  if (answer !== undefined) return null;
+  if (hasToolResult(o)) return "structural";
   if (a && a.commandMode !== undefined && a.commandMode !== "prompt") return "structural";
   if (T3_HEADER.test(text)) return "t3-header";
   const body = text.replace(T3_OTHER_HEADER, "").trimStart();
@@ -144,16 +175,22 @@ function notManager(o, text) {
 }
 
 /**
- * Manager messages of a transcript in order, with timestamp >= sinceTs (ISO string; undefined = all): [{key, ts, text, raw, promptId?, steer}].
- * key = session (transcript file name, = the hook's session_id) first 8 + the record id first 8: the `user` record `uuid`, a steer attachment's `source_uuid` (it has no promptId and no `user` record follows it).
- * text = what the manager wrote (T3 image boilerplate and an unknown T3 header dropped); raw = the record text as written, trimmed (what the UserPromptSubmit `prompt` holds). A record without an id cannot be keyed or recorded: skipped.
+ * Manager messages of a transcript in order, with timestamp >= sinceTs (ISO string; undefined = all): [{key, ts, text, raw, promptId?, steer}]. A message = a typed prompt, a steer, or an answer to the PM's AskUserQuestion options (answerText).
+ * key = session (transcript file name, = the hook's session_id) first 8 + the record id first 8: the `user` record `uuid` (an option answer's own record, one per answer), a steer attachment's `source_uuid` (it has no promptId and no `user` record follows it).
+ * text = what the manager wrote (T3 image boilerplate and an unknown T3 header dropped; an option answer as answerText); raw = the record text as written, trimmed (what the UserPromptSubmit `prompt` holds; an option answer has no prompt: = text). A record without an id cannot be keyed or recorded: skipped.
  */
 export function managerMessages(path, sinceTs) {
   const session = basename(path ?? "", ".jsonl").slice(0, 8);
   const out = [];
-  for (const o of inputRecords(path)) {
-    const written = recordText(o);
-    if (notManager(o, written)) continue;
+  const asked = new Map();
+  for (const o of transcriptRecords(path)) {
+    if (o.type === "assistant") {
+      for (const x of o.message.content) if (x?.type === "tool_use" && x.name === ASK_TOOL) asked.set(x.id, x.input?.questions);
+      continue;
+    }
+    const answer = answerText(o, asked);
+    const written = answer ?? recordText(o);
+    if (notManager(o, written, answer)) continue;
     const raw = written.trim();
     const id = o.type === "user" ? o.uuid : o.attachment.source_uuid;
     const ts = o.timestamp ?? o.attachment?.timestamp; // the attachment's own record has no timestamp in the early shape (P0 mid-turn-steer): the one nested in it is its enqueue time
