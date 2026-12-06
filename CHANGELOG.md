@@ -4,6 +4,9 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 
 ## [Unreleased]
 
+### Changed
+- project-docs: in a PM session the docs drift findings ("docs_drift reports N new finding(s)..."), the `one_line` reminder and the opt-in notice no longer arrive at Stop, where they started an extra model turn the UI collapses: `notes-stop.mjs prompt` (new UserPromptSubmit hook) adds them as context to the manager's next prompt. Same text, same "new since last report" baseline, each finding reported once; a live worker's files still go to that worker. A worker session keeps them at Stop, blocking, so it fixes its own links before handing back. `@@` note checks stay at Stop for both.
+
 ### Fixed
 - project-docs `docs_state.py show` group git: a T3 delegate's worktree read `removable` while its worker ran, so the PM could remove it mid-run. T3 `delegate_task` returns before T3 adds the worktree, so the dispatch row recorded none (40 of 46 worktree-isolated rows). The dispatch row now records `since` (the call's start), and `show` reads a linked worktree born after a running worktree-isolated dispatch that recorded none began, and recorded by no dispatch row, as `in use` (rows without `since`: their `ts`).
 

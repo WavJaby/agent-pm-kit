@@ -1,5 +1,6 @@
-// Three checks at the end of a turn: @@ markers out of source comments and into the notes store, the docs corpus against what is true,
+// Three checks after a turn: @@ markers out of source comments and into the notes store, the docs corpus against what is true,
 // and a reminder to re-check the one_line of a doc or module this turn grew (oneLineCheck). One hook, deliberately.
+// Worker session: all three at Stop. PM session: notes at Stop; drift + one_line at the next UserPromptSubmit (`notes-stop.mjs prompt`), see notesStop.
 //
 // Stop is the right checkpoint rather than PostToolUse on Edit: a bulk rename or a `sed -i`
 // run through Bash produces no Edit event at all, so a per-edit hook would miss exactly the
@@ -297,17 +298,28 @@ function say(message) {
   return { kind: "notice", message };
 }
 
-// First Stop outcome or undefined. Importable by other agent adapters.
+// First outcome or undefined. Importable by other agent adapters.
 // turnKey: guard identity; default is Claude's prompt_id || session_id. statePrefix: basename prefix
 // for hook-owned stamps ("" = Claude names; "codex-" -> .codex-notes-stop-state, .codex-drift-state).
-export function notesStop(ev, { turnKey, statePrefix = "" } = {}) {
+// mode: "stop" | "prompt". Drift + one_line + opt-in offer are the PM's at "prompt" (UserPromptSubmit context riding the manager's next turn):
+// at Stop they started an extra model turn the UI collapses. A worker gets one prompt (its brief) -> its checks stay at Stop, so it fixes its own
+// links before handing back. Notes stay at Stop for both: they can lose data.
+export function notesStop(ev, { turnKey, statePrefix = "", mode = "stop" } = {}) {
   const root = projectRoot(ev?.cwd || process.cwd());
   if (!root) return undefined;
+  const pm = pmSession(ev);
+  if (mode === "prompt" && !pm) return undefined;
   let held;
-  const ctx = { key: turnKey ?? (ev?.prompt_id || ev?.session_id || ""), prefix: statePrefix, held: () => (held ??= heldFiles(root, ev?.session_id)) };
+  const ctx = { key: turnKey ?? (ev?.prompt_id || ev?.session_id || ""), prefix: statePrefix, held: () => (held ??= heldFiles(root, ev?.session_id)), prompt: mode === "prompt" };
+  if (mode === "prompt") {
+    const parts = [driftCheck(root, ev, ctx), oneLineCheck(root, ctx)].filter(Boolean).map((o) => o.message);
+    return parts.length ? tell(parts.join("\n\n")) : undefined;
+  }
   // Notes first: they are the half that can lose data. A drift finding is recomputed from the
   // corpus on the next turn; a stranded .note file holding the only copy of a note is not.
-  const base = notesCheck(root, ev, ctx) ?? driftCheck(root, ev, ctx);
+  const notes = notesCheck(root, ev, ctx);
+  if (pm) return notes;
+  const base = notes ?? driftCheck(root, ev, ctx);
   if (base?.kind === "block") return base;
   // The one_line reminder outranks a notice (one object per invocation): its snapshot advances only when it is delivered, so a block above
   // just defers it; a notice it displaces is appended, never dropped (the drift warn is one-shot).
@@ -524,13 +536,14 @@ function driftCheck(root, ev, ctx) {
   const theirs = fresh.filter((f) => { const o = areaOwner(areas, findingPath(f)); return o && o !== me; });
   const mine = fresh.filter((f) => !theirs.includes(f));
   const warned = theirs.length
-    ? say(`project-docs: ${theirs.length} new drift finding(s) in areas another session owns (docs/${DOCS_TABLE.OPT_IN}); not blocking, tell their owner.\n\n${theirs.join("\n")}`)
+    ? (ctx.prompt ? tell : say)(`project-docs: ${theirs.length} new drift finding(s) in areas another session owns (docs/${DOCS_TABLE.OPT_IN}); not blocking, tell their owner.\n\n${theirs.join("\n")}`)
     : undefined;
   if (!mine.length) return warned;
   const report = mine.join("\n");
   const n = mine.length;
-  return blockOnce(root, report,
-    `project-docs: docs_drift reports ${n} new finding(s) since the last document change.\n\n${report}`, ev, ctx);
+  const text = `project-docs: docs_drift reports ${n} new finding(s) since the last document change.\n\n${report}`;
+  if (ctx.prompt) return tell(warned ? `${text}\n\n${warned.message}` : text); // reported once: the baseline above already holds it
+  return blockOnce(root, report, text, ev, ctx);
 }
 
 // --- write-time one_line check ---
@@ -765,12 +778,13 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
   process.stdin.on("data", (c) => (raw += c));
   process.stdin.on("end", () => {
     try {
-      const o = notesStop(JSON.parse(raw));
+      const mode = process.argv[2] === "prompt" ? "prompt" : "stop";
+      const o = notesStop(JSON.parse(raw), { mode });
       if (o?.kind === "block") process.stdout.write(JSON.stringify({ decision: "block", reason: o.reason }));
       else if (o?.kind === "notice") {
         process.stdout.write(JSON.stringify({ systemMessage: o.message }));
       } else if (o?.kind === "context") {
-        process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "Stop", additionalContext: o.message } }));
+        process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: mode === "prompt" ? "UserPromptSubmit" : "Stop", additionalContext: o.message } }));
       }
     } catch (e) {
       hookError("notes-stop", e); // a broken hook must never trap the turn: logged, exit 0

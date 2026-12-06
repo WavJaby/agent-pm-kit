@@ -176,7 +176,7 @@ A decision only the manager can make blocks the work, or a long run finished, wh
 
 ## 10a. Several PM sessions on one repo or resource
 
-- Area ownership: each PM owns named files and docs areas, written in `docs/.agent/.project-docs`: an `owner: <name>` line for the checkout's PM, plus `<area> <owner>` lines (skill project-docs): the drift Stop hook then warns instead of blocking on another owner's area. Touching another PM's area -> ask that PM, not edit.
+- Area ownership: each PM owns named files and docs areas, written in `docs/.agent/.project-docs`: an `owner: <name>` line for the checkout's PM, plus `<area> <owner>` lines (skill project-docs): the drift check then warns instead of reporting a finding in another owner's area. Touching another PM's area -> ask that PM, not edit.
 - Shared resource (a physical device, a build host, a port): lease it before a worker uses it, release when the worker hands back. `scripts/lease.py take <resource> --holder <owner> [--for 2h] [--note ...]` (exit 1 + holder when busy; same holder renews), `release <resource> --holder <owner>`, `show`. One JSON file per resource under `~/.agent-pm-kit/leases/`; sessions on two machines pass `--dir` on a path both read. Busy -> route other work, re-check later; never break a live lease without the manager (`--force`). A brief that needs the resource names the lease holder.
 - Version bumps happen only in the merge commit that ships, never on a work branch: two PMs bumping in parallel collide.
 
