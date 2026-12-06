@@ -17,7 +17,7 @@ Chain s -> t (t only after s failed): P = P_s + E_u[(1 - p_s(u)) p_t(u)]. score 
 Reads: nothing itself (library: route.py passes bench_lib.load's doc, the log rows and quota prices)
 Default: read-only
 """
-import math, os, sys
+import functools, math, os, sys
 import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bench_lib as bl  # noqa: E402
@@ -71,8 +71,9 @@ def sig(a):
     return 1.0 / (1.0 + np.exp(-a))
 
 
+@functools.lru_cache(maxsize=None)
 def gh(sigma_u):
-    """-> (nodes u, weights) of E over u ~ N(0, sigma_u^2), GH_NODES points; sigma_u 0 -> one node."""
+    """-> (nodes u, weights) of E over u ~ N(0, sigma_u^2), GH_NODES points; sigma_u 0 -> one node. Cached: hermgauss per chain was a quarter of rank's time; callers never write the arrays."""
     if sigma_u <= 0:
         return np.zeros(1), np.ones(1)
     x, w = np.polynomial.hermite.hermgauss(GH_NODES)
@@ -352,44 +353,45 @@ def rank(kind, cands, obs, bench, prices=None, files=None, root_cause=None, sigm
     gated = {rl.cand_str(c): gate(c, kind, providers, forbid, blocked) for c in cands}
     m = fit(obs, [(cell_of(c), kind) for c in cands], bench, sigma_u)
     D = m.draws(draws)
-    eta = {}
-    for c in cands:
-        r, z = m.row(cell_of(c), kind, x)
-        eta[rl.cand_str(c)] = z + D @ r
+    eta = {}  # per cell, not per candidate: budget does not enter P
+    for cell in {cell_of(c) for c in cands}:
+        r, z = m.row(cell, kind, x)
+        eta[cell] = z + D @ r
+    pc = {}  # (cell_s, cell_t) -> chain_p: candidates on several budgets share one P
+
+    def p_of(cs, ct):
+        if (cs, ct) not in pc:
+            pc[(cs, ct)] = chain_p(eta[cs], None if ct is None else eta[ct], sigma_u)
+        return pc[(cs, ct)]
+
     own = {}
     for o in obs:
         if o["kind"] == kind:
             own[o["cell"]] = own.get(o["cell"], 0) + o.get("w", 1.0)  # effective n: a seed attempt counts its weight
     lam_pm = pm_price / C_REF
-
-    def score_all(pool):
-        out = []
-        for s in pool:
-            for t in [None] + [t for t in pool if cell_of(t) != cell_of(s)]:
-                ks, kt = rl.cand_str(s), None if t is None else rl.cand_str(t)
-                p_s, p_f = chain_p(eta[ks], None if t is None else eta[kt], sigma_u)
-                lam = lambda c: prices.get(c["budget"], 1.0) / C_REF  # noqa: E731  a budget without a price (no rate, or gated by quota) = 1, on pace
-                cs, _ = cost_of(cell_of(s))
-                ct = None if t is None else cost_of(cell_of(t))[0]
-                sc = chain_score(p_s, p_f, cs, lam(s), ct, None if t is None else lam(t), lam_pm)
-                chain = [s] if t is None else [s, t]
-                out.append({"chain": chain, "key": tuple(rl.cand_str(c) for c in chain), "S": sc, "P": p_f, "P_s": p_s,
-                            "cost": cs + (0 if t is None else float(np.mean(1 - p_s)) * ct), "priced": all(cost_of(cell_of(c))[1] for c in chain),
-                            "own_n": sum(own.get(cell_of(c), 0) for c in chain),
-                            "scored": all(scored(m.pri[(cell_of(c), kind)][2], own.get(cell_of(c), 0)) for c in chain),
-                            "n0": [m.pri[(cell_of(c), kind)][1] for c in chain], "src": [m.pri[(cell_of(c), kind)][2] for c in chain]})
-        out.sort(key=lambda e: -float(np.mean(e["S"])))
-        return out
-
-    full = score_all(cands)
+    lam = lambda c: prices.get(c["budget"], 1.0) / C_REF  # noqa: E731  a budget without a price (no rate, or gated by quota) = 1, on pace
+    out = []
+    for s in cands:
+        for t in [None] + [t for t in cands if cell_of(t) != cell_of(s)]:
+            p_s, p_f = p_of(cell_of(s), None if t is None else cell_of(t))
+            cs, _ = cost_of(cell_of(s))
+            ct = None if t is None else cost_of(cell_of(t))[0]
+            sc = chain_score(p_s, p_f, cs, lam(s), ct, None if t is None else lam(t), lam_pm)
+            chain = [s] if t is None else [s, t]
+            out.append({"chain": chain, "key": tuple(rl.cand_str(c) for c in chain), "S": sc, "mean": float(np.mean(sc)), "P": p_f, "P_s": p_s,
+                        "cost": cs + (0 if t is None else float(np.mean(1 - p_s)) * ct), "priced": all(cost_of(cell_of(c))[1] for c in chain),
+                        "own_n": sum(own.get(cell_of(c), 0) for c in chain),
+                        "scored": all(scored(m.pri[(cell_of(c), kind)][2], own.get(cell_of(c), 0)) for c in chain),
+                        "n0": [m.pri[(cell_of(c), kind)][1] for c in chain], "src": [m.pri[(cell_of(c), kind)][2] for c in chain]})
+    full = sorted(out, key=lambda e: -e["mean"])
     best = next((e for e in full if e["scored"]), None)  # unscored chains are never best (choose())
     best_gate = None if best is None else next((gated[k] for k in best["key"] if gated[k]), None)
-    avail = score_all([c for c in cands if not gated[rl.cand_str(c)]])
+    avail = [e for e in full if not any(gated[k] for k in e["key"])]  # a chain's score does not depend on the pool: filter, never re-score
     res = {"chains": avail, "pick": None, "tie": False, "gated": {k: v for k, v in gated.items() if v},
            "best": None if best is None else {"chain": best["chain"], "gate": best_gate, "entry": best}, "model": m}
     if avail:
-        means = np.array([float(np.mean(e["S"])) for e in avail])
+        means = np.array([e["mean"] for e in avail])
         S = np.array([e["S"] for e in avail])
-        p80 = [tuple(float(np.quantile(e["P"], q)) for q in (0.1, 0.9)) for e in avail]
+        p80 = [tuple(map(float, q)) for q in np.quantile(np.array([e["P"] for e in avail]), (0.1, 0.9), axis=1).T]
         res["pick"], res["tie"] = choose(means, S, p80, [e["key"] for e in avail], incumbent, [e["own_n"] for e in avail], [e["scored"] for e in avail], tie_prob)
     return res

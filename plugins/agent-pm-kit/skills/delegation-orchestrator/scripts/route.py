@@ -6,10 +6,11 @@
 
 rank / pick: chains s -> t for a task kind; pick writes the dispatch row. record / audit: outcomes and open attempts.
 
-rank KIND: chains over the candidates, best first: P final (80 % interval over the Laplace draws), E[%5h], score, own outcomes vs prior n0, prior source; then BEST.
+rank KIND: the top scored chains over the candidates, best first: P final (80 % interval over the Laplace draws), E[%5h], score, own outcomes vs prior n0, prior source; then BEST.
   BEST = the chosen chain among scored ones: top unless the top set is a tie (P(top beats next) < route_model.TIE_PROB) -> the incumbent (last dispatch of this kind) when tied,
   else the fewest own outcomes among tied chains whose P 80 % interval overlaps the top's. Unscored chain (a link with neither own outcomes in the kind nor a benchmark prior for it):
-  listed with prior 'UNSCORED', never BEST (route.pin may still name it); no scored chain available -> BEST none.
+  never BEST (route.pin may still name it), not listed: one count line. No scored chain available -> BEST = route.pin's cell when the kind has one (gated or not a candidate:
+  its reason printed), else BEST none, naming the missing pin.
   Sensitivity: the top chain at sigma_u x0.5 and x2; FLIP when it changes.
   Observational: own outcomes were not randomised (the easier tasks went to the cheaper model); kind and the x features are the only adjustment.
 pick KIND --task T: rank, then append the dispatch row of BEST (route_log.dispatch_row: chain, candidate s, rank, score, best + gate, tie).
@@ -36,7 +37,7 @@ import quota_lib  # noqa: E402
 import route_log as rl  # noqa: E402
 import route_model as rm  # noqa: E402
 
-TOP = 5  # chains printed
+TOP = 5  # scored chains printed
 
 
 HARNESS_OF = {"claude": "claude-code", "gpt": "codex", "gemini": "antigravity"}  # model vendor (route_model.vendor) -> the harness default candidates run it on
@@ -148,6 +149,9 @@ def run_rank(a):
         res["pinned"] = {"cell": rm.cell_str(pin), "data_pick": res["pick"], "index": hit[0] if hit else None}
         if hit:
             res["pick"], res["tie"] = hit[0], False
+        elif res["pick"] is None:  # no data pick and no available pinned chain: the pin is still the manager's choice for the kind -> it is the answer, with why it is not available
+            why = sorted({v for k, v in res["gated"].items() if rm.cell_of(rl.candidate(k)) == pin})
+            res["pinned"]["fallback"] = "; ".join(why) or "not a candidate"
     return {"res": res, "sens": sens, "view": view, "bad": bad, "n_obs": len(obs), "n_eff": round(sum(o["w"] for o in obs), 1), "buds": buds}
 
 
@@ -179,7 +183,8 @@ def report(a, run):
     res, view = run["res"], run["view"]
     newest = view["newest"]
     return {"kind": a.kind, "x": dict(zip(rm.FEATURES, rm.features(a.files, a.root_cause).tolist())), "sigma_u": a.sigma_task, "outcomes": run["n_obs"], "outcomes_eff": run["n_eff"],
-            "no_prior": rm.no_prior(view, a.kind), "chains": [_summary(e) for e in res["chains"][:TOP]], "pick": res["pick"], "tie": res["tie"],
+            "no_prior": rm.no_prior(view, a.kind), "chains": [_summary(e) for e in res["chains"] if e["scored"]][:TOP],
+            "unscored": sum(not e["scored"] for e in res["chains"]), "pick": None if res["pick"] is None else [rl.cand_str(c) for c in res["chains"][res["pick"]]["chain"]], "tie": res["tie"],
             "best": None if res["best"] is None else {"chain": [rl.cand_str(c) for c in res["best"]["chain"]], "gate": res["best"]["gate"]},
             "substitute": substitute(res), "pinned": res["pinned"], "gated": res["gated"], "flip": {str(f): _top_key(s) != _top_key(res) for f, s in run["sens"].items()},
             "budgets": {h: [{k: b[k] for k in ("budget", "mode", "price", "gate")} for b in lst] for h, lst in run["buds"].items()},
@@ -205,14 +210,19 @@ def print_report(rep, res):
     for i, e in enumerate(rep["chains"], 1):
         p80 = f"({e['P80'][0]:.2f}-{e['P80'][1]:.2f})"
         cost = f"{e['cost']:.2f}" + ("" if e["priced"] else "?")
-        print(f"{i:>2}  {' -> '.join(e['chain']):<58} {e['P']:.2f} {p80:<11} {cost:>5} {e['score']:>6.2f}  {e['own_n']:g}/{'+'.join(map(str, e['n0']))}   {'+'.join(e['prior'])}{'' if e['scored'] else '  UNSCORED'}")
-    if rep["pick"] is None:
-        print("BEST none: every candidate gated" if not res["chains"] else "BEST none: no scored chain available (own outcomes or a benchmark prior for the kind); route.pin can name one")
+        print(f"{i:>2}  {' -> '.join(e['chain']):<58} {e['P']:.2f} {p80:<11} {cost:>5} {e['score']:>6.2f}  {e['own_n']:g}/{'+'.join(map(str, e['n0']))}   {'+'.join(e['prior'])}")
+    if rep["unscored"]:
+        print(f"    {rep['unscored']} unscored chain(s) not listed: a link has neither own outcomes in the kind nor a benchmark prior for it")
+    pn = rep["pinned"]
+    if rep["pick"] is None and pn:
+        print(f"BEST {pn['cell']}  (route.pin.{rep['kind']}; no scored chain; pin not available: {pn['fallback']})")
+    elif rep["pick"] is None:
+        why = "every candidate gated" if not res["chains"] else "no scored chain available (own outcomes or a benchmark prior for the kind)"
+        print(f"BEST none: {why}, and no route.pin.{rep['kind']}")
     else:
         why = "" if not rep["tie"] else "  (tie: incumbent or fewest own outcomes)"
-        print(f"BEST {' -> '.join(rl.cand_str(c) for c in res['chains'][rep['pick']]['chain'])}{why}")
-    pn = rep["pinned"]
-    if pn:
+        print(f"BEST {' -> '.join(rep['pick'])}{why}")
+    if pn and rep["pick"] is not None:
         data = "none" if pn["data_pick"] is None else " -> ".join(rl.cand_str(c) for c in res["chains"][pn["data_pick"]]["chain"])
         print(f"PIN route.pin.{rep['kind']} = {pn['cell']}" + (" (gated or not a candidate: data pick used)" if pn["index"] is None else "") + f"; data would pick {data}")
     if rep["substitute"]:
