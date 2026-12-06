@@ -5,10 +5,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { migrationProject } from "../lib/migrations.mjs";
 import { NAME } from "../lib/paths.mjs";
 
 export const PLUGIN = fs.realpathSync(fileURLToPath(new URL("..", import.meta.url)));
 export const hook = (n) => path.join(PLUGIN, "hooks", n);
+export const PLUGIN_VERSION = JSON.parse(fs.readFileSync(path.join(PLUGIN, ".claude-plugin", "plugin.json"), "utf8")).version;
 export const SID = "0e69b4ff-1111-4222-8333-444455556666";
 
 // Payload fixtures: keys as a real SessionStart delivered them (Claude Code 2.1.332); Stop adds stop_hook_active.
@@ -47,3 +49,23 @@ export function withHome(fn) {
 }
 
 export const rows = (f) => fs.readFileSync(f, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+
+// Join on the detached `migrate.py list --record` child a PM SessionStart of bootstrap starts: its last act is the record write under <file>.lock, so record current + lock gone = child done; left running, it races the temp home's removal (and the next test's lock).
+// JOIN_TIMEOUT_MS: judgment bound (uv cold start + a slow CI host), not a measured duration. No uv -> no child -> throws at the bound, never hangs.
+const JOIN_TIMEOUT_MS = 120_000;
+const JOIN_POLL_MS = 20;
+export function joinMigrate(state, cwd, version = PLUGIN_VERSION, timeoutMs = JOIN_TIMEOUT_MS) {
+  const file = path.join(state, "migrations.json");
+  const lock = file + ".lock";
+  const project = migrationProject(cwd);
+  const tick = new Int32Array(new SharedArrayBuffer(4));
+  const end = Date.now() + timeoutMs;
+  for (;;) {
+    let checked;
+    try { checked = JSON.parse(fs.readFileSync(file, "utf8")).projects?.[project]?.checked; } catch { }
+    const held = fs.existsSync(lock);
+    if (checked === version && !held) return;
+    if (Date.now() >= end) throw new Error(`joinMigrate: ${file} has no projects[${project}].checked === ${version} (got ${checked}), lock ${held ? "held" : "free"}, after ${timeoutMs} ms`);
+    Atomics.wait(tick, 0, 0, JOIN_POLL_MS);
+  }
+}
