@@ -284,6 +284,16 @@ def selftest():
             rc = sample(["offp"], log2, os.path.join(d, "st-off"), write=True, out=msgs.append)
             verdict("opt-in off: not run, rc 0, nothing written", rc == 0 and os.path.getsize(log2) == n0 and any("offp: off" in m for m in msgs))
             verdict("antigravity is opt-in (enabled = setup record)", real["antigravity"].get("enabled") is _paths.antigravity_on)
+            verdict("codex runs only with the codex CLI (enabled = _paths.codex_on)", real["codex"].get("enabled") is _paths.codex_on)
+            tool0 = _paths.tool
+            try:
+                _paths.tool = lambda n: None
+                off = _paths.codex_on()
+                _paths.tool = lambda n: "x"
+                on = _paths.codex_on()
+            finally:
+                _paths.tool = tool0
+            verdict("codex_on: no codex CLI -> False, found -> True", off is False and on is True)
             # window-reset end: a fake "claude" sampler appends one reading per account; R = the provider reset when the overrides were set, R2 = the next window's (an early reset happened)
             R, R2 = now + 3 * 86400, now + 7 * 86400
             accts, wlog, ws = os.path.join(d, "accounts.json"), os.path.join(d, "wlog.jsonl"), os.path.join(d, "st-window")

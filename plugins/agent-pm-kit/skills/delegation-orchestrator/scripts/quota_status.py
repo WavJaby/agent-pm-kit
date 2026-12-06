@@ -45,8 +45,8 @@ import quota_report as qr
 WEEK_H = q.WINDOW_S["7d"] / 3600
 
 
-def table(used5, used7, ratio, ahead, left_h, early5, cfg=None):
-    """First matching row of SKILL.md §2 -> (name, why). cfg = the skill's effective config (mode.* keys); None reads it."""
+def table(used5, used7, ratio, ahead, left_h, early5, cfg=None, falling=False):
+    """First matching row of SKILL.md §2 -> (name, why). cfg = the skill's effective config (mode.* keys); None reads it. falling = the 7 d rate is negative (a reading went down): keep, said so."""
     c = cfg or _config.effective("delegation-orchestrator")
     sav, spr, ahead_max, reset_h, left_pct, early_max = (c[k] for k in ("mode.savings_ratio", "mode.sprint_ratio", "mode.ahead_max_pts", "mode.sprint_reset_h", "mode.sprint_left_pct", "mode.hold5h_early_h"))
     if (used5 or 0) >= 100 or used7 >= 100:  # the account's real limits, not a tunable
@@ -60,7 +60,7 @@ def table(used5, used7, ratio, ahead, left_h, early5, cfg=None):
     if ahead is not None and ahead <= -ahead_max:  # mirror of the Savings ahead clause; holds without a rate (a week far behind after an early reset)
         return "Sprint", f"ahead {ahead:+.1f} <= -{ahead_max}"
     if ratio is None:
-        return "keep", "no rate yet"
+        return "keep", ("falling: used7 went down, no rate" if falling else "no rate yet")
     if ratio < spr:
         return "Sprint", f"ratio {ratio:.2f} < {spr}"
     if left_h <= reset_h and 100 - used7 >= left_pct:
@@ -80,13 +80,13 @@ def apply_policy(policy, row):
 
 
 def per_hour(fc, now):
-    """rate, need (%/h), ratio and hours to reset of one forecast row; None where not defined. A negative rate (a reading went down) is no rate."""
+    """rate, need (%/h), ratio and hours to reset of one forecast row; None where not defined. A negative rate (a reading went down) keeps its sign; its ratio is None."""
     if not fc:
         return None, None, None, None
     left = (fc["reset"] - now) / 3600 if fc["reset"] else None
     need = (100 - fc["used"]) / max(left, 0.1) if left is not None else None
-    rate = fc["rate"] if fc["rate"] is not None and fc["rate"] >= 0 else None
-    return rate, need, (rate / need if rate is not None and need else None), left
+    rate = fc["rate"]
+    return rate, need, (rate / need if rate is not None and rate >= 0 and need else None), left
 
 
 def account(fc5, fc7, now, policy="pace", cfg=None, reset_at=None, even=False):
@@ -103,7 +103,7 @@ def account(fc5, fc7, now, policy="pace", cfg=None, reset_at=None, even=False):
         policy = "pace"  # used7 back at its even rate: the stop has ended (SKILL.md §2.1)
     early5 = (fc5["reset"] - fc5["out"]) / 3600 if fc5 and qr.meter_state(fc5, now) == "out" and fc5["reset"] else None  # the 5h forecast line's own number; expired / no reset -> none
     used5 = fc5["used"] if fc5 else None
-    row = table(used5, used7, ratio, ahead, left if left is not None else WEEK_H, early5, cfg)
+    row = table(used5, used7, ratio, ahead, left if left is not None else WEEK_H, early5, cfg, falling=rate is not None and rate < 0)
     name, why = apply_policy(policy, row)
     return {"used5": used5, "used7": used7, "linear": linear, "ahead": ahead, "left": left, "need": need, "rate": rate, "ratio": ratio,
             "rate5": rate5, "need5": need5, "ratio5": ratio5, "left5": left5, "early5": early5, "table": row[0], "policy": policy, "mode": name, "why": why}

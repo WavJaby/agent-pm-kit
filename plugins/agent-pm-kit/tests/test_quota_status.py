@@ -196,6 +196,37 @@ class EndRules(unittest.TestCase):
         self.assertFalse(q.window_bound({"policy": "stop"}))
 
 
+class Falling(unittest.TestCase):
+    def test_negative_rate_keeps_sign_no_ratio(self):
+        # used 40, reset in 10 h: need = 60 / 10 = 6.0 %/h; rate -0.5 -> ratio None
+        self.assertEqual(qs.per_hour({"used": 40, "reset": NOW + 36000, "rate": -0.5}, NOW), (-0.5, 6.0, None, 10.0))
+
+    def test_table_labels_falling(self):
+        self.assertEqual(qs.table(10, 40, None, 0.0, 10.0, None, cfg=CFG, falling=True), ("keep", "falling: used7 went down, no rate"))
+        self.assertEqual(qs.table(10, 40, None, 0.0, 10.0, None, cfg=CFG), ("keep", "no rate yet"))
+
+
+class StaleDefault(unittest.TestCase):
+    def test_per_platform(self):
+        # claude samples every 60 s -> max(1 + 2, 5) = 5; codex and antigravity every 300 s -> 5 + 2 = 7
+        self.assertEqual((qs.stale_default("claude"), qs.stale_default("codex"), qs.stale_default("antigravity")), (5.0, 7.0, 7.0))
+
+
+class Series(unittest.TestCase):
+    def test_stop5_no_margin(self):
+        import quota_series
+        self.assertEqual(quota_series.STOP5, 100)
+
+
+class NoLog(unittest.TestCase):
+    def test_stderr_names_log_and_setup_step(self):
+        with tempfile.TemporaryDirectory() as home:
+            r = subprocess.run([sys.executable, "-I", os.path.join(SCRIPTS, "quota_status.py")], capture_output=True, text=True, env=dict(os.environ, HOME=home, USERPROFILE=home))
+        self.assertEqual((r.returncode, r.stdout), (1, ""))
+        self.assertIn("no usage log", r.stderr)
+        self.assertIn("setup SKILL step 7", r.stderr)
+
+
 class Printed(unittest.TestCase):
     """quota_status.py's real output under a temp HOME, read back by hooks/pace.mjs summarize(): the parser and the printer stay in step."""
 

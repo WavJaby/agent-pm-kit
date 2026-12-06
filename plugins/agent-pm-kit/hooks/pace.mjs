@@ -7,7 +7,7 @@
 // Failure policy: any error -> exit 0, logged to hook-errors.log (lib/hook-errors.mjs); never blocks a prompt or a tool.
 // prompt also delivers a recorded migration notice once (lib/migrations.mjs), even without the usage log.
 // Worker wrap-up (wrapUp, `tool` only): a Worker session (role() Worker, not a native subagent) or a native pm-kit role agent (agent_type agent-pm-kit:<role>; other subagents get nothing) measures its own context at most once per pace.check_s
-// (context_usage.py --json, + --agent for a native one: its own transcript) against its worker.caps_k impl cap (forFamily, `native` runtime for a native agent; family from the measured model) and speaks once at worker.wrap_up_pct, once at the cap. Researchers: no cap, silent. No usage log needed.
+// (context_usage.py --json, + --agent for a native one: its own transcript) against its worker.caps_k cap for the brief's Kind (lib/worker-caps.mjs capSub; forFamily, `native` runtime for a native agent; family from the measured model) and speaks once at worker.wrap_up_pct, once at the cap. Researchers and a no-cap Kind (research): silent. No usage log needed.
 // The cap text offers `need <K>K: <reason>` with the id the PM extends (session id; agent id for a native one). A live extension (the report's "extend", set by the PM with context_usage.py --extend K --session <id>) replaces the cap: quiet below K, the cap text from K; a changed extension re-arms the levels.
 // Usage: node pace.mjs prompt|tool < hook-payload.json
 import { execFile } from "node:child_process";
@@ -20,12 +20,13 @@ import { NAME, home, stateRoot, usageLog } from "../lib/paths.mjs";
 import { activeOverrides, activeTemps, configLine, effective, family, forFamily, localWhen, storedKey } from "../lib/config.mjs";
 import { toolArgv } from "../lib/run-tool.mjs";
 import { deliverNotice } from "../lib/migrations.mjs";
+import { KIND_LINE, capSub } from "../lib/worker-caps.mjs";
 
 const PLUGIN_ROOT = fileURLToPath(new URL("..", import.meta.url));
 const SCRIPTS = fileURLToPath(new URL("../skills/delegation-orchestrator/scripts/", import.meta.url));
 const STATE_DIR = join(stateRoot(), "cache", "pace");
 const SKILL = "delegation-orchestrator";
-// pace.check_s (tool-hook throttle) and pace.stale_min (quota_status --stale): config keys, derivations in their docs; read per run (an unreadable user file reads as the shipped values).
+// pace.check_s (tool-hook throttle): config key, derivation in its doc; read per run (an unreadable user file reads as the shipped values). Stale = quota_status's per-platform default (no --stale).
 const TOOL_TIMEOUT_MS = 8_000; // settings timeout is 15 s
 // A window's forecast (w = "5" | "7") runs out before the reset or is used up: quota_status state codes, never its (localisable) text.
 // ! every module const sits above the direct-run block: a const below it is in its TDZ when the entry runs, and the error is logged to hook-errors.log while the hook stays silent.
@@ -77,7 +78,7 @@ export async function pace(p, mode) {
   const now = Date.now() / 1000;
   const cfg = effective(SKILL, now);
   if (mode === "tool" && now - (old.t ?? 0) < cfg["pace.check_s"]) return "";
-  const cur = { t: now, stale_min: cfg["pace.stale_min"], ...(await measure(p, cfg["pace.stale_min"])), ...safeConfigState(now) };
+  const cur = { t: now, ...(await measure(p)), ...safeConfigState(now) };
   mkdirSync(STATE_DIR, { recursive: true });
   const changes = old.t === undefined ? [] : diff(old, cur);
   writeFileSync(file, JSON.stringify(cur));
@@ -89,7 +90,9 @@ export async function pace(p, mode) {
 export async function wrapUp(p) {
   const agent = typeof p.agent_id === "string" && /^[\w-]+$/.test(p.agent_id) ? p.agent_id : "";
   if (p.agent_id !== undefined && !(agent && String(p.agent_type ?? "").startsWith(AGENT_PREFIX))) return ""; // a subagent that is no pm-kit role agent (Explore, ...)
-  if (workerRole(p) === "researcher") return "";
+  const brief = briefOf(p);
+  const sub = brief.role === "researcher" ? null : capSub(brief.kind);
+  if (!sub) return "";
   const sid = /^[0-9a-f-]{36}$/.test(p.session_id ?? "") ? p.session_id : "unknown";
   const file = join(STATE_DIR, `worker-${sid}${agent ? `.${agent}` : ""}.json`);
   const old = readState(file);
@@ -100,16 +103,17 @@ export async function wrapUp(p) {
   const caps = m && forFamily(cfg["worker.caps_k"], family(m.model), agent ? "native" : undefined);
   const ext = m ? m.ext : old.ext ?? null;
   const said = ext === (old.ext ?? null) ? old.said ?? 0 : 0; // a granted, changed or ended extension re-arms the levels
-  const w = m && caps ? wrapNote(m.tokens, caps.impl, cfg["worker.wrap_up_pct"], m.model, said, ext, agent || sid) : { said, text: "" };
+  const w = m && caps ? wrapNote(m.tokens, caps[sub], cfg["worker.wrap_up_pct"], m.model, said, ext, agent || sid, sub) : { said, text: "" };
   mkdirSync(STATE_DIR, { recursive: true });
   writeFileSync(file, JSON.stringify({ t: now, said: w.said, ext }));
   return w.text ? sticky("pace", WORKER, w.text) : "";
 }
 
-/** Brief role of a Worker payload: a native agent's from its agent_type, else the first prompt's `Role:` line, else implementer. */
-function workerRole(p) {
-  if (p.agent_id !== undefined) return String(p.agent_type ?? "").slice(AGENT_PREFIX.length);
-  return ROLE_LINE.exec(firstPrompt(p.transcript_path) ?? "")?.[1] ?? "implementer";
+/** {role, kind} of a Worker payload: a native agent's role from its agent_type, kind null (its payload carries the parent's transcript); else the first prompt's `Role:` (default implementer) and `Kind:` lines. */
+function briefOf(p) {
+  if (p.agent_id !== undefined) return { role: String(p.agent_type ?? "").slice(AGENT_PREFIX.length), kind: null };
+  const text = firstPrompt(p.transcript_path) ?? "";
+  return { role: ROLE_LINE.exec(text)?.[1] ?? "implementer", kind: KIND_LINE.exec(text)?.[1] ?? null };
 }
 
 /** {tokens, model, ext} of the worker's own context (context_usage.py --json; --agent for a native subagent, whose transcript_path is its parent's; ext = its live extension K or null), null when not readable. */
@@ -126,30 +130,29 @@ async function ownContext(p, agent) {
 }
 
 /** Pure: tokens vs cap (thousand tokens; not a number = no cap -> silent) at pct -> {said, text}: the level reached (WRAP at pct of cap, CAP at cap) is said once, only when above `said`.
- * ext = the PM's extension K (null = none): replaces cap and WRAP -> quiet below K, CAP from K. id = what the PM passes to --extend --session. */
-export function wrapNote(tokens, capK, pct, model, said, ext = null, id = "?") {
+ * ext = the PM's extension K (null = none): replaces cap and WRAP -> quiet below K, CAP from K. id = what the PM passes to --extend --session. sub = the worker.caps_k sub-key capK came from. */
+export function wrapNote(tokens, capK, pct, model, said, ext = null, id = "?", sub = "impl") {
   if (typeof capK !== "number") return { said, text: "" };
   const k = Math.round(tokens / 1000);
   const level = ext ? (tokens >= ext * 1000 ? CAP : 0) : tokens >= capK * 1000 ? CAP : tokens >= (capK * 1000 * pct) / 100 ? WRAP : 0;
   if (level <= said) return { said, text: "" };
-  const kinds = "implementation cap; a one-concept or tooling task goes by its own row in the session-start note";
   const atCap = `At the cap (rules section Worker): commit, write the state note (done / next / traps) at the path the brief names, then stop, or hand back \`need <K>K: <reason>\` (K = total context to finish; id ${id}) for the PM to extend or decline; never extend yourself; do not run the definition of done.`;
   const text = level === CAP
-    ? `Context ${k}K reached ${ext ? `the ${ext}K extension the PM granted (${model})` : `your ${capK}K soft cap (${model}, ${kinds})`}. ${atCap}`
-    : `Context ${k}K, past ${pct} % of your ${capK}K soft cap (${model}, ${kinds}): start wrapping up -- finish the current step, start nothing new, head for the report (rules section Worker).`;
+    ? `Context ${k}K reached ${ext ? `the ${ext}K extension the PM granted (${model})` : `your ${capK}K ${sub} soft cap (${model})`}. ${atCap}`
+    : `Context ${k}K, past ${pct} % of your ${capK}K ${sub} soft cap (${model}): start wrapping up -- finish the current step, start nothing new, head for the report (rules section Worker).`;
   return { said: level, text };
 }
 
 /** Both tools at once; their text goes to summarize(). */
-async function measure(p, staleMin) {
+async function measure(p) {
   const args = ["--state", "--cwd", String(p.cwd ?? home())];
   if (p.transcript_path) args.push("--transcript", p.transcript_path); // the cwd moves with the shell; the transcript does not
   else if (/^[0-9a-f-]{36}$/.test(p.session_id ?? "")) args.push("--session", p.session_id);
-  const [ctxText, quotaText] = await Promise.all([run("context_usage.py", args), run("quota_status.py", ["--stale", String(staleMin)])]);
+  const [ctxText, quotaText] = await Promise.all([run("context_usage.py", args), run("quota_status.py", [])]);
   return summarize(ctxText, quotaText);
 }
 
-/** Stdout of one plugin tool; "" when it did not run or timed out. rc 1 is a reading with findings (quota_status --stale), not a failure. */
+/** Stdout of one plugin tool; "" when it did not run or timed out. rc 1 is a reading with findings (quota_status: a stale reading), not a failure. */
 function run(script, args) {
   const [cmd, ...rest] = toolArgv(join(SCRIPTS, script), args);
   return new Promise((resolve) => {
@@ -199,7 +202,7 @@ export function line(s) {
   const items = quietBand(s.band) ? [] : [`ctx ${s.ctx}, band: ${s.band}`];
   for (const [id, x] of Object.entries(s.accts)) {
     const act = QUIET.has(x.mode) ? [] : [ACTIONS[x.mode]?.(x) ?? `apply skill agent-pm-kit:delegation-orchestrator §2 row ${x.mode}`];
-    if (x.stale) act.push(`reading older than ${s.stale_min ?? "pace.stale_min"} min: check the usage-sample task before pacing on it`);
+    if (x.stale) act.push("quota reading STALE: check the usage-sample task before pacing on it");
     if (act.length) items.push(`${who(id, x)} ${x.mode} ${x.use}${fc(x, "5")}${fc(x, "7")}: ${act.join("; ")}`);
   }
   return items.length ? ["pace: action needed", ...items.map((i) => `- ${i}`)].join("\n") : "";
@@ -236,7 +239,7 @@ export function diff(old, cur) {
     if (!o) continue;
     if (o.mode !== x.mode) out.push(`CHANGE ${who(id, x)} mode ${o.mode} -> ${x.mode}: apply skill agent-pm-kit:delegation-orchestrator §2 row ${x.mode} to new workers on this account`);
     if (runsOut(o) !== runsOut(x)) out.push(`CHANGE ${who(id, x)} 7d forecast: ${x.fc7}`);
-    if (!o.stale && x.stale) out.push(`CHANGE ${who(id, x)} quota reading older than ${cur.stale_min} min: check the usage-sample task before pacing on it`);
+    if (!o.stale && x.stale) out.push(`CHANGE ${who(id, x)} quota reading STALE: check the usage-sample task before pacing on it`);
   }
   return out;
 }

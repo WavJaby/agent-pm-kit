@@ -27,6 +27,7 @@ import { hookError } from "../lib/hook-errors.mjs";
 import { acquire, release } from "../lib/lockfile.mjs";
 import { codeCommonDir, DOCS_TABLE, docsPaths, gitdirTarget, migrationMode, projectRoot } from "../lib/paths.mjs";
 import { runTool } from "../lib/run-tool.mjs";
+import { KIND_LINE } from "../lib/worker-caps.mjs"; // the value is checked by route_log, not here
 import { PM, addContext, completions, isDirectRun, readPayload, role, sticky } from "./sticky.mjs";
 
 const LOCK_WAIT_MS = 2000; // a holder keeps the ledger lock for milliseconds; 2 s rides out a slow disk, then the hook gives up waiting
@@ -37,7 +38,6 @@ const ROLE_LINE = new RegExp(`^Role: (${ROLES.join("|")})[ \\t\\r]*$`, "m");
 const TASK_LINE = /^Task:[ \t]*(.*)$/m;
 export const NODES_LINE = /^Nodes:[ \t]*(.*)$/m; // = _project.NODES_LINE; tests/test_parity.py holds them equal
 const NODES_SEP = /[\s,]+/; // = _project.NODES_SEP: spaces and/or commas; a comma is never part of an id
-const KIND_LINE = /^Kind: (?!<)(\S+)[ \t\r]*$/m; // = quota_lib.KIND_LINE_RE (whole line: prose "Kind: of ..." is none); the value is checked by route_log, not here
 const EFFORT_LINE = /^Effort: (\S+)[ \t\r]*$/m; // brief-side effort, used when the call's target.options names none
 
 /** {task, role, nodes} of a brief; role absent -> implementer (rules section Worker), Task/Nodes absent -> null / []. */
