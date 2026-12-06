@@ -16,6 +16,8 @@ Three roles, no rank. The rule files use these names only.
 | How to implement the brief inside its scope | worker |
 | A brief that is unclear, wrong, or needs a rule bent | worker stops and raises it to the PM |
 
+A destructive or hard-to-reverse action: confirm with the manager first, unless a standing approval covers it.
+
 Former names, only in tool and file names (manager 2026-12-04: kept, renaming breaks installed paths and scripts): owner / user = manager; parent / main agent / orchestrator = PM; child / subagent = worker. Documents use the new names, history included.
 
 # Orchestrating workers

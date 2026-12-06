@@ -6,13 +6,15 @@ The skill (skills/setup/SKILL.md) asks the user; this tool only does what a choi
 `backup`: copies <config>/CLAUDE.md + settings.json into <state>/backup/<time>/ with manifest.json (which existed); prints the dir. `restore DIR`: puts them back byte-identical, removes those that did not exist.
 `compare`: JSON row per rule section (core rules/*.md and every module of rules/modules.json, split at headings; module rows carry "module": true): new | same (every line already in the user's CLAUDE.md) | differs (same heading or some lines present; both texts given) | imported (loaded through <config>/rules/agent-pm-kit).
 `apply --choice import|skip [--modules a,b]`: installs the rule set into <state>/rules/ = core rules/*.md + the chosen modules (rules/modules/<name>.md), flat, nothing else; import links <config>/rules/agent-pm-kit -> <state>/rules (junction on Windows, symlink elsewhere); skip links nothing.
-  --modules: one set per person, shared by every platform (setup.json "modules"); omitted -> the recorded set; "" -> none. Module questions come from rules/modules.json {name: {question, example, binds, settings_keys}}.
+  --modules: one set per person, shared by every platform (setup.json "modules"); omitted -> the recorded set (none recorded yet -> every module: the fresh-install default); "" -> none.
+  Module questions come from rules/modules.json {name: {question, example, binds, settings_keys}}. A module is on = rules imported and the set names it; no set recorded yet -> on (module_on = lib/modules.mjs moduleOn).
   The link goes into every dir of this config dir's config-links group (primary + mirrors share CLAUDE.md, not rules/). CLAUDE.md is never written. A rules/agent-pm-kit that is a real dir or a link elsewhere = conflict: JSON {conflicts}, rc 1, nothing changed.
-  A CLAUDE.md still holding the retired @-import block (<!-- agent-pm-kit:begin --> .. end) -> compare and apply refuse until migration 0.1.21_rules_dir moved it. setup.json choice "merge" (per-rule merge, retired) -> compare and apply refuse until the rule-modules migration converted it.
+  A CLAUDE.md still holding the retired @-import block (<!-- agent-pm-kit:begin --> .. end) -> compare and apply refuse until migration 0.1.21_rules_dir moved it. A setup.json from before modules (a choice, no "modules"; or choice "merge", per-rule merge retired) -> compare and apply refuse until migration 0.1.21_rules_modules converted it.
   Records <state>/setup.json {version, rules_sha, choice, rules, modules}; rules_sha covers core + chosen modules + the manifest; skip records rules "declined" (reviewed, not imported: the nudge returns only when the shipped rules change). A second run with the same choice changes no byte.
 `remove`: deletes our rules/agent-pm-kit link in each dir of the group (a real dir or foreign link is listed as kept) and reverts the recorded settings changes.
 `--platform antigravity|codex` (default claude) on backup, compare, apply, remove, settings, drop-old: the same rules for the other platforms; one with no home (~/.gemini; CODEX_HOME, ~/.codex, ~/.codex-*) -> {"present": false}, nothing written.
-  Antigravity: apply writes ~/.gemini/config/rules/agent-pm-kit-<rule>.md per installed rule file (`trigger: always_on` + `@[<rule>](<absolute path of <state>/rules/<rule>.md>)`, inlined at load).
+  Antigravity: apply writes ~/.gemini/config/rules/agent-pm-kit-<rule>.md per installed rule file (`trigger: always_on` + `@[<rule>](<absolute path of <state>/rules/<rule>.md>)`, inlined at load);
+  a state path holding ")" or a line break is refused (agy's include pattern ends the path at the first ")"; spaces and "(" pass).
   Codex: apply generates <home>/AGENTS.override.md whole = AGENTS.md + the installed rule texts (Codex reads it instead of AGENTS.md); AGENTS.md is never written; setup.json keeps its sha (compare: agents_md_changed).
   settings --platform codex: <home>/rules/agent-pm-kit.rules = prefix_rule(decision="forbidden") per snippets permissions.deny entry, checked with `codex execpolicy check` when codex is on PATH.
   compare lists `older_pm_kit` sections of the user's files (match same | differs); apply refuses while a `same` one is loaded; drop-old removes them (+ --sections named differs ones) on the user's yes.
@@ -22,6 +24,7 @@ The skill (skills/setup/SKILL.md) asks the user; this tool only does what a choi
 so quota_sample runs the official agy `/usage` (0 tokens) every 300 s; rc 1 when agy is not found. no -> records false: the sampler stays off.
 `settings [--keys k,..] [--take path,..]`: merges settings/snippets.json into <config>/settings.json: objects recurse, arrays append missing items, absent scalars are set,
 a different scalar is a conflict, listed and kept unless its dotted path is in --take. File rewritten only when its object changed. Each change is recorded in setup.json "settings" per config dir;
+  a key a rule module owns (its settings_keys, e.g. attribution <- commits) is merged only while that module is on; off -> listed in "skipped" and what setup wrote there earlier reverted where unchanged (as remove does);
 `remove` undoes each whose value is still the one setup wrote (others listed as kept) and deletes a settings.json it created that ends empty.
 `links plan|apply [--primary DIR] [--share LIST]`: one setup for several Claude config dirs (lib/account.mjs candidates). Default share: CLAUDE.md + settings.json (hard links), plugins, skills, agents, commands (junctions); projects only when listed. Never credentials or .claude.json.
   plan: per mirror dir and item: new | identical | differs (both texts) | empty-dir | linked | real-dir | primary-lacks | absent | foreign-link | type-mismatch. A mirror on another volume, or with a blocking link, is excluded (manifest lists are shared by all mirrors).
@@ -47,6 +50,7 @@ SNIPPETS = os.path.join(PLUGIN_ROOT, "settings", "snippets.json")
 BEGIN, END = f"<!-- {NAME}:begin -->", f"<!-- {NAME}:end -->"  # retired @-import block: only detected (refusal) and removed (migration 0.1.21_rules_dir)
 RULES_LINK = ("rules", NAME)  # <config>/rules/agent-pm-kit: Claude Code loads every <config>/rules/**/*.md unconditionally, through a junction too (probe on 2.1.334); rule files carry no paths: frontmatter (buggy at user level)
 MIGRATION = "0.1.21_rules_dir"
+MODULES_MIGRATION = "0.1.21_rules_modules"
 TARGETS = ("CLAUDE.md", "settings.json")
 PREREQS = ("node", "uv", "claude", "git")
 NT = os.name == "nt"
@@ -344,10 +348,17 @@ def read_text(path):
     return "" if data is None else data.decode("utf-8-sig").replace("\r\n", "\n")
 
 
-def refuse_merge():
-    """Per-rule merge is retired (core is all or nothing; preferences are modules): a record still holding choice merge is converted by the rule-modules migration, which needs that record."""
-    if setup_record().get("choice") == "merge":
-        raise SystemExit(f"{NAME}: {os.path.join(state_root(), 'setup.json')} records choice merge (per-rule merge, retired): the rule-modules migration converts it "
+def pre_modules(rec):
+    """A record from before rule modules: a rules choice without "modules", or choice merge (per-rule merge, retired). Migration 0.1.21_rules_modules converts it and reads it to do so."""
+    return "choice" in rec and (rec["choice"] == "merge" or "modules" not in rec)
+
+
+def refuse_unmigrated():
+    """compare and apply never read a pre-module record: its module set would be guessed (one path: the migration)."""
+    rec = setup_record()
+    if pre_modules(rec):
+        what = "choice merge (per-rule merge, retired)" if rec["choice"] == "merge" else f"choice {rec['choice']} and no module set (an older setup)"
+        raise SystemExit(f"{NAME}: {os.path.join(state_root(), 'setup.json')} records {what}: migration {MODULES_MIGRATION} converts it "
                          f"(tools/migrate.py list); compare and apply refuse until it has run")
 
 
@@ -358,7 +369,7 @@ def all_sources():
 
 def compare(cfg):
     refuse_legacy([cfg])
-    refuse_merge()
+    refuse_unmigrated()
     own = read_text(os.path.join(cfg, "CLAUDE.md"))
     imported = set(linked_rules(cfg))
     own_lines = {norm(x) for x in own.split("\n") if norm(x)}
@@ -533,14 +544,23 @@ def copy_rules(modules):
 
 
 def recorded_modules():
-    """-> the module set setup.json records (one per person, every platform), known to this version's manifest; [] before the first choice."""
-    m = manifest()
-    return [n for n in m if n in (setup_record().get("modules") or [])]
+    """-> the module set setup.json records (one per person, every platform), known to this version's manifest; none recorded yet -> every module (the fresh-install default)."""
+    m, rec = manifest(), setup_record()
+    return [n for n in m if "modules" not in rec or n in (rec.get("modules") or [])]
+
+
+def module_on(name, rec=None):
+    """Module choice recorded -> on iff rules imported and the set holds name (declined rules: all off); none recorded (no setup yet, an older record) -> on.
+    lib/modules.mjs moduleOn decides the same for the hooks (tests/test_parity.py)."""
+    rec = setup_record() if rec is None else rec
+    if not isinstance(rec, dict) or "modules" not in rec:
+        return True
+    return rec.get("choice") == "import" and isinstance(rec["modules"], list) and name in rec["modules"]
 
 
 def apply(cfg, choice, modules=None):
     """import | skip; modules None = the recorded set. The set is recorded with either choice: skip on Claude still sets what the other platforms install."""
-    refuse_merge()
+    refuse_unmigrated()
     mods = recorded_modules() if modules is None else pick_modules(modules)
     dirs = link_group(cfg)
     refuse_legacy(dirs)
@@ -582,6 +602,17 @@ def agy_text(rule):
     Absolute path: the only form a live agy run was shown to load (`~/` rests on docs alone). Forward slashes: a backslash is a markdown escape inside the link."""
     path = os.path.abspath(os.path.join(installed_dir(), f"{rule}.md")).replace(os.sep, "/")
     return f"---\ntrigger: always_on\n---\n\n@[{rule}]({path})\n".encode()
+
+
+AGY_INCLUDE = re.compile(r"@\[([^\]]*)\]\(([^)]+)\)")  # agy's own include pattern (a string in agy.exe, 2026-12): the path ends at the first ")"
+
+
+def refuse_agy_path():
+    """A state path agy cannot carry in @[label](path): ")" ends it early, a line break leaves the line. Spaces and "(" pass the pattern."""
+    p = os.path.abspath(installed_dir())
+    if any(c in p for c in ")\r\n"):
+        raise SystemExit(f"{NAME}: {p} holds \")\" or a line break: Antigravity's include @[label](path) would end the path there and load nothing; "
+                         "answer skip for Antigravity (the import needs a home path without \")\")")
 
 
 def codex_homes():
@@ -787,7 +818,7 @@ def platform_apply(plat, choice):
     Conflicts -> {conflicts}, nothing changed. Refuses while a file the platform loads holds older pm-kit text (refuse_older). Absent platform -> {present: false}."""
     if not platform_compare(plat)["present"]:
         return {"present": False}
-    refuse_merge()
+    refuse_unmigrated()
     mods = recorded_modules()
     rules = installed_names(mods) if choice == "import" else None
     if rules is not None:
@@ -798,6 +829,7 @@ def platform_apply(plat, choice):
         if rules is None:
             save_platform(plat, {**head, "files": rec.get("files") or {}})
             return {"written": [], **head}
+        refuse_agy_path()
         recorded = set((rec.get("files") or {}).values())
         big = [f"{r}.md ({os.path.getsize(source_file(r))} B)" for r in rules if os.path.getsize(source_file(r)) > AGY_MAX]
         if big:
@@ -965,14 +997,23 @@ def dump_settings(path, obj):
     return write_if_changed(path, (json.dumps(obj, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
 
 
+def module_keys():
+    """-> {snippet key: module} for every settings key a rule module owns (manifest settings_keys)."""
+    return {k: n for n, e in manifest().items() for k in e["settings_keys"]}
+
+
 def settings(cfg, keys, take):
+    """Merges the snippets (keys: a subset). A key whose module is off: not merged, listed in "skipped", setup's earlier change there reverted where unchanged ("off_reverted")."""
     with open(SNIPPETS, encoding="utf-8") as f:
         snip = json.load(f)
     if keys:
         missing = [k for k in keys if k not in snip]
         if missing:
             raise SystemExit(f"no snippet for: {', '.join(missing)}; have: {', '.join(snip)}")
-        snip = {k: snip[k] for k in keys}
+    owned = module_keys()
+    off = [k for k in (keys or snip) if k in owned and not module_on(owned[k])]
+    snip = {k: snip[k] for k in (keys or snip) if k not in off}
+    undone = revert_settings(cfg, only=set(off)) if off else None
     path = os.path.join(cfg, "settings.json")
     existed = read_bytes(path) is not None
     cur = read_settings(path)
@@ -986,6 +1027,9 @@ def settings(cfg, keys, take):
         mine = rec.setdefault("settings", {}).setdefault(canon(cfg), {"created": not existed, "ops": []})
         mine["ops"] += ops
         write_record(rec)
+    if off:
+        report["skipped"] = [{"key": k, "module": owned[k]} for k in off]
+        report["off_reverted"] = undone
     return report
 
 
@@ -996,12 +1040,19 @@ def _at(obj, keys):
     return (obj, keys[-1]) if isinstance(obj, dict) else (None, None)
 
 
-def revert_settings(cfg):
+def revert_settings(cfg, only=None):
     """Undoes the settings ops setup recorded for cfg, newest first, each only where the value is still the one setup wrote; a settings.json setup created and left empty is removed.
-    -> {reverted: [dotted], kept: [dotted, changed since]}."""
+    only: top-level keys whose ops go (the rest stay recorded); None = every op. -> {reverted: [dotted], kept: [dotted, changed since]}."""
     rec = setup_record()
     mine = rec.get("settings", {}).pop(canon(cfg), None)
     out = {"reverted": [], "kept": []}
+    if mine and only is not None:
+        rest = [op for op in mine["ops"] if op["path"][0] not in only]
+        if len(rest) == len(mine["ops"]):
+            return out
+        if rest:
+            rec["settings"][canon(cfg)] = {**mine, "ops": rest}
+        mine = {**mine, "ops": [op for op in mine["ops"] if op["path"][0] in only]}
     if not mine:
         return out
     path = os.path.join(cfg, "settings.json")
@@ -1638,7 +1689,7 @@ def platforms_selftest(ok, run):
     st = f".{NAME}"
     no_state = lambda t: {k: v for k, v in t.items() if not k.startswith(st)}
     git_txt = read_text(os.path.join(RULES_DIR, "git.md"))
-    allr = sorted(os.path.splitext(os.path.basename(f))[0] for f in rule_files())
+    allr = sorted(core_names() + list(manifest()))  # no set recorded in these homes: core + every module (the default)
     # ---- Antigravity
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as h:
         before = tree_snapshot(h)
@@ -1675,7 +1726,7 @@ def platforms_selftest(ok, run):
         r = run(h, "apply", "--platform", "antigravity", "--choice", "import", "--modules", "", rc=1)  # the set is chosen once, by the Claude apply
         ok("takes no --modules" in str(r) and no_state(tree_snapshot(h)) == no_state(t2), f"agy --modules: not refused {r!r:.200}")
         # failure on the 4th write: the 3 written before go again, the two left stay
-        bad = os.path.join(rd, "agent-pm-kit-reporting.md")
+        bad = os.path.join(rd, "agent-pm-kit-execution.md")
         r = run(h, "apply", "--platform", "antigravity", "--choice", "import", "--fail-write", bad, rc=1)
         ok("put back" in str(r) and sorted(os.listdir(rd)) == ["agent-pm-kit-git.md", "agent-pm-kit-worker.md"], f"agy failure: not restored {sorted(os.listdir(rd))}")
         # conflict: the user's own file under our name; never replaced, kept by remove
@@ -1721,7 +1772,7 @@ def platforms_selftest(ok, run):
         # import: override = header + AGENTS.md + every rule; AGENTS.md untouched
         a = run(h, "apply", "--platform", "codex", "--choice", "import")
         ovr = read_text(os.path.join(cx, "AGENTS.override.md"))
-        ok(a.get("written") == [os.path.join(cx, "AGENTS.override.md")] and ovr.startswith(head + "\n\n# Mine\n\nKeep me.\n\n# Decision gate\n") and ovr.endswith(read_text(os.path.join(RULES_DIR, "writing.md")))
+        ok(a.get("written") == [os.path.join(cx, "AGENTS.override.md")] and ovr.startswith(head + "\n\n# Mine\n\nKeep me.\n\n# Decision gate\n") and ovr.endswith(read_text(source_file(list(manifest())[-1])))
            and git_txt in ovr, f"codex import: override {ovr[:200]!r}")
         ok(read_bytes(agents) == b"\xef\xbb\xbf# Mine\r\n\r\nKeep me.\r\n", "codex import: AGENTS.md written")
         t1 = tree_snapshot(h)
@@ -1820,8 +1871,16 @@ def modules_selftest(ok, run):
         before = tree_snapshot(h)
         for args in (("compare",), ("apply", "--choice", "import"), ("compare", "--platform", "codex"), ("apply", "--platform", "antigravity", "--choice", "import")):
             r = run(h, *args, *fm, rc=1)
-            ok("records choice merge" in str(r) and "rule-modules migration" in str(r), f"merge record: {args} not refused {r!r:.200}")
+            ok("records choice merge" in str(r) and MODULES_MIGRATION in str(r), f"merge record: {args} not refused {r!r:.200}")
         ok(tree_snapshot(h) == before, "merge record: a refusal wrote something")
+        # a record from before modules (a choice, no set): refused the same way; its set is the migration's to decide, never guessed
+        old = {k: v for k, v in rec.items() if k != "modules"}
+        write_bytes(os.path.join(h, st, "setup.json"), json.dumps(old).encode())
+        before = tree_snapshot(h)
+        for args in (("compare",), ("apply", "--choice", "skip", "--modules", ""), ("apply", "--platform", "codex", "--choice", "import")):
+            r = run(h, *args, *fm, rc=1)
+            ok("no module set (an older setup)" in str(r) and MODULES_MIGRATION in str(r), f"pre-module record: {args} not refused {r!r:.200}")
+        ok(tree_snapshot(h) == before, "pre-module record: a refusal wrote something")
     # a broken manifest: refused before anything is read or written
     bad = {
         "a core rule has this name": ({"git": entry}, ["git"]),
@@ -1885,13 +1944,14 @@ def selftest():
         return {t: os.stat(os.path.join(cfg, t)).st_mtime_ns for t in TARGETS if os.path.exists(os.path.join(cfg, t))}
 
     git_rule = read_text(os.path.join(RULES_DIR, "git.md"))
-    allr = [os.path.splitext(os.path.basename(f))[0] for f in rule_files()]
+    allr = core_names() + list(manifest())  # fresh homes: no set recorded -> every module (the default)
+    all_md = sorted(f"{n}.md" for n in allr)
     fixtures = {
         "none": {},
         # CRLF + BOM + own text: restore must give these bytes back, the block must keep the file's line ends
         "same": {"CLAUDE.md": b"\xef\xbb\xbf# Mine\r\n\r\nKeep this.\r\n\r\n" + git_rule.replace("\n", "\r\n").encode(),
                  "settings.json": b'{\n  "permissions": {"deny": ["Bash(rm -rf /)"]}, "model": "x"\n}\n'},
-        "contradicts": {"CLAUDE.md": b"# Git\n\n- Always add a Co-authored-by trailer naming the agent.\n",
+        "contradicts": {"CLAUDE.md": b"# Commits\n\n- Always add a Co-authored-by trailer naming the agent.\n",
                         "settings.json": b'{"attribution": {"commit": "Co-authored-by: bot", "pr": ""}}'},
         "legacy": {"CLAUDE.md": f"# Mine\n\n{BEGIN}\n@~/.{NAME}/rules/roles.md\n{END}\n".encode()},
     }
@@ -1919,15 +1979,15 @@ def selftest():
                 ok(st[("git", "Git")] == "same", f"same: git status {st[('git', 'Git')]}")
                 ok(st[("roles", "Roles")] == "new", f"same: roles status {st[('roles', 'Roles')]}")
             if label == "contradicts":
-                row = next(r for r in cmp if (r["rule"], r["section"]) == ("git", "Git"))
-                ok(row["status"] == "differs" and "Co-authored-by trailer naming" in row["user_text"] and "Never add" in row["rule_text"], f"contradicts: {row}")
+                row = next(r for r in cmp if (r["rule"], r["section"]) == ("commits", "Commits"))
+                ok(row["status"] == "differs" and row.get("module") is True and "Co-authored-by trailer naming" in row["user_text"] and "Never add" in row["rule_text"], f"contradicts: {row}")
             a1 = run(home, "apply", "--choice", "import")
             ok(a1["rules"] == allr and len(a1["rules_sha"]) == 64 and a1["linked"] == [rules_link(cfg)], f"{label}: apply {a1}")
             link = rules_link(cfg)
             ok(is_link(link) and link_target(link) == _key(os.path.join(home, "." + NAME, "rules")), f"{label}: link {link_target(link)!r}")
             if NT:  # junction, not a symlink: no admin right needed
                 ok(not os.path.islink(link) and bool(os.lstat(link).st_file_attributes & REPARSE), f"{label}: not a junction")
-            ok(sorted(os.listdir(link)) == sorted(os.path.basename(f) for f in rule_files()), f"{label}: rule files through the link {os.listdir(link)}")
+            ok(sorted(os.listdir(link)) == all_md, f"{label}: rule files through the link {os.listdir(link)}")
             ok(snapshot(home)["CLAUDE.md"] == orig["CLAUDE.md"], f"{label}: apply wrote CLAUDE.md")
             ok({r["status"] for r in run(home, "compare")} == {"imported"}, f"{label}: compare after import does not read the link")
             s1 = run(home, "settings")
@@ -1949,16 +2009,16 @@ def selftest():
             tree2 = tree_snapshot(home)
             sk = run(home, "apply", "--choice", "skip")
             no_rec = lambda t: {k: v for k, v in t.items() if k != f".{NAME}/setup.json"}
-            ok(no_rec(tree_snapshot(home)) == no_rec(tree2) and sk["choice"] == "skip" and sk["modules"] == [], f"{label}: skip changed the link or CLAUDE.md")
+            ok(no_rec(tree_snapshot(home)) == no_rec(tree2) and sk["choice"] == "skip" and sk["modules"] == list(manifest()), f"{label}: skip changed the link or CLAUDE.md")
             run(home, "apply", "--choice", "merge", rc=2)
-            ok(sorted(os.listdir(os.path.join(home, "." + NAME, "rules"))) == sorted(os.path.basename(f) for f in rule_files()), f"{label}: rules copy")
+            ok(sorted(os.listdir(os.path.join(home, "." + NAME, "rules"))) == all_md, f"{label}: rules copy")
             # restore: byte-identical, absent files removed
             res = run(home, "restore", bdir)
             ok(snapshot(home) == orig, f"{label}: restore not byte-identical: {res}")
             run(home, "apply", "--choice", "import")
             rm0 = run(home, "remove")
             ok(rm0["rules_link"] == {"removed": [link], "kept": []} and not os.path.lexists(link) and snapshot(home)["CLAUDE.md"] == orig["CLAUDE.md"], f"{label}: remove {rm0['rules_link']}")
-            ok(sorted(os.listdir(os.path.join(home, "." + NAME, "rules"))) == sorted(os.path.basename(f) for f in rule_files()), f"{label}: remove went through the link into the rules copy")
+            ok(sorted(os.listdir(os.path.join(home, "." + NAME, "rules"))) == all_md, f"{label}: remove went through the link into the rules copy")
             # remove also reverts the settings step: every recorded change whose value is still setup's; a file setup created goes again
             run(home, "settings")
             if label == "none":
@@ -1973,12 +2033,44 @@ def selftest():
                 ok((after is None if orig["settings.json"] is None else json.loads(after) == json.loads(orig["settings.json"])) and rm["reverted"] and not rm["kept"], f"{label}: settings revert {rm} -> {after!r}")
             ok("settings" not in read_json(os.path.join(home, "." + NAME, "setup.json")), f"{label}: settings record left after remove")
             ok(run(home, "remove")["settings"] == {"reverted": [], "kept": []}, f"{label}: second remove did something")
+    # a snippet key a module owns (attribution <- commits) follows the module: off -> skipped, setup's own earlier value reverted, the user's kept, other keys untouched
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as home:
+        sj = os.path.join(home, ".claude", "settings.json")
+        os.makedirs(os.path.dirname(sj))
+        run(home, "apply", "--choice", "import", "--modules", "language")
+        s = run(home, "settings")
+        ok(s["skipped"] == [{"key": "attribution", "module": "commits"}] and "attribution" not in read_json(sj) and "permissions" in read_json(sj), f"settings commits off: {s}")
+        run(home, "apply", "--choice", "import", "--modules", "language,commits")
+        s = run(home, "settings")
+        ok("skipped" not in s and read_json(sj)["attribution"] == {"commit": "", "pr": ""}, f"settings commits on: {s}")
+        run(home, "apply", "--choice", "import", "--modules", "language")
+        s = run(home, "settings", "--keys", "attribution")
+        ok(s["skipped"] == [{"key": "attribution", "module": "commits"}] and s["off_reverted"]["reverted"] == ["attribution"] and "attribution" not in read_json(sj), f"settings commits off again: {s}")
+        ops = read_json(os.path.join(home, "." + NAME, "setup.json"))["settings"][canon(os.path.join(home, ".claude"))]["ops"]
+        ok({op["path"][0] for op in ops} == {"permissions", "statusLine"}, f"settings: the other keys' records lost {ops}")
+        ok(run(home, "settings")["off_reverted"] == {"reverted": [], "kept": []}, "settings: a second run reverted again")
+        run(home, "apply", "--choice", "skip", "--modules", "commits")  # rules declined: every module off, its key too
+        ok(run(home, "settings")["skipped"] == [{"key": "attribution", "module": "commits"}], "settings: commits chosen but rules declined still merged attribution")
+    # Antigravity body: a home path with spaces and "(" -> the absolute path whole, as agy's include pattern captures it; ")" -> refused, nothing written
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        h = os.path.join(tmp, "Jo Doe (work")
+        os.makedirs(os.path.join(h, ".gemini"))
+        run(h, "apply", "--platform", "antigravity", "--choice", "import")
+        body = read_text(os.path.join(h, ".gemini", "config", "rules", "agent-pm-kit-git.md"))
+        want = os.path.join(h, "." + NAME, "rules", "git.md").replace("\\", "/")
+        m = AGY_INCLUDE.search(body)
+        ok(m is not None and m.group(2) == want and os.path.isfile(m.group(2)), f"agy spaced path: {body!r}")
+        h2 = os.path.join(tmp, "Jo Doe (work)")
+        os.makedirs(os.path.join(h2, ".gemini"))
+        before = tree_snapshot(h2)
+        r = run(h2, "apply", "--platform", "antigravity", "--choice", "import", rc=1)
+        ok("would end the path there" in str(r) and tree_snapshot(h2) == before, f"agy ')' path: not refused {r!r:.200}")
     # setup.json carries the sha bootstrap.mjs compares
     with tempfile.TemporaryDirectory() as home:
         os.makedirs(os.path.join(home, ".claude"))
         run(home, "apply", "--choice", "skip")
         rec = read_json(os.path.join(home, "." + NAME, "setup.json"))
-        ok(rec == {"version": plugin_version(), "rules_sha": spec_sha(RULES_DIR, []), "choice": "skip", "rules": "declined", "modules": []}, f"setup.json {rec}")
+        ok(rec == {"version": plugin_version(), "rules_sha": spec_sha(RULES_DIR, list(manifest())), "choice": "skip", "rules": "declined", "modules": list(manifest())}, f"setup.json {rec}")
         ok(run(home, "t3", "no") == {"t3": False} and read_json(os.path.join(home, "." + NAME, "setup.json"))["rules"] == "declined", "t3 no: record")
         run(home, "apply", "--choice", "skip")
         ok(read_json(os.path.join(home, "." + NAME, "setup.json")).get("t3") is False, "apply dropped the t3 answer")
@@ -2115,7 +2207,7 @@ def platform_main(a, split):
     if a.mode == "backup":
         print(backup_files(platform_targets(plat)))
     elif a.mode == "compare":
-        refuse_merge()
+        refuse_unmigrated()
         emit(platform_compare(plat))
     elif a.mode == "apply":
         if not a.choice:

@@ -80,6 +80,23 @@ test("lang-check: a Worker's Chinese report blocks with the English rule; an Eng
   assert.equal(worker("Report: the hook suite passes on this host, nine tests, no skips.").out, "");
 }));
 
+// rule module `language` (English for workers) recorded off: its Worker side and its sentences go; the PM's reply_language side stays (the option, not the module)
+const LANGUAGE_OFF = { choice: "import", rules: ["roles"], modules: ["commits"] };
+
+test("lang-check: module language off -> a Worker's Chinese report passes; the PM check still blocks", () => withHome(({ home, run, write }) => {
+  write(".agent-pm-kit/setup.json", LANGUAGE_OFF);
+  assert.equal(run(hook("lang-check.mjs"), [], { input: stopPayload(home, { agent_id: "a1", last_assistant_message: ZH_CLOSING }), extraEnv: ZH }).out, "");
+  assert.equal(JSON.parse(run(hook("lang-check.mjs"), [], { input: stopPayload(home, { last_assistant_message: EN_CLOSING }), extraEnv: ZH }).out).decision, "block");
+}));
+
+test("language-note: the workers-stay-English sentence only while module language is on", () => withHome(({ home, run, write }) => {
+  const note = () => JSON.parse(run(hook("language-note.mjs"), [], { input: startPayload(home), extraEnv: ZH }).out).hookSpecificOutput.additionalContext;
+  assert.match(note(), /Briefs and messages to workers stay English\./); // no setup yet: the default, on
+  write(".agent-pm-kit/setup.json", LANGUAGE_OFF);
+  assert.doesNotMatch(note(), /workers stay English/);
+  assert.match(note(), /Write the closing message of every turn in zh-TW\. Text between tool calls is not checked\.$/);
+}));
+
 test("lang-check: without last_assistant_message the transcript's last assistant text is judged", () => withHome(({ home, state, run, write }) => {
   write("t.jsonl", [
     { type: "assistant", message: { content: [{ type: "text", text: "這是較早的中文訊息，用來確認只看最後一則。" }] } },

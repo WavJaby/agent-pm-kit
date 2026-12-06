@@ -63,6 +63,15 @@ test("session-note: PM by default, Worker for a subagent or a brief, English hea
   assert.doesNotMatch(pm + ctx(startPayload(home, "startup", { agent_id: "a1" })), /[　-鿿]/);
 }));
 
+test("session-note: a Worker is told to report in English only while rule module language is on", () => withHome(({ home, run, write }) => {
+  const worker = () => JSON.parse(run(hook("session-note.mjs"), [], { input: startPayload(home, "startup", { agent_id: "a1" }) }).out).hookSpecificOutput.additionalContext;
+  assert.match(worker(), /Report to the PM in English\./); // no setup yet: the default, on
+  write(".agent-pm-kit/setup.json", { choice: "import", rules: ["roles", "language"], modules: ["language"] });
+  assert.match(worker(), /Report to the PM in English\./);
+  write(".agent-pm-kit/setup.json", { choice: "import", rules: ["roles"], modules: [] });
+  assert.doesNotMatch(worker(), /in English/);
+}));
+
 test("isBrief: only the kit's dispatch shapes (T3 wrapper sentence, exact Role: line) mark a Worker; a person's 'Act as the ...' / 'Role:' prose stays PM (#1)", () => withHome(({ home, run, write }) => {
   for (const t of ["Act as the implementer sub-agent for this task.\n\nRole: implementer\nTask: x", "Act as the test sub-agent for this task.\r\n\r\nsay hi", "Role: reviewer\nTask: x", "  Role: tester", "Role: designer \r\nTask: y"])
     assert.equal(isBrief(t), true, t);
@@ -132,16 +141,16 @@ test("bootstrap: setup nudge once per version for the PM, silent once setup reco
   assert.equal(ctx(startPayload(home)), ""); // once per version
   assert.equal(fs.readFileSync(path.join(state, "setup-nudged"), "utf8"), version);
   // setup recorded other rules (an older version's) -> the next version nudges with the changed wording
-  write(`.${NAME}/setup.json`, { version: "0.0.1", rules_sha: "0".repeat(64), choice: "import", rules: [] });
+  write(`.${NAME}/setup.json`, { version: "0.0.1", rules_sha: "0".repeat(64), choice: "import", rules: [], modules: [] }); // a record with a module set: no rules-modules migration pending
   fs.writeFileSync(path.join(state, "setup-nudged"), "0.0.1");
   assert.match(ctx(startPayload(home)), /rules shipped by agent-pm-kit changed in version [^ ]+\.(?! since)/);
   // reviewed and declined (setup skip) with older rules -> nudged again, naming the decline
-  write(`.${NAME}/setup.json`, { version: "0.0.1", rules_sha: "0".repeat(64), choice: "skip", rules: "declined" });
+  write(`.${NAME}/setup.json`, { version: "0.0.1", rules_sha: "0".repeat(64), choice: "skip", rules: "declined", modules: [] });
   fs.writeFileSync(path.join(state, "setup-nudged"), "0.0.1");
   assert.match(ctx(startPayload(home)), /changed in version .* since the Manager reviewed and declined them/);
   // setup recorded exactly these rules: silent even for a version never nudged
   const sha = spawnSync(process.execPath, ["--input-type=module", "-e", `import { rulesSha } from ${JSON.stringify(new URL("../lib/rules.mjs", import.meta.url).href)}; console.log(rulesSha(${JSON.stringify(PLUGIN)}));`], { encoding: "utf8" }).stdout.trim();
-  write(`.${NAME}/setup.json`, { version, rules_sha: sha, choice: "skip", rules: "declined" });
+  write(`.${NAME}/setup.json`, { version, rules_sha: sha, choice: "skip", rules: "declined", modules: [] });
   fs.rmSync(path.join(state, "setup-nudged"));
   assert.equal(ctx(startPayload(home)), "");
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(state, "probe.json"), "utf8")), { reply_language_env: "absent" });

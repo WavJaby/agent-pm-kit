@@ -1060,6 +1060,140 @@ class RulesDir(unittest.TestCase):
         self.assertNotIn(RULES_ID, [m["id"] for m in self.mig("list")[1]])
 
 
+MODS_ID = "0.1.21_rules_modules"
+ALL_MODS = ["language", "reply-shape", "source-tags", "writing", "line-breaks", "commits", "efficiency"]  # rules/modules.json, manifest order (literal: the expectation, not a read of the code under test)
+CORE = ["decision-gate", "execution", "git", "roles", "worker"]
+OLD_SET = CORE + ["reporting", "writing"]  # the rule files of 0.1.20 and earlier
+
+
+class RulesModules(unittest.TestCase):
+    """The shipped 0.1.21_rules_modules through the real migrate.py on a temp HOME: a pre-module setup.json -> its module set (import all, skip none, merge by picked file),
+    <state>/rules = core + the set; rules_sha kept; a failure changes nothing."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.home = os.path.join(self.tmp, "home")
+        self.proj = os.path.join(self.tmp, "proj")
+        self.state = os.path.join(self.home, ".agent-pm-kit")
+        self.rules = os.path.join(self.state, "rules")
+        for d in (os.path.join(self.home, ".claude"), self.proj, self.rules):
+            os.makedirs(d)
+        for n in OLD_SET:  # what an older setup copied there
+            with open(os.path.join(self.rules, f"{n}.md"), "w", encoding="utf-8") as f:
+                f.write(f"# old {n}\n")
+        self.env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CONFIG_DIR"}
+        self.env.update(HOME=self.home, USERPROFILE=self.home)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def mig(self, *args):
+        r = subprocess.run([sys.executable, "-I", TOOL, *args, "--project", self.proj], capture_output=True, text=True, env=self.env)
+        return r.returncode, json.loads(r.stdout)
+
+    def record(self, rec=None):
+        p = os.path.join(self.state, "setup.json")
+        if rec is not None:
+            with open(p, "w", encoding="utf-8") as f:
+                json.dump(rec, f)
+        with open(p, encoding="utf-8") as f:
+            return json.load(f)
+
+    def tree(self):
+        out = {}
+        for d, _, files in os.walk(self.home):
+            if os.path.relpath(d, self.home).startswith(os.path.join(".agent-pm-kit", "backup")):
+                continue
+            for n in files:
+                with open(os.path.join(d, n), "rb") as f:
+                    out[os.path.relpath(os.path.join(d, n), self.home)] = f.read()
+        return out
+
+    def files(self):
+        return sorted(n[:-3] for n in os.listdir(self.rules))
+
+    def test_import_gets_every_module_plan_first_writes_nothing(self):
+        self.record({"version": "0.1.11", "rules_sha": "x" * 64, "choice": "import", "rules": OLD_SET, "t3": True})
+        before = self.tree()
+        self.assertIn(MODS_ID, [m["id"] for m in self.mig("list")[1]])
+        text = "\n".join(self.mig("plan", MODS_ID)[1][0]["lines"])
+        self.assertIn(f"choice import (rules {OLD_SET}) -> choice import, modules [{', '.join(ALL_MODS)}]", text)
+        self.assertIn("removes reporting.md (backed up first)", text)
+        self.assertEqual(self.tree(), before)
+        self.assertEqual(self.mig("apply", MODS_ID), (0, {"applied": [MODS_ID]}))
+        rec = self.record()
+        self.assertEqual(rec, {"version": "0.1.11", "rules_sha": "x" * 64, "choice": "import", "rules": CORE + ALL_MODS, "modules": ALL_MODS, "t3": True})
+        self.assertEqual(self.files(), sorted(CORE + ALL_MODS))
+        with open(os.path.join(self.rules, "commits.md"), "rb") as a, open(os.path.join(PLUGIN, "rules", "modules", "commits.md"), "rb") as b:
+            self.assertEqual(a.read(), b.read())
+        self.assertNotIn(MODS_ID, [m["id"] for m in self.mig("list")[1]])
+        self.assertEqual(self.mig("apply", MODS_ID), (0, {"applied": []}))
+        # the backup holds the retired file; setup compare no longer refuses
+        backups = [os.path.join(self.state, "backup", d) for d in os.listdir(os.path.join(self.state, "backup"))]
+        saved = {n for d in backups for n in os.listdir(d)}
+        self.assertTrue(any(n.endswith("-reporting.md") for n in saved), saved)
+        r = subprocess.run([sys.executable, "-I", os.path.join(PLUGIN, "tools", "setup.py"), "compare"], capture_output=True, text=True, env=self.env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_merge_maps_picked_files_to_modules_and_installs_the_whole_core(self):
+        self.record({"version": "0.1.20", "rules_sha": "y" * 64, "choice": "merge", "rules": ["worker", "git", "reporting"]})
+        text = "\n".join(self.mig("plan", MODS_ID)[1][0]["lines"])
+        self.assertIn("core rules install whole: also loads decision-gate, execution, roles", text)
+        self.assertEqual(self.mig("apply", MODS_ID)[0], 0)
+        rec = self.record()
+        mods = ["language", "reply-shape", "source-tags", "commits"]
+        self.assertEqual((rec["choice"], rec["modules"], rec["rules"], rec["rules_sha"]), ("import", mods, CORE + mods, "y" * 64))
+        self.assertEqual(self.files(), sorted(CORE + mods))
+
+    def test_skip_gets_no_module_and_stays_skip(self):
+        self.record({"version": "0.1.20", "rules_sha": "z" * 64, "choice": "skip", "rules": "declined"})
+        self.assertEqual(self.mig("apply", MODS_ID)[0], 0)
+        rec = self.record()
+        self.assertEqual((rec["choice"], rec["modules"], rec["rules"]), ("skip", [], "declined"))
+        self.assertEqual(self.files(), CORE)
+
+    def test_no_setup_or_a_module_record_is_not_pending(self):
+        self.assertNotIn(MODS_ID, [m["id"] for m in self.mig("list")[1]])
+        self.record({"choice": "import", "rules": CORE, "modules": []})
+        self.assertNotIn(MODS_ID, [m["id"] for m in self.mig("list")[1]])
+        self.record({"t3": True})  # other steps ran, no rules choice yet
+        self.assertNotIn(MODS_ID, [m["id"] for m in self.mig("list")[1]])
+
+    def test_unknown_choice_is_refused_and_changes_nothing(self):
+        self.record({"choice": "partial", "rules": CORE})
+        before = self.tree()
+        self.assertIn("refused until fixed", "\n".join(self.mig("plan", MODS_ID)[1][0]["lines"]))
+        rc, out = self.mig("apply", MODS_ID)
+        self.assertEqual((rc, out["applied"]), (1, []))
+        self.assertIn("'partial'", out["error"])
+        self.assertEqual(self.tree(), before)
+
+    def test_write_failure_puts_every_file_back(self):
+        self.record({"version": "0.1.20", "rules_sha": "x" * 64, "choice": "import", "rules": OLD_SET})
+        before = self.tree()
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("mods_mig", os.path.join(PLUGIN, "migrations", MODS_ID + ".py"))
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        real = m._setup
+
+        def failing():  # setup.py's own write-failure hook: the write of language.md raises after earlier files went
+            S = real()
+            S.FAIL_WRITE.add(S.canon(os.path.join(self.rules, "language.md")))
+            return S
+        m._setup = failing
+        saved = {k: os.environ.get(k) for k in ("HOME", "USERPROFILE")}
+        os.environ.update(HOME=self.home, USERPROFILE=self.home)
+        try:
+            with self.assertRaisesRegex(RuntimeError, "selftest write failure.*put back"):
+                m.apply(self.home)
+        finally:
+            for k, v in saved.items():
+                os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+        self.assertEqual(self.tree(), before)
+        self.assertIn(MODS_ID, [x["id"] for x in self.mig("list")[1]])
+
+
 PINS_ID = "0.1.21_routing_pins"
 
 
