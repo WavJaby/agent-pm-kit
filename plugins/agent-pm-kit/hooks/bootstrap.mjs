@@ -3,6 +3,7 @@
 // Also: <state>/probe.json (P1 for the install report), <state>/options.json (userConfig for Bash-run tools, SessionStart only) and one setup nudge per plugin version while the shipped rules differ from those setup last recorded.
 // Update notice: <state>/plugin-version holds the version the last PM session start saw; the Action needed items of the versions after it go to the PM once (CHANGELOG.md of this plugin root).
 // Migrations (lib/migrations.mjs): a PM session start delivers a recorded, undelivered notice for its project, and starts the runner detached when the project's record is older than the installed version; it never waits on it.
+// Personal store (lib/personal.mjs): a PM session start runs `personal.py sync` detached when an entry is newer than INDEX.md; silent otherwise.
 // Project memory (lib/memory.mjs): a PM session start in a project with docs/.agent tells once per project when a platform memory is on or the project's Claude store holds files.
 // Root from the module URL, not CLAUDE_PLUGIN_ROOT: same value inside Claude, and tests need no env. Several config dirs on different versions: last session start wins.
 import fs from "node:fs";
@@ -15,6 +16,7 @@ import { docsPaths, projectRoot, stateRoot } from "../lib/paths.mjs";
 import { rulesSha } from "../lib/rules.mjs";
 import { deliverNotice, startCheck } from "../lib/migrations.mjs";
 import { memoryNotice } from "../lib/memory.mjs";
+import { syncIfStale } from "../lib/personal.mjs";
 import { PM, addContext, readPayload, replyIsRead, role, sticky } from "./sticky.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -90,6 +92,7 @@ try {
   if (p.hook_event_name === "SessionStart" && replyIsRead() && role(p) === PM) {
     const notes = [updateNotice(state, root), deliverNotice(state, root, p.cwd), memory(state, p.cwd), nudge(state)].filter(Boolean).map((text) => sticky("bootstrap", PM, text));
     if (notes.length) addContext("SessionStart", notes.join("\n\n"));
+    syncIfStale(state, root); // detached; a stale index loads one session late at most
     startCheck(state, root, p.cwd); // detached: its record is delivered by the next PM prompt (pace) or start
   }
 } catch (e) {

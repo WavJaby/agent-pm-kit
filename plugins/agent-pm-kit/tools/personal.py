@@ -12,10 +12,15 @@ index/INDEX.md is generated only here: one line per entry `<slug> [type] -- desc
 `import FILE --type T [--slug S]`: writes FILE (a Claude auto-memory file or any markdown with frontmatter) as entries/<slug>.md with type T, then sync. Slug: --slug, else FILE's name field, else its stem.
   An existing entry is never overwritten (rc 1); an invalid result is removed again (rc 1).
 `bound`: JSON {entries, bytes, max_entries, max_bytes, over}; read-only.
-Reads: <state>/personal/entries/*.md, <state>/setup.json (codex rule set), every Codex home's AGENTS.md + AGENTS.override.md, <state>/rules
+`migrate plan`: platform memory not yet migrated: unique entries under every <config>/projects/*/memory/*.md (MEMORY.md excluded; mirrored config dirs deduped by content hash), each {hash, sources, project, root
+  (cwd of the project's transcripts), name, type, description, proposed {home, type}} + counts; proposal: Claude `project` -> that project's docs/.agent/memory/, else store, a tool-ish description -> type tool. Read-only.
+`migrate apply FILE`: FILE = the classification the manager saw, JSON {hash: {home: store|project|skip, type (store), slug?, one_line?, root?}}; every pending hash must be classified, else refused, nothing written.
+  store -> entries/<slug> (import form), one sync; project -> <root>/docs/.agent/memory/M<n>.md (one_line, status live; project-docs `memory` kind); skip -> ledger only.
+  Ledger <store>/migrated.json: a rerun skips what it lists (no-op). Sources are never touched. Failure -> this run's files removed, rc 1. Verify: re-lists, rc 1 if anything stays pending.
+Reads: <state>/personal/entries/*.md, <config>/projects/*/memory/*.md + *.jsonl (migrate), <state>/setup.json (codex rule set), every Codex home's AGENTS.md + AGENTS.override.md, <state>/rules
 Default: mutating
 """
-import argparse, json, os, re, shutil, subprocess, sys, tempfile
+import argparse, datetime, hashlib, json, os, re, shutil, subprocess, sys, tempfile
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 sys.path.insert(0, os.path.join(ROOT, "skills", "delegation-orchestrator", "scripts"))
@@ -150,24 +155,201 @@ def sync(msg="sync"):
     return {"problems": [], "bound": b, "written": written, "committed": git_commit(msg)}, 0
 
 
-def do_import(src, typ, slug=None):
+def write_entry(src, typ, slug=None):
+    """FILE -> entries/<slug>.md with type typ, no sync. -> (path, None) or (None, error dict); an existing entry is never overwritten, an invalid result is removed."""
     fm, body = frontmatter(open(src, encoding="utf-8").read())
     slug = slug or fm.get("name") or os.path.splitext(os.path.basename(src))[0]
     dst = os.path.join(entries_dir(), f"{slug}.md")
     if os.path.exists(dst):
-        return {"error": f"{dst} exists: never overwritten; update it by hand, then sync"}, 1
+        return None, {"error": f"{dst} exists: never overwritten; update it by hand, then sync"}
     os.makedirs(entries_dir(), exist_ok=True)
     with open(dst, "w", encoding="utf-8", newline="\n") as f:
         f.write(f"---\nname: {slug}\ndescription: {fm.get('description', '')}\ntype: {typ}\n---\n\n{body.strip()}\n")
     bad = validate(dst)
     if bad:
         os.remove(dst)
-        return {"error": "invalid entry, not written", "problems": bad}, 1
+        return None, {"error": f"invalid entry {slug}, not written", "problems": bad}
+    return dst, None
+
+
+def do_import(src, typ, slug=None):
+    dst, err = write_entry(src, typ, slug)
+    if err:
+        return err, 1
+    slug = os.path.splitext(os.path.basename(dst))[0]
     out, rc = sync(f"import {slug}")
     if rc:
         os.remove(dst)
         return {"error": "sync refused, entry removed again", **out}, 1
     return {"imported": dst, **out}, 0
+
+
+# ---- migration of platform memory (Claude Code auto-memory) into its homes: the store or a project's docs/.agent/memory/
+HOMES = ("store", "project", "skip")  # skip = the PM judged it not worth keeping (duplicate in other words, stale, secret)
+TOOL_WORDS = re.compile(r"\b(tool|cli|hook|harness|shell|powershell|pwsh|bash|wsl|git|npm|uv|python|node|windows|codex|antigravity|agy|sandbox|junction|symlink|path)\b", re.I)  # a proposal only; the PM decides
+ONE_LINE_MAX_WORDS = 15  # project-docs _project.ONE_LINE_MAX_WORDS: docs_frontmatter refuses longer
+
+
+def ledger_path():
+    """<store>/migrated.json {hash: {home, path?}}: what apply already did; in the store's git, so its history shows each run."""
+    return os.path.join(store(), "migrated.json")
+
+
+def read_ledger():
+    try:
+        return json.load(open(ledger_path(), encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def project_cwd(pdir):
+    """-> the project root a Claude project dir stands for: `cwd` of its first session transcript line holding one (the dir name maps every non-alphanumeric char to '-', not reversible); None when no transcript has it."""
+    for n in sorted(os.listdir(pdir)):
+        if not n.endswith(".jsonl"):
+            continue
+        try:
+            with open(os.path.join(pdir, n), encoding="utf-8") as f:
+                for _, line in zip(range(50), f):
+                    try:
+                        cwd = json.loads(line).get("cwd")
+                    except (ValueError, AttributeError):
+                        continue
+                    if isinstance(cwd, str) and cwd:
+                        return cwd
+        except OSError:
+            continue
+    return None
+
+
+def platform_entries(home=None):
+    """-> unique entries under every <config>/projects/*/memory/*.md (MEMORY.md excluded: a hand-kept index), deduped by content hash (mirrored config dirs hold copies), sorted by (project, name).
+    Each: {hash, sources, project, root, name, type, description, proposed: {home, type}}. Read-only."""
+    from _paths import config_dirs
+    by = {}
+    for cfg in config_dirs(home or os.path.expanduser("~")):
+        pr = os.path.join(cfg, "projects")
+        for key in sorted(os.listdir(pr)) if os.path.isdir(pr) else []:
+            md = os.path.join(pr, key, "memory")
+            for n in sorted(os.listdir(md)) if os.path.isdir(md) else []:
+                p = os.path.join(md, n)
+                if not n.endswith(".md") or n == "MEMORY.md" or not os.path.isfile(p):
+                    continue
+                text = open(p, encoding="utf-8").read().replace("\r\n", "\n")
+                h = hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
+                if h in by:
+                    by[h]["sources"].append(p)
+                    continue
+                fm, _ = frontmatter(text)
+                typ = fm.get("type", "")
+                desc = fm.get("description", "")
+                home_ = "project" if typ == "project" else "store"
+                ptype = None if home_ == "project" else ("tool" if typ != "user" and TOOL_WORDS.search(desc) else typ if typ in TYPES else "feedback")
+                by[h] = {"hash": h, "sources": [p], "project": key, "root": project_cwd(os.path.join(pr, key)), "name": fm.get("name") or n[:-3], "type": typ,
+                         "description": desc, "proposed": {"home": home_, "type": ptype}}
+    return sorted(by.values(), key=lambda e: (e["project"], e["name"], e["hash"]))
+
+
+def migrate_plan(home=None):
+    """-> {entries: [pending ones], done, counts}: pending = not in the ledger."""
+    led = read_ledger()
+    es = platform_entries(home)
+    todo = [e for e in es if e["hash"] not in led]
+    counts = {"unique": len(es), "files": sum(len(e["sources"]) for e in es), "done": len(es) - len(todo), "pending": len(todo)}
+    for k in ("user", "feedback", "reference", "project"):
+        counts[f"type_{k}"] = sum(e["type"] == k for e in todo)
+    for k in ("store", "project"):
+        counts[f"proposed_{k}"] = sum(e["proposed"]["home"] == k for e in todo)
+    counts["proposed_tool"] = sum(e["proposed"]["type"] == "tool" for e in todo)
+    return {"entries": todo, "counts": counts}
+
+
+def next_memory_ids(mdir, n):
+    """-> n fresh M<k> ids after the highest under mdir."""
+    ks = [int(m.group(1)) for f in (os.listdir(mdir) if os.path.isdir(mdir) else []) for m in [re.match(r"M(\d+)\.md\Z", f)] if m]
+    top = max(ks, default=0)
+    return [f"M{top + i}" for i in range(1, n + 1)]
+
+
+def migrate_apply(cls_file, home=None):
+    """Classification {hash: {home, type?, slug?, one_line?, root?}} -> store entries (one sync), project memory copies, ledger. Preflight refuses before any write; a later failure removes what this run wrote.
+    Sources are never touched (setup.py `memory delete` archives / switches off). -> (out, rc)."""
+    try:
+        cls = json.load(open(cls_file, encoding="utf-8"))
+    except (OSError, ValueError) as ex:
+        return {"error": f"classification file unreadable: {ex}"}, 1
+    if not os.path.isdir(entries_dir()):
+        return {"error": f"no store at {store()}: run setup (apply --choice import) first"}, 1
+    todo = migrate_plan(home)["entries"]
+    if not todo:
+        return {"written": [], "skipped": 0, "verify": {"pending": 0}}, 0
+    problems, slugs, plans = [], set(), []
+    for e in todo:
+        c = cls.get(e["hash"]) if isinstance(cls, dict) else None
+        where = f"{e['hash']} ({e['project']}/{e['name']})"
+        if not isinstance(c, dict) or c.get("home") not in HOMES:
+            problems.append(f"{where}: no classification with home in {HOMES}")
+            continue
+        if c["home"] == "store":
+            slug = c.get("slug") or e["name"]
+            if c.get("type") not in TYPES:
+                problems.append(f"{where}: store needs type in {TYPES}")
+            elif not SLUG.match(slug) or slug in slugs or os.path.exists(os.path.join(entries_dir(), f"{slug}.md")):
+                problems.append(f"{where}: slug {slug!r} invalid, taken by another entry of this run, or already in the store: give `slug`")
+            slugs.add(slug)
+            plans.append((e, c, slug))
+        elif c["home"] == "project":
+            root, one = c.get("root") or e["root"], c.get("one_line") or e["description"]
+            if not root or not os.path.isdir(os.path.join(root, "docs", ".agent")):
+                problems.append(f"{where}: project root {root!r} has no docs/.agent: give `root` or adopt project-docs there first")
+            elif not one or len(one.split()) > ONE_LINE_MAX_WORDS or "\n" in one:
+                problems.append(f"{where}: one_line empty or over {ONE_LINE_MAX_WORDS} words: give `one_line`")
+            plans.append((e, c, root))
+        else:
+            plans.append((e, c, None))
+    if problems:
+        return {"error": "classification refused, nothing written", "problems": problems}, 1
+    written, led, today = [], read_ledger(), datetime.date.today().isoformat()
+    try:
+        ids = {}
+        for e, c, x in plans:
+            if c["home"] == "store":
+                dst, err = write_entry(e["sources"][0], c["type"], x)
+                if err:
+                    raise RuntimeError(json.dumps(err))
+                written.append(dst)
+                led[e["hash"]] = {"home": "store", "path": dst}
+            elif c["home"] == "project":
+                mdir = os.path.join(x, "docs", ".agent", "memory")
+                os.makedirs(mdir, exist_ok=True)
+                ids.setdefault(mdir, iter(next_memory_ids(mdir, len(plans))))
+                mid = next(ids[mdir])
+                _, body = frontmatter(open(e["sources"][0], encoding="utf-8").read())
+                one = c.get("one_line") or e["description"]
+                dst = os.path.join(mdir, f"{mid}.md")
+                with open(dst, "x", encoding="utf-8", newline="\n") as f:
+                    f.write(f"---\none_line: {one}\nstatus: live\n---\n\n# {mid} {one}\n\n{body.strip()}\n\nSource: Claude Code auto-memory `{e['name']}`, migrated {today}.\n")
+                written.append(dst)
+                led[e["hash"]] = {"home": "project", "path": dst}
+            else:
+                led[e["hash"]] = {"home": "skip"}
+        with open(ledger_path(), "w", encoding="utf-8", newline="\n") as f:
+            json.dump(led, f, indent=1, sort_keys=True)
+            f.write("\n")
+        out, rc = sync("migrate platform memory")
+        if rc:
+            raise RuntimeError(json.dumps({"error": "sync refused", **out})[:2000])
+    except BaseException as ex:
+        for p in written:
+            if os.path.exists(p):
+                os.remove(p)
+        led = {k: v for k, v in led.items() if k not in {e["hash"] for e, _, _ in plans}}
+        with open(ledger_path(), "w", encoding="utf-8", newline="\n") as f:
+            json.dump(led, f, indent=1, sort_keys=True)
+            f.write("\n")
+        return {"error": f"apply failed, this run's files removed: {ex}"}, 1
+    left = migrate_plan(home)["counts"]["pending"]
+    mdirs = sorted({os.path.dirname(p) for p in written if not p.startswith(entries_dir())})
+    return {"written": written, "skipped": sum(c["home"] == "skip" for _, c, _ in plans), "readme_dirs": mdirs, "sync": out, "verify": {"pending": left}}, 1 if left else 0
 
 
 def selftest():
@@ -291,9 +473,59 @@ def selftest():
         out = run(hf, "import", src, "--type", "user", rc=1)
         ok(out.get("error") == "sync refused, entry removed again" and out.get("bound", {}).get("entries") == MAX_ENTRIES + 1, f"import over bound: {out!r:.300}")
         ok(not os.path.exists(os.path.join(hf, ".agent-pm-kit", "personal", "entries", "role.md")) and index(hf) == before, "import over bound: entry left or index changed")
+        # migrate: two mirrored config dirs -> one entry per content; classification refused when missing; store + project + skip; rerun no-op
+        hm = os.path.join(tmp, "migrate")
+        proj = os.path.join(tmp, "proj")
+        os.makedirs(os.path.join(proj, "docs", ".agent", "memory"))
+        with open(os.path.join(proj, "docs", ".agent", "memory", "M3.md"), "w", encoding="utf-8") as f:
+            f.write("---\none_line: older\n---\n\n# M3 older\n")
+        mems = {"role.md": "---\nname: role\ndescription: manager is a PM\nmetadata:\n  type: user\n---\n\nBody.\n",
+                "uv-pin.md": "---\nname: uv-pin\ndescription: uv run needs --no-project in hooks\nmetadata:\n  type: feedback\n---\n\nPin it.\nWhy: cost a cycle\nHow to apply: hooks -> --no-project\n",
+                "build.md": "---\nname: build\ndescription: Gradle build needs JDK 21\nmetadata:\n  type: project\n---\n\nUse JDK 21.\n",
+                "old.md": "---\nname: old\ndescription: stale pointer\nmetadata:\n  type: reference\n---\n\nGone.\n",
+                "MEMORY.md": "- [role](role.md)\n"}
+        key = setup.project_key(proj)
+        for cfg in (".claude", ".claude-b"):
+            d = os.path.join(hm, cfg, "projects", key, "memory")
+            os.makedirs(d)
+            for n, t in mems.items():
+                with open(os.path.join(d, n), "w", encoding="utf-8", newline="\r\n" if cfg == ".claude-b" else "\n") as f:  # CRLF mirror: same hash
+                    f.write(t)
+            with open(os.path.join(hm, cfg, "projects", key, "s.jsonl"), "w", encoding="utf-8") as f:
+                f.write('{"type":"summary"}\n' + json.dumps({"cwd": proj}) + "\n")
+        open(os.path.join(hm, ".claude-b", ".claude.json"), "w").close()
+        p = run(hm, "migrate", "plan")
+        es = {e["name"]: e for e in p.get("entries", [])}
+        ok(p.get("counts", {}).get("unique") == 4 and p["counts"]["files"] == 8 and sorted(es) == ["build", "old", "role", "uv-pin"], f"migrate plan dedupe: {p.get('counts')}")
+        ok(es.get("build", {}).get("proposed") == {"home": "project", "type": None} and es["build"]["root"] == proj, f"proposal project: {es.get('build')}")
+        ok(es.get("uv-pin", {}).get("proposed") == {"home": "store", "type": "tool"} and es.get("role", {}).get("proposed") == {"home": "store", "type": "user"}, "proposal store/tool")
+        hs = {n: e["hash"] for n, e in es.items()}
+        cls = {hs["role"]: {"home": "store", "type": "user"}, hs["uv-pin"]: {"home": "store", "type": "tool"}, hs["build"]: {"home": "project"}}
+        cf = os.path.join(tmp, "cls.json")
+        with open(cf, "w", encoding="utf-8") as f:
+            json.dump(cls, f)
+        out = run(hm, "migrate", "apply", cf, rc=1)  # no store yet
+        ok("no store" in out.get("error", ""), f"apply without store: {out!r:.200}")
+        os.makedirs(os.path.join(hm, ".agent-pm-kit", "personal", "entries"))
+        out = run(hm, "migrate", "apply", cf, rc=1)  # `old` unclassified -> refused, nothing written
+        ok(out.get("error") == "classification refused, nothing written" and any("/old)" in x for x in out.get("problems", [])), f"missing classification: {out!r:.300}")
+        ok(os.listdir(os.path.join(hm, ".agent-pm-kit", "personal", "entries")) == [] and sorted(os.listdir(os.path.join(proj, "docs", ".agent", "memory"))) == ["M3.md"], "refused apply wrote")
+        cls[hs["old"]] = {"home": "skip"}
+        with open(cf, "w", encoding="utf-8") as f:
+            json.dump(cls, f)
+        out = run(hm, "migrate", "apply", cf)
+        m4 = os.path.join(proj, "docs", ".agent", "memory", "M4.md")
+        ok(out.get("skipped") == 1 and out.get("verify") == {"pending": 0} and len(out.get("written", [])) == 3, f"apply: {out!r:.300}")
+        ok(index(hm) == HEAD + "role [user] -- manager is a PM\nuv-pin [tool] -- uv run needs --no-project in hooks\n", f"apply index: {index(hm)!r}")
+        got = open(m4, encoding="utf-8").read() if os.path.isfile(m4) else ""
+        want = f"---\none_line: Gradle build needs JDK 21\nstatus: live\n---\n\n# M4 Gradle build needs JDK 21\n\nUse JDK 21.\n\nSource: Claude Code auto-memory `build`, migrated {datetime.date.today().isoformat()}.\n"
+        ok(got == want, f"project copy: {got!r}")
+        ok(all(os.path.isfile(os.path.join(hm, c, "projects", key, "memory", n)) for c in (".claude", ".claude-b") for n in mems), "sources touched")
+        again = run(hm, "migrate", "apply", cf)
+        ok(again.get("written") == [] and run(hm, "migrate", "plan").get("counts", {}).get("pending") == 0 and sorted(os.listdir(os.path.dirname(m4))) == ["M3.md", "M4.md"], f"rerun not a no-op: {again!r:.200}")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    print(f"{'FAIL' if fails else 'PASS'} selftest: {len(fails)} failures, personal store: index, invalid frontmatter, bound, Codex override, import, import over bound")
+    print(f"{'FAIL' if fails else 'PASS'} selftest: {len(fails)} failures, personal store: index, invalid frontmatter, bound, Codex override, import, import over bound, migrate")
     return 1 if fails else 0
 
 
@@ -307,6 +539,9 @@ def main():
     im.add_argument("file")
     im.add_argument("--type", required=True, choices=TYPES)
     im.add_argument("--slug")
+    mg = sub.add_parser("migrate", help="platform memory -> store / project docs: plan (read-only) or apply a classification")
+    mg.add_argument("step", choices=("plan", "apply"))
+    mg.add_argument("file", nargs="?", help="apply: the classification JSON")
     ap.add_argument("--selftest", action="store_true", help="fixture stores under temp HOMEs; never the real store")
     a = ap.parse_args()
     if a.selftest:
@@ -320,6 +555,12 @@ def main():
         out, rc = bound(load()[0]), 0
     elif a.cmd == "import":
         out, rc = do_import(a.file, a.type, a.slug)
+    elif a.cmd == "migrate" and a.step == "plan":
+        out, rc = migrate_plan(), 0
+    elif a.cmd == "migrate":
+        if not a.file:
+            ap.error("migrate apply needs FILE")
+        out, rc = migrate_apply(a.file)
     else:
         ap.print_help()
         return 2
