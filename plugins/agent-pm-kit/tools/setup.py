@@ -33,7 +33,8 @@ a different scalar is a conflict, listed and kept unless its dotted path is in -
 `memory status|list|off|delete|remove [--project ROOT] [--platform P]`: project facts live only in docs/.agent; ROOT = the main checkout (default cwd).
   status: per Claude config dir {on (no layer of settings.json, <ROOT>/.claude/settings{,.local}.json sets autoMemoryEnabled false), files of <config>/projects/<key>/memory};
   Codex {project: <ROOT>/.codex/config.toml keys, homes: [{home, trusted, keys, on}]}; Antigravity's workspace rule. list: the project's Claude memory files (the PM sorts each into docs/.agent or a cross-project home; the tool never moves).
-  off --platform codex|antigravity (backup first, idempotent; ask the user per platform; claude not built: its project switch misses linked worktrees):
+  off --platform claude|codex|antigravity (backup first, idempotent; ask the user per platform):
+  claude -> autoMemoryEnabled false in <ROOT>/.claude/settings.json (tracked: git brings it to every clone and linked worktree; a worktree does not read the main checkout's settings.local.json); other members, order and formatting kept; created when absent; another value there -> conflicts, kept, rc 1;
   codex -> [features] memories, [memories] use_memories + generate_memories = false in <ROOT>/.codex/config.toml (tracked), then [projects.'<ROOT>'] trust_level = "trusted"
   in each Codex home's config.toml lacking it (the project layer loads only when trusted); another trust_level there -> conflicts, kept, rc 1;
   antigravity -> <ROOT>/.agents/rules/agent-pm-kit-memory.md telling the agent not to store project facts in Knowledge (no switch exists).
@@ -1113,6 +1114,10 @@ def memory_dir(cfg, root):
     return os.path.join(cfg, "projects", project_key(root), "memory")
 
 
+def claude_project_file(root):
+    return os.path.join(root, ".claude", "settings.json")
+
+
 def claude_memory(root):
     """-> per config dir {dir, on, files}: on = settings.json autoMemoryEnabled is not false; files = the project's store, sorted. Env CLAUDE_CODE_DISABLE_AUTO_MEMORY counts as off."""
     env_off = os.environ.get("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "") not in ("", "0", "false")
@@ -1171,7 +1176,7 @@ def memory_status(root):
 def memory_targets(plat, root):
     """-> files `memory off` may write for plat: what it backs up first."""
     if plat == "claude":
-        return [os.path.join(c, "settings.json") for c in config_dirs(os.path.expanduser("~"))]
+        return [claude_project_file(root)]
     if plat == "codex":
         return [codex_project_file(root)] + [os.path.join(h, "config.toml") for h in codex_homes()]
     return [os.path.join(root, *AGY_MEMORY_FILE)]
@@ -1209,11 +1214,24 @@ def toml_key(s):
     return f"'{s}'" if "'" not in s and "\n" not in s else json.dumps(s)
 
 
+def json_set_top(text, key, lit):
+    """-> text with "key": lit appended as the last member (caller: key absent, text one JSON object). Other members, order, indent and line ends kept; a one-line object stays one line; blank text -> new 2-space object."""
+    nl = "\r\n" if "\r\n" in text else "\n"
+    body = text.rstrip()
+    if not body:
+        return "{" + nl + '  "' + key + '": ' + lit + nl + "}" + nl
+    tail, inner = text[len(body):], body[:-1].rstrip()  # body ends with the object's "}"
+    sep = "" if inner.endswith("{") else ","
+    if "\n" not in body:
+        return inner + sep + f'"{key}":{lit}' + "}" + tail
+    m = re.search(r"\n([ \t]+)\S", text)
+    return inner + sep + nl + (m.group(1) if m else "  ") + f'"{key}": {lit}' + nl + "}" + tail
+
+
 def memory_off(plat, root):
-    """Turns plat's memory off for the project at root, backup first, idempotent; one function per platform. Claude: not built (I8: the project switch misses linked worktrees). -> {backup, written, ...}."""
-    if plat == "claude":
-        raise SystemExit("memory off --platform claude: not built; a project's .claude/settings.local.json does not reach its linked worktrees, the manager decides the scope")
-    return {"backup": backup_files(memory_targets(plat, root)), **(codex_memory_off(root) if plat == "codex" else agy_memory_off(root))}
+    """Turns plat's memory off for the project at root, backup first, idempotent; one function per platform (claude_memory_off, codex_memory_off, agy_memory_off). -> {backup, written, conflicts?}."""
+    fn = {"claude": claude_memory_off, "codex": codex_memory_off}.get(plat, agy_memory_off)
+    return {"backup": backup_files(memory_targets(plat, root)), **fn(root)}
 
 
 def record_write(key, p, new):
@@ -1226,6 +1244,24 @@ def record_write(key, p, new):
     write_if_changed(p, new)
     save_platform(key, rec)
     return True
+
+
+def claude_memory_off(root):
+    """Claude: autoMemoryEnabled false in <root>/.claude/settings.json, the tracked file (git brings it to every clone and linked worktree; settings.local.json is per checkout).
+    key absent -> appended (json_set_top); false -> unchanged; another value -> conflicts, kept, rc 1. -> {written, conflicts}."""
+    p = claude_project_file(root)
+    raw = read_bytes(p) or b""
+    try:
+        cur = read_settings(p)
+    except ValueError as e:
+        raise SystemExit(f"memory off --platform claude: {p} is not valid JSON ({e}); nothing written")
+    if not isinstance(cur, dict):
+        raise SystemExit(f"memory off --platform claude: {p} is not a JSON object; nothing written")
+    if "autoMemoryEnabled" in cur:
+        return {"written": [], "conflicts": [] if cur["autoMemoryEnabled"] is False else [{"path": p, "autoMemoryEnabled": cur["autoMemoryEnabled"]}]}
+    bom = b"\xef\xbb\xbf" if raw.startswith(b"\xef\xbb\xbf") else b""
+    new = bom + json_set_top(raw.decode("utf-8-sig"), "autoMemoryEnabled", "false").encode("utf-8")
+    return {"written": [p] if record_write("memory-claude", p, new) else [], "conflicts": []}
 
 
 def codex_memory_off(root):
@@ -1261,7 +1297,7 @@ def agy_memory_off(root):
 def memory_remove():
     """Reverts `memory off` on every platform, each file only while it still holds what setup wrote. -> {reverted, kept}."""
     out = {"reverted": [], "kept": []}
-    for plat in ("codex", "codex-trust", "antigravity"):
+    for plat in ("claude", "codex", "codex-trust", "antigravity"):
         for p, r in (platforms_record().get(f"memory-{plat}") or {}).items():
             if sha(read_bytes(p)) != r["now"]:
                 out["kept"].append(p)
@@ -2178,7 +2214,7 @@ def spec_sha(mod_root, mods):
 
 
 def memory_selftest(ok, run):
-    """memory on a temp home: status/list see the store and a project layer; codex off writes the project keys + the trust entry (absent -> written, trusted -> unchanged, other value -> reported), remove restores the bytes; agy rule written once; claude off refused; delete refuses a foreign file."""
+    """memory on a temp home: status/list see the store and a project layer; codex off writes the project keys + the trust entry (absent -> written, trusted -> unchanged, other value -> reported), remove restores the bytes; agy rule written once; claude off on the tracked settings.json (absent -> written, false -> unchanged, true -> reported; formats kept; remove restores); delete refuses a foreign file."""
     for text, want in (("", "[features]\nm = false\n"), ("model = 'x'", "model = 'x'\n\n[features]\nm = false\n"),
                        ("[features]\nother = 1\n[x]\n", "[features]\nm = false\nother = 1\n[x]\n"), ("[features]\r\nm = true\r\n", "[features]\r\nm = false\r\n")):
         ok(toml_set(text, "features", "m = false", "m") == want, f"toml_set({text!r}) = {toml_set(text, 'features', 'm = false', 'm')!r}")
@@ -2192,7 +2228,27 @@ def memory_selftest(ok, run):
         write_bytes(os.path.join(root, ".claude", "settings.local.json"), b'{"autoMemoryEnabled": false}\n')
         ok([e["on"] for e in run(h, "memory", "status", "--project", root)["claude"]] == [False], "memory status: project settings.local.json false not seen")
         ok(run(h, "memory", "list", "--project", root)["claude"] == [os.path.join(store, "fact.md")], "memory list")
-        ok("not built" in run(h, "memory", "off", "--platform", "claude", "--project", root, rc=1), "memory off claude: not refused")
+        cp = claude_project_file(root)
+        off_c = run(h, "memory", "off", "--platform", "claude", "--project", root)  # absent -> written
+        ok(off_c["written"] == [cp] and off_c["conflicts"] == [] and read_bytes(cp) == b'{\n  "autoMemoryEnabled": false\n}\n', f"claude off absent: {off_c!r} {read_bytes(cp)!r}")
+        ok(run(h, "memory", "off", "--platform", "claude", "--project", root)["written"] == [] and read_bytes(cp) == b'{\n  "autoMemoryEnabled": false\n}\n', "claude off rerun (already false) wrote")
+        tp = os.path.join(h, "proj-true")  # the user's own true: reported, kept
+        tp_file = claude_project_file(tp)
+        write_bytes(tp_file, b'{\n  "autoMemoryEnabled": true,\n  "model": "x"\n}\n')
+        o3 = run(h, "memory", "off", "--platform", "claude", "--project", tp, rc=1)
+        ok(o3["conflicts"] == [{"path": tp_file, "autoMemoryEnabled": True}] and read_bytes(tp_file) == b'{\n  "autoMemoryEnabled": true,\n  "model": "x"\n}\n', f"claude true: {o3!r}")
+        fmts = [(b'{\n  "model": "x",\n  "permissions": {\n    "deny": ["Bash(rm -rf /)"]\n  }\n}\n', b'{\n  "model": "x",\n  "permissions": {\n    "deny": ["Bash(rm -rf /)"]\n  },\n  "autoMemoryEnabled": false\n}\n'),
+                (b'{"model":"x"}', b'{"model":"x","autoMemoryEnabled":false}'),
+                (b"{\n}\n", b'{\n  "autoMemoryEnabled": false\n}\n'),
+                (b'{\r\n  "model": "x"\r\n}\r\n', b'{\r\n  "model": "x",\r\n  "autoMemoryEnabled": false\r\n}\r\n')]
+        fps = [os.path.join(h, "fmt", str(i), ".claude", "settings.json") for i in range(len(fmts))]
+        for i, (before, after) in enumerate(fmts):
+            write_bytes(fps[i], before)
+            run(h, "memory", "off", "--platform", "claude", "--project", os.path.dirname(os.path.dirname(fps[i])))
+            ok(read_bytes(fps[i]) == after, f"claude off format {i}: {read_bytes(fps[i])!r}")
+        ok(all(e["on"] is False for e in run(h, "memory", "status", "--project", os.path.dirname(os.path.dirname(fps[0])))["claude"]), "claude status: tracked settings.json false not seen")
+        rmc = run(h, "memory", "remove")
+        ok(sorted(rmc["reverted"]) == sorted(canon(p) for p in [cp, *fps]) and read_bytes(cp) is None and all(read_bytes(fps[i]) == fmts[i][0] for i in range(len(fmts))) and read_bytes(tp_file) == b'{\n  "autoMemoryEnabled": true,\n  "model": "x"\n}\n', f"claude remove: {rmc!r}")
         home_toml, toml = os.path.join(h, ".codex", "config.toml"), os.path.join(root, ".codex", "config.toml")
         write_bytes(home_toml, b"[features]\nmemories = true\n")
         cs = run(h, "memory", "status", "--project", root)["codex"]
@@ -2561,7 +2617,7 @@ def main():
     ap.add_argument("--primary", help="links: the config dir the others link to (plan without it lists the dirs)")
     ap.add_argument("--share", default="", help="links: comma-separated items; default CLAUDE.md,settings.json,plugins,skills,agents,commands (add projects to share history)")
     ap.add_argument("--fake-volume", action="append", default=[], help=argparse.SUPPRESS)  # selftest: dir reported on another volume
-    ap.add_argument("--platform", choices=PLATFORMS, default="claude", help="backup, compare, apply, remove, settings, drop-old: claude (default; the config dir), antigravity (~/.gemini), codex (every Codex home)")
+    ap.add_argument("--platform", choices=PLATFORMS, default="claude", help="backup, compare, apply, remove, settings, drop-old: claude (default; the config dir), antigravity (~/.gemini), codex (every Codex home); memory off: claude = <ROOT>/.claude/settings.json")
     ap.add_argument("--sections", default="", help="drop-old: comma-separated section titles compare listed as match differs, dropped too on the user's yes")
     ap.add_argument("--fail-write", action="append", default=[], help=argparse.SUPPRESS)  # selftest: a write to this path raises (restore path)
     ap.add_argument("--project", help="memory: the project's main checkout root (default: cwd)")
