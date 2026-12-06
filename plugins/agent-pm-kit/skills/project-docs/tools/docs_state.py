@@ -181,7 +181,7 @@ def _validate(payload: object, g: Graph, code: Path, rows: list[dict]) -> dict:
 
     for key, reqs in payload.get("msgs", {}).items():
         if not MSG_KEY.fullmatch(key):
-            errors.append(f"msgs {key!r}: key must be <session id first 8>.<record id first 8 hex>")
+            errors.append(f"msgs {key!r}: key must be <session id first 8>.<message id first 8 hex>")
         if reqs is None:
             plan["msgs"][key] = None
             continue
@@ -797,7 +797,7 @@ def main() -> int:
             if args.clean:
                 bad = [k for k in args.messages or [] if not MSG_KEY.fullmatch(k)]
                 if bad:
-                    raise RecError(f"--messages {bad}: keys must be <session id first 8>.<record id first 8 hex>")
+                    raise RecError(f"--messages {bad}: keys must be <session id first 8>.<message id first 8 hex>")
                 reasons = clean_reasons(gs, rows, args.messages)
                 print("\n".join(reasons) if reasons else "clean" + ("" if args.messages is not None else " (manager messages not checked: pass --messages KEY...)"))
                 return 1 if reasons else 0

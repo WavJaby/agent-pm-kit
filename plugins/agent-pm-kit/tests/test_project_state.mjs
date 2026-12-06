@@ -16,7 +16,7 @@ const SESSION = uuid("de5340d9");
 const restore = (t) => t.replace(/<uuid:([0-9a-f]{8})>/g, "$1-1111-4222-8333-444455556666");
 const lines = (dir, n) => restore(fs.readFileSync(path.join(FIX, dir, n), "utf8")).trim().split("\n").map((l) => JSON.parse(l));
 const payload = (n) => { const o = JSON.parse(restore(fs.readFileSync(path.join(FIX, "messages", n), "utf8"))); return o.payload ?? o; };
-const withIds = (recs) => recs.map((o, i) => (o.type === "user" && !o.uuid ? { ...o, uuid: uuid(`a000000${i + 1}`) } : o));
+const withIds = (recs) => recs.map((o, i) => (o.type === "user" && !o.promptId ? { ...o, uuid: o.uuid ?? uuid(`f000000${i + 1}`), promptId: uuid(`a000000${i + 1}`) } : o));
 const text = (o) => (typeof o.message.content === "string" ? o.message.content : o.message.content.map((x) => x.text ?? "").join(" ")).trim();
 
 // Project with a corpus and an `adopt` row at `adoptTs`; the transcript lives at <home>/t<n>/<session>.jsonl (the session = the file name).
@@ -39,10 +39,10 @@ const pending = (h, p, ...args) => h.run(hook("project-state.mjs"), ["pending", 
 const reasonKeys = (r) => [...JSON.parse(r.out).reason.matchAll(/(?<![\w.])([0-9A-Za-z-]{8}\.[0-9a-f]{8}) "/g)].map((m) => m[1]);
 const hintKey = (r) => JSON.parse(r.out).hookSpecificOutput.additionalContext.match(/message key (\S+):/)[1];
 
-const KEY_HI = "de5340d9.6f77006c"; // user record `hi`, t3-stop-block-loop PM:345
-const KEY_AGAIN = "de5340d9.e04c58da"; // user record `再一則`, PM:395
+const KEY_HI = "de5340d9.3b3523cb"; // promptId of `hi` = payload-ups-plain-28 prompt_id, t3-stop-block-loop PM:345 (not its record uuid 6f77006c)
+const KEY_AGAIN = "de5340d9.66595ae5"; // promptId of `再一則`, PM:395
 const KEY_STEER = "de5340d9.9c7f6e1d"; // attachment source_uuid of the steer `插話測試`, t3-steer-attachment PM:92 (the attachment's own uuid 98e2dbff is not the key)
-const KEY_IMAGE = "de5340d9.7d4b2ea5"; // image-only user record, t3-image-only PM:103
+const KEY_IMAGE = "de5340d9.caaba57d"; // promptId of the image-only message, t3-image-only PM:103
 const KEY_ANSWER = "de5340d9.48f44fcb"; // the answer record's own uuid, t3-option-answer PM:27234 (not the asking assistant record 0a64a56c)
 const LOOP = () => lines("messages", "t3-stop-block-loop.jsonl");
 const ANSWER = () => lines("messages", "t3-option-answer.jsonl");
@@ -50,7 +50,7 @@ const ANSWER = () => lines("messages", "t3-option-answer.jsonl");
 // Classification of every recorded kind (README Q8 stages 1-3, P0.md Message kinds, P0b.md Classifier consequences): [fixture dir, file, expected manager keys].
 const MANAGER = [
   // kind: plain with T3 UI-context headers (3 records, ids added), zh-TW
-  ["messages", "manager-plain.jsonl", ["de5340d9.a0000001", "de5340d9.a0000002", "de5340d9.a0000003"], true],
+  ["messages", "manager-plain.jsonl", ["de5340d9.cf56dc0b", "de5340d9.135df9ce", "de5340d9.c328998f"]],
   // kind: plain `hi` and `再一則`; the stop-hook feedback, the interrupt and the assistant records between them are not messages
   ["messages", "t3-stop-block-loop.jsonl", [KEY_HI, KEY_AGAIN]],
   // kind: steer attachment (commandMode prompt, no origin); the tool_result before it is not a message
@@ -58,13 +58,13 @@ const MANAGER = [
   // kind: image-only under T3 (text = T3 boilerplate + attachment path); its isMeta `[Image: source: ...]` companion is not
   ["messages", "t3-image-only.jsonl", [KEY_IMAGE]],
   // kind: paste-only (`<pasted_content` envelope)
-  ["messages", "paste-only.jsonl", ["de5340d9.a0000001"], true],
+  ["messages", "paste-only.jsonl", ["de5340d9.ebcdf2fd"]],
   // kind: non-built-in slash command: `/p0cmd alpha beta` and the args-less `/agent-pm-kit:setup` envelope; the isMeta expansion between them is not
-  ["messages", "slash-command-args.jsonl", ["de5340d9.a0000001", "de5340d9.a0000003"], true],
+  ["messages", "slash-command-args.jsonl", ["de5340d9.23a96f41", "de5340d9.5012fc62"]],
   // mid-turn steers: manager text x2 and an image array; the relay and the task-notification attachment (origin) are not
   ["dispatch", "mid-turn-steer.jsonl", ["de5340d9.1633d459", "de5340d9.a91e7d0c", "de5340d9.69d9362b"]],
   // kind: Claude Code CLI typed prompt (`origin: {kind: "human"}`, M2 live run); the built-in `/plugin` envelope, its stdout and caveat are not
-  ["messages", "cli-typed-origin-human.jsonl", ["de5340d9.052885e4"]],
+  ["messages", "cli-typed-origin-human.jsonl", ["de5340d9.3c789531"]],
   // kind: answer to the PM's AskUserQuestion options (T3, toolUseResult {questions, answers}); the Bash tool_result before it is not
   ["messages", "t3-option-answer.jsonl", [KEY_ANSWER]],
 ];
@@ -97,7 +97,7 @@ test("managerMessages: T3 image-only text keeps the attachment line, drops the b
 }));
 
 test("managerMessages: a sticky note behind an unknown `[T3 Code: ...]` header is not a message; plain text behind one is, header dropped", () => withHome((h) => {
-  const user = (id, t, extra = {}) => ({ type: "user", uuid: uuid(id), promptSource: "sdk", message: { role: "user", content: t }, ...extra });
+  const user = (id, t, extra = {}) => ({ type: "user", uuid: uuid("ffffffff"), promptId: uuid(id), promptSource: "sdk", message: { role: "user", content: t }, ...extra });
   const note = "[automatic sticky note · hook:keepalive · for the PM · not a message from the Manager] [keepalive] automated idle wake (600 s since the last turn end)";
   const p = project(h, [
     user("b0000001", `[T3 Code: a wording not seen yet]\n\n${note}`),
@@ -122,7 +122,7 @@ test("managerMessages: sinceTs keeps the messages at or after it; a record witho
   const p = project(h, LOOP());
   assert.deepEqual(managerMessages(p.transcript, "2026-12-04T21:41:36.872Z").map((m) => m.key), [KEY_AGAIN]); // `再一則` timestamp, inclusive
   assert.deepEqual(managerMessages(p.transcript, "2026-12-04T21:41:36.873Z").map((m) => m.key), []);
-  const bare = project(h, lines("messages", "manager-plain.jsonl")); // P0 cut: no uuid
+  const bare = project(h, [{ type: "user", uuid: uuid("b0000001"), promptSource: "sdk", message: { role: "user", content: "no promptId" } }]);
   assert.deepEqual(managerMessages(bare.transcript), []);
 }));
 
@@ -224,6 +224,17 @@ test("prompt hint: plain message -> additionalContext key = the Stop key", () =>
   assert.equal(hintKey(prompt(h, p, "payload-ups-plain-33.json")), KEY_AGAIN);
 }));
 
+test("prompt hint: typed prompt whose record is not written yet (UserPromptSubmit runs first) -> key from the payload = the Stop key once written", () => withHome((h) => {
+  const loop = LOOP();
+  const at = loop.findIndex((o) => o.uuid === uuid("6f77006c")); // `hi`, PM:345
+  const before = project(h, loop.slice(0, at));
+  assert.equal(hintKey(prompt(h, before, "payload-ups-plain-28.json")), KEY_HI);
+  const after = project(h, loop.slice(0, at + 1));
+  assert.deepEqual(reasonKeys(stop(h, after)), [KEY_HI]);
+  const wake = lines("messages", "t3-scheduled-wake.jsonl").find((o) => o.type === "user" && o.promptSource === "sdk");
+  assert.equal(prompt(h, before, "payload-ups-plain-28.json", { prompt: text(wake), prompt_id: uuid("0a000001") }).out, ""); // unwritten scheduled wake: the text rule says not manager
+}));
+
 test("prompt hint: steer (prompt_id of the running turn) -> the attachment's key = the Stop key", () => withHome((h) => {
   const steer = lines("messages", "t3-steer-attachment.jsonl");
   const p = project(h, steer);
@@ -254,12 +265,12 @@ test("prompt hint: no record yet (steer attachment not written), not a manager m
 }));
 
 test("prompt hint: an equal text sent earlier does not win over the current record, and a later steer wins over the turn's own message", () => withHome((h) => {
-  const user = (id, promptId, t) => ({ type: "user", uuid: uuid(id), promptId, promptSource: "sdk", message: { role: "user", content: t } });
+  const user = (id, t) => ({ type: "user", uuid: uuid("ffffffff"), promptId: uuid(id), promptSource: "sdk", message: { role: "user", content: t } });
   const steer = (id, t) => ({ type: "attachment", attachment: { type: "queued_command", prompt: t, commandMode: "prompt", source_uuid: uuid(id) } });
-  const older = project(h, [user("c0000001", "p1", "ok"), steer("c0000002", "好"), user("c0000003", "p2", "好")]);
-  assert.equal(promptMessage(older.transcript, undefined, { prompt_id: "p2", prompt: "好" }).key, "de5340d9.c0000003"); // the steer "好" of turn p1 is older
-  const later = project(h, [user("c0000004", "p3", "好"), steer("c0000005", "好")]);
-  assert.equal(promptMessage(later.transcript, undefined, { prompt_id: "p3", prompt: "好" }).key, "de5340d9.c0000005"); // same prompt_id, the steer came after the turn's own message
+  const older = project(h, [user("c0000001", "ok"), steer("c0000002", "好"), user("c0000003", "好")]);
+  assert.equal(promptMessage(older.transcript, undefined, { prompt_id: uuid("c0000003"), prompt: "好" }).key, "de5340d9.c0000003"); // the steer "好" of turn c0000001 is older
+  const later = project(h, [user("c0000004", "好"), steer("c0000005", "好")]);
+  assert.equal(promptMessage(later.transcript, undefined, { prompt_id: uuid("c0000004"), prompt: "好" }).key, "de5340d9.c0000005"); // same prompt_id, the steer came after the turn's own message
 }));
 
 // --- pending CLI: the unrecorded keys for `docs_state.py show --clean --messages`
