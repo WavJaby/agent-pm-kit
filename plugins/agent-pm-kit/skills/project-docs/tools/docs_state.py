@@ -45,6 +45,8 @@ show [--filter GROUP]... [--plan DOC] [--max-chars N] [--json] [--clean [--messa
   migration     `migration: incremental` in docs/.agent/.project-docs (L11): one line, the count of legacy docs left (`docs_drift.legacy_docs`, derived, never stored);
                 `--filter migration` adds a line per doc with its reason. None left -> the line is removed from .project-docs and the group says so once. Not with `--plan`.
   running       dispatch rows with no report row yet (a cancel or `rec close` is one): `<item> <role> <id> <task> [model]`
+  routing       one line: the open routing attempts of every project (<state>/routing/log.jsonl dispatch rows with no outcome; route_log.open_attempts), their task names, and the
+                `route.py record` call that closes one. Not with `--plan`.
   review        an item or request whose recorded commit is on an unmerged branch (merge owed): `<node> <sha7> <branches>`
   request       open manager requests (a request in review is listed there only): `req:<n> open [@<node>] "<text>"`
   held / ask / manager   items typed `State: held|ask|manager <text>` (`held` with a recorded unmerged commit also names it)
@@ -62,7 +64,7 @@ show [--filter GROUP]... [--plan DOC] [--max-chars N] [--json] [--clean [--messa
   Stop-hook's classifier (JS, the only one), so the caller passes their keys: `--messages $(node <plugin>/hooks/project-state.mjs pending <transcript.jsonl>)` prints the unrecorded ones (an empty list = checked, none missing);
   without `--messages` the message check is not made and the output says so.
 
-Reads: docs/.agent/.ledger.jsonl, docs/.agent/.project-docs, docs/ (the graph), git of the code root
+Reads: docs/.agent/.ledger.jsonl, docs/.agent/.project-docs, docs/ (the graph), git of the code root; show also ~/.agent-pm-kit/routing/log.jsonl
 Writes: rec / adopt: ledger, docs; init: docs/.agent (marker, ledger, .gitignore, its repo), the project .gitignore, with --gate the pre-commit hook; show: only the removal of a finished `migration:` line in .project-docs
 Default: mutating
 """
@@ -498,7 +500,7 @@ def load_state(code: Path) -> tuple[Graph, dict, list[dict]]:
 
 # --- show ---------------------------------------------------------------------------------
 
-GROUPS = ("anomaly", "migration", "running", "review", "request", "held", "ask", "manager", "away", "next", "report", "git")  # print order = priority: a char-bound cut takes the tail first
+GROUPS = ("anomaly", "migration", "running", "routing", "review", "request", "held", "ask", "manager", "away", "next", "report", "git")  # print order = priority: a char-bound cut takes the tail first
 NEXT_PER_PLAN = 3  # caps below: the plan's Q2 -- every uncapped group's line is an action owed, so those are never cut by count; these three are the groups that grow without an action behind them
 CAPS = {"next": 8, "report": 5, "git": 8}  # next: in all (NEXT_PER_PLAN per plan); report: newest; git: lines
 DEFAULT_MAX_CHARS = 6000  # plan Q2: state output + context_usage --state stay under the 10,000-char hook-injection limit
@@ -677,6 +679,26 @@ def migration_state() -> tuple[str | None, dict[str, str], bool]:
     return None, {}, clear_migration(DOCS)
 
 
+ROUTE_SCRIPTS = Path(__file__).resolve().parents[2] / "delegation-orchestrator" / "scripts"
+
+
+def routing_state() -> list[dict]:
+    """Open routing attempts, every project (the routing log is per OS user): route_log.open_attempts over <state>/routing/log.jsonl = dispatch rows with no outcome row. The one attempt definition."""
+    if str(ROUTE_SCRIPTS) not in sys.path:
+        sys.path.append(str(ROUTE_SCRIPTS))  # appended: a module of this dir never shadows one of the tools dir
+    import route_log
+
+    return route_log.open_attempts(route_log.read_rows()[0])
+
+
+def routing_lines(opens: list[dict] | None) -> list[str]:
+    """The `routing` group: one line naming the tasks of the open attempts, so an outcome the PM never recorded stays visible."""
+    if not opens:
+        return []
+    tasks = sorted({a["task"] for a in opens})
+    return [f"routing {len(opens)} open attempt(s), all projects: {', '.join(tasks)} -- record each ended one: route.py record TASK --outcome done|fail|abandoned (route.py audit lists them)"]
+
+
 def migration_lines(state: tuple[str | None, dict[str, str], bool] | None, capped: bool) -> list[str]:
     """The `migration` group: one line when capped (mode + count), + one `migration <doc> <reason>` line per legacy doc under `--filter migration`."""
     mode, legacy, cleared = state or (None, {}, False)
@@ -692,11 +714,12 @@ def migration_lines(state: tuple[str | None, dict[str, str], bool] | None, cappe
 
 
 def view(g: Graph, gs: dict, rows: list[dict], filters: tuple[str, ...] = (), max_chars: int = DEFAULT_MAX_CHARS, plan: str | None = None,
-         migration: tuple[str | None, dict[str, str], bool] | None = None) -> tuple[dict[str, list[str]], dict[str, int]]:
+         migration: tuple[str | None, dict[str, str], bool] | None = None, routing: list[dict] | None = None) -> tuple[dict[str, list[str]], dict[str, int]]:
     """`derive`, then the groups in `filters` (all when empty; named groups are uncapped) cut from the tail, last group first, until the output fits `max_chars` (0 = no bound).
-    A cut line is counted into its group's `(+N: ...)` line, never dropped silently. `migration` = `migration_state()` (None: no group; `--plan` passes none)."""
+    A cut line is counted into its group's `(+N: ...)` line, never dropped silently. `migration` = `migration_state()`, `routing` = `routing_state()` (None: no group; `--plan` passes neither)."""
     groups, hidden = derive(g, gs, rows, plan, capped=not filters)
     groups["migration"] = migration_lines(migration, capped=not filters)
+    groups["routing"] = routing_lines(routing)
     names = [n for n in GROUPS if not filters or n in filters]
     groups = {n: groups[n] for n in names}
     hidden = {n: hidden[n] for n in names}
@@ -710,9 +733,9 @@ def view(g: Graph, gs: dict, rows: list[dict], filters: tuple[str, ...] = (), ma
 
 
 def show(g: Graph, gs: dict, rows: list[dict], filters: tuple[str, ...] = (), max_chars: int = DEFAULT_MAX_CHARS, plan: str | None = None,
-         migration: tuple[str | None, dict[str, str], bool] | None = None) -> list[str]:
+         migration: tuple[str | None, dict[str, str], bool] | None = None, routing: list[dict] | None = None) -> list[str]:
     """The output lines of `docs_state.py show` (module docstring)."""
-    groups, hidden = view(g, gs, rows, filters, max_chars, plan, migration)
+    groups, hidden = view(g, gs, rows, filters, max_chars, plan, migration, routing)
     return _flat(list(groups), groups, hidden) or ["no open state"]
 
 
@@ -759,11 +782,12 @@ def main() -> int:
                 if plan is None or g.nodes[plan]["type"] != "doc":
                     raise RecError(f"--plan {args.plan!r}: not a doc of the graph")
             migration = migration_state() if plan is None else None
+            routing = routing_state() if plan is None else None
             if args.json:
-                groups, hidden = view(g, gs, rows, tuple(args.filter), args.max_chars, plan, migration)
+                groups, hidden = view(g, gs, rows, tuple(args.filter), args.max_chars, plan, migration, routing)
                 print(json.dumps({"groups": groups, "hidden": hidden, "git_runner": gs["runner"]["name"]}, ensure_ascii=False, indent=1))
             else:
-                print("\n".join(show(g, gs, rows, tuple(args.filter), args.max_chars, plan, migration)))
+                print("\n".join(show(g, gs, rows, tuple(args.filter), args.max_chars, plan, migration, routing)))
             return 0
         if args.command == "adopt":
             print(adopt())

@@ -2469,6 +2469,36 @@ def incremental_migration_leg(tmp: Path) -> None:
     check("show without the flag: no migration line", migration_lines() == [])
 
 
+def routing_audit_leg(tmp: Path) -> None:
+    """`show` carries one `routing` line naming the open routing attempts (dispatch rows with no outcome) of <home>/.agent-pm-kit/routing/log.jsonl, every project; none open -> no line."""
+    print("\nrouting: open attempts in show")
+    root = tmp / "routing-proj"
+    (root / "docs" / PRIVATE / "plan").mkdir(parents=True)
+    new_project(root)
+    log = Path(os.environ["HOME"]) / ".agent-pm-kit" / "routing" / "log.jsonl"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    c1 = {"model": "haiku", "effort": "max", "harness": "claude-code", "budget": "aaa"}
+    c2 = {"model": "opus", "effort": "low", "harness": "claude-code", "budget": "aaa"}
+    disp = lambda t, task, c: {"v": 1, "type": "dispatch", "t": t, "task": task, "kind": "bounded", "x": {"files": None, "root_cause": None},  # noqa: E731
+                                "chain": [c], "candidate": c, "rank": None, "score": None, "best": None, "tie": None, "session": None, "src": "hook"}
+    rows = [disp(1.0, "alpha", c1), disp(2.0, "beta", c1), disp(3.0, "beta", c2),
+            {"v": 1, "type": "outcome", "t": 4.0, "task": "beta", "candidate": c1, "outcome": "fail"}]
+    log.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+
+    def routing() -> list[str]:
+        p = tool("docs_state.py", "show", cwd=root)
+        return [line for line in (p.stdout + p.stderr).splitlines() if line.startswith("routing")]
+
+    got = routing()
+    check("show: one routing line, 2 open attempts (alpha; beta's opus round), the record call named",
+          len(got) == 1 and got[0].startswith("routing 2 open attempt(s), all projects: alpha, beta -- ") and "route.py record TASK --outcome" in got[0], str(got))
+    with log.open("a", encoding="utf-8") as f:
+        for task, c in (("alpha", c1), ("beta", c2)):
+            f.write(json.dumps({"v": 1, "type": "outcome", "t": 5.0, "task": task, "candidate": c, "outcome": "done"}) + "\n")
+    check("show: every attempt closed -> no routing line", routing() == [], str(routing()))
+    log.unlink()
+
+
 def own_docs_leg(tmp: Path) -> None:
     """L12: an `.external-roots` line inside docs/ declares the project's own docs read-only: drift neither walks nor judges them, they stay citable
     (relative link and root-relative name), the move and frontmatter tools refuse them; a line inside docs/.agent is a finding."""
@@ -2877,6 +2907,7 @@ def main() -> int:
         docs_data_leg(tmp)
         generated_stale_leg(tmp)
         incremental_migration_leg(tmp)
+        routing_audit_leg(tmp)
         own_docs_leg(tmp)
 
         print("\nthe instruction file's flags")
