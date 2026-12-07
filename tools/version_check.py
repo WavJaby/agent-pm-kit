@@ -1,8 +1,8 @@
 #!/usr/bin/env python
 """Fails when the plugin version breaks the release policy, or the changelog lacks its section.
 
-Policy: the plugin version changes only at a release; the release commit is tagged vX.Y.Z. Commits between releases keep the version (their notes go under `## [Unreleased]`), so they pass; dev installs follow content keys (migration registry, rules_sha), not the version.
-Base = --base REV, else the nearest tag reachable from HEAD; no tag or no plugin.json there -> pass. HEAD's version must not be below the base's (downgrade: FAIL); equal -> pass (between releases). Higher = a release: pass while its commit is HEAD or no plugin file changed after it (the tag follows CI); FAIL once plugin files changed after the release commit and vX.Y.Z does not exist (a release without its tag). CI checks out with fetch-depth 0 so the tags exist.
+Policy: the plugin version changes only at a release; the release commit is tagged vX.Y.Z when released. Commits between releases keep the version (their notes go under `## [Unreleased]`), so they pass; dev installs follow content keys (migration registry, rules_sha), not the version.
+Base = --base REV, else the nearest tag reachable from HEAD; no tag or no plugin.json there -> pass. HEAD's version below the base's -> FAIL (the version only moves up). Equal -> pass (between releases). Above -> pass: tagged vX.Y.Z, or `release in preparation: vX.Y.Z not tagged` (a bump may wait for its release; the tag is never required on the commit that set the version, release.yml needs only plugin.json = tag at the tagged commit). CI checks out with fetch-depth 0 so the tags exist.
 plugins/agent-pm-kit/CHANGELOG.md (the only changelog): plugin.json's version needs a section with the fixed subsections. --notes TAG prints that section (the release body) and fails when plugin.json says another version.
 Reads: git tags, git log, git diff and git show of plugins/agent-pm-kit and its .claude-plugin/plugin.json; the changelog
 Default: read-only
@@ -51,12 +51,8 @@ def check(repo, base=None):
     if new == old:
         return True, f"pass: version {old} as at {base}: between releases, changes stay under [Unreleased]"
     if git(repo, "rev-parse", "-q", "--verify", f"refs/tags/v{new}", check=False).returncode == 0:
-        return True, f"pass: release {new} is tagged"
-    release = git(repo, "log", "-1", "--format=%H", f"-S\"{new}\"", "HEAD", "--", MANIFEST).stdout.strip() or "HEAD"
-    later = git(repo, "diff", "--name-only", release, "HEAD", "--", PLUGIN).stdout.split()
-    if later:
-        return False, f"FAIL: version {new} was set at {release[:7]} but v{new} does not exist and {len(later)} plugin file(s) changed after it: tag the release commit (git tag v{new} {release[:7]})"
-    return True, f"pass: release commit {new} awaits its tag v{new} (after CI)"
+        return True, f"pass: version {new} above {old} of {base}, tagged v{new}"
+    return True, f"pass: release in preparation: v{new} not tagged (version {new} above {old} of {base})"
 
 
 def read_bytes(repo, rel):
@@ -160,7 +156,7 @@ def selftest():
         r = fresh("release-awaits-tag")
         commit(r, {**manifest("0.1.0"), PLUGIN + "/x.md": "a\n"}, "release", tag="v0.1.0")
         commit(r, {**manifest("0.1.1"), PLUGIN + "/x.md": "b\n"}, "release commit")
-        case("release commit at HEAD, tag still to come: passes", True, r)
+        case("version above the tag, not tagged: passes (release in preparation)", True, r)
 
         r = fresh("release-tagged")
         commit(r, {**manifest("0.1.0"), PLUGIN + "/x.md": "a\n"}, "release", tag="v0.1.0")
@@ -170,15 +166,9 @@ def selftest():
 
         r = fresh("release-untagged")
         commit(r, {**manifest("0.1.0"), PLUGIN + "/x.md": "a\n"}, "release", tag="v0.1.0")
-        commit(r, {**manifest("0.1.1"), PLUGIN + "/x.md": "b\n"}, "release commit")
-        commit(r, {PLUGIN + "/x.md": "c\n"}, "content after the untagged release")
-        case("bump without tag, content after it: fails", False, r)
-
-        r = fresh("release-untagged-outside")
-        commit(r, {**manifest("0.1.0"), PLUGIN + "/x.md": "a\n"}, "release", tag="v0.1.0")
-        commit(r, {**manifest("0.1.1"), PLUGIN + "/x.md": "b\n"}, "release commit")
-        commit(r, {"README.md": "outside the plugin\n"}, "repo root only")
-        case("bump without tag, only files outside the plugin after it: passes", True, r)
+        commit(r, {**manifest("0.1.1"), PLUGIN + "/x.md": "b\n"}, "bump")
+        commit(r, {PLUGIN + "/x.md": "c\n"}, "content after the untagged bump")
+        case("bump untagged, content after it: passes (the tag may sit on a later commit)", True, r)
 
         r = fresh("downgrade")
         commit(r, {**manifest("0.1.1"), PLUGIN + "/x.md": "a\n"}, "release", tag="v0.1.1")
