@@ -687,7 +687,7 @@ def _flat(names: list[str], groups: dict[str, list[str]], hidden: dict[str, int]
 
 
 def migration_state(state: tuple | None = None) -> tuple[str | None, dict[str, str], bool]:
-    """(mode, legacy docs -> reason, done) of an incremental migration (L11); read-only. done = `incremental` with no legacy doc left: `rec` removes the line
+    """(mode, legacy docs -> reason, done) of an incremental migration (L11); read-only. done = `incremental` with no legacy doc left and no module open (drain_next None, S5): `rec` removes the line
     (finish_migration). Any other mode value is returned as written, nothing counted. `state` = load_state's, reused by the plan-closed term (else loaded)."""
     mode = migration_mode(DOCS)
     if mode != INCREMENTAL:
@@ -695,7 +695,10 @@ def migration_state(state: tuple | None = None) -> tuple[str | None, dict[str, s
     from docs_drift import _docs, legacy_docs  # the one definition of "legacy"; deferred like docs_graph's own import of it
 
     legacy = legacy_docs(_docs(), state)
-    return mode, legacy, not legacy
+    if legacy:
+        return mode, legacy, False
+    code = code_root(ROOT, None)
+    return mode, legacy, drain_next((state or load_state(code))[0], code, {}) is None
 
 
 def finish_migration() -> list[str]:
@@ -736,6 +739,8 @@ def migration_lines(state: tuple[str | None, dict[str, str], bool] | None, cappe
         return []
     if mode != INCREMENTAL:
         return [f"migration `{mode}`: not a mode (only `{INCREMENTAL}`) -- fix the `migration:` line of docs/{OPT_IN}"]
+    if not legacy:
+        return [f"migration {INCREMENTAL}: no legacy doc left, modules still to migrate: the flag stays until `drain next` is none (drain line, or a task on each module)"]
     head = (f"migration {INCREMENTAL}: {len(legacy)} legacy doc(s) left; each task migrates the legacy docs it touches (setup handoff-retire.md, Incremental)"
             + (" -- docs_state.py show --filter migration lists them" if capped else ""))
     return [head] if capped else [head, *(f"migration {rel} {why}" for rel, why in legacy.items())]

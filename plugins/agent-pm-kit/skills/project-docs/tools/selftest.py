@@ -2560,6 +2560,20 @@ def drain_leg(tmp: Path) -> None:
     check("legacy doc migrated: v/ skipped, u/ next (1 commit)", drain() == ["drain next: u/ (0 legacy doc(s), 1 commits 30 d)"], str(drain()))
     opt.write_bytes(b"owner: pm-a\r\nmigration: incremental\r\nmigration-drain: off\r\n")
     check("switch off: no drain line", drain() == [], str(drain()))
+    opt.write_bytes(b"owner: pm-a\r\nmigration: incremental\r\nmigration-drain: on\r\n")
+    tool("docs_state.py", "adopt", cwd=root)
+    put("report/R1.md", "---\none_line: fixed in its task\n---\n\n# R1\n")  # no legacy doc left, u/ still open
+    head = [line for line in tool("docs_state.py", "show", cwd=root).stdout.splitlines() if line.startswith("migration")]
+    check("no legacy doc left, u/ open: show says the flag stays", len(head) == 1 and head[0].startswith("migration incremental: no legacy doc left, modules still to migrate"), str(head))
+
+    def rec(key: str) -> subprocess.CompletedProcess:
+        return subprocess.run(["uv", "run", str(TOOLS / "docs_state.py"), "rec"], cwd=root, input=json.dumps({"msgs": {key: None}}), capture_output=True, text=True)
+
+    check("rec keeps the flag while u/ is open", rec("a1b2c3d4.00000003").returncode == 0 and b"migration: incremental" in opt.read_bytes(), str(opt.read_bytes()))
+    (agent / "reference" / "u").mkdir()
+    put("reference/u/README.md", "---\none_line: u module\n---\n\n# u\n")
+    put("reference/README.md", "---\none_line: root module\n---\n\n# root\n")
+    check("every module migrated: rec removes the flag", rec("a1b2c3d4.00000004").returncode == 0 and b"migration:" not in opt.read_bytes(), str(opt.read_bytes()))
 
 
 def incremental_migration_leg(tmp: Path) -> None:
@@ -2603,6 +2617,9 @@ def incremental_migration_leg(tmp: Path) -> None:
     put("report/R1.md", "---\none_line: kind dropped\n---\n\n# R1\n")
     put("plan/t/a.md", "---\nkind: state\none_line: migrated in its task\n---\n\n# a\n\n## S1 Open\nState: queued\n")
     put("plan/t/b.md", "---\nkind: evidence\none_line: migrated in its task\n---\n\n# b\n\n## S1 Open\nState: queued\n")
+    (agent / "reference" / "t").mkdir(parents=True)  # the root and t/ modules migrated too: the flag waits for every module (S5)
+    put("reference/README.md", "---\none_line: root module\n---\n\n# root\n")
+    put("reference/t/README.md", "---\none_line: t module\n---\n\n# t\n")
     flagged = b"owner: pm-a\r\nplan/ pm-a\r\nmigration: incremental\r\n"
     done = migration_lines()
     check("show at zero: says the migration is done and that the next rec removes the line; the file byte-identical (show is read-only)",
