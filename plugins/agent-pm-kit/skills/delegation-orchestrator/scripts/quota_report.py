@@ -1345,13 +1345,13 @@ def dispatch_item(tab, env):
     tok = lambda v: "–" if v is None else dc.ktok(v)
     pct = lambda v: "–" if v is None else f"{v:.0%}"
     med = dc.medians(ds)
-    usd = {k: [d[k]["usd"] for d in ds if d[k] is not None and not (k == "D" and d["running"])] for k in dc.PHASES}
+    usd = {k: [d[k]["usd"] for d in ds if d[k] is not None and not (k == "D" and d["running"])] for k in dc.PARTS}
     fmt = {"B_tok": lambda v: "–" if v is None else f"{v:,.0f}", "share": pct}
     summary = [[t(f"dph_{k}"), n, *(fmt.get(k, tok)(x) for x in (m, lo, hi)), f"{statistics.median(usd[k]):.2f}" if usd.get(k) else "–"] for k, (n, m, lo, hi) in med.items()]
     days = [[day, len(g), *(fmt.get(k, tok)(dc.medians(g)[k][1]) for k in med)] for day, g in dc.by_day(ds)]
     ph = lambda d, k: tok(d[k]["tok"]) if d[k] is not None else "–"
     rows = [[f"{datetime.fromtimestamp(d['ts']):%m-%d %H:%M}" if d["ts"] else "–", d["task"] or "?", d["role"] or "?", d["model"] or "?", ph(d, "A"), "–" if d["shared"] is None else d["shared"],
-             "–" if d["B_chars"] is None else d["B_chars"], fmt["B_tok"](d["B_tok"]), ph(d, "C1"), ph(d, "C2"), "–" if d["calls"] is None else d["calls"],
+             "–" if d["B_chars"] is None else d["B_chars"], fmt["B_tok"](d["B_tok"]), ph(d, "C1"), ph(d, "I"), "–" if d["calls"] is None else d["calls"],
              "–" if d["wall_s"] is None else f"{d['wall_s']:.0f} s", ph(d, "D") + (f" ({t('d_running')})" if d["running"] and d["D"] else ""), pct(d["share"])] for d in reversed(ds)]
     cap = f'<p class="muted">{esc(t("d_cap", ledger=env["ledger"], cpt=dc.CHARS_PER_TOKEN))}</p>'
     return ok(pooled("dispatch", cap + table(T["th_dsum"], summary, "dsum") + table(T["th_dday"], days, "dday", growing="dday_open") + table(T["th_drow"], rows, "drow", growing="drow_open")))

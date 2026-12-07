@@ -43,6 +43,7 @@ jobs:
       - run: uv run plugins/agent-pm-kit/tests/test_parity.py  # shared facts, docs layout, code-root resolver, S1 suffix list; backend deps via its PEP 723 header
       - run: python plugins/agent-pm-kit/tests/test_config.py  # temp HOME only
       - run: python plugins/agent-pm-kit/tests/test_quota_status.py  # mode table + policies on fixtures; temp HOME only
+      - run: python plugins/agent-pm-kit/tests/test_dispatch_cost.py  # dispatch_cost stage rule + anomalies on synthetic transcripts; temp dir only
       - run: python plugins/agent-pm-kit/tests/test_schedule.py  # renders job files of all 3 OS; never installs
       - run: python plugins/agent-pm-kit/tests/test_usage_schema.py
       - run: python plugins/agent-pm-kit/tests/test_route_log.py  # routing log rows, attempts, audit, Kind: line, --by-task kind; temp state only
