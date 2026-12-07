@@ -1,6 +1,6 @@
 # Migrate platform memory (migration 0.1.20_personal_memory, guided)
 
-PM playbook, run once per host after the manager picks option a (`update-protocol.md`). `migrate.py apply` prints this file's path and changes nothing. `P` = `<plugin>/tools/personal.py`, run as `python P ...`.
+PM playbook, run once per host after the manager picks option a (`update-protocol.md`). `migrate.py apply` prints this file's path and changes nothing. Option b (later) is not offered again automatically; setup step 2 lists it. `P` = `<plugin>/tools/personal.py`, run as `python P ...`.
 
 1. Report: `python P migrate plan` -> JSON {entries, counts}. Each entry: hash, sources (mirrored config dirs collapse to one hash), project, root, name, type, description, proposed {home, type}.
 2. Classify each entry by rule `personal-memory.md`: `store` (type user / feedback / tool / reference; a fact naming one project's code, paths or people is `project`), `project` (that project's `docs/.agent/memory/`), `skip` (stale, secret, the same fact in other words as another entry: keep one). Read the source file when the description does not settle it. Write the classification to a file in the session folder: `{"<hash>": {"home": "store", "type": "tool", "slug": "..."}, "<hash>": {"home": "project", "one_line": "<= 15 words"}, "<hash>": {"home": "skip"}}`. `slug` only on a name clash; `one_line` when the description is over 15 words; `root` when the plan's root is wrong or null.

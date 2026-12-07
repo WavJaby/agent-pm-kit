@@ -27,9 +27,10 @@ export function registryKey(root) {
   return `${version}+${createHash("sha256").update(names.join("\0")).digest("hex").slice(0, 12)}`;
 }
 
-// The one ask-again rule, global and project entries alike: a delivered notice stays quiet until the key changes.
-const answered = (entry, key) => entry.delivered === key;
-const owed = (entry, key) => entry?.checked === key && !answered(entry, key) && entry.pending?.length > 0;
+// The one ask-again rule, global and project entries alike: a migration is offered once, never again automatically, whatever the key (a decline stays declined); a new migration is a new id. `migrate.py list` (setup step 2) still lists it.
+// entry.delivered = ids already shown (a pre-id string value counts as none: shown once more).
+const answered = (entry, m) => Array.isArray(entry.delivered) && entry.delivered.includes(m.id);
+const owed = (entry, key) => (entry?.checked === key ? (entry.pending ?? []).filter((m) => !answered(entry, m)) : []);
 /** Record entries that concern a session in `project` (null = no project root): [global entry, project entry]. */
 const entries = (rec, project) => [rec.global, project === null ? undefined : rec.projects?.[project]];
 
@@ -52,7 +53,7 @@ export function deliverNotice(state, root, cwd) {
   if (!key || !cwd) return null;
   const project = projectOf(cwd);
   const file = recordFile(state);
-  const shown = entries(readJson(file), project).map((e) => (owed(e, key) ? e.pending : []));
+  const shown = entries(readJson(file), project).map((e) => owed(e, key));
   const [global, own] = shown;
   const list = shown.flat().sort(byVersion);
   if (!list.length) return null;
@@ -61,7 +62,7 @@ export function deliverNotice(state, root, cwd) {
     if (!acquire(lock)) return;
     try {
       const rec = readJson(file);
-      entries(rec, project).forEach((e, i) => { if (shown[i].length && e?.checked === key) e.delivered = key; });
+      entries(rec, project).forEach((e, i) => { if (shown[i].length && e?.checked === key) e.delivered = [...new Set([...(Array.isArray(e.delivered) ? e.delivered : []), ...shown[i].map((m) => m.id)])]; });
       writeFileAtomic(file, JSON.stringify(rec, null, 2) + "\n");
     } finally {
       release(lock);
@@ -74,6 +75,6 @@ export function deliverNotice(state, root, cwd) {
   const all = list.length > 1 ? ` All ${list.length} as one set, version order, stopping at the first failure: preview ${cmd("plan", "--all")}, apply ${cmd("apply", "--all")}.` : "";
   const options = (m) => (m.options?.length ? ` Options, the Manager picks one (never pick for them): ${m.options.join("; ")}.` : "");
   const text = `agent-pm-kit ${installedVersion(root)} has migrations pending for ${own.length ? project : "this host (global)"}:\n${list.map((m) => `- ${m.id} (${m.scope}): ${m.summary} Until it runs: ${m.while_pending} Preview: ${cmd("plan", m.id)}${options(m)}`).join("\n")}\n` +
-    `Run the preview, then ask the Manager in this turn's closing message whether to apply (one with options: which option); apply only after a yes: ${cmd("apply", "<id>")}.${all} Declined: things stay as "Until it runs" says, and it is asked again when the plugin version or its set of migrations changes.`;
+    `Run the preview, then ask the Manager in this turn's closing message whether to apply (one with options: which option); apply only after a yes: ${cmd("apply", "<id>")}.${all} Declined: things stay as "Until it runs" says, it is not offered again automatically, and setup step 2 (\`migrate.py list\`) still lists it.`;
   return { text, mark };
 }

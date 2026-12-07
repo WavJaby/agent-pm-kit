@@ -43,7 +43,7 @@ The core rules (`rules/*.md`: roles, decision-gate, execution, git, worker) are 
 
 | Module | Holds | Binds |
 |---|---|---|
-| `language` | English for code, identifiers, comments, docs and all worker traffic; your replies stay in the `reply_language` plugin option. Off: lang-check stops checking workers, the session and language notes drop the English line. | PM + workers |
+| `language` | English for code, identifiers, comments, docs and all worker traffic; your replies stay in the `reply_language` plugin option. Off: lang-check stops checking workers, the session and language notes drop the English line. lang-check checks only Chinese (`zh*`) reply languages; another `reply_language` gets the language note and no check. | PM + workers |
 | `reply-shape` | Replies open with the answer: numbered steps, at most 5 options, one concrete next action, no closers. | PM |
 | `source-tags` | Every heading of a reply or report tagged with its source (`[run]`, `[code]`, `[infer]`...); proposal items tagged `plan` / `new` / `replan`. | PM + workers |
 | `writing` | Information-dense prose; shorthand code comments and docstrings. | PM + workers |
@@ -65,7 +65,7 @@ Code in WSL or in a second repo: keep the project (docs and notes) on the host a
 2. `claude plugin update agent-pm-kit`
 3. Restart Claude Code.
 
-To update without these steps, turn on auto-update for this marketplace once: in a Claude Code session run `/plugin`, open the **Marketplaces** tab, select `agent-pm-kit` and turn auto-update on. Claude Code's default for third-party marketplaces is off ([docs: turn auto-update on or off](https://code.claude.com/docs/en/plugins/install)). Once it is on, Claude Code refreshes the marketplace up to ten minutes after the first message of a session ([docs: when auto-update runs](https://code.claude.com/docs/en/plugins/loading)), and the new version loads on the next launch or after `/reload-plugins`. Read `CHANGELOG.md` before you update: the **Action needed** section of each version lists what you must do yourself.
+To update without these steps, turn on auto-update for this marketplace once: in a Claude Code session run `/plugin`, open the **Marketplaces** tab, select `agent-pm-kit` and turn auto-update on. Claude Code's default for third-party marketplaces is off ([docs: turn auto-update on or off](https://code.claude.com/docs/en/plugins/install)). Once it is on, Claude Code refreshes the marketplace up to ten minutes after the first message of a session ([docs: when auto-update runs](https://code.claude.com/docs/en/plugins/loading)), and the new version loads on the next launch or after `/reload-plugins`. Read [`plugins/agent-pm-kit/CHANGELOG.md`](plugins/agent-pm-kit/CHANGELOG.md) before you update: the **Action needed** section of each version lists what you must do yourself.
 
 The external entry points (the git pre-commit shim, the statusline command, the scheduled jobs) all call `~/.agent-pm-kit/launch.mjs`. The next session start points that launcher at the updated plugin, so they follow the update without reinstalling.
 
@@ -117,13 +117,15 @@ Licence: https://creativecommons.org/licenses/by/4.0/. Changes: model selection,
 
 - `.github/workflows/ci.yml` runs every selftest on Windows, macOS and Linux with Python 3.11 and 3.13, and validates the marketplace and the plugin.
 - `python tools/lint_public.py --history` scans every commit for personal content; `--denylist FILE` adds your own personal words (one regex per line).
-- `python tools/version_check.py` fails when the plugin changed since the last tag without a `plugin.json` version bump, when `CHANGELOG.md` has no section for that version, or when `plugins/agent-pm-kit/CHANGELOG.md` is not an exact copy of it.
+- `python tools/version_check.py` enforces the release policy: the plugin version changes only at a release, and the released commit is tagged `vX.Y.Z`. Between releases the version stays and a plugin change passes (its notes go under `## [Unreleased]`); a version above the nearest tag passes (`release in preparation: vX.Y.Z not tagged` when its tag does not exist yet; the tag may sit on a later commit); a version below it fails; and `plugins/agent-pm-kit/CHANGELOG.md` needs a section for the manifest version with the Added, Fixed and Action needed subsections.
+- `plugins/agent-pm-kit/CHANGELOG.md` is the only changelog: the installed plugin reads it for the update notice, and the release body is its section.
+- A checkout that follows the repository (a `directory` marketplace, a development clone) never waits for a version: session hooks key on content (the migration registry, the shipped rules), so a merged migration or rule change reaches it without a release.
 - `.github/workflows/release.yml` creates the GitHub Release when a `v*` tag is pushed; its body is that version's CHANGELOG section.
 
 Release checklist:
 
 1. Set `version` in `plugins/agent-pm-kit/.claude-plugin/plugin.json`.
-2. In `CHANGELOG.md`, rename `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD`; keep the Added, Fixed and Action needed subsections (`None.` when empty). Then `cp CHANGELOG.md plugins/agent-pm-kit/CHANGELOG.md`.
+2. In `plugins/agent-pm-kit/CHANGELOG.md`, rename `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD`; keep the Added, Fixed and Action needed subsections (`None.` when empty).
 3. Wait for CI to pass on the commit you release.
 4. Tag that commit: `git tag vX.Y.Z <commit>`.
 5. Push the tag: `git push origin vX.Y.Z`. The release workflow creates the Release from the CHANGELOG section, and creates nothing if that section is missing or plugin.json names another version.

@@ -247,7 +247,12 @@ test("migrations: a recorded notice reaches the PM once per project per registry
   assert.ok(!context(run(bumped, [], { input: startPayload(home, "startup", { cwd: a }) }).out).includes("migrations pending")); // 0.1.5's record is not 0.1.6's
   assert.deepEqual(awaitSpawns(home, 1), [spawned(home, "plugin2", a)]); // re-checked at the new version
   assert.equal(record(exec, home, "plugin2", a).rc, 0);
-  assert.ok(context(run(paceOf(home, "plugin2"), ["prompt"], { input: prompt(home, a) }).out).includes("0.1.5_flag")); // asked again
+  assert.ok(!context(run(paceOf(home, "plugin2"), ["prompt"], { input: prompt(home, a) }).out).includes("0.1.5_flag")); // a declined migration is not offered at the next version (F4)
+  fs.writeFileSync(path.join(home, "plugin2", "migrations", "0.1.6_second.py"), MIGRATION.replace('"0.1.5"', '"0.1.6"').replace(/done\.flag/g, "two.flag"));
+  run(bumped, [], { input: startPayload(home, "resume", { cwd: a }) });
+  assert.equal(record(exec, home, "plugin2", a).rc, 0);
+  const next = context(run(paceOf(home, "plugin2"), ["prompt"], { input: prompt(home, a) }).out);
+  assert.ok(next.includes("0.1.6_second") && !next.includes("0.1.5_flag"), next); // a new migration is offered, the declined one stays quiet
 }));
 
 test("migrations: several pending -> the --all form; a failing runner records nothing", () => withHome(({ home, state, run, exec }) => {
@@ -312,7 +317,7 @@ test("migrations: a migration added without a version bump is re-checked and off
   assert.deepEqual(awaitSpawns(home, 1), [spawned(home, "plugin", a)]);
   assert.equal(record(exec, home, "plugin", a).rc, 0);
   const text = context(run(hookFile, [], { input: startPayload(home, "resume", { cwd: a }) }).out);
-  assert.ok(text.includes("- 0.1.5_flag (project)") && text.includes("- 0.1.6_second (project)"), text);
+  assert.ok(text.includes("- 0.1.6_second (project)") && !text.includes("0.1.5_flag"), text); // the new one only: 0.1.5_flag was shown already
 }));
 
 test("setup nudge: rules that change without a version bump nudge again (F1)", () => withHome(({ home, state, run, write }) => {
@@ -347,7 +352,7 @@ test("migrations: a notice counts as delivered only once marked, after the emit 
   assert.equal(recordFile(state).projects[a].delivered, undefined);
   assert.ok(deliverNotice(state, root, a) !== null); // not emitted yet: still owed
   first.mark();
-  assert.equal(recordFile(state).projects[a].delivered, registryKey(root));
+  assert.deepEqual(recordFile(state).projects[a].delivered, ["0.1.5_flag"]);
   assert.equal(deliverNotice(state, root, a), null);
 }));
 

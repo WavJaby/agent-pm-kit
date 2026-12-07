@@ -12,7 +12,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - name: CHANGELOG section as the release body  # fails, creating nothing, when the section is missing or plugin.json names another version
+      - name: CHANGELOG section as the release body  # plugins/agent-pm-kit/CHANGELOG.md; fails, creating nothing, when the section is missing or plugin.json names another version
         run: python -I tools/version_check.py --notes "$GITHUB_REF_NAME" > "$RUNNER_TEMP/notes.md"
       - name: Create the GitHub Release
         env:
