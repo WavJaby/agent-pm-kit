@@ -336,6 +336,11 @@ class Strings(unittest.TestCase):
                 self.assertEqual(self.strings.load(code).__name__, f"strings.{mod}")
         self.assertEqual({self.strings.load(c).LANG for c in ("en", "zh-TW")}, {"en", "zh-Hant-TW"})
 
+    def test_lang_fallback_named(self):
+        for code, fb in (("", False), (" ", False), ("en", False), ("EN-gb", False), ("zh-TW", False), ("fr", True), ("ja-JP", True)):
+            with self.subTest(code=code):
+                self.assertIs(self.strings.fallback(code), fb)
+
 
 class SkillText(unittest.TestCase):
     """delegation-orchestrator ships generic: every file it names exists (its own, or a project-docs tool it tells the PM to run); no host history, account hash or CJK outside the zh string table."""

@@ -11,7 +11,7 @@ Run this command once, as written:
 uv run --no-project --quiet "${CLAUDE_PLUGIN_ROOT}/skills/delegation-orchestrator/scripts/quota_report.py"
 ```
 
-It writes one self-contained HTML file under `~/.agent-pm-kit/reports/` in the configured reply language and prints its path.
+It writes one self-contained HTML file under `~/.agent-pm-kit/reports/` and prints its path. Page language: the configured reply language when it is English or Chinese (Traditional; any `zh*`); any other language -> English, and the page says so.
 
 - Reply with the printed path only. On a non-zero exit, reply with its last stderr line instead.
 - Do not open a browser or the file, and do not add `--open`: the user opens the path themselves.

@@ -9,5 +9,11 @@ def module_name(code):
     return "zh_hant" if (code or "").strip().lower().startswith("zh") else "en"
 
 
+def fallback(code):
+    """True when a non-empty code has no table of its own and the page falls back to English (the page then says so)."""
+    c = (code or "").strip().lower()
+    return bool(c) and module_name(c) == "en" and c.split("-")[0] != "en"
+
+
 def load(code):
     return importlib.import_module(f"{__name__}.{module_name(code)}")
