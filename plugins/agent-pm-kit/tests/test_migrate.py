@@ -1420,5 +1420,23 @@ class RoutingPins(unittest.TestCase):
         self.assertEqual(self.raw(), before)
 
 
+def run_classes_in_parallel(jobs):
+    """Each TestCase class in its own interpreter, `jobs` at a time: every test builds its own temp HOME and project, and spends its time waiting on migrate.py / git subprocesses, so classes overlap their waits. -> exit code."""
+    from concurrent.futures import ThreadPoolExecutor
+    names = [n for n, c in sorted(globals().items()) if isinstance(c, type) and issubclass(c, unittest.TestCase)]
+    def one(name):
+        p = subprocess.run([sys.executable, os.path.abspath(__file__), name], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        return name, p.returncode, p.stdout + p.stderr
+    with ThreadPoolExecutor(max_workers=jobs) as ex:
+        results = list(ex.map(one, names))
+    for name, rc, out in results:
+        print(f"{'ok  ' if rc == 0 else 'FAIL'} {name}: {out.strip().splitlines()[-1] if out.strip() else 'no output'}")
+        if rc:
+            print(out)
+    return int(any(rc for _, rc, _ in results))
+
+
 if __name__ == "__main__":
-    unittest.main()
+    if len(sys.argv) > 1:  # `test_migrate.py <Class[.test]> ...`: plain unittest, what each child runs
+        unittest.main()
+    sys.exit(run_classes_in_parallel(max(1, (os.cpu_count() or 2) // 2)))

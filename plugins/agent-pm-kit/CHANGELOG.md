@@ -41,6 +41,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - Routing x features (L3d F6): `route.py rank --files` / `--root-cause` and the model's beta term; nothing recorded them, so beta was fitted from its prior only and shifted P by an unfitted term.
 
 ### Fixed
+- `selftest.py` (req:114): its 37 legs run as concurrent child interpreters (`-j`, default cpu count // 2; own scratch HOME each) beside the main sequence, 373 s -> 164 s alone on a 20-cpu Windows host; `test_migrate.py` runs its TestCase classes the same way (188 s -> 90 s). The coprocess no-hang checks bound by the configured deadline + `COPROC_FRAME_S` instead of a host-speed guess, and an answering fake no longer gets a 0.5 s deadline a slow interpreter start could trip.
 - `personal.py` reads a YAML-quoted frontmatter value (`description: "..."`, Claude auto-memory's form) as its text: migrated entries kept the quotes in INDEX.md.
 - `quota_series.py --stop5` defaults to 100 (the account's real 5 h limit, no margin), as SKILL.md §2 states; it was 90.
 - The `sample` job runs the codex sampler only when the codex CLI is found (tools.json or PATH): a Claude-only host printed rc 1 every 5 min; now `codex: off`.

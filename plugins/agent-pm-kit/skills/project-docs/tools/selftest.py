@@ -1623,7 +1623,6 @@ def git_state_leg(tmp: Path) -> None:
     check("next line: the heading after its id, decoration and separator dropped; a bare id heading adds nothing",
           ds._heading_rest({"title": "**R10**: Fix the cap"}, "x.md#R10") == "Fix the cap" and ds._heading_rest({"title": "R10"}, "x.md#R10") == "")
     runner_leg(root, gs)
-    coprocess_leg()
 
 
 def _local_sh() -> str | None:
@@ -1685,14 +1684,17 @@ def coprocess_leg() -> None:
     check("EOF on stdin ends the loop rc 0 (its temp dir trap runs)", co.proc.returncode == 0, str(co.proc.returncode))
 
     py = [sys.executable, "-c"]
+    hang_s = 0.5  # the one wait this test pays: a fake that never answers is killed at its deadline
+    slack_s = pj.COPROC_FRAME_S  # kill + reap on top of the deadline: the margin the product allows a live frame, so the bound follows the configured timeout, not host speed
     fakes = {  # fake coprocesses, one failure each; python, so kill() ends the pipe's only writer
         "output closed": "import sys; sys.stdin.readline()",
         "bad header": "import sys; sys.stdin.readline(); sys.stdout.buffer.write(b'W\\0S\\0L\\0\\n'); sys.stdout.flush()",
         "short frame (3 of 10 bytes)": "import sys; sys.stdin.readline(); sys.stdout.buffer.write(b'0 10 0\\nabc'); sys.stdout.flush()",
-        "no frame in 0.5 s": "import sys, time; sys.stdin.readline(); time.sleep(60)",
+        f"no frame in {hang_s:g} s": "import sys, time; sys.stdin.readline(); time.sleep(60)",
     }
     for why, src in fakes.items():
-        fake = pj._Coprocess([*py, src], deadline=0.5)
+        deadline = hang_s if why.startswith("no frame") else slack_s  # an answering fake fails by itself: its deadline is out of reach, so a slow interpreter start is not read as a hang
+        fake = pj._Coprocess([*py, src], deadline=deadline)
         t0 = time.monotonic()
         try:
             fake.run(["git", "status"])
@@ -1701,7 +1703,7 @@ def coprocess_leg() -> None:
             raised = str(e)
         took = time.monotonic() - t0
         check(f"coprocess stops answering -> _CoprocDead {why!r}, killed, later calls None (no hang: {took:.1f} s)",
-              raised is not None and raised.startswith(why) and fake.run(["git", "status"]) is None and fake.proc.wait() is not None and took < 5, f"{raised!r} {took:.1f}s")
+              raised is not None and raised.startswith(why) and fake.run(["git", "status"]) is None and fake.proc.wait() is not None and took < deadline + slack_s, f"{raised!r} {took:.1f}s")
     gone = pj._Coprocess([*py, "pass"])
     gone.proc.wait()
     try:
@@ -3068,24 +3070,86 @@ def module_mirror_leg(tmp: Path) -> None:
     check("module-size: a stem doc under the floor -> fold it into the README", f"{r}/other.md: stem group `pkg/other*` 6 chars < module-stem-min 100" in drift, drift)
 
 
+DEFAULT_JOBS = max(1, (os.cpu_count() or 2) // 2)
+
+LEGS = ("code_root", "plain_worktree", "same_stem", "note_store", "docs_move", "docs_archive", "docs_drift_external", "docs_drift_links", "docs_drift_archive", "docs_layout",
+        "migration_tools", "docs_drift_orphan", "docs_landed", "migration_fixes", "docs_links", "docs_graph", "docs_candidates", "docs_state", "git_state", "docs_request",
+        "docs_show", "derived_landing", "docs_drift_leak", "docs_drift_index_unknown", "repo_root", "shared_corpus", "docs_readme", "docs_data", "generated_stale",
+        "incremental_migration", "drain", "module_mirror", "routing_audit", "own_docs", "migration", "gitignore", "init", "coprocess")
+# Legs build their own `tmp / <name>` dirs and need nothing from the main project (`root`): each runs as a `--leg <name>` child beside the main sequence.
+# A leg is latency-bound (one `uv run` or hook-driven `git commit` after another, 0.5-1.5 s each), so concurrent legs overlap their waits; alone a leg costs what it cost in sequence.
+
+
+def _leg_call(name: str, tmp: Path) -> None:
+    fn = globals()[f"{name}_leg"]
+    fn() if name == "coprocess" else fn(tmp)
+
+
+class LegPool:
+    """Runs LEGS as child interpreters, `jobs` at a time. Each child gets its own copy of the scratch HOME (legs write the routing log, registries and hooks under it), the env as it is at construction (the main sequence sets and deletes variables later), and reports its failures as JSON."""
+
+    def __init__(self, tmp: Path, home: Path, jobs: int):
+        from concurrent.futures import ThreadPoolExecutor
+        self.tmp, self.home, self.env = tmp, home, dict(os.environ)
+        self.pool = ThreadPoolExecutor(max_workers=max(1, jobs))
+        self.futures = {n: self.pool.submit(self._one, n) for n in LEGS}
+
+    def _one(self, name: str) -> tuple[str, list[str]]:
+        home = self.tmp / f"home-{name}"
+        shutil.copytree(self.home, home)
+        result = self.tmp / f"result-{name}.json"
+        env = {**self.env, "HOME": str(home), "USERPROFILE": str(home)}
+        p = subprocess.run([sys.executable, str(Path(__file__).resolve()), "--leg", name, "--tmp", str(self.tmp), "--result", str(result), *(["-v"] if VERBOSE else [])],
+                           env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL)
+        shutil.rmtree(home, ignore_errors=True)
+        out = f"\n[{name}]\n{p.stdout}{p.stderr}"
+        if result.is_file():
+            return out, json.loads(result.read_text(encoding="utf-8"))
+        return out, [f"leg {name} died before reporting (rc {p.returncode}): {(p.stderr or p.stdout)[-300:]}"]
+
+    def finish(self) -> None:
+        """Print each leg's output in LEGS order, add its failures to FAILURES."""
+        for n in LEGS:
+            out, failed = self.futures[n].result()
+            print(out, end="")
+            FAILURES.extend(failed)
+        self.pool.shutdown()
+
+
+def leg_main(name: str, tmp: Path, result: Path) -> int:
+    try:
+        _leg_call(name, tmp)
+    finally:
+        result.write_text(json.dumps(FAILURES), encoding="utf-8")
+    return 0
+
+
 def main() -> int:
     global VERBOSE
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("-v", "--verbose", action="store_true", help="echo each command")
     ap.add_argument("--keep", action="store_true", help="leave the temp project in place")
+    ap.add_argument("-j", "--jobs", type=int, default=DEFAULT_JOBS, help="legs run concurrently (default %(default)s)")
+    ap.add_argument("--leg", choices=LEGS, help=argparse.SUPPRESS)  # child mode: run one leg of LEGS in --tmp, write its failures to --result
+    ap.add_argument("--tmp", type=Path, help=argparse.SUPPRESS)
+    ap.add_argument("--result", type=Path, help=argparse.SUPPRESS)
     args = ap.parse_args()
     VERBOSE = args.verbose
+    if args.leg:
+        return leg_main(args.leg, args.tmp, args.result)
 
     tmp = Path(tempfile.mkdtemp(prefix="project-docs-selftest-"))
     root = tmp / "proj"
     root.mkdir()
+    pool = None
     try:
         # The shim execs the plugin launcher in $HOME/.agent-pm-kit, which a session start fills. A throwaway home filled the same way keeps the gate runnable here and the real home untouched.
         home = tmp / "home"
         home.mkdir()
         os.environ["HOME"] = os.environ["USERPROFILE"] = str(home)
         run(["node", str(TOOLS.parents[2] / "hooks" / "bootstrap.mjs")], tmp, check=True)
+        pool = LegPool(tmp, home, args.jobs)
         new_project(root)
         (root / "src" / "demo" / "thing.py").write_text(SOURCE, encoding="utf-8")
         (root / "src" / "demo" / "cli.py").write_text(TOOL_SOURCE, encoding="utf-8")
@@ -3166,40 +3230,6 @@ def main() -> int:
         pre_commit_leak_leg(root)
         java_leg(root)
         rust_leg(root)
-        code_root_leg(tmp)
-        plain_worktree_leg(tmp)
-        same_stem_leg(tmp)
-        note_store_leg(tmp)
-        docs_move_leg(tmp)
-        docs_archive_leg(tmp)
-        docs_drift_external_leg(tmp)
-        docs_drift_links_leg(tmp)
-        docs_drift_archive_leg(tmp)
-        docs_layout_leg(tmp)
-        migration_tools_leg(tmp)
-        docs_drift_orphan_leg(tmp)
-        docs_landed_leg(tmp)
-        migration_fixes_leg(tmp)
-        docs_links_leg(tmp)
-        docs_graph_leg(tmp)
-        docs_candidates_leg(tmp)
-        docs_state_leg(tmp)
-        git_state_leg(tmp)
-        docs_request_leg(tmp)
-        docs_show_leg(tmp)
-        derived_landing_leg(tmp)
-        docs_drift_leak_leg(tmp)
-        docs_drift_index_unknown_leg(tmp)
-        repo_root_leg(tmp)
-        shared_corpus_leg(tmp)
-        docs_readme_leg(tmp)
-        docs_data_leg(tmp)
-        generated_stale_leg(tmp)
-        incremental_migration_leg(tmp)
-        drain_leg(tmp)
-        module_mirror_leg(tmp)
-        routing_audit_leg(tmp)
-        own_docs_leg(tmp)
 
         print("\nthe instruction file's flags")
         # Two ways to name a flag that no tool has, and only one of them is drift: the entry
@@ -3359,10 +3389,10 @@ def main() -> int:
         check("an unignored notes tree is reported as leaky",
               "leaky" in tool("git_hooks.py", cwd=root).stdout)
 
-        migration_leg(tmp)
-        gitignore_leg(tmp)
-        init_leg(tmp)
+        pool.finish()
     finally:
+        if pool:
+            pool.pool.shutdown(wait=True, cancel_futures=True)  # children still running would lose their tmp
         if args.keep:
             print(f"\nkept: {root}")
         else:
