@@ -55,6 +55,7 @@ jobs:
       - run: node --test "plugins/agent-pm-kit/tests/*.mjs"
       - run: python tools/lint_public.py --selftest
       - run: python tools/lint_public.py
+      - run: python tools/ci_local.py --selftest  # the local CI runner's parser on a fixture workflow
   version:
     runs-on: ubuntu-latest
     steps:

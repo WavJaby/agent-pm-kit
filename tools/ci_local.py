@@ -1,0 +1,296 @@
+#!/usr/bin/env python
+"""Runs this repo's whole CI locally in one foreground command and prints only verdict lines.
+
+Steps run in parallel (-j, default cpu count); per-step wall times -> <logdir>/times.txt, total in the verdict line.
+
+Single source of steps = `.github/workflows/ci.yml`, no second list: every `run:` of jobs `test` and `version`, workflow + job `env` applied, each through bash from the repo root (Git Bash on Windows, never WSL's bash.exe). Job `validate` runs only when `claude` is on PATH (its `npm install -g` setup step is skipped, claude is already installed), else one `skipped: validate (no claude)` line. `uses:` steps and `matrix`/`runs-on` are ignored: the local interpreter and OS are the one matrix cell.
+Each step's combined output goes to `.tmp/<task>/ci/<nn>.log` (numbers = position among all steps, stable under --only; old logs cleared first). stdout: one `FAIL <nn> <cmd head> -> <log>` per failing step, then `ci: <pass>/<total> pass`; exit 1 on any failure.
+The YAML subset ci.yml uses is parsed by hand (stdlib only): a `run:` that is a block scalar, empty, unclosed-quoted or holds `${{ }}` is an error (exit 2), never a silent skip.
+Reads: .github/workflows/ci.yml
+Default: mutating (writes only <repo>/.tmp/<task>/ci/*.log and adds /.tmp/ to the git exclude when missing)
+"""
+import argparse, contextlib, io, os, re, shutil, subprocess, sys, tempfile, time
+from concurrent.futures import ThreadPoolExecutor
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+WORKFLOW = os.path.join(ROOT, ".github", "workflows", "ci.yml")
+JOBS = ("test", "version")
+OPTIONAL_JOB = "validate"
+SETUP_PREFIX = "npm install -g"  # validate's installer step: skipped, claude is already on PATH
+
+
+class CiError(Exception):
+    pass
+
+
+def strip_comment(line):
+    """Cut ` #...` outside quotes; a whole-line comment -> ''."""
+    if line.lstrip().startswith("#"):
+        return ""
+    q = None
+    for i, c in enumerate(line):
+        if q:
+            if c == q:
+                q = None
+        elif c in "'\"":
+            q = c
+        elif c == "#" and i > 0 and line[i - 1] in " \t":
+            return line[:i].rstrip()
+    return line.rstrip()
+
+
+def scalar(v, where):
+    v = v.strip()
+    if v[:1] in "'\"":
+        if len(v) < 2 or v[-1] != v[0]:
+            raise CiError(f"{where}: unclosed quote in {v!r}")
+        v = v[1:-1]
+    if "${{" in v:
+        raise CiError(f"{where}: expression `${{{{ }}}}` cannot run locally: {v!r}")
+    return v
+
+
+def kv(content, where):
+    m = re.match(r"([A-Za-z_][\w-]*):(?:\s+(.*))?$", content)
+    if not m:
+        raise CiError(f"{where}: not `key: value`: {content!r}")
+    return m.group(1), (m.group(2) or "")
+
+
+def parse(text):
+    """-> (workflow env, {job: {"env": {}, "steps": [{"run"?: cmd, ...}]}}), job order kept."""
+    lines = []
+    for n, raw in enumerate(text.splitlines(), 1):
+        s = strip_comment(raw.replace("\t", "    "))
+        if s.strip():
+            lines.append((n, len(s) - len(s.lstrip()), s.strip()))
+    env, jobs = {}, {}
+    top = job = sub = None
+    step_indent = None
+    for n, ind, c in lines:
+        where = f"ci.yml:{n}"
+        if ind == 0:
+            top, job, sub = kv(c, where)[0], None, None
+        elif top == "env":
+            k, v = kv(c, where)
+            env[k] = scalar(v, where)
+        elif top == "jobs":
+            if ind == 2:
+                job = kv(c, where)[0]
+                jobs[job] = {"env": {}, "steps": []}
+                sub = None
+            elif ind == 4:
+                sub = kv(c, where)[0]
+                step_indent = None
+            elif sub == "env":
+                k, v = kv(c, where)
+                jobs[job]["env"][k] = scalar(v, where)
+            elif sub == "steps":
+                if step_indent is None:
+                    step_indent = ind
+                if ind == step_indent:
+                    if not c.startswith("- "):
+                        raise CiError(f"{where}: step list item expected: {c!r}")
+                    k, v = kv(c[2:].strip(), where)
+                    jobs[job]["steps"].append({k: v})
+                elif ind == step_indent + 2:
+                    k, v = kv(c, where)
+                    jobs[job]["steps"][-1][k] = v
+                # deeper = `with:` children, not run commands
+    for j in jobs.values():
+        for st in j["steps"]:
+            if "run" in st:
+                v = st["run"].strip()
+                if not v or v[0] in "|>":
+                    raise CiError(f"run is a block scalar or empty ({v!r}): not supported, put the command on one line")
+                st["run"] = scalar(v, "run")
+    return env, jobs
+
+
+def bash_exe():
+    if sys.platform == "win32":  # PATH `bash` may be WSL's System32\bash.exe
+        git = shutil.which("git")
+        if git:
+            p = os.path.join(os.path.dirname(os.path.dirname(git)), "bin", "bash.exe")
+            if os.path.isfile(p):
+                return p
+    return shutil.which("bash")
+
+
+def plan(text, have_claude):
+    """-> (steps [(nn, job, cmd, env)], notes). Raises CiError on unreadable input."""
+    env, jobs = parse(text)
+    steps, notes = [], []
+    for name in JOBS:
+        if name not in jobs:
+            raise CiError(f"job `{name}` not found in ci.yml")
+    for name, j in jobs.items():
+        if name == OPTIONAL_JOB and not have_claude:
+            notes.append("skipped: validate (no claude)")
+            continue
+        if name not in JOBS and name != OPTIONAL_JOB:
+            raise CiError(f"job `{name}` is neither run nor deliberately skipped by ci_local.py")
+        for st in j["steps"]:
+            cmd = st.get("run")
+            if cmd is None or (name == OPTIONAL_JOB and cmd.startswith(SETUP_PREFIX)):
+                continue
+            steps.append((name, cmd, {**env, **j["env"]}))
+    return [(i, *s) for i, s in enumerate(steps, 1)], notes
+
+
+def ensure_exclude(root):
+    r = subprocess.run(["git", "rev-parse", "--git-common-dir"], cwd=root, capture_output=True, text=True)
+    if r.returncode:
+        return
+    d = os.path.join(root, r.stdout.strip())
+    p = os.path.join(d, "info", "exclude")
+    old = open(p, encoding="utf-8").read() if os.path.isfile(p) else ""
+    if "/.tmp/" not in old.split():
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "a", encoding="utf-8") as f:
+            f.write(("" if old.endswith("\n") or not old else "\n") + "/.tmp/\n")
+
+
+def run_steps(steps, notes, root, task, only=None, jobs=1):
+    """Run the plan; print verdict lines; -> exit code."""
+    bash = bash_exe()
+    if not bash:
+        print("ci: no bash found (Git Bash on Windows)")
+        return 2
+    logdir = os.path.join(root, ".tmp", task, "ci")
+    os.makedirs(logdir, exist_ok=True)
+    for f in os.listdir(logdir):
+        if f.endswith(".log"):
+            os.remove(os.path.join(logdir, f))
+    chosen = [st for st in steps if not only or only in st[2]]
+
+    def one(st):
+        nn, _job, cmd, env = st
+        log = os.path.join(logdir, f"{nn:02d}.log")
+        t0 = time.monotonic()
+        with open(log, "wb") as f:
+            rc = subprocess.run([bash, "-c", cmd], cwd=root, env={**os.environ, **env}, stdin=subprocess.DEVNULL,
+                                stdout=f, stderr=subprocess.STDOUT).returncode
+        return rc, time.monotonic() - t0
+
+    t_all = time.monotonic()
+    with ThreadPoolExecutor(max_workers=max(1, jobs)) as ex:
+        res = list(ex.map(one, chosen))  # steps are independent (temp HOMEs, own logs); results kept in step order
+    wall = time.monotonic() - t_all
+    with open(os.path.join(logdir, "times.txt"), "w", encoding="utf-8") as f:
+        for st, (rc, dt) in zip(chosen, res):
+            f.write(f"{st[0]:02d} {dt:7.1f}s rc={rc} {st[2][:100]}\n")
+    ok = 0
+    for st, (rc, _) in zip(chosen, res):
+        if rc:
+            print(f"FAIL {st[0]:02d} {st[2][:70]} -> {os.path.relpath(os.path.join(logdir, f'{st[0]:02d}.log'), root)}")
+        else:
+            ok += 1
+    for n in notes:
+        print(n)
+    print(f"ci: {ok}/{len(chosen)} pass in {fmt_dur(wall)}")
+    return 0 if ok == len(chosen) else 1
+
+
+def fmt_dur(sec):
+    m, s = divmod(int(round(sec)), 60)
+    return f"{m}m{s:02d}s" if m else f"{s}s"
+
+
+FIXTURE = """\
+name: fx
+on:
+  push:
+env:
+  GREETING: "hi there"  # trailing comment
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [a, b]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          node-version: 22
+      # whole-line comment
+      - run: echo "$GREETING # not a comment" && test "$GREETING" = "hi there"  # comment
+      - name: named
+        run: echo 'x # y'
+  version:
+    env:
+      JOBVAR: j
+    steps:
+      - run: test "$JOBVAR" = j
+      - run: exit 3
+  validate:
+    steps:
+      - run: npm install -g thing
+      - run: true
+"""
+
+
+def selftest():
+    env, jobs = parse(FIXTURE)
+    assert env == {"GREETING": "hi there"}, env
+    assert [len(jobs[j]["steps"]) for j in ("test", "version", "validate")] == [3, 2, 2], jobs
+    assert jobs["test"]["steps"][1]["run"] == 'echo "$GREETING # not a comment" && test "$GREETING" = "hi there"'
+    assert jobs["test"]["steps"][2]["run"] == "echo 'x # y'"
+    steps, notes = plan(FIXTURE, have_claude=False)
+    assert len(steps) == 4 and notes == ["skipped: validate (no claude)"], (steps, notes)
+    steps, notes = plan(FIXTURE, have_claude=True)
+    assert len(steps) == 5 and steps[-1][2] == "true" and not notes, steps
+    for bad, why in (("jobs:\n  test:\n    steps:\n      - run: |\n          x\n", "block scalar"),
+                     ("jobs:\n  test:\n    steps:\n      - run: echo ${{ matrix.os }}\n", "expression"),
+                     ("jobs:\n  test:\n    steps:\n      - run: 'echo\n", "unclosed quote"),
+                     ("jobs:\n  test:\n    steps:\n      - bogus line\n", "not key: value"),
+                     ("jobs:\n  version:\n    steps: []\n", "missing job test"),
+                     ("jobs:\n  test:\n    steps: []\n  version:\n    steps: []\n  other:\n    steps: []\n", "unknown job")):
+        try:
+            plan(bad, have_claude=True)
+        except CiError:
+            continue
+        raise AssertionError(f"no CiError for {why}")
+    with tempfile.TemporaryDirectory() as t:
+        steps, notes = plan(FIXTURE, have_claude=False)
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            rc = run_steps(steps, notes, t, "st", jobs=3)
+        assert rc == 1 and "FAIL 04 exit 3" in out.getvalue() and "ci: 3/4 pass in" in out.getvalue(), out.getvalue()  # step 4 (`exit 3`) fails, the rest pass
+        logs = sorted(x for x in os.listdir(os.path.join(t, ".tmp", "st", "ci")) if x.endswith(".log"))
+        assert logs == ["01.log", "02.log", "03.log", "04.log"], logs
+        assert "hi there" in open(os.path.join(t, ".tmp", "st", "ci", "01.log")).read()
+        with contextlib.redirect_stdout(io.StringIO()):
+            rc = run_steps(steps, notes, t, "st", only="JOBVAR")
+        assert rc == 0  # filter keeps numbering, only matching steps run
+        assert sorted(os.listdir(os.path.join(t, ".tmp", "st", "ci"))) == ["03.log", "times.txt"]
+    assert plan(open(WORKFLOW, encoding="utf-8").read(), have_claude=False)[0], "real ci.yml yields no steps"
+    print("selftest: ok")
+    return 0
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Run the repo's CI steps (from .github/workflows/ci.yml) locally; verdict lines only.")
+    ap.add_argument("--task", default="ci", help="scratch name: logs go to .tmp/<task>/ci/ (default ci)")
+    ap.add_argument("--only", metavar="SUBSTR", help="run only steps whose command contains SUBSTR")
+    ap.add_argument("-j", "--jobs", type=int, default=os.cpu_count() or 1, help="steps run in parallel (default cpu count); per-step times go to <logdir>/times.txt")
+    ap.add_argument("--list", action="store_true", help="print the steps (`<nn> <cmd>`) and exit")
+    ap.add_argument("--selftest", action="store_true", help="parser + runner on a fixture workflow, temp dir only")
+    a = ap.parse_args()
+    if a.selftest:
+        return selftest()
+    try:
+        steps, notes = plan(open(WORKFLOW, encoding="utf-8").read(), shutil.which("claude") is not None)
+    except CiError as e:
+        print(f"ci: unreadable workflow: {e}")
+        return 2
+    if a.list:
+        for nn, job, cmd, _ in steps:
+            print(f"{nn:02d} [{job}] {cmd}")
+        for n in notes:
+            print(n)
+        return 0
+    ensure_exclude(ROOT)
+    return run_steps(steps, notes, ROOT, a.task, a.only, a.jobs)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
