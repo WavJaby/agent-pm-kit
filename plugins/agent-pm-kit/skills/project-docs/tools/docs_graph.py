@@ -19,6 +19,7 @@ Edges (from -> to):
   cites     doc -> code           `docs_links` citation, with its state OK/CHANGED/GONE/MOVED/UNRESOLVED/LINE
   cites     section|doc -> data   a `docs_data.py` marker or a link to .csv/.jsonl; state OK / STALE (data changed after the doc) / GONE
   cites     doc -> request       a `req:<n>` token in prose or an inline code span (fenced blocks and archive docs excluded); an id the ledger lacks is a finding
+  decides   request -> request    a decision recorded `at` another request (ledger `req` row with `at` + `record`)
   relation  doc -> doc            frontmatter `relations:` entry {type, to}; also `superseded_by`, `derived_from` when they name a doc
   parent    child -> parent       location: `<dir>/README.md` parents the docs of its dir and the READMEs of its sub-dirs (nearest
                                   README above when a dir has none; never across the docs/.agent boundary); frontmatter `parent:` overrides;
@@ -40,11 +41,12 @@ Item marks (see `_marks`): a section's `State:` line -> section attr `state` (th
   [{date, text, line}] on the innermost id'd section around them, on the doc node when there is none.
 
 Request nodes (`req:<n>`): attrs `text`, `msg` (message key), `at` (node it concerns), `state` open | closed, `closed_by`
-  (first citing doc, or the landed sha via `close_by_landing`).
+  (first citing doc; `record`: a decision on another request, `at: req:<m>` + `record` attr, edge `decides` -> req:<m>; `close`: a ledger `close` row, `reason` attr;
+  or the landed sha via `close_by_landing`, held while a dispatch of the request runs or is in review).
 
   A section's `title` = its heading text (id included).
 
-json: {"schema": 1, "nodes": [{id, type, title?, kind?, status?, one_line?, doc?, line?, end?, bytes?, lines?, state?, away?, text?, msg?, at?, closed_by?}],
+json: {"schema": 1, "nodes": [{id, type, title?, kind?, status?, one_line?, doc?, line?, end?, bytes?, lines?, state?, away?, text?, msg?, at?, record?, closed_by?, reason?}],
        "edges": [{from, to, type, line?, rel?, state?, detail?, source?}], "findings": [str]}
   parent edges carry source = location | frontmatter | section | file; cites edges carry state + detail (docs_links.Row.detail).
 
@@ -285,7 +287,15 @@ def build(states: bool = True, code_flag: str | None = None) -> Graph:
     for row in read_ledger(DOCS / LEDGER):  # manager requests: ledger `req` rows are their only home; open until a doc cites them or their commit lands (`close_by_landing`)
         if row.get("t") == "req" and isinstance(row.get("id"), str) and row["id"] not in g.nodes:
             at = row.get("at")
-            g.node(row["id"], "request", text=row.get("text"), msg=row.get("msg"), at=(lookup(g, at) or at) if at else None, state="open")
+            at_node = (lookup(g, at) or at) if at else None
+            on_request = at_node in g.nodes and g.nodes[at_node]["type"] == "request" and isinstance(row.get("record"), str)
+            g.node(row["id"], "request", text=row.get("text"), msg=row.get("msg"), at=at_node,
+                   **({"record": row["record"], "state": "closed", "closed_by": "record"} if on_request else {"state": "open"}))
+            if on_request:
+                g.edge(row["id"], at_node, "decides")  # the decision is a neighbour of the request it concerns (`around`)
+    for row in read_ledger(DOCS / LEDGER):  # `rec close req:<n>`: answered or dropped without a doc or a landing
+        if row.get("t") == "close" and row.get("node") in g.nodes and g.nodes[row["node"]]["type"] == "request" and g.nodes[row["node"]]["state"] == "open":
+            g.node(row["node"], "request", state="closed", closed_by="close", reason=row.get("reason"))
 
     for doc, text in sorted(texts.items()):
         fields = frontmatter(text)
@@ -574,11 +584,12 @@ def state_written_at(node: str) -> int | None:
     return int(m.group(1)) if m else None
 
 
-def close_by_landing(g: Graph, gs: dict) -> None:
-    """Request nodes still open whose recorded commit (a ledger `commit` row keyed `req:<n>`) is landed -> `closed`, `closed_by` = the sha. A commit on an unmerged branch closes nothing: `gs` carries it as `review`."""
+def close_by_landing(g: Graph, gs: dict, hold: object = ()) -> None:
+    """Request nodes still open whose recorded commit (a ledger `commit` row keyed `req:<n>`) is landed -> `closed`, `closed_by` = the sha. A commit on an unmerged branch closes nothing: `gs` carries it as `review`.
+    `hold` = requests with a dispatch still running or in review (`docs_state.unfinished_items`): a split request closes by landing only when every dispatch of it is done."""
     for node, r in gs["nodes"].items():
         n = g.nodes.get(node)
-        if n and n["type"] == "request" and n["state"] == "open" and r["state"] == "landed":
+        if n and n["type"] == "request" and n["state"] == "open" and r["state"] == "landed" and node not in hold:
             g.node(node, "request", state="closed", closed_by=r["sha"])
 
 
