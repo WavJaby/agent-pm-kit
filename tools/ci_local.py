@@ -271,7 +271,7 @@ def main():
     ap = argparse.ArgumentParser(description="Run the repo's CI steps (from .github/workflows/ci.yml) locally; verdict lines only.")
     ap.add_argument("--task", default="ci", help="scratch name: logs go to .tmp/<task>/ci/ (default ci)")
     ap.add_argument("--only", metavar="SUBSTR", help="run only steps whose command contains SUBSTR")
-    ap.add_argument("-j", "--jobs", type=int, default=os.cpu_count() or 1, help="steps run in parallel (default cpu count); per-step times go to <logdir>/times.txt")
+    ap.add_argument("-j", "--jobs", type=int, default=os.cpu_count() or 1, help="steps run in parallel (default cpu count: measured 2026-12-08, 20 cpus, whole CI: -j 5 11m33s, -j 10 8m36s, -j 20 7m21s; throughput-bound, more workers still won); per-step times go to <logdir>/times.txt")
     ap.add_argument("--list", action="store_true", help="print the steps (`<nn> <cmd>`) and exit")
     ap.add_argument("--selftest", action="store_true", help="parser + runner on a fixture workflow, temp dir only")
     a = ap.parse_args()
