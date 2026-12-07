@@ -10,6 +10,14 @@
 - Never `pkill -f` or `pgrep -f` a string your own command line contains: it matches the calling shell (kills the caller, or a wait loop never ends). Kill by process name; wait on a completion marker.
 - No `sleep` loops or heartbeats. Wait for a background job with its wait helper, in the same turn; never end the turn while it runs. A scheduled wake for keep-alive is the PM's (skill `agent-pm-kit:delegation-orchestrator`), not a sleep.
 
+## Scratch files
+
+- One home for temporary files: `<checkout root>/.tmp/<task>/` (worker: its brief's `Task:` name; PM: `.tmp/pm/`); in a WSL/VM checkout, that checkout's `.tmp/`; outside any git project, `~/.agent-pm-kit/tmp/<task>/`. Never /tmp, %TEMP%, the repo root or the home dir by hand: files scattered there are never cleaned.
+- Holds generated scripts, gate runs and their logs, downloads, probe output, intermediate data. `.tmp` is never cited: anything cited later (a measured log, a result) is copied to the docs evidence home before the task ends.
+- Kept out of git by `/.tmp/` in `$(git rev-parse --git-common-dir)/info/exclude` (local, shared by all worktrees), added on first use when missing; never a tracked `.gitignore` line: tracked files must not depend on agent state.
+- Deleted when its task lands or is abandoned, in the same turn as its worktree removal (`git worktree remove` deletes an ignored `.tmp/` with the worktree; one in the main checkout is removed by hand).
+- OS temp dirs only through code that deletes its own (`tempfile.TemporaryDirectory`, `mkdtemp` + cleanup).
+
 ## Permissions
 
 - Prefer the sandbox / least-privileged mode for reads, edits, tests and static checks that stay in the workspace or approved temp roots.
