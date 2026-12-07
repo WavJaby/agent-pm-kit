@@ -16,7 +16,7 @@
 // Rows: dispatch {t, ts, session, tool, id, thread?, task, role, nodes, model?, isolation?, since?, worktrees?}, report {t, ts, session, id, status, reason?}. id = Agent agentId | delegate_task taskId = the id a completion names.
 // post-tool also reminds the PM (additionalContext) while `migration: incremental` is set: the dispatched task migrates the legacy docs it touches (migrationReminder).
 // Routing (every PM dispatch whose brief has a `Kind:` line; a corpus or not, the routing log is cross-project): one `dispatch` row in <state>/routing/log.jsonl,
-// written by route_log.py `hook` (uv run; its row shape, budget mapping and writer lock). No Kind line -> no routing row. Model, effort, harness and budget: routingInput.
+// written by route_log.py `hook` (uv run; its row shape, provider -> harness / effort option / budget table PROVIDERS, writer lock). No Kind line -> no routing row. Raw call fields: routingInput.
 // The brief text goes to route_log, which reads the task name from its Task: line (no such line -> refused there, one hookError) and the project from cwd (route_log.project_of).
 // A refused routing row is also told to the PM in the same PostToolUse (additionalContext "routing row refused: <reason>"): it can re-dispatch with a valid brief now.
 // A cancel the ledger row is written for also closes the routing attempt: route_log `outcome <task> --outcome abandoned --project <cwd>` (its one outcome writer; the
@@ -41,7 +41,6 @@ const ROLE_LINE = new RegExp(`^Role: (${ROLES.join("|")})[ \\t\\r]*$`, "m");
 export const TASK_LINE = /^Task: (?!<)(\S+)[ \t\r]*$/m; // = quota_lib.TASK_LINE_RE (whole line, one token; prose -> no task); tests/test_parity.py holds them equal
 export const NODES_LINE = /^Nodes:[ \t]*(.*)$/m; // = _project.NODES_LINE; tests/test_parity.py holds them equal
 const NODES_SEP = /[\s,]+/; // = _project.NODES_SEP: spaces and/or commas; a comma is never part of an id
-const EFFORT_LINE = /^Effort: (\S+)[ \t\r]*$/m; // brief-side effort, used when the call's target.options names none
 
 /** {task, role, nodes} of a brief; role absent -> implementer (rules section Worker), Task/Nodes absent -> null / []. */
 export function parseBrief(text) {
@@ -52,40 +51,30 @@ export function parseBrief(text) {
   };
 }
 
-/** {kind, effort} of a brief: kind = its Kind: line or null, effort = its Effort: line or null. */
+/** {kind} of a brief: its Kind: line or null. */
 export function parseRouting(text) {
-  return { kind: KIND_LINE.exec(text)?.[1] ?? null, effort: EFFORT_LINE.exec(text)?.[1] ?? null };
+  return { kind: KIND_LINE.exec(text)?.[1] ?? null };
 }
 
-/** route harness of a T3 providerInstanceId: `antigravity`, `claudeAgent*` -> claude-code; any other id throws (one hookError row, no routing row). */
-export function harnessOf(provider) {
-  if (provider === "antigravity") return "antigravity";
-  if (typeof provider === "string" && provider.startsWith("claudeAgent")) return "claude-code";
-  throw new Error(`providerInstanceId ${JSON.stringify(provider)} has no routing harness`);
-}
-
-/** route_log.py hook input of a dispatch call (Agent or delegate_task) whose brief has a Kind: line; null otherwise. brief: the text; route_log reads the task name from its
- *  Task: line (none -> it refuses the row, one hookError). Model: the call's model (a native Agent: its resolved model), else '?'. Effort: target.options effort /
- *  thought_level, else the brief's Effort: line, else '?'. Native Agent -> provider null (budget = the session's account, route_log). */
+/** route_log.py hook input of a dispatch call (Agent or delegate_task) whose brief has a Kind: line; null otherwise. Raw fields only: route_log maps provider ->
+ *  harness, effort option id and budget (route_log.PROVIDERS, one table) and reads Task: / Effort: from the brief. Model: the call's model (a native Agent: its
+ *  resolved model), else '?'. Native Agent -> provider null, options {}. */
 export function routingInput(p, ts = Date.now()) {
   const agent = p.tool_name === "Agent";
   if (!agent && p.tool_name !== "mcp__t3-code__delegate_task") return null;
   const input = p.tool_input ?? {};
   const text = String(agent ? input.prompt ?? "" : input.task ?? "");
-  const { kind, effort } = parseRouting(text);
+  const { kind } = parseRouting(text);
   if (!kind) return null;
-  const target = input.target ?? {};
-  const opts = target.options ?? {};
-  const provider = agent ? null : target.providerInstanceId ?? null;
+  const target = agent ? {} : input.target ?? {};
   return {
     t: ts / 1000,
     brief: text,
     kind,
     session: p.session_id ?? null,
     model: (agent ? input.model ?? p.tool_response?.resolvedModel : target.model) ?? "?",
-    effort: opts.effort ?? opts.thought_level ?? effort ?? "?",
-    harness: agent ? "claude-code" : harnessOf(provider),
-    provider,
+    provider: target.providerInstanceId ?? null,
+    options: target.options ?? {},
     cwd: p.cwd ?? process.cwd(),
   };
 }

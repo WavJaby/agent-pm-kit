@@ -191,14 +191,32 @@ def _session_accts(session, state):
     return out
 
 
-def budget_of(d, state=None):
-    """Hook input -> the candidate's budget token. antigravity -> its model's quota group (quota_lib.quota_group); a T3 delegate -> the accounts.json
-    account whose t3_provider is the call's providerInstanceId; a native Agent (no provider) -> the dispatching session's account; none -> '?'."""
-    if d.get("harness") == "antigravity":
-        return budget_id(q.quota_group(d.get("model")))
-    provider = d.get("provider")
+# T3 providerInstanceId prefix -> (route harness, its target.options effort id): the one table of a delegate's provider (orchestrator_capabilities, 2026-12-07).
+# A native Agent (provider None) = claude-code, effort from the brief's Effort: line only. Prefix: T3 names extra instances of one provider '<id>_<suffix>'.
+PROVIDERS = (("claudeAgent", "claude-code", "effort"), ("codex", "codex", "reasoningEffort"), ("antigravity", "antigravity", "thought_level"))
+EFFORT_LINE_RE = re.compile(r"^Effort: (\S+)[ \t\r]*$", re.M)  # brief-side effort, used when the call options name none
+
+
+def provider_of(provider):
+    """providerInstanceId -> (harness, effort option id); None -> native Agent; an id no PROVIDERS prefix names -> ValueError (no row)."""
     if provider is None:
-        accts = _session_accts(d.get("session"), state)
+        return "claude-code", None
+    hit = next((h for h in PROVIDERS if isinstance(provider, str) and provider.startswith(h[0])), None)
+    if hit is None:
+        raise ValueError(f"providerInstanceId {provider!r} has no routing harness (PROVIDERS)")
+    return hit[1], hit[2]
+
+
+def budget_of(harness, model, provider, session, state=None):
+    """-> the candidate's budget token, as route.py budgets() names it per harness. antigravity -> the model's quota group (quota_lib.quota_group);
+    codex -> CODEX_ACCT (one account); claude-code: a T3 delegate -> the accounts.json account whose t3_provider is the providerInstanceId, a native Agent ->
+    the session's account (session-acct.jsonl, last row); none -> '?'."""
+    if harness == "antigravity":
+        return budget_id(q.quota_group(model))
+    if harness == "codex":
+        return budget_id(q.CODEX_ACCT)
+    if provider is None:
+        accts = _session_accts(session, state)
     else:
         accounts = _paths.read_json(os.path.join(state or _paths.state_root(), "accounts.json")).get("accounts")
         accts = [k for k, v in (accounts if isinstance(accounts, dict) else {}).items() if isinstance(v, dict) and v.get("t3_provider") == provider]
@@ -206,13 +224,19 @@ def budget_of(d, state=None):
 
 
 def hook_row(d, state=None):
-    """Hook input {t, brief, kind, session, model, effort, harness, provider, cwd} (dispatch-log.mjs routingInput) -> one validated dispatch row, src hook; project = project_of(cwd).
+    """Hook input {t, brief, kind, session, model, provider, options, cwd} (dispatch-log.mjs routingInput) -> one validated dispatch row, src hook; project = project_of(cwd).
     task = the brief's Task: name (quota_lib.worker_tags, the transcript's rule); no Task: line -> None -> refused (ValueError).
-    model -> its price family (quota_parse.family, the key route_model.model_key gives; no numpy here); absent model / effort -> '?'."""
+    harness + effort option: provider_of; effort = options[that id], else the brief's Effort: line, else '?'.
+    model -> its price family (quota_parse.family, the key route_model.model_key gives; no numpy here), any harness: a Claude model on antigravity is cell (opus, e, antigravity)."""
+    brief = d.get("brief") if isinstance(d.get("brief"), str) else ""
+    provider = d.get("provider")
+    harness, eff_id = provider_of(provider)
+    opts = d.get("options") if isinstance(d.get("options"), dict) else {}
+    m = EFFORT_LINE_RE.search(brief)
+    effort = (opts.get(eff_id) if eff_id else None) or (m.group(1) if m else None) or "?"
     model = d.get("model") or "?"
-    cand = {"model": quota_parse.family(model) or model, "effort": d.get("effort") or "?", "harness": d.get("harness"), "budget": budget_of(d, state)}
-    brief = d.get("brief")
-    task = q.worker_tags(brief if isinstance(brief, str) else "")["task"]
+    cand = {"model": quota_parse.family(model) or model, "effort": effort, "harness": harness, "budget": budget_of(harness, model, provider, d.get("session"), state)}
+    task = q.worker_tags(brief)["task"]
     cwd = d.get("cwd")
     return dispatch_row(d.get("t"), task, d.get("kind"), cand, session=d.get("session"), src="hook", project=project_of(cwd) if isinstance(cwd, str) else None)
 

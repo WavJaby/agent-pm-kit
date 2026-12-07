@@ -320,6 +320,32 @@ class Cli(unittest.TestCase):
             r = self.run_cli(d, "audit", "--all")
             self.assertEqual((r.returncode, r.stdout.strip()), (0, "no open attempts (all projects)"))
 
+    def test_codex_and_antigravity_delegates_end_to_end(self):
+        # T3 delegate_task shapes (orchestrator_capabilities 2026-12-07) -> route_log hook rows -> record done -> rank (default candidates, no --cand) scores each cell with
+        # own_n 1 on its harness's budget: codex @codex; a Claude model on antigravity @ the Claude group (quota group by vendor, not by the 'opus' key).
+        now = int(datetime.datetime.now(datetime.timezone.utc).timestamp())
+        calls = (("codex", "gpt-6.2-sol", {"reasoningEffort": "xhigh"}, "gpt-6.2-sol xhigh codex @codex"),
+                 ("antigravity", "claude-opus-5-5", {"thought_level": "high"}, "opus high antigravity @Claude_and_GPT_models"),
+                 ("antigravity", "gemini-4-neon", {"thought_level": "xhigh"}, "gemini-4-neon xhigh antigravity @Gemini_Models"))
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "usage-log.jsonl"), "w", encoding="utf-8") as f:
+                f.write(json.dumps({"t": now, "platform": "codex", "acct": "codex", "read_t": now, "used5": 0, "reset5": now + 3600, "used7": 10, "reset": now + 3 * 86400}) + "\n")
+                for g in ("Claude and GPT models", "Gemini Models"):
+                    for w, rs in (("weekly", now + 3 * 86400), ("5h", now + 3600)):
+                        f.write(json.dumps({"t": now, "platform": "antigravity", "group": g, "window": w, "used_pct": 10.0, "reset_t": rs}) + "\n")
+            for i, (prov, model, opts, want) in enumerate(calls):
+                rl.append([rl.hook_row({"t": 100 + i, "brief": f"Task: e2e-{i}\nKind: mechanical\n", "kind": "mechanical", "session": None, "model": model,
+                                        "provider": prov, "options": opts}, d)], d)
+                self.assertEqual([rl.cand_str(x["candidate"]) for x in rl.read_rows(d)[0] if x["task"] == f"e2e-{i}"], [want])
+                r = self.run_cli(d, "record", f"e2e-{i}", "--outcome", "done", "--project", "?")
+                self.assertEqual(r.returncode, 0, r.stderr)
+            r = self.run_cli(d, "rank", "mechanical", "--no-seeds", "--json")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            rep = json.loads(r.stdout)
+            singles = {e["chain"][0]: (e["own_n"], e["scored"]) for e in rep["chains"] if len(e["chain"]) == 1}
+            for *_, want in calls:
+                self.assertEqual(singles.get(want), (1.0, True), (want, sorted(singles)))
+
     def test_bad_candidate_refused(self):
         with tempfile.TemporaryDirectory() as d:
             r = self.run_cli(d, "rank", "bounded", "--cand", "opus low")
