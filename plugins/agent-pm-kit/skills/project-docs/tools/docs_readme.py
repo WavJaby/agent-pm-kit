@@ -9,6 +9,8 @@ index built by hand goes stale in one direction only -- older than the files, be
 edit files and nobody edits the index -- and this corpus proved it four times before anyone
 went looking. A generated listing cannot: it has no separate copy to fall behind.
 
+A doc that `docs_drift.legacy_marks` lists (`migration: incremental`, an older layout) gets ` legacy` after its name.
+
 Only the block between the markers is written. The prose above and below is the author's and is
 never touched, so a README stays a document that happens to carry a table, not a table:
 
@@ -61,6 +63,9 @@ def _lists(sub: Path, parent: str) -> bool:
 
 
 def render(directory: Path) -> str | None:
+    from docs_drift import legacy_marks, legacy_tag  # deferred: drift imports this module too; computed once per process
+
+    marks = legacy_marks()
     rows = []
     parent = directory.relative_to(DOCS).as_posix()
     for child in sorted(directory.glob("*.md"), key=lambda p: _sort_key(p.name)):
@@ -69,15 +74,15 @@ def render(directory: Path) -> str | None:
         f = _fields(child)
         # Listed either way. A child with no frontmatter is a gap someone has to fill, and
         # leaving it out of the table would hide exactly the document nobody has classified.
-        rows.append((child.name, f.get("kind", "**?**"), f.get("one_line", "**no frontmatter**")))
+        rows.append((child.name, legacy_tag(marks, child.relative_to(DOCS).as_posix()), f.get("kind", "**?**"), f.get("one_line", "**no frontmatter**")))
     for sub in sorted(d for d in directory.iterdir() if _lists(d, parent)):
         entry = sub / "README.md"
         f = _fields(entry) if entry.exists() else {}
-        rows.append((f"{sub.name}/", f.get("kind", "—"), f.get("one_line", "")))
+        rows.append((f"{sub.name}/", "", f.get("kind", "—"), f.get("one_line", "")))
     if not rows:
         return None
     out = ["| Document | Kind | What it is for |", "| --- | --- | --- |"]
-    out += [f"| [`{n}`]({n}) | {k} | {o} |" for n, k, o in rows]
+    out += [f"| [`{n}`]({n}){m} | {k} | {o} |" for n, m, k, o in rows]
     return "\n".join(out)
 
 

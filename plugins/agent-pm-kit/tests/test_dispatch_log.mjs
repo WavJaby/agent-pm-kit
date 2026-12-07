@@ -71,11 +71,37 @@ test("dispatch-log post-tool: `migration: incremental` in .project-docs -> the r
   const out = JSON.parse(r.out).hookSpecificOutput;
   assert.equal(out.hookEventName, "PostToolUse");
   assert.ok(out.additionalContext.startsWith("[automatic sticky note · hook:dispatch-log · for the PM"), out.additionalContext);
-  assert.ok(out.additionalContext.includes("Incremental docs migration is on") && out.additionalContext.includes("(plan/x.md#S1, plan/x.md#S2)")
+  assert.ok(out.additionalContext.includes("Incremental docs migration is on") && !out.additionalContext.includes("plan/x.md#S1, plan/x.md#S2") // never every node: the legacy filter is docs_drift --legacy
     && out.additionalContext.includes("docs_state.py show --filter migration"), out.additionalContext);
   assert.equal(p.ledger().length, 1); // the dispatch row is written as without the flag
   fs.writeFileSync(path.join(p.proj, "docs", ".agent", ".project-docs"), "owner: pm-a\n# migration: incremental\n"); // commented out = off
   assert.equal(postTool(h, p, input).out, "");
+}));
+
+test("dispatch-log migrationReminder: names only the nodes the legacy filter marks (no code path, req id or migrated doc); a failed filter says so, never lists every node", () => withHome((h) => {
+  const p = project(h);
+  const flag = path.join(p.proj, "docs", ".agent", ".project-docs");
+  fs.writeFileSync(flag, "migration: incremental\n");
+  // a child process: a failed filter logs a hookError under the child's HOME (the test's temp home), never the real one
+  const script = h.write("remind.mjs", `import { migrationReminder } from ${JSON.stringify(pathToFileURL(hook("dispatch-log.mjs")).href)};
+    const rows = [{ t: "dispatch", nodes: ["plan/x.md#S1", "plan/y.md", "src/a.py#f", "req:7"] }];
+    const asked = [];
+    const some = migrationReminder(process.argv[2], rows, (root, nodes) => { asked.push(root, nodes); return { "plan/x.md#S1": "no one_line" }; });
+    const none = migrationReminder(process.argv[2], rows, () => ({}));
+    const failed = migrationReminder(process.argv[2], rows, () => { throw new Error("uv missing"); });
+    console.log(JSON.stringify({ asked, some, none, failed }));`);
+  const r = h.run(script, [p.proj]);
+  assert.equal(r.rc, 0, r.err);
+  const o = JSON.parse(r.out);
+  assert.deepEqual(o.asked, [p.proj, ["plan/x.md#S1", "plan/y.md", "src/a.py#f", "req:7"]]);
+  assert.ok(o.some.includes("Legacy among its nodes: plan/x.md#S1. ") && !o.some.includes("plan/y.md") && !o.some.includes("req:7") && !o.some.includes("src/a.py"), o.some);
+  assert.ok(o.none.includes("None of its nodes is a legacy doc. "), o.none);
+  assert.ok(o.failed.includes("could not be read") && !o.failed.includes("plan/x.md"), o.failed);
+  assert.equal(p.errors().length, 1);
+  fs.writeFileSync(flag, "owner: pm-a\n");
+  const off = h.write("off.mjs", `import { migrationReminder } from ${JSON.stringify(pathToFileURL(hook("dispatch-log.mjs")).href)};
+    console.log(JSON.stringify(migrationReminder(process.argv[2], [{ t: "dispatch", nodes: ["a"] }], () => { throw new Error("not asked while the flag is off"); })));`);
+  assert.equal(h.run(off, [p.proj]).out.trim(), '""');
 }));
 
 test("dispatch-log post-tool: a brief with no Role / Task / Nodes line -> role implementer, task null, nodes []", () => withHome((h) => {
