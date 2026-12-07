@@ -78,7 +78,7 @@ export async function pace(p, mode) {
   const now = Date.now() / 1000;
   const cfg = effective(SKILL, now);
   if (mode === "tool" && now - (old.t ?? 0) < cfg["pace.check_s"]) return "";
-  const cur = { t: now, ...(await measure(p)), ...safeConfigState(now) };
+  const cur = { t: now, ...(await measure(p)), ...safeConfigState(now), overrun: lastOverrun() };
   mkdirSync(STATE_DIR, { recursive: true });
   const changes = old.t === undefined ? [] : diff(old, cur);
   writeFileSync(file, JSON.stringify(cur));
@@ -176,7 +176,8 @@ export function summarize(ctxText, quotaText) {
     if (h) {
       const tail = h[7];
       const num = (k) => tail.match(new RegExp(` ${k} ([^\\s;]+)`))?.[1] ?? "-"; // " ratio " never matches ratio5
-      cur = accts[h[1]] = { label: h[2] ?? "", mode: h[3], use: `5h ${h[5]}% 7d ${h[6]}%`, ahead: num("ahead"), ratio: num("ratio"), fc5: "", st5: "", fc7: "", st7: "", stale: /stale/i.test(l) };
+      const ageM = l.match(/STALE reading (\d+) min/); // quota_status prints the reading's age only when stale
+      cur = accts[h[1]] = { label: h[2] ?? "", mode: h[3], use: `5h ${h[5]}% 7d ${h[6]}%`, ahead: num("ahead"), ratio: num("ratio"), fc5: "", st5: "", fc7: "", st7: "", stale: /stale/i.test(l), age: ageM ? Number(ageM[1]) : null };
       continue;
     }
     const f = l.match(/^\s+forecast (5h|7d) (\w+): (.*)$/);
@@ -202,10 +203,26 @@ export function line(s) {
   const items = quietBand(s.band) ? [] : [`ctx ${s.ctx}, band: ${s.band}`];
   for (const [id, x] of Object.entries(s.accts)) {
     const act = QUIET.has(x.mode) ? [] : [ACTIONS[x.mode]?.(x) ?? `apply skill agent-pm-kit:delegation-orchestrator §2 row ${x.mode}`];
-    if (x.stale) act.push("quota reading STALE: check the usage-sample task before pacing on it");
+    if (x.stale) act.push("quota reading STALE: check the usage-sample task before pacing on it" + overrunNote(s, x));
     if (act.length) items.push(`${who(id, x)} ${x.mode} ${x.use}${fc(x, "5")}${fc(x, "7")}: ${act.join("; ")}`);
   }
   return items.length ? ["pace: action needed", ...items.map((i) => `- ${i}`)].join("\n") : "";
+}
+
+/** Newest row of <state>/cache/quota-sample/overruns.jsonl ({t, pid, started, due}), null when missing or unreadable (the STALE text then stays as it was). */
+export function lastOverrun() {
+  try {
+    const rows = readFileSync(join(stateRoot(), "cache", "quota-sample", "overruns.jsonl"), "utf8").split("\n").filter((l) => l.trim());
+    const r = JSON.parse(rows.at(-1));
+    return typeof r?.t === "number" ? r : null;
+  } catch { return null; }
+}
+
+/** "; last sampler run did not finish (...)" when the newest overrun is newer than the account's reading (reading time = s.t - age); "" otherwise. */
+export function overrunNote(s, x) {
+  const o = s.overrun;
+  if (!o || x.age == null || !(o.t > s.t - x.age * 60)) return "";
+  return `; last sampler run did not finish (${Math.round((s.t - o.t) / 60)} min ago, sampling ${o.due?.length ? o.due.join(", ") : "none"})`;
 }
 
 /** Config part of the state: display line, stored change key, live overrides. {} when config cannot be read: a broken file must not silence the quota line. */
@@ -239,7 +256,7 @@ export function diff(old, cur) {
     if (!o) continue;
     if (o.mode !== x.mode) out.push(`CHANGE ${who(id, x)} mode ${o.mode} -> ${x.mode}: apply skill agent-pm-kit:delegation-orchestrator §2 row ${x.mode} to new workers on this account`);
     if (runsOut(o) !== runsOut(x)) out.push(`CHANGE ${who(id, x)} 7d forecast: ${x.fc7}`);
-    if (!o.stale && x.stale) out.push(`CHANGE ${who(id, x)} quota reading STALE: check the usage-sample task before pacing on it`);
+    if (!o.stale && x.stale) out.push(`CHANGE ${who(id, x)} quota reading STALE: check the usage-sample task before pacing on it${overrunNote(cur, x)}`);
   }
   return out;
 }
