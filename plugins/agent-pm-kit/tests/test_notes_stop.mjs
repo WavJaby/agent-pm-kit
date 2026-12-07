@@ -543,20 +543,21 @@ test("notes-stop: a worker in a linked worktree is told of the markers in its ow
 
 test("notes-stop: a failing `notes.py stale` blocks once with its error, logs one hook error, and is not rerun until an input changes", () => withHome((h) => {
   const { proj } = plainWorktree(h);
-  h.write("proj/src/m.java", "class m {}\n"); // one notes identity for two files: notes.py refuses every command
+  h.write("proj/src/n.py", "x = 1\n");
+  h.write("proj/docs/.agent/hidden-note/src/n.py.note", "stray text\n"); // no heading: the index rebuild refuses to read it
   h.write("proj/docs/.agent/hidden-note/src/m.py.note", "## f\nthe note\n"); // no index: the Stop runs stale
   const staleRuns = (r) => r.spawns.filter((s) => /notes\.py stale/.test(s)).length;
   const errors = () => fs.readFileSync(path.join(h.home, ".agent-pm-kit", "hook-errors.log"), "utf8").trim().split("\n");
   const first = stopSpied(h, proj);
   const out = JSON.parse(first.out);
   assert.equal(out.decision, "block", first.out);
-  assert.match(out.reason, /`notes\.py stale` failed, so no note is being checked[\s\S]*one notes identity 'src\.m'/);
+  assert.match(out.reason, /`notes\.py stale` failed, so no note is being checked[\s\S]*text before the first/);
   assert.equal(staleRuns(first), 1);
   const again = stopSpied(h, proj);
   assert.match(JSON.parse(again.out).systemMessage, /notes\.py stale failed .*still open/, again.out);
   assert.equal(staleRuns(again) - staleRuns(first), 0, "the spy log accumulates: no further stale run");
   assert.equal(errors().length, 1);
-  fs.rmSync(path.join(proj, "src", "m.java"));
+  fs.rmSync(path.join(proj, "docs", ".agent", "hidden-note", "src", "n.py.note"));
   const fixed = stopSpied(h, proj);
   assert.equal(staleRuns(fixed) - staleRuns(first), 1);
   assert.doesNotMatch(fixed.out, /failed/);

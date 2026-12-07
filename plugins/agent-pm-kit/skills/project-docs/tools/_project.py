@@ -1240,9 +1240,11 @@ def private_refs(text: str, rel: str, private_ids: frozenset[str] | set[str] = f
 # in history is silent for it. `.md` targets, URLs, anchors, `..` and absolute paths are never citations.
 _FENCE = re.compile(r"^( {0,3})(`{3,}|~{3,}).*?^\1\2[`~]*[ \t]*$", re.M | re.S)
 _CODE_SPAN = re.compile(r"(`+)(?!`).+?(?<!`)\1", re.S)
-_CITE_LINK = re.compile(r"(?<!!)\[([^\]\n]+)\]\(([^)\s]+)\)")
+_CITE_LINK = re.compile(r"(?<!!)\[([^\]\n]+)\]\(")  # up to the destination: `_destination` reads that
 _LINE_FRAGMENT = re.compile(r"[1-9]\d*(?:-[1-9]\d*)?")
-_SYMBOL = r"[A-Za-z_$][\w$.]*"
+# A symbol = the part of a note key after `#`, in every language's spelling: `K.g`, `run(int,String)`, `Type<Trait>.name`, `m!`, `Type.$field`, `f[cfg(unix)]`, a Rust self type `&T`, `*constT`, `(A,B)`, `[T;4]`.
+# Never starts with a digit (`#12` is a line) or `<` (`#<name>` in prose is a placeholder).
+_SYMBOL = r"(?:[^\W\d]|[$&*(\[])[^\s`]*"
 _CITE_MENTION = re.compile(rf"`(?:\./)?([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+)(?:#({_SYMBOL})|:[^`]*)?`")
 _SIBLING_EXT = re.compile(r"^(.+?)(\.[A-Za-z0-9]+)((?:/\.[A-Za-z0-9]+)+)$")
 
@@ -1260,6 +1262,22 @@ def _citable(path: str) -> bool:
     parts = path.split("/")
     return (bool(path) and "\\" not in path and ":" not in path and not path.startswith("/") and ".." not in parts
             and "." not in parts and not path.endswith(".md") and "" not in parts)
+
+
+def _destination(text: str, start: int) -> int | None:
+    """End of the link destination opening at `start`: the `)` closing the link, parentheses inside pairing up as in CommonMark (`#run(int)`, `#f[cfg(all(a,b))]`). None: empty, or whitespace first."""
+    depth = 0
+    for i in range(start, len(text)):
+        c = text[i]
+        if c.isspace():
+            return None
+        if c == "(":
+            depth += 1
+        elif c == ")":
+            if not depth:
+                return i if i > start else None
+            depth -= 1
+    return None
 
 
 def prose(text: str, spans: bool = True) -> str:
@@ -1281,7 +1299,10 @@ def code_citations(text: str, local: Callable[[str], bool] = lambda _p: False) -
 
     out: dict[tuple[str, str | None, str], Citation] = {}
     for m in _CITE_LINK.finditer(prose_text):
-        url = text[m.start(2):m.end(2)]
+        end = _destination(prose_text, m.end())
+        if end is None:
+            continue
+        url = text[m.end():end]
         if "://" in url or url.startswith(("#", "mailto:")):
             continue
         path, _, fragment = url.partition("#")

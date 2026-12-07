@@ -411,7 +411,7 @@ const notesLog = (f) => rows(path.join(f.proj, "docs", ".agent", ".hook-log"));
 
 test("notes-context: a code-root file and its worktree file both get the @code/ note; rows hit, with their checkouts", () => withHome((h) => {
   const f = notesFixture(h);
-  h.write(INDEX, { "@code/src/Canary.java": { "Canary.run": `${CANARY}: the obvious change was tried and reverted` } });
+  h.write(INDEX, { "@code/src/Canary.java": { "@code/src/Canary.java#Canary.run": `${CANARY}: the obvious change was tried and reverted` } });
   const repoFile = path.join(f.repo, "src", "Canary.java"), wtFile = path.join(f.wt, "src", "Canary.java");
   for (const file of [repoFile, wtFile]) {
     const r = notesRun(h, file, f.proj);
@@ -474,13 +474,13 @@ test("notes-context: an unannotated file -> no output, outcome no-notes", () => 
 test("notes-context: past the 9,500-char cap the rest is listed as cut, and the row says truncated", () => withHome((h) => {
   const f = notesFixture(h);
   // 40 symbols x 400 chars: 16 000 chars, well past the cap
-  h.write(INDEX, { "@code/src/Canary.java": Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`Canary.m${i}`, `${CANARY} ${"x".repeat(400)}`])) });
+  h.write(INDEX, { "@code/src/Canary.java": Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`@code/src/Canary.java#Canary.m${i}`, `${CANARY} ${"x".repeat(400)}`])) });
   const r = notesRun(h, path.join(f.repo, "src", "Canary.java"), f.proj);
   const text = JSON.parse(r.out).hookSpecificOutput.additionalContext;
   assert.ok(text.length <= CAP, String(text.length));
-  assert.match(text, /--- Canary\.m0\n/);
-  assert.doesNotMatch(text, /--- Canary\.m39\n/);
-  assert.match(text, /Not shown, over the 9500-char cap: .*Canary\.m39/);
+  assert.match(text, /--- @code\/src\/Canary\.java#Canary\.m0\n/);
+  assert.doesNotMatch(text, /--- @code\/src\/Canary\.java#Canary\.m39\n/);
+  assert.match(text, /Not shown, over the 9500-char cap: .*@code\/src\/Canary\.java#Canary\.m39/);
   assert.equal(notesLog(f)[0].outcome, "truncated");
 }));
 

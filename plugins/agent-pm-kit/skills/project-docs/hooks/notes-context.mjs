@@ -3,7 +3,7 @@
 //
 // Reads only docs/.agent/hidden-note/.notes-index.json -- no uv, no Python, no parser. This runs on every
 // Read and every Edit, so anything slower than a small JSON read would cost more than the
-// notes are worth. The index is rebuilt by notes.py on every write, so it cannot go stale
+// notes are worth. Its names are note keys, `<key path>#<symbol>`. The index is rebuilt by notes.py on every write, so it cannot go stale
 // relative to the .note files.
 //
 // Project = notesProject (lib/paths.mjs): the file's own corpus (a worktree maps to its main checkout), else the session's (ev.cwd) when its code root holds the file or the file is in its tree.
@@ -92,13 +92,13 @@ function docRecord(file) {
 function pack(recs, event) {
   const units = [];
   for (const r of recs) {
-    r.entries.forEach(([name, text], i) => units.push({ r, name, label: `${r.key} ${name}`, text: `${i ? "" : lede(r.key, event) + SEP}--- ${name}\n${text}` }));
+    r.entries.forEach(([name, text], i) => units.push({ r, name, text: `${i ? "" : lede(r.key, event) + SEP}--- ${name}\n${text}` }));
   }
   const at = [0]; // at[k]: length of the first k units joined by SEP
   units.forEach((u, i) => at.push(at[i] + (i ? SEP.length : 0) + u.text.length));
   for (let k = units.length; ; k--) {
     const cut = units.slice(k);
-    const footer = cut.length ? `Not shown, over the ${TEXT_CAP}-char cap: ${cut.map((u) => u.label).join("; ")}` : "";
+    const footer = cut.length ? `Not shown, over the ${TEXT_CAP}-char cap: ${cut.map((u) => u.name).join("; ")}` : "";
     const total = at[k] + ((at[k] && footer) ? SEP.length : 0) + footer.length;
     if (total <= TEXT_CAP || k === 0) {
       const body = units.slice(0, k).map((u) => u.text).join(SEP);

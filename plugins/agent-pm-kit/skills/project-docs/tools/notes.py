@@ -14,10 +14,10 @@ Everything written for the agent -- experiment data, traps, measurements, "tried
 **One core, one backend per language.** This file knows symbols, keys, digests and reports; how a language spells a definition or a doc block is a `Backend` in `_lang_<language>.py` (`_lang.py` is the contract). A backend's `parse` names the symbols a note can be filed under.
 
 **The tree mirrors the repository, not one package.** The notes of `src/resonforge/audio/buffer.py` are at `docs/.agent/hidden-note/src/resonforge/audio/buffer.py.note`, of `scripts/.agent/query/run.py` at `docs/.agent/hidden-note/scripts/.agent/query/run.py.note` -- dot intact -- and of `src/main/java/com/x/Foo.java` at `docs/.agent/hidden-note/src/main/java/com/x/Foo.java.note`.
-A file's identity is its repo-relative path, dotted, suffix stripped; that identity is the note-key prefix.
+A file's key path is that repo-relative path. A note is keyed `<key path>#<symbol>`, the file's own note by the bare key path: the grammar of a doc's code citation (`_lang.note_key`).
 
 **Project and code root.** The project (`PROJECT`) owns the corpus and the notes tree. Its code root (`CODE`, `docs/.agent/.code-root`, else the project itself) is the checkout the corpus cites -- a repository elsewhere, possibly on a WSL share.
-Files of the code root's checkouts, primary or worktree (a `.code-root` other than the project), are keyed under the reserved prefix `@code/`: `src/main/java/com/x/Foo.java` of the code root has its notes at `docs/.agent/hidden-note/@code/src/main/java/com/x/Foo.java.note`, identity `@code.src.main.java.com.x.Foo`. Every other file keeps its project-relative key, a worktree of the project included. The rule is `_project.index_key`, the hooks' rule (`indexKey` in lib/paths.mjs). A project file or directory named `@code` is refused.
+Files of the code root's checkouts, primary or worktree (a `.code-root` other than the project), are keyed under the reserved prefix `@code/`: `src/main/java/com/x/Foo.java` of the code root has its notes at `docs/.agent/hidden-note/@code/src/main/java/com/x/Foo.java.note`, key path `@code/src/main/java/com/x/Foo.java`. Every other file keeps its project-relative key, a worktree of the project included. The rule is `_project.index_key`, the hooks' rule (`indexKey` in lib/paths.mjs). A project file or directory named `@code` is refused.
 `extract` and `pending` started in a linked worktree (of the project or its code root) read that worktree alone: its markers, its staged set. So the commit gate judges the commit being made.
 `--checkout DIR` (extract, pending) reads markers from a worktree of the code root instead of its primary checkout. Every other command, `stale` included, judges the primary checkout only.
 
@@ -25,7 +25,7 @@ Files of the code root's checkouts, primary or worktree (a `.code-root` other th
 
 Notes are keyed by *qualified name*, never line number: a note must not follow the formatting. A symbol that disappears leaves its note in place, reported LOST by `stale` -- a renamed symbol nearly always still wants its note, so re-homing it is a decision, not a cleanup.
 
-**`.note` file.** A `## <symbol>` heading (the name below the file's identity, `<module>` for the file's own note) and the note text under it, symbols in source order, ones the source no longer has last. A note line that would read as a heading is written with a leading backslash. Only notes are stored: no signatures, so branches that disagree on code never conflict here.
+**`.note` file.** A `## <symbol>` heading (the part of the key after `#`, `<module>` for the file's own note) and the note text under it, symbols in source order, ones the source no longer has last. A note line that would read as a heading is written with a leading backslash. Only notes are stored: no signatures, so branches that disagree on code never conflict here.
 
   extract        move `@@` markers from source doc blocks into the store  (read-only unless --write)
   stale          notes whose code moved, lost or stranded                  (read-only)
@@ -46,7 +46,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from _lang import Backend, Cut, Symbol, backend_for, backends, grammar_problem, source_suffixes
+from _lang import MODULE, Backend, Cut, Symbol, backend_for, backends, grammar_problem, is_note_key, note_key, source_suffixes
 from _project import CODE_PREFIX, NOTES as NOTES_REL, NOTES_HASHES, NOTES_INDEX, canon_path, code_files, code_key, code_root, git, git_checkout, index_key, linked_worktree, repo_root, same_repo, write_doc
 
 PROJECT = repo_root()  # the corpus root: docs/ and the notes tree live here
@@ -63,15 +63,13 @@ def _same(a: Path, b: Path) -> bool:
 
 @dataclass(frozen=True)
 class _Mod:
-    """One annotatable source file: its identity, where it lives, which language reads it.
+    """One annotatable source file: where it lives, which language reads it. Its key path (`_key`) is the registry's key and its place in the notes tree.
 
-    `key` is the file's index key (`_key`) and its place in the notes tree. `root`: the checkout it was found in. `overlay`: a tree underneath a worktree run, present so the index keeps the notes of files the worktree lacks; never scanned for markers.
+    `root`: the checkout it was found in. `overlay`: a tree underneath a worktree run, present so the index keeps the notes of files the worktree lacks; never scanned for markers.
     """
 
-    module: str
     source: Path
     backend: Backend
-    key: str
     root: Path
     overlay: bool = False
 
@@ -84,19 +82,15 @@ def _key(path: Path) -> str:
     return found["key"]
 
 
-def _ident(key: str) -> str:
-    """Identity for an index key: dotted, suffix and leading dots stripped.
-
-    One rule for every tree and every language. `src/resonforge/audio/buffer.py` is `src.resonforge.audio.buffer` and `scripts/.agent/query/run.py` is `scripts.agent.query.run` -- the dot goes because `.agent.query.run` is not a legal dotted name, and nothing else changes. A code-root file is `@code.src.resonforge.audio.buffer`.
-    Anchoring on a package root instead would give `src/` a shorter name than everywhere else, which is the kind of exception that makes the next tree the special case.
-    """
-    return ".".join(p.lstrip(".") for p in Path(key).with_suffix("").parts)
+def _file(name: str) -> str:
+    """Key path of a note key."""
+    return name.partition("#")[0]
 
 
-def _top(identity: str) -> str:
-    """The tree an identity sits in: its first part, and under `@code` the first part below it -- `@code` alone would be the whole code root."""
-    parts = identity.split(".")
-    return ".".join(parts[:2] if parts[0] == CODE_PREFIX else parts[:1])
+def _top(key: str) -> str:
+    """The tree a key path sits in: its first part, and under `@code` the first part below it -- `@code` alone would be the whole code root."""
+    parts = key.split("/")
+    return "/".join(parts[:2] if parts[0] == CODE_PREFIX else parts[:1])
 
 
 def _walks(checkout: Path) -> list[tuple[Path, bool]]:
@@ -147,7 +141,7 @@ def _backend(path: Path) -> Backend:
 
 @functools.cache
 def _registry(checkout: Path) -> dict[str, _Mod]:
-    """Every annotatable file by identity, for a run whose code files are read from `checkout`. Later trees win: the checkout over the primary underneath it."""
+    """Every annotatable file by key path, for a run whose code files are read from `checkout`. Later trees win: the checkout over the primary underneath it."""
     walks = _walks(checkout)
     out: dict[str, _Mod] = {}
     for root, overlay in walks:
@@ -163,11 +157,7 @@ def _registry(checkout: Path) -> dict[str, _Mod]:
             key = _key(path)
             if len(walks) > 1 and _same(root, PROJECT) and key.split("/", 1)[0] == CODE_PREFIX:
                 raise SystemExit(f"{path}: a project file or directory named '{CODE_PREFIX}' collides with the code root's key prefix; rename it")
-            module = _ident(key)
-            prior = out.get(module)
-            if prior is not None and prior.key != key:  # identity drops the suffix: `a.py` and `a.java` would share every note key
-                raise SystemExit(f"{prior.source} and {path}: one notes identity '{module}' for two source files; rename one")
-            out[module] = _Mod(module, path, backend, key, root, overlay)
+            out[key] = _Mod(path, backend, root, overlay)
     return out
 
 
@@ -175,70 +165,36 @@ def _reg() -> dict[str, _Mod]:
     return _registry(CHECKOUT)
 
 
-def _rel(module: str) -> Path:
-    """Notes-tree-relative path of the module's source, suffix stripped. The mirror's shape."""
-    return Path(_reg()[module].key).with_suffix("")
-
-
-def _module_of_source(key: str) -> str | None:
-    """Module owning an index key, as the index and git report it."""
-    return next((m for m, e in _reg().items() if e.key == key), None)
-
-
 NOTE_SUFFIX = ".note"
-
-
-def _note_rel(key: str) -> Path:
-    """Notes-tree path of a source file's `.note`: its key, full file name kept, plus `.note` (`src/a.py` -> `src/a.py.note`) -> one file per source file, no suffix mapping per language."""
-    return Path(key + NOTE_SUFFIX)
-
-
-def _note_identity(path: Path) -> str:
-    """Identity a `.note` file claims by where it sits: the identity of the source key it names. The mirror is the only thing consulted."""
-    return _ident(path.relative_to(NOTES).with_suffix("").as_posix())
 
 
 @functools.cache
 def _note_paths() -> dict[str, Path]:
-    """Every `.note` file in the tree by the identity it claims, source present or not.
+    """Every `.note` file in the tree by the key path it names, source present or not.
 
-    A renamed-away module is not in the registry -- it has no source file -- but its notes are exactly what `stale`, `renames` and `rehome` have to find.
-    The identity cannot simply be inverted back to a path: stripping the dot from `.agent` is lossy, so `scripts.agent` could name either `scripts/agent` or `scripts/.agent`. Reading the tree answers it without guessing.
+    A renamed-away file is not in the registry, but its notes are exactly what `stale`, `renames` and `rehome` have to find.
     """
     files = sorted(NOTES.rglob(f"*{NOTE_SUFFIX}")) if NOTES.is_dir() else []
-    return {_note_identity(p): p for p in files}
+    return {p.relative_to(NOTES).as_posix().removesuffix(NOTE_SUFFIX): p for p in files}
 
 
-def _store_path(module: str) -> Path:
-    """Where this module's notes sit: derived from its source's key when it has one, else wherever the tree already holds them."""
-    if module in _reg():
-        return NOTES / _note_rel(_reg()[module].key)
-    return _note_paths().get(module, NOTES / _note_rel("/".join(module.split("."))))
-
-
-def _owning_module(qualified: str) -> str | None:
-    """Module of a note key, by longest prefix. Keys are `<identity>.<symbol>`, both trees."""
-    parts = qualified.split(".")
-    reg = _reg()
-    while parts:
-        if ".".join(parts) in reg:
-            return ".".join(parts)
-        parts.pop()
-    return None
+def _store_path(key: str) -> Path:
+    """The `.note` file of a source file: its key path, full file name kept, plus `.note` (`src/a.py` -> `src/a.py.note`)."""
+    return NOTES / (key + NOTE_SUFFIX)
 
 
 def _default_package() -> str | None:
     """The `--package` default: the first backend with an unambiguous answer, in registration order.
 
     Whole-repo runs are rarely what you want -- annotate a subtree at a time -- but guessing wrong is worse than not guessing, so ambiguity leaves --package required.
-    The project's own tree only: a code root's files are `@code.<path>` and are always named, since the project and its code root are two trees to choose between.
+    The project's own tree only: a code root's files are `@code/<path>` and are always named, since the project and its code root are two trees to choose between.
     """
     return next((p for b in backends().values() if (p := b.default_package(PROJECT))), None)
 
 
-def _src_path(module: str, checkout: Path) -> Path:
-    entry = _registry(checkout).get(module)
-    # A module that is not in the registry has no source file; returning a path that cannot exist keeps every `.exists()` caller working without a second code path.
+def _src_path(key: str, checkout: Path) -> Path:
+    entry = _registry(checkout).get(key)
+    # A key that is not in the registry has no source file; returning a path that cannot exist keeps every `.exists()` caller working without a second code path.
     return entry.source if entry else PROJECT / "\0nonexistent"
 
 
@@ -248,43 +204,49 @@ def _read(path: Path) -> str:
         return f.read()
 
 
-def _load_src(module: str) -> dict[str, Symbol]:
-    return _reg()[module].backend.parse(_read(_src_path(module, CHECKOUT)), module)
+def _parse(backend: Backend, path: Path, key: str) -> dict[str, Symbol]:
+    """Symbols of one file by note key."""
+    return {note_key(key, symbol): s for symbol, s in backend.parse(_read(path)).items()}
 
 
-def _modules(package: str) -> list[str]:
-    """Every module under a dotted prefix. `scripts` and `src.resonforge.audio` both work."""
-    return sorted(m for m in _reg() if m == package or m.startswith(f"{package}."))
+def _load_src(key: str) -> dict[str, Symbol]:
+    return _parse(_reg()[key].backend, _src_path(key, CHECKOUT), key)
+
+
+def _modules(prefix: str) -> list[str]:
+    """Key paths of every file at or under a path. `scripts` and `src/resonforge/audio` both work."""
+    prefix = prefix.rstrip("/")
+    return sorted(m for m in _reg() if m == prefix or m.startswith(f"{prefix}/"))
 
 
 # --- .note store ----------------------------------------------------------------------
 #
-# Notes without signatures: `## <symbol>` + text, one file per source file, read as {qualified name: text}.
+# Notes without signatures: `## <symbol>` + text, one file per source file, read as {note key: text}.
 MODULE_HEADING = "<module>"  # the file's own note; `<` starts no symbol name
 # A note line reading as a heading gains one backslash on write and loses it on read; one already escaped gains another, so every text round-trips.
 _HEADING_LIKE = re.compile(r"^(\\*## )", re.MULTILINE)
 _ESCAPED = re.compile(r"^\\(\\*## )", re.MULTILINE)
 
 
-def _symbol(module: str, name: str) -> str:
-    """Heading of a note: the qualified name below its module."""
-    return MODULE_HEADING if name == module else name.removeprefix(f"{module}.")
+def _symbol(name: str) -> str:
+    """Heading of a note: the part of its key after `#`."""
+    return name.partition("#")[2] or MODULE_HEADING
 
 
-def _store_order(module: str, notes: dict[str, str]) -> list[str]:
+def _store_order(key: str, notes: dict[str, str]) -> list[str]:
     """Names in source order. One the source no longer has (renamed, file gone) goes last, in the order given."""
-    symbols = _load_src(module) if module in _reg() else {}
+    symbols = _load_src(key) if key in _reg() else {}
     return sorted(notes, key=lambda n: (0, symbols[n].lineno) if n in symbols else (1, 0))
 
 
-def _parse_store(path: Path, module: str) -> dict[str, str]:
+def _parse_store(path: Path, key: str) -> dict[str, str]:
     """Notes one `.note` file holds. Text outside a heading, or a heading twice, is fatal: either would drop a note silently."""
     sections: dict[str, list[str]] = {}
     body: list[str] | None = None
     for line in path.read_text(encoding="utf-8").split("\n"):
         if line.startswith("## "):
             symbol = line[3:].strip()
-            name = module if symbol == MODULE_HEADING else f"{module}.{symbol}"
+            name = note_key(key, MODULE if symbol == MODULE_HEADING else symbol)
             if name in sections:
                 raise SystemExit(f"{path}: '## {symbol}' appears twice; merge the two by hand")
             body = sections[name] = []
@@ -295,29 +257,29 @@ def _parse_store(path: Path, module: str) -> dict[str, str]:
     return {name: _ESCAPED.sub(r"\1", "\n".join(lines).strip("\n")) for name, lines in sections.items()}
 
 
-def _store_read(module: str) -> dict[str, str]:
-    """Notes of a module, {qualified name: text}; none -> {}."""
-    path = _store_path(module)
-    return _parse_store(path, module) if path.exists() else {}
+def _store_read(key: str) -> dict[str, str]:
+    """Notes of a source file, {note key: text}; none -> {}."""
+    path = _store_path(key)
+    return _parse_store(path, key) if path.exists() else {}
 
 
-def _store_write(module: str, notes: dict[str, str], path: Path | None = None) -> None:
-    """Replace a module's `.note` file (`path`: where, when not its derived place) and read it back; no notes, no file.
+def _store_write(key: str, notes: dict[str, str]) -> None:
+    """Replace a source file's `.note` file and read it back; no notes, no file.
 
     The read-back is the write's own check: every caller drops the only other copy of a note (a stripped marker, a retired file) after this returns.
     """
-    path = path or _store_path(module)
+    path = _store_path(key)
     _note_paths.cache_clear()
     if not notes:
         path.unlink(missing_ok=True)
         return
     sections = []
-    for name in _store_order(module, notes):
+    for name in _store_order(key, notes):
         text = _HEADING_LIKE.sub(r"\\\1", notes[name].strip("\n"))
-        sections.append(f"## {_symbol(module, name)}\n{text}\n")
+        sections.append(f"## {_symbol(name)}\n{text}\n")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("\n".join(sections), encoding="utf-8", newline="\n")
-    if _parse_store(path, module) != {k: v.strip("\n") for k, v in notes.items()}:
+    if _parse_store(path, key) != {k: v.strip("\n") for k, v in notes.items()}:
         raise SystemExit(f"{path}: read back differs from what was written; the notes are still in their previous place")
 
 
@@ -326,11 +288,11 @@ def _store_write(module: str, notes: dict[str, str], path: Path | None = None) -
 _OLD_TREE = {".pyi": ".py", ".java": ".java"}
 
 
-def _old_tree_notes(path: Path, module: str) -> dict[str, str]:
+def _old_tree_notes(path: Path, key: str) -> dict[str, str]:
     """Notes one retired stub holds. A stub that will not parse is fatal, never "no notes": the run would drop every note in it and look clean."""
-    backend = _backend(path.with_suffix(_OLD_TREE[path.suffix]))
+    backend = _backend(Path(key))
     try:
-        members = backend.parse(_read(path), module)
+        members = _parse(backend, path, key)
     except Exception as exc:  # each parser raises its own types on bad syntax
         raise SystemExit(f"{path} exists but does not parse ({exc}); repair it by hand") from exc
     return {name: s.doc.value for name, s in members.items() if s.doc}
@@ -341,45 +303,37 @@ def cmd_migrate_store(args: argparse.Namespace) -> int:
 
     Walks stub files, not source modules: each is parsed by its own suffix, so a stub whose source changed language or vanished is still read.
     A `.note` file already there (an `extract` run after the update, before the migration) is merged, never overwritten: a name both hold with different text is refused, to merge by hand. A rerun is a no-op.
-    `--json`: every note the store holds after --write, as {qualified name: text}; nothing else printed.
+    `--json`: every note the store holds after --write, as {note key: text}; nothing else printed.
     """
-    found: dict[str, list[tuple[Path, dict[str, str]]]] = {}
     files = sorted(p for suffix in _OLD_TREE for p in NOTES.rglob(f"*{suffix}")) if NOTES.is_dir() else []
+    plan: dict[str, dict[str, str]] = {}
     for stub in files:
-        module = _ident(stub.relative_to(NOTES).as_posix())
-        found.setdefault(module, []).append((stub, _old_tree_notes(stub, module)))
-    plan: dict[str, tuple[Path, dict[str, str]]] = {}
-    for module, stubs in sorted(found.items()):
-        annotated = [(stub, notes) for stub, notes in stubs if notes]
-        if len(annotated) > 1:
-            raise SystemExit(f"{' and '.join(str(s) for s, _n in annotated)}: annotated stubs sharing one identity '{module}' "
-                             "would share one .note file; merge them by hand")
-        if not annotated:
+        key = stub.relative_to(NOTES).with_suffix(_OLD_TREE[stub.suffix]).as_posix()
+        notes = _old_tree_notes(stub, key)
+        if not notes:
             continue
-        stub, notes = annotated[0]
-        path = _store_path(module) if module in _reg() else NOTES / _note_rel(stub.relative_to(NOTES).with_suffix(_OLD_TREE[stub.suffix]).as_posix())
-        held = _parse_store(path, module) if path.exists() else {}
+        held = _store_read(key)
         clash = sorted(n for n in notes.keys() & held.keys() if notes[n].strip("\n") != held[n])
         if clash:
-            raise SystemExit(f"{path}: {', '.join(clash)} differ between the stub {stub.name} and the .note file; merge them by hand, then rerun")
-        plan[module] = (path, {**{n: t.strip("\n") for n, t in notes.items()}, **held})
-    targets = {canon_path(path) for path, _n in plan.values()}
-    kept = {m: p for m, p in _note_paths().items() if canon_path(p) not in targets}  # .note files no stub feeds stay as they are
+            raise SystemExit(f"{_store_path(key)}: {', '.join(clash)} differ between the stub {stub.name} and the .note file; merge them by hand, then rerun")
+        plan[key] = {**{n: t.strip("\n") for n, t in notes.items()}, **held}
+    kept = [m for m in _note_paths() if m not in plan]  # .note files no stub feeds stay as they are
     if args.json:
-        final = {n: t for m, p in kept.items() for n, t in _parse_store(p, m).items()} | {n: t for _p, notes in plan.values() for n, t in notes.items()}
+        final = {n: t for m in kept for n, t in _store_read(m).items()} | {n: t for notes in plan.values() for n, t in notes.items()}
         print(json.dumps(final, indent=1, ensure_ascii=False))
         return 0
-    for module, (path, notes) in plan.items():
-        print(f"{path.relative_to(PROJECT).as_posix()}  ({len(notes)} notes)")
-        for name in _store_order(module, notes):
-            print(f"    {_symbol(module, name)}")
-    print(f"\n{sum(len(n) for _p, n in plan.values())} notes in {len(plan)} files from {len(files)} stubs; {len(kept)} other .note file(s) kept")
+    for key, notes in sorted(plan.items()):
+        print(f"{_store_path(key).relative_to(PROJECT).as_posix()}  ({len(notes)} notes)")
+        for name in _store_order(key, notes):
+            print(f"    {_symbol(name)}")
+    print(f"\n{sum(map(len, plan.values()))} notes in {len(plan)} files from {len(files)} stubs; {len(kept)} other .note file(s) kept")
     if not args.write:
         print("read-only; pass --write to write the .note files")
         return 0
-    for module, (path, notes) in plan.items():
-        _store_write(module, notes, path)
-    _write_index()
+    for key, notes in sorted(plan.items()):
+        _store_write(key, notes)
+    # Old-form digests stay untouched for the key migration, which runs after the stub one.
+    _publish_index() if _legacy_digests() else _write_index()
     print("written and read back; stubs left in place")
     return 0
 
@@ -474,7 +428,7 @@ def _move(
     # The module test comes first: a module's own file-level note is keyed by the module's name, so `old` can be both a note and a module at once, and the whole-file move is the one that carries everything -- the module note included, as the empty-suffix case below.
     # Tested the other way round, a git rename proposal on an annotated file re-homed the file note alone and left every other note stranded.
     if any(m == old for m, _ in tree.values()) and target == module:
-        # A module path: the file was renamed or moved. Re-home every note in it by swapping the module prefix, which is exactly what a file rename does to a qualified name.
+        # A key path: the file was renamed or moved. Re-home every note in it by swapping the path, which is exactly what a file rename does to a note key.
         # Anything with no counterpart in the new file stays behind and is reported -- a rename that also deleted a symbol is two changes, and the second is not ours to guess at.
         objs = _load_src(module)
         moved = 0
@@ -535,9 +489,8 @@ def cmd_move(args: argparse.Namespace) -> int:
     affirmed: set[str] = set()
     retire: set[str] = set()
     for old, new in pairs:
-        # By identity prefix, not by stripping until a path exists: a script's notes are keyed `scripts.agent.query.run.foo`, and nested classes make the walk more than one step.
-        module = _owning_module(new)
-        if not module:
+        module = _file(new)
+        if module not in _reg():
             raise SystemExit(f"no source file under '{new}'")
         _move(old, new, module, store, affirmed, retire, where="move")
     print(f"\n{len(pairs)} move(s)")
@@ -598,10 +551,9 @@ def cmd_drop(args: argparse.Namespace) -> int:
         if key is None:
             missing.append(name)
             continue
-        module = _module_of_source(key)
-        if module is None:
+        if key not in _reg():
             continue
-        notes = store.setdefault(module, _store_read(module))
+        notes = store.setdefault(key, _store_read(key))
         print(f"drop    {name}\n        {notes[name].strip().splitlines()[0]}")
         notes.pop(name, None)
     if missing:
@@ -621,10 +573,9 @@ def _stale_names() -> list[str]:
     index = json.loads(INDEX.read_text(encoding="utf-8"))
     out = []
     for key, notes in index.items():
-        module = _module_of_source(key)
-        if module is None:
+        if key not in _reg():
             continue
-        current = _spans(module)
+        current = _spans(key)
         out += [n for n in notes if n in stored and n in current and stored[n] != current[n]]
     return out
 
@@ -744,9 +695,9 @@ def _bodies(module: str) -> dict[str, str]:
 
 
 def _stranded() -> list[tuple[Path, str]]:
-    """`.note` files whose source file is gone: (path, module).
+    """`.note` files whose source file is gone: (path, key path).
 
-    A renamed or deleted file leaves its `.note` file holding every note in it under an identity no source answers to: not lost so much as unreachable, and nothing else reports it.
+    A renamed or deleted file leaves its `.note` file holding every note in it under a path no source answers to: not lost so much as unreachable, and nothing else reports it.
     """
     return [(path, module) for module, path in sorted(_note_paths().items()) if module not in _reg()]
 
@@ -759,12 +710,12 @@ def _report_stranded() -> int:
     n = len(_stranded())
     if n:
         print(f"{n} .note file(s) whose source is gone -- if the file was renamed, put "
-              f"`@@move <old.module>` in the new one's file-level doc; if deleted, delete the .note file.")
+              f"`@@move <old path>` in the new one's file-level doc; if deleted, delete the .note file.")
     return n
 
 
 def _all_notes() -> dict[str, tuple[str, str]]:
-    """Every note in the tree: qualified name -> (module, text).
+    """Every note in the tree: note key -> (key path, text).
 
     `@@move` searches this rather than the target module's own map: a symbol that moved between files is the ordinary case, and looking only where it landed can never find it. Stranded `.note` files are included -- theirs are exactly the notes a move is looking for.
     """
@@ -775,22 +726,16 @@ def _all_notes() -> dict[str, tuple[str, str]]:
     return out
 
 
-def _publish_index() -> dict[str, str]:
-    """Write the notes index, rebuilt wholesale from the tree (it cannot accumulate a stale entry) -> {key: module} of its entries. Touches no tracked file."""
+def _publish_index() -> dict[str, dict[str, str]]:
+    """Write the notes index, rebuilt wholesale from the tree (it cannot accumulate a stale entry) -> the index. Touches no tracked file."""
     _note_paths.cache_clear()  # .note files were just written or removed; the cached listing predates them
     index: dict[str, dict[str, str]] = {}
-    modules: dict[str, str] = {}
     # A stranded .note file has no source to key an index entry on or to digest. Skipping it here keeps the index publishable; _report_stranded is what makes it visible.
-    for module in sorted(_note_paths()):
-        if module not in _reg():
-            continue
-        notes = _store_read(module)
-        if notes:
-            key = _reg()[module].key
+    for key in sorted(_note_paths()):
+        if key in _reg() and (notes := _store_read(key)):
             index[key] = notes
-            modules[key] = module
     write_doc(INDEX, json.dumps(index, indent=1, ensure_ascii=False))
-    return modules
+    return index
 
 
 def _index_outdated() -> bool:
@@ -811,33 +756,38 @@ def _stored_digests() -> dict:
     return json.loads(HASHES.read_text(encoding="utf-8")) if HASHES.exists() else {}
 
 
+def _legacy_digests() -> bool:
+    """Digests still under the retired dotted keys (migration 0.1.20_note_keys pending): a write would prune them as digests of no note."""
+    prior = _stored_digests()
+    return not all(map(is_note_key, [*prior.get("symbols", {}), *prior.get("bodies", {})]))
+
+
 def _write_index(affirmed: set[str] | None = None) -> None:
     """Publish the derived state the fast readers use: notes by file, plus source digests.
 
     The read-side hooks fire on every Read and every Edit, so they cannot afford `uv run` plus a parser load -- a second of latency per tool call would cost far more than the notes are worth. They read these instead: two small JSON files, no Python, no dependency resolution.
     Digests are *merged*, and that asymmetry is the whole staleness mechanism: a digest records the source as it stood when the note was last affirmed -- written, edited, or `@@ok`-ed -- so a later edit to that symbol makes the two differ and the note is flagged as possibly describing code that no longer exists. Rebuilding them wholesale would re-stamp every note on every write and the flag could never fire.
     """
-    modules = _publish_index()
-    index = {key: _store_read(module) for key, module in modules.items()}
+    index = _publish_index()
 
     prior = _stored_digests()
     held = set(_all_notes())  # stranded notes keep their digests: a rename proposal is matched on them
     symbols = {k: v for k, v in prior.get("symbols", {}).items() if k in held}
-    for key, module in modules.items():
-        current = _spans(module)
+    for key in index:
+        current = _spans(key)
         for name in index[key]:
             if name in current and (name not in symbols or name in (affirmed or ())):
                 symbols[name] = current[name]
     # File-level digests exist so the Stop hook can answer "could anything be stale?" without starting Python at all; only a file whose digest moved is worth the precise per-symbol comparison.
     # Of the primary's file where it has one, whatever tree this run read: that is what the hook compares.
     files = {}
-    for key, module in modules.items():
+    for key in index:
         primary = CODE / key.removeprefix(f"{CODE_PREFIX}/") if key.startswith(f"{CODE_PREFIX}/") else PROJECT / key
-        files[key] = _digest(_read(primary if primary.is_file() else _src_path(module, CHECKOUT)))
+        files[key] = _digest(_read(primary if primary.is_file() else _src_path(key, CHECKOUT)))
     # Body digests are the rename-matching key and follow the same affirm-time rule as the span digests: what the code looked like when the note was last vouched for.
     bodies = {k: v for k, v in prior.get("bodies", {}).items() if k in held}
-    for key, module in modules.items():
-        current = _bodies(module)
+    for key in index:
+        current = _bodies(key)
         for name in index[key]:
             if name in current and (name not in bodies or name in (affirmed or ())):
                 bodies[name] = current[name]
@@ -858,10 +808,10 @@ def cmd_pending(args: argparse.Namespace) -> int:
         staged: set[Path] = set()
         asked = False
         for root, overlay in _walks(CHECKOUT):
-            names = None if overlay else git_checkout(root, "diff", "--cached", "--name-only", "--diff-filter=ACM")
+            names = None if overlay else git_checkout(root, "diff", "--cached", "--name-only", "-z", "--diff-filter=ACMR")  # R: a renamed file's new path
             if names is not None:
                 asked = True
-                staged |= {(root / line).resolve() for line in names.split() if line.endswith(SOURCE_SUFFIXES)}
+                staged |= {(root / line).resolve() for line in names.split("\0") if line.endswith(SOURCE_SUFFIXES)}
         if not asked:
             raise SystemExit("pending --staged: not a git checkout, so there is no staged set to check")
         marked = [m for m in marked if _reg()[m].source.resolve() in staged]
@@ -873,7 +823,7 @@ def cmd_pending(args: argparse.Namespace) -> int:
         for e in _doc_notes(module):
             first = e["text"].splitlines()[0] if e["text"] else "(no text)"
             print(f"{e['op']:8}{e['target']}\n        {first}")
-    where = _reg()[marked[0]].key
+    where = marked[0]
     print(f"\n{len(marked)} file(s) carry unextracted notes, e.g. {where}")
     print("They are readable in the source as they stand. To move them into the store:")
     flag = f' --checkout "{CHECKOUT}"' if LOCAL is None and not _same(CHECKOUT, CODE) else ""
@@ -893,15 +843,14 @@ def cmd_stale(args: argparse.Namespace) -> int:
     stranded = _report_stranded()
     hits = 0
     for key, notes in index.items():
-        module = _module_of_source(key)
-        if module is None:
+        if key not in _reg():
             continue
-        current = _spans(module)
+        current = _spans(key)
         # A file the grammar read only in part has no key for what sits in its ERROR ranges: a note there would otherwise read LOST with no hint why.
-        gaps = _reg()[module].backend.partial(_read(_src_path(module, CHECKOUT)))
+        gaps = _reg()[key].backend.partial(_read(_src_path(key, CHECKOUT)))
         if gaps:
             spans = ", ".join(f"{a}-{z}" if z > a else str(a) for a, z in gaps)
-            print(f"PARTIAL {module}\n        unparsed lines, no keys there: {spans}")
+            print(f"PARTIAL {key}\n        unparsed lines, no keys there: {spans}")
         for name in notes:
             if name in stored and name in current and stored[name] != current[name]:
                 hits += 1
@@ -909,7 +858,7 @@ def cmd_stale(args: argparse.Namespace) -> int:
     # A symbol renamed in place is neither STALE (it is not in the current spans at all) nor STRANDED (its file is right there). Without this it was the one loss the Stop hook could not see.
     lost = _lost_notes()
     stranded_modules = {m for _s, m in _stranded()}
-    in_place = {n: t for n, t in lost.items() if not any(n == m or n.startswith(f"{m}.") for m in stranded_modules)}
+    in_place = {n: t for n, t in lost.items() if _file(n) not in stranded_modules}
     for name in sorted(in_place):
         print(f"LOST    {name}\n        {in_place[name].strip().splitlines()[0]}")
 
@@ -1009,8 +958,8 @@ def cmd_renames(args: argparse.Namespace) -> int:
     affirmed: set[str] = set()
     retire: set[str] = set()
     for old, new, _why in proposals:
-        module = _owning_module(new)
-        if not module:
+        module = _file(new)
+        if module not in _reg():
             print(f"skip {old}: no source file under {new}")
             continue
         _move(old, new, module, store, affirmed, retire, where="renames --accept")
@@ -1021,10 +970,7 @@ def _proposals(lost: dict[str, str], renames: dict[str, tuple[str, str]]):
     """(proposals, ambiguous) -- see cmd_renames for what the two signals are and why."""
     stored = json.loads(HASHES.read_text(encoding="utf-8")).get("bodies", {})
     # Candidate digests from every top-level tree that holds notes or gained a renamed file. Only reached when something is actually lost, so the cost lands on a rare path. No `src/` prefix here: a rename inside scripts/ or test/ is the same event.
-    roots = {_top(n) for n in lost} | {
-        _top(_ident(v))
-        for v, _score in renames.values() if _ident(v) in _reg()
-    }
+    roots = {_top(_file(n)) for n in lost} | {_top(v) for v, _score in renames.values() if v in _reg()}
     seen: dict[str, list[str]] = {}
     for root in sorted(roots):
         for module in _modules(root):
@@ -1041,32 +987,21 @@ def _proposals(lost: dict[str, str], renames: dict[str, tuple[str, str]]):
             ambiguous.append((name, len(match)))
 
     for old, (new, score) in sorted(renames.items()):
-        if not (old.endswith(SOURCE_SUFFIXES) and new.endswith(SOURCE_SUFFIXES)):
-            continue
-        om, nm = _ident(old), _ident(new)
-        if om != nm and om not in _reg() and nm in _reg() and _store_path(om).exists():
-            proposals.append((om, nm, f"git: file rename, similarity {score}%"))
+        if old not in _reg() and new in _reg() and _store_path(old).exists():
+            proposals.append((old, new, f"git: file rename, similarity {score}%"))
     return proposals, ambiguous
 
 
 def cmd_rehome(args: argparse.Namespace) -> int:
     """Move a `.note` file or subtree to follow a moved or renamed source file or directory.
 
-    `@@move` cannot cover this: a directory move edits no file's contents, so there is nowhere to put a marker. Nothing but the paths change -- a note's qualified name is derived from where its `.note` file sits, so relocating the files renames every note in them.
+    `@@move` cannot cover this: a directory move edits no file's contents, so there is nowhere to put a marker. Nothing but the paths change -- a note's key is the path its `.note` file sits at, so relocating the files renames every note in them.
     """
-    old, new = _store_path(args.old), _store_path(args.new)
-
-    # A dotted prefix names a directory in the mirror through any module under it, because the mirror's shape is the repository's and not the dotted name's -- `scripts.agent.query` is `docs/.agent/hidden-note/scripts/.agent/query`, dot restored.
-    def _dir_of(prefix: str) -> Path:
-        under = _modules(prefix)
-        if not under:
-            return NOTES / Path(*prefix.split("."))
-        depth = len(prefix.split("."))
-        first = _rel(under[0])
-        return NOTES / Path(*first.parts[: len(first.parts) - (len(under[0].split(".")) - depth)])
-
-    old_dir, new_dir = _dir_of(args.old), _dir_of(args.new)
-    if old.exists():
+    old, new = _store_path(args.old.rstrip("/")), _store_path(args.new.rstrip("/"))
+    old_dir, new_dir = NOTES / args.old.rstrip("/"), NOTES / args.new.rstrip("/")
+    if old.is_file():
+        if not args.new.endswith(SOURCE_SUFFIXES):
+            raise SystemExit(f"'{args.new}' is no source file's path; the .note file would answer to nothing")
         pairs = [(old, new)]
     elif old_dir.is_dir():
         # Nesting either way makes the move ambiguous: files already at the destination are inside the source and would be moved into themselves, and a partially applied run is indistinguishable from a finished one. Name the exact subtrees instead.
@@ -1126,7 +1061,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument(
         "--package",
-        help="dotted path prefix, e.g. src.pkg or src.main.java.com.x; `@code.src.pkg` for the code root (default: the project's one unambiguous tree)",
+        help="repo-relative file or directory, e.g. src/pkg or src/main/java/com/x; `@code/src/pkg` for the code root (default: the project's one unambiguous tree)",
     )
     sub = parser.add_subparsers(dest="cmd", required=True)
 
@@ -1141,26 +1076,26 @@ def main() -> int:
     p_renames.set_defaults(func=cmd_renames)
 
     p_move = sub.add_parser("move", help="re-home a note without editing the source file")
-    p_move.add_argument("old", nargs="?", help="qualified name, or dotted module, the note is filed under now")
-    p_move.add_argument("new", nargs="?", help="qualified name, or dotted module, it should be filed under")
+    p_move.add_argument("old", nargs="?", help="note key `path#symbol`, or file path, the note is filed under now")
+    p_move.add_argument("new", nargs="?", help="note key, or file path, it should be filed under")
     p_move.add_argument("--stdin", action="store_true", help="read whitespace-separated OLD NEW pairs instead")
     p_move.add_argument("--write", action="store_true", help="apply; default is read-only")
     p_move.set_defaults(func=cmd_move)
 
     p_rehome = sub.add_parser("rehome", help="move a .note file or directory to follow moved source")
-    p_rehome.add_argument("old", help="dotted module or package the notes are filed under now")
-    p_rehome.add_argument("new", help="dotted module or package they should be filed under")
+    p_rehome.add_argument("old", help="file or directory path the notes are filed under now")
+    p_rehome.add_argument("new", help="file or directory path they should be filed under")
     p_rehome.add_argument("--write", action="store_true", help="apply; default is read-only")
     p_rehome.set_defaults(func=cmd_rehome)
 
     p_ok = sub.add_parser("ok", help="affirm notes in bulk: code moved, the notes still hold")
-    p_ok.add_argument("names", nargs="*", help="qualified names to affirm")
+    p_ok.add_argument("names", nargs="*", help="note keys to affirm")
     p_ok.add_argument("--all", action="store_true", help="every currently-stale note")
     p_ok.add_argument("--write", action="store_true", help="apply; default is read-only")
     p_ok.set_defaults(func=cmd_ok)
 
     p_drop = sub.add_parser("drop", help="delete notes by name, including ones whose symbol is gone")
-    p_drop.add_argument("names", nargs="+", help="qualified names to delete")
+    p_drop.add_argument("names", nargs="+", help="note keys to delete")
     p_drop.add_argument("--write", action="store_true", help="apply; default is read-only")
     p_drop.set_defaults(func=cmd_drop)
 
@@ -1174,13 +1109,13 @@ def main() -> int:
 
     p_query = sub.add_parser("query", help="read notes back")
     what = p_query.add_mutually_exclusive_group(required=True)
-    what.add_argument("symbol", nargs="?", help="substring of a qualified name or a note body")
+    what.add_argument("symbol", nargs="?", help="substring of a note key or a note body")
     what.add_argument("--all", action="store_true", help="every note in the tree, source gone included; no --package")
     p_query.set_defaults(func=cmd_query, needs_package=True)
 
     p_migrate = sub.add_parser("migrate-store", help="copy every retired stub's notes into .note files (stubs stay)")
     p_migrate.add_argument("--write", action="store_true", help="apply; default is read-only")
-    p_migrate.add_argument("--json", action="store_true", help="print the plan as {qualified name: text}, nothing else")
+    p_migrate.add_argument("--json", action="store_true", help="print the plan as {note key: text}, nothing else")
     p_migrate.set_defaults(func=cmd_migrate_store)
 
     args = parser.parse_args()
@@ -1189,6 +1124,9 @@ def main() -> int:
         _check_checkout(CHECKOUT)
     elif hasattr(args, "checkout"):
         _from_cwd()
+    digest_free = args.cmd in ("query", "pending", "migrate-store") or (args.cmd == "extract" and not args.write)
+    if not digest_free and _legacy_digests():
+        raise SystemExit(f"{HASHES}: digests still under the retired dotted keys; apply migration 0.1.20_note_keys first (plugin tools/migrate.py), or this run would drop them")
     if _index_outdated():
         _publish_index()
     if getattr(args, "needs_package", False) and not getattr(args, "all", False):

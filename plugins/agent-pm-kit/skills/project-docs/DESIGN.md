@@ -42,7 +42,7 @@ Specific to the hidden-notes mechanism (`notes.py`, the hooks); usage is in [ref
 
 **Keys are qualified names, never line numbers.** A note follows its symbol, not its position. A renamed symbol usually still needs its note, so re-homing it is a decision, not a cleanup (`_lost_notes`, `cmd_stale`).
 
-**One identity rule for every language.** Repo-relative path, dotted, suffix dropped (`_ident`). Dropping the suffix is why `a.py` and `a.java` in one directory cannot coexist: `_registry` refuses the pair. Keeping the suffix would lift that limit and change every existing key.
+**One key, the citation's.** `<key path>#<symbol>` (`_lang.note_key`), the form a doc cites code in: a second spelling of the same symbol (a dotted module name) is lossy (`scripts/.agent` and `scripts/agent` meet), cannot tell `a.py` from `a.java`, and needs its own grammar. Paths move; the answer is a rename signal that survives a commit (`_git_renames`), not an id: a stable id would have to live in source, and a content hash changes with every edit.
 
 **`@code/` keeps two trees apart, by repo identity.** A declared code root's checkouts and their worktrees take the reserved prefix; the project's own files keep project-relative keys (`_project.index_key`, `indexKey`). Identity is the git common dir, so a worktree of the code root counts and a clone of it does not. When the code root is another worktree of the project's own repo, that worktree keeps the prefix and the project's checkout stays project-relative.
 
@@ -90,7 +90,7 @@ Specific to the hidden-notes mechanism (`notes.py`, the hooks); usage is in [ref
 
 ### The selftest
 
-`selftest.py` drives the real entry points (`uv run notes.py`, `git commit`, the installed gate) in a temp directory: extraction, the store, STALE / LOST / STRANDED, the Python legs in `main`, the Java and Rust legs (`java_leg`, `rust_leg`), the code root and same-stem legs (`code_root_leg`, `same_stem_leg`), the migration (`migration_leg`) and the commit gate. Nothing outside the temp directory is touched. Run it before shipping a change to `notes.py` or the hooks.
+`selftest.py` drives the real entry points (`uv run notes.py`, `git commit`, the installed gate) in a temp directory: extraction, the store, STALE / LOST / STRANDED, the Python legs in `main`, the Java and Rust legs (`java_leg`, `rust_leg`), the code root, same-stem and citation-key legs (`code_root_leg`, `same_stem_leg`, `citation_keys_leg`), the migration (`migration_leg`) and the commit gate. Nothing outside the temp directory is touched. Run it before shipping a change to `notes.py` or the hooks.
 
 ## Tool docstring: measurements
 

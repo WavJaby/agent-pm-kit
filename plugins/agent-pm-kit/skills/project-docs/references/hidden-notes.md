@@ -41,8 +41,8 @@ private static final int MAX_RETRIES = 3;
 | `@@ text` | append to the symbol's note (default; never destroys) |
 | `@@replace text` | overwrite it |
 | `@@drop` | delete it |
-| `@@move old.qualified.Name` | re-home that note onto this symbol |
-| `@@move old.module` | re-home every note of that file onto this file |
+| `@@move src/old.py#Name` | re-home that note onto this symbol |
+| `@@move src/old.py` | re-home every note of that file onto this file |
 | `@@ok` | the code changed, the note still holds |
 
 - Only a marker at the start of a line inside a doc block counts. `@@` mid-sentence, in a URL, or in a plain `#` / `//` comment is ignored. Rust reads `///` runs and `//!`, not `/** */`.
@@ -54,17 +54,16 @@ private static final int MAX_RETRIES = 3;
 
 ## Store and keys
 
-- Identity: repo-relative path, dotted, suffix and leading dots dropped (`src/a/b.py` -> `src.a.b`; `scripts/.agent/q/run.py` -> `scripts.agent.q.run`).
-- Note key: identity + `.` + qualified name (`src.a.b.Picker.analyse`). Keys never use line numbers.
-- `.note` file: `## <symbol>` names the symbol below the identity; `## <module>` is the file's own note. Symbols in source order; names the source no longer has go last. A note line that starts with `## ` is stored with one leading backslash.
+- Key path: the file's repo-relative path (`src/a/b.py`, `scripts/.agent/q/run.py`).
+- Note key: `<key path>#<symbol>` (`src/a/b.py#Picker.analyse`), the file's own note the bare key path: the grammar of a doc's code citation (SKILL.md), so a key can be pasted into a doc (a code-root key without its `@code/`). Keys never use line numbers. In a shell, single-quote a key: `$`, `<`, `(`, `[`, `!` are shell syntax.
+- `.note` file: `## <symbol>` is the part of the key after `#`; `## <module>` is the file's own note. Symbols in source order; names the source no longer has go last. A note line that starts with `## ` is stored with one leading backslash.
 - No notes: no file. A `.note` with text before its first heading, or a heading twice, is refused (`_parse_store`): repair it by hand. Never author a note in a `.note` file: write the marker.
-- Two source files with one identity (`a.py` and `a.java` in one directory): every command refuses until one is renamed (`_registry`).
 
 ### Code root and `@code/`
 
 - `docs/.agent/.code-root` names a checkout the corpus cites: first non-comment line, absolute or relative to the project root. No file: the project is its own code root, and keys stay project-relative.
 - Key rule (`_project.index_key`, `indexKey` in `plugins/agent-pm-kit/lib/paths.mjs`; test_parity holds them equal). Identity is the git common dir, so a worktree of the code root counts and a clone does not.
-  - File of the code root or of a worktree of it: key `@code/<rel>`, note file `docs/.agent/hidden-note/@code/<rel>.note`, identity `@code.<dotted rel>`.
+  - File of the code root or of a worktree of it: key path `@code/<rel>`, note file `docs/.agent/hidden-note/@code/<rel>.note`.
   - Every other file: project-relative key, worktrees of the project included. The project's own checkout stays project-relative even when the code root is another worktree of the same repo; that code-root worktree keeps `@code/`.
 - A project file or directory named `@code` is refused when a code root is declared.
 - `extract` and `pending` started in a linked worktree of the project or of its code root read that worktree alone: its markers, its staged set. A worker needs no flag there.
@@ -75,7 +74,7 @@ private static final int MAX_RETRIES = 3;
 
 | item | key |
 |---|---|
-| `//!` at file head | the identity (file note) |
+| `//!` at file head | the bare key path (file note) |
 | `mod m { }` | `m` |
 | struct, enum, union, trait, type alias | `Name` |
 | field | `Type.$field` (`$` occurs in no identifier) |
@@ -90,8 +89,8 @@ private static final int MAX_RETRIES = 3;
 - Doc block: the contiguous `///` run directly above the item; attributes between them are skipped. `r#` is dropped from names.
 - Collision: generic arguments are added to the colliding members (`Foo<u32>.new`); then each `cfg` is appended (`Type.name[cfg(unix)]`; several: `[cfg(all(a,b))]`). Still equal: refused, naming both lines. Never an ordinal.
 - Not keyed: macro invocations, `use`, items inside a function body, tuple-struct fields, fields of a struct-like variant, bodiless `mod m;`, anything inside an ERROR range.
-- Partial parse: an ERROR range gets no keys; clean items outside it are keyed. `stale` prints `PARTIAL <module>` with the line ranges. A note inside such a range reads LOST, and the PARTIAL line above it says why.
-- Gap: the docs citation grammar is narrower than the key alphabet (`_project._SYMBOL`, `_CITE_LINK`). A mention `` `path#Sym` `` is not recognised for a key holding `<`, `[`, `!` or `(`: trait impl methods `Type<Trait>.name`, generic collisions `Foo<u32>.new`, macros `m!`, cfg keys, Java overloads `name(Type,Type)`. A link `[label](path#Sym)` fails on a key holding `)` (cfg keys, Java overloads).
+- Partial parse: an ERROR range gets no keys; clean items outside it are keyed. `stale` prints `PARTIAL <path>` with the line ranges. A note inside such a range reads LOST, and the PARTIAL line above it says why.
+- Every key shape of every backend is citable (`_project._SYMBOL`; selftest `citation_keys_leg`): a mention `` `path#Sym` `` and a link `[label](path#Sym)`, whose parentheses pair up. A symbol never starts with a digit (a line number) or `<` (a placeholder).
 
 ## Lookup: which notes a file gets
 
@@ -143,8 +142,8 @@ Code-root markers: the sweep covers the project's own checkout, plus the session
 |---|---|---|
 | `STALE <name>` | the symbol's source changed since its note was last affirmed (`stale` judges the primary checkout, so a note extracted on an unmerged branch stays STALE until the branch lands) | re-read it; `@@ok` or `@@replace` in the file; else `ok <name>... --write` |
 | `LOST <name>` | symbol gone from a file that still exists: renamed in place, moved, deleted, or re-keyed by a first overload | `@@move <old>` in the new symbol's doc block, or `move <old> <new> --write`; gone for good: `drop <name>... --write` |
-| `STRANDED <module>` | `.note` file whose source file is gone | renamed: `@@move <old.module>` in the new file's module doc, or `rehome <old.module> <new.module> --write` (directories too); deleted: `query --all`, then delete the `.note` file (it may hold the only copy) |
-| `PARTIAL <module>` | lines the grammar could not read; no keys there | informational; never blocks |
+| `STRANDED <path>` | `.note` file whose source file is gone | renamed: `@@move <old path>` in the new file's module doc, or `rehome <old path> <new path> --write` (directories too); deleted: `query --all`, then delete the `.note` file (it may hold the only copy) |
+| `PARTIAL <path>` | lines the grammar could not read; no keys there | informational; never blocks |
 | `proposal:` | where a LOST note probably went | confirm, then `renames --accept --write` |
 | `? <name>: N symbols share its digest` | identical bodies: no proposal | `move --stdin --write` with `OLD NEW` pairs from whatever knows the pairing |
 
@@ -163,25 +162,29 @@ uv run $N extract [--write] [--checkout DIR]    # markers -> .note files, then o
 uv run $N pending [--staged] [--checkout DIR]   # unextracted markers; exit 1 if any
 uv run $N stale                                 # STALE / LOST / STRANDED / PARTIAL, with proposals
 uv run $N renames [--accept --write]            # proposals for LOST notes
-uv run $N query [--all] [substring]             # substring: names and note bodies; --all: every note, source gone included
-uv run $N ok [--all | name...] --write          # affirm: the code moved, the note still holds
-uv run $N drop <name>... --write
+uv run $N query [--all] [substring]             # substring: keys and note bodies; --all: every note, source gone included
+uv run $N ok [--all | key...] --write           # affirm: the code moved, the note still holds
+uv run $N drop <key>... --write
 uv run $N move <old> <new> --write              # --stdin: OLD NEW pairs, one per line
 uv run $N rehome <old> <new> --write            # a .note file or a subtree
 uv run $N migrate-store [--json] [--write]      # retired stub tree -> .note files; stubs stay
 ```
 
-Everything is read-only without `--write`. `--package` (top level: dotted prefix such as `src.pkg`, `src.main.java.com.x`, or `@code.src.pkg`) is needed only by `query <substring>`, and only where no unambiguous default exists (`Backend.default_package`).
+Everything is read-only without `--write`. `--package` (top level: a repo-relative path such as `src/pkg`, `src/main/java/com/x`, or `@code/src/pkg`) is needed only by `query <substring>`, and only where no unambiguous default exists (`Backend.default_package`).
 
 ## Migration `0.1.19_notes_store`
 
 A project whose notes tree still holds `.pyi` or `.java` stub files is pending (`plugins/agent-pm-kit/migrations/0.1.19_notes_store.py`). The migration copies the tree aside, runs `migrate-store --json` for the expected notes, runs `migrate-store --write`, requires `query --all` to list exactly the expected notes, then deletes the stubs and the directories they empty. Any failure restores the copy and raises. A `.note` file written before it runs is merged; a name both hold with different text is refused: merge by hand, then rerun. Until it runs, notes held only in stubs are invisible to `notes.py` and the hooks.
 
+## Migration `0.1.20_note_keys`
+
+A project whose `.notes-hashes.json` or index still holds dotted keys (`src.a.b.f`) is pending. The migration reads old -> new off the `.note` files (which name symbols only and stay as they are) and rewrites both files; a digest of no stored note is dropped. Until it runs, `notes.py` refuses `stale` and every write, so no old digest is lost; `query`, `pending` (the commit gate) and a dry `extract` work.
+
 ## Languages
 
 `tools/_lang.py` is the `Backend` contract:
 
-- `parse(text, identity)`: symbols keyed by qualified name, the module under its identity; raises on text that will not parse (Rust does not raise: see `partial`).
+- `parse(text)`: symbols keyed by qualified name inside the file, the module under `""`; no whitespace or backtick in a key; raises on text that will not parse (Rust does not raise: see `partial`).
 - `partial(text)`: line ranges that `parse` skipped.
 - `strip(text, cuts)`: removes the note half of each doc block, keeps the human half.
 - `shape(text)`: the code with documentation set aside; `extract` requires it identical before and after.
