@@ -6,7 +6,7 @@ T = {
     "sep": "; ", "lsep": ", ", "colon": ": ", "lp": " (", "rp": ")", "seg_sep": " | ",
     "title": "Quota report {date}",
     "tab_unknown": "unknown plan {n}",
-    "gen": "generated {when} &#183; Claude {n} samples &#183; {calls} API calls", "gen_p": "{p} {n} samples",
+    "gen": "generated {when} &#183; Claude {n} samples &#183; {calls} API calls", "gen_p": "{p} {n} samples", "lang_fallback": "no page text for language {lang}: shown in English (available: English, Traditional Chinese)",
     "dur_dh": "{d} d {h} h", "dur_hm": "{h} h {m} min", "dur_m": "{m} min",
     "mt_cap": "Each tile = one quota window of one account or model group. Quotas of accounts, groups and platforms are independent; % never adds up. Time left is counted from the moment the report was generated.",
     "mt_none": "no reading", "mt_left": "{p} left", "mt_read": "read {when} ({age} ago)", "mt_reset": "resets in {d} ({when})", "mt_noreset": "no reset time",

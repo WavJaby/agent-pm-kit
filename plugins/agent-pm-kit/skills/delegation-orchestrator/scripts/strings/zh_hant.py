@@ -7,7 +7,7 @@ T = {
     "sep": "；", "lsep": "、", "colon": "：", "lp": "（", "rp": "）", "seg_sep": " ｜ ",
     "title": "額度報告 {date}",
     "tab_unknown": "未知方案 {n}",
-    "gen": "產生於 {when} &#183; Claude {n} 筆取樣 &#183; {calls} 次 API 呼叫", "gen_p": "{p} {n} 筆取樣",
+    "gen": "產生於 {when} &#183; Claude {n} 筆取樣 &#183; {calls} 次 API 呼叫", "gen_p": "{p} {n} 筆取樣", "lang_fallback": "沒有語言 {lang} 的頁面文字：改用英文（可用：英文、繁體中文）",
     # tiles and platform sections
     "dur_dh": "{d} 天 {h} 小時", "dur_hm": "{h} 小時 {m} 分", "dur_m": "{m} 分",
     "mt_cap": "每格 = 一個帳號或模型群組的一個額度窗口。各帳號、群組與平台的額度彼此獨立，% 不相加。剩餘時間以產生報告的時刻計算。",

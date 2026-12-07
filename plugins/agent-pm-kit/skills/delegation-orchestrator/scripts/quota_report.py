@@ -19,7 +19,7 @@ Reads: <state>/options.json (--lang default), <state>/icons/*.svg, <state>/usage
   --ledger (default: the current dir's project docs/.agent/.ledger.jsonl) for the dispatch section: per ledger dispatch row the PM lookup, brief, worker turn 1, worker start-up and worker total (dispatch_cost), medians and a per-day trend
 Writes: the report file, --out (default <state>/reports/quota-<date>.html, overwritten on each run), and the cache (<state>/cache/quota-report/cache.bin; --no-cache rebuilds it)
 --fetch-icons: downloads the marks from Simple Icons (SIMPLE_ICONS, pinned version) into <state>/icons/, prints each saved or missing mark, writes no report; the only network access, and only with this flag.
-Page language: --lang (strings/<lang>.py), default <state>/options.json reply_language (the plugin option, saved by the SessionStart hook), else English. Prints the written path.
+Page language: --lang (strings/<lang>.py), default <state>/options.json reply_language (the plugin option, saved by the SessionStart hook), else English; a non-English code without its own table falls back to English and the page names it. Prints the written path.
 Default: mutating
 """
 import argparse, base64, bisect, collections, html, json, math, os, re, statistics, sys, urllib.request, webbrowser
@@ -73,15 +73,15 @@ MODE_INPUTS = '<input type="radio" name="qmode" id="qm-est" class="qm-in" checke
 esc = html.escape
 
 # Every user-visible string of the page: strings/<lang>.py, chosen by set_lang (--lang). Values may hold HTML entities (inserted raw) and str.format fields.
-LANG, T = "", {}
+LANG, T, LANG_ASKED = "", {}, ""  # LANG_ASKED: the code set_lang got; a fallback to English is named on the page
 STATE_SHOWN = "~/." + _paths.NAME  # state root as the page names it ({state} in strings)
 
 
 def set_lang(code):
     """Page language: BCP-47 code -> strings module (strings.load: zh* -> zh_hant, else en). Module-level state: the page builders read T through t()."""
-    global LANG, T
+    global LANG, T, LANG_ASKED
     m = strings.load(code)
-    LANG, T = m.LANG, m.T
+    LANG, T, LANG_ASKED = m.LANG, m.T, code or ""
 
 
 set_lang("")
@@ -1868,6 +1868,8 @@ def report(a, now=None, icon_dir=None):
     body = "".join(f'<div class="tabp" data-tab="{esc(tb["key"])}" data-tabi="{i}">{tab_sections(tb, i, env)}</div><!--tabp-->' for i, tb in enumerate(tabs))
     claude = [v for v in live if v["platform"] == q.DEFAULT_PLATFORM]
     gen = t("gen", when=f"{now:%Y-%m-%d %H:%M}", n=sum(len(v["rows"]) for v in claude), calls=sum(len(v["recs"]) for v in claude)) + "".join(" &#183; " + t("gen_p", p=PLATFORM_NAME[v["platform"]], n=len(v["rows"])) for v in live if v["platform"] != q.DEFAULT_PLATFORM)
+    if strings.fallback(LANG_ASKED):
+        gen += " &#183; " + t("lang_fallback", lang=html.escape(LANG_ASKED.strip()))
     return page_html(qd, t("title", date=f"{now:%Y-%m-%d}"), gen, controls_html(tz_local), body, tabs, icon_dir), tabs
 
 
@@ -2337,7 +2339,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--since", help="epoch seconds or ISO local date/time (default: first sample with used5)")
     ap.add_argument("--out", help=f"output HTML path, one page with a tab per pool + All (default {STATE_SHOWN}/reports/quota-<date>.html)")
-    ap.add_argument("--lang", default=None, help=f"page language, BCP-47 (zh* -> Traditional Chinese, anything else or empty -> English; default: reply_language in {STATE_SHOWN}/options.json, else English)")
+    ap.add_argument("--lang", default=None, help=f"page language, BCP-47 (zh* -> Traditional Chinese, anything else or empty -> English, a non-English code named on the page; default: reply_language in {STATE_SHOWN}/options.json, else English)")
     ap.add_argument("--open", action="store_true", help="open the report in the default browser")
     ap.add_argument("--fetch-icons", action="store_true", help=f"download the platform marks from Simple Icons {SIMPLE_ICONS_VER} (cdn.jsdelivr.net) into {STATE_SHOWN}/icons/ and exit; the only network access of this tool")
     ap.add_argument("--window5", type=int, default=1800, help="interval seconds for the 5h fits")
