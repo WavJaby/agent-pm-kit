@@ -211,11 +211,17 @@ def init_private_repo(priv: Path, message: str) -> str:
 # `.project-docs` keyed lines: `<key>: <value>`; every other non-comment line is an area `<prefix> <owner>` (notes-stop.mjs parseAreas, which skips keyed lines).
 MIGRATION_LINE = re.compile(r"^migration:\s*(\S+)$", re.I)  # = lib/paths.mjs MIGRATION_LINE (tests/test_parity.py); `incremental` = L11 mode
 INCREMENTAL = "incremental"
+DRAIN_LINE = re.compile(r"^migration-drain:\s*(\S+)$", re.I)  # S5 (req:111): `on` drains the next module while `migration: incremental` runs; absent = off
 
 
 def migration_mode(docs: Path) -> str | None:
     """Value of the `migration:` line of docs/.agent/.project-docs, lower-cased; None = no line (no migration under way)."""
     return next((m.group(1).lower() for line in setting_lines(docs / OPT_IN) if (m := MIGRATION_LINE.match(line))), None)
+
+
+def drain_mode(docs: Path) -> str | None:
+    """Value of the `migration-drain:` line of docs/.agent/.project-docs, lower-cased; None = no line (off)."""
+    return next((m.group(1).lower() for line in setting_lines(docs / OPT_IN) if (m := DRAIN_LINE.match(line))), None)
 
 
 def clear_migration(docs: Path) -> bool:

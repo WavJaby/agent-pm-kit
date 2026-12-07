@@ -2521,6 +2521,47 @@ def docs_data_leg(tmp: Path) -> None:
     check("graph: data changed after the doc -> STALE", [e.get("state") for e in edges] == ["STALE"], str(edges))
 
 
+def drain_leg(tmp: Path) -> None:
+    """S5 drain (req:111): `migration-drain: on` with `migration: incremental` -> `show` names the module with the most commits in 30 d that is not migrated
+    (reference doc past its stub, no legacy doc mapped to it); a legacy doc mapped to a module keeps it open; the switch off -> no line."""
+    print("\ndrain: next module by commits, migrated modules skipped, switch off = no line")
+    root = tmp / "drain-proj"
+    agent = root / "docs" / PRIVATE
+    for d in ("report", "plan/u", "reference"):
+        (agent / d).mkdir(parents=True)
+    new_project(root)
+    put = lambda rel, text: (agent / rel).write_text(text, encoding="utf-8")  # noqa: E731
+    for d in ("t", "u", "v"):
+        (root / d).mkdir()
+        (root / d / "x.py").write_text("X = 1\n", encoding="utf-8")
+    run(["git", "add", "."], root, check=True)
+    run(["git", "commit", "-qm", "code 1"], root, check=True)
+    for d, value in (("v", 2), ("t", 2), ("t", 3)):  # commits in 30 d: t 3, v 2, u 1
+        (root / d / "x.py").write_text(f"X = {value}\n", encoding="utf-8")
+        run(["git", "commit", "-qam", f"{d} {value}"], root, check=True)
+    put("report/R1.md", "---\nkind: plan\none_line: kind contradicts the path\n---\n\n# R1\n")  # legacy, maps to no module
+    put("plan/u/b.md", "# b\n\nSee `v/x.py`.\n")  # legacy (no one_line), maps to v/ through its citation
+    opt = agent / ".project-docs"
+    opt.write_bytes(b"owner: pm-a\r\nmigration: incremental\r\n")
+
+    def drain() -> list[str]:
+        p = tool("docs_state.py", "show", cwd=root)
+        return [line for line in (p.stdout + p.stderr).splitlines() if line.startswith("drain")]
+
+    check("switch absent: no drain line", drain() == [], str(drain()))
+    opt.write_bytes(b"owner: pm-a\r\nmigration: incremental\r\nmigration-drain: on\r\n")
+    check("switch on: t/ first (3 commits, no reference doc, no legacy doc)", drain() == ["drain next: t/ (0 legacy doc(s), 3 commits 30 d)"], str(drain()))
+    put("reference/t/README.md", "---\none_line: t module\n---\n\n# t\n")
+    check("reference doc past its stub: t/ skipped, v/ next (2 commits), its legacy doc counted",
+          drain() == ["drain next: v/ (1 legacy doc(s), 2 commits 30 d)"], str(drain()))
+    put("reference/v/README.md", "---\none_line: v module\n---\n\n# v\n")
+    check("a legacy doc mapped to v/ keeps it open despite its reference doc", drain() == ["drain next: v/ (1 legacy doc(s), 2 commits 30 d)"], str(drain()))
+    put("plan/u/b.md", "---\none_line: plan of u, cites v\n---\n\n# b\n\nSee `v/x.py`.\n")
+    check("legacy doc migrated: v/ skipped, u/ next (1 commit)", drain() == ["drain next: u/ (0 legacy doc(s), 1 commits 30 d)"], str(drain()))
+    opt.write_bytes(b"owner: pm-a\r\nmigration: incremental\r\nmigration-drain: off\r\n")
+    check("switch off: no drain line", drain() == [], str(drain()))
+
+
 def incremental_migration_leg(tmp: Path) -> None:
     """L11: `migration: incremental` in .project-docs -> `show` carries one line with the legacy docs left (derived, never stored), lists them under
     `--filter migration`, reports zero read-only; the next `rec` removes the flag line (the rest of the file byte for byte), a rerun is a no-op."""
@@ -3136,6 +3177,7 @@ def main() -> int:
         docs_data_leg(tmp)
         generated_stale_leg(tmp)
         incremental_migration_leg(tmp)
+        drain_leg(tmp)
         module_mirror_leg(tmp)
         routing_audit_leg(tmp)
         own_docs_leg(tmp)
