@@ -11,6 +11,8 @@ rank KIND: the top scored chains over the candidates, best first: P final (80 % 
   else the fewest own outcomes among tied chains whose P 80 % interval overlaps the top's. Unscored chain (a link with neither own outcomes in the kind nor a benchmark prior for it):
   never BEST (route.pin may still name it), not listed: one count line. No scored chain available -> BEST = route.pin's cell when the kind has one (gated or not a candidate:
   its reason printed), else BEST none, naming the missing pin.
+  Project: scores are the caller's project's (--project, default the cwd's repo, route_log.caller_project; outside a repo or '?' -> the pool): route_model's p_j + q_jk + r_jck,
+  sd route.sigma_p_logit. One `project` line gives the project's own closed outcomes in the kind; below route.project_min_n it says the term rests on few rows: the PM judges BEST.
   Observational: own outcomes were not randomised (the easier tasks went to the cheaper model); kind is the only adjustment.
 record TASK --outcome done|fail|abandoned [--project DIR|'?']: route_log outcome, the caller's project only. audit [--all]: route_log audit, the caller's project unless --all. Both run route_log's own CLI (one implementation).
 Candidates: --cand 'model effort harness @budget' (repeat); default = every benchmark-row cell with a real effort (harness 'any' -> the vendor's: HARNESS_OF), every outcome cell
@@ -167,7 +169,12 @@ def run_rank(a):
     if not cands:
         raise ValueError("no candidates: pass --cand, or add benchmark rows / outcomes")
     kw = dict(prices=prices, providers=a.providers, forbid=forbids(cfg), blocked=blocked, incumbent=incumbent(rows, a.kind))
-    res = rm.rank(a.kind, cands, obs, view, sigma_u=a.sigma_task, **kw)
+    try:
+        proj = rl.caller_project(a.project)
+    except ValueError:
+        proj = rl.LEGACY  # outside a repo: pool only
+    proj = None if proj == rl.LEGACY else proj
+    res = rm.rank(a.kind, cands, obs, view, sigma_u=a.sigma_task, sigma_p=cfg["route.sigma_p_logit"], project=proj, **kw)
     res["pinned"] = None
     if pin:
         own = [i for i, e in enumerate(res["chains"]) if e["scored"] and rm.cell_of(e["chain"][0]) == pin]
@@ -179,7 +186,8 @@ def run_rank(a):
         elif res["pick"] is None:  # no data pick and no available pinned chain: the pin is still the manager's choice for the kind -> it is the answer, with why it is not available
             why = sorted({v for k, v in res["gated"].items() if rm.cell_of(rl.candidate(k)) == pin})
             res["pinned"]["fallback"] = "; ".join(why) or "not a candidate"
-    return {"res": res, "doc": doc, "view": view, "bad": bad, "n_obs": len(obs), "n_eff": round(sum(o["w"] for o in obs), 1), "buds": buds, "apart": apart}
+    proj_n = sum(1 for o in obs if proj and o.get("project") == proj and o["kind"] == a.kind)
+    return {"res": res, "doc": doc, "view": view, "bad": bad, "project": proj, "project_n": proj_n, "project_min": cfg["route.project_min_n"], "n_obs": len(obs), "n_eff": round(sum(o["w"] for o in obs), 1), "buds": buds, "apart": apart}
 
 
 def _summary(e):
@@ -216,7 +224,7 @@ def report(a, run):
     """-> JSON-able dict of the ranking (rank --json, pick's row source)."""
     res, view = run["res"], run["view"]
     doc = run["doc"]
-    return {"kind": a.kind, "sigma_u": a.sigma_task, "outcomes": run["n_obs"], "outcomes_eff": run["n_eff"],
+    return {"kind": a.kind, "sigma_u": a.sigma_task, "project": run["project"], "project_outcomes": run["project_n"], "project_thin": run["project_n"] < run["project_min"], "outcomes": run["n_obs"], "outcomes_eff": run["n_eff"],
             "no_prior": rm.no_prior(view, a.kind), "chains": [_summary(e) for e in top_entries(res["chains"])],
             "unscored": sum(not e["scored"] for e in res["chains"]), "pick": None if res["pick"] is None else [rl.cand_str(c) for c in res["chains"][res["pick"]]["chain"]], "tie": res["tie"],
             "best": None if res["best"] is None else {"chain": [rl.cand_str(c) for c in res["best"]["chain"]], "gate": res["best"]["gate"]},
@@ -235,6 +243,11 @@ def substitute_line(s):
 
 def print_report(rep, res):
     print(f"kind {rep['kind']}  sigma_u {rep['sigma_u']}  outcomes {rep['outcomes']} (effective {rep['outcomes_eff']}; observational: own outcomes not randomised)")
+    if rep["project"] is None:
+        print("project none (outside a repo or '?'): pooled scores")
+    else:
+        print(f"project {rep['project']}: {rep['project_outcomes']} own outcome(s) in {rep['kind']}"
+              + ("; below route.project_min_n: the project term rests on few rows, the PM judges whether to follow BEST" if rep["project_thin"] else ""))
     if rep["no_prior"]:
         print(f"no prior for kind {rep['kind']}: no benchmark source proxies it (a local Terminal-Bench file could); P from own outcomes + seeds only")
     if not rep["bench_file"]:
@@ -301,6 +314,7 @@ def main(argv=None):
     p.add_argument("--cand", action="append", help="candidate 'model effort harness @budget' (repeat; default: benchmark + outcome cells)")
     p.add_argument("--sigma-task", type=float, default=rm.SIGMA_TASK, help=f"task-effect sd (default {rm.SIGMA_TASK}; unfitted)")
     p.add_argument("--no-seeds", action="store_true", help="leave out the backfill seeds (own log only)")
+    p.add_argument("--project", help="repo dir whose outcomes the scores learn from (default: the current dir's repo); '?' = pool only")
     p.add_argument("--json", action="store_true")
     p.set_defaults(run=cmd_rank)
     r = sub.add_parser("record", help="append an outcome row (route_log outcome)")

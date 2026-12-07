@@ -4,10 +4,12 @@
 # ///
 """Routing model: P(success) per (kind, candidate) from benchmark priors + own outcomes, chains s -> t, net-value score, gates, ties. Library of route.py.
 
-logit P(attempt succeeds | kind k, cell c, task u) = b_k + z_ck + s_ck (sqrt(rho) alpha_c + sqrt(1 - rho) gamma_ck) - u,  u ~ N(0, sigma_u^2)
+logit P(attempt succeeds | kind k, cell c, task u, project j) = b_k + z_ck + s_ck (sqrt(rho) alpha_c + sqrt(1 - rho) gamma_ck) + p_j + q_jk + r_jck - u,  u ~ N(0, sigma_u^2)
   cell c = (model, effort, harness); budget does not enter P. z_ck = benchmark logit of the kind's proxy on bench_lib's common scale (differences only; level from b_k).
   s_ck^2 = 4 / (n0 + 1) = prior variance of the cell (tau^2 = 1 / ((n0 + 1) p (1 - p)) at p = 0.5), n0 by proxy quality (N0); no prior -> n0 = 0 -> sd 2.
   alpha_c shared by c's kinds (share rho of the cell variance), gamma_ck kind-specific: a cell borrows the cell's other kinds. alpha, gamma ~ N(0, 1); b_k ~ N(0, B_SD^2).
+  Project j (route_log project): p_j, q_jk, r_jck ~ N(0, sigma_p^2 x rho^2 | rho (1 - rho) | 1 - rho), total sd sigma_p (config route.sigma_p_logit, unfitted). r_jck = a project's own cell
+  preference (the term that moves its routing; p_j + q_jk shift every cell of the kind alike). Partially pooled: few rows of j -> shrink to 0 -> the pool's pick. Project '?' (older rows) or none -> pool only.
   Task effect u integrated by Gauss-Hermite in the likelihood (attempts of one task share u) and in chains.
   Benchmark logits from bench_lib (one scale over sources: anchor pair midpoint = 0, their gap = anchor.logit_gap). A kind without a proxy (no_prior) has z = 0, n0 = 0.
 Fit: MAP by Newton on the exact gradient and Hessian of the GH marginal likelihood; Laplace normal around it; DRAWS draws give score distributions.
@@ -161,36 +163,44 @@ def log_obs(rows):
     out = []
     for a in rl.attempts(rows):
         if a["outcome"] in ("done", "fail") and a["kind"] is not None:
-            out.append({"task": a["task"], "kind": a["kind"], "cell": cell_of(a["candidate"]), "y": float(a["outcome"] == "done"), "w": 1.0})
+            j = None if a["project"] == rl.LEGACY else a["project"]
+            out.append({"task": a["task"], "kind": a["kind"], "cell": cell_of(a["candidate"]), "y": float(a["outcome"] == "done"), "w": 1.0, "project": j})
     return out
 
 
 # ---- fit ----------------------------------------------------------------------------------------------------------
 
 class Model:
-    """Laplace posterior over theta = (b_k, alpha_c, gamma_ck). Built by fit(); predicts eta draws for (cell, kind)."""
+    """Laplace posterior over theta = (b_k, alpha_c, gamma_ck, p_j, q_jk, r_jck), all standardised (sd 1 but b_k). Built by fit(); predicts eta draws for (cell, kind, project)."""
 
-    def __init__(self, kinds, cells, pairs, pri, rho, sigma_u):
-        self.kinds, self.cells, self.pairs, self.pri, self.rho, self.sigma_u = kinds, cells, pairs, pri, rho, sigma_u
+    def __init__(self, kinds, cells, pairs, pri, rho, sigma_u, sigma_p=0.0, projects=(), pk=(), pck=()):
+        self.kinds, self.cells, self.pairs, self.pri, self.rho, self.sigma_u, self.sigma_p = kinds, cells, pairs, pri, rho, sigma_u, sigma_p
         self.ib = {k: i for i, k in enumerate(kinds)}
         o = len(kinds)
-        self.ia = {c: o + i for i, c in enumerate(cells)}
-        o += len(cells)
-        self.ig = {p: o + i for i, p in enumerate(pairs)}
-        self.P = o + len(pairs)
+        idx = []
+        for keys in (cells, pairs, projects, pk, pck):
+            idx.append({x: o + i for i, x in enumerate(keys)})
+            o += len(keys)
+        self.ia, self.ig, self.ip, self.iq, self.ir = idx
+        self.P = o
         self.var = np.ones(self.P)
         self.var[:len(kinds)] = B_SD ** 2
         self.mean = np.zeros(self.P)
         self.cov = np.diag(self.var)
 
-    def row(self, cell, kind):
-        """-> (design row, offset): eta = offset + row . theta."""
+    def row(self, cell, kind, project=None):
+        """-> (design row, offset): eta = offset + row . theta. project None or without parameters -> pool (its effects at their prior mean 0)."""
         z, n0, _ = self.pri[(cell, kind)]
         s = math.sqrt(4.0 / (n0 + 1))
         r = np.zeros(self.P)
         r[self.ib[kind]] = 1.0
         r[self.ia[cell]] = s * math.sqrt(self.rho)
         r[self.ig[(cell, kind)]] = s * math.sqrt(1 - self.rho)
+        if project in self.ip:
+            sp, rho = self.sigma_p, self.rho
+            r[self.ip[project]] = sp * rho
+            r[self.iq[(project, kind)]] = sp * math.sqrt(rho * (1 - rho))
+            r[self.ir[(project, cell, kind)]] = sp * math.sqrt(1 - rho)
         return r, z
 
     def draws(self, n=DRAWS, seed=SEED):
@@ -229,16 +239,20 @@ def _post(theta, X, off, y, task_idx, n_tasks, var, u, w, need_hess, tw=None):
     return logp, grad, H
 
 
-def fit(obs, query, bench, sigma_u=SIGMA_TASK, rho=RHO):
-    """obs + query [(cell, kind)] -> Model at the MAP with Laplace covariance. Parameters span every kind, every cell and (cell, kind) seen in obs or query;
-    one with no data keeps its prior exactly."""
+def fit(obs, query, bench, sigma_u=SIGMA_TASK, rho=RHO, sigma_p=0.0, project=None):
+    """obs + query [(cell, kind)] of project (None = pool) -> Model at the MAP with Laplace covariance. Parameters span every kind, every cell and (cell, kind) seen in
+    obs or query, and per project (obs' projects + the query's; sigma_p 0 -> none) its p_j, q_jk, r_jck seen there; one with no data keeps its prior exactly."""
     pairs = sorted({(o["cell"], o["kind"]) for o in obs} | set(query))
     cells = sorted({c for c, _ in pairs})
     pri = {p: prior(bench, p[1], p[0]) for p in pairs}
-    m = Model(list(rl.KINDS), cells, pairs, pri, rho, sigma_u)
+    trip = set()
+    if sigma_p > 0:
+        trip = {(o["project"], o["cell"], o["kind"]) for o in obs if o.get("project")} | ({(project, c, k) for c, k in query} if project else set())
+    trip = sorted(trip)
+    m = Model(list(rl.KINDS), cells, pairs, pri, rho, sigma_u, sigma_p, sorted({j for j, _c, _k in trip}), sorted({(j, k) for j, _c, k in trip}), trip)
     if not obs:
         return m
-    rows = [m.row(o["cell"], o["kind"]) for o in obs]
+    rows = [m.row(o["cell"], o["kind"], o.get("project")) for o in obs]
     X = np.array([r for r, _ in rows])
     off = np.array([z for _, z in rows])
     y = np.array([o["y"] for o in obs])
@@ -332,16 +346,16 @@ def choose(mean_scores, S, p80, chain_keys, incumbent, own_n, is_scored, tie_pro
 
 
 def rank(kind, cands, obs, bench, prices=None, sigma_u=SIGMA_TASK, providers=None, forbid=(), blocked=None,
-         incumbent=None, pm_price=1.0, tie_prob=TIE_PROB, draws=DRAWS):
-    """-> {chains: [..] best first (available only), pick: index, tie, best: {chain, gate, entry}, gated: {cand: reason}}. bench = bench_view().
+         incumbent=None, pm_price=1.0, tie_prob=TIE_PROB, draws=DRAWS, sigma_p=0.0, project=None):
+    """Scores for project (None = pool; sigma_p = config route.sigma_p_logit). -> {chains: [..] best first (available only), pick: index, tie, best: {chain, gate, entry}, gated: {cand: reason}}. bench = bench_view().
     prices: {budget: scarcity price} (quota_status 'price'); missing = 1 (on pace). best = the top scored chain over every candidate, gated ones included, each budget at its price (none: 1); entry = its scored chain."""
     prices = prices or {}
     gated = {rl.cand_str(c): gate(c, kind, providers, forbid, blocked) for c in cands}
-    m = fit(obs, [(cell_of(c), kind) for c in cands], bench, sigma_u)
+    m = fit(obs, [(cell_of(c), kind) for c in cands], bench, sigma_u, sigma_p=sigma_p, project=project)
     D = m.draws(draws)
     eta = {}  # per cell, not per candidate: budget does not enter P
     for cell in {cell_of(c) for c in cands}:
-        r, z = m.row(cell, kind)
+        r, z = m.row(cell, kind, project)
         eta[cell] = z + D @ r
     pc = {}  # (cell_s, cell_t) -> chain_p: candidates on several budgets share one P
 

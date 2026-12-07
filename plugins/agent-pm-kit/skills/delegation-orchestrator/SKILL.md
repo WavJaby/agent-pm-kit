@@ -79,7 +79,8 @@ Route by kind, not file count. The kind goes into the brief's `Kind:` line (§4)
 
 1. `uv run --no-project --quiet "${CLAUDE_PLUGIN_ROOT}/skills/delegation-orchestrator/scripts/route.py" rank <kind>` (`--providers` = the harnesses this session can start). BEST is the pick: a chain `model effort harness @budget -> ...`; its first link is this dispatch's model, effort, harness and account (*Route a worker to an account*). A pinned kind shows the pin as BEST, with the data pick beside it on the `PIN` line.
 2. A `SUBSTITUTE` line: the best chain is gated (quota, `route.forbid`); dispatch the substitute and name it in the reply. `BEST none`: no scored chain and no pin for the kind; ask the manager for `route.pin.<kind>`.
-3. Escalation: a failed round (gates not passed) -> the chain's next step continues from the state note (§11 *Continue a capped worker*), after its `fail` is recorded (§5 step 4).
+3. A `project` line below `route.project_min_n`: rank scores for this project, but the project term rests on few of its own rows; the PM judges whether to follow BEST.
+4. Escalation: a failed round (gates not passed) -> the chain's next step continues from the state note (§11 *Continue a capped worker*), after its `fail` is recorded (§5 step 4).
 
 `route.pin.<kind>` holds a kind's model and effort until the kind's own logged outcomes justify unpinning; the manager decides per kind (`tools/config.py set route.pin.<kind> off`). A Haiku task escalated to Opus costs about two Opus tasks: pin Haiku only where it rarely fails, escalate early (`references/measurements.md`, "Routing evidence").
 
@@ -197,7 +198,7 @@ Run a worker on the account `route.py rank` picked (BEST's `@budget`). Workers s
 A message into a worker that still runs, ended early with context to spare, or handed back a `need` the PM granted (§5 step 6).
 
 ### Continue a capped worker
-A NEW worker whose brief names the capped worker's branch and its state note (committed there, §4). A new worktree branches from the default branch and lacks the capped commits: the brief's first step is `git merge <capped branch>` in its own worktree (a fresh branch fast-forwards; two worktrees cannot check out one branch); the PM merges the capped branch first instead only when its work passes the gates on its own. Same for escalation after a failed round (§3.1 step 3: the chain's next step). Never resume the capped context without a granted `need`: it caps again.
+A NEW worker whose brief names the capped worker's branch and its state note (committed there, §4). A new worktree branches from the default branch and lacks the capped commits: the brief's first step is `git merge <capped branch>` in its own worktree (a fresh branch fast-forwards; two worktrees cannot check out one branch); the PM merges the capped branch first instead only when its work passes the gates on its own. Same for escalation after a failed round (§3.1 step 4: the chain's next step). Never resume the capped context without a granted `need`: it caps again.
 
 ### Classify a failed worker
 Tell a worker that resumes by itself (rate limit) from one that is gone (auth failure, crash) by its actual status, never by the notification text. Replace only a gone worker whose own jobs finished, from its state note, worktree state and job logs.
