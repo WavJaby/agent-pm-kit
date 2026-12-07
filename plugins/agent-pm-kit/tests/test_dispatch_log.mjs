@@ -245,6 +245,22 @@ test("dispatch-log post-tool: delegate_task with Kind: -> model from target.mode
      ["t2", "test", { model: "haiku", effort: "high", harness: "claude-code", budget: "100000000001" }, "<uuid:de5340d9>", "hook"]]);
 }));
 
+// T3 shapes from orchestrator_capabilities (2026-12-07): codex effort option `reasoningEffort`, antigravity `thought_level` (Gemini and Claude models); the other ids are ignored.
+test("dispatch-log post-tool: codex and antigravity delegate_task -> harness, effort from the provider's own option id, budget codex / the model's quota group", () => withHome((h) => {
+  const p = project(h);
+  const call = (task, target) => postTool(h, p, waitedPayload((r) => r, { task: `Role: implementer\nTask: ${task}\nKind: bounded\nEffort: low\n`, target }));
+  call("cx", { providerInstanceId: "codex", model: "gpt-6.2-sol", options: { reasoningEffort: "xhigh" } });
+  call("cx2", { providerInstanceId: "codex", model: "gpt-6.1-terra", options: { thought_level: "high" } }); // not codex's id -> the brief's Effort:
+  call("ag", { providerInstanceId: "antigravity", model: "gemini-4-neon", options: { thought_level: "high" } });
+  call("ag2", { providerInstanceId: "antigravity", model: "claude-opus-5-5", options: { thought_level: "high" } });
+  assert.equal(p.errors().length, 0, JSON.stringify(p.errors()));
+  assert.deepEqual(rows(ROUTING(h)).map((r) => [r.task, r.candidate]),
+    [["cx", { model: "gpt-6.2-sol", effort: "xhigh", harness: "codex", budget: "codex" }],
+     ["cx2", { model: "gpt-6.1-terra", effort: "low", harness: "codex", budget: "codex" }],
+     ["ag", { model: "gemini-4-neon", effort: "high", harness: "antigravity", budget: "Gemini_Models" }],
+     ["ag2", { model: "opus", effort: "high", harness: "antigravity", budget: "Claude_and_GPT_models" }]]);
+}));
+
 test("dispatch-log: no docs/.agent -> no ledger row, the Kind: brief's routing row still lands; a Task-less brief or a providerInstanceId with no harness -> one hookError row each, its ledger row kept", () => withHome((h) => {
   const bare = project(h, { corpus: false });
   const base = payload("payload-post-tool-agent-background-1.json");
@@ -253,7 +269,7 @@ test("dispatch-log: no docs/.agent -> no ledger row, the Kind: brief's routing r
   assert.deepEqual(rows(ROUTING(h)).map((r) => [r.task, r.kind, r.candidate.harness]), [["solo", "research", "claude-code"]]);
   const p = project(h);
   postTool(h, p, { ...base, tool_input: { ...base.tool_input, prompt: "Nodes: plan/x.md#S1\nKind: research\n" } }); // no Task: line -> route_log refuses it; a Nodes line does not stand in for it
-  postTool(h, p, waitedPayload((r) => r, { task: "Task: x\nKind: review", target: { providerInstanceId: "codex", model: "gpt-x" } })); // no harness known for codex here
+  postTool(h, p, waitedPayload((r) => r, { task: "Task: x\nKind: review", target: { providerInstanceId: "cursor", model: "x-1" } })); // no route_log.PROVIDERS prefix
   assert.equal(p.errors().length, 2);
   assert.equal(rows(ROUTING(h)).length, 1);
   assert.deepEqual(p.ledger().map((r) => r.t), ["dispatch", "dispatch", "report"]); // the waited codex call: its dispatch and its report, both kept

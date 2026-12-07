@@ -179,8 +179,8 @@ class Cli(unittest.TestCase):
     def test_hook_writes_dispatch_then_outcome_show_audit(self):
         with tempfile.TemporaryDirectory() as d:
             repo = git_repo(d, "proj")
-            r = self.run_hook(d, {"t": 100, "brief": "Task: cli-t\nKind: bounded\n", "kind": "bounded", "session": None, "model": "claude-haiku-5-5", "effort": "xhigh",
-                                  "harness": "claude-code", "provider": None, "cwd": repo})
+            r = self.run_hook(d, {"t": 100, "brief": "Task: cli-t\nKind: bounded\n", "kind": "bounded", "session": None, "model": "claude-haiku-5-5",
+                                  "provider": None, "options": {}, "cwd": repo})
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertEqual(r.stdout, "")
             r = self.run_cli(d, "outcome", "cli-t", "--outcome", "done", "--project", repo)
@@ -233,9 +233,9 @@ class Cli(unittest.TestCase):
             self.assertIsNone(rl.project_of(d))
 
     def test_bad_hook_input_is_refused(self):  # kind outside the list, no task, not JSON, not an object: rc 2, nothing written
-        base = {"t": 1, "brief": "Task: x\nKind: bounded\n", "kind": "bounded", "session": None, "model": "claude-haiku-5-5", "effort": "?", "harness": "claude-code", "provider": None}
+        base = {"t": 1, "brief": "Task: x\nKind: bounded\n", "kind": "bounded", "session": None, "model": "claude-haiku-5-5", "provider": None}
         with tempfile.TemporaryDirectory() as d:
-            for bad in ({**base, "kind": "bogus"}, {**base, "brief": "Kind: bounded\n"}, {**base, "harness": "gpt"}):
+            for bad in ({**base, "kind": "bogus"}, {**base, "brief": "Kind: bounded\n"}, {**base, "provider": "gpt"}):  # gpt: no PROVIDERS prefix
                 r = self.run_hook(d, bad)
                 self.assertEqual(r.returncode, 2, bad)
             r = subprocess.run([sys.executable, "-I", os.path.join(SCRIPTS, "route_log.py"), "--state", d, "hook"], input="[1]",
@@ -251,12 +251,17 @@ class Cli(unittest.TestCase):
                 f.write(json.dumps({"t": 1, "session_id": "s9", "acct": "old000000000"}) + "\n" + json.dumps({"t": 2, "session_id": "s9", "acct": "300000000003"}) + "\n")
             with open(os.path.join(d, "accounts.json"), "w", encoding="utf-8") as f:
                 json.dump({"accounts": {"200000000002": {"t3_provider": "claudeAgent_claude_x"}, "100000000001": {"t3_provider": "claudeAgent"}}}, f)
-            base = {"t": 100, "brief": "Task: hk-1\nKind: review\n", "kind": "review", "session": "s9", "model": "claude-haiku-5-5", "effort": "?", "harness": "claude-code", "provider": None}
+            base = {"t": 100, "brief": "Task: hk-1\nKind: review\n", "kind": "review", "session": "s9", "model": "claude-haiku-5-5", "provider": None, "options": {}}
+            # PROVIDERS: harness + effort option id per provider (T3 orchestrator_capabilities shapes, 2026-12-07); another provider's option id is ignored
             cases = [
                 (base, {"model": "haiku", "effort": "?", "harness": "claude-code", "budget": "300000000003"}),
                 ({**base, "session": "nobody"}, {"model": "haiku", "effort": "?", "harness": "claude-code", "budget": "?"}),
-                ({**base, "provider": "claudeAgent_claude_x", "model": "claude-opus-5-5", "effort": "low"}, {"model": "opus", "effort": "low", "harness": "claude-code", "budget": "200000000002"}),
-                ({**base, "harness": "antigravity", "provider": "antigravity", "model": "gemini-4-neon", "effort": "high"}, {"model": "gemini-4-neon", "effort": "high", "harness": "antigravity", "budget": "Gemini_Models"}),
+                ({**base, "provider": "claudeAgent_claude_x", "model": "claude-opus-5-5", "options": {"effort": "low"}}, {"model": "opus", "effort": "low", "harness": "claude-code", "budget": "200000000002"}),
+                ({**base, "provider": "antigravity", "model": "gemini-4-neon", "options": {"thought_level": "high"}}, {"model": "gemini-4-neon", "effort": "high", "harness": "antigravity", "budget": "Gemini_Models"}),
+                ({**base, "provider": "antigravity", "model": "claude-opus-5-5", "options": {"thought_level": "high", "effort": "low"}},
+                 {"model": "opus", "effort": "high", "harness": "antigravity", "budget": "Claude_and_GPT_models"}),
+                ({**base, "provider": "codex", "model": "gpt-6.2-sol", "options": {"reasoningEffort": "xhigh"}}, {"model": "gpt-6.2-sol", "effort": "xhigh", "harness": "codex", "budget": "codex"}),
+                ({**base, "brief": "Task: hk-1\nKind: review\nEffort: medium\n", "provider": "codex", "model": "gpt-6.1-terra"}, {"model": "gpt-6.1-terra", "effort": "medium", "harness": "codex", "budget": "codex"}),
             ]
             for obj, cand in cases:
                 row = rl.hook_row(obj, d)
@@ -272,7 +277,7 @@ class Cli(unittest.TestCase):
         self.assertNotIn("src", rl.dispatch_row(1, "t1", "bounded", S))
 
     def test_hook_task_is_the_task_line_name(self):  # quota_lib.worker_tags: the Task: line's one token, behind a T3 sender line; placeholder, prose or no Task: line -> refused
-        base = {"t": 1, "kind": "bounded", "session": None, "model": "claude-haiku-5-5", "effort": "?", "harness": "claude-code", "provider": None}
+        base = {"t": 1, "kind": "bounded", "session": None, "model": "claude-haiku-5-5", "provider": None}
         with tempfile.TemporaryDirectory() as d:
             for brief, task in (("Task: plan_x-P4\nKind: bounded", "plan_x-P4"),
                                 ('[T3 Code: the agent in T3 thread "t-1" sent this message, not the user.]\nTask: sent-x\nKind: bounded\n', "sent-x")):
@@ -283,8 +288,8 @@ class Cli(unittest.TestCase):
                     rl.hook_row({**base, "brief": brief}, d)
 
     def test_hook_reads_the_brief_as_utf8(self):  # the hook's stdin is the brief's UTF-8 bytes, whatever the locale encoding
-        obj = {"t": 1, "brief": "Task: utf8-x\nKind: bounded\nNote: ō\n", "kind": "bounded", "session": None, "model": "claude-haiku-5-5", "effort": "?",
-               "harness": "claude-code", "provider": None}
+        obj = {"t": 1, "brief": "Task: utf8-x\nKind: bounded\nNote: ō\n", "kind": "bounded", "session": None, "model": "claude-haiku-5-5",
+               "provider": None}
         with tempfile.TemporaryDirectory() as d:
             r = subprocess.run([sys.executable, "-I", os.path.join(SCRIPTS, "route_log.py"), "--state", d, "hook"], input=json.dumps(obj, ensure_ascii=False).encode("utf-8"),
                                capture_output=True, timeout=120)

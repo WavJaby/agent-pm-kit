@@ -140,8 +140,8 @@ def candidates(a, doc, obs, buds, pin):
     out = []
     for m, e, h in sorted(cells):
         lst = buds.get(h) or [{"budget": NO_READING, "group": None}]
-        if h == "antigravity":  # a model draws on its own quota group only
-            g = quota_lib.quota_group(m)
+        if h == "antigravity":  # a model draws on its own quota group only; by vendor: a Claude key ('opus') names no group word itself
+            g = quota_lib.quota_group(rm.vendor(m))
             lst = [b for b in lst if b["group"] == g] or [{"budget": NO_READING, "group": None}]
         for b in lst:
             out.append(rl.candidate({"model": m, "effort": e, "harness": h, "budget": b["budget"]}))
