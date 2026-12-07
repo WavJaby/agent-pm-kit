@@ -3,7 +3,7 @@
 // Checks that the config dirs of a second account still share files with the primary: hard links by file id, junctions by target.
 // Why: an editor or the CLI that saves by write-temp-then-rename replaces a hard link with a private copy, silently forking settings/CLAUDE.md per account.
 // Auto-repair when unambiguous: each good check stores the shared file's sha256 (state.good); after a break, the side still equal to it is stale -> the edited side's bytes win and the link is re-created (primary keeps its file id).
-// Both sides changed, or no stored hash yet -> nothing touched, reported instead.
+// Both sides changed, or no stored hash yet -> nothing touched, reported instead. So are missing links and junction faults: only relink makes those.
 // Manifest <state>/config-links.json {primary, mirrors[], hardlinks[], junctions[]}; absent -> silent (the plugin ships none: the links are personal). State <state>/config-links.state.
 // Usage: node config-links.mjs session-start|stop < hook-payload.json
 //        node config-links.mjs relink   (manual, no stdin): also makes missing links and junctions; refuses what it cannot make safe; exit 1 while anything is left
@@ -116,7 +116,7 @@ function hook(mode, input) {
   state.reported = problems.length ? (block ? sig : state.reported) : "";
   saveState(state);
   if (!problems.length || !isPM) return;
-  const msg = `Config-dir link check (hooks/config-links.mjs) found ${problems.length} problem(s) between the Claude config dirs that it could not repair (both sides changed, or no stored hash). Tell the Manager what broke and the exact steps to reconnect it (keep the newer contents):\n- ` + problems.join("\n- ");
+  const msg = `Config-dir link check (hooks/config-links.mjs) found ${problems.length} problem(s) between the Claude config dirs that it left unrepaired; each line says why. Tell the Manager what broke and the exact steps to reconnect it (keep the newer contents; \`${FIX()}\` makes missing links and junctions):\n- ` + problems.join("\n- ");
   if (mode === "session-start") addContext("SessionStart", sticky("config-links", PM, msg));
   else if (block) blockStop(sticky("config-links", PM, msg));
 }

@@ -10,13 +10,14 @@ Optional OPTIONS = tuple of >= 2 one-line choices (e.g. full now / incremental /
 Migrations are kept indefinitely: the probe is cheap, so no deletion release and no second notice path.
 One plugin version runs for every project (no per-project pin) -> a declined migration leaves new code on old state: features that depend on one check its pending() state or a marker it writes, never the plugin version.
 
-usage: migrate.py list [--project DIR] [--record] | plan ID|--all [--project DIR] | apply ID|--all [--project DIR]
+usage: migrate.py list [--project DIR] [--scope S] | list --record KEY [--project DIR] | plan ID|--all [--project DIR] [--scope S] | apply ID|--all [--project DIR] [--scope S]
   list: JSON array of pending migrations, version order: {id, version, scope, kind, summary, while_pending, options?}
-    --record: also stores it for the session hooks: <state>/migrations.json projects[DIR] = {checked: plugin version, pending: [...]}, under the file's lock, atomic; any failure -> nothing written (the next session start retries)
+    --record KEY: also stores it for the session hooks in <state>/migrations.json: global = {checked: KEY, pending: [SCOPE global]}, and with --project projects[DIR] = the SCOPE project ones; no --project -> global only.
+      KEY = the hooks' registry identity (lib/migrations.mjs registryKey), stored as given; an entry's delivered mark is kept, so only a new KEY is a new notice. Under the file's lock, atomic; any failure -> nothing written (the next session start retries)
   plan: JSON array of {id, pending, lines}: ID alone, --all = every pending one
   apply: every pending one up to ID (--all: all), version order, one at a time, each verified -> JSON {applied: [ids]}; a guided one is not run and not counted applied: {applied, guided: [{id, playbook: absolute path}]} (the PM follows the playbook, the manager approves per project);
     first failure -> that one restored by its apply, earlier ones stay applied, later ones not run: {applied, failed, error}, exit 1
---project defaults to the current directory. Exit 2: unknown id or a malformed registry entry.
+--project defaults to the current directory (not with --record). --scope global|project: only that scope's migrations are listed, planned by --all or applied. Exit 2: unknown id or a malformed registry entry.
 
 Reads: migrations/*.py, whatever each migration's pending/plan reads
 Writes: apply: whatever the migration changes; list --record: <state>/migrations.json
@@ -70,20 +71,24 @@ def root_of(m, project):
 
 
 def pending(mods, project):
-    return [m for m in mods if m.pending(root_of(m, project))]
+    """project None: no project root, SCOPE project ones are not probed."""
+    return [m for m in mods if (m.SCOPE == "global" or project is not None) and m.pending(root_of(m, project))]
 
 
-def record(project, found):
-    """projects[project] = {checked, pending} in <state>/migrations.json; replaces any delivered mark (a new check is a new notice). No plugin version -> ValueError, nothing written."""
-    version = _paths.read_json(os.path.join(PLUGIN_ROOT, ".claude-plugin", "plugin.json")).get("version")
-    if not version:
-        raise ValueError("no plugin version in .claude-plugin/plugin.json")
+def record(project, key, found):
+    """global and (project not None) projects[project] = {checked: key, pending} in <state>/migrations.json; other fields of an entry (delivered) stay."""
     path = os.path.join(_paths.state_root(), "migrations.json")
+
+    def entry(old, scope):
+        return {**(old if isinstance(old, dict) else {}), "checked": key, "pending": [f for f in found if f["scope"] == scope]}
+
     with _paths.locked(path):
         rec = _paths.read_json(path)
-        projects = rec.get("projects") if isinstance(rec.get("projects"), dict) else {}
-        projects[project] = {"checked": version, "pending": found}
-        rec["projects"] = projects
+        rec["global"] = entry(rec.get("global"), "global")
+        if project is not None:
+            projects = rec.get("projects") if isinstance(rec.get("projects"), dict) else {}
+            projects[project] = entry(projects.get(project), "project")
+            rec["projects"] = projects
         _paths.write_json(path, rec)
 
 
@@ -92,20 +97,24 @@ def main(argv=None):
     ap.add_argument("cmd", choices=("list", "plan", "apply"))
     ap.add_argument("id", nargs="?")
     ap.add_argument("--all", action="store_true", help="plan/apply: every pending migration")
-    ap.add_argument("--project", default=os.getcwd())
-    ap.add_argument("--record", action="store_true", help="list: store the result in <state>/migrations.json for the session hooks")
+    ap.add_argument("--project", help="default: the current directory; with --record: none (global ones only)")
+    ap.add_argument("--scope", choices=SCOPES, help="only that scope's migrations")
+    ap.add_argument("--record", metavar="KEY", help="list: store the result in <state>/migrations.json for the session hooks")
     a = ap.parse_args(argv)
-    project = os.path.abspath(a.project)
+    if a.record and a.scope:
+        ap.error("--record stores both scopes: no --scope")
+    project = os.path.abspath(a.project or os.getcwd()) if a.project or not a.record else None
     try:
         mods = load()
     except (ValueError, SyntaxError, ImportError) as e:
         print(json.dumps({"error": str(e)}))
         return 2
+    chosen = [m for m in mods if a.scope in (None, m.SCOPE)]
     if a.cmd == "list":
         found = [{"id": m.ID, "version": m.VERSION, "scope": m.SCOPE, "kind": m.KIND, "summary": m.SUMMARY, "while_pending": m.WHILE_PENDING,
-                  **({"options": list(m.OPTIONS)} if m.OPTIONS else {})} for m in pending(mods, project)]
+                  **({"options": list(m.OPTIONS)} if m.OPTIONS else {})} for m in pending(chosen, project)]
         if a.record:
-            record(project, found)
+            record(project, a.record, found)
         print(json.dumps(found))
         return 0
     byid = {m.ID: m for m in mods}
@@ -116,11 +125,11 @@ def main(argv=None):
         print(json.dumps({"error": f"unknown migration {a.id!r}", "known": list(byid)}))
         return 2
     if a.cmd == "plan":
-        sel = pending(mods, project) if a.all else [byid[a.id]]
+        sel = pending(chosen, project) if a.all else [byid[a.id]]
         print(json.dumps([{"id": m.ID, "pending": bool(m.pending(root_of(m, project))), "lines": list(m.plan(root_of(m, project)))} for m in sel]))
         return 0
     # apply: pending ones up to and including the target (--all: every one), in order; a step whose probe still says pending afterwards failed
-    todo = pending(mods, project)
+    todo = pending(chosen, project)
     if a.id:
         t = byid[a.id]
         todo = [m for m in todo if (_vkey(m.VERSION), m.ID) <= (_vkey(t.VERSION), t.ID)]

@@ -5,8 +5,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { migrationProject } from "../lib/migrations.mjs";
-import { NAME } from "../lib/paths.mjs";
+import { registryKey } from "../lib/migrations.mjs";
+import { NAME, projectRoot } from "../lib/paths.mjs";
 
 export const PLUGIN = fs.realpathSync(fileURLToPath(new URL("..", import.meta.url)));
 export const hook = (n) => path.join(PLUGIN, "hooks", n);
@@ -56,21 +56,30 @@ export const loadedMs = (quietS) => quietS * 1000 * LOAD_FACTOR;
 // One detached uv child of bootstrap (migrate record, personal sync): slowest whole test ending on one, quiet 3.0 s (2026-12-08, Windows 11, 20 cpus; the child alone 0.3-0.45 s).
 export const CHILD_WAIT_MS = loadedMs(3);
 
+/** A migrations.json with nothing pending for a session in cwd, current for the plugin at root: bootstrap starts no runner. */
+export function currentRecord(cwd, root = PLUGIN) {
+  const entry = () => ({ checked: registryKey(root), pending: [] });
+  const project = projectRoot(cwd);
+  return { global: entry(), projects: project === null ? {} : { [project]: entry() } };
+}
+
 // Join on the detached `migrate.py list --record` child a PM SessionStart of bootstrap starts: its last act is the record write under <file>.lock, so record current + lock gone = child done; left running, it races the temp home's removal (and the next test's lock).
 // No uv -> no child -> throws at the bound, never hangs.
 const JOIN_POLL_MS = 20;
-export function joinMigrate(state, cwd, version = PLUGIN_VERSION, timeoutMs = CHILD_WAIT_MS) {
+export function joinMigrate(state, cwd, root = PLUGIN, timeoutMs = CHILD_WAIT_MS) {
   const file = path.join(state, "migrations.json");
   const lock = file + ".lock";
-  const project = migrationProject(cwd);
+  const project = projectRoot(cwd);
+  const key = registryKey(root);
   const tick = new Int32Array(new SharedArrayBuffer(4));
   const end = Date.now() + timeoutMs;
   for (;;) {
-    let checked;
-    try { checked = JSON.parse(fs.readFileSync(file, "utf8")).projects?.[project]?.checked; } catch { }
+    let rec;
+    try { rec = JSON.parse(fs.readFileSync(file, "utf8")); } catch { }
+    const checked = [rec?.global?.checked, ...(project === null ? [] : [rec?.projects?.[project]?.checked])];
     const held = fs.existsSync(lock);
-    if (checked === version && !held) return;
-    if (Date.now() >= end) throw new Error(`joinMigrate: ${file} has no projects[${project}].checked === ${version} (got ${checked}), lock ${held ? "held" : "free"}, after ${timeoutMs} ms`);
+    if (checked.every((c) => c === key) && !held) return;
+    if (Date.now() >= end) throw new Error(`joinMigrate: ${file} is not checked === ${key} (global, project: ${checked.join(", ")}), lock ${held ? "held" : "free"}, after ${timeoutMs} ms`);
     Atomics.wait(tick, 0, 0, JOIN_POLL_MS);
   }
 }

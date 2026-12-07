@@ -324,14 +324,10 @@ class _Store:
         self.data["memo"] = dict(sorted(live.items(), key=lambda kv: kv[1][0], reverse=True)[:MEMO_MAX])
         body = marshal.dumps(("snap", self.data))
         tmp = f"{self.path}.{os.getpid()}.tmp"
-        try:
-            with open(tmp, "wb") as f:
-                f.write(CACHE_MAGIC + len(body).to_bytes(4, "big") + hashlib.sha256(body).digest())
-                f.write(body)
-            _paths.replace(tmp, self.path)
-        finally:
-            if os.path.exists(tmp):
-                os.remove(tmp)
+        with open(tmp, "wb") as f:
+            f.write(CACHE_MAGIC + len(body).to_bytes(4, "big") + hashlib.sha256(body).digest())
+            f.write(body)
+        _paths.replace(tmp, self.path)
         self.end = self.snap_end = len(CACHE_MAGIC) + 36 + len(body)
 
 

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 // SessionStart hook: points the stable launcher at this plugin version. Writes <state>/root (this plugin root) and <state>/launch.mjs (copy of lib/launch.mjs), each only when its bytes differ.
-// Also: <state>/probe.json (P1 for the install report), <state>/options.json (userConfig for Bash-run tools, SessionStart only) and one setup nudge per plugin version while the shipped rules differ from those setup last recorded.
+// Also: <state>/probe.json (P1 for the install report), <state>/options.json (userConfig for Bash-run tools, SessionStart only) and one setup nudge per shipped rule set (rules_sha) that differs from the one setup last recorded.
 // Update notice: <state>/plugin-version holds the version the last PM session start saw; the Action needed items of the versions after it go to the PM once (CHANGELOG.md of this plugin root).
-// Migrations (lib/migrations.mjs): a PM session start delivers a recorded, undelivered notice for its project, and starts the runner detached when the project's record is older than the installed version; it never waits on it.
+// Migrations (lib/migrations.mjs): a PM session start delivers a recorded, undelivered notice, and starts the runner detached when the record is not of the shipped registry; it never waits on it.
+// Notices: each is built under its own guard and marked as delivered only after it was emitted; one that throws costs that one only, and it comes back next start.
 // Personal store (lib/personal.mjs): a PM session start runs `personal.py sync` detached when an entry is newer than INDEX.md; silent otherwise.
 // Project memory (lib/memory.mjs): a PM session start in a project with docs/.agent tells once per project when a platform memory is on or the project's Claude store holds files.
 // Root from the module URL, not CLAUDE_PLUGIN_ROOT: same value inside Claude, and tests need no env. Several config dirs on different versions: last session start wins.
@@ -30,47 +31,51 @@ function sync(file, bytes) {
 
 const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch { return {}; } };
 
-/** Setup nudge text, or "" when the rules this version ships are the ones setup last showed, or this version already nudged. Marks the version as nudged. */
+// A notice = {text ("" = nothing to say), mark: records it as delivered, run only after the emit}, or null.
+
+/** Setup nudge, null when the rules this plugin ships are the ones setup last recorded, or were already nudged about. <state>/setup-nudged = their rules_sha. */
 function nudge(state) {
   const version = readJson(path.join(root, ".claude-plugin", "plugin.json")).version ?? "";
   const done = readJson(path.join(state, "setup.json"));
-  if (done.rules_sha === rulesSha(root, Array.isArray(done.modules) ? done.modules : [])) return "";
+  const shipped = rulesSha(root, Array.isArray(done.modules) ? done.modules : []);
+  if (done.rules_sha === shipped) return null;
   const mark = path.join(state, "setup-nudged");
   let last = "";
   try { last = fs.readFileSync(mark, "utf8").trim(); } catch { }
-  if (last === version) return "";
-  sync(mark, Buffer.from(version, "utf8"));
+  if (last === shipped) return null;
   // rules "declined" = the manager reviewed them and chose not to import (setup skip): nudge again only because they changed, and say so
   const what = !done.rules_sha ? "agent-pm-kit is installed but its setup has not run."
-    : done.rules === "declined" ? `The rules shipped by agent-pm-kit changed in version ${version} since the Manager reviewed and declined them.`
-    : `The rules shipped by agent-pm-kit changed in version ${version}.`;
-  return `${what} Tell the Manager once, in this turn's closing message: run \`/agent-pm-kit:setup\` to review the rules against their CLAUDE.md and link the chosen ones into the config dir's rules/ (it backs up CLAUDE.md and settings.json first and never writes CLAUDE.md). Do not run setup yourself.`;
+    : done.rules === "declined" ? `The rules shipped by agent-pm-kit (version ${version}) changed since the Manager reviewed and declined them.`
+    : `The rules shipped by agent-pm-kit (version ${version}) changed since setup last recorded them.`;
+  const text = `${what} Tell the Manager once, in this turn's closing message: run \`/agent-pm-kit:setup\` to review the rules against their CLAUDE.md and link the chosen ones into the config dir's rules/ (it backs up CLAUDE.md and settings.json first and never writes CLAUDE.md). Do not run setup yourself.`;
+  return { text, mark: () => sync(mark, Buffer.from(shipped, "utf8")) };
 }
 
-/** Action needed items since the version recorded at the last PM session start -> notice text, else "". Records the installed version either way; nothing recorded (first install) -> silent. */
+/** Action needed items since the version recorded at the last PM session start. mark records the installed version, items or not; nothing recorded (first install) -> no text. */
 function updateNotice(state, root) {
   const installed = readJson(path.join(root, ".claude-plugin", "plugin.json")).version;
-  if (!installed) return "";
+  if (!installed) return null;
   const mark = path.join(state, "plugin-version");
   let recorded = "";
   try { recorded = fs.readFileSync(mark, "utf8").trim(); } catch { }
   // No record but setup ran: an install from before this record existed (<= 0.1.5); setup.json's version is the last one it knew. Fresh install: neither -> silent.
   if (!recorded) recorded = readJson(path.join(state, "setup.json")).version ?? "";
-  if (recorded === installed) return "";
+  if (recorded === installed) return null;
   let items = [];
   if (recorded) {
     try { items = actionSince(fs.readFileSync(path.join(root, "CHANGELOG.md"), "utf8"), recorded, installed); } catch { } // no CHANGELOG in this copy: nothing to relay
   }
-  sync(mark, Buffer.from(installed + "\n", "utf8"));
-  if (!items.length) return "";
-  return `agent-pm-kit is now ${installed} (was ${recorded}). Action needed for the Manager:\n${items.map((i) => `- ${i}`).join("\n")}\nRelay each item to the Manager once, in this turn's closing message. Do not act on them yourself.`;
+  const text = items.length ? `agent-pm-kit is now ${installed} (was ${recorded}). Action needed for the Manager:\n${items.map((i) => `- ${i}`).join("\n")}\nRelay each item to the Manager once, in this turn's closing message. Do not act on them yourself.` : "";
+  return { text, mark: () => sync(mark, Buffer.from(installed + "\n", "utf8")) };
 }
 
-/** Memory notice for cwd's project when it has a docs/.agent corpus, else "". */
+/** Memory notice for cwd's project when it has a docs/.agent corpus, else null. */
 function memory(state, cwd) {
   const project = cwd ? projectRoot(path.resolve(cwd)) : null;
-  return project !== null && fs.existsSync(docsPaths(project).privateDir) ? memoryNotice(state, project, root) : "";
+  return project !== null && fs.existsSync(docsPaths(project).privateDir) ? memoryNotice(state, project, root) : null;
 }
+
+const guarded = (fn) => { try { return fn(); } catch (e) { hookError("bootstrap", e); return null; } };
 
 try {
   const state = stateRoot();
@@ -89,8 +94,10 @@ try {
   // PM sessions a person reads only: a worker would swallow them too, and would record the version before the PM saw it.
   // One additionalContext per run: the notices are joined, so stdout stays one JSON object.
   if (p.hook_event_name === "SessionStart" && replyIsRead() && role(p) === PM) {
-    const notes = [updateNotice(state, root), deliverNotice(state, root, p.cwd), memory(state, p.cwd), nudge(state)].filter(Boolean).map((text) => sticky("bootstrap", PM, text));
-    if (notes.length) addContext("SessionStart", notes.join("\n\n"));
+    const notices = [() => updateNotice(state, root), () => deliverNotice(state, root, p.cwd), () => memory(state, p.cwd), () => nudge(state)].map(guarded).filter(Boolean);
+    const texts = notices.filter((n) => n.text).map((n) => sticky("bootstrap", PM, n.text));
+    if (texts.length) addContext("SessionStart", texts.join("\n\n"));
+    for (const n of notices) guarded(n.mark);
     syncIfStale(state, root); // detached; a stale index loads one session late at most
     startCheck(state, root, p.cwd); // detached: its record is delivered by the next PM prompt (pace) or start
   }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Identity of the installed rule set: sha256 over name NUL bytes NUL per core rules/*.md (sorted), then rules/modules.json, then modules/<name>.md per chosen module the manifest lists (sorted).
-// tools/setup.py rules_sha computes the same (tests/test_parity.py); setup records it in <state>/setup.json with the chosen modules, bootstrap compares it to nudge once per version when the set changed.
+// tools/setup.py rules_sha computes the same (tests/test_parity.py); setup records it in <state>/setup.json with the chosen modules, bootstrap compares it and nudges once per changed set.
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";

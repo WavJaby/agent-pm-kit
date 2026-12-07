@@ -24,9 +24,9 @@ Run `T check`: `{node, uv, claude, git}` with path and version; rc 1 when one is
 
 ## 2. Backup, then pending migrations
 
-Run `T backup` (copies `CLAUDE.md` and `settings.json` into `~/.agent-pm-kit/backup/<time>/`, prints the dir). Tell the user the dir and the undo command `T restore <dir>` (byte-identical; a file that did not exist is removed again).
+Run `T backup` (copies `CLAUDE.md` and `settings.json` into `~/.agent-pm-kit/backup/<time>/`, prints the dir). Tell the user the dir and the command `T restore <dir>`: it puts back those two files only, byte-identical (a file that did not exist is removed again). The rules and personal links, `~/.agent-pm-kit/rules/` and `setup.json` stay: a full undo is `T remove` first, then `restore`. In a config-links group, a restored file reaches every dir of the group at the next link check.
 
-Then run `uv run --no-project --quiet "${CLAUDE_PLUGIN_ROOT}/tools/migrate.py" list`, before any compare: a migration brings an older pm-kit layout to this version's, and the later steps read that layout (step 3 refuses while the retired import block of `0.1.19_rules_dir` is in CLAUDE.md). Nothing pending: say nothing. Per pending one: its id, what it changes (older pm-kit layout -> this version's), what stays off until it runs (`WHILE_PENDING`), proposed action; preview with `migrate.py plan <id>`, run `migrate.py apply <id>` only on a yes; one listing `options` is answered by the Manager's pick among them, never the PM's. No leaves it pending (listed again at the PM's session start after the next plugin update).
+Then run `uv run --no-project --quiet "${CLAUDE_PLUGIN_ROOT}/tools/migrate.py" list`, before any compare: a migration brings an older pm-kit layout to this version's, and the later steps read that layout (step 3 refuses while the retired import block of `0.1.19_rules_dir` is in CLAUDE.md). Nothing pending: say nothing. Per pending one: its id, what it changes (older pm-kit layout -> this version's), what stays off until it runs (`WHILE_PENDING`), proposed action; preview with `migrate.py plan <id>`, run `migrate.py apply <id>` only on a yes; one listing `options` is answered by the Manager's pick among them, never the PM's. No leaves it pending (listed again at a PM session start once the plugin version or its set of migrations changes).
 
 ## 3. Compare the rules
 
@@ -81,7 +81,7 @@ Run `T links plan`. `needed` false (one config dir): skip this step silently. Ot
 3. Run `T links plan --primary DIR`, plus `--share CLAUDE.md,settings.json,plugins,skills,agents,commands,projects` only on a yes to step 2. Show one table: mirror dir, item, status, detail. `differs`: both texts in full (`primary_text`, `mirror_text`) with a proposed keep. Each `excluded` reason as printed.
 4. Ask whether to apply. No: stop; nothing changed.
 5. Yes: run `T links apply --primary DIR` with the same `--share`. Show `backup`, `relink.fixed`, `relink.not_fixed`. Per `not_fixed` line, report the item, its origin and the proposed fix; act only on the user's choice, then rerun apply: `is a real directory` -> move its contents into the primary, or aside; `hard link broken` -> copy the file the user picks over the other; `other` -> show as printed.
-6. Tell the user, short: CLAUDE.md and settings.json are hard links; plugins, skills, agents, commands are directory links (junctions on Windows); login state (`.claude.json`, credentials) is never linked; `T restore <backup>` undoes the step byte-identical; the SessionStart hook repairs one unambiguous break and reports the rest; a shared `plugins` gives every account the same plugins; a dir on another volume is excluded (hard links need one volume).
+6. Tell the user, short: CLAUDE.md and settings.json are hard links; plugins, skills, agents, commands are directory links (junctions on Windows); login state (`.claude.json`, credentials) is never linked; `T restore <backup>` undoes the step byte-identical; the config-links hook (SessionStart and Stop of every session) repairs each unambiguous hard-link break and leaves the rest for the PM to report (its Stop blocked once per new breakage); missing links and junctions are made by `config-links relink`; a shared `plugins` gives every account the same plugins; a dir on another volume is excluded (hard links need one volume).
 
 ## 7. Scheduled jobs and status line
 
@@ -106,7 +106,7 @@ For the project in cwd when it has `docs/.agent` (project facts live only there;
 
 ## 8. Summary
 
-Tell the user, short: what changed (`rules/agent-pm-kit` links, the personal store and its links, settings keys, jobs, config links), the backup dirs and `T restore <dir>`, that linked rules load in the next session, and that the reply language is the plugin option `reply_language` (`/plugin` -> agent-pm-kit -> configure; a BCP-47 tag such as `en` or `zh-TW`; empty = no language hook). T3 answer `no`: also print the `Cannot:` items as in step 7.
+Tell the user, short: what changed (`rules/agent-pm-kit` links, the personal store and its links, settings keys, jobs, config links), the backup dirs and `T restore <dir>` (files only; `T remove` takes out the links), that linked rules load in the next session, and that the reply language is the plugin option `reply_language` (`/plugin` -> agent-pm-kit -> configure; a BCP-47 tag such as `en` or `zh-TW`; empty = no language hook). T3 answer `no`: also print the `Cannot:` items as in step 7.
 
 Also say: project-docs runs only in a project that opted in (`docs/.agent/.project-docs`); in a git project with no `docs/.agent/`, or one whose `docs/.agent/*.md` has no marker, it offers itself to the PM once per project, and on the manager's yes the PM runs `docs_state.py init` (`--gate` adds the pre-commit gate; skill project-docs "Starting or adopting a project"). Setup asks nothing about it.
 

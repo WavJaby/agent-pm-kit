@@ -4,6 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { candidates } from "./account.mjs";
+import { writeFileAtomic } from "./lockfile.mjs";
 import { home } from "./paths.mjs";
 
 const readText = (f) => { try { return fs.readFileSync(f, "utf8").replace(/^﻿/, ""); } catch { return ""; } };
@@ -71,25 +72,28 @@ export function codexMemoryOn(root, env = process.env) {
   });
 }
 
-/** Notice text for the project at root, once: "" when nothing is on and no store holds files, or when this project was already told. Marks it told. */
+/** Notice for the project at root, once -> {text, mark}; null when nothing is on and no store holds files, or when this project was already told. mark() records it told: after the emit. */
 export function memoryNotice(state, root, pluginRoot, env = process.env) {
-  if (!root) return "";
+  if (!root) return null;
   const file = path.join(state, "memory-notice.json");
   const rec = readJson(file) ?? {};
-  if (rec.projects?.[root]) return "";
+  if (rec.projects?.[root]) return null;
   const claude = claudeMemory(root, env);
   const on = claude.filter((c) => c.on).map((c) => c.dir);
   const stored = claude.filter((c) => c.files.length).map((c) => `${c.dir} (${c.files.length} files)`);
   const codex = codexMemoryOn(root, env);
-  if (!on.length && !stored.length && !codex.length) return "";
-  rec.projects = { ...rec.projects, [root]: true };
-  fs.writeFileSync(file, JSON.stringify(rec, null, 2) + "\n");
+  if (!on.length && !stored.length && !codex.length) return null;
+  const mark = () => {
+    const cur = readJson(file) ?? {};
+    writeFileAtomic(file, JSON.stringify({ ...cur, projects: { ...cur.projects, [root]: true } }, null, 2) + "\n");
+  };
   const tool = path.join(pluginRoot, "tools", "setup.py");
   const parts = [
     on.length && `Claude Code auto-memory is on (global) in: ${on.join(", ")}.`,
     stored.length && `Claude memory files of this project: ${stored.join(", ")}.`,
     codex.length && `Codex memories are on for this project in: ${codex.join(", ")}.`,
   ].filter(Boolean);
-  return `Project facts of ${root} belong in docs/.agent, where every platform's PM reads them; a platform's own memory hides them from the others. ${parts.join(" ")} ` +
+  const text = `Project facts of ${root} belong in docs/.agent, where every platform's PM reads them; a platform's own memory hides them from the others. ${parts.join(" ")} ` +
     `Tell the Manager once, in this turn's closing message: the setup step "Project memory" (\`/agent-pm-kit:setup\`; status: \`uv run --no-project --quiet "${tool}" memory status --project "${root}"\`) turns it off per platform and archives the store into docs/.agent, on their yes. Do not act yourself.`;
+  return { text, mark };
 }
