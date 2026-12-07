@@ -645,22 +645,6 @@ def check_graph() -> list[str]:
     return build(states=False).findings
 
 
-def check_state(paths: list[Path]) -> list[str]:
-    """A `State:` line the item-state grammar rejects (STATE_VALUES), one outside an id'd section, or a second in one section.
-
-    Judged by the graph's own section walk (`docs_graph._marks`), so "inside a section" has one definition. An archive document is exempt.
-    """
-    from docs_graph import _marks, _sections  # imports this module: deferred, not at the top
-
-    out = []
-    for path in paths:
-        if _is_archive(path):
-            continue
-        lines = _text(path).replace("\r\n", "\n").split("\n")
-        out += [f"{path.relative_to(DOCS).as_posix()}:{no}: {text}" for no, text in _marks(lines, _sections(lines))[2]]
-    return out
-
-
 def check_kind(paths: list[Path]) -> list[str]:
     """A private doc's written `kind` / `status` the vocabulary or the path refuses: a kind outside KINDS (retired names included), a kind the path
     already states (`location_kind`) -- restated or contradicted -- and a status outside STATUSES (`stale` = move to archive/). Public docs: `visibility`.
@@ -961,14 +945,14 @@ def check_plan_path(paths: list[Path]) -> list[str]:
 
 
 def plan_items(g, gs: dict, doc: str) -> dict[str, str]:
-    """Items of one plan doc -> open | landed | dropped | review. An item = an id'd section carrying a `State:` line or a recorded / derived commit
-    (`docs_state.load_state`: ledger `commit` rows + branch landings), the only two marks a section takes as an item. `dropped` = State dropped;
-    else a landed commit and no open State = landed; a commit on an unmerged branch = review; anything else open."""
+    """Items of one plan doc -> open | landed | dropped | review. An item = an id'd section with an item state (ledger `state` row) or a recorded / derived commit
+    (`docs_state.load_state`: ledger `commit` rows + branch landings), the only two marks a section takes as an item. `dropped` = state dropped;
+    else a landed commit and no open state = landed; a commit on an unmerged branch = review; anything else open."""
     out = {}
     for nid, n in g.nodes.items():
         if n["type"] != "section" or n.get("doc") != doc:
             continue
-        state, landing = n.get("state"), (gs["nodes"].get(nid) or {}).get("state")
+        state, landing = n.get("item_state"), (gs["nodes"].get(nid) or {}).get("state")
         if state is None and landing is None:
             continue
         keyword = (state or "").split(" ", 1)[0]
@@ -993,7 +977,7 @@ def check_plan_closed(paths: list[Path], state: tuple | None = None) -> list[str
             continue
         items = plan_items(g, gs, rel)
         if all(v in ("landed", "dropped") for v in items.values()):
-            out.append(f"{rel}: " + (f"all {len(items)} item(s) landed or dropped" if items else "no item (no `State:`, no recorded commit)")
+            out.append(f"{rel}: " + (f"all {len(items)} item(s) landed or dropped" if items else "no item (no item state, no recorded commit)")
                        + " -- archive it (docs_move.py --archive)")
     return out
 
@@ -1054,7 +1038,6 @@ def main() -> int:
         "leak": lambda: check_leak(paths, args.staged),
         "visibility": lambda: check_visibility(paths, args.staged),
         "graph": check_graph,
-        "state": lambda: check_state(paths),
         "kind": lambda: check_kind(paths),
         "one-line": lambda: check_one_line(paths),
         "archive-mirror": lambda: check_archive_mirror(paths),
