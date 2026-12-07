@@ -6,13 +6,14 @@ the attempt term keeps a failing sampler at its own cadence (a broken codex is r
 Due samplers run in parallel, each with its own timeout; one failure never stops the others. Exit 1 if any due sampler failed, else 0.
 Children start with CREATE_NO_WINDOW; their output goes to temp files, not pipes (_paths.run_no_pipes), and is not echoed (stdout carries account keys); only platform, rc and last stderr line print. A timeout kills the child's tree.
 Overlap guard: a lock file holding the pid; a run that finds a live holder exits 0; a lock whose pid is gone, or older than LOCK_STALE_S, is taken over.
+Overrun trace: a taken-over lock = a run killed at the task limit or crashed -> one row in <state dir>/overruns.jsonl (pid, start, due platforms) + a printed line.
 Opt-in platforms (enabled callable false) are skipped and print 'off'.
 Scheduled every minute by tools/schedule.py: `node <state>/launch.mjs sample --write`, which runs this file through `uv run --no-project --quiet`; 3 min limit.
 
 Reads: the usage log (tail first, whole file only for a platform the tail lacks), the state file, accounts.json
 Window-reset end: after a Claude sampling, accounts.json is rewritten when a stored override ended at an account's 7 d window reset (quota_lib.end_at_window_reset) or stop's even rate (quota_lib.end_at_even_rate); one writer per rule, readers apply the time rule only.
 
-Writes: with --write, runs the samplers (they append rows to the log), stamps attempts in the state file and writes accounts.json on a window-reset end; default dry-run prints what is due and writes nothing
+Writes: with --write, runs the samplers (they append rows to the log), stamps attempts in the state file, appends overruns.jsonl on a stale lock and writes accounts.json on a window-reset end; default dry-run prints what is due and writes nothing
 Default: dry-run
 """
 import argparse, json, os, signal, subprocess, sys, tempfile, threading, time
@@ -35,6 +36,8 @@ PLATFORMS = {
 DUE_SLACK_S = 15  # minute-trigger jitter: a row written 50-59 s ago at a 60 s cadence is due (usage_refresh writes at >= --log-every 50)
 STATE_DIR = os.path.join(_paths.CACHE, "quota-sample")
 LOCK_STALE_S = 600  # > the 3 min schedule limit: a lock this old belongs to a killed run even if its pid was reused
+OVERRUNS = "overruns.jsonl"  # in the state dir: one row per run that left its lock behind; the only trace, stdout of a scheduled run is seen by no one
+OVERRUN_KEEP = 100  # ~100 B a row; a run killed every minute fills it in 100 min, the newest rows hold the current streak
 
 
 def newest_rows(log, platforms):
@@ -94,28 +97,51 @@ def pid_alive(pid):
         return False
 
 
-def take_lock(path, now):
-    """-> True if this process now holds the lock. A lock with a dead pid or older than LOCK_STALE_S is replaced."""
+def take_lock(path, now, due=()):
+    """-> (held, prev): held = this process now holds the lock; prev = the record of a stale lock it replaced (dead pid or older than LOCK_STALE_S), else None.
+    A stale lock = a run that never reached its finally: killed at the task limit or crashed. due = the platforms this run samples, kept in the record."""
+    prev = None
     for _ in range(2):
         try:
             fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-            os.write(fd, json.dumps({"pid": os.getpid(), "t": int(now)}).encode())
+            os.write(fd, json.dumps({"pid": os.getpid(), "t": int(now), "due": list(due)}).encode())
             os.close(fd)
-            return True
+            return True, prev
         except FileExistsError:
             try:
                 with open(path) as f:
                     held = json.load(f)
                 pid, t = int(held.get("pid", 0)), float(held.get("t", 0))
             except (OSError, ValueError, AttributeError):
-                pid, t = 0, 0  # unreadable = half-written by a killed run
+                held, pid, t = {}, 0, 0  # unreadable = half-written by a killed run
             if pid_alive(pid) and now - t < LOCK_STALE_S:
-                return False
+                return False, None
+            prev = held if isinstance(held, dict) else {}
             try:
                 os.remove(path)
             except FileNotFoundError:
                 pass
-    return False
+    return False, prev
+
+
+def record_overrun(state_dir, prev, now):
+    """Appends the stale lock's run to <state_dir>/overruns.jsonl (newest OVERRUN_KEEP rows) -> the one-line message. Best effort: the trace never fails a sampling."""
+    started = prev.get("t") if isinstance(prev.get("t"), (int, float)) else None
+    row = {"t": int(now), "pid": prev.get("pid"), "started": started, "due": prev.get("due")}
+    msg = (f"previous run did not finish (pid {row['pid']}, started {f'{now - started:.0f} s ago' if started else 'unknown'}, due {row['due']}): "
+           "killed at the task time limit or crashed")
+    path = os.path.join(state_dir, OVERRUNS)
+    try:
+        try:
+            with open(path, encoding="utf-8") as f:
+                rows = f.read().splitlines()[-(OVERRUN_KEEP - 1):]
+        except FileNotFoundError:
+            rows = []
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("".join(r + "\n" for r in rows + [json.dumps(row)]))
+    except OSError as e:
+        msg += f"; {OVERRUNS} not written: {e}"
+    return msg
 
 
 def run_one(p, log, results):
@@ -202,7 +228,10 @@ def sample(platforms, log, state_dir, write, now=None, out=print, accounts=_path
     if not names:
         return 0
     lock = os.path.join(state_dir, "lock")
-    if not take_lock(lock, now):
+    held, prev = take_lock(lock, now, names)
+    if prev is not None:
+        out(record_overrun(state_dir, prev, now))
+    if not held:
         out("another run holds the lock: exit 0")
         return 0
     try:
@@ -275,7 +304,7 @@ def selftest():
             lock = os.path.join(sd, "lock")
             with open(lock, "w") as f:
                 json.dump({"pid": os.getpid(), "t": int(time.time())}, f)  # live holder (this process)
-            verdict("lock live: second run exits 0 and runs nothing", take_lock(lock, time.time()) is False)
+            verdict("lock live: second run exits 0 and runs nothing", take_lock(lock, time.time()) == (False, None))
             n0, msgs = os.path.getsize(log2), []
             rc = sample(["okp"], log2, sd, write=True, now=time.time() + 120, out=msgs.append)  # +120 s: okp due again
             verdict("lock live: sample() exits 0, runs nothing", rc == 0 and os.path.getsize(log2) == n0 and any("holds the lock" in m for m in msgs))
@@ -331,11 +360,30 @@ def selftest():
             dead = subprocess.Popen([sys.executable, "-c", "pass"]); dead.wait()
             with open(lock, "w") as f:
                 json.dump({"pid": dead.pid, "t": int(time.time())}, f)
-            verdict("lock stale (dead pid): taken over", take_lock(lock, time.time()) is True)
+            verdict("lock stale (dead pid): taken over", take_lock(lock, time.time())[0] is True)
             with open(lock, "w") as f:
                 json.dump({"pid": os.getpid(), "t": int(time.time()) - LOCK_STALE_S - 1}, f)
-            verdict("lock stale (too old, pid alive): taken over", take_lock(lock, time.time()) is True)
+            verdict("lock stale (too old, pid alive): taken over", take_lock(lock, time.time())[0] is True)
             os.remove(lock)
+            # overrun trace: a run killed at the task limit leaves its lock; the next run records it and still samples
+            ks, T = os.path.join(d, "st-killed"), time.time() + 240  # +240 s: okp due again
+            os.makedirs(ks)
+            with open(os.path.join(ks, "lock"), "w") as f:
+                json.dump({"pid": dead.pid, "t": int(T) - 185, "due": ["okp"]}, f)
+            n0, msgs = os.path.getsize(log2), []
+            rc = sample(["okp"], log2, ks, write=True, now=int(T), out=msgs.append)
+            try:
+                with open(os.path.join(ks, OVERRUNS)) as f:
+                    trace = [json.loads(x) for x in f]
+            except OSError:
+                trace = []
+            verdict("overrun: killed run's lock -> one overruns.jsonl row with its pid and due", [(r["pid"], r["due"]) for r in trace] == [(dead.pid, ["okp"])])
+            verdict("overrun: message printed, this run still samples", rc == 0 and os.path.getsize(log2) > n0 and any("previous run did not finish" in m and "185 s ago" in m for m in msgs))
+            for i in range(OVERRUN_KEEP + 5):
+                record_overrun(ks, {"pid": i}, time.time())
+            with open(os.path.join(ks, OVERRUNS)) as f:
+                rows = f.read().splitlines()
+            verdict("overrun: log trimmed to the newest OVERRUN_KEEP rows", len(rows) == OVERRUN_KEEP and json.loads(rows[-1])["pid"] == OVERRUN_KEEP + 4)
             # orphan: child exit returns at once though a grandchild keeps stdio; hang: returns at the timeout and kills the grandchild too
             t0, msgs = time.monotonic(), []
             rc = sample(["orphan"], log2, os.path.join(d, "st-orphan"), write=True, out=msgs.append)

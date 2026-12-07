@@ -4,7 +4,7 @@
 Jobs: quota sampler every 60 s, cache keep-alive tick every 240 s.
 
 Each job runs `node <state>/launch.mjs <entry> ...`: the stable launcher, so a plugin update needs no reinstall.
-Windows: Task Scheduler task from XML, action `conhost.exe --headless node ...` (no console window flashes), user level, no elevation.
+Windows: Task Scheduler task from XML, action `conhost.exe --headless node ...` (no console window flashes), user level, no elevation, Normal priority (not the scheduler's BelowNormal default).
 macOS: LaunchAgent plist in ~/Library/LaunchAgents, loaded with launchctl bootstrap gui/<uid>.
 Linux: systemd user service + timer in $XDG_CONFIG_HOME/systemd/user; no systemd user manager -> prints the crontab lines and exits 1.
 Linux linger: user timers stop at logout unless linger is on; install and status print `loginctl show-user $USER -p Linger`, enabling it is the user's decision (skills/setup).
@@ -33,6 +33,10 @@ JOBS = {
 }
 POSIX_BASE_PATH = ["/usr/local/bin", "/usr/bin", "/bin"]  # appended after the tool dirs: sh, env, git
 WIN_START = "2026-01-01T00:00:00"  # any past local time: repetition runs from it, aligned to the minute
+# Every job has a hard time limit -> it must not run demoted. Task Scheduler default = 7 (BelowNormal CPU class): on a host at 100 % CPU a starved
+# sampler start-up chain (node -> uv -> python -> child) took 200 s vs 15 s at 5 and hit the 3 min limit every run. 5 = Normal class, what a hand run gets.
+WIN_PRIORITY = 5
+MAC_PROCESS_TYPE = "Standard"  # not Background: launchd's heavy CPU / I/O throttling, the macOS form of the same starvation. systemd / cron: nice 0 by default
 
 
 def os_kind():
@@ -82,6 +86,7 @@ def render(kind, job, ctx, prefix=NAME):
     <ExecutionTimeLimit>{iso_duration(j["limit_s"])}</ExecutionTimeLimit>
     <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
     <StartWhenAvailable>true</StartWhenAvailable>
+    <Priority>{WIN_PRIORITY}</Priority>
   </Settings>
   <Triggers>
     <TimeTrigger>
@@ -121,7 +126,7 @@ def render(kind, job, ctx, prefix=NAME):
   <key>RunAtLoad</key>
   <true/>
   <key>ProcessType</key>
-  <string>Background</string>
+  <string>{MAC_PROCESS_TYPE}</string>
 </dict>
 </plist>
 """}

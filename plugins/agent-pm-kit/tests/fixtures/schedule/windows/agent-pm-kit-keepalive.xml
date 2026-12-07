@@ -15,6 +15,7 @@
     <ExecutionTimeLimit>PT1M</ExecutionTimeLimit>
     <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
     <StartWhenAvailable>true</StartWhenAvailable>
+    <Priority>5</Priority>
   </Settings>
   <Triggers>
     <TimeTrigger>

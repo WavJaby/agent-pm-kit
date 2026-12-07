@@ -47,6 +47,14 @@ class Render(unittest.TestCase):
             names = [n for j in schedule.JOBS for n in schedule.render(kind, j, CTX[kind], prefix="t-x")]
             self.assertTrue(names and all(n.startswith("t-x") and "agent-pm-kit" not in n for n in names), names)
 
+    def test_jobs_not_demoted(self):
+        # time-limited jobs at the OS default demotion starve under full CPU load: 200 s start-up vs 15 s, every run killed at the 3 min limit
+        for job in schedule.JOBS:
+            xml = schedule.render("windows", job, CTX["windows"])[f"agent-pm-kit-{job}.xml"]
+            self.assertRegex(xml, r"<Priority>[456]</Priority>", job)  # 4-6 = Normal class; absent = 7 (BelowNormal)
+            plist = schedule.render("darwin", job, CTX["darwin"])[f"agent-pm-kit.{job}.plist"]
+            self.assertNotIn("<string>Background</string>", plist, job)
+
     def test_systemd_quotes_specials(self):
         ctx = dict(CTX["linux"], launch='/home/runner/a "b" 50%/launch.mjs')
         self.assertIn('"/home/runner/a \\"b\\" 50%%/launch.mjs"', schedule.render("linux", "sample", ctx)["agent-pm-kit-sample.service"])
