@@ -896,13 +896,17 @@ def module_tree(files: list[CodeFile]) -> dict[Module, tuple[int, int]]:
     return out
 
 
-def module_for(path: str, tree: dict[Module, tuple[int, int]]) -> Module:
+def module_for(path: str, tree: dict[Module, tuple[int, int]]) -> Module | None:
     """The most specific proposed module covering code path `path` (a file or a dir): its stem group, else the nearest dir module at or above it.
-    A path not in the tree (a plan's file not built yet, a gone path) maps by its dir all the same."""
+    A path not in the tree (a plan's file not built yet, a gone path) maps by its dir all the same. None: a path whose top dir holds no counted
+    file (`docs/`, `.github/`, `.git/config`) -- the root README covers only files directly at the root, not a fallback for every path."""
     d, _, name = path.rpartition("/")
     stem = next((m for m in tree if m.stem is not None and m.dir == d and in_stem_group(name, m.stem)), None)
     if stem:
         return stem
+    top = path.partition("/")[0]
+    if "/" in path and not any(m.dir == top or m.dir.startswith(top + "/") for m in tree):
+        return None
     cur = path if Module(path) in tree else d
     while Module(cur) not in tree:
         cur = posixpath.dirname(cur)
@@ -917,7 +921,7 @@ def common_module(mods: set[Module], tree: dict[Module, tuple[int, int]]) -> Mod
         if len(set(seg)) > 1:
             break
         common.append(seg[0])
-    return module_for("/".join(common), tree) if common else Module("")
+    return (module_for("/".join(common), tree) or Module("")) if common else Module("")
 
 
 def _units(g: Graph, docs: list[str]) -> dict[str, list[str]]:
@@ -929,6 +933,7 @@ def _units(g: Graph, docs: list[str]) -> dict[str, list[str]]:
         if n["type"] == "section":
             secs[n["doc"]].append(n)
     units: dict[str, list[str]] = {}
+    wanted = set(docs)
     for doc in docs:
         mine = secs.get(doc, [])
         for s in mine:
@@ -940,7 +945,7 @@ def _units(g: Graph, docs: list[str]) -> dict[str, list[str]]:
         if e["type"] != "cites" or e["from"] not in g.nodes or g.nodes[e["to"]]["type"] != "code":
             continue
         doc = e["from"]
-        if doc not in units and not secs.get(doc):
+        if doc not in wanted:  # a doc outside `docs` (archived, legacy) has no units, sections or not
             continue
         inner = [s for s in secs.get(doc, []) if s["line"] < e.get("line", 0) <= s["end"]]
         unit = max(inner, key=lambda s: s["line"])["id"] if inner else doc
@@ -1002,7 +1007,7 @@ def modules(g: Graph, code: Path, prefixes: list[str], with_candidates: bool = T
     units = _units(g, live)
     mapped: dict[str, tuple[str, Module | None, set[Module]]] = {}  # unit -> (mapped | mixed | unmapped, module, modules)
     for unit, paths_ in units.items():
-        mods = {module_for(p, full) for p in paths_}
+        mods = {m for p in paths_ if (m := module_for(p, full))}
         if not mods:
             mapped[unit] = ("unmapped", None, mods)
         elif len(mods) == 1:
