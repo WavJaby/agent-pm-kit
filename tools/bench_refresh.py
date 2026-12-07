@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Validate the routing benchmark data: shipped file, local override, price-model coverage, staleness; validates only, fetches and refreshes nothing.
+"""Validate routing benchmark data: shipped file, local override, price coverage, staleness; fetches nothing.
 
 Shipped rows are Arena and Epoch only (CC BY 4.0, attribution in the file); the check rejects Artificial Analysis, Vals and Terminal-Bench sources in the shipped file (routing-plan.md D3).
 Warns per source fetched more than 60 d ago (bench_lib.stale); refreshing the data is the fetchers' job (Arena, Epoch: routing-plan R6, not built).
