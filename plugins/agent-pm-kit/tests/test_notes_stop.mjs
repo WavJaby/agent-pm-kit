@@ -415,6 +415,11 @@ test("notes-stop: an annotated code-root file that moved is STRANDED: notes.py r
   const out = JSON.parse(r.out);
   assert.equal(out.decision, "block", r.out);
   assert.match(out.reason, /STRANDED .*x\.py\.note/);
+  // Same finding: blocked once, ever -- a later Stop, a new prompt or a new session gets it as systemMessage, never a block.
+  for (const extra of [{}, { prompt_id: "p2" }, { session_id: "other-session", prompt_id: "p3" }]) {
+    const again = spied(h, HOOK, stopPayload(h.home, { cwd: proj, ...extra }));
+    assert.match(JSON.parse(again.out).systemMessage, /STRANDED .*x\.py\.note.*still open/, again.out);
+  }
 }));
 
 // Write-time one_line check: a doc created, a `##`/`###` heading added, a top-level symbol added to a .py with a module docstring -> one

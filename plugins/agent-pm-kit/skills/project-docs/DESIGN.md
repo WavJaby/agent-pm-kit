@@ -78,7 +78,7 @@ Specific to the hidden-notes mechanism (`notes.py`, the hooks); usage is in [ref
 
 **Extraction on every Stop.** See Extraction: the cost lands on files the turn has just finished.
 
-**Unbounded Stop-block chain.** Rounds are wanted, an endless chain is not: at most 3 blocks per user message. The guard is keyed on `prompt_id`, not on the report text: a report declined once must come back on the next message (`blockOnce`).
+**Repeated Stop blocks.** ! SUPERSEDED 2026-12-07 by req:95: the per-message guard (at most 3 blocks per user message, a declined report re-raised on the next message). Now each report blocks once, ever, keyed on its text: a report may wait on a manager decision, a repeat only burns turns; afterwards it arrives as systemMessage on every Stop (`blockOnce`).
 
 **Backslash-delimited marker.** A trailing backslash before the closing quotes is a SyntaxError; a single one is a SyntaxWarning. `@@` was chosen by a collision sweep on a sample project: 0 hits, where `#:` had 85 (Sphinx attribute docs), `::` 7 and `#!` 4 (shebang) (`MARKER`).
 

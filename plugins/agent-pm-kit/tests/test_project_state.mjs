@@ -180,15 +180,20 @@ test("stop: two unrecorded messages -> block naming both keys, texts and the rec
   });
 }));
 
-test("stop: stop_hook_active:true with the keys still missing -> blocks again; every key recorded -> no output", () => withHome((h) => {
+test("stop: each unrecorded key blocks once, ever -- stop_hook_active, later Stops and later turns stay silent for it; a new key blocks once; pending still lists all", () => withHome((h) => {
   const again = payload("payload-stop-block-active-true-30.json");
   assert.equal(again.stop_hook_active, true);
-  const p = project(h, LOOP());
-  assert.deepEqual(reasonKeys(stop(h, p, again)), [KEY_HI, KEY_AGAIN]);
-  const done = project(h, LOOP(), { msgKeys: [KEY_HI, KEY_AGAIN] });
-  assert.equal(stop(h, done, again).out, "");
   const one = project(h, LOOP(), { msgKeys: [KEY_HI] });
-  assert.deepEqual(reasonKeys(stop(h, one)), [KEY_AGAIN]); // all unrecorded since adoption are named, not only this turn's
+  assert.deepEqual(reasonKeys(stop(h, one)), [KEY_AGAIN]);
+  assert.equal(stop(h, one).out, ""); // same finding: no second block
+  assert.equal(stop(h, one, again).out, "");
+  assert.equal(pending(h, one, one.transcript).out, `${KEY_AGAIN}
+`); // still visible
+  const both = project(h, LOOP());
+  assert.deepEqual(reasonKeys(stop(h, both, again)), [KEY_HI]); // only the key not blocked before, stop_hook_active or not
+  assert.equal(stop(h, both).out, "");
+  const done = project(h, LOOP(), { msgKeys: [KEY_HI, KEY_AGAIN] });
+  assert.equal(stop(h, done).out, "");
 }));
 
 test("stop: messages before the adopt row are never checked", () => withHome((h) => {

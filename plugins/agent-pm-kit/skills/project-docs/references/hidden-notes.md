@@ -136,7 +136,7 @@ Run `extract --write` before a compact, before a commit, or at a stopping point.
 
 ## Acting on a report
 
-The Stop hook (`notesStop` in `hooks/notes-stop.mjs`) runs `notes.py stale` when an annotated file's bytes changed. `STALE`, `STRANDED` and `LOST` block the turn, once per distinct report per user message, and at most 3 blocks per user message (`MAX_BLOCKS`); after that they arrive as system messages. Pending markers and the gate status are reported without blocking. In a worker session the docs drift check runs when none of these fire; in a PM session it runs at the next prompt instead (skill project-docs, drift).
+The Stop hook (`notesStop` in `hooks/notes-stop.mjs`) runs `notes.py stale` when an annotated file's bytes changed. `STALE`, `STRANDED` and `LOST` block the turn once per distinct report, ever (`blockOnce`); after that they arrive as system messages. Pending markers and the gate status are reported without blocking. In a worker session the docs drift check runs when none of these fire; in a PM session it runs at the next prompt instead (skill project-docs, drift).
 
 Code-root markers: the sweep covers the project's own checkout only. A code root is a UNC walk, slow on WSL, so Stop checks code-root files only when this session edited them: its `Edit`/`Write`/`MultiEdit` targets in `.hook-log` (both generations) that key `@code/` and hold a marker. A code-root file changed by a shell command or by another session is not checked; `notes.py pending --checkout DIR` (the code root or one of its worktrees) lists its markers.
 
