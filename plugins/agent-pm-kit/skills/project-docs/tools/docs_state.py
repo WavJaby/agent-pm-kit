@@ -685,15 +685,15 @@ def _flat(names: list[str], groups: dict[str, list[str]], hidden: dict[str, int]
     return [line for n in names for line in [*groups[n], *([f"(+{hidden[n]}: docs_state.py show --filter {n})"] if hidden[n] else [])]]
 
 
-def migration_state() -> tuple[str | None, dict[str, str], bool]:
+def migration_state(state: tuple | None = None) -> tuple[str | None, dict[str, str], bool]:
     """(mode, legacy docs -> reason, done) of an incremental migration (L11); read-only. done = `incremental` with no legacy doc left: `rec` removes the line
-    (finish_migration). Any other mode value is returned as written, nothing counted."""
+    (finish_migration). Any other mode value is returned as written, nothing counted. `state` = load_state's, reused by the plan-closed term (else loaded)."""
     mode = migration_mode(DOCS)
     if mode != INCREMENTAL:
         return mode, {}, False
     from docs_drift import _docs, legacy_docs  # the one definition of "legacy"; deferred like docs_graph's own import of it
 
-    legacy = legacy_docs(_docs())
+    legacy = legacy_docs(_docs(), state)
     return mode, legacy, not legacy
 
 
@@ -808,7 +808,7 @@ def main() -> int:
                 plan = lookup(g, args.plan)
                 if plan is None or g.nodes[plan]["type"] != "doc":
                     raise RecError(f"--plan {args.plan!r}: not a doc of the graph")
-            migration = migration_state() if plan is None else None
+            migration = migration_state((g, gs, rows)) if plan is None else None
             routing = routing_state() if plan is None else None
             if args.json:
                 groups, hidden = view(g, gs, rows, tuple(args.filter), args.max_chars, plan, migration, routing)
