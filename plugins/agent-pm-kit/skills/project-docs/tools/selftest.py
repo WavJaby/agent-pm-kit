@@ -743,7 +743,8 @@ def docs_move_leg(tmp: Path) -> None:
         os.symlink(root / "gone", link, target_is_directory=True)
     (root / "gone").rmdir()
     check("the dangling link exists", os.path.lexists(link), "" if made is None else made.stdout + made.stderr)
-    drift = run(["uv", "run", "--python", "3.11", str(TOOLS / "docs_drift.py"), "--only", "stale-symbol"], root)
+    # --isolated: a temp env. The cached script env is shared with concurrent legs on 3.13; switching it to 3.11 rebuilds it in place -> access denied on Windows.
+    drift = run(["uv", "run", "--isolated", "--python", "3.11", str(TOOLS / "docs_drift.py"), "--only", "stale-symbol"], root)
     check("drift survives it", "Traceback" not in drift.stderr and drift.returncode in (0, 1), drift.stderr[-800:])
 
 
