@@ -172,7 +172,7 @@ class Symbols:
                 identity = posixpath.splitext(path)[0].replace("/", ".")
                 try:
                     parsed = backend.parse(target.read_text(encoding="utf-8-sig"), identity)
-                    self.cache[path] = {k[len(identity) + 1:] for k in parsed if k != identity}
+                    self.cache[path] = {k[len(identity) + 1:]: (s.lineno, s.endlineno) for k, s in parsed.items() if k != identity}
                 except Exception as error:  # a backend raises its own parser's errors; any of them = cannot resolve
                     self.cache[path] = f"source does not parse: {type(error).__name__}"
         known = self.cache[path]
@@ -185,11 +185,19 @@ class Symbols:
         close = difflib.get_close_matches(symbol, sorted(known), n=3)
         return "symbol not found" + (f"; did you mean {', '.join(close)}" if close else "")
 
+    def span(self, path: str, symbol: str) -> tuple[int, int] | None:
+        """1-based inclusive line span of a symbol the backend keyed; None when not found or not checkable (no backend, no parse)."""
+        if self.lookup(path, symbol) is not None:
+            return None
+        known = self.cache[path]
+        return known[symbol] if isinstance(known, dict) and known[symbol][0] else None
+
 
 # --- resolver -----------------------------------------------------------------------------
 
-def resolve(code: Path, docs: dict[str, tuple[list[Citation], str | None]], since: str | None = None) -> list[Row]:
-    """One row per citation. docs: label -> (citations, code_at or None). since: baseline for docs without code_at, and the range filter."""
+def resolve(code: Path, docs: dict[str, tuple[list[Citation], str | None]], since: str | None = None, symbols: Symbols | None = None) -> list[Row]:
+    """One row per citation. docs: label -> (citations, code_at or None). since: baseline for docs without code_at, and the range filter.
+    symbols: a caller's Symbols, to reuse its parses (docs_graph's symbol spans)."""
     rows = [Row(doc, c.path, c.symbol, c.form, c.line) for doc, (cites, _at) in docs.items() for c in cites]
     paths = {r.path for r in rows}
     present = {p for p in paths if (code / p).exists()}
@@ -200,7 +208,7 @@ def resolve(code: Path, docs: dict[str, tuple[list[Citation], str | None]], sinc
         if in_range is None:
             raise SystemExit(f"--since {since}: not a commit in {code}")
     baselines: dict[str, set[str] | None] = {}
-    symbols = Symbols(code)
+    symbols = symbols or Symbols(code)
     out = []
     for r in rows:
         at = docs[r.doc][1]

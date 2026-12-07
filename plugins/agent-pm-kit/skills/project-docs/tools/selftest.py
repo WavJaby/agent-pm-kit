@@ -853,7 +853,7 @@ def docs_layout_leg(tmp: Path) -> None:
     print("\nlayout: kind from location, archive by path")
     root = tmp / "layout-proj"
     agent = root / "docs" / PRIVATE
-    for d in ("memory", "report", "plan/t", "reference/t", "papers/p", "archive/plan/t", "archive/scratch", "archive/legacy/scratch"):
+    for d in ("memory", "report", "plan/t", "reference/t/evidence", "papers/p", "archive/plan/t", "archive/scratch", "archive/legacy/scratch"):
         (agent / d).mkdir(parents=True)
     (root / "pyproject.toml").write_text('[project]\nname = "layout"\n', encoding="utf-8")
     docs = {
@@ -863,7 +863,7 @@ def docs_layout_leg(tmp: Path) -> None:
         "plan/t/a.md": "kind: run-evidence\none_line: retired kind name",     # old vocabulary
         "plan/t/b.md": "kind: evidence\none_line: new name\nstatus: stale",   # retired status
         "plan/t/c.md": "kind: state\none_line: clean working-set kind",       # clean
-        "reference/t/e.md": "kind: evidence\none_line: working set",          # clean: reference/<t>/ writes its kind
+        "reference/t/evidence/e.md": "kind: evidence\none_line: working set",  # clean: evidence/ under the module mirror writes its kind
         "papers/p/README.md": "kind: paper-study\none_line: restated",        # restates its path
         "archive/plan/t/old.md": "kind: plan\none_line: mirrored, clean",     # clean
         "archive/scratch/x.md": "one_line: mirrors nothing",                    # archive-mirror
@@ -880,7 +880,7 @@ def docs_layout_leg(tmp: Path) -> None:
           and f"{a}/report/R1.md: kind `plan` contradicts its path (`unscheduled-finding`)" in text
           and f"{a}/plan/t/a.md: kind `run-evidence` is not one of" in text and f"{a}/plan/t/b.md: status `stale`" in text
           and f"{a}/papers/p/README.md: kind `paper-study` restates" in text
-          and not any(f"{a}/{c}:" in text for c in ("memory/M1.md", "plan/t/c.md", "reference/t/e.md", "archive/plan/t/old.md", "archive/legacy/scratch/y.md")), text)
+          and not any(f"{a}/{c}:" in text for c in ("memory/M1.md", "plan/t/c.md", "reference/t/evidence/e.md", "archive/plan/t/old.md", "archive/legacy/scratch/y.md")), text)
     check("drift archive-mirror: a doc outside legacy/ mirroring no live dir, once", "=== archive-mirror: 1 ===" in text and f"{a}/archive/scratch/x.md" in text, text)
     check("drift kind: a working-set README with index markers writes its own kind (plan), no contradiction", f"{a}/plan/t/README.md" not in text, text)
 
@@ -2532,10 +2532,14 @@ def incremental_migration_leg(tmp: Path) -> None:
     new_project(root)
     put = lambda rel, text: (agent / rel).write_text(text, encoding="utf-8")  # noqa: E731
     put("memory/M1.md", "---\none_line: clean, kind from the path\n---\n\n# M1\n")
-    put("plan/t/README.md", "---\nkind: plan\none_line: clean working-set README\n---\n\n# t\n")
+    (root / "t").mkdir()  # plan/t/ mirrors code dir t/ (plan-path) and each plan holds an open item (plan-closed): neither is legacy here
+    (root / "t" / "x.py").write_text("X = 1\n", encoding="utf-8")
+    run(["git", "add", "t"], root, check=True)
+    run(["git", "commit", "-qm", "code"], root, check=True)
+    put("plan/t/README.md", "---\nkind: plan\none_line: clean working-set README\n---\n\n# t\n\n## S1 Open\nState: queued\n")
     put("report/R1.md", "---\nkind: plan\none_line: kind contradicts the path\n---\n\n# R1\n")  # legacy 1: kind
-    put("plan/t/a.md", "# no frontmatter at all\n")                                            # legacy 2: no one_line
-    put("plan/t/b.md", "---\none_line: no kind in a working set\n---\n\n# b\n")                # legacy 3: no kind
+    put("plan/t/a.md", "# no frontmatter at all\n\n## S1 Open\nState: queued\n")                                            # legacy 2: no one_line
+    put("plan/t/b.md", "---\none_line: no kind in a working set\n---\n\n# b\n\n## S1 Open\nState: queued\n")                # legacy 3: no kind
     (agent / "archive" / "plan" / "t").mkdir(parents=True)
     (agent / "archive" / "legacy").mkdir()
     put("archive/plan/t/old.md", "---\nkind: working-state\none_line: archived as-is, kind kept\nstatus: done\n---\n\n# old\n")  # history: not legacy
@@ -2556,8 +2560,8 @@ def incremental_migration_leg(tmp: Path) -> None:
           and f"migration {PRIVATE}/plan/t/a.md no `one_line`" in listed and f"migration {PRIVATE}/plan/t/b.md no `kind` (its path states none)" in listed, str(listed))
     check("show leaves the flag while legacy docs remain", opt.read_bytes().endswith(b"migration: incremental\r\n"))
     put("report/R1.md", "---\none_line: kind dropped\n---\n\n# R1\n")
-    put("plan/t/a.md", "---\nkind: state\none_line: migrated in its task\n---\n\n# a\n")
-    put("plan/t/b.md", "---\nkind: evidence\none_line: migrated in its task\n---\n\n# b\n")
+    put("plan/t/a.md", "---\nkind: state\none_line: migrated in its task\n---\n\n# a\n\n## S1 Open\nState: queued\n")
+    put("plan/t/b.md", "---\nkind: evidence\none_line: migrated in its task\n---\n\n# b\n\n## S1 Open\nState: queued\n")
     flagged = b"owner: pm-a\r\nplan/ pm-a\r\nmigration: incremental\r\n"
     done = migration_lines()
     check("show at zero: says the migration is done and that the next rec removes the line; the file byte-identical (show is read-only)",
@@ -2892,6 +2896,91 @@ def run_in(args: list[str], cwd: Path, stdin: str) -> subprocess.CompletedProces
     return subprocess.run(args, cwd=cwd, capture_output=True, text=True, input=stdin)
 
 
+def module_mirror_leg(tmp: Path) -> None:
+    """Layout v3 S1: path binding + Q2 exclusions, the six I5 drift checks, `around path#Symbol` span, `modules` preview + stubs, `.project-docs` area rewrite."""
+    print("\nmodule mirror (layout v3): binding, I5 checks, preview, stubs, area rewrite")
+    from _project import Module, module_exclusion, module_of_doc
+
+    check("binding: README = dir subtree, <stem>.md = stem group, evidence/ none",
+          module_of_doc(f"{PRIVATE}/reference/a/b/README.md") == Module("a/b") and module_of_doc(f"{PRIVATE}/reference/a/route.md") == Module("a", "route")
+          and module_of_doc(f"{PRIVATE}/reference/README.md") == Module("") and module_of_doc(f"{PRIVATE}/reference/a/evidence/x.md") is None
+          and module_of_doc(f"{PRIVATE}/plan/a.md") is None)
+    m = Module("a", "route")
+    check("stem group covers route.* and route_*.*, not routes.py or a sub-dir", m.covers("a/route.py") and m.covers("a/route_log.py")
+          and not m.covers("a/routes.py") and not m.covers("a/b/route.py") and Module("a").covers("a/b/c.py") and not Module("a").covers("ab/c.py"))
+    check("Q2 exclusions: tests, vendored, generated, setting; a git attribute overrides the name rules",
+          module_exclusion("a/tests/x.py", "", {}, []) == "test" and module_exclusion("a/test_x.py", "", {}, []) == "test"
+          and module_exclusion("a/x.test.mjs", "", {}, []) == "test" and module_exclusion("a/vendor/u.js", "", {}, []) == "vendored"
+          and module_exclusion("a/g.go", "// Code generated by x. DO NOT EDIT.", {}, []) == "generated"
+          and module_exclusion("a/strings/en.py", "", {}, ["a/strings/"]) == "setting a/strings/"
+          and module_exclusion("a/vendor/u.js", "", {"linguist-vendored": "false"}, []) is None
+          and module_exclusion("a/m.py", "", {"linguist-generated": "set"}, []) == "generated" and module_exclusion("a/m.py", "", {}, []) is None)
+
+    root = tmp / "mirror-proj"
+    root.mkdir()
+    new_project(root)
+    code = {"pkg/route.py": "def run():\n    return 1\n", "pkg/route_model.py": "X = '" + "y" * 500 + "'\n", "pkg/other.py": "Z = 1\n",
+            "pkg/tests/test_route.py": "def test(): pass\n", "pkg/vendor/lib.js": "var v;\n", "pkg/gen.py": "# Code generated by g. DO NOT EDIT.\nG = 1\n",
+            "pkg/strings/en.py": "T = {}\n", "old/thing.py": "def thing():\n    pass\n"}
+    for rel, text in code.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text, encoding="utf-8")
+    run(["git", "add", "-A"], root, check=True)
+    run(["git", "commit", "-qm", "code"], root, check=True)
+    run(["git", "mv", "old", "newdir"], root, check=True)
+    run(["git", "commit", "-qm", "move old"], root, check=True)
+    agent = root / "docs" / PRIVATE
+    docs = {
+        ".project-docs": "module-exclude: pkg/strings/\nowner: pm-a\n.agent/plan/topic/ pm-c  # topic area\ndocs/.agent/plan/pkg pm-b\n",
+        "reference/pkg/route.md": "---\none_line: route\n---\n\n# route\n",
+        "reference/pkg/other.md": "---\none_line: other\nmeasured: 2026-12-07\n---\n\n# other\n\n" + "words " * 20 + "\n",
+        "reference/pkg/evidence/runs.md": "---\nkind: evidence\none_line: runs\nmeasured: 2026-12-07\n---\n\n# runs\n",
+        "reference/old/README.md": "---\none_line: old\n---\n\n# old\n",
+        "plan/pkg/a.md": "---\nkind: plan\none_line: a\n---\n\n# a\n\n## S1 Open item\nState: queued\n\nEdit [run](pkg/route.py#run) and [m](pkg/other.py).\n",
+        "plan/topic/b.md": "---\nkind: plan\none_line: b\n---\n\n# b\n\n## S1 Dropped item\nState: dropped 2026-12-01 superseded\n",
+        "memory/M1.md": "---\none_line: m\n---\n\n# M1\n\nSee `pkg/route.py` and `pkg/route_model.py`.\n",
+    }
+    for rel, text in docs.items():
+        (agent / rel).parent.mkdir(parents=True, exist_ok=True)
+        (agent / rel).write_text(text, encoding="utf-8")
+    drift = tool("docs_drift.py", *[a for c in ("module-size", "module-data", "module-path", "plan-path", "plan-closed", "memory-scope") for a in ("--only", c)], cwd=root).stdout
+    r = f"{PRIVATE}/reference/pkg"
+    check("module-size: doc longer than its counted code (excluded files not counted); a doc within its bound is silent",
+          f"{r}/other.md: " in drift and "> 6 chars of its code `pkg/other*`" in drift and f"{r}/route.md" not in drift.split("=== module-data")[0], drift)
+    check("module-data: `measured:` in a module doc; evidence/ exempt", f"{r}/other.md: `measured:` field" in drift and "runs.md" not in drift, drift)
+    check("module-path: moved code -> target + docs_move pair", f"{PRIVATE}/reference/old/README.md: code `old/` moved to `newdir/`" in drift
+          and f"docs_move.py {PRIVATE}/reference/old/README.md {PRIVATE}/reference/newdir/README.md" in drift, drift)
+    check("plan-path: a topic dir is a finding, a code dir is not", f"{PRIVATE}/plan/topic/b.md: `topic/` is no code path" in drift
+          and f"{PRIVATE}/plan/pkg/a.md: `" not in drift, drift)
+    check("plan-closed: all items dropped -> archive it; an open item keeps the plan", f"{PRIVATE}/plan/topic/b.md: all 1 item(s) landed or dropped" in drift
+          and f"{PRIVATE}/plan/pkg/a.md: all" not in drift, drift)
+    check("memory-scope: every citation in one module -> home it there", f"{PRIVATE}/memory/M1.md: every code citation is in one module -- home it in {r}/route.md" in drift, drift)
+
+    p = tool("docs_graph.py", "around", "pkg/route.py#run", cwd=root)
+    check("around path#Symbol (cited): its line span", p.stdout.splitlines()[:1] == ["node pkg/route.py#run code L1-2"], p.stdout + p.stderr)
+    p = tool("docs_graph.py", "around", "newdir/thing.py#thing", cwd=root)
+    check("around path#Symbol (uncited): its line span", p.stdout.splitlines()[:1] == ["node newdir/thing.py#thing code L1-2"], p.stdout + p.stderr)
+
+    p = tool("docs_graph.py", "modules", "--no-candidates", cwd=root)
+    out = p.stdout.splitlines()
+    check("modules: summary first, exclusions by class, stem groups of a flat dir, section map, items, closed plans",
+          p.returncode == 0 and out[0].startswith("modules: ") and f"generated {len(code['pkg/gen.py'])}" in out[0] and "setting 7" in out[0] and "test 17" in out[0] and "vendored 7" in out[0]
+          and any(ln.startswith(f"module pkg/route* {len(code['pkg/route.py']) + len(code['pkg/route_model.py'])} chars 2 file(s) doc") for ln in out) and any(ln.startswith("module pkg/ ") for ln in out)
+          and f"map plan/pkg/a.md#S1 -> pkg/ mixed (pkg/other*, pkg/route*)" in out and "item plan/pkg/a.md#S1 open" in out
+          and "closed plan/topic/b.md" in out and "memory memory/M1.md -> pkg/route*" in out, p.stdout + p.stderr)
+    p = tool("docs_graph.py", "modules", "pkg", "--no-candidates", "--write-stubs", cwd=root)
+    readme = agent / "reference" / "pkg" / "README.md"
+    check("--write-stubs: absent docs get a stub (README: index markers, regenerated), existing docs untouched",
+          readme.is_file() and "<!-- index:begin -->" in readme.read_text(encoding="utf-8") and "route.md" in readme.read_text(encoding="utf-8")
+          and (agent / "reference" / "pkg" / "other.md").read_text(encoding="utf-8") == docs["reference/pkg/other.md"]
+          and not (agent / "reference" / "newdir" / "README.md").exists(), p.stdout + p.stderr)
+
+    p = tool("docs_move.py", f"{PRIVATE}/plan/topic", f"{PRIVATE}/plan/pkg/topic", "--write", cwd=root)
+    check("docs_move rewrites `.project-docs` area prefixes at or under a moved path, form kept; keyed lines and other areas untouched",
+          (agent / ".project-docs").read_text(encoding="utf-8") == "module-exclude: pkg/strings/\nowner: pm-a\n.agent/plan/pkg/topic/ pm-c  # topic area\ndocs/.agent/plan/pkg pm-b\n",
+          p.stdout + p.stderr + (agent / ".project-docs").read_text(encoding="utf-8"))
+
+
 def main() -> int:
     global VERBOSE
     ap = argparse.ArgumentParser(description=__doc__,
@@ -3020,6 +3109,7 @@ def main() -> int:
         docs_data_leg(tmp)
         generated_stale_leg(tmp)
         incremental_migration_leg(tmp)
+        module_mirror_leg(tmp)
         routing_audit_leg(tmp)
         own_docs_leg(tmp)
 

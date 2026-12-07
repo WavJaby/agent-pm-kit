@@ -75,6 +75,16 @@ from pathlib import Path
 
 from _project import (
     AWAY_MARK,
+    INDEX_BEGIN,
+    INDEX_END,
+    CodeFile,
+    Module,
+    file_stem,
+    in_stem_group,
+    module_chars,
+    module_code,
+    module_of_doc,
+    write_doc,
     HEADING_DECOR,
     HEADING_HASHES,
     FIELD_RELATIONS,
@@ -99,7 +109,7 @@ from docs_data import changed_after, refs as data_refs
 from docs_drift import _docs
 from docs_index import resolve as resolve_doc
 from _project import _git_argv, code_root, git, git_runner, to_host
-from docs_links import DOCS, ROOT, Row, citations, load, resolve, scalar
+from docs_links import DOCS, ROOT, Row, Symbols, citations, load, resolve, scalar
 
 SCHEMA = 1
 UNKNOWN_REQUEST = "no such request in the ledger"  # tail of the finding for a cited `req:<n>` the ledger lacks; `docs_state.py show` lists those findings as anomalies by it
@@ -234,6 +244,18 @@ def _code_lines(code: Path, rel: str, counted: dict[str, int | None]) -> int | N
     return counted[rel]
 
 
+def code_node(g: Graph, code: Path, nid: str, symbols: Symbols | None) -> str:
+    """Add code node `path` or `path#Symbol` (+ its parent edge to the file); a symbol's `line` / `end` = its span when `symbols` resolves it. -> nid."""
+    path, _, symbol = nid.partition("#")
+    if not symbol:
+        g.node(path, "code")
+        return nid
+    span = symbols.span(path, symbol) if symbols is not None else None
+    g.node(nid, "code", **({"line": span[0], "end": span[1]} if span else {}))
+    g.edge(nid, path, "parent", source="file")
+    return nid
+
+
 def build(states: bool = True, code_flag: str | None = None) -> Graph:
     """The whole graph. states=False skips the code root: no git resolution of citations (no `state` on cites edges), no `lines` on code nodes -- drift and `docs_state` need neither."""
     g = Graph()
@@ -355,22 +377,22 @@ def build(states: bool = True, code_flag: str | None = None) -> Graph:
 
     # Code: citations as edges, state per citing doc (each doc has its own code_at).
     code = code_root(ROOT, code_flag)
+    symbols = Symbols(code)
     if states and code.is_dir():
-        rows = resolve(code, load(paths))
+        rows = resolve(code, load(paths), symbols=symbols)
     else:  # no states: every citation, unjudged
         rows = [Row(doc, c.path, c.symbol, c.form, c.line, state=None) for doc, text in texts.items() for c in citations(DOCS / doc, text)]
     counted: dict[str, int | None] = {}
     for r in rows:
         if r.doc not in g.nodes:
             continue
-        # line counts only with states: printed by `around` / `json` alone; reading every cited file costs `show` and drift most of their time on a remote code root
+        # line counts and symbol spans only with states: printed by `around` / `json` alone; reading every cited file costs `show` and drift most of their time on a remote code root
         g.node(r.path, "code", **({"lines": _code_lines(code, r.path, counted)} if states else {}))
         target = r.path
         if r.symbol:
             target = f"{r.path}#{r.symbol}"
             if target not in g.nodes:
-                g.node(target, "code")
-                g.edge(target, r.path, "parent", source="file")
+                code_node(g, code, target, symbols if states else None)
         g.edge(r.doc, target, "cites", line=r.line, state=r.state, detail=r.detail)
 
     # Data files: a `data:` marker or a link to .csv/.jsonl -> `cites` edge from the innermost id'd section (else the doc); state = STALE when the
@@ -626,8 +648,8 @@ def _edges_of(g: Graph, nid: str, out: dict, inc: dict) -> tuple[list[dict], lis
 
 
 def _size(n: dict) -> str:
-    """Size column of the node line: doc `<KB> <lines>L`, section `L<first>-<end>`, code file `<lines>L`; '' otherwise."""
-    if n["type"] == "section":
+    """Size column of the node line: doc `<KB> <lines>L`, section and code symbol `L<first>-<end>`, code file `<lines>L`; '' otherwise."""
+    if n["type"] == "section" or n["type"] == "code" and "end" in n:
         return f"L{n['line']}-{n['end']}"
     if n["type"] == "doc" and "bytes" in n:
         return f"{n['bytes'] / 1024:.1f}KB {n['lines']}L"
@@ -836,6 +858,243 @@ def candidates(g: Graph) -> list[str]:
     return lines + unmeasurable
 
 
+# --- modules (layout v3 M0 preview, M1 stubs) ----------------------------------------------------
+
+def module_tree(files: list[CodeFile]) -> dict[Module, tuple[int, int]]:
+    """Proposed modules -> (counted chars, counted files), from the counted files (`_project.module_exclusion` = None).
+    Dir modules (README): the root, and every dir holding a counted file directly or two or more child dirs that do; a dir that only passes
+    through to one child gets none (I1: a level with one child and nothing to say has no README).
+    Stem groups (O1), per dir: each counted file joins the shortest stem among its dir's files that its own stem equals or extends by `_<more>`
+    (route.py + route_model.py + route_log.py -> `route*`); a dir with two or more groups gets one module per group, one group = its README alone.
+    `README` is never a stem (the dir's own doc has that name); a dotfile has no stem and counts for the README only. Import clusters (O1) are not
+    proposed: the design names no rule for them."""
+    counted = [f for f in files if f.excluded is None]
+    direct: dict[str, list[CodeFile]] = defaultdict(list)
+    children: dict[str, set[str]] = defaultdict(set)
+    for f in counted:
+        d = posixpath.dirname(f.rel)
+        direct[d].append(f)
+        while d:
+            parent = posixpath.dirname(d)
+            children[parent].add(d)
+            d = parent
+    out: dict[Module, tuple[int, int]] = {}
+    for d in sorted({""} | set(direct) | set(children)):
+        if d == "" or direct.get(d) or len(children.get(d, ())) > 1:
+            m = Module(d)
+            out[m] = (module_chars(m, counted), sum(1 for f in counted if m.covers(f.rel)))
+        stems = sorted({s for f in direct.get(d, []) if (s := file_stem(posixpath.basename(f.rel))) and s != "README"}, key=len)
+        groups: dict[str, list[CodeFile]] = defaultdict(list)
+        for f in direct.get(d, []):
+            s = file_stem(posixpath.basename(f.rel))
+            owner = next((t for t in stems if s == t or s.startswith(t + "_")), None)
+            if owner:
+                groups[owner].append(f)
+        if len(groups) > 1:
+            for stem, fs in sorted(groups.items()):
+                out[Module(d, stem)] = (sum(f.chars for f in fs), len(fs))
+    return out
+
+
+def module_for(path: str, tree: dict[Module, tuple[int, int]]) -> Module:
+    """The most specific proposed module covering code path `path` (a file or a dir): its stem group, else the nearest dir module at or above it.
+    A path not in the tree (a plan's file not built yet, a gone path) maps by its dir all the same."""
+    d, _, name = path.rpartition("/")
+    stem = next((m for m in tree if m.stem is not None and m.dir == d and in_stem_group(name, m.stem)), None)
+    if stem:
+        return stem
+    cur = path if Module(path) in tree else d
+    while Module(cur) not in tree:
+        cur = posixpath.dirname(cur)
+    return Module(cur)
+
+
+def common_module(mods: set[Module], tree: dict[Module, tuple[int, int]]) -> Module:
+    """Lowest common ancestor of modules: the dir module at or above every one's dir."""
+    parts = [m.dir.split("/") if m.dir else [] for m in mods]
+    common = []
+    for seg in zip(*parts):
+        if len(set(seg)) > 1:
+            break
+        common.append(seg[0])
+    return module_for("/".join(common), tree) if common else Module("")
+
+
+def _units(g: Graph, docs: list[str]) -> dict[str, list[str]]:
+    """Mapping units -> cited code paths. Unit = an id'd section, holding the citations whose innermost id'd section it is; a doc's citations outside
+    every section form the unit `<doc>`; a doc without sections is one unit. A section that only holds sub-sections (no citation of its own, a child
+    section) is a container, not a unit."""
+    secs: dict[str, list[dict]] = defaultdict(list)
+    for n in g.nodes.values():
+        if n["type"] == "section":
+            secs[n["doc"]].append(n)
+    units: dict[str, list[str]] = {}
+    for doc in docs:
+        mine = secs.get(doc, [])
+        for s in mine:
+            if not any(o is not s and s["line"] < o["line"] <= s["end"] for o in mine):
+                units[s["id"]] = []
+        if not mine:
+            units[doc] = []
+    for e in g.edges:
+        if e["type"] != "cites" or e["from"] not in g.nodes or g.nodes[e["to"]]["type"] != "code":
+            continue
+        doc = e["from"]
+        if doc not in units and not secs.get(doc):
+            continue
+        inner = [s for s in secs.get(doc, []) if s["line"] < e.get("line", 0) <= s["end"]]
+        unit = max(inner, key=lambda s: s["line"])["id"] if inner else doc
+        units.setdefault(unit, []).append(e["to"].partition("#")[0])
+    return {u: units[u] for u in units if u in g.nodes and (units[u] or g.nodes[u]["type"] == "section" or not secs.get(u))}
+
+
+def _unit_text(g: Graph, unit: str) -> str:
+    n = g.nodes[unit]
+    doc = n.get("doc", unit)
+    lines = (DOCS / doc).read_text(encoding="utf-8", errors="ignore").replace("\r\n", "\n").split("\n")
+    return "\n".join(lines[n["line"] - 1:n["end"]]) if n["type"] == "section" else "\n".join(lines)
+
+
+def _landed_candidate(g: Graph, unit: str, cache: dict) -> str:
+    """docs_landed's top candidate for an open item: ` ?landed <sha7> <date> <subject> (score <s>; judge it)`, '' when none.
+    SINCE = the earliest date written in the item's section, else its doc's `measured:` date; neither -> not searched (said so)."""
+    import docs_landed
+
+    n = g.nodes[unit]
+    text = _unit_text(g, unit)
+    measured = str(frontmatter((DOCS / n["doc"]).read_text(encoding="utf-8", errors="ignore")).get("measured") or "")
+    dates = sorted(re.findall(r"\b20\d{2}-\d{2}-\d{2}\b", text)) or re.findall(r"\b20\d{2}-\d{2}-\d{2}\b", measured)
+    if not dates:
+        return " (docs_landed: no date in the item, not searched)"
+    since = dates[0]
+    best = None
+    for code in cache.setdefault("repos", docs_landed.repos(ROOT, None)):
+        if (code, since) not in cache:
+            refs = git(code, "for-each-ref", "--format=%(refname:short)", "refs/heads", "refs/remotes") or ""
+            cache[(code, since)] = (docs_landed.window(code, since), {r.split("/", 1)[1] if r.startswith("origin/") else r for r in refs.split()},
+                                    cache.setdefault(("default", code), docs_landed.default_branch_name(code)))
+        commits, branches, default = cache[(code, since)]
+        sid = unit.rpartition("#")[2]
+        terms = docs_landed.names(text, sid, branches)
+        ranked, _dropped = docs_landed.rank(commits, terms, docs_landed.feature_words(text, terms), default)
+        if ranked and (best is None or ranked[0][0] > best[0]):
+            best = ranked[0]
+    return f" ?landed {best[1].sha[:7]} {best[1].date} {best[1].subject} (docs_landed score {best[0]:.1f}; a candidate, judge it)" if best else ""
+
+
+def modules(g: Graph, code: Path, prefixes: list[str], with_candidates: bool = True) -> tuple[list[str], dict[Module, tuple[int, int]]]:
+    """The M0 preview, read-only: (lines, proposed tree). Summary first, then one block per kind. `prefixes`: code-root-relative paths the tree
+    is cut to (modules at or under one, plus the root); [] = all."""
+    from docs_drift import DATA_TABLE_SHARE, check_plan_closed, plan_items
+    from docs_data import numeric_share, tables
+    from docs_state import load_state
+
+    files = module_code(code, DOCS)
+    full = module_tree(files)
+    keep = lambda m: not prefixes or not m.dir and m.stem is None or any(m.dir == p.strip("/") or m.dir.startswith(p.strip("/") + "/") for p in prefixes)  # noqa: E731
+    tree = {m: v for m, v in full.items() if keep(m)}
+    excluded = defaultdict(int)
+    for f in files:
+        if f.excluded:
+            excluded[f.excluded.split(" ", 1)[0]] += f.chars
+
+    live = sorted(n["id"] for n in g.nodes.values() if n["type"] == "doc" and n["id"].startswith(PRIVATE + "/") and not is_archived(n["id"]))
+    units = _units(g, live)
+    mapped: dict[str, tuple[str, Module | None, set[Module]]] = {}  # unit -> (mapped | mixed | unmapped, module, modules)
+    for unit, paths_ in units.items():
+        mods = {module_for(p, full) for p in paths_}
+        if not mods:
+            mapped[unit] = ("unmapped", None, mods)
+        elif len(mods) == 1:
+            mapped[unit] = ("mapped", next(iter(mods)), mods)
+        else:
+            mapped[unit] = ("mixed", common_module(mods, full), mods)
+    in_view = {u: v for u, v in mapped.items() if v[1] is None or keep(v[1])}
+
+    state = load_state(code)
+    plan_docs = [d for d in live if d.startswith(f"{PRIVATE}/plan/")]
+    items = {nid: st for d in plan_docs for nid, st in plan_items(state[0], state[1], d).items()}
+    cache: dict = {}
+    item_lines = [f"item {short(g, nid)} {st}" + (_landed_candidate(g, nid, cache) if st == "open" and with_candidates else "") for nid, st in sorted(items.items())]
+    closed = [line.partition(": ")[0] for line in check_plan_closed([DOCS / d for d in plan_docs], state)]
+
+    ref = f"{PRIVATE}/reference/"
+    sizes: dict[Module, int] = defaultdict(int)
+    data_lines = []
+    for unit, (kind, m, _mods) in in_view.items():
+        doc = g.nodes[unit].get("doc", unit)
+        if not doc.startswith(ref) or m is None:
+            continue
+        text = _unit_text(g, unit)
+        sizes[m] += len(text)
+        if "<!-- data:begin" in text or re.search(r"^measured:[ \t]*\S", text, re.M) or any(numeric_share(b) >= DATA_TABLE_SHARE for _no, b in tables(text.split("\n"))):
+            data_lines.append(f"data {short(g, unit)} -> {m.label}")
+    over = [f"overrun {m.label} {chars:,} doc chars > {full.get(m, (0, 0))[0]:,} code chars" for m, chars in sorted(sizes.items(), key=lambda kv: kv[0].label)
+            if chars > full.get(m, (0, 0))[0]]
+    memory = []
+    for d in live:
+        if d.startswith(f"{PRIVATE}/memory/"):
+            mods = {v[1] for u, v in mapped.items() if (u == d or u.startswith(d + "#")) and v[0] != "unmapped"}
+            if len(mods) == 1 and next(iter(mods)) != Module(""):
+                memory.append(f"memory {short(g, d)} -> {next(iter(mods)).label}")
+
+    map_lines = []
+    for unit, (kind, m, mods) in sorted(in_view.items()):
+        if kind == "mapped":
+            map_lines.append(f"map {short(g, unit)} -> {m.label}")
+        elif kind == "mixed":
+            map_lines.append(f"map {short(g, unit)} -> {m.label} mixed ({', '.join(sorted(x.label for x in mods))})")
+        else:
+            map_lines.append(f"map {short(g, unit)} unmapped")
+
+    count = lambda k: sum(1 for v in in_view.values() if v[0] == k)  # noqa: E731
+    open_single = sum(1 for nid, st in items.items() if st == "open" and mapped.get(nid, ("",))[0] == "mapped")
+    legacy_ref = [d for d in live if d.startswith(ref) and module_of_doc(d) and not any(module_of_doc(d).covers(f.rel) for f in files)]
+    targets = {m for _u, (k, m, _x) in in_view.items() if k == "mapped" and g.nodes[_u].get("doc", _u).startswith(ref)}
+    by_state = defaultdict(int)
+    for st in items.values():
+        by_state[st] += 1
+    n_stem = sum(1 for m in tree if m.stem)
+    lines = [
+        f"modules: {len(tree) - n_stem} dir + {n_stem} stem group(s), {sum(v[0] for m, v in tree.items() if m.stem is None and m.dir == ''):,} code chars counted; excluded: "
+        + (", ".join(f"{k} {v:,}" for k, v in sorted(excluded.items())) or "none"),
+        f"sections: {count('mapped')} mapped, {count('mixed')} mixed (lowest common ancestor), {count('unmapped')} unmapped, of {len(live)} live private doc(s)",
+        f"plan items: " + (", ".join(f"{k} {v}" for k, v in sorted(by_state.items())) or "none") + f"; {len(closed)} plan doc(s) closed",
+        f"after migration: {len(over)} size overrun(s), {len(data_lines)} data in reference, {len(memory)} single-module memory, {len(closed)} closed plan(s)",
+        f"estimate: mechanical {open_single + len(closed) + len(legacy_ref)} (open items to one module {open_single}, closed plans {len(closed)}, legacy reference docs {len(legacy_ref)}); "
+        f"judgment {len(targets) + count('mixed') + count('unmapped') + len(memory)} (module docs {len(targets)}, mixed {count('mixed')}, unmapped {count('unmapped')}, memory {len(memory)}); "
+        "per-item cost unknown until the pilot (S4) measures it: rounds, $ and 7 d quota % not estimated",
+        "",
+        *(f"module {m.label} {chars:,} chars {n} file(s)" + (" doc" if (DOCS / m.doc).is_file() else "") for m, (chars, n) in sorted(tree.items(), key=lambda kv: (kv[0].dir, kv[0].stem or ""))),
+        "", *map_lines, "", *item_lines, "", *over, *data_lines, *memory, *(f"closed {short(g, d)}" for d in closed),
+    ]
+    return lines, tree
+
+
+STUB_ONE_LINE = "{label} -- module stub, written in migration M3"
+
+
+def write_stubs(tree: dict[Module, tuple[int, int]], *, write: bool, say=print) -> int:
+    """M1: one stub per proposed module whose doc is absent: frontmatter `one_line`, a title, and (README) the index markers, nothing else;
+    the READMEs' index blocks are then regenerated (docs_readme.refresh). An existing doc is never touched. -> stubs (to be) written."""
+    import docs_readme
+
+    made = []
+    for m in sorted(tree, key=lambda m: (m.dir, m.stem or "")):
+        path = DOCS / m.doc
+        if path.exists():
+            continue
+        body = f"---\none_line: {STUB_ONE_LINE.format(label=m.label)}\n---\n\n# {m.label}\n" + (f"\n{INDEX_BEGIN}\n{INDEX_END}\n" if m.stem is None else "")
+        say(f"  stub docs/{m.doc}")
+        if write:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            write_doc(path, body)
+        made.append(m.doc)
+    if write and made:
+        docs_readme.refresh(made, write=True, say=lambda _line: None)
+    return len(made)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--code-root", metavar="DIR", help="code checkout the docs cite (default: as docs_links.py)")
@@ -848,7 +1107,19 @@ def main() -> int:
     p.add_argument("a")
     p.add_argument("b")
     sub.add_parser("candidates", help="split nominations among live docs by size and growth, one line each (nominations only)")
+    m = sub.add_parser("modules", help="layout v3 preview (M0): proposed module tree, section -> module map, plan items, post-migration findings, estimate")
+    m.add_argument("paths", nargs="*", metavar="PATH", help="cut the tree to these code-root-relative dirs (default: the whole code root)")
+    m.add_argument("--write-stubs", action="store_true", help="MUTATES: create the stub doc of every proposed module that has none (M1)")
+    m.add_argument("--no-candidates", action="store_true", help="skip the docs_landed search for open items (faster)")
     args = parser.parse_args()
+
+    if args.command == "modules":
+        code = code_root(ROOT, args.code_root)
+        lines, tree = modules(build(states=False, code_flag=args.code_root), code, args.paths, not args.no_candidates)
+        if args.write_stubs:
+            lines += ["", f"wrote {write_stubs(tree, write=True, say=lambda _l: None)} stub(s)"]
+        print("\n".join(lines))
+        return 0
 
     if args.command == "candidates":  # no citation states needed: skip the git resolution
         print("\n".join(candidates(build(states=False, code_flag=args.code_root)) or ["none"]))
@@ -858,7 +1129,14 @@ def main() -> int:
         print(json.dumps(g.as_json(), indent=1, ensure_ascii=False))
         return 0
     if args.command == "around":
-        print("\n".join(around(g, find(g, args.node), max(1, args.depth))))
+        nid = lookup(g, args.node)
+        code = code_root(ROOT, args.code_root)
+        if nid is None and (code / args.node.partition("#")[0]).is_file():  # an uncited code path or path#Symbol: a brief names spans before a doc cites them
+            symbols = Symbols(code)
+            nid = code_node(g, code, args.node, symbols)
+            if "#" in nid and "end" not in g.nodes[nid]:
+                raise SystemExit(f"`{args.node}`: no symbol span ({symbols.lookup(*nid.split('#', 1)) or 'no language backend for the file'})")
+        print("\n".join(around(g, nid or find(g, args.node), max(1, args.depth))))
         return 0
     steps = path(g, find(g, args.a), find(g, args.b))
     if steps is None:

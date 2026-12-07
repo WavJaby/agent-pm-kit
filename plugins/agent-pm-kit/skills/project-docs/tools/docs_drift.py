@@ -58,6 +58,14 @@ from _project import (
     PUBLIC_KINDS,
     SECTION_ID_BODY,
     SECTION_ID_END,
+    EVIDENCE_DIR,
+    CodeFile,
+    Module,
+    code_root,
+    file_stem,
+    module_chars,
+    module_code,
+    module_of_doc,
     doc_kind,
     external_root_entries,
     frontmatter,
@@ -699,14 +707,16 @@ def check_archive_mirror(paths: list[Path]) -> list[str]:
     return out
 
 
-def legacy_docs(paths: list[Path]) -> dict[str, str]:
+def legacy_docs(paths: list[Path], state: tuple | None = None) -> dict[str, str]:
     """Docs still in an older layout -> the first reason: the progress of an incremental migration (`migration: incremental`, L11), derived, never stored.
     Layout = the `kind` findings (live docs only, see check_kind) and `archive-mirror` findings (an archive doc outside legacy/ that mirrors no live dir:
-    it moves to legacy/), plus frontmatter: a live private doc with no `one_line`, or no `kind` where its path states none (the fields
-    docs_frontmatter.py requires). Archive docs need no kind or frontmatter (history), so a full migration reaches 0; public and own-docs docs are not
-    ours to lay out. An over-long `one_line` is drift (`one-line`), not legacy: the field exists, its wording is judged per task."""
+    it moves to legacy/), the module mirror's (layout v3, M4): `plan-path` (a plan outside the code mirror), `module-path` (a reference doc whose code
+    is gone or never was: an older topic doc) and `plan-closed` (a closed plan not yet archived), plus frontmatter: a live private doc with no `one_line`,
+    or no `kind` where its path states none (the fields docs_frontmatter.py requires). Archive docs need no kind or frontmatter (history), so a full
+    migration reaches 0; public and own-docs docs are not ours to lay out. An over-long `one_line` is drift (`one-line`), not legacy: the field exists,
+    its wording is judged per task. `state`: check_plan_closed's."""
     out: dict[str, str] = {}
-    for line in [*check_kind(paths), *check_archive_mirror(paths)]:
+    for line in [*check_kind(paths), *check_archive_mirror(paths), *check_plan_path(paths), *check_module_path(paths), *check_plan_closed(paths, state)]:
         rel, _, why = line.partition(": ")
         out.setdefault(rel, why)
     for path in paths:
@@ -770,6 +780,205 @@ def check_generated_stale(paths: list[Path]) -> list[str]:
     return out
 
 
+# --- layout v3 (module mirror): I5 checks. Code = the code root (`_project.code_root`), read through the filesystem; HEAD = its git. ----------
+
+_CODE: dict[str, list[CodeFile]] = {}
+
+
+def _code() -> tuple[Path, list[CodeFile]]:
+    """(code root, its files with sizes and exclusions), read once per run."""
+    code = code_root(ROOT, None)
+    if "files" not in _CODE:
+        _CODE["files"] = module_code(code, DOCS) if code.is_dir() else []
+    return code, _CODE["files"]
+
+
+def _live_private(path: Path) -> str | None:
+    """Docs-relative path of a live private doc (not archived, not unmanaged); None otherwise."""
+    rel = path.relative_to(DOCS).as_posix()
+    return rel if is_private(rel) and not is_unmanaged(rel) and not is_archived(rel) else None
+
+
+def _module_docs(paths: list[Path]) -> dict[str, Module]:
+    """Live module docs (module_of_doc) -> their module."""
+    return {rel: m for p in paths if (rel := _live_private(p)) and (m := module_of_doc(rel))}
+
+
+def _head_files(code: Path) -> set[str] | None:
+    """Files of the code root's HEAD tree; None outside git (no HEAD to judge against)."""
+    out = git(code, "ls-tree", "-r", "--name-only", "HEAD") if (code / ".git").exists() else None
+    return set(out.splitlines()) if out is not None else None
+
+
+def check_module_size(paths: list[Path]) -> list[str]:
+    """A module doc longer than its code: doc characters > the characters of the counted files its path maps (`_project.module_chars`: tests,
+    vendored and generated excluded). A doc mapping no counted file at all is `module-path`'s, not judged here. Fix: data -> evidence/, one
+    symbol's facts -> hidden note (`@@`), history and rejected options -> archive/, an invariant -> a code comment."""
+    _code_root, files = _code()
+    out = []
+    for rel, m in _module_docs(paths).items():
+        code_chars = module_chars(m, files)
+        doc_chars = len(_text(DOCS / rel).replace("\r\n", "\n"))
+        if code_chars and doc_chars > code_chars:
+            out.append(f"{rel}: {doc_chars:,} chars > {code_chars:,} chars of its code `{m.label}` (tests, vendored, generated excluded)")
+    return out
+
+
+def check_module_data(paths: list[Path]) -> list[str]:
+    """A module doc holding data: a `data:` marker, a numeric table (`data-table`'s own test) or a `measured:` field. A module doc says how the
+    code works now; numbers live in `evidence/` beside it (exempt). Fix: move the data to evidence/ and cite it."""
+    docs = _module_docs(paths)
+    out = []
+    for rel in docs:
+        text = _text(DOCS / rel)
+        if "<!-- data:begin" in text:
+            out.append(f"{rel}: `data:` marker -- data lives in evidence/, the module doc cites it")
+        if str(frontmatter(text).get("measured") or "").strip():
+            out.append(f"{rel}: `measured:` field -- measurements live in evidence/")
+    out += [f"{line} (module doc)" for line in check_data_table([DOCS / rel for rel in docs])]
+    return out
+
+
+def _deleted_at(code: Path, pathspecs: list[str]) -> str | None:
+    """Newest HEAD commit deleting a path the pathspecs match (git glob: `*` crosses `/`); None when none did."""
+    log = git(code, "log", "--no-renames", "--diff-filter=D", "--format=%x01%h", "--name-only", "HEAD", "--", *pathspecs)
+    return next((line[1:] for line in (log or "").splitlines() if line.startswith("\x01")), None)
+
+
+def module_fate(code: Path, m: Module) -> tuple[str, Module | None] | None:
+    """(deleting sha, the module it moved to or None) for a module whose code is gone; None when no HEAD commit deleted it. The move is the
+    docs_links MOVED rule on the module's files: the renames `show -M` lists in the deleting commit; a dir module follows the dir its files moved
+    to (one dir, else no target), a stem group follows its main file `<stem>.*` (else its first renamed file)."""
+    pre = f"{m.dir}/" if m.dir else ""
+    specs = [m.dir or "."] if m.stem is None else [f"{pre}{m.stem}.*", f"{pre}{m.stem}_*"]
+    sha = _deleted_at(code, specs)
+    if sha is None:
+        return None
+    shown = git(code, "show", "-M", "--name-status", "--format=", sha) or ""
+    renames = [(old, new) for line in shown.splitlines() if line.startswith("R") for _st, old, new in [line.split("\t")] if m.covers(old)]
+    if not renames:
+        return sha, None
+    if m.stem is None:
+        targets = set()
+        for old, new in renames:
+            rest = old[len(m.dir) + 1:] if m.dir else old
+            targets.add(new[: -len(rest) - 1] if new.endswith("/" + rest) else None)
+        target = targets.pop() if len(targets) == 1 else None
+        return sha, Module(target) if target is not None else None
+    old, new = next(((o, n) for o, n in renames if file_stem(o.rpartition("/")[2]) == m.stem), renames[0])
+    d, _, name = new.rpartition("/")
+    return sha, Module(d, file_stem(name))
+
+
+def check_module_path(paths: list[Path]) -> list[str]:
+    """A module doc whose code (dir or stem group) is not in the code root's HEAD tree. Moved in git -> the target and the `docs_move.py` pair that
+    follows it (module_fate); deleted -> the commit; never there -> said so (a stub for code not built yet is legal only until then)."""
+    code, _files = _code()
+    head = _head_files(code)
+    if head is None:
+        return []
+    out = []
+    for rel, m in _module_docs(paths).items():
+        if any(m.covers(f) for f in head):
+            continue
+        fate = module_fate(code, m)
+        if fate is None:
+            out.append(f"{rel}: no code `{m.label}` at HEAD, never deleted in its history")
+        elif fate[1] is None:
+            out.append(f"{rel}: code `{m.label}` deleted in {fate[0]} -- archive the doc (docs_move.py --archive)")
+        else:
+            out.append(f"{rel}: code `{m.label}` moved to `{fate[1].label}` in {fate[0]} -- docs_move.py {rel} {fate[1].doc}")
+    return out
+
+
+PLAN_ROOT = f"{PRIVATE}/plan"
+
+
+def plan_module(rel: str, head_dirs: set[str], head: set[str]) -> str | None:
+    """Code path a plan doc's directory maps to (`plan/<repo path>/`: a code dir, or `<dir>/<stem>` naming a stem group); '' = the repo root; None = none.
+    `evidence/` components are the plan's data, not part of the path."""
+    d = posixpath.dirname(rel[len(PLAN_ROOT) + 1:])
+    d = "/".join(p for p in d.split("/") if p and p != EVIDENCE_DIR)
+    if not d or d in head_dirs:
+        return d
+    parent, _, stem = d.rpartition("/")
+    return d if any(Module(parent, stem).covers(f) for f in head) else None
+
+
+def check_plan_path(paths: list[Path]) -> list[str]:
+    """A live plan doc whose directory maps to no code path at HEAD (plan_module): a topic dir of an older layout. Fix: split its items into
+    `plan/<module path>/` (docs_split.py, docs_move.py); a cross-module plan lives at the lowest common ancestor."""
+    code, _files = _code()
+    head = _head_files(code)
+    if head is None:
+        return []
+    head_dirs = {"/".join(f.split("/")[:i]) for f in head for i in range(1, f.count("/") + 1)}
+    out = []
+    for p in paths:
+        rel = _live_private(p)
+        if rel and rel.startswith(PLAN_ROOT + "/") and plan_module(rel, head_dirs, head) is None:
+            out.append(f"{rel}: `{posixpath.dirname(rel[len(PLAN_ROOT) + 1:])}/` is no code path at HEAD -- plan/ mirrors the code tree")
+    return out
+
+
+def plan_items(g, gs: dict, doc: str) -> dict[str, str]:
+    """Items of one plan doc -> open | landed | dropped | review. An item = an id'd section carrying a `State:` line or a recorded / derived commit
+    (`docs_state.load_state`: ledger `commit` rows + branch landings), the only two marks a section takes as an item. `dropped` = State dropped;
+    else a landed commit and no open State = landed; a commit on an unmerged branch = review; anything else open."""
+    out = {}
+    for nid, n in g.nodes.items():
+        if n["type"] != "section" or n.get("doc") != doc:
+            continue
+        state, landing = n.get("state"), (gs["nodes"].get(nid) or {}).get("state")
+        if state is None and landing is None:
+            continue
+        keyword = (state or "").split(" ", 1)[0]
+        out[nid] = ("dropped" if keyword == "dropped" else "open" if state is not None else
+                    "landed" if landing == "landed" else "review" if landing == "review" else "open")
+    return out
+
+
+def check_plan_closed(paths: list[Path], state: tuple | None = None) -> list[str]:
+    """A live plan doc with nothing open: every item (plan_items) landed or dropped, or no item at all. Fix: move the doc + its evidence to
+    archive/ (docs_move.py --archive), after the module doc took its design (decision line + archive link). An index README and evidence/
+    docs are not plans. `state` = `docs_state.load_state`'s (graph, git state, rows), else loaded here."""
+    if state is None:
+        from docs_state import load_state  # imports this module: deferred, not at the top
+
+        state = load_state(code_root(ROOT, None))
+    g, gs = state[0], state[1]
+    out = []
+    for p in paths:
+        rel = _live_private(p)
+        if not rel or not rel.startswith(PLAN_ROOT + "/") or EVIDENCE_DIR in rel.split("/")[:-1] or location_kind(rel, _text(p)) == "index":
+            continue
+        items = plan_items(g, gs, rel)
+        if all(v in ("landed", "dropped") for v in items.values()):
+            out.append(f"{rel}: " + (f"all {len(items)} item(s) landed or dropped" if items else "no item (no `State:`, no recorded commit)")
+                       + " -- archive it (docs_move.py --archive)")
+    return out
+
+
+def check_memory_scope(paths: list[Path]) -> list[str]:
+    """A live memory/ entry whose code citations all fall in one module (the most specific live module doc covering each; the root README, which
+    covers everything, does not count). Its home is that module's doc as a decision line + archive link (I3 test 3), not memory/."""
+    from docs_links import citations
+
+    modules = list(_module_docs(paths).values())
+    out = []
+    for p in paths:
+        rel = _live_private(p)
+        if not rel or not rel.startswith(f"{PRIVATE}/memory/"):
+            continue
+        homes = set()
+        for c in citations(p, _text(p)):
+            covering = [m for m in modules if (m.dir or m.stem) and m.covers(c.path)]
+            homes.add(max(covering, key=lambda m: (m.dir.count("/") + bool(m.dir), m.stem is not None)).doc if covering else None)
+        if len(homes) == 1 and None not in homes:
+            out.append(f"{rel}: every code citation is in one module -- home it in {homes.pop()} as a decision line")
+    return out
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--only", action="append", help="run only these checks (repeatable)")
@@ -807,6 +1016,12 @@ def main() -> int:
         "archive-mirror": lambda: check_archive_mirror(paths),
         "data-table": lambda: check_data_table(paths),
         "generated-stale": lambda: check_generated_stale(paths),
+        "module-size": lambda: check_module_size(paths),
+        "module-data": lambda: check_module_data(paths),
+        "module-path": lambda: check_module_path(paths),
+        "plan-closed": lambda: check_plan_closed(paths),
+        "plan-path": lambda: check_plan_path(paths),
+        "memory-scope": lambda: check_memory_scope(paths),
     }
     extra_roots = [d for d in ((ROOT / r) for r in args.source_root) if d.is_dir()]
     selected = args.only or list(checks)

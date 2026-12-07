@@ -22,6 +22,7 @@ Pairs: `OLD:NEW` in one argument, or `OLD NEW` as two (Git Bash rewrites a colon
 `--copied-from SRC DOC...` moves nothing: text copied out of SRC into each DOC (HANDOFF rows homed in report/, memory/, a plan) has its tokens respelled from SRC's directory to DOC's by the same rule (`rebase`); tokens written for DOC stay.
 
 The ledger (docs/.agent/.ledger.jsonl) is a citation store too: its `node` / `at` / `nodes` fields naming a moved doc or `doc#id` anchor (docs-relative, bare or `docs/` form) are rewritten in place under the ledger lock (`_project.rewrite_ledger_nodes`, shared with docs_split), so one move updates every citation. The rows' content is unchanged; the docs/.agent repo keeps the old text.
+Area ownership lines of docs/.agent/.project-docs (`<docs-relative prefix> <owner>`) at or under a moved path follow it too (`area_rewrite`), in the form written.
 
 A rename is riskier than a move: `PLAN.md`, `README.md` and `EVIDENCE.md` each name six or more files in a corpus, so a bare mention cannot be attributed and the move refuses unless --allow-basename-change.
 
@@ -37,7 +38,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from _project import ARCHIVE, EXTERNAL_ROOTS, LEDGER, PRIVATE, is_archived, is_own, own_roots, read_doc, repo_root, rewrite_ledger_nodes, write_doc
+from _project import ARCHIVE, EXTERNAL_ROOTS, LEDGER, OPT_IN, PRIVATE, is_archived, is_own, own_roots, read_doc, repo_root, rewrite_ledger_nodes, write_doc
 
 # Everything that can name a document is scanned: a script naming an evidence file is a reference too, listed for a hand check (`rewritable`).
 INSTRUCTION_FILES = ("CLAUDE.md", "AGENTS.md")
@@ -261,6 +262,32 @@ def archive_pair(doc: str) -> tuple[str, str]:
     return doc, f"{ARCHIVE}/{doc[len(PRIVATE) + 1:]}"
 
 
+KEYED_LINE = re.compile(r"^[A-Za-z][\w-]*:")  # = lib/paths.mjs KEYED_LINE: `owner:`, `migration:`, `module-exclude:` lines are settings, not areas
+AREA_FORM = re.compile(r"^(\./)?(docs/)?(.*?)(/?)$")
+
+
+def area_rewrite(docs: Path, moves: _Moves) -> tuple[str, int, str] | None:
+    """docs/.agent/.project-docs with every area prefix (`<docs-relative prefix> <owner>`, notes-stop.mjs parseAreas) at or under a moved path
+    mapped through the moves, in the form it was written (`./`, `docs/`, trailing `/` kept); keyed lines, comments and line endings untouched.
+    -> (new text, prefixes rewritten, newline) or None when none changes."""
+    try:
+        text, nl = read_doc(docs / OPT_IN)
+    except OSError:
+        return None
+    lines, hits = text.split("\n"), 0
+    for i, line in enumerate(lines):
+        body = line.split("#", 1)[0]
+        token = body.split()[0] if len(body.split()) >= 2 else None
+        if token is None or KEYED_LINE.match(body.strip()):
+            continue
+        dot, docs_prefix, path, slash = AREA_FORM.match(token).groups()
+        new = moves.after(f"docs/{path}")[len("docs/"):] if path else path
+        if new != path:
+            lines[i] = line.replace(token, f"{dot or ''}{docs_prefix or ''}{new}{slash}", 1)
+            hits += 1
+    return ("\n".join(lines), hits, nl) if hits else None
+
+
 def move(root: Path, pairs: list[tuple[str, str]], *, write: bool, allow_basename_change: bool = False, say=print) -> int:
     """Move docs-relative OLD -> NEW pairs under root/docs together and rewrite every reference; write False = report only. -> references rewritten.
     Invalid pair -> SystemExit before anything changes. Pairs are applied as one move (each token resolved once against the whole mapping). The one mover:
@@ -316,6 +343,9 @@ def move(root: Path, pairs: list[tuple[str, str]], *, write: bool, allow_basenam
     ledger_hits = rewrite_ledger_nodes(DOCS, lambda path, _anchor: moves.after(path), write=False)
     if ledger_hits:
         say(f"  docs/{LEDGER}: {ledger_hits} node field(s)")
+    areas = area_rewrite(DOCS, moves)
+    if areas:
+        say(f"  docs/{OPT_IN}: {areas[1]} area prefix(es)")
     if listed:
         say(f"\n{len(listed)} file(s) outside the rewritten set (rewritable) name a moved path -- check each by hand:")
         for line in listed:
@@ -334,6 +364,8 @@ def move(root: Path, pairs: list[tuple[str, str]], *, write: bool, allow_basenam
         shutil.move(DOCS / old, DOCS / new)
     if ledger_hits:
         rewrite_ledger_nodes(DOCS, lambda path, _anchor: moves.after(path), write=True)
+    if areas:
+        write_doc(DOCS / OPT_IN, areas[0], areas[2])
     say(f"\nRewrote {total} reference(s), moved {len(pairs)} file(s). "
         "Run the drift gate to confirm nothing dangles.")
     return total

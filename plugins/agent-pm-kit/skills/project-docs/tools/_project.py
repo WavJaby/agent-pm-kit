@@ -69,7 +69,7 @@ KINDS = frozenset({
     "durable-decision",     # conclusions, rejected approaches, traps -- true next month; derived under memory/
     "unscheduled-finding",  # identified, deliberately not planned; derived under report/
     "paper-study",          # notes on an external paper; derived for papers/<p>/README.md
-    "reference",            # how a subsystem works; derived for reference/<doc>.md
+    "reference",            # how a code module works now; derived for every doc under reference/ outside evidence/ (module mirror)
     "index",                # lists other documents; derived for a README with the index markers at .agent/ or directly under a live top dir
 })
 STATUSES = frozenset({"live", "superseded", "unknown"})  # superseded needs superseded_by; retired = ARCHIVE, not a status
@@ -102,7 +102,7 @@ def location_kind(rel: str, text: str = "") -> str | None:
         return "durable-decision"
     if top == "report":
         return "unscheduled-finding"
-    if top == "reference" and len(rest) == 1:
+    if top == "reference" and EVIDENCE_DIR not in rest[:-1]:  # the module mirror (layout v3): every doc outside evidence/ is a module doc
         return "reference"
     if top == "papers" and rest[1:] == ["README.md"]:
         return "paper-study"
@@ -564,20 +564,165 @@ def _git_paths(repo: Path) -> list[Path] | None:
     return out
 
 
+def project_files(repo: Path) -> list[Path]:
+    """Every file the project holds, any suffix: git's candidate set (or the name-rule walk outside git), name rules applied, present on disk. code_files filters it by suffix."""
+    candidates = _git_paths(repo)
+    if candidates is None:
+        candidates = []
+        _walk(repo, candidates)
+    return sorted({p for p in candidates if _kept(p.relative_to(repo).parts[:-1]) and p.is_file()})  # is_file: --cached still lists a file deleted in the work tree
+
+
 def code_files(repo: Path, *, suffixes: tuple[str, ...] = (".py",), skip_dunder_init: bool = True) -> list[Path]:
     """Every source file in the project that could be annotated or inventoried, by suffix.
 
     One rule, because two walkers disagreeing about which files count is how a file ends up in a place nothing sweeps. `notes-stop.mjs` carries the same rule in JavaScript and says so -- a hook cannot import this.
     Which suffixes count is the caller's: the inventory wants `.py` only, the notes tool asks every language backend it has.
     """
-    candidates = _git_paths(repo)
-    if candidates is None:
-        candidates = []
-        _walk(repo, candidates)
-    found = {p for p in candidates
-             if p.suffix in suffixes and not (skip_dunder_init and p.name == "__init__.py")
-             and _kept(p.relative_to(repo).parts[:-1]) and p.is_file()}  # is_file: --cached still lists a file deleted in the work tree
-    return sorted(found)
+    return [p for p in project_files(repo) if p.suffix in suffixes and not (skip_dunder_init and p.name == "__init__.py")]
+
+
+# --- module mirror (layout v3): reference/<code path>/ mirrors the code tree; the doc's path is the binding, no field -------------------
+# `reference/<a>/<b>/README.md` covers code dir `<a>/<b>/` and its subtree (`reference/README.md`: the whole repo); `reference/<a>/<b>/<stem>.md`
+# covers the files directly in `<a>/<b>/` whose stem (name up to its first dot) is `<stem>` or starts `<stem>_` (route.py, route_model.py).
+# `evidence/` at any depth is data a study produced, never a code dir. Code side of the size bound (module-size) excludes tests, vendored and generated
+# files (module_exclusion).
+REFERENCE = f"{PRIVATE}/reference"
+EVIDENCE_DIR = "evidence"
+README = "README.md"
+
+
+@dataclass(frozen=True)
+class Module:
+    dir: str  # code-root-relative posix dir; "" = the repo root
+    stem: str | None = None  # None = the dir's README: the whole subtree
+
+    @property
+    def label(self) -> str:
+        """`dir/` for a README module, `dir/stem*` for a stem group; `./` for the root."""
+        base = f"{self.dir}/" if self.dir else "./"
+        return base if self.stem is None else f"{base if self.dir else ''}{self.stem}*"
+
+    @property
+    def doc(self) -> str:
+        """Docs-relative path of the module's doc."""
+        return "/".join(p for p in (REFERENCE, self.dir, f"{self.stem}.md" if self.stem else README) if p)
+
+    def covers(self, rel: str) -> bool:
+        """`rel`: code-root-relative posix file path."""
+        d, _, name = rel.rpartition("/")
+        if self.stem is None:
+            return not self.dir or d == self.dir or d.startswith(self.dir + "/")
+        return d == self.dir and in_stem_group(name, self.stem)
+
+
+def file_stem(name: str) -> str:
+    """Name up to its first dot: `route_model.py` -> `route_model`, `a.test.mjs` -> `a`; a dotfile -> ''."""
+    return name.split(".", 1)[0]
+
+
+def in_stem_group(name: str, stem: str) -> bool:
+    s = file_stem(name)
+    return bool(s) and (s == stem or s.startswith(stem + "_"))
+
+
+def module_of_doc(rel: str) -> Module | None:
+    """Docs-relative doc -> the code module its path binds; None outside REFERENCE, under an `evidence/` dir, or not markdown."""
+    if not rel.startswith(REFERENCE + "/") or not rel.endswith(".md"):
+        return None
+    *dirs, name = rel[len(REFERENCE) + 1:].split("/")
+    if EVIDENCE_DIR in dirs:
+        return None
+    return Module("/".join(dirs), None if name == README else name[:-3])
+
+
+# Q2 (manager 2026-12-07, req:96): the code side of the bound counts what a maintainer writes. Each class is recognised without a repo path:
+# tests = a dir component in TEST_DIRS or a file name TEST_FILE matches (the test runners' own discovery conventions);
+# vendored = a dir component in VENDOR_DIRS (GitHub Linguist's vendor names), generated = GENERATED_MARK in the first GENERATED_HEAD lines
+# (Go `Code generated ... DO NOT EDIT.`, `@generated`); the git attributes `linguist-vendored` / `linguist-generated` override both ways
+# (set -> excluded, unset/false -> counted), the convention GitHub reads; `module-exclude: <glob>` lines in docs/.agent/.project-docs name
+# the rest (a hand-written string table, a repo's own test-runner name): `dir/` = that subtree, else fnmatch with `*` crossing `/`.
+TEST_DIRS = frozenset({"test", "tests", "__tests__", "testdata"})
+TEST_FILE = re.compile(r"^(?:test_.*|.*_test\..*|.*\.(?:test|spec)\..*|conftest\.py)$")
+VENDOR_DIRS = frozenset({"vendor", "vendored", "third_party", "third-party", "node_modules"})
+GENERATED_MARK = re.compile(r"@generated\b|DO NOT EDIT")
+GENERATED_HEAD = 5
+MODULE_EXCLUDE_LINE = re.compile(r"^module-exclude:\s*(\S+)$", re.I)
+_LINGUIST = ("linguist-vendored", "linguist-generated")
+
+
+def module_excludes(docs: Path) -> list[str]:
+    """`module-exclude:` values of docs/.agent/.project-docs, as written."""
+    return [m.group(1) for line in setting_lines(docs / OPT_IN) if (m := MODULE_EXCLUDE_LINE.match(line))]
+
+
+def _setting_hit(rel: str, globs: list[str]) -> str | None:
+    import fnmatch
+
+    return next((g for g in globs if (rel.startswith(g) if g.endswith("/") else fnmatch.fnmatchcase(rel, g))), None)
+
+
+def _attributes(code: Path, rels: list[str]) -> dict[str, dict[str, str]]:
+    """rel -> {attr: value} for the linguist attributes a .gitattributes sets (`set`, `unset`, `true`, `false`...); one batched `check-attr`; {} outside git."""
+    if not rels:
+        return {}
+    out = git(code, "check-attr", "-z", "--stdin", *_LINGUIST, stdin="\0".join(rels) + "\0") if (code / ".git").exists() else None
+    fields = (out or "").split("\0")
+    found: dict[str, dict[str, str]] = {}
+    for i in range(0, len(fields) - 2, 3):
+        path, attr, value = fields[i:i + 3]
+        if value != "unspecified":
+            found.setdefault(path, {})[attr] = value
+    return found
+
+
+def module_exclusion(rel: str, head: str, attrs: dict[str, str], globs: list[str]) -> str | None:
+    """Why `rel` (code-root-relative) is outside the code side of the bound -- `setting <glob>`, `test`, `vendored`, `generated` -- or None. `head` = its first lines."""
+    if (g := _setting_hit(rel, globs)) is not None:
+        return f"setting {g}"
+    *dirs, name = rel.split("/")
+    if set(dirs) & TEST_DIRS or TEST_FILE.match(name):
+        return "test"
+    for attr, why in zip(_LINGUIST, ("vendored", "generated")):
+        value = attrs.get(attr)
+        if value is not None:
+            if value in ("set", "true"):
+                return why
+            return None  # explicitly counted: overrides the name and header rules
+    if set(dirs) & VENDOR_DIRS:
+        return "vendored"
+    if GENERATED_MARK.search(head):
+        return "generated"
+    return None
+
+
+@dataclass(frozen=True)
+class CodeFile:
+    rel: str  # code-root-relative posix
+    chars: int  # characters, line endings normalised to \n
+    excluded: str | None  # module_exclusion reason; None = counted
+
+
+def module_code(code: Path, docs: Path) -> list[CodeFile]:
+    """Every text file of the code root (project_files: tracked + untracked-not-ignored, name rules), with its size and exclusion. A file that is not UTF-8 or holds a NUL is binary: skipped."""
+    files: list[tuple[str, str]] = []
+    for p in project_files(code):
+        try:
+            text = p.read_bytes().decode("utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        if "\0" in text:
+            continue
+        files.append((p.relative_to(code).as_posix(), text.replace("\r\n", "\n")))
+    attrs = _attributes(code, [rel for rel, _ in files])
+    globs = module_excludes(docs)
+    return [CodeFile(rel, len(text), module_exclusion(rel, "\n".join(text.split("\n", GENERATED_HEAD)[:GENERATED_HEAD]), attrs.get(rel, {}), globs))
+            for rel, text in files]
+
+
+def module_chars(m: Module, files: list[CodeFile]) -> int:
+    """Characters of the counted files `m` covers: the code side of the module-size bound."""
+    return sum(f.chars for f in files if f.excluded is None and m.covers(f.rel))
 
 
 # --- code root (S3) and notes key (S5b): which checkout a source file belongs to, and the key its notes sit under -----------------
