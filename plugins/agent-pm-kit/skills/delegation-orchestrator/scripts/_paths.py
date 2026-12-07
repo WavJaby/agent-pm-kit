@@ -131,21 +131,42 @@ def codex_on():
 CREATE_NO_WINDOW = 0x08000000  # Windows: a node child of a console-less sampler would open a window
 
 
+# Time bounds of the repo's test runners (selftest.py, test_migrate.py, tools/ci_local.py) = slowest time measured alone x this.
+# Loaded / alone measured 2026-12-08 (20 cpus; load = other builds at --jobs 20): whole selftest -j 1 5.6x, one leg 10.8x (185 s / 17 s).
+# 15 = that worst ratio with headroom: a false timeout costs a CI rerun, a late one only minutes.
+TEST_LOAD_FACTOR = 15
+
+
 def kill_tree(p):
-    """Kills p and its live descendants. Windows: taskkill /T walks parent pids, so an orphan whose parent is gone is out of reach. POSIX: the group (start_new_session)."""
+    """Kills p and its live descendants; a parent-pid walk on both OS, so an orphan whose parent is gone is out of reach. Windows: taskkill /T.
+    POSIX: p's group (start_new_session) + the group of every descendant: a child that is itself a run_no_pipes caller starts its own children in new groups."""
     try:
         if os.name == "nt":
             subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                            creationflags=CREATE_NO_WINDOW, timeout=20)
         else:
-            os.killpg(p.pid, signal.SIGKILL)
+            for group in _groups(p.pid):  # listed before the first kill: a dead parent's children are re-parented
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(group, signal.SIGKILL)
     except (OSError, subprocess.TimeoutExpired):
         pass  # already gone, or taskkill failed: p.kill() below still ends the direct child
     p.kill()  # no-op once exited
     p.wait()
 
 
-def run_no_pipes(argv, timeout, stdin_data=None, **kw):
+def _groups(root):
+    """POSIX -> process groups of root and its descendants, never the caller's own."""
+    rows = subprocess.run(["ps", "-A", "-o", "pid=", "-o", "ppid=", "-o", "pgid="], capture_output=True, text=True, timeout=20).stdout.split()
+    table = [tuple(map(int, rows[i:i + 3])) for i in range(0, len(rows) - 2, 3)]
+    family = {root}
+    while True:
+        more = {pid for pid, ppid, _ in table if ppid in family} - family
+        if not more:
+            return ({root} | {group for pid, _, group in table if pid in family}) - {os.getpgrp()}
+        family |= more
+
+
+def run_no_pipes(argv, timeout, stdin_data=None, encoding="utf-8", **kw):
     """-> (rc, stdout text, stderr text); rc None when the timeout fired (tree killed, output so far kept). OSError when argv does not start.
     Output goes to temp files, never pipes: a grandchild that holds a pipe makes communicate() wait for it after the child is killed.
     stdin_data (bytes) is written then closed; the child exiting before it reads is not an error."""
@@ -163,12 +184,12 @@ def run_no_pipes(argv, timeout, stdin_data=None, **kw):
         except subprocess.TimeoutExpired:
             kill_tree(p)
             rc = None
-        return rc, _text(out), _text(err)
+        return rc, _text(out, encoding), _text(err, encoding)
 
 
-def _text(f):
+def _text(f, encoding):
     f.seek(0)
-    return f.read().decode("utf-8", "replace")
+    return f.read().decode(encoding, "replace")
 
 
 def account_mjs(command, home=None):

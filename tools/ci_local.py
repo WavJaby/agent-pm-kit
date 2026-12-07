@@ -4,6 +4,7 @@
 Steps run in parallel (-j, default cpu count); per-step wall times -> <logdir>/times.txt, total in the verdict line.
 
 Single source of steps = `.github/workflows/ci.yml`, no second list: every `run:` of jobs `test` and `version`, workflow + job `env` applied, each through bash from the repo root (Git Bash on Windows, never WSL's bash.exe). Job `validate` runs only when `claude` is on PATH (its `npm install -g` setup step is skipped, claude is already installed), else one `skipped: validate (no claude)` line. `uses:` steps and `matrix`/`runs-on` are ignored: the local interpreter and OS are the one matrix cell.
+A step past STEP_TIMEOUT_S is killed with its process tree: its FAIL line ends `(timeout after N s)`. Steps run with PYTHONUNBUFFERED, so a log shows how far a killed step got.
 Each step's combined output goes to `.tmp/<task>/ci/<nn>.log` (numbers = position among all steps, stable under --only; old logs cleared first). stdout: one `FAIL <nn> <cmd head> -> <log>` per failing step, then `ci: <pass>/<total> pass`; exit 1 on any failure.
 The YAML subset ci.yml uses is parsed by hand (stdlib only): a `run:` that is a block scalar, empty, unclosed-quoted or holds `${{ }}` is an error (exit 2), never a silent skip.
 Reads: .github/workflows/ci.yml
@@ -17,6 +18,11 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), 
 WORKFLOW = os.path.join(ROOT, ".github", "workflows", "ci.yml")
 JOBS = ("test", "version")
 OPTIONAL_JOB = "validate"
+sys.path.insert(0, os.path.join(ROOT, "plugins", "agent-pm-kit", "skills", "delegation-orchestrator", "scripts"))
+from _paths import TEST_LOAD_FACTOR, kill_tree  # noqa: E402
+
+STEP_ALONE_S = 132  # slowest step with `-j 1` (2026-12-08, Windows 11, 20 cpus): project-docs selftest.py, 131.6 s
+STEP_TIMEOUT_S = STEP_ALONE_S * TEST_LOAD_FACTOR  # ends a hang; no performance gate
 SETUP_PREFIX = "npm install -g"  # validate's installer step: skipped, claude is already on PATH
 
 
@@ -152,8 +158,8 @@ def ensure_exclude(root):
             f.write(("" if old.endswith("\n") or not old else "\n") + "/.tmp/\n")
 
 
-def run_steps(steps, notes, root, task, only=None, jobs=1):
-    """Run the plan; print verdict lines; -> exit code."""
+def run_steps(steps, notes, root, task, only=None, jobs=1, timeout=STEP_TIMEOUT_S):
+    """Run the plan; print verdict lines; -> exit code. rc None = the step ran past `timeout` seconds."""
     bash = bash_exe()
     if not bash:
         print("ci: no bash found (Git Bash on Windows)")
@@ -170,8 +176,16 @@ def run_steps(steps, notes, root, task, only=None, jobs=1):
         log = os.path.join(logdir, f"{nn:02d}.log")
         t0 = time.monotonic()
         with open(log, "wb") as f:
-            rc = subprocess.run([bash, "-c", cmd], cwd=root, env={**os.environ, **env}, stdin=subprocess.DEVNULL,
-                                stdout=f, stderr=subprocess.STDOUT).returncode
+            p = subprocess.Popen([bash, "-c", cmd], cwd=root, env={**os.environ, "PYTHONUNBUFFERED": "1", **env}, stdin=subprocess.DEVNULL,
+                                 stdout=f, stderr=subprocess.STDOUT, start_new_session=os.name != "nt")
+            try:
+                rc = p.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                kill_tree(p)
+                rc = None
+        if rc is None:
+            with open(log, "a", encoding="utf-8") as f:
+                f.write(f"\nci: timeout after {timeout:g} s, killed: {cmd}\n")
         return rc, time.monotonic() - t0
 
     t_all = time.monotonic()
@@ -180,11 +194,12 @@ def run_steps(steps, notes, root, task, only=None, jobs=1):
     wall = time.monotonic() - t_all
     with open(os.path.join(logdir, "times.txt"), "w", encoding="utf-8") as f:
         for st, (rc, dt) in zip(chosen, res):
-            f.write(f"{st[0]:02d} {dt:7.1f}s rc={rc} {st[2][:100]}\n")
+            f.write(f"{st[0]:02d} {dt:7.1f}s rc={'timeout' if rc is None else rc} {st[2][:100]}\n")
     ok = 0
     for st, (rc, _) in zip(chosen, res):
-        if rc:
-            print(f"FAIL {st[0]:02d} {st[2][:70]} -> {os.path.relpath(os.path.join(logdir, f'{st[0]:02d}.log'), root)}")
+        if rc != 0:
+            why = f" (timeout after {timeout:g} s)" if rc is None else ""
+            print(f"FAIL {st[0]:02d} {st[2][:70]} -> {os.path.relpath(os.path.join(logdir, f'{st[0]:02d}.log'), root)}{why}")
         else:
             ok += 1
     for n in notes:
@@ -263,6 +278,18 @@ def selftest():
             rc = run_steps(steps, notes, t, "st", only="JOBVAR")
         assert rc == 0  # filter keeps numbering, only matching steps run
         assert sorted(os.listdir(os.path.join(t, ".tmp", "st", "ci"))) == ["03.log", "times.txt"]
+    with tempfile.TemporaryDirectory() as t:  # a hung step: bash -> python that never ends, beating into a file
+        with open(os.path.join(t, "beat.py"), "w", encoding="utf-8") as f:
+            f.write("import time\nwhile True:\n    open('beat', 'a').write('x')\n    time.sleep(0.1)\n")
+        bound = 10  # long enough for bash + python to start on a loaded host
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            rc = run_steps([(1, "test", '"$PY" beat.py; true', {"PY": sys.executable})], [], t, "st", timeout=bound)
+        assert rc == 1 and f"(timeout after {bound} s)" in out.getvalue(), out.getvalue()
+        beat = os.path.join(t, "beat")
+        size = os.path.getsize(beat)
+        time.sleep(1)
+        assert size and os.path.getsize(beat) == size, "the hung step's grandchild outlived the timeout"
+        assert "killed: " in open(os.path.join(t, ".tmp", "st", "ci", "01.log"), encoding="utf-8").read()
     assert plan(open(WORKFLOW, encoding="utf-8").read(), have_claude=False)[0], "real ci.yml yields no steps"
     print("selftest: ok")
     return 0
