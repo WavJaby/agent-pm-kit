@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Reads the CHANGELOG.md shipped in the plugin root for the update notice. Sections: `## [X.Y.Z] - date`; the bullets under `### Action needed` are the items (`None.` or no bullet: none).
-// tools/version_check.py enforces the headings, the three fixed subsections and that this file is the root CHANGELOG.md copy.
+// tools/version_check.py enforces the headings and the three fixed subsections; this is the only CHANGELOG (the release body and README read it too).
 
 const HEAD = /^## \[(\d+(?:\.\d+)*)\]/;
 

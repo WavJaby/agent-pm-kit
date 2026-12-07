@@ -1,9 +1,10 @@
 #!/usr/bin/env python
-"""Fails when the plugin changed without a version bump, or CHANGELOG.md lacks its section.
+"""Fails when the plugin version breaks the release policy, or the changelog lacks its section.
 
-Base = --base REV, else the nearest tag reachable from HEAD. The range base..HEAD is judged, whichever push or PR brought it in. No tag -> pass: nothing is released, so no installed copy can miss the change. A commit base (the parent) is not used: the manifest stayed 0.1.0 across every plugin commit, so it would demand a bump on each one. A base without plugin.json -> pass. CI checks out with fetch-depth 0 so the tags exist.
-CHANGELOG.md: plugin.json's version needs a section with the fixed subsections; plugins/agent-pm-kit/CHANGELOG.md must be its byte-identical copy (an installed plugin holds only its own tree, so the hook reads the copy). --notes TAG prints that section (the release body) and fails when plugin.json says another version.
-Reads: git tags, git diff and git show of plugins/agent-pm-kit and its .claude-plugin/plugin.json; CHANGELOG.md and its plugin copy
+Policy: the plugin version changes only at a release; the release commit is tagged vX.Y.Z. Commits between releases keep the version (their notes go under `## [Unreleased]`), so they pass; dev installs follow content keys (migration registry, rules_sha), not the version.
+Base = --base REV, else the nearest tag reachable from HEAD; no tag or no plugin.json there -> pass. HEAD's version must not be below the base's (downgrade: FAIL); equal -> pass (between releases). Higher = a release: pass while its commit is HEAD or no plugin file changed after it (the tag follows CI); FAIL once plugin files changed after the release commit and vX.Y.Z does not exist (a release without its tag). CI checks out with fetch-depth 0 so the tags exist.
+plugins/agent-pm-kit/CHANGELOG.md (the only changelog): plugin.json's version needs a section with the fixed subsections. --notes TAG prints that section (the release body) and fails when plugin.json says another version.
+Reads: git tags, git log, git diff and git show of plugins/agent-pm-kit and its .claude-plugin/plugin.json; the changelog
 Default: read-only
 """
 import argparse, json, os, re, subprocess, sys, tempfile
@@ -11,8 +12,7 @@ import argparse, json, os, re, subprocess, sys, tempfile
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 PLUGIN = "plugins/agent-pm-kit"
 MANIFEST = PLUGIN + "/.claude-plugin/plugin.json"
-CHANGELOG = "CHANGELOG.md"  # authored at the repo root
-PLUGIN_CHANGELOG = PLUGIN + "/CHANGELOG.md"  # exact copy: the hook reads it from the installed plugin, which holds only its own tree
+CHANGELOG = PLUGIN + "/CHANGELOG.md"  # the one changelog: the plugin hook reads it from the installed tree, README and the release body link it
 SUBSECTIONS = ("### Added", "### Fixed", "### Action needed")  # every version section carries all three
 
 
@@ -30,22 +30,33 @@ def version_at(repo, rev):
     return json.loads(r.stdout).get("version") if r.returncode == 0 else None
 
 
+def vtuple(v):
+    return tuple(int(n) for n in re.findall(r"\d+", v))
+
+
 def check(repo, base=None):
     """(ok, verdict line). base: a revision; default the nearest tag."""
     if base is None:
         base = nearest_tag(repo)
         if base is None:
-            return True, "pass: no release tag yet, nothing installed to update"
+            return True, "pass: no release tag yet, nothing released"
     old = version_at(repo, base)
     if old is None:
         return True, f"pass: {MANIFEST} absent at {base}"
-    changed = git(repo, "diff", "--name-only", base, "HEAD", "--", PLUGIN).stdout.split()
-    if not changed:
-        return True, f"pass: nothing under {PLUGIN} changed since {base}"
     new = version_at(repo, "HEAD")
-    if new != old:
-        return True, f"pass: {len(changed)} file(s) changed since {base}, version {old} -> {new}"
-    return False, f"FAIL: {len(changed)} file(s) under {PLUGIN} changed since {base}, {MANIFEST} still says {old}: bump the version"
+    if new is None:
+        return False, f"FAIL: {MANIFEST} absent at HEAD"
+    if vtuple(new) < vtuple(old):
+        return False, f"FAIL: version {new} is below {old} of {base}: the version only moves up, at a release"
+    if new == old:
+        return True, f"pass: version {old} as at {base}: between releases, changes stay under [Unreleased]"
+    if git(repo, "rev-parse", "-q", "--verify", f"refs/tags/v{new}", check=False).returncode == 0:
+        return True, f"pass: release {new} is tagged"
+    release = git(repo, "log", "-1", "--format=%H", f"-S\"{new}\"", "HEAD", "--", MANIFEST).stdout.strip() or "HEAD"
+    later = git(repo, "diff", "--name-only", release, "HEAD", "--", PLUGIN).stdout.split()
+    if later:
+        return False, f"FAIL: version {new} was set at {release[:7]} but v{new} does not exist and {len(later)} plugin file(s) changed after it: tag the release commit (git tag v{new} {release[:7]})"
+    return True, f"pass: release commit {new} awaits its tag v{new} (after CI)"
 
 
 def read_bytes(repo, rel):
@@ -77,7 +88,7 @@ def section(text, version):
 
 
 def changelog(repo):
-    """(ok, verdict): plugin.json's version has a section with every SUBSECTIONS heading; the plugin's copy is byte-identical."""
+    """(ok, verdict): plugin.json's version has a section with every SUBSECTIONS heading."""
     version = manifest_version(repo)
     text = read_bytes(repo, CHANGELOG)
     if text is None:
@@ -88,9 +99,7 @@ def changelog(repo):
     missing = [h for h in SUBSECTIONS if h not in body]
     if missing:
         return False, f"FAIL: `## [{version}]` in {CHANGELOG} lacks {', '.join(missing)}"
-    if read_bytes(repo, PLUGIN_CHANGELOG) != text:
-        return False, f"FAIL: {PLUGIN_CHANGELOG} is not a copy of {CHANGELOG}: cp {CHANGELOG} {PLUGIN_CHANGELOG}"
-    return True, f"pass: {CHANGELOG} has section {version}; {PLUGIN_CHANGELOG} is an exact copy"
+    return True, f"pass: {CHANGELOG} has section {version}"
 
 
 def notes(repo, tag):
@@ -146,23 +155,35 @@ def selftest():
         r = fresh("no-bump")
         commit(r, {**manifest("0.1.0"), PLUGIN + "/x.md": "a\n"}, "release", tag="v0.1.0")
         commit(r, {PLUGIN + "/x.md": "b\n"}, "content, same version")
-        case("changed since tag, version same: fails", False, r)
+        case("between releases, version same: passes", True, r)
 
-        r = fresh("bumped")
+        r = fresh("release-awaits-tag")
         commit(r, {**manifest("0.1.0"), PLUGIN + "/x.md": "a\n"}, "release", tag="v0.1.0")
-        commit(r, {**manifest("0.1.1"), PLUGIN + "/x.md": "b\n"}, "content + bump")
-        case("changed since tag, version bumped: passes", True, r)
+        commit(r, {**manifest("0.1.1"), PLUGIN + "/x.md": "b\n"}, "release commit")
+        case("release commit at HEAD, tag still to come: passes", True, r)
 
-        r = fresh("outside")
+        r = fresh("release-tagged")
         commit(r, {**manifest("0.1.0"), PLUGIN + "/x.md": "a\n"}, "release", tag="v0.1.0")
+        commit(r, {**manifest("0.1.1"), PLUGIN + "/x.md": "b\n"}, "release commit", tag="v0.1.1")
+        commit(r, {PLUGIN + "/x.md": "c\n"}, "content after the tag")
+        case("release tagged, content after it: passes", True, r)
+
+        r = fresh("release-untagged")
+        commit(r, {**manifest("0.1.0"), PLUGIN + "/x.md": "a\n"}, "release", tag="v0.1.0")
+        commit(r, {**manifest("0.1.1"), PLUGIN + "/x.md": "b\n"}, "release commit")
+        commit(r, {PLUGIN + "/x.md": "c\n"}, "content after the untagged release")
+        case("bump without tag, content after it: fails", False, r)
+
+        r = fresh("release-untagged-outside")
+        commit(r, {**manifest("0.1.0"), PLUGIN + "/x.md": "a\n"}, "release", tag="v0.1.0")
+        commit(r, {**manifest("0.1.1"), PLUGIN + "/x.md": "b\n"}, "release commit")
         commit(r, {"README.md": "outside the plugin\n"}, "repo root only")
-        case("nothing under the plugin changed: passes", True, r)
+        case("bump without tag, only files outside the plugin after it: passes", True, r)
 
-        r = fresh("tag-not-parent")  # parent C2 changed content with a bump; the tag still judges C3 against 0.1.0
-        commit(r, {**manifest("0.1.0"), PLUGIN + "/x.md": "a\n"}, "release", tag="v0.1.0")
-        commit(r, {**manifest("0.1.1"), PLUGIN + "/x.md": "b\n"}, "bump")
-        commit(r, {PLUGIN + "/x.md": "c\n"}, "content after the bump")
-        case("base is the tag, not the parent: passes", True, r)
+        r = fresh("downgrade")
+        commit(r, {**manifest("0.1.1"), PLUGIN + "/x.md": "a\n"}, "release", tag="v0.1.1")
+        commit(r, {**manifest("0.1.0")}, "version back")
+        case("version below the tag's: fails", False, r)
 
         r = fresh("no-manifest-at-tag")
         commit(r, {PLUGIN + "/x.md": "a\n"}, "before the manifest", tag="v0.1.0")
@@ -185,14 +206,12 @@ def selftest():
 
         good = "# Changelog\n\n## [0.1.0] - 2026-12-01\n\n### Added\n- a\n\n### Fixed\nNone.\n\n### Action needed\nNone.\n"
         man = {MANIFEST: json.dumps({"name": "agent-pm-kit", "version": "0.1.0"}) + "\n"}
-        ok_files = {**man, CHANGELOG: good, PLUGIN_CHANGELOG: good}
+        ok_files = {**man, CHANGELOG: good}
         no_action = good.replace("### Action needed\nNone.\n", "")
-        expect("changelog: section and plugin copy present: passes", True, *changelog(tree("cl-ok", ok_files)))
-        expect("changelog: no section for the manifest version: fails", False, *changelog(tree("cl-other", {**man, CHANGELOG: good.replace("0.1.0", "0.0.9"), PLUGIN_CHANGELOG: good.replace("0.1.0", "0.0.9")})))
-        expect("changelog: section lacks ### Action needed: fails", False, *changelog(tree("cl-no-action", {**man, CHANGELOG: no_action, PLUGIN_CHANGELOG: no_action})))
-        expect("changelog: plugin copy differs: fails", False, *changelog(tree("cl-copy", {**man, CHANGELOG: good, PLUGIN_CHANGELOG: good + "x\n"})))
-        expect("changelog: no plugin copy: fails", False, *changelog(tree("cl-no-copy", {**man, CHANGELOG: good})))
-        expect("changelog: no CHANGELOG.md: fails", False, *changelog(tree("cl-none", man)))
+        expect("changelog: section present: passes", True, *changelog(tree("cl-ok", ok_files)))
+        expect("changelog: no section for the manifest version: fails", False, *changelog(tree("cl-other", {**man, CHANGELOG: good.replace("0.1.0", "0.0.9")})))
+        expect("changelog: section lacks ### Action needed: fails", False, *changelog(tree("cl-no-action", {**man, CHANGELOG: no_action})))
+        expect("changelog: no changelog file: fails", False, *changelog(tree("cl-none", man)))
         ok, body = notes(tree("notes-ok", ok_files), "v0.1.0")
         expect("notes: prints the section body of the tag's version", True, ok and body == "### Added\n- a\n\n### Fixed\nNone.\n\n### Action needed\nNone.\n", body)
         expect("notes: tag names another version than plugin.json: fails", False, *notes(tree("notes-tag", ok_files), "v0.1.1"))

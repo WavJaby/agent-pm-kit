@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// SessionStart hook (startup, resume, clear, compact): names the closing-message language (userConfig reply_language) once; lang-check.mjs guards every Stop. Unset -> no output at all (lib/options.mjs).
+// SessionStart hook (startup, resume, clear, compact): names the closing-message language (userConfig reply_language) once; lang-check.mjs guards every Stop for zh* only (any other language: this note, no check). Unset -> no output at all (lib/options.mjs).
 // PM only: workers and print-mode scripts get nothing. The workers-stay-English sentence only while rule module `language` is on (lib/modules.mjs). Was per prompt: the same line every turn cost context and the Stop check already enforces it.
 import { PM, addContext, readPayload, replyIsRead, role, sticky } from "./sticky.mjs";
 import { hookError } from "../lib/hook-errors.mjs";

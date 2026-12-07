@@ -16,7 +16,7 @@ SUMMARY = "Platform memory (every <config>/projects/*/memory/*.md) is classified
 WHILE_PENDING = "facts saved in Claude Code auto-memory load only on that platform, for that project and config dir; the personal index does not list them."
 OPTIONS = (
     "a) migrate now: the PM classifies every listed entry, shows the table, writes on a yes",
-    "b) later: nothing now; asked again at the next plugin version",
+    "b) later: nothing now; not offered again automatically (setup step 2 lists it)",
 )
 
 
