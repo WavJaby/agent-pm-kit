@@ -20,7 +20,7 @@
 import { appendFileSync, existsSync, readFileSync, realpathSync, renameSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { addContext } from "../../../hooks/sticky.mjs";
+import { PM, WORKER, addContext, role, sticky } from "../../../hooks/sticky.mjs";
 import { hookError } from "../../../lib/hook-errors.mjs";
 import { canonPath, docsPaths, indexKey, notesProject, projectRoot, SOURCE_SUFFIXES } from "../../../lib/paths.mjs";
 
@@ -147,7 +147,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
       const ev = JSON.parse(raw);
       const file = ev?.tool_input?.file_path;
       const text = file ? hiddenContext([file], ev.hook_event_name, ev.cwd, ev.session_id, ev.tool_name, ev.transcript_path) : "";
-      if (text) addContext(ev.hook_event_name, text);
+      if (text) addContext(ev.hook_event_name, sticky("notes-context", role(ev) === PM ? PM : WORKER, text));
     } catch (e) {
       hookError("notes-context", e); // silent to the turn, logged
     }

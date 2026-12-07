@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// One project key (lib/paths.mjs): projectRoot = nearest docs/.agent inside the nearest git repo, else that repo; with no repo, nearest docs/.agent, else nearest pyproject.toml. migrationProject = projectRoot, cwd when none.
+// One project key (lib/paths.mjs): projectRoot = nearest docs/.agent inside the nearest git repo, else that repo; with no repo, nearest docs/.agent, else nearest pyproject.toml.
 // The private corpus (docs/.agent, its own .git) never counts as a root, nor does anything at or below it.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -7,7 +7,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { migrationProject } from "../lib/migrations.mjs";
 import * as paths from "../lib/paths.mjs";
 
 // Fixture tree in a fresh temp dir, removed after fn. p(...rel): absolute path; mk(rel): dir; touch(rel): empty file, parents made.
@@ -27,7 +26,6 @@ test("monorepo: docs/.agent at the repo root beats a pyproject.toml below it, fr
   mk("packages/app/src");
   for (const cwd of [p("packages/app/src"), p("packages/app")]) {
     assert.equal(paths.projectRoot(cwd), p(), cwd);
-    assert.equal(migrationProject(cwd), p(), cwd);
   }
 }));
 
@@ -38,7 +36,6 @@ test("nested repo: a docs/.agent above it is not this repo's corpus; the nested 
   mk("repo/sub/.git");
   mk("repo/sub/src");
   assert.equal(paths.projectRoot(p("repo/sub/src")), p("repo/sub"));
-  assert.equal(migrationProject(p("repo/sub/src")), p("repo/sub"));
   assert.equal(paths.projectRoot(p("repo/docs/.agent/plan")), p("repo")); // no .git above the corpus owner: its corpus, unbounded
 }));
 
@@ -48,24 +45,21 @@ test("no .git anywhere: docs/.agent beats a nearer pyproject.toml", () => tree((
   touch("pkg/pyproject.toml");
   mk("pkg/src");
   assert.equal(paths.projectRoot(p("pkg/src")), p());
-  assert.equal(migrationProject(p("pkg/src")), p());
 }));
 
 // Tier order: .git beats a nearer pyproject.toml, so a monorepo without a corpus has one key: the repo root.
-test("tier order: .git beats a nearer pyproject.toml; migrationProject is the same root", () => tree(({ p, mk, touch }) => {
+test("tier order: .git beats a nearer pyproject.toml", () => tree(({ p, mk, touch }) => {
   mk(".git");
   touch("packages/app/pyproject.toml");
   mk("packages/app/src");
   assert.equal(paths.projectRoot(p("packages/app/src")), p());
-  assert.equal(migrationProject(p("packages/app/src")), p());
 }));
 
-// Non-git project: its own dir from any subdir; the migration key is that dir too (it was the session's cwd).
-test("non-git pyproject: projectRoot and migrationProject are its dir, from a subdir", () => tree(({ p, mk, touch }) => {
+// Non-git project: its own dir from any subdir.
+test("non-git pyproject: projectRoot is its dir, from a subdir", () => tree(({ p, mk, touch }) => {
   touch("app/pyproject.toml");
   mk("app/sub");
   assert.equal(paths.projectRoot(p("app/sub")), p("app"));
-  assert.equal(migrationProject(p("app/sub")), p("app"));
 }));
 
 // A linked worktree's .git is a file; it marks that worktree's root.
@@ -73,18 +67,16 @@ test("git worktree: a .git file marks its root", () => tree(({ p, mk, touch }) =
   touch("wt/.git");
   mk("wt/src");
   assert.equal(paths.projectRoot(p("wt/src")), p("wt"));
-  assert.equal(migrationProject(p("wt/src")), p("wt"));
 }));
 
-// No marker above cwd: projectRoot null, migration key = cwd. Assumes no marker above the temp dir (the other fixtures assume the same).
-test("no marker above cwd: projectRoot null, migrationProject = cwd", () => tree(({ p, mk }) => {
+// No marker above cwd: projectRoot null. Assumes no marker above the temp dir (the other fixtures assume the same).
+test("no marker above cwd: projectRoot null", () => tree(({ p, mk }) => {
   mk("a/b/c");
   assert.equal(paths.projectRoot(p("a/b/c")), null);
-  assert.equal(migrationProject(p("a/b/c")), p("a/b/c"));
 }));
 
 // cwd inside docs/.agent (its own .git; a papers repo with its own .git and pyproject.toml): the repo root from every corpus dir.
-test("cwd inside docs/.agent: the repo root for both keys; markers inside the corpus never root", () => tree(({ p, mk, touch }) => {
+test("cwd inside docs/.agent: the repo root; markers inside the corpus never root", () => tree(({ p, mk, touch }) => {
   mk(".git");
   mk("docs/.agent/.git");
   mk("docs/.agent/plan");
@@ -92,7 +84,6 @@ test("cwd inside docs/.agent: the repo root for both keys; markers inside the co
   mk("docs/.agent/papers/x/.git");
   for (const cwd of [p("docs/.agent"), p("docs/.agent/plan"), p("docs/.agent/papers/x")]) {
     assert.equal(paths.projectRoot(cwd), p(), cwd);
-    assert.equal(migrationProject(cwd), p(), cwd);
   }
 }));
 

@@ -5,7 +5,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { actionSince, cmpVersion } from "../lib/changelog.mjs";
-import { CHILD_WAIT_MS, PLUGIN, joinMigrate, startPayload, withHome } from "./harness.mjs";
+import { deliverNotice, registryKey } from "../lib/migrations.mjs";
+import { CHILD_WAIT_MS, PLUGIN, currentRecord, joinMigrate, startPayload, withHome } from "./harness.mjs";
 
 const FIXTURE = `# Changelog
 
@@ -43,9 +44,10 @@ None.
 const NO_ACTION_0_1_5 = FIXTURE.replace("- Create an empty docs/.project-docs to keep the drift checks.", "None.");
 
 /** Copy of the plugin tree at `version` with `changelog` as its CHANGELOG.md (null: none). The hook reads the root it runs from. */
-function fakePlugin(home, name, version, changelog) {
+function fakePlugin(home, name, version, changelog, source = PLUGIN) {
   const root = path.join(home, name);
-  fs.cpSync(PLUGIN, root, { recursive: true });
+  // no __pycache__: Python tests running in parallel rewrite it mid-copy (ENOENT)
+  fs.cpSync(source, root, { recursive: true, filter: (s) => path.basename(s) !== "__pycache__" });
   const manifest = JSON.parse(fs.readFileSync(path.join(root, ".claude-plugin", "plugin.json"), "utf8"));
   fs.writeFileSync(path.join(root, ".claude-plugin", "plugin.json"), JSON.stringify({ ...manifest, version }) + "\n");
   fs.rmSync(path.join(root, "CHANGELOG.md"), { force: true });
@@ -53,6 +55,7 @@ function fakePlugin(home, name, version, changelog) {
   return path.join(root, "hooks", "bootstrap.mjs");
 }
 
+const rootOf = (hookFile) => path.dirname(path.dirname(hookFile));
 /** additionalContext of one hook run's stdout; "" when silent. */
 const context = (out) => (out ? JSON.parse(out).hookSpecificOutput.additionalContext : "");
 const recordOf = (state) => fs.readFileSync(path.join(state, "plugin-version"), "utf8").trim();
@@ -90,7 +93,7 @@ test("update notice: upgrade relays the skipped versions' items to the PM once, 
   const hookFile = fakePlugin(home, "plugin", "0.1.5", FIXTURE);
   const r = run(hookFile, [], { input: startPayload(home) });
   assert.equal(r.rc, 0, r.err);
-  joinMigrate(state, home, "0.1.5");
+  joinMigrate(state, home, rootOf(hookFile));
   const text = context(r.out);
   assert.ok(text.startsWith(HEADER), text);
   assert.ok(text.includes("agent-pm-kit is now 0.1.5 (was 0.1.3). Action needed for the Manager:"), text);
@@ -106,7 +109,7 @@ test("update notice: first install records the version and says nothing about ac
   const hookFile = fakePlugin(home, "plugin", "0.1.5", FIXTURE);
   const r = run(hookFile, [], { input: startPayload(home) });
   assert.equal(r.rc, 0, r.err);
-  joinMigrate(state, home, "0.1.5");
+  joinMigrate(state, home, rootOf(hookFile));
   assert.equal(context(r.out).includes("Action needed"), false, r.out);
   assert.equal(recordOf(state), "0.1.5");
 }));
@@ -116,7 +119,7 @@ test("update notice: an install from before the record (setup.json only) relays 
   const hookFile = fakePlugin(home, "plugin", "0.1.5", FIXTURE);
   const r = run(hookFile, [], { input: startPayload(home) });
   assert.equal(r.rc, 0, r.err);
-  joinMigrate(state, home, "0.1.5");
+  joinMigrate(state, home, rootOf(hookFile));
   const text = context(r.out);
   assert.ok(text.includes("agent-pm-kit is now 0.1.5 (was 0.1.4)."), text);
   assert.ok(text.includes("- 0.1.5: Create an empty docs/.project-docs"), text);
@@ -132,7 +135,7 @@ test("update notice: worker starts and script runs neither record the version no
   assert.equal(recordOf(state), "0.1.3");
   const pm = run(hookFile, [], { input: startPayload(home) });
   assert.equal(pm.rc, 0, pm.err);
-  joinMigrate(state, home, "0.1.5");
+  joinMigrate(state, home, rootOf(hookFile));
   assert.ok(context(pm.out).includes("- 0.1.5: Create an empty docs/.project-docs"), pm.out);
   assert.equal(recordOf(state), "0.1.5");
 }));
@@ -142,14 +145,14 @@ test("update notice: upgrade without action items, downgrade and a copy without 
   const noItems = fakePlugin(home, "no-items", "0.1.5", NO_ACTION_0_1_5);
   const r1 = run(noItems, [], { input: startPayload(home) });
   assert.equal(r1.rc, 0, r1.err);
-  joinMigrate(state, home, "0.1.5");
+  joinMigrate(state, home, rootOf(noItems));
   assert.equal(context(r1.out).includes("Action needed"), false, r1.out);
   assert.equal(recordOf(state), "0.1.5");
 
   const down = fakePlugin(home, "down", "0.1.4", FIXTURE);
   const r2 = run(down, [], { input: startPayload(home) });
   assert.equal(r2.rc, 0, r2.err);
-  joinMigrate(state, home, "0.1.4");
+  joinMigrate(state, home, rootOf(down));
   assert.equal(context(r2.out).includes("Action needed"), false, r2.out);
   assert.equal(recordOf(state), "0.1.4");
 
@@ -157,7 +160,7 @@ test("update notice: upgrade without action items, downgrade and a copy without 
   const noChangelog = fakePlugin(home, "no-changelog", "0.1.5", null);
   const r3 = run(noChangelog, [], { input: startPayload(home) });
   assert.equal(r3.rc, 0, r3.err);
-  joinMigrate(state, home, "0.1.5");
+  joinMigrate(state, home, rootOf(noChangelog));
   assert.equal(context(r3.out).includes("Action needed"), false, r3.out);
   assert.equal(recordOf(state), "0.1.5");
 }));
@@ -187,6 +190,7 @@ function migratingPlugin(home, name, version, sleepS = 0) {
   fs.renameSync(path.join(tools, "migrate.py"), path.join(tools, "migrate_real.py"));
   fs.writeFileSync(path.join(tools, "migrate.py"), RUNNER(home, sleepS));
   fs.writeFileSync(path.join(home, name, "migrations", "0.1.5_flag.py"), MIGRATION);
+  onlyFixtures(home, name);
   return hookFile;
 }
 const project = (home, name) => { const d = path.join(home, name); fs.mkdirSync(path.join(d, ".git"), { recursive: true }); return d; };
@@ -197,8 +201,11 @@ function awaitSpawns(home, n, sleepS = 0) {
   while (spawns(home).length < n && Date.now() < end) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
   return spawns(home);
 }
-/** The real runner, synchronous: what the detached one does in a session. */
-const record = (exec, home, name, dir) => exec("uv", ["run", "--no-project", "--quiet", path.join(home, name, "tools", "migrate_real.py"), "list", "--project", dir, "--record"]);
+/** The real runner, synchronous: what the detached one does in a session. dir null: a cwd without a project root. */
+const record = (exec, home, name, dir) => exec("uv", ["run", "--no-project", "--quiet", path.join(home, name, "tools", "migrate_real.py"), "list", "--record", registryKey(path.join(home, name)), ...(dir === null ? [] : ["--project", dir])]);
+const spawned = (home, name, dir) => `list --record ${registryKey(path.join(home, name))} --project ${dir}`;
+/** Drops the shipped migrations: a fixture then holds exactly what is pending. */
+const onlyFixtures = (home, name) => { for (const f of fs.readdirSync(path.join(home, name, "migrations"))) if (f.endsWith(".py") && !f.startsWith("0.1.5_flag")) fs.rmSync(path.join(home, name, "migrations", f)); };
 const prompt = (home, cwd, extra = {}) => ({ session_id: "0e69b4ff-1111-4222-8333-444455556666", transcript_path: path.join(home, "t.jsonl"), cwd, hook_event_name: "UserPromptSubmit", prompt: "hi", ...extra });
 const paceOf = (home, name) => path.join(home, name, "hooks", "pace.mjs");
 const recordFile = (state) => JSON.parse(fs.readFileSync(path.join(state, "migrations.json"), "utf8"));
@@ -209,15 +216,15 @@ test("migrations: bootstrap starts the runner detached when the record is stale,
   const r = run(hookFile, [], { input: startPayload(home, "startup", { cwd: a }) });
   assert.equal(r.rc, 0, r.err);
   assert.ok(!context(r.out).includes("migrations pending"), r.out); // nothing recorded yet: nothing to say
-  assert.deepEqual(awaitSpawns(home, 1), [`list --project ${a} --record`]);
+  assert.deepEqual(awaitSpawns(home, 1), [spawned(home, "plugin", a)]);
   assert.equal(record(exec, home, "plugin", a).rc, 0);
   run(hookFile, [], { input: startPayload(home, "resume", { cwd: a, agent_id: "worker-1" }) });
   run(hookFile, [], { input: startPayload(home, "resume", { cwd: a }) });
   assert.equal(spawns(home).length, 1); // record current: no spawn (worker start: none either)
-  assert.equal(recordFile(state).projects[a].checked, "0.1.5");
+  assert.match(recordFile(state).projects[a].checked, /^0\.1\.5\+[0-9a-f]{12}$/);
 }));
 
-test("migrations: a recorded notice reaches the PM once per project per version, at the next prompt or start", () => withHome(({ home, run, exec }) => {
+test("migrations: a recorded notice reaches the PM once per project per registry key, at the next prompt or start", () => withHome(({ home, run, exec }) => {
   const hookFile = migratingPlugin(home, "plugin", "0.1.5");
   const a = project(home, "a"), b = project(home, "b");
   assert.equal(record(exec, home, "plugin", a).rc, 0);
@@ -226,8 +233,9 @@ test("migrations: a recorded notice reaches the PM once per project per version,
   const r = run(paceOf(home, "plugin"), ["prompt"], { input: prompt(home, a) });
   assert.equal(r.rc, 0, r.err);
   const text = context(r.out);
-  assert.ok(text.startsWith(HEADER), text);
+  assert.ok(text.startsWith(HEADER.replace("hook:bootstrap", "hook:pace")), text); // labelled by the hook that delivers
   assert.ok(text.includes(`agent-pm-kit 0.1.5 has migrations pending for ${a}:`), text);
+  assert.ok(text.includes(` plan 0.1.5_flag --scope project --project "${a}"`), text);
   assert.ok(text.includes("- 0.1.5_flag (project): Create done.flag. Until it runs: fixture feature off. Preview: "), text);
   assert.ok(!text.includes("--all"), text); // one pending: no set form
   assert.equal(run(paceOf(home, "plugin"), ["prompt"], { input: prompt(home, a) }).out, ""); // second prompt: nothing
@@ -237,7 +245,7 @@ test("migrations: a recorded notice reaches the PM once per project per version,
   assert.equal(spawns(home).length, 0); // every start found a current record
   const bumped = migratingPlugin(home, "plugin2", "0.1.6");
   assert.ok(!context(run(bumped, [], { input: startPayload(home, "startup", { cwd: a }) }).out).includes("migrations pending")); // 0.1.5's record is not 0.1.6's
-  assert.deepEqual(awaitSpawns(home, 1), [`list --project ${a} --record`]); // re-checked at the new version
+  assert.deepEqual(awaitSpawns(home, 1), [spawned(home, "plugin2", a)]); // re-checked at the new version
   assert.equal(record(exec, home, "plugin2", a).rc, 0);
   assert.ok(context(run(paceOf(home, "plugin2"), ["prompt"], { input: prompt(home, a) }).out).includes("0.1.5_flag")); // asked again
 }));
@@ -260,7 +268,7 @@ test("migrations: a pending one with options -> the notice lists them for the Ma
   const a = project(home, "a");
   const entry = (id, extra = {}) => ({ id, scope: "project", summary: "S.", while_pending: "W.", ...extra });
   fs.mkdirSync(state, { recursive: true });
-  fs.writeFileSync(path.join(state, "migrations.json"), JSON.stringify({ projects: { [a]: { checked: "0.1.5", pending: [entry("0.1.4_plain"), entry("0.1.5_guided", { options: ["a) full now", "b) incremental", "c) later"] })] } } }));
+  fs.writeFileSync(path.join(state, "migrations.json"), JSON.stringify({ projects: { [a]: { checked: registryKey(path.join(home, "plugin")), pending: [entry("0.1.4_plain"), entry("0.1.5_guided", { options: ["a) full now", "b) incremental", "c) later"] })] } } }));
   const text = context(run(paceOf(home, "plugin"), ["prompt"], { input: prompt(home, a) }).out);
   assert.ok(text.includes("- 0.1.5_guided (project): S. Until it runs: W. Preview: "), text);
   assert.ok(text.includes(" Options, the Manager picks one (never pick for them): a) full now; b) incremental; c) later."), text);
@@ -272,7 +280,7 @@ test("migrations: bootstrap returns without waiting for the runner", () => withH
   const a = project(home, "a");
   const idleHook = migratingPlugin(home, "idle", "0.1.5");
   fs.mkdirSync(path.join(home, ".agent-pm-kit"), { recursive: true });
-  fs.writeFileSync(path.join(home, ".agent-pm-kit", "migrations.json"), JSON.stringify({ projects: { [a]: { checked: "0.1.5", pending: [] } } }));
+  fs.writeFileSync(path.join(home, ".agent-pm-kit", "migrations.json"), JSON.stringify(currentRecord(a, path.join(home, "idle"))));
   const idle = [];
   for (let i = 0; i < 5; i++) {
     const t = performance.now();
@@ -291,4 +299,97 @@ test("migrations: bootstrap returns without waiting for the runner", () => withH
   assert.equal(spawns(home).length, 0, "bootstrap returned after the runner finished");
   assert.ok(took < sleepS * 1000, `${took} ms >= runner sleep ${sleepS} s`);
   assert.equal(awaitSpawns(home, 1, sleepS).length, 1);
+}));
+
+test("migrations: a migration added without a version bump is re-checked and offered (F1)", () => withHome(({ home, run, exec }) => {
+  const hookFile = migratingPlugin(home, "plugin", "0.1.5");
+  const a = project(home, "a");
+  assert.equal(record(exec, home, "plugin", a).rc, 0);
+  assert.ok(context(run(hookFile, [], { input: startPayload(home, "startup", { cwd: a }) }).out).includes("0.1.5_flag"));
+  assert.equal(spawns(home).length, 0);
+  fs.writeFileSync(path.join(home, "plugin", "migrations", "0.1.6_second.py"), MIGRATION.replace('"0.1.5"', '"0.1.6"').replace(/done\.flag/g, "two.flag"));
+  run(hookFile, [], { input: startPayload(home, "resume", { cwd: a }) });
+  assert.deepEqual(awaitSpawns(home, 1), [spawned(home, "plugin", a)]);
+  assert.equal(record(exec, home, "plugin", a).rc, 0);
+  const text = context(run(hookFile, [], { input: startPayload(home, "resume", { cwd: a }) }).out);
+  assert.ok(text.includes("- 0.1.5_flag (project)") && text.includes("- 0.1.6_second (project)"), text);
+}));
+
+test("setup nudge: rules that change without a version bump nudge again (F1)", () => withHome(({ home, state, run, write }) => {
+  const hookFile = fakePlugin(home, "plugin", "0.1.5", FIXTURE);
+  write(".agent-pm-kit/migrations.json", currentRecord(home, rootOf(hookFile)));
+  const ctx = () => context(run(hookFile, [], { input: startPayload(home) }).out);
+  assert.ok(ctx().includes("setup has not run"));
+  assert.equal(ctx(), "");
+  fs.appendFileSync(path.join(rootOf(hookFile), "rules", "worker.md"), "one more rule\n");
+  assert.ok(ctx().includes("setup has not run"));
+  assert.equal(fs.readFileSync(path.join(state, "plugin-version"), "utf8").trim(), "0.1.5");
+}));
+
+test("bootstrap: a notice that throws costs only itself; the others are emitted and marked (F2)", () => withHome(({ home, state, run, write }) => {
+  write(".agent-pm-kit/plugin-version", "0.1.4\n");
+  const hookFile = fakePlugin(home, "plugin", "0.1.5", FIXTURE);
+  write(".agent-pm-kit/migrations.json", currentRecord(home, rootOf(hookFile)));
+  fs.rmSync(path.join(rootOf(hookFile), "rules", "modules.json")); // the setup nudge throws
+  const r = run(hookFile, [], { input: startPayload(home) });
+  assert.ok(context(r.out).includes("- 0.1.5: Create an empty docs/.project-docs"), r.out + r.err);
+  assert.equal(recordOf(state), "0.1.5");
+  const errors = fs.readFileSync(path.join(state, "hook-errors.log"), "utf8");
+  assert.ok(errors.includes('"hook":"bootstrap"') && errors.includes("modules.json"), errors);
+}));
+
+test("migrations: a notice counts as delivered only once marked, after the emit (F2)", () => withHome(({ home, state, exec }) => {
+  migratingPlugin(home, "plugin", "0.1.5");
+  const a = project(home, "a"), root = path.join(home, "plugin");
+  assert.equal(record(exec, home, "plugin", a).rc, 0);
+  const first = deliverNotice(state, root, a);
+  assert.ok(first.text.includes("0.1.5_flag"), first.text);
+  assert.equal(recordFile(state).projects[a].delivered, undefined);
+  assert.ok(deliverNotice(state, root, a) !== null); // not emitted yet: still owed
+  first.mark();
+  assert.equal(recordFile(state).projects[a].delivered, registryKey(root));
+  assert.equal(deliverNotice(state, root, a), null);
+}));
+
+test("migrations: global ones are offered once per host, and a cwd without a project root gets no project entry (F4)", () => withHome(({ home, state, run, exec }) => {
+  migratingPlugin(home, "plugin", "0.1.5");
+  fs.writeFileSync(path.join(home, "plugin", "migrations", "0.1.5_host.py"), MIGRATION.replace('SCOPE = "project"', 'SCOPE = "global"').replace(/done\.flag/g, "host.flag"));
+  const scratch = path.join(home, "scratch");
+  fs.mkdirSync(scratch);
+  const a = project(home, "a"), b = project(home, "b");
+  const say = (cwd) => context(run(paceOf(home, "plugin"), ["prompt"], { input: prompt(home, cwd) }).out);
+  assert.equal(record(exec, home, "plugin", null).rc, 0);
+  assert.deepEqual(Object.keys(recordFile(state)), ["global"]);
+  const text = say(scratch);
+  assert.ok(text.includes("has migrations pending for this host (global):"), text);
+  assert.ok(text.includes("- 0.1.5_host (global)") && !text.includes("0.1.5_flag"), text);
+  assert.ok(text.includes(" plan 0.1.5_host --scope global`"), text);
+  assert.equal(record(exec, home, "plugin", a).rc, 0); // re-records global: its delivered mark stays
+  const inA = say(a);
+  assert.ok(inA.includes(`pending for ${a}:`) && inA.includes("0.1.5_flag") && !inA.includes("0.1.5_host"), inA);
+  assert.equal(record(exec, home, "plugin", b).rc, 0);
+  assert.ok(!say(b).includes("0.1.5_host"));
+  assert.deepEqual(Object.keys(recordFile(state).projects).sort(), [a, b]);
+}));
+
+test("detached runner: a non-zero exit is one hook-errors row naming the tool, exit code and last output line (F3)", () => withHome(({ home, state, run }) => {
+  const hookFile = migratingPlugin(home, "plugin", "0.1.5");
+  fs.writeFileSync(path.join(home, "plugin", "tools", "migrate.py"), 'import sys\nprint("noise")\nsys.stderr.write("registry broken\\n")\nsys.exit(3)\n');
+  const r = run(hookFile, [], { input: startPayload(home, "startup", { cwd: project(home, "a") }) });
+  assert.equal(r.rc, 0, r.err);
+  const log = path.join(state, "hook-errors.log");
+  const end = Date.now() + CHILD_WAIT_MS; // the row is the completion marker
+  while (!fs.existsSync(log) && Date.now() < end) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+  const found = fs.readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  assert.deepEqual(found.map((x) => [x.hook, x.msg]), [["detach", "migrate.py exit 3: registry broken"]]);
+}));
+
+test("fakePlugin copies no __pycache__ (F7)", () => withHome(({ home }) => {
+  const source = path.join(home, "source");
+  for (const [rel, text] of [[".claude-plugin/plugin.json", "{}"], ["tools/__pycache__/x.pyc", "x"], ["tools/x.py", ""], ["hooks/bootstrap.mjs", ""]]) {
+    fs.mkdirSync(path.dirname(path.join(source, rel)), { recursive: true });
+    fs.writeFileSync(path.join(source, rel), text);
+  }
+  fakePlugin(home, "copy", "0.1.5", null, source);
+  assert.deepEqual(fs.readdirSync(path.join(home, "copy", "tools")), ["x.py"]);
 }));

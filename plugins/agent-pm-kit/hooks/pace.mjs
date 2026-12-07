@@ -56,9 +56,10 @@ if (isDirectRun(import.meta.url)) {
     } else if (replyIsRead() && r === PM) {
       const mode = process.argv[2];
       // a recorded migration notice rides the first prompt after the runner finished (lib/migrations.mjs); pace's own failure must not swallow it
-      const notice = mode === "prompt" ? safe(() => deliverNotice(stateRoot(), PLUGIN_ROOT, p.cwd), "") : "";
-      const text = [notice && sticky("bootstrap", PM, notice), await pace(p, mode).catch((e) => (hookError("pace", e), ""))].filter(Boolean).join("\n\n");
+      const notice = mode === "prompt" ? safe(() => deliverNotice(stateRoot(), PLUGIN_ROOT, p.cwd), null) : null;
+      const text = [notice && sticky("pace", PM, notice.text), await pace(p, mode).catch((e) => (hookError("pace", e), ""))].filter(Boolean).join("\n\n");
       if (text) addContext(mode === "prompt" ? "UserPromptSubmit" : "PostToolUse", text);
+      if (notice) safe(notice.mark); // marked only once emitted
     }
   } catch (e) {
     hookError("pace", e);

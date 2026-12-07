@@ -155,15 +155,42 @@ class Migrate(unittest.TestCase):
     def test_list_record_stores_pending_per_project_and_failure_writes_nothing(self):
         self.flag("0.1.0", "one")
         rec = os.path.join(self.home, ".agent-pm-kit", "migrations.json")
-        self.assertEqual(self.run_("list", "--project", self.a, "--record")[0], 0)
+        self.assertEqual(self.run_("list", "--project", self.a, "--record", "K1")[0], 0)
         with open(rec, encoding="utf-8") as f:
             got = json.load(f)["projects"][os.path.abspath(self.a)]
-        self.assertEqual(got["checked"], "0.3.0")
+        self.assertEqual(got["checked"], "K1")
         self.assertEqual([m["id"] for m in got["pending"]], ["0.1.0_one"])
         self.add("0.2.0_bad", "VERSION = 1\n")
-        self.assertEqual(self.run_("list", "--project", self.b, "--record")[0], 2)
+        self.assertEqual(self.run_("list", "--project", self.b, "--record", "K1")[0], 2)
         with open(rec, encoding="utf-8") as f:
             self.assertNotIn(os.path.abspath(self.b), json.load(f)["projects"])
+
+    def test_record_splits_global_from_project_and_keeps_the_delivered_mark(self):
+        self.flag("0.1.0", "one")
+        self.add("0.1.1_host", FLAG.format(v="0.1.1", scope="global", name="host.flag"))
+        rec = os.path.join(self.home, ".agent-pm-kit", "migrations.json")
+
+        def read():
+            with open(rec, encoding="utf-8") as f:
+                return json.load(f)
+
+        self.assertEqual(self.run_("list", "--record", "K1")[0], 0)  # no --project: global only, no project probe
+        got = read()
+        self.assertEqual((list(got), [m["id"] for m in got["global"]["pending"]]), (["global"], ["0.1.1_host"]))
+        got["global"]["delivered"] = "K1"
+        with open(rec, "w", encoding="utf-8") as f:
+            json.dump(got, f)
+        self.assertEqual(self.run_("list", "--record", "K1", "--project", self.a)[0], 0)
+        got = read()
+        self.assertEqual((got["global"]["delivered"], [m["id"] for m in got["global"]["pending"]]), ("K1", ["0.1.1_host"]))
+        self.assertEqual([m["id"] for m in got["projects"][os.path.abspath(self.a)]["pending"]], ["0.1.0_one"])
+
+    def test_scope_limits_list_and_apply(self):
+        self.flag("0.1.0", "one")
+        self.add("0.1.1_host", FLAG.format(v="0.1.1", scope="global", name="host.flag"))
+        self.assertEqual([m["id"] for m in self.run_("list", "--scope", "global", "--project", self.a)[1]], ["0.1.1_host"])
+        self.assertEqual(self.run_("apply", "--all", "--scope", "project", "--project", self.a), (0, {"applied": ["0.1.0_one"]}))
+        self.assertFalse(os.path.exists(os.path.join(self.home, "host.flag")))
 
     def guided(self, v="0.1.9", playbook="play.md", make=True):
         if make:
@@ -196,7 +223,7 @@ class Migrate(unittest.TestCase):
     def test_options_are_listed_and_recorded_for_the_notice_and_one_option_is_malformed(self):
         self.guided()
         self.add("0.1.9_guide", GUIDED.format(playbook="play.md") + 'OPTIONS = ("a) full now", "b) incremental", "c) later")\n')
-        rc, out = self.run_("list", "--project", self.a, "--record")
+        rc, out = self.run_("list", "--project", self.a, "--record", "K1")
         self.assertEqual((rc, out[0]["options"]), (0, ["a) full now", "b) incremental", "c) later"]))
         state = os.path.join(self.home, ".agent-pm-kit", "migrations.json")
         with open(state, encoding="utf-8") as f:

@@ -6,8 +6,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { projectKey, tomlFlat, trustedRoots } from "../lib/memory.mjs";
 import { NAME } from "../lib/paths.mjs";
-import { migrationProject } from "../lib/migrations.mjs";
-import { PLUGIN_VERSION, hook, startPayload, withHome } from "./harness.mjs";
+import { currentRecord, hook, startPayload, withHome } from "./harness.mjs";
 
 test("projectKey: every char but [A-Za-z0-9] -> '-'", () => {
   assert.ok(projectKey(path.resolve("/q/a.b c_d")).endsWith("-q-a-b-c-d"));
@@ -37,8 +36,9 @@ test("bootstrap: memory notice once per docs/.agent project; off + empty store -
   const ctx = (cwd) => {
     // migration record current for cwd: bootstrap starts no detached migrate child (nothing to join, no race with the temp home's removal)
     const mfile = path.join(state, "migrations.json");
-    const mrec = fs.existsSync(mfile) ? JSON.parse(fs.readFileSync(mfile, "utf8")) : { projects: {} };
-    mrec.projects[migrationProject(cwd)] = { checked: PLUGIN_VERSION, pending: [] };
+    const old = fs.existsSync(mfile) ? JSON.parse(fs.readFileSync(mfile, "utf8")) : { projects: {} };
+    const now = currentRecord(cwd);
+    const mrec = { ...now, projects: { ...old.projects, ...now.projects } };
     write(`.${NAME}/migrations.json`, mrec);
     const r = run(hook("bootstrap.mjs"), [], { input: startPayload(home, "startup", { cwd }) });
     assert.equal(r.rc, 0);

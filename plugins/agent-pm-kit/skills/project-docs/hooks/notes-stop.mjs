@@ -23,7 +23,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSyn
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runTool } from "../../../lib/run-tool.mjs"; // uv from tools.json or PATH, the one way node starts a Python tool
-import { PM, role } from "../../../hooks/sticky.mjs"; // PM | Worker: the opt-in offer is the PM's
+import { PM, WORKER, role, sticky } from "../../../hooks/sticky.mjs"; // PM | Worker: the opt-in offer is the PM's
 import { canonPath, CODE_KEY, DOCS_TABLE, docsPaths, findRoot, indexKey, KEYED_LINE, keyPath, optInLines, projectRoot, SOURCE_SUFFIXES, stateRoot } from "../../../lib/paths.mjs";
 import { hookError } from "../../../lib/hook-errors.mjs";
 
@@ -773,12 +773,15 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
   process.stdin.on("end", () => {
     try {
       const mode = process.argv[2] === "prompt" ? "prompt" : "stop";
-      const o = notesStop(JSON.parse(raw), { mode });
-      if (o?.kind === "block") process.stdout.write(JSON.stringify({ decision: "block", reason: o.reason }));
+      const ev = JSON.parse(raw);
+      const o = notesStop(ev, { mode });
+      // header on what the model reads; a systemMessage reaches the user's screen only
+      const noted = (text) => sticky("notes-stop", pmSession(ev) ? PM : WORKER, text);
+      if (o?.kind === "block") process.stdout.write(JSON.stringify({ decision: "block", reason: noted(o.reason) }));
       else if (o?.kind === "notice") {
         process.stdout.write(JSON.stringify({ systemMessage: o.message }));
       } else if (o?.kind === "context") {
-        process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: mode === "prompt" ? "UserPromptSubmit" : "Stop", additionalContext: o.message } }));
+        process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: mode === "prompt" ? "UserPromptSubmit" : "Stop", additionalContext: noted(o.message) } }));
       }
     } catch (e) {
       hookError("notes-stop", e); // a broken hook must never trap the turn: logged, exit 0
