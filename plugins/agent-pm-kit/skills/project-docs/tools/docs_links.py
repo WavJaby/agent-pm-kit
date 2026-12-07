@@ -37,7 +37,6 @@ from __future__ import annotations
 import argparse
 import difflib
 import json
-import posixpath
 import re
 import sys
 from dataclasses import asdict, dataclass, field
@@ -169,10 +168,9 @@ class Symbols:
             elif backend is None or not target.is_file():
                 self.cache[path] = None  # no backend (C, TS today): path-level only
             else:
-                identity = posixpath.splitext(path)[0].replace("/", ".")
                 try:
-                    parsed = backend.parse(target.read_text(encoding="utf-8-sig"), identity)
-                    self.cache[path] = {k[len(identity) + 1:]: (s.lineno, s.endlineno) for k, s in parsed.items() if k != identity}
+                    parsed = backend.parse(target.read_text(encoding="utf-8-sig"))
+                    self.cache[path] = {k: (s.lineno, s.endlineno) for k, s in parsed.items() if k}
                 except Exception as error:  # a backend raises its own parser's errors; any of them = cannot resolve
                     self.cache[path] = f"source does not parse: {type(error).__name__}"
         known = self.cache[path]

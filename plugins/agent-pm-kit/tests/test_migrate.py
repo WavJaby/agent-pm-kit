@@ -611,8 +611,8 @@ class NotesStore(unittest.TestCase):
         f"{HUB}/src/gone.pyi": '"""a file since deleted"""\n',
         f"{HUB}/.notes-index.json": "{}",
     }
-    QUERY = ("=== src.demo.thing.widen ===\nwiden trap: overflows past 2**31\n\n=== src.demo.thing.Reader.read ===\nread trap\n\n"
-             "=== src.gone ===\na file since deleted\n\n=== src.main.java.demo.Thing.Thing.run ===\nrun trap\n\n")
+    QUERY = ("=== src/demo/thing.py#widen ===\nwiden trap: overflows past 2**31\n\n=== src/demo/thing.py#Reader.read ===\nread trap\n\n"
+             "=== src/gone.py ===\na file since deleted\n\n=== src/main/java/demo/Thing.java#Thing.run ===\nrun trap\n\n")
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
@@ -665,8 +665,8 @@ class NotesStore(unittest.TestCase):
         self.assertEqual(tree[f"{HUB}/src/main/java/demo/Thing.java.note"], b"## Thing.run\nrun trap\n")
         self.assertEqual(self.query(), self.QUERY)
         self.assertEqual(json.loads(tree[f"{HUB}/.notes-index.json"]), {
-            "src/demo/thing.py": {"src.demo.thing.widen": "widen trap: overflows past 2**31", "src.demo.thing.Reader.read": "read trap"},
-            "src/main/java/demo/Thing.java": {"src.main.java.demo.Thing.Thing.run": "run trap"}})
+            "src/demo/thing.py": {"src/demo/thing.py#widen": "widen trap: overflows past 2**31", "src/demo/thing.py#Reader.read": "read trap"},
+            "src/main/java/demo/Thing.java": {"src/main/java/demo/Thing.java#Thing.run": "run trap"}})
         self.assertNotIn(NOTES_ID, [m["id"] for m in self.mig("list")[1]])  # this migration no longer pending; the project is still pending 0.1.19_handoff_retire (docs/.agent without an adopt row)
 
     def test_failure_restores_the_tree(self):
@@ -688,6 +688,60 @@ class NotesStore(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "restored: verify failed: forced"):
             m.apply(self.p)
         self.assertEqual(self.tree(), before)
+
+
+KEYS_ID = "0.1.20_note_keys"
+
+
+class NoteKeys(unittest.TestCase):
+    """The shipped 0.1.20_note_keys: dotted digest and index keys -> `path#symbol`, read off the .note files; the affirmed digests survive, so STALE still fires."""
+
+    NOTES_PY = os.path.join(os.path.dirname(os.path.dirname(TOOL)), "skills", "project-docs", "tools", "notes.py")
+    HASHES = f"{HUB}/.notes-hashes.json"
+    OLD = {"scripts.agent.run": "aaaa", "scripts.agent.run.f": "bbbb", "@code.src.K.K.run(int)": "cccc", "src.deleted.g": "dddd"}
+    FILES = {
+        "pyproject.toml": '[project]\nname = "demo"\n',
+        "scripts/.agent/run.py": "def f():\n    return 1\n",
+        f"{HUB}/scripts/.agent/run.py.note": "## <module>\nfile trap\n\n## f\nf trap\n",
+        f"{HUB}/@code/src/K.java.note": "## K.run(int)\nk trap\n",
+        f"{HUB}/.notes-index.json": json.dumps({"scripts/.agent/run.py": {"scripts.agent.run": "file trap", "scripts.agent.run.f": "f trap"}}),
+        f"{HUB}/.notes-hashes.json": json.dumps({"files": {"scripts/.agent/run.py": "0"}, "symbols": OLD, "bodies": {"scripts.agent.run.f": "eeee"}, "heads": {".": "abc"}}),
+    }
+    setUp, tearDown, mig, tree = NotesStore.setUp, NotesStore.tearDown, NotesStore.mig, NotesStore.tree
+
+    def notes(self, *args):
+        return subprocess.run(["uv", "run", self.NOTES_PY, *args], cwd=self.p, capture_output=True, text=True, encoding="utf-8", env=self.env)
+
+    def test_notes_py_keeps_old_digests_until_it_runs(self):
+        before = self.tree()[self.HASHES]
+        for args in (("stale",), ("ok", "--all", "--write")):
+            r = self.notes(*args)
+            self.assertNotEqual(r.returncode, 0, r.stdout)
+            self.assertIn(KEYS_ID, r.stderr)
+        self.assertEqual(self.notes("pending").returncode, 0)  # the commit gate keeps working
+        self.assertEqual(self.tree()[self.HASHES], before)
+
+    def test_plan_lists_every_rename_and_writes_nothing(self):
+        before = self.tree()
+        rc, out = self.mig("plan", KEYS_ID)
+        self.assertEqual((rc, out[0]["lines"]), (0, [
+            "@code.src.K.K.run(int) -> @code/src/K.java#K.run(int)", "scripts.agent.run -> scripts/.agent/run.py", "scripts.agent.run.f -> scripts/.agent/run.py#f",
+            "src.deleted.g: digest of no stored note, dropped", f"docs/.agent/hidden-note/.notes-index.json: keys rewritten"]))
+        self.assertEqual(self.tree(), before)
+
+    def test_apply_rewrites_once_and_a_changed_symbol_is_still_stale(self):
+        self.assertEqual(self.mig("apply", KEYS_ID)[0], 0)
+        tree = self.tree()
+        self.assertEqual(json.loads(tree[self.HASHES]), {
+            "files": {"scripts/.agent/run.py": "0"}, "heads": {".": "abc"}, "bodies": {"scripts/.agent/run.py#f": "eeee"},
+            "symbols": {"scripts/.agent/run.py": "aaaa", "scripts/.agent/run.py#f": "bbbb", "@code/src/K.java#K.run(int)": "cccc"}})
+        self.assertEqual(json.loads(tree[f"{HUB}/.notes-index.json"]), {"scripts/.agent/run.py": {"scripts/.agent/run.py": "file trap", "scripts/.agent/run.py#f": "f trap"}})
+        self.assertNotIn(KEYS_ID, [m["id"] for m in self.mig("list")[1]])
+        self.assertEqual(self.mig("apply", "--all")[0], 0)
+        self.assertEqual(self.tree()[self.HASHES], tree[self.HASHES])
+        os.remove(os.path.join(self.p, *f"{HUB}/@code/src/K.java.note".split("/")))  # no code root in this fixture
+        stale = self.notes("stale")
+        self.assertIn("STALE   scripts/.agent/run.py#f\n", stale.stdout, stale.stderr)  # "bbbb" was affirmed against other code
 
 
 HANDOFF_ID = "0.1.19_handoff_retire"

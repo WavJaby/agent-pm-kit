@@ -12,7 +12,7 @@ import re
 import textwrap
 from pathlib import Path
 
-from _lang import Backend, Cut, Doc, Symbol, indent_of
+from _lang import MODULE, Backend, Cut, Doc, Symbol, indent_of
 
 # @dataclass and friends synthesise these; they are never hand-annotated, and listing them as "new, unannotated" on every run trains you to ignore the new-symbol list.
 SYNTHETIC = {"__init__", "__post_init__", "__eq__", "__hash__", "__repr__"}
@@ -21,6 +21,7 @@ QUOTES = ('"""', "'''", '"', "'")
 PROPERTY = {"property", "functools.cached_property", "cached_property.cached_property"}
 OVERLOAD = {"typing.overload", "typing_extensions.overload"}
 _ALIAS = "alias"  # kind of an import-bound name: occupies the name, never keys a note
+_ROOT = "<module>"  # the visitor's name for the file: no identifier, so a module's own `property` never resolves to the builtin
 
 
 class _Obj:
@@ -95,8 +96,8 @@ def _target_name(node: ast.AST) -> str:
 
 
 class _Visitor:
-    def __init__(self, identity: str) -> None:
-        self.module = self.current = _Obj(identity, "module", None)
+    def __init__(self) -> None:
+        self.module = self.current = _Obj(_ROOT, "module", None)
         self.parents: dict[int, ast.AST] = {}
 
     def visit(self, node: ast.AST) -> None:
@@ -165,9 +166,8 @@ class _Visitor:
 
     def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
         base = node.module or ""
-        if node.level:  # relative: resolved against the module's own dotted identity, as griffe does
-            parts = self.module.path.split(".")[: -node.level]
-            base = ".".join([*parts, *([base] if base else [])])
+        if node.level:  # relative: kept as spelled -- it names nothing in PROPERTY / OVERLOAD, the only readers of a target
+            base = "." * node.level + base
         for alias in node.names:
             path = f"{base}.{alias.name}" if base else alias.name
             if alias.name == "*":
@@ -263,8 +263,8 @@ class PythonBackend(Backend):
     def skip(self, path: Path) -> bool:
         return path.stem == "__init__"
 
-    def parse(self, text: str, identity: str) -> dict[str, Symbol]:
-        visitor = _Visitor(identity)
+    def parse(self, text: str) -> dict[str, Symbol]:
+        visitor = _Visitor()
         visitor.visit(ast.parse(text))
         mod = visitor.module
         lines = text.splitlines()
@@ -278,7 +278,8 @@ class PythonBackend(Backend):
                 first, last = obj.doc.lineno, obj.doc.end_lineno or obj.doc.lineno
                 doc = Doc(inspect.cleandoc(obj.doc.value.rstrip()), first, last, _doc_lines(lines, first, last))
             members = tuple(n for n, m in obj.members.items() if m.kind != _ALIAS) if obj.kind == "module" else ()
-            out[path] = Symbol(path, obj.kind, obj.lineno, obj.endlineno, _body_lineno(lines, obj), doc, members)
+            key = MODULE if obj is mod else path.removeprefix(f"{_ROOT}.")
+            out[key] = Symbol(key, obj.kind, obj.lineno, obj.endlineno, _body_lineno(lines, obj), doc, members)
         return out
 
     def strip(self, text: str, cuts: list[Cut]) -> str:
@@ -336,9 +337,9 @@ class PythonBackend(Backend):
         return ast.dump(ast.fix_missing_locations(tree))
 
     def default_package(self, repo: Path) -> str | None:
-        """The repo's single top-level package, as a repo-relative dotted prefix (`src.pkg`), when there is exactly one."""
+        """The repo's single top-level package, as a repo-relative path (`src/pkg`), when there is exactly one."""
         src = repo / "src" if (repo / "src").is_dir() else repo
         candidates = [p for p in sorted(src.iterdir()) if (p / "__init__.py").is_file()]
         if len(candidates) != 1:
             return None
-        return ".".join(p.lstrip(".") for p in candidates[0].relative_to(repo).parts)
+        return candidates[0].relative_to(repo).as_posix()

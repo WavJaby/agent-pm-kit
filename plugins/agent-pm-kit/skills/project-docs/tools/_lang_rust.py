@@ -1,9 +1,9 @@
 """Rust backend: tree-sitter reads symbols, `///` and `//!` doc-comment runs carry the notes.
 
-Identity is the path-based one every backend gets (`crates/a/src/lib.rs` -> `crates.a.src.lib`), never a `crate::module` path: `#[path]` gives one file several module paths.
-Keys, appended to the identity (a `$` marks a struct field, which no Rust identifier contains, so a field and a method of one name never meet):
+A note is keyed by the file's path, never a `crate::module` path: `#[path]` gives one file several module paths.
+Symbol keys inside the file (a `$` marks a struct field, which no Rust identifier contains, so a field and a method of one name never meet):
 
-  `//!` at the file head          the identity itself          module
+  `//!` at the file head          the file itself (bare path)  module
   inline `mod m { }`              `m`                          class     (its `//!` inside the body, else its `///`)
   struct, enum, union, trait,     `Name`                       class
   type alias, extern-block type
@@ -35,7 +35,7 @@ from pathlib import Path
 import tree_sitter_rust
 from tree_sitter import Language, Node, Parser
 
-from _lang import Backend, Cut, Doc, Symbol
+from _lang import MODULE, Backend, Cut, Doc, Symbol, qualify
 
 _PARSER = Parser(Language(tree_sitter_rust.language()))
 
@@ -77,7 +77,7 @@ def _name(node: Node | None) -> str:
 
 
 def _full(node: Node) -> str:
-    """A type or trait as text with its arguments: no whitespace, path prefixes and `r#` dropped (a dotted path inside a key would break its own dotted shape)."""
+    """A type or trait as text with its arguments: no whitespace, path prefixes and `r#` dropped (a dot in a key always means nesting)."""
     return re.sub(r"(?:[\w$]+::)+|\br#", "", re.sub(r"\s+", "", _text(node)))
 
 
@@ -225,13 +225,13 @@ def _resolve(items: list[_Item], prefix: str) -> None:
     for level in (0, 1):
         mine = [i for i in items if (i.parent is not None) == bool(level)]
         for i in mine:
-            i.key = f"{i.parent.key if i.parent else prefix}.{i.name}"
+            i.key = qualify(i.parent.key if i.parent else prefix, i.name)
         groups = _groups(mine)
         for g in groups.values():
             if len(g) > 1 and len({i.alt for i in g}) > 1:
                 for i in g:
                     if i.alt:
-                        i.key = f"{prefix}.{i.alt}"
+                        i.key = qualify(prefix, i.alt)
         for g in _groups(mine).values():
             if len(g) > 1:
                 for i in g:
@@ -298,12 +298,12 @@ def _errors(root: Node) -> list[tuple[int, int]]:
 class RustBackend(Backend):
     name = "rust"
 
-    def parse(self, text: str, identity: str) -> dict[str, Symbol]:
+    def parse(self, text: str) -> dict[str, Symbol]:
         data = text.encode("utf-8")
         root = _PARSER.parse(data).root_node
         symbols: dict[str, Symbol] = {}
-        members = _emit(root, identity, data, [], symbols)
-        return {identity: Symbol(identity, "module", 0, 0, None, _inner_doc(root), tuple(members)), **symbols}
+        members = _emit(root, MODULE, data, [], symbols)
+        return {MODULE: Symbol(MODULE, "module", 0, 0, None, _inner_doc(root), tuple(members)), **symbols}
 
     def partial(self, text: str) -> tuple[tuple[int, int], ...]:
         root = _PARSER.parse(text.encode("utf-8")).root_node

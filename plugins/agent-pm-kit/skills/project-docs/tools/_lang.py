@@ -4,8 +4,8 @@ notes.py's core knows *symbols* -- a qualified name, where it sits in its file, 
 Everything that depends on how a language spells a definition or a doc comment lives in one `Backend` per language (`_lang_python.py`, `_lang_java.py`, `_lang_rust.py`), and the core reaches it only through the methods below.
 This is what lets a note on a Java method and a note on a Python function share one index, one marker grammar, one stale/lost/stranded report and one set of commands.
 
-Identity is language-neutral and path-based: `src/main/java/com/x/Foo.java` is `src.main.java.com.x.Foo`, exactly as `src/pkg/mod.py` is `src.pkg.mod`.
-A Java class therefore keys as `<identity>.Foo.method`, which reads twice as `Foo` -- accepted, because one naming rule for every language beats a shorter key that only Java could compute.
+One note key form, `<key path>#<symbol>` (`note_key`), the grammar of a doc's code citation: `src/pkg/mod.py#K.g`, `src/main/java/com/x/Foo.java#Foo.method`; the file's own note is the bare key path.
+A backend names symbols below the file only, so the path is spelled once, by the core.
 """
 
 from __future__ import annotations
@@ -15,6 +15,23 @@ import importlib
 import re
 from dataclasses import dataclass
 from pathlib import Path
+
+
+MODULE = ""  # symbol of the file itself
+
+
+def qualify(parent: str, name: str) -> str:
+    """Symbol of `name` inside `parent`."""
+    return f"{parent}.{name}" if parent else name
+
+
+def note_key(key: str, symbol: str) -> str:
+    return f"{key}#{symbol}" if symbol else key
+
+
+def is_note_key(name: str) -> bool:
+    """False for the retired dotted form (`src.a.f`): the part before `#` of a note key is a source file's path."""
+    return name.partition("#")[0].endswith(source_suffixes())
 
 
 @dataclass(frozen=True)
@@ -73,8 +90,10 @@ class Backend:
         """Source files that exist but carry nothing annotatable (`__init__.py`)."""
         return False
 
-    def parse(self, text: str, identity: str) -> dict[str, Symbol]:
-        """Every symbol in `text`, keyed by qualified name, **including the module itself under `identity`**.
+    def parse(self, text: str) -> dict[str, Symbol]:
+        """Every symbol in `text`, keyed by its qualified name inside the file, **including the module itself under `MODULE`**.
+
+        A key holds no whitespace and no backtick, so it can be cited (`_project._SYMBOL`).
 
         Raises on text that will not parse -- the core turns that into a refusal, never into "no symbols".
         """
@@ -96,7 +115,7 @@ class Backend:
         raise NotImplementedError
 
     def default_package(self, repo: Path) -> str | None:
-        """The dotted prefix `--package` defaults to for this language, or None when nothing is unambiguous."""
+        """The repo-relative directory `--package` defaults to for this language, or None when nothing is unambiguous."""
         return None
 
 

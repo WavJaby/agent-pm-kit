@@ -5,7 +5,7 @@ tree-sitter rather than a Java-in-Python parser: `javalang` stops at Java 8 (no 
 A doc block is the `/**` comment that is the declaration's immediate previous sibling. Annotations sit *inside* the declaration (`modifiers`), so `@Override` between the Javadoc and `void run()` does not separate them.
 The file-level note is a `/**` block *before* `package` -- the only position no declaration can claim. A file with no `package` line has no such position; a note written there lands on the first type, which is where a reader of that file would look anyway.
 
-Keys: `<identity>.Outer.Inner.method`. A method is keyed by bare name unless the class overloads it, then by `name(Type,Type)` with qualifying prefixes dropped (`Map<String,T>`, not `java.util.Map<String,T>`) so the key stays one dotted path.
+Keys: `Outer.Inner.method`. A method is keyed by bare name unless the class overloads it, then by `name(Type,Type)` with qualifying prefixes dropped (`Map<String,T>`, not `java.util.Map<String,T>`) so a dot in a key always means nesting.
 Adding the first overload of an annotated method therefore re-keys its note -- reported as LOST, and the body digest proposes the new key by itself.
 A field declaration with several declarators (`int a, b;`) is one symbol per declarator; its Javadoc attaches to the first.
 """
@@ -18,7 +18,7 @@ from pathlib import Path
 import tree_sitter_java
 from tree_sitter import Language, Node, Parser
 
-from _lang import Backend, Cut, Doc, Symbol
+from _lang import MODULE, Backend, Cut, Doc, Symbol, qualify
 
 _PARSER = Parser(Language(tree_sitter_java.language()))
 
@@ -71,12 +71,13 @@ def _doc_of(node: Node) -> Doc | None:
 def _param_types(params: Node | None) -> list[str]:
     out = []
     for p in params.named_children if params else ():
-        t = p.child_by_field_name("type")
+        spread = p.type == "spread_parameter"  # the grammar gives it no `type` field: the type is the child after any modifiers
+        t = next((c for c in p.named_children if c.type != "modifiers" and c.type not in COMMENTS), None) if spread else p.child_by_field_name("type")
         if t is None:
             continue
         s = re.sub(r"\s+", "", _text(t))
-        s = re.sub(r"\b[\w$]+\.", "", s)  # java.util.Map -> Map: a dotted type would break the key's own dotted path
-        out.append(s + ("..." if p.type == "spread_parameter" else ""))
+        s = re.sub(r"\b[\w$]+\.", "", s)  # java.util.Map -> Map: a dot in a key means nesting
+        out.append(s + ("..." if spread else ""))
     return out
 
 
@@ -111,7 +112,7 @@ def _walk(body: Node, prefix: str, out: dict[str, Symbol]) -> None:
         name = d.child_by_field_name("name")
         lineno, end = d.start_point.row + 1, d.end_point.row + 1
         if d.type in TYPE_DECLS and name is not None:
-            key = f"{prefix}.{_text(name)}"
+            key = qualify(prefix, _text(name))
             inner = d.child_by_field_name("body")
             members = tuple(_text(n) for m in (_decls(inner) if inner else ()) if (n := m.child_by_field_name("name")))
             out[key] = Symbol(key, "class", lineno, end, inner.start_point.row + 2 if inner else None, _doc_of(d), members)
@@ -123,14 +124,14 @@ def _walk(body: Node, prefix: str, out: dict[str, Symbol]) -> None:
                 n = v.child_by_field_name("name")
                 if n is None:
                     continue
-                key = f"{prefix}.{_text(n)}"
+                key = qualify(prefix, _text(n))
                 out[key] = Symbol(key, "attribute", lineno, end, None, doc)
                 doc = None
         elif d.type == "enum_constant" and name is not None:
-            key = f"{prefix}.{_text(name)}"
+            key = qualify(prefix, _text(name))
             out[key] = Symbol(key, "attribute", lineno, end, None, _doc_of(d))
         elif d.id in keys:
-            key = f"{prefix}.{keys[d.id]}"
+            key = qualify(prefix, keys[d.id])
             block = d.child_by_field_name("body")
             out[key] = Symbol(key, "function", lineno, end, block.start_point.row + 2 if block else None, _doc_of(d))
 
@@ -156,12 +157,12 @@ class JavaBackend(Backend):
             raise SyntaxError(f"Java syntax error at line {bad.start_point.row + 1}")
         return tree
 
-    def parse(self, text: str, identity: str) -> dict[str, Symbol]:
+    def parse(self, text: str) -> dict[str, Symbol]:
         root = self._tree(text).root_node
         out: dict[str, Symbol] = {}
         members = tuple(_text(n) for d in root.named_children if d.type in TYPE_DECLS and (n := d.child_by_field_name("name")))
-        out[identity] = Symbol(identity, "module", 0, 0, None, _module_doc(root), members)
-        _walk(root, identity, out)
+        out[MODULE] = Symbol(MODULE, "module", 0, 0, None, _module_doc(root), members)
+        _walk(root, MODULE, out)
         return out
 
     def strip(self, text: str, cuts: list[Cut]) -> str:

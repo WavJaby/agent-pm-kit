@@ -4,6 +4,9 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 
 ## [Unreleased]
 
+### Action needed
+- A project with hidden notes: apply migration `0.1.20_note_keys` (session start lists it; `tools/migrate.py apply 0.1.20_note_keys --project DIR`). Until then `notes.py` refuses `stale` and every write there. Unextracted `@@move` markers need the new key form.
+
 ### Added
 - Legacy marker (L3f M4, manager 2026-12-08, req:124): while `migration: incremental` is on, old and new docs are told apart by one derived mark (`docs_drift.legacy_marks`, one `legacy_docs` pass per process, ~7 s on this repo's 770 docs): `docs_graph.py around` node / up / down lines of a legacy doc end ` legacy (<reason>)`, `docs_readme.py` index rows add ` legacy` after the name (an index block therefore also goes `generated-stale` when a doc's legacy status flips), `docs_state.py show` item lines read `<group> <id> legacy ...`. A fully migrated corpus prints nothing new. `docs_drift.py --legacy NODE...` prints the legacy ones with their reason.
 - `tools/ci_local.py` (req:113): runs the whole CI locally in one foreground command -- every `run:` of `.github/workflows/ci.yml` jobs `test` and `version` (workflow + job `env` applied, through bash) plus `validate` when `claude` is on PATH; per-step logs in `.tmp/<--task>/ci/<nn>.log`, stdout only `FAIL <nn> <cmd> -> <log>` lines and `ci: <pass>/<total> pass`. `--only`, `--list`, `--selftest` (run by ci.yml); an unreadable step is an error, never skipped.
@@ -16,6 +19,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 
 ### Changed
 - Dispatch migration reminder (fix): it listed every `Nodes:` id (code paths, `req:<n>`, migrated docs) as legacy docs; it now names only the brief's nodes `docs_drift.py --legacy` marks (one `uv run`, 120 s bound), says so when none is, and says it could not be read (hookError) when the run fails.
+- Hidden-note keys are `<path>#<symbol>` (`src/a/b.py#Picker.analyse`; the file's own note: the bare path), the grammar of doc code citations (L3b F6, R14, req:121). The dotted form (`src.a.b.Picker.analyse`) is gone from every command argument, `@@move`, `--package` (now a path), reports, the index and the injected notes; `a.py` and `a.java` in one directory are no longer refused. `Backend.parse(text)` names symbols below the file only.
 - Release policy (L3f F1, manager 2026-12-08): the plugin version changes only at a release and the released commit is tagged; `tools/version_check.py` no longer demands a bump on every plugin change since the tag. A version below the nearest tag fails; one above it passes, with `release in preparation: vX.Y.Z not tagged` until its tag exists. README's Development section states the policy.
 - One changelog (L3f F6): `plugins/agent-pm-kit/CHANGELOG.md`; the root `CHANGELOG.md` and the exact-copy check are gone. `version_check.py` (incl. `--notes`, the release body), README and the update notice read the plugin file.
 - A declined migration is not offered again automatically, not at the next version either (L3f F4, manager 2026-12-08): the record's `delivered` mark holds the shown migration ids, so a new migration is still offered. Setup step 2 (`migrate.py list`) still lists every pending one. Option texts, the setup SKILL, the update protocol, the handoff-retire and personal-migration playbooks and the hook notice say so.
@@ -48,6 +52,10 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - Routing x features (L3d F6): `route.py rank --files` / `--root-cause` and the model's beta term; nothing recorded them, so beta was fitted from its prior only and shifted P by an unfitted term.
 
 ### Fixed
+- Every note key is citable (L3b F7, R13, req:121): trait impl `Type<Trait>.name`, generics `Foo<u32>.new`, macros `m!`, cfg keys `f[cfg(all(a,b))]`, Java overloads `run(int,String)` now parse as `` `path#Sym` `` mentions and `[label](path#Sym)` links (parentheses in a link target pair up).
+- Java varargs stay in an overload's key (`run(int,String...)`); they were dropped, so `run(int, String...)` collided with `run(int)`. A note on an overloaded varargs method reports LOST under the old key.
+- `notes.py pending --staged` sees a staged path with a space (git output read NUL-separated).
+- The commit gate (`pending --staged`) skipped a renamed file: an `@@` marker in a staged rename is now caught.
 - Hidden notes in a linked worktree (L3b F1): `notes.py extract` / `pending` started there read that worktree, so the pre-commit gate judges its staged `@@` markers (it passed them before) and no `--checkout` is needed; the Stop hook also sweeps the session's own worktree.
 - Hidden notes with a grammar that does not import (L3b F2): `notes.py` refuses the run instead of reading the tree without that language (false STRANDED, notes dropped from the index, digests pruned).
 - Stop hook with a failing `notes.py stale` (L3b F3): blocks once with the error and logs a hook-errors row, no longer silent; not started again until something it reads changes.

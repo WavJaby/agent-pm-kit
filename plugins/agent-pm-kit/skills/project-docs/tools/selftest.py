@@ -289,10 +289,10 @@ def java_leg(root: Path) -> None:
     body = after.replace("int y = 2;", "int y = 3;").replace("private Base base;", "private Base core;")
     src.write_text(body, encoding="utf-8")
     stale = tool(N, "stale", cwd=root).stdout
-    check("an edited body reports STALE", "STALE   src.main.java.demo.Thing.Thing.run()" in stale, stale)
-    check("a renamed field reports LOST", "LOST    src.main.java.demo.Thing.Thing.base" in stale, stale)
+    check("an edited body reports STALE", "STALE   src/main/java/demo/Thing.java#Thing.run()" in stale, stale)
+    check("a renamed field reports LOST", "LOST    src/main/java/demo/Thing.java#Thing.base" in stale, stale)
     tool(N, "ok", "--all", "--write", cwd=root)
-    tool(N, "move", "src.main.java.demo.Thing.Thing.base", "src.main.java.demo.Thing.Thing.core", "--write", cwd=root)
+    tool(N, "move", "src/main/java/demo/Thing.java#Thing.base", "src/main/java/demo/Thing.java#Thing.core", "--write", cwd=root)
     check("ok + move clear the report", "0 stale, 0 lost, 0 stranded" in tool(N, "stale", cwd=root).stdout)
 
     run(["git", "add", "-A"], root, check=True)
@@ -300,7 +300,7 @@ def java_leg(root: Path) -> None:
     (src_dir / "util").mkdir()
     run(["git", "mv", "src/main/java/demo/Thing.java", "src/main/java/demo/util/Thing2.java"], root, check=True)
     stale = tool(N, "stale", cwd=root).stdout
-    check("a moved file reports STRANDED with a git proposal", "STRANDED src.main.java.demo.Thing" in stale and "git: file rename" in stale, stale)
+    check("a moved file reports STRANDED with a git proposal", "STRANDED src/main/java/demo/Thing.java" in stale and "git: file rename" in stale, stale)
     accepted = tool(N, "renames", "--accept", "--write", cwd=root).stdout
     # 7 markers, 6 notes: `@@replace` folded two markers on `run()` into one note.
     check("accepting the proposal carries every note", "6 notes re-homed" in accepted, accepted)
@@ -459,13 +459,13 @@ def rust_leg(root: Path) -> None:
 
     print("\nrust: query round trip + drift")
     queried = tool(N, "query", "--all", cwd=root).stdout
-    check("query reads each note back under its key", all(f"=== crates.demo.src.lib.{k} ===\n{t}\n" in queried for k, t in zip(RUST_KEYS[1:], RUST_NOTES[1:], strict=True)), queried)
+    check("query reads each note back under its key", all(f"=== crates/demo/src/lib.rs#{k} ===\n{t}\n" in queried for k, t in zip(RUST_KEYS[1:], RUST_NOTES[1:], strict=True)), queried)
     stale = tool(N, "stale", cwd=root).stdout
-    check("a file read in part says so, with the lines", "PARTIAL crates.demo.src.lib\n        unparsed lines, no keys there: " in stale and "0 stale, 0 lost, 0 stranded" in stale, stale)
+    check("a file read in part says so, with the lines", "PARTIAL crates/demo/src/lib.rs\n        unparsed lines, no keys there: " in stale and "0 stale, 0 lost, 0 stranded" in stale, stale)
     body = after.replace("pub fn run() {}", "pub fn run() { () }").replace("pub timeout: u64", "pub secs: u64")
     src.write_text(body, encoding="utf-8", newline="\n")
     stale = tool(N, "stale", cwd=root).stdout
-    check("an edited fn reports STALE, a renamed field LOST", "STALE   crates.demo.src.lib.run" in stale and "LOST    crates.demo.src.lib.Config.$timeout" in stale, stale)
+    check("an edited fn reports STALE, a renamed field LOST", "STALE   crates/demo/src/lib.rs#run" in stale and "LOST    crates/demo/src/lib.rs#Config.$timeout" in stale, stale)
 
 
 THING_JAVA = "package demo;\n\npublic class Thing {\n    public int run() {\n        return 1;\n    }\n}\n"
@@ -499,7 +499,7 @@ def code_root_leg(tmp: Path) -> None:
 
     dry = tool(N, "extract", "--checkout", str(wt), cwd=proj)
     seen = sorted(line.split()[1] for line in dry.stdout.splitlines() if line.startswith("append"))
-    check("--checkout reads the worktree's markers and the project's own", seen == ["@code.src.main.java.demo.Thing.Thing.run", "scripts.Host.Host.go"], dry.stdout + dry.stderr)
+    check("--checkout reads the worktree's markers and the project's own", seen == ["@code/src/main/java/demo/Thing.java#Thing.run", "scripts/Host.java#Host.go"], dry.stdout + dry.stderr)
     pending = tool(N, "pending", cwd=proj)
     check("without --checkout the code root's primary checkout is read, and holds no marker", pending.returncode == 1 and "@code" not in pending.stdout, pending.stdout + pending.stderr)
     written = tool(N, "extract", "--checkout", str(wt), "--write", cwd=proj)
@@ -517,7 +517,7 @@ def code_root_leg(tmp: Path) -> None:
     check("an edit in the worktree is not judged", "0 stale, 0 lost, 0 stranded" in tool(N, "stale", cwd=proj).stdout)
     (code / thing).write_text(THING_JAVA.replace("return 1", "return 3"), encoding="utf-8")
     edited = tool(N, "stale", cwd=proj).stdout
-    check("an edit in the primary checkout is", "STALE   @code.src.main.java.demo.Thing.Thing.run\n" in edited, edited)
+    check("an edit in the primary checkout is", "STALE   @code/src/main/java/demo/Thing.java#Thing.run\n" in edited, edited)
     tool(N, "ok", "--all", "--write", cwd=proj)
     (wt / thing).write_text(THING_JAVA, encoding="utf-8")
 
@@ -536,8 +536,8 @@ def code_root_leg(tmp: Path) -> None:
     print("\ncode root: a rename in the code root pairs under @code/")
     run(["git", "mv", str(thing), "src/main/java/demo/Thing2.java"], code, check=True)
     moved = tool(N, "stale", cwd=proj).stdout
-    check("the staged rename is proposed with @code/ identities",
-          "STRANDED @code.src.main.java.demo.Thing" in moved and "-> @code.src.main.java.demo.Thing2" in moved, moved)
+    check("the staged rename is proposed with @code/ keys",
+          "STRANDED @code/src/main/java/demo/Thing.java" in moved and "-> @code/src/main/java/demo/Thing2.java" in moved, moved)
     accepted = tool(N, "renames", "--accept", "--write", cwd=proj).stdout
     check("accepting it re-files the note", "1 notes re-homed" in accepted and (hub / "@code" / "src/main/java/demo/Thing2.java.note").is_file() and not (hub / "@code" / thing.with_name(thing.name + ".note")).exists(), accepted)
 
@@ -574,7 +574,7 @@ def worktree_gate_leg(tmp: Path) -> None:
     (wt / "src" / "m.py").write_text('def f():\n    """@@ worktree note"""\n    return 3\n', encoding="utf-8")
     run(["git", "add", "src/m.py"], wt, check=True)
     staged = tool(N, "pending", "--staged", cwd=wt)
-    check("pending --staged in a worktree sees its staged marker only", staged.returncode == 1 and "src.m.f" in staged.stdout and "src.other" not in staged.stdout, staged.stdout + staged.stderr)
+    check("pending --staged in a worktree sees its staged marker only", staged.returncode == 1 and "src/m.py#f" in staged.stdout and "src/other.py" not in staged.stdout, staged.stdout + staged.stderr)
     commit = run(["git", "commit", "-qm", "marked"], wt)
     check("the commit gate refuses it", commit.returncode != 0 and "worktree note" in commit.stdout + commit.stderr, commit.stdout + commit.stderr)
     written = tool(N, "extract", "--write", cwd=wt / "src")
@@ -584,6 +584,19 @@ def worktree_gate_leg(tmp: Path) -> None:
     run(["git", "add", "src/m.py"], wt, check=True)
     commit = run(["git", "commit", "-qm", "clean"], wt)
     check("the extracted commit lands although the main checkout has a staged marker", commit.returncode == 0, commit.stdout + commit.stderr)
+    body = "".join(f"    x{i} = {i}\n" for i in range(12))  # enough unchanged lines for git to pair the rename
+    (wt / "src" / "m.py").write_text(f"def f():\n{body}", encoding="utf-8")
+    run(["git", "commit", "-qam", "body"], wt, check=True)
+    run(["git", "mv", "src/m.py", "src/renamed.py"], wt, check=True)
+    (wt / "src" / "renamed.py").write_text(f'def f():\n    """@@ note in a renamed file"""\n{body}', encoding="utf-8")
+    run(["git", "add", "src/renamed.py"], wt, check=True)
+    status = run(["git", "diff", "--cached", "--name-status"], wt).stdout
+    staged = tool(N, "pending", "--staged", cwd=wt)
+    check("a marker in a staged rename is pending", status.startswith("R") and staged.returncode == 1 and "src/renamed.py#f" in staged.stdout, status + staged.stdout + staged.stderr)
+    (wt / "src" / "two words.py").write_text('def g():\n    """@@ note under a spaced name"""\n    return 1\n', encoding="utf-8")
+    run(["git", "add", "src/two words.py"], wt, check=True)
+    staged = tool(N, "pending", "--staged", cwd=wt)
+    check("a marker in a staged path with a space is pending", staged.returncode == 1 and "src/two words.py#g" in staged.stdout, staged.stdout + staged.stderr)
 
 
 # notes.py with one grammar made unimportable: argv = tools dir, then notes.py's own.
@@ -636,7 +649,7 @@ def index_rename_leg(tmp: Path) -> None:
     digests = hashes.read_bytes()
     tool(N, "query", "--all", cwd=proj)
     check("an index older than a .note is rebuilt by any command, digests untouched",
-          json.loads(index.read_text(encoding="utf-8")) == {"src/old.py": {"src.old.f": "edited by a pull"}} and hashes.read_bytes() == digests, index.read_text(encoding="utf-8"))
+          json.loads(index.read_text(encoding="utf-8")) == {"src/old.py": {"src/old.py#f": "edited by a pull"}} and hashes.read_bytes() == digests, index.read_text(encoding="utf-8"))
     run(["git", "add", "-A", "src"], proj, check=True)
     run(["git", "commit", "-qm", "add old"], proj, check=True)
     run(["git", "mv", "src/old.py", "src/new.py"], proj, check=True)
@@ -645,30 +658,98 @@ def index_rename_leg(tmp: Path) -> None:
     run(["git", "commit", "-qam", "rename"], proj, check=True)
     run(["git", "mv", "other.md", "third.md"], proj, check=True)  # staged non-source rename: once stopped the run
     stale = tool(N, "stale", cwd=proj)
-    check("a committed rename is proposed", stale.returncode == 0 and "proposal: src.old\n               -> src.new  (git: file rename" in stale.stdout, stale.stdout + stale.stderr)
+    check("a committed rename is proposed", stale.returncode == 0 and "proposal: src/old.py\n               -> src/new.py  (git: file rename" in stale.stdout, stale.stdout + stale.stderr)
     (proj / "src" / "x.py").write_text('def h():\n    """@@ unrelated"""\n', encoding="utf-8")
     tool(N, "extract", "--write", cwd=proj)  # a write while the note is stranded keeps the rename base
     stale = tool(N, "stale", cwd=proj)
-    check("and still is after an unrelated write", "-> src.new  (git: file rename" in stale.stdout, stale.stdout + stale.stderr)
+    check("and still is after an unrelated write", "-> src/new.py  (git: file rename" in stale.stdout, stale.stdout + stale.stderr)
 
 
 def same_stem_leg(tmp: Path) -> None:
-    """`a.py` and `a.java` in one directory share the identity `src.a` (suffix stripped), so their note keys would collide: refused, never one file silently dropped.
-    Two separate `.note` files (`a.py.note`, `a.java.note`) need an identity that keeps the suffix -- an open decision."""
+    """`a.py` and `a.java` in one directory: two key paths, two `.note` files."""
     print("\nsame stem, two languages")
     proj = git_repo(tmp / "ss-proj")
     (proj / "src").mkdir()
     (proj / "src" / "a.py").write_text('def f():\n    """@@ python note"""\n    return 1\n', encoding="utf-8")
     (proj / "src" / "a.java").write_text("class a {\n    /** @@ java note */\n    void g() {}\n}\n", encoding="utf-8")
     written = tool("notes.py", "extract", "--write", cwd=proj)
-    check("one identity for two source files is refused, nothing written", written.returncode != 0 and "one notes identity 'src.a'" in written.stderr
-          and not (proj / "docs" / NOTES).exists(), written.stdout + written.stderr)
-    (proj / "src" / "a.java").rename(proj / "src" / "b.java")
-    written = tool("notes.py", "extract", "--write", cwd=proj)
     hub = proj / "docs" / NOTES / "src"
     got = {p.name: p.read_text(encoding="utf-8") for p in hub.glob("*.note")} if hub.is_dir() else {}
-    check("the .note name keeps the source's full name", written.returncode == 0 and got == {"a.py.note": "## f\npython note\n", "b.java.note": "## a.g\njava note\n"},
+    check("each source file keeps its own notes", written.returncode == 0 and got == {"a.py.note": "## f\npython note\n", "a.java.note": "## a.g\njava note\n"},
           f"{got}\n{written.stdout}{written.stderr}")
+    queried = tool("notes.py", "query", "--all", cwd=proj).stdout
+    check("and its own keys", queried == "=== src/a.java#a.g ===\njava note\n\n=== src/a.py#f ===\npython note\n\n", queried)
+
+
+# One item per key shape `_lang_rust` can emit beyond a plain path (generic collisions, non-path self types, macros, cfg suffixes, a cfg parent), then Java's overload spellings. Expected keys are literal.
+SHAPES_RUST = """pub struct Config<T> { pub timeout: u64, t: T }
+pub struct Foo<T>(T);
+impl Foo<u32> { pub fn new() {} }
+impl Foo<u64> { pub fn new() {} }
+pub trait Source { fn read(&self); }
+impl<'a> Source for &'a Config<u8> { fn read(&self) {} }
+impl Source for [u8; 4] { fn read(&self) {} }
+impl Source for (u8, u16) { fn read(&self) {} }
+impl Source for *const u8 { fn read(&self) {} }
+impl<T> Default for Config<T> { fn default() -> Self { todo!() } }
+pub struct Level;
+impl From<Vec<u8>> for Level { fn from(_: Vec<u8>) -> Self { Level } }
+impl From<Vec<u16>> for Level { fn from(_: Vec<u16>) -> Self { Level } }
+macro_rules! shout { () => {}; }
+#[cfg(all(unix, not(target_os = "macos")))]
+pub fn platform() {}
+#[cfg(windows)]
+pub fn platform() {}
+#[cfg(feature = "a")]
+#[cfg(unix)]
+pub fn both() {}
+#[cfg(windows)]
+pub fn both() {}
+#[cfg(unix)]
+pub struct Gate { pub fd: i32 }
+#[cfg(windows)]
+pub struct Gate { pub handle: usize }
+pub mod inner { pub fn helper() {} }
+"""
+SHAPES_RUST_KEYS = [
+    "Config", "Config.$timeout", "Config.$t", "Foo", "Foo<u32>.new", "Foo<u64>.new", "Source", "Source.read",
+    "&'aConfig<u8><Source>.read", "[u8;4]<Source>.read", "(u8,u16)<Source>.read", "*constu8<Source>.read", "Config<Default>.default",
+    "Level", "Level<From<Vec<u8>>>.from", "Level<From<Vec<u16>>>.from", "shout!",
+    'platform[cfg(all(unix,not(target_os="macos")))]', "platform[cfg(windows)]", 'both[cfg(all(feature="a",unix))]', "both[cfg(windows)]",
+    "Gate[cfg(unix)]", "Gate[cfg(unix)].$fd", "Gate[cfg(windows)]", "Gate[cfg(windows)].$handle", "inner", "inner.helper",
+]
+SHAPES_JAVA = "class K<T> {\n    void run() {}\n    void run(int a, String... rest) {}\n    void put(java.util.Map<String, T> m) {}\n    void put(int[] a) {}\n    class In { void g() {} }\n}\n"
+SHAPES_JAVA_KEYS = ["K", "K.run()", "K.run(int,String...)", "K.put(Map<String,T>)", "K.put(int[])", "K.In", "K.In.g"]
+
+
+def citation_keys_leg(tmp: Path) -> None:
+    """Every key shape a backend emits is citable, as a mention and as a link, and resolves to the symbol (one grammar for notes and citations)."""
+    print("\nnote keys are citations")
+    proj = git_repo(tmp / "ck-proj")
+    (proj / "src").mkdir()
+    cases = {"src/lib.rs": (SHAPES_RUST, SHAPES_RUST_KEYS), "src/K.java": (SHAPES_JAVA, SHAPES_JAVA_KEYS)}
+    for rel, (source, _keys) in cases.items():
+        (proj / rel).write_text(source, encoding="utf-8")
+    emitted = run(["uv", "run", "--no-project", "--with-requirements", str(TOOLS / "notes.py"), "python", "-c",
+                   "import json, sys; sys.path.insert(0, sys.argv[1]); from pathlib import Path; from _lang import backend_for; "
+                   "print(json.dumps({f: [k for k in backend_for(Path(f)).parse(Path(f).read_text(encoding='utf-8')) if k] for f in sys.argv[2:]}))",
+                   str(TOOLS), *cases], proj)
+    got = json.loads(emitted.stdout or "{}")
+    for rel, (_source, keys) in cases.items():
+        check(f"{rel}: the backend emits exactly these keys", sorted(got.get(rel, [])) == sorted(keys), f"{got.get(rel)}\n{emitted.stderr}")
+    run(["git", "add", "-A"], proj, check=True)
+    run(["git", "commit", "-qm", "src"], proj, check=True)
+    wanted = {(rel, key, form) for rel, (_s, keys) in cases.items() for key in keys for form in ("mention", "link")}
+    doc = proj / "docs" / PRIVATE / "plan" / "p.md"
+    doc.parent.mkdir(parents=True)
+    doc.write_text("# p\n\n" + "".join(f"- `{rel}#{key}` and [x]({rel}#{key}).\n" for rel, (_s, keys) in cases.items() for key in keys)
+                   + "- [no](src/lib.rs#Gate[cfg(none)].$fd), `src/lib.rs#12`, `src/lib.rs#<symbol>`.\n", encoding="utf-8")
+    out = tool("docs_links.py", "check", "--json", f"docs/{PRIVATE}/plan/p.md", cwd=proj)
+    rows = json.loads(out.stdout or '{"citations": []}')["citations"]
+    ok = {(r["path"], r["symbol"], r["form"]) for r in rows if r["state"] == "OK"}
+    check("each key parses and resolves in both forms", ok == wanted, f"missing {sorted(wanted - ok)}\nextra {sorted(ok - wanted)}\n{out.stderr}")
+    other = [(r["symbol"], r["state"]) for r in rows if (r["path"], r["symbol"], r["form"]) not in wanted]
+    check("a key no symbol has is UNRESOLVED; a line number or placeholder mention is no symbol", other == [("Gate[cfg(none)].$fd", "UNRESOLVED")], str(other))
 
 
 def plain_worktree_leg(tmp: Path) -> None:
@@ -686,7 +767,7 @@ def plain_worktree_leg(tmp: Path) -> None:
     (wt / thing).write_text(THING_MARKED, encoding="utf-8")
     dry = tool(N, "extract", "--checkout", str(wt), cwd=proj)
     seen = sorted(line.split()[1] for line in dry.stdout.splitlines() if line.startswith("append"))
-    check("--checkout of a plain project's worktree reads its markers under the project's own identities", seen == ["src.main.java.demo.Thing.Thing.run"], dry.stdout + dry.stderr)
+    check("--checkout of a plain project's worktree reads its markers under the project's own keys", seen == ["src/main/java/demo/Thing.java#Thing.run"], dry.stdout + dry.stderr)
 
 
 # The retired stub tree, written literally: what the stub-era extract left behind. Sources have moved on since -- two functions swapped, a field renamed away, one file gone -- so stub order and source order part.
@@ -706,15 +787,15 @@ sys.path.insert(0, sys.argv[1])
 import notes
 print(json.dumps({name: text for m in sorted(notes._note_paths()) for name, text in notes._store_read(m).items()}))
 """
-STORE_THING_ID = "@code.src.main.java.demo.Thing.Thing"
+STORE_THING_ID = "@code/src/main/java/demo/Thing.java#Thing"
 STORE_NOTES = {
     STORE_THING_ID + ".run": "run trap\n## not a heading\n\\## already escaped",
     STORE_THING_ID + ".stop": "stop trap",
     STORE_THING_ID + ".max": "retry bound",
-    "scripts.tool": "module trap: cold start 3 s",
-    "scripts.tool.second": "second trap",
-    "scripts.tool.first": "first trap\n## not a heading",
-    "src.main.java.host.Host.Host.go": "host trap",
+    "scripts/tool.py": "module trap: cold start 3 s",
+    "scripts/tool.py#second": "second trap",
+    "scripts/tool.py#first": "first trap\n## not a heading",
+    "src/main/java/host/Host.java#Host.go": "host trap",
 }
 
 
@@ -745,7 +826,7 @@ def note_store_leg(tmp: Path) -> None:
     check("migrate-store lists symbols per file, in source order", dry.stdout == listing, dry.stdout + dry.stderr)
     check("the dry run writes nothing", not list(hub.rglob("*.note")))
     planned = tool(N, "migrate-store", "--json", cwd=proj)
-    check("--json is the plan as {qualified name: text}", planned.returncode == 0 and json.loads(planned.stdout or "null") == STORE_NOTES, planned.stdout + planned.stderr)
+    check("--json is the plan as {note key: text}", planned.returncode == 0 and json.loads(planned.stdout or "null") == STORE_NOTES, planned.stdout + planned.stderr)
 
     migrated = tool(N, "migrate-store", "--write", cwd=proj)
     expected = [b"## Thing.run\nrun trap\n\\## not a heading\n\\\\## already escaped\n\n## Thing.stop\nstop trap\n\n## Thing.max\nretry bound\n",
@@ -762,20 +843,14 @@ def note_store_leg(tmp: Path) -> None:
         return run(["uv", "run", "--no-project", "--with-requirements", str(TOOLS / N), "python", str(reader), str(TOOLS)], proj)
 
     back = read_store()
-    check("the reader returns every note under its qualified name", back.returncode == 0 and json.loads(back.stdout or "null") == STORE_NOTES, back.stdout + back.stderr)
+    check("the reader returns every note under its key", back.returncode == 0 and json.loads(back.stdout or "null") == STORE_NOTES, back.stdout + back.stderr)
     queried = tool(N, "query", "--all", cwd=proj).stdout
     blocks = [f"=== {name} ===\n{text}\n\n" for name, text in STORE_NOTES.items()]
     check("`query --all` reads the store, the source-less file included", all(b in queried for b in blocks) and len(queried) == sum(map(len, blocks)), queried)
     stale = tool(N, "stale", cwd=proj).stdout
-    check("the source-less file reads STRANDED", "STRANDED src.main.java.host.Host" in stale, stale)
+    check("the source-less file reads STRANDED", "STRANDED src/main/java/host/Host.java" in stale, stale)
 
     print("\nnote store: refusals and reruns")
-    twin = hub / "scripts" / "tool.java"
-    twin.write_text("class tool {\n    /** twin note */\n    void f();\n}\n", encoding="utf-8")
-    refused = tool(N, "migrate-store", "--write", cwd=proj)
-    check("two annotated stubs of one identity are refused, store untouched", refused.returncode != 0 and "sharing one identity 'scripts.tool'" in refused.stderr
-          and [p.read_bytes() for p in store] == expected, refused.stdout + refused.stderr)
-    twin.unlink()
     for bad, message in (("## Host.go\na\n\n## Host.go\nb\n", "appears twice"), ("stray\n## Host.go\na\n", "before the first")):
         store[2].write_text(bad, encoding="utf-8")
         broken = read_store()
@@ -791,7 +866,7 @@ def note_store_leg(tmp: Path) -> None:
           and store[1].read_bytes() == expected[1] + b"\n## first.extra\nwritten after the update\n", kept.stdout + kept.stderr)
     store[0].write_bytes(expected[0].replace(b"stop trap", b"stop trap, edited after the update"))
     clash = tool(N, "migrate-store", "--write", cwd=proj)
-    check("a name stub and .note hold with different text is refused, store untouched", clash.returncode != 0 and "Thing.Thing.stop differ" in clash.stderr
+    check("a name stub and .note hold with different text is refused, store untouched", clash.returncode != 0 and "Thing.java#Thing.stop differ" in clash.stderr
           and b"edited after the update" in store[0].read_bytes(), clash.stdout + clash.stderr)
 
 
@@ -3303,7 +3378,7 @@ def legacy_marker_leg(tmp: Path) -> None:
     check("flag off: no listing is marked", not any("legacy" in x for x in quiet) and "legacy" not in (agent / "plan" / "t" / "README.md").read_text(encoding="utf-8"), str(quiet))
 
 
-LEGS = ("time_bounds", "code_root", "plain_worktree", "worktree_gate", "grammar", "index_rename", "same_stem", "note_store", "docs_move", "docs_archive", "docs_drift_external", "docs_drift_links", "docs_drift_archive", "docs_layout",
+LEGS = ("time_bounds", "code_root", "plain_worktree", "worktree_gate", "grammar", "index_rename", "same_stem", "citation_keys", "note_store", "docs_move", "docs_archive", "docs_drift_external", "docs_drift_links", "docs_drift_archive", "docs_layout",
         "migration_tools", "docs_drift_orphan", "docs_landed", "migration_fixes", "docs_links", "docs_graph", "docs_candidates", "docs_state", "git_state", "docs_request",
         "docs_show", "derived_landing", "docs_drift_leak", "docs_drift_index_unknown", "repo_root", "shared_corpus", "docs_readme", "docs_data", "generated_stale",
         "incremental_migration", "legacy_marker", "drain", "module_mirror", "routing_audit", "own_docs", "migration", "gitignore", "init", "coprocess")
