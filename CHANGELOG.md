@@ -37,6 +37,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - Routing x features (L3d F6): `route.py rank --files` / `--root-cause` and the model's beta term; nothing recorded them, so beta was fitted from its prior only and shifted P by an unfitted term.
 
 ### Fixed
+- `personal.py` reads a YAML-quoted frontmatter value (`description: "..."`, Claude auto-memory's form) as its text: migrated entries kept the quotes in INDEX.md.
 - `quota_series.py --stop5` defaults to 100 (the account's real 5 h limit, no margin), as SKILL.md §2 states; it was 90.
 - The `sample` job runs the codex sampler only when the codex CLI is found (tools.json or PATH): a Claude-only host printed rc 1 every 5 min; now `codex: off`.
 - `quota_status.py` with no usage log prints one stderr line naming the log and setup SKILL step 7; stdout stays empty (the pace hook reads it).

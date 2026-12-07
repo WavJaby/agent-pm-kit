@@ -45,6 +45,18 @@ def entries_dir():
     return os.path.join(store(), "entries")
 
 
+def _unquote(v):
+    """YAML quoted scalar -> its text (Claude auto-memory writes `description: "..."`); plain -> as is."""
+    if len(v) >= 2 and v[0] == v[-1] == '"':
+        try:
+            return json.loads(v)  # YAML double-quoted escapes used here (\" \\ \n) = JSON's
+        except ValueError:
+            return v[1:-1]
+    if len(v) >= 2 and v[0] == v[-1] == "'":
+        return v[1:-1].replace("''", "'")
+    return v
+
+
 def frontmatter(text):
     """-> ({key: value}, body). Flat `key: value` lines; an indented `type:` under `metadata:` (Claude auto-memory form) counts as type. No frontmatter -> ({}, text)."""
     text = text.replace("\r\n", "\n")
@@ -55,7 +67,7 @@ def frontmatter(text):
     for line in m.group(1).split("\n"):
         k, sep, v = line.strip().partition(":")
         if sep and (not line[:1].isspace() or k == "type"):
-            out.setdefault(k.strip(), v.strip())
+            out.setdefault(k.strip(), _unquote(v.strip()))
         elif not (sep and line[:1].isspace()):  # neither key nor nested key: a value wrapped over lines
             out.setdefault("<continuation line>", line)
     return out, m.group(2)
@@ -380,6 +392,10 @@ def selftest():
         with open(p, "w", encoding="utf-8") as f:
             f.write(f"---\nname: {name or slug}\ndescription: {desc}\ntype: {typ}\n{extra}---\n\n{body}\n")
         return p
+
+    for raw, want in (('"a \\"b\\" `c`"', 'a "b" `c`'), ("'it''s'", "it's"), ("plain: x", "plain: x")):
+        got = frontmatter(f"---\ndescription: {raw}\n---\n")[0].get("description")
+        ok(got == want, f"unquote {raw!r}: {got!r} != {want!r}")
 
     def index(home):
         p = os.path.join(home, ".agent-pm-kit", "personal", "index", "INDEX.md")
