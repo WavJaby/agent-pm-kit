@@ -4,8 +4,9 @@
 Schema v1. dispatch = a brief went out: task, kind, x (files, root cause; null = unknown), chain s -> t, candidate dispatched (model, effort, harness, budget), rank, score, best + gate, tie, session, src.
 Hook rows (src "hook") come from the dispatch hook (hooks/dispatch-log.mjs) through `hook`: one JSON object on stdin, one row appended; the task is the brief's Task: name (quota_lib.worker_tags). Rank, score, best and tie stay null there: route.py rank prints them, nothing logs them.
 outcome = an attempt ended: done | fail | abandoned (a capped round writes no row). Outcomes carry no kind: join on task.
-Attempt = (task, candidate) from its first dispatch to its outcome; a repeat dispatch while open is a continuation, not a new attempt.
-audit = open attempts with each task's last worker activity (Claude transcripts via quota_lib.load_usage, cache off). The PM clears one with outcome --outcome abandoned.
+project = the main repo root of the dispatching session (project_of: parent of `git rev-parse --git-common-dir`, absolute, forward slashes; worktree-safe), on hook and outcome rows. A row without one (older log, no repo) belongs to project "?".
+Attempt = (project, task, candidate) from its first dispatch to its outcome; a repeat dispatch while open is a continuation, not a new attempt.
+audit = the caller's project's open attempts with each task's last worker activity (Claude transcripts via quota_lib.load_usage, cache off); --all: every project. The PM clears one with outcome --outcome abandoned, which closes only an attempt of its own project (--project '?' for the legacy rows).
 Local state only, never a repo: task names stay here (they may name private projects); budgets are acct hashes or quota groups.
 hook and outcome append one row; show and audit only read; a bare run prints help.
 
@@ -13,7 +14,7 @@ Reads: <state>/routing/log.jsonl; hook also reads <state>/accounts.json, <state>
 Writes: <state>/routing/log.jsonl (hook, outcome)
 Default: read-only
 """
-import argparse, json, os, re, sys, time
+import argparse, json, os, re, subprocess, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _paths  # noqa: E402
 import quota_lib as q  # noqa: E402
@@ -28,7 +29,7 @@ SRCS = ("hook",)  # dispatch rows written by the dispatch hook; hand-written or 
 CAND_KEYS = ("model", "effort", "harness", "budget")
 CAND_RE = re.compile(r"(\S+)\s+(\S+)\s+(\S+)\s+@(\S+)")  # candidate text: model effort harness @budget
 PLAIN_RE = re.compile(r"\S{1,200}")
-PATHISH_RE = re.compile(r"[\\/]|^[A-Za-z]:")  # a file or drive path: never written to a row
+PATHISH_RE = re.compile(r"[\\/]|^[A-Za-z]:")  # a file or drive path: never in a task or candidate token (project is the one path field)
 
 
 def _one(name, v, allowed):
@@ -42,6 +43,31 @@ def _plain(name, v):
     if not isinstance(v, str) or not PLAIN_RE.fullmatch(v) or PATHISH_RE.search(v):
         raise ValueError(f"{name} {v!r}: want one plain token (no spaces, no path)")
     return v
+
+
+def _project(v):
+    """-> v when None or a non-empty one-line string (a project root path), else ValueError."""
+    if v is not None and (not isinstance(v, str) or not v or "\n" in v or len(v) > 1000):
+        raise ValueError(f"project {v!r}: want a repo root path or null")
+    return v
+
+
+def project_of(path):
+    """-> the main repo root of `path` (parent of its git common dir: a linked worktree maps to its main checkout), absolute, forward slashes; None outside a repo."""
+    try:
+        r = subprocess.run(["git", "-C", path, "-c", "safe.directory=*", "rev-parse", "--path-format=absolute", "--git-common-dir"], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    out = r.stdout.strip()
+    return os.path.dirname(os.path.abspath(out)).replace("\\", "/") if r.returncode == 0 and out else None
+
+
+LEGACY = "?"  # project of a row without one
+
+
+def proj_key(r):
+    """Row or attempt -> its project key: the project, else LEGACY."""
+    return r.get("project") or LEGACY
 
 
 def _count(name, v):
@@ -101,9 +127,9 @@ def _best(b):
     return {"chain": _chain(b["chain"]), "gate": b["gate"]}
 
 
-def dispatch_row(t, task, kind, cand, chain=None, files=None, root_cause=None, rank=None, score=None, best=None, tie=None, session=None, src=None):
+def dispatch_row(t, task, kind, cand, chain=None, files=None, root_cause=None, rank=None, score=None, best=None, tie=None, session=None, src=None, project=None):
     """-> one validated dispatch row. cand: the candidate dispatched now (text or dict); chain: [s] or [s, t], default [cand]; best: {chain, gate} of the unconstrained best, or None.
-    files, root_cause, rank, score, best, tie, session, src: None when unknown; src only on rows a writer tags (SRCS), absent otherwise."""
+    files, root_cause, rank, score, best, tie, session, src, project: None when unknown; src and project absent from the row when None."""
     cand = candidate(cand)
     chain = _chain(chain or [cand])
     if cand not in chain:
@@ -114,12 +140,17 @@ def dispatch_row(t, task, kind, cand, chain=None, files=None, root_cause=None, r
            "session": None if session is None else _plain("session", session)}
     if src is not None:
         row["src"] = _one("src", src, SRCS)
+    if project is not None:
+        row["project"] = _project(project)
     return row
 
 
-def outcome_row(t, task, cand, outcome):
-    """-> one validated outcome row: the attempt (task, candidate) ended. Rounds are not stored: the attempt's dispatch count n (attempts) carries them."""
-    return {"v": V, "type": "outcome", "t": float(t), "task": _plain("task", task), "candidate": candidate(cand), "outcome": _one("outcome", outcome, OUTCOMES)}
+def outcome_row(t, task, cand, outcome, project=None):
+    """-> one validated outcome row: the attempt (project, task, candidate) ended; project None -> absent (LEGACY). Rounds are not stored: the attempt's dispatch count n (attempts) carries them."""
+    row = {"v": V, "type": "outcome", "t": float(t), "task": _plain("task", task), "candidate": candidate(cand), "outcome": _one("outcome", outcome, OUTCOMES)}
+    if project is not None:
+        row["project"] = _project(project)
+    return row
 
 
 def check_row(r):
@@ -129,8 +160,8 @@ def check_row(r):
     if r["type"] == "dispatch":
         x = r.get("x") or {}
         return dispatch_row(r["t"], r["task"], r["kind"], r["candidate"], chain=r["chain"], files=x.get("files"), root_cause=x.get("root_cause"),
-                            rank=r.get("rank"), score=r.get("score"), best=r.get("best"), tie=r.get("tie"), session=r.get("session"), src=r.get("src"))
-    return outcome_row(r["t"], r["task"], r["candidate"], r["outcome"])
+                            rank=r.get("rank"), score=r.get("score"), best=r.get("best"), tie=r.get("tie"), session=r.get("session"), src=r.get("src"), project=r.get("project"))
+    return outcome_row(r["t"], r["task"], r["candidate"], r["outcome"], project=r.get("project"))
 
 
 def log_path(state=None):
@@ -177,14 +208,15 @@ def budget_of(d, state=None):
 
 
 def hook_row(d, state=None):
-    """Hook input {t, brief, kind, session, model, effort, harness, provider} (dispatch-log.mjs routingInput) -> one validated dispatch row, src hook.
+    """Hook input {t, brief, kind, session, model, effort, harness, provider, cwd} (dispatch-log.mjs routingInput) -> one validated dispatch row, src hook; project = project_of(cwd).
     task = the brief's Task: name (quota_lib.worker_tags, the transcript's rule); no Task: line -> None -> refused (ValueError).
     model -> its price family (quota_parse.family, the key route_model.model_key gives; no numpy here); absent model / effort -> '?'. files, root_cause: null."""
     model = d.get("model") or "?"
     cand = {"model": quota_parse.family(model) or model, "effort": d.get("effort") or "?", "harness": d.get("harness"), "budget": budget_of(d, state)}
     brief = d.get("brief")
     task = q.worker_tags(brief if isinstance(brief, str) else "")["task"]
-    return dispatch_row(d.get("t"), task, d.get("kind"), cand, session=d.get("session"), src="hook")
+    cwd = d.get("cwd")
+    return dispatch_row(d.get("t"), task, d.get("kind"), cand, session=d.get("session"), src="hook", project=project_of(cwd) if isinstance(cwd, str) else None)
 
 
 def append(rows, state=None):
@@ -214,29 +246,40 @@ def read_rows(state=None):
 
 
 def attempts(rows):
-    """Time-ordered rows -> attempts [{task, kind, candidate, t_open, t_close, outcome, dispatch, n}] in open order.
-    An attempt runs from the first dispatch of (task, candidate) to its outcome; a repeat dispatch while open is a continuation (capped round): n, no new attempt.
+    """Time-ordered rows -> attempts [{project, task, kind, candidate, t_open, t_close, outcome, dispatch, n}] in open order; project = proj_key (LEGACY when the row has none).
+    An attempt runs from the first dispatch of (project, task, candidate) to its outcome; a repeat dispatch while open is a continuation (capped round): n, no new attempt.
     An outcome with no open dispatch makes a closed attempt with dispatch None. outcome None = open."""
     out, live = [], {}
     for r in rows:
-        key = (r["task"], cand_str(r["candidate"]))
+        key = (proj_key(r), r["task"], cand_str(r["candidate"]))
         if r["type"] == "dispatch":
             if key in live:
                 live[key]["n"] += 1
                 continue
-            live[key] = {"task": r["task"], "kind": r["kind"], "candidate": r["candidate"], "t_open": r["t"], "t_close": None, "outcome": None, "dispatch": r, "n": 1}
+            live[key] = {"project": key[0], "task": r["task"], "kind": r["kind"], "candidate": r["candidate"], "t_open": r["t"], "t_close": None, "outcome": None, "dispatch": r, "n": 1}
             out.append(live[key])
             continue
         a = live.pop(key, None)
         if a is None:
-            a = {"task": r["task"], "kind": None, "candidate": r["candidate"], "t_open": r["t"], "t_close": None, "outcome": None, "dispatch": None, "n": 0}
+            a = {"project": key[0], "task": r["task"], "kind": None, "candidate": r["candidate"], "t_open": r["t"], "t_close": None, "outcome": None, "dispatch": None, "n": 0}
             out.append(a)
         a["t_close"], a["outcome"] = r["t"], r["outcome"]
     return out
 
 
-def open_attempts(rows):
-    return [a for a in attempts(rows) if a["outcome"] is None]
+def open_attempts(rows, project=None):
+    """Open attempts; project given -> only that project's (LEGACY = the rows without one)."""
+    return [a for a in attempts(rows) if a["outcome"] is None and project in (None, a["project"])]
+
+
+def caller_project(arg):
+    """--project value -> project key: '?' -> LEGACY; a path -> project_of(path); None -> project_of(cwd). ValueError outside a repo."""
+    if arg == LEGACY:
+        return LEGACY
+    p = project_of(arg or os.getcwd())
+    if p is None:
+        raise ValueError(f"{arg or os.getcwd()}: not in a git repo; pass --project <repo dir> (or '?' for rows without a project)")
+    return p
 
 
 def worker_activity(since):
@@ -276,13 +319,16 @@ def cmd_hook(a):
 
 
 def cmd_outcome(a):
+    proj = caller_project(a.project)
     cand = a.candidate
     if cand is None:
-        mine = [x for x in open_attempts(read_rows(a.state)[0]) if x["task"] == a.task]
+        mine = [x for x in open_attempts(read_rows(a.state)[0], proj) if x["task"] == a.task]
+        if not mine and a.if_open:
+            return
         if len(mine) != 1:
-            raise ValueError(f"{len(mine)} open attempts for {a.task}: pass --candidate (audit lists them)")
+            raise ValueError(f"{len(mine)} open attempts for {a.task} in project {proj}: pass --candidate (audit lists them)")
         cand = mine[0]["candidate"]
-    row = outcome_row(time.time(), a.task, cand, a.outcome)
+    row = outcome_row(time.time(), a.task, cand, a.outcome, project=None if proj == LEGACY else proj)
     append([row], a.state)
     print(f"outcome {row['task']} {row['outcome']} {cand_str(row['candidate'])}")
 
@@ -299,15 +345,17 @@ def cmd_show(a):
 
 
 def cmd_audit(a):
+    proj = None if a.all else caller_project(a.project)
     rows, bad = read_rows(a.state)
-    opens = open_attempts(rows)
+    opens = open_attempts(rows, proj)
+    where = "all projects" if proj is None else f"project {proj}"
     if not opens:
-        print("no open attempts")
+        print(f"no open attempts ({where})")
     else:
-        print(f"{len(opens)} open attempt(s); clear one: outcome TASK --outcome abandoned (add --candidate when the task has several)")
+        print(f"{len(opens)} open attempt(s), {where}; clear one: outcome TASK --outcome abandoned (add --candidate when the task has several; --project for another project's)")
         for x in audit(opens, worker_activity(min(y["t_open"] for y in opens))):
             last = "-" if x["last"] is None else _when(x["last"])
-            print(f"{x['task']:<26} {(x['kind'] or '-'):<10} dispatched {_when(x['t_open'])}  worker last active {last}  {cand_str(x['candidate'])}")
+            print(f"{x['task']:<26} {(x['kind'] or '-'):<10} dispatched {_when(x['t_open'])}  worker last active {last}  {cand_str(x['candidate'])}" + ("" if proj else f"  {x['project']}"))
     if bad:
         print(f"{bad} line(s) not a v1 routing row, skipped", file=sys.stderr)
 
@@ -321,12 +369,17 @@ def main(argv=None):
     o = sub.add_parser("outcome", help="append an outcome row for an attempt")
     o.add_argument("task", help="task name")
     o.add_argument("--outcome", required=True, choices=OUTCOMES)
-    o.add_argument("--candidate", help="attempt candidate 'model effort harness @budget' (default: the task's only open attempt)")
+    o.add_argument("--candidate", help="attempt candidate 'model effort harness @budget' (default: the task's only open attempt in the project)")
+    o.add_argument("--if-open", action="store_true", help="no open attempt for the task -> write nothing, exit 0 (the dispatch hook's cancel: the dispatch may have had no Kind: line)")
+    o.add_argument("--project", help="repo dir whose attempt this closes (default: the current dir's repo); '?' = rows without a project")
     o.set_defaults(run=cmd_outcome)
     s = sub.add_parser("show", help="list attempts")
     s.add_argument("--task", help="only this task")
     s.set_defaults(run=cmd_show)
-    sub.add_parser("audit", help="open attempts with their worker's last activity").set_defaults(run=cmd_audit)
+    u = sub.add_parser("audit", help="the project's open attempts with their worker's last activity")
+    u.add_argument("--project", help="repo dir (default: the current dir's repo); '?' = rows without a project")
+    u.add_argument("--all", action="store_true", help="every project, '?' included")
+    u.set_defaults(run=cmd_audit)
     a = ap.parse_args(argv)
     try:
         a.run(a)

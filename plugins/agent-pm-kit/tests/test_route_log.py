@@ -148,6 +148,14 @@ class ByTaskKind(unittest.TestCase):
                          {"t-one": "bounded", "t-two": "-", "t-three": "mixed"})
 
 
+def git_repo(d, name):
+    """-> path of a fresh git repo <d>/<name>."""
+    p = os.path.join(d, name)
+    os.makedirs(p)
+    subprocess.run(["git", "init", "-q", p], check=True)
+    return p
+
+
 class Cli(unittest.TestCase):
     def run_cli(self, state, *args):
         return subprocess.run([sys.executable, "-I", os.path.join(SCRIPTS, "route_log.py"), "--state", state, *args],
@@ -171,19 +179,59 @@ class Cli(unittest.TestCase):
 
     def test_hook_writes_dispatch_then_outcome_show_audit(self):
         with tempfile.TemporaryDirectory() as d:
+            repo = git_repo(d, "proj")
             r = self.run_hook(d, {"t": 100, "brief": "Task: cli-t\nKind: bounded\n", "kind": "bounded", "session": None, "model": "claude-haiku-5-5", "effort": "xhigh",
-                                  "harness": "claude-code", "provider": None})
+                                  "harness": "claude-code", "provider": None, "cwd": repo})
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertEqual(r.stdout, "")
-            r = self.run_cli(d, "outcome", "cli-t", "--outcome", "done")
+            r = self.run_cli(d, "outcome", "cli-t", "--outcome", "done", "--project", repo)
             self.assertEqual(r.returncode, 0, r.stderr)
             r = self.run_cli(d, "show")
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertIn("done", r.stdout)
-            r = self.run_cli(d, "outcome", "cli-t", "--outcome", "done")  # no open attempt left
+            r = self.run_cli(d, "outcome", "cli-t", "--outcome", "done", "--project", repo)  # no open attempt left
             self.assertEqual(r.returncode, 2)
-            r = self.run_cli(d, "audit")  # nothing open: no transcript read
-            self.assertEqual((r.returncode, r.stdout.strip()), (0, "no open attempts"))
+            r = self.run_cli(d, "outcome", "cli-t", "--outcome", "abandoned", "--project", repo, "--if-open")  # the hook's cancel: none open -> nothing, rc 0
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(len(rl.read_rows(d)[0]), 2)
+            r = self.run_cli(d, "audit", "--project", repo)  # nothing open: no transcript read
+            self.assertEqual((r.returncode, r.stdout.strip()), (0, f"no open attempts (project {rl.project_of(repo)})"))
+
+    def test_project_scopes_outcome_and_audit(self):
+        # F3: attempt key (project, task, candidate); outcome closes only the caller's project's attempt; '?' = rows without a project; audit lists the caller's, --all every one
+        with tempfile.TemporaryDirectory() as d:
+            a, b = git_repo(d, "a"), git_repo(d, "b")
+            pa, pb = rl.project_of(a), rl.project_of(b)
+            rl.append([rl.dispatch_row(100, "fixes", "bounded", S, project=pa), rl.dispatch_row(101, "fixes", "bounded", S, project=pb),
+                       rl.dispatch_row(102, "old", "bounded", S)], d)
+            self.assertEqual([(x["project"], x["n"]) for x in rl.open_attempts(rl.read_rows(d)[0])], [(pa, 1), (pb, 1), ("?", 1)])  # same task + cell, two projects: two attempts
+            r = self.run_cli(d, "outcome", "old", "--outcome", "abandoned", "--project", a)  # another project's (legacy) attempt: refused
+            self.assertEqual(r.returncode, 2)
+            r = self.run_cli(d, "outcome", "fixes", "--outcome", "done", "--project", a)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual({x["project"] for x in rl.open_attempts(rl.read_rows(d)[0])}, {pb, "?"})
+            self.assertEqual(rl.read_rows(d)[0][-1]["project"], pa)
+            r = self.run_cli(d, "outcome", "old", "--outcome", "abandoned", "--project", "?")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertNotIn("project", rl.read_rows(d)[0][-1])
+            self.assertEqual([x["project"] for x in rl.open_attempts(rl.read_rows(d)[0], pa)], [])
+            self.assertEqual([x["project"] for x in rl.open_attempts(rl.read_rows(d)[0], pb)], [pb])
+            r = self.run_cli(d, "outcome", "fixes", "--outcome", "done", "--project", os.path.join(d, "not-a-repo"))
+            self.assertEqual(r.returncode, 2)
+            self.assertIn("not in a git repo", r.stderr)
+
+    def test_project_of_is_the_main_root_from_a_worktree(self):
+        with tempfile.TemporaryDirectory() as d:
+            main = git_repo(d, "main")
+            subprocess.run(["git", "-C", main, "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "i"], check=True)
+            wt = os.path.join(d, "wt")
+            subprocess.run(["git", "-C", main, "worktree", "add", "-q", wt, "-b", "wt"], check=True)
+            got = rl.project_of(os.path.join(wt))
+            self.assertEqual(got, rl.project_of(main))
+            self.assertNotIn("\\", got)
+            self.assertTrue(os.path.isabs(got))
+            self.assertEqual(os.path.normcase(os.path.realpath(got)), os.path.normcase(os.path.realpath(main)))
+            self.assertIsNone(rl.project_of(d))
 
     def test_bad_hook_input_is_refused(self):  # kind outside the list, no task, not JSON, not an object: rc 2, nothing written
         base = {"t": 1, "brief": "Task: x\nKind: bounded\n", "kind": "bounded", "session": None, "model": "claude-haiku-5-5", "effort": "?", "harness": "claude-code", "provider": None}

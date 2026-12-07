@@ -312,14 +312,14 @@ class Cli(unittest.TestCase):
             r = self.run_cli(d, "rank", "bounded", "--cand", self.C1, "--cand", self.C2)
             self.assertEqual((r.returncode, "BEST " in r.stdout), (0, True), r.stderr)
             self.assertFalse(os.path.exists(rl.log_path(d)))
-            rl.append([rl.dispatch_row(1.0, "cli-t", "bounded", self.C1)], d)  # the dispatch hook's row (route_log hook), written here by the library
+            rl.append([rl.dispatch_row(1.0, "cli-t", "bounded", self.C1)], d)  # the dispatch hook's row (route_log hook), written here by the library; no project -> '?'
             rows, bad = rl.read_rows(d)
             self.assertEqual((len(rows), bad, rows[0]["type"]), (1, 0, "dispatch"))
-            r = self.run_cli(d, "record", "cli-t", "--outcome", "done")
+            r = self.run_cli(d, "record", "cli-t", "--outcome", "done", "--project", "?")
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertEqual(rl.open_attempts(rl.read_rows(d)[0]), [])
-            r = self.run_cli(d, "audit")
-            self.assertEqual((r.returncode, r.stdout.strip()), (0, "no open attempts"))
+            r = self.run_cli(d, "audit", "--all")
+            self.assertEqual((r.returncode, r.stdout.strip()), (0, "no open attempts (all projects)"))
 
     def test_bad_candidate_refused(self):
         with tempfile.TemporaryDirectory() as d:

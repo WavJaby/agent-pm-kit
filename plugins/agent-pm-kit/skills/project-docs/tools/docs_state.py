@@ -46,7 +46,7 @@ show [--filter GROUP]... [--plan DOC] [--max-chars N] [--json] [--clean [--messa
   migration     `migration: incremental` in docs/.agent/.project-docs (L11): one line, the count of legacy docs left (`docs_drift.legacy_docs`, derived, never stored);
                 `--filter migration` adds a line per doc with its reason. None left -> one line saying so; the next `rec` removes the `migration:` line. Not with `--plan`.
   running       dispatch rows with no report row yet (a cancel or `rec close` is one): `<item> <role> <id> <task> [model]`
-  routing       one line: the open routing attempts of every project (<state>/routing/log.jsonl dispatch rows with no outcome; route_log.open_attempts), their task names, and the
+  routing       one line: this project's open routing attempts (<state>/routing/log.jsonl dispatch rows of the cwd's main repo root with no outcome; route_log.open_attempts), their task names, and the
                 `route.py record` call that closes one. Not with `--plan`.
   review        an item or request whose recorded commit is on an unmerged branch (merge owed): `<node> <sha7> <branches>`
   request       open manager requests (a request in review is listed there only): `req:<n> open [@<node>] "<text>"`
@@ -708,12 +708,14 @@ ROUTE_SCRIPTS = Path(__file__).resolve().parents[2] / "delegation-orchestrator" 
 
 
 def routing_state() -> list[dict]:
-    """Open routing attempts, every project (the routing log is per OS user): route_log.open_attempts over <state>/routing/log.jsonl = dispatch rows with no outcome row. The one attempt definition."""
+    """Open routing attempts of this project (route_log.project_of(cwd); the routing log is per OS user, rows carry their project): route_log.open_attempts. Outside a repo: none.
+    Rows without a project (older log) are route.py audit --all's only."""
     if str(ROUTE_SCRIPTS) not in sys.path:
         sys.path.append(str(ROUTE_SCRIPTS))  # appended: a module of this dir never shadows one of the tools dir
     import route_log
 
-    return route_log.open_attempts(route_log.read_rows()[0])
+    proj = route_log.project_of(os.getcwd())
+    return [] if proj is None else route_log.open_attempts(route_log.read_rows()[0], proj)
 
 
 def routing_lines(opens: list[dict] | None) -> list[str]:
@@ -721,7 +723,7 @@ def routing_lines(opens: list[dict] | None) -> list[str]:
     if not opens:
         return []
     tasks = sorted({a["task"] for a in opens})
-    return [f"routing {len(opens)} open attempt(s), all projects: {', '.join(tasks)} -- record each ended one: route.py record TASK --outcome done|fail|abandoned (route.py audit lists them)"]
+    return [f"routing {len(opens)} open attempt(s), this project: {', '.join(tasks)} -- record each ended one: route.py record TASK --outcome done|fail|abandoned (route.py audit lists them)"]
 
 
 def migration_lines(state: tuple[str | None, dict[str, str], bool] | None, capped: bool) -> list[str]:
