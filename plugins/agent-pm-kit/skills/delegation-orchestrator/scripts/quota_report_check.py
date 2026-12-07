@@ -1372,9 +1372,9 @@ def dispatch_selftest():
     PM session (T0 = 10:00Z): response P0 at T0-10 s (1,000,000 tok, before the anchor), dispatch d0 (Agent, id ag0, no transcript) at T0-5 s (50,000), manager message uuid aaaaaaaa at T0 (ledger msg row),
     P1 T0+10 (200,000), d1 delegate_task (id task-1, thread th-1) in P2 T0+20 (30,000), d2 Agent (id ag2) in P3 T0+30 (4,000). Expected A: d0 unknown (no msg row before it), d1 230K, d2 234K, shared 1 each.
     Worker w1 (thread th-1, reported): R1 W0 50,000 Read; R2 W0+10 6,000 Write of the brief's state note notes/w1-state.md (not a first write); R3 W0+20 700,000 Edit; R4 W0+30 80,000.
-      -> C1 50K, C2 756K, calls 2, wall 21 s (from the brief record at W0-1), D 836K, share 756/836 = 90 %. Worker ag2 (sub-agent file, running: no report row): R1 90,000 Bash git commit; R2 3,000,000 -> C1 = C2 = 90K, calls 0, D 3.09M partial.
+      -> C1 50K, I 56K (R1 Read 50K + R2 state-note write 6K: not work writes), calls 2, wall 21 s (from the brief record at W0-1 to R3), D 836K, share 56/836 = 7 %; R3 Edit = E, R4 = W. Worker ag2 (sub-agent file, running: no report row): R1 90,000 Bash git commit = E (first write, so I empty); R2 3,000,000 = W -> C1 90K, I none, calls 0, wall 0.0, D 3.09M partial.
     Briefs (chars / 2.8, rounded): d0 22 -> 8, d1 18 + 9 + 50 + 13 = 90 -> 32, d2 27 -> 10; median 10, n 3.
-    Medians: A (230K, 234K) -> 232K; C1 (50K, 90K) -> 70K; C2 (756K, 90K) -> 423K; D finished only -> 836K (n 1); share n 1 -> 90 %."""
+    Medians: A (230K, 234K) -> 232K; C1 (50K, 90K) -> 70K; I (56K) n 1 -> 56K; D finished only -> 836K (n 1); share n 1 -> 7 %."""
     import tempfile
     import dispatch_cost as dc
     t0 = datetime(2026, 11, 20, 10, 0, tzinfo=timezone.utc).timestamp()
@@ -1422,14 +1422,14 @@ def dispatch_selftest():
         recs, sess = q.load_usage(0, roots=[(q.LOCAL, os.path.join(d, "projects"))], resolve=lambda sid, t: "A", acct_log=os.path.join(d, "absent.jsonl"))
         ds = {x["task"]: x for x in dc.measure_ledger(led, recs, sess, threads={w1: "th-1"})}
         tok = lambda x, k: None if x[k] is None else x[k]["tok"]
-        got = {k: (tok(x, "A"), x["shared"], tok(x, "C1"), tok(x, "C2"), x["calls"], x["wall_s"], tok(x, "D"), x["running"]) for k, x in ds.items()}
-        want = {"w0": (None, None, None, None, None, None, None, True), "w1": (230_000, 1, 50_000, 756_000, 2, 21.0, 836_000, False), "w2": (234_000, 1, 90_000, 90_000, 0, 0.0, 3_090_000, True)}
-        check("phases per dispatch (A, shared, C1, C2, calls, wall, D, running)", got == want, f"{got}")
+        got = {k: (tok(x, "A"), x["shared"], tok(x, "C1"), tok(x, "I"), x["calls"], x["wall_s"], tok(x, "D"), x["running"]) for k, x in ds.items()}
+        want = {"w0": (None, None, None, None, None, None, None, True), "w1": (230_000, 1, 50_000, 56_000, 2, 21.0, 836_000, False), "w2": (234_000, 1, 90_000, None, 0, 0.0, 3_090_000, True)}
+        check("phases per dispatch (A, shared, C1, I, calls, wall, D, running)", got == want, f"{got}")
         b = {k: (x["B_chars"], x["B_tok"]) for k, x in ds.items()}
         check("brief chars and token estimate", b == {"w0": (22, 8), "w1": (90, 32), "w2": (27, 10)}, str(b))
-        check("share finished only", ds["w1"]["share"] == 756_000 / 836_000 and ds["w2"]["share"] is None, f"{ds['w1']['share']} {ds['w2']['share']}")
+        check("share finished only", ds["w1"]["share"] == 56_000 / 836_000 and ds["w2"]["share"] is None, f"{ds['w1']['share']} {ds['w2']['share']}")
         med = dc.medians(list(ds.values()))
-        check("medians", (med["A"][:2], med["C1"][:2], med["C2"][:2], med["D"][:2], med["share"][0]) == ((2, 232_000), (2, 70_000), (2, 423_000), (1, 836_000), 1), str(med))
+        check("medians", (med["A"][:2], med["C1"][:2], med["I"][:2], med["D"][:2], med["share"][0]) == ((2, 232_000), (2, 70_000), (1, 56_000), (1, 836_000), 1), str(med))
         led_nomsg = os.path.join(d, "nomsg.jsonl")
         with open(led_nomsg, "w", encoding="utf-8") as f:
             f.write("\n".join(json.dumps(r) for r in ledger if r["t"] != "msg") + "\n")
@@ -1440,7 +1440,7 @@ def dispatch_selftest():
         res = qr.dispatch_item({"pools": live, "all": False}, env)
         cells = [[re.sub(r"<[^>]+>", "", c) for c in re.findall(r"<td>(.*?)</td>", r)] for r in re.findall(r"<tr>(.*?)</tr>", re.search(r'<table class="dsum"[^>]*>(.*?)</table>', res[1], re.S).group(1))] if res[0] == "ok" else []
         shown = [(c[1], c[2]) for c in cells[1:]]  # (n, median) per phase row; thead row first
-        check("report summary table: n and median per phase", shown == [("2", "232K"), ("3", "10"), ("2", "70K"), ("2", "423K"), ("1", "836K"), ("1", "90%")], str(shown))
+        check("report summary table: n and median per phase", shown == [("2", "232K"), ("3", "10"), ("2", "70K"), ("1", "56K"), ("1", "836K"), ("1", "7%")], str(shown))
         check("cannot without a Claude pool", qr.dispatch_item({"pools": [{"platform": "codex", "recs": [], "sess": {}}], "all": False}, env)[:3] == ("empty", "cannot", "why_nodispatch"))
         check("few without a dispatch of the tab's PM sessions", qr.dispatch_item({"pools": live, "all": False}, {**env, "dispatch": []})[:3] == ("empty", "few", "u_dispatch"))
     return bad
