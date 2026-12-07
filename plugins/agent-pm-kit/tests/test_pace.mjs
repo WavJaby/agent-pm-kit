@@ -22,8 +22,8 @@ test("summarize: ctx, band, one entry per account with its 7d forecast and stale
   const s = summarize(CTX, QUOTA);
   assert.equal(s.ctx, "45K");
   assert.equal(s.band, "under 50 % (fixture rule)");
-  assert.deepEqual(s.accts["0123ab"], { label: "", mode: "Normal", use: "5h 12% 7d 34%", ahead: "-0.5", ratio: "-", fc5: "", st5: "", fc7: "lasts to the reset (about 80% then)", st7: "lasts", stale: false });
-  assert.deepEqual(s.accts["4567cd"], { label: "", mode: "Stop", use: "5h 100% 7d 80%", ahead: "+1.0", ratio: "-", fc5: "", st5: "", fc7: "", st7: "", stale: true });
+  assert.deepEqual(s.accts["0123ab"], { label: "", mode: "Normal", use: "5h 12% 7d 34%", ahead: "-0.5", ratio: "-", fc5: "", st5: "", fc7: "lasts to the reset (about 80% then)", st7: "lasts", stale: false, age: null });
+  assert.deepEqual(s.accts["4567cd"], { label: "", mode: "Stop", use: "5h 100% 7d 80%", ahead: "+1.0", ratio: "-", fc5: "", st5: "", fc7: "", st7: "", stale: true, age: null });
   assert.deepEqual(summarize("", ""), { ctx: "?", band: "context_usage gave no parent line", accts: {} });
 });
 
@@ -165,6 +165,22 @@ test("runs-out keys on the state code, never on the text: localised text is igno
   assert.match(at("forecast 7d full: used up"), /\(7d: used up\)/);
   assert.doesNotMatch(at("forecast 7d lasts: runs out (text says so, state does not)"), /\(7d:/);
   assert.doesNotMatch(at("forecast 7d idle: 用完"), /\(7d:/);
+});
+
+test("overrun: a row newer than the STALE reading extends the STALE text in line and diff; an older row leaves it unchanged", () => {
+  const t = 1_800_000_000;
+  const STALE_TXT = "quota reading STALE: check the usage-sample task before pacing on it";
+  const staleQ = QUOTA.replace("ahead +1.0 STALE", "ahead +1.0 STALE reading 40 min old"); // reading time = t - 2400 s
+  const cur = (overrun) => ({ ...summarize(QUIET_CTX, staleQ), t, overrun });
+  const newer = { t: t - 600, pid: 1, started: t - 900, due: ["okp", "codex"] }; // after the reading
+  const older = { t: t - 3000, pid: 1, started: t - 3300, due: ["okp"] }; // before the reading
+  const suffix = "; last sampler run did not finish (10 min ago, sampling okp, codex)";
+  assert.ok(line(cur(newer)).endsWith(`${STALE_TXT}${suffix}`));
+  assert.equal(line(cur(older)), line(cur(null)));
+  assert.ok(line(cur(null)).endsWith(STALE_TXT));
+  const old = { ...summarize(QUIET_CTX, QUOTA.replace(" STALE", "")), t: t - 60 };
+  assert.deepEqual(diff(old, cur(newer)), [`CHANGE 4567cd ${STALE_TXT}${suffix}`]);
+  assert.deepEqual(diff(old, cur(older)), [`CHANGE 4567cd ${STALE_TXT}`]);
 });
 
 test("pace hook: silent without the usage log in both modes, with no state written", () => withHome(({ home, state, run }) => {
