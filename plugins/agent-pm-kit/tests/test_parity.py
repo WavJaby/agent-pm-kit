@@ -50,10 +50,10 @@ class Parity(unittest.TestCase):
     def test_lock_protocol_equal(self):
         # lib/lockfile.mjs and _paths.locked are one exclusive-create protocol: same file mode, poll interval, stale age (test_paths_equal) and the ledger lock path of both runtimes
         url = "file:///" + os.path.join(ROOT, "lib", "lockfile.mjs").replace("\\", "/").lstrip("/")
-        node = run([shutil.which("node"), "--input-type=module", "-e", f"import * as l from {json.dumps(url)}; console.log(JSON.stringify([l.LOCK_MODE, l.LOCK_POLL_MS]))"], ROOT)
+        node = run([shutil.which("node"), "--input-type=module", "-e", f"import * as l from {json.dumps(url)}; console.log(JSON.stringify([l.LOCK_MODE, l.LOCK_POLL_MS, l.LOCK_WAIT_MS]))"], ROOT)
         sys.path.insert(0, SCRIPTS)
         import _paths
-        self.assertEqual(node, [_paths.LOCK_MODE, round(_paths.LOCK_POLL_S * 1000)])
+        self.assertEqual(node, [_paths.LOCK_MODE, round(_paths.LOCK_POLL_S * 1000), _paths.LOCK_WAIT_S * 1000])
         with tempfile.TemporaryDirectory() as d:  # the file _paths.locked creates carries that mode (POSIX; Windows reports no group/other bits)
             lock = os.path.join(d, "x.lock")
             with _paths.locked(os.path.join(d, "x"), lock=lock):

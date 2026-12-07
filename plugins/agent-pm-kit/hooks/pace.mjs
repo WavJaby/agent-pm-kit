@@ -70,7 +70,7 @@ function safe(fn, dflt) {
 }
 
 /** One hook run -> sticky text, "" when silent. prompt always measures; tool measures unless the last measure is younger than pace.check_s. */
-export async function pace(p, mode) {
+export async function pace(p, mode, runTool = run) {
   if (mode !== "prompt" && mode !== "tool") throw new Error(`unknown mode ${mode}`);
   if (!existsSync(usageLog())) return "";
   const file = join(STATE_DIR, `${/^[0-9a-f-]{36}$/.test(p.session_id ?? "") ? p.session_id : "unknown"}.json`);
@@ -78,7 +78,7 @@ export async function pace(p, mode) {
   const now = Date.now() / 1000;
   const cfg = effective(SKILL, now);
   if (mode === "tool" && now - (old.t ?? 0) < cfg["pace.check_s"]) return "";
-  const cur = { t: now, ...(await measure(p)), ...safeConfigState(now), overrun: lastOverrun() };
+  const cur = { t: now, ...(await measure(p, old, runTool)), ...safeConfigState(now), overrun: lastOverrun() };
   mkdirSync(STATE_DIR, { recursive: true });
   const changes = old.t === undefined ? [] : diff(old, cur);
   writeFileSync(file, JSON.stringify(cur));
@@ -143,21 +143,26 @@ export function wrapNote(tokens, capK, pct, model, said, ext = null, id = "?", s
   return { said: level, text };
 }
 
-/** Both tools at once; their text goes to summarize(). */
-async function measure(p) {
+/** Both tools at once; their text goes to summarize(). context_usage timing out is its own state: logged, and ctx + band stay as `old` had them, so no band change is emitted from a missing reading. */
+async function measure(p, old, runTool) {
   const args = ["--state", "--cwd", String(p.cwd ?? home())];
   if (p.transcript_path) args.push("--transcript", p.transcript_path); // the cwd moves with the shell; the transcript does not
   else if (/^[0-9a-f-]{36}$/.test(p.session_id ?? "")) args.push("--session", p.session_id);
-  const [ctxText, quotaText] = await Promise.all([run("context_usage.py", args), run("quota_status.py", [])]);
-  return summarize(ctxText, quotaText);
+  const [ctxText, quotaText] = await Promise.all([runTool("context_usage.py", args), runTool("quota_status.py", [])]);
+  const s = summarize(ctxText ?? "", quotaText ?? "");
+  if (ctxText === null) {
+    hookError("pace", new Error(`context_usage.py timed out after ${TOOL_TIMEOUT_MS} ms: context band kept as before`));
+    Object.assign(s, { ctx: old.ctx ?? "?", band: old.band ?? "" });
+  }
+  return s;
 }
 
-/** Stdout of one plugin tool; "" when it did not run or timed out. rc 1 is a reading with findings (quota_status: a stale reading), not a failure. */
+/** Stdout of one plugin tool; null when it timed out, "" when it did not run. rc 1 is a reading with findings (quota_status: a stale reading), not a failure. */
 function run(script, args) {
   const [cmd, ...rest] = toolArgv(join(SCRIPTS, script), args);
   return new Promise((resolve) => {
     execFile(cmd, rest, { encoding: "utf8", timeout: TOOL_TIMEOUT_MS, windowsHide: true }, (err, out) => {
-      resolve(err && err.code !== 1 ? "" : (out ?? "").replace(/\r\n/g, "\n")); // Windows Python writes CRLF; `.` stops at \r
+      resolve(err?.killed ? null : err && err.code !== 1 ? "" : (out ?? "").replace(/\r\n/g, "\n")); // Windows Python writes CRLF; `.` stops at \r
     });
   });
 }

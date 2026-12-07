@@ -328,7 +328,7 @@ class _Store:
             with open(tmp, "wb") as f:
                 f.write(CACHE_MAGIC + len(body).to_bytes(4, "big") + hashlib.sha256(body).digest())
                 f.write(body)
-            os.replace(tmp, self.path)
+            _paths.replace(tmp, self.path)
         finally:
             if os.path.exists(tmp):
                 os.remove(tmp)

@@ -11,10 +11,11 @@
 // stop: blocks the stop once per new breakage (state.reported) so the PM sees the reason and tells the Manager; stop_hook_active or an already-reported signature -> silent.
 // PM sessions only speak (a Worker cannot reach the Manager); check + repair run in every session. Never fails the session; an error is logged (lib/hook-errors.mjs).
 import { createHash } from "node:crypto";
-import { existsSync, linkSync, lstatSync, mkdirSync, readFileSync, renameSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, lstatSync, mkdirSync, readFileSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PM, addContext, block as blockStop, isDirectRun, readPayload, role, sticky } from "./sticky.mjs";
 import { hookError } from "../lib/hook-errors.mjs";
+import { renameRetry, writeFileAtomic } from "../lib/lockfile.mjs";
 import { stateRoot } from "../lib/paths.mjs";
 
 // fix text names the stable launcher, not this versioned path: old plugin roots are deleted on update
@@ -43,7 +44,7 @@ function removeLink(p) {
 function replaceWithLink(a, b) {
   const tmp = `${b}.tmp-${process.pid}`;
   linkSync(a, tmp);
-  try { renameSync(tmp, b); } catch (e) { try { unlinkSync(tmp); } catch { } throw e; }
+  renameRetry(tmp, b);
 }
 
 /** {problems, repaired}. create: also make missing hard links and junctions (relink). Unsafe cases are problems, never touched. */
@@ -99,7 +100,7 @@ function loadState() {
 
 function saveState(state) {
   mkdirSync(stateRoot(), { recursive: true });
-  writeFileSync(stateFile(), JSON.stringify(state, null, 1));
+  writeFileAtomic(stateFile(), JSON.stringify(state, null, 1)); // read by every session at SessionStart and Stop: a torn read loses the `good` hashes
 }
 
 /** Hook entry: check + repair in every session; a PM session gets the report (SessionStart context, or a Stop block once per breakage). */

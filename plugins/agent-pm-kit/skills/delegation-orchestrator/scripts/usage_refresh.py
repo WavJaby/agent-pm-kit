@@ -118,14 +118,6 @@ def log_row(rd, acct, log, every, now):
         q.append_rows(log, [row])
 
 
-def write_json(path, obj):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = f"{path}.{os.getpid()}.tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(obj, f)
-    os.replace(tmp, path)
-
-
 def fresh(cached, key, max_age, now):
     """A window kept by the statusLine merge carries its own, older written_at."""
     w = cached.get(key)
@@ -141,7 +133,7 @@ def refresh(cand, a):
     polled = a.force or not all(fresh(rd, k, a.max_age, now) for k in ("five_hour", "seven_day"))
     if polled:
         rd = poll(cand, a.timeout)
-        write_json(path, rd)
+        _paths.write_json(path, rd)
     log_row(rd, cand["acct"], a.log, a.log_every, now)
     return rd, polled
 
@@ -180,7 +172,7 @@ def refresh_all(a):
             st.update(ok=int(now), fail=0)
         p = policy.get(c["acct"]) or {}
         out[key] = {"cfg": c["cfg"], "policy": q.policy_of(policy, c["acct"]), "t3_provider": p.get("t3_provider"), **rd}
-    write_json(POLLS, {c["dir"]: polls[c["dir"]] for c in cands})
+    _paths.write_json(POLLS, {c["dir"]: polls[c["dir"]] for c in cands})
     return out, int(rc)
 
 
@@ -204,17 +196,17 @@ def selftest():
         with open(shim, "w", newline="") as f:
             f.write(f'@"{sys.executable}" "{fake}" %*\r\n' if NT else f'#!/bin/sh\n"{sys.executable}" "{fake}" "$@"\n')
         os.chmod(shim, 0o755)
-        write_json(os.path.join(state, "tools.json"), {"claude": shim})
+        _paths.write_json(os.path.join(state, "tools.json"), {"claude": shim})
         log, calls_dir, polls = os.path.join(state, "usage-log.jsonl"), os.path.join(d, "calls"), os.path.join(state, "cache", "usage-refresh", "polls.json")
         os.makedirs(calls_dir)
         dirs = {"default": os.path.join(d, ".claude"), "x": os.path.join(d, ".claude-x"), "empty": os.path.join(d, ".claude-empty")}
         for k in ("default", "x"):
             os.makedirs(dirs[k])
-            write_json(os.path.join(d if k == "default" else dirs[k], ".claude.json"), {"oauthAccount": {"accountUuid": "uuid-" + k}})
-        write_json(os.path.join(dirs["empty"], ".claude.json"), {})  # CLI started there, never logged in: a candidate without a key
+            _paths.write_json(os.path.join(d if k == "default" else dirs[k], ".claude.json"), {"oauthAccount": {"accountUuid": "uuid-" + k}})
+        _paths.write_json(os.path.join(dirs["empty"], ".claude.json"), {})  # CLI started there, never logged in: a candidate without a key
 
         def mode(k, m):
-            write_json(os.path.join(dirs[k], "fake.json"), {"mode": m})
+            _paths.write_json(os.path.join(dirs[k], "fake.json"), {"mode": m})
 
         def lines(path):
             with open(path, encoding="utf-8") as f:
@@ -227,7 +219,7 @@ def selftest():
             st = _paths.read_json(polls)
             for v in st.values():
                 v["fail"] = fn(v.get("fail", 0))
-            write_json(polls, st)
+            _paths.write_json(polls, st)
 
         def run(*args, cfg=None, timeout="30"):
             env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CONFIG_DIR"}
@@ -286,8 +278,8 @@ def selftest():
 
         mode("default", "reply")
         mode("x", "error")
-        write_json(os.path.join(dirs["empty"], "fake.json"), {"mode": "error"})
-        write_json(os.path.join(state, "accounts.json"), {"accounts": {key: {"policy": "burn", "t3_provider": "p"}}})
+        _paths.write_json(os.path.join(dirs["empty"], "fake.json"), {"mode": "error"})
+        _paths.write_json(os.path.join(state, "accounts.json"), {"accounts": {key: {"policy": "burn", "t3_provider": "p"}}})
         n = len(calls())
         rc, o, _, _ = run("--force", "--all-accounts")
         by = {v["cfg"]: v for v in o.values()}

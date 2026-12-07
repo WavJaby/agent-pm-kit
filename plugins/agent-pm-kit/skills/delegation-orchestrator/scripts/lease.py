@@ -89,7 +89,7 @@ def take(dirpath, resource, holder, length, note, t=None):
             return take(dirpath, resource, holder, length, note, t)
         os.remove(tmp)
         return True, lease
-    os.replace(tmp, path)
+    _paths.replace(tmp, path)
     return True, lease
 
 

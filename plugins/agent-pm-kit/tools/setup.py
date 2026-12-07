@@ -54,7 +54,7 @@ from datetime import datetime
 
 PLUGIN_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 sys.path.insert(0, os.path.join(PLUGIN_ROOT, "skills", "delegation-orchestrator", "scripts"))
-from _paths import NAME, agy_path, config_dirs, personal_index, state_root  # the one Python home of the name and the state root (lib/paths.mjs is the other)
+from _paths import NAME, agy_path, config_dirs, locked, personal_index, replace, state_root  # the one Python home of the name and the state root (lib/paths.mjs is the other)
 RULES_DIR = os.path.join(PLUGIN_ROOT, "rules")  # core rule files; modules.json + modules/ beside them (MOD_ROOT)
 MOD_ROOT = [RULES_DIR]  # one-item list: selftest --fake-modules points it at a fixture manifest
 MOD_FIELDS = {"question": str, "example": str, "binds": str, "settings_keys": list}
@@ -173,7 +173,7 @@ def write_if_changed(path, data):
     tmp = f"{path}.{os.getpid()}.tmp"
     with open(tmp, "wb") as f:
         f.write(data)
-    os.replace(tmp, path)
+    replace(tmp, path)
     return True
 
 
@@ -2889,8 +2889,9 @@ def main():
             sys.exit("antigravity: agy not found on PATH or in the installer's directory; install the Antigravity CLI, then rerun")
         else:
             if a.path == "yes":
-                tools = read_json(os.path.join(state_root(), "tools.json"))
-                write_if_changed(os.path.join(state_root(), "tools.json"), (json.dumps({**tools, "agy": os.path.abspath(agy)}, indent=1) + "\n").encode("utf-8"))
+                tj = os.path.join(state_root(), "tools.json")
+                with locked(tj):  # read-modify-write: schedule.py install stores the other tools in the same file
+                    write_if_changed(tj, (json.dumps({**read_json(tj), "agy": os.path.abspath(agy)}, indent=1) + "\n").encode("utf-8"))
             write_record({**setup_record(), "antigravity": a.path == "yes"})
             emit({"antigravity": a.path == "yes", "agy": agy if a.path == "yes" else None})
     elif a.mode == "remove":
