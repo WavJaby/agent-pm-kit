@@ -277,6 +277,43 @@ function markedCodeFiles(root, sid) {
   return [...keys];
 }
 
+// The cwd's own checkout when it is a linked worktree of the project or its code root: a worker writes its markers there, not in `root`.
+// A code-root worktree on a UNC share is not walked (P-c): its session edits cover it (markedCodeFiles).
+function worktreeMarked(root, cwd) {
+  const none = { dir: null, keys: [] };
+  try {
+    const dir = cwd ? findRoot(cwd, [DOCS_TABLE.ROOT_MARKERS[1]]) : null;
+    if (!dir || !statSync(join(dir, ".git")).isFile()) return none;
+    const probe = indexKey(root, join(dir, "_.py"));
+    if (typeof probe !== "object" || probe.checkout !== canonPath(dir) || probe.checkout === canonPath(root)) return none;
+    if (probe.key.startsWith(CODE_KEY) && probe.checkout.startsWith("//")) return none;
+    return { dir, keys: markedFiles(dir).map((rel) => indexKey(root, join(dir, rel))).filter((k) => typeof k === "object").map((k) => k.key) };
+  } catch (e) {
+    hookError("notes-stop.worktree", e); // an unreadable worktree costs its own sweep, not the stale check
+    return none;
+  }
+}
+
+// The index is untracked: a clone, a checkout or pull of the corpus, or a delete leaves it missing or behind the `.note` files (= notes.py _index_outdated),
+// and the read hook then serves nothing or old text. `notes.py stale` rebuilds it.
+function noteStats(root) {
+  const { notes } = docsPaths(root);
+  const rels = [];
+  walkFiles(notes, notes, rels);
+  return rels.filter((r) => r.endsWith(".note")).sort().map((r) => ({ rel: r, ...statSync(join(notes, r)) }));
+}
+
+function indexOutdated(root) {
+  const stats = noteStats(root);
+  if (!stats.length) return false;
+  try {
+    const index = statSync(docsPaths(root).notesIndex).mtimeMs;
+    return stats.some((s) => s.mtimeMs > index);
+  } catch {
+    return true;
+  }
+}
+
 // Could any note be stale? Answered from the file-level digests alone, so the common case
 // costs a few file reads instead of starting Python. Only a file whose bytes moved is worth
 // the precise per-symbol comparison, and only annotated files are looked at at all.
@@ -327,9 +364,11 @@ export function notesStop(ev, { statePrefix = "", mode = "stop" } = {}) {
   // Notes first: they are the half that can lose data. A drift finding is recomputed from the
   // corpus on the next turn; a stranded .note file holding the only copy of a note is not.
   const notes = notesCheck(root, ev, ctx);
-  if (pm) return notes;
-  const base = notes ?? driftCheck(root, ev, ctx);
-  if (base?.kind === "block") return base;
+  if (pm || notes?.kind === "block") return notes;
+  // A worker's notes notice does not skip its drift check (a standing notice, e.g. a missing gate, would skip it at every Stop): a block wins and carries the notice.
+  const drift = driftCheck(root, ev, ctx);
+  if (drift?.kind === "block") return notes ? { kind: "block", reason: `${drift.reason}\n\n${notes.message}` } : drift;
+  const base = notes && drift ? say(`${notes.message}\n\n${drift.message}`) : notes ?? drift;
   // The one_line reminder outranks a notice (one object per invocation): its snapshot advances only when it is delivered, so a block above
   // just defers it; a notice it displaces is appended, never dropped (the drift warn is one-shot).
   const nudge = oneLineCheck(root, ctx);
@@ -358,9 +397,10 @@ function notesCheck(root, ev, ctx) {
   // Drift in notes that already exist is the half that loses data, so it still blocks, and it
   // goes first: only one JSON object may reach stdout, and a stranded .note file outranks a
   // reminder.
-  if (annotatedFilesMoved(root)) {
-    const s = runTool(NOTES_PY, ["stale"], { cwd: root, encoding: "utf8", timeout: 120000 });
-    const report = `${s.stdout || ""}`.trim();
+  if (annotatedFilesMoved(root) || indexOutdated(root)) {
+    const { report = "", failure } = runStale(root, ctx);
+    // A run that fails checks nothing, so it is a notes state to repair, never silence.
+    if (failure) return blockOnce(root, failure, `project-docs: \`notes.py stale\` failed, so no note is being checked. Repair what it names.\n\n${failure}`, ctx);
     // Three losses, one report. STRANDED: a renamed or deleted file leaves its .note file holding
     // the only copy of every note in it. LOST: a symbol renamed in place, which is neither
     // stale nor stranded.
@@ -374,14 +414,49 @@ function notesCheck(root, ev, ctx) {
   }
 
   // Pending markers: a plain substring sweep, no `uv`, no write. Never blocks. Project files: the full sweep; code-root files: this session's edits only.
-  const marked = [...new Set([...markedFiles(root), ...markedCodeFiles(root, ev?.session_id)])];
+  const own = worktreeMarked(root, ev?.cwd);
+  const marked = [...new Set([...markedFiles(root), ...own.keys, ...markedCodeFiles(root, ev?.session_id)])];
   if (!marked.length) return gateCheck(root);
   const shown = marked.slice(0, 3).join(", ");
-  const worktree = marked.some((m) => m.startsWith(CODE_KEY)) ? " A code-root file in a worktree: `--checkout <worktree>`." : "";
+  const worktree = own.keys.length ? ` In this worktree (${own.dir}): run it from there.`
+    : marked.some((m) => m.startsWith(CODE_KEY)) ? " A code-root file in a worktree: `--checkout <worktree>`." : "";
   return say(`project-docs: ${marked.length} file(s) carry unextracted \`@@\` notes `
            + `(${shown}${marked.length > 3 ? `, +${marked.length - 3}` : ""}). `
            + "They are still readable in the source. Run `notes.py extract --write` at a "
            + "stopping point -- before a commit or a compact." + worktree);
+}
+
+// What a `stale` run reads, as a signature: note and source file sets, the code root, the annotated files. A failed run repeats until one of them changes.
+function staleInputs(root) {
+  const dp = docsPaths(root);
+  const sig = (p) => { try { const s = statSync(p); return `${s.size}:${s.mtimeMs}`; } catch { return "-"; } };
+  const read = (p) => { try { return readFileSync(p, "utf8"); } catch { return ""; } };
+  const hashes = read(dp.notesHashes);
+  let annotated = [];
+  try { annotated = Object.keys(JSON.parse(hashes).files ?? {}); } catch { /* absent or malformed: the text itself is in the signature */ }
+  const code = keyPath(root, CODE_KEY);
+  const walked = code !== null && canonPath(code) !== canonPath(root) && !canonPath(code).startsWith("//") && existsSync(code) ? codeFiles(code) : [];
+  return createHash("sha1").update(JSON.stringify([
+    noteStats(root).map((s) => `${s.rel}:${s.size}:${s.mtimeMs}`), hashes, sig(dp.notesIndex), read(join(dp.docs, DOCS_TABLE.CODE_ROOT)), code !== null && existsSync(code),
+    codeFiles(root), walked, annotated.map((key) => sig(keyPath(root, key) ?? "")),
+  ])).digest("hex");
+}
+
+// `notes.py stale` -> {report} | {failure}. A failure is logged once and remembered with its inputs: the same inputs start no second uv run.
+function runStale(root, ctx) {
+  const stamp = stampPath(root, ctx.prefix);
+  const state = readStamp(stamp);
+  if (state.failed && state.failed.inputs === staleInputs(root)) return { failure: state.failed.text };
+  const s = runTool(NOTES_PY, ["stale"], { cwd: root, encoding: "utf8", timeout: 120000 });
+  if (s.status === 0) {
+    if (state.failed) writeFileSync(stamp, JSON.stringify({ ...state, failed: undefined }));
+    return { report: `${s.stdout || ""}`.trim() };
+  }
+  const err = `${s.stderr || s.error?.message || ""}`.trim();
+  const text = `notes.py stale failed (${s.status ?? s.error?.code ?? s.signal}): ${err.slice(-2000)}`;
+  hookError("notes-stop.stale", new Error(`notes.py stale failed: ${err.split(/\r?\n/).at(-1)}`)); // a traceback's cause is its last line
+  writeFileSync(stamp, JSON.stringify({ ...state, failed: { inputs: staleInputs(root), text } }));
+  return { failure: text };
 }
 
 // The corpus can only change when a file does, so a Stop after a pure code turn must not pay
@@ -738,24 +813,30 @@ export function ownerOf(cwd) {
 // Canonical real path (true case on Windows), the path itself when it does not exist.
 const real = (p) => { try { return canonPath(realpathSync.native(p)); } catch { return canonPath(p); } };
 
+// One state file for both halves (notes + drift) = one block channel. `docs/.agent/hidden-note` when the project has a notes tree, `docs/.agent/` when it only has a corpus.
+function stampPath(root, prefix) {
+  const dp = docsPaths(root);
+  return join(existsSync(dp.notes) ? dp.notes : dp.privateDir, `.${prefix}notes-stop-state`);
+}
+function readStamp(stamp) {
+  try {
+    return JSON.parse(readFileSync(stamp, "utf8"));
+  } catch {
+    return {}; // absent or unreadable state must not stop the hook from working
+  }
+}
+
 // Blocking the stop is what makes this a "tidy up before you stop" hook rather than a note for next session: the turn does not end, the reason lands in context, the model fixes it and stops again.
 // Each finding blocks once, ever (manager rule req:95): a finding may wait on a manager decision that cannot be made at once, so a repeated block only burns turns.
 // Keyed on the report text (sha1), across prompts, stop chains and sessions; a new report = new key = one block. Rounds stay possible: fixing one report can uncover the next.
 // Never blocked again != dropped: the report keeps coming as systemMessage, and nothing lives in the block itself (unstripped @@ markers stay in the source, stranded .note files on disk, a digest is re-stamped only by an explicit affirmation).
 function blockOnce(root, key, reason, ctx) {
-  // One state file for both halves (notes + drift) = one block channel. `docs/.agent/hidden-note` when the project has a notes tree, `docs/.agent/` when it only has a corpus.
-  const dp = docsPaths(root);
-  const home = existsSync(dp.notes) ? dp.notes : dp.privateDir;
-  const stamp = join(home, `.${ctx.prefix}notes-stop-state`);
-  let blocked = [];
-  try {
-    if (existsSync(stamp)) blocked = JSON.parse(readFileSync(stamp, "utf8")).blocked ?? [];
-  } catch {
-    /* unreadable state must not stop the hook from working */
-  }
+  const stamp = stampPath(root, ctx.prefix);
+  const state = readStamp(stamp);
+  const blocked = state.blocked ?? [];
   const id = createHash("sha1").update(key).digest("hex").slice(0, 16);
   if (blocked.includes(id)) return say(`project-docs: ${key.split(/\r?\n/)[0]} (blocked once already; still open)`);
-  writeFileSync(stamp, JSON.stringify({ blocked: [...blocked, id] }));
+  writeFileSync(stamp, JSON.stringify({ ...state, blocked: [...blocked, id] }));
   return { kind: "block", reason };
 }
 

@@ -300,7 +300,7 @@ def java_leg(root: Path) -> None:
     (src_dir / "util").mkdir()
     run(["git", "mv", "src/main/java/demo/Thing.java", "src/main/java/demo/util/Thing2.java"], root, check=True)
     stale = tool(N, "stale", cwd=root).stdout
-    check("a moved file reports STRANDED with a git proposal", "STRANDED src.main.java.demo.Thing" in stale and "git: staged file rename" in stale, stale)
+    check("a moved file reports STRANDED with a git proposal", "STRANDED src.main.java.demo.Thing" in stale and "git: file rename" in stale, stale)
     accepted = tool(N, "renames", "--accept", "--write", cwd=root).stdout
     # 7 markers, 6 notes: `@@replace` folded two markers on `run()` into one note.
     check("accepting the proposal carries every note", "6 notes re-homed" in accepted, accepted)
@@ -554,6 +554,102 @@ def code_root_leg(tmp: Path) -> None:
     (proj / "@code" / "Bad.java").write_text(HOST_JAVA, encoding="utf-8")
     clash = tool(N, "pending", cwd=proj)
     check("a project directory named @code is refused", clash.returncode != 0 and "collides" in clash.stdout + clash.stderr, clash.stdout + clash.stderr)
+
+
+def worktree_gate_leg(tmp: Path) -> None:
+    """Started in a linked worktree, extract / pending / the commit gate read that worktree: its markers and staged set, never the main checkout's."""
+    print("\nworktree cwd: the gate judges the commit being made")
+    N = "notes.py"
+    proj, wt = git_repo(tmp / "wg-proj"), tmp / "wg-wt"
+    (proj / "src").mkdir()
+    (proj / "src" / "m.py").write_text("def f():\n    return 1\n", encoding="utf-8")
+    (proj / "src" / "other.py").write_text("def g():\n    return 2\n", encoding="utf-8")
+    run(["git", "add", "-A"], proj, check=True)
+    run(["git", "commit", "-qm", "base"], proj, check=True)
+    tool("git_hooks.py", "--init", cwd=proj)
+    run(["git", "worktree", "add", "-q", str(wt), "-b", "feature"], proj, check=True)
+    marked = 'def g():\n    """@@ main checkout note"""\n    return 2\n'
+    (proj / "src" / "other.py").write_text(marked, encoding="utf-8")  # the PM's staged marker: no business of a worktree commit
+    run(["git", "add", "src/other.py"], proj, check=True)
+    (wt / "src" / "m.py").write_text('def f():\n    """@@ worktree note"""\n    return 3\n', encoding="utf-8")
+    run(["git", "add", "src/m.py"], wt, check=True)
+    staged = tool(N, "pending", "--staged", cwd=wt)
+    check("pending --staged in a worktree sees its staged marker only", staged.returncode == 1 and "src.m.f" in staged.stdout and "src.other" not in staged.stdout, staged.stdout + staged.stderr)
+    commit = run(["git", "commit", "-qm", "marked"], wt)
+    check("the commit gate refuses it", commit.returncode != 0 and "worktree note" in commit.stdout + commit.stderr, commit.stdout + commit.stderr)
+    written = tool(N, "extract", "--write", cwd=wt / "src")
+    note = proj / "docs" / NOTES / "src" / "m.py.note"
+    check("extract from the worktree files the note in the main corpus", written.returncode == 0 and note.is_file() and note.read_text(encoding="utf-8") == "## f\nworktree note\n", written.stdout + written.stderr)
+    check("and rewrites the worktree only", "@@" not in (wt / "src" / "m.py").read_text(encoding="utf-8") and (proj / "src" / "other.py").read_text(encoding="utf-8") == marked)
+    run(["git", "add", "src/m.py"], wt, check=True)
+    commit = run(["git", "commit", "-qm", "clean"], wt)
+    check("the extracted commit lands although the main checkout has a staged marker", commit.returncode == 0, commit.stdout + commit.stderr)
+
+
+# notes.py with one grammar made unimportable: argv = tools dir, then notes.py's own.
+NO_JAVA = """import sys
+sys.modules["tree_sitter_java"] = None
+sys.path.insert(0, sys.argv.pop(1))
+import notes
+raise SystemExit(notes.main())
+"""
+
+
+def grammar_leg(tmp: Path) -> None:
+    """A grammar that does not import refuses the run: the other language's write must not rebuild the index or digests without it."""
+    print("\nmissing grammar: refused, nothing rewritten")
+    proj = git_repo(tmp / "gm-proj")
+    (proj / "src").mkdir()
+    (proj / "src" / "Thing.java").write_text(THING_MARKED, encoding="utf-8")
+    tool("notes.py", "extract", "--write", cwd=proj)
+    (proj / "src" / "m.py").write_text('def f():\n    """@@ python note"""\n    return 1\n', encoding="utf-8")
+    hub = proj / "docs" / NOTES
+    before = [(hub / n).read_bytes() for n in (".notes-index.json", ".notes-hashes.json")]
+    script = tmp / "no_java.py"
+    script.write_text(NO_JAVA, encoding="utf-8")
+    for command in (("stale",), ("extract", "--write")):
+        done = run(["uv", "run", "--no-project", "--with-requirements", str(TOOLS / "notes.py"), "python", str(script), str(TOOLS), *command], proj)
+        check(f"{command[0]} without the Java grammar fails naming it", done.returncode != 0 and "its grammar does not import" in done.stderr and "STRANDED" not in done.stdout, done.stdout + done.stderr)
+    check("index, digests and the unextracted source are untouched",
+          [(hub / n).read_bytes() for n in (".notes-index.json", ".notes-hashes.json")] == before and "@@" in (proj / "src" / "m.py").read_text(encoding="utf-8"))
+
+
+def index_rename_leg(tmp: Path) -> None:
+    """The untracked index is rebuilt when missing or older than a .note; a rename committed after the note was written is still proposed."""
+    print("\nindex rebuild + committed rename")
+    N = "notes.py"
+    proj = git_repo(tmp / "ir-proj")
+    (proj / "src").mkdir()
+    (proj / "src" / "old.py").write_text('def f():\n    """@@ the note"""\n    a = 1\n    b = 2\n    c = 3\n    d = 4\n    return 1\n', encoding="utf-8")
+    (proj / "doc.md").write_text("text\n", encoding="utf-8")
+    run(["git", "add", "doc.md"], proj, check=True)
+    run(["git", "commit", "-qm", "base"], proj, check=True)
+    tool(N, "extract", "--write", cwd=proj)  # stamps a HEAD that does not hold old.py yet, as an extract before the commit does
+    hub = proj / "docs" / NOTES
+    index, hashes = hub / ".notes-index.json", hub / ".notes-hashes.json"
+    index.unlink()
+    stale = tool(N, "stale", cwd=proj)
+    check("stale rebuilds a missing index", stale.returncode == 0 and "0 stale, 0 lost, 0 stranded" in stale.stdout and index.is_file(), stale.stdout + stale.stderr)
+    note = hub / "src" / "old.py.note"
+    note.write_text("## f\nedited by a pull\n", encoding="utf-8")
+    os.utime(index, (note.stat().st_mtime - 10,) * 2)
+    digests = hashes.read_bytes()
+    tool(N, "query", "--all", cwd=proj)
+    check("an index older than a .note is rebuilt by any command, digests untouched",
+          json.loads(index.read_text(encoding="utf-8")) == {"src/old.py": {"src.old.f": "edited by a pull"}} and hashes.read_bytes() == digests, index.read_text(encoding="utf-8"))
+    run(["git", "add", "-A", "src"], proj, check=True)
+    run(["git", "commit", "-qm", "add old"], proj, check=True)
+    run(["git", "mv", "src/old.py", "src/new.py"], proj, check=True)
+    (proj / "src" / "new.py").write_text("def f():\n    a = 1\n    b = 2\n    c = 3\n    d = 4\n    return 2\n", encoding="utf-8")  # edited too: no body digest can pair it
+    run(["git", "mv", "doc.md", "other.md"], proj, check=True)
+    run(["git", "commit", "-qam", "rename"], proj, check=True)
+    run(["git", "mv", "other.md", "third.md"], proj, check=True)  # staged non-source rename: once stopped the run
+    stale = tool(N, "stale", cwd=proj)
+    check("a committed rename is proposed", stale.returncode == 0 and "proposal: src.old\n               -> src.new  (git: file rename" in stale.stdout, stale.stdout + stale.stderr)
+    (proj / "src" / "x.py").write_text('def h():\n    """@@ unrelated"""\n', encoding="utf-8")
+    tool(N, "extract", "--write", cwd=proj)  # a write while the note is stranded keeps the rename base
+    stale = tool(N, "stale", cwd=proj)
+    check("and still is after an unrelated write", "-> src.new  (git: file rename" in stale.stdout, stale.stdout + stale.stderr)
 
 
 def same_stem_leg(tmp: Path) -> None:
@@ -3158,7 +3254,7 @@ def time_bounds_leg(tmp: Path) -> None:
 
 DEFAULT_JOBS = max(1, (os.cpu_count() or 2) // 2)
 
-LEGS = ("time_bounds", "code_root", "plain_worktree", "same_stem", "note_store", "docs_move", "docs_archive", "docs_drift_external", "docs_drift_links", "docs_drift_archive", "docs_layout",
+LEGS = ("time_bounds", "code_root", "plain_worktree", "worktree_gate", "grammar", "index_rename", "same_stem", "note_store", "docs_move", "docs_archive", "docs_drift_external", "docs_drift_links", "docs_drift_archive", "docs_layout",
         "migration_tools", "docs_drift_orphan", "docs_landed", "migration_fixes", "docs_links", "docs_graph", "docs_candidates", "docs_state", "git_state", "docs_request",
         "docs_show", "derived_landing", "docs_drift_leak", "docs_drift_index_unknown", "repo_root", "shared_corpus", "docs_readme", "docs_data", "generated_stale",
         "incremental_migration", "drain", "module_mirror", "routing_audit", "own_docs", "migration", "gitignore", "init", "coprocess")

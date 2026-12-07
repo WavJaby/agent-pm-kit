@@ -46,6 +46,12 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - Routing x features (L3d F6): `route.py rank --files` / `--root-cause` and the model's beta term; nothing recorded them, so beta was fitted from its prior only and shifted P by an unfitted term.
 
 ### Fixed
+- Hidden notes in a linked worktree (L3b F1): `notes.py extract` / `pending` started there read that worktree, so the pre-commit gate judges its staged `@@` markers (it passed them before) and no `--checkout` is needed; the Stop hook also sweeps the session's own worktree.
+- Hidden notes with a grammar that does not import (L3b F2): `notes.py` refuses the run instead of reading the tree without that language (false STRANDED, notes dropped from the index, digests pruned).
+- Stop hook with a failing `notes.py stale` (L3b F3): blocks once with the error and logs a hook-errors row, no longer silent; not started again until something it reads changes.
+- Notes index missing or older than the `.note` files (L3b F4: a clone, a pull of the corpus, a delete): every `notes.py` command and the Stop hook rebuild it; `stale` no longer crashes without it.
+- Rename proposals (L3b F5): a committed or merged rename is paired from the HEAD stamped at the last write, not from the staged set alone; a staged rename of a non-source file no longer stops `stale`.
+- Worker Stop (L3b F8): a pending-markers or missing-gate notice no longer skips the docs drift check.
 - Migration re-check was keyed on the plugin version alone (L3f F1): a checkout that gains a migration without a bump (a `directory` marketplace) now offers it (see Changed).
 - Session-start notices (L3f F2): each is built under its own guard and recorded as delivered only after it was emitted; before, one failing notice lost the others that were already marked.
 - A failed background run (`migrate.py list --record`, `personal.py sync`) writes one `hook-errors.log` row with its exit code and last output line (L3f F3); it was silent and retried forever.

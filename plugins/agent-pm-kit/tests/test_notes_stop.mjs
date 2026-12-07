@@ -519,3 +519,58 @@ test("notes-stop: ACTIVE_SECS equals context_usage.py ACTIVE_SECS", async () => 
   const py = fs.readFileSync(path.join(PLUGIN, "skills", "delegation-orchestrator", "scripts", "context_usage.py"), "utf8");
   assert.equal(ACTIVE_SECS, Number(py.match(/^ACTIVE_SECS = (\d+)\b/m)[1]));
 });
+
+// L3b F1: a worker's markers sit in its own worktree, not in the main checkout the corpus belongs to.
+function plainWorktree(h) {
+  const git = (cwd, ...args) => { const r = spawnSync("git", ["-C", cwd, "-c", "user.email=t@example.com", "-c", "user.name=t", ...args], { encoding: "utf8" }); assert.equal(r.status, 0, r.stderr); };
+  const proj = path.join(h.home, "proj"), wt = path.join(h.home, "wt");
+  h.write("proj/src/m.py", "def f():\n    return 1\n");
+  git(proj, "init", "-q");
+  git(proj, "add", "src");
+  git(proj, "commit", "-q", "-m", "init");
+  git(proj, "worktree", "add", "-q", wt, "-b", "wt");
+  fs.mkdirSync(path.join(proj, "docs", ".agent", "hidden-note"), { recursive: true });
+  return { proj, wt };
+}
+
+test("notes-stop: a worker in a linked worktree is told of the markers in its own checkout", () => withHome((h) => {
+  const { wt } = plainWorktree(h);
+  h.write("wt/src/n.py", "# @@ written by the worker\n");
+  const r = stopRun(h.run, h.home, { cwd: wt, session_id: WORKER, agent_id: "w1" });
+  assert.equal(r.rc, 0, r.err);
+  assert.match(r.out, /1 file\(s\) carry unextracted `@@` notes \(src\/n\.py\).*In this worktree .*: run it from there\./);
+}));
+
+test("notes-stop: a failing `notes.py stale` blocks once with its error, logs one hook error, and is not rerun until an input changes", () => withHome((h) => {
+  const { proj } = plainWorktree(h);
+  h.write("proj/src/m.java", "class m {}\n"); // one notes identity for two files: notes.py refuses every command
+  h.write("proj/docs/.agent/hidden-note/src/m.py.note", "## f\nthe note\n"); // no index: the Stop runs stale
+  const staleRuns = (r) => r.spawns.filter((s) => /notes\.py stale/.test(s)).length;
+  const errors = () => fs.readFileSync(path.join(h.home, ".agent-pm-kit", "hook-errors.log"), "utf8").trim().split("\n");
+  const first = stopSpied(h, proj);
+  const out = JSON.parse(first.out);
+  assert.equal(out.decision, "block", first.out);
+  assert.match(out.reason, /`notes\.py stale` failed, so no note is being checked[\s\S]*one notes identity 'src\.m'/);
+  assert.equal(staleRuns(first), 1);
+  const again = stopSpied(h, proj);
+  assert.match(JSON.parse(again.out).systemMessage, /notes\.py stale failed .*still open/, again.out);
+  assert.equal(staleRuns(again) - staleRuns(first), 0, "the spy log accumulates: no further stale run");
+  assert.equal(errors().length, 1);
+  fs.rmSync(path.join(proj, "src", "m.java"));
+  const fixed = stopSpied(h, proj);
+  assert.equal(staleRuns(fixed) - staleRuns(first), 1);
+  assert.doesNotMatch(fixed.out, /failed/);
+  assert.ok(fs.existsSync(path.join(proj, "docs", ".agent", "hidden-note", ".notes-index.json")), "the missing index was rebuilt");
+}));
+
+test("notes-stop: a worker's notes notice does not skip its drift check: the block wins and carries the notice", () => withHome((h) => {
+  corpus(h.write, true);
+  const proj = path.join(h.home, "proj");
+  fs.mkdirSync(path.join(privDir(h.home), "hidden-note"), { recursive: true });
+  h.write("proj/src/n.py", "# @@ pending\n");
+  assert.equal(promptRun(h.run, h.home).out, ""); // PM seeds the drift baseline
+  logWrite(h.home, "docs/.agent/plan/alpha.md", WORKER);
+  h.write("proj/docs/.agent/plan/alpha.md", NEW_DRIFT);
+  const reason = blockReason(stopRun(h.run, h.home, { cwd: proj, session_id: WORKER, agent_id: "w1", transcript_path: h.write("worker.jsonl", "{}\n") }));
+  assert.match(reason, /docs_drift reports[\s\S]*new-missing\.md[\s\S]*1 file\(s\) carry unextracted `@@` notes/);
+}));
