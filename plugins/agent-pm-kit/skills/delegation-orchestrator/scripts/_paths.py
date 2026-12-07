@@ -57,7 +57,17 @@ def write_json(path, obj):
     with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
         json.dump(obj, f, indent=2, ensure_ascii=False)
         f.write("\n")
-    os.replace(tmp, path)
+    # Windows refuses to replace a file another process holds open (access denied 5 / sharing violation 32), and hooks read these files without a lock:
+    # measured 2026-12-08, 26 of 2000 writes failed against a node reader polling every 20 ms. A read lasts ms -> retry; LOCK_WAIT_S ends a real denial.
+    end = time.monotonic() + LOCK_WAIT_S
+    while True:
+        try:
+            return os.replace(tmp, path)
+        except PermissionError as e:
+            if getattr(e, "winerror", None) not in (5, 32) or time.monotonic() >= end:
+                os.unlink(tmp)
+                raise
+        time.sleep(LOCK_POLL_S)
 
 
 LOCK_WAIT_S = 10  # a holder does one read + one write (ms); 10 s rides out a stalled disk, then the caller fails loudly instead of overwriting

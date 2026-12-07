@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { indexStale } from "../lib/personal.mjs";
 import { NAME } from "../lib/paths.mjs";
 import { migrationProject } from "../lib/migrations.mjs";
-import { PLUGIN_VERSION, hook, startPayload, withHome } from "./harness.mjs";
+import { CHILD_WAIT_MS, PLUGIN_VERSION, hook, startPayload, withHome } from "./harness.mjs";
 
 const T0 = new Date("2026-12-01T00:00:00Z"), T1 = new Date("2026-12-02T00:00:00Z");
 const ENTRY = "---\nname: who\ndescription: the manager\ntype: user\n---\n\nfact\n";
@@ -36,7 +36,7 @@ test("bootstrap: a PM start with a stale index runs personal.py sync (detached),
   fs.utimesSync(i, T0, T0);
   assert.equal(run(hook("bootstrap.mjs"), [], { input: startPayload(home, "startup") }).rc, 0);
   const want = INDEX_HEAD + "who [user] -- the manager\n";
-  const end = Date.now() + 120_000; // judgment bound for a uv cold start, not a measured duration; the marker is the index text
+  const end = Date.now() + CHILD_WAIT_MS; // the marker is the index text
   while (fs.readFileSync(i, "utf8") !== want && Date.now() < end) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
   assert.equal(fs.readFileSync(i, "utf8"), want);
   assert.equal(indexStale(state), false);

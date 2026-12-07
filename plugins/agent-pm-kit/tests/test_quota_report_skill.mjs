@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { PLUGIN, hook, joinMigrate, startPayload, withHome } from "./harness.mjs";
+import { loadedMs, PLUGIN, hook, joinMigrate, startPayload, withHome } from "./harness.mjs";
 
 const SKILL = fs.readFileSync(path.join(PLUGIN, "skills", "quota-report", "SKILL.md"), "utf8");
 
@@ -39,7 +39,7 @@ test("quota-report skill: the command has no --open, no --lang and runs uv on th
   assert.doesNotMatch(SKILL, /\$\{user_config/);
 });
 
-test("quota-report skill: prints only the report path, the page in the reply_language the SessionStart hook saved, no browser started", { timeout: 300_000 }, () => withHome(({ home, state, run, exec, write }) => {
+test("quota-report skill: prints only the report path, the page in the reply_language the SessionStart hook saved, no browser started", { timeout: loadedMs(11) }, () => withHome(({ home, state, run, exec, write }) => {
   write(".agent-pm-kit/usage-log.jsonl", usageLog());
   const [env, marker] = browserProbe(home);
   const [cmd, ...args] = skillArgv();
