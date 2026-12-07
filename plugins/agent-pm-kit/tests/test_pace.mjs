@@ -238,7 +238,7 @@ test("summarize: numbers come from after `policy <p>:`, never from the reason th
   assert.deepEqual([a.bbbb00000002.use, a.bbbb00000002.ratio, a.bbbb00000002.ahead], ["5h 22% 7d 90%", "0.80", "+34.5"]);
 });
 
-// Worker wrap-up. Fixture caps: wrapNote takes them as arguments; the hook runs read the shipped worker.caps_k (haiku 200, haiku:native 150) and wrap_up_pct 70.
+// Worker wrap-up. Fixture caps: wrapNote takes them as arguments; the hook runs read the shipped worker.caps_k (haiku 250, haiku:native 200) and wrap_up_pct 70.
 test("wrapNote: silent below pct; WRAP once at pct of the cap; CAP once at the cap; a jump says CAP only; no cap -> silent", () => {
   assert.deepEqual(wrapNote(104_999, 150, 70, "claude-haiku-5-5", 0), { said: 0, text: "" });
   const w = wrapNote(105_000, 150, 70, "claude-haiku-5-5", 0);
@@ -265,13 +265,13 @@ const usage = (tokens, extra = {}) => JSON.stringify({ type: "assistant", ...ext
 const brief = (role, kind) => JSON.stringify({ type: "user", message: { content: `Act as the implementation sub-agent for this task.\n\nRole: ${role}\nTask: t${kind ? `\nKind: ${kind}` : ""}` } });
 const wrapCtx = (r) => (r.out ? JSON.parse(r.out).hookSpecificOutput.additionalContext : "");
 
-test("pace hook, worker: a native pm-kit agent reads its own transcript against haiku:native 150K; once per check interval; other subagents and researchers get nothing", () => withHome(({ home, state, run, write }) => {
+test("pace hook, worker: a native pm-kit agent reads its own transcript against haiku:native 200K; once per check interval; other subagents and researchers get nothing", () => withHome(({ home, state, run, write }) => {
   write("p/t.jsonl", usage(10_000) + "\n");
-  write("p/t/subagents/agent-a1.jsonl", usage(160_000, { isSidechain: true, agentId: "a1" }) + "\n");
+  write("p/t/subagents/agent-a1.jsonl", usage(210_000, { isSidechain: true, agentId: "a1" }) + "\n");
   const input = { session_id: SID, cwd: home, transcript_path: path.join(home, "p", "t.jsonl"), hook_event_name: "PostToolUse", agent_id: "a1", agent_type: "agent-pm-kit:implementer" };
   const r = run(hook("pace.mjs"), ["tool"], { input });
   assert.equal(r.rc, 0, r.err);
-  assert.match(wrapCtx(r), /^\[automatic sticky note · hook:pace · for the Worker · not a message from the Manager\]\nContext 160K reached your 150K impl soft cap \(claude-haiku-5-5\)\. /);
+  assert.match(wrapCtx(r), /^\[automatic sticky note · hook:pace · for the Worker · not a message from the Manager\]\nContext 210K reached your 200K impl soft cap \(claude-haiku-5-5\)\. /);
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(state, "cache", "pace", `worker-${SID}.a1.json`), "utf8")).said, 2);
   assert.equal(run(hook("pace.mjs"), ["tool"], { input }).out, ""); // inside pace.check_s
   for (const agent_type of ["Explore", "agent-pm-kit:researcher"]) {
@@ -287,29 +287,29 @@ test("pace hook, worker: a native pm-kit agent reads its own transcript against 
 
 test("pace hook, worker: the PM's extension of the agent id silences it below K and re-arms the cap text at K; a compaction in its own transcript ends it", () => withHome(({ home, state, run, write }) => {
   write("p/t.jsonl", usage(10_000) + "\n");
-  const own = write("p/t/subagents/agent-a1.jsonl", usage(160_000, { isSidechain: true, agentId: "a1" }) + "\n");
+  const own = write("p/t/subagents/agent-a1.jsonl", usage(210_000, { isSidechain: true, agentId: "a1" }) + "\n");
   const input = { session_id: SID, cwd: home, transcript_path: path.join(home, "p", "t.jsonl"), hook_event_name: "PostToolUse", agent_id: "a1", agent_type: "agent-pm-kit:implementer" };
   const pace = path.join(state, "cache", "pace", `worker-${SID}.a1.json`);
-  assert.match(wrapCtx(run(hook("pace.mjs"), ["tool"], { input })), /reached your 150K impl soft cap .*; id a1\)/);
-  write(".agent-pm-kit/context-extend.json", JSON.stringify({ a1: { k: 200, set: new Date(Date.now() - 1000).toISOString() } }));
+  assert.match(wrapCtx(run(hook("pace.mjs"), ["tool"], { input })), /reached your 200K impl soft cap .*; id a1\)/);
+  write(".agent-pm-kit/context-extend.json", JSON.stringify({ a1: { k: 250, set: new Date(Date.now() - 1000).toISOString() } }));
   const again = () => { fs.writeFileSync(pace, JSON.stringify({ ...JSON.parse(fs.readFileSync(pace, "utf8")), t: 0 })); return wrapCtx(run(hook("pace.mjs"), ["tool"], { input })); }; // t 0: past pace.check_s
-  assert.equal(again(), ""); // 160K < 200K
+  assert.equal(again(), ""); // 210K < 250K
   const st = JSON.parse(fs.readFileSync(pace, "utf8"));
-  assert.deepEqual([st.said, st.ext], [0, 200]); // the grant re-armed the levels
-  fs.appendFileSync(own, usage(205_000, { isSidechain: true, agentId: "a1" }) + "\n");
-  assert.match(again(), /\nContext 205K reached the 200K extension the PM granted \(claude-haiku-5-5\)\. At the cap/);
+  assert.deepEqual([st.said, st.ext], [0, 250]); // the grant re-armed the levels
+  fs.appendFileSync(own, usage(255_000, { isSidechain: true, agentId: "a1" }) + "\n");
+  assert.match(again(), /\nContext 255K reached the 250K extension the PM granted \(claude-haiku-5-5\)\. At the cap/);
   assert.equal(again(), ""); // said once
   fs.appendFileSync(own, JSON.stringify({ type: "system", subtype: "compact_boundary", isSidechain: true, timestamp: new Date(Date.now() + 60_000).toISOString(), compactMetadata: { postTokens: 9000 } }) + "\n" + usage(20_000, { isSidechain: true, agentId: "a1" }) + "\n");
-  assert.equal(again(), ""); // extension ended, back under the 150K cap
+  assert.equal(again(), ""); // extension ended, back under the 200K cap
   assert.deepEqual(JSON.parse(fs.readFileSync(pace, "utf8")).ext, null);
 }));
 
-test("pace hook, worker: a delegated session reads its own transcript against the haiku entry (200K): WRAP at 70 %; a researcher brief is silent; the PM gets no worker text", () => withHome(({ home, state, run, write }) => {
-  const t = write("p/w.jsonl", [brief("implementer"), usage(150_000)].join("\n") + "\n");
+test("pace hook, worker: a delegated session reads its own transcript against the haiku entry (250K): WRAP at 70 %; a researcher brief is silent; the PM gets no worker text", () => withHome(({ home, state, run, write }) => {
+  const t = write("p/w.jsonl", [brief("implementer"), usage(180_000)].join("\n") + "\n");
   const input = { session_id: SID, cwd: home, transcript_path: t, hook_event_name: "PostToolUse" };
   const r = run(hook("pace.mjs"), ["tool"], { input, extraEnv: { T3CODE_THREAD_ID: "thread:delegated-task:x" } });
   assert.equal(r.rc, 0, r.err);
-  assert.match(wrapCtx(r), /\nContext 150K, past 70 % of your 200K impl soft cap \(claude-haiku-5-5\): start wrapping up/);
+  assert.match(wrapCtx(r), /\nContext 180K, past 70 % of your 250K impl soft cap \(claude-haiku-5-5\): start wrapping up/);
   const res = write("p/r.jsonl", [brief("researcher"), usage(500_000)].join("\n") + "\n");
   assert.equal(run(hook("pace.mjs"), ["tool"], { input: { ...input, session_id: SID.replace(/.$/, "1"), transcript_path: res } }).out, "");
   const pm = write("p/pm.jsonl", [JSON.stringify({ type: "user", message: { content: "hello" } }), usage(500_000)].join("\n") + "\n");

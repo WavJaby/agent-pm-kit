@@ -64,9 +64,9 @@ test("session-note Worker: cap line for the session's family; a family override 
 
 test("session-note caps by runtime: a native role agent (SubagentStart) shows the haiku:native row, a delegated session the haiku row", () => withHome(({ home, run }) => {
   const sub = ctxOf(run(hook("session-note.mjs"), [], { input: { session_id: "s", cwd: home, hook_event_name: "SubagentStart", agent_id: "a1", agent_type: "agent-pm-kit:implementer" } }));
-  assert.ok(sub.includes("one_concept / impl / tooling: fable 450k / 300k / 200k; opus 450k / 300k / 200k; sonnet 450k / 300k / 200k; haiku 450k / 150k / 200k."), sub);
+  assert.ok(sub.includes("one_concept / impl / tooling: fable 450k / 300k / 200k; opus 450k / 300k / 200k; sonnet 450k / 300k / 200k; haiku 450k / 200k / 200k."), sub);
   const del = ctxOf(run(hook("session-note.mjs"), [], { input: startPayload(home, "startup", { model: "claude-haiku-5-5" }), extraEnv: { T3CODE_THREAD_ID: "thread:delegated-task:x" } }));
-  assert.ok(del.includes("-> impl 200k;"), del);
+  assert.ok(del.includes("-> impl 250k;"), del);
 }));
 
 test("policyOf: a live override keeps its end; a passed, equal or non-number end reads pace; no end is permanent", () => {
