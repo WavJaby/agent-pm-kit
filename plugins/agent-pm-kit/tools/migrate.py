@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: MIT
 """Per-version migrations of user data: list a project's pending ones, preview, apply in version order.
 
-Registry: <plugin>/migrations/<version>_<slug>.py, id = file stem. Module contract: VERSION (dotted, = the file's prefix), SCOPE ("global" | "project"), SUMMARY (one line), WHILE_PENDING (one line: what is off or degraded in that root until it runs);
+Registry: <plugin>/migrations/<version>_<slug>.py, id = file stem. Module contract: VERSION (dotted, = the file's prefix), SCOPE ("global" | "project" | "corpus"), SUMMARY (one line), WHILE_PENDING (one line: what is off or degraded in that root until it runs);
 pending(root) -> bool = cheap state probe, no writes (state, not version: a project that skipped releases gets every step it lacks, in version order); plan(root) -> list of str = dry run;
-apply(root) = does it, verifies, restores what it changed on failure and raises. root = the project dir for SCOPE project, the user's home for SCOPE global.
+apply(root) = does it, verifies, restores what it changed on failure and raises. root = the project dir for SCOPE project and corpus, the user's home for SCOPE global. SCOPE corpus = the project's docs layout: not listed, planned or applied where layout_on is false (no docs/.agent/.project-docs marker, or a `layout: off` line).
 Optional KIND = "script" (default) | "guided": a guided migration is a PM playbook, not a script. It has PLAYBOOK (path relative to the plugin root, must exist) instead of apply(); pending and plan work as above; the runner's `apply` mutates nothing and reports the playbook path.
 Optional OPTIONS = tuple of >= 2 one-line choices (e.g. full now / incremental / later): the notice relays them and the Manager picks one; the PM never picks for them.
 Migrations are kept indefinitely: the probe is cheap, so no deletion release and no second notice path.
@@ -12,24 +12,28 @@ One plugin version runs for every project (no per-project pin) -> a declined mig
 
 usage: migrate.py list [--project DIR] [--scope S] | list --record KEY [--project DIR] | plan ID|--all [--project DIR] [--scope S] | apply ID|--all [--project DIR] [--scope S]
   list: JSON array of pending migrations, version order: {id, version, scope, kind, summary, while_pending, options?}
-    --record KEY: also stores it for the session hooks in <state>/migrations.json: global = {checked: KEY, pending: [SCOPE global]}, and with --project projects[DIR] = the SCOPE project ones; no --project -> global only.
+    --record KEY: also stores it for the session hooks in <state>/migrations.json: global = {checked: KEY, pending: [SCOPE global]}, and with --project projects[DIR] = the SCOPE project and corpus ones (corpus only where layout is on); no --project -> global only.
       KEY = the hooks' registry identity (lib/migrations.mjs registryKey), stored as given; an entry's delivered mark is kept, so only a new KEY is a new notice. Under the file's lock, atomic; any failure -> nothing written (the next session start retries)
-  plan: JSON array of {id, pending, lines}: ID alone, --all = every pending one
+  plan: JSON array of {id, pending, lines}: ID alone, --all = every pending one; a corpus ID where layout is off -> []
   apply: every pending one up to ID (--all: all), version order, one at a time, each verified -> JSON {applied: [ids]}; a guided one is not run and not counted applied: {applied, guided: [{id, playbook: absolute path}]} (the PM follows the playbook, the manager approves per project);
     first failure -> that one restored by its apply, earlier ones stay applied, later ones not run: {applied, failed, error}, exit 1
---project defaults to the current directory (not with --record). --scope global|project: only that scope's migrations are listed, planned by --all or applied. Exit 2: unknown id or a malformed registry entry.
+--project defaults to the current directory (not with --record). --scope global|project|corpus: only that scope's migrations are listed, planned by --all or applied; project = project and corpus. Exit 2: unknown id or a malformed registry entry.
 
-Reads: migrations/*.py, whatever each migration's pending/plan reads
+Reads: migrations/*.py, whatever each migration's pending/plan reads, docs/.agent/.project-docs (corpus gate)
 Writes: apply: whatever the migration changes; list --record: <state>/migrations.json
 Default: read-only
 """
 import argparse, importlib.util, json, os, sys
+from pathlib import Path
 
 PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REGISTRY = os.path.join(PLUGIN_ROOT, "migrations")
 sys.path.insert(0, os.path.join(PLUGIN_ROOT, "skills", "delegation-orchestrator", "scripts"))
 import _paths  # noqa: E402  state root, read_json, write_json, locked: the one implementation
-SCOPES = ("global", "project")
+sys.path.insert(0, os.path.join(PLUGIN_ROOT, "skills", "project-docs", "tools"))
+import _project  # noqa: E402  layout_on: the corpus gate, one implementation
+SCOPES = ("global", "project", "corpus")
+SCOPE_FAMILY = {"global": ("global",), "project": ("project", "corpus"), "corpus": ("corpus",)}  # --scope project: every per-project migration
 KINDS = ("script", "guided")
 
 
@@ -70,24 +74,34 @@ def root_of(m, project):
     return os.path.expanduser("~") if m.SCOPE == "global" else project
 
 
+def eligible(m, project):
+    """SCOPE corpus: the project's docs layout is on (layout_on: marker, no `layout: off`); a missing docs dir is off too."""
+    return m.SCOPE != "corpus" or (project is not None and _project.layout_on(Path(project) / "docs"))
+
+
+def due(m, project):
+    """Listed, planned and applied: its root exists (global: always), it is eligible, and its probe says pending."""
+    return (m.SCOPE == "global" or project is not None) and eligible(m, project) and m.pending(root_of(m, project))
+
+
 def pending(mods, project):
-    """project None: no project root, SCOPE project ones are not probed."""
-    return [m for m in mods if (m.SCOPE == "global" or project is not None) and m.pending(root_of(m, project))]
+    """project None: no project root, SCOPE project and corpus ones are not probed."""
+    return [m for m in mods if due(m, project)]
 
 
 def record(project, key, found):
     """global and (project not None) projects[project] = {checked: key, pending} in <state>/migrations.json; other fields of an entry (delivered) stay."""
     path = os.path.join(_paths.state_root(), "migrations.json")
 
-    def entry(old, scope):
-        return {**(old if isinstance(old, dict) else {}), "checked": key, "pending": [f for f in found if f["scope"] == scope]}
+    def entry(old, scopes):
+        return {**(old if isinstance(old, dict) else {}), "checked": key, "pending": [f for f in found if f["scope"] in scopes]}
 
     with _paths.locked(path):
         rec = _paths.read_json(path)
-        rec["global"] = entry(rec.get("global"), "global")
+        rec["global"] = entry(rec.get("global"), SCOPE_FAMILY["global"])
         if project is not None:
             projects = rec.get("projects") if isinstance(rec.get("projects"), dict) else {}
-            projects[project] = entry(projects.get(project), "project")
+            projects[project] = entry(projects.get(project), SCOPE_FAMILY["project"])
             rec["projects"] = projects
         _paths.write_json(path, rec)
 
@@ -98,7 +112,7 @@ def main(argv=None):
     ap.add_argument("id", nargs="?")
     ap.add_argument("--all", action="store_true", help="plan/apply: every pending migration")
     ap.add_argument("--project", help="default: the current directory; with --record: none (global ones only)")
-    ap.add_argument("--scope", choices=SCOPES, help="only that scope's migrations")
+    ap.add_argument("--scope", choices=SCOPES, help="only that scope's migrations; project = project and corpus")
     ap.add_argument("--record", metavar="KEY", help="list: store the result in <state>/migrations.json for the session hooks")
     a = ap.parse_args(argv)
     if a.record and a.scope:
@@ -109,7 +123,7 @@ def main(argv=None):
     except (ValueError, SyntaxError, ImportError) as e:
         print(json.dumps({"error": str(e)}))
         return 2
-    chosen = [m for m in mods if a.scope in (None, m.SCOPE)]
+    chosen = [m for m in mods if a.scope is None or m.SCOPE in SCOPE_FAMILY[a.scope]]
     if a.cmd == "list":
         found = [{"id": m.ID, "version": m.VERSION, "scope": m.SCOPE, "kind": m.KIND, "summary": m.SUMMARY, "while_pending": m.WHILE_PENDING,
                   **({"options": list(m.OPTIONS)} if m.OPTIONS else {})} for m in pending(chosen, project)]
@@ -125,16 +139,17 @@ def main(argv=None):
         print(json.dumps({"error": f"unknown migration {a.id!r}", "known": list(byid)}))
         return 2
     if a.cmd == "plan":
-        sel = pending(chosen, project) if a.all else [byid[a.id]]
+        sel = pending(chosen, project) if a.all else [m for m in [byid[a.id]] if eligible(m, project)]
         print(json.dumps([{"id": m.ID, "pending": bool(m.pending(root_of(m, project))), "lines": list(m.plan(root_of(m, project)))} for m in sel]))
         return 0
-    # apply: pending ones up to and including the target (--all: every one), in order; a step whose probe still says pending afterwards failed
-    todo = pending(chosen, project)
-    if a.id:
-        t = byid[a.id]
-        todo = [m for m in todo if (_vkey(m.VERSION), m.ID) <= (_vkey(t.VERSION), t.ID)]
+    # apply: due ones up to and including the target (--all: every one), in version order; each is probed when reached, so a step can open a later corpus one in the same run; a step whose probe still says pending afterwards failed
+    t = byid[a.id] if a.id else None
     done, guided = [], []
-    for m in todo:
+    for m in chosen:
+        if t is not None and (_vkey(m.VERSION), m.ID) > (_vkey(t.VERSION), t.ID):
+            break
+        if not due(m, project):
+            continue
         r = root_of(m, project)
         if m.KIND == "guided":  # a playbook the PM runs with the manager's approval: nothing to execute or verify here
             guided.append({"id": m.ID, "playbook": playbook_path(m)})

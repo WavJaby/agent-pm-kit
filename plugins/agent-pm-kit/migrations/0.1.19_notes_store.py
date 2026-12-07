@@ -9,7 +9,7 @@ import json, os, shutil, subprocess, tempfile
 from pathlib import Path
 
 VERSION = "0.1.19"
-SCOPE = "project"
+SCOPE = "corpus"
 SUMMARY = "Hidden notes: stub files (.pyi / .java skeletons) under docs/.agent/hidden-note/ -> one .note file per annotated source file; the stubs are deleted once the store is verified."
 WHILE_PENDING = "notes.py and the hooks see none of the notes still held in stubs: no injection on Read/Edit, no stale report for them; `extract` starts a .note file beside the stub."
 

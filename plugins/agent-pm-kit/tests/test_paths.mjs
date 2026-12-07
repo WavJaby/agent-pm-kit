@@ -98,6 +98,16 @@ test("findRoot: nearest dir holding any marker; null when none; a candidate at o
   assert.equal(paths.findRoot(p("docs/.agent/papers/x"), ["x.marker"]), null);
 }));
 
+// notesProject: the corpus is the project with the state marker (stateOn); a bare docs/.agent owns no notes.
+test("notesProject: a bare docs/.agent is no corpus; the state marker makes it one", () => tree(({ p, mk, touch }) => {
+  mk("repo/.git");
+  mk("repo/docs/.agent");
+  touch("repo/src/a.py");
+  assert.equal(paths.notesProject(p("repo/src/a.py"), p("repo/src")).project, null);
+  touch("repo/docs/.agent/.project-docs");
+  assert.equal(paths.notesProject(p("repo/src/a.py"), p("repo/src")).project, p("repo").replace(/\\/g, "/")); // canonPath: forward slashes
+}));
+
 // P2b: the corpus belongs to the repo, not the checkout. A real `git worktree add`: from the worktree (any subdir) projectRoot is the main checkout's;
 // the worktree's own docs/.agent is never read. Fails before P2b: projectRoot(wt/src) was wt (its .git file marked the root).
 test("linked worktree (real git): projectRoot = the main checkout, from any subdir; a worktree's own docs/.agent is skipped", () => tree(({ p, mk }) => {
