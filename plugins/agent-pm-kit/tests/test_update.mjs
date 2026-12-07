@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { actionSince, cmpVersion } from "../lib/changelog.mjs";
-import { PLUGIN, joinMigrate, startPayload, withHome } from "./harness.mjs";
+import { CHILD_WAIT_MS, PLUGIN, joinMigrate, startPayload, withHome } from "./harness.mjs";
 
 const FIXTURE = `# Changelog
 
@@ -191,9 +191,9 @@ function migratingPlugin(home, name, version, sleepS = 0) {
 }
 const project = (home, name) => { const d = path.join(home, name); fs.mkdirSync(path.join(d, ".git"), { recursive: true }); return d; };
 const spawns = (home) => { try { return fs.readFileSync(path.join(home, "spawns.log"), "utf8").trim().split("\n").filter(Boolean); } catch { return []; } };
-/** Blocks until n fixture runners have finished (completion marker, not a guessed delay); the deadline only stops a hung test. */
-function awaitSpawns(home, n) {
-  const end = Date.now() + 300_000;
+/** Blocks until n fixture runners have finished (completion marker, not a guessed delay); the deadline (child bound + the fixture's own sleep) only stops a hung test. */
+function awaitSpawns(home, n, sleepS = 0) {
+  const end = Date.now() + CHILD_WAIT_MS + sleepS * 1000;
   while (spawns(home).length < n && Date.now() < end) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
   return spawns(home);
 }
@@ -290,5 +290,5 @@ test("migrations: bootstrap returns without waiting for the runner", () => withH
   assert.equal(r.rc, 0, r.err);
   assert.equal(spawns(home).length, 0, "bootstrap returned after the runner finished");
   assert.ok(took < sleepS * 1000, `${took} ms >= runner sleep ${sleepS} s`);
-  assert.equal(awaitSpawns(home, 1).length, 1);
+  assert.equal(awaitSpawns(home, 1, sleepS).length, 1);
 }));

@@ -63,12 +63,13 @@ test("arm refuses without a t3 CLI and with malformed ids; writes nothing", () =
 }));
 
 test("arm: t3 from PATH, thread from T3CODE_THREAD_ID, t3 path stored", () => withHome(({ run, t3, readReg }) => {
+  const t0 = now();
   const r = run(["arm", SID], { PATH: path.dirname(t3), Path: path.dirname(t3), T3CODE_THREAD_ID: THREAD });
   assert.equal(r.rc, 0, r.err);
   const g = readReg();
   assert.equal(fs.realpathSync.native(g.t3), t3); // PATHEXT case (t3.CMD) differs on Windows: same file
   assert.deepEqual({ ...g, armed_at: 0, t3 }, { session: SID, thread: THREAD, t3, armed_at: 0, sent_for: null });
-  assert.ok(Math.abs(g.armed_at - now()) <= 2);
+  assert.ok(g.armed_at >= t0 && g.armed_at <= now(), `armed_at ${g.armed_at}`); // stamped during this run
 }));
 
 test("tick: no wake before IDLE, one wake per idle stretch, a new turn end re-opens it", () => withHome(({ run, t3, calls, readReg, patchReg, stop, log }) => {
@@ -191,9 +192,10 @@ test("tick: a re-arm or disarm during the send wins: no sent_for over the newer 
   const disarm = shim("disarm", `import fs from "node:fs";\nfs.rmSync(${JSON.stringify(reg)});\n`);
 
   patchReg({ armed_at: now() - IDLE - 5, t3: rearm });
+  const t0 = now();
   assert.equal(run(["tick"]).rc, 0);
   assert.equal(readReg().sent_for, null); // the newer arm stands
-  assert.ok(now() - readReg().armed_at <= 2);
+  assert.ok(readReg().armed_at >= t0); // stamped by the send, not the patched old value
 
   patchReg({ armed_at: now() - IDLE - 5, t3: disarm });
   assert.equal(run(["tick"]).rc, 0);

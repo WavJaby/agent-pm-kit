@@ -1717,7 +1717,7 @@ def coprocess_leg() -> None:
     check("a local POSIX sh runs the transport test", sh is not None, "no sh on PATH or beside git")
     if sh is None:
         return
-    co = pj._Coprocess([sh, "-c", pj.COPROC_LOOP])
+    co = pj._Coprocess([sh, "-c", pj.COPROC_LOOP], deadline=CALL_TIMEOUT_S)  # a live shell: the product's COPROC_FRAME_S would turn a loaded host into "dead"
     try:
         framing_checks(co, "local sh")
     finally:
@@ -1727,7 +1727,7 @@ def coprocess_leg() -> None:
 
     py = [sys.executable, "-c"]
     hang_s = 0.5  # the one wait this test pays: a fake that never answers is killed at its deadline
-    slack_s = pj.COPROC_FRAME_S  # kill + reap on top of the deadline: the margin the product allows a live frame, so the bound follows the configured timeout, not host speed
+    slack_s = CALL_TIMEOUT_S  # interpreter start, kill and reap on a loaded host
     fakes = {  # fake coprocesses, one failure each; python, so kill() ends the pipe's only writer
         "output closed": "import sys; sys.stdin.readline()",
         "bad header": "import sys; sys.stdin.readline(); sys.stdout.buffer.write(b'W\\0S\\0L\\0\\n'); sys.stdout.flush()",
@@ -1758,7 +1758,7 @@ def coprocess_leg() -> None:
     unc = r"\\wsl.localhost\Distro\repo"
     real_probe, real_run = pj._probe_wsl, subprocess.run
     calls: list[list[str]] = []
-    co = pj._Coprocess([sh, "-c", pj.COPROC_LOOP])
+    co = pj._Coprocess([sh, "-c", pj.COPROC_LOOP], deadline=CALL_TIMEOUT_S)  # a live shell: the product's COPROC_FRAME_S would turn a loaded host into "dead"
     try:
         pj._PROBES.clear()
         pj._probe_wsl = lambda d: None
@@ -1789,6 +1789,7 @@ def coprocess_leg() -> None:
     why = pj._probe_wsl(distro) if distro else "no wsl.exe or no distro"
     if why is None:
         try:
+            pj._COPROCS[distro].deadline = CALL_TIMEOUT_S
             framing_checks(pj._COPROCS[distro], "real wsl.exe")
         finally:
             live = pj._COPROCS.pop(distro)

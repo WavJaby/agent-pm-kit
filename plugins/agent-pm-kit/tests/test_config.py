@@ -332,6 +332,26 @@ class Cli(unittest.TestCase):
             _paths.LOCK_WAIT_S = wait
         self.assertTrue(os.path.exists(lock))  # a waiter never removes a live lock
 
+    @unittest.skipUnless(os.name == "nt", "only Windows refuses to replace an open file")
+    def test_write_json_waits_out_a_reader_then_gives_up_loudly(self):
+        path = os.path.join(self.home, "r.json")
+        _paths.write_json(path, {"v": 1})
+        reader = open(path, encoding="utf-8")
+        sleep, wait = _paths.time.sleep, _paths.LOCK_WAIT_S
+        _paths.time.sleep = lambda s: reader.close()  # the reader lets go at the first retry: no timing involved
+        try:
+            _paths.write_json(path, {"v": 2})
+            self.assertTrue(reader.closed)  # the replace did hit the open file
+            self.assertEqual(_paths.read_json(path), {"v": 2})
+            _paths.time.sleep, _paths.LOCK_WAIT_S = sleep, 0.2
+            with open(path, encoding="utf-8"), self.assertRaises(PermissionError):  # a holder that never lets go
+                _paths.write_json(path, {"v": 3})
+        finally:
+            _paths.time.sleep, _paths.LOCK_WAIT_S = sleep, wait
+            reader.close()
+        self.assertEqual(_paths.read_json(path), {"v": 2})
+        self.assertEqual(glob.glob(path + ".*"), [])  # no temp file left
+
     def test_end_flags_errors_exit_2_and_write_nothing(self):
         acct = self.login_work()
         self.assertEqual(self.cfg("accounts", "work", "--policy", "burn", "--for", "2h").returncode, 0)

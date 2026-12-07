@@ -50,11 +50,16 @@ export function withHome(fn) {
 
 export const rows = (f) => fs.readFileSync(f, "utf8").trim().split("\n").map((l) => JSON.parse(l));
 
+// Time bound of a wait in these tests = its time measured quiet x TEST_LOAD_FACTOR (the one factor, derivation at its definition in _paths.py). Ends a hang; no performance gate.
+const LOAD_FACTOR = Number(/^TEST_LOAD_FACTOR = (\d+)/m.exec(fs.readFileSync(path.join(PLUGIN, "skills", "delegation-orchestrator", "scripts", "_paths.py"), "utf8"))[1]);
+export const loadedMs = (quietS) => quietS * 1000 * LOAD_FACTOR;
+// One detached uv child of bootstrap (migrate record, personal sync): slowest whole test ending on one, quiet 3.0 s (2026-12-08, Windows 11, 20 cpus; the child alone 0.3-0.45 s).
+export const CHILD_WAIT_MS = loadedMs(3);
+
 // Join on the detached `migrate.py list --record` child a PM SessionStart of bootstrap starts: its last act is the record write under <file>.lock, so record current + lock gone = child done; left running, it races the temp home's removal (and the next test's lock).
-// JOIN_TIMEOUT_MS: judgment bound (uv cold start + a slow CI host), not a measured duration. No uv -> no child -> throws at the bound, never hangs.
-const JOIN_TIMEOUT_MS = 120_000;
+// No uv -> no child -> throws at the bound, never hangs.
 const JOIN_POLL_MS = 20;
-export function joinMigrate(state, cwd, version = PLUGIN_VERSION, timeoutMs = JOIN_TIMEOUT_MS) {
+export function joinMigrate(state, cwd, version = PLUGIN_VERSION, timeoutMs = CHILD_WAIT_MS) {
   const file = path.join(state, "migrations.json");
   const lock = file + ".lock";
   const project = migrationProject(cwd);
