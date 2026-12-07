@@ -36,8 +36,9 @@ const DRIFT_PY = join(TOOLS, "docs_drift.py");
 // (a large residue is structural -- telemetry keys, third-party APIs, dynamic attributes), and
 // it is the only check that loads griffe, which is 2.5s against 0.95s for the others.
 // `data-table` blocks like the rest: a new numeric table without a data file is new drift; the baseline holds the existing ones.
+// `module-size` / `module-data` block too (layout v3 Q3): a module doc larger than its code, or holding data, is new drift.
 const DRIFT_CHECKS = ["dangling", "orphan", "uncovered", "paper-source", "duplicate-id",
-                      "stale-date", "index-vs-file", "generated-stale", "data-table"];
+                      "stale-date", "index-vs-file", "generated-stale", "data-table", "module-size", "module-data"];
 
 // Project root and its markers: lib/paths.mjs (projectRoot, DOCS_TABLE.ROOT_MARKERS), the same walk as _project.repo_root.
 
