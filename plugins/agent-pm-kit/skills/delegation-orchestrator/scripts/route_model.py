@@ -4,11 +4,11 @@
 # ///
 """Routing model: P(success) per (kind, candidate) from benchmark priors + own outcomes, chains s -> t, net-value score, gates, ties. Library of route.py.
 
-logit P(attempt succeeds | kind k, cell c, task u) = b_k + z_ck + s_ck (sqrt(rho) alpha_c + sqrt(1 - rho) gamma_ck) + beta . x - u,  u ~ N(0, sigma_u^2)
+logit P(attempt succeeds | kind k, cell c, task u) = b_k + z_ck + s_ck (sqrt(rho) alpha_c + sqrt(1 - rho) gamma_ck) - u,  u ~ N(0, sigma_u^2)
   cell c = (model, effort, harness); budget does not enter P. z_ck = benchmark logit of the kind's proxy on bench_lib's common scale (differences only; level from b_k).
   s_ck^2 = 4 / (n0 + 1) = prior variance of the cell (tau^2 = 1 / ((n0 + 1) p (1 - p)) at p = 0.5), n0 by proxy quality (N0); no prior -> n0 = 0 -> sd 2.
-  alpha_c shared by c's kinds (share rho of the cell variance), gamma_ck kind-specific: a cell borrows the cell's other kinds. alpha, gamma ~ N(0, 1); b_k ~ N(0, B_SD^2); beta ~ N(0, 1).
-  x = (wide: files named > WIDE_FILES, root_cause). Task effect u integrated by Gauss-Hermite in the likelihood (attempts of one task share u) and in chains.
+  alpha_c shared by c's kinds (share rho of the cell variance), gamma_ck kind-specific: a cell borrows the cell's other kinds. alpha, gamma ~ N(0, 1); b_k ~ N(0, B_SD^2).
+  Task effect u integrated by Gauss-Hermite in the likelihood (attempts of one task share u) and in chains.
   Benchmark logits from bench_lib (one scale over sources: anchor pair midpoint = 0, their gap = anchor.logit_gap). A kind without a proxy (no_prior) has z = 0, n0 = 0.
 Fit: MAP by Newton on the exact gradient and Hessian of the GH marginal likelihood; Laplace normal around it; DRAWS draws give score distributions.
 Chain s -> t (t only after s failed): P = P_s + E_u[(1 - p_s(u)) p_t(u)]. score = P - lam_s C_s - (1 - P_s) lam_t C_t - lam_pm C_pm (1 + (1 - P_s)); single s: P_s - lam_s C_s - lam_pm C_pm.
@@ -27,15 +27,12 @@ import route_log as rl  # noqa: E402
 # Prior strength = own outcomes a benchmark prior is worth, by the kind's proxy quality (a chosen trust level, not fitted); "none" = no benchmark prior.
 N0 = {"good": 24, "fair": 10, "poor": 3, "none": 0}
 B_SD = 2.0  # kind difficulty: flat-ish on the logit scale
-BETA_SD = 1.0
 RHO = 0.5  # share of a cell's prior variance common to the cell's kinds; no data to fit until one cell has outcomes in two kinds -> even split
-SIGMA_TASK = 1.0  # task effect sd: unfitted until tasks with two attempts exist; rank prints the top chain at x0.5 and x2 instead of trusting it
+SIGMA_TASK = 1.0  # task effect sd: unfitted until tasks with two attempts exist (route.py --sigma-task overrides)
 GH_NODES = 20
 TIE_PROB = 0.8  # incumbent hysteresis: flip off the incumbent only when P(score_top > score_next) >= this
 DRAWS = 2000
 SEED = 0  # draws reproducible: same log -> same ranking
-WIDE_FILES = 12  # files named in the brief: above this the 2026-11-07 file-count rule split the outcomes (measurements.md Routing evidence)
-FEATURES = ("wide", "root_cause")
 # Cost per attempt in %5h, by family: medians of single-model tasks, quota_fit --by-task 2026-12-02 (opus-only 2.20, haiku-only 0.87, sonnet-only 0.83);
 # fable = opus x list-price ratio 2 (no fable worker task). Units cancel in lam C = price C / C_REF, so %5h vs %7d does not matter while both use one.
 COST_PRIOR = {"opus": 2.20, "haiku": 0.87, "sonnet": 0.83, "fable": 4.40}
@@ -83,17 +80,17 @@ def gh(sigma_u):
 # ---- benchmark prior ----------------------------------------------------------------------------------------------
 
 def bench_view(doc):
-    """bench_lib.load doc (None = no file) -> {kind_proxy, tabs {source: {(model_key, effort, harness): logit}}, newest}: every source on bench_lib's one logit scale.
+    """bench_lib.load doc (None = no file) -> {kind_proxy, tabs {source: {(model_key, effort, harness): logit}}}: every source on bench_lib's one logit scale.
     Two ids of one family (model_key) -> their mean."""
     if doc is None:
-        return {"kind_proxy": {}, "tabs": {}, "newest": None}
+        return {"kind_proxy": {}, "tabs": {}}
     tabs = {}
     for s in doc["sources"]:
         t = {}
         for (m, e, h), v in bl.logit_table(doc, s["id"]).items():
             t.setdefault((model_key(m), e, h), []).append(v)
         tabs[s["id"]] = {c: sum(v) / len(v) for c, v in t.items()}
-    return {"kind_proxy": doc["kind_proxy"], "tabs": tabs, "newest": bl.newest_fetched(doc)}
+    return {"kind_proxy": doc["kind_proxy"], "tabs": tabs}
 
 
 NO_BENCH = bench_view(None)
@@ -150,16 +147,12 @@ def prior(view, kind, cell):
 
 # ---- observations -------------------------------------------------------------------------------------------------
 
-def features(files, root_cause):
-    return np.array([float(files is not None and files > WIDE_FILES), float(bool(root_cause))])
-
-
 def seed_obs(weight_n=None):
     """SEEDS -> observations, each outcome its own task (counts carry no task identity), weight w = weight_n / n per attempt (None = 1: full count)."""
     out = []
     for i, (m, e, h, k, done, n) in enumerate(SEEDS):
         w = 1.0 if weight_n is None else weight_n / n
-        out += [{"task": f"seed{i}-{j}", "kind": k, "cell": (m, e, h), "x": features(None, None), "y": float(j < done), "w": w} for j in range(n)]
+        out += [{"task": f"seed{i}-{j}", "kind": k, "cell": (m, e, h), "y": float(j < done), "w": w} for j in range(n)]
     return out
 
 
@@ -168,16 +161,14 @@ def log_obs(rows):
     out = []
     for a in rl.attempts(rows):
         if a["outcome"] in ("done", "fail") and a["kind"] is not None:
-            x = a["dispatch"]["x"]
-            out.append({"task": a["task"], "kind": a["kind"], "cell": cell_of(a["candidate"]), "x": features(x["files"], x["root_cause"]), "y": float(a["outcome"] == "done"),
-                        "w": 1.0})
+            out.append({"task": a["task"], "kind": a["kind"], "cell": cell_of(a["candidate"]), "y": float(a["outcome"] == "done"), "w": 1.0})
     return out
 
 
 # ---- fit ----------------------------------------------------------------------------------------------------------
 
 class Model:
-    """Laplace posterior over theta = (b_k, alpha_c, gamma_ck, beta). Built by fit(); predicts eta draws for (cell, kind, x)."""
+    """Laplace posterior over theta = (b_k, alpha_c, gamma_ck). Built by fit(); predicts eta draws for (cell, kind)."""
 
     def __init__(self, kinds, cells, pairs, pri, rho, sigma_u):
         self.kinds, self.cells, self.pairs, self.pri, self.rho, self.sigma_u = kinds, cells, pairs, pri, rho, sigma_u
@@ -186,16 +177,13 @@ class Model:
         self.ia = {c: o + i for i, c in enumerate(cells)}
         o += len(cells)
         self.ig = {p: o + i for i, p in enumerate(pairs)}
-        o += len(pairs)
-        self.ix = o
-        self.P = o + len(FEATURES)
+        self.P = o + len(pairs)
         self.var = np.ones(self.P)
         self.var[:len(kinds)] = B_SD ** 2
-        self.var[self.ix:] = BETA_SD ** 2
         self.mean = np.zeros(self.P)
         self.cov = np.diag(self.var)
 
-    def row(self, cell, kind, x):
+    def row(self, cell, kind):
         """-> (design row, offset): eta = offset + row . theta."""
         z, n0, _ = self.pri[(cell, kind)]
         s = math.sqrt(4.0 / (n0 + 1))
@@ -203,7 +191,6 @@ class Model:
         r[self.ib[kind]] = 1.0
         r[self.ia[cell]] = s * math.sqrt(self.rho)
         r[self.ig[(cell, kind)]] = s * math.sqrt(1 - self.rho)
-        r[self.ix:] = x
         return r, z
 
     def draws(self, n=DRAWS, seed=SEED):
@@ -251,7 +238,7 @@ def fit(obs, query, bench, sigma_u=SIGMA_TASK, rho=RHO):
     m = Model(list(rl.KINDS), cells, pairs, pri, rho, sigma_u)
     if not obs:
         return m
-    rows = [m.row(o["cell"], o["kind"], o["x"]) for o in obs]
+    rows = [m.row(o["cell"], o["kind"]) for o in obs]
     X = np.array([r for r, _ in rows])
     off = np.array([z for _, z in rows])
     y = np.array([o["y"] for o in obs])
@@ -344,18 +331,17 @@ def choose(mean_scores, S, p80, chain_keys, incumbent, own_n, is_scored, tie_pro
     return min(near, key=lambda j: (own_n[j], -mean_scores[j])), True
 
 
-def rank(kind, cands, obs, bench, prices=None, files=None, root_cause=None, sigma_u=SIGMA_TASK, providers=None, forbid=(), blocked=None,
+def rank(kind, cands, obs, bench, prices=None, sigma_u=SIGMA_TASK, providers=None, forbid=(), blocked=None,
          incumbent=None, pm_price=1.0, tie_prob=TIE_PROB, draws=DRAWS):
     """-> {chains: [..] best first (available only), pick: index, tie, best: {chain, gate, entry}, gated: {cand: reason}}. bench = bench_view().
     prices: {budget: scarcity price} (quota_status 'price'); missing = 1 (on pace). best = the top scored chain over every candidate, gated ones included, each budget at its price (none: 1); entry = its scored chain."""
     prices = prices or {}
-    x = features(files, root_cause)
     gated = {rl.cand_str(c): gate(c, kind, providers, forbid, blocked) for c in cands}
     m = fit(obs, [(cell_of(c), kind) for c in cands], bench, sigma_u)
     D = m.draws(draws)
     eta = {}  # per cell, not per candidate: budget does not enter P
     for cell in {cell_of(c) for c in cands}:
-        r, z = m.row(cell, kind, x)
+        r, z = m.row(cell, kind)
         eta[cell] = z + D @ r
     pc = {}  # (cell_s, cell_t) -> chain_p: candidates on several budgets share one P
 

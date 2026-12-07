@@ -20,9 +20,11 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - rules/decision-gate.md "Where a fact lives": Claude Code auto-memory is per project and seen by that platform only; it holds facts about the manager, never a project fact.
 - Worker state line renamed `State:` -> `Status:` (`rules/worker.md`): `State:` is the item-state grammar (`STATE_VALUES`, read inside id'd sections), so a worker's line in a note under `docs/` was taken for an item's state and fired the `state` drift check.
 - Quota report language (L3c F17): the page ships English and Traditional Chinese (any `zh*`); another `reply_language` now gets English with a notice on the page naming the code. quota-report SKILL.md states this instead of "in the configured reply language".
+- `route.py rank` (L3d F7, F11, F14): the sensitivity line (sigma_u x0.5 / x2, FLIP) is gone, computation included: it flipped on every kind and carried no decision; the top-5 table lists one row per cell chain (its best budget), not budget copies; the stale-benchmark warning is per source (`bench_lib.stale`, as `bench_refresh.py check`): one fresh source no longer hides an old one. JSON: `bench_age_days`, `flip`, `x` -> `bench_file`, `bench_stale`.
 
 ### Removed
 - `acct_cutoff` in `accounts.json` (L3c F15): nothing wrote it, so attribution of a session without a `session-acct.jsonl` row now always reads the config dirs' `history.jsonl`, else the default account. A value set by hand is ignored.
+- Routing x features (L3d F6): `route.py rank --files` / `--root-cause` and the model's beta term; nothing recorded them, so beta was fitted from its prior only and shifted P by an unfitted term.
 
 ### Fixed
 - `quota_series.py --stop5` defaults to 100 (the account's real 5 h limit, no margin), as SKILL.md §2 states; it was 90.
@@ -47,6 +49,8 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - `schedule.py install` without `--job` now fails (exit 2): run one command per job, `install --job sample` and `install --job keepalive`.
 - Config key `pace.stale_min` is removed and ignored if set: staleness follows quota_status's per-platform default. If you set it, `tools/config.py show` lists it as an ignored unknown key: delete it from `~/.agent-pm-kit/delegation-orchestrator/config.json`.
 - Worker state notes written before this version: rename their `State:` line to `Status:`. Left as is, the item-state grammar reads that line (`docs_drift` check `state`).
+- `route.pin` never picks an unscored escalation (L3d F1): BEST = the top scored chain starting with the pinned cell, else the pinned cell alone; it took the first chain starting with the cell, scored or not.
+- SKILL.md `route.py record <task>` (one token, as the log's task id; L3d F12); `tools/bench_refresh.py` docstring: it validates only, fetches nothing (L3d F13).
 
 ## [0.1.19] - 2026-12-07
 

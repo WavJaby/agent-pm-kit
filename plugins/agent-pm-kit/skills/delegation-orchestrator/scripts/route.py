@@ -11,8 +11,7 @@ rank KIND: the top scored chains over the candidates, best first: P final (80 % 
   else the fewest own outcomes among tied chains whose P 80 % interval overlaps the top's. Unscored chain (a link with neither own outcomes in the kind nor a benchmark prior for it):
   never BEST (route.pin may still name it), not listed: one count line. No scored chain available -> BEST = route.pin's cell when the kind has one (gated or not a candidate:
   its reason printed), else BEST none, naming the missing pin.
-  Sensitivity: the top chain at sigma_u x0.5 and x2; FLIP when it changes.
-  Observational: own outcomes were not randomised (the easier tasks went to the cheaper model); kind and the x features are the only adjustment.
+  Observational: own outcomes were not randomised (the easier tasks went to the cheaper model); kind is the only adjustment.
 record TASK --outcome done|fail|abandoned: route_log outcome. audit: route_log audit. Both run route_log's own CLI (one implementation).
 Candidates: --cand 'model effort harness @budget' (repeat); default = every benchmark-row cell with a real effort (harness 'any' -> the vendor's: HARNESS_OF), every outcome cell
   and the pinned cell, x the budgets of its harness (quota_status.statuses; antigravity: the model's quota group only). A harness without a reading -> budget 'none', gated.
@@ -22,7 +21,7 @@ Account (the chain's @budget): one mechanism, the score. quota_status 'price' pe
   is dominated by one model (quota_fit weights): a hard preference, not a score term (its worth has no measured price); off once the weights are fitted.
   Unconstrained best gated -> one SUBSTITUTE line:
   SUBSTITUTE best=<chain> (P, E%5h) blocked: <gate> -> using <chain> (P, E%5h); expected: P, cost, score deltas (used - best; a budget gated by quota has no price: scored at 1).
-Config (tools/config.py): route.pin {kind: 'model effort[@harness]' | off} -> BEST = the top available chain starting with that cell, the data pick printed beside it;
+Config (tools/config.py): route.pin {kind: 'model effort[@harness]' | off} -> BEST = the top scored chain starting with that cell, else that cell alone; the data pick printed beside it;
   route.forbid {name: {model?, harness?, kind?} | off} -> gate; route.separate {family: burn | pace | off} -> separate(); route.seed_weight_n -> pseudo-count of the backfill seeds per cell.
 Data: route_model.SEEDS (backfill) + the log's closed attempts; benchmark prior via bench_lib.load (data/benchmarks.json + <state>/routing/benchmarks.local.json). A kind no source proxies prints 'no prior for kind X'.
 
@@ -167,19 +166,20 @@ def run_rank(a):
     cands, apart = separate(cands, buds, cfg)
     if not cands:
         raise ValueError("no candidates: pass --cand, or add benchmark rows / outcomes")
-    kw = dict(prices=prices, files=a.files, root_cause=a.root_cause, providers=a.providers, forbid=forbids(cfg), blocked=blocked, incumbent=incumbent(rows, a.kind))
+    kw = dict(prices=prices, providers=a.providers, forbid=forbids(cfg), blocked=blocked, incumbent=incumbent(rows, a.kind))
     res = rm.rank(a.kind, cands, obs, view, sigma_u=a.sigma_task, **kw)
-    sens = {f: rm.rank(a.kind, cands, obs, view, sigma_u=a.sigma_task * f, **kw) for f in (0.5, 2.0)}
     res["pinned"] = None
     if pin:
-        hit = [i for i, e in enumerate(res["chains"]) if rm.cell_of(e["chain"][0]) == pin]
+        own = [i for i, e in enumerate(res["chains"]) if e["scored"] and rm.cell_of(e["chain"][0]) == pin]
+        alone = [i for i, e in enumerate(res["chains"]) if len(e["chain"]) == 1 and rm.cell_of(e["chain"][0]) == pin]
+        hit = own or alone  # an unscored escalation never stands for the pin: its order among chains carries no evidence
         res["pinned"] = {"cell": rm.cell_str(pin), "data_pick": res["pick"], "index": hit[0] if hit else None}
         if hit:
             res["pick"], res["tie"] = hit[0], False
         elif res["pick"] is None:  # no data pick and no available pinned chain: the pin is still the manager's choice for the kind -> it is the answer, with why it is not available
             why = sorted({v for k, v in res["gated"].items() if rm.cell_of(rl.candidate(k)) == pin})
             res["pinned"]["fallback"] = "; ".join(why) or "not a candidate"
-    return {"res": res, "sens": sens, "view": view, "bad": bad, "n_obs": len(obs), "n_eff": round(sum(o["w"] for o in obs), 1), "buds": buds, "apart": apart}
+    return {"res": res, "doc": doc, "view": view, "bad": bad, "n_obs": len(obs), "n_eff": round(sum(o["w"] for o in obs), 1), "buds": buds, "apart": apart}
 
 
 def _summary(e):
@@ -188,8 +188,15 @@ def _summary(e):
             "cost": round(e["cost"], 2), "priced": e["priced"], "score": round(float(np.mean(e["S"])), 3), "own_n": round(e["own_n"], 1), "n0": e["n0"], "prior": e["src"], "scored": e["scored"]}
 
 
-def _top_key(r):
-    return None if r["pick"] is None else r["chains"][r["pick"]]["key"]
+def top_entries(chains):
+    """Scored chains, best first, one per cell chain (its first entry = its best budget); the TOP of them."""
+    seen, out = set(), []
+    for e in chains:
+        key = tuple(rm.cell_of(c) for c in e["chain"])
+        if e["scored"] and key not in seen:
+            seen.add(key)
+            out.append(e)
+    return out[:TOP]
 
 
 def substitute(res):
@@ -208,15 +215,15 @@ def substitute(res):
 def report(a, run):
     """-> JSON-able dict of the ranking (rank --json, pick's row source)."""
     res, view = run["res"], run["view"]
-    newest = view["newest"]
-    return {"kind": a.kind, "x": dict(zip(rm.FEATURES, rm.features(a.files, a.root_cause).tolist())), "sigma_u": a.sigma_task, "outcomes": run["n_obs"], "outcomes_eff": run["n_eff"],
-            "no_prior": rm.no_prior(view, a.kind), "chains": [_summary(e) for e in res["chains"] if e["scored"]][:TOP],
+    doc = run["doc"]
+    return {"kind": a.kind, "sigma_u": a.sigma_task, "outcomes": run["n_obs"], "outcomes_eff": run["n_eff"],
+            "no_prior": rm.no_prior(view, a.kind), "chains": [_summary(e) for e in top_entries(res["chains"])],
             "unscored": sum(not e["scored"] for e in res["chains"]), "pick": None if res["pick"] is None else [rl.cand_str(c) for c in res["chains"][res["pick"]]["chain"]], "tie": res["tie"],
             "best": None if res["best"] is None else {"chain": [rl.cand_str(c) for c in res["best"]["chain"]], "gate": res["best"]["gate"]},
-            "substitute": substitute(res), "pinned": res["pinned"], "gated": res["gated"], "flip": {str(f): _top_key(s) != _top_key(res) for f, s in run["sens"].items()},
+            "substitute": substitute(res), "pinned": res["pinned"], "gated": res["gated"],
             "budgets": {h: [{k: b[k] for k in ("budget", "mode", "policy", "price", "gate")} for b in lst] for h, lst in run["buds"].items()},
             "separated": [rl.cand_str(c) for c in run["apart"]],
-            "bench_age_days": None if newest is None else (datetime.date.today() - newest).days, "bad_rows": run["bad"]}
+            "bench_file": doc is not None, "bench_stale": [] if doc is None else bench_lib.stale(doc, datetime.date.today()), "bad_rows": run["bad"]}
 
 
 def substitute_line(s):
@@ -227,13 +234,13 @@ def substitute_line(s):
 
 
 def print_report(rep, res):
-    print(f"kind {rep['kind']}  x {rep['x']}  sigma_u {rep['sigma_u']}  outcomes {rep['outcomes']} (effective {rep['outcomes_eff']}; observational: own outcomes not randomised)")
+    print(f"kind {rep['kind']}  sigma_u {rep['sigma_u']}  outcomes {rep['outcomes']} (effective {rep['outcomes_eff']}; observational: own outcomes not randomised)")
     if rep["no_prior"]:
         print(f"no prior for kind {rep['kind']}: no benchmark source proxies it (a local Terminal-Bench file could); P from own outcomes + seeds only")
-    if rep["bench_age_days"] is None:
+    if not rep["bench_file"]:
         print("no benchmark file: no prior (n0 0)")
-    elif rep["bench_age_days"] > bench_lib.STALE_DAYS:
-        print(f"benchmarks {rep['bench_age_days']} d old (> {bench_lib.STALE_DAYS}): refresh them")
+    for w in rep["bench_stale"]:
+        print("benchmarks " + w)
     print(f"{'#':>2}  {'chain':<58} {'P':>4} {'(80 %)':<11} {'E%5h':>5} {'score':>6}  own/n0   prior")
     for i, e in enumerate(rep["chains"], 1):
         p80 = f"({e['P80'][0]:.2f}-{e['P80'][1]:.2f})"
@@ -257,8 +264,6 @@ def print_report(rep, res):
         print(substitute_line(rep["substitute"]))
     if rep["separated"]:
         print(f"separate: {len(rep['separated'])} candidate(s) kept off the other class's budgets (route.separate)")
-    flips = [f for f, v in rep["flip"].items() if v]
-    print("sensitivity sigma_u x0.5 / x2: " + ("FLIP at x" + ", x".join(flips) if flips else "same top"))
     for k, v in rep["gated"].items():
         print(f"gated {k}: {v}")
     if rep["bad_rows"]:
@@ -292,8 +297,6 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("rank", help="rank chains for a kind and print BEST (read-only; the dispatch row is the hook's)")
     p.add_argument("kind", choices=rl.KINDS)
-    p.add_argument("--files", type=int, help=f"files the brief names (> {rm.WIDE_FILES} = wide)")
-    p.add_argument("--root-cause", action="store_true", help="the brief leaves a root cause open")
     p.add_argument("--providers", nargs="+", choices=rl.HARNESSES, help="harnesses this session offers (default all)")
     p.add_argument("--cand", action="append", help="candidate 'model effort harness @budget' (repeat; default: benchmark + outcome cells)")
     p.add_argument("--sigma-task", type=float, default=rm.SIGMA_TASK, help=f"task-effect sd (default {rm.SIGMA_TASK}; unfitted)")
