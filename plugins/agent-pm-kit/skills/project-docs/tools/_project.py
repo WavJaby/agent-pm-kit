@@ -267,6 +267,18 @@ def main_checkout(checkout: Path) -> Path:
     return Path(_parent(common)) if common is not None and common.endswith("/.git") else checkout
 
 
+def linked_worktree(cwd: Path | None = None) -> Path | None:
+    """The linked worktree (or submodule) cwd sits in: the nearest checkout when its .git is a file; else None."""
+    git = _find_root((ROOT_MARKERS[1],), None, Path(cwd).absolute() if cwd is not None else Path.cwd())
+    return git if git is not None and (git / ".git").is_file() else None
+
+
+def same_repo(a: Path, b: Path) -> bool:
+    """Both checkouts have one git common dir; False when either has none."""
+    common = _common_dir(canon_path(a))
+    return common is not None and common == _common_dir(canon_path(b))
+
+
 def project_root(cwd: Path | None = None) -> Path | None:
     """The project root of cwd (default: the process cwd); None when no marker is above it. Twin: paths.mjs projectRoot.
     The corpus belongs to the repo, not the checkout: a linked worktree resolves in its main checkout (cwd mapped to the same relative dir there).

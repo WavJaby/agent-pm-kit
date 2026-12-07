@@ -105,7 +105,7 @@ def indent_of(line: str) -> str:
 
 
 # One row per language: (module, class, suffixes), in registration order -- the order `default_package` is consulted in.
-# Listing suffixes imports no grammar, so a missing parser never hides a source file from the core.
+# Listing suffixes imports no grammar: the core still sees a missing parser's files, and refuses them (notes.py `_backend`) rather than read the tree without that language.
 _LANGUAGES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("_lang_python", "PythonBackend", (".py",)),
     ("_lang_java", "JavaBackend", (".java",)),

@@ -62,12 +62,13 @@ private static final int MAX_RETRIES = 3;
 
 ### Code root and `@code/`
 
-- `docs/.agent/.code-root` names a checkout the corpus cites: first non-comment line, absolute or relative to the project root. No file: no code root, and keys stay project-relative.
+- `docs/.agent/.code-root` names a checkout the corpus cites: first non-comment line, absolute or relative to the project root. No file: the project is its own code root, and keys stay project-relative.
 - Key rule (`_project.index_key`, `indexKey` in `plugins/agent-pm-kit/lib/paths.mjs`; test_parity holds them equal). Identity is the git common dir, so a worktree of the code root counts and a clone does not.
   - File of the code root or of a worktree of it: key `@code/<rel>`, note file `docs/.agent/hidden-note/@code/<rel>.note`, identity `@code.<dotted rel>`.
   - Every other file: project-relative key, worktrees of the project included. The project's own checkout stays project-relative even when the code root is another worktree of the same repo; that code-root worktree keeps `@code/`.
 - A project file or directory named `@code` is refused when a code root is declared.
-- `extract --checkout DIR` and `pending --checkout DIR` read markers from a worktree of the code root (`DIR` must be one, `_check_checkout`). Every other command reads the primary checkout only.
+- `extract` and `pending` started in a linked worktree of the project or of its code root read that worktree alone: its markers, its staged set. A worker needs no flag there.
+- `extract --checkout DIR` and `pending --checkout DIR` read markers from a worktree of the code root (the project itself without `.code-root`) from outside it (`DIR` must be one, `_check_checkout`). Every other command reads the primary checkout only.
 - Unreachable code root (path missing, or its gitdir unreadable): it costs only the files that need it. Files under it, and files in another checkout (their identity cannot be checked against the code root's), get `error:gitdir`. The project's own checkout never reads the code root's gitdir, and its worktrees keep project-relative keys.
 
 ### Rust (`tools/_lang_rust.py`; full table in its module docstring)
@@ -90,7 +91,7 @@ private static final int MAX_RETRIES = 3;
 - Collision: generic arguments are added to the colliding members (`Foo<u32>.new`); then each `cfg` is appended (`Type.name[cfg(unix)]`; several: `[cfg(all(a,b))]`). Still equal: refused, naming both lines. Never an ordinal.
 - Not keyed: macro invocations, `use`, items inside a function body, tuple-struct fields, fields of a struct-like variant, bodiless `mod m;`, anything inside an ERROR range.
 - Partial parse: an ERROR range gets no keys; clean items outside it are keyed. `stale` prints `PARTIAL <module>` with the line ranges. A note inside such a range reads LOST, and the PARTIAL line above it says why.
-- Gap: `_project._SYMBOL` does not match `[cfg(...)]`, so a docs citation of a cfg-suffixed symbol is not recognised.
+- Gap: the docs citation grammar is narrower than the key alphabet (`_project._SYMBOL`, `_CITE_LINK`). A mention `` `path#Sym` `` is not recognised for a key holding `<`, `[`, `!` or `(`: trait impl methods `Type<Trait>.name`, generic collisions `Foo<u32>.new`, macros `m!`, cfg keys, Java overloads `name(Type,Type)`. A link `[label](path#Sym)` fails on a key holding `)` (cfg keys, Java overloads).
 
 ## Lookup: which notes a file gets
 
@@ -100,7 +101,7 @@ Read hook (`notes-context.mjs`, `record`; `notesProject` and `indexKey` in `lib/
 2. Else the session's cwd corpus, when the file is in its code root (or a worktree of it) or under its tree.
 3. Else `unmapped`.
 
-Notes come from `docs/.agent/hidden-note/.notes-index.json`, which every `notes.py` write rebuilds. It holds stored notes only: a marker in source is not injected until `extract --write`. Injected text is capped at 9,500 characters; symbols cut by the cap are listed at the end and their file logs `truncated`.
+Notes come from `docs/.agent/hidden-note/.notes-index.json`, which every `notes.py` write rebuilds. It is untracked: any `notes.py` command rebuilds it when it is missing or older than the newest `.note` (a clone, a pull or reset of the corpus), and the Stop hook runs `stale` then. It holds stored notes only: a marker in source is not injected until `extract --write`. Injected text is capped at 9,500 characters; symbols cut by the cap are listed at the end and their file logs `truncated`.
 
 ### `.hook-log`
 
@@ -122,7 +123,7 @@ A bug also writes one row to the hook-errors log (`lib/hook-errors.mjs`); the ho
 
 ## Commit gate
 
-- `hooks/pre-commit` runs `notes.py pending --staged`: a commit whose staged files hold unextracted `@@` markers fails. The gate checks and fails; it never rewrites. `--no-verify` skips it.
+- `hooks/pre-commit` runs `notes.py pending --staged`: a commit whose staged files hold unextracted `@@` markers fails; in a linked worktree it judges that worktree's staged files. The gate checks and fails; it never rewrites. `--no-verify` skips it.
 - `git_hooks.py --init` adds a marked block to `.git/hooks/pre-commit` (it calls `node ~/.agent-pm-kit/launch.mjs pre-commit`); `--uninstall` removes only the block. Hooks are per clone: the Stop hook reports a missing or out-of-date gate.
 - The gate sees git-tracked files only. Markers under a gitignored `scripts/`, `test/` or `docs/.agent/` are covered by the Stop hook's pending report and nothing else.
 
@@ -134,9 +135,9 @@ Run `extract --write` before a compact, before a commit, or at a stopping point.
 
 ## Acting on a report
 
-The Stop hook (`notesStop` in `hooks/notes-stop.mjs`) runs `notes.py stale` when an annotated file's bytes changed. `STALE`, `STRANDED` and `LOST` block the turn once per distinct report, ever (`blockOnce`); after that they arrive as system messages. Pending markers and the gate status are reported without blocking. In a worker session the docs drift check runs when none of these fire; in a PM session it runs at the next prompt instead (skill project-docs, drift).
+The Stop hook (`notesStop` in `hooks/notes-stop.mjs`) runs `notes.py stale` when an annotated file's bytes changed or the index is outdated. A `stale` run that fails blocks once with its error and is not started again until something it reads changes. `STALE`, `STRANDED` and `LOST` block the turn once per distinct report, ever (`blockOnce`); after that they arrive as system messages. Pending markers and the gate status are reported without blocking. In a worker session the docs drift check runs after them (a drift block carries the notice); in a PM session it runs at the next prompt instead (skill project-docs, drift).
 
-Code-root markers: the sweep covers the project's own checkout only. A code root is a UNC walk, slow on WSL, so Stop checks code-root files only when this session edited them: its `Edit`/`Write`/`MultiEdit` targets in `.hook-log` (both generations) that key `@code/` and hold a marker. A code-root file changed by a shell command or by another session is not checked; `notes.py pending --checkout DIR` (the code root or one of its worktrees) lists its markers.
+Code-root markers: the sweep covers the project's own checkout, plus the session's cwd when that is a linked worktree of the project or of its code root (not a UNC code root). A code root is a UNC walk, slow on WSL, so Stop checks code-root files only when this session edited them: its `Edit`/`Write`/`MultiEdit` targets in `.hook-log` (both generations) that key `@code/` and hold a marker. A code-root file changed by a shell command or by another session is not checked; `notes.py pending --checkout DIR` (the code root or one of its worktrees) lists its markers.
 
 | report | means | do |
 |---|---|---|
@@ -147,7 +148,7 @@ Code-root markers: the sweep covers the project's own checkout only. A code root
 | `proposal:` | where a LOST note probably went | confirm, then `renames --accept --write` |
 | `? <name>: N symbols share its digest` | identical bodies: no proposal | `move --stdin --write` with `OLD NEW` pairs from whatever knows the pairing |
 
-- Proposals come from two signals and the tool never applies one. Digest: exactly one symbol in the tree has the note's affirmed body, byte for byte, signature excluded. Git: a staged rename (`git diff --cached -M`), file-level, score shown. An unstaged move pairs with nothing.
+- Proposals come from two signals and the tool never applies one. Digest: exactly one symbol in the tree has the note's affirmed body, byte for byte, signature excluded. Git: a file rename in a commit since the HEAD stamped at the last write (`heads` in `.notes-hashes.json`, kept while a note is stranded) or staged (`git diff --cached -M`), file-level, score shown. An unstaged move pairs with nothing.
 - Reordering functions changes no digest and is not reported. Moving a function to another file reads LOST with a digest proposal.
 
 Bulk, one call each: `ok --all --write` for many STALE after a sweep (read the list first); `drop <name>... --write` for notes on deleted symbols; `renames --accept --write` for renames with distinct bodies; `move --stdin --write` for renames with identical bodies.
