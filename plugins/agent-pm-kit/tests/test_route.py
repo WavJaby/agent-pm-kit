@@ -45,7 +45,7 @@ TB = ("tb", 1.0, [("claude-opus-5-5", "max", "claude-code", 60.0), ("claude-haik
 
 
 def obs(task, kind, cell, y):
-    return {"task": task, "kind": kind, "cell": cell, "x": rm.features(None, None), "y": float(y)}
+    return {"task": task, "kind": kind, "cell": cell, "y": float(y)}
 
 
 class Prior(unittest.TestCase):
@@ -114,7 +114,7 @@ class Fit(unittest.TestCase):
         # and stationarity sqrt(2)(k - n p) = alpha gives eta_A = 4 (3 - 4 sigma(eta_A)). Bisection (independent, 200 steps): eta_A = 0.8364677624642922.
         data = [obs(f"a{i}", "bounded", self.A, i < 3) for i in range(4)] + [obs(f"b{i}", "bounded", self.B, i < 1) for i in range(4)]
         m = rm.fit(data, [], NO_BENCH, sigma_u=0.0)
-        eta = {c: float(m.row(c, "bounded", rm.features(None, None))[0] @ m.mean) for c in (self.A, self.B)}
+        eta = {c: float(m.row(c, "bounded")[0] @ m.mean) for c in (self.A, self.B)}
         self.assertAlmostEqual(eta[self.A], 0.8364677624642922, places=8)
         self.assertAlmostEqual(eta[self.B], -0.8364677624642922, places=8)
         self.assertAlmostEqual(float(m.mean[m.ib["bounded"]]), 0.0, places=10)
@@ -124,7 +124,7 @@ class Fit(unittest.TestCase):
         a = ("opus", "max", "claude-code")
         for b, var, z_want in ((NO_BENCH, 8.0, 0.0), (bench(TB), 4 + 4 / 11, LOGIT_60)):
             m = rm.fit([obs("x", "unknown", self.B, 1)], [(a, "bounded")], b)
-            r, z = m.row(a, "bounded", rm.features(None, None))
+            r, z = m.row(a, "bounded")
             self.assertAlmostEqual(float(r @ m.cov @ r), var, places=9)
             self.assertAlmostEqual(z, z_want, places=12)
 
@@ -134,7 +134,7 @@ class Fit(unittest.TestCase):
         # h = d2 log L / d eta2 at 0 = -0.30198525 (trapezoid on [-12, 12], 40001 points, central difference 1e-3; independent) -> 2.3420013.
         # Without the u-covariance term h would be -0.5 (var 1.6): this pins the Cov_pi(r) part of the Hessian.
         m = rm.fit([obs("t", "bounded", self.A, 1), obs("t", "bounded", self.A, 0)], [], NO_BENCH, sigma_u=1.0)
-        r, _z = m.row(self.A, "bounded", rm.features(None, None))
+        r, _z = m.row(self.A, "bounded")
         self.assertAlmostEqual(float(r @ m.mean), 0.0, places=10)
         self.assertAlmostEqual(float(r @ m.cov @ r), 2.3420013, places=5)
 
@@ -156,7 +156,7 @@ class Fit(unittest.TestCase):
         # A 15/20 and B 5/20 at weight 0.2 = 3/4 and 1/4 at weight 1 -> the same stationarity as test_two_cell_logistic_map: eta_A = 0.8364677624642922
         data = [dict(obs(f"a{i}", "bounded", self.A, i < 15), w=0.2) for i in range(20)] + [dict(obs(f"b{i}", "bounded", self.B, i < 5), w=0.2) for i in range(20)]
         m = rm.fit(data, [], NO_BENCH, sigma_u=0.0)
-        self.assertAlmostEqual(float(m.row(self.A, "bounded", rm.features(None, None))[0] @ m.mean), 0.8364677624642922, places=8)
+        self.assertAlmostEqual(float(m.row(self.A, "bounded")[0] @ m.mean), 0.8364677624642922, places=8)
 
 
 class Chain(unittest.TestCase):
@@ -280,13 +280,12 @@ class LogObs(unittest.TestCase):
     def test_closed_results_only(self):
         S = "claude-haiku-5-5 max claude-code @a1"
         T = "claude-opus-5-5 low claude-code @a1"
-        rows = [rl.dispatch_row(1, "t1", "bounded", S, chain=[S, T], files=20), rl.outcome_row(2, "t1", S, "fail"),
-                rl.dispatch_row(3, "t1", "bounded", T, chain=[S, T], files=20), rl.outcome_row(4, "t1", T, "done"),
+        rows = [rl.dispatch_row(1, "t1", "bounded", S, chain=[S, T]), rl.outcome_row(2, "t1", S, "fail"),
+                rl.dispatch_row(3, "t1", "bounded", T, chain=[S, T]), rl.outcome_row(4, "t1", T, "done"),
                 rl.dispatch_row(5, "t2", "unknown", S), rl.outcome_row(6, "t2", S, "abandoned"), rl.dispatch_row(7, "t3", "unknown", S),
                 rl.outcome_row(8, "t4", S, "done")]  # t4: no dispatch -> no kind
         got = rm.log_obs(rows)
-        self.assertEqual([(o["task"], o["cell"], o["y"], o["x"].tolist()) for o in got],
-                         [("t1", ("haiku", "max", "claude-code"), 0.0, [1.0, 0.0]), ("t1", ("opus", "low", "claude-code"), 1.0, [1.0, 0.0])])
+        self.assertEqual([(o["task"], o["cell"], o["y"]) for o in got], [("t1", ("haiku", "max", "claude-code"), 0.0), ("t1", ("opus", "low", "claude-code"), 1.0)])
 
 
 class Cli(unittest.TestCase):
@@ -301,10 +300,10 @@ class Cli(unittest.TestCase):
             r = self.run_cli(d, "rank", "bounded", "--cand", self.C1, "--cand", self.C2, "--json")
             self.assertEqual(r.returncode, 0, r.stderr)
             rep = json.loads(r.stdout)
-            newest = max(datetime.date.fromisoformat(x["fetched"]) for x in bl.read_doc(bl.SHIPPED)["sources"])
-            # seeds only, effective n = route.seed_weight_n 10; 2 singles + 2 chains, only haiku max scored (bounded seed) -> 1 listed, 3 counted; age in whole local days; no shipped prior
-            self.assertEqual((rep["outcomes"], rep["outcomes_eff"], [e["chain"] for e in rep["chains"]], rep["unscored"], rep["bench_age_days"], rep["no_prior"], rep["substitute"]),
-                             (222, 10.0, [[self.C2]], 3, (datetime.date.today() - newest).days, True, None))
+            # seeds only, effective n = route.seed_weight_n 10; 2 singles + 2 chains, only haiku max scored (bounded seed) -> 1 listed, 3 counted; no shipped prior.
+            # bench_stale not asserted: the shipped sources age past STALE_DAYS on their own.
+            self.assertEqual((rep["outcomes"], rep["outcomes_eff"], [e["chain"] for e in rep["chains"]], rep["unscored"], rep["bench_file"], rep["no_prior"], rep["substitute"]),
+                             (222, 10.0, [[self.C2]], 3, True, True, None))
             self.assertFalse(os.path.exists(rl.log_path(d)))  # rank writes nothing
             r = self.run_cli(d, "pick", "bounded", "--task", "cli-t", "--cand", self.C1, "--cand", self.C2)  # retired (same args the old pick answered 0 to): no dispatch row written here
             self.assertEqual(r.returncode, 2)
@@ -341,6 +340,29 @@ class Cli(unittest.TestCase):
             self.assertEqual(([e["chain"] for e in rep["chains"]], rep["unscored"], rep["pick"], rep["pinned"]["cell"], rep["gated"]),
                              ([], 1, [self.C1], "opus low claude-code", {self.C2: "forbidden model=haiku"}))
 
+    def test_pin_never_picks_unscored_escalation(self):
+        # bounded pinned to opus low (no outcome, no prior: unscored); haiku max scored by its seeds. [opus low -> haiku max] outscores [opus low] alone but is unscored too:
+        # old code took the first chain starting with the pin cell = the escalation. Now: no scored chain starts with the pin -> the pin cell alone.
+        with tempfile.TemporaryDirectory() as d:
+            self.config(d, {"route.pin": {"bounded": "claude-opus-5-5 low"}})
+            r = self.run_cli(d, "rank", "bounded", "--cand", self.C1, "--cand", self.C2, "--json")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            rep = json.loads(r.stdout)
+            self.assertEqual((rep["pick"], [e["chain"] for e in rep["chains"]]), ([self.C1], [[self.C2]]))
+
+    def test_stale_warning_per_source(self):
+        # local file re-dates the shipped sources: one fetched 2020-01-01, the others today. Old code warned on the newest date only -> no warning.
+        with tempfile.TemporaryDirectory() as d:
+            today = datetime.date.today().isoformat()
+            srcs = [dict(x, fetched="2020-01-01" if i == 0 else today) for i, x in enumerate(bl.read_doc(bl.SHIPPED)["sources"])]
+            os.makedirs(os.path.dirname(bl.local_path(d)))
+            with open(bl.local_path(d), "w", encoding="utf-8") as f:
+                json.dump({"v": 1, "sources": srcs, "rows": [], "kind_proxy": {}, "unscored": {}}, f)
+            r = self.run_cli(d, "rank", "bounded", "--cand", self.C1, "--cand", self.C2)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual([ln.split(",")[0] for ln in r.stdout.splitlines() if ln.startswith("benchmarks ")],
+                             [f"benchmarks source {srcs[0]['id']}: fetched 2020-01-01"])
+
     def test_listing_scored_only(self):
         # old code listed the unscored opus chains (marked UNSCORED) among the top 5, some above BEST; now: only haiku max listed, the 3 others on one count line before BEST
         with tempfile.TemporaryDirectory() as d:
@@ -366,6 +388,15 @@ class Cli(unittest.TestCase):
                 r = self.run_cli(d, "rank", "mechanical", "--no-seeds", *[x for c in cands for x in ("--cand", c)])
                 self.assertEqual(r.returncode, 0, r.stderr)
                 self.assertEqual([ln for ln in r.stdout.splitlines() if ln.startswith(("BEST", "PIN"))], [want])
+
+
+class TopEntries(unittest.TestCase):
+    def test_one_row_per_cell_chain(self):
+        # best first: opus@a1, opus@a2 (same cell chain, worse budget), haiku@a1, an unscored chain, opus@a2 -> haiku@a1 (a cell chain of its own) -> 3 rows
+        o1, o2, h1 = (rl.candidate(f"claude-{m}-5-5 high claude-code @{b}") for m, b in (("opus", "a1"), ("opus", "a2"), ("haiku", "a1")))
+        es = [{"chain": [o1], "scored": True}, {"chain": [o2], "scored": True}, {"chain": [h1], "scored": True}, {"chain": [h1, o1], "scored": False},
+              {"chain": [o2, h1], "scored": True}]
+        self.assertEqual([e["chain"] for e in rt.top_entries(es)], [[o1], [h1], [o2, h1]])
 
 
 class Kinds(unittest.TestCase):

@@ -21,7 +21,7 @@ HARNESSES = ("any", "claude-code", "codex", "antigravity")  # any = the source f
 QUALITY = ("good", "fair", "poor", "none")
 CI_LEVELS = ("95", "unstated")  # unstated: the source does not say which level its bounds are
 SHIPPABLE = ("CC-BY-4.0",)  # routing-r0.md §1: the only licences the shipped file may carry
-STALE_DAYS = 60  # routing-plan §3.5: route.py warns when the newest fetched date is older than this
+STALE_DAYS = 60  # routing-plan §3.5: a source fetched more than this many days ago is stale (stale(): rank and bench_refresh warn per source)
 FORBIDDEN = re.compile(r"artificial|vals\.ai|\bvals\b|terminal-?bench|tbench", re.I)  # D3: never in the shipped file
 P_CLIP = 0.01  # a percent score of 0 or 100 -> finite logit
 MAP_MIN = 3  # common models a map scale needs: two always fit exactly
@@ -286,12 +286,6 @@ def logit_table(doc, sid):
         raise ValueError(f"scale map onto {onto['id']}: common models all score the same")
     b = sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / sxx
     return {cell(r): my + b * (float(r["score"]) - mx) for r in rows}
-
-
-def newest_fetched(doc):
-    """-> the newest source 'fetched' date, None without sources."""
-    ds = [datetime.date.fromisoformat(s["fetched"]) for s in doc["sources"]]
-    return max(ds) if ds else None
 
 
 def coverage(doc, models, families):

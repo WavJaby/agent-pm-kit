@@ -1,8 +1,8 @@
 #!/usr/bin/env python
-"""Validate the routing benchmark data: shipped file, local override, price-model coverage.
+"""Validate the routing benchmark data: shipped file, local override, price-model coverage, staleness; validates only, fetches and refreshes nothing.
 
 Shipped rows are Arena and Epoch only (CC BY 4.0, attribution in the file); the check rejects Artificial Analysis, Vals and Terminal-Bench sources in the shipped file (routing-plan.md D3).
-Warns when a source is older than 60 d. Fetchers (arena, epoch) are routing-plan R6, not here.
+Warns per source fetched more than 60 d ago (bench_lib.stale); refreshing the data is the fetchers' job (Arena, Epoch: routing-plan R6, not built).
 
 Reads: plugins/agent-pm-kit/skills/delegation-orchestrator/data/benchmarks.json, <state>/routing/benchmarks.local.json, delegation-orchestrator scripts quota_lib.py / quota_parse.py / quota_parse_codex.py (price tables, read as AST)
 Default: read-only
