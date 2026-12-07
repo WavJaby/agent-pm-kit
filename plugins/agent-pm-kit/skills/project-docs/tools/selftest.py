@@ -2029,6 +2029,8 @@ def docs_request_leg(tmp: Path) -> None:
         run(["git", "commit", "-qm", name], root, check=True)
         return run(["git", "rev-parse", "HEAD"], root, check=True).stdout.strip()
 
+    (root / "src").mkdir()
+    (root / "src" / "x.py").write_text("def run():\n    return 1\n", encoding="utf-8")  # a context id of the dispatches below: judged against the code root
     main_sha = commit("base")
     run(["git", "checkout", "-qb", "feat"], root, check=True)
     feat_sha = commit("feat")
@@ -2191,6 +2193,80 @@ def docs_request_leg(tmp: Path) -> None:
     check("request closed by citation (req:1) or by a landed commit (req:2); an unmerged branch leaves it open (req:3, review on feat)",
           after["req"]["req:1"] == ["closed", N] and after["req"]["req:2"] == ["closed", main_sha] and after["req"]["req:3"] == ["open", None]
           and after["review"] == {f"{N}#S1": ["feat"], "req:3": ["feat"]} and after["anomalies"] == [], str(after))
+    requests_as_items(root, P, N, rec, rows, snapshot, py, commit)
+
+
+def requests_as_items(root: Path, P: str, N: str, rec, rows, snapshot, py, commit) -> None:
+    """dispatch-only I3 (mode-free): decision recorded `at` a request, `rec close req:<n>`, context ids judged by kind, a split request closed by landing only when every dispatch is done.
+    Continues docs_request_leg's project: req:4..7 open, src/x.py defines `run`."""
+    ledger = root / "docs" / PRIVATE / ".ledger.jsonl"
+    state = ("import docs_state as ds, json\nfrom docs_links import ROOT\nfrom _project import code_root\n"
+             "g, gs, rows = ds.load_state(code_root(ROOT, None))\n"
+             "print(json.dumps({'req': {k: [n['state'], n.get('closed_by')] for k, n in g.nodes.items() if n['type'] == 'request'}, 'anomalies': ds.ledger_anomalies(g, rows, gs['nodes'])}))\n")
+
+    def append(*new: dict) -> None:
+        with open(ledger, "a", encoding="utf-8") as f:
+            f.write("".join(json.dumps(r) + "\n" for r in new))
+
+    # --- I3 bullet 3: `at: req:<n>` + `record` -> decision on the new req row, closed at once, no doc written, neighbour of req:4
+    docs_before = {k: v for k, v in snapshot().items() if not k.endswith(".ledger.jsonl")}
+    p = rec({"msgs": {"a1b2c3d4.00000050": [{"text": "use option B", "at": "req:4", "record": "B: smaller ledger"}]}})
+    new = rows()[-2]
+    check("I3 at=request: output `-> req:4 closed`, row carries at + record, no doc touched",
+          p.returncode == 0 and p.stdout.splitlines()[0] == '+ req:8 a1b2c3d4.00000050 "use option B" -> req:4 closed' and new.get("at") == "req:4" and new.get("record") == "B: smaller ledger"
+          and {k: v for k, v in snapshot().items() if not k.endswith(".ledger.jsonl")} == docs_before, p.stdout + p.stderr + str(new))
+    p = tool("docs_graph.py", "around", "req:4", cwd=root)
+    check("I3 at=request: the decision is a neighbour of the request in `around`", "1 in decides req:8" in p.stdout, p.stdout + p.stderr)
+    got = json.loads(py(state).stdout)
+    check("I3 at=request: the decision request is closed by its record; the request it concerns stays open", got["req"]["req:8"] == ["closed", "record"] and got["req"]["req:4"] == ["open", None], str(got))
+    p = rec({"msgs": {"a1b2c3d4.00000051": [{"text": "x", "at": "req:4"}]}})
+    check("I3 at=request without record -> refused (no mode branch: `record` needs `at`, `at` needs `record`)", p.returncode == 2 and "`at` without `record`" in p.stderr, p.stderr)
+
+    # --- I3 bullet 2: context ids judged by kind
+    (root / "docs" / "guide.md").write_text("# User guide\n", encoding="utf-8")
+    append({"t": "dispatch", "id": "d-ctx", "role": "researcher", "task": "ctx",
+            "nodes": ["req:5", "src/x.py", "src/x.py#run", "src/x.py#nope", "src/missing.py", "docs/guide.md", f"{P}#S1", f"{P}#Z9", "req:99", "freeform"]},
+           {"t": "report", "id": "d-ctx", "status": "completed"})
+    got = json.loads(py(state).stdout)["anomalies"]
+    check("I3 context ids by kind: symbol not found, missing file, unknown section and request flagged; existing file + symbol, user doc, section, plain word pass",
+          sorted(got) == sorted(["src/x.py#nope: dispatch d-ctx names src/x.py#nope: symbol not found", "src/missing.py: dispatch d-ctx names no file of the code root",
+                                 f"{P}#Z9: dispatch d-ctx names no id'd section or request", "req:99: dispatch d-ctx names no id'd section or request"]), str(got))
+
+    # --- I3 bullet 4: `rec close req:<n>` -> close row, request closed, its running dispatches end
+    append({"t": "dispatch", "id": "d-r6", "role": "researcher", "task": "r6", "nodes": ["req:6"]})
+    n = len(rows())
+    p = rec({"close": {"req:5": "answered: no change needed", "req:6": "dropped"}})
+    new = [{k: v for k, v in r.items() if k not in ("ts", "session")} for r in rows()[n:]]
+    check("I3 rec close req: close rows + a closed report for the running dispatch; output lines",
+          p.returncode == 0 and new == [{"t": "close", "node": "req:5", "reason": "answered: no change needed"}, {"t": "close", "node": "req:6", "reason": "dropped"},
+                                        {"t": "report", "id": "d-r6", "status": "closed", "reason": "dropped"}]
+          and "x req:5 closed: answered: no change needed" in p.stdout and "x d-r6 closed: dropped" in p.stdout, p.stdout + p.stderr + str(new))
+    got = json.loads(py(state).stdout)["req"]
+    check("I3 rec close req: graph state closed, closed_by close", got["req:5"] == ["closed", "close"] and got["req:6"] == ["closed", "close"], str(got))
+    for name, key, want in (("already closed", "req:5", "already closed"), ("unknown", "req:99", "no such request")):
+        before = snapshot()
+        p = rec({"close": {key: "again"}})
+        check(f"I3 rec close req {name} -> refused, nothing written", p.returncode == 2 and want in p.stderr and snapshot() == before, p.stderr)
+
+    # --- I3 bullet 5: split request (two dispatches) closes by landing only when every dispatch is done
+    base = run(["git", "rev-parse", "main"], root, check=True).stdout.strip()
+    for b in ("s1", "s2"):
+        run(["git", "checkout", "-qb", b, "main"], root, check=True)
+        commit(f"{b}.txt")
+        run(["git", "checkout", "-q", "main"], root, check=True)
+    wt = lambda b: [{"path": str(root / f"gone-{b}"), "branch": b, "base": base}]  # noqa: E731
+    append({"t": "dispatch", "id": "d-s1", "role": "implementer", "task": "s1", "nodes": ["req:7"], "worktrees": wt("s1")},
+           {"t": "dispatch", "id": "d-s2", "role": "implementer", "task": "s2", "nodes": ["req:7"], "worktrees": wt("s2")},
+           {"t": "report", "id": "d-s2", "status": "completed"})
+    run(["git", "merge", "-q", "--no-ff", "-m", "merge s2", "s2"], root, check=True)
+    got = json.loads(py(state).stdout)["req"]["req:7"]
+    check("I3 split request: last dispatch merged, earlier one still running -> request stays open", got == ["open", None], str(got))
+    append({"t": "report", "id": "d-s1", "status": "completed"})
+    got = json.loads(py(state).stdout)["req"]["req:7"]
+    check("I3 split request: earlier dispatch handed back, branch unmerged (in review) -> still open", got == ["open", None], str(got))
+    run(["git", "merge", "-q", "--no-ff", "-m", "merge s1", "s1"], root, check=True)
+    got = json.loads(py(state).stdout)["req"]["req:7"]
+    check("I3 split request: every branch merged -> closed by landing", got[0] == "closed", str(got))
 
 
 def docs_show_leg(tmp: Path) -> None:
