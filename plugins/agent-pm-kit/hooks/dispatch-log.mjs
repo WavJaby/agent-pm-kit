@@ -17,7 +17,10 @@
 // post-tool also reminds the PM (additionalContext) while `migration: incremental` is set: the dispatched task migrates the legacy docs it touches (migrationReminder).
 // Routing (every PM dispatch whose brief has a `Kind:` line; a corpus or not, the routing log is cross-project): one `dispatch` row in <state>/routing/log.jsonl,
 // written by route_log.py `hook` (uv run; its row shape, budget mapping and writer lock). No Kind line -> no routing row. Model, effort, harness and budget: routingInput.
-// The brief text goes to route_log, which reads the task name from its Task: line (no such line -> refused there, one hookError).
+// The brief text goes to route_log, which reads the task name from its Task: line (no such line -> refused there, one hookError) and the project from cwd (route_log.project_of).
+// A refused routing row is also told to the PM in the same PostToolUse (additionalContext "routing row refused: <reason>"): it can re-dispatch with a valid brief now.
+// A cancel the ledger row is written for also closes the routing attempt: route_log `outcome <task> --outcome abandoned --project <cwd>` (its one outcome writer; the
+// candidate = the task's only open attempt in the project, as `record` without --candidate; none (no Kind: line, or already recorded) -> nothing; several -> refused, told the same way).
 // No docs/.agent in the project (or no project): no ledger row, silent no-op. A malformed payload or result, or a failed routing write, is one hookError row each; the hook always exits 0.
 import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
@@ -35,7 +38,7 @@ const ROUTE_LOG = fileURLToPath(new URL("../skills/delegation-orchestrator/scrip
 const ROUTE_TIMEOUT_MS = 60_000; // uv's cold start plus one Python import; a hung run is one hookError
 const ROLES =["implementer", "researcher", "designer", "reviewer", "tester"]; // the five worker roles (rules section Worker)
 const ROLE_LINE = new RegExp(`^Role: (${ROLES.join("|")})[ \\t\\r]*$`, "m");
-const TASK_LINE = /^Task:[ \t]*(.*)$/m;
+export const TASK_LINE = /^Task: (?!<)(\S+)[ \t\r]*$/m; // = quota_lib.TASK_LINE_RE (whole line, one token; prose -> no task); tests/test_parity.py holds them equal
 export const NODES_LINE = /^Nodes:[ \t]*(.*)$/m; // = _project.NODES_LINE; tests/test_parity.py holds them equal
 const NODES_SEP = /[\s,]+/; // = _project.NODES_SEP: spaces and/or commas; a comma is never part of an id
 const EFFORT_LINE = /^Effort: (\S+)[ \t\r]*$/m; // brief-side effort, used when the call's target.options names none
@@ -43,7 +46,7 @@ const EFFORT_LINE = /^Effort: (\S+)[ \t\r]*$/m; // brief-side effort, used when 
 /** {task, role, nodes} of a brief; role absent -> implementer (rules section Worker), Task/Nodes absent -> null / []. */
 export function parseBrief(text) {
   return {
-    task: TASK_LINE.exec(text)?.[1].trim() || null,
+    task: TASK_LINE.exec(text)?.[1] ?? null,
     role: ROLE_LINE.exec(text)?.[1] ?? "implementer",
     nodes: NODES_LINE.exec(text)?.[1].split(NODES_SEP).filter(Boolean) ?? [],
   };
@@ -83,6 +86,7 @@ export function routingInput(p, ts = Date.now()) {
     effort: opts.effort ?? opts.thought_level ?? effort ?? "?",
     harness: agent ? "claude-code" : harnessOf(provider),
     provider,
+    cwd: p.cwd ?? process.cwd(),
   };
 }
 
@@ -92,13 +96,20 @@ export function routingRow(input) {
   if (r.error || r.status !== 0) throw new Error(`route_log hook: ${r.error?.message ?? ((r.stderr ?? "").trim() || `rc ${r.status}`)}`);
 }
 
-/** Routing sink of a PostToolUse payload: the routing row when the brief has a Kind: line; a failure is one hookError row and never stops the ledger write. */
-function routingSink(p) {
+/** Appends the abandoned outcome of a cancelled dispatch's routing attempt through route_log.py outcome; throws when the run fails (stderr named). */
+export function routingAbandon(task, cwd) {
+  const r = runTool(ROUTE_LOG, ["outcome", task, "--outcome", "abandoned", "--if-open", "--project", cwd], { encoding: "utf8", windowsHide: true, timeout: ROUTE_TIMEOUT_MS });
+  if (r.error || r.status !== 0) throw new Error(`route_log outcome: ${r.error?.message ?? ((r.stderr ?? "").trim() || `rc ${r.status}`)}`);
+}
+
+/** Runs one routing write; a failure is one hookError row and returns the PM notice "routing row refused: <reason>" (never stops the ledger write); "" on success. */
+function routingSink(write) {
   try {
-    const input = routingInput(p);
-    if (input) routingRow(input);
+    write();
+    return "";
   } catch (e) {
     hookError("dispatch-log routing", e);
+    return `routing row refused: ${e?.message ?? e}`;
   }
 }
 
@@ -225,15 +236,29 @@ function main(mode) {
   if (mode !== "stop" && mode !== "post-tool") throw new Error(`unknown mode ${mode}`);
   const p = readPayload();
   if (role(p) !== PM) return;
-  if (mode === "post-tool") routingSink(p);
+  const notes = []; // PostToolUse additionalContext parts: one output object per run
+  try {
+    if (mode === "post-tool") notes.push(routingSink(() => { const input = routingInput(p); if (input) routingRow(input); }));
+    ledgerWrite(mode, p, notes);
+  } finally {
+    const text = notes.filter(Boolean).join("\n\n");
+    if (text) addContext("PostToolUse", sticky("dispatch-log", PM, text));
+  }
+}
+
+/** The ledger part of main: rows of the mode appended; a cancel's routing outcome (header comment); the migration reminder pushed to notes. */
+function ledgerWrite(mode, p, notes) {
   const root = projectRoot(p.cwd ?? process.cwd());
   if (root === null || !existsSync(docsPaths(root).privateDir)) return;
   const file = docsPaths(root).ledger;
   const cancel = mode === "post-tool" && p.tool_name === "mcp__t3-code__task_cancel";
-  const rows = mode === "stop" ? stopRows(p, readLedger(file)) : cancel ? cancelRows(p, readLedger(file)) : withWorktrees(postToolRows(p), p, root, readLedger(file));
-  if (mode === "post-tool" && !cancel) {
-    const note = migrationReminder(root, rows);
-    if (note) addContext("PostToolUse", sticky("dispatch-log", PM, note));
+  const ledger = readLedger(file);
+  const rows = mode === "stop" ? stopRows(p, ledger) : cancel ? cancelRows(p, ledger) : withWorktrees(postToolRows(p), p, root, ledger);
+  if (cancel && rows.length) {
+    const task = ledger.find((x) => x.t === "dispatch" && x.id === rows[0].id)?.task;
+    if (task) notes.push(routingSink(() => routingAbandon(task, p.cwd ?? process.cwd())));
+  } else if (mode === "post-tool" && !cancel) {
+    notes.push(migrationReminder(root, rows));
   }
   if (!rows.length) return;
   mkdirSync(dirname(file), { recursive: true });

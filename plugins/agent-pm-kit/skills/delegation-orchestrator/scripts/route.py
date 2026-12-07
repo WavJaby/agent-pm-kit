@@ -12,7 +12,7 @@ rank KIND: the top scored chains over the candidates, best first: P final (80 % 
   never BEST (route.pin may still name it), not listed: one count line. No scored chain available -> BEST = route.pin's cell when the kind has one (gated or not a candidate:
   its reason printed), else BEST none, naming the missing pin.
   Observational: own outcomes were not randomised (the easier tasks went to the cheaper model); kind is the only adjustment.
-record TASK --outcome done|fail|abandoned: route_log outcome. audit: route_log audit. Both run route_log's own CLI (one implementation).
+record TASK --outcome done|fail|abandoned [--project DIR|'?']: route_log outcome, the caller's project only. audit [--all]: route_log audit, the caller's project unless --all. Both run route_log's own CLI (one implementation).
 Candidates: --cand 'model effort harness @budget' (repeat); default = every benchmark-row cell with a real effort (harness 'any' -> the vendor's: HARNESS_OF), every outcome cell
   and the pinned cell, x the budgets of its harness (quota_status.statuses; antigravity: the model's quota group only). A harness without a reading -> budget 'none', gated.
 Account (the chain's @budget): one mechanism, the score. quota_status 'price' per budget (none = 1, on pace) puts burn / unlimited first (0), then Sprint, then Normal, Savings last
@@ -284,11 +284,11 @@ def _log_cli(a, args):
 
 
 def cmd_record(a):
-    _log_cli(a, ["outcome", a.task, "--outcome", a.outcome] + (["--candidate", a.candidate] if a.candidate else []))
+    _log_cli(a, ["outcome", a.task, "--outcome", a.outcome] + (["--candidate", a.candidate] if a.candidate else []) + (["--project", a.project] if a.project else []))
 
 
 def cmd_audit(a):
-    _log_cli(a, ["audit"])
+    _log_cli(a, ["audit"] + (["--all"] if a.all else []) + (["--project", a.project] if a.project else []))
 
 
 def main(argv=None):
@@ -306,9 +306,13 @@ def main(argv=None):
     r = sub.add_parser("record", help="append an outcome row (route_log outcome)")
     r.add_argument("task")
     r.add_argument("--outcome", required=True, choices=rl.OUTCOMES)
-    r.add_argument("--candidate", help="attempt candidate (default: the task's only open attempt)")
+    r.add_argument("--candidate", help="attempt candidate (default: the task's only open attempt in the project)")
+    r.add_argument("--project", help="repo dir whose attempt this closes (default: the current dir's repo); '?' = rows without a project")
     r.set_defaults(run=cmd_record)
-    sub.add_parser("audit", help="open attempts with their worker's last activity (route_log audit)").set_defaults(run=cmd_audit)
+    u = sub.add_parser("audit", help="the project's open attempts with their worker's last activity (route_log audit)")
+    u.add_argument("--project", help="repo dir (default: the current dir's repo); '?' = rows without a project")
+    u.add_argument("--all", action="store_true", help="every project, '?' included")
+    u.set_defaults(run=cmd_audit)
     a = ap.parse_args(argv)
     try:
         a.run(a)

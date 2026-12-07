@@ -210,7 +210,7 @@ test("dispatch-log post-tool: Agent brief with Kind: -> one routing dispatch row
   postTool(h, p, { ...base, tool_input: { ...base.tool_input, prompt: "Role: reviewer\nTask: graph-state\nKind: bounded\n\nbody" } });
   const cand = { model: "haiku", effort: "?", harness: "claude-code", budget: "100000000001" };
   assert.deepEqual(rows(ROUTING(h)).map(({ t, ...r }) => { assert.equal(typeof t, "number"); return r; }),
-    [{ v: 1, type: "dispatch", task: "graph-state", kind: "bounded", x: { files: null, root_cause: null }, chain: [cand], candidate: cand, rank: null, score: null, best: null, tie: null, session: "<uuid:3ae3de31>", src: "hook" }]);
+    [{ v: 1, type: "dispatch", task: "graph-state", kind: "bounded", chain: [cand], candidate: cand, rank: null, score: null, best: null, tie: null, session: "<uuid:3ae3de31>", src: "hook" }]);
   assert.equal("kind" in p.ledger()[0], false);
   postTool(h, p, { ...base, tool_input: { ...base.tool_input, prompt: "Role: reviewer\nTask: graph-state\n\nbody" } });
   assert.equal(rows(ROUTING(h)).length, 1);
@@ -219,17 +219,19 @@ test("dispatch-log post-tool: Agent brief with Kind: -> one routing dispatch row
 
 // The routing task is the Task: name read the transcript's way (route_log hook -> quota_lib.worker_tags): the first word of the line. Nodes ids and the rest of the brief do not
 // change it; the ledger row keeps the whole Task: line. The body holds a non-ASCII character: the brief is piped as UTF-8 and route_log must read it so.
-test("dispatch-log post-tool: real-shaped brief (Nodes ids with / and #, non-ASCII body) -> routing task = the Task: line's one token; a prose Task: line -> no routing row, one hookError, the ledger keeps its text", () => withHome((h) => {
+test("dispatch-log post-tool: real-shaped brief (Nodes ids with / and #, non-ASCII body) -> routing task = the Task: line's one token; a prose Task: line -> no routing row, one hookError, the PM told in the same call, ledger task null (one rule)", () => withHome((h) => {
   const p = project(h);
   const base = payload("payload-post-tool-agent-background-1.json");
   const brief = (task) => `Role: implementer\nTask: ${task}\nNodes: plan/plugin/scenario-review.md#P4 plugins/agent-pm-kit/hooks/dispatch-log.mjs\nKind: bounded\nEffort: max\n\nbody ō`;
   postTool(h, p, { ...base, tool_input: { ...base.tool_input, prompt: brief("route-token-capline") } });
   assert.deepEqual(rows(ROUTING(h)).map((r) => [r.task, r.kind, r.candidate.effort]), [["route-token-capline", "bounded", "max"]]);
   assert.equal(p.errors().length, 0);
-  postTool(h, p, { ...base, tool_input: { ...base.tool_input, prompt: brief("what can be turned off for delegated workers") } });
+  const r = postTool(h, p, { ...base, tool_input: { ...base.tool_input, prompt: brief("what can be turned off for delegated workers") } });
   assert.equal(rows(ROUTING(h)).length, 1);
-  assert.equal(p.ledger().at(-1).task, "what can be turned off for delegated workers");
+  assert.equal(p.ledger().at(-1).task, null);
   assert.equal(p.errors().length, 1);
+  const ctx = JSON.parse(r.out).hookSpecificOutput.additionalContext;
+  assert.ok(ctx.includes("routing row refused: route_log hook:") && ctx.includes("task None"), ctx);
 }));
 
 test("dispatch-log post-tool: delegate_task with Kind: -> model from target.model, effort from target.options over the brief's Effort:, budget = the accounts.json account of its providerInstanceId", () => withHome((h) => {
@@ -255,6 +257,26 @@ test("dispatch-log: no docs/.agent -> no ledger row, the Kind: brief's routing r
   assert.equal(p.errors().length, 2);
   assert.equal(rows(ROUTING(h)).length, 1);
   assert.deepEqual(p.ledger().map((r) => r.t), ["dispatch", "dispatch", "report"]); // the waited codex call: its dispatch and its report, both kept
+}));
+
+// F3 + F9: in a real repo the routing row carries the main repo root as `project`; an accepted task_cancel of that dispatch writes outcome `abandoned` for its attempt
+// (same task, candidate, project) through route_log outcome; a second project's attempt with the same task stays open.
+test("dispatch-log post-tool: routing row carries the project; task_cancel of it -> routing outcome abandoned for this project's attempt only", () => withHome((h) => {
+  const p = project(h);
+  assert.equal(spawnSync("git", ["init", "-q", p.proj]).status, 0);
+  const root = spawnSync("git", ["-C", p.proj, "rev-parse", "--path-format=absolute", "--show-toplevel"], { encoding: "utf8" }).stdout.trim();
+  const base = payload("payload-post-tool-agent-background-1.json");
+  postTool(h, p, { ...base, tool_input: { ...base.tool_input, prompt: "Role: implementer\nTask: cxl\nKind: bounded\n\nbody" } });
+  const [disp] = rows(ROUTING(h));
+  assert.equal(disp.project, root);
+  fs.appendFileSync(ROUTING(h), `${JSON.stringify({ ...disp, t: disp.t + 1, project: "C:/elsewhere" })}\n`); // another project, same task and cell
+  fs.appendFileSync(p.file, `${JSON.stringify({ t: "dispatch", ts: "2026-12-01T19:00:00.000Z", session: "s0", tool: "delegate_task", id: CANCELLED, task: "cxl", role: "implementer", nodes: [] })}\n`);
+  const r = postTool(h, p, cancelPayload());
+  assert.equal(r.rc, 0, r.err);
+  assert.equal(r.out, "");
+  assert.equal(p.errors().length, 0);
+  const out = rows(ROUTING(h)).filter((x) => x.type === "outcome");
+  assert.deepEqual(out.map(({ t, ...x }) => x), [{ v: 1, type: "outcome", task: "cxl", candidate: disp.candidate, outcome: "abandoned", project: root }]);
 }));
 
 // isolation worktree in a real repo: the worktree created after the call's tool_use record is recorded with branch + base; one created before the call, or one an earlier
