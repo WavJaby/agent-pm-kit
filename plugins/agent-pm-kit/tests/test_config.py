@@ -444,6 +444,7 @@ UNIT = {
     "_s": lambda v: rf"(?<![\w.]){v} ?(s|seconds?)\b",
     "_min": lambda v: rf"(?<![\w.]){v} ?min(utes?)?\b",
     "_ratio": lambda v: rf"(?<![\w.]){re.escape(str(v))}(?![\w.]?\d)",
+    "_logit": lambda v: rf"(?<![\w.]){re.escape(str(v))}(?![\w.]?\d)",  # an sd on the log-odds scale: a bare number
     "_h": lambda v: rf"(?<![\w.]){v} ?(h|hours?)\b",
     "_pct": lambda v: rf"(?<![\w.]){v} ?%",
     "_k": lambda v: rf"(?<![\w.]){v} ?[kK]\b",

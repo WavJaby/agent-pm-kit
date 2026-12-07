@@ -236,6 +236,53 @@ class Unscored(unittest.TestCase):
         self.assertNotEqual(r["chains"][r["pick"]]["key"][0], rl.cand_str(S))
 
 
+class Project(unittest.TestCase):
+    """Per-project term: X = opus low, Y = opus medium (one family -> equal cost: P alone orders them). Legacy '?' rows favour X (15/20 vs 5/20) -> pool picks X.
+    Project A: X 36/40, Y 4/40; project B: the mirror (Y 36/40, X 4/40); project C: 2 rows, both Y done. Kind design: no seed, no prior (NO_BENCH)."""
+    X, Y = "claude-opus-5-5 low claude-code @a1", "claude-opus-5-5 medium claude-code @a1"
+
+    def rows(self):
+        out, t = [], 0
+        def add(proj, cand, done, n):
+            nonlocal t
+            for i in range(n):
+                t += 1
+                out.extend([rl.dispatch_row(2 * t, f"t{t}", "design", cand, project=proj), rl.outcome_row(2 * t + 1, f"t{t}", cand, "done" if i < done else "fail", project=proj)])
+        add(None, self.X, 15, 20); add(None, self.Y, 5, 20)
+        add("/a", self.X, 36, 40); add("/a", self.Y, 4, 40)
+        add("/b", self.Y, 36, 40); add("/b", self.X, 4, 40)
+        add("/c", self.Y, 2, 2)
+        return out
+
+    def first(self, project, sigma_p):
+        r = rm.rank("design", [rl.candidate(self.X), rl.candidate(self.Y)], rm.log_obs(self.rows()), NO_BENCH, sigma_u=0.0, draws=400, sigma_p=sigma_p, project=project)
+        return r["chains"][r["pick"]]["key"][0]
+
+    def test_log_obs_carries_project(self):
+        self.assertEqual({o["project"] for o in rm.log_obs(self.rows())}, {None, "/a", "/b", "/c"})  # legacy '?' -> None: pool only
+
+    def test_projects_with_enough_rows_differ(self):
+        # sigma_p 1: within the plausible range; B's 40 rows per cell (Y 0.9 vs X 0.1) overturn the pool's X lean at the default 0.5 too
+        self.assertEqual((self.first(None, 1.0), self.first("/a", 1.0), self.first("/b", 1.0)), (self.X, self.X, self.Y))
+
+    def test_two_rows_keep_the_pooled_pick(self):
+        with open(os.path.join(SCRIPTS, "..", "config.defaults.json"), encoding="utf-8") as f:
+            sp = json.load(f)["route.sigma_p_logit"]["value"]
+        self.assertEqual(self.first("/c", sp), self.first(None, sp))
+
+    def test_thin_data_line(self):
+        with tempfile.TemporaryDirectory() as d:
+            subprocess.run(["git", "init", "-q", d], check=True)
+            proj = rl.project_of(d)
+            rl.append([r for i in (1, 2) for r in (rl.dispatch_row(i, f"p{i}", "design", self.X, project=proj), rl.outcome_row(i + 0.5, f"p{i}", self.X, "done", project=proj))], d)
+            args = ["rank", "design", "--no-seeds", "--cand", self.X, "--cand", self.Y, "--project", d]
+            r = Cli.run_cli(None, d, *args)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("2 own outcome(s) in design; below route.project_min_n", r.stdout)
+            rep = json.loads(Cli.run_cli(None, d, *args, "--json").stdout)
+            self.assertEqual((rep["project"], rep["project_outcomes"], rep["project_thin"]), (proj, 2, True))
+
+
 class Work(unittest.TestCase):
     def test_chain_p_once_per_cell_pair(self):
         # 2 cells x 2 budgets, a2 gated: chains depend on cells only -> 2 singles + 2 ordered pairs = 4 chain_p calls. Old code: per candidate pair (4 singles + 8 chains = 12)
