@@ -14,7 +14,9 @@ It builds a fresh project in a temp directory and drives the real entry points -
 notes.py`, `git commit` -- rather than importing anything, because the failures being guarded
 against live in the wiring: what the parser keys, what git stages, what the gate block runs.
 
-Nothing outside the temp directory is read or written; the current project is untouched.
+Nothing outside the temp directory is read or written; the current project is untouched. One exception: a run first removes `project-docs-selftest-*`
+temp dirs older than a day (a killed run cannot clean up after itself; `--keep` dirs go the same way).
+A command or leg past its time bound is killed with its process tree and recorded as a failure naming it.
 
 Default: read-only
 """
@@ -23,24 +25,58 @@ from __future__ import annotations
 
 import argparse
 import json
+import locale
 import os
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from datetime import date
 from pathlib import Path
 
 from _project import NOTES, ONE_LINE_MAX_WORDS, PRIVATE, brief_nodes, dispatch_nodes, private_refs
 
 TOOLS = Path(__file__).resolve().parent
+sys.path.insert(0, str(TOOLS.parents[1] / "delegation-orchestrator" / "scripts"))
+from _paths import TEST_LOAD_FACTOR, run_no_pipes  # noqa: E402
+
 FAILURES: list[str] = []
 VERBOSE = False
+RUNNING: Path | None = None  # leg child: file holding the command last started, read by the parent when the leg times out
+TMP_PREFIX = "project-docs-selftest-"
+STALE_TMP_S = 24 * 3600  # a temp dir this old has no live run: the slowest run seen took 40 min (the one killed 2026-12-08)
+
+# Time bounds = slowest measured alone x TEST_LOAD_FACTOR. Measured 2026-12-08 with `-j 1`, Windows 11, 20 cpus. They end a hang; they are no performance gate.
+CALL_ALONE_S = 7  # slowest single command: `docs_state.py show`, 6.7 s
+LEG_ALONE_S = 21  # slowest leg: docs_show, 20.6 s
+CALL_TIMEOUT_S = CALL_ALONE_S * TEST_LOAD_FACTOR
+LEG_TIMEOUT_S = LEG_ALONE_S * TEST_LOAD_FACTOR
+
+
+def bounded(args: list[str], cwd: Path | None = None, stdin: str | None = None, env: dict | None = None, encoding: str | None = None, timeout: float | None = None) -> subprocess.CompletedProcess:
+    """The one way this suite starts a command: text in the locale encoding, stdin closed unless given (an inherited open one blocked a commit hook for 34 min),
+    TimeoutExpired past `timeout` (CALL_TIMEOUT_S) with the whole tree killed (no pipes: a grandchild holding one would outlive the kill and block the read)."""
+    enc = encoding or locale.getpreferredencoding(False)
+    if RUNNING:
+        RUNNING.write_text(f"{' '.join(map(str, args))} (cwd {cwd})", encoding="utf-8")
+    data = None if stdin is None else stdin.replace("\n", os.linesep).encode(enc)
+    timeout = timeout or CALL_TIMEOUT_S
+    rc, out, err = run_no_pipes(args, timeout, data, encoding=enc, cwd=cwd, env=env)
+    out, err = (t.replace("\r\n", "\n") for t in (out, err))
+    if rc is None:
+        raise subprocess.TimeoutExpired(args, timeout, out, err)
+    return subprocess.CompletedProcess(args, rc, out, err)
+
+
+def hung(what: str, e: subprocess.TimeoutExpired) -> str:
+    """-> the failure line for a command bounded() killed."""
+    return f"{what}: timeout after {e.timeout:g} s: {' '.join(map(str, e.cmd))}\n{(e.stderr or e.output or '')[-300:]}"
 
 
 def run(args: list[str], cwd: Path, check: bool = False) -> subprocess.CompletedProcess:
-    p = subprocess.run(args, cwd=cwd, capture_output=True, text=True, stdin=subprocess.DEVNULL)  # an inherited open stdin blocked a commit hook (bootstrap read it) for 34 min
+    p = bounded(args, cwd)
     if VERBOSE:
         print(f"    $ {' '.join(args[:3])} ... -> {p.returncode}")
     if check and p.returncode != 0:
@@ -50,6 +86,13 @@ def run(args: list[str], cwd: Path, check: bool = False) -> subprocess.Completed
 
 def tool(name: str, *args: str, cwd: Path) -> subprocess.CompletedProcess:
     return run(["uv", "run", str(TOOLS / name), *args], cwd)
+
+
+def together(calls: list[tuple[Path, str]]) -> list[subprocess.CompletedProcess]:
+    """`docs_state.py rec` once per (cwd, stdin), all at the same time."""
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=len(calls)) as ex:
+        return list(ex.map(lambda c: bounded(["uv", "run", str(TOOLS / "docs_state.py"), "rec"], *c), calls))
 
 
 def check(name: str, condition: bool, detail: str = "") -> None:
@@ -1124,8 +1167,7 @@ def docs_landed_leg(tmp: Path) -> None:
     def commit(repo: Path, msg: str, date: str) -> None:
         (repo / "f.txt").write_text(msg, encoding="utf-8")
         run(["git", "add", "f.txt"], repo, check=True)
-        subprocess.run(["git", "commit", "-qm", msg], cwd=repo, check=True, capture_output=True, stdin=subprocess.DEVNULL,
-                       env={**os.environ, "GIT_AUTHOR_DATE": f"{date}T12:00:00", "GIT_COMMITTER_DATE": f"{date}T12:00:00"})
+        bounded(["git", "commit", "-qm", msg], repo, env={**os.environ, "GIT_AUTHOR_DATE": f"{date}T12:00:00", "GIT_COMMITTER_DATE": f"{date}T12:00:00"}).check_returncode()
     commit(root, "old: cpu_governor tweak", "2026-11-01")
     default = run(["git", "branch", "--show-current"], root, check=True).stdout.strip()
     doc = root / "docs" / ".agent" / "plan" / "cpu.md"
@@ -1740,7 +1782,7 @@ def coprocess_leg() -> None:
         pj._COPROCS.pop("Distro", None)
 
     try:  # real wsl.exe, gated by the same probe the product uses; prints which ran
-        listed = subprocess.run(["wsl.exe", "-l", "-q"], capture_output=True).stdout.replace(b"\0", b"").decode("utf-8", "replace").split()
+        listed = bounded(["wsl.exe", "-l", "-q"], encoding="utf-16-le").stdout.split()
     except OSError:
         listed = []
     distro = listed[0] if listed else None
@@ -1825,7 +1867,7 @@ def docs_request_leg(tmp: Path) -> None:
     ledger = root / "docs" / PRIVATE / ".ledger.jsonl"
 
     def rec(payload: object) -> subprocess.CompletedProcess:
-        return subprocess.run(["uv", "run", str(TOOLS / "docs_state.py"), "rec"], cwd=root, input=json.dumps(payload), capture_output=True, text=True)
+        return bounded(["uv", "run", str(TOOLS / "docs_state.py"), "rec"], root, json.dumps(payload))
 
     def snapshot() -> dict[str, bytes]:
         return {str(f.relative_to(root)): f.read_bytes() for f in (root / "docs").rglob("*") if f.is_file()}
@@ -1835,7 +1877,7 @@ def docs_request_leg(tmp: Path) -> None:
 
     def py(code: str, stdin: str = "") -> subprocess.CompletedProcess:
         """Code run in the project's cwd with the tools importable: docs_links binds ROOT at import, one project per process."""
-        return subprocess.run([sys.executable, "-c", f"import sys; sys.path.insert(0, {str(TOOLS)!r})\n{code}"], cwd=root, input=stdin, capture_output=True, text=True)
+        return bounded([sys.executable, "-c", f"import sys; sys.path.insert(0, {str(TOOLS)!r})\n{code}"], root, stdin)
 
     # --- adopt gate
     before = snapshot()
@@ -1950,11 +1992,7 @@ def docs_request_leg(tmp: Path) -> None:
           and not list(topic.glob(".*.tmp")), f"{p.stderr} {req3}")
 
     # --- concurrent rec: ids allocated under the lock
-    procs = [subprocess.Popen(["uv", "run", str(TOOLS / "docs_state.py"), "rec"], cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for _ in range(4)]
-    for i, pr in enumerate(procs):
-        pr.stdin.write(json.dumps({"msgs": {f"a1b2c3d4.0000004{i}": [{"text": f"concurrent {i}"}]}}))
-        pr.stdin.close()
-    done = [(pr.wait(), pr.stderr.read()) for pr in procs]
+    done = [(p.returncode, p.stderr) for p in together([(root, json.dumps({"msgs": {f"a1b2c3d4.0000004{i}": [{"text": f"concurrent {i}"}]}})) for i in range(4)])]
     ids = sorted(r["id"] for r in rows() if r.get("t") == "req" and r["text"].startswith("concurrent"))
     check("four concurrent rec -> four distinct ids, next after the highest", all(rc == 0 for rc, _ in done) and ids == ["req:4", "req:5", "req:6", "req:7"], f"{done} {ids}")
 
@@ -2144,7 +2182,7 @@ def derived_landing_leg(tmp: Path) -> None:
 
     def git_at(when: str, args: list[str], cwd: Path) -> str:
         env = {**os.environ, "GIT_AUTHOR_DATE": when, "GIT_COMMITTER_DATE": when}
-        p = subprocess.run(["git", *args], cwd=cwd, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        p = bounded(["git", *args], cwd, env=env)
         if p.returncode != 0:
             raise SystemExit(f"setup command failed: git {args}\n{p.stderr}")
         return p.stdout.strip()
@@ -2257,7 +2295,7 @@ def derived_landing_leg(tmp: Path) -> None:
     check("cancelled dispatch's worktrees: clean at main -> removable; a commit not merged -> unmerged", labels == {"dl-wt-c": "unmerged", "dl-wt-e": "removable", "dl-wt-f": "removable"}, str(labels))
 
     (agent / ".ledger.jsonl").write_text("".join(json.dumps(r) + "\n" for r in ledger_rows), encoding="utf-8")
-    rec = lambda payload: subprocess.run(["uv", "run", str(TOOLS / "docs_state.py"), "rec"], cwd=root, input=json.dumps(payload), capture_output=True, text=True)  # noqa: E731
+    rec = lambda payload: bounded(["uv", "run", str(TOOLS / "docs_state.py"), "rec"], root, json.dumps(payload))  # noqa: E731
     p = rec({"close": {"dX": "lost"}})
     check("rec close: an id no running dispatch has -> refused, nothing written", p.returncode == 2 and "close 'dX': no running dispatch" in p.stderr and len((agent / ".ledger.jsonl").read_text(encoding="utf-8").splitlines()) == len(ledger_rows), p.stdout + p.stderr)
     p = rec({"close": {"dA": "done already"}})
@@ -2392,8 +2430,7 @@ def repo_root_leg(tmp: Path) -> None:
     (root / "docs" / ".agent" / "plan" / "topic").mkdir(parents=True)
     run(["git", "init", "-q", "."], root / "docs" / ".agent", check=True)
     for cwd in (root / "docs" / ".agent" / "plan" / "topic", root / "docs" / ".agent"):
-        probe = subprocess.run([sys.executable, "-c", "import _project; print(_project.repo_root())"], cwd=cwd,
-                               capture_output=True, text=True, env={**os.environ, "PYTHONPATH": str(TOOLS)})
+        probe = bounded([sys.executable, "-c", "import _project; print(_project.repo_root())"], cwd, env={**os.environ, "PYTHONPATH": str(TOOLS)})
         check(f"cwd {cwd.relative_to(root).as_posix()} resolves to the project root",
               probe.returncode == 0 and Path(probe.stdout.strip()).resolve() == root.resolve(), probe.stdout + probe.stderr)
 
@@ -2412,15 +2449,13 @@ def shared_corpus_leg(tmp: Path) -> None:
     check("adopt from the main checkout", tool("docs_state.py", "adopt", cwd=main).returncode == 0)
     run(["git", "worktree", "add", "-q", str(wt), "-b", "feat"], main, check=True)
     (wt / "src").mkdir()
-    probe = subprocess.run([sys.executable, "-c", "import _project; print(_project.repo_root())"], cwd=wt / "src",
-                           capture_output=True, text=True, env={**os.environ, "PYTHONPATH": str(TOOLS)})
+    probe = bounded([sys.executable, "-c", "import _project; print(_project.repo_root())"], wt / "src", env={**os.environ, "PYTHONPATH": str(TOOLS)})
     check("repo_root from the worktree's src/ = the main checkout", probe.returncode == 0 and Path(probe.stdout.strip()).resolve() == main.resolve(), probe.stdout + probe.stderr)
     around = tool("docs_graph.py", "around", "plan/p.md#P2", cwd=wt / "src")
     check("docs_graph around from the worktree finds the main corpus's node", around.returncode == 0 and "P2" in around.stdout and "No node" not in around.stdout + around.stderr,
           around.stdout + around.stderr)
-    procs = [subprocess.Popen(["uv", "run", str(TOOLS / "docs_state.py"), "rec"], cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-             for cwd in (main, wt)]
-    outs = [p.communicate(json.dumps({"msgs": {f"{s}.00000001": [{"text": f"from {s}"}]}})) for p, s in zip(procs, ("aaaaaaaa", "bbbbbbbb"))]
+    procs = together([(cwd, json.dumps({"msgs": {f"{s}.00000001": [{"text": f"from {s}"}]}})) for cwd, s in ((main, "aaaaaaaa"), (wt, "bbbbbbbb"))])
+    outs = [(p.stdout, p.stderr) for p in procs]
     ids = sorted(re.findall(r"^\+ (req:\d+) ", "".join(o for o, _ in outs), re.M))
     check("rec from both checkouts at once -> req:1 and req:2, no collision", all(p.returncode == 0 for p in procs) and ids == ["req:1", "req:2"], str(outs))
     rows = [json.loads(ln) for ln in (main / "docs" / PRIVATE / ".ledger.jsonl").read_text(encoding="utf-8").splitlines()]
@@ -2572,7 +2607,7 @@ def drain_leg(tmp: Path) -> None:
     check("no legacy doc left, u/ open: show says the flag stays", len(head) == 1 and head[0].startswith("migration incremental: no legacy doc left, modules still to migrate"), str(head))
 
     def rec(key: str) -> subprocess.CompletedProcess:
-        return subprocess.run(["uv", "run", str(TOOLS / "docs_state.py"), "rec"], cwd=root, input=json.dumps({"msgs": {key: None}}), capture_output=True, text=True)
+        return bounded(["uv", "run", str(TOOLS / "docs_state.py"), "rec"], root, json.dumps({"msgs": {key: None}}))
 
     check("rec keeps the flag while u/ is open", rec("a1b2c3d4.00000003").returncode == 0 and b"migration: incremental" in opt.read_bytes(), str(opt.read_bytes()))
     put("reference/u/README.md", "---\none_line: u module\n---\n\n# u\n")
@@ -2632,7 +2667,7 @@ def incremental_migration_leg(tmp: Path) -> None:
     tool("docs_state.py", "adopt", cwd=root)
 
     def rec_lines(key: str) -> tuple[int, list[str]]:
-        p = subprocess.run(["uv", "run", str(TOOLS / "docs_state.py"), "rec"], cwd=root, input=json.dumps({"msgs": {key: None}}), capture_output=True, text=True)
+        p = bounded(["uv", "run", str(TOOLS / "docs_state.py"), "rec"], root, json.dumps({"msgs": {key: None}}))
         return p.returncode, [line for line in (p.stdout + p.stderr).splitlines() if line.startswith("migration")]
 
     code, cleared = rec_lines("a1b2c3d4.00000001")
@@ -2955,7 +2990,7 @@ def init_leg(tmp: Path) -> None:
 
 def run_in(args: list[str], cwd: Path, stdin: str) -> subprocess.CompletedProcess:
     """run() with stdin text instead of an empty stdin."""
-    return subprocess.run(args, cwd=cwd, capture_output=True, text=True, input=stdin)
+    return bounded(args, cwd, stdin)
 
 
 def module_mirror_leg(tmp: Path) -> None:
@@ -3070,9 +3105,57 @@ def module_mirror_leg(tmp: Path) -> None:
     check("module-size: a stem doc under the floor -> fold it into the README", f"{r}/other.md: stem group `pkg/other*` 6 chars < module-stem-min 100" in drift, drift)
 
 
+def time_bounds_leg(tmp: Path) -> None:
+    """The suite's own guards, each made to fire: a command past its bound, a leg past its bound, a leg that raises, a stale temp dir."""
+    global LEG_TIMEOUT_S
+    print("\ntime bounds: hung command, hung leg, leftover temp dirs")
+    work = tmp / "bounds"
+    work.mkdir()
+    (work / "beat.py").write_text("import time\nwhile True:\n    open('beat', 'a').write('x')\n    time.sleep(0.1)\n", encoding="utf-8")
+    (work / "spawn.py").write_text("import subprocess, sys\nsubprocess.run([sys.executable, 'beat.py'])\n", encoding="utf-8")
+    bound = 10  # long enough for two interpreters to start on a loaded host
+    try:
+        bounded([sys.executable, "spawn.py"], work, timeout=bound)
+        line = ""
+    except subprocess.TimeoutExpired as e:
+        line = hung("leg x", e)
+    check("a command past its bound -> a failure naming the leg and the command", line.startswith(f"leg x: timeout after {bound} s: ") and "spawn.py" in line, line)
+    beat = work / "beat"
+    size = beat.stat().st_size if beat.is_file() else 0
+    time.sleep(1)
+    check("and its grandchild is dead", size > 0 and beat.stat().st_size == size, f"{size}")
+
+    home = work / "home"
+    home.mkdir()
+    pool = LegPool.__new__(LegPool)  # one leg through the runner, no pool of all of them
+    pool.tmp, pool.home, pool.env = work, home, dict(os.environ)
+    real, LEG_TIMEOUT_S = LEG_TIMEOUT_S, 0.01  # shorter than any interpreter start
+    try:
+        _, failed = pool._one("own_docs")
+    finally:
+        LEG_TIMEOUT_S = real
+    check("a leg past its bound -> a failure naming it and its last command",
+          len(failed) == 1 and failed[0].startswith("leg own_docs: timeout after 0.01 s, last command: "), str(failed))  # the kill itself takes time: the leg may have started one
+    pool.env = {**pool.env, "PATH": ""}  # no git: the leg raises on its first command
+    _, failed = pool._one("same_stem")
+    check("a leg that raises is a failure, not a silent pass", len(failed) == 1 and failed[0].startswith("leg same_stem died (rc 1): "), str(failed))
+
+    old, fresh, other = (work / n for n in (TMP_PREFIX + "old", TMP_PREFIX + "fresh", "other-old"))
+    for d in (old, fresh, other):
+        d.mkdir()
+        (d / "object").write_text("x", encoding="utf-8")
+        (d / "object").chmod(0o400)  # as git writes its objects
+    past = time.time() - STALE_TMP_S - 60
+    for d in (old, other):
+        os.utime(d, (past, past))
+    sweep_stale(work)
+    check("the sweep removes an old selftest dir with read-only files, keeps a fresh one and other names",
+          [d.exists() for d in (old, fresh, other)] == [False, True, True], str([d.exists() for d in (old, fresh, other)]))
+
+
 DEFAULT_JOBS = max(1, (os.cpu_count() or 2) // 2)
 
-LEGS = ("code_root", "plain_worktree", "same_stem", "note_store", "docs_move", "docs_archive", "docs_drift_external", "docs_drift_links", "docs_drift_archive", "docs_layout",
+LEGS = ("time_bounds", "code_root", "plain_worktree", "same_stem", "note_store", "docs_move", "docs_archive", "docs_drift_external", "docs_drift_links", "docs_drift_archive", "docs_layout",
         "migration_tools", "docs_drift_orphan", "docs_landed", "migration_fixes", "docs_links", "docs_graph", "docs_candidates", "docs_state", "git_state", "docs_request",
         "docs_show", "derived_landing", "docs_drift_leak", "docs_drift_index_unknown", "repo_root", "shared_corpus", "docs_readme", "docs_data", "generated_stale",
         "incremental_migration", "drain", "module_mirror", "routing_audit", "own_docs", "migration", "gitignore", "init", "coprocess")
@@ -3099,13 +3182,20 @@ class LegPool:
         shutil.copytree(self.home, home)
         result = self.tmp / f"result-{name}.json"
         env = {**self.env, "HOME": str(home), "USERPROFILE": str(home)}
-        p = subprocess.run([sys.executable, str(Path(__file__).resolve()), "--leg", name, "--tmp", str(self.tmp), "--result", str(result), *(["-v"] if VERBOSE else [])],
-                           env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL)
-        shutil.rmtree(home, ignore_errors=True)
-        out = f"\n[{name}]\n{p.stdout}{p.stderr}"
-        if result.is_file():
-            return out, json.loads(result.read_text(encoding="utf-8"))
-        return out, [f"leg {name} died before reporting (rc {p.returncode}): {(p.stderr or p.stdout)[-300:]}"]
+        t0 = time.monotonic()
+        rc, stdout, stderr = run_no_pipes([sys.executable, "-u", str(Path(__file__).resolve()), "--leg", name, "--tmp", str(self.tmp), "--result", str(result), *(["-v"] if VERBOSE else [])],
+                                          LEG_TIMEOUT_S, env=env)  # -u: a killed leg still shows how far it got
+        remove_tree(home)
+        out = f"\n[{name}] {time.monotonic() - t0:.1f} s\n{stdout}{stderr}".replace("\r\n", "\n")
+        failed = json.loads(result.read_text(encoding="utf-8")) if result.is_file() else []
+        if rc is None:
+            running = result.with_suffix(".running")
+            last = running.read_text(encoding="utf-8") if running.is_file() else "none"
+            failed.append(f"leg {name}: timeout after {LEG_TIMEOUT_S:g} s, last command: {last}")
+            out += f"  FAIL  {failed[-1]}\n"
+        elif rc != 0 or not result.is_file():  # rc too: leg_main's `finally` writes the result of a leg that raised
+            failed.append(f"leg {name} died (rc {rc}): {(stderr or stdout)[-300:]}")
+        return out, failed
 
     def finish(self) -> None:
         """Print each leg's output in LEGS order, add its failures to FAILURES."""
@@ -3116,9 +3206,36 @@ class LegPool:
         self.pool.shutdown()
 
 
+def remove_tree(path: Path) -> None:
+    """rmtree that also removes git's read-only object files (Windows refuses to unlink them: every run used to leave its temp dir behind)."""
+    def writable(func, p, _):
+        try:
+            os.chmod(p, 0o700)
+            func(p)
+        except OSError:
+            pass  # still held or already gone: leave it for a later sweep
+    shutil.rmtree(path, **{"onexc" if sys.version_info >= (3, 12) else "onerror": writable})
+
+
+def sweep_stale(temp: Path) -> None:
+    """Removes selftest temp dirs in `temp` that no live run can own."""
+    for d in temp.glob(TMP_PREFIX + "*"):
+        try:
+            stale = d.is_dir() and not d.is_symlink() and time.time() - d.stat().st_mtime > STALE_TMP_S
+        except OSError:
+            continue  # another run removed it
+        if stale:
+            remove_tree(d)
+
+
 def leg_main(name: str, tmp: Path, result: Path) -> int:
+    global RUNNING
+    RUNNING = result.with_suffix(".running")
     try:
         _leg_call(name, tmp)
+    except subprocess.TimeoutExpired as e:
+        FAILURES.append(hung(f"leg {name}", e))
+        print(f"  FAIL  {FAILURES[-1]}")
     finally:
         result.write_text(json.dumps(FAILURES), encoding="utf-8")
     return 0
@@ -3139,7 +3256,8 @@ def main() -> int:
     if args.leg:
         return leg_main(args.leg, args.tmp, args.result)
 
-    tmp = Path(tempfile.mkdtemp(prefix="project-docs-selftest-"))
+    sweep_stale(Path(tempfile.gettempdir()))
+    tmp = Path(tempfile.mkdtemp(prefix=TMP_PREFIX))
     root = tmp / "proj"
     root.mkdir()
     pool = None
@@ -3390,13 +3508,16 @@ def main() -> int:
               "leaky" in tool("git_hooks.py", cwd=root).stdout)
 
         pool.finish()
+    except subprocess.TimeoutExpired as e:
+        FAILURES.append(hung("main sequence", e))
+        pool and pool.finish()  # the legs' verdicts still count
     finally:
         if pool:
             pool.pool.shutdown(wait=True, cancel_futures=True)  # children still running would lose their tmp
         if args.keep:
             print(f"\nkept: {root}")
         else:
-            shutil.rmtree(tmp, ignore_errors=True)
+            remove_tree(tmp)
 
     print(f"\n{'FAILED' if FAILURES else 'OK'} -- {len(FAILURES)} failure(s)")
     for line in FAILURES:

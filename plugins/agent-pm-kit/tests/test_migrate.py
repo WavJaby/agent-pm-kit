@@ -1,8 +1,13 @@
 # SPDX-License-Identifier: MIT
 """tools/migrate.py on a temp plugin copy with fixture migrations; temp HOME and projects only."""
-import json, os, shutil, subprocess, sys, tempfile, unittest
+import json, locale, os, shutil, subprocess, sys, tempfile, unittest
 
 TOOL = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools", "migrate.py")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(TOOL)), "skills", "delegation-orchestrator", "scripts"))
+from _paths import TEST_LOAD_FACTOR, run_no_pipes  # noqa: E402
+
+CLASS_ALONE_S = 22  # slowest TestCase class run alone: DocsPrivate, 22.0 s (2026-12-08, Windows 11, 20 cpus)
+CLASS_TIMEOUT_S = CLASS_ALONE_S * TEST_LOAD_FACTOR  # ends a hang; no performance gate
 
 FLAG = '''import os
 VERSION = "{v}"
@@ -1420,15 +1425,29 @@ class RoutingPins(unittest.TestCase):
         self.assertEqual(self.raw(), before)
 
 
+def run_class(name, timeout):
+    """`test_migrate.py <name> -v` as a child -> (name, rc, output). Past `timeout` s: tree killed, rc 1, the last output line names it and the test it was in."""
+    rc, out, err = run_no_pipes([sys.executable, "-u", os.path.abspath(__file__), name, "-v"], timeout, encoding=locale.getpreferredencoding(False))
+    text = (out + err).replace("\r\n", "\n")
+    if rc is None:
+        running = next((ln for ln in reversed(err.splitlines()) if ln.startswith("test")), "no test started")
+        return name, 1, f"{text}\n{name}: timeout after {timeout:g} s in: {running}"
+    return name, rc, text
+
+
+class ChildTimeout(unittest.TestCase):
+    def test_hung_class_is_killed_and_named(self):
+        name, rc, out = run_class("RoutingPins", 0.01)  # shorter than any interpreter start
+        self.assertEqual((name, rc), ("RoutingPins", 1))
+        self.assertIn("RoutingPins: timeout after 0.01 s in: ", out.splitlines()[-1])
+
+
 def run_classes_in_parallel(jobs):
     """Each TestCase class in its own interpreter, `jobs` at a time: every test builds its own temp HOME and project, and spends its time waiting on migrate.py / git subprocesses, so classes overlap their waits. -> exit code."""
     from concurrent.futures import ThreadPoolExecutor
     names = [n for n, c in sorted(globals().items()) if isinstance(c, type) and issubclass(c, unittest.TestCase)]
-    def one(name):
-        p = subprocess.run([sys.executable, os.path.abspath(__file__), name], capture_output=True, text=True, stdin=subprocess.DEVNULL)
-        return name, p.returncode, p.stdout + p.stderr
     with ThreadPoolExecutor(max_workers=jobs) as ex:
-        results = list(ex.map(one, names))
+        results = list(ex.map(lambda name: run_class(name, CLASS_TIMEOUT_S), names))
     for name, rc, out in results:
         print(f"{'ok  ' if rc == 0 else 'FAIL'} {name}: {out.strip().splitlines()[-1] if out.strip() else 'no output'}")
         if rc:
