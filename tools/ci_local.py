@@ -7,7 +7,8 @@ Single source of steps = `.github/workflows/ci.yml`, no second list: every `run:
 Each step's combined output goes to `.tmp/<task>/ci/<nn>.log` (numbers = position among all steps, stable under --only; old logs cleared first). stdout: one `FAIL <nn> <cmd head> -> <log>` per failing step, then `ci: <pass>/<total> pass`; exit 1 on any failure.
 The YAML subset ci.yml uses is parsed by hand (stdlib only): a `run:` that is a block scalar, empty, unclosed-quoted or holds `${{ }}` is an error (exit 2), never a silent skip.
 Reads: .github/workflows/ci.yml
-Default: mutating (writes only <repo>/.tmp/<task>/ci/*.log and adds /.tmp/ to the git exclude when missing)
+Writes: <repo>/.tmp/<task>/ci/*.log + times.txt; adds /.tmp/ to the git exclude when missing
+Default: mutating
 """
 import argparse, contextlib, io, os, re, shutil, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
