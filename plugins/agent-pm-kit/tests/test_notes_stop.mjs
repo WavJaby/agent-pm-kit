@@ -229,6 +229,7 @@ test("notes-stop: linked worktree (.git is a file): gate status reads the common
   git(main, "commit", "-q", "--allow-empty", "-m", "init");
   git(main, "worktree", "add", "-q", wt, "-b", "wt");
   fs.mkdirSync(path.join(main, "docs", ".agent", "hidden-note"), { recursive: true }); // the notes tree, in the main checkout: the worktree reads its corpus (P2b); the gate check runs only where it exists
+  fs.writeFileSync(path.join(main, "docs", ".agent", ".project-docs"), ""); // layout on, in the main checkout: the worktree reads its corpus (P2b); the gate check runs only where it exists
   const gateOf = () => {
     const r = run(HOOK, [], { input: stopPayload(home, { cwd: wt }) });
     assert.equal(r.rc, 0, r.err);
@@ -339,7 +340,8 @@ syncBuiltinESMExports();
 function projFixture(h, repo) {
   h.write("proj/pyproject.toml", "[project]\nname = \"x\"\n"); // project root marker
   h.write("proj/docs/.agent/.code-root", repo);
-  h.write("proj/docs/.agent/hidden-note/.keep", ""); // the notes tree: notes-stop checks only where it exists
+  h.write("proj/docs/.agent/hidden-note/.keep", "");
+  h.write("proj/docs/.agent/.project-docs", ""); // layout on // the notes tree: notes-stop checks only where it exists
   return path.join(h.home, "proj");
 }
 function worktreeFixture(h) {
@@ -530,6 +532,7 @@ function plainWorktree(h) {
   git(proj, "commit", "-q", "-m", "init");
   git(proj, "worktree", "add", "-q", wt, "-b", "wt");
   fs.mkdirSync(path.join(proj, "docs", ".agent", "hidden-note"), { recursive: true });
+  h.write("proj/docs/.agent/.project-docs", ""); // layout on
   return { proj, wt };
 }
 
@@ -575,3 +578,22 @@ test("notes-stop: a worker's notes notice does not skip its drift check: the blo
   const reason = blockReason(stopRun(h.run, h.home, { cwd: proj, session_id: WORKER, agent_id: "w1", transcript_path: h.write("worker.jsonl", "{}\n") }));
   assert.match(reason, /docs_drift reports[\s\S]*new-missing\.md[\s\S]*1 file\(s\) carry unextracted `@@` notes/);
 }));
+
+// S1 (dispatch-only I1): drift, one_line and notes halves follow layoutOn. `layout: off` with a dangling corpus and a `@@` marker -> silent, no .drift-state, no offer.
+test("notes-stop: `layout: off` -> no drift run, no notes reminder, no opt-in offer, no file written", () => {
+  withHome(({ home, run, write }) => {
+    corpus(write, true, false);
+    write("proj/.git/HEAD", "ref: refs/heads/main\n");
+    write("proj/docs/.agent/.project-docs", "layout: off\n");
+    write("proj/docs/.agent/hidden-note/.keep", "");
+    write("proj/src/n.py", "# @@ a marker\n");
+    logWrite(home, "src/n.py");
+    const before = listing(home);
+    for (const r of [promptRun(run, home), stopRun(run, home)]) {
+      assert.equal(r.rc, 0, r.err);
+      assert.equal(r.out, "");
+    }
+    assert.deepEqual(listing(home), before);
+    assert.equal(fs.existsSync(path.join(home, ".agent-pm-kit", "project-docs-asked.json")), false);
+  });
+});

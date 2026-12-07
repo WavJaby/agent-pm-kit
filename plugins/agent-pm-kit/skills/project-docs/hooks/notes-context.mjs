@@ -22,7 +22,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PM, WORKER, addContext, role, sticky } from "../../../hooks/sticky.mjs";
 import { hookError } from "../../../lib/hook-errors.mjs";
-import { canonPath, docsPaths, indexKey, notesProject, projectRoot, SOURCE_SUFFIXES } from "../../../lib/paths.mjs";
+import { canonPath, docsPaths, indexKey, layoutOn, notesProject, projectRoot, SOURCE_SUFFIXES } from "../../../lib/paths.mjs";
 
 const TEXT_CAP = 9_500; // injected text, chars; past it the cut symbols are listed and their files marked truncated
 const LOG_ROTATE = 1024 * 1024; // .hook-log -> .hook-log.1 at 1 MiB; one rotation kept
@@ -55,7 +55,7 @@ function record(file, cwd) {
   if (!SOURCE_SUFFIXES.some((s) => file.endsWith(s))) return null;
   const { project, cwdProject, unreadable } = notesProject(file, cwd);
   const logTo = project ?? cwdProject; // unmapped and error rows land in the session's log
-  if (!logTo) return null;
+  if (!logTo || !layoutOn(logTo)) return null; // layout off (dispatch-only) or no marker: no notes, no .hook-log row
   const r = { file, project: logTo, key: null, checkout: null, outcome: null, entries: [] };
   if (project === null) return { ...r, outcome: unreadable ? "error:gitdir" : "unmapped" };
   let m;
@@ -76,13 +76,13 @@ function record(file, cwd) {
   return { ...r, outcome: r.entries.length ? "hit" : "no-notes" };
 }
 
-// A corpus .md an edit targets: a doc row for the project whose docs/ holds it (docs/.agent must exist). null: not .md, or outside every corpus's docs/.
+// A corpus .md an edit targets: a doc row for the project whose docs/ holds it (its layout must be on). null: not .md, or outside every corpus's docs/.
 // A worktree's own docs/ maps to the main checkout's project but is not under its docs/: no row (the Stop hook diffs the main checkout's corpus only).
 const EDIT_TOOLS = new Set(["Edit", "Write", "MultiEdit"]);
 function docRecord(file) {
   if (!file.endsWith(".md")) return null;
   const root = projectRoot(dirname(file));
-  if (!root || !existsSync(docsPaths(root).privateDir)) return null;
+  if (!root || !layoutOn(root)) return null;
   if (!canonPath(file).startsWith(`${canonPath(docsPaths(root).docs)}/`)) return null;
   return { file, project: root, key: null, checkout: null, outcome: "doc", entries: [] };
 }
@@ -107,10 +107,10 @@ function pack(recs, event) {
   }
 }
 
-// One row per file: {time, session, transcript, event, tool, file, checkout, outcome}. Only where the project has docs/.agent.
+// One row per file: {time, session, transcript, event, tool, file, checkout, outcome}. Only where the project's layout is on.
 function logOutcome(project, row) {
   const dp = docsPaths(project);
-  if (!existsSync(dp.privateDir)) return;
+  if (!layoutOn(project)) return;
   const log = dp.hookLog;
   try {
     if (existsSync(log) && statSync(log).size >= LOG_ROTATE) renameSync(log, `${log}.1`);

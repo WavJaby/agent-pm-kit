@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 import { actionSince } from "../lib/changelog.mjs";
 import { hookError } from "../lib/hook-errors.mjs";
 import { replyLanguage } from "../lib/options.mjs";
-import { docsPaths, projectRoot, stateRoot } from "../lib/paths.mjs";
+import { layoutOn, projectRoot, stateRoot } from "../lib/paths.mjs";
 import { rulesSha } from "../lib/rules.mjs";
 import { deliverNotice, startCheck } from "../lib/migrations.mjs";
 import { writeFileAtomic } from "../lib/lockfile.mjs";
@@ -69,10 +69,10 @@ function updateNotice(state, root) {
   return { text, mark: () => sync(mark, Buffer.from(installed + "\n", "utf8")) };
 }
 
-/** Memory notice for cwd's project when it has a docs/.agent corpus, else null. */
+/** Memory notice for cwd's project when its docs layout is on (layoutOn; dispatch-only has no fact home in docs/.agent), else null. */
 function memory(state, cwd) {
   const project = cwd ? projectRoot(path.resolve(cwd)) : null;
-  return project !== null && fs.existsSync(docsPaths(project).privateDir) ? memoryNotice(state, project, root) : null;
+  return project !== null && layoutOn(project) ? memoryNotice(state, project, root) : null;
 }
 
 const guarded = (fn) => { try { return fn(); } catch (e) { hookError("bootstrap", e); return null; } };

@@ -24,7 +24,10 @@ const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 function project(h, { corpus = true } = {}) {
   const proj = path.join(h.home, "proj");
   fs.mkdirSync(path.join(proj, ".git"), { recursive: true });
-  if (corpus) fs.mkdirSync(path.join(proj, "docs", ".agent"), { recursive: true });
+  if (corpus) {
+    fs.mkdirSync(path.join(proj, "docs", ".agent"), { recursive: true });
+    fs.writeFileSync(path.join(proj, "docs", ".agent", ".project-docs"), ""); // the state-store marker (stateOn)
+  }
   const file = path.join(proj, "docs", ".agent", ".ledger.jsonl");
   return { proj, file, ledger: () => (fs.existsSync(file) ? rows(file) : []), errors: () => (fs.existsSync(path.join(h.state, "hook-errors.log")) ? rows(path.join(h.state, "hook-errors.log")) : []) };
 }
@@ -328,6 +331,7 @@ test("dispatch-log post-tool: from a linked worktree and from the main checkout 
   const proj = path.join(h.home, "sproj"), wt = path.join(h.home, "swt");
   const git = (...args) => { const r = spawnSync("git", ["-C", proj, "-c", "user.email=t@example.com", "-c", "user.name=t", ...args], { encoding: "utf8" }); assert.equal(r.status, 0, r.stderr); };
   fs.mkdirSync(path.join(proj, "docs", ".agent"), { recursive: true });
+  fs.writeFileSync(path.join(proj, "docs", ".agent", ".project-docs"), "");
   git("init", "-q");
   git("commit", "-q", "--allow-empty", "-m", "init");
   git("worktree", "add", "-q", wt, "-b", "swt");
@@ -342,6 +346,7 @@ test("dispatch-log post-tool: from a linked worktree and from the main checkout 
 test("dispatch-log post-tool: isolation worktree -> dispatch row records the worktree created during the call (path, branch, base); older and claimed ones excluded", () => withHome((h) => {
   const proj = path.join(h.home, "wproj");
   fs.mkdirSync(path.join(proj, "docs", ".agent"), { recursive: true });
+  fs.writeFileSync(path.join(proj, "docs", ".agent", ".project-docs"), "");
   const git = (...args) => { const r = spawnSync("git", ["-C", proj, ...args], { encoding: "utf8" }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
   git("init", "-q", "-b", "main");
   git("config", "user.email", "t@example.com");
@@ -560,4 +565,16 @@ test("dispatch-log: a stale ledger lock (older than LOCK_STALE_MS) is reclaimed 
   assert.equal(r.rc, 0);
   assert.deepEqual(p.ledger().map((x) => x.t), ["dispatch"]);
   assert.equal(fs.existsSync(lockOf(p)), false);
+}));
+
+// S1 (dispatch-only I1): the state store is gated by the .project-docs marker, never by docs/.agent existing; `layout: off` keeps the store on.
+test("dispatch-log: docs/.agent without the .project-docs marker -> no ledger row; marker with `layout: off` (dispatch-only) -> the row lands", () => withHome((h) => {
+  const p = project(h);
+  fs.rmSync(path.join(p.proj, "docs", ".agent", ".project-docs"));
+  assert.equal(postTool(h, p, delegatePayload()).rc, 0);
+  assert.equal(p.ledger().length, 0);
+  assert.equal(p.errors().length, 0);
+  fs.writeFileSync(path.join(p.proj, "docs", ".agent", ".project-docs"), "layout: off\n");
+  assert.equal(postTool(h, p, delegatePayload()).rc, 0);
+  assert.deepEqual(p.ledger().map((r) => r.t), ["dispatch"]);
 }));

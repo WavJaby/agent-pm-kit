@@ -401,6 +401,7 @@ function notesFixture(h) {
   fs.mkdirSync(path.join(f.repo, ".git", "worktrees", "land"), { recursive: true }); // checkout's common dir + the worktree's admin dir
   fs.mkdirSync(path.join(f.proj, "docs", ".agent", "hidden-note"), { recursive: true });
   h.write("host/docs/.agent/.code-root", f.repo);
+  h.write("host/docs/.agent/.project-docs", ""); // layout on
   h.write("code/repo/src/Canary.java", "class Canary {}");
   h.write("code/wt/land/.git", `gitdir: ${path.join(f.repo, ".git", "worktrees", "land").split(path.sep).join("/")}\n`);
   h.write("code/wt/land/src/Canary.java", "class Canary {}");
@@ -448,6 +449,7 @@ test("notes-context: a project's own file keeps its project-relative key, with .
   const own = h.write("host/src/Plain.java", "class Plain {}");
   assert.match(notesRun(h, own, f.proj).out, new RegExp(CANARY));
   assert.match(notesLog(f)[0].checkout, /host$/);
+  h.write("plain/docs/.agent/.project-docs", "");
   h.write("plain/docs/.agent/hidden-note/.notes-index.json", { "src/P.py": { "P.f": `${CANARY}: plain` } });
   const plain = h.write("plain/src/P.py", "def f():\n    pass\n");
   assert.match(notesRun(h, plain, path.join(h.home, "plain")).out, /S4-CANARY: plain/);
@@ -519,6 +521,7 @@ test("notes-context: a plain project's worktree (no .code-root) reads the primar
   const main = path.join(h.home, "main"), admin = path.join(main, ".git", "worktrees", "feature"), wt = path.join(h.home, "wt", "feature");
   fs.mkdirSync(admin, { recursive: true }); // the common .git dir + the worktree's admin dir
   fs.mkdirSync(path.join(main, "docs", ".agent", "hidden-note"), { recursive: true });
+  h.write("main/docs/.agent/.project-docs", "");
   h.write("main/src/Canary.java", "class Canary {}"); // the primary's file, the one its note is written for
   h.write("main/docs/.agent/hidden-note/.notes-index.json", { "src/Canary.java": { "Canary.run": `${CANARY}: primary` }, "src/Main.java": { "Main.run": `${CANARY}: main tree` } });
   h.write("wt/feature/.git", `gitdir: ${admin.split(path.sep).join("/")}\n`);
@@ -545,6 +548,8 @@ test("notes-context: a worktree of the code root nested in the project -> the @c
 
 test("notes-context: cwd = project A, file in project B (own docs/.agent and note) -> B's note and B's log row; A's log gets none", () => withHome((h) => {
   h.write("a/docs/.agent/hidden-note/.notes-index.json", {});
+  h.write("a/docs/.agent/.project-docs", "");
+  h.write("b/docs/.agent/.project-docs", "");
   h.write("b/docs/.agent/hidden-note/.notes-index.json", { "src/Canary.java": { "Canary.run": `${CANARY}: project B` } });
   const r = notesRun(h, h.write("b/src/Canary.java", "class Canary {}"), path.join(h.home, "a"));
   assert.equal(r.rc, 0);
@@ -556,6 +561,7 @@ test("notes-context: cwd = project A, file in project B (own docs/.agent and not
 test("notes-context: a code root whose .git file has a bad gitdir -> a file under the project root gets its note: outcome hit, no error", () => withHome((h) => {
   const proj = path.join(h.home, "host");
   h.write("host/docs/.agent/.code-root", path.join(h.home, "code", "repo"));
+  h.write("host/docs/.agent/.project-docs", "");
   h.write("code/repo/.git", "gitdir: /nonexistent/gitdir\n"); // the code root's own gitdir cannot be read
   h.write("code/repo/src/Canary.java", "class Canary {}");
   h.write(INDEX, { "src/Plain.java": { "Plain.run": `${CANARY}: in-tree` } });
@@ -572,6 +578,7 @@ test("notes-context: git-checkout project, .code-root missing -> its own file's 
   const proj = path.join(h.home, "host");
   fs.mkdirSync(path.join(proj, ".git"), { recursive: true }); // a git checkout: its own .git dir
   fs.mkdirSync(path.join(proj, "docs", ".agent", "hidden-note"), { recursive: true });
+  h.write("host/docs/.agent/.project-docs", "");
   h.write("host/docs/.agent/.code-root", path.join(h.home, "code", "gone")); // nothing exists there
   h.write(INDEX, { "src/Plain.java": { "Plain.run": `${CANARY}: own` } });
   const r = notesRun(h, h.write("host/src/Plain.java", "class Plain {}"), proj);
@@ -582,4 +589,23 @@ test("notes-context: git-checkout project, .code-root missing -> its own file's 
   assert.deepEqual([gone.rc, gone.out], [0, ""]);
   assert.deepEqual(notesLog({ proj }).map((x) => x.outcome), ["hit", "error:gitdir"]);
   assert.equal(fs.existsSync(path.join(h.state, "hook-errors.log")), false);
+}));
+
+// S1 (dispatch-only I1): notes injection and the .hook-log row follow layoutOn: no marker, or `layout: off`, -> neither, though the index exists.
+test("notes-context: docs/.agent without the marker, or with `layout: off` -> no note injected, no .hook-log row", () => withHome((h) => {
+  const f = notesFixture(h);
+  h.write(INDEX, { "src/Plain.java": { "Plain.run": `${CANARY}: project key` } });
+  const own = h.write("host/src/Plain.java", "class Plain {}");
+  const log = path.join(f.proj, "docs", ".agent", ".hook-log");
+  const doc = h.write("host/docs/.agent/plan/a.md", "# A\n");
+  for (const marker of [null, "layout: off\n"]) {
+    const m = path.join(f.proj, "docs", ".agent", ".project-docs");
+    if (marker === null) fs.rmSync(m, { force: true });
+    else fs.writeFileSync(m, marker);
+    const r = notesRun(h, own, f.proj);
+    assert.equal(r.rc, 0, r.err);
+    assert.doesNotMatch(r.out, new RegExp(CANARY));
+    assert.equal(notesRun(h, doc, f.proj, "PreToolUse", "Edit").rc, 0);
+    assert.equal(fs.existsSync(log), false, String(marker));
+  }
 }));

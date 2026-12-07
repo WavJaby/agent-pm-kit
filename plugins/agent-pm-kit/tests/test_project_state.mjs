@@ -21,11 +21,12 @@ const text = (o) => (typeof o.message.content === "string" ? o.message.content :
 
 // Project with a corpus and an `adopt` row at `adoptTs`; the transcript lives at <home>/t<n>/<session>.jsonl (the session = the file name).
 let seq = 0; // several projects per test: each its own directory and transcript
-function project(h, recs, { adoptTs = "2026-12-04T00:00:00.000Z", adopt = true, msgKeys = [] } = {}) {
+function project(h, recs, { adoptTs = "2026-12-04T00:00:00.000Z", adopt = true, msgKeys = [], marker = "" } = {}) {
   const n = seq++;
   const proj = path.join(h.home, `proj${n}`);
   fs.mkdirSync(path.join(proj, ".git"), { recursive: true });
   fs.mkdirSync(path.join(proj, "docs", ".agent"), { recursive: true });
+  if (marker !== null) fs.writeFileSync(path.join(proj, "docs", ".agent", ".project-docs"), marker); // null = a bare docs/.agent, no state store
   const ledger = [...(adopt ? [{ t: "adopt", ts: adoptTs }] : []), ...msgKeys.map((key) => ({ t: "msg", key, session: key.slice(0, 8), ts: adoptTs, reqs: null }))];
   fs.writeFileSync(path.join(proj, "docs", ".agent", ".ledger.jsonl"),ledger.map((r) => `${JSON.stringify(r)}\n`).join(""));
   const transcript = path.join(h.home, `t${n}`, `${SESSION}.jsonl`);
@@ -353,4 +354,16 @@ test("pre-compact: the guidance text for manual and auto in a project with docs/
   }
   assert.equal(preCompact(h, p, "manual", { agent_id: "a1" }).out, "");
   assert.equal(preCompact(h, p, "manual", { cwd: h.home }).out, "");
+}));
+
+// S1 (dispatch-only I1): stateOn = the .project-docs marker. A bare docs/.agent with an adopt row is off; `layout: off` stays on.
+test("state gate: docs/.agent with an adopt row but no .project-docs -> no session-start block, no Stop block, pending empty; `layout: off` -> all three on", () => withHome((h) => {
+  const bare = project(h, LOOP(), { marker: null });
+  assert.equal(sessionStart(h, bare, "startup").out, "");
+  assert.deepEqual([stop(h, bare).rc, stop(h, bare).out], [0, ""]);
+  assert.equal(pending(h, bare, bare.transcript).out, "");
+  const off = project(h, LOOP(), { marker: "layout: off\n" });
+  assert.match(startContext(sessionStart(h, off, "startup")), /\$ docs_state\.py show/);
+  assert.notEqual(pending(h, off, off.transcript).out, "");
+  assert.ok(reasonKeys(stop(h, off)).length > 0);
 }));

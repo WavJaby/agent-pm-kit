@@ -23,12 +23,12 @@
 // candidate = the task's only open attempt in the project, as `record` without --candidate; none (no Kind: line, or already recorded) -> nothing; several -> refused, told the same way).
 // No docs/.agent in the project (or no project): no ledger row, silent no-op. A malformed payload or result, or a failed routing write, is one hookError row each; the hook always exits 0.
 import { spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { appendFileSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { hookError } from "../lib/hook-errors.mjs";
 import { acquire, release } from "../lib/lockfile.mjs";
-import { codeCommonDir, DOCS_TABLE, docsPaths, gitdirTarget, migrationMode, projectRoot } from "../lib/paths.mjs";
+import { codeCommonDir, DOCS_TABLE, docsPaths, gitdirTarget, migrationMode, projectRoot, stateOn } from "../lib/paths.mjs";
 import { runTool } from "../lib/run-tool.mjs";
 import { KIND_LINE } from "../lib/worker-caps.mjs"; // the value is checked by route_log, not here
 import { PM, addContext, completions, isDirectRun, readPayload, role, sticky } from "./sticky.mjs";
@@ -256,7 +256,7 @@ function main(mode) {
 /** The ledger part of main: rows of the mode appended; a cancel's routing outcome (header comment); the migration reminder pushed to notes. */
 function ledgerWrite(mode, p, notes) {
   const root = projectRoot(p.cwd ?? process.cwd());
-  if (root === null || !existsSync(docsPaths(root).privateDir)) return;
+  if (root === null || !stateOn(root)) return;
   const file = docsPaths(root).ledger;
   const cancel = mode === "post-tool" && p.tool_name === "mcp__t3-code__task_cancel";
   const ledger = readLedger(file);

@@ -8,11 +8,11 @@
 // pending <transcript> (CLI): the unrecorded keys, one per line, for `docs_state.py show --clean --messages <keys>` (the PM's clean-point check, no hook payload). Run from inside the project.
 // Failure policy: any error in a hook mode -> exit 0, logged (lib/hook-errors.mjs): the gate fails open, visibly; a compaction is never blocked.
 // Usage: node project-state.mjs session-start|pre-compact|stop|prompt < hook-payload.json ; node project-state.mjs pending <transcript.jsonl>
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { hookError } from "../lib/hook-errors.mjs";
-import { docsPaths, projectRoot, stateRoot } from "../lib/paths.mjs";
+import { docsPaths, projectRoot, stateOn, stateRoot } from "../lib/paths.mjs";
 import { runTool } from "../lib/run-tool.mjs";
 import { readLedger } from "./dispatch-log.mjs";
 import { PM, addContext, block, isDirectRun, managerMessages, promptMessage, readPayload, role, sticky } from "./sticky.mjs";
@@ -32,7 +32,7 @@ const REC_SHAPE = '{"msgs": {"<key>": null | [{"text": "<request, one line>", "a
 /** {rows, since} of the project at cwd when it is adopted, else null: `since` = the `adopt` row's ts, the first message the gate checks. */
 export function adoption(cwd) {
   const root = projectRoot(cwd);
-  if (root === null || !existsSync(docsPaths(root).privateDir)) return null;
+  if (root === null || !stateOn(root)) return null;
   const rows = readLedger(docsPaths(root).ledger);
   const adopt = rows.find((r) => r.t === "adopt");
   return adopt ? { rows, since: adopt.ts } : null;
@@ -65,10 +65,10 @@ export function blockReason(missing) {
   return `unrecorded manager messages: ${list}. Record them now with one docs_state.py rec call (stdin JSON, a key per message, null = only a reply that decides nothing; a reply that approves or picks, an option answer included, = at + record; a new request left open = text only, at only with record): ${REC_SHAPE}`;
 }
 
-/** Root of the project at cwd when it has a private corpus (docs/.agent), else null. */
-function corpusRoot(cwd) {
+/** Root of the project at cwd when its state store is on (stateOn), else null. */
+function storeRoot(cwd) {
   const root = projectRoot(resolve(cwd ?? process.cwd()));
-  return root !== null && existsSync(docsPaths(root).privateDir) ? root : null;
+  return root !== null && stateOn(root) ? root : null;
 }
 
 /** stdout of a project tool run at root, or the reason it did not produce any (fails open: the reason is the text). */
@@ -93,7 +93,7 @@ function sessionStart(p, root) {
 function handle(mode, p) {
   if (role(p) !== PM) return;
   if (mode === "session-start" || mode === "pre-compact") {
-    const root = corpusRoot(p.cwd);
+    const root = storeRoot(p.cwd);
     if (root === null) return;
     if (mode === "session-start") sessionStart(p, root);
     else process.stdout.write(sticky("project-state", PM, GUIDANCE));

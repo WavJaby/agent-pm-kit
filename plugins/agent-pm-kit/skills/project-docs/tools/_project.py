@@ -144,7 +144,10 @@ def external_root_entries(docs: Path) -> list[str]:
 def own_roots(docs: Path) -> list[str]:
     """Docs-relative prefixes of the project's own, human-maintained documentation system: `.external-roots` entries that resolve inside docs/
     but outside docs/.agent ("" = every public doc). Read-only for every tool: not walked as the corpus, not judged by drift, never moved or
-    rewritten by a migration; a name under one resolves like any external root. An entry at or inside docs/.agent is not one (drift `dangling` reports it)."""
+    rewritten by a migration; a name under one resolves like any external root. An entry at or inside docs/.agent is not one (drift `dangling` reports it).
+    Dispatch-only (state store on, `layout: off`) implies [""] without an `.external-roots` line: the user's docs are never ours."""
+    if state_on(docs) and not layout_on(docs):
+        return [""]
     base = docs.resolve()
     out = []
     for entry in external_root_entries(docs):
@@ -212,6 +215,19 @@ def init_private_repo(priv: Path, message: str) -> str:
 MIGRATION_LINE = re.compile(r"^migration:\s*(\S+)$", re.I)  # = lib/paths.mjs MIGRATION_LINE (tests/test_parity.py); `incremental` = L11 mode
 INCREMENTAL = "incremental"
 DRAIN_LINE = re.compile(r"^migration-drain:\s*(\S+)$", re.I)  # S5 (req:111): `on` drains the next module while `migration: incremental` runs; absent = off
+
+
+LAYOUT_LINE = re.compile(r"^layout:\s*(\S+)$", re.I)  # = lib/paths.mjs LAYOUT_LINE (tests/test_parity.py); `off` = dispatch-only, absent = on
+
+
+def state_on(docs: Path) -> bool:
+    """PM state store on (ledger, requests, item state, Stop gate): the .project-docs marker exists. The one state gate; a bare docs/.agent dir gates nothing."""
+    return (docs / OPT_IN).is_file()
+
+
+def layout_on(docs: Path) -> bool:
+    """Docs layout on (corpus, drift, hidden notes, migrations): state_on and no `layout: off` line. Layout without the state store is not representable."""
+    return state_on(docs) and not any((m := LAYOUT_LINE.match(line)) and m.group(1).lower() == "off" for line in setting_lines(docs / OPT_IN))
 
 
 def migration_mode(docs: Path) -> str | None:
