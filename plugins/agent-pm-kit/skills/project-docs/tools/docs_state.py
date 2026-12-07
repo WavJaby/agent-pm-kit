@@ -45,6 +45,7 @@ show [--filter GROUP]... [--plan DOC] [--max-chars N] [--json] [--clean [--messa
   `!` anomaly   contradictions: a landed commit under an open `State:` (queued, held, ask, manager) not rewritten since the landing, a recorded commit git cannot resolve, an implementer report with no commit, a dispatch with no `Nodes:` line or naming an item no doc defines, a cited unknown `req:<n>`, a `State: queued` item in a live doc that is not a live plan (no group would list it)
   migration     `migration: incremental` in docs/.agent/.project-docs (L11): one line, the count of legacy docs left (`docs_drift.legacy_docs`, derived, never stored);
                 `--filter migration` adds a line per doc with its reason. None left -> one line saying so; the next `rec` removes the `migration:` line. Not with `--plan`.
+                While it is on (not with `--plan`), an item of a legacy doc reads `<group> <id> legacy ...` in every group (the same list).
                 `migration-drain: on` (req:111) with `migration: incremental` adds `drain next: <module> (<n> legacy doc(s), <c> commits 30 d)`: the module an idle slot drains next (docs_graph.drain_next); `none` when every module is migrated. Any other value is an anomaly.
   running       dispatch rows with no report row yet (a cancel or `rec close` is one): `<item> <role> <id> <task> [model]`
   routing       one line: this project's open routing attempts (<state>/routing/log.jsonl dispatch rows of the cwd's main repo root with no outcome; route_log.open_attempts), their task names, and the
@@ -602,9 +603,13 @@ def _worktree_lines(gs: dict, running: list[dict], rows: list[dict]) -> list[str
     return out
 
 
-def derive(g: Graph, gs: dict, rows: list[dict], plan: str | None = None, capped: bool = True) -> tuple[dict[str, list[str]], dict[str, int]]:
-    """Every group's lines in order and the count each cap hid (module docstring, `show`). `plan` = a doc id: only that doc's items, no git / report group."""
-    s = lambda n: short(g, n)  # noqa: E731
+def derive(g: Graph, gs: dict, rows: list[dict], plan: str | None = None, capped: bool = True,
+           legacy: dict[str, str] | None = None) -> tuple[dict[str, list[str]], dict[str, int]]:
+    """Every group's lines in order and the count each cap hid (module docstring, `show`). `plan` = a doc id: only that doc's items, no git / report group.
+    `legacy` = the legacy docs (`migration_state`'s, docs_drift.legacy_docs): an item id in one reads `<id> legacy` on its line."""
+    from docs_drift import legacy_tag  # deferred like migration_state's import
+
+    s = lambda n: short(g, n) + legacy_tag(legacy or {}, n)  # noqa: E731
 
     def keep(nid: str) -> bool:
         if plan is None:
@@ -766,7 +771,7 @@ def view(g: Graph, gs: dict, rows: list[dict], filters: tuple[str, ...] = (), ma
          migration: tuple[str | None, dict[str, str], bool] | None = None, routing: list[dict] | None = None, drain: str | None = None) -> tuple[dict[str, list[str]], dict[str, int]]:
     """`derive`, then the groups in `filters` (all when empty; named groups are uncapped) cut from the tail, last group first, until the output fits `max_chars` (0 = no bound).
     A cut line is counted into its group's `(+N: ...)` line, never dropped silently. `migration` = `migration_state()`, `routing` = `routing_state()` (None: no group; `--plan` passes neither)."""
-    groups, hidden = derive(g, gs, rows, plan, capped=not filters)
+    groups, hidden = derive(g, gs, rows, plan, capped=not filters, legacy=migration[1] if migration else None)
     groups["migration"] = migration_lines(migration, capped=not filters) + ([drain] if drain else [])
     groups["routing"] = routing_lines(routing)
     names = [n for n in GROUPS if not filters or n in filters]

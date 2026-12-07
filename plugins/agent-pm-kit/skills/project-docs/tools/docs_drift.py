@@ -46,6 +46,7 @@ from _project import (
     ONE_LINE_MAX_WORDS,
     STATUSES,
     HEADING_DECOR,
+    INCREMENTAL,
     HEADING_HASHES,
     INDEX_BEGIN,
     MD_HREF,
@@ -76,6 +77,7 @@ from _project import (
     is_private,
     is_unmanaged,
     location_kind,
+    migration_mode,
     own_roots,
     package_root,
     private_refs,
@@ -733,6 +735,37 @@ def legacy_docs(paths: list[Path], state: tuple | None = None) -> dict[str, str]
     return dict(sorted(out.items()))
 
 
+_MARKS: dict[Path, dict[str, str]] = {}
+
+
+def legacy_marks() -> dict[str, str]:
+    """`legacy_docs` while `migration: incremental` is on, else {}: what every listing marks (graph around, readme index rows, show lines, the dispatch reminder).
+    One call per process (~7 s on a 770-doc corpus), so a listing never recomputes the rule; a fully migrated corpus has no mark and prints nothing new."""
+    if migration_mode(DOCS) != INCREMENTAL:
+        return {}
+    if DOCS not in _MARKS:
+        _MARKS[DOCS] = legacy_docs(_docs())
+    return _MARKS[DOCS]
+
+
+def legacy_tag(marks: dict[str, str], nid: str, reason: bool = False) -> str:
+    """` legacy` (+ ` (<reason>)`) when the doc of node id `nid` (`doc` or `doc#Section`, docs-relative as the graph names it) is in `marks`, else ''."""
+    why = marks.get(nid.partition("#")[0])
+    return "" if why is None else f" legacy ({why})" if reason else " legacy"
+
+
+def legacy_among(marks: dict[str, str], ids: list[str]) -> dict[str, str]:
+    """The ids (a brief's `Nodes:` words: `plan/x.md#S1`, `.agent/plan/x.md`, `docs/.agent/plan/x.md`) whose doc is legacy -> reason; code paths, `req:<n>` and the like never match."""
+    out = {}
+    for nid in ids:
+        doc = nid.partition("#")[0].removeprefix("docs/")
+        for cand in (doc, f"{PRIVATE}/{doc}"):
+            if cand in marks:
+                out[nid] = marks[cand]
+                break
+    return out
+
+
 DATA_TABLE_SHARE = 0.5
 """`data-table` threshold: numeric share of a table's body cells (first column = row label, excluded; `docs_data.numeric_share`).
 Derived from this skill's own corpus (agent-pm-kit docs/, 2026-12-05, every pipe table incl. archive): 370 tables; 312 below 0.1 (prose, config,
@@ -999,7 +1032,12 @@ def main() -> int:
                              "the project root)")
     parser.add_argument("--staged", action="store_true",
                         help="leak/visibility judge the index blobs of staged public docs, not the tree; exit 1 on any finding (the pre-commit gate)")
+    parser.add_argument("--legacy", nargs="*", metavar="NODE",
+                        help="instead of the checks: `<node> <reason>` per given node (a brief's `Nodes:` ids) whose doc is legacy under `migration: incremental` (`legacy_marks`); nothing while the mode is off. The dispatch hook's call")
     args = parser.parse_args()
+    if args.legacy is not None:
+        print("\n".join(f"{nid} {why}" for nid, why in legacy_among(legacy_marks(), args.legacy).items()))
+        return 0
 
     paths = _docs()
     _out, inbound, named_dirs = _links()

@@ -3158,10 +3158,59 @@ def time_bounds_leg(tmp: Path) -> None:
 
 DEFAULT_JOBS = max(1, (os.cpu_count() or 2) // 2)
 
+def legacy_marker_leg(tmp: Path) -> None:
+    """One derived marker (docs_drift.legacy_marks) wherever a doc is listed, only under `migration: incremental`: `docs_graph.py around` node / up / down lines,
+    `docs_readme.py` index rows, `docs_state.py show` item lines, `docs_drift.py --legacy` (the dispatch hook's filter)."""
+    print("\nlegacy marker: one rule, every listing, off when the flag is off")
+    root = tmp / "marker-proj"
+    agent = root / "docs" / PRIVATE
+    (agent / "plan" / "t").mkdir(parents=True)
+    new_project(root)
+    (root / "t").mkdir()  # plan/t/ mirrors code dir t/: not a plan-path finding
+    (root / "t" / "x.py").write_text("X = 1\n", encoding="utf-8")
+    run(["git", "add", "t"], root, check=True)
+    run(["git", "commit", "-qm", "code"], root, check=True)
+    put = lambda rel, text: (agent / rel).write_text(text, encoding="utf-8")  # noqa: E731
+    put("plan/t/README.md", "---\nkind: plan\none_line: clean working-set README\n---\n\n# t\n\n<!-- index:begin -->\n<!-- index:end -->\n\n## S1 Open\nState: queued\n")
+    put("plan/t/a.md", "---\nkind: plan\n---\n\n# a\n\n## S1 Open\nState: queued\n")  # legacy: no one_line
+    put("plan/t/b.md", "---\nkind: plan\none_line: migrated\n---\n\n# b\n\n## S1 Open\nState: queued\n")  # clean
+    opt = agent / ".project-docs"
+    opt.write_bytes(b"owner: pm-a\r\nmigration: incremental\r\n")
+    why = "no `one_line`"
+    lines = lambda *a: tool(*a, cwd=root).stdout.splitlines()  # noqa: E731
+
+    around = lines("docs_graph.py", "around", f"{PRIVATE}/plan/t/a.md")
+    check("around, legacy doc: its node line ends with the reason", around[0].startswith("node plan/t/a.md ") and around[0].endswith(f" legacy ({why})"), str(around))
+    check("around, legacy doc: its clean parent README is not marked", "up plan/t/README.md" in around, str(around))
+    section = lines("docs_graph.py", "around", f"{PRIVATE}/plan/t/a.md#S1")
+    check("around, a section of a legacy doc: the section line and its `up <doc>` line are marked",
+          section[0].startswith("node plan/t/a.md#S1 ") and section[0].endswith(f" legacy ({why})") and f"up plan/t/a.md legacy ({why})" in section, str(section))
+    parent = lines("docs_graph.py", "around", f"{PRIVATE}/plan/t/README.md")
+    check("around, a clean doc: its node line is clean, its `down` lines mark the legacy child only",
+          f"down plan/t/a.md legacy ({why})" in parent and "down plan/t/b.md" in parent and "legacy" not in parent[0], str(parent))
+
+    tool("docs_readme.py", "--write", cwd=root)
+    index = (agent / "plan" / "t" / "README.md").read_text(encoding="utf-8")
+    check("readme index: the legacy doc's row carries `legacy` after its name, the migrated doc's row does not",
+          "| [`a.md`](a.md) legacy |" in index and "| [`b.md`](b.md) |" in index, index)
+
+    nxt = [x for x in lines("docs_state.py", "show") if x.startswith("next ")]
+    check("show: `next` items of the legacy doc carry `legacy`, the migrated doc's do not",
+          "next plan/t/a.md#S1 legacy Open" in nxt and "next plan/t/b.md#S1 Open" in nxt, str(nxt))
+
+    hook = lines("docs_drift.py", "--legacy", "plan/t/a.md#S1", "docs/.agent/plan/t/a.md", "plan/t/b.md", "t/x.py", "req:7")
+    check("drift --legacy: only the nodes whose doc is legacy, in any spelling, with the reason", hook == [f"plan/t/a.md#S1 {why}", f"docs/.agent/plan/t/a.md {why}"], str(hook))
+
+    opt.write_bytes(b"owner: pm-a\r\n")
+    quiet = [*lines("docs_graph.py", "around", f"{PRIVATE}/plan/t/README.md"), *lines("docs_state.py", "show"), *lines("docs_drift.py", "--legacy", "plan/t/a.md")]
+    tool("docs_readme.py", "--write", cwd=root)
+    check("flag off: no listing is marked", not any("legacy" in x for x in quiet) and "legacy" not in (agent / "plan" / "t" / "README.md").read_text(encoding="utf-8"), str(quiet))
+
+
 LEGS = ("time_bounds", "code_root", "plain_worktree", "same_stem", "note_store", "docs_move", "docs_archive", "docs_drift_external", "docs_drift_links", "docs_drift_archive", "docs_layout",
         "migration_tools", "docs_drift_orphan", "docs_landed", "migration_fixes", "docs_links", "docs_graph", "docs_candidates", "docs_state", "git_state", "docs_request",
         "docs_show", "derived_landing", "docs_drift_leak", "docs_drift_index_unknown", "repo_root", "shared_corpus", "docs_readme", "docs_data", "generated_stale",
-        "incremental_migration", "drain", "module_mirror", "routing_audit", "own_docs", "migration", "gitignore", "init", "coprocess")
+        "incremental_migration", "legacy_marker", "drain", "module_mirror", "routing_audit", "own_docs", "migration", "gitignore", "init", "coprocess")
 # Legs build their own `tmp / <name>` dirs and need nothing from the main project (`root`): each runs as a `--leg <name>` child beside the main sequence.
 # A leg is latency-bound (one `uv run` or hook-driven `git commit` after another, 0.5-1.5 s each), so concurrent legs overlap their waits; alone a leg costs what it cost in sequence.
 

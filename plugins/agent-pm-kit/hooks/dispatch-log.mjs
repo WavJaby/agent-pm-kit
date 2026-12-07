@@ -14,7 +14,7 @@
 // since = the call's start (tool_use time), on every worktree-isolated row: T3 delegate_task returns before T3 adds the worktree (measured 2026-12-06: 40 of 46
 // such rows held none; branch created in the second the row was written), so `show` reads a worktree born after `since` and recorded by no row as that worker's, `in use`.
 // Rows: dispatch {t, ts, session, tool, id, thread?, task, role, nodes, model?, isolation?, since?, worktrees?}, report {t, ts, session, id, status, reason?}. id = Agent agentId | delegate_task taskId = the id a completion names.
-// post-tool also reminds the PM (additionalContext) while `migration: incremental` is set: the dispatched task migrates the legacy docs it touches (migrationReminder).
+// post-tool also reminds the PM (additionalContext) while `migration: incremental` is set: the dispatched task migrates the legacy docs it touches (migrationReminder; the brief's nodes it names come from docs_drift.py --legacy, one uv run).
 // Routing (every PM dispatch whose brief has a `Kind:` line; a corpus or not, the routing log is cross-project): one `dispatch` row in <state>/routing/log.jsonl,
 // written by route_log.py `hook` (uv run; its row shape, provider -> harness / effort option / budget table PROVIDERS, writer lock). No Kind line -> no routing row. Raw call fields: routingInput.
 // The brief text goes to route_log, which reads the task name from its Task: line (no such line -> refused there, one hookError) and the project from cwd (route_log.project_of).
@@ -200,14 +200,32 @@ export function stopRows(p, ledgerRows, ts = new Date().toISOString()) {
   return completions(p.transcript_path).filter((c) => dispatched.has(c.id) && !known.has(key(c))).map((c) => ({ t: "report", ts, session: p.session_id ?? null, ...c }));
 }
 
-/** PM reminder after a dispatch while the project runs an incremental docs migration (`migration: incremental`, L11); "" otherwise. Static text: the legacy
- *  list is Python's (`docs_state.py show --filter migration`), a hook must not wait on it. */
-export function migrationReminder(root, rows) {
+const DRIFT = fileURLToPath(new URL("../skills/project-docs/tools/docs_drift.py", import.meta.url));
+const LEGACY_TIMEOUT_MS = 120_000; // the one legacy_docs pass (~7 s on a 770-doc corpus) after uv's cold start
+
+/** Brief nodes whose doc is legacy -> reason, from `docs_drift.py --legacy` (the one rule, docs_drift.legacy_docs); {} when the run fails (the reminder then says so, never names every node). */
+export function legacyNodes(root, nodes) {
+  if (!nodes.length) return {};
+  const r = runTool(DRIFT, ["--legacy", ...nodes], { cwd: root, encoding: "utf8", windowsHide: true, timeout: LEGACY_TIMEOUT_MS });
+  if (r.error || r.status !== 0) throw new Error(`docs_drift --legacy: ${r.error?.message ?? ((r.stderr ?? "").trim() || `rc ${r.status}`)}`);
+  return Object.fromEntries(r.stdout.split("\n").filter(Boolean).map((l) => { const i = l.indexOf(" "); return [l.slice(0, i), l.slice(i + 1)]; }));
+}
+
+/** PM reminder after a dispatch while the project runs an incremental docs migration (`migration: incremental`, L11); "" otherwise. Names only the brief's nodes
+ *  `docs_drift.py --legacy` marks (never a code path, `req:<n>` or a migrated doc); the full list stays `docs_state.py show --filter migration`. */
+export function migrationReminder(root, rows, legacy = legacyNodes) {
   if (migrationMode(root) !== "incremental") return "";
   const nodes = rows.find((r) => r.t === "dispatch")?.nodes ?? [];
+  let named = null; // null = the legacy run failed (one hookError)
+  try {
+    named = Object.keys(legacy(root, nodes));
+  } catch (e) {
+    hookError("dispatch-log migration", e);
+  }
   return `Incremental docs migration is on (docs/${DOCS_TABLE.OPT_IN}): this task migrates the legacy docs it touches. ` +
-    `If the brief does not name them, send the worker the legacy docs among its item's docs${nodes.length ? ` (${nodes.join(", ")})` : ""} and the docs it will edit, ` +
-    "from `docs_state.py show --filter migration`, with the playbook's Incremental section (setup references/handoff-retire.md) as the how.";
+    (named === null ? "Which of its nodes are legacy docs could not be read (hook error logged). " : named.length ? `Legacy among its nodes: ${named.join(", ")}. ` : "None of its nodes is a legacy doc. ") +
+    "If the brief does not name the legacy docs of the item and the docs it will edit, send them to the worker (`docs_graph.py around <id>` marks a legacy doc; `docs_state.py show --filter migration` lists all), " +
+    "with the playbook's Incremental section (setup references/handoff-retire.md) as the how.";
 }
 
 /** Rows of the ledger; a torn line is skipped. Absent file: none. */

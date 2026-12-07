@@ -34,6 +34,7 @@ around NODE [--depth N]: one line each --
   <d> out|in <type>[:<rel>] <other> [L<line>]          d = hops (1 unless --depth > 1); `via <id>` when d > 1
   code <STATE> <path#Symbol> [detail]                  for a doc: its citations; for a code node: who cites it
 Ids are printed without the leading `.agent/` where that is unambiguous; NODE accepts either form.
+While `migration: incremental` is on, the node, up and down lines of a legacy doc (or a section of one) end ` legacy (<reason>)` (`docs_drift.legacy_marks`, the one rule).
 
 Item marks (see `_marks`): a section's `State:` line -> section attr `state` (the value as written); `! AWAY <date>: ...` markers -> attr `away`
   [{date, text, line}] on the innermost id'd section around them, on the doc node when there is none.
@@ -107,7 +108,7 @@ from _project import (
     state_problem,
 )
 from docs_data import changed_after, refs as data_refs
-from docs_drift import _docs
+from docs_drift import _docs, legacy_marks, legacy_tag
 from docs_index import resolve as resolve_doc
 from _project import _git_argv, code_root, git, git_runner, to_host
 from docs_links import DOCS, ROOT, Row, Symbols, citations, load, resolve, scalar
@@ -657,20 +658,23 @@ def _size(n: dict) -> str:
     return f"{n['lines']}L" if "lines" in n else ""
 
 
-def around(g: Graph, nid: str, depth: int) -> list[str]:
+def around(g: Graph, nid: str, depth: int, legacy: dict[str, str] | None = None) -> list[str]:
+    """`legacy` = docs_drift.legacy_marks(): the node, up and down lines of a legacy doc (or a section of one) end ` legacy (<reason>)`."""
     out, inc = _index(g)
     s = lambda x: short(g, x)  # noqa: E731
+    mark = lambda x: legacy_tag(legacy or {}, x, reason=True)  # noqa: E731
     n = g.nodes[nid]
     lines = [" ".join(x for x in ("node", s(nid), n.get("kind", "" if n["type"] == "doc" else n["type"]), n.get("status", ""), _size(n)) if x)]
     if n.get("one_line"):
         lines[0] += f" -- {n['one_line']}"
+    lines[0] += mark(nid)
     parent_of = {e["from"]: e["to"] for e in g.edges if e["type"] == "parent"}
     cur, seen = parent_of.get(nid), {nid}
     while cur and cur not in seen:
         seen.add(cur)
-        lines.append(f"up {s(cur)}")
+        lines.append(f"up {s(cur)}{mark(cur)}")
         cur = parent_of.get(cur)
-    lines += [f"down {s(e['from'])}" for e in sorted(inc[nid], key=lambda e: e["from"]) if e["type"] == "parent"]
+    lines += [f"down {s(e['from'])}{mark(e['from'])}" for e in sorted(inc[nid], key=lambda e: e["from"]) if e["type"] == "parent"]
 
     printed: set[tuple] = set()
     frontier, visited = [nid], {nid}
@@ -1190,7 +1194,7 @@ def main() -> int:
             nid = code_node(g, code, args.node, symbols)
             if "#" in nid and "end" not in g.nodes[nid]:
                 raise SystemExit(f"`{args.node}`: no symbol span ({symbols.lookup(*nid.split('#', 1)) or 'no language backend for the file'})")
-        print("\n".join(around(g, nid or find(g, args.node), max(1, args.depth))))
+        print("\n".join(around(g, nid or find(g, args.node), max(1, args.depth), legacy_marks())))
         return 0
     steps = path(g, find(g, args.a), find(g, args.b))
     if steps is None:
