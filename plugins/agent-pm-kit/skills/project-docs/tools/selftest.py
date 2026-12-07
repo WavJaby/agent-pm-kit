@@ -2530,17 +2530,20 @@ def drain_leg(tmp: Path) -> None:
     for d in ("report", "plan/u", "reference"):
         (agent / d).mkdir(parents=True)
     new_project(root)
-    put = lambda rel, text: (agent / rel).write_text(text, encoding="utf-8")  # noqa: E731
+    def put(rel: str, text: str) -> None:
+        (agent / rel).parent.mkdir(parents=True, exist_ok=True)
+        (agent / rel).write_text(text, encoding="utf-8")
+
     for d in ("t", "u", "v"):
         (root / d).mkdir()
         (root / d / "x.py").write_text("X = 1\n", encoding="utf-8")
-    run(["git", "add", "."], root, check=True)
+    run(["git", "add", "t", "u", "v"], root, check=True)  # not pyproject.toml: a root commit would tie u/ at 1 and win by label
     run(["git", "commit", "-qm", "code 1"], root, check=True)
     for d, value in (("v", 2), ("t", 2), ("t", 3)):  # commits in 30 d: t 3, v 2, u 1
         (root / d / "x.py").write_text(f"X = {value}\n", encoding="utf-8")
         run(["git", "commit", "-qam", f"{d} {value}"], root, check=True)
     put("report/R1.md", "---\nkind: plan\none_line: kind contradicts the path\n---\n\n# R1\n")  # legacy, maps to no module
-    put("plan/u/b.md", "# b\n\nSee `v/x.py`.\n")  # legacy (no one_line), maps to v/ through its citation
+    put("plan/u/b.md", "# b\n\n### P1 cites v\nState: queued\n\nSee `v/x.py`.\n")  # legacy (no one_line), maps to v/ through its citation; an open item, so not plan-closed
     opt = agent / ".project-docs"
     opt.write_bytes(b"owner: pm-a\r\nmigration: incremental\r\n")
 
@@ -2556,7 +2559,7 @@ def drain_leg(tmp: Path) -> None:
           drain() == ["drain next: v/ (1 legacy doc(s), 2 commits 30 d)"], str(drain()))
     put("reference/v/README.md", "---\none_line: v module\n---\n\n# v\n")
     check("a legacy doc mapped to v/ keeps it open despite its reference doc", drain() == ["drain next: v/ (1 legacy doc(s), 2 commits 30 d)"], str(drain()))
-    put("plan/u/b.md", "---\none_line: plan of u, cites v\n---\n\n# b\n\nSee `v/x.py`.\n")
+    put("plan/u/b.md", "---\nkind: plan\none_line: plan of u, cites v\n---\n\n# b\n\n### P1 cites v\nState: queued\n\nSee `v/x.py`.\n")
     check("legacy doc migrated: v/ skipped, u/ next (1 commit)", drain() == ["drain next: u/ (0 legacy doc(s), 1 commits 30 d)"], str(drain()))
     opt.write_bytes(b"owner: pm-a\r\nmigration: incremental\r\nmigration-drain: off\r\n")
     check("switch off: no drain line", drain() == [], str(drain()))
@@ -2570,7 +2573,6 @@ def drain_leg(tmp: Path) -> None:
         return subprocess.run(["uv", "run", str(TOOLS / "docs_state.py"), "rec"], cwd=root, input=json.dumps({"msgs": {key: None}}), capture_output=True, text=True)
 
     check("rec keeps the flag while u/ is open", rec("a1b2c3d4.00000003").returncode == 0 and b"migration: incremental" in opt.read_bytes(), str(opt.read_bytes()))
-    (agent / "reference" / "u").mkdir()
     put("reference/u/README.md", "---\none_line: u module\n---\n\n# u\n")
     put("reference/README.md", "---\none_line: root module\n---\n\n# root\n")
     check("every module migrated: rec removes the flag", rec("a1b2c3d4.00000004").returncode == 0 and b"migration:" not in opt.read_bytes(), str(opt.read_bytes()))
@@ -2623,7 +2625,7 @@ def incremental_migration_leg(tmp: Path) -> None:
     flagged = b"owner: pm-a\r\nplan/ pm-a\r\nmigration: incremental\r\n"
     done = migration_lines()
     check("show at zero: says the migration is done and that the next rec removes the line; the file byte-identical (show is read-only)",
-          done == [f"migration incremental done: no legacy doc left; the next `rec` removes the `migration:` line from docs/{PRIVATE}/.project-docs"]
+          done == [f"migration incremental done: no legacy doc left and no module open; the next `rec` removes the `migration:` line from docs/{PRIVATE}/.project-docs"]
           and opt.read_bytes() == flagged, f"{done} {opt.read_bytes()!r}")
     tool("docs_state.py", "adopt", cwd=root)
 
@@ -2633,7 +2635,7 @@ def incremental_migration_leg(tmp: Path) -> None:
 
     code, cleared = rec_lines("a1b2c3d4.00000001")
     check("rec at zero: removes the flag line once and says so, the rest kept byte for byte",
-          code == 0 and cleared == [f"migration incremental done: no legacy doc left; removed the `migration:` line from docs/{PRIVATE}/.project-docs"]
+          code == 0 and cleared == [f"migration incremental done: no legacy doc left and no module open; removed the `migration:` line from docs/{PRIVATE}/.project-docs"]
           and opt.read_bytes() == b"owner: pm-a\r\nplan/ pm-a\r\n", f"{code} {cleared} {opt.read_bytes()!r}")
     code, again = rec_lines("a1b2c3d4.00000002")
     check("rec rerun: no-op, no migration line", code == 0 and again == [] and opt.read_bytes() == b"owner: pm-a\r\nplan/ pm-a\r\n", f"{code} {again}")

@@ -37,7 +37,7 @@ All input is validated first: any error -> exit 2, nothing written. Then, under 
 are appended in one write, then each changed doc is replaced via temp file + os.replace. Ledger first on purpose: a crash in between leaves an open request, never a citation of an unknown id.
 Output, one line per change: `+ req:<n> <key> "<text>" -> <at> closed | open @<at> | open`, `= <key> null`, `~ <node> State: <old> -> <new>`, `- <node> State: <old>`, `> <node> <sha7> landed | review <branches> | gone`, `x <dispatch id> closed: <reason>`,
 then `open requests: N` and a `!` line per anomaly of the touched nodes.
-Every successful rec also finishes an incremental migration: `migration: incremental` with no legacy doc left -> the line is removed from docs/.agent/.project-docs (the rest byte for byte)
+Every successful rec also finishes an incremental migration: `migration: incremental` with no legacy doc left and no module open (drain next none) -> the line is removed from docs/.agent/.project-docs (the rest byte for byte)
 and `migration incremental done: ...` printed; a rerun finds no line and prints nothing for it.
 
 show [--filter GROUP]... [--plan DOC] [--max-chars N] [--json] [--clean [--messages KEY...]]: the project state, derived from the graph (`State:` lines, request nodes, docs), git and the ledger.
@@ -705,7 +705,7 @@ def finish_migration() -> list[str]:
     """`rec`'s migration step: a finished incremental migration -> its `migration:` line removed from .project-docs, one output line; else []."""
     if not migration_state()[2] or not clear_migration(DOCS):
         return []
-    return [f"migration {INCREMENTAL} done: no legacy doc left; removed the `migration:` line from docs/{OPT_IN}"]
+    return [f"migration {INCREMENTAL} done: no legacy doc left and no module open; removed the `migration:` line from docs/{OPT_IN}"]
 
 
 ROUTE_SCRIPTS = Path(__file__).resolve().parents[2] / "delegation-orchestrator" / "scripts"
@@ -734,7 +734,7 @@ def migration_lines(state: tuple[str | None, dict[str, str], bool] | None, cappe
     """The `migration` group: one line when capped (mode + count), + one `migration <doc> <reason>` line per legacy doc under `--filter migration`."""
     mode, legacy, done = state or (None, {}, False)
     if done:
-        return [f"migration {INCREMENTAL} done: no legacy doc left; the next `rec` removes the `migration:` line from docs/{OPT_IN}"]
+        return [f"migration {INCREMENTAL} done: no legacy doc left and no module open; the next `rec` removes the `migration:` line from docs/{OPT_IN}"]
     if mode is None:
         return []
     if mode != INCREMENTAL:
