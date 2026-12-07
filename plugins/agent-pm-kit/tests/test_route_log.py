@@ -24,10 +24,11 @@ class Schema(unittest.TestCase):
         self.assertEqual(rl.cand_str(c), S)
 
     def test_rows_hold_schema_keys_only(self):
-        d = rl.dispatch_row(10.5, "t1", "bounded", S, chain=[S, T], files=7, root_cause=True, rank=1, score=0.31,
+        d = rl.dispatch_row(10.5, "t1", "bounded", S, chain=[S, T], rank=1, score=0.31,
                             best={"chain": [T], "gate": None}, tie=False, session="thread:delegated-task:1")
-        self.assertEqual(set(d), {"v", "type", "t", "task", "kind", "x", "chain", "candidate", "rank", "score", "best", "tie", "session"})
-        self.assertEqual(d["x"], {"files": 7, "root_cause": True})
+        self.assertEqual(set(d), {"v", "type", "t", "task", "kind", "chain", "candidate", "rank", "score", "best", "tie", "session"})
+        old = {**d, "x": {"files": 7, "root_cause": True}}  # an older row's x features: read, dropped
+        self.assertEqual(rl.check_row(old), d)
         self.assertEqual(d["chain"], [rl.candidate(S), rl.candidate(T)])
         o = rl.outcome_row(11, "t1", S, "fail")
         self.assertEqual(set(o), {"v", "type", "t", "task", "candidate", "outcome"})
@@ -41,8 +42,6 @@ class Schema(unittest.TestCase):
             lambda: rl.dispatch_row(1, "E:/work/t1", "bounded", S),  # task names a path
             lambda: rl.dispatch_row(1, "t1", "bounded", S, chain=[S, T, T]),  # chain longer than s -> t
             lambda: rl.dispatch_row(1, "t1", "bounded", T, chain=[S]),  # dispatched candidate not in the chain
-            lambda: rl.dispatch_row(1, "t1", "bounded", S, files=True),  # bool is not a count
-            lambda: rl.dispatch_row(1, "t1", "bounded", S, root_cause="yes"),  # flag must be a bool
             lambda: rl.outcome_row(1, "t1", S, "capped"),  # a capped round writes no row
         ]
         for case in cases:
@@ -261,13 +260,13 @@ class Cli(unittest.TestCase):
             ]
             for obj, cand in cases:
                 row = rl.hook_row(obj, d)
-                self.assertEqual((row["src"], row["candidate"], row["chain"], row["kind"], row["x"], row["rank"], row["best"], row["tie"], row["session"]),
-                                 ("hook", cand, [cand], "review", {"files": None, "root_cause": None}, None, None, None, obj["session"]), obj)
+                self.assertEqual((row["src"], row["candidate"], row["chain"], row["kind"], row["rank"], row["best"], row["tie"], row["session"]),
+                                 ("hook", cand, [cand], "review", None, None, None, obj["session"]), obj)
                 self.assertEqual(rl.read_rows(d)[1], 0)  # hook_row only builds: nothing written
             self.assertFalse(os.path.exists(rl.log_path(d)))
             rl.append([rl.hook_row(base, d)], d)
             rows, bad = rl.read_rows(d)
-            self.assertEqual((bad, rows[0]["src"], rows[0]["x"]), (0, "hook", {"files": None, "root_cause": None}))  # round trip through check_row keeps src
+            self.assertEqual((bad, rows[0]["src"], "x" in rows[0]), (0, "hook", False))  # round trip through check_row keeps src
 
     def test_hand_rows_carry_no_src(self):
         self.assertNotIn("src", rl.dispatch_row(1, "t1", "bounded", S))

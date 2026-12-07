@@ -210,7 +210,7 @@ test("dispatch-log post-tool: Agent brief with Kind: -> one routing dispatch row
   postTool(h, p, { ...base, tool_input: { ...base.tool_input, prompt: "Role: reviewer\nTask: graph-state\nKind: bounded\n\nbody" } });
   const cand = { model: "haiku", effort: "?", harness: "claude-code", budget: "100000000001" };
   assert.deepEqual(rows(ROUTING(h)).map(({ t, ...r }) => { assert.equal(typeof t, "number"); return r; }),
-    [{ v: 1, type: "dispatch", task: "graph-state", kind: "bounded", x: { files: null, root_cause: null }, chain: [cand], candidate: cand, rank: null, score: null, best: null, tie: null, session: "<uuid:3ae3de31>", src: "hook" }]);
+    [{ v: 1, type: "dispatch", task: "graph-state", kind: "bounded", chain: [cand], candidate: cand, rank: null, score: null, best: null, tie: null, session: "<uuid:3ae3de31>", src: "hook" }]);
   assert.equal("kind" in p.ledger()[0], false);
   postTool(h, p, { ...base, tool_input: { ...base.tool_input, prompt: "Role: reviewer\nTask: graph-state\n\nbody" } });
   assert.equal(rows(ROUTING(h)).length, 1);

@@ -1,7 +1,8 @@
 #!/usr/bin/env python
 """Routing log: dispatch and outcome rows, attempts, and the open-attempt audit.
 
-Schema v1. dispatch = a brief went out: task, kind, x (files, root cause; null = unknown), chain s -> t, candidate dispatched (model, effort, harness, budget), rank, score, best + gate, tie, session, src.
+Schema v1. dispatch = a brief went out: task, kind, chain s -> t, candidate dispatched (model, effort, harness, budget), rank, score, best + gate, tie, session, src.
+Older rows' `x` (files, root cause) is read and dropped: the model reads no x features.
 Hook rows (src "hook") come from the dispatch hook (hooks/dispatch-log.mjs) through `hook`: one JSON object on stdin, one row appended; the task is the brief's Task: name (quota_lib.worker_tags). Rank, score, best and tie stay null there: route.py rank prints them, nothing logs them.
 outcome = an attempt ended: done | fail | abandoned (a capped round writes no row). Outcomes carry no kind: join on task.
 project = the main repo root of the dispatching session (project_of: parent of `git rev-parse --git-common-dir`, absolute, forward slashes; worktree-safe), on hook and outcome rows. A row without one (older log, no repo) belongs to project "?".
@@ -127,15 +128,14 @@ def _best(b):
     return {"chain": _chain(b["chain"]), "gate": b["gate"]}
 
 
-def dispatch_row(t, task, kind, cand, chain=None, files=None, root_cause=None, rank=None, score=None, best=None, tie=None, session=None, src=None, project=None):
+def dispatch_row(t, task, kind, cand, chain=None, rank=None, score=None, best=None, tie=None, session=None, src=None, project=None):
     """-> one validated dispatch row. cand: the candidate dispatched now (text or dict); chain: [s] or [s, t], default [cand]; best: {chain, gate} of the unconstrained best, or None.
-    files, root_cause, rank, score, best, tie, session, src, project: None when unknown; src and project absent from the row when None."""
+    rank, score, best, tie, session, src, project: None when unknown; src and project absent from the row when None."""
     cand = candidate(cand)
     chain = _chain(chain or [cand])
     if cand not in chain:
         raise ValueError("candidate is not in the chain")
-    row = {"v": V, "type": "dispatch", "t": float(t), "task": _plain("task", task), "kind": _one("kind", kind, KINDS),
-           "x": {"files": _count("files", files), "root_cause": _flag("root_cause", root_cause)}, "chain": chain, "candidate": cand,
+    row = {"v": V, "type": "dispatch", "t": float(t), "task": _plain("task", task), "kind": _one("kind", kind, KINDS), "chain": chain, "candidate": cand,
            "rank": _count("rank", rank), "score": _score(score), "best": _best(best), "tie": _flag("tie", tie),
            "session": None if session is None else _plain("session", session)}
     if src is not None:
@@ -158,9 +158,7 @@ def check_row(r):
     if not isinstance(r, dict) or r.get("v") != V or r.get("type") not in TYPES:
         raise ValueError("not a v1 routing row")
     if r["type"] == "dispatch":
-        x = r.get("x") or {}
-        return dispatch_row(r["t"], r["task"], r["kind"], r["candidate"], chain=r["chain"], files=x.get("files"), root_cause=x.get("root_cause"),
-                            rank=r.get("rank"), score=r.get("score"), best=r.get("best"), tie=r.get("tie"), session=r.get("session"), src=r.get("src"), project=r.get("project"))
+        return dispatch_row(r["t"], r["task"], r["kind"], r["candidate"], chain=r["chain"], rank=r.get("rank"), score=r.get("score"), best=r.get("best"), tie=r.get("tie"), session=r.get("session"), src=r.get("src"), project=r.get("project"))
     return outcome_row(r["t"], r["task"], r["candidate"], r["outcome"], project=r.get("project"))
 
 
@@ -210,7 +208,7 @@ def budget_of(d, state=None):
 def hook_row(d, state=None):
     """Hook input {t, brief, kind, session, model, effort, harness, provider, cwd} (dispatch-log.mjs routingInput) -> one validated dispatch row, src hook; project = project_of(cwd).
     task = the brief's Task: name (quota_lib.worker_tags, the transcript's rule); no Task: line -> None -> refused (ValueError).
-    model -> its price family (quota_parse.family, the key route_model.model_key gives; no numpy here); absent model / effort -> '?'. files, root_cause: null."""
+    model -> its price family (quota_parse.family, the key route_model.model_key gives; no numpy here); absent model / effort -> '?'."""
     model = d.get("model") or "?"
     cand = {"model": quota_parse.family(model) or model, "effort": d.get("effort") or "?", "harness": d.get("harness"), "budget": budget_of(d, state)}
     brief = d.get("brief")
