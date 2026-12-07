@@ -585,6 +585,7 @@ def code_files(repo: Path, *, suffixes: tuple[str, ...] = (".py",), skip_dunder_
 # --- module mirror (layout v3): reference/<code path>/ mirrors the code tree; the doc's path is the binding, no field -------------------
 # `reference/<a>/<b>/README.md` covers code dir `<a>/<b>/` and its subtree (`reference/README.md`: the whole repo); `reference/<a>/<b>/<stem>.md`
 # covers the files directly in `<a>/<b>/` whose stem (name up to its first dot) is `<stem>` or starts `<stem>_` (route.py, route_model.py).
+# Markdown code files (SKILL.md, references/*.md) have no stem: covered by their dir README only (req:107).
 # `evidence/` at any depth is data a study produced, never a code dir. Code side of the size bound (module-size) excludes tests, vendored and generated
 # files (module_exclusion).
 REFERENCE = f"{PRIVATE}/reference"
@@ -621,8 +622,13 @@ def file_stem(name: str) -> str:
     return name.split(".", 1)[0]
 
 
+def group_stem(name: str) -> str:
+    """Stem a file joins a stem group by: file_stem, '' for markdown (req:107: a .md file counts for its dir README, never its own stem doc)."""
+    return "" if name.lower().endswith(".md") else file_stem(name)
+
+
 def in_stem_group(name: str, stem: str) -> bool:
-    s = file_stem(name)
+    s = group_stem(name)
     return bool(s) and (s == stem or s.startswith(stem + "_"))
 
 
@@ -648,12 +654,21 @@ VENDOR_DIRS = frozenset({"vendor", "vendored", "third_party", "third-party", "no
 GENERATED_MARK = re.compile(r"@generated\b|DO NOT EDIT")
 GENERATED_HEAD = 5
 MODULE_EXCLUDE_LINE = re.compile(r"^module-exclude:\s*(\S+)$", re.I)
+# req:107 (manager 2026-12-07): `module-stem-min: <chars>` = stem size floor; a stem group under it gets no module of its own, its chars count in
+# the dir README's subtree. 0 (unset) = every group.
+MODULE_STEM_MIN_LINE = re.compile(r"^module-stem-min:\s*(\d+)$", re.I)
 _LINGUIST = ("linguist-vendored", "linguist-generated")
 
 
 def module_excludes(docs: Path) -> list[str]:
     """`module-exclude:` values of docs/.agent/.project-docs, as written."""
     return [m.group(1) for line in setting_lines(docs / OPT_IN) if (m := MODULE_EXCLUDE_LINE.match(line))]
+
+
+def module_stem_min(docs: Path) -> int:
+    """`module-stem-min:` of docs/.agent/.project-docs (last line wins); 0 when unset."""
+    found = [int(m.group(1)) for line in setting_lines(docs / OPT_IN) if (m := MODULE_STEM_MIN_LINE.match(line))]
+    return found[-1] if found else 0
 
 
 def _setting_hit(rel: str, globs: list[str]) -> str | None:

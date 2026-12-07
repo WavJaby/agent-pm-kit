@@ -2986,6 +2986,27 @@ def module_mirror_leg(tmp: Path) -> None:
           (agent / ".project-docs").read_text(encoding="utf-8") == "module-exclude: pkg/strings/\nowner: pm-a\n.agent/plan/pkg/topic/ pm-c  # topic area\ndocs/.agent/plan/pkg pm-b\n",
           p.stdout + p.stderr + (agent / ".project-docs").read_text(encoding="utf-8"))
 
+    # req:107: stem size floor + markdown files have no stem
+    from _project import CodeFile, module_stem_min
+    from docs_graph import module_tree
+
+    files = [CodeFile("d/big.py", 300, None), CodeFile("d/big_x.py", 100, None), CodeFile("d/small.py", 50, None), CodeFile("d/SKILL.md", 999, None)]
+    t0, t1 = module_tree(files), module_tree(files, 400)
+    check("module_tree: floor 0 = every stem group; a group under the floor folds into its README; a .md file never is a stem",
+          Module("d", "small") in t0 and Module("d", "big") in t0 and Module("d", "SKILL") not in t0
+          and Module("d", "small") not in t1 and t1.get(Module("d", "big")) == (400, 2) and t1[Module("d")] == (1449, 4), str(t0) + str(t1))
+    check("module-stem-min: unset -> 0", module_stem_min(root / "docs") == 0)
+    (root / "pkg" / "SKILL.md").write_text("# skill\n" + "s" * 1000, encoding="utf-8")
+    with (agent / ".project-docs").open("a", encoding="utf-8") as fh:
+        fh.write("module-stem-min: 100\n")
+    p = tool("docs_graph.py", "modules", "--no-candidates", cwd=root)
+    out = p.stdout.splitlines()
+    check("modules: floor drops a small stem group (pkg/other*, 6 chars), keeps one over it; SKILL.md gets no stem module",
+          module_stem_min(root / "docs") == 100 and not any(ln.startswith("module pkg/other*") for ln in out)
+          and any(ln.startswith("module pkg/route*") for ln in out) and not any(ln.startswith("module pkg/SKILL*") for ln in out), p.stdout + p.stderr)
+    drift = tool("docs_drift.py", "--only", "module-size", cwd=root).stdout
+    check("module-size: a stem doc under the floor -> fold it into the README", f"{r}/other.md: stem group `pkg/other*` 6 chars < module-stem-min 100" in drift, drift)
+
 
 def main() -> int:
     global VERBOSE

@@ -14,9 +14,10 @@ index/INDEX.md is generated only here: one line per entry `<slug> [type] -- desc
 `bound`: JSON {entries, bytes, max_entries, max_bytes, over}; read-only.
 `migrate plan`: platform memory not yet migrated: unique entries under every <config>/projects/*/memory/*.md (MEMORY.md excluded; mirrored config dirs deduped by content hash), each {hash, sources, project, root
   (cwd of the project's transcripts), name, type, description, proposed {home, type}} + counts; proposal: Claude `project` -> that project's docs/.agent/memory/, else store, a tool-ish description -> type tool. Read-only.
-`migrate apply FILE`: FILE = the classification the manager saw, JSON {hash: {home: store|project|skip, type (store), slug?, one_line?, root?}}; every pending hash must be classified, else refused, nothing written.
-  store -> entries/<slug> (import form), one sync; project -> <root>/docs/.agent/memory/M<n>.md (one_line, status live; project-docs `memory` kind); skip -> ledger only.
-  Ledger <store>/migrated.json: a rerun skips what it lists (no-op). Sources are never touched. Failure -> this run's files removed, rc 1. Verify: re-lists, rc 1 if anything stays pending.
+`migrate apply FILE`: FILE = the classification the manager saw, JSON {hash: {home: store|project|skip|defer, type (store), slug?, one_line?, root?}}; every pending hash must be classified, else refused, nothing written.
+  store -> entries/<slug> (import form), one sync; project -> <root>/docs/.agent/memory/M<n>.md (one_line, status live; project-docs `memory` kind); skip -> ledger only;
+  defer -> nothing (stays pending, `migrate plan` keeps listing it): a file may decide some hashes now and apply the rest.
+  Ledger <store>/migrated.json: a rerun skips what it lists (no-op). Sources are never touched. Failure -> this run's files removed, rc 1. Verify: re-lists, rc 1 if anything but the deferred stays pending.
 Reads: <state>/personal/entries/*.md, <config>/projects/*/memory/*.md + *.jsonl (migrate), <state>/setup.json (codex rule set), every Codex home's AGENTS.md + AGENTS.override.md, <state>/rules
 Default: mutating
 """
@@ -185,7 +186,7 @@ def do_import(src, typ, slug=None):
 
 
 # ---- migration of platform memory (Claude Code auto-memory) into its homes: the store or a project's docs/.agent/memory/
-HOMES = ("store", "project", "skip")  # skip = the PM judged it not worth keeping (duplicate in other words, stale, secret)
+HOMES = ("store", "project", "skip", "defer")  # skip = the PM judged it not worth keeping (duplicate in other words, stale, secret); defer = not decided yet, stays pending (req:108)
 TOOL_WORDS = re.compile(r"\b(tool|cli|hook|harness|shell|powershell|pwsh|bash|wsl|git|npm|uv|python|node|windows|codex|antigravity|agy|sandbox|junction|symlink|path)\b", re.I)  # a proposal only; the PM decides
 ONE_LINE_MAX_WORDS = 15  # project-docs _project.ONE_LINE_MAX_WORDS: docs_frontmatter refuses longer
 
@@ -281,7 +282,7 @@ def migrate_apply(cls_file, home=None):
         return {"error": f"no store at {store()}: run setup (apply --choice import) first"}, 1
     todo = migrate_plan(home)["entries"]
     if not todo:
-        return {"written": [], "skipped": 0, "verify": {"pending": 0}}, 0
+        return {"written": [], "skipped": 0, "deferred": 0, "verify": {"pending": 0}}, 0
     problems, slugs, plans = [], set(), []
     for e in todo:
         c = cls.get(e["hash"]) if isinstance(cls, dict) else None
@@ -304,7 +305,7 @@ def migrate_apply(cls_file, home=None):
             elif not one or len(one.split()) > ONE_LINE_MAX_WORDS or "\n" in one:
                 problems.append(f"{where}: one_line empty or over {ONE_LINE_MAX_WORDS} words: give `one_line`")
             plans.append((e, c, root))
-        else:
+        elif c["home"] == "skip":
             plans.append((e, c, None))
     if problems:
         return {"error": "classification refused, nothing written", "problems": problems}, 1
@@ -347,9 +348,11 @@ def migrate_apply(cls_file, home=None):
             json.dump(led, f, indent=1, sort_keys=True)
             f.write("\n")
         return {"error": f"apply failed, this run's files removed: {ex}"}, 1
+    deferred = {e["hash"] for e in todo if isinstance(cls, dict) and (cls.get(e["hash"]) or {}).get("home") == "defer"}
     left = migrate_plan(home)["counts"]["pending"]
     mdirs = sorted({os.path.dirname(p) for p in written if not p.startswith(entries_dir())})
-    return {"written": written, "skipped": sum(c["home"] == "skip" for _, c, _ in plans), "readme_dirs": mdirs, "sync": out, "verify": {"pending": left}}, 1 if left else 0
+    return {"written": written, "skipped": sum(c["home"] == "skip" for _, c, _ in plans), "deferred": len(deferred), "readme_dirs": mdirs, "sync": out,
+            "verify": {"pending": left}}, 1 if left > len(deferred) else 0
 
 
 def selftest():
@@ -510,12 +513,19 @@ def selftest():
         out = run(hm, "migrate", "apply", cf, rc=1)  # `old` unclassified -> refused, nothing written
         ok(out.get("error") == "classification refused, nothing written" and any("/old)" in x for x in out.get("problems", [])), f"missing classification: {out!r:.300}")
         ok(os.listdir(os.path.join(hm, ".agent-pm-kit", "personal", "entries")) == [] and sorted(os.listdir(os.path.join(proj, "docs", ".agent", "memory"))) == ["M3.md"], "refused apply wrote")
-        cls[hs["old"]] = {"home": "skip"}
+        cls[hs["old"]] = {"home": "defer"}  # req:108: decide the rest now, `old` later
         with open(cf, "w", encoding="utf-8") as f:
             json.dump(cls, f)
         out = run(hm, "migrate", "apply", cf)
         m4 = os.path.join(proj, "docs", ".agent", "memory", "M4.md")
-        ok(out.get("skipped") == 1 and out.get("verify") == {"pending": 0} and len(out.get("written", [])) == 3, f"apply: {out!r:.300}")
+        ok(out.get("skipped") == 0 and out.get("deferred") == 1 and out.get("verify") == {"pending": 1} and len(out.get("written", [])) == 3, f"apply: {out!r:.300}")
+        ok(hs["old"] not in json.load(open(os.path.join(hm, ".agent-pm-kit", "personal", "migrated.json"), encoding="utf-8"))
+           and [e["name"] for e in run(hm, "migrate", "plan").get("entries", [])] == ["old"], "deferred hash in the ledger or gone from plan")
+        cls[hs["old"]] = {"home": "skip"}
+        with open(cf, "w", encoding="utf-8") as f:
+            json.dump(cls, f)
+        out = run(hm, "migrate", "apply", cf)
+        ok(out.get("written") == [] and out.get("skipped") == 1 and out.get("verify") == {"pending": 0}, f"apply deferred later: {out!r:.300}")
         ok(index(hm) == HEAD + "role [user] -- manager is a PM\nuv-pin [tool] -- uv run needs --no-project in hooks\n", f"apply index: {index(hm)!r}")
         got = open(m4, encoding="utf-8").read() if os.path.isfile(m4) else ""
         want = f"---\none_line: Gradle build needs JDK 21\nstatus: live\n---\n\n# M4 Gradle build needs JDK 21\n\nUse JDK 21.\n\nSource: Claude Code auto-memory `build`, migrated {datetime.date.today().isoformat()}.\n"

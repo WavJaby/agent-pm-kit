@@ -79,10 +79,11 @@ from _project import (
     INDEX_END,
     CodeFile,
     Module,
-    file_stem,
+    group_stem,
     in_stem_group,
     module_chars,
     module_code,
+    module_stem_min,
     module_of_doc,
     write_doc,
     HEADING_DECOR,
@@ -860,14 +861,15 @@ def candidates(g: Graph) -> list[str]:
 
 # --- modules (layout v3 M0 preview, M1 stubs) ----------------------------------------------------
 
-def module_tree(files: list[CodeFile]) -> dict[Module, tuple[int, int]]:
+def module_tree(files: list[CodeFile], stem_min: int = 0) -> dict[Module, tuple[int, int]]:
     """Proposed modules -> (counted chars, counted files), from the counted files (`_project.module_exclusion` = None).
     Dir modules (README): the root, and every dir holding a counted file directly or two or more child dirs that do; a dir that only passes
     through to one child gets none (I1: a level with one child and nothing to say has no README).
     Stem groups (O1), per dir: each counted file joins the shortest stem among its dir's files that its own stem equals or extends by `_<more>`
     (route.py + route_model.py + route_log.py -> `route*`); a dir with two or more groups gets one module per group, one group = its README alone.
-    `README` is never a stem (the dir's own doc has that name); a dotfile has no stem and counts for the README only. Import clusters (O1) are not
-    proposed: the design names no rule for them."""
+    `README` is never a stem (the dir's own doc has that name); a dotfile or a markdown file (group_stem) has no stem and counts for the README
+    only. A group under `stem_min` counted chars (`module-stem-min`, req:107) gets no module: its dir README covers it. Import clusters (O1) are
+    not proposed: the design names no rule for them."""
     counted = [f for f in files if f.excluded is None]
     direct: dict[str, list[CodeFile]] = defaultdict(list)
     children: dict[str, set[str]] = defaultdict(set)
@@ -883,16 +885,17 @@ def module_tree(files: list[CodeFile]) -> dict[Module, tuple[int, int]]:
         if d == "" or direct.get(d) or len(children.get(d, ())) > 1:
             m = Module(d)
             out[m] = (module_chars(m, counted), sum(1 for f in counted if m.covers(f.rel)))
-        stems = sorted({s for f in direct.get(d, []) if (s := file_stem(posixpath.basename(f.rel))) and s != "README"}, key=len)
+        stems = sorted({s for f in direct.get(d, []) if (s := group_stem(posixpath.basename(f.rel))) and s != "README"}, key=len)
         groups: dict[str, list[CodeFile]] = defaultdict(list)
         for f in direct.get(d, []):
-            s = file_stem(posixpath.basename(f.rel))
+            s = group_stem(posixpath.basename(f.rel))
             owner = next((t for t in stems if s == t or s.startswith(t + "_")), None)
             if owner:
                 groups[owner].append(f)
         if len(groups) > 1:
             for stem, fs in sorted(groups.items()):
-                out[Module(d, stem)] = (sum(f.chars for f in fs), len(fs))
+                if (chars := sum(f.chars for f in fs)) >= stem_min:
+                    out[Module(d, stem)] = (chars, len(fs))
     return out
 
 
@@ -995,7 +998,7 @@ def modules(g: Graph, code: Path, prefixes: list[str], with_candidates: bool = T
     from docs_state import load_state
 
     files = module_code(code, DOCS)
-    full = module_tree(files)
+    full = module_tree(files, module_stem_min(DOCS))
     keep = lambda m: not prefixes or not m.dir and m.stem is None or any(m.dir == p.strip("/") or m.dir.startswith(p.strip("/") + "/") for p in prefixes)  # noqa: E731
     tree = {m: v for m, v in full.items() if keep(m)}
     excluded = defaultdict(int)

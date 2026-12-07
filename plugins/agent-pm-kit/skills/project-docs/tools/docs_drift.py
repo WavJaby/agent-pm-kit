@@ -65,6 +65,7 @@ from _project import (
     file_stem,
     module_chars,
     module_code,
+    module_stem_min,
     module_of_doc,
     doc_kind,
     external_root_entries,
@@ -813,11 +814,16 @@ def _head_files(code: Path) -> set[str] | None:
 def check_module_size(paths: list[Path]) -> list[str]:
     """A module doc longer than its code: doc characters > the characters of the counted files its path maps (`_project.module_chars`: tests,
     vendored and generated excluded). A doc mapping no counted file at all is `module-path`'s, not judged here. Fix: data -> evidence/, one
-    symbol's facts -> hidden note (`@@`), history and rejected options -> archive/, an invariant -> a code comment."""
+    symbol's facts -> hidden note (`@@`), history and rejected options -> archive/, an invariant -> a code comment. A stem doc whose group is under
+    `module-stem-min` (req:107) has no module of its own: reported for folding into the dir README instead."""
     _code_root, files = _code()
+    floor = module_stem_min(DOCS)
     out = []
     for rel, m in _module_docs(paths).items():
         code_chars = module_chars(m, files)
+        if m.stem is not None and code_chars and code_chars < floor:
+            out.append(f"{rel}: stem group `{m.label}` {code_chars:,} chars < module-stem-min {floor:,} -- its dir README covers it; fold the doc in there")
+            continue
         doc_chars = len(_text(DOCS / rel).replace("\r\n", "\n"))
         if code_chars and doc_chars > code_chars:
             out.append(f"{rel}: {doc_chars:,} chars > {code_chars:,} chars of its code `{m.label}` (tests, vendored, generated excluded)")
