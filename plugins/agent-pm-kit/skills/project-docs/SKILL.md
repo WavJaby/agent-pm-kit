@@ -18,13 +18,23 @@ The corpus is split by **how content decays**, not by topic: a fact goes where i
 
 ## Where a fact goes
 
-Boundary tests, in order -- the first that answers decides:
+Ask in order; the first yes decides. The machine check column names the check that catches a misplaced fact.
 
-- Stops being true if one symbol is deleted? -> hidden note.
-- The state of a work item (queued, held, asked, with the manager)? -> a `State:` line under its id'd heading in its plan; the next action is derived (`docs_state.py show`), never written down.
-- A decision or finding still true next month? -> `memory/`.
-- Work not going to happen now? -> an id'd item in its subsystem's plan (`State: queued` accepted, `ask <do it?>` not yet); no topic yet -> `report/` as a short-lived inbox, moved to its topic once known, `archive/report/` once closed.
-- Constrains how any future turn works? -> the project's `CLAUDE.md`.
+| # | Test | Home | Machine check |
+|---|---|---|---|
+| 1 | Anyone changing this code needs it, and it is true as long as the code is (intent, invariant, derivation of a constant) | code comment / docstring | none (review) |
+| 2 | Dies with one symbol: its measurement, trap, reverted attempt | hidden note (`@@` -> `.note`) | STALE / LOST / STRANDED |
+| 3 | Module design or a decision scoped to one module, still true | module doc `reference/<repo path>/` (decision = one line + archive link) | `module-size`, `module-data`, `module-path` |
+| 4 | Spans modules or projects | `memory/` | `memory-scope` |
+| 5 | Raw data, log, study | `evidence/` beside the plan or module that produced it | `data-table`, `uncovered` |
+| 6 | Open work | id'd item with `State:` in `plan/<repo path>/`; no module yet -> `report/` | `plan-closed`, `plan-path` |
+| 7 | Done plan, rejected option, history, superseded design | `archive/` mirror | `archive-mirror` |
+| 8 | Request, dispatch, commit | ledger (tool-written) | `state` / `show` anomalies |
+| -- | Constrains how any turn works | project `CLAUDE.md` (outside the order) | -- |
+
+The conclusion goes up the order (the comment, or the module doc's decision line), the numbers down (note, evidence), linked.
+
+Plan lifecycle: `plan/<repo path>/` exists only while an item there has an open `State:` or none yet. Done: the landing worker updates the module doc (how it works now) and adds its decision line; the plan doc moves to `archive/plan/<repo path>/` with its evidence. Rejected or obsolete: `State: dropped <date> <why>`, then archive. Status is never a file: existence = open, item state = `State:`.
 
 Recall a memory tool injects (claude-mem, platform memory, any session-start summary of past work) is `history`-tier: it has no retraction, so it may hold a claim `docs/` already retired. On a conflict `docs/` wins; a recalled fact worth keeping is written to its home above.
 
@@ -42,7 +52,7 @@ The directory says what a document is *about*, and where it already says what it
 **Retired = under `archive/`**, nothing else: no retired kind, no retired status. `archive/` mirrors the live tree -- a doc's archived path is its live path under `archive/` (`plan/x/s1.md` -> `archive/plan/x/s1.md`, `report/R20.md` -> `archive/report/R20.md`), so archiving and restoring are a prefix added or removed and links inside a moved subtree keep working. An archived doc keeps its kind. `archive/legacy/` holds anything from older layouts, as-is, never re-sorted. Never delete a doc by hand: `rm` leaves inbound links dangling until the Stop drift block catches it. `docs_move.py --archive DOC...` retires private docs and rewrites their inbound links under docs/; CLAUDE.md / AGENTS.md mentions are listed, not rewritten.
 
 - **One topic, one directory, whatever the file count** -- else a later move rewrites every reference.
-- **Evidence lives in the working set that produced it**: `plan/<topic>/evidence/`, `reference/<topic>/evidence/`. No top-level evidence directory.
+- **Evidence lives beside the plan or module that produced it**: `plan/<repo path>/evidence/`, `reference/<repo path>/evidence/`. No top-level evidence directory.
 - **The first level of `docs/.agent/` is fixed** -- `README.md`, the directories in the tree below, and the tool dotfiles (`.index.json`, `.external-roots`, `.public-denylist`), nothing else. A new subject joins the section for how its content decays.
 - **A working set's caveats travel with the working set**, at the head of the file -- never only in `CLAUDE.md`.
 
@@ -86,14 +96,14 @@ A section that other documents cite carries an id in its heading -- `R<n>`, `T<n
 
 ```
 docs/
-├── reference/<topic>/  published reference (public kind, see Visibility)
+├── reference/<repo path>/  published module docs (public kind, see Visibility)
 └── .agent/             private corpus: gitignored, own local git repo
     ├── README.md       generated index of the sections below
     ├── memory/    M<n>.md  durable decisions and traps, one entry per file
     ├── report/    R<n>.md  inbox: a finding with no topic yet; `## R<n>` heading + `State:`
-    ├── plan/<topic>/        a plan, its design and index, + evidence/
+    ├── plan/<repo path>/        open work only, absent when closed: id'd items with State:, + evidence/
     ├── papers/<paper>/      the paper's own source + our reading, + evidence/
-    ├── reference/<topic>/   how a subsystem works, settled, + evidence/ (until published)
+    ├── reference/<repo path>/   one doc per code module (dir: README.md = its whole subtree; stem group: <stem>.md), + evidence/
     ├── archive/             retired: mirrors the live tree (archive/plan/..., archive/report/R<n>.md); legacy/ = older layouts
     ├── hidden-note/         notes tree mirroring the repo -- the notes tool owns it
     └── .ledger.jsonl        machine state: the ledger (requests, dispatch/report rows, commits); tracked, not a document
@@ -188,7 +198,7 @@ The notes-stop hook's drift check runs only in a project that opted in; elsewher
 
    Several PM sessions on one docs tree: the marker may list areas, one `<docs-relative path prefix> <owner>` per line (`plan/ api-pm`, `reference/build.md ui-pm`; `#` comments; longest prefix wins). Empty file = opted in, nothing owned: every finding is this session's. Every checkout of the repo reads this one file. A session's owner name is the first `owner: <name> [<checkout>]` line whose checkout is the one at its cwd (absolute or relative to the project root; none = the project root's checkout), so each PM works in its own checkout or worktree and names it here. A new finding in another owner's area is a warning, never a block; unowned areas and the session's own are reported as findings. No `owner:` line -> every owned area counts as another's.
 
-   `migration: incremental` in the same file: an incremental layout migration is under way (setup `references/handoff-retire.md`, option b); `docs_state.py show` reports the legacy docs left; the first `rec` after none is left removes the line.
+   `migration: incremental` in the same file: an incremental layout migration is under way (setup `references/handoff-retire.md`, option b); `docs_state.py show` reports the legacy docs left; the first `rec` after the flag ends removes the line. `migration-drain: on` in the same file (absent = off) adds one `drain next:` line to `show`: the module an idle slot drains next, the not-migrated module with the most commits in 30 days (`docs_graph.drain_next`); delegation-orchestrator §2 runs it as a low-priority docs-only worker. The flag ends only when no legacy doc is left and `drain next` is none: a stub module keeps it open.
 
 1. Run `docs_drift.py` with no flags for the full list (the hook's notice gives only the count).
 2. Group findings by fix, not by file. `dangling` -> repoint the link, or declare the outside name's root in `docs/.agent/.external-roots`. `docs_links.py` `GONE` / `MOVED` -> repoint to the rename target or successor, or mark the plan `status: superseded` (with `superseded_by`), or move it to `archive/` if the change it planned landed differently. `orphan` -> something in docs, scripts or `CLAUDE.md` names the file, or move it. `uncovered` -> the directory's README names it (`docs_readme.py --write` regenerates a README that carries the index markers). `index-vs-file` -> fix the index row or the file's `status`. `stale-date` -> update the header date. `duplicate-id` -> `docs_renumber.py`. `paper-source` -> `paper.py fetch`, or `no-source:` in the directory README.

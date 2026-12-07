@@ -37,7 +37,7 @@ All input is validated first: any error -> exit 2, nothing written. Then, under 
 are appended in one write, then each changed doc is replaced via temp file + os.replace. Ledger first on purpose: a crash in between leaves an open request, never a citation of an unknown id.
 Output, one line per change: `+ req:<n> <key> "<text>" -> <at> closed | open @<at> | open`, `= <key> null`, `~ <node> State: <old> -> <new>`, `- <node> State: <old>`, `> <node> <sha7> landed | review <branches> | gone`, `x <dispatch id> closed: <reason>`,
 then `open requests: N` and a `!` line per anomaly of the touched nodes.
-Every successful rec also finishes an incremental migration: `migration: incremental` with no legacy doc left -> the line is removed from docs/.agent/.project-docs (the rest byte for byte)
+Every successful rec also finishes an incremental migration: `migration: incremental` with no legacy doc left and no module open (drain next none) -> the line is removed from docs/.agent/.project-docs (the rest byte for byte)
 and `migration incremental done: ...` printed; a rerun finds no line and prints nothing for it.
 
 show [--filter GROUP]... [--plan DOC] [--max-chars N] [--json] [--clean [--messages KEY...]]: the project state, derived from the graph (`State:` lines, request nodes, docs), git and the ledger.
@@ -45,6 +45,7 @@ show [--filter GROUP]... [--plan DOC] [--max-chars N] [--json] [--clean [--messa
   `!` anomaly   contradictions: a landed commit under an open `State:` (queued, held, ask, manager) not rewritten since the landing, a recorded commit git cannot resolve, an implementer report with no commit, a dispatch with no `Nodes:` line or naming an item no doc defines, a cited unknown `req:<n>`, a `State: queued` item in a live doc that is not a live plan (no group would list it)
   migration     `migration: incremental` in docs/.agent/.project-docs (L11): one line, the count of legacy docs left (`docs_drift.legacy_docs`, derived, never stored);
                 `--filter migration` adds a line per doc with its reason. None left -> one line saying so; the next `rec` removes the `migration:` line. Not with `--plan`.
+                `migration-drain: on` (req:111) with `migration: incremental` adds `drain next: <module> (<n> legacy doc(s), <c> commits 30 d)`: the module an idle slot drains next (docs_graph.drain_next); `none` when every module is migrated. Any other value is an anomaly.
   running       dispatch rows with no report row yet (a cancel or `rec close` is one): `<item> <role> <id> <task> [model]`
   routing       one line: this project's open routing attempts (<state>/routing/log.jsonl dispatch rows of the cwd's main repo root with no outcome; route_log.open_attempts), their task names, and the
                 `route.py record` call that closes one. Not with `--plan`.
@@ -82,8 +83,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from _project import (INCREMENTAL, LEDGER, MSG_KEY, OPT_IN, PRIVATE, REQ_ID, STATE_LINE, clear_migration, code_root, dispatch_nodes, git, init_private_repo, is_archived,
-                      ledger_lock, migration_mode, misplaced_private, read_doc, read_ledger, state_problem, write_doc)
-from docs_graph import (UNKNOWN_REQUEST, Graph, _sections, build, close_by_landing, default_branch, git_refs, git_state, landed_at, lookup, short, state_line_no,
+                      drain_mode, ledger_lock, migration_mode, misplaced_private, read_doc, read_ledger, state_problem, write_doc)
+from docs_graph import (UNKNOWN_REQUEST, DRAIN_DAYS, Graph, _sections, build, close_by_landing, default_branch, drain_next, git_refs, git_state, landed_at, lookup, short, state_line_no,
                         state_written_at)
 from docs_links import DOCS, ROOT
 from git_hooks import GateError, corpus_ignored, ignore_corpus, install as install_gate, plan as gate_plan
@@ -686,7 +687,7 @@ def _flat(names: list[str], groups: dict[str, list[str]], hidden: dict[str, int]
 
 
 def migration_state(state: tuple | None = None) -> tuple[str | None, dict[str, str], bool]:
-    """(mode, legacy docs -> reason, done) of an incremental migration (L11); read-only. done = `incremental` with no legacy doc left: `rec` removes the line
+    """(mode, legacy docs -> reason, done) of an incremental migration (L11); read-only. done = `incremental` with no legacy doc left and no module open (drain_next None, S5): `rec` removes the line
     (finish_migration). Any other mode value is returned as written, nothing counted. `state` = load_state's, reused by the plan-closed term (else loaded)."""
     mode = migration_mode(DOCS)
     if mode != INCREMENTAL:
@@ -694,14 +695,17 @@ def migration_state(state: tuple | None = None) -> tuple[str | None, dict[str, s
     from docs_drift import _docs, legacy_docs  # the one definition of "legacy"; deferred like docs_graph's own import of it
 
     legacy = legacy_docs(_docs(), state)
-    return mode, legacy, not legacy
+    if legacy:
+        return mode, legacy, False
+    code = code_root(ROOT, None)
+    return mode, legacy, drain_next((state or load_state(code))[0], code, {}) is None
 
 
 def finish_migration() -> list[str]:
     """`rec`'s migration step: a finished incremental migration -> its `migration:` line removed from .project-docs, one output line; else []."""
     if not migration_state()[2] or not clear_migration(DOCS):
         return []
-    return [f"migration {INCREMENTAL} done: no legacy doc left; removed the `migration:` line from docs/{OPT_IN}"]
+    return [f"migration {INCREMENTAL} done: no legacy doc left and no module open; removed the `migration:` line from docs/{OPT_IN}"]
 
 
 ROUTE_SCRIPTS = Path(__file__).resolve().parents[2] / "delegation-orchestrator" / "scripts"
@@ -730,22 +734,40 @@ def migration_lines(state: tuple[str | None, dict[str, str], bool] | None, cappe
     """The `migration` group: one line when capped (mode + count), + one `migration <doc> <reason>` line per legacy doc under `--filter migration`."""
     mode, legacy, done = state or (None, {}, False)
     if done:
-        return [f"migration {INCREMENTAL} done: no legacy doc left; the next `rec` removes the `migration:` line from docs/{OPT_IN}"]
+        return [f"migration {INCREMENTAL} done: no legacy doc left and no module open; the next `rec` removes the `migration:` line from docs/{OPT_IN}"]
     if mode is None:
         return []
     if mode != INCREMENTAL:
         return [f"migration `{mode}`: not a mode (only `{INCREMENTAL}`) -- fix the `migration:` line of docs/{OPT_IN}"]
+    if not legacy:
+        return [f"migration {INCREMENTAL}: no legacy doc left, modules still to migrate: the flag stays until `drain next` is none (drain line, or a task on each module)"]
     head = (f"migration {INCREMENTAL}: {len(legacy)} legacy doc(s) left; each task migrates the legacy docs it touches (setup handoff-retire.md, Incremental)"
             + (" -- docs_state.py show --filter migration lists them" if capped else ""))
     return [head] if capped else [head, *(f"migration {rel} {why}" for rel, why in legacy.items())]
 
 
+def drain_line(g: Graph, code: Path, migration: tuple[str | None, dict[str, str], bool] | None) -> str | None:
+    """S5 drain (req:111): `migration-drain: on` with `migration: incremental` -> one line, the module to drain next (docs_graph.drain_next); else None.
+    A `migration-drain:` value other than on/off is an anomaly line, as `migration:` is."""
+    value = drain_mode(DOCS)
+    if value not in (None, "on", "off"):
+        return f"migration-drain `{value}`: not a mode (only `on`, `off`) -- fix the `migration-drain:` line of docs/{OPT_IN}"
+    mode, legacy, _done = migration or (None, {}, False)
+    if value != "on" or mode != INCREMENTAL:
+        return None
+    pick = drain_next(g, code, legacy)
+    if pick is None:
+        return "drain next: none -- every module migrated"
+    module, n, commits = pick
+    return f"drain next: {module.label} ({n} legacy doc(s), {commits} commits {DRAIN_DAYS} d)"
+
+
 def view(g: Graph, gs: dict, rows: list[dict], filters: tuple[str, ...] = (), max_chars: int = DEFAULT_MAX_CHARS, plan: str | None = None,
-         migration: tuple[str | None, dict[str, str], bool] | None = None, routing: list[dict] | None = None) -> tuple[dict[str, list[str]], dict[str, int]]:
+         migration: tuple[str | None, dict[str, str], bool] | None = None, routing: list[dict] | None = None, drain: str | None = None) -> tuple[dict[str, list[str]], dict[str, int]]:
     """`derive`, then the groups in `filters` (all when empty; named groups are uncapped) cut from the tail, last group first, until the output fits `max_chars` (0 = no bound).
     A cut line is counted into its group's `(+N: ...)` line, never dropped silently. `migration` = `migration_state()`, `routing` = `routing_state()` (None: no group; `--plan` passes neither)."""
     groups, hidden = derive(g, gs, rows, plan, capped=not filters)
-    groups["migration"] = migration_lines(migration, capped=not filters)
+    groups["migration"] = migration_lines(migration, capped=not filters) + ([drain] if drain else [])
     groups["routing"] = routing_lines(routing)
     names = [n for n in GROUPS if not filters or n in filters]
     groups = {n: groups[n] for n in names}
@@ -760,9 +782,9 @@ def view(g: Graph, gs: dict, rows: list[dict], filters: tuple[str, ...] = (), ma
 
 
 def show(g: Graph, gs: dict, rows: list[dict], filters: tuple[str, ...] = (), max_chars: int = DEFAULT_MAX_CHARS, plan: str | None = None,
-         migration: tuple[str | None, dict[str, str], bool] | None = None, routing: list[dict] | None = None) -> list[str]:
+         migration: tuple[str | None, dict[str, str], bool] | None = None, routing: list[dict] | None = None, drain: str | None = None) -> list[str]:
     """The output lines of `docs_state.py show` (module docstring)."""
-    groups, hidden = view(g, gs, rows, filters, max_chars, plan, migration, routing)
+    groups, hidden = view(g, gs, rows, filters, max_chars, plan, migration, routing, drain)
     return _flat(list(groups), groups, hidden) or ["no open state"]
 
 
@@ -795,7 +817,8 @@ def main() -> int:
     args = parser.parse_args()
     try:
         if args.command == "show":
-            g, gs, rows = load_state(code_root(ROOT, None))
+            code = code_root(ROOT, None)
+            g, gs, rows = load_state(code)
             if args.clean:
                 bad = [k for k in args.messages or [] if not MSG_KEY.fullmatch(k)]
                 if bad:
@@ -809,12 +832,13 @@ def main() -> int:
                 if plan is None or g.nodes[plan]["type"] != "doc":
                     raise RecError(f"--plan {args.plan!r}: not a doc of the graph")
             migration = migration_state((g, gs, rows)) if plan is None else None
+            drain = drain_line(g, code, migration) if plan is None else None
             routing = routing_state() if plan is None else None
             if args.json:
-                groups, hidden = view(g, gs, rows, tuple(args.filter), args.max_chars, plan, migration, routing)
+                groups, hidden = view(g, gs, rows, tuple(args.filter), args.max_chars, plan, migration, routing, drain)
                 print(json.dumps({"groups": groups, "hidden": hidden, "git_runner": gs["runner"]["name"]}, ensure_ascii=False, indent=1))
             else:
-                print("\n".join(show(g, gs, rows, tuple(args.filter), args.max_chars, plan, migration, routing)))
+                print("\n".join(show(g, gs, rows, tuple(args.filter), args.max_chars, plan, migration, routing, drain)))
             return 0
         if args.command == "adopt":
             print(adopt())

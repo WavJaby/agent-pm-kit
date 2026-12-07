@@ -990,6 +990,20 @@ def _landed_candidate(g: Graph, unit: str, cache: dict) -> str:
     return f" ?landed {best[1].sha[:7]} {best[1].date} {best[1].subject} (docs_landed score {best[0]:.1f}; a candidate, judge it)" if best else ""
 
 
+def unit_modules(g: Graph, docs: list[str], full: dict[Module, tuple[int, int]]) -> dict[str, tuple[str, Module | None, set[Module]]]:
+    """The one doc -> module mapping (modules preview, drain pick): unit -> (mapped | mixed | unmapped, module, modules), by module_for of its cited code."""
+    mapped: dict[str, tuple[str, Module | None, set[Module]]] = {}
+    for unit, paths_ in _units(g, docs).items():
+        mods = {m for p in paths_ if (m := module_for(p, full))}
+        if not mods:
+            mapped[unit] = ("unmapped", None, mods)
+        elif len(mods) == 1:
+            mapped[unit] = ("mapped", next(iter(mods)), mods)
+        else:
+            mapped[unit] = ("mixed", common_module(mods, full), mods)
+    return mapped
+
+
 def modules(g: Graph, code: Path, prefixes: list[str], with_candidates: bool = True) -> tuple[list[str], dict[Module, tuple[int, int]]]:
     """The M0 preview, read-only: (lines, proposed tree). Summary first, then one block per kind. `prefixes`: code-root-relative paths the tree
     is cut to (modules at or under one, plus the root); [] = all."""
@@ -1007,16 +1021,7 @@ def modules(g: Graph, code: Path, prefixes: list[str], with_candidates: bool = T
             excluded[f.excluded.split(" ", 1)[0]] += f.chars
 
     live = sorted(n["id"] for n in g.nodes.values() if n["type"] == "doc" and n["id"].startswith(PRIVATE + "/") and not is_archived(n["id"]))
-    units = _units(g, live)
-    mapped: dict[str, tuple[str, Module | None, set[Module]]] = {}  # unit -> (mapped | mixed | unmapped, module, modules)
-    for unit, paths_ in units.items():
-        mods = {m for p in paths_ if (m := module_for(p, full))}
-        if not mods:
-            mapped[unit] = ("unmapped", None, mods)
-        elif len(mods) == 1:
-            mapped[unit] = ("mapped", next(iter(mods)), mods)
-        else:
-            mapped[unit] = ("mixed", common_module(mods, full), mods)
+    mapped = unit_modules(g, live, full)
     in_view = {u: v for u, v in mapped.items() if v[1] is None or keep(v[1])}
 
     state = load_state(code)
@@ -1101,6 +1106,47 @@ def write_stubs(tree: dict[Module, tuple[int, int]], *, write: bool, say=print) 
     if write and made:
         docs_readme.refresh(made, write=True, say=lambda _line: None)
     return len(made)
+
+
+DRAIN_DAYS = 30  # S5 churn window: a commit counts for a module when it touches the module's counted code within these days
+
+
+def _churn(code: Path, counted: set[str], tree: dict[Module, tuple[int, int]]) -> dict[Module, int]:
+    """Commits in DRAIN_DAYS per module; a commit counts once for each module its counted files map to (module_for)."""
+    out: dict[Module, int] = defaultdict(int)
+    log = git(code, "log", "--relative", f"--since={DRAIN_DAYS} days ago", "--format=%x1e", "--name-only") or ""
+    for block in log.split("\x1e")[1:]:
+        for m in {module_for(f, tree) for f in block.splitlines() if f in counted}:
+            if m is not None:
+                out[m] += 1
+    return out
+
+
+def drain_next(g: Graph, code: Path, legacy: dict[str, str]) -> tuple[Module, int, int] | None:
+    """S5 drain pick, read-only: (module, legacy docs mapped to it, commits in DRAIN_DAYS) of the not-yet-migrated module with the most commits (ties: label).
+    Migrated = reference doc present and no longer the write_stubs stub, and no legacy doc maps to it (unit_modules). None = every module migrated."""
+    files = module_code(code, DOCS)
+    full = module_tree(files, module_stem_min(DOCS))
+    counted = {f.rel for f in files if f.excluded is None}
+    live = sorted(n["id"] for n in g.nodes.values() if n["type"] == "doc" and n["id"].startswith(PRIVATE + "/") and not is_archived(n["id"]))
+    by_doc: dict[str, set[Module]] = defaultdict(set)
+    for unit, (_kind, _m, mods) in unit_modules(g, live, full).items():
+        by_doc[g.nodes[unit].get("doc", unit)] |= mods
+    legacy_n: dict[Module, int] = defaultdict(int)
+    for doc in legacy:
+        for m in by_doc.get(doc, ()):
+            legacy_n[m] += 1
+    churn = _churn(code, counted, full)
+    pick: tuple[tuple[int, str], Module] | None = None
+    for m in full:
+        path = DOCS / m.doc
+        stub = not path.is_file() or frontmatter(path.read_text(encoding="utf-8", errors="ignore").replace("\r\n", "\n")).get("one_line") == STUB_ONE_LINE.format(label=m.label)
+        if not stub and not legacy_n[m]:
+            continue
+        key = (-churn[m], m.label)
+        if pick is None or key < pick[0]:
+            pick = (key, m)
+    return None if pick is None else (pick[1], legacy_n[pick[1]], churn[pick[1]])
 
 
 def main() -> int:
