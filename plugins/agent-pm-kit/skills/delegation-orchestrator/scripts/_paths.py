@@ -57,15 +57,22 @@ def write_json(path, obj):
     with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
         json.dump(obj, f, indent=2, ensure_ascii=False)
         f.write("\n")
-    # Windows refuses to replace a file another process holds open (access denied 5 / sharing violation 32), and hooks read these files without a lock:
-    # measured 2026-12-08, 26 of 2000 writes failed against a node reader polling every 20 ms. A read lasts ms -> retry; LOCK_WAIT_S ends a real denial.
+    replace(tmp, path)
+
+
+def replace(tmp, path, *, drop_tmp=True):
+    """os.replace(tmp, path), the one atomic-replace of every Python writer. Windows refuses to replace a file another process holds open (access denied 5 / sharing violation 32),
+    and hooks read these files without a lock: measured 2026-12-08, 26 of 2000 writes failed against a node reader polling every 20 ms. A read lasts ms -> retry; LOCK_WAIT_S ends a real denial.
+    Then raises; tmp is removed unless drop_tmp=False (a rename of a live file, not a temp). Other errors raise at once."""
     end = time.monotonic() + LOCK_WAIT_S
     while True:
         try:
             return os.replace(tmp, path)
         except PermissionError as e:
             if getattr(e, "winerror", None) not in (5, 32) or time.monotonic() >= end:
-                os.unlink(tmp)
+                if drop_tmp:
+                    with contextlib.suppress(OSError):
+                        os.unlink(tmp)
                 raise
         time.sleep(LOCK_POLL_S)
 

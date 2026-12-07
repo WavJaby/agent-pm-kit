@@ -6,7 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { startDetached } from "./detach.mjs";
-import { acquire, release } from "./lockfile.mjs";
+import { acquire, release, writeFileAtomic } from "./lockfile.mjs";
 import { projectRoot } from "./paths.mjs";
 import { toolArgv } from "./run-tool.mjs";
 
@@ -46,9 +46,7 @@ export function deliverNotice(state, root, cwd) {
     if (cur?.checked !== installed || cur.delivered === installed || !cur.pending?.length) return "";
     list = cur.pending;
     cur.delivered = installed;
-    const tmp = `${file}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(rec, null, 2) + "\n");
-    try { fs.renameSync(tmp, file); } catch (e) { fs.rmSync(tmp, { force: true }); throw e; }
+    writeFileAtomic(file, JSON.stringify(rec, null, 2) + "\n");
   } finally {
     release(lock);
   }

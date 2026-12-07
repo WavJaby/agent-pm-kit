@@ -352,6 +352,60 @@ class Cli(unittest.TestCase):
         self.assertEqual(_paths.read_json(path), {"v": 2})
         self.assertEqual(glob.glob(path + ".*"), [])  # no temp file left
 
+    def refused_replace(self, fail_times, winerror=32):
+        """_paths.os.replace that raises a refusal (Windows winerror 5 / 32) fail_times times, then works; fake clock advanced by the retry sleep -> returns (calls list, restore)."""
+        calls, clock, real = [], [0.0], (_paths.os.replace, _paths.time.sleep, _paths.time.monotonic)
+
+        def replace(src, dst):
+            calls.append(src)
+            if len(calls) <= fail_times:
+                e = PermissionError(13, "refused")
+                e.winerror = winerror
+                raise e
+            return real[0](src, dst)
+
+        _paths.os.replace, _paths.time.sleep, _paths.time.monotonic = replace, lambda s: clock.__setitem__(0, clock[0] + s), lambda: clock[0]
+
+        def restore():
+            _paths.os.replace, _paths.time.sleep, _paths.time.monotonic = real
+        self.addCleanup(restore)
+        return calls
+
+    def temp_files(self, path):
+        return glob.glob(path + ".*") + glob.glob(os.path.join(os.path.dirname(path), "." + os.path.basename(path) + ".*"))
+
+    def test_replace_retries_a_refused_replace_then_succeeds(self):
+        path = os.path.join(self.home, "r.json")
+        calls = self.refused_replace(3)
+        _paths.write_json(path, {"v": 1})
+        self.assertEqual((len(calls), _paths.read_json(path)), (4, {"v": 1}))
+        self.assertEqual(self.temp_files(path), [])
+
+    def test_replace_raises_after_the_bound_and_removes_its_temp(self):
+        path = os.path.join(self.home, "r.json")
+        calls = self.refused_replace(10 ** 6, winerror=5)
+        with self.assertRaises(PermissionError):
+            _paths.write_json(path, {"v": 1})
+        # fake clock: each retry sleeps LOCK_POLL_S, the loop ends at the first attempt at or after LOCK_WAIT_S -> 1 + LOCK_WAIT_S / LOCK_POLL_S attempts
+        self.assertEqual(len(calls), 1 + round(_paths.LOCK_WAIT_S / _paths.LOCK_POLL_S))
+        self.assertFalse(os.path.exists(path))
+        self.assertEqual(self.temp_files(path), [])
+
+    def test_replace_keeps_a_renamed_live_file_and_does_not_retry_other_errors(self):
+        src, dst = os.path.join(self.home, "src"), os.path.join(self.home, "dst")
+        open(src, "w").close()
+        calls = self.refused_replace(10 ** 6, winerror=5)
+        _paths.LOCK_WAIT_S, wait = 0.2, _paths.LOCK_WAIT_S
+        self.addCleanup(setattr, _paths, "LOCK_WAIT_S", wait)
+        with self.assertRaises(PermissionError):
+            _paths.replace(src, dst, drop_tmp=False)
+        self.assertTrue(os.path.exists(src))  # drop_tmp=False: the source is a live file, never deleted
+        calls.clear()
+        self.refused_replace(10 ** 6, winerror=None)
+        with self.assertRaises(PermissionError):  # not a sharing refusal: one attempt
+            _paths.replace(src, dst)
+        self.assertFalse(os.path.exists(src))
+
     def test_end_flags_errors_exit_2_and_write_nothing(self):
         acct = self.login_work()
         self.assertEqual(self.cfg("accounts", "work", "--policy", "burn", "--for", "2h").returncode, 0)

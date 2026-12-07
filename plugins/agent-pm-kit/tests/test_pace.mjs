@@ -237,6 +237,24 @@ test("pace hook: with an account in the log, the direct run measures without a s
   assert.match(JSON.parse(r.out).hookSpecificOutput.additionalContext, /\[automatic sticky note · hook:pace · for the PM/);
 }));
 
+// A context_usage timeout (run -> null) is a state of its own: logged like any hook failure, ctx + band stay as the last measure had them, so no "gave no parent line" band and no CHANGE line.
+test("pace: context_usage timing out keeps the previous band, emits no CHANGE, and logs to hook-errors.log", () => withHome(({ home, state, run, write }) => {
+  write(".agent-pm-kit/usage-log.jsonl", "");
+  const script = write("drive.mjs", `import { pace } from ${JSON.stringify(new URL("../hooks/pace.mjs", import.meta.url).href)};
+const p = { session_id: ${JSON.stringify(SID)}, cwd: ${JSON.stringify(home)} };
+const ctx = ${JSON.stringify(CTX.replace("under 50 % (fixture rule)", "over 80 % (fixture rule)"))};
+const tool = (timedOut) => async (name) => (name === "context_usage.py" ? (timedOut ? null : ctx) : "");
+await pace(p, "prompt", tool(false));
+const text = await pace(p, "prompt", tool(true));
+process.stdout.write(text);`);
+  const r = run(script);
+  assert.equal(r.rc, 0, r.err);
+  assert.doesNotMatch(r.out, /gave no parent line|CHANGE/);
+  assert.match(r.out, /band: over 80 % \(fixture rule\)/);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(state, "cache", "pace", `${SID}.json`), "utf8")).band, "over 80 % (fixture rule)");
+  assert.match(fs.readFileSync(path.join(state, "hook-errors.log"), "utf8"), /context_usage\.py timed out/);
+}));
+
 test("pace hook: an unknown mode exits 0 with a stderr note and no output", () => withHome(({ home, run, write }) => {
   write(".agent-pm-kit/usage-log.jsonl", "");
   const r = run(hook("pace.mjs"), ["nope"], { input: { session_id: SID, cwd: home, prompt: "hi" } });

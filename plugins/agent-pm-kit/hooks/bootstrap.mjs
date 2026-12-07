@@ -15,6 +15,7 @@ import { replyLanguage } from "../lib/options.mjs";
 import { docsPaths, projectRoot, stateRoot } from "../lib/paths.mjs";
 import { rulesSha } from "../lib/rules.mjs";
 import { deliverNotice, startCheck } from "../lib/migrations.mjs";
+import { writeFileAtomic } from "../lib/lockfile.mjs";
 import { memoryNotice } from "../lib/memory.mjs";
 import { syncIfStale } from "../lib/personal.mjs";
 import { PM, addContext, readPayload, replyIsRead, role, sticky } from "./sticky.mjs";
@@ -24,9 +25,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 /** Replace file when content differs; temp + rename so a job starting the launcher never reads half a file. */
 function sync(file, bytes) {
   try { if (fs.readFileSync(file).equals(bytes)) return; } catch { }
-  const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, bytes);
-  try { fs.renameSync(tmp, file); } catch (e) { fs.rmSync(tmp, { force: true }); throw e; }
+  writeFileAtomic(file, bytes);
 }
 
 const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch { return {}; } };

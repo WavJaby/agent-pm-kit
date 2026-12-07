@@ -162,7 +162,7 @@ def run_due(names, log, state_path, now):
     state = load_state(state_path)
     for p in names:
         state[p] = int(now)
-    save_state(state_path, state)  # stamp before running: a run the task kills still counts as an attempt
+    _paths.write_json(state_path, state)  # stamp before running: a run the task kills still counts as an attempt
     results = {}
     threads = [threading.Thread(target=run_one, args=(p, log, results)) for p in names]
     for t in threads:
@@ -179,13 +179,6 @@ def load_state(path):
         return {k: v for k, v in s.items() if k in PLATFORMS and isinstance(v, (int, float))}
     except (OSError, ValueError, AttributeError):
         return {}
-
-
-def save_state(path, state):
-    tmp = path + ".tmp"
-    with open(tmp, "w") as f:
-        json.dump(state, f)
-    os.replace(tmp, path)
 
 
 def end_window_overrides(accounts, log, now):

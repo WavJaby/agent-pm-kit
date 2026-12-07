@@ -18,6 +18,7 @@ WHILE_PENDING = "the tools read and write the ledger at its new path: they see n
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "skills" / "project-docs" / "tools"))
 from _project import LEDGER, PRIVATE  # noqa: E402  the new home: the one definition the tools read
+import _paths  # noqa: E402  _project put its directory on sys.path; the one atomic replace
 
 OLD_LEDGER = f"{PRIVATE}/data/ledger.jsonl"  # the retired home, frozen here
 OLD_LOCK = f"{PRIVATE}/data/.ledger.lock"  # the retired lock: content-free, docs_state.py recreates the new one on demand
@@ -138,11 +139,11 @@ def apply(root):
         if new_bytes is not None:
             tmp = new.with_name(f"{new.name}.merge.tmp")
             tmp.write_bytes(ledger)
-            os.replace(tmp, new)
+            _paths.replace(tmp, new)
             moved = True
             old.unlink()
         elif ledger is not None:
-            os.replace(old, new)  # same directory tree: a rename, the bytes stay
+            _paths.replace(old, new, drop_tmp=False)  # same directory tree: a rename, the bytes stay
             moved = True
         if lock_bytes is not None:
             lock.unlink()
@@ -161,7 +162,7 @@ def apply(root):
             old.write_bytes(old_bytes)
             new.write_bytes(new_bytes)
         elif moved and new.is_file():
-            os.replace(new, old)
+            _paths.replace(new, old, drop_tmp=False)
         if lock_bytes is not None and not lock.exists():
             lock.write_bytes(lock_bytes)
         if ign_bytes is not None:

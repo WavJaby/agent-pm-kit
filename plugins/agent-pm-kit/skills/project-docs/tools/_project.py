@@ -1112,7 +1112,7 @@ def write_doc(path: Path, text: str, newline: str = "\n") -> None:
     try:
         text = text.replace("\r\n", "\n")  # a caller's stray CRLF must not become \r\r\n
         tmp.write_bytes((text.replace("\n", newline) if newline != "\n" else text).encode("utf-8"))
-        os.replace(tmp, path)
+        _paths.replace(tmp, path)
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise

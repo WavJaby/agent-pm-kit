@@ -9,6 +9,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { acquire, release, writeFileAtomic } from "./lockfile.mjs";
 import { claudeDir } from "./paths.mjs";
 
 const ESC = "\u001b";
@@ -266,15 +267,9 @@ export function render({ raw = "", dir, now, fallbackCwd = process.cwd(), ancest
 }
 
 function writeUsage(file, usage) {
-  const tmp = `${file}.${process.pid}.tmp`;
   try {
-    fs.writeFileSync(tmp, JSON.stringify(usage));
-    fs.renameSync(tmp, file);
-  } catch {
-    try {
-      fs.rmSync(tmp, { force: true });
-    } catch {}
-  }
+    writeFileAtomic(file, JSON.stringify(usage));
+  } catch {}
 }
 
 function main() {
@@ -283,9 +278,19 @@ function main() {
     raw = fs.readFileSync(0, "utf8");
   } catch {}
   const dir = claudeDir();
-  const { out, usage } = render({ raw, dir, now: Math.floor(Date.now() / 1000), ancestors: parentArgs });
-  if (usage) writeUsage(path.join(dir, "usage-now.json"), usage);
-  process.stdout.write(out);
+  // usage-now.json has a second writer, usage_refresh.py (a whole-file replace per poll): render reads the file to merge and writeUsage replaces it, so both run under its lock (_paths.locked, same <file>.lock).
+  // Held by the poller (ms: one replace) -> this refresh is rendered without a write; the next refresh writes again.
+  const file = path.join(dir, "usage-now.json");
+  const lock = `${file}.lock`;
+  let held = false;
+  try { held = acquire(lock); } catch {}
+  try {
+    const { out, usage } = render({ raw, dir, now: Math.floor(Date.now() / 1000), ancestors: parentArgs });
+    if (usage && held) writeUsage(file, usage);
+    process.stdout.write(out);
+  } finally {
+    if (held) release(lock);
+  }
 }
 
 if (process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url))) main();
