@@ -15,7 +15,6 @@ Routing (SKILL §3.1; per group the §2.1 target applies: each weekly window at 
 2. Model: the link's model id as named (`claude-opus-5-5` inside Antigravity draws on `Claude and GPT models`). Gemini cells have no own outcomes for this plugin's tasks until they accrue; the benchmark prior is all route.py has for them. The dispatch hook logs each Antigravity dispatch with a `Kind:` line (harness `antigravity`, effort = `thought_level`, budget = the model's group; a Claude model as its family key, e.g. `opus high antigravity @Claude_and_GPT_models`); `route.py record` closes it like a Claude dispatch. Not `gemini-4-carbon`: unpriced in `T3_PRICE` (price changed 2026-12-01), so its spend cannot be costed.
 3. Effort -> `thought_level` of the same name; above the model's highest value -> its highest (`claude-*` and `gemini-4-carbon`: `high`; `gemini-4-neon`, `gemini-4-hydrogen`: `xhigh`).
 4. Task fit: mechanical, research, review and bounded slices first; a product-code slice with an open unknown stays on a Claude account or waits (shipped `route.forbid` rule `antigravity-unknown`). Reported field failure modes (google-antigravity forum topic 176775): edits outside the assigned scope, partial work reported done. §5 checks of the diff and the gates apply in full.
-5. Trial guard (account risk the manager accepted 2026-11-25): the first 5 Antigravity dispatches (route log, harness `antigravity`) are read-only roles (researcher, reviewer), each report re-checked by the PM before use; with the manager present, never an unattended run.
 
 Not for workers: the `gemini-pro-orchestrator*` models (a worker starts no subagents, `rules/worker.md`); a custom agent (`agy --agent`, `.agents/agents/*`, plugin agents and their subagents: billed at a higher custom-agent rate, maintainer comment on google-antigravity/antigravity-cli issue 1890; T3 runs the default agent), so never commit `.agents/agents/` into a worker's checkout.
 
@@ -35,7 +34,7 @@ One Antigravity login per T3 instance: `providerInstanceId` `antigravity`. It is
 A NEW `delegate_task` with the same `target`, whose brief names the state note. Cannot: `context_usage.py` reads Claude transcripts only, so the PM sees no context size for an Antigravity worker; the pasted cap and wrap-up percent are its only bound.
 
 ## Classify a failed worker
-By its T3 thread status (`t3_thread_list` / `t3_thread_read`), as in `references/t3.md`. A group at its limit: no new worker on that group's models until its reset (`quota_status.py --platform antigravity`). An error that Antigravity access is disabled, any terms-of-service notice, or an HTTP 403: the worker is gone, stop at the first one; start no Antigravity worker until the manager has resolved it, and tell the manager (*Notify the manager*).
+By its T3 thread status (`t3_thread_list` / `t3_thread_read`), as in `references/t3.md`. A group at its limit: no new worker on that group's models until its reset (`quota_status.py --platform antigravity`). An error that Antigravity access is disabled: the worker is gone; start no Antigravity worker until the manager has resolved it, and tell the manager (*Notify the manager*).
 
 ## Wait for a background job
 PM-side: `references/t3.md`. A worker's own jobs follow the pasted `rules/worker.md`.
