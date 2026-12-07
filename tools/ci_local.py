@@ -1,13 +1,16 @@
 #!/usr/bin/env python
 """Runs this repo's whole CI locally in one foreground command and prints only verdict lines.
 
+Steps run in parallel (-j, default cpu count); per-step wall times -> <logdir>/times.txt, total in the verdict line.
+
 Single source of steps = `.github/workflows/ci.yml`, no second list: every `run:` of jobs `test` and `version`, workflow + job `env` applied, each through bash from the repo root (Git Bash on Windows, never WSL's bash.exe). Job `validate` runs only when `claude` is on PATH (its `npm install -g` setup step is skipped, claude is already installed), else one `skipped: validate (no claude)` line. `uses:` steps and `matrix`/`runs-on` are ignored: the local interpreter and OS are the one matrix cell.
 Each step's combined output goes to `.tmp/<task>/ci/<nn>.log` (numbers = position among all steps, stable under --only; old logs cleared first). stdout: one `FAIL <nn> <cmd head> -> <log>` per failing step, then `ci: <pass>/<total> pass`; exit 1 on any failure.
 The YAML subset ci.yml uses is parsed by hand (stdlib only): a `run:` that is a block scalar, empty, unclosed-quoted or holds `${{ }}` is an error (exit 2), never a silent skip.
 Reads: .github/workflows/ci.yml
 Default: mutating (writes only <repo>/.tmp/<task>/ci/*.log and adds /.tmp/ to the git exclude when missing)
 """
-import argparse, contextlib, io, os, re, shutil, subprocess, sys, tempfile
+import argparse, contextlib, io, os, re, shutil, subprocess, sys, tempfile, time
+from concurrent.futures import ThreadPoolExecutor
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 WORKFLOW = os.path.join(ROOT, ".github", "workflows", "ci.yml")
@@ -148,7 +151,7 @@ def ensure_exclude(root):
             f.write(("" if old.endswith("\n") or not old else "\n") + "/.tmp/\n")
 
 
-def run_steps(steps, notes, root, task, only=None):
+def run_steps(steps, notes, root, task, only=None, jobs=1):
     """Run the plan; print verdict lines; -> exit code."""
     bash = bash_exe()
     if not bash:
@@ -159,23 +162,39 @@ def run_steps(steps, notes, root, task, only=None):
     for f in os.listdir(logdir):
         if f.endswith(".log"):
             os.remove(os.path.join(logdir, f))
-    ok = total = 0
-    for nn, _job, cmd, env in steps:
-        if only and only not in cmd:
-            continue
-        total += 1
+    chosen = [st for st in steps if not only or only in st[2]]
+
+    def one(st):
+        nn, _job, cmd, env = st
         log = os.path.join(logdir, f"{nn:02d}.log")
+        t0 = time.monotonic()
         with open(log, "wb") as f:
             rc = subprocess.run([bash, "-c", cmd], cwd=root, env={**os.environ, **env}, stdin=subprocess.DEVNULL,
                                 stdout=f, stderr=subprocess.STDOUT).returncode
+        return rc, time.monotonic() - t0
+
+    t_all = time.monotonic()
+    with ThreadPoolExecutor(max_workers=max(1, jobs)) as ex:
+        res = list(ex.map(one, chosen))  # steps are independent (temp HOMEs, own logs); results kept in step order
+    wall = time.monotonic() - t_all
+    with open(os.path.join(logdir, "times.txt"), "w", encoding="utf-8") as f:
+        for st, (rc, dt) in zip(chosen, res):
+            f.write(f"{st[0]:02d} {dt:7.1f}s rc={rc} {st[2][:100]}\n")
+    ok = 0
+    for st, (rc, _) in zip(chosen, res):
         if rc:
-            print(f"FAIL {nn:02d} {cmd[:70]} -> {os.path.relpath(log, root)}")
+            print(f"FAIL {st[0]:02d} {st[2][:70]} -> {os.path.relpath(os.path.join(logdir, f'{st[0]:02d}.log'), root)}")
         else:
             ok += 1
     for n in notes:
         print(n)
-    print(f"ci: {ok}/{total} pass")
-    return 0 if ok == total else 1
+    print(f"ci: {ok}/{len(chosen)} pass in {fmt_dur(wall)}")
+    return 0 if ok == len(chosen) else 1
+
+
+def fmt_dur(sec):
+    m, s = divmod(int(round(sec)), 60)
+    return f"{m}m{s:02d}s" if m else f"{s}s"
 
 
 FIXTURE = """\
@@ -234,15 +253,15 @@ def selftest():
     with tempfile.TemporaryDirectory() as t:
         steps, notes = plan(FIXTURE, have_claude=False)
         with contextlib.redirect_stdout(io.StringIO()) as out:
-            rc = run_steps(steps, notes, t, "st")
-        assert rc == 1 and "FAIL 04 exit 3" in out.getvalue() and "ci: 3/4 pass" in out.getvalue(), out.getvalue()  # step 4 (`exit 3`) fails, the rest pass
-        logs = sorted(os.listdir(os.path.join(t, ".tmp", "st", "ci")))
+            rc = run_steps(steps, notes, t, "st", jobs=3)
+        assert rc == 1 and "FAIL 04 exit 3" in out.getvalue() and "ci: 3/4 pass in" in out.getvalue(), out.getvalue()  # step 4 (`exit 3`) fails, the rest pass
+        logs = sorted(x for x in os.listdir(os.path.join(t, ".tmp", "st", "ci")) if x.endswith(".log"))
         assert logs == ["01.log", "02.log", "03.log", "04.log"], logs
         assert "hi there" in open(os.path.join(t, ".tmp", "st", "ci", "01.log")).read()
         with contextlib.redirect_stdout(io.StringIO()):
             rc = run_steps(steps, notes, t, "st", only="JOBVAR")
         assert rc == 0  # filter keeps numbering, only matching steps run
-        assert os.listdir(os.path.join(t, ".tmp", "st", "ci")) == ["03.log"]
+        assert sorted(os.listdir(os.path.join(t, ".tmp", "st", "ci"))) == ["03.log", "times.txt"]
     assert plan(open(WORKFLOW, encoding="utf-8").read(), have_claude=False)[0], "real ci.yml yields no steps"
     print("selftest: ok")
     return 0
@@ -252,6 +271,7 @@ def main():
     ap = argparse.ArgumentParser(description="Run the repo's CI steps (from .github/workflows/ci.yml) locally; verdict lines only.")
     ap.add_argument("--task", default="ci", help="scratch name: logs go to .tmp/<task>/ci/ (default ci)")
     ap.add_argument("--only", metavar="SUBSTR", help="run only steps whose command contains SUBSTR")
+    ap.add_argument("-j", "--jobs", type=int, default=os.cpu_count() or 1, help="steps run in parallel (default cpu count); per-step times go to <logdir>/times.txt")
     ap.add_argument("--list", action="store_true", help="print the steps (`<nn> <cmd>`) and exit")
     ap.add_argument("--selftest", action="store_true", help="parser + runner on a fixture workflow, temp dir only")
     a = ap.parse_args()
@@ -269,7 +289,7 @@ def main():
             print(n)
         return 0
     ensure_exclude(ROOT)
-    return run_steps(steps, notes, ROOT, a.task, a.only)
+    return run_steps(steps, notes, ROOT, a.task, a.only, a.jobs)
 
 
 if __name__ == "__main__":
