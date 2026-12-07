@@ -180,6 +180,38 @@ class Parity(unittest.TestCase):
         self.assertEqual(node, [(m.group(1) if (m := _project.MIGRATION_LINE.match(s)) else None) for s in samples])
         self.assertEqual(node, ["incremental", "incremental", "Incremental", None, None, None, None, None, None])
 
+    def test_layer_gates_equal(self):
+        # dispatch-only I1: hooks (lib/paths.mjs stateOn, layoutOn, LAYOUT_LINE) and tools (_project.state_on, layout_on, LAYOUT_LINE) read one marker + one key.
+        # Rows (marker text or None = no marker, [state_on, layout_on]); a bare docs/.agent is off for both; own_roots implies [""] only where layout is off.
+        rows = [(None, [False, False]), ("", [True, True]), ("layout: off\n", [True, False]), ("Layout: OFF # dispatch-only\r\n", [True, False]),
+                ("# layout: off\n", [True, True]), ("layout: on\n", [True, True]), ("layout:off\nowner: pm-a\n", [True, False]), ("layouts: off\n", [True, True])]
+        url = "file:///" + os.path.join(ROOT, "lib", "paths.mjs").replace("\\", "/").lstrip("/")
+        sys.path.insert(0, PROJECT_DOCS_TOOLS)
+        import _project
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as d:
+            roots = []
+            for i, (marker, _) in enumerate(rows):
+                priv = os.path.join(d, f"p{i}", "docs", ".agent")
+                os.makedirs(priv)
+                if marker is not None:
+                    with open(os.path.join(priv, ".project-docs"), "w", encoding="utf-8", newline="") as f:
+                        f.write(marker)
+                roots.append(os.path.join(d, f"p{i}"))
+            node = run([shutil.which("node"), "--input-type=module", "-e",
+                        f"import {{ stateOn, layoutOn }} from {json.dumps(url)}; console.log(JSON.stringify({json.dumps(roots)}.map((r) => [stateOn(r), layoutOn(r)])))"], ROOT)
+            py = [[_project.state_on(Path(r) / "docs"), _project.layout_on(Path(r) / "docs")] for r in roots]
+            own = [_project.own_roots(Path(r) / "docs") for r in roots]
+        want = [w for _, w in rows]
+        self.assertEqual(node, want)
+        self.assertEqual(py, want)
+        self.assertEqual(own, [[""] if s and not l else [] for s, l in want])
+        samples = ["layout: off", "layout:off", "Layout: Off", "layout:", "layout: a b", " layout: off", "layouts: off", ""]
+        js = run([shutil.which("node"), "--input-type=module", "-e",
+                  f"import {{ LAYOUT_LINE }} from {json.dumps(url)}; console.log(JSON.stringify({json.dumps(samples)}.map((s) => LAYOUT_LINE.exec(s)?.[1] ?? null)))"], ROOT)
+        self.assertEqual(js, [(m.group(1) if (m := _project.LAYOUT_LINE.match(s)) else None) for s in samples])
+        self.assertEqual(js, ["off", "off", "Off", None, None, None, None, None])
+
     def test_brief_nodes_equal(self):
         # hooks (dispatch-log.mjs parseBrief) and tools (_project.brief_nodes) read the brief's `Nodes:` line by one rule: same list on every sample
         samples = ["Role: implementer\nTask: x\nNodes: G3c D5 Q8\n\nbody", "Nodes:G3c", "Nodes:\tG3c \t D5  ", "Nodes: G3c\r\nbody", "Nodes:", "Nodes: A\nNodes: B",

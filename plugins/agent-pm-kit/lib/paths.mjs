@@ -88,6 +88,21 @@ export const KEYED_LINE = /^[A-Za-z][\w-]*:/;
 export const MIGRATION_LINE = /^migration:\s*(\S+)$/i; // = _project.MIGRATION_LINE (test_parity.py); `incremental` = L11 incremental docs migration
 export const optInLines = (text) => text.split(/\r?\n/).map((l) => l.replace(/#.*/, "").trim()).filter(Boolean);
 
+export const LAYOUT_LINE = /^layout:\s*(\S+)$/i; // = _project.LAYOUT_LINE (test_parity.py); `off` = dispatch-only, absent = on
+
+/** PM state store on (ledger, requests, Stop gate): the .project-docs marker exists (= _project.state_on). The one state gate; a bare docs/.agent dir gates nothing. */
+export function stateOn(root) {
+  try { return statSync(docsPaths(root).optIn).isFile(); } catch { return false; }
+}
+
+/** Docs layout on (corpus, drift, hidden notes): stateOn and no `layout: off` line (= _project.layout_on). */
+export function layoutOn(root) {
+  if (!stateOn(root)) return false;
+  let text;
+  try { text = readFileSync(docsPaths(root).optIn, "utf8"); } catch { return false; }
+  return !optInLines(text).some((l) => LAYOUT_LINE.exec(l)?.[1].toLowerCase() === "off");
+}
+
 /** Value of the `migration:` line of the project's .project-docs, lower-cased (= _project.migration_mode); null = none or no file. */
 export function migrationMode(root) {
   let text;

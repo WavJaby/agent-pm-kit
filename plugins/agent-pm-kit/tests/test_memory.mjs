@@ -44,7 +44,7 @@ test("bootstrap: memory notice once per docs/.agent project; off + empty store -
     assert.equal(r.rc, 0);
     return r.out ? JSON.parse(r.out).hookSpecificOutput.additionalContext : "";
   };
-  const proj = (n) => { const p = path.join(home, n); fs.mkdirSync(path.join(p, "docs", ".agent"), { recursive: true }); return p; };
+  const proj = (n, marker = "") => { const p = path.join(home, n); fs.mkdirSync(path.join(p, "docs", ".agent"), { recursive: true }); if (marker !== null) fs.writeFileSync(path.join(p, "docs", ".agent", ".project-docs"), marker); return p; };
   const a = proj("a");
   write(`.claude/projects/${projectKey(a)}/memory/MEMORY.md`, "- x\n");
   write(`.claude/projects/${projectKey(a)}/memory/fact.md`, "x\n");
@@ -69,4 +69,26 @@ test("bootstrap: memory notice once per docs/.agent project; off + empty store -
   fs.mkdirSync(path.join(home, "plain"));
   assert.doesNotMatch(ctx(path.join(home, "plain")), /Project facts of/);
   assert.ok(!fs.readFileSync(path.join(state, "memory-notice.json"), "utf8").includes("plain"));
+}));
+
+// S1 (dispatch-only I1, Q2 a): the memory notice follows layoutOn: no marker, or `layout: off`, -> no notice (dispatch-only has no fact home in docs/.agent).
+test("bootstrap: memory notice off for docs/.agent without the marker and for `layout: off`", () => withHome(({ home, state, run, write }) => {
+  const ctx = (cwd) => {
+    const mfile = path.join(state, "migrations.json");
+    const old = fs.existsSync(mfile) ? JSON.parse(fs.readFileSync(mfile, "utf8")) : { projects: {} };
+    const now = currentRecord(cwd);
+    write(`.${NAME}/migrations.json`, { ...now, projects: { ...old.projects, ...now.projects } });
+    const r = run(hook("bootstrap.mjs"), [], { input: startPayload(home, "startup", { cwd }) });
+    assert.equal(r.rc, 0);
+    return r.out ? JSON.parse(r.out).hookSpecificOutput.additionalContext : "";
+  };
+  for (const [n, marker] of [["bare", null], ["off", "layout: off\n"], ["on", ""]]) {
+    const p = path.join(home, n);
+    fs.mkdirSync(path.join(p, "docs", ".agent"), { recursive: true });
+    if (marker !== null) fs.writeFileSync(path.join(p, "docs", ".agent", ".project-docs"), marker);
+    write(`.claude/projects/${projectKey(p)}/memory/MEMORY.md`, "- x\n");
+    const out = ctx(p);
+    if (n === "on") assert.match(out, /Project facts of/); // the probe responds: same fixture, layout on
+    else assert.doesNotMatch(out, /Project facts of/, n);
+  }
 }));

@@ -24,7 +24,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runTool } from "../../../lib/run-tool.mjs"; // uv from tools.json or PATH, the one way node starts a Python tool
 import { PM, WORKER, role, sticky } from "../../../hooks/sticky.mjs"; // PM | Worker: the opt-in offer is the PM's
-import { canonPath, CODE_KEY, DOCS_TABLE, docsPaths, findRoot, indexKey, KEYED_LINE, keyPath, optInLines, projectRoot, SOURCE_SUFFIXES, stateRoot } from "../../../lib/paths.mjs";
+import { canonPath, CODE_KEY, DOCS_TABLE, docsPaths, findRoot, indexKey, KEYED_LINE, keyPath, layoutOn, optInLines, projectRoot, SOURCE_SUFFIXES, stateRoot } from "../../../lib/paths.mjs";
 import { hookError } from "../../../lib/hook-errors.mjs";
 
 // The tools ship beside this hook: the plugin root moves per version, so no home-relative path.
@@ -392,7 +392,7 @@ export function notesStop(ev, { statePrefix = "", mode = "stop" } = {}) {
 //
 // ! do not defer indefinitely. A marker sits in a human-facing doc block (docstring, Javadoc) and is one `--no-verify` from shipping. A session is fine; a month is not.
 function notesCheck(root, ev, ctx) {
-  if (!existsSync(docsPaths(root).notes)) return undefined;
+  if (!layoutOn(root) || !existsSync(docsPaths(root).notes)) return undefined;
 
   // Drift in notes that already exist is the half that loses data, so it still blocks, and it
   // goes first: only one JSON object may reach stdout, and a stranded .note file outranks a
@@ -572,6 +572,7 @@ function offerOptIn(root, ev) {
 
 function driftCheck(root, ev, ctx) {
   if (!existsSync(docsPaths(root).optIn)) return offerOptIn(root, ev); // no docs/ at all included: the offer reaches an empty project
+  if (!layoutOn(root)) return undefined; // dispatch-only: no drift
   const fingerprint = docsFingerprint(root);
   if (!fingerprint) return undefined;
 
@@ -708,7 +709,7 @@ const sigOf = (abs) => { const s = statSync(abs); return `${s.size}:${s.mtimeMs}
 
 function oneLineCheck(root, ctx) {
   const dp = docsPaths(root, ctx.prefix);
-  if (!existsSync(dp.optIn)) return undefined;
+  if (!layoutOn(root)) return undefined;
   let state = {};
   try {
     state = JSON.parse(readFileSync(dp.driftState, "utf8"));
