@@ -305,19 +305,18 @@ function say(message) {
 }
 
 // First outcome or undefined. Importable by other agent adapters.
-// turnKey: guard identity; default is Claude's prompt_id || session_id. statePrefix: basename prefix
-// for hook-owned stamps ("" = Claude names; "codex-" -> .codex-notes-stop-state, .codex-drift-state).
+// statePrefix: basename prefix for hook-owned stamps ("" = Claude names; "codex-" -> .codex-notes-stop-state, .codex-drift-state).
 // mode: "stop" | "prompt". Drift + one_line + opt-in offer are the PM's at "prompt" (UserPromptSubmit context riding the manager's next turn):
 // at Stop they started an extra model turn the UI collapses. A worker gets one prompt (its brief) -> its checks stay at Stop, so it fixes its own
 // links before handing back. Notes stay at Stop for both: they can lose data.
-export function notesStop(ev, { turnKey, statePrefix = "", mode = "stop" } = {}) {
+export function notesStop(ev, { statePrefix = "", mode = "stop" } = {}) {
   const root = projectRoot(ev?.cwd || process.cwd());
   if (!root) return undefined;
   const pm = pmSession(ev);
   if (mode === "prompt" && !pm) return undefined;
   let held, own;
   const ctx = {
-    key: turnKey ?? (ev?.prompt_id || ev?.session_id || ""), prefix: statePrefix, prompt: mode === "prompt", worker: !pm,
+    prefix: statePrefix, prompt: mode === "prompt", worker: !pm,
     held: () => (held ??= heldFiles(root, ev?.session_id)), own: () => (own ??= ownFiles(root, ev?.session_id)),
   };
   if (mode === "prompt") {
@@ -369,7 +368,7 @@ function notesCheck(root, ev, ctx) {
       // unreachable one is worse still -- and blocking the stop is the only channel that
       // carries text back. Once per distinct report, so one you choose not to fix cannot
       // trap the turn in a loop.
-      return blockOnce(root, report, `project-docs: notes need attention.\n\n${report}`, ev, ctx);
+      return blockOnce(root, report, `project-docs: notes need attention.\n\n${report}`, ctx);
     }
   }
 
@@ -562,7 +561,7 @@ function driftCheck(root, ev, ctx) {
   const n = mine.length;
   const text = `project-docs: docs_drift reports ${n} new finding(s) since the last document change.\n\n${report}`;
   if (ctx.prompt) return tell(warned ? `${text}\n\n${warned.message}` : text); // reported once: the baseline above already holds it
-  return blockOnce(root, report, text, ev, ctx);
+  return blockOnce(root, report, text, ctx);
 }
 
 // --- write-time one_line check ---
@@ -738,49 +737,24 @@ export function ownerOf(cwd) {
 // Canonical real path (true case on Windows), the path itself when it does not exist.
 const real = (p) => { try { return canonPath(realpathSync.native(p)); } catch { return canonPath(p); } };
 
-// Blocking the stop is what makes this a "tidy up before you stop" hook rather than a note
-// for next session: the turn does not end, the reason lands in context, and the model fixes
-// it and stops again. The only hazard is looping, so the guard is per *user prompt*, keyed on
-// prompt_id -- within one turn a report blocks once and then lets the turn end, and the next
-// user message raises it again. Keying on the report text alone (the first version of this)
-// meant a problem declined once went silent forever, across sessions, which is the failure
-// this whole mechanism exists to prevent.
-// Rounds are wanted: fixing one report can uncover the next, and each should be raised. What
-// is not wanted is an unbounded chain, so a user message gets at most MAX_BLOCKS of them.
-// Past that the reports keep coming as systemMessage and the turn is allowed to end -- nothing
-// is dropped, because nothing was ever stored in the block itself: unstripped @@ markers stay
-// in the source, stranded .note files stay on disk, and a digest is only re-stamped by an explicit
-// affirmation. The next user message resets the count and raises whatever is still open.
-const MAX_BLOCKS = 3;
-
-function blockOnce(root, key, reason, ev, ctx) {
-  const prompt = ctx.key;
-  // One guard for both halves -- that is what "one block channel" means, and it is why the
-  // count caps at MAX_BLOCKS total rather than MAX_BLOCKS each. `docs/.agent/hidden-note` when the project
-  // has a notes tree, `docs/.agent/` when it only has a corpus.
+// Blocking the stop is what makes this a "tidy up before you stop" hook rather than a note for next session: the turn does not end, the reason lands in context, the model fixes it and stops again.
+// Each finding blocks once, ever (manager rule req:95): a finding may wait on a manager decision that cannot be made at once, so a repeated block only burns turns.
+// Keyed on the report text (sha1), across prompts, stop chains and sessions; a new report = new key = one block. Rounds stay possible: fixing one report can uncover the next.
+// Never blocked again != dropped: the report keeps coming as systemMessage, and nothing lives in the block itself (unstripped @@ markers stay in the source, stranded .note files on disk, a digest is re-stamped only by an explicit affirmation).
+function blockOnce(root, key, reason, ctx) {
+  // One state file for both halves (notes + drift) = one block channel. `docs/.agent/hidden-note` when the project has a notes tree, `docs/.agent/` when it only has a corpus.
   const dp = docsPaths(root);
   const home = existsSync(dp.notes) ? dp.notes : dp.privateDir;
   const stamp = join(home, `.${ctx.prefix}notes-stop-state`);
-  let state = { prompt: "", count: 0, key: "" };
+  let blocked = [];
   try {
-    if (existsSync(stamp)) state = JSON.parse(readFileSync(stamp, "utf8"));
+    if (existsSync(stamp)) blocked = JSON.parse(readFileSync(stamp, "utf8")).blocked ?? [];
   } catch {
     /* unreadable state must not stop the hook from working */
   }
-  if (state.prompt !== prompt) state = { prompt, count: 0, key: "" };
-
-  // stop_hook_active means the turn is already continuing because a stop hook blocked it.
-  // Blocking again from that state is precisely how a hook traps a turn.
-  const quiet = state.key === key || state.count >= MAX_BLOCKS || ev?.stop_hook_active;
-  if (!quiet) state.count += 1;
-  state.key = key;
-  writeFileSync(stamp, JSON.stringify(state));
-
-  if (quiet) {
-    // Not blocking must never mean not reporting.
-    const capped = state.count >= MAX_BLOCKS ? ` (${MAX_BLOCKS} interruptions this message; still open)` : "";
-    return say(`project-docs: ${key.split("\n")[0]}${capped}`);
-  }
+  const id = createHash("sha1").update(key).digest("hex").slice(0, 16);
+  if (blocked.includes(id)) return say(`project-docs: ${key.split(/\r?\n/)[0]} (blocked once already; still open)`);
+  writeFileSync(stamp, JSON.stringify({ blocked: [...blocked, id] }));
   return { kind: "block", reason };
 }
 

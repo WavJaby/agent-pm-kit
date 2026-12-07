@@ -3,16 +3,16 @@
 // session-start (SessionStart startup|resume|clear|compact): injects `docs_state.py show` + `context_usage.py --state` + the PM's transcript path (the argument of `pending`); the project's state is derived, never a file the PM keeps. No adopt row needed: a project without one shows what `show` can derive.
 // pre-compact (PreCompact): guidance text for the compaction summary (thread only; state is re-derived after it).
 // Manager-request gate, projects with a ledger `adopt` row only (otherwise no output, no block):
-// stop (Stop): blocks every Stop while a manager message since the `adopt` point has no ledger `msg` row (sticky.managerMessages minus recorded keys); `stop_hook_active` is ignored on purpose: no escape, a manager interrupt ends a loop (P0b Items 7-9).
-// prompt (UserPromptSubmit): injects the current message's key as additionalContext, found by the same managerMessages the Stop gate uses (sticky.promptMessage), so the PM can record in the same turn. A typed prompt is keyed by its promptId = payload prompt_id, so its hint needs no written record; an unwritten steer / not a manager message -> no hint, Stop blocks once.
+// stop (Stop): blocks once per manager message key since the `adopt` point that has no ledger `msg` row (sticky.managerMessages minus recorded keys), naming the keys not blocked before; a key blocked once never blocks again (req:95: its record may wait on a manager decision, a repeat only burns turns). It stays visible: `pending` / `docs_state.py show --clean --messages` and the prompt hint.
+// prompt (UserPromptSubmit): injects the current message's key as additionalContext, found by the same managerMessages the Stop gate uses (sticky.promptMessage), so the PM can record in the same turn. A typed prompt is keyed by its promptId = payload prompt_id, so its hint needs no written record; an unwritten steer / not a manager message -> no hint, Stop blocks once per key.
 // pending <transcript> (CLI): the unrecorded keys, one per line, for `docs_state.py show --clean --messages <keys>` (the PM's clean-point check, no hook payload). Run from inside the project.
 // Failure policy: any error in a hook mode -> exit 0, logged (lib/hook-errors.mjs): the gate fails open, visibly; a compaction is never blocked.
 // Usage: node project-state.mjs session-start|pre-compact|stop|prompt < hook-payload.json ; node project-state.mjs pending <transcript.jsonl>
-import { existsSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { hookError } from "../lib/hook-errors.mjs";
-import { docsPaths, projectRoot } from "../lib/paths.mjs";
+import { docsPaths, projectRoot, stateRoot } from "../lib/paths.mjs";
 import { runTool } from "../lib/run-tool.mjs";
 import { readLedger } from "./dispatch-log.mjs";
 import { PM, addContext, block, isDirectRun, managerMessages, promptMessage, readPayload, role, sticky } from "./sticky.mjs";
@@ -42,6 +42,21 @@ export function adoption(cwd) {
 export function unrecorded(transcriptPath, rows, since) {
   const recorded = new Set(rows.filter((r) => r.t === "msg").map((r) => r.key));
   return managerMessages(transcriptPath, since).filter((m) => !recorded.has(m.key));
+}
+
+/** Keys the Stop gate has blocked on, ever (one block per key). Per OS user: message keys are session-scoped, so one file serves every project. */
+export const blockedFile = () => join(stateRoot(), "project-state-blocked.json");
+
+/** The missing messages not blocked on before; records them as blocked. Unreadable state -> treated as empty (a repeat block, never a lost one). */
+function firstBlocks(missing) {
+  let seen = [];
+  try { seen = JSON.parse(readFileSync(blockedFile(), "utf8")); } catch { /* absent or unreadable */ }
+  const fresh = missing.filter((m) => !seen.includes(m.key));
+  if (fresh.length) {
+    mkdirSync(dirname(blockedFile()), { recursive: true });
+    writeFileSync(blockedFile(), JSON.stringify([...seen, ...fresh.map((m) => m.key)]));
+  }
+  return fresh;
 }
 
 /** The Stop block reason: the missing keys with the start of each message, and the `rec` input shape. */
@@ -87,12 +102,12 @@ function handle(mode, p) {
   const a = adoption(p.cwd ?? process.cwd());
   if (!a) return;
   if (mode === "stop") {
-    const missing = unrecorded(p.transcript_path, a.rows, a.since);
-    if (missing.length) block(blockReason(missing));
+    const fresh = firstBlocks(unrecorded(p.transcript_path, a.rows, a.since));
+    if (fresh.length) block(blockReason(fresh));
     return;
   }
   const m = promptMessage(p.transcript_path, a.since, p);
-  if (m) addContext("UserPromptSubmit", sticky("project-state", PM, `manager message key ${m.key}: record it with docs_state.py rec in this turn (the Stop gate blocks until every message key is recorded).`));
+  if (m) addContext("UserPromptSubmit", sticky("project-state", PM, `manager message key ${m.key}: record it with docs_state.py rec in this turn (an unrecorded key blocks one Stop).`));
 }
 
 function pending(transcript) {
