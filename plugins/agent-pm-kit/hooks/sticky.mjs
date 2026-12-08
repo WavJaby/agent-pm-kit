@@ -177,6 +177,7 @@ function notManager(o, text, answer) {
 /**
  * Manager messages of a transcript in order, with timestamp >= sinceTs (ISO string; undefined = all): [{key, ts, text, raw, promptId?, steer}]. A message = a typed prompt, a steer, or an answer to the PM's AskUserQuestion options (answerText).
  * key = session (transcript file name, = the hook's session_id) first 8 + the message id first 8: a typed prompt's `promptId` (= the UserPromptSubmit payload `prompt_id`, so the hint keys it before its record is written), an option answer's own record `uuid` (it shares the turn's promptId, one per answer), a steer attachment's `source_uuid` (it shares the running turn's promptId and no `user` record follows it).
+ * Records with `forkedFrom` (history copied into a forked / side-chat session) are not this session's messages. A compaction or resume continues the same session id and file, no `forkedFrom`: its keys are unchanged.
  * text = what the manager wrote (T3 image boilerplate and an unknown T3 header dropped; an option answer as answerText); raw = the record text as written, trimmed (what the UserPromptSubmit `prompt` holds; an option answer has no prompt: = text). A record without an id cannot be keyed or recorded: skipped.
  */
 export function managerMessages(path, sinceTs) {
@@ -188,6 +189,7 @@ export function managerMessages(path, sinceTs) {
       for (const x of o.message.content) if (x?.type === "tool_use" && x.name === ASK_TOOL) asked.set(x.id, x.input?.questions);
       continue;
     }
+    if (o.forkedFrom) continue; // history a side chat / fork copied from its parent (every copied record carries `forkedFrom`, live ones never): the parent's keys already exist under its own session
     const answer = answerText(o, asked);
     const written = answer ?? recordText(o);
     if (notManager(o, written, answer)) continue;
