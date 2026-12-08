@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// SessionStart hook: Worker -> what to load and follow; PM -> nothing of its own (silent when the lines below are empty). SubagentStart of a plugin worker agent (agents/<role>.md): agentNote, the rules that agent's omitted CLAUDE.md would have carried. Worker: "Report to the PM in English" only while rule module `language` is on (lib/modules.mjs). PM: + one line of non-default config values and account policies (lib/config.mjs), + one line of hook errors since the last start (lib/hook-errors.mjs). Worker: + its context caps + the intake command (uv runs this install's docs_graph.py). Never fails the session; an error is logged.
+// SessionStart hook: Worker -> what to load and follow; PM -> nothing of its own (silent when the lines below are empty). SubagentStart of a plugin worker agent (agents/<role>.md): agentNote, the rules that agent's omitted CLAUDE.md would have carried. PM: + one line of non-default config values and account policies (lib/config.mjs), + one line of hook errors since the last start (lib/hook-errors.mjs). Worker: + its context caps + the intake command (uv runs this install's docs_graph.py). Never fails the session; an error is logged.
 import { configLine, effective, FAMILIES, family, forFamily } from "../lib/config.mjs";
 import { hookError, markHookErrorsReported, unreportedHookErrors } from "../lib/hook-errors.mjs";
 import fs from "node:fs";
@@ -13,15 +13,12 @@ import { PM, WORKER, addContext, isDirectRun, readPayload, replyIsRead, role, st
 
 // Worker only: a PM loads each skill by its trigger (rules, skill description), never up front: a forced preload cost ~83 KB per PM session.
 // dispatchOnly = state store on, `layout: off` (isDispatchOnly): no project-docs layout rules, no @@ hidden notes.
-const NOTE = {
-  [WORKER]: {
-    full: "Follow your brief: role, scope, paths and definition of done are there and in the rules section Worker. Load agent-pm-kit:project-docs only before creating, moving or restructuring files under docs/. You do not need delegation-orchestrator.",
-    dispatchOnly:
-      "Follow your brief: role, scope, paths and definition of done are there and in the rules section Worker. You do not need delegation-orchestrator or project-docs: this project is dispatch-only (layout off), so no docs/ layout rules apply. Write no `@@` hidden notes: nothing extracts them here.",
-  },
+// No "report in English" line: rule module `language` carries it and is in context whenever that line would be.
+const WORKER_NOTE = {
+  full: "Follow your brief: role, scope, paths and definition of done are there and in the rules section Worker. Load agent-pm-kit:project-docs only before creating, moving or restructuring files under docs/.",
+  dispatchOnly:
+    "Follow your brief: role, scope, paths and definition of done are there and in the rules section Worker. Do not load project-docs: this project is dispatch-only (layout off), so no docs/ layout rules apply. Write no `@@` hidden notes: nothing extracts them here.",
 };
-const noteOf = (r, dispatch) => NOTE[r][dispatch ? "dispatchOnly" : "full"];
-const ENGLISH = "Report to the PM in English.";
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 // Plugin agent types (agents/<role>.md) start with this; any other subagent loads CLAUDE.md itself and gets nothing here.
 const AGENT_PREFIX = `${NAME}:`;
@@ -58,7 +55,7 @@ function projectLine(cwd) {
 /** SubagentStart note of a pm-kit worker agent (omitClaudeMd, Skill + Agent denied): what replaces CLAUDE.md and the skill listing (project CLAUDE.md files of cwd by path), + caps (payload has no model) + the intake command + the worker rule set. root = plugin root. */
 export function agentNote(cwd, root = ROOT) {
   const dispatch = isDispatchOnly(cwd);
-  const head = "pm-kit worker agent: no CLAUDE.md is loaded and the Skill and Agent tools are off. " + docsRuleLine(root, dispatch) + (moduleOn("language") ? ` ${ENGLISH}` : "");
+  const head = "pm-kit worker agent: no CLAUDE.md is loaded and the Skill and Agent tools are off. " + docsRuleLine(root, dispatch);
   let caps = "";
   try { caps = capLine("", "native"); } catch (e) { hookError("session-note:config", e); }
   return [head, projectLine(cwd), caps, intakeLine(root, dispatch), "Worker rules (rules/worker.md + the rule modules that bind workers):", workerRules(root, (n) => moduleOn(n))].filter(Boolean).join("\n");
@@ -71,7 +68,7 @@ const T3_LOADS_INSTALLED = { codex: true, antigravity: false };
  * + worker.md and the worker-binding modules unless the installed copy reaches the worker (T3_LOADS_INSTALLED and platformImported). */
 export function workerNote(cwd, platform, root = ROOT) {
   const dispatch = isDispatchOnly(cwd);
-  const lines = [docsRuleLine(root, dispatch), projectLine(cwd), defaultCapLine(), intakeLine(root, dispatch), moduleOn("language") ? ENGLISH : ""].filter(Boolean).join("\n");
+  const lines = [docsRuleLine(root, dispatch), projectLine(cwd), defaultCapLine(), intakeLine(root, dispatch)].filter(Boolean).join("\n");
   const loaded = T3_LOADS_INSTALLED[platform] === true && platformImported(platform);
   return loaded ? lines : [workerRules(root, (n) => moduleOn(n)), lines].join("\n\n");
 }
@@ -159,7 +156,7 @@ if (isDirectRun(import.meta.url) && process.argv[2] === "--worker-note") {
       try { extra = r === PM ? configLine() : capLine(typeof p.model === "string" ? p.model : ""); } catch (e) { hookError("session-note:config", e); }
       // Only a SessionStart payload that a person reads spends the report: a script run (empty stdin) or print mode would use it up unseen.
       const errors = r === PM && p.hook_event_name === "SessionStart" && replyIsRead() ? errorLine() : "";
-      const note = r === WORKER ? noteOf(r, dispatch) + (moduleOn("language") ? ` ${ENGLISH}` : "") : "";
+      const note = r === WORKER ? WORKER_NOTE[dispatch ? "dispatchOnly" : "full"] : "";
       const intake = r === WORKER ? intakeLine(ROOT, dispatch) : "";
       const text = [note, extra, intake, errors].filter(Boolean).join("\n");
       if (text) addContext("SessionStart", sticky("session-note", r, text));

@@ -67,7 +67,7 @@ test("hook error: a mark that cannot be read or written does not break session-n
   fs.mkdirSync(path.join(state, "cache", "hook-errors.mark"), { recursive: true }); // a directory: unreadable and unwritable
   const r = run(hook("session-note.mjs"), [], { input: startPayload(home) });
   assert.equal(r.rc, 0);
-  assert.match(context(r), /^\[automatic sticky note · hook:session-note · for the PM/);
+  assert.match(context(r), /^\[hook:session-note -> PM/);
   assert.match(context(r), /Hook errors: 1 new since the last session start \(session-acct\)\./);
   assert.match(r.err, /^session-note:errors hook: E[A-Z]+: .* \(ignored; logged to .*hook-errors\.log\)$/m);
   assert.deepEqual(rows(path.join(state, "hook-errors.log")).map((x) => x.hook), ["session-acct", "session-note:errors"]);

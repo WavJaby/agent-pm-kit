@@ -59,7 +59,7 @@ const rootOf = (hookFile) => path.dirname(path.dirname(hookFile));
 /** additionalContext of one hook run's stdout; "" when silent. */
 const context = (out) => (out ? JSON.parse(out).hookSpecificOutput.additionalContext : "");
 const recordOf = (state) => fs.readFileSync(path.join(state, "plugin-version"), "utf8").trim();
-const HEADER = "[automatic sticky note · hook:bootstrap · for the PM · not a message from the Manager]";
+const HEADER = "[hook:bootstrap -> PM; not from the Manager]";
 
 test("changelog: cmpVersion orders dotted numbers part by part", () => {
   assert.ok(cmpVersion("0.1.10", "0.1.9") > 0);

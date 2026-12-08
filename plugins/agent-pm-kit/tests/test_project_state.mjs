@@ -100,7 +100,7 @@ test("managerMessages: T3 image-only text keeps the attachment line, drops the b
 
 test("managerMessages: a sticky note behind an unknown `[T3 Code: ...]` header is not a message; plain text behind one is, header dropped", () => withHome((h) => {
   const user = (id, t, extra = {}) => ({ type: "user", uuid: uuid("ffffffff"), promptId: uuid(id), promptSource: "sdk", message: { role: "user", content: t }, ...extra });
-  const note = "[automatic sticky note · hook:keepalive · for the PM · not a message from the Manager] [keepalive] automated idle wake (600 s since the last turn end)";
+  const note = "[hook:keepalive -> PM; not from the Manager] [keepalive] automated idle wake (600 s since the last turn end)";
   const p = project(h, [
     user("b0000001", `[T3 Code: a wording not seen yet]\n\n${note}`),
     user("b0000002", note), // bare keepalive wake
@@ -317,7 +317,7 @@ test("pending: no transcript argument -> exit 1 with the usage, one hookError ro
 const sessionStart = (h, p, source, extra = {}, env = {}) => h.run(hook("project-state.mjs"), ["session-start"], { input: { session_id: SESSION, cwd: p.proj, transcript_path: p.transcript, hook_event_name: "SessionStart", source, ...extra }, extraEnv: env });
 const preCompact = (h, p, trigger, extra = {}) => h.run(hook("project-state.mjs"), ["pre-compact"], { input: { session_id: SESSION, cwd: p.proj, trigger, hook_event_name: "PreCompact", ...extra } });
 const startContext = (r) => JSON.parse(r.out).hookSpecificOutput.additionalContext;
-const STICKY_PM = "[automatic sticky note · hook:project-state · for the PM · not a message from the Manager]\n";
+const STICKY_PM = "[hook:project-state -> PM; not from the Manager]\n";
 
 test("session-start: PM in a project with docs/.agent gets docs_state show + context_usage --state + its transcript path, on every source; compact says the summary is not a state carrier", () => withHome((h) => {
   const p = project(h, [], { adopt: false }); // no `adopt` row: still derived state, nothing needs the ledger
