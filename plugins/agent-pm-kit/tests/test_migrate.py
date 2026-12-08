@@ -6,6 +6,15 @@ TOOL = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(TOOL)), "skills", "delegation-orchestrator", "scripts"))
 from _paths import TEST_LOAD_FACTOR, run_no_pipes  # noqa: E402
 
+
+def _setup_module():
+    """tools/setup.py loaded in-process: its is_link is the one symlink/junction predicate (os.path.isjunction is 3.12+)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("apk_setup_for_test", os.path.join(os.path.dirname(os.path.dirname(TOOL)), "tools", "setup.py"))
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
 CLASS_ALONE_S = 22  # slowest TestCase class run alone: DocsPrivate, 22.0 s (2026-12-08, Windows 11, 20 cpus)
 CLASS_TIMEOUT_S = CLASS_ALONE_S * TEST_LOAD_FACTOR  # ends a hang; no performance gate
 
@@ -1205,6 +1214,7 @@ class HookLogIgnore(unittest.TestCase):
 
 RULES_ID = "0.1.19_rules_dir"
 PLUGIN = os.path.dirname(os.path.dirname(TOOL))
+SETUP = _setup_module()
 BLOCK_ALL = "<!-- agent-pm-kit:begin -->\n" + "".join(f"@~/.agent-pm-kit/rules/{n[:-3]}\n".replace("\n", ".md\n") for n in sorted(os.listdir(os.path.join(PLUGIN, "rules"))) if n.endswith(".md")) + "<!-- agent-pm-kit:end -->\n"
 
 
@@ -1252,7 +1262,7 @@ class RulesDir(unittest.TestCase):
                 continue
             for n in dirs + files:
                 p = os.path.join(d, n)
-                if os.path.islink(p) or os.path.isjunction(p):
+                if SETUP.is_link(p):
                     out[os.path.join(rel, n)] = os.readlink(p)
                 elif os.path.isfile(p):
                     with open(p, "rb") as f:
@@ -1279,7 +1289,7 @@ class RulesDir(unittest.TestCase):
         self.assertEqual(self.mig("apply", RULES_ID), (0, {"applied": [RULES_ID]}))
         self.assertEqual(self.raw(), mine)
         if os.name == "nt":
-            self.assertTrue(os.path.isjunction(self.link()))
+            self.assertTrue(SETUP.is_link(self.link()) and not os.path.islink(self.link()))  # junction, not a symlink
         self.assertEqual(sorted(os.listdir(self.link())), sorted(os.listdir(self.state_rules)))
         with open(os.path.join(self.link(), "git.md"), "rb") as a, open(os.path.join(self.state_rules, "git.md"), "rb") as b:
             self.assertEqual(a.read(), b.read())

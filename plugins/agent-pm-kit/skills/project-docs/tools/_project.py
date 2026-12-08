@@ -285,7 +285,7 @@ def main_checkout(checkout: Path) -> Path:
 
 def linked_worktree(cwd: Path | None = None) -> Path | None:
     """The linked worktree (or submodule) cwd sits in: the nearest checkout when its .git is a file; else None."""
-    git = _find_root((ROOT_MARKERS[1],), None, Path(cwd).absolute() if cwd is not None else Path.cwd())
+    git = _find_root((ROOT_MARKERS[1],), None, Path(cwd if cwd is not None else Path.cwd()).resolve())
     return git if git is not None and (git / ".git").is_file() else None
 
 
@@ -299,7 +299,7 @@ def project_root(cwd: Path | None = None) -> Path | None:
     """The project root of cwd (default: the process cwd); None when no marker is above it. Twin: paths.mjs projectRoot.
     The corpus belongs to the repo, not the checkout: a linked worktree resolves in its main checkout (cwd mapped to the same relative dir there).
     A worktree's own docs/.agent is never read: refused (SystemExit), its contents belong in the main checkout's corpus."""
-    cwd = Path(cwd).absolute() if cwd is not None else Path.cwd()
+    cwd = Path(cwd if cwd is not None else Path.cwd()).resolve()  # the form git reports: 8.3 names expanded (RUNNER~1), symlinks followed (/var -> /private/var)
     corpus, repo, project = ROOT_MARKERS
     git = _find_root((repo,), None, cwd)  # the nearest .git that is not the corpus's own
     start = cwd
@@ -862,10 +862,11 @@ def gitdir_target(raw: str, d: str) -> str | None:
 
 def _common_dir(d: str) -> str | None:
     """Canonical git common dir of the checkout at d: its .git dir, or the gitdir a .git file names reduced to the common dir above worktrees/<name>.
+    Realpath'd: the repo's identity, whatever alias d or the gitdir line uses (8.3 RUNNER~1, /var -> /private/var; git writes its own realpath).
     None: missing, unreadable, no gitdir line, or not a dir."""
     dotgit = _child(d, ".git")
     if os.path.isdir(dotgit):
-        return canon_path(dotgit)
+        return canon_path(os.path.realpath(dotgit))
     try:
         with open(dotgit, encoding="utf-8") as f:
             text = f.read()
@@ -875,6 +876,7 @@ def _common_dir(d: str) -> str | None:
     target = gitdir_target(m.group(1), d) if m and m.group(1) else None
     if target is None or not os.path.isdir(target):
         return None
+    target = canon_path(os.path.realpath(target))
     up = _parent(target)
     return _parent(up) if up is not None and up.rsplit("/", 1)[-1] == "worktrees" else target
 
@@ -904,9 +906,9 @@ def _declared_code_root(project) -> str | None:
 def code_root(project: Path, flag: str | None) -> Path:
     """The code checkout the docs cite: `flag` (--code-root, relative to cwd like any CLI path: `--code-root .` in a worktree = that worktree), else docs/.agent/.code-root (relative to the project), else the project."""
     if flag is not None:
-        return Path(flag).absolute()
+        return Path(flag).resolve()
     entry = _declared_code_root(project)
-    return project / entry if entry else project
+    return (project / entry).resolve() if entry else project
 
 
 def _code_root_of(base: str) -> str | None:
