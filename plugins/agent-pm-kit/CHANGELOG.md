@@ -2,6 +2,16 @@
 
 Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a Changelog. `Action needed` lists what a user must do after updating; the session-start notice relays those items to the PM.
 
+## [Unreleased]
+### Action needed
+- The shipped `benchmarks.json` no longer carries benchmark rows, fetch dates or the cost prior: rerun `/agent-pm-kit:setup` and answer yes to the benchmark download in step 7 (or run `uv run --no-project --quiet "<plugin>/skills/delegation-orchestrator/scripts/bench_fetch.py" refresh`). Without the download `rank` runs on your own outcomes and the seeds, and `bench_refresh.py check` has no price coverage to check.
+
+### Added
+- `scripts/bench_fetch.py refresh`: downloads the Arena (agent steerability, search, agent cost) and Epoch ECI values to `<state>/routing/benchmarks.local.json`, written only after `bench_lib.local_problems` accepts it (every shipped source present, declarations unchanged); setup step 7 asks first (network: datasets-server.huggingface.co, epoch.ai). The cost block derives `pct5h` per model and effort from Arena's `cost_per_task_p50` relative to Opus at the same effort and `COST_PRIOR["opus"]`.
+
+### Fixed
+- None.
+
 ## [0.1.19] - 2026-12-08
 ### Action needed
 - A project with `State:` lines or `! AWAY` markers in its docs: apply migration `0.1.20_state_ledger` (`tools/migrate.py apply 0.1.20_state_ledger --project DIR`). Until then `show` lists none of those items and the doc lines are ignored.
