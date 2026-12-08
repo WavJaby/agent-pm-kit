@@ -34,6 +34,7 @@ import re
 import sys
 import warnings
 from collections import defaultdict
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 from _project import (
@@ -800,15 +801,10 @@ def check_generated_stale(paths: list[Path]) -> list[str]:
 
 # --- layout v3 (module mirror): I5 checks. Code = the code root (`_project.code_root`), read through the filesystem; HEAD = its git. ----------
 
-_CODE: dict[str, list[CodeFile]] = {}
-
-
 def _code() -> tuple[Path, list[CodeFile]]:
-    """(code root, its files with sizes and exclusions), read once per run."""
+    """(code root, its files with sizes and exclusions; module_code reads them once per run)."""
     code = code_root(ROOT, None)
-    if "files" not in _CODE:
-        _CODE["files"] = module_code(code, DOCS) if code.is_dir() else []
-    return code, _CODE["files"]
+    return code, module_code(code, DOCS) if code.is_dir() else []
 
 
 def _live_private(path: Path) -> str | None:
@@ -822,10 +818,15 @@ def _module_docs(paths: list[Path]) -> dict[str, Module]:
     return {rel: m for p in paths if (rel := _live_private(p)) and (m := module_of_doc(rel))}
 
 
+_HEAD_FILES: dict[Path, set[str] | None] = {}
+
+
 def _head_files(code: Path) -> set[str] | None:
-    """Files of the code root's HEAD tree; None outside git (no HEAD to judge against)."""
-    out = git(code, "ls-tree", "-r", "--name-only", "HEAD") if (code / ".git").exists() else None
-    return set(out.splitlines()) if out is not None else None
+    """Files of the code root's HEAD tree; None outside git (no HEAD to judge against). Listed once per run: module-path and plan-path both ask."""
+    if code not in _HEAD_FILES:
+        out = git(code, "ls-tree", "-r", "--name-only", "HEAD") if (code / ".git").exists() else None
+        _HEAD_FILES[code] = set(out.splitlines()) if out is not None else None
+    return _HEAD_FILES[code]
 
 
 def check_module_size(paths: list[Path]) -> list[str]:
@@ -862,10 +863,29 @@ def check_module_data(paths: list[Path]) -> list[str]:
     return out
 
 
+_DELETIONS: dict[Path, list[tuple[str, list[str]]]] = {}
+
+
+def _deletions(code: Path) -> list[tuple[str, list[str]]]:
+    """[(short sha, deleted paths relative to `code`)] of every HEAD commit deleting a file, newest first; one `git log` per run.
+    One walk instead of one per module: a git spawn costs 0.2-0.45 s on a loaded Windows host, 29 modules took 10.7 s (2026-12-09)."""
+    if code not in _DELETIONS:
+        log = git(code, "log", "--relative", "--no-renames", "--diff-filter=D", "--format=%x01%h", "--name-only", "HEAD") or ""
+        out: list[tuple[str, list[str]]] = []
+        for line in log.splitlines():
+            if line.startswith("\x01"):
+                out.append((line[1:], []))
+            elif line and out:
+                out[-1][1].append(line)
+        _DELETIONS[code] = out
+    return _DELETIONS[code]
+
+
 def _deleted_at(code: Path, pathspecs: list[str]) -> str | None:
-    """Newest HEAD commit deleting a path the pathspecs match (git glob: `*` crosses `/`); None when none did."""
-    log = git(code, "log", "--no-renames", "--diff-filter=D", "--format=%x01%h", "--name-only", "HEAD", "--", *pathspecs)
-    return next((line[1:] for line in (log or "").splitlines() if line.startswith("\x01")), None)
+    """Newest HEAD commit deleting a path the pathspecs match (git glob: `*` crosses `/`, as fnmatchcase; a plain spec = that path or its subtree, `.` = all); None when none did."""
+    def hit(path: str) -> bool:
+        return any(spec == "." or path == spec or path.startswith(spec + "/") or ("*" in spec and fnmatchcase(path, spec)) for spec in pathspecs)
+    return next((sha for sha, paths in _deletions(code) if any(hit(p) for p in paths)), None)
 
 
 def module_fate(code: Path, m: Module) -> tuple[str, Module | None] | None:
@@ -896,7 +916,7 @@ def module_fate(code: Path, m: Module) -> tuple[str, Module | None] | None:
 def check_module_path(paths: list[Path]) -> list[str]:
     """A module doc whose code (dir or stem group) is not in the code root's HEAD tree. Moved in git -> the target and the `docs_move.py` pair that
     follows it (module_fate); deleted -> the commit; never there -> said so (a stub for code not built yet is legal only until then)."""
-    code, _files = _code()
+    code = code_root(ROOT, None)
     head = _head_files(code)
     if head is None:
         return []
@@ -931,7 +951,7 @@ def plan_module(rel: str, head_dirs: set[str], head: set[str]) -> str | None:
 def check_plan_path(paths: list[Path]) -> list[str]:
     """A live plan doc whose directory maps to no code path at HEAD (plan_module): a topic dir of an older layout. Fix: split its items into
     `plan/<module path>/` (docs_split.py, docs_move.py); a cross-module plan lives at the lowest common ancestor."""
-    code, _files = _code()
+    code = code_root(ROOT, None)
     head = _head_files(code)
     if head is None:
         return []

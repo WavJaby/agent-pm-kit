@@ -475,9 +475,15 @@ def _commits_present(code: Path, shas: list[str]) -> set[str]:
     return {sha for sha, ln in zip(shas, out) if ln == "commit"}
 
 
-def _judge(code: Path, sha: str, tip: str) -> dict:
-    """{sha, state: landed | review, branches} of one existing sha against the default branch's tip."""
-    if git(code, "merge-base", "--is-ancestor", sha, tip) is not None:
+def _reachable(code: Path, tip: str) -> set[str]:
+    """Every commit reachable from `tip`: one `rev-list` walk (O(history), ~ms per thousand commits) replaces one `merge-base --is-ancestor` spawn per recorded sha
+    (52 spawns, 2.5-4.5 s on a loaded Windows host, 2026-12-09: spawn cost, not git work, dominates)."""
+    return set((git(code, "rev-list", tip) or "").split())
+
+
+def _judge(code: Path, sha: str, landed: set[str]) -> dict:
+    """{sha, state: landed | review, branches} of one existing full sha; `landed` = `_reachable` from the default branch's tip."""
+    if sha in landed:
         return {"sha": sha, "state": "landed", "branches": []}
     held = (git(code, "for-each-ref", "--format=%(refname:short)", "--contains", sha, "refs/heads") or "").split()
     return {"sha": sha, "state": "review", "branches": held}
@@ -500,7 +506,7 @@ def git_state(code: Path, commits: dict[str, str], refs: dict[str, dict] | None 
         unpushed: [{branch, ahead}], in_progress: [marker], anomalies: [str], runner: {name: "wsl:<distro>" | "host", fallback: why a WSL root runs host git | None}}
     landed = sha reachable from `default`; review = on local branches only (`branches`: those containing it, maybe none); gone = sha not in the object database.
     No default branch -> anomaly, and the nodes whose sha exists are left out (nothing to judge them against); worktrees then never read as merged.
-    Calls: one ref listing (passed in or taken here), one batched existence check, one in-progress call, one ahead count, one landed walk per existing sha; the independent calls run concurrently."""
+    Calls: one ref listing (passed in or taken here), one batched existence check, one in-progress call, one ahead count, one reachability walk from the default tip, one `--contains` listing per unlanded sha; the independent calls run concurrently."""
     refs = git_refs(code) if refs is None else refs
     dref, default = _default_ref(refs), default_branch(code, refs)
     tip = refs[dref]["sha"] if dref in refs else None
@@ -514,8 +520,9 @@ def git_state(code: Path, commits: dict[str, str], refs: dict[str, dict] | None 
         unpushed, in_progress = pool.submit(_unpushed, code, refs), pool.submit(_in_progress, code)
         found = _worktrees(code)
         worktrees = [found[0], *(pool.submit(_worktree_probe, wt, tip) for wt in found[1:])] if found else []
+        landed = pool.submit(_reachable, code, tip) if default is not None and tip else None
         exist = present.result()
-        judged = {sha: pool.submit(_judge, code, sha, tip) for sha in shas if sha in exist and default is not None and tip}
+        judged = {sha: pool.submit(_judge, code, sha, landed.result()) for sha in shas if sha in exist and landed is not None}
         for node, sha in sorted(commits.items()):
             if sha not in exist:
                 nodes[node] = {"sha": sha, "state": "gone", "branches": []}
@@ -528,18 +535,32 @@ def git_state(code: Path, commits: dict[str, str], refs: dict[str, dict] | None 
     return result
 
 
-def landed_at(code: Path, sha: str, default: str) -> int | None:
-    """Unix time `sha` reached `default`: committer time of the first-parent commit of `default` that brought it in (the merge), or of `sha` itself when it sits on
-    that first-parent line (fast-forward, rebase, squash: no merge commit to read). None when git cannot say (sha not on `default`)."""
-    chain = (git(code, "rev-list", "--first-parent", "--ancestry-path", "--reverse", f"{sha}..{default}") or "").split()
-    if chain:
-        first = chain[0]
-        if (git(code, "rev-parse", "-q", "--verify", f"{first}^1") or "").strip() != sha:
-            sha = first  # the merge commit; else sha was on the first-parent line and landed as itself
-    elif git(code, "merge-base", "--is-ancestor", sha, default) is None:
-        return None
-    out = git(code, "show", "-s", "--format=%ct", sha)
-    return int(out.strip()) if out and out.strip().isdigit() else None
+def landed_at(code: Path, shas: list[str], default: str) -> dict[str, int | None]:
+    """sha -> Unix time it reached `default`: committer time of the oldest first-parent commit of `default` containing it -- the merge that brought it in, or
+    the sha itself when it sits on that first-parent line (fast-forward, rebase, squash). None when git cannot say (sha not on `default`).
+    One `git log` of `default`'s history, each commit visited once (was 1-3 spawns per sha: 4.1 s for 3 shas on a loaded Windows host, 2026-12-09)."""
+    if not shas:
+        return {}
+    info: dict[str, tuple[int, list[str]]] = {}
+    tip = None
+    for ln in (git(code, "log", "--format=%H %ct %P", default) or "").splitlines():
+        h, ct, *parents = ln.split()
+        tip = tip or h
+        info[h] = (int(ct), parents)
+    chain = []
+    while tip in info:
+        chain.append(tip)
+        tip = (info[tip][1] or [None])[0]
+    landing: dict[str, str] = {}
+    for c in reversed(chain):  # oldest first: a commit belongs to the first first-parent commit that reaches it
+        todo = [c]
+        while todo:
+            h = todo.pop()
+            if h in landing or h not in info:
+                continue
+            landing[h] = c
+            todo.extend(info[h][1])
+    return {sha: info[landing[sha]][0] if sha in landing else None for sha in shas}
 
 
 def close_by_landing(g: Graph, gs: dict, hold: object = ()) -> None:

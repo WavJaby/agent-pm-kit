@@ -88,7 +88,7 @@ export async function pace(p, mode, runTool = run) {
 }
 
 /** Worker wrap-up text for one PostToolUse of a Worker payload, "" when silent (see the header). State <state>/cache/pace/worker-<session>[.<agent>].json = {t, said, ext}: last measure time + highest level said under extension ext (null = none). */
-export async function wrapUp(p) {
+export async function wrapUp(p, runTool = run) {
   const agent = typeof p.agent_id === "string" && /^[\w-]+$/.test(p.agent_id) ? p.agent_id : "";
   if (p.agent_id !== undefined && !(agent && String(p.agent_type ?? "").startsWith(AGENT_PREFIX))) return ""; // a subagent that is no pm-kit role agent (Explore, ...)
   const brief = briefOf(p);
@@ -100,7 +100,7 @@ export async function wrapUp(p) {
   const now = Date.now() / 1000;
   const cfg = effective(SKILL, now);
   if (now - (old.t ?? 0) < cfg["pace.check_s"]) return "";
-  const m = await ownContext(p, agent);
+  const m = await ownContext(p, agent, runTool);
   const caps = m && forFamily(cfg["worker.caps_k"], family(m.model), agent ? "native" : undefined);
   const ext = m ? m.ext : old.ext ?? null;
   const said = ext === (old.ext ?? null) ? old.said ?? 0 : 0; // a granted, changed or ended extension re-arms the levels
@@ -118,14 +118,14 @@ function briefOf(p) {
 }
 
 /** {tokens, model, ext} of the worker's own context (context_usage.py --json; --agent for a native subagent, whose transcript_path is its parent's; ext = its live extension K or null), null when not readable. */
-async function ownContext(p, agent) {
+async function ownContext(p, agent, runTool) {
   const args = ["--json", "--cwd", String(p.cwd ?? home())];
   if (p.transcript_path) args.push("--transcript", p.transcript_path);
   else if (/^[0-9a-f-]{36}$/.test(p.session_id ?? "")) args.push("--session", p.session_id);
   else return null;
   if (agent) args.push("--agent", agent);
   try {
-    const r = JSON.parse(await run("context_usage.py", args));
+    const r = JSON.parse(await runTool("context_usage.py", args));
     return typeof r.tokens === "number" ? { tokens: r.tokens, model: r.model ?? "", ext: typeof r.extend === "number" ? r.extend : null } : null;
   } catch { return null; }
 }

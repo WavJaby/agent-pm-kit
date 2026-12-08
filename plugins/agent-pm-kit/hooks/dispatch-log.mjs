@@ -201,7 +201,7 @@ export function stopRows(p, ledgerRows, ts = new Date().toISOString()) {
 }
 
 const DRIFT = fileURLToPath(new URL("../skills/project-docs/tools/docs_drift.py", import.meta.url));
-const LEGACY_TIMEOUT_MS = 120_000; // the one legacy_docs pass (~7 s on a 770-doc corpus) after uv's cold start
+const LEGACY_TIMEOUT_MS = 7_000; // inside the hook's 10 s budget (hooks.json) with room for node start + the ledger append; past it the reminder says the legacy nodes could not be read (hook error logged)
 
 /** Brief nodes whose doc is legacy -> reason, from `docs_drift.py --legacy` (the one rule, docs_drift.legacy_docs); {} when the run fails (the reminder then says so, never names every node). */
 export function legacyNodes(root, nodes) {
@@ -261,20 +261,22 @@ function ledgerWrite(mode, p, notes) {
   const cancel = mode === "post-tool" && p.tool_name === "mcp__t3-code__task_cancel";
   const ledger = readLedger(file);
   const rows = mode === "stop" ? stopRows(p, ledger) : cancel ? cancelRows(p, ledger) : withWorktrees(postToolRows(p), p, root, ledger);
+  if (rows.length) {
+    mkdirSync(dirname(file), { recursive: true });
+    const lock = docsPaths(root).ledgerLock;
+    const held = acquire(lock, LOCK_WAIT_MS); // not acquired in time: append anyway (a hook must never hang a session; the row can then race a ledger rewrite, rarer than losing the row)
+    try {
+      appendFileSync(file, rows.map((r) => `${JSON.stringify(r)}\n`).join("")); // one write: O_APPEND keeps concurrent rows whole
+    } finally {
+      if (held) release(lock);
+    }
+  }
+  // ! rows first, tools after: the reminder runs a Python tool; run first, a slow pass got the hook killed at its 10 s budget and the row was lost, silently (6 dispatches, 2026-12-08)
   if (cancel && rows.length) {
     const task = ledger.find((x) => x.t === "dispatch" && x.id === rows[0].id)?.task;
     if (task) notes.push(routingSink(() => routingAbandon(task, p.cwd ?? process.cwd())));
   } else if (mode === "post-tool" && !cancel) {
     notes.push(migrationReminder(root, rows));
-  }
-  if (!rows.length) return;
-  mkdirSync(dirname(file), { recursive: true });
-  const lock = docsPaths(root).ledgerLock;
-  const held = acquire(lock, LOCK_WAIT_MS); // not acquired in time: append anyway (a hook must never hang a session; the row can then race a ledger rewrite, rarer than losing the row)
-  try {
-    appendFileSync(file, rows.map((r) => `${JSON.stringify(r)}\n`).join("")); // one write: O_APPEND keeps concurrent rows whole
-  } finally {
-    if (held) release(lock);
   }
 }
 

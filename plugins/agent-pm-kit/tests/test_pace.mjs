@@ -6,7 +6,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { diff, line, summarize, wrapNote } from "../hooks/pace.mjs";
 import { capSub } from "../lib/worker-caps.mjs";
-import { SID, hook, loadedMs, withHome } from "./harness.mjs";
+import { SID, hook, withHome } from "./harness.mjs";
 
 // context_usage.py --state parent line (its format: parent <sid> ctx <N>K (written <age> ago) band: <rule>) and quota_status.py account lines (<acct key, 12 hex, or ?> [optional [name, t3_provider] label] <mode> ... used5 N used7 N; indented "forecast <5h|7d> <state>: <text>" line).
 const CTX = `parent ${SID} ctx 45K (written 2 min ago) band: under 50 % (fixture rule)\nchild none written in the window`;
@@ -201,20 +201,26 @@ test("pace hook: Workers and print-mode runs get nothing, even with a log", () =
   assert.equal(fs.existsSync(path.join(state, "cache")), false);
 }));
 
-test("pace hook: with a log, prompt measures (real uv + tools) and writes the session state; a tool call inside 60 s is silent and rewrites nothing", () => withHome(({ home, state, run, write }) => {
+test("pace: with a log, prompt measures (both tools asked) and writes the session state; a tool call inside pace.check_s is silent, asks nothing and rewrites nothing", () => withHome(({ home, state, run, write }) => {
   write(".agent-pm-kit/usage-log.jsonl", "");
-  const input = { session_id: SID, cwd: home, transcript_path: path.join(home, "t.jsonl"), prompt: "hi" };
-  const r = run(hook("pace.mjs"), ["prompt"], { input });
+  const script = write("drive.mjs", `import fs from "node:fs";
+import { pace } from ${JSON.stringify(new URL("../hooks/pace.mjs", import.meta.url).href)};
+const p = { session_id: ${JSON.stringify(SID)}, cwd: ${JSON.stringify(home)}, transcript_path: "t.jsonl" };
+const asked = [];
+const tool = async (name, args) => (asked.push(name), name === "context_usage.py" ? ${JSON.stringify(CTX)} : "");
+const prompt = await pace(p, "prompt", tool);
+const file = ${JSON.stringify(path.join(state, "cache", "pace", `${SID}.json`))};
+const before = fs.readFileSync(file, "utf8");
+const n = asked.length;
+const later = await pace(p, "tool", tool);
+process.stdout.write(JSON.stringify({ prompt, asked: asked.slice(0, n), later, askedLater: asked.slice(n), same: fs.readFileSync(file, "utf8") === before, t: JSON.parse(before).t }));`);
+  const r = run(script);
   assert.equal(r.rc, 0, r.err);
-  const ctx = JSON.parse(r.out).hookSpecificOutput;
-  assert.equal(ctx.hookEventName, "UserPromptSubmit");
-  assert.match(ctx.additionalContext, /^\[automatic sticky note · hook:pace · for the PM · not a message from the Manager\]\npace: action needed\n- ctx \S+, band: .+$/);
-  const file = path.join(state, "cache", "pace", `${SID}.json`);
-  const before = fs.readFileSync(file, "utf8");
-  assert.equal(typeof JSON.parse(before).t, "number");
-  const tool = run(hook("pace.mjs"), ["tool"], { input });
-  assert.deepEqual([tool.rc, tool.out], [0, ""]);
-  assert.equal(fs.readFileSync(file, "utf8"), before);
+  const o = JSON.parse(r.out);
+  assert.match(o.prompt, /^\[automatic sticky note · hook:pace · for the PM · not a message from the Manager\]\npace: action needed\n- ctx 45K, band: under 50 % \(fixture rule\)/);
+  assert.deepEqual(o.asked.sort(), ["context_usage.py", "quota_status.py"]);
+  assert.equal(typeof o.t, "number");
+  assert.deepEqual([o.later, o.askedLater, o.same], ["", [], true]);
 }));
 
 // TDZ guard, latency-free: a module-level const/let/class below the direct-run block is in its TDZ when the entry runs. Static, so it holds when a slow tool leaves an account-only path unexecuted.
@@ -225,7 +231,7 @@ test("pace.mjs: no module-level declaration below the direct-run block", () => {
   assert.deepEqual(src.slice(entry).filter((l) => /^(export )?(const|let|class) /.test(l)), []);
 });
 
-// Behavioural half: the direct run reaches line() with no swallowed error. The account line needs quota_status inside TOOL_TIMEOUT_MS, which load can exceed, so it is not asserted here (line() + summarize() cover it from fixtures).
+// Behavioural half: the direct run (real uv + tools) exits 0 with no swallowed error. Its text needs the tools inside TOOL_TIMEOUT_MS, which load can exceed (then silent, a timeout row logged), so only its shape is asserted when it speaks (pace() + line() + summarize() cover the text from fixtures).
 test("pace hook: with an account in the log, the direct run measures without a swallowed error (module-level consts initialised before the entry)", () => withHome(({ home, state, run, write }) => {
   const now = Math.floor(Date.now() / 1000);
   write(".agent-pm-kit/usage-log.jsonl", [0, 1800, 3600].map((ago) => JSON.stringify({ t: now - 3600 + ago, used5: 10 + ago / 600, reset5: now + 7200, used7: 20 + ago / 3600, reset: now + 86400, acct: "aaaa00000001" })).join("\n") + "\n");
@@ -233,8 +239,10 @@ test("pace hook: with an account in the log, the direct run measures without a s
   const r = run(hook("pace.mjs"), ["prompt"], { input });
   assert.equal(r.rc, 0);
   assert.doesNotMatch(r.err, /pace hook:/, r.err);
-  assert.equal(fs.existsSync(path.join(state, "hook-errors.log")), false);
-  assert.match(JSON.parse(r.out).hookSpecificOutput.additionalContext, /\[automatic sticky note · hook:pace · for the PM/);
+  const log = path.join(state, "hook-errors.log"); // a tool timeout on a loaded host is a logged state of its own (test below), not a swallowed error
+  const errors = fs.existsSync(log) ? fs.readFileSync(log, "utf8").split("\n").filter((l) => l.trim() && !/timed out after \d+ ms/.test(l)) : [];
+  assert.deepEqual(errors, []);
+  if (r.out) assert.match(JSON.parse(r.out).hookSpecificOutput.additionalContext, /\[automatic sticky note · hook:pace · for the PM/);
 }));
 
 // A context_usage timeout (run -> null) is a state of its own: logged like any hook failure, ctx + band stay as the last measure had them, so no "gave no parent line" band and no CHANGE line.
@@ -297,85 +305,100 @@ test("wrapNote, extension K: quiet below K (no WRAP), CAP from K naming the gran
 
 const usage = (tokens, extra = {}) => JSON.stringify({ type: "assistant", ...extra, message: { model: "claude-haiku-5-5", stop_reason: "tool_use", usage: { input_tokens: 1000, cache_read_input_tokens: tokens - 1000, cache_creation_input_tokens: 0 } } });
 const brief = (role, kind) => JSON.stringify({ type: "user", message: { content: `Act as the implementation sub-agent for this task.\n\nRole: ${role}\nTask: t${kind ? `\nKind: ${kind}` : ""}` } });
-const wrapCtx = (r) => (r.out ? JSON.parse(r.out).hookSpecificOutput.additionalContext : "");
 
-// Worker check contract: context_usage answers inside the hook's TOOL_TIMEOUT_MS -> text / state; later (loaded host) -> silent, exit 0, and the next due check asks again.
-// So an expectation that needs a measurement repeats the check (state time 0 = interval passed) until it speaks or `done(state)`; the bound (quiet: slowest of these tests 3.2 s) only ends a real miss.
-function check({ state, run }, input, { extraEnv, done = () => false } = {}) {
-  const file = path.join(state, "cache", "pace", `worker-${input.session_id}${input.agent_id ? `.${input.agent_id}` : ""}.json`);
-  const end = Date.now() + loadedMs(4);
-  for (;;) {
-    const r = run(hook("pace.mjs"), ["tool"], { input, extraEnv });
-    assert.equal(r.rc, 0, r.err);
-    const text = wrapCtx(r);
-    const st = JSON.parse(fs.readFileSync(file, "utf8"));
-    if (text || done(st) || Date.now() >= end) return text;
-    fs.writeFileSync(file, JSON.stringify({ ...st, t: 0 }));
-  }
+// Worker checks drive wrapUp in-process with context_usage.py --json fixtures ({tokens, model, extend}; its transcript, extension and compaction rules are test_context_usage.py's): no live uv run, so no timing-dependent outcome.
+// steps: [{p, reply, fresh}] -> [{text, args}] per step; reply = the tool's stdout (null = timed out); fresh = state t reset to 0 first (pace.check_s passed); args = the context_usage argv, null when not run.
+function wrap({ state, write, run }, steps) {
+  const script = write("wrap.mjs", `import fs from "node:fs";
+import path from "node:path";
+import { wrapUp } from ${JSON.stringify(new URL("../hooks/pace.mjs", import.meta.url).href)};
+const out = [];
+for (const s of ${JSON.stringify(steps)}) {
+  const file = path.join(${JSON.stringify(path.join(state, "cache", "pace"))}, "worker-" + s.p.session_id + (s.p.agent_id ? "." + s.p.agent_id : "") + ".json");
+  if (s.fresh) fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, "utf8")), t: 0 }));
+  let args = null;
+  const text = await wrapUp(s.p, async (name, a) => { args = [name, ...a]; return s.reply; });
+  out.push({ text, args });
 }
+process.stdout.write(JSON.stringify(out));`);
+  const r = run(script);
+  assert.equal(r.rc, 0, r.err);
+  return JSON.parse(r.out);
+}
+const reply = (tokens, extend = null) => JSON.stringify({ tokens, model: "claude-haiku-5-5", extend });
+const said = (state, sid, agent) => JSON.parse(fs.readFileSync(path.join(state, "cache", "pace", `worker-${sid}${agent ? `.${agent}` : ""}.json`), "utf8"));
 
-test("pace hook, worker: a native pm-kit agent reads its own transcript against haiku:native 200K; once per check interval; other subagents and researchers get nothing", () => withHome((h) => {
-  const { home, state, run, write } = h;
-  write("p/t.jsonl", usage(10_000) + "\n");
-  write("p/t/subagents/agent-a1.jsonl", usage(210_000, { isSidechain: true, agentId: "a1" }) + "\n");
-  const input = { session_id: SID, cwd: home, transcript_path: path.join(home, "p", "t.jsonl"), hook_event_name: "PostToolUse", agent_id: "a1", agent_type: "agent-pm-kit:implementer" };
-  assert.match(check(h, input), /^\[automatic sticky note · hook:pace · for the Worker · not a message from the Manager\]\nContext 210K reached your 200K impl soft cap \(claude-haiku-5-5\)\. /);
-  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(state, "cache", "pace", `worker-${SID}.a1.json`), "utf8")).said, 2);
-  assert.equal(run(hook("pace.mjs"), ["tool"], { input }).out, ""); // inside pace.check_s
-  for (const agent_type of ["Explore", "agent-pm-kit:researcher"]) {
-    assert.equal(run(hook("pace.mjs"), ["tool"], { input: { ...input, agent_id: "a2", agent_type } }).out, "");
-  }
+test("pace, worker: a native pm-kit agent measures its own transcript (--agent) against haiku:native 200K; once per check interval; other subagents and researchers get nothing", () => withHome((h) => {
+  const { home, state, run } = h;
+  const t = path.join(home, "p", "t.jsonl");
+  const input = { session_id: SID, cwd: home, transcript_path: t, hook_event_name: "PostToolUse", agent_id: "a1", agent_type: "agent-pm-kit:implementer" };
+  const [cap, inside, explore, researcher, gone] = wrap(h, [
+    { p: input, reply: reply(210_000) },
+    { p: input, reply: reply(210_000) }, // inside pace.check_s
+    { p: { ...input, agent_id: "a2", agent_type: "Explore" }, reply: reply(500_000) },
+    { p: { ...input, agent_id: "a2", agent_type: "agent-pm-kit:researcher" }, reply: reply(500_000) },
+    { p: { ...input, agent_id: "a4" }, reply: "" }, // no own transcript: context_usage fails -> "" -> silent, measured time kept
+  ]);
+  assert.match(cap.text, /^\[automatic sticky note · hook:pace · for the Worker · not a message from the Manager\]\nContext 210K reached your 200K impl soft cap \(claude-haiku-5-5\)\. .*; id a1\)/);
+  assert.deepEqual(cap.args, ["context_usage.py", "--json", "--cwd", home, "--transcript", t, "--agent", "a1"]);
+  assert.equal(said(state, SID, "a1").said, 2);
+  for (const s of [inside, explore, researcher]) assert.deepEqual(s, { text: "", args: null });
   assert.equal(fs.existsSync(path.join(state, "cache", "pace", `worker-${SID}.a2.json`)), false);
-  assert.equal(run(hook("pace.mjs"), ["prompt"], { input: { ...input, agent_id: "a3" } }).out, ""); // prompt mode: no worker check
-  const gone = run(hook("pace.mjs"), ["tool"], { input: { ...input, agent_id: "a4" } }); // no own transcript: unreadable -> silent, measured time kept, no error row
-  assert.deepEqual([gone.rc, gone.out], [0, ""]);
-  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(state, "cache", "pace", `worker-${SID}.a4.json`), "utf8")).said, 0);
+  assert.equal(gone.text, "");
+  assert.equal(said(state, SID, "a4").said, 0);
+  assert.equal(run(hook("pace.mjs"), ["prompt"], { input: { ...input, agent_id: "a3" } }).out, ""); // prompt mode: no worker check (returns before any tool run)
   assert.equal(fs.existsSync(path.join(state, "hook-errors.log")), false);
 }));
 
-test("pace hook, worker: the PM's extension of the agent id silences it below K and re-arms the cap text at K; a compaction in its own transcript ends it", () => withHome((h) => {
-  const { home, state, run, write } = h;
-  write("p/t.jsonl", usage(10_000) + "\n");
-  const own = write("p/t/subagents/agent-a1.jsonl", usage(210_000, { isSidechain: true, agentId: "a1" }) + "\n");
+test("pace, worker: the PM's extension silences it below K and re-arms the cap text at K; its end (extend null) restores the cap", () => withHome((h) => {
+  const { home, state } = h;
   const input = { session_id: SID, cwd: home, transcript_path: path.join(home, "p", "t.jsonl"), hook_event_name: "PostToolUse", agent_id: "a1", agent_type: "agent-pm-kit:implementer" };
-  const pace = path.join(state, "cache", "pace", `worker-${SID}.a1.json`);
-  assert.match(check(h, input), /reached your 200K impl soft cap .*; id a1\)/);
-  write(".agent-pm-kit/context-extend.json", JSON.stringify({ a1: { k: 250, set: new Date(Date.now() - 1000).toISOString() } }));
-  const again = (done) => { fs.writeFileSync(pace, JSON.stringify({ ...JSON.parse(fs.readFileSync(pace, "utf8")), t: 0 })); return check(h, input, { done }); }; // t 0: past pace.check_s
-  assert.equal(again((s) => s.ext === 250), ""); // 210K < 250K
-  const st = JSON.parse(fs.readFileSync(pace, "utf8"));
-  assert.deepEqual([st.said, st.ext], [0, 250]); // the grant re-armed the levels
-  fs.appendFileSync(own, usage(255_000, { isSidechain: true, agentId: "a1" }) + "\n");
-  assert.match(again(), /\nContext 255K reached the 250K extension the PM granted \(claude-haiku-5-5\)\. At the cap/);
-  assert.equal(again(() => true), ""); // said once
-  fs.appendFileSync(own, JSON.stringify({ type: "system", subtype: "compact_boundary", isSidechain: true, timestamp: new Date(Date.now() + 60_000).toISOString(), compactMetadata: { postTokens: 9000 } }) + "\n" + usage(20_000, { isSidechain: true, agentId: "a1" }) + "\n");
-  assert.equal(again((s) => s.ext === null), ""); // extension ended, back under the 200K cap
-  assert.deepEqual(JSON.parse(fs.readFileSync(pace, "utf8")).ext, null);
+  const steps = wrap(h, [
+    { p: input, reply: reply(210_000) },
+    { p: input, reply: reply(210_000, 250), fresh: true }, // 210K < 250K
+    { p: input, reply: reply(255_000, 250), fresh: true },
+    { p: input, reply: reply(255_000, 250), fresh: true }, // said once
+    { p: input, reply: reply(20_000), fresh: true }, // extension ended (compaction), back under the 200K cap
+  ]);
+  assert.match(steps[0].text, /reached your 200K impl soft cap .*; id a1\)/);
+  assert.equal(steps[1].text, "");
+  assert.match(steps[2].text, /\nContext 255K reached the 250K extension the PM granted \(claude-haiku-5-5\)\. At the cap/);
+  assert.deepEqual([steps[3].text, steps[4].text], ["", ""]);
+  assert.deepEqual(said(state, SID, "a1").ext, null);
 }));
 
-test("pace hook, worker: a delegated session reads its own transcript against the haiku entry (250K): WRAP at 70 %; a researcher brief is silent; the PM gets no worker text", () => withHome((h) => {
+test("pace, worker: a grant re-arms the levels (said 0, ext K)", () => withHome((h) => {
+  const { home, state } = h;
+  const input = { session_id: SID, cwd: home, transcript_path: path.join(home, "p", "t.jsonl"), hook_event_name: "PostToolUse", agent_id: "a1", agent_type: "agent-pm-kit:implementer" };
+  wrap(h, [{ p: input, reply: reply(210_000) }, { p: input, reply: reply(210_000, 250), fresh: true }]);
+  const st = said(state, SID, "a1");
+  assert.deepEqual([st.said, st.ext], [0, 250]);
+}));
+
+test("pace, worker: a delegated session reads its brief against the haiku entry (250K): WRAP at 70 %; a timeout says nothing and counts nothing; Kind picks the cap row; research is silent", () => withHome((h) => {
   const { home, state, run, write } = h;
   const t = write("p/w.jsonl", [brief("implementer"), usage(180_000)].join("\n") + "\n");
   const input = { session_id: SID, cwd: home, transcript_path: t, hook_event_name: "PostToolUse" };
-  const extraEnv = { T3CODE_THREAD_ID: "thread:delegated-task:x" };
-  // measurement unavailable (tools.json uv = a program that cannot run the tool; same path as a timeout): silent, nothing counted as said, the next check speaks
-  const broken = write(".agent-pm-kit/tools.json", { uv: process.execPath });
-  assert.equal(check(h, input, { extraEnv, done: () => true }), "");
-  const file = path.join(state, "cache", "pace", `worker-${SID}.json`);
-  assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).said, 0);
-  fs.rmSync(broken);
-  fs.writeFileSync(file, JSON.stringify({ t: 0, said: 0, ext: null }));
-  assert.match(check(h, input, { extraEnv }), /\nContext 180K, past 70 % of your 250K impl soft cap \(claude-haiku-5-5\): start wrapping up/);
+  const sid = (n) => SID.replace(/.$/, String(n));
   const res = write("p/r.jsonl", [brief("researcher"), usage(500_000)].join("\n") + "\n");
-  assert.equal(run(hook("pace.mjs"), ["tool"], { input: { ...input, session_id: SID.replace(/.$/, "1"), transcript_path: res } }).out, "");
-  const pm = write("p/pm.jsonl", [JSON.stringify({ type: "user", message: { content: "hello" } }), usage(500_000)].join("\n") + "\n");
-  assert.equal(run(hook("pace.mjs"), ["tool"], { input: { ...input, session_id: SID.replace(/.$/, "2"), transcript_path: pm } }).out, "");
-  assert.equal(fs.existsSync(path.join(state, "cache", "pace", `worker-${SID.replace(/.$/, "2")}.json`)), false);
-  // brief Kind picks the cap row: mechanical -> one_concept (haiku has no own entry -> default 450K), research -> silent
   const mech = write("p/m.jsonl", [brief("implementer", "mechanical"), usage(315_000)].join("\n") + "\n");
-  assert.match(check(h, { ...input, session_id: SID.replace(/.$/, "3"), transcript_path: mech }), /\nContext 315K, past 70 % of your 450K one_concept soft cap \(claude-haiku-5-5\): start wrapping up/);
   const rk = write("p/k.jsonl", [brief("implementer", "research"), usage(500_000)].join("\n") + "\n");
-  assert.equal(run(hook("pace.mjs"), ["tool"], { input: { ...input, session_id: SID.replace(/.$/, "4"), transcript_path: rk } }).out, "");
+  const [timeout, wrapped, researcher, mechanical, research] = wrap(h, [
+    { p: input, reply: null },
+    { p: input, reply: reply(180_000), fresh: true },
+    { p: { ...input, session_id: sid(1), transcript_path: res }, reply: reply(500_000) },
+    { p: { ...input, session_id: sid(3), transcript_path: mech }, reply: reply(315_000) },
+    { p: { ...input, session_id: sid(4), transcript_path: rk }, reply: reply(500_000) },
+  ]);
+  assert.equal(timeout.text, "");
+  assert.deepEqual(timeout.args, ["context_usage.py", "--json", "--cwd", home, "--transcript", t]);
+  assert.match(wrapped.text, /\nContext 180K, past 70 % of your 250K impl soft cap \(claude-haiku-5-5\): start wrapping up/);
+  assert.deepEqual([researcher, research].map((s) => s.args), [null, null]);
+  assert.match(mechanical.text, /\nContext 315K, past 70 % of your 450K one_concept soft cap \(claude-haiku-5-5\): start wrapping up/); // haiku has no own one_concept entry -> default 450K
+  // a PM transcript is no Worker: the hook runs no worker check (and with no usage log, no PM measure either)
+  const pm = write("p/pm.jsonl", [JSON.stringify({ type: "user", message: { content: "hello" } }), usage(500_000)].join("\n") + "\n");
+  assert.equal(run(hook("pace.mjs"), ["tool"], { input: { ...input, session_id: sid(2), transcript_path: pm } }).out, "");
+  assert.equal(fs.existsSync(path.join(state, "cache", "pace", `worker-${sid(2)}.json`)), false);
 }));
 
 test("capSub: brief Kind -> worker.caps_k sub-key (lib/worker-caps.mjs)", () => {
