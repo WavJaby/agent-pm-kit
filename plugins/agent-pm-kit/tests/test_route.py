@@ -345,12 +345,36 @@ class LogObs(unittest.TestCase):
         self.assertEqual([(o["task"], o["cell"], o["y"]) for o in got], [("t1", ("haiku", "max", "claude-code"), 0.0), ("t1", ("opus", "low", "claude-code"), 1.0)])
 
 
+class KindGate(unittest.TestCase):
+    """kind_gates (MODE_BLOCKS): research gets no new worker on a Savings budget; other kinds, other modes and a budget already gated keep theirs."""
+
+    def test_research_gated_on_savings_only(self):
+        buds = {"claude-code": [bud("S", "Savings"), bud("N", "Normal"), bud("T", "Stop", gate="Stop"), bud("R", "Savings", gate="stale reading 9 min")]}
+        self.assertEqual([b["gate"] for b in rt.kind_gates(buds, "research")["claude-code"]], ["Savings: no new research worker", None, "Stop", "stale reading 9 min"])
+        self.assertEqual([b["gate"] for b in rt.kind_gates(buds, "bounded")["claude-code"]], [None, None, "Stop", "stale reading 9 min"])
+        self.assertIsNone(buds["claude-code"][0]["gate"])  # the input is not changed
+
+
 class Cli(unittest.TestCase):
-    C1, C2 = "claude-opus-5-5 low claude-code @a1", "claude-haiku-5-5 max claude-code @a1"
+    C1, C2 ="claude-opus-5-5 low claude-code @a1", "claude-haiku-5-5 max claude-code @a1"
 
     def run_cli(self, state, *args):
         env = dict(os.environ, HOME=state, USERPROFILE=state)  # config, accounts.json and usage log of the temp home: no reading -> no budgets beyond --cand
         return subprocess.run([sys.executable, "-I", os.path.join(SCRIPTS, "route.py"), "--state", state, *args], capture_output=True, text=True, encoding="utf-8", timeout=300, env=env)
+
+    def test_rank_research_gated_on_savings(self):
+        # codex weekly 90 % used, 6 d to reset: a Savings budget -> research's candidate on it is gated with the kind reason; bounded keeps it
+        now = int(datetime.datetime.now(datetime.timezone.utc).timestamp())
+        cand = "gpt-6.2-sol xhigh codex @codex"
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "usage-log.jsonl"), "w", encoding="utf-8") as f:
+                f.write(json.dumps({"t": now, "platform": "codex", "acct": "codex", "read_t": now, "used5": 0, "reset5": now + 3600, "used7": 90, "reset": now + 6 * 86400}) + "\n")
+            r = self.run_cli(d, "rank", "research", "--cand", cand)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("Savings: no new research worker", r.stdout)
+            r = self.run_cli(d, "rank", "bounded", "--cand", cand)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertNotIn("no new research worker", r.stdout)
 
     def test_rank_pick_record_audit(self):
         with tempfile.TemporaryDirectory() as d:

@@ -19,7 +19,7 @@ Candidates: --cand 'model effort harness @budget' (repeat); default = every benc
   and the pinned cell, x the budgets of its harness (quota_status.statuses; antigravity: the model's quota group only). A harness without a reading -> budget 'none', gated.
 Account (the chain's @budget): one mechanism, the score. quota_status 'price' per budget (none = 1, on pace) puts burn / unlimited first (0), then Sprint, then Normal, Savings last
   (price clamped to the applied mode's band; inside a band the lower scarcity first, equal prices: furthest behind its linear share first, budget_order); 'gate' (Stop, Hold5h,
-  stale reading) drops a budget. route.separate keeps each model family on its class of account (burn / pace) while that class has a usable budget, so each account's quota log
+  stale reading, kind_gates: research in Savings) drops a budget. route.separate keeps each model family on its class of account (burn / pace) while that class has a usable budget, so each account's quota log
   is dominated by one model (quota_fit weights): a hard preference, not a score term (its worth has no measured price); off once the weights are fitted.
   Unconstrained best gated -> one SUBSTITUTE line:
   SUBSTITUTE best=<chain> (P, E%5h) blocked: <gate> -> using <chain> (P, E%5h); expected: P, cost, score deltas (used - best; a budget gated by quota has no price: scored at 1).
@@ -72,6 +72,13 @@ def budgets(now, state=None):
 
 
 FREE_POLICIES = ("burn", "unlimited")  # quota_status.price 0: the budgets route.separate calls "burn"
+MODE_BLOCKS = {"research": ("Savings",)}  # kind -> quota modes whose budgets gate it: no new research worker in Savings
+
+
+def kind_gates(buds, kind):
+    """-> buds with each ungated budget in a mode MODE_BLOCKS[kind] names gated 'Savings: no new <kind> worker' (copies; buds unchanged)."""
+    blocked = MODE_BLOCKS.get(kind, ())
+    return {h: [dict(b, gate=f"{b['mode']}: no new {kind} worker") if not b["gate"] and b["mode"] in blocked else b for b in lst] for h, lst in buds.items()}
 
 
 def separate(cands, buds, cfg):
@@ -261,7 +268,7 @@ def run_rank(a):
     doc, _lp = bench_lib.load(a.state)
     view = rm.bench_view(doc)
     pin = parse_pin(cfg["route.pin"].get(a.kind, "off"))
-    buds = budgets(time.time(), a.state)
+    buds = kind_gates(budgets(time.time(), a.state), a.kind)
     cands, prices, blocked = candidates(a, doc, obs, buds, pin)
     cands, apart = separate(cands, buds, cfg)
     if not cands:

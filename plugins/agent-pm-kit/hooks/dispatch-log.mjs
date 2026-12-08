@@ -79,6 +79,14 @@ export function routingInput(p, ts = Date.now()) {
   };
 }
 
+/** PM note for a routed dispatch (Kind: brief) that names no model (Agent: tool_input.model; delegate_task: target.model). "" otherwise. */
+export function modelReminder(p) {
+  const input = routingInput(p);
+  if (!input || (p.tool_name === "Agent" ? p.tool_input?.model : p.tool_input?.target?.model)) return "";
+  const ran = input.model === "?" ? "" : ` It ran on ${input.model}.`; // Agent: the response's resolvedModel
+  return `Every dispatch names BEST's model: this call names none, so the worker's model is not set from BEST. Name BEST's first link on every dispatch (\`route.py rank ${input.kind}\`).${ran}`;
+}
+
 /** Appends the routing row of one input (routingInput) through route_log.py hook; throws when the run fails (stderr named). */
 export function routingRow(input) {
   const r = runTool(ROUTE_LOG, ["hook"], { input: JSON.stringify(input), encoding: "utf8", windowsHide: true, timeout: ROUTE_TIMEOUT_MS });
@@ -245,7 +253,10 @@ function main(mode) {
   if (role(p) !== PM) return;
   const notes = []; // PostToolUse additionalContext parts: one output object per run
   try {
-    if (mode === "post-tool") notes.push(routingSink(() => { const input = routingInput(p); if (input) routingRow(input); }));
+    if (mode === "post-tool") {
+      notes.push(routingSink(() => { const input = routingInput(p); if (input) routingRow(input); }));
+      notes.push(modelReminder(p));
+    }
     ledgerWrite(mode, p, notes);
   } finally {
     const text = notes.filter(Boolean).join("\n\n");
