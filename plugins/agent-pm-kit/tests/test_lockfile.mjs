@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { LOCK_POLL_MS, LOCK_WAIT_MS, renameRetry, writeFileAtomic } from "../lib/lockfile.mjs";
+import { acquire, LOCK_POLL_MS, LOCK_WAIT_MS, release, renameRetry, writeFileAtomic } from "../lib/lockfile.mjs";
 
 const refused = (code) => Object.assign(new Error(code), { code });
 /** rename seam failing `times` times with `code`, then real; counts attempts and the sleeps between them. */
@@ -32,6 +32,22 @@ test("renameRetry: refused for good -> throws after 1 + LOCK_WAIT_MS / LOCK_POLL
     assert.throws(() => writeFileAtomic(f, "new", s), { code: "EBUSY" });
     assert.deepEqual([s.attempts, fs.readFileSync(f, "utf8"), fs.readdirSync(d)], [1 + LOCK_WAIT_MS / LOCK_POLL_MS, "old", ["s.json"]]);
   } finally { fs.rmSync(d, { recursive: true, force: true }); }
+});
+
+test("acquire: a delete-pending lock (EPERM on Windows) counts as held; past waitMs the denial throws", { skip: process.platform !== "win32" }, () => {
+  const d = tmpDir(), lock = path.join(d, "x.lock"), real = fs.openSync;
+  let calls = 0, times = 3;
+  fs.openSync = (...a) => { if (++calls <= times) throw refused("EPERM"); return real(...a); };
+  try {
+    assert.deepEqual([acquire(lock, LOCK_WAIT_MS), calls], [true, 4]);
+    release(lock);
+    [calls, times] = [0, Infinity];
+    assert.throws(() => acquire(lock, 2 * LOCK_POLL_MS), { code: "EPERM" });
+    assert.ok(!fs.existsSync(lock));
+  } finally {
+    fs.openSync = real;
+    fs.rmSync(d, { recursive: true, force: true });
+  }
 });
 
 test("renameRetry: another error throws at once; dropTmp false keeps the source", () => {

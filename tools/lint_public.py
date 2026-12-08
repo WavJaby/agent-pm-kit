@@ -155,7 +155,8 @@ def selftest():
                               cwd=repo, capture_output=True, text=True, check=True).stdout.strip()
 
     def lint_in(repo, *args):
-        return subprocess.run([sys.executable, os.path.join(repo, "tools", "lint_public.py"), *args],
+        # -B: no __pycache__ in the fixture -- an untracked .pyc carries the temp path, a home-path hit whenever the byte before `C:` is non-word (8.3 TEMP)
+        return subprocess.run([sys.executable, "-B", os.path.join(repo, "tools", "lint_public.py"), *args],
                               cwd=repo, capture_output=True, text=True)
 
     def make(repo, texts, name="notes.txt"):

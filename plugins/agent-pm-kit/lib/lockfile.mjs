@@ -8,7 +8,9 @@ export const LOCK_MODE = 0o600; // = _paths.LOCK_MODE
 export const LOCK_POLL_MS = 50;
 export const LOCK_WAIT_MS = 10_000; // = _paths.LOCK_WAIT_S * 1000: a holder does one read + one write (ms); 10 s rides out a stalled disk, then the caller fails loudly
 
-export const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+const DELETE_PENDING = new Set(["EPERM", "EACCES"]); // libuv's codes for ERROR_ACCESS_DENIED
+
+export const pause =(ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
 /** Takes `lock`, waiting up to waitMs (0 = one try); a stale lock is reclaimed. -> true when held (release with `release`), false when still held by another after waitMs. */
 export function acquire(lock, waitMs = 0) {
@@ -18,6 +20,13 @@ export function acquire(lock, waitMs = 0) {
       fs.closeSync(fs.openSync(lock, "wx", LOCK_MODE));
       return true;
     } catch (e) {
+      // Windows: a lock another process just removed is delete-pending until its last handle closes -> exclusive create fails EPERM, not EEXIST.
+      // = held: poll; past waitMs a real denial throws as itself (= _paths.locked).
+      if (DELETE_PENDING.has(e.code) && process.platform === "win32") {
+        if (Date.now() >= end) throw e;
+        pause(LOCK_POLL_MS);
+        continue;
+      }
       if (e.code !== "EEXIST") throw e;
     }
     try {
