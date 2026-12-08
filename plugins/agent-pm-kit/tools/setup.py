@@ -5,12 +5,15 @@ The skill (skills/setup/SKILL.md) asks the user; this tool only does what a choi
 `check`: node, uv, claude, git -> JSON {name: {path, version} | null}; rc 1 when one is missing.
 `backup`: copies <config>/CLAUDE.md + settings.json into <state>/backup/<time>/ with manifest.json (which existed); prints the dir. `restore DIR`: puts them back byte-identical, removes those that did not exist.
 `compare`: JSON row per rule section (core rules/*.md and every module of rules/modules.json, split at headings; module rows carry "module": true): new | same (every line already in the user's CLAUDE.md) | differs (same heading or some lines present; both texts given) | imported (loaded through <config>/rules/agent-pm-kit).
-`apply --choice import|skip [--modules a,b]`: installs the rule set into <state>/rules/ = core rules/*.md + the chosen modules (rules/modules/<name>.md), flat, nothing else; import links <config>/rules/agent-pm-kit -> <state>/rules (junction on Windows, symlink elsewhere); skip links nothing.
+`apply --choice import|skip [--modules a,b] [--keep a,b]`: installs the rule set into <state>/rules/ = core rules/*.md + the chosen modules (rules/modules/<name>.md), flat, nothing else; import links <config>/rules/agent-pm-kit -> <state>/rules (junction on Windows, symlink elsewhere); skip links nothing.
   --modules: one set per person, shared by every platform (setup.json "modules"); omitted -> the recorded set (none recorded yet -> every module: the fresh-install default); "" -> none.
+  --keep: installed rule names (".md" optional) whose file in <state>/rules is the user's: no apply, --platform included, overwrites it (a missing one is still installed).
+    Recorded as setup.json "keep"; omitted -> the recorded set; "" -> none (shipped text back). A name outside the installed set -> refused, nothing changed; a recorded one that left the set is removed with its file.
+    compare marks each row of a kept file "kept": true.
   Module questions come from rules/modules.json {name: {question, example, binds, settings_keys}}. A module is on = rules imported and the set names it; no set recorded yet -> on (module_on = lib/modules.mjs moduleOn).
   The link goes into every dir of this config dir's config-links group (primary + mirrors share CLAUDE.md, not rules/). CLAUDE.md is never written. A rules/agent-pm-kit that is a real dir or a link elsewhere = conflict: JSON {conflicts}, rc 1, nothing changed.
   A CLAUDE.md still holding the retired @-import block (<!-- agent-pm-kit:begin --> .. end) -> compare and apply refuse until migration 0.1.19_rules_dir moved it. A setup.json from before modules (a choice, no "modules"; or choice "merge", per-rule merge retired) -> compare and apply refuse until migration 0.1.19_rules_modules converted it.
-  Records <state>/setup.json {version, rules_sha, choice, rules, modules}; rules_sha covers core + chosen modules + the manifest; skip records rules "declined" (reviewed, not imported: the nudge returns only when the shipped rules change). A second run with the same choice changes no byte.
+  Records <state>/setup.json {version, rules_sha, choice, rules, modules, keep (when any)}; rules_sha covers core + chosen modules + the manifest; skip records rules "declined" (reviewed, not imported: the nudge returns only when the shipped rules change). A second run with the same choice changes no byte.
   import also creates the personal store <state>/personal/ when absent (personal.py init_store: entries/, header-only index/INDEX.md, git repo; an existing store is never written)
   and links <config>/rules/agent-pm-kit-personal -> <state>/personal/index/ per group dir (output "personal": {store_created, linked}; a real dir or foreign link there = conflict as above).
 `remove`: deletes our rules/agent-pm-kit and rules/agent-pm-kit-personal links in each dir of the group (never the store) (a real dir or foreign link is listed as kept) and reverts the recorded settings changes.
@@ -389,6 +392,7 @@ def compare(cfg):
     own = read_text(os.path.join(cfg, "CLAUDE.md"))
     imported = set(linked_rules(cfg))
     own_lines = {norm(x) for x in own.split("\n") if norm(x)}
+    kept = {n for n in recorded_keep(recorded_modules()) if os.path.isfile(os.path.join(installed_dir(), f"{n}.md"))}
     own_sections = {norm(t): t for t, _ in sections(own) if t}
     by_title = {norm(t): b for t, b in sections(own) if t}
     rows = []
@@ -398,7 +402,7 @@ def compare(cfg):
             if not lines:  # heading over sub-sections only
                 continue
             found = sum(1 for x in lines if x in own_lines)
-            row = {"rule": rule, "section": title, "found": found, "total": len(lines), **({"module": True} if is_mod else {})}
+            row = {"rule": rule, "section": title, "found": found, "total": len(lines), **({"module": True} if is_mod else {}), **({"kept": True} if rule in kept else {})}
             if rule in imported:
                 row["status"] = "imported"
             elif lines and found == len(lines):
@@ -564,16 +568,43 @@ def installed_names(modules):
     return core_names() + list(modules)
 
 
-def copy_rules(modules):
-    """<state>/rules = core rules/*.md + the chosen modules' rules/modules/<name>.md, flat; any other .md there goes (a module no longer chosen, a rule a newer version dropped)."""
+def copy_rules(modules, keep=()):
+    """<state>/rules = core rules/*.md + the chosen modules' rules/modules/<name>.md, flat; any other .md there goes (a module no longer chosen, a rule a newer version dropped).
+    A name in keep whose file exists stays as it is: the user's text."""
     dst = installed_dir()
     os.makedirs(dst, exist_ok=True)
-    want = {f"{n}.md": source_file(n) for n in installed_names(modules)}
-    for name, src in want.items():
-        write_if_changed(os.path.join(dst, name), read_bytes(src))
+    want = {f"{n}.md": n for n in installed_names(modules)}
+    for name, rule in want.items():
+        path = os.path.join(dst, name)
+        if rule not in keep or not os.path.isfile(path):
+            write_if_changed(path, read_bytes(source_file(rule)))
     for f in glob.glob(os.path.join(dst, "*.md")):
         if os.path.basename(f) not in want:
             os.remove(f)
+
+
+def recorded_keep(modules):
+    """-> the kept names setup.json records (one per person, every platform) that are in the installed set of modules."""
+    rec = setup_record().get("keep") or []
+    return [n for n in installed_names(modules) if n in rec]
+
+
+def pick_keep(names, modules):
+    """names None = the recorded set; else the named rules in installed order (".md" optional), a name outside the installed set -> SystemExit."""
+    if names is None:
+        return recorded_keep(modules)
+    names = [n.removesuffix(".md") for n in names]
+    known = installed_names(modules)
+    unknown = [n for n in names if n not in known]
+    if unknown:
+        raise SystemExit(f"{NAME}: --keep: not in the installed rule set: {', '.join(unknown)}; installed: {', '.join(known)}")
+    return [n for n in known if n in names]
+
+
+def save_keep(keep):
+    """setup.json "keep" = keep (empty drops it); every other record stays."""
+    rec = {k: v for k, v in setup_record().items() if k != "keep"}
+    write_record({**rec, **({"keep": keep} if keep else {})})
 
 
 def recorded_modules():
@@ -591,24 +622,25 @@ def module_on(name, rec=None):
     return rec.get("choice") == "import" and isinstance(rec["modules"], list) and name in rec["modules"]
 
 
-def apply(cfg, choice, modules=None):
-    """import | skip; modules None = the recorded set. The set is recorded with either choice: skip on Claude still sets what the other platforms install."""
+def apply(cfg, choice, modules=None, keep=None):
+    """import | skip; modules / keep None = the recorded set. Both are recorded with either choice: skip on Claude still sets what the other platforms install."""
     refuse_unmigrated()
     mods = recorded_modules() if modules is None else pick_modules(modules)
+    keep = pick_keep(keep, mods)
     dirs = link_group(cfg)
     refuse_legacy(dirs)
     conflicts = link_conflicts(dirs) + link_conflicts(dirs, "personal") if choice == "import" else []
     if conflicts:
         return {"conflicts": conflicts}
-    copy_rules(mods)
+    copy_rules(mods, keep)
     changed = link_rules(dirs) if choice == "import" else []
     personal = {}
     if choice == "import":  # the index loads with the rules: without the personal-memory rule it would be an unexplained list
         personal["store_created"] = init_store()
         personal["linked"] = [rules_link(d, "personal") for d in link_rules(dirs, "personal")] if os.path.isdir(link_dir("personal")) else []
-    rec = {"version": plugin_version(), "rules_sha": rules_sha(mods), "choice": choice, "rules": installed_names(mods) if choice == "import" else "declined", "modules": mods}
-    kept = {k: v for k, v in setup_record().items() if k in ("settings", "t3", "antigravity", "platforms")}  # the other steps' records outlive a rules choice
-    write_record({**rec, **kept})
+    rec = {"version": plugin_version(), "rules_sha": rules_sha(mods), "choice": choice, "rules": installed_names(mods) if choice == "import" else "declined", "modules": mods, **({"keep": keep} if keep else {})}
+    others = {k: v for k, v in setup_record().items() if k in ("settings", "t3", "antigravity", "platforms")}  # the other steps' records outlive a rules choice
+    write_record({**rec, **others})
     return {"linked": [rules_link(d) for d in changed], **({"personal": personal} if personal else {}), **rec}
 
 
@@ -911,15 +943,17 @@ def platform_compare(plat):
     return {"present": True, "homes": out, "recorded": {k: rec.get(k) for k in ("choice", "rules")} if rec else None}
 
 
-def platform_apply(plat, choice, store_root=None):
+def platform_apply(plat, choice, store_root=None, keep=None):
     """import: writes the pm-kit files of every target of plat from the installed set (core + the modules setup.json records), creates the personal store when absent; skip: records "declined", writes nothing
     (antigravity: takes setup's entry out of each T3 instance's config/rules.json again).
+    keep None = the recorded kept names; a list is recorded (either choice).
     store_root (codex import only): True / False adds / removes the store in each home's writable_roots (codex_store_root); None leaves it.
     Conflicts -> {conflicts}, nothing changed. Refuses while a file the platform loads holds older pm-kit text (refuse_older). Absent platform -> {present: false}."""
     if not platform_compare(plat)["present"]:
         return {"present": False}
     refuse_unmigrated()
     mods = recorded_modules()
+    kept = pick_keep(keep, mods)
     rules = installed_names(mods) if choice == "import" else None
     if rules is not None:
         refuse_older(plat)
@@ -929,11 +963,15 @@ def platform_apply(plat, choice, store_root=None):
         if rules is None:
             plan, t3, conflicts, _ = t3_plan(False, rec.get("t3") or {})
             changed = write_set(plan)
+            if keep is not None:
+                save_keep(kept)
             save_platform(plat, {**head, "files": rec.get("files") or {}, **({"t3": t3} if t3 else {})})
             return {"written": changed, **head, **({"conflicts": conflicts} if conflicts else {})}
         refuse_agy_path()
         recorded = set((rec.get("files") or {}).values())
-        big = [f"{r}.md ({os.path.getsize(source_file(r))} B)" for r in rules if os.path.getsize(source_file(r)) > AGY_MAX]
+        inlined = {r: os.path.join(installed_dir(), f"{r}.md") for r in rules}
+        inlined = {r: p if r in kept and os.path.isfile(p) else source_file(r) for r, p in inlined.items()}  # the text agy will load
+        big = [f"{r}.md ({os.path.getsize(p)} B)" for r, p in inlined.items() if os.path.getsize(p) > AGY_MAX]
         if big:
             raise SystemExit(f"{NAME}: over Antigravity's {AGY_MAX} B per-file cap (would be truncated): {', '.join(big)}")
         plan, conflicts = [], []
@@ -948,20 +986,26 @@ def platform_apply(plat, choice, store_root=None):
         t3_writes, t3, t3_conflicts, skipped = t3_plan(True, rec.get("t3") or {})
         if conflicts or t3_conflicts:
             return {"conflicts": conflicts + t3_conflicts}
-        copy_rules(mods)
+        copy_rules(mods, kept)
+        if keep is not None:
+            save_keep(kept)
         created = init_store()
         changed = write_set(plan + t3_writes)
         save_platform(plat, {**head, "dir": gemini_dir(), "files": {os.path.basename(p): sha(d) for p, d in plan if d is not None}, **({"t3": t3} if t3 else {})})
         return {"written": changed, "store_created": created, **({"t3_own_rules": skipped} if skipped else {}), **head}
     homes = codex_homes()
     if rules is None:
+        if keep is not None:
+            save_keep(kept)
         save_platform(plat, {**head, "homes": rec.get("homes") or {}})
         return {"written": [], **head}
     conflicts = [{"path": codex_paths(h)[1], "status": "conflict", "detail": "AGENTS.override.md not written by setup: never replaced; merge it into AGENTS.md or move it aside, then rerun"}
                  for h in homes if ours_head(codex_paths(h)[1], OVR_HEAD) == "conflict"]
     if conflicts:
         return {"conflicts": conflicts}
-    copy_rules(mods)
+    copy_rules(mods, kept)
+    if keep is not None:
+        save_keep(kept)
     created = init_store()  # before the overrides: each carries the store's INDEX.md as its tail
     plan = [(codex_paths(h)[1], codex_override(codex_paths(h)[0], rules)) for h in homes]
     changed = write_set(plan)
@@ -2420,6 +2464,51 @@ def modules_selftest(ok, run):
             ok(want in str(r) and want in str(r2) and tree_snapshot(h) == before, f"broken manifest {want!r}: {r!r:.200}")
 
 
+def keep_selftest(ok, run):
+    """--keep on a temp home: the user's text survives later applies of every platform and reaches the Codex override; "" restores; unknown refused; a kept name that leaves the set goes."""
+    st = f".{NAME}"
+    mine, longer = b"# Git\n\n- my own git line\n", b"# Git\n\n" + b"x" * 24000 + b"\n"
+    shipped = read_bytes(os.path.join(RULES_DIR, "git.md"))
+    other = read_bytes(os.path.join(RULES_DIR, "execution.md"))
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as h:
+        os.makedirs(os.path.join(h, ".gemini"))
+        os.makedirs(os.path.join(h, ".codex"))
+        git, exe = (os.path.join(h, st, "rules", f) for f in ("git.md", "execution.md"))
+        rec = lambda: read_json(os.path.join(h, st, "setup.json"))
+        kept_rows = lambda: {r["rule"] for r in run(h, "compare") if r.get("kept")}
+        run(h, "apply", "--choice", "import")
+        write_bytes(git, mine)
+        for args in (("apply", "--choice", "import"), ("apply", "--platform", "codex", "--choice", "import"), ("apply", "--platform", "antigravity", "--choice", "skip")):
+            before = tree_snapshot(h)
+            r = run(h, *args, "--keep", "git,nope", rc=1)
+            ok("--keep: not in the installed rule set: nope" in str(r) and tree_snapshot(h) == before, f"keep unknown {args}: not refused {r!r:.200}")
+        ok("--keep goes with apply" in str(run(h, "compare", "--keep", "git", rc=2)), "keep: --keep outside apply not refused")
+        a = run(h, "apply", "--choice", "import", "--keep", "git.md")
+        ok(a.get("keep") == ["git"] and rec()["keep"] == ["git"] and read_bytes(git) == mine and kept_rows() == {"git"}, f"keep: {a!r:.300}")
+        # (args, whether it installs the rule set: a platform skip writes no rule file)
+        for args, installs in ((("apply", "--choice", "import"), True), (("apply", "--choice", "skip"), True), (("apply", "--platform", "codex", "--choice", "import"), True),
+                               (("apply", "--platform", "antigravity", "--choice", "import"), True), (("apply", "--platform", "antigravity", "--choice", "skip"), False)):
+            write_bytes(exe, b"# stale\n")
+            run(h, *args)
+            ok(read_bytes(git) == mine and read_bytes(exe) == (other if installs else b"# stale\n") and rec()["keep"] == ["git"], f"keep lost by {args}")
+        ok("- my own git line" in read_text(os.path.join(h, ".codex", "AGENTS.override.md")), "keep: codex override lacks the kept text")
+        write_bytes(git, longer)
+        r = run(h, "apply", "--platform", "antigravity", "--choice", "import", rc=1)
+        ok("per-file cap" in str(r) and "git.md (" in str(r), f"keep: agy cap not measured on the kept file {r!r:.200}")
+        write_bytes(git, mine)
+        run(h, "apply", "--choice", "import", "--keep", "")
+        ok(read_bytes(git) == shipped and "keep" not in rec() and kept_rows() == set(), "keep \"\": shipped text not back")
+        # recorded through a platform apply; a missing kept file is installed
+        os.remove(git)
+        run(h, "apply", "--platform", "codex", "--choice", "import", "--keep", "git")
+        ok(read_bytes(git) == shipped and rec()["keep"] == ["git"], "keep: missing file not installed or not recorded by --platform")
+        # a kept module that leaves the set: file and record go
+        mod = list(manifest())[0]
+        run(h, "apply", "--choice", "import", "--keep", mod)
+        run(h, "apply", "--choice", "import", "--modules", "")
+        ok(not os.path.exists(os.path.join(h, st, "rules", f"{mod}.md")) and "keep" not in rec(), f"keep: unchosen module {mod} left")
+
+
 def rule_tree_problems(root=RULES_DIR):
     """-> problems of a shipped rules tree (root = rules/: core *.md, modules.json, modules/*.md); [] = sound. Three invariants:
     manifest keys == modules/*.md stems (a stray file is never installed, an entry without file breaks setup);
@@ -2838,6 +2927,7 @@ def selftest():
     modules_selftest(ok, run)
     rule_tree_selftest(ok)
     memory_selftest(ok, run)
+    keep_selftest(ok, run)
     real_after = {t: hashlib.sha256(read_bytes(os.path.join(real, t)) or b"").hexdigest() for t in TARGETS}
     ok(real_after == real_before, "the real config dir changed")
     ok((sorted(os.listdir(real_state)) if os.path.isdir(real_state) else None) == real_state_before, "the real state root changed")
@@ -2862,7 +2952,7 @@ def platform_main(a, split):
                 raise SystemExit("apply --platform takes no --modules: the set is one per person, chosen by `apply` (Claude) and recorded in setup.json")
             if a.store_root is not None and plat != "codex":
                 raise SystemExit("--store-root: Codex only (Claude and Antigravity read the store without a sandbox grant)")
-            out = platform_apply(plat, a.choice, None if a.store_root is None else a.store_root == "yes")
+            out = platform_apply(plat, a.choice, None if a.store_root is None else a.store_root == "yes", None if a.keep is None else split(a.keep))
         except OSError as e:
             sys.exit(f"{NAME}: apply failed, every file put back as it was: {e}")
         emit(out)
@@ -2887,6 +2977,7 @@ def main():
     ap.add_argument("--config-dir", help="Claude config dir (default: CLAUDE_CONFIG_DIR, else ~/.claude)")
     ap.add_argument("--choice", choices=["import", "skip"], help="apply: import = core rules + the chosen modules, skip = nothing linked or written (the module set is still recorded)")
     ap.add_argument("--modules", help="apply: comma-separated module names from rules/modules.json (\"\" = none; omitted = the recorded set)")
+    ap.add_argument("--keep", help="apply (any --platform): comma-separated installed rule names whose file in <state>/rules is left as it is (\"\" = none, shipped text back; omitted = the recorded set)")
     ap.add_argument("--fake-modules", help=argparse.SUPPRESS)  # selftest: a dir holding modules.json + modules/ replaces rules/ as the module source
     ap.add_argument("--keys", default="", help="settings: comma-separated top-level snippet keys (default: all)")
     ap.add_argument("--take", default="", help="settings: comma-separated dotted paths whose snippet value replaces a different current value")
@@ -2914,6 +3005,8 @@ def main():
         MOD_ROOT[0] = a.fake_modules
     if a.modules is not None and a.mode != "apply":
         ap.error("--modules goes with apply")
+    if a.keep is not None and a.mode != "apply":
+        ap.error("--keep goes with apply")
     if a.platform != "claude" and a.mode in ("backup", "compare", "apply", "remove", "settings", "drop-old"):
         return platform_main(a, split)
     if a.mode == "memory":
@@ -2977,7 +3070,7 @@ def main():
         if not a.choice:
             ap.error("apply needs --choice")
         try:
-            out = apply(cfg, a.choice, None if a.modules is None else split(a.modules))
+            out = apply(cfg, a.choice, None if a.modules is None else split(a.modules), None if a.keep is None else split(a.keep))
         except OSError as e:
             sys.exit(f"{NAME}: apply failed, every rules link put back as it was: {e}")
         emit(out)
