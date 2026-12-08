@@ -1031,6 +1031,26 @@ def docs_drift_external_leg(tmp: Path) -> None:
     missing = drift("--external-root", str(tmp / "no-such-root"))
     check("a root that is not a directory is reported, not skipped", "is not a directory" in missing, missing)
 
+    # docs_links reads the same declaration: a cited path under a declared root is not its code root's to judge.
+    (ext / "tooling" / "ext_code.py").write_text("X = 1\n", encoding="utf-8")
+    (root / "docs" / ".agent" / "memory" / "M2.md").write_text("Cites [code](tooling/ext_code.py) and [gone](tooling/never.py).\n", encoding="utf-8")
+    new_project(root)
+
+    def link_rows() -> dict[str, str]:
+        p = tool("docs_links.py", "check", "--json", f"docs/{PRIVATE}/memory/M2.md", cwd=root)
+        try:
+            return {r["path"]: r["state"] for r in json.loads(p.stdout)["citations"]}
+        except ValueError:
+            return {"error": p.stdout + p.stderr}
+
+    declared_rows = link_rows()
+    check("docs_links: a citation into a declared external root is not reported; an absent one still is",
+          "tooling/ext_code.py" not in declared_rows and declared_rows.get("tooling/never.py") == "UNRESOLVED", str(declared_rows))
+    (root / "docs" / ".agent" / ".external-roots").unlink()
+    undeclared_rows = link_rows()
+    check("docs_links: without the declaration the same citation is UNRESOLVED",
+          undeclared_rows.get("tooling/ext_code.py") == "UNRESOLVED", str(undeclared_rows))
+
 
 def docs_drift_links_leg(tmp: Path) -> None:
     """A link resolves from its own directory when the target is a repo file, dangles when it leaves the repo; a bare name is judged in the corpus or a declared root."""
