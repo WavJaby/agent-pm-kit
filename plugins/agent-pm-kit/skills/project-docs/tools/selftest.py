@@ -2229,12 +2229,12 @@ def docs_request_leg(tmp: Path) -> None:
 
 
 def requests_as_items(root: Path, P: str, N: str, rec, rows, snapshot, py, commit) -> None:
-    """dispatch-only I3 (mode-free): decision recorded `at` a request, `rec close req:<n>`, context ids judged by kind, a split request closed by landing only when every dispatch is done.
+    """dispatch-only I3 (mode-free): decision recorded `at` a request, `rec close req:<n>`, context ids judged by kind, a request with a running dispatch not closed by landing.
     Continues docs_request_leg's project: req:4..7 open, src/x.py defines `run`."""
     ledger = root / "docs" / PRIVATE / ".ledger.jsonl"
     state = ("import docs_state as ds, json\nfrom docs_links import ROOT\nfrom _project import code_root\n"
              "g, gs, rows = ds.load_state(code_root(ROOT, None))\n"
-             "print(json.dumps({'req': {k: [n['state'], n.get('closed_by')] for k, n in g.nodes.items() if n['type'] == 'request'}, 'anomalies': ds.ledger_anomalies(g, rows, gs['nodes'])}))\n")
+             "print(json.dumps({'req': {k: [n['state'], n.get('closed_by')] for k, n in g.nodes.items() if n['type'] == 'request'}, 'anomalies': ds.ledger_anomalies(g, rows)}))\n")
 
     def append(*new: dict) -> None:
         with open(ledger, "a", encoding="utf-8") as f:
@@ -2301,31 +2301,32 @@ def requests_as_items(root: Path, P: str, N: str, rec, rows, snapshot, py, commi
     check("around req:4 lists every linked key once: the opening one, then ref / also links", got == [f"msg {k}" for k in (opener, yes, more, q)], p.stdout + p.stderr)
     p = tool("docs_graph.py", "around", made or "req:0", cwd=root)
     check("around the confirmed request: the confirmation and the question", [ln for ln in p.stdout.splitlines() if ln.startswith("msg ")] == [f"msg {yes}", f"msg {q}"], p.stdout + p.stderr)
-    for name, item, want in (("closed (close row)", {"ref": "req:5"}, "already closed"), ("unknown", {"ref": "req:99"}, "no such request"), ("closed by landing", {"ref": "req:2"}, "already closed"),
+    closed = {k: json.loads(py(state).stdout)["req"][k] for k in ("req:2", "req:5", "req:8")}  # req:8: closed by its `at` + `record` decision
+    n = len(rows())
+    p = rec({"msgs": {"a1b2c3d4.00000064": [{"ref": k} for k in ("req:2", "req:5", "req:8")]}})
+    got = json.loads(py(state).stdout)["req"]
+    check("ref to closed requests (landing, close row, at+record) -> one `msg` row, still closed",
+          p.returncode == 0 and [(r["t"], r.get("reqs")) for r in rows()[n:]] == [("msg", ["req:2", "req:5", "req:8"])]
+          and all(closed[k][0] == "closed" and got[k] == closed[k] for k in ("req:2", "req:5", "req:8")), p.stdout + p.stderr + str(got))
+    for name, item, want in (("unknown", {"ref": "req:99"}, "no such request"),
                              ("`also` an unrecorded key", {"ref": "req:4", "also": ["a1b2c3d4.000000ff"]}, "`also`"), ("ref with text", {"ref": "req:4", "text": "x"}, "keys from ref")):
         before = snapshot()
         p = rec({"msgs": {"a1b2c3d4.00000063": [{"text": "valid part"}, item]}})
         check(f"refused link: {name} -> exit 2, nothing written", p.returncode == 2 and want in p.stderr and snapshot() == before, f"rc={p.returncode} {p.stderr}")
 
     # --- I3 bullet 5: split request (two dispatches) closes by landing only when every dispatch is done
-    base = run(["git", "rev-parse", "main"], root, check=True).stdout.strip()
-    for b in ("s1", "s2"):
-        run(["git", "checkout", "-qb", b, "main"], root, check=True)
-        commit(f"{b}.txt")
-        run(["git", "checkout", "-q", "main"], root, check=True)
-    wt = lambda b: [{"path": str(root / f"gone-{b}"), "branch": b, "base": base}]  # noqa: E731
-    append({"t": "dispatch", "id": "d-s1", "role": "implementer", "task": "s1", "nodes": ["req:7"], "worktrees": wt("s1")},
-           {"t": "dispatch", "id": "d-s2", "role": "implementer", "task": "s2", "nodes": ["req:7"], "worktrees": wt("s2")},
-           {"t": "report", "id": "d-s2", "status": "completed"})
-    run(["git", "merge", "-q", "--no-ff", "-m", "merge s2", "s2"], root, check=True)
+    run(["git", "checkout", "-qb", "s1", "main"], root, check=True)
+    commit("s1.txt")
+    run(["git", "checkout", "-q", "main"], root, check=True)
+    run(["git", "merge", "-q", "--no-ff", "-m", "merge s1", "s1"], root, check=True)
+    sha = run(["git", "rev-parse", "s1"], root, check=True).stdout.strip()
+    append({"t": "dispatch", "id": "d-s1", "role": "implementer", "task": "s1", "nodes": ["req:7"]},
+           {"t": "commit", "node": "req:7", "sha": sha})
     got = json.loads(py(state).stdout)["req"]["req:7"]
-    check("I3 split request: last dispatch merged, earlier one still running -> request stays open", got == ["open", None], str(got))
+    check("I3 landed commit row, a dispatch still running -> request stays open", got == ["open", None], str(got))
     append({"t": "report", "id": "d-s1", "status": "completed"})
     got = json.loads(py(state).stdout)["req"]["req:7"]
-    check("I3 split request: earlier dispatch handed back, branch unmerged (in review) -> still open", got == ["open", None], str(got))
-    run(["git", "merge", "-q", "--no-ff", "-m", "merge s1", "s1"], root, check=True)
-    got = json.loads(py(state).stdout)["req"]["req:7"]
-    check("I3 split request: every branch merged -> closed by landing", got[0] == "closed", str(got))
+    check("I3 every dispatch handed back, commit row landed -> request closed by landing", got == ["closed", sha], str(got))
 
 
 def docs_show_leg(tmp: Path) -> None:
@@ -2480,9 +2481,9 @@ def docs_show_leg(tmp: Path) -> None:
 
 
 def derived_landing_leg(tmp: Path) -> None:
-    """V8b-2: landed derived from the branch a dispatch row recorded (no `commit` row), `in use` worktrees, `Nodes:` comma normalisation, the undefined-node anomaly,
+    """V8b-2: landed judged from `commit` rows only (a dispatch's worktree branch derives nothing), `in use` worktrees, `Nodes:` comma normalisation, the undefined-node anomaly,
     and the landed-under-open-State anomaly gated on the State line's last write (docs repo commit time) vs the merge time. All times are fixed commit dates."""
-    print("\nshow: branch-derived landing, in-use worktrees, Nodes normalisation, State-write gate")
+    print("\nshow: commit-row landing, in-use worktrees, Nodes normalisation, State-write gate")
     root = tmp / "derived-proj"
     agent = root / "docs" / PRIVATE
     (agent / "plan" / "t").mkdir(parents=True)
@@ -2513,7 +2514,6 @@ def derived_landing_leg(tmp: Path) -> None:
     git_at(D_TIP, ["checkout", "-q", "main"], root)
     for b in ("wa", "wb"):
         git_at(D_MERGE, ["merge", "-q", "--no-ff", "-m", f"merge {b}", b], root)
-    main_head = git_at(D_MERGE, ["rev-parse", "HEAD"], root)
     wt_c, wt_e, wt_f = tmp / "dl-wt-c", tmp / "dl-wt-e", tmp / "dl-wt-f"
     git_at(D_MERGE, ["worktree", "add", "-q", str(wt_c), "wc"], root)
     git_at(D_MERGE, ["worktree", "add", "-q", "-b", "we", str(wt_e), "main"], root)  # fresh worktree of a running worker: clean, at main's HEAD
@@ -2531,18 +2531,19 @@ def derived_landing_leg(tmp: Path) -> None:
     write_plan("manager verify the release")
     git_at(D_WRITE0, ["add", P], agent)
     git_at(D_WRITE0, ["commit", "-qm", "plan"], agent)
-    wt = lambda path, branch, b=base: {"path": str(path), "branch": branch, "base": b}  # noqa: E731
+    wt = lambda path: {"path": str(path)}  # noqa: E731
     ledger_rows = [
         {"t": "adopt", "ts": "2026-01-01T00:00:00.000Z"},
-        {"t": "dispatch", "id": "dA", "role": "implementer", "nodes": [f"{P}#A1"], "task": "a", "worktrees": [wt(root / "gone-a", "wa")]},
-        {"t": "dispatch", "id": "dB", "role": "implementer", "nodes": [f"{P}#A2"], "task": "b", "worktrees": [wt(root / "gone-b", "wb")]},
-        {"t": "dispatch", "id": "dC", "role": "implementer", "nodes": [f"{P}#A3"], "task": "c", "worktrees": [wt(wt_c, "wc")]},
-        {"t": "dispatch", "id": "dD", "role": "implementer", "nodes": [f"{P}#A4"], "task": "d", "worktrees": [wt(root / "gone-d", "wd")]},
-        {"t": "dispatch", "id": "dE", "role": "implementer", "nodes": [f"{P}#A5,", f"{P}#A1"], "task": "e", "worktrees": [wt(wt_e, "we", main_head)]},  # pre-split row: trailing comma
+        {"t": "dispatch", "id": "dA", "role": "implementer", "nodes": [f"{P}#A1"], "task": "a", "worktrees": [wt(root / "gone-a")]},
+        {"t": "dispatch", "id": "dB", "role": "implementer", "nodes": [f"{P}#A2"], "task": "b", "worktrees": [wt(root / "gone-b")]},
+        {"t": "dispatch", "id": "dC", "role": "implementer", "nodes": [f"{P}#A3"], "task": "c", "worktrees": [wt(wt_c)]},
+        {"t": "dispatch", "id": "dD", "role": "implementer", "nodes": [f"{P}#A4"], "task": "d", "worktrees": [wt(root / "gone-d")]},
+        {"t": "dispatch", "id": "dE", "role": "implementer", "nodes": [f"{P}#A5,", f"{P}#A1"], "task": "e", "worktrees": [wt(wt_e)]},  # pre-split row: trailing comma
         {"t": "dispatch", "id": "dF", "role": "researcher", "nodes": [f"{P}#Z9"], "task": "f"},
         {"t": "report", "id": "dA", "status": "completed"},
         {"t": "report", "id": "dB", "status": "completed"},
         {"t": "report", "id": "dD", "status": "completed"},
+        *({"t": "commit", "node": f"{N}#{sid}", "sha": tips[b]} for sid, b in (("A1", "wa"), ("A2", "wb"))),
     ]
     (agent / ".ledger.jsonl").write_text("".join(json.dumps(r) + "\n" for r in ledger_rows), encoding="utf-8")
 
@@ -2556,11 +2557,12 @@ def derived_landing_leg(tmp: Path) -> None:
     out = show()
     a1 = f"! {N}#A1: state `manager` but commit {tips['wa']} is on main"
     a2 = f"! {N}#A2: state `manager` but commit {tips['wb']} is on main"
-    check("dispatch branch merged, no commit row -> landed: open State written before the merge -> anomaly (merge time judged, not the earlier tip time)", a1 in out and a2 in out, "\n".join(out))
-    check("reported implementers whose branch carries commits -> no `no recorded commit` anomaly", not any("has no recorded commit" in ln for ln in out), "\n".join(out))
+    check("commit row of a merged branch -> landed: open State written before the merge -> anomaly (merge time judged, not the earlier tip time)", a1 in out and a2 in out, "\n".join(out))
+    check("reported implementer with no commit row -> anomaly, merged-or-not branch alike; one with a row -> none",
+          [ln for ln in out if "has no recorded commit" in ln] == [f"! {N}#A4: implementer report dD has no recorded commit"], "\n".join(out))
     check("dispatch branch with a commit, unmerged, running -> `running`, no review line", f"running {P}#A3 implementer dC c" in out and not any(ln.startswith(f"review {P}#A3") for ln in out), "\n".join(out))
-    check("dispatch branch with a commit, unmerged, reported -> review naming the branch", f"review {P}#A4 {tips['wd'][:7]} wd" in out, "\n".join(out))
-    check("landed / running / in-review items are not `next`; the untouched-by-landing queued item with a running dispatch is not either", not any(ln.startswith("next ") for ln in out), "\n".join(out))
+    check("dispatch branch with a commit, unmerged, reported, no commit row -> no review line", not any(ln.startswith("review ") for ln in out), "\n".join(out))
+    check("landed / running items are not `next`; the reported item with no commit row still is", [ln.split()[1] for ln in out if ln.startswith("next ")] == [f"{P}#A4"], "\n".join(out))
     check("pre-split ledger row `#A5,` -> normalised on read: running line names A5, no undefined-node anomaly for it", f"running {P}#A5 implementer dE e" in out and not any("#A5," in ln for ln in out), "\n".join(out))
     check("dispatch node no doc defines -> `!` anomaly naming node and dispatch", f"! {P}#Z9: dispatch dF names no id'd section or request" in out, "\n".join(out))
     labels = {Path(ln.split()[3]).name: ln.split(" ", 4)[-1] for ln in out if ln.startswith("git worktree ")}
@@ -2601,8 +2603,8 @@ def derived_landing_leg(tmp: Path) -> None:
     (agent / ".ledger.jsonl").write_text("".join(json.dumps(r) + "\n" for r in [*ledger_rows, *ended]), encoding="utf-8")
     out = show()
     labels = {Path(ln.split()[3]).name: ln.split(" ", 4)[-1] for ln in out if ln.startswith("git worktree ")}
-    check("cancelled / killed dispatch -> not running, no review line, no `no recorded commit` anomaly",
-          running_ids(out) == ["dF"] and not any(ln.startswith(f"review {P}#A3") for ln in out) and not any("has no recorded commit" in ln for ln in out), "\n".join(out))
+    check("cancelled / killed dispatch -> not running, no `no recorded commit` anomaly for it (dD's stays)",
+          running_ids(out) == ["dF"] and [ln for ln in out if "has no recorded commit" in ln] == [f"! {N}#A4: implementer report dD has no recorded commit"], "\n".join(out))
     check("cancelled dispatch's worktrees: clean at main -> removable; a commit not merged -> unmerged", labels == {"dl-wt-c": "unmerged", "dl-wt-e": "removable", "dl-wt-f": "removable"}, str(labels))
 
     (agent / ".ledger.jsonl").write_text("".join(json.dumps(r) + "\n" for r in ledger_rows), encoding="utf-8")
@@ -2622,17 +2624,16 @@ def derived_landing_leg(tmp: Path) -> None:
     labels = {Path(ln.split()[3]).name: ln.split(" ", 4)[-1] for ln in out if ln.startswith("git worktree ")}
     check("after rec close: only the untouched dF running, dl-wt-e removable", running_ids(out) == ["dF"] and labels.get("dl-wt-e") == "removable", "\n".join(out) + str(labels))
 
-    # parallel dispatches in one window record several worktrees: every one stays in use, none derives a landing (wa is merged: A6 would read landed)
+    # parallel dispatches in one window record several worktrees: every one stays in use
     (agent / P).write_text((agent / P).read_text(encoding="utf-8") + "\n## A6 Item A6\nState: queued\n", encoding="utf-8")
-    git_at(D_WRITE0, ["commit", "-qam", "A6"], agent)  # written before the merges: a wrongly derived landing of A6 would show as its anomaly
+    git_at(D_WRITE0, ["commit", "-qam", "A6"], agent)
     text = (agent / P).read_text(encoding="utf-8").replace("State: manager verify on hardware\n", "State: manager verify on hardware again\n")  # A1 rewritten, not committed yet
     (agent / P).write_text(text, encoding="utf-8")
-    parallel = {"t": "dispatch", "id": "dG", "role": "implementer", "nodes": [f"{P}#A6"], "task": "g", "worktrees": [wt(wt_f, "wf"), wt(root / "gone-a", "wa")]}
+    parallel = {"t": "dispatch", "id": "dG", "role": "implementer", "nodes": [f"{P}#A6"], "task": "g", "worktrees": [wt(wt_f), wt(root / "gone-a")]}
     (agent / ".ledger.jsonl").write_text("".join(json.dumps(r) + "\n" for r in [*ledger_rows, {"t": "report", "id": "dE", "status": "completed"}, parallel]), encoding="utf-8")
     out = show()
     labels = {Path(ln.split()[3]).name: ln.split(" ", 4)[-1] for ln in out if ln.startswith("git worktree ")}
-    check("several worktrees on one running dispatch -> each `in use`; no landing derived from an ambiguous record", labels.get("dl-wt-f") == "in use" and f"running {P}#A6 implementer dG g" in out
-          and not any(f"{N}#A6:" in ln for ln in out), str(labels) + "\n" + "\n".join(out))
+    check("several worktrees on one running dispatch -> each `in use`", labels.get("dl-wt-f") == "in use" and f"running {P}#A6 implementer dG g" in out, str(labels) + "\n" + "\n".join(out))
     check("State line changed since the last docs commit counts as written now -> the anomaly clears", a1 not in out, "\n".join(out))
 
 

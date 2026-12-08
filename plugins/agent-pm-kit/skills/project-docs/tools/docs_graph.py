@@ -570,7 +570,7 @@ def landed_at(code: Path, shas: list[str], default: str) -> dict[str, int | None
 
 def close_by_landing(g: Graph, gs: dict, hold: object = ()) -> None:
     """Request nodes still open whose recorded commit (a ledger `commit` row keyed `req:<n>`) is landed -> `closed`, `closed_by` = the sha. A commit on an unmerged branch closes nothing: `gs` carries it as `review`.
-    `hold` = requests with a dispatch still running or in review (`docs_state.unfinished_items`): a split request closes by landing only when every dispatch of it is done."""
+    `hold` = requests with a dispatch still running (`docs_state.running_items`): not closed by landing."""
     for node, r in gs["nodes"].items():
         n = g.nodes.get(node)
         if n and n["type"] == "request" and n["state"] == "open" and r["state"] == "landed" and node not in hold:
