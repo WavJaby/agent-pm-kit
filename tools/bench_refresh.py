@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """Validate routing benchmark data: shipped file, the local download, price coverage, staleness; fetches nothing.
 
-The shipped file holds declarations, kind_proxy and anchor, no rows (routing-plan.md D3: no Artificial Analysis / Vals / Terminal-Bench source). The download (setup step 7: bench_fetch.py refresh) is <state>/routing/benchmarks.local.json; price coverage is checked only with a download.
+The shipped file holds declarations, kind_proxy and anchor, no rows (routing-plan.md D3: no Artificial Analysis / Vals / Terminal-Bench source; Terminal-Bench only through the opt-in BenchLM family of the download). The download (setup step 7: bench_fetch.py refresh) is <state>/routing/benchmarks.local.json; price coverage is checked only with a download.
 Warns per source fetched more than 60 d ago (bench_lib.stale).
 Reads: plugins/agent-pm-kit/skills/delegation-orchestrator/data/benchmarks.json, <state>/routing/benchmarks.local.json, delegation-orchestrator scripts quota_lib.py / quota_parse.py / quota_parse_codex.py (price tables, read as AST)
 Default: read-only

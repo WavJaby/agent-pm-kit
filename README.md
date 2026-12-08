@@ -111,7 +111,9 @@ The routing priors in `plugins/agent-pm-kit/skills/delegation-orchestrator/data/
 - Arena (formerly LMArena): `lmarena-ai/leaderboard-dataset` on Hugging Face, subsets `agent_steerability`, `search` and `agent` (cost per task), latest split.
 - Epoch AI, "Capabilities & benchmarking" (https://epoch.ai/benchmarks): Epoch Capabilities Index (`eci_scores.csv`). Cite as Epoch AI, "Capabilities & benchmarking", epoch.ai/benchmarks.
 
-Licence: https://creativecommons.org/licenses/by/4.0/. Changes: model selection, per-effort cost ratios derived from the Arena cost column, JSON layout. Not used: Artificial Analysis, Vals and Terminal-Bench (no licence that permits redistribution).
+Licence: https://creativecommons.org/licenses/by/4.0/. Changes: model selection, per-effort cost ratios derived from the Arena cost column, JSON layout. Not used: Artificial Analysis and Vals. Never shipped: Terminal-Bench.
+
+Optional, asked separately and off by default: BenchLM (https://benchlm.ai), "Data from BenchLM.ai", licence CC BY-NC 4.0 (https://creativecommons.org/licenses/by-nc/4.0/): non-commercial use only; commercial use needs a license from BenchLM. On a yes setup downloads its FrontierCode 2.0 (run by Cognition) and Terminal-Bench 4.1 (run by tbench.ai) values and per-effort tables to the same local file; the plugin ships none of them. Changes: model selection, per-effort rows parsed from the model pages, JSON layout.
 
 ## Development
 
