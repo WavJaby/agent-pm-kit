@@ -2,7 +2,7 @@
 """0.1.19: HANDOFF retires; project state is derived from `State:` lines, the ledger and git (`docs_state.py show`), manager requests are recorded per turn.
 
 Guided (KIND = "guided"): the work is a PM playbook, skills/setup/references/handoff-retire.md, not a script; migrate.py `apply` prints its path and changes nothing.
-pending: docs/.agent/HANDOFF.md exists, or docs/.agent/ exists and the ledger holds no `adopt` row (the row `docs_state.py adopt` writes), or 0.1.18
+pending: docs/.agent/HANDOFF.md exists, or docs/.agent/ exists without the opt-in marker `.project-docs` (`docs_state.py init` writes it), or 0.1.18
 is pending (it creates docs/.agent, so this one follows it: one notice lists both, with the options, instead of a second notice after 0.1.18).
 plan: what the probe found, the corpus size as it will be after 0.1.18 (the public entries it moves counted in).
 OPTIONS: full now / incremental / later (L11), relayed by the migration notice; the Manager picks.
@@ -14,7 +14,7 @@ VERSION = "0.1.19"
 SCOPE = "project"
 KIND = "guided"
 PLAYBOOK = "skills/setup/references/handoff-retire.md"
-SUMMARY = "HANDOFF retired: its open frontier moves to `State:` lines, ledger records, memory and plans; `docs_state.py adopt` starts enforcing request recording; HANDOFF.md then moves verbatim to archive/legacy/ once `docs_state.py show` covers the frontier. Playbook, approved per project."
+SUMMARY = "HANDOFF retired: its open frontier moves to `State:` lines, ledger records, memory and plans; `docs_state.py init` starts enforcing request recording; HANDOFF.md then moves verbatim to archive/legacy/ once `docs_state.py show` covers the frontier. Playbook, approved per project."
 WHILE_PENDING = "the session-start hook injects no project state (`docs_state.py show`) and the Stop hook does not block on an unrecorded manager message; HANDOFF.md, where present, is no longer injected."
 # L11 bootstrap choice: the Manager picks one, the PM never picks for them. Steps = the playbook's.
 OPTIONS = (
@@ -24,7 +24,7 @@ OPTIONS = (
 )
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "skills" / "project-docs" / "tools"))
-from _project import LEDGER, PRIVATE, read_ledger  # noqa: E402  the one definition of the paths and the ledger reader
+from _project import PRIVATE, state_on  # noqa: E402  the one definition of the paths and the opt-in gate
 
 HANDOFF = f"{PRIVATE}/HANDOFF.md"  # the retired file this migration detects; no longer a project-docs constant
 
@@ -38,7 +38,7 @@ def _docs_private():
 
 
 def _adopted(root):
-    return any(r.get("t") == "adopt" for r in read_ledger(Path(root) / "docs" / LEDGER))
+    return state_on(Path(root) / "docs")
 
 
 def pending(root):
@@ -64,5 +64,5 @@ def plan(root):
     if handoff:
         lines.append(f"docs/{HANDOFF}: classify its open frontier, then move it to archive/legacy/ once `docs_state.py show` covers that")
     if (before or (docs / PRIVATE).is_dir()) and not _adopted(root):
-        lines.append(f"docs/{LEDGER}: no `adopt` row: `docs_state.py adopt`")
+        lines.append(f"docs/{PRIVATE}/.project-docs: no opt-in marker: `docs_state.py init`")
     return lines

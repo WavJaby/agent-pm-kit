@@ -15,7 +15,7 @@ Incremental (option b). Progress is derived, never stored: a legacy doc is a liv
 The project's own documentation system (a docs site, an ADR folder, a wiki export, written by people) is never migrated: before step 1, declare its directory read-only in `docs/.agent/.external-roots` (skill project-docs, "Own docs"). Migration 0.1.18's `plan` names a doc-site config it finds; only the manager decides the declaration.
 
 1. Snapshot. `docs/.agent` is its own repo: `git -C docs/.agent status` clean, else commit; note the HEAD sha and tell the manager the restore command `git -C docs/.agent show <sha>:HANDOFF.md`.
-2. Adopt: `uv run $T/docs_state.py adopt`. `rec` refuses before this row exists, so it comes first; from its timestamp the Stop hook (`H/project-state.mjs`) blocks a turn that ends with an unrecorded manager message. The message approving this migration predates the adopt row: the gate never checks it and `pending` prints no key for it, so what it asked for is recorded without `msgs` (the plan edit and the item state rows carry it; cite the approval in the plan), or run adopt before asking for the approval. A later message's key: `node $H/project-state.mjs pending <this session's transcript.jsonl>` (empty output = none unrecorded); `rec` puts that message's requests under it.
+2. Opt in: `uv run $T/docs_state.py init`. `rec` refuses before the marker exists, so it comes first; from the marker's mtime the Stop hook (`H/project-state.mjs`) blocks a turn that ends with an unrecorded manager message. The message approving this migration predates the marker: the gate never checks it and `pending` prints no key for it, so what it asked for is recorded without `msgs` (the plan edit and the item state rows carry it; cite the approval in the plan), or run init before asking for the approval. A later message's key: `node $H/project-state.mjs pending <this session's transcript.jsonl>` (empty output = none unrecorded); `rec` puts that message's requests under it.
 3. Dependents, then the frontier, before editing anything.
    1. `grep -rn HANDOFF CLAUDE.md AGENTS.md scripts/` (plain `grep` reads ignored dirs such as `scripts/.agent/`; `rg` needs `--hidden --no-ignore`) and list each hit for the manager: a rule that says to read or log in HANDOFF, a tool that parses it. Each one breaks once step 6 moves the file; the manager decides how each is rewritten (state now comes from `docs_state.py show`) or retired. Step 6 waits for every decision; nothing rewrites these hits for you (`docs_move` lists CLAUDE.md / AGENTS.md on a move into archive/, it does not repoint a rule at history).
    2. Frontier = what is still open: each PM's newest entry (one per PM or `Owner:`; one PM -> the `Now` section), the open `Next:` items of those entries, running workers and worktrees, held or unmerged branches, open manager requests and questions. Older entries, `Stamp:` lines and superseded `Next:` lists are not read: they move with the file in step 6, unjudged. Where the doc a frontier row points at holds newer state (a per-plan state note), the doc wins.
@@ -24,7 +24,7 @@ The project's own documentation system (a docs site, an ADR folder, a wiki expor
 | HANDOFF item | Becomes | How |
 |---|---|---|
 | decision | plan or memory entry, `<date> [user]` | edit the plan section, or `memory/M<n>.md` |
-| manager request not yet acted on | open request | `rec` `msgs` list under the key of a post-adopt message (step 2), no `at` (an open request has none; `at` needs `record`); asked before adopt: no key, carry it as state `queued` on its item (`rec` `state`) |
+| manager request not yet acted on | open request | `rec` `msgs` list under the key of a post-opt-in message (step 2), no `at` (an open request has none; `at` needs `record`); asked before opt-in: no key, carry it as state `queued` on its item (`rec` `state`) |
 | open question | state `ask <question; options at X>` on the item | `rec` `state`; no fitting item -> `report/R<n>.md` |
 | action owed by the manager | state `manager <action>` | `rec` `state` |
 | follow-up | an item in its subsystem's plan (state `queued` / `ask`); no topic yet -> `report/R<n>.md` (kind from the path), `## R<n>` heading + its state row | one item or file each |
@@ -41,7 +41,7 @@ The project's own documentation system (a docs site, an ADR folder, a wiki expor
 
 ```
 uv run $T/docs_state.py rec <<'EOF'
-{"msgs": {"<key of a post-adopt message>": [{"text": "<request, one line>", "at": "plan/x/README.md#S3"}]},
+{"msgs": {"<key of a post-opt-in message>": [{"text": "<request, one line>", "at": "plan/x/README.md#S3"}]},
  "state": {"plan/x/README.md#S3": "queued"},
  "commits": {"plan/x/README.md#S2": "<sha>"}}
 EOF

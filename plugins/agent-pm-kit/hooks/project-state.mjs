@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 // PM-state hooks of a project whose docs/.agent exists (README graph-state Q2, Q4, Q8); workers get nothing (no manager messages, no project state to carry).
-// session-start (SessionStart startup|resume|clear|compact): injects `docs_state.py show` + `context_usage.py --state` + the PM's transcript path (the argument of `pending`); the project's state is derived, never a file the PM keeps. No adopt row needed: a project without one shows what `show` can derive.
+// session-start (SessionStart startup|resume|clear|compact): injects `docs_state.py show` + `context_usage.py --state` + the PM's transcript path (the argument of `pending`); the project's state is derived, never a file the PM keeps. No ledger needed: a project without one shows what `show` can derive.
 // pre-compact (PreCompact): guidance text for the compaction summary (thread only; state is re-derived after it).
-// Manager-request gate, projects with a ledger `adopt` row only (otherwise no output, no block):
-// stop (Stop): blocks once per manager message key since the `adopt` point that has no ledger `msg` row (sticky.managerMessages minus recorded keys), naming the keys not blocked before; a key blocked once never blocks again (req:95: its record may wait on a manager decision, a repeat only burns turns). It stays visible: `pending` / `docs_state.py show --clean --messages` and the prompt hint.
+// Manager-request gate, projects with the state marker only (otherwise no output, no block):
+// stop (Stop): blocks once per manager message key since the marker's mtime that has no ledger `msg` row (sticky.managerMessages minus recorded keys), naming the keys not blocked before; a key blocked once never blocks again (req:95: its record may wait on a manager decision, a repeat only burns turns). It stays visible: `pending` / `docs_state.py show --clean --messages` and the prompt hint.
 // prompt (UserPromptSubmit): no state store in a git project -> the per-project question (I6, offer), once per project (project-docs-asked.json). Else injects the current message's key as additionalContext, found by the same managerMessages the Stop gate uses (sticky.promptMessage), so the PM can record in the same turn. A typed prompt is keyed by its promptId = payload prompt_id, so its hint needs no written record; an unwritten steer / not a manager message -> no hint, Stop blocks once per key.
 // pending <transcript> (CLI): the unrecorded keys, one per line, for `docs_state.py show --clean --messages <keys>` (the PM's clean-point check, no hook payload). Run from inside the project.
 // Failure policy: any error in a hook mode -> exit 0, logged (lib/hook-errors.mjs): the gate fails open, visibly; a compaction is never blocked.
@@ -13,7 +13,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { hookError } from "../lib/hook-errors.mjs";
-import { DOCS_TABLE, docsPaths, projectRoot, stateOn, stateRoot } from "../lib/paths.mjs";
+import { DOCS_TABLE, docsPaths, optInAt, projectRoot, stateOn, stateRoot } from "../lib/paths.mjs";
 import { runTool } from "../lib/run-tool.mjs";
 import { readLedger } from "./dispatch-log.mjs";
 import { PM, addContext, block, isDirectRun, managerMessages, promptMessage, readPayload, role, sticky } from "./sticky.mjs";
@@ -30,13 +30,12 @@ const GUIDANCE =
 const REASON_TEXT_CHARS = 80; // enough to recognise the message in the block reason, not to restate it
 const REC_SHAPE = '{"msgs": {"<key>": null | [{"text": "<request, one line>", "at": "<node>", "record": "<decision line>", "also": ["<earlier key>"]} | {"ref": "req:<n>"}]}}';
 
-/** {rows, since} of the project at cwd when it is adopted, else null: `since` = the `adopt` row's ts, the first message the gate checks. */
+/** {rows, since} of the project at cwd when its state marker exists, else null: `since` = the marker's mtime (`optInAt`), the first message the gate checks. */
 export function adoption(cwd) {
   const root = projectRoot(cwd);
   if (root === null || !stateOn(root)) return null;
   const rows = readLedger(docsPaths(root).ledger);
-  const adopt = rows.find((r) => r.t === "adopt");
-  return adopt ? { rows, since: adopt.ts } : null;
+  return { rows, since: optInAt(root) };
 }
 
 /** Manager messages since `since` whose key has no ledger `msg` row, in transcript order. */

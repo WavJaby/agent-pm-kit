@@ -6,20 +6,20 @@
 # Deps = docs_graph.py's (it builds the graph through docs_links, whose citation states parse cited symbols through the same `_lang` backends).
 """Record and show project state: manager requests, item state, commits (docs ledger).
 
-`Default: mutating` is the tool's weakest guarantee: `init`, `rec` and `adopt` write (ledger, docs; init also the info/exclude line, the docs/.agent repo, the pre-commit gate); `show` is read-only: its `--clean` / `--json` / `--filter` / `--plan` / `--max-chars` only change what is printed.
+`Default: mutating` is the tool's weakest guarantee: `init` and `rec` write (ledger, docs; init also the info/exclude line, the docs/.agent repo, the pre-commit gate); `show` is read-only: its `--clean` / `--json` / `--filter` / `--plan` / `--max-chars` only change what is printed.
 
 The ledger (docs/.agent/.ledger.jsonl, append-only JSONL, tracked by the docs/.agent repo) is the only home of project state: manager requests, item state, `! AWAY` decisions, the commit that
-implemented an item, the adoption mark. A doc holds content only. Rows: `adopt` {t, ts}; `msg` {t, key, session, ts, reqs: [req ids] | null} (a key's links = the union of its rows' `reqs`; a later row adds links); `req` {t, id: "req:<n>", ts, session, msg, text, at?, record? (only when `at` is a request)};
+implemented an item. A doc holds content only. Rows: `msg` {t, key, session, ts, reqs: [req ids] | null} (a key's links = the union of its rows' `reqs`; a later row adds links); `req` {t, id: "req:<n>", ts, session, msg, text, at?, record? (only when `at` is a request)};
 `commit` {t, node, sha, ts, session}; `state` {t, node, value: str | null, ts, session} (latest per node wins); `away` {t, node, date, text: str | null, ts, session} (null clears the node's markers);
 `close` {t, node: "req:<n>", reason, ts, session}; hooks/dispatch-log.mjs adds `dispatch` (with `worktrees` [{path, branch, base}] when the call created one) and `report` {t, id, status, reason?}; `rec close` adds `report` status `closed`.
 A report whose status is in ENDED (`cancelled`: T3 task_cancel, `killed`: native TaskStop, `closed`: `rec close`) ends the dispatch without a hand-back: not running, never in review, no missing-commit anomaly. Node ids in rows are graph ids (`.agent/plan/x.md#S1`); the input accepts any form `docs_graph.py around` accepts.
 
-adopt: writes the `adopt` row (once; a second call changes nothing). From it on the project enforces request recording; `rec` refuses before it.
+The opt-in fact is the marker docs/.agent/.project-docs alone: `rec` refuses without it, and its mtime (`_project.opted_in_at`) is the point from which the Stop gate checks manager messages and `ledger_anomalies` judges dispatches. An `adopt` row in an old ledger is ignored.
 
 init [--gate] [--layout off]: the one entry into project state, from no docs/ at all or from a docs/.agent that never opted in; run only after the manager's yes. In order: refuse (nothing written)
   on --gate with --layout off, on a pre-0.1.18 layout (full only: a private-only entry in public docs/, migration 0.1.18_docs_private moves it), with --gate on a pre-commit the gate cannot
   join (no git repo, a non-shell hook), and with --layout off on a full project whose docs/.agent holds Markdown outside archive/ (the corpus would be orphaned);
-  mkdir docs/.agent; opt-in marker docs/.agent/.project-docs (empty: full; `layout: off`: dispatch-only); the `adopt` row; in a git work tree `/docs/.agent/` in
+  mkdir docs/.agent; opt-in marker docs/.agent/.project-docs (empty: full; `layout: off`: dispatch-only); in a git work tree `/docs/.agent/` in
   `$(git rev-parse --git-common-dir)/info/exclude` unless git already ignores it (never .gitignore: no tracked write), verified; docs/.agent's own repo
   (`_project.init_private_repo`, the one 0.1.18 uses: its .gitignore, init or commit); --gate: `git_hooks.py --init`'s install.
   Switching: plain init on a dispatch-only project removes `layout: off` and adds `docs` to .external-roots (the user's docs stay own docs); --layout off on a full one adds the line.
@@ -84,7 +84,7 @@ show [--filter GROUP]... [--plan DOC] [--max-chars N] [--json] [--clean [--messa
   without `--messages` the message check is not made and the output says so.
 
 Reads: docs/.agent/.ledger.jsonl, docs/.agent/.project-docs, docs/ (the graph), git of the code root; show also ~/.agent-pm-kit/routing/log.jsonl
-Writes: rec: ledger, a decision line in a section (`record` with a section `at`), the removal of a finished `migration:` line in .project-docs; adopt: ledger; init: docs/.agent (marker, ledger, .external-roots, .gitignore, its repo), the git info/exclude, with --gate the pre-commit hook; show: nothing
+Writes: rec: ledger, a decision line in a section (`record` with a section `at`), the removal of a finished `migration:` line in .project-docs; init: docs/.agent (marker, .external-roots, .gitignore, its repo), the git info/exclude, with --gate the pre-commit hook; show: nothing
 Default: mutating
 """
 
@@ -100,7 +100,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from _project import (ARCHIVE, EXTERNAL_ROOTS, INCREMENTAL, LAYOUT_LINE, LEDGER, MSG_KEY, OPT_IN, PRIVATE, REQ_ID, clear_migration, code_root, dispatch_nodes, git, init_private_repo, is_archived,
-                      drain_mode, layout_on, ledger_lock, migration_mode, state_on, misplaced_private, read_doc, read_ledger, state_problem, write_doc)
+                      drain_mode, layout_on, ledger_lock, migration_mode, opted_in_at, state_on, misplaced_private, read_doc, read_ledger, state_problem, write_doc)
 from docs_graph import (ITEM_MARK_TYPES, UNKNOWN_REQUEST, DRAIN_DAYS, Graph, _sections, build, close_by_landing, default_branch, drain_next, git_refs, git_state, landed_at, lookup,
                         short)
 from docs_links import DOCS, ROOT, Symbols
@@ -179,16 +179,16 @@ def ledger_anomalies(g: Graph, rows: list[dict], landed: object = ()) -> list[st
     and an implementer (dispatch row `role`) whose hand-back `report` row (`hand_backs`) exists but whose item (first dispatch node) has neither a `commit` row nor a commit judged in
     `landed` (the nodes of `git_state`, branch-derived landings included): the hand-back was never recorded. Other roles hand back no commit.
     A dispatch to an item no doc defines is how a decision taken outside the plan shows up: the item is worked on, no item state can ever say so.
-    Dispatches appended before the `adopt` row are not judged: they predate the brief and recording rules, and an append-only ledger could never clear them.
+    Dispatches whose `ts` is before the opt-in marker's mtime (`opted_in_at`) are not judged: they predate the brief and recording rules, and an append-only ledger could never clear them.
     Item marks (`state` / `away` rows, any position): the current state or a live away marker of a node the graph lacks (a section renamed by hand, not by
     docs_move / docs_split, which rewrite the rows), and a current state value outside STATE_VALUES (a migrated `State:` line keeps its text as written).
     """
     committed = {lookup(g, node) or node for node in commit_pairs(rows)} | set(landed)
     reported = hand_backs(rows)
-    start = next((i for i, r in enumerate(rows) if r.get("t") == "adopt"), 0)
+    since = opted_in_at(DOCS) or ""
     code, symbols = code_root(ROOT, None), None
     out = []
-    for r in rows[start:]:
+    for r in (r for r in rows if not r.get("ts") or str(r["ts"]) >= since):
         nodes = dispatch_nodes(r)
         if r.get("t") == "dispatch" and not nodes:
             out.append(f"{r.get('id')}: dispatch brief has no `Nodes:` line")
@@ -375,8 +375,8 @@ def record(payload: object, now: datetime | None = None) -> list[str]:
     """`rec`: validate, then ledger rows + doc edits under the lock (module docstring) -> the output lines. Raises RecError before anything is written."""
     now = now or datetime.now(timezone.utc)
     ledger = DOCS / LEDGER
-    if not any(r.get("t") == "adopt" for r in read_ledger(ledger)):
-        raise RecError("project not adopted: run `docs_state.py adopt` first")
+    if not state_on(DOCS):
+        raise RecError(f"project not opted in: no docs/{OPT_IN}; run `docs_state.py init` (after the manager's yes)")
     g = build(states=False)
     code = code_root(ROOT, None)
     plan = _validate(payload, g, code, read_ledger(ledger))
@@ -492,23 +492,6 @@ def record(payload: object, now: datetime | None = None) -> list[str]:
     return out
 
 
-def adopt(now: datetime | None = None) -> str:
-    """Write the `adopt` row unless the ledger has one."""
-    ledger = DOCS / LEDGER
-    if not (DOCS / PRIVATE).is_dir():
-        raise RecError(f"no docs/{PRIVATE} in this project")
-    with ledger_lock(DOCS):
-        found = next((r for r in read_ledger(ledger) if r.get("t") == "adopt"), None)
-        if found:
-            return f"already adopted {found.get('ts')}"
-        ts = _now_iso(now or datetime.now(timezone.utc))
-        with open(ledger, "ab") as f:
-            f.write(f"{json.dumps({'t': 'adopt', 'ts': ts})}\n".encode("utf-8"))
-            f.flush()
-            os.fsync(f.fileno())
-    return f"adopted {ts}"
-
-
 LAYOUT_OFF = "layout: off"  # the marker line _project.layout_on reads (dispatch-only)
 
 
@@ -546,7 +529,7 @@ def init(gate: bool, layout_off: bool = False) -> list[str]:
             raise RecError(f"--gate {refused[0]}; run without --gate, or fix the hook first")
     # What a failure restores: paths this run creates, bytes of files it edits.
     created = [p for p in (DOCS, priv, priv / ".git") if not p.exists()]
-    touched = [priv / ".gitignore", DOCS / LEDGER, marker, DOCS / EXTERNAL_ROOTS] + ([exclude_file(ROOT)] if repo else [])
+    touched = [priv / ".gitignore", marker, DOCS / EXTERNAL_ROOTS] + ([exclude_file(ROOT)] if repo else [])
     edited = {f: f.read_bytes() for f in touched if f.is_file()}
     out = []
     try:
@@ -569,7 +552,6 @@ def init(gate: bool, layout_off: bool = False) -> list[str]:
                 out.append(f"docs/{EXTERNAL_ROOTS}: `docs` added: your docs stay own docs (read-only to every tool); drop the line to let layout migrations act on them")
         else:
             out.append(f"docs/{OPT_IN}: present, kept")
-        out.append(adopt())
         if repo:
             out.append(ignore_corpus(ROOT) or f"docs/{PRIVATE}/ already git-ignored")
             if not corpus_ignored(ROOT):
@@ -985,8 +967,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("rec", help="MUTATES: record the turn's requests / item state / away markers / commits / closed dispatches: JSON on stdin; removes a finished `migration:` line (module description)")
-    sub.add_parser("adopt", help="MUTATES: write the `adopt` row: the project enforces request recording from now on")
-    ini = sub.add_parser("init", help="MUTATES: start project state here (docs/.agent + its repo, info/exclude line, opt-in marker, adopt row); only after the manager's yes")
+    ini = sub.add_parser("init", help="MUTATES: start project state here (docs/.agent + its repo, info/exclude line, opt-in marker); only after the manager's yes")
     ini.add_argument("--gate", action="store_true", help="also install the pre-commit gate (git_hooks.py --init); only on the manager's yes to it; refused with --layout off")
     ini.add_argument("--layout", choices=["off"], help="off = dispatch-only: request ledger, item state, Stop gate; no docs corpus, drift or hidden notes")
     sh = sub.add_parser("show", help="read-only: the project state derived from graph, git and ledger (module description)")
@@ -1021,9 +1002,6 @@ def main() -> int:
                 print(json.dumps({"groups": groups, "hidden": hidden, "git_runner": gs["runner"]["name"]}, ensure_ascii=False, indent=1))
             else:
                 print("\n".join(show(g, gs, rows, tuple(args.filter), args.max_chars, plan, migration, routing, drain)))
-            return 0
-        if args.command == "adopt":
-            print(adopt())
             return 0
         if args.command == "init":
             print("\n".join(init(args.gate, args.layout == "off")))

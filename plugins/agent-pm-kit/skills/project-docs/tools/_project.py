@@ -22,6 +22,7 @@ import threading
 from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 
 from _lang import source_suffixes  # light at import: no grammar loads here
@@ -223,6 +224,14 @@ LAYOUT_LINE = re.compile(r"^layout:\s*(\S+)$", re.I)  # = lib/paths.mjs LAYOUT_L
 def state_on(docs: Path) -> bool:
     """PM state store on (ledger, requests, item state, Stop gate): the .project-docs marker exists. The one state gate; a bare docs/.agent dir gates nothing."""
     return (docs / OPT_IN).is_file()
+
+
+def opted_in_at(docs: Path) -> str | None:
+    """ISO-ms UTC mtime of the .project-docs marker = the point from which the Stop gate checks manager messages and `ledger_anomalies` judges dispatches; None = no marker. A marker rewrite (`init` switch, `migration:` line removal) moves it later."""
+    try:
+        return datetime.fromtimestamp((docs / OPT_IN).stat().st_mtime, timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    except OSError:
+        return None
 
 
 def layout_on(docs: Path) -> bool:

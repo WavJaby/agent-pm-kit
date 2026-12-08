@@ -159,9 +159,9 @@ uv run $T/git_hooks.py --init      # install the pre-commit gate: a marked block
 uv run $T/selftest.py              # the whole lifecycle in a throwaway repo; exits 1 on failure
 ```
 
-Everything is read-only without `--write` (`docs_index.py` writes only its own index; `docs_drift.py` never writes); `docs_state.py` writes only through `rec`, `adopt` and `init` (delegation-orchestrator §7).
+Everything is read-only without `--write` (`docs_index.py` writes only its own index; `docs_drift.py` never writes); `docs_state.py` writes only through `rec` and `init` (delegation-orchestrator §7).
 
-- `docs_state.py`: the state store (ledger, `show`, `rec`, `adopt`, `init`); its contract is delegation-orchestrator §7. This file keeps the layout.
+- `docs_state.py`: the state store (ledger, `show`, `rec`, `init`); its contract is delegation-orchestrator §7. This file keeps the layout.
 
 - `paper.py fetch`: HTTP 403 -> no e-print, use the remote-reader fallback. `outline` follows `\input` order, so an appendix or commented-out section shows where it sits. `tables` is the inventory for a reading subagent: every float. `figures --extract`: text layer, or a rendered PNG for `Read`.
 - `docs_drift.py` checks `leak`, `visibility`, `stale-date`, `index-vs-file`, `dangling`, `orphan`, `uncovered`, `duplicate-id`, `stale-symbol`, `graph`, `kind`, `one-line`, `archive-mirror`, `data-table`, `generated-stale`, `paper-source` (`--only` selects, `--quiet` counts, `--symbol-limit` bounds). Also scans `CLAUDE.md`.
@@ -188,10 +188,10 @@ Everything is read-only without `--write` (`docs_index.py` writes only its own i
 
 ## Starting or adopting a project
 
-Opt-in and `init` (the PM question, full or dispatch-only, `init` / `init --layout off`, the `adopt` row, switching, deleting the marker) are the state store's: delegation-orchestrator §7. The notes-stop hook's drift check runs only in a project that opted in with the layout on; elsewhere it starts no tool and writes nothing.
+Opt-in and `init` (the PM question, full or dispatch-only, `init` / `init --layout off`, switching, deleting the marker) are the state store's: delegation-orchestrator §7. The notes-stop hook's drift check runs only in a project that opted in with the layout on; elsewhere it starts no tool and writes nothing.
 
    When it runs: in a PM session at the next prompt (UserPromptSubmit context riding the manager's next turn, never a Stop block); in a worker session at Stop, blocking (it gets one prompt, its brief, and fixes its own links before handing back). The opt-in notice reaches the PM the same way. Each finding is reported once.
-   The first run after the marker adopts the current findings as the baseline in `docs/.agent/.drift-state` without blocking; only findings that appear after that block. Findings are compared without line numbers, by count per remaining text: an edit that only shifts lines re-fires nothing. Drift findings and `one_line` reminders go to the session that wrote the file last (Edit/Write/MultiEdit, logged in `docs/.agent/.hook-log`) while that session is live (transcript written in the last 600 s); a file no session logged, or whose writer went quiet, goes to whoever runs the check next. From the `adopt` row on, the Stop hook blocks a turn with an unrecorded manager message (`docs_state.py rec`).
+   The first run after the marker adopts the current findings as the baseline in `docs/.agent/.drift-state` without blocking; only findings that appear after that block. Findings are compared without line numbers, by count per remaining text: an edit that only shifts lines re-fires nothing. Drift findings and `one_line` reminders go to the session that wrote the file last (Edit/Write/MultiEdit, logged in `docs/.agent/.hook-log`) while that session is live (transcript written in the last 600 s); a file no session logged, or whose writer went quiet, goes to whoever runs the check next. From the marker's mtime on, the Stop hook blocks a turn with an unrecorded manager message (`docs_state.py rec`).
 
    Several PM sessions on one docs tree: the marker may list areas, one `<docs-relative path prefix> <owner>` per line (`plan/ api-pm`, `reference/build.md ui-pm`; `#` comments; longest prefix wins). Empty file = opted in, nothing owned: every finding is this session's. Every checkout of the repo reads this one file. A session's owner name is the first `owner: <name> [<checkout>]` line whose checkout is the one at its cwd (absolute or relative to the project root; none = the project root's checkout), so each PM works in its own checkout or worktree and names it here. A new finding in another owner's area is a warning, never a block; unowned areas and the session's own are reported as findings. No `owner:` line -> every owned area counts as another's.
 
