@@ -423,7 +423,7 @@ class DocsPrivate(unittest.TestCase):
         self.assertNotIn(".ledger.lock", committed)  # derived state stays ignored
         self.assertEqual(self.r("docs/.agent/.gitignore"), FRESH_IGNORE)
         self.assertFalse(os.path.exists(os.path.join(priv, ".drift-state")))  # old-layout baseline dropped, re-seeded by the first Stop
-        self.assertNotIn(DOCS_ID, [m["id"] for m in self.mig("list")[1]])  # this migration no longer pending; the project is still pending 0.1.19_handoff_retire (docs/.agent without an adopt row)
+        self.assertNotIn(DOCS_ID, [m["id"] for m in self.mig("list")[1]])  # this migration no longer pending
 
     def test_real_corpus_lines_only_real_citations_rewritten(self):
         """Lines taken from the agent-pm-kit corpus the first 0.1.18 apply corrupted (234 lines); each wrong rewrite now stays as written."""
@@ -741,7 +741,7 @@ class NotesStore(unittest.TestCase):
     def test_apply_writes_the_store_deletes_the_stubs_and_keeps_every_note(self):
         rc, out = self.mig("apply", NOTES_ID)
         self.assertEqual((rc, out["applied"]), (0, [NOTES_ID]))
-        self.assertEqual([g["id"] for g in out["guided"]], [HANDOFF_ID])  # sorts before 0.1.19_notes_store: pending up to the target, guided -> listed, not run
+        self.assertNotIn("guided", out)  # the marker opts the project in: 0.1.19_handoff_retire is not pending
         tree = self.tree()
         self.assertEqual(sorted(k for k in tree if not k.endswith(".json")), [f"{HUB}/src/demo/thing.py.note", f"{HUB}/src/gone.py.note", f"{HUB}/src/main/java/demo/Thing.java.note"])
         self.assertEqual(tree[f"{HUB}/src/demo/thing.py.note"], b"## widen\nwiden trap: overflows past 2**31\n\n## Reader.read\nread trap\n")
@@ -750,7 +750,7 @@ class NotesStore(unittest.TestCase):
         self.assertEqual(json.loads(tree[f"{HUB}/.notes-index.json"]), {
             "src/demo/thing.py": {"src/demo/thing.py#widen": "widen trap: overflows past 2**31", "src/demo/thing.py#Reader.read": "read trap"},
             "src/main/java/demo/Thing.java": {"src/main/java/demo/Thing.java#Thing.run": "run trap"}})
-        self.assertNotIn(NOTES_ID, [m["id"] for m in self.mig("list")[1]])  # this migration no longer pending; the project is still pending 0.1.19_handoff_retire (docs/.agent without an adopt row)
+        self.assertNotIn(NOTES_ID, [m["id"] for m in self.mig("list")[1]])  # this migration no longer pending
 
     def test_failure_restores_the_tree(self):
         with open(os.path.join(self.p, *f"{HUB}/src/demo/thing.pyi".split("/")), "a", encoding="utf-8") as fh:
@@ -867,7 +867,7 @@ class HandoffRetire(unittest.TestCase):
 
     def test_handoff_present_is_pending_even_when_adopted(self):
         self.w("docs/.agent/HANDOFF.md", "# Handoff\n")
-        self.w("docs/.agent/.ledger.jsonl", ADOPT_ROW)
+        self.w("docs/.agent/.project-docs", "")
         self.assertTrue(self.pending())
         lines = self.mig("plan", HANDOFF_ID)[1][0]["lines"]
         self.assertTrue(lines[0].startswith("follow skills/setup/references/handoff-retire.md (PM playbook, manager approval per project); the Manager picks one of: a) full now"), lines)
@@ -880,17 +880,17 @@ class HandoffRetire(unittest.TestCase):
         self.assertEqual([o[:3] for o in entry["options"]], ["a) ", "b) ", "c) "])
         self.assertIn("migration: incremental", entry["options"][1])
 
-    def test_private_corpus_without_adopt_row_is_pending(self):
+    def test_private_corpus_without_marker_is_pending(self):
         self.w("docs/.agent/plan/a.md", "# A\n")
         self.assertTrue(self.pending())
-        self.w("docs/.agent/.ledger.jsonl", '{"t": "msg", "key": "a1b2c3d4.9f3e21aa"}\ntorn line\n')  # other rows and a torn line are not an adopt row
+        self.w("docs/.agent/.ledger.jsonl", ADOPT_ROW)  # an old `adopt` row is ignored: only the marker opts in
         self.assertTrue(self.pending())
         self.assertEqual(self.mig("plan", HANDOFF_ID)[1][0]["lines"][1:], ["corpus size for option a: 1 docs, 1 KB under docs/.agent",
-                                                                          "docs/.agent/.ledger.jsonl: no `adopt` row: `docs_state.py adopt`"])
+                                                                          "docs/.agent/.project-docs: no opt-in marker: `docs_state.py init`"])
 
-    def test_adopted_without_handoff_is_not_pending(self):
+    def test_opted_in_without_handoff_is_not_pending(self):
         self.w("docs/.agent/plan/a.md", "# A\n")
-        self.w("docs/.agent/.ledger.jsonl", '{"t": "msg", "key": "a1b2c3d4.9f3e21aa"}\n' + ADOPT_ROW)
+        self.w("docs/.agent/.project-docs", "")
         self.assertFalse(self.pending())
 
     def test_before_0_1_18_it_is_listed_after_it_and_sized_as_the_corpus_after_its_move(self):
@@ -915,7 +915,7 @@ class HandoffRetire(unittest.TestCase):
         self.assertEqual(self.mig("apply", HANDOFF_ID), (0, {"applied": [], "guided": [{"id": HANDOFF_ID, "playbook": PLAYBOOK_PATH}]}))
         self.assertTrue(os.path.isfile(PLAYBOOK_PATH))
         self.assertEqual(self.files(), before)
-        self.assertTrue(self.pending())  # ends only when the PM deletes HANDOFF and adopts
+        self.assertTrue(self.pending())  # ends only when the PM deletes HANDOFF and the marker exists
 
 
 DATA_ID = "0.1.19_data_dotfile"
@@ -1092,7 +1092,7 @@ class HookLogIgnore(unittest.TestCase):
         self.env = {**os.environ, "HOME": self.tmp, "USERPROFILE": self.tmp, **ident}
         self.w("docs/.agent/.project-docs", "")  # layout on: the corpus migration is offered
         self.w("docs/.agent/.gitignore", DATA_DOTFILE_IGNORE)  # what 0.1.19 leaves: no .hook-log* yet
-        self.w("docs/.agent/.ledger.jsonl", ADOPT_ROW)  # adopted: 0.1.19_handoff_retire stays quiet
+        self.w("docs/.agent/.ledger.jsonl", ADOPT_ROW)  # opted in (marker above): 0.1.19_handoff_retire stays quiet
         self.w("docs/.agent/plan/a.md", "# A\n")
         self.w("docs/.agent/.hook-log", HOOK_ROW)
         self.w("docs/.agent/.hook-log.1", HOOK_ROW)

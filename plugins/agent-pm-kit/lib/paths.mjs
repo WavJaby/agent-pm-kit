@@ -123,6 +123,11 @@ export function stateOn(root) {
   try { return statSync(docsPaths(root).optIn).isFile(); } catch { return false; }
 }
 
+/** ISO-ms UTC mtime of the .project-docs marker (= _project.opted_in_at): where the Stop gate starts checking manager messages; null = no marker. */
+export function optInAt(root) {
+  try { return statSync(docsPaths(root).optIn).mtime.toISOString(); } catch { return null; }
+}
+
 /** Docs layout on (corpus, drift, hidden notes): stateOn and no `layout: off` line (= _project.layout_on). */
 export function layoutOn(root) {
   if (!stateOn(root)) return false;

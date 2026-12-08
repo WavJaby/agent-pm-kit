@@ -20,15 +20,15 @@ const payload = (n) => { const o = JSON.parse(restore(fs.readFileSync(path.join(
 const withIds = (recs) => recs.map((o, i) => (o.type === "user" && !o.promptId ? { ...o, uuid: o.uuid ?? uuid(`f000000${i + 1}`), promptId: uuid(`a000000${i + 1}`) } : o));
 const text = (o) => (typeof o.message.content === "string" ? o.message.content : o.message.content.map((x) => x.text ?? "").join(" ")).trim();
 
-// Project with a corpus and an `adopt` row at `adoptTs`; the transcript lives at <home>/t<n>/<session>.jsonl (the session = the file name).
+// Project with a corpus whose opt-in marker has mtime `adoptTs` (marker: null = no marker); the transcript lives at <home>/t<n>/<session>.jsonl (the session = the file name).
 let seq = 0; // several projects per test: each its own directory and transcript
-function project(h, recs, { adoptTs = "2026-12-04T00:00:00.000Z", adopt = true, msgKeys = [], marker = "" } = {}) {
+function project(h, recs, { adoptTs = "2026-12-04T00:00:00.000Z", msgKeys = [], marker = "" } = {}) {
   const n = seq++;
   const proj = path.join(h.home, `proj${n}`);
   fs.mkdirSync(path.join(proj, ".git"), { recursive: true });
   fs.mkdirSync(path.join(proj, "docs", ".agent"), { recursive: true });
-  if (marker !== null) fs.writeFileSync(path.join(proj, "docs", ".agent", ".project-docs"), marker); // null = a bare docs/.agent, no state store
-  const ledger = [...(adopt ? [{ t: "adopt", ts: adoptTs }] : []), ...msgKeys.map((key) => ({ t: "msg", key, session: key.slice(0, 8), ts: adoptTs, reqs: null }))];
+  if (marker !== null) { const mk = path.join(proj, "docs", ".agent", ".project-docs"); fs.writeFileSync(mk, marker); fs.utimesSync(mk, new Date(adoptTs), new Date(adoptTs)); } // null = a bare docs/.agent, no state store
+  const ledger = [...msgKeys.map((key) => ({ t: "msg", key, session: key.slice(0, 8), ts: adoptTs, reqs: null }))];
   fs.writeFileSync(path.join(proj, "docs", ".agent", ".ledger.jsonl"),ledger.map((r) => `${JSON.stringify(r)}\n`).join(""));
   const transcript = path.join(h.home, `t${n}`, `${SESSION}.jsonl`);
   fs.mkdirSync(path.dirname(transcript), { recursive: true });
@@ -211,13 +211,13 @@ test("stop: each unrecorded key blocks once, ever -- stop_hook_active, later Sto
   assert.equal(stop(h, done).out, "");
 }));
 
-test("stop: messages before the adopt row are never checked", () => withHome((h) => {
+test("stop: messages before the marker's mtime are never checked", () => withHome((h) => {
   const p = project(h, LOOP(), { adoptTs: "2026-12-04T21:40:00.000Z" }); // between `hi` and `再一則`
   assert.deepEqual(reasonKeys(stop(h, p)), [KEY_AGAIN]);
 }));
 
-test("stop: no adopt row, no docs/.agent, or a worker session -> no output, no block", () => withHome((h) => {
-  const p = project(h, LOOP(), { adopt: false });
+test("stop: no marker, no docs/.agent, or a worker session -> no output, no block", () => withHome((h) => {
+  const p = project(h, LOOP(), { marker: null });
   assert.deepEqual([stop(h, p).rc, stop(h, p).out], [0, ""]);
   const ok = project(h, LOOP());
   assert.equal(stop(h, { ...ok, proj: path.join(h.home, "elsewhere") }).out, "");
@@ -270,15 +270,15 @@ test("prompt hint: T3 image-only message -> its key", () => withHome((h) => {
   assert.equal(hintKey(prompt(h, p, "payload-ups-image-only-11.json")), KEY_IMAGE);
 }));
 
-test("prompt hint: no record yet (steer attachment not written), not a manager message, not adopted, worker -> no output", () => withHome((h) => {
+test("prompt hint: no record yet (steer attachment not written), not a manager message, no marker, worker -> no output", () => withHome((h) => {
   const steer = lines("messages", "t3-steer-attachment.jsonl");
   const before = project(h, steer.filter((o) => o.type !== "attachment" || o.attachment.type !== "queued_command"));
   assert.deepEqual([prompt(h, before, "payload-ups-steer-9.json").rc, prompt(h, before, "payload-ups-steer-9.json").out], [0, ""]); // Stop blocks once instead
   const wake = lines("messages", "t3-scheduled-wake.jsonl").find((o) => o.type === "user" && o.promptSource === "sdk");
   const w = project(h, [wake]);
   assert.equal(prompt(h, w, "payload-ups-plain-28.json", { prompt: text(wake), prompt_id: wake.promptId }).out, ""); // scheduled wake: the classifier says not manager
-  const na = project(h, LOOP(), { adopt: false });
-  assert.equal(prompt(h, na, "payload-ups-plain-28.json").out, "");
+  const na = project(h, LOOP(), { marker: null });
+  assert.doesNotMatch(prompt(h, na, "payload-ups-plain-28.json").out, /docs_state\.py rec/); // no marker: the opt-in question at most, never the record hint
   const ok = project(h, LOOP());
   const wk = h.run(hook("project-state.mjs"), ["prompt"], { input: { ...payload("payload-ups-plain-28.json"), transcript_path: ok.transcript, cwd: ok.proj }, extraEnv: { T3CODE_THREAD_ID: "thread:delegated-task:x" } });
   assert.equal(wk.out, "");
@@ -294,14 +294,14 @@ test("prompt hint: an equal text sent earlier does not win over the current reco
 }));
 
 // --- pending CLI: the unrecorded keys for `docs_state.py show --clean --messages`
-test("pending: prints the unrecorded keys one per line; recorded ones and a non-adopted project print nothing", () => withHome((h) => {
+test("pending: prints the unrecorded keys one per line; recorded ones and a project without the marker print nothing", () => withHome((h) => {
   const p = project(h, LOOP());
   assert.deepEqual(pending(h, p, p.transcript), { rc: 0, out: `${KEY_HI}\n${KEY_AGAIN}\n`, err: "" });
   const one = project(h, LOOP(), { msgKeys: [KEY_HI] });
   assert.equal(pending(h, one, one.transcript).out, `${KEY_AGAIN}\n`);
   const all = project(h, LOOP(), { msgKeys: [KEY_HI, KEY_AGAIN] });
   assert.equal(pending(h, all, all.transcript).out, "");
-  const na = project(h, LOOP(), { adopt: false });
+  const na = project(h, LOOP(), { marker: null });
   assert.equal(pending(h, na, na.transcript).out, "");
 }));
 
@@ -320,7 +320,7 @@ const startContext = (r) => JSON.parse(r.out).hookSpecificOutput.additionalConte
 const STICKY_PM = "[hook:project-state -> PM; not from the Manager]\n";
 
 test("session-start: PM in a project with docs/.agent gets docs_state show + context_usage --state + its transcript path, on every source; compact says the summary is not a state carrier", () => withHome((h) => {
-  const p = project(h, [], { adopt: false }); // no `adopt` row: still derived state, nothing needs the ledger
+  const p = project(h, []); // marker, no ledger file rows: still derived state, nothing needs the ledger
   for (const source of ["startup", "resume", "clear", "compact"]) {
     const r = sessionStart(h, p, source);
     assert.equal(r.rc, 0, r.err);
@@ -335,7 +335,7 @@ test("session-start: PM in a project with docs/.agent gets docs_state show + con
     assert.ok(ctx.endsWith(`pending "${p.transcript}"`), ctx.slice(-300)); // the PM's own transcript: the argument of `pending`
     assert.match(ctx, /node "[^"\n]*hooks.project-state\.mjs" pending "/);
   }
-  const adopted = project(h, [], { adopt: true });
+  const adopted = project(h, [], {});
   assert.match(startContext(sessionStart(h, adopted, "startup")), /\n\n\$ docs_state\.py show\n/);
 }));
 
@@ -370,8 +370,8 @@ test("pre-compact: the guidance text for manual and auto in a project with docs/
   assert.equal(preCompact(h, p, "manual", { cwd: h.home }).out, "");
 }));
 
-// S1 (dispatch-only I1): stateOn = the .project-docs marker. A bare docs/.agent with an adopt row is off; `layout: off` stays on.
-test("state gate: docs/.agent with an adopt row but no .project-docs -> no session-start block, no Stop block, pending empty; `layout: off` -> all three on", () => withHome((h) => {
+// S1 (dispatch-only I1): stateOn = the .project-docs marker. A bare docs/.agent is off; `layout: off` stays on.
+test("state gate: docs/.agent without .project-docs -> no session-start block, no Stop block, pending empty; `layout: off` -> all three on", () => withHome((h) => {
   const bare = project(h, LOOP(), { marker: null });
   assert.equal(sessionStart(h, bare, "startup").out, "");
   assert.deepEqual([stop(h, bare).rc, stop(h, bare).out], [0, ""]);
@@ -421,7 +421,7 @@ test("project-state prompt: own docs (tracked docs/*.md or a docs-site config) -
 
 test("project-state prompt: marker present -> no question; a pre-I6 asked entry (date string) -> asked once more, then never", () => withHome((h) => {
   const on = bare(h, "on", { "docs/.agent/.project-docs": "layout: off\n" });
-  assert.equal(ask(h, on).out, "");
+  assert.doesNotMatch(ask(h, on).out, /no project state yet/);
   const old = bare(h, "old");
   fs.mkdirSync(h.state, { recursive: true });
   fs.writeFileSync(askedPath(h), JSON.stringify({ [old]: "2026-11-01" }));

@@ -961,7 +961,7 @@ def docs_archive_leg(tmp: Path) -> None:
     (agent / "report" / "R2.md").write_text("## R2 r\n", encoding="utf-8")
     (agent / "archive" / "report" / "R2.md").write_text("## R2 old\n", encoding="utf-8")
     (agent / "README.md").write_text("[r1](report/R1.md), [plan](plan/x/a.md#S1)\n", encoding="utf-8")
-    rows = [{"t": "adopt"}, {"t": "req", "id": 1, "text": "t", "at": f"{PRIVATE}/plan/x/a.md#S1"},
+    rows = [{"t": "req", "id": 1, "text": "t", "at": f"{PRIVATE}/plan/x/a.md#S1"},
             {"t": "commit", "node": f"{PRIVATE}/plan/x/a.md#S1", "sha": "0" * 40},
             {"t": "dispatch", "id": "d", "nodes": [f"{PRIVATE}/plan/x/b.md", "src/y.py"]},
             {"t": "commit", "node": f"{PRIVATE}/plan/xy.md#S1", "sha": "1" * 40}]  # prefix twin of plan/x: must not move
@@ -981,8 +981,8 @@ def docs_archive_leg(tmp: Path) -> None:
     index = (agent / "README.md").read_text(encoding="utf-8")
     check("--archive: inbound links follow", index == "[r1](archive/report/R1.md), [plan](archive/plan/x/a.md#S1)\n", index)
     check("ledger: node / at / nodes follow the move, anchors kept, other rows and fields untouched", got == [
-        rows[0], {**rows[1], "at": f"{PRIVATE}/archive/plan/x/a.md#S1"}, {**rows[2], "node": f"{PRIVATE}/archive/plan/x/a.md#S1"},
-        {**rows[3], "nodes": [f"{PRIVATE}/archive/plan/x/b.md", "src/y.py"]}, rows[4]], str(got))
+        {**rows[0], "at": f"{PRIVATE}/archive/plan/x/a.md#S1"}, {**rows[1], "node": f"{PRIVATE}/archive/plan/x/a.md#S1"},
+        {**rows[2], "nodes": [f"{PRIVATE}/archive/plan/x/b.md", "src/y.py"]}, rows[3]], str(got))
     for arg, why in ((f"{PRIVATE}/archive/plan/x", "already under"), (f"{PRIVATE}/report/R2.md", "already exists"), ("reference/pub.md", "is not under")):
         p = tool("docs_move.py", "--archive", "--write", arg, cwd=root)
         check(f"--archive refuses {arg}: {why}", p.returncode != 0 and why in p.stdout + p.stderr and (agent / "report" / "R2.md").is_file(), p.stdout + p.stderr)
@@ -1724,7 +1724,7 @@ def docs_state_leg(tmp: Path) -> None:
                                 "## S5 Away cleared\n", encoding="utf-8")
     t = f"{PRIVATE}/plan/topic/a.md"
     ts = "2026-12-05T00:00:00.000Z"
-    rows = [{"t": "adopt", "ts": ts}, {"t": "req", "id": "req:1", "ts": ts, "msg": "a1b2c3d4.00000001", "text": "a request"},
+    rows = [{"t": "req", "id": "req:1", "ts": ts, "msg": "a1b2c3d4.00000001", "text": "a request"},
             {"t": "state", "node": f"{t}#S1", "value": "held P0 probe", "ts": ts}, {"t": "state", "node": f"{t}#S1", "value": "queued", "ts": "2026-12-06T00:00:00.000Z"},
             {"t": "state", "node": f"{t}#S2", "value": "waiting", "ts": ts},
             {"t": "state", "node": f"{t}#S3", "value": "dropped 2026-12-05 no", "ts": ts}, {"t": "state", "node": f"{t}#S3", "value": None, "ts": ts},
@@ -1836,8 +1836,12 @@ def git_state_leg(tmp: Path) -> None:
         check(f"{kw} + landed -> one anomaly naming item and commit", ds.state_anomalies(g, gs) == [f"{L}: state `{kw}` but commit {landed} is on main"], str(ds.state_anomalies(g, gs)))
     g.nodes[L].pop("item_state")
     check("no State + landed -> no anomaly", ds.state_anomalies(g, gs) == [])
-    pre = [{"t": "dispatch", "id": "old", "nodes": []}, {"t": "adopt", "ts": "2026-12-05T00:00:00.000Z"}, {"t": "dispatch", "id": "new", "nodes": []}]
-    check("ledger anomalies judge dispatches from the adopt row on only", ds.ledger_anomalies(g, pre) == ["new: dispatch brief has no `Nodes:` line"], str(ds.ledger_anomalies(g, pre)))
+    pre = [{"t": "dispatch", "id": "old", "ts": "2026-12-04T00:00:00.000Z", "nodes": []}, {"t": "adopt", "ts": "2026-12-05T00:00:00.000Z"}, {"t": "dispatch", "id": "new", "ts": "2026-12-06T00:00:00.000Z", "nodes": []}]
+    real_opted_in_at, ds.opted_in_at = ds.opted_in_at, lambda docs: "2026-12-05T00:00:00.000Z"
+    try:
+        check("ledger anomalies judge dispatches from the opt-in marker's mtime on only; an old `adopt` row is no row", ds.ledger_anomalies(g, pre) == ["new: dispatch brief has no `Nodes:` line"], str(ds.ledger_anomalies(g, pre)))
+    finally:
+        ds.opted_in_at = real_opted_in_at
 
     run(["git", "update-ref", "refs/remotes/origin/main", base], root, check=True)
     run(["git", "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"], root, check=True)
@@ -2041,7 +2045,7 @@ def runner_leg(root: Path, gs: dict) -> None:
 
 
 def docs_request_leg(tmp: Path) -> None:
-    """G3h gate: `docs_state.py rec` / `adopt` and the request nodes of `docs_graph.build` in a temp code repo -- the Q8 example, refusals leave every file byte-identical, the lock, atomic write order, closure by citation / landing, implementer anomaly."""
+    """G3h gate: `docs_state.py rec` and the request nodes of `docs_graph.build` in a temp code repo -- the Q8 example, refusals leave every file byte-identical, the lock, atomic write order, closure by citation / landing, implementer anomaly."""
     print("\nrec: requests, item state, commits, ledger lock, request nodes")
     root = tmp / "req-proj"
     topic = root / "docs" / PRIVATE / "plan" / "topic"
@@ -2082,14 +2086,12 @@ def docs_request_leg(tmp: Path) -> None:
         """Code run in the project's cwd with the tools importable: docs_links binds ROOT at import, one project per process."""
         return bounded([sys.executable, "-c", f"import sys; sys.path.insert(0, {str(TOOLS)!r})\n{code}"], root, stdin)
 
-    # --- adopt gate
+    # --- opt-in gate: the marker alone
     before = snapshot()
     p = rec({"msgs": {"a1b2c3d4.00000001": None}})
-    check("rec before adopt -> exit 2, nothing written", p.returncode == 2 and "not adopted" in p.stderr and snapshot() == before, p.stderr)
-    p = tool("docs_state.py", "adopt", cwd=root)
-    check("adopt writes one `adopt` row", p.returncode == 0 and [{k: v for k, v in r.items() if k != "ts"} for r in rows()] == [{"t": "adopt"}], p.stdout + p.stderr)
-    p = tool("docs_state.py", "adopt", cwd=root)
-    check("second adopt changes nothing", p.returncode == 0 and p.stdout.startswith("already adopted") and len(rows()) == 1, p.stdout + p.stderr)
+    check("rec without the opt-in marker -> exit 2, nothing written", p.returncode == 2 and "not opted in" in p.stderr and snapshot() == before, p.stderr)
+    (root / "docs" / PRIVATE / ".project-docs").write_text("", encoding="utf-8")
+    check("the `adopt` subcommand is gone", tool("docs_state.py", "adopt", cwd=root).returncode == 2)
 
     # --- the Q8 example: requests (closed with a record / open attached), ack, item state set / replaced / deleted, commit by sha prefix
     today = date.today().isoformat()
@@ -2111,7 +2113,7 @@ def docs_request_leg(tmp: Path) -> None:
         f"> {P}#S1 {main_sha[:7]} landed",
         "open requests: 1 (docs_state.py show --filter request)"], p.stdout + p.stderr)  # S1's state is written after its commit landed: a revisited state, no anomaly
     got = rows()
-    check("rec: ledger rows (ts dropped; sha prefix stored full)", all(re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z", r.pop("ts")) for r in got) and got[1:] == [
+    check("rec: ledger rows (ts dropped; sha prefix stored full)", all(re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z", r.pop("ts")) for r in got) and got == [
         {"t": "state", "node": f"{N}#S2", "value": "queued", "session": None}, {"t": "state", "node": f"{N}#S3", "value": "queued", "session": None},
         {"t": "req", "id": "req:1", "session": "a1b2c3d4", "msg": "a1b2c3d4.00000007", "text": "keep manual compaction", "at": f"{N}#D6"},
         {"t": "req", "id": "req:2", "session": "a1b2c3d4", "msg": "a1b2c3d4.00000007", "text": "probe the Stop payload"},
@@ -2378,7 +2380,6 @@ def docs_show_leg(tmp: Path) -> None:
 
     gone = "0" * 40
     ledger_rows = [
-        {"t": "adopt", "ts": "2026-12-05T00:00:00.000Z"},
         {"t": "req", "id": "req:1", "text": "review me", "msg": "a1b2c3d4.00000001"},
         {"t": "req", "id": "req:2", "text": "open one", "msg": "a1b2c3d4.00000001", "at": f"{N}#D1"},
         {"t": "req", "id": "req:3", "text": "closed by citation", "msg": "a1b2c3d4.00000001"},
@@ -2533,7 +2534,6 @@ def derived_landing_leg(tmp: Path) -> None:
     git_at(D_WRITE0, ["commit", "-qm", "plan"], agent)
     wt = lambda path: {"path": str(path)}  # noqa: E731
     ledger_rows = [
-        {"t": "adopt", "ts": "2026-01-01T00:00:00.000Z"},
         {"t": "dispatch", "id": "dA", "role": "implementer", "nodes": [f"{P}#A1"], "task": "a", "worktrees": [wt(root / "gone-a")]},
         {"t": "dispatch", "id": "dB", "role": "implementer", "nodes": [f"{P}#A2"], "task": "b", "worktrees": [wt(root / "gone-b")]},
         {"t": "dispatch", "id": "dC", "role": "implementer", "nodes": [f"{P}#A3"], "task": "c", "worktrees": [wt(wt_c)]},
@@ -2545,6 +2545,7 @@ def derived_landing_leg(tmp: Path) -> None:
         {"t": "report", "id": "dD", "status": "completed"},
         *({"t": "commit", "node": f"{N}#{sid}", "sha": tips[b]} for sid, b in (("A1", "wa"), ("A2", "wb"))),
     ]
+    (agent / ".project-docs").write_text("", encoding="utf-8")  # opted in: `rec` needs the marker
     (agent / ".ledger.jsonl").write_text("".join(json.dumps(r) + "\n" for r in ledger_rows), encoding="utf-8")
 
     def show() -> list[str]:
@@ -2758,7 +2759,7 @@ def shared_corpus_leg(tmp: Path) -> None:
     plan = main / "docs" / PRIVATE / "plan"
     plan.mkdir(parents=True)
     (plan / "p.md").write_text("# Plan\n\n## P2 Shared item\nState: queued\n\nbody\n", encoding="utf-8")
-    check("adopt from the main checkout", tool("docs_state.py", "adopt", cwd=main).returncode == 0)
+    (main / "docs" / PRIVATE / ".project-docs").write_text("", encoding="utf-8")  # opt in from the main checkout
     run(["git", "worktree", "add", "-q", str(wt), "-b", "feat"], main, check=True)
     (wt / "src").mkdir()
     probe = bounded([sys.executable, "-c", "import _project; print(_project.repo_root())"], wt / "src", env={**os.environ, "PYTHONPATH": str(TOOLS)})
@@ -2914,7 +2915,6 @@ def drain_leg(tmp: Path) -> None:
     opt.write_bytes(b"owner: pm-a\r\nmigration: incremental\r\nmigration-drain: off\r\n")
     check("switch off: no drain line", drain() == [], str(drain()))
     opt.write_bytes(b"owner: pm-a\r\nmigration: incremental\r\nmigration-drain: on\r\n")
-    tool("docs_state.py", "adopt", cwd=root)
     put("report/R1.md", "---\none_line: fixed in its task\n---\n\n# R1\n")  # no legacy doc left, u/ still open
     head = [line for line in tool("docs_state.py", "show", cwd=root).stdout.splitlines() if line.startswith("migration")]
     check("no legacy doc left, u/ open: show says the flag stays", len(head) == 1 and head[0].startswith("migration incremental: no legacy doc left, modules still to migrate"), str(head))
@@ -2977,7 +2977,6 @@ def incremental_migration_leg(tmp: Path) -> None:
     check("show at zero: says the migration is done and that the next rec removes the line; the file byte-identical (show is read-only)",
           done == [f"migration incremental done: no legacy doc left and no module open; the next `rec` removes the `migration:` line from docs/{PRIVATE}/.project-docs"]
           and opt.read_bytes() == flagged, f"{done} {opt.read_bytes()!r}")
-    tool("docs_state.py", "adopt", cwd=root)
 
     def rec_lines(key: str) -> tuple[int, list[str]]:
         p = bounded(["uv", "run", str(TOOLS / "docs_state.py"), "rec"], root, json.dumps({"msgs": {key: None}}))
@@ -3139,7 +3138,6 @@ def migration_leg(tmp: Path) -> None:
     repo = git_repo(tmp / "mig-shim")
     (repo / "docs" / ".agent").mkdir(parents=True)
     (repo / "docs" / ".agent" / ".project-docs").write_text("", encoding="utf-8")  # layout on: corpus migrations are offered only then
-    (repo / "docs" / ".agent" / ".ledger.jsonl").write_text('{"t": "adopt", "ts": "2026-12-05T00:00:00Z"}\n', encoding="utf-8")  # adopted: a real opted-in project has the row
     (repo / ".gitignore").write_text("/docs/.agent/\n", encoding="utf-8")  # private corpus ignored: the gate's visibility check refuses otherwise
     hook = repo / ".git" / "hooks" / "pre-commit"
     hook.write_text(LEGACY_SHIM, encoding="utf-8", newline="\n")
@@ -3160,7 +3158,6 @@ def migration_leg(tmp: Path) -> None:
     repo = git_repo(tmp / "mig-chained")
     (repo / "docs" / ".agent").mkdir(parents=True)
     (repo / "docs" / ".agent" / ".project-docs").write_text("", encoding="utf-8")  # layout on: corpus migrations are offered only then
-    (repo / "docs" / ".agent" / ".ledger.jsonl").write_text('{"t": "adopt", "ts": "2026-12-05T00:00:00Z"}\n', encoding="utf-8")  # adopted: a real opted-in project has the row
     (repo / ".gitignore").write_text("/docs/.agent/\n", encoding="utf-8")  # private corpus ignored: the gate's visibility check refuses otherwise
     hook = repo / ".git" / "hooks" / "pre-commit"
     chained = hook.with_name(CHAINED_NAME)
@@ -3186,7 +3183,6 @@ def migration_leg(tmp: Path) -> None:
     repo = git_repo(tmp / "mig-python")
     (repo / "docs" / ".agent").mkdir(parents=True)
     (repo / "docs" / ".agent" / ".project-docs").write_text("", encoding="utf-8")  # layout on: corpus migrations are offered only then
-    (repo / "docs" / ".agent" / ".ledger.jsonl").write_text('{"t": "adopt", "ts": "2026-12-05T00:00:00Z"}\n', encoding="utf-8")  # adopted: a real opted-in project has the row
     (repo / ".gitignore").write_text("/docs/.agent/\n", encoding="utf-8")  # private corpus ignored: the gate's visibility check refuses otherwise
     hook = repo / ".git" / "hooks" / "pre-commit"
     chained = hook.with_name(CHAINED_NAME)
@@ -3252,7 +3248,7 @@ def init_leg(tmp: Path) -> None:
     saved = {k: os.environ.get(k) for k in ident}
     os.environ.update(ident)
     try:
-        # Failure after the marker, adopt row and exclude line are written: docs/.agent/.git is a file git cannot read, so the corpus repo step fails.
+        # Failure after the marker and exclude line are written: docs/.agent/.git is a file git cannot read, so the corpus repo step fails.
         repo = git_repo(tmp / "init-fail")
         (repo / ".gitignore").write_bytes(b"build/\r\n")
         (repo / "docs" / PRIVATE).mkdir(parents=True)
@@ -3288,14 +3284,13 @@ def init_leg(tmp: Path) -> None:
         check("before init, `rec` refuses", rec().returncode == 2)
         p = init(repo)
         check("init: exit 0", p.returncode == 0, p.stdout + p.stderr)
-        rows = [json.loads(line) for line in (priv / ".ledger.jsonl").read_text(encoding="utf-8").splitlines()] if (priv / ".ledger.jsonl").is_file() else []
-        check("init: opt-in marker, one `adopt` row", (priv / ".project-docs").is_file() and [r["t"] for r in rows] == ["adopt"], str(rows))
+        check("init: opt-in marker, no ledger row", (priv / ".project-docs").is_file() and not (priv / ".ledger.jsonl").exists())
         check("init: /docs/.agent/ in info/exclude, no .gitignore, git ignores the corpus",
               "/docs/.agent/" in (repo / ".git" / "info" / "exclude").read_text(encoding="utf-8") and not (repo / ".gitignore").exists()
               and run(["git", "check-ignore", "-q", "docs/.agent/x"], repo).returncode == 0)
         log = run(["git", "log", "--format=%s", "--name-only"], priv).stdout
-        check("init: docs/.agent is its own repo, baseline holds marker, ledger, .gitignore",
-              all(n in log for n in (".project-docs", ".ledger.jsonl", ".gitignore")) and "docs_state.py init" in log, log)
+        check("init: docs/.agent is its own repo, baseline holds marker, .gitignore",
+              all(n in log for n in (".project-docs", ".gitignore")) and "docs_state.py init" in log, log)
         check("init: the product repo sees nothing", run(["git", "status", "--porcelain", "--untracked-files=all"], repo).stdout == "",
               run(["git", "status", "--porcelain"], repo).stdout)
         check("init without --gate: no pre-commit installed", not (repo / ".git" / "hooks" / "pre-commit").exists())
@@ -3327,19 +3322,18 @@ def init_leg(tmp: Path) -> None:
         check("init --layout off --gate: refused, nothing written", p.returncode == 2 and "--gate" in p.stderr and not (repo / "docs").exists(), p.stdout + p.stderr)
         p = init(repo, "--layout", "off")
         priv = repo / "docs" / PRIVATE
-        rows = [json.loads(line) for line in (priv / ".ledger.jsonl").read_text(encoding="utf-8").splitlines()] if (priv / ".ledger.jsonl").is_file() else []
-        check("init --layout off: marker `layout: off`, one `adopt` row, docs/.agent repo, info/exclude line, no gate, product repo clean",
-              p.returncode == 0 and (priv / ".project-docs").read_text(encoding="utf-8") == "layout: off\n" and [r["t"] for r in rows] == ["adopt"]
+        check("init --layout off: marker `layout: off`, no ledger, docs/.agent repo, info/exclude line, no gate, product repo clean",
+              p.returncode == 0 and (priv / ".project-docs").read_text(encoding="utf-8") == "layout: off\n" and not (priv / ".ledger.jsonl").exists()
               and (priv / ".git").is_dir() and "/docs/.agent/" in (repo / ".git" / "info" / "exclude").read_text(encoding="utf-8")
               and not (repo / ".git" / "hooks" / "pre-commit").exists()
               and run(["git", "status", "--porcelain", "--untracked-files=all"], repo).stdout == "", p.stdout + p.stderr)
         check("init --layout off again: nothing changed", init(repo, "--layout", "off").returncode == 0
               and (priv / ".project-docs").read_text(encoding="utf-8") == "layout: off\n")
         p = init(repo)
-        check("init on dispatch-only -> full: `layout: off` removed, `docs` in .external-roots, ledger kept",
+        check("init on dispatch-only -> full: `layout: off` removed, `docs` in .external-roots",
               p.returncode == 0 and "layout" not in (priv / ".project-docs").read_text(encoding="utf-8")
               and (priv / ".external-roots").read_text(encoding="utf-8") == "docs\n"
-              and (priv / ".ledger.jsonl").read_text(encoding="utf-8").count('"adopt"') == 1, p.stdout + p.stderr)
+             , p.stdout + p.stderr)
         (priv / "plan").mkdir()
         (priv / "plan" / "a.md").write_text("# A\n", encoding="utf-8")
         before = (priv / ".project-docs").read_bytes()

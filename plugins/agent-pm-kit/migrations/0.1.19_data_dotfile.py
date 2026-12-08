@@ -14,7 +14,7 @@ from pathlib import Path
 VERSION = "0.1.19"
 SCOPE = "project"
 SUMMARY = "Project ledger: docs/.agent/data/ledger.jsonl -> docs/.agent/.ledger.jsonl, tracked by the docs/.agent repo; the retired data/.ledger.lock goes; data/ removed once empty; the corpus .gitignore drops `data/` and ignores `.ledger.lock`."
-WHILE_PENDING = "the tools read and write the ledger at its new path: they see no requests and no adopt row, `rec` refuses, and a new row starts a second ledger file that makes this migration refuse."
+WHILE_PENDING = "the tools read and write the ledger at its new path: they see no requests, the ledger-derived state is empty, and a new row starts a second ledger file that makes this migration refuse."
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "skills" / "project-docs" / "tools"))
 from _project import LEDGER, PRIVATE  # noqa: E402  the new home: the one definition the tools read
