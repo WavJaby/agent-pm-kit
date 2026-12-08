@@ -8,7 +8,7 @@
 ## Processes
 
 - Never `pkill -f` or `pgrep -f` a string your own command line contains: it matches the calling shell (kills the caller, or a wait loop never ends). Kill by process name; wait on a completion marker.
-- No `sleep` loops or heartbeats. Wait for a background job with its wait helper, in the same turn; never end the turn while it runs. A scheduled wake for keep-alive is the PM's (skill `agent-pm-kit:delegation-orchestrator`), not a sleep.
+- No `sleep` loops or heartbeats. Background job: worker -> wait with its wait helper in the same turn, never end the turn while it runs; PM -> one waiter on its result, then end the turn (its completion wakes the PM; keep-alive wakes: skill `agent-pm-kit:delegation-orchestrator` §6).
 
 ## Scratch files
 
