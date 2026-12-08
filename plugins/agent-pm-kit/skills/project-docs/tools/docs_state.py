@@ -9,7 +9,7 @@
 `Default: mutating` is the tool's weakest guarantee: `init`, `rec` and `adopt` write (ledger, docs; init also the info/exclude line, the docs/.agent repo, the pre-commit gate); `show` is read-only: its `--clean` / `--json` / `--filter` / `--plan` / `--max-chars` only change what is printed.
 
 The ledger (docs/.agent/.ledger.jsonl, append-only JSONL, tracked by the docs/.agent repo) is the only home of project state: manager requests, item state, `! AWAY` decisions, the commit that
-implemented an item, the adoption mark. A doc holds content only. Rows: `adopt` {t, ts}; `msg` {t, key, session, ts, reqs: [req ids] | null}; `req` {t, id: "req:<n>", ts, session, msg, text, at?, record? (only when `at` is a request)};
+implemented an item, the adoption mark. A doc holds content only. Rows: `adopt` {t, ts}; `msg` {t, key, session, ts, reqs: [req ids] | null} (a key's links = the union of its rows' `reqs`; a later row adds links); `req` {t, id: "req:<n>", ts, session, msg, text, at?, record? (only when `at` is a request)};
 `commit` {t, node, sha, ts, session}; `state` {t, node, value: str | null, ts, session} (latest per node wins); `away` {t, node, date, text: str | null, ts, session} (null clears the node's markers);
 `close` {t, node: "req:<n>", reason, ts, session}; hooks/dispatch-log.mjs adds `dispatch` (with `worktrees` [{path, branch, base}] when the call created one) and `report` {t, id, status, reason?}; `rec close` adds `report` status `closed`.
 A report whose status is in ENDED (`cancelled`: T3 task_cancel, `killed`: native TaskStop, `closed`: `rec close`) ends the dispatch without a hand-back: not running, never in review, no missing-commit anomaly. Node ids in rows are graph ids (`.agent/plan/x.md#S1`); the input accepts any form `docs_graph.py around` accepts.
@@ -26,15 +26,20 @@ init [--gate] [--layout off]: the one entry into project state, from no docs/ at
   Ledger, requests and item state carry over. Any failure restores what this run changed (a docs/ or docs/.agent it created is removed). Run again: changes nothing it finds done.
 
 rec: ONE call per turn, before the reply text, JSON on stdin, every key optional:
-  {"msgs":    {"<session8>.<record8>": null | [{"text": "<request, one line>", "at": "<node>", "record": "<decision line>"}]},
+  {"msgs":    {"<session8>.<record8>": null | [<item>, ...]},
    "state":   {"<doc>#<section id>" | "req:<n>": "<state value> | null"},
    "away":    {"<doc>" | "<doc>#<section id>" | "req:<n>": "<what -- why -- evidence> | null"},
    "commits": {"<doc>#<section id>" | "req:<n>": "<sha or unique prefix>"},
    "close":   {"<dispatch id>" | "<doc>#<section id>" | "req:<n>": "<reason or outcome, one line>"}}
-  msgs: null = a reply that decides nothing ("got it", "thanks"), recorded as such; a reply that approves or picks (an AskUserQuestion answer included) is a request with `at` + `record`; a list = one `req` row per request (id = max in the ledger + 1). `at` without `record` is refused: an open request has no `at`.
+  <item> = {"text": "<request, one line>", "at": "<node>", "record": "<decision line>", "also": ["<key>"]}   a new request: one `req` row (id = max in the ledger + 1)
+         | {"ref": "req:<n>", "also": ["<key>"]}                                                             an existing open request: no `req` row
+  msgs: null = a message that opens and decides nothing ("got it", "thanks", a pure question answered in this turn), recorded as such; a reply that approves or picks (an AskUserQuestion answer included) is a request with `at` + `record`. `at` without `record` is refused: an open request has no `at`.
+    `ref`: the key's `msg` row names that request; an unknown or closed one (landed included) is refused.
+    `also`: earlier keys that belong to the item's request too (the question a confirmation answers), each recorded already or in this call's `msgs`; the one way to link a recorded key: it gets a further `msg` row.
+      {"msgs": {"a1b2c3d4.0000000b": [{"text": "fix the parser follow-ups", "also": ["a1b2c3d4.0000000a"]}, {"ref": "req:12"}]}}
     `at` (an id'd section) + `record`: appends `- <date> [user] <record> (req:<n>)` as the last line of that section, which closes the request in the same call (a doc citing `req:<n>` is what closes it).
     `at: "req:<m>"` + `record`: the decision is stored on the new `req` row (`at`, `record`), closed at once, no doc written; `docs_graph.py around req:<m>` lists it (edge `decides`).
-    A key recorded before is refused (checked under the lock).
+    A `msgs` key recorded before is refused (checked under the lock).
   state: the item's state, a `state` row (STATE_VALUES grammar: queued, held <blocker>, ask <question>, manager <action>, dropped <date> <why>); null = none (landed, or no longer tracked).
     A value equal to the current one writes nothing.
   away: a manager-away decision pending the manager's review (delegation-orchestrator §8), an `away` row dated today; null = reviewed: clears every marker of the node.
@@ -45,7 +50,7 @@ rec: ONE call per turn, before the reply text, JSON on stdin, every key optional
     an unknown or already closed request is refused. Landing closes a request only when none of its dispatches is running or in review (a split request waits for every branch).
 All input is validated first: any error -> exit 2, nothing written. Then, under the lock file docs/.agent/.ledger.lock (_project.ledger_lock): ids are allocated, all ledger rows
 are appended in one write, then each changed doc is replaced via temp file + os.replace. Ledger first on purpose: a crash in between leaves an open request, never a citation of an unknown id.
-Output, one line per change: `+ req:<n> <key> "<text>" -> <at> closed | open @<at> | open`, `= <key> null`, `~ <node> state: <old> -> <new>`, `- <node> state: <old>`, `= <node> state: <value>`,
+Output, one line per change: `+ req:<n> <key> "<text>" -> <at> closed | open @<at> | open`, `+ <key> -> req:<n>[,...]` (linked by `ref` / `also`; `=` = was already), `= <key> null`, `~ <node> state: <old> -> <new>`, `- <node> state: <old>`, `= <node> state: <value>`,
 `+ <node> away <date> <text>`, `- <node> away: <n> cleared`, `> <node> <sha7> landed | review <branches> | gone`, `x <dispatch id> | req:<n> closed: <reason>`,
 then `open requests: N` and a `!` line per anomaly of the touched nodes. All writes are ledger rows except the decision line `record` appends to a section.
 Every successful rec also finishes an incremental migration: `migration: incremental` with no legacy doc left and no module open (drain next none) -> the line is removed from docs/.agent/.project-docs (the rest byte for byte)
@@ -102,7 +107,7 @@ from docs_links import DOCS, ROOT, Symbols
 from git_hooks import GateError, corpus_ignored, exclude_file, ignore_corpus, install as install_gate, plan as gate_plan
 
 INPUT_KEYS = ("msgs", "state", "away", "commits", "close")
-REQUEST_KEYS = ("text", "at", "record")
+REQUEST_KEYS = ("text", "at", "record")  # a new request; `also` goes on it and on a `ref` item alike
 SHA = re.compile(r"[0-9a-fA-F]{4,40}")
 
 
@@ -224,8 +229,8 @@ def _now_iso(now: datetime) -> str:
 
 
 def _validate(payload: object, g: Graph, code: Path, rows: list[dict]) -> dict:
-    """Input -> plan {msgs: {key: None | [{text, at, record}]}, state: {node: value | None}, away: {node: text | None}, commits: {node: full sha}, close: {dispatch id: reason}, requests: {req id: outcome}}, nodes canonical;
-    every problem listed, then RecError. `rows` = the ledger: `close` keys resolve against its running dispatches."""
+    """Input -> plan {msgs: {key: None | [{ref, also} | {ref: None, text, at, record, also}]}, state: {node: value | None}, away: {node: text | None}, commits: {node: full sha}, close: {dispatch id: reason}, requests: {req id: outcome}}, nodes canonical;
+    every problem listed, then RecError. `rows` = the ledger: `close` keys resolve against its running dispatches, `also` keys against its `msg` rows."""
     errors: list[str] = []
     if not isinstance(payload, dict) or not set(payload) <= set(INPUT_KEYS):
         raise RecError(f"input must be a JSON object with keys from {', '.join(INPUT_KEYS)}")
@@ -235,6 +240,8 @@ def _validate(payload: object, g: Graph, code: Path, rows: list[dict]) -> dict:
             errors.append(f"{part}: must be an object")
             payload = {**payload, part: {}}
 
+    known = {r.get("key") for r in rows if r.get("t") == "msg"} | set(payload.get("msgs", {}))
+    landed: Graph | None = None  # `g` knows no landing: derived (git calls) only for a call with a `ref`
     for key, reqs in payload.get("msgs", {}).items():
         if not MSG_KEY.fullmatch(key):
             errors.append(f"msgs {key!r}: key must be <session id first 8>.<message id first 8 hex>")
@@ -242,13 +249,28 @@ def _validate(payload: object, g: Graph, code: Path, rows: list[dict]) -> dict:
             plan["msgs"][key] = None
             continue
         if not isinstance(reqs, list) or not reqs:
-            errors.append(f"msgs {key}: null (a reply that decides nothing) or a non-empty list of requests")
+            errors.append(f"msgs {key}: null (opens and decides nothing) or a non-empty list of items")
             continue
         planned = []
         for i, req in enumerate(reqs):
             where = f"msgs {key}[{i}]"
-            if not isinstance(req, dict) or not set(req) <= set(REQUEST_KEYS):
-                errors.append(f"{where}: an object with keys from {', '.join(REQUEST_KEYS)}")
+            allowed = ("ref",) if isinstance(req, dict) and "ref" in req else REQUEST_KEYS
+            if not isinstance(req, dict) or not set(req) <= {*allowed, "also"}:
+                errors.append(f"{where}: an object with keys from {', '.join(allowed)}, also")
+                continue
+            also = req.get("also", [])
+            if not isinstance(also, list) or not all(isinstance(k, str) and k in known for k in also):
+                errors.append(f"{where}: `also` must list message keys recorded already or in this call's `msgs`, got {also!r}")
+                also = []
+            if "ref" in req:
+                rid = req["ref"]
+                landed = landed or load_state(code)[0]
+                target = landed.nodes.get(rid, {}) if isinstance(rid, str) and REQ_ID.fullmatch(rid) else {}
+                if target.get("type") != "request":
+                    errors.append(f"{where}: `ref` {rid!r}: no such request in the ledger")
+                elif target["state"] != "open":
+                    errors.append(f"{where}: `ref` {rid}: already closed (by {target.get('closed_by')})")
+                planned.append({"ref": rid, "also": also})
                 continue
             text, at, record = (req.get(k) for k in REQUEST_KEYS)
             if not isinstance(text, str) or not text.strip() or "\n" in text:
@@ -264,7 +286,7 @@ def _validate(payload: object, g: Graph, code: Path, rows: list[dict]) -> dict:
                     errors.append(f"{where}: `at` {at!r} is not a doc, section or request of the graph")
                 elif record is not None and g.nodes[node]["type"] == "doc":
                     errors.append(f"{where}: `record` needs `at` to be an id'd section or a request, got {short(g, node)}")
-            planned.append({"text": text, "at": node, "record": record})
+            planned.append({"ref": None, "text": text, "at": node, "record": record, "also": also})
         plan["msgs"][key] = planned
 
     for node_in, value in payload.get("state", {}).items():
@@ -367,22 +389,24 @@ def record(payload: object, now: datetime | None = None) -> list[str]:
         rows = read_ledger(ledger)
         taken = {r.get("key") for r in rows if r.get("t") == "msg"}
         if taken & set(plan["msgs"]):
-            raise RecError(f"msgs {sorted(taken & set(plan['msgs']))}: already recorded (a concurrent rec)")
+            raise RecError(f"msgs {sorted(taken & set(plan['msgs']))}: already recorded (to link it: `also` on an item of a new message)")
         next_id = max((int(m.group(1)) for r in rows if r.get("t") == "req" for m in [REQ_ID.fullmatch(str(r.get("id")))] if m), default=0) + 1
         out: list[str] = []
         new_rows: list[dict] = []
         ops: dict[str, list[tuple[str, str]]] = {}
         touched: list[str] = []
+        links: dict[str, list[str]] = {key: [] for key in plan["msgs"]}  # key -> request ids this call links it to
+        created: set[tuple[str, str]] = set()  # (key, id) already shown on the request's own `+` line
         for key, reqs in plan["msgs"].items():
-            if reqs is None:
-                new_rows.append({"t": "msg", "key": key, "session": key.partition(".")[0], "ts": ts, "reqs": None})
-                out.append(f"= {key} null")
-                continue
-            ids = []
-            for req in reqs:
-                rid = f"req:{next_id}"
+            for req in reqs or []:
+                rid = req["ref"] or f"req:{next_id}"
+                for k in (key, *req["also"]):
+                    links.setdefault(k, []).append(rid)
+                if req["ref"]:
+                    touched.append(rid)
+                    continue
                 next_id += 1
-                ids.append(rid)
+                created.add((key, rid))
                 on_request = req["at"] is not None and g.nodes[req["at"]]["type"] == "request"
                 new_rows.append({"t": "req", "id": rid, "ts": ts, "session": key.partition(".")[0], "msg": key, "text": req["text"],
                                  **({"at": req["at"]} if req["at"] is not None else {}), **({"record": req["record"]} if on_request else {})})
@@ -396,7 +420,18 @@ def record(payload: object, now: datetime | None = None) -> list[str]:
                     tail = f"open @{where}" if where else "open"
                 touched += [rid, *([req["at"]] if req["at"] else [])]
                 out.append(f"+ {rid} {key} {json.dumps(req['text'], ensure_ascii=False)} {tail}")
-            new_rows.append({"t": "msg", "key": key, "session": key.partition(".")[0], "ts": ts, "reqs": ids})
+        for key, ids in links.items():  # after every `req` row: a request exists before a `msg` row names it
+            have = {i for r in rows if r.get("t") == "msg" and r.get("key") == key for i in r.get("reqs") or []}
+            ids = list(dict.fromkeys(ids))
+            add = [i for i in ids if i not in have]
+            if key in plan["msgs"] or add:
+                new_rows.append({"t": "msg", "key": key, "session": key.partition(".")[0], "ts": ts, "reqs": add or None})
+            if not ids:
+                out.append(f"= {key} null")
+            elif not add:
+                out.append(f"= {key} -> {','.join(ids)}")
+            elif linked := [i for i in add if (key, i) not in created]:
+                out.append(f"+ {key} -> {','.join(linked)}")
         for node, value in plan["state"].items():
             old = g.nodes.get(node, {}).get("item_state")
             touched.append(node)

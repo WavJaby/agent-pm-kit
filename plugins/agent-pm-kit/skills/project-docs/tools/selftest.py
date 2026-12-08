@@ -2111,8 +2111,8 @@ def docs_request_leg(tmp: Path) -> None:
     g = json.loads(tool("docs_graph.py", "json", cwd=root).stdout)
     nodes = {n["id"]: n for n in g["nodes"]}
     check("graph: request nodes carry text / msg / at / state / closed_by", {k: v for k, v in nodes.items() if k.startswith("req:")} == {
-        "req:1": {"id": "req:1", "type": "request", "text": "keep manual compaction", "msg": "a1b2c3d4.00000007", "at": f"{N}#D6", "state": "closed", "closed_by": N},
-        "req:2": {"id": "req:2", "type": "request", "text": "probe the Stop payload", "msg": "a1b2c3d4.00000007", "state": "open"}}, str(nodes))
+        "req:1": {"id": "req:1", "type": "request", "text": "keep manual compaction", "msgs": ["a1b2c3d4.00000007"], "at": f"{N}#D6", "state": "closed", "closed_by": N},
+        "req:2": {"id": "req:2", "type": "request", "text": "probe the Stop payload", "msgs": ["a1b2c3d4.00000007"], "state": "open"}}, str(nodes))
     cites = [(e["from"], e["to"], e["line"]) for e in g["edges"] if e["to"].startswith("req:")]
     check("graph: `req:` cites edge from the citing doc, with its line", cites == [(N, "req:1", 14)], str(cites))
     check("graph: unknown id -> one finding each, plain or in an inline code span; fenced block and archive doc ignored", [f for f in g["findings"] if "req:" in f] == [
@@ -2259,6 +2259,33 @@ def requests_as_items(root: Path, P: str, N: str, rec, rows, snapshot, py, commi
         before = snapshot()
         p = rec({"close": {key: "again"}})
         check(f"I3 rec close req {name} -> refused, nothing written", p.returncode == 2 and want in p.stderr and snapshot() == before, p.stderr)
+
+    # --- message links: a pure question is null; a later confirmation opens a request and pulls the question in (`also`), `ref` links to an existing one
+    q, yes, more = "a1b2c3d4.00000060", "a1b2c3d4.00000061", "a1b2c3d4.00000062"
+    p = rec({"msgs": {q: None}})
+    check("question -> `msg` row reqs null, no `req` row", p.returncode == 0 and p.stdout.splitlines()[0] == f"= {q} null" and (rows()[-1]["t"], rows()[-1]["key"], rows()[-1]["reqs"]) == ("msg", q, None), p.stdout + p.stderr)
+    n = len(rows())
+    p = rec({"msgs": {yes: [{"text": "fix both follow-ups", "also": [q]}, {"ref": "req:4"}]}})
+    new = [(r["t"], r.get("key") or r.get("id"), r.get("reqs")) for r in rows()[n:]]
+    made = next((i for t, i, _ in new if t == "req"), None)
+    check("confirmation: one new request + one ref -> its row names both, the earlier null key gets a further row with the new one only (append-only)",
+          p.returncode == 0 and made and new == [("req", made, None), ("msg", yes, [made, "req:4"]), ("msg", q, [made])]
+          and p.stdout.splitlines()[:3] == [f'+ {made} {yes} "fix both follow-ups" open', f"+ {yes} -> req:4", f"+ {q} -> {made}"], p.stdout + p.stderr + str(new))
+    n = len(rows())
+    p = rec({"msgs": {more: [{"ref": "req:4", "also": [q]}]}})
+    new = [(r["t"], r.get("key"), r.get("reqs")) for r in rows()[n:]]
+    check("ref only -> no `req` row; `also` adds the link to the earlier key", p.returncode == 0 and new == [("msg", more, ["req:4"]), ("msg", q, ["req:4"])], p.stdout + p.stderr + str(new))
+    p = tool("docs_graph.py", "around", "req:4", cwd=root)
+    got = [ln for ln in p.stdout.splitlines() if ln.startswith("msg ")]
+    opener = next(r["msg"] for r in rows() if r.get("id") == "req:4")  # whichever concurrent rec won the lock
+    check("around req:4 lists every linked key once: the opening one, then ref / also links", got == [f"msg {k}" for k in (opener, yes, more, q)], p.stdout + p.stderr)
+    p = tool("docs_graph.py", "around", made or "req:0", cwd=root)
+    check("around the confirmed request: the confirmation and the question", [ln for ln in p.stdout.splitlines() if ln.startswith("msg ")] == [f"msg {yes}", f"msg {q}"], p.stdout + p.stderr)
+    for name, item, want in (("closed (close row)", {"ref": "req:5"}, "already closed"), ("unknown", {"ref": "req:99"}, "no such request"), ("closed by landing", {"ref": "req:2"}, "already closed"),
+                             ("`also` an unrecorded key", {"ref": "req:4", "also": ["a1b2c3d4.000000ff"]}, "`also`"), ("ref with text", {"ref": "req:4", "text": "x"}, "keys from ref")):
+        before = snapshot()
+        p = rec({"msgs": {"a1b2c3d4.00000063": [{"text": "valid part"}, item]}})
+        check(f"refused link: {name} -> exit 2, nothing written", p.returncode == 2 and want in p.stderr and snapshot() == before, f"rc={p.returncode} {p.stderr}")
 
     # --- I3 bullet 5: split request (two dispatches) closes by landing only when every dispatch is done
     base = run(["git", "rev-parse", "main"], root, check=True).stdout.strip()
