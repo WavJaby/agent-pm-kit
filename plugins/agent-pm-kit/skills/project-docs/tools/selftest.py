@@ -3152,29 +3152,41 @@ def migration_leg(tmp: Path) -> None:
     check("it stays pending", MIGRATION in [m["id"] for m in migrate(repo, "list")[1]])
 
 
-def gitignore_leg(tmp: Path) -> None:
-    """--init's .gitignore line: /docs/.agent/ appended unless git already ignores the corpus; existing bytes never change; a second --init changes nothing."""
-    print("\ngitignore")
+def ignore_leg(tmp: Path) -> None:
+    """--init's ignore line: /docs/.agent/ appended to info/exclude unless git already ignores the corpus; .gitignore never written; a second --init changes nothing."""
+    print("\nignore (info/exclude)")
     block = b"# Private project-docs corpus (agent-facing): never shipped.\n/docs/.agent/\n"
     cases = [  # (name, seed .gitignore bytes or None, line appended?)
         ("fresh repo", None, True),
         ("docs/ already ignores the corpus", b"docs/\n", False),
         ("only the old hidden-note line", b"docs/.agent/hidden-note/\n", True),
-        ("old line, CRLF endings", b"docs/.agent/hidden-note/\r\nbuild/\r\n", True),
     ]
     for i, (name, seed, appended) in enumerate(cases):
         repo = git_repo(tmp / f"ignore-{i}")
-        before = seed or b""
+        exclude = repo / ".git" / "info" / "exclude"
+        before = exclude.read_bytes() if exclude.is_file() else b""
         if seed is not None:
             (repo / ".gitignore").write_bytes(seed)
         tool("git_hooks.py", "--init", cwd=repo)
-        after = (repo / ".gitignore").read_bytes()
-        lead = b"" if not before else b"\n" if before.endswith(b"\n") else b"\n\n"
-        expect = before + lead + block if appended else before
-        check(f"{name}: --init {'appends one /docs/.agent/ line' if appended else 'writes nothing'}", after == expect, repr(after))
+        after = exclude.read_bytes() if exclude.is_file() else b""
+        lead = b"" if not before or before.endswith(b"\n") else b"\n"
+        check(f"{name}: --init {'appends one /docs/.agent/ line to info/exclude' if appended else 'writes nothing'}",
+              after == (before + lead + block if appended else before), repr(after))
+        check(f"{name}: .gitignore untouched", (repo / ".gitignore").read_bytes() == seed if seed is not None else not (repo / ".gitignore").exists())
         check(f"{name}: git ignores docs/.agent/", run(["git", "check-ignore", "-q", "docs/.agent/x"], repo).returncode == 0)
         tool("git_hooks.py", "--init", cwd=repo)
-        check(f"{name}: a second --init changes nothing", (repo / ".gitignore").read_bytes() == after)
+        check(f"{name}: a second --init changes nothing", (exclude.read_bytes() if exclude.is_file() else b"") == after)
+    # A worktree shares the common dir: its line lands in the main checkout's info/exclude and covers both.
+    main = git_repo(tmp / "ignore-wt")
+    (main / "f").write_text("x\n", encoding="utf-8")
+    run(["git", "add", "f"], main, check=True)
+    run(["git", "commit", "-q", "-m", "c"], main, check=True)
+    wt = tmp / "ignore-wt-2"
+    run(["git", "worktree", "add", "-q", str(wt)], main, check=True)
+    tool("git_hooks.py", "--init", cwd=wt)
+    check("worktree: --init writes the common info/exclude, both checkouts ignore docs/.agent/",
+          b"/docs/.agent/" in (main / ".git" / "info" / "exclude").read_bytes()
+          and all(run(["git", "check-ignore", "-q", "docs/.agent/x"], r).returncode == 0 for r in (main, wt)))
 
 
 def init_leg(tmp: Path) -> None:
@@ -3192,16 +3204,18 @@ def init_leg(tmp: Path) -> None:
     saved = {k: os.environ.get(k) for k in ident}
     os.environ.update(ident)
     try:
-        # Failure after the marker, adopt row and .gitignore line are written: docs/.agent/.git is a file git cannot read, so the corpus repo step fails.
+        # Failure after the marker, adopt row and exclude line are written: docs/.agent/.git is a file git cannot read, so the corpus repo step fails.
         repo = git_repo(tmp / "init-fail")
         (repo / ".gitignore").write_bytes(b"build/\r\n")
         (repo / "docs" / PRIVATE).mkdir(parents=True)
         (repo / "docs" / PRIVATE / ".git").write_text("not a gitdir\n", encoding="utf-8")
+        excl = (repo / ".git" / "info" / "exclude").read_bytes()
         p = init(repo)
         check("init: a failing step (the corpus repo) -> exit 2, `restored, nothing changed`",
               p.returncode == 2 and "restored, nothing changed" in p.stderr, p.stdout + p.stderr)
-        check("init: after the failure marker, ledger and corpus .gitignore are gone, .gitignore holds its old bytes",
-              files(repo) == [".gitignore", "docs", f"docs/{PRIVATE}"] and (repo / ".gitignore").read_bytes() == b"build/\r\n", str(files(repo)))
+        check("init: after the failure marker, ledger and corpus .gitignore are gone, .gitignore and info/exclude hold their old bytes",
+              files(repo) == [".gitignore", "docs", f"docs/{PRIVATE}"] and (repo / ".gitignore").read_bytes() == b"build/\r\n"
+              and (repo / ".git" / "info" / "exclude").read_bytes() == excl, str(files(repo)))
 
         # Refusals: nothing written.
         repo = git_repo(tmp / "init-old")
@@ -3228,12 +3242,13 @@ def init_leg(tmp: Path) -> None:
         check("init: exit 0", p.returncode == 0, p.stdout + p.stderr)
         rows = [json.loads(line) for line in (priv / ".ledger.jsonl").read_text(encoding="utf-8").splitlines()] if (priv / ".ledger.jsonl").is_file() else []
         check("init: opt-in marker, one `adopt` row", (priv / ".project-docs").is_file() and [r["t"] for r in rows] == ["adopt"], str(rows))
-        check("init: /docs/.agent/ in .gitignore, git ignores the corpus",
-              "/docs/.agent/" in (repo / ".gitignore").read_text(encoding="utf-8") and run(["git", "check-ignore", "-q", "docs/.agent/x"], repo).returncode == 0)
+        check("init: /docs/.agent/ in info/exclude, no .gitignore, git ignores the corpus",
+              "/docs/.agent/" in (repo / ".git" / "info" / "exclude").read_text(encoding="utf-8") and not (repo / ".gitignore").exists()
+              and run(["git", "check-ignore", "-q", "docs/.agent/x"], repo).returncode == 0)
         log = run(["git", "log", "--format=%s", "--name-only"], priv).stdout
         check("init: docs/.agent is its own repo, baseline holds marker, ledger, .gitignore",
               all(n in log for n in (".project-docs", ".ledger.jsonl", ".gitignore")) and "docs_state.py init" in log, log)
-        check("init: the product repo sees only .gitignore", run(["git", "status", "--porcelain", "--untracked-files=all"], repo).stdout == "?? .gitignore\n",
+        check("init: the product repo sees nothing", run(["git", "status", "--porcelain", "--untracked-files=all"], repo).stdout == "",
               run(["git", "status", "--porcelain"], repo).stdout)
         check("init without --gate: no pre-commit installed", not (repo / ".git" / "hooks" / "pre-commit").exists())
         p = tool("docs_drift.py", "--only", "visibility", cwd=repo)
@@ -3246,9 +3261,9 @@ def init_leg(tmp: Path) -> None:
         subjects = run(["git", "log", "--format=%s"], priv).stdout.splitlines()
         check("docs-snap commits the new corpus on Stop", snap.returncode == 0 and subjects[0].startswith("docs(snap): init-leg") and len(subjects) == 2,
               str(subjects) + snap.stderr)
-        state = (files(repo), (repo / ".gitignore").read_bytes(), len(subjects))
+        state = (files(repo), (repo / ".git" / "info" / "exclude").read_bytes(), len(subjects))
         p = init(repo)
-        check("init again: exit 0, nothing changed", p.returncode == 0 and (files(repo), (repo / ".gitignore").read_bytes(),
+        check("init again: exit 0, nothing changed", p.returncode == 0 and (files(repo), (repo / ".git" / "info" / "exclude").read_bytes(),
               len(run(["git", "log", "--format=%s"], priv).stdout.splitlines())) == state, p.stdout + p.stderr)
 
         # Yes to the gate.
@@ -3257,6 +3272,37 @@ def init_leg(tmp: Path) -> None:
         check("init --gate: exit 0, gate installed and checked ok",
               p.returncode == 0 and BEGIN_LINE in (repo / ".git" / "hooks" / "pre-commit").read_text(encoding="utf-8")
               and tool("git_hooks.py", "--check", cwd=repo).returncode == 0, p.stdout + p.stderr)
+
+        # Dispatch-only (I6/I7): --layout off.
+        repo = git_repo(tmp / "init-off")
+        p = init(repo, "--layout", "off", "--gate")
+        check("init --layout off --gate: refused, nothing written", p.returncode == 2 and "--gate" in p.stderr and not (repo / "docs").exists(), p.stdout + p.stderr)
+        p = init(repo, "--layout", "off")
+        priv = repo / "docs" / PRIVATE
+        rows = [json.loads(line) for line in (priv / ".ledger.jsonl").read_text(encoding="utf-8").splitlines()] if (priv / ".ledger.jsonl").is_file() else []
+        check("init --layout off: marker `layout: off`, one `adopt` row, docs/.agent repo, info/exclude line, no gate, product repo clean",
+              p.returncode == 0 and (priv / ".project-docs").read_text(encoding="utf-8") == "layout: off\n" and [r["t"] for r in rows] == ["adopt"]
+              and (priv / ".git").is_dir() and "/docs/.agent/" in (repo / ".git" / "info" / "exclude").read_text(encoding="utf-8")
+              and not (repo / ".git" / "hooks" / "pre-commit").exists()
+              and run(["git", "status", "--porcelain", "--untracked-files=all"], repo).stdout == "", p.stdout + p.stderr)
+        check("init --layout off again: nothing changed", init(repo, "--layout", "off").returncode == 0
+              and (priv / ".project-docs").read_text(encoding="utf-8") == "layout: off\n")
+        p = init(repo)
+        check("init on dispatch-only -> full: `layout: off` removed, `docs` in .external-roots, ledger kept",
+              p.returncode == 0 and "layout" not in (priv / ".project-docs").read_text(encoding="utf-8")
+              and (priv / ".external-roots").read_text(encoding="utf-8") == "docs\n"
+              and (priv / ".ledger.jsonl").read_text(encoding="utf-8").count('"adopt"') == 1, p.stdout + p.stderr)
+        (priv / "plan").mkdir()
+        (priv / "plan" / "a.md").write_text("# A\n", encoding="utf-8")
+        before = (priv / ".project-docs").read_bytes()
+        p = init(repo, "--layout", "off")
+        check("init --layout off on full with a live corpus: refused naming the doc, marker unchanged",
+              p.returncode == 2 and "plan/a.md" in p.stderr and (priv / ".project-docs").read_bytes() == before, p.stdout + p.stderr)
+        (priv / "archive").mkdir()
+        (priv / "plan" / "a.md").rename(priv / "archive" / "a.md")
+        p = init(repo, "--layout", "off")
+        check("init --layout off on full, corpus archived: `layout: off` added",
+              p.returncode == 0 and "layout: off" in (priv / ".project-docs").read_text(encoding="utf-8"), p.stdout + p.stderr)
     finally:
         for k, v in saved.items():
             if v is None:
@@ -3485,7 +3531,7 @@ def legacy_marker_leg(tmp: Path) -> None:
 LEGS = ("time_bounds", "code_root", "plain_worktree", "worktree_gate", "grammar", "index_rename", "same_stem", "citation_keys", "note_store", "docs_move", "docs_archive", "docs_drift_external", "docs_drift_links", "docs_drift_archive", "docs_layout",
         "migration_tools", "docs_drift_orphan", "docs_landed", "migration_fixes", "docs_links", "docs_graph", "docs_candidates", "docs_state", "git_state", "docs_request",
         "docs_show", "derived_landing", "docs_drift_leak", "docs_drift_index_unknown", "repo_root", "shared_corpus", "docs_readme", "docs_data", "generated_stale",
-        "incremental_migration", "legacy_marker", "drain", "module_mirror", "routing_audit", "own_docs", "migration", "gitignore", "init", "coprocess")
+        "incremental_migration", "legacy_marker", "drain", "module_mirror", "routing_audit", "own_docs", "migration", "ignore", "init", "coprocess")
 # Legs build their own `tmp / <name>` dirs and need nothing from the main project (`root`): each runs as a `--leg <name>` child beside the main sequence.
 # A leg is latency-bound (one `uv run` or hook-driven `git commit` after another, 0.5-1.5 s each), so concurrent legs overlap their waits; alone a leg costs what it cost in sequence.
 
@@ -3830,7 +3876,7 @@ def main() -> int:
         check("--uninstall returns that hook byte for byte",
               tool("git_hooks.py", "--uninstall", cwd=root).returncode == 0 and hook.read_text(encoding="utf-8") == implicit)
         tool("git_hooks.py", "--init", cwd=root)
-        (root / ".gitignore").write_text("", encoding="utf-8")
+        (root / ".git" / "info" / "exclude").write_text("", encoding="utf-8")  # --init's ignore line lives there
         check("an unignored notes tree is reported as leaky",
               "leaky" in tool("git_hooks.py", cwd=root).stdout)
 

@@ -2,6 +2,7 @@
 // Manager-request gate (graph-state Q8): sticky.mjs managerMessages / promptMessage and hooks/project-state.mjs (stop, prompt, pending), on the recorded P0 / P0b transcripts and payloads in fixtures/messages/ (+ fixtures/dispatch/).
 // Fixture uuids are redacted to `<uuid:xxxxxxxx>`; the test restores each to a full uuid whose first 8 chars are the placeholder's, so every expected key is `de5340d9.<8 hex of the record uuid in the fixture>` (the session = the transcript file name).
 // The P0 headless fixtures (manager-plain, paste-only, slash-command-args) were cut without the `uuid` of their user records: `withIds` adds the literal ids `a0000001...` in file order.
+import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -366,4 +367,52 @@ test("state gate: docs/.agent with an adopt row but no .project-docs -> no sessi
   assert.match(startContext(sessionStart(h, off, "startup")), /\$ docs_state\.py show/);
   assert.notEqual(pending(h, off, off.transcript).out, "");
   assert.ok(reasonKeys(stop(h, off)).length > 0);
+}));
+
+// I6 (dispatch-only S5): the per-project question rides the PM's prompt from project-state, once per project; Q5: a root asked with the pre-I6 text gets it once more.
+const askedPath = (h) => path.join(h.state, "project-docs-asked.json");
+function bare(h, name, files = {}) {
+  const proj = path.join(h.home, name);
+  fs.mkdirSync(path.join(proj, ".git"), { recursive: true });
+  for (const [rel, text] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(proj, rel)), { recursive: true }); fs.writeFileSync(path.join(proj, rel), text); }
+  return proj;
+}
+const ask = (h, proj, extra = {}) => h.run(hook("project-state.mjs"), ["prompt"], { input: { ...payload("payload-ups-plain-28.json"), session_id: SESSION, transcript_path: path.join(h.home, "none.jsonl"), cwd: proj, ...extra } });
+const ctx = (r) => JSON.parse(r.out).hookSpecificOutput.additionalContext;
+
+test("project-state prompt: git project, no marker -> the I6 question once, full first; a worker never; nothing written in the project", () => withHome((h) => {
+  const proj = bare(h, "p");
+  const before = fs.readdirSync(proj).sort();
+  assert.equal(ask(h, proj, { agent_id: "w1" }).out, ""); // worker: silent, not used up
+  assert.equal(fs.existsSync(askedPath(h)), false);
+  const r = ask(h, proj);
+  assert.equal(r.rc, 0, r.err);
+  assert.match(ctx(r), /no project state yet.*\(1\) full: .*\(recommended\); \(2\) dispatch-only: .*\(3\) neither\. On \(1\): `uv run ".*docs_state\.py" init` \(\+ `--gate`.*on \(2\): `uv run ".*docs_state\.py" init --layout off`.*Asked once per project/s);
+  assert.equal(ask(h, proj).out, ""); // asked once
+  assert.deepEqual(fs.readdirSync(proj).sort(), before);
+  const plain = path.join(h.home, "plain");
+  fs.mkdirSync(plain);
+  fs.writeFileSync(path.join(plain, "pyproject.toml"), "[project]\nname = \"y\"\n");
+  assert.equal(ask(h, plain).out, ""); // no git: never asked
+}));
+
+test("project-state prompt: own docs (tracked docs/*.md or a docs-site config) -> dispatch-only recommended first", () => withHome((h) => {
+  const site = bare(h, "site", { "mkdocs.yml": "site_name: x\n" });
+  assert.match(ctx(ask(h, site)), /\(1\) dispatch-only: .*\(recommended: this project keeps its own docs\); \(2\) full: .*On \(1\): `uv run ".*" init --layout off`/s);
+  const md = path.join(h.home, "md");
+  fs.mkdirSync(path.join(md, "docs"), { recursive: true });
+  fs.writeFileSync(path.join(md, "docs", "guide.md"), "# Guide\n");
+  for (const a of [["init", "-q", md], ["-C", md, "add", "docs/guide.md"]]) assert.equal(spawnSync("git", a, { encoding: "utf8" }).status, 0);
+  assert.match(ctx(ask(h, md)), /\(1\) dispatch-only/);
+}));
+
+test("project-state prompt: marker present -> no question; a pre-I6 asked entry (date string) -> asked once more, then never", () => withHome((h) => {
+  const on = bare(h, "on", { "docs/.agent/.project-docs": "layout: off\n" });
+  assert.equal(ask(h, on).out, "");
+  const old = bare(h, "old");
+  fs.mkdirSync(h.state, { recursive: true });
+  fs.writeFileSync(askedPath(h), JSON.stringify({ [old]: "2026-11-01" }));
+  assert.match(ctx(ask(h, old)), /no project state yet/);
+  assert.equal(JSON.parse(fs.readFileSync(askedPath(h), "utf8"))[old].v, 2);
+  assert.equal(ask(h, old).out, "");
 }));

@@ -19,12 +19,12 @@
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runTool } from "../../../lib/run-tool.mjs"; // uv from tools.json or PATH, the one way node starts a Python tool
-import { PM, WORKER, role, sticky } from "../../../hooks/sticky.mjs"; // PM | Worker: the opt-in offer is the PM's
-import { canonPath, CODE_KEY, DOCS_TABLE, docsPaths, findRoot, indexKey, KEYED_LINE, keyPath, layoutOn, optInLines, projectRoot, SOURCE_SUFFIXES, stateRoot } from "../../../lib/paths.mjs";
+import { PM, WORKER, role, sticky } from "../../../hooks/sticky.mjs";
+import { canonPath, CODE_KEY, DOCS_TABLE, docsPaths, findRoot, indexKey, KEYED_LINE, keyPath, layoutOn, optInLines, projectRoot, SOURCE_SUFFIXES } from "../../../lib/paths.mjs";
 import { hookError } from "../../../lib/hook-errors.mjs";
 
 // The tools ship beside this hook: the plugin root moves per version, so no home-relative path.
@@ -333,7 +333,7 @@ function annotatedFilesMoved(root) {
 // block at the bottom); Claude's event-shaped notice is applied there and nowhere else.
 // notice -> top-level systemMessage: the user's screen only (hooks docs); the model never sees it.
 // context -> Stop hookSpecificOutput.additionalContext: reaches the model and continues the turn once (same loop guards as a block);
-// only for a message owed once by state (the opt-in offer) -- a condition that persists would re-continue every Stop.
+// only for a message owed once by state (a one-shot drift line) -- a condition that persists would re-continue every Stop.
 function tell(message) {
   return { kind: "context", message };
 }
@@ -344,7 +344,7 @@ function say(message) {
 
 // First outcome or undefined. Importable by other agent adapters.
 // statePrefix: basename prefix for hook-owned stamps ("" = Claude names; "codex-" -> .codex-notes-stop-state, .codex-drift-state).
-// mode: "stop" | "prompt". Drift + one_line + opt-in offer are the PM's at "prompt" (UserPromptSubmit context riding the manager's next turn):
+// mode: "stop" | "prompt". Drift + one_line are the PM's at "prompt" (UserPromptSubmit context riding the manager's next turn):
 // at Stop they started an extra model turn the UI collapses. A worker gets one prompt (its brief) -> its checks stay at Stop, so it fixes its own
 // links before handing back. Notes stay at Stop for both: they can lose data.
 export function notesStop(ev, { statePrefix = "", mode = "stop" } = {}) {
@@ -531,48 +531,10 @@ function parseFindings(out) {
 // Opt-in marker: the drift half runs only where `docs/.agent/.project-docs` exists. The hook never writes it (the manager's decision, carried out by `docs_state.py init` or
 // by hand); one stat decides, so a project that did not opt in gets no uv start and no file. Whether it is committed is the project's choice.
 // Not docs/.drift-state (machine state, rewritten every docs change: unfit to commit) nor a CLAUDE.md field (often local, prose to parse).
-// Projects already offered the opt-in, keyed by repo root; in the plugin state root, never in the project.
-const askedFile = () => join(stateRoot(), "project-docs-asked.json");
-const DOCS_STATE_PY = join(TOOLS, "docs_state.py");
-// The one entry for both cases is `docs_state.py init` (marker, adopt row, docs/.agent repo, .gitignore; --gate adds the pre-commit gate).
-export const offerText = (found) => `project-docs: ${found}, so no project-docs checks, request ledger or docs snapshots run here. `
-  + "The manager decides; ask in this turn's closing message: (1) start project-docs here? (2) also install the pre-commit gate (stops an unextracted `@@` note or a "
-  + `private-doc leak reaching a commit)? On a yes: \`uv run "${DOCS_STATE_PY}" init\`, plus \`--gate\` on a yes to (2); nothing is created without the yes `
-  + '(skill project-docs "Starting or adopting a project"). This offer is made once per project.';
 const pmSession = (ev) => role(ev ?? {}) === PM;
 
-// What the offer keys on: the private corpus's own markdown (docs/.agent/*.md; public docs alone never ask for the private checks), or a git repo with no
-// docs/.agent at all (a project that never heard of project-docs). docs/.agent without markdown (a notes tree only) is neither. null = no offer.
-function offerReason(root) {
-  let names;
-  try {
-    names = readdirSync(docsPaths(root).privateDir);
-  } catch {
-    return existsSync(join(root, ".git")) ? "this git project has no docs/.agent/ corpus" : null;
-  }
-  return names.some((n) => n.endsWith(".md")) ? `this project's docs/.agent/ has Markdown files but no opt-in marker docs/${DOCS_TABLE.OPT_IN}` : null;
-}
-
-// One PM notice per project; workers neither get nor use it up. Cheapest test first.
-function offerOptIn(root, ev) {
-  if (!pmSession(ev)) return undefined;
-  let asked = {};
-  try {
-    asked = JSON.parse(readFileSync(askedFile(), "utf8"));
-  } catch {
-    /* absent or unreadable: nothing asked yet */
-  }
-  if (asked[root]) return undefined;
-  const found = offerReason(root);
-  if (!found) return undefined;
-  mkdirSync(stateRoot(), { recursive: true });
-  writeFileSync(askedFile(), JSON.stringify({ ...asked, [root]: new Date().toISOString().slice(0, 10) }));
-  return tell(offerText(found));
-}
-
 function driftCheck(root, ev, ctx) {
-  if (!existsSync(docsPaths(root).optIn)) return offerOptIn(root, ev); // no docs/ at all included: the offer reaches an empty project
-  if (!layoutOn(root)) return undefined; // dispatch-only: no drift
+  if (!layoutOn(root)) return undefined; // no marker or dispatch-only: no drift (the opt-in question is project-state.mjs prompt)
   const fingerprint = docsFingerprint(root);
   if (!fingerprint) return undefined;
 
