@@ -41,6 +41,7 @@ from _project import (
     SECTION_ID_BODY,
     SECTION_ID_END,
     SUPERSEDED_MARK,
+    code_root,
     UNKNOWN_MARK,
     corpus_docs,
     location_kind,
@@ -52,7 +53,6 @@ from docs_links import citations
 
 ROOT = repo_root()
 DOCS = ROOT / "docs"
-SRC = ROOT / "src"
 INDEX = DOCS / INDEX_REL
 
 # The indexes that claim to describe other documents. Both hand-maintained today.
@@ -107,8 +107,9 @@ def _symbols() -> set[str]:
             names.add(member.name)
             walk(member)
 
-    for pkg in sorted(p.name for p in SRC.iterdir() if (p / "__init__.py").is_file()):
-        walk(griffe.load(pkg, search_paths=[str(SRC)]))
+    code = code_root(ROOT, None)
+    for pkg in sorted(p.name for p in code.iterdir() if (p / "__init__.py").is_file()):
+        walk(griffe.load(pkg, search_paths=[str(code)]))
     return names
 
 
