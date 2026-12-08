@@ -28,7 +28,7 @@ Platform: this file names concepts only (*italic*, defined in §11). At session 
 |---|---|---|
 | Stop | used5 = 100 or used7 = 100 (the account's real limits; no margin below them) | no new worker; running workers finish; resume after `resets_at` |
 | Hold5h | the 5 h forecast runs out ≥ `mode.hold5h_early_h` hours before the 5 h reset | no new worker on this account; running workers finish; resume when the row clears (forecast recovers or the 5 h window resets); `route.py` drops its budgets |
-| Savings | ratio > `mode.savings_ratio`, or ahead ≥ `mode.ahead_max_pts` (used7 minus the linear share, points) | by kind (§3.1); no new research workers |
+| Savings | ratio > `mode.savings_ratio`, or ahead ≥ `mode.ahead_max_pts` (used7 minus the linear share, points) | by kind (§3.1); `route.py rank` gates `research` out of Savings |
 | Sprint | ahead ≤ -`mode.ahead_max_pts` (mirror of Savings; holds without a 7 d rate, e.g. a week far behind after an early reset); or ratio < `mode.sprint_ratio`; or seven-day reset within `mode.sprint_reset_h` hours with ≥ `mode.sprint_left_pct` % left and ratio ≤ `mode.savings_ratio` | by kind (§3.1); keep every slot busy; no fastMode unless the manager turns it on; `migration-drain: on` (project-docs) and a `drain next:` line in `docs_state.py show` -> one low-priority docs-only drain worker at a time (M3 of that module, kind `design`), never ahead of real work; `drain all` (manager) lifts the one-at-a-time limit until the line says `none` |
 | keep | no 7 d rate yet and \|ahead\| < `mode.ahead_max_pts` (a window start): keep the current mode (§1 step 2) | |
 | Normal | `mode.sprint_ratio` ≤ ratio ≤ `mode.savings_ratio`, or no row above matches | by kind (§3.1) |
