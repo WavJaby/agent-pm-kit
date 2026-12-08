@@ -19,7 +19,7 @@ Platform: this file names concepts only (*italic*, defined in §11). At session 
    - Read both windows' time to reset, not only `ratio`: when an account's 7 d reset comes before its 5 h reset, §2.1 "End-of-week burst" decides, and it needs the 5 h : 7 d rate: `quota_series.py --rate 3` prints per account the rate and whether a burst fits the current 5 h window. Run it whenever a 7 d reset is within ~10 h.
    - No usage log yet (the `sample` job is not installed or has not run): say so, offer `/agent-pm-kit:setup` step 7, and use Normal.
 2. Use the mode `quota_status.py` prints. Run it before every dispatch even when the `pace` hook said nothing: the hook is silent while every account reads Normal / `keep` (§7). `keep` (no 7 d rate yet, under 10 min of rows, and within `mode.ahead_max_pts` of the linear share): keep the current mode.
-3. Route the slice: its kind, then `route.py rank <kind>` (§3.1). If BEST starts on Opus outside Sprint, make the slice Haiku-ready first (§3.2): that changes its kind.
+3. Route the slice: its kind, then `route.py rank <kind>` (§3.1). Outside Sprint, when BEST is not the cheapest listed chain (E%5h), first split the slice into items the cheapest listed chain can take (§3.2): that changes its kind.
 4. When the mode changes, state the mode and why in the reply. An explicit mode from the manager overrides the computed one until the manager changes it. A temporary account policy the manager states ("burn until 18:00") is written with `tools/config.py accounts NAME --policy burn --until 18:00` (`--for 2h` for a duration; §2.1), so it survives compaction and ends by itself.
 
 ## 2. Mode x model table
@@ -34,15 +34,15 @@ Platform: this file names concepts only (*italic*, defined in §11). At session 
 | Normal | `mode.sprint_ratio` ≤ ratio ≤ `mode.savings_ratio`, or no row above matches | by kind (§3.1) |
 
 - Standing pipeline: plan -> brief -> implement; with several accounts each model mostly runs on its own account.
-  1. Plan round (§3.2): a `plan` worker turns 2-3 queued items into Haiku-ready briefs, one file per item in the project's plan dir. The PM checks each brief against the plan and decision records before dispatch (§5.3).
+  1. Plan round (§3.2): a `plan` worker turns 2-3 queued items into cheap-ready briefs, one file per item in the project's plan dir. The PM checks each brief against the plan and decision records before dispatch (§5.3).
   2. Implementation of a brief: by kind (§3.1), one worker per brief. A failed round -> the chain's next step (§3.1).
   3. Design, ambiguity, root-causing an unknown failure, an unsplittable 13+ file change: kind `design` or `unknown` directly, no plan round (§3.2).
   4. Account: BEST's `@budget` (§2.1). `route.separate` keeps each model on its class of account so per-model %/$ weights separate. Refit with `quota_fit.py` once an account has `fit.min_intervals` new intervals; report a model's weight to the manager when its 10-90 % band is within +-20 %.
-  - Stop row still applies. Main agent: Opus.
+  - Stop row still applies. Main agent: the session's model; rank does not route it.
 - Main agent effort (*Set the PM's own effort*): medium by default. Switch to high for a turn that judges a design, a rule conflict or a non-trivial diff, then back to medium, and say so in the reply. Basis: Claude Code keeps the prompt cache across effort changes on a subscription.
 - A failed round is one whose gates did not pass. A round stopped at the context cap with no failed gate is not a failure: it continues on the same model and effort from its state note.
 - Thresholds are first guesses, re-fit from measured burn (`references/measurements.md`); change them with `tools/config.py set`, never by editing a tool.
-- Concurrency: no quota-side worker-count cap in any mode. Target: each account's 7 d window at exactly 100 % at its reset, 5 h windows used as far as that needs; set the pace from `ratio` and `quota_series.py --rate`, starting as many workers as there is ready, independent, useful work and the machine admits. Machine limits stay: concurrent builders are bounded by build space, load and session responsiveness (too many builders stall every check), so quota beyond that goes to no-build work (design, research, review, tooling, runs). Haiku workers take no slot. A project may reserve a slot (e.g. one standing build-optimisation worker, named in the project's plan).
+- Concurrency: no quota-side worker-count cap in any mode. Target: each account's 7 d window at exactly 100 % at its reset, 5 h windows used as far as that needs; set the pace from `ratio` and `quota_series.py --rate`, starting as many workers as there is ready, independent, useful work and the machine admits. Machine limits stay: concurrent builders are bounded by build space, load and session responsiveness (too many builders stall every check), so quota beyond that goes to no-build work (design, research, review, tooling, runs). Workers on the cheapest listed chain take no slot. A project may reserve a slot (e.g. one standing build-optimisation worker, named in the project's plan).
 
 ### 2.1 Accounts
 
@@ -50,7 +50,7 @@ Platform: this file names concepts only (*italic*, defined in §11). At session 
 - Per-account policy: `~/.agent-pm-kit/accounts.json`, `{"accounts": {acct: {plan, policy, policy_until, reset_at, t3_provider}}}`, acct = the 12-hex key. Set fields by account NAME: `tools/config.py accounts NAME --policy pace|burn|unlimited|stop [--until WHEN | --for DURATION] [--reset-at WHEN] [--plan LABEL] [--provider ID]` (no flags: list). Unlisted account = `pace`. A manager's temporary policy is written with `--until` (HH:MM: today, or tomorrow once that time has passed; or ISO-8601) or `--for` (30m, 3h, 2d); once its end passes the account reads `pace`. `--policy` alone is permanent, except: `burn` and `unlimited` without an end stop at that account's next 7 d reset (latest usage-log reading; none: 7 d from now) or an earlier manager reset; to keep `burn` across a reset, set it again after it (`--until ""` = permanent, only when the manager says so). `stop`: see its bullet. `plan` (any label, e.g. `max5x`, `pro`) decides pooling: fits pool accounts of the same plan only, the report writes one page per plan. Unset, the plan is the tier the account's CLI recorded at login; labels compare without case, spaces, `_` and `-`. An account with neither is never pooled.
   - `quota_status.py` applies the policy to the §2 row and prints the result as the account's mode; the PM acts on that mode. Stop holds for every policy; Hold5h for every policy but `unlimited`.
   - `pace` (default): spend what is left until the account's next 7 d reset at an even rate: the §2 row as is.
-  - `burn`: the manager holds an early 7 d reset, so `ratio` does not pace it: Sprint unless Stop or Hold5h. At used7 = 100 (Stop) tell the manager. Holds also when the PM runs on the same account: a PM stall at 100 % until the reset is accepted; do not move Opus workers to a `pace` account to protect the PM. Back to `pace` when the manager says the reset is gone, at its `--until` / `--for` end, or (no end) at the next 7 d reset.
+  - `burn`: the manager holds an early 7 d reset, so `ratio` does not pace it: Sprint unless Stop or Hold5h. At used7 = 100 (Stop) tell the manager. Holds also when the PM runs on the same account: a PM stall at 100 % until the reset is accepted; do not move the workers `route.separate` keeps on a `burn` account to a `pace` account to protect the PM. Back to `pace` when the manager says the reset is gone, at its `--until` / `--for` end, or (no end) at the next 7 d reset.
   - `unlimited`: no pacing: Sprint unless Stop. No Hold5h, so workers may meet the 5 h limit mid-task and wait for its reset. Only when the manager sets it.
   - `stop`: no new worker on the account whatever its quota (Stop on every row; Hold5h and `reset-at` do not change it); running workers finish. Alone it ends once `ahead` <= 0 (used7 at or under its linear share) or at the 7 d reset; with `--until` / `--for` it ends by time. Set while already at or under its even rate it ends at the next sampling: use `--until` / `--for` to hold it while behind. Only when the manager sets it.
 - Early 7 d reset (`--reset-at WHEN`, same WHEN as `--until`; independent of the policy): the manager will reset the window at WHEN. Until then `quota_status.py` paces the shortened week (need, `ratio`, linear share, `ahead` toward WHEN); Stop and Hold5h still hold. Ends when WHEN passes or the window resets. A WHEN after the provider's own 7 d reset is refused (exit 2). Write it when the manager says a reset is coming; `--reset-at ""` removes it.
@@ -84,15 +84,15 @@ Route by kind, not file count. The kind goes into the brief's `Kind:` line (§4)
 
 `route.pin.<kind>` holds a kind's model and effort until the kind's own logged outcomes justify unpinning; the manager decides per kind (`tools/config.py set route.pin.<kind> off`). A Haiku task escalated to Opus costs about two Opus tasks: pin Haiku only where it rarely fails, escalate early (`references/measurements.md`, "Routing evidence").
 
-### 3.2 Make a slice Haiku-ready
+### 3.2 Make a slice cheap-ready
 
 1. A plan round first: its output is the plan item naming `path#Symbol` per edit; the PM copies those ids into the brief's `Nodes:` (§4).
 2. One item per worker, within about 12 files.
-3. Split root-causing an unknown failure (Opus, or a Haiku diagnostic round) from implementing the known fix (Haiku).
+3. Split root-causing an unknown failure (`design`/`unknown`; a `research` round may diagnose first) from implementing the known fix (`bounded`).
 4. Settle manager and PM decisions before dispatch.
 5. Give the worker one helper that builds, runs the gates and waits, so it does not end its turn mid-build.
 
-Only what cannot be made ready goes to Opus directly: an unsplittable 13+ file change, or an open root cause.
+Only what cannot be made ready goes straight to its own kind (`unknown` or `design`): an unsplittable 13+ file change, or an open root cause.
 
 Dispatch-only (`layout: off`, no plan corpus): no plan round; the request is the item (§4 `Nodes:`) and the PM names the code paths in the brief.
 
@@ -192,10 +192,10 @@ A decision only the manager can make blocks the work, or a long run finished, wh
 Each binding file has one section per concept below, under the same name: the calls, or what the platform cannot do and the fallback.
 
 ### Start a worker
-A fresh worker with the model and effort of BEST's first link (§3.1), in its own worktree for repo-writing roles; background where the binding offers it (the PM is told when it finishes), else foreground (the report is the call's result).
+A fresh worker with the model and effort of BEST's first link (§3.1), passed on the call (an omitted model falls back to the agent definition's, else the PM's; the dispatch hook reminds), in its own worktree for repo-writing roles; background where the binding offers it (the PM is told when it finishes), else foreground (the report is the call's result).
 
 ### Start a worker on another provider
-A worker on a non-Claude model. It loads no Claude rule file (§4). Model names in §2 are Claude names: when an offered model has no match, say so and ask; never fall back silently.
+A worker on a non-Claude model. It loads no Claude rule file (§4). When BEST's model has no match among the offered models: say so and ask; never fall back silently.
 
 ### Route a worker to an account
 Run a worker on the account `route.py rank` picked (BEST's `@budget`). Workers start with a fresh context, so routing costs no cache.
