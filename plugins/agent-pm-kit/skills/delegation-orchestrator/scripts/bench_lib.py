@@ -1,13 +1,16 @@
 """Routing benchmark priors: shipped data/benchmarks.json (declarations, kind_proxy, anchor; no rows) plus the local download <state>/routing/benchmarks.local.json (fetch dates, rows, cost prior; bench_fetch.py).
 Shape (routing-plan.md §3.5): sources[] one per board (licence, attribution, fetched, source_date, unit, ci_level, scaffold, scale); rows[] {model, effort, harness, source, source_name, score, ci [lo, hi] | null, licence}; kind_proxy {kind: quality, sources [{id, weight}], fallback [{id, weight}]};
 unscored {model: reason}; anchor {high, low, logit_gap, basis}; cost (download only) {licence, attribution, fetched, source_date, basis, anchor {model, pct5h}, table [{model, effort, cost_p50_usd, pct5h}]}. Weights sum to 1 per non-empty list; quality none = no sources (priors from own data only).
+Download only, never merged: optional [family] (the opt-in record), task_cost [{model, effort, harness, source, usd, per}] (a source's own $ per task / trial; no consumer yet: route_model's cost prior takes Arena's p50 ratio only).
 One logit scale for every source (logit_table): zero = midpoint of the two anchor models, unit = anchor.logit_gap between them; a model's score in a source = mean of its rows there.
   scale percent: logit(score / 100), zero = anchor midpoint when the source scores both anchors, else the mean over its cells (no unit change: already a logit).
   scale linear:  logit_gap x (score - midpoint) / (high - low); needs both anchors, high > low (Arena IPS, ECI: no probability scale of their own).
   scale map:     least squares of the onto source's logits on this source's scores over their common models (>= MAP_MIN), applied to every row (a board without one anchor).
   Sources on one scale -> a kind's fallback values are comparable with its board values; route_model uses the fallback only for a model no board source scores.
-Shipped: no rows, fetched and source_date null, CC-BY-4.0 declarations only, no Artificial Analysis / Vals / Terminal-Bench source (D3). The mapping (kind_proxy, unscored, anchor) is shipped only.
-Download: the shipped sources' declarations (drift-refused), their fetch dates, rows and cost; no other source (D3). Written by bench_fetch.py only.
+Shipped: no rows, fetched and source_date null, CC-BY-4.0 declarations only, no Artificial Analysis / Vals / Terminal-Bench source (D3). The mapping (kind_proxy, unscored, anchor) is in the shipped file only.
+Download: the shipped sources' declarations (drift-refused), their fetch dates, rows and cost; plus, per opted-in OPTIONAL family, that family's sources (declared here, drift-refused), rows and task_cost. Never AA or Vals (D3).
+OPTIONAL family (opt-in, local only, e.g. BenchLM CC BY-NC): declarations + a kind_proxy overlay held in this module, never in the shipped file; the overlay fills only kinds the shipped file leaves at quality none and applies only when the download lists the family.
+Written by bench_fetch.py only.
 Library: no CLI. Download: bench_fetch.py refresh. Maintainer check: tools/bench_refresh.py check.
 """
 import datetime, json, math, os, re
@@ -21,12 +24,13 @@ QUALITY = ("good", "fair", "poor", "none")
 CI_LEVELS = ("95", "unstated")  # unstated: the source does not say which level its bounds are
 SHIPPABLE = ("CC-BY-4.0",)  # routing-r0.md §1: the only licences the shipped file may carry
 STALE_DAYS = 60  # routing-plan §3.5: a source fetched more than this many days ago is stale (stale(): rank and bench_refresh warn per source)
-FORBIDDEN = re.compile(r"artificial|vals\.ai|\bvals\b|terminal-?bench|tbench", re.I)  # D3: never in the shipped file
+FORBIDDEN = re.compile(r"artificial|vals\.ai|\bvals\b", re.I)  # D3: Artificial Analysis and Vals never, shipped or downloaded
+SHIPPED_FORBIDDEN = re.compile(r"terminal-?bench|tbench", re.I)  # D3 + req:200 (2026-12-09): Terminal-Bench only in the download (opt-in family), never shipped
 P_CLIP = 0.01  # a percent score of 0 or 100 -> finite logit
 MAP_MIN = 3  # common models a map scale needs: two always fit exactly
 SCALES = ("percent", "linear", "map")
 TOP = ("v", "sources", "kind_proxy", "unscored", "rows", "anchor", "cost")  # cost: download only
-LOCAL = ("v", "sources", "rows", "cost")  # the download's keys: the mapping is shipped only
+LOCAL = ("v", "sources", "rows", "cost", "optional", "task_cost")  # the download's keys: the mapping is shipped (or OPTIONAL) only
 SOURCE = ("id", "url", "subset", "licence", "attribution", "fetched", "source_date", "unit", "ci_level", "scaffold", "scale")
 DATES = ("fetched", "source_date")  # the download's facts; every other source field is a shipped declaration
 ANCHOR = ("high", "low", "logit_gap", "basis")
@@ -34,6 +38,31 @@ ROW = ("model", "effort", "harness", "source", "source_name", "score", "ci", "li
 PROXY = ("quality", "sources", "fallback")
 COST = ("licence", "attribution", "fetched", "source_date", "basis", "anchor", "table")
 COST_ROW = ("model", "effort", "cost_p50_usd", "pct5h")
+TASK_COST = ("model", "effort", "harness", "source", "usd", "per")
+TASK_COST_PER = ("task", "trial")  # the unit the source states: FrontierCode $ per task (mean per rollout), Terminal-Bench $ per trial
+BENCHLM_LICENCE = "CC-BY-NC-4.0"
+BENCHLM_ATTRIBUTION = "Data from BenchLM.ai (https://benchlm.ai); CC BY-NC 4.0, non-commercial use only, commercial use needs a BenchLM license"
+# Opt-in local-only source families (req:200, 2026-12-09). BenchLM carries third-party boards; bench_fetch imports the keys of BENCHLM_KEYS only (never AA, Vals or composites).
+# Rows per effort from each model page's effort tables (harness from the table heading), else the models.json value (effort default, harness any).
+OPTIONAL = {
+    "benchlm": {
+        "sources": [
+            {"id": "benchlm-frontiercode-2", "url": "https://benchlm.ai/data/models.json", "subset": "frontierCode2 (models.json) + model pages, Scores by reasoning effort",
+             "licence": BENCHLM_LICENCE, "attribution": BENCHLM_ATTRIBUTION + "; FrontierCode 2.0 run by Cognition", "fetched": None, "source_date": None,
+             "unit": "percent of tasks solved, higher is better", "ci_level": "unstated",
+             "scaffold": "vendor CLI per effort row (Claude Code / Codex / Antigravity CLI); models.json value: unstated", "scale": {"type": "percent"}},
+            {"id": "benchlm-terminal-bench-4-1", "url": "https://benchlm.ai/data/models.json", "subset": "terminalBench41 (models.json) + model pages, Scores by reasoning effort",
+             "licence": BENCHLM_LICENCE, "attribution": BENCHLM_ATTRIBUTION + "; Terminal-Bench 4.1 run by tbench.ai", "fetched": None, "source_date": None,
+             "unit": "percent of tasks passed, higher is better", "ci_level": "unstated",
+             "scaffold": "Terminal-Bench harness; agent per effort row (e.g. Codex); models.json value: unstated", "scale": {"type": "percent"}},
+        ],
+        "kind_proxy": {  # fills shipped quality-none kinds only (local_problems checks); fallback ECI as the shipped proxies have
+            "bounded": {"quality": "poor", "sources": [{"id": "benchlm-frontiercode-2", "weight": 1}], "fallback": [{"id": "epoch-eci", "weight": 1}]},
+            "unknown": {"quality": "poor", "sources": [{"id": "benchlm-terminal-bench-4-1", "weight": 1}], "fallback": [{"id": "epoch-eci", "weight": 1}]},
+            "test": {"quality": "poor", "sources": [{"id": "benchlm-terminal-bench-4-1", "weight": 1}], "fallback": [{"id": "epoch-eci", "weight": 1}]},
+        },
+    },
+}
 
 
 def local_path(state=None):
@@ -126,11 +155,11 @@ def problems(doc, shipped):
             errs.append(f"{w}: scale {sc!r} not {{type: percent | linear}} or {{type: map, onto: source id}}")
         if s.get("ci_level") not in CI_LEVELS:
             errs.append(f"{w}: ci_level {s.get('ci_level')!r} not in {CI_LEVELS}")
-        if shipped:
-            if s.get("licence") not in SHIPPABLE:
-                errs.append(f"{w}: licence {s.get('licence')!r} not shippable")
-            if FORBIDDEN.search(" ".join(str(s.get(k, "")) for k in ("id", "url", "subset", "attribution"))):
-                errs.append(f"{w}: forbidden source (AA / Vals / Terminal-Bench are never shipped)")
+        if shipped and s.get("licence") not in SHIPPABLE:
+            errs.append(f"{w}: licence {s.get('licence')!r} not shippable")
+        text = " ".join(str(s.get(k, "")) for k in ("id", "url", "subset", "attribution"))
+        if FORBIDDEN.search(text) or (shipped and SHIPPED_FORBIDDEN.search(text)):
+            errs.append(f"{w}: forbidden source (AA / Vals never; Terminal-Bench never shipped)")
     if shipped and rows:
         errs.append("rows: none shipped (setup step 7 downloads them to <state>/routing/benchmarks.local.json)")
     seen = set()
@@ -247,29 +276,73 @@ def _cost_problems(c):
     return errs
 
 
+def _task_cost_problems(tc, ids):
+    """-> errors of the download's task_cost list; ids = the download's source ids."""
+    if not isinstance(tc, list):
+        return ["task_cost: not a list"]
+    errs, seen = [], set()
+    for i, r in enumerate(tc):
+        w = f"task_cost[{i}]"
+        if not isinstance(r, dict):
+            errs.append(f"{w}: not an object")
+            continue
+        errs += _keys(r, TASK_COST, w)
+        if not (isinstance(r.get("model"), str) and r.get("model")):
+            errs.append(f"{w}: model empty")
+        if r.get("effort") not in EFFORTS:
+            errs.append(f"{w}: effort {r.get('effort')!r} not in {EFFORTS}")
+        if r.get("harness") not in HARNESSES:
+            errs.append(f"{w}: harness {r.get('harness')!r} not in {HARNESSES}")
+        if r.get("source") not in ids:
+            errs.append(f"{w}: source {r.get('source')!r} not in the download's sources")
+        if not (num(r.get("usd")) and r["usd"] > 0):
+            errs.append(f"{w}: usd must be a number > 0")
+        if r.get("per") not in TASK_COST_PER:
+            errs.append(f"{w}: per {r.get('per')!r} not in {TASK_COST_PER}")
+        key = (r.get("model"), r.get("effort"), r.get("harness"), r.get("source"))
+        if key in seen:
+            errs.append(f"{w}: duplicate {key}")
+        seen.add(key)
+    return errs
+
+
 def local_problems(local, base):
-    """-> errors of the download against the shipped file: keys v / sources / rows / cost only; every source a shipped one with its declaration unchanged (drift refused); merged view valid (a partial download fails: its missing source keeps null dates)."""
+    """-> errors of the download against the shipped file: keys of LOCAL only; every source a shipped one or one of an opted-in OPTIONAL family, declaration unchanged (drift refused);
+    an OPTIONAL kind_proxy overlay fills only kinds the shipped file leaves at quality none; merged view valid (a partial download fails: its missing source keeps null dates)."""
     errs = [f"unknown top-level key {k!r}" for k in sorted(set(local) - set(LOCAL))] + [f"missing {k!r}" for k in ("v", "sources", "rows") if k not in local]
     if local.get("v") != 1:
         errs.append("v must be 1")
-    srcs, rows = local.get("sources"), local.get("rows")
+    srcs, rows, opt = local.get("sources"), local.get("rows"), local.get("optional", [])
     if not (isinstance(srcs, list) and isinstance(rows, list)):
         return errs + ["sources and rows must be lists"]
+    if not (isinstance(opt, list) and all(isinstance(f, str) and f in OPTIONAL for f in opt) and len(set(opt)) == len(opt)):
+        return errs + [f"optional: must be a list of distinct families from {sorted(OPTIONAL)}"]
     decl = {s["id"]: _decl(s) for s in base["sources"]}
+    for f in opt:
+        decl.update({s["id"]: _decl(s) for s in OPTIONAL[f]["sources"]})
+        for k in OPTIONAL[f]["kind_proxy"]:
+            if base["kind_proxy"].get(k, {}).get("quality") != "none":
+                errs.append(f"optional {f}: kind_proxy.{k} would override a shipped proxy (overlays fill quality-none kinds only)")
     for i, s in enumerate(srcs):
         if not (isinstance(s, dict) and s.get("id") in decl):
-            errs.append(f"sources[{i}]: not declared in data/benchmarks.json (the download holds shipped sources only)")
+            errs.append(f"sources[{i}]: not declared in data/benchmarks.json or an opted-in optional family")
         elif _decl(s) != decl[s["id"]]:
-            errs.append(f"sources[{i}] {s['id']}: declaration differs from data/benchmarks.json (refresh)")
+            errs.append(f"sources[{i}] {s['id']}: declaration differs from its declaration (refresh)")
+    if "task_cost" in local:
+        errs += _task_cost_problems(local["task_cost"], {s.get("id") for s in srcs if isinstance(s, dict)})
     if errs:
         return errs
     return problems(merge(base, local), shipped=False)
 
 
 def merge(base, local):
-    """-> base with the download layered on: its source dates (by id), its rows and its cost; kind_proxy, unscored and anchor stay the shipped file's. Inputs unchanged; local checked by local_problems first."""
+    """-> base with the download layered on: its opted-in OPTIONAL families (declarations + kind_proxy overlay), its source dates (by id), its rows and its cost;
+    unscored and anchor stay the shipped file's; optional and task_cost are not carried. Inputs unchanged; local checked by local_problems first."""
     out = {"v": 1, "sources": [dict(s) for s in base["sources"]], "kind_proxy": dict(base["kind_proxy"]), "unscored": dict(base["unscored"]),
            "rows": list(base["rows"]) + list(local["rows"]), "anchor": dict(base["anchor"])}
+    for f in local.get("optional", []):
+        out["sources"] += [dict(s) for s in OPTIONAL[f]["sources"]]
+        out["kind_proxy"].update(OPTIONAL[f]["kind_proxy"])
     pos = {s["id"]: i for i, s in enumerate(out["sources"])}
     for s in local["sources"]:
         out["sources"][pos[s["id"]]] = dict(s)

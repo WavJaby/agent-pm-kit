@@ -1,4 +1,4 @@
-"""bench_fetch: Arena / Epoch parsing, paging, cost ratios, atomic write, refusal rules, CLI. Fixture replies, no network (the fake fetch fails on any other URL).
+"""bench_fetch: Arena / Epoch parsing, paging, cost ratios, opt-in BenchLM (json keys, page effort tables, strict format), atomic write, refusal rules, CLI. Fixture replies, no network (the fake fetch fails on any other URL).
 
 Reads: tests/fixtures/bench/*, skills/delegation-orchestrator/scripts/bench_fetch.py, bench_lib.py, route_model.py (AST); temp directories only
 Default: read-only (writes temp files only, never the real state root)
@@ -29,8 +29,8 @@ def load(name):
         return f.read()
 
 
-def fake_fetch(files=None, calls=None):
-    """-> fetch(url) serving the rows API by config (offset / length honoured) and the Epoch csv; any other URL fails the test."""
+def fake_fetch(files=None, calls=None, pages=None):
+    """-> fetch(url) serving the rows API by config (offset / length honoured), the Epoch csv, BenchLM models.json and model pages (pages: {slug: text} overrides); any other URL fails the test."""
     files = dict(HF_FILES, epoch="epoch_eci.csv") if files is None else files
 
     def fetch(url):
@@ -38,6 +38,11 @@ def fake_fetch(files=None, calls=None):
             calls.append(url)
         if url == bf.EPOCH_CSV:
             return load(files["epoch"])
+        if url == bf.BENCHLM_MODELS:
+            return load(files.get("benchlm", "benchlm_models.json"))
+        if url.startswith("https://benchlm.ai/md/models/"):
+            slug = url.rsplit("/", 1)[1][:-len(".md")]
+            return pages[slug].encode() if pages and slug in pages else load(f"benchlm_{slug}.md")
         u = urllib.parse.urlparse(url)
         assert f"{u.scheme}://{u.netloc}{u.path}" == bf.HF_ROWS, f"unexpected URL {url}"
         q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
@@ -292,16 +297,169 @@ class Refresh(unittest.TestCase):
         self.assertEqual(bl.local_problems(doc, base), [])
 
 
+FC, TB = "benchlm-frontiercode-2", "benchlm-terminal-bench-4-1"
+# benchlm fixture: rows per (source, model) -> (effort, harness) cells; md effort tables replace the json value, a page without one keeps it (effort default)
+BENCHLM_CELLS = {
+    (FC, "claude-opus-5-5"): {(e, "claude-code") for e in ("low", "medium", "high", "xhigh", "max")},
+    (FC, "claude-haiku-5-5"): {("low", "claude-code"), ("high", "claude-code")},
+    (FC, "gpt-6-astra"): {(e, "codex") for e in ("low", "medium", "high", "xhigh", "max")},
+    (FC, "gemini-4-neon"): {("default", "any")},
+    (TB, "claude-opus-5-5"): {("default", "any")},
+    (TB, "claude-haiku-5-5"): {("default", "any")},
+    (TB, "gpt-6-astra"): {(e, "codex") for e in ("low", "medium", "high", "xhigh", "max")},  # row None skipped
+    (TB, "gemini-4-neon"): {("default", "any")},
+}
+BENCHLM_TASK_COST = 5 + 2 + 5 + 5  # opus FC, haiku FC, astra FC, astra TB (None row skipped)
+ASTRA = "gpt-6-astra"
+
+
+def page(slug):
+    return load(f"benchlm_{slug}.md").decode()
+
+
+class BenchLM(unittest.TestCase):
+    def source(self, **pages):
+        return bf.benchlm_source(fake_fetch(pages=pages), TODAY.isoformat())
+
+    def test_rows_named_keys_only(self):
+        srcs, rows, _tc, _ = self.source()
+        self.assertEqual([s["id"] for s in srcs], [FC, TB])
+        got = {}
+        for r in rows:
+            got.setdefault((r["source"], r["model"]), set()).add((r["effort"], r["harness"]))
+        self.assertEqual(got, BENCHLM_CELLS)  # terra carries only aa* / vals* keys -> no row; other-lab models are not ours
+        self.assertEqual({r["licence"] for r in rows}, {bl.BENCHLM_LICENCE})
+
+    def test_forbidden_keys_never_imported(self):
+        for key in bf.BENCHLM_KEYS:
+            self.assertIsNone(bl.FORBIDDEN.search(key))
+            self.assertFalse(key.startswith(("aa", "gdpvalAa", "vals")), key)
+        _s, rows, _tc, _ = self.source()
+        opus = {r["score"] for r in rows if r["model"] == "claude-opus-5-5" and r["effort"] == "default"}
+        self.assertEqual(opus, {65.8})  # TB json value; the aaTerminalBench4 70.0 / vals 60.0 / gdpvalAa values of the same item never appear
+
+    def test_effort_rows_replace_json_value(self):
+        _s, rows, _tc, _ = self.source()
+        opus_fc = sorted((r["effort"], r["score"], r["source_name"]) for r in rows if r["source"] == FC and r["model"] == "claude-opus-5-5")
+        self.assertEqual(opus_fc[0], ("high", 36.3, "Claude Opus 5.5 (High, Claude Code)"))
+        self.assertNotIn("default", {e for e, _sc, _n in opus_fc})
+
+    def test_task_cost(self):
+        _s, _r, tc, _ = self.source()
+        self.assertEqual(len(tc), BENCHLM_TASK_COST)
+        self.assertEqual(tuple(tc[0]), bl.TASK_COST)
+        astra_max = {r["source"]: (r["usd"], r["per"]) for r in tc if r["model"] == ASTRA and r["effort"] == "max"}
+        self.assertEqual(astra_max, {FC: (6.68, "task"), TB: (9.90, "trial")})
+
+    def test_skipped_slugs_listed(self):
+        lines = self.source()[3]
+        self.assertIn("benchlm skipped slugs (not ours): 1: other-lab-model-x", lines)  # model y carries only an AA key: nothing to skip
+        self.assertTrue(any("effort None" in ln for ln in lines))
+
+    def test_unknown_harness_table_skipped(self):
+        _s, rows, _tc, lines = self.source(**{ASTRA: page(ASTRA).replace("### [Terminal-Bench 4.1](/benchmarks/terminal-bench) (Codex)", "### [Terminal-Bench 4.1](/benchmarks/terminal-bench) (Terminus 2)")})
+        self.assertEqual({(r["effort"], r["harness"], r["score"]) for r in rows if r["source"] == TB and r["model"] == ASTRA}, {("default", "any", 60.3)})
+        self.assertTrue(any("harness 'Terminus 2'" in ln for ln in lines))
+
+    def test_changed_header_fails(self):
+        with self.assertRaises(bf.BenchlmFormatError) as cm:
+            self.source(**{ASTRA: page(ASTRA).replace("| Effort | Tasks passed | Cost per trial |", "| Effort | Pass rate | Cost per trial |")})
+        self.assertIn("header", str(cm.exception))
+
+    def test_changed_rows_fail(self):
+        for old, new in (("| High | 60.0% | $6.88 |", "| High | 0.60 | $6.88 |"), ("| High | 60.0% | $6.88 |", "| Ultra | 60.0% | $6.88 |"),
+                         ("| High | 60.0% | $6.88 |", "| High | 60.0% | 6.88 USD |"), ("| High | 60.0% | $6.88 |", "| High | 60.0% |"), ("|---|---|---|\n| None", "| None")):
+            with self.assertRaises(bf.BenchlmFormatError, msg=new):
+                self.source(**{ASTRA: page(ASTRA).replace(old, new, 1)})
+
+    def test_table_heading_outside_section_fails(self):
+        moved = page(ASTRA).replace("## Scores by reasoning effort", "## Effort results")
+        with self.assertRaises(bf.BenchlmFormatError) as cm:
+            self.source(**{ASTRA: moved})
+        self.assertIn("outside", str(cm.exception))
+
+    def test_no_section_anywhere_fails(self):
+        gone = {s: page(s).replace("## Scores by reasoning effort", "") for s in ("claude-opus-5-5", "claude-haiku-5-5", ASTRA, "gpt-6-1-terra")}
+        gone = {s: t.replace("### [FrontierCode 2.0]", "### [FC2]").replace("### [Terminal-Bench 4.1]", "### [TB]") for s, t in gone.items()}
+        with self.assertRaises(bf.BenchlmFormatError) as cm:
+            self.source(**gone)
+        self.assertIn("no page of ours", str(cm.exception))
+
+    def test_licence_change_fails(self):
+        doc = json.loads(load("benchlm_models.json"))
+        doc["license"] = "Proprietary"
+        with self.assertRaises(bf.BenchlmFormatError):
+            bf.benchlm_json(doc)
+
+    def test_markdown_url_must_be_the_page_of_the_slug(self):
+        doc = json.loads(load("benchlm_models.json"))
+        doc["items"][0]["markdownUrl"] = "https://example.invalid/x.md"
+        with self.assertRaises(bf.BenchlmFormatError):
+            bf.benchlm_json(doc)
+
+    def test_slug_map_uses_dash_for_the_version_dot(self):
+        self.assertEqual(bf.BENCHLM_SLUGS["gpt-6-1-sol"], "gpt-6.1-sol")
+        self.assertEqual(bf.BENCHLM_SLUGS["claude-opus-5-5"], "claude-opus-5-5")
+        self.assertEqual(len(bf.BENCHLM_SLUGS), len(bf.ARENA_IDS))
+
+
+class BenchLMRefresh(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.state = self.tmp.name
+
+    def test_round_trip_with_benchlm(self):
+        bf.refresh(self.state, TODAY, fake_fetch(), benchlm=True)
+        local = bl.read_doc(bl.local_path(self.state))
+        self.assertEqual(local["optional"], ["benchlm"])
+        self.assertEqual(len(local["task_cost"]), BENCHLM_TASK_COST)
+        doc, _ = bl.load(state=self.state)
+        self.assertEqual(len(doc["rows"]), FIXTURE_ROWS + sum(map(len, BENCHLM_CELLS.values())))
+        for kind, sid in (("bounded", FC), ("unknown", TB), ("test", TB)):
+            self.assertEqual((doc["kind_proxy"][kind]["quality"], [x["id"] for x in doc["kind_proxy"][kind]["sources"]]), ("poor", [sid]), kind)
+        self.assertEqual(doc["kind_proxy"]["review"]["quality"], "none")
+        self.assertEqual({s["source_date"] for s in doc["sources"] if s["id"] in (FC, TB)}, {"2026-12-08"})
+
+    def test_choice_recorded_in_the_download(self):
+        bf.refresh(self.state, TODAY, fake_fetch(), benchlm=True)
+        bf.refresh(self.state, TODAY, fake_fetch())  # omitted -> the recorded yes
+        self.assertEqual(bl.read_doc(bl.local_path(self.state))["optional"], ["benchlm"])
+        bf.refresh(self.state, TODAY, fake_fetch(), benchlm=False)
+        calls = []
+        bf.refresh(self.state, TODAY, fake_fetch(calls=calls))  # omitted -> the recorded no: benchlm.ai never contacted
+        self.assertEqual(bl.read_doc(bl.local_path(self.state))["optional"], [])
+        self.assertFalse(any("benchlm" in u for u in calls))
+
+    def test_format_error_writes_nothing(self):
+        bf.refresh(self.state, TODAY, fake_fetch(), benchlm=True)
+        before = bl.read_doc(bl.local_path(self.state))
+        bad = page(ASTRA).replace("| Effort | Score | Cost per task |", "| Effort | Score | Price |")
+        with self.assertRaises(bf.BenchlmFormatError):
+            bf.refresh(self.state, TODAY + datetime.timedelta(days=1), fake_fetch(pages={ASTRA: bad}), benchlm=True)
+        self.assertEqual(bl.read_doc(bl.local_path(self.state)), before)
+
+
 class Cli(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
 
-    def run_main(self, fetch):
+    def run_main(self, fetch, *extra):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            rc = bf.main(["refresh", "--state", self.tmp.name], fetch=fetch)
+            rc = bf.main(["refresh", "--state", self.tmp.name, *extra], fetch=fetch)
         return rc, out.getvalue(), err.getvalue()
+
+    def test_benchlm_flag(self):
+        rc, out, _ = self.run_main(fake_fetch(), "--benchlm", "yes")
+        self.assertEqual(rc, 0, out)
+        self.assertIn(f"{FC}: ", out)
+        bad = page(ASTRA).replace("| Effort | Score | Cost per task |", "| Effort | Score | Price |")
+        rc, out, err = self.run_main(fake_fetch(pages={ASTRA: bad}), "--benchlm", "yes")
+        self.assertEqual(rc, 1)
+        self.assertIn("verdict: FAIL (nothing written)", out)
+        self.assertIn("header", err)
 
     def test_pass(self):
         rc, out, _ = self.run_main(fake_fetch())

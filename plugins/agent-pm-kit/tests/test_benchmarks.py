@@ -1,9 +1,10 @@
-"""benchmarks: shipped file (declarations, mapping, no rows), download rules (declared sources only, drift refused, no mapping keys, merged view valid), logit scales, coverage (with a download), staleness, check CLI. Fixture values, no network.
+"""benchmarks: shipped file (declarations, mapping, no rows), download rules (declared or opted-in optional sources only, drift refused, no mapping keys, overlay on quality-none kinds, task_cost, merged view valid), logit scales, coverage (with a download), staleness, check CLI. Fixture values, no network.
 
 Reads: skills/delegation-orchestrator/data/benchmarks.json, skills/delegation-orchestrator/scripts/bench_lib.py, tools/bench_refresh.py; temp directories only
 Default: read-only (library and CLI tests; writes temp files only, never the real state root)
 """
 import copy, datetime, importlib.util, json, math, os, subprocess, sys, tempfile, unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
@@ -69,7 +70,17 @@ class Shipped(unittest.TestCase):
 
     def test_no_forbidden_name_anywhere_in_file(self):
         with open(bl.SHIPPED, encoding="utf-8") as f:
-            self.assertIsNone(bl.FORBIDDEN.search(f.read()))
+            text = f.read()
+        self.assertIsNone(bl.FORBIDDEN.search(text))
+        self.assertIsNone(bl.SHIPPED_FORBIDDEN.search(text))
+        self.assertNotIn("benchlm", text.lower())
+
+    def test_optional_declarations_refused_in_shipped(self):
+        d = shipped()
+        d["sources"] += [dict(s) for s in bl.OPTIONAL["benchlm"]["sources"]]
+        errs = bl.problems(d, shipped=True)
+        self.assertTrue(any("not shippable" in e for e in errs), errs)
+        self.assertTrue(any("forbidden source" in e for e in errs), errs)  # terminal-bench
 
     def test_kind_proxy_as_decided(self):
         kp = shipped()["kind_proxy"]
@@ -301,6 +312,64 @@ class Download(unittest.TestCase):
         d = local_doc()
         d["sources"].append(dict(d["sources"][0], id="tb-local", url="https://tbench.ai"))
         self.refused(d, "not declared in data/benchmarks.json")
+
+    def benchlm_local(self):
+        d = local_doc()
+        d["optional"] = ["benchlm"]
+        d["sources"] += [dict(s, fetched=FETCHED.isoformat(), source_date=SOURCE_DATE) for s in bl.OPTIONAL["benchlm"]["sources"]]
+        for sid in ("benchlm-frontiercode-2", "benchlm-terminal-bench-4-1"):
+            d["rows"] += [{"model": m, "effort": "high", "harness": "any", "source": sid, "source_name": f"fixture {m}", "score": sc, "ci": None, "licence": bl.BENCHLM_LICENCE}
+                          for m, sc in (("claude-opus-5-5", 40.0), ("claude-haiku-5-5", 20.0))]
+        d["task_cost"] = [{"model": "claude-opus-5-5", "effort": "high", "harness": "any", "source": "benchlm-frontiercode-2", "usd": 2.42, "per": "task"}]
+        return d
+
+    def test_optional_family_accepted_with_overlay(self):
+        d = self.benchlm_local()
+        self.assertEqual(bl.local_problems(d, shipped()), [])
+        doc = bl.merge(shipped(), d)
+        self.assertEqual(doc["kind_proxy"]["unknown"]["sources"], [{"id": "benchlm-terminal-bench-4-1", "weight": 1}])
+        self.assertNotIn("task_cost", doc)
+
+    def test_optional_overlay_fills_none_kinds_only(self):
+        for k in bl.OPTIONAL["benchlm"]["kind_proxy"]:
+            self.assertEqual(KIND_SHIPPED[k][0], "none", k)
+        base = shipped()
+        base["kind_proxy"]["bounded"] = copy.deepcopy(base["kind_proxy"]["design"])
+        errs = bl.local_problems(self.benchlm_local(), base)
+        self.assertTrue(any("kind_proxy.bounded would override" in e for e in errs), errs)
+
+    def test_optional_sources_need_the_opt_in(self):
+        d = self.benchlm_local()
+        d["optional"] = []
+        self.refused(d, "not declared in data/benchmarks.json or an opted-in optional family")
+
+    def test_unknown_optional_family_refused(self):
+        d = local_doc()
+        d["optional"] = ["somewhere"]
+        self.refused(d, "optional: must be a list")
+
+    def test_optional_drift_refused(self):
+        d = self.benchlm_local()
+        d["sources"][-1]["licence"] = "CC-BY-4.0"
+        self.refused(d, "declaration differs")
+
+    def test_aa_refused_in_download(self):
+        d = self.benchlm_local()
+        with mock.patch.dict(bl.OPTIONAL["benchlm"]["sources"][0], attribution="Artificial Analysis index via BenchLM"):
+            d["sources"][3]["attribution"] = "Artificial Analysis index via BenchLM"
+            self.refused(d, "forbidden source")
+
+    def test_terminal_bench_allowed_in_download(self):
+        errs = bl.problems(bl.merge(shipped(), self.benchlm_local()), shipped=False)
+        self.assertEqual(errs, [])
+
+    def test_task_cost_checked(self):
+        d = self.benchlm_local()
+        d["task_cost"][0]["per"] = "question"
+        self.refused(d, "per 'question'")
+        d = self.benchlm_local()
+        d["task_cost"][0]["usd"] = 0
+        self.refused(d, "usd must be a number > 0")
 
     def test_mapping_refused_in_download(self):
         d = local_doc()

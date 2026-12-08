@@ -1,0 +1,106 @@
+{
+ "schemaVersion": "1.0",
+ "name": "BenchLM models (test fixture, synthetic values)",
+ "license": "CC BY-NC 4.0",
+ "attribution": "Data from BenchLM.ai",
+ "generatedAt": "2026-12-08T23:10:46.984Z",
+ "items": [
+  {
+   "slug": "claude-opus-5-5",
+   "model": "Claude Opus 5.5",
+   "markdownUrl": "https://benchlm.ai/md/models/claude-opus-5-5.md",
+   "displayScore": 80.0,
+   "benchmarks": {
+    "coding": {
+     "frontierCode2": 47.3,
+     "sweVerified": null
+    },
+    "agentic": {
+     "terminalBench41": 65.8,
+     "aaTerminalBench4": 70.0,
+     "valsTerminalBench21": 60.0,
+     "gdpvalAa": 1500
+    }
+   }
+  },
+  {
+   "slug": "claude-haiku-5-5",
+   "model": "Claude Haiku 5.5",
+   "markdownUrl": "https://benchlm.ai/md/models/claude-haiku-5-5.md",
+   "displayScore": 80.0,
+   "benchmarks": {
+    "coding": {
+     "frontierCode2": 20.0
+    },
+    "agentic": {
+     "terminalBench41": 40.0
+    }
+   }
+  },
+  {
+   "slug": "gpt-6-astra",
+   "model": "GPT-6 Astra",
+   "markdownUrl": "https://benchlm.ai/md/models/gpt-6-astra.md",
+   "displayScore": 80.0,
+   "benchmarks": {
+    "coding": {
+     "frontierCode2": 44.0
+    },
+    "agentic": {
+     "terminalBench41": 60.3
+    }
+   }
+  },
+  {
+   "slug": "gemini-4-neon",
+   "model": "Gemini 4 Neon",
+   "markdownUrl": "https://benchlm.ai/md/models/gemini-4-neon.md",
+   "displayScore": 80.0,
+   "benchmarks": {
+    "coding": {
+     "frontierCode2": 44.8
+    },
+    "agentic": {
+     "terminalBench41": 55.0
+    }
+   }
+  },
+  {
+   "slug": "gpt-6-1-terra",
+   "model": "GPT-6.1 Terra",
+   "markdownUrl": "https://benchlm.ai/md/models/gpt-6-1-terra.md",
+   "displayScore": 80.0,
+   "benchmarks": {
+    "agentic": {
+     "aaTerminalBench4": 50.0,
+     "valsTerminalBench21": 45.0
+    },
+    "coding": {
+     "frontierCode2": null
+    }
+   }
+  },
+  {
+   "slug": "other-lab-model-x",
+   "model": "Other Lab Model X",
+   "markdownUrl": "https://benchlm.ai/md/models/other-lab-model-x.md",
+   "displayScore": 80.0,
+   "benchmarks": {
+    "coding": {
+     "frontierCode2": 50.0
+    }
+   }
+  },
+  {
+   "slug": "other-lab-model-y",
+   "model": "Other Lab Model Y",
+   "markdownUrl": "https://benchlm.ai/md/models/other-lab-model-y.md",
+   "displayScore": 80.0,
+   "benchmarks": {
+    "agentic": {
+     "aaTerminalBench4": 50.0
+    }
+   }
+  }
+ ]
+}
