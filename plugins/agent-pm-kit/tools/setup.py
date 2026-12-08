@@ -5,15 +5,17 @@ The skill (skills/setup/SKILL.md) asks the user; this tool only does what a choi
 `check`: node, uv, claude, git -> JSON {name: {path, version} | null}; rc 1 when one is missing.
 `backup`: copies <config>/CLAUDE.md + settings.json into <state>/backup/<time>/ with manifest.json (which existed); prints the dir. `restore DIR`: puts them back byte-identical, removes those that did not exist.
 `compare`: JSON row per rule section (core rules/*.md and every module of rules/modules.json, split at headings; module rows carry "module": true): new | same (every line already in the user's CLAUDE.md) | differs (same heading or some lines present; both texts given) | imported (loaded through <config>/rules/agent-pm-kit).
-`apply --choice import|skip [--modules a,b] [--keep a,b]`: installs the rule set into <state>/rules/ = core rules/*.md + the chosen modules (rules/modules/<name>.md), flat, nothing else; import links <config>/rules/agent-pm-kit -> <state>/rules (junction on Windows, symlink elsewhere); skip links nothing.
+`apply --choice import|skip [--modules a,b] [--keep a,b]`: installs the rule set into <state>/rules/ = core rules/*.md + the chosen modules (rules/modules/<name>.md), flat; import links <config>/rules/agent-pm-kit -> <state>/rules (junction on Windows, symlink elsewhere); skip links nothing.
   --modules: one set per person, shared by every platform (setup.json "modules"); omitted -> the recorded set (none recorded yet -> every module: the fresh-install default); "" -> none.
+  Removes only a file setup installed earlier and the set no longer holds (setup.json "installed"); any other .md there is the user's: never removed, listed by compare as a row {rule, status "foreign", path}
+    (Claude loads it through the link; Antigravity and Codex get the installed set only).
   --keep: installed rule names (".md" optional) whose file in <state>/rules is the user's: no apply, --platform included, overwrites it (a missing one is still installed).
     Recorded as setup.json "keep"; omitted -> the recorded set; "" -> none (shipped text back). A name outside the installed set -> refused, nothing changed; a recorded one that left the set is removed with its file.
     compare marks each row of a kept file "kept": true.
   Module questions come from rules/modules.json {name: {question, example, binds, settings_keys}}. A module is on = rules imported and the set names it; no set recorded yet -> on (module_on = lib/modules.mjs moduleOn).
   The link goes into every dir of this config dir's config-links group (primary + mirrors share CLAUDE.md, not rules/). CLAUDE.md is never written. A rules/agent-pm-kit that is a real dir or a link elsewhere = conflict: JSON {conflicts}, rc 1, nothing changed.
   A CLAUDE.md still holding the retired @-import block (<!-- agent-pm-kit:begin --> .. end) -> compare and apply refuse until migration 0.1.19_rules_dir moved it. A setup.json from before modules (a choice, no "modules"; or choice "merge", per-rule merge retired) -> compare and apply refuse until migration 0.1.19_rules_modules converted it.
-  Records <state>/setup.json {version, rules_sha, choice, rules, modules, keep (when any)}; rules_sha covers core + chosen modules + the manifest; skip records rules "declined" (reviewed, not imported: the nudge returns only when the shipped rules change). A second run with the same choice changes no byte.
+  Records <state>/setup.json {version, rules_sha, choice, rules, modules, installed, keep (when any)}; rules_sha covers core + chosen modules + the manifest; skip records rules "declined" (reviewed, not imported: the nudge returns only when the shipped rules change). A second run with the same choice changes no byte.
   import also creates the personal store <state>/personal/ when absent (personal.py init_store: entries/, header-only index/INDEX.md, git repo; an existing store is never written)
   and links <config>/rules/agent-pm-kit-personal -> <state>/personal/index/ per group dir (output "personal": {store_created, linked}; a real dir or foreign link there = conflict as above).
 `remove`: deletes our rules/agent-pm-kit and rules/agent-pm-kit-personal links in each dir of the group (never the store) (a real dir or foreign link is listed as kept) and reverts the recorded settings changes.
@@ -415,6 +417,11 @@ def compare(cfg):
             else:
                 row["status"] = "new"
             rows.append(row)
+    ours = installed_before() | set(installed_names(recorded_modules()))
+    for f in sorted(glob.glob(os.path.join(installed_dir(), "*.md"))):
+        name = os.path.splitext(os.path.basename(f))[0]
+        if name not in ours:
+            rows.append({"rule": name, "status": "foreign", "path": f})
     return rows
 
 
@@ -568,8 +575,18 @@ def installed_names(modules):
     return core_names() + list(modules)
 
 
+def installed_before():
+    """-> rule names setup has put into <state>/rules: setup.json "installed"; a record written without it names them in rules / modules, per platform too."""
+    rec = setup_record()
+    if "installed" in rec:
+        return set(rec["installed"])
+    lists = [rec.get("rules"), rec.get("modules")] + [p.get("rules") for p in (rec.get("platforms") or {}).values()]
+    return {n for x in lists if isinstance(x, list) for n in x}
+
+
 def copy_rules(modules, keep=()):
-    """<state>/rules = core rules/*.md + the chosen modules' rules/modules/<name>.md, flat; any other .md there goes (a module no longer chosen, a rule a newer version dropped).
+    """Writes core rules/*.md + the chosen modules' rules/modules/<name>.md into <state>/rules, flat, and records the names as setup.json "installed".
+    Removes only what installed_before names and the set no longer holds (a module no longer chosen, a rule a newer version dropped): any other file is the user's.
     A name in keep whose file exists stays as it is: the user's text."""
     dst = installed_dir()
     os.makedirs(dst, exist_ok=True)
@@ -578,9 +595,13 @@ def copy_rules(modules, keep=()):
         path = os.path.join(dst, name)
         if rule not in keep or not os.path.isfile(path):
             write_if_changed(path, read_bytes(source_file(rule)))
-    for f in glob.glob(os.path.join(dst, "*.md")):
-        if os.path.basename(f) not in want:
-            os.remove(f)
+    for rule in installed_before() - set(want.values()):
+        path = os.path.join(dst, f"{rule}.md")
+        if os.path.isfile(path):
+            os.remove(path)
+    rec = setup_record()
+    if rec.get("installed") != list(want.values()):
+        write_record({**rec, "installed": list(want.values())})
 
 
 def recorded_keep(modules):
@@ -639,7 +660,7 @@ def apply(cfg, choice, modules=None, keep=None):
         personal["store_created"] = init_store()
         personal["linked"] = [rules_link(d, "personal") for d in link_rules(dirs, "personal")] if os.path.isdir(link_dir("personal")) else []
     rec = {"version": plugin_version(), "rules_sha": rules_sha(mods), "choice": choice, "rules": installed_names(mods) if choice == "import" else "declined", "modules": mods, **({"keep": keep} if keep else {})}
-    others = {k: v for k, v in setup_record().items() if k in ("settings", "t3", "antigravity", "platforms")}  # the other steps' records outlive a rules choice
+    others = {k: v for k, v in setup_record().items() if k in ("installed", "settings", "t3", "antigravity", "platforms")}  # the other steps' records outlive a rules choice
     write_record({**rec, **others})
     return {"linked": [rules_link(d) for d in changed], **({"personal": personal} if personal else {}), **rec}
 
@@ -2502,6 +2523,21 @@ def keep_selftest(ok, run):
         os.remove(git)
         run(h, "apply", "--platform", "codex", "--choice", "import", "--keep", "git")
         ok(read_bytes(git) == shipped and rec()["keep"] == ["git"], "keep: missing file not installed or not recorded by --platform")
+        # a file setup never installed: survives every apply, listed by compare; a recorded one the set no longer holds goes
+        foreign, dropped = (os.path.join(h, st, "rules", f) for f in ("mine.md", "olden.md"))
+        write_bytes(foreign, b"# Mine\n")
+        write_bytes(dropped, b"# Olden\n")
+        write_bytes(os.path.join(h, st, "setup.json"), json.dumps({**rec(), "installed": rec()["installed"] + ["olden"]}).encode())
+        for args in (("apply", "--choice", "import"), ("apply", "--platform", "codex", "--choice", "import"), ("apply", "--platform", "antigravity", "--choice", "import")):
+            run(h, *args)
+            ok(read_bytes(foreign) == b"# Mine\n" and not os.path.exists(dropped), f"foreign: {args} removed it or left the dropped rule")
+        rows = [r for r in run(h, "compare") if r["status"] == "foreign"]
+        ok(rows == [{"rule": "mine", "status": "foreign", "path": foreign}], f"foreign: compare {rows}")
+        # a record without "installed": the names under rules / modules still count as setup's
+        write_bytes(os.path.join(h, st, "setup.json"), json.dumps({k: v for k, v in rec().items() if k != "installed"}).encode())
+        gone = list(manifest())[-1]
+        run(h, "apply", "--choice", "import", "--modules", ",".join(list(manifest())[:-1]))
+        ok(not os.path.exists(os.path.join(h, st, "rules", f"{gone}.md")) and os.path.isfile(foreign), f"foreign: record without installed kept {gone}")
         # a kept module that leaves the set: file and record go
         mod = list(manifest())[0]
         run(h, "apply", "--choice", "import", "--keep", mod)
@@ -2801,7 +2837,7 @@ def selftest():
         os.makedirs(os.path.join(home, ".claude"))
         run(home, "apply", "--choice", "skip")
         rec = read_json(os.path.join(home, "." + NAME, "setup.json"))
-        ok(rec == {"version": plugin_version(), "rules_sha": spec_sha(RULES_DIR, list(manifest())), "choice": "skip", "rules": "declined", "modules": list(manifest())}, f"setup.json {rec}")
+        ok(rec == {"version": plugin_version(), "rules_sha": spec_sha(RULES_DIR, list(manifest())), "choice": "skip", "rules": "declined", "modules": list(manifest()), "installed": allr}, f"setup.json {rec}")
         ok(run(home, "t3", "no") == {"t3": False} and read_json(os.path.join(home, "." + NAME, "setup.json"))["rules"] == "declined", "t3 no: record")
         run(home, "apply", "--choice", "skip")
         ok(read_json(os.path.join(home, "." + NAME, "setup.json")).get("t3") is False, "apply dropped the t3 answer")
