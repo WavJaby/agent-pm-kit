@@ -378,15 +378,19 @@ test("dispatch-log post-tool: isolation worktree -> dispatch row records the wor
   postTool(h, p, { ...call("toolu_none") }); // tool_use not in the transcript: start unknown -> nothing recorded
   assert.equal("worktrees" in rows(p.file)[2], false);
   // a worktree another user owns (WSL checkout seen from Windows): git's own test switch makes every repo foreign; base still recorded (safe.directory per call)
-  const foreign = spawnSync("git", ["-C", fresh, "rev-parse", "HEAD"], { encoding: "utf8", env: { ...process.env, GIT_TEST_ASSUME_DIFFERENT_OWNER: "1" } });
-  assert.equal(foreign.status, 128, "the switch is shown to make git refuse the worktree"); // probe responds, else the next assert proves nothing
-  const prev = process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER;
-  process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER = "1";
+  // system/global config off: a host's `safe.directory = *` (CI runner images) would trust every repo and defeat the switch
+  const emptyCfg = path.join(h.home, "empty.gitconfig");
+  fs.writeFileSync(emptyCfg, "");
+  const foreignEnv = { GIT_TEST_ASSUME_DIFFERENT_OWNER: "1", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: emptyCfg };
+  const foreign = spawnSync("git", ["-C", fresh, "rev-parse", "HEAD"], { encoding: "utf8", env: { ...process.env, ...foreignEnv } });
+  assert.equal(foreign.status, 128, `the switch is shown to make git refuse the worktree: ${foreign.stderr}`); // probe responds, else the next assert proves nothing
+  const prev = Object.fromEntries(Object.keys(foreignEnv).map((k) => [k, process.env[k]]));
+  Object.assign(process.env, foreignEnv);
   try {
     const [wt] = newWorktrees(path.join(proj, ".git").replace(/\\/g, "/"), start - 1, Date.now() + 1000, new Set());
     assert.equal(wt?.base, base, JSON.stringify(wt));
   } finally {
-    if (prev === undefined) delete process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER; else process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER = prev;
+    for (const [k, v] of Object.entries(prev)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
   }
 }));
 
