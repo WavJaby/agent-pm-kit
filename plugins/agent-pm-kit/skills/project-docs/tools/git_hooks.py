@@ -69,18 +69,28 @@ def corpus_ignored(repo: Path) -> bool:
         return False
 
 
-def ignore_corpus(repo: Path) -> str | None:
-    """Append `/docs/.agent/` to .gitignore unless git already ignores the corpus (by any line, e.g. `docs/`). Existing lines are never edited. -> what changed, None = nothing.
+def exclude_file(repo: Path) -> Path:
+    """`$(git rev-parse --git-common-dir)/info/exclude` of repo: one file for the main checkout and every worktree."""
+    common = git(repo, "rev-parse", "--git-common-dir")
+    if not common:
+        raise GateError(f"{repo}: no git common dir, cannot write info/exclude")
+    return (repo / common.strip()).resolve() / "info" / "exclude"
 
-    `.gitignore` rather than `.git/info/exclude`: the tree must stay out of the repository for **everyone** who clones it, and an exclude file is per-clone -- the same reason the gate itself has to be re-installed per clone, which is the failure this is preventing.
+
+def ignore_corpus(repo: Path) -> str | None:
+    """Append `/docs/.agent/` to `$(git rev-parse --git-common-dir)/info/exclude` unless git already ignores the corpus (by any rule, e.g. a `.gitignore` `docs/`). Existing lines never edited. -> what changed, None = nothing.
+
+    info/exclude, not .gitignore: no tracked-file write (a dispatch-only project sees nothing in its diff), shared by every worktree, honoured by `git check-ignore` (leak gate `visibility`).
+    Per clone -> a fresh clone has no line; `git_hooks.py --check` (leaky) and drift `visibility` report it, `docs_state.py init` / `--init` re-adds it. Existing .gitignore lines stay.
     """
     if corpus_ignored(repo):
         return None
-    target = repo / ".gitignore"
+    target = exclude_file(repo)
+    target.parent.mkdir(parents=True, exist_ok=True)
     existing = _read(target) or ""  # bytes as they are: CRLF lines stay CRLF
-    lead = "" if not existing else "\n" if existing.endswith("\n") else "\n\n"
+    lead = "" if not existing or existing.endswith("\n") else "\n"
     _write(target, f"{existing}{lead}# Private project-docs corpus (agent-facing): never shipped.\n/docs/{PRIVATE}/\n")
-    return f"added `/docs/{PRIVATE}/` to .gitignore"
+    return f"added `/docs/{PRIVATE}/` to {target.as_posix()}"
 
 
 def _read(path: Path) -> str | None:

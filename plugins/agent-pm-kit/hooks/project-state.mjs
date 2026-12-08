@@ -4,15 +4,16 @@
 // pre-compact (PreCompact): guidance text for the compaction summary (thread only; state is re-derived after it).
 // Manager-request gate, projects with a ledger `adopt` row only (otherwise no output, no block):
 // stop (Stop): blocks once per manager message key since the `adopt` point that has no ledger `msg` row (sticky.managerMessages minus recorded keys), naming the keys not blocked before; a key blocked once never blocks again (req:95: its record may wait on a manager decision, a repeat only burns turns). It stays visible: `pending` / `docs_state.py show --clean --messages` and the prompt hint.
-// prompt (UserPromptSubmit): injects the current message's key as additionalContext, found by the same managerMessages the Stop gate uses (sticky.promptMessage), so the PM can record in the same turn. A typed prompt is keyed by its promptId = payload prompt_id, so its hint needs no written record; an unwritten steer / not a manager message -> no hint, Stop blocks once per key.
+// prompt (UserPromptSubmit): no state store in a git project -> the per-project question (I6, offer), once per project (project-docs-asked.json). Else injects the current message's key as additionalContext, found by the same managerMessages the Stop gate uses (sticky.promptMessage), so the PM can record in the same turn. A typed prompt is keyed by its promptId = payload prompt_id, so its hint needs no written record; an unwritten steer / not a manager message -> no hint, Stop blocks once per key.
 // pending <transcript> (CLI): the unrecorded keys, one per line, for `docs_state.py show --clean --messages <keys>` (the PM's clean-point check, no hook payload). Run from inside the project.
 // Failure policy: any error in a hook mode -> exit 0, logged (lib/hook-errors.mjs): the gate fails open, visibly; a compaction is never blocked.
 // Usage: node project-state.mjs session-start|pre-compact|stop|prompt < hook-payload.json ; node project-state.mjs pending <transcript.jsonl>
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { hookError } from "../lib/hook-errors.mjs";
-import { docsPaths, projectRoot, stateOn, stateRoot } from "../lib/paths.mjs";
+import { DOCS_TABLE, docsPaths, projectRoot, stateOn, stateRoot } from "../lib/paths.mjs";
 import { runTool } from "../lib/run-tool.mjs";
 import { readLedger } from "./dispatch-log.mjs";
 import { PM, addContext, block, isDirectRun, managerMessages, promptMessage, readPayload, role, sticky } from "./sticky.mjs";
@@ -65,6 +66,43 @@ export function blockReason(missing) {
   return `unrecorded manager messages: ${list}. Record them now with one docs_state.py rec call (stdin JSON, a key per message, null = only a reply that decides nothing; a reply that approves or picks, an option answer included, = at + record; a new request left open = text only, at only with record): ${REC_SHAPE}`;
 }
 
+/** Projects already asked (I6), keyed by repo root; in the plugin state root, never in the project. Value {v, date}; a bare date string = asked with the pre-I6 text. */
+export const askedFile = () => join(stateRoot(), "project-docs-asked.json");
+const ASK_VERSION = 2; // Q5 (req:130): a root asked with an older text gets the I6 text once more, then holds this version -> never again
+const DOCS_SITE = [/^mkdocs\.ya?ml$/, /^docusaurus\.config\./]; // + docs/conf.py (Sphinx), checked by path
+const DOCS_STATE_PY = fileURLToPath(new URL("../skills/project-docs/tools/docs_state.py", import.meta.url));
+
+/** Does the project keep its own docs: Markdown tracked under docs/ (outside docs/.agent) or a docs-site config? -> recommend dispatch-only. */
+function ownDocs(root) {
+  if (existsSync(join(root, "docs", "conf.py"))) return true;
+  try { if (readdirSync(root).some((n) => DOCS_SITE.some((re) => re.test(n)))) return true; } catch { /* unreadable root: no evidence */ }
+  const r = spawnSync("git", ["ls-files", "-z", "--", "docs"], { cwd: root, encoding: "utf8", windowsHide: true, timeout: 5000 });
+  return (r.stdout ?? "").split("\0").some((f) => f.endsWith(".md") && !f.startsWith(`docs/${DOCS_TABLE.PRIVATE}/`));
+}
+
+/** I6 text; `full` first unless the project keeps its own docs. */
+export function offerText(dispatchFirst) {
+  const full = `full: request ledger and item state plus project-docs (a private docs corpus in \`docs/.agent/\`, drift checks, hidden notes; optional pre-commit gate)`;
+  const disp = "dispatch-only: request ledger, item state and the Stop gate only, in `docs/.agent/` (git-ignored, no Markdown); your `docs/` and docs tooling are never read as ours or written";
+  const [a, b] = dispatchFirst ? [`${disp} (recommended: this project keeps its own docs)`, full] : [`${full} (recommended)`, disp];
+  const cmd = (o) => (o === full ? `\`uv run "${DOCS_STATE_PY}" init\` (+ \`--gate\` on a yes to the gate)` : `\`uv run "${DOCS_STATE_PY}" init --layout off\``);
+  return "agent-pm-kit: this project has no project state yet (no `docs/.agent/.project-docs`), so no request ledger, item state or Stop gate on unrecorded messages runs here. "
+    + `The manager picks one; ask in this turn's closing message: (1) ${a}; (2) ${b}; (3) neither. On (1): ${cmd(dispatchFirst ? disp : full)}; on (2): ${cmd(dispatchFirst ? full : disp)}. `
+    + "Nothing is created without the answer. Asked once per project.";
+}
+
+/** The I6 notice for a git project with no marker, once per project (ASK_VERSION); else undefined. Cheapest test first. */
+export function offer(cwd) {
+  const root = projectRoot(resolve(cwd ?? process.cwd()));
+  if (root === null || stateOn(root) || !existsSync(join(root, ".git"))) return undefined;
+  let asked = {};
+  try { asked = JSON.parse(readFileSync(askedFile(), "utf8")); } catch { /* absent or unreadable: nothing asked yet */ }
+  if (asked[root]?.v >= ASK_VERSION) return undefined;
+  mkdirSync(stateRoot(), { recursive: true });
+  writeFileSync(askedFile(), JSON.stringify({ ...asked, [root]: { v: ASK_VERSION, date: new Date().toISOString().slice(0, 10) } }));
+  return offerText(ownDocs(root));
+}
+
 /** Root of the project at cwd when its state store is on (stateOn), else null. */
 function storeRoot(cwd) {
   const root = projectRoot(resolve(cwd ?? process.cwd()));
@@ -100,7 +138,11 @@ function handle(mode, p) {
     return;
   }
   const a = adoption(p.cwd ?? process.cwd());
-  if (!a) return;
+  if (!a) {
+    const text = mode === "prompt" ? offer(p.cwd) : undefined;
+    if (text) addContext("UserPromptSubmit", sticky("project-state", PM, text));
+    return;
+  }
   if (mode === "stop") {
     const fresh = firstBlocks(unrecorded(p.transcript_path, a.rows, a.since));
     if (fresh.length) block(blockReason(fresh));

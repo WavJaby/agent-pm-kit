@@ -6,7 +6,7 @@
 # Deps = docs_graph.py's (it builds the graph through docs_links, whose citation states parse cited symbols through the same `_lang` backends).
 """Record and show project state: manager requests, item state, commits (docs ledger).
 
-`Default: mutating` is the tool's weakest guarantee: `init`, `rec` and `adopt` write (ledger, docs; init also .gitignore, the docs/.agent repo, the pre-commit gate); `show` is read-only: its `--clean` / `--json` / `--filter` / `--plan` / `--max-chars` only change what is printed.
+`Default: mutating` is the tool's weakest guarantee: `init`, `rec` and `adopt` write (ledger, docs; init also the info/exclude line, the docs/.agent repo, the pre-commit gate); `show` is read-only: its `--clean` / `--json` / `--filter` / `--plan` / `--max-chars` only change what is printed.
 
 The ledger (docs/.agent/.ledger.jsonl, append-only JSONL, tracked by the docs/.agent repo) is the only home of project state: manager requests, item state, `! AWAY` decisions, the commit that
 implemented an item, the adoption mark. A doc holds content only. Rows: `adopt` {t, ts}; `msg` {t, key, session, ts, reqs: [req ids] | null}; `req` {t, id: "req:<n>", ts, session, msg, text, at?, record? (only when `at` is a request)};
@@ -16,11 +16,14 @@ A report whose status is in ENDED (`cancelled`: T3 task_cancel, `killed`: native
 
 adopt: writes the `adopt` row (once; a second call changes nothing). From it on the project enforces request recording; `rec` refuses before it.
 
-init [--gate]: the one entry into project-docs, from no docs/ at all or from a docs/.agent that never opted in; run only after the manager's yes. In order: refuse (nothing written) on a
-  pre-0.1.18 layout (a private-only entry in public docs/: migration 0.1.18_docs_private moves it) or, with --gate, on a pre-commit the gate cannot join (no git repo, a non-shell hook);
-  mkdir docs/.agent; opt-in marker docs/.agent/.project-docs (empty: opted in, nothing owned); the `adopt` row; in a git work tree `/docs/.agent/` in .gitignore unless git already
-  ignores it, verified; docs/.agent's own repo (`_project.init_private_repo`, the one 0.1.18 uses: its .gitignore, init or commit); --gate: `git_hooks.py --init`'s install.
-  Any failure restores what this run changed (a docs/ or docs/.agent it created is removed). Run again: changes nothing it finds done.
+init [--gate] [--layout off]: the one entry into project state, from no docs/ at all or from a docs/.agent that never opted in; run only after the manager's yes. In order: refuse (nothing written)
+  on --gate with --layout off, on a pre-0.1.18 layout (full only: a private-only entry in public docs/, migration 0.1.18_docs_private moves it), with --gate on a pre-commit the gate cannot
+  join (no git repo, a non-shell hook), and with --layout off on a full project whose docs/.agent holds Markdown outside archive/ (the corpus would be orphaned);
+  mkdir docs/.agent; opt-in marker docs/.agent/.project-docs (empty: full; `layout: off`: dispatch-only); the `adopt` row; in a git work tree `/docs/.agent/` in
+  `$(git rev-parse --git-common-dir)/info/exclude` unless git already ignores it (never .gitignore: no tracked write), verified; docs/.agent's own repo
+  (`_project.init_private_repo`, the one 0.1.18 uses: its .gitignore, init or commit); --gate: `git_hooks.py --init`'s install.
+  Switching: plain init on a dispatch-only project removes `layout: off` and adds `docs` to .external-roots (the user's docs stay own docs); --layout off on a full one adds the line.
+  Ledger, requests and item state carry over. Any failure restores what this run changed (a docs/ or docs/.agent it created is removed). Run again: changes nothing it finds done.
 
 rec: ONE call per turn, before the reply text, JSON on stdin, every key optional:
   {"msgs":    {"<session8>.<record8>": null | [{"text": "<request, one line>", "at": "<node>", "record": "<decision line>"}]},
@@ -76,7 +79,7 @@ show [--filter GROUP]... [--plan DOC] [--max-chars N] [--json] [--clean [--messa
   without `--messages` the message check is not made and the output says so.
 
 Reads: docs/.agent/.ledger.jsonl, docs/.agent/.project-docs, docs/ (the graph), git of the code root; show also ~/.agent-pm-kit/routing/log.jsonl
-Writes: rec: ledger, a decision line in a section (`record` with a section `at`), the removal of a finished `migration:` line in .project-docs; adopt: ledger; init: docs/.agent (marker, ledger, .gitignore, its repo), the project .gitignore, with --gate the pre-commit hook; show: nothing
+Writes: rec: ledger, a decision line in a section (`record` with a section `at`), the removal of a finished `migration:` line in .project-docs; adopt: ledger; init: docs/.agent (marker, ledger, .external-roots, .gitignore, its repo), the git info/exclude, with --gate the pre-commit hook; show: nothing
 Default: mutating
 """
 
@@ -91,12 +94,12 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from _project import (INCREMENTAL, LEDGER, MSG_KEY, OPT_IN, PRIVATE, REQ_ID, clear_migration, code_root, dispatch_nodes, git, init_private_repo, is_archived,
-                      drain_mode, ledger_lock, migration_mode, misplaced_private, read_doc, read_ledger, state_problem, write_doc)
+from _project import (ARCHIVE, EXTERNAL_ROOTS, INCREMENTAL, LAYOUT_LINE, LEDGER, MSG_KEY, OPT_IN, PRIVATE, REQ_ID, clear_migration, code_root, dispatch_nodes, git, init_private_repo, is_archived,
+                      drain_mode, layout_on, ledger_lock, migration_mode, state_on, misplaced_private, read_doc, read_ledger, state_problem, write_doc)
 from docs_graph import (ITEM_MARK_TYPES, UNKNOWN_REQUEST, DRAIN_DAYS, Graph, _sections, build, close_by_landing, default_branch, drain_next, git_refs, git_state, landed_at, lookup,
                         short)
 from docs_links import DOCS, ROOT, Symbols
-from git_hooks import GateError, corpus_ignored, ignore_corpus, install as install_gate, plan as gate_plan
+from git_hooks import GateError, corpus_ignored, exclude_file, ignore_corpus, install as install_gate, plan as gate_plan
 
 INPUT_KEYS = ("msgs", "state", "away", "commits", "close")
 REQUEST_KEYS = ("text", "at", "record")
@@ -471,15 +474,34 @@ def adopt(now: datetime | None = None) -> str:
     return f"adopted {ts}"
 
 
-def init(gate: bool) -> list[str]:
-    """`init [--gate]` (module docstring) -> one line per step. Refusals raise RecError before any write; a later failure restores and re-raises."""
+LAYOUT_OFF = "layout: off"  # the marker line _project.layout_on reads (dispatch-only)
+
+
+def live_corpus(priv: Path) -> list[str]:
+    """Markdown under docs/.agent outside archive/: the corpus a switch to dispatch-only would orphan (I7). Dot-dirs (.git, notes state) skipped."""
+    arch = priv.parent / ARCHIVE
+    return sorted(p.relative_to(priv).as_posix() for p in priv.rglob("*.md")
+                  if arch not in p.parents and not any(part.startswith(".") for part in p.relative_to(priv).parts))
+
+
+def init(gate: bool, layout_off: bool = False) -> list[str]:
+    """`init [--gate] [--layout off]` (module docstring) -> one line per step. Refusals raise RecError before any write; a later failure restores and re-raises."""
     priv = DOCS / PRIVATE
+    marker = DOCS / OPT_IN
+    if layout_off and gate:
+        raise RecError("--layout off refuses --gate: the gate guards the docs corpus and hidden notes, which dispatch-only does not run")
     old = misplaced_private(DOCS)
-    if old:
+    if old and not layout_off:
         raise RecError(f"docs/{old[0]} is a private-only entry in public docs/ (pre-0.1.18 layout): run migration 0.1.18_docs_private first "
                        f"(`migrate.py apply 0.1.18_docs_private`, plugin tools/)")
     if priv.exists() and not priv.is_dir():
         raise RecError(f"docs/{PRIVATE} exists and is not a directory")
+    if layout_off and layout_on(DOCS):
+        live = live_corpus(priv)
+        if live:
+            raise RecError(f"--layout off: docs/{PRIVATE} holds a live corpus ({', '.join(live[:5])}{' ...' if len(live) > 5 else ''}) the switch would orphan; "
+                           "archive it (docs_move.py --archive) or keep full mode")
+    to_full = not layout_off and state_on(DOCS) and not layout_on(DOCS)
     repo = (git(ROOT, "rev-parse", "--is-inside-work-tree") or "").strip() == "true"
     if gate:
         if not repo:
@@ -489,27 +511,40 @@ def init(gate: bool) -> list[str]:
             raise RecError(f"--gate {refused[0]}; run without --gate, or fix the hook first")
     # What a failure restores: paths this run creates, bytes of files it edits.
     created = [p for p in (DOCS, priv, priv / ".git") if not p.exists()]
-    edited = {f: f.read_bytes() for f in (ROOT / ".gitignore", priv / ".gitignore", DOCS / LEDGER, DOCS / OPT_IN) if f.is_file()}
+    touched = [priv / ".gitignore", DOCS / LEDGER, marker, DOCS / EXTERNAL_ROOTS] + ([exclude_file(ROOT)] if repo else [])
+    edited = {f: f.read_bytes() for f in touched if f.is_file()}
     out = []
     try:
         priv.mkdir(parents=True, exist_ok=True)
-        marker = DOCS / OPT_IN
-        if marker.exists():
-            out.append(f"docs/{OPT_IN}: present, kept")
+        if not marker.exists():
+            marker.write_bytes(f"{LAYOUT_OFF}\n".encode() if layout_off else b"")
+            out.append(f"docs/{OPT_IN}: created ({'dispatch-only' if layout_off else 'opted in'})")
+        elif layout_off and layout_on(DOCS):
+            text = marker.read_bytes().decode("utf-8")
+            marker.write_bytes(f"{text}{'' if not text or text.endswith(chr(10)) else chr(10)}{LAYOUT_OFF}\n".encode())
+            out.append(f"docs/{OPT_IN}: `{LAYOUT_OFF}` added (full -> dispatch-only)")
+        elif to_full:
+            lines = marker.read_bytes().decode("utf-8").splitlines(keepends=True)
+            marker.write_bytes("".join(l for l in lines if not ((m := LAYOUT_LINE.match(l.split("#", 1)[0].strip())) and m.group(1).lower() == "off")).encode())
+            out.append(f"docs/{OPT_IN}: `{LAYOUT_OFF}` removed (dispatch-only -> full)")
+            roots = DOCS / EXTERNAL_ROOTS
+            have = roots.read_text(encoding="utf-8") if roots.is_file() else ""
+            if "docs" not in [l.strip() for l in have.splitlines()]:
+                roots.write_text(f"{have}{'' if not have or have.endswith(chr(10)) else chr(10)}docs\n", encoding="utf-8")
+                out.append(f"docs/{EXTERNAL_ROOTS}: `docs` added: your docs stay own docs (read-only to every tool); drop the line to let layout migrations act on them")
         else:
-            marker.write_bytes(b"")
-            out.append(f"docs/{OPT_IN}: created (opted in)")
+            out.append(f"docs/{OPT_IN}: present, kept")
         out.append(adopt())
         if repo:
-            out.append(ignore_corpus(ROOT) or f"docs/{PRIVATE}/ already gitignored")
+            out.append(ignore_corpus(ROOT) or f"docs/{PRIVATE}/ already git-ignored")
             if not corpus_ignored(ROOT):
-                raise RecError(f"verify failed: git does not ignore docs/{PRIVATE}/ after the .gitignore step")
+                raise RecError(f"verify failed: git does not ignore docs/{PRIVATE}/ after the info/exclude step")
         else:
-            out.append(f"{ROOT} is not a git work tree: no .gitignore step")
-        out.append(init_private_repo(priv, "docs: start the private corpus (docs_state.py init)"))
+            out.append(f"{ROOT} is not a git work tree: no ignore step")
+        out.append(init_private_repo(priv, "docs: start the private store (docs_state.py init)"))
         if gate:
             out += install_gate(ROOT)
-        else:
+        elif not layout_off:
             out.append("pre-commit gate: not installed (`git_hooks.py --init` installs it)")
     except BaseException as e:
         for p in reversed(created):
@@ -518,7 +553,7 @@ def init(gate: bool) -> list[str]:
         for f, b in edited.items():
             if f.parent.exists():
                 f.write_bytes(b)
-        for f in (ROOT / ".gitignore", priv / ".gitignore", DOCS / LEDGER, DOCS / OPT_IN):
+        for f in touched:
             if f not in edited and f.is_file() and not any(c in f.parents for c in created):
                 f.unlink()
         if isinstance(e, (GateError, RuntimeError, OSError)):
@@ -908,8 +943,9 @@ def main() -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("rec", help="MUTATES: record the turn's requests / item state / away markers / commits / closed dispatches: JSON on stdin; removes a finished `migration:` line (module description)")
     sub.add_parser("adopt", help="MUTATES: write the `adopt` row: the project enforces request recording from now on")
-    ini = sub.add_parser("init", help="MUTATES: start project-docs here (docs/.agent + its repo, .gitignore, opt-in marker, adopt row); only after the manager's yes")
-    ini.add_argument("--gate", action="store_true", help="also install the pre-commit gate (git_hooks.py --init); only on the manager's yes to it")
+    ini = sub.add_parser("init", help="MUTATES: start project state here (docs/.agent + its repo, info/exclude line, opt-in marker, adopt row); only after the manager's yes")
+    ini.add_argument("--gate", action="store_true", help="also install the pre-commit gate (git_hooks.py --init); only on the manager's yes to it; refused with --layout off")
+    ini.add_argument("--layout", choices=["off"], help="off = dispatch-only: request ledger, item state, Stop gate; no docs corpus, drift or hidden notes")
     sh = sub.add_parser("show", help="read-only: the project state derived from graph, git and ledger (module description)")
     sh.add_argument("--filter", action="append", choices=GROUPS, default=[], metavar="GROUP", help=f"only this group, uncapped; repeatable; one of {', '.join(GROUPS)}")
     sh.add_argument("--plan", metavar="DOC", help="only the items of this doc")
@@ -947,7 +983,7 @@ def main() -> int:
             print(adopt())
             return 0
         if args.command == "init":
-            print("\n".join(init(args.gate)))
+            print("\n".join(init(args.gate, args.layout == "off")))
             return 0
         try:
             payload = json.load(sys.stdin)
