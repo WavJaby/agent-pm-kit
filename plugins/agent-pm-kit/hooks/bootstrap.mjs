@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: MIT
 // SessionStart hook: points the stable launcher at this plugin version. Writes <state>/root (this plugin root) and <state>/launch.mjs (copy of lib/launch.mjs), each only when its bytes differ.
-// Also: <state>/probe.json (P1 for the install report), <state>/options.json (userConfig for Bash-run tools, SessionStart only) and one setup nudge per shipped rule set (rules_sha) that differs from the one setup last recorded.
+// Also: <state>/probe.json (P1 for the install report), <state>/options.json (userConfig for Bash-run tools, SessionStart only) and one setup nudge per shipped rule set (rules_sha) that differs from the one setup last recorded, and one per installed Antigravity / Codex record whose rules_sha or Codex AGENTS.md is stale.
 // Update notice: <state>/plugin-version holds the version the last PM session start saw; the Action needed items of the versions after it go to the PM once (CHANGELOG.md of this plugin root).
 // Migrations (lib/migrations.mjs): a PM session start delivers a recorded, undelivered notice, and starts the runner detached when the record is not of the shipped registry; it never waits on it.
 // Notices: each is built under its own guard and marked as delivered only after it was emitted; one that throws costs that one only, and it comes back next start.
 // Personal store (lib/personal.mjs): a PM session start runs `personal.py sync` detached when an entry is newer than INDEX.md; silent otherwise.
 // Project memory (lib/memory.mjs): a PM session start in a project with docs/.agent tells once per project when a platform memory is on or the project's Claude store holds files.
 // Root from the module URL, not CLAUDE_PLUGIN_ROOT: same value inside Claude, and tests need no env. Several config dirs on different versions: last session start wins.
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -49,6 +50,29 @@ function nudge(state) {
     : `The rules shipped by agent-pm-kit (version ${version}) changed since setup last recorded them.`;
   const text = `${what} Tell the Manager once, in this turn's closing message: run \`/agent-pm-kit:setup\` to review the rules against their CLAUDE.md and link the chosen ones into the config dir's rules/ (it backs up CLAUDE.md and settings.json first and never writes CLAUDE.md). Do not run setup yourself.`;
   return { text, mark: () => sync(mark, Buffer.from(shipped, "utf8")) };
+}
+
+const PLATFORM_NAME = { antigravity: "Antigravity", codex: "Codex" };
+const agentsSha = (home) => { try { return createHash("sha256").update(fs.readFileSync(path.join(home, "AGENTS.md"))).digest("hex"); } catch { return null; } };
+
+/** Platform rules stale: each installed platform (setup.json platforms.<p>, choice import) whose rules_sha is not the shipped one, and each Codex home whose AGENTS.md changed since setup wrote its override (homes.<dir>.agents_md_sha). Marked by the digest of the details: a re-apply (no detail) removes the mark, so a later change nudges again. */
+function platformNudge(state) {
+  const done = readJson(path.join(state, "setup.json"));
+  const shipped = rulesSha(root, Array.isArray(done.modules) ? done.modules : []);
+  const mark = path.join(state, "platform-nudged");
+  const details = new Set();
+  for (const [p, name] of Object.entries(PLATFORM_NAME)) {
+    const rec = done.platforms?.[p];
+    if (rec?.choice !== "import") continue;
+    if (rec.rules_sha !== shipped) details.add(`${name}: rules written from an earlier rule set`);
+    for (const [home, h] of Object.entries(rec.homes ?? {})) if (h?.agents_md_sha !== agentsSha(home)) details.add(`${name}: AGENTS.md changed since setup wrote its override`);
+  }
+  const list = [...details].join("; ");
+  const digest = list ? createHash("sha256").update(list).digest("hex") : "";
+  let last = "";
+  try { last = fs.readFileSync(mark, "utf8").trim(); } catch { }
+  const text = list && last !== digest ? `The rules agent-pm-kit installed for Codex or Antigravity are stale: ${list}. Tell the Manager once, in this turn's closing message: run \`/agent-pm-kit:setup\` to refresh them. Do not run setup yourself.` : "";
+  return { text, mark: () => (digest ? sync(mark, Buffer.from(digest, "utf8")) : fs.rmSync(mark, { force: true })) };
 }
 
 /** Action needed items since the version recorded at the last PM session start. mark records the installed version, items or not; nothing recorded (first install) -> no text. */
@@ -94,7 +118,7 @@ try {
   // PM sessions a person reads only: a worker would swallow them too, and would record the version before the PM saw it.
   // One additionalContext per run: the notices are joined, so stdout stays one JSON object.
   if (p.hook_event_name === "SessionStart" && replyIsRead() && role(p) === PM) {
-    const notices = [() => updateNotice(state, root), () => deliverNotice(state, root, p.cwd), () => memory(state, p.cwd), () => nudge(state)].map(guarded).filter(Boolean);
+    const notices = [() => updateNotice(state, root), () => deliverNotice(state, root, p.cwd), () => memory(state, p.cwd), () => nudge(state), () => platformNudge(state)].map(guarded).filter(Boolean);
     const texts = notices.filter((n) => n.text).map((n) => sticky("bootstrap", PM, n.text));
     if (texts.length) addContext("SessionStart", texts.join("\n\n"));
     for (const n of notices) guarded(n.mark);

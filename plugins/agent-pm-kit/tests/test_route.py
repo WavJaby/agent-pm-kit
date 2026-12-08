@@ -308,6 +308,16 @@ class Work(unittest.TestCase):
         self.assertEqual(rm.gate(self.cand("opus", "claude-code", "a1"), "bounded", blocked={"a1": "Stop"}), "@a1 Stop")
         self.assertEqual(rm.gate(self.cand("claude-opus-5-5", "claude-code", "a1"), "design", forbid=[{"model": "opus"}]), "forbidden model=opus")
 
+    def test_shipped_forbid_drops_unpriced_carbon(self):
+        # antigravity.md Routing 2: gemini-4-carbon is unpriced, so the shipped route.forbid drops it on every kind; a priced sibling stays
+        with open(os.path.join(SCRIPTS, "..", "config.defaults.json"), encoding="utf-8") as f:
+            shipped = json.load(f)["route.forbid"]["value"]
+        rules = rt.forbids({"route.forbid": shipped})
+        carbon = self.cand("gemini-4-carbon", "antigravity", "Gemini_Models")
+        for kind in ("mechanical", "bounded", "research", "review"):
+            self.assertEqual(rm.gate(carbon, kind, forbid=rules), "forbidden harness=antigravity model=gemini-4-carbon", kind)
+        self.assertIsNone(rm.gate(self.cand("gemini-4-neon", "antigravity", "Gemini_Models"), "bounded", forbid=rules))
+
     def test_gated_best_reported_and_next_picked(self):
         # same cell on two budgets: a1 in Stop (price 1 when unconstrained), a2 priced 3 -> best = a1 alone (equal P, lower lambda), gated; pick = a2 alone
         a1, a2 = self.cand("opus", "claude-code", "a1"), self.cand("opus", "claude-code", "a2")
