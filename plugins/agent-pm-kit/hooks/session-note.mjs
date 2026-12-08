@@ -5,7 +5,7 @@ import { hookError, markHookErrorsReported, unreportedHookErrors } from "../lib/
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { moduleOn } from "../lib/modules.mjs";
+import { moduleOn, platformImported } from "../lib/modules.mjs";
 import { NAME, claudeDir, hookErrorLog, layoutOn, projectRoot, stateOn } from "../lib/paths.mjs";
 import { workerRules } from "../lib/rules.mjs";
 import { CAP_ROWS } from "../lib/worker-caps.mjs";
@@ -71,10 +71,16 @@ export function agentNote(cwd, root = ROOT) {
   return [head, projectLine(cwd), caps, intakeLine(root, dispatch), "Worker rules (rules/worker.md + the rule modules that bind workers):", workerRules(root, (n) => moduleOn(n))].filter(Boolean).join("\n");
 }
 
-/** Non-Claude brief paste (SKILL §4), printed by `node hooks/session-note.mjs --worker-note [dir]`: the lines a Claude worker's note carries (same functions, no drift) with the `default` cap row. */
-export function workerNote(cwd, root = ROOT) {
+// Probe 2026-12-08 through T3: a Codex worker has the installed rules (AGENTS.override.md) in context; an Antigravity worker (`agy acp`) has none of ~/.gemini/config/rules/ in context.
+const T3_LOADS_INSTALLED = { codex: true, antigravity: false };
+
+/** Non-Claude brief paste (SKILL §4), printed by `node hooks/session-note.mjs --worker-note --platform P [dir]`: the lines a Claude worker's note carries (same functions, no drift) with the `default` cap row,
+ * + worker.md and the worker-binding modules unless the installed copy reaches the worker (T3_LOADS_INSTALLED and platformImported). */
+export function workerNote(cwd, platform, root = ROOT) {
   const dispatch = isDispatchOnly(cwd);
-  return [docsRuleLine(root, dispatch), projectLine(cwd), defaultCapLine(), intakeLine(root, dispatch), moduleOn("language") ? ENGLISH : ""].filter(Boolean).join("\n");
+  const lines = [docsRuleLine(root, dispatch), projectLine(cwd), defaultCapLine(), intakeLine(root, dispatch), moduleOn("language") ? ENGLISH : ""].filter(Boolean).join("\n");
+  const loaded = T3_LOADS_INSTALLED[platform] === true && platformImported(platform);
+  return loaded ? lines : [workerRules(root, (n) => moduleOn(n)), lines].join("\n\n");
 }
 
 const capOf = (caps, sub) => (typeof caps[sub] === "number" ? `${caps[sub]}k` : "unset");
@@ -139,9 +145,16 @@ function errorLine() {
   return `Hook errors: ${f.floor ? "at least " : ""}${f.rows.length} new since the last session start (${hooks}). Newest, ${last.hook}: "${last.msg}" at ${last.t}. Log: ${hookErrorLog()}. Relay to the Manager once, in this turn's closing message.`;
 }
 
-// `node session-note.mjs --worker-note [dir]`: the non-Claude worker paste (SKILL §4); reads no payload.
-if (isDirectRun(import.meta.url) && process.argv[2] === "--worker-note") process.stdout.write(`${workerNote(process.argv[3] || process.cwd())}\n`);
-else if (isDirectRun(import.meta.url)) {
+// `node session-note.mjs --worker-note --platform codex|antigravity [dir]`: the non-Claude worker paste (SKILL §4); reads no payload.
+// Usage goes to stdout: hooks/ writes stderr only for config-links (test_hooks invariant).
+if (isDirectRun(import.meta.url) && process.argv[2] === "--worker-note") {
+  const [flag, platform, dir] = process.argv.slice(3);
+  if (flag === "--platform" && Object.hasOwn(T3_LOADS_INSTALLED, platform)) process.stdout.write(`${workerNote(dir || process.cwd(), platform)}\n`);
+  else {
+    process.stdout.write(`usage: session-note.mjs --worker-note --platform ${Object.keys(T3_LOADS_INSTALLED).join("|")} [project dir]\n`);
+    process.exitCode = 2;
+  }
+} else if (isDirectRun(import.meta.url)) {
   try {
     const p = readPayload();
     if (p.hook_event_name === "SubagentStart") {

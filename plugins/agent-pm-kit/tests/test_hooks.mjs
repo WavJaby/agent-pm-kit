@@ -301,7 +301,7 @@ test("session-note --worker-note: the non-Claude paste carries the lines a Claud
   };
   const dispatch = project("dispatch", "layout: off\n"), full = project("full", "");
   write("full/CLAUDE.md", "# project rules\n");
-  const f = run(hook("session-note.mjs"), ["--worker-note", full]), d = run(hook("session-note.mjs"), ["--worker-note", dispatch]);
+  const f = run(hook("session-note.mjs"), ["--worker-note", "--platform", "codex", full]), d = run(hook("session-note.mjs"), ["--worker-note", "--platform", "codex", dispatch]);
   assert.deepEqual([f.rc, d.rc], [0, 0], f.err + d.err);
   assert.ok(f.out.split("\n").some((l) => l.startsWith("Project instructions, not loaded for you") && l.includes(path.join(full, "CLAUDE.md"))), f.out); // the ancestor walk may add the user's own .claude/CLAUDE.md too
   assert.match(f.out, /Context cap, soft \(rules section Worker\) \(no Claude family for this model: the default row\): start wrapping up at 70 % of it\. By brief Kind: mechanical -> one_concept 450k; bounded, unknown, design, plan, review, test -> impl 300k; research -> none; tooling or refactor \(your own choice\): tooling 200k\./);
@@ -312,6 +312,46 @@ test("session-note --worker-note: the non-Claude paste carries the lines a Claud
   // the Claude worker's note (SubagentStart) carries the same docs, project and intake lines: one source
   const sub = JSON.parse(run(hook("session-note.mjs"), [], { input: { session_id: SID, transcript_path: path.join(home, "t.jsonl"), cwd: full, agent_id: "a1", agent_type: "agent-pm-kit:implementer", hook_event_name: "SubagentStart" } }).out).hookSpecificOutput.additionalContext;
   for (const line of f.out.split("\n").filter((l) => !l.startsWith("Context cap"))) assert.ok(sub.includes(line), line);
+}));
+
+test("session-note --worker-note --platform: the rule text is pasted unless the installed copy reaches the worker (codex imported); usage errors exit 2", () => withHome(({ home, state, run, write }) => {
+  const rulesDir = path.join(PLUGIN, "rules");
+  const texts = [fs.readFileSync(path.join(rulesDir, "worker.md"), "utf8").trim()];
+  for (const [name, m] of Object.entries(JSON.parse(fs.readFileSync(path.join(rulesDir, "modules.json"), "utf8")))) {
+    if (m.binds === "workers" || m.binds === "all") texts.push(fs.readFileSync(path.join(rulesDir, "modules", `${name}.md`), "utf8").trim());
+  }
+  const tool = `${PLUGIN.split(path.sep).join("/")}/skills/project-docs/tools/docs_graph.py`;
+  const project = (name, marker) => {
+    write(`${name}/.git/HEAD`, "ref: refs/heads/main\n");
+    write(`${name}/docs/.agent/.project-docs`, marker);
+    return path.join(home, name);
+  };
+  const full = project("full", ""), dispatch = project("dispatch", "layout: off\n");
+  const paste = (platform, dir = full) => run(hook("session-note.mjs"), ["--worker-note", "--platform", platform, dir]);
+  const cases = [
+    ["codex imported", "codex", { platforms: { codex: { choice: "import" } } }, false],
+    ["codex skipped", "codex", { platforms: { codex: { choice: "skip" } } }, true],
+    ["codex, no setup record", "codex", null, true],
+    ["antigravity imported", "antigravity", { platforms: { antigravity: { choice: "import" } } }, true],
+  ];
+  for (const [label, platform, rec, pasted] of cases) {
+    fs.rmSync(path.join(state, "setup.json"), { force: true });
+    if (rec) write(`.${NAME}/setup.json`, rec);
+    const r = paste(platform);
+    assert.equal(r.rc, 0, `${label}: ${r.err}`);
+    for (const t of texts) assert.equal(r.out.includes(t), pasted, label);
+    assert.ok(r.out.includes(`Intake command: uv run --quiet "${tool}" around <id>, once per id on your brief's Nodes: line.`), label);
+  }
+  write(`.${NAME}/setup.json`, { platforms: { codex: { choice: "import" } } });
+  const d = paste("codex", dispatch);
+  assert.equal(d.rc, 0, d.err);
+  for (const t of texts) assert.equal(d.out.includes(t), false, "dispatch-only, codex imported");
+  assert.ok(d.out.includes("Dispatch-only project (layout off)") && d.out.includes(`Intake command: uv run --quiet "${tool}" around <id>, once per req:<n> id`), d.out);
+  for (const args of [["--worker-note", full], ["--worker-note", "--platform", "claude", full]]) {
+    const r = run(hook("session-note.mjs"), args);
+    assert.equal(r.rc, 2, args.join(" "));
+    assert.match(r.out, /usage: session-note\.mjs --worker-note --platform codex\|antigravity/);
+  }
 }));
 
 test("bootstrap: an installed Codex record whose rules or AGENTS.md went stale nudges once; a re-apply clears the mark (F7)", () => withHome(({ home, state, run, write }) => {
