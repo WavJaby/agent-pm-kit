@@ -58,7 +58,8 @@ def _date(v):
         return False
 
 
-def _num(v):
+def num(v):
+    """-> True for a finite int / float (not bool): the one number test of the file and of bench_fetch."""
     return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
 
 
@@ -94,7 +95,7 @@ def problems(doc, shipped):
             errs += _keys(an, ANCHOR, "anchor")
             if not (isinstance(an.get("high"), str) and isinstance(an.get("low"), str) and an.get("high") and an.get("high") != an.get("low")):
                 errs.append("anchor: high and low must be two model ids")
-            if not (_num(an.get("logit_gap")) and an["logit_gap"] > 0):
+            if not (num(an.get("logit_gap")) and an["logit_gap"] > 0):
                 errs.append("anchor: logit_gap must be a number > 0")
             if not (isinstance(an.get("basis"), str) and an.get("basis")):
                 errs.append("anchor: basis empty")
@@ -150,10 +151,10 @@ def problems(doc, shipped):
             errs.append(f"{w}: harness {r.get('harness')!r} not in {HARNESSES}")
         if not (isinstance(r.get("source_name"), str) and r.get("source_name")):
             errs.append(f"{w}: source_name empty")
-        if not _num(r.get("score")):
+        if not num(r.get("score")):
             errs.append(f"{w}: score not a finite number")
         ci = r.get("ci")
-        if ci is not None and not (isinstance(ci, list) and len(ci) == 2 and all(_num(x) for x in ci) and ci[0] <= ci[1]):
+        if ci is not None and not (isinstance(ci, list) and len(ci) == 2 and all(num(x) for x in ci) and ci[0] <= ci[1]):
             errs.append(f"{w}: ci must be null or [lo, hi] with lo <= hi")
         lic = r.get("licence")
         if not (isinstance(lic, str) and lic):
@@ -185,9 +186,9 @@ def problems(doc, shipped):
                 errs.append(f"{w}: {part} not a list")
                 continue
             for x in lst:
-                if not (isinstance(x, dict) and _ref(x.get("id"), ids) and _num(x.get("weight")) and x["weight"] > 0):
+                if not (isinstance(x, dict) and _ref(x.get("id"), ids) and num(x.get("weight")) and x["weight"] > 0):
                     errs.append(f"{w}: {part} entry {x!r} needs a known source id and weight > 0")
-            if lst and all(isinstance(x, dict) and _num(x.get("weight")) for x in lst) and abs(sum(x["weight"] for x in lst) - 1) > 1e-9:
+            if lst and all(isinstance(x, dict) and num(x.get("weight")) for x in lst) and abs(sum(x["weight"] for x in lst) - 1) > 1e-9:
                 errs.append(f"{w}: {part} weights sum to {sum(x['weight'] for x in lst):.6g}, not 1")
         if p.get("quality") == "none" and (p.get("sources") or p.get("fallback")):
             errs.append(f"{w}: quality none takes no sources or fallback")
@@ -221,7 +222,7 @@ def _cost_problems(c):
         if not _date(c.get(k)):
             errs.append(f"cost: {k} not YYYY-MM-DD: {c.get(k)!r}")
     an = c.get("anchor")
-    if not (isinstance(an, dict) and set(an) == {"model", "pct5h"} and isinstance(an.get("model"), str) and _num(an.get("pct5h")) and an["pct5h"] > 0):
+    if not (isinstance(an, dict) and set(an) == {"model", "pct5h"} and isinstance(an.get("model"), str) and num(an.get("pct5h")) and an["pct5h"] > 0):
         errs.append("cost: anchor needs model and pct5h > 0")
     if not isinstance(c.get("table"), list):
         return errs + ["cost: table not a list"]
@@ -237,7 +238,7 @@ def _cost_problems(c):
         if r.get("effort") not in EFFORTS:
             errs.append(f"{w}: effort {r.get('effort')!r} not in {EFFORTS}")
         for k in ("cost_p50_usd", "pct5h"):
-            if not (_num(r.get(k)) and r[k] > 0):
+            if not (num(r.get(k)) and r[k] > 0):
                 errs.append(f"{w}: {k} must be a number > 0")
         key = (r.get("model"), r.get("effort"))
         if key in seen:

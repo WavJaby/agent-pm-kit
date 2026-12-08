@@ -52,6 +52,7 @@ jobs:
       - run: python plugins/agent-pm-kit/tests/test_migrate.py  # migration runner on fixture registries; temp HOME and projects only
       - run: python plugins/agent-pm-kit/tests/test_lease.py  # shared-resource lease: take, renew, expiry, release; temp dir only
       - run: python plugins/agent-pm-kit/tests/test_benchmarks.py  # routing priors: shipped-file rules, local merge, check CLI; temp state only
+      - run: python plugins/agent-pm-kit/tests/test_bench_fetch.py  # benchmark download: Arena / Epoch parsing, paging, cost ratios, atomic write, refusals; fixture replies, temp state only
       - run: python tools/bench_refresh.py check  # routing priors: schema, licence, D3 exclusion, price coverage, staleness warning
       - run: node --test "plugins/agent-pm-kit/tests/*.mjs"
       - run: python tools/lint_public.py --selftest

@@ -1,0 +1,65 @@
+{
+ "rows": [
+  {
+   "row_idx": 0,
+   "row": {
+    "model_name": "Claude Opus 5.5 (Medium)",
+    "organization": "fixture",
+    "rating": 1213.6,
+    "rating_lower": 1206.66,
+    "rating_upper": 1220.54,
+    "category": "overall",
+    "leaderboard_publish_date": "2026-12-02"
+   }
+  },
+  {
+   "row_idx": 1,
+   "row": {
+    "model_name": "GPT-6 Sol (Max)",
+    "organization": "fixture",
+    "rating": 1173.83,
+    "rating_lower": 1166.33,
+    "rating_upper": 1181.32,
+    "category": "overall",
+    "leaderboard_publish_date": "2026-12-02"
+   }
+  },
+  {
+   "row_idx": 2,
+   "row": {
+    "model_name": "MiniMax-M4",
+    "organization": "fixture",
+    "rating": 1150.0,
+    "rating_lower": 1140.0,
+    "rating_upper": 1160.0,
+    "category": "overall",
+    "leaderboard_publish_date": "2026-12-01"
+   }
+  },
+  {
+   "row_idx": 3,
+   "row": {
+    "model_name": "Claude Fable 5.2 (High)",
+    "organization": "fixture",
+    "rating": 1229.64,
+    "rating_lower": 1222.31,
+    "rating_upper": 1236.97,
+    "category": "overall",
+    "leaderboard_publish_date": "2026-12-02"
+   }
+  },
+  {
+   "row_idx": 4,
+   "row": {
+    "model_name": "GPT-6.2 Sol (Max)",
+    "organization": "fixture",
+    "rating": 1179.15,
+    "rating_lower": 1198.56,
+    "rating_upper": 1159.74,
+    "category": "overall",
+    "leaderboard_publish_date": "2026-12-01"
+   }
+  }
+ ],
+ "num_rows_total": 5
+}
