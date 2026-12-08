@@ -244,6 +244,51 @@ class Unscored(unittest.TestCase):
         self.assertNotEqual(r["chains"][r["pick"]]["key"][0], rl.cand_str(S))
 
 
+class EscalationGate(unittest.TestCase):
+    """A chain s -> t is eligible only with ESC_MIN own escalations of (kind, s cell, t cell). Fixture: cost-free (budget price 0, pm_price 0) and sigma_u 0 ->
+    score = P, and a chain's P = 1 - (1 - p_s)(1 - p_t) > max(p_s, p_t): every chain outscores both singles, so only the gate keeps it from BEST."""
+    H = rl.candidate("claude-haiku-5-5 max claude-code @a1")
+    O = rl.candidate("claude-opus-5-5 max claude-code @a1")
+
+    def esc_obs(self, k):
+        hc, oc = rm.cell_of(self.H), rm.cell_of(self.O)
+        return [o for i in range(k) for o in (obs(f"e{i}", "bounded", hc, 0), obs(f"e{i}", "bounded", oc, 1))]
+
+    def rank(self, ob):
+        return rm.rank("bounded", [self.H, self.O], ob, bench(TB), prices={"a1": 0.0}, pm_price=0.0, sigma_u=0.0, draws=400)
+
+    def test_threshold_is_the_poor_proxy_count(self):
+        self.assertEqual(rm.ESC_MIN, rm.N0["poor"])
+
+    def test_escalations_counted_per_task(self):
+        hc, oc = rm.cell_of(self.H), rm.cell_of(self.O)
+        ob = [obs("a", "bounded", hc, 0), obs("a", "bounded", oc, 0),  # escalation h -> o (its result a fail still counts)
+              obs("b", "bounded", hc, 1), obs("b", "bounded", oc, 1),  # h done: no escalation
+              obs("c", "bounded", hc, 0), obs("c", "bounded", hc, 1),  # retry on the same cell: no escalation
+              obs("d", "design", hc, 0), obs("d", "design", oc, 1),  # other kind
+              dict(obs("a", "bounded", hc, 0), project="p2"), dict(obs("a", "bounded", oc, 1), project="p2")]  # same task name, other project: its own task
+        self.assertEqual(rm.escalations(ob, "bounded"), {(hc, oc): 2})
+        self.assertEqual(rm.escalations(rm.seed_obs(10), "bounded"), {})
+
+    def test_chain_without_escalations_is_not_best(self):
+        r = self.rank([])
+        top = r["chains"][0]
+        self.assertEqual((len(top["key"]), top["scored"], top["esc"], top["eligible"]), (2, True, 0, False))
+        self.assertEqual((len(r["chains"][r["pick"]]["key"]), len(r["best"]["chain"])), (1, 1))
+        self.assertIs(r["data_only"], top)
+
+    def test_below_threshold_still_data_only(self):
+        r = self.rank(self.esc_obs(rm.ESC_MIN - 1))
+        self.assertEqual(len(r["chains"][r["pick"]]["key"]), 1)
+        self.assertEqual(r["data_only"]["esc"], rm.ESC_MIN - 1)
+
+    def test_enough_escalations_make_the_chain_best(self):
+        r = self.rank(self.esc_obs(rm.ESC_MIN))
+        h, o = rl.cand_str(self.H), rl.cand_str(self.O)
+        self.assertEqual((r["chains"][r["pick"]]["key"], r["best"]["chain"], r["data_only"]), ((h, o), [self.H, self.O], None))
+        self.assertFalse(next(e for e in r["chains"] if e["key"] == (o, h))["eligible"])  # reverse order: no escalation of its own
+
+
 class Project(unittest.TestCase):
     """Per-project term: X = opus low, Y = opus medium (one family -> equal cost: P alone orders them). Legacy '?' rows favour X (15/20 vs 5/20) -> pool picks X.
     Project A: X 36/40, Y 4/40; project B: the mirror (Y 36/40, X 4/40); project C: 2 rows, both Y done. Kind design: no seed, no prior (NO_BENCH)."""

@@ -7,8 +7,10 @@
 rank: chains s -> t for a task kind, printed; writes nothing (the dispatch row is the dispatch hook's: route_log hook). record / audit: outcomes and open attempts. offer: the offered model list.
 
 rank KIND: the top scored chains over the candidates, best first: P final (80 % interval over the Laplace draws), E[%5h], score, own outcomes vs prior n0, prior source; then BEST.
-  BEST = the chosen chain among scored ones: top unless the top set is a tie (P(top beats next) < route_model.TIE_PROB) -> the incumbent (last dispatch of this kind) when tied,
-  else the fewest own outcomes among tied chains whose P 80 % interval overlaps the top's. Unscored chain (a link with neither own outcomes in the kind nor a benchmark prior for it):
+  BEST = the chosen chain among eligible ones (scored, escalation backed): top unless the top set is a tie (P(top beats next) < route_model.TIE_PROB) -> the incumbent (last dispatch of this kind) when tied,
+  else the fewest own outcomes among tied chains whose P 80 % interval overlaps the top's. Escalation gate: a chain s -> t is never BEST (nor the pin's chain) below
+  route_model.ESC_MIN own escalations of (kind, s cell, t cell) (a task's failed attempt on s, then its next attempt on t with a result; pooled over projects); its row shows
+  'esc k/N data-only', and when it outscores BEST one DATA-ONLY line names it with k of N. Unscored chain (a link with neither own outcomes in the kind nor a benchmark prior for it):
   never BEST (route.pin may still name it), not listed: one count line. No scored chain available -> BEST = route.pin's cell when the kind has one (gated or not a candidate:
   its reason printed), else BEST none, naming the missing pin.
   Project: scores are the caller's project's (--project, default the cwd's repo, route_log.caller_project; outside a repo or '?' -> the pool): route_model's p_j + q_jk + r_jck,
@@ -325,9 +327,9 @@ def run_rank(a):
     res = rm.rank(a.kind, cands, obs, view, sigma_u=a.sigma_task, sigma_p=cfg["route.sigma_p_logit"], project=proj, **kw)
     res["pinned"] = None
     if pin:
-        own = [i for i, e in enumerate(res["chains"]) if e["scored"] and rm.cell_of(e["chain"][0]) == pin]
+        own = [i for i, e in enumerate(res["chains"]) if e["eligible"] and rm.cell_of(e["chain"][0]) == pin]
         alone = [i for i, e in enumerate(res["chains"]) if len(e["chain"]) == 1 and rm.cell_of(e["chain"][0]) == pin]
-        hit = own or alone  # an unscored escalation never stands for the pin: its order among chains carries no evidence
+        hit = own or alone  # an unscored or escalation-unbacked chain never stands for the pin: its order among chains carries no evidence
         res["pinned"] = {"cell": rm.cell_str(pin), "data_pick": res["pick"], "index": hit[0] if hit else None}
         if hit:
             res["pick"], res["tie"] = hit[0], False
@@ -341,7 +343,8 @@ def run_rank(a):
 def _summary(e):
     P = np.asarray(e["P"])
     return {"chain": [rl.cand_str(c) for c in e["chain"]], "P": round(float(P.mean()), 3), "P80": [round(float(np.quantile(P, q)), 3) for q in (0.1, 0.9)],
-            "cost": round(e["cost"], 2), "priced": e["priced"], "score": round(float(np.mean(e["S"])), 3), "own_n": round(e["own_n"], 1), "n0": e["n0"], "prior": e["src"], "scored": e["scored"]}
+            "cost": round(e["cost"], 2), "priced": e["priced"], "score": round(float(np.mean(e["S"])), 3), "own_n": round(e["own_n"], 1), "n0": e["n0"], "prior": e["src"], "scored": e["scored"],
+            "esc": e["esc"], "eligible": e["eligible"]}
 
 
 def top_entries(chains):
@@ -376,6 +379,7 @@ def report(a, run):
             "no_prior": rm.no_prior(view, a.kind), "chains": [_summary(e) for e in top_entries(res["chains"])],
             "unscored": sum(not e["scored"] for e in res["chains"]), "pick": None if res["pick"] is None else [rl.cand_str(c) for c in res["chains"][res["pick"]]["chain"]], "tie": res["tie"],
             "best": None if res["best"] is None else {"chain": [rl.cand_str(c) for c in res["best"]["chain"]], "gate": res["best"]["gate"]},
+            "data_only": None if res["data_only"] is None else _summary(res["data_only"]), "esc_min": rm.ESC_MIN,
             "substitute": substitute(res), "trial": run["trial"], "pinned": res["pinned"], "gated": res["gated"],
             "budgets": {h: [{k: b[k] for k in ("budget", "mode", "policy", "price", "gate")} for b in lst] for h, lst in run["buds"].items()},
             "separated": [rl.cand_str(c) for c in run["apart"]],
@@ -410,7 +414,8 @@ def print_report(rep, res):
     for i, e in enumerate(rep["chains"], 1):
         p80 = f"({e['P80'][0]:.2f}-{e['P80'][1]:.2f})"
         cost = f"{e['cost']:.2f}" + ("" if e["priced"] else "?")
-        print(f"{i:>2}  {' -> '.join(e['chain']):<58} {e['P']:.2f} {p80:<11} {cost:>5} {e['score']:>6.2f}  {e['own_n']:g}/{'+'.join(map(str, e['n0']))}   {'+'.join(e['prior'])}")
+        esc = "" if e["esc"] is None else f"  esc {e['esc']}/{rep['esc_min']}" + ("" if e["eligible"] else " data-only")
+        print(f"{i:>2}  {' -> '.join(e['chain']):<58} {e['P']:.2f} {p80:<11} {cost:>5} {e['score']:>6.2f}  {e['own_n']:g}/{'+'.join(map(str, e['n0']))}   {'+'.join(e['prior'])}{esc}")
     if rep["unscored"]:
         print(f"    {rep['unscored']} unscored chain(s) not listed: a link has neither own outcomes in the kind nor a benchmark prior for it")
     pn = rep["pinned"]
@@ -425,6 +430,10 @@ def print_report(rep, res):
     if pn and rep["pick"] is not None:
         data = "none" if pn["data_pick"] is None else " -> ".join(rl.cand_str(c) for c in res["chains"][pn["data_pick"]]["chain"])
         print(f"PIN route.pin.{rep['kind']} = {pn['cell']}" + (" (gated or not a candidate: data pick used)" if pn["index"] is None else "") + f"; data would pick {data}")
+    if rep["data_only"]:
+        d = rep["data_only"]
+        print(f"DATA-ONLY {' -> '.join(d['chain'])} (P {d['P']:.2f}, score {d['score']:.2f}): own escalations {d['esc']} of {rep['esc_min']}; "
+              "its second link after a failure is modelled (sigma_u), not measured: not BEST")
     if rep["substitute"]:
         print(substitute_line(rep["substitute"]))
     if rep["trial"]:

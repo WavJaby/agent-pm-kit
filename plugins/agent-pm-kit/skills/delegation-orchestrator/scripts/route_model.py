@@ -15,6 +15,10 @@ logit P(attempt succeeds | kind k, cell c, task u, project j) = b_k + z_ck + s_c
 Fit: MAP by Newton on the exact gradient and Hessian of the GH marginal likelihood; Laplace normal around it; DRAWS draws give score distributions.
 Chain s -> t (t only after s failed): P = P_s + E_u[(1 - p_s(u)) p_t(u)]. score = P - lam_s C_s - (1 - P_s) lam_t C_t - lam_pm C_pm (1 + (1 - P_s)); single s: P_s - lam_s C_s - lam_pm C_pm.
   lam_b = price_b / C_REF: on pace (price 1) one median task's quota must buy one full success. Costs in %5h per attempt (COST_PRIOR); unpriced models cost C_REF.
+Escalation gate: p_t(u | s failed) rests on sigma_u (unfitted) + t's marginal prior; no benchmark measures it. A chain is eligible (BEST, exploration, pin) only when its link pair
+  (kind, cell s, cell t) has ESC_MIN own escalations (escalations(): a task whose attempt on s failed and whose next attempt, on t, has a result); else data-only.
+  ESC_MIN = N0["poor"]: a benchmark marginal standing in for the conditional is an inexact proxy, which prior() rates poor -> worth that many own outcomes; the gate asks
+  the measured escalations to weigh at least as much as the modelled conditional.
 
 Reads: nothing itself (library: route.py passes bench_lib.load's doc, the log rows and quota prices)
 Default: read-only
@@ -28,6 +32,8 @@ import route_log as rl  # noqa: E402
 
 # Prior strength = own outcomes a benchmark prior is worth, by the kind's proxy quality (a chosen trust level, not fitted); "none" = no benchmark prior.
 N0 = {"good": 24, "fair": 10, "poor": 3, "none": 0}
+# Own escalations a chain needs to be eligible: the conditional p_t(u | s failed) has no proxy but t's benchmark marginal = inexact -> poor (prior()'s rule) -> N0["poor"] outcomes.
+ESC_MIN = N0["poor"]
 B_SD = 2.0  # kind difficulty: flat-ish on the logit scale
 RHO = 0.5  # share of a cell's prior variance common to the cell's kinds; no data to fit until one cell has outcomes in two kinds -> even split
 SIGMA_TASK = 1.0  # task effect sd: unfitted until tasks with two attempts exist (route.py --sigma-task overrides)
@@ -166,6 +172,21 @@ def log_obs(rows):
         if a["outcome"] in ("done", "fail") and a["kind"] is not None:
             j = None if a["project"] == rl.LEGACY else a["project"]
             out.append({"task": a["task"], "kind": a["kind"], "cell": cell_of(a["candidate"]), "y": float(a["outcome"] == "done"), "w": 1.0, "project": j})
+    return out
+
+
+def escalations(obs, kind):
+    """-> {(cell s, cell t): own escalations} in kind: per task (project, task; obs in attempt order), an attempt on s that failed followed by one on another cell t with a result.
+    Pooled over projects. Seeds never count: each seed outcome is its own task."""
+    seq = {}
+    for o in obs:
+        if o["kind"] == kind:
+            seq.setdefault((o.get("project"), o["task"]), []).append(o)
+    out = {}
+    for lst in seq.values():
+        for a, b in zip(lst, lst[1:]):
+            if a["y"] == 0 and a["cell"] != b["cell"]:
+                out[(a["cell"], b["cell"])] = out.get((a["cell"], b["cell"]), 0) + 1
     return out
 
 
@@ -330,11 +351,11 @@ def scored(src, own_n):
     return own_n > 0 or src not in ("none", "unscored")
 
 
-def choose(mean_scores, S, p80, chain_keys, incumbent, own_n, is_scored, tie_prob=TIE_PROB):
-    """Incumbent hysteresis + fewest-n exploration over scored chains only. mean_scores, S (chains x draws), p80 [(lo, hi)] of P, keys in rank order.
-    Leader = top scored; tie set = leader + every scored j with P(S_lead > S_j) < tie_prob. -> (index, tie): the incumbent when in the tie set, else the fewest own
-    outcomes among tied chains whose P interval overlaps the leader's (rank order breaks equal n). No scored chain -> (None, False)."""
-    pool = [j for j in range(len(mean_scores)) if is_scored[j]]
+def choose(mean_scores, S, p80, chain_keys, incumbent, own_n, eligible, tie_prob=TIE_PROB):
+    """Incumbent hysteresis + fewest-n exploration over eligible chains only (scored, escalation backed: rank()). mean_scores, S (chains x draws), p80 [(lo, hi)] of P, keys in rank order.
+    Leader = top eligible; tie set = leader + every eligible j with P(S_lead > S_j) < tie_prob. -> (index, tie): the incumbent when in the tie set, else the fewest own
+    outcomes among tied chains whose P interval overlaps the leader's (rank order breaks equal n). No eligible chain -> (None, False)."""
+    pool = [j for j in range(len(mean_scores)) if eligible[j]]
     if not pool:
         return None, False
     top = max(pool, key=lambda j: mean_scores[j])
@@ -350,8 +371,10 @@ def choose(mean_scores, S, p80, chain_keys, incumbent, own_n, is_scored, tie_pro
 
 def rank(kind, cands, obs, bench, prices=None, sigma_u=SIGMA_TASK, providers=None, forbid=(), blocked=None,
          incumbent=None, pm_price=1.0, tie_prob=TIE_PROB, draws=DRAWS, sigma_p=0.0, project=None):
-    """Scores for project (None = pool; sigma_p = config route.sigma_p_logit). -> {chains: [..] best first (available only), pick: index, tie, best: {chain, gate, entry}, gated: {cand: reason}}. bench = bench_view().
-    prices: {budget: scarcity price} (quota_status 'price'); missing = 1 (on pace). best = the top scored chain over every candidate, gated ones included, each budget at its price (none: 1); entry = its scored chain."""
+    """Scores for project (None = pool; sigma_p = config route.sigma_p_logit). -> {chains: [..] best first (available only), pick: index, tie, best: {chain, gate, entry}, data_only, gated: {cand: reason}}.
+    bench = bench_view(). prices: {budget: scarcity price} (quota_status 'price'); missing = 1 (on pace). Entry: scored (every link), esc (k own escalations of the link pair; None = single),
+    eligible = scored and (single or k >= ESC_MIN). best = the top eligible chain over every candidate, gated ones included, each budget at its price (none: 1); entry = its chain.
+    data_only = the top scored available chain when it is not eligible and outscores the pick (shown, never picked)."""
     prices = prices or {}
     gated = {rl.cand_str(c): gate(c, kind, providers, forbid, blocked) for c in cands}
     m = fit(obs, [(cell_of(c), kind) for c in cands], bench, sigma_u, sigma_p=sigma_p, project=project)
@@ -371,6 +394,7 @@ def rank(kind, cands, obs, bench, prices=None, sigma_u=SIGMA_TASK, providers=Non
     for o in obs:
         if o["kind"] == kind:
             own[o["cell"]] = own.get(o["cell"], 0) + o.get("w", 1.0)  # effective n: a seed attempt counts its weight
+    esc = escalations(obs, kind)
     lam_pm = pm_price / C_REF
     lam = lambda c: prices.get(c["budget"], 1.0) / C_REF  # noqa: E731  a budget without a price (no rate, or gated by quota) = 1, on pace
     out = []
@@ -381,20 +405,26 @@ def rank(kind, cands, obs, bench, prices=None, sigma_u=SIGMA_TASK, providers=Non
             ct = None if t is None else cost_of(cell_of(t), bench["cost"])[0]
             sc = chain_score(p_s, p_f, cs, lam(s), ct, None if t is None else lam(t), lam_pm)
             chain = [s] if t is None else [s, t]
+            k = None if t is None else esc.get((cell_of(s), cell_of(t)), 0)
             out.append({"chain": chain, "key": tuple(rl.cand_str(c) for c in chain), "S": sc, "mean": float(np.mean(sc)), "P": p_f, "P_s": p_s,
                         "cost": cs + (0 if t is None else float(np.mean(1 - p_s)) * ct), "priced": all(cost_of(cell_of(c), bench["cost"])[1] for c in chain),
                         "own_n": sum(own.get(cell_of(c), 0) for c in chain),
                         "scored": all(scored(m.pri[(cell_of(c), kind)][2], own.get(cell_of(c), 0)) for c in chain),
-                        "n0": [m.pri[(cell_of(c), kind)][1] for c in chain], "src": [m.pri[(cell_of(c), kind)][2] for c in chain]})
+                        "n0": [m.pri[(cell_of(c), kind)][1] for c in chain], "src": [m.pri[(cell_of(c), kind)][2] for c in chain], "esc": k})
+            e = out[-1]
+            e["eligible"] = e["scored"] and (k is None or k >= ESC_MIN)
     full = sorted(out, key=lambda e: -e["mean"])
-    best = next((e for e in full if e["scored"]), None)  # unscored chains are never best (choose())
+    best = next((e for e in full if e["eligible"]), None)  # unscored or escalation-unbacked chains are never best (choose())
     best_gate = None if best is None else next((gated[k] for k in best["key"] if gated[k]), None)
     avail = [e for e in full if not any(gated[k] for k in e["key"])]  # a chain's score does not depend on the pool: filter, never re-score
-    res = {"chains": avail, "pick": None, "tie": False, "gated": {k: v for k, v in gated.items() if v},
+    res = {"chains": avail, "pick": None, "tie": False, "gated": {k: v for k, v in gated.items() if v}, "data_only": None,
            "best": None if best is None else {"chain": best["chain"], "gate": best_gate, "entry": best}, "model": m}
     if avail:
         means = np.array([e["mean"] for e in avail])
         S = np.array([e["S"] for e in avail])
         p80 = [tuple(map(float, q)) for q in np.quantile(np.array([e["P"] for e in avail]), (0.1, 0.9), axis=1).T]
-        res["pick"], res["tie"] = choose(means, S, p80, [e["key"] for e in avail], incumbent, [e["own_n"] for e in avail], [e["scored"] for e in avail], tie_prob)
+        res["pick"], res["tie"] = choose(means, S, p80, [e["key"] for e in avail], incumbent, [e["own_n"] for e in avail], [e["eligible"] for e in avail], tie_prob)
+        top = next((e for e in avail if e["scored"]), None)
+        if top is not None and not top["eligible"] and (res["pick"] is None or top["mean"] > avail[res["pick"]]["mean"]):
+            res["data_only"] = top
     return res
