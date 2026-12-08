@@ -1,2 +1,4 @@
 # sh runs hooks/pre-commit on every OS (launch.mjs `pre-commit` entry): keep LF whatever core.autocrlf says. Argued, not gated: CRLF under dash is untested here; Git Bash ran a CRLF copy fine.
 plugins/agent-pm-kit/skills/project-docs/hooks/pre-commit text eol=lf
+# BenchLM page fixtures stand for the served bytes (LF); tests edit them by exact substring, so a CRLF checkout breaks them.
+plugins/agent-pm-kit/tests/fixtures/bench/*.md text eol=lf
