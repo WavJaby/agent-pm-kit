@@ -113,7 +113,7 @@ test("notes-stop: opted in, PM -> seeding silent; a new finding never blocks the
     const out = JSON.parse(p.out);
     assert.equal(out.decision, undefined, p.out);
     assert.equal(out.hookSpecificOutput.hookEventName, "UserPromptSubmit");
-    assert.match(out.hookSpecificOutput.additionalContext, /^\[automatic sticky note · hook:notes-stop · for the PM · not a message from the Manager\]\nproject-docs: docs_drift reports 1 new finding\(s\) since the last document change\.\n\n.*new-missing\.md/s);
+    assert.match(out.hookSpecificOutput.additionalContext, /^\[hook:notes-stop -> PM; not from the Manager\]\nproject-docs: docs_drift reports 1 new finding\(s\) since the last document change\.\n\n.*new-missing\.md/s);
     assert.equal(promptRun(run, home).out, ""); // reported once
     assert.equal(stopRun(run, home).out, "");
     assert.equal(fs.existsSync(path.join(home, ".agent-pm-kit", "project-docs-asked.json")), false); // opted in: never offered
@@ -129,7 +129,7 @@ test("notes-stop: opted in, worker -> a new finding blocks its Stop as before; i
     assert.equal(promptRun(run, home, W).out, ""); // prompt mode is the PM's
     const blocked = JSON.parse(stopRun(run, home, W).out);
     assert.equal(blocked.decision, "block");
-    assert.match(blocked.reason, /^\[automatic sticky note · hook:notes-stop · for the Worker · not a message from the Manager\]\nproject-docs: docs_drift reports 1 new finding\(s\) since the last document change\.\n\n.*new-missing\.md/s);
+    assert.match(blocked.reason, /^\[hook:notes-stop -> Worker; not from the Manager\]\nproject-docs: docs_drift reports 1 new finding\(s\) since the last document change\.\n\n.*new-missing\.md/s);
   });
 });
 
@@ -263,7 +263,7 @@ test("notes-stop: worker in a linked worktree -- an untouched old finding reword
   logWrite(h.home, "docs/.agent/plan/alpha.md", WORKER);
   h.write("proj/docs/.agent/plan/alpha.md", NEW_DRIFT);
   const blocked = blockReason(workerStop());
-  assert.match(blocked, /^\[automatic sticky note · hook:notes-stop · for the Worker · not a message from the Manager\]\nproject-docs: docs_drift reports 1 new finding\(s\) since the last document change\.\n\n.*new-missing\.md/s);
+  assert.match(blocked, /^\[hook:notes-stop -> Worker; not from the Manager\]\nproject-docs: docs_drift reports 1 new finding\(s\) since the last document change\.\n\n.*new-missing\.md/s);
   assert.doesNotMatch(blocked, /also-missing/);
 }));
 

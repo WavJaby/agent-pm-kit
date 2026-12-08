@@ -7,6 +7,8 @@ Run it on the remote without copying it there: the script is read from stdin and
   ssh HOST 'python3 - --since DATE' < export_usage.py | tar -xzf - -C ~/.agent-pm-kit/quota-remote/HOST
 
 Why: the quota (used5/used7) is account-wide, but spend is computed from local transcripts only; a second machine on the same account inflates %/$ unless its usage is imported.
+Assumes the remote runs on the local default account: no session-acct or history rows travel, so its spend lands on that account; a remote on another account is misattributed.
+Fits and quota_report read every <state>/quota-remote/<host>/ (create the dir first); the report flags an import older than the newest sample by > quota_report.STALE_IMPORT_S: re-export before a report.
 Per assistant message it keeps: timestamp, model, message id, requestId and the usage block. Prompts, outputs, tool calls, paths and titles are dropped.
 Project and session names become 16-hex SHA-256 prefixes; a subagents/ layer keeps its name, so the loader still marks those as children.
 Tree: <project-hash>/<session-hash>.jsonl in transcript line shape, so the quota loader reads it like projects/.

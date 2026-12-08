@@ -73,7 +73,7 @@ test("dispatch-log post-tool: `migration: incremental` in .project-docs -> the r
   assert.equal(r.rc, 0, r.err);
   const out = JSON.parse(r.out).hookSpecificOutput;
   assert.equal(out.hookEventName, "PostToolUse");
-  assert.ok(out.additionalContext.startsWith("[automatic sticky note · hook:dispatch-log · for the PM"), out.additionalContext);
+  assert.ok(out.additionalContext.startsWith("[hook:dispatch-log -> PM"), out.additionalContext);
   assert.ok(out.additionalContext.includes("Incremental docs migration is on") && !out.additionalContext.includes("plan/x.md#S1, plan/x.md#S2") // never every node: the legacy filter is docs_drift --legacy
     && out.additionalContext.includes("docs_state.py show --filter migration"), out.additionalContext);
   assert.equal(p.ledger().length, 1); // the dispatch row is written as without the flag

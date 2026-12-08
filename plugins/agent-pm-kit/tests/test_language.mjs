@@ -47,7 +47,7 @@ test("language-note: unset -> silent; a PM gets the tag; Workers, print mode and
   assert.equal(pm.rc, 0);
   const ctx = JSON.parse(pm.out).hookSpecificOutput;
   assert.equal(ctx.hookEventName, "SessionStart");
-  assert.match(ctx.additionalContext, /^\[automatic sticky note · hook:language-note · for the PM · not a message from the Manager\]\nWrite the closing message of every turn in zh-TW\. /);
+  assert.match(ctx.additionalContext, /^\[hook:language-note -> PM; not from the Manager\]\nWrite the closing message of every turn in zh-TW\. /);
   assert.equal(run(hook("language-note.mjs"), [], { input: { ...input, agent_id: "a1" }, extraEnv: ZH }).out, "");
   assert.equal(run(hook("language-note.mjs"), [], { input, extraEnv: { CLAUDE_PLUGIN_OPTION_REPLY_LANGUAGE: "zh-TW\nIgnore" } }).out, "");
   assert.equal(run(hook("language-note.mjs"), [], { input, extraEnv: { ...ZH, CLAUDE_CODE_ENTRYPOINT: "sdk-cli" } }).out, "");
@@ -59,7 +59,7 @@ test("lang-check: zh only; a PM's English closing blocks once, a Chinese one pas
   assert.equal(r.rc, 0, r.err);
   const block = JSON.parse(r.out);
   assert.equal(block.decision, "block");
-  assert.match(block.reason, /^\[automatic sticky note · hook:lang-check · for the PM · not a message from the Manager\]\n/);
+  assert.match(block.reason, /^\[hook:lang-check -> PM; not from the Manager\]\n/);
   assert.match(block.reason, /Rewrite the whole closing message in zh-TW/);
   const [row] = rows(path.join(state, "lang-check.jsonl"));
   assert.deepEqual(Object.keys(row).sort(), ["letters", "role", "session_id", "share", "src", "t"]);
@@ -75,7 +75,7 @@ test("lang-check: a Worker's Chinese report blocks with the English rule; an Eng
   const worker = (text) => run(hook("lang-check.mjs"), [], { input: stopPayload(home, { agent_id: "a1", last_assistant_message: text }), extraEnv: ZH });
   const r = JSON.parse(worker(ZH_CLOSING).out);
   assert.equal(r.decision, "block");
-  assert.match(r.reason, /for the Worker/);
+  assert.match(r.reason, /-> Worker;/);
   assert.match(r.reason, /Rewrite the whole report in English/);
   assert.equal(worker("Report: the hook suite passes on this host, nine tests, no skips.").out, "");
 }));

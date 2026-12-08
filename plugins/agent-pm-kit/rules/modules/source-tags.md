@@ -14,6 +14,5 @@ Every section heading in a reply, brief or worker report ends with a tag naming 
 | `infer` | reasoned from tagged facts, not observed |
 | `est` | estimate |
 
-- The tags carry the evidence rule of Communication: a decision, a "done" claim or a reported number rests on `doc`/`code`/`run`/`web`/`user`; where it rests on `recall`/`history`/`infer`, the tag says so.
-- Gated/measured = `run`, argued = `infer`. Project docs keep their own conventions (`agent-pm-kit:project-docs` skill).
+- Project docs keep their own conventions (`agent-pm-kit:project-docs` skill).
 - Proposal items carry a second, plan-status tag: `plan` (already in the agreed plan -- cite the section), `new`, `replan` (changes the plan -- name the decision it overrides), e.g. `- add X [new][infer]`.

@@ -217,7 +217,7 @@ process.stdout.write(JSON.stringify({ prompt, asked: asked.slice(0, n), later, a
   const r = run(script);
   assert.equal(r.rc, 0, r.err);
   const o = JSON.parse(r.out);
-  assert.match(o.prompt, /^\[automatic sticky note · hook:pace · for the PM · not a message from the Manager\]\npace: action needed\n- ctx 45K, band: under 50 % \(fixture rule\)/);
+  assert.match(o.prompt, /^\[hook:pace -> PM; not from the Manager\]\npace: action needed\n- ctx 45K, band: under 50 % \(fixture rule\)/);
   assert.deepEqual(o.asked.sort(), ["context_usage.py", "quota_status.py"]);
   assert.equal(typeof o.t, "number");
   assert.deepEqual([o.later, o.askedLater, o.same], ["", [], true]);
@@ -242,7 +242,7 @@ test("pace hook: with an account in the log, the direct run measures without a s
   const log = path.join(state, "hook-errors.log"); // a tool timeout on a loaded host is a logged state of its own (test below), not a swallowed error
   const errors = fs.existsSync(log) ? fs.readFileSync(log, "utf8").split("\n").filter((l) => l.trim() && !/timed out after \d+ ms/.test(l)) : [];
   assert.deepEqual(errors, []);
-  if (r.out) assert.match(JSON.parse(r.out).hookSpecificOutput.additionalContext, /\[automatic sticky note · hook:pace · for the PM/);
+  if (r.out) assert.match(JSON.parse(r.out).hookSpecificOutput.additionalContext, /\[hook:pace -> PM/);
 }));
 
 // A context_usage timeout (run -> null) is a state of its own: logged like any hook failure, ctx + band stay as the last measure had them, so no "gave no parent line" band and no CHANGE line.
@@ -339,7 +339,7 @@ test("pace, worker: a native pm-kit agent measures its own transcript (--agent) 
     { p: { ...input, agent_id: "a2", agent_type: "agent-pm-kit:researcher" }, reply: reply(500_000) },
     { p: { ...input, agent_id: "a4" }, reply: "" }, // no own transcript: context_usage fails -> "" -> silent, measured time kept
   ]);
-  assert.match(cap.text, /^\[automatic sticky note · hook:pace · for the Worker · not a message from the Manager\]\nContext 210K reached your 200K impl soft cap \(claude-haiku-5-5\)\. .*; id a1\)/);
+  assert.match(cap.text, /^\[hook:pace -> Worker; not from the Manager\]\nContext 210K reached your 200K impl soft cap \(claude-haiku-5-5\)\. .*; id a1\)/);
   assert.deepEqual(cap.args, ["context_usage.py", "--json", "--cwd", home, "--transcript", t, "--agent", "a1"]);
   assert.equal(said(state, SID, "a1").said, 2);
   for (const s of [inside, explore, researcher]) assert.deepEqual(s, { text: "", args: null });

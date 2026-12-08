@@ -28,14 +28,15 @@ const inHome = (home, fn) => {
 };
 
 test("session-note PM: no line while every value is default and no account is logged in; then non-default values and policies", () => withHome(({ home, run, write }) => {
-  const note = () => ctxOf(run(hook("session-note.mjs"), [], { input: startPayload(home) }));
-  assert.equal(note().split("\n").length, 2); // header + the load-first note
+  const start = () => run(hook("session-note.mjs"), [], { input: startPayload(home) });
+  assert.equal(start().out, ""); // the PM has no note line of its own
+  const note = () => ctxOf(start());
   write(`.agent-pm-kit/${SKILL}/config.json`, { "mode.savings_ratio": 1.5, "mode.sprint_ratio": "x", "no.such": 1 });
   write(".claude-work/.claude.json", { oauthAccount: { accountUuid: "uuid-work" } });
   write(".claude.json", { oauthAccount: { accountUuid: "uuid-default" } });
   fs.mkdirSync(path.join(home, ".claude"));
   write(".agent-pm-kit/accounts.json", { accounts: { [key("uuid-work")]: { policy: "burn", plan: "max5x", t3_provider: "p1" } } });
-  const line = note().split("\n")[2];
+  const line = note().split("\n")[1];
   assert.equal(line, `config (non-default): ${SKILL} mode.savings_ratio=1.5 (default ${D["mode.savings_ratio"].value}). ` +
     `account policies: default (${key("uuid-default")}) pace; work (${key("uuid-work")}) burn plan max5x provider p1. Change with tools/config.py set|accounts.`);
 }));

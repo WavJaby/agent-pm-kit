@@ -14,7 +14,7 @@ const THREAD = "thread:delegated-task:command%3Amcp%3Aabc"; // T3 ids are URL-en
 const IDLE = 3600 - 240 - 300; // TTL - poll - margin
 const now = () => Math.floor(Date.now() / 1000);
 // Header text written out, not imported from sticky.mjs: a changed header must fail here.
-const WAKE = /^\[automatic sticky note · hook:keepalive · for the PM · not a message from the Manager\] \[keepalive\] automated idle wake \((\d+) s since the last turn end\)\. Check running workers\/jobs; re-arm or disarm\.$/;
+const WAKE = /^\[hook:keepalive -> PM; not from the Manager\] \[keepalive\] automated idle wake \((\d+) s since the last turn end\)\. Check running workers\/jobs; re-arm or disarm\.$/;
 
 function withHome(fn) {
   // native: expands 8.3 names (RUNNER~1) like the PATH lookup result does; plain realpathSync keeps them
