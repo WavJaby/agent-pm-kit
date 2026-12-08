@@ -14,7 +14,7 @@ const HOOK = path.join(PLUGIN, "skills", "project-docs", "hooks", "notes-stop.mj
 const BEGIN = "<!-- index:begin -->", END = "<!-- index:end -->";
 
 test("notes-stop: a stale index block is never rewritten; once seeded, a new one blocks as drift `generated-stale`", () => {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "notes-stop-")));
+  const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "notes-stop-")));
   try {
     const w = (rel, text) => { fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true }); fs.writeFileSync(path.join(root, rel), text); };
     const stop = () => spawnSync(process.execPath, [HOOK], { input: JSON.stringify({ cwd: root, session_id: "s", hook_event_name: "Stop", agent_id: "w1" }), encoding: "utf8", timeout: loadedMs(5) }); // quiet: the whole test, two stops, 4.6 s

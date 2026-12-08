@@ -23,7 +23,8 @@ export const stopPayload = (home, extra = {}) => ({ session_id: SID, transcript_
 const AMBIENT = ["CLAUDE_CONFIG_DIR", "T3CODE_THREAD_ID", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_PLUGIN_OPTION_REPLY_LANGUAGE"];
 
 export function withHome(fn) {
-  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "hooks-")));
+  // .native: expands 8.3 names (TEMP = C:\Users\RUNNER~1 on CI) as projectRoot does; plain realpathSync keeps them -> paths compare unequal
+  const home = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "hooks-")));
   const env = { ...process.env, HOME: home, USERPROFILE: home };
   for (const k of AMBIENT) delete env[k];
   const state = path.join(home, "." + NAME);

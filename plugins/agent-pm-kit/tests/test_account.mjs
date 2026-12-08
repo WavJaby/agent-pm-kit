@@ -13,7 +13,7 @@ const KEY = "7bc0261905eb"; // sha256("uuid-default")[:12], from an independent 
 const login = { oauthAccount: { accountUuid: "uuid-default" } };
 
 function withHome(fn) {
-  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "acct-")));
+  const home = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "acct-")));
   const write = (rel, obj) => {
     fs.mkdirSync(path.dirname(path.join(home, rel)), { recursive: true });
     fs.writeFileSync(path.join(home, rel), typeof obj === "string" ? obj : JSON.stringify(obj));

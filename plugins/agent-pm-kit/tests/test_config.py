@@ -332,6 +332,32 @@ class Cli(unittest.TestCase):
             _paths.LOCK_WAIT_S = wait
         self.assertTrue(os.path.exists(lock))  # a waiter never removes a live lock
 
+    @unittest.skipUnless(os.name == "nt", "only Windows refuses to create over a delete-pending file")
+    def test_lock_delete_pending_is_held_then_a_real_denial_raises(self):
+        path = os.path.join(self.home, "accounts.json")
+        real_open, calls = _paths.os.open, []
+
+        def pending(times):  # os.open raising what the CI runner raised for a lock another process was removing
+            def fake(*a):
+                calls.append(a[0])
+                if len(calls) <= times:
+                    raise PermissionError(13, "Permission denied", a[0])
+                return real_open(*a)
+            return fake
+
+        _paths.os.open = pending(3)
+        try:
+            with _paths.locked(path):
+                self.assertEqual(len(calls), 4)
+            calls.clear()
+            _paths.os.open = pending(10**9)
+            with self.assertRaises(PermissionError):
+                with _paths.locked(path, wait=0.2):
+                    pass
+        finally:
+            _paths.os.open = real_open
+        self.assertFalse(os.path.exists(path + ".lock"))
+
     @unittest.skipUnless(os.name == "nt", "only Windows refuses to replace an open file")
     def test_write_json_waits_out_a_reader_then_gives_up_loudly(self):
         path = os.path.join(self.home, "r.json")

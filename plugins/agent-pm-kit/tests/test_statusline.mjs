@@ -25,7 +25,7 @@ const gitOf = (c) => () => (c.cwd_kind === "repo" ? { branch: c.branch, dirty: c
 const readJsonOrNull = (f) => (fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, "utf8")) : null);
 
 function withHome(fn) {
-  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "statusline-home-")));
+  const home = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "statusline-home-")));
   try {
     return fn(home);
   } finally {

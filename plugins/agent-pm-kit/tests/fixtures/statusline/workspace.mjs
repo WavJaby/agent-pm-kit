@@ -18,7 +18,7 @@ const escapeJson = (s) => JSON.stringify(s).slice(1, -1);
 
 /** Temp workspace for one case; cleanup() removes it. */
 export function makeWorkspace(c) {
-  const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "statusline-")));
+  const base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "statusline-")));
   const cwd = path.join(base, c.leaf);
   if (c.cwd_kind !== "absent") fs.mkdirSync(cwd);
   if (c.cwd_kind === "repo") {

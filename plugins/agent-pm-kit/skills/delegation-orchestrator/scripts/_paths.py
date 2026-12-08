@@ -94,6 +94,12 @@ def locked(path, *, lock=None, wait=LOCK_WAIT_S):
         try:
             os.close(os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, LOCK_MODE))
             break
+        except PermissionError:
+            # Windows: a lock another process just removed is delete-pending until its last handle closes; exclusive create then fails EACCES (os.open sets no winerror), not exists.
+            # Measured 2026-12-08: 4 of 8 processes x 300 takes failed. = held -> poll; past `wait` a real denial raises as itself.
+            if os.name != "nt" or time.monotonic() > end:
+                raise
+            time.sleep(LOCK_POLL_S)
         except FileExistsError:
             try:
                 if time.time() - os.path.getmtime(lock) > LOCK_STALE_S:

@@ -11,7 +11,7 @@ import * as paths from "../lib/paths.mjs";
 
 // Fixture tree in a fresh temp dir, removed after fn. p(...rel): absolute path; mk(rel): dir; touch(rel): empty file, parents made.
 function tree(fn) {
-  const d = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "roots-")));
+  const d = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "roots-")));
   const p = (...rel) => path.join(d, ...rel);
   const mk = (rel) => fs.mkdirSync(p(rel), { recursive: true });
   const touch = (rel) => { mk(path.dirname(rel)); fs.writeFileSync(p(rel), ""); };
