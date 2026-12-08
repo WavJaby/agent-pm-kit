@@ -1,9 +1,8 @@
 #!/usr/bin/env python
-"""Validate routing benchmark data: shipped file, local override, price coverage, staleness; fetches nothing.
+"""Validate routing benchmark data: shipped file, the local download, price coverage, staleness; fetches nothing.
 
-Shipped rows are Arena and Epoch only (CC BY 4.0, attribution in the file); the check rejects Artificial Analysis, Vals and Terminal-Bench sources in the shipped file (routing-plan.md D3).
-Warns per source fetched more than 60 d ago (bench_lib.stale); refreshing the data is the fetchers' job (Arena, Epoch: routing-plan R6, not built).
-
+The shipped file holds declarations, kind_proxy and anchor, no rows (routing-plan.md D3: no Artificial Analysis / Vals / Terminal-Bench source). The download (setup step 7: bench_fetch.py refresh) is <state>/routing/benchmarks.local.json; price coverage is checked only with a download.
+Warns per source fetched more than 60 d ago (bench_lib.stale).
 Reads: plugins/agent-pm-kit/skills/delegation-orchestrator/data/benchmarks.json, <state>/routing/benchmarks.local.json, delegation-orchestrator scripts quota_lib.py / quota_parse.py / quota_parse_codex.py (price tables, read as AST)
 Default: read-only
 """
@@ -33,36 +32,33 @@ def price_models(scripts=SCRIPTS):
 
 
 def run_check(path, state, today):
-    """-> (errors, warnings, summary) for the shipped file, the local override when present, and price-model coverage of the merged view."""
+    """-> (errors, warnings, summary): the shipped file; with a download, the download against it and price-model coverage of the merged view."""
     try:
         base = bl.read_doc(path)
     except (OSError, ValueError) as e:
         return [f"{path}: {e}"], [], {}
     errs = bl.problems(base, shipped=True)
+    summary = {"sources": len(base.get("sources", [])), "unscored": len(base.get("unscored", {})), "local": None}
     lp = bl.local_path(state)
-    local = None
-    if os.path.exists(lp):
-        try:
-            local = bl.read_doc(lp)
-            errs += [f"local {lp}: {e}" for e in bl.problems(local, shipped=False)]
-        except (OSError, ValueError) as e:
-            errs.append(f"local {lp}: {e}")
-    summary = {"sources": len(base.get("sources", [])), "rows": len(base.get("rows", [])), "unscored": len(base.get("unscored", {})), "local": None}
+    if errs or not os.path.exists(lp):
+        return errs, [], summary
+    try:
+        local = bl.read_doc(lp)
+    except (OSError, ValueError) as e:
+        return [f"local {lp}: {e}"], [], summary
+    errs = [f"local {lp}: {e}" for e in bl.local_problems(local, base)]
     if errs:
         return errs, [], summary
-    doc = bl.merge(base, local) if local is not None else base
-    errs = bl.problems(doc, shipped=False)  # merged view: duplicates and references across both files
+    doc = bl.merge(base, local)
     models, families = price_models()
-    errs += bl.coverage(doc, models, families)
-    if local is not None:
-        summary["local"] = len(local["rows"])
-    return errs, bl.stale(doc, today), summary
+    summary["local"] = len(local["rows"])
+    return bl.coverage(doc, models, families), bl.stale(doc, today), summary
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="Validate the routing benchmark data: shipped file, local override, price-model coverage.")
+    ap = argparse.ArgumentParser(description="Validate the routing benchmark data: shipped file, local download, price-model coverage.")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    c = sub.add_parser("check", help="schema, licence, D3 exclusion, weights, coverage, staleness (read-only)")
+    c = sub.add_parser("check", help="schema, licence, D3 exclusion, download vs shipped, coverage (with a download), staleness (read-only)")
     c.add_argument("--file", default=bl.SHIPPED, help="shipped file (default: the plugin's data/benchmarks.json)")
     c.add_argument("--state", default=None, help="state root holding routing/benchmarks.local.json (default ~/.agent-pm-kit)")
     c.add_argument("--today", default=None, help="YYYY-MM-DD for the staleness warning (default: today)")
@@ -76,8 +72,10 @@ def main(argv=None):
     if errs:
         print(f"verdict: FAIL ({len(errs)} problem(s))")
         return 1
-    local = f"merged, {s['local']} rows" if s["local"] is not None else "absent"
-    print(f"verdict: PASS (shipped {s['sources']} sources, {s['rows']} rows, {s['unscored']} unscored; local override {local})")
+    if s["local"] is None:
+        print("note: no download: no benchmark rows; rank runs on own outcomes + seeds (setup step 7 downloads them)")
+    local = "absent" if s["local"] is None else f"merged, {s['local']} rows"
+    print(f"verdict: PASS (shipped {s['sources']} sources, {s['unscored']} unscored; local download {local})")
     return 0
 
 

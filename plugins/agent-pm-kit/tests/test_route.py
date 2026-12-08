@@ -90,18 +90,24 @@ class Prior(unittest.TestCase):
         b = bench(("tb", 1.0, [("claude-opus-5-5", "max", "any", 60.0), ("claude-haiku-5-5", "max", "any", 40.0)]))
         self.assertEqual(rm.prior(b, "bounded", ("opus", "max", "codex"))[1:], (10, "tb"))
 
-    def test_no_prior_kinds_of_shipped_file(self):
-        # shipped file: coding kinds have no proxy (Terminal-Bench is local-only); design / plan / research do
-        v = rm.bench_view(bl.read_doc(bl.SHIPPED))
-        self.assertEqual({k for k in bl.KINDS if rm.no_prior(v, k)}, {"mechanical", "bounded", "unknown", "test", "review"})
-        self.assertEqual(rm.prior(v, "bounded", ("opus", "high", "claude-code")), (0.0, 0, "none"))
+    def test_no_download_no_prior_on_any_kind(self):
+        # no download: the shipped file has no rows, so no kind's board source holds data: rank runs on own outcomes + seeds
+        with tempfile.TemporaryDirectory() as d:
+            v = rm.bench_view(bl.load(state=d)[0])
+        self.assertEqual({k for k in bl.KINDS if rm.no_prior(v, k)}, set(bl.KINDS))
+        self.assertEqual(rm.prior(v, "design", ("opus", "high", "claude-code")), (0.0, 0, "none"))
 
-    def test_shipped_design_prior_on_one_scale(self):
-        # arena-agent-steering linear: opus mean (0.1427 + 0.1788) / 2 = 0.16075, haiku 0.0097 -> unit 0.94 / 0.15105, midpoint 0.085225;
-        # opus high = 0.94 x (0.1427 - 0.085225) / 0.15105 = 0.357637...; anchors give +-0.47 on every linear source
-        v = rm.bench_view(bl.read_doc(bl.SHIPPED))
+    def test_download_design_prior_on_one_scale(self):
+        # steering anchors (fixture download): opus high 0.1427, haiku high 0.0097 -> opus sits at +logit_gap / 2 = +0.47 (anchor midpoint 0)
+        rows = [{"model": m, "effort": "high", "harness": "any", "source": "arena-agent-steering", "source_name": "fixture", "score": s, "ci": None, "licence": "CC-BY-4.0"}
+                for m, s in (("claude-opus-5-5", 0.1427), ("claude-haiku-5-5", 0.0097))]
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.dirname(bl.local_path(d)))
+            with open(bl.local_path(d), "w", encoding="utf-8") as f:
+                json.dump({"v": 1, "sources": [dict(s, fetched="2026-12-02", source_date="2026-11-22") for s in bl.read_doc(bl.SHIPPED)["sources"]], "rows": rows}, f)
+            v = rm.bench_view(bl.load(state=d)[0])
         z, n0, src = rm.prior(v, "design", ("opus", "high", "claude-code"))
-        self.assertAlmostEqual(z, 0.94 * (0.1427 - 0.085225) / 0.15105, places=9)
+        self.assertAlmostEqual(z, 0.47, places=12)
         self.assertEqual((n0, src), (3, "arena-agent-steering"))
         self.assertAlmostEqual(rm.prior(v, "design", ("haiku", "high", "claude-code"))[0], -0.47, places=9)
 
@@ -382,9 +388,9 @@ class Cli(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr)
             rep = json.loads(r.stdout)
             # seeds only, effective n = route.seed_weight_n 10; 2 singles + 2 chains, only haiku max scored (bounded seed) -> 1 listed, 3 counted; no shipped prior.
-            # bench_stale not asserted: the shipped sources age past STALE_DAYS on their own.
+            # bench_stale not asserted: no download in the temp state, so no source is dated; bench_file False = no download.
             self.assertEqual((rep["outcomes"], rep["outcomes_eff"], [e["chain"] for e in rep["chains"]], rep["unscored"], rep["bench_file"], rep["no_prior"], rep["substitute"]),
-                             (222, 10.0, [[self.C2]], 3, True, True, None))
+                             (222, 10.0, [[self.C2]], 3, False, True, None))
             self.assertFalse(os.path.exists(rl.log_path(d)))  # rank writes nothing
             r = self.run_cli(d, "pick", "bounded", "--task", "cli-t", "--cand", self.C1, "--cand", self.C2)  # retired (same args the old pick answered 0 to): no dispatch row written here
             self.assertEqual(r.returncode, 2)
@@ -461,10 +467,10 @@ class Cli(unittest.TestCase):
         # local file re-dates the shipped sources: one fetched 2020-01-01, the others today. Old code warned on the newest date only -> no warning.
         with tempfile.TemporaryDirectory() as d:
             today = datetime.date.today().isoformat()
-            srcs = [dict(x, fetched="2020-01-01" if i == 0 else today) for i, x in enumerate(bl.read_doc(bl.SHIPPED)["sources"])]
+            srcs = [dict(x, fetched="2020-01-01" if i == 0 else today, source_date=today) for i, x in enumerate(bl.read_doc(bl.SHIPPED)["sources"])]
             os.makedirs(os.path.dirname(bl.local_path(d)))
             with open(bl.local_path(d), "w", encoding="utf-8") as f:
-                json.dump({"v": 1, "sources": srcs, "rows": [], "kind_proxy": {}, "unscored": {}}, f)
+                json.dump({"v": 1, "sources": srcs, "rows": []}, f)
             r = self.run_cli(d, "rank", "bounded", "--cand", self.C1, "--cand", self.C2)
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertEqual([ln.split(",")[0] for ln in r.stdout.splitlines() if ln.startswith("benchmarks ")],

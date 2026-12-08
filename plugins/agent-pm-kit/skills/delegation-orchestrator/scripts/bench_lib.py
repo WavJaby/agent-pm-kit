@@ -1,15 +1,14 @@
-"""Routing benchmark priors: shipped data/benchmarks.json, optionally layered with the local override <state>/routing/benchmarks.local.json.
-
-Shape (routing-plan.md §3.5): sources[] one per board (licence, attribution, fetched, source_date, unit, ci_level, scaffold, scale);
-rows[] {model, effort, harness, source, source_name, score, ci [lo, hi] | null, licence}; kind_proxy {kind: quality, sources [{id, weight}], fallback [{id, weight}]};
-unscored {model: reason}; anchor {high, low, logit_gap, basis}. Weights sum to 1 per non-empty list; quality none = no sources (priors from own data only).
+"""Routing benchmark priors: shipped data/benchmarks.json (declarations, kind_proxy, anchor; no rows) plus the local download <state>/routing/benchmarks.local.json (fetch dates, rows, cost prior; bench_fetch.py).
+Shape (routing-plan.md §3.5): sources[] one per board (licence, attribution, fetched, source_date, unit, ci_level, scaffold, scale); rows[] {model, effort, harness, source, source_name, score, ci [lo, hi] | null, licence}; kind_proxy {kind: quality, sources [{id, weight}], fallback [{id, weight}]};
+unscored {model: reason}; anchor {high, low, logit_gap, basis}; cost (download only) {licence, attribution, fetched, source_date, basis, anchor {model, pct5h}, table [{model, effort, cost_p50_usd, pct5h}]}. Weights sum to 1 per non-empty list; quality none = no sources (priors from own data only).
 One logit scale for every source (logit_table): zero = midpoint of the two anchor models, unit = anchor.logit_gap between them; a model's score in a source = mean of its rows there.
   scale percent: logit(score / 100), zero = anchor midpoint when the source scores both anchors, else the mean over its cells (no unit change: already a logit).
   scale linear:  logit_gap x (score - midpoint) / (high - low); needs both anchors, high > low (Arena IPS, ECI: no probability scale of their own).
   scale map:     least squares of the onto source's logits on this source's scores over their common models (>= MAP_MIN), applied to every row (a board without one anchor).
   Sources on one scale -> a kind's fallback values are comparable with its board values; route_model uses the fallback only for a model no board source scores.
-Shipped: CC-BY-4.0 rows only, no Artificial Analysis / Vals / Terminal-Bench source (D3). Local: any licence string; Terminal-Bench rows live there, never committed.
-Library: no CLI. The maintainer check is tools/bench_refresh.py.
+Shipped: no rows, fetched and source_date null, CC-BY-4.0 declarations only, no Artificial Analysis / Vals / Terminal-Bench source (D3). The mapping (kind_proxy, unscored, anchor) is shipped only.
+Download: the shipped sources' declarations (drift-refused), their fetch dates, rows and cost; no other source (D3). Written by bench_fetch.py only.
+Library: no CLI. Download: bench_fetch.py refresh. Maintainer check: tools/bench_refresh.py check.
 """
 import datetime, json, math, os, re
 import _paths
@@ -26,11 +25,15 @@ FORBIDDEN = re.compile(r"artificial|vals\.ai|\bvals\b|terminal-?bench|tbench", r
 P_CLIP = 0.01  # a percent score of 0 or 100 -> finite logit
 MAP_MIN = 3  # common models a map scale needs: two always fit exactly
 SCALES = ("percent", "linear", "map")
-TOP = ("v", "sources", "kind_proxy", "unscored", "rows", "anchor")
+TOP = ("v", "sources", "kind_proxy", "unscored", "rows", "anchor", "cost")  # cost: download only
+LOCAL = ("v", "sources", "rows", "cost")  # the download's keys: the mapping is shipped only
 SOURCE = ("id", "url", "subset", "licence", "attribution", "fetched", "source_date", "unit", "ci_level", "scaffold", "scale")
+DATES = ("fetched", "source_date")  # the download's facts; every other source field is a shipped declaration
 ANCHOR = ("high", "low", "logit_gap", "basis")
 ROW = ("model", "effort", "harness", "source", "source_name", "score", "ci", "licence")
 PROXY = ("quality", "sources", "fallback")
+COST = ("licence", "attribution", "fetched", "source_date", "basis", "anchor", "table")
+COST_ROW = ("model", "effort", "cost_p50_usd", "pct5h")
 
 
 def local_path(state=None):
@@ -67,8 +70,13 @@ def _keys(obj, allowed, where):
     return [f"{where}: unknown key {k!r}" for k in sorted(set(obj) - set(allowed))] + [f"{where}: missing {k!r}" for k in allowed if k not in obj]
 
 
+def _decl(s):
+    """-> a source's declaration: every field but the download dates."""
+    return {k: v for k, v in s.items() if k not in DATES}
+
+
 def problems(doc, shipped):
-    """-> error strings for one file (schema, licence, D3 exclusion, weights, refs); [] = valid. shipped=True also needs every kind."""
+    """-> error strings for one file (schema, licence, D3 exclusion, weights, refs); [] = valid. shipped=True: no rows, null dates, every kind, no cost."""
     if not isinstance(doc, dict):
         return ["not a JSON object"]
     errs = [f"unknown top-level key {k!r}" for k in sorted(set(doc) - set(TOP))]
@@ -107,8 +115,10 @@ def problems(doc, shipped):
         for k in ("url", "subset", "licence", "attribution", "unit", "scaffold"):
             if not (isinstance(s.get(k), str) and s.get(k)):
                 errs.append(f"{w}: {k} empty")
-        for k in ("fetched", "source_date"):
-            if not _date(s.get(k)):
+        for k in DATES:
+            if shipped and s.get(k) is not None:
+                errs.append(f"{w}: {k} must be null in the shipped file (the download sets it)")
+            elif not shipped and not _date(s.get(k)):
                 errs.append(f"{w}: {k} not YYYY-MM-DD: {s.get(k)!r}")
         sc = s.get("scale")
         if not (isinstance(sc, dict) and sc.get("type") in SCALES and set(sc) == ({"type", "onto"} if sc.get("type") == "map" else {"type"})):
@@ -120,6 +130,8 @@ def problems(doc, shipped):
                 errs.append(f"{w}: licence {s.get('licence')!r} not shippable")
             if FORBIDDEN.search(" ".join(str(s.get(k, "")) for k in ("id", "url", "subset", "attribution"))):
                 errs.append(f"{w}: forbidden source (AA / Vals / Terminal-Bench are never shipped)")
+    if shipped and rows:
+        errs.append("rows: none shipped (setup step 7 downloads them to <state>/routing/benchmarks.local.json)")
     seen = set()
     for i, r in enumerate(rows):
         w = f"rows[{i}]"
@@ -192,42 +204,93 @@ def problems(doc, shipped):
             errs.append(f"unscored.{m}: reason empty")
         if any(isinstance(r, dict) and r.get("model") == m for r in rows):
             errs.append(f"unscored.{m}: model also has rows")
+    if "cost" in doc:
+        errs += ["cost: not shipped (the download writes it)"] if shipped else _cost_problems(doc["cost"])
     return errs
 
 
+def _cost_problems(c):
+    """-> errors of the download's cost block: Arena agent cost_per_task_p50 per (model, effort); pct5h = cost / Opus cost at that effort x anchor pct5h (bench_fetch.cost_table)."""
+    if not isinstance(c, dict):
+        return ["cost: not an object"]
+    errs = _keys(c, COST, "cost")
+    for k in ("licence", "attribution", "basis"):
+        if not (isinstance(c.get(k), str) and c.get(k)):
+            errs.append(f"cost: {k} empty")
+    for k in ("fetched", "source_date"):
+        if not _date(c.get(k)):
+            errs.append(f"cost: {k} not YYYY-MM-DD: {c.get(k)!r}")
+    an = c.get("anchor")
+    if not (isinstance(an, dict) and set(an) == {"model", "pct5h"} and isinstance(an.get("model"), str) and _num(an.get("pct5h")) and an["pct5h"] > 0):
+        errs.append("cost: anchor needs model and pct5h > 0")
+    if not isinstance(c.get("table"), list):
+        return errs + ["cost: table not a list"]
+    seen = set()
+    for i, r in enumerate(c["table"]):
+        w = f"cost.table[{i}]"
+        if not isinstance(r, dict):
+            errs.append(f"{w}: not an object")
+            continue
+        errs += _keys(r, COST_ROW, w)
+        if not (isinstance(r.get("model"), str) and r.get("model")):
+            errs.append(f"{w}: model empty")
+        if r.get("effort") not in EFFORTS:
+            errs.append(f"{w}: effort {r.get('effort')!r} not in {EFFORTS}")
+        for k in ("cost_p50_usd", "pct5h"):
+            if not (_num(r.get(k)) and r[k] > 0):
+                errs.append(f"{w}: {k} must be a number > 0")
+        key = (r.get("model"), r.get("effort"))
+        if key in seen:
+            errs.append(f"{w}: duplicate {key}")
+        seen.add(key)
+    return errs
+
+
+def local_problems(local, base):
+    """-> errors of the download against the shipped file: keys v / sources / rows / cost only; every source a shipped one with its declaration unchanged (drift refused); merged view valid (a partial download fails: its missing source keeps null dates)."""
+    errs = [f"unknown top-level key {k!r}" for k in sorted(set(local) - set(LOCAL))] + [f"missing {k!r}" for k in ("v", "sources", "rows") if k not in local]
+    if local.get("v") != 1:
+        errs.append("v must be 1")
+    srcs, rows = local.get("sources"), local.get("rows")
+    if not (isinstance(srcs, list) and isinstance(rows, list)):
+        return errs + ["sources and rows must be lists"]
+    decl = {s["id"]: _decl(s) for s in base["sources"]}
+    for i, s in enumerate(srcs):
+        if not (isinstance(s, dict) and s.get("id") in decl):
+            errs.append(f"sources[{i}]: not declared in data/benchmarks.json (the download holds shipped sources only)")
+        elif _decl(s) != decl[s["id"]]:
+            errs.append(f"sources[{i}] {s['id']}: declaration differs from data/benchmarks.json (refresh)")
+    if errs:
+        return errs
+    return problems(merge(base, local), shipped=False)
+
+
 def merge(base, local):
-    """-> base with local layered on: sources by id (local wins), rows appended, kind_proxy and unscored per key (local wins), anchor whole (local wins). Inputs unchanged."""
-    out = {"v": 1, "sources": [dict(s) for s in base["sources"]], "kind_proxy": dict(base["kind_proxy"]),
-           "unscored": dict(base["unscored"]), "rows": list(base["rows"]), "anchor": dict(local.get("anchor") or base["anchor"])}
+    """-> base with the download layered on: its source dates (by id), its rows and its cost; kind_proxy, unscored and anchor stay the shipped file's. Inputs unchanged; local checked by local_problems first."""
+    out = {"v": 1, "sources": [dict(s) for s in base["sources"]], "kind_proxy": dict(base["kind_proxy"]), "unscored": dict(base["unscored"]),
+           "rows": list(base["rows"]) + list(local["rows"]), "anchor": dict(base["anchor"])}
     pos = {s["id"]: i for i, s in enumerate(out["sources"])}
     for s in local["sources"]:
-        if s["id"] in pos:
-            out["sources"][pos[s["id"]]] = dict(s)
-        else:
-            out["sources"].append(dict(s))
-    out["kind_proxy"].update(local["kind_proxy"])
-    out["unscored"].update(local["unscored"])
-    out["rows"] += local["rows"]
+        out["sources"][pos[s["id"]]] = dict(s)
+    if "cost" in local:
+        out["cost"] = dict(local["cost"])
     return out
 
 
 def load(state=None, path=SHIPPED):
-    """-> (merged doc, local path or None). Raises ValueError listing every problem in either file."""
+    """-> (doc, local path or None): the shipped file alone, or merged with the download. Raises ValueError listing every problem."""
     base = read_doc(path)
     errs = problems(base, shipped=True)
+    if errs:
+        raise ValueError("; ".join(errs))
     lp = local_path(state)
-    local = read_doc(lp) if os.path.exists(lp) else None
-    if local is not None:
-        errs += [f"local: {e}" for e in problems(local, shipped=False)]
-    if errs:
-        raise ValueError("; ".join(errs))
-    if local is None:
+    if not os.path.exists(lp):
         return base, None
-    merged = merge(base, local)
-    errs = problems(merged, shipped=False)
+    local = read_doc(lp)
+    errs = [f"local: {e}" for e in local_problems(local, base)]
     if errs:
         raise ValueError("; ".join(errs))
-    return merged, lp
+    return merge(base, local), lp
 
 
 def _model_means(doc, sid):
@@ -289,7 +352,7 @@ def logit_table(doc, sid):
 
 
 def coverage(doc, models, families):
-    """-> errors: every priced model id needs a row or an unscored entry; every PRICE family needs a model id carrying it as a hyphen/dot token."""
+    """-> errors: every priced model id needs a row or an unscored entry; every PRICE family needs a model id carrying it as a hyphen/dot token. Checked only with a download (no rows, nothing to cover)."""
     have = {r["model"] for r in doc["rows"]} | set(doc["unscored"])
     errs = [f"no row or unscored entry for priced model {m}" for m in sorted(models - have)]
     tokens = {t for m in have for t in re.split(r"[-.]", m)}
@@ -298,9 +361,11 @@ def coverage(doc, models, families):
 
 
 def stale(doc, today):
-    """-> warnings for sources fetched more than STALE_DAYS before today."""
+    """-> warnings for sources fetched more than STALE_DAYS before today; shipped declarations (no download) carry no date, so not checked."""
     out = []
     for s in doc["sources"]:
+        if not s["fetched"]:
+            continue
         age = (today - datetime.date.fromisoformat(s["fetched"])).days
         if age > STALE_DAYS:
             out.append(f"source {s['id']}: fetched {s['fetched']}, {age} d ago (> {STALE_DAYS} d): refresh")

@@ -85,14 +85,15 @@ def bench_view(doc):
     """bench_lib.load doc (None = no file) -> {kind_proxy, tabs {source: {(model_key, effort, harness): logit}}}: every source on bench_lib's one logit scale.
     Two ids of one family (model_key) -> their mean."""
     if doc is None:
-        return {"kind_proxy": {}, "tabs": {}}
+        return {"kind_proxy": {}, "tabs": {}, "cost": {}}
     tabs = {}
     for s in doc["sources"]:
         t = {}
         for (m, e, h), v in bl.logit_table(doc, s["id"]).items():
             t.setdefault((model_key(m), e, h), []).append(v)
         tabs[s["id"]] = {c: sum(v) / len(v) for c, v in t.items()}
-    return {"kind_proxy": doc["kind_proxy"], "tabs": tabs}
+    cost = {(r["model"], r["effort"]): r["pct5h"] for r in (doc.get("cost") or {}).get("table", [])}
+    return {"kind_proxy": doc["kind_proxy"], "tabs": tabs, "cost": cost}
 
 
 NO_BENCH = bench_view(None)
@@ -124,9 +125,9 @@ def _mix(view, entries, cell):
 
 
 def no_prior(view, kind):
-    """True when no benchmark source proxies the kind (quality none or no entry): P comes from own outcomes + seeds only."""
+    """True when no benchmark source proxies the kind, or its board sources hold no loaded rows (no download): P comes from own outcomes + seeds only."""
     kp = view["kind_proxy"].get(kind)
-    return not kp or not kp.get("sources")
+    return not kp or not any(view["tabs"].get(x["id"]) for x in kp.get("sources", []))
 
 
 def prior(view, kind, cell):
@@ -302,9 +303,11 @@ def chain_score(p_s, p_final, cost_s, lam_s, cost_t=None, lam_t=None, lam_pm=1.0
     return p_final - lam_s * cost_s - (1 - p_s) * lam_t * cost_t - lam_pm * c_pm * (2 - p_s)
 
 
-def cost_of(cell):
-    """-> (%5h per attempt, priced?): COST_PRIOR by family; unpriced = C_REF (a neutral median task), flagged."""
+def cost_of(cell, cost=None):
+    """-> (%5h per attempt, priced?): COST_PRIOR by family (measured) > the download's cost prior of (model id, effort) (cost = bench_view()['cost']) > unpriced = C_REF (a neutral median task), flagged."""
     c = COST_PRIOR.get(cell[0])
+    if c is None:
+        c = (cost or {}).get((cell[0], cell[1]))
     return (C_REF, False) if c is None else (c, True)
 
 
@@ -374,12 +377,12 @@ def rank(kind, cands, obs, bench, prices=None, sigma_u=SIGMA_TASK, providers=Non
     for s in cands:
         for t in [None] + [t for t in cands if cell_of(t) != cell_of(s)]:
             p_s, p_f = p_of(cell_of(s), None if t is None else cell_of(t))
-            cs, _ = cost_of(cell_of(s))
-            ct = None if t is None else cost_of(cell_of(t))[0]
+            cs, _ = cost_of(cell_of(s), bench["cost"])
+            ct = None if t is None else cost_of(cell_of(t), bench["cost"])[0]
             sc = chain_score(p_s, p_f, cs, lam(s), ct, None if t is None else lam(t), lam_pm)
             chain = [s] if t is None else [s, t]
             out.append({"chain": chain, "key": tuple(rl.cand_str(c) for c in chain), "S": sc, "mean": float(np.mean(sc)), "P": p_f, "P_s": p_s,
-                        "cost": cs + (0 if t is None else float(np.mean(1 - p_s)) * ct), "priced": all(cost_of(cell_of(c))[1] for c in chain),
+                        "cost": cs + (0 if t is None else float(np.mean(1 - p_s)) * ct), "priced": all(cost_of(cell_of(c), bench["cost"])[1] for c in chain),
                         "own_n": sum(own.get(cell_of(c), 0) for c in chain),
                         "scored": all(scored(m.pri[(cell_of(c), kind)][2], own.get(cell_of(c), 0)) for c in chain),
                         "n0": [m.pri[(cell_of(c), kind)][1] for c in chain], "src": [m.pri[(cell_of(c), kind)][2] for c in chain]})

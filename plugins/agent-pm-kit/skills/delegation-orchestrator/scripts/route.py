@@ -29,7 +29,7 @@ TRIAL (one line per kind, under BEST): a model on its lowest open rung of route.
   No line on a Savings, Stop or Hold5h budget, or for a model in route.trial.off. The manager approves each trial pin: tools/config.py set route.pin.KIND '<cell>' --for DUR.
 Config (tools/config.py): route.pin {kind: 'model effort[@harness]' | off} -> BEST = the top scored chain starting with that cell, else that cell alone; the data pick printed beside it;
   route.forbid {name: {model?, harness?, kind?} | off} -> gate; route.separate {family: burn | pace | off} -> separate(); route.seed_weight_n -> pseudo-count of the backfill seeds per cell; route.trial.* -> the TRIAL line.
-Data: route_model.SEEDS (backfill) + the log's closed attempts; benchmark prior via bench_lib.load (data/benchmarks.json + <state>/routing/benchmarks.local.json). A kind no source proxies prints 'no prior for kind X'.
+Data: route_model.SEEDS (backfill) + the log's closed attempts; benchmark prior via bench_lib.load (data/benchmarks.json + <state>/routing/benchmarks.local.json). No download (setup step 7): no benchmark rows, so no benchmark candidates and no prior; rank runs on own outcomes + seeds (--cand for other models). A kind no source proxies prints 'no prior for kind X'.
 
 Reads: <state>/routing/log.jsonl, <state>/usage-log.jsonl, accounts.json, the benchmark files, delegation-orchestrator config (route.*); audit also reads Claude transcripts (route_log)
 Writes: <state>/routing/log.jsonl (record)
@@ -243,7 +243,7 @@ def trial(kind, cands, modes, obs, own_obs, view, cfg, sigma_u):
     _, _, _, mod, st, c = min(picks, key=lambda p: p[:4])
     cell = rm.cell_of(c)
     mean, lo, hi, scored, src = p_of(cell, kind)
-    cost, priced = rm.cost_of(cell)
+    cost, priced = rm.cost_of(cell, view["cost"])
     return {"model": mod, "cell": rm.cell_str(cell), "budget": c["budget"], "mode": modes.get(c["budget"]), "cost": cost, "priced": priced,
             "state": st, "rung": rung_k + 1, "rungs": len(rungs), "counts": {x: own.get((mod, x), 0) for x in rungs[rung_k]}, "min_n": n_min,
             "P": [mean, lo, hi] if scored else None, "prior": src}
@@ -272,7 +272,7 @@ def run_rank(a):
     cands, prices, blocked = candidates(a, doc, obs, buds, pin)
     cands, apart = separate(cands, buds, cfg)
     if not cands:
-        raise ValueError("no candidates: pass --cand, or add benchmark rows / outcomes")
+        raise ValueError("no candidates: pass --cand, or add outcomes (benchmark rows come from the setup step 7 download)")
     fb = forbids(cfg)
     modes = {b["budget"]: b["mode"] for lst in buds.values() for b in lst}
     usable = [c for c in cands if rm.gate(c, a.kind, a.providers, fb, blocked) is None]
@@ -340,7 +340,7 @@ def report(a, run):
             "substitute": substitute(res), "trial": run["trial"], "pinned": res["pinned"], "gated": res["gated"],
             "budgets": {h: [{k: b[k] for k in ("budget", "mode", "policy", "price", "gate")} for b in lst] for h, lst in run["buds"].items()},
             "separated": [rl.cand_str(c) for c in run["apart"]],
-            "bench_file": doc is not None, "bench_stale": [] if doc is None else bench_lib.stale(doc, datetime.date.today()), "bad_rows": run["bad"]}
+            "bench_file": os.path.exists(bench_lib.local_path(a.state)), "bench_stale": bench_lib.stale(doc, datetime.date.today()), "bad_rows": run["bad"]}
 
 
 def substitute_line(s):
@@ -358,9 +358,9 @@ def print_report(rep, res):
         print(f"project {rep['project']}: {rep['project_outcomes']} own outcome(s) in {rep['kind']}"
               + ("; below route.project_min_n: the project term rests on few rows, the PM judges whether to follow BEST" if rep["project_thin"] else ""))
     if rep["no_prior"]:
-        print(f"no prior for kind {rep['kind']}: no benchmark source proxies it (a local Terminal-Bench file could); P from own outcomes + seeds only")
+        print(f"no prior for kind {rep['kind']}: no benchmark data for it (no proxy, or no download: setup step 7); P from own outcomes + seeds only")
     if not rep["bench_file"]:
-        print("no benchmark file: no prior (n0 0)")
+        print("no benchmark download (setup step 7): no prior (n0 0)")
     for w in rep["bench_stale"]:
         print("benchmarks " + w)
     print(f"{'#':>2}  {'chain':<58} {'P':>4} {'(80 %)':<11} {'E%5h':>5} {'score':>6}  own/n0   prior")

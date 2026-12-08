@@ -1,9 +1,9 @@
 {
   "v": 1,
   "sources": [
-    {"id": "arena-agent-steering", "url": "https://huggingface.co/datasets/lmarena-ai/leaderboard-dataset", "subset": "agent_steerability (latest)", "licence": "CC-BY-4.0", "attribution": "Arena (formerly LMArena), lmarena-ai/leaderboard-dataset, subset agent_steerability; CC BY 4.0", "fetched": "2026-12-02", "source_date": "2026-11-22", "unit": "IPS score (tau-hat), fraction, higher is better", "ci_level": "95", "scaffold": "none: human signals on agent steering; effort in model name", "scale": {"type": "linear"}},
-    {"id": "arena-search", "url": "https://huggingface.co/datasets/lmarena-ai/leaderboard-dataset", "subset": "search (latest)", "licence": "CC-BY-4.0", "attribution": "Arena (formerly LMArena), lmarena-ai/leaderboard-dataset, subset search; CC BY 4.0", "fetched": "2026-12-02", "source_date": "2026-11-19", "unit": "Bradley-Terry Arena score (Elo scale), higher is better", "ci_level": "unstated", "scaffold": "none: search-enabled models, pairwise human votes; effort in model name", "scale": {"type": "map", "onto": "epoch-eci"}},
-    {"id": "epoch-eci", "url": "https://epoch.ai/benchmarks", "subset": "epoch_capabilities_index/eci_scores.csv", "licence": "CC-BY-4.0", "attribution": "Epoch AI, 'Capabilities & benchmarking' (epoch.ai/benchmarks); CC BY 4.0", "fetched": "2026-12-02", "source_date": "2026-12-01", "unit": "ECI points, higher is better", "ci_level": "unstated", "scaffold": "API-default settings, no effort", "scale": {"type": "linear"}}
+    {"id": "arena-agent-steering", "url": "https://huggingface.co/datasets/lmarena-ai/leaderboard-dataset", "subset": "agent_steerability (latest)", "licence": "CC-BY-4.0", "attribution": "Arena (formerly LMArena), lmarena-ai/leaderboard-dataset, subset agent_steerability; CC BY 4.0", "fetched": null, "source_date": null, "unit": "IPS score (tau-hat), fraction, higher is better", "ci_level": "95", "scaffold": "none: human signals on agent steering; effort in model name", "scale": {"type": "linear"}},
+    {"id": "arena-search", "url": "https://huggingface.co/datasets/lmarena-ai/leaderboard-dataset", "subset": "search (latest)", "licence": "CC-BY-4.0", "attribution": "Arena (formerly LMArena), lmarena-ai/leaderboard-dataset, subset search; CC BY 4.0", "fetched": null, "source_date": null, "unit": "Bradley-Terry Arena score (Elo scale), higher is better", "ci_level": "unstated", "scaffold": "none: search-enabled models, pairwise human votes; effort in model name", "scale": {"type": "map", "onto": "epoch-eci"}},
+    {"id": "epoch-eci", "url": "https://epoch.ai/benchmarks", "subset": "epoch_capabilities_index/eci_scores.csv", "licence": "CC-BY-4.0", "attribution": "Epoch AI, 'Capabilities & benchmarking' (epoch.ai/benchmarks); CC BY 4.0", "fetched": null, "source_date": null, "unit": "ECI points, higher is better", "ci_level": "unstated", "scaffold": "API-default settings, no effort", "scale": {"type": "linear"}}
   ],
   "kind_proxy": {
     "mechanical": {"quality": "none", "sources": [], "fallback": []},
@@ -17,49 +17,5 @@
   },
   "unscored": {},
   "anchor": {"high": "claude-opus-5-5", "low": "claude-haiku-5-5", "logit_gap": 0.94, "basis": "own one-round DONE counts 2026-11-07, Opus 27/69 vs Haiku 4/20: logit(27/69) - logit(4/20) = 0.94; sets the logit unit of every source, levels come from own outcomes per kind"},
-  "rows": [
-    {"model": "claude-fable-5-2", "effort": "max", "harness": "any", "source": "arena-agent-steering", "source_name": "Claude Fable 5.2 (Max)", "score": 0.2416, "ci": [0.2198, 0.2634], "licence": "CC-BY-4.0"},
-    {"model": "claude-haiku-5-5", "effort": "high", "harness": "any", "source": "arena-agent-steering", "source_name": "Claude Haiku 5.5 (High)", "score": 0.0097, "ci": [-0.0035, 0.0229], "licence": "CC-BY-4.0"},
-    {"model": "claude-opus-5-5", "effort": "high", "harness": "any", "source": "arena-agent-steering", "source_name": "Claude Opus 5.5 (High)", "score": 0.1427, "ci": [0.1332, 0.1522], "licence": "CC-BY-4.0"},
-    {"model": "claude-opus-5-5", "effort": "max", "harness": "any", "source": "arena-agent-steering", "source_name": "Claude Opus 5.5 (Max)", "score": 0.1788, "ci": [0.1603, 0.1973], "licence": "CC-BY-4.0"},
-    {"model": "claude-sonnet-5-5", "effort": "high", "harness": "any", "source": "arena-agent-steering", "source_name": "Claude Sonnet 5.5 (High)", "score": 0.0982, "ci": [0.0796, 0.1168], "licence": "CC-BY-4.0"},
-    {"model": "claude-sonnet-5-5", "effort": "max", "harness": "any", "source": "arena-agent-steering", "source_name": "Claude Sonnet 5.5 (Max)", "score": 0.1514, "ci": [0.1257, 0.1771], "licence": "CC-BY-4.0"},
-    {"model": "gemini-3.8-flash", "effort": "high", "harness": "any", "source": "arena-agent-steering", "source_name": "Gemini 3.8 Flash (High)", "score": -0.0264, "ci": [-0.0387, -0.014], "licence": "CC-BY-4.0"},
-    {"model": "gemini-4-carbon", "effort": "high", "harness": "any", "source": "arena-agent-steering", "source_name": "Gemini 4 Carbon (High)", "score": 0.1779, "ci": [0.1719, 0.184], "licence": "CC-BY-4.0"},
-    {"model": "gemini-4-hydrogen", "effort": "high", "harness": "any", "source": "arena-agent-steering", "source_name": "Gemini 4 Hydrogen (High)", "score": 0.173, "ci": [0.1568, 0.1893], "licence": "CC-BY-4.0"},
-    {"model": "gemini-4-neon", "effort": "high", "harness": "any", "source": "arena-agent-steering", "source_name": "Gemini 4 Neon (High)", "score": 0.2101, "ci": [0.1898, 0.2304], "licence": "CC-BY-4.0"},
-    {"model": "gpt-6-astra", "effort": "max", "harness": "any", "source": "arena-agent-steering", "source_name": "GPT-6 Astra (Max)", "score": 0.1398, "ci": [0.1215, 0.158], "licence": "CC-BY-4.0"},
-    {"model": "gpt-6-luna", "effort": "low", "harness": "any", "source": "arena-agent-steering", "source_name": "GPT-6 Luna (Low)", "score": -0.037, "ci": [-0.0463, -0.0276], "licence": "CC-BY-4.0"},
-    {"model": "gpt-6-luna", "effort": "medium", "harness": "any", "source": "arena-agent-steering", "source_name": "GPT-6 Luna (Medium)", "score": -0.0088, "ci": [-0.0146, -0.0031], "licence": "CC-BY-4.0"},
-    {"model": "gpt-6-luna", "effort": "max", "harness": "any", "source": "arena-agent-steering", "source_name": "GPT-6 Luna (Max)", "score": 0.0228, "ci": [0.0165, 0.0292], "licence": "CC-BY-4.0"},
-    {"model": "gpt-6-sol", "effort": "max", "harness": "any", "source": "arena-agent-steering", "source_name": "GPT-6 Sol (Max)", "score": 0.0869, "ci": [0.0682, 0.1056], "licence": "CC-BY-4.0"},
-    {"model": "gpt-6.1-sol", "effort": "medium", "harness": "any", "source": "arena-agent-steering", "source_name": "GPT-6.1 Sol (Medium)", "score": 0.1175, "ci": [0.1076, 0.1273], "licence": "CC-BY-4.0"},
-    {"model": "gpt-6.1-sol", "effort": "max", "harness": "any", "source": "arena-agent-steering", "source_name": "GPT-6.1 Sol (Max)", "score": 0.1101, "ci": [0.0984, 0.1219], "licence": "CC-BY-4.0"},
-    {"model": "gpt-6.1-terra", "effort": "medium", "harness": "any", "source": "arena-agent-steering", "source_name": "GPT-6.1 Terra (Medium)", "score": 0.0966, "ci": [0.0905, 0.1028], "licence": "CC-BY-4.0"},
-    {"model": "gpt-6.1-terra", "effort": "max", "harness": "any", "source": "arena-agent-steering", "source_name": "GPT-6.1 Terra (Max)", "score": 0.1301, "ci": [0.1185, 0.1417], "licence": "CC-BY-4.0"},
-    {"model": "gpt-6.2-astra", "effort": "max", "harness": "any", "source": "arena-agent-steering", "source_name": "GPT-6.2 Astra (Max)", "score": 0.1068, "ci": [0.0788, 0.1348], "licence": "CC-BY-4.0"},
-    {"model": "gpt-6.2-sol", "effort": "max", "harness": "any", "source": "arena-agent-steering", "source_name": "GPT-6.2 Sol (Max)", "score": 0.1344, "ci": [0.1168, 0.152], "licence": "CC-BY-4.0"},
-    {"model": "claude-opus-5-5", "effort": "medium", "harness": "any", "source": "arena-search", "source_name": "Claude Opus 5.5 (Medium)", "score": 1213.6, "ci": [1206.66, 1220.54], "licence": "CC-BY-4.0"},
-    {"model": "gpt-6-astra", "effort": "max", "harness": "any", "source": "arena-search", "source_name": "GPT-6 Astra (Max)", "score": 1230.53, "ci": [1222.63, 1238.43], "licence": "CC-BY-4.0"},
-    {"model": "gpt-6-luna", "effort": "max", "harness": "any", "source": "arena-search", "source_name": "GPT-6 Luna (Max)", "score": 1156.81, "ci": [1150.6, 1163.01], "licence": "CC-BY-4.0"},
-    {"model": "gpt-6-sol", "effort": "max", "harness": "any", "source": "arena-search", "source_name": "GPT-6 Sol (Max)", "score": 1173.83, "ci": [1166.33, 1181.32], "licence": "CC-BY-4.0"},
-    {"model": "gpt-6.1-sol", "effort": "max", "harness": "any", "source": "arena-search", "source_name": "GPT-6.1 Sol (Max)", "score": 1229.64, "ci": [1222.31, 1236.97], "licence": "CC-BY-4.0"},
-    {"model": "gpt-6.2-astra", "effort": "max", "harness": "any", "source": "arena-search", "source_name": "GPT-6.2 Astra (Max)", "score": 1191.4, "ci": [1170.98, 1211.82], "licence": "CC-BY-4.0"},
-    {"model": "gpt-6.2-sol", "effort": "max", "harness": "any", "source": "arena-search", "source_name": "GPT-6.2 Sol (Max)", "score": 1179.15, "ci": [1159.74, 1198.56], "licence": "CC-BY-4.0"},
-    {"model": "claude-fable-5-2", "effort": "default", "harness": "any", "source": "epoch-eci", "source_name": "Claude Fable 5.2", "score": 173.16, "ci": [169.73, 176.88], "licence": "CC-BY-4.0"},
-    {"model": "claude-haiku-5-5", "effort": "default", "harness": "any", "source": "epoch-eci", "source_name": "Claude Haiku 5.5", "score": 160.19, "ci": [158.11, 162.53], "licence": "CC-BY-4.0"},
-    {"model": "claude-opus-5-5", "effort": "default", "harness": "any", "source": "epoch-eci", "source_name": "Claude Opus 5.5", "score": 168.51, "ci": [165.72, 171.64], "licence": "CC-BY-4.0"},
-    {"model": "claude-sonnet-5-5", "effort": "default", "harness": "any", "source": "epoch-eci", "source_name": "Claude Sonnet 5.5", "score": 166.43, "ci": [163.8, 169.41], "licence": "CC-BY-4.0"},
-    {"model": "gemini-3.8-flash", "effort": "default", "harness": "any", "source": "epoch-eci", "source_name": "Gemini 3.8 Flash", "score": 158.8, "ci": [156.85, 160.97], "licence": "CC-BY-4.0"},
-    {"model": "gemini-4-carbon", "effort": "default", "harness": "any", "source": "epoch-eci", "source_name": "Gemini 4 Carbon", "score": 169.1, "ci": [166.14, 172.48], "licence": "CC-BY-4.0"},
-    {"model": "gemini-4-hydrogen", "effort": "default", "harness": "any", "source": "epoch-eci", "source_name": "Gemini 4 Hydrogen", "score": 166.53, "ci": [163.74, 169.59], "licence": "CC-BY-4.0"},
-    {"model": "gemini-4-neon", "effort": "default", "harness": "any", "source": "epoch-eci", "source_name": "Gemini 4 Neon", "score": 171.79, "ci": [168.42, 175.65], "licence": "CC-BY-4.0"},
-    {"model": "gpt-6-astra", "effort": "default", "harness": "any", "source": "epoch-eci", "source_name": "GPT-6 Astra", "score": 169.09, "ci": [166.22, 172.36], "licence": "CC-BY-4.0"},
-    {"model": "gpt-6-luna", "effort": "default", "harness": "any", "source": "epoch-eci", "source_name": "GPT-6 Luna", "score": 156.4, "ci": [154.56, 158.35], "licence": "CC-BY-4.0"},
-    {"model": "gpt-6-sol", "effort": "default", "harness": "any", "source": "epoch-eci", "source_name": "GPT-6 Sol", "score": 163.69, "ci": [161.3, 166.27], "licence": "CC-BY-4.0"},
-    {"model": "gpt-6.1-sol", "effort": "default", "harness": "any", "source": "epoch-eci", "source_name": "GPT-6.1 Sol", "score": 168.49, "ci": [165.62, 171.66], "licence": "CC-BY-4.0"},
-    {"model": "gpt-6.1-terra", "effort": "default", "harness": "any", "source": "epoch-eci", "source_name": "GPT-6.1 Terra", "score": 167.35, "ci": [164.52, 170.48], "licence": "CC-BY-4.0"},
-    {"model": "gpt-6.2-astra", "effort": "default", "harness": "any", "source": "epoch-eci", "source_name": "GPT-6.2 Astra", "score": 171.64, "ci": [168.26, 175.45], "licence": "CC-BY-4.0"},
-    {"model": "gpt-6.2-sol", "effort": "default", "harness": "any", "source": "epoch-eci", "source_name": "GPT-6.2 Sol", "score": 162.63, "ci": [159.55, 165.99], "licence": "CC-BY-4.0"}
-  ]
+  "rows": []
 }
