@@ -4,7 +4,7 @@
 # ///
 """Worker routing: rank model chains per task kind, pick, record outcomes, audit.
 
-rank: chains s -> t for a task kind, printed; writes nothing (the dispatch row is the dispatch hook's: route_log hook). record / audit: outcomes and open attempts.
+rank: chains s -> t for a task kind, printed; writes nothing (the dispatch row is the dispatch hook's: route_log hook). record / audit: outcomes and open attempts. offer: the offered model list.
 
 rank KIND: the top scored chains over the candidates, best first: P final (80 % interval over the Laplace draws), E[%5h], score, own outcomes vs prior n0, prior source; then BEST.
   BEST = the chosen chain among scored ones: top unless the top set is a tie (P(top beats next) < route_model.TIE_PROB) -> the incumbent (last dispatch of this kind) when tied,
@@ -15,11 +15,15 @@ rank KIND: the top scored chains over the candidates, best first: P final (80 % 
   sd route.sigma_p_logit. One `project` line gives the project's own closed outcomes in the kind; below route.project_min_n it says the term rests on few rows: the PM judges BEST.
   Observational: own outcomes were not randomised (the easier tasks went to the cheaper model); kind is the only adjustment.
 record TASK --outcome done|fail|abandoned [--project DIR|'?']: route_log outcome, the caller's project only. audit [--all]: route_log audit, the caller's project unless --all. Both run route_log's own CLI (one implementation).
-Candidates: --cand 'model effort harness @budget' (repeat; bypasses route.offer); default = every benchmark-row cell with a real effort (harness 'any' -> the vendor's: HARNESS_OF) and every outcome cell, kept by route.offer, plus the pinned cell (bypasses it), x the budgets of its harness (quota_status.statuses; antigravity: the model's quota group only). A harness without a reading -> budget 'none', gated.
-route.offer (config, '' = no filter): the ids this session can start, space-separated, newest first per family; family = quota_parse.family(id, offered=True) (Claude PRICE families, GPT tiers, Gemini codenames).
+Candidates: --cand 'model effort harness @budget' (repeat; bypasses the offered list); default = every benchmark-row cell with a real effort (harness 'any' -> the vendor's: HARNESS_OF) and every outcome cell, kept by the offered list, plus the pinned cell (bypasses it), x the budgets of its harness (quota_status.statuses; antigravity: the model's quota group only). A harness without a reading -> budget 'none', gated.
+Offered list: the ids this host can start, newest version first per family; family = quota_parse.family(id, offered=True) (GPT tiers, Gemini codenames).
+  Discovered (offer_lib): codex's models_cache.json of every Codex home, read at rank time; antigravity's `agy models` as cached by `offer --refresh` (rank never calls the network).
+  Config route.offer (space-separated ids, newest first per family; '' = discovered) is the manager's override, used as is.
   Default candidates keep each listed family's first id; a family not listed is unfiltered; older ids stay in the fit.
-  Known limit: Claude versions share one model key ('opus'), so the filter cannot pick a newest Claude version and NEWER never names one; both cover only families whose key keeps the version (GPT tiers, Gemini codenames).
-  rank prints NEWER <id> (<family>) for a benchmark row or logged cell a listed family lacks: refresh the list from orchestrator_capabilities. With route.offer unset, rank prints one line saying there is no filter.
+  Claude families are never discovered: no list command, and versions share one model key ('opus'), so neither the filter nor NEWER names a Claude version.
+  rank prints NEWER <id> (<family>) for a benchmark row or logged cell of a higher version than the family's first id: run `offer --refresh` (codex's list updates when codex runs).
+  A source without a list is named in one line; none at all -> no filter.
+offer [--refresh]: prints the discovered list, its sources and any override; --refresh runs `agy models` first.
 Account (the chain's @budget): one mechanism, the score. quota_status 'price' per budget (none = 1, on pace) puts burn / unlimited first (0), then Sprint, then Normal, Savings last
   (price clamped to the applied mode's band; inside a band the lower scarcity first, equal prices: furthest behind its linear share first, budget_order); 'gate' (Stop, Hold5h,
   stale reading, kind_gates: research in Savings) drops a budget. route.separate keeps each model family on its class of account (burn / pace) while that class has a usable budget, so each account's quota log
@@ -31,11 +35,11 @@ TRIAL (one line per kind, under BEST): a model on its lowest open rung of route.
   the next rung's scored pinned cells' highest lower bound - route.trial.margin_p; no scored pin -> the rung stays open. A failed climb prints 'TRIAL <model>: stopped at rung N'.
   No line on a Savings, Stop or Hold5h budget, or for a model in route.trial.off. The manager approves each trial pin: tools/config.py set route.pin.KIND '<cell>' --for DUR.
 Config (tools/config.py): route.pin {kind: 'model effort[@harness]' | off} -> BEST = the top scored chain starting with that cell, else that cell alone; the data pick printed beside it;
-  route.forbid {name: {model?, harness?, kind?} | off} -> gate; route.separate {family: burn | pace | off} -> separate(); route.seed_weight_n -> pseudo-count of the backfill seeds per cell; route.trial.* -> the TRIAL line; route.offer -> the offered-list filter and its NEWER / unset lines.
+  route.forbid {name: {model?, harness?, kind?} | off} -> gate; route.separate {family: burn | pace | off} -> separate(); route.seed_weight_n -> pseudo-count of the backfill seeds per cell; route.trial.* -> the TRIAL line; route.offer -> overrides the discovered offered list.
 Data: route_model.SEEDS (backfill) + the log's closed attempts; benchmark prior via bench_lib.load (data/benchmarks.json + <state>/routing/benchmarks.local.json). No download (setup step 7): no benchmark rows, so no benchmark candidates and no prior; rank runs on own outcomes + seeds (--cand for other models). A kind no source proxies prints 'no prior for kind X'.
 
-Reads: <state>/routing/log.jsonl, <state>/usage-log.jsonl, accounts.json, the benchmark files, delegation-orchestrator config (route.*); audit also reads Claude transcripts (route_log)
-Writes: <state>/routing/log.jsonl (record)
+Reads: <state>/routing/log.jsonl, <state>/usage-log.jsonl, accounts.json, the benchmark files, delegation-orchestrator config (route.*), the offered-list sources (offer_lib); audit also reads Claude transcripts (route_log)
+Writes: <state>/routing/log.jsonl (record); <state>/routing/agy-models.json (offer --refresh)
 Default: read-only
 """
 import argparse, datetime, json, os, re, sys, time
@@ -44,6 +48,7 @@ import numpy as np  # noqa: E402
 import _config  # noqa: E402
 import _paths  # noqa: E402
 import bench_lib  # noqa: E402
+import offer_lib  # noqa: E402
 import quota_lib  # noqa: E402
 import quota_parse  # noqa: E402
 import route_log as rl  # noqa: E402
@@ -158,11 +163,12 @@ def offered(key, offer):
 
 
 def newer(offer, rows, keys):
-    """-> sorted [(id, family)]: ids that benchmark rows (raw model) or logged cells (model key) name in a listed family, whose key the list lacks. Claude versions share one key: never NEWER."""
+    """-> sorted [(id, family)]: ids that benchmark rows (raw model) or logged cells (model key) name in a listed family, of a higher version than its first id and not listed
+    (an older unlisted id is a retired one). Claude versions share one key: never NEWER."""
     out = set()
     for name in [r["model"] for r in rows] + list(keys):
         f = quota_parse.family(name, offered=True)
-        if f in offer and rm.model_key(name) not in {rm.model_key(i) for i in offer[f]}:
+        if f in offer and rm.model_key(name) not in {rm.model_key(i) for i in offer[f]} and offer_lib.version(name) > offer_lib.version(offer[f][0]):
             out.add((name, f))
     return sorted(out)
 
@@ -300,7 +306,7 @@ def run_rank(a):
     view = rm.bench_view(doc)
     pin = parse_pin(cfg["route.pin"].get(a.kind, "off"))
     buds = kind_gates(budgets(time.time(), a.state), a.kind)
-    offer = offers(cfg)
+    offer, missing = (offers(cfg), []) if cfg["route.offer"].split() else offer_lib.discover(a.state)
     cands, prices, blocked = candidates(a, doc, obs, buds, pin, offer)
     nw = newer(offer, [] if doc is None else doc["rows"], [o["cell"][0] for o in own_obs])
     cands, apart = separate(cands, buds, cfg)
@@ -329,7 +335,7 @@ def run_rank(a):
             why = sorted({v for k, v in res["gated"].items() if rm.cell_of(rl.candidate(k)) == pin})
             res["pinned"]["fallback"] = "; ".join(why) or "not a candidate"
     proj_n = sum(1 for o in obs if proj and o.get("project") == proj and o["kind"] == a.kind)
-    return {"res": res, "doc": doc, "view": view, "bad": bad, "project": proj, "project_n": proj_n, "project_min": cfg["route.project_min_n"], "n_obs": len(obs), "n_eff": round(sum(o["w"] for o in obs), 1), "buds": buds, "apart": apart, "trial": tr, "offer": offer, "newer": nw}
+    return {"res": res, "doc": doc, "view": view, "bad": bad, "project": proj, "project_n": proj_n, "project_min": cfg["route.project_min_n"], "n_obs": len(obs), "n_eff": round(sum(o["w"] for o in obs), 1), "buds": buds, "apart": apart, "trial": tr, "offer": offer, "offer_missing": missing, "newer": nw}
 
 
 def _summary(e):
@@ -373,7 +379,7 @@ def report(a, run):
             "substitute": substitute(res), "trial": run["trial"], "pinned": res["pinned"], "gated": res["gated"],
             "budgets": {h: [{k: b[k] for k in ("budget", "mode", "policy", "price", "gate")} for b in lst] for h, lst in run["buds"].items()},
             "separated": [rl.cand_str(c) for c in run["apart"]],
-            "bench_file": os.path.exists(bench_lib.local_path(a.state)), "bench_stale": bench_lib.stale(doc, datetime.date.today()), "bad_rows": run["bad"], "offer_set": bool(run["offer"]), "newer": [{"id": i, "family": f} for i, f in run["newer"]]}
+            "bench_file": os.path.exists(bench_lib.local_path(a.state)), "bench_stale": bench_lib.stale(doc, datetime.date.today()), "bad_rows": run["bad"], "offer": run["offer"], "offer_missing": run["offer_missing"], "newer": [{"id": i, "family": f} for i, f in run["newer"]]}
 
 
 def substitute_line(s):
@@ -396,8 +402,8 @@ def print_report(rep, res):
         print("no benchmark download (setup step 7): no prior (n0 0)")
     for w in rep["bench_stale"]:
         print("benchmarks " + w)
-    if not rep["offer_set"]:
-        print("route.offer unset: no offered-list filter (every benchmark row and logged cell is a candidate)")
+    if rep["offer_missing"]:
+        print(f"offered list: none from {', '.join(rep['offer_missing'])}; " + ("those families are unfiltered" if rep["offer"] else "no filter (every benchmark row and logged cell is a candidate)"))
     for n in rep["newer"]:
         print(f"NEWER {n['id']} ({n['family']})")
     print(f"{'#':>2}  {'chain':<58} {'P':>4} {'(80 %)':<11} {'E%5h':>5} {'score':>6}  own/n0   prior")
@@ -440,6 +446,32 @@ def cmd_rank(a):
         print_report(rep, run["res"])
 
 
+def cmd_offer(a):
+    """Prints the offered list rank would use; --refresh first re-reads `agy models`. A failed refresh keeps the cache and exits 1."""
+    failed = None
+    if a.refresh:
+        try:
+            print(f"antigravity: {offer_lib.refresh_agy(a.state)} id(s) cached in {offer_lib.agy_cache(a.state)}")
+        except ValueError as e:
+            failed = f"antigravity refresh failed, cache unchanged: {e}"
+    cfg = _config.effective("delegation-orchestrator")
+    offer, missing = offer_lib.discover(a.state)
+    t = offer_lib.agy_cached(a.state)[1]
+    if t:
+        print(f"antigravity list fetched {datetime.datetime.fromtimestamp(t).isoformat(sep=' ', timespec='minutes')}")
+    for m in missing:
+        print(f"no list from {m}")
+    if cfg["route.offer"].split():
+        print(f"route.offer is set: rank uses it, not the discovered list ({cfg['route.offer']})")
+    for f, ids in sorted(offer.items()):
+        print(f"{f}: {' '.join(ids)}")
+    if not offer:
+        print("discovered: nothing (no filter)")
+    if failed:
+        print(failed, file=sys.stderr)
+        raise SystemExit(1)
+
+
 def _log_cli(a, args):
     rl.main((["--state", a.state] if a.state else []) + args)
 
@@ -459,12 +491,15 @@ def main(argv=None):
     p = sub.add_parser("rank", help="rank chains for a kind and print BEST (read-only; the dispatch row is the hook's)")
     p.add_argument("kind", choices=rl.KINDS)
     p.add_argument("--providers", nargs="+", choices=rl.HARNESSES, help="harnesses this session offers (default all)")
-    p.add_argument("--cand", action="append", help="candidate 'model effort harness @budget' (repeat; default: benchmark + outcome cells, newest per route.offer family)")
+    p.add_argument("--cand", action="append", help="candidate 'model effort harness @budget' (repeat; default: benchmark + outcome cells, newest per offered family)")
     p.add_argument("--sigma-task", type=float, default=rm.SIGMA_TASK, help=f"task-effect sd (default {rm.SIGMA_TASK}; unfitted)")
     p.add_argument("--no-seeds", action="store_true", help="leave out the backfill seeds (own log only)")
     p.add_argument("--project", help="repo dir whose outcomes the scores learn from (default: the current dir's repo); '?' = pool only")
     p.add_argument("--json", action="store_true")
     p.set_defaults(run=cmd_rank)
+    o = sub.add_parser("offer", help="print the offered model list; --refresh re-reads `agy models`")
+    o.add_argument("--refresh", action="store_true", help="run `agy models` (network, a few seconds) and cache its ids; codex's list is read live")
+    o.set_defaults(run=cmd_offer)
     r = sub.add_parser("record", help="append an outcome row (route_log outcome)")
     r.add_argument("task")
     r.add_argument("--outcome", required=True, choices=rl.OUTCOMES)

@@ -9,11 +9,13 @@ Reads: skills/delegation-orchestrator/scripts (route_model, route, route_log); t
 Default: read-only (writes temp files only, never the real state root)
 """
 import datetime, json, math, os, subprocess, sys, tempfile, types, unittest
+from unittest import mock
 
 SCRIPTS = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "skills", "delegation-orchestrator", "scripts"))
 sys.path.insert(0, SCRIPTS)
 import numpy as np  # noqa: E402
 import bench_lib as bl  # noqa: E402
+import offer_lib as ol  # noqa: E402
 import quota_status as qs  # noqa: E402
 import route as rt  # noqa: E402
 import route_log as rl  # noqa: E402
@@ -366,6 +368,7 @@ class Cli(unittest.TestCase):
 
     def run_cli(self, state, *args):
         env = dict(os.environ, HOME=state, USERPROFILE=state)  # config, accounts.json and usage log of the temp home: no reading -> no budgets beyond --cand
+        env.pop("CODEX_HOME", None)  # model lists come from the temp home only
         return subprocess.run([sys.executable, "-I", os.path.join(SCRIPTS, "route.py"), "--state", state, *args], capture_output=True, text=True, encoding="utf-8", timeout=300, env=env)
 
     def test_rank_research_gated_on_savings(self):
@@ -439,7 +442,7 @@ class Cli(unittest.TestCase):
             self.assertEqual(r.returncode, 2)
 
     def test_offer_unset_line_and_newer_from_config(self):
-        # downloaded rows name gpt-6.2-sol: unset -> the unset line and no NEWER; route.offer 'gpt-6.1-sol' lists the sol family without 6.2 -> NEWER gpt-6.2-sol (sol)
+        # downloaded rows name gpt-6.2-sol: no model list -> the missing-sources line and no NEWER; route.offer 'gpt-6.1-sol' lists the sol family without 6.2 -> NEWER gpt-6.2-sol (sol)
         with tempfile.TemporaryDirectory() as d:
             srcs = [dict(s, fetched="2026-12-02", source_date="2026-11-22") for s in bl.read_doc(bl.SHIPPED)["sources"]]
             rows = [{"model": m, "effort": e, "harness": "any", "source": "arena-agent-steering", "source_name": "fixture", "score": s, "ci": None, "licence": "CC-BY-4.0"}
@@ -449,13 +452,31 @@ class Cli(unittest.TestCase):
                 json.dump({"v": 1, "sources": srcs, "rows": rows}, f)
             r = self.run_cli(d, "rank", "bounded", "--cand", "gpt-6.1-sol xhigh codex @codex")
             self.assertEqual(r.returncode, 0, r.stderr)
-            self.assertIn("route.offer unset: no offered-list filter", r.stdout)
+            self.assertIn("offered list: none from codex (", r.stdout)
+            self.assertIn("antigravity (no cached list: route.py offer --refresh); no filter", r.stdout)
             self.assertNotIn("NEWER", r.stdout)
             self.config(d, {"route.offer": "gpt-6.1-sol"})
             r = self.run_cli(d, "rank", "bounded", "--cand", "gpt-6.1-sol xhigh codex @codex")
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertIn("NEWER gpt-6.2-sol (sol)", r.stdout)
-            self.assertNotIn("route.offer unset", r.stdout)
+            self.assertNotIn("offered list:", r.stdout)
+
+    def test_discovered_offer_is_the_default_and_config_overrides_it(self):
+        # codex lists 6.1-sol before 6.2-sol (order not trusted): 6.2 is the family's first. The antigravity list is missing -> named, sol still filtered.
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, ".codex"))
+            with open(os.path.join(d, ".codex", "models_cache.json"), "w", encoding="utf-8") as f:
+                json.dump({"models": [{"slug": s} for s in ("gpt-6.1-sol", "gpt-6.2-sol", "codex-auto-review")]}, f)
+            r = self.run_cli(d, "rank", "bounded", "--cand", "gpt-6.2-sol xhigh codex @codex", "--json")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            rep = json.loads(r.stdout)
+            self.assertEqual((rep["offer"], [m.split(" ")[0] for m in rep["offer_missing"]]), ({"sol": ["gpt-6.2-sol", "gpt-6.1-sol"]}, ["antigravity"]))
+            r = self.run_cli(d, "offer")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("sol: gpt-6.2-sol gpt-6.1-sol", r.stdout)
+            self.config(d, {"route.offer": "gpt-6.1-sol"})
+            rep = json.loads(self.run_cli(d, "rank", "bounded", "--cand", "gpt-6.2-sol xhigh codex @codex", "--json").stdout)
+            self.assertEqual((rep["offer"], rep["offer_missing"]), ({"sol": ["gpt-6.1-sol"]}, []))
 
     def config(self, d, cfg):
         os.makedirs(os.path.join(d, ".agent-pm-kit", "delegation-orchestrator"))
@@ -672,11 +693,71 @@ class Offer(unittest.TestCase):
         self.assertEqual(self.models(cands), ["gpt-6.1-sol"])
 
     def test_newer_names_ids_a_listed_family_lacks(self):
-        rows = [{"model": "gpt-6.3-sol"}, {"model": "gpt-6.2-sol"}, {"model": "gemini-4-neon"}, {"model": "claude-opus-5-6"}]
+        rows = [{"model": "gpt-6.3-sol"}, {"model": "gpt-6.2-sol"}, {"model": "gpt-5.6-sol"}, {"model": "gemini-4-neon"}, {"model": "claude-opus-5-6"}]
         offer = {"sol": ["gpt-6.2-sol", "gpt-6.1-sol"], "opus": ["opus-5-5"]}
-        # gpt-6.3-sol: listed family, id absent; gemini-4-neon: family not listed; claude-opus-5-6: key 'opus' is listed (known limit)
-        self.assertEqual(rt.newer(offer, rows, ["gpt-6.0-sol", "gpt-6.1-sol"]), [("gpt-6.0-sol", "sol"), ("gpt-6.3-sol", "sol")])
+        # gpt-6.3-sol: above 6.2, absent; gpt-5.6-sol and logged 6.0: older than the first id (retired, not newer); gemini-4-neon: family not listed; claude-opus-5-6: key 'opus' is listed (known limit)
+        self.assertEqual(rt.newer(offer, rows, ["gpt-6.0-sol", "gpt-6.1-sol", "gpt-7-sol"]), [("gpt-6.3-sol", "sol"), ("gpt-7-sol", "sol")])
         self.assertEqual(rt.newer({}, rows, []), [])
+
+
+class Discovery(unittest.TestCase):
+    """offer_lib on a fixture home and a fake agy: no network. Expectations written by hand."""
+    # `agy models` stdout, agy 1.5.16 shape: '<id>\t<label>', one line per effort
+    AGY_OUT = ("Fetching available models...\n"
+               "gemini-3.8-neon-high\tOld\ngemini-4-neon-high\tNeon (High)\ngemini-4-neon-xhigh\tNeon (XHigh)\n"
+               "gemini-pro-orchestrator-neon\tOrchestrator\ngemini-pro-orchestrator\tOrchestrator\nclaude-opus-5-5-low\tOpus\n")
+
+    def fake(self, d, out, rc=0):
+        p = os.path.join(d, "fake_agy.py")
+        with open(p, "w", encoding="utf-8") as f:
+            f.write(f"import json, sys\njson.dump(sys.argv[1:], open({os.path.join(d, 'argv.json')!r}, 'w'))\nsys.stdout.write({out!r})\nsys.exit({rc})\n")
+        return [sys.executable, "-I", p]
+
+    def home(self, d):
+        env = dict(os.environ, HOME=d, USERPROFILE=d)
+        env.pop("CODEX_HOME", None)
+        return mock.patch.dict(os.environ, env, clear=True)
+
+    def codex(self, d, name, models):
+        os.makedirs(os.path.join(d, name))
+        for f, doc in (("models_cache.json", {"models": models}), ("auth.json", {})):
+            with open(os.path.join(d, name, f), "w", encoding="utf-8") as fh:
+                json.dump(doc, fh)
+
+    def test_parse_agy_strips_effort_and_progress_text(self):
+        self.assertEqual(ol.parse_agy(self.AGY_OUT), ["gemini-3.8-neon", "gemini-4-neon", "gemini-pro-orchestrator-neon", "gemini-pro-orchestrator", "claude-opus-5-5"])
+
+    def test_refresh_caches_and_discover_orders_by_version_over_every_home(self):
+        with tempfile.TemporaryDirectory() as d, self.home(d):
+            self.codex(d, ".codex", [{"slug": "gpt-6-astra"}, {"slug": "gpt-6.1-sol"}, {"slug": "gpt-reserve", "visibility": "hide"}, {"slug": "gpt-9-sol", "visibility": "hide"}])
+            self.codex(d, ".codex-b", [{"slug": "gpt-6.2-astra", "visibility": "list"}, {"slug": "gpt-6.1-sol"}])
+            self.assertEqual(ol.refresh_agy(d, self.fake(d, self.AGY_OUT)), 5)
+            with open(os.path.join(d, "argv.json"), encoding="utf-8") as f:
+                argv = json.load(f)
+            self.assertEqual((argv[0], argv[2:]), ("--log-file", ["models"]))
+            offer, missing = ol.discover(d)
+            # claude never listed; the unversioned orchestrator ranks below 4 and 3.8; the hidden gpt-9-sol is not offered
+            self.assertEqual(offer, {"astra": ["gpt-6.2-astra", "gpt-6-astra"], "sol": ["gpt-6.1-sol"], "neon": ["gemini-4-neon", "gemini-3.8-neon", "gemini-pro-orchestrator-neon"]})
+            self.assertEqual(missing, [])
+
+    def test_no_source_is_no_filter_and_names_both(self):
+        with tempfile.TemporaryDirectory() as d, self.home(d):
+            self.assertEqual(ol.discover(d), ({}, [ol.CODEX_MISSING, ol.AGY_MISSING]))
+            os.makedirs(os.path.join(d, ".codex"))
+            os.makedirs(os.path.dirname(ol.agy_cache(d)))
+            for p in (os.path.join(d, ".codex", "models_cache.json"), ol.agy_cache(d)):
+                with open(p, "w", encoding="utf-8") as f:
+                    f.write("not json")
+            self.assertEqual(ol.discover(d), ({}, [ol.CODEX_MISSING, ol.AGY_MISSING]))
+
+    def test_failed_refresh_keeps_the_cache(self):
+        with tempfile.TemporaryDirectory() as d, self.home(d):
+            ol.refresh_agy(d, self.fake(d, self.AGY_OUT))
+            before = ol.agy_cached(d)
+            for out, rc, why in ((self.AGY_OUT, 3, "agy exit 3"), ("Fetching available models...\n", 0, "listed no")):
+                with self.assertRaisesRegex(ValueError, why):
+                    ol.refresh_agy(d, self.fake(d, out, rc))
+            self.assertEqual(ol.agy_cached(d), before)
 
 
 class Kinds(unittest.TestCase):
