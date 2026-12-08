@@ -26,9 +26,11 @@ citation then resolves OK and no cited path has uncommitted changes: a doc is ne
 
 `check --since BASE` (a worker's done step): only citations of paths changed in BASE..work tree; silent and exit 0 when none needs attention.
 
+A cited path absent from the code root but present under a root declared in `docs/.agent/.external-roots` (the same reader as drift `dangling`) is outside this check: no row.
+
 Code root = `--code-root DIR`, else the first line of `docs/.agent/.code-root`, else the project root: a corpus on the host may cite a checkout elsewhere (WSL).
 
-Reads: git history of the code root, docs/ frontmatter
+Reads: git history of the code root, docs/ frontmatter, docs/.agent/.external-roots
 Default: read-only
 """
 
@@ -42,7 +44,7 @@ import sys
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from _project import CODE_ROOT, FRONTMATTER, Citation, code_citations, code_root, frontmatter, git, is_archived, repo_root
+from _project import CODE_ROOT, FRONTMATTER, Citation, code_citations, code_root, external_roots, frontmatter, git, is_archived, repo_root
 from docs_drift import _docs
 
 ROOT = repo_root()
@@ -196,9 +198,13 @@ class Symbols:
 def resolve(code: Path, docs: dict[str, tuple[list[Citation], str | None]], since: str | None = None, symbols: Symbols | None = None) -> list[Row]:
     """One row per citation. docs: label -> (citations, code_at or None). since: baseline for docs without code_at, and the range filter.
     symbols: a caller's Symbols, to reuse its parses (docs_graph's symbol spans)."""
+    external = [root for _written, root in external_roots(DOCS) if root.is_dir()]
     rows = [Row(doc, c.path, c.symbol, c.form, c.line) for doc, (cites, _at) in docs.items() for c in cites]
     paths = {r.path for r in rows}
     present = {p for p in paths if (code / p).exists()}
+    outside = {p for p in paths - present if any((root / p).exists() for root in external)}  # a declared external root holds it: not this code root's to judge
+    rows = [r for r in rows if r.path not in outside]
+    paths -= outside
     gone = removed(code, paths - present)
     in_range = None
     if since is not None:

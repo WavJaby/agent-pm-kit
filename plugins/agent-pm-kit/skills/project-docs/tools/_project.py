@@ -165,6 +165,42 @@ def is_own(rel: str, roots: list[str]) -> bool:
     return not is_private(rel) and any(r == "" or rel == r or rel.startswith(r + "/") for r in roots)
 
 
+def external_roots(docs: Path, extra: list[str] = ()) -> list[tuple[str, Path]]:
+    """(as written, resolved) per external root: the lines of docs/.agent/.external-roots, then `extra` (a tool's --external-root flags).
+
+    A root is a directory outside the corpus that a name may resolve under, root-relative. A relative entry is from the project root (= docs.parent); an absolute one (drive or UNC) replaces it, as pathlib joins do.
+    Declared, not derived: the names are in the text, the places they name are not. The one reader: drift `dangling` and docs_links `check` both call it.
+    """
+    return [(entry, docs.parent / entry) for entry in [*external_root_entries(docs), *extra]]
+
+
+def walk_tree(root: Path, suffixes: tuple[str, ...] | None = None) -> tuple[list[Path], list[Path]]:
+    """(files, directories) under root, sorted; dependency trees pruned while walking. suffixes=None keeps every file.
+    The one corpus walker: os.walk, not Path.rglob -- on 3.11 rglob raises on a dangling junction (a broken package-cache entry) and aborted the whole run."""
+    files: list[Path] = []
+    dirs_seen: list[Path] = []
+    for here, dirs, names in os.walk(root, onerror=lambda error: None):
+        dirs[:] = [d for d in dirs if d not in {".venv", ".uv-cache", ".git"}]  # .git: docs/.agent's own repo, never a document
+        dirs_seen += [Path(here, d) for d in dirs]
+        files += [Path(here, n) for n in names if suffixes is None or n.endswith(suffixes)]
+    return sorted(files), sorted(dirs_seen)
+
+
+def is_paper_source(rel: str) -> bool:
+    """`rel` (docs-relative posix) is a file under `papers/<paper>/source/`: the fetched e-print verbatim (authors' template READMEs etc.), not ours."""
+    if not rel.startswith(PAPERS + "/"):
+        return False
+    parts = rel[len(PAPERS) + 1:].split("/")  # <paper>/source/<file>
+    return len(parts) > 2 and parts[1] == "source"
+
+
+def corpus_docs(docs: Path) -> list[Path]:
+    """The managed markdown of the corpus, sorted: not paper sources, not a declared own-docs root (`own_roots`: the project's own system, cited like any external root)."""
+    own = own_roots(docs)
+    return [p for p in walk_tree(docs, (".md",))[0]
+            if not is_paper_source(rel := p.relative_to(docs).as_posix()) and not is_own(rel, own)]
+
+
 # --- the private corpus on disk: its layout faults and its own repo. One implementation for docs_state.py init and migration 0.1.18_docs_private. ---
 # Entries never legal in public docs/ (only `reference` / `index` kinds are public, Visibility): one present there = a pre-0.1.18 layout, migration 0.1.18 moves it.
 PRIVATE_ONLY = ("memory", "report", "plan", "papers", "archive", "HANDOFF.md", "hidden-note", ".project-docs")

@@ -39,7 +39,6 @@ from pathlib import Path
 
 from _project import (
     ARCHIVE,
-    EXTERNAL_ROOTS as EXTERNAL_ROOTS_REL,
     FRONTMATTER,
     KINDS,
     LEGACY,
@@ -52,7 +51,6 @@ from _project import (
     INDEX_BEGIN,
     MD_HREF,
     MD_MENTION,
-    PAPERS,
     SUPERSEDED_MARK,
     UNKNOWN_MARK,
     PLAN,
@@ -70,7 +68,9 @@ from _project import (
     module_stem_min,
     module_of_doc,
     doc_kind,
-    external_root_entries,
+    corpus_docs,
+    external_roots,
+    walk_tree,
     frontmatter,
     git,
     is_archived,
@@ -93,9 +93,6 @@ SRC = package_root(ROOT)
 # The indexes that claim to describe other documents. Both are hand-maintained today; the whole
 # point of the gate is that this is exactly the state that rots.
 INDEXES = (DOCS / "README.md", DOCS / PLAN / "README.md")
-
-# Declared, not derived: the directories outside the corpus that a name may resolve under (see `_external_roots`).
-EXTERNAL_ROOTS = DOCS / EXTERNAL_ROOTS_REL
 
 ISO_DATE = re.compile(r"\b(20\d{2}-\d{2}-\d{2})\b")
 HEADER_DATE = re.compile(r"^(?:Updated|Written|Measured|Opened|Decided|Read):\s*(20\d{2}-\d{2}-\d{2})", re.M)
@@ -134,31 +131,9 @@ def _beside(path: Path, name: str) -> bool:
     return ROOT in target.parents and target.is_file()
 
 
-def _walk(root: Path, suffixes: tuple[str, ...] | None = None) -> tuple[list[Path], list[Path]]:
-    """(files, directories) under root, sorted; dependency trees pruned while walking. suffixes=None keeps every file.
-    The one walker here: os.walk, not Path.rglob -- on 3.11 rglob raises on a dangling junction (a broken package-cache entry) and aborted the whole drift run."""
-    files: list[Path] = []
-    dirs_seen: list[Path] = []
-    for here, dirs, names in os.walk(root, onerror=lambda error: None):
-        dirs[:] = [d for d in dirs if d not in {".venv", ".uv-cache", ".git"}]  # .git: docs/.agent's own repo, never a document
-        dirs_seen += [Path(here, d) for d in dirs]
-        files += [Path(here, n) for n in names if suffixes is None or n.endswith(suffixes)]
-    return sorted(files), sorted(dirs_seen)
-
-
 def _docs() -> list[Path]:
-    """Managed markdown only: `papers/<paper>/source/` is the fetched e-print verbatim (authors' template READMEs etc.), not ours to index or link;
-    a declared own-docs root (`_project.own_roots`) is the project's own system: outside the corpus, cited like any external root."""
-    own = own_roots(DOCS)
-    return [p for p in _walk(DOCS, (".md",))[0] if not _is_paper_source(p) and not is_own(p.relative_to(DOCS).as_posix(), own)]
-
-
-def _is_paper_source(path: Path) -> bool:
-    rel = path.relative_to(DOCS).as_posix()
-    if not rel.startswith(PAPERS + "/"):
-        return False
-    parts = rel[len(PAPERS) + 1:].split("/")  # <paper>/source/<file>
-    return len(parts) > 2 and parts[1] == "source"
+    """Managed markdown of the corpus (`_project.corpus_docs`)."""
+    return corpus_docs(DOCS)
 
 
 def _text(path: Path) -> str:
@@ -246,7 +221,7 @@ def _links() -> tuple[dict[str, set[str]], dict[str, set[str]], set[str]]:
     inbound: dict[str, set[str]] = defaultdict(set)
     dirs: set[str] = set()
     docs = {p.relative_to(DOCS).as_posix() for p in _docs()}
-    known_dirs = {p.relative_to(DOCS).as_posix() for p in _walk(DOCS)[1]}
+    known_dirs = {p.relative_to(DOCS).as_posix() for p in walk_tree(DOCS)[1]}
     for path in _docs():
         here = path.relative_to(DOCS).as_posix()
         text = _text(path)
@@ -259,7 +234,7 @@ def _links() -> tuple[dict[str, set[str]], dict[str, set[str]], set[str]]:
     for extra in (ROOT / "scripts", ROOT / "CLAUDE.md", ROOT / "AGENTS.md"):
         if not extra.exists():
             continue
-        files = [extra] if extra.is_file() else _walk(extra)[0]
+        files = [extra] if extra.is_file() else walk_tree(extra)[0]
         for path in files:
             try:
                 text = path.read_text(encoding="utf-8", errors="ignore")
@@ -312,16 +287,6 @@ def check_orphans(inbound: dict[str, set[str]], named_dirs: set[str]) -> list[st
             continue
         out.append(f"{rel}: nothing in docs, scripts or CLAUDE.md names it")
     return out
-
-
-def _external_roots(flags: list[str]) -> list[tuple[str, Path]]:
-    """(as written, resolved) per external root: the lines of docs/.agent/.external-roots, then --external-root.
-
-    A root is a directory outside the corpus that a name may resolve under, root-relative. A relative
-    entry is from the project root; an absolute one (drive or UNC) replaces it, as pathlib joins do.
-    Declared, not derived: the names are in the text, the places they name are not.
-    """
-    return [(entry, ROOT / entry) for entry in [*external_root_entries(DOCS), *flags]]
 
 
 def check_dangling(paths: list[Path], external: list[tuple[str, Path]]) -> list[str]:
@@ -408,9 +373,9 @@ def check_paper_source(paths: list[Path]) -> list[str]:
         if is_archived(rel) or doc_kind(rel, text, str(frontmatter(text).get("kind") or "")) != "paper-study":
             continue
         directory = path.parent
-        if (directory / "source").is_dir() and _walk(directory / "source", (".tex",))[0]:
+        if (directory / "source").is_dir() and walk_tree(directory / "source", (".tex",))[0]:
             continue
-        if _walk(directory, (".pdf",))[0]:
+        if walk_tree(directory, (".pdf",))[0]:
             continue
         readme = directory / "README.md"
         if readme.is_file() and "no-source:" in _text(readme):
@@ -477,7 +442,7 @@ def check_stale_symbols(paths: list[Path], limit: int, extra_roots: list[Path]) 
     # (`spill_claims_per_row`, `condition_span_bounds`, `background_workers`).
     # `src/` and the source roots go through this pass too, not only griffe: griffe never lists parameters, so a
     # keyword-only argument a doc names read as deleted code. Virtualenvs and dependency caches are skipped (third-party code).
-    sources = [p for root in (ROOT / "scripts", ROOT / "test", SRC, *extra_roots) for p in _walk(root, (".py",))[0]]
+    sources = [p for root in (ROOT / "scripts", ROOT / "test", SRC, *extra_roots) for p in walk_tree(root, (".py",))[0]]
     for script in sources:
         try:
             # A project file with an invalid escape ('\i') makes ast warn on stderr: someone else's code, not a drift finding.
@@ -1054,7 +1019,7 @@ def main() -> int:
 
     paths = _docs()
     _out, inbound, named_dirs = _links()
-    external = _external_roots(args.external_root)
+    external = external_roots(DOCS, args.external_root)
     checks = {
         "stale-date": lambda: check_stale_header_date(paths),
         "index-vs-file": lambda: check_index_vs_file(paths),

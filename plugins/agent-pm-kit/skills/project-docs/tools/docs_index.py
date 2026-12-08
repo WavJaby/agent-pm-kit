@@ -42,8 +42,10 @@ from _project import (
     SECTION_ID_END,
     SUPERSEDED_MARK,
     UNKNOWN_MARK,
+    corpus_docs,
     location_kind,
     repo_root,
+    walk_tree,
     write_doc,
 )
 from docs_links import citations
@@ -76,7 +78,7 @@ FILE_SUFFIX = (".py", ".md", ".json", ".sql", ".cu", ".tex", ".ps1")
 
 
 def docs() -> list[Path]:
-    return sorted(p for p in DOCS.rglob("*.md") if ".uv-cache" not in p.parts)
+    return corpus_docs(DOCS)
 
 
 def rel(path: Path) -> str:
@@ -212,9 +214,7 @@ def build() -> dict:
         target = ROOT / extra
         if not target.exists() or target.as_posix().endswith("/docs"):
             continue
-        files = [target] if target.is_file() else [
-            p for p in target.rglob("*")
-            if p.is_file() and p.suffix in {".md", ".py", ".json", ".txt"} and ".uv-cache" not in p.parts]
+        files = [target] if target.is_file() else walk_tree(target, (".md", ".py", ".json", ".txt"))[0]
         for path in files:
             try:
                 text = path.read_text(encoding="utf-8", errors="ignore")
