@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // The one way node starts a Python tool: `uv run`, so PEP 723 headers carry each tool's dependencies. No fallback runner: setup checks uv.
 // uv = <state>/tools.json "uv" while that file exists (scheduled jobs start with a minimal PATH), else PATH lookup: same rule as scripts/_paths.tool().
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { stateRoot } from "./paths.mjs";
@@ -22,4 +22,23 @@ export const toolArgv = (script, args = []) => [uv(), "run", "--no-project", "--
 export function runTool(script, args = [], opts = {}) {
   const [cmd, ...rest] = toolArgv(script, args);
   return spawnSync(cmd, rest, opts);
+}
+
+/** Async run bounded by timeoutMs -> {status, stdout, stderr, timedOut}. Past the bound the whole tree dies: `uv run` starts python as a child, and a plain kill of uv
+ *  (spawnSync's timeout) leaves that python running on Windows -- an orphan holding its cwd and spending the CPU the bound was meant to save. */
+export function runToolBounded(script, args, { cwd, timeoutMs }) {
+  const [cmd, ...rest] = toolArgv(script, args);
+  return new Promise((resolve) => {
+    const child = spawn(cmd, rest, { cwd, windowsHide: true, detached: process.platform !== "win32", stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "", stderr = "", timedOut = false;
+    child.stdout.on("data", (d) => { stdout += d; });
+    child.stderr.on("data", (d) => { stderr += d; });
+    const timer = setTimeout(() => {
+      timedOut = true;
+      if (process.platform === "win32") spawnSync("taskkill", ["/T", "/F", "/PID", String(child.pid)], { windowsHide: true });
+      else try { process.kill(-child.pid, "SIGKILL"); } catch { }
+    }, timeoutMs);
+    child.on("error", (e) => { clearTimeout(timer); resolve({ status: null, stdout, stderr: String(e.message), timedOut }); });
+    child.on("close", (status) => { clearTimeout(timer); resolve({ status, stdout, stderr, timedOut }); });
+  });
 }

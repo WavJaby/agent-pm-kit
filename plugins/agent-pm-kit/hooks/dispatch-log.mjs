@@ -29,7 +29,7 @@ import { fileURLToPath } from "node:url";
 import { hookError } from "../lib/hook-errors.mjs";
 import { acquire, release } from "../lib/lockfile.mjs";
 import { codeCommonDir, DOCS_TABLE, docsPaths, gitdirTarget, migrationMode, projectRoot, stateOn } from "../lib/paths.mjs";
-import { runTool } from "../lib/run-tool.mjs";
+import { runTool, runToolBounded } from "../lib/run-tool.mjs";
 import { KIND_LINE } from "../lib/worker-caps.mjs"; // the value is checked by route_log, not here
 import { PM, addContext, completions, isDirectRun, readPayload, role, sticky } from "./sticky.mjs";
 
@@ -204,21 +204,21 @@ const DRIFT = fileURLToPath(new URL("../skills/project-docs/tools/docs_drift.py"
 const LEGACY_TIMEOUT_MS = 7_000; // inside the hook's 10 s budget (hooks.json) with room for node start + the ledger append; past it the reminder says the legacy nodes could not be read (hook error logged)
 
 /** Brief nodes whose doc is legacy -> reason, from `docs_drift.py --legacy` (the one rule, docs_drift.legacy_docs); {} when the run fails (the reminder then says so, never names every node). */
-export function legacyNodes(root, nodes) {
+export async function legacyNodes(root, nodes) {
   if (!nodes.length) return {};
-  const r = runTool(DRIFT, ["--legacy", ...nodes], { cwd: root, encoding: "utf8", windowsHide: true, timeout: LEGACY_TIMEOUT_MS });
-  if (r.error || r.status !== 0) throw new Error(`docs_drift --legacy: ${r.error?.message ?? ((r.stderr ?? "").trim() || `rc ${r.status}`)}`);
+  const r = await runToolBounded(DRIFT, ["--legacy", ...nodes], { cwd: root, timeoutMs: LEGACY_TIMEOUT_MS });
+  if (r.timedOut || r.status !== 0) throw new Error(`docs_drift --legacy: ${r.timedOut ? `timed out after ${LEGACY_TIMEOUT_MS} ms` : (r.stderr ?? "").trim() || `rc ${r.status}`}`);
   return Object.fromEntries(r.stdout.split("\n").filter(Boolean).map((l) => { const i = l.indexOf(" "); return [l.slice(0, i), l.slice(i + 1)]; }));
 }
 
 /** PM reminder after a dispatch while the project runs an incremental docs migration (`migration: incremental`, L11); "" otherwise. Names only the brief's nodes
  *  `docs_drift.py --legacy` marks (never a code path, `req:<n>` or a migrated doc); the full list stays `docs_state.py show --filter migration`. */
-export function migrationReminder(root, rows, legacy = legacyNodes) {
+export async function migrationReminder(root, rows, legacy = legacyNodes) {
   if (migrationMode(root) !== "incremental") return "";
   const nodes = rows.find((r) => r.t === "dispatch")?.nodes ?? [];
   let named = null; // null = the legacy run failed (one hookError)
   try {
-    named = Object.keys(legacy(root, nodes));
+    named = Object.keys(await legacy(root, nodes));
   } catch (e) {
     hookError("dispatch-log migration", e);
   }
@@ -239,14 +239,14 @@ export function readLedger(file) {
   return out;
 }
 
-function main(mode) {
+async function main(mode) {
   if (mode !== "stop" && mode !== "post-tool") throw new Error(`unknown mode ${mode}`);
   const p = readPayload();
   if (role(p) !== PM) return;
   const notes = []; // PostToolUse additionalContext parts: one output object per run
   try {
     if (mode === "post-tool") notes.push(routingSink(() => { const input = routingInput(p); if (input) routingRow(input); }));
-    ledgerWrite(mode, p, notes);
+    await ledgerWrite(mode, p, notes);
   } finally {
     const text = notes.filter(Boolean).join("\n\n");
     if (text) addContext("PostToolUse", sticky("dispatch-log", PM, text));
@@ -254,7 +254,7 @@ function main(mode) {
 }
 
 /** The ledger part of main: rows of the mode appended; a cancel's routing outcome (header comment); the migration reminder pushed to notes. */
-function ledgerWrite(mode, p, notes) {
+async function ledgerWrite(mode, p, notes) {
   const root = projectRoot(p.cwd ?? process.cwd());
   if (root === null || !stateOn(root)) return;
   const file = docsPaths(root).ledger;
@@ -276,13 +276,13 @@ function ledgerWrite(mode, p, notes) {
     const task = ledger.find((x) => x.t === "dispatch" && x.id === rows[0].id)?.task;
     if (task) notes.push(routingSink(() => routingAbandon(task, p.cwd ?? process.cwd())));
   } else if (mode === "post-tool" && !cancel) {
-    notes.push(migrationReminder(root, rows));
+    notes.push(await migrationReminder(root, rows));
   }
 }
 
 if (isDirectRun(import.meta.url)) {
   try {
-    main(process.argv[2]);
+    await main(process.argv[2]);
   } catch (e) {
     hookError(`dispatch-log ${process.argv[2]}`, e);
   }

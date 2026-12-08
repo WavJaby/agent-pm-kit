@@ -104,9 +104,9 @@ test("dispatch-log migrationReminder: names only the nodes the legacy filter mar
   const script = h.write("remind.mjs", `import { migrationReminder } from ${JSON.stringify(pathToFileURL(hook("dispatch-log.mjs")).href)};
     const rows = [{ t: "dispatch", nodes: ["plan/x.md#S1", "plan/y.md", "src/a.py#f", "req:7"] }];
     const asked = [];
-    const some = migrationReminder(process.argv[2], rows, (root, nodes) => { asked.push(root, nodes); return { "plan/x.md#S1": "no one_line" }; });
-    const none = migrationReminder(process.argv[2], rows, () => ({}));
-    const failed = migrationReminder(process.argv[2], rows, () => { throw new Error("uv missing"); });
+    const some = await migrationReminder(process.argv[2], rows, (root, nodes) => { asked.push(root, nodes); return { "plan/x.md#S1": "no one_line" }; });
+    const none = await migrationReminder(process.argv[2], rows, () => ({}));
+    const failed = await migrationReminder(process.argv[2], rows, () => { throw new Error("uv missing"); });
     console.log(JSON.stringify({ asked, some, none, failed }));`);
   const r = h.run(script, [p.proj]);
   assert.equal(r.rc, 0, r.err);
@@ -118,7 +118,7 @@ test("dispatch-log migrationReminder: names only the nodes the legacy filter mar
   assert.equal(p.errors().length, 1);
   fs.writeFileSync(flag, "owner: pm-a\n");
   const off = h.write("off.mjs", `import { migrationReminder } from ${JSON.stringify(pathToFileURL(hook("dispatch-log.mjs")).href)};
-    console.log(JSON.stringify(migrationReminder(process.argv[2], [{ t: "dispatch", nodes: ["a"] }], () => { throw new Error("not asked while the flag is off"); })));`);
+    console.log(JSON.stringify(await migrationReminder(process.argv[2], [{ t: "dispatch", nodes: ["a"] }], () => { throw new Error("not asked while the flag is off"); })));`);
   assert.equal(h.run(off, [p.proj]).out.trim(), '""');
 }));
 
