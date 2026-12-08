@@ -32,7 +32,7 @@ def codex_homes():
     """-> Codex homes of this OS user: CODEX_HOME, ~/.codex, each ~/.codex-* dir holding config.toml or auth.json; existing dirs only, deduplicated."""
     home = os.path.expanduser("~")
     cands = [os.environ.get("CODEX_HOME") or "", os.path.join(home, ".codex")]
-    cands += sorted(d for d in glob.glob(os.path.join(home, ".codex-*")) if any(os.path.isfile(os.path.join(d, f)) for f in ("config.toml", "auth.json")))
+    cands += sorted(d for d in glob.glob(os.path.join(glob.escape(home), ".codex-*")) if any(os.path.isfile(os.path.join(d, f)) for f in ("config.toml", "auth.json")))
     out, seen = [], set()
     for d in cands:
         key = os.path.normcase(os.path.realpath(d))
