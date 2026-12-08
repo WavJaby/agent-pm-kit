@@ -8,7 +8,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { completions, inputRecords } from "../hooks/sticky.mjs";
-import { legacyLines, legacyNodes, modelReminder, newWorktrees } from "../hooks/dispatch-log.mjs";
+import { legacyLines, legacyNodes, modelReminder } from "../hooks/dispatch-log.mjs";
 import { hook, rows, withHome } from "./harness.mjs";
 
 const FIX = fileURLToPath(new URL("./fixtures/dispatch/", import.meta.url));
@@ -376,7 +376,7 @@ test("dispatch-log post-tool: routing row carries the project; task_cancel of it
   assert.deepEqual(out.map(({ t, ...x }) => x), [{ v: 1, type: "outcome", task: "cxl", candidate: disp.candidate, outcome: "abandoned", project: root }]);
 }));
 
-// isolation worktree in a real repo: the worktree created after the call's tool_use record is recorded with branch + base; one created before the call, or one an earlier
+// isolation worktree in a real repo: the worktree created after the call's tool_use record is recorded by path; one created before the call, or one an earlier
 // dispatch row holds, is not. Nodes split on commas too.
 // P2b: the corpus belongs to the repo. A PM in a linked worktree (no docs/.agent of its own) and one in the main checkout append to the main checkout's one ledger.
 test("dispatch-log post-tool: from a linked worktree and from the main checkout -> both rows in the main checkout's ledger, none in the worktree", () => withHome((h) => {
@@ -395,7 +395,7 @@ test("dispatch-log post-tool: from a linked worktree and from the main checkout 
   assert.equal(fs.existsSync(path.join(wt, "docs")), false);
 }));
 
-test("dispatch-log post-tool: isolation worktree -> dispatch row records the worktree created during the call (path, branch, base); older and claimed ones excluded", () => withHome((h) => {
+test("dispatch-log post-tool: isolation worktree -> dispatch row records the worktree created during the call (path only); older and claimed ones excluded", () => withHome((h) => {
   const proj = path.join(h.home, "wproj");
   fs.mkdirSync(path.join(proj, "docs", ".agent"), { recursive: true });
   fs.writeFileSync(path.join(proj, "docs", ".agent", ".project-docs"), "");
@@ -406,7 +406,6 @@ test("dispatch-log post-tool: isolation worktree -> dispatch row records the wor
   fs.writeFileSync(path.join(proj, "a.txt"), "a");
   git("add", "a.txt");
   git("commit", "-qm", "a");
-  const base = git("rev-parse", "HEAD");
   const older = path.join(h.home, "wt-older");
   git("worktree", "add", "-q", "-b", "older", older);
   const start = Date.now();
@@ -421,29 +420,14 @@ test("dispatch-log post-tool: isolation worktree -> dispatch row records the wor
   const [row] = rows(p.file);
   assert.deepEqual(row.nodes, ["plan/x.md#V8b", "plan/x.md#L11"]);
   assert.equal(row.worktrees.length, 1);
+  assert.deepEqual(Object.keys(row.worktrees[0]), ["path"]);
   assert.equal(row.worktrees[0].path.toLowerCase(), fresh.replace(/\\/g, "/").toLowerCase());
-  assert.deepEqual([row.worktrees[0].branch, row.worktrees[0].base], ["t3/fresh", base]);
   assert.equal(row.since, callTs);
   postTool(h, p, call("toolu_w1")); // same window again: the fresh worktree is claimed by the first row
   assert.equal("worktrees" in rows(p.file)[1], false);
   assert.equal(rows(p.file)[1].since, callTs, "the call's start is recorded even when no worktree is seen yet (T3 adds it after the call returns)");
   postTool(h, p, { ...call("toolu_none") }); // tool_use not in the transcript: start unknown -> nothing recorded
   assert.equal("worktrees" in rows(p.file)[2], false);
-  // a worktree another user owns (WSL checkout seen from Windows): git's own test switch makes every repo foreign; base still recorded (safe.directory per call)
-  // system/global config off: a host's `safe.directory = *` (CI runner images) would trust every repo and defeat the switch
-  const emptyCfg = path.join(h.home, "empty.gitconfig");
-  fs.writeFileSync(emptyCfg, "");
-  const foreignEnv = { GIT_TEST_ASSUME_DIFFERENT_OWNER: "1", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: emptyCfg };
-  const foreign = spawnSync("git", ["-C", fresh, "rev-parse", "HEAD"], { encoding: "utf8", env: { ...process.env, ...foreignEnv } });
-  assert.equal(foreign.status, 128, `the switch is shown to make git refuse the worktree: ${foreign.stderr}`); // probe responds, else the next assert proves nothing
-  const prev = Object.fromEntries(Object.keys(foreignEnv).map((k) => [k, process.env[k]]));
-  Object.assign(process.env, foreignEnv);
-  try {
-    const [wt] = newWorktrees(path.join(proj, ".git").replace(/\\/g, "/"), start - 1, Date.now() + 1000, new Set());
-    assert.equal(wt?.base, base, JSON.stringify(wt));
-  } finally {
-    for (const [k, v] of Object.entries(prev)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
-  }
 }));
 
 // A transcript of the recorded completions, cut text restored: two native notifications (the second named in the P0 stop payload), one T3 relay.

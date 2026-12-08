@@ -8,9 +8,7 @@
 // Results: Agent tool_response = object; delegate_task tool_response = JSON string under T3 (P0b item 1b), a content-block array [{type:"text", text}] in the P0 echo server; the result carries no worktree path / branch in either runtime.
 // Worktree: with isolation "worktree" the call itself creates the worker's linked worktree, so the dispatch row records the linked worktrees of the code root whose admin
 // entry (<common dir>/worktrees/<name>/gitdir, written once by `git worktree add`) was created between the call's tool_use record (transcript timestamp) and now, minus those an
-// earlier dispatch row holds: [{path, branch, base}] (base = the branch's sha now, before the worker commits). The branch is read here, not at creation: T3 renames
-// t3/<hex> to its task-named branch seconds after creating it (measured 2026-12-06: created, renamed 5 s later, dispatch row 45 s after creation). Several in one
-// window (parallel calls) are all recorded: `docs_state.py show` keeps every one `in use` and derives a landing only from a sole one.
+// earlier dispatch row holds: [{path}]. Several in one window (parallel calls) are all recorded: `docs_state.py show` keeps every one `in use`.
 // since = the call's start (tool_use time), on every worktree-isolated row: T3 delegate_task returns before T3 adds the worktree (measured 2026-12-06: 40 of 46
 // such rows held none; branch created in the second the row was written), so `show` reads a worktree born after `since` and recorded by no row as that worker's, `in use`.
 // Rows: dispatch {t, ts, session, tool, id, thread?, task, role, nodes, model?, isolation?, since?, worktrees?}, report {t, ts, session, id, status, reason?}. id = Agent agentId | delegate_task taskId = the id a completion names.
@@ -22,7 +20,6 @@
 // A cancel the ledger row is written for also closes the routing attempt: route_log `outcome <task> --outcome abandoned --project <cwd>` (its one outcome writer; the
 // candidate = the task's only open attempt in the project, as `record` without --candidate; none (no Kind: line, or already recorded) -> nothing; several -> refused, told the same way).
 // No docs/.agent in the project (or no project): no ledger row, silent no-op. A malformed payload or result, or a failed routing write, is one hookError row each; the hook always exits 0.
-import { spawnSync } from "node:child_process";
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -163,26 +160,21 @@ export function toolUseTime(transcript, id) {
   return null;
 }
 
-/** Linked worktrees of the git common dir `common` whose admin entry was created in [sinceMs, untilMs] and whose path is not in `claimed`: [{path, branch?, base?}] (header comment). */
+/** Linked worktrees of the git common dir `common` whose admin entry was created in [sinceMs, untilMs] and whose path is not in `claimed`: [{path}] (header comment). */
 export function newWorktrees(common, sinceMs, untilMs, claimed) {
   let names;
   try { names = readdirSync(`${common}/worktrees`); } catch { return []; }
   const out = [];
   for (const name of names.sort()) {
     const admin = `${common}/worktrees/${name}`;
-    let born, raw, head;
+    let born, raw;
     try {
       born = statSync(`${admin}/gitdir`).mtimeMs;
       raw = readFileSync(`${admin}/gitdir`, "utf8").trim();
-      head = readFileSync(`${admin}/HEAD`, "utf8").trim();
     } catch { continue; }
     const wt = gitdirTarget(raw, admin)?.replace(/\/\.git$/, "");
     if (!wt || born < sinceMs || born > untilMs || claimed.has(wt)) continue;
-    const branch = /^ref: refs\/heads\/(.+)$/.exec(head)?.[1];
-    // safe.directory for this call only: a worktree another user owns (a WSL checkout seen from Windows) is refused rc 128 (dubious ownership) without it
-    const rev = spawnSync("git", ["-C", wt, "-c", `safe.directory=${wt}`, "rev-parse", "--verify", "-q", "HEAD"], { encoding: "utf8" });
-    const base = rev.status === 0 ? rev.stdout.trim() : undefined;
-    out.push({ path: wt, ...(branch ? { branch } : {}), ...(base ? { base } : {}) });
+    out.push({ path: wt });
   }
   return out;
 }
