@@ -54,7 +54,7 @@ from datetime import datetime
 
 PLUGIN_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 sys.path.insert(0, os.path.join(PLUGIN_ROOT, "skills", "delegation-orchestrator", "scripts"))
-from _paths import NAME, agy_path, config_dirs, locked, personal_index, replace, state_root  # the one Python home of the name and the state root (lib/paths.mjs is the other)
+from _paths import NAME, agy_path, codex_homes, config_dirs, locked, personal_index, replace, state_root  # the one Python home of the name and the state root (lib/paths.mjs is the other)
 RULES_DIR = os.path.join(PLUGIN_ROOT, "rules")  # core rule files; modules.json + modules/ beside them (MOD_ROOT)
 MOD_ROOT = [RULES_DIR]  # one-item list: selftest --fake-modules points it at a fixture manifest
 MOD_FIELDS = {"question": str, "example": str, "binds": str, "settings_keys": list}
@@ -652,19 +652,6 @@ def refuse_agy_path():
     if any(c in p for c in ")\r\n"):
         raise SystemExit(f"{NAME}: {p} holds \")\" or a line break: Antigravity's include @[label](path) would end the path there and load nothing; "
                          "answer skip for Antigravity (the import needs a home path without \")\")")
-
-
-def codex_homes():
-    """-> Codex homes of this OS user: CODEX_HOME, ~/.codex, each ~/.codex-* dir holding config.toml or auth.json; existing dirs only, deduplicated."""
-    home = os.path.expanduser("~")
-    cands = [os.environ.get("CODEX_HOME") or "", os.path.join(home, ".codex")]
-    cands += sorted(d for d in glob.glob(os.path.join(home, ".codex-*")) if any(os.path.isfile(os.path.join(d, f)) for f in ("config.toml", "auth.json")))
-    out, seen = [], set()
-    for d in cands:
-        if d and os.path.isdir(d) and canon(d) not in seen:
-            seen.add(canon(d))
-            out.append(d)
-    return out
 
 
 def user_files(plat):

@@ -2,7 +2,7 @@
 
 Default: read-only (library; no CLI)
 """
-import contextlib, functools, json, os, re, shutil, signal, subprocess, sys, tempfile, time
+import contextlib, functools, glob, json, os, re, shutil, signal, subprocess, sys, tempfile, time
 
 
 def utf8_stdio():
@@ -26,6 +26,20 @@ def state_root():
 def personal_index():
     """-> <state>/personal/index/INDEX.md at call time: the personal store's generated index (tools/personal.py writes it, setup.py codex_override reads it)."""
     return os.path.join(state_root(), "personal", "index", "INDEX.md")
+
+
+def codex_homes():
+    """-> Codex homes of this OS user: CODEX_HOME, ~/.codex, each ~/.codex-* dir holding config.toml or auth.json; existing dirs only, deduplicated."""
+    home = os.path.expanduser("~")
+    cands = [os.environ.get("CODEX_HOME") or "", os.path.join(home, ".codex")]
+    cands += sorted(d for d in glob.glob(os.path.join(home, ".codex-*")) if any(os.path.isfile(os.path.join(d, f)) for f in ("config.toml", "auth.json")))
+    out, seen = [], set()
+    for d in cands:
+        key = os.path.normcase(os.path.realpath(d))
+        if d and os.path.isdir(d) and key not in seen:
+            seen.add(key)
+            out.append(d)
+    return out
 
 
 STATE = state_root()  # per OS user, shared by every config dir

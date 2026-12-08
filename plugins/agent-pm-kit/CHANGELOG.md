@@ -5,8 +5,10 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 ## [Unreleased]
 ### Action needed
 - The shipped `benchmarks.json` no longer carries benchmark rows, fetch dates or the cost prior: rerun `/agent-pm-kit:setup` and answer yes to the benchmark download in step 7 (or run `uv run --no-project --quiet "<plugin>/skills/delegation-orchestrator/scripts/bench_fetch.py" refresh`). Without the download `rank` runs on your own outcomes and the seeds, and `bench_refresh.py check` has no price coverage to check.
+- Antigravity users: rerun `/agent-pm-kit:setup` and answer yes to the model list in step 7 (or run `uv run --no-project --quiet "<plugin>/skills/delegation-orchestrator/scripts/route.py" offer --refresh`). Without it `rank` does not filter Gemini models to the newest version.
 
 ### Added
+- `route.py rank` keeps only the newest version of each GPT and Gemini model family among its default candidates, taken from the platforms' own lists: Codex's `models_cache.json` of every Codex home (read live) and `agy models` (cached by `route.py offer --refresh`; `route.py offer` prints the list). Config `route.offer` overrides it. `NEWER` names a benchmark row or logged model of a higher version than the list holds; a source without a list is named in one line. Claude models are not filtered.
 - `scripts/bench_fetch.py refresh`: downloads the Arena (agent steerability, search, agent cost) and Epoch ECI values to `<state>/routing/benchmarks.local.json`, written only after `bench_lib.local_problems` accepts it (every shipped source present, declarations unchanged); setup step 7 asks first (network: datasets-server.huggingface.co, epoch.ai). The cost block derives `pct5h` per model and effort from Arena's `cost_per_task_p50` relative to Opus at the same effort and `COST_PRIOR["opus"]`.
 
 ### Fixed
