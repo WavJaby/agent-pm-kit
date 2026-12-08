@@ -1138,7 +1138,7 @@ class HookLogIgnore(unittest.TestCase):
         self.assertEqual(self.r("docs/.agent/.gitignore"), FRESH_IGNORE)
         self.assertEqual(self.r("docs/.agent/.hook-log"), HOOK_ROW * 2)
         self.assertEqual(self.r("docs/.agent/.hook-log.1"), HOOK_ROW)
-        self.assertEqual(self.git("ls-files"), ".gitignore\n.ledger.jsonl\nplan/a.md\n")
+        self.assertEqual(self.git("ls-files"), ".gitignore\n.ledger.jsonl\n.project-docs\nplan/a.md\n")  # the layout marker is tracked too
         self.assertEqual(self.git("status", "--porcelain"), "")  # both logs are ignored now
         self.assertEqual(self.git("log", "-1", "--format=%s"), HOOK_SUBJECT)
         self.assertEqual(self.git("show", "--name-status", "--format=", "HEAD"), "M\t.gitignore\nD\t.hook-log\nD\t.hook-log.1\n")
@@ -1179,7 +1179,7 @@ class HookLogIgnore(unittest.TestCase):
             "untrack docs/.agent/.hook-log, docs/.agent/.hook-log.1 (tracked; the files stay on disk)",
             "commit the changes in the docs/.agent repo"])
         self.assertEqual(self.mig("apply", HOOK_ID), (0, {"applied": [HOOK_ID]}))
-        self.assertEqual(self.git("ls-files"), ".gitignore\n.ledger.jsonl\nplan/a.md\n")
+        self.assertEqual(self.git("ls-files"), ".gitignore\n.ledger.jsonl\n.project-docs\nplan/a.md\n")  # the layout marker is tracked too
         self.assertEqual(self.r("docs/.agent/.hook-log"), HOOK_ROW)
         self.assertFalse(self.pending())
 

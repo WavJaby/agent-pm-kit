@@ -3074,6 +3074,8 @@ def migration_leg(tmp: Path) -> None:
     foreign = "#!/bin/sh\necho ran > foreign.log\nexit ${FOREIGN_RC:-0}\n"
 
     repo = git_repo(tmp / "mig-shim")
+    (repo / "docs" / ".agent").mkdir(parents=True)
+    (repo / "docs" / ".agent" / ".project-docs").write_text("", encoding="utf-8")  # layout on: corpus migrations are offered only then
     hook = repo / ".git" / "hooks" / "pre-commit"
     hook.write_text(LEGACY_SHIM, encoding="utf-8", newline="\n")
     check("the old shim is pending", MIGRATION in [m["id"] for m in migrate(repo, "list")[1]])
@@ -3091,6 +3093,8 @@ def migration_leg(tmp: Path) -> None:
     check("the converted gate lets a clean commit land", run(["git", "commit", "-q", "-m", "clean"], repo).returncode == 0)
 
     repo = git_repo(tmp / "mig-chained")
+    (repo / "docs" / ".agent").mkdir(parents=True)
+    (repo / "docs" / ".agent" / ".project-docs").write_text("", encoding="utf-8")  # layout on: corpus migrations are offered only then
     hook = repo / ".git" / "hooks" / "pre-commit"
     chained = hook.with_name(CHAINED_NAME)
     hook.write_text(LEGACY_SHIM, encoding="utf-8", newline="\n")
@@ -3113,6 +3117,8 @@ def migration_leg(tmp: Path) -> None:
           tool("git_hooks.py", "--uninstall", cwd=repo).returncode == 0 and hook.read_text(encoding="utf-8") == foreign)
 
     repo = git_repo(tmp / "mig-python")
+    (repo / "docs" / ".agent").mkdir(parents=True)
+    (repo / "docs" / ".agent" / ".project-docs").write_text("", encoding="utf-8")  # layout on: corpus migrations are offered only then
     hook = repo / ".git" / "hooks" / "pre-commit"
     chained = hook.with_name(CHAINED_NAME)
     hook.write_text(LEGACY_SHIM, encoding="utf-8", newline="\n")
