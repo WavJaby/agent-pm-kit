@@ -3076,6 +3076,7 @@ def migration_leg(tmp: Path) -> None:
     repo = git_repo(tmp / "mig-shim")
     (repo / "docs" / ".agent").mkdir(parents=True)
     (repo / "docs" / ".agent" / ".project-docs").write_text("", encoding="utf-8")  # layout on: corpus migrations are offered only then
+    (repo / "docs" / ".agent" / ".ledger.jsonl").write_text('{"t": "adopt", "ts": "2026-12-05T00:00:00Z"}\n', encoding="utf-8")  # adopted: a real opted-in project has the row
     hook = repo / ".git" / "hooks" / "pre-commit"
     hook.write_text(LEGACY_SHIM, encoding="utf-8", newline="\n")
     check("the old shim is pending", MIGRATION in [m["id"] for m in migrate(repo, "list")[1]])
@@ -3095,6 +3096,7 @@ def migration_leg(tmp: Path) -> None:
     repo = git_repo(tmp / "mig-chained")
     (repo / "docs" / ".agent").mkdir(parents=True)
     (repo / "docs" / ".agent" / ".project-docs").write_text("", encoding="utf-8")  # layout on: corpus migrations are offered only then
+    (repo / "docs" / ".agent" / ".ledger.jsonl").write_text('{"t": "adopt", "ts": "2026-12-05T00:00:00Z"}\n', encoding="utf-8")  # adopted: a real opted-in project has the row
     hook = repo / ".git" / "hooks" / "pre-commit"
     chained = hook.with_name(CHAINED_NAME)
     hook.write_text(LEGACY_SHIM, encoding="utf-8", newline="\n")
@@ -3119,6 +3121,7 @@ def migration_leg(tmp: Path) -> None:
     repo = git_repo(tmp / "mig-python")
     (repo / "docs" / ".agent").mkdir(parents=True)
     (repo / "docs" / ".agent" / ".project-docs").write_text("", encoding="utf-8")  # layout on: corpus migrations are offered only then
+    (repo / "docs" / ".agent" / ".ledger.jsonl").write_text('{"t": "adopt", "ts": "2026-12-05T00:00:00Z"}\n', encoding="utf-8")  # adopted: a real opted-in project has the row
     hook = repo / ".git" / "hooks" / "pre-commit"
     chained = hook.with_name(CHAINED_NAME)
     hook.write_text(LEGACY_SHIM, encoding="utf-8", newline="\n")
