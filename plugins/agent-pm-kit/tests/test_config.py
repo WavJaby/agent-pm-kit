@@ -545,6 +545,7 @@ UNIT = {
     "_min": lambda v: rf"(?<![\w.]){v} ?min(utes?)?\b",
     "_ratio": lambda v: rf"(?<![\w.]){re.escape(str(v))}(?![\w.]?\d)",
     "_logit": lambda v: rf"(?<![\w.]){re.escape(str(v))}(?![\w.]?\d)",  # an sd on the log-odds scale: a bare number
+    "_p": lambda v: rf"(?<![\w.]){re.escape(str(v))}(?![\w.]?\d)",  # a probability (0-1): the decimal as written
     "_h": lambda v: rf"(?<![\w.]){v} ?(h|hours?)\b",
     "_pct": lambda v: rf"(?<![\w.]){v} ?%",
     "_k": lambda v: rf"(?<![\w.]){v} ?[kK]\b",
@@ -555,6 +556,22 @@ UNIT = {
     "_sends": lambda v: rf"(?<![\w.]){v} (?:\w+ )?(?:sends|attempts)",
     "_n": lambda v: rf"(?<![\w.]){v} (?:\w+ )?(?:outcomes|attempts|pseudo-counts?)",
 }
+
+
+class Trial(unittest.TestCase):
+    """route.trial.* shipped values: the ladder string parses to disjoint rungs of route_log kinds; the numbers and the off map keep the types the TRIAL line reads."""
+
+    def test_shipped_ladder_and_numbers(self):
+        import route_log as rl
+        d = defaults()
+        kinds = [k for rung in d["route.trial.ladder"]["value"].split("/") for k in rung.split()]
+        self.assertEqual(len(kinds), len(set(kinds)))  # each kind in one rung
+        self.assertLessEqual(set(kinds), set(rl.KINDS))
+        self.assertIs(type(d["route.trial.min_n"]["value"]), int)
+        self.assertGreaterEqual(d["route.trial.min_n"]["value"], 1)
+        self.assertIsInstance(d["route.trial.margin_p"]["value"], float)
+        self.assertTrue(0 < d["route.trial.margin_p"]["value"] < 1)
+        self.assertEqual((d["route.trial.off"]["allow_off"], d["route.trial.off"]["value"]), (True, {}))
 
 
 class Choices(unittest.TestCase):
