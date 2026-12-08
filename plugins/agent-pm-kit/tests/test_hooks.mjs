@@ -309,7 +309,7 @@ test("session-note --worker-note: the non-Claude paste carries the lines a Claud
   for (const line of f.out.split("\n").filter((l) => !l.startsWith("Context cap"))) assert.ok(sub.includes(line), line);
 }));
 
-test("session-note --worker-note --platform: the rule text is pasted unless the installed copy reaches the worker (codex imported); usage errors exit 2", () => withHome(({ home, state, run, write }) => {
+test("session-note --worker-note --platform: the rule text is pasted unless the installed copy reaches the worker (platform imported); usage errors exit 2", () => withHome(({ home, state, run, write }) => {
   const rulesDir = path.join(PLUGIN, "rules");
   const texts = [fs.readFileSync(path.join(rulesDir, "worker.md"), "utf8").trim()];
   for (const [name, m] of Object.entries(JSON.parse(fs.readFileSync(path.join(rulesDir, "modules.json"), "utf8")))) {
@@ -327,7 +327,8 @@ test("session-note --worker-note --platform: the rule text is pasted unless the 
     ["codex imported", "codex", { platforms: { codex: { choice: "import" } } }, false],
     ["codex skipped", "codex", { platforms: { codex: { choice: "skip" } } }, true],
     ["codex, no setup record", "codex", null, true],
-    ["antigravity imported", "antigravity", { platforms: { antigravity: { choice: "import" } } }, true],
+    ["antigravity imported", "antigravity", { platforms: { antigravity: { choice: "import" } } }, false],
+    ["antigravity skipped", "antigravity", { platforms: { antigravity: { choice: "skip" } } }, true],
   ];
   for (const [label, platform, rec, pasted] of cases) {
     fs.rmSync(path.join(state, "setup.json"), { force: true });

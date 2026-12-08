@@ -61,15 +61,15 @@ export function agentNote(cwd, root = ROOT) {
   return [head, projectLine(cwd), caps, intakeLine(root, dispatch), "Worker rules (rules/worker.md + the rule modules that bind workers):", workerRules(root, (n) => moduleOn(n))].filter(Boolean).join("\n");
 }
 
-// Probe 2026-12-08 through T3: a Codex worker has the installed rules (AGENTS.override.md) in context; an Antigravity worker (`agy acp`) has none of ~/.gemini/config/rules/ in context.
-const T3_LOADS_INSTALLED = { codex: true, antigravity: false };
+// Probe 2026-12-09 through T3: an imported install reaches both -- Codex via AGENTS.override.md, Antigravity via the instance's config/rules.json (setup writes it; T3 copies no config/rules/).
+const PLATFORMS = ["codex", "antigravity"];
 
 /** Non-Claude brief paste (SKILL §4), printed by `node hooks/session-note.mjs --worker-note --platform P [dir]`: the lines a Claude worker's note carries (same functions, no drift) with the `default` cap row,
- * + worker.md and the worker-binding modules unless the installed copy reaches the worker (T3_LOADS_INSTALLED and platformImported). */
+ * + worker.md and the worker-binding modules unless the platform's installed copy reaches the worker (platformImported). */
 export function workerNote(cwd, platform, root = ROOT) {
   const dispatch = isDispatchOnly(cwd);
   const lines = [docsRuleLine(root, dispatch), projectLine(cwd), defaultCapLine(), intakeLine(root, dispatch)].filter(Boolean).join("\n");
-  const loaded = T3_LOADS_INSTALLED[platform] === true && platformImported(platform);
+  const loaded = platformImported(platform);
   return loaded ? lines : [workerRules(root, (n) => moduleOn(n)), lines].join("\n\n");
 }
 
@@ -139,9 +139,9 @@ function errorLine() {
 // Usage goes to stdout: hooks/ writes stderr only for config-links (test_hooks invariant).
 if (isDirectRun(import.meta.url) && process.argv[2] === "--worker-note") {
   const [flag, platform, dir] = process.argv.slice(3);
-  if (flag === "--platform" && Object.hasOwn(T3_LOADS_INSTALLED, platform)) process.stdout.write(`${workerNote(dir || process.cwd(), platform)}\n`);
+  if (flag === "--platform" && PLATFORMS.includes(platform)) process.stdout.write(`${workerNote(dir || process.cwd(), platform)}\n`);
   else {
-    process.stdout.write(`usage: session-note.mjs --worker-note --platform ${Object.keys(T3_LOADS_INSTALLED).join("|")} [project dir]\n`);
+    process.stdout.write(`usage: session-note.mjs --worker-note --platform ${PLATFORMS.join("|")} [project dir]\n`);
     process.exitCode = 2;
   }
 } else if (isDirectRun(import.meta.url)) {
