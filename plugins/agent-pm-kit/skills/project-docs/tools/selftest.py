@@ -55,7 +55,10 @@ CALL_TIMEOUT_S = CALL_ALONE_S * TEST_LOAD_FACTOR
 LEG_TIMEOUT_S = LEG_ALONE_S * TEST_LOAD_FACTOR
 
 
-def seed_marks(docs: Path) -> None:
+OLD_TS = "2000-01-01T00:00:00.000Z"  # a state written before every fixture commit: an open state over a landed commit stays an anomaly
+
+
+def seed_marks(docs: Path, ts: str | None = None) -> None:
     """Fixture shorthand: the docs under `docs` spell item state and away markers as `State:` / `! AWAY` lines (readable in the fixture); the shipped
     0.1.20_state_ledger parser turns them into the ledger rows the tools read. The lines stay in the docs as prose; a row equal to the node's current
     mark is not appended, so a fixture re-seeds after editing a line."""
@@ -72,6 +75,8 @@ def seed_marks(docs: Path) -> None:
     new = [r for r in parsed if (r["t"] == "state" and state.get(r["node"]) != r["value"]) or (r["t"] == "away" and (r["node"], r["date"], r["text"]) not in away)]
     lines = {r["node"] for r in parsed if r["t"] == "state"}
     new += [{"t": "state", "node": n, "value": None, "ts": mig._iso(time.time()), "session": None} for n, v in state.items() if v is not None and n not in lines]  # a line the fixture deleted
+    for r in new if ts else []:
+        r["ts"] = ts  # `ts`: every new row's time (default: git blame of the line, else now)
     ledger.parent.mkdir(parents=True, exist_ok=True)
     with open(ledger, "a", encoding="utf-8", newline="\n") as f:
         f.write("".join(json.dumps(r) + "\n" for r in new))
@@ -2343,11 +2348,12 @@ def docs_show_leg(tmp: Path) -> None:
         {"t": "commit", "node": "req:1", "sha": feat_sha},
     ]
     (agent / ".ledger.jsonl").write_text("".join(json.dumps(r) + "\n" for r in ledger_rows), encoding="utf-8")
+    seed_marks(agent.parent, ts=OLD_TS)
 
     f7 = feat_sha[:7]
     expected = [
         f"! {N}#S12: recorded commit {gone} is not in the repository",
-        f"! {N}#S8: `State: queued` but commit {main_sha} is on main",
+        f"! {N}#S8: state `queued` but commit {main_sha} is on main",
         "! agent-nonode: dispatch brief has no `Nodes:` line",
         f"! {N}#S13: implementer report agent-bad has no recorded commit",
         f"! {N}:{cite_line}: cites `req:99`: no such request in the ledger",
@@ -2494,14 +2500,15 @@ def derived_landing_leg(tmp: Path) -> None:
     (agent / ".ledger.jsonl").write_text("".join(json.dumps(r) + "\n" for r in ledger_rows), encoding="utf-8")
 
     def show() -> list[str]:
+        seed_marks(agent.parent)  # the ledger is rewritten between calls: re-seed; a row's ts = the line's docs-repo commit time, as the migration writes it
         p = tool("docs_state.py", "show", "--max-chars", "0", cwd=root)
         if p.returncode != 0:
             check("show runs", False, p.stderr)
         return p.stdout.splitlines()
 
     out = show()
-    a1 = f"! {N}#A1: `State: manager` but commit {tips['wa']} is on main"
-    a2 = f"! {N}#A2: `State: manager` but commit {tips['wb']} is on main"
+    a1 = f"! {N}#A1: state `manager` but commit {tips['wa']} is on main"
+    a2 = f"! {N}#A2: state `manager` but commit {tips['wb']} is on main"
     check("dispatch branch merged, no commit row -> landed: open State written before the merge -> anomaly (merge time judged, not the earlier tip time)", a1 in out and a2 in out, "\n".join(out))
     check("reported implementers whose branch carries commits -> no `no recorded commit` anomaly", not any("has no recorded commit" in ln for ln in out), "\n".join(out))
     check("dispatch branch with a commit, unmerged, running -> `running`, no review line", f"running {P}#A3 implementer dC c" in out and not any(ln.startswith(f"review {P}#A3") for ln in out), "\n".join(out))
@@ -2827,6 +2834,7 @@ def drain_leg(tmp: Path) -> None:
     def put(rel: str, text: str) -> None:
         (agent / rel).parent.mkdir(parents=True, exist_ok=True)
         (agent / rel).write_text(text, encoding="utf-8")
+        seed_marks(agent.parent)
 
     for d in ("t", "u", "v"):
         (root / d).mkdir()
@@ -2881,7 +2889,7 @@ def incremental_migration_leg(tmp: Path) -> None:
     for d in ("memory", "report", "plan/t"):
         (agent / d).mkdir(parents=True)
     new_project(root)
-    put = lambda rel, text: (agent / rel).write_text(text, encoding="utf-8")  # noqa: E731
+    put = lambda rel, text: ((agent / rel).write_text(text, encoding="utf-8"), seed_marks(agent.parent))  # noqa: E731  fixture State: lines -> ledger rows
     put("memory/M1.md", "---\none_line: clean, kind from the path\n---\n\n# M1\n")
     (root / "t").mkdir()  # plan/t/ mirrors code dir t/ (plan-path) and each plan holds an open item (plan-closed): neither is legacy here
     (root / "t" / "x.py").write_text("X = 1\n", encoding="utf-8")
@@ -3300,6 +3308,7 @@ def module_mirror_leg(tmp: Path) -> None:
     for rel, text in docs.items():
         (agent / rel).parent.mkdir(parents=True, exist_ok=True)
         (agent / rel).write_text(text, encoding="utf-8")
+        seed_marks(agent.parent)
     drift = tool("docs_drift.py", *[a for c in ("module-size", "module-data", "module-path", "plan-path", "plan-closed", "memory-scope") for a in ("--only", c)], cwd=root).stdout
     r = f"{PRIVATE}/reference/pkg"
     check("module-size: doc longer than its counted code (excluded files not counted); a doc within its bound is silent",
@@ -3424,7 +3433,7 @@ def legacy_marker_leg(tmp: Path) -> None:
     (root / "t" / "x.py").write_text("X = 1\n", encoding="utf-8")
     run(["git", "add", "t"], root, check=True)
     run(["git", "commit", "-qm", "code"], root, check=True)
-    put = lambda rel, text: (agent / rel).write_text(text, encoding="utf-8")  # noqa: E731
+    put = lambda rel, text: ((agent / rel).write_text(text, encoding="utf-8"), seed_marks(agent.parent))  # noqa: E731  fixture State: lines -> ledger rows
     put("plan/t/README.md", "---\nkind: plan\none_line: clean working-set README\n---\n\n# t\n\n<!-- index:begin -->\n<!-- index:end -->\n\n## S1 Open\nState: queued\n")
     put("plan/t/a.md", "---\nkind: plan\n---\n\n# a\n\n## S1 Open\nState: queued\n")  # legacy: no one_line
     put("plan/t/b.md", "---\nkind: plan\none_line: migrated\n---\n\n# b\n\n## S1 Open\nState: queued\n")  # clean
