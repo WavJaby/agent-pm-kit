@@ -4,7 +4,7 @@
 Schema v1. dispatch = a brief went out: task, kind, chain s -> t, candidate dispatched (model, effort, harness, budget), rank, score, best + gate, tie, session, src.
 Older rows' `x` (files, root cause) is read and dropped: the model reads no x features.
 Hook rows (src "hook") come from the dispatch hook (hooks/dispatch-log.mjs) through `hook`: one JSON object on stdin, one row appended; the task is the brief's Task: name (quota_lib.worker_tags). Rank, score, best and tie stay null there: route.py rank prints them, nothing logs them.
-outcome = an attempt ended: done | fail | abandoned (a capped round writes no row). Outcomes carry no kind: join on task.
+outcome = an attempt ended: done (gates passed, review accepted, merged) | fail (gates not passed, or review rejected the round) | abandoned (a capped round writes no row). Outcomes carry no kind: join on task.
 project = the main repo root of the dispatching session (project_of: parent of `git rev-parse --git-common-dir`, absolute, forward slashes; worktree-safe), on hook and outcome rows. A row without one (older log, no repo) belongs to project "?".
 Attempt = (project, task, candidate) from its first dispatch to its outcome; a repeat dispatch while open is a continuation, not a new attempt.
 audit = the caller's project's open attempts with each task's last worker activity (Claude transcripts via quota_lib.load_usage, cache off); --all: every project. The PM clears one with outcome --outcome abandoned, which closes only an attempt of its own project (--project '?' for the legacy rows).
@@ -24,7 +24,7 @@ import quota_parse  # noqa: E402
 V = 1
 KINDS = ("mechanical", "bounded", "unknown", "design", "research", "review", "test", "plan")  # the one kind list; a brief's Kind: line is checked against it here
 HARNESSES = ("claude-code", "codex", "antigravity")
-OUTCOMES = ("done", "fail", "abandoned")  # done = gates passed and merged; fail = gates not passed; abandoned = cleared without a result
+OUTCOMES = ("done", "fail", "abandoned")  # done = gates passed, review accepted, merged; fail = gates not passed, or passed but the PM rejected the round in review (redone); abandoned = cleared without a result
 TYPES = ("dispatch", "outcome")
 SRCS = ("hook",)  # dispatch rows written by the dispatch hook; hand-written or test rows carry no src
 CAND_KEYS = ("model", "effort", "harness", "budget")
@@ -388,7 +388,7 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd", required=True)
     h = sub.add_parser("hook", help="append the dispatch row of one hook input (JSON object on stdin, from dispatch-log.mjs)")
     h.set_defaults(run=cmd_hook)
-    o = sub.add_parser("outcome", help="append an outcome row for an attempt")
+    o = sub.add_parser("outcome", help="append an outcome row for an attempt: done = gates passed, review accepted, merged; fail = gates not passed or review rejected; abandoned = replaced or lost")
     o.add_argument("task", help="task name")
     o.add_argument("--outcome", required=True, choices=OUTCOMES)
     o.add_argument("--candidate", help="attempt candidate 'model effort harness @budget' (default: the task's only open attempt in the project)")
