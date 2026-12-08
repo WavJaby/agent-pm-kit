@@ -8,7 +8,7 @@ Expectations are hand-derived (closed forms, or an independent bisection / trape
 Reads: skills/delegation-orchestrator/scripts (route_model, route, route_log); temp directories only
 Default: read-only (writes temp files only, never the real state root)
 """
-import datetime, json, math, os, subprocess, sys, tempfile, unittest
+import datetime, json, math, os, subprocess, sys, tempfile, types, unittest
 
 SCRIPTS = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "skills", "delegation-orchestrator", "scripts"))
 sys.path.insert(0, SCRIPTS)
@@ -432,6 +432,19 @@ class Cli(unittest.TestCase):
             r = self.run_cli(d, "rank", "bounded", "--cand", "opus low")
             self.assertEqual(r.returncode, 2)
 
+    def test_offer_unset_line_and_newer_from_config(self):
+        # shipped rows name gpt-6.2-sol: unset -> the unset line and no NEWER; route.offer 'gpt-6.1-sol' lists the sol family without 6.2 -> NEWER gpt-6.2-sol (sol)
+        with tempfile.TemporaryDirectory() as d:
+            r = self.run_cli(d, "rank", "bounded", "--cand", "gpt-6.1-sol xhigh codex @codex")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("route.offer unset: no offered-list filter", r.stdout)
+            self.assertNotIn("NEWER", r.stdout)
+            self.config(d, {"route.offer": "gpt-6.1-sol"})
+            r = self.run_cli(d, "rank", "bounded", "--cand", "gpt-6.1-sol xhigh codex @codex")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("NEWER gpt-6.2-sol (sol)", r.stdout)
+            self.assertNotIn("route.offer unset", r.stdout)
+
     def config(self, d, cfg):
         os.makedirs(os.path.join(d, ".agent-pm-kit", "delegation-orchestrator"))
         with open(os.path.join(d, ".agent-pm-kit", "delegation-orchestrator", "config.json"), "w", encoding="utf-8") as f:
@@ -587,6 +600,71 @@ class Trial(unittest.TestCase):
             self.user_config(d, {"route.trial.off": {"opus": "off"}})
             off = Cli.run_cli(None, d, *args)
             self.assertEqual([ln for ln in off.stdout.splitlines() if ln.startswith("TRIAL ")], [])
+
+
+class Family(unittest.TestCase):
+    """quota_parse.family: PRICE families by default; offered=True also the GPT tier and Gemini codename tokens (route.offer only). Expectations written by hand."""
+
+    def test_price_families_and_default_unchanged(self):
+        import quota_parse as qp
+        self.assertEqual([qp.family(m) for m in ("claude-opus-5-5", "opus-5-5", "claude-fable-5-2", "claude-haiku-5-5")], ["opus", "opus", "fable", "haiku"])
+        self.assertIsNone(qp.family("gpt-6.2-sol"))  # no offered family by default: prices, model keys and logs stay PRICE-only
+        self.assertIsNone(qp.family("claude-mythos-5-2", offered=True))  # mythos has no family yet
+
+    def test_offered_tokens_match_whole_dash_dot_tokens(self):
+        import quota_parse as qp
+        ids = ("gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna", "gpt-6.2-astra", "gemini-4-neon", "gemini-pro-orchestrator-argon", "gemini-3.8-flash", "solar-7")
+        self.assertEqual([qp.family(m, offered=True) for m in ids], ["sol", "terra", "luna", "astra", "neon", "argon", None, None])
+
+
+class Offer(unittest.TestCase):
+    """route.offer (rt.offers, rt.offered, rt.newer, candidates): the newest id per listed family is the default candidate; pins and --cand bypass. Expectations written by hand."""
+    OFFER = {"sol": ["gpt-6.2-sol", "gpt-6.1-sol"]}
+    ROWS = doc(("tb2", 1.0, [("gpt-6.2-sol", "xhigh", "codex", 60.0), ("gpt-6.1-sol", "xhigh", "codex", 50.0), ("gpt-6.1-terra", "xhigh", "codex", 40.0)]))
+    NO_CAND = types.SimpleNamespace(cand=None)
+
+    @staticmethod
+    def models(cands):
+        return sorted(c["model"] for c in cands)
+
+    def test_offers_parse_and_refuse_an_id_without_family(self):
+        self.assertEqual(rt.offers({"route.offer": "gpt-6.2-sol gpt-6.1-sol opus-5-5"}), {"sol": ["gpt-6.2-sol", "gpt-6.1-sol"], "opus": ["opus-5-5"]})
+        self.assertEqual(rt.offers({"route.offer": ""}), {})
+        with self.assertRaises(ValueError):
+            rt.offers({"route.offer": "claude-mythos-5-2"})
+
+    def test_offered_keeps_first_id_and_unlisted_families(self):
+        self.assertTrue(rt.offered("gpt-6.2-sol", self.OFFER))
+        self.assertFalse(rt.offered("gpt-6.1-sol", self.OFFER))
+        self.assertTrue(rt.offered("gpt-6.1-terra", self.OFFER))
+        self.assertTrue(rt.offered("opus", {"opus": ["opus-5-5"]}))  # Claude: the family key is its first id's key
+
+    def test_default_candidates_keep_the_newest_id_per_listed_family(self):
+        cands, _prices, _blocked = rt.candidates(self.NO_CAND, self.ROWS, [], {}, None, self.OFFER)
+        self.assertEqual(self.models(cands), ["gpt-6.1-terra", "gpt-6.2-sol"])  # 6.1-sol is a later id of a listed family; terra's family is not listed
+
+    def test_unset_offer_keeps_every_candidate(self):
+        cands, _prices, _blocked = rt.candidates(self.NO_CAND, self.ROWS, [], {}, None, {})
+        self.assertEqual(self.models(cands), ["gpt-6.1-sol", "gpt-6.1-terra", "gpt-6.2-sol"])
+
+    def test_pin_bypasses_the_filter(self):
+        pin = ("gpt-6.1-sol", "xhigh", "codex")
+        without, _p, _b = rt.candidates(self.NO_CAND, self.ROWS, [], {}, None, self.OFFER)
+        with_pin, _p, _b = rt.candidates(self.NO_CAND, self.ROWS, [], {}, pin, self.OFFER)
+        self.assertEqual(self.models(without), ["gpt-6.1-terra", "gpt-6.2-sol"])
+        self.assertEqual(self.models(with_pin), ["gpt-6.1-sol", "gpt-6.1-terra", "gpt-6.2-sol"])  # the pin brings back the dropped later id
+
+    def test_cand_bypasses_the_filter(self):
+        a = types.SimpleNamespace(cand=["gpt-6.1-sol xhigh codex @codex"])
+        cands, _prices, _blocked = rt.candidates(a, self.ROWS, [], {}, None, self.OFFER)
+        self.assertEqual(self.models(cands), ["gpt-6.1-sol"])
+
+    def test_newer_names_ids_a_listed_family_lacks(self):
+        rows = [{"model": "gpt-6.3-sol"}, {"model": "gpt-6.2-sol"}, {"model": "gemini-4-neon"}, {"model": "claude-opus-5-6"}]
+        offer = {"sol": ["gpt-6.2-sol", "gpt-6.1-sol"], "opus": ["opus-5-5"]}
+        # gpt-6.3-sol: listed family, id absent; gemini-4-neon: family not listed; claude-opus-5-6: key 'opus' is listed (known limit)
+        self.assertEqual(rt.newer(offer, rows, ["gpt-6.0-sol", "gpt-6.1-sol"]), [("gpt-6.0-sol", "sol"), ("gpt-6.3-sol", "sol")])
+        self.assertEqual(rt.newer({}, rows, []), [])
 
 
 class Kinds(unittest.TestCase):

@@ -15,8 +15,11 @@ rank KIND: the top scored chains over the candidates, best first: P final (80 % 
   sd route.sigma_p_logit. One `project` line gives the project's own closed outcomes in the kind; below route.project_min_n it says the term rests on few rows: the PM judges BEST.
   Observational: own outcomes were not randomised (the easier tasks went to the cheaper model); kind is the only adjustment.
 record TASK --outcome done|fail|abandoned [--project DIR|'?']: route_log outcome, the caller's project only. audit [--all]: route_log audit, the caller's project unless --all. Both run route_log's own CLI (one implementation).
-Candidates: --cand 'model effort harness @budget' (repeat); default = every benchmark-row cell with a real effort (harness 'any' -> the vendor's: HARNESS_OF), every outcome cell
-  and the pinned cell, x the budgets of its harness (quota_status.statuses; antigravity: the model's quota group only). A harness without a reading -> budget 'none', gated.
+Candidates: --cand 'model effort harness @budget' (repeat; bypasses route.offer); default = every benchmark-row cell with a real effort (harness 'any' -> the vendor's: HARNESS_OF) and every outcome cell, kept by route.offer, plus the pinned cell (bypasses it), x the budgets of its harness (quota_status.statuses; antigravity: the model's quota group only). A harness without a reading -> budget 'none', gated.
+route.offer (config, '' = no filter): the ids this session can start, space-separated, newest first per family; family = quota_parse.family(id, offered=True) (Claude PRICE families, GPT tiers, Gemini codenames).
+  Default candidates keep each listed family's first id; a family not listed is unfiltered; older ids stay in the fit.
+  Known limit: Claude versions share one model key ('opus'), so the filter cannot pick a newest Claude version and NEWER never names one; both cover only families whose key keeps the version (GPT tiers, Gemini codenames).
+  rank prints NEWER <id> (<family>) for a benchmark row or logged cell a listed family lacks: refresh the list from orchestrator_capabilities. With route.offer unset, rank prints one line saying there is no filter.
 Account (the chain's @budget): one mechanism, the score. quota_status 'price' per budget (none = 1, on pace) puts burn / unlimited first (0), then Sprint, then Normal, Savings last
   (price clamped to the applied mode's band; inside a band the lower scarcity first, equal prices: furthest behind its linear share first, budget_order); 'gate' (Stop, Hold5h,
   stale reading, kind_gates: research in Savings) drops a budget. route.separate keeps each model family on its class of account (burn / pace) while that class has a usable budget, so each account's quota log
@@ -28,7 +31,7 @@ TRIAL (one line per kind, under BEST): a model on its lowest open rung of route.
   the next rung's scored pinned cells' highest lower bound - route.trial.margin_p; no scored pin -> the rung stays open. A failed climb prints 'TRIAL <model>: stopped at rung N'.
   No line on a Savings, Stop or Hold5h budget, or for a model in route.trial.off. The manager approves each trial pin: tools/config.py set route.pin.KIND '<cell>' --for DUR.
 Config (tools/config.py): route.pin {kind: 'model effort[@harness]' | off} -> BEST = the top scored chain starting with that cell, else that cell alone; the data pick printed beside it;
-  route.forbid {name: {model?, harness?, kind?} | off} -> gate; route.separate {family: burn | pace | off} -> separate(); route.seed_weight_n -> pseudo-count of the backfill seeds per cell; route.trial.* -> the TRIAL line.
+  route.forbid {name: {model?, harness?, kind?} | off} -> gate; route.separate {family: burn | pace | off} -> separate(); route.seed_weight_n -> pseudo-count of the backfill seeds per cell; route.trial.* -> the TRIAL line; route.offer -> the offered-list filter and its NEWER / unset lines.
 Data: route_model.SEEDS (backfill) + the log's closed attempts; benchmark prior via bench_lib.load (data/benchmarks.json + <state>/routing/benchmarks.local.json). A kind no source proxies prints 'no prior for kind X'.
 
 Reads: <state>/routing/log.jsonl, <state>/usage-log.jsonl, accounts.json, the benchmark files, delegation-orchestrator config (route.*); audit also reads Claude transcripts (route_log)
@@ -42,6 +45,7 @@ import _config  # noqa: E402
 import _paths  # noqa: E402
 import bench_lib  # noqa: E402
 import quota_lib  # noqa: E402
+import quota_parse  # noqa: E402
 import route_log as rl  # noqa: E402
 import route_model as rm  # noqa: E402
 
@@ -136,8 +140,35 @@ def bench_cells(doc):
     return out
 
 
-def candidates(a, doc, obs, buds, pin):
-    """-> (candidate dicts, prices {budget: price}, blocked {budget: reason}). --cand, else every benchmark / outcome / pinned cell x its harness's budgets."""
+def offers(cfg):
+    """route.offer ('id id ...', newest first per family) -> {family: [ids]}; '' -> {} (no filter). An id with no family is refused: it could never match a candidate."""
+    out = {}
+    for i in cfg["route.offer"].split():
+        f = quota_parse.family(i, offered=True)
+        if f is None:
+            raise ValueError(f"route.offer {i!r}: no family (Claude PRICE family, GPT tier or Gemini codename)")
+        out.setdefault(f, []).append(i)
+    return out
+
+
+def offered(key, offer):
+    """Candidate model key kept by route.offer: True for a family not listed and for its first (newest) id; False for a later id of a listed family."""
+    ids = offer.get(quota_parse.family(key, offered=True))
+    return not ids or rm.model_key(ids[0]) == key
+
+
+def newer(offer, rows, keys):
+    """-> sorted [(id, family)]: ids that benchmark rows (raw model) or logged cells (model key) name in a listed family, whose key the list lacks. Claude versions share one key: never NEWER."""
+    out = set()
+    for name in [r["model"] for r in rows] + list(keys):
+        f = quota_parse.family(name, offered=True)
+        if f in offer and rm.model_key(name) not in {rm.model_key(i) for i in offer[f]}:
+            out.add((name, f))
+    return sorted(out)
+
+
+def candidates(a, doc, obs, buds, pin, offer):
+    """-> (candidate dicts, prices {budget: price}, blocked {budget: reason}). --cand (bypasses offer), else every benchmark / outcome cell offer keeps, and the pinned cell (bypasses it), x its harness's budgets."""
     prices, blocked = {}, {}
     for h, lst in buds.items():
         for b in lst:
@@ -149,7 +180,7 @@ def candidates(a, doc, obs, buds, pin):
             blocked[NO_READING] = "no quota reading"
     if a.cand:
         return [rl.candidate(c) for c in a.cand], prices, blocked
-    cells = bench_cells(doc) | {o["cell"] for o in obs} | ({pin} if pin else set())
+    cells = {c for c in bench_cells(doc) | {o["cell"] for o in obs} if offered(c[0], offer)} | ({pin} if pin else set())
     out = []
     for m, e, h in sorted(cells):
         lst = buds.get(h) or [{"budget": NO_READING, "group": None}]
@@ -269,7 +300,9 @@ def run_rank(a):
     view = rm.bench_view(doc)
     pin = parse_pin(cfg["route.pin"].get(a.kind, "off"))
     buds = kind_gates(budgets(time.time(), a.state), a.kind)
-    cands, prices, blocked = candidates(a, doc, obs, buds, pin)
+    offer = offers(cfg)
+    cands, prices, blocked = candidates(a, doc, obs, buds, pin, offer)
+    nw = newer(offer, [] if doc is None else doc["rows"], [o["cell"][0] for o in own_obs])
     cands, apart = separate(cands, buds, cfg)
     if not cands:
         raise ValueError("no candidates: pass --cand, or add benchmark rows / outcomes")
@@ -296,7 +329,7 @@ def run_rank(a):
             why = sorted({v for k, v in res["gated"].items() if rm.cell_of(rl.candidate(k)) == pin})
             res["pinned"]["fallback"] = "; ".join(why) or "not a candidate"
     proj_n = sum(1 for o in obs if proj and o.get("project") == proj and o["kind"] == a.kind)
-    return {"res": res, "doc": doc, "view": view, "bad": bad, "project": proj, "project_n": proj_n, "project_min": cfg["route.project_min_n"], "n_obs": len(obs), "n_eff": round(sum(o["w"] for o in obs), 1), "buds": buds, "apart": apart, "trial": tr}
+    return {"res": res, "doc": doc, "view": view, "bad": bad, "project": proj, "project_n": proj_n, "project_min": cfg["route.project_min_n"], "n_obs": len(obs), "n_eff": round(sum(o["w"] for o in obs), 1), "buds": buds, "apart": apart, "trial": tr, "offer": offer, "newer": nw}
 
 
 def _summary(e):
@@ -340,7 +373,7 @@ def report(a, run):
             "substitute": substitute(res), "trial": run["trial"], "pinned": res["pinned"], "gated": res["gated"],
             "budgets": {h: [{k: b[k] for k in ("budget", "mode", "policy", "price", "gate")} for b in lst] for h, lst in run["buds"].items()},
             "separated": [rl.cand_str(c) for c in run["apart"]],
-            "bench_file": doc is not None, "bench_stale": [] if doc is None else bench_lib.stale(doc, datetime.date.today()), "bad_rows": run["bad"]}
+            "bench_file": doc is not None, "bench_stale": [] if doc is None else bench_lib.stale(doc, datetime.date.today()), "bad_rows": run["bad"], "offer_set": bool(run["offer"]), "newer": [{"id": i, "family": f} for i, f in run["newer"]]}
 
 
 def substitute_line(s):
@@ -363,6 +396,10 @@ def print_report(rep, res):
         print("no benchmark file: no prior (n0 0)")
     for w in rep["bench_stale"]:
         print("benchmarks " + w)
+    if not rep["offer_set"]:
+        print("route.offer unset: no offered-list filter (every benchmark row and logged cell is a candidate)")
+    for n in rep["newer"]:
+        print(f"NEWER {n['id']} ({n['family']})")
     print(f"{'#':>2}  {'chain':<58} {'P':>4} {'(80 %)':<11} {'E%5h':>5} {'score':>6}  own/n0   prior")
     for i, e in enumerate(rep["chains"], 1):
         p80 = f"({e['P80'][0]:.2f}-{e['P80'][1]:.2f})"
@@ -422,7 +459,7 @@ def main(argv=None):
     p = sub.add_parser("rank", help="rank chains for a kind and print BEST (read-only; the dispatch row is the hook's)")
     p.add_argument("kind", choices=rl.KINDS)
     p.add_argument("--providers", nargs="+", choices=rl.HARNESSES, help="harnesses this session offers (default all)")
-    p.add_argument("--cand", action="append", help="candidate 'model effort harness @budget' (repeat; default: benchmark + outcome cells)")
+    p.add_argument("--cand", action="append", help="candidate 'model effort harness @budget' (repeat; default: benchmark + outcome cells, newest per route.offer family)")
     p.add_argument("--sigma-task", type=float, default=rm.SIGMA_TASK, help=f"task-effect sd (default {rm.SIGMA_TASK}; unfitted)")
     p.add_argument("--no-seeds", action="store_true", help="leave out the backfill seeds (own log only)")
     p.add_argument("--project", help="repo dir whose outcomes the scores learn from (default: the current dir's repo); '?' = pool only")
