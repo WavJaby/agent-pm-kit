@@ -211,12 +211,18 @@ export function stopRows(p, ledgerRows, ts = new Date().toISOString()) {
 const DRIFT = fileURLToPath(new URL("../skills/project-docs/tools/docs_drift.py", import.meta.url));
 const LEGACY_TIMEOUT_MS = 7_000; // inside the hook's 10 s budget (hooks.json) with room for node start + the ledger append; past it the reminder says the legacy nodes could not be read (hook error logged)
 
-/** Brief nodes whose doc is legacy -> reason, from `docs_drift.py --legacy` (the one rule, docs_drift.legacy_docs); {} when the run fails (the reminder then says so, never names every node). */
+/** `docs_drift.py --legacy` stdout -> {node: reason}, one `<node> <reason>` line per legacy node. Python writes CRLF on Windows: lines are trimmed and blank ones
+ *  dropped, so no legacy node is {}, never a "" key. */
+export function legacyLines(text) {
+  return Object.fromEntries(text.split("\n").map((l) => l.trim()).filter(Boolean).map((l) => { const i = l.indexOf(" "); return [l.slice(0, i), l.slice(i + 1)]; }));
+}
+
+/** Brief nodes whose doc is legacy -> reason, from `docs_drift.py --legacy` (the one rule, docs_drift.legacy_docs, for the nodes' docs only); throws when the run fails or times out (the reminder then says so, never names every node). */
 export async function legacyNodes(root, nodes) {
   if (!nodes.length) return {};
   const r = await runToolBounded(DRIFT, ["--legacy", ...nodes], { cwd: root, timeoutMs: LEGACY_TIMEOUT_MS });
   if (r.timedOut || r.status !== 0) throw new Error(`docs_drift --legacy: ${r.timedOut ? `timed out after ${LEGACY_TIMEOUT_MS} ms` : (r.stderr ?? "").trim() || `rc ${r.status}`}`);
-  return Object.fromEntries(r.stdout.split("\n").filter(Boolean).map((l) => { const i = l.indexOf(" "); return [l.slice(0, i), l.slice(i + 1)]; }));
+  return legacyLines(r.stdout);
 }
 
 /** PM reminder after a dispatch while the project runs an incremental docs migration (`migration: incremental`, L11); "" otherwise. Names only the brief's nodes
@@ -231,7 +237,7 @@ export async function migrationReminder(root, rows, legacy = legacyNodes) {
     hookError("dispatch-log migration", e);
   }
   return `Incremental docs migration is on (docs/${DOCS_TABLE.OPT_IN}): this task migrates the legacy docs it touches. ` +
-    (named === null ? "Which of its nodes are legacy docs could not be read (hook error logged). " : named.length ? `Legacy among its nodes: ${named.join(", ")}. ` : "None of its nodes is a legacy doc. ") +
+    (named === null ? "Which of its nodes are legacy docs could not be read (hook error logged). " : named.length ? `Legacy among its nodes: ${named.join(", ")}. ` : "") +
     "If the brief does not name the legacy docs of the item and the docs it will edit, send them to the worker (`docs_graph.py around <id>` marks a legacy doc; `docs_state.py show --filter migration` lists all), " +
     "with the playbook's Incremental section (setup references/handoff-retire.md) as the how.";
 }

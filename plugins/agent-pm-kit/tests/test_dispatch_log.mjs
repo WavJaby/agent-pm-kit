@@ -8,7 +8,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { completions, inputRecords } from "../hooks/sticky.mjs";
-import { modelReminder, newWorktrees } from "../hooks/dispatch-log.mjs";
+import { legacyLines, legacyNodes, modelReminder, newWorktrees } from "../hooks/dispatch-log.mjs";
 import { hook, rows, withHome } from "./harness.mjs";
 
 const FIX = fileURLToPath(new URL("./fixtures/dispatch/", import.meta.url));
@@ -113,13 +113,29 @@ test("dispatch-log migrationReminder: names only the nodes the legacy filter mar
   const o = JSON.parse(r.out);
   assert.deepEqual(o.asked, [p.proj, ["plan/x.md#S1", "plan/y.md", "src/a.py#f", "req:7"]]);
   assert.ok(o.some.includes("Legacy among its nodes: plan/x.md#S1. ") && !o.some.includes("plan/y.md") && !o.some.includes("req:7") && !o.some.includes("src/a.py"), o.some);
-  assert.ok(o.none.includes("None of its nodes is a legacy doc. "), o.none);
+  assert.ok(o.none.includes("this task migrates the legacy docs it touches. If the brief does not name the legacy docs") && !/among its nodes|None of its nodes|could not be read/.test(o.none), o.none);
   assert.ok(o.failed.includes("could not be read") && !o.failed.includes("plan/x.md"), o.failed);
   assert.equal(p.errors().length, 1);
   fs.writeFileSync(flag, "owner: pm-a\n");
   const off = h.write("off.mjs", `import { migrationReminder } from ${JSON.stringify(pathToFileURL(hook("dispatch-log.mjs")).href)};
     console.log(JSON.stringify(await migrationReminder(process.argv[2], [{ t: "dispatch", nodes: ["a"] }], () => { throw new Error("not asked while the flag is off"); })));`);
   assert.equal(h.run(off, [p.proj]).out.trim(), '""');
+}));
+
+test("dispatch-log legacyLines: one `<node> <reason>` per line; CRLF (Python on Windows) and blank lines tolerated; no line = {}", () => {
+  assert.deepEqual(legacyLines(""), {});
+  assert.deepEqual(legacyLines("\r\n"), {});
+  assert.deepEqual(legacyLines("plan/x.md#S1 no one_line\r\nplan/y.md no kind\r\n"), { "plan/x.md#S1": "no one_line", "plan/y.md": "no kind" });
+});
+
+test("dispatch-log legacyNodes: the real --legacy run of a list with no legacy node -> {} (the tool prints no blank line)", () => withHome((h) => {
+  const p = project(h);
+  fs.writeFileSync(path.join(p.proj, "docs", ".agent", ".project-docs"), "migration: incremental\n");
+  const script = h.write("none.mjs", `import { legacyNodes } from ${JSON.stringify(pathToFileURL(hook("dispatch-log.mjs")).href)};
+    console.log(JSON.stringify(await legacyNodes(process.argv[2], ["req:7", "src/a.py#f"])));`);
+  const r = h.run(script, [p.proj]);
+  assert.equal(r.rc, 0, r.err);
+  assert.equal(r.out.trim(), "{}");
 }));
 
 test("dispatch-log post-tool: a brief with no Role / Task / Nodes line -> role implementer, task null, nodes []", () => withHome((h) => {

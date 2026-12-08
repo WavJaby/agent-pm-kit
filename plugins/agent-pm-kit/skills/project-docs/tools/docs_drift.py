@@ -702,11 +702,14 @@ def legacy_docs(paths: list[Path], state: tuple | None = None) -> dict[str, str]
     is gone or never was: an older topic doc) and `plan-closed` (a closed plan not yet archived), plus frontmatter: a live private doc with no `one_line`,
     or no `kind` where its path states none (the fields docs_frontmatter.py requires). Archive docs need no kind or frontmatter (history), so a full
     migration reaches 0; public and own-docs docs are not ours to lay out. An over-long `one_line` is drift (`one-line`), not legacy: the field exists,
-    its wording is judged per task. `state`: check_plan_closed's."""
+    its wording is judged per task. `state`: check_plan_closed's (loaded there only for an unmarked plan doc)."""
     out: dict[str, str] = {}
-    for line in [*check_kind(paths), *check_archive_mirror(paths), *check_plan_path(paths), *check_module_path(paths), *check_plan_closed(paths, state)]:
-        rel, _, why = line.partition(": ")
-        out.setdefault(rel, why)
+    checks = (check_kind, check_archive_mirror, check_plan_path, check_module_path, lambda docs: check_plan_closed(docs, state))
+    for check in checks:  # first reason wins: each check judges only the docs no earlier check marked (same marks, less work)
+        todo = [p for p in paths if p.relative_to(DOCS).as_posix() not in out]
+        for line in (check(todo) if todo else ()):
+            rel, _, why = line.partition(": ")
+            out.setdefault(rel, why)
     for path in paths:
         rel = path.relative_to(DOCS).as_posix()
         if rel in out or not is_private(rel) or is_unmanaged(rel) or is_archived(rel):
@@ -739,15 +742,22 @@ def legacy_tag(marks: dict[str, str], nid: str, reason: bool = False) -> str:
     return "" if why is None else f" legacy ({why})" if reason else " legacy"
 
 
-def legacy_among(marks: dict[str, str], ids: list[str]) -> dict[str, str]:
-    """The ids (a brief's `Nodes:` words: `plan/x.md#S1`, `.agent/plan/x.md`, `docs/.agent/plan/x.md`) whose doc is legacy -> reason; code paths, `req:<n>` and the like never match."""
-    out = {}
+def legacy_among(ids: list[str]) -> dict[str, str]:
+    """The ids (a brief's `Nodes:` words: `plan/x.md#S1`, `.agent/plan/x.md`, `docs/.agent/plan/x.md`) whose doc is legacy -> reason, under `migration: incremental` (else {}).
+    Only the docs the ids name are judged, by legacy_docs (the rule and reasons of legacy_marks, for those docs alone); a code path or `req:<n>` names no doc: never judged, no git."""
+    if migration_mode(DOCS) != INCREMENTAL or not ids:
+        return {}
+    cands: dict[str, tuple[str, str]] = {}
     for nid in ids:
         doc = nid.partition("#")[0].removeprefix("docs/")
-        for cand in (doc, f"{PRIVATE}/{doc}"):
-            if cand in marks:
-                out[nid] = marks[cand]
-                break
+        cands[nid] = (doc, f"{PRIVATE}/{doc}")
+    wanted = {c for pair in cands.values() for c in pair}
+    marks = legacy_docs([p for p in _docs() if p.relative_to(DOCS).as_posix() in wanted])
+    out = {}
+    for nid, pair in cands.items():
+        hit = next((c for c in pair if c in marks), None)
+        if hit is not None:
+            out[nid] = marks[hit]
     return out
 
 
@@ -985,17 +995,15 @@ def check_plan_closed(paths: list[Path], state: tuple | None = None) -> list[str
     """A live plan doc with nothing open: every item (plan_items) landed or dropped, or no item at all. Fix: move the doc + its evidence to
     archive/ (docs_move.py --archive), after the module doc took its design (decision line + archive link). An index README and evidence/
     docs are not plans. `state` = `docs_state.load_state`'s (graph, git state, rows), else loaded here."""
-    if state is None:
-        from docs_state import load_state  # imports this module: deferred, not at the top
-
-        state = load_state(code_root(ROOT, None))
-    g, gs = state[0], state[1]
     out = []
     for p in paths:
         rel = _live_private(p)
         if not rel or not rel.startswith(PLAN_ROOT + "/") or EVIDENCE_DIR in rel.split("/")[:-1] or location_kind(rel, _text(p)) == "index":
             continue
-        items = plan_items(g, gs, rel)
+        if state is None:  # on the first plan doc only: the graph build and git state are the costly slice
+            from docs_state import load_state  # imports this module: deferred, not at the top
+            state = load_state(code_root(ROOT, None))
+        items = plan_items(state[0], state[1], rel)
         if all(v in ("landed", "dropped") for v in items.values()):
             out.append(f"{rel}: " + (f"all {len(items)} item(s) landed or dropped" if items else "no item (no item state, no recorded commit)")
                        + " -- archive it (docs_move.py --archive)")
@@ -1037,10 +1045,11 @@ def main() -> int:
     parser.add_argument("--staged", action="store_true",
                         help="leak/visibility judge the index blobs of staged public docs, not the tree; exit 1 on any finding (the pre-commit gate)")
     parser.add_argument("--legacy", nargs="*", metavar="NODE",
-                        help="instead of the checks: `<node> <reason>` per given node (a brief's `Nodes:` ids) whose doc is legacy under `migration: incremental` (`legacy_marks`); nothing while the mode is off. The dispatch hook's call")
+                        help="instead of the checks: `<node> <reason>` per given node (a brief's `Nodes:` ids) whose doc is legacy under `migration: incremental` (`legacy_among`: only the docs the nodes name); nothing while the mode is off or no node is legacy. The dispatch hook's call")
     args = parser.parse_args()
     if args.legacy is not None:
-        print("\n".join(f"{nid} {why}" for nid, why in legacy_among(legacy_marks(), args.legacy).items()))
+        for nid, why in legacy_among(args.legacy).items():  # none legacy: no output at all (the hook reads every line as a node)
+            print(f"{nid} {why}")
         return 0
 
     paths = _docs()

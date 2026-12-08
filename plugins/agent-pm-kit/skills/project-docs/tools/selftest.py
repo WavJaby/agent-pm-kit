@@ -3521,8 +3521,12 @@ def legacy_marker_leg(tmp: Path) -> None:
 
     hook = lines("docs_drift.py", "--legacy", "plan/t/a.md#S1", "docs/.agent/plan/t/a.md", "plan/t/b.md", "t/x.py", "req:7")
     check("drift --legacy: only the nodes whose doc is legacy, in any spelling, with the reason", hook == [f"plan/t/a.md#S1 {why}", f"docs/.agent/plan/t/a.md {why}"], str(hook))
+    none = lines("docs_drift.py", "--legacy", "t/x.py", "req:7", "plan/t/b.md")
+    check("drift --legacy, no node legacy: no output at all (the hook reads every line as a node)", none == [], str(none))
 
     opt.write_bytes(b"owner: pm-a\r\n")
+    off = lines("docs_drift.py", "--legacy", "plan/t/a.md#S1")
+    check("drift --legacy, migration off: no output at all", off == [], str(off))
     quiet = [*lines("docs_graph.py", "around", f"{PRIVATE}/plan/t/README.md"), *lines("docs_state.py", "show"), *lines("docs_drift.py", "--legacy", "plan/t/a.md")]
     tool("docs_readme.py", "--write", cwd=root)
     check("flag off: no listing is marked", not any("legacy" in x for x in quiet) and "legacy" not in (agent / "plan" / "t" / "README.md").read_text(encoding="utf-8"), str(quiet))
