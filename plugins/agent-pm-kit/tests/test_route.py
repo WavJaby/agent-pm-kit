@@ -589,6 +589,21 @@ class Trial(unittest.TestCase):
             self.assertEqual([ln for ln in off.stdout.splitlines() if ln.startswith("TRIAL ")], [])
 
 
+class Family(unittest.TestCase):
+    """quota_parse.family: PRICE families by default; offered=True also the GPT tier and Gemini codename tokens (route.offer only). Expectations written by hand."""
+
+    def test_price_families_and_default_unchanged(self):
+        import quota_parse as qp
+        self.assertEqual([qp.family(m) for m in ("claude-opus-5-5", "opus-5-5", "claude-fable-5-2", "claude-haiku-5-5")], ["opus", "opus", "fable", "haiku"])
+        self.assertIsNone(qp.family("gpt-6.2-sol"))  # no offered family by default: prices, model keys and logs stay PRICE-only
+        self.assertIsNone(qp.family("claude-mythos-5-2", offered=True))  # mythos has no family yet
+
+    def test_offered_tokens_match_whole_dash_dot_tokens(self):
+        import quota_parse as qp
+        ids = ("gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna", "gpt-6.2-astra", "gemini-4-neon", "gemini-pro-orchestrator-argon", "gemini-3.8-flash", "solar-7")
+        self.assertEqual([qp.family(m, offered=True) for m in ids], ["sol", "terra", "luna", "astra", "neon", "argon", None, None])
+
+
 class Kinds(unittest.TestCase):
     def test_one_definition(self):
         self.assertIs(bl.KINDS, rl.KINDS)
