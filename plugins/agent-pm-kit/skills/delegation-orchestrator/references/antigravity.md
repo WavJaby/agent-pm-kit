@@ -22,7 +22,7 @@ Not for workers: the `gemini-pro-orchestrator*` models (a worker starts no subag
 `delegate_task` with `target` `{providerInstanceId: "antigravity", model: <model>, options: {thought_level: <level>}}` (ids from `orchestrator_capabilities`), `isolation: "worktree"` for a repo-writing role, `role` as the brief's. Brief: the SKILL §4 non-Claude paste (its cap is the `default` entry: no Gemini family entry). `runtimeMode`: omit (inherits the PM's; a mode above the PM's is rejected) when the PM runs `auto`. Never `full-access`: unattended full approval, and agy's `--dangerously-skip-permissions` approves every tool call, sandbox escapes included (antigravity-cli issue 36; the maintainer recommends `"toolPermission": "proceed-in-sandbox"` instead, a host setting: the manager's). `approval-required` / `auto-accept-edits` pause for a person: only when the manager asks for a supervised worker.
 
 ## Start a worker on another provider
-This file is that binding for Antigravity: *Start a worker* above. Cannot: plugin hooks (session-start note, `pace`, session attribution) and the Claude rule files do not load in an Antigravity worker; the pasted `rules/worker.md` + modules are its only copy of the rules.
+This file is that binding for Antigravity: *Start a worker* above. Cannot: plugin hooks (session-start note, `pace`, session attribution) and the installed `~/.gemini/config/rules/` files do not load in an Antigravity worker through T3; the SKILL §4 paste carries the rule text, its only loaded copy.
 
 ## Route a worker to an account
 One Antigravity login per T3 instance: `providerInstanceId` `antigravity`. It is not in `~/.agent-pm-kit/accounts.json`; its budgets are the two groups (Quota above), chosen by model.
