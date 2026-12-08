@@ -32,6 +32,7 @@ A link to a missing doc is `docs_drift`'s `dangling`, not repeated here.
 around NODE [--depth N]: one line each --
   node <id> <kind> <status> <size>  size: doc `<KB> <lines>L`, section `L<first>-<end>`, code file `<lines>L`
                                   up <parent> (chain, nearest first)       down <child>
+  msg <key>                                            a request only: each message linked to it (`<session8>.<record8>`, the transcript to recall)
   <d> out|in <type>[:<rel>] <other> [L<line>]          d = hops (1 unless --depth > 1); `via <id>` when d > 1
   code <STATE> <path#Symbol> [detail]                  for a doc: its citations; for a code node: who cites it
 Ids are printed without the leading `.agent/` where that is unambiguous; NODE accepts either form.
@@ -40,13 +41,13 @@ While `migration: incremental` is on, the node, up and down lines of a legacy do
 Item marks (`_ledger_marks`), ledger rows only, never parsed from docs: the latest `state` row per node -> attr `item_state` (the value as written, null = none) +
   `item_state_at` (its row ts); `away` rows -> attr `away` [{date, text}] (a row with text null clears the node's list). Any item kind: section, request, doc (away only).
 
-Request nodes (`req:<n>`): attrs `text`, `msg` (message key), `at` (node it concerns), `state` open | closed, `closed_by`
+Request nodes (`req:<n>`): attrs `text`, `msgs` (every message key linked to it, the one that opened it first: `around` prints a `msg <key>` line each), `at` (node it concerns), `state` open | closed, `closed_by`
   (first citing doc; `record`: a decision on another request, `at: req:<m>` + `record` attr, edge `decides` -> req:<m>; `close`: a ledger `close` row, `reason` attr;
   or the landed sha via `close_by_landing`, held while a dispatch of the request runs or is in review).
 
   A section's `title` = its heading text (id included).
 
-json: {"schema": 1, "nodes": [{id, type, title?, kind?, status?, one_line?, doc?, line?, end?, bytes?, lines?, state?, item_state?, item_state_at?, away?, text?, msg?, at?, record?, closed_by?, reason?}],
+json: {"schema": 1, "nodes": [{id, type, title?, kind?, status?, one_line?, doc?, line?, end?, bytes?, lines?, state?, item_state?, item_state_at?, away?, text?, msgs?, at?, record?, closed_by?, reason?}],
        "edges": [{from, to, type, line?, rel?, state?, detail?, source?}], "findings": [str]}
   parent edges carry source = location | frontmatter | section | file; cites edges carry state + detail (docs_links.Row.detail).
 
@@ -269,11 +270,15 @@ def build(states: bool = True, code_flag: str | None = None) -> Graph:
             at = row.get("at")
             at_node = (lookup(g, at) or at) if at else None
             on_request = at_node in g.nodes and g.nodes[at_node]["type"] == "request" and isinstance(row.get("record"), str)
-            g.node(row["id"], "request", text=row.get("text"), msg=row.get("msg"), at=at_node,
+            g.node(row["id"], "request", text=row.get("text"), msgs=[row["msg"]] if row.get("msg") else None, at=at_node,
                    **({"record": row["record"], "state": "closed", "closed_by": "record"} if on_request else {"state": "open"}))
             if on_request:
                 g.edge(row["id"], at_node, "decides")  # the decision is a neighbour of the request it concerns (`around`)
-    for row in read_ledger(DOCS / LEDGER):  # `rec close req:<n>`: answered or dropped without a doc or a landing
+    for row in read_ledger(DOCS / LEDGER):  # `msg` rows link messages to requests; `rec close req:<n>`: answered or dropped without a doc or a landing
+        if row.get("t") == "msg" and isinstance(row.get("key"), str):
+            for rid in row.get("reqs") or []:
+                if g.nodes.get(rid, {}).get("type") == "request" and row["key"] not in (keys := g.nodes[rid].get("msgs") or []):
+                    g.node(rid, "request", msgs=[*keys, row["key"]])
         if row.get("t") == "close" and row.get("node") in g.nodes and g.nodes[row["node"]]["type"] == "request" and g.nodes[row["node"]]["state"] == "open":
             g.node(row["node"], "request", state="closed", closed_by="close", reason=row.get("reason"))
     _ledger_marks(g, read_ledger(DOCS / LEDGER))
@@ -665,6 +670,7 @@ def around(g: Graph, nid: str, depth: int, legacy: dict[str, str] | None = None)
         lines.append(f"up {s(cur)}{mark(cur)}")
         cur = parent_of.get(cur)
     lines += [f"down {s(e['from'])}{mark(e['from'])}" for e in sorted(inc[nid], key=lambda e: e["from"]) if e["type"] == "parent"]
+    lines += [f"msg {k}" for k in n.get("msgs") or []]
 
     printed: set[tuple] = set()
     frontier, visited = [nid], {nid}

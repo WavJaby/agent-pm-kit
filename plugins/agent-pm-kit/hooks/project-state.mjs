@@ -28,7 +28,7 @@ const GUIDANCE =
   "PM: project state (open items, manager requests, running workers, merges owed, worktrees) is derived from docs/.agent by `docs_state.py show` and from the session by `context_usage.py --state`, and re-injected after this compaction by the SessionStart hook; no file carries it. " +
   "The summary carries the current conversation thread only (what the Manager asked last, in their words; what is half-done in this turn). Do not copy worker lists, land queues, quota or disk state into it.";
 const REASON_TEXT_CHARS = 80; // enough to recognise the message in the block reason, not to restate it
-const REC_SHAPE = '{"msgs": {"<key>": null | [{"text": "<request, one line>", "at": "<node>", "record": "<decision line>"}]}}';
+const REC_SHAPE = '{"msgs": {"<key>": null | [{"text": "<request, one line>", "at": "<node>", "record": "<decision line>", "also": ["<earlier key>"]} | {"ref": "req:<n>"}]}}';
 
 /** {rows, since} of the project at cwd when it is adopted, else null: `since` = the `adopt` row's ts, the first message the gate checks. */
 export function adoption(cwd) {
@@ -63,7 +63,7 @@ function firstBlocks(missing) {
 /** The Stop block reason: the missing keys with the start of each message, and the `rec` input shape. */
 export function blockReason(missing) {
   const list = missing.map((m) => `${m.key} ${JSON.stringify(m.text.replace(/\s+/g, " ").slice(0, REASON_TEXT_CHARS))}`).join("; ");
-  return `unrecorded manager messages: ${list}. Record them now with one docs_state.py rec call (stdin JSON, a key per message, null = only a reply that decides nothing; a reply that approves or picks, an option answer included, = at + record; a new request left open = text only, at only with record): ${REC_SHAPE}`;
+  return `unrecorded manager messages: ${list}. Record them now with one docs_state.py rec call (stdin JSON, a key per message, null = opens and decides nothing, a pure question answered this turn included; a reply that approves or picks, an option answer included, = at + record; a new request left open = text only, at only with record; ref = adds to an existing open request; also = earlier messages of the same request; problems you found yourself are listed in the reply and opened only once the manager confirms, one request per type or module): ${REC_SHAPE}`;
 }
 
 /** Projects already asked (I6), keyed by repo root; in the plugin state root, never in the project. Value {v, date}; a bare date string = asked with the pre-I6 text. */
