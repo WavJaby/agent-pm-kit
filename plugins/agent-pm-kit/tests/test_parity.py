@@ -714,6 +714,39 @@ class CodeRoot(unittest.TestCase):
                 self.assertEqual(a, want, "lib/paths.mjs")
                 self.assertEqual(b, want, "_project.py")
 
+    def test_rows_equal_through_an_alias(self):
+        # project and file named through a dir alias (POSIX symlink, Windows junction), gitdir lines in the real form git writes: the repo identity is the
+        # realpath'd common dir, so a worktree stays the code root's. CI hosts hit this as /var -> /private/var (macOS) and RUNNER~1 (Windows 8.3)
+        with tempfile.TemporaryDirectory() as d:
+            d = os.path.realpath(d)
+            real, alias = os.path.join(d, "real"), os.path.join(d, "alias")
+            os.makedirs(real)
+            self.fixture(real)
+            if os.name == "nt":
+                import _winapi
+                _winapi.CreateJunction(real, alias)
+            else:
+                os.symlink(real, alias)
+            A = alias.replace("\\", "/")
+            if A[1:2] == ":":
+                A = A[0].upper() + A[1:]
+            rows = [
+                ("codeKey", "code_key", [f"{A}/proj2", f"{A}/wt/src/a.py"], {"checkout": f"{A}/wt", "rel": "src/a.py"}),
+                ("indexKey", "index_key", [f"{A}/proj2", f"{A}/wt/src/a.py"], {"key": "@code/src/a.py", "checkout": f"{A}/wt"}),
+                ("codeKey", "code_key", [f"{A}/proj4", f"{A}/proj4wt/src/own.py"], {"checkout": f"{A}/proj4wt", "rel": "src/own.py"}),
+                ("codeKey", "code_key", [f"{A}/proj6", f"{A}/proj6wt/src/own.py"], "foreign"),
+            ]
+            js = DocsLayout.node("[" + ",".join(f"p.{j}({', '.join(json.dumps(a) for a in args)})" for j, _, args, _ in rows) + "]")
+            sys.path.insert(0, DocsLayout.TOOLS)
+            import _project
+            py = [getattr(_project, k)(*args) for _, k, args, _ in rows]
+            if os.name == "nt":
+                os.rmdir(alias)  # the junction itself first: rmtree before 3.12 may descend into a junction
+        for (j, _, args, want), a, b in zip(rows, js, py):
+            with self.subTest(fn=j, args=args):
+                self.assertEqual(a, want, "lib/paths.mjs")
+                self.assertEqual(b, want, "_project.py")
+
     def test_source_suffixes_equal(self):
         # S1: the hooks' list (lib/paths.mjs SOURCE_SUFFIXES) = every language backend's (_lang.source_suffixes()): a suffix added or dropped on one side turns this red
         sys.path.insert(0, DocsLayout.TOOLS)

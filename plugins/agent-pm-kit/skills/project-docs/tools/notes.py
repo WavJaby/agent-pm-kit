@@ -1120,7 +1120,7 @@ def main() -> int:
 
     args = parser.parse_args()
     if getattr(args, "checkout", None):
-        CHECKOUT = Path(args.checkout).absolute()
+        CHECKOUT = Path(args.checkout).resolve()
         _check_checkout(CHECKOUT)
     elif hasattr(args, "checkout"):
         _from_cwd()

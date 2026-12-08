@@ -1,6 +1,6 @@
 // Paths shared by every node entry point. NAME and the state root exist a second time in scripts/_paths.py; tests/test_parity.py holds them equal.
 // The docs table (DOCS_TABLE, projectRoot, docsPaths) exists a second time in skills/project-docs/tools/_project.py; the same test holds it equal.
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -67,12 +67,22 @@ export function findRoot(cwd, markers, bound = null) {
 // own docs/.agent is never read (_project.repo_root refuses it; a hook only skips it, it never blocks a session on layout).
 export function projectRoot(cwd) {
   const [corpus, repo, project] = DOCS_TABLE.ROOT_MARKERS;
+  cwd = realPath(cwd); // the form git reports: 8.3 names expanded (RUNNER~1), symlinks followed (/var -> /private/var); = Path.resolve() in _project
   let git = findRoot(cwd, [repo]);
   let start = cwd;
   const main = git === null ? null : mainCheckout(git);
-  if (main !== null && main !== git) [start, git] = [path.join(main, path.relative(git, path.resolve(cwd))), main];
+  if (main !== null && main !== git) [start, git] = [path.join(main, path.relative(git, cwd)), main];
   return findRoot(start, [corpus], git) ?? git ?? findRoot(cwd, [project]);
 }
+
+// Absolute, symlinks and 8.3 names resolved; a missing path only made absolute (Python Path.resolve(strict=False) resolves its existing prefix: same for every existing cwd).
+const realPath = (p) => {
+  try {
+    return realpathSync.native(p);
+  } catch {
+    return path.resolve(p);
+  }
+};
 
 // The main worktree of the linked worktree at checkout (its .git file names <main>/.git/worktrees/<n>), native separators; else checkout itself.
 // Itself: a main checkout, a submodule, a worktree of a bare repo or of a submodule (no main checkout above the common dir), an unreadable gitdir. Twin: _project.main_checkout.
@@ -205,10 +215,11 @@ export function gitdirTarget(raw, dir) {
 }
 
 // Canonical git common dir of the checkout at dir: its .git dir, or for a .git file the gitdir it names, reduced to the common dir above worktrees/<name>.
+// Realpath'd: the repo's identity, whatever alias dir or the gitdir line uses (8.3 RUNNER~1, /var -> /private/var; git writes its own realpath).
 // null: .git missing, unreadable, no gitdir line, or the gitdir is not a dir. A submodule's gitdir (.git/modules/x) is its own common dir.
 function commonDir(dir) {
   const dotgit = child(dir, ".git");
-  if (isDir(dotgit)) return canonPath(dotgit);
+  if (isDir(dotgit)) return canonPath(realpathSync.native(dotgit));
   let text;
   try {
     text = readFileSync(dotgit, "utf8");
@@ -216,8 +227,9 @@ function commonDir(dir) {
     return null;
   }
   const m = /^gitdir:[ \t]*(.*?)[ \t\r]*$/m.exec(text);
-  const target = m?.[1] ? gitdirTarget(m[1], dir) : null;
+  let target = m?.[1] ? gitdirTarget(m[1], dir) : null;
   if (target === null || !isDir(target)) return null;
+  target = canonPath(realpathSync.native(target));
   const up = parentDir(target);
   return up !== null && up.slice(up.lastIndexOf("/") + 1) === "worktrees" ? parentDir(up) : target;
 }
