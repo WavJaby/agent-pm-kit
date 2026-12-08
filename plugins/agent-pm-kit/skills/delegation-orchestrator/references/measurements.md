@@ -78,6 +78,7 @@ Code keeps the derivation; each entry names its site.
 - quota_lib.py `RESET_JITTER_S` (reset timestamp flips): 2026-11-14, 34 flips in reset5, 42 in reset, 1 real reset5 change.
 - quota_parse.py cache-write pricing (1-hour TTL share): 2026-11-14, 12:08 interval, 1h writes = 44 % of its $.
 - quota_parse_codex.py cache (cold parse cost): 2026-11-24, 1.7 s for 318 files, 468 MB.
+- route_model.py `ESC_MIN` (escalation gate, = `N0["poor"]` 3): a chain's second-link conditional p_t(u | s failed) has no benchmark; t's marginal stands in for it through sigma_u (unfitted), an inexact proxy that `prior()` rates poor. 2026-12-09 log (95 own closed outcomes): one link pair had own escalations (bounded haiku max -> opus low, 2 of 3), none in other kinds; design / research data picks were chains with esc 0/3 (gpt-6-luna max -> gpt-6.1-terra max P 0.88; gemini-3.8-flash high -> sonnet high P 0.95), now data-only.
 
 ### Quota report cache timings (2026-11-24, maintainer's host)
 
