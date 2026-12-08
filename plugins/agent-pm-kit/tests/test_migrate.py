@@ -1523,6 +1523,52 @@ class ChildTimeout(unittest.TestCase):
         self.assertIn("RoutingPins: timeout after 0.01 s in: ", out.splitlines()[-1])
 
 
+STATE_ID = "0.1.20_state_ledger"
+
+
+class StateLedger(unittest.TestCase):
+    """The shipped 0.1.20_state_ledger: `State:` lines and `! AWAY` markers of live docs -> ledger rows, the lines gone; fences, archive and stray lines as its docstring says."""
+
+    PLAN = "docs/.agent/plan/x.md"
+    FILES = {
+        "docs/.agent/.project-docs": "",
+        "docs/.agent/.ledger.jsonl": '{"t": "adopt", "ts": "2026-01-01T00:00:00.000Z"}\n',
+        PLAN: ("---\nkind: plan\n---\n\n# X\n\nState: queued\n\n## S1 First\n\nState: held P0\n\nBody.\n\n- ! AWAY 2026-12-01: kept S2 -- why -- ev\n\n"
+               "### S2 Inner\nState: ask which?\nState: queued\nSee ! AWAY 2026-12-02: inline -- w -- e\n\n```\nState: queued\n```\n"),
+        "docs/.agent/archive/plan/old.md": "# Old\n\n## S1 Old\n\nState: queued\n",
+    }
+    setUp, tearDown, mig = NotesStore.setUp, NotesStore.tearDown, NotesStore.mig
+
+    def read(self, rel):
+        with open(os.path.join(self.p, *rel.split("/")), encoding="utf-8", newline="") as fh:
+            return fh.read()
+
+    def test_plan_lists_rows_and_strays_and_writes_nothing(self):
+        before = self.read(self.PLAN)
+        rc, out = self.mig("plan", STATE_ID)
+        self.assertEqual((rc, out[0]["lines"]), (0, [
+            ".agent/plan/x.md:7: `State:` outside an id'd section: no item, line deleted",
+            ".agent/plan/x.md:11: state row .agent/plan/x.md#S1 = held P0",
+            ".agent/plan/x.md:15: away row .agent/plan/x.md#S1 2026-12-01",
+            ".agent/plan/x.md:18: state row .agent/plan/x.md#S2 = ask which?",
+            ".agent/plan/x.md:19: `State:` second in section S2: no item, line deleted",
+            ".agent/plan/x.md:20: away row .agent/plan/x.md#S2 2026-12-02"]), out)
+        self.assertEqual(self.read(self.PLAN), before)
+
+    def test_apply_moves_marks_into_rows_once(self):
+        self.assertEqual(self.mig("apply", STATE_ID), (0, {"applied": [STATE_ID]}))
+        rows = [json.loads(x) for x in self.read("docs/.agent/.ledger.jsonl").splitlines()][1:]
+        self.assertEqual([{k: r.get(k) for k in ("t", "node", "value", "date", "text")} for r in rows], [
+            {"t": "state", "node": ".agent/plan/x.md#S1", "value": "held P0", "date": None, "text": None},
+            {"t": "away", "node": ".agent/plan/x.md#S1", "value": None, "date": "2026-12-01", "text": "kept S2 -- why -- ev"},
+            {"t": "state", "node": ".agent/plan/x.md#S2", "value": "ask which?", "date": None, "text": None},
+            {"t": "away", "node": ".agent/plan/x.md#S2", "value": None, "date": "2026-12-02", "text": "inline -- w -- e"}])
+        self.assertTrue(all(r["ts"].endswith("Z") and r["session"] is None for r in rows), rows)
+        self.assertEqual(self.read(self.PLAN), "---\nkind: plan\n---\n\n# X\n\n## S1 First\n\nBody.\n\n### S2 Inner\nSee\n\n```\nState: queued\n```\n")
+        self.assertIn("State: queued", self.read("docs/.agent/archive/plan/old.md"))  # history: untouched
+        self.assertEqual(self.mig("plan", STATE_ID), (0, [{"id": STATE_ID, "pending": False, "lines": []}]))  # nothing pending: a rerun is a no-op
+
+
 def run_classes_in_parallel(jobs):
     """Each TestCase class in its own interpreter, `jobs` at a time: every test builds its own temp HOME and project, and spends its time waiting on migrate.py / git subprocesses, so classes overlap their waits. -> exit code."""
     from concurrent.futures import ThreadPoolExecutor

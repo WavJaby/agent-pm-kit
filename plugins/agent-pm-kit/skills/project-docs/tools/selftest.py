@@ -55,6 +55,33 @@ CALL_TIMEOUT_S = CALL_ALONE_S * TEST_LOAD_FACTOR
 LEG_TIMEOUT_S = LEG_ALONE_S * TEST_LOAD_FACTOR
 
 
+OLD_TS = "2000-01-01T00:00:00.000Z"  # a state written before every fixture commit: an open state over a landed commit stays an anomaly
+
+
+def seed_marks(docs: Path, ts: str | None = None) -> None:
+    """Fixture shorthand: the docs under `docs` spell item state and away markers as `State:` / `! AWAY` lines (readable in the fixture); the shipped
+    0.1.20_state_ledger parser turns them into the ledger rows the tools read. The lines stay in the docs as prose; a row equal to the node's current
+    mark is not appended, so a fixture re-seeds after editing a line."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("state_ledger", TOOLS.parents[2] / "migrations" / "0.1.20_state_ledger.py")
+    mig = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mig)  # type: ignore[union-attr]
+    ledger = docs / PRIVATE / ".ledger.jsonl"
+    rows = [json.loads(x) for x in ledger.read_text(encoding="utf-8").splitlines() if x.strip()] if ledger.is_file() else []
+    state = {r["node"]: r.get("value") for r in rows if r.get("t") == "state"}
+    away = {(r["node"], r.get("date"), r.get("text")) for r in rows if r.get("t") == "away"}
+    parsed = mig._rows(docs, mig._found(docs), mig._iso(time.time()))
+    new = [r for r in parsed if (r["t"] == "state" and state.get(r["node"]) != r["value"]) or (r["t"] == "away" and (r["node"], r["date"], r["text"]) not in away)]
+    lines = {r["node"] for r in parsed if r["t"] == "state"}
+    new += [{"t": "state", "node": n, "value": None, "ts": mig._iso(time.time()), "session": None} for n, v in state.items() if v is not None and n not in lines]  # a line the fixture deleted
+    for r in new if ts else []:
+        r["ts"] = ts  # `ts`: every new row's time (default: git blame of the line, else now)
+    ledger.parent.mkdir(parents=True, exist_ok=True)
+    with open(ledger, "a", encoding="utf-8", newline="\n") as f:
+        f.write("".join(json.dumps(r) + "\n" for r in new))
+
+
 def bounded(args: list[str], cwd: Path | None = None, stdin: str | None = None, env: dict | None = None, encoding: str | None = None, timeout: float | None = None) -> subprocess.CompletedProcess:
     """The one way this suite starts a command: text in the locale encoding, stdin closed unless given (an inherited open one blocked a commit hook for 34 min),
     TimeoutExpired past `timeout` (CALL_TIMEOUT_S) with the whole tree killed (no pipes: a grandchild holding one would outlive the kill and block the read)."""
@@ -1262,9 +1289,10 @@ def migration_tools_leg(tmp: Path) -> None:
     # 4 show: a queued item outside a live plan is an anomaly; one in a live plan is `next`
     put(f"docs/{a}/plan/t/note.md", "---\nkind: state\none_line: worker note\n---\n\n## O1 follow-up\nState: queued\n")
     put(f"docs/{a}/plan/t/live.md", "---\nkind: plan\none_line: live plan\n---\n\n## S5 item\nState: queued\n")
+    seed_marks(root / "docs")
     p = tool("docs_state.py", "show", cwd=root)
-    check("show: `State: queued` in a non-plan doc -> one `!` line; in a live plan -> next",
-          f"! {a}/plan/t/note.md#O1: `State: queued` in a doc that is not a live plan (kind state)" in p.stdout and "next plan/t/live.md#S5" in p.stdout
+    check("show: a queued item in a non-plan doc -> one `!` line; in a live plan -> next",
+          f"! {a}/plan/t/note.md#O1: state `queued` in a doc that is not a live plan (kind state)" in p.stdout and "next plan/t/live.md#S5" in p.stdout
           and "next plan/t/note.md" not in p.stdout, p.stdout + p.stderr)
 
 
@@ -1664,67 +1692,46 @@ def docs_candidates_leg(tmp: Path) -> None:
 
 
 def docs_state_leg(tmp: Path) -> None:
-    """G3a gate: `State:` lines + `! AWAY` markers -> section attrs; drift check `state` fires on a bad value, a stray `State:`, a second one; fences and archive docs are skipped."""
-    print("\nstate: State: / ! AWAY in the graph, drift check `state`")
+    """G3a gate (I2): item state and away markers come from ledger rows only -- latest `state` row per node wins, null deletes, a request is an item too,
+    an `away` row with text null clears the node's markers; a `State:` / `! AWAY` line in a doc is prose. Rows naming no item and bad values are `show` anomalies."""
+    print("\nstate: ledger `state` / `away` rows in the graph and in show anomalies")
     root = tmp / "state-proj"
     topic = root / "docs" / PRIVATE / "plan" / "topic"
     topic.mkdir(parents=True)
     new_project(root)
     (topic / "README.md").write_text("# Topic\n", encoding="utf-8")
-    lines = [
-        "# Plan",                                          # 1
-        "! AWAY 2026-12-03: top -- why -- ev",             # 2  doc level: no section around it
-        "State: queued",                                   # 3  outside an id'd section
-        "",                                                # 4
-        "## S1 Good",                                      # 5
-        "State: held P0 probe",                            # 6
-        "",                                                # 7
-        "## S2 Bad",                                       # 8
-        "State: waiting",                                  # 9  unknown keyword
-        "",                                                # 10
-        "## S3 Outer",                                     # 11
-        "State: dropped 2026-12-05 no longer needed",      # 12
-        "! AWAY 2026-12-05: chose A -- cheaper -- R3",     # 13 belongs to S3, not to S3-1
-        "",                                                # 14
-        "### S3-1 Inner",                                  # 15
-        "State: queued",                                   # 16
-        "State: queued",                                   # 17 second State: in S3-1
-        "",                                                # 18
-        "## S4 Missing argument",                          # 19
-        "State: held",                                     # 20 `held` needs a blocker
-        "",                                                # 21
-        "```",                                             # 22
-        "State: nothing",                                  # 23 fenced: not a State: line
-        "```",                                             # 24
-        "",                                                # 25
-        "## S5 Away only",                                 # 26
-        "! AWAY 2026-12-04: x -- y -- z",                  # 27
-    ]
-    (topic / "a.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
-    archived = topic.parents[1] / "archive" / "plan" / "topic"
-    archived.mkdir(parents=True)
-    (archived / "old.md").write_text("---\nkind: plan\n---\n# Old\n\n## S1 Done\nState: waiting\n", encoding="utf-8")
+    (topic / "a.md").write_text("# Plan\n\n## S1 Good\n\n## S2 Bad\n\n## S3 Dropped then cleared\n\n## S4 Prose only\nState: queued\n! AWAY 2026-12-01: prose -- not -- read\n\n"
+                                "## S5 Away cleared\n", encoding="utf-8")
+    t = f"{PRIVATE}/plan/topic/a.md"
+    ts = "2026-12-05T00:00:00.000Z"
+    rows = [{"t": "adopt", "ts": ts}, {"t": "req", "id": "req:1", "ts": ts, "msg": "a1b2c3d4.00000001", "text": "a request"},
+            {"t": "state", "node": f"{t}#S1", "value": "held P0 probe", "ts": ts}, {"t": "state", "node": f"{t}#S1", "value": "queued", "ts": "2026-12-06T00:00:00.000Z"},
+            {"t": "state", "node": f"{t}#S2", "value": "waiting", "ts": ts},
+            {"t": "state", "node": f"{t}#S3", "value": "dropped 2026-12-05 no", "ts": ts}, {"t": "state", "node": f"{t}#S3", "value": None, "ts": ts},
+            {"t": "state", "node": "req:1", "value": "ask which?", "ts": ts},
+            {"t": "state", "node": f"{t}#S9", "value": "queued", "ts": ts},
+            {"t": "away", "node": t, "date": "2026-12-03", "text": "top -- why -- ev", "ts": ts},
+            {"t": "away", "node": f"{t}#S5", "date": "2026-12-04", "text": "x -- y -- z", "ts": ts}, {"t": "away", "node": f"{t}#S5", "date": "2026-12-05", "text": None, "ts": ts},
+            {"t": "away", "node": "req:1", "date": "2026-12-04", "text": "picked B -- cheaper -- R3", "ts": ts}]
+    (root / "docs" / PRIVATE / ".ledger.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
 
     g = json.loads(tool("docs_graph.py", "json", cwd=root).stdout)
-    t = f"{PRIVATE}/plan/topic/a.md"
     nodes = {n["id"]: n for n in g["nodes"]}
-    state = {i.removeprefix(f"{t}#"): n["state"] for i, n in nodes.items() if i.startswith(f"{t}#") and "state" in n}
-    check("graph: section attr `state` = the value as written, innermost section, fence skipped", state == {
-        "S1": "held P0 probe", "S2": "waiting", "S3": "dropped 2026-12-05 no longer needed", "S3-1": "queued", "S4": "held"}, str(state))
-    away = {i.removeprefix(f"{t}#") if i != t else "": n["away"] for i, n in nodes.items() if i.startswith(t) and "away" in n}
-    check("graph: `! AWAY` parsed into date / text / line on its innermost section, doc node when outside every section", away == {
-        "": [{"date": "2026-12-03", "text": "top -- why -- ev", "line": 2}],
-        "S3": [{"date": "2026-12-05", "text": "chose A -- cheaper -- R3", "line": 13}],
-        "S5": [{"date": "2026-12-04", "text": "x -- y -- z", "line": 27}]}, str(away))
-
-    p = tool("docs_drift.py", "--only", "state", cwd=root)
-    found = [ln.strip() for ln in p.stdout.splitlines() if ln.startswith("  ")]
-    pre = f"{PRIVATE}/plan/topic/a.md"
-    check("drift state: stray, bad keyword, second, missing argument -- each once; fence and archive exempt", "=== state: 4 ===" in p.stdout and found == [
-        f"{pre}:3: `State:` outside an id'd section",
-        f"{pre}:9: `State: waiting`: unknown state `waiting`; known: queued, held, ask, manager, dropped",
-        f"{pre}:17: second `State:` in section S3-1",
-        f"{pre}:20: `State: held`: `held` argument must match `\\S.*`"], p.stdout + p.stderr)
+    state = {i.removeprefix(f"{t}#"): (n["item_state"], n["item_state_at"]) for i, n in nodes.items() if "item_state" in n}
+    check("graph: item state = the latest row per node as written, null deletes, a request is an item, a doc line is prose", state == {
+        "S1": ("queued", "2026-12-06T00:00:00.000Z"), "S2": ("waiting", ts), "req:1": ("ask which?", ts)}, str(state))
+    away = {i.removeprefix(f"{t}#") if i != t else "": n["away"] for i, n in nodes.items() if "away" in n}
+    check("graph: away rows on doc, section and request nodes; a null row clears the node; a doc marker is prose", away == {
+        "": [{"date": "2026-12-03", "text": "top -- why -- ev"}], "req:1": [{"date": "2026-12-04", "text": "picked B -- cheaper -- R3"}]}, str(away))
+    p = tool("docs_state.py", "show", "--filter", "anomaly", "--filter", "away", "--filter", "ask", cwd=root)
+    check("show: a state row naming no item and a value outside the grammar are anomalies; away and ask list the request", p.stdout.splitlines() == [
+        "! no default branch (origin/HEAD, main, master all absent): landing not judged",
+        f"! {t}#S2: state `waiting`: unknown state `waiting`; known: queued, held, ask, manager, dropped",
+        f"! {t}#S9: state row names no section or request of the graph",
+        f"! {t}#S1: state `queued` in a doc that is not a live plan (no kind): `next` never lists it; move the item into a plan",
+        "ask req:1 which?",
+        "away plan/topic/a.md 2026-12-03 top -- why -- ev",
+        "away req:1 2026-12-04 picked B -- cheaper -- R3"], p.stdout + p.stderr)
     from _project import state_problem
     check("state grammar: queued bare, held/ask/manager need an argument, dropped needs date + why",
           [state_problem(v) is None for v in ("queued", "queued x", "held P0", "ask q?", "manager do it", "dropped 2026-12-05 why", "dropped why", "dropped 2026-12-05", "")]
@@ -1801,13 +1808,13 @@ def git_state_leg(tmp: Path) -> None:
         os.chdir(cwd)
     g = dg.Graph()
     for nid, st in ((L, "queued"), (R, "queued"), (X, "queued")):
-        g.node(nid, "section", state=st)
-    check("queued + landed -> anomaly; queued + review / gone -> none", ds.state_anomalies(g, gs) == [f"{L}: `State: queued` but commit {landed} is on main"])
+        g.node(nid, "section", item_state=st)
+    check("queued + landed -> anomaly; queued + review / gone -> none", ds.state_anomalies(g, gs) == [f"{L}: state `queued` but commit {landed} is on main"])
     # Every open state waits on something; a landed commit under any of them is a line nobody updated (a PM reported "blocked on a decision" for work merged a week before).
     for st, kw in (("held P0 probe", "held"), ("manager pick the cache layout", "manager"), ("ask keep the v1 format?", "ask")):
-        g.node(L, "section", state=st)
-        check(f"{kw} + landed -> one anomaly naming item and commit", ds.state_anomalies(g, gs) == [f"{L}: `State: {kw}` but commit {landed} is on main"], str(ds.state_anomalies(g, gs)))
-    g.nodes[L].pop("state")
+        g.node(L, "section", item_state=st)
+        check(f"{kw} + landed -> one anomaly naming item and commit", ds.state_anomalies(g, gs) == [f"{L}: state `{kw}` but commit {landed} is on main"], str(ds.state_anomalies(g, gs)))
+    g.nodes[L].pop("item_state")
     check("no State + landed -> no anomaly", ds.state_anomalies(g, gs) == [])
     pre = [{"t": "dispatch", "id": "old", "nodes": []}, {"t": "adopt", "ts": "2026-12-05T00:00:00.000Z"}, {"t": "dispatch", "id": "new", "nodes": []}]
     check("ledger anomalies judge dispatches from the adopt row on only", ds.ledger_anomalies(g, pre) == ["new: dispatch brief has no `Nodes:` line"], str(ds.ledger_anomalies(g, pre)))
@@ -2015,7 +2022,7 @@ def runner_leg(root: Path, gs: dict) -> None:
 
 def docs_request_leg(tmp: Path) -> None:
     """G3h gate: `docs_state.py rec` / `adopt` and the request nodes of `docs_graph.build` in a temp code repo -- the Q8 example, refusals leave every file byte-identical, the lock, atomic write order, closure by citation / landing, implementer anomaly."""
-    print("\nrec: requests, State lines, commits, ledger lock, request nodes")
+    print("\nrec: requests, item state, commits, ledger lock, request nodes")
     root = tmp / "req-proj"
     topic = root / "docs" / PRIVATE / "plan" / "topic"
     topic.mkdir(parents=True)
@@ -2036,7 +2043,7 @@ def docs_request_leg(tmp: Path) -> None:
     feat_sha = commit("feat")
     run(["git", "checkout", "-q", "main"], root, check=True)
     plan = topic / "p.md"
-    plan.write_text("# Plan\n\n## S1 First\ntext one\n\n## S2 Second\nState: queued\n\ntext two\n\n## S3 Third\nState: queued\nbody three\n\n"
+    plan.write_text("# Plan\n\n## S1 First\ntext one\n\n## S2 Second\ntext two\n\n## S3 Third\nbody three\n\n"
                     "## D6 Decision\nbody six\n\n## P0 Probe\ntail\n", encoding="utf-8")
     P = "plan/topic/p.md"
     N = f"{PRIVATE}/{P}"  # graph id
@@ -2064,8 +2071,11 @@ def docs_request_leg(tmp: Path) -> None:
     p = tool("docs_state.py", "adopt", cwd=root)
     check("second adopt changes nothing", p.returncode == 0 and p.stdout.startswith("already adopted") and len(rows()) == 1, p.stdout + p.stderr)
 
-    # --- the Q8 example: requests (closed with a record / open attached), ack, State insert / replace / delete, commit by sha prefix
+    # --- the Q8 example: requests (closed with a record / open attached), ack, item state set / replaced / deleted, commit by sha prefix
     today = date.today().isoformat()
+    p = rec({"state": {f"{P}#S2": "queued", f"{P}#S3": "queued"}})
+    check("rec state alone: one `state` row per item, no doc written", p.returncode == 0 and p.stdout.splitlines()[:2] == [
+        f"~ {P}#S2 state: (none) -> queued", f"~ {P}#S3 state: (none) -> queued"] and "State" not in plan.read_text(encoding="utf-8"), p.stdout + p.stderr)
     p = rec({"msgs": {"a1b2c3d4.00000007": [{"text": "keep manual compaction", "at": f"{P}#D6", "record": "O3: manual compaction stays; no Now write first"},
                                       {"text": "probe the Stop payload"}],
                       "a1b2c3d4.00000008": None},
@@ -2075,21 +2085,23 @@ def docs_request_leg(tmp: Path) -> None:
         f'+ req:1 a1b2c3d4.00000007 "keep manual compaction" -> {P}#D6 closed',
         '+ req:2 a1b2c3d4.00000007 "probe the Stop payload" open',
         "= a1b2c3d4.00000008 null",
-        f"~ {P}#S1 State: (none) -> ask which option?",
-        f"~ {P}#S2 State: queued -> held P0",
-        f"- {P}#S3 State: queued",
+        f"~ {P}#S1 state: (none) -> ask which option?",
+        f"~ {P}#S2 state: queued -> held P0",
+        f"- {P}#S3 state: queued",
         f"> {P}#S1 {main_sha[:7]} landed",
-        "open requests: 1 (docs_state.py show --filter request)",
-        f"! {N}#S1: `State: ask` but commit {main_sha} is on main"], p.stdout + p.stderr)  # an open state over landed work: rec reports the contradiction it wrote
+        "open requests: 1 (docs_state.py show --filter request)"], p.stdout + p.stderr)  # S1's state is written after its commit landed: a revisited state, no anomaly
     got = rows()
     check("rec: ledger rows (ts dropped; sha prefix stored full)", all(re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z", r.pop("ts")) for r in got) and got[1:] == [
+        {"t": "state", "node": f"{N}#S2", "value": "queued", "session": None}, {"t": "state", "node": f"{N}#S3", "value": "queued", "session": None},
         {"t": "req", "id": "req:1", "session": "a1b2c3d4", "msg": "a1b2c3d4.00000007", "text": "keep manual compaction", "at": f"{N}#D6"},
         {"t": "req", "id": "req:2", "session": "a1b2c3d4", "msg": "a1b2c3d4.00000007", "text": "probe the Stop payload"},
         {"t": "msg", "key": "a1b2c3d4.00000007", "session": "a1b2c3d4", "reqs": ["req:1", "req:2"]},
         {"t": "msg", "key": "a1b2c3d4.00000008", "session": "a1b2c3d4", "reqs": None},
+        {"t": "state", "node": f"{N}#S1", "value": "ask which option?", "session": "a1b2c3d4"}, {"t": "state", "node": f"{N}#S2", "value": "held P0", "session": "a1b2c3d4"},
+        {"t": "state", "node": f"{N}#S3", "value": None, "session": "a1b2c3d4"},
         {"t": "commit", "node": f"{N}#S1", "sha": main_sha, "session": "a1b2c3d4"}] and len(main_sha) == 40, str(got))
-    check("rec: doc lines (State inserted / replaced / deleted, record appended as the section's last line)", plan.read_text(encoding="utf-8") == (
-        "# Plan\n\n## S1 First\nState: ask which option?\n\ntext one\n\n## S2 Second\nState: held P0\n\ntext two\n\n## S3 Third\nbody three\n\n"
+    check("rec: doc lines (no state line written; record appended as the section's last line)", plan.read_text(encoding="utf-8") == (
+        "# Plan\n\n## S1 First\ntext one\n\n## S2 Second\ntext two\n\n## S3 Third\nbody three\n\n"
         f"## D6 Decision\nbody six\n- {today} [user] O3: manual compaction stays; no Now write first (req:1)\n\n## P0 Probe\ntail\n"))
 
     # --- request nodes, req: cites edges, unknown id
@@ -2102,18 +2114,18 @@ def docs_request_leg(tmp: Path) -> None:
         "req:1": {"id": "req:1", "type": "request", "text": "keep manual compaction", "msg": "a1b2c3d4.00000007", "at": f"{N}#D6", "state": "closed", "closed_by": N},
         "req:2": {"id": "req:2", "type": "request", "text": "probe the Stop payload", "msg": "a1b2c3d4.00000007", "state": "open"}}, str(nodes))
     cites = [(e["from"], e["to"], e["line"]) for e in g["edges"] if e["to"].startswith("req:")]
-    check("graph: `req:` cites edge from the citing doc, with its line", cites == [(N, "req:1", 18)], str(cites))
+    check("graph: `req:` cites edge from the citing doc, with its line", cites == [(N, "req:1", 14)], str(cites))
     check("graph: unknown id -> one finding each, plain or in an inline code span; fenced block and archive doc ignored", [f for f in g["findings"] if "req:" in f] == [
         f"{PRIVATE}/plan/topic/q.md:3: cites `req:77`: no such request in the ledger", f"{PRIVATE}/plan/topic/q.md:3: cites `req:88`: no such request in the ledger"], str(g["findings"]))
     p = tool("docs_graph.py", "around", "req:1", cwd=root)
-    check("around a request node: kind column and the citing doc", p.stdout.splitlines()[0] == "node req:1 request" and f"1 in cites {P} L18" in p.stdout, p.stdout + p.stderr)
+    check("around a request node: kind column and the citing doc", p.stdout.splitlines()[0] == "node req:1 request" and f"1 in cites {P} L14" in p.stdout, p.stdout + p.stderr)
     (topic / "q.md").unlink()
     (topic.parents[1] / "archive" / "plan" / "topic" / "old.md").unlink()
 
     # --- refusals: exit 2 and every file byte-identical, though the payload also holds a valid request
     good = {"a1b2c3d4.00000030": [{"text": "valid part"}]}
     for name, payload in (
-            ("invalid State value", {"msgs": good, "state": {f"{P}#S2": "waiting"}}),
+            ("invalid state value", {"msgs": good, "state": {f"{P}#S2": "waiting"}}),
             ("unknown `at`", {"msgs": {"a1b2c3d4.00000030": [{"text": "x", "at": f"{P}#Z9"}]}}),
             ("`at` without `record`", {"msgs": {"a1b2c3d4.00000030": [{"text": "x", "at": f"{P}#D6"}]}}),
             ("unknown `commits` node", {"msgs": good, "commits": {f"{P}#Z9": main_sha}}),
@@ -2186,9 +2198,9 @@ def docs_request_leg(tmp: Path) -> None:
     first = json.loads(py(join).stdout)
     check("implementer report without a commit row -> anomaly; researcher report -> none", first["anomalies"] == [f"{N}#S2: implementer report agent-impl has no recorded commit"], str(first))
     p = rec({"commits": {"req:2": main_sha[:7], "req:3": feat_sha[:7], f"{N}#S2": main_sha[:7]}})
-    check("rec commits for requests: landed / review lines, open count, S2 typed held but landed -> anomaly line", p.returncode == 0 and p.stdout.splitlines() == [
+    check("rec commits for requests: landed / review lines, open count; S2 held, written after the landing -> no anomaly", p.returncode == 0 and p.stdout.splitlines() == [
         f"> req:2 {main_sha[:7]} landed", f"> req:3 {feat_sha[:7]} review feat", f"> {P}#S2 {main_sha[:7]} landed",
-        "open requests: 5 (docs_state.py show --filter request)", f"! {N}#S2: `State: held` but commit {main_sha} is on main"], p.stdout + p.stderr)
+        "open requests: 5 (docs_state.py show --filter request)"], p.stdout + p.stderr)
     after = json.loads(py(join).stdout)
     check("request closed by citation (req:1) or by a landed commit (req:2); an unmerged branch leaves it open (req:3, review on feat)",
           after["req"]["req:1"] == ["closed", N] and after["req"]["req:2"] == ["closed", main_sha] and after["req"]["req:3"] == ["open", None]
@@ -2336,11 +2348,12 @@ def docs_show_leg(tmp: Path) -> None:
         {"t": "commit", "node": "req:1", "sha": feat_sha},
     ]
     (agent / ".ledger.jsonl").write_text("".join(json.dumps(r) + "\n" for r in ledger_rows), encoding="utf-8")
+    seed_marks(agent.parent, ts=OLD_TS)
 
     f7 = feat_sha[:7]
     expected = [
         f"! {N}#S12: recorded commit {gone} is not in the repository",
-        f"! {N}#S8: `State: queued` but commit {main_sha} is on main",
+        f"! {N}#S8: state `queued` but commit {main_sha} is on main",
         "! agent-nonode: dispatch brief has no `Nodes:` line",
         f"! {N}#S13: implementer report agent-bad has no recorded commit",
         f"! {N}:{cite_line}: cites `req:99`: no such request in the ledger",
@@ -2487,14 +2500,15 @@ def derived_landing_leg(tmp: Path) -> None:
     (agent / ".ledger.jsonl").write_text("".join(json.dumps(r) + "\n" for r in ledger_rows), encoding="utf-8")
 
     def show() -> list[str]:
+        seed_marks(agent.parent)  # the ledger is rewritten between calls: re-seed; a row's ts = the line's docs-repo commit time, as the migration writes it
         p = tool("docs_state.py", "show", "--max-chars", "0", cwd=root)
         if p.returncode != 0:
             check("show runs", False, p.stderr)
         return p.stdout.splitlines()
 
     out = show()
-    a1 = f"! {N}#A1: `State: manager` but commit {tips['wa']} is on main"
-    a2 = f"! {N}#A2: `State: manager` but commit {tips['wb']} is on main"
+    a1 = f"! {N}#A1: state `manager` but commit {tips['wa']} is on main"
+    a2 = f"! {N}#A2: state `manager` but commit {tips['wb']} is on main"
     check("dispatch branch merged, no commit row -> landed: open State written before the merge -> anomaly (merge time judged, not the earlier tip time)", a1 in out and a2 in out, "\n".join(out))
     check("reported implementers whose branch carries commits -> no `no recorded commit` anomaly", not any("has no recorded commit" in ln for ln in out), "\n".join(out))
     check("dispatch branch with a commit, unmerged, running -> `running`, no review line", f"running {P}#A3 implementer dC c" in out and not any(ln.startswith(f"review {P}#A3") for ln in out), "\n".join(out))
@@ -2820,6 +2834,7 @@ def drain_leg(tmp: Path) -> None:
     def put(rel: str, text: str) -> None:
         (agent / rel).parent.mkdir(parents=True, exist_ok=True)
         (agent / rel).write_text(text, encoding="utf-8")
+        seed_marks(agent.parent)
 
     for d in ("t", "u", "v"):
         (root / d).mkdir()
@@ -2874,7 +2889,7 @@ def incremental_migration_leg(tmp: Path) -> None:
     for d in ("memory", "report", "plan/t"):
         (agent / d).mkdir(parents=True)
     new_project(root)
-    put = lambda rel, text: (agent / rel).write_text(text, encoding="utf-8")  # noqa: E731
+    put = lambda rel, text: ((agent / rel).write_text(text, encoding="utf-8"), seed_marks(agent.parent))  # noqa: E731  fixture State: lines -> ledger rows
     put("memory/M1.md", "---\none_line: clean, kind from the path\n---\n\n# M1\n")
     (root / "t").mkdir()  # plan/t/ mirrors code dir t/ (plan-path) and each plan holds an open item (plan-closed): neither is legacy here
     (root / "t" / "x.py").write_text("X = 1\n", encoding="utf-8")
@@ -3293,6 +3308,7 @@ def module_mirror_leg(tmp: Path) -> None:
     for rel, text in docs.items():
         (agent / rel).parent.mkdir(parents=True, exist_ok=True)
         (agent / rel).write_text(text, encoding="utf-8")
+        seed_marks(agent.parent)
     drift = tool("docs_drift.py", *[a for c in ("module-size", "module-data", "module-path", "plan-path", "plan-closed", "memory-scope") for a in ("--only", c)], cwd=root).stdout
     r = f"{PRIVATE}/reference/pkg"
     check("module-size: doc longer than its counted code (excluded files not counted); a doc within its bound is silent",
@@ -3417,7 +3433,7 @@ def legacy_marker_leg(tmp: Path) -> None:
     (root / "t" / "x.py").write_text("X = 1\n", encoding="utf-8")
     run(["git", "add", "t"], root, check=True)
     run(["git", "commit", "-qm", "code"], root, check=True)
-    put = lambda rel, text: (agent / rel).write_text(text, encoding="utf-8")  # noqa: E731
+    put = lambda rel, text: ((agent / rel).write_text(text, encoding="utf-8"), seed_marks(agent.parent))  # noqa: E731  fixture State: lines -> ledger rows
     put("plan/t/README.md", "---\nkind: plan\none_line: clean working-set README\n---\n\n# t\n\n<!-- index:begin -->\n<!-- index:end -->\n\n## S1 Open\nState: queued\n")
     put("plan/t/a.md", "---\nkind: plan\n---\n\n# a\n\n## S1 Open\nState: queued\n")  # legacy: no one_line
     put("plan/t/b.md", "---\nkind: plan\none_line: migrated\n---\n\n# b\n\n## S1 Open\nState: queued\n")  # clean

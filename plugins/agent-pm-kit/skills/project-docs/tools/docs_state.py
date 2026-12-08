@@ -8,9 +8,10 @@
 
 `Default: mutating` is the tool's weakest guarantee: `init`, `rec` and `adopt` write (ledger, docs; init also .gitignore, the docs/.agent repo, the pre-commit gate); `show` is read-only: its `--clean` / `--json` / `--filter` / `--plan` / `--max-chars` only change what is printed.
 
-The ledger (docs/.agent/.ledger.jsonl, append-only JSONL, tracked by the docs/.agent repo) is the only home of state that no document carries: manager requests, the commit that implemented an item, the
-adoption mark. Rows: `adopt` {t, ts}; `msg` {t, key, session, ts, reqs: [req ids] | null}; `req` {t, id: "req:<n>", ts, session, msg, text, at?, record? (only when `at` is a request)};
-`commit` {t, node, sha, ts, session}; `close` {t, node: "req:<n>", reason, ts, session}; hooks/dispatch-log.mjs adds `dispatch` (with `worktrees` [{path, branch, base}] when the call created one) and `report` {t, id, status, reason?}; `rec close` adds `report` status `closed`.
+The ledger (docs/.agent/.ledger.jsonl, append-only JSONL, tracked by the docs/.agent repo) is the only home of project state: manager requests, item state, `! AWAY` decisions, the commit that
+implemented an item, the adoption mark. A doc holds content only. Rows: `adopt` {t, ts}; `msg` {t, key, session, ts, reqs: [req ids] | null}; `req` {t, id: "req:<n>", ts, session, msg, text, at?, record? (only when `at` is a request)};
+`commit` {t, node, sha, ts, session}; `state` {t, node, value: str | null, ts, session} (latest per node wins); `away` {t, node, date, text: str | null, ts, session} (null clears the node's markers);
+`close` {t, node: "req:<n>", reason, ts, session}; hooks/dispatch-log.mjs adds `dispatch` (with `worktrees` [{path, branch, base}] when the call created one) and `report` {t, id, status, reason?}; `rec close` adds `report` status `closed`.
 A report whose status is in ENDED (`cancelled`: T3 task_cancel, `killed`: native TaskStop, `closed`: `rec close`) ends the dispatch without a hand-back: not running, never in review, no missing-commit anomaly. Node ids in rows are graph ids (`.agent/plan/x.md#S1`); the input accepts any form `docs_graph.py around` accepts.
 
 adopt: writes the `adopt` row (once; a second call changes nothing). From it on the project enforces request recording; `rec` refuses before it.
@@ -23,14 +24,17 @@ init [--gate]: the one entry into project-docs, from no docs/ at all or from a d
 
 rec: ONE call per turn, before the reply text, JSON on stdin, every key optional:
   {"msgs":    {"<session8>.<record8>": null | [{"text": "<request, one line>", "at": "<node>", "record": "<decision line>"}]},
-   "state":   {"<doc>#<section id>": "<State value> | null"},
+   "state":   {"<doc>#<section id>" | "req:<n>": "<state value> | null"},
+   "away":    {"<doc>" | "<doc>#<section id>" | "req:<n>": "<what -- why -- evidence> | null"},
    "commits": {"<doc>#<section id>" | "req:<n>": "<sha or unique prefix>"},
    "close":   {"<dispatch id>" | "<doc>#<section id>" | "req:<n>": "<reason or outcome, one line>"}}
   msgs: null = a reply that decides nothing ("got it", "thanks"), recorded as such; a reply that approves or picks (an AskUserQuestion answer included) is a request with `at` + `record`; a list = one `req` row per request (id = max in the ledger + 1). `at` without `record` is refused: an open request has no `at`.
     `at` (an id'd section) + `record`: appends `- <date> [user] <record> (req:<n>)` as the last line of that section, which closes the request in the same call (a doc citing `req:<n>` is what closes it).
     `at: "req:<m>"` + `record`: the decision is stored on the new `req` row (`at`, `record`), closed at once, no doc written; `docs_graph.py around req:<m>` lists it (edge `decides`).
     A key recorded before is refused (checked under the lock).
-  state: replaces or inserts the `State:` line right under the heading (STATE_VALUES grammar); null deletes it.
+  state: the item's state, a `state` row (STATE_VALUES grammar: queued, held <blocker>, ask <question>, manager <action>, dropped <date> <why>); null = none (landed, or no longer tracked).
+    A value equal to the current one writes nothing.
+  away: a manager-away decision pending the manager's review (delegation-orchestrator §8), an `away` row dated today; null = reviewed: clears every marker of the node.
   commits: the sha resolves in the code root and is stored full; the latest row per node wins. `commit_pairs(rows)` -> {node: sha} feeds `docs_graph.git_state`.
   close: ends a running dispatch no completion or cancel will end (a worker lost: thread stopped, session gone): a `report` row status `closed` with the reason. Key = the id `show` prints
     on its `running` line, or the item (every running dispatch of it). A cancel through T3 task_cancel or TaskStop needs no close: the hook or the notification records it.
@@ -38,14 +42,15 @@ rec: ONE call per turn, before the reply text, JSON on stdin, every key optional
     an unknown or already closed request is refused. Landing closes a request only when none of its dispatches is running or in review (a split request waits for every branch).
 All input is validated first: any error -> exit 2, nothing written. Then, under the lock file docs/.agent/.ledger.lock (_project.ledger_lock): ids are allocated, all ledger rows
 are appended in one write, then each changed doc is replaced via temp file + os.replace. Ledger first on purpose: a crash in between leaves an open request, never a citation of an unknown id.
-Output, one line per change: `+ req:<n> <key> "<text>" -> <at> closed | open @<at> | open`, `= <key> null`, `~ <node> State: <old> -> <new>`, `- <node> State: <old>`, `> <node> <sha7> landed | review <branches> | gone`, `x <dispatch id> | req:<n> closed: <reason>`,
-then `open requests: N` and a `!` line per anomaly of the touched nodes.
+Output, one line per change: `+ req:<n> <key> "<text>" -> <at> closed | open @<at> | open`, `= <key> null`, `~ <node> state: <old> -> <new>`, `- <node> state: <old>`, `= <node> state: <value>`,
+`+ <node> away <date> <text>`, `- <node> away: <n> cleared`, `> <node> <sha7> landed | review <branches> | gone`, `x <dispatch id> | req:<n> closed: <reason>`,
+then `open requests: N` and a `!` line per anomaly of the touched nodes. All writes are ledger rows except the decision line `record` appends to a section.
 Every successful rec also finishes an incremental migration: `migration: incremental` with no legacy doc left and no module open (drain next none) -> the line is removed from docs/.agent/.project-docs (the rest byte for byte)
 and `migration incremental done: ...` printed; a rerun finds no line and prints nothing for it.
 
-show [--filter GROUP]... [--plan DOC] [--max-chars N] [--json] [--clean [--messages KEY...]]: the project state, derived from the graph (`State:` lines, request nodes, docs), git and the ledger.
+show [--filter GROUP]... [--plan DOC] [--max-chars N] [--json] [--clean [--messages KEY...]]: the project state, derived from the graph (docs, request nodes), git and the ledger (item state, away).
   One line per item `<group> <node> <detail>` (`! <text>` for an anomaly), groups in this order, nothing stored:
-  `!` anomaly   contradictions: a landed commit under an open `State:` (queued, held, ask, manager) not rewritten since the landing, a recorded commit git cannot resolve, an implementer report with no commit, a dispatch with no `Nodes:` line, naming an item no doc defines or a context id that names nothing (judged by kind: doc id / request in the graph, code path + symbol in the code root), a cited unknown `req:<n>`, a `State: queued` item in a live doc that is not a live plan (no group would list it)
+  `!` anomaly   contradictions: a landed commit under an open item state (queued, held, ask, manager) not rewritten since the landing, a `state` / `away` row naming no item or a state value outside the grammar, a recorded commit git cannot resolve, an implementer report with no commit, a dispatch with no `Nodes:` line, naming an item no doc defines or a context id that names nothing (judged by kind: doc id / request in the graph, code path + symbol in the code root), a cited unknown `req:<n>`, a queued section in a live doc that is not a live plan (no group would list it)
   migration     `migration: incremental` in docs/.agent/.project-docs (L11): one line, the count of legacy docs left (`docs_drift.legacy_docs`, derived, never stored);
                 `--filter migration` adds a line per doc with its reason. None left -> one line saying so; the next `rec` removes the `migration:` line. Not with `--plan`.
                 While it is on (not with `--plan`), an item of a legacy doc reads `<group> <id> legacy ...` in every group (the same list).
@@ -54,12 +59,12 @@ show [--filter GROUP]... [--plan DOC] [--max-chars N] [--json] [--clean [--messa
   routing       one line: this project's open routing attempts (<state>/routing/log.jsonl dispatch rows of the cwd's main repo root with no outcome; route_log.open_attempts), their task names, and the
                 `route.py record` call that closes one. Not with `--plan`.
   review        an item or request whose recorded commit is on an unmerged branch (merge owed): `<node> <sha7> <branches>`
-  request       open manager requests (a request in review is listed there only): `req:<n> open [@<node>] "<text>"`
-  held / ask / manager   items typed `State: held|ask|manager <text>` (`held` with a recorded unmerged commit also names it)
-  away          `! AWAY` markers: `<node> <date> <what -- why -- evidence>`
-  next          `State: queued` items of live plans (kind plan, status live), plan order = `relations: {type: after}`, then of live reports, R<n> ascending; document order
-                within a doc; not running, in review or already landed: `<node> <heading text after the id>`
-  report        live docs under report/ (kind derived from the path) whose `## R<n>` section has no `State:`, or an open one no other group shows (`held` / `ask` / `manager` / `next` list it there; closed = `dropped`; done = moved to archive/report/), newest R<n> first, `[<state>]` when set
+  request       open manager requests with no item state (a request in review is listed there only): `req:<n> open [@<node>] "<text>"`
+  held / ask / manager   items (sections, open requests) in state `held|ask|manager <text>` (`held` with a recorded unmerged commit also names it)
+  away          away markers: `<node> <date> <what -- why -- evidence>`
+  next          queued items: sections of live plans (kind plan, status live), plan order = `relations: {type: after}`, then of live reports, R<n> ascending; document order
+                within a doc; then open requests, ledger order; not running, in review or already landed: `<node> <heading text after the id | request text>`
+  report        live docs under report/ (kind derived from the path) whose `## R<n>` section has no item state, or an open one no other group shows (`held` / `ask` / `manager` / `next` list it there; closed = `dropped`; done = moved to archive/report/), newest R<n> first, `[<state>]` when set
   git           a WSL code root whose distro failed the git probe (`git runner host: ...`: host git, worktree `dirty` may be false), merge / rebase / cherry-pick in progress, linked worktrees (`in use` = recorded by a running dispatch, or born after a running worktree-isolated dispatch that recorded none began and recorded by no dispatch; `removable` = clean and merged into the default branch: a cancelled or closed worker's too), branches ahead of their upstream
   Landed is judged per item from git: the ledger's `commit` rows (`rec commits`, manual landings) and the branch a dispatch row recorded (`worktrees`,
   dispatch-log.mjs): that branch merged into the default branch = landed, reported and unmerged = review, no hand `rec` needed (`branch_landings`).
@@ -71,7 +76,7 @@ show [--filter GROUP]... [--plan DOC] [--max-chars N] [--json] [--clean [--messa
   without `--messages` the message check is not made and the output says so.
 
 Reads: docs/.agent/.ledger.jsonl, docs/.agent/.project-docs, docs/ (the graph), git of the code root; show also ~/.agent-pm-kit/routing/log.jsonl
-Writes: rec: ledger, docs, the removal of a finished `migration:` line in .project-docs; adopt: ledger; init: docs/.agent (marker, ledger, .gitignore, its repo), the project .gitignore, with --gate the pre-commit hook; show: nothing
+Writes: rec: ledger, a decision line in a section (`record` with a section `at`), the removal of a finished `migration:` line in .project-docs; adopt: ledger; init: docs/.agent (marker, ledger, .gitignore, its repo), the project .gitignore, with --gate the pre-commit hook; show: nothing
 Default: mutating
 """
 
@@ -86,14 +91,14 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from _project import (INCREMENTAL, LEDGER, MSG_KEY, OPT_IN, PRIVATE, REQ_ID, STATE_LINE, clear_migration, code_root, dispatch_nodes, git, init_private_repo, is_archived,
+from _project import (INCREMENTAL, LEDGER, MSG_KEY, OPT_IN, PRIVATE, REQ_ID, clear_migration, code_root, dispatch_nodes, git, init_private_repo, is_archived,
                       drain_mode, ledger_lock, migration_mode, misplaced_private, read_doc, read_ledger, state_problem, write_doc)
-from docs_graph import (UNKNOWN_REQUEST, DRAIN_DAYS, Graph, _sections, build, close_by_landing, default_branch, drain_next, git_refs, git_state, landed_at, lookup, short, state_line_no,
-                        state_written_at)
+from docs_graph import (ITEM_MARK_TYPES, UNKNOWN_REQUEST, DRAIN_DAYS, Graph, _sections, build, close_by_landing, default_branch, drain_next, git_refs, git_state, landed_at, lookup,
+                        short)
 from docs_links import DOCS, ROOT, Symbols
 from git_hooks import GateError, corpus_ignored, ignore_corpus, install as install_gate, plan as gate_plan
 
-INPUT_KEYS = ("msgs", "state", "commits", "close")
+INPUT_KEYS = ("msgs", "state", "away", "commits", "close")
 REQUEST_KEYS = ("text", "at", "record")
 SHA = re.compile(r"[0-9a-fA-F]{4,40}")
 
@@ -125,18 +130,19 @@ OPEN_STATES = ("queued", "held", "ask", "manager")  # State keywords that say th
 
 
 def state_anomalies(g: Graph, gs: dict) -> list[str]:
-    """Join of `git_state` and the graph: a node whose `State:` is open (OPEN_STATES) while its commit is on the default branch and the `State:` line was
-    not rewritten after the landing (`landed_at` vs `state_written_at`) -- the work landed, the line still says it waits. A stale `manager` line once had a PM
-    report "blocked on a decision" for work merged a week earlier. A line written after the landing is a revisited state (a manager action that follows a landing:
-    verify, release) and passes; either time unknown (no docs repo, sha not on the default branch any more) -> flagged, as before the refinement."""
+    """Join of `git_state` and the graph: an item whose state is open (OPEN_STATES) while its commit is on the default branch and the state was not
+    rewritten after the landing (`landed_at` vs the `state` row's ts, attr `item_state_at`) -- the work landed, the state still says it waits. A stale `manager`
+    state once had a PM report "blocked on a decision" for work merged a week earlier. A state written after the landing is a revisited state (a manager action
+    that follows a landing: verify, release) and passes; either time unknown (sha not on the default branch any more) -> flagged."""
     out = []
     for node, r in gs["nodes"].items():
-        kw = (g.nodes.get(node, {}).get("state") or "").split(" ")[0]
+        n = g.nodes.get(node, {})
+        kw = (n.get("item_state") or "").split(" ")[0]
         if r["state"] == "landed" and kw in OPEN_STATES:
-            landed, written = landed_at(Path(gs["code"]), r["sha"], gs["default"]), state_written_at(node)
+            landed, written = landed_at(Path(gs["code"]), r["sha"], gs["default"]), _epoch(n.get("item_state_at"))
             if landed is not None and written is not None and written > landed:
                 continue
-            out.append(f"{node}: `State: {kw}` but commit {r['sha']} is on {gs['default']}")
+            out.append(f"{node}: state `{kw}` but commit {r['sha']} is on {gs['default']}")
     return out
 
 
@@ -164,8 +170,10 @@ def ledger_anomalies(g: Graph, rows: list[dict], landed: object = ()) -> list[st
     code path against the code root, symbol through `_lang`);
     and an implementer (dispatch row `role`) whose hand-back `report` row (`hand_backs`) exists but whose item (first dispatch node) has neither a `commit` row nor a commit judged in
     `landed` (the nodes of `git_state`, branch-derived landings included): the hand-back was never recorded. Other roles hand back no commit.
-    A dispatch to an item no doc defines is how a decision taken outside the plan shows up: the item is worked on, no `State:` line can ever say so.
+    A dispatch to an item no doc defines is how a decision taken outside the plan shows up: the item is worked on, no item state can ever say so.
     Dispatches appended before the `adopt` row are not judged: they predate the brief and recording rules, and an append-only ledger could never clear them.
+    Item marks (`state` / `away` rows, any position): the current state or a live away marker of a node the graph lacks (a section renamed by hand, not by
+    docs_move / docs_split, which rewrite the rows), and a current state value outside STATE_VALUES (a migrated `State:` line keeps its text as written).
     """
     committed = {lookup(g, node) or node for node in commit_pairs(rows)} | set(landed)
     reported = hand_backs(rows)
@@ -189,6 +197,22 @@ def ledger_anomalies(g: Graph, rows: list[dict], landed: object = ()) -> list[st
             item = lookup(g, nodes[0]) or nodes[0]
             if item not in committed:
                 out.append(f"{item}: implementer report {r['id']} has no recorded commit")
+    current: dict[tuple[str, str], object] = {}
+    for r in rows:
+        if r.get("t") in ITEM_MARK_TYPES and isinstance(r.get("node"), str):
+            key = (r["t"], r["node"])
+            if r["t"] == "state" or r.get("text") is None:
+                current[key] = r.get("value") if r["t"] == "state" else None
+            elif current.get(key) is None:
+                current[key] = r.get("text")
+    for (kind, name), value in current.items():
+        if value is None:
+            continue
+        node = lookup(g, name)
+        if node is None or g.nodes[node]["type"] not in ITEM_MARK_TYPES[kind]:
+            out.append(f"{name}: {kind} row names no {' or '.join(ITEM_MARK_TYPES[kind])} of the graph")
+        elif kind == "state" and (why := state_problem(str(value))):
+            out.append(f"{name}: state `{value}`: {why}")
     return list(dict.fromkeys(out))
 
 
@@ -197,12 +221,12 @@ def _now_iso(now: datetime) -> str:
 
 
 def _validate(payload: object, g: Graph, code: Path, rows: list[dict]) -> dict:
-    """Input -> plan {msgs: {key: None | [{text, at, record}]}, state: {node: value | None}, commits: {node: full sha}, close: {dispatch id: reason}, requests: {req id: outcome}}, nodes canonical;
+    """Input -> plan {msgs: {key: None | [{text, at, record}]}, state: {node: value | None}, away: {node: text | None}, commits: {node: full sha}, close: {dispatch id: reason}, requests: {req id: outcome}}, nodes canonical;
     every problem listed, then RecError. `rows` = the ledger: `close` keys resolve against its running dispatches."""
     errors: list[str] = []
     if not isinstance(payload, dict) or not set(payload) <= set(INPUT_KEYS):
         raise RecError(f"input must be a JSON object with keys from {', '.join(INPUT_KEYS)}")
-    plan: dict = {"msgs": {}, "state": {}, "commits": {}, "close": {}, "requests": {}}
+    plan: dict = {"msgs": {}, "state": {}, "away": {}, "commits": {}, "close": {}, "requests": {}}
     for part in INPUT_KEYS:
         if not isinstance(payload.get(part, {}), dict):
             errors.append(f"{part}: must be an object")
@@ -242,8 +266,8 @@ def _validate(payload: object, g: Graph, code: Path, rows: list[dict]) -> dict:
 
     for node_in, value in payload.get("state", {}).items():
         node = lookup(g, node_in)
-        if node is None or g.nodes[node]["type"] != "section":
-            errors.append(f"state {node_in!r}: not an id'd section of the graph")
+        if node is None or g.nodes[node]["type"] not in ITEM_MARK_TYPES["state"]:
+            errors.append(f"state {node_in!r}: not an id'd section or request of the graph")
         elif node in plan["state"]:
             errors.append(f"state {node_in!r}: node given twice")
         elif value is None:
@@ -252,6 +276,17 @@ def _validate(payload: object, g: Graph, code: Path, rows: list[dict]) -> dict:
             errors.append(f"state {node_in!r}: {why if isinstance(value, str) else 'value must be a string or null'}")
         else:
             plan["state"][node] = value
+
+    for node_in, text in payload.get("away", {}).items():
+        node = lookup(g, node_in)
+        if node is None or g.nodes[node]["type"] not in ITEM_MARK_TYPES["away"]:
+            errors.append(f"away {node_in!r}: not a doc, id'd section or request of the graph")
+        elif node in plan["away"]:
+            errors.append(f"away {node_in!r}: node given twice")
+        elif text is not None and (not isinstance(text, str) or not text.strip() or "\n" in text):
+            errors.append(f"away {node_in!r}: one non-empty line (what -- why -- evidence) or null")
+        else:
+            plan["away"][node] = text.strip() if text is not None else None
 
     for node_in, sha in payload.get("commits", {}).items():
         node = lookup(g, node_in)
@@ -295,41 +330,20 @@ def _validate(payload: object, g: Graph, code: Path, rows: list[dict]) -> dict:
     return plan
 
 
-def _edit(text: str, doc: str, ops: list[tuple]) -> tuple[str, dict[str, tuple[str, str]]]:
-    """Apply ops [("state", sid, value | None) | ("record", sid, line)] to one doc's text -> (new text, {sid: (report symbol, `State: ...` tail)} per state op)."""
-    notes: dict[str, tuple[str, str]] = {}
-    for op in ops:
+def _append_records(text: str, doc: str, ops: list[tuple[str, str]]) -> str:
+    """Append each (sid, line) as the last non-blank line of section sid of one doc's text -> new text."""
+    for sid, line in ops:
         lines = text.split("\n")
         secs: dict[str, tuple[int, int]] = {}
-        for sid, _level, first, end in _sections(lines):
-            secs.setdefault(sid, (first, end))  # a duplicate id: the first is the anchor, as in the graph
-        kind, sid = op[0], op[1]
+        for s_id, _level, first, end in _sections(lines):
+            secs.setdefault(s_id, (first, end))  # a duplicate id: the first is the anchor, as in the graph
         if sid not in secs:
             raise RecError(f"{doc}#{sid}: section no longer in the doc")
         first, end = secs[sid]
-        if kind == "state":
-            value = op[2]
-            at = state_line_no(lines, _sections(lines), sid)
-            old = STATE_LINE.match(lines[at - 1]).group(1) if at else None  # type: ignore[union-attr]
-            if value is None:
-                if at:
-                    del lines[at - 1]
-                notes[sid] = ("-", f"State: {old}") if at else ("=", "State: (none)")
-            elif old == value:
-                notes[sid] = ("=", f"State: {value}")
-            else:
-                if at:
-                    lines[at - 1] = f"State: {value}"
-                else:
-                    lines.insert(first, f"State: {value}")  # right under the heading (first is 1-based: the heading is index first-1)
-                    if first + 1 < len(lines) and lines[first + 1].strip():
-                        lines.insert(first + 1, "")  # a following paragraph must not fuse with the State line
-                notes[sid] = ("~", f"State: {old if old is not None else '(none)'} -> {value}")
-        else:
-            last = max(no for no in range(first, min(end, len(lines)) + 1) if lines[no - 1].strip())  # the heading itself is non-blank: always found
-            lines.insert(last, op[2])
+        last = max(no for no in range(first, min(end, len(lines)) + 1) if lines[no - 1].strip())  # the heading itself is non-blank: always found
+        lines.insert(last, line)
         text = "\n".join(lines)
-    return text, notes
+    return text
 
 
 def record(payload: object, now: datetime | None = None) -> list[str]:
@@ -354,7 +368,7 @@ def record(payload: object, now: datetime | None = None) -> list[str]:
         next_id = max((int(m.group(1)) for r in rows if r.get("t") == "req" for m in [REQ_ID.fullmatch(str(r.get("id")))] if m), default=0) + 1
         out: list[str] = []
         new_rows: list[dict] = []
-        ops: dict[str, list[tuple]] = {}
+        ops: dict[str, list[tuple[str, str]]] = {}
         touched: list[str] = []
         for key, reqs in plan["msgs"].items():
             if reqs is None:
@@ -373,7 +387,7 @@ def record(payload: object, now: datetime | None = None) -> list[str]:
                 if on_request:
                     tail = f"-> {where} closed"  # the row's `record` is the decision and closes it (docs_graph.build): no doc to write
                 elif req["record"]:
-                    ops.setdefault(g.nodes[req["at"]]["doc"], []).append(("record", req["at"].partition("#")[2], f"- {today} [user] {req['record']} ({rid})"))
+                    ops.setdefault(g.nodes[req["at"]]["doc"], []).append((req["at"].partition("#")[2], f"- {today} [user] {req['record']} ({rid})"))
                     tail = f"-> {where} closed"
                 else:
                     tail = f"open @{where}" if where else "open"
@@ -381,8 +395,23 @@ def record(payload: object, now: datetime | None = None) -> list[str]:
                 out.append(f"+ {rid} {key} {json.dumps(req['text'], ensure_ascii=False)} {tail}")
             new_rows.append({"t": "msg", "key": key, "session": key.partition(".")[0], "ts": ts, "reqs": ids})
         for node, value in plan["state"].items():
-            ops.setdefault(g.nodes[node]["doc"], []).append(("state", node.partition("#")[2], value))
+            old = g.nodes.get(node, {}).get("item_state")
             touched.append(node)
+            if old == value:
+                out.append(f"= {short(g, node)} state: {value if value is not None else '(none)'}")
+                continue
+            new_rows.append({"t": "state", "node": node, "value": value, "ts": ts, "session": session})
+            out.append(f"- {short(g, node)} state: {old}" if value is None else f"~ {short(g, node)} state: {old if old is not None else '(none)'} -> {value}")
+        for node, text in plan["away"].items():
+            touched.append(node)
+            if text is None:
+                n_old = len(g.nodes.get(node, {}).get("away") or [])
+                if n_old:
+                    new_rows.append({"t": "away", "node": node, "date": today, "text": None, "ts": ts, "session": session})
+                out.append(f"- {short(g, node)} away: {n_old} cleared")
+            else:
+                new_rows.append({"t": "away", "node": node, "date": today, "text": text, "ts": ts, "session": session})
+                out.append(f"+ {short(g, node)} away {today} {_clip(text)}")
         for node, sha in plan["commits"].items():
             new_rows.append({"t": "commit", "node": node, "sha": sha, "ts": ts, "session": session})
             touched.append(node)
@@ -399,11 +428,9 @@ def record(payload: object, now: datetime | None = None) -> list[str]:
                 out.append(f"x {did} closed: {reason}")
 
         edited: dict[str, tuple[str, str]] = {}
-        state_notes: dict[str, tuple[str, str]] = {}  # node -> report line parts
         for doc, doc_ops in ops.items():  # all computed before the first write: a vanished section refuses the whole call
             text, nl = read_doc(DOCS / doc)
-            new, notes = _edit(text, doc, doc_ops)
-            state_notes.update({f"{doc}#{sid}": note for sid, note in notes.items()})
+            new = _append_records(text, doc, doc_ops)
             if new != text:
                 edited[doc] = (new, nl)
         ledger.parent.mkdir(parents=True, exist_ok=True)
@@ -415,7 +442,6 @@ def record(payload: object, now: datetime | None = None) -> list[str]:
         for doc, (new, nl) in edited.items():
             write_doc(DOCS / doc, new, nl)
 
-    out += [f"{sym} {short(g, node)} {tail}" for node, (sym, tail) in ((n, state_notes[n]) for n in plan["state"])]
     g2, gs, after = load_state(code)
     for node, sha in plan["commits"].items():
         r = gs["nodes"].get(node)
@@ -597,8 +623,8 @@ def _live(g: Graph, doc: str) -> bool:
 
 
 def _report_state(g: Graph, doc: str) -> str | None:
-    """`State:` of the report's own `## R<n>` section (id = file stem); None = none yet."""
-    return g.nodes.get(f"{doc}#{doc.rsplit('/', 1)[-1].removesuffix('.md')}", {}).get("state")
+    """Item state of the report's own `## R<n>` section (id = file stem); None = none yet."""
+    return g.nodes.get(f"{doc}#{doc.rsplit('/', 1)[-1].removesuffix('.md')}", {}).get("item_state")
 
 
 def _report_no(doc: str) -> int:
@@ -690,7 +716,8 @@ def derive(g: Graph, gs: dict, rows: list[dict], plan: str | None = None, capped
     groups: dict[str, list[str]] = {name: [] for name in GROUPS}
     hidden = {name: 0 for name in GROUPS}
     sections = [(nid, n) for nid, n in g.nodes.items() if n["type"] == "section" and _live(g, n["doc"]) and keep(nid)]
-    by_state = lambda kw: [(nid, (n["state"].partition(" ")[2]).strip()) for nid, n in sections if (n.get("state") or "").partition(" ")[0] == kw]  # noqa: E731
+    requests = [(nid, n) for nid, n in g.nodes.items() if n["type"] == "request" and n["state"] == "open" and keep(nid)]  # `state` of a request = open | closed; its item state is `item_state`
+    by_state = lambda kw: [(nid, (n["item_state"].partition(" ")[2]).strip()) for nid, n in [*sections, *requests] if (n.get("item_state") or "").partition(" ")[0] == kw]  # noqa: E731
     in_review = {nid: r for nid, r in gs["nodes"].items() if r["state"] == "review"}
 
     anomalies = [*gs["anomalies"], *state_anomalies(g, gs), *ledger_anomalies(g, rows, gs["nodes"]), *[f for f in g.findings if f.endswith(UNKNOWN_REQUEST)]]
@@ -714,13 +741,13 @@ def derive(g: Graph, gs: dict, rows: list[dict], plan: str | None = None, capped
     for nid, blocker in held.items():
         r = in_review.get(nid)
         groups["held"].append(f"held {s(nid)} {_clip(blocker)}" + (f" ({r['sha'][:7]} on {','.join(r['branches']) or '(no local branch)'})" if r else ""))
-    for nid, n in g.nodes.items():
-        if n["type"] == "request" and n["state"] == "open" and nid not in in_review and keep(nid):
+    for nid, n in requests:
+        if nid not in in_review and not n.get("item_state"):
             groups["request"].append(f"request {nid} open" + (f" @{s(n['at'])}" if n.get("at") else "") + f" {json.dumps(_clip(n.get('text') or ''), ensure_ascii=False)}")
     groups["ask"] = [f"ask {s(nid)} {_clip(q)}" for nid, q in by_state("ask")]
     groups["manager"] = [f"manager {s(nid)} {_clip(a)}" for nid, a in by_state("manager")]
     for nid, n in g.nodes.items():
-        if n["type"] in ("doc", "section") and _live(g, n.get("doc", nid)) and keep(nid):
+        if n["type"] in ITEM_MARK_TYPES["away"] and (n["type"] == "request" or _live(g, n.get("doc", nid))) and keep(nid):
             groups["away"] += [f"away {s(nid)} {a['date']} {_clip(a['text'])}" for a in n.get("away") or []]
 
     plans = {d for d, n in g.nodes.items() if n["type"] == "doc" and n.get("kind") == PLAN_KIND and n.get("status") in (None, "live")}
@@ -728,15 +755,17 @@ def derive(g: Graph, gs: dict, rows: list[dict], plan: str | None = None, capped
     # `next` reads live plans and reports; a queued item anywhere else (a worker or state note, a plan with a status outside live) would be listed by no
     # group at all -- 6 of 16 items in one migration were. Not history (archive / superseded are filtered above), so it is a contradiction.
     for nid, n in sections:
-        if n.get("state") == QUEUED and n["doc"] not in plans and n["doc"] not in reports:
+        if n.get("item_state") == QUEUED and n["doc"] not in plans and n["doc"] not in reports:
             d = g.nodes.get(n["doc"], {})
             why = f"status {d.get('status')}" if d.get("kind") == PLAN_KIND else f"kind {d['kind']}" if d.get("kind") else "no kind"
-            groups["anomaly"].append(f"! {nid}: `State: queued` in a doc that is not a live plan ({why}): `next` never lists it; move the item into a plan")
-    queued = {d: [(nid, n) for nid, n in sections if n["doc"] == d and n.get("state") == QUEUED and nid not in busy and nid not in gs["nodes"]] for d in plans | reports}
+            groups["anomaly"].append(f"! {nid}: state `queued` in a doc that is not a live plan ({why}): `next` never lists it; move the item into a plan")
+    queued = {d: [(nid, n) for nid, n in sections if n["doc"] == d and n.get("item_state") == QUEUED and nid not in busy and nid not in gs["nodes"]] for d in plans | reports}
     for d in [*_plan_order(g, plans), *sorted(reports, key=_report_no)]:
         take = queued[d][:NEXT_PER_PLAN] if capped else queued[d]
         hidden["next"] += len(queued[d]) - len(take)
         groups["next"] += [f"next {s(nid)} {_clip(_heading_rest(n, nid))}".rstrip() for nid, n in take]
+    groups["next"] += [f"next {nid} {json.dumps(_clip(n.get('text') or ''), ensure_ascii=False)}" for nid, n in requests
+                       if n.get("item_state") == QUEUED and nid not in busy and nid not in gs["nodes"]]  # ledger order (node insertion = row order)
 
     if plan is None:
         listed = sorted((d for d in reports if (st := _report_state(g, d) or "") != QUEUED and st.partition(" ")[0] not in CLOSED_STATES + SECTION_GROUPS),
@@ -877,7 +906,7 @@ def clean_reasons(gs: dict, rows: list[dict], messages: list[str] | None) -> lis
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("rec", help="MUTATES: record the turn's requests / State lines / commits / closed dispatches: JSON on stdin; removes a finished `migration:` line (module description)")
+    sub.add_parser("rec", help="MUTATES: record the turn's requests / item state / away markers / commits / closed dispatches: JSON on stdin; removes a finished `migration:` line (module description)")
     sub.add_parser("adopt", help="MUTATES: write the `adopt` row: the project enforces request recording from now on")
     ini = sub.add_parser("init", help="MUTATES: start project-docs here (docs/.agent + its repo, .gitignore, opt-in marker, adopt row); only after the manager's yes")
     ini.add_argument("--gate", action="store_true", help="also install the pre-commit gate (git_hooks.py --init); only on the manager's yes to it")

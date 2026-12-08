@@ -1,13 +1,13 @@
 # Where a fact goes, and how to retire one
 
-Paths are under `docs/.agent/` (the private corpus) unless written `docs/`. The boundary tests are in SKILL.md, "Where a fact goes". A fact that seems to fit two is usually two facts: the conclusion (`memory/`) and the next step it implies (a `State:` line on the plan item).
+Paths are under `docs/.agent/` (the private corpus) unless written `docs/`. The boundary tests are in SKILL.md, "Where a fact goes". A fact that seems to fit two is usually two facts: the conclusion (`memory/`) and the next step it implies (the plan item's state, `rec state`).
 
-- Item state -- no document of its own: a `State:` line right under the id'd heading of the plan item (`queued`, `held <blocker>`, `ask <question>`, `manager <action>`, `dropped <date> <why>`; grammar `STATE_VALUES` in `_project.py`). Manager requests, dispatch / report rows and recorded commits live in the ledger (`.ledger.jsonl`); `docs_state.py show` derives the next step, running workers, merges owed and open requests. A conclusion that outlives the item moves to `memory/`; a state line is deleted when its item lands.
+- Item state -- no document and no doc line: a ledger `state` row on the plan item or request, written by `docs_state.py rec` `state` (`queued`, `held <blocker>`, `ask <question>`, `manager <action>`, `dropped <date> <why>`; grammar `STATE_VALUES` in `_project.py`). Manager requests, dispatch / report rows and recorded commits live in the ledger (`.ledger.jsonl`); `docs_state.py show` derives the next step, running workers, merges owed and open requests. A conclusion that outlives the item moves to `memory/`; the state is set to null when its item lands.
 - `memory/M<n>.md` -- one durable decision, reusable finding, rejected approach or trap per entry (more than one: below). Append-mostly. Historical paths/versions/timings are *what was true then*, never quoted as current.
   - ! **fails at extraction, not at writing**: extraction copies a measurement's conclusion and drops its scope ("on this host", "pre-refactor build"); then the working set is deleted. ⇒ **an extracted measurement restates its own date/host/build in the first sentence of the entry**, not a reference back (`report/` has its `**Found <date>**` header).
 - Where a finding goes: the I3 table in SKILL.md ("Where a fact goes"); this file says what each home holds.
-- `report/R<n>.md` -- **an inbox**, only for a finding with no topic yet: measurement, mechanism, recommendation with timing, under a `## R<n> ...` heading carrying `State:` like any item (none yet = open), so `docs_state.py show` lists only open ones. Once its topic is known it moves there as an item; closed -> `archive/report/R<n>.md` with the commit or decision that closed it. Not a backlog.
-- `plan/<repo path>/` -- open work only (SKILL.md, "Plan lifecycle"); status is per item `State:`, never a file or a path.
+- `report/R<n>.md` -- **an inbox**, only for a finding with no topic yet: measurement, mechanism, recommendation with timing, under a `## R<n> ...` heading, an item like any other (its state in the ledger; none yet = open), so `docs_state.py show` lists only open ones. Once its topic is known it moves there as an item; closed -> `archive/report/R<n>.md` with the commit or decision that closed it. Not a backlog.
+- `plan/<repo path>/` -- open work only (SKILL.md, "Plan lifecycle"); status is per item state (ledger), never a file, a doc line or a path.
 
 ## One entry, more than one fact
 

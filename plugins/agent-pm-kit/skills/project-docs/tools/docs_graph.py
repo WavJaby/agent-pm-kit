@@ -37,8 +37,8 @@ around NODE [--depth N]: one line each --
 Ids are printed without the leading `.agent/` where that is unambiguous; NODE accepts either form.
 While `migration: incremental` is on, the node, up and down lines of a legacy doc (or a section of one) end ` legacy (<reason>)` (`docs_drift.legacy_marks`, the one rule).
 
-Item marks (see `_marks`): a section's `State:` line -> section attr `state` (the value as written); `! AWAY <date>: ...` markers -> attr `away`
-  [{date, text, line}] on the innermost id'd section around them, on the doc node when there is none.
+Item marks (`_ledger_marks`), ledger rows only, never parsed from docs: the latest `state` row per node -> attr `item_state` (the value as written, null = none) +
+  `item_state_at` (its row ts); `away` rows -> attr `away` [{date, text}] (a row with text null clears the node's list). Any item kind: section, request, doc (away only).
 
 Request nodes (`req:<n>`): attrs `text`, `msg` (message key), `at` (node it concerns), `state` open | closed, `closed_by`
   (first citing doc; `record`: a decision on another request, `at: req:<m>` + `record` attr, edge `decides` -> req:<m>; `close`: a ledger `close` row, `reason` attr;
@@ -46,11 +46,11 @@ Request nodes (`req:<n>`): attrs `text`, `msg` (message key), `at` (node it conc
 
   A section's `title` = its heading text (id included).
 
-json: {"schema": 1, "nodes": [{id, type, title?, kind?, status?, one_line?, doc?, line?, end?, bytes?, lines?, state?, away?, text?, msg?, at?, record?, closed_by?, reason?}],
+json: {"schema": 1, "nodes": [{id, type, title?, kind?, status?, one_line?, doc?, line?, end?, bytes?, lines?, state?, item_state?, item_state_at?, away?, text?, msg?, at?, record?, closed_by?, reason?}],
        "edges": [{from, to, type, line?, rel?, state?, detail?, source?}], "findings": [str]}
   parent edges carry source = location | frontmatter | section | file; cites edges carry state + detail (docs_links.Row.detail).
 
-git_state(code, commits) / landed_at / state_written_at / close_by_landing(g, gs): library calls for `docs_state.py`, no subcommand. Per node landed / review (+ branches) / gone from the recorded sha,
+git_state(code, commits) / landed_at / close_by_landing(g, gs): library calls for `docs_state.py`, no subcommand. Per node landed / review (+ branches) / gone from the recorded sha,
   plus worktrees, unpushed branches, merge / rebase / cherry-pick in progress (see their docstrings).
 
 path A B: shortest path over all edges, either direction; prints `A -type-> B` / `A <-type- B` steps.
@@ -71,13 +71,11 @@ import posixpath
 import re
 import subprocess
 import sys
-import time
 from collections import defaultdict, deque
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from _project import (
-    AWAY_MARK,
     INDEX_BEGIN,
     INDEX_END,
     CodeFile,
@@ -100,14 +98,12 @@ from _project import (
     REQ_ID,
     SECTION_ID_BODY,
     SECTION_ID_END,
-    STATE_LINE,
     doc_kind,
     frontmatter,
     is_archived,
     prose,
     read_doc,
     read_ledger,
-    state_problem,
 )
 from docs_data import changed_after, refs as data_refs
 from docs_drift import _docs, legacy_marks, legacy_tag
@@ -161,40 +157,26 @@ def _owner(sections: list[tuple[str, int, int, int]], no: int) -> str | None:
     return max(around, key=lambda sec: sec[2])[0] if around else None
 
 
-def state_line_no(lines: list[str], sections: list[tuple[str, int, int, int]], sid: str) -> int | None:
-    """1-based line of the first `State:` line of section `sid` (fenced blocks skipped), None when it has none; `docs_state.py rec` edits there."""
-    return next((no for no, line in _unfenced(lines) if STATE_LINE.match(line) and _owner(sections, no) == sid), None)
+ITEM_MARK_TYPES = {"state": ("section", "request"), "away": ("doc", "section", "request")}  # node types each ledger mark row may name; `rec` validates the same table
 
 
-def _marks(lines: list[str], sections: list[tuple[str, int, int, int]]) -> tuple[dict[str, str], dict[str | None, list[dict]], list[tuple[int, str]]]:
-    """Item marks of one doc: (`State:` value per section id, `! AWAY` markers per section id (None = outside every id'd section), problems).
-
-    A line belongs to the innermost id'd section around it. `State:` is judged against STATE_VALUES; one outside an id'd section, a second one in a section and a bad value are
-    problems (line, text), which docs_drift check `state` reports. The graph keeps the value as written, so a consumer sees what the doc says.
-    """
-    state: dict[str, str] = {}
-    away: dict[str | None, list[dict]] = {}
-    problems: list[tuple[int, str]] = []
-    for no, line in _unfenced(lines):
-        s = STATE_LINE.match(line)
-        a = AWAY_MARK.search(line)
-        if not (s or a):
+def _ledger_marks(g: Graph, rows: list[dict]) -> None:
+    """Item state and away markers from ledger rows onto their nodes (module docstring); a row naming no node of a fitting type is skipped here, listed by
+    `docs_state.ledger_anomalies`. The ledger is their only home: a `State:` line or `! AWAY` text in a doc is prose."""
+    for row in rows:
+        kind, node = row.get("t"), row.get("node")
+        n = g.nodes.get(node) if isinstance(node, str) else None
+        if kind not in ITEM_MARK_TYPES or n is None or n["type"] not in ITEM_MARK_TYPES[kind]:
             continue
-        sid = _owner(sections, no)
-        if a:
-            away.setdefault(sid, []).append({"date": a.group(1), "text": a.group(2), "line": no})
-        if not s:
-            continue
-        if sid is None:
-            problems.append((no, "`State:` outside an id'd section"))
-        elif sid in state:
-            problems.append((no, f"second `State:` in section {sid}"))
+        if kind == "state":
+            n.pop("item_state", None)
+            n.pop("item_state_at", None)
+            if isinstance(row.get("value"), str):
+                n.update(item_state=row["value"], item_state_at=row.get("ts"))
+        elif isinstance(row.get("text"), str):
+            n.setdefault("away", []).append({"date": row.get("date"), "text": row["text"]})
         else:
-            reason = state_problem(s.group(1))
-            if reason:
-                problems.append((no, f"`State: {s.group(1)}`: {reason}"))
-            state[sid] = s.group(1)
-    return state, away, problems
+            n.pop("away", None)
 
 
 def _location_parent(doc: str, known: set[str]) -> str | None:
@@ -276,12 +258,10 @@ def build(states: bool = True, code_flag: str | None = None) -> Graph:
         g.node(doc, "doc", title=title, kind=doc_kind(doc, text, scalar(fields, "kind")), status=scalar(fields, "status"), one_line=scalar(fields, "one_line"),
                bytes=sizes[doc], lines=len(text.splitlines()))
         sections = _sections(lines)
-        state, away, _problems = _marks(lines, sections)  # problems: docs_drift check `state`
-        g.node(doc, "doc", away=away.get(None))
         for sid, _level, first, last in sections:
             if f"{doc}#{sid}" in g.nodes:
                 continue  # duplicate id: docs_drift's duplicate-id; the first one is the anchor
-            g.node(f"{doc}#{sid}", "section", doc=doc, line=first, end=last, title=lines[first - 1].lstrip("# ").strip(), state=state.get(sid), away=away.get(sid))
+            g.node(f"{doc}#{sid}", "section", doc=doc, line=first, end=last, title=lines[first - 1].lstrip("# ").strip())
             g.edge(f"{doc}#{sid}", doc, "parent", source="section")
 
     for row in read_ledger(DOCS / LEDGER):  # manager requests: ledger `req` rows are their only home; open until a doc cites them or their commit lands (`close_by_landing`)
@@ -296,6 +276,7 @@ def build(states: bool = True, code_flag: str | None = None) -> Graph:
     for row in read_ledger(DOCS / LEDGER):  # `rec close req:<n>`: answered or dropped without a doc or a landing
         if row.get("t") == "close" and row.get("node") in g.nodes and g.nodes[row["node"]]["type"] == "request" and g.nodes[row["node"]]["state"] == "open":
             g.node(row["node"], "request", state="closed", closed_by="close", reason=row.get("reason"))
+    _ledger_marks(g, read_ledger(DOCS / LEDGER))
 
     for doc, text in sorted(texts.items()):
         fields = frontmatter(text)
@@ -559,29 +540,6 @@ def landed_at(code: Path, sha: str, default: str) -> int | None:
         return None
     out = git(code, "show", "-s", "--format=%ct", sha)
     return int(out.strip()) if out and out.strip().isdigit() else None
-
-
-def state_written_at(node: str) -> int | None:
-    """Unix time the item's `State:` line was last written: committer time of the commit that last changed that line in the repo holding the doc (`_repo_of`:
-    docs/.agent's own repo, snapshotted by the docs-snap hook at every Stop). A line changed since the last commit counts as written now; None when no repo holds
-    the doc, the section has no State line, or git cannot blame it. Covers every writer (`rec`, a hand edit, a move), which the ledger does not."""
-    doc, _, sid = node.partition("#")
-    try:
-        text, _nl = read_doc(DOCS / doc)
-    except (OSError, UnicodeDecodeError):
-        return None
-    lines = text.split("\n")
-    no = state_line_no(lines, _sections(lines), sid)
-    if not no:
-        return None
-    repo, rel = _repo_of(doc)
-    out = git(repo, "blame", "--porcelain", "-L", f"{no},{no}", "--", rel)
-    if out is None:
-        return None
-    if re.match(r"0{40} ", out):
-        return int(time.time())  # not committed yet: written after the last snapshot
-    m = re.search(r"^committer-time (\d+)$", out, re.M)
-    return int(m.group(1)) if m else None
 
 
 def close_by_landing(g: Graph, gs: dict, hold: object = ()) -> None:
