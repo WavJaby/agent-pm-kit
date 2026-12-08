@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 import { actionSince } from "../lib/changelog.mjs";
 import { hookError } from "../lib/hook-errors.mjs";
 import { replyLanguage } from "../lib/options.mjs";
-import { layoutOn, projectRoot, stateRoot } from "../lib/paths.mjs";
+import { canonPath, home, layoutOn, projectRoot, stateRoot } from "../lib/paths.mjs";
 import { rulesSha } from "../lib/rules.mjs";
 import { deliverNotice, startCheck } from "../lib/migrations.mjs";
 import { writeFileAtomic } from "../lib/lockfile.mjs";
@@ -55,7 +55,22 @@ function nudge(state) {
 const PLATFORM_NAME = { antigravity: "Antigravity", codex: "Codex" };
 const agentsSha = (home) => { try { return createHash("sha256").update(fs.readFileSync(path.join(home, "AGENTS.md"))).digest("hex"); } catch { return null; } };
 
-/** Platform rules stale: each installed platform (setup.json platforms.<p>, choice import) whose rules_sha is not the shipped one, and each Codex home whose AGENTS.md changed since setup wrote its override (homes.<dir>.agents_md_sha). Marked by the digest of the details: a re-apply (no detail) removes the mark, so a later change nudges again. */
+/** T3 Code instances without the config/rules.json entry for ~/.gemini/config/rules (= setup.py t3_status "missing" / "conflict"; one with its own config/rules/ is left out). */
+function t3Lacking() {
+  const base = path.join(home(), ".t3", "userdata", "providers", "antigravity");
+  const key = (p) => (process.platform === "win32" ? canonPath(p).toLowerCase() : canonPath(p));
+  const want = key(path.join(home(), ".gemini", "config", "rules"));
+  let ids = [];
+  try { ids = fs.readdirSync(base, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort(); } catch { }
+  return ids.filter((id) => {
+    const cfg = path.join(base, id, "config");
+    if (fs.existsSync(path.join(cfg, "rules"))) return false;
+    const { entries } = readJson(path.join(cfg, "rules.json"));
+    return !(Array.isArray(entries) && entries.some((e) => typeof e?.path === "string" && key(e.path) === want));
+  });
+}
+
+/** Platform rules stale: each installed platform (setup.json platforms.<p>, choice import) whose rules_sha is not the shipped one, and each Codex home whose AGENTS.md changed since setup wrote its override (homes.<dir>.agents_md_sha), and each T3 Antigravity instance lacking the rules entry. Marked by the digest of the details: a re-apply (no detail) removes the mark, so a later change nudges again. */
 function platformNudge(state) {
   const done = readJson(path.join(state, "setup.json"));
   const shipped = rulesSha(root, Array.isArray(done.modules) ? done.modules : []);
@@ -66,6 +81,7 @@ function platformNudge(state) {
     if (rec?.choice !== "import") continue;
     if (rec.rules_sha !== shipped) details.add(`${name}: rules written from an earlier rule set`);
     for (const [home, h] of Object.entries(rec.homes ?? {})) if (h?.agents_md_sha !== agentsSha(home)) details.add(`${name}: AGENTS.md changed since setup wrote its override`);
+    if (p === "antigravity") for (const id of t3Lacking()) details.add(`${name}: T3 Code instance ${id.slice(0, 8)} does not load the rules`);
   }
   const list = [...details].join("; ");
   const digest = list ? createHash("sha256").update(list).digest("hex") : "";
