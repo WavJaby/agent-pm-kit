@@ -137,15 +137,15 @@ def state_anomalies(g: Graph, gs: dict) -> list[str]:
     rewritten after the landing (`landed_at` vs the `state` row's ts, attr `item_state_at`) -- the work landed, the state still says it waits. A stale `manager`
     state once had a PM report "blocked on a decision" for work merged a week earlier. A state written after the landing is a revisited state (a manager action
     that follows a landing: verify, release) and passes; either time unknown (sha not on the default branch any more) -> flagged."""
+    kw = lambda node: (g.nodes.get(node, {}).get("item_state") or "").split(" ")[0]  # noqa: E731
+    flagged = {node: r["sha"] for node, r in gs["nodes"].items() if r["state"] == "landed" and kw(node) in OPEN_STATES}
+    times = landed_at(Path(gs["code"]), list(flagged.values()), gs["default"])
     out = []
-    for node, r in gs["nodes"].items():
-        n = g.nodes.get(node, {})
-        kw = (n.get("item_state") or "").split(" ")[0]
-        if r["state"] == "landed" and kw in OPEN_STATES:
-            landed, written = landed_at(Path(gs["code"]), r["sha"], gs["default"]), _epoch(n.get("item_state_at"))
-            if landed is not None and written is not None and written > landed:
-                continue
-            out.append(f"{node}: state `{kw}` but commit {r['sha']} is on {gs['default']}")
+    for node, sha in flagged.items():
+        landed, written = times[sha], _epoch(g.nodes.get(node, {}).get("item_state_at"))
+        if landed is not None and written is not None and written > landed:
+            continue
+        out.append(f"{node}: state `{kw(node)}` but commit {sha} is on {gs['default']}")
     return out
 
 
@@ -576,12 +576,20 @@ def dispatch_worktree(row: dict) -> dict | None:
     return wts[0] if isinstance(wts, list) and len(wts) == 1 and isinstance(wts[0], dict) else None
 
 
-def branch_landings(g: Graph, code: Path, rows: list[dict], default: str | None, refs: dict[str, dict]) -> dict[str, str]:
+def merged_tips(code: Path, default: str | None) -> set[str] | None:
+    """Shas of the local branch tips reachable from `default`, in one `for-each-ref --merged` call (was one `merge-base --is-ancestor` spawn per dispatch,
+    twice: 3.6 s on a loaded Windows host, 2026-12-09). None = no default branch: nothing judged merged."""
+    if default is None:
+        return None
+    return set((git(code, "for-each-ref", f"--merged={default}", "--format=%(objectname)", "refs/heads") or "").split())
+
+
+def branch_landings(g: Graph, rows: list[dict], merged: set[str] | None, refs: dict[str, dict]) -> dict[str, str]:
     """node -> branch tip for each dispatch whose recorded branch carries work (tip differs from `base`, the sha at dispatch: a fresh branch sits on the default
     branch and would read as merged) and is reported or already merged into `default`; a later dispatch of the same item wins. Fed to `git_state` beside the
     ledger `commit` rows, which win over it: merged -> landed, reported and unmerged -> review (merge owed), running and unmerged -> nothing here (the item stays
     `running`; cancelled or closed and unmerged -> nothing either: no merge is owed). A deleted branch is not judged: its tip is gone with it (`rec commits` records such a landing by hand).
-    `refs` = `git_refs(code)`: the branch tips."""
+    `refs` = `git_refs(code)`: the branch tips; `merged` = `merged_tips`."""
     reported = hand_backs(rows)
     out: dict[str, str] = {}
     for r in rows:
@@ -592,12 +600,12 @@ def branch_landings(g: Graph, code: Path, rows: list[dict], default: str | None,
         tip = (refs.get(f"refs/heads/{wt['branch']}") or {}).get("sha")
         if not tip or tip == wt["base"]:
             continue
-        if r.get("id") in reported or (default is not None and git(code, "merge-base", "--is-ancestor", tip, default) is not None):
+        if r.get("id") in reported or (merged is not None and tip in merged):
             out[lookup(g, nodes[0]) or nodes[0]] = tip
     return out
 
 
-def unfinished_items(g: Graph, code: Path, rows: list[dict], default: str | None, refs: dict[str, dict]) -> set[str]:
+def unfinished_items(g: Graph, rows: list[dict], merged: set[str] | None, refs: dict[str, dict]) -> set[str]:
     """Items (first dispatch node) with a dispatch still owing work: running, or handed back with its recorded branch carrying work not merged into `default`
     (in review). `branch_landings` keeps only the latest dispatch per item, so a split request (several dispatches) would read landed when its last branch
     merges while an earlier one is unmerged: `close_by_landing` holds these open. A deleted branch is not judged (as in `branch_landings`)."""
@@ -615,7 +623,7 @@ def unfinished_items(g: Graph, code: Path, rows: list[dict], default: str | None
         if r.get("id") not in reported or not wt or not isinstance(wt.get("branch"), str):
             continue
         tip = (refs.get(f"refs/heads/{wt['branch']}") or {}).get("sha")
-        if tip and tip != wt.get("base") and (default is None or git(code, "merge-base", "--is-ancestor", tip, default) is None):
+        if tip and tip != wt.get("base") and (merged is None or tip not in merged):
             out.add(item)
     return out
 
@@ -627,9 +635,9 @@ def load_state(code: Path) -> tuple[Graph, dict, list[dict]]:
     rows = read_ledger(DOCS / LEDGER)
     g = build(states=False)
     refs = git_refs(code)
-    default = default_branch(code, refs)
-    gs = git_state(code, {**branch_landings(g, code, rows, default, refs), **commit_pairs(rows)}, refs)
-    close_by_landing(g, gs, unfinished_items(g, code, rows, default, refs))
+    merged = merged_tips(code, default_branch(code, refs))
+    gs = git_state(code, {**branch_landings(g, rows, merged, refs), **commit_pairs(rows)}, refs)
+    close_by_landing(g, gs, unfinished_items(g, rows, merged, refs))
     return g, gs, rows
 
 

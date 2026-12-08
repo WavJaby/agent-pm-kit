@@ -81,6 +81,21 @@ test("dispatch-log post-tool: `migration: incremental` in .project-docs -> the r
   assert.equal(postTool(h, p, input).out, "");
 }));
 
+test("dispatch-log post-tool: the ledger row is written before the legacy pass starts, so a pass that hangs or is killed with the hook cannot lose it", () => withHome((h) => {
+  const p = project(h);
+  fs.writeFileSync(path.join(p.proj, "docs", ".agent", ".project-docs"), "migration: incremental\n");
+  // fake uv = node, which runs `<cwd>/run` (argv[1] of `uv run ...`): it records what the ledger holds at that moment, then fails like a killed pass
+  const seen = path.join(h.home, "seen.txt");
+  fs.writeFileSync(path.join(p.proj, "run"), `require("fs").writeFileSync(${JSON.stringify(seen)}, require("fs").existsSync(${JSON.stringify(p.file)}) ? require("fs").readFileSync(${JSON.stringify(p.file)}, "utf8") : ""); process.exit(1);\n`);
+  h.write(".agent-pm-kit/tools.json", { uv: process.execPath });
+  const base = payload("payload-post-tool-agent-background-1.json");
+  const r = postTool(h, p, { ...base, tool_input: { ...base.tool_input, prompt: "Role: implementer\nTask: t\nNodes: plan/x.md#S1\n\nbody" } });
+  assert.equal(r.rc, 0, r.err);
+  assert.equal(p.ledger().length, 1);
+  assert.match(fs.readFileSync(seen, "utf8"), /"t":"dispatch"/); // the row was on disk when the pass ran
+  assert.match(JSON.parse(r.out).hookSpecificOutput.additionalContext, /could not be read/);
+}));
+
 test("dispatch-log migrationReminder: names only the nodes the legacy filter marks (no code path, req id or migrated doc); a failed filter says so, never lists every node", () => withHome((h) => {
   const p = project(h);
   const flag = path.join(p.proj, "docs", ".agent", ".project-docs");
@@ -89,9 +104,9 @@ test("dispatch-log migrationReminder: names only the nodes the legacy filter mar
   const script = h.write("remind.mjs", `import { migrationReminder } from ${JSON.stringify(pathToFileURL(hook("dispatch-log.mjs")).href)};
     const rows = [{ t: "dispatch", nodes: ["plan/x.md#S1", "plan/y.md", "src/a.py#f", "req:7"] }];
     const asked = [];
-    const some = migrationReminder(process.argv[2], rows, (root, nodes) => { asked.push(root, nodes); return { "plan/x.md#S1": "no one_line" }; });
-    const none = migrationReminder(process.argv[2], rows, () => ({}));
-    const failed = migrationReminder(process.argv[2], rows, () => { throw new Error("uv missing"); });
+    const some = await migrationReminder(process.argv[2], rows, (root, nodes) => { asked.push(root, nodes); return { "plan/x.md#S1": "no one_line" }; });
+    const none = await migrationReminder(process.argv[2], rows, () => ({}));
+    const failed = await migrationReminder(process.argv[2], rows, () => { throw new Error("uv missing"); });
     console.log(JSON.stringify({ asked, some, none, failed }));`);
   const r = h.run(script, [p.proj]);
   assert.equal(r.rc, 0, r.err);
@@ -103,7 +118,7 @@ test("dispatch-log migrationReminder: names only the nodes the legacy filter mar
   assert.equal(p.errors().length, 1);
   fs.writeFileSync(flag, "owner: pm-a\n");
   const off = h.write("off.mjs", `import { migrationReminder } from ${JSON.stringify(pathToFileURL(hook("dispatch-log.mjs")).href)};
-    console.log(JSON.stringify(migrationReminder(process.argv[2], [{ t: "dispatch", nodes: ["a"] }], () => { throw new Error("not asked while the flag is off"); })));`);
+    console.log(JSON.stringify(await migrationReminder(process.argv[2], [{ t: "dispatch", nodes: ["a"] }], () => { throw new Error("not asked while the flag is off"); })));`);
   assert.equal(h.run(off, [p.proj]).out.trim(), '""');
 }));
 

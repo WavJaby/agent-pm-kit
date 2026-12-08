@@ -752,8 +752,19 @@ class CodeFile:
     excluded: str | None  # module_exclusion reason; None = counted
 
 
+_MODULE_CODE: dict[tuple[Path, Path], list[CodeFile]] = {}
+
+
 def module_code(code: Path, docs: Path) -> list[CodeFile]:
-    """Every text file of the code root (project_files: tracked + untracked-not-ignored, name rules), with its size and exclusion. A file that is not UTF-8 or holds a NUL is binary: skipped."""
+    """Every text file of the code root (project_files: tracked + untracked-not-ignored, name rules), with its size and exclusion. A file that is not UTF-8 or holds a NUL is binary: skipped.
+    Read once per process per (code, docs): drift and drain_next both ask in one `show` (1.4 s each on a loaded host, 2026-12-09); the tools are one-shot."""
+    key = (code, docs)
+    if key not in _MODULE_CODE:
+        _MODULE_CODE[key] = _module_code(code, docs)
+    return _MODULE_CODE[key]
+
+
+def _module_code(code: Path, docs: Path) -> list[CodeFile]:
     files: list[tuple[str, str]] = []
     for p in project_files(code):
         try:
