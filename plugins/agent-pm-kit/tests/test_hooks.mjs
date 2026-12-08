@@ -375,6 +375,29 @@ test("bootstrap: an installed Codex record whose rules or AGENTS.md went stale n
   assert.match(ctx(), /Codex: rules written from an earlier rule set/);
 }));
 
+test("bootstrap: an imported Antigravity record nudges for a T3 instance lacking the rules entry", () => withHome(({ home, state, run, write }) => {
+  const ctx = () => {
+    const r = run(hook("bootstrap.mjs"), [], { input: startPayload(home) });
+    assert.equal(r.rc, 0, r.err);
+    return r.out ? JSON.parse(r.out).hookSpecificOutput.additionalContext : "";
+  };
+  const shipped = rulesSha(PLUGIN, []);
+  write(`.${NAME}/setup.json`, { version: PLUGIN_VERSION, rules_sha: shipped, choice: "skip", rules: "declined", modules: [], platforms: { antigravity: { rules_sha: shipped, choice: "import" } } });
+  ctx();
+  joinMigrate(state, home);
+  assert.equal(ctx(), ""); // no T3 instance
+  const inst = ".t3/userdata/providers/antigravity";
+  const entry = { path: path.join(home, ".gemini", "config", "rules").replaceAll("\\", "/") };
+  write(`${inst}/aaaaaaaaaaaa/config/rules.json`, { entries: [entry] });
+  write(`${inst}/cccccccccccc/config/rules/own.md`, "x\n");
+  assert.equal(ctx(), ""); // has the entry; has rules of its own
+  write(`${inst}/bbbbbbbbbbbb/config/rules.json`, { entries: [{ path: "D:/mine" }] });
+  const text = ctx();
+  assert.match(text, /Antigravity: T3 Code instance bbbbbbbb does not load the rules/);
+  assert.doesNotMatch(text, /aaaaaaaa|cccccccc/);
+  assert.equal(ctx(), ""); // once
+}));
+
 // A fake plugin root holding only what the launcher table reaches, so each runner is exercised without S3/S5/S10 files.
 function fakeRoot(home) {
   const r = path.join(home, "fake-root");
