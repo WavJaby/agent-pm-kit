@@ -10,7 +10,7 @@ import sys
 from pathlib import Path, PurePosixPath
 
 VERSION = "0.1.20"
-SCOPE = "project"
+SCOPE = "corpus"
 SUMMARY = "Hidden-note keys: dotted `src.a.f` -> `src/a.py#f`, the doc citation form (digests and index rewritten; .note files unchanged)."
 WHILE_PENDING = "notes.py refuses `stale` and every write (it would drop the old digests), and the read hook shows old dotted keys."
 

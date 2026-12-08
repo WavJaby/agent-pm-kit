@@ -302,7 +302,7 @@ export function keyPath(project, key) {
 }
 
 // --- which project's notes a source file gets (the hook's pick) ---
-const hasCorpus = (root) => existsSync(docsPaths(root).privateDir);
+const hasCorpus = (root) => stateOn(root); // the corpus is the project with the state marker: a bare docs/.agent gates nothing
 
 // Canonical git common dir of the project's code root (docs/.agent/.code-root, else the project itself); null: no readable repo.
 export function codeCommonDir(root) {

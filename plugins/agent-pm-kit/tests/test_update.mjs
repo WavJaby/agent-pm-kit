@@ -356,6 +356,22 @@ test("migrations: a notice counts as delivered only once marked, after the emit 
   assert.equal(deliverNotice(state, root, a), null);
 }));
 
+test("migrations: a corpus entry is owed only where the docs layout is on, read when offered; project entries are not gated", () => withHome(({ home, state }) => {
+  migratingPlugin(home, "plugin", "0.1.5");
+  const a = project(home, "a"), root = path.join(home, "plugin");
+  const entry = (id, extra = {}) => ({ id, scope: "project", summary: "S.", while_pending: "W.", ...extra });
+  fs.mkdirSync(state, { recursive: true });
+  fs.writeFileSync(path.join(state, "migrations.json"), JSON.stringify({ projects: { [a]: { checked: registryKey(root), pending: [entry("0.1.4_corpus", { scope: "corpus" }), entry("0.1.3_plain")] } } }));
+  const text = () => deliverNotice(state, root, a)?.text ?? "";
+  assert.ok(text().includes("- 0.1.3_plain (project)") && !text().includes("0.1.4_corpus"), text()); // no docs/.agent marker: layout off
+  const marker = path.join(a, "docs", ".agent", ".project-docs");
+  fs.mkdirSync(path.dirname(marker), { recursive: true });
+  fs.writeFileSync(marker, "layout: off\n");
+  assert.ok(!text().includes("0.1.4_corpus"), text()); // layout: off
+  fs.writeFileSync(marker, "");
+  assert.ok(text().includes("- 0.1.4_corpus (corpus)"), text()); // marker, no layout: off
+}));
+
 test("migrations: global ones are offered once per host, and a cwd without a project root gets no project entry (F4)", () => withHome(({ home, state, run, exec }) => {
   migratingPlugin(home, "plugin", "0.1.5");
   fs.writeFileSync(path.join(home, "plugin", "migrations", "0.1.5_host.py"), MIGRATION.replace('SCOPE = "project"', 'SCOPE = "global"').replace(/done\.flag/g, "host.flag"));

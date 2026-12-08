@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 VERSION = "0.1.18"
-SCOPE = "project"
+SCOPE = "corpus"
 SUMMARY = "pre-commit gate: old whole-file shim and renamed chained hook -> marked block in the project's shell pre-commit"
 WHILE_PENDING = "The old shim's `exec` hides a hook another tool appends after it, and `--init` erases a block another tool wrote."
 

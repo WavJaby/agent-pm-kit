@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Migration notice, split so no hook waits on Python: bootstrap starts `tools/migrate.py list --record <registryKey>` detached when a record entry's key differs from the shipped registry's;
 // the runner writes <state>/migrations.json {global: E, projects: {<project root>: E}}, E = {checked: key, pending: [{id, scope, summary, while_pending}]} (failure -> nothing, next start retries).
-// global = every SCOPE global migration, one entry per host; projects = SCOPE project, only for a cwd with a project root (lib/paths.mjs projectRoot): no entry for scratch or temp dirs.
+// global = every SCOPE global migration, one entry per host; projects = SCOPE project and corpus (corpus only where layoutOn), only for a cwd with a project root (lib/paths.mjs projectRoot): no entry for scratch or temp dirs.
 // The PM's next hook that adds context (bootstrap at a later start, pace on UserPromptSubmit) shows it and, once emitted, marks each shown entry {delivered: key}.
 // Lock: <file>.lock, lib/lockfile.mjs = the protocol of _paths.locked (the runner's side); a hook never waits on it: held at the mark -> shown again by the next hook.
 import { createHash } from "node:crypto";
@@ -10,7 +10,7 @@ import path from "node:path";
 import { cmpVersion } from "./changelog.mjs";
 import { startDetached } from "./detach.mjs";
 import { acquire, release, writeFileAtomic } from "./lockfile.mjs";
-import { projectRoot } from "./paths.mjs";
+import { layoutOn, projectRoot } from "./paths.mjs";
 import { toolArgv } from "./run-tool.mjs";
 
 const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch { return {}; } };
@@ -53,7 +53,8 @@ export function deliverNotice(state, root, cwd) {
   if (!key || !cwd) return null;
   const project = projectOf(cwd);
   const file = recordFile(state);
-  const shown = entries(readJson(file), project).map((e) => owed(e, key));
+  const layout = project !== null && layoutOn(project); // corpus entries are owed only while the docs layout is on: read now, the record may be older
+  const shown = entries(readJson(file), project).map((e) => owed(e, key).filter((m) => m.scope !== "corpus" || layout));
   const [global, own] = shown;
   const list = shown.flat().sort(byVersion);
   if (!list.length) return null;
