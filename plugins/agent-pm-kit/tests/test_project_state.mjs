@@ -128,6 +128,19 @@ test("managerMessages: sinceTs keeps the messages at or after it; a record witho
   assert.deepEqual(managerMessages(bare.transcript), []);
 }));
 
+test("managerMessages / pending: records copied into a fork (`forkedFrom`) are no messages; the fork's own message is; a same-session record without the field (compaction, resume) still counts", () => withHome((h) => {
+  const from = { sessionId: uuid("0a0a0a0a"), messageUuid: uuid("0b0b0b0b") };
+  const copied = withIds(LOOP()).map((o) => ({ ...o, forkedFrom: from }));
+  const live = { type: "user", uuid: uuid("d0000001"), promptId: uuid("d0000002"), promptSource: "sdk", message: { role: "user", content: "typed in the fork" } };
+  const KEY_LIVE = "de5340d9.d0000002";
+  const p = project(h, [...copied, live]);
+  assert.deepEqual(managerMessages(p.transcript).map((m) => m.key), [KEY_LIVE]);
+  assert.equal(pending(h, p, p.transcript).out, `${KEY_LIVE}\n`);
+  const steer = { type: "attachment", uuid: uuid("d0000003"), timestamp: "2026-12-05T00:00:00.000Z", attachment: { type: "queued_command", commandMode: "prompt", prompt: "copied steer", source_uuid: uuid("d0000004") }, forkedFrom: from };
+  assert.deepEqual(managerMessages(project(h, [steer]).transcript), []);
+  assert.deepEqual(managerMessages(project(h, [...LOOP()]).transcript).map((m) => m.key), [KEY_HI, KEY_AGAIN]); // no field = unchanged
+}));
+
 // --- AskUserQuestion answers (D9-follow-ups R29): manager input like a typed prompt
 test("managerMessages: an option answer's text = `<header>: <chosen label>`, keyed by its own record; the Bash tool_result alone is no message", () => withHome((h) => {
   const p = project(h, ANSWER());
