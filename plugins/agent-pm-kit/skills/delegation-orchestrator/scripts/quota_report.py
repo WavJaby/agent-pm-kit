@@ -10,6 +10,7 @@ One page, one tab row: All, then a tab per pool (a Claude plan: quota_lib.plan_o
 Every tab renders the same fixed section list (SECTIONS) and items; what a tab cannot compute (CAPS, or a % summed across pools in All) or has too little data for shows an explicit empty state with its reason, never a missing block. Charts draw when their tab is first shown.
 Marks: <state>/icons/<mark>.svg (mark = claude, openai, gemini, antigravity; user-dropped or --fetch-icons) inlined after sanitising (shape elements and geometry attributes only; a raster <image> only as a base64 png/jpeg/webp data URL), else a letter in a box.
 A Claude account's mark carries a badge with its plan (quota_lib.plan_of).
+Attribution: each account is its own series; spend goes to the account of its session (quota_lib.account_map: <state>/session-acct.jsonl, else the config dir whose history.jsonl names the session, else the default dir's account). "Other client suspected" compares an account's rise with that account's own spend.
 
 Every pool: a tile per account or group and window, quota over time, burn and projection to the reset, tokens and spend by hour and model, today, main vs sub-agent, conversations, sessions, tasks, token-type fit; where a price exists also hourly and time-of-day $/%, %/$ fits
 (intervals with an unpriced response left out, and with a free one while its band excludes 0; the free-model and unpriced-column checks say why) and the quota estimate beside each spend figure (methods list the weights used).
@@ -2336,7 +2337,7 @@ if(H.has('selftest'))setTimeout(()=>{const out=[],P=pane(curTab())||document,box
 
 
 def main():
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--since", help="epoch seconds or ISO local date/time (default: first sample with used5)")
     ap.add_argument("--out", help=f"output HTML path, one page with a tab per pool + All (default {STATE_SHOWN}/reports/quota-<date>.html)")
     ap.add_argument("--lang", default=None, help=f"page language, BCP-47 (zh* -> Traditional Chinese, anything else or empty -> English, a non-English code named on the page; default: reply_language in {STATE_SHOWN}/options.json, else English)")

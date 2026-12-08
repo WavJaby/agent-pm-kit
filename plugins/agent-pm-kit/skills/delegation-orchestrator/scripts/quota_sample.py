@@ -1,6 +1,11 @@
 #!/usr/bin/env python
 """Runs every platform's quota sampler that is due: one scheduled task for all platforms.
 
+Samples only; the verdict is quota_status.py. Claude: usage_refresh.py --all-accounts; Codex: quota_codex_sample.py, only with `codex` installed.
+Rows -> <state>/usage-log.jsonl: t, used7, reset, used5, reset5, acct (12 hex of SHA-256 of the account uuid); codex rows add platform.
+Codex: one login only, its home $CODEX_HOME else ~/.codex, under acct `codex`; a second login would be routed and paced on that reading.
+Runs only while the user is logged on: Windows Task Scheduler InteractiveToken; Linux stops at logout unless linger is on (tools/schedule.py, setup step 7).
+
 Due: now - max(newest row of that platform in the usage log, last attempt in the state file) >= cadence - DUE_SLACK_S. The log term survives restarts and a lost state file;
 the attempt term keeps a failing sampler at its own cadence (a broken codex is retried every 5 min, not every minute).
 Due samplers run in parallel, each with its own timeout; one failure never stops the others. Exit 1 if any due sampler failed, else 0.
@@ -409,7 +414,7 @@ def selftest():
 
 
 def main():
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--write", action="store_true", help="run the due samplers (default: print what is due, run nothing)")
     ap.add_argument("--platform", action="append", help=f"only this platform (repeatable); one of: {', '.join(PLATFORMS)}")
     ap.add_argument("--log", help="usage log the samplers append to and due is read from (default: <state>/usage-log.jsonl); tests point it at a copy")
