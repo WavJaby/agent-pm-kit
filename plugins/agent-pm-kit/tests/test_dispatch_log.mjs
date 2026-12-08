@@ -8,7 +8,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { completions, inputRecords } from "../hooks/sticky.mjs";
-import { newWorktrees } from "../hooks/dispatch-log.mjs";
+import { modelReminder, newWorktrees } from "../hooks/dispatch-log.mjs";
 import { hook, rows, withHome } from "./harness.mjs";
 
 const FIX = fileURLToPath(new URL("./fixtures/dispatch/", import.meta.url));
@@ -245,6 +245,27 @@ test("dispatch-log post-tool: Agent brief with Kind: -> one routing dispatch row
   assert.equal(rows(ROUTING(h)).length, 1);
   assert.equal(p.ledger().length, 2);
 }));
+
+test("dispatch-log post-tool: Agent brief with Kind: and no model -> one PM note naming BEST's model and the logged row model; a model named, or no Kind: -> no note", () => withHome((h) => {
+  const p = project(h);
+  h.write(".agent-pm-kit/session-acct.jsonl", `${JSON.stringify({ t: 1, session_id: "<uuid:3ae3de31>", acct: "100000000001", cfg: ".claude", source: "startup", thread: "" })}\n`);
+  const base = payload("payload-post-tool-agent-background-1.json");
+  const brief = "Role: reviewer\nTask: graph-state\nKind: bounded\n\nbody";
+  const r = postTool(h, p, { ...base, tool_input: { ...base.tool_input, prompt: brief } });
+  assert.equal(r.rc, 0, r.err);
+  const text = JSON.parse(r.out).hookSpecificOutput.additionalContext;
+  assert.ok(text.includes("Every dispatch names BEST's model") && text.includes("route.py rank bounded") && text.includes("It ran on claude-haiku-5-5"), text);
+  assert.equal(postTool(h, p, { ...base, tool_input: { ...base.tool_input, prompt: brief, model: "opus" } }).out, "");
+  assert.equal(postTool(h, p, { ...base, tool_input: { ...base.tool_input, prompt: "Role: reviewer\nTask: graph-state\n\nbody" } }).out, "");
+}));
+
+test("dispatch-log modelReminder: delegate_task with Kind: and no target.model -> the note; target.model named -> \"\"; a Kind-less brief -> \"\"", () => {
+  const task = "Role: tester\nTask: t2\nKind: test\n\nbody";
+  const call = (target, t = task) => ({ tool_name: "mcp__t3-code__delegate_task", tool_input: { task: t, target } });
+  assert.ok(modelReminder(call({ providerInstanceId: "codex-1", options: {} })).includes("route.py rank test"));
+  assert.equal(modelReminder(call({ providerInstanceId: "codex-1", model: "gpt-x", options: {} })), "");
+  assert.equal(modelReminder(call({ options: {} }, "Role: tester\nTask: t2\n\nbody")), "");
+});
 
 // The routing task is the Task: name read the transcript's way (route_log hook -> quota_lib.worker_tags): the first word of the line. Nodes ids and the rest of the brief do not
 // change it; the ledger row keeps the whole Task: line. The body holds a non-ASCII character: the brief is piped as UTF-8 and route_log must read it so.
