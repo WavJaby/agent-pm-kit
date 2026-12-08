@@ -12,7 +12,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - `scripts/bench_fetch.py refresh`: downloads the Arena (agent steerability, search, agent cost) and Epoch ECI values to `<state>/routing/benchmarks.local.json`, written only after `bench_lib.local_problems` accepts it (every shipped source present, declarations unchanged); setup step 7 asks first (network: datasets-server.huggingface.co, epoch.ai). The cost block derives `pct5h` per model and effort from Arena's `cost_per_task_p50` relative to Opus at the same effort and `COST_PRIOR["opus"]`.
 
 ### Fixed
-- None.
+- The project-memory notice enumerates Codex homes by the rule of setup (`lib/paths.mjs codexHomes` = `_paths.codex_homes`): one home reached by two spellings (`CODEX_HOME` and its `~/.codex*` path) is named once.
 
 ## [0.1.19] - 2026-12-08
 ### Action needed

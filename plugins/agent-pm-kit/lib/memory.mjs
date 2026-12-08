@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { candidates } from "./account.mjs";
 import { writeFileAtomic } from "./lockfile.mjs";
-import { home } from "./paths.mjs";
+import { codexHomes } from "./paths.mjs";
 
 const readText = (f) => { try { return fs.readFileSync(f, "utf8").replace(/^﻿/, ""); } catch { return ""; } };
 const readJson = (f) => { try { return JSON.parse(readText(f)); } catch { return null; } };
@@ -58,14 +58,10 @@ export function trustedRoots(flat) {
 
 const norm = (p) => (process.platform === "win32" ? path.resolve(p).toLowerCase() : path.resolve(p));
 
-/** Codex homes (CODEX_HOME, ~/.codex, ~/.codex-*) where memory is on for root: a key true in the user config, the project layer's value winning while trusted. */
+/** Codex homes (paths.mjs codexHomes) where memory is on for root: a key true in the user config, the project layer's value winning while trusted. */
 export function codexMemoryOn(root, env = process.env) {
-  const h = home();
-  let extra = [];
-  try { extra = fs.readdirSync(h).filter((n) => n.startsWith(".codex-")).map((n) => path.join(h, n)); } catch { }
-  const homes = [...new Set([env.CODEX_HOME, path.join(h, ".codex"), ...extra].filter(Boolean))];
   const proj = tomlFlat(readText(path.join(root, ".codex", "config.toml")));
-  return homes.filter((d) => {
+  return codexHomes(env).filter((d) => {
     const user = tomlFlat(readText(path.join(d, "config.toml")));
     const trusted = trustedRoots(user).some((r) => norm(r) === norm(root));
     return CODEX_KEYS.some((k) => (trusted && proj[k] !== undefined ? proj[k] : user[k]) === "true");

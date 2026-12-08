@@ -1,6 +1,6 @@
-// Paths shared by every node entry point. NAME and the state root exist a second time in scripts/_paths.py; tests/test_parity.py holds them equal.
+// Paths shared by every node entry point. NAME, the state root and the Codex homes exist a second time in scripts/_paths.py; tests/test_parity.py holds them equal.
 // The docs table (DOCS_TABLE, projectRoot, docsPaths) exists a second time in skills/project-docs/tools/_project.py; the same test holds it equal.
-import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -16,6 +16,24 @@ export const hookErrorLog = () => path.join(stateRoot(), "hook-errors.log");
 export const hookErrorMark = () => path.join(stateRoot(), "cache", "hook-errors.mark");
 // Config dir the CLI resolves for env: CLAUDE_CONFIG_DIR made absolute (the CLI does no '~' expansion), else ~/.claude. One rule for account.mjs and statusline.mjs.
 export const claudeDir = (env = process.env) => (env.CLAUDE_CONFIG_DIR ? path.resolve(env.CLAUDE_CONFIG_DIR) : path.join(home(), ".claude"));
+
+// Codex homes of this OS user: CODEX_HOME, ~/.codex, each ~/.codex-* dir holding config.toml or auth.json (another tool's dir on the prefix is no home);
+// existing dirs only, deduplicated. Twin: _paths.codex_homes; tests/test_parity.py holds them equal. Name match and dedup ignore case on Windows, as Python's glob / normcase do.
+export function codexHomes(env = process.env) {
+  const fold = (s) => (process.platform === "win32" ? s.toLowerCase() : s);
+  const is = (p, kind) => { try { return statSync(p)[kind](); } catch { return false; } };
+  let names = [];
+  try { names = readdirSync(home()); } catch { }
+  const siblings = names.filter((n) => fold(n).startsWith(".codex-")).map((n) => path.join(home(), n))
+    .filter((d) => ["config.toml", "auth.json"].some((f) => is(path.join(d, f), "isFile"))).sort();
+  const out = new Map();
+  for (const d of [env.CODEX_HOME, path.join(home(), ".codex"), ...siblings]) {
+    if (!d || !is(d, "isDirectory")) continue;
+    const key = fold(realPath(d));
+    if (!out.has(key)) out.set(key, d);
+  }
+  return [...out.values()];
+}
 
 // Docs layout, the JS half of _project.py's table. Values are docs-relative posix paths: docs/ is the corpus root, docs/.agent/ the private half (its own local git repo).
 // test_parity.py compares the whole object: a key added here needs its Python name in _project.py. PUBLIC_KINDS is sorted for that comparison.
