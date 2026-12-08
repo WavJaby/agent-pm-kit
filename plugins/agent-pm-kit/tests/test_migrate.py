@@ -54,6 +54,22 @@ def plan(root):
 '''
 
 
+# a project-scope migration that writes the layout marker: an earlier step that opens the corpus ones
+OPEN_LAYOUT = '''import os
+VERSION = "0.1.8"
+SCOPE = "project"
+SUMMARY = "open the layout."
+WHILE_PENDING = "no marker."
+def pending(root):
+    return not os.path.exists(os.path.join(root, "docs", ".agent", ".project-docs"))
+def plan(root):
+    return ["write the marker"]
+def apply(root):
+    os.makedirs(os.path.join(root, "docs", ".agent"), exist_ok=True)
+    open(os.path.join(root, "docs", ".agent", ".project-docs"), "w").close()
+'''
+
+
 class Migrate(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
@@ -64,6 +80,10 @@ class Migrate(unittest.TestCase):
         scripts = os.path.join(self.plugin, "skills", "delegation-orchestrator", "scripts")
         os.makedirs(scripts)
         shutil.copy(os.path.join(os.path.dirname(os.path.dirname(TOOL)), "skills", "delegation-orchestrator", "scripts", "_paths.py"), scripts)
+        tools = os.path.join(self.plugin, "skills", "project-docs", "tools")  # migrate.py imports _project (the corpus gate), which imports _lang
+        os.makedirs(tools)
+        for name in ("_project.py", "_lang.py"):
+            shutil.copy(os.path.join(os.path.dirname(os.path.dirname(TOOL)), "skills", "project-docs", "tools", name), tools)
         os.makedirs(os.path.join(self.plugin, ".claude-plugin"))
         with open(os.path.join(self.plugin, ".claude-plugin", "plugin.json"), "w") as f:
             json.dump({"version": "0.3.0"}, f)
@@ -191,6 +211,59 @@ class Migrate(unittest.TestCase):
         self.assertEqual([m["id"] for m in self.run_("list", "--scope", "global", "--project", self.a)[1]], ["0.1.1_host"])
         self.assertEqual(self.run_("apply", "--all", "--scope", "project", "--project", self.a), (0, {"applied": ["0.1.0_one"]}))
         self.assertFalse(os.path.exists(os.path.join(self.home, "host.flag")))
+
+    def marker(self, layout=None):
+        """docs/.agent/.project-docs of self.a (layout on); layout = the value of a `layout:` line."""
+        os.makedirs(os.path.join(self.a, "docs", ".agent"), exist_ok=True)
+        with open(os.path.join(self.a, "docs", ".agent", ".project-docs"), "w") as f:
+            f.write("" if layout is None else f"layout: {layout}\n")
+
+    def recorded(self):
+        with open(os.path.join(self.home, ".agent-pm-kit", "migrations.json")) as f:
+            return [m["id"] for m in json.load(f)["projects"][self.a]["pending"]]
+
+    def test_corpus_is_hidden_without_marker_and_under_layout_off(self):
+        self.flag("0.1.9", "corp", scope="corpus")
+        self.assertEqual(self.run_("list", "--project", self.a), (0, []))  # no docs dir: layout off
+        self.assertEqual(self.run_("plan", "0.1.9_corp", "--project", self.a), (0, []))
+        self.assertEqual(self.run_("apply", "0.1.9_corp", "--project", self.a), (0, {"applied": []}))
+        self.marker(layout="off")
+        self.assertEqual(self.run_("list", "--project", self.a), (0, []))
+        self.assertEqual(self.run_("plan", "0.1.9_corp", "--project", self.a), (0, []))
+        self.assertEqual(self.run_("apply", "--all", "--project", self.a), (0, {"applied": []}))
+        self.assertFalse(os.path.exists(os.path.join(self.a, "corp.flag")))
+
+    def test_corpus_is_offered_with_the_marker(self):
+        self.flag("0.1.9", "corp", scope="corpus")
+        self.marker()
+        self.assertEqual([m["id"] for m in self.run_("list", "--project", self.a)[1]], ["0.1.9_corp"])
+        self.assertEqual(self.run_("apply", "--all", "--project", self.a), (0, {"applied": ["0.1.9_corp"]}))
+        self.assertTrue(os.path.exists(os.path.join(self.a, "corp.flag")))
+
+    def test_scope_project_covers_corpus_and_scope_corpus_is_only_corpus(self):
+        self.flag("0.1.8", "proj")
+        self.flag("0.1.9", "corp", scope="corpus")
+        ids = lambda *args: [m["id"] for m in self.run_("list", "--project", self.a, *args)[1]]
+        self.assertEqual(ids("--scope", "project"), ["0.1.8_proj"])
+        self.marker()
+        self.assertEqual(ids("--scope", "project"), ["0.1.8_proj", "0.1.9_corp"])
+        self.assertEqual(ids("--scope", "corpus"), ["0.1.9_corp"])
+        self.assertEqual(ids("--scope", "global"), [])
+
+    def test_record_keeps_corpus_under_the_project_only_while_layout_is_on(self):
+        self.flag("0.1.8", "proj")
+        self.flag("0.1.9", "corp", scope="corpus")
+        self.marker()
+        self.assertEqual(self.run_("list", "--record", "K1", "--project", self.a)[0], 0)
+        self.assertEqual(self.recorded(), ["0.1.8_proj", "0.1.9_corp"])
+        os.remove(os.path.join(self.a, "docs", ".agent", ".project-docs"))
+        self.assertEqual(self.run_("list", "--record", "K2", "--project", self.a)[0], 0)
+        self.assertEqual(self.recorded(), ["0.1.8_proj"])
+
+    def test_apply_all_probes_a_corpus_step_once_an_earlier_step_opens_it(self):
+        self.add("0.1.8_open", OPEN_LAYOUT)
+        self.flag("0.1.9", "corp", scope="corpus")
+        self.assertEqual(self.run_("apply", "--all", "--project", self.a), (0, {"applied": ["0.1.8_open", "0.1.9_corp"]}))
 
     def guided(self, v="0.1.9", playbook="play.md", make=True):
         if make:
@@ -618,6 +691,7 @@ class NotesStore(unittest.TestCase):
         self.tmp = tempfile.mkdtemp()
         self.p = os.path.join(self.tmp, "proj")
         self.env = {**os.environ, "HOME": self.tmp, "USERPROFILE": self.tmp}
+        self.FILES = {**self.FILES, "docs/.agent/.project-docs": ""}  # the layout marker: corpus migrations are offered only where layout is on
         for rel, text in self.FILES.items():
             f = os.path.join(self.p, *rel.split("/"))
             os.makedirs(os.path.dirname(f), exist_ok=True)
@@ -1007,6 +1081,7 @@ class HookLogIgnore(unittest.TestCase):
         self.priv = os.path.join(self.p, "docs", ".agent")
         ident = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com", "GIT_CONFIG_NOSYSTEM": "1"}
         self.env = {**os.environ, "HOME": self.tmp, "USERPROFILE": self.tmp, **ident}
+        self.w("docs/.agent/.project-docs", "")  # layout on: the corpus migration is offered
         self.w("docs/.agent/.gitignore", DATA_DOTFILE_IGNORE)  # what 0.1.19 leaves: no .hook-log* yet
         self.w("docs/.agent/.ledger.jsonl", ADOPT_ROW)  # adopted: 0.1.19_handoff_retire stays quiet
         self.w("docs/.agent/plan/a.md", "# A\n")
@@ -1063,7 +1138,7 @@ class HookLogIgnore(unittest.TestCase):
         self.assertEqual(self.r("docs/.agent/.gitignore"), FRESH_IGNORE)
         self.assertEqual(self.r("docs/.agent/.hook-log"), HOOK_ROW * 2)
         self.assertEqual(self.r("docs/.agent/.hook-log.1"), HOOK_ROW)
-        self.assertEqual(self.git("ls-files"), ".gitignore\n.ledger.jsonl\nplan/a.md\n")
+        self.assertEqual(self.git("ls-files"), ".gitignore\n.ledger.jsonl\n.project-docs\nplan/a.md\n")  # the layout marker is tracked too
         self.assertEqual(self.git("status", "--porcelain"), "")  # both logs are ignored now
         self.assertEqual(self.git("log", "-1", "--format=%s"), HOOK_SUBJECT)
         self.assertEqual(self.git("show", "--name-status", "--format=", "HEAD"), "M\t.gitignore\nD\t.hook-log\nD\t.hook-log.1\n")
@@ -1104,7 +1179,7 @@ class HookLogIgnore(unittest.TestCase):
             "untrack docs/.agent/.hook-log, docs/.agent/.hook-log.1 (tracked; the files stay on disk)",
             "commit the changes in the docs/.agent repo"])
         self.assertEqual(self.mig("apply", HOOK_ID), (0, {"applied": [HOOK_ID]}))
-        self.assertEqual(self.git("ls-files"), ".gitignore\n.ledger.jsonl\nplan/a.md\n")
+        self.assertEqual(self.git("ls-files"), ".gitignore\n.ledger.jsonl\n.project-docs\nplan/a.md\n")  # the layout marker is tracked too
         self.assertEqual(self.r("docs/.agent/.hook-log"), HOOK_ROW)
         self.assertFalse(self.pending())
 

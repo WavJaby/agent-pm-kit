@@ -11,7 +11,7 @@ import subprocess, sys
 from pathlib import Path
 
 VERSION = "0.1.19"
-SCOPE = "project"
+SCOPE = "corpus"
 SUMMARY = "Corpus .gitignore ignores `.hook-log*`; the tracked notes-context hook log (.hook-log, .hook-log.1) leaves the docs/.agent index and stays on disk."
 WHILE_PENDING = "the docs snapshot commits the notes-context hook log (docs/.agent/.hook-log) on every Stop that follows a write."
 
