@@ -20,8 +20,5 @@
 
 ## Permissions
 
-- Prefer the sandbox / least-privileged mode for reads, edits, tests and static checks that stay in the workspace or approved temp roots.
-- Escalate only for a specific host resource unavailable in the sandbox: user-level files/config, host-installed toolchain or driver, protected cache, GUI/service/device, remote system, blocked network or package access. Identify the exact resource first, read-only check when possible, then the narrowest escalation with a one-line justification.
-- Failed command: report whether it is a permission denial (policy/path/network) or environment failure (missing executable, dependency, SDK, incompatible config); fix the smallest scoped cause.
 - Never escalate for broad or destructive filesystem operations. Resolve and verify exact targets first; prefer reversible cleanup.
 - A tool call declined ("The user doesn't want to take this action right now") right when the manager sent a message mid-turn is a steer interrupt, not a refusal: read the message; unless it objects to that action, retry the call, adjusted to it.
