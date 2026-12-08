@@ -509,7 +509,7 @@ def main(argv=None):
     o = sub.add_parser("offer", help="print the offered model list; --refresh re-reads `agy models`")
     o.add_argument("--refresh", action="store_true", help="run `agy models` (network, a few seconds) and cache its ids; codex's list is read live")
     o.set_defaults(run=cmd_offer)
-    r = sub.add_parser("record", help="append an outcome row (route_log outcome)")
+    r = sub.add_parser("record", help="append an outcome row (route_log outcome): done = gates passed, review accepted, merged; fail = gates not passed or review rejected; abandoned = replaced or lost")
     r.add_argument("task")
     r.add_argument("--outcome", required=True, choices=rl.OUTCOMES)
     r.add_argument("--candidate", help="attempt candidate (default: the task's only open attempt in the project)")
