@@ -48,28 +48,47 @@ export function projectMds(cwd) {
 }
 
 /** SubagentStart note of a pm-kit worker agent (omitClaudeMd, Skill + Agent denied): what replaces CLAUDE.md and the skill listing (project CLAUDE.md files of cwd by path), + caps (payload has no model) + the intake command + the worker rule set. root = plugin root. */
-export function agentNote(cwd, root = ROOT) {
+/** Docs rule of a worker note: dispatch-only = no layout rules, no @@ hidden notes; full = the project-docs and design-principles skills by path. */
+function docsRuleLine(root, dispatch) {
   const skill = (n) => path.join(root, "skills", n, "SKILL.md");
-  const dispatch = isDispatchOnly(cwd);
-  const docsRule = dispatch
+  return dispatch
     ? `Skills by path: before a non-trivial design decision read ${skill("design-principles")}. Dispatch-only project (layout off): the docs/ layout rules do not apply; write no @@ hidden notes.`
     : `Skills by path: before creating, moving or restructuring files under docs/ read ${skill("project-docs")}; before a non-trivial design decision read ${skill("design-principles")}.`;
-  const head = "pm-kit worker agent: no CLAUDE.md is loaded and the Skill and Agent tools are off. " + docsRule + (moduleOn("language") ? ` ${ENGLISH}` : "");
+}
+
+/** Project CLAUDE.md files of cwd and its ancestors, named as the first read; "" when none. */
+function projectLine(cwd) {
   const mds = projectMds(cwd);
-  const project = mds.length ? `Project instructions, not loaded for you: read first, before anything else (they name the definition of done): ${mds.join(", ")}.` : "";
+  return mds.length ? `Project instructions, not loaded for you: read first, before anything else (they name the definition of done): ${mds.join(", ")}.` : "";
+}
+
+/** SubagentStart note of a pm-kit worker agent (omitClaudeMd, Skill + Agent denied): what replaces CLAUDE.md and the skill listing (project CLAUDE.md files of cwd by path), + caps (payload has no model) + the intake command + the worker rule set. root = plugin root. */
+export function agentNote(cwd, root = ROOT) {
+  const dispatch = isDispatchOnly(cwd);
+  const head = "pm-kit worker agent: no CLAUDE.md is loaded and the Skill and Agent tools are off. " + docsRuleLine(root, dispatch) + (moduleOn("language") ? ` ${ENGLISH}` : "");
   let caps = "";
   try { caps = capLine("", "native"); } catch (e) { hookError("session-note:config", e); }
-  return [head, project, caps, intakeLine(root, dispatch), "Worker rules (rules/worker.md + the rule modules that bind workers):", workerRules(root, (n) => moduleOn(n))].filter(Boolean).join("\n");
+  return [head, projectLine(cwd), caps, intakeLine(root, dispatch), "Worker rules (rules/worker.md + the rule modules that bind workers):", workerRules(root, (n) => moduleOn(n))].filter(Boolean).join("\n");
 }
+
+/** Non-Claude brief paste (SKILL §4), printed by `node hooks/session-note.mjs --worker-note [dir]`: the lines a Claude worker's note carries (same functions, no drift) with the `default` cap row. */
+export function workerNote(cwd, root = ROOT) {
+  const dispatch = isDispatchOnly(cwd);
+  return [docsRuleLine(root, dispatch), projectLine(cwd), defaultCapLine(), intakeLine(root, dispatch), moduleOn("language") ? ENGLISH : ""].filter(Boolean).join("\n");
+}
+
+const capOf = (caps, sub) => (typeof caps[sub] === "number" ? `${caps[sub]}k` : "unset");
+const capPct = (c) => `start wrapping up at ${c["worker.wrap_up_pct"]} % of it`;
+/** Brief Kind -> cap text: "bounded, ... -> impl 300k; ...; tooling or refactor (your own choice): tooling 200k". val(sub) = the value text of a sub-key. */
+const kindsOf = (val) => [...CAP_ROWS.map(([sub, ks]) => `${ks.join(", ")} -> ${sub ? `${sub}${val(sub)}` : "none"}`), `tooling or refactor (your own choice): tooling${val("tooling")}`].join("; ");
 
 /** Worker context caps, one line (worker.caps_k via forFamily, worker.wrap_up_pct): the brief Kind -> sub-key rows of lib/worker-caps.mjs CAP_ROWS, + tooling (no Kind: the worker's own choice). model = SessionStart payload model; a known family gets its values inline. runtime "native" = a native Agent role agent (its `<family>:native` entries).
  *  No model (startup, resume: the payload has none) or an unknown one: the rows by sub-key, then every family's values; the worker takes its own. "" when the caps are off (for the family, or for every family). */
 export function capLine(model, runtime) {
   const c = effective("delegation-orchestrator");
-  const pct = `start wrapping up at ${c["worker.wrap_up_pct"]} % of it`;
-  const capOf = (caps, sub) => (typeof caps[sub] === "number" ? `${caps[sub]}k` : "unset");
+  const pct = capPct(c);
   const subs = [...CAP_ROWS.map(([sub]) => sub).filter(Boolean), "tooling"];
-  const kinds = (val) => [...CAP_ROWS.map(([sub, ks]) => `${ks.join(", ")} -> ${sub ? `${sub}${val(sub)}` : "none"}`), `tooling or refactor (your own choice): tooling${val("tooling")}`].join("; ");
+  const kinds = kindsOf;
   const fam = family(model);
   if (fam) {
     const caps = forFamily(c["worker.caps_k"], fam, runtime);
@@ -81,6 +100,13 @@ export function capLine(model, runtime) {
   const row = (caps) => (caps ? subs.map((sub) => capOf(caps, sub)).join(" / ") : "off");
   return `Context cap, soft (rules section Worker) (model not known here: take your family's row): ${pct}. By brief Kind: ${kinds(() => "")}. ` +
     `${subs.join(" / ")}: ${rows.map(([f, caps]) => `${f} ${row(caps)}`).join("; ")}.`;
+}
+
+/** Non-Claude worker (Codex, Gemini models: no Claude family entry): the `default` row, one line; "" when the caps are off. */
+export function defaultCapLine() {
+  const c = effective("delegation-orchestrator");
+  const caps = forFamily(c["worker.caps_k"], null, undefined);
+  return caps ? `Context cap, soft (rules section Worker) (no Claude family for this model: the default row): ${capPct(c)}. By brief Kind: ${kindsOf((sub) => ` ${capOf(caps, sub)}`)}.` : "";
 }
 
 /** Dispatch-only project: state store on, `layout: off` (lib/paths.mjs). Its layout rules and hidden notes do not apply. No project, no state store, or an error: false (full). */
@@ -113,7 +139,9 @@ function errorLine() {
   return `Hook errors: ${f.floor ? "at least " : ""}${f.rows.length} new since the last session start (${hooks}). Newest, ${last.hook}: "${last.msg}" at ${last.t}. Log: ${hookErrorLog()}. Relay to the Manager once, in this turn's closing message.`;
 }
 
-if (isDirectRun(import.meta.url)) {
+// `node session-note.mjs --worker-note [dir]`: the non-Claude worker paste (SKILL §4); reads no payload.
+if (isDirectRun(import.meta.url) && process.argv[2] === "--worker-note") process.stdout.write(`${workerNote(process.argv[3] || process.cwd())}\n`);
+else if (isDirectRun(import.meta.url)) {
   try {
     const p = readPayload();
     if (p.hook_event_name === "SubagentStart") {

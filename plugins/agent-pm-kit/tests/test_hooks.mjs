@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: MIT
 // S2 hooks + stable launcher, driven as Claude Code drives them (payload on stdin, temp home: see harness.mjs).
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { NAME } from "../lib/paths.mjs";
 import { isBrief } from "../hooks/sticky.mjs";
+import { rulesSha } from "../lib/rules.mjs";
 import { PLUGIN, PLUGIN_VERSION, SID, currentRecord, hook, joinMigrate, rows, startPayload, stopPayload, withHome } from "./harness.mjs";
 
 const KEY = "7bc0261905eb"; // sha256("uuid-default")[:12], independent implementation (hashlib)
@@ -288,6 +290,54 @@ test("bootstrap: setup nudge once per shipped rule set for the PM, silent once s
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(state, "probe.json"), "utf8")), { reply_language_env: "absent" });
   ctx(startPayload(home), { CLAUDE_PLUGIN_OPTION_REPLY_LANGUAGE: "" });
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(state, "probe.json"), "utf8")), { reply_language_env: "empty" });
+}));
+
+test("session-note --worker-note: the non-Claude paste carries the lines a Claude worker's note carries (project CLAUDE.md first, docs rule, default cap row, intake; dispatch-only variant on layout off)", () => withHome(({ home, run, write }) => {
+  const tool = `${PLUGIN.split(path.sep).join("/")}/skills/project-docs/tools/docs_graph.py`;
+  const project = (name, marker) => {
+    write(`${name}/.git/HEAD`, "ref: refs/heads/main\n");
+    write(`${name}/docs/.agent/.project-docs`, marker);
+    return path.join(home, name);
+  };
+  const dispatch = project("dispatch", "layout: off\n"), full = project("full", "");
+  write("full/CLAUDE.md", "# project rules\n");
+  const f = run(hook("session-note.mjs"), ["--worker-note", full]), d = run(hook("session-note.mjs"), ["--worker-note", dispatch]);
+  assert.deepEqual([f.rc, d.rc], [0, 0], f.err + d.err);
+  assert.ok(f.out.split("\n").some((l) => l.startsWith("Project instructions, not loaded for you") && l.includes(path.join(full, "CLAUDE.md"))), f.out); // the ancestor walk may add the user's own .claude/CLAUDE.md too
+  assert.match(f.out, /Context cap, soft \(rules section Worker\) \(no Claude family for this model: the default row\): start wrapping up at 70 % of it\. By brief Kind: mechanical -> one_concept 450k; bounded, unknown, design, plan, review, test -> impl 300k; research -> none; tooling or refactor \(your own choice\): tooling 200k\./);
+  assert.ok(f.out.includes(`Intake command: uv run --quiet "${tool}" around <id>, once per id on your brief's Nodes: line.`), f.out);
+  assert.ok(f.out.includes(path.join(PLUGIN, "skills", "project-docs", "SKILL.md")), f.out);
+  assert.ok(d.out.includes("Dispatch-only project (layout off)") && d.out.includes("write no @@ hidden notes"), d.out);
+  assert.ok(d.out.includes(`Intake command: uv run --quiet "${tool}" around <id>, once per req:<n> id`), d.out);
+  // the Claude worker's note (SubagentStart) carries the same docs, project and intake lines: one source
+  const sub = JSON.parse(run(hook("session-note.mjs"), [], { input: { session_id: SID, transcript_path: path.join(home, "t.jsonl"), cwd: full, agent_id: "a1", agent_type: "agent-pm-kit:implementer", hook_event_name: "SubagentStart" } }).out).hookSpecificOutput.additionalContext;
+  for (const line of f.out.split("\n").filter((l) => !l.startsWith("Context cap"))) assert.ok(sub.includes(line), line);
+}));
+
+test("bootstrap: an installed Codex record whose rules or AGENTS.md went stale nudges once; a re-apply clears the mark (F7)", () => withHome(({ home, state, run, write }) => {
+  const ctx = () => {
+    const r = run(hook("bootstrap.mjs"), [], { input: startPayload(home) });
+    assert.equal(r.rc, 0, r.err);
+    return r.out ? JSON.parse(r.out).hookSpecificOutput.additionalContext : "";
+  };
+  const shipped = rulesSha(PLUGIN, []);
+  const agents = write("AGENTS.md", "user rules\n");
+  const agentsSha = () => createHash("sha256").update(fs.readFileSync(agents)).digest("hex");
+  const setup = (rules_sha) => write(`.${NAME}/setup.json`, { version: PLUGIN_VERSION, rules_sha: shipped, choice: "skip", rules: "declined", modules: [], platforms: { codex: { version: PLUGIN_VERSION, rules_sha, choice: "import", rules: [], homes: { [home]: { agents_md_sha: agentsSha() } } } } });
+  setup(shipped); // as recorded
+  ctx();
+  joinMigrate(state, home);
+  assert.equal(ctx(), "");
+  fs.appendFileSync(agents, "a rule\n"); // rule-sync rewrote AGENTS.md
+  assert.match(ctx(), /Codex: AGENTS\.md changed since setup wrote its override/);
+  assert.equal(ctx(), ""); // once per change
+  setup(shipped); // setup re-applied: the record holds the new sha
+  assert.equal(ctx(), "");
+  assert.equal(fs.existsSync(path.join(state, "platform-nudged")), false); // the mark was removed
+  fs.appendFileSync(agents, "again\n");
+  assert.match(ctx(), /AGENTS\.md changed/); // a later change nudges again
+  setup("0".repeat(64)); // recorded under older rules
+  assert.match(ctx(), /Codex: rules written from an earlier rule set/);
 }));
 
 // A fake plugin root holding only what the launcher table reaches, so each runner is exercised without S3/S5/S10 files.
