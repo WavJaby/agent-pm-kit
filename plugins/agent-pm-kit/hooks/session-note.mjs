@@ -6,18 +6,28 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { moduleOn } from "../lib/modules.mjs";
-import { NAME, claudeDir, hookErrorLog } from "../lib/paths.mjs";
+import { NAME, claudeDir, hookErrorLog, layoutOn, projectRoot, stateOn } from "../lib/paths.mjs";
 import { workerRules } from "../lib/rules.mjs";
 import { CAP_ROWS } from "../lib/worker-caps.mjs";
 import { PM, WORKER, addContext, isDirectRun, readPayload, replyIsRead, role, sticky } from "./sticky.mjs";
 
+// dispatchOnly = state store on, `layout: off` (isDispatchOnly): delegation-orchestrator only, no project-docs layout rules, no @@ hidden notes.
 const NOTE = {
-  [PM]:
-    "Before your first substantive action: load the skills agent-pm-kit:delegation-orchestrator and agent-pm-kit:project-docs (Skill tool); where the project has a docs/.agent corpus, the project-state hook injects its state (docs_state.py show). " +
-    "Skip what the session clearly does not need: a question with no workers and no docs/ corpus needs neither skill.",
-  [WORKER]:
-    "Follow your brief: role, scope, paths and definition of done are there and in the rules section Worker. Load agent-pm-kit:project-docs only before creating, moving or restructuring files under docs/. You do not need delegation-orchestrator.",
+  [PM]: {
+    full:
+      "Before your first substantive action: load the skills agent-pm-kit:delegation-orchestrator and agent-pm-kit:project-docs (Skill tool); where the project has a docs/.agent corpus, the project-state hook injects its state (docs_state.py show). " +
+      "Skip what the session clearly does not need: a question with no workers and no docs/ corpus needs neither skill.",
+    dispatchOnly:
+      "Before your first substantive action: load the skill agent-pm-kit:delegation-orchestrator (Skill tool); the project-state hook injects the project's state (docs_state.py show). " +
+      "Skip it when the session clearly does not need it: a question with no workers needs no skill.",
+  },
+  [WORKER]: {
+    full: "Follow your brief: role, scope, paths and definition of done are there and in the rules section Worker. Load agent-pm-kit:project-docs only before creating, moving or restructuring files under docs/. You do not need delegation-orchestrator.",
+    dispatchOnly:
+      "Follow your brief: role, scope, paths and definition of done are there and in the rules section Worker. You do not need delegation-orchestrator or project-docs: this project is dispatch-only (layout off), so no docs/ layout rules apply. Write no `@@` hidden notes: nothing extracts them here.",
+  },
 };
+const noteOf = (r, dispatch) => NOTE[r][dispatch ? "dispatchOnly" : "full"];
 const ENGLISH = "Report to the PM in English.";
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 // Plugin agent types (agents/<role>.md) start with this; any other subagent loads CLAUDE.md itself and gets nothing here.
@@ -40,14 +50,16 @@ export function projectMds(cwd) {
 /** SubagentStart note of a pm-kit worker agent (omitClaudeMd, Skill + Agent denied): what replaces CLAUDE.md and the skill listing (project CLAUDE.md files of cwd by path), + caps (payload has no model) + the intake command + the worker rule set. root = plugin root. */
 export function agentNote(cwd, root = ROOT) {
   const skill = (n) => path.join(root, "skills", n, "SKILL.md");
-  const head = "pm-kit worker agent: no CLAUDE.md is loaded and the Skill and Agent tools are off. " +
-    `Skills by path: before creating, moving or restructuring files under docs/ read ${skill("project-docs")}; before a non-trivial design decision read ${skill("design-principles")}.` +
-    (moduleOn("language") ? ` ${ENGLISH}` : "");
+  const dispatch = isDispatchOnly(cwd);
+  const docsRule = dispatch
+    ? `Skills by path: before a non-trivial design decision read ${skill("design-principles")}. Dispatch-only project (layout off): the docs/ layout rules do not apply; write no @@ hidden notes.`
+    : `Skills by path: before creating, moving or restructuring files under docs/ read ${skill("project-docs")}; before a non-trivial design decision read ${skill("design-principles")}.`;
+  const head = "pm-kit worker agent: no CLAUDE.md is loaded and the Skill and Agent tools are off. " + docsRule + (moduleOn("language") ? ` ${ENGLISH}` : "");
   const mds = projectMds(cwd);
   const project = mds.length ? `Project instructions, not loaded for you: read first, before anything else (they name the definition of done): ${mds.join(", ")}.` : "";
   let caps = "";
   try { caps = capLine("", "native"); } catch (e) { hookError("session-note:config", e); }
-  return [head, project, caps, intakeLine(root), "Worker rules (rules/worker.md + the rule modules that bind workers):", workerRules(root, (n) => moduleOn(n))].filter(Boolean).join("\n");
+  return [head, project, caps, intakeLine(root, dispatch), "Worker rules (rules/worker.md + the rule modules that bind workers):", workerRules(root, (n) => moduleOn(n))].filter(Boolean).join("\n");
 }
 
 /** Worker context caps, one line (worker.caps_k via forFamily, worker.wrap_up_pct): the brief Kind -> sub-key rows of lib/worker-caps.mjs CAP_ROWS, + tooling (no Kind: the worker's own choice). model = SessionStart payload model; a known family gets its values inline. runtime "native" = a native Agent role agent (its `<family>:native` entries).
@@ -71,10 +83,23 @@ export function capLine(model, runtime) {
     `${subs.join(" / ")}: ${rows.map(([f, caps]) => `${f} ${row(caps)}`).join("; ")}.`;
 }
 
-/** Worker intake command for this install: uv runs it (plain python lacks the tree-sitter grammars). Forward slashes: one string for PowerShell and Git Bash. */
-function intakeLine(root) {
+/** Dispatch-only project: state store on, `layout: off` (lib/paths.mjs). Its layout rules and hidden notes do not apply. No project, no state store, or an error: false (full). */
+export function isDispatchOnly(cwd) {
+  try {
+    const root = typeof cwd === "string" && cwd ? projectRoot(cwd) : null;
+    return root !== null && stateOn(root) && !layoutOn(root);
+  } catch (e) {
+    hookError("session-note:layout", e);
+    return false;
+  }
+}
+
+/** Worker intake command for this install: uv runs it (plain python lacks the tree-sitter grammars). Forward slashes: one string for PowerShell and Git Bash. Dispatch-only: req: ids only; code and user docs ids are read directly. */
+function intakeLine(root, dispatch = false) {
   const tool = path.join(root, "skills", "project-docs", "tools", "docs_graph.py").split(path.sep).join("/");
-  return `Intake command: uv run --quiet "${tool}" around <id>, once per id on your brief's Nodes: line.`;
+  return dispatch
+    ? `Intake command: uv run --quiet "${tool}" around <id>, once per req:<n> id on your brief's Nodes: line; code and docs/ ids are read directly (dispatch-only).`
+    : `Intake command: uv run --quiet "${tool}" around <id>, once per id on your brief's Nodes: line.`;
 }
 
 /** One line for the hook errors since the last session start, "" when none. Moves the mark when it reports. Never throws: a broken log is noted on stderr; a mark that cannot be written leaves the rows to be reported again. */
@@ -95,12 +120,13 @@ if (isDirectRun(import.meta.url)) {
       if (typeof p.agent_type === "string" && p.agent_type.startsWith(AGENT_PREFIX)) addContext("SubagentStart", sticky("session-note", WORKER, agentNote(p.cwd)));
     } else {
       const r = role(p);
+      const dispatch = isDispatchOnly(p.cwd);
       let extra = "";
       try { extra = r === PM ? configLine() : capLine(typeof p.model === "string" ? p.model : ""); } catch (e) { hookError("session-note:config", e); }
       // Only a SessionStart payload that a person reads spends the report: a script run (empty stdin) or print mode would use it up unseen.
       const errors = r === PM && p.hook_event_name === "SessionStart" && replyIsRead() ? errorLine() : "";
-      const note = r === WORKER && moduleOn("language") ? `${NOTE[r]} ${ENGLISH}` : NOTE[r];
-      const intake = r === WORKER ? intakeLine(ROOT) : "";
+      const note = noteOf(r, dispatch) + (r === WORKER && moduleOn("language") ? ` ${ENGLISH}` : "");
+      const intake = r === WORKER ? intakeLine(ROOT, dispatch) : "";
       addContext("SessionStart", sticky("session-note", r, [note, extra, intake, errors].filter(Boolean).join("\n")));
     }
   } catch (e) {
