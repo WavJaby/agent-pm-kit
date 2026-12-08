@@ -1052,6 +1052,19 @@ def docs_drift_external_leg(tmp: Path) -> None:
           undeclared_rows.get("tooling/ext_code.py") == "UNRESOLVED", str(undeclared_rows))
 
 
+def docs_index_code_root_leg(tmp: Path) -> None:
+    """docs_index finds the code root like the other tools: a repo whose Python package is not under `src/` indexes without a traceback, and its symbols resolve."""
+    print("\ndocs_index: code root")
+    root = tmp / "index-proj"
+    (root / "docs" / ".agent" / "memory").mkdir(parents=True)
+    (root / "pkg").mkdir()
+    (root / "pyproject.toml").write_text('[project]\nname = "idx"\n', encoding="utf-8")
+    (root / "pkg" / "__init__.py").write_text("def widget_maker():\n    pass\n", encoding="utf-8")
+    (root / "docs" / ".agent" / "memory" / "M1.md").write_text("`widget_maker` in pkg/__init__.py builds widgets.\n", encoding="utf-8")
+    p = tool("docs_index.py", cwd=root)
+    check("docs_index runs on a repo with no src/ and counts the resolved citation", p.returncode == 0 and "1 resolved code citations" in p.stdout, p.stdout + p.stderr)
+
+
 def docs_drift_links_leg(tmp: Path) -> None:
     """A link resolves from its own directory when the target is a repo file, dangles when it leaves the repo; a bare name is judged in the corpus or a declared root."""
     print("\ndocs_drift: links resolve from the citing file's directory")
@@ -3574,7 +3587,7 @@ def legacy_marker_leg(tmp: Path) -> None:
     check("flag off: no listing is marked", not any("legacy" in x for x in quiet) and "legacy" not in (agent / "plan" / "t" / "README.md").read_text(encoding="utf-8"), str(quiet))
 
 
-LEGS = ("time_bounds", "code_root", "plain_worktree", "worktree_gate", "grammar", "index_rename", "same_stem", "citation_keys", "note_store", "docs_move", "docs_archive", "docs_drift_external", "docs_drift_links", "docs_drift_archive", "docs_layout",
+LEGS = ("time_bounds", "code_root", "plain_worktree", "worktree_gate", "grammar", "index_rename", "same_stem", "citation_keys", "note_store", "docs_move", "docs_archive", "docs_drift_external", "docs_index_code_root", "docs_drift_links", "docs_drift_archive", "docs_layout",
         "migration_tools", "docs_drift_orphan", "docs_landed", "migration_fixes", "docs_links", "docs_graph", "docs_candidates", "docs_state", "git_state", "docs_request",
         "docs_show", "derived_landing", "docs_drift_leak", "docs_drift_index_unknown", "repo_root", "shared_corpus", "docs_readme", "docs_data", "generated_stale",
         "incremental_migration", "legacy_marker", "drain", "module_mirror", "routing_audit", "own_docs", "migration", "ignore", "init", "coprocess")
