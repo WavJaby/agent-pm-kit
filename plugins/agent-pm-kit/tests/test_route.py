@@ -482,6 +482,89 @@ class TopEntries(unittest.TestCase):
         self.assertEqual([e["chain"] for e in rt.top_entries(es)], [[o1], [h1], [o2, h1]])
 
 
+class Trial(unittest.TestCase):
+    """TRIAL line (rt.trial): rung state from own outcomes per model x kind, the climb against the next rung's pinned cells. Every number comes from config.defaults.json."""
+    OPUS = "claude-opus-5-5 medium claude-code @a1"
+
+    @classmethod
+    def setUpClass(cls):
+        with open(os.path.join(SCRIPTS, "..", "config.defaults.json"), encoding="utf-8") as f:
+            cls.cfg = {k: e["value"] for k, e in json.load(f).items()}
+        cls.rungs = rt.ladder_of(cls.cfg["route.trial.ladder"])
+        cls.n = cls.cfg["route.trial.min_n"]
+
+    def pinned(self):
+        """The next rung's pinned cells as (candidate text, kind): the climb compares the model with these."""
+        out = []
+        for k in self.rungs[1]:
+            m, e, h = rt.parse_pin(self.cfg["route.pin"][k])
+            out.append((f"{m} {e} {h} @a1", k))
+        return out
+
+    def log(self, specs):
+        """[(candidate text, kind, [done | fail, ...])] -> own closed outcomes as rm.log_obs reads them (one task per attempt)."""
+        rows, t = [], 0
+        for cand, kind, results in specs:
+            for res in results:
+                t += 1
+                task = f"{kind}-{t}"
+                rows += [rl.dispatch_row(2 * t, task, kind, cand), rl.outcome_row(2 * t + 1, task, cand, res)]
+        return rm.log_obs(rows)
+
+    def trial(self, kind, own, modes=None, cfg=None):
+        return rt.trial(kind, [rl.candidate(self.OPUS)], modes or {"a1": "Normal"}, own, own, rm.NO_BENCH, cfg or self.cfg, rm.SIGMA_TASK)
+
+    def user_config(self, d, cfg):
+        os.makedirs(os.path.join(d, ".agent-pm-kit", "delegation-orchestrator"), exist_ok=True)
+        with open(os.path.join(d, ".agent-pm-kit", "delegation-orchestrator", "config.json"), "w", encoding="utf-8") as f:
+            json.dump(cfg, f)
+
+    def test_no_outcomes_open_on_rung_one_unscored(self):
+        t = self.trial("research", [])
+        self.assertEqual((t["model"], t["state"], t["rung"], t["counts"]), ("opus", "open", 1, {k: 0 for k in self.rungs[0]}))
+        self.assertIsNone(t["P"])  # no prior for this cell in research, no own outcome
+
+    def test_full_rung_climbs_when_next_pins_fail(self):
+        own = self.log([(self.OPUS, k, ["done"] * self.n) for k in self.rungs[0]] + [(c, k, ["fail"] * self.n) for c, k in self.pinned()])
+        self.assertIsNone(self.trial("research", own))  # rung 1 climbed: its kinds show no line
+        t = self.trial("bounded", own)
+        self.assertEqual((t["state"], t["rung"], t["counts"]), ("open", 2, {k: 0 for k in self.rungs[1]}))
+
+    def test_failed_climb_stops_at_its_rung(self):
+        own = self.log([(self.OPUS, k, ["fail"] * self.n) for k in self.rungs[0]] + [(c, k, ["done"] * self.n) for c, k in self.pinned()])
+        self.assertEqual(rt.trial_text(self.trial("review", own)), "TRIAL opus: stopped at rung 1")
+
+    def test_savings_budget_gets_no_line(self):
+        self.assertIsNone(self.trial("research", [], {"a1": "Savings"}))
+        self.assertEqual(self.trial("research", [], {"a1": "Normal"})["state"], "open")
+
+    def test_trial_off_model_gets_no_line(self):
+        cfg = dict(self.cfg, **{"route.trial.off": {"claude-opus-5-5": "off"}})
+        self.assertIsNone(self.trial("research", [], cfg=cfg))
+
+    def test_ladder_refuses_unknown_and_repeated_kinds(self):
+        for bad in ("research nosuch", "research / research", "research /"):
+            with self.assertRaises(ValueError, msg=bad):
+                rt.ladder_of(bad)
+
+    def test_rank_prints_one_trial_line_after_best(self):
+        with tempfile.TemporaryDirectory() as d:
+            args = ["rank", "research", "--no-seeds", "--cand", self.OPUS]
+            r = Cli.run_cli(None, d, *args)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            lines = r.stdout.splitlines()
+            trials = [i for i, ln in enumerate(lines) if ln.startswith("TRIAL ")]
+            best = [i for i, ln in enumerate(lines) if ln.startswith("BEST ")]
+            self.assertEqual((len(trials), trials[0] > best[-1]), (1, True), r.stdout)
+            counts = ", ".join(f"{k} 0/{self.n}" for k in self.rungs[0])
+            self.assertTrue(lines[trials[0]].startswith(f"TRIAL opus medium claude-code @a1: own {counts} (rung 1/{len(self.rungs)});"), lines[trials[0]])
+            rep = json.loads(Cli.run_cli(None, d, *args, "--json").stdout)
+            self.assertEqual((rep["trial"]["state"], rep["trial"]["rung"]), ("open", 1))
+            self.user_config(d, {"route.trial.off": {"opus": "off"}})
+            off = Cli.run_cli(None, d, *args)
+            self.assertEqual([ln for ln in off.stdout.splitlines() if ln.startswith("TRIAL ")], [])
+
+
 class Kinds(unittest.TestCase):
     def test_one_definition(self):
         self.assertIs(bl.KINDS, rl.KINDS)

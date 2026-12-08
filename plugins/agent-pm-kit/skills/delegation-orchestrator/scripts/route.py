@@ -23,8 +23,12 @@ Account (the chain's @budget): one mechanism, the score. quota_status 'price' pe
   is dominated by one model (quota_fit weights): a hard preference, not a score term (its worth has no measured price); off once the weights are fitted.
   Unconstrained best gated -> one SUBSTITUTE line:
   SUBSTITUTE best=<chain> (P, E%5h) blocked: <gate> -> using <chain> (P, E%5h); expected: P, cost, score deltas (used - best; a budget gated by quota has no price: scored at 1).
+TRIAL (one line per kind, under BEST): a model on its lowest open rung of route.trial.ladder is tried on that rung's kinds; open lines print before stopped ones.
+  Count: own closed outcomes per model x kind, pooled over projects; each kind of the rung needs route.trial.min_n. Climb: the model's best cell per kind has a P 80 % lower bound >=
+  the next rung's scored pinned cells' highest lower bound - route.trial.margin_p; no scored pin -> the rung stays open. A failed climb prints 'TRIAL <model>: stopped at rung N'.
+  No line on a Savings, Stop or Hold5h budget, or for a model in route.trial.off. The manager approves each trial pin: tools/config.py set route.pin.KIND '<cell>' --for DUR.
 Config (tools/config.py): route.pin {kind: 'model effort[@harness]' | off} -> BEST = the top scored chain starting with that cell, else that cell alone; the data pick printed beside it;
-  route.forbid {name: {model?, harness?, kind?} | off} -> gate; route.separate {family: burn | pace | off} -> separate(); route.seed_weight_n -> pseudo-count of the backfill seeds per cell.
+  route.forbid {name: {model?, harness?, kind?} | off} -> gate; route.separate {family: burn | pace | off} -> separate(); route.seed_weight_n -> pseudo-count of the backfill seeds per cell; route.trial.* -> the TRIAL line.
 Data: route_model.SEEDS (backfill) + the log's closed attempts; benchmark prior via bench_lib.load (data/benchmarks.json + <state>/routing/benchmarks.local.json). A kind no source proxies prints 'no prior for kind X'.
 
 Reads: <state>/routing/log.jsonl, <state>/usage-log.jsonl, accounts.json, the benchmark files, delegation-orchestrator config (route.*); audit also reads Claude transcripts (route_log)
@@ -156,10 +160,104 @@ def incumbent(rows, kind):
     return None if not last else tuple(rl.cand_str(c) for c in last[-1]["chain"])
 
 
+def ladder_of(text):
+    """route.trial.ladder 'kind kind / kind' -> rungs [[kind, ...], ...], easiest first. Each kind of route_log.KINDS in one rung at most."""
+    rungs = [r.split() for r in text.split("/")]
+    flat = [k for r in rungs for k in r]
+    if not flat or not all(rungs) or len(set(flat)) != len(flat) or set(flat) - set(rl.KINDS):
+        raise ValueError(f"route.trial.ladder {text!r}: rungs 'kind kind / kind', each kind of route_log.KINDS in one rung at most")
+    return rungs
+
+
+def trial(kind, cands, modes, obs, own_obs, view, cfg, sigma_u):
+    """-> None, or the TRIAL line's state (trial_text). cands: past the gates; modes {budget: quota mode}; obs: fit observations (own + seeds); own_obs: own closed outcomes.
+    Rung climb: each kind of the rung reaches route.trial.min_n own outcomes; then the model's best cell per kind has a P 80 % lower bound >= the next rung's scored
+    pinned cells' highest lower bound - route.trial.margin_p; no scored pin -> the rung stays open. Savings budgets and route.trial.off models get no line."""
+    rungs = ladder_of(cfg["route.trial.ladder"])
+    rung_k = next((i for i, r in enumerate(rungs) if kind in r), None)
+    off = {rm.model_key(k) for k, v in cfg["route.trial.off"].items() if v == "off"}
+    usable = [c for c in cands if modes.get(c["budget"]) != "Savings" and rm.model_key(c["model"]) not in off]
+    if rung_k is None or not usable:
+        return None
+    n_min, margin = cfg["route.trial.min_n"], cfg["route.trial.margin_p"]
+    pins = {k: parse_pin(cfg["route.pin"].get(k, "off")) for r in rungs for k in r}
+    own, own_w = {}, {}
+    for o in own_obs:
+        own[(o["cell"][0], o["kind"])] = own.get((o["cell"][0], o["kind"]), 0) + 1
+    for o in obs:
+        own_w[(o["cell"], o["kind"])] = own_w.get((o["cell"], o["kind"]), 0.0) + o.get("w", 1.0)
+    query = {(rm.cell_of(c), kind) for c in usable} | {(p, k) for k, p in pins.items() if p}
+    m = rm.fit(obs, sorted(query), view, sigma_u=sigma_u, sigma_p=cfg["route.sigma_p_logit"])
+    D, memo = m.draws(rm.DRAWS), {}
+
+    def p_of(cell, k):
+        """-> (mean, P 80 % lower, upper, scored, prior source) of the cell's P in kind k, pooled (no project term)."""
+        if (cell, k) not in memo:
+            r, z = m.row(cell, k)
+            P = rm.chain_p(z + D @ r, None, sigma_u)[1]
+            src = m.pri[(cell, k)][2]
+            memo[(cell, k)] = (float(P.mean()), float(np.quantile(P, 0.1)), float(np.quantile(P, 0.9)), rm.scored(src, own_w.get((cell, k), 0.0)), src)
+        return memo[(cell, k)]
+
+    def best_lo(mod, k):
+        cells = sorted({o["cell"] for o in own_obs if o["cell"][0] == mod and o["kind"] == k})
+        return p_of(max(cells, key=lambda c: p_of(c, k)[0]), k)[1] if cells else 0.0
+
+    def threshold(k):
+        """-> highest P 80 % lower bound of rung k's scored pinned cells - margin; None when none of them is scored."""
+        lows = [p_of(pins[x], x)[1] for x in rungs[k] if pins[x] and p_of(pins[x], x)[3]]
+        return max(lows) - margin if lows else None
+
+    def state(mod):
+        """-> (state, rung index): open = a rung short of min_n, or its climb undecidable; stopped = climb failed; done = every rung passed."""
+        for k, r in enumerate(rungs):
+            if any(own.get((mod, x), 0) < n_min for x in r):
+                return "open", k
+            if k + 1 == len(rungs):
+                break
+            T = threshold(k + 1)
+            if T is None:
+                return "open", k
+            if min(best_lo(mod, x) for x in r) < T:
+                return "stopped", k
+        return "done", len(rungs) - 1
+
+    picks = []
+    for mod in sorted({rm.model_key(c["model"]) for c in usable}):
+        st, k = state(mod)
+        if k != rung_k or st == "done":
+            continue
+        mine = [c for c in usable if rm.model_key(c["model"]) == mod]
+        best = max(mine, key=lambda c: (p_of(rm.cell_of(c), kind)[3], p_of(rm.cell_of(c), kind)[0]))
+        mean, _lo, _hi, scored, _src = p_of(rm.cell_of(best), kind)
+        picks.append((st != "open", not scored, -mean, mod, st, best))
+    if not picks:
+        return None
+    _, _, _, mod, st, c = min(picks, key=lambda p: p[:4])
+    cell = rm.cell_of(c)
+    mean, lo, hi, scored, src = p_of(cell, kind)
+    cost, priced = rm.cost_of(cell)
+    return {"model": mod, "cell": rm.cell_str(cell), "budget": c["budget"], "mode": modes.get(c["budget"]), "cost": cost, "priced": priced,
+            "state": st, "rung": rung_k + 1, "rungs": len(rungs), "counts": {x: own.get((mod, x), 0) for x in rungs[rung_k]}, "min_n": n_min,
+            "P": [mean, lo, hi] if scored else None, "prior": src}
+
+
+def trial_text(t):
+    """TRIAL line (one per kind, under BEST): an open rung -> the facts of the manager question; a failed climb -> stopped at that rung."""
+    if t["state"] == "stopped":
+        return f"TRIAL {t['model']}: stopped at rung {t['rung']}"
+    budget = f"@{t['budget']}" + (f" ({t['mode']})" if t["mode"] else "")
+    own = ", ".join(f"{k} {n}/{t['min_n']}" for k, n in t["counts"].items())
+    P = "P unscored" if t["P"] is None else f"P {t['P'][0]:.2f} ({t['P'][1]:.2f}-{t['P'][2]:.2f}) prior {t['prior']}"
+    cost = f"{t['cost']:.2f}" + ("" if t["priced"] else "?")
+    return f"TRIAL {t['cell']} {budget}: own {own} (rung {t['rung']}/{t['rungs']}); {P}; cost {cost} %5h; ask the manager before a trial pin"
+
+
 def run_rank(a):
     cfg = _config.effective("delegation-orchestrator")
     rows, bad = rl.read_rows(a.state)
-    obs = ([] if a.no_seeds else rm.seed_obs(cfg["route.seed_weight_n"])) + rm.log_obs(rows)
+    own_obs = rm.log_obs(rows)
+    obs = ([] if a.no_seeds else rm.seed_obs(cfg["route.seed_weight_n"])) + own_obs
     doc, _lp = bench_lib.load(a.state)
     view = rm.bench_view(doc)
     pin = parse_pin(cfg["route.pin"].get(a.kind, "off"))
@@ -168,7 +266,11 @@ def run_rank(a):
     cands, apart = separate(cands, buds, cfg)
     if not cands:
         raise ValueError("no candidates: pass --cand, or add benchmark rows / outcomes")
-    kw = dict(prices=prices, providers=a.providers, forbid=forbids(cfg), blocked=blocked, incumbent=incumbent(rows, a.kind))
+    fb = forbids(cfg)
+    modes = {b["budget"]: b["mode"] for lst in buds.values() for b in lst}
+    usable = [c for c in cands if rm.gate(c, a.kind, a.providers, fb, blocked) is None]
+    tr = trial(a.kind, usable, modes, obs, own_obs, view, cfg, a.sigma_task)
+    kw = dict(prices=prices, providers=a.providers, forbid=fb, blocked=blocked, incumbent=incumbent(rows, a.kind))
     try:
         proj = rl.caller_project(a.project)
     except ValueError:
@@ -187,7 +289,7 @@ def run_rank(a):
             why = sorted({v for k, v in res["gated"].items() if rm.cell_of(rl.candidate(k)) == pin})
             res["pinned"]["fallback"] = "; ".join(why) or "not a candidate"
     proj_n = sum(1 for o in obs if proj and o.get("project") == proj and o["kind"] == a.kind)
-    return {"res": res, "doc": doc, "view": view, "bad": bad, "project": proj, "project_n": proj_n, "project_min": cfg["route.project_min_n"], "n_obs": len(obs), "n_eff": round(sum(o["w"] for o in obs), 1), "buds": buds, "apart": apart}
+    return {"res": res, "doc": doc, "view": view, "bad": bad, "project": proj, "project_n": proj_n, "project_min": cfg["route.project_min_n"], "n_obs": len(obs), "n_eff": round(sum(o["w"] for o in obs), 1), "buds": buds, "apart": apart, "trial": tr}
 
 
 def _summary(e):
@@ -228,7 +330,7 @@ def report(a, run):
             "no_prior": rm.no_prior(view, a.kind), "chains": [_summary(e) for e in top_entries(res["chains"])],
             "unscored": sum(not e["scored"] for e in res["chains"]), "pick": None if res["pick"] is None else [rl.cand_str(c) for c in res["chains"][res["pick"]]["chain"]], "tie": res["tie"],
             "best": None if res["best"] is None else {"chain": [rl.cand_str(c) for c in res["best"]["chain"]], "gate": res["best"]["gate"]},
-            "substitute": substitute(res), "pinned": res["pinned"], "gated": res["gated"],
+            "substitute": substitute(res), "trial": run["trial"], "pinned": res["pinned"], "gated": res["gated"],
             "budgets": {h: [{k: b[k] for k in ("budget", "mode", "policy", "price", "gate")} for b in lst] for h, lst in run["buds"].items()},
             "separated": [rl.cand_str(c) for c in run["apart"]],
             "bench_file": doc is not None, "bench_stale": [] if doc is None else bench_lib.stale(doc, datetime.date.today()), "bad_rows": run["bad"]}
@@ -275,6 +377,8 @@ def print_report(rep, res):
         print(f"PIN route.pin.{rep['kind']} = {pn['cell']}" + (" (gated or not a candidate: data pick used)" if pn["index"] is None else "") + f"; data would pick {data}")
     if rep["substitute"]:
         print(substitute_line(rep["substitute"]))
+    if rep["trial"]:
+        print(trial_text(rep["trial"]))
     if rep["separated"]:
         print(f"separate: {len(rep['separated'])} candidate(s) kept off the other class's budgets (route.separate)")
     for k, v in rep["gated"].items():
