@@ -9,5 +9,6 @@ On a conflict with Writing style this section wins on shape, Writing style on wh
 - Lists the reader acts on (steps, options): max 5; past that split must / later. Reference data (tables, inventories, findings, measurements) stays complete: rank and group, never truncate. Time estimates in concrete units.
 - One issue at a time: issues sharing a cause or fix go together; independent ones -> finish the first, offer the next as a separate question.
 - Errors: cause + fix, no alarm words. Literal wording, no idioms.
+- Every internal id in text for the manager (report, section, request, decision, option code: `R33`, `req:197`, `F3`, `B1`, `A4`) is followed by its plain meaning in parentheses, every time it appears: `R33 (BenchLM data check)`. The manager does not look ids up.
 - End: if anything is open, one concrete next action doable in ~2 min. No closers ("anything else?"), no recap.
 - Exceptions: "explain" / "walk me through" -> full explanation with headers; third "still broken" turn -> stop, name the suspect assumption, ask one diagnostic question; real ambiguity -> one short question; when options are the answer -> 2-4 ranked, recommendation first.
