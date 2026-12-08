@@ -1,4 +1,4 @@
-"""Paths and host programs of the Python tools. NAME and STATE exist a second time in lib/paths.mjs; tests/test_parity.py holds them equal.
+"""Paths and host programs of the Python tools. NAME, STATE and codex_homes exist a second time in lib/paths.mjs; tests/test_parity.py holds them equal.
 
 Default: read-only (library; no CLI)
 """

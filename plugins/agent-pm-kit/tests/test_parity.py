@@ -2,7 +2,7 @@
 # requires-python = ">=3.11"
 # dependencies = ["tree-sitter>=0.23,<0.26", "tree-sitter-java>=0.23", "tree-sitter-rust==0.24.*"]
 # ///
-"""Holds the facts that exist once per runtime equal: name, home, state root, accounts file, usage log, lock stale age, config dirs, effective skill config, keep-alive tick interval; the quota_report string tables have the same keys and format fields in every language.
+"""Holds the facts that exist once per runtime equal: name, home, state root, accounts file, usage log, lock stale age, config dirs, Codex homes, effective skill config, keep-alive tick interval; the quota_report string tables have the same keys and format fields in every language.
 
 Reads: lib/paths.mjs, skills/project-docs/tools/_project.py, skills/project-docs/tools/_lang.py, lib/account.mjs, lib/config.mjs, scripts/_config.py, skills/*/config.defaults.json, lib/keepalive.mjs, tools/schedule.py, scripts/_paths.py, scripts/strings/*.py, plugin.json, marketplace.json (repo root, when present), skills/project-docs/tools/git_hooks.py, skills/project-docs/hooks/pre-commit, skills/project-docs/hooks/notes-stop.mjs, settings/snippets.json
 Default: read-only
@@ -46,6 +46,26 @@ class Parity(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             self.assertEqual(node_paths(d), python_paths(d))
             self.assertEqual(node_paths(d)[1], d)
+
+    def test_codex_homes_equal(self):
+        url = "file:///" + os.path.join(ROOT, "lib", "paths.mjs").replace("\\", "/").lstrip("/")
+        node = [shutil.which("node"), "--input-type=module", "-e", f"import {{ codexHomes }} from {json.dumps(url)}; console.log(JSON.stringify(codexHomes()))"]
+        py = [sys.executable, "-c", f"import sys, json; sys.path.insert(0, {SCRIPTS!r}); import _paths as p; print(json.dumps(p.codex_homes()))"]
+        with tempfile.TemporaryDirectory() as d:
+            at = lambda *parts: os.path.join(d, *parts)
+            for sub in (".codex", ".codex-cfg", ".codex-auth", ".codex-none", ".codex-dir", os.path.join(".codex-dir", "config.toml"), "elsewhere", ".codexx", "codex-plain"):
+                os.makedirs(at(sub))
+            for f in ((".codex-cfg", "config.toml"), (".codex-auth", "auth.json"), (".codexx", "config.toml"), ("codex-plain", "auth.json"), (".codex-file",)):
+                open(at(*f), "w").close()
+            base = [at(".codex"), at(".codex-auth"), at(".codex-cfg")]  # ~/.codex needs no file; .codex-none, a config.toml dir, a plain file and other names are no home
+            again = at(".codex-cfg") + os.sep  # CODEX_HOME spelling a sibling another way: listed once, first, as spelled
+            cases = [(None, base), ("", base), (at("elsewhere"), [at("elsewhere"), *base]), (at("missing"), base), (at(".codex-file"), base),
+                     (at(".codex-none"), [at(".codex-none"), *base]), (again, [again, at(".codex"), at(".codex-auth")])]
+            for codex_home, want in cases:
+                env = {k: v for k, v in os.environ.items() if k != "CODEX_HOME"}
+                env.update(HOME=d, USERPROFILE=d, **({} if codex_home is None else {"CODEX_HOME": codex_home}))
+                got = [json.loads(subprocess.run(argv, env=env, capture_output=True, text=True, encoding="utf-8", check=True).stdout) for argv in (node, py)]
+                self.assertEqual(got, [want, want], codex_home)
 
     def test_lock_protocol_equal(self):
         # lib/lockfile.mjs and _paths.locked are one exclusive-create protocol: same file mode, poll interval, stale age (test_paths_equal) and the ledger lock path of both runtimes
