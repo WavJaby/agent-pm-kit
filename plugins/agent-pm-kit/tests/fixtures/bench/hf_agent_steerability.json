@@ -1,0 +1,65 @@
+{
+ "rows": [
+  {
+   "row_idx": 0,
+   "row": {
+    "model_name": "Claude Fable 5.2 (Max)",
+    "organization": "fixture",
+    "score": 0.24,
+    "score_ci_lower": 0.22,
+    "score_ci_upper": 0.26,
+    "category": "overall",
+    "leaderboard_publish_date": "2026-12-03"
+   }
+  },
+  {
+   "row_idx": 1,
+   "row": {
+    "model_name": "Claude Opus 5.5 (High)",
+    "organization": "fixture",
+    "score": 0.31,
+    "score_ci_lower": 0.29,
+    "score_ci_upper": 0.33,
+    "category": "overall",
+    "leaderboard_publish_date": "2026-12-03"
+   }
+  },
+  {
+   "row_idx": 2,
+   "row": {
+    "model_name": "Claude Opus 5.5 (High)",
+    "organization": "fixture",
+    "score": 0.3,
+    "score_ci_lower": 0.28,
+    "score_ci_upper": 0.32,
+    "category": "overall",
+    "leaderboard_publish_date": "2026-12-03"
+   }
+  },
+  {
+   "row_idx": 3,
+   "row": {
+    "model_name": "Claude Opus 4.6 (Search)",
+    "organization": "fixture",
+    "score": 0.2,
+    "score_ci_lower": 0.18,
+    "score_ci_upper": 0.22,
+    "category": "overall",
+    "leaderboard_publish_date": "2026-12-01"
+   }
+  },
+  {
+   "row_idx": 4,
+   "row": {
+    "model_name": "Claude Haiku 5.5 (High)",
+    "organization": "fixture",
+    "score": 0.0097,
+    "score_ci_lower": -0.0035,
+    "score_ci_upper": 0.0229,
+    "category": "overall",
+    "leaderboard_publish_date": "2026-12-01"
+   }
+  }
+ ],
+ "num_rows_total": 5
+}

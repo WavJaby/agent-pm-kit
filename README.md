@@ -106,12 +106,12 @@ To report how the selftests ran on your machine, let `/agent-pm-kit:setup` prepa
 
 ## Data attribution
 
-The routing priors in `plugins/agent-pm-kit/skills/delegation-orchestrator/data/benchmarks.json` are CC BY 4.0 and carry the values of:
+The routing priors in `plugins/agent-pm-kit/skills/delegation-orchestrator/data/benchmarks.json` carry no benchmark values: they ship the source declarations (CC BY 4.0, with attribution), the task-kind mapping and the anchor models. `/agent-pm-kit:setup` step 7 asks before it downloads the values to `~/.agent-pm-kit/routing/benchmarks.local.json` on your machine (`bench_fetch.py refresh`; the date of each download is recorded in that file):
 
-- Arena (formerly LMArena): `lmarena-ai/leaderboard-dataset` on Hugging Face, subsets `agent_steerability` and `search` (latest split), retrieved 2026-12-02.
-- Epoch AI, "Capabilities & benchmarking" (https://epoch.ai/benchmarks): Epoch Capabilities Index, benchmark data of 2026-12-01, retrieved 2026-12-02. Cite as Epoch AI, "Capabilities & benchmarking", epoch.ai/benchmarks.
+- Arena (formerly LMArena): `lmarena-ai/leaderboard-dataset` on Hugging Face, subsets `agent_steerability`, `search` and `agent` (cost per task), latest split.
+- Epoch AI, "Capabilities & benchmarking" (https://epoch.ai/benchmarks): Epoch Capabilities Index (`eci_scores.csv`). Cite as Epoch AI, "Capabilities & benchmarking", epoch.ai/benchmarks.
 
-Licence: https://creativecommons.org/licenses/by/4.0/. Changes: model selection, values rounded to 4 decimals (Arena agent steering) or 2 decimals (Arena search, Epoch), JSON layout. Not shipped: Artificial Analysis, Vals and Terminal-Bench (no licence that permits redistribution).
+Licence: https://creativecommons.org/licenses/by/4.0/. Changes: model selection, per-effort cost ratios derived from the Arena cost column, JSON layout. Not used: Artificial Analysis, Vals and Terminal-Bench (no licence that permits redistribution).
 
 ## Development
 

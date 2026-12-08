@@ -1,0 +1,7 @@
+Model,Display name,eci,eci_ci_low,eci_ci_high,date,Organization,Country (of organization),Model accessibility,Accessibility group,model_versions
+Claude Opus 5.5,Claude Opus 5.5,168.51,165.72,171.64,2026-11-09,Fixture,Nowhere,API access,Closed weights,
+Claude Haiku 5.5,Claude Haiku 5.5,160.19,158.11,162.53,2026-11-09,Fixture,Nowhere,API access,Closed weights,
+Claude Fable 5.2,Claude Fable 5.2,173.16,169.73,176.88,2026-11-09,Fixture,Nowhere,API access,Closed weights,
+GPT-6 Sol,GPT-6 Sol,163.69,161.3,166.27,2026-11-09,Fixture,Nowhere,API access,Closed weights,
+MiniMax-M4,MiniMax-M4,150.0,148.0,152.0,2026-11-09,Fixture,Nowhere,API access,Closed weights,
+Claude Opus 5.5,Claude Opus 5.5,100.0,99.0,101.0,2026-11-09,Fixture,Nowhere,API access,Closed weights,
