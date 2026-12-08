@@ -82,6 +82,45 @@ test("session-note: Worker notes (SessionStart, SubagentStart) carry one intake 
   assert.ok(!lines(startPayload(home)).some((l) => l.startsWith("Intake command")));
 }));
 
+test("session-note dispatch-only (state store on, layout: off): PM loads delegation-orchestrator only; a Worker gets no project-docs, no @@ notes, intake for req: ids only; a full project keeps both skills and the per-id intake", () => withHome(({ home, run, write }) => {
+  const tool = `${PLUGIN.split(path.sep).join("/")}/skills/project-docs/tools/docs_graph.py`;
+  const project = (name, marker) => {
+    write(`${name}/.git/HEAD`, "ref: refs/heads/main\n");
+    write(`${name}/docs/.agent/.project-docs`, marker);
+    return path.join(home, name);
+  };
+  const dispatch = project("dispatch", "layout: off\n");
+  const full = project("full", "");
+  const ctx = (cwd, extra = {}) => {
+    const r = run(hook("session-note.mjs"), [], { input: { session_id: SID, transcript_path: path.join(home, "t.jsonl"), cwd, hook_event_name: "SessionStart", source: "startup", ...extra } });
+    assert.equal(r.rc, 0);
+    return JSON.parse(r.out).hookSpecificOutput.additionalContext;
+  };
+  const intakeOf = (text) => text.split("\n").filter((l) => l.startsWith("Intake command"));
+  const dispatchIntake = `Intake command: uv run --quiet "${tool}" around <id>, once per req:<n> id on your brief's Nodes: line; code and docs/ ids are read directly (dispatch-only).`;
+  const fullIntake = `Intake command: uv run --quiet "${tool}" around <id>, once per id on your brief's Nodes: line.`;
+  const pm = ctx(dispatch);
+  assert.match(pm, /load the skill agent-pm-kit:delegation-orchestrator \(Skill tool\)/);
+  assert.doesNotMatch(pm, /project-docs/);
+  assert.match(ctx(full), /load the skills agent-pm-kit:delegation-orchestrator and agent-pm-kit:project-docs/);
+  const w = ctx(dispatch, { agent_id: "a1" });
+  assert.match(w, /You do not need delegation-orchestrator or project-docs/);
+  assert.doesNotMatch(w, /Load agent-pm-kit:project-docs/);
+  assert.match(w, /Write no `@@` hidden notes/);
+  assert.deepEqual(intakeOf(w), [dispatchIntake]);
+  const wf = ctx(full, { agent_id: "a1" });
+  assert.match(wf, /Load agent-pm-kit:project-docs only before creating/);
+  assert.doesNotMatch(wf, /@@/);
+  assert.deepEqual(intakeOf(wf), [fullIntake]);
+  const sub = (cwd) => JSON.parse(run(hook("session-note.mjs"), [], { input: { session_id: SID, transcript_path: path.join(home, "t.jsonl"), cwd, agent_id: "a1", agent_type: "agent-pm-kit:implementer", hook_event_name: "SubagentStart" } }).out).hookSpecificOutput.additionalContext;
+  const sd = sub(dispatch);
+  assert.doesNotMatch(sd, /skills[\\/]project-docs[\\/]SKILL\.md/);
+  assert.match(sd, /write no @@ hidden notes/);
+  assert.deepEqual(intakeOf(sd), [dispatchIntake]);
+  assert.match(sub(full), /skills[\\/]project-docs[\\/]SKILL\.md/);
+  assert.deepEqual(intakeOf(sub(full)), [fullIntake]);
+}));
+
 test("session-note SubagentStart: a pm-kit worker agent gets worker.md + the worker-binding modules that are on + caps; any other agent type gets nothing", () => withHome(({ home, run, write }) => {
   const start = (agent_type) => run(hook("session-note.mjs"), [], { input: { session_id: SID, transcript_path: path.join(home, "t.jsonl"), cwd: home, agent_id: "a1", agent_type, hook_event_name: "SubagentStart" } });
   const ctx = () => {
