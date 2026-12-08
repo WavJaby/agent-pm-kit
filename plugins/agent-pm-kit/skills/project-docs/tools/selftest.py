@@ -3092,6 +3092,7 @@ def migration_leg(tmp: Path) -> None:
     (repo / "docs" / ".agent").mkdir(parents=True)
     (repo / "docs" / ".agent" / ".project-docs").write_text("", encoding="utf-8")  # layout on: corpus migrations are offered only then
     (repo / "docs" / ".agent" / ".ledger.jsonl").write_text('{"t": "adopt", "ts": "2026-12-05T00:00:00Z"}\n', encoding="utf-8")  # adopted: a real opted-in project has the row
+    (repo / ".gitignore").write_text("/docs/.agent/\n", encoding="utf-8")  # private corpus ignored: the gate's visibility check refuses otherwise
     hook = repo / ".git" / "hooks" / "pre-commit"
     hook.write_text(LEGACY_SHIM, encoding="utf-8", newline="\n")
     check("the old shim is pending", MIGRATION in [m["id"] for m in migrate(repo, "list")[1]])
@@ -3106,12 +3107,13 @@ def migration_leg(tmp: Path) -> None:
     check("nothing is pending afterwards", migrate(repo, "list")[1] == [])
     (repo / "a.txt").write_text("x\n", encoding="utf-8")
     run(["git", "add", "a.txt"], repo, check=True)
-    check("the converted gate lets a clean commit land", run(["git", "commit", "-q", "-m", "clean"], repo).returncode == 0)
+    _p = run(["git", "commit", "-q", "-m", "clean"], repo); check("the converted gate lets a clean commit land", _p.returncode == 0, _p.stdout + _p.stderr)
 
     repo = git_repo(tmp / "mig-chained")
     (repo / "docs" / ".agent").mkdir(parents=True)
     (repo / "docs" / ".agent" / ".project-docs").write_text("", encoding="utf-8")  # layout on: corpus migrations are offered only then
     (repo / "docs" / ".agent" / ".ledger.jsonl").write_text('{"t": "adopt", "ts": "2026-12-05T00:00:00Z"}\n', encoding="utf-8")  # adopted: a real opted-in project has the row
+    (repo / ".gitignore").write_text("/docs/.agent/\n", encoding="utf-8")  # private corpus ignored: the gate's visibility check refuses otherwise
     hook = repo / ".git" / "hooks" / "pre-commit"
     chained = hook.with_name(CHAINED_NAME)
     hook.write_text(LEGACY_SHIM, encoding="utf-8", newline="\n")
@@ -3129,7 +3131,7 @@ def migration_leg(tmp: Path) -> None:
     finally:
         del os.environ["FOREIGN_RC"]
     check("the folded hook still blocks a commit when it fails", failed.returncode != 0)
-    check("and lets it through when it passes", run(["git", "commit", "-q", "-m", "folded passes"], repo).returncode == 0)
+    _p = run(["git", "commit", "-q", "-m", "folded passes"], repo); check("and lets it through when it passes", _p.returncode == 0, _p.stdout + _p.stderr)
     check("--uninstall returns the folded hook byte for byte",
           tool("git_hooks.py", "--uninstall", cwd=repo).returncode == 0 and hook.read_text(encoding="utf-8") == foreign)
 
@@ -3137,6 +3139,7 @@ def migration_leg(tmp: Path) -> None:
     (repo / "docs" / ".agent").mkdir(parents=True)
     (repo / "docs" / ".agent" / ".project-docs").write_text("", encoding="utf-8")  # layout on: corpus migrations are offered only then
     (repo / "docs" / ".agent" / ".ledger.jsonl").write_text('{"t": "adopt", "ts": "2026-12-05T00:00:00Z"}\n', encoding="utf-8")  # adopted: a real opted-in project has the row
+    (repo / ".gitignore").write_text("/docs/.agent/\n", encoding="utf-8")  # private corpus ignored: the gate's visibility check refuses otherwise
     hook = repo / ".git" / "hooks" / "pre-commit"
     chained = hook.with_name(CHAINED_NAME)
     hook.write_text(LEGACY_SHIM, encoding="utf-8", newline="\n")
