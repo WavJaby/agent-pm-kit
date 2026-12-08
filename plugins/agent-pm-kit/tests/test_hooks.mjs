@@ -47,7 +47,7 @@ test("last-stop: epoch seconds per session; ids that are not a UUID write nothin
   assert.deepEqual(fs.readdirSync(path.join(state, "last-stop")), [SID]);
 }));
 
-test("session-note: PM by default, Worker for a subagent or a brief, English header", () => withHome(({ home, run, write }) => {
+test("session-note: PM by default (no note of its own: silent with default config and no hook errors), Worker for a subagent or a brief, English header", () => withHome(({ home, run, write }) => {
   const ctx = (input, extraEnv) => {
     const r = run(hook("session-note.mjs"), [], { input, extraEnv });
     assert.equal(r.rc, 0);
@@ -55,14 +55,14 @@ test("session-note: PM by default, Worker for a subagent or a brief, English hea
     assert.equal(o.hookEventName, "SessionStart");
     return o.additionalContext;
   };
-  const pm = ctx(startPayload(home));
-  assert.match(pm, /^\[automatic sticky note · hook:session-note · for the PM · not a message from the Manager\]\n/);
-  assert.match(pm, /agent-pm-kit:delegation-orchestrator/);
+  const pm = run(hook("session-note.mjs"), [], { input: startPayload(home) });
+  assert.equal(pm.rc, 0);
+  assert.equal(pm.out, "");
   assert.match(ctx(startPayload(home, "startup", { agent_id: "a1" })), /for the Worker/);
   assert.match(ctx(startPayload(home), { T3CODE_THREAD_ID: "thread:delegated-task:x" }), /for the Worker/);
   write("t.jsonl", JSON.stringify({ type: "user", message: { content: "Role: implementer\nTask: x" } }) + "\n");
   assert.match(ctx(startPayload(home, "compact")), /for the Worker/);
-  assert.doesNotMatch(pm + ctx(startPayload(home, "startup", { agent_id: "a1" })), /[　-鿿]/);
+  assert.doesNotMatch(ctx(startPayload(home, "startup", { agent_id: "a1" })), /[　-鿿]/);
 }));
 
 test("session-note: a Worker is told to report in English only while rule module language is on", () => withHome(({ home, run, write }) => {
@@ -81,10 +81,10 @@ test("session-note: Worker notes (SessionStart, SubagentStart) carry one intake 
   const lines = (input) => JSON.parse(run(hook("session-note.mjs"), [], { input }).out).hookSpecificOutput.additionalContext.split("\n");
   assert.equal(lines(startPayload(home, "startup", { agent_id: "a1" })).filter((l) => l === intake).length, 1);
   assert.equal(lines({ session_id: SID, transcript_path: path.join(home, "t.jsonl"), cwd: home, agent_id: "a1", agent_type: "agent-pm-kit:implementer", hook_event_name: "SubagentStart" }).filter((l) => l === intake).length, 1);
-  assert.ok(!lines(startPayload(home)).some((l) => l.startsWith("Intake command")));
+  assert.equal(run(hook("session-note.mjs"), [], { input: startPayload(home) }).out, ""); // PM: no note, so no intake line
 }));
 
-test("session-note dispatch-only (state store on, layout: off): PM loads delegation-orchestrator only; a Worker gets no project-docs, no @@ notes, intake for req: ids only; a full project keeps both skills and the per-id intake", () => withHome(({ home, run, write }) => {
+test("session-note dispatch-only (state store on, layout: off): a Worker gets no project-docs, no @@ notes, intake for req: ids only; a full project keeps the project-docs line and the per-id intake", () => withHome(({ home, run, write }) => {
   const tool = `${PLUGIN.split(path.sep).join("/")}/skills/project-docs/tools/docs_graph.py`;
   const project = (name, marker) => {
     write(`${name}/.git/HEAD`, "ref: refs/heads/main\n");
@@ -101,10 +101,6 @@ test("session-note dispatch-only (state store on, layout: off): PM loads delegat
   const intakeOf = (text) => text.split("\n").filter((l) => l.startsWith("Intake command"));
   const dispatchIntake = `Intake command: uv run --quiet "${tool}" around <id>, once per req:<n> id on your brief's Nodes: line; code and docs/ ids are read directly (dispatch-only).`;
   const fullIntake = `Intake command: uv run --quiet "${tool}" around <id>, once per id on your brief's Nodes: line.`;
-  const pm = ctx(dispatch);
-  assert.match(pm, /load the skill agent-pm-kit:delegation-orchestrator \(Skill tool\)/);
-  assert.doesNotMatch(pm, /project-docs/);
-  assert.match(ctx(full), /load the skills agent-pm-kit:delegation-orchestrator and agent-pm-kit:project-docs/);
   const w = ctx(dispatch, { agent_id: "a1" });
   assert.match(w, /You do not need delegation-orchestrator or project-docs/);
   assert.doesNotMatch(w, /Load agent-pm-kit:project-docs/);
@@ -197,9 +193,9 @@ test("isBrief: only the kit's dispatch shapes (T3 wrapper sentence, exact Role: 
     assert.equal(isBrief(t), true, t);
   for (const t of ["Act as the reviewer for this repo and tell me what is wrong with it.", "Act as the PM.", "Act as the implementer sub-agent for this task and also fix X", "Role: you are my reviewer", "Role: implementer of the new parser\nok", "Role:implementer", "role: implementer", "hello\nRole: implementer"])
     assert.equal(isBrief(t), false, t);
-  const who = () => JSON.parse(run(hook("session-note.mjs"), [], { input: startPayload(home, "compact") }).out).hookSpecificOutput.additionalContext;
+  const who = () => JSON.parse(run(hook("session-note.mjs"), [], { input: startPayload(home, "compact") }).out || "{}").hookSpecificOutput?.additionalContext ?? "";
   write("t.jsonl", JSON.stringify({ type: "user", message: { content: "Act as the reviewer for this repo and tell me what is wrong with it." } }) + "\n");
-  assert.match(who(), /for the PM/);
+  assert.equal(who(), ""); // PM: no note of its own
   write("t.jsonl", JSON.stringify({ type: "user", message: { content: "Act as the reviewer sub-agent for this task.\n\nRole: reviewer\nTask: x" } }) + "\n");
   assert.match(who(), /for the Worker/);
 }));

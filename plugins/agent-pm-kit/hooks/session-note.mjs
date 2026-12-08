@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// SessionStart hook: what to load first, by role. SubagentStart of a plugin worker agent (agents/<role>.md): agentNote, the rules that agent's omitted CLAUDE.md would have carried. Worker: "Report to the PM in English" only while rule module `language` is on (lib/modules.mjs). PM: + one line of non-default config values and account policies (lib/config.mjs), + one line of hook errors since the last start (lib/hook-errors.mjs). Worker: + its context caps + the intake command (uv runs this install's docs_graph.py). Never fails the session; an error is logged.
+// SessionStart hook: Worker -> what to load and follow; PM -> nothing of its own (silent when the lines below are empty). SubagentStart of a plugin worker agent (agents/<role>.md): agentNote, the rules that agent's omitted CLAUDE.md would have carried. Worker: "Report to the PM in English" only while rule module `language` is on (lib/modules.mjs). PM: + one line of non-default config values and account policies (lib/config.mjs), + one line of hook errors since the last start (lib/hook-errors.mjs). Worker: + its context caps + the intake command (uv runs this install's docs_graph.py). Never fails the session; an error is logged.
 import { configLine, effective, FAMILIES, family, forFamily } from "../lib/config.mjs";
 import { hookError, markHookErrorsReported, unreportedHookErrors } from "../lib/hook-errors.mjs";
 import fs from "node:fs";
@@ -11,16 +11,9 @@ import { workerRules } from "../lib/rules.mjs";
 import { CAP_ROWS } from "../lib/worker-caps.mjs";
 import { PM, WORKER, addContext, isDirectRun, readPayload, replyIsRead, role, sticky } from "./sticky.mjs";
 
-// dispatchOnly = state store on, `layout: off` (isDispatchOnly): delegation-orchestrator only, no project-docs layout rules, no @@ hidden notes.
+// Worker only: a PM loads each skill by its trigger (rules, skill description), never up front: a forced preload cost ~83 KB per PM session.
+// dispatchOnly = state store on, `layout: off` (isDispatchOnly): no project-docs layout rules, no @@ hidden notes.
 const NOTE = {
-  [PM]: {
-    full:
-      "Before your first substantive action: load the skills agent-pm-kit:delegation-orchestrator and agent-pm-kit:project-docs (Skill tool); where the project has a docs/.agent corpus, the project-state hook injects its state (docs_state.py show). " +
-      "Skip what the session clearly does not need: a question with no workers and no docs/ corpus needs neither skill.",
-    dispatchOnly:
-      "Before your first substantive action: load the skill agent-pm-kit:delegation-orchestrator (Skill tool); the project-state hook injects the project's state (docs_state.py show). " +
-      "Skip it when the session clearly does not need it: a question with no workers needs no skill.",
-  },
   [WORKER]: {
     full: "Follow your brief: role, scope, paths and definition of done are there and in the rules section Worker. Load agent-pm-kit:project-docs only before creating, moving or restructuring files under docs/. You do not need delegation-orchestrator.",
     dispatchOnly:
@@ -166,9 +159,10 @@ if (isDirectRun(import.meta.url) && process.argv[2] === "--worker-note") {
       try { extra = r === PM ? configLine() : capLine(typeof p.model === "string" ? p.model : ""); } catch (e) { hookError("session-note:config", e); }
       // Only a SessionStart payload that a person reads spends the report: a script run (empty stdin) or print mode would use it up unseen.
       const errors = r === PM && p.hook_event_name === "SessionStart" && replyIsRead() ? errorLine() : "";
-      const note = noteOf(r, dispatch) + (r === WORKER && moduleOn("language") ? ` ${ENGLISH}` : "");
+      const note = r === WORKER ? noteOf(r, dispatch) + (moduleOn("language") ? ` ${ENGLISH}` : "") : "";
       const intake = r === WORKER ? intakeLine(ROOT, dispatch) : "";
-      addContext("SessionStart", sticky("session-note", r, [note, extra, intake, errors].filter(Boolean).join("\n")));
+      const text = [note, extra, intake, errors].filter(Boolean).join("\n");
+      if (text) addContext("SessionStart", sticky("session-note", r, text));
     }
   } catch (e) {
     hookError("session-note", e);
