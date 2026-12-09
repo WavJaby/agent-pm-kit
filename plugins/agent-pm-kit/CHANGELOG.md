@@ -12,6 +12,9 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - Routing cost is $ per task, converted to %5h on each budget's plan: the download keeps `cost.table` `model`, `effort`, `cost_p50_usd` (`cost.anchor` and per-row `pct5h` dropped); `rank` shows `$/task` and `%5h` (`unfitted` named) per chain, C_REF per plan from own done tasks, else the benchmark prior (median `task_cost` $ x plan w5); cost terms off only with neither.
 - Worker rule `Reading cost` -> `Context cost`: covers every tool, shell included (`rg -l`, `sed -n` ranges, no whole-file `cat`, logs to a file) and the worker's own text between calls. Basis: Opus workers read 17-29K through shell commands before their first edit, which the Read/Grep-only wording missed.
 
+### Fixed
+- `migrate.py apply <ID>` and `apply --all` run no declined migration unless it is the named ID, so a later ID no longer runs an earlier declined one (a declined `0.1.22_req_citations` ran with `0.1.23_cost_usd_only` and closed 47 open requests). The apply JSON lists skipped ones as `skipped_declined`; `plan --all` marks them `declined: true`.
+
 ## [0.1.22] - 2026-12-10
 
 ### Action needed

@@ -271,6 +271,50 @@ class Migrate(unittest.TestCase):
             got = json.load(f)["projects"][os.path.abspath(self.a)]
         self.assertEqual((got["declined"], [m["id"] for m in got["pending"]]), (["0.1.1_two"], ["0.1.1_two"]))
 
+    def test_apply_skips_a_declined_earlier_one(self):
+        self.flag("0.1.9", "nine")
+        self.flag("0.1.10", "ten")
+        rec = os.path.join(self.home, ".agent-pm-kit", "migrations.json")
+        self.assertEqual(self.run_("decline", "0.1.9_nine", "--project", self.a), (0, {"declined": "0.1.9_nine"}))
+        self.assertEqual(self.run_("apply", "0.1.10_ten", "--project", self.a), (0, {"applied": ["0.1.10_ten"], "skipped_declined": ["0.1.9_nine"]}))
+        self.assertEqual(os.listdir(self.a), ["ten.flag"])
+        with open(rec, encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["projects"][os.path.abspath(self.a)]["declined"], ["0.1.9_nine"])  # still declined
+
+    def test_apply_all_skips_every_declined_one(self):
+        self.flag("0.1.9", "nine")
+        self.flag("0.1.10", "ten")
+        self.flag("0.1.11", "eleven")
+        self.assertEqual(self.run_("decline", "0.1.9_nine", "--project", self.a)[0], 0)
+        self.assertEqual(self.run_("decline", "0.1.11_eleven", "--project", self.a)[0], 0)
+        self.assertEqual(self.run_("apply", "--all", "--project", self.a), (0, {"applied": ["0.1.10_ten"], "skipped_declined": ["0.1.9_nine", "0.1.11_eleven"]}))
+        self.assertEqual(os.listdir(self.a), ["ten.flag"])
+
+    def test_naming_a_declined_one_applies_it_and_clears_the_mark(self):
+        self.flag("0.1.9", "nine")
+        self.flag("0.1.10", "ten")
+        rec = os.path.join(self.home, ".agent-pm-kit", "migrations.json")
+        self.assertEqual(self.run_("decline", "0.1.9_nine", "--project", self.a)[0], 0)
+        self.assertEqual(self.run_("apply", "0.1.9_nine", "--project", self.a), (0, {"applied": ["0.1.9_nine"]}))
+        with open(rec, encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["projects"][os.path.abspath(self.a)]["declined"], [])  # the mark is gone
+        self.assertEqual(self.run_("apply", "--all", "--project", self.a), (0, {"applied": ["0.1.10_ten"]}))
+
+    def test_declined_global_one_is_skipped_by_a_later_apply(self):
+        self.flag("0.1.9", "g", scope="global")
+        self.flag("0.1.10", "ten")
+        self.assertEqual(self.run_("decline", "0.1.9_g", "--project", self.a)[0], 0)  # global: the host entry takes the mark
+        self.assertEqual(self.run_("apply", "0.1.10_ten", "--project", self.a), (0, {"applied": ["0.1.10_ten"], "skipped_declined": ["0.1.9_g"]}))
+        self.assertFalse(os.path.exists(os.path.join(self.home, "g.flag")))
+
+    def test_plan_marks_declined_ones_and_writes_nothing(self):
+        self.flag("0.1.9", "nine")
+        self.flag("0.1.10", "ten")
+        self.assertEqual(self.run_("decline", "0.1.9_nine", "--project", self.a)[0], 0)
+        rc, plans = self.run_("plan", "--all", "--project", self.a)
+        self.assertEqual((rc, [(p["id"], p.get("declined", False)) for p in plans]), (0, [("0.1.9_nine", True), ("0.1.10_ten", False)]))
+        self.assertEqual(os.listdir(self.a), [])
+
     def test_failed_apply_leaves_the_owed_list_as_it_was(self):
         self.add("0.2.0_broken", BROKEN)
         rec = os.path.join(self.home, ".agent-pm-kit", "migrations.json")
