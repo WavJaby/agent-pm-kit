@@ -297,6 +297,47 @@ class Cli(unittest.TestCase):
             self.assertEqual(rl.read_rows(d)[0][0]["task"], "utf8-x")
 
 
+class Consult(unittest.TestCase):
+    run_cli = Cli.run_cli  # the Cli helper: the script as a subprocess
+
+    def test_consult_row_schema_and_by(self):
+        r = rl.consult_row(1, "t1", S, "pm")
+        self.assertEqual(set(r), {"v", "type", "t", "task", "candidate", "by"})  # no answer or question text
+        self.assertEqual(rl.consult_row(1, "t1", S, "review")["by"], "review")
+        with self.assertRaises(ValueError):
+            rl.consult_row(1, "t1", S, "worker")
+        self.assertEqual(rl.check_row(json.loads(json.dumps(r))), r)
+
+    def test_consult_counts_into_its_open_attempt_only(self):
+        rows = [rl.dispatch_row(1, "t1", "bounded", S), rl.consult_row(2, "t1", S, "pm"), rl.consult_row(3, "t1", S, "review"),
+                rl.consult_row(4, "t1", T, "pm")]  # T has no open attempt: not counted
+        a = rl.attempts(rows)
+        self.assertEqual([(x["candidate"]["model"], x["outcome"], x["consults"], x["n"]) for x in a], [("claude-haiku-5-5", None, 2, 1)])
+
+    def test_consult_before_dispatch_or_after_outcome_is_ignored(self):
+        rows = [rl.consult_row(1, "t1", S, "pm"), rl.dispatch_row(2, "t1", "bounded", S), rl.outcome_row(3, "t1", S, "done"),
+                rl.consult_row(4, "t1", S, "pm")]
+        self.assertEqual([(x["outcome"], x["consults"]) for x in rl.attempts(rows)], [("done", 0)])
+        self.assertEqual(rl.attempts(rows[:1]), [])  # a consult opens nothing
+
+    def test_consult_subcommand_writes_one_row_or_nothing_with_if_open(self):
+        with tempfile.TemporaryDirectory() as d:
+            repo = git_repo(d, "proj")
+            rl.append([rl.dispatch_row(100, "cli-c", "bounded", S, project=rl.project_of(repo))], d)
+            r = self.run_cli(d, "consult", "cli-c", "--by", "review", "--project", repo)
+            self.assertEqual((r.returncode, r.stdout.strip()), (0, f"consult cli-c review {S}"), r.stderr)
+            rows = rl.read_rows(d)[0]
+            self.assertEqual([(x["type"], x.get("by")) for x in rows], [("dispatch", None), ("consult", "review")])
+            r = self.run_cli(d, "consult", "nobody", "--by", "pm", "--project", repo, "--if-open")  # none open: nothing, rc 0
+            self.assertEqual((r.returncode, r.stdout), (0, ""))
+            self.assertEqual(len(rl.read_rows(d)[0]), 2)
+            r = self.run_cli(d, "consult", "nobody", "--by", "pm", "--project", repo)  # none open, no --if-open: refused
+            self.assertEqual(r.returncode, 2)
+            r = self.run_cli(d, "consult", "cli-c", "--by", "worker", "--project", repo)  # by outside BY: argparse refuses
+            self.assertEqual(r.returncode, 2)
+            self.assertEqual(len(rl.read_rows(d)[0]), 2)
+
+
 if __name__ == "__main__":
     unittest.main()
 
