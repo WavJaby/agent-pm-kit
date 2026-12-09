@@ -42,7 +42,7 @@ TIE_PROB = 0.8  # incumbent hysteresis: flip off the incumbent only when P(score
 DRAWS = 2000
 SEED = 0  # draws reproducible: same log -> same ranking
 # Cost per attempt (cost_of): API $ per task x the budget's plan weight (fits.json plans[plan][family].w5) = %5h on that plan. No weight -> unfitted, scored at C_REF(plan).
-# C_REF(plan) = median %5h of own done tasks on that plan (fits.json est5); the pooled median when the plan has none; no done task at all -> cost terms off (rank flags it).
+# C_REF(plan) = median %5h of own done tasks on that plan (fits.json est5); the pooled median when the plan has none. No done task with a fits row -> prior_table: median task_cost $ x plan w5. Neither -> cost terms off (route.py prints it).
 C_PM = 2.5 / 9.6  # PM steering per round as a share of one median task: $2.5 of a $9.6 Opus slice (measurements.md 2026-11-07); PM cost is not attributable per task (quota_fit)
 # Backfill, unit = attempt: Haiku-started tasks of quota_fit --by-task (all history 2026-10-16..12-02, both plans, task names deduplicated):
 # 202 haiku-only = attempt successes, 20 haiku->opus escalations = attempt failures; mixed tasks (no order) left out. Success = not escalated (no merge check): biased up.
@@ -362,6 +362,33 @@ def ref_table(done, fits):
     return out
 
 
+def prior_table(bench, fits):
+    """-> {plan: C_REF} of the no-done-task case: median of the download's per-task $ (task_cost, 'task' rows) x the plan's w5 = %5h, cost_of's scale; key None = pooled. Empty = no priced cell with a weight.
+    Over every task_cost cell, not the candidates: a candidate-dependent C_REF would break the pool independence of a chain's score."""
+    by = {}
+    for (fam, _eff), (usd, per) in bench["task_cost"].items():
+        if per != "task":
+            continue
+        for plan, fams in fits["plans"].items():
+            w = (fams.get(fam) or {}).get("w5")
+            if w is not None:
+                by.setdefault(plan, []).append(usd * w)
+    if not by:
+        return {}
+    out = {p: float(np.median(v)) for p, v in by.items()}
+    out[None] = float(np.median([x for v in by.values() for x in v]))
+    return out
+
+
+def cost_refs(done, fits, bench):
+    """-> (own $ per (family, kind), C_REF table, src): C_REF from the own done tasks (ref_table) when any has a fits row, else the benchmark prior (prior_table); src own | prior | None = cost terms off."""
+    own_cost, ref = own_usd(done, fits), ref_table(done, fits)
+    if ref:
+        return own_cost, ref, "own"
+    ref = prior_table(bench, fits)
+    return own_cost, ref, "prior" if ref else None
+
+
 def cost_of(cell, kind, plan, bench, fits, own, ref):
     """-> {usd, usd_src, pct5h, ref, ref_src, score}: API $ per task (own median > benchmark task_cost, 'trial' labelled > Arena p50 > None = unpriced) x the plan's w5 = %5h (None = unfitted).
     score = pct5h, or C_REF(plan) when unfitted (0 with no reference, flagged by rank); ref = C_REF of the plan, ref_src plan | pooled | None."""
@@ -432,12 +459,12 @@ def rank(kind, cands, obs, bench, prices=None, sigma_u=SIGMA_TASK, providers=Non
     bench = bench_view(). prices: {budget: scarcity price} (quota_status 'price'); missing = 1 (on pace). Entry: scored (every link), esc (k own escalations of the link pair; None = single),
     eligible = scored and (single or k >= ESC_MIN). best = the top eligible chain over every candidate, gated ones included, each budget at its price (none: 1); entry = its chain.
     data_only = the top scored available chain when it is not eligible and outscores the pick (shown, never picked).
-    Cost: own $ per (family, kind) from the done tasks (own_usd; fits tasks carry no effort), C_REF per plan (ref_table); no done task -> C_REF absent -> cost terms off (lambda 0).
+    Cost: own $ per (family, kind) from the done tasks (own_usd; fits tasks carry no effort), C_REF per plan (cost_refs: own done tasks, else the benchmark prior); neither -> cost terms off (lambda 0).
     Order: best mean first; equal means (same P, cost off) by the first link's budget price, so a new user's accounts keep burn > sprint > normal > savings."""
     prices = prices or {}
     plans = plans or {}  # {budget: plan key}; a budget without one (no reading, no fit) is unfitted
     fits = fits or {"plans": {}, "tasks": {}}
-    own_cost, ref = own_usd(done, fits), ref_table(done, fits)
+    own_cost, ref, _src = cost_refs(done, fits, bench)
     gated ={rl.cand_str(c): gate(c, kind, providers, forbid, blocked) for c in cands}
     m = fit(obs, [(cell_of(c), kind) for c in cands], bench, sigma_u, sigma_p=sigma_p, project=project)
     D = m.draws(draws)

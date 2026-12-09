@@ -431,6 +431,14 @@ class Cost(unittest.TestCase):
         r = rm.rank("bounded", [rl.candidate({"model": "opus", "effort": "high", "harness": "claude-code", "budget": "a1"})], [], NO_BENCH, plans={"a1": "pro"}, fits=self.FITS, done=(), draws=50)
         self.assertEqual((r["chains"][0]["cost"], r["chains"][0]["pct5h"]), (0.0, None))  # no own $ and no C_REF: score 0, lambda 0
 
+    def test_no_done_task_takes_the_benchmark_prior(self):
+        # per-task $ rows only: opus 3.0 $ x pro w5 2.0 = 6.0 %5h -> C_REF pro = pooled = 6.0; the trial row (9.0) and haiku (no w5) stay out
+        fits = {"plans": {"pro": {"opus": {"w5": 2.0}}}, "tasks": {}}
+        bench = dict(NO_BENCH, task_cost={("opus", "high"): (3.0, "task"), ("opus", "low"): (9.0, "trial"), ("haiku", "high"): (1.0, "task")})
+        _own, ref, src = rm.cost_refs([], fits, bench)
+        self.assertEqual((ref, src), ({"pro": 6.0, None: 6.0}, "prior"))
+        self.assertEqual(rm.cost_refs([], fits, NO_BENCH), ({}, {}, None))
+
 
 class LogObs(unittest.TestCase):
     def test_closed_results_only(self):
@@ -510,6 +518,12 @@ class Cli(unittest.TestCase):
             r = self.run_cli(d, "record", "nogit-t", "--outcome", "done", cwd=plain)
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertEqual((rl.read_rows(d)[0][-1]["type"], rl.open_attempts(rl.read_rows(d)[0])), ("outcome", []))
+
+    def test_no_benchmark_and_no_done_task_prints_cost_off(self):
+        with tempfile.TemporaryDirectory() as d:
+            r = self.run_cli(d, "rank", "bounded", "--cand", self.C1, "--cand", self.C2)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("C_REF: none (no done task with a fits row, no benchmark task_cost on a plan weight): cost terms off", r.stdout)
 
     def test_codex_and_antigravity_delegates_end_to_end(self):
         # T3 delegate_task shapes (orchestrator_capabilities 2026-12-07) -> route_log hook rows -> record done -> rank (default candidates, no --cand) scores each cell with
@@ -965,6 +979,16 @@ class AccountOrder(unittest.TestCase):
         cs = [rl.candidate({"model": "opus", "effort": "high", "harness": "claude-code", "budget": b}) for b in ("b", "a")]
         r = rm.rank("bounded", cs, [obs("o", "bounded", self.CELL, 1)], NO_BENCH, prices={"a": 0.7, "b": 0.7}, draws=200)
         self.assertEqual((r["chains"][r["pick"]]["chain"][0]["budget"], r["tie"]), ("b", True))
+
+    def test_no_done_task_prior_orders_budgets_by_price(self):
+        # no done task: C_REF = the benchmark prior (opus $3.0 x pro w5 2.0 = 6.0 %5h); same cell, same P and cost -> the price term alone orders them
+        fits = {"plans": {"pro": {"opus": {"w5": 2.0}}}, "tasks": {}}
+        bench = dict(NO_BENCH, task_cost={("opus", "high"): (3.0, "task")})
+        cs = [rl.candidate({"model": "opus", "effort": "high", "harness": "claude-code", "budget": b}) for b in ("dear", "cheap")]
+        r = rm.rank("bounded", cs, [obs("o", "bounded", self.CELL, 1)], bench, prices={"dear": 0.9, "cheap": 0.2}, plans={"dear": "pro", "cheap": "pro"}, fits=fits, draws=200)
+        self.assertEqual([e["chain"][0]["budget"] for e in r["chains"]], ["cheap", "dear"])
+        self.assertEqual((r["chains"][0]["cost"], r["chains"][0]["pct5h"]), (6.0, 6.0))
+        self.assertGreater(r["chains"][0]["mean"], r["chains"][1]["mean"])
 
 
 class Separate(unittest.TestCase):

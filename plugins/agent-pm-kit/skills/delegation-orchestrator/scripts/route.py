@@ -325,8 +325,8 @@ def run_rank(a):
     fdoc, fwritten = read_fits(a.state)
     fits = rm.fits_view(fdoc)
     done = [(x["task"], x["kind"], rm.cell_of(x["candidate"])) for x in rl.attempts(rows) if x["outcome"] == "done"]
-    own_cost, ref = rm.own_usd(done, fits), rm.ref_table(done, fits)
-    costed = lambda c: rm.cost_of(rm.cell_of(c), a.kind, plans.get(c["budget"]), view, fits, own_cost, ref)  # noqa: E731
+    own_cost, ref, ref_src = rm.cost_refs(done, fits, view)
+    costed =lambda c: rm.cost_of(rm.cell_of(c), a.kind, plans.get(c["budget"]), view, fits, own_cost, ref)  # noqa: E731
     offer, missing = (offers(cfg), []) if cfg["route.offer"].split() else offer_lib.discover(a.state)
     cands, prices, blocked = candidates(a, doc, obs, buds, pin, offer)
     nw = newer(offer, [] if doc is None else doc["rows"], [o["cell"][0] for o in own_obs])
@@ -357,7 +357,7 @@ def run_rank(a):
             res["pinned"]["fallback"] = "; ".join(why) or "not a candidate"
     proj_n = sum(1 for o in obs if proj and o.get("project") == proj and o["kind"] == a.kind)
     return {"res": res, "doc": doc, "view": view, "bad": bad, "project": proj, "project_n": proj_n, "project_min": cfg["route.project_min_n"], "n_obs": len(obs), "n_eff": round(sum(o["w"] for o in obs), 1), "buds": buds, "apart": apart, "trial": tr, "offer": offer, "offer_missing": missing, "newer": nw,
-            "fits_written": fwritten, "c_ref": ref}
+            "fits_written": fwritten, "c_ref": ref, "c_ref_src": ref_src}
 
 
 def _summary(e):
@@ -404,7 +404,7 @@ def report(a, run):
             "budgets": {h: [{k: b[k] for k in ("budget", "mode", "policy", "price", "gate")} for b in lst] for h, lst in run["buds"].items()},
             "separated": [rl.cand_str(c) for c in run["apart"]],
             "bench_file": os.path.exists(bench_lib.local_path(a.state)), "bench_stale": bench_lib.stale(doc, datetime.date.today()), "bad_rows": run["bad"], "offer": run["offer"], "offer_missing": run["offer_missing"], "newer": [{"id": i, "family": f} for i, f in run["newer"]],
-            "fits_written": run["fits_written"], "c_ref": {(k or "pooled"): v for k, v in run["c_ref"].items()}}
+            "fits_written": run["fits_written"], "c_ref": {(k or "pooled"): v for k, v in run["c_ref"].items()}, "c_ref_src": run["c_ref_src"]}
 
 
 def substitute_line(s):
@@ -428,7 +428,11 @@ def print_report(rep, res):
     fw = rep["fits_written"]
     print("fits: none (quota_fit --write-fits has not run): every cost unfitted" if fw is None
           else f"fits: written {datetime.datetime.fromtimestamp(fw):%Y-%m-%d %H:%M} ({(time.time() - fw) / 3600:.1f} h old)")
-    print("C_REF: " + (", ".join(f"{k} {v:.2f}" for k, v in rep["c_ref"].items()) if rep["c_ref"] else "none (no done task with a fits row): cost terms off"))
+    if rep["c_ref"]:
+        src = {"own": "own done tasks", "prior": "benchmark prior (task_cost x plan w5)"}[rep["c_ref_src"]]
+        print(f"C_REF from {src}: " + ", ".join(f"{k} {v:.2f}" for k, v in rep["c_ref"].items()))
+    else:
+        print("C_REF: none (no done task with a fits row, no benchmark task_cost on a plan weight): cost terms off")
     for w in rep["bench_stale"]:
         print("benchmarks " + w)
     if rep["offer_missing"]:
