@@ -44,7 +44,7 @@ rec: ONE call per turn, before the reply text, JSON on stdin, every key optional
   state: the item's state, a `state` row (STATE_VALUES grammar: queued, held <blocker>, ask <question>, manager <action>, dropped <date> <why>); null = none (landed, or no longer tracked).
     A value equal to the current one writes nothing.
   away: a manager-away decision pending the manager's review (delegation-orchestrator §8), an `away` row dated today; null = reviewed: clears every marker of the node.
-  commits: the sha resolves in the code root and is stored full; the latest row per node wins. `commit_pairs(rows)` -> {node: sha} feeds `docs_graph.git_state`.
+  commits: the sha resolves in the code root and is stored full; the latest row per node wins. `commit_pairs(rows)` -> {node: sha} feeds `docs_graph.git_state`. A commit judged landed (`> ... landed`) also closes its item's open implementer routing attempts as done (landing_routes); a review hand-back closes none.
   close: ends a running dispatch no completion or cancel will end (a worker lost: thread stopped, session gone): a `report` row status `closed` with the reason. Key = the id `show` prints
     on its `running` line, a unique suffix of a dispatch id (several: refused, candidates named), or the item (every running dispatch of it). A cancel through T3 task_cancel or TaskStop needs no close: the hook or the notification records it.
     `req:<n>`: closes an open request with the outcome (answered research, dropped work: no doc, no landing): a `close` row, and every running dispatch of it ends as above;
@@ -54,7 +54,7 @@ rec: ONE call per turn, before the reply text, JSON on stdin, every key optional
 All input is validated first: any error -> exit 2, nothing written. Then, under the lock file docs/.agent/.ledger.lock (_project.ledger_lock): ids are allocated, all ledger rows
 are appended in one write, then each changed doc is replaced via temp file + os.replace. Ledger first on purpose: a crash in between leaves an open request, never a citation of an unknown id.
 Output, one line per change: `+ req:<n> <key> "<text>" -> <at> closed | open @<at> | open`, `+ <key> -> req:<n>[,...]` (linked by `ref` / `also`; `=` = was already), `= <key> null`, `~ <node> state: <old> -> <new>`, `- <node> state: <old>`, `= <node> state: <value>`,
-`+ <node> away <date> <text>`, `- <node> away: <n> cleared`, `> <node> <sha7> landed | review <branches> | gone`, `x <dispatch id> | req:<n> closed: <reason>`, `+ <dispatch id> resolved: <reason>` (`= <dispatch id> resolved`: already),
+`+ <node> away <date> <text>`, `- <node> away: <n> cleared`, `> <node> <sha7> landed | review <branches> | gone`, `x <dispatch id> | req:<n> closed: <reason>`, `x <task> routing closed: done <candidate>` and `! <task> routing: ...` (a landed commit's implementer attempts), `+ <dispatch id> resolved: <reason>` (`= <dispatch id> resolved`: already),
 then `open requests: N` and a `!` line per anomaly of the touched nodes. All writes are ledger rows except the decision line `record` appends to a section.
 Every successful rec also finishes an incremental migration: `migration: incremental` with no legacy doc left and no module open (drain next none) -> the line is removed from docs/.agent/.project-docs (the rest byte for byte)
 and `migration incremental done: ...` printed; a rerun finds no line and prints nothing for it.
@@ -518,6 +518,7 @@ def record(payload: object, now: datetime | None = None) -> list[str]:
     for node, sha in plan["commits"].items():
         r = gs["nodes"].get(node)
         out.append(f"> {short(g, node)} {sha[:7]} " + (f"{r['state']}{' ' + ','.join(r['branches']) if r['state'] == 'review' and r['branches'] else ''}" if r else "(no default branch: landing not judged)"))
+    out.extend(landing_routes(g2, gs, after, plan["commits"]))
     out.append(f"open requests: {sum(1 for n in g2.nodes.values() if n['type'] == 'request' and n['state'] == 'open')} (docs_state.py show --filter request)")
     mine = tuple(f"{n}:" for n in dict.fromkeys(touched))
     for a in [*gs["anomalies"], *state_anomalies(g2, gs), *ledger_anomalies(g2, after)]:
@@ -848,18 +849,45 @@ def finish_migration() -> list[str]:
 ROUTE_SCRIPTS = Path(__file__).resolve().parents[2] / "delegation-orchestrator" / "scripts"
 
 
+def _route_log():
+    """The routing log module (delegation-orchestrator scripts), appended to sys.path: a module of that dir never shadows one of this dir."""
+    if str(ROUTE_SCRIPTS) not in sys.path:
+        sys.path.append(str(ROUTE_SCRIPTS))
+    import route_log
+
+    return route_log
+
+
 def routing_state() -> list[dict]:
     """Open routing attempts of this project (route_log.caller_project(cwd): the cwd's project root; the routing log is per OS user, rows carry their project): route_log.open_attempts. Outside a project: none.
     Rows without a project (older log) are route.py audit --all's only."""
-    if str(ROUTE_SCRIPTS) not in sys.path:
-        sys.path.append(str(ROUTE_SCRIPTS))  # appended: a module of this dir never shadows one of the tools dir
-    import route_log
-
+    rl = _route_log()
     try:
-        proj = route_log.caller_project(None)
+        proj = rl.caller_project(None)
     except ValueError:  # no project root above the cwd
         return []
-    return route_log.open_attempts(route_log.read_rows()[0], proj)
+    return rl.open_attempts(rl.read_rows()[0], proj)
+
+
+def landing_routes(g: Graph, gs: dict, rows: list[dict], commits: dict[str, str]) -> list[str]:
+    """Landed commits -> their items' open routing attempts closed as done (route_log.close_landed). An item's tasks: the Task: names of its implementer dispatches in the ledger (first node = the item; no role = implementer).
+    gs state `landed` = the commit is on the default branch; a review hand-back closes nothing. -> output lines: `x <task> routing closed: done <candidate>`; `! <task> routing: ...` for a task with several open attempts."""
+    landed = [n for n in commits if (gs["nodes"].get(n) or {}).get("state") == "landed"]
+    if not landed:
+        return []
+    rl = _route_log()
+    try:
+        proj = rl.caller_project(None)
+    except ValueError:  # no project root above the cwd
+        return []
+    out = []
+    for node in landed:
+        tasks = {r["task"] for r in rows if r.get("t") == "dispatch" and isinstance(r.get("task"), str) and (r.get("role") or "implementer") == "implementer"
+                 and (nodes := dispatch_nodes(r)) and (lookup(g, nodes[0]) or nodes[0]) == node}
+        closed, left = rl.close_landed(proj, tasks)
+        out += [f"x {a['task']} routing closed: done {rl.cand_str(a['candidate'])}" for a in closed]
+        out += [f"! {task} routing: several open attempts, the landing closed none (route.py record --candidate)" for task in left]
+    return out
 
 
 ROUTING_OLDEST = 3  # open routing tasks named on the `routing` line, oldest open first; `route.py audit` lists all

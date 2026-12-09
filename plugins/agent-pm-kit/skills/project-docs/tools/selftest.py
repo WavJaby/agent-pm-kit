@@ -3052,6 +3052,62 @@ def routing_audit_leg(tmp: Path) -> None:
     log.unlink()
 
 
+def routing_landing_leg(tmp: Path) -> None:
+    """A landing closes its item's open implementer attempts as done: `rec` `commits` judged landed -> one done row per task; a review hand-back closes nothing; a second rec writes nothing; another item's attempt stays open."""
+    print("\nrouting: a landing closes its item's attempts as done")
+    root = tmp / "landing-proj"
+    topic = root / "docs" / PRIVATE / "plan" / "topic"
+    topic.mkdir(parents=True)
+    (root / "pyproject.toml").write_text('[project]\nname = "demo"\n', encoding="utf-8")
+    for cmd in (["git", "init", "-q", "-b", "main", "."], ["git", "config", "user.email", "t@example.com"], ["git", "config", "user.name", "t"]):
+        run(cmd, root, check=True)
+
+    def commit(name: str) -> str:
+        (root / name).write_text(name, encoding="utf-8")
+        run(["git", "add", name], root, check=True)
+        run(["git", "commit", "-qm", name], root, check=True)
+        return run(["git", "rev-parse", "HEAD"], root, check=True).stdout.strip()
+
+    main_sha = commit("base")
+    run(["git", "checkout", "-qb", "feat"], root, check=True)
+    feat_sha = commit("feat")
+    run(["git", "checkout", "-q", "main"], root, check=True)
+    P = "plan/topic/p.md"
+    (topic / "p.md").write_text("# Plan\n\n## S1 First\ntext one\n\n## S2 Second\ntext two\n", encoding="utf-8")
+    (root / "docs" / PRIVATE / ".project-docs").write_text("", encoding="utf-8")  # the opt-in marker: rec refuses without it
+    ledger = root / "docs" / PRIVATE / ".ledger.jsonl"
+    ledger.write_text("".join(json.dumps(r) + "\n" for r in [
+        {"t": "dispatch", "id": "d-a", "task": "land-a", "role": "implementer", "nodes": [f"{P}#S1"]},
+        {"t": "dispatch", "id": "d-b", "task": "land-b", "role": "implementer", "nodes": [f"{P}#S2"]}]), encoding="utf-8")
+    here = run(["git", "rev-parse", "--path-format=absolute", "--show-toplevel"], root, check=True).stdout.strip()  # the project key, as routing_audit_leg
+    log = Path(os.environ["HOME"]) / ".agent-pm-kit" / "routing" / "log.jsonl"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    cand = {"model": "haiku", "effort": "max", "harness": "claude-code", "budget": "aaa"}
+    dispatch = lambda t, task: {"v": 1, "type": "dispatch", "t": t, "task": task, "kind": "bounded", "chain": [cand], "candidate": cand, "rank": None, "score": None, "best": None, "tie": None, "session": None, "src": "hook", "project": here}  # noqa: E731
+    log.write_text("".join(json.dumps(r) + "\n" for r in [dispatch(1.0, "land-a"), dispatch(2.0, "land-b")]), encoding="utf-8")
+
+    def rec(payload: object) -> subprocess.CompletedProcess:
+        return bounded(["uv", "run", str(TOOLS / "docs_state.py"), "rec"], root, json.dumps(payload))
+
+    def routing() -> list[str]:
+        p = tool("docs_state.py", "show", cwd=root)
+        return [line for line in (p.stdout + p.stderr).splitlines() if line.startswith("routing")]
+
+    def done_rows() -> list[tuple]:
+        rows = [json.loads(ln) for ln in log.read_text(encoding="utf-8").splitlines()]
+        return [(r["task"], r["outcome"], r.get("project")) for r in rows if r["type"] == "outcome"]
+
+    p = rec({"commits": {f"{P}#S1": feat_sha[:7]}})  # a review hand-back: judged review, closes nothing
+    check("rec of a review hand-back closes no attempt", p.returncode == 0 and not [ln for ln in p.stdout.splitlines() if "routing" in ln] and done_rows() == [], p.stdout + p.stderr)
+    p = rec({"commits": {f"{P}#S1": main_sha[:7]}})  # landed on main: land-a's one open attempt closes as done with its candidate
+    closes = [ln for ln in p.stdout.splitlines() if ln.startswith("x ")]
+    check("rec of the landed commit closes the item's attempt as done", p.returncode == 0 and len(closes) == 1 and closes[0].startswith("x land-a routing closed: done ") and done_rows() == [("land-a", "done", here)], p.stdout + p.stderr)
+    got = routing()
+    check("the other item's attempt stays open", got == ["routing 1 open attempt(s), this project; oldest: land-b (route.py audit)"], str(got))
+    p = rec({"commits": {f"{P}#S1": main_sha[:7]}})  # again: nothing open for land-a
+    check("a second rec of the landed commit writes no outcome row", p.returncode == 0 and not [ln for ln in p.stdout.splitlines() if ln.startswith("x ")] and done_rows() == [("land-a", "done", here)], p.stdout + p.stderr)
+
+
 def docs_resolve_leg(tmp: Path) -> None:
     """`rec` `resolve` clears one dispatch's `show` line: a unique id suffix is accepted, an ambiguous one is refused with its candidates and nothing is written,
     a second resolve writes nothing; `close` takes a unique suffix too."""
@@ -3648,7 +3704,7 @@ def legacy_marker_leg(tmp: Path) -> None:
 LEGS = ("time_bounds", "code_root", "plain_worktree", "worktree_gate", "grammar", "index_rename", "same_stem", "citation_keys", "note_store", "docs_move", "docs_archive", "docs_drift_external", "docs_index_code_root", "docs_drift_links", "docs_drift_archive", "docs_layout",
         "migration_tools", "docs_drift_orphan", "docs_landed", "migration_fixes", "docs_links", "docs_graph", "docs_candidates", "docs_state", "git_state", "docs_request",
         "docs_show", "derived_landing", "docs_drift_leak", "docs_drift_index_unknown", "repo_root", "shared_corpus", "docs_readme", "docs_data", "generated_stale",
-        "incremental_migration", "legacy_marker", "drain", "module_mirror", "routing_audit", "docs_resolve", "own_docs", "migration", "ignore", "init", "coprocess")
+        "incremental_migration", "legacy_marker", "drain", "module_mirror", "routing_audit", "routing_landing", "docs_resolve", "own_docs", "migration", "ignore", "init", "coprocess")
 # Legs build their own `tmp / <name>` dirs and need nothing from the main project (`root`): each runs as a `--leg <name>` child beside the main sequence.
 # A leg is latency-bound (one `uv run` or hook-driven `git commit` after another, 0.5-1.5 s each), so concurrent legs overlap their waits; alone a leg costs what it cost in sequence.
 

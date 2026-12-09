@@ -4,18 +4,18 @@
 Schema v1. dispatch = a brief went out: task, kind, chain s -> t, candidate dispatched (model, effort, harness, budget), rank, score, best + gate, tie, session, src.
 Older rows' `x` (files, root cause) is read and dropped: the model reads no x features.
 Hook rows (src "hook") come from the dispatch hook (hooks/dispatch-log.mjs) through `hook`: one JSON object on stdin, one row appended; the task is the brief's Task: name (quota_lib.worker_tags). Rank, score, best and tie stay null there: route.py rank prints them, nothing logs them.
-outcome = an attempt ended: done (gates passed, review accepted, merged) | fail (gates not passed, or review rejected the round) | abandoned (a capped round writes no row). Outcomes carry no kind: join on task. consult = a PM answer to a worker's question in an open attempt: by pm | review, no outcome and no text; attempts count it (consults).
+outcome = an attempt ended: done (gates passed, review accepted, merged; a landing closes its implementer attempts: close_landed) | fail (gates not passed, or review rejected the round) | abandoned (a capped round writes no row). Outcomes carry no kind: join on task. consult = a PM answer to a worker's question in an open attempt: by pm | review, no outcome and no text; attempts count it (consults).
 project = the project root of the dispatching session (project_key: _project.project_root, absolute, forward slashes; a linked worktree maps to its main checkout), on hook and outcome rows. A row without one (older log, no project root) belongs to project "?".
 Attempt = (project, task, candidate) from its first dispatch to its outcome; a repeat dispatch while open is a continuation, not a new attempt.
 audit = the caller's project's open attempts with each task's last worker activity (Claude transcripts via quota_lib.load_usage, cache off); --all: every project. The PM clears one with outcome --outcome abandoned, which closes only an attempt of its own project (--project '?' for the legacy rows).
 Local state only, never a repo: task names stay here (they may name private projects); budgets are acct hashes or quota groups.
-hook, outcome and consult append one row; show and audit only read; a bare run prints help.
+hook, outcome and consult append one row; close_landed appends one done row per attempt it closes; show and audit only read; a bare run prints help.
 
 Reads: <state>/routing/log.jsonl; hook also reads <state>/accounts.json, <state>/session-acct.jsonl; audit also reads Claude transcripts (quota_lib.load_usage)
-Writes: <state>/routing/log.jsonl (hook, outcome, consult)
+Writes: <state>/routing/log.jsonl (hook, outcome, consult, close_landed)
 Default: read-only
 """
-import argparse, json, os, re, sys, time
+import argparse, collections, json, os, re, sys, time
 from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _paths  # noqa: E402
@@ -313,6 +313,18 @@ def attempts(rows):
 def open_attempts(rows, project=None):
     """Open attempts; project given -> only that project's (LEGACY = the rows without one)."""
     return [a for a in attempts(rows) if a["outcome"] is None and project in (None, a["project"])]
+
+
+def close_landed(project, tasks, state=None, t=None):
+    """A landing (docs_state rec, its commit judged landed) ends the open attempts of `tasks` in project as done: one outcome row each, with the attempt's candidate.
+    A task with several open attempts closes none (which candidate landed is unknown: `outcome --candidate`). -> (closed attempts, task names left open that way)."""
+    opens = [a for a in open_attempts(read_rows(state)[0], project) if a["task"] in tasks]
+    n = collections.Counter(a["task"] for a in opens)
+    closed = [a for a in opens if n[a["task"]] == 1]
+    if closed:
+        now = time.time() if t is None else t
+        append([outcome_row(now, a["task"], a["candidate"], "done", project=None if project == LEGACY else project) for a in closed], state)
+    return closed, sorted(task for task, k in n.items() if k > 1)
 
 
 def caller_project(arg):

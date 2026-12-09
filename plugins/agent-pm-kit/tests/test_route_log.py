@@ -355,6 +355,33 @@ class Consult(unittest.TestCase):
             self.assertEqual(len(rl.read_rows(d)[0]), 2)
 
 
+class Landing(unittest.TestCase):
+    A, B = "C:/repo/a", "C:/repo/b"  # projects
+
+    def test_landing_closes_the_one_open_attempt_per_task_as_done(self):
+        with tempfile.TemporaryDirectory() as d:
+            rl.append([rl.dispatch_row(1, "t1", "bounded", S, project=self.A), rl.dispatch_row(2, "t2", "bounded", T, project=self.A),
+                       rl.dispatch_row(3, "t1", "bounded", S, project=self.B)], d)
+            closed, left = rl.close_landed(self.A, {"t1"}, state=d, t=5.0)
+            self.assertEqual(([(x["task"], x["candidate"]) for x in closed], left), ([("t1", rl.candidate(S))], []))
+            rows = rl.read_rows(d)[0]
+            self.assertEqual([(x["project"], x["task"]) for x in rl.attempts(rows) if x["outcome"] == "done"], [(self.A, "t1")])
+            self.assertEqual(sorted((x["project"], x["task"]) for x in rl.open_attempts(rows)), [(self.A, "t2"), (self.B, "t1")])  # another task, another project: still open
+
+    def test_second_landing_writes_nothing(self):
+        with tempfile.TemporaryDirectory() as d:
+            rl.append([rl.dispatch_row(1, "t1", "bounded", S, project=self.A)], d)
+            rl.close_landed(self.A, {"t1"}, state=d, t=5.0)
+            self.assertEqual(rl.close_landed(self.A, {"t1"}, state=d, t=6.0), ([], []))
+            self.assertEqual(len(rl.read_rows(d)[0]), 2)  # the dispatch and its one done row
+
+    def test_several_open_attempts_of_a_task_close_none(self):
+        with tempfile.TemporaryDirectory() as d:
+            rl.append([rl.dispatch_row(1, "t1", "bounded", S, project=self.A), rl.dispatch_row(2, "t1", "bounded", T, project=self.A)], d)
+            self.assertEqual(rl.close_landed(self.A, {"t1"}, state=d, t=3.0), ([], ["t1"]))
+            self.assertEqual(len(rl.read_rows(d)[0]), 2)  # nothing written
+
+
 if __name__ == "__main__":
     unittest.main()
 

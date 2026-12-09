@@ -6,6 +6,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 
 ### Changed
 - `docs_state.py show`: each dispatch's anomalies are one line with the command that clears them (`rec` `resolve` takes a dispatch id or unique suffix; `close` takes one too), so the group stops growing toward the 6000-char cap; the routing line names the 3 oldest open tasks (req:217).
+- Routing: a landed commit (`docs_state.py rec` `commits`, judged landed on the default branch) closes its item's open implementer attempts as done (`route_log.close_landed`, one writer; a task with several open attempts closes none); `fail` and `abandoned` stay manual `route.py record` (req:217).
 
 ### Fixed
 - Migration notice (req:217 S1): the check runs in the same session start, synchronously and bounded (a failed run logs one hook-errors row and shows nothing), and an owed migration is shown at every PM session start until `migrate.py decline` (new) or apply; pace no longer delivers it. A declined migration stays declined; an old `delivered` mark is ignored, so each owed one is shown once more.
