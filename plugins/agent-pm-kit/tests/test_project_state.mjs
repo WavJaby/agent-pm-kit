@@ -314,6 +314,9 @@ test("prompt hint: an equal text sent earlier does not win over the current reco
   assert.equal(promptMessage(older.transcript, undefined, { prompt_id: uuid("c0000003"), prompt: "好" }).key, "de5340d9.c0000003"); // the steer "好" of turn c0000001 is older
   const later = project(h, [user("c0000004", "好"), steer("c0000005", "好")]);
   assert.equal(promptMessage(later.transcript, undefined, { prompt_id: uuid("c0000004"), prompt: "好" }).key, "de5340d9.c0000005"); // same prompt_id, the steer came after the turn's own message
+  // new typed prompt, record not written yet (UserPromptSubmit runs first), equal text to a steer of an older turn -> the payload key, never the old steer's
+  const unwritten = project(h, [user("c0000006", "ok"), steer("c0000007", "好"), user("c0000008", "next")]);
+  assert.equal(promptMessage(unwritten.transcript, undefined, { prompt_id: uuid("c0000009"), prompt: "好" }).key, "de5340d9.c0000009");
 }));
 
 // --- pending CLI: the unrecorded keys for `docs_state.py show --clean --session <id> --messages`

@@ -8,12 +8,14 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - Apply the owed migration `0.1.23_cost_usd_only` when the session-start notice lists it (`migrate.py apply 0.1.23_cost_usd_only`). Until it runs, `route.py rank` fails to load the routing download (unknown cost keys).
 
 ### Changed
-- `docs_state.py show --clean --session <id>`: the compaction check judges only that PM session's open routing attempts and its commit-less implementer hand-backs; older and other sessions' rows stay visible in plain `show` but no longer block. Without `--session` both checks are skipped and the output says so (the SessionStart injection and the compaction rule name the id).
+- `docs_state.py show --clean --session <id>`: the compaction check judges only that PM session's open routing attempts whose worker has ended (a ledger report row, any status; a running worker does not block) and its commit-less implementer hand-backs; older and other sessions' rows stay visible in plain `show` but no longer block. Without `--session` both checks are skipped and the output says so (the SessionStart injection and the compaction rule name the id).
+- `docs_state.py rec` `resolve` also clears a dispatch's implementer hand-back reason in `show --clean`: a hand-back with no possible commit (gitignored review notes, no `Nodes:` line) no longer blocks compaction. The post-opt-in reason still names `manager, req:<n>`.
 - Routing cost is $ per task, converted to %5h on each budget's plan: the download keeps `cost.table` `model`, `effort`, `cost_p50_usd` (`cost.anchor` and per-row `pct5h` dropped); `rank` shows `$/task` and `%5h` (`unfitted` named) per chain, C_REF per plan from own done tasks, else the benchmark prior (median `task_cost` $ x plan w5); cost terms off only with neither.
 - Worker rule `Reading cost` -> `Context cost`: covers every tool, shell included (`rg -l`, `sed -n` ranges, no whole-file `cat`, logs to a file) and the worker's own text between calls. Basis: Opus workers read 17-29K through shell commands before their first edit, which the Read/Grep-only wording missed.
 
 ### Fixed
 - `migrate.py apply <ID>` and `apply --all` run no declined migration unless it is the named ID, so a later ID no longer runs an earlier declined one (a declined `0.1.22_req_citations` ran with `0.1.23_cost_usd_only` and closed 47 open requests). The apply JSON lists skipped ones as `skipped_declined`; `plan --all` marks them `declined: true`.
+- Prompt hint ("manager message key ..."): a new typed message whose text equals a mid-turn steer of an earlier turn named that old steer's (already recorded) key; a steer now matches only inside the payload's running turn, so the hint agrees with the Stop gate and `pending`.
 
 ## [0.1.22] - 2026-12-10
 

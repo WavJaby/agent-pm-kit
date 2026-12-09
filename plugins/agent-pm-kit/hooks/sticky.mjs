@@ -215,10 +215,16 @@ export function promptMessage(path, sinceTs, { prompt_id, prompt }) {
   const text = (prompt ?? "").trim();
   const all = managerMessages(path, sinceTs);
   const own = all.findLast((m) => !m.steer && m.promptId === prompt_id && m.raw === text);
-  const steer = all.findLast((m) => m.steer && m.raw === text);
+  // A steer counts only inside prompt_id's running turn: transcript order after its first record. Unscoped, an equal-text steer of an older turn won for a new typed prompt whose record was not written yet -> a long-recorded key.
+  let running = false;
+  const turnSteers = new Set();
+  if (typeof prompt_id === "string") for (const o of transcriptRecords(path)) {
+    if (o.promptId === prompt_id) running = true;
+    else if (running && o.type === "attachment" && typeof o.attachment?.source_uuid === "string") turnSteers.add(o.attachment.source_uuid.slice(0, 8));
+  }
+  const steer = all.findLast((m) => m.steer && m.raw === text && turnSteers.has(m.key.split(".")[1]));
   if (own && steer) return all.indexOf(steer) > all.indexOf(own) ? steer : own;
-  if (own || steer || typeof prompt_id !== "string") return own ?? steer;
-  for (const o of transcriptRecords(path)) if (o.promptId === prompt_id) return undefined; // the turn runs: a steer, or not a manager message
+  if (own || steer || typeof prompt_id !== "string" || running) return own ?? steer; // running: a steer not written yet, or not a manager message
   if (notManager({ type: "user", message: { role: "user", content: text } }, text, undefined)) return undefined;
   return { key: `${basename(path ?? "", ".jsonl").slice(0, 8)}.${prompt_id.slice(0, 8)}`, text: text.replace(T3_OTHER_HEADER, "").replace(ATTACH_BOILERPLATE, "").trim(), raw: text, promptId: prompt_id, steer: false };
 }

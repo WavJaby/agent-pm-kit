@@ -3227,7 +3227,7 @@ def routing_audit_leg(tmp: Path) -> None:
     pr = {"project": here}
     ME, OTHER = "sess-me", "sess-other"  # the PM session under test; another PM session of this project
     disp = lambda t, task, c, p=pr, s=ME: {"v": 1, "type": "dispatch", "t": t, "task": task, "kind": "bounded", "x": {"files": None, "root_cause": None},  # noqa: E731
-                                           "chain": [c], "candidate": c, "rank": None, "score": None, "best": None, "tie": None, "session": s, "src": "hook", **p}
+                                           "chain": [c], "candidate": c, "rank": None, "score": None, "best": None, "tie": None, "session": s, "src": "hook", "id": f"d-{task}-{t}", **p}
     rows = [disp(1.0, "alpha", c1), disp(2.0, "beta", c1), disp(3.0, "beta", c2, s=OTHER), disp(3.5, "other", c1, {"project": "C:/elsewhere"}), disp(3.6, "legacy", c1, {}),
             {"v": 1, "type": "outcome", "t": 4.0, "task": "beta", "candidate": c1, "outcome": "fail", **pr}]
     log.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
@@ -3241,8 +3241,15 @@ def routing_audit_leg(tmp: Path) -> None:
           len(got) == 1 and got[0] == "routing 2 open attempt(s), this project; oldest: alpha, beta (route.py audit)", str(got))
     clean = tool("docs_state.py", "show", "--clean", cwd=root)
     check("--clean without --session: routing attempts not checked -> exit 0, the output says so", clean.returncode == 0 and clean.stdout.startswith("clean (routing and hand-backs not checked: pass --session ID"), clean.stdout + clean.stderr)
+    ledger = root / "docs" / PRIVATE / ".ledger.jsonl"
+    with ledger.open("a", encoding="utf-8") as f:
+        f.write(json.dumps({"t": "dispatch", "id": "d-alpha-1.0", "ts": "2026-12-10T00:00:00.000Z", "session": ME}) + "\n")
     clean = tool("docs_state.py", "show", "--clean", "--session", ME, cwd=root)
-    check("--clean --session: blocks on this session's open attempt (alpha) only, not the other session's (beta's opus round)", clean.returncode == 1 and clean.stdout.strip() == "open routing attempts: 1 (route.py audit)", clean.stdout + clean.stderr)
+    check("--clean --session: alpha's worker still running (ledger dispatch row, no report row) does not block", clean.returncode == 0 and clean.stdout.strip() == "clean (manager messages not checked: pass --messages KEY...)", clean.stdout + clean.stderr)
+    with ledger.open("a", encoding="utf-8") as f:
+        f.write(json.dumps({"t": "report", "id": "d-alpha-1.0", "status": "cancelled"}) + "\n")
+    clean = tool("docs_state.py", "show", "--clean", "--session", ME, cwd=root)
+    check("--clean --session: alpha's worker ended (report row, status cancelled: any status counts) with no outcome -> blocks on alpha only, not the other session's (beta's opus round)", clean.returncode == 1 and clean.stdout.strip() == "open routing attempts: 1 (route.py audit)", clean.stdout + clean.stderr)
     clean = tool("docs_state.py", "show", "--clean", "--session", "sess-new", cwd=root)
     check("--clean --session of a session with no open rows -> exit 0: other sessions' open attempts never block", clean.returncode == 0 and clean.stdout.strip() == "clean (manager messages not checked: pass --messages KEY...)", clean.stdout + clean.stderr)
     with log.open("a", encoding="utf-8") as f:
@@ -3267,17 +3274,21 @@ def routing_audit_leg(tmp: Path) -> None:
         {"t": "resolve", "id": "impl-handback", "reason": "checked by hand"}]), encoding="utf-8")
     with ledger.open("a", encoding="utf-8") as f:
         f.write("".join(json.dumps(r) + "\n" for r in [
-            {"t": "dispatch", "id": "impl-no-nodes", "ts": "2026-12-08T00:00:00.000Z", "role": "implementer", "nodes": [], "session": OTHER},
-            {"t": "report", "id": "impl-no-nodes", "status": "completed"},
-            {"t": "resolve", "id": "impl-no-nodes", "reason": "checked by hand"}]))
+            {"t": "dispatch", "id": "impl-open", "ts": "2026-12-08T00:00:00.000Z", "role": "implementer", "nodes": [f"{PRIVATE}/plan/p.md#S1"], "session": ME},
+            {"t": "report", "id": "impl-open", "status": "completed"},
+            {"t": "dispatch", "id": "impl-nodes-done", "ts": "2026-12-08T00:00:00.000Z", "role": "implementer", "nodes": [], "session": OTHER},
+            {"t": "report", "id": "impl-nodes-done", "status": "completed"},
+            {"t": "resolve", "id": "impl-nodes-done", "reason": "checked by hand"},
+            {"t": "dispatch", "id": "impl-nodes-open", "ts": "2026-12-08T00:00:00.000Z", "role": "implementer", "nodes": [], "session": OTHER},
+            {"t": "report", "id": "impl-nodes-open", "status": "completed"}]))
     clean = tool("docs_state.py", "show", "--clean", cwd=root)
     check("--clean without --session: hand-backs not checked -> exit 0 (the commit-less ones stay visible in plain show)", clean.returncode == 0 and clean.stdout.startswith("clean (routing and hand-backs not checked"), clean.stdout + clean.stderr)
     clean = tool("docs_state.py", "show", "--clean", "--session", ME, cwd=root)
-    check("--clean --session: this session's commit-less hand-back blocks, even when resolved; the other session's does not", clean.returncode == 1
-          and "implementer hand-back impl-handback has no commit row" in clean.stdout and "impl-no-nodes" not in clean.stdout, clean.stdout + clean.stderr)
+    check("--clean --session: a resolved commit-less hand-back does not block; this session's unresolved one does; the other session's does not", clean.returncode == 1
+          and "implementer hand-back impl-open has no commit row" in clean.stdout and "impl-handback" not in clean.stdout and "impl-nodes" not in clean.stdout, clean.stdout + clean.stderr)
     clean = tool("docs_state.py", "show", "--clean", "--session", OTHER, cwd=root)
-    check("--clean --session OTHER: its own hand-back without a Nodes item blocks; this session's does not", clean.returncode == 1
-          and "implementer hand-back impl-no-nodes has no Nodes item or commit row" in clean.stdout and "impl-handback" not in clean.stdout, clean.stdout + clean.stderr)
+    check("--clean --session OTHER: its resolved hand-back without a Nodes item does not block; its unresolved one does", clean.returncode == 1
+          and "implementer hand-back impl-nodes-open has no Nodes item or commit row" in clean.stdout and "impl-nodes-done" not in clean.stdout and "impl-open" not in clean.stdout, clean.stdout + clean.stderr)
 
 
 def routing_landing_leg(tmp: Path) -> None:
