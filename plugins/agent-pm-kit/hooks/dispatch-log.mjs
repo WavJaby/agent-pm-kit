@@ -5,6 +5,9 @@
 // no relay follows a cancelled delegate (measured 2026-12-06 over the local transcripts: none after `cancel_requested`), so without the row it stays `running`. Native TaskStop
 // needs no row: the CLI delivers a task-notification `<status>killed</status>` for the agent at once (recorded 2026-10-20), which `stop` turns into the report.
 // stop (Stop): `report` rows for the completions the transcript received (sticky.completions), one per (id, status), only for ids the ledger holds a `dispatch` row of (earlier completions of the same transcript are not history to backfill); a row already in the ledger is not written again.
+// post-tool (matcher mcp__t3-code__t3_pending_request, mcp__t3-code__t3_thread_send; answerOf): a PM answer to a worker's question (respond, or a send whose message starts CONSULT-ANSWER:) -> `consult` row {t, ts, session, id, thread, answers, resumed?}.
+//   id = the dispatch row whose thread is the call's threadId; answers = the values (no question text); resumed = the taskId a send to a finished thread started (its completion or cancel reports the attempt: attemptOf).
+//   Plus the routing consult (route_log.py consult; by review when an answer starts with [by review]). No ledger, no such dispatch, no answer: nothing. stop: a CONSULT: relay (completions consult) is a question, no report.
 // Results: Agent tool_response = object; delegate_task tool_response = JSON string under T3 (P0b item 1b), a content-block array [{type:"text", text}] in the P0 echo server; the result carries no worktree path / branch in either runtime.
 // Worktree: with isolation "worktree" the call itself creates the worker's linked worktree, so the dispatch row records the linked worktrees of the code root whose admin
 // entry (<common dir>/worktrees/<name>/gitdir, written once by `git worktree add`) was created between the call's tool_use record (transcript timestamp) and now, minus those an
@@ -38,6 +41,9 @@ const ROLE_LINE = new RegExp(`^Role: (${ROLES.join("|")})[ \\t\\r]*$`, "m");
 export const TASK_LINE = /^Task: (?!<)(\S+)[ \t\r]*$/m; // = quota_lib.TASK_LINE_RE (whole line, one token; prose -> no task); tests/test_parity.py holds them equal
 export const NODES_LINE = /^Nodes:[ \t]*(.*)$/m; // = _project.NODES_LINE; tests/test_parity.py holds them equal
 const NODES_SEP = /[\s,]+/; // = _project.NODES_SEP: spaces and/or commas; a comma is never part of an id
+const CONSULT_TOOLS = new Set(["mcp__t3-code__t3_pending_request", "mcp__t3-code__t3_thread_send"]); // a PM answer to a worker's question (answerOf)
+const CONSULT_ANSWER = "CONSULT-ANSWER:"; // first words of a t3_thread_send answer (rules Worker, Consult / raise)
+const REVIEW_MARK = "[by review]"; // answer prefix: a review worker's answer the PM relayed (routing row by review)
 
 /** {task, role, nodes} of a brief; role absent -> implementer (rules section Worker), Task/Nodes absent -> null / []. */
 export function parseBrief(text) {
@@ -90,10 +96,20 @@ export function routingRow(input) {
   if (r.error || r.status !== 0) throw new Error(`route_log hook: ${r.error?.message ?? ((r.stderr ?? "").trim() || `rc ${r.status}`)}`);
 }
 
+/** route_log.py <args> (the one run of every routing write below); throws when the run fails (stderr named). */
+function routeLog(args, label) {
+  const r = runTool(ROUTE_LOG, args, { encoding: "utf8", windowsHide: true, timeout: ROUTE_TIMEOUT_MS });
+  if (r.error || r.status !== 0) throw new Error(`route_log ${label}: ${r.error?.message ?? ((r.stderr ?? "").trim() || `rc ${r.status}`)}`);
+}
+
 /** Appends the abandoned outcome of a cancelled dispatch's routing attempt through route_log.py outcome; throws when the run fails (stderr named). */
 export function routingAbandon(task, cwd) {
-  const r = runTool(ROUTE_LOG, ["outcome", task, "--outcome", "abandoned", "--if-open", "--project", cwd], { encoding: "utf8", windowsHide: true, timeout: ROUTE_TIMEOUT_MS });
-  if (r.error || r.status !== 0) throw new Error(`route_log outcome: ${r.error?.message ?? ((r.stderr ?? "").trim() || `rc ${r.status}`)}`);
+  routeLog(["outcome", task, "--outcome", "abandoned", "--if-open", "--project", cwd], "outcome");
+}
+
+/** Appends the consult of a worker's open routing attempt through route_log.py consult (none open -> nothing); throws when the run fails (stderr named). */
+export function routingConsult(task, cwd, by) {
+  routeLog(["consult", task, "--by", by, "--if-open", "--project", cwd], "consult");
 }
 
 /** Runs one routing write; a failure is one hookError row and returns the PM notice "routing row refused: <reason>" (never stops the ledger write); "" on success. */
@@ -134,17 +150,52 @@ export function postToolRows(p, ts = new Date().toISOString()) {
 /** Text of an MCP tool result: a JSON string under T3, a content-block array [{type:"text", text}] in the P0 echo server; undefined otherwise. */
 const mcpText = (r) => (typeof r === "string" ? r : r?.[0]?.text);
 
+/** The attempt a task id belongs to: a PM answer's fresh task (consult `resumed`) -> the dispatch id it resumes; any other id -> itself. */
+const attemptOf = (ledgerRows, taskId) => ledgerRows.find((r) => r.t === "consult" && r.resumed === taskId)?.id ?? taskId;
+
+/** A PM answer to a worker's question from a consult tool call: {thread, answers, resumed?}; null when the call is no answer. answers = the values (respond: keyed by the question text, the keys are not kept);
+ *  resumed = the taskId a send to a finished thread started (an unparsable send result: one hookError, the answer still counts, no resumed). */
+export function answerOf(p) {
+  const input = p.tool_input ?? {};
+  if (typeof input.threadId !== "string") return null;
+  if (p.tool_name === "mcp__t3-code__t3_pending_request") {
+    if (input.action !== "respond" || typeof input.answers !== "object" || input.answers === null) return null;
+    return { thread: input.threadId, answers: Object.values(input.answers).map(String) };
+  }
+  if (p.tool_name !== "mcp__t3-code__t3_thread_send" || !String(input.message ?? "").startsWith(CONSULT_ANSWER)) return null;
+  const answer = { thread: input.threadId, answers: [String(input.message).slice(CONSULT_ANSWER.length).trim()] };
+  try {
+    const text = mcpText(p.tool_response);
+    const r = typeof text === "string" ? JSON.parse(text) : null;
+    if (typeof r?.taskId === "string") answer.resumed = r.taskId;
+  } catch (e) {
+    hookError("dispatch-log consult", e);
+  }
+  return answer;
+}
+
+/** The consult row of a PM answer (answerOf) to a worker dispatched in this ledger: id = the dispatch row whose thread is the call's threadId; [] when none. */
+export function consultRows(p, answer, ledgerRows, ts = new Date().toISOString()) {
+  const d = ledgerRows.filter((r) => r.t === "dispatch" && r.thread === answer.thread).at(-1);
+  if (!d) return [];
+  return [{ t: "consult", ts, session: p.session_id ?? null, id: d.id, thread: answer.thread, answers: answer.answers, ...(answer.resumed ? { resumed: answer.resumed } : {}) }];
+}
+
+/** "review" when an answer starts with the review marker (a review worker's answer the PM relayed), else "pm". */
+export const consultBy = (answers) => (answers.some((x) => x.trimStart().startsWith(REVIEW_MARK)) ? "review" : "pm");
+
 /** The `cancelled` report row of a task_cancel payload (header comment) when T3 accepted the cancel of a dispatch the ledger holds with no report yet; else []. Throws on a result without taskId / status. */
 export function cancelRows(p, ledgerRows, ts = new Date().toISOString()) {
   const text = mcpText(p.tool_response);
   if (typeof text !== "string") throw new Error("task_cancel result without text");
   const r = JSON.parse(text);
   if (typeof r.taskId !== "string" || typeof r.status !== "string") throw new Error("task_cancel result without taskId or status");
-  const dispatched = ledgerRows.some((x) => x.t === "dispatch" && x.id === r.taskId);
-  const reported = ledgerRows.some((x) => x.t === "report" && x.id === r.taskId);
+  const id = attemptOf(ledgerRows, r.taskId);
+  const dispatched = ledgerRows.some((x) => x.t === "dispatch" && x.id === id);
+  const reported = ledgerRows.some((x) => x.t === "report" && x.id === id);
   if (r.status !== "cancel_requested" || !dispatched || reported) return []; // `failed`: the task had already ended, its relay is the report
   const reason = typeof p.tool_input?.reason === "string" && p.tool_input.reason.trim() ? p.tool_input.reason.trim() : undefined;
-  return [{ t: "report", ts, session: p.session_id ?? null, id: r.taskId, status: "cancelled", reason }];
+  return [{ t: "report", ts, session: p.session_id ?? null, id, status: "cancelled", reason }];
 }
 
 /** Time (ms) of the transcript's assistant record holding tool_use `id`: when the call started. null: not found. */
@@ -193,11 +244,19 @@ export function withWorktrees(rows, p, root, ledgerRows, now = Date.now()) {
 
 const key = (r) => `${r.id} ${r.status}`;
 
-/** Report rows for the completions in the transcript of a dispatched worker that the ledger does not hold yet. */
+/** Report rows for the completions in the transcript of a dispatched worker that the ledger does not hold yet; a CONSULT: relay is a question (no row); a resumed task's completion reports its attempt. */
 export function stopRows(p, ledgerRows, ts = new Date().toISOString()) {
-  const known = new Set(ledgerRows.filter((r) => r.t === "report").map(key));
+  const seen = new Set(ledgerRows.filter((r) => r.t === "report").map(key)); // the ledger's reports, then the rows this call adds (two resumed tasks of one attempt: one row)
   const dispatched = new Set(ledgerRows.filter((r) => r.t === "dispatch").map((r) => r.id));
-  return completions(p.transcript_path).filter((c) => dispatched.has(c.id) && !known.has(key(c))).map((c) => ({ t: "report", ts, session: p.session_id ?? null, ...c }));
+  const out = [];
+  for (const c of completions(p.transcript_path)) {
+    if (c.consult) continue;
+    const row = { id: attemptOf(ledgerRows, c.id), status: c.status };
+    if (!dispatched.has(row.id) || seen.has(key(row))) continue;
+    seen.add(key(row));
+    out.push({ t: "report", ts, session: p.session_id ?? null, ...row });
+  }
+  return out;
 }
 
 const DRIFT = fileURLToPath(new URL("../skills/project-docs/tools/docs_drift.py", import.meta.url));
@@ -268,8 +327,10 @@ async function ledgerWrite(mode, p, notes) {
   if (root === null || !stateOn(root)) return;
   const file = docsPaths(root).ledger;
   const cancel = mode === "post-tool" && p.tool_name === "mcp__t3-code__task_cancel";
+  const answer = mode === "post-tool" && CONSULT_TOOLS.has(p.tool_name) ? answerOf(p) : null; // a PM answer to a worker's question; null: a send or read that answers none
+  if (mode === "post-tool" && CONSULT_TOOLS.has(p.tool_name) && !answer) return; // nothing to write: no ledger read
   const ledger = readLedger(file);
-  const rows = mode === "stop" ? stopRows(p, ledger) : cancel ? cancelRows(p, ledger) : withWorktrees(postToolRows(p), p, root, ledger);
+  const rows = mode === "stop" ? stopRows(p, ledger) : cancel ? cancelRows(p, ledger) : answer ? consultRows(p, answer, ledger) : withWorktrees(postToolRows(p), p, root, ledger);
   if (rows.length) {
     mkdirSync(dirname(file), { recursive: true });
     const lock = docsPaths(root).ledgerLock;
@@ -284,7 +345,10 @@ async function ledgerWrite(mode, p, notes) {
   if (cancel && rows.length) {
     const task = ledger.find((x) => x.t === "dispatch" && x.id === rows[0].id)?.task;
     if (task) notes.push(routingSink(() => routingAbandon(task, p.cwd ?? process.cwd())));
-  } else if (mode === "post-tool" && !cancel) {
+  } else if (answer && rows.length) {
+    const task = ledger.find((x) => x.t === "dispatch" && x.id === rows[0].id)?.task;
+    if (task) notes.push(routingSink(() => routingConsult(task, p.cwd ?? process.cwd(), consultBy(rows[0].answers))));
+  } else if (mode === "post-tool" && !cancel && !answer) {
     notes.push(await migrationReminder(root, rows));
   }
 }

@@ -100,8 +100,10 @@ const NOTIFICATION_ID = /<task-id>([^<]+)<\/task-id>/;
 const NOTIFICATION_STATUS = /<status>([^<]+)<\/status>/;
 // T3 completion relay, first line: `Delegated task <taskId> (<title>) in child thread <childThreadId> [<status>]:`; the report follows. Shape from the recorded relay (P0 Items 3c); title may hold parentheses.
 const RELAY = /^Delegated task (\S+) \(.*\) in child thread \S+ \[([^\]]+)\]:$/;
+// A worker's CONSULT: turn end (rules Worker, Consult / raise): the report's first non-empty line; a question, not a finished report.
+const CONSULT_BODY = /^\s*CONSULT:/;
 
-/** Worker completions the session received: [{id, status}] in transcript order, one per (id, status). Native task-notification and T3 relay read through inputRecords; a record that claims either kind but does not parse is skipped. */
+/** Worker completions the session received: [{id, status[, consult: true]}] in transcript order, one per (id, status); consult = a T3 relay whose report is a CONSULT: question. Native task-notification and T3 relay read through inputRecords; a record that claims either kind but does not parse is skipped. */
 export function completions(path) {
   const out = [];
   const seen = new Set();
@@ -109,15 +111,17 @@ export function completions(path) {
     const text = recordText(o);
     let id;
     let status;
+    let consult = false;
     if ((o.origin ?? o.attachment?.origin)?.kind === "task-notification") {
       id = NOTIFICATION_ID.exec(text)?.[1];
       status = NOTIFICATION_STATUS.exec(text)?.[1];
     } else if (text.startsWith("Delegated task ")) {
       [, id, status] = RELAY.exec(text.split("\n", 1)[0].trimEnd()) ?? [];
+      consult = CONSULT_BODY.test(text.slice(text.indexOf("\n") + 1));
     }
     if (!id || !status || seen.has(`${id} ${status}`)) continue;
     seen.add(`${id} ${status}`);
-    out.push({ id, status });
+    out.push(consult ? { id, status, consult } : { id, status });
   }
   return out;
 }
