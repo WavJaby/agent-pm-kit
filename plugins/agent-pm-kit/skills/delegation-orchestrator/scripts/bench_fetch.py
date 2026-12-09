@@ -3,7 +3,7 @@
 
 Setup step 7 runs `refresh` after a yes. Sources: the Arena configs agent_steerability, search and agent of the HF dataset lmarena-ai/leaderboard-dataset (latest split, rows API) and Epoch's eci_scores.csv. Both are CC BY 4.0; the attribution is in the shipped declarations and the cost block.
 Only the models of ARENA_IDS are kept (the ids the price tables use): an unknown name or an effort outside ARENA_EFFORTS is skipped, the first row per model and effort wins. Epoch rows carry effort default.
-Cost block: pct5h = Arena agent cost_per_task_p50 / that of COST_ANCHOR at the same effort x route_model COST_PRIOR["opus"] (read as AST: route_model imports numpy, this script runs under `uv run --no-project`).
+Cost block: Arena agent cost_per_task_p50 ($ per task) per (model, effort); no quota conversion here (route_model.cost_of: own $ x the plan's fitted weight).
 BenchLM (opt-in, --benchlm yes; CC BY-NC 4.0, "Data from BenchLM.ai", non-commercial only): models.json keys of BENCHLM_KEYS only (never AA / Vals / composite scores), our ids by slug (version dot -> '-'; another slug is skipped and listed),
   plus each of our models' page (markdownUrl): tables of 'Scores by reasoning effort' give rows per (effort, harness) and $ per task / trial (-> task_cost); a model with such a table for a key drops its models.json value (one of those settings).
   Page format undocumented: parsed strictly, BenchlmFormatError on a changed header or row (the whole refresh is refused). The choice is recorded as the download's `optional`; omitted -> the existing download's choice.
@@ -14,7 +14,7 @@ Writes: <state>/routing/benchmarks.local.json (atomic replace)
 Network: GET datasets-server.huggingface.co (rows API, no credentials), GET epoch.ai (eci_scores.csv); with BenchLM: GET benchlm.ai models.json + one page per model of ours
 Default: mutating
 """
-import argparse, ast, csv, datetime, io, json, os, re, sys, tempfile, urllib.parse, urllib.request
+import argparse, csv, datetime, io, json, os, re, sys, tempfile, urllib.parse, urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bench_lib as bl  # noqa: E402
 
@@ -33,11 +33,8 @@ EPOCH_COLS = ("Display name", "eci", "eci_ci_low", "eci_ci_high")
 TIMEOUT = 30
 USER_AGENT = "agent-pm-kit-bench-fetch"
 LICENCE = "CC-BY-4.0"
-COST_ANCHOR = "claude-opus-5-5"
-COST_FAMILY = "opus"  # COST_PRIOR key of COST_ANCHOR
-ROUTE_MODEL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "route_model.py")
 COST_ATTRIBUTION = "Arena (formerly LMArena), lmarena-ai/leaderboard-dataset, subset agent (cost_per_task_p50); CC BY 4.0"
-COST_BASIS = f"pct5h = cost_per_task_p50 / that of {COST_ANCHOR} at the same effort x anchor pct5h (route_model COST_PRIOR {COST_FAMILY})"
+COST_BASIS = "cost_per_task_p50 = $ per task of the agent config's (model, effort) cell; quota weights are route_model.cost_of's, not this file's"
 ARENA_EFFORTS = ("low", "medium", "high", "xhigh", "max")
 NAME = re.compile(r"(.+?) \(([A-Za-z]+)\)")  # "Claude Opus 5.5 (High)" -> model name, effort
 ARENA_IDS = {  # display name -> model id (the part A rows; Arena and Epoch spell the names alike)
@@ -170,8 +167,8 @@ def epoch_source(text, sid=EPOCH_ID):
     return out, skipped
 
 
-def cost_block(data, fetched, anchor_pct5h):
-    """-> (cost block, skipped count) from the Arena agent config; a (model, effort) with no COST_ANCHOR cost at that effort has no ratio and is skipped."""
+def cost_block(data, fetched):
+    """-> (cost block, skipped count) from the Arena agent config: $ per task per (model, effort); a repeated key or a value that is not a number > 0 is skipped."""
     keep, skipped, date = _overall(HF_COST_CONFIG, data)
     costs = {}
     for r in keep:
@@ -180,28 +177,9 @@ def cost_block(data, fetched, anchor_pct5h):
             skipped += 1
             continue
         costs[key] = float(c)
-    anchor = {e: c for (m, e), c in costs.items() if m == COST_ANCHOR}
-    table = []
-    for (m, e), c in costs.items():
-        if e in anchor:
-            table.append({"model": m, "effort": e, "cost_p50_usd": c, "pct5h": c / anchor[e] * anchor_pct5h})
-        else:
-            skipped += 1
-    return {"licence": LICENCE, "attribution": COST_ATTRIBUTION, "fetched": fetched, "source_date": date, "basis": COST_BASIS,
-            "anchor": {"model": COST_ANCHOR, "pct5h": anchor_pct5h}, "table": table}, skipped
+    table = [{"model": m, "effort": e, "cost_p50_usd": c} for (m, e), c in costs.items()]
+    return {"licence": LICENCE, "attribution": COST_ATTRIBUTION, "fetched": fetched, "source_date": date, "basis": COST_BASIS, "table": table}, skipped
 
-
-def cost_prior(family, path=ROUTE_MODEL):
-    """-> route_model.COST_PRIOR[family] (%5h per attempt), read as AST: route_model imports numpy at module level."""
-    with open(path, encoding="utf-8") as f:
-        tree = ast.parse(f.read(), path)
-    for node in tree.body:
-        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "COST_PRIOR" for t in node.targets):
-            v = ast.literal_eval(node.value).get(family)
-            if not (bl.num(v) and v > 0):
-                raise ValueError(f"route_model.py: COST_PRIOR[{family!r}] is not a number > 0")
-            return v
-    raise ValueError("route_model.py: no COST_PRIOR")
 
 
 def benchlm_json(doc):
@@ -335,7 +313,7 @@ def benchlm_source(fetch, iso):
     return srcs, rows, task_cost, lines
 
 
-def build(base, today, fetch, pct5h, optional=()):
+def build(base, today, fetch, optional=()):
     """-> (download doc, summary lines); writes nothing. Every shipped source gets the fetch date; its source date is the data's newest publish date (Epoch: the fetch date, the csv has no snapshot date).
     optional: opted-in families (BENCHLM_FAMILY): their sources, rows and task_cost are added and the choice recorded as `optional`."""
     iso = today.isoformat()
@@ -348,7 +326,7 @@ def build(base, today, fetch, pct5h, optional=()):
     rows += got
     dates[EPOCH_ID] = iso
     lines.append(f"{EPOCH_ID}: {len(got)} rows, {skipped} skipped, fetched {iso}")
-    block, skipped = cost_block(hf_rows(HF_COST_CONFIG, fetch), iso, pct5h)
+    block, skipped = cost_block(hf_rows(HF_COST_CONFIG, fetch), iso)
     lines.append(f"cost: {len(block['table'])} entries, {skipped} skipped, source date {block['source_date']}")
     sources = [dict(s, fetched=iso, source_date=dates.get(s["id"], "")) for s in base["sources"]]
     doc = {"v": 1, "optional": list(optional), "sources": sources, "rows": rows, "cost": block}
@@ -399,7 +377,7 @@ def refresh(state=None, today=None, fetch=http_get, benchlm=None):
     if errs:
         raise ValueError("shipped benchmarks.json invalid: " + "; ".join(errs))
     optional = recorded_optional(state) if benchlm is None else ([BENCHLM_FAMILY] if benchlm else [])
-    doc, lines = build(base, today or datetime.date.today(), fetch, cost_prior(COST_FAMILY), optional)
+    doc, lines = build(base, today or datetime.date.today(), fetch, optional)
     errs = bl.local_problems(doc, base)
     if errs:
         raise ValueError("download refused, nothing written: " + "; ".join(errs))

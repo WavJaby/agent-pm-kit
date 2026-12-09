@@ -1,6 +1,6 @@
 """Routing benchmark priors: shipped data/benchmarks.json (declarations, kind_proxy, anchor; no rows) plus the local download <state>/routing/benchmarks.local.json (fetch dates, rows, cost prior; bench_fetch.py).
 Shape (routing-plan.md §3.5): sources[] one per board (licence, attribution, fetched, source_date, unit, ci_level, scaffold, scale); rows[] {model, effort, harness, source, source_name, score, ci [lo, hi] | null, licence}; kind_proxy {kind: quality, sources [{id, weight}], fallback [{id, weight}]};
-unscored {model: reason}; anchor {high, low, logit_gap, basis}; cost (download only) {licence, attribution, fetched, source_date, basis, anchor {model, pct5h}, table [{model, effort, cost_p50_usd, pct5h}]}. Weights sum to 1 per non-empty list; quality none = no sources (priors from own data only).
+unscored {model: reason}; anchor {high, low, logit_gap, basis}; cost (download only) {licence, attribution, fetched, source_date, basis, table [{model, effort, cost_p50_usd}]}. Weights sum to 1 per non-empty list; quality none = no sources (priors from own data only).
 Download only, never merged: optional [family] (the opt-in record), task_cost [{model, effort, harness, source, usd, per}] (a source's own $ per task / trial; no consumer yet: route_model's cost prior takes Arena's p50 ratio only).
 One logit scale for every source (logit_table): zero = midpoint of the two anchor models, unit = anchor.logit_gap between them; a model's score in a source = mean of its rows there.
   scale percent: logit(score / 100), zero = anchor midpoint when the source scores both anchors, else the mean over its cells (no unit change: already a logit).
@@ -36,8 +36,8 @@ DATES = ("fetched", "source_date")  # the download's facts; every other source f
 ANCHOR = ("high", "low", "logit_gap", "basis")
 ROW = ("model", "effort", "harness", "source", "source_name", "score", "ci", "licence")
 PROXY = ("quality", "sources", "fallback")
-COST = ("licence", "attribution", "fetched", "source_date", "basis", "anchor", "table")
-COST_ROW = ("model", "effort", "cost_p50_usd", "pct5h")
+COST = ("licence", "attribution", "fetched", "source_date", "basis", "table")
+COST_ROW = ("model", "effort", "cost_p50_usd")
 TASK_COST = ("model", "effort", "harness", "source", "usd", "per")
 TASK_COST_PER = ("task", "trial")  # the unit the source states: FrontierCode $ per task (mean per rollout), Terminal-Bench $ per trial
 BENCHLM_LICENCE = "CC-BY-NC-4.0"
@@ -240,7 +240,7 @@ def problems(doc, shipped):
 
 
 def _cost_problems(c):
-    """-> errors of the download's cost block: Arena agent cost_per_task_p50 per (model, effort); pct5h = cost / Opus cost at that effort x anchor pct5h (bench_fetch.cost_table)."""
+    """-> errors of the download's cost block: Arena agent cost_per_task_p50 ($ per task) per (model, effort); no quota conversion here (route_model.cost_of)."""
     if not isinstance(c, dict):
         return ["cost: not an object"]
     errs = _keys(c, COST, "cost")
@@ -250,9 +250,6 @@ def _cost_problems(c):
     for k in ("fetched", "source_date"):
         if not _date(c.get(k)):
             errs.append(f"cost: {k} not YYYY-MM-DD: {c.get(k)!r}")
-    an = c.get("anchor")
-    if not (isinstance(an, dict) and set(an) == {"model", "pct5h"} and isinstance(an.get("model"), str) and num(an.get("pct5h")) and an["pct5h"] > 0):
-        errs.append("cost: anchor needs model and pct5h > 0")
     if not isinstance(c.get("table"), list):
         return errs + ["cost: table not a list"]
     seen = set()
@@ -266,9 +263,8 @@ def _cost_problems(c):
             errs.append(f"{w}: model empty")
         if r.get("effort") not in EFFORTS:
             errs.append(f"{w}: effort {r.get('effort')!r} not in {EFFORTS}")
-        for k in ("cost_p50_usd", "pct5h"):
-            if not (num(r.get(k)) and r[k] > 0):
-                errs.append(f"{w}: {k} must be a number > 0")
+        if not (num(r.get("cost_p50_usd")) and r["cost_p50_usd"] > 0):
+            errs.append(f"{w}: cost_p50_usd must be a number > 0")
         key = (r.get("model"), r.get("effort"))
         if key in seen:
             errs.append(f"{w}: duplicate {key}")
@@ -336,8 +332,8 @@ def local_problems(local, base):
 
 
 def merge(base, local):
-    """-> base with the download layered on: its opted-in OPTIONAL families (declarations + kind_proxy overlay), its source dates (by id), its rows and its cost;
-    unscored and anchor stay the shipped file's; optional and task_cost are not carried. Inputs unchanged; local checked by local_problems first."""
+    """-> base with the download layered on: its opted-in OPTIONAL families (declarations + kind_proxy overlay), its source dates (by id), its rows, cost and task_cost;
+    unscored and anchor stay the shipped file's; optional is not carried. Inputs unchanged; local checked by local_problems first."""
     out = {"v": 1, "sources": [dict(s) for s in base["sources"]], "kind_proxy": dict(base["kind_proxy"]), "unscored": dict(base["unscored"]),
            "rows": list(base["rows"]) + list(local["rows"]), "anchor": dict(base["anchor"])}
     for f in local.get("optional", []):
@@ -348,6 +344,8 @@ def merge(base, local):
         out["sources"][pos[s["id"]]] = dict(s)
     if "cost" in local:
         out["cost"] = dict(local["cost"])
+    if "task_cost" in local:
+        out["task_cost"] = [dict(r) for r in local["task_cost"]]
     return out
 
 

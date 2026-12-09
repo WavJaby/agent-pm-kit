@@ -74,12 +74,24 @@ def budgets(now, state=None):
     """-> {harness: [{budget, group, price, gate, mode, policy, ahead}] in budget_order} from quota_status.statuses (every platform, <state>/usage-log.jsonl).
     Stale = quota_status.stale_default: the platform's cadence rule."""
     import quota_status as qs
+    pol = quota_lib.policies()
     out = {}
     for h, p in PLATFORM_OF.items():
         sts = qs.statuses(p, now, log=os.path.join(state or _paths.state_root(), "usage-log.jsonl"))
-        out[h] = sorted(({"budget": rl.budget_id(x["acct"]), "group": x["acct"], "price": x["price"], "gate": x["gate"], "mode": x["mode"], "policy": x["policy"], "ahead": x["ahead"]}
+        out[h] = sorted(({"budget": rl.budget_id(x["acct"]), "group": x["acct"], "plan": quota_lib.plan_key(pol, x["acct"]), "price": x["price"], "gate": x["gate"], "mode": x["mode"], "policy": x["policy"], "ahead": x["ahead"]}
                          for x in sts), key=budget_order)
     return out
+
+
+def read_fits(state=None):
+    """-> (fits.json doc, its written epoch) from <state>/routing/fits.json (quota_fit --write-fits); no file -> (None, None): every cost unfitted."""
+    import quota_fit
+    path = quota_fit.fits_path(state)
+    if not os.path.exists(path):
+        return None, None
+    with open(path, encoding="utf-8") as f:
+        doc = json.load(f)
+    return doc, doc.get("written")
 
 
 FREE_POLICIES = ("burn", "unlimited")  # quota_status.price 0: the budgets route.separate calls "burn"
@@ -215,7 +227,7 @@ def ladder_of(text):
     return rungs
 
 
-def trial(kind, cands, modes, obs, own_obs, view, cfg, sigma_u):
+def trial(kind, cands, modes, obs, own_obs, view, cfg, sigma_u, costed):
     """-> None, or the TRIAL line's state (trial_text). cands: past the gates; modes {budget: quota mode}; obs: fit observations (own + seeds); own_obs: own closed outcomes.
     Rung climb: each kind of the rung reaches route.trial.min_n own outcomes; then the model's best cell per kind has a P 80 % lower bound >= the next rung's scored
     pinned cells' highest lower bound - route.trial.margin_p; no scored pin -> the rung stays open. Savings budgets and route.trial.off models get no line."""
@@ -282,8 +294,8 @@ def trial(kind, cands, modes, obs, own_obs, view, cfg, sigma_u):
     _, _, _, mod, st, c = min(picks, key=lambda p: p[:4])
     cell = rm.cell_of(c)
     mean, lo, hi, scored, src = p_of(cell, kind)
-    cost, priced = rm.cost_of(cell, view["cost"])
-    return {"model": mod, "cell": rm.cell_str(cell), "budget": c["budget"], "mode": modes.get(c["budget"]), "cost": cost, "priced": priced,
+    info = costed(c)
+    return {"model": mod, "cell": rm.cell_str(cell), "budget": c["budget"], "mode": modes.get(c["budget"]), "usd": info["usd"], "pct5h": info["pct5h"],
             "state": st, "rung": rung_k + 1, "rungs": len(rungs), "counts": {x: own.get((mod, x), 0) for x in rungs[rung_k]}, "min_n": n_min,
             "P": [mean, lo, hi] if scored else None, "prior": src}
 
@@ -295,8 +307,9 @@ def trial_text(t):
     budget = f"@{t['budget']}" + (f" ({t['mode']})" if t["mode"] else "")
     own = ", ".join(f"{k} {n}/{t['min_n']}" for k, n in t["counts"].items())
     P = "P unscored" if t["P"] is None else f"P {t['P'][0]:.2f} ({t['P'][1]:.2f}-{t['P'][2]:.2f}) prior {t['prior']}"
-    cost = f"{t['cost']:.2f}" + ("" if t["priced"] else "?")
-    return f"TRIAL {t['cell']} {budget}: own {own} (rung {t['rung']}/{t['rungs']}); {P}; cost {cost} %5h; ask the manager before a trial pin"
+    usd = "unpriced" if t["usd"] is None else f"{t['usd']:.3f} $/task"
+    pct = "unfitted" if t["pct5h"] is None else f"{t['pct5h']:.2f} %5h"
+    return f"TRIAL {t['cell']} {budget}: own {own} (rung {t['rung']}/{t['rungs']}); {P}; cost {usd}, {pct}; ask the manager before a trial pin"
 
 
 def run_rank(a):
@@ -308,6 +321,12 @@ def run_rank(a):
     view = rm.bench_view(doc)
     pin = parse_pin(cfg["route.pin"].get(a.kind, "off"))
     buds = kind_gates(budgets(time.time(), a.state), a.kind)
+    plans = {b["budget"]: b["plan"] for lst in buds.values() for b in lst}
+    fdoc, fwritten = read_fits(a.state)
+    fits = rm.fits_view(fdoc)
+    done = [(x["task"], x["kind"], rm.cell_of(x["candidate"])) for x in rl.attempts(rows) if x["outcome"] == "done"]
+    own_cost, ref = rm.own_usd(done, fits), rm.ref_table(done, fits)
+    costed = lambda c: rm.cost_of(rm.cell_of(c), a.kind, plans.get(c["budget"]), view, fits, own_cost, ref)  # noqa: E731
     offer, missing = (offers(cfg), []) if cfg["route.offer"].split() else offer_lib.discover(a.state)
     cands, prices, blocked = candidates(a, doc, obs, buds, pin, offer)
     nw = newer(offer, [] if doc is None else doc["rows"], [o["cell"][0] for o in own_obs])
@@ -317,8 +336,8 @@ def run_rank(a):
     fb = forbids(cfg)
     modes = {b["budget"]: b["mode"] for lst in buds.values() for b in lst}
     usable = [c for c in cands if rm.gate(c, a.kind, a.providers, fb, blocked) is None]
-    tr = trial(a.kind, usable, modes, obs, own_obs, view, cfg, a.sigma_task)
-    kw = dict(prices=prices, providers=a.providers, forbid=fb, blocked=blocked, incumbent=incumbent(rows, a.kind))
+    tr = trial(a.kind, usable, modes, obs, own_obs, view, cfg, a.sigma_task, costed)
+    kw = dict(prices=prices, providers=a.providers, forbid=fb, blocked=blocked, incumbent=incumbent(rows, a.kind), plans=plans, fits=fits, done=done)
     try:
         proj = rl.caller_project(a.project)
     except ValueError:
@@ -337,13 +356,14 @@ def run_rank(a):
             why = sorted({v for k, v in res["gated"].items() if rm.cell_of(rl.candidate(k)) == pin})
             res["pinned"]["fallback"] = "; ".join(why) or "not a candidate"
     proj_n = sum(1 for o in obs if proj and o.get("project") == proj and o["kind"] == a.kind)
-    return {"res": res, "doc": doc, "view": view, "bad": bad, "project": proj, "project_n": proj_n, "project_min": cfg["route.project_min_n"], "n_obs": len(obs), "n_eff": round(sum(o["w"] for o in obs), 1), "buds": buds, "apart": apart, "trial": tr, "offer": offer, "offer_missing": missing, "newer": nw}
+    return {"res": res, "doc": doc, "view": view, "bad": bad, "project": proj, "project_n": proj_n, "project_min": cfg["route.project_min_n"], "n_obs": len(obs), "n_eff": round(sum(o["w"] for o in obs), 1), "buds": buds, "apart": apart, "trial": tr, "offer": offer, "offer_missing": missing, "newer": nw,
+            "fits_written": fwritten, "c_ref": ref}
 
 
 def _summary(e):
     P = np.asarray(e["P"])
     return {"chain": [rl.cand_str(c) for c in e["chain"]], "P": round(float(P.mean()), 3), "P80": [round(float(np.quantile(P, q)), 3) for q in (0.1, 0.9)],
-            "cost": round(e["cost"], 2), "priced": e["priced"], "score": round(float(np.mean(e["S"])), 3), "own_n": round(e["own_n"], 1), "n0": e["n0"], "prior": e["src"], "scored": e["scored"],
+            "cost": round(e["cost"], 2), "usd": e["usd"], "pct5h": e["pct5h"], "score": round(float(np.mean(e["S"])), 3), "own_n": round(e["own_n"], 1), "n0": e["n0"], "prior": e["src"], "scored": e["scored"],
             "esc": e["esc"], "eligible": e["eligible"]}
 
 
@@ -383,7 +403,8 @@ def report(a, run):
             "substitute": substitute(res), "trial": run["trial"], "pinned": res["pinned"], "gated": res["gated"],
             "budgets": {h: [{k: b[k] for k in ("budget", "mode", "policy", "price", "gate")} for b in lst] for h, lst in run["buds"].items()},
             "separated": [rl.cand_str(c) for c in run["apart"]],
-            "bench_file": os.path.exists(bench_lib.local_path(a.state)), "bench_stale": bench_lib.stale(doc, datetime.date.today()), "bad_rows": run["bad"], "offer": run["offer"], "offer_missing": run["offer_missing"], "newer": [{"id": i, "family": f} for i, f in run["newer"]]}
+            "bench_file": os.path.exists(bench_lib.local_path(a.state)), "bench_stale": bench_lib.stale(doc, datetime.date.today()), "bad_rows": run["bad"], "offer": run["offer"], "offer_missing": run["offer_missing"], "newer": [{"id": i, "family": f} for i, f in run["newer"]],
+            "fits_written": run["fits_written"], "c_ref": {(k or "pooled"): v for k, v in run["c_ref"].items()}}
 
 
 def substitute_line(s):
@@ -404,18 +425,23 @@ def print_report(rep, res):
         print(f"no prior for kind {rep['kind']}: no benchmark data for it (no proxy, or no download: setup step 7); P from own outcomes + seeds only")
     if not rep["bench_file"]:
         print("no benchmark download (setup step 7): no prior (n0 0)")
+    fw = rep["fits_written"]
+    print("fits: none (quota_fit --write-fits has not run): every cost unfitted" if fw is None
+          else f"fits: written {datetime.datetime.fromtimestamp(fw):%Y-%m-%d %H:%M} ({(time.time() - fw) / 3600:.1f} h old)")
+    print("C_REF: " + (", ".join(f"{k} {v:.2f}" for k, v in rep["c_ref"].items()) if rep["c_ref"] else "none (no done task with a fits row): cost terms off"))
     for w in rep["bench_stale"]:
         print("benchmarks " + w)
     if rep["offer_missing"]:
         print(f"offered list: none from {', '.join(rep['offer_missing'])}; " + ("those families are unfiltered" if rep["offer"] else "no filter (every benchmark row and logged cell is a candidate)"))
     for n in rep["newer"]:
         print(f"NEWER {n['id']} ({n['family']})")
-    print(f"{'#':>2}  {'chain':<58} {'P':>4} {'(80 %)':<11} {'E%5h':>5} {'score':>6}  own/n0   prior")
+    print(f"{'#':>2}  {'chain':<58} {'P':>4} {'(80 %)':<11} {'$/task':>8} {'%5h':>9} {'score':>6}  own/n0   prior")
     for i, e in enumerate(rep["chains"], 1):
         p80 = f"({e['P80'][0]:.2f}-{e['P80'][1]:.2f})"
-        cost = f"{e['cost']:.2f}" + ("" if e["priced"] else "?")
+        usd = "unpriced" if e["usd"] is None else f"{e['usd']:.3f}"
+        pct = "unfitted" if e["pct5h"] is None else f"{e['pct5h']:.2f}"
         esc = "" if e["esc"] is None else f"  esc {e['esc']}/{rep['esc_min']}" + ("" if e["eligible"] else " data-only")
-        print(f"{i:>2}  {' -> '.join(e['chain']):<58} {e['P']:.2f} {p80:<11} {cost:>5} {e['score']:>6.2f}  {e['own_n']:g}/{'+'.join(map(str, e['n0']))}   {'+'.join(e['prior'])}{esc}")
+        print(f"{i:>2}  {' -> '.join(e['chain']):<58} {e['P']:.2f} {p80:<11} {usd:>8} {pct:>9} {e['score']:>6.2f}  {e['own_n']:g}/{'+'.join(map(str, e['n0']))}   {'+'.join(e['prior'])}{esc}")
     if rep["unscored"]:
         print(f"    {rep['unscored']} unscored chain(s) not listed: a link has neither own outcomes in the kind nor a benchmark prior for it")
     pn = rep["pinned"]

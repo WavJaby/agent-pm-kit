@@ -14,7 +14,7 @@ logit P(attempt succeeds | kind k, cell c, task u, project j) = b_k + z_ck + s_c
   Benchmark logits from bench_lib (one scale over sources: anchor pair midpoint = 0, their gap = anchor.logit_gap). A kind without a proxy (no_prior) has z = 0, n0 = 0.
 Fit: MAP by Newton on the exact gradient and Hessian of the GH marginal likelihood; Laplace normal around it; DRAWS draws give score distributions.
 Chain s -> t (t only after s failed): P = P_s + E_u[(1 - p_s(u)) p_t(u)]. score = P - lam_s C_s - (1 - P_s) lam_t C_t - lam_pm C_pm (1 + (1 - P_s)); single s: P_s - lam_s C_s - lam_pm C_pm.
-  lam_b = price_b / C_REF: on pace (price 1) one median task's quota must buy one full success. Costs in %5h per attempt (COST_PRIOR); unpriced models cost C_REF.
+  lam_b = price_b / C_REF(plan_b): on pace (price 1) one median task's quota must buy one full success. Costs in %5h per attempt on the budget's plan (cost_of); unfitted costs = C_REF(plan).
 Escalation gate: p_t(u | s failed) rests on sigma_u (unfitted) + t's marginal prior; no benchmark measures it. A chain is eligible (BEST, exploration, pin) only when its link pair
   (kind, cell s, cell t) has ESC_MIN own escalations (escalations(): a task whose attempt on s failed and whose next attempt, on t, has a result); else data-only.
   ESC_MIN = N0["poor"]: a benchmark marginal standing in for the conditional is an inexact proxy, which prior() rates poor -> worth that many own outcomes; the gate asks
@@ -41,11 +41,9 @@ GH_NODES = 20
 TIE_PROB = 0.8  # incumbent hysteresis: flip off the incumbent only when P(score_top > score_next) >= this
 DRAWS = 2000
 SEED = 0  # draws reproducible: same log -> same ranking
-# Cost per attempt in %5h, by family: medians of single-model tasks, quota_fit --by-task 2026-12-02 (opus-only 2.20, haiku-only 0.87, sonnet-only 0.83);
-# fable = opus x list-price ratio 2 (no fable worker task). Units cancel in lam C = price C / C_REF, so %5h vs %7d does not matter while both use one.
-COST_PRIOR = {"opus": 2.20, "haiku": 0.87, "sonnet": 0.83, "fable": 4.40}
-C_REF = 2.20  # median quota per successful task; fallback = opus-only median (575 of 842 single-model tasks) until the log has successes with cost
-C_PM = 0.57  # PM steering per round: $2.5 of a $9.6 Opus slice (measurements.md 2026-11-07) x C_REF
+# Cost per attempt (cost_of): API $ per task x the budget's plan weight (fits.json plans[plan][family].w5) = %5h on that plan. No weight -> unfitted, scored at C_REF(plan).
+# C_REF(plan) = median %5h of own done tasks on that plan (fits.json est5); the pooled median when the plan has none; no done task at all -> cost terms off (rank flags it).
+C_PM = 2.5 / 9.6  # PM steering per round as a share of one median task: $2.5 of a $9.6 Opus slice (measurements.md 2026-11-07); PM cost is not attributable per task (quota_fit)
 # Backfill, unit = attempt: Haiku-started tasks of quota_fit --by-task (all history 2026-10-16..12-02, both plans, task names deduplicated):
 # 202 haiku-only = attempt successes, 20 haiku->opus escalations = attempt failures; mixed tasks (no order) left out. Success = not escalated (no merge check): biased up.
 # Kind bounded + effort max = route.pin.bounded's cell, the only kind Haiku was routed first on. Opus: no seed, no Opus attempt failure is recorded.
@@ -88,18 +86,23 @@ def gh(sigma_u):
 # ---- benchmark prior ----------------------------------------------------------------------------------------------
 
 def bench_view(doc):
-    """bench_lib.load doc (None = no file) -> {kind_proxy, tabs {source: {(model_key, effort, harness): logit}}}: every source on bench_lib's one logit scale.
-    Two ids of one family (model_key) -> their mean."""
+    """bench_lib.load doc (None = no file) -> {kind_proxy, tabs {source: {(model_key, effort, harness): logit}}, cost {(model_key, effort): Arena $ per task},
+    task_cost {(model_key, effort): (mean $, 'task' | 'trial')}}: every source on bench_lib's one logit scale. Two ids of one family (model_key) -> their mean."""
     if doc is None:
-        return {"kind_proxy": {}, "tabs": {}, "cost": {}}
+        return {"kind_proxy": {}, "tabs": {}, "cost": {}, "task_cost": {}}
     tabs = {}
     for s in doc["sources"]:
         t = {}
         for (m, e, h), v in bl.logit_table(doc, s["id"]).items():
             t.setdefault((model_key(m), e, h), []).append(v)
         tabs[s["id"]] = {c: sum(v) / len(v) for c, v in t.items()}
-    cost = {(r["model"], r["effort"]): r["pct5h"] for r in (doc.get("cost") or {}).get("table", [])}
-    return {"kind_proxy": doc["kind_proxy"], "tabs": tabs, "cost": cost}
+    cost, per = {}, {}
+    for r in (doc.get("cost") or {}).get("table", []):
+        cost.setdefault((model_key(r["model"]), r["effort"]), []).append(r["cost_p50_usd"])
+    for r in doc.get("task_cost") or []:
+        per.setdefault((model_key(r["model"]), r["effort"]), {}).setdefault(r["per"], []).append(r["usd"])
+    task_cost = {k: ((sum(v["task"]) / len(v["task"]), "task") if "task" in v else (sum(v["trial"]) / len(v["trial"]), "trial")) for k, v in per.items()}
+    return {"kind_proxy": doc["kind_proxy"], "tabs": tabs, "cost": {k: sum(v) / len(v) for k, v in cost.items()}, "task_cost": task_cost}
 
 
 NO_BENCH = bench_view(None)
@@ -317,19 +320,70 @@ def chain_p(eta_s, eta_t, sigma_u):
     return p_s, p_s + ((1 - ps) * pt * w).sum(axis=-1)
 
 
-def chain_score(p_s, p_final, cost_s, lam_s, cost_t=None, lam_t=None, lam_pm=1.0 / C_REF, c_pm=C_PM):
+def chain_score(p_s, p_final, cost_s, lam_s, cost_t=None, lam_t=None, lam_pm=1.0, c_pm=C_PM):
     """Net value of a chain (module docstring); cost_t None = single."""
     if cost_t is None:
         return p_final - lam_s * cost_s - lam_pm * c_pm
     return p_final - lam_s * cost_s - (1 - p_s) * lam_t * cost_t - lam_pm * c_pm * (2 - p_s)
 
 
-def cost_of(cell, cost=None):
-    """-> (%5h per attempt, priced?): COST_PRIOR by family (measured) > the download's cost prior of (model id, effort) (cost = bench_view()['cost']) > unpriced = C_REF (a neutral median task), flagged."""
-    c = COST_PRIOR.get(cell[0])
-    if c is None:
-        c = (cost or {}).get((cell[0], cell[1]))
-    return (C_REF, False) if c is None else (c, True)
+def fits_view(doc):
+    """fits.json doc (None = no file) -> {plans {plan: {family: {w5, ...}}}, tasks {task name: [rows]}} (quota_fit --write-fits); no file = no weights, no task rows."""
+    if doc is None:
+        return {"plans": {}, "tasks": {}}
+    tasks = {}
+    for t in doc.get("tasks", []):
+        tasks.setdefault(t["task"], []).append(t)
+    return {"plans": doc.get("plans", {}), "tasks": tasks}
+
+
+def own_usd(done, fits):
+    """done = [(task, kind, cell)] of the attempts that ended done -> {(family, kind): median $ per task}: the task row's usd of the cell's family (joined by task name + kind)."""
+    by = {}
+    for task, kind, cell in done:
+        rows = [r for r in fits["tasks"].get(task, ()) if r["kind"] == kind]
+        if rows and cell[0] in rows[0]["usd"]:
+            by.setdefault((cell[0], kind), []).append(rows[0]["usd"][cell[0]])
+    return {k: float(np.median(v)) for k, v in by.items()}
+
+
+def ref_table(done, fits):
+    """done -> {plan: C_REF}: median est5 (%5h) of the distinct done (task, kind) rows per plan; key None = pooled median over all plans (the fallback of a plan with none). Empty = no done task with a row."""
+    by = {}
+    for task, kind in {(t, k) for t, k, _ in done}:
+        for r in fits["tasks"].get(task, ()):
+            if r["kind"] == kind and r.get("est5") is not None:
+                by.setdefault(r["plan"], []).append(r["est5"])
+    if not by:
+        return {}
+    out = {p: float(np.median(v)) for p, v in by.items()}
+    out[None] = float(np.median([x for v in by.values() for x in v]))
+    return out
+
+
+def cost_of(cell, kind, plan, bench, fits, own, ref):
+    """-> {usd, usd_src, pct5h, ref, ref_src, score}: API $ per task (own median > benchmark task_cost, 'trial' labelled > Arena p50 > None = unpriced) x the plan's w5 = %5h (None = unfitted).
+    score = pct5h, or C_REF(plan) when unfitted (0 with no reference, flagged by rank); ref = C_REF of the plan, ref_src plan | pooled | None."""
+    fam, eff = cell[0], cell[1]
+    usd, src = own.get((fam, kind)), "own"
+    if usd is None and (fam, eff) in bench["task_cost"]:
+        usd, src = bench["task_cost"][(fam, eff)]
+    if usd is None and (fam, eff) in bench["cost"]:
+        usd, src = bench["cost"][(fam, eff)], "arena"
+    w = (fits["plans"].get(plan) or {}).get(fam, {}).get("w5") if plan else None
+    pct5h = None if usd is None or w is None else usd * w
+    rv = ref[plan] if plan in ref else ref.get(None)
+    ref_src = None if rv is None else ("plan" if plan in ref else "pooled")
+    return {"usd": usd, "usd_src": src if usd is not None else None, "pct5h": pct5h, "ref": rv, "ref_src": ref_src, "score": pct5h if pct5h is not None else (rv or 0.0)}
+
+
+def expect(s, t, p_s, key):
+    """E[key] of a chain s (-> t after s failed): s + (1 - P_s) x t; None when a link lacks the key (usd unpriced, pct5h unfitted)."""
+    if t is None:
+        return s[key]
+    if s[key] is None or t[key] is None:
+        return None
+    return s[key] + float(np.mean(1 - p_s)) * t[key]
 
 
 def gate(cand, kind, providers=None, forbid=(), blocked=None):
@@ -370,13 +424,16 @@ def choose(mean_scores, S, p80, chain_keys, incumbent, own_n, eligible, tie_prob
 
 
 def rank(kind, cands, obs, bench, prices=None, sigma_u=SIGMA_TASK, providers=None, forbid=(), blocked=None,
-         incumbent=None, pm_price=1.0, tie_prob=TIE_PROB, draws=DRAWS, sigma_p=0.0, project=None):
+         incumbent=None, pm_price=1.0, tie_prob=TIE_PROB, draws=DRAWS, sigma_p=0.0, project=None, plans=None, fits=None, done=()):
     """Scores for project (None = pool; sigma_p = config route.sigma_p_logit). -> {chains: [..] best first (available only), pick: index, tie, best: {chain, gate, entry}, data_only, gated: {cand: reason}}.
     bench = bench_view(). prices: {budget: scarcity price} (quota_status 'price'); missing = 1 (on pace). Entry: scored (every link), esc (k own escalations of the link pair; None = single),
     eligible = scored and (single or k >= ESC_MIN). best = the top eligible chain over every candidate, gated ones included, each budget at its price (none: 1); entry = its chain.
     data_only = the top scored available chain when it is not eligible and outscores the pick (shown, never picked)."""
     prices = prices or {}
-    gated = {rl.cand_str(c): gate(c, kind, providers, forbid, blocked) for c in cands}
+    plans = plans or {}  # {budget: plan key}; a budget without one (no reading, no fit) is unfitted
+    fits = fits or {"plans": {}, "tasks": {}}
+    own_cost, ref = own_usd(done, fits), ref_table(done, fits)
+    gated ={rl.cand_str(c): gate(c, kind, providers, forbid, blocked) for c in cands}
     m = fit(obs, [(cell_of(c), kind) for c in cands], bench, sigma_u, sigma_p=sigma_p, project=project)
     D = m.draws(draws)
     eta = {}  # per cell, not per candidate: budget does not enter P
@@ -395,19 +452,24 @@ def rank(kind, cands, obs, bench, prices=None, sigma_u=SIGMA_TASK, providers=Non
         if o["kind"] == kind:
             own[o["cell"]] = own.get(o["cell"], 0) + o.get("w", 1.0)  # effective n: a seed attempt counts its weight
     esc = escalations(obs, kind)
-    lam_pm = pm_price / C_REF
-    lam = lambda c: prices.get(c["budget"], 1.0) / C_REF  # noqa: E731  a budget without a price (no rate, or gated by quota) = 1, on pace
+    def cost(c):  # the candidate's cost on its budget's plan (cost_of)
+        return cost_of(cell_of(c), kind, plans.get(c["budget"]), bench, fits, own_cost, ref)
+
+    def lam(c, info):  # scarcity price per C_REF of the plan (on pace = 1; no reference: 0, the cost term is off)
+        return prices.get(c["budget"], 1.0) / info["ref"] if info["ref"] else 0.0
+
     out = []
     for s in cands:
         for t in [None] + [t for t in cands if cell_of(t) != cell_of(s)]:
             p_s, p_f = p_of(cell_of(s), None if t is None else cell_of(t))
-            cs, _ = cost_of(cell_of(s), bench["cost"])
-            ct = None if t is None else cost_of(cell_of(t), bench["cost"])[0]
-            sc = chain_score(p_s, p_f, cs, lam(s), ct, None if t is None else lam(t), lam_pm)
+            i_s = cost(s)
+            i_t = None if t is None else cost(t)
+            sc = chain_score(p_s, p_f, i_s["score"], lam(s, i_s), None if t is None else i_t["score"], None if t is None else lam(t, i_t), pm_price, C_PM)
             chain = [s] if t is None else [s, t]
             k = None if t is None else esc.get((cell_of(s), cell_of(t)), 0)
+            usd = expect(i_s, i_t, p_s, "usd")
             out.append({"chain": chain, "key": tuple(rl.cand_str(c) for c in chain), "S": sc, "mean": float(np.mean(sc)), "P": p_f, "P_s": p_s,
-                        "cost": cs + (0 if t is None else float(np.mean(1 - p_s)) * ct), "priced": all(cost_of(cell_of(c), bench["cost"])[1] for c in chain),
+                        "cost": expect(i_s, i_t, p_s, "score"), "usd": usd, "pct5h": expect(i_s, i_t, p_s, "pct5h"), "priced": usd is not None,
                         "own_n": sum(own.get(cell_of(c), 0) for c in chain),
                         "scored": all(scored(m.pri[(cell_of(c), kind)][2], own.get(cell_of(c), 0)) for c in chain),
                         "n0": [m.pri[(cell_of(c), kind)][1] for c in chain], "src": [m.pri[(cell_of(c), kind)][2] for c in chain], "esc": k})
