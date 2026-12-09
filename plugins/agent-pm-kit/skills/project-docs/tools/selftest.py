@@ -905,7 +905,8 @@ def docs_move_leg(tmp: Path) -> None:
     (root / "private").mkdir()
     (root / "private" / "x.json").write_text("{}", encoding="utf-8")
     (root / "docs" / ".agent" / "STATUS.md").write_text(
-        "Plan: [topic](plan/topic/README.md), evidence `docs/.agent/plan/topic/evidence/e.md`.\n", encoding="utf-8")
+        "Plan: [topic](plan/topic/README.md), evidence `docs/.agent/plan/topic/evidence/e.md`.\n"
+        f"Absolute: {root.resolve()}{os.sep}docs{os.sep}.agent{os.sep}plan{os.sep}topic{os.sep}README.md, other tree {root.resolve()}2/docs/.agent/plan/topic/README.md.\n", encoding="utf-8")
     readme = root / "docs" / ".agent" / "plan" / "topic" / "README.md"
     readme.write_text(
         "See [evidence](./evidence/e.md) and [sibling](evidence/e.md). Uses `.worktreeinclude` and `.md` files.\n"
@@ -928,6 +929,9 @@ def docs_move_leg(tmp: Path) -> None:
     check("a file inside links back unchanged", "](../README.md)" in (moved / "evidence" / "e.md").read_text(encoding="utf-8"))
     check("inbound references are rewritten", "](archive/old/topic/README.md)" in status_text
           and "`docs/.agent/archive/old/topic/evidence/e.md`" in status_text, status_text)
+    check("an absolute path under the project root is respelled in its separators; a longer sibling root is not",
+          f"{root.resolve()}{os.sep}docs{os.sep}.agent{os.sep}archive{os.sep}old{os.sep}topic{os.sep}README.md," in status_text
+          and f"{root.resolve()}2/docs/.agent/plan/topic/README.md." in status_text, status_text)
 
     print("\ndocs_drift: an unreadable directory among the sources")
     # Python 3.11's Path.rglob raises on a dangling junction/symlink (a broken package-cache entry did it) and took the whole

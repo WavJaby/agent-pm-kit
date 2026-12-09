@@ -4,10 +4,15 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 
 ## [Unreleased]
 
+### Action needed
+- Projects that already ran `0.1.18_docs_private` and `0.1.19_data_dotfile`: `git -C docs/.agent status --porcelain` may list `D data/ledger.jsonl` (and `data/.ledger.lock`): commit that deletion (`git -C docs/.agent commit -am "docs: retire data/ ledger"`). Absolute paths to the old layout (`<root>\docs\plan\...`) in the project `CLAUDE.md` and the corpus stay stale: search for `docs\plan`, `docs/plan` and the other moved entries behind your project root and respell them by hand.
+
 ### Changed
 - Setup step 7: the BenchLM download question now recommends the download for non-commercial use (was default no); the CC BY-NC 4.0 licence stays in the option text (req:212).
 
 ### Fixed
+- Migration `0.1.19_data_dotfile`: after `0.1.18_docs_private` the docs/.agent baseline commit tracks `data/ledger.jsonl` (and could track `data/.ledger.lock`); the deletion was left uncommitted. The migration's commit now includes the deletion of the tracked old ledger and lock, so docs/.agent ends clean (req:214).
+- `docs_move.py` (so also migration `0.1.18_docs_private`): absolute paths under the project root (backslash, forward-slash, JSON-escaped; Windows drive case-insensitive) in `CLAUDE.md` and corpus `.md` / `.json` now follow a move like the relative references, in the spelling written; they were left pointing at the old layout. Paths into another project, a longer sibling root, a missing target and `/mnt/e/...` / `/e/...` spellings stay untouched (req:214).
 - `docs_state.py show`: a worktree a running dispatch recorded through another spelling of its path (a symlinked dir such as macOS `/tmp` -> `/private/tmp`, a Windows 8.3 short name) read `removable` / `unmerged` instead of `in use`; paths are now compared resolved (req:213).
 
 ## [0.1.20] - 2026-12-09

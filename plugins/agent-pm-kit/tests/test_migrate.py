@@ -425,6 +425,58 @@ class DocsPrivate(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(priv, ".drift-state")))  # old-layout baseline dropped, re-seeded by the first Stop
         self.assertNotIn(DOCS_ID, [m["id"] for m in self.mig("list")[1]])  # this migration no longer pending
 
+    def test_absolute_paths_under_the_project_root_follow_the_move(self):
+        """The one rewriter (docs_move) also respells absolute paths into the project's own tree, in the spelling written; other roots, a longer sibling name and missing targets stay."""
+        root = os.path.realpath(self.p)
+        fwd = root.replace("\\", "/")
+        drive = fwd[:1].swapcase() + fwd[1:] if os.name == "nt" else fwd  # a drive letter is case-insensitive on Windows
+        other = os.path.join(os.path.dirname(root), "other")
+
+        before = (f"State `{root}{os.sep}docs{os.sep}plan{os.sep}a.md` and {fwd}/docs/reference/r.md.\n"
+                  f"Ends a sentence {root}{os.sep}docs{os.sep}plan{os.sep}a.md.\n"
+                  f"Drive {drive}/docs/plan/a.md#top\n"
+                  f"Not ours: {other}{os.sep}docs{os.sep}plan{os.sep}a.md, {root}2{os.sep}docs{os.sep}plan{os.sep}a.md, {fwd}/docs/plan/gone.md\n")
+        esc = root.replace("\\", "\\\\")
+        self.w("CLAUDE.md", before)
+        self.w("docs/plan/brief.md", "# Brief\n\n" + before)
+        self.w("docs/data/x.json", f'{{"p": "{esc}\\\\docs\\\\plan\\\\a.md"}}\n')
+        rc, out = self.mig("apply", DOCS_ID)
+        self.assertEqual((rc, out), (0, {"applied": [DOCS_ID]}), out)
+        expected = (f"State `{root}{os.sep}docs{os.sep}.agent{os.sep}plan{os.sep}a.md` and {fwd}/docs/.agent/reference/r.md.\n"
+                    f"Ends a sentence {root}{os.sep}docs{os.sep}.agent{os.sep}plan{os.sep}a.md.\n"
+                    f"Drive {drive}/docs/.agent/plan/a.md#top\n"
+                    f"Not ours: {other}{os.sep}docs{os.sep}plan{os.sep}a.md, {root}2{os.sep}docs{os.sep}plan{os.sep}a.md, {fwd}/docs/plan/gone.md\n")
+        self.assertEqual(self.r("CLAUDE.md"), expected)
+        self.assertEqual(self.r("docs/.agent/plan/brief.md"), "# Brief\n\n" + expected)
+        self.assertEqual(self.r("docs/.agent/data/x.json"), f'{{"p": "{esc}\\\\docs\\\\.agent\\\\plan\\\\a.md"}}\n')
+
+    def _chain_into_data_dotfile(self, dot_ledger):
+        """0.1.18 then 0.1.19_data_dotfile on a pre-0.1.18 corpus holding the old ledger and lock; dot_ledger = text of a `.ledger.jsonl` written between the two (merge case)."""
+        self.w("docs/data/ledger.jsonl", ADOPT_ROW)
+        self.w("docs/data/.ledger.lock", "")
+        self.assertEqual(self.mig("apply", DOCS_ID), (0, {"applied": [DOCS_ID]}))
+        priv = os.path.join(self.p, "docs", ".agent")
+        self.assertIn("data/ledger.jsonl", self.git("ls-files", cwd=priv).split())  # the baseline commit tracks the old ledger
+        if dot_ledger:
+            self.w("docs/.agent/.ledger.jsonl", dot_ledger)
+        self.assertEqual(self.mig("apply", DATA_ID), (0, {"applied": [DATA_ID]}))
+        self.assertEqual(self.git("status", "--porcelain", "--untracked-files=all", cwd=priv), "")  # one clean end state: the deletion is committed too
+        tracked = self.git("ls-files", cwd=priv).split()
+        self.assertIn(".ledger.jsonl", tracked)
+        self.assertNotIn("data/ledger.jsonl", tracked)
+        self.assertNotIn("data/.ledger.lock", tracked)
+        self.assertEqual(len(self.git("log", "--oneline", cwd=priv).splitlines()), 2)
+        return priv
+
+    def test_chain_0_1_18_then_data_dotfile_plain_move_leaves_the_repo_clean(self):
+        self._chain_into_data_dotfile(None)
+        self.assertEqual(self.r("docs/.agent/.ledger.jsonl"), ADOPT_ROW)
+
+    def test_chain_0_1_18_then_data_dotfile_merge_leaves_the_repo_clean(self):
+        later = '{"t": "msg", "key": "a1b2c3d4.9f3e21aa", "ts": "2026-12-06T10:00:00Z"}\n'
+        self._chain_into_data_dotfile(later)
+        self.assertEqual(self.r("docs/.agent/.ledger.jsonl"), ADOPT_ROW + later)
+
     def test_real_corpus_lines_only_real_citations_rewritten(self):
         """Lines taken from the agent-pm-kit corpus the first 0.1.18 apply corrupted (234 lines); each wrong rewrite now stays as written."""
         arc = "---\nkind: archive\none_line: x\n---\n"
@@ -1007,6 +1059,25 @@ class DataDotfile(unittest.TestCase):
         self.assertEqual(self.git("status", "--porcelain"), "A  plan/b.md\n")
         self.assertEqual(self.git("show", "--name-only", "--format=", "HEAD"), ".gitignore\n.ledger.jsonl\n")
 
+    def test_the_repo_ends_clean_when_it_tracked_the_old_ledger_and_lock(self):
+        """0.1.18's baseline commit tracks data/ledger.jsonl (its ignore file no longer lists data/): the deletion goes in the migration's commit."""
+        self.git("add", "-f", "data")
+        self.git("commit", "-qm", "baseline tracks the retired state")
+        self.assertEqual(sorted(self.git("ls-files", "data").split()), ["data/.ledger.lock", "data/ledger.jsonl"])
+        self.assertEqual(self.mig("apply", DATA_ID), (0, {"applied": [DATA_ID]}))
+        self.assertEqual(self.git("status", "--porcelain", "--untracked-files=all"), "")
+        self.assertEqual(self.git("ls-files", "data").split(), [])
+        self.assertEqual(self.git("show", "--no-renames", "--name-status", "--format=", "HEAD").splitlines(),
+                         ["M\t.gitignore", "A\t.ledger.jsonl", "D\tdata/.ledger.lock", "D\tdata/ledger.jsonl"])
+
+    def test_the_repo_ends_clean_when_both_ledgers_merge_over_a_tracked_old_one(self):
+        self.git("add", "-f", "data")
+        self.git("commit", "-qm", "baseline tracks the retired state")
+        self.w("docs/.agent/.ledger.jsonl", '{"t": "msg", "key": "k", "ts": "2026-12-06T10:00:00Z"}\n')
+        self.assertEqual(self.mig("apply", DATA_ID), (0, {"applied": [DATA_ID]}))
+        self.assertEqual(self.git("status", "--porcelain", "--untracked-files=all"), "")
+        self.assertEqual(self.git("ls-files", "data").split(), [])
+
     def test_second_apply_changes_nothing(self):
         self.mig("apply", DATA_ID)
         before = self.tree()
@@ -1150,7 +1221,7 @@ class HookLogIgnore(unittest.TestCase):
         self.assertEqual(self.git("ls-files"), ".gitignore\n.ledger.jsonl\n.project-docs\nplan/a.md\n")  # the layout marker is tracked too
         self.assertEqual(self.git("status", "--porcelain"), "")  # both logs are ignored now
         self.assertEqual(self.git("log", "-1", "--format=%s"), HOOK_SUBJECT)
-        self.assertEqual(self.git("show", "--name-status", "--format=", "HEAD"), "M\t.gitignore\nD\t.hook-log\nD\t.hook-log.1\n")
+        self.assertEqual(self.git("show", "--no-renames", "--name-status", "--format=", "HEAD"), "M\t.gitignore\nD\t.hook-log\nD\t.hook-log.1\n")
         self.assertFalse(self.pending())
 
     def test_second_apply_changes_nothing(self):

@@ -6,7 +6,7 @@ Sorts before 0.1.19_handoff_retire ("data_dotfile" < "handoff_retire"): that pro
 pending: the old ledger or old lock exists, or the ignore file lists `data/` or lacks `.ledger.lock`. plan: the steps.
 Both ledgers present (hooks of the new release wrote the dot file while this was pending): merged by `ts`, the older file's rows first, each file's own order kept.
 Expected disjoint in time; overlapping spans -> refuse naming both spans, nothing changed (interleaving rows of two writers is a judgment, not a sort).
-apply: move (or merge) the ledger, remove the old lock, rewrite the ignore file, remove data/ when empty, verify (bytes equal, old files gone, ledger not ignored, lock ignored); any failure -> everything restored, raise. Then commit the ledger and ignore file in the docs/.agent repo (`_commit`).
+apply: move (or merge) the ledger, remove the old lock, rewrite the ignore file, remove data/ when empty, verify (bytes equal, old files gone, ledger not ignored, lock ignored); any failure -> everything restored, raise. Then commit the ledger, the ignore file and the deletion of the old ledger and lock the repo tracks (`_commit`), so the repo ends clean.
 """
 import datetime, json, os, subprocess, sys
 from pathlib import Path
@@ -172,18 +172,22 @@ def apply(root):
 
 
 def _commit(repo):
-    """Commit the moved ledger and the rewritten ignore file in the corpus repo, as 0.1.18 commits its merge; nothing else staged there is taken
-    (pathspec commit). Other files left in data/ stay uncommitted: the plan says move them out first. No repo or nothing changed -> no commit.
+    """Commit the moved ledger, the rewritten ignore file and the deletion of the retired ledger and lock the repo tracked (0.1.18's baseline commit holds
+    them: its ignore file no longer lists `data/`) in the corpus repo, as 0.1.18 commits its merge; nothing else staged there is taken (pathspec commit).
+    Other files left in data/ stay uncommitted: the plan says move them out first. No repo or nothing changed -> no commit.
     After verify, outside the restore: the end state already holds, so a failed commit is reported, not rolled back (the docs-snap hook commits it at the next Stop)."""
     if not (repo / ".git").exists():
         return
-    paths = [p for p in (Path(LEDGER).name, Path(IGNORE).name) if (repo / p).exists()]
 
     def git(*args):
         r = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, encoding="utf-8")
         if r.returncode:
             raise RuntimeError(f"ledger moved and verified; git {' '.join(args[:2])} in docs/{PRIVATE} failed, commit by hand: {r.stderr.strip()[-300:]}")
         return r.stdout
+
+    retired = [Path(p).relative_to(PRIVATE).as_posix() for p in (OLD_LEDGER, OLD_LOCK)]
+    removed = [p for p in git("ls-files", "--", *retired).split() if not (repo / p).exists()]
+    paths = [p for p in (Path(LEDGER).name, Path(IGNORE).name) if (repo / p).exists()] + removed
 
     if not paths or not git("status", "--porcelain", "--", *paths).strip():
         return
