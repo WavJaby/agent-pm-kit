@@ -9,7 +9,7 @@ Move and rewrite are one operation: a hand move left `docs/model-workers-invento
 One rule for every reference, any suffix, inbound or outbound: resolve the token before the move (the way docs_drift does: relative to the citing file, then docs-relative, then root-relative); it must name an existing file or directory. Map that target and the citing file through the moves; if the token as written still resolves to the mapped target from the citing file's new place, it stays, else it is rewritten in the form it was written in (relative stays relative, docs-relative stays docs-relative, `docs/...` stays root-relative).
 => a whole tree moved together keeps every link inside it unchanged; a moved file's links out of the tree follow its new depth; a token naming nothing that exists (another repo's path, a skill's own `references/`) is never touched.
 
-Tokens: a link target `[text](path)`, or a whole backticked span `` `path/with/slash` `` (optional `#anchor` / `:line` tail). A backticked single segment (`plan`, `data/`, `doc.md`) is a word, not a citation -- rewritten only when the move renames its target's basename, since a bare basename otherwise still resolves by name. A doc under `docs/.agent/archive/` is a verbatim copy: only tokens whose target moves are rewritten there.
+Tokens: a link target `[text](path)`, or a whole backticked span `` `path/with/slash` `` (optional `#anchor` / `:line` tail), or -- anywhere in the text, backticked or bare -- an absolute path under this project's root (`E:/Proj/docs/plan/x.md`, its backslash form, its JSON-escaped double-backslash form; drive case-insensitive on Windows): its part below the root is mapped like a root-relative token (it must exist before the move) and respelled with the root prefix and separators as written. A path into another project or through another spelling of the root (`/mnt/e/...`, `/e/...`, a symlinked or 8.3 form) is never touched. A backticked single segment (`plan`, `data/`, `doc.md`) is a word, not a citation -- rewritten only when the move renames its target's basename, since a bare basename otherwise still resolves by name. A doc under `docs/.agent/archive/` is a verbatim copy: only tokens whose target moves are rewritten there.
 
 Rewritten: .md / .json under docs/ and the root CLAUDE.md / AGENTS.md (`rewritable`). A match anywhere else scanned (scripts/, code, .txt, the project's own docs) is listed for a hand check, never rewritten. Exception: when a doc moves into archive/, CLAUDE.md / AGENTS.md are listed, not rewritten -- a project rule naming the retired doc would otherwise name history as current (the manager decides its new text; drift `dangling` keeps it visible).
 Every README with index markers on the parent chains of the old and the new paths is regenerated after the move (`docs_readme.refresh`); none is created (archive/ is exempt from `uncovered` and `orphan`).
@@ -32,6 +32,8 @@ Default: dry-run
 from __future__ import annotations
 
 import argparse
+import functools
+import os
 import posixpath
 import re
 import shutil
@@ -75,6 +77,37 @@ def rewritable(rel: str) -> bool:
     Everything else that matches (scripts, code, .txt anywhere) is listed, never rewritten: a script that names an old path on purpose (an importer
     of the old layout) was silently repointed once, and code cannot be told apart from prose about the corpus."""
     return rel in INSTRUCTION_FILES or (rel.startswith("docs/") and posixpath.splitext(rel)[1] in {".md", ".json"})
+
+
+@functools.lru_cache(maxsize=8)
+def _absolute_pattern(root: str) -> re.Pattern:
+    """(root as written)(tail below it) for `root` (posix spelling): separators of either kind and any count (JSON escapes `\\\\`), the drive case-insensitive on Windows.
+    The tail is names joined by separators and never ends in a dot (a sentence period stays outside); a longer directory name (`ATL2`) is no match."""
+    parts = r"[\\/]+".join(re.escape(p) for p in root.rstrip("/").split("/"))
+    return re.compile(rf"(?<![\w.\\/-])({parts})((?:[\\/]+[A-Za-z0-9_.-]*[A-Za-z0-9_-])+)", re.I if os.name == "nt" else 0)
+
+
+def _rewrite_absolute(text: str, moves: "_Moves") -> tuple[str, int]:
+    """Absolute paths under moves.root in `text` -> (text with each moved target respelled, count). `_retarget`'s rule for the root form: the target
+    must exist before the move, `moves.after` says where it goes; the root prefix and the first separator run are kept as written."""
+    if not moves.root.is_absolute():
+        return text, 0
+    hits = 0
+
+    def sub(m: re.Match) -> str:
+        nonlocal hits
+        names = [n for n in re.split(r"[\\/]+", m.group(2)) if n]
+        if {".", ".."} & set(names):
+            return m.group(0)
+        target = "/".join(names)
+        goal = moves.after(target)
+        if goal == target or not moves.exists_before(target):
+            return m.group(0)
+        hits += 1
+        sep = re.match(r"[\\/]+", m.group(2)).group()
+        return m.group(1) + sep + sep.join(goal.split("/"))
+
+    return _absolute_pattern(moves.root.as_posix()).sub(sub, text), hits
 
 
 def _within(path: str, base: str) -> bool:
@@ -173,7 +206,8 @@ def _rewrite(text: str, old_dir: str, new_dir: str, moves: _Moves, *, archive: b
 
     text = LINK.sub(lambda m: sub(m, True), text)
     text = SPAN.sub(lambda m: sub(m, False), text)
-    return text, hits
+    text, absolute = _rewrite_absolute(text, moves)
+    return text, hits + absolute
 
 
 def main() -> int:
