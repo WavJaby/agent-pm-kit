@@ -1,10 +1,11 @@
 name: ci-retry
 # Why: GitHub capacity cancels a macOS job before its first step ("The job was not acquired by Runner of type hosted"); that is not a test failure.
-# Reruns a failed `ci` run only when every failed job is such a job (0 steps, or that annotation). Any other failure stays failed.
+# Reruns a failed `ci` or `release` run only when every failed job is such a job (0 steps, or that annotation). Any other failure stays failed.
+# `release` calls ci.yml as its `ci` job; its `release` job is skipped when ci fails (skipped is not failed), and `--failed` reruns it with its dependency.
 # Max 2 extra attempts: a rerun happens from run_attempt 1 and 2 only.
 on:
   workflow_run:
-    workflows: [ci]
+    workflows: [ci, release]
     types: [completed]
 permissions:
   actions: write  # gh run rerun
