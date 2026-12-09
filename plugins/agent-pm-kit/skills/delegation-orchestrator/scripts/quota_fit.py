@@ -20,18 +20,22 @@ Not counted: PM review cost (the PM session carries no task; not attributable ye
 
 --platform antigravity fits every quota group x window from its meter readings and priced T3 turns. A missing T3 price leaves spend unfitted; --week does not narrow this report.
 
+--write-fits: <state>/routing/fits.json, one atomic write: per plan key (quota_lib.plan_key: the plan, else unknown-<acct>, never pooled across plans) the pooled 5 h and 7 d fits of claude and codex as {w5, lo5, hi5, w7, lo7, hi7, n} per family (n = intervals of the 5 h fit; a null = no fit in that window); plus claude's --by-task rows (usd per family, est5) priced with those plan weights. Ignores --platform, --week, --by-*.
+
 Reads: <state>/usage-log.jsonl, <state>/accounts.json, <config dir>/projects/**/*.jsonl (via quota_lib); --platform codex: its rows and $CODEX_HOME/{sessions,archived_sessions} rollouts; antigravity: its usage-log meter rows and T3 turns (T3_PRICE), no cache.
-Writes: the cache <state>/cache/quota-report/cache.bin (--no-cache rebuilds it).
+Writes: the cache <state>/cache/quota-report/cache.bin (--no-cache rebuilds it); --write-fits: <state>/routing/fits.json.
 Default: mutating
 """
-import argparse, collections, os, statistics, sys
+import argparse, collections, os, statistics, sys, time
 from datetime import datetime, timezone
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _config  # noqa: E402
+import _paths  # noqa: E402
 import quota_lib as q
 
 EXCLUDE_KINDS = {"none": (), "other": ("other",), "both": ("other", "outlier")}  # --exclude -> flag kinds dropped before the refit
 MIX_ORDER = ["opus-only", "haiku-only", "plan+haiku", "haiku->opus escalation", "mixed"]  # --by-task summary rows; <family>-only rows follow when present
+FITS = "fits.json"  # <state>/routing/: --write-fits output; route.py reads it, quota_sample.py's fit clock reads its "written"
 
 
 def main():
@@ -50,6 +54,7 @@ def main():
     ap.add_argument("--tz", choices=["local", "utc", "pt"], default="local", help="--by-hour: clock of the hour (interval midpoint); pt = America/Los_Angeles (fixed UTC-8 without tzdata)")
     ap.add_argument("--no-cache", action="store_true", help="ignore the cache (<state>/cache/quota-report/cache.bin), recompute everything and replace it; output is the same (claude only)")
     ap.add_argument("--platform", choices=q.PLATFORMS + q.WINDOW_PLATFORMS, default=q.DEFAULT_PLATFORM, help="claude (default), codex, or antigravity (per quota group and window)")
+    ap.add_argument("--write-fits", action="store_true", help="write <state>/routing/fits.json: pooled 5 h / 7 d plan fits (claude, codex) + claude task rows; ignores --platform, --week, --by-*")
     a = ap.parse_args()
     if a.by_task and a.by_hour:
         ap.error("--by-task and --by-hour are separate reports")
@@ -60,6 +65,9 @@ def main():
     q.configure(rebuild=a.no_cache)
     since = q.parse_since(a.since)
     until = q.parse_since(a.until) if a.until else float("inf")
+    if a.write_fits:
+        print(write_fits(a, since, until))
+        return
     if a.by_task:
         by_task(a, since, until)
         return
@@ -284,6 +292,51 @@ def print_by_task(tasks, un, w, a, total):
                   f"{datetime.fromtimestamp(s['first']):%m-%d %H:%M}..{datetime.fromtimestamp(s['last']):%H:%M}")
     if star:
         print("* a family with $ but no weight in this window: its $ is left out of that est")
+
+
+def fits_path(state=None):
+    return os.path.join(state or _paths.state_root(), "routing", FITS)
+
+
+def _num(v):
+    return None if v is None else float(v)
+
+
+def plan_fit(rs, spend, a):
+    """One plan's rows -> {family: {w5, lo5, hi5, w7, lo7, hi7, n}}; a family without a fit in one window is null there; n = intervals of the 5 h fit."""
+    fits = {}
+    for quota in ("5h", "7d"):
+        res, _, n = q.fit(q.intervals(rs, spend, quota, a.window), with_flags=True, exclude=EXCLUDE_KINDS[a.exclude])[:3]
+        fits[quota] = (res or {}, int(n))
+    out = {}
+    for f in sorted({*fits["5h"][0], *fits["7d"][0]}):
+        ent = {"n": fits["5h"][1]}
+        for quota, tag in (("5h", "5"), ("7d", "7")):
+            w, lo, hi = fits[quota][0].get(f, (None, None, None))
+            ent.update({"w" + tag: _num(w), "lo" + tag: _num(lo), "hi" + tag: _num(hi)})
+        out[f] = ent
+    return out
+
+
+def write_fits(a, since, until, path=None):
+    """--write-fits: plan fits of every platform + claude's task rows priced with the same plan weights -> fits.json, one atomic write. -> the path."""
+    pol = q.policies()
+    plans = {}
+    for platform in q.PLATFORMS:
+        rows = [r for r in q.load_samples(since, platform=platform) if r["t"] <= until]
+        spend = {ac: {k: v for k, v in b.items() if k[0] * 60 < until} for ac, b in q.load_spend(since, platform, local_only=True).items()}
+        for key, rs in q.by_plan(rows, pol).items():
+            plans.setdefault(key, {}).update(plan_fit(rs, spend, a))
+    recs, sess = q.load_usage(since)
+    recs = [r for r in recs if int(r[0] // 60) * 60 < until]  # main()'s minute filter: the same spend buckets as the pooled fit
+    tasks = []
+    for key, mine in q.by_plan(recs, pol, lambda r: r[5]).items():
+        ent = plans.get(key, {})
+        rows_t, _ = task_rows(mine, sess, {f: v["w5"] for f, v in ent.items() if v["w5"] is not None}, {f: v["w7"] for f, v in ent.items() if v["w7"] is not None})
+        tasks += [{"task": d["task"], "kind": d["kind"], "plan": key, "usd": {f: u for f, (u, _, _) in d["by_fam"].items()}, "est5": d["est5"]} for d in rows_t]
+    path = path or fits_path()
+    _paths.write_json(path, {"written": int(time.time()), "window": a.window, "plans": plans, "tasks": tasks})
+    return path
 
 
 def dpp(w, lo, hi):

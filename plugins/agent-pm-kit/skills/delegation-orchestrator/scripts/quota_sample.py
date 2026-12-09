@@ -14,16 +14,19 @@ Overlap guard: a lock file holding the pid; a run that finds a live holder exits
 Overrun trace: a taken-over lock = a run killed at the task limit or crashed -> one row in <state dir>/overruns.jsonl (pid, start, due platforms) + a printed line.
 Opt-in platforms (enabled callable false) are skipped and print 'off'.
 Scheduled every minute by tools/schedule.py: `node <state>/launch.mjs sample --write`, which runs this file through `uv run --no-project --quiet`; 3 min limit.
+Fit job: `quota_fit.py --write-fits` (fits.json, read by route.py) is due every fit.refresh_h. It starts detached: the run does not wait for it and its result never sets the exit code. One at a time under fit.lock (a separate lock, so a fit never blocks the samplers), own timeout FIT_TIMEOUT_S, its result line in fit.log. --fit-job is its internal entry.
 
 Reads: the usage log (tail first, whole file only for a platform the tail lacks), the state file, accounts.json
 Window-reset end: after a Claude sampling, accounts.json is rewritten when a stored override ended at an account's 7 d window reset (quota_lib.end_at_window_reset) or stop's even rate (quota_lib.end_at_even_rate); one writer per rule, readers apply the time rule only.
 
-Writes: with --write, runs the samplers (they append rows to the log), stamps attempts in the state file, appends overruns.jsonl on a stale lock and writes accounts.json on a window-reset end; default dry-run prints what is due and writes nothing
+Writes: with --write, runs the samplers (they append rows to the log), stamps attempts (and the fit start) in the state file, appends overruns.jsonl on a stale lock, writes accounts.json on a window-reset end, and starts the detached fit child (fit.lock, fit.log, fits.json); default dry-run prints what is due and writes nothing
 Default: dry-run
 """
 import argparse, json, os, signal, subprocess, sys, tempfile, threading, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import _config
 import _paths
+import quota_fit
 import quota_lib as q
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -43,6 +46,11 @@ STATE_DIR = os.path.join(_paths.CACHE, "quota-sample")
 LOCK_STALE_S = 600  # > the 3 min schedule limit: a lock this old belongs to a killed run even if its pid was reused
 OVERRUNS = "overruns.jsonl"  # in the state dir: one row per run that left its lock behind; the only trace, stdout of a scheduled run is seen by no one
 OVERRUN_KEEP = 100  # ~100 B a row; a run killed every minute fills it in 100 min, the newest rows hold the current streak
+FIT_KEY = "fit"  # state key: epoch s of the last fit start; fits.json's "written" is the other term of the fit clock
+FIT_LOCK = "fit.lock"  # held by the detached fit child (its pid); not the samplers' lock, so a fit never blocks a sampling
+FIT_LOG = "fit.log"  # the fit child's one result line, overwritten per run
+FIT_TIMEOUT_S = 300  # 2 x the cold quota_fit run (138 s, measured 2026-12-09; warm ~8 s): a timeout a cold run hits never writes fits.json
+FIT_ARGV = [sys.executable, "-I", os.path.join(HERE, "quota_fit.py"), "--write-fits"]
 
 
 def newest_rows(log, platforms):
@@ -181,7 +189,7 @@ def load_state(path):
     try:
         with open(path) as f:
             s = json.load(f)
-        return {k: v for k, v in s.items() if k in PLATFORMS and isinstance(v, (int, float))}
+        return {k: v for k, v in s.items() if (k in PLATFORMS or k == FIT_KEY) and isinstance(v, (int, float))}
     except (OSError, ValueError, AttributeError):
         return {}
 
@@ -207,8 +215,67 @@ def end_window_overrides(accounts, log, now):
     return True
 
 
-def sample(platforms, log, state_dir, write, now=None, out=print, accounts=_paths.ACCOUNTS):
-    """One pass -> exit code. log None = default log, passed to children only when given. accounts = the policy file the window-reset end is written into (after a Claude sampling)."""
+def fit_refresh_s():
+    """fit.refresh_h (config) in seconds."""
+    return float(_config.get("delegation-orchestrator", "fit.refresh_h")) * 3600
+
+
+def fit_due(now, state, fits_file, refresh_s):
+    """-> (age_s or None, due): last = the newer of the state's fit start and fits.json's "written"; never run -> due."""
+    written = _paths.read_json(fits_file).get("written")
+    last = max(state.get(FIT_KEY, 0), written if isinstance(written, (int, float)) else 0)
+    age = now - last if last else None
+    return age, age is None or age >= refresh_s - DUE_SLACK_S
+
+
+def spawn_fit(state_dir):
+    """Starts this file's --fit-job detached: no console, own session, output discarded (fit.log carries the result)."""
+    subprocess.Popen([sys.executable, "-I", os.path.abspath(__file__), "--fit-job", "--state-dir", state_dir], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     creationflags=_paths.CREATE_NO_WINDOW if os.name == "nt" else 0, start_new_session=os.name != "nt")
+
+
+def start_fit(state_dir, state_path, now, out):
+    """Stamps the fit start in the state file, then spawns the detached child. Returns at once; any failure is printed, never raised: the samplers do not depend on the fit."""
+    try:
+        state = load_state(state_path)
+        state[FIT_KEY] = int(now)
+        _paths.write_json(state_path, state)
+        spawn_fit(state_dir)
+    except OSError as e:
+        out(f"fit: start failed: {e}")
+        return
+    out("fit: started (detached)")
+
+
+def fit_job(state_dir, now=None):
+    """Detached child of start_fit: one quota_fit --write-fits under FIT_TIMEOUT_S, under fit.lock (a live holder -> exit 0, nothing run); its result line -> fit.log. -> exit code."""
+    now = time.time() if now is None else now
+    os.makedirs(state_dir, exist_ok=True)
+    lock = os.path.join(state_dir, FIT_LOCK)
+    held, prev = take_lock(lock, now, ["fit"])
+    if not held:
+        return 0
+    msgs = [record_overrun(state_dir, prev, now)] if prev is not None else []
+    rc = 1
+    try:
+        code, _, err = _paths.run_no_pipes(FIT_ARGV, FIT_TIMEOUT_S)
+        rc = 1 if code is None else code  # None = timeout, the tree is killed
+        msgs.append(f"timeout after {FIT_TIMEOUT_S} s" if code is None else f"rc {code}")
+        tail = (err.strip().splitlines() or [""])[-1]
+        if rc and tail:
+            msgs.append(tail)
+    except OSError as e:
+        msgs.append(f"start failed: {e}")
+    finally:
+        os.remove(lock)
+    with open(os.path.join(state_dir, FIT_LOG), "w", encoding="utf-8") as f:
+        f.write(f"{int(now)} fit: " + "; ".join(msgs) + "\n")
+    return rc
+
+
+def sample(platforms, log, state_dir, write, now=None, out=print, accounts=_paths.ACCOUNTS, fits_file=None):
+    """One pass -> exit code. log None = default log, passed to children only when given. accounts = the policy file the window-reset end is written into (after a Claude sampling).
+    fits_file = the fits.json the fit clock reads (default quota_fit.fits_path()). The fit is not in the exit code."""
     now = time.time() if now is None else now
     os.makedirs(state_dir, exist_ok=True)
     state_path = os.path.join(state_dir, "state.json")
@@ -219,10 +286,15 @@ def sample(platforms, log, state_dir, write, now=None, out=print, accounts=_path
     rows = due_list(now, newest_rows(log or q.LOG, platforms), load_state(state_path), platforms)
     for p, age, due in rows:
         out(f"{p}: {'due' if due else 'not due'} (age {'never' if age is None else f'{age:.0f} s'}, cadence {PLATFORMS[p]['cadence_s']} s)")
+    refresh_s = fit_refresh_s()
+    fit_age, fit_is_due = fit_due(now, load_state(state_path), fits_file or quota_fit.fits_path(), refresh_s)
+    out(f"fit: {'due' if fit_is_due else 'not due'} (age {'never' if fit_age is None else f'{fit_age:.0f} s'}, refresh {refresh_s / 3600:g} h)")
     names = [p for p, _, due in rows if due]
     if not write:
         out("dry-run: nothing run (add --write)")
         return 0
+    if fit_is_due:
+        start_fit(state_dir, state_path, now, out)
     if not names:
         return 0
     lock = os.path.join(state_dir, "lock")
@@ -259,8 +331,9 @@ def selftest():
         if not ok:
             fails.append(name)
 
-    global PLATFORMS
-    real = PLATFORMS
+    global PLATFORMS, spawn_fit
+    real, real_spawn = PLATFORMS, spawn_fit
+    spawn_fit = lambda state_dir: None  # the selftest never starts a real fit (it would write the real fits.json)
     with tempfile.TemporaryDirectory() as d:
         log, sd = os.path.join(d, "log.jsonl"), os.path.join(d, "state")
         now = 2_000_000_000
@@ -409,6 +482,7 @@ def selftest():
                     pass
         finally:
             PLATFORMS = real
+            spawn_fit = real_spawn
     print("selftest:", "FAIL " + ", ".join(fails) if fails else "PASS")
     return 1 if fails else 0
 
@@ -420,9 +494,12 @@ def main():
     ap.add_argument("--log", help="usage log the samplers append to and due is read from (default: <state>/usage-log.jsonl); tests point it at a copy")
     ap.add_argument("--state-dir", default=STATE_DIR, help="lock + attempt state directory (default: <state>/cache/quota-sample); tests use their own")
     ap.add_argument("--selftest", action="store_true", help="synthetic checks (temp files, fake samplers only)")
+    ap.add_argument("--fit-job", action="store_true", help="internal: the detached fit child start_fit spawns (quota_fit --write-fits, timeout, fit.lock); --state-dir applies")
     a = ap.parse_args()
     if a.selftest:
         sys.exit(selftest())
+    if a.fit_job:
+        sys.exit(fit_job(a.state_dir))
     names = a.platform or list(PLATFORMS)
     unknown = [p for p in names if p not in PLATFORMS]
     if unknown:
