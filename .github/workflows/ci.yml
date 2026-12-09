@@ -1,7 +1,8 @@
 name: ci
 on:
   push:
-    branches: ["**"]  # not tags: a `v*` tag push runs this through release.yml (`workflow_call`), which publishes only when it passes
+    branches-ignore: ["main"]  # not main: it moves only to a commit whose ci already passed on a ci/<name> branch
+    # not tags: a `v*` tag push runs this through release.yml (`workflow_call`), which publishes only when it passes
   pull_request:
   workflow_call:
 permissions:
