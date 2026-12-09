@@ -1,133 +1,58 @@
 # agent-pm-kit
 
-agent-pm-kit is a Claude Code plugin for running one PM session with worker agents: role and reporting rules, quota sampling and an HTML quota report across accounts, a delegation skill for the PM, a project-docs corpus with a pre-commit gate, and a setup skill that loads the rules through your config dir's `rules/` with your consent (your CLAUDE.md is never written).
+agent-pm-kit is a Claude Code plugin for coordinating a PM session with worker agents. Its mechanisms include:
 
-Repository: https://github.com/WavJaby/agent-pm-kit. License: MIT (see LICENSE).
+- Model-and-effort routing by task kind, ranked from benchmark priors and the kit's own worker outcomes.
+- Subscription-window pacing across several accounts, with usage policies and quota reports.
+- Context-cap bands and a clean-point, self-queued PM compact in T3 Code.
+- A project ledger that blocks a turn ending with an unrecorded manager message.
+- A private project-docs corpus with a pre-commit drift gate and hidden per-file notes.
+- Personal memory shared across configured Claude Code, Codex, and Antigravity environments.
 
-## Requirements
+## Get started
 
-- Claude Code.
-- Node 22 or newer (hooks and the launcher).
-- Python 3.11 or newer and `uv` (tools are PEP 723 scripts run through `uv run`).
-- git. On Windows, Git for Windows: its `sh` runs the pre-commit gate.
-- Optional, a project whose code lives in WSL: `wsl.exe` on the host, `git` and `sh` inside the distro (see Using project-docs in a project).
+Install the plugin, run `/agent-pm-kit:setup`, and choose which integrations to enable. See [INSTALL.md](INSTALL.md) for requirements, setup, settings, and removal.
 
-## Install
+## Feature support
 
-1. `claude plugin marketplace add WavJaby/agent-pm-kit`
-2. `claude plugin install agent-pm-kit@agent-pm-kit`
-3. Start a new Claude Code session; the hooks and the launcher start with it.
-4. Run `/agent-pm-kit:setup`. Nothing is written without your yes. In order, it:
-   1. checks node, uv, claude and git, and stops naming the install page of a missing one;
-   2. backs up CLAUDE.md and settings.json to `~/.agent-pm-kit/backup/<time>/` (undo: `setup.py restore <dir>`), then lists pending migrations from an older pm-kit install for you to approve;
-   3. compares the plugin's rules (core and every rule module) with your CLAUDE.md, section by section (new / same / differs / imported), and marks contradicting sections;
-   4. links the rules as `<config dir>/rules/agent-pm-kit` (a junction on Windows): the core rules whole, or none; then asks one yes/no question per opt-in rule module (personal preferences, listed in `rules/modules.json`; one set per person, shared by every platform). CLAUDE.md is never written. The same import or skip for Antigravity (when `~/.gemini` exists: one `~/.gemini/config/rules/agent-pm-kit-<rule>.md` per installed rule file, importing it by its absolute path under `~/.agent-pm-kit/rules/`; each T3 Code Antigravity instance, which does not see that folder, gets one entry naming it in its `config/rules.json`) and Codex (each Codex home: `AGENTS.override.md` generated from your `AGENTS.md` + the rules; `AGENTS.md` is never written). pm-kit rule text already in your Codex `AGENTS.md` or Antigravity `GEMINI.md` is shown and removed only on your yes;
-   5. merges the settings snippets: deny rules for git commands that skip hooks or signing, empty commit/PR attribution (only with module `commits`), allow rules for the config tool; a conflicting value is shown with your current one and replaced only on your pick. Codex gets the same git deny list as `<codex home>/rules/agent-pm-kit.rules` on your yes;
-   6. with several Claude config dirs (one per account), offers to share CLAUDE.md, settings.json, plugins, skills, agents and commands from one primary dir (hard links and junctions; login state is never linked);
-   7. offers the scheduled jobs (quota sampler, keep-alive for T3 Code), the platform icon download, the status line, and, when the Antigravity CLI (`agy`) is installed, recording Antigravity quota by running the official `agy -p /usage` every 5 minutes (0 tokens; never touches its sign-in);
-   8. summarises what changed, the backup dirs and how project-docs starts (below);
-   9. optionally runs every selftest and prepares a redacted install report (see OS status).
+The PM always runs in Claude Code, in a terminal or inside T3 Code. The columns show where workers run and which host the PM uses; each cell gives kit support as `PM / worker`. Worker support covers participation in the kit workflow, not simply a runtime's native agent feature.
 
-## Personal memory
+| Area | Feature | T3 Code | Claude Code CLI | Codex CLI | Antigravity `agy` CLI |
+|---|---|---|---|---|---|
+| Dispatch & routing | Dispatch workers through the kit | ✅ / ✅ | ✅ / ✅ | ❌ / 📋 | ❌ / 📋 |
+| Dispatch & routing | Cross-provider worker dispatch | ✅ / ✅ | 📋 / 📋 | 📋 / 📋 | 📋 / 📋 |
+| Dispatch & routing | Quota-aware account and model routing | ✅ / ✅ | ✅ / ✅ | ❌ / 📋 | ❌ / 📋 |
+| Worker lifecycle | Briefs, roles, and reporting rules | ✅ / ✅ | ✅ / ✅ | ❌ / 📋 | ❌ / 📋 |
+| Worker lifecycle | Steer or cancel a running worker | ✅ / ✅ | ✅ / ✅ | ❌ / 📋 | ❌ / 📋 |
+| Worker lifecycle | Worker questions to the PM | ✅ / ✅ | ✅ / ✅ | ❌ / 📋 | ❌ / 📋 |
+| Worker lifecycle | Worktree isolation | ✅ / ✅ | ✅ / ✅ | ❌ / 📋 | ❌ / 📋 |
+| Worker lifecycle | Per-dispatch lifecycle log | ✅ / ✅ | ✅ / ✅ | ❌ / 📋 | ❌ / 📋 |
+| Context & compaction | Context-cap bands | ✅ / ✅ | ✅ / ✅ | ❌ / 📋 | ❌ / 📋 |
+| Context & compaction | Kit-managed compact and continuation | ✅ / ✅ | ❌ / 📋 | ❌ / 📋 | ❌ / 📋 |
+| Context & compaction | Configure PM and worker effort | ✅ / ✅ | ✅ / ✅ | ❌ / 📋 | ❌ / 📋 |
+| Quota | Multi-platform quota sampling and report, including Antigravity window fit | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ |
+| Quota | Per-account pacing and policy | ✅ / ✅ | ✅ / ✅ | ❌ / 📋 | ❌ / 📋 |
+| Quota | Per-plan cost and per-dispatch wall time | 🚧 / 🚧 | 🚧 / 🚧 | ❌ / 📋 | ❌ / 📋 |
+| Quota | Model board | 🚧 / 🚧 | 🚧 / 🚧 | ❌ / 📋 | ❌ / 📋 |
+| Rules & memory | Core rules and opt-in rule modules | ✅ / ✅ | ✅ / ✅ | ❌ / ✅ | ❌ / ✅ |
+| Rules & memory | Shared personal-memory store and index | ✅ / ✅ | ✅ / ✅ | ❌ / ✅ | ❌ / ✅ |
+| Project-docs | Docs corpus, ledger, and drift checks | ✅ / ✅ | ✅ / ✅ | ❌ / 📋 | ❌ / 📋 |
+| Project-docs | Stop-hook checks and pre-commit gate | ✅ / ✅ | ✅ / ✅ | ❌ / ❌ | ❌ / ❌ |
+| Setup | Setup and configuration integration | ✅ / ✅ | ✅ / ✅ | ❌ / ✅ | ❌ / ✅ |
 
-One store for what an agent should remember about you across every project and platform: `~/.agent-pm-kit/personal/`, private, on this machine only (its own local git repo, no remote: every change is a commit you can undo).
-
-- `entries/<slug>.md`: one fact per file, frontmatter `name` (= file name), `description` (one line), `type`: `user` (who you are, how you want results told), `feedback` (how to work, from your correction or your yes), `tool` (a tool or host trap that recurs across projects), `reference` (where outside information lives). Facts about one project stay in that project's `docs/.agent/`.
-- `index/INDEX.md`: one line per entry, generated by `tools/personal.py sync`; never edited by hand. Every session loads the index, never the bodies: an agent reads an entry when its line bears on the task.
-- Who writes: the PM (main agent), after your correction or yes, following the core rule `rules/personal-memory.md`; it runs `personal.py sync` after each change, which refuses past 100 entries or 12,000 B. Workers only read; they propose a fact in their report. You can edit or delete an entry yourself, then run `uv run <plugin root>/tools/personal.py sync`.
-- Setup creates the store when absent (never writes into an existing one) and makes each platform load the index: Claude Code a junction `<config dir>/rules/agent-pm-kit-personal` -> `index/`; Antigravity `~/.gemini/config/rules/agent-pm-kit-personal.md` importing INDEX.md; Codex the index appended to the generated `AGENTS.override.md`. Codex's sandbox cannot write outside the workspace: on your yes setup adds the store to `[sandbox_workspace_write] writable_roots` in each Codex home's `config.toml`. Removing setup deletes those links, files and that entry, never the store.
-
-## Rule modules
-
-The core rules (`rules/*.md`: roles, decision-gate, execution, git, worker) are the kit's contract and install whole. Personal preferences are opt-in modules, one file each in `rules/modules/`, listed in `rules/modules.json`. Setup asks one yes/no question per module; the set is one per person, installed on every platform. Default: on for a fresh install, unless compare found a contradicting section in your CLAUDE.md (then off, both texts shown); an existing install keeps its current set. Change it by rerunning `/agent-pm-kit:setup`.
-
-| Module | Holds | Binds |
-|---|---|---|
-| `language` | English for code, identifiers, comments, docs and all worker traffic; your replies stay in the `reply_language` plugin option. Off: lang-check stops checking workers, the session and language notes drop the English line. lang-check checks only Chinese (`zh*`) reply languages; another `reply_language` gets the language note and no check. | PM + workers |
-| `reply-shape` | Replies open with the answer: numbered steps, at most 5 options, one concrete next action, no closers. | PM |
-| `source-tags` | Every heading of a reply or report tagged with its source (`[run]`, `[code]`, `[infer]`...); proposal items tagged `plan` / `new` / `replan`. | PM + workers |
-| `writing` | Information-dense prose; shorthand code comments and docstrings. | PM + workers |
-| `line-breaks` | Never hard-wrap prose: one line per subject in source and markdown. | PM + workers |
-| `commits` | Conventional Commits, no agent attribution trailer, task-named branches; the empty `attribution` settings snippet is merged only while this is on. | PM + workers |
-| `efficiency` | Grep before reading, batch independent tool calls, one filter per call, logs to files. | PM + workers |
-
-`setup.py --selftest` keeps the split honest: the manifest names exactly the files in `rules/modules/`, no core rule names a module (a module may be off), and every rule line lives in one file only.
-
-## Using project-docs in a project
-
-project-docs runs only in a project that opted in (marker `docs/.agent/.project-docs`). In a git project with no `docs/.agent/`, or one whose `docs/.agent/*.md` has no marker, it offers itself to the PM once per project. On your yes the PM runs `docs_state.py init`, plus `--gate` if you also want the pre-commit gate: it creates `docs/.agent/` as its own local git repo (no remote), adds `/docs/.agent/` to the project `.gitignore`, writes the marker and starts the ledger. It writes nothing when it refuses (a pre-0.1.18 layout: run migration `0.1.18_docs_private` first; a pre-commit the gate cannot join), and a second run changes nothing. Deleting the marker opts out; `git_hooks.py --init` adds the gate later.
-
-Code in WSL or in a second repo: keep the project (docs and notes) on the host and name the checkout the docs cite in `docs/.agent/.code-root`, first non-`#` line, absolute or relative to the project root (one-off: `--code-root DIR`). Citations, landing checks and project state then read that checkout; hidden notes for its files are filed under `@code/<path>` (a worktree of it counts, a clone does not). A code root on a `\\wsl.localhost\<distro>\` (or `\\wsl$\<distro>\`) share runs git inside that distro through one long-lived `wsl.exe` per process; it needs `wsl.exe` on the host and `git` and `sh` inside the distro. When `wsl.exe -d <distro> --exec git --version` fails, Windows git reads the share instead (slower; `docs_state.py show --json` names the runner in `git_runner`).
-
-## Update
-
-1. `claude plugin marketplace update`
-2. `claude plugin update agent-pm-kit`
-3. Restart Claude Code.
-
-To update without these steps, turn on auto-update for this marketplace once: in a Claude Code session run `/plugin`, open the **Marketplaces** tab, select `agent-pm-kit` and turn auto-update on. Claude Code's default for third-party marketplaces is off ([docs: turn auto-update on or off](https://code.claude.com/docs/en/plugins/install)). Once it is on, Claude Code refreshes the marketplace up to ten minutes after the first message of a session ([docs: when auto-update runs](https://code.claude.com/docs/en/plugins/loading)), and the new version loads on the next launch or after `/reload-plugins`. Read [`plugins/agent-pm-kit/CHANGELOG.md`](plugins/agent-pm-kit/CHANGELOG.md) before you update: the **Action needed** section of each version lists what you must do yourself.
-
-The external entry points (the git pre-commit shim, the statusline command, the scheduled jobs) all call `~/.agent-pm-kit/launch.mjs`. The next session start points that launcher at the updated plugin, so they follow the update without reinstalling.
-
-## Uninstall
-
-Steps 1-2 run while the plugin is still installed. `ROOT` is the plugin root the launcher pointer names: `ROOT=$(cat ~/.agent-pm-kit/root)` (PowerShell: `$ROOT = Get-Content ~/.agent-pm-kit/root`).
-
-1. Remove what setup added, then the scheduled jobs: `uv run --no-project --quiet "$ROOT/tools/setup.py" remove` (add `--config-dir DIR` for each other config dir setup ran in; `remove --platform antigravity` and `remove --platform codex` delete the Antigravity rule files (and setup's entry in each T3 instance's `config/rules.json`) and the Codex `AGENTS.override.md` + `rules/agent-pm-kit.rules` setup wrote, never your own files), then `uv run --no-project --quiet "$ROOT/tools/schedule.py" uninstall`. If setup turned project memory off, also run `uv run --no-project --quiet "$ROOT/tools/setup.py" memory remove`: it reverts `autoMemoryEnabled` in each project's tracked `.claude/settings.json`, the `.codex/config.toml` keys and the Antigravity workspace rule, where they still hold setup's bytes. `remove` also deletes the `rules/agent-pm-kit-personal` link (the personal store stays until step 3). It deletes the `rules/agent-pm-kit` link (only its own: a real dir or a link elsewhere is listed as kept; an install still holding the old CLAUDE.md import block: run migration `0.1.19_rules_dir` first) and reverts each settings.json change setup recorded (statusLine, attribution, permissions.deny items; a replaced value gets its old value back); a key you changed since is listed under `kept` and left for you. Run it before step 3: a statusLine that points at the deleted launcher fails on every refresh.
-2. `claude plugin uninstall agent-pm-kit`
-3. Delete `~/.agent-pm-kit` (`rm -rf ~/.agent-pm-kit`; PowerShell: `Remove-Item -Recurse ~/.agent-pm-kit`). Uninstall keeps it: usage log, account policy, keep-alive registrations, reports, rule copies. Config-dir links from `links apply` stay; they point at the primary's files and are harmless.
-4. In each project where the gate was installed, delete `.git/hooks/pre-commit`. Without the plugin its shim refuses every commit with "launch.mjs missing".
-
-## T3 Code (optional)
-
-Without T3 Code, everything else works: the rules, setup, the hooks, the quota sampler and report, the statusline, the CLI account launcher (`tools/accounts.py`), and the project-docs gate. The orchestrator then dispatches native Agent subagents, and per-account routing uses `tools/accounts.py run NAME`.
-
-With T3 Code (a `t3` CLI, found through `T3CODE_CLI_PATH` or PATH), the keep-alive wakes an idle T3 thread while workers run, the self-queued `/compact` works, and the orchestrator's `delegate_task` dispatch is used. Keep-alive refuses to arm without the CLI.
-
-## Report icons
-
-The quota report marks each platform with a letter in a box unless an SVG for it is in `~/.agent-pm-kit/icons/`: `claude.svg`, `openai.svg` (Codex), `gemini.svg`, `antigravity.svg`. Drop your own there, or run `uv run --no-project --quiet "$ROOT/skills/delegation-orchestrator/scripts/quota_report.py" --fetch-icons` (setup offers it) to download the Claude and Gemini marks from [Simple Icons](https://simpleicons.org) (CC0); OpenAI and Antigravity have none there and keep their letter. The report inlines each mark after stripping everything but shapes and raster `<image>` data (PNG, JPEG or WebP, signature-checked, size-capped), so a page never loads anything from the network; `--fetch-icons` is the only network access, and only on that flag. The marks are trademarks of their owners; CC0 covers the drawings, not the right to use the brands.
-
-## Settings
-
-Global options (reply language) are plugin options: `/plugin` -> agent-pm-kit -> configure. Each skill with tunables ships its defaults with their meaning in `skills/<skill>/config.defaults.json` (today: delegation-orchestrator -- quota-mode thresholds, context bands, worker context caps, routing); your changes go to `~/.agent-pm-kit/<skill>/config.json`, changed keys only. Show and change them with `uv run --no-project --quiet "$ROOT/tools/config.py" show | set KEY VALUE | unset KEY`; `config.py accounts NAME --policy pace|burn|unlimited|stop [--until WHEN | --for DURATION] [--reset-at WHEN] [--plan LABEL]` sets an account's policy by the name `tools/accounts.py list` prints; `--reset-at` tells the pacing that the manager resets the account's 7 d window early at WHEN. `burn` and `unlimited` set without an end stop at that account's next 7 d reset; `stop` (no new worker on the account) set without an end lasts until the account's 7 d use falls back to its linear share, or its 7 d reset.
-
-## State
-
-The state root is `~/.agent-pm-kit`, one per OS user, shared by every Claude config dir. It holds the usage log, account policy (`accounts.json`), per-skill settings, keep-alive registrations, quota reports, report icons, the installed rule set the `rules/agent-pm-kit` link points at (`rules/`: core rules + the chosen modules), and `options.json` (a copy of the plugin options written at each session start, never edited: tools run from Bash read the reply language there).
-
-## OS status
-
-- Windows: verified on the maintainer's host (the shipped selftests pass). A fresh install from the marketplace is still to be confirmed.
-- Linux (Arch, systemd user session): verified (every selftest, scheduled jobs with one observed tick each, one real account poll). Without systemd, `schedule.py install` prints a cron line instead.
-- macOS: CI runs the selftests. The Keychain-backed sampler is unverified; it needs a Mac with a login. Install reports from macOS users close this.
-
-To report how the selftests ran on your machine, let `/agent-pm-kit:setup` prepare the redacted report and file it with the `install-report` issue form (`.github/ISSUE_TEMPLATE/install-report.yml`), or open the prefilled link it prints.
+✅ supported · 🚧 in development · 📋 planned · ❌ not supported · ➖ not applicable. Runtime-only features without a kit binding are not counted as kit support. T3 Code workers on Codex or Antigravity can receive configured rules, but Claude hooks do not run in those worker sessions.
 
 ## Data attribution
 
-The routing priors in `plugins/agent-pm-kit/skills/delegation-orchestrator/data/benchmarks.json` carry no benchmark values: they ship the source declarations (CC BY 4.0, with attribution), the task-kind mapping and the anchor models. `/agent-pm-kit:setup` step 7 asks before it downloads the values to `~/.agent-pm-kit/routing/benchmarks.local.json` on your machine (`bench_fetch.py refresh`; the date of each download is recorded in that file):
+The routing priors in `plugins/agent-pm-kit/skills/delegation-orchestrator/data/benchmarks.json` carry no benchmark values: they ship the source declarations (CC BY 4.0, with attribution), the task-kind mapping and the anchor models. Setup asks before downloading values to your local state; the download date is recorded with them:
 
 - Arena (formerly LMArena): `lmarena-ai/leaderboard-dataset` on Hugging Face, subsets `agent_steerability`, `search` and `agent` (cost per task), latest split.
-- Epoch AI, "Capabilities & benchmarking" (https://epoch.ai/benchmarks): Epoch Capabilities Index (`eci_scores.csv`). Cite as Epoch AI, "Capabilities & benchmarking", epoch.ai/benchmarks.
+- Epoch AI, “Capabilities & benchmarking”: [epoch.ai/benchmarks](https://epoch.ai/benchmarks), Epoch Capabilities Index (`eci_scores.csv`).
 
-Licence: https://creativecommons.org/licenses/by/4.0/. Changes: model selection, per-effort cost ratios derived from the Arena cost column, JSON layout. Not used: Artificial Analysis and Vals. Never shipped: Terminal-Bench.
+Licence: [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Changes: model selection, per-effort cost ratios derived from the Arena cost column, JSON layout. Not used: Artificial Analysis and Vals. Never shipped: Terminal-Bench.
 
-Optional, asked separately and off by default: BenchLM (https://benchlm.ai), "Data from BenchLM.ai", licence CC BY-NC 4.0 (https://creativecommons.org/licenses/by-nc/4.0/): non-commercial use only; commercial use needs a license from BenchLM. On a yes setup downloads its FrontierCode 2.0 (run by Cognition) and Terminal-Bench 4.1 (run by tbench.ai) values and per-effort tables to the same local file; the plugin ships none of them. Changes: model selection, per-effort rows parsed from the model pages, JSON layout.
+BenchLM is optional, separately approved, and off by default. On approval, setup downloads its FrontierCode 2.0 and Terminal-Bench 4.1 values and per-effort tables locally; the plugin ships none of them. BenchLM data is [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/) and may be used commercially only with a BenchLM license. Changes: model selection, per-effort rows parsed from model pages, JSON layout.
 
 ## Development
 
-- `.github/workflows/ci.yml` runs every selftest on Windows, macOS and Linux with Python 3.11 and 3.13, and validates the marketplace and the plugin.
-- `python tools/lint_public.py --history` scans every commit for personal content; `--denylist FILE` adds your own personal words (one regex per line).
-- `python tools/version_check.py` enforces the release policy: the plugin version changes only at a release, and the released commit is tagged `vX.Y.Z`. Between releases the version stays and a plugin change passes (its notes go under `## [Unreleased]`); a version above the nearest tag passes (`release in preparation: vX.Y.Z not tagged` when its tag does not exist yet; the tag may sit on a later commit); a version below it fails; and `plugins/agent-pm-kit/CHANGELOG.md` needs a section for the manifest version with the Added, Fixed and Action needed subsections.
-- `plugins/agent-pm-kit/CHANGELOG.md` is the only changelog: the installed plugin reads it for the update notice, and the release body is its section.
-- A checkout that follows the repository (a `directory` marketplace, a development clone) never waits for a version: session hooks key on content (the migration registry, the shipped rules), so a merged migration or rule change reaches it without a release.
-- `.github/workflows/release.yml` is the only release path: on a `v*` tag push it runs `ci.yml` on the tagged commit and, only when that passes, creates the GitHub Release (or rewrites the notes of an existing one) with that version's CHANGELOG section as its body.
-
-Release checklist:
-
-1. Set `version` in `plugins/agent-pm-kit/.claude-plugin/plugin.json`.
-2. In `plugins/agent-pm-kit/CHANGELOG.md`, rename `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD`; keep the Added, Fixed and Action needed subsections (`None.` when empty).
-3. Push `main` and wait for its `ci` run to pass (`gh run watch`); a red run -> fix on `main` first, never tag it.
-4. Tag that commit and push the tag: `git tag vX.Y.Z <commit>`, `git push origin vX.Y.Z`. The release workflow reruns CI on it and publishes nothing if CI fails, the CHANGELOG section is missing or plugin.json names another version.
-5. Never run `gh release create` by hand: a hand-made Release is public before CI has passed on its commit.
+See [DEVELOPMENT.md](DEVELOPMENT.md) for CI, local checks, and release steps. The plugin's user-facing changes are recorded in [CHANGELOG.md](plugins/agent-pm-kit/CHANGELOG.md).

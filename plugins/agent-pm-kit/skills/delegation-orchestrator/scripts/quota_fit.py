@@ -18,7 +18,9 @@ Sorted by total $. Summary per model mix: task count, median and mean est per ta
 haiku->opus escalation (only haiku and opus, haiku first); mixed (anything else). --verbose lists each task's session ids.
 Not counted: PM review cost (the PM session carries no task; not attributable yet, printed as a note, never estimated).
 
-Reads: <state>/usage-log.jsonl, <state>/accounts.json, <config dir>/projects/**/*.jsonl (via quota_lib); --platform codex: the codex rows of that log and $CODEX_HOME/{sessions,archived_sessions} rollouts instead.
+--platform antigravity fits every quota group x window from its meter readings and priced T3 turns. A missing T3 price leaves spend unfitted; --week does not narrow this report.
+
+Reads: <state>/usage-log.jsonl, <state>/accounts.json, <config dir>/projects/**/*.jsonl (via quota_lib); --platform codex: its rows and $CODEX_HOME/{sessions,archived_sessions} rollouts; antigravity: its usage-log meter rows and T3 turns (T3_PRICE), no cache.
 Writes: the cache <state>/cache/quota-report/cache.bin (--no-cache rebuilds it).
 Default: mutating
 """
@@ -37,7 +39,7 @@ def main():
     ap.add_argument("--since", default="0", help="epoch seconds or ISO local date/time; earlier rows ignored")
     ap.add_argument("--until", default="", help="epoch seconds or ISO local date/time; later rows ignored (default: none)")
     ap.add_argument("--window", type=int, default=1800, help="interval length in seconds")
-    ap.add_argument("--week", action="store_true", help="fit the 7-day quota (used7/reset) instead of the 5-hour one")
+    ap.add_argument("--week", action="store_true", help="Claude/Codex: fit 7-day instead of 5-hour; Antigravity always fits both windows")
     ap.add_argument("--lsq", action="store_true", help="also print the old plain least-squares fit (no flagging) for comparison")
     ap.add_argument("--exclude", choices=["none", "other", "both"], default="other", help="flag kinds dropped before the refit: none = Huber only, other = rises mostly unexplained by local spend and above the prediction band (default, q.EXCLUDE), both = also residual outliers")
     ap.add_argument("--variants", action="store_true", help="print all three --exclude variants")
@@ -47,12 +49,14 @@ def main():
     ap.add_argument("--by-hour", action="store_true", help="per plan: hour-of-day factor on %%/$ with the model mix held fixed (one weight set x one factor per hour), 10-90 %% band, intervals, $; verdict names hours whose simultaneous 80 %% band excludes 1")
     ap.add_argument("--tz", choices=["local", "utc", "pt"], default="local", help="--by-hour: clock of the hour (interval midpoint); pt = America/Los_Angeles (fixed UTC-8 without tzdata)")
     ap.add_argument("--no-cache", action="store_true", help="ignore the cache (<state>/cache/quota-report/cache.bin), recompute everything and replace it; output is the same (claude only)")
-    ap.add_argument("--platform", choices=q.PLATFORMS, default=q.DEFAULT_PLATFORM, help="claude (transcripts + usage-log rows, default) or codex (~/.codex rollouts + codex rows, no cache; families are model names)")
+    ap.add_argument("--platform", choices=q.PLATFORMS + q.WINDOW_PLATFORMS, default=q.DEFAULT_PLATFORM, help="claude (default), codex, or antigravity (per quota group and window)")
     a = ap.parse_args()
     if a.by_task and a.by_hour:
         ap.error("--by-task and --by-hour are separate reports")
     if a.by_task and a.platform != "claude":
         ap.error("--by-task reads Claude transcripts only")
+    if a.by_hour and a.platform in q.WINDOW_PLATFORMS:
+        ap.error("--by-hour does not support window platforms")
     q.configure(rebuild=a.no_cache)
     since = q.parse_since(a.since)
     until = q.parse_since(a.until) if a.until else float("inf")
@@ -62,9 +66,26 @@ def main():
     if a.by_hour:
         by_hour(a, since, until)
         return
-    rows = [r for r in q.load_samples(since, platform=a.platform) if r["t"] <= until]
+    rows = ([r for r in q.load_meters(a.platform, since) if r["t"] <= until] if a.platform in q.WINDOW_PLATFORMS
+            else [r for r in q.load_samples(since, platform=a.platform) if r["t"] <= until])
     unp = {}
     spend = {ac: {k: v for k, v in b.items() if k[0] * 60 < until} for ac, b in q.load_spend(since, a.platform, unpriced=unp, local_only=True).items()}
+    if a.platform in q.WINDOW_PLATFORMS:
+        groups = list(dict.fromkeys([*(g for g, _ in q.T3_GROUPS), *(r["acct"] for r in rows)]))
+        fams = q.families(spend)
+        print(f"meter rows {len(rows)}, groups {groups}, families {fams}")
+        for group in groups:
+            b = spend.get(group, {})
+            print(f"  group {group}: " + (", ".join(f"{f} ${sum(v for (m, fm), v in b.items() if fm == f):.2f}" for f in fams) or "none"))
+        if unp:
+            print("  unpriced, left out of $: " + ", ".join(f"{m} {n} responses" for m, n in unp.items()))
+        for window, quota in q.WINDOW_QUOTAS.items():
+            by = q.intervals_by_acct(rows, spend, quota, a.window)
+            for group in groups:
+                ivs = by.get(group, [])
+                print(f"== {group} ({window} quota): {len(ivs)} intervals")
+                fit_print(a, ivs)
+        return
     by = q.intervals_by_acct(rows, spend, "7d" if a.week else "5h", a.window)
     fams = q.families(spend)
     print(f"rows {len(rows)}, families {fams}, intervals " + ", ".join(f"{ac} {len(v)}" for ac, v in by.items()))
@@ -91,6 +112,8 @@ def fit_print(a, ivs):
         res, rms, n, flags, sigma = q.fit(ivs, with_flags=True, exclude=ex)
         if res:
             print(f"robust, exclude={name}: {n} intervals used, rms {rms:.2f}%, sigma {sigma:.2f}%")
+        else:
+            print(f"no fit: {n} usable intervals")
         if name == (list(variants)[-1] if a.variants else a.exclude):
             for i, (kd, why, _) in sorted(flags.items()):
                 t0, t1, x, du = ivs[i]
