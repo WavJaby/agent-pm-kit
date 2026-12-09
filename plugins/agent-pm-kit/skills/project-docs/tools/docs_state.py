@@ -67,7 +67,7 @@ show [--filter GROUP]... [--plan DOC] [--max-chars N] [--json] [--clean [--messa
                 While it is on (not with `--plan`), an item of a legacy doc reads `<group> <id> legacy ...` in every group (the same list).
                 `migration-drain: on` (req:111) with `migration: incremental` adds `drain next: <module> (<n> legacy doc(s), <c> commits 30 d)`: the module an idle slot drains next (docs_graph.drain_next); `none` when every module is migrated. Any other value is an anomaly.
   running       dispatch rows with no report row yet (a cancel or `rec close` is one): `<item> <role> <id> <task> [model]`
-  routing       one line: this project's open routing attempts (<state>/routing/log.jsonl dispatch rows of the cwd's main repo root with no outcome; route_log.open_attempts): the count, the 3 oldest task names and `route.py audit`. Not with `--plan`.
+  routing       one line: this project's open routing attempts (<state>/routing/log.jsonl dispatch rows of the cwd's project root with no outcome; route_log.open_attempts): the count, the 3 oldest task names and `route.py audit`. Not with `--plan`.
   review        an item or request whose recorded commit is on an unmerged branch (merge owed): `<node> <sha7> <branches>`
   request       open manager requests with no item state (a request in review is listed there only): `req:<n> open [@<node>] "<text>"`
   held / ask / manager   items (sections, open requests) in state `held|ask|manager <text>` (`held` with a recorded unmerged commit also names it)
@@ -849,14 +849,17 @@ ROUTE_SCRIPTS = Path(__file__).resolve().parents[2] / "delegation-orchestrator" 
 
 
 def routing_state() -> list[dict]:
-    """Open routing attempts of this project (route_log.project_of(cwd); the routing log is per OS user, rows carry their project): route_log.open_attempts. Outside a repo: none.
+    """Open routing attempts of this project (route_log.caller_project(cwd): the cwd's project root; the routing log is per OS user, rows carry their project): route_log.open_attempts. Outside a project: none.
     Rows without a project (older log) are route.py audit --all's only."""
     if str(ROUTE_SCRIPTS) not in sys.path:
         sys.path.append(str(ROUTE_SCRIPTS))  # appended: a module of this dir never shadows one of the tools dir
     import route_log
 
-    proj = route_log.project_of(os.getcwd())
-    return [] if proj is None else route_log.open_attempts(route_log.read_rows()[0], proj)
+    try:
+        proj = route_log.caller_project(None)
+    except ValueError:  # no project root above the cwd
+        return []
+    return route_log.open_attempts(route_log.read_rows()[0], proj)
 
 
 ROUTING_OLDEST = 3  # open routing tasks named on the `routing` line, oldest open first; `route.py audit` lists all

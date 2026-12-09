@@ -326,7 +326,7 @@ class Project(unittest.TestCase):
     def test_thin_data_line(self):
         with tempfile.TemporaryDirectory() as d:
             subprocess.run(["git", "init", "-q", d], check=True)
-            proj = rl.project_of(d)
+            proj = rl.project_key(d)
             rl.append([r for i in (1, 2) for r in (rl.dispatch_row(i, f"p{i}", "design", self.X, project=proj), rl.outcome_row(i + 0.5, f"p{i}", self.X, "done", project=proj))], d)
             args = ["rank", "design", "--no-seeds", "--cand", self.X, "--cand", self.Y, "--project", d]
             r = Cli.run_cli(None, d, *args)
@@ -411,10 +411,10 @@ class KindGate(unittest.TestCase):
 class Cli(unittest.TestCase):
     C1, C2 ="claude-opus-5-5 low claude-code @a1", "claude-haiku-5-5 max claude-code @a1"
 
-    def run_cli(self, state, *args):
+    def run_cli(self, state, *args, cwd=None):
         env = dict(os.environ, HOME=state, USERPROFILE=state)  # config, accounts.json and usage log of the temp home: no reading -> no budgets beyond --cand
         env.pop("CODEX_HOME", None)  # model lists come from the temp home only
-        return subprocess.run([sys.executable, "-I", os.path.join(SCRIPTS, "route.py"), "--state", state, *args], capture_output=True, text=True, encoding="utf-8", timeout=300, env=env)
+        return subprocess.run([sys.executable, "-I", os.path.join(SCRIPTS, "route.py"), "--state", state, *args], capture_output=True, text=True, encoding="utf-8", timeout=300, env=env, cwd=cwd)
 
     def test_rank_research_gated_on_savings(self):
         # codex weekly 90 % used, 6 d to reset: a Savings budget -> research's candidate on it is gated with the kind reason; bounded keeps it
@@ -454,6 +454,16 @@ class Cli(unittest.TestCase):
             self.assertEqual(rl.open_attempts(rl.read_rows(d)[0]), [])
             r = self.run_cli(d, "audit", "--all")
             self.assertEqual((r.returncode, r.stdout.strip()), (0, "no open attempts (all projects)"))
+
+    def test_record_from_a_non_git_project_closes_its_attempt(self):  # docs/.agent, no .git: the hook row keys it; route.py record from its cwd (no --project) closes the attempt
+        with tempfile.TemporaryDirectory() as d:
+            plain = os.path.join(d, "nogit")
+            os.makedirs(os.path.join(plain, "docs", ".agent"))
+            rl.append([rl.dispatch_row(1.0, "nogit-t", "bounded", self.C1, project=rl.project_key(plain))], d)
+            self.assertEqual([x["task"] for x in rl.open_attempts(rl.read_rows(d)[0])], ["nogit-t"])
+            r = self.run_cli(d, "record", "nogit-t", "--outcome", "done", cwd=plain)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual((rl.read_rows(d)[0][-1]["type"], rl.open_attempts(rl.read_rows(d)[0])), ("outcome", []))
 
     def test_codex_and_antigravity_delegates_end_to_end(self):
         # T3 delegate_task shapes (orchestrator_capabilities 2026-12-07) -> route_log hook rows -> record done -> rank (default candidates, no --cand) scores each cell with

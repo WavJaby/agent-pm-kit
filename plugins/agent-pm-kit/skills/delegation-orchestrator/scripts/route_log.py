@@ -5,7 +5,7 @@ Schema v1. dispatch = a brief went out: task, kind, chain s -> t, candidate disp
 Older rows' `x` (files, root cause) is read and dropped: the model reads no x features.
 Hook rows (src "hook") come from the dispatch hook (hooks/dispatch-log.mjs) through `hook`: one JSON object on stdin, one row appended; the task is the brief's Task: name (quota_lib.worker_tags). Rank, score, best and tie stay null there: route.py rank prints them, nothing logs them.
 outcome = an attempt ended: done (gates passed, review accepted, merged) | fail (gates not passed, or review rejected the round) | abandoned (a capped round writes no row). Outcomes carry no kind: join on task. consult = a PM answer to a worker's question in an open attempt: by pm | review, no outcome and no text; attempts count it (consults).
-project = the main repo root of the dispatching session (project_of: parent of `git rev-parse --git-common-dir`, absolute, forward slashes; worktree-safe), on hook and outcome rows. A row without one (older log, no repo) belongs to project "?".
+project = the project root of the dispatching session (project_key: _project.project_root, absolute, forward slashes; a linked worktree maps to its main checkout), on hook and outcome rows. A row without one (older log, no project root) belongs to project "?".
 Attempt = (project, task, candidate) from its first dispatch to its outcome; a repeat dispatch while open is a continuation, not a new attempt.
 audit = the caller's project's open attempts with each task's last worker activity (Claude transcripts via quota_lib.load_usage, cache off); --all: every project. The PM clears one with outcome --outcome abandoned, which closes only an attempt of its own project (--project '?' for the legacy rows).
 Local state only, never a repo: task names stay here (they may name private projects); budgets are acct hashes or quota groups.
@@ -15,11 +15,14 @@ Reads: <state>/routing/log.jsonl; hook also reads <state>/accounts.json, <state>
 Writes: <state>/routing/log.jsonl (hook, outcome, consult)
 Default: read-only
 """
-import argparse, json, os, re, subprocess, sys, time
+import argparse, json, os, re, sys, time
+from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _paths  # noqa: E402
 import quota_lib as q  # noqa: E402
 import quota_parse  # noqa: E402
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "project-docs", "tools"))  # sibling skill of the same plugin: the one project root (_project.project_root); appended: this dir's modules win
+from _project import project_root  # noqa: E402
 
 V = 1
 KINDS = ("mechanical", "bounded", "unknown", "design", "research", "review", "test", "plan")  # the one kind list; a brief's Kind: line is checked against it here
@@ -54,14 +57,17 @@ def _project(v):
     return v
 
 
-def project_of(path):
-    """-> the main repo root of `path` (parent of its git common dir: a linked worktree maps to its main checkout), absolute, forward slashes; None outside a repo."""
+def _refusal(where):
+    return ValueError(f"{where}: not in a git repo; pass --project <repo dir> (or '?' for rows without a project)")
+
+
+def project_key(path):
+    """-> _project.project_root(path) as absolute forward-slash text (a linked worktree maps to its main checkout); None when no project root above it. A stray docs/.agent in a linked worktree (project_root's SystemExit) -> ValueError."""
     try:
-        r = subprocess.run(["git", "-C", path, "-c", "safe.directory=*", "rev-parse", "--path-format=absolute", "--git-common-dir"], capture_output=True, text=True, timeout=30)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    out = r.stdout.strip()
-    return os.path.dirname(os.path.abspath(out)).replace("\\", "/") if r.returncode == 0 and out else None
+        root = project_root(Path(path))
+    except SystemExit:
+        raise _refusal(path) from None
+    return None if root is None else root.as_posix()
 
 
 LEGACY = "?"  # project of a row without one
@@ -235,7 +241,7 @@ def budget_of(harness, model, provider, session, state=None):
 
 
 def hook_row(d, state=None):
-    """Hook input {t, brief, kind, session, model, provider, options, cwd} (dispatch-log.mjs routingInput) -> one validated dispatch row, src hook; project = project_of(cwd).
+    """Hook input {t, brief, kind, session, model, provider, options, cwd} (dispatch-log.mjs routingInput) -> one validated dispatch row, src hook; project = project_key(cwd).
     task = the brief's Task: name (quota_lib.worker_tags, the transcript's rule); no Task: line -> None -> refused (ValueError).
     harness + effort option: provider_of; effort = options[that id], else the brief's Effort: line, else '?'.
     model -> its price family (quota_parse.family, the key route_model.model_key gives; no numpy here), any harness: a Claude model on antigravity is cell (opus, e, antigravity)."""
@@ -249,7 +255,7 @@ def hook_row(d, state=None):
     cand = {"model": quota_parse.family(model) or model, "effort": effort, "harness": harness, "budget": budget_of(harness, model, provider, d.get("session"), state)}
     task = q.worker_tags(brief)["task"]
     cwd = d.get("cwd")
-    return dispatch_row(d.get("t"), task, d.get("kind"), cand, session=d.get("session"), src="hook", project=project_of(cwd) if isinstance(cwd, str) else None)
+    return dispatch_row(d.get("t"), task, d.get("kind"), cand, session=d.get("session"), src="hook", project=project_key(cwd) if isinstance(cwd, str) else None)
 
 
 def append(rows, state=None):
@@ -310,12 +316,13 @@ def open_attempts(rows, project=None):
 
 
 def caller_project(arg):
-    """--project value -> project key: '?' -> LEGACY; a path -> project_of(path); None -> project_of(cwd). ValueError outside a repo."""
+    """--project value -> project key: '?' -> LEGACY; a path -> project_key(path); None -> the cwd's. ValueError outside a project root."""
     if arg == LEGACY:
         return LEGACY
-    p = project_of(arg or os.getcwd())
+    where = arg or os.getcwd()
+    p = project_key(where)
     if p is None:
-        raise ValueError(f"{arg or os.getcwd()}: not in a git repo; pass --project <repo dir> (or '?' for rows without a project)")
+        raise _refusal(where)
     return p
 
 
@@ -425,20 +432,20 @@ def main(argv=None):
     o.add_argument("--outcome", required=True, choices=OUTCOMES)
     o.add_argument("--candidate", help="attempt candidate 'model effort harness @budget' (default: the task's only open attempt in the project)")
     o.add_argument("--if-open", action="store_true", help="no open attempt for the task -> write nothing, exit 0 (the dispatch hook's cancel: the dispatch may have had no Kind: line)")
-    o.add_argument("--project", help="repo dir whose attempt this closes (default: the current dir's repo); '?' = rows without a project")
+    o.add_argument("--project", help="project dir whose attempt this closes (default: the current dir's project root); '?' = rows without a project")
     o.set_defaults(run=cmd_outcome)
     c = sub.add_parser("consult", help="count a PM answer to a worker's question in an open attempt (no outcome, no text): by pm, or review for a review worker's answer the PM relayed")
     c.add_argument("task", help="task name")
     c.add_argument("--by", default="pm", choices=BY)
     c.add_argument("--candidate", help="attempt candidate 'model effort harness @budget' (default: the task's only open attempt in the project)")
     c.add_argument("--if-open", action="store_true", help="no open attempt for the task -> write nothing, exit 0 (the dispatch hook: the dispatch may have had no Kind: line)")
-    c.add_argument("--project", help="repo dir whose attempt this counts for (default: the current dir's repo); '?' = rows without a project")
+    c.add_argument("--project", help="project dir whose attempt this counts for (default: the current dir's project root); '?' = rows without a project")
     c.set_defaults(run=cmd_consult)
     s = sub.add_parser("show", help="list attempts")
     s.add_argument("--task", help="only this task")
     s.set_defaults(run=cmd_show)
     u = sub.add_parser("audit", help="the project's open attempts with their worker's last activity")
-    u.add_argument("--project", help="repo dir (default: the current dir's repo); '?' = rows without a project")
+    u.add_argument("--project", help="project dir (default: the current dir's project root); '?' = rows without a project")
     u.add_argument("--all", action="store_true", help="every project, '?' included")
     u.set_defaults(run=cmd_audit)
     a = ap.parse_args(argv)

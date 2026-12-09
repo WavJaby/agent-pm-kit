@@ -270,7 +270,7 @@ test("dispatch-log post-tool: Agent brief with Kind: -> one routing dispatch row
   postTool(h, p, { ...base, tool_input: { ...base.tool_input, prompt: "Role: reviewer\nTask: graph-state\nKind: bounded\n\nbody" } });
   const cand = { model: "haiku", effort: "?", harness: "claude-code", budget: "100000000001" };
   assert.deepEqual(rows(ROUTING(h)).map(({ t, ...r }) => { assert.equal(typeof t, "number"); return r; }),
-    [{ v: 1, type: "dispatch", task: "graph-state", kind: "bounded", chain: [cand], candidate: cand, rank: null, score: null, best: null, tie: null, session: "<uuid:3ae3de31>", src: "hook" }]);
+    [{ v: 1, type: "dispatch", task: "graph-state", kind: "bounded", chain: [cand], candidate: cand, rank: null, score: null, best: null, tie: null, session: "<uuid:3ae3de31>", src: "hook", project: fs.realpathSync.native(p.proj).replace(/\\/g, "/") }]);
   assert.equal("kind" in p.ledger()[0], false);
   postTool(h, p, { ...base, tool_input: { ...base.tool_input, prompt: "Role: reviewer\nTask: graph-state\n\nbody" } });
   assert.equal(rows(ROUTING(h)).length, 1);
@@ -356,7 +356,7 @@ test("dispatch-log: no docs/.agent -> no ledger row, the Kind: brief's routing r
   assert.deepEqual(p.ledger().map((r) => r.t), ["dispatch", "dispatch", "report"]); // the waited codex call: its dispatch and its report, both kept
 }));
 
-// F3 + F9: in a real repo the routing row carries the main repo root as `project`; an accepted task_cancel of that dispatch writes outcome `abandoned` for its attempt
+// F3 + F9: in a real repo the routing row carries the project root (the main checkout) as `project`; an accepted task_cancel of that dispatch writes outcome `abandoned` for its attempt
 // (same task, candidate, project) through route_log outcome; a second project's attempt with the same task stays open.
 test("dispatch-log post-tool: routing row carries the project; task_cancel of it -> routing outcome abandoned for this project's attempt only", () => withHome((h) => {
   const p = project(h);
