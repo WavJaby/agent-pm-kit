@@ -14,11 +14,11 @@ usage: migrate.py list [--project DIR] [--scope S] | list --record KEY [--projec
   list: JSON array of pending migrations, version order: {id, version, scope, kind, summary, while_pending, options?}
     --record KEY: also stores it for the session hooks in <state>/migrations.json: global = {checked: KEY, pending: [SCOPE global]}, and with --project projects[DIR] = the SCOPE project and corpus ones (corpus only where layout is on); no --project -> global only.
       KEY = the hooks' registry identity (lib/migrations.mjs registryKey), stored as given; an entry's declined ids are kept across keys. Under the file's lock, atomic; any failure -> nothing written (the next session start retries)
-  plan: JSON array of {id, pending, lines}: ID alone, --all = every pending one; a corpus ID where layout is off -> []
-  apply: every pending one up to ID (--all: all), version order, one at a time, each verified -> JSON {applied: [ids]}; a guided one is not run and not counted applied: {applied, guided: [{id, playbook: absolute path}]} (the PM follows the playbook, the manager approves per project);
-    first failure -> that one restored by its apply, earlier ones stay applied, later ones not run: {applied, failed, error}, exit 1
+  plan: JSON array of {id, pending, lines} (+ declined: true when the record marks it declined; lines still computed): ID alone, --all = every pending one; a corpus ID where layout is off -> []
+  apply: every pending one up to ID (--all: all), version order, one at a time, each verified -> JSON {applied: [ids], skipped_declined?: [ids]} (the key only when something was skipped); a declined one is skipped unless it is the named ID (--all: every declined one is skipped); the named ID runs when declined and, once applied, drops its declined mark; a guided one is not run and not counted applied: {applied, guided: [{id, playbook: absolute path}]} (the PM follows the playbook, the manager approves per project);
+    first failure -> that one restored by its apply, earlier ones stay applied, later ones not run: {applied, skipped_declined?, failed, error}, exit 1
     success (exit 0, nothing due included) -> the record's owed lists of the host and --project are rewritten from the registry (checked and declined stay; an entry never checked stays absent); record lock held past its wait -> {applied, error}, exit 1, a rerun writes it
-  decline: ID, --project DIR (default: the current directory): adds ID to `declined` on its record entry (global, or projects[DIR] for a project or corpus ID) under the file's lock -> {declined: ID}; the session-start notice stops offering it, apply is unchanged. Exit 2: ID missing or unknown; 1: the record lock held past its wait
+  decline: ID, --project DIR (default: the current directory): adds ID to `declined` on its record entry (global, or projects[DIR] for a project or corpus ID) under the file's lock -> {declined: ID}; the session-start notice stops offering it, and apply skips it unless named (apply). Exit 2: ID missing or unknown; 1: the record lock held past its wait
 --project defaults to the current directory (not with --record). --scope global|project|corpus: only that scope's migrations are listed, planned by --all or applied; project = project and corpus. Exit 2: unknown id or a malformed registry entry.
 
 Reads: migrations/*.py, whatever each migration's pending/plan reads, docs/.agent/.project-docs (corpus gate)
@@ -110,16 +110,53 @@ def _put(holder, slot, found, scopes, key):
     return True
 
 
-def record(project, found, key=None):
+def _record_path():
+    return os.path.join(_paths.state_root(), "migrations.json")
+
+
+def _entry_slot(rec, scope, project):
+    """-> (holder, slot) of the record entry for a migration of `scope` in `project`: global, or projects[project] for SCOPE project and corpus."""
+    if scope == "global":
+        return rec, "global"
+    projects = rec.get("projects") if isinstance(rec.get("projects"), dict) else {}
+    rec["projects"] = projects
+    return projects, project
+
+
+def declined_for(rec, m, project):
+    """-> set of ids `declined` on m's record entry; no entry -> empty."""
+    holder, slot = _entry_slot(rec, m.SCOPE, project)
+    ent = holder.get(slot)
+    ids = ent.get("declined") if isinstance(ent, dict) else None
+    return set(ids) if isinstance(ids, list) else set()
+
+
+def _undeclined(holder, slot, ids):
+    """Drops ids from holder[slot].declined -> whether it changed."""
+    ent = holder.get(slot)
+    if not isinstance(ent, dict) or not isinstance(ent.get("declined"), list):
+        return False
+    kept = [x for x in ent["declined"] if x not in ids]
+    if len(kept) == len(ent["declined"]):
+        return False
+    holder[slot] = {**ent, "declined": kept}
+    return True
+
+
+def record(project, found, key=None, cleared=()):
     """Writes `found` (listing rows) to <state>/migrations.json under the file's lock, atomic: global = SCOPE global rows, projects[project] = SCOPE project and corpus rows (project not None).
-    key = the registry key (list --record); None = apply's refresh, see _put."""
-    path = os.path.join(_paths.state_root(), "migrations.json")
+    key = the registry key (list --record); None = apply's refresh, see _put. cleared = ids whose declined mark goes in the same write (apply's named ID, once applied)."""
+    path = _record_path()
     with _paths.locked(path):
         rec = _paths.read_json(path)
         wrote = _put(rec, "global", found, SCOPE_FAMILY["global"], key)
+        undeclined = _undeclined(rec, "global", cleared)
+        wrote = wrote or undeclined
         if project is not None:
             projects = rec.get("projects") if isinstance(rec.get("projects"), dict) else {}
-            if _put(projects, project, found, SCOPE_FAMILY["project"], key):
+            put = _put(projects, project, found, SCOPE_FAMILY["project"], key)
+            undeclined = _undeclined(projects, project, cleared)
+            if put or undeclined:
                 rec["projects"] = projects
                 wrote = True
         if wrote:
@@ -128,15 +165,10 @@ def record(project, found, key=None):
 
 def decline(project, mid, scope):
     """Adds mid to `declined` of its record entry (global; projects[project] for SCOPE project and corpus) under the lock. Other entry fields stay; an entry made here has no `checked`, so no notice until the next `list --record`."""
-    path = os.path.join(_paths.state_root(), "migrations.json")
+    path = _record_path()
     with _paths.locked(path):
         rec = _paths.read_json(path)
-        if scope == "global":
-            holder, slot = rec, "global"
-        else:
-            projects = rec.get("projects") if isinstance(rec.get("projects"), dict) else {}
-            rec["projects"] = projects
-            holder, slot = projects, project
+        holder, slot = _entry_slot(rec, scope, project)
         ent = holder.get(slot) if isinstance(holder.get(slot), dict) else {}
         ids = ent.get("declined") if isinstance(ent.get("declined"), list) else []
         holder[slot] = {**ent, "declined": ids if mid in ids else ids + [mid]}
@@ -189,16 +221,22 @@ def main(argv=None):
         print(json.dumps({"error": f"unknown migration {a.id!r}", "known": list(byid)}))
         return 2
     if a.cmd == "plan":
+        rec = _paths.read_json(_record_path())
         sel = pending(chosen, project) if a.all else [m for m in [byid[a.id]] if eligible(m, project)]
-        print(json.dumps([{"id": m.ID, "pending": bool(m.pending(root_of(m, project))), "lines": list(m.plan(root_of(m, project)))} for m in sel]))
+        print(json.dumps([{"id": m.ID, "pending": bool(m.pending(root_of(m, project))), "lines": list(m.plan(root_of(m, project))), **({"declined": True} if m.ID in declined_for(rec, m, project) else {})} for m in sel]))
         return 0
     # apply: due ones up to and including the target (--all: every one), in version order; each is probed when reached, so a step can open a later corpus one in the same run; a step whose probe still says pending afterwards failed
+    # declined ones are skipped unless named: naming one is the manager applying it after all, and its mark goes once it applied
     t = byid[a.id] if a.id else None
-    done, guided = [], []
+    rec = _paths.read_json(_record_path())
+    done, guided, skipped = [], [], []
     for m in chosen:
         if t is not None and (_vkey(m.VERSION), m.ID) > (_vkey(t.VERSION), t.ID):
             break
         if not due(m, project):
+            continue
+        if m.ID in declined_for(rec, m, project) and m.ID != a.id:
+            skipped.append(m.ID)
             continue
         r = root_of(m, project)
         if m.KIND == "guided":  # a playbook the PM runs with the manager's approval: nothing to execute or verify here
@@ -209,12 +247,12 @@ def main(argv=None):
             if m.pending(r):
                 raise RuntimeError("still pending after apply")
         except Exception as e:
-            print(json.dumps({"applied": done, **({"guided": guided} if guided else {}), "failed": m.ID, "error": f"{type(e).__name__}: {e}"}))
+            print(json.dumps({"applied": done, **({"guided": guided} if guided else {}), **({"skipped_declined": skipped} if skipped else {}), "failed": m.ID, "error": f"{type(e).__name__}: {e}"}))
             return 1
         done.append(m.ID)
-    out = {"applied": done, **({"guided": guided} if guided else {})}
+    out = {"applied": done, **({"guided": guided} if guided else {}), **({"skipped_declined": skipped} if skipped else {})}
     try:
-        record(project, listing(mods, project))  # the applied ones are no longer owed; checked and declined stay
+        record(project, listing(mods, project), cleared=[a.id] if a.id in done else [])  # the applied ones are no longer owed; checked and declined stay, except the named one just applied
     except TimeoutError as e:
         print(json.dumps({**out, "error": f"record locked: {e}"}))
         return 1

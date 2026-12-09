@@ -14,6 +14,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - Worker rule `Reading cost` -> `Context cost`: covers every tool, shell included (`rg -l`, `sed -n` ranges, no whole-file `cat`, logs to a file) and the worker's own text between calls. Basis: Opus workers read 17-29K through shell commands before their first edit, which the Read/Grep-only wording missed.
 
 ### Fixed
+- `migrate.py apply <ID>` and `apply --all` run no declined migration unless it is the named ID, so a later ID no longer runs an earlier declined one (a declined `0.1.22_req_citations` ran with `0.1.23_cost_usd_only` and closed 47 open requests). The apply JSON lists skipped ones as `skipped_declined`; `plan --all` marks them `declined: true`.
 - Prompt hint ("manager message key ..."): a new typed message whose text equals a mid-turn steer of an earlier turn named that old steer's (already recorded) key; a steer now matches only inside the payload's running turn, so the hint agrees with the Stop gate and `pending`.
 
 ## [0.1.22] - 2026-12-10
