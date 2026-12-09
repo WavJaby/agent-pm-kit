@@ -3,10 +3,18 @@ on:
   push:
     tags: ["v*"]
 permissions:
-  contents: write
+  contents: read
+concurrency:
+  group: release-${{ github.ref }}  # a re-pushed tag waits for the run before it: two runs never race on one Release
+  cancel-in-progress: false
 jobs:
+  ci:  # the tagged commit's own CI, in this run: `release` needs it, so a red or cancelled CI publishes nothing (ci.yml skips tag pushes, so it runs once)
+    uses: ./.github/workflows/ci.yml
   release:
+    needs: ci
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -14,8 +22,13 @@ jobs:
           python-version: "3.13"
       - name: CHANGELOG section as the release body  # plugins/agent-pm-kit/CHANGELOG.md; fails, creating nothing, when the section is missing or plugin.json names another version
         run: python -I tools/version_check.py --notes "$GITHUB_REF_NAME" > "$RUNNER_TEMP/notes.md"
-      - name: Create the GitHub Release
+      - name: Create or update the GitHub Release  # the one release path: an existing Release (re-run, re-pushed tag) gets title + notes rewritten, never a `tag_name already exists` failure
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md"
+        run: |
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release edit "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md"
+          else
+            gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md"
+          fi
