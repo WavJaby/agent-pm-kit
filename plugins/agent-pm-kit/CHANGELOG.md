@@ -4,7 +4,11 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 
 ## [Unreleased]
 
+### Action needed
+- Apply the owed migration `0.1.23_cost_usd_only` when the session-start notice lists it (`migrate.py apply 0.1.23_cost_usd_only`). Until it runs, `route.py rank` fails to load the routing download (unknown cost keys).
+
 ### Changed
+- Routing cost is $ per task, converted to %5h on each budget's plan: the download keeps `cost.table` `model`, `effort`, `cost_p50_usd` (`cost.anchor` and per-row `pct5h` dropped); `rank` shows `$/task` and `%5h` (`unfitted` named) per chain, C_REF per plan from own done tasks. With no done task the cost terms stay off and equal-P budgets order by price.
 - Worker rule `Reading cost` -> `Context cost`: covers every tool, shell included (`rg -l`, `sed -n` ranges, no whole-file `cat`, logs to a file) and the worker's own text between calls. Basis: Opus workers read 17-29K through shell commands before their first edit, which the Read/Grep-only wording missed.
 
 ## [0.1.22] - 2026-12-10

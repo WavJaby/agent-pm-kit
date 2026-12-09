@@ -951,6 +951,12 @@ class AccountOrder(unittest.TestCase):
         self.assertEqual((r["chains"][r["pick"]]["chain"][0]["budget"], r["tie"]), ("burn", False))
         self.assertEqual(set(r["gated"].values()), {"@stop Stop", "@hold Hold5h"})
 
+    def test_no_reference_equal_p_cheaper_price_first(self):
+        # no done task -> no C_REF: cost off, both budgets share the cell's P -> equal means; the cheaper scarcity price leads whatever the input order
+        cs = [rl.candidate({"model": "opus", "effort": "high", "harness": "claude-code", "budget": b}) for b in ("dear", "cheap")]
+        r = rm.rank("bounded", cs, [obs("o", "bounded", self.CELL, 1)], NO_BENCH, prices={"dear": 0.9, "cheap": 0.2}, draws=200)
+        self.assertEqual([e["chain"][0]["budget"] for e in r["chains"]], ["cheap", "dear"])
+
     def test_equal_price_furthest_behind_first(self):
         # two Sprint accounts at the band top 0.7 (Sprint by ahead, no rate): budget_order puts ahead -25 before -12; equal scores keep that order (choose)
         bs = [bud("a", "Sprint", ahead=-12.0, price=0.7), bud("b", "Sprint", ahead=-25.0, price=0.7), bud("n", "Normal", ahead=0.0, price=None),

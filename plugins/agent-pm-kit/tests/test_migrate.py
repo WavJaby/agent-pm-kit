@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 """tools/migrate.py on a temp plugin copy with fixture migrations; temp HOME and projects only."""
-import json, locale, os, shutil, subprocess, sys, tempfile, unittest
+import importlib.util, json, locale, os, shutil, subprocess, sys, tempfile, unittest
+from unittest import mock
 
 TOOL = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools", "migrate.py")
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(TOOL)), "skills", "delegation-orchestrator", "scripts"))
@@ -2076,6 +2077,80 @@ class OptinRow(unittest.TestCase):
         (row,) = self.rows()
         self.assertEqual(row["t"], "optin")
         self.assertTrue(before <= row["ts"] <= after, row)
+
+
+class CostUsdOnly(unittest.TestCase):
+    """migrations/0.1.23_cost_usd_only.py on a temp root (never the live ~/.agent-pm-kit): pending, plan, apply, rerun, unparseable, restore on a failed verify."""
+    PATH = os.path.join(os.path.dirname(os.path.dirname(TOOL)), "migrations", "0.1.23_cost_usd_only.py")
+    OLD = {"v": 1, "sources": [{"name": "fixture"}], "rows": [{"model": "claude-opus-5-5"}],
+           "cost": {"basis": "old", "anchor": {"model": "claude-opus-5-5", "pct5h": 1.0},
+                    "table": [{"model": "claude-opus-5-5", "effort": "high", "cost_p50_usd": 0.5, "pct5h": 2.2}, {"model": "claude-haiku-5-5", "effort": "low", "cost_p50_usd": 0.05}]}}
+
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location("cost_usd_only_0_1_23", self.PATH)
+        self.m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.m)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = tmp.name
+        self.path = self.m._path(self.root)
+        os.makedirs(os.path.dirname(self.path))
+
+    def write(self, raw):
+        with open(self.path, "wb") as f:
+            f.write(raw)
+
+    def read(self):
+        with open(self.path, "rb") as f:
+            return f.read()
+
+    def write_old(self):
+        self.write(json.dumps(self.OLD, indent=2).encode("utf-8"))
+
+    def test_pending_only_for_old_keys(self):
+        self.assertFalse(self.m.pending(self.root))  # absent
+        self.write(b"{not json")
+        self.assertFalse(self.m.pending(self.root))  # unparseable: not pending, never rewritten
+        self.write_old()
+        self.assertTrue(self.m.pending(self.root))
+        self.m.apply(self.root)
+        self.assertFalse(self.m.pending(self.root))
+
+    def test_plan_names_each_change(self):
+        self.write_old()
+        self.assertEqual(self.m.plan(self.root), [f"backup -> {self.path}.pre-0.1.23", "cost.anchor: dropped", "cost.table: pct5h dropped on 1 row(s)", "cost.basis: $-only text"])
+        self.m.apply(self.root)
+        self.assertEqual(self.m.plan(self.root), [])
+
+    def test_apply_drops_anchor_and_pct5h_keeps_the_rest(self):
+        self.write_old()
+        raw = self.read()
+        self.m.apply(self.root)
+        doc = json.loads(self.read())
+        self.assertEqual(doc["cost"], {"basis": self.m.BASIS, "table": [{"model": "claude-opus-5-5", "effort": "high", "cost_p50_usd": 0.5}, {"model": "claude-haiku-5-5", "effort": "low", "cost_p50_usd": 0.05}]})
+        self.assertEqual({k: v for k, v in doc.items() if k != "cost"}, {k: v for k, v in self.OLD.items() if k != "cost"})
+        with open(self.path + ".pre-0.1.23", "rb") as f:
+            self.assertEqual(f.read(), raw)  # the undo copy is the original bytes
+
+    def test_rerun_is_a_noop(self):
+        self.write_old()
+        self.m.apply(self.root)
+        once = self.read()
+        self.m.apply(self.root)
+        self.assertEqual(self.read(), once)
+
+    def test_unparseable_file_is_left_alone(self):
+        self.write(b"{not json")
+        self.m.apply(self.root)
+        self.assertEqual(self.read(), b"{not json")
+        self.assertFalse(os.path.exists(self.path + ".pre-0.1.23"))
+
+    def test_failed_verify_restores_the_original_bytes(self):
+        self.write_old()
+        raw = self.read()
+        with mock.patch.object(self.m, "_verify", return_value=["forced"]), self.assertRaises(RuntimeError):
+            self.m.apply(self.root)
+        self.assertEqual(self.read(), raw)
 
 
 def run_classes_in_parallel(jobs):
