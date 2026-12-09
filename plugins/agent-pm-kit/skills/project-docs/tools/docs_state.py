@@ -12,7 +12,7 @@ The ledger (docs/.agent/.ledger.jsonl, append-only JSONL, tracked by the docs/.a
 implemented an item. A doc holds content only. Rows: `msg` {t, key, session, ts, reqs: [req ids] | null} (a key's links = the union of its rows' `reqs`; a later row adds links); `req` {t, id: "req:<n>", ts, session, msg, text, at?, record? (only when `at` is a request)};
 `commit` {t, node, sha, ts, session}; `state` {t, node, value: str | null, ts, session} (latest per node wins); `away` {t, node, date, text: str | null, ts, session} (null clears the node's markers);
 `close` {t, node: "req:<n>", reason, ts, session}; hooks/dispatch-log.mjs adds `dispatch` (with `worktrees` [{path}] when the call created one) and `report` {t, id, status, reason?}; `rec close` adds `report` status `closed`; `resolve` {t, id: dispatch id, reason, ts, session} (`rec resolve`) clears that dispatch's anomaly line in `show`.
-A report whose status is in ENDED (`cancelled`: T3 task_cancel, `killed`: native TaskStop, `closed`: `rec close`) ends the dispatch without a hand-back: not running, never in review, no missing-commit anomaly. Node ids in rows are graph ids (`.agent/plan/x.md#S1`); the input accepts any form `docs_graph.py around` accepts.
+A report whose status is in ENDED (`cancelled`: T3 task_cancel, `killed`: native TaskStop, `closed`: `rec close`) ends the dispatch without a hand-back: not running, never in review, no missing-commit anomaly. Node ids in rows are graph ids (`.agent/plan/x.md#S1`); the input accepts any form `docs_graph.py around` accepts. Every `rec` row's `session` = the writer's full session id (`CLAUDE_CODE_SESSION_ID`); unset: the message keys' 8-char prefix and one `seat: unknown` line on stderr.
 
 The opt-in fact is the marker docs/.agent/.project-docs alone: `rec` refuses without it, and its mtime (`_project.opted_in_at`) is the point from which the Stop gate checks manager messages and `ledger_anomalies` judges dispatches. An `adopt` row in an old ledger is ignored.
 
@@ -101,7 +101,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from _project import (ARCHIVE, EXTERNAL_ROOTS, INCREMENTAL, LAYOUT_LINE, LEDGER, MSG_KEY, OPT_IN, PRIVATE, REQ_ID, clear_migration, code_root, dispatch_nodes, git, init_private_repo, is_archived,
-                      drain_mode, layout_on, ledger_lock, migration_mode, opted_in_at, state_on, misplaced_private, read_doc, read_ledger, state_problem, write_doc)
+                      drain_mode, layout_on, ledger_lock, migration_mode, opted_in_at, state_on, misplaced_private, read_doc, read_ledger, state_problem, write_doc, own_session, SEAT_UNKNOWN)
 from docs_graph import (ITEM_MARK_TYPES, UNKNOWN_REQUEST, DRAIN_DAYS, Graph, _sections, build, close_by_landing, drain_next, git_state, landed_at, lookup,
                         short)
 from docs_links import DOCS, ROOT, Symbols
@@ -409,8 +409,9 @@ def record(payload: object, now: datetime | None = None) -> list[str]:
     plan = _validate(payload, g, code, read_ledger(ledger))
     ts = _now_iso(now)
     today = now.astimezone().date().isoformat()
+    own = own_session()  # the writer's full session id: every row carries it
     prefixes = {k.partition(".")[0] for k in plan["msgs"]}
-    session = prefixes.pop() if len(prefixes) == 1 else None  # rows know only the 8-char prefix of the PM's session id: the message keys carry it
+    session = own or (prefixes.pop() if len(prefixes) == 1 else None)  # no env: the 8-char prefix the message keys carry
 
     with ledger_lock(DOCS):
         rows = read_ledger(ledger)
@@ -435,7 +436,7 @@ def record(payload: object, now: datetime | None = None) -> list[str]:
                 next_id += 1
                 created.add((key, rid))
                 on_request = req["at"] is not None and g.nodes[req["at"]]["type"] == "request"
-                new_rows.append({"t": "req", "id": rid, "ts": ts, "session": key.partition(".")[0], "msg": key, "text": req["text"],
+                new_rows.append({"t": "req", "id": rid, "ts": ts, "session": own or key.partition(".")[0], "msg": key, "text": req["text"],
                                  **({"at": req["at"]} if req["at"] is not None else {}), **({"record": req["record"]} if on_request else {})})
                 where = short(g, req["at"]) if req["at"] else None
                 if on_request:
@@ -452,7 +453,7 @@ def record(payload: object, now: datetime | None = None) -> list[str]:
             ids = list(dict.fromkeys(ids))
             add = [i for i in ids if i not in have]
             if key in plan["msgs"] or add:
-                new_rows.append({"t": "msg", "key": key, "session": key.partition(".")[0], "ts": ts, "reqs": add or None})
+                new_rows.append({"t": "msg", "key": key, "session": own or key.partition(".")[0], "ts": ts, "reqs": add or None})
             if not ids:
                 out.append(f"= {key} null")
             elif not add:
@@ -1019,6 +1020,8 @@ def main() -> int:
         except ValueError as e:
             raise RecError(f"stdin is not JSON: {e}")
         print("\n".join(record(payload) + finish_migration()))
+        if own_session() is None:
+            print(SEAT_UNKNOWN, file=sys.stderr)  # one line: the rows above keep the legacy 8-char stamp
         return 0
     except RecError as e:
         print(f"refused: {e}", file=sys.stderr)

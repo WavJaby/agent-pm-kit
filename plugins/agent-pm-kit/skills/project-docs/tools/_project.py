@@ -1105,6 +1105,43 @@ UNKNOWN_MARK = re.compile(r"!\s+UNKNOWN\b")  # `! UNKNOWN <date> -- <why>`: the 
 REQ_ID = re.compile(r"(?<![A-Za-z0-9_])req:(\d+)(?![A-Za-z0-9_])")  # searched per line; group 1 = n. Callers blank fenced blocks (`prose(text, spans=False)`), where `req:41` is an example; an inline code span counts (docs write ids in backticks)
 MSG_KEY = re.compile(r"[0-9A-Za-z-]{8}\.[0-9a-f]{8}")  # fullmatch; = sticky.mjs MESSAGE_KEY (tests/test_parity.py)
 
+# Seat: a PM's identity = its T3 thread unless that is a delegated child's, else its Claude session id. Rows store the full session id; seat() derives the seat on read. lib/seat.mjs is the twin (tests/test_parity.py holds both to one fixture).
+SESSION_ENV = "CLAUDE_CODE_SESSION_ID"  # set by Claude Code in the Bash tool environment
+SEAT_UNKNOWN = f"seat: unknown (no {SESSION_ENV})"  # `rec` prints it on stderr when the env is unset: its rows then keep the message keys' 8-char prefix
+SESSION_ID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")  # fullmatch; an 8-char key prefix is no session id: a legacy row has no seat
+T3_DELEGATED = "thread:delegated-task:"  # = quota_lib.T3_DELEGATED_PREFIX: a delegated child's T3 thread is no seat
+
+
+def own_session() -> str | None:
+    """The writer's full session id; None when unset (the caller keeps the legacy 8-char stamp)."""
+    return os.environ.get(SESSION_ENV) or None
+
+
+def seat(session: str | None, log: str | None = None) -> str | None:
+    """-> the seat of `session`: the T3 thread of its first session-acct row that carries one, unless that is a delegated child's; else the session id. None for a legacy or absent id. `log`: session-acct.jsonl, default under the state root."""
+    if not session or not SESSION_ID.fullmatch(session):
+        return None
+    rows = _acct_rows(log or os.path.join(_paths.state_root(), "session-acct.jsonl"))
+    thread = next((r["thread"] for r in rows if r.get("session_id") == session and isinstance(r.get("thread"), str) and r["thread"]), "")
+    return thread if thread and not thread.startswith(T3_DELEGATED) else session
+
+
+def _acct_rows(path: str) -> list[dict]:
+    """session-acct rows in file order; absent file -> none, a torn or non-object line is skipped (the hook appends whole rows)."""
+    try:
+        text = Path(path).read_text(encoding="utf-8", errors="replace")
+    except FileNotFoundError:
+        return []
+    rows = []
+    for line in text.split("\n"):
+        try:
+            row = json.loads(line) if line.strip() else None
+        except ValueError:
+            continue
+        if isinstance(row, dict):
+            rows.append(row)
+    return rows
+
 
 LEDGER_LOCK = f"{LEDGER.rpartition('/')[0]}/.ledger.lock"  # docs-relative, next to the ledger; lib/paths.mjs DOCS_TABLE.LEDGER_LOCK is the same name
 LEDGER_LOCK_WAIT_S = 30  # a holder keeps the lock for one ledger append + a few file replaces (milliseconds); 30 s is slow-disk headroom, not a tuned value

@@ -36,7 +36,7 @@ import time
 from datetime import date
 from pathlib import Path
 
-from _project import NOTES, ONE_LINE_MAX_WORDS, PRIVATE, brief_nodes, dispatch_nodes, private_refs
+from _project import NOTES, ONE_LINE_MAX_WORDS, PRIVATE, SEAT_UNKNOWN, SESSION_ENV, brief_nodes, dispatch_nodes, private_refs
 
 TOOLS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TOOLS.parents[1] / "delegation-orchestrator" / "scripts"))
@@ -2062,6 +2062,31 @@ def runner_leg(root: Path, gs: dict) -> None:
           and ds.derive(dg.Graph(), {**fb, "runner": {"name": "wsl:D", "fallback": None}}, [])[0]["git"] == [], str(lines))
 
 
+def seat_leg(tmp: Path) -> None:
+    """Seat gate: `docs_state.py rec` stamps every row's `session` with the full id of CLAUDE_CODE_SESSION_ID, whichever message key it records; unset -> rows keep the 8-char prefix of their key and one `seat: unknown` line goes to stderr."""
+    print("\nseat: rec stamps the writer's full session id; unset -> legacy stamp + one `seat: unknown` line")
+    root = tmp / "seat-proj"
+    (root / "docs" / PRIVATE).mkdir(parents=True)
+    new_project(root)
+    (root / "docs" / PRIVATE / ".project-docs").write_text("", encoding="utf-8")
+    ledger = root / "docs" / PRIVATE / ".ledger.jsonl"
+    full = "0e69b4ff-1111-4222-8333-444455556666"
+    unset = {k: v for k, v in os.environ.items() if k != SESSION_ENV}
+
+    def rec(env: dict, payload: object) -> subprocess.CompletedProcess:
+        return bounded(["uv", "run", str(TOOLS / "docs_state.py"), "rec"], root, json.dumps(payload), env=env)
+
+    p = rec({**unset, SESSION_ENV: full}, {"msgs": {"a1b2c3d4.00000001": [{"text": "first"}]}})
+    check("seat: rec with the env -> exit 0, no seat line", p.returncode == 0 and SEAT_UNKNOWN not in p.stderr, p.stderr)
+    p = rec(unset, {"msgs": {"b1b2c3d4.00000002": None}})
+    check("seat: rec without the env -> exit 0, one seat line", p.returncode == 0 and p.stderr.count(SEAT_UNKNOWN) == 1, p.stderr)
+    p = rec({**unset, SESSION_ENV: full}, {"msgs": {"e5e5e5e5.00000005": None}})
+    check("seat: a key of another session id is stamped with the writer's id", p.returncode == 0, p.stderr)
+    got = [(r["t"], r["session"], r.get("key")) for r in [json.loads(ln) for ln in ledger.read_text(encoding="utf-8").splitlines()]]
+    check("seat: rows carry the env's full id; without it the key's 8-char prefix; msg keys keep 8 chars",
+          got == [("req", full, None), ("msg", full, "a1b2c3d4.00000001"), ("msg", "b1b2c3d4", "b1b2c3d4.00000002"), ("msg", full, "e5e5e5e5.00000005")], str(got))
+
+
 def docs_request_leg(tmp: Path) -> None:
     """G3h gate: `docs_state.py rec` and the request nodes of `docs_graph.build` in a temp code repo -- the Q8 example, refusals leave every file byte-identical, the lock, atomic write order, closure by citation / landing, implementer anomaly."""
     print("\nrec: requests, item state, commits, ledger lock, request nodes")
@@ -3702,7 +3727,7 @@ def legacy_marker_leg(tmp: Path) -> None:
 
 
 LEGS = ("time_bounds", "code_root", "plain_worktree", "worktree_gate", "grammar", "index_rename", "same_stem", "citation_keys", "note_store", "docs_move", "docs_archive", "docs_drift_external", "docs_index_code_root", "docs_drift_links", "docs_drift_archive", "docs_layout",
-        "migration_tools", "docs_drift_orphan", "docs_landed", "migration_fixes", "docs_links", "docs_graph", "docs_candidates", "docs_state", "git_state", "docs_request",
+        "migration_tools", "docs_drift_orphan", "docs_landed", "migration_fixes", "docs_links", "docs_graph", "docs_candidates", "docs_state", "git_state", "docs_request", "seat",
         "docs_show", "derived_landing", "docs_drift_leak", "docs_drift_index_unknown", "repo_root", "shared_corpus", "docs_readme", "docs_data", "generated_stale",
         "incremental_migration", "legacy_marker", "drain", "module_mirror", "routing_audit", "routing_landing", "docs_resolve", "own_docs", "migration", "ignore", "init", "coprocess")
 # Legs build their own `tmp / <name>` dirs and need nothing from the main project (`root`): each runs as a `--leg <name>` child beside the main sequence.
@@ -4073,4 +4098,5 @@ def main() -> int:
 
 if __name__ == "__main__":
     os.environ.setdefault("GIT_TERMINAL_PROMPT", "0")
+    os.environ.pop(SESSION_ENV, None)  # the legs pin the legacy stamp; seat_leg sets the env for its own calls
     sys.exit(main())

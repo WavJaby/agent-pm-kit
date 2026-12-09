@@ -200,6 +200,32 @@ class Parity(unittest.TestCase):
         self.assertEqual(node, [(m.group(1) if (m := _project.MIGRATION_LINE.match(s)) else None) for s in samples])
         self.assertEqual(node, ["incremental", "incremental", "Incremental", None, None, None, None, None, None])
 
+    def test_seat_equal(self):
+        # the seat (_project.seat, lib/seat.mjs) on one session-acct fixture: a resumed session = its thread; outside T3, in a delegated child's thread or with no row = its own id; a legacy or absent id = no seat
+        PLAIN, PM, RESUMED = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222", "33333333-3333-4333-8333-333333333333"
+        CHILD, BLANK_FIRST, NO_ROWS = "44444444-4444-4444-8444-444444444444", "55555555-5555-4555-8555-555555555555", "66666666-6666-4666-8666-666666666666"
+        THREAD, CHILD_THREAD = "t3-thread-pm", "thread:delegated-task:command%3Amcp%3Aaaaaaaa%3Adelegate-task%3Abbbbbbbb"
+        rows = [{"t": 1, "session_id": PLAIN, "acct": "a", "cfg": "c", "source": "startup", "thread": ""},
+                {"t": 2, "session_id": PM, "acct": "a", "cfg": "c", "source": "startup", "thread": THREAD},
+                {"t": 3, "session_id": RESUMED, "acct": "a", "cfg": "c", "source": "resume", "thread": THREAD},
+                {"t": 4, "session_id": CHILD, "acct": "a", "cfg": "c", "source": "startup", "thread": CHILD_THREAD},
+                {"t": 5, "session_id": BLANK_FIRST, "acct": "a", "cfg": "c", "source": "startup", "thread": ""},
+                {"t": 6, "session_id": BLANK_FIRST, "acct": "a", "cfg": "c", "source": "compact", "thread": THREAD}]
+        sessions = [PLAIN, PM, RESUMED, CHILD, BLANK_FIRST, NO_ROWS, "a1b2c3d4", None]
+        want = [PLAIN, THREAD, THREAD, CHILD, THREAD, NO_ROWS, None, None, PLAIN]  # last: a session against a missing file
+        with tempfile.TemporaryDirectory() as d:
+            log, absent = os.path.join(d, "session-acct.jsonl"), os.path.join(d, "absent.jsonl")
+            with open(log, "w", encoding="utf-8") as f:
+                f.write("".join(json.dumps(r) + "\n" for r in rows) + "not json\n")
+            url = "file:///" + os.path.join(ROOT, "lib", "seat.mjs").replace("\\", "/").lstrip("/")
+            node = run([shutil.which("node"), "--input-type=module", "-e",
+                        f"import {{ seat }} from {json.dumps(url)}; const ss = {json.dumps(sessions)}; console.log(JSON.stringify([...ss.map((s) => seat(s, {json.dumps(log)})), seat({json.dumps(PLAIN)}, {json.dumps(absent)})]))"], d)
+            sys.path.insert(0, os.path.join(ROOT, "skills", "project-docs", "tools"))
+            import _project
+            got = [_project.seat(s, log) for s in sessions] + [_project.seat(PLAIN, absent)]
+        self.assertEqual(got, want)
+        self.assertEqual(node, want)
+
     def test_layer_gates_equal(self):
         # dispatch-only I1: hooks (lib/paths.mjs stateOn, layoutOn, LAYOUT_LINE) and tools (_project.state_on, layout_on, LAYOUT_LINE) read one marker + one key.
         # Rows (marker text or None = no marker, [state_on, layout_on]); a bare docs/.agent is off for both; own_roots implies [""] only where layout is off.
