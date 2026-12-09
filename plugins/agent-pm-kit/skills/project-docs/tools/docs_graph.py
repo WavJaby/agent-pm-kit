@@ -18,7 +18,7 @@ Edges (from -> to):
   mention   doc -> doc            backticked `dir/x.md` resolving as a path (no basename search)
   cites     doc -> code           `docs_links` citation, with its state OK/CHANGED/GONE/MOVED/UNRESOLVED/LINE
   cites     section|doc -> data   a `docs_data.py` marker or a link to .csv/.jsonl; state OK / STALE (data changed after the doc) / GONE
-  cites     doc -> request       a `req:<n>` token in prose or an inline code span (fenced blocks and archive docs excluded); an id the ledger lacks is a finding
+  cites     doc -> request       a `req:<n>` token in prose or an inline code span (fenced blocks and archive docs excluded); bare ids add reference edges, only `(req:<n>)` closes an open request
   decides   request -> request    a decision recorded `at` another request (ledger `req` row with `at` + `record`)
   relation  doc -> doc            frontmatter `relations:` entry {type, to}; also `superseded_by`, `derived_from` when they name a doc
   parent    child -> parent       location: `<dir>/README.md` parents the docs of its dir and the READMEs of its sub-dirs (nearest
@@ -42,7 +42,7 @@ Item marks (`_ledger_marks`), ledger rows only, never parsed from docs: the late
   `item_state_at` (its row ts); `away` rows -> attr `away` [{date, text}] (a row with text null clears the node's list). Any item kind: section, request, doc (away only).
 
 Request nodes (`req:<n>`): attrs `text`, `msgs` (every message key linked to it, the one that opened it first: `around` prints a `msg <key>` line each), `at` (node it concerns), `state` open | closed, `closed_by`
-  (first citing doc; `record`: a decision on another request, `at: req:<m>` + `record` attr, edge `decides` -> req:<m>; `close`: a ledger `close` row, `reason` attr;
+  (first record citation; `record`: a decision on another request, `at: req:<m>` + `record` attr, edge `decides` -> req:<m> without closing req:<m>; `close`: a ledger `close` row, `reason` attr;
   or the landed sha via `close_by_landing`, held while a dispatch of the request runs or is in review).
 
   A section's `title` = its heading text (id included).
@@ -97,6 +97,7 @@ from _project import (
     RELATION_RESERVED as RESERVED,
     RELATION_TYPE,
     REQ_ID,
+    REQ_RECORD,
     SECTION_ID_BODY,
     SECTION_ID_END,
     doc_kind,
@@ -265,7 +266,7 @@ def build(states: bool = True, code_flag: str | None = None) -> Graph:
             g.node(f"{doc}#{sid}", "section", doc=doc, line=first, end=last, title=lines[first - 1].lstrip("# ").strip())
             g.edge(f"{doc}#{sid}", doc, "parent", source="section")
 
-    for row in read_ledger(DOCS / LEDGER):  # manager requests: ledger `req` rows are their only home; open until a doc cites them or their commit lands (`close_by_landing`)
+    for row in read_ledger(DOCS / LEDGER):  # manager requests: ledger `req` rows are their only home; open until a doc records `(req:<n>)` or their commit lands (`close_by_landing`)
         if row.get("t") == "req" and isinstance(row.get("id"), str) and row["id"] not in g.nodes:
             at = row.get("at")
             at_node = (lookup(g, at) or at) if at else None
@@ -289,13 +290,14 @@ def build(states: bool = True, code_flag: str | None = None) -> Graph:
         cited = prose(text.replace("\r\n", "\n"), spans=False).split("\n")  # ids are written in backticks: only fences are examples
         for no, line in enumerate(body.split("\n"), 1):
             if not is_archived(doc):  # history: its citations neither close nor dangle (drift exempts archives the same way)
+                record_ids = set(REQ_RECORD.findall(cited[no - 1]))
                 for n in dict.fromkeys(REQ_ID.findall(cited[no - 1])):
                     rid = f"req:{n}"
                     if rid not in g.nodes:
                         g.findings.append(f"{doc}:{no}: cites `{rid}`: {UNKNOWN_REQUEST}")
                         continue
                     g.edge(doc, rid, "cites", line=no)
-                    if g.nodes[rid]["state"] == "open":
+                    if n in record_ids and g.nodes[rid]["state"] == "open":
                         g.node(rid, "request", state="closed", closed_by=doc)
             for m in DOC_LINK.finditer(line):
                 target = resolve_doc(doc, m.group(1), known)

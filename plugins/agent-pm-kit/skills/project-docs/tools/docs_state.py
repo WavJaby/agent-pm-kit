@@ -38,8 +38,8 @@ rec: ONE call per turn, before the reply text, JSON on stdin, every key optional
     `ref`: the key's `msg` row names that request, open or closed (it never reopens one); an unknown one is refused.
     `also`: earlier keys that belong to the item's request too (the question a confirmation answers), each recorded already or in this call's `msgs`; the one way to link a recorded key: it gets a further `msg` row.
       {"msgs": {"a1b2c3d4.0000000b": [{"text": "fix the parser follow-ups", "also": ["a1b2c3d4.0000000a"]}, {"ref": "req:12"}]}}
-    `at` (an id'd section) + `record`: appends `- <date> [user] <record> (req:<n>)` as the last line of that section, which closes the request in the same call (a doc citing `req:<n>` is what closes it).
-    `at: "req:<m>"` + `record`: the decision is stored on the new `req` row (`at`, `record`), closed at once, no doc written; `docs_graph.py around req:<m>` lists it (edge `decides`).
+    `at` (an id'd section) + `record`: appends `- <date> [user] <record> (req:<n>)` as the last line of that section, which closes the new request in the same call. Only `(req:<n>)` records a decision; a bare `req:<n>` adds a reference edge but stays open.
+    `at: "req:<m>"` + `record`: the decision is stored on the new `req` row (`at`, `record`), closing that new request; `req:<m>` stays open until its own record or landed commit. `docs_graph.py around req:<m>` lists the `decides` edge.
     A `msgs` key recorded before is refused (checked under the lock).
   state: the item's state, a `state` row (STATE_VALUES grammar: queued, held <blocker>, ask <question>, manager <action>, dropped <date> <why>); null = none (landed, or no longer tracked).
     A value equal to the current one writes nothing.
@@ -47,7 +47,7 @@ rec: ONE call per turn, before the reply text, JSON on stdin, every key optional
   commits: the sha resolves in the code root and is stored full; the latest row per node wins. `commit_pairs(rows)` -> {node: sha} feeds `docs_graph.git_state`. A commit judged landed (`> ... landed`) also closes its item's open implementer routing attempts as done (landing_routes); a review hand-back closes none.
   close: ends a running dispatch no completion or cancel will end (a worker lost: thread stopped, session gone): a `report` row status `closed` with the reason. Key = the id `show` prints
     on its `running` line, a unique suffix of a dispatch id (several: refused, candidates named), or the item (every running dispatch of it). A cancel through T3 task_cancel or TaskStop needs no close: the hook or the notification records it.
-    `req:<n>`: closes an open request with the outcome (answered research, dropped work: no doc, no landing): a `close` row, and every running dispatch of it ends as above;
+    `req:<n>`: closes an open request with the outcome (answered research, dropped work: no doc, no landing): a `close` row, and every running dispatch of it ends as above. Reasons containing `landed`, `merged`, `released` or `done` need a landed commit row for that request or a live doc reference edge;
     an unknown or already closed request is refused. Landing closes a request only when none of its dispatches is running.
   resolve: clears one dispatch's anomaly line in `show` (`ledger_anomalies` no longer judges it): key = dispatch id or unique suffix (several: refused), reason one line.
     Clears nothing else: a `commit` row clears a missing commit as before, the other anomalies name their own fix. Resolving an already resolved dispatch writes nothing.
@@ -69,7 +69,7 @@ show [--filter GROUP]... [--plan DOC] [--max-chars N] [--json] [--clean [--messa
   running       dispatch rows with no report row yet (a cancel or `rec close` is one): `<item> <role> <id> <task> [model]`
   routing       one line: this project's open routing attempts (<state>/routing/log.jsonl dispatch rows of the cwd's project root with no outcome; route_log.open_attempts): the count, the 3 oldest task names and `route.py audit`. Not with `--plan`.
   review        an item or request whose recorded commit is on an unmerged branch (merge owed): `<node> <sha7> <branches>`
-  request       open manager requests with no item state (a request in review is listed there only): `req:<n> open [@<node>] "<text>"`
+  request       open manager requests with no item state (a request in review is listed there only): bare `req:<n>` references add graph edges; only a live doc's `(req:<n>)` record citation closes it
   held / ask / manager   items (sections, open requests) in state `held|ask|manager <text>` (`held` with a recorded unmerged commit also names it)
   away          away markers: `<node> <date> <what -- why -- evidence>`
   next          queued items: sections of live plans (kind plan, status live), plan order = `relations: {type: after}`, then of live reports, R<n> ascending; document order
@@ -351,6 +351,15 @@ def _validate(payload: object, g: Graph, code: Path, rows: list[dict]) -> dict:
             if g.nodes[node]["state"] != "open":
                 errors.append(f"close {key!r}: already closed (by {g.nodes[node].get('closed_by')})")
                 continue
+            if re.search(r"\b(landed|merged|released|done)\b", reason, re.IGNORECASE):
+                commits = {**commit_pairs(rows), **plan["commits"]}
+                gs = git_state(code, commits)
+                landed = gs["nodes"].get(node, {}).get("state") == "landed"
+                referenced = any(e.get("to") == node and e.get("type") == "cites" and g.nodes.get(e.get("from"), {}).get("type") == "doc"
+                                 and not is_archived(e.get("from", "")) and g.nodes[e["from"]].get("status") != "superseded" for e in g.edges)
+                if not landed and not referenced:
+                    errors.append(f"close {key!r}: a landed/done outcome needs a landed request commit or a live doc reference")
+                    continue
             plan["requests"][node] = reason.strip()  # closes the request itself, running dispatches or not
         if key in running:
             ids = [key]
