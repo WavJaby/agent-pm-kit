@@ -2,10 +2,13 @@
 
 Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a Changelog. `Action needed` lists what a user must do after updating; the session-start notice relays those items to the PM.
 
-## [Unreleased]
+## [0.1.23] - 2026-12-10
 
 ### Action needed
 - Apply the owed migration `0.1.23_cost_usd_only` when the session-start notice lists it (`migrate.py apply 0.1.23_cost_usd_only`). Until it runs, `route.py rank` fails to load the routing download (unknown cost keys).
+
+### Added
+- `quota_fit.py --write-fits` writes the per-plan %/$ fits to `~/.agent-pm-kit/routing/fits.json`; the `sample` job refreshes it every `fit.refresh_h` hours, so routing prices each budget on its own plan (Codex included) without a manual fit.
 
 ### Changed
 - `docs_state.py show --clean --session <id>`: the compaction check judges only that PM session's open routing attempts whose worker has ended (a ledger report row, any status; a running worker does not block) and its commit-less implementer hand-backs; older and other sessions' rows stay visible in plain `show` but no longer block. Without `--session` both checks are skipped and the output says so (the SessionStart injection and the compaction rule name the id).
