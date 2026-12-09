@@ -1,6 +1,18 @@
 # agent-pm-kit
 
-**Manage your AI agents like a boss.** agent-pm-kit is a Claude Code plugin that turns one session into a project manager (PM): it plans the work, splits it into briefs, hands each one to the right worker agent across Claude, Codex and Antigravity, reviews what comes back and lands it, while it keeps your quota and context in check.
+**Your AI office: you decide, the PM plans, workers ship.** agent-pm-kit is a Claude Code plugin that turns one session into a project manager (PM): it plans the work, splits it into briefs, hands each one to the right worker agent across Claude, Codex and Antigravity, reviews what comes back and lands it, while it keeps your quota and context in check.
+
+```mermaid
+flowchart TD
+  M(["You · manager<br/>decide"]) -->|requests| PM["PM session<br/>plans · routes · reviews · lands"]
+  PM -->|brief + doc-graph node ids| A["Claude · account A<br/>implementer"]
+  PM -->|brief + node ids| B["Claude · account B<br/>reviewer"]
+  PM -->|brief + node ids| C["Codex<br/>researcher"]
+  PM -->|brief + node ids| D["Antigravity<br/>tester"]
+  A & B & C & D -->|report| PM
+```
+
+A brief names its work item and context as node ids of the project's doc graph (`Nodes: plan/x.md#S3 src/a.py#parse`); the worker expands them with one `docs_graph.py around` call and reads only those sections, instead of the brief repeating them or the worker searching the docs.
 
 ## Why use it
 
