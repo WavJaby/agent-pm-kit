@@ -40,7 +40,7 @@ const ACTIONS = {
   Sprint: () => "quota would be left unused: dispatch more here",
 };
 const QUIET = new Set(["Normal", "keep"]);
-const quietBand = (b) => b === "" || String(b).startsWith("normal"); // "" = bands off for this family; "normal", plain or "normal (extended to K by the manager)" = below its first band
+const quietBand = (b) => b === null || b === "" || String(b).startsWith("normal"); // null = no usage yet (first prompt); "" = bands off for this family; "normal", plain or "normal (extended to K by the manager)" = below its first band
 const AGENT_PREFIX = `${NAME}:`; // native role agents (agents/<role>.md)
 const ROLE_LINE = /^Role: (\w+)/m; // brief role line; none = implementer (rules section Worker)
 const WRAP = 1, CAP = 2; // wrapUp levels, said once each
@@ -153,7 +153,7 @@ async function measure(p, old, runTool) {
   const s = summarize(ctxText ?? "", quotaText ?? "");
   if (ctxText === null) {
     hookError("pace", new Error(`context_usage.py timed out after ${TOOL_TIMEOUT_MS} ms: context band kept as before`));
-    Object.assign(s, { ctx: old.ctx ?? "?", band: old.band ?? "" });
+    Object.assign(s, { ctx: old.ctx ?? "?", band: old.band === undefined ? "" : old.band }); // a stored null (no usage yet) stays null: "" would announce a band change at the next reading
   }
   return s;
 }
@@ -168,9 +168,11 @@ function run(script, args) {
   });
 }
 
-/** {ctx, band, accts: {acct: {label, mode, use, ahead, ratio, fc5, st5, fc7, st7, stale}}} from the two tools' text (formats: their --help). mode = quota_status's policy-applied mode, whatever its name; st5 / st7 = a forecast's state code, fc5 / fc7 its text. Pure. */
+/** {ctx, band, accts: {acct: {label, mode, use, ahead, ratio, fc5, st5, fc7, st7, stale}}} from the two tools' text (formats: their --help). band null = no usage yet (first prompt): quiet, no change announced from or to it. mode = quota_status's policy-applied mode, whatever its name; st5 / st7 = a forecast's state code, fc5 / fc7 its text. Pure. */
 export function summarize(ctxText, quotaText) {
-  const parent = ctxText.split("\n").find((l) => l.startsWith("parent ")) ?? "";
+  const parent = ctxText.split("\n").find((l) => /^parent[ :]/.test(l)) ?? ""; // "parent <id> ..." or, with no transcript, "parent: ..."
+  // no usage yet: parent_line's "parent <id>: no main-thread usage in <path>" or its no-transcript head "parent: no non-worker transcript ..."; not a failure
+  const noUsage = /^parent(?: \S+)?: no (?:main-thread usage|non-worker transcript)/.test(parent);
   const ctx = parent.match(/ctx (\S+)/)?.[1];
   const band = parent.match(/ band: (.*)$/)?.[1].trim();
   const accts = {};
@@ -189,6 +191,7 @@ export function summarize(ctxText, quotaText) {
     const f = l.match(/^\s+forecast (5h|7d) (\w+): (.*)$/);
     if (f && cur) [cur[`st${f[1][0]}`], cur[`fc${f[1][0]}`]] = [f[2], f[3].trim()];
   }
+  if (noUsage) return { ctx: "-", band: null, accts };
   // no band part on a parent line = bands "off" for this family: band "" (line() drops it)
   return { ctx: ctx ?? "?", band: band ?? (ctx ? "" : "context_usage gave no parent line"), accts };
 }
@@ -256,7 +259,7 @@ export function diff(old, cur) {
   for (const [id, o] of Object.entries(old.tmp ?? {})) {
     if (o.until <= cur.t && cur.tmp?.[id]?.until !== o.until) out.push(`CHANGE ${id.split(":")[1]} override expired at ${localWhen(o.until, cur.t)}`);
   }
-  if (old.band !== cur.band) out.push(`CHANGE context band -> ${cur.band || "off"}`);
+  if (old.band !== cur.band && old.band !== null && cur.band !== null) out.push(`CHANGE context band -> ${cur.band || "off"}`); // null = no usage yet: no change from or to it
   for (const [id, x] of Object.entries(cur.accts)) {
     const o = old.accts?.[id];
     if (!o) continue;
