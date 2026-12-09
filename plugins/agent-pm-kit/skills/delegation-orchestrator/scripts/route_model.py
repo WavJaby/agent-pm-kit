@@ -338,12 +338,13 @@ def fits_view(doc):
 
 
 def own_usd(done, fits):
-    """done = [(task, kind, cell)] of the attempts that ended done -> {(family, kind): median $ per task}: the task row's usd of the cell's family (joined by task name + kind)."""
+    """done = [(task, kind, cell)] of the attempts that ended done -> {(family, kind): median $ per task}: the task row's usd of the family, joined by task name + kind.
+    fits.json tasks carry no effort, so the $ is per family + kind; each task counts once per family (a repeat attempt does not weigh twice)."""
     by = {}
-    for task, kind, cell in done:
+    for task, kind, fam in {(t, k, c[0]) for t, k, c in done}:
         rows = [r for r in fits["tasks"].get(task, ()) if r["kind"] == kind]
-        if rows and cell[0] in rows[0]["usd"]:
-            by.setdefault((cell[0], kind), []).append(rows[0]["usd"][cell[0]])
+        if rows and fam in rows[0]["usd"]:
+            by.setdefault((fam, kind), []).append(rows[0]["usd"][fam])
     return {k: float(np.median(v)) for k, v in by.items()}
 
 
@@ -428,7 +429,8 @@ def rank(kind, cands, obs, bench, prices=None, sigma_u=SIGMA_TASK, providers=Non
     """Scores for project (None = pool; sigma_p = config route.sigma_p_logit). -> {chains: [..] best first (available only), pick: index, tie, best: {chain, gate, entry}, data_only, gated: {cand: reason}}.
     bench = bench_view(). prices: {budget: scarcity price} (quota_status 'price'); missing = 1 (on pace). Entry: scored (every link), esc (k own escalations of the link pair; None = single),
     eligible = scored and (single or k >= ESC_MIN). best = the top eligible chain over every candidate, gated ones included, each budget at its price (none: 1); entry = its chain.
-    data_only = the top scored available chain when it is not eligible and outscores the pick (shown, never picked)."""
+    data_only = the top scored available chain when it is not eligible and outscores the pick (shown, never picked).
+    Cost: own $ per (family, kind) from the done tasks (own_usd; fits tasks carry no effort), C_REF per plan (ref_table); no done task -> C_REF absent -> cost terms off (lambda 0)."""
     prices = prices or {}
     plans = plans or {}  # {budget: plan key}; a budget without one (no reading, no fit) is unfitted
     fits = fits or {"plans": {}, "tasks": {}}

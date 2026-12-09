@@ -9,7 +9,7 @@ BenchLM (opt-in, --benchlm yes; CC BY-NC 4.0, "Data from BenchLM.ai", non-commer
   Page format undocumented: parsed strictly, BenchlmFormatError on a changed header or row (the whole refresh is refused). The choice is recorded as the download's `optional`; omitted -> the existing download's choice.
 The file is written only after bench_lib.local_problems accepts it (every shipped source present, declarations unchanged): else exit 1 and nothing is written. A refresh replaces the earlier download whole.
 
-Reads: data/benchmarks.json (the shipped declarations), scripts/route_model.py (COST_PRIOR, AST), the existing download (its BenchLM choice)
+Reads: data/benchmarks.json (the shipped declarations), the existing download (its BenchLM choice)
 Writes: <state>/routing/benchmarks.local.json (atomic replace)
 Network: GET datasets-server.huggingface.co (rows API, no credentials), GET epoch.ai (eci_scores.csv); with BenchLM: GET benchlm.ai models.json + one page per model of ours
 Default: mutating

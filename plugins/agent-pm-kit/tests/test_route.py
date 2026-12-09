@@ -372,18 +372,64 @@ class Work(unittest.TestCase):
         self.assertIsNone(rm.gate(self.cand("gemini-4-neon", "antigravity", "Gemini_Models"), "bounded", forbid=rules))
 
     def test_gated_best_reported_and_next_picked(self):
-        # same cell on two budgets: a1 in Stop (price 1 when unconstrained), a2 priced 3 -> best = a1 alone (equal P, lower lambda), gated; pick = a2 alone
+        # same cell on two budgets (plan pro): a1 in Stop (price 1 when unconstrained), a2 priced 3 -> best = a1 alone (equal P, lower lambda), gated; pick = a2 alone
+        # cost: one done task, opus $1.00 x pro w5 2.2 = 2.20 %5h = C_REF(pro) -> lambda = price / 2.2
         a1, a2 = self.cand("opus", "claude-code", "a1"), self.cand("opus", "claude-code", "a2")
-        r = rm.rank("bounded", [a1, a2], [obs("o", "bounded", ("opus", "high", "claude-code"), 1)], NO_BENCH, prices={"a2": 3.0}, blocked={"a1": "Stop"}, draws=200)  # one outcome: scored
+        fits = {"plans": {"pro": {"opus": {"w5": 2.2}}}, "tasks": {"o": [{"task": "o", "kind": "bounded", "plan": "pro", "usd": {"opus": 1.0}, "est5": 2.2}]}}
+        done = [("o", "bounded", ("opus", "high", "claude-code"))]
+        r = rm.rank("bounded", [a1, a2], [obs("o", "bounded", ("opus", "high", "claude-code"), 1)], NO_BENCH, prices={"a2": 3.0}, blocked={"a1": "Stop"}, draws=200,
+                    plans={"a1": "pro", "a2": "pro"}, fits=fits, done=done)  # one outcome: scored
         self.assertEqual((r["best"]["chain"], r["best"]["gate"]), ([a1], "@a1 Stop"))
         self.assertEqual([e["chain"] for e in r["chains"]], [[a2]])
         self.assertEqual((r["pick"], r["tie"], r["gated"]), (0, False, {rl.cand_str(a1): "@a1 Stop"}))
-        # SUBSTITUTE: same cell -> dP 0; cost equal (opus 2.20 %5h per attempt); score delta = -(3 - 1) x 2.20 / C_REF 2.20 = -2
+        # SUBSTITUTE: same cell -> dP 0; cost equal (2.20 %5h per attempt); score delta = -(3 - 1) x 2.20 / C_REF 2.20 = -2
         sub = rt.substitute(r)
         self.assertEqual((sub["best"], sub["gate"], sub["used"], sub["dP"], sub["dcost"]), ([rl.cand_str(a1)], "@a1 Stop", [rl.cand_str(a2)], 0.0, 0.0))
         self.assertAlmostEqual(sub["dscore"], -2.0, places=3)
         self.assertEqual(rt.substitute_line(sub), f"SUBSTITUTE best={rl.cand_str(a1)} (P {sub['best_P']:.2f}, 2.20 %5h) blocked: @a1 Stop -> using {rl.cand_str(a2)} "
                                                   f"(P {sub['used_P']:.2f}, 2.20 %5h); expected: P +0.00, cost +0.00 %5h, score -2.000")
+
+
+class Cost(unittest.TestCase):
+    """cost_of / own_usd / ref_table: $ per task x the budget's plan weight (fits.json); C_REF = median est5 of own done tasks per plan."""
+    FITS = {"plans": {"max5x": {"opus": {"w5": 1.0}, "haiku": {"w5": 2.0}}, "pro": {"opus": {"w5": 4.0}, "haiku": {"w5": 6.0}}},
+            "tasks": {"t1": [{"task": "t1", "kind": "bounded", "plan": "max5x", "usd": {"opus": 2.0, "haiku": 1.0}, "est5": 2.0},
+                             {"task": "t1", "kind": "bounded", "plan": "pro", "usd": {"opus": 2.0, "haiku": 1.0}, "est5": 8.0}],
+                      "t2": [{"task": "t2", "kind": "bounded", "plan": "max5x", "usd": {"opus": 4.0}, "est5": 4.0}]}}
+    DONE = [("t1", "bounded", ("opus", "high", "claude-code")), ("t1", "bounded", ("haiku", "high", "claude-code")), ("t1", "bounded", ("opus", "high", "claude-code"))]
+    OPUS, HAIKU = ("opus", "high", "claude-code"), ("haiku", "high", "claude-code")
+
+    def run_cost(self, cell, plan, done=DONE, fits=FITS):
+        return rm.cost_of(cell, "bounded", plan, NO_BENCH, fits, rm.own_usd(done, fits), rm.ref_table(done, fits))
+
+    def test_same_cell_pct5h_follows_the_budget_plan(self):
+        self.assertEqual((self.run_cost(self.OPUS, "max5x")["pct5h"], self.run_cost(self.OPUS, "pro")["pct5h"]), (2.0 * 1.0, 2.0 * 4.0))
+
+    def test_haiku_dearer_per_dollar_than_opus_on_both_plans(self):
+        for plan in ("max5x", "pro"):
+            h, o = self.run_cost(self.HAIKU, plan), self.run_cost(self.OPUS, plan)
+            self.assertGreater(h["pct5h"] / h["usd"], o["pct5h"] / o["usd"], plan)  # family weight, not a pooled one
+        self.assertEqual(self.run_cost(self.HAIKU, "pro")["pct5h"], 1.0 * 6.0)
+
+    def test_unfitted_flagged_and_scored_at_the_reference(self):
+        # opus has no weight on an unknown plan -> unfitted, scored at the pooled C_REF (median of 2, 8 = 5); gemini: no $ -> unpriced, plan C_REF
+        u = self.run_cost(self.OPUS, "unknown-acct")
+        self.assertEqual((u["pct5h"], u["usd"], u["ref"], u["ref_src"], u["score"]), (None, 2.0, 5.0, "pooled", 5.0))
+        g = self.run_cost(("gemini-4-neon", "high", "antigravity"), "max5x")
+        self.assertEqual((g["pct5h"], g["usd"], g["ref"], g["ref_src"], g["score"]), (None, None, 2.0, "plan", 2.0))
+
+    def test_c_ref_counts_each_done_task_and_kind_once(self):
+        # t1 appears in 3 done attempts of one kind -> one row per plan; pooled = median of the plan medians
+        self.assertEqual(rm.ref_table(self.DONE, self.FITS), {"max5x": 2.0, "pro": 8.0, None: 5.0})
+        self.assertEqual(rm.ref_table([], self.FITS), {})
+
+    def test_own_usd_median_per_family_and_kind(self):
+        self.assertEqual(rm.own_usd(self.DONE + [("t2", "bounded", ("opus", "high", "claude-code"))], self.FITS), {("opus", "bounded"): 3.0, ("haiku", "bounded"): 1.0})
+        self.assertEqual(rm.own_usd([("t1", "research", ("opus", "high", "claude-code"))], self.FITS), {})  # the kind is part of the join
+
+    def test_no_done_task_turns_the_cost_terms_off(self):
+        r = rm.rank("bounded", [rl.candidate({"model": "opus", "effort": "high", "harness": "claude-code", "budget": "a1"})], [], NO_BENCH, plans={"a1": "pro"}, fits=self.FITS, done=(), draws=50)
+        self.assertEqual((r["chains"][0]["cost"], r["chains"][0]["pct5h"]), (0.0, None))  # no own $ and no C_REF: score 0, lambda 0
 
 
 class LogObs(unittest.TestCase):
@@ -637,7 +683,8 @@ class Trial(unittest.TestCase):
         return rm.log_obs(rows)
 
     def trial(self, kind, own, modes=None, cfg=None):
-        return rt.trial(kind, [rl.candidate(self.OPUS)], modes or {"a1": "Normal"}, own, own, rm.NO_BENCH, cfg or self.cfg, rm.SIGMA_TASK)
+        no_cost = lambda c: rm.cost_of(rm.cell_of(c), kind, None, rm.NO_BENCH, rm.fits_view(None), {}, {})  # noqa: E731  unpriced, unfitted: the trial logic only
+        return rt.trial(kind, [rl.candidate(self.OPUS)], modes or {"a1": "Normal"}, own, own, rm.NO_BENCH, cfg or self.cfg, rm.SIGMA_TASK, no_cost)
 
     def user_config(self, d, cfg):
         os.makedirs(os.path.join(d, ".agent-pm-kit", "delegation-orchestrator"), exist_ok=True)

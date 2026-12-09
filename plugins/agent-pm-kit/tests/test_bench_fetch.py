@@ -3,7 +3,7 @@
 Reads: tests/fixtures/bench/*, skills/delegation-orchestrator/scripts/bench_fetch.py, bench_lib.py, route_model.py (AST); temp directories only
 Default: read-only (writes temp files only, never the real state root)
 """
-import contextlib, copy, datetime, io, json, math, os, sys, tempfile, unittest, urllib.parse
+import contextlib, copy, datetime, io, json, os, sys, tempfile, unittest, urllib.parse
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -14,12 +14,10 @@ import bench_fetch as bf  # noqa: E402
 import bench_lib as bl  # noqa: E402
 
 TODAY = datetime.date(2026, 12, 9)
-OPUS_PCT5H = 2.20  # route_model COST_PRIOR["opus"]; test_prior_is_route_models_opus pins it
 OPUS_COST_MAX = 8.0248455  # hf_agent.json: Opus (Max) cost_per_task_p50
 FABLE_COST_MAX = 21.6598132
 HF_PAGE_TEST = 2  # smaller than every fixture config (5 rows): ceil(5 / 2) = 3 requests
 HF_ROWS_PER_CONFIG = 5
-REL = 1e-9
 FIXTURE_ROWS = 3 + 4 + 4  # steering + search + epoch kept
 HF_FILES = {"agent_steerability": "hf_agent_steerability.json", "search": "hf_search.json", "agent": "hf_agent.json"}
 
@@ -151,42 +149,36 @@ class Epoch(unittest.TestCase):
         fetch = fake_fetch(files)
         inner = fetch
         fetch = lambda url: with_bom if url == bf.EPOCH_CSV else inner(url)  # noqa: E731
-        doc, _ = bf.build(base, TODAY, fetch, OPUS_PCT5H)
+        doc, _ = bf.build(base, TODAY, fetch)
         self.assertEqual(sum(1 for r in doc["rows"] if r["source"] == "epoch-eci"), 4)
 
 
 class Cost(unittest.TestCase):
     def block(self):
-        return bf.cost_block(rows_of(HF_FILES["agent"]), TODAY.isoformat(), OPUS_PCT5H)
+        return bf.cost_block(rows_of(HF_FILES["agent"]), TODAY.isoformat())
 
     def test_table(self):
         block, skipped = self.block()
-        self.assertEqual(len(block["table"]), 4)
-        self.assertEqual(skipped, 1)  # Haiku (Low): no Opus anchor at Low
+        self.assertEqual(len(block["table"]), 5)
+        self.assertEqual(skipped, 0)
         self.assertEqual(tuple(block), bl.COST)
         self.assertEqual(block["source_date"], "2026-12-05")
-        self.assertEqual(block["anchor"], {"model": "claude-opus-5-5", "pct5h": OPUS_PCT5H})
+        self.assertNotIn("anchor", block)
         self.assertEqual(bl._cost_problems(block), [])
 
-    def test_formula(self):
+    def test_usd_per_task_only(self):
         table = {(r["model"], r["effort"]): r for r in self.block()[0]["table"]}
-        self.assertEqual(table[("claude-opus-5-5", "max")]["pct5h"], OPUS_PCT5H)
-        fable = table[("claude-fable-5-2", "max")]
-        self.assertTrue(math.isclose(fable["pct5h"], FABLE_COST_MAX / OPUS_COST_MAX * OPUS_PCT5H, rel_tol=REL))
-        self.assertEqual(fable["cost_p50_usd"], FABLE_COST_MAX)
-        self.assertNotIn(("claude-haiku-5-5", "low"), table)
+        self.assertEqual(table[("claude-opus-5-5", "max")]["cost_p50_usd"], OPUS_COST_MAX)
+        self.assertEqual(table[("claude-fable-5-2", "max")]["cost_p50_usd"], FABLE_COST_MAX)
+        self.assertTrue(all(set(r) == set(bl.COST_ROW) for r in table.values()))  # no quota key: route_model.cost_of converts
+        self.assertEqual(table[("claude-haiku-5-5", "low")]["cost_p50_usd"], 0.4)  # no Opus anchor needed: Low is priced too
 
     def test_bad_costs_skipped(self):
         data = rows_of(HF_FILES["agent"])
         data[0] = dict(data[0], **{bf.HF_COST: None})
         data[3] = dict(data[3], **{bf.HF_COST: -1.0})
-        block, _ = bf.cost_block(data, TODAY.isoformat(), OPUS_PCT5H)
-        self.assertEqual({(r["model"], r["effort"]) for r in block["table"]}, {("claude-opus-5-5", "max"), ("claude-opus-5-5", "high")})
-
-    def test_prior_is_route_models_opus(self):
-        self.assertEqual(bf.cost_prior("opus"), OPUS_PCT5H)
-        with self.assertRaises(ValueError):
-            bf.cost_prior("no-such-family")
+        block, _ = bf.cost_block(data, TODAY.isoformat())
+        self.assertEqual({(r["model"], r["effort"]) for r in block["table"]}, {("claude-opus-5-5", "max"), ("claude-opus-5-5", "high"), ("claude-haiku-5-5", "low")})
 
 
 class Paging(unittest.TestCase):
@@ -252,7 +244,7 @@ class Refresh(unittest.TestCase):
         dates = {s["id"]: (s["fetched"], s["source_date"]) for s in doc["sources"]}
         self.assertEqual(dates, {"arena-agent-steering": ("2026-12-09", "2026-12-03"), "arena-search": ("2026-12-09", "2026-12-02"), "epoch-eci": ("2026-12-09", "2026-12-09")})
         self.assertEqual(doc["cost"]["source_date"], "2026-12-05")
-        self.assertEqual(len(doc["cost"]["table"]), 4)
+        self.assertEqual(len(doc["cost"]["table"]), 5)
 
     def test_second_refresh_replaces(self):
         bf.refresh(self.state, TODAY, fake_fetch())
@@ -290,7 +282,7 @@ class Refresh(unittest.TestCase):
 
     def test_declaration_drift_refused(self):
         base = bl.read_doc(bl.SHIPPED)
-        doc, _ = bf.build(base, TODAY, fake_fetch(), OPUS_PCT5H)
+        doc, _ = bf.build(base, TODAY, fake_fetch())
         drifted = copy.deepcopy(doc)
         drifted["sources"][0]["unit"] = "something else"
         self.assertTrue(bl.local_problems(drifted, base))

@@ -33,10 +33,10 @@ ROWS = [
     {"model": "claude-haiku-5-5", "effort": "medium", "harness": "any", "source": "arena-search", "source_name": "fixture haiku", "score": 1100.0, "ci": None, "licence": "CC-BY-4.0"},
     {"model": "claude-fable-5-2", "effort": "medium", "harness": "any", "source": "arena-search", "source_name": "fixture fable", "score": 1250.0, "ci": None, "licence": "CC-BY-4.0"},
 ]
-# fixture cost prior: pct5h = cost / Opus cost at the same effort x anchor pct5h: 4.0 / 8.8 x 2.2 = 1.0
+# fixture cost: $ per task per (model, effort) only; quota conversion is route_model.cost_of's
 COST = {"licence": "CC-BY-4.0", "attribution": "fixture: Arena, lmarena-ai/leaderboard-dataset, subset agent; CC BY 4.0", "fetched": FETCHED.isoformat(), "source_date": "2026-12-04",
-        "basis": "fixture: pct5h = cost_p50 / Opus cost at the same effort x anchor pct5h", "anchor": {"model": "claude-opus-5-5", "pct5h": 2.2},
-        "table": [{"model": "claude-opus-5-5", "effort": "max", "cost_p50_usd": 8.8, "pct5h": 2.2}, {"model": "gpt-6.1-sol", "effort": "max", "cost_p50_usd": 4.0, "pct5h": 1.0}]}
+        "basis": "fixture: cost_per_task_p50 = $ per task of the agent config's (model, effort) cell",
+        "table": [{"model": "claude-opus-5-5", "effort": "max", "cost_p50_usd": 8.8}, {"model": "gpt-6.1-sol", "effort": "max", "cost_p50_usd": 4.0}]}
 
 
 def shipped():
@@ -178,22 +178,25 @@ class Rejects(unittest.TestCase):
     def test_unknown_row_key(self):
         self.fails_merged(lambda d: d["rows"][0].update(extra=1), "unknown key 'extra'")
 
-    def test_cost_pct5h_must_be_positive(self):
-        def m(d):
-            d["cost"]["table"][1]["pct5h"] = 0
+    def test_cost_row_is_usd_only(self):
         d = merged(cost=COST)
-        m(d)
-        self.assertTrue(any("pct5h must be a number > 0" in e for e in bl.problems(d, shipped=False)))
+        d["cost"]["table"][1]["pct5h"] = 1.0
+        self.assertTrue(any("unknown key 'pct5h'" in e for e in bl.problems(d, shipped=False)))
+
+    def test_cost_usd_must_be_positive(self):
+        d = merged(cost=COST)
+        d["cost"]["table"][1]["cost_p50_usd"] = 0
+        self.assertTrue(any("cost_p50_usd must be a number > 0" in e for e in bl.problems(d, shipped=False)))
 
     def test_cost_duplicate_entry(self):
         d = merged(cost=COST)
         d["cost"]["table"].append(dict(d["cost"]["table"][1]))
         self.assertTrue(any("duplicate" in e for e in bl.problems(d, shipped=False)))
 
-    def test_cost_anchor_needed(self):
+    def test_cost_has_no_anchor(self):
         d = merged(cost=COST)
         d["cost"]["anchor"] = {"model": "claude-opus-5-5"}
-        self.assertTrue(any("cost: anchor needs" in e for e in bl.problems(d, shipped=False)))
+        self.assertTrue(any("cost: unknown key 'anchor'" in e for e in bl.problems(d, shipped=False)))
 
 
 class Scale(unittest.TestCase):
@@ -328,7 +331,7 @@ class Download(unittest.TestCase):
         self.assertEqual(bl.local_problems(d, shipped()), [])
         doc = bl.merge(shipped(), d)
         self.assertEqual(doc["kind_proxy"]["unknown"]["sources"], [{"id": "benchlm-terminal-bench-4-1", "weight": 1}])
-        self.assertNotIn("task_cost", doc)
+        self.assertEqual(doc["task_cost"], d["task_cost"])  # the merged view carries the download's $ rows (route_model.cost_of)
 
     def test_optional_overlay_fills_none_kinds_only(self):
         for k in bl.OPTIONAL["benchlm"]["kind_proxy"]:
