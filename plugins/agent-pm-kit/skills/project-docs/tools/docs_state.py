@@ -46,8 +46,8 @@ rec: ONE call per turn, before the reply text, JSON on stdin, every key optional
     on its `running` line, a unique suffix of a dispatch id (several: refused, candidates named), or the item (every running dispatch of it). A cancel through T3 task_cancel or TaskStop needs no close: the hook or the notification records it.
     `req:<n>`: closes an open request with the outcome (answered research, dropped work: no doc, no landing): a `close` row, and every running dispatch of it ends as above. Reasons containing `landed`, `merged`, `released` or `done` need a landed commit row for that request or a live doc reference edge;
     an unknown or already closed request is refused. Landing closes a request only when none of its dispatches is running.
-  resolve: clears one dispatch's anomaly line in `show` (`ledger_anomalies` no longer judges it): key = dispatch id or unique suffix (several: refused), reason one line. For a dispatch at or after opt-in, the reason must name a manager request as `manager, req:<n>`;
-    Clears nothing else: a `commit` row clears a missing commit as before, the other anomalies name their own fix. Resolving an already resolved dispatch writes nothing.
+  resolve: clears one dispatch's anomaly line in `show` (`ledger_anomalies` no longer judges it) and its implementer hand-back reason in `show --clean` (`clean_reasons` skips it): key = dispatch id or unique suffix (several: refused), reason one line. For a dispatch at or after opt-in, the reason must name a manager request as `manager, req:<n>`;
+    Clears nothing else: a `commit` row clears a missing commit as before; open routing attempts and unrecorded manager messages are never cleared by a resolve. Resolving an already resolved dispatch writes nothing.
 All input is validated first: any error -> exit 2, nothing written. Then, under the lock file docs/.agent/.ledger.lock (_project.ledger_lock): ids are allocated, all ledger rows
 are appended in one write, then each changed doc is replaced via temp file + os.replace. Ledger first on purpose: a crash in between leaves an open request, never a citation of an unknown id.
 Output, one line per change: `+ req:<n> <key> "<text>" -> <at> closed | open @<at> | open`, `+ <key> -> req:<n>[,...]` (linked by `ref` / `also`; `=` = was already), `= <key> null`, `~ <node> state: <old> -> <new>`, `- <node> state: <old>`, `= <node> state: <value>`,
@@ -76,7 +76,7 @@ show [--filter GROUP]... [--plan DOC] [--max-chars N] [--json] [--clean [--messa
   Caps (the plan, Q2): anomaly, running, review, request, held, ask, manager, away uncapped (each line is an action owed); next 3 per plan and 8 in all; report 5 newest; git 8. A capped group ends in
   `(+N: docs_state.py show --filter <group>)`. `--filter` shows only the named groups, uncapped. `--max-chars` (default 6000; 0 = none) drops lines from the tail, last group first, into the same `(+N: ...)` lines.
   `--plan DOC`: only the items of that doc (no git / report group). `--json`: {groups: {group: [line]}, hidden: {group: N}, git_runner: "wsl:<distro>" | "host"}.
-  `--clean [--session ID]`: prints `clean` and exits 0, or the reasons and exits 1: a merge / rebase / cherry-pick in progress in the code root (always); with `--session` (the calling PM's session id, named in the SessionStart injection), that session's own open routing attempts (route log dispatch rows with `session` = ID) and its implementer hand-backs with no commit row (ledger dispatch rows with `session` = ID); a manager message with no ledger `msg` row (with `--messages`). Other sessions' and session-less rows never block; older anomalies stay visible in plain `show` (`!` lines, the `routing` line).
+  `--clean [--session ID]`: prints `clean` and exits 0, or the reasons and exits 1: a merge / rebase / cherry-pick in progress in the code root (always); with `--session` (the calling PM's session id, named in the SessionStart injection), that session's own open routing attempts whose worker has ended (route log dispatch rows with `session` = ID, and a ledger `report` row for the same id, any status; a running worker does not block) and its implementer hand-backs with no commit row (ledger dispatch rows with `session` = ID; a hand-back with a `resolve` row is skipped); a manager message with no ledger `msg` row (with `--messages`). Other sessions' and session-less rows never block; older anomalies stay visible in plain `show` (`!` lines, the `routing` line).
   The messages are classified by the Stop-hook's classifier (JS, the only one), so the caller passes their keys: `--messages $(node <plugin>/hooks/project-state.mjs pending <transcript.jsonl>)` prints the unrecorded ones (an empty list = checked, none missing);
   without `--messages` the message check is not made and without `--session` the routing and hand-back checks are not made; the output says so.
 
@@ -179,6 +179,11 @@ def _context_problem(g: Graph, name: str, code: Path, symbols: Symbols) -> str |
     return why
 
 
+def resolved_dispatches(rows: list[dict]) -> set[str]:
+    """Dispatch ids with a `resolve` row: `ledger_anomalies` and `clean_reasons` do not judge them (the only reader of resolve rows)."""
+    return {r.get("id") for r in rows if r.get("t") == "resolve"}
+
+
 def ledger_anomalies(g: Graph, rows: list[dict]) -> list[str]:
     """Contradictions of the ledger itself, one line per dispatch: `{head}: dispatch {sid} {problems} (clear: rec {"resolve": ...})`. head = its first node as the graph
     names it (`-`: the brief has no `Nodes:` line), sid = the id's last 12 chars (a unique suffix `rec` resolve accepts). Problems: no `Nodes:` line; the first node not an
@@ -193,7 +198,7 @@ def ledger_anomalies(g: Graph, rows: list[dict]) -> list[str]:
     """
     committed = {lookup(g, node) or node for node in commit_pairs(rows)}
     reported = hand_backs(rows)
-    resolved = {r.get("id") for r in rows if r.get("t") == "resolve"}
+    resolved = resolved_dispatches(rows)
     since = opted_in_at(rows)  # None: no optin row yet (a pre-0.1.22 project), so no dispatch is judged
     code, symbols = code_root(ROOT, None), None
     out = []
@@ -562,7 +567,7 @@ def record(payload: object, now: datetime | None = None) -> list[str]:
             if did not in ended:
                 new_rows.append({"t": "report", "id": did, "status": "closed", "reason": reason, "ts": ts, "session": session})
                 out.append(f"x {did} closed: {reason}")
-        resolved = {r.get("id") for r in rows if r.get("t") == "resolve"}  # read under the lock: one resolve row per dispatch
+        resolved = resolved_dispatches(rows)  # read under the lock: one resolve row per dispatch
         for did, reason in plan["resolve"].items():
             if did in resolved:
                 out.append(f"= {did} resolved")
@@ -1049,20 +1054,23 @@ def show(g: Graph, gs: dict, rows: list[dict], filters: tuple[str, ...] = (), ma
 
 
 def clean_reasons(g: Graph, gs: dict, rows: list[dict], messages: list[str] | None, routing: list[dict] | None = None, session: str | None = None) -> list[str]:
-    """Why the project is not at a clean point (compaction precondition): unfinished git operation, unrecorded manager message, and with `session` (the calling PM's id) its own open route attempts and post-opt-in implementer hand-backs without a commit row. [] = clean.
+    """Why the project is not at a clean point (compaction precondition): unfinished git operation, unrecorded manager message, and with `session` (the calling PM's id) its own open route attempts whose worker has ended (dispatch id with a ledger report row, any status) and post-opt-in implementer hand-backs without a commit row that no `resolve` row clears. [] = clean.
     session None: the two session checks are skipped; rows of other sessions and rows without a session never block."""
     reasons = []
     if gs["in_progress"]:
         reasons.append(f"git operation in progress in the code root: {', '.join(gs['in_progress'])}")
     if session is not None:
-        mine = [a for a in routing or [] if (a.get("dispatch") or {}).get("session") == session]
+        running = running_dispatches(rows)  # no report row (any status): the worker still runs, its attempt does not block
+        ended = {r.get("id") for r in rows if r.get("t") == "dispatch" and r.get("id") is not None and r.get("id") not in running}
+        mine = [a for a in routing or [] if (d := a.get("dispatch") or {}).get("session") == session and d.get("id") in ended]
         if mine:
             reasons.append(f"open routing attempts: {len(mine)} (route.py audit)")
     committed = {lookup(g, node) or node for node in commit_pairs(rows)}
     optin = _epoch(opted_in_at(rows))
     reports = hand_backs(rows)
+    resolved = resolved_dispatches(rows)
     for dispatch in rows:
-        if session is None or dispatch.get("session") != session or dispatch.get("t") != "dispatch" or dispatch.get("id") not in reports or (dispatch.get("role") or "implementer") != "implementer":
+        if session is None or dispatch.get("session") != session or dispatch.get("t") != "dispatch" or dispatch.get("id") not in reports or (dispatch.get("role") or "implementer") != "implementer" or dispatch.get("id") in resolved:
             continue
         when = _epoch(dispatch.get("ts"))
         if optin is None or when is None or when < optin:
