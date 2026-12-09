@@ -22,7 +22,6 @@ import threading
 from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from pathlib import Path
 
 from _lang import source_suffixes  # light at import: no grammar loads here
@@ -262,12 +261,9 @@ def state_on(docs: Path) -> bool:
     return (docs / OPT_IN).is_file()
 
 
-def opted_in_at(docs: Path) -> str | None:
-    """ISO-ms UTC mtime of the .project-docs marker = the point from which the Stop gate checks manager messages and `ledger_anomalies` judges dispatches; None = no marker. A marker rewrite (`init` switch, `migration:` line removal) moves it later."""
-    try:
-        return datetime.fromtimestamp((docs / OPT_IN).stat().st_mtime, timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
-    except OSError:
-        return None
+def opted_in_at(rows: list[dict]) -> str | None:
+    """ts of the last `optin` row of the ledger rows = the opt-in instant (`init` writes one per fresh opt-in, a re-opt-in adds one): the Stop gate checks manager messages from it, `ledger_anomalies` judges dispatches from it. None = no row (a pre-0.1.22 project: migration 0.1.22_optin_row writes it)."""
+    return next((r["ts"] for r in reversed(rows) if r.get("t") == "optin" and isinstance(r.get("ts"), str)), None)
 
 
 def layout_on(docs: Path) -> bool:

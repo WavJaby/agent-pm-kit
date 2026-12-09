@@ -11,15 +11,15 @@
 The ledger (docs/.agent/.ledger.jsonl, append-only JSONL, tracked by the docs/.agent repo) is the only home of project state: manager requests, item state, `! AWAY` decisions, the commit that
 implemented an item. A doc holds content only. Rows: `msg` {t, key, session, ts, reqs: [req ids] | null} (a key's links = the union of its rows' `reqs`; a later row adds links); `req` {t, id: "req:<n>", ts, session, msg, text, at?, record? (only when `at` is a request)};
 `commit` {t, node, sha, ts, session}; `state` {t, node, value: str | null, ts, session} (latest per node wins); `away` {t, node, date, text: str | null, ts, session} (null clears the node's markers);
-`close` {t, node: "req:<n>", reason, ts, session}; hooks/dispatch-log.mjs adds `dispatch` (with `worktrees` [{path}] when the call created one) and `report` {t, id, status, reason?}; `rec close` adds `report` status `closed`; `resolve` {t, id: dispatch id, reason, ts, session} (`rec resolve`) clears that dispatch's anomaly line in `show`.
+`close` {t, node: "req:<n>", reason, ts, session}; hooks/dispatch-log.mjs adds `dispatch` (with `worktrees` [{path}] when the call created one) and `report` {t, id, status, reason?}; `rec close` adds `report` status `closed`; `resolve` {t, id: dispatch id, reason, ts, session} (`rec resolve`) clears that dispatch's anomaly line in `show`; `optin` {t, ts, session}: the opt-in instant (`init` writes it at a fresh opt-in; migration 0.1.22_optin_row adds it to a project that predates it; `_project.opted_in_at` reads the last one).
 A report whose status is in ENDED (`cancelled`: T3 task_cancel, `killed`: native TaskStop, `closed`: `rec close`) ends the dispatch without a hand-back: not running, never in review, no missing-commit anomaly. Node ids in rows are graph ids (`.agent/plan/x.md#S1`); the input accepts any form `docs_graph.py around` accepts. Every `rec` row's `session` = the writer's full session id (`CLAUDE_CODE_SESSION_ID`); unset: the message keys' 8-char prefix and one `seat: unknown` line on stderr.
 
-The opt-in fact is the marker docs/.agent/.project-docs alone: `rec` refuses without it, and its mtime (`_project.opted_in_at`) is the point from which the Stop gate checks manager messages and `ledger_anomalies` judges dispatches. An `adopt` row in an old ledger is ignored.
+The opt-in fact is the marker docs/.agent/.project-docs (`rec` refuses without it) and the `optin` row that gives its instant: the Stop gate checks manager messages from that instant and `ledger_anomalies` judges dispatches from it (`_project.opted_in_at`). A marker rewrite moves nothing. No row (a project before 0.1.22) = no instant: nothing is checked until migration 0.1.22_optin_row writes one. An `adopt` row in an old ledger is ignored.
 
 init [--gate] [--layout off]: the one entry into project state, from no docs/ at all or from a docs/.agent that never opted in; run only after the manager's yes. In order: refuse (nothing written)
   on --gate with --layout off, on a pre-0.1.18 layout (full only: a private-only entry in public docs/, migration 0.1.18_docs_private moves it), with --gate on a pre-commit the gate cannot
   join (no git repo, a non-shell hook), and with --layout off on a full project whose docs/.agent holds Markdown outside archive/ (the corpus would be orphaned);
-  mkdir docs/.agent; opt-in marker docs/.agent/.project-docs (empty: full; `layout: off`: dispatch-only); in a git work tree `/docs/.agent/` in
+  mkdir docs/.agent; opt-in marker docs/.agent/.project-docs (empty: full; `layout: off`: dispatch-only), on a fresh opt-in (marker created) the `optin` ledger row with the instant; in a git work tree `/docs/.agent/` in
   `$(git rev-parse --git-common-dir)/info/exclude` unless git already ignores it (never .gitignore: no tracked write), verified; docs/.agent's own repo
   (`_project.init_private_repo`, the one 0.1.18 uses: its .gitignore, init or commit); --gate: `git_hooks.py --init`'s install.
   Switching: plain init on a dispatch-only project removes `layout: off` and adds `docs` to .external-roots (the user's docs stay own docs); --layout off on a full one adds the line.
@@ -85,7 +85,7 @@ show [--filter GROUP]... [--plan DOC] [--max-chars N] [--json] [--clean [--messa
   without `--messages` the message check is not made and the output says so.
 
 Reads: docs/.agent/.ledger.jsonl, docs/.agent/.project-docs, docs/ (the graph), git of the code root; show also ~/.agent-pm-kit/routing/log.jsonl
-Writes: rec: ledger, a decision line in a section (`record` with a section `at`), the removal of a finished `migration:` line in .project-docs; init: docs/.agent (marker, .external-roots, .gitignore, its repo), the git info/exclude, with --gate the pre-commit hook; show: nothing
+Writes: rec: ledger, a decision line in a section (`record` with a section `at`), the removal of a finished `migration:` line in .project-docs; init: docs/.agent (marker, .external-roots, .gitignore, its repo), the ledger's `optin` row, the git info/exclude, with --gate the pre-commit hook; show: nothing
 Default: mutating
 """
 
@@ -188,18 +188,18 @@ def ledger_anomalies(g: Graph, rows: list[dict]) -> list[str]:
     was never recorded. Other roles hand back no commit. A dispatch with a `resolve` row is not judged. The `node: ` head keeps `record()` from printing the line
     unless it touched that node (a line matching no 'node: ' form is always printed).
     A dispatch to an item no doc defines is how a decision taken outside the plan shows up: the item is worked on, no item state can ever say so.
-    Dispatches whose `ts` is before the opt-in marker's mtime (`opted_in_at`) are not judged: they predate the brief and recording rules, and an append-only ledger could never clear them.
+    Dispatches whose `ts` is before the opt-in instant (`opted_in_at`: the ledger's `optin` row) are not judged, and none is judged without that row: they predate the brief and recording rules, and an append-only ledger could never clear them.
     Item marks (`state` / `away` rows, any position): the current state or a live away marker of a node the graph lacks (a section renamed by hand, not by
     docs_move / docs_split, which rewrite the rows), and a current state value outside STATE_VALUES (a migrated `State:` line keeps its text as written).
     """
     committed = {lookup(g, node) or node for node in commit_pairs(rows)}
     reported = hand_backs(rows)
     resolved = {r.get("id") for r in rows if r.get("t") == "resolve"}
-    since = opted_in_at(DOCS) or ""
+    since = opted_in_at(rows)  # None: no optin row yet (a pre-0.1.22 project), so no dispatch is judged
     code, symbols = code_root(ROOT, None), None
     out = []
     for r in rows:
-        if r.get("t") != "dispatch" or r.get("id") in resolved or (r.get("ts") and str(r["ts"]) < since):
+        if r.get("t") != "dispatch" or r.get("id") in resolved or since is None or (r.get("ts") and str(r["ts"]) < since):
             continue
         nodes = dispatch_nodes(r)
         head = (lookup(g, nodes[0]) or nodes[0]) if nodes else "-"
@@ -565,7 +565,7 @@ def init(gate: bool, layout_off: bool = False) -> list[str]:
             raise RecError(f"--gate {refused[0]}; run without --gate, or fix the hook first")
     # What a failure restores: paths this run creates, bytes of files it edits.
     created = [p for p in (DOCS, priv, priv / ".git") if not p.exists()]
-    touched = [priv / ".gitignore", marker, DOCS / EXTERNAL_ROOTS] + ([exclude_file(ROOT)] if repo else [])
+    touched = [priv / ".gitignore", marker, DOCS / EXTERNAL_ROOTS, DOCS / LEDGER] + ([exclude_file(ROOT)] if repo else [])
     edited = {f: f.read_bytes() for f in touched if f.is_file()}
     out = []
     try:
@@ -573,6 +573,10 @@ def init(gate: bool, layout_off: bool = False) -> list[str]:
         if not marker.exists():
             marker.write_bytes(f"{LAYOUT_OFF}\n".encode() if layout_off else b"")
             out.append(f"docs/{OPT_IN}: created ({'dispatch-only' if layout_off else 'opted in'})")
+            optin = {"t": "optin", "ts": _now_iso(datetime.now(timezone.utc)), "session": None}
+            with ledger_lock(DOCS), open(DOCS / LEDGER, "ab") as f:
+                f.write(f"{json.dumps(optin)}\n".encode("utf-8"))
+            out.append(f"docs/{LEDGER}: `optin` row {optin['ts']} (the opt-in instant)")
         elif layout_off and layout_on(DOCS):
             text = marker.read_bytes().decode("utf-8")
             marker.write_bytes(f"{text}{'' if not text or text.endswith(chr(10)) else chr(10)}{LAYOUT_OFF}\n".encode())
@@ -976,7 +980,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("rec", help="MUTATES: record the turn's requests / item state / away markers / commits / closed dispatches: JSON on stdin; removes a finished `migration:` line (module description)")
-    ini = sub.add_parser("init", help="MUTATES: start project state here (docs/.agent + its repo, info/exclude line, opt-in marker); only after the manager's yes")
+    ini = sub.add_parser("init", help="MUTATES: start project state here (docs/.agent + its repo, info/exclude line, opt-in marker and its optin ledger row); only after the manager's yes")
     ini.add_argument("--gate", action="store_true", help="also install the pre-commit gate (git_hooks.py --init); only on the manager's yes to it; refused with --layout off")
     ini.add_argument("--layout", choices=["off"], help="off = dispatch-only: request ledger, item state, Stop gate; no docs corpus, drift or hidden notes")
     sh = sub.add_parser("show", help="read-only: the project state derived from graph, git and ledger (module description)")

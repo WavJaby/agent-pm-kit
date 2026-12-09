@@ -3,7 +3,7 @@
 // session-start (SessionStart startup|resume|clear|compact): injects `docs_state.py show` + `context_usage.py --state` + the PM's transcript path (the argument of `pending`); the project's state is derived, never a file the PM keeps. No ledger needed: a project without one shows what `show` can derive.
 // pre-compact (PreCompact): guidance text for the compaction summary (thread only; state is re-derived after it).
 // Manager-request gate, projects with the state marker only (otherwise no output, no block):
-// stop (Stop): blocks once per manager message key since the marker's mtime that has no ledger `msg` row (sticky.managerMessages minus recorded keys), naming the keys not blocked before; a key blocked once never blocks again (req:95: its record may wait on a manager decision, a repeat only burns turns). It stays visible: `pending` / `docs_state.py show --clean --messages` and the prompt hint.
+// stop (Stop): blocks once per manager message key since the opt-in instant (the ledger's `optin` row) that has no ledger `msg` row (sticky.managerMessages minus recorded keys), naming the keys not blocked before; a key blocked once never blocks again (req:95: its record may wait on a manager decision, a repeat only burns turns). It stays visible: `pending` / `docs_state.py show --clean --messages` and the prompt hint.
 // prompt (UserPromptSubmit): no state store in a git project -> the per-project question (I6, offer), once per project (project-docs-asked.json). Else injects the current message's key as additionalContext, found by the same managerMessages the Stop gate uses (sticky.promptMessage), so the PM can record in the same turn. A typed prompt is keyed by its promptId = payload prompt_id, so its hint needs no written record; an unwritten steer / not a manager message -> no hint, Stop blocks once per key.
 // pending <transcript> (CLI): the unrecorded keys, one per line, for `docs_state.py show --clean --messages <keys>` (the PM's clean-point check, no hook payload). Run from inside the project.
 // Failure policy: any error in a hook mode -> exit 0, logged (lib/hook-errors.mjs): the gate fails open, visibly; a compaction is never blocked.
@@ -30,12 +30,13 @@ const GUIDANCE =
 const REASON_TEXT_CHARS = 80; // enough to recognise the message in the block reason, not to restate it
 const REC_SHAPE = '{"msgs": {"<key>": null | [{"text": "<request, one line>", "at": "<node>", "record": "<decision line>", "also": ["<earlier key>"]} | {"ref": "req:<n>"}]}}';
 
-/** {rows, since} of the project at cwd when its state marker exists, else null: `since` = the marker's mtime (`optInAt`), the first message the gate checks. */
+/** {rows, since} of the project at cwd when its state marker exists and its ledger holds an `optin` row, else null: `since` = the opt-in instant (`optInAt`), the first message the gate checks. No row (a pre-0.1.22 project): nothing is gated until migration 0.1.22_optin_row writes it. */
 export function adoption(cwd) {
   const root = projectRoot(cwd);
   if (root === null || !stateOn(root)) return null;
   const rows = readLedger(docsPaths(root).ledger);
-  return { rows, since: optInAt(root) };
+  const since = optInAt(rows);
+  return since === null ? null : { rows, since };
 }
 
 /** Manager messages since `since` whose key has no ledger `msg` row, in transcript order. */
