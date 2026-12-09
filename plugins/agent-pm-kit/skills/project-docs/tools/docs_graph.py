@@ -35,6 +35,9 @@ around NODE [--depth N]: one line each --
   msg <key>                                            a request only: each message linked to it (`<session8>.<record8>`, the transcript to recall)
   <d> out|in <type>[:<rel>] <other> [L<line>]          d = hops (1 unless --depth > 1); `via <id>` when d > 1
   code <STATE> <path#Symbol> [detail]                  for a doc: its citations; for a code node: who cites it
+  intake (under the node line; a code `path#Symbol` or a doc `doc#Section` with a span): `read: Read <path> offset=<a> limit=<n>` (the body channel);
+                                  a code symbol also `calls (same file):`, one level: each same-file callee's header, joined, + its doc's first line
+                                  (`symbol_intake`); over SYMBOL_READ_MAX lines: a class reads per member, a function in parts
 Ids are printed without the leading `.agent/` where that is unambiguous; NODE accepts either form.
 While `migration: incremental` is on, the node, up and down lines of a legacy doc (or a section of one) end ` legacy (<reason>)` (`docs_drift.legacy_marks`, the one rule).
 
@@ -111,6 +114,7 @@ from docs_data import changed_after, refs as data_refs
 from docs_drift import _docs, legacy_marks, legacy_tag
 from docs_index import resolve as resolve_doc
 from _project import _git_argv, code_root, git, git_runner, to_host
+from _lang import Symbol
 from docs_links import DOCS, ROOT, Row, Symbols, citations, load, resolve, scalar
 
 SCHEMA = 1
@@ -244,7 +248,7 @@ def code_node(g: Graph, code: Path, nid: str, symbols: Symbols | None) -> str:
     return nid
 
 
-def build(states: bool = True, code_flag: str | None = None) -> Graph:
+def build(states: bool = True, code_flag: str | None = None, symbols: Symbols | None = None) -> Graph:
     """The whole graph. states=False skips the code root: no git resolution of citations (no `state` on cites edges), no `lines` on code nodes -- drift and `docs_state` need neither."""
     g = Graph()
     paths = _docs()
@@ -377,7 +381,7 @@ def build(states: bool = True, code_flag: str | None = None) -> Graph:
 
     # Code: citations as edges, state per citing doc (each doc has its own code_at).
     code = code_root(ROOT, code_flag)
-    symbols = Symbols(code)
+    symbols = symbols or Symbols(code)
     if states and code.is_dir():
         rows = resolve(code, load(paths), symbols=symbols)
     else:  # no states: every citation, unjudged
@@ -653,6 +657,79 @@ def _size(n: dict) -> str:
     if n["type"] == "doc" and "bytes" in n:
         return f"{n['bytes'] / 1024:.1f}KB {n['lines']}L"
     return f"{n['lines']}L" if "lines" in n else ""
+
+
+# Intake cap (`symbol_intake`), plan req272 S1 / D3. Derivation: the Haiku p90 of the reads workers chose on the edited file that held the edited
+# line is 150, the Opus median of the same reads about 135; under 150, 99.6 % of Python functions and 93 % of classes print as one read.
+SYMBOL_READ_MAX = 150
+
+
+def _read(path: str, a: int, b: int) -> str:
+    return f"read: Read {path} offset={a} limit={b - a + 1}"
+
+
+def _span_reads(path: str, a: int, b: int) -> list[str]:
+    """One read line for a span within SYMBOL_READ_MAX lines; longer: an `in parts` line, then one read line per part."""
+    if b - a + 1 <= SYMBOL_READ_MAX:
+        return [_read(path, a, b)]
+    parts = [_read(path, s, min(s + SYMBOL_READ_MAX - 1, b)) for s in range(a, b + 1, SYMBOL_READ_MAX)]
+    return [f"read: in parts of <= {SYMBOL_READ_MAX} lines", *parts]
+
+
+def _header(src: list[str], sym: Symbol) -> tuple[int, str]:
+    """(last header line, header joined to one line). The header is the lines before the body; a symbol with no body is its whole span."""
+    last = sym.body_lineno - 1 if sym.body_lineno else sym.endlineno
+    return last, " ".join(x.strip() for x in src[sym.lineno - 1:last])
+
+
+def _doc_first(sym: Symbol) -> str:
+    text = sym.doc.value.strip() if sym.doc else ""
+    return text.splitlines()[0] if text else ""
+
+
+def _callees(src: list[str], table: dict[str, Symbol], key: str) -> list[str]:
+    """Same-file keys named in `key`'s span, one level: its identifiers matched on each key's last segment. `key` and its members are out; an ambiguous name lists every match."""
+    sym = table[key]
+    names = set(re.findall(r"\b[A-Za-z_]\w*\b", "\n".join(src[sym.lineno - 1:sym.endlineno])))
+    hits = [k for k in table if k != key and not k.startswith(key + ".") and k.rpartition(".")[2] in names]
+    return sorted(hits, key=lambda k: table[k].lineno)
+
+
+def symbol_intake(g: Graph, nid: str, symbols: Symbols) -> list[str]:
+    """Lines under a node's line: the read of its span (the body channel), and for a code symbol its same-file callees. [] when the node has no span."""
+    n = g.nodes[nid]
+    if n["type"] == "section":
+        return _span_reads(f"docs/{n['doc']}", n["line"], n["end"])
+    if n["type"] != "code" or "end" not in n:
+        return []
+    path, _, key = nid.partition("#")
+    table = symbols.table(path)
+    src = (symbols.code / path).read_text(encoding="utf-8", errors="ignore").splitlines()
+    sym = table[key]
+    if sym.kind == "class" and sym.endlineno - sym.lineno + 1 > SYMBOL_READ_MAX:
+        members = sorted((m for m in table if m.rpartition(".")[0] == key), key=lambda m: table[m].lineno)
+        lines = [f"{_read(path, table[m].lineno, table[m].endlineno)}  L{table[m].lineno}-{table[m].endlineno} {m}" for m in members]
+    else:
+        lines = _span_reads(path, sym.lineno, sym.endlineno)
+    callees = _callees(src, table, key)
+    if not callees:
+        return lines
+    # Node line + read lines + `calls` line + callees within the cap: full headers, else `L.. name` only.
+    full = 1 + len(lines) + 1 + len(callees) <= SYMBOL_READ_MAX
+    block = ["calls (same file):"]
+    for k in callees:
+        s = table[k]
+        if full:
+            last, header = _header(src, s)
+            doc = _doc_first(s)
+            block.append(f"  L{s.lineno}-{last} {header}" + (f" -- {doc}" if doc else ""))
+        else:
+            block.append(f"  L{s.lineno}-{s.endlineno} {k}")
+    return [*lines, *block]
+
+
+def outline_lines(symbols: Symbols, path: str) -> list[str]:
+    return [f"outline {path}:", *(f"L{s.lineno}-{s.endlineno} {s.name}" for s in symbols.outline(path))]
 
 
 def around(g: Graph, nid: str, depth: int, legacy: dict[str, str] | None = None) -> list[str]:
@@ -1155,7 +1232,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--code-root", metavar="DIR", help="code checkout the docs cite (default: as docs_links.py)")
     sub = parser.add_subparsers(dest="command", required=True)
-    a = sub.add_parser("around", help="a node's parent chain, children, neighbours and code status, one line each")
+    a = sub.add_parser("around", help="a node's parent chain, children, neighbours and code status, one line each; a span's read line and same-file callees")
     a.add_argument("node", help="doc path, doc#Section, or cited code path")
     a.add_argument("--depth", type=int, default=1, help="hops of neighbours (default: %(default)s)")
     sub.add_parser("json", help="the whole graph as JSON (schema in the description)")
@@ -1180,19 +1257,29 @@ def main() -> int:
     if args.command == "candidates":  # no citation states needed: skip the git resolution
         print("\n".join(candidates(build(states=False, code_flag=args.code_root)) or ["none"]))
         return 0
-    g = build(code_flag=args.code_root)
+    code = code_root(ROOT, args.code_root)
+    symbols = Symbols(code)
+    g = build(code_flag=args.code_root, symbols=symbols)
     if args.command == "json":
         print(json.dumps(g.as_json(), indent=1, ensure_ascii=False))
         return 0
     if args.command == "around":
+        path, _, key = args.node.partition("#")
         nid = lookup(g, args.node)
-        code = code_root(ROOT, args.code_root)
-        if nid is None and (code / args.node.partition("#")[0]).is_file():  # an uncited code path or path#Symbol: a brief names spans before a doc cites them
-            symbols = Symbols(code)
+        uncited = nid is None and (code / path).is_file()  # an uncited code path or path#Symbol: a brief names spans before a doc cites them
+        if uncited:
             nid = code_node(g, code, args.node, symbols)
-            if "#" in nid and "end" not in g.nodes[nid]:
-                raise SystemExit(f"`{args.node}`: no symbol span ({symbols.lookup(*nid.split('#', 1)) or 'no language backend for the file'})")
-        print("\n".join(around(g, nid or find(g, args.node), max(1, args.depth), legacy_marks())))
+        nid = nid or find(g, args.node)
+        node = g.nodes[nid]
+        if node["type"] == "code" and "#" in nid and "end" not in node:
+            if isinstance(symbols.table(path), dict):  # a stale id: the did-you-mean, then the file's outline; exit 0
+                print(f"`{args.node}`: {symbols.lookup(path, key)}")
+                print("\n".join(outline_lines(symbols, path)))
+                return 0
+            if uncited:
+                raise SystemExit(f"`{args.node}`: no symbol span ({symbols.lookup(path, key) or 'no language backend for the file'})")
+        lines = around(g, nid, max(1, args.depth), legacy_marks())
+        print("\n".join([lines[0], *symbol_intake(g, nid, symbols), *lines[1:]]))
         return 0
     steps = path(g, find(g, args.a), find(g, args.b))
     if steps is None:
