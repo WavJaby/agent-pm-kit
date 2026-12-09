@@ -1,10 +1,11 @@
 {
   "name": "agent-pm-kit",
   "version": "0.1.21",
-  "description": "PM and worker rules, quota sampling and delegation tools for Claude Code",
+  "description": "Turn one Claude Code session into a project manager for your AI agents: briefs, routing by task kind across Claude, Codex and Antigravity accounts, quota pacing, context management and a project docs graph",
   "author": { "name": "WavJaby" },
   "repository": "https://github.com/WavJaby/agent-pm-kit",
   "license": "MIT",
+  "keywords": ["multi-agent", "orchestration", "delegation", "subagents", "quota", "codex", "antigravity", "gemini", "t3-code", "context-management"],
   "userConfig": {
     "reply_language": {
       "type": "string",

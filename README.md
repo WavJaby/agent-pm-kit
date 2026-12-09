@@ -1,13 +1,19 @@
 # agent-pm-kit
 
-agent-pm-kit is a Claude Code plugin for coordinating a PM session with worker agents. Its mechanisms include:
+**Manage your AI agents like a boss.** agent-pm-kit is a Claude Code plugin that turns one session into a project manager (PM): it plans the work, splits it into briefs, hands each one to the right worker agent across Claude, Codex and Antigravity, reviews what comes back and lands it, while it keeps your quota and context in check.
 
-- Model-and-effort routing by task kind, ranked from benchmark priors and the kit's own worker outcomes.
-- Subscription-window pacing across several accounts, with usage policies and quota reports.
-- Context-cap bands and a clean-point, self-queued PM compact in T3 Code.
-- A project ledger that blocks a turn ending with an unrecorded manager message.
-- A private project-docs corpus with a pre-commit drift gate and hidden per-file notes.
-- Personal memory shared across configured Claude Code, Codex, and Antigravity environments.
+## Why use it
+
+- **Manage agents like a boss**: you talk to one PM; workers get written briefs with a role (implementer, researcher, designer, reviewer, tester), work in their own git worktree, ask the PM when a brief is unclear, and report back in a fixed shape the PM checks before landing.
+- **Automatic work distribution**: each task is routed to a model, effort level and account by its kind, ranked from public benchmark data and the kit's own record of which workers finished which tasks.
+- **Cross account and cross platform**: several Claude subscriptions, Codex and Antigravity (through T3 Code) in one pool; per-account pacing keeps each 5-hour and weekly window from running out early, and an HTML report shows use, spend and forecasts.
+- **Spend less, get more done**: on the maintainer's own usage, the PM context cap cut cost per PM call by 36% (44% once settled, Dec 2026), and starting tasks on Haiku with escalation to Opus fit about 1.45x the tasks into the same quota (14-day median, Nov 2026). Numbers from one person's workload, not a controlled benchmark; the Haiku-started tasks were smaller on average.
+- **Fewer compactions, no lost progress**: workers do the file reading, so the PM context grows by short reports instead of raw files; when it does compact, it does so at a clean point, and open requests, running workers and unlanded commits are re-injected from the project ledger.
+- **Works overnight**: keep-alive wakes, self-queued compaction and logged "manager away" decisions let a T3 Code session keep dispatching and landing while you sleep; you review the logged decisions in the morning.
+- **Nothing you asked for gets lost**: every message you send is recorded as a request in the project ledger; the PM cannot end its turn while one is unrecorded, and an open request stays visible until a document records its outcome.
+- **Docs as a graph**: a private project-docs corpus with section ids, a request and state ledger, a graph query (`docs_graph.py around`), a pre-commit drift gate, and hidden per-file engineering notes, so agents read the few sections that matter instead of whole folders.
+- **Personal memory everywhere**: one private store of your preferences and corrections, loaded by Claude Code, Codex and Antigravity alike.
+- **Safe setup**: setup backs up before every change, restores byte-identical, never overwrites your own rules or settings, and asks before each integration.
 
 ## Get started
 
