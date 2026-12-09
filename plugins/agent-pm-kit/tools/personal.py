@@ -28,6 +28,7 @@ sys.path.insert(0, os.path.join(ROOT, "skills", "delegation-orchestrator", "scri
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _paths import personal_index, state_root
 import setup  # codex_homes, codex_override, ours_head, platforms_record, write_if_changed: one override writer for setup and sync
+import migrate  # record(): the one writer of migrations.json, shared with migrate.py apply's refresh
 
 TYPES = ("user", "feedback", "tool", "reference")
 NEEDS_WHY = ("feedback", "tool")  # rule: these add Why: + How to apply:
@@ -540,8 +541,14 @@ def selftest():
         cls[hs["old"]] = {"home": "skip"}
         with open(cf, "w", encoding="utf-8") as f:
             json.dump(cls, f)
+        recf = os.path.join(hm, ".agent-pm-kit", "migrations.json")  # the owed entry a session start wrote while the migration was pending
+        with open(recf, "w", encoding="utf-8") as f:
+            json.dump({"global": {"checked": "K1", "pending": [{"id": "0.1.20_personal_memory", "version": "0.1.20", "scope": "global", "kind": "guided", "summary": "s", "while_pending": "w"}]}}, f)
         out = run(hm, "migrate", "apply", cf)
         ok(out.get("written") == [] and out.get("skipped") == 1 and out.get("verify") == {"pending": 0}, f"apply deferred later: {out!r:.300}")
+        with open(recf, encoding="utf-8") as f:
+            owed = [m["id"] for m in json.load(f)["global"]["pending"]]
+        ok(owed == [] and json.load(open(recf, encoding="utf-8"))["global"]["checked"] == "K1", f"record kept the finished migration owed: {owed}")
         ok(index(hm) == HEAD + "role [user] -- manager is a PM\nuv-pin [tool] -- uv run needs --no-project in hooks\n", f"apply index: {index(hm)!r}")
         got = open(m4, encoding="utf-8").read() if os.path.isfile(m4) else ""
         want = f"---\none_line: Gradle build needs JDK 21\nstatus: live\n---\n\n# M4 Gradle build needs JDK 21\n\nUse JDK 21.\n\nSource: Claude Code auto-memory `build`, migrated {datetime.date.today().isoformat()}.\n"
@@ -587,6 +594,11 @@ def main():
         if not a.file:
             ap.error("migrate apply needs FILE")
         out, rc = migrate_apply(a.file)
+        if rc == 0:  # the global migration may be finished: refresh its owed entry, as migrate.py apply does for its scope
+            try:
+                migrate.record(None, migrate.listing(migrate.load(), None))
+            except TimeoutError as e:
+                out, rc = {**out, "error": f"record locked: {e}"}, 1
     else:
         ap.print_help()
         return 2

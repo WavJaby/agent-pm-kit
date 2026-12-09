@@ -249,6 +249,65 @@ class Migrate(unittest.TestCase):
         with open(rec, encoding="utf-8") as f:
             self.assertEqual(f.read(), before)
 
+    def test_apply_drops_the_applied_one_from_the_owed_list_and_keeps_checked(self):
+        self.flag("0.1.0", "one")
+        self.flag("0.1.1", "two")
+        rec = os.path.join(self.home, ".agent-pm-kit", "migrations.json")
+        self.assertEqual(self.run_("list", "--project", self.a, "--record", "K1")[0], 0)
+        self.assertEqual(self.run_("apply", "0.1.0_one", "--project", self.a), (0, {"applied": ["0.1.0_one"]}))
+        with open(rec, encoding="utf-8") as f:
+            got = json.load(f)["projects"][os.path.abspath(self.a)]
+        self.assertEqual((got["checked"], [m["id"] for m in got["pending"]]), ("K1", ["0.1.1_two"]))
+
+    def test_apply_keeps_declined_ids_in_the_owed_list(self):
+        self.flag("0.1.0", "one")
+        self.flag("0.1.1", "two")
+        rec = os.path.join(self.home, ".agent-pm-kit", "migrations.json")
+        self.assertEqual(self.run_("list", "--project", self.a, "--record", "K1")[0], 0)
+        self.assertEqual(self.run_("decline", "0.1.1_two", "--project", self.a), (0, {"declined": "0.1.1_two"}))
+        self.assertEqual(self.run_("apply", "0.1.0_one", "--project", self.a), (0, {"applied": ["0.1.0_one"]}))
+        with open(rec, encoding="utf-8") as f:
+            got = json.load(f)["projects"][os.path.abspath(self.a)]
+        self.assertEqual((got["declined"], [m["id"] for m in got["pending"]]), (["0.1.1_two"], ["0.1.1_two"]))
+
+    def test_failed_apply_leaves_the_owed_list_as_it_was(self):
+        self.add("0.2.0_broken", BROKEN)
+        rec = os.path.join(self.home, ".agent-pm-kit", "migrations.json")
+        self.assertEqual(self.run_("list", "--project", self.a, "--record", "K1")[0], 0)
+        with open(rec, encoding="utf-8") as f:
+            before = f.read()
+        self.assertEqual(self.run_("apply", "0.2.0_broken", "--project", self.a)[0], 1)
+        with open(rec, encoding="utf-8") as f:
+            self.assertEqual(f.read(), before)
+
+    def test_global_apply_drops_it_from_the_host_entry(self):
+        self.add("0.1.9_g", FLAG.format(v="0.1.9", scope="global", name="g.flag"))
+        rec = os.path.join(self.home, ".agent-pm-kit", "migrations.json")
+        self.assertEqual(self.run_("list", "--record", "K1")[0], 0)
+        self.assertEqual(self.run_("apply", "0.1.9_g", "--project", self.a), (0, {"applied": ["0.1.9_g"]}))
+        with open(rec, encoding="utf-8") as f:
+            got = json.load(f)["global"]
+        self.assertEqual((got["checked"], got["pending"]), ("K1", []))
+
+    def test_apply_writes_no_record_when_nothing_was_checked(self):
+        self.flag("0.1.0", "one")
+        self.assertEqual(self.run_("apply", "0.1.0_one", "--project", self.a), (0, {"applied": ["0.1.0_one"]}))
+        self.assertFalse(os.path.exists(os.path.join(self.home, ".agent-pm-kit", "migrations.json")))
+
+    def test_apply_under_a_held_record_lock_exits_1_and_a_rerun_writes_the_record(self):
+        self.flag("0.1.0", "one")
+        rec = os.path.join(self.home, ".agent-pm-kit", "migrations.json")
+        self.assertEqual(self.run_("list", "--project", self.a, "--record", "K1")[0], 0)
+        open(rec + ".lock", "w").close()  # the refresh waits LOCK_WAIT_S, then gives up; the migration itself is applied
+        try:
+            rc, out = self.run_("apply", "0.1.0_one", "--project", self.a)
+        finally:
+            os.remove(rec + ".lock")
+        self.assertEqual((rc, out["applied"]), (1, ["0.1.0_one"]))
+        self.assertIn("record locked", out["error"])
+        self.assertEqual(self.run_("apply", "0.1.0_one", "--project", self.a), (0, {"applied": []}))  # a rerun refreshes
+        self.assertEqual(self.recorded(), [])
+
     def test_scope_limits_list_and_apply(self):
         self.flag("0.1.0", "one")
         self.add("0.1.1_host", FLAG.format(v="0.1.1", scope="global", name="host.flag"))
