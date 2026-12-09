@@ -2,7 +2,7 @@
 
 Unofficial, not affiliated with T3 Code or T3 Tools, Inc.
 
-agent-pm-kit is a Claude Code plugin for running a PM session that delegates work to worker agents. It provides PM and worker rules with briefs, roles and reporting limits; model and effort routing by task kind; quota sampling and per-account pacing across subscription windows; context-cap bands and a clean-point PM compact in T3 Code; a project-docs corpus with an item ledger and drift checks; and personal memory shared across configured Claude Code, Codex and Antigravity environments.
+**Manage your AI agents like a boss.** agent-pm-kit turns one Claude Code session into a project manager that splits work, routes each task to the right model and account, and lands the results. It provides PM and worker rules with briefs, roles and reporting limits; model and effort routing by task kind; quota sampling and per-account pacing across subscription windows; context-cap bands and a clean-point PM compact in T3 Code; a project-docs corpus with an item ledger and drift checks; and personal memory shared across configured Claude Code, Codex and Antigravity environments.
 
 ## Install
 
