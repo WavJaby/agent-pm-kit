@@ -17,6 +17,9 @@ Cannot. Route the slice to a Claude model by §3 and say so in the reply.
 ## Steer a running worker
 `SendMessage` with `to` = the worker's name or agent id. It also continues a worker whose report already returned, with its context intact (Agent tool description; not probed here): the path for a granted `need` (SKILL §5 step 6), after `context_usage.py --extend K --session <agent id from its cap message>`. Whether that id equals the `agentId` the Agent result shows was not probed: send to the result's id or name.
 
+## Answer a worker's question
+No consult path for a native `Agent` worker: its question is answered at its turn end with `SendMessage` to its agent id (*Steer a running worker*), gated per SKILL §5 step 3. A mid-run consult needs a T3 `delegate_task` worker (`references/t3.md`).
+
 ## Continue a capped worker
 A new `Agent` call whose prompt names the capped branch and the state note committed in it; with `isolation: "worktree"` its worktree branches from the default branch, so the prompt's first step is `git merge <capped branch>` (SKILL §11). Same for an escalation. Never `SendMessage` to the capped worker unless its `need` was granted: a send resumes it from its full transcript.
 

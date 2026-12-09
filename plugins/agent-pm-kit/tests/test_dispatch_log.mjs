@@ -8,7 +8,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { completions, inputRecords } from "../hooks/sticky.mjs";
-import { legacyLines, legacyNodes, modelReminder } from "../hooks/dispatch-log.mjs";
+import { answerOf, cancelRows, consultBy, consultRows, legacyLines, legacyNodes, modelReminder, stopRows } from "../hooks/dispatch-log.mjs";
 import { hook, rows, withHome } from "./harness.mjs";
 
 const FIX = fileURLToPath(new URL("./fixtures/dispatch/", import.meta.url));
@@ -617,4 +617,130 @@ test("dispatch-log: docs/.agent without the .project-docs marker -> no ledger ro
   fs.writeFileSync(path.join(p.proj, "docs", ".agent", ".project-docs"), "layout: off\n");
   assert.equal(postTool(h, p, delegatePayload()).rc, 0);
   assert.deepEqual(p.ledger().map((r) => r.t), ["dispatch"]);
+}));
+
+// Consult (R34 C2; rules Worker "Consult / raise"): a worker's question answered by the PM. A delegate_task worker with a Kind: line has a dispatch row and an open routing attempt;
+// the answer is PostToolUse of t3_pending_request (respond) or of t3_thread_send (CONSULT-ANSWER: prefix). The thread id is the dispatch's childThreadId (measured 2026-12-09).
+const CONSULT_BRIEF = "Role: implementer\nTask: consult-x\nKind: bounded\n\nbody";
+const RESUMED = "node:delegated-task:command%3Amcp%3A<uuid:c0ffee00>%3Adelegate-task%3A<uuid:c0ffee01>"; // taskId of a send to the finished worker thread
+const consultPayload = (tool, input, response = "{}") => ({ ...payload("payload-post-tool-mcp-4.json"), tool_name: tool, tool_input: input, tool_response: response });
+const respond = (h, p, thread, answers) => postTool(h, p, consultPayload("mcp__t3-code__t3_pending_request", { threadId: thread, requestId: "req-1", action: "respond", answers }));
+const send = (h, p, thread, message, response = JSON.stringify({ taskId: RESUMED })) => postTool(h, p, consultPayload("mcp__t3-code__t3_thread_send", { threadId: thread, message }, response));
+const completionRelay = (id, thread, body) => ({ type: "user", message: { role: "user", content: `Delegated task ${id} (consult-x) in child thread ${thread} [completed]:\n${body}` } });
+const jsonl = (...recs) => `${recs.map((o) => JSON.stringify(o)).join("\n")}\n`;
+// the delegate_task dispatch of CONSULT_BRIEF (no result yet): { taskId, thread = childThreadId, session }
+function dispatchWorker(h, p) {
+  assert.equal(spawnSync("git", ["init", "-q", p.proj]).status, 0); // a real repo: route_log --project refuses project()'s bare .git dir (as test at line 361 does)
+  h.write(".agent-pm-kit/accounts.json", { accounts: { "100000000001": { t3_provider: "claudeAgent" } } });
+  const d = delegatePayload(CONSULT_BRIEF);
+  d.tool_input = { ...d.tool_input, target: { providerInstanceId: "claudeAgent", model: "claude-haiku-5-5" } };
+  assert.equal(postTool(h, p, d).rc, 0);
+  const { taskId, childThreadId } = JSON.parse(d.tool_response[0].text);
+  return { taskId, thread: childThreadId, session: d.session_id };
+}
+
+test("dispatch-log answerOf: respond -> the answer values (question text dropped); a CONSULT-ANSWER send -> its text and the resumed taskId; other actions, tools and messages -> null", () => {
+  const respondIn = (input) => ({ tool_name: "mcp__t3-code__t3_pending_request", tool_input: { threadId: THREAD_ID, requestId: "req-1", action: "respond", ...input } });
+  const sendIn = (message, response = JSON.stringify({ taskId: RESUMED })) => ({ tool_name: "mcp__t3-code__t3_thread_send", tool_input: { threadId: THREAD_ID, message }, tool_response: response });
+  assert.deepEqual(answerOf(respondIn({ answers: { "Which option?": "B", "How many?": 2 } })), { thread: THREAD_ID, answers: ["B", "2"] });
+  assert.equal(answerOf(respondIn({ action: "list" })), null);
+  assert.equal(answerOf(respondIn({ action: "read" })), null);
+  assert.equal(answerOf(respondIn({ answers: "B" })), null);
+  assert.equal(answerOf({ tool_name: "mcp__t3-code__t3_pending_request", tool_input: { action: "respond", answers: { q: "B" } } }), null); // no threadId
+  assert.deepEqual(answerOf(sendIn("CONSULT-ANSWER:  use option B ")), { thread: THREAD_ID, answers: ["use option B"], resumed: RESUMED });
+  assert.deepEqual(answerOf(sendIn("CONSULT-ANSWER: y", JSON.stringify({ status: "queued" }))), { thread: THREAD_ID, answers: ["y"] }); // no taskId: no resumed
+  assert.equal(answerOf(sendIn("plain message")), null);
+  assert.equal(answerOf({ tool_name: "mcp__t3-code__t3_thread_read", tool_input: { threadId: THREAD_ID } }), null);
+});
+
+test("dispatch-log consultRows: the row of the dispatch whose thread is the answer's; keys t/ts/session/id/thread/answers (+ resumed), no question text; no dispatch of that thread -> []", () => {
+  const ts = "2026-12-09T10:05:00.000Z";
+  const ledger = [{ t: "dispatch", ts: "2026-12-09T10:00:00.000Z", session: "s0", id: "task-a", thread: "thread:a" }, { t: "dispatch", ts: "2026-12-09T10:01:00.000Z", session: "s0", id: TASK_ID, thread: THREAD_ID }];
+  const p = { session_id: "s1" };
+  assert.deepEqual(consultRows(p, { thread: THREAD_ID, answers: ["B"] }, ledger, ts), [{ t: "consult", ts, session: "s1", id: TASK_ID, thread: THREAD_ID, answers: ["B"] }]);
+  assert.deepEqual(consultRows(p, { thread: THREAD_ID, answers: ["B"], resumed: RESUMED }, ledger, ts), [{ t: "consult", ts, session: "s1", id: TASK_ID, thread: THREAD_ID, answers: ["B"], resumed: RESUMED }]);
+  assert.deepEqual(consultRows(p, { thread: "thread:none", answers: ["B"] }, ledger, ts), []);
+});
+
+test("dispatch-log consultBy: review only when an answer starts with [by review] (blanks before it ignored); any other answer -> pm", () => {
+  assert.equal(consultBy(["B"]), "pm");
+  assert.equal(consultBy(["see [by review] B"]), "pm");
+  assert.equal(consultBy(["[by review] B"]), "review");
+  assert.equal(consultBy(["  [by review] B"]), "review");
+  assert.equal(consultBy(["B", "[by review] C"]), "review");
+});
+
+test("dispatch-log stopRows: a CONSULT: relay is a question (no row); the resumed task's finished relay -> one report of the attempt, not of the resumed id", () => withHome((h) => {
+  const ts = "2026-12-09T10:06:00.000Z";
+  const dispatch = { t: "dispatch", ts, session: "s0", id: TASK_ID, thread: THREAD_ID };
+  const consult = { t: "consult", ts, session: "s1", id: TASK_ID, thread: THREAD_ID, answers: ["B"], resumed: RESUMED };
+  const f = h.write("t.jsonl", jsonl(completionRelay(TASK_ID, THREAD_ID, "CONSULT: A or B?"), completionRelay(RESUMED, THREAD_ID, "report body")));
+  assert.deepEqual(stopRows({ transcript_path: f, session_id: "s1" }, [dispatch], ts), []); // the question writes nothing; the resumed relay has no attempt yet
+  assert.deepEqual(stopRows({ transcript_path: f, session_id: "s1" }, [dispatch, consult], ts), [{ t: "report", ts, session: "s1", id: TASK_ID, status: "completed" }]);
+}));
+
+test("dispatch-log cancelRows: task_cancel of a resumed task -> the cancelled report of its attempt (the dispatch id); none once that attempt is reported", () => {
+  const ts = "2026-12-09T10:07:00.000Z";
+  const ledger = [{ t: "dispatch", ts, session: "s0", id: TASK_ID, thread: THREAD_ID }, { t: "consult", ts, session: "s1", id: TASK_ID, thread: THREAD_ID, answers: ["B"], resumed: RESUMED }];
+  const cancel = { session_id: "s1", tool_input: { reason: "Manager: stop." }, tool_response: JSON.stringify({ taskId: RESUMED, status: "cancel_requested" }) };
+  assert.deepEqual(cancelRows(cancel, ledger, ts), [{ t: "report", ts, session: "s1", id: TASK_ID, status: "cancelled", reason: "Manager: stop." }]);
+  assert.deepEqual(cancelRows(cancel, [...ledger, { t: "report", ts, session: "s1", id: TASK_ID, status: "completed" }], ts), []);
+});
+
+test("dispatch-log completions: consult: true only when the T3 relay's first non-empty body line is CONSULT: (a preface line is not read: named limit, the turn end counts as a report)", () => withHome((h) => {
+  const f = h.write("t.jsonl", jsonl(completionRelay("a1", THREAD_ID, "\n  CONSULT: A or B?"), completionRelay("a2", THREAD_ID, "Done.\nCONSULT: text inside the report"), completionRelay("a3", THREAD_ID, "report body")));
+  assert.deepEqual(completions(f), [{ id: "a1", status: "completed", consult: true }, { id: "a2", status: "completed" }, { id: "a3", status: "completed" }]);
+}));
+
+test("dispatch-log consult: a PM answer (t3_pending_request respond) -> one consult row (answer values, no question text) and one routing consult row by pm; a list or an unknown thread -> nothing", () => withHome((h) => {
+  const p = project(h);
+  const { taskId, thread, session } = dispatchWorker(h, p);
+  assert.equal(respond(h, p, thread, { "Which option?": "B" }).out, "");
+  assert.deepEqual(p.ledger().slice(1).map(noTs), [{ t: "consult", session, id: taskId, thread, answers: ["B"] }]);
+  assert.equal(fs.readFileSync(p.file, "utf8").includes("Which option?"), false);
+  const [dispatch, consult] = rows(ROUTING(h));
+  assert.deepEqual([consult.type, consult.task, consult.by, consult.candidate], ["consult", "consult-x", "pm", dispatch.candidate]);
+  assert.equal(postTool(h, p, consultPayload("mcp__t3-code__t3_pending_request", { threadId: thread, action: "list" })).out, "");
+  respond(h, p, "thread:unknown", { "Q?": "B" });
+  assert.equal(p.ledger().length, 2);
+  assert.equal(rows(ROUTING(h)).length, 2);
+  assert.equal(p.errors().length, 0);
+}));
+
+test("dispatch-log consult: a CONSULT-ANSWER send answered by a review worker ([by review]) -> routing consult by review; the send's resumed taskId rides on the consult row", () => withHome((h) => {
+  const p = project(h);
+  const { taskId, thread, session } = dispatchWorker(h, p);
+  send(h, p, thread, "CONSULT-ANSWER: [by review] option A, the diff is clean");
+  assert.deepEqual(p.ledger().slice(1).map(noTs), [{ t: "consult", session, id: taskId, thread, answers: ["[by review] option A, the diff is clean"], resumed: RESUMED }]);
+  assert.deepEqual(rows(ROUTING(h)).slice(1).map((r) => [r.type, r.by]), [["consult", "review"]]);
+  assert.equal(p.errors().length, 0);
+}));
+
+test("dispatch-log consult: an unparsable t3_thread_send result -> one hookError row; the consult and routing rows still land, without resumed", () => withHome((h) => {
+  const p = project(h);
+  const { taskId, thread, session } = dispatchWorker(h, p);
+  assert.equal(send(h, p, thread, "CONSULT-ANSWER: B", "not json").rc, 0);
+  assert.deepEqual(p.ledger().slice(1).map(noTs), [{ t: "consult", session, id: taskId, thread, answers: ["B"] }]);
+  assert.deepEqual(rows(ROUTING(h)).slice(1).map((r) => [r.type, r.by]), [["consult", "pm"]]);
+  assert.equal(p.errors().length, 1);
+}));
+
+test("dispatch-log stop: a worker's CONSULT: turn end writes no row and the attempt stays open; the resumed task of the PM's send that then finishes -> one report of the attempt", () => withHome((h) => {
+  const p = project(h);
+  const { taskId, thread } = dispatchWorker(h, p);
+  send(h, p, thread, "CONSULT-ANSWER: B");
+  stop(h, p, h.write("t.jsonl", jsonl(completionRelay(taskId, thread, "CONSULT: A or B?"))));
+  assert.deepEqual(reports(p), []);
+  stop(h, p, h.write("t.jsonl", jsonl(completionRelay(taskId, thread, "CONSULT: A or B?"), completionRelay(RESUMED, thread, "report body"))));
+  assert.deepEqual(reports(p), [{ t: "report", session: "s1", id: taskId, status: "completed" }]);
+}));
+
+test("dispatch-log post-tool: task_cancel of a PM answer's resumed task -> one cancelled report of the worker's attempt; its routing attempt closes abandoned", () => withHome((h) => {
+  const p = project(h);
+  const { taskId, thread } = dispatchWorker(h, p);
+  send(h, p, thread, "CONSULT-ANSWER: B");
+  const cancel = { ...payload("payload-post-tool-delegate-task-wait-8.json"), tool_name: "mcp__t3-code__task_cancel", tool_input: { taskId: RESUMED, reason: "Manager: stop." }, tool_response: JSON.stringify({ taskId: RESUMED, status: "cancel_requested" }) };
+  assert.equal(postTool(h, p, cancel).rc, 0);
+  assert.deepEqual(p.ledger().slice(2).map(noTs), [{ t: "report", session: cancel.session_id, id: taskId, status: "cancelled", reason: "Manager: stop." }]);
+  assert.deepEqual(rows(ROUTING(h)).slice(-1).map((r) => [r.type, r.task, r.outcome]), [["outcome", "consult-x", "abandoned"]]);
 }));

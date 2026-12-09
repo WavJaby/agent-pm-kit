@@ -115,7 +115,7 @@ Dispatch-only (`layout: off`, no plan corpus): no plan round; the request is the
 1. Read the report.
 2. Verify any claim that looks wrong or load-bearing before it reaches the manager or another brief: read the cited file or log, ask the same worker, or start a fresh worker to check, whichever is cheapest. Relay unverified claims only with their source tag.
 3. Gate a worker's report, question or proposal before the manager sees it: check it against the plan, the decision records and the project rules, then take exactly one of:
-   - The documents or the project's decision principles already answer it: answer the worker (a new brief citing the document), tell the manager the decision and its basis; do not forward the question.
+   - The documents or the project's decision principles already answer it: answer the worker (a question it waits on: §11 *Answer a worker's question*; otherwise a new brief citing the document), tell the manager the decision and its basis; do not forward the question.
    - The worker contradicts a document or a rule: push back, with that document in the next brief.
    - Implementation showed the document wrong or silent: update the document; ask the manager only if that changes a decision already made, with the evidence.
    Forward a choice only as Decision gate, Communication says. Novel major decisions (architecture change, dropping a target), deletions, installs and anything needing the manager's credentials still go to the manager.
@@ -201,6 +201,9 @@ Run a worker on the account `route.py rank` picked (BEST's `@budget`). Workers s
 
 ### Steer a running worker
 A message into a worker that still runs, ended early with context to spare, or handed back a `need` the PM granted (§5 step 6).
+
+### Answer a worker's question
+A worker's question (its question tool's notice, or a `CONSULT:` turn end): the PM answers it on the platform's path, gated per §5 step 3; the attempt stays open (no outcome). A native `Agent` worker: answered at its turn end.
 
 ### Continue a capped worker
 A NEW worker whose brief names the capped worker's branch and its state note (committed there, §4). A new worktree branches from the default branch and lacks the capped commits: the brief's first step is `git merge <capped branch>` in its own worktree (a fresh branch fast-forwards; two worktrees cannot check out one branch); the PM merges the capped branch first instead only when its work passes the gates on its own. Same for escalation after a failed round (§3.1 step 4). Never resume the capped context without a granted `need`: it caps again.

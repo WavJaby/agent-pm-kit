@@ -30,6 +30,9 @@ One Antigravity login per T3 instance: `providerInstanceId` `antigravity`. It is
 ## Steer a running worker
 `t3_thread_send` to its thread, as in `references/t3.md`.
 
+## Answer a worker's question
+PM-side: `references/t3.md`. The worker's question tool is `ask_question` (`rules/worker.md` Consult / raise).
+
 ## Continue a capped worker
 A NEW `delegate_task` with the same `target`, whose brief names the state note. Cannot: `context_usage.py` reads Claude transcripts only, so the PM sees no context size for an Antigravity worker; the pasted cap and wrap-up percent are its only bound.
 
