@@ -76,9 +76,9 @@ show [--filter GROUP]... [--plan DOC] [--max-chars N] [--json] [--clean [--messa
   Caps (the plan, Q2): anomaly, running, review, request, held, ask, manager, away uncapped (each line is an action owed); next 3 per plan and 8 in all; report 5 newest; git 8. A capped group ends in
   `(+N: docs_state.py show --filter <group>)`. `--filter` shows only the named groups, uncapped. `--max-chars` (default 6000; 0 = none) drops lines from the tail, last group first, into the same `(+N: ...)` lines.
   `--plan DOC`: only the items of that doc (no git / report group). `--json`: {groups: {group: [line]}, hidden: {group: N}, git_runner: "wsl:<distro>" | "host"}.
-  `--clean`: prints `clean` and exits 0, or the reasons and exits 1: a merge / rebase / cherry-pick in progress in the code root, an open routing attempt, an implementer hand-back with no commit row, or a manager message with no ledger `msg` row. The messages are classified by the
-  Stop-hook's classifier (JS, the only one), so the caller passes their keys: `--messages $(node <plugin>/hooks/project-state.mjs pending <transcript.jsonl>)` prints the unrecorded ones (an empty list = checked, none missing);
-  without `--messages` the message check is not made and the output says so.
+  `--clean [--session ID]`: prints `clean` and exits 0, or the reasons and exits 1: a merge / rebase / cherry-pick in progress in the code root (always); with `--session` (the calling PM's session id, named in the SessionStart injection), that session's own open routing attempts (route log dispatch rows with `session` = ID) and its implementer hand-backs with no commit row (ledger dispatch rows with `session` = ID); a manager message with no ledger `msg` row (with `--messages`). Other sessions' and session-less rows never block; older anomalies stay visible in plain `show` (`!` lines, the `routing` line).
+  The messages are classified by the Stop-hook's classifier (JS, the only one), so the caller passes their keys: `--messages $(node <plugin>/hooks/project-state.mjs pending <transcript.jsonl>)` prints the unrecorded ones (an empty list = checked, none missing);
+  without `--messages` the message check is not made and without `--session` the routing and hand-back checks are not made; the output says so.
 
 Reads: docs/.agent/.ledger.jsonl, docs/.agent/.project-docs, docs/ (the graph), git of the code root; show also ~/.agent-pm-kit/routing/log.jsonl
 Writes: rec: ledger, a decision line in a section (`record` with a section `at`), the removal of a finished `migration:` line in .project-docs; init: docs/.agent (marker, .external-roots, .gitignore, its repo), the ledger's `optin` row, the git info/exclude, with --gate the pre-commit hook; show: nothing
@@ -1048,18 +1048,21 @@ def show(g: Graph, gs: dict, rows: list[dict], filters: tuple[str, ...] = (), ma
     return _flat(list(groups), groups, hidden) or ["no open state"]
 
 
-def clean_reasons(g: Graph, gs: dict, rows: list[dict], messages: list[str] | None, routing: list[dict] | None = None) -> list[str]:
-    """Why the project is not at a clean point (compaction precondition): unfinished git operation, open route attempt, post-opt-in implementer hand-back without a commit row, or unrecorded manager message. [] = clean."""
+def clean_reasons(g: Graph, gs: dict, rows: list[dict], messages: list[str] | None, routing: list[dict] | None = None, session: str | None = None) -> list[str]:
+    """Why the project is not at a clean point (compaction precondition): unfinished git operation, unrecorded manager message, and with `session` (the calling PM's id) its own open route attempts and post-opt-in implementer hand-backs without a commit row. [] = clean.
+    session None: the two session checks are skipped; rows of other sessions and rows without a session never block."""
     reasons = []
     if gs["in_progress"]:
         reasons.append(f"git operation in progress in the code root: {', '.join(gs['in_progress'])}")
-    if routing:
-        reasons.append(f"open routing attempts: {len(routing)} (route.py audit)")
+    if session is not None:
+        mine = [a for a in routing or [] if (a.get("dispatch") or {}).get("session") == session]
+        if mine:
+            reasons.append(f"open routing attempts: {len(mine)} (route.py audit)")
     committed = {lookup(g, node) or node for node in commit_pairs(rows)}
     optin = _epoch(opted_in_at(rows))
     reports = hand_backs(rows)
     for dispatch in rows:
-        if dispatch.get("t") != "dispatch" or dispatch.get("id") not in reports or (dispatch.get("role") or "implementer") != "implementer":
+        if session is None or dispatch.get("session") != session or dispatch.get("t") != "dispatch" or dispatch.get("id") not in reports or (dispatch.get("role") or "implementer") != "implementer":
             continue
         when = _epoch(dispatch.get("ts"))
         if optin is None or when is None or when < optin:
@@ -1091,6 +1094,7 @@ def main() -> int:
     sh.add_argument("--max-chars", type=int, default=DEFAULT_MAX_CHARS, help="output bound, tail cut into `(+N: ...)` lines; 0 = none")
     sh.add_argument("--json", action="store_true", help="{groups, hidden} instead of lines")
     sh.add_argument("--clean", action="store_true", help="print `clean` and exit 0, or the reasons and exit 1 (compaction precondition)")
+    sh.add_argument("--session", metavar="ID", help="with --clean: the calling PM session's full id (the SessionStart injection names it); only its own open routing attempts and hand-backs block; without it those checks are skipped and the output says so")
     sh.add_argument("--messages", nargs="*", metavar="KEY", help="with --clean: the session's manager message keys (<session8>.<record8>; `project-state.mjs pending <transcript>` lists the unrecorded ones) to check against the ledger")
     args = parser.parse_args()
     try:
@@ -1101,8 +1105,9 @@ def main() -> int:
                 bad = [k for k in args.messages or [] if not MSG_KEY.fullmatch(k)]
                 if bad:
                     raise RecError(f"--messages {bad}: keys must be <session id first 8>.<message id first 8 hex>")
-                reasons = clean_reasons(g, gs, rows, args.messages, routing_state())
-                print("\n".join(reasons) if reasons else "clean" + ("" if args.messages is not None else " (manager messages not checked: pass --messages KEY...)"))
+                reasons = clean_reasons(g, gs, rows, args.messages, routing_state() if args.session is not None else None, args.session)
+                notes = ([] if args.session is not None else ["routing and hand-backs not checked: pass --session ID"]) + ([] if args.messages is not None else ["manager messages not checked: pass --messages KEY..."])
+                print("\n".join(reasons) if reasons else "clean" + (f" ({'; '.join(notes)})" if notes else ""))
                 return 1 if reasons else 0
             plan = None
             if args.plan:

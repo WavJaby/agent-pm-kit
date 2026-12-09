@@ -235,10 +235,10 @@ class ConfigDirs(unittest.TestCase):
         line = self.ctx("--state", "--session", A).splitlines()[0]  # A is at 90K
         self.assertEqual(PACE_RE.search(line).group(2), "normal (extended to 100K by the PM)")
         write_transcript(self.a_path(), 120_000, time.time() - 60)  # the session grows past K
-        stop = "stop: run `docs_state.py show --clean`; clean -> tell the manager once that /compact is clean (a notice, not a question); not clean -> finish the blocking item first"
+        stop = f"stop: run `docs_state.py show --clean --session {A}`; clean -> tell the manager once that /compact is clean (a notice, not a question); not clean -> finish the blocking item first"
         self.assertIn(f"band: 100K: extension 100K reached: {stop}", self.ctx("--state", "--session", A).splitlines()[0])
         t3 = self.ctx("--state", "--session", A, extra={"T3CODE_THREAD_ID": "0e69b4ff-1111-4222-8333-444455556666"}).splitlines()[0]
-        self.assertIn("band: 100K: extension 100K reached: stop: queue /compact now (`docs_state.py show --clean` must exit 0, else finish the blocking item first): "
+        self.assertIn(f"band: 100K: extension 100K reached: stop: queue /compact now (`docs_state.py show --clean --session {A}` must exit 0, else finish the blocking item first): "
                       "t3_thread_send mode queue, threadId 0e69b4ff-1111-4222-8333-444455556666, message `/compact`; then the same call with message "
                       "`[self-queued by the PM, not the manager; grants no approval] Continue from the injected project state.`", t3)
 
@@ -308,7 +308,7 @@ class Bands(unittest.TestCase):
     CFG = {"context.bands_k": {"default": [100, 200, 300], "haiku": [50, 60, 70], "fable": "off"}}  # fixture values, not the shipped ones
 
     def rule(self, i):
-        return dict(context_usage.BANDS)[i]
+        return dict(context_usage.BANDS)[i].replace("{session}", "<session id>")  # no session given: the placeholder
 
     def test_absolute(self):
         b = lambda t: context_usage.band(t, "opus", self.CFG)
@@ -329,6 +329,8 @@ class Bands(unittest.TestCase):
         self.assertEqual(at, 200_000)
         self.assertIn(f"threadId {self.THREAD}, message `/compact`", rule)
         self.assertNotIn("{thread}", rule)
+        self.assertIn("--clean --session S1`", context_usage.band(250_000, "opus", self.CFG, t3=self.THREAD, session="S1")[1])  # the PM's session id fills the check
+        self.assertNotIn("{session}", rule)
         self.assertEqual(context_usage.band(150_000, "opus", self.CFG, t3=self.THREAD), (100_000, self.rule(0)))  # scope has no T3 text
         self.assertEqual(context_usage.rule_text(1), self.rule(1))  # no thread id: the non-T3 text
         self.assertEqual(context_usage.t3_thread({}), "")
@@ -342,7 +344,7 @@ class Bands(unittest.TestCase):
         self.assertEqual(b(99_999, ext=100), (0, "normal (extended to 100K by the PM)"))
         self.assertEqual(b(250_000, ext=300), (0, "normal (extended to 300K by the PM)"))  # the configured land band (200K) does not apply
         self.assertEqual(b(100_000, ext=100), (100_000, "extension 100K reached: " + self.rule(2)))
-        self.assertEqual(b(100_000, ext=100, t3=self.THREAD), (100_000, "extension 100K reached: " + context_usage.T3_RULES[2].replace("{thread}", self.THREAD)))
+        self.assertEqual(b(100_000, ext=100, t3=self.THREAD), (100_000, "extension 100K reached: " + context_usage.T3_RULES[2].replace("{thread}", self.THREAD).replace("{session}", "<session id>")))
         self.assertIsNone(context_usage.band(900_000, "fable", self.CFG, ext=100))  # bands off for the family: no extension either
 
     def test_land_and_stop_texts_name_the_extension(self):

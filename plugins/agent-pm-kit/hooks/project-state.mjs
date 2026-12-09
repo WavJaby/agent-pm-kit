@@ -3,9 +3,9 @@
 // session-start (SessionStart startup|resume|clear|compact): injects `docs_state.py show` + `context_usage.py --state` + the PM's transcript path (the argument of `pending`); the project's state is derived, never a file the PM keeps. No ledger needed: a project without one shows what `show` can derive.
 // pre-compact (PreCompact): guidance text for the compaction summary (thread only; state is re-derived after it).
 // Manager-request gate, projects with the state marker only (otherwise no output, no block):
-// stop (Stop): blocks once per manager message key since the opt-in instant (the ledger's `optin` row) that has no ledger `msg` row (sticky.managerMessages minus recorded keys), naming the keys not blocked before; a key blocked once never blocks again (req:95: its record may wait on a manager decision, a repeat only burns turns). It stays visible: `pending` / `docs_state.py show --clean --messages` and the prompt hint.
+// stop (Stop): blocks once per manager message key since the opt-in instant (the ledger's `optin` row) that has no ledger `msg` row (sticky.managerMessages minus recorded keys), naming the keys not blocked before; a key blocked once never blocks again (req:95: its record may wait on a manager decision, a repeat only burns turns). It stays visible: `pending` / `docs_state.py show --clean --session <id> --messages` and the prompt hint.
 // prompt (UserPromptSubmit): no state store in a git project -> the per-project question (I6, offer), once per project (project-docs-asked.json). Else injects the current message's key as additionalContext, found by the same managerMessages the Stop gate uses (sticky.promptMessage), so the PM can record in the same turn. A typed prompt is keyed by its promptId = payload prompt_id, so its hint needs no written record; an unwritten steer / not a manager message -> no hint, Stop blocks once per key.
-// pending <transcript> (CLI): the unrecorded keys, one per line, for `docs_state.py show --clean --messages <keys>` (the PM's clean-point check, no hook payload). Run from inside the project.
+// pending <transcript> (CLI): the unrecorded keys, one per line, for `docs_state.py show --clean --session <id> --messages <keys>` (the PM's clean-point check, no hook payload). Run from inside the project.
 // Failure policy: any error in a hook mode -> exit 0, logged (lib/hook-errors.mjs): the gate fails open, visibly; a compaction is never blocked.
 // Usage: node project-state.mjs session-start|pre-compact|stop|prompt < hook-payload.json ; node project-state.mjs pending <transcript.jsonl>
 import { spawnSync } from "node:child_process";
@@ -178,7 +178,7 @@ function sessionStart(p, root) {
     ? "Post-compaction state for the PM. The summary is not a state carrier; this is. Before acting on anything the summary lists as pending, check it against this block, and read every worker thread's status if the summary mentions a Manager interrupt."
     : "Project state for the PM, derived from the docs graph, git and the ledger.";
   const parts = [lead, `$ docs_state.py show` + "\n" + tool("docs_state", STATE_PY, ["show"], root), `$ context_usage.py --state` + "\n" + tool("context_usage", USAGE_PY, ["--state", "--cwd", root, ...sid], root)];
-  if (p.transcript_path) parts.push(`This session's transcript, input of the clean-point check (unrecorded manager message keys for docs_state.py show --clean --messages): node "${SELF}" pending "${p.transcript_path}"`);
+  if (p.transcript_path) parts.push(`This session's transcript, input of the clean-point check (unrecorded manager message keys for docs_state.py show --clean --session ${p.session_id ?? "<session id>"} --messages): node "${SELF}" pending "${p.transcript_path}"`);
   addContext("SessionStart", sticky("project-state", PM, parts.join("\n\n")));
 }
 

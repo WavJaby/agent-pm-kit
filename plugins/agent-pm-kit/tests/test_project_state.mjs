@@ -316,7 +316,7 @@ test("prompt hint: an equal text sent earlier does not win over the current reco
   assert.equal(promptMessage(later.transcript, undefined, { prompt_id: uuid("c0000004"), prompt: "好" }).key, "de5340d9.c0000005"); // same prompt_id, the steer came after the turn's own message
 }));
 
-// --- pending CLI: the unrecorded keys for `docs_state.py show --clean --messages`
+// --- pending CLI: the unrecorded keys for `docs_state.py show --clean --session <id> --messages`
 test("pending: prints the unrecorded keys one per line; recorded ones and a project without the marker print nothing", () => withHome((h) => {
   const p = project(h, LOOP());
   assert.deepEqual(pending(h, p, p.transcript), { rc: 0, out: `${KEY_HI}\n${KEY_AGAIN}\n`, err: "" });
@@ -356,6 +356,7 @@ test("session-start: PM in a project with docs/.agent gets docs_state show + con
     assert.match(ctx, /\n\n\$ context_usage\.py --state\n/);
     assert.doesNotMatch(ctx, /docs_state (not run|failed)|context_usage (not run|failed)/);
     assert.ok(ctx.endsWith(`pending "${p.transcript}"`), ctx.slice(-300)); // the PM's own transcript: the argument of `pending`
+    assert.ok(ctx.includes(`docs_state.py show --clean --session ${SESSION} --messages`), ctx.slice(-300)); // the check names this session, so routing and hand-backs of other sessions never block it
     assert.match(ctx, /node "[^"\n]*hooks.project-state\.mjs" pending "/);
   }
   const adopted = project(h, [], {});
@@ -433,7 +434,7 @@ test("state gate: docs/.agent without .project-docs -> no session-start block, n
 
 // Stop gate, T3 PM (compactBlock): the band is the one pace.mjs stored; a /compact this thread queued after the last compaction, a measure older than that compaction, another band, or a non-T3 session -> silent.
 const T3_THREAD = "0e69b4ff-1111-4222-8333-444455556666";
-const LAND = `300K: land: merge/land/dispatch/answer only; at the next clean point (\`docs_state.py show --clean\` exits 0) queue /compact: t3_thread_send mode queue, threadId ${T3_THREAD}, message \`/compact\`; then the same call with message \`[self-queued by the PM, not the manager; grants no approval] Continue from the injected project state.\``;
+const LAND = `300K: land: merge/land/dispatch/answer only; at the next clean point (\`docs_state.py show --clean --session ${SESSION}\` exits 0) queue /compact: t3_thread_send mode queue, threadId ${T3_THREAD}, message \`/compact\`; then the same call with message \`[self-queued by the PM, not the manager; grants no approval] Continue from the injected project state.\``;
 const recLine = (o) => JSON.stringify(o);
 const turnLine = (ts) => recLine({ type: "assistant", timestamp: ts, message: { role: "assistant", content: [{ type: "text", text: "done" }] } });
 const queuedLine = (ts, thread = T3_THREAD) => recLine({ type: "assistant", timestamp: ts, message: { role: "assistant", content: [{ type: "tool_use", id: "toolu_q", name: "mcp__t3-code__t3_thread_send", input: { threadId: thread, message: "/compact", mode: "queue" } }] } });
@@ -463,7 +464,7 @@ test("Stop gate: a measure older than the last compaction, another band, an exte
   assert.equal(compactStop(h, { band: LAND, t: 1_000_000, lines: after }).out, ""); // measured before the compaction: stale
   assert.equal(compactStop(h, { band: "150K: scope: no new side lines; no tool output over ~2K tokens into the PM" }).out, "");
   assert.equal(compactStop(h, { band: "normal (extended to 100K by the PM)" }).out, "");
-  assert.equal(JSON.parse(compactStop(h, { band: `100K: extension 100K reached: stop: queue /compact now (\`docs_state.py show --clean\` must exit 0, else finish the blocking item first): t3_thread_send mode queue, threadId ${T3_THREAD}, message \`/compact\`` }).out).decision, "block");
+  assert.equal(JSON.parse(compactStop(h, { band: `100K: extension 100K reached: stop: queue /compact now (\`docs_state.py show --clean --session ${SESSION}\` must exit 0, else finish the blocking item first): t3_thread_send mode queue, threadId ${T3_THREAD}, message \`/compact\`` }).out).decision, "block");
 }));
 
 test("Stop gate: not a T3 PM (no thread id, a delegated thread, setup.json t3: false) -> silent", () => withHome((h) => {

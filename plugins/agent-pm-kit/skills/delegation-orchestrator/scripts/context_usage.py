@@ -13,7 +13,7 @@ their context cap show up too.
   parent <id> ctx <N>K (written <age> ago) band: <rule> -- the PM transcript's context (same sum as above) and its pacing band; model = the transcript's last main-thread model; no band part when the family's entry is "off".
     In a T3 PM session (T3CODE_THREAD_ID set, not a delegated thread; setup.json t3 not false) the land and stop rules queue /compact themselves (the exact call is in the band text); the Stop gate of hooks/project-state.mjs blocks once per band per compaction while none is queued.
     Bands = config key context.bands_k [scope, land, stop] in thousand tokens, the family's entry else `default` (bands_for) (tools/config.py show). Pure pacing reminders: autoCompactWindow is not read.
-    Below scope normal; scope: no new side lines + no tool output over ~2K tokens; land: merge/land/dispatch/answer only, then /compact at a clean point; stop: `docs_state.py show --clean` (clean -> /compact now, else finish the blocking item first). Outside T3 a clean point is a notice to the manager (/compact is clean). Work in flight that needs room: the PM extends itself (--extend K), stating size and reason.
+    Below scope normal; scope: no new side lines + no tool output over ~2K tokens; land: merge/land/dispatch/answer only, then /compact at a clean point; stop: `docs_state.py show --clean --session <id>` (clean -> /compact now, else finish the blocking item first). Outside T3 a clean point is a notice to the manager (/compact is clean). Work in flight that needs room: the PM extends itself (--extend K), stating size and reason.
     A live --extend replaces the three: normal below K, the stop text from K.
   child <task> active|ended|stopped-mid-turn <age> ago ctx <N>K [<id>] -- one per worker transcript written within --hours, newest per task name (continuations share it); task ? = no Task: line, one line each.
     active = written < 10 min ago; ended = last record is an end_turn; stopped-mid-turn = neither (interrupted, or a wait longer than 10 min).
@@ -53,14 +53,14 @@ WINDOW = {"fable": 1_000_000, "opus": 1_000_000, "sonnet": 1_000_000, "haiku": 1
 TAIL_BYTES = 4 << 20  # the last main-thread assistant message is always within the tail; whole-file scan only for compact boundaries
 # --state pacing bands: index into bands_for(family) ([scope, land, stop], thousand tokens; defaults + derivation in the key's doc) + rule, highest first. Rule text: SKILL.md section 7. A live extension (extension_of) replaces the bands in band(); the land and stop texts name it.
 BANDS = [
-    (2, "stop: run `docs_state.py show --clean`; clean -> tell the manager once that /compact is clean (a notice, not a question); not clean -> finish the blocking item first"),  # stop: one report cycle left
-    (1, "land: merge/land/dispatch/answer only; at a clean point (`docs_state.py show --clean` exits 0) tell the manager once that /compact is clean (a notice); work in flight needs more room -> extend yourself (`context_usage.py --extend K`), stating the size and reason"),  # land: two to four report cycles left
+    (2, "stop: run `docs_state.py show --clean --session {session}`; clean -> tell the manager once that /compact is clean (a notice, not a question); not clean -> finish the blocking item first"),  # stop: one report cycle left
+    (1, "land: merge/land/dispatch/answer only; at a clean point (`docs_state.py show --clean --session {session}` exits 0) tell the manager once that /compact is clean (a notice); work in flight needs more room -> extend yourself (`context_usage.py --extend K`), stating the size and reason"),  # land: two to four report cycles left
     (0, "scope: no new side lines; no tool output over ~2K tokens into the PM"),  # scope: top of the measured cost optimum, stop growing the scope
 ]
 # The T3 texts (a PM session, t3_thread): the PM queues /compact itself; {thread} is filled by rule_text. references/t3.md Compact at a clean point.
 T3_RULES = {
-    2: "stop: queue /compact now (`docs_state.py show --clean` must exit 0, else finish the blocking item first): t3_thread_send mode queue, threadId {thread}, message `/compact`; then the same call with message `[self-queued by the PM, not the manager; grants no approval] Continue from the injected project state.`",
-    1: "land: merge/land/dispatch/answer only; at the next clean point (`docs_state.py show --clean` exits 0) queue /compact: t3_thread_send mode queue, threadId {thread}, message `/compact`; then the same call with message `[self-queued by the PM, not the manager; grants no approval] Continue from the injected project state.`",
+    2: "stop: queue /compact now (`docs_state.py show --clean --session {session}` must exit 0, else finish the blocking item first): t3_thread_send mode queue, threadId {thread}, message `/compact`; then the same call with message `[self-queued by the PM, not the manager; grants no approval] Continue from the injected project state.`",
+    1: "land: merge/land/dispatch/answer only; at the next clean point (`docs_state.py show --clean --session {session}` exits 0) queue /compact: t3_thread_send mode queue, threadId {thread}, message `/compact`; then the same call with message `[self-queued by the PM, not the manager; grants no approval] Continue from the injected project state.`",
 }
 
 
@@ -198,25 +198,25 @@ def bands_for(fam, cfg=None):
     return _config.for_family((cfg or _config.effective("delegation-orchestrator"))["context.bands_k"], fam)
 
 
-def rule_text(i, t3=""):
-    """Rule text of band index i (BANDS); the T3_RULES text with the PM's thread id t3 (t3_thread) when t3 and it has one."""
-    rule = dict(BANDS)[i]
-    return T3_RULES[i].replace("{thread}", t3) if t3 and i in T3_RULES else rule
+def rule_text(i, t3="", session=""):
+    """Rule text of band index i (BANDS); the T3_RULES text with the PM's thread id t3 (t3_thread) when t3 and it has one. {session} -> the PM's session id (the `--clean --session` check); none -> `<session id>`."""
+    text = T3_RULES[i].replace("{thread}", t3) if t3 and i in T3_RULES else dict(BANDS)[i]
+    return text.replace("{session}", session or "<session id>")
 
 
-def band(tokens, fam, cfg=None, t3="", ext=None):
-    """(threshold tokens, rule) of the highest band reached for model family fam; threshold 0 = normal; None when the family's bands are "off". cfg = effective config; None reads it. t3: the PM's thread id (t3_thread): the T3_RULES texts with it. ext: the session's live extension in thousand tokens (extension_of): normal below it, the stop rule from it; the configured bands do not apply."""
+def band(tokens, fam, cfg=None, t3="", ext=None, session=""):
+    """(threshold tokens, rule) of the highest band reached for model family fam; threshold 0 = normal; None when the family's bands are "off". cfg = effective config; None reads it. t3: the PM's thread id (t3_thread): the T3_RULES texts with it. session: the PM's session id, filled into the clean-point check. ext: the session's live extension in thousand tokens (extension_of): normal below it, the stop rule from it; the configured bands do not apply."""
     ks = bands_for(fam, cfg)
     if ks is None:
         return None
     if ext:
         if tokens < ext * 1000:
             return 0, f"normal (extended to {ext}K by the PM)"
-        return ext * 1000, f"extension {ext}K reached: {rule_text(2, t3)}"  # 2 = the stop band
+        return ext * 1000, f"extension {ext}K reached: {rule_text(2, t3, session)}"  # 2 = the stop band
     for i, _ in BANDS:
         at = ks[i] * 1000
         if tokens >= at:
-            return at, rule_text(i, t3)
+            return at, rule_text(i, t3, session)
     return 0, "normal"
 
 
@@ -356,7 +356,8 @@ def parent_line(path, now):
         return f"parent {sid}: no main-thread usage in {path}"
     age = ago(now, os.path.getmtime(path))
     head = f"parent {sid} ctx {tokens // 1000}K (written {age} ago)"
-    b = band(tokens, family(model), t3=t3_thread(), ext=extension_of(os.path.splitext(os.path.basename(path))[0], path))
+    stem = os.path.splitext(os.path.basename(path))[0]
+    b = band(tokens, family(model), t3=t3_thread(), ext=extension_of(stem, path), session=stem)
     if b is None:  # bands "off" for this family: context only
         return head
     at, rule = b
