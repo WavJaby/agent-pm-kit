@@ -3267,17 +3267,21 @@ def routing_audit_leg(tmp: Path) -> None:
         {"t": "resolve", "id": "impl-handback", "reason": "checked by hand"}]), encoding="utf-8")
     with ledger.open("a", encoding="utf-8") as f:
         f.write("".join(json.dumps(r) + "\n" for r in [
-            {"t": "dispatch", "id": "impl-no-nodes", "ts": "2026-12-08T00:00:00.000Z", "role": "implementer", "nodes": [], "session": OTHER},
-            {"t": "report", "id": "impl-no-nodes", "status": "completed"},
-            {"t": "resolve", "id": "impl-no-nodes", "reason": "checked by hand"}]))
+            {"t": "dispatch", "id": "impl-open", "ts": "2026-12-08T00:00:00.000Z", "role": "implementer", "nodes": [f"{PRIVATE}/plan/p.md#S1"], "session": ME},
+            {"t": "report", "id": "impl-open", "status": "completed"},
+            {"t": "dispatch", "id": "impl-nodes-done", "ts": "2026-12-08T00:00:00.000Z", "role": "implementer", "nodes": [], "session": OTHER},
+            {"t": "report", "id": "impl-nodes-done", "status": "completed"},
+            {"t": "resolve", "id": "impl-nodes-done", "reason": "checked by hand"},
+            {"t": "dispatch", "id": "impl-nodes-open", "ts": "2026-12-08T00:00:00.000Z", "role": "implementer", "nodes": [], "session": OTHER},
+            {"t": "report", "id": "impl-nodes-open", "status": "completed"}]))
     clean = tool("docs_state.py", "show", "--clean", cwd=root)
     check("--clean without --session: hand-backs not checked -> exit 0 (the commit-less ones stay visible in plain show)", clean.returncode == 0 and clean.stdout.startswith("clean (routing and hand-backs not checked"), clean.stdout + clean.stderr)
     clean = tool("docs_state.py", "show", "--clean", "--session", ME, cwd=root)
-    check("--clean --session: this session's commit-less hand-back blocks, even when resolved; the other session's does not", clean.returncode == 1
-          and "implementer hand-back impl-handback has no commit row" in clean.stdout and "impl-no-nodes" not in clean.stdout, clean.stdout + clean.stderr)
+    check("--clean --session: a resolved commit-less hand-back does not block; this session's unresolved one does; the other session's does not", clean.returncode == 1
+          and "implementer hand-back impl-open has no commit row" in clean.stdout and "impl-handback" not in clean.stdout and "impl-nodes" not in clean.stdout, clean.stdout + clean.stderr)
     clean = tool("docs_state.py", "show", "--clean", "--session", OTHER, cwd=root)
-    check("--clean --session OTHER: its own hand-back without a Nodes item blocks; this session's does not", clean.returncode == 1
-          and "implementer hand-back impl-no-nodes has no Nodes item or commit row" in clean.stdout and "impl-handback" not in clean.stdout, clean.stdout + clean.stderr)
+    check("--clean --session OTHER: its resolved hand-back without a Nodes item does not block; its unresolved one does", clean.returncode == 1
+          and "implementer hand-back impl-nodes-open has no Nodes item or commit row" in clean.stdout and "impl-nodes-done" not in clean.stdout and "impl-open" not in clean.stdout, clean.stdout + clean.stderr)
 
 
 def routing_landing_leg(tmp: Path) -> None:
