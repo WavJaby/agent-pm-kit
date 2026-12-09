@@ -34,8 +34,8 @@ The PM always runs in Claude Code, in a terminal or inside T3 Code. The columns 
 | Quota | Per-account pacing and policy | ✅ / ✅ | ✅ / ✅ | ❌ / 📋 | ❌ / 📋 |
 | Quota | Per-plan cost and per-dispatch wall time | 🚧 / 🚧 | 🚧 / 🚧 | ❌ / 📋 | ❌ / 📋 |
 | Quota | Model board | 🚧 / 🚧 | 🚧 / 🚧 | ❌ / 📋 | ❌ / 📋 |
-| Rules & memory | Core rules and opt-in rule modules | ✅ / ✅ | ✅ / ✅ | ❌ / 📋 | ❌ / 📋 |
-| Rules & memory | Shared personal-memory store and index | ✅ / ✅ | ✅ / ✅ | ❌ / 📋 | ❌ / 📋 |
+| Rules & memory | Core rules and opt-in rule modules | ✅ / ✅ | ✅ / ✅ | ❌ / ✅ | ❌ / ✅ |
+| Rules & memory | Shared personal-memory store and index | ✅ / ✅ | ✅ / ✅ | ❌ / ✅ | ❌ / ✅ |
 | Project-docs | Docs corpus, ledger, and drift checks | ✅ / ✅ | ✅ / ✅ | ❌ / 📋 | ❌ / 📋 |
 | Project-docs | Stop-hook checks and pre-commit gate | ✅ / ✅ | ✅ / ✅ | ❌ / ❌ | ❌ / ❌ |
 | Setup | Setup and configuration integration | ✅ / ✅ | ✅ / ✅ | ❌ / ✅ | ❌ / ✅ |
