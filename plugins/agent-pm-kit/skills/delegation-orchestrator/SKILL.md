@@ -154,7 +154,7 @@ Dispatch-only (`layout: off`, no plan corpus): no plan round; the request is the
 
 ## 8. Manager away
 
-- Decide by precedent: the manager's earlier choices of the same kind and the project rules, after a double-check against source or plan. Wait only for novel major decisions (architecture change, dropping a case, a new machine). Meanwhile work on whatever does not depend on them.
+- Decide by precedent: the manager's earlier choices of the same kind and the project rules, after a double-check against source or plan. Wait only for novel major decisions (architecture change, dropping a case, a new machine). Meanwhile work on whatever does not depend on them. A worker's question that waits on such a decision is not left pending: the worker hands back blocked (*Answer a worker's question*), the PM notifies the manager (§9).
 - Log each decision in the turn's `rec` as `away` {<node it concerns>: "what -- why -- evidence"} (dated today; `docs_state.py show --filter away` lists them); once the manager reviewed it, `away` {<node>: null} clears it.
 - On return, report every decision. Move durable ones to the project memory; delete the other markers.
 
