@@ -3,7 +3,7 @@
 // The runner writes <state>/migrations.json {global: E, projects: {<project root>: E}}, E = {checked: key, pending: [{id, scope, summary, while_pending, options?}], declined?: [ids]}; failure -> nothing written, logged, the next start retries.
 // global = every SCOPE global migration, one entry per host; projects = SCOPE project and corpus (corpus only where layoutOn), only for a cwd with a project root (lib/paths.mjs projectRoot): no entry for scratch or temp dirs.
 // deliverNotice shows the owed ones (pending, not declined) at every PM session start until `migrate.py decline` or apply; nothing marks a notice as shown.
-// The runner's record write and `migrate.py decline` both hold <file>.lock (_paths.locked; lib/lockfile.mjs is the node half): the runner waits for it only inside CHECK_TIMEOUT_MS.
+// Every record write (`list --record`, apply's refresh, `migrate.py decline`) holds <file>.lock (_paths.locked; lib/lockfile.mjs is the node half): the session-start runner waits for it only inside CHECK_TIMEOUT_MS.
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
