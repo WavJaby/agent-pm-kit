@@ -120,6 +120,12 @@ test("managerMessages: a sticky note behind an unknown `[T3 Code: ...]` header i
   assert.deepEqual(managerMessages(p.transcript).map((m) => [m.key, m.text]), [["de5340d9.b0000003", "please do X"]]);
 }));
 
+test("managerMessages: an unstamped `<task-notification>` is T3 injected text", () => withHome((h) => {
+  const p = project(h, [{ type: "user", uuid: uuid("b1000001"), promptId: uuid("b1000002"), promptSource: "sdk",
+    message: { role: "user", content: "<task-notification><status>completed</status></task-notification>" } }]);
+  assert.deepEqual(managerMessages(p.transcript), []);
+}));
+
 test("managerMessages: sinceTs keeps the messages at or after it; a record without an id is skipped", () => withHome((h) => {
   const p = project(h, LOOP());
   assert.deepEqual(managerMessages(p.transcript, "2026-12-04T21:41:36.872Z").map((m) => m.key), [KEY_AGAIN]); // `再一則` timestamp, inclusive

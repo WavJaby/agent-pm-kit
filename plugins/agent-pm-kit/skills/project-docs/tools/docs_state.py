@@ -8,13 +8,10 @@
 
 `Default: mutating` is the tool's weakest guarantee: `init` and `rec` write (ledger, docs; init also the info/exclude line, the docs/.agent repo, the pre-commit gate); `show` is read-only: its `--clean` / `--json` / `--filter` / `--plan` / `--max-chars` only change what is printed.
 
-The ledger (docs/.agent/.ledger.jsonl, append-only JSONL, tracked by the docs/.agent repo) is the only home of project state: manager requests, item state, `! AWAY` decisions, the commit that
-implemented an item. A doc holds content only. Rows: `msg` {t, key, session, ts, reqs: [req ids] | null} (a key's links = the union of its rows' `reqs`; a later row adds links); `req` {t, id: "req:<n>", ts, session, msg, text, at?, record? (only when `at` is a request)};
-`commit` {t, node, sha, ts, session}; `state` {t, node, value: str | null, ts, session} (latest per node wins); `away` {t, node, date, text: str | null, ts, session} (null clears the node's markers);
-`close` {t, node: "req:<n>", reason, ts, session}; hooks/dispatch-log.mjs adds `dispatch` (with `worktrees` [{path}] when the call created one) and `report` {t, id, status, reason?}; `rec close` adds `report` status `closed`; `resolve` {t, id: dispatch id, reason, ts, session} (`rec resolve`) clears that dispatch's anomaly line in `show`; `optin` {t, ts, session}: the opt-in instant (`init` writes it at a fresh opt-in; migration 0.1.22_optin_row adds it to a project that predates it; `_project.opted_in_at` reads the last one).
+The ledger (docs/.agent/.ledger.jsonl, append-only JSONL, tracked by the docs/.agent repo) is the only home of project state: manager requests, item state, `! AWAY` decisions and item commits. A doc holds content only. Rows: `msg` {t, key, session, ts, reqs: [req ids] | null} (a key's links = union of its rows' `reqs`; a later row adds links); `req` {t, id: "req:<n>", ts, session, msg, text, at?, record? (only when `at` is a request)}; `commit` {t, node, sha, ts, session}; `state` {t, node, value: str | null, ts, session} (latest per node wins); `away` {t, node, date, text: str | null, ts, session} (null clears the node's markers); `close` {t, node: "req:<n>", reason, ts, session}; `dispatch` {t, ts, session, tool, id, task?, role?, nodes?, ...} and `report` {t, id, status, reason?} (hooks/dispatch-log.mjs; `rec close` also writes `report` status `closed`); `resolve` {t, id: dispatch id, reason, ts, session}; `consult` {t, ts, session, id, thread, answers, resumed?} (hooks/dispatch-log.mjs); `optin` {t, ts, session} (fresh `init` and migration 0.1.22_optin_row). Migrations write `state`, `away` and `optin` with `session: null`; `adopt` is a retired row type and old rows are ignored.
 A report whose status is in ENDED (`cancelled`: T3 task_cancel, `killed`: native TaskStop, `closed`: `rec close`) ends the dispatch without a hand-back: not running, never in review, no missing-commit anomaly. Node ids in rows are graph ids (`.agent/plan/x.md#S1`); the input accepts any form `docs_graph.py around` accepts. Every `rec` row's `session` = the writer's full session id (`CLAUDE_CODE_SESSION_ID`); unset: the message keys' 8-char prefix and one `seat: unknown` line on stderr.
 
-The opt-in fact is the marker docs/.agent/.project-docs (`rec` refuses without it) and the `optin` row that gives its instant: the Stop gate checks manager messages from that instant and `ledger_anomalies` judges dispatches from it (`_project.opted_in_at`). A marker rewrite moves nothing. No row (a project before 0.1.22) = no instant: nothing is checked until migration 0.1.22_optin_row writes one. An `adopt` row in an old ledger is ignored.
+The opt-in fact is the marker docs/.agent/.project-docs (`rec` refuses without it) and the `optin` row that gives its instant: `rec` and the Stop gate check manager messages from that instant; `ledger_anomalies` judges dispatches from it (`_project.opted_in_at`). A marker rewrite moves nothing. No row (a project before 0.1.22) = no instant: nothing is checked until migration 0.1.22_optin_row writes one. An `adopt` row in an old ledger is ignored.
 
 init [--gate] [--layout off]: the one entry into project state, from no docs/ at all or from a docs/.agent that never opted in; run only after the manager's yes. In order: refuse (nothing written)
   on --gate with --layout off, on a pre-0.1.18 layout (full only: a private-only entry in public docs/, migration 0.1.18_docs_private moves it), with --gate on a pre-commit the gate cannot
@@ -34,7 +31,7 @@ rec: ONE call per turn, before the reply text, JSON on stdin, every key optional
    "resolve": {"<dispatch id or unique suffix>": "<reason, one line>"}}
   <item> = {"text": "<request, one line>", "at": "<node>", "record": "<decision line>", "also": ["<key>"]}   a new request: one `req` row (id = max in the ledger + 1)
          | {"ref": "req:<n>", "also": ["<key>"]}                                                             an existing request: no `req` row
-  msgs: null = a message that opens and decides nothing ("got it", "thanks", a pure question answered in this turn), recorded as such; a reply that approves or picks (an AskUserQuestion answer included) is a request with `at` + `record`. `at` without `record` is refused: an open request has no `at`.
+  msgs: null = a message that opens and decides nothing ("got it", "thanks", a pure question answered in this turn), recorded as such; a reply that approves or picks (an AskUserQuestion answer included) is a request with `at` + `record`. Every new key must resolve to one local session transcript and a `sticky.managerMessages` record; when an `optin` row exists, the record must be at or after its timestamp. Missing or ambiguous transcripts are refused. `at` without `record` is refused: an open request has no `at`.
     `ref`: the key's `msg` row names that request, open or closed (it never reopens one); an unknown one is refused.
     `also`: earlier keys that belong to the item's request too (the question a confirmation answers), each recorded already or in this call's `msgs`; the one way to link a recorded key: it gets a further `msg` row.
       {"msgs": {"a1b2c3d4.0000000b": [{"text": "fix the parser follow-ups", "also": ["a1b2c3d4.0000000a"]}, {"ref": "req:12"}]}}
@@ -49,7 +46,7 @@ rec: ONE call per turn, before the reply text, JSON on stdin, every key optional
     on its `running` line, a unique suffix of a dispatch id (several: refused, candidates named), or the item (every running dispatch of it). A cancel through T3 task_cancel or TaskStop needs no close: the hook or the notification records it.
     `req:<n>`: closes an open request with the outcome (answered research, dropped work: no doc, no landing): a `close` row, and every running dispatch of it ends as above. Reasons containing `landed`, `merged`, `released` or `done` need a landed commit row for that request or a live doc reference edge;
     an unknown or already closed request is refused. Landing closes a request only when none of its dispatches is running.
-  resolve: clears one dispatch's anomaly line in `show` (`ledger_anomalies` no longer judges it): key = dispatch id or unique suffix (several: refused), reason one line.
+  resolve: clears one dispatch's anomaly line in `show` (`ledger_anomalies` no longer judges it): key = dispatch id or unique suffix (several: refused), reason one line. For a dispatch at or after opt-in, the reason must name a manager request as `manager, req:<n>`;
     Clears nothing else: a `commit` row clears a missing commit as before, the other anomalies name their own fix. Resolving an already resolved dispatch writes nothing.
 All input is validated first: any error -> exit 2, nothing written. Then, under the lock file docs/.agent/.ledger.lock (_project.ledger_lock): ids are allocated, all ledger rows
 are appended in one write, then each changed doc is replaced via temp file + os.replace. Ledger first on purpose: a crash in between leaves an open request, never a citation of an unknown id.
@@ -72,15 +69,14 @@ show [--filter GROUP]... [--plan DOC] [--max-chars N] [--json] [--clean [--messa
   request       open manager requests with no item state (a request in review is listed there only): bare `req:<n>` references add graph edges; only a live doc's `(req:<n>)` record citation closes it
   held / ask / manager   items (sections, open requests) in state `held|ask|manager <text>` (`held` with a recorded unmerged commit also names it)
   away          away markers: `<node> <date> <what -- why -- evidence>`
-  next          queued items: sections of live plans (kind plan, status live), plan order = `relations: {type: after}`, then of live reports, R<n> ascending; document order
-                within a doc; then open requests, ledger order; not running, in review or already landed: `<node> <heading text after the id | request text>`
+  next          queued items: sections of live plans (kind plan, status live), plan order = `relations: {type: after}`, then of live reports, R<n> ascending; document order within a doc; then open requests, ledger order; not running, in review or already landed: `<node> <heading text after the id | request text>`. Also lists `archive <doc> (all items landed or dropped): docs_move.py --archive <doc>` for each live plan whose sections are all `dropped` in item state or judged landed from its ledger commit row on the default branch; empty plans qualify, and any section missing both keeps the plan off the list.
   report        live docs under report/ (kind derived from the path) whose `## R<n>` section has no item state, or an open one no other group shows (`held` / `ask` / `manager` / `next` list it there; closed = `dropped`; done = moved to archive/report/), newest R<n> first, `[<state>]` when set
   git           a WSL code root whose distro failed the git probe (`git runner host: ...`: host git, worktree `dirty` may be false), merge / rebase / cherry-pick in progress, linked worktrees (`in use` = recorded by a running dispatch, or born after a running worktree-isolated dispatch that recorded none began and recorded by no dispatch; `removable` = clean and merged into the default branch: a cancelled or closed worker's too), branches ahead of their upstream
   Landed is judged per item from git, on the ledger's `commit` rows only (`rec commits`): that commit on the default branch = landed, on other branches only = review. No row, no judgement: an implementer hand-back without one is an anomaly.
   Caps (the plan, Q2): anomaly, running, review, request, held, ask, manager, away uncapped (each line is an action owed); next 3 per plan and 8 in all; report 5 newest; git 8. A capped group ends in
   `(+N: docs_state.py show --filter <group>)`. `--filter` shows only the named groups, uncapped. `--max-chars` (default 6000; 0 = none) drops lines from the tail, last group first, into the same `(+N: ...)` lines.
   `--plan DOC`: only the items of that doc (no git / report group). `--json`: {groups: {group: [line]}, hidden: {group: N}, git_runner: "wsl:<distro>" | "host"}.
-  `--clean`: prints `clean` and exits 0, or the reasons and exits 1: a merge / rebase / cherry-pick in progress in the code root, or a manager message with no ledger `msg` row. The messages are classified by the
+  `--clean`: prints `clean` and exits 0, or the reasons and exits 1: a merge / rebase / cherry-pick in progress in the code root, an open routing attempt, an implementer hand-back with no commit row, or a manager message with no ledger `msg` row. The messages are classified by the
   Stop-hook's classifier (JS, the only one), so the caller passes their keys: `--messages $(node <plugin>/hooks/project-state.mjs pending <transcript.jsonl>)` prints the unrecorded ones (an empty list = checked, none missing);
   without `--messages` the message check is not made and the output says so.
 
@@ -96,6 +92,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -110,6 +107,8 @@ from git_hooks import GateError, corpus_ignored, exclude_file, ignore_corpus, in
 INPUT_KEYS = ("msgs", "state", "away", "commits", "close", "resolve")
 REQUEST_KEYS = ("text", "at", "record")  # a new request; `also` goes on it and on a `ref` item alike
 SHA = re.compile(r"[0-9a-fA-F]{4,40}")
+MANAGER_MESSAGE_TIMEOUT_S = 20  # bound Node startup + the shared transcript classifier before `rec` writes anything
+STICKY = Path(__file__).resolve().parents[3] / "hooks" / "sticky.mjs"
 
 
 class RecError(Exception):
@@ -242,6 +241,49 @@ def _now_iso(now: datetime) -> str:
     return now.astimezone(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")  # the shape JS `toISOString()` writes
 
 
+def _manager_messages(keys: list[str], since: str | None) -> dict[str, list[dict]]:
+    """Resolve every new key through sticky.managerMessages in its one local session transcript -> key -> records."""
+    if str(ROUTE_SCRIPTS) not in sys.path:
+        sys.path.append(str(ROUTE_SCRIPTS))
+    try:
+        from context_usage import find_transcript, local_roots
+    except Exception as e:
+        raise RecError(f"msgs {keys}: context_usage could not locate local transcripts: {e}") from e
+
+    by_session: dict[str, list[str]] = {}
+    for key in keys:
+        by_session.setdefault(key.partition(".")[0], []).append(key)
+    result: dict[str, list[dict]] = {}
+    for prefix, session_keys in by_session.items():
+        own = own_session()
+        if own and own.startswith(prefix):
+            path = find_transcript(own)
+            matches = {Path(path).resolve()} if path else set()
+        else:
+            matches = {p.resolve() for root in local_roots() for p in Path(root).glob(f"*/{prefix}*.jsonl")}
+        if len(matches) != 1:
+            raise RecError(f"msgs {session_keys}: expected one local transcript for session {prefix}, found {len(matches)}")
+        path = matches.pop()
+        script = f'''import {{ readFileSync }} from "node:fs";
+import {{ managerMessages }} from {json.dumps(STICKY.as_uri())};
+const input = JSON.parse(readFileSync(0, "utf8"));
+process.stdout.write(JSON.stringify(managerMessages(input.path, input.since).map(({{ key, ts }}) => ({{ key, ts }}))));
+'''
+        try:
+            run = subprocess.run(["node", "--input-type=module", "-e", script], input=json.dumps({"path": str(path), "since": since}),
+                                 text=True, encoding="utf-8", capture_output=True, timeout=MANAGER_MESSAGE_TIMEOUT_S, check=False)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            raise RecError(f"msgs {session_keys}: sticky.managerMessages failed: {e}") from e
+        if run.returncode:
+            raise RecError(f"msgs {session_keys}: sticky.managerMessages failed: {(run.stderr or '').strip() or f'rc {run.returncode}'}")
+        try:
+            for message in json.loads(run.stdout):
+                result.setdefault(message["key"], []).append(message)
+        except (ValueError, KeyError, TypeError) as e:
+            raise RecError(f"msgs {session_keys}: sticky.managerMessages returned invalid output") from e
+    return result
+
+
 def _validate(payload: object, g: Graph, code: Path, rows: list[dict]) -> dict:
     """Input -> plan {msgs: {key: None | [{ref, also} | {ref: None, text, at, record, also}]}, state: {node: value | None}, away: {node: text | None}, commits: {node: full sha}, close: {dispatch id: reason}, resolve: {dispatch id: reason}, requests: {req id: outcome}}, nodes canonical;
     every problem listed, then RecError. `rows` = the ledger: `close` keys resolve against its running dispatches, `resolve` keys against all its dispatch rows (both accept a unique suffix of the id), `also` keys against its `msg` rows."""
@@ -255,6 +297,15 @@ def _validate(payload: object, g: Graph, code: Path, rows: list[dict]) -> dict:
             payload = {**payload, part: {}}
 
     known = {r.get("key") for r in rows if r.get("t") == "msg"} | set(payload.get("msgs", {}))
+    recorded = {r.get("key") for r in rows if r.get("t") == "msg"}
+    new_keys = [key for key in payload.get("msgs", {}) if isinstance(key, str) and MSG_KEY.fullmatch(key) and key not in recorded]
+    if new_keys:
+        manager_messages = _manager_messages(new_keys, opted_in_at(rows))
+        cutoff = opted_in_at(rows)
+        for key in new_keys:
+            hits = manager_messages.get(key, [])
+            if len(hits) != 1 or (cutoff and (not isinstance(hits[0].get("ts"), str) or hits[0]["ts"] < cutoff)):
+                errors.append(f"msgs {key}: no unique manager message at or after opt-in in the local transcript")
     for key, reqs in payload.get("msgs", {}).items():
         if not MSG_KEY.fullmatch(key):
             errors.append(f"msgs {key!r}: key must be <session id first 8>.<message id first 8 hex>")
@@ -293,6 +344,8 @@ def _validate(payload: object, g: Graph, code: Path, rows: list[dict]) -> dict:
                 node = lookup(g, at) if isinstance(at, str) else None
                 if node is None or g.nodes[node]["type"] not in ("doc", "section", "request"):
                     errors.append(f"{where}: `at` {at!r} is not a doc, section or request of the graph")
+                elif is_archived(g.nodes[node].get("doc", node)):
+                    errors.append(f"{where}: `at` {at!r} is in an archived doc")
                 elif record is not None and g.nodes[node]["type"] == "doc":
                     errors.append(f"{where}: `record` needs `at` to be an id'd section or a request, got {short(g, node)}")
             planned.append({"ref": None, "text": text, "at": node, "record": record, "also": also})
@@ -385,6 +438,14 @@ def _validate(payload: object, g: Graph, code: Path, rows: list[dict]) -> dict:
         elif hits[0] in plan["resolve"]:
             errors.append(f"resolve {key!r}: dispatch {hits[0]} is given twice")
         else:
+            dispatch = next((r for r in reversed(rows) if r.get("t") == "dispatch" and r.get("id") == hits[0]), {})
+            opted = _epoch(opted_in_at(rows))
+            dispatched = _epoch(dispatch.get("ts"))
+            if opted is not None and dispatched is not None and dispatched >= opted:
+                request = re.search(r"\bmanager,\s*(req:\d+)\b", reason, re.IGNORECASE)
+                if not request or g.nodes.get(request.group(1), {}).get("type") != "request":
+                    errors.append(f"resolve {key!r}: post-opt-in reasons must name a manager request as `manager, req:<n>`")
+                    continue
             plan["resolve"][hits[0]] = reason.strip()
     if errors:
         raise RecError("\n".join(errors))
@@ -713,6 +774,19 @@ def _plan_order(g: Graph, plans: set[str]) -> list[str]:
     return out
 
 
+def _archive_hints(g: Graph, gs: dict, plans: set[str], plan: str | None) -> list[str]:
+    """Live plans with no sections, or whose id'd sections are all landed by a ledger commit or dropped -> archive actions."""
+    out = []
+    for doc in _plan_order(g, plans):
+        if plan is not None and doc != plan:
+            continue
+        items = [(nid, n) for nid, n in g.nodes.items() if n["type"] == "section" and n["doc"] == doc]
+        if not all((n.get("item_state") or "").partition(" ")[0] == "dropped" or gs["nodes"].get(nid, {}).get("state") == "landed" for nid, n in items):
+            continue
+        out.append(f"archive {doc} (all items landed or dropped): docs_move.py --archive {doc}")
+    return out
+
+
 def _canon(path: str) -> str:
     """Comparable worktree path: `worktree list` prints git's resolved path, a dispatch row the path as given -- realpath, not normpath, or a symlinked
     (macOS /var -> /private/var) or 8.3 short (Windows RUNNER~1) spelling of the same dir never matched, and its worktree never read `in use`."""
@@ -815,6 +889,7 @@ def derive(g: Graph, gs: dict, rows: list[dict], plan: str | None = None, capped
         groups["next"] += [f"next {s(nid)} {_clip(_heading_rest(n, nid))}".rstrip() for nid, n in take]
     groups["next"] += [f"next {nid} {json.dumps(_clip(n.get('text') or ''), ensure_ascii=False)}" for nid, n in requests
                        if n.get("item_state") == QUEUED and nid not in busy and nid not in gs["nodes"]]  # ledger order (node insertion = row order)
+    groups["next"] += _archive_hints(g, gs, plans, plan)
 
     if plan is None:
         listed = sorted((d for d in reports if (st := _report_state(g, d) or "") != QUEUED and st.partition(" ")[0] not in CLOSED_STATES + SECTION_GROUPS),
@@ -973,11 +1048,29 @@ def show(g: Graph, gs: dict, rows: list[dict], filters: tuple[str, ...] = (), ma
     return _flat(list(groups), groups, hidden) or ["no open state"]
 
 
-def clean_reasons(gs: dict, rows: list[dict], messages: list[str] | None) -> list[str]:
-    """Why the project is not at a clean point (compaction precondition): a git operation unfinished in the code root, a manager message with no ledger `msg` row. [] = clean."""
+def clean_reasons(g: Graph, gs: dict, rows: list[dict], messages: list[str] | None, routing: list[dict] | None = None) -> list[str]:
+    """Why the project is not at a clean point (compaction precondition): unfinished git operation, open route attempt, post-opt-in implementer hand-back without a commit row, or unrecorded manager message. [] = clean."""
     reasons = []
     if gs["in_progress"]:
         reasons.append(f"git operation in progress in the code root: {', '.join(gs['in_progress'])}")
+    if routing:
+        reasons.append(f"open routing attempts: {len(routing)} (route.py audit)")
+    committed = {lookup(g, node) or node for node in commit_pairs(rows)}
+    optin = _epoch(opted_in_at(rows))
+    reports = hand_backs(rows)
+    for dispatch in rows:
+        if dispatch.get("t") != "dispatch" or dispatch.get("id") not in reports or (dispatch.get("role") or "implementer") != "implementer":
+            continue
+        when = _epoch(dispatch.get("ts"))
+        if optin is None or when is None or when < optin:
+            continue
+        nodes = dispatch_nodes(dispatch)
+        if not nodes:
+            reasons.append(f"implementer hand-back {str(dispatch.get('id'))[-12:]} has no Nodes item or commit row")
+            continue
+        node = lookup(g, nodes[0]) or nodes[0]
+        if node not in committed:
+            reasons.append(f"implementer hand-back {str(dispatch.get('id'))[-12:]} has no commit row for {node}")
     recorded = {r.get("key") for r in rows if r.get("t") == "msg"}
     missing = [k for k in messages or [] if k not in recorded]
     if missing:
@@ -1008,7 +1101,7 @@ def main() -> int:
                 bad = [k for k in args.messages or [] if not MSG_KEY.fullmatch(k)]
                 if bad:
                     raise RecError(f"--messages {bad}: keys must be <session id first 8>.<message id first 8 hex>")
-                reasons = clean_reasons(gs, rows, args.messages)
+                reasons = clean_reasons(g, gs, rows, args.messages, routing_state())
                 print("\n".join(reasons) if reasons else "clean" + ("" if args.messages is not None else " (manager messages not checked: pass --messages KEY...)"))
                 return 1 if reasons else 0
             plan = None

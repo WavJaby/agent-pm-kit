@@ -32,11 +32,12 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 
-from _project import NOTES, ONE_LINE_MAX_WORDS, PRIVATE, SEAT_UNKNOWN, SESSION_ENV, brief_nodes, dispatch_nodes, private_refs
+from _project import MSG_KEY, NOTES, ONE_LINE_MAX_WORDS, PRIVATE, SEAT_UNKNOWN, SESSION_ENV, brief_nodes, dispatch_nodes, private_refs
 
 TOOLS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TOOLS.parents[1] / "delegation-orchestrator" / "scripts"))
@@ -45,6 +46,7 @@ from _paths import TEST_LOAD_FACTOR, run_no_pipes  # noqa: E402
 FAILURES: list[str] = []
 VERBOSE = False
 RUNNING: Path | None = None  # leg child: file holding the command last started, read by the parent when the leg times out
+TEST_TRANSCRIPT_LOCK = threading.Lock()
 TMP_PREFIX = "project-docs-selftest-"
 STALE_TMP_S = 24 * 3600  # a temp dir this old has no live run: the slowest run seen took 40 min (the one killed 2026-12-08)
 
@@ -56,6 +58,54 @@ LEG_TIMEOUT_S = LEG_ALONE_S * TEST_LOAD_FACTOR
 
 
 OLD_TS = "2000-01-01T00:00:00.000Z"  # a state written before every fixture commit: an open state over a landed commit stays an anomaly
+
+
+def seed_test_messages(stdin: str | None, env: dict | None) -> None:
+    """Give every rec fixture key a synthetic local typed-prompt record unless its transcript already defines that message id."""
+    if not stdin or (env or {}).get("SELFTEST_NO_MESSAGE_SEED") == "1":
+        return
+    try:
+        messages = json.loads(stdin).get("msgs")
+    except (ValueError, AttributeError):
+        return
+    if not isinstance(messages, dict):
+        return
+    home = (env or {}).get("USERPROFILE") or (env or {}).get("HOME") or os.environ.get("USERPROFILE") or os.environ.get("HOME")
+    if not home:
+        return
+    session = (env or {}).get(SESSION_ENV) or os.environ.get(SESSION_ENV) or ""
+    root = Path(home) / ".claude" / "projects" / "selftest"
+    grouped: dict[Path, list[tuple[str, str]]] = {}
+    for key in messages:
+        if not isinstance(key, str) or not MSG_KEY.fullmatch(key):
+            continue
+        prefix, message_id = key.split(".", 1)
+        name = session if session.startswith(prefix) else prefix
+        grouped.setdefault(root / f"{name}.jsonl", []).append((key, message_id))
+    with TEST_TRANSCRIPT_LOCK:
+        for path, keyed in grouped.items():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            existing = path.read_text(encoding="utf-8") if path.is_file() else ""
+            known = set()
+            for line in existing.splitlines():
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                attachment = row.get("attachment")
+                ids = [row.get("uuid"), row.get("promptId"), attachment.get("source_uuid") if isinstance(attachment, dict) else None]
+                known.update(i[:8] for i in ids if isinstance(i, str))
+            stamp = datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+            additions = []
+            for key, message_id in keyed:
+                if message_id in known:
+                    continue
+                additions.append(json.dumps({"type": "user", "uuid": "11111111-1111-4111-8111-111111111111", "promptId": f"{message_id}-0000-4000-8000-000000000000",
+                                             "promptSource": "sdk", "timestamp": stamp, "message": {"role": "user", "content": f"selftest manager message for {key}"}}))
+                known.add(message_id)
+            if additions:
+                with path.open("a", encoding="utf-8", newline="\n") as f:
+                    f.write("".join(line + "\n" for line in additions))
 
 
 def seed_marks(docs: Path, ts: str | None = None) -> None:
@@ -86,6 +136,7 @@ def bounded(args: list[str], cwd: Path | None = None, stdin: str | None = None, 
     """The one way this suite starts a command: text in the locale encoding, stdin closed unless given (an inherited open one blocked a commit hook for 34 min),
     TimeoutExpired past `timeout` (CALL_TIMEOUT_S) with the whole tree killed (no pipes: a grandchild holding one would outlive the kill and block the read)."""
     enc = encoding or locale.getpreferredencoding(False)
+    seed_test_messages(stdin, env)
     if RUNNING:
         RUNNING.write_text(f"{' '.join(map(str, args))} (cwd {cwd})", encoding="utf-8")
     data = None if stdin is None else stdin.replace("\n", os.linesep).encode(enc)
@@ -2085,6 +2136,71 @@ def seat_leg(tmp: Path) -> None:
           got == [("req", full, None), ("msg", full, "a1b2c3d4.00000001"), ("msg", "b1b2c3d4", "b1b2c3d4.00000002"), ("msg", full, "e5e5e5e5.00000005")], str(got))
 
 
+def docs_message_gate_leg(tmp: Path) -> None:
+    """`rec` keys must name a unique local manager message at or after opt-in; classifier remains sticky.managerMessages."""
+    print("\nrec: message keys resolve through the local manager-message classifier")
+    home = tmp / "home-docs_message_gate"
+    home.mkdir(exist_ok=True)
+    os.environ["HOME"] = os.environ["USERPROFILE"] = str(home)
+    plugin = TOOLS.parents[2]
+    writers = {
+        "docs_state.py": (TOOLS / "docs_state.py", {"req", "msg", "state", "away", "commit", "close", "report", "resolve", "optin"}),
+        "dispatch-log.mjs": (plugin / "hooks" / "dispatch-log.mjs", {"dispatch", "report", "consult"}),
+        "0.1.20_state_ledger.py": (plugin / "migrations" / "0.1.20_state_ledger.py", {"state", "away"}),
+        "0.1.22_optin_row.py": (plugin / "migrations" / "0.1.22_optin_row.py", {"optin"}),
+    }
+    found = {name: set(re.findall(r'(?:"t"|t)\s*:\s*"([a-z]+)"', path.read_text(encoding="utf-8"))) for name, (path, _expected) in writers.items()}
+    doc = (TOOLS / "docs_state.py").read_text(encoding="utf-8").split('"""', 2)[1]
+    rows = doc.split("Rows:", 1)[1].split("\nA report", 1)[0]
+    declared = set(re.findall(r"`([a-z]+)`\s*\{t(?:[, ])", rows))
+    expected = {name: types for name, (_path, types) in writers.items()}
+    check("ledger row inventory matches every writer and lists migrations / retired adopt", found == expected and declared == set().union(*expected.values())
+          and "Migrations write `state`, `away` and `optin` with `session: null`" in doc and "`adopt` is a retired row type and old rows are ignored" in doc,
+          f"writers={found}; declared={declared}")
+
+    root = tmp / f"message-gate-proj-{time.time_ns()}"
+    new_project(root)
+    private = root / "docs" / PRIVATE
+    (private / "plan").mkdir(parents=True, exist_ok=True)
+    (private / "plan" / "p.md").write_text("---\nkind: plan\n---\n# P\n", encoding="utf-8")
+    (private / ".project-docs").write_text("", encoding="utf-8")
+    ledger = private / ".ledger.jsonl"
+    cutoff = "2026-12-01T00:00:00.000Z"
+    ledger.write_text(json.dumps({"t": "optin", "ts": cutoff, "session": None}) + "\n", encoding="utf-8")
+    transcript = Path(os.environ["HOME"]) / ".claude" / "projects" / "selftest" / "m2test01.jsonl"
+    transcript.parent.mkdir(parents=True, exist_ok=True)
+
+    def message(mid: str, text: str, ts: str) -> dict:
+        return {"type": "user", "uuid": f"{mid}-1111-4111-8111-111111111111", "promptId": f"{mid}-0000-4000-8000-000000000000", "promptSource": "sdk", "timestamp": ts,
+                "message": {"role": "user", "content": text}}
+
+    records = [message("00000001", "before opt-in", "2026-11-30T00:00:00.000Z"),
+               message("00000002", "<task-notification><status>completed</status></task-notification>", "2026-12-02T00:00:00.000Z"),
+               message("00000003", "record this manager request", "2026-12-02T00:00:00.000Z")]
+    transcript.write_text("".join(json.dumps(r) + "\n" for r in records), encoding="utf-8")
+
+    def rec(key: str, *, seed: bool = True) -> subprocess.CompletedProcess:
+        return bounded(["uv", "run", str(TOOLS / "docs_state.py"), "rec"], root, json.dumps({"msgs": {key: [{"text": "request"}]}}),
+                       env=None if seed else {"SELFTEST_NO_MESSAGE_SEED": "1"})
+
+    before = ledger.read_bytes()
+    p = rec("m2test01.00000001")
+    check("pre-opt-in transcript message -> refused, ledger unchanged", p.returncode == 2 and "at or after opt-in" in p.stderr and ledger.read_bytes() == before, p.stderr)
+    p = rec("m2test01.00000002")
+    check("unstamped task notification -> refused, ledger unchanged", p.returncode == 2 and "at or after opt-in" in p.stderr and ledger.read_bytes() == before, p.stderr)
+    p = rec("m2test01.00000003")
+    check("post-opt-in manager message -> request recorded", p.returncode == 0 and {r.get("key") for r in (json.loads(x) for x in ledger.read_text(encoding="utf-8").splitlines())} == {None, "m2test01.00000003"}, p.stdout + p.stderr)
+    before = ledger.read_bytes()
+    p = rec("m2miss01.00000004", seed=False)
+    check("missing session transcript -> refused, ledger unchanged", p.returncode == 2 and "expected one local transcript" in p.stderr and ledger.read_bytes() == before, p.stderr)
+    for project in ("selftest-a", "selftest-b"):
+        ambiguous = transcript.parent.parent / project / "m2ambig01.jsonl"
+        ambiguous.parent.mkdir(parents=True, exist_ok=True)
+        ambiguous.write_text("", encoding="utf-8")
+    p = rec("m2ambig01.00000005", seed=False)
+    check("ambiguous session transcript -> refused, ledger unchanged", p.returncode == 2 and "found 2" in p.stderr and ledger.read_bytes() == before, p.stderr)
+
+
 def docs_request_leg(tmp: Path) -> None:
     """G3h gate: `docs_state.py rec` and the request nodes of `docs_graph.build` in a temp code repo -- the Q8 example, refusals leave every file byte-identical, the lock, atomic write order, closure by citation / landing, implementer anomaly."""
     print("\nrec: requests, item state, commits, ledger lock, request nodes")
@@ -2170,7 +2286,7 @@ def docs_request_leg(tmp: Path) -> None:
     # --- request nodes, req: cites edges, unknown id
     (topic / "q.md").write_text("# Q\n\nCites req:77 and `req:88` here.\n\n```\nreq:99\n```\n", encoding="utf-8")
     (topic.parents[1] / "archive" / "plan" / "topic").mkdir(parents=True, exist_ok=True)
-    (topic.parents[1] / "archive" / "plan" / "topic" / "old.md").write_text("---\nkind: plan\n---\n# Old\n\nreq:55\n", encoding="utf-8")
+    (topic.parents[1] / "archive" / "plan" / "topic" / "old.md").write_text("---\nkind: plan\n---\n# Old\n\n## A1 Archived\nbody\n\nreq:55\n", encoding="utf-8")
     g = json.loads(tool("docs_graph.py", "json", cwd=root).stdout)
     nodes = {n["id"]: n for n in g["nodes"]}
     check("graph: request nodes carry text / msg / at / state / closed_by", {k: v for k, v in nodes.items() if k.startswith("req:")} == {
@@ -2190,6 +2306,7 @@ def docs_request_leg(tmp: Path) -> None:
     for name, payload in (
             ("invalid state value", {"msgs": good, "state": {f"{P}#S2": "waiting"}}),
             ("unknown `at`", {"msgs": {"a1b2c3d4.00000030": [{"text": "x", "at": f"{P}#Z9"}]}}),
+            ("archived `at`", {"msgs": {"a1b2c3d4.00000030": [{"text": "x", "at": f"{PRIVATE}/archive/plan/topic/old.md#A1", "record": "should refuse"}]}}),
             ("`at` without `record`", {"msgs": {"a1b2c3d4.00000030": [{"text": "x", "at": f"{P}#D6"}]}}),
             ("unknown `commits` node", {"msgs": good, "commits": {f"{P}#Z9": main_sha}}),
             ("unresolvable sha", {"msgs": good, "commits": {f"{P}#S1": "deadbeef"}}),
@@ -2269,6 +2386,60 @@ def docs_request_leg(tmp: Path) -> None:
           after["req"]["req:1"] == ["closed", N] and after["req"]["req:2"] == ["closed", main_sha] and after["req"]["req:3"] == ["open", None]
           and after["review"] == {f"{N}#S1": ["feat"], "req:3": ["feat"]} and after["anomalies"] == [], str(after))
     requests_as_items(root, P, N, rec, rows, snapshot, py, commit)
+
+
+def docs_request_policy_leg(tmp: Path) -> None:
+    """Bare request mentions stay references, record citations close, request decisions leave their parent open, and done closes need evidence."""
+    print("\nrequest policy: references, record citations, parent decisions, close evidence")
+    root = tmp / "request-policy-proj"
+    new_project(root)
+    private = root / "docs" / PRIVATE
+    plan = private / "plan" / "p.md"
+    plan.parent.mkdir(parents=True, exist_ok=True)
+    plan.write_text("---\nkind: plan\nstatus: live\n---\n# P\n\n## S1 Main\nBody\n", encoding="utf-8")
+    (private / ".project-docs").write_text("", encoding="utf-8")
+    ledger = private / ".ledger.jsonl"
+    ledger.write_text(json.dumps({"t": "optin", "ts": "2026-12-01T00:00:00.000Z", "session": None}) + "\n", encoding="utf-8")
+    P = "plan/p.md"
+
+    def rec(payload: object) -> subprocess.CompletedProcess:
+        return bounded(["uv", "run", str(TOOLS / "docs_state.py"), "rec"], root, json.dumps(payload))
+
+    def graph() -> dict:
+        return json.loads(tool("docs_graph.py", "json", cwd=root).stdout)
+
+    def requests() -> str:
+        return tool("docs_state.py", "show", "--filter", "request", cwd=root).stdout
+
+    p = rec({"msgs": {"policy01.00000001": [{"text": "first request"}]}})
+    check("request 1 is recorded open", p.returncode == 0 and "req:1" in p.stdout, p.stdout + p.stderr)
+    before = ledger.read_bytes()
+    p = rec({"close": {"req:1": "done"}})
+    check("done close without a landed commit or live reference -> refused, ledger unchanged", p.returncode == 2 and "needs a landed request commit or a live doc reference" in p.stderr and ledger.read_bytes() == before, p.stderr)
+    plan.write_text("---\nkind: plan\nstatus: live\n---\n# P\n\n## S1 Main\nReference req:1.\n", encoding="utf-8")
+    state = graph()
+    request = next(n for n in state["nodes"] if n["id"] == "req:1")
+    check("bare req:1 adds a cites edge and leaves the request open / listed", request["state"] == "open" and "request req:1 open" in requests()
+          and any(e["from"].endswith("/plan/p.md") and e["to"] == "req:1" and e["type"] == "cites" for e in state["edges"]), str(request))
+    p = rec({"close": {"req:1": "done after reference"}})
+    check("done close with the live bare reference -> closes explicitly", p.returncode == 0 and "x req:1 closed" in p.stdout, p.stdout + p.stderr)
+
+    p = rec({"msgs": {"policy01.00000002": [{"text": "second request"}]}})
+    plan.write_text("---\nkind: plan\nstatus: live\n---\n# P\n\n## S1 Main\nManual record (req:2).\n", encoding="utf-8")
+    request = next(n for n in graph()["nodes"] if n["id"] == "req:2")
+    check("handwritten `(req:2)` record closes the request", p.returncode == 0 and request["state"] == "closed" and request["closed_by"].endswith("/plan/p.md") and "req:2" not in requests(), str(request))
+
+    p = rec({"msgs": {"policy01.00000003": [{"text": "parent request"}]}})
+    p2 = rec({"msgs": {"policy01.00000004": [{"text": "decision request", "at": "req:3", "record": "accepted"}]}})
+    nodes = {n["id"]: n for n in graph()["nodes"] if n["id"].startswith("req:")}
+    check("at req:3 closes the new decision request, leaves req:3 open with a decides edge", p.returncode == 0 and p2.returncode == 0 and nodes["req:3"]["state"] == "open"
+          and nodes["req:4"]["state"] == "closed" and any(e["from"] == "req:4" and e["to"] == "req:3" and e["type"] == "decides" for e in graph()["edges"]), str(nodes))
+    before = ledger.read_bytes()
+    p = rec({"close": {"req:3": "done"}})
+    check("parent request done close without own evidence -> refused", p.returncode == 2 and ledger.read_bytes() == before, p.stderr)
+    plan.write_text(plan.read_text(encoding="utf-8").replace("Manual record (req:2).", "Manual record (req:2). Reference req:3."), encoding="utf-8")
+    p = rec({"close": {"req:3": "done"}})
+    check("parent req:3 stays open until its own work is closed", p.returncode == 0 and "x req:3 closed" in p.stdout and "request req:3 open" not in requests(), p.stdout + p.stderr)
 
 
 def requests_as_items(root: Path, P: str, N: str, rec, rows, snapshot, py, commit) -> None:
@@ -3066,6 +3237,8 @@ def routing_audit_leg(tmp: Path) -> None:
     got = routing()
     check("show: one routing line, 2 open attempts of this project (alpha; beta's opus round; not `other`'s project, not project-less `legacy`), the oldest named, route.py audit named",
           len(got) == 1 and got[0] == "routing 2 open attempt(s), this project; oldest: alpha, beta (route.py audit)", str(got))
+    clean = tool("docs_state.py", "show", "--clean", cwd=root)
+    check("--clean fails while this project has open routing attempts", clean.returncode == 1 and "open routing attempts: 2" in clean.stdout, clean.stdout + clean.stderr)
     with log.open("a", encoding="utf-8") as f:
         for task, c in (("alpha", c1), ("beta", c2)):
             f.write(json.dumps({"v": 1, "type": "outcome", "t": 5.0, "task": task, "candidate": c, "outcome": "done", **pr}) + "\n")
@@ -3075,6 +3248,25 @@ def routing_audit_leg(tmp: Path) -> None:
     check("show: 4 open attempts -> count 4, the 3 oldest named by open time",
           routing() == ["routing 4 open attempt(s), this project; oldest: alpha, beta, gamma (route.py audit)"], str(routing()))
     log.unlink()
+    private = root / "docs" / PRIVATE
+    plan = private / "plan" / "p.md"
+    plan.parent.mkdir(parents=True, exist_ok=True)
+    plan.write_text("---\nkind: plan\n---\n# P\n\n## S1 Item\n", encoding="utf-8")
+    (private / ".project-docs").write_text("", encoding="utf-8")
+    ledger = private / ".ledger.jsonl"
+    ledger.write_text("".join(json.dumps(r) + "\n" for r in [
+        {"t": "optin", "ts": "2026-01-01T00:00:00.000Z", "session": None},
+        {"t": "dispatch", "id": "impl-handback", "ts": "2026-12-08T00:00:00.000Z", "role": "implementer", "nodes": [f"{PRIVATE}/plan/p.md#S1"]},
+        {"t": "report", "id": "impl-handback", "status": "completed"},
+        {"t": "resolve", "id": "impl-handback", "reason": "checked by hand"}]), encoding="utf-8")
+    with ledger.open("a", encoding="utf-8") as f:
+        f.write("".join(json.dumps(r) + "\n" for r in [
+            {"t": "dispatch", "id": "impl-no-nodes", "ts": "2026-12-08T00:00:00.000Z", "role": "implementer", "nodes": []},
+            {"t": "report", "id": "impl-no-nodes", "status": "completed"},
+            {"t": "resolve", "id": "impl-no-nodes", "reason": "checked by hand"}]))
+    clean = tool("docs_state.py", "show", "--clean", cwd=root)
+    check("--clean fails on post-opt-in implementer hand-backs without commits, even when resolved", clean.returncode == 1
+          and "implementer hand-back impl-handback has no commit row" in clean.stdout and "implementer hand-back impl-no-nodes has no Nodes item or commit row" in clean.stdout, clean.stdout + clean.stderr)
 
 
 def routing_landing_leg(tmp: Path) -> None:
@@ -3174,6 +3366,15 @@ def docs_resolve_leg(tmp: Path) -> None:
     check("ambiguous suffix -> exit 2 naming both ids, nothing written", p.returncode == 2 and "ab-cd" in p.stdout + p.stderr and "xb-cd" in p.stdout + p.stderr and ledger.read_bytes() == before, p.stdout + p.stderr)
     p = rec({"close": {"go": "lost worker"}})
     check("close by unique suffix -> `x run-go closed: lost worker`, exit 0", p.returncode == 0 and "x run-go closed: lost worker" in p.stdout.splitlines(), p.stdout + p.stderr)
+    with ledger.open("a", encoding="utf-8") as f:
+        f.write("".join(json.dumps(r) + "\n" for r in [
+            {"t": "req", "id": "req:900", "ts": "2026-01-02T00:00:00.000Z", "msg": "m9test01.00000001", "text": "resolution reason"},
+            {"t": "dispatch", "id": "post-optin", "ts": "2026-01-02T00:00:00.000Z", "role": "researcher", "nodes": ["req:900"]}]))
+    before = ledger.read_bytes()
+    p = rec({"resolve": {"post-optin": "checked by hand"}})
+    check("post-opt-in resolve without manager request -> refused, ledger unchanged", p.returncode == 2 and "manager, req:<n>" in p.stderr and ledger.read_bytes() == before, p.stdout + p.stderr)
+    p = rec({"resolve": {"post-optin": "manager, req:900: accepted"}})
+    check("post-opt-in resolve naming a manager request -> recorded", p.returncode == 0 and "+ post-optin resolved" in p.stdout, p.stdout + p.stderr)
 
 
 def own_docs_leg(tmp: Path) -> None:
@@ -3558,7 +3759,10 @@ def module_mirror_leg(tmp: Path) -> None:
         "reference/pkg/evidence/runs.md": "---\nkind: evidence\none_line: runs\nmeasured: 2026-12-07\n---\n\n# runs\n",
         "reference/old/README.md": "---\none_line: old\n---\n\n# old\n",
         "plan/pkg/a.md": "---\nkind: plan\none_line: a\n---\n\n# a\n\n## S1 Open item\nState: queued\n\nEdit [run](pkg/route.py#run) and [m](pkg/other.py).\n",
+        "plan/pkg/landed.md": "---\nkind: plan\none_line: landed\n---\n\n# landed\n\n## S1 Landed item\n",
+        "plan/pkg/empty.md": "---\nkind: plan\none_line: empty\n---\n\n# empty\n",
         "plan/topic/b.md": "---\nkind: plan\none_line: b\n---\n\n# b\n\n## S1 Dropped item\nState: dropped 2026-12-01 superseded\n",
+        "plan/topic/no-state.md": "---\nkind: plan\none_line: no state\n---\n\n# no state\n\n## S1 Unknown item\n",
         "memory/M1.md": "---\none_line: m\n---\n\n# M1\n\nSee `pkg/route.py` and `pkg/route_model.py`.\n",
         "plan/pkg/c.md": "---\nkind: plan\none_line: c\n---\n\n# c\n\n## S1 CI only\nState: dropped 2026-12-01 x\n\nSee `.github/ci.yml` and `docs/x.md`.\n\n"
                          "## S2 CI and code\nState: dropped 2026-12-01 x\n\nSee `.github/ci.yml` and `pkg/other.py`.\n\n## S3 Root file\nState: dropped 2026-12-01 x\n\nSee [r](run.py).\n",
@@ -3568,6 +3772,18 @@ def module_mirror_leg(tmp: Path) -> None:
         (agent / rel).parent.mkdir(parents=True, exist_ok=True)
         (agent / rel).write_text(text, encoding="utf-8")
         seed_marks(agent.parent)
+    ledger = agent / ".ledger.jsonl"
+    sha = run(["git", "rev-parse", "HEAD"], root, check=True).stdout.strip()
+    with ledger.open("a", encoding="utf-8") as f:
+        f.write(json.dumps({"t": "commit", "node": f"{PRIVATE}/plan/pkg/landed.md#S1", "sha": sha, "session": None}) + "\n")
+    archive = tool("docs_state.py", "show", "--filter", "next", cwd=root).stdout.splitlines()
+    check("next lists archive actions for all dropped or landed plans, skips a plan with no item state or commit",
+          f"archive {PRIVATE}/plan/pkg/landed.md (all items landed or dropped): docs_move.py --archive {PRIVATE}/plan/pkg/landed.md" in archive
+          and f"archive {PRIVATE}/plan/pkg/empty.md (all items landed or dropped): docs_move.py --archive {PRIVATE}/plan/pkg/empty.md" in archive
+          and f"archive {PRIVATE}/plan/topic/b.md (all items landed or dropped): docs_move.py --archive {PRIVATE}/plan/topic/b.md" in archive
+          and f"archive {PRIVATE}/plan/pkg/c.md (all items landed or dropped): docs_move.py --archive {PRIVATE}/plan/pkg/c.md" in archive
+          and not any(f"archive {PRIVATE}/plan/topic/no-state.md" in ln for ln in archive)
+          and not any(f"archive {PRIVATE}/plan/pkg/a.md" in ln for ln in archive), "\n".join(archive))
     drift = tool("docs_drift.py", *[a for c in ("module-size", "module-data", "module-path", "plan-path", "plan-closed", "memory-scope") for a in ("--only", c)], cwd=root).stdout
     r = f"{PRIVATE}/reference/pkg"
     check("module-size: doc longer than its counted code (excluded files not counted); a doc within its bound is silent",
@@ -3734,7 +3950,7 @@ def legacy_marker_leg(tmp: Path) -> None:
 
 
 LEGS = ("time_bounds", "code_root", "plain_worktree", "worktree_gate", "grammar", "index_rename", "same_stem", "citation_keys", "note_store", "docs_move", "docs_archive", "docs_drift_external", "docs_index_code_root", "docs_drift_links", "docs_drift_archive", "docs_layout",
-        "migration_tools", "docs_drift_orphan", "docs_landed", "migration_fixes", "docs_links", "docs_graph", "docs_candidates", "docs_state", "git_state", "docs_request", "seat",
+        "migration_tools", "docs_drift_orphan", "docs_landed", "migration_fixes", "docs_links", "docs_graph", "docs_candidates", "docs_state", "git_state", "docs_request", "seat", "docs_message_gate", "docs_request_policy",
         "docs_show", "derived_landing", "docs_drift_leak", "docs_drift_index_unknown", "repo_root", "shared_corpus", "docs_readme", "docs_data", "generated_stale",
         "incremental_migration", "legacy_marker", "drain", "module_mirror", "routing_audit", "routing_landing", "docs_resolve", "own_docs", "migration", "ignore", "init", "coprocess")
 # Legs build their own `tmp / <name>` dirs and need nothing from the main project (`root`): each runs as a `--leg <name>` child beside the main sequence.

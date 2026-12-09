@@ -133,7 +133,7 @@ export const T3_HEADER = new RegExp(`${SENDER_LINE.source}|${SCHEDULED_LINE.sour
 // Any other leading `[T3 Code: ...]` line (a wording not seen yet): stripped, so the prefix tests below still see what follows it.
 const T3_OTHER_HEADER = /^\s*\[T3 Code: [^\n]*\]\r?\n/;
 // T3-written text that arrives as a user message (P0 / P0b fixtures: completion relay, stop note, context handoff; keepalive = tests/test_keepalive.mjs shape, envelope unrecorded): a wording change makes one read as a manager message = a visible false block.
-export const T3_INJECTED = ["Delegated task ", "Note: Stop on this thread", "Context handoff (", STICKY_HEAD];
+export const T3_INJECTED = ["Delegated task ", "Note: Stop on this thread", "Context handoff (", "<task-notification>", STICKY_HEAD];
 // Commands the harness runs itself, no model turn: their record is not a request, whatever the args. Only `compact` is measured (P0b Item 3b); the rest is the harness's local-command set, to re-check against a fixture when one shows up.
 export const BUILTIN_COMMANDS = ["agents", "clear", "compact", "config", "context", "cost", "doctor", "exit", "help", "hooks", "mcp", "memory", "model", "permissions", "plugin", "resume", "rewind", "status", "theme", "usage", "vim"];
 const LOCAL_STDOUT = "<local-command-stdout>";
