@@ -293,7 +293,10 @@ test("migrations: a check past its bound shows nothing, logs one row, and bootst
   const rows = fs.readFileSync(path.join(state, "hook-errors.log"), "utf8").trim().split("\n").filter((l) => l.includes('"hook":"bootstrap"'));
   assert.equal(rows.length, 1, rows.join("\n"));
   assert.ok(rows[0].includes("ETIMEDOUT"), rows[0]);
-  assert.equal(awaitSpawns(home, 1, sleepS).length, 1); // the orphaned runner ends before the temp home goes
+  // wait out a runner that outlived the kill before the temp home goes: on Windows uv's python child survives the killed uv and logs its spawn; on Linux the kill ends it (CI 2026-12-09: 0 rows)
+  const left = awaitSpawns(home, 1, sleepS).length;
+  if (process.platform === "win32") assert.equal(left, 1);
+  else assert.ok(left <= 1, `${left} runner rows`);
 }));
 
 test("migrations: a migration added without a version bump is re-checked in the same start and offered with the owed one (F1)", () => withHome(({ home, run, exec }) => {
