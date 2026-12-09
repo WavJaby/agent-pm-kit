@@ -162,7 +162,7 @@ Dispatch-only (`layout: off`, no plan corpus): no plan round; the request is the
 
 At the end of a session or day, in one turn (docs-snap commits `docs/.agent` on Stop by itself; the next session re-derives state from `show`):
 
-1. Worktrees: from `docs_state.py show` group `git`, `git worktree remove` each clean worktree whose HEAD is merged into the default branch; list the rest for the manager (rule git).
+1. Worktrees: from `docs_state.py show` group `git`, `git worktree remove` each clean worktree whose HEAD is merged into the default branch; list the rest for the manager (rule git); `.tmp/<task>` in the main checkout whose task landed or was abandoned -> delete.
 2. Unpushed branches: the ahead-of-upstream lines of `show` `git`; list them for the manager, never push unasked.
 3. AWAY report (§8): every `show --filter away` decision, if the manager was away.
 4. Keep-alive off when no worker or job runs (*Keep the cache warm*, its stop call).

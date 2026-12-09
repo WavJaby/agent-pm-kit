@@ -6,7 +6,7 @@
 - Docs carry only what is needed to use, maintain, or decide. Merge duplicate guidance; keep one representative example.
 - Match detail to the reader's decision. Public PRs carry the problem, final change, relevant validation and material limitations; local investigation notes carry chronology, raw logs and exploratory detail. No limitation repeated across sections, no abandoned approach retold unless it explains the final tradeoff.
 - Exceptions: preserve verbatim material (exact quotations, raw logs, unedited generated output, legal/externally mandated text) and the syntax and meaning of code, identifiers, data, schemas and required templates. Density still applies to editable prose inside those formats -- authored messages, comments, help -- but required API/argument docs stay complete. An exception covers only the constrained span.
-- Explicit task requirements and higher-priority instructions override conflicting style rules. Material outside the authorized edit scope stays untouched; these rules never authorize unrelated rewrites or external posting.
+- These rules never authorize rewrites outside the edit scope or external posting.
 
 ## Instruction files
 

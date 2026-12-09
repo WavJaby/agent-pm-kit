@@ -14,9 +14,9 @@ Three roles, no rank. The rule files use these names only.
 | Design choices the project's principles or measurable criteria settle | PM, reported with the basis |
 | Routing, model, effort, briefs, merge order, landing | PM |
 | How to implement the brief inside its scope | worker |
-| A brief that is unclear, wrong, or needs a rule bent | worker stops and raises it to the PM |
+| A brief that is unclear or wrong, a choice it leaves open, or a rule to bend | worker asks the PM (rule Worker, Consult) |
 
-A destructive or hard-to-reverse action: confirm with the manager first, unless a standing approval covers it.
+A destructive or hard-to-reverse action: verify its exact targets, prefer a reversible form, confirm with the manager first unless a standing approval covers it; never a broad permission escalation for it.
 
 Former names, only in tool and file names: owner / user = manager; parent / main agent / orchestrator = PM; child / subagent = worker.
 
