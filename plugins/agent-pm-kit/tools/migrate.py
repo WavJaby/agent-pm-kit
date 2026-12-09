@@ -10,17 +10,18 @@ Optional OPTIONS = tuple of >= 2 one-line choices (e.g. full now / incremental /
 Migrations are kept indefinitely: the probe is cheap, so no deletion release and no second notice path.
 One plugin version runs for every project (no per-project pin) -> a declined migration leaves new code on old state: features that depend on one check its pending() state or a marker it writes, never the plugin version.
 
-usage: migrate.py list [--project DIR] [--scope S] | list --record KEY [--project DIR] | plan ID|--all [--project DIR] [--scope S] | apply ID|--all [--project DIR] [--scope S]
+usage: migrate.py list [--project DIR] [--scope S] | list --record KEY [--project DIR] | plan ID|--all [--project DIR] [--scope S] | apply ID|--all [--project DIR] [--scope S] | decline ID [--project DIR]
   list: JSON array of pending migrations, version order: {id, version, scope, kind, summary, while_pending, options?}
     --record KEY: also stores it for the session hooks in <state>/migrations.json: global = {checked: KEY, pending: [SCOPE global]}, and with --project projects[DIR] = the SCOPE project and corpus ones (corpus only where layout is on); no --project -> global only.
-      KEY = the hooks' registry identity (lib/migrations.mjs registryKey), stored as given; an entry's delivered mark is kept, so only a new KEY is a new notice. Under the file's lock, atomic; any failure -> nothing written (the next session start retries)
+      KEY = the hooks' registry identity (lib/migrations.mjs registryKey), stored as given; an entry's declined ids are kept across keys. Under the file's lock, atomic; any failure -> nothing written (the next session start retries)
   plan: JSON array of {id, pending, lines}: ID alone, --all = every pending one; a corpus ID where layout is off -> []
   apply: every pending one up to ID (--all: all), version order, one at a time, each verified -> JSON {applied: [ids]}; a guided one is not run and not counted applied: {applied, guided: [{id, playbook: absolute path}]} (the PM follows the playbook, the manager approves per project);
     first failure -> that one restored by its apply, earlier ones stay applied, later ones not run: {applied, failed, error}, exit 1
+  decline: ID, --project DIR (default: the current directory): adds ID to `declined` on its record entry (global, or projects[DIR] for a project or corpus ID) under the file's lock -> {declined: ID}; the session-start notice stops offering it, apply is unchanged. Exit 2: ID missing or unknown; 1: the record lock held past its wait
 --project defaults to the current directory (not with --record). --scope global|project|corpus: only that scope's migrations are listed, planned by --all or applied; project = project and corpus. Exit 2: unknown id or a malformed registry entry.
 
 Reads: migrations/*.py, whatever each migration's pending/plan reads, docs/.agent/.project-docs (corpus gate)
-Writes: apply: whatever the migration changes; list --record: <state>/migrations.json
+Writes: apply: whatever the migration changes; list --record and decline: <state>/migrations.json
 Default: read-only
 """
 import argparse, importlib.util, json, os, sys
@@ -90,7 +91,7 @@ def pending(mods, project):
 
 
 def record(project, key, found):
-    """global and (project not None) projects[project] = {checked: key, pending} in <state>/migrations.json; other fields of an entry (delivered) stay."""
+    """global and (project not None) projects[project] = {checked: key, pending} in <state>/migrations.json; other fields of an entry (declined) stay."""
     path = os.path.join(_paths.state_root(), "migrations.json")
 
     def entry(old, scopes):
@@ -106,9 +107,26 @@ def record(project, key, found):
         _paths.write_json(path, rec)
 
 
+def decline(project, mid, scope):
+    """Adds mid to `declined` of its record entry (global; projects[project] for SCOPE project and corpus) under the lock. Other entry fields stay; an entry made here has no `checked`, so no notice until the next `list --record`."""
+    path = os.path.join(_paths.state_root(), "migrations.json")
+    with _paths.locked(path):
+        rec = _paths.read_json(path)
+        if scope == "global":
+            holder, slot = rec, "global"
+        else:
+            projects = rec.get("projects") if isinstance(rec.get("projects"), dict) else {}
+            rec["projects"] = projects
+            holder, slot = projects, project
+        ent = holder.get(slot) if isinstance(holder.get(slot), dict) else {}
+        ids = ent.get("declined") if isinstance(ent.get("declined"), list) else []
+        holder[slot] = {**ent, "declined": ids if mid in ids else ids + [mid]}
+        _paths.write_json(path, rec)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="per-version migrations of user data")
-    ap.add_argument("cmd", choices=("list", "plan", "apply"))
+    ap.add_argument("cmd", choices=("list", "plan", "apply", "decline"))
     ap.add_argument("id", nargs="?")
     ap.add_argument("--all", action="store_true", help="plan/apply: every pending migration")
     ap.add_argument("--project", help="default: the current directory; with --record: none (global ones only)")
@@ -132,6 +150,20 @@ def main(argv=None):
         print(json.dumps(found))
         return 0
     byid = {m.ID: m for m in mods}
+    if a.cmd == "decline":
+        if not a.id or a.all or a.scope or a.record:
+            print(json.dumps({"error": "decline takes one ID and --project DIR"}))
+            return 2
+        if a.id not in byid:
+            print(json.dumps({"error": f"unknown migration {a.id!r}", "known": list(byid)}))
+            return 2
+        try:
+            decline(project, a.id, byid[a.id].SCOPE)
+        except TimeoutError as e:
+            print(json.dumps({"error": f"record locked: {e}"}))
+            return 1
+        print(json.dumps({"declined": a.id}))
+        return 0
     if a.all == bool(a.id):
         print(json.dumps({"error": "give ID or --all"}))
         return 2

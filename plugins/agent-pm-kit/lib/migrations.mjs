@@ -1,22 +1,25 @@
 // SPDX-License-Identifier: MIT
-// Migration notice, split so no hook waits on Python: bootstrap starts `tools/migrate.py list --record <registryKey>` detached when a record entry's key differs from the shipped registry's;
-// the runner writes <state>/migrations.json {global: E, projects: {<project root>: E}}, E = {checked: key, pending: [{id, scope, summary, while_pending}]} (failure -> nothing, next start retries).
+// Migration notice. checkNow (bootstrap, PM session start) runs `tools/migrate.py list --record <registryKey>` synchronously when a record entry's key differs from the shipped registry's, bounded by CHECK_TIMEOUT_MS: the check and its notice land in the same start.
+// The runner writes <state>/migrations.json {global: E, projects: {<project root>: E}}, E = {checked: key, pending: [{id, scope, summary, while_pending, options?}], declined?: [ids]}; failure -> nothing written, logged, the next start retries.
 // global = every SCOPE global migration, one entry per host; projects = SCOPE project and corpus (corpus only where layoutOn), only for a cwd with a project root (lib/paths.mjs projectRoot): no entry for scratch or temp dirs.
-// The PM's next hook that adds context (bootstrap at a later start, pace on UserPromptSubmit) shows it and, once emitted, marks each shown entry {delivered: key}.
-// Lock: <file>.lock, lib/lockfile.mjs = the protocol of _paths.locked (the runner's side); a hook never waits on it: held at the mark -> shown again by the next hook.
+// deliverNotice shows the owed ones (pending, not declined) at every PM session start until `migrate.py decline` or apply; nothing marks a notice as shown.
+// The runner's record write and `migrate.py decline` both hold <file>.lock (_paths.locked; lib/lockfile.mjs is the node half): the runner waits for it only inside CHECK_TIMEOUT_MS.
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { cmpVersion } from "./changelog.mjs";
-import { startDetached } from "./detach.mjs";
-import { acquire, release, writeFileAtomic } from "./lockfile.mjs";
+import { hookError } from "./hook-errors.mjs";
 import { layoutOn, projectRoot } from "./paths.mjs";
-import { toolArgv } from "./run-tool.mjs";
+import { runTool } from "./run-tool.mjs";
 
 const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch { return {}; } };
 const installedVersion = (root) => readJson(path.join(root, ".claude-plugin", "plugin.json")).version;
 const recordFile = (state) => path.join(state, "migrations.json");
-const projectOf = (cwd) => projectRoot(path.resolve(cwd));
+// Windows: a drive letter is case-folded, so e:\x and E:\x are one project with one entry. Pruning stale entries is a separate decision.
+const projectOf = (cwd) => {
+  const p = projectRoot(path.resolve(cwd));
+  return p !== null && process.platform === "win32" ? p.replace(/^[a-z]:/, (d) => d.toUpperCase()) : p;
+};
 
 /** Identity of what a check can find: plugin version + migration file names (= migrate.py load()'s set). A checkout that gains a migration without a version bump gets a new key. "" = no version. */
 export function registryKey(root) {
@@ -27,55 +30,60 @@ export function registryKey(root) {
   return `${version}+${createHash("sha256").update(names.join("\0")).digest("hex").slice(0, 12)}`;
 }
 
-// The one ask-again rule, global and project entries alike: a migration is offered once, never again automatically, whatever the key (a decline stays declined); a new migration is a new id. `migrate.py list` (setup step 2) still lists it.
-// entry.delivered = ids already shown (a pre-id string value counts as none: shown once more).
-const answered = (entry, m) => Array.isArray(entry.delivered) && entry.delivered.includes(m.id);
-const owed = (entry, key) => (entry?.checked === key ? (entry.pending ?? []).filter((m) => !answered(entry, m)) : []);
+// Bound of checkNow = bootstrap's hook timeout (hooks/hooks.json: 10 s) minus the rest of bootstrap (node start, file work, notices; no Python).
+// Rest measured 2026-12-09, Windows 11, `node hooks/bootstrap.mjs` with the record current, 5 runs: 496-597 ms (node -e 0: 43 ms). Reserve 2 s = ~3.5x the slowest run.
+// Check measured the same day: cold run alone 0.95-1.09 s (empty uv cache, 3 runs); a first start with a stale record took 2.56 s incl. rest. 8 s = ~4x that.
+const HOOK_TIMEOUT_MS = 10_000;
+const BOOTSTRAP_REST_MS = 2_000;
+export const CHECK_TIMEOUT_MS = HOOK_TIMEOUT_MS - BOOTSTRAP_REST_MS;
+
+// Owed = pending and not declined. `declined` (migrate.py decline ID) is the only way a notice stops short of apply; a new migration is a new id; a declined id stays declined across versions. Old `delivered` fields are ignored.
+const declined = (entry, m) => Array.isArray(entry.declined) && entry.declined.includes(m.id);
+const owed = (entry, key) => (entry?.checked === key ? (entry.pending ?? []).filter((m) => !declined(entry, m)) : []);
 /** Record entries that concern a session in `project` (null = no project root): [global entry, project entry]. */
 const entries = (rec, project) => [rec.global, project === null ? undefined : rec.projects?.[project]];
 
-/** Starts the runner when the global entry, or cwd's project entry, is not of the shipped key; returns at once (detached). */
-export function startCheck(state, root, cwd) {
+/** Runs the runner when the global entry, or cwd's project entry, is not of the shipped key; synchronous, bounded by CHECK_TIMEOUT_MS. A failed run (exit, timeout) logs one hook-errors row and records nothing: the next start retries. */
+export function checkNow(state, root, cwd) {
   const key = registryKey(root);
   if (!key || !cwd) return;
   const project = projectOf(cwd);
   const [global, own] = entries(readJson(recordFile(state)), project);
   if (global?.checked === key && (project === null || own?.checked === key)) return;
-  const [cmd, ...args] = toolArgv(path.join(root, "tools", "migrate.py"), ["list", "--record", key, ...(project === null ? [] : ["--project", project])]);
-  startDetached(cmd, args); // a failed run records nothing (logged by the launcher), the next start retries
+  // Output to files, not pipes: a pipe still held by an orphaned child (on Windows uv's python outlives a killed uv) would keep spawnSync waiting past the bound.
+  const dir = path.join(state, "cache");
+  fs.mkdirSync(dir, { recursive: true });
+  const logs = [path.join(dir, "migrate-check.out"), path.join(dir, "migrate-check.err")];
+  const fds = logs.map((f) => fs.openSync(f, "w"));
+  let r;
+  try { r = runTool(path.join(root, "tools", "migrate.py"), ["list", "--record", key, ...(project === null ? [] : ["--project", project])], { timeout: CHECK_TIMEOUT_MS, stdio: ["ignore", ...fds], windowsHide: true }); }
+  finally { for (const fd of fds) fs.closeSync(fd); }
+  if (r.error || r.status !== 0) {
+    const last = [logs[1], logs[0]].map((f) => fs.readFileSync(f, "utf8").trim().split(/\r?\n/).pop()).find(Boolean) ?? ""; // stderr's last line, else stdout's
+    hookError("bootstrap", new Error(`migrate.py list --record: ${r.error ? r.error.code : `exit ${r.status}`}${last ? `: ${last}` : ""}`));
+  }
 }
 
 const byVersion = (a, b) => cmpVersion(a.id.split("_")[0], b.id.split("_")[0]) || a.id.localeCompare(b.id);
 
-/** Undelivered pending migrations for a session in cwd -> {text, mark}, else null. mark() records the delivery: call it only after text was emitted. */
+/** Owed migrations for a session in cwd -> {text}, else null. */
 export function deliverNotice(state, root, cwd) {
   const key = registryKey(root);
   if (!key || !cwd) return null;
   const project = projectOf(cwd);
-  const file = recordFile(state);
   const layout = project !== null && layoutOn(project); // corpus entries are owed only while the docs layout is on: read now, the record may be older
-  const shown = entries(readJson(file), project).map((e) => owed(e, key).filter((m) => m.scope !== "corpus" || layout));
-  const [global, own] = shown;
-  const list = shown.flat().sort(byVersion);
+  const [global, own] = entries(readJson(recordFile(state)), project).map((e) => owed(e, key).filter((m) => m.scope !== "corpus" || layout));
+  const list = [...global, ...own].sort(byVersion);
   if (!list.length) return null;
-  const mark = () => {
-    const lock = file + ".lock";
-    if (!acquire(lock)) return;
-    try {
-      const rec = readJson(file);
-      entries(rec, project).forEach((e, i) => { if (shown[i].length && e?.checked === key) e.delivered = [...new Set([...(Array.isArray(e.delivered) ? e.delivered : []), ...shown[i].map((m) => m.id)])]; });
-      writeFileAtomic(file, JSON.stringify(rec, null, 2) + "\n");
-    } finally {
-      release(lock);
-    }
-  };
   // The commands select exactly the listed scopes: an `apply` must not run a migration this notice did not show.
   const where = !own.length ? "--scope global" : `${global.length ? "" : "--scope project "}--project "${project}"`;
   const script = path.join(root, "tools", "migrate.py");
   const cmd = (verb, id) => `\`uv run --no-project --quiet "${script}" ${verb} ${id} ${where}\``;
+  const decline = (id) => `\`uv run --no-project --quiet "${script}" decline ${id}${project === null ? "" : ` --project "${project}"`}\``;
   const all = list.length > 1 ? ` All ${list.length} as one set, version order, stopping at the first failure: preview ${cmd("plan", "--all")}, apply ${cmd("apply", "--all")}.` : "";
   const options = (m) => (m.options?.length ? ` Options, the Manager picks one (never pick for them): ${m.options.join("; ")}.` : "");
   const text = `agent-pm-kit ${installedVersion(root)} has migrations pending for ${own.length ? project : "this host (global)"}:\n${list.map((m) => `- ${m.id} (${m.scope}): ${m.summary} Until it runs: ${m.while_pending} Preview: ${cmd("plan", m.id)}${options(m)}`).join("\n")}\n` +
-    `Run the preview, then ask the Manager in this turn's closing message whether to apply (one with options: which option); apply only after a yes: ${cmd("apply", "<id>")}.${all} Declined: things stay as "Until it runs" says, it is not offered again automatically, and setup step 2 (\`migrate.py list\`) still lists it.`;
-  return { text, mark };
+    `Run the preview, then ask the Manager in this turn's closing message whether to apply (one with options: which option); apply only after a yes: ${cmd("apply", "<id>")}.${all} ` +
+    `After a no, or a pick that means later, run ${decline("<id>")}: the notice stops for that id. Until then it is shown at every PM session start. Declined: things stay as "Until it runs" says; setup step 2 (\`migrate.py list\`) still lists it.`;
+  return { text };
 }

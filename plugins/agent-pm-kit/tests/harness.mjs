@@ -54,18 +54,18 @@ export const rows = (f) => fs.readFileSync(f, "utf8").trim().split("\n").map((l)
 // Time bound of a wait in these tests = its time measured quiet x TEST_LOAD_FACTOR (the one factor, derivation at its definition in _paths.py). Ends a hang; no performance gate.
 const LOAD_FACTOR = Number(/^TEST_LOAD_FACTOR = (\d+)/m.exec(fs.readFileSync(path.join(PLUGIN, "skills", "delegation-orchestrator", "scripts", "_paths.py"), "utf8"))[1]);
 export const loadedMs = (quietS) => quietS * 1000 * LOAD_FACTOR;
-// One detached uv child of bootstrap (migrate record, personal sync): slowest whole test ending on one, quiet 3.0 s (2026-12-08, Windows 11, 20 cpus; the child alone 0.3-0.45 s).
+// One detached uv child of bootstrap (personal or setup sync): slowest whole test ending on one, quiet 3.0 s (2026-12-08, Windows 11, 20 cpus; the child alone 0.3-0.45 s).
 export const CHILD_WAIT_MS = loadedMs(3);
 
-/** A migrations.json with nothing pending for a session in cwd, current for the plugin at root: bootstrap starts no runner. */
+/** A migrations.json with nothing pending for a session in cwd, current for the plugin at root: checkNow runs no check (both keys match). */
 export function currentRecord(cwd, root = PLUGIN) {
   const entry = () => ({ checked: registryKey(root), pending: [] });
   const project = projectRoot(cwd);
   return { global: entry(), projects: project === null ? {} : { [project]: entry() } };
 }
 
-// Join on the detached `migrate.py list --record` child a PM SessionStart of bootstrap starts: its last act is the record write under <file>.lock, so record current + lock gone = child done; left running, it races the temp home's removal (and the next test's lock).
-// No uv -> no child -> throws at the bound, never hangs.
+// Asserts the record is current for root and cwd and <file>.lock is free. bootstrap's check is synchronous, so both hold when its hook returns (no detached migrate writer left to wait for).
+// A failed check leaves the record stale: throws at the bound, never hangs.
 const JOIN_POLL_MS = 20;
 export function joinMigrate(state, cwd, root = PLUGIN, timeoutMs = CHILD_WAIT_MS) {
   const file = path.join(state, "migrations.json");

@@ -5,7 +5,6 @@
 // Numbers and rules come from the delegation-orchestrator tools shipped in this plugin (context_usage.py --state: band = its BANDS rule; quota_status.py: §2 mode, policy applied); no second copy here.
 // Both tools run at once through lib/run-tool.mjs (uv run). Silent without the usage log (the sampler has not written one yet), for Workers and for print-mode runs.
 // Failure policy: any error -> exit 0, logged to hook-errors.log (lib/hook-errors.mjs); never blocks a prompt or a tool.
-// prompt also delivers a recorded migration notice once (lib/migrations.mjs), even without the usage log.
 // Worker wrap-up (wrapUp, `tool` only): a Worker session (role() Worker, not a native subagent) or a native pm-kit role agent (agent_type agent-pm-kit:<role>; other subagents get nothing) measures its own context at most once per pace.check_s
 // (context_usage.py --json, + --agent for a native one: its own transcript) against its worker.caps_k cap for the brief's Kind (lib/worker-caps.mjs capSub; forFamily, `native` runtime for a native agent; family from the measured model) and speaks once at worker.wrap_up_pct, once at the cap. Researchers and a no-cap Kind (research): silent. No usage log needed.
 // The cap text offers `need <K>K: <reason>` with the id the PM extends (session id; agent id for a native one). A live extension (the report's "extend", set by the PM with context_usage.py --extend K --session <id>) replaces the cap: quiet below K, the cap text from K; a changed extension re-arms the levels.
@@ -19,10 +18,8 @@ import { hookError } from "../lib/hook-errors.mjs";
 import { NAME, home, stateRoot, usageLog } from "../lib/paths.mjs";
 import { activeOverrides, activeTemps, configLine, effective, family, forFamily, localWhen, storedKey } from "../lib/config.mjs";
 import { toolArgv } from "../lib/run-tool.mjs";
-import { deliverNotice } from "../lib/migrations.mjs";
 import { KIND_LINE, capSub } from "../lib/worker-caps.mjs";
 
-const PLUGIN_ROOT = fileURLToPath(new URL("..", import.meta.url));
 const SCRIPTS = fileURLToPath(new URL("../skills/delegation-orchestrator/scripts/", import.meta.url));
 const STATE_DIR = join(stateRoot(), "cache", "pace");
 const SKILL = "delegation-orchestrator";
@@ -55,20 +52,14 @@ if (isDirectRun(import.meta.url)) {
       if (text) addContext("PostToolUse", text);
     } else if (replyIsRead() && r === PM) {
       const mode = process.argv[2];
-      // a recorded migration notice rides the first prompt after the runner finished (lib/migrations.mjs); pace's own failure must not swallow it
-      const notice = mode === "prompt" ? safe(() => deliverNotice(stateRoot(), PLUGIN_ROOT, p.cwd), null) : null;
-      const text = [notice && sticky("pace", PM, notice.text), await pace(p, mode).catch((e) => (hookError("pace", e), ""))].filter(Boolean).join("\n\n");
+      const text = await pace(p, mode).catch((e) => (hookError("pace", e), ""));
       if (text) addContext(mode === "prompt" ? "UserPromptSubmit" : "PostToolUse", text);
-      if (notice) safe(notice.mark); // marked only once emitted
     }
   } catch (e) {
     hookError("pace", e);
   }
 }
 
-function safe(fn, dflt) {
-  try { return fn(); } catch (e) { hookError("pace", e); return dflt; }
-}
 
 /** One hook run -> sticky text, "" when silent. prompt always measures; tool measures unless the last measure is younger than pace.check_s. */
 export async function pace(p, mode, runTool = run) {

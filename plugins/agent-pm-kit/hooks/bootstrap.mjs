@@ -2,8 +2,8 @@
 // SessionStart hook: points the stable launcher at this plugin version. Writes <state>/root (this plugin root) and <state>/launch.mjs (copy of lib/launch.mjs), each only when its bytes differ.
 // Also: <state>/probe.json (P1 for the install report), <state>/options.json (userConfig for Bash-run tools, SessionStart only) and one setup nudge per shipped rule set (rules_sha) that differs from the one setup last recorded (a text-only change instead starts `setup.py sync`, syncRules), and one per installed Antigravity / Codex record whose rules_sha or Codex AGENTS.md is stale.
 // Update notice: <state>/plugin-version holds the version the last PM session start saw; the Action needed items of the versions after it go to the PM once (CHANGELOG.md of this plugin root).
-// Migrations (lib/migrations.mjs): a PM session start delivers a recorded, undelivered notice, and starts the runner detached when the record is not of the shipped registry; it never waits on it.
-// Notices: each is built under its own guard and marked as delivered only after it was emitted; one that throws costs that one only, and it comes back next start.
+// Migrations (lib/migrations.mjs): a PM session start runs the check synchronously when the record is not of the shipped registry (bounded by CHECK_TIMEOUT_MS), then shows the owed notice: every start until declined or applied.
+// Notices: each is built under its own guard and marked as delivered only after it was emitted (a migration notice has no mark: owed until declined); one that throws costs that one only, and it comes back next start.
 // Personal store (lib/personal.mjs): a PM session start runs `personal.py sync` detached when an entry is newer than INDEX.md; silent otherwise.
 // Project memory (lib/memory.mjs): a PM session start in a project with docs/.agent tells once per project when a platform memory is on or the project's Claude store holds files.
 // Root from the module URL, not CLAUDE_PLUGIN_ROOT: same value inside Claude, and tests need no env. Several config dirs on different versions: last session start wins.
@@ -18,7 +18,7 @@ import { canonPath, home, layoutOn, projectRoot, stateRoot } from "../lib/paths.
 import { rulesSha, setUnchanged, staleCopies } from "../lib/rules.mjs";
 import { startDetached } from "../lib/detach.mjs";
 import { toolArgv } from "../lib/run-tool.mjs";
-import { deliverNotice, startCheck } from "../lib/migrations.mjs";
+import { checkNow, deliverNotice } from "../lib/migrations.mjs";
 import { writeFileAtomic } from "../lib/lockfile.mjs";
 import { memoryNotice } from "../lib/memory.mjs";
 import { syncIfStale } from "../lib/personal.mjs";
@@ -34,7 +34,7 @@ function sync(file, bytes) {
 
 const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch { return {}; } };
 
-// A notice = {text ("" = nothing to say), mark: records it as delivered, run only after the emit}, or null.
+// A notice = {text ("" = nothing to say), mark?: records it as delivered, run only after the emit}, or null.
 
 /** Setup nudge, null when the rules this plugin ships are the ones setup last recorded, or were already nudged about. <state>/setup-nudged = their rules_sha. */
 function nudge(state) {
@@ -152,12 +152,12 @@ try {
   // Every role: a T3-delegated worker loads the installed rules too. Before the notices: nudge and platformNudge stay silent on what this sync settles.
   if (p.hook_event_name === "SessionStart") guarded(() => syncRules(state));
   if (p.hook_event_name === "SessionStart" && replyIsRead() && role(p) === PM) {
-    const notices = [() => updateNotice(state, root), () => deliverNotice(state, root, p.cwd), () => memory(state, p.cwd), () => nudge(state), () => platformNudge(state)].map(guarded).filter(Boolean);
+    guarded(() => checkNow(state, root, p.cwd)); // before the notices: a stale record is checked in this start; a failed check logs and shows nothing
+    const notices =[() => updateNotice(state, root), () => deliverNotice(state, root, p.cwd), () => memory(state, p.cwd), () => nudge(state), () => platformNudge(state)].map(guarded).filter(Boolean);
     const texts = notices.filter((n) => n.text).map((n) => sticky("bootstrap", PM, n.text));
     if (texts.length) addContext("SessionStart", texts.join("\n\n"));
-    for (const n of notices) guarded(n.mark);
+    for (const n of notices) if (n.mark) guarded(n.mark);
     syncIfStale(state, root); // detached; a stale index loads one session late at most
-    startCheck(state, root, p.cwd); // detached: its record is delivered by the next PM prompt (pace) or start
   }
 } catch (e) {
   hookError("bootstrap", e); // Windows: rename over a file another process holds open fails; the next session retries

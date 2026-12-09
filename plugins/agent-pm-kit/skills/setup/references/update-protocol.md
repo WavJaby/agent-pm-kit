@@ -6,7 +6,7 @@ One protocol for every change agent-pm-kit makes to something the user already h
 - Back up before the first write; tell the user the restore command.
 - Preview before writing: per target, the diff or the migration's `plan`; write only after a yes.
 - Every write is verified; a failure restores what that step changed and stops.
-- Declined: a rules choice is recorded, so the question returns only when a later version ships different rules. A declined migration is not offered again automatically; setup step 2 (`migrate.py list`) still lists it.
+- Declined: a rules choice is recorded, so the question returns only when a later version ships different rules. A declined migration (`migrate.py decline ID`) is not offered again automatically; setup step 2 (`migrate.py list`) still lists it.
 - Excluded target (`setup.json` `targets[].role: excluded`): never written, no workers routed to it.
 
 Entry points, one per scope:

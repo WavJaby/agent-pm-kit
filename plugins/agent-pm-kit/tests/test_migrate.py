@@ -194,7 +194,7 @@ class Migrate(unittest.TestCase):
         with open(rec, encoding="utf-8") as f:
             self.assertNotIn(os.path.abspath(self.b), json.load(f)["projects"])
 
-    def test_record_splits_global_from_project_and_keeps_the_delivered_mark(self):
+    def test_record_splits_global_from_project_and_keeps_the_declined_ids(self):
         self.flag("0.1.0", "one")
         self.add("0.1.1_host", FLAG.format(v="0.1.1", scope="global", name="host.flag"))
         rec = os.path.join(self.home, ".agent-pm-kit", "migrations.json")
@@ -206,13 +206,48 @@ class Migrate(unittest.TestCase):
         self.assertEqual(self.run_("list", "--record", "K1")[0], 0)  # no --project: global only, no project probe
         got = read()
         self.assertEqual((list(got), [m["id"] for m in got["global"]["pending"]]), (["global"], ["0.1.1_host"]))
-        got["global"]["delivered"] = "K1"
+        got["global"]["declined"] = ["0.1.1_host"]
         with open(rec, "w", encoding="utf-8") as f:
             json.dump(got, f)
         self.assertEqual(self.run_("list", "--record", "K1", "--project", self.a)[0], 0)
         got = read()
-        self.assertEqual((got["global"]["delivered"], [m["id"] for m in got["global"]["pending"]]), ("K1", ["0.1.1_host"]))
+        self.assertEqual((got["global"]["declined"], [m["id"] for m in got["global"]["pending"]]), (["0.1.1_host"], ["0.1.1_host"]))
         self.assertEqual([m["id"] for m in got["projects"][os.path.abspath(self.a)]["pending"]], ["0.1.0_one"])
+
+    def test_decline_marks_the_entry_and_list_record_keeps_the_mark(self):
+        self.flag("0.1.0", "one")
+        rec = os.path.join(self.home, ".agent-pm-kit", "migrations.json")
+        self.assertEqual(self.run_("list", "--project", self.a, "--record", "K1")[0], 0)
+        self.assertEqual(self.run_("decline", "0.1.0_one", "--project", self.a), (0, {"declined": "0.1.0_one"}))
+        self.assertEqual(self.run_("list", "--project", self.a, "--record", "K1")[0], 0)
+        with open(rec, encoding="utf-8") as f:
+            got = json.load(f)["projects"][os.path.abspath(self.a)]
+        self.assertEqual((got["checked"], got["declined"], [m["id"] for m in got["pending"]]), ("K1", ["0.1.0_one"], ["0.1.0_one"]))
+
+    def test_decline_unknown_or_missing_id_exit_2_and_writes_nothing(self):
+        self.flag("0.1.0", "one")
+        rec = os.path.join(self.home, ".agent-pm-kit", "migrations.json")
+        self.assertEqual(self.run_("list", "--project", self.a, "--record", "K1")[0], 0)
+        with open(rec, encoding="utf-8") as f:
+            before = f.read()
+        self.assertEqual(self.run_("decline", "0.9_nope", "--project", self.a)[0], 2)
+        self.assertEqual(self.run_("decline", "--project", self.a)[0], 2)
+        with open(rec, encoding="utf-8") as f:
+            self.assertEqual(f.read(), before)
+
+    def test_decline_under_a_held_record_lock_exits_1_and_writes_nothing(self):
+        self.flag("0.1.0", "one")
+        rec = os.path.join(self.home, ".agent-pm-kit", "migrations.json")
+        self.assertEqual(self.run_("list", "--project", self.a, "--record", "K1")[0], 0)
+        with open(rec, encoding="utf-8") as f:
+            before = f.read()
+        open(rec + ".lock", "w").close()  # another writer holds the lock: decline waits LOCK_WAIT_S, then gives up
+        try:
+            self.assertEqual(self.run_("decline", "0.1.0_one", "--project", self.a)[0], 1)
+        finally:
+            os.remove(rec + ".lock")
+        with open(rec, encoding="utf-8") as f:
+            self.assertEqual(f.read(), before)
 
     def test_scope_limits_list_and_apply(self):
         self.flag("0.1.0", "one")

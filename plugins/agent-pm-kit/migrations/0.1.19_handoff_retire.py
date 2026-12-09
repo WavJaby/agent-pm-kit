@@ -20,7 +20,7 @@ WHILE_PENDING = "the session-start hook injects no project state (`docs_state.py
 OPTIONS = (
     "a) full now: steps 1-9 in one pass; cost grows with the corpus (plan: its size)",
     "b) incremental: steps 1-6 (HANDOFF frontier) and 8.2 now, then `migration: incremental` in docs/.agent/.project-docs; each later task migrates the legacy docs it touches",
-    "c) later: nothing now; not offered again automatically (setup step 2 lists it)",
+    "c) later: nothing now; declined: run `migrate.py decline` (setup step 2 lists it)",
 )
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "skills" / "project-docs" / "tools"))
