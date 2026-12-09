@@ -909,6 +909,111 @@ class NotesStore(unittest.TestCase):
         self.assertEqual(self.tree(), before)
 
 
+class NotesStoreRollback(unittest.TestCase):
+    """0.1.19_notes_store apply in-process with a failure injected after the stubs are deleted, in the restore itself, or (Windows) a child process holding a file in the tree:
+    the notes tree, the private repo's status and the entries of docs/.agent end equal to before, and a rerun applies. Its own class: NotesStore runs uv per apply."""
+    FILES = NotesStore.FILES
+    tearDown, tree, query = NotesStore.tearDown, NotesStore.tree, NotesStore.query
+
+    def setUp(self):
+        NotesStore.setUp(self)
+        self.priv = os.path.join(self.p, "docs", ".agent")
+        self.git("init", "-q")
+        self.git("config", "core.autocrlf", "false")
+        self.git("add", "-A")
+        self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base")
+
+    def git(self, *args):
+        return subprocess.run(["git", "-C", self.priv, *args], capture_output=True, text=True, env=self.env, check=True).stdout
+
+    def module(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(f"notes_store_{self._testMethodName}", os.path.join(os.path.dirname(os.path.dirname(TOOL)), "migrations", f"{NOTES_ID}.py"))
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        return m
+
+    def state(self):
+        return self.tree(), self.git("status", "--porcelain", "--untracked-files=all", "--ignored"), sorted(os.listdir(self.priv))
+
+    def assertRerunApplies(self, m):
+        m.apply(self.p)
+        self.assertEqual(self.query(), NotesStore.QUERY)
+        self.assertFalse(any(k.endswith((".pyi", ".java")) for k in self.tree()))
+        self.assertEqual(sorted(os.listdir(self.priv)), self.before[2])  # no aside or dropped directory left
+
+    def test_failure_after_the_stubs_are_deleted_restores_the_stubs(self):
+        m, calls = self.module(), []
+        real = m._verify
+
+        def verify(root, expected):
+            calls.append(1)
+            return "forced" if len(calls) == 2 else real(root, expected)
+
+        m._verify = verify
+        self.before = self.state()
+        with self.assertRaisesRegex(RuntimeError, "notes tree restored: verify after deleting the stubs failed: forced"):
+            m.apply(self.p)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(self.state(), self.before)
+        m._verify = real
+        self.assertRerunApplies(m)
+
+    def test_restore_that_cannot_move_the_partial_tree_away_says_incomplete_and_keeps_the_original(self):
+        import _paths
+        m, real = self.module(), _paths.replace
+        m._verify = lambda root, expected: "forced"
+
+        def replace(src, dst, **kw):
+            if os.path.basename(str(dst)).startswith("hidden-note.failed"):
+                raise OSError(5, "forced hold", str(src))
+            return real(src, dst, **kw)
+
+        self.before = self.state()
+        _paths.replace = replace
+        try:
+            with self.assertRaisesRegex(RuntimeError, r"restore incomplete: .*hidden-note still holds the half-migrated tree: .*forced hold.*the original notes are intact in .*hidden-note\.before-0\.1\.19: delete .*hidden-note, then rename .*; cause: verify failed: forced"):
+                m.apply(self.p)
+        finally:
+            _paths.replace = real
+        hub = os.path.join(self.priv, "hidden-note")
+        aside = hub + ".before-0.1.19"
+        self.assertEqual(sorted(os.listdir(self.priv)), sorted(self.before[2] + ["hidden-note.before-0.1.19"]))
+        shutil.rmtree(hub)  # the message's fix by hand
+        os.rename(aside, hub)
+        self.assertEqual(self.state(), self.before)
+        m._verify = self.module()._verify
+        self.assertRerunApplies(m)
+
+    def test_a_directory_left_by_an_earlier_run_refuses_before_anything_changes(self):
+        m = self.module()
+        os.mkdir(os.path.join(self.priv, "hidden-note.before-0.1.19"))
+        self.before = self.state()
+        with self.assertRaisesRegex(RuntimeError, r"hidden-note\.before-0\.1\.19 is left over from an earlier run.*nothing changed"):
+            m.apply(self.p)
+        self.assertEqual(self.state(), self.before)
+
+    @unittest.skipUnless(os.name == "nt", "Windows refuses to rename a directory with a file another process holds open")
+    def test_windows_held_file_is_named_and_nothing_changes(self):
+        import _paths
+        m, wait = self.module(), _paths.LOCK_WAIT_S
+        self.before = self.state()
+        held = os.path.join(self.p, *f"{HUB}/src/demo/thing.pyi".split("/"))
+        holder = subprocess.Popen([sys.executable, "-c", "import sys, time; f = open(sys.argv[1], 'rb'); print('held', flush=True); time.sleep(60)", held], stdout=subprocess.PIPE, text=True)
+        try:
+            self.assertEqual(holder.stdout.readline().strip(), "held")
+            _paths.LOCK_WAIT_S = 0.2  # the real wait rides out a transient hold; an open file holds until the process ends
+            with self.assertRaisesRegex(RuntimeError, r"cannot move .*hidden-note aside: .*(holds it open|access denied).*close .*; nothing changed"):
+                m.apply(self.p)
+        finally:
+            _paths.LOCK_WAIT_S = wait
+            holder.kill()
+            holder.wait()
+            holder.stdout.close()
+        self.assertEqual(self.state(), self.before)
+        self.assertRerunApplies(m)
+
+
 KEYS_ID = "0.1.20_note_keys"
 
 
