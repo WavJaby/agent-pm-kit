@@ -5,6 +5,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 ## [Unreleased]
 
 ### Changed
+- Rule Worker: a search result picks what to read, never what to report; the source is fetched, read and dated before it is cited, else reported `unverified` with its URL (req:230)
 - Landing (delegation-orchestrator §5 step 4): `git merge --ff-only <branch>` in the main checkout, never a true merge there; integration (merge the default branch into the branch, conflicts, gates) happens in the worker's worktree, as the implementer's last brief step; refused -> integrate again -> retry. Two PMs on one checkout need no landing lock: 100 concurrent landing pairs (git 2.47.1, Windows) never lost a commit or left a dirty tree. The landed hash is the hand-back hash; version bumps go in the integration commit that lands.
 - Rule Worker: an implementer may merge the default branch into its own branch (the integration step above); merging into any other branch, push and landing stay the PM's.
 - `docs_state.py show`: each dispatch's anomalies are one line with the command that clears them (`rec` `resolve` takes a dispatch id or unique suffix; `close` takes one too), so the group stops growing toward the 6000-char cap; the routing line names the 3 oldest open tasks (req:217).
@@ -27,6 +28,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - None.
 
 ### Changed
+- Rule Worker: a search result picks what to read, never what to report; the source is fetched, read and dated before it is cited, else reported `unverified` with its URL (req:230)
 - Setup step 7: the BenchLM download question now recommends the download for non-commercial use (was default no); the CC BY-NC 4.0 licence stays in the option text (req:212).
 
 ### Fixed
@@ -52,6 +54,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - `scripts/bench_fetch.py refresh`: downloads the Arena (agent steerability, search, agent cost) and Epoch ECI values to `<state>/routing/benchmarks.local.json`, written only after `bench_lib.local_problems` accepts it (every shipped source present, declarations unchanged); setup step 7 asks first (network: datasets-server.huggingface.co, epoch.ai). The cost block derives `pct5h` per model and effort from Arena's `cost_per_task_p50` relative to Opus at the same effort and `COST_PRIOR["opus"]`.
 
 ### Changed
+- Rule Worker: a search result picks what to read, never what to report; the source is fetched, read and dated before it is cited, else reported `unverified` with its URL (req:230)
 - The installed rules in `~/.agent-pm-kit/rules/` follow the plugin without a setup rerun (R37 G1: the copy stayed at an older rule set while rule commits landed). Each session start compares the copies with the current plugin root; one that differs starts `setup.py sync` detached: it rewrites every installed file not named by `--keep`, regenerates the Codex `AGENTS.override.md` setup wrote, and, when the set is unchanged (same core files, chosen and offered modules), records the shipped `rules_sha` on the Claude and each imported platform record, so no setup nudge fires. A new core file or a module added or dropped still nudges. Antigravity imports the copies by path and needs nothing. New texts load from the next session start. Copies, not links: an unprivileged file symlink fails on Windows without Developer Mode (`os.symlink` WinError 1314, `fs.symlinkSync` EPERM, measured 2026-12-09), a hard link breaks whenever the plugin update or an editor replaces the file, and a directory junction cannot pick a module subset.
 - Routing outcomes: a round whose gates passed but which the PM rejects in review (redone) is recorded `fail`; `done` = gates passed, review accepted, merged. A failed single-cell BEST round escalates to the kind's pin (`route.pin.<kind>`) under the same `Task:` name, a chain BEST to its next link, a failed pin to the manager (SKILL.md §3.1 step 4).
 - `route.py rank`: a chain (first link, then an escalation) is BEST, an exploration pick or a pin's chain only with `route_model.ESC_MIN` (3 = the poor-proxy prior count) own escalations of its link pair in the kind: a task whose attempt on the first cell failed and whose next attempt, on the second cell, has a result. Short of that its row shows `esc k/N data-only` and one `DATA-ONLY` line names it when it outscores BEST; BEST falls to the best single cell or the pin. The second link's success after a failure was modelled (task effect sigma_u, unfitted), never measured.
@@ -113,6 +116,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - Worker cap extension: at its cap a worker commits and writes its state note, then stops or hands back `need <K>K: <reason>` with the id its cap message names; it never extends itself. The PM grants with `context_usage.py --extend K --session <id>` (a delegated worker's session id or a native agent id; same `context-extend.json` store as the PM's own extension) and resumes the same worker (T3 `t3_thread_send`, native `SendMessage`), or declines and continues with a fresh worker. The worker's `pace` hook stays quiet below K, then says the cap text again; a compaction of the worker's own thread ends the grant. `context_usage.py --json` reports the live extension as `extend`.
 
 ### Changed
+- Rule Worker: a search result picks what to read, never what to report; the source is fetched, read and dated before it is cited, else reported `unverified` with its URL (req:230)
 - Rules `roles.md` (PM keeps item state in the ledger) and `worker.md` (report ends with a `Status:` line; the `State:` warning is gone with `State:` lines) follow the ledger item state. Rerun `/agent-pm-kit:setup` to install them.
 - `docs_state.py init` and `git_hooks.py --init` write `/docs/.agent/` to `$(git rev-parse --git-common-dir)/info/exclude`, never the tracked `.gitignore` (req:128); existing `.gitignore` lines stay. A fresh clone has no line until `init` or `git_hooks.py --init` runs (`--check` and drift `visibility` report it).
 - Dispatch migration reminder (fix): it listed every `Nodes:` id (code paths, `req:<n>`, migrated docs) as legacy docs; it now names only the brief's nodes `docs_drift.py --legacy` marks (one `uv run`, 120 s bound), says so when none is, and says it could not be read (hookError) when the run fails.
@@ -331,6 +335,7 @@ None.
 - Hook errors are logged: a hook that fails still exits 0 without blocking, and now also adds one row to `<state>/hook-errors.log` (newest 200 kept). The next PM session start reports the new rows once in its sticky note: count, hooks, newest message, log path.
 
 ### Changed
+- Rule Worker: a search result picks what to read, never what to report; the source is fetched, read and dated before it is cited, else reported `unverified` with its URL (req:230)
 - Account policy `catch-up` is retired: a stored one reads `pace` (quota_status prints a note; the next `tools/config.py` write drops it). Policies are `pace`, `burn`, `unlimited`.
 - Mode table: Sprint also when `ahead <= -mode.ahead_max_pts` (mirror of the Savings clause), with or without a 7 d rate; `keep` only without a rate and within `mode.ahead_max_pts` of the linear share. Order: Stop, Hold5h, Savings, Sprint, keep, Normal.
 - `tools/config.py accounts NAME --reset-at WHEN`: the manager's early 7 d reset. While ahead, quota_status computes need, ratio, linear share and ahead toward it; it ends when WHEN passes or the 7 d window resets, and the pace hook says so once. A WHEN after the provider's own 7 d reset of the latest reading is refused (exit 2); set before any reading, it takes its reference reset from the next one.
@@ -377,6 +382,7 @@ None.
 - Account policy `unlimited` (`tools/config.py accounts NAME --policy unlimited`, with `--until` / `--for` like the others): no pacing at all; only the account's real limits (5 h or 7 d at 100 %) stop new workers.
 
 ### Changed
+- Rule Worker: a search result picks what to read, never what to report; the source is fetched, read and dated before it is cited, else reported `unverified` with its URL (req:230)
 - `quota_status.py` applies each account's policy itself and prints the result as the account's mode; when the policy changed the table row, the reason names both (`Sprint (burn; table Savings: ...)`). The pace hook and the skill use that mode, so every PM reads the same policy the same way. `burn` now means Sprint unless the account is stopped or held, `catch-up` Sprint while the week is behind its even share.
 - `quota_status.py` also prints the 5 h window's rate, need and ratio; the pace line shows a 5 h forecast that runs out.
 
@@ -405,6 +411,7 @@ None (the Antigravity sampler is opt-in: rerun `/agent-pm-kit:setup` to turn it 
 - Quota report: one page with a tab row: All, then one tab per platform and plan (Claude Max 5x, Claude Pro, Codex, Antigravity). Every tab has the same sections in the same order, and the conversation date range (presets, from/to) works in every tab.
 
 ### Changed
+- Rule Worker: a search result picks what to read, never what to report; the source is fetched, read and dated before it is cited, else reported `unverified` with its URL (req:230)
 - Quota report: every section shows every item. An item that cannot be computed, or lacks samples, shows its reason in place ("Cannot be computed", "Not enough data") instead of being left out; the availability table is removed.
 - Quota report: Codex and Antigravity conversation % and quota estimates use Claude's weight rule (own weight, pooled weight, 5 h derived from the 5 h / 7 d ratio, band check). Their numbers change; a weight the band rejects shows an empty state.
 - Quota report: a platform without a list price draws its conversation bars in MTok instead of $ bars at $0.00; the date range total shows MTok there too.

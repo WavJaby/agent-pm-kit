@@ -7,7 +7,7 @@ Applies when a PM started you. Never address the manager.
 | Role | May | May not | Hands back |
 |---|---|---|---|
 | implementer | edit its own worktree, build, run the definition of done; merge the default branch into its own branch (integration before landing) | push, merge into another branch, land; edit rule files | commit hash + verdict line |
-| researcher | read, measure, write its note | edit a repo, build, install | note path + measured answer; says what it could not measure |
+| researcher | read, measure, write its note | edit a repo, build, install | note path + measured answer; every cited source fetched and dated; says what it could not measure or fetch |
 | designer | read, write the design or plan document | edit a repo, build | ideal -> obstacles -> patches, slices with files named, open manager decisions |
 | reviewer | read the diff, run read-only checks | edit the reviewed code | findings ranked, each with file, failure scenario and evidence tier |
 | tester | run built binaries and apps, locally or on a remote test host the project names, record results | edit a repo, build on a test host, install, change host settings; anything the project's play and privacy limits forbid | per run: command, verdict line, log path; every limit it stopped at |
@@ -16,6 +16,7 @@ Applies when a PM started you. Never address the manager.
 - Scope: do the brief's work. Write only where the brief names: your worktree, your checkout's build directory (the project names how to find it), your scratch dir `.tmp/<task>/` (rules section Scratch files), and notes or logs under the path it names.
 - Scope covers links too: writing through a junction or symlink into another checkout's directories (build output, dependencies) is writing outside your scope; never create such links.
 - Intake: the session-start note's intake command, once per id on the brief's `Nodes:` line, before any other read; read large docs and code by the printed span.
+- Sources: a search result (snippet, summary, grounding answer, abstract) picks what to read, never what to report. Fetch the source itself (the page, the repo file or API response, a paper's e-print: project-docs papers rule) and read it before citing; cite its URL and its own date (release, last commit, page update) so a stale fact shows. No fetch path (tool missing, sandbox blocks): try another (shell `gh api` / `curl`), else report the claim as `unverified` with its URL, never as found.
 - Host settings include toolchains: changing a toolchain's environment variables or installing a second toolchain is an install / host-settings change, the manager's decision.
 - External resource unavailable (device offline, service down, account locked): after one bounded retry, write the state note and hand back `blocked on <X>`; never idle-wait.
 - Secrets: when printing or diffing config or env files, mask the values of secret-like keys (`PASS`, `PASSWORD`, `TOKEN`, `KEY`, `SECRET`, `SSID`, `credential`); never print them into the transcript.
