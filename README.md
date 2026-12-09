@@ -1,8 +1,13 @@
 # agent-pm-kit
 
-agent-pm-kit is a Claude Code plugin for coordinating a PM session with worker agents. It combines quota-aware, cross-provider routing with explicit worker rules, context limits, and lifecycle records; a private project-docs corpus adds a pre-commit drift gate, a state ledger, and hidden per-file notes. Setup loads its rules through each platform's supported configuration without writing to your `CLAUDE.md`.
+agent-pm-kit is a Claude Code plugin for coordinating a PM session with worker agents. Its mechanisms include:
 
-The kit brings together subscription-window pacing across accounts, model-and-effort routing informed by benchmark priors and dispatch outcomes, and a project documentation system that separates private notes from public references. It also provides personal memory shared across configured platforms and a setup flow that makes changes visible for review.
+- Model-and-effort routing by task kind, ranked from benchmark priors and the kit's own worker outcomes.
+- Subscription-window pacing across several accounts, with usage policies and quota reports.
+- Context-cap bands and a clean-point, self-queued PM compact in T3 Code.
+- A project ledger that blocks a turn ending with an unrecorded manager message.
+- A private project-docs corpus with a pre-commit drift gate and hidden per-file notes.
+- Personal memory shared across configured Claude Code, Codex, and Antigravity environments.
 
 ## Get started
 
@@ -10,29 +15,28 @@ Install the plugin, run `/agent-pm-kit:setup`, and choose which integrations to 
 
 ## Feature support
 
-Each cell gives kit support as `PM / worker`. The PM runs where the Claude Code plugin's hooks and skills load; T3 Code can host workers from other providers, but hosting a model alone does not make that runtime a kit PM. Worker support covers participation in the kit workflow, not simply a runtime's native agent feature.
+The PM always runs in Claude Code, in a terminal or inside T3 Code. The columns show where workers run and which host the PM uses; each cell gives kit support as `PM / worker`. Worker support covers participation in the kit workflow, not simply a runtime's native agent feature.
 
 | Area | Feature | T3 Code | Claude Code CLI | Codex CLI | Antigravity `agy` CLI |
 |---|---|---|---|---|---|
 | Dispatch & routing | Dispatch workers through the kit | ✅ / ✅ | ✅ / ✅ | ❌ / 📋 | ❌ / 📋 |
 | Dispatch & routing | Cross-provider worker dispatch | ✅ / ✅ | 📋 / 📋 | 📋 / 📋 | 📋 / 📋 |
 | Dispatch & routing | Quota-aware account and model routing | ✅ / ✅ | ✅ / ✅ | ❌ / 📋 | ❌ / 📋 |
-| Worker lifecycle | Briefs, roles, and reporting rules | ✅ / ✅ | ✅ / ✅ | 🚧 / 🚧 | 🚧 / 🚧 |
+| Worker lifecycle | Briefs, roles, and reporting rules | ✅ / ✅ | ✅ / ✅ | ❌ / 📋 | ❌ / 📋 |
 | Worker lifecycle | Steer or cancel a running worker | ✅ / ✅ | ✅ / ✅ | ❌ / 📋 | ❌ / 📋 |
-| Worker lifecycle | Worker questions to the PM | ✅ / ✅ | ❌ / ❌ | ❌ / 📋 | ❌ / 📋 |
+| Worker lifecycle | Worker questions to the PM | ✅ / ✅ | ✅ / ✅ | ❌ / 📋 | ❌ / 📋 |
 | Worker lifecycle | Worktree isolation | ✅ / ✅ | ✅ / ✅ | ❌ / 📋 | ❌ / 📋 |
-| Worker lifecycle | Per-dispatch lifecycle log | ✅ / ✅ | ✅ / ✅ | 🚧 / 🚧 | 🚧 / 🚧 |
-| Context & compaction | Context-cap bands | ✅ / ✅ | ✅ / ✅ | 🚧 / 🚧 | 🚧 / 🚧 |
-| Context & compaction | Kit-managed compact and continuation | ✅ / ✅ | ❌ / 🚧 | ❌ / 🚧 | ❌ / 🚧 |
+| Worker lifecycle | Per-dispatch lifecycle log | ✅ / ✅ | ✅ / ✅ | ❌ / 📋 | ❌ / 📋 |
+| Context & compaction | Context-cap bands | ✅ / ✅ | ✅ / ✅ | ❌ / 📋 | ❌ / 📋 |
+| Context & compaction | Kit-managed compact and continuation | ✅ / ✅ | ❌ / 📋 | ❌ / 📋 | ❌ / 📋 |
 | Context & compaction | Configure PM and worker effort | ✅ / ✅ | ✅ / ✅ | ❌ / 📋 | ❌ / 📋 |
-| Quota | Multi-platform quota sampling and report | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ |
+| Quota | Multi-platform quota sampling and report, including Antigravity window fit | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ |
 | Quota | Per-account pacing and policy | ✅ / ✅ | ✅ / ✅ | ❌ / 📋 | ❌ / 📋 |
-| Quota | Per-plan cost and per-dispatch wall time | 🚧 / 🚧 | 🚧 / 🚧 | 🚧 / 🚧 | 🚧 / 🚧 |
-| Quota | Antigravity quota fit | ✅ / ➖ | ✅ / ➖ | ❌ / ➖ | ❌ / ➖ |
-| Quota | Model board | 🚧 / 🚧 | 🚧 / 🚧 | 🚧 / 🚧 | 🚧 / 🚧 |
-| Rules & memory | Core rules and opt-in rule modules | ✅ / ✅ | ✅ / ✅ | ❌ / ✅ | ❌ / ✅ |
-| Rules & memory | Shared personal-memory store and index | ✅ / ✅ | ✅ / ✅ | ❌ / ✅ | ❌ / ✅ |
-| Project-docs | Docs corpus, ledger, and drift checks | ✅ / ✅ | ✅ / ✅ | ❌ / 🚧 | ❌ / 🚧 |
+| Quota | Per-plan cost and per-dispatch wall time | 🚧 / 🚧 | 🚧 / 🚧 | ❌ / 📋 | ❌ / 📋 |
+| Quota | Model board | 🚧 / 🚧 | 🚧 / 🚧 | ❌ / 📋 | ❌ / 📋 |
+| Rules & memory | Core rules and opt-in rule modules | ✅ / ✅ | ✅ / ✅ | ❌ / 📋 | ❌ / 📋 |
+| Rules & memory | Shared personal-memory store and index | ✅ / ✅ | ✅ / ✅ | ❌ / 📋 | ❌ / 📋 |
+| Project-docs | Docs corpus, ledger, and drift checks | ✅ / ✅ | ✅ / ✅ | ❌ / 📋 | ❌ / 📋 |
 | Project-docs | Stop-hook checks and pre-commit gate | ✅ / ✅ | ✅ / ✅ | ❌ / ❌ | ❌ / ❌ |
 | Setup | Setup and configuration integration | ✅ / ✅ | ✅ / ✅ | ❌ / ✅ | ❌ / ✅ |
 
