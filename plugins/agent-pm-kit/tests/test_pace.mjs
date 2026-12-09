@@ -8,7 +8,7 @@ import { diff, line, summarize, wrapNote } from "../hooks/pace.mjs";
 import { capSub } from "../lib/worker-caps.mjs";
 import { SID, hook, withHome } from "./harness.mjs";
 
-// context_usage.py --state parent line (its format: parent <sid> ctx <N>K (written <age> ago) band: <rule>) and quota_status.py account lines (<acct key, 12 hex, or ?> [optional [name, t3_provider] label] <mode> ... used5 N used7 N; indented "forecast <5h|7d> <state>: <text>" line).
+// context_usage.py --state parent line (its format: parent <sid> ctx <N>K (written <age> ago) band: <rule>; before the first assistant turn: parent <sid>: no main-thread usage in <path>, or parent: no non-worker transcript ...) and quota_status.py account lines (<acct key, 12 hex, or ?> [optional [name, t3_provider] label] <mode> ... used5 N used7 N; indented "forecast <5h|7d> <state>: <text>" line).
 const CTX = `parent ${SID} ctx 45K (written 2 min ago) band: under 50 % (fixture rule)\nchild none written in the window`;
 const QUOTA = [
   "0123ab Normal (fixture) plan Max policy x: used5 12 used7 34 linear 1.0 ahead -0.5",
@@ -25,6 +25,16 @@ test("summarize: ctx, band, one entry per account with its 7d forecast and stale
   assert.deepEqual(s.accts["0123ab"], { label: "", mode: "Normal", use: "5h 12% 7d 34%", ahead: "-0.5", ratio: "-", fc5: "", st5: "", fc7: "lasts to the reset (about 80% then)", st7: "lasts", stale: false, age: null });
   assert.deepEqual(s.accts["4567cd"], { label: "", mode: "Stop", use: "5h 100% 7d 80%", ahead: "+1.0", ratio: "-", fc5: "", st5: "", fc7: "", st7: "", stale: true, age: null });
   assert.deepEqual(summarize("", ""), { ctx: "?", band: "context_usage gave no parent line", accts: {} });
+});
+
+test("summarize + line: both no-usage parent lines (first prompt, no assistant turn yet) give band null and no line; an account still speaks", () => {
+  for (const ctx of [`parent ${SID}: no main-thread usage in t.jsonl`, "parent: no non-worker transcript in the window; pass --session"]) {
+    const s = summarize(ctx, QUOTA);
+    assert.deepEqual([s.ctx, s.band], ["-", null]);
+    assert.equal(line(summarize(ctx, QUOTA.split("\n")[0])), ""); // a Normal account, quiet band: nothing to say
+    assert.match(line(s), /^pace: action needed\n- 4567cd Stop 5h 100% 7d 80%/);
+    assert.doesNotMatch(line(s), /ctx|band/);
+  }
 });
 
 test("summarize + line + diff: the [name, t3_provider] label stays beside the hash; a line without one reads as before", () => {
@@ -159,6 +169,14 @@ test("diff: no change -> none; band, mode, forecast flip and a newly stale readi
   ]);
 });
 
+test("diff: no band change from or to null (no usage yet on the first prompt)", () => {
+  const none = summarize(`parent ${SID}: no main-thread usage in t.jsonl`, "");
+  const normal = summarize(CTX.replace("under 50 % (fixture rule)", "normal"), "");
+  assert.deepEqual(diff(none, normal), []);
+  assert.deepEqual(diff(normal, none), []);
+  assert.deepEqual(diff(none, summarize(CTX, "")), []); // a real band rule after it: silent too
+});
+
 test("runs-out keys on the state code, never on the text: localised text is ignored, a used-up week counts", () => {
   const at = (fc) => line(summarize(CTX, QUOTA.replace("Normal", "Savings").replace(RUNS_OUT[0], fc)));
   assert.match(at("forecast 7d out: 重置前 1.5 h 用完"), /0123ab Savings 5h 12% 7d 34% \(7d: 重置前 1.5 h 用完\)/);
@@ -261,6 +279,23 @@ process.stdout.write(text);`);
   assert.match(r.out, /band: over 80 % \(fixture rule\)/);
   assert.equal(JSON.parse(fs.readFileSync(path.join(state, "cache", "pace", `${SID}.json`), "utf8")).band, "over 80 % (fixture rule)");
   assert.match(fs.readFileSync(path.join(state, "hook-errors.log"), "utf8"), /context_usage\.py timed out/);
+}));
+
+test("pace: a context_usage timeout while the state reads no usage keeps the null band, so the next reading announces no band change", () => withHome(({ home, state, run, write }) => {
+  write(".agent-pm-kit/usage-log.jsonl", "");
+  const script = write("drive.mjs", `import fs from "node:fs";
+import { pace } from ${JSON.stringify(new URL("../hooks/pace.mjs", import.meta.url).href)};
+const p = { session_id: ${JSON.stringify(SID)}, cwd: ${JSON.stringify(home)} };
+const reading = (ctx) => async (name) => (name === "context_usage.py" ? ctx : "");
+const file = ${JSON.stringify(path.join(state, "cache", "pace", `${SID}.json`))};
+const first = await pace(p, "prompt", reading(${JSON.stringify(`parent ${SID}: no main-thread usage in t.jsonl`)}));
+const timedOut = await pace(p, "prompt", reading(null));
+const band = JSON.parse(fs.readFileSync(file, "utf8")).band;
+const next = await pace(p, "prompt", reading(${JSON.stringify(CTX.replace("under 50 % (fixture rule)", "normal"))}));
+process.stdout.write(JSON.stringify({ first, timedOut, band, next }));`);
+  const r = run(script);
+  assert.equal(r.rc, 0, r.err);
+  assert.deepEqual(JSON.parse(r.out), { first: "", timedOut: "", band: null, next: "" });
 }));
 
 test("pace hook: an unknown mode exits 0 with a stderr note and no output", () => withHome(({ home, run, write }) => {
