@@ -5,6 +5,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 ## [Unreleased]
 
 ### Changed
+- Landing (delegation-orchestrator §5 step 4): `git merge --ff-only <branch>` in the main checkout, never a true merge there; integration (merge the default branch into the branch, conflicts, gates) happens in the worker's worktree, as the implementer's last brief step; refused -> integrate again -> retry. Two PMs on one checkout need no landing lock: 100 concurrent landing pairs (git 2.47.1, Windows) never lost a commit or left a dirty tree. The landed hash is the hand-back hash; version bumps go in the integration commit that lands.
 - `docs_state.py show`: each dispatch's anomalies are one line with the command that clears them (`rec` `resolve` takes a dispatch id or unique suffix; `close` takes one too), so the group stops growing toward the 6000-char cap; the routing line names the 3 oldest open tasks (req:217).
 - Routing: a landed commit (`docs_state.py rec` `commits`, judged landed on the default branch) closes its item's open implementer attempts as done (`route_log.close_landed`, one writer; a task with several open attempts closes none); `fail` and `abandoned` stay manual `route.py record` (req:217).
 
