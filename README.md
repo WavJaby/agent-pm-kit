@@ -28,7 +28,8 @@ Each cell gives kit support as `PM / worker`. The PM runs where the Claude Code 
 | Quota | Multi-platform quota sampling and report | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ |
 | Quota | Per-account pacing and policy | ✅ / ✅ | ✅ / ✅ | ❌ / 📋 | ❌ / 📋 |
 | Quota | Per-plan cost and per-dispatch wall time | 🚧 / 🚧 | 🚧 / 🚧 | 🚧 / 🚧 | 🚧 / 🚧 |
-| Quota | Antigravity quota fit and model board | 🚧 / 🚧 | 🚧 / 🚧 | 🚧 / 🚧 | 🚧 / 🚧 |
+| Quota | Antigravity quota fit | ✅ / ➖ | ✅ / ➖ | ❌ / ➖ | ❌ / ➖ |
+| Quota | Model board | 🚧 / 🚧 | 🚧 / 🚧 | 🚧 / 🚧 | 🚧 / 🚧 |
 | Rules & memory | Core rules and opt-in rule modules | ✅ / ✅ | ✅ / ✅ | ❌ / ✅ | ❌ / ✅ |
 | Rules & memory | Shared personal-memory store and index | ✅ / ✅ | ✅ / ✅ | ❌ / ✅ | ❌ / ✅ |
 | Project-docs | Docs corpus, ledger, and drift checks | ✅ / ✅ | ✅ / ✅ | ❌ / 🚧 | ❌ / 🚧 |
