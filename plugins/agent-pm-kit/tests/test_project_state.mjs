@@ -339,6 +339,32 @@ test("session-start: PM in a project with docs/.agent gets docs_state show + con
   assert.match(startContext(sessionStart(h, adopted, "startup")), /\n\n\$ docs_state\.py show\n/);
 }));
 
+test("session-start: 50 dispatch anomalies are listed uncapped, and once `resolve` rows clear them the injected show block stays under its 6000-char cap", () => withHome((h) => {
+  const p = project(h, []); // marker mtime 2026-12-04; the dispatches below are judged (ts after it)
+  const ledger = path.join(p.proj, "docs", ".agent", ".ledger.jsonl");
+  const dispatches = Array.from({ length: 50 }, (_, i) => ({ t: "dispatch", id: `d-${String(i).padStart(3, "0")}`, role: "researcher", nodes: [`p.md#Q${i}`], task: `task ${i}`, ts: "2026-12-05T00:00:00.000Z" }));
+  const shown = (ctx) => { const c = ctx.replace(/\r\n/g, "\n"); return c.slice(c.indexOf("$ docs_state.py show\n"), c.indexOf("\n\n$ context_usage.py --state\n")); }; // Windows: python's CRLF
+  const dispatchBangs = (block) => block.split("\n").filter((l) => l.startsWith("! ") && / dispatch d-\d{3} /.test(l));
+  const otherBangs = (block) => block.split("\n").filter((l) => l.startsWith("! ") && !/ dispatch d-\d{3} /.test(l));
+  let r = sessionStart(h, p, "startup");
+  assert.equal(r.rc, 0, r.err);
+  const baseline = otherBangs(shown(startContext(r))); // the empty fixture's own anomalies, if any: unchanged by the dispatches
+  r = sessionStart(h, p, "startup");
+  assert.equal(r.rc, 0, r.err);
+  assert.equal(dispatchBangs(shown(startContext(r))).length, 0);
+  fs.appendFileSync(ledger, dispatches.map((d) => `${JSON.stringify(d)}\n`).join(""));
+  r = sessionStart(h, p, "startup");
+  assert.equal(r.rc, 0, r.err);
+  assert.equal(dispatchBangs(shown(startContext(r))).length, 50);
+  fs.appendFileSync(ledger, dispatches.map((d) => `${JSON.stringify({ t: "resolve", id: d.id, reason: "checked by hand", ts: "2026-12-06T00:00:00.000Z", session: null })}\n`).join(""));
+  r = sessionStart(h, p, "startup");
+  assert.equal(r.rc, 0, r.err);
+  const block = shown(startContext(r));
+  assert.equal(dispatchBangs(block).length, 0);
+  assert.deepEqual(otherBangs(block), baseline);
+  assert.ok(block.length <= 6000, `show block is ${block.length} chars`);
+}));
+
 test("session-start: a Worker, a project without docs/.agent (old layout: the corpus at docs/ itself) and a cwd outside any project get nothing", () => withHome((h) => {
   const p = project(h, []);
   assert.equal(sessionStart(h, p, "startup", { agent_id: "a1" }).out, "");

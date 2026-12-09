@@ -1856,7 +1856,7 @@ def git_state_leg(tmp: Path) -> None:
     pre = [{"t": "dispatch", "id": "old", "ts": "2026-12-04T00:00:00.000Z", "nodes": []}, {"t": "adopt", "ts": "2026-12-05T00:00:00.000Z"}, {"t": "dispatch", "id": "new", "ts": "2026-12-06T00:00:00.000Z", "nodes": []}]
     real_opted_in_at, ds.opted_in_at = ds.opted_in_at, lambda docs: "2026-12-05T00:00:00.000Z"
     try:
-        check("ledger anomalies judge dispatches from the opt-in marker's mtime on only; an old `adopt` row is no row", ds.ledger_anomalies(g, pre) == ["new: dispatch brief has no `Nodes:` line"], str(ds.ledger_anomalies(g, pre)))
+        check("ledger anomalies judge dispatches from the opt-in marker's mtime on only; an old `adopt` row is no row", ds.ledger_anomalies(g, pre) == ['-: dispatch new brief has no `Nodes:` line (clear: rec {"resolve": {"new": "<reason>"}})'], str(ds.ledger_anomalies(g, pre)))
     finally:
         ds.opted_in_at = real_opted_in_at
 
@@ -2236,7 +2236,7 @@ def docs_request_leg(tmp: Path) -> None:
             "print(json.dumps({'req': {k: [n['state'], n.get('closed_by')] for k, n in g.nodes.items() if n['type'] == 'request'},\n"
             "                  'review': {k: v['branches'] for k, v in gs['nodes'].items() if v['state'] == 'review'}, 'anomalies': ds.ledger_anomalies(g, rows)}))\n")
     first = json.loads(py(join).stdout)
-    check("implementer report without a commit row -> anomaly; researcher report -> none", first["anomalies"] == [f"{N}#S2: implementer report agent-impl has no recorded commit"], str(first))
+    check("implementer report without a commit row -> anomaly; researcher report -> none", first["anomalies"] == [f"{N}#S2: dispatch agent-impl implementer report has no recorded commit (clear: rec {{\"resolve\": {{\"agent-impl\": \"<reason>\"}}}})"], str(first))
     p = rec({"commits": {"req:2": main_sha[:7], "req:3": feat_sha[:7], f"{N}#S2": main_sha[:7]}})
     check("rec commits for requests: landed / review lines, open count; S2 held, written after the landing -> no anomaly", p.returncode == 0 and p.stdout.splitlines() == [
         f"> req:2 {main_sha[:7]} landed", f"> req:3 {feat_sha[:7]} review feat", f"> {P}#S2 {main_sha[:7]} landed",
@@ -2281,8 +2281,7 @@ def requests_as_items(root: Path, P: str, N: str, rec, rows, snapshot, py, commi
            {"t": "report", "id": "d-ctx", "status": "completed"})
     got = json.loads(py(state).stdout)["anomalies"]
     check("I3 context ids by kind: symbol not found, missing file, unknown section and request flagged; existing file + symbol, user doc, section, plain word pass",
-          sorted(got) == sorted(["src/x.py#nope: dispatch d-ctx names src/x.py#nope: symbol not found", "src/missing.py: dispatch d-ctx names no file of the code root",
-                                 f"{P}#Z9: dispatch d-ctx names no id'd section or request", "req:99: dispatch d-ctx names no id'd section or request"]), str(got))
+          sorted(got) == [f"req:5: dispatch d-ctx src/x.py#nope: symbol not found; src/missing.py: names no file of the code root; {P}#Z9: names no id'd section or request; req:99: names no id'd section or request (clear: rec {{\"resolve\": {{\"d-ctx\": \"<reason>\"}}}})"], str(got))
 
     # --- I3 bullet 4: `rec close req:<n>` -> close row, request closed, its running dispatches end
     append({"t": "dispatch", "id": "d-r6", "role": "researcher", "task": "r6", "nodes": ["req:6"]})
@@ -2421,8 +2420,8 @@ def docs_show_leg(tmp: Path) -> None:
     expected = [
         f"! {N}#S12: recorded commit {gone} is not in the repository",
         f"! {N}#S8: state `queued` but commit {main_sha} is on main",
-        "! agent-nonode: dispatch brief has no `Nodes:` line",
-        f"! {N}#S13: implementer report agent-bad has no recorded commit",
+        "! -: dispatch agent-nonode brief has no `Nodes:` line (clear: rec {\"resolve\": {\"agent-nonode\": \"<reason>\"}})",
+        f"! {N}#S13: dispatch agent-bad implementer report has no recorded commit (clear: rec {{\"resolve\": {{\"agent-bad\": \"<reason>\"}}}})",
         f"! {N}:{cite_line}: cites `req:99`: no such request in the ledger",
         f"running {P}#S2 implementer agent-run build thing sonnet",
         "running - implementer agent-nonode no nodes",
@@ -2586,12 +2585,12 @@ def derived_landing_leg(tmp: Path) -> None:
     a2 = f"! {N}#A2: state `manager` but commit {tips['wb']} is on main"
     check("commit row of a merged branch -> landed: open State written before the merge -> anomaly (merge time judged, not the earlier tip time)", a1 in out and a2 in out, "\n".join(out))
     check("reported implementer with no commit row -> anomaly, merged-or-not branch alike; one with a row -> none",
-          [ln for ln in out if "has no recorded commit" in ln] == [f"! {N}#A4: implementer report dD has no recorded commit"], "\n".join(out))
+          [ln for ln in out if "has no recorded commit" in ln] == [f"! {N}#A4: dispatch dD implementer report has no recorded commit (clear: rec {{\"resolve\": {{\"dD\": \"<reason>\"}}}})"], "\n".join(out))
     check("dispatch branch with a commit, unmerged, running -> `running`, no review line", f"running {P}#A3 implementer dC c" in out and not any(ln.startswith(f"review {P}#A3") for ln in out), "\n".join(out))
     check("dispatch branch with a commit, unmerged, reported, no commit row -> no review line", not any(ln.startswith("review ") for ln in out), "\n".join(out))
     check("landed / running items are not `next`; the reported item with no commit row still is", [ln.split()[1] for ln in out if ln.startswith("next ")] == [f"{P}#A4"], "\n".join(out))
     check("pre-split ledger row `#A5,` -> normalised on read: running line names A5, no undefined-node anomaly for it", f"running {P}#A5 implementer dE e" in out and not any("#A5," in ln for ln in out), "\n".join(out))
-    check("dispatch node no doc defines -> `!` anomaly naming node and dispatch", f"! {P}#Z9: dispatch dF names no id'd section or request" in out, "\n".join(out))
+    check("dispatch node no doc defines -> `!` anomaly naming node and dispatch", f"! {P}#Z9: dispatch dF names no id'd section or request (clear: rec {{\"resolve\": {{\"dF\": \"<reason>\"}}}})" in out, "\n".join(out))
     labels = {Path(ln.split()[3]).name: ln.split(" ", 4)[-1] for ln in out if ln.startswith("git worktree ")}
     check("worktree of a running dispatch -> `in use` (fresh at main's HEAD and unmerged alike); same shape with no dispatch -> removable",
           labels == {"dl-wt-c": "in use", "dl-wt-e": "in use", "dl-wt-f": "removable"}, str(labels))
@@ -2631,7 +2630,7 @@ def derived_landing_leg(tmp: Path) -> None:
     out = show()
     labels = {Path(ln.split()[3]).name: ln.split(" ", 4)[-1] for ln in out if ln.startswith("git worktree ")}
     check("cancelled / killed dispatch -> not running, no `no recorded commit` anomaly for it (dD's stays)",
-          running_ids(out) == ["dF"] and [ln for ln in out if "has no recorded commit" in ln] == [f"! {N}#A4: implementer report dD has no recorded commit"], "\n".join(out))
+          running_ids(out) == ["dF"] and [ln for ln in out if "has no recorded commit" in ln] == [f"! {N}#A4: dispatch dD implementer report has no recorded commit (clear: rec {{\"resolve\": {{\"dD\": \"<reason>\"}}}})"], "\n".join(out))
     check("cancelled dispatch's worktrees: clean at main -> removable; a commit not merged -> unmerged", labels == {"dl-wt-c": "unmerged", "dl-wt-e": "removable", "dl-wt-f": "removable"}, str(labels))
 
     (agent / ".ledger.jsonl").write_text("".join(json.dumps(r) + "\n" for r in ledger_rows), encoding="utf-8")
@@ -3040,13 +3039,59 @@ def routing_audit_leg(tmp: Path) -> None:
         return [line for line in (p.stdout + p.stderr).splitlines() if line.startswith("routing")]
 
     got = routing()
-    check("show: one routing line, 2 open attempts of this project (alpha; beta's opus round; not `other`'s project, not project-less `legacy`), the record call named",
-          len(got) == 1 and got[0].startswith("routing 2 open attempt(s), this project: alpha, beta -- ") and "route.py record TASK --outcome" in got[0], str(got))
+    check("show: one routing line, 2 open attempts of this project (alpha; beta's opus round; not `other`'s project, not project-less `legacy`), the oldest named, route.py audit named",
+          len(got) == 1 and got[0] == "routing 2 open attempt(s), this project; oldest: alpha, beta (route.py audit)", str(got))
     with log.open("a", encoding="utf-8") as f:
         for task, c in (("alpha", c1), ("beta", c2)):
             f.write(json.dumps({"v": 1, "type": "outcome", "t": 5.0, "task": task, "candidate": c, "outcome": "done", **pr}) + "\n")
     check("show: every attempt of this project closed -> no routing line (other projects' still open)", routing() == [], str(routing()))
     log.unlink()
+    log.write_text("".join(json.dumps(r) + "\n" for r in [disp(1.0, "alpha", c1), disp(3.0, "beta", c2), disp(5.0, "gamma", c1), disp(6.0, "delta", c1)]), encoding="utf-8")
+    check("show: 4 open attempts -> count 4, the 3 oldest named by open time",
+          routing() == ["routing 4 open attempt(s), this project; oldest: alpha, beta, gamma (route.py audit)"], str(routing()))
+    log.unlink()
+
+
+def docs_resolve_leg(tmp: Path) -> None:
+    """`rec` `resolve` clears one dispatch's `show` line: a unique id suffix is accepted, an ambiguous one is refused with its candidates and nothing is written,
+    a second resolve writes nothing; `close` takes a unique suffix too."""
+    print("\ndocs_resolve: resolve clears a dispatch line; suffix keys")
+    root = tmp / "resolve-proj"
+    root.mkdir(parents=True)
+    new_project(root)
+    (root / "docs" / PRIVATE).mkdir(parents=True)
+    (root / "docs" / PRIVATE / ".project-docs").write_text("", encoding="utf-8")  # the opt-in marker: full project, no init
+    ledger = root / "docs" / PRIVATE / ".ledger.jsonl"
+    rows = [
+        {"t": "dispatch", "id": "dx-one", "role": "researcher", "nodes": ["plan/missing.md#Q9", "docs/none.md"], "task": "one"},
+        {"t": "dispatch", "id": "dx-two", "role": "implementer", "nodes": ["plan/missing.md#Q8"], "task": "two"},
+        {"t": "dispatch", "id": "ab-cd", "role": "researcher", "task": "three"},
+        {"t": "dispatch", "id": "xb-cd", "role": "researcher", "task": "four"},
+        {"t": "dispatch", "id": "run-go", "role": "researcher", "nodes": ["plan/missing.md#Q7"], "task": "five"},
+    ]
+    ledger.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+
+    def rec(payload: dict) -> subprocess.CompletedProcess:
+        return bounded(["uv", "run", str(TOOLS / "docs_state.py"), "rec"], root, json.dumps(payload))
+
+    def bangs() -> list[str]:
+        return [ln for ln in tool("docs_state.py", "show", cwd=root).stdout.splitlines() if ln.startswith("! ") and " dispatch " in ln]  # other `!` lines (no default branch in this repo) are not this leg's
+
+    def resolves() -> list[str]:
+        return [r["id"] for r in (json.loads(x) for x in ledger.read_text(encoding="utf-8").splitlines() if x.strip()) if r.get("t") == "resolve"]
+
+    names = ("dx-one", "dx-two", "ab-cd", "xb-cd", "run-go")
+    check("five dispatches with problems -> one `!` line each", len(bangs()) == 5 and all(any(f"dispatch {d} " in ln for ln in bangs()) for d in names), "\n".join(bangs()))
+    p = rec({"resolve": {"one": "checked by hand"}})
+    check("resolve by unique suffix -> `+ dx-one resolved: ...`, exit 0", p.returncode == 0 and "+ dx-one resolved: checked by hand" in p.stdout.splitlines(), p.stdout + p.stderr)
+    check("the resolved dispatch's line is gone from show, the others stay", len(bangs()) == 4 and not any("dispatch dx-one " in ln for ln in bangs()), "\n".join(bangs()))
+    p = rec({"resolve": {"dx-one": "again"}})
+    check("second resolve -> `= dx-one resolved`, no second row", p.returncode == 0 and "= dx-one resolved" in p.stdout.splitlines() and resolves() == ["dx-one"], p.stdout + p.stderr)
+    before = ledger.read_bytes()
+    p = rec({"resolve": {"cd": "dup"}})
+    check("ambiguous suffix -> exit 2 naming both ids, nothing written", p.returncode == 2 and "ab-cd" in p.stdout + p.stderr and "xb-cd" in p.stdout + p.stderr and ledger.read_bytes() == before, p.stdout + p.stderr)
+    p = rec({"close": {"go": "lost worker"}})
+    check("close by unique suffix -> `x run-go closed: lost worker`, exit 0", p.returncode == 0 and "x run-go closed: lost worker" in p.stdout.splitlines(), p.stdout + p.stderr)
 
 
 def own_docs_leg(tmp: Path) -> None:
@@ -3603,7 +3648,7 @@ def legacy_marker_leg(tmp: Path) -> None:
 LEGS = ("time_bounds", "code_root", "plain_worktree", "worktree_gate", "grammar", "index_rename", "same_stem", "citation_keys", "note_store", "docs_move", "docs_archive", "docs_drift_external", "docs_index_code_root", "docs_drift_links", "docs_drift_archive", "docs_layout",
         "migration_tools", "docs_drift_orphan", "docs_landed", "migration_fixes", "docs_links", "docs_graph", "docs_candidates", "docs_state", "git_state", "docs_request",
         "docs_show", "derived_landing", "docs_drift_leak", "docs_drift_index_unknown", "repo_root", "shared_corpus", "docs_readme", "docs_data", "generated_stale",
-        "incremental_migration", "legacy_marker", "drain", "module_mirror", "routing_audit", "own_docs", "migration", "ignore", "init", "coprocess")
+        "incremental_migration", "legacy_marker", "drain", "module_mirror", "routing_audit", "docs_resolve", "own_docs", "migration", "ignore", "init", "coprocess")
 # Legs build their own `tmp / <name>` dirs and need nothing from the main project (`root`): each runs as a `--leg <name>` child beside the main sequence.
 # A leg is latency-bound (one `uv run` or hook-driven `git commit` after another, 0.5-1.5 s each), so concurrent legs overlap their waits; alone a leg costs what it cost in sequence.
 

@@ -4,6 +4,9 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 
 ## [Unreleased]
 
+### Changed
+- `docs_state.py show`: each dispatch's anomalies are one line with the command that clears them (`rec` `resolve` takes a dispatch id or unique suffix; `close` takes one too), so the group stops growing toward the 6000-char cap; the routing line names the 3 oldest open tasks (req:217).
+
 ### Fixed
 - `docs_move.py --write` (so also migration `0.1.18_docs_private`) is all or nothing: each pair is one rename, never shutil.move's copy+delete fallback, which on a Windows sharing violation (a shell whose cwd was inside `docs/papers`) left a half-deleted source beside a full copy; a failure on any pair now moves the earlier pairs back, restores the rewritten references and exits naming the path, with a hint for a process holding it. `0.1.18_docs_private` also restores everything when its repo init fails, removing a `docs/.agent` repo it created. `0.1.19_notes_store` restores the same way: its backup is the original tree renamed aside (one rename) and its failure restore is two renames, not `rmtree` + `copytree`, which a file held open by another process stopped half way (FileExistsError); a held path now fails before anything changes, naming it, and a restore that cannot finish says `restore incomplete` and lists what is left (req:216).
 

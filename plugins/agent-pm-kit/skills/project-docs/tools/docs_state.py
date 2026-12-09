@@ -177,7 +177,7 @@ def _context_problem(g: Graph, name: str, code: Path, symbols: Symbols) -> str |
     if not (code / head).exists() and not (ROOT / head).exists():
         return "names no file of the code root"
     why = symbols.lookup(head, symbol) if symbol and (code / head).is_file() else None
-    return f"names {head}#{symbol}: {why}" if why else None
+    return why
 
 
 def ledger_anomalies(g: Graph, rows: list[dict]) -> list[str]:
@@ -212,7 +212,7 @@ def ledger_anomalies(g: Graph, rows: list[dict]) -> list[str]:
                 continue
             symbols = symbols or Symbols(code)
             if why := _context_problem(g, name, code, symbols):
-                problems.append(f"{name} {why}")
+                problems.append(f"{name}: {why}")
         if nodes and r.get("role") == "implementer" and r.get("id") in reported and head not in committed:
             problems.append("implementer report has no recorded commit")
         if problems:
