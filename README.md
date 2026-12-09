@@ -16,16 +16,18 @@ A brief names its work item and context as node ids of the project's doc graph (
 
 ## Why use it
 
-- **Manage agents like a boss**: you talk to one PM; workers get written briefs with a role (implementer, researcher, designer, reviewer, tester), work in their own git worktree, ask the PM when a brief is unclear, and report back in a fixed shape the PM checks before landing.
-- **Automatic work distribution**: each task is routed to a model, effort level and account by its kind, ranked from public benchmark data and the kit's own record of which workers finished which tasks.
-- **Cross account and cross platform**: several Claude subscriptions, Codex and Antigravity (through T3 Code) in one pool; per-account pacing keeps each 5-hour and weekly window from running out early, and an HTML report shows use, spend and forecasts.
-- **Spend less, get more done**: on the maintainer's own usage, the PM context cap cut cost per PM call by 36% (44% once settled, Dec 2026), and starting tasks on Haiku with escalation to Opus fit about 1.45x the tasks into the same quota (14-day median, Nov 2026). Numbers from one person's workload, not a controlled benchmark; the Haiku-started tasks were smaller on average.
-- **Fewer compactions, no lost progress**: workers do the file reading, so the PM context grows by short reports instead of raw files; when it does compact, it does so at a clean point, and open requests, running workers and unlanded commits are re-injected from the project ledger.
-- **Works overnight**: keep-alive wakes, self-queued compaction and logged "manager away" decisions let a T3 Code session keep dispatching and landing while you sleep; you review the logged decisions in the morning.
-- **Nothing you asked for gets lost**: every message you send is recorded as a request in the project ledger; the PM cannot end its turn while one is unrecorded, and an open request stays visible until a document records its outcome.
-- **Docs as a graph**: a private project-docs corpus with section ids, a request and state ledger, a graph query (`docs_graph.py around`), a pre-commit drift gate, and hidden per-file engineering notes, so agents read the few sections that matter instead of whole folders.
-- **Personal memory everywhere**: one private store of your preferences and corrections, loaded by Claude Code, Codex and Antigravity alike.
-- **Safe setup**: setup backs up before every change, restores byte-identical, never overwrites your own rules or settings, and asks before each integration.
+- 👔 **Boss mode**: talk to one PM → workers get role briefs, own worktrees, report back → PM reviews → lands
+- 🧭 **Auto routing**: task kind → model × effort × account, from benchmarks + own track record
+- 🔀 **Cross account & platform**: several Claude accounts + Codex + Antigravity in one pool; 5h / weekly pacing; HTML quota report
+- 💰 **Spend less**: PM cost per call −36% (context cap); Haiku-first ≈ 1.45× tasks per quota¹
+- 🧠 **Fewer compactions, no lost progress**: workers read the files, PM gets short reports; compacts at clean points, state re-injected from the ledger
+- 🌙 **Works overnight**: keep-alive wakes + self-compaction + logged "manager away" decisions for your morning review
+- 📌 **Nothing gets lost**: every message → ledger request; PM can't end a turn with one unrecorded
+- 🕸️ **Docs as a graph**: section ids, request ledger, `docs_graph.py around`, drift gate, hidden per-file notes
+- 🗂️ **One memory everywhere**: your preferences load in Claude Code, Codex and Antigravity
+- 🛟 **Safe setup**: backup first, byte-identical restore, never overwrites your rules, asks per integration
+
+¹ Maintainer's own usage, Nov–Dec 2026, not a controlled benchmark: −36% per PM call after the context cap (−44% once settled); 1.45× = 14-day median, Haiku-started tasks were smaller on average.
 
 ## Get started
 
