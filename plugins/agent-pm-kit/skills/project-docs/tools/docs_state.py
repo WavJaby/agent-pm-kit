@@ -1066,11 +1066,11 @@ def clean_reasons(g: Graph, gs: dict, rows: list[dict], messages: list[str] | No
             continue
         nodes = dispatch_nodes(dispatch)
         if not nodes:
-            reasons.append(f"implementer hand-back {str(dispatch.get('id'))[-12:]} has no Nodes item or commit row")
+            reasons.append(f"implementer hand-back {dispatch.get('id')} has no Nodes item or commit row")
             continue
         node = lookup(g, nodes[0]) or nodes[0]
         if node not in committed:
-            reasons.append(f"implementer hand-back {str(dispatch.get('id'))[-12:]} has no commit row for {node}")
+            reasons.append(f"implementer hand-back {dispatch.get('id')} has no commit row for {node}")
     recorded = {r.get("key") for r in rows if r.get("t") == "msg"}
     missing = [k for k in messages or [] if k not in recorded]
     if missing:

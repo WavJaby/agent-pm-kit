@@ -119,7 +119,8 @@ test("dispatch-log post-tool: `migration: incremental` in .project-docs -> the r
   const out = JSON.parse(r.out).hookSpecificOutput;
   assert.equal(out.hookEventName, "PostToolUse");
   assert.ok(out.additionalContext.startsWith("[hook:dispatch-log -> PM"), out.additionalContext);
-  assert.ok(out.additionalContext.includes("Incremental docs migration is on") && !out.additionalContext.includes("plan/x.md#S1, plan/x.md#S2") // never every node: the legacy filter is docs_drift --legacy
+  // The fixture plan has no open item (no state row), so docs_drift marks every section legacy: the reminder names exactly the legacy nodes the brief names.
+  assert.ok(out.additionalContext.includes("Incremental docs migration is on") && out.additionalContext.includes("Legacy among its nodes: plan/x.md#S1, plan/x.md#S2. ")
     && out.additionalContext.includes("docs_state.py show --filter migration"), out.additionalContext);
   assert.equal(p.ledger().length, 1); // the dispatch row is written as without the flag
   fs.writeFileSync(path.join(p.proj, "docs", ".agent", ".project-docs"), "owner: pm-a\n# migration: incremental\n"); // commented out = off

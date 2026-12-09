@@ -2181,7 +2181,7 @@ def docs_message_gate_leg(tmp: Path) -> None:
 
     def rec(key: str, *, seed: bool = True) -> subprocess.CompletedProcess:
         return bounded(["uv", "run", str(TOOLS / "docs_state.py"), "rec"], root, json.dumps({"msgs": {key: [{"text": "request"}]}}),
-                       env=None if seed else {"SELFTEST_NO_MESSAGE_SEED": "1"})
+                       env=None if seed else dict(os.environ, SELFTEST_NO_MESSAGE_SEED="1"))  # env replaces the whole environment: merge, or uv loses HOME and PATH and fetches from the network
 
     before = ledger.read_bytes()
     p = rec("m2test01.00000001")
@@ -2194,10 +2194,10 @@ def docs_message_gate_leg(tmp: Path) -> None:
     p = rec("m2miss01.00000004", seed=False)
     check("missing session transcript -> refused, ledger unchanged", p.returncode == 2 and "expected one local transcript" in p.stderr and ledger.read_bytes() == before, p.stderr)
     for project in ("selftest-a", "selftest-b"):
-        ambiguous = transcript.parent.parent / project / "m2ambig01.jsonl"
+        ambiguous = transcript.parent.parent / project / "m2ambig0.jsonl"  # session prefix = 8 chars (MSG_KEY)
         ambiguous.parent.mkdir(parents=True, exist_ok=True)
         ambiguous.write_text("", encoding="utf-8")
-    p = rec("m2ambig01.00000005", seed=False)
+    p = rec("m2ambig0.00000005", seed=False)
     check("ambiguous session transcript -> refused, ledger unchanged", p.returncode == 2 and "found 2" in p.stderr and ledger.read_bytes() == before, p.stderr)
 
 
@@ -2572,10 +2572,10 @@ def docs_show_leg(tmp: Path) -> None:
     for sid, title, body in (("S1", "First", "State: queued"), ("S2", "Second", "State: queued"), ("S10", "Tenth", "State: queued"), ("S3", "Held", "State: held waiting for X"),
                              ("S4", "Ask", "State: ask which option?"), ("S5", "Manager", "State: manager approve the merge"), ("S8", "Landed", "State: queued"),
                              ("S9", "Held with commit", "State: held review owed"), ("S11", "Review", "body"), ("S12", "Gone", "body"), ("S13", "Thirteenth", "State: queued"),
-                             ("D1", "Decision", "! AWAY 2026-12-01: chose A -- manager away -- test\nCites `req:3` and `req:99`.")):
+                             ("D1", "Decision", "! AWAY 2026-12-01: chose A -- manager away -- test\nCites (req:3) and `req:99`.")):  # (req:n) closes; a bare `req:n` only references
         plan_lines += [f"## {sid} {title}", body, ""]
     (agent / P).write_text("\n".join(plan_lines), encoding="utf-8")
-    cite_line = "\n".join(plan_lines).split("\n").index("Cites `req:3` and `req:99`.") + 1
+    cite_line = "\n".join(plan_lines).split("\n").index("Cites (req:3) and `req:99`.") + 1
     for name, titles, extra in (("q", ["Q1", "Q2", "Q3", "Q4", "Q5"], ["relations:", "  - {type: after, to: r.md}"]), ("r", ["T1", "T2", "T3", "T4"], [])):
         body = ["---", "kind: plan", f"one_line: plan {name}", "status: live", *extra, "---", "", f"# {name}", ""]
         for t in titles:
@@ -3635,8 +3635,9 @@ def init_leg(tmp: Path) -> None:
         # No: the manager said yes to project-docs, no to the gate.
         repo = git_repo(tmp / "init-no")
         priv = repo / "docs" / PRIVATE
-        rec = lambda: run_in(["uv", "run", str(TOOLS / "docs_state.py"), "rec"], repo, json.dumps({"msgs": {"abcd1234.0123abcd": None}}))  # noqa: E731
-        check("before init, `rec` refuses", rec().returncode == 2)
+        # A key seeds its transcript record once, stamped now: the pre-init call uses its own key, or the record it seeds (before the opt-in) would be the one after init reads.
+        rec = lambda key="abcd1234.0123abcd": run_in(["uv", "run", str(TOOLS / "docs_state.py"), "rec"], repo, json.dumps({"msgs": {key: None}}))  # noqa: E731
+        check("before init, `rec` refuses", rec("abcd1234.0bef0001").returncode == 2)
         p = init(repo)
         check("init: exit 0", p.returncode == 0, p.stdout + p.stderr)
         ledger_rows = [json.loads(x) for x in (priv / ".ledger.jsonl").read_text(encoding="utf-8").splitlines()]
