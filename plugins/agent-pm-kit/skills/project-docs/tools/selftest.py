@@ -2148,6 +2148,7 @@ def docs_message_gate_leg(tmp: Path) -> None:
         "dispatch-log.mjs": (plugin / "hooks" / "dispatch-log.mjs", {"dispatch", "report", "consult"}),
         "0.1.20_state_ledger.py": (plugin / "migrations" / "0.1.20_state_ledger.py", {"state", "away"}),
         "0.1.22_optin_row.py": (plugin / "migrations" / "0.1.22_optin_row.py", {"optin"}),
+        "0.1.22_req_citations.py": (plugin / "migrations" / "0.1.22_req_citations.py", {"close"}),
     }
     found = {name: set(re.findall(r'(?:"t"|t)\s*:\s*"([a-z]+)"', path.read_text(encoding="utf-8"))) for name, (path, _expected) in writers.items()}
     doc = (TOOLS / "docs_state.py").read_text(encoding="utf-8").split('"""', 2)[1]
@@ -2155,7 +2156,7 @@ def docs_message_gate_leg(tmp: Path) -> None:
     declared = set(re.findall(r"`([a-z]+)`\s*\{t(?:[, ])", rows))
     expected = {name: types for name, (_path, types) in writers.items()}
     check("ledger row inventory matches every writer and lists migrations / retired adopt", found == expected and declared == set().union(*expected.values())
-          and "Migrations write `state`, `away` and `optin` with `session: null`" in doc and "`adopt` is a retired row type and old rows are ignored" in doc,
+          and "Migrations write `state`, `away`, `optin` and `close` with `session: null`" in doc and "`adopt` is a retired row type and old rows are ignored" in doc,
           f"writers={found}; declared={declared}")
 
     root = tmp / f"message-gate-proj-{time.time_ns()}"
@@ -3484,6 +3485,44 @@ def git_repo(root: Path) -> Path:
     return root
 
 
+def req_citation_migration_leg(tmp: Path) -> None:
+    """0.1.22_req_citations through migrate.py: a bare-cited open request gets one migrated `close` row, an uncited one stays open, a `(req:n)` record needs no row, a rerun writes nothing."""
+    REQ_MIG = "0.1.22_req_citations"
+    print("\nmigration 0.1.22_req_citations")
+    repo = git_repo(tmp / "req-citations")
+    agent = repo / "docs" / ".agent"
+    agent.mkdir(parents=True)
+    (agent / ".project-docs").write_text("", encoding="utf-8")
+    ledger = agent / ".ledger.jsonl"
+    stamp = "2026-01-02T00:00:00.000Z"
+    rows = [{"t": "optin", "ts": "2026-01-01T00:00:00.000Z", "session": None}] + [
+        {"t": "req", "id": f"req:{n}", "ts": stamp, "session": None, "msg": None, "text": text}
+        for n, text in ((1, "bare cited"), (2, "uncited"), (3, "recorded"))]
+    ledger.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    (repo / "docs" / "notes").mkdir()
+    (repo / "docs" / "notes" / "a.md").write_text("# A\n\nThe rule is in req:1 only.\n\n- 2026-01-03 [user] keep it (req:3)\n", encoding="utf-8")
+
+    def close_rows() -> list[dict]:
+        return [r for r in (json.loads(x) for x in ledger.read_text(encoding="utf-8").splitlines()) if r.get("t") == "close"]
+
+    rc, plans = migrate(repo, "plan", REQ_MIG)
+    lines = plans[0]["lines"] if rc == 0 else []
+    check("plan names the one bare-cited open request and writes nothing",
+          rc == 0 and plans[0]["pending"] and len(lines) == 1 and "close req:1" in lines[0] and "notes/a.md" in lines[0] and close_rows() == [], str(plans))
+    check("the migration is listed while pending", REQ_MIG in [m["id"] for m in migrate(repo, "list")[1]])
+    rc, out = migrate(repo, "apply", REQ_MIG)
+    check("apply succeeds", rc == 0 and out == {"applied": [REQ_MIG]}, str(out))
+    got = close_rows()
+    check("one migrated close row for req:1, naming the citing doc; no row for the uncited or the recorded request",
+          [(r["node"], r["reason"], r["session"]) for r in got] == [("req:1", "migrated: cited as req:1 in notes/a.md", None)], str(got))
+    graph = json.loads(tool("docs_graph.py", "json", cwd=repo).stdout)
+    state = {n["id"]: n.get("state") for n in graph["nodes"] if n.get("type") == "request"}
+    check("graph: req:1 closed, the uncited req:2 open, the recorded req:3 closed", state == {"req:1": "closed", "req:2": "open", "req:3": "closed"}, str(state))
+    before = ledger.read_bytes()
+    rc, out = migrate(repo, "apply", REQ_MIG)
+    check("a second apply writes nothing and nothing is pending", rc == 0 and ledger.read_bytes() == before and migrate(repo, "plan", REQ_MIG)[1][0]["lines"] == [], str(out))
+
+
 def migration_leg(tmp: Path) -> None:
     """tools/migrate.py on the real registry: the old shim and the chained layout convert; a refused one is left as it was."""
     print("\nmigration 0.1.18_precommit_block")
@@ -3951,7 +3990,7 @@ def legacy_marker_leg(tmp: Path) -> None:
 
 
 LEGS = ("time_bounds", "code_root", "plain_worktree", "worktree_gate", "grammar", "index_rename", "same_stem", "citation_keys", "note_store", "docs_move", "docs_archive", "docs_drift_external", "docs_index_code_root", "docs_drift_links", "docs_drift_archive", "docs_layout",
-        "migration_tools", "docs_drift_orphan", "docs_landed", "migration_fixes", "docs_links", "docs_graph", "docs_candidates", "docs_state", "git_state", "docs_request", "seat", "docs_message_gate", "docs_request_policy",
+        "migration_tools", "req_citation_migration", "docs_drift_orphan", "docs_landed", "migration_fixes", "docs_links", "docs_graph", "docs_candidates", "docs_state", "git_state", "docs_request", "seat", "docs_message_gate", "docs_request_policy",
         "docs_show", "derived_landing", "docs_drift_leak", "docs_drift_index_unknown", "repo_root", "shared_corpus", "docs_readme", "docs_data", "generated_stale",
         "incremental_migration", "legacy_marker", "drain", "module_mirror", "routing_audit", "routing_landing", "docs_resolve", "own_docs", "migration", "ignore", "init", "coprocess")
 # Legs build their own `tmp / <name>` dirs and need nothing from the main project (`root`): each runs as a `--leg <name>` child beside the main sequence.
