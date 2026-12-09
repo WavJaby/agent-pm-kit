@@ -1700,7 +1700,7 @@ def docs_graph_leg(tmp: Path) -> None:
     check("around a code node: who cites it, with state", "code CHANGED plan/topic/a.md L11" in p.stdout, p.stdout + p.stderr)
     check("around a code node: size = file lines", p.stdout.splitlines()[0] == "node src/a.c code 1L", p.stdout + p.stderr)
     p = tool("docs_graph.py", "around", f"docs/{PRIVATE}/plan/topic/b.md#S1", cwd=root)
-    check("around doc#Section: size = L<first>-<end>, parent = its doc, inbound link", p.stdout.splitlines()[:2] == ["node plan/topic/b.md#S1 section L3-6", "up plan/topic/b.md"]
+    check("around doc#Section: size = L<first>-<end>, its read line, parent = its doc, inbound link", p.stdout.splitlines()[:3] == ["node plan/topic/b.md#S1 section L3-6", f"read: Read docs/{PRIVATE}/plan/topic/b.md offset=3 limit=4", "up plan/topic/b.md"]
           and "1 in link plan/topic/a.md L11" in p.stdout, p.stdout + p.stderr)
     p = tool("docs_graph.py", "around", "plan/topic/big.md", cwd=root)
     check("around doc: size = <KB> <lines>L", p.stdout.splitlines()[0] == "node plan/topic/big.md 2.5KB 3L", p.stdout + p.stderr)

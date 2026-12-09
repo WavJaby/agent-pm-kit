@@ -1264,20 +1264,20 @@ def main() -> int:
         print(json.dumps(g.as_json(), indent=1, ensure_ascii=False))
         return 0
     if args.command == "around":
-        path, _, key = args.node.partition("#")
+        rel, _, key = args.node.partition("#")  # not `path`: a local here would shadow the `path` command below
         nid = lookup(g, args.node)
-        uncited = nid is None and (code / path).is_file()  # an uncited code path or path#Symbol: a brief names spans before a doc cites them
+        uncited = nid is None and (code / rel).is_file()  # an uncited code path or path#Symbol: a brief names spans before a doc cites them
         if uncited:
             nid = code_node(g, code, args.node, symbols)
         nid = nid or find(g, args.node)
         node = g.nodes[nid]
         if node["type"] == "code" and "#" in nid and "end" not in node:
-            if isinstance(symbols.table(path), dict):  # a stale id: the did-you-mean, then the file's outline; exit 0
-                print(f"`{args.node}`: {symbols.lookup(path, key)}")
-                print("\n".join(outline_lines(symbols, path)))
+            if isinstance(symbols.table(rel), dict):  # a stale id: the did-you-mean, then the file's outline; exit 0
+                print(f"`{args.node}`: {symbols.lookup(rel, key)}")
+                print("\n".join(outline_lines(symbols, rel)))
                 return 0
             if uncited:
-                raise SystemExit(f"`{args.node}`: no symbol span ({symbols.lookup(path, key) or 'no language backend for the file'})")
+                raise SystemExit(f"`{args.node}`: no symbol span ({symbols.lookup(rel, key) or 'no language backend for the file'})")
         lines = around(g, nid, max(1, args.depth), legacy_marks())
         print("\n".join([lines[0], *symbol_intake(g, nid, symbols), *lines[1:]]))
         return 0
