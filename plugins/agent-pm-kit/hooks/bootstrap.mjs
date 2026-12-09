@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // SessionStart hook: points the stable launcher at this plugin version. Writes <state>/root (this plugin root) and <state>/launch.mjs (copy of lib/launch.mjs), each only when its bytes differ.
-// Also: <state>/probe.json (P1 for the install report), <state>/options.json (userConfig for Bash-run tools, SessionStart only) and one setup nudge per shipped rule set (rules_sha) that differs from the one setup last recorded, and one per installed Antigravity / Codex record whose rules_sha or Codex AGENTS.md is stale.
+// Also: <state>/probe.json (P1 for the install report), <state>/options.json (userConfig for Bash-run tools, SessionStart only) and one setup nudge per shipped rule set (rules_sha) that differs from the one setup last recorded (a text-only change instead starts `setup.py sync`, syncRules), and one per installed Antigravity / Codex record whose rules_sha or Codex AGENTS.md is stale.
 // Update notice: <state>/plugin-version holds the version the last PM session start saw; the Action needed items of the versions after it go to the PM once (CHANGELOG.md of this plugin root).
 // Migrations (lib/migrations.mjs): a PM session start delivers a recorded, undelivered notice, and starts the runner detached when the record is not of the shipped registry; it never waits on it.
 // Notices: each is built under its own guard and marked as delivered only after it was emitted; one that throws costs that one only, and it comes back next start.
@@ -15,7 +15,9 @@ import { actionSince } from "../lib/changelog.mjs";
 import { hookError } from "../lib/hook-errors.mjs";
 import { replyLanguage } from "../lib/options.mjs";
 import { canonPath, home, layoutOn, projectRoot, stateRoot } from "../lib/paths.mjs";
-import { rulesSha } from "../lib/rules.mjs";
+import { rulesSha, setUnchanged, staleCopies } from "../lib/rules.mjs";
+import { startDetached } from "../lib/detach.mjs";
+import { toolArgv } from "../lib/run-tool.mjs";
 import { deliverNotice, startCheck } from "../lib/migrations.mjs";
 import { writeFileAtomic } from "../lib/lockfile.mjs";
 import { memoryNotice } from "../lib/memory.mjs";
@@ -40,6 +42,7 @@ function nudge(state) {
   const done = readJson(path.join(state, "setup.json"));
   const shipped = rulesSha(root, Array.isArray(done.modules) ? done.modules : []);
   if (done.rules_sha === shipped) return null;
+  if (done.choice === "import" && setUnchanged(root, done)) return null; // texts only: syncRules applies them
   const mark = path.join(state, "setup-nudged");
   let last = "";
   try { last = fs.readFileSync(mark, "utf8").trim(); } catch { }
@@ -50,6 +53,19 @@ function nudge(state) {
     : `The rules shipped by agent-pm-kit (version ${version}) changed since setup last recorded them.`;
   const text = `${what} Tell the Manager once, in this turn's closing message: run \`/agent-pm-kit:setup\` to review the rules against their CLAUDE.md and link the chosen ones into the config dir's rules/ (it backs up CLAUDE.md and settings.json first and never writes CLAUDE.md). Do not run setup yourself.`;
   return { text, mark: () => sync(mark, Buffer.from(shipped, "utf8")) };
+}
+
+/** Installed rule copies follow this plugin root without a setup rerun: starts `setup.py sync` detached when a copy differs from root's file, or the set is unchanged and an import record
+ *  still holds an older rules_sha (a text-only manifest change). Copies, not links: an unprivileged Windows file symlink fails (WinError 1314 / EPERM), a hard link breaks on replace.
+ *  Detached (no hook waits on Python): this session may load the old texts, the next one the new. A failing sync lands in hook-errors.log via the launcher. -> started. */
+function syncRules(state) {
+  const done = readJson(path.join(state, "setup.json"));
+  const shipped = rulesSha(root, Array.isArray(done.modules) ? done.modules : []);
+  const imports = [done.choice === "import" ? done.rules_sha : shipped, ...Object.keys(PLATFORM_NAME).map((p) => (done.platforms?.[p]?.choice === "import" ? done.platforms[p].rules_sha : shipped))];
+  if (!staleCopies(root, state, done).length && !(setUnchanged(root, done) && imports.some((s) => s !== shipped))) return false;
+  const [cmd, ...args] = toolArgv(path.join(root, "tools", "setup.py"), ["sync"]);
+  startDetached(cmd, args);
+  return true;
 }
 
 const PLATFORM_NAME = { antigravity: "Antigravity", codex: "Codex" };
@@ -79,7 +95,7 @@ function platformNudge(state) {
   for (const [p, name] of Object.entries(PLATFORM_NAME)) {
     const rec = done.platforms?.[p];
     if (rec?.choice !== "import") continue;
-    if (rec.rules_sha !== shipped) details.add(`${name}: rules written from an earlier rule set`);
+    if (rec.rules_sha !== shipped && !setUnchanged(root, done)) details.add(`${name}: rules written from an earlier rule set`); // texts only: syncRules applies them
     for (const [home, h] of Object.entries(rec.homes ?? {})) if (h?.agents_md_sha !== agentsSha(home)) details.add(`${name}: AGENTS.md changed since setup wrote its override`);
     if (p === "antigravity") for (const id of t3Lacking()) details.add(`${name}: T3 Code instance ${id.slice(0, 8)} does not load the rules`);
   }
@@ -133,6 +149,8 @@ try {
   // Only a SessionStart payload spends the notices: a script or `schedule.py install` (empty stdin) would use them up unseen.
   // PM sessions a person reads only: a worker would swallow them too, and would record the version before the PM saw it.
   // One additionalContext per run: the notices are joined, so stdout stays one JSON object.
+  // Every role: a T3-delegated worker loads the installed rules too. Before the notices: nudge and platformNudge stay silent on what this sync settles.
+  if (p.hook_event_name === "SessionStart") guarded(() => syncRules(state));
   if (p.hook_event_name === "SessionStart" && replyIsRead() && role(p) === PM) {
     const notices = [() => updateNotice(state, root), () => deliverNotice(state, root, p.cwd), () => memory(state, p.cwd), () => nudge(state), () => platformNudge(state)].map(guarded).filter(Boolean);
     const texts = notices.filter((n) => n.text).map((n) => sticky("bootstrap", PM, n.text));

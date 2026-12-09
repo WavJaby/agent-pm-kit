@@ -9,7 +9,7 @@ import { test } from "node:test";
 import { NAME } from "../lib/paths.mjs";
 import { isBrief } from "../hooks/sticky.mjs";
 import { rulesSha } from "../lib/rules.mjs";
-import { PLUGIN, PLUGIN_VERSION, SID, currentRecord, hook, joinMigrate, rows, startPayload, stopPayload, withHome } from "./harness.mjs";
+import { CHILD_WAIT_MS, PLUGIN, PLUGIN_VERSION, SID, currentRecord, hook, joinMigrate, rows, startPayload, stopPayload, withHome } from "./harness.mjs";
 
 const KEY = "7bc0261905eb"; // sha256("uuid-default")[:12], independent implementation (hashlib)
 
@@ -374,6 +374,36 @@ test("bootstrap: an installed Codex record whose rules or AGENTS.md went stale n
   assert.match(ctx(), /AGENTS\.md changed/); // a later change nudges again
   setup("0".repeat(64)); // recorded under older rules
   assert.match(ctx(), /Codex: rules written from an earlier rule set/);
+}));
+
+test("bootstrap: shipped texts changed in an unchanged rule set -> setup.py sync (detached) rewrites the copies but a kept one and records the sha, no nudge; a set change nudges", () => withHome(({ home, state, run, write }) => {
+  const ctx = () => {
+    const r = run(hook("bootstrap.mjs"), [], { input: startPayload(home) });
+    assert.equal(r.rc, 0, r.err);
+    return r.out ? JSON.parse(r.out).hookSpecificOutput.additionalContext : "";
+  };
+  const offered = Object.keys(JSON.parse(fs.readFileSync(path.join(PLUGIN, "rules", "modules.json"), "utf8")));
+  const core = fs.readdirSync(path.join(PLUGIN, "rules")).filter((f) => f.endsWith(".md")).sort().map((f) => f.slice(0, -3));
+  const installed = [...core, ...offered];
+  const shipped = rulesSha(PLUGIN, offered);
+  const record = (extra) => ({ version: PLUGIN_VERSION, rules_sha: "0".repeat(64), choice: "import", rules: installed, modules: offered, installed, keep: ["git"], ...extra });
+  write(`.${NAME}/migrations.json`, currentRecord(home)); // no detached migrate child to join
+  write(`.${NAME}/setup.json`, record({ offered }));
+  const mine = write(`.${NAME}/rules/git.md`, "# Git\n\n- mine\n");
+  const stale = write(`.${NAME}/rules/execution.md`, "# stale\n");
+  const source = fs.readFileSync(path.join(PLUGIN, "rules", "execution.md"));
+  assert.equal(ctx(), ""); // texts only: no setup nudge
+  const setupJson = path.join(state, "setup.json");
+  const end = Date.now() + CHILD_WAIT_MS; // sync's last acts: the record write, then its lock goes
+  while (!(JSON.parse(fs.readFileSync(setupJson, "utf8")).rules_sha === shipped && !fs.existsSync(setupJson + ".lock")) && Date.now() < end) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+  assert.equal(JSON.parse(fs.readFileSync(setupJson, "utf8")).rules_sha, shipped);
+  assert.deepEqual(fs.readFileSync(stale), source);
+  assert.equal(fs.readFileSync(mine, "utf8"), "# Git\n\n- mine\n");
+  assert.ok(installed.every((n) => fs.existsSync(path.join(state, "rules", `${n}.md`)))); // a missing copy is written too
+  // a record from before "offered" (the module questions it answered are unknown): set changed -> the nudge, no sync started (copies current)
+  write(`.${NAME}/setup.json`, record({}));
+  assert.match(ctx(), /changed since setup last recorded them/);
+  assert.equal(JSON.parse(fs.readFileSync(setupJson, "utf8")).rules_sha, "0".repeat(64));
 }));
 
 test("bootstrap: an imported Antigravity record nudges for a T3 instance lacking the rules entry", () => withHome(({ home, state, run, write }) => {
