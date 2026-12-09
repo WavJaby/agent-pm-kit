@@ -2,7 +2,15 @@
 
 Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a Changelog. `Action needed` lists what a user must do after updating; the session-start notice relays those items to the PM.
 
-## [Unreleased]
+## [0.1.22] - 2026-12-10
+
+### Action needed
+- Apply the owed migrations `0.1.22_optin_row` and `0.1.22_req_citations` when the session-start notice lists them (`migrate.py apply <id>`). Until `0.1.22_req_citations` runs, requests closed by a bare `req:<n>` citation show as open in `docs_state.py show`.
+
+### Added
+- Plugin README (`plugins/agent-pm-kit/README.md`) for plugin directory listings.
+- Routing records each worker's wall time; `quota_fit.py` fits Antigravity windows.
+- Migration `0.1.22_req_citations`: closes each open request a docs `.md` cites in the bare form, so requests closed under the old rule stay closed.
 
 ### Changed
 - PM self-compact and self-extend (orchestrator SKILL §7): a T3 PM queues `/compact` itself at the land and stop bands, and extends its own context (`context_usage.py --extend K`, a notice with size and reason, no manager yes) when the work in flight needs room. The band texts start with their band (`stop:` / `land:` / `scope:`) and carry the exact call with the thread id; the ask-the-manager wording is gone from the band texts, the skill and both binding references.
@@ -10,13 +18,16 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - SessionStart `compact` (`hooks/session-note.mjs`): a PM is told to re-invoke `agent-pm-kit:delegation-orchestrator` (and `project-docs` where `docs/.agent` exists) before its next dispatch or docs write.
 - Worker rule `Reading cost`: search for file names first (Grep `files_with_matches` or `head_limit`), then Read a range (`offset`/`limit`); a whole file only when all of it is needed. Measured basis: Haiku implementers' Grep content and code reads grew ~11K per start-up.
 - Split public installation and development guidance into `INSTALL.md` and `DEVELOPMENT.md`; README now presents the kit and its runtime support matrix.
-- Rule Worker: a search result picks what to read, never what to report; the source is fetched, read and dated before it is cited, else reported `unverified` with its URL (req:230)
 - Landing (delegation-orchestrator §5 step 4): `git merge --ff-only <branch>` in the main checkout, never a true merge there; integration (merge the default branch into the branch, conflicts, gates) happens in the worker's worktree, as the implementer's last brief step; refused -> integrate again -> retry. Two PMs on one checkout need no landing lock: 100 concurrent landing pairs (git 2.47.1, Windows) never lost a commit or left a dirty tree. The landed hash is the hand-back hash; version bumps go in the integration commit that lands.
 - Rule Worker: an implementer may merge the default branch into its own branch (the integration step above); merging into any other branch, push and landing stay the PM's.
 - `docs_state.py show`: each dispatch's anomalies are one line with the command that clears them (`rec` `resolve` takes a dispatch id or unique suffix; `close` takes one too), so the group stops growing toward the 6000-char cap; the routing line names the 3 oldest open tasks (req:217).
 - Routing: a landed commit (`docs_state.py rec` `commits`, judged landed on the default branch) closes its item's open implementer attempts as done (`route_log.close_landed`, one writer; a task with several open attempts closes none); `fail` and `abandoned` stay manual `route.py record` (req:217).
 - Rules delegation-orchestrator §7 and §5 step 4, project-docs plan lifecycle: an unrecorded-message backlog is recorded message by message, never one bulk `null`; one request per independent ask; a question answered in its own turn is `null`; a report that mentions an open request cites it, only the `(req:<n>)` record form closes it; the PM archives a plan doc when it lands the plan's last open item (req:239).
 - `docs_state.py rec` stamps every row's `session` with the full session id from `CLAUDE_CODE_SESSION_ID` (was the 8-char prefix of the message keys, which keep it). One seat resolver, `_project.seat` and `lib/seat.mjs`, maps a session to its T3 thread, or to its own id outside one (req:179). Unset env: `rec` keeps the 8-char stamp and prints `seat: unknown (no CLAUDE_CODE_SESSION_ID)` on stderr.
+
+- `docs_state.py`: only the parenthesized record form `(req:<n>)` in a docs `.md` closes a request; a bare `req:<n>` is a reference and closes nothing. `rec` validates row types, `at` without `record` and task names, and `show` surfaces the ledger anomalies with the command that clears them.
+- Dispatch hook: a brief with an empty or unresolvable `Nodes:` line is still recorded and gets one PM warning naming the problem.
+- README: feature overview and measured savings; plugin description and keywords for marketplace listings.
 
 ### Fixed
 - Migration notice (req:217 S1): the check runs in the same session start, synchronously and bounded (a failed run logs one hook-errors row and shows nothing), and an owed migration is shown at every PM session start until `migrate.py decline` (new) or apply; pace no longer delivers it. A declined migration stays declined; an old `delivered` mark is ignored, so each owed one is shown once more.
