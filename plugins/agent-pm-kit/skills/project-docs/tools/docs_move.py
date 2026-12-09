@@ -24,6 +24,8 @@ Pairs: `OLD:NEW` in one argument, or `OLD NEW` as two (Git Bash rewrites a colon
 The ledger (docs/.agent/.ledger.jsonl) is a citation store too: its `node` / `at` / `nodes` fields naming a moved doc or `doc#id` anchor (docs-relative, bare or `docs/` form) are rewritten in place under the ledger lock (`_project.rewrite_ledger_nodes`, shared with docs_split), so one move updates every citation. The rows' content is unchanged; the docs/.agent repo keeps the old text.
 Area ownership lines of docs/.agent/.project-docs (`<docs-relative prefix> <owner>`) at or under a moved path follow it too (`area_rewrite`), in the form written.
 
+--write is all or nothing: each pair is one rename (never a copy), and a failure on any pair (a Windows sharing violation: a shell or editor whose cwd is inside the source) undoes the renames and rewrites already done, then exits naming the path.
+
 A rename is riskier than a move: `PLAN.md`, `README.md` and `EVIDENCE.md` each name six or more files in a corpus, so a bare mention cannot be attributed and the move refuses unless --allow-basename-change.
 
 Default: dry-run
@@ -36,11 +38,11 @@ import functools
 import os
 import posixpath
 import re
-import shutil
 import sys
 from pathlib import Path
 
 from _project import ARCHIVE, EXTERNAL_ROOTS, LEDGER, OPT_IN, PRIVATE, is_archived, is_own, own_roots, read_doc, repo_root, rewrite_ledger_nodes, write_doc
+import _paths  # noqa: E402  _project put its directory on sys.path; the one atomic replace (retries a transient Windows hold)
 
 # Everything that can name a document is scanned: a script naming an evidence file is a reference too, listed for a hand check (`rewritable`).
 INSTRUCTION_FILES = ("CLAUDE.md", "AGENTS.md")
@@ -390,19 +392,77 @@ def move(root: Path, pairs: list[tuple[str, str]], *, write: bool, allow_basenam
     if not write:
         return total
 
-    # References first: a rewrite that fails leaves every path still pointing at a file that is still there.
-    for path, (text, nl) in edits.items():
-        write_doc(path, text, nl)
-    for old, new in pairs:
-        (DOCS / new).parent.mkdir(parents=True, exist_ok=True)
-        shutil.move(DOCS / old, DOCS / new)
-    if ledger_hits:
-        rewrite_ledger_nodes(DOCS, lambda path, _anchor: moves.after(path), write=True)
-    if areas:
-        write_doc(DOCS / OPT_IN, areas[0], areas[2])
+    _write_all(DOCS, pairs, edits, (lambda: rewrite_ledger_nodes(DOCS, lambda path, _anchor: moves.after(path), write=True)) if ledger_hits else None, areas)
     say(f"\nRewrote {total} reference(s), moved {len(pairs)} file(s). "
         "Run the drift gate to confirm nothing dangles.")
     return total
+
+
+def _held_hint(ex: BaseException) -> str:
+    """Windows sharing violation / access denied on a rename: almost always a process whose cwd or open file is inside the source."""
+    code = getattr(ex, "winerror", None)
+    if code == 32:
+        return " -- another process holds it open: close shells / editors whose cwd or open file is inside it, then rerun"
+    if code == 5:
+        return " -- access denied: often a shell / editor whose cwd is inside it; close those, then rerun"
+    return ""
+
+
+def _write_all(DOCS: Path, pairs, edits, ledger, areas) -> None:
+    """The write phase, all or nothing: references, then one rename per pair (never a copy: shutil.move's copytree+rmtree fallback left a half-deleted
+    source beside a full copy when Windows refused the rename), then ledger + areas. Any failure -> renames undone in reverse, rewritten files back to
+    their old bytes, created parents removed, SystemExit naming the failing path. No pre-flight probe: a rename is the only reliable test of a rename."""
+    saved: list[tuple[Path, bytes | None]] = []  # (path, bytes before our write; None = did not exist), in write order
+    done: list[tuple[Path, Path]] = []
+    made: list[Path] = []
+    step = "rewriting references"
+
+    def keep(path: Path) -> None:
+        saved.append((path, path.read_bytes() if path.is_file() else None))
+
+    try:
+        # References first: a rewrite that fails leaves every path still pointing at a file that is still there.
+        for path, (text, nl) in edits.items():
+            keep(path)
+            write_doc(path, text, nl)
+        for old, new in pairs:
+            src, dst = DOCS / old, DOCS / new
+            step = f"moving docs/{old} -> docs/{new}"
+            for p in reversed(dst.parents):
+                if not p.exists():
+                    p.mkdir()
+                    made.append(p)
+            _paths.replace(src, dst, drop_tmp=False)  # same tree: a rename; retries a transient Windows hold, then raises
+            done.append((src, dst))
+        step = "rewriting the ledger / area lines"
+        if ledger:
+            keep(DOCS / LEDGER)
+            ledger()
+        if areas:
+            keep(DOCS / OPT_IN)
+            write_doc(DOCS / OPT_IN, areas[0], areas[2])
+    except BaseException as ex:
+        stuck = []
+        for src, dst in reversed(done):
+            try:
+                _paths.replace(dst, src, drop_tmp=False)
+            except OSError as back:
+                stuck.append(f"docs/{dst.relative_to(DOCS).as_posix()} (not moved back: {back})")
+        for path, data in reversed(saved):  # after the renames: every saved path is at its old place again
+            try:
+                if data is None:
+                    path.unlink(missing_ok=True)
+                else:
+                    path.write_bytes(data)
+            except OSError as back:
+                stuck.append(f"{path} (old bytes not restored: {back})")
+        for p in reversed(made):
+            if p.is_dir() and not any(p.iterdir()):
+                p.rmdir()
+        if not isinstance(ex, Exception):  # Ctrl-C / exit: restored, then propagated as is
+            raise
+        state = "nothing changed" if not stuck else "restore incomplete, fix by hand: " + "; ".join(stuck)
+        raise SystemExit(f"{step} failed: {ex}{_held_hint(ex)}; {state}") from ex
 
 
 if __name__ == "__main__":

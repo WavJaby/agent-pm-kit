@@ -665,6 +665,90 @@ class DocsPrivate(unittest.TestCase):
         self.assertTrue(self.mig("list")[1])  # still pending
 
 
+class DocsPrivateRollback(unittest.TestCase):
+    """0.1.18_docs_private apply in-process with a failure injected mid-move or in the repo init: the project ends byte-equal to before, a rerun succeeds.
+    Its own class: DocsPrivate is already the slowest class (CLASS_ALONE_S)."""
+    setUp, tearDown, w, r, git, mig = DocsPrivate.setUp, DocsPrivate.tearDown, DocsPrivate.w, DocsPrivate.r, DocsPrivate.git, DocsPrivate.mig
+
+    def module(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(f"docs_private_{self._testMethodName}", os.path.join(PLUGIN, "migrations", f"{DOCS_ID}.py"))
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        return m
+
+    def state(self):
+        """Every file under docs/ with its bytes, the product .gitignore and CLAUDE.md, and the product repo's status."""
+        files = {}
+        for d, _, names in os.walk(os.path.join(self.p, "docs")):
+            for n in names:
+                with open(os.path.join(d, n), "rb") as fh:
+                    files[os.path.relpath(os.path.join(d, n), self.p).replace("\\", "/")] = fh.read()
+        for rel in (".gitignore", "CLAUDE.md"):
+            with open(os.path.join(self.p, rel), "rb") as fh:
+                files[rel] = fh.read()
+        return files, self.git("status", "--porcelain", "--untracked-files=all", "--ignored")
+
+    def assertRestoredThenRerunApplies(self, before):
+        self.assertEqual(self.state(), before)
+        self.assertFalse(os.path.exists(os.path.join(self.p, "docs", ".agent")))  # no half-initialised private repo
+        self.assertEqual(self.mig("apply", DOCS_ID), (0, {"applied": [DOCS_ID]}))
+        self.assertEqual(sorted(os.listdir(os.path.join(self.p, "docs"))), [".agent"])
+
+    def test_failure_on_a_later_entry_moves_the_earlier_ones_back(self):
+        import _paths
+        m, real, seen = self.module(), _paths.replace, []
+        docs = os.path.join(self.p, "docs")
+
+        def replace(src, dst, **kw):
+            if os.path.dirname(os.path.abspath(src)) == docs:  # an entry rename, not a write_doc temp file
+                seen.append(os.path.basename(src))
+                if os.path.basename(src) == "plan":
+                    raise OSError(5, "forced failure", str(src))
+            return real(src, dst, **kw)
+
+        before = self.state()
+        _paths.replace = replace
+        try:
+            with self.assertRaisesRegex(RuntimeError, r"docs_move: moving docs/plan -> docs/\.agent/plan failed: .*forced failure.*; nothing changed"):
+                m.apply(self.p)
+        finally:
+            _paths.replace = real
+        self.assertEqual(seen[-1], "plan")
+        self.assertGreaterEqual(len(seen), 3)  # entries before plan had moved
+        self.assertRestoredThenRerunApplies(before)
+
+    @unittest.skipUnless(os.name == "nt", "Windows refuses to rename a directory another process holds as its cwd")
+    def test_windows_held_directory_is_named_and_nothing_moves(self):
+        import _paths
+        m, wait = self.module(), _paths.LOCK_WAIT_S
+        before = self.state()
+        holder = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], cwd=os.path.join(self.p, "docs", "plan"))
+        _paths.LOCK_WAIT_S = 0.2  # the real wait rides out a transient hold; a cwd holds until the process ends
+        try:
+            with self.assertRaisesRegex(RuntimeError, r"moving docs/plan -> docs/\.agent/plan failed: .*(holds it open|access denied).*; nothing changed"):
+                m.apply(self.p)
+        finally:
+            _paths.LOCK_WAIT_S = wait
+            holder.kill()
+            holder.wait()
+        self.assertRestoredThenRerunApplies(before)
+
+    def test_repo_init_failure_removes_the_repo_and_moves_everything_back(self):
+        m = self.module()
+
+        def init(priv, message):
+            self.git("init", "-q", cwd=str(priv))
+            (priv / ".gitignore").write_text(".index.json\n", encoding="utf-8")
+            raise RuntimeError("forced init failure")
+
+        m.init_private_repo = init
+        before = self.state()
+        with self.assertRaisesRegex(RuntimeError, "forced init failure"):
+            m.apply(self.p)
+        self.assertRestoredThenRerunApplies(before)
+
+
 CATCH_UP_ID = "0.1.19_catch_up_pace"
 
 
