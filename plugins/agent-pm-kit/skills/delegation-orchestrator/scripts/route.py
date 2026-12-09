@@ -13,7 +13,7 @@ rank KIND: the top scored chains over the candidates, best first: P final (80 % 
   'esc k/N data-only', and when it outscores BEST one DATA-ONLY line names it with k of N. Unscored chain (a link with neither own outcomes in the kind nor a benchmark prior for it):
   never BEST (route.pin may still name it), not listed: one count line. No scored chain available -> BEST = route.pin's cell when the kind has one (gated or not a candidate:
   its reason printed), else BEST none, naming the missing pin.
-  Project: scores are the caller's project's (--project, default the cwd's repo, route_log.caller_project; outside a repo or '?' -> the pool): route_model's p_j + q_jk + r_jck,
+  Project: scores are the caller's project's (--project, default the cwd's project root, route_log.caller_project; outside a project or '?' -> the pool): route_model's p_j + q_jk + r_jck,
   sd route.sigma_p_logit. One `project` line gives the project's own closed outcomes in the kind; below route.project_min_n it says the term rests on few rows: the PM judges BEST.
   Observational: own outcomes were not randomised (the easier tasks went to the cheaper model); kind is the only adjustment.
 record TASK --outcome done|fail|abandoned [--project DIR|'?']: route_log outcome, the caller's project only. audit [--all]: route_log audit, the caller's project unless --all. Both run route_log's own CLI (one implementation).
@@ -322,7 +322,7 @@ def run_rank(a):
     try:
         proj = rl.caller_project(a.project)
     except ValueError:
-        proj = rl.LEGACY  # outside a repo: pool only
+        proj = rl.LEGACY  # outside a project: pool only
     proj = None if proj == rl.LEGACY else proj
     res = rm.rank(a.kind, cands, obs, view, sigma_u=a.sigma_task, sigma_p=cfg["route.sigma_p_logit"], project=proj, **kw)
     res["pinned"] = None
@@ -396,7 +396,7 @@ def substitute_line(s):
 def print_report(rep, res):
     print(f"kind {rep['kind']}  sigma_u {rep['sigma_u']}  outcomes {rep['outcomes']} (effective {rep['outcomes_eff']}; observational: own outcomes not randomised)")
     if rep["project"] is None:
-        print("project none (outside a repo or '?'): pooled scores")
+        print("project none (outside a project or '?'): pooled scores")
     else:
         print(f"project {rep['project']}: {rep['project_outcomes']} own outcome(s) in {rep['kind']}"
               + ("; below route.project_min_n: the project term rests on few rows, the PM judges whether to follow BEST" if rep["project_thin"] else ""))
@@ -503,7 +503,7 @@ def main(argv=None):
     p.add_argument("--cand", action="append", help="candidate 'model effort harness @budget' (repeat; default: benchmark + outcome cells, newest per offered family)")
     p.add_argument("--sigma-task", type=float, default=rm.SIGMA_TASK, help=f"task-effect sd (default {rm.SIGMA_TASK}; unfitted)")
     p.add_argument("--no-seeds", action="store_true", help="leave out the backfill seeds (own log only)")
-    p.add_argument("--project", help="repo dir whose outcomes the scores learn from (default: the current dir's repo); '?' = pool only")
+    p.add_argument("--project", help="project dir whose outcomes the scores learn from (default: the current dir's project root); '?' = pool only")
     p.add_argument("--json", action="store_true")
     p.set_defaults(run=cmd_rank)
     o = sub.add_parser("offer", help="print the offered model list; --refresh re-reads `agy models`")
@@ -513,10 +513,10 @@ def main(argv=None):
     r.add_argument("task")
     r.add_argument("--outcome", required=True, choices=rl.OUTCOMES)
     r.add_argument("--candidate", help="attempt candidate (default: the task's only open attempt in the project)")
-    r.add_argument("--project", help="repo dir whose attempt this closes (default: the current dir's repo); '?' = rows without a project")
+    r.add_argument("--project", help="project dir whose attempt this closes (default: the current dir's project root); '?' = rows without a project")
     r.set_defaults(run=cmd_record)
     u = sub.add_parser("audit", help="the project's open attempts with their worker's last activity (route_log audit)")
-    u.add_argument("--project", help="repo dir (default: the current dir's repo); '?' = rows without a project")
+    u.add_argument("--project", help="project dir (default: the current dir's project root); '?' = rows without a project")
     u.add_argument("--all", action="store_true", help="every project, '?' included")
     u.set_defaults(run=cmd_audit)
     a = ap.parse_args(argv)

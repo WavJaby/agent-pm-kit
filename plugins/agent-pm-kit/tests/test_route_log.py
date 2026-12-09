@@ -194,13 +194,13 @@ class Cli(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertEqual(len(rl.read_rows(d)[0]), 2)
             r = self.run_cli(d, "audit", "--project", repo)  # nothing open: no transcript read
-            self.assertEqual((r.returncode, r.stdout.strip()), (0, f"no open attempts (project {rl.project_of(repo)})"))
+            self.assertEqual((r.returncode, r.stdout.strip()), (0, f"no open attempts (project {rl.project_key(repo)})"))
 
     def test_project_scopes_outcome_and_audit(self):
         # F3: attempt key (project, task, candidate); outcome closes only the caller's project's attempt; '?' = rows without a project; audit lists the caller's, --all every one
         with tempfile.TemporaryDirectory() as d:
             a, b = git_repo(d, "a"), git_repo(d, "b")
-            pa, pb = rl.project_of(a), rl.project_of(b)
+            pa, pb = rl.project_key(a), rl.project_key(b)
             rl.append([rl.dispatch_row(100, "fixes", "bounded", S, project=pa), rl.dispatch_row(101, "fixes", "bounded", S, project=pb),
                        rl.dispatch_row(102, "old", "bounded", S)], d)
             self.assertEqual([(x["project"], x["n"]) for x in rl.open_attempts(rl.read_rows(d)[0])], [(pa, 1), (pb, 1), ("?", 1)])  # same task + cell, two projects: two attempts
@@ -219,18 +219,35 @@ class Cli(unittest.TestCase):
             self.assertEqual(r.returncode, 2)
             self.assertIn("not in a git repo", r.stderr)
 
-    def test_project_of_is_the_main_root_from_a_worktree(self):
+    def test_project_key_is_the_project_root(self):  # _project.project_root: a linked worktree -> its main checkout; a non-git dir with docs/.agent -> itself; nothing -> refusal; a stray corpus in a linked worktree -> refusal
         with tempfile.TemporaryDirectory() as d:
             main = git_repo(d, "main")
             subprocess.run(["git", "-C", main, "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "i"], check=True)
             wt = os.path.join(d, "wt")
             subprocess.run(["git", "-C", main, "worktree", "add", "-q", wt, "-b", "wt"], check=True)
-            got = rl.project_of(os.path.join(wt))
-            self.assertEqual(got, rl.project_of(main))
+            got = rl.project_key(wt)
+            self.assertEqual(got, rl.project_key(main))
             self.assertNotIn("\\", got)
             self.assertTrue(os.path.isabs(got))
             self.assertEqual(os.path.normcase(os.path.realpath(got)), os.path.normcase(os.path.realpath(main)))
-            self.assertIsNone(rl.project_of(d))
+            plain = os.path.join(d, "plain")
+            os.makedirs(os.path.join(plain, "docs", ".agent"))
+            self.assertEqual(os.path.normcase(os.path.realpath(rl.caller_project(plain))), os.path.normcase(os.path.realpath(plain)))
+            self.assertIsNone(rl.project_key(d))
+            with self.assertRaisesRegex(ValueError, "not in a git repo"):
+                rl.caller_project(d)
+            os.makedirs(os.path.join(wt, "docs", ".agent"))  # a stray corpus in the linked worktree: refused, not keyed to main
+            with self.assertRaisesRegex(ValueError, "not in a git repo"):
+                rl.caller_project(wt)
+
+    def test_hook_row_keys_a_non_git_project(self):  # docs/.agent, no .git: the dispatch row carries the project root, not '?'
+        with tempfile.TemporaryDirectory() as d:
+            plain = os.path.join(d, "nogit")
+            os.makedirs(os.path.join(plain, "docs", ".agent"))
+            r = self.run_hook(d, {"t": 100, "brief": "Task: nogit-t\nKind: bounded\n", "kind": "bounded", "session": None, "model": "claude-haiku-5-5",
+                                  "provider": None, "options": {}, "cwd": plain})
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(rl.read_rows(d)[0][-1]["project"], rl.project_key(plain))
 
     def test_bad_hook_input_is_refused(self):  # kind outside the list, no task, not JSON, not an object: rc 2, nothing written
         base = {"t": 1, "brief": "Task: x\nKind: bounded\n", "kind": "bounded", "session": None, "model": "claude-haiku-5-5", "provider": None}
@@ -323,7 +340,7 @@ class Consult(unittest.TestCase):
     def test_consult_subcommand_writes_one_row_or_nothing_with_if_open(self):
         with tempfile.TemporaryDirectory() as d:
             repo = git_repo(d, "proj")
-            rl.append([rl.dispatch_row(100, "cli-c", "bounded", S, project=rl.project_of(repo))], d)
+            rl.append([rl.dispatch_row(100, "cli-c", "bounded", S, project=rl.project_key(repo))], d)
             r = self.run_cli(d, "consult", "cli-c", "--by", "review", "--project", repo)
             self.assertEqual((r.returncode, r.stdout.strip()), (0, f"consult cli-c review {S}"), r.stderr)
             rows = rl.read_rows(d)[0]

@@ -18,7 +18,7 @@
 // post-tool also reminds the PM (additionalContext) while `migration: incremental` is set: the dispatched task migrates the legacy docs it touches (migrationReminder; the brief's nodes it names come from docs_drift.py --legacy, one uv run).
 // Routing (every PM dispatch whose brief has a `Kind:` line; a corpus or not, the routing log is cross-project): one `dispatch` row in <state>/routing/log.jsonl,
 // written by route_log.py `hook` (uv run; its row shape, provider -> harness / effort option / budget table PROVIDERS, writer lock). No Kind line -> no routing row. Raw call fields: routingInput.
-// The brief text goes to route_log, which reads the task name from its Task: line (no such line -> refused there, one hookError) and the project from cwd (route_log.project_of).
+// The brief text goes to route_log, which reads the task name from its Task: line (no such line -> refused there, one hookError) and the project from cwd (route_log.project_key).
 // A refused routing row is also told to the PM in the same PostToolUse (additionalContext "routing row refused: <reason>"): it can re-dispatch with a valid brief now.
 // A cancel the ledger row is written for also closes the routing attempt: route_log `outcome <task> --outcome abandoned --project <cwd>` (its one outcome writer; the
 // candidate = the task's only open attempt in the project, as `record` without --candidate; none (no Kind: line, or already recorded) -> nothing; several -> refused, told the same way).
