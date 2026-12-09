@@ -11,7 +11,14 @@ agent-pm-kit is a Claude Code plugin for coordinating a PM session with worker a
 
 ## Get started
 
-Install the plugin, run `/agent-pm-kit:setup`, and choose which integrations to enable. See [INSTALL.md](INSTALL.md) for requirements, setup, settings, and removal.
+Add the marketplace and install the plugin from a terminal:
+
+```sh
+claude plugin marketplace add WavJaby/agent-pm-kit
+claude plugin install agent-pm-kit@agent-pm-kit
+```
+
+Then start a new Claude Code session, run `/agent-pm-kit:setup`, and choose which integrations to enable. See [INSTALL.md](INSTALL.md) for requirements, setup, settings, and removal.
 
 ## Feature support
 
