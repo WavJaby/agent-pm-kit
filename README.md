@@ -122,12 +122,12 @@ Optional, asked separately and off by default: BenchLM (https://benchlm.ai), "Da
 - `python tools/version_check.py` enforces the release policy: the plugin version changes only at a release, and the released commit is tagged `vX.Y.Z`. Between releases the version stays and a plugin change passes (its notes go under `## [Unreleased]`); a version above the nearest tag passes (`release in preparation: vX.Y.Z not tagged` when its tag does not exist yet; the tag may sit on a later commit); a version below it fails; and `plugins/agent-pm-kit/CHANGELOG.md` needs a section for the manifest version with the Added, Fixed and Action needed subsections.
 - `plugins/agent-pm-kit/CHANGELOG.md` is the only changelog: the installed plugin reads it for the update notice, and the release body is its section.
 - A checkout that follows the repository (a `directory` marketplace, a development clone) never waits for a version: session hooks key on content (the migration registry, the shipped rules), so a merged migration or rule change reaches it without a release.
-- `.github/workflows/release.yml` creates the GitHub Release when a `v*` tag is pushed; its body is that version's CHANGELOG section.
+- `.github/workflows/release.yml` is the only release path: on a `v*` tag push it runs `ci.yml` on the tagged commit and, only when that passes, creates the GitHub Release (or rewrites the notes of an existing one) with that version's CHANGELOG section as its body.
 
 Release checklist:
 
 1. Set `version` in `plugins/agent-pm-kit/.claude-plugin/plugin.json`.
 2. In `plugins/agent-pm-kit/CHANGELOG.md`, rename `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD`; keep the Added, Fixed and Action needed subsections (`None.` when empty).
-3. Wait for CI to pass on the commit you release.
-4. Tag that commit: `git tag vX.Y.Z <commit>`.
-5. Push the tag: `git push origin vX.Y.Z`. The release workflow creates the Release from the CHANGELOG section, and creates nothing if that section is missing or plugin.json names another version.
+3. Push `main` and wait for its `ci` run to pass (`gh run watch`); a red run -> fix on `main` first, never tag it.
+4. Tag that commit and push the tag: `git tag vX.Y.Z <commit>`, `git push origin vX.Y.Z`. The release workflow reruns CI on it and publishes nothing if CI fails, the CHANGELOG section is missing or plugin.json names another version.
+5. Never run `gh release create` by hand: a hand-made Release is public before CI has passed on its commit.

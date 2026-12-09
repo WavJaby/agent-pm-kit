@@ -7,6 +7,9 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 ### Changed
 - Setup step 7: the BenchLM download question now recommends the download for non-commercial use (was default no); the CC BY-NC 4.0 licence stays in the option text (req:212).
 
+### Fixed
+- `docs_state.py show`: a worktree a running dispatch recorded through another spelling of its path (a symlinked dir such as macOS `/tmp` -> `/private/tmp`, a Windows 8.3 short name) read `removable` / `unmerged` instead of `in use`; paths are now compared resolved (req:213).
+
 ## [0.1.20] - 2026-12-09
 ### Action needed
 - The shipped `benchmarks.json` no longer carries benchmark rows, fetch dates or the cost prior: rerun `/agent-pm-kit:setup` and answer yes to the benchmark download in step 7 (or run `uv run --no-project --quiet "<plugin>/skills/delegation-orchestrator/scripts/bench_fetch.py" refresh`). Without the download `rank` runs on your own outcomes and the seeds, and `bench_refresh.py check` has no price coverage to check.

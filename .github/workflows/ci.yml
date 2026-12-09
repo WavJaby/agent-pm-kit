@@ -1,7 +1,9 @@
 name: ci
 on:
   push:
+    branches: ["**"]  # not tags: a `v*` tag push runs this through release.yml (`workflow_call`), which publishes only when it passes
   pull_request:
+  workflow_call:
 permissions:
   contents: read
 env:

@@ -659,7 +659,9 @@ def _plan_order(g: Graph, plans: set[str]) -> list[str]:
 
 
 def _canon(path: str) -> str:
-    return os.path.normcase(os.path.normpath(path))
+    """Comparable worktree path: `worktree list` prints git's resolved path, a dispatch row the path as given -- realpath, not normpath, or a symlinked
+    (macOS /var -> /private/var) or 8.3 short (Windows RUNNER~1) spelling of the same dir never matched, and its worktree never read `in use`."""
+    return os.path.normcase(os.path.realpath(path))
 
 
 def _epoch(iso: object) -> float | None:

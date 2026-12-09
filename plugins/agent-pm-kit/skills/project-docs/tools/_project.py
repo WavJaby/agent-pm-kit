@@ -467,6 +467,10 @@ class _Coprocess:
                 self.dead = f"no frame in {self.deadline:g} s" if hung else str(e) if isinstance(e, ValueError) else f"pipe failed ({e})"
                 if self.proc.poll() is None:
                     self.proc.kill()
+                try:  # a failed flush leaves the frame in stdin's buffer: closed here (raw fd closed even though the flush raises), else GC re-flushes it into the dead pipe -> `Exception ignored ... OSError` on stderr
+                    self.proc.stdin.close()
+                except OSError:
+                    pass
                 raise _CoprocDead(self.dead) from e
             finally:
                 timer.cancel()

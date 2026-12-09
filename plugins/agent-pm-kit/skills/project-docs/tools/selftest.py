@@ -1970,7 +1970,8 @@ def coprocess_leg() -> None:
         raised = None
     except pj._CoprocDead as e:
         raised = str(e)
-    check("coprocess already exited -> _CoprocDead (pipe failed or output closed)", raised is not None and (raised.startswith("pipe failed") or raised == "output closed"), repr(raised))
+    check("coprocess already exited -> _CoprocDead (pipe failed or output closed), stdin closed (no GC re-flush of the frame -> `Exception ignored ... OSError`)",
+          raised is not None and (raised.startswith("pipe failed") or raised == "output closed") and gone.proc.stdin.closed, repr(raised))
 
     unc = r"\\wsl.localhost\Distro\repo"
     real_probe, real_run = pj._probe_wsl, subprocess.run
@@ -2528,7 +2529,15 @@ def derived_landing_leg(tmp: Path) -> None:
     git_at(D_TIP, ["checkout", "-q", "main"], root)
     for b in ("wa", "wb"):
         git_at(D_MERGE, ["merge", "-q", "--no-ff", "-m", f"merge {b}", b], root)
-    wt_c, wt_e, wt_f = tmp / "dl-wt-c", tmp / "dl-wt-e", tmp / "dl-wt-f"
+    # dispatch rows record the worktrees through a directory link, `worktree list` prints the resolved path: CI's temp dirs differ the same way
+    # (macOS /var -> /private/var, Windows RUNNER~1), and a normpath compare missed every one there while a local run passed
+    real, alias = tmp / "dl-real", tmp / "dl-alias"
+    real.mkdir()
+    made = run(["cmd", "/c", "mklink", "/J", str(alias), str(real)], tmp) if os.name == "nt" else None
+    if os.name != "nt":
+        os.symlink(real, alias, target_is_directory=True)
+    check("the worktree dir link exists", alias.is_dir() and os.path.realpath(alias) != os.path.normpath(alias), "" if made is None else made.stdout + made.stderr)
+    wt_c, wt_e, wt_f = real / "dl-wt-c", real / "dl-wt-e", real / "dl-wt-f"
     git_at(D_MERGE, ["worktree", "add", "-q", str(wt_c), "wc"], root)
     git_at(D_MERGE, ["worktree", "add", "-q", "-b", "we", str(wt_e), "main"], root)  # fresh worktree of a running worker: clean, at main's HEAD
     git_at(D_MERGE, ["worktree", "add", "-q", "-b", "wf", str(wt_f), "main"], root)  # same shape, no dispatch: removable
@@ -2545,7 +2554,7 @@ def derived_landing_leg(tmp: Path) -> None:
     write_plan("manager verify the release")
     git_at(D_WRITE0, ["add", P], agent)
     git_at(D_WRITE0, ["commit", "-qm", "plan"], agent)
-    wt = lambda path: {"path": str(path)}  # noqa: E731
+    wt = lambda path: {"path": str(alias / path.relative_to(real)) if path.is_relative_to(real) else str(path)}  # noqa: E731
     ledger_rows = [
         {"t": "dispatch", "id": "dA", "role": "implementer", "nodes": [f"{P}#A1"], "task": "a", "worktrees": [wt(root / "gone-a")]},
         {"t": "dispatch", "id": "dB", "role": "implementer", "nodes": [f"{P}#A2"], "task": "b", "worktrees": [wt(root / "gone-b")]},
