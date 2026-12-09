@@ -171,10 +171,10 @@ test("session-note SubagentStart: project CLAUDE.md files of cwd and its ancesto
   assert.equal(line(sub), expect([...above, path.join(home, "proj", "CLAUDE.md"), path.join(home, "proj", ".claude", "CLAUDE.md"), path.join(sub, "CLAUDE.local.md")]));
 }));
 
-test("agents/: one worker agent per role, CLAUDE.md omitted, Skill + Agent denied, PowerShell denied for the roles that run no Windows-native work", () => {
+test("agents/: one worker agent per role, CLAUDE.md omitted, Skill + Agent + AskUserQuestion denied, PowerShell denied for the roles that run no Windows-native work", () => {
   const dir = path.join(PLUGIN, "agents");
   // Literal expectation: the five roles of rules/worker.md and hooks/sticky.mjs ROLE_LINE; PowerShell kept where a role builds or runs apps.
-  const want = { implementer: ["Skill", "Agent"], researcher: ["Skill", "Agent", "PowerShell"], designer: ["Skill", "Agent", "PowerShell"], reviewer: ["Skill", "Agent", "PowerShell"], tester: ["Skill", "Agent"] };
+  const want = { implementer: ["Skill", "Agent", "AskUserQuestion"], researcher: ["Skill", "Agent", "PowerShell", "AskUserQuestion"], designer: ["Skill", "Agent", "PowerShell", "AskUserQuestion"], reviewer: ["Skill", "Agent", "PowerShell", "AskUserQuestion"], tester: ["Skill", "Agent", "AskUserQuestion"] };
   assert.deepEqual(fs.readdirSync(dir).sort(), Object.keys(want).map((r) => `${r}.md`).sort());
   for (const [r, deny] of Object.entries(want)) {
     const t = fs.readFileSync(path.join(dir, `${r}.md`), "utf8").replace(/\r\n/g, "\n"); // a core.autocrlf checkout writes CRLF

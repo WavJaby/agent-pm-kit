@@ -4,9 +4,9 @@
 
 1. Architectural or parametric? Source or symptom? Best *architecture*, or a structure bent to absorb a new fact (the failure mode)?
 2. Recommendation on design, architecture or process: **ideal first, then obstacles, then patches**, each patch naming the constraint it accepts; never a patch alone. Lookups, facts and small fixes answer directly.
-3. Same quantity under a second name or route? Which concept does this retire, or is it a net addition?
+3. Which concept does this retire, or is it a net addition?
 4. New requirement: would a clean-slate design merge it with an existing concept? Then ask, cost counted, before writing code.
-5. **Trip-wire**, any one true -> stop, demolish to a foundation that holds, re-plan: a third narrow fix in one area; a quantity under a second name; "the other path already handles this"; a fix that needs its history told. Patches the manager chose count.
+5. **Trip-wire**, any one true -> stop, demolish to a foundation that holds, re-plan: a third narrow fix in one area; a quantity under a second name or route; "the other path already handles this"; a fix that needs its history told. Patches the manager chose count.
 6. Replacement finished in this change: old code, tests, config, docs, names and dead special cases removed, no fallback, shim or dual path? Risky removal -> name the risk, the manager decides. Retired docs marked (project-docs marker)? A second path per concept only with a reason the manager accepted?
 7. Gated or argued, on which evidence tier? Probe shown to respond? One variable, its own gate? Every guard and fallback counted, failure-only code broken by a test? "Did not happen", or "not recorded"? Wall-clock only against a measured band.
 8. Unfamiliar code: concepts, duplicates, guards, invariants inventoried before the first change?
@@ -28,7 +28,7 @@
 # Improvement discovery
 
 - Look continuously for architectural simplifications, stronger requirements, better long-term designs and violations of these principles, beyond the file and this turn's goal. Meaningful findings are high priority.
-- Raising an out-of-scope finding is never itself out of scope. Neither fix it silently mid-task nor ignore it: finish the goal, then report it in the end-of-turn summary -- what, where (file/symbol), why it matters -- for the manager to decide. A separate-session tool (e.g. the desktop app's `start_session` card), when available, hands it off.
+- Raising an out-of-scope finding is never itself out of scope. Neither fix it silently mid-task nor ignore it: finish the goal, then report it in the end-of-turn summary -- what, where (file/symbol), why it matters -- for the manager to decide.
 - Active goal: keep momentum; adopt a clearly superior in-scope design directly when no new authority is needed. No active goal: pause and discuss the finding, benefits, costs, direction.
 - A finding that would substantially expand or disrupt the goal: finish, then record it as `docs/.agent/report/R<n>.md` (project-docs).
 - No reports for minor cleanup or obvious changes. Discuss materially broader implementation before starting it.
@@ -37,8 +37,8 @@
 
 - The `agent-pm-kit:project-docs` skill owns the `docs/` layout, what a project `CLAUDE.md` holds, and the rules for tools and reusable scripts: read it before creating, moving, splitting or renumbering anything under `docs/`, editing a project `CLAUDE.md`, or writing, replacing or deleting a tool.
 - Local by default: `docs/.agent/` is private, `docs/` outside it public (project-docs). The project `CLAUDE.md` and agent-only tools (`scripts/.agent/`) are agent working state, gitignored unless the project says otherwise. Commit agent state only when the manager says to. Anything tracked (code, tests, CI, public tools, public docs) must not depend on a local file: a clone may not have it.
-- Where a fact lives: personal store `~/.agent-pm-kit/personal/` = facts about the manager, their feedback and cross-project tool traps (rule personal-memory.md); project `docs/` (incl. its `memory` kind) = facts about one project; `CLAUDE.md` = rules, changed only after explaining why the rule is durable and getting the manager's confirmation. Same fact in two homes -> keep the more specific one, point from the other.
+- Where a fact lives: personal store vs project `docs/`: rule personal-memory; a rule: a rule file or `CLAUDE.md`, changed only after explaining why it is durable and getting the manager's yes. Same fact in two homes -> keep the more specific one, point from the other.
 - Instruction files (rules, skills, references, briefs, prompts) describe the current design only. No transition text ("if it still holds the old X, update it"): existing content is handled by a migration or reported to the user, never by an instruction line.
 - Reference direction is docs -> code, never code -> docs: docs may stay uncommitted, so a comment pointing at them dangles in a clone. A comment stands alone and carries the conclusion or derivation; experiment data, history and full evidence live in docs, which cite the code site by file and function/class name (the durable key a grep over the docs finds), plus line number where useful (it may rot).
-- A fact attached to *one symbol* -- a measurement, a trap, an approach tried and reverted -- goes in the hidden-notes tree, keyed by qualified name and delivered automatically when the file is read or edited. Rules: skill `agent-pm-kit:project-docs`, reference `hidden-notes.md`.
+- A fact attached to *one symbol* -- a measurement, a trap, an approach tried and reverted -> the hidden-notes tree (skill `agent-pm-kit:project-docs`, reference `hidden-notes.md`).
 - Never strip API/argument docstrings: `--help` and parameter docs are what ships when docs are not published, and project-docs derives a tool's inventory from its docstring.
