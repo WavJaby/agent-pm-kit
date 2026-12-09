@@ -398,7 +398,7 @@ def move(root: Path, pairs: list[tuple[str, str]], *, write: bool, allow_basenam
     return total
 
 
-def _held_hint(ex: BaseException) -> str:
+def held_hint(ex: BaseException) -> str:
     """Windows sharing violation / access denied on a rename: almost always a process whose cwd or open file is inside the source."""
     code = getattr(ex, "winerror", None)
     if code == 32:
@@ -462,7 +462,7 @@ def _write_all(DOCS: Path, pairs, edits, ledger, areas) -> None:
         if not isinstance(ex, Exception):  # Ctrl-C / exit: restored, then propagated as is
             raise
         state = "nothing changed" if not stuck else "restore incomplete, fix by hand: " + "; ".join(stuck)
-        raise SystemExit(f"{step} failed: {ex}{_held_hint(ex)}; {state}") from ex
+        raise SystemExit(f"{step} failed: {ex}{held_hint(ex)}; {state}") from ex
 
 
 if __name__ == "__main__":
