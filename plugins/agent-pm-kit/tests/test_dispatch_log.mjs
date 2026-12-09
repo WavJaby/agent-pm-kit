@@ -27,9 +27,19 @@ function project(h, { corpus = true } = {}) {
   if (corpus) {
     fs.mkdirSync(path.join(proj, "docs", ".agent"), { recursive: true });
     fs.writeFileSync(path.join(proj, "docs", ".agent", ".project-docs"), ""); // the state-store marker (stateOn)
+    const plan = path.join(proj, "docs", ".agent", "plan", "x.md");
+    fs.mkdirSync(path.dirname(plan), { recursive: true });
+    fs.writeFileSync(plan, "---\nkind: plan\n---\n# X\n\n" + ["G3c", "D5", "Q8", "S1", "S2", "V8b", "L11", "A1"].map((id) => `## ${id} Item\n`).join("\n"));
+    const scenario = path.join(proj, "docs", ".agent", "plan", "plugin", "scenario-review.md");
+    fs.mkdirSync(path.dirname(scenario), { recursive: true });
+    fs.writeFileSync(scenario, "---\nkind: plan\n---\n# Scenario review\n\n## P4 Item\n");
   }
   const file = path.join(proj, "docs", ".agent", ".ledger.jsonl");
   return { proj, file, ledger: () => (fs.existsSync(file) ? rows(file) : []), errors: () => (fs.existsSync(path.join(h.state, "hook-errors.log")) ? rows(path.join(h.state, "hook-errors.log")) : []) };
+}
+function fakeGraphRunner(h, p) {
+  fs.writeFileSync(path.join(p.proj, "run"), `const node = process.argv.at(-1);\nif (node.includes("missing")) { console.error("no node " + node); process.exit(1); }\nconsole.log("node " + node + " section L1-2");\n`);
+  h.write(".agent-pm-kit/tools.json", { uv: process.execPath });
 }
 const postTool = (h, p, input) => h.run(hook("dispatch-log.mjs"), ["post-tool"], { input: { ...input, cwd: p.proj } });
 const stop = (h, p, transcript, extra = {}) => h.run(hook("dispatch-log.mjs"), ["stop"], { input: { session_id: "s1", transcript_path: transcript, cwd: p.proj, hook_event_name: "Stop", stop_hook_active: false, ...extra } });
@@ -56,12 +66,47 @@ function delegatePayload(taskOverride) {
 
 test("dispatch-log post-tool: background Agent -> one dispatch row with task, role, nodes, id, model, isolation", () => withHome((h) => {
   const p = project(h);
+  fakeGraphRunner(h, p);
   const base = payload("payload-post-tool-agent-background-1.json");
-  const brief = "Role: reviewer\nTask: graph-state\nNodes: G3c D5 Q8\n\nbody";
+  const brief = "Role: reviewer\nTask: graph-state\nNodes: plan/x.md#G3c plan/x.md#D5 plan/x.md#Q8\n\nbody";
   const r = postTool(h, p, { ...base, tool_input: { ...base.tool_input, prompt: brief, isolation: "worktree" } });
   assert.equal(r.rc, 0);
   assert.equal(r.out, "");
-  assert.deepEqual(p.ledger().map(noTs), [{ t: "dispatch", session: "<uuid:3ae3de31>", tool: "Agent", id: "ab2e6441633e15b58", task: "graph-state", role: "reviewer", nodes: ["G3c", "D5", "Q8"], model: "claude-haiku-5-5", isolation: "worktree" }]);
+  assert.deepEqual(p.ledger().map(noTs), [{ t: "dispatch", session: "<uuid:3ae3de31>", tool: "Agent", id: "ab2e6441633e15b58", task: "graph-state", role: "reviewer", nodes: ["plan/x.md#G3c", "plan/x.md#D5", "plan/x.md#Q8"], model: "claude-haiku-5-5", isolation: "worktree" }]);
+}));
+
+test("dispatch-log post-tool warns on a Task value with spaces but keeps the dispatch row", () => withHome((h) => {
+  const p = project(h);
+  const base = payload("payload-post-tool-agent-background-1.json");
+  const brief = "Role: implementer\nTask: task with spaces\n\nbody";
+  const r = postTool(h, p, { ...base, tool_input: { ...base.tool_input, prompt: brief } });
+  assert.equal(r.rc, 0, r.err);
+  assert.equal(p.ledger()[0].task, null);
+  assert.match(JSON.parse(r.out).hookSpecificOutput.additionalContext, /Task: must be one token/);
+  assert.equal(p.errors().length, 0);
+}));
+
+test("dispatch-log post-tool warns when the first Nodes item is not an id'd section or request and still records it", () => withHome((h) => {
+  const p = project(h);
+  fakeGraphRunner(h, p);
+  const base = payload("payload-post-tool-agent-background-1.json");
+  const brief = "Role: implementer\nTask: graph-check\nNodes: plan/missing.md#S9\n\nbody";
+  const r = postTool(h, p, { ...base, tool_input: { ...base.tool_input, prompt: brief } });
+  assert.equal(r.rc, 0, r.err);
+  assert.deepEqual(p.ledger()[0].nodes, ["plan/missing.md#S9"]);
+  assert.match(JSON.parse(r.out).hookSpecificOutput.additionalContext, /does not resolve to an id'd section or request/);
+  assert.equal(p.errors().length, 0);
+}));
+
+test("dispatch-log post-tool warns when Nodes is empty and still records the dispatch", () => withHome((h) => {
+  const p = project(h);
+  const base = payload("payload-post-tool-agent-background-1.json");
+  const brief = "Role: implementer\nTask: no-nodes-item\nNodes:\n\nbody";
+  const r = postTool(h, p, { ...base, tool_input: { ...base.tool_input, prompt: brief } });
+  assert.equal(r.rc, 0, r.err);
+  assert.deepEqual(p.ledger()[0].nodes, []);
+  assert.match(JSON.parse(r.out).hookSpecificOutput.additionalContext, /Nodes: has no first item/);
+  assert.equal(p.errors().length, 0);
 }));
 
 test("dispatch-log post-tool: `migration: incremental` in .project-docs -> the row as always plus one PM reminder naming the brief's nodes; no flag -> no output", () => withHome((h) => {
@@ -558,7 +603,7 @@ test("completions: a native notification and a T3 relay absorbed mid-turn (queue
 // Ledger lock (lib/lockfile.mjs, the protocol of _paths.locked): the hook waits <= 2 s for docs/.agent/.ledger.lock, then appends anyway.
 const dispatchInput = (h, p) => {
   const base = payload("payload-post-tool-agent-background-1.json");
-  return { ...base, tool_input: { ...base.tool_input, prompt: "Role: reviewer\nTask: locked\nNodes: A1\n\nbody" }, cwd: p.proj };
+  return { ...base, tool_input: { ...base.tool_input, prompt: "Role: reviewer\nTask: locked\nNodes: plan/x.md#A1\n\nbody" }, cwd: p.proj };
 };
 const lockOf = (p) => path.join(p.proj, "docs", ".agent", ".ledger.lock");
 const timed = (f) => { const t = Date.now(); const r = f(); return { ...r, ms: Date.now() - t }; };

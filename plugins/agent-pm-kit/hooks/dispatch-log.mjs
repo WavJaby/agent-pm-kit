@@ -39,6 +39,7 @@ const ROUTE_TIMEOUT_MS = 60_000; // uv's cold start plus one Python import; a hu
 const ROLES =["implementer", "researcher", "designer", "reviewer", "tester"]; // the five worker roles (rules section Worker)
 const ROLE_LINE = new RegExp(`^Role: (${ROLES.join("|")})[ \\t\\r]*$`, "m");
 export const TASK_LINE = /^Task: (?!<)(\S+)[ \t\r]*$/m; // = quota_lib.TASK_LINE_RE (whole line, one token; prose -> no task); tests/test_parity.py holds them equal
+const TASK_TEXT_LINE = /^Task:[ \t]*(.*?)[ \t\r]*$/m; // loose reader only: warn when a Task value has spaces; TASK_LINE remains the route key grammar
 export const NODES_LINE = /^Nodes:[ \t]*(.*)$/m; // = _project.NODES_LINE; tests/test_parity.py holds them equal
 const NODES_SEP = /[\s,]+/; // = _project.NODES_SEP: spaces and/or commas; a comma is never part of an id
 const CONSULT_TOOLS = new Set(["mcp__t3-code__t3_pending_request", "mcp__t3-code__t3_thread_send"]); // a PM answer to a worker's question (answerOf)
@@ -261,6 +262,28 @@ export function stopRows(p, ledgerRows, ts = new Date().toISOString()) {
 
 const DRIFT = fileURLToPath(new URL("../skills/project-docs/tools/docs_drift.py", import.meta.url));
 const LEGACY_TIMEOUT_MS = 7_000; // inside the hook's 10 s budget (hooks.json) with room for node start + the ledger append; past it the reminder says the legacy nodes could not be read (hook error logged)
+const GRAPH = fileURLToPath(new URL("../skills/project-docs/tools/docs_graph.py", import.meta.url));
+const GRAPH_TIMEOUT_MS = 7_000; // run beside the migration reminder; bounded to the same PostToolUse hook budget
+
+/** PM warning for an invalid Task token or first Nodes id; never prevents the dispatch row. */
+export async function briefWarnings(root, text) {
+  const out = [];
+  const value = TASK_TEXT_LINE.exec(text)?.[1]?.trim();
+  if (value && /\s/.test(value)) out.push("Task: must be one token; this dispatch row will have task null and routing cannot match it.");
+  const nodes = NODES_LINE.exec(text)?.[1];
+  const first = nodes?.split(NODES_SEP).filter(Boolean)[0];
+  if (nodes !== undefined && !first) out.push("Nodes: has no first item; this dispatch row will have no item to validate.");
+  if (!first || !root) return out.join("\n");
+  const r = await runToolBounded(GRAPH, ["around", first], { cwd: root, timeoutMs: GRAPH_TIMEOUT_MS });
+  if (r.timedOut || r.status !== 0) {
+    const why = r.timedOut ? `timed out after ${GRAPH_TIMEOUT_MS} ms` : `${(r.stdout ?? "").trim()} ${(r.stderr ?? "").trim()}`.trim() || `rc ${r.status}`;
+    out.push(/\bno node\b/.test(why) ? `First Nodes item \`${first}\` does not resolve to an id'd section or request; check \`docs_graph.py around ${first}\`.`
+      : `First Nodes item \`${first}\` could not be checked: ${why}.`);
+  } else if (!/^node \S+ (?:section|request)(?:\s|$)/.test((r.stdout ?? "").trimStart())) {
+    out.push(`First Nodes item \`${first}\` does not resolve to an id'd section or request; check \`docs_graph.py around ${first}\`.`);
+  }
+  return out.join("\n");
+}
 
 /** `docs_drift.py --legacy` stdout -> {node: reason}, one `<node> <reason>` line per legacy node. Python writes CRLF on Windows: lines are trimmed and blank ones
  *  dropped, so no legacy node is {}, never a "" key. */
@@ -349,7 +372,9 @@ async function ledgerWrite(mode, p, notes) {
     const task = ledger.find((x) => x.t === "dispatch" && x.id === rows[0].id)?.task;
     if (task) notes.push(routingSink(() => routingConsult(task, p.cwd ?? process.cwd(), consultBy(rows[0].answers))));
   } else if (mode === "post-tool" && !cancel && !answer) {
-    notes.push(await migrationReminder(root, rows));
+    const text = String(p.tool_name === "Agent" ? p.tool_input?.prompt ?? "" : p.tool_input?.task ?? "");
+    const [migration, warning] = await Promise.all([migrationReminder(root, rows), briefWarnings(root, text)]);
+    notes.push(migration, warning);
   }
 }
 
