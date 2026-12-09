@@ -4,8 +4,13 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 
 ## [Unreleased]
 
+## [0.1.21] - 2026-12-09
+
 ### Action needed
 - Projects that already ran `0.1.18_docs_private` and `0.1.19_data_dotfile`: `git -C docs/.agent status --porcelain` may list `D data/ledger.jsonl` (and `data/.ledger.lock`): commit that deletion (`git -C docs/.agent commit -am "docs: retire data/ ledger"`). Absolute paths to the old layout (`<root>\docs\plan\...`) in the project `CLAUDE.md` and the corpus stay stale: search for `docs\plan`, `docs/plan` and the other moved entries behind your project root and respell them by hand.
+
+### Added
+- None.
 
 ### Changed
 - Setup step 7: the BenchLM download question now recommends the download for non-commercial use (was default no); the CC BY-NC 4.0 licence stays in the option text (req:212).
