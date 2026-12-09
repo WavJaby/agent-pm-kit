@@ -3,6 +3,8 @@
 Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a Changelog. `Action needed` lists what a user must do after updating; the session-start notice relays those items to the PM.
 
 ## [Unreleased]
+
+## [0.1.20] - 2026-12-09
 ### Action needed
 - The shipped `benchmarks.json` no longer carries benchmark rows, fetch dates or the cost prior: rerun `/agent-pm-kit:setup` and answer yes to the benchmark download in step 7 (or run `uv run --no-project --quiet "<plugin>/skills/delegation-orchestrator/scripts/bench_fetch.py" refresh`). Without the download `rank` runs on your own outcomes and the seeds, and `bench_refresh.py check` has no price coverage to check.
 - Antigravity users: rerun `/agent-pm-kit:setup` and answer yes to the model list in step 7 (or run `uv run --no-project --quiet "<plugin>/skills/delegation-orchestrator/scripts/route.py" offer --refresh`). Without it `rank` does not filter Gemini models to the newest version.
