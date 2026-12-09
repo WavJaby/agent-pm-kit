@@ -433,17 +433,15 @@ def scored(src, own_n):
     return own_n > 0 or src not in ("none", "unscored")
 
 
-def choose(mean_scores, S, p80, chain_keys, incumbent, own_n, eligible, tie_prob=TIE_PROB, tie_price=None):
+def choose(mean_scores, S, p80, chain_keys, incumbent, own_n, eligible, tie_prob=TIE_PROB):
     """Incumbent hysteresis + fewest-n exploration over eligible chains only (scored, escalation backed: rank()). mean_scores, S (chains x draws), p80 [(lo, hi)] of P, keys in rank order.
-    Leader = top eligible; tie set = leader + every eligible j with P(S_lead > S_j) < tie_prob, except an exactly equal S_j at a different price (tie_price: cost off, the cheaper price
-    decides, not a tie). -> (index, tie): the incumbent when in the tie set, else the fewest own
+    Leader = top eligible; tie set = leader + every eligible j with P(S_lead > S_j) < tie_prob. -> (index, tie): the incumbent when in the tie set, else the fewest own
     outcomes among tied chains whose P interval overlaps the leader's (rank order breaks equal n). No eligible chain -> (None, False)."""
     pool = [j for j in range(len(mean_scores)) if eligible[j]]
     if not pool:
         return None, False
     top = max(pool, key=lambda j: mean_scores[j])
-    priced_out = set() if tie_price is None else {j for j in pool if tie_price[j] != tie_price[top] and np.array_equal(S[top], S[j])}
-    tied = [j for j in pool if j == top or (j not in priced_out and float(np.mean(S[top] > S[j])) < tie_prob)]
+    tied = [j for j in pool if j == top or float(np.mean(S[top] > S[j])) < tie_prob]
     if len(tied) == 1:
         return top, False
     if incumbent is not None and incumbent in [chain_keys[j] for j in tied]:
@@ -460,7 +458,7 @@ def rank(kind, cands, obs, bench, prices=None, sigma_u=SIGMA_TASK, providers=Non
     eligible = scored and (single or k >= ESC_MIN). best = the top eligible chain over every candidate, gated ones included, each budget at its price (none: 1); entry = its chain.
     data_only = the top scored available chain when it is not eligible and outscores the pick (shown, never picked).
     Cost: own $ per (family, kind) from the done tasks (own_usd; fits tasks carry no effort), C_REF per plan (cost_refs: own done tasks, else the benchmark prior); neither -> cost terms off (lambda 0).
-    Order: best mean first; equal means (same P, cost off) by the first link's budget price, so a new user's accounts keep burn > sprint > normal > savings."""
+    Order: best mean first (ties: stable input order; price enters only through the cost term)."""
     prices = prices or {}
     plans = plans or {}  # {budget: plan key}; a budget without one (no reading, no fit) is unfitted
     fits = fits or {"plans": {}, "tasks": {}}
@@ -507,7 +505,7 @@ def rank(kind, cands, obs, bench, prices=None, sigma_u=SIGMA_TASK, providers=Non
                         "n0": [m.pri[(cell_of(c), kind)][1] for c in chain], "src": [m.pri[(cell_of(c), kind)][2] for c in chain], "esc": k})
             e = out[-1]
             e["eligible"] = e["scored"] and (k is None or k >= ESC_MIN)
-    full = sorted(out, key=lambda e: (-e["mean"], prices.get(e["chain"][0]["budget"], 1.0)))  # no C_REF: cost off, equal means -> cheaper scarcity first
+    full = sorted(out, key=lambda e: -e["mean"])
     best = next((e for e in full if e["eligible"]), None)  # unscored or escalation-unbacked chains are never best (choose())
     best_gate = None if best is None else next((gated[k] for k in best["key"] if gated[k]), None)
     avail = [e for e in full if not any(gated[k] for k in e["key"])]  # a chain's score does not depend on the pool: filter, never re-score
@@ -517,8 +515,7 @@ def rank(kind, cands, obs, bench, prices=None, sigma_u=SIGMA_TASK, providers=Non
         means = np.array([e["mean"] for e in avail])
         S = np.array([e["S"] for e in avail])
         p80 = [tuple(map(float, q)) for q in np.quantile(np.array([e["P"] for e in avail]), (0.1, 0.9), axis=1).T]
-        res["pick"], res["tie"] = choose(means, S, p80, [e["key"] for e in avail], incumbent, [e["own_n"] for e in avail], [e["eligible"] for e in avail], tie_prob,
-                                         [prices.get(e["chain"][0]["budget"], 1.0) for e in avail])
+        res["pick"], res["tie"] = choose(means, S, p80, [e["key"] for e in avail], incumbent, [e["own_n"] for e in avail], [e["eligible"] for e in avail], tie_prob)
         top = next((e for e in avail if e["scored"]), None)
         if top is not None and not top["eligible"] and (res["pick"] is None or top["mean"] > avail[res["pick"]]["mean"]):
             res["data_only"] = top

@@ -538,6 +538,15 @@ class Cli(unittest.TestCase):
                 for g in ("Claude and GPT models", "Gemini Models"):
                     for w, rs in (("weekly", now + 3 * 86400), ("5h", now + 3600)):
                         f.write(json.dumps({"t": now, "platform": "antigravity", "group": g, "window": w, "used_pct": 10.0, "reset_t": rs}) + "\n")
+            # cost fixture: download task_cost (per-task $) + fits.json plan weights -> C_REF = benchmark prior (no fits-row done task); unweighted budgets score at the pooled C_REF
+            srcs = [dict(s, fetched="2026-12-02", source_date="2026-11-22") for s in bl.read_doc(bl.SHIPPED)["sources"]]
+            task_cost = [{"model": m, "effort": e, "harness": h, "source": "arena-agent-steering", "usd": usd, "per": "task"}
+                         for m, e, h, usd in (("gpt-6.2-sol", "xhigh", "codex", 1.0), ("claude-opus-5-5", "high", "claude-code", 2.0), ("gemini-4-neon", "xhigh", "antigravity", 4.0))]
+            os.makedirs(os.path.dirname(bl.local_path(d)), exist_ok=True)
+            with open(bl.local_path(d), "w", encoding="utf-8") as f:
+                json.dump({"v": 1, "sources": srcs, "rows": [], "task_cost": task_cost}, f)
+            with open(os.path.join(d, "routing", "fits.json"), "w", encoding="utf-8") as f:
+                json.dump({"written": now, "plans": {"pro": {"opus": {"w5": 2.0}, "gpt-6.2-sol": {"w5": 2.0}}}, "tasks": []}, f)
             for i, (prov, model, opts, want) in enumerate(calls):
                 rl.append([rl.hook_row({"t": 100 + i, "brief": f"Task: e2e-{i}\nKind: mechanical\n", "kind": "mechanical", "session": None, "model": model,
                                         "provider": prov, "options": opts}, d)], d)
@@ -948,6 +957,10 @@ class AccountOrder(unittest.TestCase):
     STATUS = {"burn": ("Sprint", "burn", 0.9, -2.0), "sprint": ("Sprint", "pace", 0.5, -12.0), "normal": ("Normal", "pace", 0.9, 1.0),
               "savings": ("Savings", "pace", 0.2, 15.0), "hold": ("Hold5h", "pace", 0.9, 0.0), "stop": ("Stop", "pace", 0.9, 0.0)}
 
+    # cost fixture: no done task -> C_REF = benchmark prior (opus $3.0 x w5 2.0 = 6.0 %5h, pooled); budgets carry no plan -> unfitted, scored at C_REF, so price drives the cost term
+    BENCH = dict(NO_BENCH, task_cost={("opus", "high"): (3.0, "task")})
+    FITS = {"plans": {"pro": {"opus": {"w5": 2.0}}}, "tasks": {}}
+
     def rank(self, budgets):
         prices, blocked = {}, {}
         for b in budgets:
@@ -955,7 +968,7 @@ class AccountOrder(unittest.TestCase):
             pr, gate = qs.price({"mode": mode, "ratio": ratio, "ratio5": None, "ahead": ahead}, pol, Price.CFG)
             (blocked.__setitem__(b, gate) if gate else prices.__setitem__(b, pr))
         cs = [rl.candidate({"model": "opus", "effort": "high", "harness": "claude-code", "budget": b}) for b in budgets]
-        r = rm.rank("bounded", cs, [obs("o", "bounded", self.CELL, 1)], NO_BENCH, prices=prices, blocked=blocked, draws=200)  # one outcome: scored
+        r = rm.rank("bounded", cs, [obs("o", "bounded", self.CELL, 1)], self.BENCH, prices=prices, blocked=blocked, fits=self.FITS, draws=200)  # one outcome: scored
         return [e["chain"][0]["budget"] for e in r["chains"]], r
 
     def test_modes_order_accounts(self):
@@ -964,12 +977,6 @@ class AccountOrder(unittest.TestCase):
         self.assertEqual(order, ["burn", "sprint", "normal", "savings"])
         self.assertEqual((r["chains"][r["pick"]]["chain"][0]["budget"], r["tie"]), ("burn", False))
         self.assertEqual(set(r["gated"].values()), {"@stop Stop", "@hold Hold5h"})
-
-    def test_no_reference_equal_p_cheaper_price_first(self):
-        # no done task -> no C_REF: cost off, both budgets share the cell's P -> equal means; the cheaper scarcity price leads whatever the input order
-        cs = [rl.candidate({"model": "opus", "effort": "high", "harness": "claude-code", "budget": b}) for b in ("dear", "cheap")]
-        r = rm.rank("bounded", cs, [obs("o", "bounded", self.CELL, 1)], NO_BENCH, prices={"dear": 0.9, "cheap": 0.2}, draws=200)
-        self.assertEqual([e["chain"][0]["budget"] for e in r["chains"]], ["cheap", "dear"])
 
     def test_equal_price_furthest_behind_first(self):
         # two Sprint accounts at the band top 0.7 (Sprint by ahead, no rate): budget_order puts ahead -25 before -12; equal scores keep that order (choose)
