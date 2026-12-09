@@ -4041,11 +4041,13 @@ def symbol_intake_leg(tmp: Path) -> None:
           at == 2 and out[at + 1:at + 6] == ["  L1-1 def helper(x): -- Double x: a helper.", "  L11-11 class Box: -- Holds a value.", "  L14-14 def run(self, a): -- Box run.",
                                               "  L22-22 class Other:", "  L23-23 def run(self, a):"], p.stdout + p.stderr)
     p = tool("docs_graph.py", "around", "pkg/intake.py#Box", cwd=root)
-    # Literal rule: Box's own `run` / `size` are out, but the name `run` in Box's text still matches Other.run (flagged in the report, not fixed here).
+    # Box's `run` / `size` are its own defs: their names drop from its identifiers, so Other.run is not a callee of Box.
     out = p.stdout.splitlines()
-    check("intake: a class's own members are not its callees (Other.run matches the name `run` in its text); its span is one read",
-          out[:2] == ["node pkg/intake.py#Box code L11-19", "read: Read pkg/intake.py offset=11 limit=9"] and out[2:4] == ["calls (same file):", "  L23-23 def run(self, a):"]
-          and out[4] == "up pkg/intake.py", p.stdout + p.stderr)
+    check("intake: a class's own members, and the names they define, are not its callees; its span is one read",
+          out == ["node pkg/intake.py#Box code L11-19", "read: Read pkg/intake.py offset=11 limit=9", "up pkg/intake.py"], p.stdout + p.stderr)
+    (root / "pkg" / "attr.py").write_text("LIMIT = 3\ndef use():\n    return LIMIT\n", encoding="utf-8")  # LIMIT: attribute, not a callee
+    p = tool("docs_graph.py", "around", "pkg/attr.py#use", cwd=root)
+    check("intake: an attribute (a constant) named in a span is not a callee", p.stdout.splitlines() == ["node pkg/attr.py#use code L2-3", "read: Read pkg/attr.py offset=2 limit=2", "up pkg/attr.py"], p.stdout + p.stderr)
 
     p = tool("docs_graph.py", "around", "pkg/big.py#Big", cwd=root)
     out = p.stdout.splitlines()
@@ -4058,8 +4060,10 @@ def symbol_intake_leg(tmp: Path) -> None:
                                         "read: Read pkg/long.py offset=151 limit=150", "read: Read pkg/long.py offset=301 limit=20"], p.stdout + p.stderr)
     p = tool("docs_graph.py", "around", "pkg/many.py#gather", cwd=root)
     out = p.stdout.splitlines()
-    check("intake: 150 callees + read + calls line exceed the cap -> the callee block is `L.. name` only",
-          out[2] == "calls (same file):" and out[3] == "  L1-2 f0" and out[152] == "  L299-300 f149" and out[153].startswith("up "), p.stdout + p.stderr)
+    # Room for callees = N - read line - calls line = 148; one of them is the `+k more` line, so 147 print in full.
+    check("intake: callees past the cap: the first that fit in full, then `+k more callees:` with the rest's names on one line",
+          out[2] == "calls (same file):" and out[3] == "  L1-1 def f0():" and out[149] == "  L293-293 def f146():"
+          and out[150] == "+3 more callees: f147, f148, f149" and out[151].startswith("up "), p.stdout + p.stderr)
 
     p = tool("docs_graph.py", "around", "pkg/intake.py#helpe", cwd=root)
     outline = ["outline pkg/intake.py:", "L1-3 helper", "L6-8 main", "L11-19 Box", "L14-16 Box.run", "L18-19 Box.size", "L22-24 Other", "L23-24 Other.run"]
@@ -4069,6 +4073,9 @@ def symbol_intake_leg(tmp: Path) -> None:
     p = tool("docs_graph.py", "around", f"{PRIVATE}/plan/topic/b.md#S1", cwd=root)
     check("intake: a doc section's read line, same rule (the doc is read from docs/); the section runs to the line before S2",
           p.stdout.splitlines()[:2] == ["node plan/topic/b.md#S1 section L8-11", f"read: Read docs/{PRIVATE}/plan/topic/b.md offset=8 limit=4"], p.stdout + p.stderr)
+    p = tool("docs_graph.py", "around", f"{PRIVATE}/plan/topic/b.md#S2", cwd=root)
+    check("intake: a section running to EOF ends on the file's last line (no phantom line): its read limit stops there",
+          p.stdout.splitlines()[:2] == ["node plan/topic/b.md#S2 section L12-14", f"read: Read docs/{PRIVATE}/plan/topic/b.md offset=12 limit=3"], p.stdout + p.stderr)
 
 
 LEGS = ("time_bounds", "code_root","plain_worktree", "worktree_gate", "grammar", "index_rename", "same_stem", "citation_keys", "note_store", "docs_move", "docs_archive", "docs_drift_external", "docs_index_code_root", "docs_drift_links", "docs_drift_archive", "docs_layout",

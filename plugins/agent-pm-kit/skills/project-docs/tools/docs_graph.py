@@ -259,7 +259,7 @@ def build(states: bool = True, code_flag: str | None = None, symbols: Symbols | 
 
     for doc, text in sorted(texts.items()):
         fields = frontmatter(text)
-        lines = text.replace("\r\n", "\n").split("\n")
+        lines = text.replace("\r\n", "\n").removesuffix("\n").split("\n")  # no phantom line after the final newline: a section at EOF ends on the last line
         title = next((ln[2:].strip() for ln in lines[:30] if ln.startswith("# ")), None)
         g.node(doc, "doc", title=title, kind=doc_kind(doc, text, scalar(fields, "kind")), status=scalar(fields, "status"), one_line=scalar(fields, "one_line"),
                bytes=sizes[doc], lines=len(text.splitlines()))
@@ -402,7 +402,7 @@ def build(states: bool = True, code_flag: str | None = None, symbols: Symbols | 
     # Data files: a `data:` marker or a link to .csv/.jsonl -> `cites` edge from the innermost id'd section (else the doc); state = STALE when the
     # data changed after the doc (docs_data.changed_after), GONE when missing, OK otherwise.
     for doc, text in sorted(texts.items()):
-        lines = text.replace("\r\n", "\n").split("\n")
+        lines = text.replace("\r\n", "\n").removesuffix("\n").split("\n")  # no phantom line after the final newline: a section at EOF ends on the last line
         sections = None
         for no, rel in data_refs(doc, text):
             sections = sections if sections is not None else _sections(lines)
@@ -688,10 +688,13 @@ def _doc_first(sym: Symbol) -> str:
 
 
 def _callees(src: list[str], table: dict[str, Symbol], key: str) -> list[str]:
-    """Same-file keys named in `key`'s span, one level: its identifiers matched on each key's last segment. `key` and its members are out; an ambiguous name lists every match."""
+    """Same-file keys named in `key`'s span, one level: its identifiers matched on each key's last segment. `key`, its members and attributes are out
+    (a field is not a callee); an identifier naming one of its members is its own def, not a mention, so it is dropped first. An ambiguous name lists every match."""
     sym = table[key]
     names = set(re.findall(r"\b[A-Za-z_]\w*\b", "\n".join(src[sym.lineno - 1:sym.endlineno])))
-    hits = [k for k in table if k != key and not k.startswith(key + ".") and k.rpartition(".")[2] in names]
+    own = {k for k in table if k.startswith(key + ".")}
+    names -= {k.rpartition(".")[2] for k in own}
+    hits = [k for k in table if k != key and k not in own and table[k].kind != "attribute" and k.rpartition(".")[2] in names]
     return sorted(hits, key=lambda k: table[k].lineno)
 
 
@@ -714,17 +717,18 @@ def symbol_intake(g: Graph, nid: str, symbols: Symbols) -> list[str]:
     callees = _callees(src, table, key)
     if not callees:
         return lines
-    # Node line + read lines + `calls` line + callees within the cap: full headers, else `L.. name` only.
-    full = 1 + len(lines) + 1 + len(callees) <= SYMBOL_READ_MAX
+    # The intake block (read lines + `calls` line + callees; the node line is not counted) stays within SYMBOL_READ_MAX lines.
+    # Over it: the first callees that fit, then one `+k more callees:` line with the rest's names.
+    room = SYMBOL_READ_MAX - len(lines) - 1
+    shown = callees if len(callees) <= room else callees[:max(room - 1, 0)]
     block = ["calls (same file):"]
-    for k in callees:
+    for k in shown:
         s = table[k]
-        if full:
-            last, header = _header(src, s)
-            doc = _doc_first(s)
-            block.append(f"  L{s.lineno}-{last} {header}" + (f" -- {doc}" if doc else ""))
-        else:
-            block.append(f"  L{s.lineno}-{s.endlineno} {k}")
+        last, header = _header(src, s)
+        doc = _doc_first(s)
+        block.append(f"  L{s.lineno}-{last} {header}" + (f" -- {doc}" if doc else ""))
+    if len(shown) < len(callees):
+        block.append(f"+{len(callees) - len(shown)} more callees: " + ", ".join(callees[len(shown):]))
     return [*lines, *block]
 
 
