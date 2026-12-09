@@ -4,6 +4,9 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 
 ## [Unreleased]
 
+### Fixed
+- `docs_move.py --write` (so also migration `0.1.18_docs_private`) is all or nothing: each pair is one rename, never shutil.move's copy+delete fallback, which on a Windows sharing violation (a shell whose cwd was inside `docs/papers`) left a half-deleted source beside a full copy; a failure on any pair now moves the earlier pairs back, restores the rewritten references and exits naming the path, with a hint for a process holding it. `0.1.18_docs_private` also restores everything when its repo init fails, removing a `docs/.agent` repo it created (req:216).
+
 ## [0.1.21] - 2026-12-09
 
 ### Action needed

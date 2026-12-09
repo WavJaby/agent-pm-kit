@@ -8,8 +8,10 @@ never triggers. Both: every public entry moves into docs/.agent/; one that alrea
 Order is the safety: (1) refuse before anything changes, (2) drop the pre-0.1.18 Stop baselines (`.drift-state`, `.codex-drift-state`: paths and
 line keys of the old layout, so every finding would re-fire; the first Stop re-seeds them), (3) move every entry through one docs_move.move (links
 rewritten), (4) only then rewrite the .gitignore line -- the other way round a `git add -A` between the two steps would stage the whole corpus --
-keeping the file's line endings, (5) verify nothing under docs/ is visible to git, else restore the line, the files and the baselines and raise,
-(6) git init docs/.agent (local core.autocrlf=false; or commit, when it already is a repo) + its .gitignore, no remote.
+keeping the file's line endings, (5) verify nothing under docs/ is visible to git, (6) git init docs/.agent (local core.autocrlf=false; or commit,
+when it already is a repo) + its .gitignore, no remote. A failure at any step restores the pre-apply state and raises: the move itself is all or nothing
+(docs_move.move; a Windows rename refused because a shell or editor holds a path inside is named as such), then the .gitignore, the baselines, the
+empty dirs, and a repo (6) created (removed) or staged into (unstaged).
 An empty public directory (no file at any depth) counts as absent: it neither makes the layout hybrid nor refuses a merge; apply removes it.
 A host folder that is not a git repo (docs on the host, code elsewhere): steps (4) and (5) do not apply and are skipped; the rest runs.
 The project's own documentation system (an own-docs root declared in docs/.agent/.external-roots, `_project.own_roots`) is no entry: it never makes the
@@ -183,13 +185,17 @@ def apply(root):
     agent_existed = agent.is_dir()
     ignore = root / ".gitignore"
     ign_bytes = ignore.read_bytes() if ignore.is_file() else None
-    moved = False
+    had_repo = (agent / ".git").exists()
+    priv_ign = agent / ".gitignore"
+    priv_ign_bytes = priv_ign.read_bytes() if priv_ign.is_file() else None
+    moved = initing = False
     try:
         for f in baselines:  # (2)
             f.unlink()
         for e in empty:
             shutil.rmtree(root / "docs" / e)
-        # (3) one move of every entry together: links between entries stay as written, only links into the tree from outside and out of it change
+        # (3) one move of every entry together: links between entries stay as written, only links into the tree from outside and out of it change.
+        # All or nothing: a failure on any entry undoes the others inside move() (SystemExit naming the path), so `moved` stays False here.
         move(root, [(e, f".agent/{e}") for e in entries], write=True, allow_basename_change=True, say=quiet)
         moved = True
         if repo:
@@ -200,9 +206,21 @@ def apply(root):
             err = _verify(root, entries[0] if entries else None)  # (5)
             if err:
                 raise RuntimeError(f"verify failed, .gitignore restored: {err}")
-    except BaseException as ex:  # files back by the inverse move; docs_move refuses by SystemExit -> the runner's RuntimeError
+        msg = "docs: public corpus entries merged into docs/.agent" if had_repo else "docs: baseline of the private corpus"
+        initing = True
+        init_private_repo(agent, f"{msg} (migration 0.1.18_docs_private)")  # (6) last: its commit is the only step not undone below
+    except BaseException as ex:  # files back by the inverse move; docs_move fails by SystemExit -> the runner's RuntimeError
         if ign_bytes is not None:
             ignore.write_bytes(ign_bytes)
+        if initing:  # a failed (6): a new repo goes; an existing one loses what (6) staged; its .gitignore gets the old bytes
+            if had_repo:
+                _git(agent, "reset", "-q", "--", ".gitignore", *entries)
+            elif (agent / ".git").exists():  # git objects are read-only on Windows
+                shutil.rmtree(agent / ".git", **{"onexc" if sys.version_info >= (3, 12) else "onerror": lambda f, path, _: (os.chmod(path, 0o666), f(path))})
+            if priv_ign_bytes is None:
+                priv_ign.unlink(missing_ok=True)
+            else:
+                priv_ign.write_bytes(priv_ign_bytes)
         if moved:
             move(root, [(f".agent/{e}", e) for e in entries], write=True, allow_basename_change=True, say=quiet)
         if not agent_existed and agent.is_dir() and not any(agent.iterdir()):
@@ -212,7 +230,5 @@ def apply(root):
         for e in empty:
             (root / "docs" / e).mkdir(exist_ok=True)
         if isinstance(ex, SystemExit):
-            raise RuntimeError(f"docs_move refused: {ex}") from ex
+            raise RuntimeError(f"docs_move: {ex}") from ex
         raise
-    msg = "docs: public corpus entries merged into docs/.agent" if (agent / ".git").exists() else "docs: baseline of the private corpus"
-    init_private_repo(agent, f"{msg} (migration 0.1.18_docs_private)")  # (6)
