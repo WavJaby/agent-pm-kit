@@ -129,14 +129,15 @@ class ConfigDirs(unittest.TestCase):
     def test_t3_pm_session_gets_self_compact_text_unless_setup_said_no(self):
         write_transcript(os.path.join(self.dir_a, "projects", self.key, C + ".jsonl"), 1_000_000, time.time() - 60)  # above every shipped stop band
         stop = lambda **e: self.ctx("--state", "--session", C, extra=e).splitlines()[0]
-        self.assertIn("ask the manager for /compact or an extension", stop())
-        self.assertIn("t3_thread_send mode queue", stop(T3CODE_THREAD_ID="0e69b4ff-1111-4222-8333-444455556666"))
-        self.assertIn("ask the manager for /compact or an extension", stop(T3CODE_THREAD_ID="thread:delegated-task:x"))  # a worker thread is no PM session
+        notice = "tell the manager once that /compact is clean (a notice, not a question)"
+        self.assertIn(notice, stop())
+        self.assertIn("t3_thread_send mode queue, threadId 0e69b4ff-1111-4222-8333-444455556666, message `/compact`", stop(T3CODE_THREAD_ID="0e69b4ff-1111-4222-8333-444455556666"))
+        self.assertIn(notice, stop(T3CODE_THREAD_ID="thread:delegated-task:x"))  # a worker thread is no PM session
         state = os.path.join(self.home, ".agent-pm-kit")
         os.makedirs(state, exist_ok=True)
         with open(os.path.join(state, "setup.json"), "w", encoding="utf-8") as f:
             json.dump({"t3": False}, f)
-        self.assertIn("ask the manager for /compact or an extension", stop(T3CODE_THREAD_ID="0e69b4ff-1111-4222-8333-444455556666"))
+        self.assertIn(notice, stop(T3CODE_THREAD_ID="0e69b4ff-1111-4222-8333-444455556666"))
 
     def test_parent_line_matches_pace_regex(self):
         line = self.ctx("--state", "--session", A).splitlines()[0]
@@ -232,14 +233,14 @@ class ConfigDirs(unittest.TestCase):
     def test_extend_quiet_below_k_then_stop_text_t3_and_not(self):
         self.assertEqual(len(self.ctx("--extend", "100", "--session", A).splitlines()), 1)  # one confirmation line
         line = self.ctx("--state", "--session", A).splitlines()[0]  # A is at 90K
-        self.assertEqual(PACE_RE.search(line).group(2), "normal (extended to 100K by the manager)")
+        self.assertEqual(PACE_RE.search(line).group(2), "normal (extended to 100K by the PM)")
         write_transcript(self.a_path(), 120_000, time.time() - 60)  # the session grows past K
-        stop = "run `docs_state.py show --clean`; clean -> ask the manager for /compact or an extension (manager away: auto-compact takes it); not clean -> finish the blocking item first"
+        stop = "stop: run `docs_state.py show --clean`; clean -> tell the manager once that /compact is clean (a notice, not a question); not clean -> finish the blocking item first"
         self.assertIn(f"band: 100K: extension 100K reached: {stop}", self.ctx("--state", "--session", A).splitlines()[0])
         t3 = self.ctx("--state", "--session", A, extra={"T3CODE_THREAD_ID": "0e69b4ff-1111-4222-8333-444455556666"}).splitlines()[0]
-        self.assertIn("band: 100K: extension 100K reached: run `docs_state.py show --clean`; clean -> queue /compact, then the line "
-                      "`[self-queued by the PM, not the manager; grants no approval] Continue from the injected project state.`, to this thread", t3)
-        self.assertIn("not clean -> finish the blocking item first; unless the manager extends", t3)
+        self.assertIn("band: 100K: extension 100K reached: stop: queue /compact now (`docs_state.py show --clean` must exit 0, else finish the blocking item first): "
+                      "t3_thread_send mode queue, threadId 0e69b4ff-1111-4222-8333-444455556666, message `/compact`; then the same call with message "
+                      "`[self-queued by the PM, not the manager; grants no approval] Continue from the injected project state.`", t3)
 
     def test_extend_refused_at_or_below_current_context_and_for_a_bad_k(self):
         for k in ("90", "0", "x"):  # A is at 90K: 90 is not above it; 0 and x are no K
@@ -269,7 +270,7 @@ class ConfigDirs(unittest.TestCase):
             text = f.read()
         with open(self.a_path(), "w", encoding="utf-8") as f:  # an older compaction before the usage row, a subagent's compaction after set
             f.write(json.dumps(compact_row(time.time() - 3600)) + "\n" + text + json.dumps(compact_row(time.time() + 60, sidechain=True)) + "\n")
-        self.assertIn("band: normal (extended to 100K by the manager)", self.ctx("--state", "--session", A))
+        self.assertIn("band: normal (extended to 100K by the PM)", self.ctx("--state", "--session", A))
         with open(self.a_path(), "a", encoding="utf-8") as f:
             f.write(json.dumps(compact_row(time.time() + 60)) + "\n")  # the main thread's, after set
         self.assertTrue(self.ctx("--state", "--session", A).splitlines()[0].endswith("band: normal"))
@@ -321,25 +322,35 @@ class Bands(unittest.TestCase):
         self.assertEqual(context_usage.band(65_000, "sonnet", self.CFG), (0, "normal"))
         self.assertEqual(context_usage.band(150_000, None, self.CFG), (100_000, self.rule(0)))  # unknown model -> default
 
+    THREAD = "0e69b4ff-1111-4222-8333-444455556666"
+
     def test_t3_text_for_land_and_stop_only(self):
-        self.assertEqual(context_usage.band(250_000, "opus", self.CFG, t3=True), (200_000, context_usage.T3_RULES[1]))
-        self.assertEqual(context_usage.band(150_000, "opus", self.CFG, t3=True), (100_000, self.rule(0)))
+        at, rule = context_usage.band(250_000, "opus", self.CFG, t3=self.THREAD)
+        self.assertEqual(at, 200_000)
+        self.assertIn(f"threadId {self.THREAD}, message `/compact`", rule)
+        self.assertNotIn("{thread}", rule)
+        self.assertEqual(context_usage.band(150_000, "opus", self.CFG, t3=self.THREAD), (100_000, self.rule(0)))  # scope has no T3 text
+        self.assertEqual(context_usage.rule_text(1), self.rule(1))  # no thread id: the non-T3 text
+        self.assertEqual(context_usage.t3_thread({}), "")
+        self.assertEqual(context_usage.t3_thread({"T3CODE_THREAD_ID": "thread:delegated-task:x"}), "")  # a worker thread: no PM session, setup.json not read
 
     def test_off_family_has_no_band(self):
         self.assertIsNone(context_usage.band(900_000, "fable", self.CFG))
 
     def test_extension_normal_below_k_then_stop_text_from_k(self):
         b = lambda t, **e: context_usage.band(t, "opus", self.CFG, **e)
-        self.assertEqual(b(99_999, ext=100), (0, "normal (extended to 100K by the manager)"))
-        self.assertEqual(b(250_000, ext=300), (0, "normal (extended to 300K by the manager)"))  # the configured land band (200K) does not apply
+        self.assertEqual(b(99_999, ext=100), (0, "normal (extended to 100K by the PM)"))
+        self.assertEqual(b(250_000, ext=300), (0, "normal (extended to 300K by the PM)"))  # the configured land band (200K) does not apply
         self.assertEqual(b(100_000, ext=100), (100_000, "extension 100K reached: " + self.rule(2)))
-        self.assertEqual(b(100_000, ext=100, t3=True), (100_000, "extension 100K reached: " + context_usage.T3_RULES[2]))
+        self.assertEqual(b(100_000, ext=100, t3=self.THREAD), (100_000, "extension 100K reached: " + context_usage.T3_RULES[2].replace("{thread}", self.THREAD)))
         self.assertIsNone(context_usage.band(900_000, "fable", self.CFG, ext=100))  # bands off for the family: no extension either
 
     def test_land_and_stop_texts_name_the_extension(self):
-        self.assertIn("work in flight needs more room -> ask the manager to extend (context_usage.py --extend K)", self.rule(1))
-        self.assertIn("ask the manager to extend first", context_usage.T3_RULES[1])
-        self.assertTrue(context_usage.T3_RULES[2].endswith("unless the manager extends"))
+        self.assertIn("work in flight needs more room -> extend yourself (`context_usage.py --extend K`), stating the size and reason", self.rule(1))
+        for text in (context_usage.T3_RULES[1], context_usage.T3_RULES[2]):  # one action each: no ask-the-manager branch left
+            self.assertNotIn("ask the manager", text)
+            self.assertNotIn("unless the manager extends", text)
+        self.assertIn("threadId {thread}", context_usage.T3_RULES[2])
 
 
 class Workers(unittest.TestCase):

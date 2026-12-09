@@ -5,6 +5,9 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 ## [Unreleased]
 
 ### Changed
+- PM self-compact and self-extend (orchestrator SKILL §7): a T3 PM queues `/compact` itself at the land and stop bands, and extends its own context (`context_usage.py --extend K`, a notice with size and reason, no manager yes) when the work in flight needs room. The band texts start with their band (`stop:` / `land:` / `scope:`) and carry the exact call with the thread id; the ask-the-manager wording is gone from the band texts, the skill and both binding references.
+- Stop gate (`hooks/project-state.mjs`): a T3 PM at the land or stop band with no `/compact` queued since the last compaction is blocked once per band per compaction; it reads the band pace stored (no Python in the hook), and a measure older than the last compaction does not block.
+- SessionStart `compact` (`hooks/session-note.mjs`): a PM is told to re-invoke `agent-pm-kit:delegation-orchestrator` (and `project-docs` where `docs/.agent` exists) before its next dispatch or docs write.
 - Split public installation and development guidance into `INSTALL.md` and `DEVELOPMENT.md`; README now presents the kit and its runtime support matrix.
 - Rule Worker: a search result picks what to read, never what to report; the source is fetched, read and dated before it is cited, else reported `unverified` with its URL (req:230)
 - Landing (delegation-orchestrator §5 step 4): `git merge --ff-only <branch>` in the main checkout, never a true merge there; integration (merge the default branch into the branch, conflicts, gates) happens in the worker's worktree, as the implementer's last brief step; refused -> integrate again -> retry. Two PMs on one checkout need no landing lock: 100 concurrent landing pairs (git 2.47.1, Windows) never lost a commit or left a dirty tree. The landed hash is the hand-back hash; version bumps go in the integration commit that lands.

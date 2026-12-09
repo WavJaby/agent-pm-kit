@@ -37,7 +37,7 @@ const ACTIONS = {
   Sprint: () => "quota would be left unused: dispatch more here",
 };
 const QUIET = new Set(["Normal", "keep"]);
-const quietBand = (b) => b === null || b === "" || String(b).startsWith("normal"); // null = no usage yet (first prompt); "" = bands off for this family; "normal", plain or "normal (extended to K by the manager)" = below its first band
+const quietBand = (b) => b === null || b === "" || String(b).startsWith("normal"); // null = no usage yet (first prompt); "" = bands off for this family; "normal", plain or "normal (extended to K by the PM)" = below its first band
 const AGENT_PREFIX = `${NAME}:`; // native role agents (agents/<role>.md)
 const ROLE_LINE = /^Role: (\w+)/m; // brief role line; none = implementer (rules section Worker)
 const WRAP = 1, CAP = 2; // wrapUp levels, said once each
@@ -259,6 +259,13 @@ export function diff(old, cur) {
     if (!o.stale && x.stale) out.push(`CHANGE ${who(id, x)} quota reading STALE: check the usage-sample task before pacing on it${overrunNote(cur, x)}`);
   }
   return out;
+}
+
+/** The session's last stored measure: {t (epoch s), band (context_usage's band text; null = no usage yet)}, null when none is stored. The Stop gate (hooks/project-state.mjs) reads it; it runs no python. */
+export function paceBand(sessionId) {
+  if (!/^[0-9a-f-]{36}$/.test(sessionId ?? "")) return null;
+  const s = readState(join(STATE_DIR, `${sessionId}.json`));
+  return s.t === undefined ? null : { t: s.t, band: s.band ?? null };
 }
 
 function readState(file) {

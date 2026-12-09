@@ -78,6 +78,13 @@ const capPct = (c) => `start wrapping up at ${c["worker.wrap_up_pct"]} % of it`;
 /** Brief Kind -> cap text: "bounded, ... -> impl 300k; ...; tooling or refactor (your own choice): tooling 200k". val(sub) = the value text of a sub-key. */
 const kindsOf = (val) => [...CAP_ROWS.map(([sub, ks]) => `${ks.join(", ")} -> ${sub ? `${sub}${val(sub)}` : "none"}`), `tooling or refactor (your own choice): tooling${val("tooling")}`].join("; ");
 
+/** SessionStart `compact` for a PM, any project: the skill bodies are not reloaded after a compaction, so the PM re-invokes them before its next dispatch or docs write (project-docs only where docs/.agent exists). */
+function postCompactLine(cwd) {
+  const root = projectRoot(cwd ?? process.cwd());
+  const docs = root !== null && fs.existsSync(path.join(root, "docs", ".agent")) ? ", and skill `agent-pm-kit:project-docs`" : "";
+  return `After this compaction the skill bodies are not reloaded: re-invoke skill \`agent-pm-kit:delegation-orchestrator\`${docs} before the next dispatch or docs write.`;
+}
+
 /** Worker context caps, one line (worker.caps_k via forFamily, worker.wrap_up_pct): the brief Kind -> sub-key rows of lib/worker-caps.mjs CAP_ROWS, + tooling (no Kind: the worker's own choice). model = SessionStart payload model; a known family gets its values inline. runtime "native" = a native Agent role agent (its `<family>:native` entries).
  *  No model (startup, resume: the payload has none) or an unknown one: the rows by sub-key, then every family's values; the worker takes its own. "" when the caps are off (for the family, or for every family). */
 export function capLine(model, runtime) {
@@ -158,7 +165,8 @@ if (isDirectRun(import.meta.url) && process.argv[2] === "--worker-note") {
       const errors = r === PM && p.hook_event_name === "SessionStart" && replyIsRead() ? errorLine() : "";
       const note = r === WORKER ? WORKER_NOTE[dispatch ? "dispatchOnly" : "full"] : "";
       const intake = r === WORKER ? intakeLine(ROOT, dispatch) : "";
-      const text = [note, extra, intake, errors].filter(Boolean).join("\n");
+      const compact = r === PM && p.source === "compact" ? postCompactLine(p.cwd) : "";
+      const text = [note, extra, intake, compact, errors].filter(Boolean).join("\n");
       if (text) addContext("SessionStart", sticky("session-note", r, text));
     }
   } catch (e) {
