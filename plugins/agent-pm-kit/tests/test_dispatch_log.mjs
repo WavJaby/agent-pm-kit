@@ -270,11 +270,27 @@ test("dispatch-log post-tool: Agent brief with Kind: -> one routing dispatch row
   postTool(h, p, { ...base, tool_input: { ...base.tool_input, prompt: "Role: reviewer\nTask: graph-state\nKind: bounded\n\nbody" } });
   const cand = { model: "haiku", effort: "?", harness: "claude-code", budget: "100000000001" };
   assert.deepEqual(rows(ROUTING(h)).map(({ t, ...r }) => { assert.equal(typeof t, "number"); return r; }),
-    [{ v: 1, type: "dispatch", task: "graph-state", kind: "bounded", chain: [cand], candidate: cand, rank: null, score: null, best: null, tie: null, session: "<uuid:3ae3de31>", src: "hook", project: fs.realpathSync.native(p.proj).replace(/\\/g, "/") }]);
+    [{ v: 1, type: "dispatch", task: "graph-state", kind: "bounded", chain: [cand], candidate: cand, rank: null, score: null, best: null, tie: null, session: "<uuid:3ae3de31>", src: "hook", project: fs.realpathSync.native(p.proj).replace(/\\/g, "/"), id: "ab2e6441633e15b58" }]);
   assert.equal("kind" in p.ledger()[0], false);
   postTool(h, p, { ...base, tool_input: { ...base.tool_input, prompt: "Role: reviewer\nTask: graph-state\n\nbody" } });
   assert.equal(rows(ROUTING(h)).length, 1);
   assert.equal(p.ledger().length, 2);
+}));
+
+test("dispatch-log post-tool: foreground ledger report -> routing report with the dispatch id and project", () => withHome((h) => {
+  const p = project(h);
+  const base = payload("payload-post-tool-agent-foreground-3.json");
+  const brief = "Role: implementer\nTask: report-task\nKind: bounded\n\nbody";
+  postTool(h, p, { ...base, tool_input: { ...base.tool_input, prompt: brief } });
+  const [dispatch, report] = rows(ROUTING(h));
+  assert.deepEqual(p.ledger().map((r) => r.t), ["dispatch", "report"]);
+  assert.equal(report.type, "report");
+  assert.equal(report.id, p.ledger()[1].id);
+  assert.equal(report.id, dispatch.id);
+  assert.equal(report.task, "report-task");
+  assert.deepEqual(report.candidate, dispatch.candidate);
+  assert.equal(report.project, dispatch.project);
+  assert.ok(report.t >= dispatch.t);
 }));
 
 test("dispatch-log post-tool: Agent brief with Kind: and no model -> one PM note naming BEST's model and the logged row model; a model named, or no Kind: -> no note", () => withHome((h) => {
@@ -319,23 +335,23 @@ test("dispatch-log post-tool: delegate_task with Kind: -> model from target.mode
   const p = project(h);
   h.write(".agent-pm-kit/accounts.json", { accounts: { "200000000002": { t3_provider: "claudeAgent_claude_x" }, "100000000001": { t3_provider: "claudeAgent" } } });
   const task = "Role: tester\nTask: t2\nKind: test\nEffort: high\n\nbody";
-  postTool(h, p, waitedPayload((r) => r, { task, target: { providerInstanceId: "claudeAgent_claude_x", model: "claude-opus-5-5", options: { effort: "low" } } }));
-  postTool(h, p, waitedPayload((r) => r, { task, target: { providerInstanceId: "claudeAgent", model: "claude-haiku-5-5" } }));
-  assert.deepEqual(rows(ROUTING(h)).map((r) => [r.task, r.kind, r.candidate, r.session, r.src]),
-    [["t2", "test", { model: "opus", effort: "low", harness: "claude-code", budget: "200000000002" }, "<uuid:de5340d9>", "hook"],
-     ["t2", "test", { model: "haiku", effort: "high", harness: "claude-code", budget: "100000000001" }, "<uuid:de5340d9>", "hook"]]);
+  postTool(h, p, waitedPayload((r) => ({ ...r, taskId: "node:account-a" }), { task, target: { providerInstanceId: "claudeAgent_claude_x", model: "claude-opus-5-5", options: { effort: "low" } } }));
+  postTool(h, p, waitedPayload((r) => ({ ...r, taskId: "node:account-b" }), { task, target: { providerInstanceId: "claudeAgent", model: "claude-haiku-5-5" } }));
+  assert.deepEqual(rows(ROUTING(h)).filter((r) => r.type === "dispatch").map((r) => [r.task, r.kind, r.candidate, r.session, r.src, r.id]),
+    [["t2", "test", { model: "opus", effort: "low", harness: "claude-code", budget: "200000000002" }, "<uuid:de5340d9>", "hook", "node:account-a"],
+     ["t2", "test", { model: "haiku", effort: "high", harness: "claude-code", budget: "100000000001" }, "<uuid:de5340d9>", "hook", "node:account-b"]]);
 }));
 
 // T3 shapes from orchestrator_capabilities (2026-12-07): codex effort option `reasoningEffort`, antigravity `thought_level` (Gemini and Claude models); the other ids are ignored.
 test("dispatch-log post-tool: codex and antigravity delegate_task -> harness, effort from the provider's own option id, budget codex / the model's quota group", () => withHome((h) => {
   const p = project(h);
-  const call = (task, target) => postTool(h, p, waitedPayload((r) => r, { task: `Role: implementer\nTask: ${task}\nKind: bounded\nEffort: low\n`, target }));
+  const call = (task, target) => postTool(h, p, waitedPayload((r) => ({ ...r, taskId: `node:${task}` }), { task: `Role: implementer\nTask: ${task}\nKind: bounded\nEffort: low\n`, target }));
   call("cx", { providerInstanceId: "codex", model: "gpt-6.2-sol", options: { reasoningEffort: "xhigh" } });
   call("cx2", { providerInstanceId: "codex", model: "gpt-6.1-terra", options: { thought_level: "high" } }); // not codex's id -> the brief's Effort:
   call("ag", { providerInstanceId: "antigravity", model: "gemini-4-neon", options: { thought_level: "high" } });
   call("ag2", { providerInstanceId: "antigravity", model: "claude-opus-5-5", options: { thought_level: "high" } });
   assert.equal(p.errors().length, 0, JSON.stringify(p.errors()));
-  assert.deepEqual(rows(ROUTING(h)).map((r) => [r.task, r.candidate]),
+  assert.deepEqual(rows(ROUTING(h)).filter((r) => r.type === "dispatch").map((r) => [r.task, r.candidate]),
     [["cx", { model: "gpt-6.2-sol", effort: "xhigh", harness: "codex", budget: "codex" }],
      ["cx2", { model: "gpt-6.1-terra", effort: "low", harness: "codex", budget: "codex" }],
      ["ag", { model: "gemini-4-neon", effort: "high", harness: "antigravity", budget: "Gemini_Models" }],
@@ -363,16 +379,20 @@ test("dispatch-log post-tool: routing row carries the project; task_cancel of it
   assert.equal(spawnSync("git", ["init", "-q", p.proj]).status, 0);
   const root = spawnSync("git", ["-C", p.proj, "rev-parse", "--path-format=absolute", "--show-toplevel"], { encoding: "utf8" }).stdout.trim();
   const base = payload("payload-post-tool-agent-background-1.json");
-  postTool(h, p, { ...base, tool_input: { ...base.tool_input, prompt: "Role: implementer\nTask: cxl\nKind: bounded\n\nbody" } });
+  postTool(h, p, { ...base, tool_response: { ...base.tool_response, agentId: CANCELLED }, tool_input: { ...base.tool_input, prompt: "Role: implementer\nTask: cxl\nKind: bounded\n\nbody" } });
   const [disp] = rows(ROUTING(h));
   assert.equal(disp.project, root);
   fs.appendFileSync(ROUTING(h), `${JSON.stringify({ ...disp, t: disp.t + 1, project: "C:/elsewhere" })}\n`); // another project, same task and cell
-  fs.appendFileSync(p.file, `${JSON.stringify({ t: "dispatch", ts: "2026-12-01T19:00:00.000Z", session: "s0", tool: "delegate_task", id: CANCELLED, task: "cxl", role: "implementer", nodes: [] })}\n`);
   const r = postTool(h, p, cancelPayload());
   assert.equal(r.rc, 0, r.err);
   assert.equal(r.out, "");
   assert.equal(p.errors().length, 0);
-  const out = rows(ROUTING(h)).filter((x) => x.type === "outcome");
+  const logRows = rows(ROUTING(h));
+  const report = logRows.find((x) => x.type === "report");
+  assert.equal(report.id, CANCELLED);
+  assert.equal(report.task, "cxl");
+  assert.deepEqual(report.candidate, disp.candidate);
+  const out = logRows.filter((x) => x.type === "outcome");
   assert.deepEqual(out.map(({ t, ...x }) => x), [{ v: 1, type: "outcome", task: "cxl", candidate: disp.candidate, outcome: "abandoned", project: root }]);
 }));
 
@@ -733,6 +753,9 @@ test("dispatch-log stop: a worker's CONSULT: turn end writes no row and the atte
   assert.deepEqual(reports(p), []);
   stop(h, p, h.write("t.jsonl", jsonl(completionRelay(taskId, thread, "CONSULT: A or B?"), completionRelay(RESUMED, thread, "report body"))));
   assert.deepEqual(reports(p), [{ t: "report", session: "s1", id: taskId, status: "completed" }]);
+  const routed = rows(ROUTING(h)).find((r) => r.type === "report");
+  assert.equal(routed.id, taskId);
+  assert.equal(routed.task, "consult-x");
 }));
 
 test("dispatch-log post-tool: task_cancel of a PM answer's resumed task -> one cancelled report of the worker's attempt; its routing attempt closes abandoned", () => withHome((h) => {
