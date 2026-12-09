@@ -15,7 +15,11 @@ The skill (skills/setup/SKILL.md) asks the user; this tool only does what a choi
   Module questions come from rules/modules.json {name: {question, example, binds, settings_keys}}. A module is on = rules imported and the set names it; no set recorded yet -> on (module_on = lib/modules.mjs moduleOn).
   The link goes into every dir of this config dir's config-links group (primary + mirrors share CLAUDE.md, not rules/). CLAUDE.md is never written. A rules/agent-pm-kit that is a real dir or a link elsewhere = conflict: JSON {conflicts}, rc 1, nothing changed.
   A CLAUDE.md still holding the retired @-import block (<!-- agent-pm-kit:begin --> .. end) -> compare and apply refuse until migration 0.1.19_rules_dir moved it. A setup.json from before modules (a choice, no "modules"; or choice "merge", per-rule merge retired) -> compare and apply refuse until migration 0.1.19_rules_modules converted it.
-  Records <state>/setup.json {version, rules_sha, choice, rules, modules, installed, keep (when any)}; rules_sha covers core + chosen modules + the manifest; skip records rules "declined" (reviewed, not imported: the nudge returns only when the shipped rules change). A second run with the same choice changes no byte.
+  Records <state>/setup.json {version, rules_sha, choice, rules, modules, offered, installed, keep (when any)}; rules_sha covers core + chosen modules + the manifest; offered = the manifest's module names the user answered; skip records rules "declined" (reviewed, not imported: the nudge returns only when the shipped rules change). A second run with the same choice changes no byte.
+  <state>/rules holds copies, not links: an unprivileged Windows file symlink fails (WinError 1314 / EPERM without Developer Mode) and a hard link breaks when the plugin or an editor replaces the file; `sync` keeps the copies current.
+`sync`: run detached by the bootstrap hook when an installed copy differs from this plugin root's file. Rewrites each installed, not kept file of <state>/rules from the plugin, regenerates each Codex override setup wrote (personal.py codex_sync);
+  when the set is unchanged (set_unchanged: same core names, chosen modules and offered modules) also records the shipped rules_sha on the Claude record and each platform record whose choice is import (no setup nudge).
+  A new core file, a dropped or new module: texts of the installed set still synced, rules_sha kept -> the setup nudge asks. No "installed" recorded -> nothing done. JSON {written, codex, recorded}.
   import also creates the personal store <state>/personal/ when absent (personal.py init_store: entries/, header-only index/INDEX.md, git repo; an existing store is never written)
   and links <config>/rules/agent-pm-kit-personal -> <state>/personal/index/ per group dir (output "personal": {store_created, linked}; a real dir or foreign link there = conflict as above).
 `remove`: deletes our rules/agent-pm-kit and rules/agent-pm-kit-personal links in each dir of the group (never the store) (a real dir or foreign link is listed as kept) and reverts the recorded settings changes.
@@ -53,7 +57,7 @@ a different scalar is a conflict, listed and kept unless its dotted path is in -
 `file-report F [--repo OWNER/NAME]`: files F as an issue labelled install-report with gh; no gh or gh fails -> prints the prefilled issue URL. Run it only after the user said yes.
 
 Reads: rules/*.md, rules/modules.json, rules/modules/*.md, settings/snippets.json, <config>/rules/agent-pm-kit, ~/.gemini, every Codex home, .claude-plugin/plugin.json, <config>/{CLAUDE.md,settings.json}, every account's config dir, <state>/{probe.json,options.json,setup.json,session-acct.jsonl,usage-log.jsonl,config-links.json}, PATH
-Writes: backup, restore, settings change the files named above; apply/remove: <state>/rules, <state>/setup.json, <config>/rules/agent-pm-kit{,-personal} per group dir, <state>/personal/ when absent; --platform: ~/.gemini/config/rules/agent-pm-kit-*.md, <codex home>/{AGENTS.override.md,rules/agent-pm-kit.rules,config.toml (--store-root)}, drop-old: the user's AGENTS.md / GEMINI.md; links apply writes a backup, <state>/config-links.json and the links in each mirror dir; report writes --out; file-report creates a GitHub issue
+Writes: backup, restore, settings change the files named above; sync: <state>/rules, <state>/setup.json, <codex home>/AGENTS.override.md; apply/remove: <state>/rules, <state>/setup.json, <config>/rules/agent-pm-kit{,-personal} per group dir, <state>/personal/ when absent; --platform: ~/.gemini/config/rules/agent-pm-kit-*.md, <codex home>/{AGENTS.override.md,rules/agent-pm-kit.rules,config.toml (--store-root)}, drop-old: the user's AGENTS.md / GEMINI.md; links apply writes a backup, <state>/config-links.json and the links in each mirror dir; report writes --out; file-report creates a GitHub issue
 Default: mutating
 """
 import argparse, glob, hashlib, json, os, platform, re, shutil, stat, subprocess, sys, tempfile, time, urllib.parse
@@ -659,10 +663,42 @@ def apply(cfg, choice, modules=None, keep=None):
     if choice == "import":  # the index loads with the rules: without the personal-memory rule it would be an unexplained list
         personal["store_created"] = init_store()
         personal["linked"] = [rules_link(d, "personal") for d in link_rules(dirs, "personal")] if os.path.isdir(link_dir("personal")) else []
-    rec = {"version": plugin_version(), "rules_sha": rules_sha(mods), "choice": choice, "rules": installed_names(mods) if choice == "import" else "declined", "modules": mods, **({"keep": keep} if keep else {})}
+    rec = {"version": plugin_version(), "rules_sha": rules_sha(mods), "choice": choice, "rules": installed_names(mods) if choice == "import" else "declined", "modules": mods, "offered": list(manifest()), **({"keep": keep} if keep else {})}
     others = {k: v for k, v in setup_record().items() if k in ("installed", "settings", "t3", "antigravity", "platforms")}  # the other steps' records outlive a rules choice
     write_record({**rec, **others})
     return {"linked": [rules_link(d) for d in changed], **({"personal": personal} if personal else {}), **rec}
+
+
+def set_unchanged(rec):
+    """-> True when this plugin ships the rule set rec installed: offered == the manifest's module names (no new module question) and installed == core names + the chosen modules in manifest order.
+    Then only texts changed, which sync applies without asking. lib/rules.mjs setUnchanged decides the same (tests/test_parity.py)."""
+    if not all(isinstance(rec.get(k), list) for k in ("installed", "modules", "offered")):
+        return False
+    m = list(manifest())
+    return rec["offered"] == m and rec["installed"] == core_names() + [n for n in m if n in rec["modules"]]
+
+
+def sync_rules():
+    """`sync`: the installed copies follow this plugin root (module docstring). Serialised on setup.json's lock: parallel session starts each start one."""
+    nothing = {"written": [], "codex": [], "recorded": False}
+    if not isinstance(setup_record().get("installed"), list):  # before the lock: it would create <state>
+        return nothing
+    with locked(os.path.join(state_root(), "setup.json")):
+        rec = setup_record()
+        if not isinstance(rec.get("installed"), list):
+            return nothing
+        keep = set(rec.get("keep") or [])
+        written = [r for r in rec["installed"] if r not in keep and os.path.isfile(source_file(r))
+                   and write_if_changed(os.path.join(installed_dir(), f"{r}.md"), read_bytes(source_file(r)))]
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import personal
+        codex = personal.codex_sync()  # the override inlines <state>/rules: regenerated from the copies just written
+        same = set_unchanged(rec)
+        if same:
+            shipped = rules_sha(rec["modules"])
+            plats = {p: ({**r, "rules_sha": shipped} if p in PLATFORMS and isinstance(r, dict) and r.get("choice") == "import" else r) for p, r in (rec.get("platforms") or {}).items()}
+            write_record({**rec, **({"rules_sha": shipped} if rec.get("choice") == "import" else {}), **({"platforms": plats} if "platforms" in rec else {})})
+        return {"written": written, "codex": codex, "recorded": same}
 
 
 # ---- other platforms: Antigravity rule files, Codex AGENTS.override.md + deny rules. One source: <state>/rules (copy_rules).
@@ -2545,6 +2581,50 @@ def keep_selftest(ok, run):
         ok(not os.path.exists(os.path.join(h, st, "rules", f"{mod}.md")) and "keep" not in rec(), f"keep: unchosen module {mod} left")
 
 
+def sync_selftest(ok, run):
+    """sync on a fixture manifest (--fake-modules): a changed module text reaches the installed copy and the Codex override, a kept file stays, the unchanged set records the shipped rules_sha
+    (Claude + Codex import records; a declined record keeps its sha); a new module in the manifest = set changed: texts synced, every sha kept; no "installed" -> nothing. Expected shas: spec_sha."""
+    st = f".{NAME}"
+    entry = {"question": "Keep it tidy?", "example": "tidy", "binds": "pm", "settings_keys": []}
+    old_tidy, new_tidy, mine = b"# Tidy\n\n- keep it tidy\n", b"# Tidy\n\n- keep it tidier\n", b"# Git\n\n- mine\n"
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as h:
+        mods = os.path.join(h, "fixture-mods")
+        write_bytes(os.path.join(mods, "modules.json"), json.dumps({"tidy": entry}).encode())
+        write_bytes(os.path.join(mods, "modules", "tidy.md"), old_tidy)
+        fm = ("--fake-modules", mods)
+        rec = lambda: read_json(os.path.join(h, st, "setup.json"))
+        copy = lambda n: read_bytes(os.path.join(h, st, "rules", f"{n}.md"))
+        ovr = os.path.join(h, ".codex", "AGENTS.override.md")
+        ok(run(h, "sync", *fm) == {"written": [], "codex": [], "recorded": False} and not os.path.exists(os.path.join(h, st)), "sync before setup wrote something")
+        os.makedirs(os.path.join(h, ".codex"))
+        run(h, "apply", "--choice", "import", "--modules", "tidy", "--keep", "git", *fm)
+        run(h, "apply", "--platform", "codex", "--choice", "import", *fm)
+        ok(rec()["offered"] == ["tidy"], f"sync: apply did not record offered {rec()}")
+        old_sha = rec()["rules_sha"]
+        ok(run(h, "sync", *fm) == {"written": [], "codex": [], "recorded": True} and rec()["rules_sha"] == old_sha, "sync: a current install changed")
+        write_bytes(os.path.join(h, st, "rules", "git.md"), mine)
+        write_bytes(os.path.join(h, st, "rules", "execution.md"), b"# stale\n")
+        write_bytes(os.path.join(mods, "modules", "tidy.md"), new_tidy)
+        s = run(h, "sync", *fm)
+        ok(sorted(s["written"]) == ["execution", "tidy"] and s["codex"] == [ovr] and s["recorded"] is True, f"sync: {s}")
+        ok(copy("tidy") == new_tidy and copy("git") == mine and copy("execution") == read_bytes(os.path.join(RULES_DIR, "execution.md")), "sync: copies not current or the kept file overwritten")
+        ok("- keep it tidier" in read_text(ovr) and "- mine" in read_text(ovr), "sync: codex override not regenerated from the copies")
+        want = spec_sha(mods, ["tidy"])
+        ok(want != old_sha and rec()["rules_sha"] == want and rec()["platforms"]["codex"]["rules_sha"] == want, f"sync: shas not recorded {rec()['rules_sha']} {want}")
+        # declined Claude record: texts synced, its sha kept (the declined nudge re-asks)
+        run(h, "apply", "--choice", "skip", *fm)
+        write_bytes(os.path.join(mods, "modules", "tidy.md"), old_tidy)
+        s = run(h, "sync", *fm)
+        ok(s["written"] == ["tidy"] and rec()["rules_sha"] == want and rec()["platforms"]["codex"]["rules_sha"] == spec_sha(mods, ["tidy"]), f"sync declined: {s} {rec()['rules_sha']}")
+        # a new module offered: set changed -> texts synced, shas kept (the nudge asks the module question)
+        before = rec()
+        write_bytes(os.path.join(mods, "modules.json"), json.dumps({"tidy": entry, "loud": entry}).encode())
+        write_bytes(os.path.join(mods, "modules", "loud.md"), b"# Loud\n")
+        write_bytes(os.path.join(mods, "modules", "tidy.md"), new_tidy)
+        s = run(h, "sync", *fm)
+        ok(s["written"] == ["tidy"] and s["recorded"] is False and rec() == before and copy("loud") is None, f"sync set changed: {s}")
+
+
 def rule_tree_problems(root=RULES_DIR):
     """-> problems of a shipped rules tree (root = rules/: core *.md, modules.json, modules/*.md); [] = sound. Three invariants:
     manifest keys == modules/*.md stems (a stray file is never installed, an entry without file breaks setup);
@@ -2837,7 +2917,7 @@ def selftest():
         os.makedirs(os.path.join(home, ".claude"))
         run(home, "apply", "--choice", "skip")
         rec = read_json(os.path.join(home, "." + NAME, "setup.json"))
-        ok(rec == {"version": plugin_version(), "rules_sha": spec_sha(RULES_DIR, list(manifest())), "choice": "skip", "rules": "declined", "modules": list(manifest()), "installed": allr}, f"setup.json {rec}")
+        ok(rec == {"version": plugin_version(), "rules_sha": spec_sha(RULES_DIR, list(manifest())), "choice": "skip", "rules": "declined", "modules": list(manifest()), "offered": list(manifest()), "installed": allr}, f"setup.json {rec}")
         ok(run(home, "t3", "no") == {"t3": False} and read_json(os.path.join(home, "." + NAME, "setup.json"))["rules"] == "declined", "t3 no: record")
         run(home, "apply", "--choice", "skip")
         ok(read_json(os.path.join(home, "." + NAME, "setup.json")).get("t3") is False, "apply dropped the t3 answer")
@@ -2964,11 +3044,12 @@ def selftest():
     rule_tree_selftest(ok)
     memory_selftest(ok, run)
     keep_selftest(ok, run)
+    sync_selftest(ok, run)
     real_after = {t: hashlib.sha256(read_bytes(os.path.join(real, t)) or b"").hexdigest() for t in TARGETS}
     ok(real_after == real_before, "the real config dir changed")
     ok((sorted(os.listdir(real_state)) if os.path.isdir(real_state) else None) == real_state_before, "the real state root changed")
     ok(real_other() == real_other_before, "a real Codex home or ~/.gemini changed")
-    print(f"{'FAIL' if fails else 'PASS'} selftest: {len(fails)} failures, rules, rules-link, rule modules, rule tree guards, config-links, Antigravity and Codex fixture homes, personal store")
+    print(f"{'FAIL' if fails else 'PASS'} selftest: {len(fails)} failures, rules, rules-link, rule modules, rules sync, rule tree guards, config-links, Antigravity and Codex fixture homes, personal store")
     return 1 if fails else 0
 
 
@@ -3008,7 +3089,7 @@ def platform_main(a, split):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("mode", nargs="?", choices=["check", "backup", "restore", "compare", "apply", "remove", "settings", "drop-old", "links", "report", "file-report", "t3", "antigravity", "memory"])
+    ap.add_argument("mode", nargs="?", choices=["check", "backup", "restore", "compare", "apply", "remove", "settings", "drop-old", "links", "report", "file-report", "t3", "antigravity", "memory", "sync"])
     ap.add_argument("path", nargs="?", help="restore: backup dir; file-report: report file; links: plan or apply; t3: yes or no; antigravity: yes, no or nothing (detect); memory: status, off, list, delete or remove")
     ap.add_argument("--config-dir", help="Claude config dir (default: CLAUDE_CONFIG_DIR, else ~/.claude)")
     ap.add_argument("--choice", choices=["import", "skip"], help="apply: import = core rules + the chosen modules, skip = nothing linked or written (the module set is still recorded)")
@@ -3111,6 +3192,8 @@ def main():
             sys.exit(f"{NAME}: apply failed, every rules link put back as it was: {e}")
         emit(out)
         return 1 if out.get("conflicts") else 0
+    elif a.mode == "sync":
+        emit(sync_rules())
     elif a.mode == "t3":
         if a.path not in ("yes", "no"):
             ap.error("t3 needs yes or no")

@@ -331,6 +331,42 @@ class Parity(unittest.TestCase):
             self.assertEqual(js([]), py([]))
             self.assertNotEqual(py(["tidy"]), py([]))
 
+    def test_set_unchanged_equal(self):
+        # bootstrap.mjs skips the setup nudge and lets `setup.py sync` record the sha on lib/rules.mjs setUnchanged; sync records it on tools/setup.py set_unchanged: one decision, two languages
+        url = "file:///" + os.path.join(ROOT, "lib", "rules.mjs").replace("\\", "/").lstrip("/")
+        sys.path.insert(0, os.path.join(ROOT, "tools"))
+        import setup
+        with tempfile.TemporaryDirectory() as d:
+            rules = os.path.join(d, "rules")
+            os.makedirs(os.path.join(rules, "modules"))
+            for n in ("roles", "git"):
+                with open(os.path.join(rules, f"{n}.md"), "w", encoding="utf-8") as f:
+                    f.write(f"# {n}\n")
+            entry = {"question": "q?", "example": "e", "binds": "pm", "settings_keys": []}
+            with open(os.path.join(rules, "modules.json"), "w", encoding="utf-8") as f:
+                json.dump({"tidy": entry, "loud": entry}, f)  # manifest order is not name order
+            for n in ("tidy", "loud"):
+                with open(os.path.join(rules, "modules", f"{n}.md"), "w", encoding="utf-8") as f:
+                    f.write(f"# {n}\n")
+            recs = {  # literal expectations: core sorted by name, then chosen modules in manifest order
+                "same": ({"installed": ["git", "roles", "tidy", "loud"], "modules": ["loud", "tidy"], "offered": ["tidy", "loud"]}, True),
+                "none chosen": ({"installed": ["git", "roles"], "modules": [], "offered": ["tidy", "loud"]}, True),
+                "new module offered": ({"installed": ["git", "roles", "tidy"], "modules": ["tidy"], "offered": ["tidy"]}, False),
+                "new core file": ({"installed": ["roles", "tidy"], "modules": ["tidy"], "offered": ["tidy", "loud"]}, False),
+                "module order": ({"installed": ["git", "roles", "loud", "tidy"], "modules": ["loud", "tidy"], "offered": ["tidy", "loud"]}, False),
+                "no offered (older record)": ({"installed": ["git", "roles"], "modules": []}, False),
+                "no installed": ({"modules": [], "offered": ["tidy", "loud"]}, False),
+            }
+            saved = setup.RULES_DIR, setup.MOD_ROOT[0]
+            setup.RULES_DIR, setup.MOD_ROOT[0] = rules, rules
+            try:
+                for what, (rec, want) in recs.items():
+                    with self.subTest(rec=what):
+                        js = run([shutil.which("node"), "--input-type=module", "-e", f"import * as r from {json.dumps(url)}; console.log(JSON.stringify(r.setUnchanged({json.dumps(d)}, {json.dumps(rec)})))"], d)
+                        self.assertEqual((js, setup.set_unchanged(rec)), (want, want))
+            finally:
+                setup.RULES_DIR, setup.MOD_ROOT[0] = saved
+
     def test_module_on_equal(self):
         # hooks gate text on lib/modules.mjs moduleOn; setup gates module-owned settings keys on tools/setup.py module_on: one decision, two languages
         url = "file:///" + os.path.join(ROOT, "lib", "modules.mjs").replace("\\", "/").lstrip("/")
