@@ -12,6 +12,9 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - Routing cost is $ per task, converted to %5h on each budget's plan: the download keeps `cost.table` `model`, `effort`, `cost_p50_usd` (`cost.anchor` and per-row `pct5h` dropped); `rank` shows `$/task` and `%5h` (`unfitted` named) per chain, C_REF per plan from own done tasks, else the benchmark prior (median `task_cost` $ x plan w5); cost terms off only with neither.
 - Worker rule `Reading cost` -> `Context cost`: covers every tool, shell included (`rg -l`, `sed -n` ranges, no whole-file `cat`, logs to a file) and the worker's own text between calls. Basis: Opus workers read 17-29K through shell commands before their first edit, which the Read/Grep-only wording missed.
 
+### Fixed
+- Prompt hint ("manager message key ..."): a new typed message whose text equals a mid-turn steer of an earlier turn named that old steer's (already recorded) key; a steer now matches only inside the payload's running turn, so the hint agrees with the Stop gate and `pending`.
+
 ## [0.1.22] - 2026-12-10
 
 ### Action needed
