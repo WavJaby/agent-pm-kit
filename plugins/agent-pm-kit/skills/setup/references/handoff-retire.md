@@ -41,7 +41,7 @@ The project's own documentation system (a docs site, an ADR folder, a wiki expor
 
 ```
 uv run $T/docs_state.py rec <<'EOF'
-{"msgs": {"<key of a post-opt-in message>": [{"text": "<request, one line>", "at": "plan/x/README.md#S3"}]},
+{"msgs": {"<key of a post-opt-in message>": [{"text": "<request, one line>"}]},
  "state": {"plan/x/README.md#S3": "queued"},
  "commits": {"plan/x/README.md#S2": "<sha>"}}
 EOF
