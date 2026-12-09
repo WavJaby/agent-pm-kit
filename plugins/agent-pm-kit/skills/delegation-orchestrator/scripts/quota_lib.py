@@ -64,8 +64,8 @@ def even_share(reset, now, reset_at=None):
     return linear_pct("7d", reset, now)
 
 
-PLATFORMS = ("claude", "codex")  # spend-fit platforms (token/$ data): quota_fit --platform takes these; quota_series adds WINDOW_PLATFORMS
-WINDOW_PLATFORMS = ("antigravity",)  # per-window rows {group, window, used_pct, reset_t}; tokens from T3 turns (t3_usage), $ only for a model in T3_PRICE: outside PLATFORMS, quota_fit rejects them
+PLATFORMS = ("claude", "codex")  # token/$ sample rows; quota_fit and quota_series also accept WINDOW_PLATFORMS
+WINDOW_PLATFORMS = ("antigravity",)  # per-window rows {group, window, used_pct, reset_t}; T3 turns carry model $ through PLATFORM_USAGE
 WINDOW_QUOTAS = {"5h": "5h", "weekly": "7d"}  # WINDOW_PLATFORMS window name -> QUOTAS key (load_meters)
 DEFAULT_PLATFORM = "claude"  # usage-log rows without a platform field are Claude's (every row written before 2026-11-24)
 CODEX_HOME = os.environ.get("CODEX_HOME") or os.path.join(HOME, ".codex")  # the Codex CLI's own variable and default
@@ -1002,9 +1002,16 @@ def local_records(recs, sessions):
 
 
 def load_spend(since=0, platform=DEFAULT_PLATFORM, unpriced=None, local_only=False):
-    """-> {acct: {(epoch_minute, family): $}} of one platform. codex: families are model names; unpriced fills as in load_codex (claude ignores it)."""
+    """-> {acct: {(epoch_minute, family): $}}. Codex/Antigravity families are model names; unpriced fills for either; Claude ignores it."""
     if platform == "codex":
         return spend_buckets(load_codex(since, unpriced=unpriced))
+    if platform in WINDOW_PLATFORMS:
+        recs, _, _ = PLATFORM_USAGE[platform](since)
+        if unpriced is not None:
+            for r in recs:
+                if r[4] is None:
+                    unpriced[r[1]] = unpriced.get(r[1], 0) + 1
+        return spend_buckets(r for r in recs if r[4] is not None)
     recs, sessions = load_usage(since)
     return spend_buckets(local_records(recs, sessions) if local_only else recs)
 
