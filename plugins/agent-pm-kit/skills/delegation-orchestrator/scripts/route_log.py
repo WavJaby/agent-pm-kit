@@ -1,7 +1,7 @@
 #!/usr/bin/env python
-"""Routing log: dispatch and outcome rows, attempts, and the open-attempt audit.
+"""Routing log: dispatch, report and outcome rows, attempts, and the open-attempt audit.
 
-Schema v1. dispatch = a brief went out: task, kind, chain s -> t, candidate dispatched (model, effort, harness, budget), rank, score, best + gate, tie, session, src.
+Schema v1. dispatch = a brief went out: task, kind, chain s -> t, candidate dispatched (model, effort, harness, budget), rank, score, best + gate, tie, session, src, id; old rows may lack id. report = its dispatch id completed: task, candidate, id. outcome = its candidate attempt ended; consult = a PM answer to a worker's question in an open attempt.
 Older rows' `x` (files, root cause) is read and dropped: the model reads no x features.
 Hook rows (src "hook") come from the dispatch hook (hooks/dispatch-log.mjs) through `hook`: one JSON object on stdin, one row appended; the task is the brief's Task: name (quota_lib.worker_tags). Rank, score, best and tie stay null there: route.py rank prints them, nothing logs them.
 outcome = an attempt ended: done (gates passed, review accepted, merged; a landing closes its implementer attempts: close_landed) | fail (gates not passed, or review rejected the round) | abandoned (a capped round writes no row). Outcomes carry no kind: join on task. consult = a PM answer to a worker's question in an open attempt: by pm | review, no outcome and no text; attempts count it (consults).
@@ -9,10 +9,10 @@ project = the project root of the dispatching session (project_key: _project.pro
 Attempt = (project, task, candidate) from its first dispatch to its outcome; a repeat dispatch while open is a continuation, not a new attempt.
 audit = the caller's project's open attempts with each task's last worker activity (Claude transcripts via quota_lib.load_usage, cache off); --all: every project. The PM clears one with outcome --outcome abandoned, which closes only an attempt of its own project (--project '?' for the legacy rows).
 Local state only, never a repo: task names stay here (they may name private projects); budgets are acct hashes or quota groups.
-hook, outcome and consult append one row; close_landed appends one done row per attempt it closes; show and audit only read; a bare run prints help.
+hook, outcome and consult append one row; report appends one row per matched id; close_landed appends one done row per attempt it closes; show and audit only read; a bare run prints help.
 
 Reads: <state>/routing/log.jsonl; hook also reads <state>/accounts.json, <state>/session-acct.jsonl; audit also reads Claude transcripts (quota_lib.load_usage)
-Writes: <state>/routing/log.jsonl (hook, outcome, consult, close_landed)
+Writes: <state>/routing/log.jsonl (hook, report, outcome, consult, close_landed)
 Default: read-only
 """
 import argparse, collections, json, os, re, sys, time
@@ -28,7 +28,7 @@ V = 1
 KINDS = ("mechanical", "bounded", "unknown", "design", "research", "review", "test", "plan")  # the one kind list; a brief's Kind: line is checked against it here
 HARNESSES = ("claude-code", "codex", "antigravity")
 OUTCOMES = ("done", "fail", "abandoned")  # done = gates passed, review accepted, merged; fail = gates not passed, or passed but the PM rejected the round in review (redone); abandoned = cleared without a result
-TYPES = ("dispatch", "outcome", "consult")
+TYPES = ("dispatch", "outcome", "consult", "report")
 BY = ("pm", "review")  # who answered a worker's question: the PM, or a review worker's answer the PM relayed ([by review] prefix)
 SRCS = ("hook",)  # dispatch rows written by the dispatch hook; hand-written or test rows carry no src
 CAND_KEYS = ("model", "effort", "harness", "budget")
@@ -54,6 +54,13 @@ def _project(v):
     """-> v when None or a non-empty one-line string (a project root path), else ValueError."""
     if v is not None and (not isinstance(v, str) or not v or "\n" in v or len(v) > 1000):
         raise ValueError(f"project {v!r}: want a repo root path or null")
+    return v
+
+
+def _id(v):
+    """-> v when a non-empty, one-token dispatch id, else ValueError."""
+    if not isinstance(v, str) or not v or any(c.isspace() for c in v):
+        raise ValueError(f"id {v!r}: want a non-empty token")
     return v
 
 
@@ -135,7 +142,7 @@ def _best(b):
     return {"chain": _chain(b["chain"]), "gate": b["gate"]}
 
 
-def dispatch_row(t, task, kind, cand, chain=None, rank=None, score=None, best=None, tie=None, session=None, src=None, project=None):
+def dispatch_row(t, task, kind, cand, chain=None, rank=None, score=None, best=None, tie=None, session=None, src=None, project=None, id=None):
     """-> one validated dispatch row. cand: the candidate dispatched now (text or dict); chain: [s] or [s, t], default [cand]; best: {chain, gate} of the unconstrained best, or None.
     rank, score, best, tie, session, src, project: None when unknown; src and project absent from the row when None."""
     cand = candidate(cand)
@@ -149,6 +156,8 @@ def dispatch_row(t, task, kind, cand, chain=None, rank=None, score=None, best=No
         row["src"] = _one("src", src, SRCS)
     if project is not None:
         row["project"] = _project(project)
+    if id is not None:
+        row["id"] = _id(id)
     return row
 
 
@@ -168,14 +177,24 @@ def consult_row(t, task, cand, by, project=None):
     return row
 
 
+def report_row(t, task, cand, id, project=None):
+    """-> one validated report row for a dispatch id; project None -> absent (LEGACY)."""
+    row = {"v": V, "type": "report", "t": float(t), "task": _plain("task", task), "candidate": candidate(cand), "id": _id(id)}
+    if project is not None:
+        row["project"] = _project(project)
+    return row
+
+
 def check_row(r):
     """One parsed log line -> its row rebuilt by the constructors above; ValueError (KeyError, TypeError, AttributeError) when it is not a v1 row."""
     if not isinstance(r, dict) or r.get("v") != V or r.get("type") not in TYPES:
         raise ValueError("not a v1 routing row")
     if r["type"] == "dispatch":
-        return dispatch_row(r["t"], r["task"], r["kind"], r["candidate"], chain=r["chain"], rank=r.get("rank"), score=r.get("score"), best=r.get("best"), tie=r.get("tie"), session=r.get("session"), src=r.get("src"), project=r.get("project"))
+        return dispatch_row(r["t"], r["task"], r["kind"], r["candidate"], chain=r["chain"], rank=r.get("rank"), score=r.get("score"), best=r.get("best"), tie=r.get("tie"), session=r.get("session"), src=r.get("src"), project=r.get("project"), id=r.get("id"))
     if r["type"] == "consult":
         return consult_row(r["t"], r["task"], r["candidate"], r["by"], project=r.get("project"))
+    if r["type"] == "report":
+        return report_row(r["t"], r["task"], r["candidate"], r["id"], project=r.get("project"))
     return outcome_row(r["t"], r["task"], r["candidate"], r["outcome"], project=r.get("project"))
 
 
@@ -241,7 +260,7 @@ def budget_of(harness, model, provider, session, state=None):
 
 
 def hook_row(d, state=None):
-    """Hook input {t, brief, kind, session, model, provider, options, cwd} (dispatch-log.mjs routingInput) -> one validated dispatch row, src hook; project = project_key(cwd).
+    """Hook input {t, brief, kind, session, model, provider, options, cwd, id?} (dispatch-log.mjs routingInput) -> one validated dispatch row, src hook; project = project_key(cwd).
     task = the brief's Task: name (quota_lib.worker_tags, the transcript's rule); no Task: line -> None -> refused (ValueError).
     harness + effort option: provider_of; effort = options[that id], else the brief's Effort: line, else '?'.
     model -> its price family (quota_parse.family, the key route_model.model_key gives; no numpy here), any harness: a Claude model on antigravity is cell (opus, e, antigravity)."""
@@ -255,7 +274,9 @@ def hook_row(d, state=None):
     cand = {"model": quota_parse.family(model) or model, "effort": effort, "harness": harness, "budget": budget_of(harness, model, provider, d.get("session"), state)}
     task = q.worker_tags(brief)["task"]
     cwd = d.get("cwd")
-    return dispatch_row(d.get("t"), task, d.get("kind"), cand, session=d.get("session"), src="hook", project=project_key(cwd) if isinstance(cwd, str) else None)
+    if "id" in d and d["id"] is None:
+        raise ValueError("hook input: id must be a non-empty token")
+    return dispatch_row(d.get("t"), task, d.get("kind"), cand, session=d.get("session"), src="hook", project=project_key(cwd) if isinstance(cwd, str) else None, id=d.get("id"))
 
 
 def append(rows, state=None):
@@ -285,26 +306,42 @@ def read_rows(state=None):
 
 
 def attempts(rows):
-    """Time-ordered rows -> attempts [{project, task, kind, candidate, t_open, t_close, outcome, dispatch, n, consults}] in open order; project = proj_key (LEGACY when the row has none).
+    """Rows -> attempts [{project, task, kind, candidate, t_open, t_close, outcome, dispatch, n, consults, wall}] in open order; project = proj_key (LEGACY when the row has none).
     An attempt runs from the first dispatch of (project, task, candidate) to its outcome; a repeat dispatch while open is a continuation (capped round): n, no new attempt.
-    An outcome with no open dispatch makes a closed attempt with dispatch None. outcome None = open; consults = the attempt's consult rows (no outcome)."""
+    `wall` sums report t - dispatch t for rounds matched by id; `n` includes rounds without a report. An outcome with no open dispatch makes a closed attempt with dispatch None. outcome None = open; consults = the attempt's consult rows (no outcome)."""
+    reports = {}
+    for r in rows:
+        if r["type"] == "report":
+            key = (r["id"], proj_key(r), r["task"], cand_str(r["candidate"]))
+            reports.setdefault(key, r["t"])
     out, live = [], {}
+    timed = set()
     for r in rows:
         key = (proj_key(r), r["task"], cand_str(r["candidate"]))
+        if r["type"] == "report":
+            continue
         if r["type"] == "consult":  # a PM answer: counted into its open attempt; no outcome, opens nothing
             if key in live:
                 live[key]["consults"] += 1
             continue
         if r["type"] == "dispatch":
             if key in live:
-                live[key]["n"] += 1
+                attempt = live[key]
+                attempt["n"] += 1
+            else:
+                attempt = {"project": key[0], "task": r["task"], "kind": r["kind"], "candidate": r["candidate"], "t_open": r["t"], "t_close": None, "outcome": None, "dispatch": r, "n": 1, "consults": 0, "wall": 0.0}
+                live[key] = attempt
+                out.append(attempt)
+            dispatch_id = r.get("id")
+            report_key = (dispatch_id, key[0], r["task"], cand_str(r["candidate"]))
+            if dispatch_id is not None and report_key in reports and report_key not in timed:
+                attempt["wall"] += reports[report_key] - r["t"]
+                timed.add(report_key)
                 continue
-            live[key] = {"project": key[0], "task": r["task"], "kind": r["kind"], "candidate": r["candidate"], "t_open": r["t"], "t_close": None, "outcome": None, "dispatch": r, "n": 1, "consults": 0}
-            out.append(live[key])
             continue
         a = live.pop(key, None)
         if a is None:
-            a = {"project": key[0], "task": r["task"], "kind": None, "candidate": r["candidate"], "t_open": r["t"], "t_close": None, "outcome": None, "dispatch": None, "n": 0, "consults": 0}
+            a = {"project": key[0], "task": r["task"], "kind": None, "candidate": r["candidate"], "t_open": r["t"], "t_close": None, "outcome": None, "dispatch": None, "n": 0, "consults": 0, "wall": 0.0}
             out.append(a)
         a["t_close"], a["outcome"] = r["t"], r["outcome"]
     return out
@@ -374,6 +411,35 @@ def cmd_hook(a):
     append([hook_row(d, a.state)], a.state)
 
 
+def cmd_report(a):
+    """Dispatch ids -> append their report rows; no match or an existing report -> nothing."""
+    proj = caller_project(a.project)
+    rows = read_rows(a.state)[0]
+    now = time.time()
+    out, seen = [], set()
+    for id in a.ids:
+        _id(id)
+        if id in seen:
+            continue
+        seen.add(id)
+        dispatches = [r for r in rows if r["type"] == "dispatch" and r.get("id") == id and proj_key(r) == proj]
+        if not dispatches:
+            continue
+        identities = {(r["task"], cand_str(r["candidate"])) for r in dispatches}
+        if len(identities) != 1:
+            raise ValueError(f"dispatch id {id!r} names more than one routing attempt in project {proj}")
+        task, candidate_text = next(iter(identities))
+        existing = [r for r in rows if r["type"] == "report" and r["id"] == id and proj_key(r) == proj]
+        if existing:
+            if any(r["task"] != task or cand_str(r["candidate"]) != candidate_text for r in existing):
+                raise ValueError(f"report id {id!r} does not match its dispatch in project {proj}")
+            continue
+        dispatch = dispatches[0]
+        out.append(report_row(now, dispatch["task"], dispatch["candidate"], id, project=None if proj == LEGACY else proj))
+    if out:
+        append(out, a.state)
+
+
 def _attempt_candidate(a, proj):
     """The attempt a command names: --candidate, else the task's only open attempt in proj. None = none open and --if-open (write nothing)."""
     if a.candidate is not None:
@@ -439,6 +505,10 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd", required=True)
     h = sub.add_parser("hook", help="append the dispatch row of one hook input (JSON object on stdin, from dispatch-log.mjs)")
     h.set_defaults(run=cmd_hook)
+    r = sub.add_parser("report", help="append report rows for dispatched worker ids; no matching dispatch -> write nothing")
+    r.add_argument("ids", nargs="+", help="Agent agentId or delegate_task taskId")
+    r.add_argument("--project", help="project dir whose dispatch this reports (default: current dir's project root); '?' = rows without a project")
+    r.set_defaults(run=cmd_report)
     o = sub.add_parser("outcome", help="append an outcome row for an attempt: done = gates passed, review accepted, merged; fail = gates not passed or review rejected; abandoned = replaced or lost")
     o.add_argument("task", help="task name")
     o.add_argument("--outcome", required=True, choices=OUTCOMES)
