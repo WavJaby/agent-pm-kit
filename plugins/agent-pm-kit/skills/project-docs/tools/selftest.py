@@ -2583,6 +2583,7 @@ def derived_landing_leg(tmp: Path) -> None:
     git_at(D_WRITE0, ["commit", "-qm", "plan"], agent)
     wt = lambda path: {"path": str(alias / path.relative_to(real)) if path.is_relative_to(real) else str(path)}  # noqa: E731
     ledger_rows = [
+        {"t": "optin", "ts": "2026-01-01T00:00:00.000Z", "session": None},
         {"t": "dispatch", "id": "dA", "role": "implementer", "nodes": [f"{P}#A1"], "task": "a", "worktrees": [wt(root / "gone-a")]},
         {"t": "dispatch", "id": "dB", "role": "implementer", "nodes": [f"{P}#A2"], "task": "b", "worktrees": [wt(root / "gone-b")]},
         {"t": "dispatch", "id": "dC", "role": "implementer", "nodes": [f"{P}#A3"], "task": "c", "worktrees": [wt(wt_c)]},
@@ -3143,6 +3144,7 @@ def docs_resolve_leg(tmp: Path) -> None:
     (root / "docs" / PRIVATE / ".project-docs").write_text("", encoding="utf-8")  # the opt-in marker: full project, no init
     ledger = root / "docs" / PRIVATE / ".ledger.jsonl"
     rows = [
+        {"t": "optin", "ts": "2026-01-01T00:00:00.000Z", "session": None},
         {"t": "dispatch", "id": "dx-one", "role": "researcher", "nodes": ["plan/missing.md#Q9", "docs/none.md"], "task": "one"},
         {"t": "dispatch", "id": "dx-two", "role": "implementer", "nodes": ["plan/missing.md#Q8"], "task": "two"},
         {"t": "dispatch", "id": "ab-cd", "role": "researcher", "task": "three"},
@@ -3289,6 +3291,7 @@ def migration_leg(tmp: Path) -> None:
     repo = git_repo(tmp / "mig-shim")
     (repo / "docs" / ".agent").mkdir(parents=True)
     (repo / "docs" / ".agent" / ".project-docs").write_text("", encoding="utf-8")  # layout on: corpus migrations are offered only then
+    (repo / "docs" / ".agent" / ".ledger.jsonl").write_text(json.dumps({"t": "optin", "ts": "2026-01-01T00:00:00.000Z", "session": None}) + "\n", encoding="utf-8")  # opted in past 0.1.22: its optin row exists, so only this migration is owed
     (repo / ".gitignore").write_text("/docs/.agent/\n", encoding="utf-8")  # private corpus ignored: the gate's visibility check refuses otherwise
     hook = repo / ".git" / "hooks" / "pre-commit"
     hook.write_text(LEGACY_SHIM, encoding="utf-8", newline="\n")
@@ -3477,8 +3480,9 @@ def init_leg(tmp: Path) -> None:
         check("init --layout off --gate: refused, nothing written", p.returncode == 2 and "--gate" in p.stderr and not (repo / "docs").exists(), p.stdout + p.stderr)
         p = init(repo, "--layout", "off")
         priv = repo / "docs" / PRIVATE
-        check("init --layout off: marker `layout: off`, no ledger, docs/.agent repo, info/exclude line, no gate, product repo clean",
-              p.returncode == 0 and (priv / ".project-docs").read_text(encoding="utf-8") == "layout: off\n" and not (priv / ".ledger.jsonl").exists()
+        check("init --layout off: marker `layout: off`, one `optin` ledger row, docs/.agent repo, info/exclude line, no gate, product repo clean",
+              p.returncode == 0 and (priv / ".project-docs").read_text(encoding="utf-8") == "layout: off\n"
+              and [json.loads(x)["t"] for x in (priv / ".ledger.jsonl").read_text(encoding="utf-8").splitlines()] == ["optin"]
               and (priv / ".git").is_dir() and "/docs/.agent/" in (repo / ".git" / "info" / "exclude").read_text(encoding="utf-8")
               and not (repo / ".git" / "hooks" / "pre-commit").exists()
               and run(["git", "status", "--porcelain", "--untracked-files=all"], repo).stdout == "", p.stdout + p.stderr)
