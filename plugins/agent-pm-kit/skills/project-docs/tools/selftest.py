@@ -1853,12 +1853,10 @@ def git_state_leg(tmp: Path) -> None:
         check(f"{kw} + landed -> one anomaly naming item and commit", ds.state_anomalies(g, gs) == [f"{L}: state `{kw}` but commit {landed} is on main"], str(ds.state_anomalies(g, gs)))
     g.nodes[L].pop("item_state")
     check("no State + landed -> no anomaly", ds.state_anomalies(g, gs) == [])
-    pre = [{"t": "dispatch", "id": "old", "ts": "2026-12-04T00:00:00.000Z", "nodes": []}, {"t": "adopt", "ts": "2026-12-05T00:00:00.000Z"}, {"t": "dispatch", "id": "new", "ts": "2026-12-06T00:00:00.000Z", "nodes": []}]
-    real_opted_in_at, ds.opted_in_at = ds.opted_in_at, lambda docs: "2026-12-05T00:00:00.000Z"
-    try:
-        check("ledger anomalies judge dispatches from the opt-in marker's mtime on only; an old `adopt` row is no row", ds.ledger_anomalies(g, pre) == ['-: dispatch new brief has no `Nodes:` line (clear: rec {"resolve": {"new": "<reason>"}})'], str(ds.ledger_anomalies(g, pre)))
-    finally:
-        ds.opted_in_at = real_opted_in_at
+    pre = [{"t": "dispatch", "id": "old", "ts": "2026-12-04T00:00:00.000Z", "nodes": []}, {"t": "adopt", "ts": "2026-12-05T00:00:00.000Z"}, {"t": "optin", "ts": "2026-12-05T00:00:00.000Z", "session": None}, {"t": "dispatch", "id": "new", "ts": "2026-12-06T00:00:00.000Z", "nodes": []}]
+    check("ledger anomalies judge dispatches from the optin row on only; an old `adopt` row is no row", ds.ledger_anomalies(g, pre) == ['-: dispatch new brief has no `Nodes:` line (clear: rec {"resolve": {"new": "<reason>"}})'], str(ds.ledger_anomalies(g, pre)))
+    no_row = [r for r in pre if r["t"] != "optin"]
+    check("ledger anomalies: no optin row, no dispatch judged", ds.ledger_anomalies(g, no_row) == [], str(ds.ledger_anomalies(g, no_row)))
 
     run(["git", "update-ref", "refs/remotes/origin/main", base], root, check=True)
     run(["git", "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"], root, check=True)
@@ -2225,7 +2223,7 @@ def docs_request_leg(tmp: Path) -> None:
     check("four concurrent rec -> four distinct ids, next after the highest", all(rc == 0 for rc, _ in done) and ids == ["req:4", "req:5", "req:6", "req:7"], f"{done} {ids}")
 
     # --- closure: a commit row for req:<n> on main closes it, on an unmerged branch it stays open (review); an implementer report with no commit row is an anomaly
-    ledger_rows = [{"t": "dispatch", "id": "agent-impl", "role": "implementer", "nodes": [f"{P}#S2", "src/x.py"], "task": "t"}, {"t": "report", "id": "agent-impl", "status": "completed"},
+    ledger_rows = [{"t": "optin", "ts": "2026-01-01T00:00:00.000Z", "session": None}, {"t": "dispatch", "id": "agent-impl", "role": "implementer", "nodes": [f"{P}#S2", "src/x.py"], "task": "t"}, {"t": "report", "id": "agent-impl", "status": "completed"},
                    {"t": "dispatch", "id": "agent-res", "role": "researcher", "nodes": [f"{P}#S3"], "task": "t"}, {"t": "report", "id": "agent-res", "status": "completed"}]
     with open(ledger, "a", encoding="utf-8") as f:
         f.write("".join(json.dumps(r) + "\n" for r in ledger_rows))
@@ -2397,6 +2395,7 @@ def docs_show_leg(tmp: Path) -> None:
 
     gone = "0" * 40
     ledger_rows = [
+        {"t": "optin", "ts": "2026-01-01T00:00:00.000Z", "session": None},
         {"t": "req", "id": "req:1", "text": "review me", "msg": "a1b2c3d4.00000001"},
         {"t": "req", "id": "req:2", "text": "open one", "msg": "a1b2c3d4.00000001", "at": f"{N}#D1"},
         {"t": "req", "id": "req:3", "text": "closed by citation", "msg": "a1b2c3d4.00000001"},
@@ -3411,7 +3410,8 @@ def init_leg(tmp: Path) -> None:
         check("before init, `rec` refuses", rec().returncode == 2)
         p = init(repo)
         check("init: exit 0", p.returncode == 0, p.stdout + p.stderr)
-        check("init: opt-in marker, no ledger row", (priv / ".project-docs").is_file() and not (priv / ".ledger.jsonl").exists())
+        ledger_rows = [json.loads(x) for x in (priv / ".ledger.jsonl").read_text(encoding="utf-8").splitlines()]
+        check("init: opt-in marker and one `optin` ledger row (the instant)", (priv / ".project-docs").is_file() and [r["t"] for r in ledger_rows] == ["optin"] and ledger_rows[0]["ts"].endswith("Z"), str(ledger_rows))
         check("init: /docs/.agent/ in info/exclude, no .gitignore, git ignores the corpus",
               "/docs/.agent/" in (repo / ".git" / "info" / "exclude").read_text(encoding="utf-8") and not (repo / ".gitignore").exists()
               and run(["git", "check-ignore", "-q", "docs/.agent/x"], repo).returncode == 0)
@@ -3420,6 +3420,9 @@ def init_leg(tmp: Path) -> None:
               all(n in log for n in (".project-docs", ".gitignore")) and "docs_state.py init" in log, log)
         check("init: the product repo sees nothing", run(["git", "status", "--porcelain", "--untracked-files=all"], repo).stdout == "",
               run(["git", "status", "--porcelain"], repo).stdout)
+        before_rows = (priv / ".ledger.jsonl").read_bytes()
+        again = init(repo)  # run again: changes nothing it finds done
+        check("init again: exit 0, the ledger unchanged", again.returncode == 0 and (priv / ".ledger.jsonl").read_bytes() == before_rows, again.stdout + again.stderr)
         check("init without --gate: no pre-commit installed", not (repo / ".git" / "hooks" / "pre-commit").exists())
         p = tool("docs_drift.py", "--only", "visibility", cwd=repo)
         check("drift runs on the new corpus: visibility 0", p.returncode == 0 and "=== visibility: 0 ===" in p.stdout, p.stdout + p.stderr)

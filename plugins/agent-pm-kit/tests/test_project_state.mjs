@@ -20,15 +20,15 @@ const payload = (n) => { const o = JSON.parse(restore(fs.readFileSync(path.join(
 const withIds = (recs) => recs.map((o, i) => (o.type === "user" && !o.promptId ? { ...o, uuid: o.uuid ?? uuid(`f000000${i + 1}`), promptId: uuid(`a000000${i + 1}`) } : o));
 const text = (o) => (typeof o.message.content === "string" ? o.message.content : o.message.content.map((x) => x.text ?? "").join(" ")).trim();
 
-// Project with a corpus whose opt-in marker has mtime `adoptTs` (marker: null = no marker); the transcript lives at <home>/t<n>/<session>.jsonl (the session = the file name).
+// Project with a corpus: the opt-in instant is the ledger's `optin` row at `adoptTs` (optin: false = a pre-0.1.22 marker with no row; marker: null = a bare docs/.agent, no state store); the marker's mtime is never read. The transcript lives at <home>/t<n>/<session>.jsonl (the session = the file name).
 let seq = 0; // several projects per test: each its own directory and transcript
-function project(h, recs, { adoptTs = "2026-12-04T00:00:00.000Z", msgKeys = [], marker = "" } = {}) {
+function project(h, recs, { adoptTs = "2026-12-04T00:00:00.000Z", msgKeys = [], marker = "", optin = true } = {}) {
   const n = seq++;
   const proj = path.join(h.home, `proj${n}`);
   fs.mkdirSync(path.join(proj, ".git"), { recursive: true });
   fs.mkdirSync(path.join(proj, "docs", ".agent"), { recursive: true });
-  if (marker !== null) { const mk = path.join(proj, "docs", ".agent", ".project-docs"); fs.writeFileSync(mk, marker); fs.utimesSync(mk, new Date(adoptTs), new Date(adoptTs)); } // null = a bare docs/.agent, no state store
-  const ledger = [...msgKeys.map((key) => ({ t: "msg", key, session: key.slice(0, 8), ts: adoptTs, reqs: null }))];
+  if (marker !== null) fs.writeFileSync(path.join(proj, "docs", ".agent", ".project-docs"), marker);
+  const ledger = [...(marker !== null && optin ? [{ t: "optin", ts: adoptTs, session: null }] : []), ...msgKeys.map((key) => ({ t: "msg", key, session: key.slice(0, 8), ts: adoptTs, reqs: null }))];
   fs.writeFileSync(path.join(proj, "docs", ".agent", ".ledger.jsonl"),ledger.map((r) => `${JSON.stringify(r)}\n`).join(""));
   const transcript = path.join(h.home, `t${n}`, `${SESSION}.jsonl`);
   fs.mkdirSync(path.dirname(transcript), { recursive: true });
@@ -211,9 +211,26 @@ test("stop: each unrecorded key blocks once, ever -- stop_hook_active, later Sto
   assert.equal(stop(h, done).out, "");
 }));
 
-test("stop: messages before the marker's mtime are never checked", () => withHome((h) => {
+test("stop: messages before the opt-in row's ts are never checked", () => withHome((h) => {
   const p = project(h, LOOP(), { adoptTs: "2026-12-04T21:40:00.000Z" }); // between `hi` and `再一則`
   assert.deepEqual(reasonKeys(stop(h, p)), [KEY_AGAIN]);
+}));
+
+test("pending: rewriting the marker (an older or a newer mtime, new content) moves nothing: the gate starts at the optin row", () => withHome((h) => {
+  const p = project(h, LOOP(), { adoptTs: "2026-12-04T21:40:00.000Z" }); // the row: between `hi` and `再一則`
+  const mk = path.join(p.proj, "docs", ".agent", ".project-docs");
+  for (const ts of ["2026-11-01T00:00:00.000Z", "2026-12-08T00:00:00.000Z"]) {
+    fs.writeFileSync(mk, "migration: incremental\n");
+    fs.utimesSync(mk, new Date(ts), new Date(ts));
+    assert.equal(pending(h, p, p.transcript).out, `${KEY_AGAIN}\n`, ts);
+  }
+}));
+
+test("pending / stop / prompt: a marker with no optin row (pre-0.1.22) gates nothing until migration 0.1.22_optin_row writes the row", () => withHome((h) => {
+  const p = project(h, LOOP(), { optin: false });
+  assert.equal(pending(h, p, p.transcript).out, "");
+  assert.deepEqual([stop(h, p).rc, stop(h, p).out], [0, ""]);
+  assert.equal(prompt(h, p, "payload-ups-plain-28.json").out, "");
 }));
 
 test("stop: no marker, no docs/.agent, or a worker session -> no output, no block", () => withHome((h) => {
@@ -340,7 +357,7 @@ test("session-start: PM in a project with docs/.agent gets docs_state show + con
 }));
 
 test("session-start: 50 dispatch anomalies are listed uncapped, and once `resolve` rows clear them the injected show block stays under its 6000-char cap", () => withHome((h) => {
-  const p = project(h, []); // marker mtime 2026-12-04; the dispatches below are judged (ts after it)
+  const p = project(h, []); // opt-in row 2026-12-04; the dispatches below are judged (ts after it)
   const ledger = path.join(p.proj, "docs", ".agent", ".ledger.jsonl");
   const dispatches = Array.from({ length: 50 }, (_, i) => ({ t: "dispatch", id: `d-${String(i).padStart(3, "0")}`, role: "researcher", nodes: [`p.md#Q${i}`], task: `task ${i}`, ts: "2026-12-05T00:00:00.000Z" }));
   const shown = (ctx) => { const c = ctx.replace(/\r\n/g, "\n"); return c.slice(c.indexOf("$ docs_state.py show\n"), c.indexOf("\n\n$ context_usage.py --state\n")); }; // Windows: python's CRLF

@@ -1958,6 +1958,67 @@ class StateLedger(unittest.TestCase):
         self.assertEqual(self.mig("plan", STATE_ID), (0, [{"id": STATE_ID, "pending": False, "lines": []}]))  # nothing pending: a rerun is a no-op
 
 
+OPTIN_ID = "0.1.22_optin_row"
+LEDGER_REL = "docs/.agent/.ledger.jsonl"
+
+
+class OptinRow(unittest.TestCase):
+    """The shipped 0.1.22_optin_row through the real migrate.py: a marker with no `optin` row gets one (ts = the first ledger row's ts, the apply time when no row has one); no marker or a row already -> not pending; a rerun is a no-op."""
+
+    FIRST = "2026-12-01T09:00:00.000Z"
+    FILES = {
+        "docs/.agent/.project-docs": "",
+        LEDGER_REL: ('{"t": "msg", "key": "abcd1234.0123abcd", "session": "abcd1234", "ts": "2026-12-01T09:00:00.000Z", "reqs": null}\n'
+                     '{"t": "req", "id": "req:1", "ts": "2026-12-02T09:00:00.000Z", "session": "abcd1234", "msg": "abcd1234.0123abcd", "text": "x"}\n'),
+    }
+    setUp, tearDown, mig = NotesStore.setUp, NotesStore.tearDown, NotesStore.mig
+
+    def rows(self):
+        with open(os.path.join(self.p, *LEDGER_REL.split("/")), encoding="utf-8") as fh:
+            return [json.loads(x) for x in fh.read().splitlines()]
+
+    def ids(self):
+        return [m["id"] for m in self.mig("list")[1]]
+
+    def test_plan_names_the_first_row_ts_and_writes_nothing(self):
+        before = self.rows()
+        self.assertIn(OPTIN_ID, self.ids())
+        self.assertEqual(self.mig("plan", OPTIN_ID), (0, [{"id": OPTIN_ID, "pending": True, "lines": [f"docs/.agent/.ledger.jsonl: `optin` row, ts {self.FIRST}"]}]))
+        self.assertEqual(self.rows(), before)
+
+    def test_apply_appends_one_row_with_the_first_ts_and_a_rerun_is_a_no_op(self):
+        before = self.rows()
+        self.assertEqual(self.mig("apply", OPTIN_ID), (0, {"applied": [OPTIN_ID]}))
+        after = before + [{"t": "optin", "ts": self.FIRST, "session": None}]
+        self.assertEqual(self.rows(), after)
+        self.assertEqual(self.mig("apply", OPTIN_ID), (0, {"applied": []}))
+        self.assertEqual(self.rows(), after)
+        self.assertNotIn(OPTIN_ID, self.ids())
+
+    def test_no_marker_or_a_row_already_is_not_pending(self):
+        before = self.rows()
+        marker = os.path.join(self.p, "docs", ".agent", ".project-docs")
+        os.remove(marker)
+        self.assertNotIn(OPTIN_ID, self.ids())
+        rc, out = self.mig("apply", OPTIN_ID)  # 0.1.19_handoff_retire is listed as guided here (docs/.agent without the marker): not applied
+        self.assertEqual((rc, out["applied"]), (0, []))
+        self.assertEqual(self.rows(), before)
+        open(marker, "w", encoding="utf-8").close()
+        with open(os.path.join(self.p, *LEDGER_REL.split("/")), "a", encoding="utf-8") as fh:
+            fh.write('{"t": "optin", "ts": "2026-12-03T09:00:00.000Z", "session": null}\n')
+        self.assertNotIn(OPTIN_ID, self.ids())
+
+    def test_no_timestamped_row_takes_the_apply_time(self):
+        from datetime import datetime, timezone
+        os.remove(os.path.join(self.p, *LEDGER_REL.split("/")))
+        before = datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+        self.assertEqual(self.mig("apply", OPTIN_ID), (0, {"applied": [OPTIN_ID]}))
+        after = datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+        (row,) = self.rows()
+        self.assertEqual(row["t"], "optin")
+        self.assertTrue(before <= row["ts"] <= after, row)
+
+
 def run_classes_in_parallel(jobs):
     """Each TestCase class in its own interpreter, `jobs` at a time: every test builds its own temp HOME and project, and spends its time waiting on migrate.py / git subprocesses, so classes overlap their waits. -> exit code."""
     from concurrent.futures import ThreadPoolExecutor
