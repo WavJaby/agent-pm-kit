@@ -9,14 +9,15 @@
 // Failure policy: any error in a hook mode -> exit 0, logged (lib/hook-errors.mjs): the gate fails open, visibly; a compaction is never blocked.
 // Usage: node project-state.mjs session-start|pre-compact|stop|prompt < hook-payload.json ; node project-state.mjs pending <transcript.jsonl>
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { hookError } from "../lib/hook-errors.mjs";
 import { DOCS_TABLE, docsPaths, optInAt, projectRoot, stateOn, stateRoot } from "../lib/paths.mjs";
 import { runTool } from "../lib/run-tool.mjs";
 import { readLedger } from "./dispatch-log.mjs";
-import { PM, addContext, block, isDirectRun, managerMessages, promptMessage, readPayload, role, sticky } from "./sticky.mjs";
+import { PM, addContext, block, isDelegatedThread, isDirectRun, managerMessages, promptMessage, readPayload, role, sticky } from "./sticky.mjs";
+import { paceBand } from "./pace.mjs";
 
 const SELF = fileURLToPath(import.meta.url);
 const STATE_PY = fileURLToPath(new URL("../skills/project-docs/tools/docs_state.py", import.meta.url));
@@ -64,6 +65,59 @@ function firstBlocks(missing) {
 export function blockReason(missing) {
   const list = missing.map((m) => `${m.key} ${JSON.stringify(m.text.replace(/\s+/g, " ").slice(0, REASON_TEXT_CHARS))}`).join("; ");
   return `unrecorded manager messages: ${list}. Record them now with one docs_state.py rec call (stdin JSON, a key per message, null = opens and decides nothing, a pure question answered this turn included; a reply that approves or picks, an option answer included, = at + record; a new request left open = text only, at only with record; ref = adds to an existing open request; also = earlier messages of the same request; problems you found yourself are listed in the reply and opened only once the manager confirms, one request per type or module): ${REC_SHAPE}`;
+}
+
+// Stop gate, T3 PM session (context_usage.t3_thread): at the land or stop band with no /compact queued since the last compaction, block once per band per compaction with that band's exact-call text. The band is the one pace.mjs stored (context_usage's own text; no python here).
+const BAND_NAME = /(?:^|: )(land|stop): /; // band texts start with their name (context_usage BANDS, T3_RULES)
+const TAIL_BYTES = 4 << 20; // a hook never reads a whole transcript; a queued /compact and the last compaction sit in its tail
+
+/** The PM's own thread id in a T3 PM session, else "" (context_usage.t3_thread in JS): T3CODE_THREAD_ID set, not a delegated thread, unless setup.json records t3: false. */
+export function t3Thread(env = process.env) {
+  const thread = env.T3CODE_THREAD_ID ?? "";
+  if (!thread || isDelegatedThread(env)) return "";
+  let setup = {};
+  try { setup = JSON.parse(readFileSync(join(stateRoot(), "setup.json"), "utf8").replace(/^﻿/, "")); } catch { /* absent: the T3 default */ }
+  return setup.t3 === false ? "" : thread;
+}
+
+/** The transcript's last TAIL_BYTES as lines; the first may be cut (JSON.parse skips it). */
+function tailLines(path) {
+  const size = statSync(path).size;
+  const len = Math.min(size, TAIL_BYTES);
+  const buf = Buffer.alloc(len);
+  const fd = openSync(path, "r");
+  try { readSync(fd, buf, 0, len, size - len); } finally { closeSync(fd); }
+  return buf.toString("utf8").split("\n");
+}
+
+const parseLine = (line) => { try { return JSON.parse(line); } catch { return null; } };
+
+/** Scan back from the end; the first of: this thread's own t3_thread_send tool_use with message /compact (queued), or the last main-thread compact_boundary ({stamp, epoch}). Neither -> nothing queued, no boundary. */
+export function compactState(path, thread) {
+  const lines = tailLines(path);
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i];
+    if (line.includes('"compact_boundary"')) {
+      const o = parseLine(line);
+      if (o?.subtype === "compact_boundary" && !o.isSidechain) return { queued: false, boundary: { stamp: o.timestamp ?? "?", epoch: Date.parse(o.timestamp) / 1000 } };
+    } else if (line.includes('"/compact"') && line.includes("t3_thread_send")) {
+      const content = parseLine(line)?.message?.content;
+      if (Array.isArray(content) && content.some((c) => c?.type === "tool_use" && /t3_thread_send$/.test(c.name ?? "") && c.input?.threadId === thread && String(c.input?.message ?? "").trim() === "/compact")) return { queued: true, boundary: null };
+    }
+  }
+  return { queued: false, boundary: null };
+}
+
+/** The Stop gate's block reason for a T3 PM session at the land or stop band with no /compact queued since the last compaction; "" when silent: not T3, no transcript or measure, another band, the measure older than the last compaction, queued, or blocked before for this band and compaction. */
+export function compactBlock(p, env = process.env) {
+  const thread = t3Thread(env);
+  if (!thread || !p.transcript_path) return "";
+  const m = paceBand(p.session_id);
+  if (!m || typeof m.band !== "string" || !BAND_NAME.test(m.band)) return "";
+  const { queued, boundary } = compactState(p.transcript_path, thread);
+  if (queued || (boundary && boundary.epoch > m.t)) return "";
+  if (!firstBlocks([{ key: `compact:${p.session_id}:${m.band.split(":")[0]}:${boundary?.stamp ?? "none"}` }]).length) return "";
+  return `no /compact queued since the last compaction, at the band: ${m.band}. Or, when the work in flight needs more room, extend this session instead: \`context_usage.py --extend K --session ${p.session_id}\` (K in thousand tokens), stating the size and reason.`;
 }
 
 /** Projects already asked (I6), keyed by repo root; in the plugin state root, never in the project. Value {v, date}; a bare date string = asked with the pre-I6 text. */
@@ -138,14 +192,15 @@ function handle(mode, p) {
     return;
   }
   const a = adoption(p.cwd ?? process.cwd());
+  if (mode === "stop") {
+    const fresh = a ? firstBlocks(unrecorded(p.transcript_path, a.rows, a.since)) : [];
+    const reasons = [compactBlock(p), fresh.length ? blockReason(fresh) : ""].filter(Boolean);
+    if (reasons.length) block(reasons.join(" "));
+    return;
+  }
   if (!a) {
     const text = mode === "prompt" ? offer(p.cwd) : undefined;
     if (text) addContext("UserPromptSubmit", sticky("project-state", PM, text));
-    return;
-  }
-  if (mode === "stop") {
-    const fresh = firstBlocks(unrecorded(p.transcript_path, a.rows, a.since));
-    if (fresh.length) block(blockReason(fresh));
     return;
   }
   const m = promptMessage(p.transcript_path, a.since, p);

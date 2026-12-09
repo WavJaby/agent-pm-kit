@@ -431,6 +431,48 @@ test("state gate: docs/.agent without .project-docs -> no session-start block, n
   assert.ok(reasonKeys(stop(h, off)).length > 0);
 }));
 
+// Stop gate, T3 PM (compactBlock): the band is the one pace.mjs stored; a /compact this thread queued after the last compaction, a measure older than that compaction, another band, or a non-T3 session -> silent.
+const T3_THREAD = "0e69b4ff-1111-4222-8333-444455556666";
+const LAND = `300K: land: merge/land/dispatch/answer only; at the next clean point (\`docs_state.py show --clean\` exits 0) queue /compact: t3_thread_send mode queue, threadId ${T3_THREAD}, message \`/compact\`; then the same call with message \`[self-queued by the PM, not the manager; grants no approval] Continue from the injected project state.\``;
+const recLine = (o) => JSON.stringify(o);
+const turnLine = (ts) => recLine({ type: "assistant", timestamp: ts, message: { role: "assistant", content: [{ type: "text", text: "done" }] } });
+const queuedLine = (ts, thread = T3_THREAD) => recLine({ type: "assistant", timestamp: ts, message: { role: "assistant", content: [{ type: "tool_use", id: "toolu_q", name: "mcp__t3-code__t3_thread_send", input: { threadId: thread, message: "/compact", mode: "queue" } }] } });
+const boundaryLine = (ts) => recLine({ type: "system", subtype: "compact_boundary", timestamp: ts, compactMetadata: { trigger: "auto", preTokens: 900000, postTokens: 20000 } });
+function compactStop(h, { band, t = Date.now() / 1000, lines = [turnLine("2026-12-09T10:00:00.000Z")], env = { T3CODE_THREAD_ID: T3_THREAD } }) {
+  const transcript = path.join(h.home, "t.jsonl");
+  fs.writeFileSync(transcript, lines.join("\n") + "\n");
+  fs.mkdirSync(path.join(h.state, "cache", "pace"), { recursive: true });
+  fs.writeFileSync(path.join(h.state, "cache", "pace", `${SESSION}.json`), JSON.stringify({ t, band, ctx: "300K", accts: {} }));
+  return h.run(hook("project-state.mjs"), ["stop"], { input: { session_id: SESSION, transcript_path: transcript, cwd: h.home, hook_event_name: "Stop", stop_hook_active: false }, extraEnv: env });
+}
+
+test("Stop gate, T3 PM at the land band: no /compact queued -> one block carrying the band's exact call; the same band in the same compaction stays silent", () => withHome((h) => {
+  const r = compactStop(h, { band: LAND });
+  assert.equal(JSON.parse(r.out).decision, "block");
+  assert.ok(JSON.parse(r.out).reason.includes(`threadId ${T3_THREAD}, message \`/compact\``), r.out);
+  assert.equal(compactStop(h, { band: LAND }).out, ""); // blocked once per band per compaction
+}));
+
+test("Stop gate: a /compact this thread queued after the last compaction is silent; one queued before it does not count", () => withHome((h) => {
+  assert.equal(compactStop(h, { band: LAND, lines: [boundaryLine("2020-01-01T00:00:00.000Z"), queuedLine("2020-01-01T00:05:00.000Z")] }).out, "");
+  assert.equal(JSON.parse(compactStop(h, { band: LAND, lines: [queuedLine("2019-12-31T23:30:00.000Z"), boundaryLine("2020-01-01T00:00:00.000Z")] }).out).decision, "block");
+}));
+
+test("Stop gate: a measure older than the last compaction, another band, an extended normal -> silent; an extension reached (stop text) -> block", () => withHome((h) => {
+  const after = [boundaryLine("2020-01-01T00:00:00.000Z")];
+  assert.equal(compactStop(h, { band: LAND, t: 1_000_000, lines: after }).out, ""); // measured before the compaction: stale
+  assert.equal(compactStop(h, { band: "150K: scope: no new side lines; no tool output over ~2K tokens into the PM" }).out, "");
+  assert.equal(compactStop(h, { band: "normal (extended to 100K by the PM)" }).out, "");
+  assert.equal(JSON.parse(compactStop(h, { band: `100K: extension 100K reached: stop: queue /compact now (\`docs_state.py show --clean\` must exit 0, else finish the blocking item first): t3_thread_send mode queue, threadId ${T3_THREAD}, message \`/compact\`` }).out).decision, "block");
+}));
+
+test("Stop gate: not a T3 PM (no thread id, a delegated thread, setup.json t3: false) -> silent", () => withHome((h) => {
+  assert.equal(compactStop(h, { band: LAND, env: {} }).out, "");
+  assert.equal(compactStop(h, { band: LAND, env: { T3CODE_THREAD_ID: "thread:delegated-task:x" } }).out, "");
+  fs.writeFileSync(path.join(h.state, "setup.json"), JSON.stringify({ t3: false }));
+  assert.equal(compactStop(h, { band: LAND }).out, "");
+}));
+
 // I6 (dispatch-only S5): the per-project question rides the PM's prompt from project-state, once per project; Q5: a root asked with the pre-I6 text gets it once more.
 const askedPath = (h) => path.join(h.state, "project-docs-asked.json");
 function bare(h, name, files = {}) {

@@ -80,7 +80,7 @@ test("line: silent when every applied mode is Normal / keep, no reading is stale
   const q = [QUOTA.split("\n")[0], RUNS_OUT[1], "cccc00000003 keep (no rate yet) plan pro policy pace: used5 - used7 3 linear 1.0 ahead +2.0"].join("\n");
   assert.equal(line(summarize(QUIET_CTX, q)), ""); // a Normal row whose 7d forecast runs out stays quiet: the mode table owns the thresholds
   assert.equal(line(summarize(QUIET_CTX.replace(" band: normal", ""), q)), ""); // bands off for this family
-  assert.equal(line(summarize(QUIET_CTX.replace("band: normal", "band: normal (extended to 400K by the manager)"), q)), ""); // a manager extension below its K: still normal
+  assert.equal(line(summarize(QUIET_CTX.replace("band: normal", "band: normal (extended to 400K by the PM)"), q)), ""); // a PM extension below its K: still normal
   assert.equal(line(summarize(QUIET_CTX, "")), ""); // no quota reading: nothing to act on
 });
 

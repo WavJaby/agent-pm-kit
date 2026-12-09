@@ -1,0 +1,38 @@
+name: ci-retry
+# Why: GitHub capacity cancels a macOS job before its first step ("The job was not acquired by Runner of type hosted"); that is not a test failure.
+# Reruns a failed `ci` run only when every failed job is such a job (0 steps, or that annotation). Any other failure stays failed.
+# Max 2 extra attempts: a rerun happens from run_attempt 1 and 2 only.
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+permissions:
+  actions: write  # gh run rerun
+  checks: read  # job check-run annotations
+jobs:
+  retry:
+    if: github.event.workflow_run.run_attempt < 3 && (github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'cancelled')
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      RUN_ID: ${{ github.event.workflow_run.id }}
+      ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+    steps:
+      - name: rerun when only macOS jobs that never started failed
+        run: |
+          set -euo pipefail
+          failed=$(gh api --paginate "repos/$REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs" --jq '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped") | "\(.name)\t\(any(.labels[]; startswith("macos")))\t\(.steps | length)\t\(.check_run_url)"')
+          if [ -z "$failed" ]; then echo "no failed job: nothing to rerun"; exit 0; fi
+          retry=true
+          while IFS=$'\t' read -r name macos steps check; do
+            if [ "$macos" != true ]; then echo "no rerun: $name is not a macOS job"; retry=false; break; fi
+            if [ "$steps" -gt 0 ]; then
+              capacity=$(gh api "${check#https://api.github.com/}/annotations" --jq 'any(.[]; .message | contains("was not acquired by Runner"))')
+              if [ "$capacity" != true ]; then echo "no rerun: $name ran steps"; retry=false; break; fi
+            fi
+          done <<< "$failed"
+          if [ "$retry" = true ]; then
+            echo "rerun failed jobs of run $RUN_ID (attempt $ATTEMPT): only macOS jobs that never started"
+            gh run rerun "$RUN_ID" --failed --repo "$REPO"
+          fi

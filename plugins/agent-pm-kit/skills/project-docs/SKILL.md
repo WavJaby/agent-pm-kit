@@ -34,7 +34,7 @@ Ask in order; the first yes decides. The machine check column names the check th
 
 The conclusion goes up the order (the comment, or the module doc's decision line), the numbers down (note, evidence), linked.
 
-Plan lifecycle: `plan/<repo path>/` exists only while an item there has an open item state or none yet. Done: the landing worker updates the module doc (how it works now) and adds its decision line; the plan doc moves to `archive/plan/<repo path>/` with its evidence. Rejected or obsolete: `rec` `state` `dropped <date> <why>`, then archive. Status is never a file or a doc line: existence = open, item state = the ledger row (`show`).
+Plan lifecycle: `plan/<repo path>/` exists only while an item there has an open item state or none yet. Done: the item's implementer updates the module doc (how it works now) and adds its decision line; when the PM lands the plan's last open item, the PM moves the plan doc to `archive/plan/<repo path>/` with its evidence (landing is the PM's). Rejected or obsolete: `rec` `state` `dropped <date> <why>`, then archive. Status is never a file or a doc line: existence = open, item state = the ledger row (`show`).
 
 Recall a memory tool injects (`history` tier, rule personal-memory) loses to `docs/` on a conflict; a recalled fact worth keeping is written to its home above.
 

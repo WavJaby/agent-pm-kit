@@ -30,8 +30,14 @@ class Schema(unittest.TestCase):
         old = {**d, "x": {"files": 7, "root_cause": True}}  # an older row's x features: read, dropped
         self.assertEqual(rl.check_row(old), d)
         self.assertEqual(d["chain"], [rl.candidate(S), rl.candidate(T)])
+        routed = rl.dispatch_row(10.5, "t1", "bounded", S, id="agent-1")
+        self.assertEqual(routed["id"], "agent-1")
+        self.assertNotIn("id", rl.check_row(d))  # old dispatch rows still load
         o = rl.outcome_row(11, "t1", S, "fail")
         self.assertEqual(set(o), {"v", "type", "t", "task", "candidate", "outcome"})
+        report = rl.report_row(12, "t1", S, "agent-1", project="C:/repo")
+        self.assertEqual(set(report), {"v", "type", "t", "task", "candidate", "id", "project"})
+        self.assertEqual(rl.check_row(json.loads(json.dumps(report))), report)
 
     def test_rejects_invalid_values(self):
         cases = [
@@ -43,6 +49,7 @@ class Schema(unittest.TestCase):
             lambda: rl.dispatch_row(1, "t1", "bounded", S, chain=[S, T, T]),  # chain longer than s -> t
             lambda: rl.dispatch_row(1, "t1", "bounded", T, chain=[S]),  # dispatched candidate not in the chain
             lambda: rl.outcome_row(1, "t1", S, "capped"),  # a capped round writes no row
+            lambda: rl.report_row(1, "t1", S, ""),  # empty dispatch id
         ]
         for case in cases:
             with self.subTest(case=case):
@@ -81,6 +88,18 @@ class Attempts(unittest.TestCase):
         rows = [rl.dispatch_row(1, "t1", "design", S), rl.dispatch_row(2, "t1", "design", S)]
         a = rl.open_attempts(rows)
         self.assertEqual((len(a), a[0]["n"], a[0]["t_open"]), (1, 2, 1.0))
+
+    def test_wall_sums_reported_rounds_and_counts_a_round_without_a_report(self):
+        rows = [rl.dispatch_row(10, "wall-t", "bounded", S, id="round-1"), rl.report_row(14, "wall-t", S, "round-1"),
+                rl.dispatch_row(20, "wall-t", "bounded", S, id="round-2"), rl.report_row(25, "wall-t", S, "round-2"),
+                rl.dispatch_row(30, "wall-t", "bounded", S, id="round-3")]
+        attempt = rl.attempts(rows)[0]
+        self.assertEqual((attempt["n"], attempt["wall"]), (3, 9.0))  # 4 + 5 seconds; round 3 has no report but remains in n
+
+    def test_wall_ignores_report_for_old_dispatch_without_id(self):
+        old = rl.dispatch_row(10, "legacy-t", "bounded", S)
+        attempt = rl.attempts([old, rl.report_row(14, "legacy-t", S, "other-id")])[0]
+        self.assertEqual((attempt["n"], attempt["wall"]), (1, 0.0))
 
     def test_outcome_without_dispatch_is_a_closed_attempt(self):
         a = rl.attempts([rl.outcome_row(5, "t9", S, "abandoned")])
@@ -179,7 +198,7 @@ class Cli(unittest.TestCase):
     def test_hook_writes_dispatch_then_outcome_show_audit(self):
         with tempfile.TemporaryDirectory() as d:
             repo = git_repo(d, "proj")
-            r = self.run_hook(d, {"t": 100, "brief": "Task: cli-t\nKind: bounded\n", "kind": "bounded", "session": None, "model": "claude-haiku-5-5",
+            r = self.run_hook(d, {"t": 100, "brief": "Task: cli-t\nKind: bounded\n", "kind": "bounded", "session": None, "model": "claude-haiku-5-5", "id": "cli-id",
                                   "provider": None, "options": {}, "cwd": repo})
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertEqual(r.stdout, "")
@@ -195,6 +214,22 @@ class Cli(unittest.TestCase):
             self.assertEqual(len(rl.read_rows(d)[0]), 2)
             r = self.run_cli(d, "audit", "--project", repo)  # nothing open: no transcript read
             self.assertEqual((r.returncode, r.stdout.strip()), (0, f"no open attempts (project {rl.project_key(repo)})"))
+
+    def test_report_subcommand_matches_dispatch_id_and_is_idempotent(self):
+        with tempfile.TemporaryDirectory() as d:
+            repo = git_repo(d, "proj")
+            project = rl.project_key(repo)
+            rl.append([rl.dispatch_row(100, "cli-report", "bounded", S, project=project, id="agent-report")], d)
+            r = self.run_cli(d, "report", "agent-report", "--project", repo)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            rows = rl.read_rows(d)[0]
+            self.assertEqual([(x["type"], x.get("id")) for x in rows], [("dispatch", "agent-report"), ("report", "agent-report")])
+            self.assertEqual((rows[1]["task"], rows[1]["candidate"], rows[1]["project"]), ("cli-report", rl.candidate(S), project))
+            r = self.run_cli(d, "report", "agent-report", "--project", repo)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            r = self.run_cli(d, "report", "no-routing-row", "--project", repo)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(len(rl.read_rows(d)[0]), 2)
 
     def test_project_scopes_outcome_and_audit(self):
         # F3: attempt key (project, task, candidate); outcome closes only the caller's project's attempt; '?' = rows without a project; audit lists the caller's, --all every one
@@ -244,15 +279,15 @@ class Cli(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             plain = os.path.join(d, "nogit")
             os.makedirs(os.path.join(plain, "docs", ".agent"))
-            r = self.run_hook(d, {"t": 100, "brief": "Task: nogit-t\nKind: bounded\n", "kind": "bounded", "session": None, "model": "claude-haiku-5-5",
+            r = self.run_hook(d, {"t": 100, "brief": "Task: nogit-t\nKind: bounded\n", "kind": "bounded", "session": None, "model": "claude-haiku-5-5", "id": "nogit-id",
                                   "provider": None, "options": {}, "cwd": plain})
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertEqual(rl.read_rows(d)[0][-1]["project"], rl.project_key(plain))
 
     def test_bad_hook_input_is_refused(self):  # kind outside the list, no task, not JSON, not an object: rc 2, nothing written
-        base = {"t": 1, "brief": "Task: x\nKind: bounded\n", "kind": "bounded", "session": None, "model": "claude-haiku-5-5", "provider": None}
+        base = {"t": 1, "brief": "Task: x\nKind: bounded\n", "kind": "bounded", "session": None, "model": "claude-haiku-5-5", "provider": None, "id": "hook-id"}
         with tempfile.TemporaryDirectory() as d:
-            for bad in ({**base, "kind": "bogus"}, {**base, "brief": "Kind: bounded\n"}, {**base, "provider": "gpt"}):  # gpt: no PROVIDERS prefix
+            for bad in ({**base, "kind": "bogus"}, {**base, "brief": "Kind: bounded\n"}, {**base, "provider": "gpt"}, {**base, "id": None}):  # gpt: no PROVIDERS prefix; explicit null id is invalid
                 r = self.run_hook(d, bad)
                 self.assertEqual(r.returncode, 2, bad)
             r = subprocess.run([sys.executable, "-I", os.path.join(SCRIPTS, "route_log.py"), "--state", d, "hook"], input="[1]",
@@ -268,7 +303,7 @@ class Cli(unittest.TestCase):
                 f.write(json.dumps({"t": 1, "session_id": "s9", "acct": "old000000000"}) + "\n" + json.dumps({"t": 2, "session_id": "s9", "acct": "300000000003"}) + "\n")
             with open(os.path.join(d, "accounts.json"), "w", encoding="utf-8") as f:
                 json.dump({"accounts": {"200000000002": {"t3_provider": "claudeAgent_claude_x"}, "100000000001": {"t3_provider": "claudeAgent"}}}, f)
-            base = {"t": 100, "brief": "Task: hk-1\nKind: review\n", "kind": "review", "session": "s9", "model": "claude-haiku-5-5", "provider": None, "options": {}}
+            base = {"t": 100, "brief": "Task: hk-1\nKind: review\n", "kind": "review", "session": "s9", "model": "claude-haiku-5-5", "provider": None, "options": {}, "id": "hook-id"}
             # PROVIDERS: harness + effort option id per provider (T3 orchestrator_capabilities shapes, 2026-12-07); another provider's option id is ignored
             cases = [
                 (base, {"model": "haiku", "effort": "?", "harness": "claude-code", "budget": "300000000003"}),
@@ -282,8 +317,8 @@ class Cli(unittest.TestCase):
             ]
             for obj, cand in cases:
                 row = rl.hook_row(obj, d)
-                self.assertEqual((row["src"], row["candidate"], row["chain"], row["kind"], row["rank"], row["best"], row["tie"], row["session"]),
-                                 ("hook", cand, [cand], "review", None, None, None, obj["session"]), obj)
+                self.assertEqual((row["src"], row["candidate"], row["chain"], row["kind"], row["rank"], row["best"], row["tie"], row["session"], row["id"]),
+                                 ("hook", cand, [cand], "review", None, None, None, obj["session"], "hook-id"), obj)
                 self.assertEqual(rl.read_rows(d)[1], 0)  # hook_row only builds: nothing written
             self.assertFalse(os.path.exists(rl.log_path(d)))
             rl.append([rl.hook_row(base, d)], d)
@@ -294,7 +329,7 @@ class Cli(unittest.TestCase):
         self.assertNotIn("src", rl.dispatch_row(1, "t1", "bounded", S))
 
     def test_hook_task_is_the_task_line_name(self):  # quota_lib.worker_tags: the Task: line's one token, behind a T3 sender line; placeholder, prose or no Task: line -> refused
-        base = {"t": 1, "kind": "bounded", "session": None, "model": "claude-haiku-5-5", "provider": None}
+        base = {"t": 1, "kind": "bounded", "session": None, "model": "claude-haiku-5-5", "provider": None, "id": "task-id"}
         with tempfile.TemporaryDirectory() as d:
             for brief, task in (("Task: plan_x-P4\nKind: bounded", "plan_x-P4"),
                                 ('[T3 Code: the agent in T3 thread "t-1" sent this message, not the user.]\nTask: sent-x\nKind: bounded\n', "sent-x")):
@@ -306,7 +341,7 @@ class Cli(unittest.TestCase):
 
     def test_hook_reads_the_brief_as_utf8(self):  # the hook's stdin is the brief's UTF-8 bytes, whatever the locale encoding
         obj = {"t": 1, "brief": "Task: utf8-x\nKind: bounded\nNote: ō\n", "kind": "bounded", "session": None, "model": "claude-haiku-5-5",
-               "provider": None}
+               "provider": None, "id": "utf8-id"}
         with tempfile.TemporaryDirectory() as d:
             r = subprocess.run([sys.executable, "-I", os.path.join(SCRIPTS, "route_log.py"), "--state", d, "hook"], input=json.dumps(obj, ensure_ascii=False).encode("utf-8"),
                                capture_output=True, timeout=120)

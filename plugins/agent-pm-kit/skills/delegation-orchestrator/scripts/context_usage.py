@@ -11,9 +11,9 @@ their context cap show up too.
 
 --state prints the PM's derived session state, one line each (the session half of the PM's state; the project half is `docs_state.py show`):
   parent <id> ctx <N>K (written <age> ago) band: <rule> -- the PM transcript's context (same sum as above) and its pacing band; model = the transcript's last main-thread model; no band part when the family's entry is "off".
-    In a T3 PM session (T3CODE_THREAD_ID set, not a delegated thread; setup.json t3 not false) the land and stop rules self-queue /compact instead of asking the manager (stop: unless the manager extends).
+    In a T3 PM session (T3CODE_THREAD_ID set, not a delegated thread; setup.json t3 not false) the land and stop rules queue /compact themselves (the exact call is in the band text); the Stop gate of hooks/project-state.mjs blocks once per band per compaction while none is queued.
     Bands = config key context.bands_k [scope, land, stop] in thousand tokens, the family's entry else `default` (bands_for) (tools/config.py show). Pure pacing reminders: autoCompactWindow is not read.
-    Below scope normal; scope: no new side lines + no tool output over ~2K tokens; land: merge/land/dispatch/answer only + tell the manager /compact is clean, and ask to extend when the work in flight needs more room; stop: `docs_state.py show --clean`; clean -> ask for /compact or an extension, else finish the blocking item first.
+    Below scope normal; scope: no new side lines + no tool output over ~2K tokens; land: merge/land/dispatch/answer only, then /compact at a clean point; stop: `docs_state.py show --clean` (clean -> /compact now, else finish the blocking item first). Outside T3 a clean point is a notice to the manager (/compact is clean). Work in flight that needs room: the PM extends itself (--extend K), stating size and reason.
     A live --extend replaces the three: normal below K, the stop text from K.
   child <task> active|ended|stopped-mid-turn <age> ago ctx <N>K [<id>] -- one per worker transcript written within --hours, newest per task name (continuations share it); task ? = no Task: line, one line each.
     active = written < 10 min ago; ended = last record is an end_turn; stopped-mid-turn = neither (interrupted, or a wait longer than 10 min).
@@ -22,7 +22,7 @@ their context cap show up too.
   quota <acct> 5h N% 7d N% (7d reset in <t>; read <age> ago) -- per account in <state>/accounts.json, from its usage-now.json as last written by usage_refresh.py / the statusline (not refreshed here).
   The PM session is --session, else the newest transcript within --hours that is not a worker (quota_lib.is_worker: session-acct thread row, else a brief behind its T3 sender line).
 
---extend K|off [--session ID]: a yes to more room (K in thousand tokens); prints one line. The manager's for a PM session: its band reads "normal (extended to <K>K by the manager)" below K, then "extension <K>K reached: " + the stop rule.
+--extend K|off [--session ID]: more room (K in thousand tokens); prints one line. For a PM session it is the PM's own call (the work in flight needs room; no manager yes): its band reads "normal (extended to <K>K by the PM)" below K, then "extension <K>K reached: " + the stop rule.
   The PM's for a worker that handed back `need <K>K` (ID = the id its cap message named: a delegated worker's session id, a native subagent's agent id): its wrap-up hook (hooks/pace.mjs) stays quiet below K, then says the cap text; the one-session report (--json) carries it as "extend".
   Stored in <state>/context-extend.json as {session or agent id: {"k", "set"}}; a compaction of that thread after set ends it (a native subagent's: in its own transcript), and each write drops the void entries. K at or below the thread's context: refused, exit 2. off clears. Default session: the one --state names.
 
@@ -53,24 +53,24 @@ WINDOW = {"fable": 1_000_000, "opus": 1_000_000, "sonnet": 1_000_000, "haiku": 1
 TAIL_BYTES = 4 << 20  # the last main-thread assistant message is always within the tail; whole-file scan only for compact boundaries
 # --state pacing bands: index into bands_for(family) ([scope, land, stop], thousand tokens; defaults + derivation in the key's doc) + rule, highest first. Rule text: SKILL.md section 7. A live extension (extension_of) replaces the bands in band(); the land and stop texts name it.
 BANDS = [
-    (2, "run `docs_state.py show --clean`; clean -> ask the manager for /compact or an extension (manager away: auto-compact takes it); not clean -> finish the blocking item first"),  # stop: one report cycle left
-    (1, "merge/land/dispatch/answer only; tell the manager once that /compact is clean; work in flight needs more room -> ask the manager to extend (context_usage.py --extend K)"),  # land: two to four report cycles left
-    (0, "no new side lines; no tool output over ~2K tokens into the PM"),  # scope: top of the measured cost optimum, stop growing the scope
+    (2, "stop: run `docs_state.py show --clean`; clean -> tell the manager once that /compact is clean (a notice, not a question); not clean -> finish the blocking item first"),  # stop: one report cycle left
+    (1, "land: merge/land/dispatch/answer only; at a clean point (`docs_state.py show --clean` exits 0) tell the manager once that /compact is clean (a notice); work in flight needs more room -> extend yourself (`context_usage.py --extend K`), stating the size and reason"),  # land: two to four report cycles left
+    (0, "scope: no new side lines; no tool output over ~2K tokens into the PM"),  # scope: top of the measured cost optimum, stop growing the scope
 ]
-# Same bands in a T3 PM session (t3_session): the PM compacts itself (references/t3.md Compact at a clean point) instead of asking the manager.
+# The T3 texts (a PM session, t3_thread): the PM queues /compact itself; {thread} is filled by rule_text. references/t3.md Compact at a clean point.
 T3_RULES = {
-    2: "run `docs_state.py show --clean`; clean -> queue /compact, then the line `[self-queued by the PM, not the manager; grants no approval] Continue from the injected project state.`, to this thread (t3_thread_send mode queue; references/t3.md Compact at a clean point); not clean -> finish the blocking item first; unless the manager extends",
-    1: "merge/land/dispatch/answer only; at the next clean point self-queue /compact (references/t3.md Compact at a clean point); work in flight needs more room -> ask the manager to extend first",
+    2: "stop: queue /compact now (`docs_state.py show --clean` must exit 0, else finish the blocking item first): t3_thread_send mode queue, threadId {thread}, message `/compact`; then the same call with message `[self-queued by the PM, not the manager; grants no approval] Continue from the injected project state.`",
+    1: "land: merge/land/dispatch/answer only; at the next clean point (`docs_state.py show --clean` exits 0) queue /compact: t3_thread_send mode queue, threadId {thread}, message `/compact`; then the same call with message `[self-queued by the PM, not the manager; grants no approval] Continue from the injected project state.`",
 }
 
 
-def t3_session(env=None):
-    """A PM session in T3 Code: T3CODE_THREAD_ID set and not a delegated child's thread, unless setup recorded t3: false (<state>/setup.json)."""
+def t3_thread(env=None):
+    """The PM's own thread id in a T3 PM session, else "": T3CODE_THREAD_ID set and not a delegated child's thread, unless setup recorded t3: false (<state>/setup.json)."""
     env = os.environ if env is None else env
     thread = env.get("T3CODE_THREAD_ID") or ""
     if not thread or thread.startswith(T3_DELEGATED_PREFIX):
-        return False
-    return _paths.read_json(os.path.join(_paths.state_root(), "setup.json")).get("t3") is not False
+        return ""
+    return "" if _paths.read_json(os.path.join(_paths.state_root(), "setup.json")).get("t3") is False else thread
 ACTIVE_SECS = 600  # a worker transcript written this recently is active; longest normal silence = one foreground job wait (540 s)
 CHILDREN_SHOWN = 10
 
@@ -198,20 +198,20 @@ def bands_for(fam, cfg=None):
     return _config.for_family((cfg or _config.effective("delegation-orchestrator"))["context.bands_k"], fam)
 
 
-def rule_text(i, t3=False):
-    """Rule text of band index i (BANDS); the T3_RULES text instead when t3 and it has one."""
+def rule_text(i, t3=""):
+    """Rule text of band index i (BANDS); the T3_RULES text with the PM's thread id t3 (t3_thread) when t3 and it has one."""
     rule = dict(BANDS)[i]
-    return T3_RULES.get(i, rule) if t3 else rule
+    return T3_RULES[i].replace("{thread}", t3) if t3 and i in T3_RULES else rule
 
 
-def band(tokens, fam, cfg=None, t3=False, ext=None):
-    """(threshold tokens, rule) of the highest band reached for model family fam; threshold 0 = normal; None when the family's bands are "off". cfg = effective config; None reads it. t3: T3_RULES text. ext: the session's live extension in thousand tokens (extension_of): normal below it, the stop rule from it; the configured bands do not apply."""
+def band(tokens, fam, cfg=None, t3="", ext=None):
+    """(threshold tokens, rule) of the highest band reached for model family fam; threshold 0 = normal; None when the family's bands are "off". cfg = effective config; None reads it. t3: the PM's thread id (t3_thread): the T3_RULES texts with it. ext: the session's live extension in thousand tokens (extension_of): normal below it, the stop rule from it; the configured bands do not apply."""
     ks = bands_for(fam, cfg)
     if ks is None:
         return None
     if ext:
         if tokens < ext * 1000:
-            return 0, f"normal (extended to {ext}K by the manager)"
+            return 0, f"normal (extended to {ext}K by the PM)"
         return ext * 1000, f"extension {ext}K reached: {rule_text(2, t3)}"  # 2 = the stop band
     for i, _ in BANDS:
         at = ks[i] * 1000
@@ -356,7 +356,7 @@ def parent_line(path, now):
         return f"parent {sid}: no main-thread usage in {path}"
     age = ago(now, os.path.getmtime(path))
     head = f"parent {sid} ctx {tokens // 1000}K (written {age} ago)"
-    b = band(tokens, family(model), t3=t3_session(), ext=extension_of(os.path.splitext(os.path.basename(path))[0], path))
+    b = band(tokens, family(model), t3=t3_thread(), ext=extension_of(os.path.splitext(os.path.basename(path))[0], path))
     if b is None:  # bands "off" for this family: context only
         return head
     at, rule = b
@@ -472,7 +472,7 @@ def state_lines(dirs, session, hours, now, cwd):
 
 
 def refuse(msg):
-    """One line on stderr, exit 2: a --extend the manager cannot have."""
+    """One line on stderr, exit 2: a --extend that cannot be set (K not above the thread's context)."""
     print(msg, file=sys.stderr)
     sys.exit(2)
 
@@ -534,7 +534,7 @@ def main():
     ap.add_argument("--hours", type=float, default=12, help="--state: transcripts written within this many hours count (default 12)")
     ap.add_argument("--transcript", help="transcript path (a hook's transcript_path): sets --session from its stem and the project dir from it when the file exists; else the session is looked up in every project dir, so a session whose shell moved to another cwd is still found")
     ap.add_argument("--agent", metavar="ID", help="one-session report of native subagent ID of the session (--session / --transcript = its parent, a hook's agent_id): its own transcript <session>/subagents/agent-<ID>.jsonl")
-    ap.add_argument("--extend", metavar="K|off", help="yes to more room for a PM session (the manager's) or a worker (the PM's; --session = the id its `need` names): quiet until K thousand tokens, then the stop / cap text; off clears; prints one line (see the description)")
+    ap.add_argument("--extend", metavar="K|off", help="more room for a PM session (the PM's own call, no manager yes) or a worker (the PM's answer to its `need`; --session = the id it names): quiet until K thousand tokens, then the stop / cap text; off clears; prints one line (see the description)")
     a = ap.parse_args()
     if a.warn_tokens is None:
         a.warn_tokens = _config.get("delegation-orchestrator", "context.warn_k") * 1000

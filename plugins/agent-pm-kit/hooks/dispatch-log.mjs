@@ -62,7 +62,7 @@ export function parseRouting(text) {
 
 /** route_log.py hook input of a dispatch call (Agent or delegate_task) whose brief has a Kind: line; null otherwise. Raw fields only: route_log maps provider ->
  *  harness, effort option id and budget (route_log.PROVIDERS, one table) and reads Task: / Effort: from the brief. Model: the call's model (a native Agent: its
- *  resolved model), else '?'. Native Agent -> provider null, options {}. */
+ *  resolved model), else '?'. Native Agent -> provider null, options {}. id = Agent agentId | delegate_task taskId. */
 export function routingInput(p, ts = Date.now()) {
   const agent = p.tool_name === "Agent";
   if (!agent && p.tool_name !== "mcp__t3-code__delegate_task") return null;
@@ -80,7 +80,21 @@ export function routingInput(p, ts = Date.now()) {
     provider: target.providerInstanceId ?? null,
     options: target.options ?? {},
     cwd: p.cwd ?? process.cwd(),
+    id: dispatchId(p) ?? undefined,
   };
+}
+
+/** Agent agentId or delegate_task taskId; null for a result without one. */
+function dispatchId(p) {
+  if (p.tool_name === "Agent") return typeof p.tool_response?.agentId === "string" ? p.tool_response.agentId : null;
+  if (p.tool_name !== "mcp__t3-code__delegate_task") return null;
+  try {
+    const text = mcpText(p.tool_response);
+    const r = typeof text === "string" ? JSON.parse(text) : null;
+    return typeof r?.taskId === "string" ? r.taskId : null;
+  } catch {
+    return null;
+  }
 }
 
 /** PM note for a routed dispatch (Kind: brief) that names no model (Agent: tool_input.model; delegate_task: target.model). "" otherwise. */
@@ -106,6 +120,11 @@ function routeLog(args, label) {
 /** Appends the abandoned outcome of a cancelled dispatch's routing attempt through route_log.py outcome; throws when the run fails (stderr named). */
 export function routingAbandon(task, cwd) {
   routeLog(["outcome", task, "--outcome", "abandoned", "--if-open", "--project", cwd], "outcome");
+}
+
+/** Appends report rows for ledger reports by their dispatched ids; unmatched legacy or unrouted ids are ignored by route_log.py. */
+export function routingReports(ids, cwd) {
+  if (ids.length) routeLog(["report", ...ids, "--project", cwd], "report");
 }
 
 /** Appends the consult of a worker's open routing attempt through route_log.py consult (none open -> nothing); throws when the run fails (stderr named). */
@@ -334,7 +353,7 @@ async function main(mode) {
   const notes = []; // PostToolUse additionalContext parts: one output object per run
   try {
     if (mode === "post-tool") {
-      notes.push(routingSink(() => { const input = routingInput(p); if (input) routingRow(input); }));
+      notes.push(routingSink(() => { const input = routingInput(p); if (input?.id) routingRow(input); }));
       notes.push(modelReminder(p));
     }
     await ledgerWrite(mode, p, notes);
@@ -364,6 +383,8 @@ async function ledgerWrite(mode, p, notes) {
       if (held) release(lock);
     }
   }
+  const reportIds = rows.filter((r) => r.t === "report").map((r) => r.id);
+  if (reportIds.length) notes.push(routingSink(() => routingReports(reportIds, root)));
   // ! rows first, tools after: the reminder runs a Python tool; run first, a slow pass got the hook killed at its 10 s budget and the row was lost, silently (6 dispatches, 2026-12-08)
   if (cancel && rows.length) {
     const task = ledger.find((x) => x.t === "dispatch" && x.id === rows[0].id)?.task;
