@@ -668,7 +668,16 @@ class DocsPrivate(unittest.TestCase):
 class DocsPrivateRollback(unittest.TestCase):
     """0.1.18_docs_private apply in-process with a failure injected mid-move or in the repo init: the project ends byte-equal to before, a rerun succeeds.
     Its own class: DocsPrivate is already the slowest class (CLASS_ALONE_S)."""
-    setUp, tearDown, w, r, git, mig = DocsPrivate.setUp, DocsPrivate.tearDown, DocsPrivate.w, DocsPrivate.r, DocsPrivate.git, DocsPrivate.mig
+    tearDown, w, r, git, mig = DocsPrivate.tearDown, DocsPrivate.w, DocsPrivate.r, DocsPrivate.git, DocsPrivate.mig
+
+    def setUp(self):
+        # apply runs in-process: its git commits read os.environ, not self.env -> without this a CI runner with no git identity fails ("Author identity unknown")
+        DocsPrivate.setUp(self)
+        self.tmp = os.path.realpath(self.tmp)  # macOS /var -> /private/var: the injected replace compares abspaths against docs
+        self.p = os.path.join(self.tmp, "proj")
+        saved = dict(os.environ)
+        self.addCleanup(lambda: (os.environ.clear(), os.environ.update(saved)))
+        os.environ.update(self.env)
 
     def module(self):
         import importlib.util
