@@ -138,8 +138,8 @@ class TestCostOf(unittest.TestCase):
 
 class TestOpenCellsAndP(unittest.TestCase):
     def test_hand_computed_p(self):
-        # z == zf -> p0 = 0.9; with done=7, fail=0 -> P = (3*0.9 + 7) / (3 + 7) = 9.7 / 10 = 0.97
-        # with done=0, fail=1 -> P = (3*0.9 + 0) / (3 + 1) = 2.7 / 4 = 0.675
+        # z == zf -> p0 = 0.9; with pass=7, fail=0 -> P = (3*0.9 + 7) / (3 + 7) = 9.7 / 10 = 0.97
+        # with pass=0, fail=1 -> P = (3*0.9 + 0) / (3 + 1) = 2.7 / 4 = 0.675
         b = _bench()
         fb = ("opus", "medium", "claude-code")
         p1, d1, f1, _ = rp.cell_p("bounded", ("haiku", "high", "claude-code"), {(("haiku", "high", "claude-code"), "bounded"): (7, 0)}, b, fb)
@@ -301,7 +301,7 @@ class TestRouteCli(unittest.TestCase):
 
     def test_rank_append_failure_keeps_the_pick_line(self):
         cell = ("gpt-6.2-sol", "max", "codex")
-        pick = {"cell": cell, "P": 0.9, "done": 3, "fail": 0, "room": 1.25, "left_pct": 80.0, "time_left_pct": 70.0,
+        pick = {"cell": cell, "P": 0.9, "pass_weight": 3.0, "fail_weight": 0.0, "room": 1.25, "left_pct": 80.0, "time_left_pct": 70.0,
                 "c5_p80": None, "used5": 0.0, "run5": 0.0, "c7": 0.5, "band7": None, "budget": "codex"}
         run = {"res": {"kind": "bounded", "bar": 0.85, "fallback_used": False, "fallback": ("opus", "medium", "claude-code"),
                        "pick": pick, "accounts": [], "not_trusted": []},
@@ -515,12 +515,41 @@ class TestOwnUsdAndLogObs(unittest.TestCase):
         from route_log import dispatch_row, outcome_row
         S = "claude-haiku-5-5 max claude-code @a1"
         T = "claude-opus-5-5 low claude-code @a1"
-        rows = [dispatch_row(1, "t1", "bounded", S, chain=[S, T]), outcome_row(2, "t1", S, "fail"),
+        rows = [dispatch_row(1, "t1", "bounded", S, chain=[S, T]), outcome_row(2, "t1", S, "fail", cause="model"),
                 dispatch_row(3, "t1", "bounded", T, chain=[S, T]), outcome_row(4, "t1", T, "done"),
                 dispatch_row(5, "t2", "unknown", S), outcome_row(6, "t2", S, "abandoned"), dispatch_row(7, "t3", "unknown", S),
                 outcome_row(8, "t4", S, "done")]  # t3: no outcome (open); t4: no dispatch -> no kind
         got = rp.log_obs(rows)
         self.assertEqual([(o["task"], o["cell"], o["y"]) for o in got], [("t1", ("haiku", "max", "claude-code"), 0.0), ("t1", ("opus", "low", "claude-code"), 1.0)])
+
+    def test_outcome_weights_and_climb_counts(self):
+        candidate = rl.candidate("gemini-4-neon low antigravity @a1")
+        old_done = {"v": 1, "type": "outcome", "t": 2, "task": "old-done", "candidate": candidate, "outcome": "done"}
+        rows = [rl.dispatch_row(1, "old-done", "mechanical", old_done["candidate"]), rl.check_row(old_done)]
+        task = 3
+        for name in ("first-1", "first-2", "first-3", "first-4", "first-5", "first-6"):
+            rows.extend((rl.dispatch_row(task, name, "mechanical", candidate), rl.outcome_row(task + 1, name, candidate, "done")))
+            task += 2
+        rows.extend((rl.dispatch_row(task, "model-miss", "mechanical", candidate), rl.outcome_row(task + 1, "model-miss", candidate, "fail", cause="model")))
+        task += 2
+        for name, cause in (("brief-miss", "brief"), ("outside-miss", "outside")):
+            rows.extend((rl.dispatch_row(task, name, "mechanical", candidate), rl.outcome_row(task + 1, name, candidate, "fail", cause=cause)))
+            task += 2
+
+        obs = rp.log_obs(rows)
+        self.assertEqual({o["task"] for o in obs}, {"old-done", "first-1", "first-2", "first-3", "first-4", "first-5", "first-6", "model-miss"})
+        self.assertAlmostEqual(next(o["y"] for o in obs if o["task"] == "old-done"), 12 / 14)
+        counts = rp.own_counts(obs)
+        cell_key = (rp.cell_of(candidate), "mechanical")
+        passed, failed = counts[cell_key]
+        self.assertAlmostEqual(passed, 12 / 14 + 6)
+        self.assertAlmostEqual(failed, 1 + 2 / 14)
+        self.assertIs(type(passed), float)
+        self.assertIs(type(failed), float)
+        self.assertAlmostEqual(passed + failed, 8)  # each included result contributes one climb result
+        cfg = _cfg(**{"route.climb_n": 8})
+        cells, _ = rp.open_cells("bounded", cfg, counts, _bench())
+        self.assertIn(rp.cell_of(candidate), cells)
 
 
 class TestRunningAndAccounts(unittest.TestCase):
@@ -698,8 +727,42 @@ class TestRecordAudit(unittest.TestCase):
             r = self.run_route(home, state, "record", "cli-t", "--outcome", "done", "--project", "?")
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertEqual(rl.open_attempts(rl.read_rows(state)[0]), [])
+            self.assertIs(rl.read_rows(state)[0][-1]["first"], True)
             r = self.run_route(home, state, "audit", "--all")
             self.assertEqual((r.returncode, r.stdout.strip()), (0, "no open attempts (all projects)"), r.stderr)
+
+    def test_record_requires_fail_cause_and_refuses_it_for_other_outcomes(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+            home = os.path.realpath(d)
+            state = os.path.join(home, ".agent-pm-kit")
+            os.makedirs(state)
+            tasks = ("missing", "model", "brief", "outside", "done-cause", "abandoned-cause")
+            rl.append([rl.dispatch_row(time.time() - 60 + i, task, "bounded", self.C1) for i, task in enumerate(tasks)], state)
+            r = self.run_route(home, state, "record", "missing", "--outcome", "fail", "--project", "?")
+            self.assertEqual(r.returncode, 2)
+            for cause in ("model", "brief", "outside"):
+                r = self.run_route(home, state, "record", cause, "--outcome", "fail", "--cause", cause, "--project", "?")
+                self.assertEqual(r.returncode, 0, r.stderr)
+            for task, outcome in (("done-cause", "done"), ("abandoned-cause", "abandoned")):
+                r = self.run_route(home, state, "record", task, "--outcome", outcome, "--cause", "model", "--project", "?")
+                self.assertEqual(r.returncode, 2)
+            rows = rl.read_rows(state)[0]
+            got = [(r["task"], r["outcome"], r.get("cause")) for r in rows if r["type"] == "outcome"]
+            self.assertEqual(got, [("model", "fail", "model"), ("brief", "fail", "brief"), ("outside", "fail", "outside")])
+            self.assertEqual({a["task"] for a in rl.open_attempts(rows)}, {"missing", "done-cause", "abandoned-cause"})
+
+    def test_report_formats_weighted_counts_to_one_decimal(self):
+        rep = {
+            "fits_age_h": 0, "fits_stale": False, "bench_local": True, "bench_stale": [], "offer_missing": [],
+            "pick": {"cell": "gemini-4-neon low antigravity", "fallback_used": False, "P": 0.9, "pass_weight": 12 / 14 + 6,
+                     "fail_weight": 1 + 2 / 14, "band7": None, "c5_p80": None, "used5": 0, "run5": 0, "c7": None,
+                     "room": 1.0, "left_pct": 80.0, "time_left_pct": 50.0},
+            "bar": 0.85, "kind": "bounded", "fallback_used": False, "accounts": [], "not_trusted": [], "bad_rows": 0,
+        }
+        out = io.StringIO()
+        with mock.patch.object(rt, "_acct_label", return_value="acct"), contextlib.redirect_stdout(out):
+            rt.print_report(rep)
+        self.assertIn("own 6.9/8.0", out.getvalue())
 
     def test_record_from_a_non_git_project_closes_its_attempt(self):
         # docs/.agent, no .git: the hook row keys it; route.py record from its cwd (no --project) closes the attempt

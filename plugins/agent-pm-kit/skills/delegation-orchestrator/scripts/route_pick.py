@@ -1,7 +1,7 @@
 """Pure routing pick functions (req:317 D3 + A1): open cells, P, cost, room, closed, account order. No numpy, no I/O.
 
 Open cells: trusted model (route.trust, cap), offered, on its vendor's harness. A kind on rung 0 opens to all; rung > 0 needs own results in the kind or >= route.climb_n own results on the rung below with pass rate >= route.bar; a kind on no rung opens only to models with own results in it. Open efforts = efforts with own results in the kind + lowest untried effort with P >= bar (with a benchmark prior), capped by trust.
-P = (3 x p0 + done) / (3 + done + fail), p0 = sig(logit(0.9) + z - z_fallback). Good enough: P >= route.bar.
+P = (3 x p0 + pass weight) / (3 + pass weight + fail weight), p0 = sig(logit(0.9) + z - z_fallback). Old done rows weigh 12/14 pass, 2/14 fail; only model-cause misses count. Good enough: P >= route.bar.
 Cost = own median $ (>= OWN_MIN_N done tasks in cell x kind), else benchmark task_cost $ x fits.ratio; times plan w7 / w5.
 Room = (100 - used7 - run7 - cost7) / (100 x hours_left / 168). Fable takes max(used7, scoped7).
 Closed: stop, stale / no reading, used7 >= 100, used5 >= 100, left7 <= 0, used5 + run5 + spread x cost5 > 100 (skipped for unlimited), unfitted.
@@ -20,8 +20,9 @@ HARNESS_OF = {"claude": "claude-code", "gpt": "codex", "gemini": "antigravity"}
 PLATFORM_OF = {"claude-code": "claude", "codex": "codex", "antigravity": "antigravity"}
 FREE_POLICIES = ("burn", "unlimited")
 N0 = {"good": 24, "fair": 10, "poor": 3, "none": 0}
-N0_PRIOR = 3  # weight of a poor prior in P = (N0_PRIOR * p0 + done) / (N0_PRIOR + done + fail)
+N0_PRIOR = 3  # weight of a poor prior in P = (N0_PRIOR * p0 + pass) / (N0_PRIOR + pass + fail)
 P_REF = 0.9  # assumed pass rate of the kind's fallback cell
+OLD_DONE_PASS = 12 / 14  # 12 first-time passes among 14 regraded old done rows
 OWN_MIN_N = 3  # done tasks per (model, effort, kind) before cost_of uses own median $
 WEEK_S = 7 * 86400
 H5_S = 5 * 3600
@@ -126,22 +127,30 @@ def prior(view, kind, cell):
 # ---- observations & costs -----------------------------------------------------------------------------------------
 
 def log_obs(rows):
-    """Routing log rows -> closed attempt dicts with outcome done | fail and a kind."""
+    """Routing log rows -> weighted pass observations; only model-cause fails count."""
     import route_log as rl
     out = []
     for a in rl.attempts(rows):
-        if a["outcome"] in ("done", "fail") and a["kind"] is not None:
-            out.append({"task": a["task"], "kind": a["kind"], "cell": cell_of(a["candidate"]), "y": float(a["outcome"] == "done")})
+        if a["kind"] is None:
+            continue
+        if a["outcome"] == "done":
+            y = 1.0 if a["first"] else OLD_DONE_PASS
+        elif a["outcome"] == "fail" and a["cause"] == "model":
+            y = 0.0
+        else:
+            continue
+        out.append({"task": a["task"], "kind": a["kind"], "cell": cell_of(a["candidate"]), "y": y})
     return out
 
 
 def own_counts(obs):
-    """Observations -> {(cell, kind): (done, fail)}."""
+    """Weighted pass observations -> {(cell, kind): (pass weight, fail weight)} as floats."""
     out = {}
     for o in obs:
         key = (o["cell"], o["kind"])
-        d, f = out.get(key, (0, 0))
-        out[key] = (d + 1, f) if o["y"] else (d, f + 1)
+        passed, failed = out.get(key, (0.0, 0.0))
+        y = float(o["y"])
+        out[key] = (passed + y, failed + 1 - y)
     return out
 
 
@@ -229,12 +238,12 @@ def not_trusted(offer, trust):
 # ---- D3 + A1 pick -------------------------------------------------------------------------------------------------
 
 def cell_p(kind, cell, own, bench, fallback):
-    """-> (P, done, fail, prior_src) for cell in kind: P = (3 * p0 + done) / (3 + done + fail)."""
+    """-> (P, pass weight, fail weight, prior_src) for cell in kind."""
     zf = prior(bench, kind, fallback)[0]
     z, _, src = prior(bench, kind, cell)
-    d, f = own.get((cell, kind), (0, 0))
+    passed, failed = own.get((cell, kind), (0.0, 0.0))
     p0 = sig(math.log(P_REF / (1.0 - P_REF)) + z - zf)
-    return (N0_PRIOR * p0 + d) / (N0_PRIOR + d + f), d, f, src
+    return (N0_PRIOR * p0 + passed) / (N0_PRIOR + passed + failed), passed, failed, src
 
 
 def untried_open(kind, mk, h, effs, tried, own, bench, fb, bar):
@@ -255,7 +264,7 @@ def untried_open(kind, mk, h, effs, tried, own, bench, fb, bar):
 
 
 def open_cells(kind, cfg, own, bench, offer=None):
-    """-> ({cell: (P, done, fail, prior_src)}, fallback_cell) of trusted cells open for kind (D3 + A1)."""
+    """-> ({cell: (P, pass weight, fail weight, prior_src)}, fallback_cell) of trusted cells open for kind (D3 + A1)."""
     rungs = ladder_of(cfg["route.ladder"])
     rung = next((i for i, r in enumerate(rungs) if kind in r), None)
     bar = float(cfg["route.bar"])
@@ -279,8 +288,8 @@ def open_cells(kind, cfg, own, bench, offer=None):
                 continue  # A1: a kind on no rung opens only to a model with own results in that kind
             if rung > 0:
                 low = [v for (c, k), v in own.items() if c[0] == mk and k in rungs[rung - 1]]
-                n = sum(d + f for d, f in low)
-                if n == 0 or n < climb_n or sum(d for d, _ in low) / n < bar:
+                n = sum(passed + failed for passed, failed in low)
+                if n == 0 or n < climb_n or sum(passed for passed, _ in low) / n < bar:
                     continue  # no result below to take a pass rate from: no climb (climb_n 0 included)
         opened = list(tried)
         if rung is not None:  # a kind on no rung: tried efforts only
@@ -301,7 +310,7 @@ def running_cost(dispatches, rise7, rise5, spread):
 def eval_cell_on_account(cell, p_info, cost, acct, run7, run5, spread, now, uncosted=False):
     """Evaluate one cell on one account -> row dict with room, fit5, closed reason. uncosted: no fit (fallback with no fits.json or benchmark):
     room without the cost7 term, no 5 h check, closed only by the windows themselves."""
-    p, d, f, src = p_info
+    p, passed, failed, src = p_info
     pol = acct.get("policy", "pace")
     first = pol in FREE_POLICIES
     u7_raw = acct.get("used7")
@@ -311,7 +320,7 @@ def eval_cell_on_account(cell, p_info, cost, acct, run7, run5, spread, now, unco
     scoped7 = acct.get("scoped7")
 
     if u7_raw is None:
-        return {"cell": cell, "P": p, "done": d, "fail": f, "prior": src, "acct": acct["acct"], "budget": acct["budget"],
+        return {"cell": cell, "P": p, "pass_weight": passed, "fail_weight": failed, "prior": src, "acct": acct["acct"], "budget": acct["budget"],
                 "name": acct.get("name"), "t3_provider": acct.get("t3_provider"), "harness": acct["harness"], "policy": pol,
                 "first": first, "c7": cost["pct7d"], "c5": cost["pct5h"], "usd": cost["usd"], "usd_src": cost["usd_src"],
                 "band7": cost["band7"], "used7": None, "left_pct": None, "time_left_pct": None, "room": None,
@@ -368,7 +377,7 @@ def eval_cell_on_account(cell, p_info, cost, acct, run7, run5, spread, now, unco
     elif not closed:
         closed = "unfitted"
 
-    return {"cell": cell, "P": p, "done": d, "fail": f, "prior": src, "acct": acct["acct"], "budget": acct["budget"],
+    return {"cell": cell, "P": p, "pass_weight": passed, "fail_weight": failed, "prior": src, "acct": acct["acct"], "budget": acct["budget"],
             "name": acct.get("name"), "t3_provider": acct.get("t3_provider"), "harness": acct["harness"], "policy": pol,
             "first": first, "c7": c7, "c5": c5, "usd": cost["usd"], "usd_src": cost["usd_src"], "band7": cost["band7"],
             "used7": u7, "left_pct": 100.0 - u7, "time_left_pct": time_left_pct, "room": room,
@@ -421,7 +430,7 @@ def pick(kind, cfg, own, bench, fits, accounts, running_by_acct, now, providers=
         cands = [(c, v) for c, v in good.items() if _acct_matches_cell(a, c)]
         if not cands:  # no good-enough cell for this harness: the account's own state, no cell
             row = account_row(a, run7, run5, now, spread)
-            row.update(cell=None, P=None, done=0, fail=0, prior=None, c7=None, c5=None, c5_p80=None, fit5=None, usd=None, usd_src=None, band7=None,
+            row.update(cell=None, P=None, pass_weight=0.0, fail_weight=0.0, prior=None, c7=None, c5=None, c5_p80=None, fit5=None, usd=None, usd_src=None, band7=None,
                        closed=row["closed"] or "no open cell")
             acct_rows.append(row)
             continue
