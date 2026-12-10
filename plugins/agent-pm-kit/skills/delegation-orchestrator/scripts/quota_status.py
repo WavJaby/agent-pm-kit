@@ -2,7 +2,7 @@
 # requires-python = ">=3.11"
 # dependencies = ["numpy"]
 # ///
-"""Per-account quota state: first | open | closed <why>, room, left %, time-left %, used5, the 7 d and 5 h reset times.
+"""Per-account quota state (first | open | closed <why>), room, used5, both reset times.
 
 One line per account of --platform (default claude). Figures come from route.account_rows, i.e. route_pick.account_row, the same
 function route.py rank uses for an account with no good-enough cell: room and closing reasons have one formula.
