@@ -19,6 +19,7 @@ import tree_sitter_java
 from tree_sitter import Language, Node, Parser
 
 from _lang import MODULE, Backend, Cut, Doc, Symbol, qualify
+from _lang_block import block_doc, strip_block_docs
 
 _PARSER = Parser(Language(tree_sitter_java.language()))
 
@@ -38,34 +39,9 @@ def _is_doc(node: Node | None) -> bool:
     return node is not None and node.type == "block_comment" and node.text.startswith(b"/**")
 
 
-def _clean(raw: list[str]) -> tuple[str, ...]:
-    """The comment's own lines with `/**`, the ` * ` leaders and `*/` removed, one entry per line."""
-    out = []
-    for i, line in enumerate(raw):
-        s = line.strip()
-        if i == 0 and s.startswith("/**"):
-            s = s[3:].strip()
-        if i == len(raw) - 1 and s.endswith("*/"):
-            s = s[:-2].rstrip()
-        if s.startswith("*"):
-            s = s[1:]
-            if s.startswith(" "):
-                s = s[1:]
-        out.append(s.rstrip())
-    return tuple(out)
-
-
-def _doc(comment: Node) -> Doc:
-    # The comment's own text, not the source lines: a one-line Javadoc can share its line with the declaration (`/** @@ x */ A,`), and a marker has to be at the start of the *comment's* line, not the file's.
-    raw = _text(comment).splitlines()
-    first, last = comment.start_point.row + 1, comment.end_point.row + 1
-    dl = _clean(raw)
-    return Doc("\n".join(dl).strip(), first, last, dl)
-
-
 def _doc_of(node: Node) -> Doc | None:
     prev = node.prev_named_sibling
-    return _doc(prev) if _is_doc(prev) else None
+    return block_doc(prev) if _is_doc(prev) else None
 
 
 def _param_types(params: Node | None) -> list[str]:
@@ -140,7 +116,7 @@ def _module_doc(root: Node) -> Doc | None:
     """A `/**` block that opens the file *and* is followed by `package`/`import`: nothing else can own it."""
     kids = root.named_children
     if kids and _is_doc(kids[0]) and len(kids) > 1 and kids[1].type in ("package_declaration", "import_declaration"):
-        return _doc(kids[0])
+        return block_doc(kids[0])
     return None
 
 
@@ -166,44 +142,8 @@ class JavaBackend(Backend):
         return out
 
     def strip(self, text: str, cuts: list[Cut]) -> str:
-        """Byte-range based, on the comment node itself, so a Javadoc that shares a line with code (`/** @@ x */ A,` in an enum) is cut exactly and the code around it is untouched.
-
-        A comment that owned whole lines disappears with its lines; one that shared a line takes the space after it along. Line endings are the file's own.
-        """
-        data = text.encode("utf-8")
-        nl = b"\r\n" if b"\r\n" in data else b"\n"
         root = self._tree(text).root_node
-        by_row = {n.start_point.row + 1: n for n in _nodes(root) if _is_doc(n)}
-        for cut in sorted(cuts, key=lambda c: -c.first):
-            node = by_row.get(cut.first)
-            if node is None:
-                raise SystemExit(f"line {cut.first}: no Javadoc starts here; the file changed under the extract")
-            start, end = node.start_byte, node.end_byte
-            line_start = data.rfind(b"\n", 0, start) + 1
-            line_end = data.find(b"\n", end)
-            line_end = len(data) if line_end < 0 else line_end + 1
-            alone = not data[line_start:start].strip() and not data[end:line_end].strip()
-            raw = node.text.decode("utf-8").splitlines()
-            kept = raw[: cut.marker - cut.first]
-            while kept and kept[-1].strip() in ("", "*"):
-                kept.pop()
-            if not kept or (len(kept) == 1 and kept[0].strip() == "/**"):
-                # The Javadoc was nothing but the note.
-                if alone:
-                    data = data[:line_start] + data[line_end:]
-                else:
-                    trail = end
-                    while trail < len(data) and data[trail:trail + 1] == b" ":
-                        trail += 1
-                    data = data[:start] + data[trail:]
-                continue
-            if len(kept) == 1:
-                kept[0] = kept[0].rstrip() + " */"
-            else:
-                lead = data[line_start:start].decode("utf-8")
-                kept.append((lead if not lead.strip() else "") + " */")
-            data = data[:start] + nl.join(k.encode("utf-8") for k in kept) + data[end:]
-        return data.decode("utf-8")
+        return strip_block_docs(text, cuts, (n for n in _nodes(root) if _is_doc(n)))
 
     def shape(self, text: str) -> str:
         """Every token that is not a comment, in order. Stricter than an AST dump and needs no printer: a strip that touched anything but a comment changes this string."""

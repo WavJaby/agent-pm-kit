@@ -546,6 +546,59 @@ def rust_leg(root: Path) -> None:
     check("an edited fn reports STALE, a renamed field LOST", "STALE   crates/demo/src/lib.rs#run" in stale and "LOST    crates/demo/src/lib.rs#Config.$timeout" in stale, stale)
 
 
+C_HEADER = """/** @@ file note */
+#include <stddef.h>
+extern "C" {
+/** Public name.
+ * @@ prototype note
+ */
+char *lookup(int id);
+}
+typedef struct { int n; } Count;
+typedef struct Tag { int n; } Alias, *AliasPtr;
+typedef int (*Callback)(int);
+enum Mode { OFF, ON };
+int (*variable)(int);
+#if FAST
+int run(void);
+#else
+int run(void);
+#endif
+"""
+C_HEADER_KEYS = ["lookup", "Count", "Alias", "AliasPtr", "Tag", "Callback", "Mode", "run[if=FAST]", "run[if=FAST,else]"]
+C_SOURCE = """int value(void);
+/** @@ definition note */ int value(void) {
+    struct Local { int n; };
+    return 0;
+}
+/** @@ unreadable */ int broken(@);
+int (*factory(void))(int) { return 0; }
+"""
+
+
+def c_leg(tmp: Path) -> None:
+    """C hidden notes and graph intake share declaration keys and exact source spans."""
+    root = git_repo(tmp / "c-proj")
+    (root / "docs" / PRIVATE).mkdir(parents=True)
+    header, source = root / "api.h", root / "api.c"
+    header.write_bytes(C_HEADER.replace("\n", "\r\n").encode())
+    source.write_bytes(C_SOURCE.encode())
+    around = tool("docs_graph.py", "around", "api.c#value", cwd=root)
+    check("C intake selects the definition after its prototype", around.stdout.splitlines()[:2] == ["node api.c#value code L2-5", "read: Read api.c offset=2 limit=4"], around.stdout + around.stderr)
+    around = tool("docs_graph.py", "around", "api.h#lookup", cwd=root)
+    check("header prototype spans only its declaration", around.stdout.splitlines()[:2] == ["node api.h#lookup code L7-7", "read: Read api.h offset=7 limit=1"], around.stdout + around.stderr)
+    result = tool("notes.py", "extract", "--write", cwd=root)
+    check("C extraction writes both stores", result.returncode == 0 and "wrote 2 .note files" in result.stdout, result.stdout + result.stderr)
+    expected = C_HEADER.replace("/** @@ file note */\n", "").replace("/** Public name.\n * @@ prototype note\n */", "/** Public name. */")
+    check("C strip preserves all other header bytes including CRLF", header.read_bytes() == expected.replace("\n", "\r\n").encode())
+    check("C strip preserves the malformed declaration and its marker", source.read_bytes() == C_SOURCE.replace("/** @@ definition note */ ", "").encode())
+    notes = tool("notes.py", "query", "--all", cwd=root)
+    for key, body in [("api.h", "file note"), ("api.h#lookup", "prototype note"), ("api.c#value", "definition note")]:
+        check(f"C note under {key}", f"=== {key} ===\n{body}\n" in notes.stdout, notes.stdout + notes.stderr)
+    stale = tool("notes.py", "stale", cwd=root)
+    check("C stale reports the skipped declaration's line", "PARTIAL api.c\n        unparsed lines, no keys there: 6" in stale.stdout, stale.stdout + stale.stderr)
+
+
 THING_JAVA = "package demo;\n\npublic class Thing {\n    public int run() {\n        return 1;\n    }\n}\n"
 THING_MARKED = THING_JAVA.replace("    public int run", "    /** @@ the scheduler calls this without arguments */\n    public int run")
 HOST_JAVA = "package host;\n\npublic class Host {\n    public void go() {}\n}\n"
@@ -805,7 +858,8 @@ def citation_keys_leg(tmp: Path) -> None:
     print("\nnote keys are citations")
     proj = git_repo(tmp / "ck-proj")
     (proj / "src").mkdir()
-    cases = {"src/lib.rs": (SHAPES_RUST, SHAPES_RUST_KEYS), "src/K.java": (SHAPES_JAVA, SHAPES_JAVA_KEYS)}
+    cases = {"src/lib.rs": (SHAPES_RUST, SHAPES_RUST_KEYS), "src/K.java": (SHAPES_JAVA, SHAPES_JAVA_KEYS),
+             "src/api.h": (C_HEADER, C_HEADER_KEYS), "src/api.c": (C_SOURCE, ["value[decl]", "value", "factory"])}
     for rel, (source, _keys) in cases.items():
         (proj / rel).write_text(source, encoding="utf-8")
     emitted = run(["uv", "run", "--no-project", "--with-requirements", str(TOOLS / "notes.py"), "python", "-c",
@@ -4078,7 +4132,7 @@ def symbol_intake_leg(tmp: Path) -> None:
           p.stdout.splitlines()[:2] == ["node plan/topic/b.md#S2 section L12-14", f"read: Read docs/{PRIVATE}/plan/topic/b.md offset=12 limit=3"], p.stdout + p.stderr)
 
 
-LEGS = ("time_bounds", "code_root","plain_worktree", "worktree_gate", "grammar", "index_rename", "same_stem", "citation_keys", "note_store", "docs_move", "docs_archive", "docs_drift_external", "docs_index_code_root", "docs_drift_links", "docs_drift_archive", "docs_layout",
+LEGS = ("time_bounds", "code_root","plain_worktree", "worktree_gate", "grammar", "index_rename", "same_stem", "c", "citation_keys", "note_store", "docs_move", "docs_archive", "docs_drift_external", "docs_index_code_root", "docs_drift_links", "docs_drift_archive", "docs_layout",
         "migration_tools", "req_citation_migration", "docs_drift_orphan", "docs_landed", "migration_fixes", "docs_links", "docs_graph", "docs_candidates", "docs_state", "git_state", "docs_request", "seat", "docs_message_gate", "docs_request_policy",
         "docs_show", "derived_landing", "docs_drift_leak", "docs_drift_index_unknown", "repo_root", "shared_corpus", "docs_readme", "docs_data", "generated_stale",
         "incremental_migration", "legacy_marker", "drain", "module_mirror", "symbol_intake", "routing_audit", "routing_landing", "docs_resolve", "own_docs", "migration", "ignore", "init", "coprocess")
@@ -4318,7 +4372,8 @@ def main() -> int:
         check("an ignored .agent tree still is", "scripts/.agent/query/probe.py" in paths, str(paths) + listed.stderr)
         sys.path.insert(0, str(TOOLS))
         from _project import code_files, git_checkout
-        py_side = sorted(p.relative_to(root).as_posix() for p in code_files(root, suffixes=(".py", ".java", ".rs")))  # the hook's SOURCE_SUFFIXES, spelled out: this script loads no backend (no parser deps)
+        from _lang import source_suffixes
+        py_side = sorted(p.relative_to(root).as_posix() for p in code_files(root, suffixes=source_suffixes()))
         js = run(["node", str(TOOLS.parent / "hooks" / "notes-stop.mjs"), "--code-files", str(root)], root)
         js_side = sorted(json.loads(js.stdout or "null") or [])
         check("the hook's walker agrees with code_files", py_side == js_side, f"py {py_side}\njs {js_side}\n{js.stderr}")

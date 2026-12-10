@@ -1,7 +1,7 @@
 """The language boundary of the hidden-notes tool: what a backend owes the core, and nothing else.
 
 notes.py's core knows *symbols* -- a qualified name, where it sits in its file, what documentation it carries -- and never a parser.
-Everything that depends on how a language spells a definition or a doc comment lives in one `Backend` per language (`_lang_python.py`, `_lang_java.py`, `_lang_rust.py`), and the core reaches it only through the methods below.
+Everything that depends on how a language spells a definition or a doc comment lives in one `Backend` per language (registered in `_LANGUAGES`), and the core reaches it only through the methods below.
 This is what lets a note on a Java method and a note on a Python function share one index, one marker grammar, one stale/lost/stranded report and one set of commands.
 
 One note key form, `<key path>#<symbol>` (`note_key`), the grammar of a doc's code citation: `src/pkg/mod.py#K.g`, `src/main/java/com/x/Foo.java#Foo.method`; the file's own note is the bare key path.
@@ -129,6 +129,7 @@ _LANGUAGES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("_lang_python", "PythonBackend", (".py",)),
     ("_lang_java", "JavaBackend", (".java",)),
     ("_lang_rust", "RustBackend", (".rs",)),
+    ("_lang_c", "CBackend", (".c", ".h")),
 )
 _UNAVAILABLE: dict[str, str] = {}  # module -> why its grammar did not import
 

@@ -10,7 +10,7 @@ Keep the conclusion in source ("window must be >= 4096"), the evidence in the no
 
 ## Writing a note
 
-A marker is `@@` at the start of a line inside a doc block: a Python module, class, function or attribute docstring (an attribute's docstring is the string literal on the line below it, at the attribute's own indent), or a Java `/** */` block immediately before a declaration (a `/** */` before `package` is the file's note). Text from the marker to the end of the block is the note; text above the marker stays as human documentation.
+A marker is `@@` at the start of a line inside a doc block: a Python module, class, function or attribute docstring (an attribute's docstring is the string literal on the line below it, at the attribute's own indent), a Java or C `/** */` block immediately before a declaration, or a Rust doc run (see language sections below). Text from the marker to the end of the block is the note; text above the marker stays as human documentation.
 
 ```python
 WINDOW: int = 4096
@@ -69,6 +69,13 @@ private static final int MAX_RETRIES = 3;
 - `extract` and `pending` started in a linked worktree of the project or of its code root read that worktree alone: its markers, its staged set. A worker needs no flag there.
 - `extract --checkout DIR` and `pending --checkout DIR` read markers from a worktree of the code root (the project itself without `.code-root`) from outside it (`DIR` must be one, `_check_checkout`). Every other command reads the primary checkout only.
 - Unreachable code root (path missing, or its gitdir unreadable): it costs only the files that need it. Files under it, and files in another checkout (their identity cannot be checked against the code root's), get `error:gitdir`. The project's own checkout never reads the code root's gitdir, and its worktrees keep project-relative keys.
+
+### C (`.c`, `.h`)
+
+- Use a `/** */` block immediately before a top-level function, prototype, struct, enum or typedef. A leading block before a preprocessor directive belongs to the file. In Java a leading block before `package` or `import` serves the same purpose.
+- Use the declaration name as the key, including inside conditional and `extern "C"` blocks. For `typedef struct { ... } Name`, use `Name`. A declaration with several names gives its doc block to the first typedef or function, then the tag if neither exists.
+- On a name collision, tag keys gain `[struct]` or `[enum]` when they share another namespace. A forward declaration sharing a definition gains `[decl]`. Conditional variants include the enclosing directives, e.g. `run[ifdef=FAST]` and `run[ifdef=FAST,else]`. Keys still shared by two declarations raise an error naming both lines.
+- `stale` reports `PARTIAL` with line ranges for damaged declarations. Their markers stay in source. Function-pointer variables, locals and macro definitions have no keys.
 
 ### Rust (`tools/_lang_rust.py`; full table in its module docstring)
 
@@ -184,7 +191,7 @@ A project whose `.notes-hashes.json` or index still holds dotted keys (`src.a.b.
 
 `tools/_lang.py` is the `Backend` contract:
 
-- `parse(text)`: symbols keyed by qualified name inside the file, the module under `""`; no whitespace or backtick in a key; raises on text that will not parse (Rust does not raise: see `partial`).
+- `parse(text)`: symbols keyed by qualified name inside the file, the module under `""`; no whitespace or backtick in a key; raises on text that will not parse (C and Rust report skipped syntax through `partial`).
 - `partial(text)`: line ranges that `parse` skipped.
 - `strip(text, cuts)`: removes the note half of each doc block, keeps the human half.
 - `shape(text)`: the code with documentation set aside; `extract` requires it identical before and after.

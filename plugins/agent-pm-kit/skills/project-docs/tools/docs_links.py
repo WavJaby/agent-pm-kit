@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["tree-sitter>=0.23,<0.26", "tree-sitter-java>=0.23", "tree-sitter-rust==0.24.*"]
+# dependencies = ["tree-sitter>=0.23,<0.26", "tree-sitter-java>=0.23", "tree-sitter-rust==0.24.*", "tree-sitter-c==0.24.*"]
 # ///
 # Backend deps = notes.py's parse deps (same `_lang` backends); tree-sitter core cap: see notes.py header.
 """Resolve doc -> code citations against git: OK, CHANGED, GONE, MOVED, UNRESOLVED.
@@ -172,7 +172,7 @@ class Symbols:
             if why:  # owned suffix, grammar missing: its symbols cannot resolve; the path itself still counts
                 self.cache[path] = f"grammar for {target.suffix} does not import: {why}"
             elif backend is None or not target.is_file():
-                self.cache[path] = None  # no backend (C, TS today): path-level only
+                self.cache[path] = None  # no backend: path-level only
             else:
                 try:
                     self.cache[path] = {k: s for k, s in backend.parse(target.read_text(encoding="utf-8-sig")).items() if k}
