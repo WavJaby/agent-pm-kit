@@ -10,7 +10,7 @@ Every role, the PM included.
 
 Test: would your own check catch it at once if the summary were wrong?
 
-- Summary is enough: direction, candidate lists, possible causes of an error, a fix you then confirm with a local test. Report such a fix as `from a search summary, confirmed by <test>`.
+- Summary is enough: direction, candidate lists, possible causes of an error, a fix you then confirm with a local test. Report such a fix tagged `web-summary`, with the test that confirmed it.
 - Read the original: adopting a library or tool; licence, price, version, any number; security; a command that deletes or changes data; a fact that goes into a report or document; papers. Also when the test fails or two sources disagree.
 
 ## Reading the original
