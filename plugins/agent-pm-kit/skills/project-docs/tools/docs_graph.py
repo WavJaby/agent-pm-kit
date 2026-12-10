@@ -19,7 +19,7 @@ Edges (from -> to):
   cites     doc -> code           `docs_links` citation, with its state OK/CHANGED/GONE/MOVED/UNRESOLVED/LINE
   cites     section|doc -> data   a `docs_data.py` marker or a link to .csv/.jsonl; state OK / STALE (data changed after the doc) / GONE
   cites     doc -> request       a `req:<n>` token in prose or an inline code span (fenced blocks and archive docs excluded); bare ids add reference edges, only `(req:<n>)` closes an open request
-  decides   request -> request    a decision recorded `at` another request (ledger `req` row with `at` + `record`)
+  folded    request -> request    a duplicate request folded into another (ledger `close` row with `into`; its messages and decisions move to the target)
   relation  doc -> doc            frontmatter `relations:` entry {type, to}; also `superseded_by`, `derived_from` when they name a doc
   parent    child -> parent       location: `<dir>/README.md` parents the docs of its dir and the READMEs of its sub-dirs (nearest
                                   README above when a dir has none; never across the docs/.agent boundary); frontmatter `parent:` overrides;
@@ -39,6 +39,8 @@ around NODE [--depth N]: one line each --
   intake (under the node line; a code `path#Symbol` or a doc `doc#Section` with a span): `read: Read <path> offset=<a> limit=<n>` (the body channel);
                                   a code symbol also `calls (same file):`, one level: each same-file callee's header, joined, + its doc's first line
                                   (`symbol_intake`); over SYMBOL_READ_MAX lines: a class reads per member, a function in parts
+  decision <date> <key> <record>                        a request only: each decision on it (a `msg` row's `records`), after its messages
+  folded into req:<m> / fold req:<k>                    a request folded into m / m's duplicates (edge `folded` is printed as these lines only)
 Ids are printed without the leading `.agent/` where that is unambiguous; NODE accepts either form.
 While `migration: incremental` is on, the node, up and down lines of a legacy doc (or a section of one) end ` legacy (<reason>)` (`docs_drift.legacy_marks`, the one rule).
 
@@ -46,12 +48,13 @@ Item marks (`_ledger_marks`), ledger rows only, never parsed from docs: the late
   `item_state_at` (its row ts); `away` rows -> attr `away` [{date, text}] (a row with text null clears the node's list). Any item kind: section, request, doc (away only).
 
 Request nodes (`req:<n>`): attrs `text`, `msgs` (every message key linked to it, the one that opened it first), `messages` (per key: its stored entry `{key, ts, text?, quotes?, answers?, gone?}`, the first `msg` row carrying each field; a key with no row: `{key}` alone), `at` (node it concerns), `state` open | closed, `closed_by`
-  (first record citation; `record`: a decision on another request, `at: req:<m>` + `record` attr, edge `decides` -> req:<m> without closing req:<m>; `close`: a ledger `close` row, `reason` attr;
+  (first record citation; `close`: a ledger `close` row, `reason` attr; a `close` row with `into`: a fold, `closed_by` fold, `into` attr, edge `folded` -> req:<m>;
+  a decision on it: `decisions` [{key, ts, record}] from `msg` rows' `records`, a fold's target gets its duplicate's messages and decisions;
   or the landed sha via `close_by_landing`, held while a dispatch of the request runs or is in review).
 
   A section's `title` = its heading text (id included).
 
-json: {"schema": 1, "nodes": [{id, type, title?, kind?, status?, one_line?, doc?, line?, end?, bytes?, lines?, state?, item_state?, item_state_at?, away?, text?, msgs?, messages?, at?, record?, closed_by?, reason?}],
+json: {"schema": 1, "nodes": [{id, type, title?, kind?, status?, one_line?, doc?, line?, end?, bytes?, lines?, state?, item_state?, item_state_at?, away?, text?, msgs?, messages?, at?, decisions?, into?, closed_by?, reason?}],
        "edges": [{from, to, type, line?, rel?, state?, detail?, source?}], "findings": [str]}
   parent edges carry source = location | frontmatter | section | file; cites edges carry state + detail (docs_links.Row.detail).
 
@@ -271,17 +274,12 @@ def build(states: bool = True, code_flag: str | None = None, symbols: Symbols | 
             g.node(f"{doc}#{sid}", "section", doc=doc, line=first, end=last, title=lines[first - 1].lstrip("# ").strip())
             g.edge(f"{doc}#{sid}", doc, "parent", source="section")
 
-    for row in read_ledger(DOCS / LEDGER):  # manager requests: ledger `req` rows are their only home; open until a doc records `(req:<n>)` or their commit lands (`close_by_landing`)
+    for row in read_ledger(DOCS / LEDGER):  # manager requests: ledger `req` rows are their only home; open until a fold, a doc cites `(req:<n>)` or their commit lands (`close_by_landing`)
         if row.get("t") == "req" and isinstance(row.get("id"), str) and row["id"] not in g.nodes:
             at = row.get("at")
-            at_node = (lookup(g, at) or at) if at else None
-            on_request = at_node in g.nodes and g.nodes[at_node]["type"] == "request" and isinstance(row.get("record"), str)
-            g.node(row["id"], "request", text=row.get("text"), msgs=[row["msg"]] if row.get("msg") else None, at=at_node,
-                   **({"record": row["record"], "state": "closed", "closed_by": "record"} if on_request else {"state": "open"}))
-            if on_request:
-                g.edge(row["id"], at_node, "decides")  # the decision is a neighbour of the request it concerns (`around`)
+            g.node(row["id"], "request", text=row.get("text"), msgs=[row["msg"]] if row.get("msg") else None, at=(lookup(g, at) or at) if at else None, state="open")
     stored: dict[str, dict] = {}  # msg key -> {key, ts, text?, quotes?, answers?, gone?}: the first row carrying each field (rows add fields later: M1 backfills)
-    for row in read_ledger(DOCS / LEDGER):  # `msg` rows link messages to requests; `rec close req:<n>`: answered or dropped without a doc or a landing
+    for row in read_ledger(DOCS / LEDGER):  # `msg` rows link messages to requests and carry decisions; `close` rows end requests: a fold (`into`) or an outcome without a doc or a landing
         if row.get("t") == "msg" and isinstance(row.get("key"), str):
             entry = stored.setdefault(row["key"], {"key": row["key"], "ts": row.get("ts")})
             entry.update({f: row[f] for f in ("text", "quotes", "answers") if f in row and f not in entry})
@@ -291,8 +289,19 @@ def build(states: bool = True, code_flag: str | None = None, symbols: Symbols | 
             for rid in row.get("reqs") or []:
                 if g.nodes.get(rid, {}).get("type") == "request" and row["key"] not in (keys := g.nodes[rid].get("msgs") or []):
                     g.node(rid, "request", msgs=[*keys, row["key"]])
-        if row.get("t") == "close" and row.get("node") in g.nodes and g.nodes[row["node"]]["type"] == "request" and g.nodes[row["node"]]["state"] == "open":
-            g.node(row["node"], "request", state="closed", closed_by="close", reason=row.get("reason"))
+            for rid, line in (row.get("records") or {}).items():
+                if g.nodes.get(rid, {}).get("type") == "request":
+                    g.nodes[rid].setdefault("decisions", []).append({"key": row["key"], "ts": row.get("ts"), "record": line})
+        if row.get("t") == "close" and row.get("node") in g.nodes and g.nodes[row["node"]]["type"] == "request":
+            if row.get("into") in g.nodes and g.nodes[row["into"]]["type"] == "request":  # a fold: closed even when it was closed already
+                g.node(row["node"], "request", state="closed", closed_by="fold", reason=row.get("reason"), into=row["into"])
+                g.edge(row["node"], row["into"], "folded")
+            elif g.nodes[row["node"]]["state"] == "open":
+                g.node(row["node"], "request", state="closed", closed_by="close", reason=row.get("reason"))
+    for n in [n for n in g.nodes.values() if n.get("into")]:  # a fold: the duplicate's messages and decisions move to the request it folded into
+        target = g.nodes[n["into"]]
+        target["msgs"] = [*(target.get("msgs") or []), *(k for k in n.get("msgs") or [] if k not in (target.get("msgs") or []))] or None
+        target["decisions"] = [*(target.get("decisions") or []), *(n.get("decisions") or [])]
     for n in g.nodes.values():  # a request's messages: each linked key's stored entry (a key with no `msg` row: its key alone)
         if n["type"] == "request" and n.get("msgs"):
             n["messages"] = [stored.get(k, {"key": k}) for k in n["msgs"]]
@@ -794,6 +803,10 @@ def around(g: Graph, nid: str, depth: int, legacy: dict[str, str] | None = None)
         cur = parent_of.get(cur)
     lines += [f"down {s(e['from'])}{mark(e['from'])}" for e in sorted(inc[nid], key=lambda e: e["from"]) if e["type"] == "parent"]
     lines += _message_lines(n.get("messages") or [])
+    lines += [f"decision {(d.get('ts') or '')[:10]} {d['key']} {d['record']}" for d in n.get("decisions") or []]
+    if n.get("into"):
+        lines.append(f"folded into {s(n['into'])}")
+    lines += [f"fold {s(e['from'])}" for e in inc[nid] if e["type"] == "folded"]
 
     printed: set[tuple] = set()
     frontier, visited = [nid], {nid}
@@ -803,6 +816,8 @@ def around(g: Graph, nid: str, depth: int, legacy: dict[str, str] | None = None)
             o, i = _edges_of(g, here, out, inc)
             for direction, edges in (("out", o), ("in", i)):
                 for e in edges:
+                    if e["type"] == "folded":  # printed by the fold lines above
+                        continue
                     other = e["to"] if direction == "out" else e["from"]
                     at = f" L{e['line']}" if e.get("line") else ""
                     if e["type"] == "cites" and here == nid and g.nodes[e["to"]]["type"] != "request":  # the node's own code status; a doc cited from code nowhere
