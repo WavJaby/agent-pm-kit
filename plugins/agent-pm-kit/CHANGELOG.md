@@ -2,7 +2,10 @@
 
 Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a Changelog. `Action needed` lists what a user must do after updating; the session-start notice relays those items to the PM.
 
-## [Unreleased]
+## [0.1.24] - 2026-12-10
+
+### Action needed
+- Run `/agent-pm-kit:setup` again: it asks two new questions (what finds code whose location is unknown; the web-research rules) and installs the changed worker rules on Claude Code, Codex and Antigravity.
 
 ### Added
 - JavaScript source (`.js`, `.mjs`, `.cjs`) supports `docs_graph.py around path#Symbol` and hidden notes on functions, classes, methods, `const` arrows and ESM / CommonJS exports. Repeated names take `[get]` / `[set]` / `[n]`; damaged declarations stay `PARTIAL` and keep their markers.
