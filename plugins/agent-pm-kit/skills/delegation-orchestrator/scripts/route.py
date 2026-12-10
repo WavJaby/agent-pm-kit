@@ -78,7 +78,7 @@ def budgets(now, state=None):
     out = {}
     for h, p in PLATFORM_OF.items():
         sts = qs.statuses(p, now, log=os.path.join(state or _paths.state_root(), "usage-log.jsonl"))
-        out[h] = sorted(({"budget": rl.budget_id(x["acct"]), "group": x["acct"], "plan": quota_lib.plan_key(pol, x["acct"]), "price": x["price"], "gate": x["gate"], "mode": x["mode"], "policy": x["policy"], "ahead": x["ahead"]}
+        out[h] = sorted(({"budget": rl.budget_id(x["acct"]), "group": x["acct"], "plan": x["acct"] if p in quota_lib.WINDOW_PLATFORMS else quota_lib.plan_key(pol, x["acct"]), "price": x["price"], "gate": x["gate"], "mode": x["mode"], "policy": x["policy"], "ahead": x["ahead"]}
                          for x in sts), key=budget_order)
     return out
 
@@ -363,7 +363,7 @@ def run_rank(a):
 def _summary(e):
     P = np.asarray(e["P"])
     return {"chain": [rl.cand_str(c) for c in e["chain"]], "P": round(float(P.mean()), 3), "P80": [round(float(np.quantile(P, q)), 3) for q in (0.1, 0.9)],
-            "cost": round(e["cost"], 2), "usd": e["usd"], "pct5h": e["pct5h"], "score": round(float(np.mean(e["S"])), 3), "own_n": round(e["own_n"], 1), "n0": e["n0"], "prior": e["src"], "scored": e["scored"],
+            "cost": round(e["cost"], 2), "usd": e["usd"], "usd_src": e["usd_src"], "pct5h": e["pct5h"], "score": round(float(np.mean(e["S"])), 3), "own_n": round(e["own_n"], 1), "n0": e["n0"], "prior": e["src"], "scored": e["scored"],
             "esc": e["esc"], "eligible": e["eligible"]}
 
 
@@ -439,13 +439,14 @@ def print_report(rep, res):
         print(f"offered list: none from {', '.join(rep['offer_missing'])}; " + ("those families are unfiltered" if rep["offer"] else "no filter (every benchmark row and logged cell is a candidate)"))
     for n in rep["newer"]:
         print(f"NEWER {n['id']} ({n['family']})")
-    print(f"{'#':>2}  {'chain':<58} {'P':>4} {'(80 %)':<11} {'$/task':>8} {'%5h':>9} {'score':>6}  own/n0   prior")
+    print(f"{'#':>2}  {'chain':<58} {'P':>4} {'(80 %)':<11} {'$/task':>14} {'%5h':>9} {'score':>6}  own/n0   prior")
     for i, e in enumerate(rep["chains"], 1):
         p80 = f"({e['P80'][0]:.2f}-{e['P80'][1]:.2f})"
-        usd = "unpriced" if e["usd"] is None else f"{e['usd']:.3f}"
+        src = "+".join(s or "?" for s in e.get("usd_src", ()))
+        usd = "unpriced" if e["usd"] is None else (f"{e['usd']:.3f} {src}" if src else f"{e['usd']:.3f}")
         pct = "unfitted" if e["pct5h"] is None else f"{e['pct5h']:.2f}"
         esc = "" if e["esc"] is None else f"  esc {e['esc']}/{rep['esc_min']}" + ("" if e["eligible"] else " data-only")
-        print(f"{i:>2}  {' -> '.join(e['chain']):<58} {e['P']:.2f} {p80:<11} {usd:>8} {pct:>9} {e['score']:>6.2f}  {e['own_n']:g}/{'+'.join(map(str, e['n0']))}   {'+'.join(e['prior'])}{esc}")
+        print(f"{i:>2}  {' -> '.join(e['chain']):<58} {e['P']:.2f} {p80:<11} {usd:>14} {pct:>9} {e['score']:>6.2f}  {e['own_n']:g}/{'+'.join(map(str, e['n0']))}   {'+'.join(e['prior'])}{esc}")
     if rep["unscored"]:
         print(f"    {rep['unscored']} unscored chain(s) not listed: a link has neither own outcomes in the kind nor a benchmark prior for it")
     pn = rep["pinned"]

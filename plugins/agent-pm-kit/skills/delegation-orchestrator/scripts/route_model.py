@@ -44,6 +44,7 @@ SEED = 0  # draws reproducible: same log -> same ranking
 # Cost per attempt (cost_of): API $ per task x the budget's plan weight (fits.json plans[plan][family].w5) = %5h on that plan. No weight -> unfitted, scored at C_REF(plan).
 # C_REF(plan) = median %5h of own done tasks on that plan (fits.json est5); the pooled median when the plan has none. No done task with a fits row -> prior_table: median task_cost $ x plan w5. Neither -> cost terms off (route.py prints it).
 C_PM = 2.5 / 9.6  # PM steering per round as a share of one median task: $2.5 of a $9.6 Opus slice (measurements.md 2026-11-07); PM cost is not attributable per task (quota_fit)
+OWN_MIN_N = 3  # done tasks per (model, effort, kind) required before cost_of uses own median $ instead of scaled benchmark $
 # Backfill, unit = attempt: Haiku-started tasks of quota_fit --by-task (all history 2026-10-16..12-02, both plans, task names deduplicated):
 # 202 haiku-only = attempt successes, 20 haiku->opus escalations = attempt failures; mixed tasks (no order) left out. Success = not escalated (no merge check): biased up.
 # Kind bounded + effort max = route.pin.bounded's cell, the only kind Haiku was routed first on. Opus: no seed, no Opus attempt failure is recorded.
@@ -328,24 +329,26 @@ def chain_score(p_s, p_final, cost_s, lam_s, cost_t=None, lam_t=None, lam_pm=1.0
 
 
 def fits_view(doc):
-    """fits.json doc (None = no file) -> {plans {plan: {family: {w5, ...}}}, tasks {task name: [rows]}} (quota_fit --write-fits); no file = no weights, no task rows."""
+    """fits.json doc (None = no file) -> {plans {plan: {family: {w5, ...}}}, tasks {task name: [rows]}, ratio, spread}; old fits.json without ratio/spread loads with None."""
     if doc is None:
-        return {"plans": {}, "tasks": {}}
+        return {"plans": {}, "tasks": {}, "ratio": None, "spread": None}
     tasks = {}
     for t in doc.get("tasks", []):
         tasks.setdefault(t["task"], []).append(t)
-    return {"plans": doc.get("plans", {}), "tasks": tasks}
+    ratio = (doc.get("ratio") or {}).get("value") if isinstance(doc.get("ratio"), dict) else doc.get("ratio")
+    spread = (doc.get("spread") or {}).get("value") if isinstance(doc.get("spread"), dict) else doc.get("spread")
+    return {"plans": doc.get("plans", {}), "tasks": tasks, "ratio": ratio, "spread": spread}
 
 
-def own_usd(done, fits):
-    """done = [(task, kind, cell)] of the attempts that ended done -> {(family, kind): median $ per task}: the task row's usd of the family, joined by task name + kind.
-    fits.json tasks carry no effort, so the $ is per family + kind; each task counts once per family (a repeat attempt does not weigh twice)."""
+def own_usd(done, fits, min_n=OWN_MIN_N):
+    """done = [(task, kind, cell)] of the attempts that ended done -> {(family, effort, kind): median $ per task} for cells with >= min_n distinct done tasks.
+    Joined by task name + kind; each task counts once per (family, effort, kind) so a repeat attempt does not weigh twice."""
     by = {}
-    for task, kind, fam in {(t, k, c[0]) for t, k, c in done}:
+    for task, kind, fam, eff in {(t, k, c[0], c[1]) for t, k, c in done}:
         rows = [r for r in fits["tasks"].get(task, ()) if r["kind"] == kind]
         if rows and fam in rows[0]["usd"]:
-            by.setdefault((fam, kind), []).append(rows[0]["usd"][fam])
-    return {k: float(np.median(v)) for k, v in by.items()}
+            by.setdefault((fam, eff, kind), []).append(rows[0]["usd"][fam])
+    return {k: float(np.median(v)) for k, v in by.items() if len(v) >= min_n}
 
 
 def ref_table(done, fits):
@@ -363,8 +366,11 @@ def ref_table(done, fits):
 
 
 def prior_table(bench, fits):
-    """-> {plan: C_REF} of the no-done-task case: median of the download's per-task $ (task_cost, 'task' rows) x the plan's w5 = %5h, cost_of's scale; key None = pooled. Empty = no priced cell with a weight.
+    """-> {plan: C_REF} of the no-done-task case: median of the download's per-task $ (task_cost, 'task' rows) x ratio x the plan's w5 = %5h, cost_of's scale; key None = pooled. Empty = no ratio or no priced cell with a weight.
     Over every task_cost cell, not the candidates: a candidate-dependent C_REF would break the pool independence of a chain's score."""
+    ratio = fits.get("ratio")
+    if ratio is None:
+        return {}
     by = {}
     for (fam, _eff), (usd, per) in bench["task_cost"].items():
         if per != "task":
@@ -372,7 +378,7 @@ def prior_table(bench, fits):
         for plan, fams in fits["plans"].items():
             w = (fams.get(fam) or {}).get("w5")
             if w is not None:
-                by.setdefault(plan, []).append(usd * w)
+                by.setdefault(plan, []).append(usd * ratio * w)
     if not by:
         return {}
     out = {p: float(np.median(v)) for p, v in by.items()}
@@ -390,19 +396,23 @@ def cost_refs(done, fits, bench):
 
 
 def cost_of(cell, kind, plan, bench, fits, own, ref):
-    """-> {usd, usd_src, pct5h, ref, ref_src, score}: API $ per task (own median > benchmark task_cost, 'trial' labelled > Arena p50 > None = unpriced) x the plan's w5 = %5h (None = unfitted).
-    score = pct5h, or C_REF(plan) when unfitted (0 with no reference, flagged by rank); ref = C_REF of the plan, ref_src plan | pooled | None."""
+    """-> {usd, usd_src, pct5h, pct7d, ref, ref_src, score}: API $ per task (own median with >= OWN_MIN_N tasks -> 'own', else benchmark task_cost x fits.ratio -> 'bench'; no ratio -> unfitted, never raw benchmark $)
+    x the plan's w5 / w7 = %5h / %7d (None = unfitted). score = pct5h, or C_REF(plan) when unfitted (0 with no reference, flagged by rank); ref = C_REF of the plan, ref_src plan | pooled | None."""
     fam, eff = cell[0], cell[1]
-    usd, src = own.get((fam, kind)), "own"
+    usd, src = own.get((fam, eff, kind)), "own"
     if usd is None and (fam, eff) in bench["task_cost"]:
-        usd, src = bench["task_cost"][(fam, eff)]
-    if usd is None and (fam, eff) in bench["cost"]:
-        usd, src = bench["cost"][(fam, eff)], "arena"
-    w = (fits["plans"].get(plan) or {}).get(fam, {}).get("w5") if plan else None
-    pct5h = None if usd is None or w is None else usd * w
+        ratio = fits.get("ratio")
+        if ratio is not None:
+            usd, src = bench["task_cost"][(fam, eff)][0] * ratio, "bench"
+    if usd is None:
+        src = None
+    ent = (fits["plans"].get(plan) or {}).get(fam, {}) if plan else {}
+    w5, w7 = ent.get("w5"), ent.get("w7")
+    pct5h = None if usd is None or w5 is None else usd * w5
+    pct7d = None if usd is None or w7 is None else usd * w7
     rv = ref[plan] if plan in ref else ref.get(None)
     ref_src = None if rv is None else ("plan" if plan in ref else "pooled")
-    return {"usd": usd, "usd_src": src if usd is not None else None, "pct5h": pct5h, "ref": rv, "ref_src": ref_src, "score": pct5h if pct5h is not None else (rv or 0.0)}
+    return {"usd": usd, "usd_src": src, "pct5h": pct5h, "pct7d": pct7d, "ref": rv, "ref_src": ref_src, "score": pct5h if pct5h is not None else (rv or 0.0)}
 
 
 def expect(s, t, p_s, key):
@@ -499,7 +509,8 @@ def rank(kind, cands, obs, bench, prices=None, sigma_u=SIGMA_TASK, providers=Non
             k = None if t is None else esc.get((cell_of(s), cell_of(t)), 0)
             usd = expect(i_s, i_t, p_s, "usd")
             out.append({"chain": chain, "key": tuple(rl.cand_str(c) for c in chain), "S": sc, "mean": float(np.mean(sc)), "P": p_f, "P_s": p_s,
-                        "cost": expect(i_s, i_t, p_s, "score"), "usd": usd, "pct5h": expect(i_s, i_t, p_s, "pct5h"), "priced": usd is not None,
+                        "cost": expect(i_s, i_t, p_s, "score"), "usd": usd, "usd_src": [i_s["usd_src"]] if i_t is None else [i_s["usd_src"], i_t["usd_src"]],
+                        "pct5h": expect(i_s, i_t, p_s, "pct5h"), "priced": usd is not None,
                         "own_n": sum(own.get(cell_of(c), 0) for c in chain),
                         "scored": all(scored(m.pri[(cell_of(c), kind)][2], own.get(cell_of(c), 0)) for c in chain),
                         "n0": [m.pri[(cell_of(c), kind)][1] for c in chain], "src": [m.pri[(cell_of(c), kind)][2] for c in chain], "esc": k})

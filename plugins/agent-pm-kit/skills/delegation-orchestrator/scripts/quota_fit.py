@@ -20,7 +20,7 @@ Not counted: PM review cost (the PM session carries no task; not attributable ye
 
 --platform antigravity fits every quota group x window from its meter readings and priced T3 turns. A missing T3 price leaves spend unfitted; --week does not narrow this report.
 
---write-fits: <state>/routing/fits.json, one atomic write: per plan key (quota_lib.plan_key: the plan, else unknown-<acct>, never pooled across plans) the pooled 5 h and 7 d fits of claude and codex as {w5, lo5, hi5, w7, lo7, hi7, n} per family (n = intervals of the 5 h fit; a null = no fit in that window); plus claude's --by-task rows (usd per family, est5) priced with those plan weights. Ignores --platform, --week, --by-*.
+--write-fits: <state>/routing/fits.json, one atomic write: per plan key (quota_lib.plan_key: the plan, else unknown-<acct>, never pooled across plans) the pooled 5 h and 7 d fits of claude and codex, plus each Antigravity quota group (keyed by group; gemini-4-hydrogen borrows gemini-4-neon's weight, marked "borrowed"), as {w5, lo5, hi5, w7, lo7, hi7, n} per family (n = intervals of the 5 h fit; a null = no fit in that window); claude's --by-task rows (usd per family, est5) priced with those plan weights; and own/benchmark cost ratio + task size spread (p80/median), each with n. Ignores --platform, --week, --by-*.
 
 Reads: <state>/usage-log.jsonl, <state>/accounts.json, <config dir>/projects/**/*.jsonl (via quota_lib); --platform codex: its rows and $CODEX_HOME/{sessions,archived_sessions} rollouts; antigravity: its usage-log meter rows and T3 turns (T3_PRICE), no cache.
 Writes: the cache <state>/cache/quota-report/cache.bin (--no-cache rebuilds it); --write-fits: <state>/routing/fits.json.
@@ -36,6 +36,8 @@ import quota_lib as q
 EXCLUDE_KINDS = {"none": (), "other": ("other",), "both": ("other", "outlier")}  # --exclude -> flag kinds dropped before the refit
 MIX_ORDER = ["opus-only", "haiku-only", "plan+haiku", "haiku->opus escalation", "mixed"]  # --by-task summary rows; <family>-only rows follow when present
 FITS = "fits.json"  # <state>/routing/: --write-fits output; route.py reads it, quota_sample.py's fit clock reads its "written"
+AGY_BORROW = {"gemini-4-hydrogen": "gemini-4-neon"}  # model -> weight source when unfitted (no own spend to fit yet); marked "borrowed"
+OWN_MIN_N = 3  # done tasks per (model, effort, kind) needed for own median, ratio and spread
 
 
 def main():
@@ -302,24 +304,96 @@ def _num(v):
     return None if v is None else float(v)
 
 
+def _pack_fits(fits5, n5, fits7):
+    """5 h and 7 d fit dicts -> {family: {n, w5, lo5, hi5, w7, lo7, hi7}}; missing window -> null."""
+    out = {}
+    for f in sorted({*fits5, *fits7}):
+        ent = {"n": int(n5)}
+        for res, tag in ((fits5, "5"), (fits7, "7")):
+            w, lo, hi = res.get(f, (None, None, None))
+            ent.update({"w" + tag: _num(w), "lo" + tag: _num(lo), "hi" + tag: _num(hi)})
+        out[f] = ent
+    return out
+
+
 def plan_fit(rs, spend, a):
     """One plan's rows -> {family: {w5, lo5, hi5, w7, lo7, hi7, n}}; a family without a fit in one window is null there; n = intervals of the 5 h fit."""
     fits = {}
     for quota in ("5h", "7d"):
         res, _, n = q.fit(q.intervals(rs, spend, quota, a.window), with_flags=True, exclude=EXCLUDE_KINDS[a.exclude])[:3]
         fits[quota] = (res or {}, int(n))
+    return _pack_fits(fits["5h"][0], fits["5h"][1], fits["7d"][0])
+
+
+def window_fits(platform, since, until, a):
+    """One WINDOW_PLATFORMS platform -> {group: {family: {n, w5, ..., borrowed?}}}; groups without enough intervals stay unfitted."""
+    rows = [r for r in q.load_meters(platform, since) if r["t"] <= until]
+    spend = {ac: {k: v for k, v in b.items() if k[0] * 60 < until} for ac, b in q.load_spend(since, platform, local_only=True).items()}
+    groups = list(dict.fromkeys([*(g for g, _ in q.T3_GROUPS), *(r["acct"] for r in rows)]))
+    by = {quota: q.intervals_by_acct(rows, spend, quota, a.window) for quota in q.WINDOW_QUOTAS.values()}
     out = {}
-    for f in sorted({*fits["5h"][0], *fits["7d"][0]}):
-        ent = {"n": fits["5h"][1]}
-        for quota, tag in (("5h", "5"), ("7d", "7")):
-            w, lo, hi = fits[quota][0].get(f, (None, None, None))
-            ent.update({"w" + tag: _num(w), "lo" + tag: _num(lo), "hi" + tag: _num(hi)})
-        out[f] = ent
+    for group in groups:
+        fits = {}
+        for quota in ("5h", "7d"):
+            res, _, n = q.fit(by.get(quota, {}).get(group, []), with_flags=True, exclude=EXCLUDE_KINDS[a.exclude])[:3]
+            fits[quota] = (res or {}, int(n))
+        ent = _pack_fits(fits["5h"][0], fits["5h"][1], fits["7d"][0])
+        for dst, src in AGY_BORROW.items():
+            if src in ent and dst not in ent:
+                ent[dst] = dict(ent[src], borrowed=src)
+        if ent:
+            out[group] = ent
     return out
 
 
-def write_fits(a, since, until, path=None):
-    """--write-fits: plan fits of every platform + claude's task rows priced with the same plan weights -> fits.json, one atomic write. -> the path."""
+def cost_stats(tasks, state=None):
+    """Done routing attempts joined with fits tasks + benchmark task_cost -> (ratio, spread) dicts {value, n}.
+    Cells = (model_key, effort, kind) with >= OWN_MIN_N distinct done tasks; ratio = median(own_med / bench_usd), spread = median(own_p80 / own_med)."""
+    import bench_lib as bl
+    import quota_parse
+    import route_log as rl
+    mkey = lambda m: quota_parse.family(m) or m  # noqa: E731
+    rows, _ = rl.read_rows(state)
+    doc, _ = bl.load(state)
+    per = {}
+    for r in (doc or {}).get("task_cost") or []:
+        per.setdefault((mkey(r["model"]), r["effort"]), {}).setdefault(r["per"], []).append(r["usd"])
+    task_cost = {k: (sum(v["task"]) / len(v["task"]) if "task" in v else sum(v["trial"]) / len(v["trial"])) for k, v in per.items()}
+    by_task = {}
+    for t in tasks:
+        by_task.setdefault(t["task"], []).append(t)
+    own = collections.defaultdict(list)
+    seen = set()
+    for att in rl.attempts(rows):
+        if att["outcome"] != "done" or att["kind"] is None:
+            continue
+        fam, eff = mkey(att["candidate"]["model"]), att["candidate"]["effort"]
+        key = (att["task"], att["kind"], fam, eff)
+        if key in seen:
+            continue
+        seen.add(key)
+        hit = [r for r in by_task.get(att["task"], ()) if r["kind"] == att["kind"] and r["usd"].get(fam)]
+        if hit:
+            own[((fam, eff), att["kind"])].append(hit[0]["usd"][fam])
+    ratios, spreads = [], []
+    for (cell2, _kind), xs in own.items():
+        if len(xs) < OWN_MIN_N:
+            continue
+        xs.sort()
+        med = statistics.median(xs)
+        if med <= 0:
+            continue
+        p80 = xs[min(len(xs) - 1, int(0.8 * len(xs)))]
+        spreads.append(p80 / med)
+        if cell2 in task_cost and task_cost[cell2] > 0:
+            ratios.append(med / task_cost[cell2])
+    ratio = {"value": float(statistics.median(ratios)), "n": len(ratios)} if ratios else {"value": None, "n": 0}
+    spread = {"value": float(statistics.median(spreads)), "n": len(spreads)} if spreads else {"value": None, "n": 0}
+    return ratio, spread
+
+
+def write_fits(a, since, until, path=None, state=None):
+    """--write-fits: plan fits of every platform + Antigravity groups + claude's task rows + cost ratio & spread -> fits.json, one atomic write. -> the path."""
     pol = q.policies()
     plans = {}
     for platform in q.PLATFORMS:
@@ -327,6 +401,9 @@ def write_fits(a, since, until, path=None):
         spend = {ac: {k: v for k, v in b.items() if k[0] * 60 < until} for ac, b in q.load_spend(since, platform, local_only=True).items()}
         for key, rs in q.by_plan(rows, pol).items():
             plans.setdefault(key, {}).update(plan_fit(rs, spend, a))
+    for platform in q.WINDOW_PLATFORMS:
+        for group, ent in window_fits(platform, since, until, a).items():
+            plans.setdefault(group, {}).update(ent)
     recs, sess = q.load_usage(since)
     recs = [r for r in recs if int(r[0] // 60) * 60 < until]  # main()'s minute filter: the same spend buckets as the pooled fit
     tasks = []
@@ -334,8 +411,9 @@ def write_fits(a, since, until, path=None):
         ent = plans.get(key, {})
         rows_t, _ = task_rows(mine, sess, {f: v["w5"] for f, v in ent.items() if v["w5"] is not None}, {f: v["w7"] for f, v in ent.items() if v["w7"] is not None})
         tasks += [{"task": d["task"], "kind": d["kind"], "plan": key, "usd": {f: u for f, (u, _, _) in d["by_fam"].items()}, "est5": d["est5"]} for d in rows_t]
-    path = path or fits_path()
-    _paths.write_json(path, {"written": int(time.time()), "window": a.window, "plans": plans, "tasks": tasks})
+    ratio, spread = cost_stats(tasks, state=state)
+    path = path or fits_path(state)
+    _paths.write_json(path, {"written": int(time.time()), "window": a.window, "plans": plans, "tasks": tasks, "ratio": ratio, "spread": spread})
     return path
 
 

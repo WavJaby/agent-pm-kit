@@ -391,16 +391,22 @@ class Work(unittest.TestCase):
 
 
 class Cost(unittest.TestCase):
-    """cost_of / own_usd / ref_table: $ per task x the budget's plan weight (fits.json); C_REF = median est5 of own done tasks per plan."""
-    FITS = {"plans": {"max5x": {"opus": {"w5": 1.0}, "haiku": {"w5": 2.0}}, "pro": {"opus": {"w5": 4.0}, "haiku": {"w5": 6.0}}},
-            "tasks": {"t1": [{"task": "t1", "kind": "bounded", "plan": "max5x", "usd": {"opus": 2.0, "haiku": 1.0}, "est5": 2.0},
-                             {"task": "t1", "kind": "bounded", "plan": "pro", "usd": {"opus": 2.0, "haiku": 1.0}, "est5": 8.0}],
-                      "t2": [{"task": "t2", "kind": "bounded", "plan": "max5x", "usd": {"opus": 4.0}, "est5": 4.0}]}}
-    DONE = [("t1", "bounded", ("opus", "high", "claude-code")), ("t1", "bounded", ("haiku", "high", "claude-code")), ("t1", "bounded", ("opus", "high", "claude-code"))]
+    """cost_of / own_usd / ref_table: own median (>= 3 tasks) else benchmark task_cost x ratio, x the budget's plan weight (fits.json); C_REF = median est5 of own done tasks per plan."""
+    FITS = {"plans": {"max5x": {"opus": {"w5": 1.0, "w7": 0.2}, "haiku": {"w5": 2.0, "w7": 0.4}},
+                      "pro": {"opus": {"w5": 4.0, "w7": 0.8}, "haiku": {"w5": 6.0, "w7": 1.2}},
+                      "Gemini Models": {"gemini-4-neon": {"w5": 3.0, "w7": 0.5}}},
+            "tasks": {"t1": [{"task": "t1", "kind": "bounded", "plan": "max5x", "usd": {"opus": 1.0, "haiku": 1.0}, "est5": 2.0},
+                             {"task": "t1", "kind": "bounded", "plan": "pro", "usd": {"opus": 1.0, "haiku": 1.0}, "est5": 8.0}],
+                      "t2": [{"task": "t2", "kind": "bounded", "plan": "max5x", "usd": {"opus": 2.0, "haiku": 1.0}, "est5": 4.0}],
+                      "t3": [{"task": "t3", "kind": "bounded", "plan": "max5x", "usd": {"opus": 3.0, "haiku": 1.0}, "est5": 6.0}]},
+            "ratio": 2.0, "spread": 1.5}
     OPUS, HAIKU = ("opus", "high", "claude-code"), ("haiku", "high", "claude-code")
+    DONE = [("t1", "bounded", OPUS), ("t2", "bounded", OPUS), ("t3", "bounded", OPUS),
+            ("t1", "bounded", HAIKU), ("t2", "bounded", HAIKU), ("t3", "bounded", HAIKU),
+            ("t1", "bounded", OPUS)]  # duplicate attempt on t1 does not weigh twice
 
-    def run_cost(self, cell, plan, done=DONE, fits=FITS):
-        return rm.cost_of(cell, "bounded", plan, NO_BENCH, fits, rm.own_usd(done, fits), rm.ref_table(done, fits))
+    def run_cost(self, cell, plan, done=DONE, fits=FITS, bench=NO_BENCH):
+        return rm.cost_of(cell, "bounded", plan, bench, fits, rm.own_usd(done, fits), rm.ref_table(done, fits))
 
     def test_same_cell_pct5h_follows_the_budget_plan(self):
         self.assertEqual((self.run_cost(self.OPUS, "max5x")["pct5h"], self.run_cost(self.OPUS, "pro")["pct5h"]), (2.0 * 1.0, 2.0 * 4.0))
@@ -412,31 +418,52 @@ class Cost(unittest.TestCase):
         self.assertEqual(self.run_cost(self.HAIKU, "pro")["pct5h"], 1.0 * 6.0)
 
     def test_unfitted_flagged_and_scored_at_the_reference(self):
-        # opus has no weight on an unknown plan -> unfitted, scored at the pooled C_REF (median of 2, 8 = 5); gemini: no $ -> unpriced, plan C_REF
+        # opus has no weight on an unknown plan -> unfitted, scored at the pooled C_REF (median of 2, 4, 6, 8 = 5); gemini: no $ -> unpriced, plan C_REF (median of 2, 4, 6 = 4)
         u = self.run_cost(self.OPUS, "unknown-acct")
-        self.assertEqual((u["pct5h"], u["usd"], u["ref"], u["ref_src"], u["score"]), (None, 2.0, 5.0, "pooled", 5.0))
+        self.assertEqual((u["pct5h"], u["usd"], u["usd_src"], u["ref"], u["ref_src"], u["score"]), (None, 2.0, "own", 5.0, "pooled", 5.0))
         g = self.run_cost(("gemini-4-neon", "high", "antigravity"), "max5x")
-        self.assertEqual((g["pct5h"], g["usd"], g["ref"], g["ref_src"], g["score"]), (None, None, 2.0, "plan", 2.0))
+        self.assertEqual((g["pct5h"], g["usd"], g["usd_src"], g["ref"], g["ref_src"], g["score"]), (None, None, None, 4.0, "plan", 4.0))
 
     def test_c_ref_counts_each_done_task_and_kind_once(self):
-        # t1 appears in 3 done attempts of one kind -> one row per plan; pooled = median of the plan medians
-        self.assertEqual(rm.ref_table(self.DONE, self.FITS), {"max5x": 2.0, "pro": 8.0, None: 5.0})
+        # t1 appears in 3 done attempts of one kind -> one row per plan; max5x median(2,4,6)=4, pro 8, pooled median(2,4,6,8)=5
+        self.assertEqual(rm.ref_table(self.DONE, self.FITS), {"max5x": 4.0, "pro": 8.0, None: 5.0})
         self.assertEqual(rm.ref_table([], self.FITS), {})
 
-    def test_own_usd_median_per_family_and_kind(self):
-        self.assertEqual(rm.own_usd(self.DONE + [("t2", "bounded", ("opus", "high", "claude-code"))], self.FITS), {("opus", "bounded"): 3.0, ("haiku", "bounded"): 1.0})
-        self.assertEqual(rm.own_usd([("t1", "research", ("opus", "high", "claude-code"))], self.FITS), {})  # the kind is part of the join
+    def test_own_usd_requires_three_tasks_per_cell_and_kind(self):
+        self.assertEqual(rm.own_usd(self.DONE, self.FITS), {("opus", "high", "bounded"): 2.0, ("haiku", "high", "bounded"): 1.0})
+        self.assertEqual(rm.own_usd(self.DONE[:2], self.FITS), {})  # 2 tasks < 3 -> not enough
+        self.assertEqual(rm.own_usd([("t1", "research", self.OPUS), ("t2", "research", self.OPUS), ("t3", "research", self.OPUS)], self.FITS), {})  # kind is part of the join
+
+    def test_neon_low_cheaper_than_high_and_untried_scaled_vs_three_own_unscaled(self):
+        bench = dict(NO_BENCH, task_cost={("gemini-4-neon", "low"): (0.2, "task"), ("gemini-4-neon", "high"): (0.5, "task"), ("opus", "high"): (10.0, "task")})
+        low = self.run_cost(("gemini-4-neon", "low", "antigravity"), "Gemini Models", bench=bench)
+        high = self.run_cost(("gemini-4-neon", "high", "antigravity"), "Gemini Models", bench=bench)
+        # untried cell scaled by ratio 2.0: low 0.2 x 2 = 0.4 $, high 0.5 x 2 = 1.0 $; x w5 3.0 -> 1.2 vs 3.0 %5h
+        self.assertEqual(low["usd_src"], "bench")
+        self.assertAlmostEqual(low["usd"], 0.4, places=12)
+        self.assertAlmostEqual(low["pct5h"], 1.2, places=12)
+        self.assertAlmostEqual(low["pct7d"], 0.2, places=12)
+        self.assertEqual((high["usd"], high["usd_src"], high["pct5h"], high["pct7d"]), (1.0, "bench", 3.0, 0.5))
+        self.assertLess(low["pct5h"], high["pct5h"])
+        # opus high has 3 own tasks (median 2.0) -> NOT scaled (would be 20.0 from benchmark)
+        op = self.run_cost(self.OPUS, "max5x", bench=bench)
+        self.assertEqual((op["usd"], op["usd_src"], op["pct5h"]), (2.0, "own", 2.0))
+        # no ratio in fits -> untried cell is unfitted, never raw benchmark $
+        old_fits = rm.fits_view({"plans": self.FITS["plans"], "tasks": []})
+        self.assertEqual((old_fits["ratio"], old_fits["spread"]), (None, None))
+        un = rm.cost_of(("gemini-4-neon", "low", "antigravity"), "bounded", "Gemini Models", bench, old_fits, {}, {})
+        self.assertEqual((un["usd"], un["usd_src"], un["pct5h"]), (None, None, None))
 
     def test_no_done_task_turns_the_cost_terms_off(self):
         r = rm.rank("bounded", [rl.candidate({"model": "opus", "effort": "high", "harness": "claude-code", "budget": "a1"})], [], NO_BENCH, plans={"a1": "pro"}, fits=self.FITS, done=(), draws=50)
         self.assertEqual((r["chains"][0]["cost"], r["chains"][0]["pct5h"]), (0.0, None))  # no own $ and no C_REF: score 0, lambda 0
 
     def test_no_done_task_takes_the_benchmark_prior(self):
-        # per-task $ rows only: opus 3.0 $ x pro w5 2.0 = 6.0 %5h -> C_REF pro = pooled = 6.0; the trial row (9.0) and haiku (no w5) stay out
-        fits = {"plans": {"pro": {"opus": {"w5": 2.0}}}, "tasks": {}}
+        # per-task $ rows only: opus 3.0 $ x ratio 2.0 x pro w5 2.0 = 12.0 %5h -> C_REF pro = pooled = 12.0; trial row (9.0) and haiku (no w5) stay out
+        fits = {"plans": {"pro": {"opus": {"w5": 2.0}}}, "tasks": {}, "ratio": 2.0}
         bench = dict(NO_BENCH, task_cost={("opus", "high"): (3.0, "task"), ("opus", "low"): (9.0, "trial"), ("haiku", "high"): (1.0, "task")})
         _own, ref, src = rm.cost_refs([], fits, bench)
-        self.assertEqual((ref, src), ({"pro": 6.0, None: 6.0}, "prior"))
+        self.assertEqual((ref, src), ({"pro": 12.0, None: 12.0}, "prior"))
         self.assertEqual(rm.cost_refs([], fits, NO_BENCH), ({}, {}, None))
 
 
@@ -546,7 +573,7 @@ class Cli(unittest.TestCase):
             with open(bl.local_path(d), "w", encoding="utf-8") as f:
                 json.dump({"v": 1, "sources": srcs, "rows": [], "task_cost": task_cost}, f)
             with open(os.path.join(d, "routing", "fits.json"), "w", encoding="utf-8") as f:
-                json.dump({"written": now, "plans": {"pro": {"opus": {"w5": 2.0}, "gpt-6.2-sol": {"w5": 2.0}}}, "tasks": []}, f)
+                json.dump({"written": now, "plans": {"pro": {"opus": {"w5": 2.0}, "gpt-6.2-sol": {"w5": 2.0}}}, "tasks": [], "ratio": {"value": 1.0, "n": 1}}, f)
             for i, (prov, model, opts, want) in enumerate(calls):
                 rl.append([rl.hook_row({"t": 100 + i, "brief": f"Task: e2e-{i}\nKind: mechanical\n", "kind": "mechanical", "session": None, "model": model,
                                         "provider": prov, "options": opts}, d)], d)
@@ -959,7 +986,7 @@ class AccountOrder(unittest.TestCase):
 
     # cost fixture: no done task -> C_REF = benchmark prior (opus $3.0 x w5 2.0 = 6.0 %5h, pooled); budgets carry no plan -> unfitted, scored at C_REF, so price drives the cost term
     BENCH = dict(NO_BENCH, task_cost={("opus", "high"): (3.0, "task")})
-    FITS = {"plans": {"pro": {"opus": {"w5": 2.0}}}, "tasks": {}}
+    FITS = {"plans": {"pro": {"opus": {"w5": 2.0}}}, "tasks": {}, "ratio": 1.0}
 
     def rank(self, budgets):
         prices, blocked = {}, {}
@@ -988,8 +1015,8 @@ class AccountOrder(unittest.TestCase):
         self.assertEqual((r["chains"][r["pick"]]["chain"][0]["budget"], r["tie"]), ("b", True))
 
     def test_no_done_task_prior_orders_budgets_by_price(self):
-        # no done task: C_REF = the benchmark prior (opus $3.0 x pro w5 2.0 = 6.0 %5h); same cell, same P and cost -> the price term alone orders them
-        fits = {"plans": {"pro": {"opus": {"w5": 2.0}}}, "tasks": {}}
+        # no done task: C_REF = the benchmark prior (opus $3.0 x ratio 1.0 x pro w5 2.0 = 6.0 %5h); same cell, same P and cost -> the price term alone orders them
+        fits = {"plans": {"pro": {"opus": {"w5": 2.0}}}, "tasks": {}, "ratio": 1.0}
         bench = dict(NO_BENCH, task_cost={("opus", "high"): (3.0, "task")})
         cs = [rl.candidate({"model": "opus", "effort": "high", "harness": "claude-code", "budget": b}) for b in ("dear", "cheap")]
         r = rm.rank("bounded", cs, [obs("o", "bounded", self.CELL, 1)], bench, prices={"dear": 0.9, "cheap": 0.2}, plans={"dear": "pro", "cheap": "pro"}, fits=fits, draws=200)

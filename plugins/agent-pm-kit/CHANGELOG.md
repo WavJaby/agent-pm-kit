@@ -17,6 +17,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - `docs_state.py show --clean --session <id>` no longer blocks compaction on an ended routing attempt or commit-less implementer hand-back while a later-started dispatch of the same task is still running (such as a capped worker's continuation).
 
 ### Changed
+- `quota_fit.py --write-fits` writes Antigravity group weights (`gemini-4-hydrogen` borrowed from `gemini-4-neon`), the own/benchmark cost ratio and the task size spread to `fits.json`; `route_model.cost_of` uses own median $ (>= 3 tasks) or scaled benchmark $ (never raw benchmark $ without a ratio) and `route.py rank` shows the source on each row.
 - A decision (`ref` + `record`) shows on its request and never closes it. `at: req:<m>` is refused: use `ref`. A landed commit still closes its request, unless a dispatch on it is running.
 - Claude Code reminds PMs of their configured closing-message language on each prompt. The Stop reminder also applies to later turns in the session.
 
