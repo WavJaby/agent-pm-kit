@@ -3,12 +3,11 @@
 
 candidates: a `req` row whose `at` names a request and whose `record` is set, with no `close` row `into` yet (49 at the 0.1.25 plan).
 pending: a candidate exists. Ledger read only: no graph run, no transcript.
-plan: read-only, one line per candidate (`req:<k> -> req:<m>`), one per candidate duplicate pair among open requests (lexical >= docs_state.SIMILAR_SHOW, or a text naming an earlier open req:<n>), + one count line. No request or message text printed.
+plan: read-only, one line per candidate (`req:<k> -> req:<m>`), + one count line. No request or message text printed.
 apply: under the ledger lock, per candidate one `msg` row {key, session null, ts = the request's ts, reqs [m], records {m: record}} and one `close` row {node k, into m, session null, reason `migrated: decision on m`}; verify the ledger ends with them; any failure -> the ledger restored, raise.
-Open duplicate pairs are not folded here: the PM judges each pair and folds it with `docs_state.py rec` `fold`.
+Duplicate requests are not listed or folded here: the PM folds a duplicate with `docs_state.py rec` `fold`.
 """
 import json
-import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -21,7 +20,7 @@ WHILE_PENDING = "Until it runs, the requests closed by a decision (`at` a reques
 TOOLS = Path(__file__).resolve().parent.parent / "skills" / "project-docs" / "tools"
 sys.path.insert(0, str(TOOLS))
 from _project import LEDGER, REQ_ID, ledger_lock, read_ledger  # noqa: E402
-import docs_state  # noqa: E402  lexical_pairs, SIMILAR_SHOW, _now_iso: the one request scorer and clock
+import docs_state  # noqa: E402  _now_iso: the clock
 
 
 def _ledger(root) -> Path:
@@ -40,36 +39,15 @@ def pending(root):
     return ledger.is_file() and bool(_candidates(read_ledger(ledger)))
 
 
-def _pairs(rows: list[dict], todo: list[dict]) -> list[str]:
-    """Candidate duplicate pairs among open requests: lexical score, or a text naming an earlier open request."""
-    gone = {r.get("node") for r in rows if r.get("t") == "close"} | {r["id"] for r in todo}
-    reqs = [r for r in rows if r.get("t") == "req" and isinstance(r.get("id"), str)]
-    open_ids = {r["id"] for r in reqs if r["id"] not in gone}
-    texts = {r["id"]: r["text"] for r in reqs if isinstance(r.get("text"), str)}
-    found: dict[tuple[str, str], str] = {}
-    for a, b, score in docs_state.lexical_pairs(texts):
-        if a in open_ids and b in open_ids:
-            found[(a, b)] = f"lexical {score}"
-    for rid, text in texts.items():
-        if rid not in open_ids:
-            continue
-        for n in re.findall(r"req:(\d+)", text):
-            named = f"req:{n}"
-            if named in open_ids and named != rid and int(n) < int(rid.partition(":")[2]):
-                found.setdefault(tuple(sorted((named, rid))), f"names {named}")
-    return [f"docs/{LEDGER}: candidate pair {a} ~ {b} ({why})" for (a, b), why in sorted(found.items())]
-
-
 def plan(root):
     ledger = _ledger(root)
     if not ledger.is_file():
         return []
-    rows = read_ledger(ledger)
-    todo = _candidates(rows)
+    todo = _candidates(read_ledger(ledger))
     if not todo:
         return []
     folds = [f"docs/{LEDGER}: fold {r['id']} -> {r['at']}" for r in todo]
-    return [*folds, *_pairs(rows, todo), f"docs/{LEDGER}: {len(todo)} decision(s) moved to their message, {len(folds)} request(s) folded"]
+    return [*folds, f"docs/{LEDGER}: {len(todo)} decision(s) moved to their message, {len(folds)} request(s) folded"]
 
 
 def apply(root):
