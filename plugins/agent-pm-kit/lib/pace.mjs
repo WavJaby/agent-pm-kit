@@ -26,7 +26,7 @@ const SKILL = "delegation-orchestrator";
 // pace.check_s (tool-hook throttle): config key, derivation in its doc; read per run (an unreadable user file reads as the shipped values). Stale = quota_status's per-platform default (no --stale).
 const TOOL_TIMEOUT_MS = 8_000; // settings timeout is 15 s
 // quota_status line: '<acct> [<label>] <state> room <r> left <l> % time-left <t> % used5 <u> 7d reset <when> 5h reset <when>'; state = first | open | closed <why>
-const ROW = /^(\S+)(?: \[([^\]]*)\])? (first|open|closed .*?) room (\S+) left (\S+) % time-left (\S+) % used5 (\S+) 7d reset (.*?) 5h reset (.*)$/;
+const ROW = /^(.+?)(?: \[([^\]]*)\])? (first|open|closed .*?) room (\S+) left (\S+) % time-left (\S+) % used5 (\S+) 7d reset (.*?) 5h reset (.*)$/; // id: a hash (no spaces) or an Antigravity group name ("Claude and GPT models")
 const quietBand = (b) => b === null || b === "" || String(b).startsWith("normal"); // null = no usage yet (first prompt); "" = bands off for this family; "normal", plain or "normal (extended to K by the PM)" = below its first band
 const AGENT_PREFIX = `${NAME}:`; // native role agents (agents/<role>.md)
 const ROLE_LINE = /^Role: (\w+)/m; // brief role line; none = implementer (rules section Worker)

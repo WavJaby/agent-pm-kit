@@ -10,112 +10,142 @@ import { SID, hook, withHome } from "./harness.mjs";
 
 // context_usage.py --state parent line (its format: parent <sid> ctx <N>K (written <age> ago) band: <rule>; before the first assistant turn: parent <sid>: no main-thread usage in <path>, or parent: no non-worker transcript ...) and quota_status.py account lines (<acct key, 12 hex, or ?> [optional [name, t3_provider] label] <mode> ... used5 N used7 N; indented "forecast <5h|7d> <state>: <text>" line).
 const CTX = `parent ${SID} ctx 45K (written 2 min ago) band: under 50 % (fixture rule)\nchild none written in the window`;
-const QUOTA = [
-  "0123ab Normal (fixture) plan Max policy x: used5 12 used7 34 linear 1.0 ahead -0.5",
-  "  forecast 7d lasts: lasts to the reset (about 80% then)",
-  "4567cd Stop (fixture) plan Pro policy y: used5 100 used7 80 linear 2.0 ahead +1.0 STALE",
-].join("\n");
+const QUIET_CTX = CTX.replace("under 50 % (fixture rule)", "normal");
+const STOP = "no new worker on this account";
+const STALE = "quota reading STALE: check the usage-sample task before pacing on it";
+// quota_status line (its line()): '<acct> [<label>] <state> room <r> left <l> % time-left <t> % used5 <u> 7d reset <when> 5h reset <when>'
+const row = (acct, { label, state = "open", room = "1.00", left = "50", tl = "50", u5 = "10", r7 = "12-17 05:00", r5 = "12-11 05:40" } = {}) =>
+  `${acct}${label ? ` [${label}]` : ""} ${state} room ${room} left ${left} % time-left ${tl} % used5 ${u5} 7d reset ${r7} 5h reset ${r5}`;
+// roomMin is measure()'s cfg["route.room_min"] (shipped 0.9); summarize() alone does not set it
+const S = (ctx, q, roomMin = 0.9) => ({ ...summarize(ctx, q), roomMin });
 
-const RUNS_OUT = ["forecast 7d lasts: lasts to the reset (about 80% then)", "forecast 7d out: runs out 1.5 h before the reset"];
-
-test("summarize: ctx, band, one entry per account with its 7d forecast and stale flag", () => {
-  const s = summarize(CTX, QUOTA);
-  assert.equal(s.ctx, "45K");
-  assert.equal(s.band, "under 50 % (fixture rule)");
-  assert.deepEqual(s.accts["0123ab"], { label: "", mode: "Normal", use: "5h 12% 7d 34%", ahead: "-0.5", ratio: "-", fc5: "", st5: "", fc7: "lasts to the reset (about 80% then)", st7: "lasts", stale: false, age: null });
-  assert.deepEqual(s.accts["4567cd"], { label: "", mode: "Stop", use: "5h 100% 7d 80%", ahead: "+1.0", ratio: "-", fc5: "", st5: "", fc7: "", st7: "", stale: true, age: null });
+test("summarize: one entry per account from the quota_status line: state, room, used5, label, stale; room '-' is null", () => {
+  const q = [
+    row("0123ab", { label: "work, prov_w", room: "0.95", u5: "12" }),
+    row("4567cd", { state: "closed stale 40m", room: "0.20", u5: "100" }),
+    row("89abcd", { state: "closed no reading", room: "-", left: "-", tl: "-", u5: "-", r7: "-", r5: "-" }),
+    row("eeee00000005", { state: "first" }),
+  ].join("\n");
+  const s = summarize(CTX, q);
+  assert.deepEqual(s.accts["0123ab"], { label: "work, prov_w", state: "open", closed: false, room: 0.95, stale: false, age: null, used5: "12" });
+  assert.deepEqual(s.accts["4567cd"], { label: "", state: "closed stale 40m", closed: true, room: 0.2, stale: true, age: 40, used5: "100" });
+  assert.deepEqual(s.accts["89abcd"], { label: "", state: "closed no reading", closed: true, room: null, stale: false, age: null, used5: "-" });
+  assert.deepEqual(s.accts.eeee00000005, { label: "", state: "first", closed: false, room: 1, stale: false, age: null, used5: "10" });
   assert.deepEqual(summarize("", ""), { ctx: "?", band: "context_usage gave no parent line", accts: {} });
 });
 
-test("summarize + line: both no-usage parent lines (first prompt, no assistant turn yet) give band null and no line; an account still speaks", () => {
-  for (const ctx of [`parent ${SID}: no main-thread usage in t.jsonl`, "parent: no non-worker transcript in the window; pass --session"]) {
-    const s = summarize(ctx, QUOTA);
-    assert.deepEqual([s.ctx, s.band], ["-", null]);
-    assert.equal(line(summarize(ctx, QUOTA.split("\n")[0])), ""); // a Normal account, quiet band: nothing to say
-    assert.match(line(s), /^pace: action needed\n- 4567cd Stop 5h 100% 7d 80%/);
-    assert.doesNotMatch(line(s), /ctx|band/);
+test("line: nothing to say -> empty output: open or first accounts at or above route.room_min, no stale reading, quiet band or bands off; no quota reading", () => {
+  const q = [row("0123ab", { room: "0.90" }), row("4567cd", { state: "first", room: "1.20" }), row("89abcd", { room: "-" })].join("\n");
+  assert.equal(line(S(QUIET_CTX, q)), "");
+  assert.equal(line(S(QUIET_CTX.replace(" band: normal", ""), q)), ""); // bands off for this family
+  assert.equal(line(S(QUIET_CTX.replace("band: normal", "band: normal (extended to 400K by the PM)"), q)), ""); // a PM extension below its K: still normal
+  assert.equal(line(S(QUIET_CTX, "")), "");
+});
+
+test("line: each closed reason quota_status prints names the stop; a stale closed state also names the STALE reading", () => {
+  for (const reason of ["stop", "7d full", "5h full", "5h", "no reading"]) {
+    assert.equal(line(S(QUIET_CTX, row("4567cd", { state: `closed ${reason}`, room: "0.50" }))), `pace: action needed\n- 4567cd closed ${reason} room 0.50: ${STOP}`, reason);
   }
+  assert.equal(line(S(QUIET_CTX, row("89abcd", { state: "closed no reading", room: "-", left: "-", tl: "-", u5: "-", r7: "-", r5: "-" }))), `pace: action needed\n- 89abcd closed no reading: ${STOP}`);
+  assert.equal(line(S(QUIET_CTX, row("4567cd", { state: "closed stale 42m", room: "0.50" }))), `pace: action needed\n- 4567cd closed stale 42m room 0.50: ${STOP}; ${STALE}`);
 });
 
-test("summarize + line + diff: the [name, t3_provider] label stays beside the hash; a line without one reads as before", () => {
-  const q = [
-    "eeee00000005 [alt, claudeAgent_alt] Sprint (burn; table Savings: ratio 2.00) plan max5x policy burn: used5 3 used7 40 linear 30.0 ahead +10.0; rate 1.00 need 0.50 %/h ratio 2.00",
-    "bbbb00000002 [work] Stop (used5 100) plan pro policy pace: used5 100 used7 50 linear 1.0 ahead +1.0",
-    "cccc00000003 [-, codexAgent] Stop (used5 100) plan pro policy pace: used5 100 used7 50 linear 1.0 ahead +1.0",
-    "dddd00000004 Stop (used5 100) plan pro policy pace: used5 100 used7 50 linear 1.0 ahead +1.0",
-  ].join("\n");
-  const quiet = CTX.replace("under 50 % (fixture rule)", "normal");
-  const s = summarize(quiet, q);
-  assert.deepEqual(Object.fromEntries(Object.entries(s.accts).map(([k, x]) => [k, [x.label, x.mode, x.ratio]])), {
-    "eeee00000005": ["alt, claudeAgent_alt", "Sprint", "2.00"],
-    bbbb00000002: ["work", "Stop", "-"],
-    cccc00000003: ["-, codexAgent", "Stop", "-"],
-    dddd00000004: ["", "Stop", "-"],
-  });
-  assert.deepEqual(line(s).split("\n").slice(1).map((l) => l.split(" 5h ")[0]), [
-    "- eeee00000005 [alt, claudeAgent_alt] Sprint", "- bbbb00000002 [work] Stop", "- cccc00000003 [-, codexAgent] Stop", "- dddd00000004 Stop"]);
-  assert.deepEqual(diff(s, summarize(quiet, q.replace("] Sprint (", "] Normal ("))).filter((l) => l.includes(" mode ")).map((l) => l.split(":")[0]),
-    ["CHANGE eeee00000005 [alt, claudeAgent_alt] mode Sprint -> Normal"]);
-});
-
-test("summarize: full account keys sharing a 6-char prefix stay apart; an unkeyed `?` account keeps its own forecast (#7)", () => {
-  const q = [
-    "aaaa00000001 Normal (fixture) plan Max policy x: used5 1 used7 2 linear 1.0 ahead -0.5",
-    "  forecast 7d lasts: lasts A",
-    "aaaa00000006 Savings (fixture) plan Max policy x: used5 3 used7 4 linear 1.0 ahead +9.0",
-    "  forecast 7d out: runs out B",
-    "? Stop (fixture) plan unknown policy y: used5 5 used7 6 linear 1.0 ahead +1.0",
-    "  forecast 7d full: used up C",
-  ].join("\n");
-  const s = summarize(CTX, q);
-  assert.deepEqual(Object.keys(s.accts), ["aaaa00000001", "aaaa00000006", "?"]);
-  assert.deepEqual([s.accts["aaaa00000001"].fc7, s.accts["aaaa00000006"].fc7, s.accts["?"].fc7], ["lasts A", "runs out B", "used up C"]);
-  assert.deepEqual(diff(s, summarize(CTX, q.replace("Savings", "Normal"))).filter((l) => l.includes("mode")).map((l) => l.split(":")[0]), ["CHANGE aaaa00000006 mode Savings -> Normal"]);
-});
-
-const QUIET_CTX = CTX.replace("under 50 % (fixture rule)", "normal");
-const STOP = "no new worker on this account";
-
-test("line: silent when every applied mode is Normal / keep, no reading is stale and the band is normal (or off)", () => {
-  const q = [QUOTA.split("\n")[0], RUNS_OUT[1], "cccc00000003 keep (no rate yet) plan pro policy pace: used5 - used7 3 linear 1.0 ahead +2.0"].join("\n");
-  assert.equal(line(summarize(QUIET_CTX, q)), ""); // a Normal row whose 7d forecast runs out stays quiet: the mode table owns the thresholds
-  assert.equal(line(summarize(QUIET_CTX.replace(" band: normal", ""), q)), ""); // bands off for this family
-  assert.equal(line(summarize(QUIET_CTX.replace("band: normal", "band: normal (extended to 400K by the PM)"), q)), ""); // a PM extension below its K: still normal
-  assert.equal(line(summarize(QUIET_CTX, "")), ""); // no quota reading: nothing to act on
-});
-
-test("line: each action case in words -- band rule, Stop, stale, Savings with ahead and ratio", () => {
-  assert.equal(line(summarize(CTX, QUOTA)), [
+test("line: a closed account is named in the band line's list with its state and no room comparison", () => {
+  assert.equal(line(S(CTX, [row("0123ab", { room: "0.95" }), row("4567cd", { state: "closed stop", room: "0.10" })].join("\n"))), [
     "pace: action needed",
     "- ctx 45K, band: under 50 % (fixture rule)",
-    `- 4567cd Stop 5h 100% 7d 80%: ${STOP}; quota reading STALE: check the usage-sample task before pacing on it`,
+    `- 4567cd closed stop room 0.10: ${STOP}`,
   ].join("\n"));
-  const sav = "aaaa00000006 Savings (ratio 1.50 > 1.3) plan max policy pace: used5 3 used7 40 linear 30.0 ahead +10.0; rate 1.00 need 0.67 %/h ratio 1.50; 7d reset in 90.0 h; rate5 1.00 need5 2.00 %/h ratio5 0.50; 5h reset in 2.0 h";
-  assert.equal(line(summarize(QUIET_CTX, [sav, `  ${RUNS_OUT[1]}`].join("\n"))), "pace: action needed\n- aaaa00000006 Savings 5h 3% 7d 40% (7d: runs out 1.5 h before the reset): fewer workers here (ahead +10.0, ratio 1.50)");
-  assert.equal(line(summarize(QUIET_CTX, QUOTA.split("\n")[0] + " STALE")).split("\n")[1], "- 0123ab Normal 5h 12% 7d 34%: quota reading STALE: check the usage-sample task before pacing on it");
 });
 
-test("summarize + line: any mode word quota_status prints (Hold5h, a policy-applied Sprint, keep) and a 5h forecast that runs out", () => {
-  const q = [
-    "aaaa00000001 Hold5h (5h runs out 0.8 h before its reset >= 0.25 h) plan pro policy burn: used5 88 used7 52 linear 84.0 ahead -32.0; rate5 10.00 need5 6.00 %/h ratio5 1.67; 5h reset in 2.0 h",
-    "  forecast 5h out: runs out 0.8 h before the reset (12-02 02:51)",
-    "  forecast 7d lasts: lasts to the reset (about 77% then)",
-    "bbbb00000002 Sprint (burn; table Savings: ratio 12.45 > 1.3) plan max5x policy burn: used5 22 used7 90 linear 55.5 ahead +34.5",
-    "  forecast 5h lasts: lasts to the reset (about 36% then)",
-    "cccc00000003 keep (no rate yet) plan pro policy pace: used5 - used7 3 linear 1.0 ahead +2.0",
-    "dddd00000004 Turbo (a row this hook does not know) plan pro policy pace: used5 1 used7 1 linear 1.0 ahead +0.0",
-  ].join("\n");
-  const s = summarize(QUIET_CTX, q);
-  assert.deepEqual(Object.fromEntries(Object.entries(s.accts).map(([k, v]) => [k, v.mode])), { aaaa00000001: "Hold5h", bbbb00000002: "Sprint", cccc00000003: "keep", dddd00000004: "Turbo" });
-  assert.equal(s.accts.aaaa00000001.ratio, "-"); // ratio5 is not ratio
-  assert.equal(line(s), [
-    "pace: action needed",
-    "- aaaa00000001 Hold5h 5h 88% 7d 52% (5h: runs out 0.8 h before the reset (12-02 02:51)): no new worker on this account until the 5h forecast recovers or the 5h window resets",
-    "- bbbb00000002 Sprint 5h 22% 7d 90%: quota would be left unused: dispatch more here",
-    "- dddd00000004 Turbo 5h 1% 7d 1%: apply skill agent-pm-kit:delegation-orchestrator §2 row Turbo",
-  ].join("\n"));
-  assert.match(diff(summarize(CTX, q.replace("Hold5h (", "Sprint (")), summarize(CTX, q)).join("\n"), /CHANGE aaaa00000001 mode Sprint -> Hold5h: apply .* §2 row Hold5h/);
+test("line: an open account whose room is below route.room_min names the room; the config value (not 0.9) decides the line", () => {
+  const q = row("0123ab", { room: "0.85", u5: "12" });
+  assert.equal(line(S(QUIET_CTX, q)), "pace: action needed\n- 0123ab open room 0.85: room below route.room_min 0.9: fewer workers here");
+  assert.equal(line(S(QUIET_CTX, q, 0.8)), ""); // route.room_min 0.8: 0.85 is above it
+  assert.equal(line(S(QUIET_CTX, row("0123ab", { room: "0.90" }))), ""); // at the line: not below
 });
+
+test("diff: each closed reason announces the closing; open again names where the account came from (closed -> open, first)", () => {
+  // rooms stay below route.room_min on both sides, so only the state transition speaks
+  const open = S(QUIET_CTX, row("4567cd", { room: "0.50" }));
+  for (const reason of ["stop", "7d full", "5h full", "5h", "no reading"]) {
+    const room = reason === "no reading" ? "-" : "0.50";
+    assert.deepEqual(diff(open, S(QUIET_CTX, row("4567cd", { state: `closed ${reason}`, room }))), [`CHANGE 4567cd closed ${reason}: ${STOP}`], reason);
+  }
+  const closed = S(QUIET_CTX, row("4567cd", { state: "closed 5h full", room: "0.50", u5: "100" }));
+  assert.deepEqual(diff(closed, S(QUIET_CTX, row("4567cd", { room: "0.50" }))), ["CHANGE 4567cd open again (open): workers may be dispatched here"]);
+  assert.deepEqual(diff(S(QUIET_CTX, row("4567cd", { state: "closed stop", room: "0.50" })), S(QUIET_CTX, row("4567cd", { state: "first", room: "0.50" }))), ["CHANGE 4567cd open again (first): workers may be dispatched here"]);
+});
+
+test("diff: a stale reading on a closed account: the closing and the STALE reading each name their transition", () => {
+  const old = S(QUIET_CTX, row("4567cd", { state: "closed 5h full", room: "0.00", u5: "100" }));
+  assert.deepEqual(diff(old, S(QUIET_CTX, row("4567cd", { state: "closed stale 40m", room: "0.00", u5: "100" }))), [`CHANGE 4567cd ${STALE}`]);
+});
+
+test("diff: room crossing route.room_min both ways names the crossing; staying on one side is silent; exactly at route.room_min is back", () => {
+  const at = (room) => S(QUIET_CTX, row("0123ab", { room }));
+  assert.deepEqual(diff(at("0.95"), at("0.85")), ["CHANGE 0123ab room 0.85 below route.room_min 0.9: fewer workers here"]);
+  assert.deepEqual(diff(at("0.85"), at("0.80")), []); // stays below
+  assert.deepEqual(diff(at("0.85"), at("0.95")), ["CHANGE 0123ab room 0.95 back at or above route.room_min 0.9: room is back"]);
+  assert.deepEqual(diff(at("0.89"), at("0.90")), ["CHANGE 0123ab room 0.90 back at or above route.room_min 0.9: room is back"]);
+  assert.deepEqual(diff(at("0.95"), at("0.95")), []);
+  assert.deepEqual(diff(S(QUIET_CTX, row("0123ab", { room: "0.95" }), 0.8), S(QUIET_CTX, row("0123ab", { room: "0.85" }), 0.8)), []); // config 0.8: 0.85 never crosses
+});
+
+test("diff: room '-' on either side never crosses route.room_min", () => {
+  assert.deepEqual(diff(S(QUIET_CTX, row("0123ab", { room: "-" })), S(QUIET_CTX, row("0123ab", { room: "0.50" }))), []);
+  assert.deepEqual(diff(S(QUIET_CTX, row("0123ab", { room: "0.50" })), S(QUIET_CTX, row("0123ab", { room: "-" }))), []);
+});
+
+test("diff: an account that appears or disappears between two readings: an open one is silent; a vanished one is silent; a closed first sighting is not announced by the tool hook (GAP, reported)", () => {
+  const a = S(QUIET_CTX, row("0123ab"));
+  assert.deepEqual(diff(a, S(QUIET_CTX, [row("0123ab"), row("89abcd")].join("\n"))), []); // new and open
+  assert.deepEqual(diff(S(QUIET_CTX, row("4567cd", { state: "closed stop", room: "0.10" })), S(QUIET_CTX, "")), []); // gone
+  // GAP: diff() compares accounts the old reading had; a new closed account is named by the prompt line() only
+  assert.deepEqual(diff(a, S(QUIET_CTX, [row("0123ab"), row("89abcd", { state: "closed 7d full", room: "0.00" })].join("\n"))), []);
+  assert.match(line(S(QUIET_CTX, [row("0123ab"), row("89abcd", { state: "closed 7d full", room: "0.00" })].join("\n"))), /- 89abcd closed 7d full room 0\.00: no new worker/);
+});
+
+test("quota group name with spaces (Antigravity: 'Claude and GPT models') parses as the account key, with its state and room", () => {
+  const q = [row("Claude and GPT models", { state: "closed 5h", room: "0.40", u5: "100" }), row("Gemini Models", { room: "1.20" })].join("\n");
+  const s = summarize(QUIET_CTX, q);
+  assert.deepEqual(Object.keys(s.accts), ["Claude and GPT models", "Gemini Models"]);
+  assert.deepEqual([s.accts["Claude and GPT models"].closed, s.accts["Claude and GPT models"].room, s.accts["Claude and GPT models"].used5], [true, 0.4, "100"]);
+  assert.equal(line(S(QUIET_CTX, q)), `pace: action needed\n- Claude and GPT models closed 5h room 0.40: ${STOP}`);
+});
+
+test("overrun: a row newer than the STALE reading extends the STALE text in line and diff; an older row leaves it unchanged", () => {
+  const t = 1_800_000_000;
+  const stale = (overrun) => ({ ...S(QUIET_CTX, row("4567cd", { state: "closed stale 40m", room: "0.20", u5: "100" })), t, overrun }); // reading time = t - 2400 s
+  const newer = { t: t - 600, pid: 1, started: t - 900, due: ["okp", "codex"] }; // after the reading
+  const older = { t: t - 3000, pid: 1, started: t - 3300, due: ["okp"] }; // before the reading
+  const suffix = "; last sampler run did not finish (10 min ago, sampling okp, codex)";
+  assert.ok(line(stale(newer)).endsWith(`${STALE}${suffix}`));
+  assert.equal(line(stale(older)), line(stale(null)));
+  assert.ok(line(stale(null)).endsWith(STALE));
+  const old = { ...S(QUIET_CTX, row("4567cd", { state: "closed 5h full", room: "0.20", u5: "100" })), t: t - 60 };
+  assert.deepEqual(diff(old, stale(newer)), [`CHANGE 4567cd ${STALE}${suffix}`]);
+  assert.deepEqual(diff(old, stale(older)), [`CHANGE 4567cd ${STALE}`]);
+});
+
+// The shipped route.room_min (0.9) is the pace hook's line when the user config does not set it; the hook reads the config per run.
+test("pace: a user config without route.room_min reads the shipped 0.9 (0.85 speaks); with route.room_min 0.8 the same 0.85 is silent; nothing to say -> empty", () => withHome(({ home, state, run, write }) => {
+  write(".agent-pm-kit/usage-log.jsonl", "");
+  write(".agent-pm-kit/delegation-orchestrator/config.json", JSON.stringify({ "pace.check_s": 30 }));
+  const drive = (name, quota, sid = SID, ctx = QUIET_CTX) => `import { pace } from ${JSON.stringify(new URL("../lib/pace.mjs", import.meta.url).href)};
+const p = { session_id: ${JSON.stringify(sid)}, cwd: ${JSON.stringify(home)}, transcript_path: "t.jsonl" };
+const text = await pace(p, "prompt", async (n) => (n === "context_usage.py" ? ${JSON.stringify(ctx)} : ${JSON.stringify(quota)}));
+process.stdout.write(JSON.stringify({ ${name}: text }));`;
+  const at85 = write("drive-085.mjs", drive("text", row("0123ab", { room: "0.85" })));
+  const o1 = JSON.parse(run(at85).out);
+  assert.match(o1.text, /0123ab open room 0\.85: room below route\.room_min 0\.9: fewer workers here/);
+  const at95 = write("drive-095.mjs", drive("text", row("0123ab", { room: "0.95" }), "0e69b4ff-1111-4222-8333-444455557777")); // fresh session: no earlier reading to cross from
+  assert.equal(JSON.parse(run(at95).out).text, "");  // nothing to say
+  write(".agent-pm-kit/delegation-orchestrator/config.json", JSON.stringify({ "route.room_min": 0.8 }));
+  const t08 = JSON.parse(run(at85).out).text; // 0.85 is above a configured 0.8: no room line; the config change itself is announced once
+  assert.match(t08, /CHANGE config: .*route\.room_min=0\.8/);
+  assert.doesNotMatch(t08, /room below/);
+}));
 
 test("diff: an override that ended at the 7d reset says so; any other end keeps the expiry line", () => {
   const t = 1_800_000_000;
@@ -157,48 +187,12 @@ test("diff: a burn set again after an early 7d-reset end is announced when that 
   assert.deepEqual(diff(s2, s3), [`CHANGE work: 7d reset at ${new Date(R2 * 1000).toTimeString().slice(0, 5)} -> policy burn ended, now pace`]);
 });
 
-test("diff: no change -> none; band, mode, forecast flip and a newly stale reading each name their transition", () => {
-  const fresh = summarize(CTX, QUOTA.replace(" STALE", ""));
-  assert.deepEqual(diff(fresh, summarize(CTX, QUOTA.replace(" STALE", ""))), []);
-  const cur = summarize(CTX.replace("under 50 % (fixture rule)", "over 80 % (fixture rule)"), QUOTA.replace(RUNS_OUT[0], RUNS_OUT[1]).replace("Normal", "Savings"));
-  assert.deepEqual(diff(fresh, cur), [
-    "CHANGE context band -> over 80 % (fixture rule)",
-    "CHANGE 0123ab mode Normal -> Savings: apply skill agent-pm-kit:delegation-orchestrator §2 row Savings to new workers on this account",
-    "CHANGE 0123ab 7d forecast: runs out 1.5 h before the reset",
-    "CHANGE 4567cd quota reading STALE: check the usage-sample task before pacing on it",
-  ]);
-});
-
 test("diff: no band change from or to null (no usage yet on the first prompt)", () => {
   const none = summarize(`parent ${SID}: no main-thread usage in t.jsonl`, "");
   const normal = summarize(CTX.replace("under 50 % (fixture rule)", "normal"), "");
   assert.deepEqual(diff(none, normal), []);
   assert.deepEqual(diff(normal, none), []);
   assert.deepEqual(diff(none, summarize(CTX, "")), []); // a real band rule after it: silent too
-});
-
-test("runs-out keys on the state code, never on the text: localised text is ignored, a used-up week counts", () => {
-  const at = (fc) => line(summarize(CTX, QUOTA.replace("Normal", "Savings").replace(RUNS_OUT[0], fc)));
-  assert.match(at("forecast 7d out: 重置前 1.5 h 用完"), /0123ab Savings 5h 12% 7d 34% \(7d: 重置前 1.5 h 用完\)/);
-  assert.match(at("forecast 7d full: used up"), /\(7d: used up\)/);
-  assert.doesNotMatch(at("forecast 7d lasts: runs out (text says so, state does not)"), /\(7d:/);
-  assert.doesNotMatch(at("forecast 7d idle: 用完"), /\(7d:/);
-});
-
-test("overrun: a row newer than the STALE reading extends the STALE text in line and diff; an older row leaves it unchanged", () => {
-  const t = 1_800_000_000;
-  const STALE_TXT = "quota reading STALE: check the usage-sample task before pacing on it";
-  const staleQ = QUOTA.replace("ahead +1.0 STALE", "ahead +1.0 STALE reading 40 min old"); // reading time = t - 2400 s
-  const cur = (overrun) => ({ ...summarize(QUIET_CTX, staleQ), t, overrun });
-  const newer = { t: t - 600, pid: 1, started: t - 900, due: ["okp", "codex"] }; // after the reading
-  const older = { t: t - 3000, pid: 1, started: t - 3300, due: ["okp"] }; // before the reading
-  const suffix = "; last sampler run did not finish (10 min ago, sampling okp, codex)";
-  assert.ok(line(cur(newer)).endsWith(`${STALE_TXT}${suffix}`));
-  assert.equal(line(cur(older)), line(cur(null)));
-  assert.ok(line(cur(null)).endsWith(STALE_TXT));
-  const old = { ...summarize(QUIET_CTX, QUOTA.replace(" STALE", "")), t: t - 60 };
-  assert.deepEqual(diff(old, cur(newer)), [`CHANGE 4567cd ${STALE_TXT}${suffix}`]);
-  assert.deepEqual(diff(old, cur(older)), [`CHANGE 4567cd ${STALE_TXT}`]);
 });
 
 test("pace hook: silent without the usage log in both modes, with no state written", () => withHome(({ home, state, run }) => {
@@ -296,16 +290,6 @@ test("pace hook: an unknown mode exits 0 with a stderr note and no output", () =
   assert.deepEqual([r.rc, r.out], [0, ""]);
   assert.match(r.err, /unknown mode nope/);
 }));
-
-test("summarize: numbers come from after `policy <p>:`, never from the reason that repeats them", () => {
-  const q = [
-    "aaaa00000001 Stop (used5 100 used7 70) plan pro policy pace: used5 100 used7 70 linear 91.7 ahead -21.7; rate 1.25 need 2.14 %/h ratio 0.58",
-    "bbbb00000002 Sprint (burn; table Savings: ratio 12.45 > 1.3) plan max5x policy burn: used5 22 used7 90 linear 55.5 ahead +34.5; rate 1.00 need 1.25 %/h ratio 0.80",
-  ].join("\n");
-  const a = summarize(CTX, q).accts;
-  assert.deepEqual([a.aaaa00000001.use, a.aaaa00000001.ratio], ["5h 100% 7d 70%", "0.58"]);
-  assert.deepEqual([a.bbbb00000002.use, a.bbbb00000002.ratio, a.bbbb00000002.ahead], ["5h 22% 7d 90%", "0.80", "+34.5"]);
-});
 
 // Worker wrap-up. Fixture caps: wrapNote takes them as arguments; the hook runs read the shipped worker.caps_k (haiku 250, haiku:native 200) and wrap_up_pct 70.
 test("wrapNote: silent below pct; WRAP once at pct of the cap; CAP once at the cap; a jump says CAP only; no cap -> silent", () => {
