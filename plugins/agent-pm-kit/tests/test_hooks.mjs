@@ -9,7 +9,7 @@ import { test } from "node:test";
 import { NAME } from "../lib/paths.mjs";
 import { isBrief } from "../hooks/sticky.mjs";
 import { rulesSha } from "../lib/rules.mjs";
-import { CHILD_WAIT_MS, PLUGIN, PLUGIN_VERSION, SID, currentRecord, hook, joinMigrate, rows, startPayload, stopPayload, withHome } from "./harness.mjs";
+import { CHILD_WAIT_MS, PLUGIN, PLUGIN_VERSION, SID, SOURCE_PLUGIN, currentRecord, hook, joinMigrate, rows, startPayload, stopPayload, withHome } from "./harness.mjs";
 
 const KEY = "7bc0261905eb"; // sha256("uuid-default")[:12], independent implementation (hashlib)
 
@@ -440,7 +440,7 @@ test("bootstrap: an imported Antigravity record nudges for a T3 instance lacking
 function fakeRoot(home) {
   const r = path.join(home, "fake-root");
   const put = (rel, text) => { fs.mkdirSync(path.dirname(path.join(r, rel)), { recursive: true }); fs.writeFileSync(path.join(r, rel), text); };
-  for (const f of ["run-tool.mjs", "paths.mjs"]) put(`lib/${f}`, fs.readFileSync(path.join(PLUGIN, "lib", f)));
+  for (const f of ["run-tool.mjs", "paths.mjs"]) put(`lib/${f}`, fs.readFileSync(path.join(SOURCE_PLUGIN, "lib", f)));
   put("lib/statusline.mjs", 'import fs from "node:fs";\nprocess.stdout.write("SL " + process.argv.slice(2).join(",") + " " + fs.readFileSync(0, "utf8"));\nprocess.exit(3);\n');
   put("skills/delegation-orchestrator/scripts/quota_sample.py", 'import sys\nprint("PY " + ",".join(sys.argv[1:]))\n');
   return r;
@@ -515,16 +515,15 @@ function duplicateKeys(text) {
   return dups;
 }
 
-test("no hook spawns uv directly: Python tools start through lib/run-tool.mjs (tools.json path, --quiet, --no-project)", () => {
-  for (const d of [path.join(PLUGIN, "hooks"), path.join(PLUGIN, "skills", "project-docs", "hooks")]) for (const f of fs.readdirSync(d).filter((n) => n.endsWith(".mjs"))) {
+test("no hook spawns uv directly: Python tools start through lib/run-tool.mjs (tools.json path, --quiet, --no-project)", { skip: PLUGIN !== SOURCE_PLUGIN }, () => {
+  for (const d of [path.join(SOURCE_PLUGIN, "hooks"), path.join(SOURCE_PLUGIN, "skills", "project-docs", "hooks")]) for (const f of fs.readdirSync(d).filter((n) => n.endsWith(".mjs"))) {
     assert.doesNotMatch(fs.readFileSync(path.join(d, f), "utf8"), /spawn(Sync)?\(\s*"uv"/, f);
   }
 });
 
-test("hook errors: only config-links writes stderr from hook code (its manual relink); every other hook error goes through hookError (lib/hook-errors.mjs)", () => {
+test("hook errors: only config-links writes stderr from hook code (its manual relink); every other hook error goes through hookError (lib/hook-errors.mjs)", { skip: PLUGIN !== SOURCE_PLUGIN }, () => {
   // hook code = hooks/ entries + the lib modules their entries run (entry split: lib/<name>.mjs)
   const bodies = [...fs.readdirSync(path.join(PLUGIN, "hooks")).filter((n) => n.endsWith(".mjs")).map((n) => path.join(PLUGIN, "hooks", n)), ...["config-links", "dispatch-log", "lang-check", "pace"].map((n) => path.join(PLUGIN, "lib", `${n}.mjs`))];
-  // built tree: hooks/<name>.mjs is a bundle that also holds lib/<name>.mjs, so one name can match twice
   const direct = [...new Set(bodies.filter((f) => /process\.stderr\.write/.test(fs.readFileSync(f, "utf8"))).map((f) => path.basename(f)))];
   assert.deepEqual(direct, ["config-links.mjs"]);
 });
@@ -559,6 +558,7 @@ test("hooks.json: no duplicate keys; exec form; the (event, matcher, script, arg
     ["PreCompact", "manual|auto", "docs-snap.mjs", []],
     ["SessionStart", "startup|resume|clear|compact", "language-note.mjs", []],
     ["SubagentStart", "agent-pm-kit:.*", "session-note.mjs", []],
+    ["UserPromptSubmit", null, "language-note.mjs", []],
     ["UserPromptSubmit", null, "pace.mjs", ["prompt"]],
     ["UserPromptSubmit", null, "project-state.mjs", ["prompt"]],
     ["UserPromptSubmit", null, "notes-stop.mjs", ["prompt"]],

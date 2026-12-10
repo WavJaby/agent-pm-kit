@@ -39,13 +39,15 @@ Core rules in `rules/*.md` (roles, decision gate, execution, git and worker) are
 
 | Module | Holds | Applies to |
 |---|---|---|
-| `language` | English for code, identifiers, comments, docs and worker traffic; replies follow `reply_language`. The language check applies to Chinese (`zh*`) reply languages. | PM and workers |
+| `language` | English for code, identifiers, comments, docs and worker traffic. | PM and workers |
 | `reply-shape` | Replies open with the answer, use numbered steps, offer at most five options, and end with one concrete next action. | PM |
 | `source-tags` | Headings and proposal items carry source and plan-status tags. | PM and workers |
 | `writing` | Dense prose and shorthand comments and docstrings. | PM and workers |
 | `line-breaks` | Prose is not hard-wrapped; one line per subject. | PM and workers |
 | `commits` | Conventional Commits, no agent attribution trailer, task-named branches; enables the empty attribution settings snippet. | PM and workers |
 | `efficiency` | Grep before reading, batch independent calls, and keep logs to files. | PM and workers |
+
+In Claude Code, the `reply_language` plugin option sets the PM's closing-message language. The PM gets the full note at session start and a short reminder on each prompt. The Stop check applies to Chinese (`zh*`) reply languages.
 
 `setup.py --selftest` checks that the manifest matches module files, core rules do not name optional modules, and each rule line lives in one file.
 

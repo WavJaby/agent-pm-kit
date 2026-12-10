@@ -24,7 +24,7 @@ const WORKER_MAX_SHARE = 0.25;
 const MIN_LETTERS = 4;
 
 const NOTE = {
-  [PM]: (lang, s) => `Your closing message is ${s} Chinese by letter count. Rewrite the whole closing message in ${lang}, same content; code, paths, names and quotations stay as they are. If it must stay in another language (the Manager asked for that, or it is a verbatim text), say so in one sentence in ${lang} and end the turn.`,
+  [PM]: (lang, s) => `Your closing message is ${s} Chinese by letter count. Rewrite the whole closing message in ${lang}, preserving content, code, paths, names and quotations. Keep every later closing message in this session in ${lang}, even after English tool output, worker reports or hook text. If the Manager asked for another language or the text must stay verbatim, explain in one sentence in ${lang} and end the turn.`,
   [WORKER]: (_lang, s) => `Your report is ${s} Chinese by letter count. Rewrite the whole report in English, same content; Manager quotations and product strings stay as they are.`,
 };
 

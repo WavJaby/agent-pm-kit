@@ -8,12 +8,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
 import { NAME } from "../lib/paths.mjs";
 import { ancestorArgs, elapsedText, render, roundHalfEven, tokens } from "../lib/statusline-core.mjs";
 import { loadCases, makeWorkspace, SHARED_USAGE } from "./fixtures/statusline/workspace.mjs";
+import { PLUGIN } from "./harness.mjs";
 
-const PLUGIN = fs.realpathSync(fileURLToPath(new URL("..", import.meta.url)));
 const CYAN = "\u001b[38;2;86;182;194m";
 const SKIP_MARK = "⚡  ";
 const OWNED = ["five_hour", "seven_day", "written_at", "session_id", "source"];

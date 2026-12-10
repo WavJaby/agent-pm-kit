@@ -56,8 +56,9 @@ def _open_requests(root: Path) -> set[str]:
     return {n["id"] for n in json.loads(run.stdout)["nodes"] if n.get("type") == "request" and n.get("state") == "open"}
 
 
-def _candidates(root: Path) -> dict[str, str]:
-    """req id -> citing doc, for each request open now that a live doc cites bare. Close rows and record citations are judged here; a landed commit closes too and needs git, so the graph runs only when a candidate has a commit row."""
+def _candidates(root: Path, probe: bool = False) -> dict[str, str]:
+    """req id -> citing doc, for each request open now that a live doc cites bare. Close rows and record citations are judged here; a landed commit closes too and needs git, so the graph runs only when a candidate has a commit row.
+    probe: enough to know whether one exists: candidates without a commit row answer it, no graph."""
     docs = root / "docs"
     if not (docs / LEDGER).is_file():
         return {}
@@ -69,14 +70,16 @@ def _candidates(root: Path) -> dict[str, str]:
         return {}
     bare, recorded = _doc_cites(docs, open_ids)
     cands = {rid: doc for rid, doc in bare.items() if rid not in recorded}
-    if not cands.keys() & {r.get("node") for r in rows if r.get("t") == "commit"}:
-        return cands
+    committed = {r.get("node") for r in rows if r.get("t") == "commit"}
+    sure = {rid: doc for rid, doc in cands.items() if rid not in committed}
+    if len(sure) == len(cands) or (probe and sure):
+        return sure
     open_now = _open_requests(root)
     return {rid: doc for rid, doc in cands.items() if rid in open_now}
 
 
 def pending(root):
-    return bool(_candidates(Path(root)))
+    return bool(_candidates(Path(root), probe=True))
 
 
 def plan(root):
