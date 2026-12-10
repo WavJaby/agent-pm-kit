@@ -11,7 +11,7 @@ audit [--all]: route_log audit.
 
 Reads: <state>/routing/log.jsonl, <state>/usage-log.jsonl (tail), <state>/accounts.json, <state>/routing/fits.json, benchmark files, delegation-orchestrator config (route.*), offered-list sources (offer_lib)
 Writes: <state>/routing/log.jsonl (rank pick, record outcome); <state>/routing/agy-models.json (offer --refresh)
-Default: local state root; rank appends even with --json
+Default: mutating
 """
 import argparse, bisect, collections, datetime, json, os, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
