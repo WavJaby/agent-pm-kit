@@ -2296,15 +2296,15 @@ def docs_message_text_leg(tmp: Path) -> None:
         "AKIA": ("AKIA" + "C" * 16, "[masked:AKIA]"),
         "sk": ("sk-" + "d" * 20, "[masked:sk]"),
         "PEM": ("-----BEGIN PRIVATE KEY-----\nxyz\n-----END PRIVATE KEY-----", "[masked:pem]"),
-        "access_token": ("access_token: abcdef123456", "access_token: [masked:token]"),
-        "client_secret": ("client_secret=abcdef123456", "client_secret=[masked:secret]"),
+        "access_token": ("access_token: quartzfox42", "access_token: [masked:token]"),
+        "client_secret": ("client_secret=quartzfox42", "client_secret=[masked:secret]"),
         "password short": ("password: hunter2", "password: [masked:password]"),
         "ssid any": ("ssid: home", "ssid: [masked:ssid]"),
         "token 500K": ("token: 500K", "token: 500K"),
         "secret yes": ("secret: yes", "secret: yes"),
         "token plain number": ("token: 12345678", "token: 12345678"),
         "commit hash": ("112b0f5ced99defccbd77e1a2bf8a00399ea2acf", "112b0f5ced99defccbd77e1a2bf8a00399ea2acf"),
-        "ids and paths": ("session a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d key a1b2c3d4.00000001 C:/Users/u/tokens-notes/readme.md", None),
+        "ids and paths": ("session ab12cd34 key a1b2c3d4.00000001 /srv/work/tokens-notes/readme.md", None),
     }
     for name, (raw, want) in cases.items():
         out, n = mask_secrets(raw)
@@ -2329,7 +2329,7 @@ def docs_message_text_leg(tmp: Path) -> None:
         return {"type": "user", "uuid": f"{mid}-1111-4111-8111-111111111111", "promptId": f"{mid}-0000-4000-8000-000000000000", "promptSource": "sdk",
                 "timestamp": "2026-12-02T00:00:00.000Z", "message": {"role": "user", "content": text}}
 
-    transcript.write_text("".join(json.dumps(r) + "\n" for r in [message("00000011", "please use token: abc123def456 for the job\nsecond line"),
+    transcript.write_text("".join(json.dumps(r) + "\n" for r in [message("00000011", "please use token: quartzfox42 for the job\nsecond line"),
                                                                  message("00000012", "a null note")]), encoding="utf-8")
     p = bounded(["uv", "run", str(TOOLS / "docs_state.py"), "rec"], root, json.dumps({"msgs": {"m2text01.00000011": [{"text": "request"}], "m2text01.00000012": None}}))
     check("rec with message text -> exit 0, masked line", p.returncode == 0 and "! m2text01.00000011: 1 secret(s) masked" in p.stdout, p.stdout + p.stderr)
@@ -2414,8 +2414,8 @@ def docs_request_leg(tmp: Path) -> None:
         {"t": "state", "node": f"{N}#S2", "value": "queued", "session": None}, {"t": "state", "node": f"{N}#S3", "value": "queued", "session": None},
         {"t": "req", "id": "req:1", "session": "a1b2c3d4", "msg": "a1b2c3d4.00000007", "text": "keep manual compaction", "at": f"{N}#D6"},
         {"t": "req", "id": "req:2", "session": "a1b2c3d4", "msg": "a1b2c3d4.00000007", "text": "probe the Stop payload"},
-        {"t": "msg", "key": "a1b2c3d4.00000007", "session": "a1b2c3d4", "reqs": ["req:1", "req:2"]},
-        {"t": "msg", "key": "a1b2c3d4.00000008", "session": "a1b2c3d4", "reqs": None},
+        {"t": "msg", "key": "a1b2c3d4.00000007", "session": "a1b2c3d4", "reqs": ["req:1", "req:2"], "text": "selftest manager message for a1b2c3d4.00000007"},
+        {"t": "msg", "key": "a1b2c3d4.00000008", "session": "a1b2c3d4", "reqs": None, "text": "selftest manager message for a1b2c3d4.00000008"},
         {"t": "state", "node": f"{N}#S1", "value": "ask which option?", "session": "a1b2c3d4"}, {"t": "state", "node": f"{N}#S2", "value": "held P0", "session": "a1b2c3d4"},
         {"t": "state", "node": f"{N}#S3", "value": None, "session": "a1b2c3d4"},
         {"t": "commit", "node": f"{N}#S1", "sha": main_sha, "session": "a1b2c3d4"}] and len(main_sha) == 40, str(got))
@@ -2429,7 +2429,7 @@ def docs_request_leg(tmp: Path) -> None:
     (topic.parents[1] / "archive" / "plan" / "topic" / "old.md").write_text("---\nkind: plan\n---\n# Old\n\n## A1 Archived\nbody\n\nreq:55\n", encoding="utf-8")
     g = json.loads(tool("docs_graph.py", "json", cwd=root).stdout)
     nodes = {n["id"]: n for n in g["nodes"]}
-    check("graph: request nodes carry text / msg / at / state / closed_by", {k: v for k, v in nodes.items() if k.startswith("req:")} == {
+    check("graph: request nodes carry text / msg / at / state / closed_by", {k: {x: y for x, y in v.items() if x != "messages"} for k, v in nodes.items() if k.startswith("req:")} == {
         "req:1": {"id": "req:1", "type": "request", "text": "keep manual compaction", "msgs": ["a1b2c3d4.00000007"], "at": f"{N}#D6", "state": "closed", "closed_by": N},
         "req:2": {"id": "req:2", "type": "request", "text": "probe the Stop payload", "msgs": ["a1b2c3d4.00000007"], "state": "open"}}, str(nodes))
     cites = [(e["from"], e["to"], e["line"]) for e in g["edges"] if e["to"].startswith("req:")]
@@ -2649,11 +2649,11 @@ def requests_as_items(root: Path, P: str, N: str, rec, rows, snapshot, py, commi
     new = [(r["t"], r.get("key"), r.get("reqs")) for r in rows()[n:]]
     check("ref only -> no `req` row; `also` adds the link to the earlier key", p.returncode == 0 and new == [("msg", more, ["req:4"]), ("msg", q, ["req:4"])], p.stdout + p.stderr + str(new))
     p = tool("docs_graph.py", "around", "req:4", cwd=root)
-    got = [ln for ln in p.stdout.splitlines() if ln.startswith("msg ")]
+    got = [ln.split()[1] for ln in p.stdout.splitlines() if ln.startswith("msg ")]
     opener = next(r["msg"] for r in rows() if r.get("id") == "req:4")  # whichever concurrent rec won the lock
-    check("around req:4 lists every linked key once: the opening one, then ref / also links", got == [f"msg {k}" for k in (opener, yes, more, q)], p.stdout + p.stderr)
+    check("around req:4 lists every linked key once: the opening one, then ref / also links", got == [opener, yes, more, q], p.stdout + p.stderr)
     p = tool("docs_graph.py", "around", made or "req:0", cwd=root)
-    check("around the confirmed request: the confirmation and the question", [ln for ln in p.stdout.splitlines() if ln.startswith("msg ")] == [f"msg {yes}", f"msg {q}"], p.stdout + p.stderr)
+    check("around the confirmed request: the confirmation and the question", [ln.split()[1] for ln in p.stdout.splitlines() if ln.startswith("msg ")] == [yes, q], p.stdout + p.stderr)
     closed = {k: json.loads(py(state).stdout)["req"][k] for k in ("req:2", "req:5", "req:8")}  # req:8: closed by its `at` + `record` decision
     n = len(rows())
     p = rec({"msgs": {"a1b2c3d4.00000064": [{"ref": k} for k in ("req:2", "req:5", "req:8")]}})

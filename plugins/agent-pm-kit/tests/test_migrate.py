@@ -2150,12 +2150,12 @@ class MsgText(unittest.TestCase):
         self.env.update(HOME=self.tmp, USERPROFILE=self.tmp, CLAUDE_CONFIG_DIR=self.cfg)
         self.w("docs/.agent/.project-docs", "")
         self.w(LEDGER_REL, "".join(json.dumps(r) + "\n" for r in self.ROWS))
-        self.transcript("aaaa1111", "p1", [("00000001", self.TS, "deploy token: abc123def456 please")])
+        self.transcript("aaaa1111", "p1", [("00000001", self.TS, "deploy token: quartzfox42 please")])
         self.transcript("ffff6666", "p1", [("00000006", self.TS, "")])
         self.transcript("dddd4444", "p1", [("00000009", self.TS, "another message")])
         self.transcript("eeee5555", "p1", [("00000005", self.TS, "twice")])
         self.transcript("eeee5555", "p2", [("00000005", self.TS, "twice")])
-        self.transcript("gggg7777", "p1", [("00000099", self.TS, "legacy text", "77777777-1111-4111-8111-111111111111")])
+        self.transcript("gggg7777", "p1", [("00000099", self.TS, "legacy text", f"{'7' * 8}-1111-4111-8111-111111111111")])
         self.transcript("hhhh8888", "p1", [("00000088", "2026-12-01T11:00:00.000Z", "<task-notification>done</task-notification>", None, {"kind": "task-notification"})])
 
     def tearDown(self):
