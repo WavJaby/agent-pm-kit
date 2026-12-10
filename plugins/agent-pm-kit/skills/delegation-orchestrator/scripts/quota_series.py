@@ -40,16 +40,6 @@ def series(since, window, min_dollars=MIN_DOLLARS, platform=q.DEFAULT_PLATFORM, 
     return sorted(out)
 
 
-def rise(rs, used, reset):
-    """Quota consumed across one account's rows: sum of rises inside a window; a window change adds the new window's reading (consumed since its reset)."""
-    tot = 0
-    for a, b in zip(rs, rs[1:]):
-        if a.get(used) is None or b.get(used) is None:
-            continue
-        tot += max(b[used] - a[used], 0) if q.same_window(a.get(reset), b.get(reset)) else b[used]
-    return tot
-
-
 def windows(since, platform):
     """Per (group, window) of one WINDOW_PLATFORMS platform: reading count, latest used % and reset (reset in N h), then each reading where used % or reset changed."""
     rows = q.load_windows(platform, since)

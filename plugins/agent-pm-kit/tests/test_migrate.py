@@ -2306,7 +2306,7 @@ class TestMigration0125RoutingKeys(unittest.TestCase):
         with open(self.path, encoding="utf-8") as f:
             return json.load(f)
 
-    def test_host_forbids_temp_pin_trial_and_keeps_modes(self):
+    def test_host_forbids_temp_pin_trial_and_drops_modes(self):
         future = 4_000_000_000
         self.write({
             "mode.savings_ratio": 1.4,
@@ -2334,20 +2334,36 @@ class TestMigration0125RoutingKeys(unittest.TestCase):
         self.assertIn("route.trust.fable = 'off'", joined)
         self.assertIn("-> route.ladder", joined)
         self.assertIn("-> route.climb_n", joined)
+        self.assertIn("mode.savings_ratio = 1.4: dropped", joined)
+        self.assertIn("temporary mode.sprint_ratio = 0.6: dropped", joined)
         self.m.apply(self.root)
         self.assertFalse(self.m.pending(self.root))
         self.assertTrue(os.path.exists(self.path + ".pre-0.1.25"))
         got = self.read()
-        self.assertEqual(got["mode.savings_ratio"], 1.4)
+        self.assertNotIn("mode.savings_ratio", got)
         self.assertEqual(got["route.trust"], {"gemini-4-neon": "off", "fable": "off"})
         self.assertEqual(got["route.ladder"], "mechanical / bounded")
         self.assertEqual(got["route.climb_n"], 7)
-        self.assertEqual(got["_temp"], {"mode.sprint_ratio": {"value": 0.6, "until": future}})
+        self.assertNotIn("_temp", got)  # its only entries were route.pin.bounded (dropped) and mode.sprint_ratio (dropped)
         for old in ("route.pin", "route.forbid", "route.trial.off", "route.trial.ladder", "route.trial.min_n", "route.offer", "route.separate"):
             self.assertNotIn(old, got)
         # rerun is a noop
         self.m.apply(self.root)
         self.assertEqual(self.read(), got)
+
+    def test_mode_keys_permanent_and_temporary_dropped_and_printed_rest_kept(self):
+        future = 4_000_000_000
+        self.write({
+            "mode.savings_ratio": 1.4,
+            "route.bar": 0.7,
+            "route.room_min": 0.8,
+            "_temp": {"mode.sprint_ratio": {"value": 0.6, "until": future}},
+        })
+        joined = "\n".join(self.m.plan(self.root))
+        self.assertIn("mode.savings_ratio = 1.4: dropped", joined)
+        self.assertIn("temporary mode.sprint_ratio = 0.6: dropped", joined)
+        self.m.apply(self.root)
+        self.assertEqual(self.read(), {"route.bar": 0.7, "route.room_min": 0.8})  # nothing else changed
 
     def test_v1_3_forbid_on_another_harness_is_dropped_not_a_model_off(self):
         # opus lives on claude-code: a ban on codex is no model-wide off; a ban on its own harness still is

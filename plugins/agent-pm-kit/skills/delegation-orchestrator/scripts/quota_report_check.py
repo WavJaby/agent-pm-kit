@@ -3847,8 +3847,7 @@ def meter_tick_selftest():
     m7 = re.search(r'data-quota="7d".*?data-linear="([\d.]+)"', p_ok, re.S)
     hand = (abs(q.linear_pct("5h", r5, now) - 40.0) < 1e-9 and abs(q.linear_pct("7d", r7, now) - 25.0) < 1e-9
             and q.linear_pct("5h", None, now) is None and q.linear_pct("5h", now - 60, now) is None
-            and m5 is not None and abs(float(m5.group(1)) - 40.0) < 1e-6 and m7 is not None and abs(float(m7.group(1)) - 25.0) < 1e-6
-            and m7 is not None)
+            and m5 is not None and abs(float(m5.group(1)) - 40.0) < 1e-6 and m7 is not None and abs(float(m7.group(1)) - 25.0) < 1e-6)
     good = check_tiles(p_ok, "claude", rows_ok, now) == 0 and check_tiles(p_edge, "claude", rows_edge, now) == 0
     fake_tick = '<span class="mtick" style="left:10.00%" data-linear="10.0000" title="' + t("mt_tick", lin=10.0, diff=0.0) + '"></span>'
     add_tick = lambda pg, pat: re.sub(pat, lambda m: m.group(0) + fake_tick, pg, count=1, flags=re.S)

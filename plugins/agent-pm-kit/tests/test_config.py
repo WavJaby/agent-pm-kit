@@ -54,22 +54,22 @@ class Cli(unittest.TestCase):
 
     def test_set_get_show_unset(self):
         d = defaults()
-        r = self.cfg("set", "mode.savings_ratio", "1.5")
+        r = self.cfg("set", "route.room_min", "0.8")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.cfg("set", "route.fallback.design", "opus", "high").returncode, 0)  # words -> one string
         self.assertEqual(self.cfg("set", "context.bands_k.opus", "[4, 5, 6]").returncode, 0)
-        self.assertEqual(self.user_file(), {"mode.savings_ratio": 1.5, "route.fallback": dict(d["route.fallback"]["value"], design="opus high"), "context.bands_k": dict(d["context.bands_k"]["value"], opus=[4, 5, 6])})  # changed keys only
-        self.assertEqual(json.loads(self.cfg("get", "mode.savings_ratio").stdout), 1.5)
-        self.assertEqual(json.loads(self.cfg("get", "mode.sprint_ratio").stdout), d["mode.sprint_ratio"]["value"])
+        self.assertEqual(self.user_file(), {"route.room_min": 0.8, "route.fallback": dict(d["route.fallback"]["value"], design="opus high"), "context.bands_k": dict(d["context.bands_k"]["value"], opus=[4, 5, 6])})  # changed keys only
+        self.assertEqual(json.loads(self.cfg("get", "route.room_min").stdout), 0.8)
+        self.assertEqual(json.loads(self.cfg("get", "route.bar").stdout), d["route.bar"]["value"])
         self.assertEqual(json.loads(self.cfg("get", "context.bands_k.opus").stdout), [4, 5, 6])
         show = self.cfg("show").stdout
-        self.assertIn(f"mode.savings_ratio = 1.5  user (default {json.dumps(d['mode.savings_ratio']['value'])})", show)
-        self.assertRegex(show, r"mode\.sprint_ratio = \S+  default\n")
-        self.assertIn("      " + d["mode.sprint_ratio"]["doc"], self.cfg("show", "--doc").stdout)
+        self.assertIn(f"route.room_min = 0.8  user (default {json.dumps(d['route.room_min']['value'])})", show)
+        self.assertRegex(show, r"route\.bar = \S+  default\n")
+        self.assertIn("      " + d["route.bar"]["doc"], self.cfg("show", "--doc").stdout)
         # a value equal to the default and unset both drop the key
         self.assertEqual(self.cfg("unset", "context.bands_k.opus").returncode, 0)  # last non-default entry gone -> key dropped
         self.assertEqual(self.cfg("unset", "route.fallback.design").returncode, 0)  # back to the shipped entry -> key dropped
-        self.assertEqual(self.user_file(), {"mode.savings_ratio": 1.5})
+        self.assertEqual(self.user_file(), {"route.room_min": 0.8})
 
     def test_temporary_set_show_and_plain_set_drops_it(self):
         d = defaults()
@@ -94,11 +94,11 @@ class Cli(unittest.TestCase):
         self.assertEqual(json.loads(self.cfg("get", "worker.wrap_up_pct").stdout), 60)
         self.assertEqual(json.loads(self.cfg("get", "worker.caps_k.haiku").stdout), {"impl": 9})
         self.assertIn("temporary worker.wrap_up_pct = 50  expired at", self.cfg("show").stdout)
-        self.assertEqual(self.cfg("set", "mode.sprint_ratio", "0.5").returncode, 0)  # any write drops expired rows
+        self.assertEqual(self.cfg("set", "route.bar", "0.5").returncode, 0)  # any write drops expired rows
         self.assertEqual(list(self.user_file()["_temp"]), ["worker.caps_k.haiku"])
 
     def test_set_rejects_unknown_key_and_wrong_type(self):
-        for args in (["no.such", "1"], ["mode.ahead_max_pts", "many"], ["mode.ahead_max_pts", "true"], ["context.bands_k", '[1, 2, 3]'], ["context.bands_k.opus", "[1, 2]"], ["mode.sprint_ratio.x", "1"], ["route.fallback.design", "3"]):
+        for args in (["no.such", "1"], ["route.room_min", "many"], ["route.room_min", "true"], ["context.bands_k", '[1, 2, 3]'], ["context.bands_k.opus", "[1, 2]"], ["route.bar.x", "1"], ["route.fallback.design", "3"]):
             r = self.cfg("set", *args)
             self.assertEqual(r.returncode, 2, args)
             self.assertTrue(r.stderr.startswith("config: "), r.stderr)
@@ -108,11 +108,11 @@ class Cli(unittest.TestCase):
     def test_show_lists_ignored_user_keys(self):
         os.makedirs(os.path.dirname(self.user))
         with open(self.user, "w", encoding="utf-8") as f:
-            json.dump({"no.such": 1, "mode.sprint_ratio": "fast"}, f)
+            json.dump({"no.such": 1, "route.bar": "fast"}, f)
         show = self.cfg("show").stdout
         self.assertIn("ignored no.such: unknown key", show)
-        self.assertIn('ignored mode.sprint_ratio: wrong type: "fast"', show)
-        self.assertRegex(show, r"mode\.sprint_ratio = \S+  default\n")
+        self.assertIn('ignored route.bar: wrong type: "fast"', show)
+        self.assertRegex(show, r"route\.bar = \S+  default\n")
 
     def test_accounts_by_name(self):
         acct = hashlib.sha256(b"uuid-work").hexdigest()[:12]
@@ -628,8 +628,8 @@ class NoNumbersInText(unittest.TestCase):
     def test_probe_responds(self):
         # the patterns must catch the forms the old text used
         pats = dict(self.patterns())
-        for k, text in (("mode.savings_ratio", "ratio > 1.3, or"), ("mode.ahead_max_pts", "ahead ≥ 10 (used7"), ("fit.min_intervals", "has >= 20 new intervals;"),
-                        ("worker.caps_k 300", "| ~300k |"), ("worker.wrap_up_pct", "about 70 % of it"), ("mode.sprint_reset_h", "within 24 h with"),
+        for k, text in (("fit.min_intervals", "has >= 20 new intervals;"),
+                        ("worker.caps_k 300", "| ~300k |"), ("worker.wrap_up_pct", "about 70 % of it"),
                         ("route.climb_n", "worth 5 own outcomes")):
             self.assertRegex(text, pats[k], k)
 
