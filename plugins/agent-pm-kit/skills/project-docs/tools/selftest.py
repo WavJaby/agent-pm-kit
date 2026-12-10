@@ -2512,7 +2512,7 @@ def docs_request_leg(tmp: Path) -> None:
           and not list(topic.glob(".*.tmp")), f"{p.stderr} {req3}")
 
     # --- concurrent rec: ids allocated under the lock
-    done = [(p.returncode, p.stderr) for p in together([(root, json.dumps({"msgs": {f"a1b2c3d4.0000004{i}": [{"text": f"concurrent {i}"}]}})) for i in range(4)])]
+    done = [(p.returncode, p.stderr) for p in together([(root, json.dumps({"msgs": {f"a1b2c3d4.0000004{i}": [{"text": f"concurrent {i}", "new": "its own need"}]}})) for i in range(4)])]
     ids = sorted(r["id"] for r in rows() if r.get("t") == "req" and r["text"].startswith("concurrent"))
     check("four concurrent rec -> four distinct ids, next after the highest", all(rc == 0 for rc, _ in done) and ids == ["req:4", "req:5", "req:6", "req:7"], f"{done} {ids}")
 
