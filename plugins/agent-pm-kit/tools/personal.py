@@ -122,7 +122,7 @@ def bound(rows):
 def codex_sync():
     """Regenerates each Codex override setup wrote (header ours) from the rule set setup.json records -> [written path]. Declined or never set up -> none."""
     rules = (setup.platforms_record().get("codex") or {}).get("rules")
-    if not isinstance(rules, list):
+    if not isinstance(rules, list) or setup.pre_split(setup.setup_record()):  # pre-split: the override stays as written until migration 0.1.25_rules_split
         return []
     out = []
     for h in setup.codex_homes():

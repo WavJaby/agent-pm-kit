@@ -4,8 +4,9 @@
 The skill (skills/setup/SKILL.md) asks the user; this tool only does what a choice settles. Config dir = --config-dir, else CLAUDE_CONFIG_DIR, else ~/.claude.
 `check`: node, uv, claude, git -> JSON {name: {path, version} | null}; rc 1 when one is missing.
 `backup`: copies <config>/CLAUDE.md + settings.json into <state>/backup/<time>/ with manifest.json (which existed); prints the dir. `restore DIR`: puts them back byte-identical, removes those that did not exist.
-`compare`: JSON row per rule section (core rules/*.md and every module of rules/modules.json, split at headings; module rows carry "module": true): new | same (every line already in the user's CLAUDE.md) | differs (same heading or some lines present; both texts given) | imported (loaded through <config>/rules/agent-pm-kit).
-`apply --choice import|skip [--modules a,b] [--keep a,b]`: installs the rule set into <state>/rules/ = core rules/*.md + the chosen modules (rules/modules/<name>.md), flat; import links <config>/rules/agent-pm-kit -> <state>/rules (junction on Windows, symlink elsewhere); skip links nothing.
+`compare`: JSON row per rule section (core rules/<audience>/*.md and every module of rules/modules.json, split at headings; module rows carry "module": true): new | same (every line already in the user's CLAUDE.md) | differs (same heading or some lines present; both texts given) | imported (shared/: loaded through <config>/rules/agent-pm-kit; pm/, worker/: through the role-rules hook while that link is ours). Rule names are installed names "<audience>/<stem>".
+`apply --choice import|skip [--modules a,b] [--keep a,b]`: installs the rule set into <state>/rules/{shared,pm,worker}/ = core rules/<audience>/*.md + the chosen modules (rules/modules/<name>.md into the dir of its binds: all -> shared, pm -> pm, workers -> worker);
+  import links <config>/rules/agent-pm-kit -> <state>/rules/shared (junction on Windows, symlink elsewhere): only shared/ is global, hooks/role-rules.mjs gives pm/ or worker/ by role; skip links nothing.
   --modules: one set per person, shared by every platform (setup.json "modules"); omitted -> the recorded set (none recorded yet -> non-group modules + each group's default member: the fresh-install default); "" -> none.
   Removes only a file setup installed earlier and the set no longer holds (setup.json "installed"); any other .md there is the user's: never removed, listed by compare as a row {rule, status "foreign", path}
     (Claude loads it through the link; Antigravity and Codex get the installed set only).
@@ -15,6 +16,7 @@ The skill (skills/setup/SKILL.md) asks the user; this tool only does what a choi
   Module questions come from rules/modules.json {name: {question, example, binds, settings_keys, group?, default?, label?}}; a group (members share group, one question, one label each, one default) is one question with one answer. A module is on = rules imported and the set counts it; no set recorded yet -> on, a group member only as its default (module_on = lib/modules.mjs moduleOn).
   The link goes into every dir of this config dir's config-links group (primary + mirrors share CLAUDE.md, not rules/). CLAUDE.md is never written. A rules/agent-pm-kit that is a real dir or a link elsewhere = conflict: JSON {conflicts}, rc 1, nothing changed.
   A CLAUDE.md still holding the retired @-import block (<!-- agent-pm-kit:begin --> .. end) -> compare and apply refuse until migration 0.1.19_rules_dir moved it. A setup.json from before modules (a choice, no "modules"; or choice "merge", per-rule merge retired) -> compare and apply refuse until migration 0.1.19_rules_modules converted it.
+  A setup.json naming flat installed names (one-directory <state>/rules, before the audience split) -> compare and apply refuse, sync does nothing, until migration 0.1.25_rules_split converted it.
   Records <state>/setup.json {version, rules_sha, choice, rules, modules, offered, installed, keep (when any)}; rules_sha covers core + chosen modules + the manifest; offered = the manifest's module names the user answered; skip records rules "declined" (reviewed, not imported: the nudge returns only when the shipped rules change). A second run with the same choice changes no byte.
   <state>/rules holds copies, not links: an unprivileged Windows file symlink fails (WinError 1314 / EPERM without Developer Mode) and a hard link breaks when the plugin or an editor replaces the file; `sync` keeps the copies current.
 `sync`: run detached by the bootstrap hook when an installed copy differs from this plugin root's file. Rewrites each installed, not kept file of <state>/rules from the plugin, regenerates each Codex override setup wrote (personal.py codex_sync);
@@ -24,11 +26,11 @@ The skill (skills/setup/SKILL.md) asks the user; this tool only does what a choi
   and links <config>/rules/agent-pm-kit-personal -> <state>/personal/index/ per group dir (output "personal": {store_created, linked}; a real dir or foreign link there = conflict as above).
 `remove`: deletes our rules/agent-pm-kit and rules/agent-pm-kit-personal links in each dir of the group (never the store) (a real dir or foreign link is listed as kept) and reverts the recorded settings changes.
 `--platform antigravity|codex` (default claude) on backup, compare, apply, remove, settings, drop-old: the same rules for the other platforms; one with no home (~/.gemini; CODEX_HOME, ~/.codex, ~/.codex-*) -> {"present": false}, nothing written.
-  Antigravity: apply writes ~/.gemini/config/rules/agent-pm-kit-<rule>.md per installed rule file (`trigger: always_on` + `@[<rule>](<absolute path of <state>/rules/<rule>.md>)`, inlined at load);
+  Antigravity: apply writes ~/.gemini/config/rules/agent-pm-kit-<stem>.md per installed shared/ rule file (`trigger: always_on` + `@[<rule>](<absolute path of <state>/rules/<rule>.md>)`, inlined at load);
   plus agent-pm-kit-personal.md importing <state>/personal/index/INDEX.md the same way; a state path holding ")" or a line break is refused (agy's include pattern ends the path at the first ")"; spaces and "(" pass).
   Each T3 Code instance (~/.t3/userdata/providers/antigravity/<id>/) gets {"path": "<~/.gemini/config/rules>"} in config/rules.json (other entries kept; unparseable = conflict; an instance with its own config/rules/ is left out,
   t3_own_rules); compare lists each under t3; skip and remove take out only the entry setup added, and delete the file when setup made it and nothing is left.
-  Codex: apply generates <home>/AGENTS.override.md whole = AGENTS.md + the installed rule texts + <state>/personal/index/INDEX.md when present (Codex reads it instead of AGENTS.md); AGENTS.md is never written; setup.json keeps its sha (compare: agents_md_changed).
+  Codex: apply generates <home>/AGENTS.override.md whole = AGENTS.md + the installed shared/ rule texts + <state>/personal/index/INDEX.md when present (Codex reads it instead of AGENTS.md); AGENTS.md is never written; setup.json keeps its sha (compare: agents_md_changed).
   Import on either platform creates the personal store as Claude's does. --store-root yes|no (codex): adds / removes the store in each home's config.toml [sandbox_workspace_write] writable_roots
   (setup.json platforms."codex-store-root"; a multi-line or non-list value = conflict, rc 1); remove --platform codex removes setup's entry.
   settings --platform codex: <home>/rules/agent-pm-kit.rules = prefix_rule(decision="forbidden") per snippets permissions.deny entry, checked with `codex execpolicy check` when codex is on PATH.
@@ -56,8 +58,8 @@ a different scalar is a conflict, listed and kept unless its dotted path is in -
   delete --files a,b: deletes those store files after backup, on the user's yes; a file outside the project's stores -> refused. remove: reverts every off where the file still holds what setup wrote.
 `file-report F [--repo OWNER/NAME]`: files F as an issue labelled install-report with gh; no gh or gh fails -> prints the prefilled issue URL. Run it only after the user said yes.
 
-Reads: rules/*.md, rules/modules.json, rules/modules/*.md, settings/snippets.json, <config>/rules/agent-pm-kit, ~/.gemini, every Codex home, .claude-plugin/plugin.json, <config>/{CLAUDE.md,settings.json}, every account's config dir, <state>/{probe.json,options.json,setup.json,session-acct.jsonl,usage-log.jsonl,config-links.json}, PATH
-Writes: backup, restore, settings change the files named above; sync: <state>/rules, <state>/setup.json, <codex home>/AGENTS.override.md; apply/remove: <state>/rules, <state>/setup.json, <config>/rules/agent-pm-kit{,-personal} per group dir, <state>/personal/ when absent; --platform: ~/.gemini/config/rules/agent-pm-kit-*.md, <codex home>/{AGENTS.override.md,rules/agent-pm-kit.rules,config.toml (--store-root)}, drop-old: the user's AGENTS.md / GEMINI.md; links apply writes a backup, <state>/config-links.json and the links in each mirror dir; report writes --out; file-report creates a GitHub issue
+Reads: rules/{shared,pm,worker}/*.md, rules/modules.json, rules/modules/*.md, settings/snippets.json, <config>/rules/agent-pm-kit, ~/.gemini, every Codex home, .claude-plugin/plugin.json, <config>/{CLAUDE.md,settings.json}, every account's config dir, <state>/{probe.json,options.json,setup.json,session-acct.jsonl,usage-log.jsonl,config-links.json}, PATH
+Writes: backup, restore, settings change the files named above; sync: <state>/rules/{shared,pm,worker}, <state>/setup.json, <codex home>/AGENTS.override.md; apply/remove: <state>/rules, <state>/setup.json, <config>/rules/agent-pm-kit{,-personal} per group dir, <state>/personal/ when absent; --platform: ~/.gemini/config/rules/agent-pm-kit-*.md, <codex home>/{AGENTS.override.md,rules/agent-pm-kit.rules,config.toml (--store-root)}, drop-old: the user's AGENTS.md / GEMINI.md; links apply writes a backup, <state>/config-links.json and the links in each mirror dir; report writes --out; file-report creates a GitHub issue
 Default: mutating
 """
 import argparse, glob, hashlib, json, os, platform, re, shutil, stat, subprocess, sys, tempfile, time, urllib.parse
@@ -66,7 +68,9 @@ from datetime import datetime
 PLUGIN_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 sys.path.insert(0, os.path.join(PLUGIN_ROOT, "skills", "delegation-orchestrator", "scripts"))
 from _paths import NAME, agy_path, codex_homes, config_dirs, locked, personal_index, replace, state_root  # the one Python home of the name and the state root (lib/paths.mjs is the other)
-RULES_DIR = os.path.join(PLUGIN_ROOT, "rules")  # core rule files; modules.json + modules/ beside them (MOD_ROOT)
+RULES_DIR = os.path.join(PLUGIN_ROOT, "rules")  # core rule files in shared/ pm/ worker/; modules.json + modules/ beside them (MOD_ROOT)
+AUDIENCES = ("shared", "pm", "worker")  # one dir per audience, the same in <state>/rules; only shared/ reaches a platform's global rules, pm/ + worker/ come from the role-rules hook
+BINDS_DIR = {"all": "shared", "pm": "pm", "workers": "worker"}  # a module's binds -> its audience dir
 MOD_ROOT = [RULES_DIR]  # one-item list: selftest --fake-modules points it at a fixture manifest
 MOD_FIELDS = {"question": str, "example": str, "binds": str, "settings_keys": list}
 MOD_OPTIONAL = {"group": str, "default": bool, "label": str}  # group: members share one question, one answer; default: the member on with no choice recorded
@@ -74,9 +78,10 @@ MOD_BINDS = ("pm", "workers", "all")
 SNIPPETS = os.path.join(PLUGIN_ROOT, "settings", "snippets.json")
 BEGIN, END = f"<!-- {NAME}:begin -->", f"<!-- {NAME}:end -->"  # retired @-import block: only detected (refusal) and removed (migration 0.1.19_rules_dir)
 PERSONAL_LINK = ("rules", f"{NAME}-personal")  # -> <store>/index: that dir holds only INDEX.md, so the recursive rules/ scan never loads an entry body
-RULES_LINK = ("rules", NAME)  # <config>/rules/agent-pm-kit: Claude Code loads every <config>/rules/**/*.md unconditionally, through a junction too (probe on 2.1.334); rule files carry no paths: frontmatter (buggy at user level)
+RULES_LINK = ("rules", NAME)  # <config>/rules/agent-pm-kit -> <state>/rules/shared: Claude Code loads every <config>/rules/**/*.md unconditionally, through a junction too (probe on 2.1.334); rule files carry no paths: frontmatter (buggy at user level)
 MIGRATION = "0.1.19_rules_dir"
 MODULES_MIGRATION = "0.1.19_rules_modules"
+SPLIT_MIGRATION = "0.1.25_rules_split"
 TARGETS = ("CLAUDE.md", "settings.json")
 PREREQS = ("node", "uv", "claude", "git")
 NT = os.name == "nt"
@@ -100,17 +105,23 @@ def plugin_version():
 
 
 def rule_files(core_dir=None):
-    """-> core rule files (rules/*.md): installed for every import, never chosen one by one."""
-    return sorted(glob.glob(os.path.join(core_dir or RULES_DIR, "*.md")))
+    """-> [(name, path)] of the core rule files (rules/<audience>/*.md), sorted by name = "<audience>/<stem>": installed for every import, never chosen one by one."""
+    root = core_dir or RULES_DIR
+    return sorted((f"{a}/{os.path.splitext(os.path.basename(f))[0]}", f) for a in AUDIENCES for f in glob.glob(os.path.join(root, a, "*.md")))
 
 
 def core_names():
-    return [os.path.splitext(os.path.basename(f))[0] for f in rule_files()]
+    return [n for n, _ in rule_files()]
+
+
+def module_name(name, m):
+    """-> the installed name of module name: "<audience dir of its binds>/<name>"."""
+    return f"{BINDS_DIR[m[name]['binds']]}/{name}"
 
 
 def manifest(mod_root=None):
     """-> rules/modules.json {name: {question, example, binds, settings_keys}}, checked: every entry has its fields, binds pm | workers | all, its file rules/modules/<name>.md,
-    and a name no core rule has (the installed set is flat). Groups (entries sharing "group"): one question, a label per member, exactly one member default true.
+    and a name no core rule of its audience dir has (installed as <audience>/<name>). Groups (entries sharing "group"): one question, a label per member, exactly one member default true.
     Broken -> SystemExit naming the entry, or the group."""
     root = mod_root or MOD_ROOT[0]
     path = os.path.join(root, "modules.json")
@@ -129,7 +140,7 @@ def manifest(mod_root=None):
         why = (f"fields {', '.join(bad)} missing or of the wrong type" if bad else f"binds {e['binds']!r} not one of {', '.join(MOD_BINDS)}" if e["binds"] not in MOD_BINDS
                else "default without group" if "default" in e and "group" not in e
                else "group name empty" if "group" in e and not e["group"].strip()
-               else "a core rule has this name (the installed set is flat)" if name in core else None if os.path.isfile(module_file(name, root)) else f"no {module_file(name, root)}")
+               else "a core rule of its audience dir has this name" if f"{BINDS_DIR[e['binds']]}/{name}" in core else None if os.path.isfile(module_file(name, root)) else f"no {module_file(name, root)}")
         if why:
             raise SystemExit(f"{NAME}: {path}: module {name!r}: {why}")
         if "group" in e:
@@ -149,9 +160,14 @@ def module_file(name, mod_root=None):
 
 
 def source_file(name):
-    """-> the plugin's file of an installed rule name: core rules/<name>.md, else module rules/modules/<name>.md."""
-    core = os.path.join(RULES_DIR, f"{name}.md")
-    return core if os.path.isfile(core) else module_file(name)
+    """-> the plugin's file of an installed rule name "<audience>/<stem>": core rules/<audience>/<stem>.md, else module rules/modules/<stem>.md."""
+    core = os.path.join(RULES_DIR, *name.split("/")) + ".md"
+    return core if os.path.isfile(core) else module_file(name.split("/")[-1])
+
+
+def installed_path(name):
+    """-> <state>/rules/<audience>/<stem>.md of an installed name (a pre-split flat name -> <state>/rules/<name>.md)."""
+    return os.path.join(installed_dir(), *name.split("/")) + ".md"
 
 
 def pick_modules(names):
@@ -171,11 +187,11 @@ def pick_modules(names):
 
 
 def rules_sha(modules=(), core_dir=None, mod_root=None):
-    """sha256 over name NUL bytes NUL per core rule file (sorted), then modules.json, then modules/<name>.md per chosen module the manifest lists (sorted).
+    """sha256 over name NUL bytes NUL per core rule file ("<audience>/<stem>.md", sorted), then modules.json, then modules/<name>.md per chosen module the manifest lists (sorted).
     A chosen module's text, the module list and the core change it; an unchosen module's text does not. lib/rules.mjs rulesSha computes the same (tests/test_parity.py)."""
     root = mod_root or core_dir or MOD_ROOT[0]
     h = hashlib.sha256()
-    parts = [(os.path.basename(f), f) for f in rule_files(core_dir)] + [("modules.json", os.path.join(root, "modules.json"))]
+    parts = [(f"{n}.md", f) for n, f in rule_files(core_dir)] + [("modules.json", os.path.join(root, "modules.json"))]
     listed = manifest(root)
     parts += [(f"modules/{n}.md", module_file(n, root)) for n in sorted(set(modules)) if n in listed]
     for name, f in parts:
@@ -400,27 +416,37 @@ def pre_modules(rec):
     return "choice" in rec and (rec["choice"] == "merge" or "modules" not in rec)
 
 
+def pre_split(rec):
+    """A record from before the audience split: an installed name without its audience dir (flat <state>/rules/<name>.md). Migration 0.1.25_rules_split converts it and reads it to do so."""
+    return any("/" not in n for n in recorded_names(rec))
+
+
 def refuse_unmigrated():
-    """compare and apply never read a pre-module record: its module set would be guessed (one path: the migration)."""
+    """compare and apply never read a pre-module or pre-split record: its module set or layout would be guessed (one path: the migration)."""
     rec = setup_record()
     if pre_modules(rec):
         what = "choice merge (per-rule merge, retired)" if rec["choice"] == "merge" else f"choice {rec['choice']} and no module set (an older setup)"
         raise SystemExit(f"{NAME}: {os.path.join(state_root(), 'setup.json')} records {what}: migration {MODULES_MIGRATION} converts it "
                          f"(tools/migrate.py list); compare and apply refuse until it has run")
+    if pre_split(rec):
+        raise SystemExit(f"{NAME}: {installed_dir()} holds the rules in one directory (an older setup): migration {SPLIT_MIGRATION} moves them into shared/ pm/ worker/ "
+                         f"(tools/migrate.py list); compare and apply refuse until it has run")
 
 
 def all_sources():
-    """-> [(name, path, is module)]: every core rule file, then every module the manifest lists (chosen or not)."""
-    return [(os.path.splitext(os.path.basename(f))[0], f, False) for f in rule_files()] + [(n, module_file(n), True) for n in manifest()]
+    """-> [(installed name, path, is module)]: every core rule file, then every module the manifest lists (chosen or not)."""
+    m = manifest()
+    return [(n, f, False) for n, f in rule_files()] + [(module_name(n, m), module_file(n), True) for n in m]
 
 
 def compare(cfg):
     refuse_legacy([cfg])
     refuse_unmigrated()
     own = read_text(os.path.join(cfg, "CLAUDE.md"))
-    imported = set(linked_rules(cfg))
+    ours_link = link_status(cfg)[0] == "ours"  # pm/ and worker/ arrive through the role-rules hook while the shared/ link is ours
+    imported = {f"shared/{n}" for n in linked_rules(cfg)} | ({n for n in installed_names(recorded_modules()) if not n.startswith("shared/")} if ours_link else set())
     own_lines = {norm(x) for x in own.split("\n") if norm(x)}
-    kept = {n for n in recorded_keep(recorded_modules()) if os.path.isfile(os.path.join(installed_dir(), f"{n}.md"))}
+    kept = {n for n in recorded_keep(recorded_modules()) if os.path.isfile(installed_path(n))}
     own_sections = {norm(t): t for t, _ in sections(own) if t}
     by_title = {norm(t): b for t, b in sections(own) if t}
     rows = []
@@ -444,14 +470,14 @@ def compare(cfg):
                 row["status"] = "new"
             rows.append(row)
     ours = installed_before() | set(installed_names(recorded_modules()))
-    for f in sorted(glob.glob(os.path.join(installed_dir(), "*.md"))):
-        name = os.path.splitext(os.path.basename(f))[0]
+    for f in sorted(glob.glob(os.path.join(installed_dir(), "**", "*.md"), recursive=True)):
+        name = os.path.splitext(os.path.relpath(f, installed_dir()))[0].replace(os.sep, "/")
         if name not in ours:
             rows.append({"rule": name, "status": "foreign", "path": f})
     return rows
 
 
-# ---- the rules link: <config>/rules/agent-pm-kit -> <state>/rules (import)
+# ---- the rules link: <config>/rules/agent-pm-kit -> <state>/rules/shared (import)
 
 def rules_link(cfg, kind="rules"):
     """-> <config>/rules/agent-pm-kit (kind rules) or <config>/rules/agent-pm-kit-personal (kind personal)."""
@@ -459,8 +485,8 @@ def rules_link(cfg, kind="rules"):
 
 
 def link_dir(kind="rules"):
-    """-> the dir a link of kind points to: <state>/rules or the personal store's index/."""
-    return installed_dir() if kind == "rules" else os.path.dirname(personal_index())
+    """-> the dir a link of kind points to: <state>/rules/shared or the personal store's index/."""
+    return os.path.join(installed_dir(), "shared") if kind == "rules" else os.path.dirname(personal_index())
 
 
 def personal_store():
@@ -475,7 +501,7 @@ def init_store():
 
 
 def installed_dir():
-    """<state>/rules: the installed set (core + chosen modules, flat); the one target of every platform's rules."""
+    """<state>/rules: the installed set (core + chosen modules) in shared/ pm/ worker/; the one source of every platform's rules."""
     return os.path.join(state_root(), "rules")
 
 
@@ -496,14 +522,14 @@ def link_target(p):
 
 
 def link_status(cfg, kind="rules"):
-    """-> (status, target) of the kind's link: absent | ours (a link to link_dir(kind), resolving or not) | foreign (a link elsewhere) | real (not a link)."""
+    """-> (status, target) of the kind's link: absent | ours (a link to link_dir(kind), resolving or not; kind rules: also <state>/rules itself, the pre-split link apply replaces) | foreign (a link elsewhere) | real (not a link)."""
     p, target = rules_link(cfg, kind), link_dir(kind)
     if not os.path.lexists(p):
         return "absent", None
     t = link_target(p)
     if t is None:
         return "real", None
-    ours = t == _key(target) or (os.path.exists(p) and os.path.exists(target) and canon(p) == canon(target))
+    ours = t == _key(target) or (os.path.exists(p) and os.path.exists(target) and canon(p) == canon(target)) or (kind == "rules" and t == _key(installed_dir()))
     return ("ours" if ours else "foreign"), t
 
 
@@ -546,10 +572,10 @@ def make_dir_link(target, link):
         os.symlink(target, link, target_is_directory=True)
 
 
-def link_rules(dirs, kind="rules"):
-    """Links the kind's link in each dir to link_dir(kind). Caller checked link_conflicts. Verifies each dir (exactly the target's .md files load, each with the target's bytes);
+def link_rules(dirs, kind="rules", target=None):
+    """Links the kind's link in each dir to target (default link_dir(kind); migration 0.1.19_rules_dir names the pre-split <state>/rules). Caller checked link_conflicts. Verifies each dir (exactly the target's .md files load, each with the target's bytes);
     any failure puts every dir's link back as it was, removes a rules/ dir this run made, then raises. -> dirs changed."""
-    target = link_dir(kind)
+    target = target or link_dir(kind)
     names = sorted(os.path.splitext(n)[0] for n in os.listdir(target) if n.endswith(".md")) if os.path.isdir(target) else []
     before = {d: link_target(rules_link(d, kind)) for d in dirs}  # None = absent: link_conflicts refused real dirs and foreign links
     changed, made = [], []
@@ -597,37 +623,39 @@ def unlink_rules(cfg, kind="rules"):
 
 
 def installed_names(modules):
-    """-> the installed set: core rule names, then the chosen modules (manifest order)."""
-    return core_names() + list(modules)
+    """-> the installed set: core rule names, then the chosen modules (manifest order), each "<audience>/<stem>"."""
+    m = manifest()
+    return core_names() + [module_name(n, m) for n in modules]
 
 
-def installed_before():
-    """-> rule names setup has put into <state>/rules: setup.json "installed"; a record written without it names them in rules / modules, per platform too."""
-    rec = setup_record()
+def recorded_names(rec):
+    """-> rule names rec says setup put into <state>/rules: "installed"; a record written without it names them in rules, per platform too (modules: the 0.1.19 flat names)."""
     if "installed" in rec:
-        return set(rec["installed"])
-    lists = [rec.get("rules"), rec.get("modules")] + [p.get("rules") for p in (rec.get("platforms") or {}).values()]
+        return set(rec["installed"]) if isinstance(rec["installed"], list) else set()
+    lists = [rec.get("rules"), rec.get("modules")] + [p.get("rules") for p in (rec.get("platforms") or {}).values() if isinstance(p, dict)]
     return {n for x in lists if isinstance(x, list) for n in x}
 
 
+def installed_before():
+    return recorded_names(setup_record())
+
+
 def copy_rules(modules, keep=()):
-    """Writes core rules/*.md + the chosen modules' rules/modules/<name>.md into <state>/rules, flat, and records the names as setup.json "installed".
+    """Writes core rules/<audience>/*.md + the chosen modules' rules/modules/<name>.md into <state>/rules/<audience>/ and records the names as setup.json "installed".
     Removes only what installed_before names and the set no longer holds (a module no longer chosen, a rule a newer version dropped): any other file is the user's.
     A name in keep whose file exists stays as it is: the user's text."""
-    dst = installed_dir()
-    os.makedirs(dst, exist_ok=True)
-    want = {f"{n}.md": n for n in installed_names(modules)}
-    for name, rule in want.items():
-        path = os.path.join(dst, name)
+    want = installed_names(modules)
+    for rule in want:
+        path = installed_path(rule)
         if rule not in keep or not os.path.isfile(path):
             write_if_changed(path, read_bytes(source_file(rule)))
-    for rule in installed_before() - set(want.values()):
-        path = os.path.join(dst, f"{rule}.md")
+    for rule in installed_before() - set(want):
+        path = installed_path(rule)
         if os.path.isfile(path):
             os.remove(path)
     rec = setup_record()
-    if rec.get("installed") != list(want.values()):
-        write_record({**rec, "installed": list(want.values())})
+    if rec.get("installed") != want:
+        write_record({**rec, "installed": want})
 
 
 def recorded_keep(modules):
@@ -706,31 +734,33 @@ def apply(cfg, choice, modules=None, keep=None):
 
 
 def set_unchanged(rec):
-    """-> True when this plugin ships the rule set rec installed: offered == the manifest's module names (no new module question) and installed == core names + the chosen modules in manifest order.
+    """-> True when this plugin ships the rule set rec installed: offered == the manifest's module names (no new module question) and installed == core names + the chosen modules' installed names in manifest order.
     Then only texts changed, which sync applies without asking. lib/rules.mjs setUnchanged decides the same (tests/test_parity.py)."""
     if not all(isinstance(rec.get(k), list) for k in ("installed", "modules", "offered")):
         return False
     m = list(manifest())
-    return rec["offered"] == m and rec["installed"] == core_names() + [n for n in m if n in rec["modules"]]
+    return rec["offered"] == m and rec["installed"] == installed_names([n for n in m if n in rec["modules"]])
 
 
 def sync_rules():
     """`sync`: the installed copies follow this plugin root (module docstring). Serialised on setup.json's lock: parallel session starts each start one."""
     nothing = {"written": [], "codex": [], "recorded": False}
-    if not isinstance(setup_record().get("installed"), list):  # before the lock: it would create <state>
+    rec = setup_record()
+    if not isinstance(rec.get("installed"), list) or pre_split(rec):  # before the lock: it would create <state>; pre-split: the old copies stay until migration 0.1.25_rules_split
         return nothing
     with locked(os.path.join(state_root(), "setup.json")):
         rec = setup_record()
-        if not isinstance(rec.get("installed"), list):
+        if not isinstance(rec.get("installed"), list) or pre_split(rec):
             return nothing
         keep = set(rec.get("keep") or [])
         if isinstance(rec.get("modules"), list):  # a group the record never offered: its default member joins the installed set now, not when the unanswered nudge is answered
-            new = [n for n in recorded_modules() if n not in rec["installed"]]
+            m = manifest()
+            new = [module_name(n, m) for n in recorded_modules() if module_name(n, m) not in rec["installed"]]
             if new:
                 rec = {**rec, "installed": rec["installed"] + new}
                 write_record(rec)
         written = [r for r in rec["installed"] if r not in keep and os.path.isfile(source_file(r))
-                   and write_if_changed(os.path.join(installed_dir(), f"{r}.md"), read_bytes(source_file(r)))]
+                   and write_if_changed(installed_path(r), read_bytes(source_file(r)))]
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         import personal
         codex = personal.codex_sync()  # the override inlines <state>/rules: regenerated from the copies just written
@@ -765,7 +795,13 @@ def agy_rules_dir():
 
 
 def agy_file(rule):
+    """rule = a shared/ stem or PERSONAL: only shared/ reaches Antigravity's global rules."""
     return os.path.join(agy_rules_dir(), f"{NAME}-{rule}.md")
+
+
+def shared_stems(rules):
+    """-> stems of the installed names in shared/, in the given order: the part of an installed set a platform's global rules carry."""
+    return [r.split("/", 1)[1] for r in rules if r.startswith("shared/")]
 
 
 PERSONAL = "personal"  # agy file agent-pm-kit-personal.md imports the store's INDEX.md (no rule file of that name)
@@ -774,7 +810,7 @@ PERSONAL = "personal"  # agy file agent-pm-kit-personal.md imports the store's I
 def agy_text(rule):
     """Import form: Antigravity inlines @[label](path) at load -> <state>/rules (or the store's INDEX.md for PERSONAL) stays the one copy, an update rewrites nothing here.
     Absolute path: the only form a live agy run was shown to load (`~/` rests on docs alone). Forward slashes: a backslash is a markdown escape inside the link."""
-    src = personal_index() if rule == PERSONAL else os.path.join(installed_dir(), f"{rule}.md")
+    src = personal_index() if rule == PERSONAL else installed_path(f"shared/{rule}")
     path = os.path.abspath(src).replace(os.sep, "/")
     return f"---\ntrigger: always_on\n---\n\n@[{rule}]({path})\n".encode()
 
@@ -805,8 +841,9 @@ def older_pm_kit(path, every=False):
     lines = text.split("\n")
     by_title = {}
     for rule, f, _ in all_sources():
-        for t, body in sections(read_text(f)):
-            by_title.setdefault(norm(t), (rule, {norm(x) for x in body if norm(x)}))
+        for t, body in sections(read_text(f)):  # a heading cut across audience files: one section, every part's lines, the first file's name
+            first, seen = by_title.get(norm(t), (rule, set()))
+            by_title[norm(t)] = (first, seen | {norm(x) for x in body if norm(x)})
     out = []
     for t, h, s, e in spans(lines):
         if h is None or norm(t) not in by_title:
@@ -915,8 +952,9 @@ def agy_status(path, rule, recorded):
 
 
 def agy_paths():
-    """-> {rule: path} for every core rule and module plus every agent-pm-kit-*.md already in the rules dir."""
-    out = {name: None for name, _, _ in all_sources()}
+    """-> {stem: path} for every shared/ core rule and every module plus every agent-pm-kit-*.md already in the rules dir."""
+    out = {n.split("/", 1)[1]: None for n, _ in rule_files() if n.startswith("shared/")}
+    out.update({n: None for n in manifest()})  # a pm or workers module: its file from an older set is removed
     out[PERSONAL] = None
     for f in glob.glob(os.path.join(agy_rules_dir(), f"{NAME}-*.md")):
         out[os.path.basename(f)[len(NAME) + 1:-3]] = None
@@ -996,10 +1034,10 @@ def ours_head(path, head):
 
 
 def codex_override(agents_md, rules):
-    """-> AGENTS.override.md bytes: header, the user's AGENTS.md as it is, each rule file's text from <state>/rules, then the personal store's INDEX.md when present.
+    """-> AGENTS.override.md bytes: header, the user's AGENTS.md as it is, the text of each shared/ rule of the installed names rules from <state>/rules/shared, then the personal store's INDEX.md when present.
     Codex has no import syntax -> the index is copied in; personal.py sync regenerates the override through this function after each index change."""
     own = read_text(agents_md).rstrip("\n")
-    parts = [OVR_HEAD] + ([own] if own.strip() else []) + [read_text(os.path.join(state_root(), "rules", f"{r}.md")).rstrip("\n") for r in rules]
+    parts = [OVR_HEAD] + ([own] if own.strip() else []) + [read_text(installed_path(f"shared/{r}")).rstrip("\n") for r in sorted(shared_stems(rules))]  # by name, as Claude's rules/ dir and agy's file names: zz-baseline last
     index = read_text(personal_index()).rstrip("\n")
     parts += [index] if index.strip() else []
     return ("\n\n".join(parts) + "\n").encode("utf-8")
@@ -1067,7 +1105,7 @@ def platform_apply(plat, choice, store_root=None, keep=None):
             return {"written": changed, **head, **({"conflicts": conflicts} if conflicts else {})}
         refuse_agy_path()
         recorded = set((rec.get("files") or {}).values())
-        inlined = {r: os.path.join(installed_dir(), f"{r}.md") for r in rules}
+        inlined = {r: installed_path(r) for r in rules if r.startswith("shared/")}
         inlined = {r: p if r in kept and os.path.isfile(p) else source_file(r) for r, p in inlined.items()}  # the text agy will load
         big = [f"{r}.md ({os.path.getsize(p)} B)" for r, p in inlined.items() if os.path.getsize(p) > AGY_MAX]
         if big:
@@ -1075,7 +1113,7 @@ def platform_apply(plat, choice, store_root=None, keep=None):
         plan, conflicts = [], []
         for r, p in agy_paths().items():
             st = agy_status(p, r, recorded)
-            want = agy_text(r) if r in rules or r == PERSONAL else None
+            want = agy_text(r) if r in shared_stems(rules) or r == PERSONAL else None
             if st == "conflict":
                 if want is not None:
                     conflicts.append({"path": p, "status": st, "detail": "not ours: never replaced; move it aside, then rerun"})
@@ -2221,8 +2259,8 @@ def rules_link_selftest(ok, run):
         make_dir_link(gone, rules_link(cfg))
         os.rmdir(gone)
         ok(not os.path.exists(rules_link(cfg)) and os.path.lexists(rules_link(cfg)), "rules link broken-ours: fixture link is not broken")
-        a = run(h, "apply", "--choice", "import")  # not a conflict: apply recreates the state copy, the link resolves again
-        ok(not a.get("conflicts") and link_target(rules_link(cfg)) == _key(os.path.join(h, "." + NAME, "rules")) and os.path.isfile(os.path.join(rules_link(cfg), "git.md")),
+        a = run(h, "apply", "--choice", "import")  # not a conflict: the pre-split target <state>/rules is ours too; apply recreates the state copy and relinks to shared/
+        ok(not a.get("conflicts") and link_target(rules_link(cfg)) == _key(os.path.join(h, "." + NAME, "rules", "shared")) and os.path.isfile(os.path.join(rules_link(cfg), "git.md")),
            f"rules link broken-ours: not repaired {a!r:.300}")
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as h:  # config-links group: the mirror shares CLAUDE.md, not rules/, so it gets its own link
         cfg, m = home_with(h, mirror=True)
@@ -2302,8 +2340,8 @@ def platforms_selftest(ok, run):
     a write failure puts every file back; remove takes only setup's files; backup --platform + restore round trip. Expected bytes are literals."""
     st = f".{NAME}"
     no_state = lambda t: {k: v for k, v in t.items() if not k.startswith(st)}
-    git_txt = read_text(os.path.join(RULES_DIR, "git.md"))
-    allr = sorted(core_names() + fresh_default())  # no set recorded in these homes: core + the fresh-install set
+    git_txt = read_text(os.path.join(RULES_DIR, "shared", "git.md"))
+    allr = sorted(n[len("shared/"):] for n in fresh_installed() if n.startswith("shared/"))  # no set recorded in these homes: the shared/ stems of core + the fresh-install set
     # ---- Antigravity
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as h:
         before = tree_snapshot(h)
@@ -2319,9 +2357,9 @@ def platforms_selftest(ok, run):
         idx_abs = os.path.join(h, st, "personal", "index", "INDEX.md").replace("\\", "/")
         ok(read_bytes(os.path.join(rd, "agent-pm-kit-personal.md")) == b"---\ntrigger: always_on\n---\n\n@[personal](" + idx_abs.encode() + b")\n" and a.get("store_created") is True
            and read_text(os.path.join(h, st, "personal", "index", "INDEX.md")) == PERSONAL_HEAD, f"agy import: personal file {read_bytes(os.path.join(rd, 'agent-pm-kit-personal.md'))!r}")
-        git_abs = os.path.join(h, st, "rules", "git.md").replace("\\", "/")  # the absolute form, the only one a live agy run loaded
+        git_abs = os.path.join(h, st, "rules", "shared", "git.md").replace("\\", "/")  # the absolute form, the only one a live agy run loaded
         ok(read_bytes(os.path.join(rd, "agent-pm-kit-git.md")) == b"---\ntrigger: always_on\n---\n\n@[git](" + git_abs.encode() + b")\n", f"agy import: file bytes {read_bytes(os.path.join(rd, 'agent-pm-kit-git.md'))!r}")
-        ok(read_text(os.path.join(h, st, "rules", "git.md")) == git_txt, "agy import: the import target <state>/rules/git.md is missing")
+        ok(read_text(os.path.join(h, st, "rules", "shared", "git.md")) == git_txt, "agy import: the import target <state>/rules/shared/git.md is missing")
         ok({f["status"] for f in run(h, "compare", "--platform", "antigravity")["files"] if f["rule"] in allr + ["personal"]} == {"ours"}, "agy import: compare not ours")  # an unchosen group member is not ours
         t1 = tree_snapshot(h)
         ok(run(h, "apply", "--platform", "antigravity", "--choice", "import")["written"] == [] and tree_snapshot(h) == t1, "agy rerun changed something")
@@ -2334,7 +2372,7 @@ def platforms_selftest(ok, run):
         a = run(h, "apply", "--platform", "antigravity", "--choice", "import")
         ok(a["written"] == [os.path.join(rd, "agent-pm-kit-git.md")] and tree_snapshot(h) == t1, f"agy old ~/ form: not rewritten {a!r:.300}")
         for f in os.listdir(rd):  # two files left: what the failure below must keep
-            if f not in ("agent-pm-kit-git.md", "agent-pm-kit-worker.md"):
+            if f not in ("agent-pm-kit-git.md", "agent-pm-kit-commits.md"):
                 os.remove(os.path.join(rd, f))
         t2 = tree_snapshot(h)
         sk = run(h, "apply", "--platform", "antigravity", "--choice", "skip")
@@ -2345,7 +2383,7 @@ def platforms_selftest(ok, run):
         # failure on the 4th write: the 3 written before go again, the two left stay
         bad = os.path.join(rd, "agent-pm-kit-execution.md")
         r = run(h, "apply", "--platform", "antigravity", "--choice", "import", "--fail-write", bad, rc=1)
-        ok("put back" in str(r) and sorted(os.listdir(rd)) == ["agent-pm-kit-git.md", "agent-pm-kit-worker.md"], f"agy failure: not restored {sorted(os.listdir(rd))}")
+        ok("put back" in str(r) and sorted(os.listdir(rd)) == ["agent-pm-kit-commits.md", "agent-pm-kit-git.md"], f"agy failure: not restored {sorted(os.listdir(rd))}")
         # conflict: the user's own file under our name; never replaced, kept by remove
         write_bytes(os.path.join(rd, "agent-pm-kit-roles.md"), b"# my roles\n")
         t3 = tree_snapshot(h)
@@ -2432,7 +2470,8 @@ def platforms_selftest(ok, run):
         # import: override = header + AGENTS.md + every rule; AGENTS.md untouched
         a = run(h, "apply", "--platform", "codex", "--choice", "import")
         ovr = read_text(os.path.join(cx, "AGENTS.override.md"))
-        ok(a.get("written") == [os.path.join(cx, "AGENTS.override.md")] and ovr.startswith(head + "\n\n# Mine\n\nKeep me.\n\n# Decision gate\n") and ovr.endswith(read_text(source_file(fresh_default()[-1])).rstrip("\n") + "\n\n" + PERSONAL_HEAD)
+        ok(a.get("written") == [os.path.join(cx, "AGENTS.override.md")] and ovr.startswith(head + "\n\n# Mine\n\nKeep me.\n\n# Code search\n") and ovr.endswith(read_text(os.path.join(RULES_DIR, "shared", "zz-baseline.md")).rstrip("\n") + "\n\n" + PERSONAL_HEAD)
+           and "# Personal memory" not in ovr.replace(PERSONAL_HEAD, "")
            and git_txt in ovr, f"codex import: override {ovr[:200]!r}")
         ok(read_bytes(agents) == b"\xef\xbb\xbf# Mine\r\n\r\nKeep me.\r\n", "codex import: AGENTS.md written")
         t1 = tree_snapshot(h)
@@ -2442,7 +2481,7 @@ def platforms_selftest(ok, run):
         ok(run(h, "compare", "--platform", "codex")["homes"][0]["agents_md_changed"] is True, "codex: AGENTS.md change not seen")
         run(h, "apply", "--platform", "codex", "--choice", "import")
         ovr = read_text(os.path.join(cx, "AGENTS.override.md"))
-        ok(ovr.startswith(head + "\n\n# Mine\n\nNew line.\n\n# Decision gate\n") and git_txt in ovr, f"codex: changed AGENTS.md not regenerated {ovr[:200]!r}")
+        ok(ovr.startswith(head + "\n\n# Mine\n\nNew line.\n\n# Code search\n") and git_txt in ovr, f"codex: changed AGENTS.md not regenerated {ovr[:200]!r}")
         sk = run(h, "apply", "--platform", "codex", "--choice", "skip")
         ok(sk["rules"] == "declined" and read_text(os.path.join(cx, "AGENTS.override.md")) == ovr, "codex skip: changed the override")
         # deny rules (settings step)
@@ -2460,7 +2499,7 @@ def platforms_selftest(ok, run):
         ok("put back" in str(r) and no_state(tree_snapshot(h)) == no_state(t2), f"codex failure: not restored {r!r:.200}")
         a2 = run(h, "apply", "--platform", "codex", "--choice", "import", env=env2)
         ok(a2["written"] == [os.path.join(other, "AGENTS.override.md")] and os.path.isfile(os.path.join(cx, "AGENTS.override.md")), f"codex two homes: {a2['written']}")  # the first home's is current already
-        ok(read_text(os.path.join(other, "AGENTS.override.md")).startswith(head + "\n\n# Decision gate\n"), "codex two homes: override without AGENTS.md")
+        ok(read_text(os.path.join(other, "AGENTS.override.md")).startswith(head + "\n\n# Code search\n"), "codex two homes: override without AGENTS.md")
         # conflict: an override setup did not write
         write_bytes(os.path.join(other, "AGENTS.override.md"), b"# hand written\n")
         t3 = tree_snapshot(h)
@@ -2477,11 +2516,12 @@ def modules_selftest(ok, run):
     """Rule modules on a fixture manifest (--fake-modules; the shipped set is empty): compare rows, the flat installed set, the recorded set (kept when --modules is omitted,
     shared by Antigravity and Codex), rules_sha scope, a retired merge record refused, a broken manifest refused. Expected values are literals or spec_sha."""
     st = f".{NAME}"
-    entry = {"question": "Keep it tidy?", "example": "tidy", "binds": "pm", "settings_keys": []}
-    core = sorted(os.path.basename(f) for f in rule_files())
+    entry = {"question": "Keep it tidy?", "example": "tidy", "binds": "all", "settings_keys": []}  # tidy -> shared/, loud -> pm/ (never global)
+    core = [f"{n}.md" for n, _ in spec_core()]
+    shared_core = [n[len("shared/"):] for n in core if n.startswith("shared/")]
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as h:
         mods = os.path.join(h, "fixture-mods")
-        write_bytes(os.path.join(mods, "modules.json"), json.dumps({"tidy": entry, "loud": entry}).encode())
+        write_bytes(os.path.join(mods, "modules.json"), json.dumps({"tidy": entry, "loud": {**entry, "binds": "pm"}}).encode())
         write_bytes(os.path.join(mods, "modules", "tidy.md"), b"# Tidy\n\n- keep it tidy\n")
         write_bytes(os.path.join(mods, "modules", "loud.md"), b"# Loud\n\n- say it loud\n")
         fm = ("--fake-modules", mods)
@@ -2489,21 +2529,22 @@ def modules_selftest(ok, run):
         write_bytes(os.path.join(cfg, "CLAUDE.md"), b"# Mine\n\n## Tidy\n\n- keep it tidy\n")
         ok("--modules goes with apply" in str(run(h, "compare", "--modules", "tidy", *fm, rc=2)), "modules: --modules outside apply not refused")
         rows = {r["rule"]: r for r in run(h, "compare", *fm)}
-        ok(rows["tidy"].get("module") is True and rows["tidy"]["status"] == "same" and rows["loud"]["status"] == "new" and "module" not in rows["git"], f"modules compare: {rows.get('tidy')} {rows.get('loud')}")
+        ok(rows["shared/tidy"].get("module") is True and rows["shared/tidy"]["status"] == "same" and rows["pm/loud"]["status"] == "new" and "module" not in rows["shared/git"], f"modules compare: {rows.get('shared/tidy')} {rows.get('pm/loud')}")
         before = tree_snapshot(h)
         r = run(h, "apply", "--choice", "import", "--modules", "tidy,nope", *fm, rc=1)
         ok("unknown module(s): nope; known: tidy, loud" in str(r) and tree_snapshot(h) == before, f"modules: unknown name not refused {r!r:.200}")
         a = run(h, "apply", "--choice", "import", "--modules", "loud,tidy", *fm)
         state_rules = os.path.join(h, st, "rules")
-        ok(sorted(os.listdir(state_rules)) == sorted(core + ["loud.md", "tidy.md"]) and sorted(os.listdir(rules_link(cfg))) == sorted(core + ["loud.md", "tidy.md"]), f"modules import: {sorted(os.listdir(state_rules))}")
+        ok(tree_md(state_rules) == sorted(core + ["pm/loud.md", "shared/tidy.md"]) and sorted(os.listdir(rules_link(cfg))) == sorted(shared_core + ["tidy.md"]), f"modules import: {tree_md(state_rules)}")
         ok(read_bytes(os.path.join(rules_link(cfg), "tidy.md")) == b"# Tidy\n\n- keep it tidy\n", "modules import: tidy.md through the link")
         rec = read_json(os.path.join(h, st, "setup.json"))
-        ok(rec["modules"] == ["tidy", "loud"] and rec["rules"] == [f[:-3] for f in core] + ["tidy", "loud"] and a["modules"] == ["tidy", "loud"], f"modules record (manifest order) {rec}")
+        ok(rec["modules"] == ["tidy", "loud"] and rec["rules"] == [f[:-3] for f in core] + ["shared/tidy", "pm/loud"] and a["modules"] == ["tidy", "loud"], f"modules record (manifest order) {rec}")
         ok(rec["rules_sha"] == spec_sha(mods, ["loud", "tidy"]), "modules: rules_sha is not over core + manifest + chosen modules")
-        ok({r["rule"]: r["status"] for r in run(h, "compare", *fm)}["tidy"] == "imported", "modules compare after import: tidy not imported")
+        cmp = {r["rule"]: r["status"] for r in run(h, "compare", *fm)}
+        ok(cmp["shared/tidy"] == cmp["pm/loud"] == "imported", f"modules compare after import: tidy or loud not imported {cmp}")
         # --modules tidy only: loud.md leaves the installed set; the sha ignores the unchosen module's text
         run(h, "apply", "--choice", "import", "--modules", "tidy", *fm)
-        ok(sorted(os.listdir(rules_link(cfg))) == sorted(core + ["tidy.md"]), f"modules narrowed: {sorted(os.listdir(rules_link(cfg)))}")
+        ok(sorted(os.listdir(rules_link(cfg))) == sorted(shared_core + ["tidy.md"]) and not os.path.exists(os.path.join(state_rules, "pm", "loud.md")), f"modules narrowed: {sorted(os.listdir(rules_link(cfg)))}")
         sha1 = read_json(os.path.join(h, st, "setup.json"))["rules_sha"]
         write_bytes(os.path.join(mods, "modules", "loud.md"), b"# Loud\n\n- say it louder\n")
         run(h, "apply", "--choice", "import", *fm)  # omitted -> the recorded set
@@ -2514,17 +2555,17 @@ def modules_selftest(ok, run):
         os.makedirs(os.path.join(h, ".codex"))
         run(h, "apply", "--platform", "antigravity", "--choice", "import", *fm)
         rd = os.path.join(h, ".gemini", "config", "rules")
-        ok(sorted(os.listdir(rd)) == sorted(f"agent-pm-kit-{f}" for f in core + ["tidy.md", "personal.md"]), f"modules agy: {sorted(os.listdir(rd))}")
-        tidy_abs = os.path.join(h, st, "rules", "tidy.md").replace("\\", "/")
+        ok(sorted(os.listdir(rd)) == sorted(f"agent-pm-kit-{f}" for f in shared_core + ["tidy.md", "personal.md"]), f"modules agy: {sorted(os.listdir(rd))}")
+        tidy_abs = os.path.join(h, st, "rules", "shared", "tidy.md").replace("\\", "/")
         ok(read_bytes(os.path.join(rd, "agent-pm-kit-tidy.md")) == b"---\ntrigger: always_on\n---\n\n@[tidy](" + tidy_abs.encode() + b")\n", "modules agy: tidy file bytes")
         run(h, "apply", "--platform", "codex", "--choice", "import", *fm)
         ovr = read_text(os.path.join(h, ".codex", "AGENTS.override.md"))
-        ok(ovr.endswith("\n\n# Tidy\n\n- keep it tidy\n\n" + PERSONAL_HEAD), f"modules codex: override tail {ovr[-80:]!r}")
+        ok("\n\n# Tidy\n\n- keep it tidy\n\n" in ovr and ovr.endswith(read_text(os.path.join(RULES_DIR, "shared", "zz-baseline.md")).rstrip("\n") + "\n\n" + PERSONAL_HEAD), f"modules codex: override tail {ovr[-80:]!r}")
         # skip records the set for the other platforms; none chosen -> their module files go
         sk = run(h, "apply", "--choice", "skip", "--modules", "", *fm)
-        ok(sk["rules"] == "declined" and sk["modules"] == [] and not os.path.exists(os.path.join(state_rules, "tidy.md")), f"modules skip: {sk}")
+        ok(sk["rules"] == "declined" and sk["modules"] == [] and not os.path.exists(os.path.join(state_rules, "shared", "tidy.md")), f"modules skip: {sk}")
         run(h, "apply", "--platform", "antigravity", "--choice", "import", *fm)
-        ok(sorted(os.listdir(rd)) == sorted(f"agent-pm-kit-{f}" for f in core + ["personal.md"]), f"modules agy: unchosen module file left {sorted(os.listdir(rd))}")
+        ok(sorted(os.listdir(rd)) == sorted(f"agent-pm-kit-{f}" for f in shared_core + ["personal.md"]), f"modules agy: unchosen module file left {sorted(os.listdir(rd))}")
         # a retired per-rule merge record: compare and apply refuse on every platform, nothing written
         rec = read_json(os.path.join(h, st, "setup.json"))
         write_bytes(os.path.join(h, st, "setup.json"), json.dumps({**rec, "choice": "merge", "rules": ["git"]}).encode())
@@ -2543,7 +2584,7 @@ def modules_selftest(ok, run):
         ok(tree_snapshot(h) == before, "pre-module record: a refusal wrote something")
     # a broken manifest: refused before anything is read or written
     bad = {
-        "a core rule has this name": ({"git": entry}, ["git"]),
+        "a core rule of its audience dir has this name": ({"git": entry}, ["git"]),
         "no ": ({"ghost": entry}, []),
         "fields example, binds, settings_keys missing": ({"x": {"question": "q"}}, ["x"]),
         "binds 'everyone' not one of pm, workers, all": ({"x": {**entry, "binds": "everyone"}}, ["x"]),
@@ -2742,6 +2783,26 @@ def sync_selftest(ok, run):
         ok(s["written"] == ["tidy"] and s["recorded"] is False and rec() == before and copy("loud") is None, f"sync set changed: {s}")
 
 
+SPEC_DIRS = {"all": "shared", "pm": "pm", "workers": "worker"}  # selftest expectation of BINDS_DIR, written out
+
+
+def spec_core(root=RULES_DIR):
+    """selftest expectation: [(installed name, path)] of the core files, globbed per audience dir and sorted by name (not rule_files, the code under test)."""
+    return sorted((f"{a}/{os.path.basename(f)[:-3]}", f) for a in ("shared", "pm", "worker") for f in glob.glob(os.path.join(root, a, "*.md")))
+
+
+def fresh_installed(root=RULES_DIR):
+    """selftest expectation: installed names of a fresh install = core names, then the fresh-default modules under their binds' dir (manifest order)."""
+    with open(os.path.join(root, "modules.json"), encoding="utf-8") as f:
+        m = json.load(f)
+    return [n for n, _ in spec_core(root)] + [f"{SPEC_DIRS[m[n]['binds']]}/{n}" for n in fresh_default(root)]
+
+
+def tree_md(d):
+    """-> sorted relative names ("shared/git.md") of every .md under d."""
+    return sorted(os.path.relpath(f, d).replace(os.sep, "/") for f in glob.glob(os.path.join(d, "**", "*.md"), recursive=True))
+
+
 def fresh_default(root=RULES_DIR):
     """selftest expectation: the fresh-install module set = non-group modules + each group's default member, read from modules.json (not counted_in, the code under test)."""
     with open(os.path.join(root, "modules.json"), encoding="utf-8") as f:
@@ -2819,8 +2880,8 @@ def append(path, text):
 
 
 def spec_sha(mod_root, mods):
-    """The rules_sha contract written out on its own (selftest expectation, not a call of rules_sha): core rules/*.md by name, modules.json, then each chosen module's file by name."""
-    blobs = [(os.path.basename(f).encode(), read_bytes(f)) for f in sorted(glob.glob(os.path.join(RULES_DIR, "*.md")))]
+    """The rules_sha contract written out on its own (selftest expectation, not a call of rules_sha): core rules/<audience>/*.md by "<audience>/<stem>.md", modules.json, then each chosen module's file by name."""
+    blobs = [(f"{n}.md".encode(), read_bytes(f)) for n, f in spec_core()]
     blobs.append((b"modules.json", read_bytes(os.path.join(mod_root, "modules.json"))))
     blobs += [(f"modules/{n}.md".encode(), read_bytes(os.path.join(mod_root, "modules", f"{n}.md"))) for n in sorted(mods)]
     return hashlib.sha256(b"".join(n + b"\0" + d + b"\0" for n, d in blobs)).hexdigest()
@@ -2921,9 +2982,10 @@ def selftest():
         cfg = os.path.join(home, ".claude")
         return {t: os.stat(os.path.join(cfg, t)).st_mtime_ns for t in TARGETS if os.path.exists(os.path.join(cfg, t))}
 
-    git_rule = read_text(os.path.join(RULES_DIR, "git.md"))
-    allr = core_names() + fresh_default()  # fresh homes: no set recorded -> the fresh-install set
+    git_rule = read_text(os.path.join(RULES_DIR, "shared", "git.md"))
+    allr = fresh_installed()  # fresh homes: no set recorded -> the fresh-install set
     all_md = sorted(f"{n}.md" for n in allr)
+    shared_md = sorted(f"{n[len('shared/'):]}.md" for n in allr if n.startswith("shared/"))
     fixtures = {
         "none": {},
         # CRLF + BOM + own text: restore must give these bytes back, the block must keep the file's line ends
@@ -2954,20 +3016,20 @@ def selftest():
             if label == "none":
                 ok(set(st.values()) == {"new"}, f"none: statuses {set(st.values())}")
             if label == "same":
-                ok(st[("git", "Git")] == "same", f"same: git status {st[('git', 'Git')]}")
-                ok(st[("roles", "Roles")] == "new", f"same: roles status {st[('roles', 'Roles')]}")
+                ok(st[("shared/git", "Git")] == "same", f"same: git status {st[('shared/git', 'Git')]}")
+                ok(st[("shared/roles", "Roles")] == "new", f"same: roles status {st[('shared/roles', 'Roles')]}")
             if label == "contradicts":
-                row = next(r for r in cmp if (r["rule"], r["section"]) == ("commits", "Commits"))
+                row = next(r for r in cmp if (r["rule"], r["section"]) == ("shared/commits", "Commits"))
                 ok(row["status"] == "differs" and row.get("module") is True and "Co-authored-by trailer naming" in row["user_text"] and "Never add" in row["rule_text"], f"contradicts: {row}")
             a1 = run(home, "apply", "--choice", "import")
             ok(a1["rules"] == allr and len(a1["rules_sha"]) == 64 and a1["linked"] == [rules_link(cfg)], f"{label}: apply {a1}")
             link = rules_link(cfg)
-            ok(is_link(link) and link_target(link) == _key(os.path.join(home, "." + NAME, "rules")), f"{label}: link {link_target(link)!r}")
+            ok(is_link(link) and link_target(link) == _key(os.path.join(home, "." + NAME, "rules", "shared")), f"{label}: link {link_target(link)!r}")
             if NT:  # junction, not a symlink: no admin right needed
                 ok(not os.path.islink(link) and bool(os.lstat(link).st_file_attributes & REPARSE), f"{label}: not a junction")
-            ok(sorted(os.listdir(link)) == all_md, f"{label}: rule files through the link {os.listdir(link)}")
+            ok(sorted(os.listdir(link)) == shared_md, f"{label}: rule files through the link {os.listdir(link)}")
             ok(snapshot(home)["CLAUDE.md"] == orig["CLAUDE.md"], f"{label}: apply wrote CLAUDE.md")
-            ok({r["status"] for r in run(home, "compare") if not r.get("module") or r["rule"] in fresh_default()} == {"imported"}, f"{label}: compare after import does not read the link")  # an unchosen group member's row stays new
+            ok({r["status"] for r in run(home, "compare") if not r.get("module") or r["rule"].split("/")[-1] in fresh_default()} == {"imported"}, f"{label}: compare after import does not read the link")  # an unchosen group member's row stays new
             s1 = run(home, "settings")
             after1, m1 = snapshot(home), mtimes(home)
             if label == "same":
@@ -2989,14 +3051,14 @@ def selftest():
             no_rec = lambda t: {k: v for k, v in t.items() if k != f".{NAME}/setup.json"}
             ok(no_rec(tree_snapshot(home)) == no_rec(tree2) and sk["choice"] == "skip" and sk["modules"] == fresh_default(), f"{label}: skip changed the link or CLAUDE.md")
             run(home, "apply", "--choice", "merge", rc=2)
-            ok(sorted(os.listdir(os.path.join(home, "." + NAME, "rules"))) == all_md, f"{label}: rules copy")
+            ok(tree_md(os.path.join(home, "." + NAME, "rules")) == all_md, f"{label}: rules copy")
             # restore: byte-identical, absent files removed
             res = run(home, "restore", bdir)
             ok(snapshot(home) == orig, f"{label}: restore not byte-identical: {res}")
             run(home, "apply", "--choice", "import")
             rm0 = run(home, "remove")
             ok(rm0["rules_link"] == {"removed": [link], "kept": []} and not os.path.lexists(link) and snapshot(home)["CLAUDE.md"] == orig["CLAUDE.md"], f"{label}: remove {rm0['rules_link']}")
-            ok(sorted(os.listdir(os.path.join(home, "." + NAME, "rules"))) == all_md, f"{label}: remove went through the link into the rules copy")
+            ok(tree_md(os.path.join(home, "." + NAME, "rules")) == all_md, f"{label}: remove went through the link into the rules copy")
             # remove also reverts the settings step: every recorded change whose value is still setup's; a file setup created goes again
             run(home, "settings")
             if label == "none":
@@ -3035,7 +3097,7 @@ def selftest():
         os.makedirs(os.path.join(h, ".gemini"))
         run(h, "apply", "--platform", "antigravity", "--choice", "import")
         body = read_text(os.path.join(h, ".gemini", "config", "rules", "agent-pm-kit-git.md"))
-        want = os.path.join(h, "." + NAME, "rules", "git.md").replace("\\", "/")
+        want = os.path.join(h, "." + NAME, "rules", "shared", "git.md").replace("\\", "/")
         m = AGY_INCLUDE.search(body)
         ok(m is not None and m.group(2) == want and os.path.isfile(m.group(2)), f"agy spaced path: {body!r}")
         h2 = os.path.join(tmp, "Jo Doe (work)")

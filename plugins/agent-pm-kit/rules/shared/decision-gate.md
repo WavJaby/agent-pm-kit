@@ -17,10 +17,6 @@
 ## Communication
 
 - Did a measurement change the agreed plan? Say so explicitly. Silence means unchanged.
-- Read before answering. A question about a design, a plan or an earlier decision ("didn't we decide...?") is answered from the plan and decision records, read in this turn and cited; never from memory of the session.
-- Before asking the manager: tools (never ask for a fact they can establish) -> documents -> the project's decision principles -> measurable criteria (size, resource use, performance, maintenance cost). Still open with no safe default: do everything that does not depend on the answer, then ask the smallest concrete question that splits the viable directions, naming the criterion that would tip it; take the answer as a constraint and go on until one defensible direction remains. Manager away: precedent (skill `agent-pm-kit:delegation-orchestrator` §8).
-- Before relaying a plan's slice as done or not done, check it by concept against `git log` (deleted and renamed paths too: `git log --all -S<name>`, `--diff-filter=DR`) and the project's `memory/`, never by grepping the plan's proposed file names: absence of a planned name proves nothing.
-- A decision, a "done" claim or a number reported to the manager rests on what was read or run this session (a document, code, a command's output, a fetched source) or on the manager's word; one resting on memory or reasoning says so. Re-check memory for fast-moving facts (versions, prices, APIs) and earlier-session facts after the thing may have changed.
 - Before proposing, grep the plan and the project `CLAUDE.md` for each item; an item that changes the plan names the decision it overrides and is listed apart, so the manager decides it explicitly: a mixed proposal can silently override earlier decisions.
 - Correct a wrong framing as soon as it is known -- including one stated earlier in the session, or a number already reported.
 - Time estimates at agent pace, never human-developer pace: expected iterations x one build/test cycle + fetch/clone time + manager-decision waits. The range comes from iteration uncertainty, not code volume. Calibrate against the repo's commit times (`git log --date`).
@@ -30,14 +26,13 @@
 - Look continuously for architectural simplifications, stronger requirements, better long-term designs and violations of these principles, beyond the file and this turn's goal. Meaningful findings are high priority.
 - Raising an out-of-scope finding is never itself out of scope. Neither fix it silently mid-task nor ignore it: finish the goal, then report it in the end-of-turn summary -- what, where (file/symbol), why it matters -- for the manager to decide.
 - Active goal: keep momentum; adopt a clearly superior in-scope design directly when no new authority is needed. No active goal: pause and discuss the finding, benefits, costs, direction.
-- A finding that would substantially expand or disrupt the goal: finish, then record it as `docs/.agent/report/R<n>.md` (project-docs).
-- No reports for minor cleanup or obvious changes. Discuss materially broader implementation before starting it.
+- Discuss materially broader implementation before starting it.
 
 # Knowledge layout
 
 - The `agent-pm-kit:project-docs` skill owns the `docs/` layout, what a project `CLAUDE.md` holds, and the rules for tools and reusable scripts: read it before creating, moving, splitting or renumbering anything under `docs/`, editing a project `CLAUDE.md`, or writing, replacing or deleting a tool.
 - Local by default: `docs/.agent/` is private, `docs/` outside it public (project-docs). The project `CLAUDE.md` and agent-only tools (`scripts/.agent/`) are agent working state, gitignored unless the project says otherwise. Commit agent state only when the manager says to. Anything tracked (code, tests, CI, public tools, public docs) must not depend on a local file: a clone may not have it.
-- Where a fact lives: personal store vs project `docs/`: rule personal-memory; a rule: a rule file or `CLAUDE.md`, changed only after explaining why it is durable and getting the manager's yes. Same fact in two homes -> keep the more specific one, point from the other.
+- Same fact in two homes -> keep the more specific one, point from the other.
 - Instruction files (rules, skills, references, briefs, prompts) describe the current design only. No transition text ("if it still holds the old X, update it"): existing content is handled by a migration or reported to the user, never by an instruction line.
 - Reference direction is docs -> code, never code -> docs: docs may stay uncommitted, so a comment pointing at them dangles in a clone. A comment stands alone and carries the conclusion or derivation; experiment data, history and full evidence live in docs, which cite the code site by file and function/class name (the durable key a grep over the docs finds), plus line number where useful (it may rot).
 - A fact attached to *one symbol* -- a measurement, a trap, an approach tried and reverted -> the hidden-notes tree (skill `agent-pm-kit:project-docs`, reference `hidden-notes.md`).

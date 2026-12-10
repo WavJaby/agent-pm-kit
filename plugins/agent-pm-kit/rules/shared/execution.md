@@ -8,7 +8,7 @@
 ## Processes
 
 - Never `pkill -f` or `pgrep -f` a string your own command line contains: it matches the calling shell (kills the caller, or a wait loop never ends). Kill by process name; wait on a completion marker.
-- No `sleep` loops or heartbeats. Background job: worker -> wait with its wait helper in the same turn, never end the turn while it runs; PM -> one waiter on its result, then end the turn (its completion wakes the PM; keep-alive wakes: skill `agent-pm-kit:delegation-orchestrator` §6).
+- No `sleep` loops or heartbeats.
 
 ## Scratch files
 
@@ -17,7 +17,3 @@
 - Kept out of git by `/.tmp/` in `$(git rev-parse --git-common-dir)/info/exclude` (local, shared by all worktrees), added on first use when missing; never a tracked `.gitignore` line: tracked files must not depend on agent state.
 - Deleted when its task lands or is abandoned, in the same turn as its worktree removal (`git worktree remove` deletes an ignored `.tmp/` with the worktree; one in the main checkout is removed by hand).
 - OS temp dirs only through code that deletes its own (`tempfile.TemporaryDirectory`, `mkdtemp` + cleanup).
-
-## Permissions
-
-- A tool call declined ("The user doesn't want to take this action right now") right when the manager sent a message mid-turn is a steer interrupt, not a refusal: read the message; unless it objects to that action, retry the call, adjusted to it.
