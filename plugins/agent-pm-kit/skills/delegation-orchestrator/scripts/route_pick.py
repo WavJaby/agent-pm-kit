@@ -403,7 +403,10 @@ def try_for(table, picked):
     for row in table["rows"]:
         if row["cell"] == chosen["cell"] or row["off"] or not row["try_path"] or row["model_own_results"] >= 5:
             continue
-        if not row["effort_measured"] and row["effort"] != PLATFORM_EFFORTS[0]:
+        if row["own_results"] and row["P"] < table["bar"]:
+            continue
+        # no price or no measured effort -> only the lowest effort: a higher one spends more on an unknown
+        if (row["usd"] is None or not row["effort_measured"]) and row["effort"] != PLATFORM_EFFORTS[0]:
             continue
         for source in sorted(set(row["source_scores"]) & set(chosen["source_scores"])):
             score, picked_score = row["source_scores"][source], chosen["source_scores"][source]
@@ -421,7 +424,7 @@ def try_for(table, picked):
             trust_text = "not trusted: ask the manager" if row["state"] == "not trusted" else row["state"] if row["state"] != "open" else ""
             suffix = f" ({trust_text})" if trust_text else ""
             line = (f"TRY {cell_str(row['cell'])} instead of {cell_str(chosen['cell'])}: {_source_label(source)} "
-                    f"{score:.4g} vs {picked_score:.4g}, {cost_text}, own {row['own_results']}/{chosen['own_results']}{suffix}")
+                    f"{score:.4g} vs {picked_score:.4g}, {cost_text}, own results {row['own_results']} vs {chosen['own_results']}{suffix}")
             options.append((saving, score, line, row, source))
     if not options:
         return None

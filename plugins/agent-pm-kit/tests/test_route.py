@@ -217,9 +217,9 @@ class TestTry(unittest.TestCase):
                   "benchmark_usd": 0.5, "usd": 1.0, "own_results": 1}
         row = {"cell": self.X, "off": False, "try_path": True, "own_results": 0, "model_own_results": 0, "effort": "low", "effort_measured": True,
                "source_scores": {"terminal-eval": 50.0}, "costs": {"codex": {"pct7d": 0.4}}, "benchmark_usd": 0.2,
-               "usd": 0.4, "state": "not trusted"}
+               "usd": 0.4, "P": 0.9, "state": "not trusted"}
         row.update(changes)
-        return {"by_cell": {self.C: chosen}, "rows": [row]}, {"cell": self.C, "plan": "codex"}
+        return {"bar": 0.82, "by_cell": {self.C: chosen}, "rows": [row]}, {"cell": self.C, "plan": "codex"}
 
     def test_costed_candidate_qualifies_at_equal_score_and_80_percent(self):
         table, picked = self.fixture()
@@ -256,7 +256,8 @@ class TestTry(unittest.TestCase):
     def test_each_offer_gate_rejects_independently(self):
         for changes in ({"off": True}, {"try_path": False}, {"model_own_results": 5}, {"effort_measured": False, "effort": "high"},
                         {"source_scores": {"other-board": 60.0}}, {"costs": {"codex": {"pct7d": 0.41}}},
-                        {"source_scores": {"terminal-eval": 49.0}}):
+                        {"source_scores": {"terminal-eval": 49.0}}, {"own_results": 2, "model_own_results": 2, "P": 0.5},
+                        {"usd": None, "effort": "high", "source_scores": {"terminal-eval": 60.0}}):
             with self.subTest(changes=changes):
                 table, picked = self.fixture(**changes)
                 self.assertIsNone(rp.try_for(table, picked))
