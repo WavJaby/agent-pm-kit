@@ -2,6 +2,11 @@
 
 Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a Changelog. `Action needed` lists what a user must do after updating; the session-start notice relays those items to the PM.
 
+## [Unreleased]
+
+### Changed
+- Worker intake reads a `read:` span first (`rules/worker.md`), the intake line runs for every `Nodes:` id (dropped the docs/ and code exemption), and `dispatch-log` warns the PM on a stale `doc#Section` or `path#Symbol` context id, naming did-you-mean candidates (`docs_state.py context`).
+
 ## [0.1.23] - 2026-12-10
 
 ### Action needed

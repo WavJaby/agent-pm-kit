@@ -97,7 +97,7 @@ test("session-note dispatch-only (state store on, layout: off): a Worker gets no
     return JSON.parse(r.out).hookSpecificOutput.additionalContext;
   };
   const intakeOf = (text) => text.split("\n").filter((l) => l.startsWith("Intake command"));
-  const dispatchIntake = `Intake command: uv run --quiet "${tool}" around <id>, once per req:<n> id on your brief's Nodes: line; code and docs/ ids are read directly (dispatch-only).`;
+  const dispatchIntake = `Intake command: uv run --quiet "${tool}" around <id>, once per id on your brief's Nodes: line (dispatch-only: req:<n>, code path and docs/ ids).`;
   const fullIntake = `Intake command: uv run --quiet "${tool}" around <id>, once per id on your brief's Nodes: line.`;
   const w = ctx(dispatch, { agent_id: "a1" });
   assert.match(w, /Do not load project-docs/);
@@ -303,7 +303,7 @@ test("session-note --worker-note: the non-Claude paste carries the lines a Claud
   assert.ok(f.out.includes(`Intake command: uv run --quiet "${tool}" around <id>, once per id on your brief's Nodes: line.`), f.out);
   assert.ok(f.out.includes(path.join(PLUGIN, "skills", "project-docs", "SKILL.md")), f.out);
   assert.ok(d.out.includes("Dispatch-only project (layout off)") && d.out.includes("write no @@ hidden notes"), d.out);
-  assert.ok(d.out.includes(`Intake command: uv run --quiet "${tool}" around <id>, once per req:<n> id`), d.out);
+  assert.ok(d.out.includes(`Intake command: uv run --quiet "${tool}" around <id>, once per id on your brief's Nodes: line (dispatch-only`), d.out);
   // the Claude worker's note (SubagentStart) carries the same docs, project and intake lines: one source
   const sub = JSON.parse(run(hook("session-note.mjs"), [], { input: { session_id: SID, transcript_path: path.join(home, "t.jsonl"), cwd: full, agent_id: "a1", agent_type: "agent-pm-kit:implementer", hook_event_name: "SubagentStart" } }).out).hookSpecificOutput.additionalContext;
   for (const line of f.out.split("\n").filter((l) => !l.startsWith("Context cap"))) assert.ok(sub.includes(line), line);
@@ -342,7 +342,7 @@ test("session-note --worker-note --platform: the rule text is pasted unless the 
   const d = paste("codex", dispatch);
   assert.equal(d.rc, 0, d.err);
   for (const t of texts) assert.equal(d.out.includes(t), false, "dispatch-only, codex imported");
-  assert.ok(d.out.includes("Dispatch-only project (layout off)") && d.out.includes(`Intake command: uv run --quiet "${tool}" around <id>, once per req:<n> id`), d.out);
+  assert.ok(d.out.includes("Dispatch-only project (layout off)") && d.out.includes(`Intake command: uv run --quiet "${tool}" around <id>, once per id on your brief's Nodes: line (dispatch-only`), d.out);
   for (const args of [["--worker-note", full], ["--worker-note", "--platform", "claude", full]]) {
     const r = run(hook("session-note.mjs"), args);
     assert.equal(r.rc, 2, args.join(" "));

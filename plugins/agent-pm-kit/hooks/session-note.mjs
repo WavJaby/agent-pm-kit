@@ -123,11 +123,11 @@ export function isDispatchOnly(cwd) {
   }
 }
 
-/** Worker intake command for this install: uv runs it (plain python lacks the tree-sitter grammars). Forward slashes: one string for PowerShell and Git Bash. Dispatch-only: req: ids only; code and user docs ids are read directly. */
+/** Worker intake command for this install: uv runs it (plain python lacks the tree-sitter grammars). Forward slashes: one string for PowerShell and Git Bash. Dispatch-only: the ids are req:<n>, code path and docs/ ids, all run through intake. */
 function intakeLine(root, dispatch = false) {
   const tool = path.join(root, "skills", "project-docs", "tools", "docs_graph.py").split(path.sep).join("/");
   return dispatch
-    ? `Intake command: uv run --quiet "${tool}" around <id>, once per req:<n> id on your brief's Nodes: line; code and docs/ ids are read directly (dispatch-only).`
+    ? `Intake command: uv run --quiet "${tool}" around <id>, once per id on your brief's Nodes: line (dispatch-only: req:<n>, code path and docs/ ids).`
     : `Intake command: uv run --quiet "${tool}" around <id>, once per id on your brief's Nodes: line.`;
 }
 

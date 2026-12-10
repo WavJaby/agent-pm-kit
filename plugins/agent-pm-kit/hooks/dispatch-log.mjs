@@ -304,6 +304,22 @@ export async function briefWarnings(root, text) {
   return out.join("\n");
 }
 
+const STATE = fileURLToPath(new URL("../skills/project-docs/tools/docs_state.py", import.meta.url));
+const CONTEXT_TIMEOUT_MS = 7_000; // run beside the intake check and the migration reminder: the same PostToolUse budget
+
+/** PM warnings for the context ids of a brief's Nodes line (after the first: `doc#Section`, `path#Symbol`; `req:<n>` and plain paths are not judged here). `docs_state.py context`
+ *  judges each by its kind (`_context_problem`, did-you-mean candidates named); one warning line per stale id. Never blocks the dispatch: a failed or timed-out run is one warning. */
+export async function contextWarnings(root, nodes) {
+  const ids = nodes.slice(1).filter((n) => n.includes("#"));
+  if (!ids.length || !root) return "";
+  const r = await runToolBounded(STATE, ["context", ...ids], { cwd: root, timeoutMs: CONTEXT_TIMEOUT_MS });
+  if (r.timedOut || r.status !== 0) {
+    const why = r.timedOut ? `timed out after ${CONTEXT_TIMEOUT_MS} ms` : `${(r.stdout ?? "").trim()} ${(r.stderr ?? "").trim()}`.trim() || `rc ${r.status}`;
+    return `Nodes context ids could not be checked: ${why}.`;
+  }
+  return (r.stdout ?? "").split("\n").map((l) => l.trim()).filter(Boolean).map((l) => `Nodes context id does not resolve, fix the brief before the worker reads it: ${l}`).join("\n");
+}
+
 /** `docs_drift.py --legacy` stdout -> {node: reason}, one `<node> <reason>` line per legacy node. Python writes CRLF on Windows: lines are trimmed and blank ones
  *  dropped, so no legacy node is {}, never a "" key. */
 export function legacyLines(text) {
@@ -394,8 +410,8 @@ async function ledgerWrite(mode, p, notes) {
     if (task) notes.push(routingSink(() => routingConsult(task, p.cwd ?? process.cwd(), consultBy(rows[0].answers))));
   } else if (mode === "post-tool" && !cancel && !answer) {
     const text = String(p.tool_name === "Agent" ? p.tool_input?.prompt ?? "" : p.tool_input?.task ?? "");
-    const [migration, warning] = await Promise.all([migrationReminder(root, rows), briefWarnings(root, text)]);
-    notes.push(migration, warning);
+    const [migration, warning, context] = await Promise.all([migrationReminder(root, rows), briefWarnings(root, text), contextWarnings(root, parseBrief(text).nodes)]);
+    notes.push(migration, warning, context);
   }
 }
 

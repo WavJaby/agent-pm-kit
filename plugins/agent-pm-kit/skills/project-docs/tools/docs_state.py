@@ -88,6 +88,7 @@ Default: mutating
 from __future__ import annotations
 
 import argparse
+import difflib
 import json
 import os
 import re
@@ -161,6 +162,17 @@ def state_anomalies(g: Graph, gs: dict) -> list[str]:
     return out
 
 
+def _section_near(g: Graph, name: str) -> str:
+    """`doc#Section` whose doc is a graph node but whose section is not: did-you-mean the doc's section ids that are close, '' when none."""
+    head, _, frag = name.partition("#")
+    doc = lookup(g, head)
+    if doc is None:
+        return ""
+    ids = [n.partition("#")[2] for n in g.nodes if n.startswith(doc + "#") and g.nodes[n]["type"] == "section"]
+    close = difflib.get_close_matches(frag, ids, n=3)
+    return f"; did you mean {', '.join(f'{head}#{c}' for c in close)}" if close else ""  # as typed: the brief's own doc name resolves (lookup)
+
+
 def _context_problem(g: Graph, name: str, code: Path, symbols: Symbols) -> str | None:
     """A dispatch context id judged by its kind -> why it names nothing, or None. `doc.md#id` / `req:<n>` -> id'd section or request of the graph;
     other path-shaped (`/` or `.` in it) -> a doc node, or a file of the code root / project (`path#Symbol`: the symbol resolved where a `_lang` backend exists);
@@ -168,7 +180,9 @@ def _context_problem(g: Graph, name: str, code: Path, symbols: Symbols) -> str |
     head, _, symbol = name.partition("#")
     if REQ_ID.fullmatch(name) or (symbol and head.endswith(".md")):
         node = lookup(g, name)
-        return None if node is not None and g.nodes[node]["type"] in ("section", "request") else "names no id'd section or request"
+        if node is not None and g.nodes[node]["type"] in ("section", "request"):
+            return None
+        return "names no id'd section or request" + (_section_near(g, name) if symbol else "")
     if "/" not in head and "." not in head:
         return None
     if not symbol and lookup(g, head) is not None:
@@ -1096,6 +1110,8 @@ def main() -> int:
     ini = sub.add_parser("init", help="MUTATES: start project state here (docs/.agent + its repo, info/exclude line, opt-in marker and its optin ledger row); only after the manager's yes")
     ini.add_argument("--gate", action="store_true", help="also install the pre-commit gate (git_hooks.py --init); only on the manager's yes to it; refused with --layout off")
     ini.add_argument("--layout", choices=["off"], help="off = dispatch-only: request ledger, item state, Stop gate; no docs corpus, drift or hidden notes")
+    ctx = sub.add_parser("context", help="read-only: judge context ids (`doc#Section`, `req:<n>`, `path#Symbol`) by kind, one `<id>: <why>` line per problem (did-you-mean candidates); no line = all resolve; the dispatch hook runs it on a brief's Nodes ids after the first")
+    ctx.add_argument("ids", nargs="+", metavar="ID")
     sh = sub.add_parser("show", help="read-only: the project state derived from graph, git and ledger (module description)")
     sh.add_argument("--filter", action="append", choices=GROUPS, default=[], metavar="GROUP", help=f"only this group, uncapped; repeatable; one of {', '.join(GROUPS)}")
     sh.add_argument("--plan", metavar="DOC", help="only the items of this doc")
@@ -1133,6 +1149,11 @@ def main() -> int:
             return 0
         if args.command == "init":
             print("\n".join(init(args.gate, args.layout == "off")))
+            return 0
+        if args.command == "context":
+            g, code = build(states=False), code_root(ROOT, None)
+            symbols = Symbols(code)
+            print("\n".join(f"{name}: {why}" for name in args.ids if (why := _context_problem(g, name, code, symbols))))
             return 0
         try:
             payload = json.load(sys.stdin)

@@ -37,8 +37,9 @@ function project(h, { corpus = true } = {}) {
   const file = path.join(proj, "docs", ".agent", ".ledger.jsonl");
   return { proj, file, ledger: () => (fs.existsSync(file) ? rows(file) : []), errors: () => (fs.existsSync(path.join(h.state, "hook-errors.log")) ? rows(path.join(h.state, "hook-errors.log")) : []) };
 }
+// The one fake of both tools the hook runs through uv (node stands in): docs_graph `around <id>`; docs_state `context <ids>`, where an id with `stale` in it names no id'd section (did-you-mean S1).
 function fakeGraphRunner(h, p) {
-  fs.writeFileSync(path.join(p.proj, "run"), `const node = process.argv.at(-1);\nif (node.includes("missing")) { console.error("no node " + node); process.exit(1); }\nconsole.log("node " + node + " section L1-2");\n`);
+  fs.writeFileSync(path.join(p.proj, "run"), `const args = process.argv.slice(2);\nif (args.includes("context")) {\n  for (const id of args.slice(args.indexOf("context") + 1)) if (id.includes("stale")) console.log(id + ": names no id'd section or request; did you mean plan/x.md#S1");\n  process.exit(0);\n}\nconst node = process.argv.at(-1);\nif (node.includes("missing")) { console.error("no node " + node); process.exit(1); }\nconsole.log("node " + node + " section L1-2");\n`);
   h.write(".agent-pm-kit/tools.json", { uv: process.execPath });
 }
 const postTool = (h, p, input) => h.run(hook("dispatch-log.mjs"), ["post-tool"], { input: { ...input, cwd: p.proj } });
@@ -96,6 +97,29 @@ test("dispatch-log post-tool warns when the first Nodes item is not an id'd sect
   assert.deepEqual(p.ledger()[0].nodes, ["plan/missing.md#S9"]);
   assert.match(JSON.parse(r.out).hookSpecificOutput.additionalContext, /does not resolve to an id'd section or request/);
   assert.equal(p.errors().length, 0);
+}));
+
+test("dispatch-log post-tool warns on a stale doc#Section context id with the did-you-mean candidate, never blocks, and records the dispatch", () => withHome((h) => {
+  const p = project(h);
+  fakeGraphRunner(h, p);
+  const base = payload("payload-post-tool-agent-background-1.json");
+  const brief = "Role: implementer\nTask: ctx-stale\nNodes: plan/x.md#S1 plan/x.md#stale-section\n\nbody";
+  const r = postTool(h, p, { ...base, tool_input: { ...base.tool_input, prompt: brief } });
+  assert.equal(r.rc, 0, r.err);
+  assert.equal(p.ledger()[0].nodes.length, 2);
+  assert.match(JSON.parse(r.out).hookSpecificOutput.additionalContext, /Nodes context id does not resolve.*plan\/x\.md#stale-section: names no id'd section or request; did you mean plan\/x\.md#S1/);
+  assert.equal(p.errors().length, 0);
+}));
+
+test("dispatch-log post-tool: valid path#Symbol and doc#Section context ids -> no context warning", () => withHome((h) => {
+  const p = project(h);
+  fakeGraphRunner(h, p);
+  const base = payload("payload-post-tool-agent-background-1.json");
+  const brief = "Role: implementer\nTask: ctx-ok\nNodes: plan/x.md#S1 plan/x.md#S2 plan/x.md#V8b\n\nbody";
+  const r = postTool(h, p, { ...base, tool_input: { ...base.tool_input, prompt: brief } });
+  assert.equal(r.rc, 0, r.err);
+  assert.equal(r.out, "");
+  assert.equal(p.ledger().length, 1);
 }));
 
 test("dispatch-log post-tool warns when Nodes is empty and still records the dispatch", () => withHome((h) => {
