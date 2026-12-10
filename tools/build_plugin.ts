@@ -19,6 +19,8 @@ const CLI_ENTRIES = ["lib/launch.mjs", "lib/account.mjs", "lib/detach.mjs"];
 // Path-loaded: lib/launch.mjs starts lib/run-tool.mjs of the current plugin root by a computed path, so the file must exist as a standalone bundle.
 // A library (7 modules import it), so it is built alone with no splitting and never imported through the graph.
 const PATH_LOADED = ["lib/run-tool.mjs"];
+// Standalone entries: copied alone to <state>/launch.mjs (bootstrap), so a chunk import would not resolve there; built with no splitting.
+const STANDALONE = ["lib/launch.mjs"];
 // B1.10 ratchet: non-entry modules still reading import.meta.url. Their code sits in a chunk, so the URL is the chunk's.
 // Removed by the A2.2 port (pluginRoot(entry URL) passed down); the check fails on a new name and on a stale one.
 const IMPORT_META_BASELINE = new Set<string>([
@@ -148,6 +150,7 @@ async function main(): Promise<number> {
   const entryAbs = new Set(entries.map((e) => path.normalize(path.join(PLUGIN, e))));
   const entryKeys = new Set([...entryAbs].map(rel));
   const pathAbs = new Set(PATH_LOADED.map((e) => path.normalize(path.join(PLUGIN, e))));
+  const standaloneAbs = new Set(STANDALONE.map((e) => path.normalize(path.join(PLUGIN, e))));
   const guardFor = new Set([...entryAbs, ...pathAbs]);
 
   fs.rmSync(out, { recursive: true, force: true });
@@ -170,7 +173,7 @@ async function main(): Promise<number> {
   };
   const res = await build({
     ...common,
-    entryPoints: [...entryAbs],
+    entryPoints: [...entryAbs].filter((e) => !standaloneAbs.has(e)),
     bundle: true,
     splitting: true,
     chunkNames: "chunks/[name]-[hash]",
@@ -178,8 +181,8 @@ async function main(): Promise<number> {
   });
   const guardOut = res.outputFiles.find((f) => f.path.endsWith(".mjs") && regionOf(f.text) === rel(GUARD))?.path;
   emit(res.outputFiles, guardOut);
-  // Path-loaded files: one standalone bundle each (no splitting); the guard is inlined, so no cross-file order to fix.
-  const pathRes = await build({ ...common, entryPoints: [...pathAbs], bundle: true, splitting: false });
+  // Path-loaded and standalone files: one bundle each (no splitting); the guard is inlined, so no cross-file order to fix.
+  const pathRes = await build({ ...common, entryPoints: [...pathAbs, ...standaloneAbs], bundle: true, splitting: false });
   emit(pathRes.outputFiles, undefined);
 
   const meta = res.metafile;
@@ -201,7 +204,9 @@ async function main(): Promise<number> {
   verdict("B1.3 .mjs path literals name entries or path-loaded files", pref.length === 0, listed(pref));
 
   // B1.10: import.meta.url only in entry files (ratchet, see IMPORT_META_BASELINE).
-  const metaUsers = Object.keys(meta.inputs).filter((k) => !entryKeys.has(k) && fs.readFileSync(path.join(ROOT, k), "utf8").includes("import.meta.url"));
+  // Code only: a whole-line or block comment naming import.meta.url is not a use.
+  const codeOnly = (text: string): string => text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+  const metaUsers = Object.keys(meta.inputs).filter((k) => !entryKeys.has(k) && codeOnly(fs.readFileSync(path.join(ROOT, k), "utf8")).includes("import.meta.url"));
   const newUsers = metaUsers.filter((k) => !IMPORT_META_BASELINE.has(k));
   const staleBase = [...IMPORT_META_BASELINE].filter((k) => !metaUsers.includes(k));
   verdict(`B1.10 import.meta.url only in entries (baseline ${IMPORT_META_BASELINE.size})`, newUsers.length === 0 && staleBase.length === 0, [...newUsers.map((k) => `new ${k}`), ...staleBase.map((k) => `stale ${k}`)].join(", "));

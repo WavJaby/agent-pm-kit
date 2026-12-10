@@ -6,14 +6,16 @@
 // The launcher is also the one place that sees the exit code, so every platform goes through it: non-zero or no start -> one hook-errors.log row with the last output line.
 import { spawn } from "node:child_process";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { hookError } from "./hook-errors.mjs";
+import { pluginRoot } from "./plugin-root.ts";
 
 const TAIL = 2000; // chars of output kept for the last line; hookError cuts its message anyway
 
 /** Starts argv in the background, survives the caller; returns at once. */
 export function startDetached(cmd, args) {
-  const entry = fileURLToPath(new URL("./detach.mjs", import.meta.url)); // the launcher is the entry, not this module
+  // The launcher is the entry, not this module. A relative URL here broke in a bundle: this code sits in a chunk, so ./detach.mjs named chunks/detach.mjs.
+  // The walk from a chunk's URL still reaches the plugin root (chunks/ lies under it); A2.2 passes the entry URL down instead.
+  const entry = path.join(pluginRoot(import.meta.url), "lib", "detach.mjs");
   const child = spawn(process.execPath, [entry, cmd, ...args], { detached: true, stdio: "ignore", windowsHide: true });
   child.on("error", (e) => hookError("detach", e));
   child.unref();
