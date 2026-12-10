@@ -10,7 +10,7 @@ permissions:
 env:
   SCRIPTS: plugins/agent-pm-kit/skills/delegation-orchestrator/scripts
 jobs:
-  test:  # 4 cells: every step here runs on every cell; the once-only steps are in test-linux
+  test:  # 4 cells: every step here runs on every cell; the once-only steps are in test-linux, version and validate
     strategy:
       fail-fast: false
       matrix:
@@ -25,8 +25,6 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0  # tags: version_check compares the plugin with the nearest one
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -55,11 +53,6 @@ jobs:
       - run: python plugins/agent-pm-kit/tests/test_migrate.py  # migration runner on fixture registries; temp HOME and projects only
       - run: python plugins/agent-pm-kit/tests/test_lease.py  # shared-resource lease: take, renew, expiry, release; temp dir only
       - run: node --test "plugins/agent-pm-kit/tests/*.mjs"
-      - run: python tools/version_check.py --selftest
-      - run: python tools/version_check.py
-      - run: npm install -g @anthropic-ai/claude-code  # setup for the two validate steps below
-      - run: claude plugin validate . --strict
-      - run: claude plugin validate plugins/agent-pm-kit --strict
   test-linux:  # once, not per cell: the browser checks (quota_report_check starts a headless browser 50 times per run) and the Linux-only tests
     runs-on: ubuntu-latest
     defaults:
@@ -85,3 +78,24 @@ jobs:
       - run: python tools/bench_refresh.py check  # routing priors: schema, licence, D3 exclusion, price coverage, staleness warning
       - run: python tools/lint_public.py --selftest
       - run: python tools/lint_public.py
+  version:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # tags: version_check compares the plugin with the nearest one
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python tools/version_check.py --selftest
+      - run: python tools/version_check.py
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install -g @anthropic-ai/claude-code
+      - run: claude plugin validate . --strict
+      - run: claude plugin validate plugins/agent-pm-kit --strict

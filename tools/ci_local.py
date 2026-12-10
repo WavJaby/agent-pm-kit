@@ -3,7 +3,7 @@
 
 Steps run in parallel (-j, default cpu count); per-step wall times -> <logdir>/times.txt, total in the verdict line.
 
-Single source of steps = `.github/workflows/ci.yml`, no second list: every `run:` of jobs `test` and `test-linux`, workflow + job `env` applied, each through bash from the repo root (Git Bash on Windows, never WSL's bash.exe). `npm install -g` steps are CI installers and are skipped; a `claude ...` step runs only when `claude` is on PATH, else one `skipped: claude steps (no claude)` line. `uses:` steps and `matrix`/`runs-on` are ignored: the local interpreter and OS are the one matrix cell. Every run first runs this file's selftest (parser + runner, temp dirs only); a failure stops the run before any step.
+Single source of steps = `.github/workflows/ci.yml`, no second list: every `run:` of jobs `test`, `test-linux` and `version`, workflow + job `env` applied, each through bash from the repo root (Git Bash on Windows, never WSL's bash.exe). Job `validate` runs only when `claude` is on PATH (its `npm install -g` setup step is skipped, claude is already installed), else one `skipped: validate (no claude)` line. `uses:` steps and `matrix`/`runs-on` are ignored: the local interpreter and OS are the one matrix cell. Every run first runs this file's selftest (parser + runner, temp dirs only); a failure stops the run before any step.
 A step past STEP_TIMEOUT_S is killed with its process tree: its FAIL line ends `(timeout after N s)`. Steps run with PYTHONUNBUFFERED, so a log shows how far a killed step got.
 Each step's combined output goes to `.tmp/<task>/ci/<nn>.log` (numbers = position among all steps, stable under --only; old logs cleared first). stdout: one `FAIL <nn> <cmd head> -> <log>` per failing step, then `ci: <pass>/<total> pass`; exit 1 on any failure.
 The YAML subset ci.yml uses is parsed by hand (stdlib only): a `run:` that is a block scalar, empty, unclosed-quoted or holds `${{ }}` is an error (exit 2), never a silent skip.
@@ -16,14 +16,14 @@ from concurrent.futures import ThreadPoolExecutor
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 WORKFLOW = os.path.join(ROOT, ".github", "workflows", "ci.yml")
-JOBS = ("test", "test-linux")
+JOBS = ("test", "test-linux", "version")
+OPTIONAL_JOB = "validate"
 sys.path.insert(0, os.path.join(ROOT, "plugins", "agent-pm-kit", "skills", "delegation-orchestrator", "scripts"))
 from _paths import TEST_LOAD_FACTOR, kill_tree  # noqa: E402
 
 STEP_ALONE_S = 132  # slowest step with `-j 1` (2026-12-08, Windows 11, 20 cpus): project-docs selftest.py, 131.6 s
 STEP_TIMEOUT_S = STEP_ALONE_S * TEST_LOAD_FACTOR  # ends a hang; no performance gate
-SETUP_PREFIX = "npm install -g"  # CI installer step: skipped, a local claude is used as is
-CLAUDE_PREFIX = "claude "  # needs claude on PATH: skipped with one note when absent
+SETUP_PREFIX = "npm install -g"  # validate's installer step: skipped, claude is already on PATH
 
 
 class CiError(Exception):
@@ -132,15 +132,14 @@ def plan(text, have_claude):
         if name not in jobs:
             raise CiError(f"job `{name}` not found in ci.yml")
     for name, j in jobs.items():
-        if name not in JOBS:
-            raise CiError(f"job `{name}` is not run by ci_local.py")
+        if name == OPTIONAL_JOB and not have_claude:
+            notes.append("skipped: validate (no claude)")
+            continue
+        if name not in JOBS and name != OPTIONAL_JOB:
+            raise CiError(f"job `{name}` is neither run nor deliberately skipped by ci_local.py")
         for st in j["steps"]:
             cmd = st.get("run")
-            if cmd is None or cmd.startswith(SETUP_PREFIX):
-                continue
-            if cmd.startswith(CLAUDE_PREFIX) and not have_claude:
-                if "skipped: claude steps (no claude)" not in notes:
-                    notes.append("skipped: claude steps (no claude)")
+            if cmd is None or (name == OPTIONAL_JOB and cmd.startswith(SETUP_PREFIX)):
                 continue
             steps.append((name, cmd, {**env, **j["env"]}))
     return [(i, *s) for i, s in enumerate(steps, 1)], notes
@@ -224,8 +223,7 @@ jobs:
   test:
     strategy:
       matrix:
-        include:
-          - {os: a}
+        os: [a, b]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -234,33 +232,39 @@ jobs:
       - run: echo "$GREETING # not a comment" && test "$GREETING" = "hi there"  # comment
       - name: named
         run: echo 'x # y'
-      - run: npm install -g thing
-      - run: claude --version
   test-linux:
     env:
       JOBVAR: j
     steps:
       - run: test "$JOBVAR" = j
       - run: exit 3
+  version:
+    steps:
+      - run: true
+  validate:
+    steps:
+      - run: npm install -g thing
+      - run: claude --version
 """
 
 
 def selftest():
     env, jobs = parse(FIXTURE)
     assert env == {"GREETING": "hi there"}, env
-    assert [len(jobs[j]["steps"]) for j in ("test", "test-linux")] == [5, 2], jobs
+    assert [len(jobs[j]["steps"]) for j in ("test", "test-linux", "version", "validate")] == [3, 2, 1, 2], jobs
     assert jobs["test"]["steps"][1]["run"] == 'echo "$GREETING # not a comment" && test "$GREETING" = "hi there"'
     assert jobs["test"]["steps"][2]["run"] == "echo 'x # y'"
-    steps, notes = plan(FIXTURE, have_claude=False)  # npm installer dropped; claude step noted once
-    assert len(steps) == 4 and notes == ["skipped: claude steps (no claude)"], (steps, notes)
-    steps, notes = plan(FIXTURE, have_claude=True)
-    assert len(steps) == 5 and steps[2][2] == "claude --version" and steps[-1][2] == "exit 3" and not notes, steps
+    steps, notes = plan(FIXTURE, have_claude=False)  # validate skipped whole, with one note
+    assert len(steps) == 5 and notes == ["skipped: validate (no claude)"], (steps, notes)
+    steps, notes = plan(FIXTURE, have_claude=True)  # validate: its npm installer dropped, its claude step kept
+    assert len(steps) == 6 and steps[-1][2] == "claude --version" and steps[-2][2] == "true" and not notes, steps
+    assert not any(st[2].startswith("npm") for st in steps), steps
     for bad, why in (("jobs:\n  test:\n    steps:\n      - run: |\n          x\n", "block scalar"),
                      ("jobs:\n  test:\n    steps:\n      - run: echo ${{ matrix.os }}\n", "expression"),
                      ("jobs:\n  test:\n    steps:\n      - run: 'echo\n", "unclosed quote"),
                      ("jobs:\n  test:\n    steps:\n      - bogus line\n", "not key: value"),
-                     ("jobs:\n  test-linux:\n    steps: []\n", "missing job test"),
-                     ("jobs:\n  test:\n    steps: []\n  test-linux:\n    steps: []\n  other:\n    steps: []\n", "unknown job")):
+                     ("jobs:\n  test-linux:\n    steps: []\n  version:\n    steps: []\n", "missing job test"),
+                     ("jobs:\n  test:\n    steps: []\n  test-linux:\n    steps: []\n  version:\n    steps: []\n  other:\n    steps: []\n", "unknown job")):
         try:
             plan(bad, have_claude=True)
         except CiError:
@@ -270,9 +274,9 @@ def selftest():
         steps, notes = plan(FIXTURE, have_claude=False)
         with contextlib.redirect_stdout(io.StringIO()) as out:
             rc = run_steps(steps, notes, t, "st", jobs=3)
-        assert rc == 1 and "FAIL 04 exit 3" in out.getvalue() and "ci: 3/4 pass in" in out.getvalue(), out.getvalue()  # step 4 (`exit 3`) fails, the rest pass
+        assert rc == 1 and "FAIL 04 exit 3" in out.getvalue() and "ci: 4/5 pass in" in out.getvalue(), out.getvalue()  # step 4 (`exit 3`) fails, the rest pass
         logs = sorted(x for x in os.listdir(os.path.join(t, ".tmp", "st", "ci")) if x.endswith(".log"))
-        assert logs == ["01.log", "02.log", "03.log", "04.log"], logs
+        assert logs == ["01.log", "02.log", "03.log", "04.log", "05.log"], logs
         assert "hi there" in open(os.path.join(t, ".tmp", "st", "ci", "01.log")).read()
         with contextlib.redirect_stdout(io.StringIO()):
             rc = run_steps(steps, notes, t, "st", only="JOBVAR")
