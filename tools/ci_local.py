@@ -3,7 +3,8 @@
 
 Steps run in parallel (-j, default cpu count); per-step wall times -> <logdir>/times.txt, total in the verdict line.
 
-Single source of steps = `.github/workflows/ci.yml`, no second list: every `run:` of jobs `test`, `test-linux` and `version`, workflow + job `env` applied, each through bash from the repo root (Git Bash on Windows, never WSL's bash.exe). Job `validate` runs only when `claude` is on PATH (its `npm install -g` setup step is skipped, claude is already installed), else one `skipped: validate (no claude)` line. `uses:` steps and `matrix`/`runs-on` are ignored: the local interpreter and OS are the one matrix cell. Every run first runs this file's selftest (parser + runner, temp dirs only); a failure stops the run before any step.
+Steps from `.github/workflows/ci.yml`: every `run:` of jobs `test`, `test-linux` and `version`, workflow + job `env` applied, each through bash from the repo root (Git Bash on Windows, never WSL's bash.exe). Job `validate` runs only when `claude` is on PATH (its `npm install -g` setup step is skipped, claude is already installed), else one `skipped: validate (no claude)` line. `uses:` steps and `matrix`/`runs-on` are ignored: the local interpreter and OS are the one matrix cell.
+LOCAL_STEPS (typecheck, build, built tree) follow them and run only when `node_modules` exists, else one `skipped: ... (no node_modules)` line. Every run first runs this file's selftest (parser + runner, temp dirs only); a failure stops the run before any step.
 A step past STEP_TIMEOUT_S is killed with its process tree: its FAIL line ends `(timeout after N s)`. Steps run with PYTHONUNBUFFERED, so a log shows how far a killed step got.
 Each step's combined output goes to `.tmp/<task>/ci/<nn>.log` (numbers = position among all steps, stable under --only; old logs cleared first). stdout: one `FAIL <nn> <cmd head> -> <log>` per failing step, then `ci: <pass>/<total> pass`; exit 1 on any failure.
 The YAML subset ci.yml uses is parsed by hand (stdlib only): a `run:` that is a block scalar, empty, unclosed-quoted or holds `${{ }}` is an error (exit 2), never a silent skip.
@@ -24,6 +25,12 @@ from _paths import TEST_LOAD_FACTOR, kill_tree  # noqa: E402
 STEP_ALONE_S = 132  # slowest step with `-j 1` (2026-12-08, Windows 11, 20 cpus): project-docs selftest.py, 131.6 s
 STEP_TIMEOUT_S = STEP_ALONE_S * TEST_LOAD_FACTOR  # ends a hang; no performance gate
 SETUP_PREFIX = "npm install -g"  # validate's installer step: skipped, claude is already on PATH
+# Typecheck and plugin build gates: no ci.yml job runs them yet, so they run here only (job name `local`).
+LOCAL_STEPS = (
+    ("typecheck", "node node_modules/typescript/bin/tsc --noEmit"),
+    ("build", "node tools/build_plugin.ts"),
+    ("built-tree", "node tools/build_plugin.ts --test"),
+)
 
 
 class CiError(Exception):
@@ -315,6 +322,10 @@ def main():
     except CiError as e:
         print(f"ci: unreadable workflow: {e}")
         return 2
+    if os.path.isdir(os.path.join(ROOT, "node_modules")):
+        steps += [(len(steps) + i, "local", cmd, {}) for i, (_, cmd) in enumerate(LOCAL_STEPS, 1)]
+    else:
+        notes.append(f"skipped: {', '.join(n for n, _ in LOCAL_STEPS)} (no node_modules)")
     if a.list:
         for nn, job, cmd, _ in steps:
             print(f"{nn:02d} [{job}] {cmd}")

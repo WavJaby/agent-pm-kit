@@ -27,7 +27,7 @@ from _project import PRIVATE, _git_run, git, repo_root, to_host
 
 BEGIN = "# >>> project-docs pre-commit >>>"
 END = "# <<< project-docs pre-commit <<<"
-# The block text. hooks/notes-stop.mjs GATE_BLOCK must equal it (tests/test_parity.py holds them equal).
+# The block text. hooks/notes-stop-core.mjs GATE_BLOCK must equal it (tests/test_parity.py holds them equal).
 # No backticks and no `${` in it: the JS copy is a template literal.
 BLOCK = """# >>> project-docs pre-commit >>>
 # do not edit: git_hooks.py --init rewrites this block; git commit --no-verify skips the gate for one commit
@@ -180,7 +180,7 @@ def compose(target: Path, pre: str | None, folded: str | None) -> tuple[str, lis
 def classify(text: str | None, chained: bool) -> str:
     """ok | missing | foreign | stale for pre-commit text (None: no file).
 
-    hooks/notes-stop.mjs gateStatus repeats these tests in this order: one answer for --init and the Stop check.
+    hooks/notes-stop-core.mjs gateStatus repeats these tests in this order: one answer for --init and the Stop check.
     """
     if text is None:
         return "stale" if chained else "missing"

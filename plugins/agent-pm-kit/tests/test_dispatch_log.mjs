@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// hooks/dispatch-log.mjs (ledger dispatch / report rows) and the sticky.mjs readers it uses (inputRecords, completions), on the recorded P0 fixtures in fixtures/dispatch/.
+// lib/dispatch-log.mjs (ledger dispatch / report rows) and the sticky.mjs readers it uses (inputRecords, completions), on the recorded P0 fixtures in fixtures/dispatch/.
 // The fixtures cut long text ("...[N chars cut]"): where a field the parser needs sits in the cut part (status, title), the test restores it with a literal tail.
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -8,8 +8,8 @@ import { spawn, spawnSync } from "node:child_process";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { completions, inputRecords } from "../hooks/sticky.mjs";
-import { answerOf, cancelRows, consultBy, consultRows, legacyLines, legacyNodes, modelReminder, stopRows } from "../hooks/dispatch-log.mjs";
-import { hook, rows, withHome } from "./harness.mjs";
+import { answerOf, cancelRows, consultBy, consultRows, legacyLines, legacyNodes, modelReminder, stopRows } from "../lib/dispatch-log.mjs";
+import { hook, lib, rows, withHome } from "./harness.mjs";
 
 const FIX = fileURLToPath(new URL("./fixtures/dispatch/", import.meta.url));
 const payload = (n) => JSON.parse(fs.readFileSync(path.join(FIX, n), "utf8")).payload;
@@ -171,7 +171,7 @@ test("dispatch-log migrationReminder: names only the nodes the legacy filter mar
   const flag = path.join(p.proj, "docs", ".agent", ".project-docs");
   fs.writeFileSync(flag, "migration: incremental\n");
   // a child process: a failed filter logs a hookError under the child's HOME (the test's temp home), never the real one
-  const script = h.write("remind.mjs", `import { migrationReminder } from ${JSON.stringify(pathToFileURL(hook("dispatch-log.mjs")).href)};
+  const script = h.write("remind.mjs", `import { migrationReminder } from ${JSON.stringify(pathToFileURL(lib("dispatch-log.mjs")).href)};
     const rows = [{ t: "dispatch", nodes: ["plan/x.md#S1", "plan/y.md", "src/a.py#f", "req:7"] }];
     const asked = [];
     const some = await migrationReminder(process.argv[2], rows, (root, nodes) => { asked.push(root, nodes); return { "plan/x.md#S1": "no one_line" }; });
@@ -187,7 +187,7 @@ test("dispatch-log migrationReminder: names only the nodes the legacy filter mar
   assert.ok(o.failed.includes("could not be read") && !o.failed.includes("plan/x.md"), o.failed);
   assert.equal(p.errors().length, 1);
   fs.writeFileSync(flag, "owner: pm-a\n");
-  const off = h.write("off.mjs", `import { migrationReminder } from ${JSON.stringify(pathToFileURL(hook("dispatch-log.mjs")).href)};
+  const off = h.write("off.mjs", `import { migrationReminder } from ${JSON.stringify(pathToFileURL(lib("dispatch-log.mjs")).href)};
     console.log(JSON.stringify(await migrationReminder(process.argv[2], [{ t: "dispatch", nodes: ["a"] }], () => { throw new Error("not asked while the flag is off"); })));`);
   assert.equal(h.run(off, [p.proj]).out.trim(), '""');
 }));
@@ -201,7 +201,7 @@ test("dispatch-log legacyLines: one `<node> <reason>` per line; CRLF (Python on 
 test("dispatch-log legacyNodes: the real --legacy run of a list with no legacy node -> {} (the tool prints no blank line)", () => withHome((h) => {
   const p = project(h);
   fs.writeFileSync(path.join(p.proj, "docs", ".agent", ".project-docs"), "migration: incremental\n");
-  const script = h.write("none.mjs", `import { legacyNodes } from ${JSON.stringify(pathToFileURL(hook("dispatch-log.mjs")).href)};
+  const script = h.write("none.mjs", `import { legacyNodes } from ${JSON.stringify(pathToFileURL(lib("dispatch-log.mjs")).href)};
     console.log(JSON.stringify(await legacyNodes(process.argv[2], ["req:7", "src/a.py#f"])));`);
   const r = h.run(script, [p.proj]);
   assert.equal(r.rc, 0, r.err);

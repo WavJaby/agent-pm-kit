@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { diff, safeConfigState } from "../hooks/pace.mjs";
+import { diff, safeConfigState } from "../lib/pace.mjs";
 import { activeOverrides, activeTemps, configLine, effective, localWhen, policyOf, storedKey } from "../lib/config.mjs";
 import { PLUGIN, hook, startPayload, withHome } from "./harness.mjs";
 

@@ -1,0 +1,65 @@
+// Thin entries (req295 B1.11): a file a command line runs (hooks.json, the launcher table, the CLIs a hook or Python spawns) only calls main() of its lib module.
+// Nothing imports an entry, and no file under hooks/, lib/ or skills/ branches on argv[1] (the self-run check is gone).
+// Limit: Python-built import URLs (tests/test_parity.py os.path.join) are not parsed; their module is checked by its own parity test.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const PLUGIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const SELF = path.normalize(fileURLToPath(import.meta.url));
+
+const walk = (dir, ext) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((d) => {
+  if (d.name === "node_modules") return [];
+  const p = path.join(dir, d.name);
+  return d.isDirectory() ? walk(p, ext) : d.name.endsWith(ext) ? [p] : [];
+});
+
+// Every file a command line runs: hooks.json, the launcher itself and its node table, the CLIs spawned by a hook or Python (account: _paths.py; detach: startDetached).
+const ENTRIES = new Set((() => {
+  const hooks = JSON.parse(fs.readFileSync(path.join(PLUGIN, "hooks", "hooks.json"), "utf8"));
+  const fromHooks = Object.values(hooks.hooks).flatMap((groups) => groups.flatMap((g) => g.hooks.map((h) => h.args[0].replace("${CLAUDE_PLUGIN_ROOT}/", ""))));
+  const launch = [...fs.readFileSync(path.join(PLUGIN, "lib", "launch.mjs"), "utf8").matchAll(/\["node", "([^"]+)"\]/g)].map((m) => m[1]);
+  return [...fromHooks, ...launch, "lib/launch.mjs", "lib/account.mjs", "lib/detach.mjs"].map((rel) => path.normalize(path.join(PLUGIN, rel)));
+})());
+
+// Computed `import(<expression>)` sites: file -> the one plugin file its expression names (launch: run-tool.mjs by root + path; notes-stop test: the core by its CORE constant).
+const COMPUTED_IMPORTS = new Map([
+  ["lib/launch.mjs", "lib/run-tool.mjs"],
+  ["tests/test_notes_stop.mjs", "skills/project-docs/hooks/notes-stop-core.mjs"],
+]);
+
+test("thin entries: the entry set is non-empty and every entry exists", () => {
+  assert.notEqual(ENTRIES.size, 0);
+  for (const e of ENTRIES) assert.ok(fs.existsSync(e), e);
+});
+
+test("thin entries: no file under hooks/, lib/ or skills/ branches on argv[1] or keeps an isDirectRun / isMain self-run check", () => {
+  const hits = ["hooks", "lib", "skills"].flatMap((d) => walk(path.join(PLUGIN, d), ".mjs")).filter((f) => /argv\[1\]|isDirectRun|isMain/.test(fs.readFileSync(f, "utf8")));
+  assert.deepEqual(hits.map((f) => path.relative(PLUGIN, f)), []);
+});
+
+test("thin entries: no module or test imports an entry file (static, dynamic, and template-built import specifiers; Python `from './x.mjs'` strings)", () => {
+  const specs = /\b(?:from|import)\s*\(?\s*["']([^"']+\.mjs)["']|from \$\{JSON\.stringify\(new URL\("([^"]+\.mjs)"/g; // static, side-effect, dynamic import; template-built
+  const files = [...walk(PLUGIN, ".mjs"), ...walk(path.join(PLUGIN, "tests"), ".py")].filter((f) => path.normalize(f) !== SELF);
+  const offenders = [];
+  for (const f of files) {
+    for (const m of fs.readFileSync(f, "utf8").matchAll(specs)) {
+      const spec = m[1] ?? m[2];
+      const base = f.endsWith(".py") ? PLUGIN : path.dirname(f); // a Python test's node snippet resolves from the plugin root
+      const target = path.normalize(path.resolve(base, spec));
+      if (ENTRIES.has(target)) offenders.push(`${path.relative(PLUGIN, f)} -> ${spec}`);
+    }
+  }
+  assert.deepEqual(offenders, []);
+});
+
+test("thin entries: every computed import() (non-literal specifier) is allowlisted; its target exists and is no entry; no allowlist entry is stale", () => {
+  const computed = /\bimport\(\s*(?!["'])/;
+  const files = [...walk(PLUGIN, ".mjs"), ...walk(PLUGIN, ".ts")].filter((f) => path.normalize(f) !== SELF);
+  const found = new Set(files.filter((f) => computed.test(fs.readFileSync(f, "utf8"))).map((f) => path.relative(PLUGIN, f).split(path.sep).join("/")));
+  assert.deepEqual([...found].filter((f) => !COMPUTED_IMPORTS.has(f)), []);
+  assert.deepEqual([...COMPUTED_IMPORTS.keys()].filter((f) => !found.has(f)), []);
+  assert.deepEqual([...COMPUTED_IMPORTS.values()].filter((t) => !fs.existsSync(path.join(PLUGIN, t)) || ENTRIES.has(path.normalize(path.join(PLUGIN, t)))), []);
+});

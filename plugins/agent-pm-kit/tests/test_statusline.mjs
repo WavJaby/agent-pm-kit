@@ -10,7 +10,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { NAME } from "../lib/paths.mjs";
-import { ancestorArgs, elapsedText, render, roundHalfEven, tokens } from "../lib/statusline.mjs";
+import { ancestorArgs, elapsedText, render, roundHalfEven, tokens } from "../lib/statusline-core.mjs";
 import { loadCases, makeWorkspace, SHARED_USAGE } from "./fixtures/statusline/workspace.mjs";
 
 const PLUGIN = fs.realpathSync(fileURLToPath(new URL("..", import.meta.url)));

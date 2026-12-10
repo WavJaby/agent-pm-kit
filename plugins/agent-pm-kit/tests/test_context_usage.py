@@ -9,7 +9,7 @@ SCRIPTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "skills
 CTX = os.path.join(SCRIPTS, "context_usage.py")
 sys.path.insert(0, SCRIPTS)
 import context_usage  # noqa: E402
-PACE_RE = re.compile(r"ctx (\S+) .*?band: (.*)$")  # hooks/pace.mjs summarize(); restated: the parent line must keep matching it
+PACE_RE = re.compile(r"ctx (\S+) .*?band: (.*)$")  # lib/pace.mjs summarize(); restated: the parent line must keep matching it
 MODEL = "claude-opus-5-5"
 A = "aaaaaaaa-session-a"  # 8-char prefix is what the parent line prints
 B = "bbbbbbbb-session-b"
@@ -174,7 +174,7 @@ class ConfigDirs(unittest.TestCase):
         self.assertIn("child rel-notes active", out)  # sender line + brief -> child
         self.assertEqual(out.count("child ? active"), 2)  # two delegated children with no Task: line -> one line each
 
-    # worker lines: ledger dispatch/report rows (hooks/dispatch-log.mjs) of the project --cwd is in, account from session-acct rows
+    # worker lines: ledger dispatch/report rows (lib/dispatch-log.mjs) of the project --cwd is in, account from session-acct rows
     @staticmethod
     def iso(t):
         return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(t)) + ".000Z"

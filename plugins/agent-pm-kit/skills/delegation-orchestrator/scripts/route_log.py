@@ -3,7 +3,7 @@
 
 Schema v1. dispatch = a brief went out: task, kind, chain s -> t, candidate dispatched (model, effort, harness, budget), rank, score, best + gate, tie, session, src, id; old rows may lack id. report = its dispatch id completed: task, candidate, id. outcome = its candidate attempt ended; consult = a PM answer to a worker's question in an open attempt.
 Older rows' `x` (files, root cause) is read and dropped: the model reads no x features.
-Hook rows (src "hook") come from the dispatch hook (hooks/dispatch-log.mjs) through `hook`: one JSON object on stdin, one row appended; the task is the brief's Task: name (quota_lib.worker_tags). Rank, score, best and tie stay null there: route.py rank prints them, nothing logs them.
+Hook rows (src "hook") come from the dispatch hook (lib/dispatch-log.mjs) through `hook`: one JSON object on stdin, one row appended; the task is the brief's Task: name (quota_lib.worker_tags). Rank, score, best and tie stay null there: route.py rank prints them, nothing logs them.
 outcome = an attempt ended: done (gates passed, review accepted, merged; a landing closes its implementer attempts: close_landed) | fail (gates not passed, or review rejected the round) | abandoned (a capped round writes no row). Outcomes carry no kind: join on task. consult = a PM answer to a worker's question in an open attempt: by pm | review, no outcome and no text; attempts count it (consults).
 project = the project root of the dispatching session (project_key: _project.project_root, absolute, forward slashes; a linked worktree maps to its main checkout), on hook and outcome rows. A row without one (older log, no project root) belongs to project "?".
 Attempt = (project, task, candidate) from its first dispatch to its outcome; a repeat dispatch while open is a continuation, not a new attempt.
@@ -260,7 +260,7 @@ def budget_of(harness, model, provider, session, state=None):
 
 
 def hook_row(d, state=None):
-    """Hook input {t, brief, kind, session, model, provider, options, cwd, id?} (dispatch-log.mjs routingInput) -> one validated dispatch row, src hook; project = project_key(cwd).
+    """Hook input {t, brief, kind, session, model, provider, options, cwd, id?} (lib/dispatch-log.mjs routingInput) -> one validated dispatch row, src hook; project = project_key(cwd).
     task = the brief's Task: name (quota_lib.worker_tags, the transcript's rule); no Task: line -> None -> refused (ValueError).
     harness + effort option: provider_of; effort = options[that id], else the brief's Effort: line, else '?'.
     model -> its price family (quota_parse.family, the key route_model.model_key gives; no numpy here), any harness: a Claude model on antigravity is cell (opus, e, antigravity)."""
