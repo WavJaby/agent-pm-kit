@@ -885,7 +885,8 @@ def citation_keys_leg(tmp: Path) -> None:
     proj = git_repo(tmp / "ck-proj")
     (proj / "src").mkdir()
     cases = {"src/lib.rs": (SHAPES_RUST, SHAPES_RUST_KEYS), "src/K.java": (SHAPES_JAVA, SHAPES_JAVA_KEYS),
-             "src/api.h": (C_HEADER, C_HEADER_KEYS), "src/api.c": (C_SOURCE, ["value[decl]", "value", "factory", "recover"])}
+             "src/api.h": (C_HEADER, C_HEADER_KEYS), "src/api.c": (C_SOURCE, ["value[decl]", "value", "factory", "recover"]),
+             "src/shapes.mjs": (JS_SHAPES, JS_SHAPES_KEYS), "src/legacy.cjs": (JS_LEGACY, JS_LEGACY_KEYS)}
     for rel, (source, _keys) in cases.items():
         (proj / rel).write_text(source, encoding="utf-8")
     emitted = run(["uv", "run", "--no-project", "--with-requirements", str(TOOLS / "notes.py"), "python", "-c",
@@ -4158,7 +4159,100 @@ def symbol_intake_leg(tmp: Path) -> None:
           p.stdout.splitlines()[:2] == ["node plan/topic/b.md#S2 section L12-14", f"read: Read docs/{PRIVATE}/plan/topic/b.md offset=12 limit=3"], p.stdout + p.stderr)
 
 
-LEGS = ("time_bounds", "code_root","plain_worktree", "worktree_gate", "grammar", "index_rename", "same_stem", "c", "citation_keys", "note_store", "docs_move", "docs_archive", "docs_drift_external", "docs_index_code_root", "docs_drift_links", "docs_drift_archive", "docs_layout",
+JS_SHAPES = """#!/usr/bin/env node
+/** @@ file note */
+import { join } from "node:path";
+
+/** @@ helper note */
+export function helper(x) {
+    return join("a", String(x));
+}
+
+export class Box {
+    /** @@ run note */
+    run(a) {
+        return a;
+    }
+    get size() {
+        return 1;
+    }
+    set size(v) {}
+}
+
+export function dup() {
+    return 1;
+}
+export function dup() {
+    return 2;
+}
+
+/** @@ unreadable */ function broken(@) {
+    return 3;
+}
+
+/** @@ body damage */ export function tolerant(a) {
+    @;
+    return a;
+}
+
+/** @@ twice note */
+export const twice = (x) => helper(x) + helper(x);
+
+export default function () {
+    return 4;
+}
+"""
+JS_SHAPES_KEYS = ["helper", "Box", "Box.run", "Box.size[get]", "Box.size[set]", "dup", "dup[2]", "tolerant", "twice", "default"]
+JS_SHAPES_STRIPPED = (JS_SHAPES.replace("/** @@ file note */\n", "").replace("/** @@ helper note */\n", "").replace("    /** @@ run note */\n", "")
+                      .replace("/** @@ body damage */ ", "").replace("/** @@ twice note */\n", ""))
+JS_LEGACY = """'use strict';
+/** @@ crlf note */
+exports.read = function read(p) {
+    return p;
+};
+module.exports.write = function write(p, v) {};
+function Thing(v) { this.v = v; }
+Thing.prototype.get = function () { return this.v; };
+module.exports.Thing = Thing;
+module.exports = function (x) { return x; };
+"""
+JS_LEGACY_KEYS = ["read", "write", "Thing", "Thing[2]", "Thing.get", "exports"]
+JS_LEGACY_STRIPPED = JS_LEGACY.replace("/** @@ crlf note */\n", "")
+
+
+def js_leg(tmp: Path) -> None:
+    """JavaScript hidden notes and graph intake share declaration keys and exact source spans: ESM and CommonJS, CRLF, shebang, repeated names, a damaged declaration beside good ones."""
+    root = git_repo(tmp / "js-proj")
+    (root / "docs" / PRIVATE).mkdir(parents=True)
+    (root / "src").mkdir()
+    shapes, legacy = root / "src" / "shapes.mjs", root / "src" / "legacy.cjs"
+    shapes.write_bytes(JS_SHAPES.encode())
+    legacy.write_bytes(JS_LEGACY.replace("\n", "\r\n").encode())
+    around = [("src/shapes.mjs#helper", 6, 8), ("src/shapes.mjs#Box.run", 12, 14), ("src/shapes.mjs#Box.size[get]", 15, 17), ("src/shapes.mjs#Box.size[set]", 18, 18),
+              ("src/shapes.mjs#dup", 21, 23), ("src/shapes.mjs#dup[2]", 24, 26), ("src/shapes.mjs#tolerant", 32, 35), ("src/shapes.mjs#twice", 38, 38),
+              ("src/shapes.mjs#default", 40, 42), ("src/legacy.cjs#read", 3, 5), ("src/legacy.cjs#write", 6, 6), ("src/legacy.cjs#Thing", 7, 7),
+              ("src/legacy.cjs#Thing[2]", 9, 9), ("src/legacy.cjs#Thing.get", 8, 8), ("src/legacy.cjs#exports", 10, 10)]
+    for key, first, last in around:
+        p = tool("docs_graph.py", "around", key, cwd=root)
+        path = key.partition("#")[0]
+        want = [f"node {key} code L{first}-{last}", f"read: Read {path} offset={first} limit={last - first + 1}"]
+        check(f"JS intake: {key} spans L{first}-{last}", p.stdout.splitlines()[:2] == want, p.stdout + p.stderr)
+    p = tool("docs_graph.py", "around", "src/shapes.mjs#broken", cwd=root)
+    check("JS intake: a damaged declaration beside good ones is not a symbol; the id is stale, exit 0", p.returncode == 0 and "symbol not found" in p.stdout.splitlines()[0], p.stdout + p.stderr)
+    result = tool("notes.py", "extract", "--write", cwd=root)
+    check("JS extraction writes both stores", result.returncode == 0 and "wrote 2 .note files" in result.stdout, result.stdout + result.stderr)
+    check("JS strip keeps the shebang and every undocumented byte", shapes.read_bytes() == JS_SHAPES_STRIPPED.encode())
+    check("JS strip preserves CRLF in a CommonJS file", legacy.read_bytes() == JS_LEGACY_STRIPPED.replace("\n", "\r\n").encode())
+    notes = tool("notes.py", "query", "--all", cwd=root)
+    for key, body in [("src/shapes.mjs", "file note"), ("src/shapes.mjs#helper", "helper note"), ("src/shapes.mjs#Box.run", "run note"), ("src/shapes.mjs#tolerant", "body damage"),
+                      ("src/shapes.mjs#twice", "twice note"), ("src/legacy.cjs#read", "crlf note")]:
+        check(f"JS note under {key}", f"=== {key} ===\n{body}\n" in notes.stdout, notes.stdout + notes.stderr)
+    check("JS marker on a damaged declaration attaches to nothing", "unreadable" not in notes.stdout, notes.stdout + notes.stderr)
+    stale = tool("notes.py", "stale", cwd=root)
+    check("JS stale reports only the damaged declaration's lines, in the stripped file (28-30 minus the 3 note lines above it)", "PARTIAL src/shapes.mjs\n        unparsed lines, no keys there: 25-27\n" in stale.stdout, stale.stdout + stale.stderr)
+
+
+LEGS = ("time_bounds", "code_root","plain_worktree", "worktree_gate", "grammar", "index_rename", "same_stem", "c", "js", "citation_keys", "note_store", "docs_move", "docs_archive", "docs_drift_external", "docs_index_code_root", "docs_drift_links", "docs_drift_archive", "docs_layout",
         "migration_tools", "req_citation_migration", "docs_drift_orphan", "docs_landed", "migration_fixes", "docs_links", "docs_graph", "docs_candidates", "docs_state", "git_state", "docs_request", "seat", "docs_message_gate", "docs_request_policy",
         "docs_show", "derived_landing", "docs_drift_leak", "docs_drift_index_unknown", "repo_root", "shared_corpus", "docs_readme", "docs_data", "generated_stale",
         "incremental_migration", "legacy_marker", "drain", "module_mirror", "symbol_intake", "routing_audit", "routing_landing", "docs_resolve", "own_docs", "migration", "ignore", "init", "coprocess")
