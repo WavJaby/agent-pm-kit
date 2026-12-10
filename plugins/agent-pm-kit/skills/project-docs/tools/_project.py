@@ -1114,7 +1114,7 @@ UNKNOWN_MARK = re.compile(r"!\s+UNKNOWN\b")  # `! UNKNOWN <date> -- <why>`: the 
 
 # Manager requests (`docs_state.py rec`): `req:<n>` is a project-wide id; only `(req:<n>)` records a decision and closes it, while bare mentions are reference edges. A message key is `<session id first 8>.<message id first 8 hex>` (hooks/sticky.mjs `managerMessages`: typed prompt promptId, option answer record uuid, steer source_uuid; the key locates the original message, so a request carries no `src`).
 REQ_ID = re.compile(r"(?<![A-Za-z0-9_])req:(\d+)(?![A-Za-z0-9_])")  # reference match searched per line; group 1 = n. Callers blank fenced blocks (`prose(text, spans=False)`), where `req:41` is an example; inline code counts (docs write ids in backticks)
-REQ_RECORD = re.compile(r"\(req:(\d+)\)")  # record form written by `rec at+record`; a bare REQ_ID never closes a request
+REQ_RECORD = re.compile(r"\(req:(\d+)\)")  # hand-written only: `rec` writes `(on req:<n>)` (a citation, never a closure); a bare REQ_ID never closes a request
 MSG_KEY = re.compile(r"[0-9A-Za-z-]{8}\.[0-9a-f]{8}")  # fullmatch; = sticky.mjs MESSAGE_KEY (tests/test_parity.py)
 
 # Seat: a PM's identity = its T3 thread unless that is a delegated child's, else its Claude session id. Rows store the full session id; seat() derives the seat on read. lib/seat.mjs is the twin (tests/test_parity.py holds both to one fixture).
