@@ -38,3 +38,42 @@ test("moduleOn: no choice recorded (no setup yet, a pre-module record, an unread
   withState("{not json", (d) => assert.equal(moduleOn("tidy", d), true));
   withState("null", (d) => assert.equal(moduleOn("tidy", d), true));
 });
+
+// Rule groups on a fixture manifest (root/rules/modules.json): one question, one member chosen, exactly one default.
+function withRoot(entries, fn) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "apk-modroot-"));
+  try {
+    fs.mkdirSync(path.join(root, "rules"));
+    fs.writeFileSync(path.join(root, "rules", "modules.json"), JSON.stringify(entries));
+    fn(root);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+const member = (label, extra = {}) => ({ group: "code-search", question: "Which?", label, example: "e", binds: "all", settings_keys: [], ...extra });
+const GROUPED = { tidy: { question: "Tidy?", example: "t", binds: "pm", settings_keys: [] }, "code-search-auto": member("Auto", { default: true }), "code-search-builtin": member("Built-in") };
+const ALL_OFFERED = ["tidy", "code-search-auto", "code-search-builtin"];
+
+test("moduleOn groups: no record -> the default member on, the other member off, non-group on", () => withRoot(GROUPED, (root) => withState(undefined, (d) => {
+  assert.equal(moduleOn("code-search-auto", d, root), true);
+  assert.equal(moduleOn("code-search-builtin", d, root), false);
+  assert.equal(moduleOn("tidy", d, root), true);
+})));
+
+test("moduleOn groups: a record that offered no member of the group -> the default on (D5 Migration)", () => withRoot(GROUPED, (root) => withState({ choice: "import", modules: ["tidy"], offered: ["tidy"] }, (d) => {
+  assert.equal(moduleOn("code-search-auto", d, root), true);
+  assert.equal(moduleOn("code-search-builtin", d, root), false);
+})));
+
+test("moduleOn groups: offered the group and chose none -> no member on", () => withRoot(GROUPED, (root) => withState({ choice: "import", modules: ["tidy"], offered: ALL_OFFERED }, (d) => {
+  assert.equal(moduleOn("code-search-auto", d, root), false);
+  assert.equal(moduleOn("code-search-builtin", d, root), false);
+})));
+
+test("moduleOn groups: the chosen member on, the other off; declined rules -> every member off", () => withRoot(GROUPED, (root) => {
+  withState({ choice: "import", modules: ["code-search-builtin"], offered: ALL_OFFERED }, (d) => {
+    assert.equal(moduleOn("code-search-builtin", d, root), true);
+    assert.equal(moduleOn("code-search-auto", d, root), false);
+  });
+  withState({ choice: "skip", rules: "declined", modules: [], offered: ALL_OFFERED }, (d) => assert.equal(moduleOn("code-search-auto", d, root), false));
+}));
