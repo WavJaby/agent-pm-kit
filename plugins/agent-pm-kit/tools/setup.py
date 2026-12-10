@@ -656,7 +656,7 @@ def save_keep(keep):
 
 def counted_in(name, m, rec):
     """-> whether the record counts module name, choice aside (lib/modules.mjs counted decides the same, tests/test_parity.py). rec {} = no record.
-    A group no member of rec["offered"] belongs to -> its default member (D5 Migration; offered with no member chosen -> none); else rec["modules"]; no "modules" -> every non-group module."""
+    A group no member of rec["offered"] belongs to (the setup never asked it) -> its default member, so its rule loads before any answer; a group offered with no member chosen -> none; else rec["modules"]; no "modules" -> every non-group module."""
     e = m.get(name, {})
     g = e.get("group")
     offered = rec.get("offered") if isinstance(rec.get("offered"), list) else []
@@ -724,7 +724,7 @@ def sync_rules():
         if not isinstance(rec.get("installed"), list):
             return nothing
         keep = set(rec.get("keep") or [])
-        if isinstance(rec.get("modules"), list):  # a group nobody offered: its default member joins the installed set (D5 Migration), no question asked
+        if isinstance(rec.get("modules"), list):  # a group the record never offered: its default member joins the installed set now, not when the unanswered nudge is answered
             new = [n for n in recorded_modules() if n not in rec["installed"]]
             if new:
                 rec = {**rec, "installed": rec["installed"] + new}
@@ -2303,7 +2303,7 @@ def platforms_selftest(ok, run):
     st = f".{NAME}"
     no_state = lambda t: {k: v for k, v in t.items() if not k.startswith(st)}
     git_txt = read_text(os.path.join(RULES_DIR, "git.md"))
-    allr = sorted(core_names() + list(manifest()))  # no set recorded in these homes: core + every module (the default)
+    allr = sorted(core_names() + fresh_default())  # no set recorded in these homes: core + the fresh-install set
     # ---- Antigravity
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as h:
         before = tree_snapshot(h)
@@ -2322,7 +2322,7 @@ def platforms_selftest(ok, run):
         git_abs = os.path.join(h, st, "rules", "git.md").replace("\\", "/")  # the absolute form, the only one a live agy run loaded
         ok(read_bytes(os.path.join(rd, "agent-pm-kit-git.md")) == b"---\ntrigger: always_on\n---\n\n@[git](" + git_abs.encode() + b")\n", f"agy import: file bytes {read_bytes(os.path.join(rd, 'agent-pm-kit-git.md'))!r}")
         ok(read_text(os.path.join(h, st, "rules", "git.md")) == git_txt, "agy import: the import target <state>/rules/git.md is missing")
-        ok({f["status"] for f in run(h, "compare", "--platform", "antigravity")["files"]} == {"ours"}, "agy import: compare not ours")
+        ok({f["status"] for f in run(h, "compare", "--platform", "antigravity")["files"] if f["rule"] in allr + ["personal"]} == {"ours"}, "agy import: compare not ours")  # an unchosen group member is not ours
         t1 = tree_snapshot(h)
         ok(run(h, "apply", "--platform", "antigravity", "--choice", "import")["written"] == [] and tree_snapshot(h) == t1, "agy rerun changed something")
         # a file an earlier setup wrote in the `~/` form (its sha recorded): ours, rewritten to the absolute form
@@ -2432,7 +2432,7 @@ def platforms_selftest(ok, run):
         # import: override = header + AGENTS.md + every rule; AGENTS.md untouched
         a = run(h, "apply", "--platform", "codex", "--choice", "import")
         ovr = read_text(os.path.join(cx, "AGENTS.override.md"))
-        ok(a.get("written") == [os.path.join(cx, "AGENTS.override.md")] and ovr.startswith(head + "\n\n# Mine\n\nKeep me.\n\n# Decision gate\n") and ovr.endswith(read_text(source_file(list(manifest())[-1])).rstrip("\n") + "\n\n" + PERSONAL_HEAD)
+        ok(a.get("written") == [os.path.join(cx, "AGENTS.override.md")] and ovr.startswith(head + "\n\n# Mine\n\nKeep me.\n\n# Decision gate\n") and ovr.endswith(read_text(source_file(fresh_default()[-1])).rstrip("\n") + "\n\n" + PERSONAL_HEAD)
            and git_txt in ovr, f"codex import: override {ovr[:200]!r}")
         ok(read_bytes(agents) == b"\xef\xbb\xbf# Mine\r\n\r\nKeep me.\r\n", "codex import: AGENTS.md written")
         t1 = tree_snapshot(h)
@@ -2688,11 +2688,11 @@ def keep_selftest(ok, run):
         ok(rows == [{"rule": "mine", "status": "foreign", "path": foreign}], f"foreign: compare {rows}")
         # a record without "installed": the names under rules / modules still count as setup's
         write_bytes(os.path.join(h, st, "setup.json"), json.dumps({k: v for k, v in rec().items() if k != "installed"}).encode())
-        gone = list(manifest())[-1]
-        run(h, "apply", "--choice", "import", "--modules", ",".join(list(manifest())[:-1]))
+        gone = fresh_default()[-1]
+        run(h, "apply", "--choice", "import", "--modules", ",".join(fresh_default()[:-1]))
         ok(not os.path.exists(os.path.join(h, st, "rules", f"{gone}.md")) and os.path.isfile(foreign), f"foreign: record without installed kept {gone}")
         # a kept module that leaves the set: file and record go
-        mod = list(manifest())[0]
+        mod = fresh_default()[0]
         run(h, "apply", "--choice", "import", "--keep", mod)
         run(h, "apply", "--choice", "import", "--modules", "")
         ok(not os.path.exists(os.path.join(h, st, "rules", f"{mod}.md")) and "keep" not in rec(), f"keep: unchosen module {mod} left")
@@ -2742,17 +2742,27 @@ def sync_selftest(ok, run):
         ok(s["written"] == ["tidy"] and s["recorded"] is False and rec() == before and copy("loud") is None, f"sync set changed: {s}")
 
 
+def fresh_default(root=RULES_DIR):
+    """selftest expectation: the fresh-install module set = non-group modules + each group's default member, read from modules.json (not counted_in, the code under test)."""
+    with open(os.path.join(root, "modules.json"), encoding="utf-8") as f:
+        m = json.load(f)
+    return [n for n, e in m.items() if "group" not in e or e.get("default") is True]
+
+
 def rule_tree_problems(root=RULES_DIR):
     """-> problems of a shipped rules tree (root = rules/: core *.md, modules.json, modules/*.md); [] = sound. Three invariants:
     manifest keys == modules/*.md stems (a stray file is never installed, an entry without file breaks setup);
     no core file names a module (`name`, name.md, modules/name, or its H1 title, case-sensitive) -- core is always installed, a module may be off -> dangling reference;
-    every line with a letter or digit lives once across all files (one home per rule; a copy in core survives the module being off, a copy in two modules drifts). Lines of markup only (`|---|`) are exempt."""
+    every line with a letter or digit lives once across all files (one home per rule; a copy in core survives the module being off, a copy in two modules drifts), except
+    a line shared only by members of one group (alternatives, never installed together). Lines of markup only (`|---|`) are exempt."""
     probs = []
     try:
         with open(os.path.join(root, "modules.json"), encoding="utf-8") as f:
-            keys = set(json.load(f))
+            entries = json.load(f)
     except (OSError, ValueError, TypeError) as e:
         return [f"modules.json: {e}"]
+    keys = set(entries)
+    group_of = {f"modules/{n}.md": e.get("group") for n, e in entries.items() if isinstance(e, dict)}
     stems = {os.path.splitext(os.path.basename(p))[0] for p in glob.glob(os.path.join(root, "modules", "*.md"))}
     probs += [f"modules/{n}.md: no modules.json entry" for n in sorted(stems - keys)]
     probs += [f"modules.json: {n}: no modules/{n}.md" for n in sorted(keys - stems)]
@@ -2770,15 +2780,19 @@ def rule_tree_problems(root=RULES_DIR):
         for i, ln in enumerate(text.splitlines(), 1):
             if re.search(r"[^\W_]", ln):
                 seen.setdefault(ln.strip(), []).append(f"{fname}:{i}")
-    probs += [f"line in {len(at)} places ({', '.join(at)}): {ln[:80]}" for ln, at in seen.items() if len(at) > 1]
+    def alternatives(at):  # every place a module of one group: only one of them is ever installed
+        gs = {group_of.get(a.rsplit(":", 1)[0]) for a in at}
+        return len(gs) == 1 and None not in gs
+    probs += [f"line in {len(at)} places ({', '.join(at)}): {ln[:80]}" for ln, at in seen.items() if len(at) > 1 and not alternatives(at)]
     return probs
 
 
 def rule_tree_selftest(ok):
     """rule_tree_problems on the shipped tree (sound) and on one mutated copy per invariant; each mutation must yield exactly its own problem."""
     ok(rule_tree_problems() == [], f"shipped rules tree: {rule_tree_problems()}")
-    mods = list(manifest(RULES_DIR))
-    first, last = mods[0], mods[-1]
+    mods = manifest(RULES_DIR)
+    first = next(iter(mods))
+    last = next(n for n in reversed(mods) if "group" not in mods[n])  # a group member's title is its alternatives' too
     line = next(ln for ln in read_text(module_file(first, RULES_DIR)).splitlines() if ln.startswith("- "))
     title = read_text(module_file(last, RULES_DIR)).splitlines()[0][2:]
     git_lines = len(read_text(os.path.join(RULES_DIR, "git.md")).splitlines())
@@ -2908,7 +2922,7 @@ def selftest():
         return {t: os.stat(os.path.join(cfg, t)).st_mtime_ns for t in TARGETS if os.path.exists(os.path.join(cfg, t))}
 
     git_rule = read_text(os.path.join(RULES_DIR, "git.md"))
-    allr = core_names() + list(manifest())  # fresh homes: no set recorded -> every module (the default)
+    allr = core_names() + fresh_default()  # fresh homes: no set recorded -> the fresh-install set
     all_md = sorted(f"{n}.md" for n in allr)
     fixtures = {
         "none": {},
@@ -2953,7 +2967,7 @@ def selftest():
                 ok(not os.path.islink(link) and bool(os.lstat(link).st_file_attributes & REPARSE), f"{label}: not a junction")
             ok(sorted(os.listdir(link)) == all_md, f"{label}: rule files through the link {os.listdir(link)}")
             ok(snapshot(home)["CLAUDE.md"] == orig["CLAUDE.md"], f"{label}: apply wrote CLAUDE.md")
-            ok({r["status"] for r in run(home, "compare")} == {"imported"}, f"{label}: compare after import does not read the link")
+            ok({r["status"] for r in run(home, "compare") if not r.get("module") or r["rule"] in fresh_default()} == {"imported"}, f"{label}: compare after import does not read the link")  # an unchosen group member's row stays new
             s1 = run(home, "settings")
             after1, m1 = snapshot(home), mtimes(home)
             if label == "same":
@@ -2973,7 +2987,7 @@ def selftest():
             tree2 = tree_snapshot(home)
             sk = run(home, "apply", "--choice", "skip")
             no_rec = lambda t: {k: v for k, v in t.items() if k != f".{NAME}/setup.json"}
-            ok(no_rec(tree_snapshot(home)) == no_rec(tree2) and sk["choice"] == "skip" and sk["modules"] == list(manifest()), f"{label}: skip changed the link or CLAUDE.md")
+            ok(no_rec(tree_snapshot(home)) == no_rec(tree2) and sk["choice"] == "skip" and sk["modules"] == fresh_default(), f"{label}: skip changed the link or CLAUDE.md")
             run(home, "apply", "--choice", "merge", rc=2)
             ok(sorted(os.listdir(os.path.join(home, "." + NAME, "rules"))) == all_md, f"{label}: rules copy")
             # restore: byte-identical, absent files removed
@@ -3034,7 +3048,7 @@ def selftest():
         os.makedirs(os.path.join(home, ".claude"))
         run(home, "apply", "--choice", "skip")
         rec = read_json(os.path.join(home, "." + NAME, "setup.json"))
-        ok(rec == {"version": plugin_version(), "rules_sha": spec_sha(RULES_DIR, list(manifest())), "choice": "skip", "rules": "declined", "modules": list(manifest()), "offered": list(manifest()), "installed": allr}, f"setup.json {rec}")
+        ok(rec == {"version": plugin_version(), "rules_sha": spec_sha(RULES_DIR, fresh_default()), "choice": "skip", "rules": "declined", "modules": fresh_default(), "offered": list(manifest()), "installed": allr}, f"setup.json {rec}")
         ok(run(home, "t3", "no") == {"t3": False} and read_json(os.path.join(home, "." + NAME, "setup.json"))["rules"] == "declined", "t3 no: record")
         run(home, "apply", "--choice", "skip")
         ok(read_json(os.path.join(home, "." + NAME, "setup.json")).get("t3") is False, "apply dropped the t3 answer")

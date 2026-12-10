@@ -2,7 +2,7 @@
 """0.1.19: the rule files split into core + opt-in rule modules (rules/modules.json); setup.json records the person's module set ("modules"), per-rule merge is retired.
 
 pending: <state>/setup.json records a rules choice and no "modules" (an older setup), or choice "merge" (tools/setup.py pre_modules; setup compare and apply refuse such a record).
-plan: the record before -> after, the module set and why (import -> every module; skip -> none; merge -> each module whose source rule file the merge picked:
+plan: the record before -> after, the module set and why (import -> every module, a group's default member only; skip -> none; merge -> each module whose source rule file the merge picked:
 reporting -> language, reply-shape, source-tags; writing -> writing, line-breaks; git -> commits; execution -> efficiency), the core rules a merge left out (core installs whole now),
 and the <state>/rules files written or removed. rules_sha and version stay as recorded: the setup nudge still fires, and setup asks the module questions with this set as the default.
 apply: backs up setup.json + every <state>/rules/*.md it touches (tools/setup.py backup_files: `setup.py restore DIR` undoes), writes the record and <state>/rules = core + the set
@@ -28,7 +28,8 @@ def _setup():
 
 def _target(S, rec):
     """-> (choice, modules, core rules a merge left out) or raises ValueError on a choice this migration does not know."""
-    listed = list(S.manifest())
+    m = S.manifest()
+    listed = [n for n in m if S.counted_in(n, m, {})]  # a group contributes its default member only (never two); {} = no record
     choice = rec.get("choice")
     if choice == "import":
         return "import", listed, []

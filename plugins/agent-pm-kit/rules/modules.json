@@ -36,8 +36,25 @@
   "settings_keys": ["attribution"]
  },
  "efficiency": {
-  "question": "Grep before reading, batch independent tool calls, one filter per call, logs to files?",
-  "example": "grep -n X f, then Read with offset/limit, not cat f",
+  "question": "Batch independent tool calls, one filter per call, logs to files?",
+  "example": "two greps in one response; a test log to a file, then grep its verdict line",
+  "binds": "all",
+  "settings_keys": []
+ },
+ "code-search-auto": {
+  "group": "code-search",
+  "default": true,
+  "label": "Auto",
+  "question": "What finds code whose location is unknown?",
+  "example": "a graph query for the parser, then Read the span it returns; Grep when the project has no graph",
+  "binds": "all",
+  "settings_keys": []
+ },
+ "code-search-builtin": {
+  "group": "code-search",
+  "label": "Built-in",
+  "question": "What finds code whose location is unknown?",
+  "example": "rg -l parse_intake, then Read offset=120 limit=40 around the hit",
   "binds": "all",
   "settings_keys": []
  }

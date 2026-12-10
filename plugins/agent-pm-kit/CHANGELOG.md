@@ -6,12 +6,14 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 
 ### Added
 - `docs_graph.py around <path#Symbol>` prints the symbol's span, a ready `read: Read <path> offset= limit=` line and the one-line headers of the same-file symbols it calls (attributes and its own members excluded), capped at `SYMBOL_READ_MAX` = 150 lines (larger classes per member, larger functions in parts, extra callees as one `+k more` line); a stale id prints did-you-mean plus the file outline. `doc#Section` ids get the `read:` line too.
+- Setup asks one code-search question, "What finds code whose location is unknown?": Auto (default, Recommended: the code-graph tool this project has, else Grep), Built-in (Grep names first, then a range), or Not installed (your own tool decides). Graphify `--strict` is named in the Built-in and Auto answers. An existing install gets Auto on the next sync; no action needed on update.
 
 ### Fixed
 - A docs section running to the end of its file ended one line past it, so its size and `read:` limit overshot.
 
 ### Changed
-- Worker intake reads a `read:` span first (`rules/worker.md`), the intake line runs for every `Nodes:` id (dropped the docs/ and code exemption), and `dispatch-log` warns the PM on a stale `doc#Section` or `path#Symbol` context id, naming did-you-mean candidates (`docs_state.py context`).
+- Worker intake reads a `read:` span first (the code-search modules, `rules/modules/code-search-*.md`), the intake line runs for every `Nodes:` id (dropped the docs/ and code exemption), and `dispatch-log` warns the PM on a stale `doc#Section` or `path#Symbol` context id, naming did-you-mean candidates (`docs_state.py context`).
+- The core worker rule (`rules/worker.md`) no longer names a finder: its find-by-name clause and the intake's `read:` sentence moved into the code-search modules (one per answer), and efficiency's "Grep first" line moved there too (efficiency keeps batching, one filter per call, logs to files). Under Not installed the worker rule keeps the intake command and the read-a-range rule only.
 
 ## [0.1.23] - 2026-12-10
 

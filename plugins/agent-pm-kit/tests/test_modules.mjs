@@ -60,7 +60,7 @@ test("moduleOn groups: no record -> the default member on, the other member off,
   assert.equal(moduleOn("tidy", d, root), true);
 })));
 
-test("moduleOn groups: a record that offered no member of the group -> the default on (D5 Migration)", () => withRoot(GROUPED, (root) => withState({ choice: "import", modules: ["tidy"], offered: ["tidy"] }, (d) => {
+test("moduleOn groups: a record that offered no member of the group -> the default on (the setup never asked the group)",() => withRoot(GROUPED, (root) => withState({ choice: "import", modules: ["tidy"], offered: ["tidy"] }, (d) => {
   assert.equal(moduleOn("code-search-auto", d, root), true);
   assert.equal(moduleOn("code-search-builtin", d, root), false);
 })));

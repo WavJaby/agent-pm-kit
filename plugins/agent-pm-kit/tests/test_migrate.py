@@ -1780,7 +1780,7 @@ class RulesDir(unittest.TestCase):
 
 
 MODS_ID = "0.1.19_rules_modules"
-ALL_MODS = ["language", "reply-shape", "source-tags", "writing", "line-breaks", "commits", "efficiency"]  # rules/modules.json, manifest order (literal: the expectation, not a read of the code under test)
+ALL_MODS = ["language", "reply-shape", "source-tags", "writing", "line-breaks", "commits", "efficiency", "code-search-auto"]  # rules/modules.json, manifest order, a group's default member only (literal: the expectation, not a read of the code under test)
 CORE = ["decision-gate", "execution", "git", "personal-memory", "roles", "worker"]
 OLD_SET = CORE + ["reporting", "writing"]  # the rule files of 0.1.18 and earlier
 
@@ -1843,6 +1843,7 @@ class RulesModules(unittest.TestCase):
         rec = self.record()
         self.assertEqual(rec, {"version": "0.1.11", "rules_sha": "x" * 64, "choice": "import", "rules": CORE + ALL_MODS, "modules": ALL_MODS, "t3": True})
         self.assertEqual(self.files(), sorted(CORE + ALL_MODS))
+        self.assertNotIn("code-search-builtin", rec["modules"])  # a group never gets two members
         with open(os.path.join(self.rules, "commits.md"), "rb") as a, open(os.path.join(PLUGIN, "rules", "modules", "commits.md"), "rb") as b:
             self.assertEqual(a.read(), b.read())
         self.assertNotIn(MODS_ID, [m["id"] for m in self.mig("list")[1]])
