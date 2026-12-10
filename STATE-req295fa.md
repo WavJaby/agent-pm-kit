@@ -1,33 +1,32 @@
-# req295 F-a state (task req295-fa-toolchain), partial
+# req295 F-a continuation (task req295-fa-toolchain), stopped at context cap
 
-Status: stopped at context soft cap. Deleted when F-a lands.
+Status: handback to PM, not finished. Delete this file when F-a lands.
 
-## Done (verified this session)
-- Merged t3/fix-notes-stop-stall (thin entries, F-a0).
-- Toolchain: package.json (scripts typecheck/build/build:test; devDependencies exact: typescript 7.0.2, @types/node 22.20.8, esbuild 0.28.2), package-lock.json via `bunx npm@11 install --save-exact --ignore-scripts`. esbuild runs with scripts off (`--version` ok).
-- tsconfig.json: `tsc --noEmit` exit 0.
-- lib/node-guard.ts (NODE_MIN = 22), lib/plugin-root.ts (pluginRoot, wasmPath; no unit test yet).
-- tools/build_plugin.ts: release build `.build/plugin`: 197 files, 3.61 MB, 18 entries, 1 path-loaded (lib/run-tool.mjs), 15 chunks, 34 maps. Checks all PASS: entries produced; no node_modules path; B1.11 no entry imported; B1.3 .mjs literals name entries; B1.10 ratchet (baseline 7); N1 NODE_MIN = target; N1 guard first in ESM order; release has no .ts/tests.
-- .gitignore: /node_modules/, /.build/.
-- Source tests (22 files, `node --test tests/*.mjs`): exit 0, log .tmp/req295-fa-toolchain/source-tests.log.
+## Done (commits on t3/typescript-plugin-toolchain-1, merged F-a 13a63d5 first)
+- 4a91b4d built-tree fixes: lib/launch.mjs standalone bundle (chunk import broke copy to state root, 14 tests); detach-core lib/detach.mjs via pluginRoot(import.meta.url); B1.10 scan ignores comment-only mentions; config-links stderr test dedupes names.
+- afad49e tests: test_entries lib/launch.mjs entry + COMPUTED_IMPORTS allowlist (launch -> run-tool.mjs, test_notes_stop -> notes-stop-core.mjs); test_plugin_root.mjs (3 tests).
+- 2e1ee30 ci_local LOCAL_STEPS (typecheck, build, built-tree), skipped line without node_modules; package.json check; DEVELOPMENT.md.
+- Step 3 breaks (all reverted): N1 guard order FAIL; B1.11 FAIL; B1.10 FAIL on non-baseline module; B1.3 FAIL; NODE_MIN FAIL; hooks.json missing target: esbuild "Could not resolve" crash, no named verdict.
+- Built tree (before 2e1ee30 / last check change): 355 tests, 354 pass, 0 fail, 1 skipped (run before the B1.10 comment fix; that fix re-ran release build only).
+- Source suite (after 4a91b4d + afad49e): 355 tests, 353 pass, 1 fail (migrations "check past its bound", 13.2 s vs 10 s bound under full load), 1 skipped. Alone: test_update.mjs 22/22 pass.
 
 ## Next (in order)
-1. `node tools/build_plugin.ts --test` (built-tree gate, ~270 s): record pass/fail counts; target = the source result.
-2. tests/test_entries.mjs: add lib/launch.mjs to ENTRIES; close the dynamic-import gap: every non-literal `import(` must be allowlisted with its target (launch.mjs -> lib/run-tool.mjs, path load; test_notes_stop.mjs -> notes-stop-core.mjs, library).
-3. tests/test_plugin_root.mjs: pluginRoot/wasmPath on hooks/, lib/, skills/project-docs/hooks/ and an outside dir (throws).
-4. Break each build check once on purpose, confirm FAIL, revert: guard order, B1.11 (static import of an entry), B1.10 (import.meta.url in a new non-entry module), hooks.json target missing, NODE_MIN vs target, B1.3 literal.
-5. tools/ci_local.py: typecheck, build, built-tree steps; `skipped: <reason>` when node_modules absent. Conflicts with the single-source-of-steps rule (ci.yml): PM decision.
-6. DEVELOPMENT.md: Node >= 22.18; `bunx npm@11 ci --ignore-scripts` (or `npm ci --ignore-scripts`); `npm run check` (not yet defined: add once the test gate exists).
-7. Merge main; `uv run tools/ci_local.py` in foreground, output to a file (timeout 600 s).
+1. Built-tree gate on final code: `node tools/build_plugin.ts --test` (~5 min, background, log to .tmp/req295-fa-toolchain/).
+2. Fix B1.10 ratchet gap: baseline is per file, so a 2nd import.meta.url in lib/hook-errors.mjs passes. Count per file (or per line-pattern) in IMPORT_META_BASELINE.
+3. Fix hooks.json missing-target: pre-check entries exist and print a named FAIL before esbuild runs.
+4. Test the skipped path: `uv run tools/ci_local.py --list` with node_modules absent (rename it only after the build is done).
+5. Full source suite rerun: `node --test tests/*.mjs` in plugins/agent-pm-kit; confirm migrations flake is load-only.
+6. Merge main; `uv run tools/ci_local.py` foreground (timeout 600000 or background), output to file; report verdicts and build time.
+7. Delete this file, commit.
 
 ## Traps
-- esbuild lists a module's cross-chunk imports out of source order; build_plugin.ts moves the guard import to the head (`guardImportFirst`); the ESM depth-first check verifies it.
-- config-links.mjs starts with `#!`: the guard import goes after the shebang line, on the first code line (line numbers kept).
-- lib/run-tool.mjs is loaded by path by lib/launch.mjs (copied to the state root, self-contained): built as a standalone bundle, not an entry (7 modules import it).
-- import.meta.url in 7 non-entry modules (baseline in build_plugin.ts) = the A2.2 port; they are chunked.
-- No npm on this host: `bunx npm@11 ...`.
+- Haiku worker: context cap 250K; 70% soft = 175K.
+- core.autocrlf=true: working copy CRLF, commits LF. Expect "LF will be replaced by CRLF" warnings; harmless.
+- esbuild splitting: any shared module (node-guard) lands in chunks/; standalone entries must build with splitting off.
+- import.meta.url users are baseline 7; detach-core now uses pluginRoot(import.meta.url) (chunks/ lies under plugin root). A2.2 port passes the entry URL instead: PM decision recorded in the commit message.
+- Timeouts: ci_local STEP_TIMEOUT_S = 132 * TEST_LOAD_FACTOR (15) = 1980 s.
 
 ## Decisions for the PM
-- B1.10 baseline of 7 modules (ratchet) vs porting them now (A2.2, out of F-a scope).
-- ci_local.py steps outside ci.yml (second list) vs adding them to ci.yml in F-b.
-- Guard placement by import reorder (build) vs per-entry non-split bundles (one file per entry: guard exec order guaranteed, ~closure duplicated per entry on disk).
+- detach-core via pluginRoot(import.meta.url) in a chunk (instead of the A2.2 entry-URL port) — accepted here? Alternative: port now (2 callers: hooks/bootstrap.mjs, lib/personal.mjs).
+- Gap list above (B1.10 per-file ratchet; hooks.json missing-target verdict) — fix in this slice or in F-b?
+- ci_local LOCAL_STEPS stays outside ci.yml until F-b.
