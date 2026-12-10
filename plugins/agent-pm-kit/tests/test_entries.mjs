@@ -16,13 +16,19 @@ const walk = (dir, ext) => fs.readdirSync(dir, { withFileTypes: true }).flatMap(
   return d.isDirectory() ? walk(p, ext) : d.name.endsWith(ext) ? [p] : [];
 });
 
-// Every file a command line runs: hooks.json, the launcher's node table, the CLIs spawned by a hook or Python (account: _paths.py; detach: startDetached).
+// Every file a command line runs: hooks.json, the launcher itself and its node table, the CLIs spawned by a hook or Python (account: _paths.py; detach: startDetached).
 const ENTRIES = new Set((() => {
   const hooks = JSON.parse(fs.readFileSync(path.join(PLUGIN, "hooks", "hooks.json"), "utf8"));
   const fromHooks = Object.values(hooks.hooks).flatMap((groups) => groups.flatMap((g) => g.hooks.map((h) => h.args[0].replace("${CLAUDE_PLUGIN_ROOT}/", ""))));
   const launch = [...fs.readFileSync(path.join(PLUGIN, "lib", "launch.mjs"), "utf8").matchAll(/\["node", "([^"]+)"\]/g)].map((m) => m[1]);
-  return [...fromHooks, ...launch, "lib/account.mjs", "lib/detach.mjs"].map((rel) => path.normalize(path.join(PLUGIN, rel)));
+  return [...fromHooks, ...launch, "lib/launch.mjs", "lib/account.mjs", "lib/detach.mjs"].map((rel) => path.normalize(path.join(PLUGIN, rel)));
 })());
+
+// Computed `import(<expression>)` sites: file -> the one plugin file its expression names (launch: run-tool.mjs by root + path; notes-stop test: the core by its CORE constant).
+const COMPUTED_IMPORTS = new Map([
+  ["lib/launch.mjs", "lib/run-tool.mjs"],
+  ["tests/test_notes_stop.mjs", "skills/project-docs/hooks/notes-stop-core.mjs"],
+]);
 
 test("thin entries: the entry set is non-empty and every entry exists", () => {
   assert.notEqual(ENTRIES.size, 0);
@@ -47,4 +53,13 @@ test("thin entries: no module or test imports an entry file (static, dynamic, an
     }
   }
   assert.deepEqual(offenders, []);
+});
+
+test("thin entries: every computed import() (non-literal specifier) is allowlisted; its target exists and is no entry; no allowlist entry is stale", () => {
+  const computed = /\bimport\(\s*(?!["'])/;
+  const files = [...walk(PLUGIN, ".mjs"), ...walk(PLUGIN, ".ts")].filter((f) => path.normalize(f) !== SELF);
+  const found = new Set(files.filter((f) => computed.test(fs.readFileSync(f, "utf8"))).map((f) => path.relative(PLUGIN, f).split(path.sep).join("/")));
+  assert.deepEqual([...found].filter((f) => !COMPUTED_IMPORTS.has(f)), []);
+  assert.deepEqual([...COMPUTED_IMPORTS.keys()].filter((f) => !found.has(f)), []);
+  assert.deepEqual([...COMPUTED_IMPORTS.values()].filter((t) => !fs.existsSync(path.join(PLUGIN, t)) || ENTRIES.has(path.normalize(path.join(PLUGIN, t)))), []);
 });
