@@ -1,7 +1,7 @@
 name: release
 on:
   push:
-    tags: ["v*"]
+    tags: ["v*", "!v*-dist"]
 permissions:
   contents: read
 concurrency:
@@ -17,11 +17,31 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.18"
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
+      - uses: astral-sh/setup-uv@v6
       - name: CHANGELOG section as the release body  # plugins/agent-pm-kit/CHANGELOG.md; fails, creating nothing, when the section is missing or plugin.json names another version
         run: python -I tools/version_check.py --notes "$GITHUB_REF_NAME" > "$RUNNER_TEMP/notes.md"
+      - run: npm ci --ignore-scripts
+      - name: Build and test the distribution
+        id: tested
+        run: |
+          npm run build
+          tree=$(python -I tools/release_branch.py snapshot)
+          node tools/test_plugin.mjs --built
+          printf 'tree=%s\n' "$tree" >> "$GITHUB_OUTPUT"
+      - name: Push the release branch and distribution tag
+        env:
+          TESTED_TREE: ${{ steps.tested.outputs.tree }}
+          GIT_AUTHOR_NAME: github-actions[bot]
+          GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+        run: python -I tools/release_branch.py publish "$GITHUB_REF_NAME" "$TESTED_TREE"
       - name: Create or update the GitHub Release  # the one release path: an existing Release (re-run, re-pushed tag) gets title + notes rewritten, never a `tag_name already exists` failure
         env:
           GH_TOKEN: ${{ github.token }}

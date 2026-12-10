@@ -1,7 +1,4 @@
-// Builds the plugin tree (B1.1-B1.3) and runs its checks (B1.10, B1.11, N1); --test runs tests/*.mjs against the built entries.
-// Release: .build/plugin = entries + chunks + path-loaded files + copied non-code files; no tests, no .ts, no source .mjs.
-// --test: .build/plugin-test = sources + tests with every entry replaced by its bundle (non-entry sources stay: tests import them directly).
-// Run: node tools/build_plugin.ts [--test]; prints PASS/FAIL lines, exit 1 on any FAIL.
+// Builds .build/plugin: entries, chunks, path-loaded files and assets. --test also runs the hook and CLI tests against these files.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -11,7 +8,6 @@ import { build, type OutputFile, type Plugin } from "esbuild";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PLUGIN = path.join(ROOT, "plugins", "agent-pm-kit");
 const OUT_RELEASE = path.join(ROOT, ".build", "plugin");
-const OUT_TEST = path.join(ROOT, ".build", "plugin-test");
 const GUARD = path.join(PLUGIN, "lib", "node-guard.ts");
 const TARGET = "node22";
 // Entries not named by hooks.json: the stable launcher (settings/snippets.json, copied to the state root), the CLIs Python or a detached child runs by path.
@@ -44,11 +40,10 @@ function entryList(): string[] {
   return [...new Set([...fromHooks, ...launch, ...CLI_ENTRIES])].sort();
 }
 
-// Copy filter: release drops tests, TypeScript and source .mjs (bundled instead); test tree keeps all sources.
-function keep(src: string, testMode: boolean): boolean {
+// Copy filter: only bundles replace source .mjs and TypeScript. Tests and Python caches stay outside the artifact.
+function keep(src: string): boolean {
   const parts = path.relative(PLUGIN, src).split(path.sep);
   if (parts.includes("__pycache__")) return false;
-  if (testMode) return true;
   if (parts[0] === "tests") return false;
   return !/\.(ts|mjs)$/.test(src);
 }
@@ -147,9 +142,21 @@ const summary = (): number => {
   return failed.length ? 1 : 0;
 };
 
+function testBuiltTree(): void {
+  const r = spawnSync(process.execPath, [path.join(ROOT, "tools", "test_plugin.mjs"), "--built"], {
+    cwd: ROOT,
+    encoding: "utf8",
+    maxBuffer: 1 << 28,
+  });
+  const log = path.join(ROOT, ".build", "plugin-test.log");
+  fs.writeFileSync(log, `${r.stdout ?? ""}${r.stderr ?? ""}`);
+  if (r.status !== 0) process.stderr.write(r.stderr || r.stdout || r.error?.message || "");
+  const counts = [...(r.stdout ?? "").matchAll(/^(?:#|ℹ) (tests|pass|fail|skipped) (\d+)/gmu)].map((m) => `${m[1]} ${m[2]}`).join(", ");
+  verdict("built-tree tests", r.status === 0, `${counts}; log ${rel(log)}`);
+}
+
 async function main(): Promise<number> {
-  const testMode = process.argv.includes("--test");
-  const out = testMode ? OUT_TEST : OUT_RELEASE;
+  const out = OUT_RELEASE;
   const entries = entryList();
   // Before esbuild: a missing target otherwise crashes the build with "Could not resolve" and no verdict.
   const absent = [...entries, ...PATH_LOADED].filter((e) => !exists(path.join(PLUGIN, e)));
@@ -164,7 +171,7 @@ async function main(): Promise<number> {
   const guardFor = new Set([...entryAbs, ...pathAbs]);
 
   fs.rmSync(out, { recursive: true, force: true });
-  fs.cpSync(PLUGIN, out, { recursive: true, filter: (src) => keep(src, testMode) });
+  fs.cpSync(PLUGIN, out, { recursive: true, filter: keep });
 
   const common = {
     absWorkingDir: ROOT,
@@ -243,21 +250,12 @@ async function main(): Promise<number> {
   // B1.3: release carries no TypeScript and no tests.
   const files = walk(out);
   const tsLeft = files.filter((f) => f.endsWith(".ts"));
-  verdict("release: no .ts, no tests", testMode || (tsLeft.length === 0 && !exists(path.join(out, "tests"))), listed(tsLeft.map((f) => rel(f))));
+  verdict("release: no .ts, no tests", tsLeft.length === 0 && !exists(path.join(out, "tests")), listed(tsLeft.map((f) => rel(f))));
 
   const bytes = files.reduce((n, f) => n + fs.statSync(f).size, 0);
   console.log(`info ${path.relative(ROOT, out)}: ${files.length} files, ${(bytes / 1e6).toFixed(2)} MB; ${entryOuts.length} entries, ${pathOuts.length} path-loaded, ${chunkOuts.length} chunks, ${files.filter((f) => f.endsWith(".map")).length} maps`);
 
-  if (testMode) {
-    const tdir = path.join(out, "tests");
-    const tests = fs.readdirSync(tdir).filter((f) => f.endsWith(".mjs")).sort().map((f) => path.join("tests", f));
-    const r = spawnSync(process.execPath, ["--test", ...tests], { cwd: out, encoding: "utf8", maxBuffer: 1 << 28 });
-    const log = path.join(ROOT, ".build", "plugin-test.log");
-    fs.writeFileSync(log, `${r.stdout}${r.stderr}`);
-    // Node's --test prints `# tests N` (older) or `ℹ tests N` (Node 24+): both counted.
-    const summary = [...r.stdout.matchAll(/^(?:#|ℹ) (tests|pass|fail|skipped) (\d+)/gmu)].map((m) => `${m[1]} ${m[2]}`).join(", ");
-    verdict("built-tree tests", r.status === 0, `${summary}; log ${path.relative(ROOT, log)}`);
-  }
+  if (process.argv.includes("--test") && failed.length === 0) testBuiltTree();
 
   return summary();
 }

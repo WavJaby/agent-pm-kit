@@ -3,8 +3,8 @@
 
 Steps run in parallel (-j, default cpu count); per-step wall times -> <logdir>/times.txt, total in the verdict line.
 
-Steps from `.github/workflows/ci.yml`: every `run:` of jobs `test`, `test-linux` and `version`, workflow + job `env` applied, each through bash from the repo root (Git Bash on Windows, never WSL's bash.exe). Job `validate` runs only when `claude` is on PATH (its `npm install -g` setup step is skipped, claude is already installed), else one `skipped: validate (no claude)` line. `uses:` steps and `matrix`/`runs-on` are ignored: the local interpreter and OS are the one matrix cell.
-LOCAL_STEPS (typecheck, build, built tree) follow them and run only when `node_modules` exists, else one `skipped: ... (no node_modules)` line. Every run first runs this file's selftest (parser + runner, temp dirs only); a failure stops the run before any step.
+Steps come from `.github/workflows/ci.yml`. Each runs from the repo root through bash (Git Bash on Windows), with the workflow and job env. The local interpreter and OS stand in for each matrix. Validate uses the installed Claude CLI and is skipped if it is missing.
+The Node jobs share one dependency install that runs before their commands, including under --only. If npm is absent, use bunx npm@11 when available. Every run first runs this file's selftest (parser + runner, temp dirs only), stopping on failure.
 A step past STEP_TIMEOUT_S is killed with its process tree: its FAIL line ends `(timeout after N s)`. Steps run with PYTHONUNBUFFERED, so a log shows how far a killed step got.
 Each step's combined output goes to `.tmp/<task>/ci/<nn>.log` (numbers = position among all steps, stable under --only; old logs cleared first). stdout: one `FAIL <nn> <cmd head> -> <log>` per failing step, then `ci: <pass>/<total> pass`; exit 1 on any failure.
 The YAML subset ci.yml uses is parsed by hand (stdlib only): a `run:` that is a block scalar, empty, unclosed-quoted or holds `${{ }}` is an error (exit 2), never a silent skip.
@@ -17,7 +17,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 WORKFLOW = os.path.join(ROOT, ".github", "workflows", "ci.yml")
-JOBS = ("test", "test-linux", "version")
+NODE_JOBS = ("typecheck", "node-test", "built-tree")
+JOBS = ("test", "test-linux", "version", *NODE_JOBS)
 OPTIONAL_JOB = "validate"
 sys.path.insert(0, os.path.join(ROOT, "plugins", "agent-pm-kit", "skills", "delegation-orchestrator", "scripts"))
 from _paths import TEST_LOAD_FACTOR, kill_tree  # noqa: E402
@@ -25,12 +26,7 @@ from _paths import TEST_LOAD_FACTOR, kill_tree  # noqa: E402
 STEP_ALONE_S = 132  # slowest step with `-j 1` (2026-12-08, Windows 11, 20 cpus): project-docs selftest.py, 131.6 s
 STEP_TIMEOUT_S = STEP_ALONE_S * TEST_LOAD_FACTOR  # ends a hang; no performance gate
 SETUP_PREFIX = "npm install -g"  # validate's installer step: skipped, claude is already on PATH
-# Typecheck and plugin build gates: no ci.yml job runs them yet, so they run here only (job name `local`).
-LOCAL_STEPS = (
-    ("typecheck", "node node_modules/typescript/bin/tsc --noEmit"),
-    ("build", "node tools/build_plugin.ts"),
-    ("built-tree", "node tools/build_plugin.ts --test"),
-)
+NODE_SETUP = "npm ci --ignore-scripts"
 
 
 class CiError(Exception):
@@ -135,6 +131,7 @@ def plan(text, have_claude):
     """-> (steps [(nn, job, cmd, env)], notes). Raises CiError on unreadable input."""
     env, jobs = parse(text)
     steps, notes = [], []
+    node_setup = False
     for name in JOBS:
         if name not in jobs:
             raise CiError(f"job `{name}` not found in ci.yml")
@@ -148,6 +145,10 @@ def plan(text, have_claude):
             cmd = st.get("run")
             if cmd is None or (name == OPTIONAL_JOB and cmd.startswith(SETUP_PREFIX)):
                 continue
+            if cmd == NODE_SETUP:
+                if node_setup:
+                    continue
+                node_setup = True
             steps.append((name, cmd, {**env, **j["env"]}))
     return [(i, *s) for i, s in enumerate(steps, 1)], notes
 
@@ -177,11 +178,17 @@ def run_steps(steps, notes, root, task, only=None, jobs=1, timeout=STEP_TIMEOUT_
         if f.endswith(".log"):
             os.remove(os.path.join(logdir, f))
     chosen = [st for st in steps if not only or only in st[2]]
+    install = next((st for st in steps if st[2] == NODE_SETUP), None)
+    if install not in chosen and not any(st[1] in NODE_JOBS for st in chosen):
+        install = None
+    npm_prefix = "bunx npm@11 " if not shutil.which("npm") and shutil.which("bunx") else "npm "
 
     def one(st):
         nn, _job, cmd, env = st
         log = os.path.join(logdir, f"{nn:02d}.log")
         t0 = time.monotonic()
+        if cmd.startswith("npm "):
+            cmd = npm_prefix + cmd.removeprefix("npm ")
         with open(log, "wb") as f:
             p = subprocess.Popen([bash, "-c", cmd], cwd=root, env={**os.environ, "PYTHONUNBUFFERED": "1", **env}, stdin=subprocess.DEVNULL,
                                  stdout=f, stderr=subprocess.STDOUT, start_new_session=os.name != "nt")
@@ -196,8 +203,17 @@ def run_steps(steps, notes, root, task, only=None, jobs=1, timeout=STEP_TIMEOUT_
         return rc, time.monotonic() - t0
 
     t_all = time.monotonic()
+    res = []
+    if install:
+        res.append(one(install))
+        chosen = [st for st in chosen if st != install]
+        if res[0][0] != 0 and any(st[1] in NODE_JOBS for st in chosen):
+            notes = [*notes, "skipped: Node jobs (npm ci failed)"]
+            chosen = [st for st in chosen if st[1] not in NODE_JOBS]
     with ThreadPoolExecutor(max_workers=max(1, jobs)) as ex:
-        res = list(ex.map(one, chosen))  # steps are independent (temp HOMEs, own logs); results kept in step order
+        res.extend(ex.map(one, chosen))
+    if install:
+        chosen.insert(0, install)
     wall = time.monotonic() - t_all
     with open(os.path.join(logdir, "times.txt"), "w", encoding="utf-8") as f:
         for st, (rc, dt) in zip(chosen, res):
@@ -248,6 +264,12 @@ jobs:
   version:
     steps:
       - run: true
+  typecheck:
+    steps: []
+  node-test:
+    steps: []
+  built-tree:
+    steps: []
   validate:
     steps:
       - run: npm install -g thing
@@ -271,7 +293,7 @@ def selftest():
                      ("jobs:\n  test:\n    steps:\n      - run: 'echo\n", "unclosed quote"),
                      ("jobs:\n  test:\n    steps:\n      - bogus line\n", "not key: value"),
                      ("jobs:\n  test-linux:\n    steps: []\n  version:\n    steps: []\n", "missing job test"),
-                     ("jobs:\n  test:\n    steps: []\n  test-linux:\n    steps: []\n  version:\n    steps: []\n  other:\n    steps: []\n", "unknown job")):
+                     (FIXTURE + "  other:\n    steps: []\n", "unknown job")):
         try:
             plan(bad, have_claude=True)
         except CiError:
@@ -301,7 +323,10 @@ def selftest():
         time.sleep(1)
         assert size and os.path.getsize(beat) == size, "the hung step's grandchild outlived the timeout"
         assert "killed: " in open(os.path.join(t, ".tmp", "st", "ci", "01.log"), encoding="utf-8").read()
-    assert plan(open(WORKFLOW, encoding="utf-8").read(), have_claude=False)[0], "real ci.yml yields no steps"
+    live, _ = plan(open(WORKFLOW, encoding="utf-8").read(), have_claude=False)
+    assert sum(cmd == NODE_SETUP for _, _, cmd, _ in live) == 1, "Node jobs should share one dependency install"
+    source_jobs = [job for _, job, cmd, _ in live if cmd == "node tools/test_plugin.mjs" or cmd.startswith("node --test ")]
+    assert source_jobs == ["node-test"], "the source Node suite should run once"
     print("selftest: ok")
     return 0
 
@@ -322,10 +347,6 @@ def main():
     except CiError as e:
         print(f"ci: unreadable workflow: {e}")
         return 2
-    if os.path.isdir(os.path.join(ROOT, "node_modules")):
-        steps += [(len(steps) + i, "local", cmd, {}) for i, (_, cmd) in enumerate(LOCAL_STEPS, 1)]
-    else:
-        notes.append(f"skipped: {', '.join(n for n, _ in LOCAL_STEPS)} (no node_modules)")
     if a.list:
         for nn, job, cmd, _ in steps:
             print(f"{nn:02d} [{job}] {cmd}")

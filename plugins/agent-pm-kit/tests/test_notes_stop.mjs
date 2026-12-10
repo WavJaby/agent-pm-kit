@@ -8,10 +8,10 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { test } from "node:test";
-import { PLUGIN, SID, loadedMs, stopPayload, withHome } from "./harness.mjs";
+import { PLUGIN, SID, SOURCE_PLUGIN, loadedMs, stopPayload, withHome } from "./harness.mjs";
 
 const HOOK = path.join(PLUGIN, "skills", "project-docs", "hooks", "notes-stop.mjs");
-const CORE = path.join(PLUGIN, "skills", "project-docs", "hooks", "notes-stop-core.mjs"); // helpers are imported from the core: the entry runs main() at import
+const CORE = path.join(SOURCE_PLUGIN, "skills", "project-docs", "hooks", "notes-stop-core.mjs"); // library tests import the core, hook tests run the entry
 const BEGIN = "<!-- index:begin -->", END = "<!-- index:end -->";
 
 test("notes-stop: a stale index block is never rewritten; once seeded, a new one blocks as drift `generated-stale`", () => {

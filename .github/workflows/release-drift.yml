@@ -1,0 +1,37 @@
+name: release-drift
+on:
+  schedule:
+    - cron: "23 3 * * 1"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  rebuild:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Find the newest source release tag
+        id: refs
+        run: |
+          tag=$(python -I tools/release_branch.py drift-tag)
+          printf 'tag=%s\n' "$tag" >> "$GITHUB_OUTPUT"
+      - name: Check out the source tag
+        if: steps.refs.outputs.tag != ''
+        env:
+          TAG: ${{ steps.refs.outputs.tag }}
+        run: git checkout --detach "refs/tags/$TAG"
+      - uses: actions/setup-node@v4
+        if: steps.refs.outputs.tag != ''
+        with:
+          node-version: "22.18"
+      - if: steps.refs.outputs.tag != ''
+        run: npm ci --ignore-scripts
+      - if: steps.refs.outputs.tag != ''
+        run: npm run build
+      - if: steps.refs.outputs.tag != ''
+        run: python -I tools/release_branch.py check-drift
