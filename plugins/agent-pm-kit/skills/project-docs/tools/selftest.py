@@ -2230,6 +2230,7 @@ def docs_message_gate_leg(tmp: Path) -> None:
         "0.1.20_state_ledger.py": (plugin / "migrations" / "0.1.20_state_ledger.py", {"state", "away"}),
         "0.1.22_optin_row.py": (plugin / "migrations" / "0.1.22_optin_row.py", {"optin"}),
         "0.1.22_req_citations.py": (plugin / "migrations" / "0.1.22_req_citations.py", {"close"}),
+        "0.1.25_msg_text.py": (plugin / "migrations" / "0.1.25_msg_text.py", {"msg"}),
     }
     found = {name: set(re.findall(r'(?:"t"|t)\s*:\s*"([a-z]+)"', path.read_text(encoding="utf-8"))) for name, (path, _expected) in writers.items()}
     doc = (TOOLS / "docs_state.py").read_text(encoding="utf-8").split('"""', 2)[1]

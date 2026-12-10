@@ -2124,6 +2124,90 @@ class OptinRow(unittest.TestCase):
         self.assertTrue(before <= row["ts"] <= after, row)
 
 
+MSG_ID = "0.1.25_msg_text"
+
+
+class MsgText(unittest.TestCase):
+    """The shipped 0.1.25_msg_text through the real migrate.py: a msg key whose transcript holds its message gets the text (secret masked), a key whose session has no transcript a gone marker,
+    an empty message `text: ""`; an ambiguous session and a key missing from its transcript are skipped and listed; a rerun writes nothing."""
+
+    TS = "2026-12-01T09:00:00.000Z"
+    ROWS = [{"t": "optin", "ts": TS, "session": None},  # else 0.1.22_optin_row is pending too and `apply` runs it
+            {"t": "msg", "key": "aaaa1111.00000001", "session": "aaaa1111", "ts": TS, "reqs": None},
+            {"t": "msg", "key": "bbbb2222.00000002", "session": "bbbb2222", "ts": "2026-12-01T10:00:00.000Z", "reqs": ["req:1"]},
+            {"t": "msg", "key": "cccc3333.00000003", "session": "cccc3333", "ts": TS, "reqs": None, "text": "stored already"},
+            {"t": "msg", "key": "dddd4444.00000004", "session": "dddd4444", "ts": TS, "reqs": None},
+            {"t": "msg", "key": "eeee5555.00000005", "session": "eeee5555", "ts": TS, "reqs": None},
+            {"t": "msg", "key": "ffff6666.00000006", "session": "ffff6666", "ts": TS, "reqs": None}]
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.p = os.path.join(self.tmp, "proj")
+        self.cfg = os.path.join(self.tmp, "claude")
+        self.env = {k: v for k, v in os.environ.items() if k not in ("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_SESSION_ID")}
+        self.env.update(HOME=self.tmp, USERPROFILE=self.tmp, CLAUDE_CONFIG_DIR=self.cfg)
+        self.w("docs/.agent/.project-docs", "")
+        self.w(LEDGER_REL, "".join(json.dumps(r) + "\n" for r in self.ROWS))
+        self.transcript("aaaa1111", "p1", [("00000001", self.TS, "deploy token: abc123def456 please")])
+        self.transcript("ffff6666", "p1", [("00000006", self.TS, "")])
+        self.transcript("dddd4444", "p1", [("00000009", self.TS, "another message")])
+        self.transcript("eeee5555", "p1", [("00000005", self.TS, "twice")])
+        self.transcript("eeee5555", "p2", [("00000005", self.TS, "twice")])
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def w(self, rel, text):
+        f = os.path.join(self.p, *rel.split("/"))
+        os.makedirs(os.path.dirname(f), exist_ok=True)
+        with open(f, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text)
+
+    def transcript(self, session, project, records):
+        """A session file `<session>.jsonl` in a project dir of the test config dir: one typed prompt per (message id, ts, text)."""
+        rows = [{"type": "user", "uuid": f"{mid}-1111-4111-8111-111111111111", "promptId": f"{mid}-0000-4000-8000-000000000000", "promptSource": "sdk",
+                 "timestamp": ts, "message": {"role": "user", "content": text}} for mid, ts, text in records]
+        d = os.path.join(self.cfg, "projects", project)
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, f"{session}.jsonl"), "w", encoding="utf-8") as fh:
+            fh.write("".join(json.dumps(r) + "\n" for r in rows))
+
+    def mig(self, *args):
+        r = subprocess.run([sys.executable, "-I", TOOL, *args, "--project", self.p], capture_output=True, text=True, env=self.env)
+        return r.returncode, json.loads(r.stdout)
+
+    def rows(self):
+        with open(os.path.join(self.p, *LEDGER_REL.split("/")), encoding="utf-8") as fh:
+            return [json.loads(x) for x in fh.read().splitlines()]
+
+    def test_plan_counts_and_lists_skipped_keys_and_writes_nothing(self):
+        before = self.rows()
+        rc, out = self.mig("plan", MSG_ID)
+        self.assertEqual(rc, 0)
+        (entry,) = out
+        self.assertTrue(entry["pending"])
+        self.assertEqual(sorted(entry["lines"]), sorted([
+            "docs/.agent/.ledger.jsonl: msg dddd4444.00000004: marked gone -- no timestamped manager message for the key in its only transcript",
+            "docs/.agent/.ledger.jsonl: msg eeee5555.00000005: skipped -- 2 transcripts for session eeee5555",
+            "docs/.agent/.ledger.jsonl: 2 message(s) stored (1 secret(s) masked), 2 marked gone, 1 skipped"]))
+        self.assertEqual(self.rows(), before)
+
+    def test_apply_stores_found_text_masked_marks_gone_and_a_rerun_writes_nothing(self):
+        before = self.rows()
+        self.assertEqual(self.mig("apply", MSG_ID), (0, {"applied": [MSG_ID]}))
+        added = {r["key"]: r for r in self.rows()[len(before):]}
+        self.assertEqual(added, {
+            "aaaa1111.00000001": {"t": "msg", "key": "aaaa1111.00000001", "session": None, "ts": self.TS, "reqs": None, "text": "deploy token: [masked:token] please"},
+            "bbbb2222.00000002": {"t": "msg", "key": "bbbb2222.00000002", "session": None, "ts": "2026-12-01T10:00:00.000Z", "reqs": None, "gone": True},
+            "dddd4444.00000004": {"t": "msg", "key": "dddd4444.00000004", "session": None, "ts": self.TS, "reqs": None, "gone": True},
+            "ffff6666.00000006": {"t": "msg", "key": "ffff6666.00000006", "session": None, "ts": self.TS, "reqs": None, "text": ""}})
+        self.assertEqual(self.rows()[:len(before)], before)
+        after = self.rows()
+        self.assertEqual(self.mig("apply", MSG_ID), (0, {"applied": []}))  # only the ambiguous key is left: not pending, nothing written
+        self.assertEqual(self.rows(), after)
+        self.assertNotIn(MSG_ID, [m["id"] for m in self.mig("list")[1]])
+
+
 class CostUsdOnly(unittest.TestCase):
     """migrations/0.1.23_cost_usd_only.py on a temp root (never the live ~/.agent-pm-kit): pending, plan, apply, rerun, unparseable, restore on a failed verify."""
     PATH = os.path.join(os.path.dirname(os.path.dirname(TOOL)), "migrations", "0.1.23_cost_usd_only.py")

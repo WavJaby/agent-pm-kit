@@ -261,26 +261,35 @@ def _now_iso(now: datetime) -> str:
     return now.astimezone(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")  # the shape JS `toISOString()` writes
 
 
-def _manager_messages(keys: list[str], since: str | None) -> dict[str, list[dict]]:
-    """Resolve every new key through sticky.managerMessages in its one local session transcript -> key -> records."""
+def _context_usage():
+    """delegation-orchestrator's context_usage (transcript lookups); RecError when it does not load."""
     if str(ROUTE_SCRIPTS) not in sys.path:
         sys.path.append(str(ROUTE_SCRIPTS))
     try:
-        from context_usage import find_transcript, local_roots
+        import context_usage
     except Exception as e:
-        raise RecError(f"msgs {keys}: context_usage could not locate local transcripts: {e}") from e
+        raise RecError(f"context_usage could not locate local transcripts: {e}") from e
+    return context_usage
 
+
+def session_transcripts(prefix: str) -> set[Path]:
+    """Local transcript files of a message key's session (its 8-char prefix): the own session's file, else `<prefix>*.jsonl` in every local config dir. Callers need exactly one."""
+    cu = _context_usage()
+    own = own_session()
+    if own and own.startswith(prefix):
+        path = cu.find_transcript(own)
+        return {Path(path).resolve()} if path else set()
+    return {p.resolve() for root in cu.local_roots() for p in Path(root).glob(f"*/{prefix}*.jsonl")}
+
+
+def _manager_messages(keys: list[str], since: str | None) -> dict[str, list[dict]]:
+    """Resolve every new key through sticky.managerMessages in its one local session transcript -> key -> records."""
     by_session: dict[str, list[str]] = {}
     for key in keys:
         by_session.setdefault(key.partition(".")[0], []).append(key)
     result: dict[str, list[dict]] = {}
     for prefix, session_keys in by_session.items():
-        own = own_session()
-        if own and own.startswith(prefix):
-            path = find_transcript(own)
-            matches = {Path(path).resolve()} if path else set()
-        else:
-            matches = {p.resolve() for root in local_roots() for p in Path(root).glob(f"*/{prefix}*.jsonl")}
+        matches = session_transcripts(prefix)
         if len(matches) != 1:
             raise RecError(f"msgs {session_keys}: expected one local transcript for session {prefix}, found {len(matches)}")
         path = matches.pop()
