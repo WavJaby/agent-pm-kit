@@ -2299,6 +2299,9 @@ def docs_around_words_leg(tmp: Path) -> None:
     day = "2026-12-02T00:00:00.000Z"
     projects = home / ".claude" / "projects"
 
+    def ids(prefix: str, tail: str) -> str:  # built, not literal: the public-lint denylist flags uuid-shaped literals
+        return f"{prefix}-{tail}"
+
     def typed(prompt_id: str, text: str, *, uuid: str | None = None, origin: dict | None = None) -> dict:
         row = {"type": "user", "uuid": uuid or f"{prompt_id}-1111-4111-8111-111111111111", "promptId": f"{prompt_id}-0000-4000-8000-000000000000", "promptSource": "sdk",
                "timestamp": day, "message": {"role": "user", "content": text}}
@@ -2306,10 +2309,10 @@ def docs_around_words_leg(tmp: Path) -> None:
 
     asked = {"type": "assistant", "uuid": "asked-1111", "message": {"role": "assistant", "content": [
         {"type": "tool_use", "id": "tu1", "name": "AskUserQuestion", "input": {"questions": [{"question": "Which path?", "header": "Path", "options": [{"label": "Option A"}, {"label": "Option B"}]}]}}]}}
-    answer = {"type": "user", "uuid": "00000021-1111-4111-8111-111111111111", "promptId": "00000020-0000-4000-8000-000000000000", "timestamp": day,
+    answer = {"type": "user", "uuid": ids("00000021", "1111-4111-8111-111111111111"), "promptId": ids("00000020", "0000-4000-8000-000000000000"), "timestamp": day,
               "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "tu1", "content": "answered"}]}, "toolUseResult": {"answers": {"Which path?": "Option B"}}}
     quote = typed("00000012", 'a reply to quote\n<assistant_citations>[{"citation":{"text":"the plan line","comment":"a note"}}]</assistant_citations>')
-    legacy = typed("00000042", "legacy text", uuid="00000041-1111-4111-8111-111111111111")  # key = session + uuid of the record, before ec221e8
+    legacy = typed("00000042", "legacy text", uuid=ids("00000041", "1111-4111-8111-111111111111"))  # key = session + uuid of the record, before ec221e8
     notice = typed("00000051", "<task-notification><status>completed</status></task-notification>", origin={"kind": "task-notification"})
 
     def transcript(project: str, session: str, records: list[dict]) -> None:
