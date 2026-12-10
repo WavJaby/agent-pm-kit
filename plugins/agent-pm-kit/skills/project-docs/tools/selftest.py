@@ -2504,7 +2504,7 @@ def docs_request_leg(tmp: Path) -> None:
             "def boom(*a, **k): raise OSError('disk gone')\n"
             "os.replace = boom\n"
             "docs_state.record(json.loads(sys.stdin.read()))\n")
-    p = py(boom, json.dumps({"msgs": {"a1b2c3d4.00000009": [{"text": "lost write", "at": f"{P}#D6", "record": "never lands"}]}}))
+    p = py(boom, json.dumps({"msgs": {"a1b2c3d4.00000009": [{"text": "lost write", "at": f"{P}#D6", "record": "never lands", "new": "its own need"}]}}))
     g = json.loads(tool("docs_graph.py", "json", cwd=root).stdout)
     req3 = next((n for n in g["nodes"] if n["id"] == "req:3"), {})
     check("os.replace raises -> ledger row present, doc unchanged, request open, no temp file left",

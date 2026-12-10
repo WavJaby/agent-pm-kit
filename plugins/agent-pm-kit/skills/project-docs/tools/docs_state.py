@@ -191,10 +191,10 @@ def _near(text: str, node: str | None, g: Graph, rows: list[dict], session: str 
 def _refusal(where: str, text: str, near: dict, decision: bool) -> str:
     """The refusal line of a new request: the request it is near, its score, the two ways on (`ref` to that request, or `new` with a reason)."""
     top = near["top"]
-    named = f'near {top["id"]} ({top["state"]}, lexical {top["score"]:.2f}) {json.dumps(_clip(top["text"], NEAR_SHORT), ensure_ascii=False)}' if top else "(no earlier request is near)"
-    why = "`record` makes it a decision" if decision else f'"{_clip(text, NEAR_SHORT)}" scores >= {SIMILAR_REFUSE}'
-    ref = f'{{"ref": "{top["id"]}"}} if that request is the one (with `record`: its decision)' if top else '{"ref": "req:<n>"} for the request it decides'
-    return f'{where}: {why}, {named}: {ref}, or "new": "<why no request covers it>" on the item'
+    why = "`record` makes it a decision" if decision else f"lexical score >= {SIMILAR_REFUSE}"
+    named = f'near {top["id"]} ({top["state"]}, lexical {top["score"]:.2f}) {json.dumps(_clip(top["text"], NEAR_SHORT), ensure_ascii=False)}' if top else "no earlier request near it"
+    ref = f'{{"ref": "{top["id"]}"}} if it is that request (with `record`: its decision)' if top else '{"ref": "req:<n>"} on the request it decides (with `record`)'
+    return f'{where}: {why}; {named}: {ref}, or "new": "<why no request covers it>" on the item'
 
 
 SHA = re.compile(r"[0-9a-fA-F]{4,40}")
