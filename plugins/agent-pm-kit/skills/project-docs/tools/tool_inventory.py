@@ -40,9 +40,10 @@ import re
 import sys
 from pathlib import Path
 
-from _project import ONE_LINE_MAX_WORDS, code_files, git, repo_root
+from _project import ONE_LINE_MAX_WORDS, code_files, git, linked_worktree, repo_root
 
-REPO = repo_root()
+PROJECT = repo_root()  # shared corpus and instruction root
+CHECKOUT = linked_worktree() or PROJECT  # code files and staged scope follow the active checkout
 
 # Declared, not derived: a trailing `Key: value` block at the end of the module docstring.
 FIELD = re.compile(r"^([A-Z][A-Za-z]+):\s+(.*)$")
@@ -102,7 +103,7 @@ def _parse(path: Path) -> dict | None:
             break
         declared[m.group(1)] = m.group(2).strip()
 
-    rel = path.relative_to(REPO)
+    rel = path.relative_to(CHECKOUT)
     return {
         "path": rel.as_posix(),
         # The directory is what it is *about*, exactly as in the docs corpus. No list of known
@@ -122,7 +123,7 @@ def _parse(path: Path) -> dict | None:
 
 
 def collect() -> list[dict]:
-    return sorted(filter(None, (_parse(p) for p in code_files(REPO))), key=lambda t: t["path"])
+    return sorted(filter(None, (_parse(p) for p in code_files(CHECKOUT))), key=lambda t: t["path"])
 
 
 INSTRUCTION_FILES = ("CLAUDE.md", "AGENTS.md")
@@ -180,7 +181,7 @@ def ghost_flags(tools: list[dict]) -> list[str]:
     real = {f for t in tools for f in t["flags"]} | _skill_flags() | {"--help"}
     out = []
     for name in INSTRUCTION_FILES:
-        doc = REPO / name
+        doc = PROJECT / name
         if not doc.is_file():
             continue
         text = doc.read_text(encoding="utf-8", errors="ignore")
@@ -260,7 +261,7 @@ def main() -> int:
     if args.staged:
         # The only honest scope for a pre-commit gate: a commit must not fail over a file the
         # author did not touch.
-        out = git(REPO, "diff", "--cached", "--name-only", "--diff-filter=ACM") or ""
+        out = git(CHECKOUT, "diff", "--cached", "--name-only", "--diff-filter=ACM") or ""
         staged = {line for line in out.splitlines() if line.endswith(".py")}
         tools = [t for t in tools if t["path"] in staged]
     if args.json:

@@ -46,7 +46,7 @@ rec: ONE call per turn, before the reply text, JSON on stdin, every key optional
   state: the item's state, a `state` row (STATE_VALUES grammar: queued, held <blocker>, ask <question>, manager <action>, dropped <date> <why>); null = none (landed, or no longer tracked).
     A value equal to the current one writes nothing.
   away: a manager-away decision pending the manager's review (delegation-orchestrator §8), an `away` row dated today; null = reviewed: clears every marker of the node.
-  commits: the sha resolves in the code root and is stored full; the latest row per node wins. `commit_pairs(rows)` -> {node: sha} feeds `docs_graph.git_state`. A commit judged landed (`> ... landed`) also closes its item's open implementer routing attempts as done (landing_routes); a review hand-back closes none.
+  commits: the sha resolves in the code root and is stored full; the latest row per node wins. `commit_pairs(rows)` -> {node: sha} feeds `docs_graph.git_state`. A landed commit closes only one-dispatch implementer attempts as first-time passes; ambiguous or multi-dispatch attempts stay open with record instructions (landing_routes). A review hand-back closes none.
   close: ends a running dispatch no completion or cancel will end (a worker lost: thread stopped, session gone): a `report` row status `closed` with the reason. Key = the id `show` prints
     on its `running` line, a unique suffix of a dispatch id (several: refused, candidates named), or the item (every running dispatch of it). A cancel through T3 task_cancel or TaskStop needs no close: the hook or the notification records it.
     `req:<n>`: closes an open request with the outcome (answered research, dropped work: no doc, no landing): a `close` row, and every running dispatch of it ends as above. Reasons containing `landed`, `merged`, `released` or `done` need a landed commit row for that request or a live doc reference edge;
@@ -1115,8 +1115,8 @@ def routing_state() -> list[dict]:
 
 
 def landing_routes(g: Graph, gs: dict, rows: list[dict], commits: dict[str, str]) -> list[str]:
-    """Landed commits -> their items' open routing attempts closed as done (route_log.close_landed). An item's tasks: the Task: names of its implementer dispatches in the ledger (first node = the item; no role = implementer).
-    gs state `landed` = the commit is on the default branch; a review hand-back closes nothing. -> output lines: `x <task> routing closed: done <candidate>`; `! <task> routing: ...` for a task with several open attempts."""
+    """Landed commits -> one-dispatch implementer attempts closed as first-time passes (route_log.close_landed). An item's tasks: its implementer Task: names (first dispatch node = item; no role = implementer).
+    gs state `landed` = commit on the default branch; a review hand-back closes nothing. -> output lines: `x <task> routing closed: done <candidate>`; `! <task> routing: <record instruction>` for open attempts not auto-closed."""
     landed = [n for n in commits if (gs["nodes"].get(n) or {}).get("state") == "landed"]
     if not landed:
         return []
@@ -1131,7 +1131,7 @@ def landing_routes(g: Graph, gs: dict, rows: list[dict], commits: dict[str, str]
                  and (nodes := dispatch_nodes(r)) and (lookup(g, nodes[0]) or nodes[0]) == node}
         closed, left = rl.close_landed(proj, tasks)
         out += [f"x {a['task']} routing closed: done {rl.cand_str(a['candidate'])}" for a in closed]
-        out += [f"! {task} routing: several open attempts, the landing closed none (route.py record --candidate)" for task in left]
+        out += [f"! {task} routing: {instruction}" for task, instruction in left.items()]
     return out
 
 

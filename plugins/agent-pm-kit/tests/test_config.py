@@ -71,6 +71,17 @@ class Cli(unittest.TestCase):
         self.assertEqual(self.cfg("unset", "route.fallback.design").returncode, 0)  # back to the shipped entry -> key dropped
         self.assertEqual(self.user_file(), {"route.room_min": 0.8})
 
+    def test_dotted_model_id_set_get_and_unset(self):
+        key = "route.trust.gpt-6.2-sol"
+        r = self.cfg("set", key, "off")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(self.cfg("get", key).stdout), "off")
+        self.assertEqual(self.user_file(), {"route.trust": dict(defaults()["route.trust"]["value"], **{"gpt-6.2-sol": "off"})})
+        r = self.cfg("unset", key)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.user_file(), {})
+        self.assertEqual(json.loads(self.cfg("get", key).stdout), defaults()["route.trust"]["value"]["gpt-6.2-sol"])
+
     def test_temporary_set_show_and_plain_set_drops_it(self):
         d = defaults()
         t0 = time.time()

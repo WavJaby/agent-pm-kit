@@ -6,7 +6,7 @@
 rank KIND [--providers ...] [--json]: pure D3 + A1 pick (route_pick.py) on the tail of usage-log.jsonl, routing log, fits.json and benchmarks; appends one pick row.
   Prints the PICK line, one row per account (best cell, room, 5 h sum, or why closed) and a NOT TRUSTED line for offered models not on route.trust.
 offer [--refresh]: prints the discovered offered model list; --refresh runs `agy models` first.
-record TASK --outcome done|fail|abandoned [--project DIR|'?']: route_log outcome.
+record TASK --outcome done|fail|abandoned [--cause model|brief|outside] [--project DIR|'?']: route_log outcome.
 audit [--all]: route_log audit.
 
 Reads: <state>/routing/log.jsonl, <state>/usage-log.jsonl (tail), <state>/accounts.json, <state>/routing/fits.json, benchmark files, delegation-orchestrator config (route.*), offered-list sources (offer_lib)
@@ -258,7 +258,8 @@ def print_report(rep):
         band = f" ({p['band7'][0]:.2f}-{p['band7'][1]:.2f})" if p.get("band7") else ""
         c5_str = "-" if p["c5_p80"] is None else f"{p['used5']:.0f}+{p['run5']:.0f}+{p['c5_p80']:.0f}"
         cost = "uncosted (no fit)" if p["c7"] is None else f"cheapest there {p['c7']:.2f}{band} %7d; 5h {c5_str} of 100"
-        print(f"PICK {p['cell']} @{_acct_label(p)}{fb}: passes {p['P']:.2f} (own {p['done']}/{p['done'] + p['fail']}, bar {rep['bar']:.2f}); "
+        own_count = f"{p['pass_weight']:.1f}/{p['pass_weight'] + p['fail_weight']:.1f}"
+        print(f"PICK {p['cell']} @{_acct_label(p)}{fb}: passes {p['P']:.2f} (own {own_count}, bar {rep['bar']:.2f}); "
               f"most room {p['room']:.2f} ({p['left_pct']:.0f} % left, {p['time_left_pct']:.0f} % of the week left); {cost}")
     for r in rep["accounts"]:
         lbl = _acct_label(r)
@@ -321,7 +322,10 @@ def _log_cli(a, args):
 
 
 def cmd_record(a):
-    _log_cli(a, ["outcome", a.task, "--outcome", a.outcome] + (["--candidate", a.candidate] if a.candidate else []) + (["--project", a.project] if a.project else []))
+    args = ["outcome", a.task, "--outcome", a.outcome]
+    if a.cause:
+        args += ["--cause", a.cause]
+    _log_cli(a, args + (["--candidate", a.candidate] if a.candidate else []) + (["--project", a.project] if a.project else []))
 
 
 def cmd_audit(a):
@@ -343,6 +347,7 @@ def main(argv=None):
     r = sub.add_parser("record", help="append an outcome row (route_log outcome)")
     r.add_argument("task")
     r.add_argument("--outcome", required=True, choices=rl.OUTCOMES)
+    r.add_argument("--cause", choices=rl.CAUSES, help="required for fail: model, brief, or outside")
     r.add_argument("--candidate", help="attempt candidate (default: the task's only open attempt in the project)")
     r.add_argument("--project", help="project dir whose attempt this closes (default: the current dir's project root); '?' = rows without a project")
     r.set_defaults(run=cmd_record)
