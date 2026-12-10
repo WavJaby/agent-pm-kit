@@ -4,12 +4,12 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { stateRoot } from "./paths.mjs";
+import { NAME, claudeDir, stateRoot } from "./paths.mjs";
 
 const PLUGIN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 /** <state>/setup.json parsed; null when absent or unreadable. */
-function setupRecord(state) {
+export function setupRecord(state = stateRoot()) {
   try { return JSON.parse(fs.readFileSync(path.join(state, "setup.json"), "utf8")); } catch { return null; }
 }
 
@@ -37,6 +37,11 @@ export function moduleOn(name, state = stateRoot(), root = PLUGIN_ROOT) {
   const m = manifestOf(root);
   if (!isRecord(rec) || !Object.hasOwn(rec, "modules")) return counted(name, m, {});
   return rec.choice === "import" && counted(name, m, rec);
+}
+
+/** This Claude session's config dir loads the installed rules: choice import recorded and <config>/rules/agent-pm-kit there (a config dir setup never linked has none). */
+export function claudeImported(state = stateRoot()) {
+  return setupRecord(state)?.choice === "import" && fs.existsSync(path.join(claudeDir(), "rules", NAME));
 }
 
 /** Platform rules imported at setup (setup.json "platforms".<platform>.choice = import); no record or an unreadable one -> false. */

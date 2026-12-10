@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { moduleOn } from "../lib/modules.mjs";
+import { claudeImported, moduleOn } from "../lib/modules.mjs";
 
 function withState(rec, fn) {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), "apk-modules-"));
@@ -77,3 +77,19 @@ test("moduleOn groups: the chosen member on, the other off; declined rules -> ev
   });
   withState({ choice: "skip", rules: "declined", modules: [], offered: ALL_OFFERED }, (d) => assert.equal(moduleOn("code-search-auto", d, root), false));
 }));
+
+test("claudeImported: choice import recorded and the rules link in this session's config dir; either one alone -> false", () => {
+  const cfg = fs.mkdtempSync(path.join(os.tmpdir(), "apk-cfg-"));
+  const saved = process.env.CLAUDE_CONFIG_DIR;
+  process.env.CLAUDE_CONFIG_DIR = cfg;
+  try {
+    withState({ choice: "import" }, (d) => assert.equal(claudeImported(d), false));
+    fs.mkdirSync(path.join(cfg, "rules", "agent-pm-kit"), { recursive: true });
+    withState({ choice: "import" }, (d) => assert.equal(claudeImported(d), true));
+    withState({ choice: "skip" }, (d) => assert.equal(claudeImported(d), false));
+    withState(undefined, (d) => assert.equal(claudeImported(d), false));
+  } finally {
+    if (saved === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = saved;
+    fs.rmSync(cfg, { recursive: true, force: true });
+  }
+});

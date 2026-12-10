@@ -1037,7 +1037,7 @@ def codex_override(agents_md, rules):
     """-> AGENTS.override.md bytes: header, the user's AGENTS.md as it is, the text of each shared/ rule of the installed names rules from <state>/rules/shared, then the personal store's INDEX.md when present.
     Codex has no import syntax -> the index is copied in; personal.py sync regenerates the override through this function after each index change."""
     own = read_text(agents_md).rstrip("\n")
-    parts = [OVR_HEAD] + ([own] if own.strip() else []) + [read_text(installed_path(f"shared/{r}")).rstrip("\n") for r in sorted(shared_stems(rules))]  # by name, as Claude's rules/ dir and agy's file names: zz-baseline last
+    parts = [OVR_HEAD] + ([own] if own.strip() else []) + [read_text(installed_path(f"shared/{r}")).rstrip("\n") for r in sorted(shared_stems(rules))]  # by name, as Claude's rules/ dir and agy's file names; no text depends on the order
     index = read_text(personal_index()).rstrip("\n")
     parts += [index] if index.strip() else []
     return ("\n\n".join(parts) + "\n").encode("utf-8")
@@ -2470,7 +2470,7 @@ def platforms_selftest(ok, run):
         # import: override = header + AGENTS.md + every rule; AGENTS.md untouched
         a = run(h, "apply", "--platform", "codex", "--choice", "import")
         ovr = read_text(os.path.join(cx, "AGENTS.override.md"))
-        ok(a.get("written") == [os.path.join(cx, "AGENTS.override.md")] and ovr.startswith(head + "\n\n# Mine\n\nKeep me.\n\n# Code search\n") and ovr.endswith(read_text(os.path.join(RULES_DIR, "shared", "zz-baseline.md")).rstrip("\n") + "\n\n" + PERSONAL_HEAD)
+        ok(a.get("written") == [os.path.join(cx, "AGENTS.override.md")] and ovr.startswith(head + "\n\n# Mine\n\nKeep me.\n\n# Code search\n") and ovr.endswith(read_text(os.path.join(RULES_DIR, "modules", "writing.md")).rstrip("\n") + "\n\n" + PERSONAL_HEAD)
            and "# Personal memory" not in ovr.replace(PERSONAL_HEAD, "")
            and git_txt in ovr, f"codex import: override {ovr[:200]!r}")
         ok(read_bytes(agents) == b"\xef\xbb\xbf# Mine\r\n\r\nKeep me.\r\n", "codex import: AGENTS.md written")
@@ -2560,7 +2560,7 @@ def modules_selftest(ok, run):
         ok(read_bytes(os.path.join(rd, "agent-pm-kit-tidy.md")) == b"---\ntrigger: always_on\n---\n\n@[tidy](" + tidy_abs.encode() + b")\n", "modules agy: tidy file bytes")
         run(h, "apply", "--platform", "codex", "--choice", "import", *fm)
         ovr = read_text(os.path.join(h, ".codex", "AGENTS.override.md"))
-        ok("\n\n# Tidy\n\n- keep it tidy\n\n" in ovr and ovr.endswith(read_text(os.path.join(RULES_DIR, "shared", "zz-baseline.md")).rstrip("\n") + "\n\n" + PERSONAL_HEAD), f"modules codex: override tail {ovr[-80:]!r}")
+        ok("\n\n# Tidy\n\n- keep it tidy\n\n" in ovr and ovr.endswith(read_text(os.path.join(h, "fixture-mods", "modules", "tidy.md")).rstrip("\n") + "\n\n" + PERSONAL_HEAD), f"modules codex: override tail {ovr[-80:]!r}")
         # skip records the set for the other platforms; none chosen -> their module files go
         sk = run(h, "apply", "--choice", "skip", "--modules", "", *fm)
         ok(sk["rules"] == "declined" and sk["modules"] == [] and not os.path.exists(os.path.join(state_rules, "shared", "tidy.md")), f"modules skip: {sk}")
@@ -2674,8 +2674,8 @@ def group_selftest(ok, run):
         fixture(mods, good)
         s = run(h, "sync", *fm)
         rec = read_json(os.path.join(h, f".{NAME}", "setup.json"))
-        ok("cs-auto" in s.get("written", []) and "cs-auto" in rec.get("installed", []) and "cs-built" not in rec.get("installed", []), f"group sync: installed {rec.get('installed')} written {s}")
-        ok(os.path.isfile(os.path.join(h, f".{NAME}", "rules", "cs-auto.md")) and not os.path.exists(os.path.join(h, f".{NAME}", "rules", "cs-built.md")), "group sync: default member file")
+        ok("pm/cs-auto" in s.get("written", []) and "pm/cs-auto" in rec.get("installed", []) and "pm/cs-built" not in rec.get("installed", []), f"group sync: installed {rec.get('installed')} written {s}")
+        ok(os.path.isfile(os.path.join(h, f".{NAME}", "rules", "pm", "cs-auto.md")) and not os.path.exists(os.path.join(h, f".{NAME}", "rules", "pm", "cs-built.md")), "group sync: default member file")
         ok(rec.get("offered") == ["tidy"] and rec.get("modules") == ["tidy"], f"group sync: offered or modules changed {rec}")
 
 
@@ -2683,29 +2683,29 @@ def keep_selftest(ok, run):
     """--keep on a temp home: the user's text survives later applies of every platform and reaches the Codex override; "" restores; unknown refused; a kept name that leaves the set goes."""
     st = f".{NAME}"
     mine, longer = b"# Git\n\n- my own git line\n", b"# Git\n\n" + b"x" * 24000 + b"\n"
-    shipped = read_bytes(os.path.join(RULES_DIR, "git.md"))
-    other = read_bytes(os.path.join(RULES_DIR, "execution.md"))
+    shipped = read_bytes(os.path.join(RULES_DIR, "shared", "git.md"))
+    other = read_bytes(os.path.join(RULES_DIR, "shared", "execution.md"))
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as h:
         os.makedirs(os.path.join(h, ".gemini"))
         os.makedirs(os.path.join(h, ".codex"))
-        git, exe = (os.path.join(h, st, "rules", f) for f in ("git.md", "execution.md"))
+        git, exe = (os.path.join(h, st, "rules", "shared", f) for f in ("git.md", "execution.md"))
         rec = lambda: read_json(os.path.join(h, st, "setup.json"))
         kept_rows = lambda: {r["rule"] for r in run(h, "compare") if r.get("kept")}
         run(h, "apply", "--choice", "import")
         write_bytes(git, mine)
         for args in (("apply", "--choice", "import"), ("apply", "--platform", "codex", "--choice", "import"), ("apply", "--platform", "antigravity", "--choice", "skip")):
             before = tree_snapshot(h)
-            r = run(h, *args, "--keep", "git,nope", rc=1)
+            r = run(h, *args, "--keep", "shared/git,nope", rc=1)
             ok("--keep: not in the installed rule set: nope" in str(r) and tree_snapshot(h) == before, f"keep unknown {args}: not refused {r!r:.200}")
-        ok("--keep goes with apply" in str(run(h, "compare", "--keep", "git", rc=2)), "keep: --keep outside apply not refused")
-        a = run(h, "apply", "--choice", "import", "--keep", "git.md")
-        ok(a.get("keep") == ["git"] and rec()["keep"] == ["git"] and read_bytes(git) == mine and kept_rows() == {"git"}, f"keep: {a!r:.300}")
+        ok("--keep goes with apply" in str(run(h, "compare", "--keep", "shared/git", rc=2)), "keep: --keep outside apply not refused")
+        a = run(h, "apply", "--choice", "import", "--keep", "shared/git.md")
+        ok(a.get("keep") == ["shared/git"] and rec()["keep"] == ["shared/git"] and read_bytes(git) == mine and kept_rows() == {"shared/git"}, f"keep: {a!r:.300}")
         # (args, whether it installs the rule set: a platform skip writes no rule file)
         for args, installs in ((("apply", "--choice", "import"), True), (("apply", "--choice", "skip"), True), (("apply", "--platform", "codex", "--choice", "import"), True),
                                (("apply", "--platform", "antigravity", "--choice", "import"), True), (("apply", "--platform", "antigravity", "--choice", "skip"), False)):
             write_bytes(exe, b"# stale\n")
             run(h, *args)
-            ok(read_bytes(git) == mine and read_bytes(exe) == (other if installs else b"# stale\n") and rec()["keep"] == ["git"], f"keep lost by {args}")
+            ok(read_bytes(git) == mine and read_bytes(exe) == (other if installs else b"# stale\n") and rec()["keep"] == ["shared/git"], f"keep lost by {args}")
         ok("- my own git line" in read_text(os.path.join(h, ".codex", "AGENTS.override.md")), "keep: codex override lacks the kept text")
         write_bytes(git, longer)
         r = run(h, "apply", "--platform", "antigravity", "--choice", "import", rc=1)
@@ -2715,35 +2715,41 @@ def keep_selftest(ok, run):
         ok(read_bytes(git) == shipped and "keep" not in rec() and kept_rows() == set(), "keep \"\": shipped text not back")
         # recorded through a platform apply; a missing kept file is installed
         os.remove(git)
-        run(h, "apply", "--platform", "codex", "--choice", "import", "--keep", "git")
-        ok(read_bytes(git) == shipped and rec()["keep"] == ["git"], "keep: missing file not installed or not recorded by --platform")
+        run(h, "apply", "--platform", "codex", "--choice", "import", "--keep", "shared/git")
+        ok(read_bytes(git) == shipped and rec()["keep"] == ["shared/git"], "keep: missing file not installed or not recorded by --platform")
         # a file setup never installed: survives every apply, listed by compare; a recorded one the set no longer holds goes
-        foreign, dropped = (os.path.join(h, st, "rules", f) for f in ("mine.md", "olden.md"))
+        foreign, dropped = (os.path.join(h, st, "rules", "shared", f) for f in ("mine.md", "olden.md"))
         write_bytes(foreign, b"# Mine\n")
         write_bytes(dropped, b"# Olden\n")
-        write_bytes(os.path.join(h, st, "setup.json"), json.dumps({**rec(), "installed": rec()["installed"] + ["olden"]}).encode())
+        write_bytes(os.path.join(h, st, "setup.json"), json.dumps({**rec(), "installed": rec()["installed"] + ["shared/olden"]}).encode())
         for args in (("apply", "--choice", "import"), ("apply", "--platform", "codex", "--choice", "import"), ("apply", "--platform", "antigravity", "--choice", "import")):
             run(h, *args)
             ok(read_bytes(foreign) == b"# Mine\n" and not os.path.exists(dropped), f"foreign: {args} removed it or left the dropped rule")
         rows = [r for r in run(h, "compare") if r["status"] == "foreign"]
-        ok(rows == [{"rule": "mine", "status": "foreign", "path": foreign}], f"foreign: compare {rows}")
-        # a record without "installed": the names under rules / modules still count as setup's
-        write_bytes(os.path.join(h, st, "setup.json"), json.dumps({k: v for k, v in rec().items() if k != "installed"}).encode())
+        ok(rows == [{"rule": "shared/mine", "status": "foreign", "path": foreign}], f"foreign: compare {rows}")
+        # a pre-split record (flat names, or none recorded as "installed"): apply refuses naming the migration, nothing written; sync leaves the old copies
+        now = rec()
+        for old in ({**now, "installed": ["git", "worker"]}, {k: v for k, v in now.items() if k != "installed"}):
+            write_bytes(os.path.join(h, st, "setup.json"), json.dumps(old).encode())
+            before = tree_snapshot(h)
+            r = run(h, "apply", "--choice", "import", rc=1)
+            ok("0.1.25_rules_split" in str(r) and run(h, "sync") == {"written": [], "codex": [], "recorded": False} and tree_snapshot(h) == before, f"pre-split record: not refused or written {r!r:.200}")
+        write_bytes(os.path.join(h, st, "setup.json"), json.dumps(now).encode())
         gone = fresh_default()[-1]
         run(h, "apply", "--choice", "import", "--modules", ",".join(fresh_default()[:-1]))
-        ok(not os.path.exists(os.path.join(h, st, "rules", f"{gone}.md")) and os.path.isfile(foreign), f"foreign: record without installed kept {gone}")
+        ok(not os.path.exists(os.path.join(h, st, "rules", "shared", f"{gone}.md")) and os.path.isfile(foreign), f"foreign: unchosen {gone} left or the user's file removed")
         # a kept module that leaves the set: file and record go
         mod = fresh_default()[0]
-        run(h, "apply", "--choice", "import", "--keep", mod)
+        run(h, "apply", "--choice", "import", "--keep", f"shared/{mod}")
         run(h, "apply", "--choice", "import", "--modules", "")
-        ok(not os.path.exists(os.path.join(h, st, "rules", f"{mod}.md")) and "keep" not in rec(), f"keep: unchosen module {mod} left")
+        ok(not os.path.exists(os.path.join(h, st, "rules", "shared", f"{mod}.md")) and "keep" not in rec(), f"keep: unchosen module {mod} left")
 
 
 def sync_selftest(ok, run):
     """sync on a fixture manifest (--fake-modules): a changed module text reaches the installed copy and the Codex override, a kept file stays, the unchanged set records the shipped rules_sha
     (Claude + Codex import records; a declined record keeps its sha); a new module in the manifest = set changed: texts synced, every sha kept; no "installed" -> nothing. Expected shas: spec_sha."""
     st = f".{NAME}"
-    entry = {"question": "Keep it tidy?", "example": "tidy", "binds": "pm", "settings_keys": []}
+    entry = {"question": "Keep it tidy?", "example": "tidy", "binds": "all", "settings_keys": []}
     old_tidy, new_tidy, mine = b"# Tidy\n\n- keep it tidy\n", b"# Tidy\n\n- keep it tidier\n", b"# Git\n\n- mine\n"
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as h:
         mods = os.path.join(h, "fixture-mods")
@@ -2751,21 +2757,21 @@ def sync_selftest(ok, run):
         write_bytes(os.path.join(mods, "modules", "tidy.md"), old_tidy)
         fm = ("--fake-modules", mods)
         rec = lambda: read_json(os.path.join(h, st, "setup.json"))
-        copy = lambda n: read_bytes(os.path.join(h, st, "rules", f"{n}.md"))
+        copy = lambda n: read_bytes(os.path.join(h, st, "rules", *f"{n}.md".split("/")))
         ovr = os.path.join(h, ".codex", "AGENTS.override.md")
         ok(run(h, "sync", *fm) == {"written": [], "codex": [], "recorded": False} and not os.path.exists(os.path.join(h, st)), "sync before setup wrote something")
         os.makedirs(os.path.join(h, ".codex"))
-        run(h, "apply", "--choice", "import", "--modules", "tidy", "--keep", "git", *fm)
+        run(h, "apply", "--choice", "import", "--modules", "tidy", "--keep", "shared/git", *fm)
         run(h, "apply", "--platform", "codex", "--choice", "import", *fm)
         ok(rec()["offered"] == ["tidy"], f"sync: apply did not record offered {rec()}")
         old_sha = rec()["rules_sha"]
         ok(run(h, "sync", *fm) == {"written": [], "codex": [], "recorded": True} and rec()["rules_sha"] == old_sha, "sync: a current install changed")
-        write_bytes(os.path.join(h, st, "rules", "git.md"), mine)
-        write_bytes(os.path.join(h, st, "rules", "execution.md"), b"# stale\n")
+        write_bytes(os.path.join(h, st, "rules", "shared", "git.md"), mine)
+        write_bytes(os.path.join(h, st, "rules", "shared", "execution.md"), b"# stale\n")
         write_bytes(os.path.join(mods, "modules", "tidy.md"), new_tidy)
         s = run(h, "sync", *fm)
-        ok(sorted(s["written"]) == ["execution", "tidy"] and s["codex"] == [ovr] and s["recorded"] is True, f"sync: {s}")
-        ok(copy("tidy") == new_tidy and copy("git") == mine and copy("execution") == read_bytes(os.path.join(RULES_DIR, "execution.md")), "sync: copies not current or the kept file overwritten")
+        ok(sorted(s["written"]) == ["shared/execution", "shared/tidy"] and s["codex"] == [ovr] and s["recorded"] is True, f"sync: {s}")
+        ok(copy("shared/tidy") == new_tidy and copy("shared/git") == mine and copy("shared/execution") == read_bytes(os.path.join(RULES_DIR, "shared", "execution.md")), "sync: copies not current or the kept file overwritten")
         ok("- keep it tidier" in read_text(ovr) and "- mine" in read_text(ovr), "sync: codex override not regenerated from the copies")
         want = spec_sha(mods, ["tidy"])
         ok(want != old_sha and rec()["rules_sha"] == want and rec()["platforms"]["codex"]["rules_sha"] == want, f"sync: shas not recorded {rec()['rules_sha']} {want}")
@@ -2773,14 +2779,14 @@ def sync_selftest(ok, run):
         run(h, "apply", "--choice", "skip", *fm)
         write_bytes(os.path.join(mods, "modules", "tidy.md"), old_tidy)
         s = run(h, "sync", *fm)
-        ok(s["written"] == ["tidy"] and rec()["rules_sha"] == want and rec()["platforms"]["codex"]["rules_sha"] == spec_sha(mods, ["tidy"]), f"sync declined: {s} {rec()['rules_sha']}")
+        ok(s["written"] == ["shared/tidy"] and rec()["rules_sha"] == want and rec()["platforms"]["codex"]["rules_sha"] == spec_sha(mods, ["tidy"]), f"sync declined: {s} {rec()['rules_sha']}")
         # a new module offered: set changed -> texts synced, shas kept (the nudge asks the module question)
         before = rec()
         write_bytes(os.path.join(mods, "modules.json"), json.dumps({"tidy": entry, "loud": entry}).encode())
         write_bytes(os.path.join(mods, "modules", "loud.md"), b"# Loud\n")
         write_bytes(os.path.join(mods, "modules", "tidy.md"), new_tidy)
         s = run(h, "sync", *fm)
-        ok(s["written"] == ["tidy"] and s["recorded"] is False and rec() == before and copy("loud") is None, f"sync set changed: {s}")
+        ok(s["written"] == ["shared/tidy"] and s["recorded"] is False and rec() == before and copy("shared/loud") is None, f"sync set changed: {s}")
 
 
 SPEC_DIRS = {"all": "shared", "pm": "pm", "workers": "worker"}  # selftest expectation of BINDS_DIR, written out
@@ -2811,11 +2817,11 @@ def fresh_default(root=RULES_DIR):
 
 
 def rule_tree_problems(root=RULES_DIR):
-    """-> problems of a shipped rules tree (root = rules/: core *.md, modules.json, modules/*.md); [] = sound. Three invariants:
+    """-> problems of a shipped rules tree (root = rules/: core <audience>/*.md, modules.json, modules/*.md); [] = sound. Three invariants:
     manifest keys == modules/*.md stems (a stray file is never installed, an entry without file breaks setup);
     no core file names a module (`name`, name.md, modules/name, or its H1 title, case-sensitive) -- core is always installed, a module may be off -> dangling reference;
     every line with a letter or digit lives once across all files (one home per rule; a copy in core survives the module being off, a copy in two modules drifts), except
-    a line shared only by members of one group (alternatives, never installed together). Lines of markup only (`|---|`) are exempt."""
+    a line shared only by members of one group (alternatives, never installed together) and a heading shared by the audience parts of one core file (shared/git.md, pm/git.md). Lines of markup only (`|---|`) are exempt."""
     probs = []
     try:
         with open(os.path.join(root, "modules.json"), encoding="utf-8") as f:
@@ -2828,7 +2834,7 @@ def rule_tree_problems(root=RULES_DIR):
     probs += [f"modules/{n}.md: no modules.json entry" for n in sorted(stems - keys)]
     probs += [f"modules.json: {n}: no modules/{n}.md" for n in sorted(keys - stems)]
     texts = {f"modules/{n}.md": read_text(os.path.join(root, "modules", f"{n}.md")) for n in sorted(stems)}
-    core = {os.path.basename(p): read_text(p) for p in rule_files(root)}
+    core = {f"{n}.md": read_text(p) for n, p in rule_files(root)}
     for n in sorted(stems):
         title = next((ln[2:].strip() for ln in texts[f"modules/{n}.md"].splitlines() if ln.startswith("# ")), None)
         ref = re.compile("|".join([re.escape(f"`{n}`"), rf"\b{re.escape(n)}\.md\b", rf"\bmodules/{re.escape(n)}\b"] + ([rf"\b{re.escape(title)}\b"] if title else [])))
@@ -2844,7 +2850,10 @@ def rule_tree_problems(root=RULES_DIR):
     def alternatives(at):  # every place a module of one group: only one of them is ever installed
         gs = {group_of.get(a.rsplit(":", 1)[0]) for a in at}
         return len(gs) == 1 and None not in gs
-    probs += [f"line in {len(at)} places ({', '.join(at)}): {ln[:80]}" for ln, at in seen.items() if len(at) > 1 and not alternatives(at)]
+    def parts(ln, at):  # the same heading over the audience parts of one core file
+        files = [a.rsplit(":", 1)[0] for a in at]
+        return ln.startswith("#") and len(set(files)) == len(files) and all(f in core for f in files) and len({f.split("/")[1] for f in files}) == 1
+    probs += [f"line in {len(at)} places ({', '.join(at)}): {ln[:80]}" for ln, at in seen.items() if len(at) > 1 and not alternatives(at) and not parts(ln, at)]
     return probs
 
 
@@ -2856,14 +2865,19 @@ def rule_tree_selftest(ok):
     last = next(n for n in reversed(mods) if "group" not in mods[n])  # a group member's title is its alternatives' too
     line = next(ln for ln in read_text(module_file(first, RULES_DIR)).splitlines() if ln.startswith("- "))
     title = read_text(module_file(last, RULES_DIR)).splitlines()[0][2:]
-    git_lines = len(read_text(os.path.join(RULES_DIR, "git.md")).splitlines())
+    git_text, pm_lines = read_text(os.path.join(RULES_DIR, "shared", "git.md")).splitlines(), len(read_text(os.path.join(RULES_DIR, "pm", "git.md")).splitlines())
+    git_lines = len(git_text)
+    git_rule = next(ln for ln in git_text if ln.startswith("- "))
+    git_at = git_text.index(git_rule) + 1
     first_at = read_text(module_file(first, RULES_DIR)).splitlines().index(line) + 1
     mutations = {
         "stray module file": (lambda r: write_bytes(os.path.join(r, "modules", "stray.md"), b"# Stray\n\n- stray rule\n"), ["modules/stray.md: no modules.json entry"]),
         "entry without file": (lambda r: os.remove(os.path.join(r, "modules", f"{first}.md")), [f"modules.json: {first}: no modules/{first}.md"]),
-        "core names a module (backticks)": (lambda r: append(os.path.join(r, "git.md"), f"- see `{first}`\n"), [f"git.md:{git_lines + 1}: names module {first}"]),
-        "core names a module (title)": (lambda r: append(os.path.join(r, "git.md"), f"- see {title}\n"), [f"git.md:{git_lines + 1}: names module {last}"]),
-        "line in two files": (lambda r: append(os.path.join(r, "git.md"), line + "\n"), [f"line in 2 places (git.md:{git_lines + 1}, modules/{first}.md:{first_at}): {line[:80]}"]),
+        "core names a module (backticks)": (lambda r: append(os.path.join(r, "shared", "git.md"), f"- see `{first}`\n"), [f"shared/git.md:{git_lines + 1}: names module {first}"]),
+        "core names a module (title)": (lambda r: append(os.path.join(r, "shared", "git.md"), f"- see {title}\n"), [f"shared/git.md:{git_lines + 1}: names module {last}"]),
+        "line in two files": (lambda r: append(os.path.join(r, "shared", "git.md"), line + "\n"), [f"line in 2 places (shared/git.md:{git_lines + 1}, modules/{first}.md:{first_at}): {line[:80]}"]),
+        "rule line in two audience parts": (lambda r: append(os.path.join(r, "pm", "git.md"), git_rule + "\n"), [f"line in 2 places (pm/git.md:{pm_lines + 1}, shared/git.md:{git_at}): {git_rule[:80]}"]),
+        "heading in two core files": (lambda r: append(os.path.join(r, "shared", "git.md"), "# Execution\n"), [f"line in 4 places (pm/execution.md:1, shared/execution.md:1, shared/git.md:{git_lines + 1}, worker/execution.md:1): # Execution"]),
     }
     for what, (mutate, want) in mutations.items():
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as h:

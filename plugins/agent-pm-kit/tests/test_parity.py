@@ -364,23 +364,25 @@ class Parity(unittest.TestCase):
         import setup
         with tempfile.TemporaryDirectory() as d:
             rules = os.path.join(d, "rules")
-            os.makedirs(os.path.join(rules, "modules"))
-            for n in ("roles", "git"):
+            for n in ("modules", "pm", "shared"):
+                os.makedirs(os.path.join(rules, n))
+            for n in ("shared/roles", "pm/git"):
                 with open(os.path.join(rules, f"{n}.md"), "w", encoding="utf-8") as f:
                     f.write(f"# {n}\n")
             entry = {"question": "q?", "example": "e", "binds": "pm", "settings_keys": []}
             with open(os.path.join(rules, "modules.json"), "w", encoding="utf-8") as f:
-                json.dump({"tidy": entry, "loud": entry}, f)  # manifest order is not name order
+                json.dump({"tidy": entry, "loud": {**entry, "binds": "workers"}}, f)  # manifest order is not name order
             for n in ("tidy", "loud"):
                 with open(os.path.join(rules, "modules", f"{n}.md"), "w", encoding="utf-8") as f:
                     f.write(f"# {n}\n")
             recs = {  # literal expectations: core sorted by name, then chosen modules in manifest order
-                "same": ({"installed": ["git", "roles", "tidy", "loud"], "modules": ["loud", "tidy"], "offered": ["tidy", "loud"]}, True),
-                "none chosen": ({"installed": ["git", "roles"], "modules": [], "offered": ["tidy", "loud"]}, True),
-                "new module offered": ({"installed": ["git", "roles", "tidy"], "modules": ["tidy"], "offered": ["tidy"]}, False),
-                "new core file": ({"installed": ["roles", "tidy"], "modules": ["tidy"], "offered": ["tidy", "loud"]}, False),
-                "module order": ({"installed": ["git", "roles", "loud", "tidy"], "modules": ["loud", "tidy"], "offered": ["tidy", "loud"]}, False),
-                "no offered (older record)": ({"installed": ["git", "roles"], "modules": []}, False),
+                "same": ({"installed": ["pm/git", "shared/roles", "pm/tidy", "worker/loud"], "modules": ["loud", "tidy"], "offered": ["tidy", "loud"]}, True),
+                "none chosen": ({"installed": ["pm/git", "shared/roles"], "modules": [], "offered": ["tidy", "loud"]}, True),
+                "new module offered": ({"installed": ["pm/git", "shared/roles", "pm/tidy"], "modules": ["tidy"], "offered": ["tidy"]}, False),
+                "new core file": ({"installed": ["shared/roles", "pm/tidy"], "modules": ["tidy"], "offered": ["tidy", "loud"]}, False),
+                "module order": ({"installed": ["pm/git", "shared/roles", "worker/loud", "pm/tidy"], "modules": ["loud", "tidy"], "offered": ["tidy", "loud"]}, False),
+                "no offered (older record)": ({"installed": ["pm/git", "shared/roles"], "modules": []}, False),
+                "pre-split (flat names)": ({"installed": ["git", "roles"], "modules": [], "offered": ["tidy", "loud"]}, False),
                 "no installed": ({"modules": [], "offered": ["tidy", "loud"]}, False),
             }
             saved = setup.RULES_DIR, setup.MOD_ROOT[0]
@@ -392,6 +394,20 @@ class Parity(unittest.TestCase):
                         self.assertEqual((js, setup.set_unchanged(rec)), (want, want))
             finally:
                 setup.RULES_DIR, setup.MOD_ROOT[0] = saved
+
+    def test_pre_split_equal(self):
+        # the hooks leave a pre-split install alone on lib/rules.mjs preSplit; setup refuses or skips it on tools/setup.py pre_split: one decision, two languages
+        url = "file:///" + os.path.join(ROOT, "lib", "rules.mjs").replace("\\", "/").lstrip("/")
+        sys.path.insert(0, os.path.join(ROOT, "tools"))
+        import setup
+        recs = [({}, False), ({"installed": []}, False), ({"installed": ["shared/git", "pm/git"], "modules": ["tidy"]}, False), ({"installed": ["shared/git", "worker"]}, True), ({"installed": ["git"]}, True),
+                ({"choice": "import", "rules": ["git"]}, True), ({"choice": "skip", "rules": "declined", "modules": []}, False), ({"choice": "skip", "rules": "declined", "modules": ["tidy"]}, True),
+                ({"platforms": {"codex": {"rules": ["git"]}}}, True), ({"platforms": {"codex": {"rules": ["shared/git"]}}}, False)]
+        with tempfile.TemporaryDirectory() as d:
+            js = run([shutil.which("node"), "--input-type=module", "-e", f"import * as r from {json.dumps(url)}; console.log(JSON.stringify({json.dumps([r for r, _ in recs])}.map(r.preSplit)))"], d)
+        for (rec, want), got in zip(recs, js, strict=True):
+            with self.subTest(rec=rec):
+                self.assertEqual((got, setup.pre_split(rec)), (want, want))
 
     def test_module_on_equal(self):
         # hooks gate text on lib/modules.mjs moduleOn; setup gates module-owned settings keys on tools/setup.py module_on: one decision, two languages

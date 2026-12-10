@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: MIT
-// SessionStart hook: Worker -> what to load and follow; PM -> nothing of its own (silent when the lines below are empty). SubagentStart of a plugin worker agent (agents/<role>.md): agentNote, the rules that agent's omitted CLAUDE.md would have carried. PM: + one line of non-default config values and account policies (lib/config.mjs), + one line of hook errors since the last start (lib/hook-errors.mjs). Worker: + its context caps + the intake command (uv runs this install's docs_graph.py). Never fails the session; an error is logged.
+// SessionStart hook: Worker -> what to load and follow; PM -> nothing of its own (silent when the lines below are empty). SubagentStart of a plugin worker agent (agents/<role>.md): agentNote, the worker rules its global rules lack. PM: + one line of non-default config values and account policies (lib/config.mjs), + one line of hook errors since the last start (lib/hook-errors.mjs). Worker: + its context caps + the intake command (uv runs this install's docs_graph.py). Never fails the session; an error is logged.
 import { configLine, effective, FAMILIES, family, forFamily } from "../lib/config.mjs";
 import { hookError, markHookErrorsReported, unreportedHookErrors } from "../lib/hook-errors.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { moduleOn, platformImported } from "../lib/modules.mjs";
-import { NAME, claudeDir, hookErrorLog, layoutOn, projectRoot, stateOn } from "../lib/paths.mjs";
-import { workerRules } from "../lib/rules.mjs";
+import { claudeImported, moduleOn, platformImported, setupRecord } from "../lib/modules.mjs";
+import { NAME, claudeDir, hookErrorLog, layoutOn, projectRoot, stateOn, stateRoot } from "../lib/paths.mjs";
+import { NOTE_MAX, fitRules, workerRules } from "../lib/rules.mjs";
 import { CAP_ROWS } from "../lib/worker-caps.mjs";
 import { PM, WORKER, addContext, readPayload, replyIsRead, role, sticky } from "./sticky.mjs";
 
@@ -20,13 +20,13 @@ const WORKER_NOTE = {
     "Follow your brief: role, scope, paths and definition of done are there and in the rules section Worker. Do not load project-docs: this project is dispatch-only (layout off), so no docs/ layout rules apply. Write no `@@` hidden notes: nothing extracts them here.",
 };
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-// Plugin agent types (agents/<role>.md) start with this; any other subagent loads CLAUDE.md itself and gets nothing here.
+// Plugin agent types (agents/<role>.md) start with this; any other subagent gets nothing here.
 const AGENT_PREFIX = `${NAME}:`;
 
-// Project instruction files Claude Code loads from cwd and each ancestor; omitClaudeMd drops them with the user one.
+// Project instruction files Claude Code loads from cwd and each ancestor; a non-Claude worker loads none of them.
 const PROJECT_MDS = ["CLAUDE.md", path.join(".claude", "CLAUDE.md"), "CLAUDE.local.md"];
 
-/** Project CLAUDE.md files an omitClaudeMd agent misses: PROJECT_MDS in cwd and every ancestor, outermost first (Claude Code's load order). The user file <config>/CLAUDE.md is not one: the worker rules replace it. */
+/** Project CLAUDE.md files a non-Claude worker misses: PROJECT_MDS in cwd and every ancestor, outermost first (Claude Code's load order). The user file <config>/CLAUDE.md is not one. */
 export function projectMds(cwd) {
   if (typeof cwd !== "string" || !cwd) return [];
   const user = path.resolve(claudeDir(), "CLAUDE.md");
@@ -37,7 +37,6 @@ export function projectMds(cwd) {
   }
 }
 
-/** SubagentStart note of a pm-kit worker agent (omitClaudeMd, Skill + Agent denied): what replaces CLAUDE.md and the skill listing (project CLAUDE.md files of cwd by path), + caps (payload has no model) + the intake command + the worker rule set. root = plugin root. */
 /** Docs rule of a worker note: dispatch-only = no layout rules, no @@ hidden notes; full = the project-docs and design-principles skills by path. */
 function docsRuleLine(root, dispatch) {
   const skill = (n) => path.join(root, "skills", n, "SKILL.md");
@@ -52,25 +51,29 @@ function projectLine(cwd) {
   return mds.length ? `Project instructions, not loaded for you: read first, before anything else (they name the definition of done): ${mds.join(", ")}.` : "";
 }
 
-/** SubagentStart note of a pm-kit worker agent (omitClaudeMd, Skill + Agent denied): what replaces CLAUDE.md and the skill listing (project CLAUDE.md files of cwd by path), + caps (payload has no model) + the intake command + the worker rule set. root = plugin root. */
+/** SubagentStart note of a pm-kit worker agent (Skill + Agent denied; CLAUDE.md files and the shared rules load as in any session): docs rule, caps (payload has no model), intake command, then the rules its global set lacks (workerRules). root = plugin root. */
 export function agentNote(cwd, root = ROOT) {
   const dispatch = isDispatchOnly(cwd);
-  const head = "pm-kit worker agent: no CLAUDE.md is loaded and the Skill and Agent tools are off. " + docsRuleLine(root, dispatch);
+  const head = "pm-kit worker agent: the Skill and Agent tools are off. " + docsRuleLine(root, dispatch);
   let caps = "";
   try { caps = capLine("", "native"); } catch (e) { hookError("session-note:config", e); }
-  return [head, projectLine(cwd), caps, intakeLine(root, dispatch), "Worker rules (rules/worker.md + the rule modules that bind workers):", workerRules(root, (n) => moduleOn(n))].filter(Boolean).join("\n");
+  const lines = [head, caps, intakeLine(root, dispatch)].filter(Boolean).join("\n");
+  const rules = workerRules(root, stateRoot(), setupRecord(), { reached: claudeImported(), on: (n) => moduleOn(n) });
+  if (!rules.length) return lines;
+  const open = `${lines}\nWorker rules:\n\n`;
+  return open + fitRules(rules, NOTE_MAX - sticky("session-note", WORKER, open).length);
 }
 
 // Probe 2026-12-09 through T3: an imported install reaches both -- Codex via AGENTS.override.md, Antigravity via the instance's config/rules.json (setup writes it; T3 copies no config/rules/).
 const PLATFORMS = ["codex", "antigravity"];
 
 /** Non-Claude brief paste (SKILL §4), printed by `node hooks/session-note.mjs --worker-note --platform P [dir]`: the lines a Claude worker's note carries (same functions, no drift) with the `default` cap row,
- * + worker.md and the worker-binding modules unless the platform's installed copy reaches the worker (platformImported). */
+ * + the rules its global set lacks (workerRules): worker/, and shared/ too unless the platform's installed copy reaches the worker (platformImported). */
 export function workerNote(cwd, platform, root = ROOT) {
   const dispatch = isDispatchOnly(cwd);
   const lines = [docsRuleLine(root, dispatch), projectLine(cwd), defaultCapLine(), intakeLine(root, dispatch)].filter(Boolean).join("\n");
-  const loaded = platformImported(platform);
-  return loaded ? lines : [workerRules(root, (n) => moduleOn(n)), lines].join("\n\n");
+  const rules = workerRules(root, stateRoot(), setupRecord(), { reached: platformImported(platform), on: (n) => moduleOn(n) });
+  return [...rules.map((r) => r.text), lines].join("\n\n");
 }
 
 const capOf = (caps, sub) => (typeof caps[sub] === "number" ? `${caps[sub]}k` : "unset");
