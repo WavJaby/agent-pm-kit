@@ -564,15 +564,36 @@ int run(void);
 #else
 int run(void);
 #endif
+int forward(void);
+/** @@ shared prototype */ int forward(void);
+struct Pending;
+struct Pending;
+typedef unsigned Size;
+typedef unsigned Size;
 """
-C_HEADER_KEYS = ["lookup", "Count", "Alias", "AliasPtr", "Tag", "Callback", "Mode", "run[if=FAST]", "run[if=FAST,else]"]
+C_HEADER_KEYS = ["lookup", "Count", "Alias", "AliasPtr", "Tag", "Callback", "Mode", "run[if=FAST]", "run[if=FAST,else]", "forward", "Pending", "Size"]
 C_SOURCE = """int value(void);
 /** @@ definition note */ int value(void) {
     struct Local { int n; };
-    return 0;
+    return BOGUS @;
 }
 /** @@ unreadable */ int broken(@);
 int (*factory(void))(int) { return 0; }
+int value(void);
+/** @@ attributed note */ static IRAM_ATTR void recover(void *p, size_t n _unused_) {
+    const char *delims = "} /*";
+    char open = '{'; // }
+#define OPEN_BRACE \\
+    {
+    BODY_CALL(p); /* } */
+}
+/** @@ unverified */ int uncertain(void) {
+    @;
+#if LEFT
+    {
+#endif
+    }
+}
 """
 
 
@@ -587,16 +608,21 @@ def c_leg(tmp: Path) -> None:
     check("C intake selects the definition after its prototype", around.stdout.splitlines()[:2] == ["node api.c#value code L2-5", "read: Read api.c offset=2 limit=4"], around.stdout + around.stderr)
     around = tool("docs_graph.py", "around", "api.h#lookup", cwd=root)
     check("header prototype spans only its declaration", around.stdout.splitlines()[:2] == ["node api.h#lookup code L7-7", "read: Read api.h offset=7 limit=1"], around.stdout + around.stderr)
+    around = tool("docs_graph.py", "around", "api.h#forward", cwd=root)
+    check("repeated prototype keeps its first span", around.stdout.splitlines()[:1] == ["node api.h#forward code L19-19"], around.stdout + around.stderr)
+    around = tool("docs_graph.py", "around", "api.c#recover", cwd=root)
+    check("attribute macros leave the function's name and verified end intact", around.stdout.splitlines()[:1] == ["node api.c#recover code L9-15"], around.stdout + around.stderr)
     result = tool("notes.py", "extract", "--write", cwd=root)
     check("C extraction writes both stores", result.returncode == 0 and "wrote 2 .note files" in result.stdout, result.stdout + result.stderr)
-    expected = C_HEADER.replace("/** @@ file note */\n", "").replace("/** Public name.\n * @@ prototype note\n */", "/** Public name. */")
+    expected = C_HEADER.replace("/** @@ file note */\n", "").replace("/** Public name.\n * @@ prototype note\n */", "/** Public name. */").replace("/** @@ shared prototype */ ", "")
     check("C strip preserves all other header bytes including CRLF", header.read_bytes() == expected.replace("\n", "\r\n").encode())
-    check("C strip preserves the malformed declaration and its marker", source.read_bytes() == C_SOURCE.replace("/** @@ definition note */ ", "").encode())
+    clean = C_SOURCE.replace("/** @@ definition note */ ", "").replace("/** @@ attributed note */ ", "")
+    check("C strip removes only the verified functions' marked comments", source.read_bytes() == clean.encode())
     notes = tool("notes.py", "query", "--all", cwd=root)
-    for key, body in [("api.h", "file note"), ("api.h#lookup", "prototype note"), ("api.c#value", "definition note")]:
+    for key, body in [("api.h", "file note"), ("api.h#lookup", "prototype note"), ("api.h#forward", "shared prototype"), ("api.c#value", "definition note"), ("api.c#recover", "attributed note")]:
         check(f"C note under {key}", f"=== {key} ===\n{body}\n" in notes.stdout, notes.stdout + notes.stderr)
     stale = tool("notes.py", "stale", cwd=root)
-    check("C stale reports the skipped declaration's line", "PARTIAL api.c\n        unparsed lines, no keys there: 6" in stale.stdout, stale.stdout + stale.stderr)
+    check("C stale lists only the broken prototype and unverified function", "PARTIAL api.c\n        unparsed lines, no keys there: 6, 16-22\n" in stale.stdout, stale.stdout + stale.stderr)
 
 
 THING_JAVA = "package demo;\n\npublic class Thing {\n    public int run() {\n        return 1;\n    }\n}\n"
@@ -859,7 +885,7 @@ def citation_keys_leg(tmp: Path) -> None:
     proj = git_repo(tmp / "ck-proj")
     (proj / "src").mkdir()
     cases = {"src/lib.rs": (SHAPES_RUST, SHAPES_RUST_KEYS), "src/K.java": (SHAPES_JAVA, SHAPES_JAVA_KEYS),
-             "src/api.h": (C_HEADER, C_HEADER_KEYS), "src/api.c": (C_SOURCE, ["value[decl]", "value", "factory"])}
+             "src/api.h": (C_HEADER, C_HEADER_KEYS), "src/api.c": (C_SOURCE, ["value[decl]", "value", "factory", "recover"])}
     for rel, (source, _keys) in cases.items():
         (proj / rel).write_text(source, encoding="utf-8")
     emitted = run(["uv", "run", "--no-project", "--with-requirements", str(TOOLS / "notes.py"), "python", "-c",

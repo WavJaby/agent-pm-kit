@@ -74,8 +74,9 @@ private static final int MAX_RETRIES = 3;
 
 - Use a `/** */` block immediately before a top-level function, prototype, struct, enum or typedef. A leading block before a preprocessor directive belongs to the file. In Java a leading block before `package` or `import` serves the same purpose.
 - Use the declaration name as the key, including inside conditional and `extern "C"` blocks. For `typedef struct { ... } Name`, use `Name`. A declaration with several names gives its doc block to the first typedef or function, then the tag if neither exists.
-- On a name collision, tag keys gain `[struct]` or `[enum]` when they share another namespace. A forward declaration sharing a definition gains `[decl]`. Conditional variants include the enclosing directives, e.g. `run[ifdef=FAST]` and `run[ifdef=FAST,else]`. Keys still shared by two declarations raise an error naming both lines.
-- `stale` reports `PARTIAL` with line ranges for damaged declarations. Their markers stay in source. Function-pointer variables, locals and macro definitions have no keys.
+- Repeated prototypes, forward tags and bodiless typedefs in the same conditional branch share one key. `around` points to the first declaration. Put the note in the first `/** */` block attached to any of the repeats.
+- On a name collision, tag keys gain `[struct]` or `[enum]` when they share another namespace. A forward declaration sharing a definition gains `[decl]`. Conditional variants include the enclosing directives, e.g. `run[ifdef=FAST]` and `run[ifdef=FAST,else]`. Definitions still sharing a key raise an error naming both lines.
+- A function with a body syntax error or an unrecognized attribute word keeps its key when its declarator identifies it and a lexical brace check confirms the end. `stale` reports `PARTIAL` only for skipped ranges, whose markers stay in source. Function-pointer variables, locals and macro definitions have no keys.
 
 ### Rust (`tools/_lang_rust.py`; full table in its module docstring)
 

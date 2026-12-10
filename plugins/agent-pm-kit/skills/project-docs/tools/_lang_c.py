@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from dataclasses import replace
 from urllib.parse import quote
@@ -15,6 +16,8 @@ from _lang_block import block_doc, strip_block_docs
 _PARSER = Parser(Language(tree_sitter_c.language()))
 _BRANCH = {"preproc_if", "preproc_ifdef", "preproc_elif", "preproc_elifdef", "preproc_else"}
 _TAGS = {"struct_specifier", "enum_specifier"}
+_COMMENT_OR_LITERAL = re.compile(rb"""/\*.*?\*/|//[^\n]*|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'""", re.S)
+_BRACE_OR_DIRECTIVE = re.compile(rb"^[^\S\n]*(?:\#|%:)[ \t]*(\w*)[^\n]*|[{}]|<%|%>", re.M)
 
 
 def _is_doc(node: Node | None) -> bool:
@@ -65,6 +68,8 @@ def _binding(node: Node):
         if node.type in ("parenthesized_declarator", "attributed_declarator"):
             child = next((c for c in node.named_children if c.type.endswith("declarator") or c.type in ("identifier", "type_identifier", "primitive_type")), None)
         else:
+            if node.type == "function_declarator" and operator in ("function_declarator", "array_declarator"):
+                return None, None  # F(name)(args) may be a macro: C functions cannot return functions or arrays
             operator = node.type
         if child is None:
             return None, None
@@ -91,16 +96,74 @@ def _names(node: Node):
     return names
 
 
+def _body_closed(body: Node) -> bool:
+    """Verify the parser's closing brace against C tokens. Conditional branches must each restore their entry depth."""
+    raw = body.text
+    closing = body.child(body.child_count - 1) if body.child_count else None
+    if closing is None or closing.type != "}" or closing.is_missing or not raw.startswith(b"{") or not raw.endswith(b"}"):
+        return False
+    # C splices physical lines before lexing comments, directives and literals. Trigraphs can introduce a splice or brace.
+    if re.search(rb"\?\?[=/!'()<>-]", raw):
+        return False
+    logical = re.sub(rb"\\\r?\n", b"", raw)
+    code = _COMMENT_OR_LITERAL.sub(lambda m: b" " if m[0].startswith(b"/") else b"0", logical)
+    if re.search(rb'''/\*|["']''', code):
+        return False
+    depth = 0
+    branches = []
+    for token in _BRACE_OR_DIRECTIVE.finditer(code):
+        directive = token[1]
+        if directive is not None:
+            if directive in (b"if", b"ifdef", b"ifndef"):
+                branches.append(depth)
+            elif directive in (b"elif", b"elifdef", b"elifndef", b"else", b"endif"):
+                if not branches or depth != branches[-1]:
+                    return False
+                if directive == b"endif":
+                    branches.pop()
+        elif token[0] in (b"{", b"<%"):
+            depth += 1
+        else:
+            depth -= 1
+            if depth == 0:
+                return token.end() == len(code) and not branches
+    return False
+
+
+def _readable(site: Node, decl: Node | None) -> bool:
+    if not site.has_error:
+        return True
+    if decl is None or decl.type != "function_definition":
+        return False
+    if site != decl and any(c.has_error for c in site.children if c != decl):
+        return False
+    body = decl.child_by_field_name("body")
+    binding = decl.child_by_field_name("declarator")
+    if body is None or binding is None or _binding(binding)[1] != "function_declarator":
+        return False
+    # Attribute macros appear as extra words among return/parameter types. A missing token or larger recovery can swallow a previous declaration.
+    for child in decl.children:
+        if child != body and child.has_error:
+            for bad in _nodes(child):
+                if bad.is_missing or (bad.is_error and not re.fullmatch(rb"[A-Za-z_]\w*", bad.text)):
+                    return False
+    return _body_closed(body)
+
+
+def _declarations(root: Node):
+    """One eligibility decision for both the symbol table and the reported gaps."""
+    for site, guards in _scope(root):
+        decl = site.child_by_field_name("body") if site.type == "linkage_specification" else site
+        yield site, guards, decl if _readable(site, decl) else None
+
+
 class CBackend(Backend):
     name = "c"
 
     def parse(self, text: str) -> dict[str, Symbol]:
         root = _PARSER.parse(text.encode()).root_node
-        groups = defaultdict(list)
-        for site, guards in _scope(root):
-            if site.has_error:
-                continue
-            decl = site.child_by_field_name("body") if site.type == "linkage_specification" else site
+        groups = defaultdict(dict)
+        for site, guards, decl in _declarations(root):
             if decl is None:
                 continue
             names = _names(decl)
@@ -114,17 +177,25 @@ class CBackend(Backend):
             for name, (namespace, body) in names.items():
                 kind = "function" if namespace == "function" else "class"
                 sym = Symbol(name, kind, site.start_point.row + 1, end, body.start_point.row + 2 if body else None, doc)
-                groups[name].append((sym, namespace, guards))
+                identity = namespace, guards, body is not None
+                first = groups[name].get(identity)
+                if first is None:
+                    groups[name][identity] = sym
+                elif body is not None:
+                    raise SyntaxError(f"C key '{name}' is shared by definitions at lines {first.lineno} and {sym.lineno}")
+                elif first.doc is None and doc is not None:
+                    # Stable first span, first documented redeclaration owns the note even when it follows an undocumented prototype.
+                    groups[name][identity] = replace(first, doc=doc)
                 doc = None
 
         symbols = {}
         for name, entries in groups.items():
-            for sym, namespace, guards in entries:
+            for (namespace, guards, has_body), sym in entries.items():
                 key = name
                 if len(entries) > 1:
-                    if namespace in ("struct", "enum") and any(other != namespace for _, other, _ in entries):
+                    if namespace in ("struct", "enum") and any(other != namespace for other, _, _ in entries):
                         key += f"[{namespace}]"
-                    if sym.body_lineno is None and any(s.body_lineno is not None and ns == namespace for s, ns, _ in entries):
+                    if not has_body and any(ns == namespace and defined for ns, _, defined in entries):
                         key += "[decl]"
                     if guards:
                         key += "[" + ",".join(guards) + "]"
@@ -139,7 +210,7 @@ class CBackend(Backend):
         root = _PARSER.parse(text.encode()).root_node
         if not root.has_error:
             return ()
-        return tuple((n.start_point.row + 1, max(n.start_point.row + 1, n.end_point.row + bool(n.end_point.column))) for n, _ in _scope(root) if n.has_error)
+        return tuple((n.start_point.row + 1, max(n.start_point.row + 1, n.end_point.row + bool(n.end_point.column))) for n, _, decl in _declarations(root) if decl is None and n.has_error)
 
     def strip(self, text: str, cuts: list[Cut]) -> str:
         root = _PARSER.parse(text.encode()).root_node
