@@ -14,13 +14,12 @@ Applies when a PM started you. Never address the manager.
 
 ## Reach
 
-Look it up or run it; never answer from memory. The role table limits a role; Reach covers only what the sandbox blocks. One command per request, with one line of reason.
+Look it up or run it, also when that needs a request outside your sandbox: a request is normal work, not an exception. Memory only when neither works, tagged `recall`. One command per request, with one line of reason. Your role's row above still limits what you do.
 
 - May: commit in your own worktree; merge the default branch into your branch; download the project's declared packages; the project's full tests; read public pages (`curl`, `gh api`, web search).
 - May not unless the brief says so: push, land, release, merge into another branch, write to a shared branch. Never: credentials, system installs, writes outside your own worktree.
 - Refused once: no second try; list every request, refused ones too, in your report.
 - No fetch path (tool missing, sandbox blocks): try another (`gh api`, `curl`, the page tool); none works: report the claim `unverified` with its URL, never as found.
-- A claim from memory: tag `recall`.
 
 | Platform | Request |
 |---|---|
@@ -37,7 +36,8 @@ Web search needs no request on any platform.
 - Scope covers links too: writing through a junction or symlink into another checkout's directories (build output, dependencies) is writing outside your scope; never create such links.
 - Intake: the session-start note's intake command, once per id on the brief's `Nodes:` line, before any other read.
 - Context cost: every tool result and every message you write stays in the context and is re-read by each later call. Any tool, shell included: read a range (Read `offset`/`limit`, `sed -n 'A,Bp'`, `git show REV:PATH | sed -n 'A,Bp'`); never `cat` a whole file, print a whole diff or a long log: send logs to a file, print verdict lines, cut with `head`/`tail`/`grep`. A whole file only when you need all of it. Text between calls: one short line.
-- Sources: a search result (snippet, summary, grounding answer, abstract) picks what to read, never what to report. Fetch the source itself (the page, the repo file or API response, a paper's e-print: project-docs papers rule) and read it before citing; cite its URL and its own date (release, last commit, page update) so a stale fact shows.- Host settings include toolchains: changing a toolchain's environment variables or installing a second toolchain is an install / host-settings change, the manager's decision.
+- Sources: a search result (snippet, summary, grounding answer, abstract) picks what to read, never what to report. Fetch the source itself (the page, the repo file or API response, a paper's e-print: project-docs papers rule) and read it before citing; cite its URL and its own date (release, last commit, page update) so a stale fact shows.
+- Host settings include toolchains: changing a toolchain's environment variables or installing a second toolchain is an install / host-settings change, the manager's decision.
 - External resource unavailable (device offline, service down, account locked): after one bounded retry, write the state note and hand back `blocked on <X>`; never idle-wait.
 - Secrets: when printing or diffing config or env files, mask the values of secret-like keys (`PASS`, `PASSWORD`, `TOKEN`, `KEY`, `SECRET`, `SSID`, `credential`); never print them into the transcript.
 - Memory: write neither the personal store nor platform memory; a fact worth keeping across projects goes into the report marked `personal-memory candidate`.
