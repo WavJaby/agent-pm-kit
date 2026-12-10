@@ -9,6 +9,7 @@ plan: one line per key: its value and where it goes.
   - route.trial.off.<model> = "off" -> route.trust.<model> = "off" when on the shipped list, else dropped; whole-key route.trial.off = {model: "off"} likewise.
   - route.trial.ladder -> route.ladder when route.ladder accepts it (no design / plan); route.trial.min_n -> route.climb_n (when user-set and new key not already set).
   - route.offer, route.separate, route.sigma_p_logit, route.project_min_n, route.seed_weight_n, route.trial.margin_p -> dropped, value printed.
+  - mode.* (the six quota_status mode thresholds; the mode table is gone, room replaces it) -> dropped, value printed.
   - temporary (_temp) values convert the same way, keeping their end time (route.trust.<model> entries under _temp).
 apply: backs up to config.json.pre-0.1.25 (the first backup is kept), atomic write, verifies no retired key remains; any failure restores original bytes.
 """
@@ -25,6 +26,7 @@ RETIRED = frozenset({
     "route.pin", "route.forbid", "route.offer", "route.separate",
     "route.sigma_p_logit", "route.project_min_n", "route.seed_weight_n",
     "route.trial.ladder", "route.trial.min_n", "route.trial.margin_p", "route.trial.off",
+    "mode",  # prefix: every mode.<key> (req:317 S3)
 })
 SIMPLE_DROP = frozenset({
     "route.offer", "route.separate", "route.sigma_p_logit",

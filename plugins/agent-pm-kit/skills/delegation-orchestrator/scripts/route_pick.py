@@ -315,7 +315,7 @@ def eval_cell_on_account(cell, p_info, cost, acct, run7, run5, spread, now, unco
                 "name": acct.get("name"), "t3_provider": acct.get("t3_provider"), "harness": acct["harness"], "policy": pol,
                 "first": first, "c7": cost["pct7d"], "c5": cost["pct5h"], "usd": cost["usd"], "usd_src": cost["usd_src"],
                 "band7": cost["band7"], "used7": None, "left_pct": None, "time_left_pct": None, "room": None,
-                "used5": None, "run5": run5, "c5_p80": None, "fit5": None, "closed": "no reading"}
+                "used5": None, "run5": run5, "c5_p80": None, "fit5": None, "closed": "no reading", "reset7": None, "reset5": None}
 
     # 7d window: unstarted / expired -> 0% used, full week left
     eff_reset = acct.get("reset_at") if acct.get("reset_at") and acct["reset_at"] > now else r7
@@ -323,7 +323,7 @@ def eval_cell_on_account(cell, p_info, cost, acct, run7, run5, spread, now, unco
         u7, left_s = 0.0, float(WEEK_S)
     else:
         u7 = float(u7_raw)
-        if cell[0] == ql.FABLE and scoped7 is not None:
+        if cell is not None and cell[0] == ql.FABLE and scoped7 is not None:
             u7 = max(u7, float(scoped7))
         left_s = max(float(eff_reset - now), 1.0)
 
@@ -372,7 +372,14 @@ def eval_cell_on_account(cell, p_info, cost, acct, run7, run5, spread, now, unco
             "name": acct.get("name"), "t3_provider": acct.get("t3_provider"), "harness": acct["harness"], "policy": pol,
             "first": first, "c7": c7, "c5": c5, "usd": cost["usd"], "usd_src": cost["usd_src"], "band7": cost["band7"],
             "used7": u7, "left_pct": 100.0 - u7, "time_left_pct": time_left_pct, "room": room,
-            "used5": u5, "run5": run5, "c5_p80": c5_p80, "fit5": fit5, "closed": closed}
+            "used5": u5, "run5": run5, "c5_p80": c5_p80, "fit5": fit5, "closed": closed, "reset7": eff_reset, "reset5": r5}
+
+
+def account_row(acct, run7, run5, now, spread=DEFAULT_SPREAD):
+    """Kind-free account state: eval_cell_on_account at zero task cost (room before any task; closed = stop, stale, 7d full, 5h full or
+    running past 100 on the 5 h window, no reading). quota_status prints it; pick() uses it for accounts with no good-enough cell."""
+    zero = {"pct7d": 0.0, "pct5h": 0.0, "usd": None, "usd_src": None, "band7": None}
+    return eval_cell_on_account(None, (None, 0, 0, None), zero, acct, run7, run5, spread, now)
 
 
 def _acct_matches_cell(acct, cell):
@@ -412,23 +419,11 @@ def pick(kind, cfg, own, bench, fits, accounts, running_by_acct, now, providers=
     for a in accts:
         run7, run5 = running_by_acct.get(a["acct"], (0.0, 0.0))
         cands = [(c, v) for c, v in good.items() if _acct_matches_cell(a, c)]
-        if not cands:
-            # Show account status even when no good-enough cell exists for its harness
-            pol = a.get("policy", "pace")
-            u7 = a.get("used7")
-            r7 = a.get("reset7")
-            eff_r = a.get("reset_at") if a.get("reset_at") and a["reset_at"] > now else r7
-            if u7 is None:
-                room, closed = None, "no reading"
-            else:
-                u7_eff, left_s = (0.0, float(WEEK_S)) if eff_r is None or eff_r <= now else (float(u7), max(float(eff_r - now), 1.0))
-                room = (100.0 - u7_eff - run7) / (100.0 * left_s / WEEK_S)
-                closed = "stop" if pol == "stop" else (f"stale {a.get('age_min', 0):.0f}m" if a.get("stale") else ("7d full" if u7_eff >= 100 else "no open cell"))
-            acct_rows.append({"cell": None, "P": None, "done": 0, "fail": 0, "prior": None, "acct": a["acct"], "budget": a["budget"],
-                              "name": a.get("name"), "t3_provider": a.get("t3_provider"), "harness": a["harness"], "policy": pol,
-                              "first": pol in FREE_POLICIES, "c7": None, "c5": None, "usd": None, "usd_src": None, "band7": None,
-                              "used7": u7, "left_pct": None if u7 is None else 100.0 - u7, "time_left_pct": None, "room": room,
-                              "used5": a.get("used5"), "run5": run5, "c5_p80": None, "fit5": None, "closed": closed})
+        if not cands:  # no good-enough cell for this harness: the account's own state, no cell
+            row = account_row(a, run7, run5, now, spread)
+            row.update(cell=None, P=None, done=0, fail=0, prior=None, c7=None, c5=None, c5_p80=None, fit5=None, usd=None, usd_src=None, band7=None,
+                       closed=row["closed"] or "no open cell")
+            acct_rows.append(row)
             continue
         evaluated = [eval_cell_on_account(c, v, cost_of(c, kind, a.get("plan"), bench, fits, own_cost), a, run7, run5, spread, now) for c, v in cands]
         # Best cell on this account: open first, then highest room (cheapest c7)

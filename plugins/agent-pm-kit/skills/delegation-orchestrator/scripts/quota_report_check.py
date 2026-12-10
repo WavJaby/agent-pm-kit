@@ -42,7 +42,6 @@ import quota_fit as qf  # --by-task rollup (task_rows, mix_of)
 import quota_parse_codex as qc  # codex platform selftest (check_codex)
 import quota_parse as qp  # transcript title selftest (title_selftest)
 import quota_codex_sample as qs
-import quota_status as qst  # theoretical usage tick agreement (meter_tick_selftest)
 import quota_series as qs_series  # flags per plan (plan_selftest)
 from quota_pool import MIN_ACCT_INTERVALS, XCHK_TOL, usable, weight_ctx
 from quota_report import EST_BAND_MAX, EST_FLOOR, FABLE_CAP_PCT, H, PAD_B, PAD_L, PAD_R, PAD_T, QUOTA_MIN_PTS, RATE_S, RESET_PAD, SLOT_IDS, TREND_MIN_PTS, WINDOW7_S, dual, flag_name, group_est, plotted, t, trended  # one source for the chart geometry, the chart rules and the estimate rule: a copy here would drift silently
@@ -3830,7 +3829,7 @@ def status_keys_selftest():
 
 
 def meter_tick_selftest():
-    """Quota meter theoretical-usage tick: hand-derived 5h (2h elapsed -> 40%) and 7d (42h elapsed -> 25%), none for unstarted / expired / no reset, quota_status agrees with page; broken control for each. -> 1 on FAIL."""
+    """Quota meter theoretical-usage tick: hand-derived 5h (2h elapsed -> 40%) and 7d (42h elapsed -> 25%), none for unstarted / expired / no reset, on the page; broken control for each. -> 1 on FAIL."""
     B = 1794682800
     now = B + 42 * 3600
     r5 = now + 3 * 3600  # 5h window, 2h elapsed -> 40.0%
@@ -3844,14 +3843,12 @@ def meter_tick_selftest():
     fcs_edge = qpool.forecasts(rows_edge, ["U", "E"], RATE_S)
     p_ok = qr.meter_cards("claude", ["A"], fcs_ok, {}, now)
     p_edge = qr.meter_cards("claude", ["U", "E"], fcs_edge, {}, now)
-    by = {f["quota"]: f for f in fcs_ok}
-    st = qst.account(by["5h"], by["7d"], now)
     m5 = re.search(r'data-quota="5h".*?data-linear="([\d.]+)"', p_ok, re.S)
     m7 = re.search(r'data-quota="7d".*?data-linear="([\d.]+)"', p_ok, re.S)
     hand = (abs(q.linear_pct("5h", r5, now) - 40.0) < 1e-9 and abs(q.linear_pct("7d", r7, now) - 25.0) < 1e-9
             and q.linear_pct("5h", None, now) is None and q.linear_pct("5h", now - 60, now) is None
             and m5 is not None and abs(float(m5.group(1)) - 40.0) < 1e-6 and m7 is not None and abs(float(m7.group(1)) - 25.0) < 1e-6
-            and st["linear"] is not None and abs(st["linear"] - float(m7.group(1))) < 1e-9 and abs(st["ahead"] - (15.0 - 25.0)) < 1e-9)
+            and m7 is not None)
     good = check_tiles(p_ok, "claude", rows_ok, now) == 0 and check_tiles(p_edge, "claude", rows_edge, now) == 0
     fake_tick = '<span class="mtick" style="left:10.00%" data-linear="10.0000" title="' + t("mt_tick", lin=10.0, diff=0.0) + '"></span>'
     add_tick = lambda pg, pat: re.sub(pat, lambda m: m.group(0) + fake_tick, pg, count=1, flags=re.S)

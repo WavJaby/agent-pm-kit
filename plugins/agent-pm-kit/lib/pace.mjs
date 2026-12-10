@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
-// PM pacing hook. `prompt` (UserPromptSubmit) speaks only when something needs action: an account whose applied mode (quota_status: §2 row with its §2.1 policy) is not Normal / keep, a stale reading, a context band other than normal -- each with its action in words. All quiet -> nothing; the PM still runs quota_status before each dispatch (SKILL.md §1).
-// `tool` (PostToolUse, every tool) measures at most once per CHECK_S and speaks only on a change: band, an account's mode, a 7d forecast flipping lasts <-> runs out, a stale reading.
+// PM pacing hook. `prompt` (UserPromptSubmit) speaks only when something needs action: an account closed (quota_status state closed <why>), an open account whose room is below route.room_min, a stale reading, a context band other than normal -- each with its action in words. All quiet -> nothing; the PM still runs quota_status before each dispatch (SKILL.md §1).
+// `tool` (PostToolUse, every tool) measures at most once per CHECK_S and speaks only on a change: band, an account closing or opening, its room crossing route.room_min, a stale reading.
 // Also a CHANGE line when the skill config or a stored account policy changed (lib/config.mjs storedKey: <state>/<skill>/config.json, <state>/accounts.json), and one line when an account's policy override or a temporary config override passes its end, or the sampler ends an override at a 7 d window reset.
-// Numbers and rules come from the delegation-orchestrator tools shipped in this plugin (context_usage.py --state: band = its BANDS rule; quota_status.py: §2 mode, policy applied); no second copy here.
+// Numbers and rules come from the delegation-orchestrator tools shipped in this plugin (context_usage.py --state: band = its BANDS rule; quota_status.py: account state and room, route_pick.account_row); no second copy here.
 // Both tools run at once through lib/run-tool.mjs (uv run). Silent without the usage log (the sampler has not written one yet), for Workers and for print-mode runs.
 // Failure policy: any error -> exit 0, logged to hook-errors.log (lib/hook-errors.mjs); never blocks a prompt or a tool.
 // Worker wrap-up (wrapUp, `tool` only): a Worker session (role() Worker, not a native subagent) or a native pm-kit role agent (agent_type agent-pm-kit:<role>; other subagents get nothing) measures its own context at most once per pace.check_s
@@ -25,17 +25,8 @@ const STATE_DIR = join(stateRoot(), "cache", "pace");
 const SKILL = "delegation-orchestrator";
 // pace.check_s (tool-hook throttle): config key, derivation in its doc; read per run (an unreadable user file reads as the shipped values). Stale = quota_status's per-platform default (no --stale).
 const TOOL_TIMEOUT_MS = 8_000; // settings timeout is 15 s
-// A window's forecast (w = "5" | "7") runs out before the reset or is used up: quota_status state codes, never its (localisable) text.
-const OUT_STATES = new Set(["out", "full"]);
-
-/** Applied mode -> the action in words. Normal / keep need none. Thresholds stay in quota_status (config mode.*): this only names what its row means. */
-const ACTIONS = {
-  Stop: () => "no new worker on this account",
-  Hold5h: () => "no new worker on this account until the 5h forecast recovers or the 5h window resets",
-  Savings: (x) => `fewer workers here (ahead ${x.ahead}, ratio ${x.ratio})`,
-  Sprint: () => "quota would be left unused: dispatch more here",
-};
-const QUIET = new Set(["Normal", "keep"]);
+// quota_status line: '<acct> [<label>] <state> room <r> left <l> % time-left <t> % used5 <u> 7d reset <when> 5h reset <when>'; state = first | open | closed <why>
+const ROW = /^(\S+)(?: \[([^\]]*)\])? (first|open|closed .*?) room (\S+) left (\S+) % time-left (\S+) % used5 (\S+) 7d reset (.*?) 5h reset (.*)$/;
 const quietBand = (b) => b === null || b === "" || String(b).startsWith("normal"); // null = no usage yet (first prompt); "" = bands off for this family; "normal", plain or "normal (extended to K by the PM)" = below its first band
 const AGENT_PREFIX = `${NAME}:`; // native role agents (agents/<role>.md)
 const ROLE_LINE = /^Role: (\w+)/m; // brief role line; none = implementer (rules section Worker)
@@ -70,7 +61,7 @@ export async function pace(p, mode, runTool = run) {
   const now = Date.now() / 1000;
   const cfg = effective(SKILL, now);
   if (mode === "tool" && now - (old.t ?? 0) < cfg["pace.check_s"]) return "";
-  const cur = { t: now, ...(await measure(p, old, runTool)), ...safeConfigState(now), overrun: lastOverrun() };
+  const cur = { t: now, roomMin: cfg["route.room_min"], ...(await measure(p, old, runTool)), ...safeConfigState(now), overrun: lastOverrun() };
   mkdirSync(STATE_DIR, { recursive: true });
   const changes = old.t === undefined ? [] : diff(old, cur);
   writeFileSync(file, JSON.stringify(cur));
@@ -159,7 +150,7 @@ function run(script, args) {
   });
 }
 
-/** {ctx, band, accts: {acct: {label, mode, use, ahead, ratio, fc5, st5, fc7, st7, stale}}} from the two tools' text (formats: their --help). band null = no usage yet (first prompt): quiet, no change announced from or to it. mode = quota_status's policy-applied mode, whatever its name; st5 / st7 = a forecast's state code, fc5 / fc7 its text. Pure. */
+/** {ctx, band, accts: {acct: {label, state, closed, room, stale, age, used5}}} from the two tools' text (formats: their --help). band null = no usage yet (first prompt): quiet, no change announced from or to it. state = quota_status's first | open | closed <why>; room = its route_pick room (null = "-"). Pure. */
 export function summarize(ctxText, quotaText) {
   const parent = ctxText.split("\n").find((l) => /^parent[ :]/.test(l)) ?? ""; // "parent <id> ..." or, with no transcript, "parent: ..."
   // no usage yet: parent_line's "parent <id>: no main-thread usage in <path>" or its no-transcript head "parent: no non-worker transcript ..."; not a failure
@@ -167,20 +158,12 @@ export function summarize(ctxText, quotaText) {
   const ctx = parent.match(/ctx (\S+)/)?.[1];
   const band = parent.match(/ band: (.*)$/)?.[1].trim();
   const accts = {};
-  let cur;
   for (const l of quotaText.split("\n")) {
-    // account = quota_status's full key (12 hex) or `?` for one without a key: a prefix would merge two accounts that share it. label = its optional "[name, t3_provider]", kept verbatim. Mode = any word: the row names live in quota_status only
-    // numbers only from after "policy <p>: ": the reason in parentheses may repeat them ("Stop (used5 100 used7 70)", "table Savings: ratio 12.45") and read as "70)" or the table's ratio
-    const h = l.match(/^(\S+)(?: \[([^\]]*)\])? (\w+) \(.*? policy (\S+): used5 (\S+) used7 (\S+)(.*)$/);
-    if (h) {
-      const tail = h[7];
-      const num = (k) => tail.match(new RegExp(` ${k} ([^\\s;]+)`))?.[1] ?? "-"; // " ratio " never matches ratio5
-      const ageM = l.match(/STALE reading (\d+) min/); // quota_status prints the reading's age only when stale
-      cur = accts[h[1]] = { label: h[2] ?? "", mode: h[3], use: `5h ${h[5]}% 7d ${h[6]}%`, ahead: num("ahead"), ratio: num("ratio"), fc5: "", st5: "", fc7: "", st7: "", stale: /stale/i.test(l), age: ageM ? Number(ageM[1]) : null };
-      continue;
-    }
-    const f = l.match(/^\s+forecast (5h|7d) (\w+): (.*)$/);
-    if (f && cur) [cur[`st${f[1][0]}`], cur[`fc${f[1][0]}`]] = [f[2], f[3].trim()];
+    const h = l.match(ROW); // account = quota_status's full key (12 hex) or a quota group name; a prefix would merge two accounts that share it
+    if (!h) continue;
+    const [, id, label, state, room, , , used5] = h;
+    const age = state.match(/stale (\d+)m/);
+    accts[id] = { label: label ?? "", state, closed: state.startsWith("closed"), room: room === "-" ? null : Number(room), stale: age !== null, age: age ? Number(age[1]) : null, used5 };
   }
   if (noUsage) return { ctx: "-", band: null, accts };
   // no band part on a parent line = bands "off" for this family: band "" (line() drops it)
@@ -192,19 +175,15 @@ function who(id, x) {
   return x?.label ? `${id} [${x.label}]` : id;
 }
 
-/** True when window w's forecast runs out or is used up (OUT_STATES). */
-function runsOut(x, w = "7") {
-  return OUT_STATES.has(x?.[`st${w}`]);
-}
-
-/** "" when nothing needs action; else "pace: action needed" + one line per item (context band, then each account with its action). */
+/** "" when nothing needs action; else "pace: action needed" + one line per item (context band, then each account closed or below s.roomMin, with its action). */
 export function line(s) {
-  const fc = (x, w) => (runsOut(x, w) ? ` (${w}${w === "5" ? "h" : "d"}: ${x[`fc${w}`]})` : "");
   const items = quietBand(s.band) ? [] : [`ctx ${s.ctx}, band: ${s.band}`];
   for (const [id, x] of Object.entries(s.accts)) {
-    const act = QUIET.has(x.mode) ? [] : [ACTIONS[x.mode]?.(x) ?? `apply skill agent-pm-kit:delegation-orchestrator §2 row ${x.mode}`];
+    const act = [];
+    if (x.closed) act.push("no new worker on this account");
+    else if (x.room !== null && x.room < s.roomMin) act.push(`room below route.room_min ${s.roomMin}: fewer workers here`);
     if (x.stale) act.push("quota reading STALE: check the usage-sample task before pacing on it" + overrunNote(s, x));
-    if (act.length) items.push(`${who(id, x)} ${x.mode} ${x.use}${fc(x, "5")}${fc(x, "7")}: ${act.join("; ")}`);
+    if (act.length) items.push(`${who(id, x)} ${x.state}${x.room === null ? "" : ` room ${x.room.toFixed(2)}`}: ${act.join("; ")}`);
   }
   return items.length ? ["pace: action needed", ...items.map((i) => `- ${i}`)].join("\n") : "";
 }
@@ -254,8 +233,10 @@ export function diff(old, cur) {
   for (const [id, x] of Object.entries(cur.accts)) {
     const o = old.accts?.[id];
     if (!o) continue;
-    if (o.mode !== x.mode) out.push(`CHANGE ${who(id, x)} mode ${o.mode} -> ${x.mode}: apply skill agent-pm-kit:delegation-orchestrator §2 row ${x.mode} to new workers on this account`);
-    if (runsOut(o) !== runsOut(x)) out.push(`CHANGE ${who(id, x)} 7d forecast: ${x.fc7}`);
+    if (o.closed !== x.closed) out.push(x.closed ? `CHANGE ${who(id, x)} ${x.state}: no new worker on this account` : `CHANGE ${who(id, x)} open again (${x.state}): workers may be dispatched here`);
+    if (o.room !== null && x.room !== null && (o.room < cur.roomMin) !== (x.room < cur.roomMin)) {
+      out.push(`CHANGE ${who(id, x)} room ${x.room.toFixed(2)} ${x.room < cur.roomMin ? "below" : "back at or above"} route.room_min ${cur.roomMin}: ${x.room < cur.roomMin ? "fewer workers here" : "room is back"}`);
+    }
     if (!o.stale && x.stale) out.push(`CHANGE ${who(id, x)} quota reading STALE: check the usage-sample task before pacing on it${overrunNote(cur, x)}`);
   }
   return out;

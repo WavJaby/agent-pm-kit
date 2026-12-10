@@ -170,27 +170,38 @@ def _acct_label(r):
     return r.get("name") or r.get("budget") or r.get("acct")
 
 
-def run_rank(a, now=None):
+def _inputs(state=None, now=None):
+    """Everything a pick or an account state reads, once: routing rows, own / bench / fits views, usage tail, accounts, open dispatches, offered list."""
     now = time.time() if now is None else now
-    cfg = _config.effective("delegation-orchestrator")
-    rows, bad = rl.read_rows(a.state)
-    obs = rp.log_obs(rows)
-    own = rp.own_counts(obs)
-    doc, bench_local = bench_lib.load(a.state)
-    bench_local = bench_local is not None
+    rows, bad = rl.read_rows(state)
+    own = rp.own_counts(rp.log_obs(rows))
+    doc, bench_local = bench_lib.load(state)
     bench = rp.bench_view(doc)
-    fdoc, fwritten = read_fits(a.state)
+    fdoc, fwritten = read_fits(state)
     fits = rp.fits_view(fdoc)
     done = [(x["task"], x["kind"], rp.cell_of(x["candidate"])) for x in rl.attempts(rows) if x["outcome"] == "done"]
     own_cost = rp.own_usd(done, fits)
-    tail = read_usage_tail(now, a.state)
-    accounts = build_accounts(tail, now, a.state)
+    tail = read_usage_tail(now, state)
+    accounts = build_accounts(tail, now, state)
     running = build_running(rows, accounts, tail, bench, fits, own_cost, now)
-    offer, missing = offer_lib.discover(a.state)
-    res = rp.pick(a.kind, cfg, own, bench, fits, accounts, running, now, providers=a.providers, offer=offer, done=done)
-    fits_age_h = None if fwritten is None else (now - fwritten) / 3600.0
-    return {"res": res, "bad": bad, "fits_age_h": fits_age_h, "fits_stale": fits_age_h is not None and now - fwritten > quota_sample.fit_refresh_s(),
-            "bench_local": bench_local, "offer_missing": missing, "bench_stale": bench_lib.stale(doc, datetime.date.today())}
+    offer, missing = offer_lib.discover(state)
+    return {"now": now, "cfg": _config.effective("delegation-orchestrator"), "bad": bad, "own": own, "bench": bench, "bench_local": bench_local is not None,
+            "fits": fits, "fwritten": fwritten, "done": done, "accounts": accounts, "running": running, "offer": offer, "missing": missing, "doc": doc}
+
+
+def run_rank(a, now=None):
+    i = _inputs(a.state, now)
+    res = rp.pick(a.kind, i["cfg"], i["own"], i["bench"], i["fits"], i["accounts"], i["running"], i["now"], providers=a.providers, offer=i["offer"], done=i["done"])
+    fits_age_h = None if i["fwritten"] is None else (i["now"] - i["fwritten"]) / 3600.0
+    return {"res": res, "bad": i["bad"], "fits_age_h": fits_age_h, "fits_stale": fits_age_h is not None and i["now"] - i["fwritten"] > quota_sample.fit_refresh_s(),
+            "bench_local": i["bench_local"], "offer_missing": i["missing"], "bench_stale": bench_lib.stale(i["doc"], datetime.date.today())}
+
+
+def account_rows(state=None, now=None):
+    """quota_status: one route_pick.account_row per account with a 7 d reading (kind-free state; open dispatches counted)."""
+    i = _inputs(state, now)
+    spread = i["fits"].get("spread") or rp.DEFAULT_SPREAD
+    return [rp.account_row(a, *i["running"].get(a["acct"], (0.0, 0.0)), i["now"], spread) for a in i["accounts"]]
 
 
 def _json_row(r):
