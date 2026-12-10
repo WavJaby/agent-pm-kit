@@ -1,0 +1,64 @@
+## Reusable scripts
+
+- Turn repeated, high-return command sequences into maintained scripts: diagnostics, queries, validation, data transforms, synchronisation, benchmark orchestration, stable multi-step workflows. High-return = removes recurring command construction, prevents operator error, standardises evidence, or avoids repeated expensive discovery. Not a one-liner, not a one-off. Extend the existing script instead of writing a near-duplicate.
+- Flags for inputs, scope, filters, output detail; concise default output, verbose behind a flag. Mutating or expensive modes are explicit flags; default read-only or dry-run where the workflow permits; mutating modes validate exact targets.
+- Language: one the project's `CLAUDE.md` allows. If it names none, ask before adding a tool in a new language.
+- No hand-written tool inventory in an instruction file: it names one command that lists them (`tool_inventory.py`).
+- A rule governing several tools goes where it is read when needed: the docstring of the shared function that defines the quantity; else each tool's own `--help`, repeated verbatim; else a memory or docs file, if it outlives every tool.
+- Agent-only tools (`scripts/.agent/` in a project that uses it) are gitignored and not user-facing. Promote one to tracked code when users, CI or another checkout need it. Keep them thin: domain logic lives in the project package. Never store credentials, or the only copy of evidence, under an ignored tool directory.
+- Before replacing or deleting an agent-only tool, search ignored paths too (`rg --hidden --no-ignore`, or `grep -rn` where `rg` is absent).
+- The project's `CLAUDE.md` names its own `scripts/` layout (for example the `query/`, `runtime/`, `gates/`, `maintenance/` split of `scripts/.agent/`).
+
+## How a runnable tool is written
+
+The shape `tool_inventory.py` derives its listing from:
+
+```python
+#!/usr/bin/env python
+"""Score a classifier on the held-out set with the paper's F1 protocol.
+
+Longer human-facing prose: what it does, how to think about the arms, what the output
+means. This is what `--help` prints, and it ships.
+
+Reads: input/dataset/, output/*/runs/*/metadata.json
+Default: read-only
+"""
+```
+
+| where | what | who reads it | derived? |
+|---|---|---|---|
+| first line | the tool's purpose, **<= 15 words** | the listing, `--help` | yes |
+| prose after a blank line | how to use it and how to think about it | people, `--help` | yes |
+| **`Reads:`** | the shared data source it reads | the listing, an invocation-time hook | **no** -- most tools read through a shared API, not a path in code |
+| **`Default:`** | `read-only` / `dry-run` / `mutating` | the listing, anyone about to run it | **no** -- not inferable at all |
+
+`Default:` answers "what happens if I run this with no flags" -- whether running it is free, not whether it writes:
+
+- **`read-only`** -- a bare run changes nothing. An optional `--report out.json` that writes where you told it to does not disqualify it.
+- **`dry-run`** -- it prints a plan and an explicit flag (`--execute`, `--write`, `--apply`, `--download`) makes it act.
+- **`mutating`** -- a bare invocation already writes, deletes, downloads, **or takes the GPU**. No fourth "expensive but changes nothing" value.
+
+Also required for discovery: `if __name__ == "__main__"` and at least one `add_argument`. `Default:` prints in `--help`: the person running the command needs it first.
+
+**Traps do not go here**: they are hidden notes on the symbol they concern.
+
+Enforced by `tool_inventory.py --check`, which exits 1 on: no docstring, a first line over the limit, no `Default:`, or a `Default:` outside the three values. Prose style, flag naming and whether `Reads:` applies are left alone.
+
+### A flag the instruction file names and no tool has
+
+`--check` also reads the project's `CLAUDE.md` / `AGENTS.md` and reports every `--flag` inside its **Script inventory** section that no tool defines. A phantom flag reads as a check that runs.
+
+No hand-kept exception list; instead:
+
+- **scope is the inventory section**, so `pytest --basetemp` under a heading about pytest state is not read as a claim about a tool;
+- **a backtick span that opens with a command is a command**: `rg --hidden` names ripgrep's flag, not a tool's. Fenced blocks are dropped for the same reason;
+- **a sentence saying the flag is gone is believed**.
+
+The skill's own tools count as tools (`docs_drift.py --source-root` is legitimate). Skipped under `--staged` (the instruction file is often gitignored and untouched by the commit). ⇒ **nothing runs this automatically** -- wire it into whatever the project already runs at review time.
+
+## Less used tools
+
+- `paper.py fetch`: HTTP 403 -> no e-print, use the remote-reader fallback. `outline` follows `\input` order, so an appendix or commented-out section shows where it sits. `tables` is the inventory for a reading subagent: every float. `figures --extract`: text layer, or a rendered PNG for `Read`.
+- `docs_split.py` refuses while any id in the file is duplicated. Each section file gets stub frontmatter (`one_line` from its heading, the source's `kind` where the location states none); links inside moved sections follow the new depth; the preamble becomes the set README with index markers. INTO = the source's own directory keeps a `README.md` source in place as the set README. Rewrite scope as `docs_move.py`, ledger included: a row naming `<source>#<id>` of a split section -> `<into>/<id>.md#<id>`, the bare source -> the set README.
+- `docs_renumber.py` refuses to write while any mention in the owning file is unclassified: `--ref` follows the renamed heading, `--keep` stays with the id. `--prefix` when substituting the token would make the heading false.
+- `docs_landed.py` lists candidates, never verdicts; recall is not promised (a rebased landing whose branch is gone and whose message names nothing of the section stays invisible). A term that matches more than half of the window's commits (and more than one) or is the default branch name is dropped: it cannot single out a commit. Candidates rank by the bits of their terms (log2 of window size over matches). A second code repo is searched when `.external-roots` names it (a git work tree outside `docs/`).

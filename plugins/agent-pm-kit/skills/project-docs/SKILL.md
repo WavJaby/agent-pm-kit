@@ -40,10 +40,7 @@ Recall a memory tool injects (`history` tier, rule personal-memory) loses to `do
 
 A superseded claim is retired inline, at the claim -- never only in frontmatter. [references/memory.md](references/memory.md): what each of `memory/M<n>.md` / `report/R<n>.md` / `plan/<topic>/` holds, when one `memory/` entry bundles more than one fact, the `! RETRACTED` / `! UNKNOWN` markers.
 
-## What a project `CLAUDE.md` holds
-
-- A project `CLAUDE.md` (and its tracked `AGENTS.md`, when the project keeps one, for agents that do not load the global `CLAUDE.md`) holds what constrains how work is performed there: conventions, invariants, and the rules that apply before any document is opened. No run results, machine state, paths that rot, narrative history, or hand-written inventories of anything derivable from code. It changes when policy changes, not when work advances.
-- Restate nothing of this skill in a project `CLAUDE.md`.
+Before editing a project `CLAUDE.md`: [references/claude-md.md](references/claude-md.md).
 
 ## Location first; `kind` only where the location is silent
 
@@ -127,9 +124,7 @@ A doc cites code root-relative: `[label](src/a.c)` for a file, `[label](src/m.py
 
 A measurement is a data file (`.csv` / `.jsonl`, in the working set's `evidence/`) plus the command that produced it: a csv's first line `# <command>`, or `<stem>.cmd` beside the file. A table of measured values is never typed: it is generated between `<!-- data:begin evidence/x.csv [cols=a,b] [where=col=value] -->` and `<!-- data:end -->` by `docs_data.py --write` (path relative to the doc; a hand edit inside is overwritten). The graph holds the data file as a node with a `cites` edge from the section around the marker (or around a link to the file), `STALE` when the data changed after the doc. A hand-typed table that is mostly numbers is drift check `data-table`.
 
-## Papers: an abstract is a search result, never evidence
-
-A keyword, author or metadata search returns titles and abstracts only -- nothing from that result may be used for a judgment, a design decision, a measurement comparison, a protocol choice or a citation until the full text has been fetched and read. [references/papers.md](references/papers.md): the three-step workflow, paper-search MCPs (Undermind and the like), recovering a figure's numbers when the chart is a picture.
+Before citing a paper: an abstract is never evidence; read the full text first. [references/papers.md](references/papers.md).
 
 ## Tools
 
@@ -161,107 +156,31 @@ uv run $T/selftest.py              # the whole lifecycle in a throwaway repo; ex
 
 Everything is read-only without `--write` (`docs_index.py` writes only its own index; `docs_drift.py` never writes); `docs_state.py` writes only through `rec` and `init` (delegation-orchestrator §7).
 
+For less used tools (`paper.py`, `docs_split.py`, `docs_renumber.py`, `docs_landed.py`): [references/tools.md](references/tools.md).
+
 - `docs_state.py`: the state store (ledger, `show`, `rec`, `init`); its contract is delegation-orchestrator §7. This file keeps the layout.
 
-- `paper.py fetch`: HTTP 403 -> no e-print, use the remote-reader fallback. `outline` follows `\input` order, so an appendix or commented-out section shows where it sits. `tables` is the inventory for a reading subagent: every float. `figures --extract`: text layer, or a rendered PNG for `Read`.
 - `docs_drift.py` checks `leak`, `visibility`, `stale-date`, `index-vs-file`, `dangling`, `orphan`, `uncovered`, `duplicate-id`, `stale-symbol`, `graph`, `kind`, `one-line`, `archive-mirror`, `data-table`, `generated-stale`, `paper-source` (`--only` selects, `--quiet` counts, `--symbol-limit` bounds). Also scans `CLAUDE.md`.
   - `paper-source`: a live paper-study document (derived or written kind) whose directory holds no `source/*.tex` and no PDF; a paper with no e-print declares `no-source:` in its directory README.
   - `--source-root DIR` (repeatable): a package root the corpus cites as its own, else its symbols read as deleted code. `--external-root DIR` (repeatable) and `docs/.agent/.external-roots`: roots for `dangling` (the file also feeds `docs_links.py check`). Keep the two apart. Documents under `archive/` are exempt from `stale-symbol`, `dangling`, `duplicate-id`, `kind`, `one-line`, `orphan` and `uncovered` (links into them still resolve); documents in an `evidence/` dir from `uncovered` only (found through the doc citing them: one nothing cites is still an `orphan`).
   - `kind`: a private doc whose written `kind` restates or contradicts its path, or is outside the vocabulary (retired names `archive`, `run-evidence`, `working-state` included), or whose `status` is outside `live`/`superseded`/`unknown` (`stale` -> move to `archive/`). Not judged under `archive/`: an archived doc keeps its kind and status as history.
   - `one-line`: a `one_line` over `ONE_LINE_MAX_WORDS` (the limit `docs_frontmatter.py` refuses on write). Existing ones sit in the baseline; fix one when its doc is touched.
   - `archive-mirror`: a doc under `archive/` outside `legacy/` whose first path part is not a live top-level dir (`memory`, `report`, `plan`, `papers`, `reference`).
-  - `data-table`: a table outside `data:` markers whose body cells (first column excluded) are >= 50 % numbers (`DATA_TABLE_SHARE`, derivation in its docstring). Existing ones sit in the baseline; a new one is reported like any drift finding (below). Fix: data file + command, then `docs_data.py`.
+  - `data-table`: a table outside `data:` markers whose body cells (first column excluded) are >= 50 % numbers (`DATA_TABLE_SHARE`, derivation in its docstring). Existing ones sit in the baseline; a new one is reported like any drift finding ([references/adopting.md](references/adopting.md)). Fix: data file + command, then `docs_data.py`.
   - `generated-stale`: an `index:` or `data:` block whose regeneration (the tools' own render, in-process) differs from the doc; a `data:` block `docs_data.py` refuses is its own finding. Archive exempt. Fix: `docs_readme.py --write` / `docs_data.py --write`; no hook auto-writes.
   - `stale-symbol` is **a list to read, not a number to drive to zero** (telemetry keys, third-party APIs). ! Line-scoped: reads only lines containing `.py`, so **a reflow that moves a symbol off its line drops it silently**; never quote a `stale-symbol` delta across a reflowed edit.
   - `orphan` counts a *directory* reference; a document naming itself doesn't count.
 - `docs_graph.py candidates` nominates a live doc for a split by `size` (more than one `Read` takes: over 2000 lines or ~100 KB) and by `growth` (bytes added since its `one_line` took its current value, git of the repo holding it, threshold measured; derivations in `candidates()`); a doc whose history starts with its current `one_line`, or never committed, is listed `unmeasurable`. The `one_line` wording is never a signal. The judgement is the agent's: does the `one_line` still state the whole content, and is there a seam.
-- Write-time `one_line` check: the notes-stop hook (opted-in projects; when, see drift below) reminds once per change, never blocks, when a turn created a doc, added a `##`/`###` heading to one, or added a top-level `def`/`class` to a Python module with a docstring: rewrite the `one_line` (docstring first line) or split at a seam while the content is in context. Snapshot under `oneLine` in `docs/.agent/.drift-state`; the first run seeds it silently.
+- Write-time `one_line` check: the notes-stop hook (opted-in projects; when, see [starting or adopting a project](references/adopting.md)) reminds once per change, never blocks, when a turn created a doc, added a `##`/`###` heading to one, or added a top-level `def`/`class` to a Python module with a docstring: rewrite the `one_line` (docstring first line) or split at a seam while the content is in context. Snapshot under `oneLine` in `docs/.agent/.drift-state`; the first run seeds it silently.
 - `docs_links.py check` with no doc named reads every live doc (not under `archive/`, `status` not done/superseded) plus `CLAUDE.md` / `AGENTS.md`; exit 1 when any citation is not OK. A doc without `code_at` is judged by existence only, unless `--since` gives the baseline. Run by hand; the Stop hook does not run it.
 - `tool_inventory.py` answers "is there already a tool for this" without a stored list: any `.py` with `__main__` and an argparse parser counts. `--check` exits 1 on what a human still owes; `--flags` shows the full flag surface.
 - Every tool that rewrites a doc keeps its line endings (`_project.read_doc` / `write_doc`).
 - `docs_move.py` also rewrites the moved file's own outbound links and paths inside a moved directory. It rewrites `.md` / `.json` under `docs/` and the root `CLAUDE.md` / `AGENTS.md`; a match anywhere else (scripts, code) is listed for a hand check; so is `CLAUDE.md` / `AGENTS.md` when a doc moves into `archive/` (a rule naming a retired doc needs the manager's new text, not a pointer at history). Pairs: `OLD:NEW` or `OLD NEW` (two arguments; Git Bash mangles the colon form). `--archive DOC...` derives each target (its mirrored path under `archive/`). Every move regenerates the marked READMEs on the old and new parent chains (`docs_readme.refresh`, the one mechanism docs_frontmatter and docs_split share); it creates none (archive/ needs no listing). `--copied-from SRC DOC...` moves nothing: paths in text copied out of SRC (HANDOFF rows homed elsewhere) are respelled for DOC's location. Ledger `node` / `at` / `nodes` fields naming a moved doc or anchor (docs-relative or bare `report/R2.md` form) are rewritten too, under the ledger lock. Refuses a move that also renames unless `--allow-basename-change`.
-- `docs_split.py` refuses while any id in the file is duplicated. Each section file gets stub frontmatter (`one_line` from its heading, the source's `kind` where the location states none); links inside moved sections follow the new depth; the preamble becomes the set README with index markers. INTO = the source's own directory keeps a `README.md` source in place as the set README. Rewrite scope as `docs_move.py`, ledger included: a row naming `<source>#<id>` of a split section -> `<into>/<id>.md#<id>`, the bare source -> the set README.
-- `docs_renumber.py` refuses to write while any mention in the owning file is unclassified: `--ref` follows the renamed heading, `--keep` stays with the id. `--prefix` when substituting the token would make the heading false.
 - `docs_data.py` refuses (doc untouched, exit 1) a data file with no provenance, a missing file, a path outside `docs/`, a suffix other than `.csv`/`.jsonl`, an unknown arg or column, malformed jsonl, an unclosed marker.
 - `docs_readme.py` never touches prose outside the markers; a README with no markers is skipped and reported. A child with no frontmatter is listed as a gap.
-- `docs_landed.py` lists candidates, never verdicts; recall is not promised (a rebased landing whose branch is gone and whose message names nothing of the section stays invisible). A term that matches more than half of the window's commits (and more than one) or is the default branch name is dropped: it cannot single out a commit. Candidates rank by the bits of their terms (log2 of window size over matches). A second code repo is searched when `.external-roots` names it (a git work tree outside `docs/`).
 
-## Starting or adopting a project
+Before starting or adopting a project: [references/adopting.md](references/adopting.md).
 
-Opt-in and `init` (the PM question, full or dispatch-only, `init` / `init --layout off`, switching, deleting the marker) are the state store's: delegation-orchestrator §7. The notes-stop hook's drift check runs only in a project that opted in with the layout on; elsewhere it starts no tool and writes nothing.
+Before writing or changing a runnable tool, or turning repeated commands into a script: [references/tools.md](references/tools.md).
 
-   When it runs: in a PM session at the next prompt (UserPromptSubmit context riding the manager's next turn, never a Stop block); in a worker session at Stop, blocking (it gets one prompt, its brief, and fixes its own links before handing back). The opt-in notice reaches the PM the same way. Each finding is reported once.
-   The first run after the marker adopts the current findings as the baseline in `docs/.agent/.drift-state` without blocking; only findings that appear after that block. Findings are compared without line numbers, by count per remaining text: an edit that only shifts lines re-fires nothing. Drift findings and `one_line` reminders go to the session that wrote the file last (Edit/Write/MultiEdit, logged in `docs/.agent/.hook-log`) while that session is live (transcript written in the last 600 s); a file no session logged, or whose writer went quiet, goes to whoever runs the check next. From the marker's mtime on, the Stop hook blocks a turn with an unrecorded manager message (`docs_state.py rec`).
-
-   Several PM sessions on one docs tree: the marker may list areas, one `<docs-relative path prefix> <owner>` per line (`plan/ api-pm`, `reference/build.md ui-pm`; `#` comments; longest prefix wins). Empty file = opted in, nothing owned: every finding is this session's. Every checkout of the repo reads this one file. A session's owner name is the first `owner: <name> [<checkout>]` line whose checkout is the one at its cwd (absolute or relative to the project root; none = the project root's checkout), so each PM works in its own checkout or worktree and names it here. A new finding in another owner's area is a warning, never a block; unowned areas and the session's own are reported as findings. No `owner:` line -> every owned area counts as another's.
-
-   `migration: incremental` in the same file: an incremental layout migration is under way (setup `references/handoff-retire.md`, option b); `docs_state.py show` reports the legacy docs left; the first `rec` after the flag ends removes the line. `migration-drain: on` in the same file (absent = off) adds one `drain next:` line to `show`: the module an idle slot drains next, the not-migrated module with the most commits in 30 days (`docs_graph.drain_next`); delegation-orchestrator §2 runs it as a low-priority docs-only worker. The flag ends only when no legacy doc is left and `drain next` is none: a stub module keeps it open. While the flag is on, every listing marks a legacy doc from that one rule (`docs_drift.legacy_marks`): `docs_graph.py around` node / up / down lines end ` legacy (<reason>)`, `docs_readme.py` index rows and `docs_state.py show` item lines carry `legacy`, and the dispatch reminder names only the brief's legacy nodes.
-
-1. Run `docs_drift.py` with no flags for the full list (the hook's notice gives only the count).
-2. Group findings by fix, not by file. `dangling` -> repoint the link, or declare the outside name's root in `docs/.agent/.external-roots`. `docs_links.py` `GONE` / `MOVED` -> repoint to the rename target or successor, or mark the plan `status: superseded` (with `superseded_by`), or move it to `archive/` if the change it planned landed differently. `orphan` -> something in docs, scripts or `CLAUDE.md` names the file, or move it. `uncovered` -> the directory's README names it (`docs_readme.py --write` regenerates a README that carries the index markers). `index-vs-file` -> fix the index row or the file's `status`. `stale-date` -> update the header date. `duplicate-id` -> `docs_renumber.py`. `paper-source` -> `paper.py fetch`, or `no-source:` in the directory README.
-3. Propose a plan to the manager, no edits yet: `one_line` per file (`kind` only in working sets) as one JSON map for `docs_frontmatter.py`; moves into the decay directories (`docs_move.py OLD NEW ...`); `docs_readme.py` for the indexes.
-4. After the manager agrees, apply one tool at a time, in this order: `docs_frontmatter.py --write`, `docs_move.py --write`, `docs_readme.py --write`. Read each printed plan before adding `--write`.
-5. Re-run `docs_drift.py`. The baseline shrinks at the first check after the next `docs/` change; running `docs_drift.py` by hand never touches it.
-
-## Reusable scripts
-
-- Turn repeated, high-return command sequences into maintained scripts: diagnostics, queries, validation, data transforms, synchronisation, benchmark orchestration, stable multi-step workflows. High-return = removes recurring command construction, prevents operator error, standardises evidence, or avoids repeated expensive discovery. Not a one-liner, not a one-off. Extend the existing script instead of writing a near-duplicate.
-- Flags for inputs, scope, filters, output detail; concise default output, verbose behind a flag. Mutating or expensive modes are explicit flags; default read-only or dry-run where the workflow permits; mutating modes validate exact targets.
-- Language: one the project's `CLAUDE.md` allows. If it names none, ask before adding a tool in a new language.
-- No hand-written tool inventory in an instruction file: it names one command that lists them (`tool_inventory.py`).
-- A rule governing several tools goes where it is read when needed: the docstring of the shared function that defines the quantity; else each tool's own `--help`, repeated verbatim; else a memory or docs file, if it outlives every tool.
-- Agent-only tools (`scripts/.agent/` in a project that uses it) are gitignored and not user-facing. Promote one to tracked code when users, CI or another checkout need it. Keep them thin: domain logic lives in the project package. Never store credentials, or the only copy of evidence, under an ignored tool directory.
-- Before replacing or deleting an agent-only tool, search ignored paths too (`rg --hidden --no-ignore`, or `grep -rn` where `rg` is absent).
-- The project's `CLAUDE.md` names its own `scripts/` layout (for example the `query/`, `runtime/`, `gates/`, `maintenance/` split of `scripts/.agent/`).
-
-## How a runnable tool is written
-
-The shape `tool_inventory.py` derives its listing from:
-
-```python
-#!/usr/bin/env python
-"""Score a classifier on the held-out set with the paper's F1 protocol.
-
-Longer human-facing prose: what it does, how to think about the arms, what the output
-means. This is what `--help` prints, and it ships.
-
-Reads: input/dataset/, output/*/runs/*/metadata.json
-Default: read-only
-"""
-```
-
-| where | what | who reads it | derived? |
-|---|---|---|---|
-| first line | the tool's purpose, **<= 15 words** | the listing, `--help` | yes |
-| prose after a blank line | how to use it and how to think about it | people, `--help` | yes |
-| **`Reads:`** | the shared data source it reads | the listing, an invocation-time hook | **no** -- most tools read through a shared API, not a path in code |
-| **`Default:`** | `read-only` / `dry-run` / `mutating` | the listing, anyone about to run it | **no** -- not inferable at all |
-
-`Default:` answers "what happens if I run this with no flags" -- whether running it is free, not whether it writes:
-
-- **`read-only`** -- a bare run changes nothing. An optional `--report out.json` that writes where you told it to does not disqualify it.
-- **`dry-run`** -- it prints a plan and an explicit flag (`--execute`, `--write`, `--apply`, `--download`) makes it act.
-- **`mutating`** -- a bare invocation already writes, deletes, downloads, **or takes the GPU**. No fourth "expensive but changes nothing" value.
-
-Also required for discovery: `if __name__ == "__main__"` and at least one `add_argument`. `Default:` prints in `--help`: the person running the command needs it first.
-
-**Traps do not go here**: they are hidden notes on the symbol they concern.
-
-Enforced by `tool_inventory.py --check`, which exits 1 on: no docstring, a first line over the limit, no `Default:`, or a `Default:` outside the three values. Prose style, flag naming and whether `Reads:` applies are left alone.
-
-### A flag the instruction file names and no tool has
-
-`--check` also reads the project's `CLAUDE.md` / `AGENTS.md` and reports every `--flag` inside its **Script inventory** section that no tool defines. A phantom flag reads as a check that runs.
-
-No hand-kept exception list; instead:
-
-- **scope is the inventory section**, so `pytest --basetemp` under a heading about pytest state is not read as a claim about a tool;
-- **a backtick span that opens with a command is a command**: `rg --hidden` names ripgrep's flag, not a tool's. Fenced blocks are dropped for the same reason;
-- **a sentence saying the flag is gone is believed**.
-
-The skill's own tools count as tools (`docs_drift.py --source-root` is legitimate). Skipped under `--staged` (the instruction file is often gitignored and untouched by the commit). ⇒ **nothing runs this automatically** -- wire it into whatever the project already runs at review time.
-
-## Hidden notes
-
-Source comments are for the human engineer. Everything written for *you* -- experiment data, measurements, traps, "tried it, reverted it, here is why" -- is a hidden note: a `@@` marker in the doc block of the symbol it concerns, moved by `notes.py extract --write` into `docs/.agent/hidden-note/<repo-relative path>.note` (`## <symbol>` sections, no signatures). The read hook injects a file's notes before an `Edit`/`Write` and after a `Read`. Off where `layout: off` (dispatch-only): write no `@@` marker; nothing extracts it there, so it would stay in the user's source.
-[references/hidden-notes.md](references/hidden-notes.md): where a fact goes, the `@@` forms, the store and key rules (`@code/`, Rust), the hook outcome log, the commit gate, how to act on a `STALE` / `LOST` / `STRANDED` report, the commands, the migration and the language backend contract.
+Before writing a hidden note or acting on a `STALE` / `LOST` / `STRANDED` report: [references/hidden-notes.md](references/hidden-notes.md).

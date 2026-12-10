@@ -1,5 +1,7 @@
 # Hidden notes
 
+Source comments are for the human engineer. Everything written for *you* -- experiment data, measurements, traps, "tried it, reverted it, here is why" -- is a hidden note: a `@@` marker in the doc block of the symbol it concerns, moved by `notes.py extract --write` into `docs/.agent/hidden-note/<repo-relative path>.note` (`## <symbol>` sections, no signatures). The read hook injects a file's notes before an `Edit`/`Write` and after a `Read`. Off where `layout: off` (dispatch-only): write no `@@` marker; nothing extracts it there, so it would stay in the user's source.
+
 Notes for the agent live in `docs/.agent/hidden-note/`, one `.note` file per annotated source file: the file's repo-relative path plus `.note` (`src/mypackage/audio/buffer.py` -> `docs/.agent/hidden-note/src/mypackage/audio/buffer.py.note`). Each file holds `## <symbol>` sections of note text. No signatures are stored. The hooks read and write the store; you write `@@` markers in source; `tools/notes.py` runs everything else.
 
 ## Which tree a fact goes in
