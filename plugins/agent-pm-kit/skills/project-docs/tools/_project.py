@@ -577,6 +577,21 @@ def git_checkout(root: Path, *args: str) -> str | None:
     return None
 
 
+def repo_top(d: Path) -> Path | None:
+    """Work-tree root git finds for d: the nearest `.git` (dir or file) at or above d; None outside git. Walks the filesystem, so a batch
+    asks git once per repo, not once per directory."""
+    return next((a for a in (d, *d.parents) if (a / ".git").exists()), None)
+
+
+def git_batch(top: Path, *args: str) -> bytes | None:
+    """Raw stdout of one batched `git -C top ARGS` (pass `-z`; pathspecs literal); None when git fails or cannot start."""
+    try:
+        done = _git_run(top, "-c", "core.quotePath=false", "--literal-pathspecs", *args)
+    except OSError:
+        return None
+    return done.stdout if done.returncode == 0 else None
+
+
 def package_root(repo: Path) -> Path:
     """`src/` layout if present, else the repo itself (flat layout)."""
     return repo / "src" if (repo / "src").is_dir() else repo

@@ -4081,9 +4081,55 @@ def symbol_intake_leg(tmp: Path) -> None:
 LEGS = ("time_bounds", "code_root","plain_worktree", "worktree_gate", "grammar", "index_rename", "same_stem", "citation_keys", "note_store", "docs_move", "docs_archive", "docs_drift_external", "docs_index_code_root", "docs_drift_links", "docs_drift_archive", "docs_layout",
         "migration_tools", "req_citation_migration", "docs_drift_orphan", "docs_landed", "migration_fixes", "docs_links", "docs_graph", "docs_candidates", "docs_state", "git_state", "docs_request", "seat", "docs_message_gate", "docs_request_policy",
         "docs_show", "derived_landing", "docs_drift_leak", "docs_drift_index_unknown", "repo_root", "shared_corpus", "docs_readme", "docs_data", "generated_stale",
-        "incremental_migration", "legacy_marker", "drain", "module_mirror", "symbol_intake", "routing_audit", "routing_landing", "docs_resolve", "own_docs", "migration", "ignore", "init", "coprocess")
+        "incremental_migration", "legacy_marker", "drain", "module_mirror", "symbol_intake", "routing_audit", "routing_landing", "docs_resolve", "own_docs", "migration", "ignore", "init", "coprocess", "around_spawns")
 # Legs build their own `tmp / <name>` dirs and need nothing from the main project (`root`): each runs as a `--leg <name>` child beside the main sequence.
 # A leg is latency-bound (one `uv run` or hook-driven `git commit` after another, 0.5-1.5 s each), so concurrent legs overlap their waits; alone a leg costs what it cost in sequence.
+
+
+AROUND_SPAWNS_COUNT = """import runpy, subprocess, sys
+tools, tool, *rest = sys.argv[1:]
+sys.path.insert(0, tools)
+spawns = [0]
+real_run = subprocess.run
+def counted(*a, **k):
+    spawns[0] += 1
+    return real_run(*a, **k)
+subprocess.run = counted
+sys.argv = [tool, *rest]
+try:
+    runpy.run_path(tool, run_name="__main__")
+finally:
+    print(f"spawns={spawns[0]}", file=sys.stderr)
+"""
+
+
+def around_spawns_leg(tmp: Path) -> None:
+    """`docs_graph around` spawns git per repo and pathspec chunk, not per data file: 3 and 40 csv files cited by one doc in a private repo of its own
+    spawn the same count, and the 40-file run judges them (one edited, so the dirty path runs too)."""
+    print("\naround: git spawns do not grow with the data files it judges")
+    counts: dict[int, int] = {}
+    outs: dict[int, str] = {}
+    for n in (3, 40):
+        root = tmp / f"around-{n}"
+        new_project(root)
+        docs = root / "docs" / PRIVATE
+        (docs / "report" / "evidence").mkdir(parents=True)
+        (docs / "report" / "R1.md").write_text("# R1\n\n" + "".join(f"- [d{i}](evidence/d{i}.csv)\n" for i in range(1, n + 1)), encoding="utf-8")
+        for i in range(1, n + 1):
+            (docs / "report" / "evidence" / f"d{i}.csv").write_text("a,b\n1,2\n", encoding="utf-8")
+        run(["git", "init", "-q", "."], docs, check=True)
+        run(["git", "config", "user.email", "t@example.com"], docs, check=True)
+        run(["git", "config", "user.name", "t"], docs, check=True)
+        run(["git", "add", "-A"], docs, check=True)
+        run(["git", "commit", "-q", "-m", "docs"], docs, check=True)
+        (docs / "report" / "evidence" / "d1.csv").write_text("a,b\n3,4\n", encoding="utf-8")
+        p = subprocess.run([sys.executable, "-c", AROUND_SPAWNS_COUNT, str(TOOLS), str(TOOLS / "docs_graph.py"), "around", "report/R1.md"],
+                           cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=CALL_TIMEOUT_S)
+        found = re.search(r"spawns=(\d+)", p.stderr)
+        counts[n] = int(found.group(1)) if found else -1
+        outs[n] = p.stdout
+    check("around: git spawn count is the same with 3 and with 40 data files", counts[3] == counts[40] and counts[40] > 0, str(counts))
+    check("around: the 40-file run prints its data edges", "d40" in outs[40], outs[40][:300])
 
 
 def _leg_call(name: str, tmp: Path) -> None:

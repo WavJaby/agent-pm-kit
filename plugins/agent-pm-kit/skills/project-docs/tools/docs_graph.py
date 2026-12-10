@@ -401,16 +401,20 @@ def build(states: bool = True, code_flag: str | None = None, symbols: Symbols | 
 
     # Data files: a `data:` marker or a link to .csv/.jsonl -> `cites` edge from the innermost id'd section (else the doc); state = STALE when the
     # data changed after the doc (docs_data.changed_after), GONE when missing, OK otherwise.
+    from docs_data import change_times  # local: the header import line belongs to the other branch's edit
+
+    refs = {doc: list(data_refs(doc, text)) for doc, text in sorted(texts.items())}
+    when = change_times([p for doc, rs in refs.items() if rs for p in (DOCS / doc, *(DOCS / rel for _no, rel in rs))]) if states else {}
     for doc, text in sorted(texts.items()):
         lines = text.replace("\r\n", "\n").removesuffix("\n").split("\n")  # no phantom line after the final newline: a section at EOF ends on the last line
         sections = None
-        for no, rel in data_refs(doc, text):
+        for no, rel in refs[doc]:
             sections = sections if sections is not None else _sections(lines)
             sid = _owner(sections, no)
             g.node(rel, "data")
             state = None
             if states:
-                newer = changed_after(DOCS / doc, DOCS / rel)
+                newer = changed_after(DOCS / doc, DOCS / rel, when)
                 state = "GONE" if newer is None else "STALE" if newer else "OK"
             g.edge(f"{doc}#{sid}" if sid and f"{doc}#{sid}" in g.nodes else doc, rel, "cites", line=no, state=state)
     return g

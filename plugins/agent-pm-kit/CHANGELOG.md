@@ -9,6 +9,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 
 ### Fixed
 - A docs section running to the end of its file ended one line past it, so its size and `read:` limit overshot.
+- `docs_graph.py around` and `docs_state.py show` ran git once per data file (118 and 25 spawns, 14 s and 4.5 s warm); the data-file times now come from one `git status` and one `git log` per repo.
 
 ### Changed
 - Worker intake reads a `read:` span first (`rules/worker.md`), the intake line runs for every `Nodes:` id (dropped the docs/ and code exemption), and `dispatch-log` warns the PM on a stale `doc#Section` or `path#Symbol` context id, naming did-you-mean candidates (`docs_state.py context`).
