@@ -4,7 +4,7 @@
 # ///
 """Holds the facts that exist once per runtime equal: name, home, state root, accounts file, usage log, lock stale age, config dirs, Codex homes, effective skill config, keep-alive tick interval; the quota_report string tables have the same keys and format fields in every language.
 
-Reads: lib/paths.mjs, skills/project-docs/tools/_project.py, skills/project-docs/tools/_lang.py, lib/account.mjs, lib/config.mjs, scripts/_config.py, skills/*/config.defaults.json, lib/keepalive.mjs, tools/schedule.py, scripts/_paths.py, scripts/strings/*.py, plugin.json, marketplace.json (repo root, when present), skills/project-docs/tools/git_hooks.py, skills/project-docs/hooks/pre-commit, skills/project-docs/hooks/notes-stop.mjs, settings/snippets.json
+Reads: lib/paths.mjs, skills/project-docs/tools/_project.py, skills/project-docs/tools/_lang.py, lib/account.mjs, lib/config.mjs, scripts/_config.py, skills/*/config.defaults.json, lib/keepalive.mjs, tools/schedule.py, scripts/_paths.py, scripts/strings/*.py, plugin.json, marketplace.json (repo root, when present), skills/project-docs/tools/git_hooks.py, skills/project-docs/hooks/pre-commit, skills/project-docs/hooks/notes-stop-core.mjs, settings/snippets.json
 Default: read-only
 """
 import importlib, json, os, re, shutil, string, subprocess, sys, tempfile, unittest
@@ -262,7 +262,7 @@ class Parity(unittest.TestCase):
         # hooks (dispatch-log.mjs parseBrief) and tools (_project.brief_nodes) read the brief's `Nodes:` line by one rule: same list on every sample
         samples = ["Role: implementer\nTask: x\nNodes: G3c D5 Q8\n\nbody", "Nodes:G3c", "Nodes:\tG3c \t D5  ", "Nodes: G3c\r\nbody", "Nodes:", "Nodes: A\nNodes: B",
                    "  Nodes: A", "nodes: A", "no line", "", "Nodes: a.md#V8b, b.md#L11", "Nodes: A,B ,, C"]
-        url = "file:///" + os.path.join(ROOT, "hooks", "dispatch-log.mjs").replace("\\", "/").lstrip("/")
+        url = "file:///" + os.path.join(ROOT, "lib", "dispatch-log.mjs").replace("\\", "/").lstrip("/")
         node = run([shutil.which("node"), "--input-type=module", "-e",
                     f"import {{ parseBrief }} from {json.dumps(url)}; console.log(JSON.stringify({json.dumps(samples)}.map((s) => parseBrief(s).nodes)))"], ROOT)
         sys.path.insert(0, os.path.join(ROOT, "skills", "project-docs", "tools"))
@@ -274,7 +274,7 @@ class Parity(unittest.TestCase):
         # the dispatch hook (dispatch-log.mjs parseBrief, the ledger task) and quota_lib.TASK_LINE_RE (routing, quota_fit, transcripts) read the brief's `Task:` line by one rule: same name on every sample
         samples = ["Role: implementer\nTask: x-1\nNodes: A", "Task: x\r\nbody", "Task: <task>", "Task: what can be turned off", "Task:x", "Task: x  ", "  Task: x",
                    "task: x", "Task: a\nTask: b", "Task:", "Task: a/b#c", ""]
-        url = "file:///" + os.path.join(ROOT, "hooks", "dispatch-log.mjs").replace("\\", "/").lstrip("/")
+        url = "file:///" + os.path.join(ROOT, "lib", "dispatch-log.mjs").replace("\\", "/").lstrip("/")
         node = run([shutil.which("node"), "--input-type=module", "-e",
                     f"import {{ parseBrief }} from {json.dumps(url)}; console.log(JSON.stringify({json.dumps(samples)}.map((s) => parseBrief(s).task)))"], ROOT)
         sys.path.insert(0, os.path.join(ROOT, "skills", "delegation-orchestrator", "scripts"))
@@ -286,7 +286,7 @@ class Parity(unittest.TestCase):
         # the dispatch hook (dispatch-log.mjs parseRouting) and quota_lib.task_of read the brief's `Kind:` line by one rule: same value on every sample
         samples = ["Task: x\nKind: bounded", "Kind: bounded\r\n", "Kind: <kind>", "Kind: of the work is prose", "Kind:bounded", "Kind: review  ", "x\n  Kind: review",
                    "kind: review", "Kind: a\nKind: b", ""]
-        url = "file:///" + os.path.join(ROOT, "hooks", "dispatch-log.mjs").replace("\\", "/").lstrip("/")
+        url = "file:///" + os.path.join(ROOT, "lib", "dispatch-log.mjs").replace("\\", "/").lstrip("/")
         node = run([shutil.which("node"), "--input-type=module", "-e",
                     f"import {{ parseRouting }} from {json.dumps(url)}; console.log(JSON.stringify({json.dumps(samples)}.map((s) => parseRouting(s).kind)))"], ROOT)
         sys.path.insert(0, os.path.join(ROOT, "skills", "delegation-orchestrator", "scripts"))
@@ -440,7 +440,7 @@ class Parity(unittest.TestCase):
 
     def test_keepalive_poll_is_the_job_interval(self):
         # keepalive.mjs derives its idle threshold from the tick interval that schedule.py installs
-        url = "file:///" + os.path.join(ROOT, "lib", "keepalive.mjs").replace("\\", "/").lstrip("/")
+        url = "file:///" + os.path.join(ROOT, "lib", "keepalive-core.mjs").replace("\\", "/").lstrip("/")
         with tempfile.TemporaryDirectory() as d:
             poll = run([shutil.which("node"), "--input-type=module", "-e", f"import * as k from {json.dumps(url)}; console.log(JSON.stringify(k.POLL_S))"], d)
         sys.path.insert(0, os.path.join(ROOT, "tools"))
@@ -450,10 +450,10 @@ class Parity(unittest.TestCase):
 
 class GateBlock(unittest.TestCase):
     def test_block_text_equal(self):
-        # --init writes git_hooks.BLOCK; the Stop check tests hooks/notes-stop.mjs GATE_BLOCK. Two texts = the two checks disagree about the gate.
+        # --init writes git_hooks.BLOCK; the Stop check tests hooks/notes-stop-core.mjs GATE_BLOCK. Two texts = the two checks disagree about the gate.
         sys.path.insert(0, os.path.join(ROOT, "skills", "project-docs", "tools"))
         import git_hooks
-        with open(os.path.join(ROOT, "skills", "project-docs", "hooks", "notes-stop.mjs"), encoding="utf-8") as f:
+        with open(os.path.join(ROOT, "skills", "project-docs", "hooks", "notes-stop-core.mjs"), encoding="utf-8") as f:
             m = re.search(r"^const GATE_BLOCK = `([^`]*)`;", f.read(), re.M)
         self.assertIsNotNone(m)
         self.assertEqual(m.group(1), git_hooks.BLOCK)

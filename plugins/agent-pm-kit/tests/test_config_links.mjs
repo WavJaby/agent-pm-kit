@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { hook, startPayload, stopPayload, withHome, SID } from "./harness.mjs";
-import { check } from "../hooks/config-links.mjs";
+import { check } from "../lib/config-links.mjs";
 
 const sameFile = (a, b) => {
   const x = fs.statSync(a, { bigint: true }), y = fs.statSync(b, { bigint: true });

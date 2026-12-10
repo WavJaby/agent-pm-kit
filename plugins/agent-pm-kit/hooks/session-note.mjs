@@ -9,7 +9,7 @@ import { moduleOn, platformImported } from "../lib/modules.mjs";
 import { NAME, claudeDir, hookErrorLog, layoutOn, projectRoot, stateOn } from "../lib/paths.mjs";
 import { workerRules } from "../lib/rules.mjs";
 import { CAP_ROWS } from "../lib/worker-caps.mjs";
-import { PM, WORKER, addContext, isDirectRun, readPayload, replyIsRead, role, sticky } from "./sticky.mjs";
+import { PM, WORKER, addContext, readPayload, replyIsRead, role, sticky } from "./sticky.mjs";
 
 // Worker only: a PM loads each skill by its trigger (rules, skill description), never up front: a forced preload cost ~83 KB per PM session.
 // dispatchOnly = state store on, `layout: off` (isDispatchOnly): no project-docs layout rules, no @@ hidden notes.
@@ -144,14 +144,14 @@ function errorLine() {
 
 // `node session-note.mjs --worker-note --platform codex|antigravity [dir]`: the non-Claude worker paste (SKILL §4); reads no payload.
 // Usage goes to stdout: hooks/ writes stderr only for config-links (test_hooks invariant).
-if (isDirectRun(import.meta.url) && process.argv[2] === "--worker-note") {
+if (process.argv[2] === "--worker-note") {
   const [flag, platform, dir] = process.argv.slice(3);
   if (flag === "--platform" && PLATFORMS.includes(platform)) process.stdout.write(`${workerNote(dir || process.cwd(), platform)}\n`);
   else {
     process.stdout.write(`usage: session-note.mjs --worker-note --platform ${PLATFORMS.join("|")} [project dir]\n`);
     process.exitCode = 2;
   }
-} else if (isDirectRun(import.meta.url)) {
+} else {
   try {
     const p = readPayload();
     if (p.hook_event_name === "SubagentStart") {

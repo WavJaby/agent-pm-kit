@@ -1,0 +1,242 @@
+// Builds the plugin tree (B1.1-B1.3) and runs its checks (B1.10, B1.11, N1); --test runs tests/*.mjs against the built entries.
+// Release: .build/plugin = entries + chunks + path-loaded files + copied non-code files; no tests, no .ts, no source .mjs.
+// --test: .build/plugin-test = sources + tests with every entry replaced by its bundle (non-entry sources stay: tests import them directly).
+// Run: node tools/build_plugin.ts [--test]; prints PASS/FAIL lines, exit 1 on any FAIL.
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { build, type OutputFile, type Plugin } from "esbuild";
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const PLUGIN = path.join(ROOT, "plugins", "agent-pm-kit");
+const OUT_RELEASE = path.join(ROOT, ".build", "plugin");
+const OUT_TEST = path.join(ROOT, ".build", "plugin-test");
+const GUARD = path.join(PLUGIN, "lib", "node-guard.ts");
+const TARGET = "node22";
+// Entries not named by hooks.json: the stable launcher (settings/snippets.json, copied to the state root), the CLIs Python or a detached child runs by path.
+const CLI_ENTRIES = ["lib/launch.mjs", "lib/account.mjs", "lib/detach.mjs"];
+// Path-loaded: lib/launch.mjs starts lib/run-tool.mjs of the current plugin root by a computed path, so the file must exist as a standalone bundle.
+// A library (7 modules import it), so it is built alone with no splitting and never imported through the graph.
+const PATH_LOADED = ["lib/run-tool.mjs"];
+// B1.10 ratchet: non-entry modules still reading import.meta.url. Their code sits in a chunk, so the URL is the chunk's.
+// Removed by the A2.2 port (pluginRoot(entry URL) passed down); the check fails on a new name and on a stale one.
+const IMPORT_META_BASELINE = new Set<string>([
+  "plugins/agent-pm-kit/lib/config.mjs",
+  "plugins/agent-pm-kit/lib/detach-core.mjs",
+  "plugins/agent-pm-kit/lib/dispatch-log.mjs",
+  "plugins/agent-pm-kit/lib/hook-errors.mjs",
+  "plugins/agent-pm-kit/lib/modules.mjs",
+  "plugins/agent-pm-kit/lib/pace.mjs",
+  "plugins/agent-pm-kit/skills/project-docs/hooks/notes-stop-core.mjs",
+]);
+
+const rel = (p: string): string => path.relative(ROOT, p).split(path.sep).join("/");
+const exists = (p: string): boolean => fs.existsSync(p);
+
+function entryList(): string[] {
+  type Hooks = { hooks: Record<string, { hooks: { args: string[] }[] }[]> };
+  const hooks = JSON.parse(fs.readFileSync(path.join(PLUGIN, "hooks", "hooks.json"), "utf8")) as Hooks;
+  const fromHooks = Object.values(hooks.hooks).flatMap((groups) => groups.flatMap((g) => g.hooks.map((h) => h.args[0]!.replace("${CLAUDE_PLUGIN_ROOT}/", ""))));
+  const launch = [...fs.readFileSync(path.join(PLUGIN, "lib", "launch.mjs"), "utf8").matchAll(/\["node", "([^"]+)"\]/g)].map((m) => m[1]!);
+  return [...new Set([...fromHooks, ...launch, ...CLI_ENTRIES])].sort();
+}
+
+// Copy filter: release drops tests, TypeScript and source .mjs (bundled instead); test tree keeps all sources.
+function keep(src: string, testMode: boolean): boolean {
+  const parts = path.relative(PLUGIN, src).split(path.sep);
+  if (parts.includes("__pycache__")) return false;
+  if (testMode) return true;
+  if (parts[0] === "tests") return false;
+  return !/\.(ts|mjs)$/.test(src);
+}
+
+function walk(dir: string): string[] {
+  return fs.readdirSync(dir, { withFileTypes: true }).flatMap((d) => (d.isDirectory() ? walk(path.join(dir, d.name)) : [path.join(dir, d.name)]));
+}
+
+const regionOf = (text: string): string | undefined => /^\/\/ (\S.*)$/m.exec(text)?.[1];
+const firstRegion = (file: string): string | undefined => regionOf(fs.readFileSync(file, "utf8"));
+
+// esbuild lists a module's cross-chunk imports in its own order, not in source order; ESM runs imports in listed order.
+// The guard's import moves to the head (imports are hoisted: bindings unchanged); the depth-first check below verifies the result.
+function guardImportFirst(text: string, file: string, guardFile: string): string {
+  const stmts = [...text.matchAll(/^import\s*(?:[^;"]*\sfrom\s*)?"[^"]+";\n?/gm)];
+  const hit = stmts.findIndex((m) => path.resolve(path.dirname(file), /"([^"]+)"/.exec(m[0])![1]!) === guardFile);
+  if (hit <= 0) return text;
+  const g = stmts[hit]!;
+  const head = stmts[0]!.index!;
+  return text.slice(0, head) + g[0] + text.slice(head, g.index!) + text.slice(g.index! + g[0].length);
+}
+
+function emit(files: OutputFile[], guardFile: string | undefined): void {
+  for (const f of files) {
+    const text = guardFile && f.path.endsWith(".mjs") ? guardImportFirst(f.text, f.path, guardFile) : f.text;
+    fs.mkdirSync(path.dirname(f.path), { recursive: true });
+    fs.writeFileSync(f.path, text);
+  }
+}
+
+// ESM runs a module's imports depth-first in order, then its body: the first module with a body in that walk is the first code run.
+function firstWithBody(entry: string): string | undefined {
+  const seen = new Set<string>();
+  const visit = (file: string): string | undefined => {
+    if (seen.has(file)) return undefined;
+    seen.add(file);
+    const text = fs.readFileSync(file, "utf8");
+    for (const m of text.matchAll(/^import\s+(?:[^;]*?\sfrom\s+)?"([^"]+)";/gm)) {
+      if (!m[1]!.startsWith(".")) continue; // node:* builtins have no file in the tree
+      const hit = visit(path.resolve(path.dirname(file), m[1]!));
+      if (hit) return hit;
+    }
+    const body = text
+      .replace(/^import\s+(?:[^;]*?\sfrom\s+)?"[^"]+";/gm, "")
+      .replace(/^export\s*\{[^}]*\};?/gm, "")
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .split("\n").filter((l) => l.trim() !== "" && !l.trim().startsWith("//")).join("");
+    return body.length > 0 ? file : undefined;
+  };
+  return visit(entry);
+}
+
+// A `.mjs` path literal outside an import statement names a file a process runs by path: it must be an entry or path-loaded (B1.3).
+function pathRefs(allowed: Set<string>): string[] {
+  const offenders: string[] = [];
+  const files = walk(PLUGIN).filter((f) => /\.(mjs|py|json)$/.test(f) && !path.relative(PLUGIN, f).startsWith("tests" + path.sep));
+  for (const f of files) {
+    const text = fs.readFileSync(f, "utf8");
+    for (const m of text.matchAll(/["'`]([^"'`\n]*?\.mjs)["'`]/g)) {
+      const lit = m[1]!.replace("${CLAUDE_PLUGIN_ROOT}/", "");
+      const before = text.slice(Math.max(0, m.index! - 12), m.index!);
+      if (/(\bfrom\s*|\bimport\s*\(?\s*)$/.test(before)) continue; // import statement: bundled
+      const target = [path.resolve(path.dirname(f), lit), path.resolve(PLUGIN, lit)].find((t) => exists(t) && t.endsWith(".mjs"));
+      if (target && !allowed.has(path.normalize(target))) offenders.push(`${rel(f)} -> ${lit}`);
+    }
+  }
+  return offenders;
+}
+
+// N1: every built module that runs first in its group imports the guard first (on the first code line, after a #! line).
+function guardPlugin(guardFor: Set<string>): Plugin {
+  return {
+    name: "guard-first",
+    setup(b) {
+      b.onLoad({ filter: /\.mjs$/ }, async ({ path: file }) => {
+        const abs = path.resolve(file);
+        if (!guardFor.has(abs)) return undefined;
+        const spec = path.relative(path.dirname(abs), GUARD).split(path.sep).join("/");
+        const src = await fs.promises.readFile(abs, "utf8");
+        const at = src.startsWith("#!") ? src.indexOf("\n") + 1 : 0; // stack lines keep their source numbers
+        const imp = `import ${JSON.stringify(spec.startsWith(".") ? spec : "./" + spec)}; `;
+        return { contents: src.slice(0, at) + imp + src.slice(at), loader: "js", resolveDir: path.dirname(abs) };
+      });
+    },
+  };
+}
+
+const failed: string[] = [];
+function verdict(name: string, ok: boolean, detail = ""): void {
+  console.log(`${ok ? "PASS" : "FAIL"} ${name}${detail ? ` -- ${detail}` : ""}`);
+  if (!ok) failed.push(name);
+}
+const listed = (xs: string[]): string => (xs.length > 8 ? `${xs.slice(0, 8).join(", ")} (+${xs.length - 8})` : xs.join(", "));
+
+async function main(): Promise<number> {
+  const testMode = process.argv.includes("--test");
+  const out = testMode ? OUT_TEST : OUT_RELEASE;
+  const entries = entryList();
+  const entryAbs = new Set(entries.map((e) => path.normalize(path.join(PLUGIN, e))));
+  const entryKeys = new Set([...entryAbs].map(rel));
+  const pathAbs = new Set(PATH_LOADED.map((e) => path.normalize(path.join(PLUGIN, e))));
+  const guardFor = new Set([...entryAbs, ...pathAbs]);
+
+  fs.rmSync(out, { recursive: true, force: true });
+  fs.cpSync(PLUGIN, out, { recursive: true, filter: (src) => keep(src, testMode) });
+
+  const common = {
+    absWorkingDir: ROOT,
+    outbase: PLUGIN,
+    outdir: out,
+    format: "esm" as const,
+    platform: "node" as const,
+    target: TARGET,
+    outExtension: { ".js": ".mjs" },
+    sourcemap: "linked" as const,
+    legalComments: "inline" as const,
+    minify: false,
+    write: false as const,
+    logLevel: "silent" as const,
+    plugins: [guardPlugin(guardFor)],
+  };
+  const res = await build({
+    ...common,
+    entryPoints: [...entryAbs],
+    bundle: true,
+    splitting: true,
+    chunkNames: "chunks/[name]-[hash]",
+    metafile: true,
+  });
+  const guardOut = res.outputFiles.find((f) => f.path.endsWith(".mjs") && regionOf(f.text) === rel(GUARD))?.path;
+  emit(res.outputFiles, guardOut);
+  // Path-loaded files: one standalone bundle each (no splitting); the guard is inlined, so no cross-file order to fix.
+  const pathRes = await build({ ...common, entryPoints: [...pathAbs], bundle: true, splitting: false });
+  emit(pathRes.outputFiles, undefined);
+
+  const meta = res.metafile;
+  const outputs = Object.keys(meta.outputs);
+  const entryOuts = entries.map((e) => rel(path.join(out, e)));
+  const pathOuts = PATH_LOADED.map((e) => rel(path.join(out, e)));
+  const chunkOuts = outputs.filter((k) => /\/chunks\/[^/]+\.mjs$/.test(k));
+
+  // B1.3 / B1.10: every hooks.json, launcher, CLI and path-loaded entry produced; the bundle carries no node_modules path.
+  const missing = [...entries, ...PATH_LOADED].filter((e) => !exists(path.join(out, e)));
+  verdict(`entries produced (${entries.length} + ${PATH_LOADED.length} path-loaded)`, missing.length === 0, listed(missing));
+  const nm = [...outputs, ...pathOuts].filter((k) => fs.readFileSync(path.join(ROOT, k), "utf8").includes("node_modules"));
+  verdict("no node_modules path in bundle output", nm.length === 0, listed(nm));
+
+  // B1.11: no module imports a command-line entry; metafile = every bundled input of the graph.
+  const entryImported = Object.entries(meta.inputs).flatMap(([from, info]) => info.imports.filter((i) => entryKeys.has(i.path)).map((i) => `${from} -> ${i.path}`));
+  verdict("B1.11 no entry imported by another module", entryImported.length === 0, listed(entryImported));
+  const pref = pathRefs(new Set([...entryAbs, ...pathAbs]));
+  verdict("B1.3 .mjs path literals name entries or path-loaded files", pref.length === 0, listed(pref));
+
+  // B1.10: import.meta.url only in entry files (ratchet, see IMPORT_META_BASELINE).
+  const metaUsers = Object.keys(meta.inputs).filter((k) => !entryKeys.has(k) && fs.readFileSync(path.join(ROOT, k), "utf8").includes("import.meta.url"));
+  const newUsers = metaUsers.filter((k) => !IMPORT_META_BASELINE.has(k));
+  const staleBase = [...IMPORT_META_BASELINE].filter((k) => !metaUsers.includes(k));
+  verdict(`B1.10 import.meta.url only in entries (baseline ${IMPORT_META_BASELINE.size})`, newUsers.length === 0 && staleBase.length === 0, [...newUsers.map((k) => `new ${k}`), ...staleBase.map((k) => `stale ${k}`)].join(", "));
+
+  // N1: the guard is the first code every entry and path-loaded file runs; NODE_MIN matches the bundle target.
+  const guardSrc = fs.readFileSync(GUARD, "utf8");
+  const nodeMin = Number(/export const NODE_MIN = (\d+);/.exec(guardSrc)?.[1]);
+  verdict(`N1 NODE_MIN ${nodeMin} = target ${TARGET}`, TARGET === `node${nodeMin}`);
+  const guardKey = rel(GUARD);
+  const notFirst = [...entryOuts, ...pathOuts].filter((k) => {
+    const first = firstWithBody(path.join(ROOT, k));
+    return first === undefined || firstRegion(first) !== guardKey;
+  });
+  verdict("N1 guard is the first code run in every entry (ESM order)", notFirst.length === 0, listed(notFirst.map((k) => `${k} -> ${firstWithBody(path.join(ROOT, k)) ?? "none"}`)));
+
+  // B1.3: release carries no TypeScript and no tests.
+  const files = walk(out);
+  const tsLeft = files.filter((f) => f.endsWith(".ts"));
+  verdict("release: no .ts, no tests", testMode || (tsLeft.length === 0 && !exists(path.join(out, "tests"))), listed(tsLeft.map((f) => rel(f))));
+
+  const bytes = files.reduce((n, f) => n + fs.statSync(f).size, 0);
+  console.log(`info ${path.relative(ROOT, out)}: ${files.length} files, ${(bytes / 1e6).toFixed(2)} MB; ${entryOuts.length} entries, ${pathOuts.length} path-loaded, ${chunkOuts.length} chunks, ${files.filter((f) => f.endsWith(".map")).length} maps`);
+
+  if (testMode) {
+    const tdir = path.join(out, "tests");
+    const tests = fs.readdirSync(tdir).filter((f) => f.endsWith(".mjs")).sort().map((f) => path.join("tests", f));
+    const r = spawnSync(process.execPath, ["--test", ...tests], { cwd: out, encoding: "utf8", maxBuffer: 1 << 28 });
+    const log = path.join(ROOT, ".build", "plugin-test.log");
+    fs.writeFileSync(log, `${r.stdout}${r.stderr}`);
+    const summary = [...r.stdout.matchAll(/^# (tests|pass|fail|skipped) (\d+)/gm)].map((m) => `${m[1]} ${m[2]}`).join(", ");
+    verdict("built-tree tests", r.status === 0, `${summary}; log ${path.relative(ROOT, log)}`);
+  }
+
+  console.log(failed.length ? `build: FAILED (${failed.length}): ${failed.join("; ")}` : "build: ok");
+  return failed.length ? 1 : 0;
+}
+
+process.exitCode = await main();

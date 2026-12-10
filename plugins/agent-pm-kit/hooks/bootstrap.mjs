@@ -16,7 +16,7 @@ import { hookError } from "../lib/hook-errors.mjs";
 import { replyLanguage } from "../lib/options.mjs";
 import { canonPath, home, layoutOn, projectRoot, stateRoot } from "../lib/paths.mjs";
 import { rulesSha, setUnchanged, staleCopies } from "../lib/rules.mjs";
-import { startDetached } from "../lib/detach.mjs";
+import { startDetached } from "../lib/detach-core.mjs";
 import { toolArgv } from "../lib/run-tool.mjs";
 import { checkNow, deliverNotice } from "../lib/migrations.mjs";
 import { writeFileAtomic } from "../lib/lockfile.mjs";

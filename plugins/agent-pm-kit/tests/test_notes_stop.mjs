@@ -11,6 +11,7 @@ import { test } from "node:test";
 import { PLUGIN, SID, loadedMs, stopPayload, withHome } from "./harness.mjs";
 
 const HOOK = path.join(PLUGIN, "skills", "project-docs", "hooks", "notes-stop.mjs");
+const CORE = path.join(PLUGIN, "skills", "project-docs", "hooks", "notes-stop-core.mjs"); // helpers are imported from the core: the entry runs main() at import
 const BEGIN = "<!-- index:begin -->", END = "<!-- index:end -->";
 
 test("notes-stop: a stale index block is never rewritten; once seeded, a new one blocks as drift `generated-stale`", () => {
@@ -220,7 +221,7 @@ test("notes-stop: linked worktree (.git is a file): gate status reads the common
 
 // P2b: one shared .project-docs for every checkout of the repo; `owner: <name> [<checkout>]` names whose PM each line is (no checkout = the project root's).
 test("notes-stop: ownerOf per checkout from the shared .project-docs -- bare line = main checkout, relative and absolute checkout keys, an unnamed worktree has no identity", async () => {
-  const { ownerOf } = await import(pathToFileURL(HOOK).href);
+  const { ownerOf } = await import(pathToFileURL(CORE).href);
   withHome(({ home }) => {
     const git = (cwd, ...args) => { const r = spawnSync("git", ["-C", cwd, "-c", "user.email=t@example.com", "-c", "user.name=t", ...args], { encoding: "utf8" }); assert.equal(r.status, 0, r.stderr); };
     const main = path.join(home, "main");
@@ -268,7 +269,7 @@ test("notes-stop: worker in a linked worktree -- an untouched old finding reword
 }));
 
 test("notes-stop: parseAreas / areaOwner -- longest prefix, comments, docs/ prefix, empty file owns nothing", async () => {
-  const { parseAreas, areaOwner } = await import(pathToFileURL(HOOK).href);
+  const { parseAreas, areaOwner } = await import(pathToFileURL(CORE).href);
   const a = parseAreas("# c\nplan/ x\r\ndocs/plan/b.md y\n\nreport z # tail\n");
   assert.equal(areaOwner(a, "plan/a.md"), "x");
   assert.equal(areaOwner(a, "plan/b.md"), "y");
@@ -281,7 +282,7 @@ test("notes-stop: parseAreas / areaOwner -- longest prefix, comments, docs/ pref
 });
 
 test("notes-stop: drift baseline keys = file + kind + targets (no line numbers, no wording); compared by count per key", async () => {
-  const { driftKey, freshFindings } = await import(pathToFileURL(HOOK).href);
+  const { driftKey, freshFindings } = await import(pathToFileURL(CORE).href);
   assert.equal(driftKey(".agent/plan/a.md:99: table 80% numeric, no `data:` marker"), ".agent/plan/a.md | table | data:");
   assert.equal(driftKey(".agent/plan/a.md:7: table 55% numeric, no `data:` marker -- reworded"), ".agent/plan/a.md | table | data:");
   assert.equal(driftKey("r/x.md: names `y.py`, and no file of that name exists anywhere"), "r/x.md | names | y.py");
@@ -489,7 +490,7 @@ test("notes-stop: a doc the PM wrote last (after a live worker) and a doc no ses
 }));
 
 test("notes-stop: ACTIVE_SECS equals context_usage.py ACTIVE_SECS", async () => {
-  const { ACTIVE_SECS } = await import(pathToFileURL(HOOK).href);
+  const { ACTIVE_SECS } = await import(pathToFileURL(CORE).href);
   const py = fs.readFileSync(path.join(PLUGIN, "skills", "delegation-orchestrator", "scripts", "context_usage.py"), "utf8");
   assert.equal(ACTIVE_SECS, Number(py.match(/^ACTIVE_SECS = (\d+)\b/m)[1]));
 });

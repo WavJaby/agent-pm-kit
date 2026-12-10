@@ -1,7 +1,7 @@
 """quota_status.py mode: §2 table rows (Hold5h from the 5 h forecast) and the §2.1 policy applied over them, on hand-built usage-log fixtures; the printed line parsed by the pace hook's own parser.
 
 Expected values are derived by hand from the fixture numbers (comments next to each), never by calling the code under test.
-Reads: skills/delegation-orchestrator/scripts/quota_status.py, hooks/pace.mjs (node)
+Reads: skills/delegation-orchestrator/scripts/quota_status.py, lib/pace.mjs (node)
 Default: read-only (temp HOME only)
 """
 import hashlib, json, os, subprocess, sys, tempfile, time, unittest
@@ -228,7 +228,7 @@ class NoLog(unittest.TestCase):
 
 
 class Printed(unittest.TestCase):
-    """quota_status.py's real output under a temp HOME, read back by hooks/pace.mjs summarize(): the parser and the printer stay in step."""
+    """quota_status.py's real output under a temp HOME, read back by lib/pace.mjs summarize(): the parser and the printer stay in step."""
 
     def test_pace_parser_reads_applied_mode_and_5h_forecast(self):
         work = hashlib.sha256(b"uuid-work").hexdigest()[:12]  # lib/account.mjs key of ~/.claude-work -> NAME work
@@ -250,7 +250,7 @@ class Printed(unittest.TestCase):
             env.update(HOME=home, USERPROFILE=home)
             r = subprocess.run([sys.executable, "-I", os.path.join(SCRIPTS, "quota_status.py")], env=env, capture_output=True, text=True, encoding="utf-8", timeout=120)
         self.assertEqual(r.returncode, 0, r.stderr)
-        js = "import { summarize } from './hooks/pace.mjs'; let t = ''; process.stdin.on('data', (d) => (t += d)).on('end', () => process.stdout.write(JSON.stringify(summarize('', t.replace(/\\r\\n/g, '\\n')).accts)));"  # the hook's run() strips CRLF the same way
+        js = "import { summarize } from './lib/pace.mjs'; let t = ''; process.stdin.on('data', (d) => (t += d)).on('end', () => process.stdout.write(JSON.stringify(summarize('', t.replace(/\\r\\n/g, '\\n')).accts)));"  # the hook's run() strips CRLF the same way
         p = subprocess.run(["node", "--input-type=module", "-e", js], cwd=ROOT, input=r.stdout, capture_output=True, text=True, encoding="utf-8", timeout=60)
         self.assertEqual(p.returncode, 0, p.stderr)
         got = json.loads(p.stdout)

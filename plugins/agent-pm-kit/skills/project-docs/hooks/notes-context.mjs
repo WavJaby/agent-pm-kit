@@ -17,9 +17,8 @@
 // Importable: hiddenContext(files, event, cwd, session, tool, transcript) for other agent adapters.
 // The stdin entry runs only when this file is the process entry point.
 
-import { appendFileSync, existsSync, readFileSync, realpathSync, renameSync, statSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, renameSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { PM, WORKER, addContext, role, sticky } from "../../../hooks/sticky.mjs";
 import { hookError } from "../../../lib/hook-errors.mjs";
 import { canonPath, docsPaths, indexKey, layoutOn, notesProject, projectRoot, SOURCE_SUFFIXES } from "../../../lib/paths.mjs";
@@ -138,8 +137,8 @@ export function hiddenContext(files, event, cwd, session = null, tool = null, tr
   return text;
 }
 
-// Direct entry only (Claude hook): stdin JSON -> one file -> one envelope. Importing runs nothing.
-if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
+// Claude hook body, run at load (this file is the entry): stdin JSON -> one file -> one envelope.
+function main() {
   let raw = "";
   process.stdin.on("data", (c) => (raw += c));
   process.stdin.on("end", () => {
@@ -154,3 +153,5 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
     process.exit(0);
   });
 }
+
+main();
