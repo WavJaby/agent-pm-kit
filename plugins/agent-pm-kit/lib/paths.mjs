@@ -61,7 +61,7 @@ export const DOCS_TABLE = Object.freeze({
 
 // Suffixes of every language backend (tools/_lang.py). The hooks cannot import Python: this is their mirror of _lang.source_suffixes().
 // Not a DOCS_TABLE key: that table mirrors _project.py key for key.
-export const SOURCE_SUFFIXES = Object.freeze([".py", ".java", ".rs", ".c", ".h"]);
+export const SOURCE_SUFFIXES = Object.freeze([".py", ".java", ".rs", ".c", ".h", ".js", ".mjs", ".cjs"]);
 
 // The candidate docs/.agent holds the private corpus's own .git: it never marks a project root. Nor does anything at or below docs/.agent.
 export const isPrivateRepo = (dir) => path.basename(dir) === PRIVATE && path.basename(path.dirname(dir)) === "docs";

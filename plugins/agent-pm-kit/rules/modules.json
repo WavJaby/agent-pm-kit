@@ -57,5 +57,11 @@
   "example": "rg -l parse_intake, then Read offset=120 limit=40 around the hit",
   "binds": "all",
   "settings_keys": []
+ },
+ "web-research": {
+  "question": "Search the web when stuck and before rebuilding what exists, and read the original when a wrong summary would go unnoticed?",
+  "example": "an error one fix did not clear -> a Stack Overflow answer through its API, confirmed by the failing test",
+  "binds": "all",
+  "settings_keys": []
  }
 }

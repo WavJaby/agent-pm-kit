@@ -129,7 +129,7 @@ test("session-note SubagentStart: a pm-kit worker agent gets worker.md + the wor
   };
   const text = (f) => fs.readFileSync(path.join(PLUGIN, "rules", f), "utf8").trim();
   // binds per module, literal (rules/modules.json): workers see these, never reply-shape (binds pm)
-  const workerMods = ["language", "source-tags", "writing", "line-breaks", "commits", "efficiency", "code-search-auto"];
+  const workerMods = ["language", "source-tags", "writing", "line-breaks", "commits", "efficiency", "code-search-auto", "web-research"];
   const names = Object.keys(JSON.parse(fs.readFileSync(path.join(PLUGIN, "rules", "modules.json"), "utf8"))); // the manifest's names: offered
   let c = ctx(); // no setup yet: every module on, a group only its default member (Auto)
   assert.match(c, /^\[hook:session-note -> Worker; not from the Manager\]\n/);
