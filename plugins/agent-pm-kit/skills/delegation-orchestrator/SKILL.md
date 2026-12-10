@@ -1,6 +1,6 @@
 ---
 name: delegation-orchestrator
-description: PM rules for dispatching workers. Load before the first Agent, delegate_task or Workflow call in a session, and before choosing a worker's model, effort, context cap or quota mode, writing a brief, or merging a worker report. Holds the mode x model table driven by quota_status.py, one-item briefs, merge-then-dispatch, verify-before-relay, keep-alive wakes, context-budget bands and manager-away decision logging. Workers do not need it.
+description: PM rules for dispatching workers. Load before the first Agent, delegate_task or Workflow call in a session, and before choosing a worker's model, effort, account or context cap, writing a brief, or merging a worker report. Holds the routing pick (route.py rank), account state and room (quota_status.py), one-item briefs, merge-then-dispatch, verify-before-relay, keep-alive wakes, context-budget bands and manager-away decision logging. Workers do not need it.
 ---
 
 # Delegation orchestrator
@@ -9,84 +9,76 @@ PM-side rules only. Worker rules: `rules/worker.md` and the project CLAUDE.md, s
 
 Tools: every script below lives in `${CLAUDE_PLUGIN_ROOT}/skills/delegation-orchestrator/scripts/` and runs as `uv run --no-project --quiet "${CLAUDE_PLUGIN_ROOT}/skills/delegation-orchestrator/scripts/<name>.py" [args]`; `--help` on each defines its output. State root `~/.agent-pm-kit/` (one per OS user, shared by every config dir).
 
-Config: thresholds, context bands, worker caps and the routing pins are keys (`mode.*`, `context.*`, `worker.*`, `route.*`, `fit.*`, `report.*`, `pace.*`), named here by key only. Defaults and their meaning: `config.defaults.json` beside this file; the manager's changes: `~/.agent-pm-kit/delegation-orchestrator/config.json`. Values: `uv run --no-project --quiet "${CLAUDE_PLUGIN_ROOT}/tools/config.py" show --skill delegation-orchestrator`; `set KEY VALUE` changes one (`--for 3h` / `--until HH:MM`: temporary, the permanent value returns at the end); `accounts NAME --policy P` sets an account's policy (§2.1). The session-start note names every non-default value and each account's policy; the `pace` hook adds a `CHANGE config` line when either changes.
+Config: thresholds, context bands, worker caps and the routing settings are keys (`context.*`, `worker.*`, `route.*`, `fit.*`, `report.*`, `pace.*`), named here by key only. Defaults and their meaning: `config.defaults.json` beside this file; the manager's changes: `~/.agent-pm-kit/delegation-orchestrator/config.json`. Values: `uv run --no-project --quiet "${CLAUDE_PLUGIN_ROOT}/tools/config.py" show --skill delegation-orchestrator`; `set KEY VALUE` changes one (`--for 3h` / `--until HH:MM`: temporary, the permanent value returns at the end); `accounts NAME --policy P` sets an account's policy (§2.1). The session-start note names every non-default value and each account's policy; the `pace` hook adds a `CHANGE config` line when either changes.
 
 Platform: this file names concepts only (*italic*, defined in §11). At session start check the tool list: T3 Code tools present (`delegate_task`, `t3_thread_send`) -> load `references/t3.md`, else `references/claude-code.md`. The binding maps each §11 concept to concrete calls and lists what the platform cannot do; where it cannot, follow its fallback. Before routing a worker to Antigravity (T3 Code only) also load `references/antigravity.md`.
 
 ## 1. Before each dispatch
 
-1. Read the quota: `uv run --no-project --quiet "${CLAUDE_PLUGIN_ROOT}/skills/delegation-orchestrator/scripts/quota_status.py"` (`--platform codex` for Codex; columns and line shape: its `--help`). Route by each account's line (`<key> [<NAME>, <t3_provider>] <mode> ...`), never by matching a name to a hash by hand. Report the mode, used7, linear share, ratio and the forecast lines per account; never compute them, or apply a policy, by hand.
-   - Read both windows' time to reset, not only `ratio`: when an account's 7 d reset comes before its 5 h reset, §2.1 "End-of-week burst" decides, and it needs the 5 h : 7 d rate: `quota_series.py --rate 3` prints per account the rate and whether a burst fits the current 5 h window. Run it whenever a 7 d reset is within ~10 h.
-   - No usage log yet (the `sample` job is not installed or has not run): say so, offer `/agent-pm-kit:setup` step 7, and use Normal.
-2. Use the mode `quota_status.py` prints. Run it before every dispatch even when the `pace` hook said nothing: the hook is silent while every account reads Normal / `keep` (§7). `keep` (no 7 d rate yet, under 10 min of rows, and within `mode.ahead_max_pts` of the linear share): keep the current mode.
-3. Route the slice: its kind, then `route.py rank <kind>` (§3.1). Outside Sprint, when BEST is not the cheapest listed chain (E%5h), first split the slice into items the cheapest listed chain can take (§3.2): that changes its kind.
-4. When the mode changes, state the mode and why in the reply. An explicit mode from the manager overrides the computed one until the manager changes it. A temporary account policy the manager states ("burn until 18:00") is written with `tools/config.py accounts NAME --policy burn --until 18:00` (`--for 2h` for a duration; §2.1), so it survives compaction and ends by itself.
+Five steps; `route.py rank <kind>` does 2-5 and prints every account's reading, so it is the one call before a dispatch.
 
-## 2. Mode x model table
+1. **Kind.** Name the slice's kind (§3.1). Difficulty goes into the kind, never into a bigger model afterwards. A slice harder than `bounded`: first try to make it cheap-ready (§3.2).
+2. **Trusted.** Only models on the manager's list (`route.trust`), up to their effort cap, on kinds they have climbed to.
+3. **Good enough.** Expected to pass the first time at `route.bar` or better: own results in the kind, plus a benchmark prior worth three results.
+4. **Most room.** The account with the most quota left for the time left to its 7 d reset, if its 5 h window also holds the task beside what already runs there.
+5. **Cheapest** good-enough cell on that account.
 
-| Row (check order) | Enter when | Workers |
-|---|---|---|
-| Stop | used5 = 100 or used7 = 100 (the account's real limits; no margin below them) | no new worker; running workers finish; resume after `resets_at` |
-| Hold5h | the 5 h forecast runs out ≥ `mode.hold5h_early_h` hours before the 5 h reset | no new worker on this account; running workers finish; resume when the row clears (forecast recovers or the 5 h window resets); `route.py` drops its budgets |
-| Savings | ratio > `mode.savings_ratio`, or ahead ≥ `mode.ahead_max_pts` (used7 minus the linear share, points) | by kind (§3.1); `route.py rank` gates `research` out of Savings |
-| Sprint | ahead ≤ -`mode.ahead_max_pts` (mirror of Savings; holds without a 7 d rate, e.g. a week far behind after an early reset); or ratio < `mode.sprint_ratio`; or seven-day reset within `mode.sprint_reset_h` hours with ≥ `mode.sprint_left_pct` % left and ratio ≤ `mode.savings_ratio` | by kind (§3.1); keep every slot busy; no fastMode unless the manager turns it on; `migration-drain: on` (project-docs) and a `drain next:` line in `docs_state.py show` -> one low-priority docs-only drain worker at a time (M3 of that module, kind `design`), never ahead of real work; `drain all` (manager) lifts the one-at-a-time limit until the line says `none` |
-| keep | no 7 d rate yet and \|ahead\| < `mode.ahead_max_pts` (a window start): keep the current mode (§1 step 2) | |
-| Normal | `mode.sprint_ratio` ≤ ratio ≤ `mode.savings_ratio`, or no row above matches | by kind (§3.1) |
+`PICK` is the answer, with its reason on the line. Pick another cell when you know something rank does not (this slice, this model's last rounds, a wish of the manager): write `Route: <why>` in the brief. Dispatch with *Route a worker to an account*. `quota_status.py` (`--platform codex` or `antigravity` for the other platforms) prints the used % and both resets behind each account line; its columns: `--help`.
 
-- Standing pipeline: plan -> brief -> implement; with several accounts each model mostly runs on its own account.
-  1. Plan round (§3.2): a `plan` worker turns 2-3 queued items into cheap-ready briefs, one file per item in the project's plan dir. The PM checks each brief against the plan and decision records before dispatch (§5.3).
-  2. Implementation of a brief: by kind (§3.1), one worker per brief. A failed round -> its escalation target (§3.1 step 4).
-  3. Design, ambiguity, root-causing an unknown failure, an unsplittable 13+ file change: kind `design` or `unknown` directly, no plan round (§3.2).
-  4. Account: BEST's `@budget` (§2.1). `route.separate` keeps each model on its class of account so per-model %/$ weights separate. Refit with `quota_fit.py` once an account has `fit.min_intervals` new intervals; report a model's weight to the manager when its 10-90 % band is within +-20 %.
-  - Stop row still applies. Main agent: the session's model; rank does not route it.
-- Main agent effort (*Set the PM's own effort*): medium by default. Switch to high for a turn that judges a design, a rule conflict or a non-trivial diff, then back to medium, and say so in the reply. Basis: Claude Code keeps the prompt cache across effort changes on a subscription.
-- A failed round is one whose gates did not pass, or whose gates passed but the PM rejected it in review (must be redone). A round stopped at the context cap with no failed gate is not a failure: it continues on the same model and effort from its state note.
-- Thresholds are first guesses, re-fit from measured burn (`references/measurements.md`); change them with `tools/config.py set`, never by editing a tool.
-- Concurrency: no quota-side worker-count cap in any mode. Target: each account's 7 d window at exactly 100 % at its reset, 5 h windows used as far as that needs; set the pace from `ratio` and `quota_series.py --rate`, starting as many workers as there is ready, independent, useful work and the machine admits. Machine limits stay: concurrent builders are bounded by build space, load and session responsiveness (too many builders stall every check), so quota beyond that goes to no-build work (design, research, review, tooling, runs). Workers on the cheapest listed chain take no slot. A project may reserve a slot (e.g. one standing build-optimisation worker, named in the project's plan).
+- `PICK <cell> @<account> [fallback]`: no good-enough cell is open; the cell is the kind's fallback (`route.fallback.<kind>`).
+- `PICK none (<kind>): no open account`: wait for the reset that closes the accounts (`quota_status.py`).
+- `NOT TRUSTED: <models>`: offered by a platform, not on `route.trust`. Never dispatch one unasked. Ask the manager. A first yes: `tools/config.py set route.trust.<model> <cap> --for 14d` (14 days; `<cap>` the highest effort). A second yes: the same `set` without `--for`.
+- A model newer than the offered list: `route.py offer --refresh` (re-reads `agy models`); never hand-set the list.
+- A failed round (gates not passed, or the PM rejected it in review): record `fail` (§5 step 4), rank again (the result lowers that cell's pass rate), continue from the state note under the same `Task:` name (§11 *Continue a capped worker*). The kind's fallback itself failed -> the manager. A round stopped at the context cap with no failed gate is no failure: same model and effort.
+- No usage log yet: say so, offer `/agent-pm-kit:setup` step 7, use the fallback.
+
+## 2. Quota
+
+**Room** = share of the 7 d quota left after running work and this task / share of the 7 d window left. 1 = on the even pace that ends at 100 % at the reset; above 1 quota would be left over; below 1 the account is ahead. `quota_status.py` prints it per account; never compute it, or apply a policy, by hand.
+
+- Read both resets on each account line (`7d reset`, `5h reset`), not only room: the 7 d reset sets the pace; a `closed: 7d full` or `closed: 5h full` account reopens at its reset.
+- When an account's state changes (`open` <-> `closed`), state it with its room in the reply.
+- How many workers: room >= 1 somewhere -> start every ready, independent, useful item. Every open account under `route.room_min` -> only work the manager waits for or that unblocks other work. Never invent tasks, and never take a bigger model or effort to use quota up.
+- Machine limits stay: builders are bounded by build space, load and session responsiveness; quota beyond that goes to no-build work (design, research, review, tooling). A project may reserve a slot (named in its plan).
+- Idle slot, room >= 1, `migration-drain: on` (project-docs) and a `drain next:` line in `docs_state.py show` -> one docs-only drain worker at a time (kind `design`), never ahead of real work; `drain all` (manager) lifts the one-at-a-time limit.
+- No fastMode unless the manager turns it on.
+- Thresholds (`route.*`, `pace.*`) are first guesses, re-fit from measured burn (`references/measurements.md`); change them with `tools/config.py set`, never by editing a tool.
+
+Main agent: the session's model; rank does not route it. Effort (*Set the PM's own effort*) medium; high for a turn that judges a design, a rule conflict or a non-trivial diff, then back, and say so.
+
+Pipeline: plan -> brief -> implement. A `plan` worker turns 2-3 queued items into cheap-ready briefs, one file per item in the project's plan dir; the PM checks each against the plan and decision records (§5.3); one worker per brief. Design, ambiguity, an unknown failure, an unsplittable 13+ file change: kind `design` or `unknown` directly. Cost weights refit on the sampler's schedule (`fit.refresh_h`); report a model's weight to the manager when its 10-90 % band is within +-20 %.
 
 ### 2.1 Accounts
 
-- Each logged-in account has its own config dir (`~/.claude`, `~/.claude-*`, or a dir listed in `accounts.json` `dirs`) and its own 5 h / 7 d quota; §1 and §2 are evaluated per account. `uv run --no-project --quiet "${CLAUDE_PLUGIN_ROOT}/tools/accounts.py" list` prints each account's name, `acct` key and dir; `tools/accounts.py run NAME -- ARGS` starts claude under it.
-- Per-account policy: `~/.agent-pm-kit/accounts.json`, `{"accounts": {acct: {plan, policy, policy_until, reset_at, t3_provider}}}`, acct = the 12-hex key. Set fields by account NAME: `tools/config.py accounts NAME --policy pace|burn|unlimited|stop [--until WHEN | --for DURATION] [--reset-at WHEN] [--plan LABEL] [--provider ID]` (no flags: list). Unlisted account = `pace`. A manager's temporary policy is written with `--until` (HH:MM: today, or tomorrow once that time has passed; or ISO-8601) or `--for` (30m, 3h, 2d); once its end passes the account reads `pace`. `--policy` alone is permanent, except: `burn` and `unlimited` without an end stop at that account's next 7 d reset (latest usage-log reading; none: 7 d from now) or an earlier manager reset; to keep `burn` across a reset, set it again after it (`--until ""` = permanent, only when the manager says so). `stop`: see its bullet. `plan` (any label, e.g. `max5x`, `pro`) decides pooling: fits pool accounts of the same plan only, the report writes one page per plan. Unset, the plan is the tier the account's CLI recorded at login; labels compare without case, spaces, `_` and `-`. An account with neither is never pooled.
-  - `quota_status.py` applies the policy to the §2 row and prints the result as the account's mode; the PM acts on that mode. Stop holds for every policy; Hold5h for every policy but `unlimited`.
-  - `pace` (default): spend what is left until the account's next 7 d reset at an even rate: the §2 row as is.
-  - `burn`: the manager holds an early 7 d reset, so `ratio` does not pace it: Sprint unless Stop or Hold5h. At used7 = 100 (Stop) tell the manager. Holds also when the PM runs on the same account: a PM stall at 100 % until the reset is accepted; do not move the workers `route.separate` keeps on a `burn` account to a `pace` account to protect the PM. Back to `pace` when the manager says the reset is gone, at its `--until` / `--for` end, or (no end) at the next 7 d reset.
-  - `unlimited`: no pacing: Sprint unless Stop. No Hold5h, so workers may meet the 5 h limit mid-task and wait for its reset. Only when the manager sets it.
-  - `stop`: no new worker on the account whatever its quota (Stop on every row; Hold5h and `reset-at` do not change it); running workers finish. Alone it ends once `ahead` <= 0 (used7 at or under its linear share) or at the 7 d reset; with `--until` / `--for` it ends by time. Set while already at or under its even rate it ends at the next sampling: use `--until` / `--for` to hold it while behind. Only when the manager sets it.
-- Early 7 d reset (`--reset-at WHEN`, same WHEN as `--until`; independent of the policy): the manager will reset the window at WHEN. Until then `quota_status.py` paces the shortened week (need, `ratio`, linear share, `ahead` toward WHEN); Stop and Hold5h still hold. Ends when WHEN passes or the window resets. A WHEN after the provider's own 7 d reset is refused (exit 2). Write it when the manager says a reset is coming; `--reset-at ""` removes it.
-- End-of-week burst on a `pace` account (`quota_status.py` does not detect it: the PM applies it): when an account's 7 d reset is closer than its 5 h reset and used7 < 100, the 7 d remainder expires first: pace to that deadline and let the 5 h window run ahead of its even rate, up to its limit. The Savings row (both clauses) does not apply during the burst; Hold5h does.
-  - Exchange rate from the account's own log, never from memory: `quota_series.py --rate HOURS --stop5 100` (rise in used5 / rise in used7; varies by account and hour). Watching only the 7 d `ratio` leaves a week's remainder unspent while the 5 h window sits low. Burst feasible when (100 - used7) x rate <= 100 - used5; if not, spend the 5 h window to its Stop and accept the remainder.
-  - When the 7 d reset is within about two 5 h windows, compute the remainder each report: a burst begun in the last hour is limited by worker ramp-up, not quota.
-  - After the 7 d reset the 5 h window is still high: few or no new workers on that account until the 5 h reset; not overspending.
-  - Machine caps still hold: the burst goes first to no-build workers (review, design, research at high effort). Empty queue of useful work: say so and stop; never invent tasks.
-- New worker's account: `route.py rank` alone picks it, as BEST's `@budget` (its order and `route.separate`: `route.py --help`); never by hand. `BEST none` or a SUBSTITUTE with none available: wait. Dispatch with *Route a worker to an account*.
-- Switching the main session's account: prompt caches never cross organizations; the first turn on the other account re-writes the whole prefix (1 h write = 2x input). Switch only right after `/compact`.
+Each logged-in account has its own 5 h and 7 d quota; `uv run --no-project --quiet "${CLAUDE_PLUGIN_ROOT}/tools/accounts.py" list` prints name, `acct` key and config dir (`tools/accounts.py run NAME -- ARGS` starts claude under one). The manager's overrides, written with `tools/config.py accounts NAME ...` so they survive compaction and end by themselves:
+
+| Override | Effect | Ends |
+|---|---|---|
+| `--policy burn` | taken first, while its 5 h window holds the task | `--until` / `--for`, else the next 7 d reset (set it again to keep it) |
+| `--policy unlimited` | as `burn`, without the 5 h check: workers may wait at the limit | as `burn` |
+| `--policy stop` | no new worker; running ones finish | `--until` / `--for`, else when room is back at 1 |
+| `--reset-at WHEN` | the manager resets the 7 d window at WHEN: room counts to WHEN | at WHEN |
+
+- No entry = `pace`: room alone decides. `--until ""` = permanent, only when the manager says so. Only the manager sets an override; used7 at 100 on a `burn` account -> tell the manager.
+- `--plan LABEL` (`max5x`, `pro`) decides which accounts share a cost fit; unset = the tier the CLI recorded.
+- Switching the main session's account re-writes the whole prompt prefix: only right after `/compact`.
 
 ## 3. Routing
 
-### 3.1 Implementation and other work
+### 3.1 Kinds
 
-Route by kind, not file count. The kind goes into the brief's `Kind:` line (§4); the list is route.py's (`route_log.KINDS`):
+The kind goes into the brief's `Kind:` line (§4). By kind, not by file count:
 
-- `mechanical`: mechanical work (rebase, conflict resolution, status checks, scripted cleanup, bulk rename); doc work (merge, move, rewrite under stated rules).
-- `bounded`: a bounded tool or script change with the design decided and the files named; product-code implementation only when the plan round named files and functions and no root cause is open.
-- `unknown`: product-code implementation with an unknown inside it, a change spanning 13+ files that cannot be split, or a slice likely to need a manager decision mid-round.
-- `design`: the failure is design or ambiguity, not execution.
+- `mechanical`: rebase, conflict resolution, status checks, scripted cleanup, bulk rename; docs merged, moved or rewritten under stated rules.
+- `test`: tester role (run gates, remote or VM runs, record verdicts).
 - `research`: researcher role (read, measure, write a note).
 - `review`: reviewer role.
-- `test`: tester role (run gates, remote or VM runs, record verdicts).
+- `bounded`: the design is decided and the files are named; no root cause open.
+- `design`: the failure is design or ambiguity, not execution.
 - `plan`: a plan round (§3.2).
+- `unknown`: an unknown inside the implementation, 13+ files that cannot be split, or a manager decision likely mid-round.
 
-1. `uv run --no-project --quiet "${CLAUDE_PLUGIN_ROOT}/skills/delegation-orchestrator/scripts/route.py" rank <kind>` (`--providers` = the harnesses this session can start). BEST is the pick: a chain `model effort harness @budget -> ...`; its first link is this dispatch's model, effort, harness and account (*Route a worker to an account*). A pinned kind shows the pin as BEST, with the data pick beside it on the `PIN` line. A chain is BEST only with `route_model.ESC_MIN` own escalations of its link pair in the kind (`esc k/N` on its row); short of that it is `data-only`, and one `DATA-ONLY` line names it when it outscores BEST: never dispatch it as BEST. Escalations count under the task's one `Task:` name (failed attempt, then the next cell's result).
-2. A `SUBSTITUTE` line: the best chain is gated (quota, `route.forbid`); dispatch the substitute and name it in the reply. `BEST none`: no scored chain and no pin for the kind; ask the manager for `route.pin.<kind>`.
-3. A `project` line below `route.project_min_n`: rank scores for this project, but the project term rests on few of its own rows; the PM judges whether to follow BEST.
-4. Escalation: a failed round (gates not passed, or review-rejected) continues from the state note (§11 *Continue a capped worker*), after its `fail` is recorded (§5 step 4), under the same `Task:` name so `route_model.escalations` counts the pair. Target: chain BEST -> its next link; single-cell BEST -> the kind's pin (`route.pin.<kind>`); the pin itself failed, or no pin set -> the manager.
-5. `TRIAL <cell> @<budget> (<mode>)` line (rank, under BEST; one per kind): a new model on the lowest open rung of `route.trial.ladder`. Ask the manager: "`<cell>` on `@<budget>` (`<mode>`) has <counts> own outcomes in the rung's kinds (`route.trial.min_n` each); benchmark prior <P>; cost <cost> %5h per task. Route the next `<kind>` tasks to it (pin for <dur>; a failed round escalates to the current pin)? Start the trial?" On yes: `tools/config.py set route.pin.<kind> '<model> <effort>@<harness>' --for <dur>`, one kind at a time. Never start a trial unasked. `TRIAL <model>: stopped at rung N` -> no trial for it; the manager may drop it with `route.forbid`.
-6. `NEWER <id> (<family>)` line (rank): the discovered list is behind; run `route.py offer --refresh` (re-reads `agy models`; Codex's list updates when codex runs), never hand-set the list. `route.offer` set (manager override) -> tell the manager. Known limit: Claude versions share one model key, so neither the filter nor NEWER names them.
-
-`rank` cost columns: `$/task` = API $ per task (own done-task median of the family and kind, else the benchmark's `task_cost`, else the Arena p50; `unpriced` when none); `%5h` = `$/task` x the budget's plan weight (fits.json; `unfitted` when the family has none: Gemini, GPT without a codex fit, a new plan); `score` = `%5h`, or the plan's C_REF when unfitted. The `C_REF:` line names its source: `own done tasks` (each plan's median %5h of own done tasks, `pooled` for a plan with none) or `benchmark prior` (median of the download's per-task `task_cost` $ x the plan's w5, used with no done task); `none` = neither, cost terms off.
-
-`route.pin.<kind>` holds a kind's model and effort until the kind's own logged outcomes justify unpinning; the manager decides per kind (`tools/config.py set route.pin.<kind> off`). A Haiku task escalated to Opus costs about two Opus tasks: pin Haiku only where it rarely fails, escalate early (`references/measurements.md`, "Routing evidence").
+Climbing (`route.ladder`: `mechanical test research review / bounded / unknown`): a newly trusted model starts on the first rung at the lowest effort that is good enough; `route.climb_n` own results on a rung, pooled over its kinds, at a pass rate of `route.bar` or better, open the next rung. A higher effort opens only when the lower one fell short. A kind on no rung (`design`, `plan`) opens only to a model with own results in that kind.
 
 ### 3.2 Make a slice cheap-ready
 
@@ -96,9 +88,7 @@ Route by kind, not file count. The kind goes into the brief's `Kind:` line (§4)
 4. Settle manager and PM decisions before dispatch.
 5. Give the worker one helper that builds, runs the gates and waits, so it does not end its turn mid-build.
 
-Only what cannot be made ready goes straight to its own kind (`unknown` or `design`): an unsplittable 13+ file change, or an open root cause.
-
-Dispatch-only (`layout: off`, no plan corpus): no plan round; the request is the item (§4 `Nodes:`) and the PM names the code paths in the brief.
+Dispatch-only (`layout: off`, no plan corpus): no plan round; the request is the item and the PM names the code paths in the brief.
 
 ## 4. Brief
 
@@ -127,7 +117,7 @@ Dispatch-only (`layout: off`, no plan corpus): no plan round; the request is the
    - Last open item of a plan doc landed: the PM archives the plan doc in the same turn (`docs_move.py --archive <doc>`); `docs_state.py show` lists plans whose items are all landed or dropped.
    - Routing outcome, every ended attempt: `done` comes from the landing. A `rec` `commits` row whose commit `show` judges landed (`> <item> <sha7> landed` in its output) closes each open attempt of the item's implementer dispatches as done; a task with several open attempts closes none (a `!` line names it). A review hand-back closes nothing: its `commits` row is recorded again once landed. By hand, `route.py record <task> --outcome fail|abandoned` (`--candidate` when the task has several open attempts): `fail` = gates not passed, or passed but the PM rejected the round in review; `abandoned` = replaced or lost; `done` for every attempt the landing does not close (reviewer, tester or researcher rounds; an implementer round with no item commit). A T3 `task_cancel` the hook records writes `abandoned` itself; a capped round records nothing. Run it from the project: `record` and `route.py audit` act on this project's attempts only (`audit --all`: every project; rows from before projects were logged are project `?`, closed only with `record --project '?'`). `docs_state.py show` lists this project's open attempts, so a missing record stays visible.
    - A merged feature (full mode): record the decision once in the project's `memory/` (skill `agent-pm-kit:project-docs`), then find every live plan slice that overlaps it, by concept (rule Decision gate, Communication: "Before relaying a plan's slice"), and mark each inline with the project-docs SUPERSEDED marker (successor: the commit or memory id). Why: an unmarked older plan read as current had the PM relay finished work as not done. Dispatch-only (`layout: off`): no `memory/` write, no plan to mark; `commits` {`req:<n>`: hash} alone closes the request (`close_by_landing`, unless a dispatch of it still runs: then also `close` {`req:<n>`: "landed"}); the user's own docs change only on the manager's direction.
-   - Re-pace on every report: re-run the §1 quota read in this same turn. Per account compare `ratio` and the 5 h headroom against minutes to its reset, then add or hold workers so each account lands on its policy target, within machine limits (extra burn to no-build work). State the numbers and the adjustment in the reply. Why: dispatch-time pacing alone first overran a 5 h window, then left a second account behind its 7 d target.
+   - Re-pace on every report: re-run `quota_status.py` in this same turn; add or hold workers by each account's room (§2), within machine limits (extra burn to no-build work). State the room and the adjustment in the reply. Why: dispatch-time pacing alone first overran a 5 h window, then left a second account behind its 7 d target.
 5. A worker that reports "completed" while it says a build or monitor still runs is not finished: wait for its continuation report. Never start a replacement in the same worktree: two workers on one branch overwrite each other.
 6. A worker that stopped at its context cap: *Continue a capped worker*. *Steer a running worker* only for a running worker or one that ended early with context to spare. One that handed back `need <K>K: <reason>` (id from its cap message): grant when the reason holds and finishing in its context beats a fresh worker's restart (prefix + re-reading) -> `context_usage.py --extend K --session <id>`, then *Steer a running worker* (the same worker: "extended to <K>K, continue"); its hook stays quiet until K, a compaction of its thread ends the extension. Decline -> *Continue a capped worker* from its commit and state note.
 7. A worker reported failed: *Classify a failed worker* before anything is started in its worktree.
@@ -152,7 +142,7 @@ Dispatch-only (`layout: off`, no plan corpus): no plan round; the request is the
   - A report or plan citing an open request cites it, never closes it: only the parenthesized `(req:<n>)` record form or `rec` `close` closes one.
   - Problems the PM finds itself: listed in the reply, opened once the manager confirms (`also`: the key of the question that led to them). The PM decides each request's shape (new, reword, split, repeat) and names it in its reply, one line per request; the manager corrects by a word.
   - `init`, the opt-in: the one PM question, once per project, raised by the `project-state` prompt hint (its text names the options and commands): full, dispatch-only (`--layout off`; recommended first when the project keeps its own docs) or neither. Run it only after the manager's yes, `--gate` only on a yes to the gate; steps, refusals and switching: `docs_state.py --help`. Deleting the marker `docs/.agent/.project-docs` opts out.
-  - Measure, do not estimate. The `pace` hook speaks only when something needs action, and after a tool call adds a `CHANGE` line when a band, mode, forecast, staleness, config or policy changes: act on it at once; silence is not a reading. By hand: `context_usage.py --state --cwd <project>`; follow its `parent` line's band text as printed (bands: `--help`). When the work in flight needs more than the band leaves, the PM extends itself: `context_usage.py --extend K` (this PM session; a compaction ends it), and states the size and reason in its reply as a notice; no manager yes. The same store serves a worker's `need` (§5 step 6, `--session <worker id>`).
+  - Measure, do not estimate. The `pace` hook speaks only when something needs action, and after a tool call adds a `CHANGE` line when a band, an account's state or its room crossing `route.room_min`, staleness, config or policy changes: act on it at once; silence is not a reading. By hand: `context_usage.py --state --cwd <project>`; follow its `parent` line's band text as printed (bands: `--help`). When the work in flight needs more than the band leaves, the PM extends itself: `context_usage.py --extend K` (this PM session; a compaction ends it), and states the size and reason in its reply as a notice; no manager yes. The same store serves a worker's `need` (§5 step 6, `--session <worker id>`).
   - After a manager interrupt, read every worker's status before anything else: an interrupt can stop running workers.
   - A Claude worker (delegated session or native role agent) gets its own wrap-up and at-the-cap reminders from the `pace` hook (its brief Kind's cap of `worker.caps_k`, `lib/worker-caps.mjs` `CAP_ROWS`). `context_usage.py --active 60` lists every session written in the last hour (workers included); a non-Claude worker, or one that chose the `tooling` cap, near its cap (the session-start note's cap line) gets told by the PM to wrap up and write its state note.
   - Delegate reading of long logs and reports; never dump whole files or long output into the PM.
@@ -199,13 +189,13 @@ A decision only the manager can make blocks the work, or a long run finished, wh
 Each binding file has one section per concept below, under the same name: the calls, or what the platform cannot do and the fallback.
 
 ### Start a worker
-A fresh worker with the model and effort of BEST's first link (§3.1), passed on the call (an omitted model falls back to the agent definition's, else the PM's; the dispatch hook reminds), in its own worktree for repo-writing roles; background where the binding offers it (the PM is told when it finishes), else foreground (the report is the call's result).
+A fresh worker with the model and effort of the PICK cell (§1), passed on the call (an omitted model falls back to the agent definition's, else the PM's; the dispatch hook reminds), in its own worktree for repo-writing roles; background where the binding offers it (the PM is told when it finishes), else foreground (the report is the call's result).
 
 ### Start a worker on another provider
-A worker on a non-Claude model. It loads no Claude rule file (§4). When BEST's model has no match among the offered models: say so and ask; never fall back silently.
+A worker on a non-Claude model. It loads no Claude rule file (§4). When the PICK model has no match among the offered models: say so and ask; never fall back silently.
 
 ### Route a worker to an account
-Run a worker on the account `route.py rank` picked (BEST's `@budget`). Workers start with a fresh context, so routing costs no cache.
+Run a worker on the PICK line's account (`@<account>`). Workers start with a fresh context, so routing costs no cache.
 
 ### Steer a running worker
 A message into a worker that still runs, ended early with context to spare, or handed back a `need` the PM granted (§5 step 6).
@@ -214,7 +204,7 @@ A message into a worker that still runs, ended early with context to spare, or h
 A worker's question (its question tool's notice, or a `CONSULT:` turn end): the PM answers it on the platform's path, gated per §5 step 3; the attempt stays open (no outcome). A native `Agent` worker: answered at its turn end.
 
 ### Continue a capped worker
-A NEW worker whose brief names the capped worker's branch and its state note (committed there, §4). A new worktree branches from the default branch and lacks the capped commits: the brief's first step is `git merge <capped branch>` in its own worktree (a fresh branch fast-forwards; two worktrees cannot check out one branch); the PM lands the capped branch first instead (§5 step 4) only when its work passes the gates on its own. Same for escalation after a failed round (§3.1 step 4). Never resume the capped context without a granted `need`: it caps again.
+A NEW worker whose brief names the capped worker's branch and its state note (committed there, §4). A new worktree branches from the default branch and lacks the capped commits: the brief's first step is `git merge <capped branch>` in its own worktree (a fresh branch fast-forwards; two worktrees cannot check out one branch); the PM lands the capped branch first instead (§5 step 4) only when its work passes the gates on its own. Same for the continuation after a failed round (§1). Never resume the capped context without a granted `need`: it caps again.
 
 ### Classify a failed worker
 Tell a worker that resumes by itself (rate limit) from one that is gone (auth failure, crash) by its actual status, never by the notification text. Replace only a gone worker whose own jobs finished, from its state note, worktree state and job logs.
