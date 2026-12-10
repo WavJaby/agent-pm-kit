@@ -1122,12 +1122,14 @@ SECRET_PATTERNS = [
     (re.compile(r"-----BEGIN ([A-Z0-9 ]+)-----[\s\S]*?-----END \1-----"), "pem"),
     (re.compile(r"\bsk-[A-Za-z0-9_\-]{16,}"), "sk"),
     (re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}"), "github_pat"),
-    (re.compile(r"\bghp_[A-Za-z0-9]{20,}"), "ghp"),
-    (re.compile(r"\bxox[bp]-[A-Za-z0-9\-]{10,}"), "xox"),
+    (re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}"), "gh"),
+    (re.compile(r"\bxox[a-z]-[A-Za-z0-9\-]{10,}"), "xox"),
     (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), "AKIA"),
     (re.compile(r"\bAIza[0-9A-Za-z_\-]{30,}"), "AIza"),
 ]
-SECRET_KEYWORD = re.compile(r"\b(password|passwd|token|secret|api_key|ssid)(\s*[:=]\s*)(\"[^\"\n]*\"|'[^'\n]*'|[^\s\"',;\[]+)", re.I)
+# Keyword form: the identifier may carry a prefix or suffix (`access_token`, `client_secret`); the label is the keyword. A value is masked only at 8+ characters and not a plain number or amount.
+SECRET_KEYWORD = re.compile(r"\b(?P<name>\w*(?P<kw>password|passwd|token|secret|api_key|ssid))(?P<sep>\s*[:=]\s*)(?P<value>\"[^\"\n]*\"|'[^'\n]*'|[^\s\"',;\[]+)", re.I)
+SECRET_AMOUNT = re.compile(r"[-+$€£]?\d[\d.,_]*[KMBTkmbt%]?")  # 500, 1,000, 12.5K, $3, 40%: a count or amount, not a secret
 
 
 def mask_secrets(text: str) -> tuple[str, int]:
@@ -1136,8 +1138,18 @@ def mask_secrets(text: str) -> tuple[str, int]:
     for pattern, family in SECRET_PATTERNS:
         text, k = pattern.subn(f"[masked:{family}]", text)
         n += k
-    text, k = SECRET_KEYWORD.subn(lambda m: f"{m.group(1)}{m.group(2)}[masked:{m.group(1).lower()}]", text)
-    return text, n + k
+    masked = []
+
+    def keyword(m: re.Match) -> str:
+        value = m.group("value")
+        inner = value[1:-1] if value[:1] in ('"', "'") else value
+        if len(inner) < 8 or SECRET_AMOUNT.fullmatch(inner):
+            return m.group(0)
+        masked.append(1)
+        return f"{m.group('name')}{m.group('sep')}[masked:{m.group('kw').lower()}]"
+
+    text = SECRET_KEYWORD.sub(keyword, text)
+    return text, n + len(masked)
 
 
 def msg_fields(parts: dict) -> tuple[dict, int]:
