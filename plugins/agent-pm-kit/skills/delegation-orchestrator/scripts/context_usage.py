@@ -42,6 +42,7 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _config  # noqa: E402
 import _paths  # noqa: E402
+import quota_lib  # noqa: E402
 from quota_lib import LOCAL, PRICE, T3_DELEGATED_PREFIX, account_map, family, is_worker, session_threads, strip_sender, task_of, usage_roots  # noqa: E402
 
 sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "project-docs", "tools"))  # sibling skill of the same plugin: the ledger's one reader and path (appended: this dir's _config/_paths win)
@@ -424,23 +425,41 @@ def worker_lines(cwd, hours, now):
 
 
 def quota_lines(now):
-    """One line per account in accounts.json ("accounts"), from that account's usage-now.json (written by usage_refresh.py / the statusline; not refreshed here)."""
+    """One line per account in accounts.json ("accounts"): from that account's usage-now.json when `cfg` is set, else from its platform's latest usage-log.jsonl reading (quota_lib.load_meters), never another account's."""
     accts = _paths.read_json(_paths.ACCOUNTS).get("accounts")
     if not isinstance(accts, dict):
         return ["quota: accounts.json has no accounts"]
     rows = []
+    meters_by_plat: dict[str, list[dict]] = {}
     for acct, a in accts.items():
-        cfg = (a or {}).get("cfg") or ".claude"
-        u = read_json(os.path.join(_paths.HOME, cfg, "usage-now.json"))
-        if not isinstance(u, dict):
-            rows.append(f"quota {acct[:6]}: {cfg}/usage-now.json unreadable")
-            continue
+        cfg = (a or {}).get("cfg")
+        if cfg:
+            u = read_json(os.path.join(_paths.HOME, cfg, "usage-now.json"))
+            if not isinstance(u, dict):
+                rows.append(f"quota {acct[:6]}: {cfg}/usage-now.json unreadable")
+                continue
 
-        def pct(w):
-            v = (u.get(w) or {}).get("used_percentage")
-            return f"{v}%" if v is not None else "?"
-        reset, wrote = (u.get("seven_day") or {}).get("resets_at"), u.get("written_at")
-        rows.append(f"quota {acct[:6]} 5h {pct('five_hour')} 7d {pct('seven_day')} (7d reset in {ago(reset, now) if reset else '?'}; read {ago(now, wrote) if wrote else '?'} ago)")
+            def pct(w):
+                v = (u.get(w) or {}).get("used_percentage")
+                return f"{v}%" if v is not None else "?"
+            reset, wrote = (u.get("seven_day") or {}).get("resets_at"), u.get("written_at")
+            rows.append(f"quota {acct[:6]} 5h {pct('five_hour')} 7d {pct('seven_day')} (7d reset in {ago(reset, now) if reset else '?'}; read {ago(now, wrote) if wrote else '?'} ago)")
+            continue
+        plat = (a or {}).get("platform") or (acct if acct in quota_lib.PLATFORMS + quota_lib.WINDOW_PLATFORMS else None)
+        if not plat or not os.path.exists(quota_lib.LOG):
+            rows.append(f"quota {acct[:6]}: no reading")
+            continue
+        if plat not in meters_by_plat:
+            meters_by_plat[plat] = quota_lib.load_meters(plat, now - 8 * 86400, log=quota_lib.LOG)
+        mine = [r for r in meters_by_plat[plat] if r.get("acct") == acct]
+        last = max(mine, key=lambda r: r["t"], default=None)
+        if last is None:
+            rows.append(f"quota {acct[:6]}: no reading")
+            continue
+        p5 = f"{last['used5']}%" if last.get("used5") is not None else "?"
+        p7 = f"{last['used7']}%" if last.get("used7") is not None else "?"
+        reset, wrote = last.get("reset"), last.get("t")
+        rows.append(f"quota {acct[:6]} 5h {p5} 7d {p7} (7d reset in {ago(reset, now) if reset else '?'}; read {ago(now, wrote) if wrote else '?'} ago)")
     return rows
 
 

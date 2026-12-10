@@ -20,25 +20,32 @@ WHILE_PENDING = "docs_state.py show keeps those requests open (a bare citation o
 
 TOOLS = Path(__file__).resolve().parent.parent / "skills" / "project-docs" / "tools"
 sys.path.insert(0, str(TOOLS))
-from _project import LEDGER, REQ_ID, corpus_docs, is_archived, ledger_lock, prose, read_ledger  # noqa: E402
+from _project import LEDGER, REQ_ID, REQ_RECORD, corpus_docs, is_archived, ledger_lock, prose, read_ledger  # noqa: E402
 
 
 def _now():
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")  # docs_state._now_iso's shape
 
 
-def _bare_cites(docs: Path) -> dict[str, str]:
-    """req id -> first citing doc (docs-relative, corpus order) for each bare citation in a live doc: the pre-rule closure."""
-    out: dict[str, str] = {}
+def _doc_cites(docs: Path, open_ids: set[str]) -> tuple[dict[str, str], set[str]]:
+    """(bare: req id -> first citing doc in corpus order for ids in open_ids, recorded: req ids closed by `(req:<n>)` in a live doc)."""
+    bare: dict[str, str] = {}
+    recorded: set[str] = set()
     for p in corpus_docs(docs):
         rel = p.relative_to(docs).as_posix()
         if is_archived(rel):  # history: its citations never closed a request
             continue
         text = p.read_text(encoding="utf-8", errors="ignore").replace("\r\n", "\n")
         for line in prose(text, spans=False).split("\n"):
+            for n in REQ_RECORD.findall(line):
+                rid = f"req:{n}"
+                if rid in open_ids:
+                    recorded.add(rid)
             for n in REQ_ID.findall(line):
-                out.setdefault(f"req:{n}", rel)
-    return out
+                rid = f"req:{n}"
+                if rid in open_ids:
+                    bare.setdefault(rid, rel)
+    return bare, recorded
 
 
 def _open_requests(root: Path) -> set[str]:
@@ -49,21 +56,30 @@ def _open_requests(root: Path) -> set[str]:
     return {n["id"] for n in json.loads(run.stdout)["nodes"] if n.get("type") == "request" and n.get("state") == "open"}
 
 
-def _candidates(root: Path) -> dict[str, str]:
-    """req id -> citing doc, for each request open now that a live doc cites bare. Empty without a ledger; the graph run only when a bare citation has no close row."""
+def _candidates(root: Path, probe: bool = False) -> dict[str, str]:
+    """req id -> citing doc, for each request open now that a live doc cites bare. Close rows and record citations are judged here; a landed commit closes too and needs git, so the graph runs only when a candidate has a commit row.
+    probe: enough to know whether one exists: candidates without a commit row answer it, no graph."""
     docs = root / "docs"
     if not (docs / LEDGER).is_file():
         return {}
-    closed = {r.get("node") for r in read_ledger(docs / LEDGER) if r.get("t") == "close"}
-    bare = {rid: doc for rid, doc in _bare_cites(docs).items() if rid not in closed}
-    if not bare:
+    rows = read_ledger(docs / LEDGER)
+    reqs = {r.get("id") for r in rows if r.get("t") == "req" and r.get("id")}
+    closed = {r.get("node") for r in rows if r.get("t") == "close"}
+    open_ids = reqs - closed
+    if not open_ids:
         return {}
+    bare, recorded = _doc_cites(docs, open_ids)
+    cands = {rid: doc for rid, doc in bare.items() if rid not in recorded}
+    committed = {r.get("node") for r in rows if r.get("t") == "commit"}
+    sure = {rid: doc for rid, doc in cands.items() if rid not in committed}
+    if len(sure) == len(cands) or (probe and sure):
+        return sure
     open_now = _open_requests(root)
-    return {rid: doc for rid, doc in bare.items() if rid in open_now}
+    return {rid: doc for rid, doc in cands.items() if rid in open_now}
 
 
 def pending(root):
-    return bool(_candidates(Path(root)))
+    return bool(_candidates(Path(root), probe=True))
 
 
 def plan(root):

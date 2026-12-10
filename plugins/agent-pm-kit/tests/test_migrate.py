@@ -2350,6 +2350,43 @@ class TestMigration0125RoutingKeys(unittest.TestCase):
         self.assertEqual(self.read(), got)
 
 
+class FastProbes(unittest.TestCase):
+    def test_req_citations_in_process_and_personal_memory_short_circuit(self):
+        root = tempfile.mkdtemp(prefix="mig-fast-probes-")
+        self.addCleanup(shutil.rmtree, root, True)
+        docs = os.path.join(root, "docs", ".agent")
+        os.makedirs(docs, exist_ok=True)
+        with open(os.path.join(docs, ".ledger.jsonl"), "w", encoding="utf-8") as f:
+            f.write(json.dumps({"t": "req", "id": "req:1", "text": "open bare"}) + "\n")
+            f.write(json.dumps({"t": "req", "id": "req:2", "text": "closed by record"}) + "\n")
+        with open(os.path.join(docs, "note.md"), "w", encoding="utf-8") as f:
+            f.write("See req:1 and (req:2).\n")
+        import importlib.util
+        def load_mig(name):
+            spec = importlib.util.spec_from_file_location(name, os.path.join(os.path.dirname(__file__), "..", "migrations", f"{name}.py"))
+            m = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(m)
+            return m
+        m22 = load_mig("0.1.22_req_citations")
+        with mock.patch("subprocess.run", side_effect=AssertionError("must not spawn subprocess")):
+            self.assertTrue(m22.pending(root))
+            self.assertEqual(m22.plan(root), ["docs/.agent/.ledger.jsonl: close req:1 -- migrated: cited as req:1 in .agent/note.md"])
+        # a commit row: landing closes a request too, only the graph (git) knows
+        with open(os.path.join(docs, ".ledger.jsonl"), "a", encoding="utf-8") as f:
+            f.write(json.dumps({"t": "commit", "node": "req:1", "sha": "0" * 40}) + "\n")
+        with mock.patch.object(m22, "_open_requests", return_value=set()) as graph:
+            self.assertFalse(m22.pending(root))
+            graph.assert_called_once()
+        m20 = load_mig("0.1.20_personal_memory")
+        p = m20._personal()
+        mem = os.path.join(root, ".claude", "projects", "p1", "memory")
+        os.makedirs(mem, exist_ok=True)
+        with open(os.path.join(mem, "a.md"), "w", encoding="utf-8") as f:
+            f.write("---\nname: a\ndescription: test\ntype: feedback\n---\nbody\n")
+        with mock.patch.object(p, "project_cwd", side_effect=AssertionError("must not scan transcripts")):
+            self.assertTrue(p.has_pending_migration(root))
+
+
 def run_classes_in_parallel(jobs):
     """Each TestCase class in its own interpreter, `jobs` at a time: every test builds its own temp HOME and project, and spends its time waiting on migrate.py / git subprocesses, so classes overlap their waits. -> exit code."""
     from concurrent.futures import ThreadPoolExecutor

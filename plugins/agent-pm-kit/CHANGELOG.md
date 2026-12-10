@@ -16,11 +16,13 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 
 ### Fixed
 - `docs_state.py show --clean --session <id>` no longer blocks compaction on an ended routing attempt or commit-less implementer hand-back while a later-started dispatch of the same task is still running (such as a capped worker's continuation).
+- `context_usage.py --state` reads Codex's own latest usage-log entry (or prints `quota codex: no reading`) instead of falling back to `.claude/usage-now.json` when an `accounts.json` entry has no `cfg`.
 
 ### Changed
 - `route.py rank` uses `route_pick.py` (pure Python, no numpy, tail-read usage log): picks a trusted open cell meeting `route.bar` (0.85) on the open account with the most room (burn/unlimited first), falling back to `route.fallback.<kind>` when none is open, and prints a `PICK` line, one row per account and `NOT TRUSTED` for un-listed offered models. Replaces `route_model.py`, `SEEDS`, chains, ties and 11 old `route.*` config keys with `route.trust`, `route.fallback`, `route.bar`, `route.ladder`, `route.climb_n` and `route.room_min`.
 - `quota_fit.py --write-fits` writes Antigravity group weights (`gemini-4-hydrogen` borrowed from `gemini-4-neon`), the own/benchmark cost ratio and the task size spread to `fits.json`; `route_pick.cost_of` uses own median $ (>= 3 tasks) or scaled benchmark $ (never raw benchmark $ without a ratio).
 - A decision (`ref` + `record`) shows on its request and never closes it. `at: req:<m>` is refused: use `ref`. A landed commit still closes its request, unless a dispatch on it is running.
+- Sped up hook read-only lookups (`dispatch-log.mjs` checks work + context ids in one `docs_state.py context --work` run, `docs_graph.py around` judges legacy marks only for printed docs and resolves each session's transcript once, `docs_state.py show` / `docs_drift.py` avoid repeated `Path.relative_to` work, and `migrate.py list` probes 0.1.22 in-process and stops 0.1.20 at the first pending entry).
 - Claude Code reminds PMs of their configured closing-message language on each prompt. The Stop reminder also applies to later turns in the session.
 
 ## [0.1.24] - 2026-12-10

@@ -409,5 +409,31 @@ class HistoryWorkers(unittest.TestCase):
         self.assertIsNone(by_id["cccccccc-pm"]["task"])
 
 
+class QuotaLines(unittest.TestCase):
+    def test_account_without_cfg_uses_own_platform_log_never_claude(self):
+        import _paths, quota_lib
+        tmp = tempfile.mkdtemp(prefix="ctx-quota-lines-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        os.makedirs(os.path.join(tmp, ".claude"), exist_ok=True)
+        with open(os.path.join(tmp, ".claude", "usage-now.json"), "w", encoding="utf-8") as f:
+            json.dump({"five_hour": {"used_percentage": 99}, "seven_day": {"used_percentage": 88, "resets_at": 2000}, "written_at": 1000}, f)
+        accts_file = os.path.join(tmp, "accounts.json")
+        with open(accts_file, "w", encoding="utf-8") as f:
+            json.dump({"accounts": {"claude1": {"cfg": ".claude"}, "codex": {"platform": "codex"}}}, f)
+        log_file = os.path.join(tmp, "usage-log.jsonl")
+        saved = (_paths.HOME, _paths.ACCOUNTS, quota_lib.LOG)
+        _paths.HOME, _paths.ACCOUNTS, quota_lib.LOG = tmp, accts_file, log_file
+        self.addCleanup(setattr, _paths, "HOME", saved[0])
+        self.addCleanup(setattr, _paths, "ACCOUNTS", saved[1])
+        self.addCleanup(setattr, quota_lib, "LOG", saved[2])
+        lines = context_usage.quota_lines(1100)
+        self.assertIn("quota claude 5h 99% 7d 88%", lines[0])
+        self.assertEqual(lines[1], "quota codex: no reading")
+        with open(log_file, "w", encoding="utf-8") as f:
+            f.write(json.dumps({"t": 1050, "platform": "codex", "acct": "codex", "used5": 12, "reset5": 5000, "used7": 34, "reset": 9000}) + "\n")
+        lines = context_usage.quota_lines(1100)
+        self.assertIn("quota codex 5h 12% 7d 34%", lines[1])
+
+
 if __name__ == "__main__":
     unittest.main()

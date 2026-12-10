@@ -22,7 +22,7 @@ const STANDALONE = ["lib/launch.mjs"];
 const IMPORT_META_BASELINE = new Map<string, number>([
   ["plugins/agent-pm-kit/lib/config.mjs", 1],
   ["plugins/agent-pm-kit/lib/detach-core.mjs", 1],
-  ["plugins/agent-pm-kit/lib/dispatch-log.mjs", 4],
+  ["plugins/agent-pm-kit/lib/dispatch-log.mjs", 3],
   ["plugins/agent-pm-kit/lib/hook-errors.mjs", 1],
   ["plugins/agent-pm-kit/lib/modules.mjs", 1],
   ["plugins/agent-pm-kit/lib/pace.mjs", 1],

@@ -39,7 +39,7 @@ function project(h, { corpus = true } = {}) {
 }
 // The one fake of both tools the hook runs through uv (node stands in): docs_graph `around <id>`; docs_state `context <ids>`, where an id with `stale` in it names no id'd section (did-you-mean S1).
 function fakeGraphRunner(h, p) {
-  fs.writeFileSync(path.join(p.proj, "run"), `const args = process.argv.slice(2);\nif (args.includes("context")) {\n  for (const id of args.slice(args.indexOf("context") + 1)) if (id.includes("stale")) console.log(id + ": names no id'd section or request; did you mean plan/x.md#S1");\n  process.exit(0);\n}\nconst node = process.argv.at(-1);\nif (node.includes("missing")) { console.error("no node " + node); process.exit(1); }\nconsole.log("node " + node + " section L1-2");\n`);
+  fs.writeFileSync(path.join(p.proj, "run"), `const args = process.argv.slice(2);\nif (args.includes("context")) {\n  const rest = args.slice(args.indexOf("context") + 1);\n  for (let i = 0; i < rest.length; i++) {\n    if (rest[i] === "--work") { const w = rest[++i]; if (w?.includes("missing")) console.log("work " + w + ": names no id'd section or request"); continue; }\n    if (rest[i].includes("stale")) console.log(rest[i] + ": names no id'd section or request; did you mean plan/x.md#S1");\n  }\n  process.exit(0);\n}\nconst node = process.argv.at(-1);\nif (node.includes("missing")) { console.error("no node " + node); process.exit(1); }\nconsole.log("node " + node + " section L1-2");\n`);
   h.write(".agent-pm-kit/tools.json", { uv: process.execPath });
 }
 // The hook's uv calls with their answers fixed, so no call races its bound under load: docs_drift prints `legacy`; the intake checks (docs_graph around, docs_state context) answer as fakeGraphRunner does; every other call (the ledger row's route_log) goes to the real uv.
@@ -847,4 +847,18 @@ test("dispatch-log post-tool: task_cancel of a PM answer's resumed task -> one c
   assert.equal(postTool(h, p, cancel).rc, 0);
   assert.deepEqual(p.ledger().slice(2).map(noTs), [{ t: "report", session: cancel.session_id, id: taskId, status: "cancelled", reason: "Manager: stop." }]);
   assert.deepEqual(rows(ROUTING(h)).slice(-1).map((r) => [r.type, r.task, r.outcome]), [["outcome", "consult-x", "abandoned"]]);
+}));
+
+test("dispatch-log briefWarnings: one context --work run judges first id and context ids", () => withHome(async (h) => {
+  const { briefWarnings } = await import("../lib/dispatch-log.mjs");
+  const root = path.join(h.home, "proj");
+  fs.mkdirSync(path.join(root, "docs", ".agent", "plan"), { recursive: true });
+  fs.writeFileSync(path.join(root, "docs", ".agent", ".project-docs"), "", "utf8");
+  fs.writeFileSync(path.join(root, "docs", ".agent", "plan", "p.md"), "---\nkind: plan\nstatus: live\none_line: test\n---\n\n## S10 First\n\n## S20 Second\n", "utf8");
+  const ok = await briefWarnings(root, "Task: t1\nNodes: plan/p.md#S10 plan/p.md#S20\n");
+  assert.equal(ok, "");
+  const bad = await briefWarnings(root, "Task: t1\nNodes: plan/p.md#S19 plan/p.md#S29\n");
+  assert.match(bad, /First Nodes item `plan\/p\.md#S19` does not resolve to an id'd section or request/);
+  assert.match(bad, /did you mean plan\/p\.md#S10/);
+  assert.match(bad, /Nodes context id does not resolve.*plan\/p\.md#S29/);
 }));
