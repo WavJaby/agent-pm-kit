@@ -8,7 +8,6 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { acquire, release, writeFileAtomic } from "./lockfile.mjs";
 import { claudeDir } from "./paths.mjs";
 
@@ -272,7 +271,7 @@ function writeUsage(file, usage) {
   } catch {}
 }
 
-function main() {
+export function main() {
   let raw = "";
   try {
     raw = fs.readFileSync(0, "utf8");
@@ -293,4 +292,3 @@ function main() {
   }
 }
 
-if (process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url))) main();

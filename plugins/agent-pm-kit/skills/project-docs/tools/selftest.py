@@ -2226,7 +2226,7 @@ def docs_message_gate_leg(tmp: Path) -> None:
     plugin = TOOLS.parents[2]
     writers = {
         "docs_state.py": (TOOLS / "docs_state.py", {"req", "msg", "state", "away", "commit", "close", "report", "resolve", "optin"}),
-        "dispatch-log.mjs": (plugin / "hooks" / "dispatch-log.mjs", {"dispatch", "report", "consult"}),
+        "dispatch-log.mjs": (plugin / "lib" / "dispatch-log.mjs", {"dispatch", "report", "consult"}),
         "0.1.20_state_ledger.py": (plugin / "migrations" / "0.1.20_state_ledger.py", {"state", "away"}),
         "0.1.22_optin_row.py": (plugin / "migrations" / "0.1.22_optin_row.py", {"optin"}),
         "0.1.22_req_citations.py": (plugin / "migrations" / "0.1.22_req_citations.py", {"close"}),

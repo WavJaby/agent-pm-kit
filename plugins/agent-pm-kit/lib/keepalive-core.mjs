@@ -10,7 +10,6 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { stateRoot } from "./paths.mjs";
 import { PM, sticky } from "../hooks/sticky.mjs";
 import { effective } from "./config.mjs";
@@ -97,7 +96,7 @@ function appendLog(text) {
   fs.appendFileSync(f, text);
 }
 
-function main([mode, session, thread]) {
+function command([mode, session, thread]) {
   switch (mode) {
     case "arm": {
       need(session, "session id");
@@ -149,10 +148,10 @@ function main([mode, session, thread]) {
   }
 }
 
-const isMain = () => { try { return fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } };
-if (isMain()) { // run, not imported (tests read the constants); realpath: the launcher may reach this file through a junction
+/** Entry body (lib/keepalive.mjs): argv[2..] = arm | disarm | status | tick; output on stdout, a failure exits 1. */
+export function main() {
   try {
-    const out = main(process.argv.slice(2));
+    const out = command(process.argv.slice(2));
     if (out) process.stdout.write(out + "\n");
   } catch (e) {
     process.stderr.write(`keepalive: ${e.message}\n`);

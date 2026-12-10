@@ -15,9 +15,9 @@ import { fileURLToPath } from "node:url";
 import { hookError } from "../lib/hook-errors.mjs";
 import { DOCS_TABLE, docsPaths, optInAt, projectRoot, stateOn, stateRoot } from "../lib/paths.mjs";
 import { runTool } from "../lib/run-tool.mjs";
-import { readLedger } from "./dispatch-log.mjs";
-import { PM, addContext, block, isDelegatedThread, isDirectRun, managerMessages, promptMessage, readPayload, role, sticky } from "./sticky.mjs";
-import { paceBand } from "./pace.mjs";
+import { readLedger } from "../lib/dispatch-log.mjs";
+import { PM, addContext, block, isDelegatedThread, managerMessages, promptMessage, readPayload, role, sticky } from "./sticky.mjs";
+import { paceBand } from "../lib/pace.mjs";
 
 const SELF = fileURLToPath(import.meta.url);
 const STATE_PY = fileURLToPath(new URL("../skills/project-docs/tools/docs_state.py", import.meta.url));
@@ -213,7 +213,8 @@ function pending(transcript) {
   if (a) process.stdout.write(unrecorded(transcript, a.rows, a.since).map((m) => `${m.key}\n`).join(""));
 }
 
-if (isDirectRun(import.meta.url)) {
+// Entry body, run at load (this file is the entry; nothing imports it).
+function main() {
   const [mode, arg] = process.argv.slice(2);
   try {
     if (mode === "pending") pending(arg);
@@ -224,3 +225,5 @@ if (isDirectRun(import.meta.url)) {
     if (mode === "pending") process.exitCode = 1; // a CLI reports its failure; a hook never fails the session
   }
 }
+
+main();

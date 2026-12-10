@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { diff, line, summarize, wrapNote } from "../hooks/pace.mjs";
+import { diff, line, summarize, wrapNote } from "../lib/pace.mjs";
 import { capSub } from "../lib/worker-caps.mjs";
 import { SID, hook, withHome } from "./harness.mjs";
 
@@ -222,7 +222,7 @@ test("pace hook: Workers and print-mode runs get nothing, even with a log", () =
 test("pace: with a log, prompt measures (both tools asked) and writes the session state; a tool call inside pace.check_s is silent, asks nothing and rewrites nothing", () => withHome(({ home, state, run, write }) => {
   write(".agent-pm-kit/usage-log.jsonl", "");
   const script = write("drive.mjs", `import fs from "node:fs";
-import { pace } from ${JSON.stringify(new URL("../hooks/pace.mjs", import.meta.url).href)};
+import { pace } from ${JSON.stringify(new URL("../lib/pace.mjs", import.meta.url).href)};
 const p = { session_id: ${JSON.stringify(SID)}, cwd: ${JSON.stringify(home)}, transcript_path: "t.jsonl" };
 const asked = [];
 const tool = async (name, args) => (asked.push(name), name === "context_usage.py" ? ${JSON.stringify(CTX)} : "");
@@ -241,14 +241,6 @@ process.stdout.write(JSON.stringify({ prompt, asked: asked.slice(0, n), later, a
   assert.deepEqual([o.later, o.askedLater, o.same], ["", [], true]);
 }));
 
-// TDZ guard, latency-free: a module-level const/let/class below the direct-run block is in its TDZ when the entry runs. Static, so it holds when a slow tool leaves an account-only path unexecuted.
-test("pace.mjs: no module-level declaration below the direct-run block", () => {
-  const src = fs.readFileSync(new URL("../hooks/pace.mjs", import.meta.url), "utf8").split(/\r?\n/);
-  const entry = src.findIndex((l) => l.startsWith("if (isDirectRun("));
-  assert.ok(entry > 0, "direct-run block not found");
-  assert.deepEqual(src.slice(entry).filter((l) => /^(export )?(const|let|class) /.test(l)), []);
-});
-
 // Behavioural half: the direct run (real uv + tools) exits 0 with no swallowed error. Its text needs the tools inside TOOL_TIMEOUT_MS, which load can exceed (then silent, a timeout row logged), so only its shape is asserted when it speaks (pace() + line() + summarize() cover the text from fixtures).
 test("pace hook: with an account in the log, the direct run measures without a swallowed error (module-level consts initialised before the entry)", () => withHome(({ home, state, run, write }) => {
   const now = Math.floor(Date.now() / 1000);
@@ -266,7 +258,7 @@ test("pace hook: with an account in the log, the direct run measures without a s
 // A context_usage timeout (run -> null) is a state of its own: logged like any hook failure, ctx + band stay as the last measure had them, so no "gave no parent line" band and no CHANGE line.
 test("pace: context_usage timing out keeps the previous band, emits no CHANGE, and logs to hook-errors.log", () => withHome(({ home, state, run, write }) => {
   write(".agent-pm-kit/usage-log.jsonl", "");
-  const script = write("drive.mjs", `import { pace } from ${JSON.stringify(new URL("../hooks/pace.mjs", import.meta.url).href)};
+  const script = write("drive.mjs", `import { pace } from ${JSON.stringify(new URL("../lib/pace.mjs", import.meta.url).href)};
 const p = { session_id: ${JSON.stringify(SID)}, cwd: ${JSON.stringify(home)} };
 const ctx = ${JSON.stringify(CTX.replace("under 50 % (fixture rule)", "over 80 % (fixture rule)"))};
 const tool = (timedOut) => async (name) => (name === "context_usage.py" ? (timedOut ? null : ctx) : "");
@@ -284,7 +276,7 @@ process.stdout.write(text);`);
 test("pace: a context_usage timeout while the state reads no usage keeps the null band, so the next reading announces no band change", () => withHome(({ home, state, run, write }) => {
   write(".agent-pm-kit/usage-log.jsonl", "");
   const script = write("drive.mjs", `import fs from "node:fs";
-import { pace } from ${JSON.stringify(new URL("../hooks/pace.mjs", import.meta.url).href)};
+import { pace } from ${JSON.stringify(new URL("../lib/pace.mjs", import.meta.url).href)};
 const p = { session_id: ${JSON.stringify(SID)}, cwd: ${JSON.stringify(home)} };
 const reading = (ctx) => async (name) => (name === "context_usage.py" ? ctx : "");
 const file = ${JSON.stringify(path.join(state, "cache", "pace", `${SID}.json`))};
@@ -346,7 +338,7 @@ const brief = (role, kind) => JSON.stringify({ type: "user", message: { content:
 function wrap({ state, write, run }, steps) {
   const script = write("wrap.mjs", `import fs from "node:fs";
 import path from "node:path";
-import { wrapUp } from ${JSON.stringify(new URL("../hooks/pace.mjs", import.meta.url).href)};
+import { wrapUp } from ${JSON.stringify(new URL("../lib/pace.mjs", import.meta.url).href)};
 const out = [];
 for (const s of ${JSON.stringify(steps)}) {
   const file = path.join(${JSON.stringify(path.join(state, "cache", "pace"))}, "worker-" + s.p.session_id + (s.p.agent_id ? "." + s.p.agent_id : "") + ".json");

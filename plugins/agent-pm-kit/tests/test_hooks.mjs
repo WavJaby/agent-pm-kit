@@ -521,8 +521,10 @@ test("no hook spawns uv directly: Python tools start through lib/run-tool.mjs (t
   }
 });
 
-test("hook errors: only config-links writes stderr from hooks/ (its manual relink); every other hook error goes through hookError (lib/hook-errors.mjs)", () => {
-  const direct = fs.readdirSync(path.join(PLUGIN, "hooks")).filter((n) => n.endsWith(".mjs") && /process\.stderr\.write/.test(fs.readFileSync(path.join(PLUGIN, "hooks", n), "utf8")));
+test("hook errors: only config-links writes stderr from hook code (its manual relink); every other hook error goes through hookError (lib/hook-errors.mjs)", () => {
+  // hook code = hooks/ entries + the lib modules their entries run (entry split: lib/<name>.mjs)
+  const bodies = [...fs.readdirSync(path.join(PLUGIN, "hooks")).filter((n) => n.endsWith(".mjs")).map((n) => path.join(PLUGIN, "hooks", n)), ...["config-links", "dispatch-log", "lang-check", "pace"].map((n) => path.join(PLUGIN, "lib", `${n}.mjs`))];
+  const direct = bodies.filter((f) => /process\.stderr\.write/.test(fs.readFileSync(f, "utf8"))).map((f) => path.basename(f));
   assert.deepEqual(direct, ["config-links.mjs"]);
 });
 

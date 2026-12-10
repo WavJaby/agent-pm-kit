@@ -3,7 +3,7 @@
 // Read-only; the switch and the archive are setup's (`setup.py memory`). One notice per project: <state>/memory-notice.json {projects: {<root>: true}}.
 import fs from "node:fs";
 import path from "node:path";
-import { candidates } from "./account.mjs";
+import { candidates } from "./account-core.mjs";
 import { writeFileAtomic } from "./lockfile.mjs";
 import { codexHomes } from "./paths.mjs";
 

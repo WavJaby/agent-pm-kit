@@ -5,7 +5,7 @@
 // Every source (startup/resume/clear/compact) logs a row: a resumed session may run under another config dir than it started in. Never fails the session; an error is logged (lib/hook-errors.mjs).
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { current } from "../lib/account.mjs";
+import { current } from "../lib/account-core.mjs";
 import { hookError } from "../lib/hook-errors.mjs";
 import { stateRoot } from "../lib/paths.mjs";
 

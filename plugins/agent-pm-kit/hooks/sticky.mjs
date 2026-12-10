@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Shared by every text-emitting hook: the sticky-note header, the role detector, the hook I/O. Header text and role rule live here only.
-import { closeSync, openSync, readFileSync, readSync, realpathSync } from "node:fs";
+import { closeSync, openSync, readFileSync, readSync } from "node:fs";
 import { basename } from "node:path";
 import { StringDecoder } from "node:string_decoder";
-import { fileURLToPath } from "node:url";
 
 export const PM = "PM";
 export const WORKER = "Worker";
@@ -260,13 +259,4 @@ export function addContext(event, text) {
 
 export function block(reason) {
   process.stdout.write(JSON.stringify({ decision: "block", reason }));
-}
-
-/** True when the hook file at metaUrl is the entry point (node <file>), false when it is imported: importing runs nothing. */
-export function isDirectRun(metaUrl) {
-  try {
-    return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(metaUrl));
-  } catch {
-    return false;
-  }
 }

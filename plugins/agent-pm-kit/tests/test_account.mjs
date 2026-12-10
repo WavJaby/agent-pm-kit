@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { tierOf } from "../lib/account.mjs";
+import { tierOf } from "../lib/account-core.mjs";
 import { NAME } from "../lib/paths.mjs";
 
 const CLI = fileURLToPath(new URL("../lib/account.mjs", import.meta.url));

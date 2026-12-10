@@ -3,7 +3,7 @@
 // Same sync as the rule's: one INDEX.md writer. Codex and Antigravity have no kit hook: a stale index there is fixed by the next Claude PM start.
 import fs from "node:fs";
 import path from "node:path";
-import { startDetached } from "./detach.mjs";
+import { startDetached } from "./detach-core.mjs";
 import { toolArgv } from "./run-tool.mjs";
 
 const mtime = (f) => { try { return fs.statSync(f).mtimeMs; } catch { return null; } };

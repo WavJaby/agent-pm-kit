@@ -803,11 +803,11 @@ function blockOnce(root, key, reason, ctx) {
   return { kind: "block", reason };
 }
 
-// Direct entry only (Claude hook): stdin JSON -> one outcome -> one stdout object. Importing runs nothing.
+// Claude hook body, run at load (this file is the entry): stdin JSON -> one outcome -> one stdout object.
 // Claude's notice is event-shaped here; a block is {decision, reason}. Exactly one object: the first outcome wins.
 // `node notes-stop.mjs --code-files ROOT` prints codeFiles(ROOT) as JSON and exits before stdin is read: selftest
 // compares it with _project.code_files, so "the two walkers agree" is a gate instead of a comment.
-if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
+function main() {
   if (process.argv[2] === "--code-files") {
     process.stdout.write(JSON.stringify(codeFiles(resolve(process.argv[3]))));
     process.exit(0);
@@ -833,3 +833,5 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
     process.exit(0);
   });
 }
+
+main();

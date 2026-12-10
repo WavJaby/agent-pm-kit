@@ -262,7 +262,7 @@ class Parity(unittest.TestCase):
         # hooks (dispatch-log.mjs parseBrief) and tools (_project.brief_nodes) read the brief's `Nodes:` line by one rule: same list on every sample
         samples = ["Role: implementer\nTask: x\nNodes: G3c D5 Q8\n\nbody", "Nodes:G3c", "Nodes:\tG3c \t D5  ", "Nodes: G3c\r\nbody", "Nodes:", "Nodes: A\nNodes: B",
                    "  Nodes: A", "nodes: A", "no line", "", "Nodes: a.md#V8b, b.md#L11", "Nodes: A,B ,, C"]
-        url = "file:///" + os.path.join(ROOT, "hooks", "dispatch-log.mjs").replace("\\", "/").lstrip("/")
+        url = "file:///" + os.path.join(ROOT, "lib", "dispatch-log.mjs").replace("\\", "/").lstrip("/")
         node = run([shutil.which("node"), "--input-type=module", "-e",
                     f"import {{ parseBrief }} from {json.dumps(url)}; console.log(JSON.stringify({json.dumps(samples)}.map((s) => parseBrief(s).nodes)))"], ROOT)
         sys.path.insert(0, os.path.join(ROOT, "skills", "project-docs", "tools"))
@@ -274,7 +274,7 @@ class Parity(unittest.TestCase):
         # the dispatch hook (dispatch-log.mjs parseBrief, the ledger task) and quota_lib.TASK_LINE_RE (routing, quota_fit, transcripts) read the brief's `Task:` line by one rule: same name on every sample
         samples = ["Role: implementer\nTask: x-1\nNodes: A", "Task: x\r\nbody", "Task: <task>", "Task: what can be turned off", "Task:x", "Task: x  ", "  Task: x",
                    "task: x", "Task: a\nTask: b", "Task:", "Task: a/b#c", ""]
-        url = "file:///" + os.path.join(ROOT, "hooks", "dispatch-log.mjs").replace("\\", "/").lstrip("/")
+        url = "file:///" + os.path.join(ROOT, "lib", "dispatch-log.mjs").replace("\\", "/").lstrip("/")
         node = run([shutil.which("node"), "--input-type=module", "-e",
                     f"import {{ parseBrief }} from {json.dumps(url)}; console.log(JSON.stringify({json.dumps(samples)}.map((s) => parseBrief(s).task)))"], ROOT)
         sys.path.insert(0, os.path.join(ROOT, "skills", "delegation-orchestrator", "scripts"))
@@ -286,7 +286,7 @@ class Parity(unittest.TestCase):
         # the dispatch hook (dispatch-log.mjs parseRouting) and quota_lib.task_of read the brief's `Kind:` line by one rule: same value on every sample
         samples = ["Task: x\nKind: bounded", "Kind: bounded\r\n", "Kind: <kind>", "Kind: of the work is prose", "Kind:bounded", "Kind: review  ", "x\n  Kind: review",
                    "kind: review", "Kind: a\nKind: b", ""]
-        url = "file:///" + os.path.join(ROOT, "hooks", "dispatch-log.mjs").replace("\\", "/").lstrip("/")
+        url = "file:///" + os.path.join(ROOT, "lib", "dispatch-log.mjs").replace("\\", "/").lstrip("/")
         node = run([shutil.which("node"), "--input-type=module", "-e",
                     f"import {{ parseRouting }} from {json.dumps(url)}; console.log(JSON.stringify({json.dumps(samples)}.map((s) => parseRouting(s).kind)))"], ROOT)
         sys.path.insert(0, os.path.join(ROOT, "skills", "delegation-orchestrator", "scripts"))
@@ -440,7 +440,7 @@ class Parity(unittest.TestCase):
 
     def test_keepalive_poll_is_the_job_interval(self):
         # keepalive.mjs derives its idle threshold from the tick interval that schedule.py installs
-        url = "file:///" + os.path.join(ROOT, "lib", "keepalive.mjs").replace("\\", "/").lstrip("/")
+        url = "file:///" + os.path.join(ROOT, "lib", "keepalive-core.mjs").replace("\\", "/").lstrip("/")
         with tempfile.TemporaryDirectory() as d:
             poll = run([shutil.which("node"), "--input-type=module", "-e", f"import * as k from {json.dumps(url)}; console.log(JSON.stringify(k.POLL_S))"], d)
         sys.path.insert(0, os.path.join(ROOT, "tools"))

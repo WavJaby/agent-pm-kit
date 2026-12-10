@@ -10,6 +10,7 @@ import { NAME, projectRoot } from "../lib/paths.mjs";
 
 export const PLUGIN = fs.realpathSync(fileURLToPath(new URL("..", import.meta.url)));
 export const hook = (n) => path.join(PLUGIN, "hooks", n);
+export const lib = (n) => path.join(PLUGIN, "lib", n); // library modules (code behind a hook entry)
 export const PLUGIN_VERSION = JSON.parse(fs.readFileSync(path.join(PLUGIN, ".claude-plugin", "plugin.json"), "utf8")).version;
 export const SID = "0e69b4ff-1111-4222-8333-444455556666";
 

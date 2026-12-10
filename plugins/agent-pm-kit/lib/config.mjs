@@ -6,7 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { candidates } from "./account.mjs";
+import { candidates } from "./account-core.mjs";
 import { accountsFile, stateRoot } from "./paths.mjs";
 
 const SKILLS = fileURLToPath(new URL("../skills/", import.meta.url));
