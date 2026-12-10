@@ -3,7 +3,7 @@
 
 Setup step 7 runs `refresh` after a yes. Sources: the Arena configs agent_steerability, search and agent of the HF dataset lmarena-ai/leaderboard-dataset (latest split, rows API) and Epoch's eci_scores.csv. Both are CC BY 4.0; the attribution is in the shipped declarations and the cost block.
 Only the models of ARENA_IDS are kept (the ids the price tables use): an unknown name or an effort outside ARENA_EFFORTS is skipped, the first row per model and effort wins. Epoch rows carry effort default.
-Cost block: Arena agent cost_per_task_p50 ($ per task) per (model, effort); no quota conversion here (route_pick.cost_of: own $ x the plan's fitted weight).
+Cost block: Arena agent cost_per_task_p50 ($ per task) per (model, effort); route_pick.build_table fuses it with own task costs, then applies the plan's fitted weights.
 BenchLM (opt-in, --benchlm yes; CC BY-NC 4.0, "Data from BenchLM.ai", non-commercial only): models.json keys of BENCHLM_KEYS only (never AA / Vals / composite scores), our ids by slug (version dot -> '-'; another slug is skipped and listed),
   plus each of our models' page (markdownUrl): tables of 'Scores by reasoning effort' give rows per (effort, harness) and $ per task / trial (-> task_cost); a model with such a table for a key drops its models.json value (one of those settings).
   Page format undocumented: parsed strictly, BenchlmFormatError on a changed header or row (the whole refresh is refused). The choice is recorded as the download's `optional`; omitted -> the existing download's choice.
@@ -34,7 +34,7 @@ TIMEOUT = 30
 USER_AGENT = "agent-pm-kit-bench-fetch"
 LICENCE = "CC-BY-4.0"
 COST_ATTRIBUTION = "Arena (formerly LMArena), lmarena-ai/leaderboard-dataset, subset agent (cost_per_task_p50); CC BY 4.0"
-COST_BASIS = "cost_per_task_p50 = $ per task of the agent config's (model, effort) cell; quota weights are route_pick.cost_of's, not this file's"
+COST_BASIS = "cost_per_task_p50 = $ per task of the agent config's (model, effort) cell; route_pick.build_table fuses own $ and applies quota weights"
 ARENA_EFFORTS = ("low", "medium", "high", "xhigh", "max")
 NAME = re.compile(r"(.+?) \(([A-Za-z]+)\)")  # "Claude Opus 5.5 (High)" -> model name, effort
 ARENA_IDS = {  # display name -> model id (the part A rows; Arena and Epoch spell the names alike)

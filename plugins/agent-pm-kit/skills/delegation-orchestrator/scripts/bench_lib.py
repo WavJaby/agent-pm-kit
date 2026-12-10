@@ -1,7 +1,7 @@
 """Routing benchmark priors: shipped data/benchmarks.json (declarations, kind_proxy, anchor; no rows) plus the local download <state>/routing/benchmarks.local.json (fetch dates, rows, cost prior; bench_fetch.py).
 Shape (routing-plan.md §3.5): sources[] one per board (licence, attribution, fetched, source_date, unit, ci_level, scaffold, scale); rows[] {model, effort, harness, source, source_name, score, ci [lo, hi] | null, licence}; kind_proxy {kind: quality, sources [{id, weight}], fallback [{id, weight}]};
 unscored {model: reason}; anchor {high, low, logit_gap, basis}; cost (download only) {licence, attribution, fetched, source_date, basis, table [{model, effort, cost_p50_usd}]}. Weights sum to 1 per non-empty list; quality none = no sources (priors from own data only).
-Download only, never merged: optional [family] (the opt-in record), task_cost [{model, effort, harness, source, usd, per}] (a source's own $ per task / trial; merged into the view, read by route_pick.cost_of and prior_table).
+Download only, never merged: optional [family] (the opt-in record), task_cost [{model, effort, harness, source, usd, per}] (a source's own $ per task / trial; merged into the view, read by route_pick.build_table and prior_table).
 One logit scale for every source (logit_table): zero = midpoint of the two anchor models, unit = anchor.logit_gap between them; a model's score in a source = mean of its rows there.
   scale percent: logit(score / 100), zero = anchor midpoint when the source scores both anchors, else the mean over its cells (no unit change: already a logit).
   scale linear:  logit_gap x (score - midpoint) / (high - low); needs both anchors, high > low (Arena IPS, ECI: no probability scale of their own).
@@ -240,7 +240,7 @@ def problems(doc, shipped):
 
 
 def _cost_problems(c):
-    """-> errors of the download's cost block: Arena agent cost_per_task_p50 ($ per task) per (model, effort); no quota conversion here (route_pick.cost_of)."""
+    """-> errors of the download's cost block: Arena agent cost_per_task_p50 ($ per task) per (model, effort); route_pick.build_table fuses this with own costs and quota weights."""
     if not isinstance(c, dict):
         return ["cost: not an object"]
     errs = _keys(c, COST, "cost")

@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """Routing log: pick, dispatch, report and outcome rows, attempts, and the open-attempt audit.
 
-Schema v1. pick = one route.py rank result: t, kind, project, pick (candidate), P, room. Readers match a later dispatch by project and kind, with the pick no more than 30 min earlier.
+Schema v1. pick = one route.py rank result: t, kind, project, pick (candidate), P, room; room is null when quota is unknown. Readers match a later dispatch by project and kind, with the pick no more than 30 min earlier.
 dispatch = a brief went out: task, kind, chain s -> t, candidate dispatched (model, effort, harness, budget), reason?, session, src, id; old rows may lack id. report = its dispatch id completed: task, candidate, id. outcome = its candidate attempt ended; consult = a PM answer to a worker's question in an open attempt.
 Older rows' `x` (files, root cause) is read and dropped: the model reads no x features.
 Hook rows (src "hook") come from the dispatch hook (lib/dispatch-log.mjs) through `hook`: one JSON object on stdin, one row appended; the task is the brief's Task: name (quota_lib.worker_tags).
@@ -166,8 +166,8 @@ def pick_row(t, kind, project, pick, P, room):
     pick = None if pick is None else candidate(pick)
     P = _probability(P)
     room = _number("room", room)
-    if (pick is None and (P is not None or room is not None)) or (pick is not None and (P is None or room is None)):
-        raise ValueError("pick, P and room must all be present or all null")
+    if (pick is None and (P is not None or room is not None)) or (pick is not None and P is None):
+        raise ValueError("pick and P must be present together; room is optional when quota is unknown")
     return {"v": V, "type": "pick", "t": float(t), "kind": _one("kind", kind, KINDS), "project": _project(project), "pick": pick, "P": P, "room": room}
 
 

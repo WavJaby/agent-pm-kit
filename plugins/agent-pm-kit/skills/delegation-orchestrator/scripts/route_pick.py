@@ -1,16 +1,14 @@
-"""Pure routing pick functions (req:317 D3 + A1): open cells, P, cost, room, closed, account order. No numpy, no I/O.
+"""Build one per-kind model table, then choose from its rows; pure, no I/O.
 
-Open cells: trusted model (route.trust, cap), offered, on its vendor's harness. A kind on rung 0 opens to all; rung > 0 needs own results in the kind or >= route.climb_n own results on the rung below with pass rate >= route.bar; a kind on no rung opens only to models with own results in it. Open efforts = efforts with own results in the kind + lowest untried effort with P >= bar (with a benchmark prior), capped by trust.
-P = (3 x p0 + pass weight) / (3 + pass weight + fail weight), p0 = sig(logit(0.9) + z - z_fallback). Old done rows weigh 12/14 pass, 2/14 fail; only model-cause misses count. Good enough: P >= route.bar.
-Cost = own median $ (>= OWN_MIN_N done tasks in cell x kind), else benchmark task_cost $ x fits.ratio; times plan w7 / w5.
+Rows carry P, benchmark sources, fused cost by plan, trust and effort state. Pick, board and TRY share them; no second P/cost path.
+P = (3 x p0 + pass weight) / (3 + pass weight + fail weight), p0 = sig(logit(0.9) + z - z_fallback). Old done rows weigh 12/14 pass, 2/14 fail; only model-cause misses count.
+Cost = exp((3 ln benchmark + sum ln own) / (3 + n)); benchmark = task_cost x fits.ratio, own = each fitted done-task cost. Without benchmark, use the geometric mean of own costs.
 Room = (100 - used7 - run7 - cost7) / (100 x hours_left / 168). Fable takes max(used7, scoped7).
 Closed: stop, stale / no reading, used7 >= 100, used5 >= 100, left7 <= 0, used5 + run5 + spread x cost5 > 100 (skipped for unlimited), unfitted.
-Order: burn / unlimited first, then highest room (cheapest cell on the same account always has highest room). No good-enough cell open -> route.fallback.<kind> on the account with most room.
 
 Default: read-only (library; no CLI)
 """
 import math
-import statistics as st
 
 import bench_lib as bl
 import quota_lib as ql
@@ -23,7 +21,6 @@ N0 = {"good": 24, "fair": 10, "poor": 3, "none": 0}
 N0_PRIOR = 3  # weight of a poor prior in P = (N0_PRIOR * p0 + pass) / (N0_PRIOR + pass + fail)
 P_REF = 0.9  # assumed pass rate of the kind's fallback cell
 OLD_DONE_PASS = 12 / 14  # 12 first-time passes among 14 regraded old done rows
-OWN_MIN_N = 3  # done tasks per (model, effort, kind) before cost_of uses own median $
 WEEK_S = 7 * 86400
 H5_S = 5 * 3600
 RUN_MAX_H = 3
@@ -57,20 +54,25 @@ def sig(a):
 # ---- benchmark prior ----------------------------------------------------------------------------------------------
 
 def bench_view(doc):
-    """bench_lib.load doc (None = no file) -> {kind_proxy, tabs {source: {(model_key, effort, harness): logit}}, task_cost {(model_key, effort): (mean $, 'task' | 'trial')}}."""
+    """bench_lib.load doc -> kind proxies, logit/raw score tables by source, task costs; empty view when no file."""
     if doc is None:
-        return {"kind_proxy": {}, "tabs": {}, "task_cost": {}}
-    tabs = {}
+        return {"kind_proxy": {}, "tabs": {}, "scores": {}, "task_cost": {}}
+    tabs, scores = {}, {}
     for s in doc["sources"]:
         t = {}
         for (m, e, h), v in bl.logit_table(doc, s["id"]).items():
             t.setdefault((model_key(m), e, h), []).append(v)
         tabs[s["id"]] = {c: sum(v) / len(v) for c, v in t.items()}
+        raw = {}
+        for r in doc["rows"]:
+            if r["source"] == s["id"]:
+                raw.setdefault((model_key(r["model"]), r["effort"], r["harness"]), []).append(float(r["score"]))
+        scores[s["id"]] = {c: sum(v) / len(v) for c, v in raw.items()}
     per = {}
     for r in doc.get("task_cost") or []:
         per.setdefault((model_key(r["model"]), r["effort"]), {}).setdefault(r["per"], []).append(r["usd"])
     task_cost = {k: ((sum(v["task"]) / len(v["task"]), "task") if "task" in v else (sum(v["trial"]) / len(v["trial"]), "trial")) for k, v in per.items()}
-    return {"kind_proxy": doc["kind_proxy"], "tabs": tabs, "task_cost": task_cost}
+    return {"kind_proxy": doc["kind_proxy"], "tabs": tabs, "scores": scores, "task_cost": task_cost}
 
 
 NO_BENCH = bench_view(None)
@@ -107,21 +109,41 @@ def no_prior(view, kind):
     return not kp or not any(view["tabs"].get(x["id"]) for x in kp.get("sources", []))
 
 
-def prior(view, kind, cell):
-    """-> (z, n0, label) of cell in kind. Board sources first, then fallback sources, then lowest same-vendor ('unscored'), else 'none'."""
+def _prior_detail(view, kind, cell):
+    """-> z, prior weight, label, effort-measured flag and raw scores by contributing source."""
     if no_prior(view, kind):
-        return 0.0, N0["none"], "none"
+        return 0.0, N0["none"], "none", False, {}
     kp = view["kind_proxy"][kind]
     z, exact, used = _mix(view, kp["sources"], cell)
     if used:
-        return z, N0[kp["quality"] if exact else "poor"], "+".join(used) + ("" if exact else "~")
-    z, _ex, used = _mix(view, kp.get("fallback", []), cell)
+        scores = {sid: _lookup(view.get("scores", {}).get(sid, {}), cell)[0] for sid in used}
+        scores = {sid: score for sid, score in scores.items() if score is not None}
+        return z, N0[kp["quality"] if exact else "poor"], "+".join(used) + ("" if exact else "~"), exact, scores
+    z, exact, used = _mix(view, kp.get("fallback", []), cell)
     if used:
-        return z, N0["poor"], "fallback:" + "+".join(used)
+        scores = {sid: _lookup(view.get("scores", {}).get(sid, {}), cell)[0] for sid in used}
+        scores = {sid: score for sid, score in scores.items() if score is not None}
+        return z, N0["poor"], "fallback:" + "+".join(used), exact, scores
     low = [v for x in kp["sources"] + kp.get("fallback", []) for c, v in view["tabs"].get(x["id"], {}).items() if vendor(c[0]) == vendor(cell[0])]
     if low:
-        return min(low), N0["poor"], "unscored"
-    return 0.0, N0["none"], "none"
+        return min(low), N0["poor"], "unscored", False, {}
+    return 0.0, N0["none"], "none", False, {}
+
+
+def _source_scores(view, cell):
+    """-> raw score and effort-exactness from every shared benchmark source."""
+    scores, measured = {}, False
+    for source, table in view.get("scores", {}).items():
+        score, exact = _lookup(table, cell)
+        if score is not None:
+            scores[source] = score
+            measured = measured or exact
+    return scores, measured
+
+
+def prior(view, kind, cell):
+    """-> (z, n0, label) of cell in kind; board sources, fallback sources, vendor floor, then none."""
+    return _prior_detail(view, kind, cell)[:3]
 
 
 # ---- observations & costs -----------------------------------------------------------------------------------------
@@ -166,35 +188,6 @@ def fits_view(doc):
     return {"plans": doc.get("plans", {}), "tasks": tasks, "ratio": ratio, "spread": spread}
 
 
-def own_usd(done, fits, min_n=OWN_MIN_N):
-    """done = [(task, kind, cell)] -> {(family, effort, kind): median $} for cells with >= min_n distinct done tasks."""
-    by = {}
-    for task, kind, fam, eff in {(t, k, c[0], c[1]) for t, k, c in done}:
-        rows = [r for r in fits["tasks"].get(task, ()) if r["kind"] == kind]
-        if rows and fam in rows[0]["usd"]:
-            by.setdefault((fam, eff, kind), []).append(rows[0]["usd"][fam])
-    return {k: float(st.median(v)) for k, v in by.items() if len(v) >= min_n}
-
-
-def cost_of(cell, kind, plan, bench, fits, own):
-    """-> {usd, usd_src, pct5h, pct7d, band7}: own median $ (>= OWN_MIN_N), else benchmark task_cost x fits.ratio; times plan w5 / w7."""
-    fam, eff = cell[0], cell[1]
-    usd, src = own.get((fam, eff, kind)), "own"
-    if usd is None and (fam, eff) in bench["task_cost"]:
-        ratio = fits.get("ratio")
-        if ratio is not None:
-            usd, src = bench["task_cost"][(fam, eff)][0] * ratio, "bench"
-    if usd is None:
-        src = None
-    ent = (fits["plans"].get(plan) or {}).get(fam, {}) if plan else {}
-    w5, w7 = ent.get("w5"), ent.get("w7")
-    pct5h = None if usd is None or w5 is None else usd * w5
-    pct7d = None if usd is None or w7 is None else usd * w7
-    b7 = ent.get("w7_band")
-    band7 = [usd * b7[0], usd * b7[1]] if usd is not None and isinstance(b7, (list, tuple)) and len(b7) == 2 else None
-    return {"usd": usd, "usd_src": src, "pct5h": pct5h, "pct7d": pct7d, "band7": band7}
-
-
 # ---- config parsers -----------------------------------------------------------------------------------------------
 
 def ladder_of(text):
@@ -229,75 +222,214 @@ def offered(key, offer):
     return not ids or model_key(ids[0]) == key
 
 
-def not_trusted(offer, trust):
-    """Offered model ids (newest per family) not on the active route.trust list."""
-    trusted = {model_key(k) for k, v in trust.items() if v != "off"}
-    return sorted({ids[0] for ids in (offer or {}).values() if ids and model_key(ids[0]) not in trusted})
+PLATFORM_EFFORTS = tuple(e for e in bl.EFFORTS if e != "default")
 
 
-# ---- D3 + A1 pick -------------------------------------------------------------------------------------------------
-
-def cell_p(kind, cell, own, bench, fallback):
-    """-> (P, pass weight, fail weight, prior_src) for cell in kind."""
-    zf = prior(bench, kind, fallback)[0]
-    z, _, src = prior(bench, kind, cell)
-    passed, failed = own.get((cell, kind), (0.0, 0.0))
-    p0 = sig(math.log(P_REF / (1.0 - P_REF)) + z - zf)
-    return (N0_PRIOR * p0 + passed) / (N0_PRIOR + passed + failed), passed, failed, src
-
-
-def untried_open(kind, mk, h, effs, tried, own, bench, fb, bar):
-    """A1 untried effort -> [effort] or []. No tried effort -> the lowest untried effort reaching bar. Tried ones pass -> the lowest untried
-    passing effort, only below the lowest passing tried one. None passes -> the effort next up from the highest tried one."""
-    idx = bl.EFFORTS.index
-    passing = [e for e in tried if cell_p(kind, (mk, e, h), own, bench, fb)[0] >= bar]
-    if tried and not passing:
-        return [e for e in effs if idx(e) > idx(max(tried, key=idx))][:1]
-    ceiling = min(passing, key=idx) if passing else None
-    for e in effs:
-        if e in tried:
-            continue
-        p, _, _, src = cell_p(kind, (mk, e, h), own, bench, fb)
-        if src not in ("none", "unscored") and p >= bar:
-            return [e] if ceiling is None or idx(e) < idx(ceiling) else []
-    return []
-
-
-def open_cells(kind, cfg, own, bench, offer=None):
-    """-> ({cell: (P, pass weight, fail weight, prior_src)}, fallback_cell) of trusted cells open for kind (D3 + A1)."""
-    rungs = ladder_of(cfg["route.ladder"])
-    rung = next((i for i, r in enumerate(rungs) if kind in r), None)
+def build_table(kind, cfg, own, bench, fits, done=(), offer=None, extra_cells=()):
+    """Build the one model/effort table used by rank, board, running-cost and TRY."""
     bar = float(cfg["route.bar"])
     climb_n = int(cfg["route.climb_n"])
-    fb = parse_fallback(cfg["route.fallback"][kind])
-    out = {}
-    for m, cap in cfg["route.trust"].items():
-        if cap == "off" or cap not in bl.EFFORTS:
+    rungs = ladder_of(cfg["route.ladder"])
+    rung = next((i for i, group in enumerate(rungs) if kind in group), None)
+    fallback = parse_fallback(cfg["route.fallback"][kind])
+    trust = {model_key(m): cap for m, cap in cfg["route.trust"].items()}
+    models = {}
+    for ids in (offer or {}).values():
+        if ids:
+            models[model_key(ids[0])] = {"label": ids[0], "offered": True}
+    for model, cap in cfg["route.trust"].items():
+        key = model_key(model)
+        listed = (offer or {}).get(quota_parse.family(model, offered=True))
+        if listed and model_key(listed[0]) != key:
             continue
-        mk = model_key(m)
-        if not offered(mk, offer):
+        models.setdefault(key, {"label": model, "offered": False})
+
+    cells = {}
+    for model, meta in models.items():
+        harness = HARNESS_OF.get(vendor(model), "claude-code")
+        cap = trust.get(model)
+        efforts = PLATFORM_EFFORTS
+        if cap in PLATFORM_EFFORTS:
+            cap_i = PLATFORM_EFFORTS.index(cap)
+            efforts = PLATFORM_EFFORTS[:cap_i + 1]
+        for effort in efforts:
+            cells[(model, effort, harness)] = {"visible": True, "label": meta["label"], "reason": None}
+    for cell in (*extra_cells, fallback):
+        normalized = (model_key(cell[0]), cell[1], cell[2])
+        if normalized not in cells:
+            key, effort, _harness = normalized
+            if key not in models:
+                reason = "not open: not offered"
+            elif trust.get(key) in PLATFORM_EFFORTS and effort not in PLATFORM_EFFORTS[:PLATFORM_EFFORTS.index(trust[key]) + 1]:
+                reason = "not open: over effort cap"
+            else:
+                reason = "not open: effort not offered"
+            cells[normalized] = {"visible": False, "label": cell[0], "reason": reason}
+
+    own_costs = {}
+    done_keys = {(task, done_kind, cell[0], cell[1]) for task, done_kind, cell in done if done_kind == kind}
+    for task, done_kind, model, effort in done_keys:
+        rows = [r for r in fits["tasks"].get(task, ()) if r.get("kind") == done_kind]
+        value = next((float(r["usd"][model]) for r in rows if model in r.get("usd", {})), None)
+        if value is not None:
+            if value > 0:
+                own_costs.setdefault((model, effort), []).append(value)
+
+    plans = fits.get("plans", {})
+    fallback_z = _prior_detail(bench, kind, fallback)[0]
+    by_cell, by_model = {}, {}
+    for cell, meta in cells.items():
+        model, effort, harness = cell
+        passed, failed = own.get((cell, kind), (0.0, 0.0))
+        prior_z, _n0, source, _source_effort, _prior_scores = _prior_detail(bench, kind, cell)
+        source_scores, measured_effort = _source_scores(bench, cell)
+        p0 = sig(math.log(P_REF / (1.0 - P_REF)) + prior_z - fallback_z)
+        probability = (N0_PRIOR * p0 + passed) / (N0_PRIOR + passed + failed)
+        own_results = int(round(passed + failed))
+        samples = own_costs.get((model, effort), [])
+        own_n = len(samples)
+        benchmark = bench["task_cost"].get((model, effort))
+        benchmark_usd = benchmark[0] if benchmark else None
+        ratio = fits.get("ratio")
+        scaled_benchmark = benchmark_usd * ratio if benchmark_usd is not None and ratio is not None else None
+        if scaled_benchmark is not None and scaled_benchmark > 0 and own_n:
+            usd = math.exp((3 * math.log(scaled_benchmark) + sum(math.log(v) for v in samples)) / (3 + own_n))
+            usd_src = f"both {own_n}"
+        elif scaled_benchmark is not None and scaled_benchmark > 0:
+            usd, usd_src = scaled_benchmark, "bench"
+        elif own_n:
+            usd = math.exp(sum(math.log(v) for v in samples) / own_n)
+            usd_src = f"own {own_n}"
+        else:
+            usd, usd_src = None, None
+        costs = {}
+        for plan, by_model_plan in plans.items():
+            entry = (by_model_plan or {}).get(model, {})
+            w5, w7 = entry.get("w5"), entry.get("w7")
+            band = entry.get("w7_band")
+            costs[plan] = {
+                "usd": usd, "usd_src": usd_src,
+                "pct5h": None if usd is None or w5 is None else usd * w5,
+                "pct7d": None if usd is None or w7 is None else usd * w7,
+                "band7": [usd * band[0], usd * band[1]] if usd is not None and isinstance(band, (list, tuple)) and len(band) == 2 else None,
+                "benchmark_usd": benchmark_usd, "own_n": own_n,
+            }
+        cap = trust.get(model)
+        row = {
+            "cell": cell, "model": meta["label"], "effort": effort, "harness": harness,
+            "visible": meta["visible"], "trusted": cap in PLATFORM_EFFORTS, "trust_cap": cap,
+            "off": cap == "off", "P": probability, "pass_weight": passed, "fail_weight": failed,
+            "prior": source, "source_scores": source_scores,
+            "effort_measured": bool(own_results or measured_effort),
+            "own_results": own_results, "own_cost_n": own_n, "benchmark_usd": benchmark_usd,
+            "usd": usd, "usd_src": usd_src, "costs": costs,
+            "state": "not open: not evaluated", "open": False, "try_path": False,
+        }
+        by_cell[cell] = row
+        by_model.setdefault(model, []).append(row)
+
+    for model, rows in by_model.items():
+        cap = trust.get(model)
+        visible = [r for r in rows if r["visible"]]
+        tried = [r for r in visible if r["own_results"] > 0]
+        model_own_results = sum(v[0] + v[1] for (c, k), v in own.items() if c[0] == model and k == kind)
+        climb_pass = climb_total = 0.0
+        if rung is not None and rung > 0:
+            lower = [v for (c, k), v in own.items() if c[0] == model and k in rungs[rung - 1]]
+            climb_pass = sum(v[0] for v in lower)
+            climb_total = sum(v[0] + v[1] for v in lower)
+        climbed = climb_total > 0 and climb_total >= climb_n and climb_pass / climb_total >= bar
+        try_path = rung == 0 or (rung is not None and rung > 0 and climbed)
+        for row in rows:
+            row["try_path"], row["model_own_results"] = try_path, model_own_results
+        if not visible:
             continue
-        h = HARNESS_OF.get(vendor(mk), "claude-code")
-        cap_i = bl.EFFORTS.index(cap)
-        effs = [e for e in bl.EFFORTS[:cap_i + 1] if (mk, e) in bench["task_cost"] or sum(own.get(((mk, e, h), kind), (0, 0))) > 0]
-        if not effs:
+        opened = {r["cell"] for r in tried}
+        if rung is not None and (tried or rung == 0 or climbed):
+            effort_idx = PLATFORM_EFFORTS.index
+            passing = [r for r in tried if r["P"] >= bar]
+            # A1: only benchmark-costed or tried efforts participate; show every effort, but do not open a score extrapolation alone.
+            untried = [r for r in visible if r["own_results"] == 0 and r["benchmark_usd"] is not None]
+            if tried and not passing:
+                next_rows = [r for r in untried if effort_idx(r["effort"]) > max(effort_idx(x["effort"]) for x in tried)]
+                if next_rows:
+                    opened.add(min(next_rows, key=lambda r: effort_idx(r["effort"]))["cell"])
+            else:
+                ceiling = min((effort_idx(r["effort"]) for r in passing), default=None)
+                candidates = [r for r in untried if r["prior"] not in ("none", "unscored") and r["P"] >= bar
+                              and (ceiling is None or effort_idx(r["effort"]) < ceiling)]
+                if candidates:
+                    opened.add(min(candidates, key=lambda r: effort_idx(r["effort"]))["cell"])
+        for row in rows:
+            if not row["visible"]:
+                row["state"] = cells[row["cell"]]["reason"]
+            elif cap == "off":
+                row["state"] = "not open: off"
+            elif cap not in PLATFORM_EFFORTS:
+                row["state"] = "not trusted"
+            elif rung is None and row["own_results"] == 0:
+                row["state"] = "not open: kind has no rung"
+            elif rung is not None and rung > 0 and not tried and not climbed:
+                row["state"] = "not open: climb not met"
+            elif row["cell"] not in opened:
+                row["state"] = "not open: effort not opened"
+            elif row["P"] < bar:
+                row["state"] = "not open: below route.bar"
+            else:
+                row["state"], row["open"] = "open", True
+
+    visible_rows = [r for r in by_cell.values() if r["visible"]]
+    visible_rows.sort(key=lambda r: (r["harness"], r["model"], PLATFORM_EFFORTS.index(r["effort"])))
+    return {"kind": kind, "bar": bar, "fallback": fallback, "rung": rung, "plans": list(plans),
+            "rows": visible_rows, "by_cell": by_cell}
+
+
+def _source_label(source):
+    parts = source.lower().split("-")
+    return next((name for name in ("terminal", "frontiercode", "steering", "eci") if name in parts), source)
+
+
+def try_for(table, picked):
+    """Best eligible underused cell vs the pick, using shared source scores and precomputed costs."""
+    if picked is None:
+        return None
+    chosen = table["by_cell"].get(picked["cell"])
+    if chosen is None:
+        return None
+    plan = picked.get("plan")
+    chosen_cost = chosen["costs"].get(plan, {})
+    chosen_share = chosen_cost.get("pct7d") if plan is not None else (chosen["benchmark_usd"] if chosen["benchmark_usd"] is not None else chosen["usd"])
+    options = []
+    for row in table["rows"]:
+        if row["cell"] == chosen["cell"] or row["off"] or not row["try_path"] or row["model_own_results"] >= 5:
             continue
-        tried = [e for e in effs if sum(own.get(((mk, e, h), kind), (0, 0))) > 0]
-        if not tried:
-            if rung is None:
-                continue  # A1: a kind on no rung opens only to a model with own results in that kind
-            if rung > 0:
-                low = [v for (c, k), v in own.items() if c[0] == mk and k in rungs[rung - 1]]
-                n = sum(passed + failed for passed, failed in low)
-                if n == 0 or n < climb_n or sum(passed for passed, _ in low) / n < bar:
-                    continue  # no result below to take a pass rate from: no climb (climb_n 0 included)
-        opened = list(tried)
-        if rung is not None:  # a kind on no rung: tried efforts only
-            opened += untried_open(kind, mk, h, effs, tried, own, bench, fb, bar)
-        for e in opened:
-            c = (mk, e, h)
-            out[c] = cell_p(kind, c, own, bench, fb)
-    return out, fb
+        if row["own_results"] and row["P"] < table["bar"]:
+            continue
+        # no price or no measured effort -> only the lowest effort: a higher one spends more on an unknown
+        if (row["usd"] is None or not row["effort_measured"]) and row["effort"] != PLATFORM_EFFORTS[0]:
+            continue
+        for source in sorted(set(row["source_scores"]) & set(chosen["source_scores"])):
+            score, picked_score = row["source_scores"][source], chosen["source_scores"][source]
+            if row["usd"] is None:
+                if score <= picked_score:
+                    continue
+                saving = 0.0
+                cost_text = "cost unknown"
+            else:
+                candidate_share = row["costs"].get(plan, {}).get("pct7d") if plan is not None else (row["benchmark_usd"] if row["benchmark_usd"] is not None else row["usd"])
+                if chosen_share is None or candidate_share is None or candidate_share > chosen_share * 0.8 or score < picked_score:
+                    continue
+                saving = chosen_share - candidate_share
+                cost_text = f"{candidate_share:.2f} vs {chosen_share:.2f} %7d"
+            trust_text = "not trusted: ask the manager" if row["state"] == "not trusted" else row["state"] if row["state"] != "open" else ""
+            suffix = f" ({trust_text})" if trust_text else ""
+            line = (f"TRY {cell_str(row['cell'])} instead of {cell_str(chosen['cell'])}: {_source_label(source)} "
+                    f"{score:.4g} vs {picked_score:.4g}, {cost_text}, own results {row['own_results']} vs {chosen['own_results']}{suffix}")
+            options.append((saving, score, line, row, source))
+    if not options:
+        return None
+    saving, score, line, row, source = max(options, key=lambda x: (x[0], x[1]))
+    return {"line": line, "cell": row["cell"], "source": source, "saving": saving, "score": score}
 
 
 def running_cost(dispatches, rise7, rise5, spread):
@@ -305,6 +437,14 @@ def running_cost(dispatches, rise7, rise5, spread):
     a7 = sum(c7 for c7, _ in dispatches)
     a5 = sum(c5 * spread for _, c5 in dispatches)
     return max(0.0, a7 - max(0.0, rise7)), max(0.0, a5 - max(0.0, rise5))
+
+
+def table_cost(row, plan):
+    """Read one plan's fused cost from a table row; no fit for plan -> cost-only values."""
+    if plan in row["costs"]:
+        return row["costs"][plan]
+    return {"usd": row["usd"], "usd_src": row["usd_src"], "pct5h": None, "pct7d": None, "band7": None,
+            "benchmark_usd": row["benchmark_usd"], "own_n": row["own_cost_n"]}
 
 
 def eval_cell_on_account(cell, p_info, cost, acct, run7, run5, spread, now, uncosted=False):
@@ -324,6 +464,7 @@ def eval_cell_on_account(cell, p_info, cost, acct, run7, run5, spread, now, unco
                 "name": acct.get("name"), "t3_provider": acct.get("t3_provider"), "harness": acct["harness"], "policy": pol,
                 "first": first, "c7": cost["pct7d"], "c5": cost["pct5h"], "usd": cost["usd"], "usd_src": cost["usd_src"],
                 "band7": cost["band7"], "used7": None, "left_pct": None, "time_left_pct": None, "room": None,
+                "benchmark_usd": cost.get("benchmark_usd"), "uncosted": uncosted, "quota_unknown": False, "plan": acct.get("plan"),
                 "used5": None, "run5": run5, "c5_p80": None, "fit5": None, "closed": "no reading", "reset7": None, "reset5": None}
 
     # 7d window: unstarted / expired -> 0% used, full week left
@@ -380,6 +521,7 @@ def eval_cell_on_account(cell, p_info, cost, acct, run7, run5, spread, now, unco
     return {"cell": cell, "P": p, "pass_weight": passed, "fail_weight": failed, "prior": src, "acct": acct["acct"], "budget": acct["budget"],
             "name": acct.get("name"), "t3_provider": acct.get("t3_provider"), "harness": acct["harness"], "policy": pol,
             "first": first, "c7": c7, "c5": c5, "usd": cost["usd"], "usd_src": cost["usd_src"], "band7": cost["band7"],
+            "benchmark_usd": cost.get("benchmark_usd"), "uncosted": uncosted, "quota_unknown": False, "plan": acct.get("plan"),
             "used7": u7, "left_pct": 100.0 - u7, "time_left_pct": time_left_pct, "room": room,
             "used5": u5, "run5": run5, "c5_p80": c5_p80, "fit5": fit5, "closed": closed, "reset7": eff_reset, "reset5": r5}
 
@@ -387,7 +529,7 @@ def eval_cell_on_account(cell, p_info, cost, acct, run7, run5, spread, now, unco
 def account_row(acct, run7, run5, now, spread=DEFAULT_SPREAD):
     """Kind-free account state: eval_cell_on_account at zero task cost (room before any task; closed = stop, stale, 7d full, 5h full or
     running past 100 on the 5 h window, no reading). quota_status prints it; pick() uses it for accounts with no good-enough cell."""
-    zero = {"pct7d": 0.0, "pct5h": 0.0, "usd": None, "usd_src": None, "band7": None}
+    zero = {"pct7d": 0.0, "pct5h": 0.0, "usd": None, "usd_src": None, "band7": None, "benchmark_usd": None}
     return eval_cell_on_account(None, (None, 0, 0, None), zero, acct, run7, run5, spread, now)
 
 
@@ -400,43 +542,97 @@ def _acct_matches_cell(acct, cell):
 
 
 def fallback_for(acct, fb, cfg, offer):
-    """Fallback cell for one account: fb when its model is trusted; else the account's strongest trusted model (first in route.trust order
-    on the account's harness) at its cap; None when there is none."""
+    """Fallback at/below cap on this harness; else first active trusted model on its harness at cap."""
     trust = {model_key(m): cap for m, cap in cfg["route.trust"].items()}
-    if trust.get(fb[0], "off") != "off":
+    cap = trust.get(fb[0])
+    if fb[2] == acct["harness"] and offered(fb[0], offer) and cap in PLATFORM_EFFORTS and PLATFORM_EFFORTS.index(fb[1]) <= PLATFORM_EFFORTS.index(cap):
         return fb
     for m, cap in cfg["route.trust"].items():
         mk = model_key(m)
-        if cap == "off" or cap not in bl.EFFORTS or not offered(mk, offer):
+        if cap not in PLATFORM_EFFORTS or not offered(mk, offer):
             continue
         if HARNESS_OF.get(vendor(mk), "claude-code") == acct["harness"]:
             return (mk, cap, acct["harness"])
     return None
 
 
-def pick(kind, cfg, own, bench, fits, accounts, running_by_acct, now, providers=None, offer=None, done=()):
-    """Pure D3 + A1 pick. Returns {kind, bar, pick, fallback_used, fallback, accounts, not_trusted, open_cells}."""
-    bar = float(cfg["route.bar"])
+def _unknown_quota_rows(table, cfg, offer, providers):
+    """One best trusted cell per available harness when no quota readings exist."""
+    by_harness = {}
+    for row in table["rows"]:
+        if providers is None or row["harness"] in providers:
+            by_harness.setdefault(row["harness"], []).append(row)
+    fallback = table["fallback"]
+    rows, ranked = [], []
+    for harness, candidates in by_harness.items():
+        fallback_cell = fallback_for({"harness": harness}, fallback, cfg, offer)
+        fallback_row = table["by_cell"].get(fallback_cell)
+        priced = [r for r in candidates if r["state"] == "open" and r["P"] >= table["bar"] and r["benchmark_usd"] is not None]
+        if priced:
+            lowest = min(r["benchmark_usd"] for r in priced)
+            tied = [r for r in priced if math.isclose(r["benchmark_usd"], lowest, rel_tol=1e-9, abs_tol=1e-12)]
+            selected = min(tied, key=lambda r: (r["cell"] != fallback_cell, PLATFORM_EFFORTS.index(r["effort"]), r["model"]))
+            rankable = True
+        else:
+            selected = fallback_row or (min(candidates, key=lambda r: (not r["open"], -r["P"], PLATFORM_EFFORTS.index(r["effort"]))) if candidates else None)
+            rankable = False
+        if selected is None:
+            continue
+        cost = table_cost(selected, None)
+        row = {
+            "cell": selected["cell"], "P": selected["P"], "pass_weight": selected["pass_weight"], "fail_weight": selected["fail_weight"],
+            "prior": selected["prior"], "acct": "quota-unknown", "budget": "quota-unknown", "name": f"{harness} quota unknown",
+            "t3_provider": None, "harness": harness, "policy": "pace", "first": False,
+            "c7": None, "c5": None, "usd": cost["usd"], "usd_src": cost["usd_src"], "band7": None,
+            "benchmark_usd": selected["benchmark_usd"], "uncosted": cost["usd"] is None, "quota_unknown": True, "plan": None,
+            "used7": None, "left_pct": None, "time_left_pct": None, "room": None, "used5": None, "run5": 0.0,
+            "c5_p80": None, "fit5": None, "closed": "", "reset7": None, "reset5": None,
+        }
+        rows.append(row)
+        ranked.append((row, rankable, selected["cell"] == fallback_cell))
+    if not ranked:
+        return [], None, False
+    rankable = [item for item in ranked if item[1]]
+    if rankable:
+        lowest = min(item[0]["benchmark_usd"] for item in rankable)
+        tied = [item for item in rankable if math.isclose(item[0]["benchmark_usd"], lowest, rel_tol=1e-9, abs_tol=1e-12)]
+        chosen = next((item for item in tied if item[0]["harness"] == fallback[2]), tied[0])
+    else:
+        chosen = next((item for item in ranked if item[0]["harness"] == fallback[2]), ranked[0])
+    return rows, chosen[0], chosen[2]
+
+
+def pick(kind, cfg, table, fits, accounts, running_by_acct, now, providers=None, offer=None):
+    """Choose only from the per-kind table; fallback and account order remain A1."""
+    bar = table["bar"]
     spread = fits.get("spread") or DEFAULT_SPREAD
-    own_cost = own_usd(done, fits)
-    cells, fb = open_cells(kind, cfg, own, bench, offer)
-    good = {c: v for c, v in cells.items() if v[0] >= bar}
+    fb = table["fallback"]
+    good = {row["cell"]: row for row in table["rows"] if row["state"] == "open"}
     accts = [a for a in accounts if providers is None or a["harness"] in providers]
 
     acct_rows = []
     open_good = []
     for a in accts:
         run7, run5 = running_by_acct.get(a["acct"], (0.0, 0.0))
-        cands = [(c, v) for c, v in good.items() if _acct_matches_cell(a, c)]
+        cands = [(cell, row) for cell, row in good.items() if _acct_matches_cell(a, cell)]
         if not cands:  # no good-enough cell for this harness: the account's own state, no cell
             row = account_row(a, run7, run5, now, spread)
             row.update(cell=None, P=None, pass_weight=0.0, fail_weight=0.0, prior=None, c7=None, c5=None, c5_p80=None, fit5=None, usd=None, usd_src=None, band7=None,
-                       closed=row["closed"] or "no open cell")
+                       benchmark_usd=None, uncosted=False, quota_unknown=False, plan=a.get("plan"), closed=row["closed"] or "no open cell")
             acct_rows.append(row)
             continue
-        evaluated = [eval_cell_on_account(c, v, cost_of(c, kind, a.get("plan"), bench, fits, own_cost), a, run7, run5, spread, now) for c, v in cands]
+        evaluated = []
+        for cell, cell_row in cands:
+            cost = table_cost(cell_row, a.get("plan"))
+            uncosted = cost["usd"] is None and cost["benchmark_usd"] is not None
+            p_info = (cell_row["P"], cell_row["pass_weight"], cell_row["fail_weight"], cell_row["prior"])
+            result = eval_cell_on_account(cell, p_info, cost, a, run7, run5, spread, now, uncosted=uncosted)
+            result["benchmark_usd"], result["plan"] = cell_row["benchmark_usd"], a.get("plan")
+            result["uncosted"] = uncosted
+            evaluated.append(result)
         # Best cell on this account: open first, then highest room (cheapest c7)
-        evaluated.sort(key=lambda r: (r["closed"] != "", -(r["room"] if r["room"] is not None else -1e9)))
+        evaluated.sort(key=lambda r: (r["closed"] != "", -(r["room"] if r["room"] is not None else -1e9),
+                                      r["benchmark_usd"] if r["uncosted"] and r["benchmark_usd"] is not None else float("inf")))
         best_a = evaluated[0]
         acct_rows.append(best_a)
         if not best_a["closed"]:
@@ -452,8 +648,16 @@ def pick(kind, cfg, own, bench, fits, accounts, running_by_acct, now, providers=
             fb_a = fallback_for(a, fb, cfg, offer)
             if fb_a is None or not _acct_matches_cell(a, fb_a):
                 continue
+            fb_row = table["by_cell"].get(fb_a)
+            if fb_row is None:
+                continue
             run7, run5 = running_by_acct.get(a["acct"], (0.0, 0.0))
-            r = eval_cell_on_account(fb_a, cell_p(kind, fb_a, own, bench, fb), cost_of(fb_a, kind, a.get("plan"), bench, fits, own_cost), a, run7, run5, spread, now, uncosted=True)
+            cost = table_cost(fb_row, a.get("plan"))
+            p_info = (fb_row["P"], fb_row["pass_weight"], fb_row["fail_weight"], fb_row["prior"])
+            r = eval_cell_on_account(fb_a, p_info, cost, a, run7, run5, spread, now,
+                                     uncosted=cost["pct7d"] is None or cost["pct5h"] is None)
+            r["benchmark_usd"], r["plan"] = fb_row["benchmark_usd"], a.get("plan")
+            r["uncosted"] = cost["usd"] is None
             if not r["closed"]:
                 r["replaces"] = None if fb_a == fb else cell_str(fb)
                 fb_rows.append(r)
@@ -463,5 +667,8 @@ def pick(kind, cfg, own, bench, fits, accounts, running_by_acct, now, providers=
             fallback_used = True
 
     acct_rows.sort(key=lambda r: (r["closed"] != "", not r["first"], -(r["room"] if r["room"] is not None else -1e9)))
+    quota_unknown = not accts
+    if quota_unknown:
+        acct_rows, chosen, fallback_used = _unknown_quota_rows(table, cfg, offer, providers)
     return {"kind": kind, "bar": bar, "pick": chosen, "fallback_used": fallback_used, "fallback": fb,
-            "accounts": acct_rows, "not_trusted": not_trusted(offer, cfg["route.trust"]), "open_cells": cells}
+            "accounts": acct_rows, "quota_unknown": quota_unknown, "try": try_for(table, chosen)}

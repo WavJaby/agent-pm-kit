@@ -1,11 +1,11 @@
 # /// script
 # requires-python = ">=3.11"
 # ///
-"""Worker routing: pick model, effort and account for a task kind; record outcomes; audit; offer.
+"""Pick a worker model and account, show the model table, record outcomes and audit.
 
-rank KIND [--providers ...] [--json]: pure D3 + A1 pick (route_pick.py) on the tail of usage-log.jsonl, routing log, fits.json and benchmarks; appends one pick row.
-  Prints the PICK line, one row per account (best cell, room, 5 h sum, or why closed) and a NOT TRUSTED line for offered models not on route.trust.
-offer [--refresh]: prints the discovered offered model list; --refresh runs `agy models` first.
+rank KIND [--providers ...] [--json]: use route_pick's per-kind table and append one pick row; prints PICK, account rows and at most one TRY line.
+board [KIND] [--json]: print every offered model/effort row with P, fused cost, per-plan quota share and state; read-only.
+offer [--refresh]: print the discovered offered model list; --refresh runs `agy models` first.
 record TASK --outcome done|fail|abandoned [--cause model|brief|outside] [--project DIR|'?']: route_log outcome.
 audit [--all]: route_log audit.
 
@@ -121,14 +121,14 @@ def build_accounts(tail, now, state=None):
     return accts
 
 
-def build_running(rows, accounts, tail, bench, fits, own_cost, now):
-    """Open dispatches (< RUN_MAX_H old) -> {acct: (run7, run5)}."""
+def build_running(rows, accounts, tail, cfg, own, bench, fits, done, offer, now):
+    """Open dispatches (< RUN_MAX_H old) -> ({acct: (run7, run5)}, tables used for their costs)."""
     spread = fits.get("spread") or rp.DEFAULT_SPREAD
     by_budget = {a["budget"]: a for a in accounts}
     rep_ids = {r["id"] for r in rows if r["type"] == "report" and r.get("id")}
     closed_pairs = {(a["task"], rl.cand_str(a["candidate"])) for a in rl.attempts(rows) if a["outcome"] in ("done", "fail", "abandoned")}
-    open_by_ac = collections.defaultdict(list)
-    first_by_ac = {}
+    open_dispatches = []
+    extra_cells = collections.defaultdict(set)
     for r in rows:
         if r.get("type") != "dispatch":
             continue
@@ -143,7 +143,19 @@ def build_running(rows, accounts, tail, bench, fits, own_cost, now):
         a = by_budget.get(b)
         if a is None:
             continue
-        c = rp.cost_of(rp.cell_of(r["candidate"]), r.get("kind"), a.get("plan"), bench, fits, own_cost)
+        cell = rp.cell_of(r["candidate"])
+        kind = r.get("kind")
+        open_dispatches.append((r, a, t0, cell))
+        extra_cells[kind].add(cell)
+    tables = {kind: rp.build_table(kind, cfg, own, bench, fits, done, offer, extra_cells=extra_cells[kind]) for kind in extra_cells}
+    open_by_ac = collections.defaultdict(list)
+    first_by_ac = {}
+    for r, a, t0, cell in open_dispatches:
+        table = tables.get(r.get("kind"))
+        cell_row = table["by_cell"].get(cell) if table else None
+        if cell_row is None:
+            continue
+        c = rp.table_cost(cell_row, a.get("plan"))
         if c["pct7d"] is not None and c["pct5h"] is not None:
             open_by_ac[a["acct"]].append((c["pct7d"], c["pct5h"]))
             first_by_ac[a["acct"]] = min(first_by_ac.get(a["acct"], now), t0)
@@ -163,15 +175,15 @@ def build_running(rows, accounts, tail, bench, fits, own_cost, now):
                 same_win = rx is not None and ry is not None and abs(rx - ry) < 600
                 rise[i] = (y[1] - x[1]) if same_win else y[1]
         out[ac] = rp.running_cost(disps, rise[0], rise[1], spread)
-    return out
+    return out, tables
 
 
 def _acct_label(r):
     return r.get("name") or r.get("budget") or r.get("acct")
 
 
-def _inputs(state=None, now=None):
-    """Everything a pick or an account state reads, once: routing rows, own / bench / fits views, usage tail, accounts, open dispatches, offered list."""
+def _inputs(state=None, now=None, table_kinds=()):
+    """Shared route inputs plus tables needed by this caller; active dispatch kinds are added for running-cost estimates."""
     now = time.time() if now is None else now
     rows, bad = rl.read_rows(state)
     own = rp.own_counts(rp.log_obs(rows))
@@ -180,18 +192,22 @@ def _inputs(state=None, now=None):
     fdoc, fwritten = read_fits(state)
     fits = rp.fits_view(fdoc)
     done = [(x["task"], x["kind"], rp.cell_of(x["candidate"])) for x in rl.attempts(rows) if x["outcome"] == "done"]
-    own_cost = rp.own_usd(done, fits)
     tail = read_usage_tail(now, state)
     accounts = build_accounts(tail, now, state)
-    running = build_running(rows, accounts, tail, bench, fits, own_cost, now)
     offer, missing = offer_lib.discover(state)
-    return {"now": now, "cfg": _config.effective("delegation-orchestrator"), "bad": bad, "own": own, "bench": bench, "bench_local": bench_local is not None,
-            "fits": fits, "fwritten": fwritten, "done": done, "accounts": accounts, "running": running, "offer": offer, "missing": missing, "doc": doc}
+    cfg = _config.effective("delegation-orchestrator")
+    running, tables = build_running(rows, accounts, tail, cfg, own, bench, fits, done, offer, now)
+    for kind in table_kinds:
+        tables.setdefault(kind, rp.build_table(kind, cfg, own, bench, fits, done, offer))
+    return {"now": now, "cfg": cfg, "bad": bad, "own": own, "bench": bench, "bench_local": bench_local is not None,
+            "fits": fits, "fwritten": fwritten, "done": done, "accounts": accounts, "running": running, "tables": tables,
+            "quota_known": bool(accounts), "offer": offer, "missing": missing, "doc": doc}
 
 
 def run_rank(a, now=None):
-    i = _inputs(a.state, now)
-    res = rp.pick(a.kind, i["cfg"], i["own"], i["bench"], i["fits"], i["accounts"], i["running"], i["now"], providers=a.providers, offer=i["offer"], done=i["done"])
+    i = _inputs(a.state, now, table_kinds=(a.kind,))
+    table = i["tables"][a.kind]
+    res = rp.pick(a.kind, i["cfg"], table, i["fits"], i["accounts"], i["running"], i["now"], providers=a.providers, offer=i["offer"])
     fits_age_h = None if i["fwritten"] is None else (i["now"] - i["fwritten"]) / 3600.0
     return {"res": res, "now": i["now"], "bad": i["bad"], "fits_age_h": fits_age_h, "fits_stale": fits_age_h is not None and i["now"] - i["fwritten"] > quota_sample.fit_refresh_s(),
             "bench_local": i["bench_local"], "offer_missing": i["missing"], "bench_stale": bench_lib.stale(i["doc"], datetime.date.today())}
@@ -215,9 +231,10 @@ def report(run):
     return {
         "kind": res["kind"], "bar": res["bar"], "fallback_used": res["fallback_used"],
         "fallback": rp.cell_str(res["fallback"]), "pick": _json_row(res["pick"]),
-        "accounts": [_json_row(r) for r in res["accounts"]], "not_trusted": res["not_trusted"],
+        "accounts": [_json_row(r) for r in res["accounts"]], "try": res.get("try"), "quota_unknown": res.get("quota_unknown", False),
         "fits_age_h": run["fits_age_h"], "fits_stale": run["fits_stale"], "bench_local": run["bench_local"],
         "offer_missing": run["offer_missing"], "bench_stale": run["bench_stale"], "bad_rows": run["bad"],
+        "quota_known": not res.get("quota_unknown", not run.get("quota_known", True)),
     }
 
 
@@ -231,6 +248,8 @@ def _cmd(script, args):
 def notes(rep):
     """Inputs missing or stale, each with its repair command (V1.2): the picks above are then uncosted or on the fallback."""
     out = []
+    if not rep.get("quota_known", True):
+        out.append("no quota readings (quota unknown); repair: /agent-pm-kit:setup step 7")
     if rep["fits_age_h"] is None:
         out.append(f"fits.json missing (no cost fit): repair: {_cmd('quota_fit.py', '--write-fits')}")
     elif rep["fits_stale"]:
@@ -251,6 +270,10 @@ def print_report(rep):
     p = rep["pick"]
     if p is None:
         print(f"PICK none ({rep['kind']}): no open account")
+    elif p.get("quota_unknown"):
+        own_count = f"{p['pass_weight']:.1f}/{p['pass_weight'] + p['fail_weight']:.1f}"
+        uncosted = "; uncosted" if p.get("uncosted") else ""
+        print(f"PICK {p['cell']} @quota unknown: passes {p['P']:.2f} (own {own_count}, bar {rep['bar']:.2f}); quota unknown{uncosted}")
     else:
         fb = " [fallback]" if rep["fallback_used"] else ""
         if p.get("replaces"):
@@ -264,12 +287,15 @@ def print_report(rep):
     for r in rep["accounts"]:
         lbl = _acct_label(r)
         cell = r["cell"] or "-"
+        if r.get("quota_unknown"):
+            print(f"  {r['harness']:<18} {cell:<34} quota unknown")
+            continue
         room = "-" if r["room"] is None else f"{r['room']:.2f}"
         fit5 = "-" if r["fit5"] is None else f"{r['fit5']:.0f}"
         tag = f"closed: {r['closed']}" if r["closed"] else ("first" if r["first"] else "open")
         print(f"  {lbl:<18} {cell:<34} room {room:>6}  5h {fit5:>4}  {tag}")
-    if rep["not_trusted"]:
-        print(f"NOT TRUSTED: {', '.join(rep['not_trusted'])}")
+    if rep.get("try"):
+        print(rep["try"]["line"])
     if rep["bad_rows"]:
         print(f"{rep['bad_rows']} log line(s) not a v1 routing row, skipped", file=sys.stderr)
 
@@ -292,6 +318,45 @@ def cmd_rank(a):
         print(json.dumps(rep, indent=1))
     else:
         print_report(rep)
+
+
+def board_report(i, kinds):
+    """JSON-ready per-kind board rows, including untrusted offers and fused costs."""
+    out = {}
+    for kind in kinds:
+        table = i["tables"][kind]
+        out[kind] = {
+            "bar": table["bar"], "fallback": rp.cell_str(table["fallback"]),
+            "rows": [{"cell": rp.cell_str(row["cell"]), "model": row["model"], "effort": row["effort"], "harness": row["harness"],
+                      "P": row["P"], "pass_weight": row["pass_weight"], "fail_weight": row["fail_weight"],
+                      "benchmark_usd": row["benchmark_usd"], "usd": row["usd"], "cost": row["usd_src"] or "cost unknown",
+                      "costs": row["costs"], "own_cost_n": row["own_cost_n"], "prior": row["prior"],
+                      "source_scores": row["source_scores"], "trusted": row["trusted"], "effort_measured": row["effort_measured"], "state": row["state"]}
+                     for row in table["rows"]],
+        }
+    return out
+
+
+def cmd_board(a):
+    i = _inputs(a.state, table_kinds=(a.kind,) if a.kind else rl.KINDS)
+    kinds = [a.kind] if a.kind else rl.KINDS
+    rep = board_report(i, kinds)
+    if a.json:
+        print(json.dumps(rep, indent=1))
+        return
+    for kind in kinds:
+        table = i["tables"][kind]
+        print(f"{kind} (bar {table['bar']:.2f}; fallback {rp.cell_str(table['fallback'])})")
+        print(f"  {'MODEL':<28} {'EFFORT':<8} {'HARNESS':<13} {'P':>5} {'OWN P/F':>11} {'BENCH $':>10} {'FUSED $':>11} {'OWN N':>5}  %7D by plan / scores / prior / state")
+        for row in table["rows"]:
+            usd = "cost unknown" if row["usd"] is None else f"${row['usd']:.4f}"
+            bench = "-" if row["benchmark_usd"] is None else f"${row['benchmark_usd']:.4f}"
+            own = f"{row['pass_weight']:.1f}/{row['fail_weight']:.1f}"
+            plan_costs = ", ".join(f"{plan} {cost['pct7d']:.2f}" for plan, cost in row["costs"].items() if cost["pct7d"] is not None) or "no plan fit"
+            scores = ", ".join(f"{source} {score:.4g}" for source, score in row["source_scores"].items()) or "no benchmark score"
+            source = row["prior"]
+            effort = "" if row["effort_measured"] else "; effort not measured"
+            print(f"  {row['model']:<28} {row['effort']:<8} {row['harness']:<13} {row['P']:>5.2f} {own:>11} {bench:>10} {usd:>11} {row['own_cost_n']:>5}  {plan_costs}; {scores}; {source}; {row['state']}{effort}")
 
 
 def cmd_offer(a):
@@ -341,6 +406,10 @@ def main(argv=None):
     p.add_argument("--providers", nargs="+", choices=rl.HARNESSES, help="harnesses this session offers (default all)")
     p.add_argument("--json", action="store_true")
     p.set_defaults(run=cmd_rank)
+    b = sub.add_parser("board", help="print the offered model table; read-only")
+    b.add_argument("kind", nargs="?", choices=rl.KINDS, help="kind (default all)")
+    b.add_argument("--json", action="store_true")
+    b.set_defaults(run=cmd_board)
     o = sub.add_parser("offer", help="print the offered model list; --refresh re-reads `agy models`")
     o.add_argument("--refresh", action="store_true", help="run `agy models` (network, a few seconds) and cache its ids")
     o.set_defaults(run=cmd_offer)

@@ -98,6 +98,23 @@ def _fits():
     }
 
 
+def _table(kind, cfg=None, own=None, bench=None, fits=None, done=(), offer=None):
+    return rp.build_table(kind, cfg or _cfg(), own or {}, _bench() if bench is None else bench,
+                          _fits() if fits is None else fits, done, offer)
+
+
+def _pick(kind, cfg, own, bench, fits, accounts, running, now, done=(), offer=None, providers=None):
+    table = _table(kind, cfg, own, bench, fits, done, offer)
+    return rp.pick(kind, cfg, table, fits, accounts, running, now, providers=providers, offer=offer)
+
+
+def _route_inputs(kind, cfg, bench, fits, offer=None, bench_local=True):
+    table = _table(kind, cfg, {}, bench, fits, offer=offer)
+    return {"now": NOW, "cfg": cfg, "bad": 0, "own": {}, "bench": bench, "bench_local": bench_local,
+            "fits": fits, "fwritten": None, "done": [], "accounts": [], "running": {}, "tables": {kind: table},
+            "quota_known": False, "offer": offer or {}, "missing": [], "doc": {"sources": []}}
+
+
 def _acct(acct="a1", harness="claude-code", plan="max5x", used7=20.0, left_h=84.0, used5=10.0, policy="pace", stale=False, scoped7=None):
     return {
         "acct": acct, "budget": acct, "harness": harness, "plan": plan, "policy": policy,
@@ -108,83 +125,167 @@ def _acct(acct="a1", harness="claude-code", plan="max5x", used7=20.0, left_h=84.
     }
 
 
-class TestCostOf(unittest.TestCase):
-    def test_neon_low_cheaper_than_high_and_scaled_by_ratio(self):
-        # neon low: bench 0.5 * ratio 2.0 = 1.0 $ -> pct5h = 3.0, pct7d = 0.8
-        # neon high: bench 1.5 * ratio 2.0 = 3.0 $ -> pct5h = 9.0, pct7d = 2.4
+class TestUnifiedTable(unittest.TestCase):
+    def test_fused_cost_benchmark_only_own_only_and_both(self):
         b, f = _bench(), _fits()
-        lo = rp.cost_of(("gemini-4-neon", "low", "antigravity"), "bounded", "Gemini Models", b, f, {})
-        hi = rp.cost_of(("gemini-4-neon", "high", "antigravity"), "bounded", "Gemini Models", b, f, {})
-        self.assertAlmostEqual(lo["usd"], 1.0)
-        self.assertAlmostEqual(lo["pct7d"], 0.8)
-        self.assertAlmostEqual(hi["usd"], 3.0)
-        self.assertLess(lo["pct7d"], hi["pct7d"])
-        self.assertEqual(lo["usd_src"], "bench")
+        neon = ("gemini-4-neon", "low", "antigravity")
+        benchmark_row = _table("bounded", bench=b, fits=f)["by_cell"][neon]
+        # Benchmark only: $0.50 x ratio 2 = $1.00; pct7d = $1.00 x 0.8 = 0.80.
+        self.assertAlmostEqual(benchmark_row["usd"], 1.0)
+        self.assertAlmostEqual(benchmark_row["costs"]["Gemini Models"]["pct7d"], 0.8)
 
-    def test_own_median_not_scaled_and_no_ratio_unfitted(self):
-        b, f = _bench(), _fits()
-        # 3 own tasks: median([0.4, 0.5, 0.6]) = 0.5 $ (not scaled by ratio 2.0) -> pct7d = 0.5 * 0.2 = 0.1
-        own = {("haiku", "high", "bounded"): 0.5}
-        c = rp.cost_of(("haiku", "high", "claude-code"), "bounded", "max5x", b, f, own)
-        self.assertEqual(c["usd_src"], "own")
-        self.assertAlmostEqual(c["usd"], 0.5)
-        self.assertAlmostEqual(c["pct7d"], 0.1)
-        # No ratio -> untried cell is unfitted (never raw bench $)
-        f_no_ratio = {**f, "ratio": None}
-        u = rp.cost_of(("sonnet", "low", "claude-code"), "bounded", "max5x", b, f_no_ratio, {})
-        self.assertIsNone(u["usd"])
-        self.assertIsNone(u["pct7d"])
+        own_cell = ("sonnet", "low", "claude-code")
+        b["task_cost"].pop(("sonnet", "low"))
+        own_fits = {**f, "tasks": {"o1": [{"kind": "bounded", "usd": {"sonnet": 0.4}}],
+                                    "o2": [{"kind": "bounded", "usd": {"sonnet": 0.6}}]}}
+        own_done = [("o1", "bounded", own_cell), ("o2", "bounded", own_cell)]
+        own_row = _table("bounded", bench=b, fits=own_fits, done=own_done)["by_cell"][own_cell]
+        # Own only: exp((ln 0.4 + ln 0.6) / 2) = sqrt(0.24) = 0.4898979.
+        self.assertAlmostEqual(own_row["usd"], math.sqrt(0.24), places=7)
+        self.assertEqual(own_row["usd_src"], "own 2")
 
-
-class TestOpenCellsAndP(unittest.TestCase):
-    def test_hand_computed_p(self):
-        # z == zf -> p0 = 0.9; with pass=7, fail=0 -> P = (3*0.9 + 7) / (3 + 7) = 9.7 / 10 = 0.97
-        # with pass=0, fail=1 -> P = (3*0.9 + 0) / (3 + 1) = 2.7 / 4 = 0.675
         b = _bench()
-        fb = ("opus", "medium", "claude-code")
-        p1, d1, f1, _ = rp.cell_p("bounded", ("haiku", "high", "claude-code"), {(("haiku", "high", "claude-code"), "bounded"): (7, 0)}, b, fb)
-        self.assertAlmostEqual(p1, 0.97, places=6)
-        self.assertEqual((d1, f1), (7, 0))
-        p2, _, _, _ = rp.cell_p("bounded", ("haiku", "high", "claude-code"), {(("haiku", "high", "claude-code"), "bounded"): (0, 1)}, b, fb)
-        self.assertAlmostEqual(p2, 0.675, places=6)
+        both_fits = {**f, "tasks": {"b1": [{"kind": "bounded", "usd": {"gemini-4-neon": 0.25}}],
+                                     "b2": [{"kind": "bounded", "usd": {"gemini-4-neon": 1.0}}]}}
+        both_done = [("b1", "bounded", neon), ("b2", "bounded", neon)]
+        both = _table("bounded", bench=b, fits=both_fits, done=both_done)["by_cell"][neon]
+        # Both: exp((3 ln 1 + ln 0.25 + ln 1) / 5) = 0.7578583.
+        self.assertAlmostEqual(both["usd"], math.exp(math.log(0.25) / 5), places=7)
+        self.assertEqual(both["usd_src"], "both 2")
 
-    def test_no_rung_kind_opens_only_to_own_results(self):
-        # A1 point 1: design is on no rung -> sonnet (no own design results) is NOT open; opus (with own result) IS open.
-        cfg = _cfg()
-        b = _bench()
-        cells, _ = rp.open_cells("design", cfg, {}, b)
-        self.assertEqual(cells, {})
-        own = {(("opus", "medium", "claude-code"), "design"): (1, 0)}
-        cells2, _ = rp.open_cells("design", cfg, own, b)
-        self.assertIn(("opus", "medium", "claude-code"), cells2)
-        self.assertNotIn(("sonnet", "low", "claude-code"), cells2)
+    def test_untrusted_offered_row_is_visible_never_picked_and_cost_unknown(self):
+        offer = {"terra": ["gpt-6.1-terra"], "luna": ["gpt-6-luna"], "neon": ["gemini-4-neon"]}
+        table = _table("bounded", offer=offer)
+        terra = next(r for r in table["rows"] if r["model"] == "gpt-6.1-terra")
+        self.assertEqual(terra["state"], "not trusted")
+        self.assertIsNone(terra["usd"])
+        self.assertTrue(terra["visible"])
+        result = rp.pick("bounded", _cfg(), table, _fits(), [_acct("c1", "codex", "codex")], {}, NOW, offer=offer)
+        self.assertNotEqual(result["pick"]["cell"][0], "gpt-6.1-terra")
 
-    def test_open_efforts_includes_lowest_untried_reaching_bar_even_with_higher_tried(self):
-        # A1 point 3: luna has 3/3 own results at max in bounded.
-        # low has P = 0.768 < 0.85; high has P = 0.90 >= 0.85 -> open efforts = {high, max}, NOT low.
-        cfg = _cfg()
-        b = _bench()
+    def test_costless_trusted_row_is_not_a_normal_pick(self):
+        cfg = _cfg(**{"route.trust": {**_cfg()["route.trust"], "gpt-6.1-terra": "low"}})
+        offer = {"terra": ["gpt-6.1-terra"], "luna": ["gpt-6-luna"]}
+        table = _table("bounded", cfg, offer=offer)
+        terra = table["by_cell"][("gpt-6.1-terra", "low", "codex")]
+        self.assertTrue(terra["trusted"])
+        self.assertIsNone(terra["usd"])
+        result = rp.pick("bounded", cfg, table, _fits(), [_acct("c1", "codex", "codex")], {}, NOW, offer=offer)
+        self.assertNotEqual(result["pick"]["cell"][0], "gpt-6.1-terra")
+
+    def test_hand_computed_probability_is_in_table(self):
+        cell = ("haiku", "high", "claude-code")
+        own_pass = {(cell, "bounded"): (7, 0)}
+        own_fail = {(cell, "bounded"): (0, 1)}
+        # z = z_f -> p0 = .9; pass: (3*.9 + 7)/(3+7) = .97; fail: (3*.9)/(3+1) = .675.
+        p1 = _table("bounded", own=own_pass)["by_cell"][cell]
+        p2 = _table("bounded", own=own_fail)["by_cell"][cell]
+        self.assertAlmostEqual(p1["P"], 0.97)
+        self.assertEqual((p1["pass_weight"], p1["fail_weight"]), (7, 0))
+        self.assertAlmostEqual(p2["P"], 0.675)
+
+    def test_no_rung_opens_only_cells_with_own_results(self):
+        opus = ("opus", "medium", "claude-code")
+        empty = _table("design")
+        self.assertFalse(any(r["state"] == "open" for r in empty["rows"]))
+        own = {(opus, "design"): (1, 0)}
+        opened = _table("design", own=own)
+        self.assertEqual(opened["by_cell"][opus]["state"], "open")
+        self.assertNotEqual(opened["by_cell"][("sonnet", "low", "claude-code")]["state"], "open")
+
+    def test_tried_effort_and_lowest_untried_passing_effort_share_table(self):
         own = {(("gpt-6-luna", "max", "codex"), "bounded"): (3, 0)}
-        cells, _ = rp.open_cells("bounded", cfg, own, b)
-        luna_effs = {c[1] for c in cells if c[0] == "gpt-6-luna"}
-        self.assertEqual(luna_effs, {"high", "max"})
+        table = _table("bounded", own=own)
+        opened = {r["cell"][1] for r in table["rows"] if r["cell"][0] == "gpt-6-luna" and r["state"] == "open"}
+        # Low P = sig(ln 9 - 1) = .768 < .85; high P = .90; max is tried and passes.
+        self.assertEqual(opened, {"high", "max"})
 
-    def test_rung_climb_requires_climb_n_and_bar(self):
-        cfg = _cfg()
-        b = _bench()
-        # 4/4 on rung 0 (mechanical) < climb_n (5) -> neon does NOT open on bounded
-        own4 = {(("gemini-4-neon", "low", "antigravity"), "mechanical"): (4, 0)}
-        cells4, _ = rp.open_cells("bounded", cfg, own4, b)
-        self.assertFalse(any(c[0] == "gemini-4-neon" for c in cells4))
-        # 5/5 on rung 0 -> neon opens on bounded at low (lowest untried >= 0.85)
-        own5 = {(("gemini-4-neon", "low", "antigravity"), "mechanical"): (5, 0)}
-        cells5, _ = rp.open_cells("bounded", cfg, own5, b)
-        self.assertIn(("gemini-4-neon", "low", "antigravity"), cells5)
+    def test_climb_requires_count_and_pass_bar(self):
+        cell = ("gemini-4-neon", "low", "antigravity")
+        four = {(cell, "mechanical"): (4, 0)}
+        five = {(cell, "mechanical"): (5, 0)}
+        self.assertNotEqual(_table("bounded", own=four)["by_cell"][cell]["state"], "open")
+        self.assertEqual(_table("bounded", own=five)["by_cell"][cell]["state"], "open")
 
-    def test_not_trusted_lists_unlisted_offered_models(self):
-        cfg = _cfg()
-        offer = {"neon": ["gemini-4-neon"], "flash": ["gemini-3.8-flash"], "luna": ["gpt-6-luna"]}
-        self.assertEqual(rp.not_trusted(offer, cfg["route.trust"]), ["gemini-3.8-flash"])
+
+class TestTry(unittest.TestCase):
+    C = ("gpt-6-luna", "high", "codex")
+    X = ("gpt-6.1-terra", "low", "codex")
+
+    def fixture(self, **changes):
+        chosen = {"cell": self.C, "source_scores": {"terminal-eval": 50.0}, "costs": {"codex": {"pct7d": 0.5}},
+                  "benchmark_usd": 0.5, "usd": 1.0, "own_results": 1}
+        row = {"cell": self.X, "off": False, "try_path": True, "own_results": 0, "model_own_results": 0, "effort": "low", "effort_measured": True,
+               "source_scores": {"terminal-eval": 50.0}, "costs": {"codex": {"pct7d": 0.4}}, "benchmark_usd": 0.2,
+               "usd": 0.4, "P": 0.9, "state": "not trusted"}
+        row.update(changes)
+        return {"bar": 0.82, "by_cell": {self.C: chosen}, "rows": [row]}, {"cell": self.C, "plan": "codex"}
+
+    def test_costed_candidate_qualifies_at_equal_score_and_80_percent(self):
+        table, picked = self.fixture()
+        # $0.40 / $0.50 = 80%; source scores tie at 50, so both inclusive bounds pass.
+        got = rp.try_for(table, picked)
+        self.assertEqual(got["cell"], self.X)
+        self.assertAlmostEqual(got["saving"], 0.1)
+        self.assertIn("50 vs 50, 0.40 vs 0.50 %7d", got["line"])
+
+    def test_uncosted_candidate_requires_strictly_higher_score(self):
+        table, picked = self.fixture(usd=None, benchmark_usd=None, source_scores={"terminal-eval": 51.0})
+        got = rp.try_for(table, picked)
+        self.assertEqual(got["cell"], self.X)
+        self.assertIn("cost unknown", got["line"])
+        equal, _ = self.fixture(usd=None, benchmark_usd=None, source_scores={"terminal-eval": 50.0})
+        self.assertIsNone(rp.try_for(equal, picked))
+
+    def test_try_uses_any_shared_source_not_only_the_source_used_for_p(self):
+        cfg = _cfg(**{"route.trust": {"gpt-6-luna": "max", "gpt-6.1-terra": "low"},
+                      "route.ladder": "bounded / mechanical design unknown research review test plan"})
+        c, x = self.C, self.X
+        bench = {"kind_proxy": {"bounded": {"quality": "fair", "sources": [{"id": "primary", "weight": 1.0}],
+                                               "fallback": [{"id": "shared", "weight": 1.0}]}},
+                 "tabs": {"primary": {c: 0.0}, "shared": {c: 0.0, x: 0.1}},
+                 "scores": {"primary": {c: 50.0}, "shared": {c: 40.0, x: 41.0}},
+                 "task_cost": {("gpt-6-luna", "high"): (0.5, "task")}}
+        # C has primary score 50 and shared score 40; X has shared score 41. Only shared compares them.
+        table = _table("bounded", cfg, bench=bench, fits={"plans": {}, "tasks": {}, "ratio": 1.0, "spread": None},
+                       offer={"luna": ["gpt-6-luna"], "terra": ["gpt-6.1-terra"]})
+        got = rp.try_for(table, {"cell": c, "plan": None})
+        self.assertEqual(got["cell"], x)
+        self.assertIn("shared 41 vs 40, cost unknown", got["line"])
+
+    def test_each_offer_gate_rejects_independently(self):
+        for changes in ({"off": True}, {"try_path": False}, {"model_own_results": 5}, {"effort_measured": False, "effort": "high"},
+                        {"source_scores": {"other-board": 60.0}}, {"costs": {"codex": {"pct7d": 0.41}}},
+                        {"source_scores": {"terminal-eval": 49.0}}, {"own_results": 2, "model_own_results": 2, "P": 0.5},
+                        {"usd": None, "effort": "high", "source_scores": {"terminal-eval": 60.0}}):
+            with self.subTest(changes=changes):
+                table, picked = self.fixture(**changes)
+                self.assertIsNone(rp.try_for(table, picked))
+
+    def test_lowest_effort_without_a_measurement_can_be_tried(self):
+        table, picked = self.fixture(effort_measured=False)
+        self.assertEqual(rp.try_for(table, picked)["cell"], self.X)
+
+    def test_none_when_pick_or_eligible_trial_is_missing(self):
+        table, picked = self.fixture()
+        self.assertIsNone(rp.try_for(table, None))
+        table["rows"][0]["off"] = True
+        self.assertIsNone(rp.try_for(table, picked))
+        self.assertIsNone(rp.try_for(table, {"cell": None}))
+
+    def test_largest_saving_then_score_wins(self):
+        table, picked = self.fixture()
+        next_cell = ("gemini-4-neon", "low", "antigravity")
+        other = {**table["rows"][0], "cell": next_cell, "benchmark_usd": 0.1, "usd": 0.2,
+                 "costs": {"codex": {"pct7d": 0.2}}, "source_scores": {"terminal-eval": 51.0}}
+        table["rows"].append(other)
+        # Savings: .50-.40=.10 vs .50-.20=.30; larger saving wins before score.
+        self.assertEqual(rp.try_for(table, picked)["cell"], next_cell)
+        tied = {**other, "cell": ("gemini-4-neon", "high", "antigravity"), "costs": {"codex": {"pct7d": 0.2}},
+                "source_scores": {"terminal-eval": 52.0}}
+        table["rows"][1] = {**other, "costs": {"codex": {"pct7d": 0.2}}, "source_scores": {"terminal-eval": 51.0}}
+        table["rows"].append(tied)
+        self.assertEqual(rp.try_for(table, picked)["cell"], tied["cell"])
 
 
 class TestRoomAndClosingReasons(unittest.TestCase):
@@ -195,12 +296,12 @@ class TestRoomAndClosingReasons(unittest.TestCase):
         b, f = _bench(), _fits()
         a1 = _acct("a1", used7=20.0, left_h=84.0)
         a2 = _acct("a2", used7=60.0, left_h=84.0)
-        res = rp.pick("mechanical", cfg, {}, b, f, [a2, a1], {}, NOW)
+        res = _pick("mechanical", cfg, {}, b, f, [a2, a1], {}, NOW)
         self.assertEqual(res["pick"]["acct"], "a1")
         self.assertAlmostEqual(res["pick"]["room"], 79.92 / 50.0, places=4)
         # burn on a2 puts a2 first despite lower room
         a2_burn = _acct("a2", used7=60.0, left_h=84.0, policy="burn")
-        res2 = rp.pick("mechanical", cfg, {}, b, f, [a1, a2_burn], {}, NOW)
+        res2 = _pick("mechanical", cfg, {}, b, f, [a1, a2_burn], {}, NOW)
         self.assertEqual(res2["pick"]["acct"], "a2")
 
     def test_every_closing_reason_fires(self):
@@ -246,15 +347,22 @@ class TestRoomAndClosingReasons(unittest.TestCase):
         self.assertAlmostEqual(r["room"], 0.30, places=4)
 
     def test_fallback_used_when_no_open_good_cell(self):
-        # design has no own results -> open_cells is empty -> fallback opus medium on a1
+        # Design has no own results and no ladder rung -> table cells stay closed; fallback is opus medium on a1.
         cfg = _cfg()
         b, f = _bench(), _fits()
-        res = rp.pick("design", cfg, {}, b, f, [_acct("a1")], {}, NOW)
+        res = _pick("design", cfg, {}, b, f, [_acct("a1")], {}, NOW)
         self.assertTrue(res["fallback_used"])
         self.assertEqual(res["pick"]["cell"], ("opus", "medium", "claude-code"))
 
 
 class TestRouteCli(unittest.TestCase):
+    def rank_with_inputs(self, state, inputs, *flags):
+        out = io.StringIO()
+        with mock.patch.object(rt, "_inputs", return_value=inputs), mock.patch.object(rl, "caller_project", return_value="C:/repo"), \
+             contextlib.redirect_stdout(out):
+            rt.main(["--state", state, "rank", "bounded", *flags])
+        return out.getvalue()
+
     def test_rank_ignores_unknown_old_route_keys(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             home = os.path.realpath(tmp)
@@ -275,6 +383,7 @@ class TestRouteCli(unittest.TestCase):
             with open(os.path.join(state, "routing", "fits.json"), "w", encoding="utf-8") as fh:
                 json.dump({"written": now, "plans": {"max5x": {"opus": {"w5": 2.0, "w7": 0.2}}}, "tasks": [], "ratio": 2.0, "spread": 1.5}, fh)
             env = {**os.environ, "HOME": home, "USERPROFILE": home}
+            env.pop("CODEX_HOME", None)
             r = subprocess.run([sys.executable, "-I", ROUTE, "--state", state, "rank", "design", "--json"], env=env, capture_output=True, text=True, timeout=60, cwd=project)
             self.assertEqual(r.returncode, 0, r.stderr)
             doc = json.loads(r.stdout)
@@ -292,19 +401,87 @@ class TestRouteCli(unittest.TestCase):
 
     def test_rank_appends_an_empty_pick_when_no_account_is_open(self):
         run = {"res": {"kind": "bounded", "bar": 0.85, "fallback_used": False, "fallback": ("opus", "medium", "claude-code"),
-                       "pick": None, "accounts": [], "not_trusted": []},
+                       "pick": None, "accounts": []},
                "now": 1000.0, "bad": 0, "fits_age_h": 1.0, "fits_stale": False, "bench_local": True, "offer_missing": [], "bench_stale": []}
         with tempfile.TemporaryDirectory() as state:
             with mock.patch.object(rt, "run_rank", return_value=run), mock.patch.object(rl, "caller_project", return_value="C:/repo"):
                 rt.main(["--state", state, "rank", "bounded"])
             self.assertEqual(rl.read_rows(state), ([{"v": 1, "type": "pick", "t": 1000.0, "kind": "bounded", "project": "C:/repo", "pick": None, "P": None, "room": None}], 0))
 
+    def test_new_user_without_fits_picks_cheapest_good_benchmark_dollar(self):
+        cfg = _cfg(**{"route.trust": {"gemini-4-neon": "low", "gpt-6-luna": "max"},
+                      "route.ladder": "bounded / mechanical design unknown research review test plan"})
+        cfg["route.fallback"] = {**cfg["route.fallback"], "bounded": "gpt-6-luna high@codex"}
+        offer = {"neon": ["gemini-4-neon"], "luna": ["gpt-6-luna"]}
+        inputs = _route_inputs("bounded", cfg, _bench(), rp.fits_view(None), offer)
+        with tempfile.TemporaryDirectory() as state:
+            self.assertEqual(os.listdir(state), [])
+            doc = json.loads(self.rank_with_inputs(state, inputs, "--json"))
+            self.assertEqual(doc["pick"]["cell"], "gemini-4-neon low antigravity")
+            self.assertEqual((doc["pick"]["benchmark_usd"], doc["pick"]["uncosted"]), (0.5, True))
+            self.assertTrue(doc["pick"]["quota_unknown"])
+            printed = io.StringIO()
+            with contextlib.redirect_stdout(printed):
+                rt.print_report(doc)
+            self.assertIn("quota unknown; uncosted", printed.getvalue())
+            rows, bad = rl.read_rows(state)
+            self.assertEqual((bad, len(rows), rows[0]["room"]), (0, 1, None))
+            self.assertEqual(rows[0]["pick"]["budget"], "quota-unknown")
+
+    def test_new_user_gets_one_quota_unknown_row_per_harness_and_provider_filter(self):
+        cfg = _cfg()
+        inputs = _route_inputs("bounded", cfg, _bench(), rp.fits_view(None))
+        with tempfile.TemporaryDirectory() as state:
+            doc = json.loads(self.rank_with_inputs(state, inputs, "--json"))
+            self.assertTrue(doc["quota_unknown"])
+            self.assertEqual({r["harness"] for r in doc["accounts"]}, set(rl.HARNESSES))
+            self.assertTrue(all(r["quota_unknown"] for r in doc["accounts"]))
+            self.assertEqual(len(rl.read_rows(state)[0]), 1)
+        with tempfile.TemporaryDirectory() as state:
+            doc = json.loads(self.rank_with_inputs(state, inputs, "--providers", "codex", "--json"))
+            self.assertEqual({r["harness"] for r in doc["accounts"]}, {"codex"})
+            self.assertEqual(doc["pick"]["harness"], "codex")
+            self.assertEqual(len(rl.read_rows(state)[0]), 1)
+
+    def test_new_user_without_benchmarks_uses_fallback_and_names_repair(self):
+        cfg = _cfg()
+        inputs = _route_inputs("bounded", cfg, rp.NO_BENCH, rp.fits_view(None), bench_local=False)
+        with tempfile.TemporaryDirectory() as state:
+            output = self.rank_with_inputs(state, inputs)
+            self.assertIn("no benchmark download (no prior)", output)
+            self.assertIn("setup step 7", output)
+            self.assertIn("PICK opus medium claude-code @quota unknown", output)
+            rows, bad = rl.read_rows(state)
+            self.assertEqual((bad, len(rows)), (0, 1))
+            self.assertEqual((rows[0]["pick"]["model"], rows[0]["room"]), ("opus", None))
+
+    def test_board_is_read_only_on_empty_state(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            home = os.path.realpath(tmp)
+            state = os.path.join(home, ".agent-pm-kit")
+            env = {**os.environ, "HOME": home, "USERPROFILE": home}
+            env.pop("CODEX_HOME", None)
+            r = subprocess.run([sys.executable, "-I", ROUTE, "--state", state, "board", "bounded", "--json"],
+                               env=env, capture_output=True, text=True, timeout=60)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            board = json.loads(r.stdout)
+            self.assertEqual(list(board), ["bounded"])
+            self.assertTrue(board["bounded"]["rows"])
+            self.assertTrue({"costs", "pass_weight", "fail_weight", "benchmark_usd", "own_cost_n"} <= set(board["bounded"]["rows"][0]))
+            self.assertFalse(os.path.exists(rl.log_path(state)))
+            r = subprocess.run([sys.executable, "-I", ROUTE, "--state", state, "board", "bounded"],
+                               env=env, capture_output=True, text=True, timeout=60)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("OWN P/F", r.stdout)
+            self.assertIn("%7D by plan / scores / prior / state", r.stdout)
+            self.assertFalse(os.path.exists(rl.log_path(state)))
+
     def test_rank_append_failure_keeps_the_pick_line(self):
         cell = ("gpt-6.2-sol", "max", "codex")
         pick = {"cell": cell, "P": 0.9, "pass_weight": 3.0, "fail_weight": 0.0, "room": 1.25, "left_pct": 80.0, "time_left_pct": 70.0,
                 "c5_p80": None, "used5": 0.0, "run5": 0.0, "c7": 0.5, "band7": None, "budget": "codex"}
         run = {"res": {"kind": "bounded", "bar": 0.85, "fallback_used": False, "fallback": ("opus", "medium", "claude-code"),
-                       "pick": pick, "accounts": [], "not_trusted": []},
+                       "pick": pick, "accounts": []},
                "now": 1000.0, "bad": 0, "fits_age_h": 1.0, "fits_stale": False, "bench_local": True, "offer_missing": [], "bench_stale": []}
         out, err = io.StringIO(), io.StringIO()
         with tempfile.TemporaryDirectory() as state:
@@ -327,6 +504,7 @@ class TestRouteCli(unittest.TestCase):
             with open(os.path.join(state, "accounts.json"), "w", encoding="utf-8") as fh:
                 json.dump({"accounts": {"acct1": {"plan": "max5x", "policy": "pace"}}}, fh)
             env = {**os.environ, "HOME": home, "USERPROFILE": home}
+            env.pop("CODEX_HOME", None)
             r = subprocess.run([sys.executable, "-I", ROUTE, "--state", state, "rank", "bounded"], env=env, capture_output=True, text=True, timeout=60)
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertIn("PICK", r.stdout)
@@ -350,7 +528,7 @@ class TestRound2(unittest.TestCase):
         # opus low is untried, same prior, cheaper: it must stay closed (only tried efforts open on a kind on no rung).
         cfg = _cfg()
         own = {(("opus", "medium", "claude-code"), "design"): (3, 0)}
-        res = rp.pick("design", cfg, own, _bench(), _fits(), [_acct("a1")], {}, NOW)
+        res = _pick("design", cfg, own, _bench(), _fits(), [_acct("a1")], {}, NOW)
         self.assertFalse(res["fallback_used"])
         self.assertEqual(res["pick"]["cell"], ("opus", "medium", "claude-code"))
 
@@ -358,21 +536,22 @@ class TestRound2(unittest.TestCase):
         # bounded: haiku high 34/34 -> P = (2.7 + 34) / 37 = 0.9919 passes; haiku xhigh untried above it: closed.
         cfg = _cfg()
         own = {(("haiku", "high", "claude-code"), "bounded"): (34, 0)}
-        cells, _ = rp.open_cells("bounded", cfg, own, _bench_xhigh())
-        self.assertEqual({c for c in cells if c[0] == "haiku"}, {("haiku", "high", "claude-code")})
+        table = _table("bounded", cfg, own, _bench_xhigh())
+        self.assertEqual({r["cell"] for r in table["rows"] if r["cell"][0] == "haiku" and r["state"] == "open"},
+                         {("haiku", "high", "claude-code")})
 
     def test_v1_1_next_effort_up_opens_when_no_tried_effort_passes(self):
         # haiku high 0/5 -> P = 2.7 / 8 = 0.3375 < bar: the next effort up (xhigh, P = 0.9) opens.
         cfg = _cfg()
         own = {(("haiku", "high", "claude-code"), "bounded"): (0, 5)}
-        cells, _ = rp.open_cells("bounded", cfg, own, _bench_xhigh())
-        self.assertIn(("haiku", "xhigh", "claude-code"), cells)
+        table = _table("bounded", cfg, own, _bench_xhigh())
+        self.assertEqual(table["by_cell"][("haiku", "xhigh", "claude-code")]["state"], "open")
 
     def test_v1_2_no_fits_no_benchmark_fallback_runs_uncosted(self):
         # no fits.json, no benchmarks: every open cell is unfitted; the fallback opus medium runs uncosted.
         # a1: used7 20, 84 h left = 50 % of the week -> room = (100 - 20 - 0) / 50 = 1.6 (no cost7 term).
         cfg = _cfg()
-        res = rp.pick("bounded", cfg, {}, rp.NO_BENCH, rp.fits_view(None), [_acct("a1")], {}, NOW)
+        res = _pick("bounded", cfg, {}, rp.NO_BENCH, rp.fits_view(None), [_acct("a1")], {}, NOW)
         self.assertTrue(res["fallback_used"])
         self.assertEqual(res["pick"]["cell"], ("opus", "medium", "claude-code"))
         self.assertAlmostEqual(res["pick"]["room"], 1.6, places=4)
@@ -380,25 +559,25 @@ class TestRound2(unittest.TestCase):
 
     def test_v1_6_climb_n_zero_with_no_results_does_not_divide_by_zero(self):
         cfg = _cfg(**{"route.climb_n": 0})
-        cells, _ = rp.open_cells("bounded", cfg, {}, _bench())
-        self.assertFalse(any(c[0] == "gemini-4-neon" for c in cells))
+        table = _table("bounded", cfg, {}, _bench())
+        self.assertFalse(any(r["cell"][0] == "gemini-4-neon" and r["state"] == "open" for r in table["rows"]))
 
     def test_v1_6_ladder_accepts_design_and_plan_on_a_rung_with_no_special_case(self):
         # A1 point 2: no refusal in route_pick; a person may put design / plan on a rung. The migration drops them (test_migrate).
         self.assertEqual(rp.ladder_of("design plan / mechanical bounded"), [["design", "plan"], ["mechanical", "bounded"]])
         # design on rung 0 with no own results: opus low (z = zf = 1.0 -> P = sig(ln 9) = 0.9 >= 0.85) is the lowest untried passing effort
         cfg = _cfg(**{"route.ladder": "design plan / mechanical bounded"})
-        cells, _ = rp.open_cells("design", cfg, {}, _bench())
-        self.assertIn(("opus", "low", "claude-code"), cells)
+        table = _table("design", cfg, {}, _bench())
+        self.assertEqual(table["by_cell"][("opus", "low", "claude-code")]["state"], "open")
         # off the ladder (default ladder): the same kind with no results opens nothing
-        cells_off, _ = rp.open_cells("design", _cfg(), {}, _bench())
-        self.assertEqual(cells_off, {})
+        table_off = _table("design", _cfg(), {}, _bench())
+        self.assertFalse(any(r["state"] == "open" for r in table_off["rows"]))
 
     def test_v1_6_fallback_model_off_hands_over_to_the_accounts_strongest_trusted_model(self):
         # opus off: the fallback for bounded (opus medium) goes to the first trusted claude-code model in route.trust order: sonnet, cap max.
         # sonnet max has no benchmark cost -> uncosted; P = 0.9 (its prior equals the reference cell's); a1 room = 1.6.
         cfg = _cfg(**{"route.trust": {**_cfg()["route.trust"], "opus": "off"}})
-        res = rp.pick("bounded", cfg, {}, _bench(), _fits(), [_acct("a1")], {}, NOW)
+        res = _pick("bounded", cfg, {}, _bench(), _fits(), [_acct("a1")], {}, NOW)
         self.assertTrue(res["fallback_used"])
         self.assertEqual(res["pick"]["cell"], ("sonnet", "max", "claude-code"))
         self.assertEqual(res["pick"]["replaces"], "opus medium claude-code")
@@ -490,27 +669,7 @@ class TestPrior(unittest.TestCase):
         self.assertAlmostEqual(rp.prior(v, "design", ("haiku", "high", "claude-code"))[0], -0.47, places=9)
 
 
-class TestOwnUsdAndLogObs(unittest.TestCase):
-    FITS = {"tasks": {
-        "t1": [{"kind": "bounded", "usd": {"opus": 2.0}}],
-        "t2": [{"kind": "bounded", "usd": {"opus": 4.0}}],
-        "t3": [{"kind": "bounded", "usd": {"opus": 3.0}}],
-        "t4": [{"kind": "research", "usd": {"opus": 9.0}}],
-    }}
-
-    def test_own_median_needs_three_distinct_done_tasks(self):
-        three = [(t, "bounded", ("opus", "high", "claude-code")) for t in ("t1", "t2", "t3")]
-        # median(2, 4, 3) = 3.0 $
-        self.assertEqual(rp.own_usd(three, self.FITS), {("opus", "high", "bounded"): 3.0})
-        # 2 distinct tasks: below OWN_MIN_N -> no own cost (the benchmark prior takes over)
-        self.assertEqual(rp.own_usd(three[:2], self.FITS), {})
-        # the same task twice is one task
-        self.assertEqual(rp.own_usd(three[:2] + [three[0]], self.FITS), {})
-
-    def test_kind_is_part_of_the_join(self):
-        # t4 is a research row: a bounded dispatch of t4 has no usd row -> no own cost
-        self.assertEqual(rp.own_usd([("t4", "bounded", ("opus", "high", "claude-code"))] * 3, self.FITS), {})
-
+class TestLogObs(unittest.TestCase):
     def test_log_obs_keeps_closed_done_and_fail_only(self):
         from route_log import dispatch_row, outcome_row
         S = "claude-haiku-5-5 max claude-code @a1"
@@ -548,8 +707,8 @@ class TestOwnUsdAndLogObs(unittest.TestCase):
         self.assertIs(type(failed), float)
         self.assertAlmostEqual(passed + failed, 8)  # each included result contributes one climb result
         cfg = _cfg(**{"route.climb_n": 8})
-        cells, _ = rp.open_cells("bounded", cfg, counts, _bench())
-        self.assertIn(rp.cell_of(candidate), cells)
+        table = _table("bounded", cfg, counts, _bench())
+        self.assertEqual(table["by_cell"][rp.cell_of(candidate)]["state"], "open")
 
 
 class TestRunningAndAccounts(unittest.TestCase):
@@ -572,21 +731,23 @@ class TestRunningAndAccounts(unittest.TestCase):
             rl.outcome_row(now - 50, "t4", cand(), "done"),
         ]
         accounts = [{"acct": "a1", "budget": "a1", "harness": "claude-code", "platform": "claude", "plan": "max5x"}]
-        # own $ 2.0 for opus high bounded: pct5h = 2.0 x w5 2.0 = 4.0, pct7d = 2.0 x w7 0.2 = 0.4; spread 1.5 (fits)
-        own = {("opus", "high", "bounded"): 2.0}
-        fits = {"plans": {"max5x": {"opus": {"w5": 2.0, "w7": 0.2}}}, "tasks": {}, "ratio": 2.0, "spread": 1.5}
+        # One done task at $2.00: pct5h = 2 x 2 = 4, pct7d = 2 x .2 = .4; spread 1.5 (fits).
+        fits = {"plans": {"max5x": {"opus": {"w5": 2.0, "w7": 0.2}}},
+                "tasks": {"done": [{"kind": "bounded", "usd": {"opus": 2.0}}]}, "ratio": 2.0, "spread": 1.5}
+        done = [("done", "bounded", ("opus", "high", "claude-code"))]
+        cfg = _cfg()
         # no readings: no rise -> run7 = 0.8, run5 = (4.0 + 4.0) x 1.5 = 12.0
-        out = rt.build_running(rows, accounts, {}, rp.NO_BENCH, fits, own, now)
+        out, _tables = rt.build_running(rows, accounts, {}, cfg, {}, rp.NO_BENCH, fits, done, {}, now)
         self.assertAlmostEqual(out["a1"][0], 0.8, places=9)
         self.assertAlmostEqual(out["a1"][1], 12.0, places=9)
         # 7d meter rose 0.5 in the same window since t1: run7 = 0.8 - 0.5 = 0.3; the 5 h meter has no readings
         tail = {"claude": {"a1": {"7d": [(now - 700, 10.0, now + 3 * 86400, None), (now - 10, 10.5, now + 3 * 86400, None)], "5h": []}}}
-        self.assertAlmostEqual(rt.build_running(rows, accounts, tail, rp.NO_BENCH, fits, own, now)["a1"][0], 0.3, places=9)
+        self.assertAlmostEqual(rt.build_running(rows, accounts, tail, cfg, {}, rp.NO_BENCH, fits, done, {}, now)[0]["a1"][0], 0.3, places=9)
         # a new window (reset moved by > 600 s): the rise is the new meter value: 0.8 - 0.1 = 0.7
         tail_new = {"claude": {"a1": {"7d": [(now - 700, 10.0, now + 3 * 86400, None), (now - 10, 0.1, now + 9 * 86400, None)], "5h": []}}}
-        self.assertAlmostEqual(rt.build_running(rows, accounts, tail_new, rp.NO_BENCH, fits, own, now)["a1"][0], 0.7, places=9)
+        self.assertAlmostEqual(rt.build_running(rows, accounts, tail_new, cfg, {}, rp.NO_BENCH, fits, done, {}, now)[0]["a1"][0], 0.7, places=9)
         # no open dispatch on the account -> no entry
-        self.assertEqual(rt.build_running([], accounts, {}, rp.NO_BENCH, fits, own, now), {})
+        self.assertEqual(rt.build_running([], accounts, {}, cfg, {}, rp.NO_BENCH, fits, done, {}, now), ({}, {}))
 
     def test_build_accounts_reads_latest_reading_age_and_staleness(self):
         now = NOW
@@ -600,7 +761,8 @@ class TestRunningAndAccounts(unittest.TestCase):
                     "none": {"7d": [], "5h": [(now - 60, 1.0, now + 3600)]},          # no 7d reading: not an account
                 },
             }
-            accts = {a["acct"]: a for a in rt.build_accounts(tail, now, d)}
+            with mock.patch.object(rt.ql, "name_of", return_value=None), mock.patch.object(rt.ql, "detected_plans", return_value={}):
+                accts = {a["acct"]: a for a in rt.build_accounts(tail, now, d)}
         self.assertEqual(set(accts), {"a1", "old"})
         a1 = accts["a1"]
         # latest reading wins: used7 20 (not 15); the 5 h reading 5; age 1 min
@@ -715,6 +877,7 @@ class TestRecordAudit(unittest.TestCase):
 
     def run_route(self, home, state, *args, cwd=None):
         env = {**os.environ, "HOME": home, "USERPROFILE": home}
+        env.pop("CODEX_HOME", None)
         return subprocess.run([sys.executable, "-I", ROUTE, "--state", state, *args], env=env, capture_output=True, text=True, timeout=60, cwd=cwd)
 
     def test_record_closes_the_open_attempt_and_audit_reports_none(self):
@@ -757,7 +920,7 @@ class TestRecordAudit(unittest.TestCase):
             "pick": {"cell": "gemini-4-neon low antigravity", "fallback_used": False, "P": 0.9, "pass_weight": 12 / 14 + 6,
                      "fail_weight": 1 + 2 / 14, "band7": None, "c5_p80": None, "used5": 0, "run5": 0, "c7": None,
                      "room": 1.0, "left_pct": 80.0, "time_left_pct": 50.0},
-            "bar": 0.85, "kind": "bounded", "fallback_used": False, "accounts": [], "not_trusted": [], "bad_rows": 0,
+            "bar": 0.85, "kind": "bounded", "fallback_used": False, "accounts": [], "bad_rows": 0,
         }
         out = io.StringIO()
         with mock.patch.object(rt, "_acct_label", return_value="acct"), contextlib.redirect_stdout(out):

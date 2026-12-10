@@ -33,7 +33,7 @@ ROWS = [
     {"model": "claude-haiku-5-5", "effort": "medium", "harness": "any", "source": "arena-search", "source_name": "fixture haiku", "score": 1100.0, "ci": None, "licence": "CC-BY-4.0"},
     {"model": "claude-fable-5-2", "effort": "medium", "harness": "any", "source": "arena-search", "source_name": "fixture fable", "score": 1250.0, "ci": None, "licence": "CC-BY-4.0"},
 ]
-# fixture cost: $ per task per (model, effort) only; quota conversion is route_pick.cost_of's
+# fixture cost: $ per task per (model, effort) only; route_pick.build_table fuses and applies quota weights
 COST = {"licence": "CC-BY-4.0", "attribution": "fixture: Arena, lmarena-ai/leaderboard-dataset, subset agent; CC BY 4.0", "fetched": FETCHED.isoformat(), "source_date": "2026-12-04",
         "basis": "fixture: cost_per_task_p50 = $ per task of the agent config's (model, effort) cell",
         "table": [{"model": "claude-opus-5-5", "effort": "max", "cost_p50_usd": 8.8}, {"model": "gpt-6.1-sol", "effort": "max", "cost_p50_usd": 4.0}]}
@@ -331,7 +331,7 @@ class Download(unittest.TestCase):
         self.assertEqual(bl.local_problems(d, shipped()), [])
         doc = bl.merge(shipped(), d)
         self.assertEqual(doc["kind_proxy"]["unknown"]["sources"], [{"id": "benchlm-terminal-bench-4-1", "weight": 1}])
-        self.assertEqual(doc["task_cost"], d["task_cost"])  # the merged view carries the download's $ rows (route_pick.cost_of)
+        self.assertEqual(doc["task_cost"], d["task_cost"])  # the merged view carries the download's $ rows for route_pick.build_table
 
     def test_optional_overlay_fills_none_kinds_only(self):
         for k in bl.OPTIONAL["benchlm"]["kind_proxy"]:
