@@ -275,10 +275,11 @@ def change_times(files: list[Path]) -> dict[Path, float | None]:
 
 
 def _last_commit_times(top: Path, rels: list[str]) -> dict[str, str]:
-    """rel -> `%ct` of the newest commit touching it; {} when git fails. Names come in `log` order, so the first sighting is the newest."""
+    """rel -> `%ct` of the newest commit touching it; {} when git fails. Names come in `log` order, so the first sighting is the newest.
+    `--cc`: a merge resolved by hand (differs from every parent) lists its files; plain `log` lists none for it, so its time was missed (merge fixture, selftest)."""
     if not rels:
         return {}
-    raw = git_batch(top, "log", "--no-renames", "--name-only", "-z", "--format=%x01%ct", "--", *rels)
+    raw = git_batch(top, "log", "--cc", "--no-renames", "--name-only", "-z", "--format=%x01%ct", "--", *rels)
     if raw is None:
         return {}
     found: dict[str, str] = {}

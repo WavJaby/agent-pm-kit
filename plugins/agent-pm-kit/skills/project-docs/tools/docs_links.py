@@ -112,10 +112,12 @@ def changed_since(code: Path, base: str, paths: list[str]) -> set[str] | None:
     """Paths (or files under a cited dir) that differ between base and the work tree, untracked included. None: base is no commit."""
     if not paths:
         return set()
-    if git(code, "cat-file", "-e", f"{base}^{{commit}}") is None:
+    # `^{commit}` makes the diff fail exactly where `cat-file -e` did (base not a commit): one spawn for both.
+    diff = git(code, "diff", "--relative", "--name-only", f"{base}^{{commit}}")
+    if diff is None:
         return None
     # Whole-tree name lists, filtered here: no pathspec on argv (no length cap), and a deletion since base is listed too.
-    names = set((git(code, "diff", "--relative", "--name-only", base) or "").splitlines())
+    names = set(diff.splitlines())
     names |= set((git(code, "ls-files", "--others", "--exclude-standard") or "").splitlines())
     return {p for p in paths if any(_under(n, p) for n in names)}
 

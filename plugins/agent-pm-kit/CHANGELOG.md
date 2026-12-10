@@ -11,7 +11,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 
 ### Fixed
 - A docs section running to the end of its file ended one line past it, so its size and `read:` limit overshot.
-- `docs_graph.py around` and `docs_state.py show` ran git once per data file (118 and 25 spawns, 14 s and 4.5 s warm); the data-file times now come from one `git status` and one `git log` per repo.
+- `docs_graph.py around` ran 143 git spawns (14 now) and 7.3 s warm median (5 runs, alternating; 2.2 s, range 2.0-2.3 s): worktree probes no longer spawn per worktree for `around`, the legacy-marks plan load reuses the graph (no second build), data-file times come from one `git status` and one `git log` per repo, and `git log --cc` lists a merge resolved by hand, so its time counts as the file's last change.
 
 ### Changed
 - Workers of every role search the web when one own fix did not clear a failure and before building what others have likely built; an existing solution goes to the PM as a question, who adopts or rejects it by the decision rules.

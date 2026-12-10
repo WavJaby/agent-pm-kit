@@ -660,16 +660,16 @@ def check_archive_mirror(paths: list[Path]) -> list[str]:
     return out
 
 
-def legacy_docs(paths: list[Path], state: tuple | None = None) -> dict[str, str]:
+def legacy_docs(paths: list[Path], state: tuple | None = None, graph=None) -> dict[str, str]:
     """Docs still in an older layout -> the first reason: the progress of an incremental migration (`migration: incremental`, L11), derived, never stored.
     Layout = the `kind` findings (live docs only, see check_kind) and `archive-mirror` findings (an archive doc outside legacy/ that mirrors no live dir:
     it moves to legacy/), the module mirror's (layout v3, M4): `plan-path` (a plan outside the code mirror), `module-path` (a reference doc whose code
     is gone or never was: an older topic doc) and `plan-closed` (a closed plan not yet archived), plus frontmatter: a live private doc with no `one_line`,
     or no `kind` where its path states none (the fields docs_frontmatter.py requires). Archive docs need no kind or frontmatter (history), so a full
     migration reaches 0; public and own-docs docs are not ours to lay out. An over-long `one_line` is drift (`one-line`), not legacy: the field exists,
-    its wording is judged per task. `state`: check_plan_closed's (loaded there only for an unmarked plan doc)."""
+    its wording is judged per task. `state`: check_plan_closed's (loaded there only for an unmarked plan doc); `graph`: a build the caller holds, reused for that load."""
     out: dict[str, str] = {}
-    checks = (check_kind, check_archive_mirror, check_plan_path, check_module_path, lambda docs: check_plan_closed(docs, state))
+    checks = (check_kind, check_archive_mirror, check_plan_path, check_module_path, lambda docs: check_plan_closed(docs, state, graph))
     for check in checks:  # first reason wins: each check judges only the docs no earlier check marked (same marks, less work)
         todo = [p for p in paths if p.relative_to(DOCS).as_posix() not in out]
         for line in (check(todo) if todo else ()):
@@ -691,13 +691,14 @@ def legacy_docs(paths: list[Path], state: tuple | None = None) -> dict[str, str]
 _MARKS: dict[Path, dict[str, str]] = {}
 
 
-def legacy_marks() -> dict[str, str]:
+def legacy_marks(graph=None) -> dict[str, str]:
     """`legacy_docs` while `migration: incremental` is on, else {}: what every listing marks (graph around, readme index rows, show lines, the dispatch reminder).
-    One call per process (~7 s on a 770-doc corpus), so a listing never recomputes the rule; a fully migrated corpus has no mark and prints nothing new."""
+    One call per process (~7 s on a 770-doc corpus), so a listing never recomputes the rule; a fully migrated corpus has no mark and prints nothing new.
+    `graph` = the caller's build of this corpus (`around`), reused for the plan load; the first call decides the cache."""
     if migration_mode(DOCS) != INCREMENTAL:
         return {}
     if DOCS not in _MARKS:
-        _MARKS[DOCS] = legacy_docs(_docs())
+        _MARKS[DOCS] = legacy_docs(_docs(), graph=graph)
     return _MARKS[DOCS]
 
 
@@ -956,10 +957,10 @@ def plan_items(g, gs: dict, doc: str) -> dict[str, str]:
     return out
 
 
-def check_plan_closed(paths: list[Path], state: tuple | None = None) -> list[str]:
+def check_plan_closed(paths: list[Path], state: tuple | None = None, graph=None) -> list[str]:
     """A live plan doc with nothing open: every item (plan_items) landed or dropped, or no item at all. Fix: move the doc + its evidence to
     archive/ (docs_move.py --archive), after the module doc took its design (decision line + archive link). An index README and evidence/
-    docs are not plans. `state` = `docs_state.load_state`'s (graph, git state, rows), else loaded here."""
+    docs are not plans. `state` = `docs_state.load_state`'s (graph, git state, rows), else loaded here, on `graph` when the caller holds one."""
     out = []
     for p in paths:
         rel = _live_private(p)
@@ -967,7 +968,7 @@ def check_plan_closed(paths: list[Path], state: tuple | None = None) -> list[str
             continue
         if state is None:  # on the first plan doc only: the graph build and git state are the costly slice
             from docs_state import load_state  # imports this module: deferred, not at the top
-            state = load_state(code_root(ROOT, None))
+            state = load_state(code_root(ROOT, None), graph)
         items = plan_items(state[0], state[1], rel)
         if all(v in ("landed", "dropped") for v in items.values()):
             out.append(f"{rel}: " + (f"all {len(items)} item(s) landed or dropped" if items else "no item (no item state, no recorded commit)")

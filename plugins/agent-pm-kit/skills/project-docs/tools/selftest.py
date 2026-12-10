@@ -4161,7 +4161,7 @@ def symbol_intake_leg(tmp: Path) -> None:
 LEGS = ("time_bounds", "code_root","plain_worktree", "worktree_gate", "grammar", "index_rename", "same_stem", "c", "citation_keys", "note_store", "docs_move", "docs_archive", "docs_drift_external", "docs_index_code_root", "docs_drift_links", "docs_drift_archive", "docs_layout",
         "migration_tools", "req_citation_migration", "docs_drift_orphan", "docs_landed", "migration_fixes", "docs_links", "docs_graph", "docs_candidates", "docs_state", "git_state", "docs_request", "seat", "docs_message_gate", "docs_request_policy",
         "docs_show", "derived_landing", "docs_drift_leak", "docs_drift_index_unknown", "repo_root", "shared_corpus", "docs_readme", "docs_data", "generated_stale",
-        "incremental_migration", "legacy_marker", "drain", "module_mirror", "symbol_intake", "routing_audit", "routing_landing", "docs_resolve", "own_docs", "migration", "ignore", "init", "coprocess", "around_spawns")
+        "incremental_migration", "legacy_marker", "drain", "module_mirror", "symbol_intake", "routing_audit", "routing_landing", "docs_resolve", "own_docs", "migration", "ignore", "init", "coprocess", "around_spawns", "change_times")
 # Legs build their own `tmp / <name>` dirs and need nothing from the main project (`root`): each runs as a `--leg <name>` child beside the main sequence.
 # A leg is latency-bound (one `uv run` or hook-driven `git commit` after another, 0.5-1.5 s each), so concurrent legs overlap their waits; alone a leg costs what it cost in sequence.
 
@@ -4210,6 +4210,42 @@ def around_spawns_leg(tmp: Path) -> None:
         outs[n] = p.stdout
     check("around: git spawn count is the same with 3 and with 40 data files", counts[3] == counts[40] and counts[40] > 0, str(counts))
     check("around: the 40-file run prints its data edges", "d40" in outs[40], outs[40][:300])
+
+
+def change_times_leg(tmp: Path) -> None:
+    """change_times: a file's time is its newest commit touching it; a merge resolved by hand (differs from both parents) counts, plain `log` lists no file for it."""
+    print("\nchange_times: last commit per file, a hand-resolved merge included")
+    root = tmp / "merge-times"
+    root.mkdir()
+    env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com"}
+
+    def git_on(day: int, *args: str) -> subprocess.CompletedProcess:
+        when = f"2026-01-{day:02d}T00:00:00Z"
+        return subprocess.run(["git", *args], cwd=root, env={**env, "GIT_AUTHOR_DATE": when, "GIT_COMMITTER_DATE": when}, capture_output=True, text=True, check=False)
+
+    def epoch(day: int) -> float:
+        return datetime(2026, 1, day, tzinfo=timezone.utc).timestamp()
+
+    git_on(1, "init", "-q", "-b", "main", ".")
+    (root / "data.csv").write_text("a\n", encoding="utf-8")
+    (root / "other.txt").write_text("x\n", encoding="utf-8")
+    git_on(1, "add", "-A")
+    git_on(1, "commit", "-q", "-m", "base")
+    git_on(2, "checkout", "-q", "-b", "feat")
+    (root / "data.csv").write_text("feat\n", encoding="utf-8")
+    git_on(2, "commit", "-qam", "feat")
+    git_on(3, "checkout", "-q", "main")
+    (root / "data.csv").write_text("main\n", encoding="utf-8")
+    git_on(3, "commit", "-qam", "main")
+    git_on(4, "merge", "-q", "feat")  # conflicts on data.csv: resolved by hand below
+    (root / "data.csv").write_text("resolved\n", encoding="utf-8")
+    git_on(4, "add", "data.csv")
+    git_on(4, "commit", "-q", "-m", "merge resolved")
+    import docs_data as dd
+    when = dd.change_times([root / "data.csv", root / "other.txt"])
+    check("change_times: the hand-resolved merge is the last change of data.csv (its day 4, not main's day 3)",
+          when[root / "data.csv"] == epoch(4), f"{when[root / 'data.csv']} != {epoch(4)}")
+    check("change_times: a file no merge touched keeps its base commit's time", when[root / "other.txt"] == epoch(1), str(when))
 
 
 def _leg_call(name: str, tmp: Path) -> None:

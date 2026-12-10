@@ -720,10 +720,14 @@ def running_items(g: Graph, rows: list[dict]) -> set[str]:
     return {lookup(g, nodes[0]) or nodes[0] for r in running_dispatches(rows).values() if (nodes := dispatch_nodes(r))}
 
 
-def load_state(code: Path) -> tuple[Graph, dict, list[dict]]:
+def load_state(code: Path, graph: Graph | None = None) -> tuple[Graph, dict, list[dict]]:
     """(graph with request nodes closed by landing, `git_state` of the code root, ledger rows): the one derivation `rec` and `show` both read.
-    Commits judged = the ledger's `commit` rows. A request with a running dispatch is not closed by landing."""
+    Commits judged = the ledger's `commit` rows. A request with a running dispatch is not closed by landing.
+    `graph` = a build of this corpus the caller already holds: reused as it is (not closed, no worktrees; the callers reading it want plan items,
+    which read section nodes and `gs` nodes only). Saves a second build of every doc in one process (`around` -> legacy marks)."""
     rows = read_ledger(DOCS / LEDGER)
+    if graph is not None:
+        return graph, git_state(code, commit_pairs(rows), nodes_only=True), rows
     g = build(states=False)
     gs = git_state(code, commit_pairs(rows))
     close_by_landing(g, gs, running_items(g, rows))

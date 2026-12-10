@@ -110,7 +110,7 @@ from _project import (
     read_doc,
     read_ledger,
 )
-from docs_data import changed_after, refs as data_refs
+from docs_data import change_times, changed_after, refs as data_refs
 from docs_drift import _docs, legacy_marks, legacy_tag
 from docs_index import resolve as resolve_doc
 from _project import _git_argv, code_root, git, git_runner, to_host
@@ -401,9 +401,7 @@ def build(states: bool = True, code_flag: str | None = None, symbols: Symbols | 
 
     # Data files: a `data:` marker or a link to .csv/.jsonl -> `cites` edge from the innermost id'd section (else the doc); state = STALE when the
     # data changed after the doc (docs_data.changed_after), GONE when missing, OK otherwise.
-    from docs_data import change_times  # local: the header import line belongs to the other branch's edit
-
-    refs = {doc: list(data_refs(doc, text)) for doc, text in sorted(texts.items())}
+    refs ={doc: list(data_refs(doc, text)) for doc, text in sorted(texts.items())}
     when = change_times([p for doc, rs in refs.items() if rs for p in (DOCS / doc, *(DOCS / rel for _no, rel in rs))]) if states else {}
     for doc, text in sorted(texts.items()):
         lines = text.replace("\r\n", "\n").removesuffix("\n").split("\n")  # no phantom line after the final newline: a section at EOF ends on the last line
@@ -504,24 +502,26 @@ def _judge(code: Path, sha: str, landed: set[str]) -> dict:
     return {"sha": sha, "state": "review", "branches": held}
 
 
-def _worktree_probe(wt: dict, tip: str | None) -> dict:
-    """wt + merged (HEAD reachable from the default branch's tip) + dirty (`status --porcelain` not empty), asked in the worktree itself, + born (epoch s the
-    worktree's `.git` file was written: once, by `git worktree add`; None unreadable)."""
-    merged = tip is not None and bool(wt["head"]) and git(Path(wt["path"]), "merge-base", "--is-ancestor", wt["head"], tip) is not None
+def _worktree_probe(wt: dict, landed: set[str] | None) -> dict:
+    """wt + merged (HEAD in `landed`: `_reachable` of the default branch's tip, None without one) + dirty (`status --porcelain` not empty, asked in the
+    worktree itself) + born (epoch s the worktree's `.git` file was written: once, by `git worktree add`; None unreadable). One status spawn per worktree."""
     try:
         born = (Path(wt["path"]) / ".git").stat().st_mtime
     except OSError:
         born = None
+    merged = landed is not None and bool(wt["head"]) and wt["head"] in landed
     return {**wt, "merged": merged, "dirty": bool((git(Path(wt["path"]), "status", "--porcelain") or "").strip()), "born": born}
 
 
-def git_state(code: Path, commits: dict[str, str], refs: dict[str, dict] | None = None) -> dict:
+def git_state(code: Path, commits: dict[str, str], refs: dict[str, dict] | None = None, nodes_only: bool = False) -> dict:
     """What git says about the code root. `commits` = node id -> recorded sha (the ledger's `commit` rows, read by the caller); `refs` = `git_refs(code)` when the caller has it.
     -> {default: ref | None, code: str, nodes: {node: {sha, state: landed | review | gone, branches}}, worktrees: [{path, head, branch} + {merged, dirty} on linked ones],
         unpushed: [{branch, ahead}], in_progress: [marker], anomalies: [str], runner: {name: "wsl:<distro>" | "host", fallback: why a WSL root runs host git | None}}
     landed = sha reachable from `default`; review = on local branches only (`branches`: those containing it, maybe none); gone = sha not in the object database.
     No default branch -> anomaly, and the nodes whose sha exists are left out (nothing to judge them against); worktrees then never read as merged.
-    Calls: one ref listing (passed in or taken here), one batched existence check, one in-progress call, one ahead count, one reachability walk from the default tip, one `--contains` listing per unlanded sha; the independent calls run concurrently."""
+    `nodes_only`: judge the commits alone; worktrees, unpushed and in_progress come back empty with no git call (a caller reading nodes only: `load_state` for plan items).
+    Calls: one ref listing (passed in or taken here), one batched existence check, one reachability walk from the default tip, one `--contains` listing per unlanded sha,
+    and unless nodes_only one worktree listing, one in-progress call, one ahead count, one `status` per linked worktree; the independent calls run concurrently."""
     refs = git_refs(code) if refs is None else refs
     dref, default = _default_ref(refs), default_branch(code, refs)
     tip = refs[dref]["sha"] if dref in refs else None
@@ -532,19 +532,22 @@ def git_state(code: Path, commits: dict[str, str], refs: dict[str, dict] | None 
     nodes: dict[str, dict] = {}
     with ThreadPoolExecutor() as pool:
         present = pool.submit(_commits_present, code, shas)
-        unpushed, in_progress = pool.submit(_unpushed, code, refs), pool.submit(_in_progress, code)
-        found = _worktrees(code)
-        worktrees = [found[0], *(pool.submit(_worktree_probe, wt, tip) for wt in found[1:])] if found else []
+        side = None if nodes_only else (pool.submit(_unpushed, code, refs), pool.submit(_in_progress, code))
+        found = [] if nodes_only else _worktrees(code)
         landed = pool.submit(_reachable, code, tip) if default is not None and tip else None
         exist = present.result()
-        judged = {sha: pool.submit(_judge, code, sha, landed.result()) for sha in shas if sha in exist and landed is not None}
+        landed_set = landed.result() if landed is not None else None
+        probes = [pool.submit(_worktree_probe, wt, landed_set) for wt in found[1:]]
+        judged = {sha: pool.submit(_judge, code, sha, landed_set) for sha in shas if sha in exist and landed_set is not None}
         for node, sha in sorted(commits.items()):
             if sha not in exist:
                 nodes[node] = {"sha": sha, "state": "gone", "branches": []}
             elif sha in judged:
                 nodes[node] = judged[sha].result()
-        result = {"default": default, "code": str(code), "nodes": nodes, "worktrees": [w if isinstance(w, dict) else w.result() for w in worktrees],
-                  "unpushed": unpushed.result(), "in_progress": in_progress.result(), "anomalies": anomalies,
+        worktrees = [found[0], *(p.result() for p in probes)] if found else []
+        unpushed, in_progress = (side[0].result(), side[1].result()) if side else ([], [])
+        result = {"default": default, "code": str(code), "nodes": nodes, "worktrees": worktrees,
+                  "unpushed": unpushed, "in_progress": in_progress, "anomalies": anomalies,
                   "runner": dict(zip(("name", "fallback"), git_runner(code)))}
     anomalies += [f"{node}: recorded commit {r['sha']} is not in the repository" for node, r in nodes.items() if r["state"] == "gone"]
     return result
@@ -1286,7 +1289,7 @@ def main() -> int:
                 return 0
             if uncited:
                 raise SystemExit(f"`{args.node}`: no symbol span ({symbols.lookup(rel, key) or 'no language backend for the file'})")
-        lines = around(g, nid, max(1, args.depth), legacy_marks())
+        lines = around(g, nid, max(1, args.depth), legacy_marks(g))
         print("\n".join([lines[0], *symbol_intake(g, nid, symbols), *lines[1:]]))
         return 0
     steps = path(g, find(g, args.a), find(g, args.b))
