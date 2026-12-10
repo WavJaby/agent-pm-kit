@@ -7,10 +7,13 @@ import argparse, contextlib, io, json, os, subprocess, sys, tempfile, unittest
 from unittest import mock
 
 SCRIPTS = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "skills", "delegation-orchestrator", "scripts"))
+PROJECT_TOOLS = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "skills", "project-docs", "tools"))
 sys.path.insert(0, SCRIPTS)
+sys.path.insert(0, PROJECT_TOOLS)
 import quota_fit as qf  # noqa: E402
 import quota_lib as q  # noqa: E402
 import route_log as rl  # noqa: E402
+import docs_state as ds  # noqa: E402
 
 S = "claude-haiku-5-5 xhigh claude-code @aaaa00000001"  # s: the first candidate of a chain
 T = "claude-opus-5-5 medium claude-code @aaaa00000001"  # t: the escalation
@@ -32,14 +35,38 @@ class Schema(unittest.TestCase):
         routed = rl.dispatch_row(10.5, "t1", "bounded", S, id="agent-1")
         self.assertEqual(routed["id"], "agent-1")
         self.assertNotIn("id", rl.check_row(d))  # old dispatch rows still load
-        o = rl.outcome_row(11, "t1", S, "fail")
-        self.assertEqual(set(o), {"v", "type", "t", "task", "candidate", "outcome"})
+        o = rl.outcome_row(11, "t1", S, "fail", cause="model")
+        self.assertEqual(set(o), {"v", "type", "t", "task", "candidate", "outcome", "cause"})
+        done = rl.outcome_row(12, "t1", S, "done")
+        self.assertIs(done["first"], True)
+        with self.assertRaisesRegex(ValueError, "requires --cause"):
+            rl.outcome_row(13, "t1", S, "fail")
+        with self.assertRaisesRegex(ValueError, "only valid with fail"):
+            rl.outcome_row(14, "t1", S, "done", cause="model")
         report = rl.report_row(12, "t1", S, "agent-1", project="C:/repo")
         self.assertEqual(set(report), {"v", "type", "t", "task", "candidate", "id", "project"})
         self.assertEqual(rl.check_row(json.loads(json.dumps(report))), report)
         reasoned = rl.dispatch_row(13, "t1", "bounded", S, project="C:/repo", reason="manager choice")
         self.assertEqual(reasoned["reason"], "manager choice")
         self.assertEqual(rl.check_row(reasoned), reasoned)
+
+    def test_legacy_outcomes_load_with_model_cause_and_ungraded_done(self):
+        with tempfile.TemporaryDirectory() as d:
+            old_rows = [
+                {"v": 1, "type": "outcome", "t": 1, "task": "old-fail", "candidate": rl.candidate(S), "outcome": "fail"},
+                {"v": 1, "type": "outcome", "t": 2, "task": "old-done", "candidate": rl.candidate(S), "outcome": "done"},
+            ]
+            path = rl.log_path(d)
+            os.makedirs(os.path.dirname(path))
+            original = "".join(json.dumps(row) + "\n" for row in old_rows)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(original)
+            rows, bad = rl.read_rows(d)
+            self.assertEqual(bad, 0)
+            self.assertEqual((rows[0]["outcome"], rows[0]["cause"]), ("fail", "model"))
+            self.assertNotIn("first", rows[1])
+            with open(path, encoding="utf-8") as f:
+                self.assertEqual(f.read(), original)
 
     def test_pick_row_schema_and_empty_result(self):
         selected = {"model": "gpt-6.2-sol", "effort": "max", "harness": "codex", "budget": "codex"}
@@ -75,7 +102,7 @@ class Schema(unittest.TestCase):
 class Log(unittest.TestCase):
     def test_round_trip_sorted_and_bad_lines_counted(self):
         with tempfile.TemporaryDirectory() as d:
-            written = [rl.outcome_row(2, "t1", S, "fail"), rl.dispatch_row(1, "t1", "bounded", S)]
+            written = [rl.outcome_row(2, "t1", S, "fail", cause="model"), rl.dispatch_row(1, "t1", "bounded", S)]
             rl.append(written, d)
             with open(rl.log_path(d), "a", encoding="utf-8") as f:
                 f.write("not json\n")
@@ -107,7 +134,7 @@ class Log(unittest.TestCase):
 
 class Attempts(unittest.TestCase):
     def test_fail_then_escalate_is_two_attempts(self):
-        rows = [rl.dispatch_row(1, "t1", "bounded", S, chain=[S, T]), rl.outcome_row(2, "t1", S, "fail"),
+        rows = [rl.dispatch_row(1, "t1", "bounded", S, chain=[S, T]), rl.outcome_row(2, "t1", S, "fail", cause="model"),
                 rl.dispatch_row(3, "t1", "bounded", T, chain=[S, T]), rl.outcome_row(4, "t1", T, "done")]
         a = rl.attempts(rows)
         self.assertEqual([(x["candidate"]["model"], x["outcome"]) for x in a], [("claude-haiku-5-5", "fail"), ("claude-opus-5-5", "done")])
@@ -237,7 +264,7 @@ class Cli(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr)
             r = self.run_cli(d, "show")
             self.assertEqual(r.returncode, 0, r.stderr)
-            self.assertIn("done", r.stdout)
+            self.assertIn("done/first", r.stdout)
             self.assertIn("pick opus medium claude-code @100000000001 P 0.90 room 1.25", r.stdout)
             r = self.run_cli(d, "outcome", "cli-t", "--outcome", "done", "--project", repo)  # no open attempt left
             self.assertEqual(r.returncode, 2)
@@ -255,6 +282,23 @@ class Cli(unittest.TestCase):
             r = self.run_cli(d, "show")
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertIn("pick none", r.stdout)
+
+    def test_show_distinguishes_legacy_and_cause_tagged_outcomes(self):
+        with tempfile.TemporaryDirectory() as d:
+            repo = git_repo(d, "proj")
+            project = rl.project_key(repo)
+            rl.append([rl.dispatch_row(1, "old-fail", "bounded", S, project=project),
+                       rl.dispatch_row(3, "brief-fail", "bounded", S, project=project),
+                       rl.outcome_row(4, "brief-fail", S, "fail", cause="brief", project=project),
+                       rl.dispatch_row(5, "first-done", "bounded", S, project=project),
+                       rl.outcome_row(6, "first-done", S, "done", project=project)], d)
+            with open(rl.log_path(d), "a", encoding="utf-8") as f:
+                f.write(json.dumps({"v": 1, "type": "outcome", "t": 2, "task": "old-fail", "candidate": rl.candidate(S), "outcome": "fail"}) + "\n")
+            r = self.run_cli(d, "show")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("fail/model", r.stdout)
+            self.assertIn("fail/brief", r.stdout)
+            self.assertIn("done/first", r.stdout)
 
     def test_report_subcommand_matches_dispatch_id_and_is_idempotent(self):
         with tempfile.TemporaryDirectory() as d:
@@ -440,23 +484,53 @@ class Landing(unittest.TestCase):
             rl.append([rl.dispatch_row(1, "t1", "bounded", S, project=self.A), rl.dispatch_row(2, "t2", "bounded", T, project=self.A),
                        rl.dispatch_row(3, "t1", "bounded", S, project=self.B)], d)
             closed, left = rl.close_landed(self.A, {"t1"}, state=d, t=5.0)
-            self.assertEqual(([(x["task"], x["candidate"]) for x in closed], left), ([("t1", rl.candidate(S))], []))
+            self.assertEqual(([(x["task"], x["candidate"]) for x in closed], left), ([("t1", rl.candidate(S))], {}))
             rows = rl.read_rows(d)[0]
             self.assertEqual([(x["project"], x["task"]) for x in rl.attempts(rows) if x["outcome"] == "done"], [(self.A, "t1")])
+            self.assertIs(next(x for x in rows if x["type"] == "outcome")["first"], True)
             self.assertEqual(sorted((x["project"], x["task"]) for x in rl.open_attempts(rows)), [(self.A, "t2"), (self.B, "t1")])  # another task, another project: still open
 
     def test_second_landing_writes_nothing(self):
         with tempfile.TemporaryDirectory() as d:
             rl.append([rl.dispatch_row(1, "t1", "bounded", S, project=self.A)], d)
             rl.close_landed(self.A, {"t1"}, state=d, t=5.0)
-            self.assertEqual(rl.close_landed(self.A, {"t1"}, state=d, t=6.0), ([], []))
+            self.assertEqual(rl.close_landed(self.A, {"t1"}, state=d, t=6.0), ([], {}))
             self.assertEqual(len(rl.read_rows(d)[0]), 2)  # the dispatch and its one done row
+
+    def test_landing_leaves_a_recorded_fail_closed(self):
+        with tempfile.TemporaryDirectory() as d:
+            rl.append([rl.dispatch_row(1, "t1", "bounded", S, project=self.A),
+                       rl.outcome_row(2, "t1", S, "fail", cause="brief", project=self.A)], d)
+            self.assertEqual(rl.close_landed(self.A, {"t1"}, state=d, t=3.0), ([], {}))
+            rows = rl.read_rows(d)[0]
+            outcome = next(r for r in rows if r["type"] == "outcome")
+            self.assertEqual((outcome["outcome"], outcome["cause"]), ("fail", "brief"))
 
     def test_several_open_attempts_of_a_task_close_none(self):
         with tempfile.TemporaryDirectory() as d:
             rl.append([rl.dispatch_row(1, "t1", "bounded", S, project=self.A), rl.dispatch_row(2, "t1", "bounded", T, project=self.A)], d)
-            self.assertEqual(rl.close_landed(self.A, {"t1"}, state=d, t=3.0), ([], ["t1"]))
+            self.assertEqual(rl.close_landed(self.A, {"t1"}, state=d, t=3.0), ([], {"t1": "several open attempts: record --candidate"}))
             self.assertEqual(len(rl.read_rows(d)[0]), 2)  # nothing written
+
+    def test_two_dispatches_stay_open_and_name_the_round_count(self):
+        with tempfile.TemporaryDirectory() as d:
+            rl.append([rl.dispatch_row(1, "t1", "bounded", S, project=self.A),
+                       rl.dispatch_row(2, "t1", "bounded", S, project=self.A)], d)
+            closed, left = rl.close_landed(self.A, {"t1"}, state=d, t=3.0)
+            self.assertEqual(closed, [])
+            self.assertEqual(left, {"t1": "2 rounds: record done or fail --cause"})
+            opened = rl.open_attempts(rl.read_rows(d)[0], self.A)
+            self.assertEqual([(a["task"], a["n"], a["outcome"]) for a in opened], [("t1", 2, None)])
+
+            fake = mock.Mock()
+            fake.caller_project.return_value = self.A
+            fake.close_landed.return_value = ([], left)
+            with mock.patch.object(ds, "_route_log", return_value=fake), \
+                 mock.patch.object(ds, "dispatch_nodes", return_value=["n1"]), \
+                 mock.patch.object(ds, "lookup", return_value="n1"):
+                lines = ds.landing_routes(None, {"nodes": {"n1": {"state": "landed"}}},
+                                          [{"t": "dispatch", "task": "t1", "role": "implementer"}], {"n1": "sha"})
+            self.assertEqual(lines, ["! t1 routing: 2 rounds: record done or fail --cause"])
 
 
 if __name__ == "__main__":

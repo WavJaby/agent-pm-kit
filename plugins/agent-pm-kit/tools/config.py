@@ -65,14 +65,12 @@ def resolve(key, skill):
     try:
         return skill_of(key, skill), key, None
     except UsageError:
-        parent, _, sub = key.rpartition(".")
-        if parent:
-            try:
-                s = skill_of(parent, skill)
-            except UsageError:
-                s = None
-            if s and isinstance(_config.defaults(s)[parent]["value"], dict):
-                return s, parent, sub
+        skills = [skill] if skill else _config.skills()
+        parents = {parent for s in skills for parent, entry in _config.defaults(s).items()
+                   if key.startswith(parent + ".") and isinstance(entry["value"], dict)}
+        if parents:
+            parent = max(parents, key=len)
+            return skill_of(parent, skill), parent, key[len(parent) + 1:]
         raise
 
 
