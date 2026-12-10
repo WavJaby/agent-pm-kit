@@ -4432,7 +4432,11 @@ def main() -> int:
     ap.add_argument("--result", type=Path, help=argparse.SUPPRESS)
     args = ap.parse_args()
     VERBOSE = args.verbose
+    os.environ.pop("CLAUDE_CONFIG_DIR", None)  # the caller's session dir: local_roots reads it beside the throwaway home
     if args.leg:
+        if not Path(os.environ.get("USERPROFILE") or os.environ.get("HOME") or "/").is_relative_to(args.tmp):  # a leg started by hand, not by LegPool: seed_test_messages would write into the real home
+            (args.tmp / "home").mkdir(parents=True, exist_ok=True)
+            os.environ["HOME"] = os.environ["USERPROFILE"] = str(args.tmp / "home")
         return leg_main(args.leg, args.tmp, args.result)
 
     sweep_stale(Path(tempfile.gettempdir()))
