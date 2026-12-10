@@ -38,7 +38,7 @@ import re
 import sys
 from pathlib import Path
 
-from _project import git, read_doc, repo_root, write_doc
+from _project import git_batch, read_doc, repo_root, repo_top, write_doc
 
 ROOT = repo_root()
 DOCS = ROOT / "docs"
@@ -227,25 +227,74 @@ def _docs_with_markers() -> list[Path]:
     return sorted(p for p in out if "<!-- data:begin" in p.read_text(encoding="utf-8", errors="ignore"))
 
 
-def changed_after(doc: Path, data: Path) -> bool | None:
-    """Did `data` change after `doc`? None when `data` is missing.
+PATHSPEC_BUDGET = 12000  # characters of pathspecs per git call; Windows caps a command line at 32,767
+
+
+def _chunks(rels: list[str]) -> list[list[str]]:
+    out: list[list[str]] = []
+    cur: list[str] = []
+    size = 0
+    for r in rels:
+        if cur and size + len(r) > PATHSPEC_BUDGET:
+            out.append(cur)
+            cur, size = [], 0
+        cur.append(r)
+        size += len(r) + 1
+    return out + ([cur] if cur else [])
+
+
+def change_times(files: list[Path]) -> dict[Path, float | None]:
+    """When each file last changed, for `changed_after`: its last commit's time, or its mtime when it has uncommitted changes (untracked and
+    renamed-away included), was never committed, or is outside git. None for a missing file.
 
     Signal: the last commit touching each file, from the repo holding it (docs/.agent is its own repo, snapshotted by the docs-snap hook), so a
-    checkout or clone that resets mtimes cannot fake it. A file with uncommitted changes, untracked, or outside git -> its mtime (that edit is the
-    newest change). Same commit -> not stale: written together.
+    checkout or clone that resets mtimes cannot fake it. One `git status` and one `git log` per repo and pathspec chunk, not per file: both
+    pathspec-limited, `-z`. `log` lists touching commits newest first, so a file's first hit is its `log -1 -- file`.
     """
-    if not data.is_file():
-        return None
+    out: dict[Path, float | None] = {}
+    groups: dict[Path, list[Path]] = {}
+    for p in files:
+        if not p.is_file():
+            out[p] = None
+            continue
+        out[p] = p.stat().st_mtime
+        top = repo_top(p.parent)
+        if top is not None:
+            groups.setdefault(top, []).append(p)
+    for top, members in groups.items():
+        by_rel = {p.relative_to(top).as_posix(): p for p in members}
+        for chunk in _chunks(sorted(by_rel)):
+            raw = git_batch(top, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--", *chunk)
+            if raw is None:
+                continue  # git cannot answer: every file keeps its mtime
+            dirty = {e[3:] for e in raw.decode("utf-8", "replace").split("\0") if e}
+            clean = [r for r in chunk if r not in dirty]
+            for rel, ct in _last_commit_times(top, clean).items():
+                out[by_rel[rel]] = float(ct)
+    return out
 
-    def when(p: Path) -> float:
-        d = p.parent
-        dirty = git(d, "status", "--porcelain", "--", p.name)
-        if dirty is None or dirty.strip():
-            return p.stat().st_mtime
-        last = (git(d, "log", "-1", "--format=%ct", "--", p.name) or "").strip()
-        return float(last) if last else p.stat().st_mtime
 
-    return when(data) > when(doc)
+def _last_commit_times(top: Path, rels: list[str]) -> dict[str, str]:
+    """rel -> `%ct` of the newest commit touching it; {} when git fails. Names come in `log` order, so the first sighting is the newest."""
+    if not rels:
+        return {}
+    raw = git_batch(top, "log", "--no-renames", "--name-only", "-z", "--format=%x01%ct", "--", *rels)
+    if raw is None:
+        return {}
+    found: dict[str, str] = {}
+    ct = None
+    for tok in raw.decode("utf-8", "replace").split("\0"):
+        tok = tok.lstrip("\n")
+        if tok.startswith("\x01"):
+            ct = tok[1:].strip()
+        elif tok and ct is not None:
+            found.setdefault(tok, ct)
+    return found
+
+
+def changed_after(doc: Path, data: Path, when: dict[Path, float | None]) -> bool | None:
+    """Did `data` change after `doc`? None when `data` is missing. `when` = change_times() over both files."""
+    return None if when[data] is None else when[data] > when[doc]
 
 
 def main() -> int:
