@@ -4,7 +4,7 @@
 Skill config: shipped skills/<skill>/config.defaults.json ({key: {value, doc}}) + user <state>/<skill>/config.json (changed keys only). Tools read the effective value; skill and rule text name keys only.
   show [--skill S] [--doc]  every key: effective value, `default` or `user (default X)`; temporary overrides with their end (`until 17:30`, or `expired at`); user keys that are ignored (unknown key, wrong type) are listed with the reason.
   get KEY [--skill S]       effective value as JSON.
-  set KEY VALUE [--skill S] VALUE as JSON, else as a plain string (`set route.pin.design opus high`); must keep the default's type (number, bool, string, list of the same element types, dict keeping the default's keys).
+  set KEY VALUE [--skill S] VALUE as JSON, else as a plain string (`set route.fallback.design opus high`); must keep the default's type (number, bool, string, list of the same element types, dict keeping the default's keys).
                             KEY.SUB addresses one entry of a dict-valued key (`set context.bands_k.opus [250, 300, 330]`); `unset KEY.SUB` drops it (a shipped entry returns to its default).
                             A value equal to the default removes the key from the user file. Unknown key or wrong type: exit 2, file unchanged.
   set KEY VALUE --until WHEN | --for DURATION

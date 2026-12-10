@@ -56,9 +56,9 @@ class Cli(unittest.TestCase):
         d = defaults()
         r = self.cfg("set", "mode.savings_ratio", "1.5")
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(self.cfg("set", "route.pin.design", "opus", "high").returncode, 0)  # words -> one string
+        self.assertEqual(self.cfg("set", "route.fallback.design", "opus", "high").returncode, 0)  # words -> one string
         self.assertEqual(self.cfg("set", "context.bands_k.opus", "[4, 5, 6]").returncode, 0)
-        self.assertEqual(self.user_file(), {"mode.savings_ratio": 1.5, "route.pin": dict(d["route.pin"]["value"], design="opus high"), "context.bands_k": dict(d["context.bands_k"]["value"], opus=[4, 5, 6])})  # changed keys only
+        self.assertEqual(self.user_file(), {"mode.savings_ratio": 1.5, "route.fallback": dict(d["route.fallback"]["value"], design="opus high"), "context.bands_k": dict(d["context.bands_k"]["value"], opus=[4, 5, 6])})  # changed keys only
         self.assertEqual(json.loads(self.cfg("get", "mode.savings_ratio").stdout), 1.5)
         self.assertEqual(json.loads(self.cfg("get", "mode.sprint_ratio").stdout), d["mode.sprint_ratio"]["value"])
         self.assertEqual(json.loads(self.cfg("get", "context.bands_k.opus").stdout), [4, 5, 6])
@@ -68,7 +68,7 @@ class Cli(unittest.TestCase):
         self.assertIn("      " + d["mode.sprint_ratio"]["doc"], self.cfg("show", "--doc").stdout)
         # a value equal to the default and unset both drop the key
         self.assertEqual(self.cfg("unset", "context.bands_k.opus").returncode, 0)  # last non-default entry gone -> key dropped
-        self.assertEqual(self.cfg("unset", "route.pin.design").returncode, 0)  # back to the shipped entry -> key dropped
+        self.assertEqual(self.cfg("unset", "route.fallback.design").returncode, 0)  # back to the shipped entry -> key dropped
         self.assertEqual(self.user_file(), {"mode.savings_ratio": 1.5})
 
     def test_temporary_set_show_and_plain_set_drops_it(self):
@@ -98,7 +98,7 @@ class Cli(unittest.TestCase):
         self.assertEqual(list(self.user_file()["_temp"]), ["worker.caps_k.haiku"])
 
     def test_set_rejects_unknown_key_and_wrong_type(self):
-        for args in (["no.such", "1"], ["mode.ahead_max_pts", "many"], ["mode.ahead_max_pts", "true"], ["context.bands_k", '[1, 2, 3]'], ["context.bands_k.opus", "[1, 2]"], ["mode.sprint_ratio.x", "1"], ["route.pin.design", "3"]):
+        for args in (["no.such", "1"], ["mode.ahead_max_pts", "many"], ["mode.ahead_max_pts", "true"], ["context.bands_k", '[1, 2, 3]'], ["context.bands_k.opus", "[1, 2]"], ["mode.sprint_ratio.x", "1"], ["route.fallback.design", "3"]):
             r = self.cfg("set", *args)
             self.assertEqual(r.returncode, 2, args)
             self.assertTrue(r.stderr.startswith("config: "), r.stderr)
@@ -555,23 +555,24 @@ UNIT = {
     "_wakes": lambda v: rf"(?<![\w.]){v} (?:\w+ )?wakes",
     "_sends": lambda v: rf"(?<![\w.]){v} (?:\w+ )?(?:sends|attempts)",
     "_n": lambda v: rf"(?<![\w.]){v} (?:\w+ )?(?:outcomes|attempts|pseudo-counts?)",
+    ".bar": lambda v: rf"(?<![\w.]){re.escape(str(v))}(?!\d)",
 }
 
 
 class Trial(unittest.TestCase):
-    """route.trial.* shipped values: the ladder string parses to disjoint rungs of route_log kinds; the numbers and the off map keep the types the TRIAL line reads."""
+    """route.* shipped values: the ladder string parses to disjoint rungs of route_log kinds; bar, climb_n and trust keep their types."""
 
     def test_shipped_ladder_and_numbers(self):
         import route_log as rl
         d = defaults()
-        kinds = [k for rung in d["route.trial.ladder"]["value"].split("/") for k in rung.split()]
+        kinds = [k for rung in d["route.ladder"]["value"].split("/") for k in rung.split()]
         self.assertEqual(len(kinds), len(set(kinds)))  # each kind in one rung
         self.assertLessEqual(set(kinds), set(rl.KINDS))
-        self.assertIs(type(d["route.trial.min_n"]["value"]), int)
-        self.assertGreaterEqual(d["route.trial.min_n"]["value"], 1)
-        self.assertIsInstance(d["route.trial.margin_p"]["value"], float)
-        self.assertTrue(0 < d["route.trial.margin_p"]["value"] < 1)
-        self.assertEqual((d["route.trial.off"]["allow_off"], d["route.trial.off"]["value"]), (True, {}))
+        self.assertIs(type(d["route.climb_n"]["value"]), int)
+        self.assertGreaterEqual(d["route.climb_n"]["value"], 1)
+        self.assertIsInstance(d["route.bar"]["value"], float)
+        self.assertTrue(0 < d["route.bar"]["value"] < 1)
+        self.assertTrue(d["route.trust"]["allow_off"])
 
 
 class Choices(unittest.TestCase):
@@ -629,7 +630,7 @@ class NoNumbersInText(unittest.TestCase):
         pats = dict(self.patterns())
         for k, text in (("mode.savings_ratio", "ratio > 1.3, or"), ("mode.ahead_max_pts", "ahead ≥ 10 (used7"), ("fit.min_intervals", "has >= 20 new intervals;"),
                         ("worker.caps_k 300", "| ~300k |"), ("worker.wrap_up_pct", "about 70 % of it"), ("mode.sprint_reset_h", "within 24 h with"),
-                        ("route.seed_weight_n", "worth 10 own outcomes")):
+                        ("route.climb_n", "worth 5 own outcomes")):
             self.assertRegex(text, pats[k], k)
 
 

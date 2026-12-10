@@ -6,6 +6,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 
 ### Action needed
 - When the session-start notice lists migration `0.1.25_fold_decisions`, run it: each decision written on a request (`at: req:<m>`) moves to its message, and that request folds into request m.
+- When the session-start notice lists migration `0.1.25_routing_keys`, run it: old `route.*` keys are migrated to `route.trust` / `route.ladder` / `route.climb_n`, and `route.pin` values are printed and dropped.
 
 ### Added
 - `docs_graph.py around req:<n>` prints each linked manager message's words, read from the local transcript at query time; the ledger stores no text. Quotes, questions and answers print on their own lines.
@@ -17,7 +18,8 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - `docs_state.py show --clean --session <id>` no longer blocks compaction on an ended routing attempt or commit-less implementer hand-back while a later-started dispatch of the same task is still running (such as a capped worker's continuation).
 
 ### Changed
-- `quota_fit.py --write-fits` writes Antigravity group weights (`gemini-4-hydrogen` borrowed from `gemini-4-neon`), the own/benchmark cost ratio and the task size spread to `fits.json`; `route_model.cost_of` uses own median $ (>= 3 tasks) or scaled benchmark $ (never raw benchmark $ without a ratio) and `route.py rank` shows the source on each row.
+- `route.py rank` uses `route_pick.py` (pure Python, no numpy, tail-read usage log): picks a trusted open cell meeting `route.bar` (0.85) on the open account with the most room (burn/unlimited first), falling back to `route.fallback.<kind>` when none is open, and prints a `PICK` line, one row per account and `NOT TRUSTED` for un-listed offered models. Replaces `route_model.py`, `SEEDS`, chains, ties and 11 old `route.*` config keys with `route.trust`, `route.fallback`, `route.bar`, `route.ladder`, `route.climb_n` and `route.room_min`.
+- `quota_fit.py --write-fits` writes Antigravity group weights (`gemini-4-hydrogen` borrowed from `gemini-4-neon`), the own/benchmark cost ratio and the task size spread to `fits.json`; `route_pick.cost_of` uses own median $ (>= 3 tasks) or scaled benchmark $ (never raw benchmark $ without a ratio).
 - A decision (`ref` + `record`) shows on its request and never closes it. `at: req:<m>` is refused: use `ref`. A landed commit still closes its request, unless a dispatch on it is running.
 - Claude Code reminds PMs of their configured closing-message language on each prompt. The Stop reminder also applies to later turns in the session.
 

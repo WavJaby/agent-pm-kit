@@ -2286,6 +2286,70 @@ class CostUsdOnly(unittest.TestCase):
         self.assertEqual(self.read(), raw)
 
 
+class TestMigration0125RoutingKeys(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.root = os.path.realpath(self.tmp.name)
+        self.path = os.path.join(self.root, ".agent-pm-kit", "delegation-orchestrator", "config.json")
+        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        self.m = importlib.util.module_from_spec(spec := importlib.util.spec_from_file_location("routing_keys_0_1_25", os.path.join(os.path.dirname(os.path.dirname(TOOL)), "migrations", "0.1.25_routing_keys.py")))
+        spec.loader.exec_module(self.m)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def write(self, doc):
+        with open(self.path, "w", encoding="utf-8") as f:
+            json.dump(doc, f)
+
+    def read(self):
+        with open(self.path, encoding="utf-8") as f:
+            return json.load(f)
+
+    def test_host_forbids_temp_pin_trial_and_keeps_modes(self):
+        future = 4_000_000_000
+        self.write({
+            "mode.savings_ratio": 1.4,
+            "route.pin": {"bounded": "haiku max"},
+            "route.forbid": {
+                "antigravity-unknown": {"harness": "antigravity", "kind": "unknown"},
+                "antigravity-gemini-4-carbon": {"model": "gemini-4-carbon", "harness": "antigravity"},
+                "no-neon": {"model": "gemini-4-neon", "harness": "antigravity"},
+            },
+            "route.trial.off": {"fable": "off", "gemini-3.8-flash": "off"},
+            "route.trial.ladder": "mechanical / bounded",
+            "route.trial.min_n": 7,
+            "route.offer": "gpt-6-luna",
+            "route.separate": {"opus": "burn"},
+            "_temp": {
+                "route.pin.bounded": {"value": "opus low", "until": future},
+                "mode.sprint_ratio": {"value": 0.6, "until": future},
+            },
+        })
+        self.assertTrue(self.m.pending(self.root))
+        lines = self.m.plan(self.root)
+        joined = "\n".join(lines)
+        self.assertIn("route.pin", joined)
+        self.assertIn("route.trust.gemini-4-neon = 'off'", joined)
+        self.assertIn("route.trust.fable = 'off'", joined)
+        self.assertIn("-> route.ladder", joined)
+        self.assertIn("-> route.climb_n", joined)
+        self.m.apply(self.root)
+        self.assertFalse(self.m.pending(self.root))
+        self.assertTrue(os.path.exists(self.path + ".pre-0.1.25"))
+        got = self.read()
+        self.assertEqual(got["mode.savings_ratio"], 1.4)
+        self.assertEqual(got["route.trust"], {"gemini-4-neon": "off", "fable": "off"})
+        self.assertEqual(got["route.ladder"], "mechanical / bounded")
+        self.assertEqual(got["route.climb_n"], 7)
+        self.assertEqual(got["_temp"], {"mode.sprint_ratio": {"value": 0.6, "until": future}})
+        for old in ("route.pin", "route.forbid", "route.trial.off", "route.trial.ladder", "route.trial.min_n", "route.offer", "route.separate"):
+            self.assertNotIn(old, got)
+        # rerun is a noop
+        self.m.apply(self.root)
+        self.assertEqual(self.read(), got)
+
+
 def run_classes_in_parallel(jobs):
     """Each TestCase class in its own interpreter, `jobs` at a time: every test builds its own temp HOME and project, and spends its time waiting on migrate.py / git subprocesses, so classes overlap their waits. -> exit code."""
     from concurrent.futures import ThreadPoolExecutor

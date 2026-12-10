@@ -100,9 +100,9 @@ class Parity(unittest.TestCase):
         # hooks read lib/config.mjs, tools read scripts/_config.py: same files, same rules (ignore: unknown key, other type, other list shape, other dict value kind, bool for a number; a dict merges over the default entries)
         skill = "delegation-orchestrator"
         user = {"mode.savings_ratio": 2, "mode.sprint_ratio": "0.5", "context.bands_k": {"default": [1, 2, 3], "fable": "off"}, "worker.caps_k": {"haiku": {"impl": 9}, "opus": "off"}, "report.default_range": {"5h": "3d", "7d": "2d"}, "pace.check_s": 30,
-                "fit.min_intervals": 30, "route.seed_weight_n": {"a": 1},
-                "worker.wrap_up_pct": True, "route.pin": {"design": "opus high"}, "no.such": 1,
-                "_temp": {"mode.sprint_ratio": {"value": 0.4, "until": 4e9}, "context.bands_k.opus": {"value": "off", "until": 4e9}, "route.pin.design": {"value": "x", "until": 1},
+                "fit.min_intervals": 30, "route.climb_n": {"a": 1},
+                "worker.wrap_up_pct": True, "route.fallback": {"design": "opus high"}, "no.such": 1,
+                "_temp": {"mode.sprint_ratio": {"value": 0.4, "until": 4e9}, "context.bands_k.opus": {"value": "off", "until": 4e9}, "route.fallback.design": {"value": "x", "until": 1},
                           "worker.caps_k.haiku": {"value": "bad", "until": 4e9}, "no.such": {"value": 1, "until": 4e9}}}  # live, live sub, expired, wrong type, unknown
         with tempfile.TemporaryDirectory() as d:
             os.makedirs(os.path.join(d, ".agent-pm-kit", skill))
@@ -115,11 +115,11 @@ class Parity(unittest.TestCase):
             eff = py[1]
             with open(os.path.join(ROOT, "skills", skill, "config.defaults.json"), encoding="utf-8") as f:
                 d0 = json.load(f)
-            self.assertEqual([eff["mode.savings_ratio"], eff["route.pin"]], [2, {**d0["route.pin"]["value"], "design": "opus high"}])  # valid overrides; a dict entry merges over the shipped ones
+            self.assertEqual([eff["mode.savings_ratio"], eff["route.fallback"]], [2, {**d0["route.fallback"]["value"], "design": "opus high"}])  # valid overrides; a dict entry merges over the shipped ones
             self.assertEqual(eff["context.bands_k"], {**d0["context.bands_k"]["value"], **user["context.bands_k"], "opus": "off"})  # dicts: named entries replaced, the rest keep their defaults; then the live temporary entry
             self.assertEqual(eff["worker.caps_k"], {**d0["worker.caps_k"]["value"], **user["worker.caps_k"]})
             self.assertEqual(eff["pace.check_s"], 30)
-            for k in ("worker.wrap_up_pct", "route.seed_weight_n", "report.default_range"):  # ignored (wrong type; "2d" outside choices) -> shipped value
+            for k in ("worker.wrap_up_pct", "route.climb_n", "report.default_range"):  # ignored (wrong type; "2d" outside choices) -> shipped value
                 self.assertEqual(eff[k], d0[k]["value"])
             self.assertEqual(eff["mode.sprint_ratio"], 0.4)  # a live temporary override applies over an ignored permanent one
             self.assertNotIn("no.such", eff)
