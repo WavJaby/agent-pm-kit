@@ -17,10 +17,13 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - A new request scoring 0.35 or more against an earlier one (open or closed) is refused and names that request, unless `new` gives a reason. Nearby requests print as `?` lines.
 
 ### Fixed
+- `context_usage.py --state` shows only the first worker node and a count of the rest, keeping session-start output compact.
 - `docs_state.py show --clean --session <id>` no longer blocks compaction on an ended routing attempt or commit-less implementer hand-back while a later-started dispatch of the same task is still running (such as a capped worker's continuation).
 - `context_usage.py --state` reads Codex's own latest usage-log entry (or prints `quota codex: no reading`) instead of falling back to `.claude/usage-now.json` when an `accounts.json` entry has no `cfg`.
 
 ### Changed
+- SessionStart resumes emit changed project-state lines when the diff is shorter than the full block; pace prompt text is suppressed when only digits change and re-arms after context replacement.
+- The project-docs skill is a third shorter: adopting a project, writing tools, hidden notes, papers and the project `CLAUDE.md` rules load from `references/` only when needed.
 - Routing results now count first-time passes and model-cause misses; landing auto-closes only one-dispatch attempts. Dotted model IDs work with config `set`/`unset`, and tool inventory checks the active worktree.
 - `route.py rank` records append-only picks with `P` and room, dispatch rows keep `Route:` reasons, legacy null rank fields are dropped, and the hook flags Role/Kind mismatches. Antigravity uses the shared routing rules, and its shipped Neon/Hydrogen `route.trust` caps are `max`.
 - `route.py rank` uses `route_pick.py` (pure Python, no numpy, tail-read usage log): picks a trusted open cell meeting `route.bar` (0.82) on the open account with the most room (burn/unlimited first), falling back to `route.fallback.<kind>` when none is open, and prints a `PICK` line, one row per account and `NOT TRUSTED` for un-listed offered models. Replaces `route_model.py`, `SEEDS`, chains, ties and 11 old `route.*` config keys with `route.trust`, `route.fallback`, `route.bar`, `route.ladder`, `route.climb_n` and `route.room_min`.

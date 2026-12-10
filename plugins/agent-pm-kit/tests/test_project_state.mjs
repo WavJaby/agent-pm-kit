@@ -376,7 +376,7 @@ const preCompact = (h, p, trigger, extra = {}) => h.run(hook("project-state.mjs"
 const startContext = (r) => JSON.parse(r.out).hookSpecificOutput.additionalContext;
 const STICKY_PM = "[hook:project-state -> PM; not from the Manager]\n";
 
-test("session-start: PM in a project with docs/.agent gets docs_state show + context_usage --state + its transcript path, on every source; compact says the summary is not a state carrier", () => withHome((h) => {
+test("session-start: full state on reset sources; unchanged resume is one line; compact says the summary is not a state carrier", () => withHome((h) => {
   const p = project(h, []); // marker, no ledger file rows: still derived state, nothing needs the ledger
   for (const source of ["startup", "resume", "clear", "compact"]) {
     const r = sessionStart(h, p, source);
@@ -386,6 +386,10 @@ test("session-start: PM in a project with docs/.agent gets docs_state show + con
       ? "Post-compaction state for the PM. The summary is not a state carrier; this is. Before acting on anything the summary lists as pending, check it against this block, and read every worker thread's status if the summary mentions a Manager interrupt."
       : "Project state for the PM, derived from the docs graph, git and the ledger.";
     assert.equal(JSON.parse(r.out).hookSpecificOutput.hookEventName, "SessionStart");
+    if (source === "resume") {
+      assert.equal(ctx, `${STICKY_PM}Project state: unchanged since the previous SessionStart.`);
+      continue;
+    }
     assert.ok(ctx.startsWith(`${STICKY_PM}${lead}\n\n$ docs_state.py show\n`), ctx.slice(0, 400));
     assert.match(ctx, /\n\n\$ context_usage\.py --state\n/);
     assert.doesNotMatch(ctx, /docs_state (not run|failed)|context_usage (not run|failed)/);
@@ -554,4 +558,60 @@ test("project-state prompt: marker present -> no question; a pre-I6 asked entry 
   assert.match(ctx(ask(h, old)), /no project state yet/);
   assert.equal(JSON.parse(fs.readFileSync(askedPath(h), "utf8"))[old].v, 2);
   assert.equal(ask(h, old).out, "");
+}));
+
+test("SessionStart resume: small changes emit added/gone lines; large diffs use the full block", () => withHome((h) => {
+  const p = project(h, []), ledger = path.join(p.proj, "docs", ".agent", ".ledger.jsonl"), ts = "2026-12-05T00:00:00.000Z";
+  const writeRequests = (items) => fs.writeFileSync(ledger, [{ t: "optin", ts: "2026-12-04T00:00:00.000Z", session: null }, ...items].map((r) => `${JSON.stringify(r)}\n`).join(""));
+  const request = (id, text) => ({ t: "req", id: `req:${id}`, ts, msg: `${SESSION.slice(0, 8)}.${String(id).padStart(8, "0")}`, text });
+  const start = (source, sid = SESSION) => sessionStart(h, p, source, { session_id: sid });
+  writeRequests([request(1, "old request"), request(2, "keep request")]);
+  assert.match(startContext(start("startup")), /request req:1 open.*old request/);
+  writeRequests([request(1, "new request"), request(2, "keep request")]);
+  const resume = startContext(start("resume"));
+  assert.match(resume, /Project state changes since the previous SessionStart:/);
+  assert.match(resume, /\+ request req:1 open.*new request/);
+  assert.match(resume, /gone: request req:1 open.*old request/);
+
+  const sid = uuid("de5340da"), oldItems = Array.from({ length: 20 }, (_, i) => request(i + 10, `old bulk request ${i}`));
+  writeRequests(oldItems);
+  assert.match(startContext(start("startup", sid)), /old bulk request 0/);
+  writeRequests(oldItems.map((r, i) => ({ ...r, text: `new bulk request ${i}` })));
+  const large = startContext(start("resume", sid));
+  assert.ok(large.startsWith(`${STICKY_PM}Project state for the PM, derived from the docs graph, git and the ledger.\n\n$ docs_state.py show\n`), large.slice(0, 300));
+  assert.match(large, /new bulk request 0/);
+  assert.doesNotMatch(large, /Project state changes since the previous SessionStart:|old bulk request/);
+}));
+
+test("SessionStart resume: missing/broken state prints full; stale blocks are cleaned without touching the current or unrelated files", () => withHome((h) => {
+  const p = project(h, []), dir = path.join(h.state, "cache", "project-state"), sidMissing = uuid("de5340db"), sidBroken = uuid("de5340dc"), sidStale = uuid("de5340dd"), sidFresh = uuid("de5340de"), unrelated = path.join(dir, "keep.json");
+  fs.mkdirSync(dir, { recursive: true });
+  const missing = startContext(sessionStart(h, p, "resume", { session_id: sidMissing }));
+  assert.ok(missing.startsWith(`${STICKY_PM}Project state for the PM, derived from the docs graph, git and the ledger.\n\n$ docs_state.py show\n`));
+  const brokenFile = path.join(dir, `${sidBroken}.json`), staleFile = path.join(dir, `${sidStale}.json`), freshFile = path.join(dir, `${sidFresh}.json`);
+  for (const file of [brokenFile, staleFile, freshFile]) fs.writeFileSync(file, file === brokenFile ? "{broken" : JSON.stringify({ block: "old block" }));
+  fs.writeFileSync(unrelated, "unrelated");
+  fs.utimesSync(brokenFile, new Date(0), new Date(0));
+  fs.utimesSync(staleFile, new Date(0), new Date(0));
+  fs.utimesSync(freshFile, new Date(), new Date());
+  const broken = startContext(sessionStart(h, p, "resume", { session_id: sidBroken }));
+  assert.ok(broken.startsWith(`${STICKY_PM}Project state for the PM, derived from the docs graph, git and the ledger.\n\n$ docs_state.py show\n`));
+  assert.deepEqual([fs.existsSync(brokenFile), fs.existsSync(staleFile), fs.existsSync(freshFile), fs.existsSync(unrelated)], [true, false, true, true]);
+}));
+
+test("SessionStart clear/compact re-arms pace prompt text", () => withHome((h) => {
+  h.write(".agent-pm-kit/usage-log.jsonl", "");
+  const p = project(h, []), script = h.write("pace-repeat.mjs", `import { pace } from ${JSON.stringify(new URL("../lib/pace.mjs", import.meta.url).href)};
+const p = { session_id: ${JSON.stringify(SESSION)}, cwd: ${JSON.stringify(h.home)} };
+const ctx = "parent ${SESSION} ctx 45K (written 2 min ago) band: over 80 % (fixture rule)\\nchild none written in the window";
+const quota = "0123ab closed 7d full room 0.50 left 0 % time-left 0 % used5 100 7d reset 12-17 05:00 5h reset 12-11 05:40";
+const read = async (name) => name === "context_usage.py" ? ctx : quota;
+process.stdout.write(await pace(p, "prompt", read));`);
+  const prompt = () => h.run(script);
+  assert.match(prompt().out, /pace: action needed/);
+  assert.equal(prompt().out, "");
+  sessionStart(h, p, "compact");
+  assert.match(prompt().out, /pace: action needed/);
+  sessionStart(h, p, "clear");
+  assert.match(prompt().out, /pace: action needed/);
 }));
