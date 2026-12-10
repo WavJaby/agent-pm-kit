@@ -1700,7 +1700,7 @@ def docs_graph_leg(tmp: Path) -> None:
     check("around a code node: who cites it, with state", "code CHANGED plan/topic/a.md L11" in p.stdout, p.stdout + p.stderr)
     check("around a code node: size = file lines", p.stdout.splitlines()[0] == "node src/a.c code 1L", p.stdout + p.stderr)
     p = tool("docs_graph.py", "around", f"docs/{PRIVATE}/plan/topic/b.md#S1", cwd=root)
-    check("around doc#Section: size = L<first>-<end>, parent = its doc, inbound link", p.stdout.splitlines()[:2] == ["node plan/topic/b.md#S1 section L3-6", "up plan/topic/b.md"]
+    check("around doc#Section: size = L<first>-<end>, its read line, parent = its doc, inbound link", p.stdout.splitlines()[:3] == ["node plan/topic/b.md#S1 section L3-6", f"read: Read docs/{PRIVATE}/plan/topic/b.md offset=3 limit=4", "up plan/topic/b.md"]
           and "1 in link plan/topic/a.md L11" in p.stdout, p.stdout + p.stderr)
     p = tool("docs_graph.py", "around", "plan/topic/big.md", cwd=root)
     check("around doc: size = <KB> <lines>L", p.stdout.splitlines()[0] == "node plan/topic/big.md 2.5KB 3L", p.stdout + p.stderr)
@@ -4010,10 +4010,78 @@ def legacy_marker_leg(tmp: Path) -> None:
     check("flag off: no listing is marked", not any("legacy" in x for x in quiet) and "legacy" not in (agent / "plan" / "t" / "README.md").read_text(encoding="utf-8"), str(quiet))
 
 
-LEGS = ("time_bounds", "code_root", "plain_worktree", "worktree_gate", "grammar", "index_rename", "same_stem", "citation_keys", "note_store", "docs_move", "docs_archive", "docs_drift_external", "docs_index_code_root", "docs_drift_links", "docs_drift_archive", "docs_layout",
+def symbol_intake_leg(tmp: Path) -> None:
+    """Symbol intake (req272 D3): the read line, same-file callees (an ambiguous name lists every match, a class's members out), over-cap class per member and function in parts, a callee block over the cap as names, a stale id with the outline (exit 0), a doc section's read line."""
+    print("\ndocs_graph symbol intake: read line, callees, caps, stale id")
+    root = tmp / "intake-proj"
+    root.mkdir()
+    new_project(root)
+    (root / "pkg").mkdir()
+    code = ("def helper(x):\n    \"\"\"Double x: a helper.\"\"\"\n    return x * 2\n\n\n"  # 1-3
+            "def main(a):\n    \"\"\"Entry point.\"\"\"\n    return helper(a) + helper(a) + Box.run(a) + Other.run(a)\n\n\n"  # 6-8
+            "class Box:\n    \"\"\"Holds a value.\"\"\"\n\n    def run(self, a):\n        \"\"\"Box run.\"\"\"\n        return a\n\n"  # 11-16
+            "    def size(self):\n        return 1\n\n\n"  # 18-19
+            "class Other:\n    def run(self, a):\n        return a\n")  # 22-24
+    (root / "pkg" / "intake.py").write_text(code, encoding="utf-8")
+    (root / "pkg" / "big.py").write_text("class Big:\n    \"\"\"Many members.\"\"\"\n" + "".join(f"    def m{i}(self):\n        return {i}\n" for i in range(80)), encoding="utf-8")
+    (root / "pkg" / "long.py").write_text("def big_fn():\n" + "    x = 1\n" * 319, encoding="utf-8")  # 1-320
+    (root / "pkg" / "many.py").write_text("".join(f"def f{i}():\n    return {i}\n" for i in range(150))  # f0 1-2 .. f149 299-300
+                                          + "def gather():\n    return " + " + ".join(f"f{i}()" for i in range(150)) + "\n", encoding="utf-8")  # 301-302
+    run(["git", "add", "-A"], root, check=True)
+    run(["git", "commit", "-qm", "code"], root, check=True)
+    topic = root / "docs" / PRIVATE / "plan" / "topic"
+    topic.mkdir(parents=True)
+    (topic / "b.md").write_text("---\nkind: plan\none_line: b\n---\n\n# b\n\n## S1 First\n\ntext\n\n## S2 Second\n\nmore\n", encoding="utf-8")  # S1 L8-11 (ends before S2, blank line included)
+
+    p = tool("docs_graph.py", "around", "pkg/intake.py#main", cwd=root)
+    out = p.stdout.splitlines()
+    check("intake: node line, then the read line with offset and limit of the span", out[:2] == ["node pkg/intake.py#main code L6-8", "read: Read pkg/intake.py offset=6 limit=3"], p.stdout + p.stderr)
+    at = out.index("calls (same file):") if "calls (same file):" in out else -1
+    check("intake: same-file callees, headers joined to one line, first doc line; an ambiguous name lists both matches",
+          at == 2 and out[at + 1:at + 6] == ["  L1-1 def helper(x): -- Double x: a helper.", "  L11-11 class Box: -- Holds a value.", "  L14-14 def run(self, a): -- Box run.",
+                                              "  L22-22 class Other:", "  L23-23 def run(self, a):"], p.stdout + p.stderr)
+    p = tool("docs_graph.py", "around", "pkg/intake.py#Box", cwd=root)
+    # Box's `run` / `size` are its own defs: their names drop from its identifiers, so Other.run is not a callee of Box.
+    out = p.stdout.splitlines()
+    check("intake: a class's own members, and the names they define, are not its callees; its span is one read",
+          out == ["node pkg/intake.py#Box code L11-19", "read: Read pkg/intake.py offset=11 limit=9", "up pkg/intake.py"], p.stdout + p.stderr)
+    (root / "pkg" / "attr.py").write_text("LIMIT = 3\ndef use():\n    return LIMIT\n", encoding="utf-8")  # LIMIT: attribute, not a callee
+    p = tool("docs_graph.py", "around", "pkg/attr.py#use", cwd=root)
+    check("intake: an attribute (a constant) named in a span is not a callee", p.stdout.splitlines() == ["node pkg/attr.py#use code L2-3", "read: Read pkg/attr.py offset=2 limit=2", "up pkg/attr.py"], p.stdout + p.stderr)
+
+    p = tool("docs_graph.py", "around", "pkg/big.py#Big", cwd=root)
+    out = p.stdout.splitlines()
+    check("intake: a class over the cap reads per member, one line each, `L.. name`",
+          out[0] == "node pkg/big.py#Big code L1-162" and out[1] == "read: Read pkg/big.py offset=3 limit=2  L3-4 Big.m0"
+          and out[80] == "read: Read pkg/big.py offset=161 limit=2  L161-162 Big.m79" and out[81] == "up pkg/big.py", p.stdout + p.stderr)
+    p = tool("docs_graph.py", "around", "pkg/long.py#big_fn", cwd=root)
+    check("intake: a function over the cap reads in parts of <= 150 lines",
+          p.stdout.splitlines()[:5] == ["node pkg/long.py#big_fn code L1-320", "read: in parts of <= 150 lines", "read: Read pkg/long.py offset=1 limit=150",
+                                        "read: Read pkg/long.py offset=151 limit=150", "read: Read pkg/long.py offset=301 limit=20"], p.stdout + p.stderr)
+    p = tool("docs_graph.py", "around", "pkg/many.py#gather", cwd=root)
+    out = p.stdout.splitlines()
+    # Room for callees = N - read line - calls line = 148; one of them is the `+k more` line, so 147 print in full.
+    check("intake: callees past the cap: the first that fit in full, then `+k more callees:` with the rest's names on one line",
+          out[2] == "calls (same file):" and out[3] == "  L1-1 def f0():" and out[149] == "  L293-293 def f146():"
+          and out[150] == "+3 more callees: f147, f148, f149" and out[151].startswith("up "), p.stdout + p.stderr)
+
+    p = tool("docs_graph.py", "around", "pkg/intake.py#helpe", cwd=root)
+    outline = ["outline pkg/intake.py:", "L1-3 helper", "L6-8 main", "L11-19 Box", "L14-16 Box.run", "L18-19 Box.size", "L22-24 Other", "L23-24 Other.run"]
+    check("stale id: the did-you-mean, then the file's outline (top-level and class members), exit 0",
+          p.returncode == 0 and p.stdout.splitlines() == ["`pkg/intake.py#helpe`: symbol not found; did you mean helper", *outline], p.stdout + p.stderr)
+
+    p = tool("docs_graph.py", "around", f"{PRIVATE}/plan/topic/b.md#S1", cwd=root)
+    check("intake: a doc section's read line, same rule (the doc is read from docs/); the section runs to the line before S2",
+          p.stdout.splitlines()[:2] == ["node plan/topic/b.md#S1 section L8-11", f"read: Read docs/{PRIVATE}/plan/topic/b.md offset=8 limit=4"], p.stdout + p.stderr)
+    p = tool("docs_graph.py", "around", f"{PRIVATE}/plan/topic/b.md#S2", cwd=root)
+    check("intake: a section running to EOF ends on the file's last line (no phantom line): its read limit stops there",
+          p.stdout.splitlines()[:2] == ["node plan/topic/b.md#S2 section L12-14", f"read: Read docs/{PRIVATE}/plan/topic/b.md offset=12 limit=3"], p.stdout + p.stderr)
+
+
+LEGS = ("time_bounds", "code_root","plain_worktree", "worktree_gate", "grammar", "index_rename", "same_stem", "citation_keys", "note_store", "docs_move", "docs_archive", "docs_drift_external", "docs_index_code_root", "docs_drift_links", "docs_drift_archive", "docs_layout",
         "migration_tools", "req_citation_migration", "docs_drift_orphan", "docs_landed", "migration_fixes", "docs_links", "docs_graph", "docs_candidates", "docs_state", "git_state", "docs_request", "seat", "docs_message_gate", "docs_request_policy",
         "docs_show", "derived_landing", "docs_drift_leak", "docs_drift_index_unknown", "repo_root", "shared_corpus", "docs_readme", "docs_data", "generated_stale",
-        "incremental_migration", "legacy_marker", "drain", "module_mirror", "routing_audit", "routing_landing", "docs_resolve", "own_docs", "migration", "ignore", "init", "coprocess")
+        "incremental_migration", "legacy_marker", "drain", "module_mirror", "symbol_intake", "routing_audit", "routing_landing", "docs_resolve", "own_docs", "migration", "ignore", "init", "coprocess")
 # Legs build their own `tmp / <name>` dirs and need nothing from the main project (`root`): each runs as a `--leg <name>` child beside the main sequence.
 # A leg is latency-bound (one `uv run` or hook-driven `git commit` after another, 0.5-1.5 s each), so concurrent legs overlap their waits; alone a leg costs what it cost in sequence.
 

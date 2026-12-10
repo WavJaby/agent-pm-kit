@@ -4,6 +4,12 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 
 ## [Unreleased]
 
+### Added
+- `docs_graph.py around <path#Symbol>` prints the symbol's span, a ready `read: Read <path> offset= limit=` line and the one-line headers of the same-file symbols it calls (attributes and its own members excluded), capped at `SYMBOL_READ_MAX` = 150 lines (larger classes per member, larger functions in parts, extra callees as one `+k more` line); a stale id prints did-you-mean plus the file outline. `doc#Section` ids get the `read:` line too.
+
+### Fixed
+- A docs section running to the end of its file ended one line past it, so its size and `read:` limit overshot.
+
 ### Changed
 - Worker intake reads a `read:` span first (`rules/worker.md`), the intake line runs for every `Nodes:` id (dropped the docs/ and code exemption), and `dispatch-log` warns the PM on a stale `doc#Section` or `path#Symbol` context id, naming did-you-mean candidates (`docs_state.py context`).
 

@@ -43,9 +43,13 @@ import re
 import sys
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from _project import CODE_ROOT, FRONTMATTER, Citation, code_citations, code_root, external_roots, frontmatter, git, is_archived, repo_root
 from docs_drift import _docs
+
+if TYPE_CHECKING:
+    from _lang import Symbol
 
 ROOT = repo_root()
 DOCS = ROOT / "docs"
@@ -152,13 +156,13 @@ def removed(code: Path, names: set[str]) -> dict[str, dict]:
 
 
 class Symbols:
-    """Symbols per cited file, parsed once, through the hidden-notes language backends (`_lang`)."""
+    """Symbols per cited file, parsed once, through the hidden-notes language backends (`_lang`): the one parse that citation states and docs_graph's intake share."""
 
     def __init__(self, code: Path):
         self.code, self.cache = code, {}
 
-    def lookup(self, path: str, symbol: str) -> str | None:
-        """None = found or not checkable; else the reason it does not resolve."""
+    def table(self, path: str) -> dict[str, Symbol] | str | None:
+        """{qualified name: Symbol} of a file, module excluded; a str = why its symbols cannot resolve; None = no backend (path-level only)."""
         if path not in self.cache:
             from _lang import backend_for, grammar_problem
 
@@ -171,11 +175,14 @@ class Symbols:
                 self.cache[path] = None  # no backend (C, TS today): path-level only
             else:
                 try:
-                    parsed = backend.parse(target.read_text(encoding="utf-8-sig"))
-                    self.cache[path] = {k: (s.lineno, s.endlineno) for k, s in parsed.items() if k}
+                    self.cache[path] = {k: s for k, s in backend.parse(target.read_text(encoding="utf-8-sig")).items() if k}
                 except Exception as error:  # a backend raises its own parser's errors; any of them = cannot resolve
                     self.cache[path] = f"source does not parse: {type(error).__name__}"
-        known = self.cache[path]
+        return self.cache[path]
+
+    def lookup(self, path: str, symbol: str) -> str | None:
+        """None = found or not checkable; else the reason it does not resolve."""
+        known = self.table(path)
         if known is None:
             return None
         if isinstance(known, str):
@@ -187,10 +194,22 @@ class Symbols:
 
     def span(self, path: str, symbol: str) -> tuple[int, int] | None:
         """1-based inclusive line span of a symbol the backend keyed; None when not found or not checkable (no backend, no parse)."""
-        if self.lookup(path, symbol) is not None:
+        known = self.table(path)
+        if not isinstance(known, dict) or symbol not in known or not known[symbol].lineno:
             return None
-        known = self.cache[path]
-        return known[symbol] if isinstance(known, dict) and known[symbol][0] else None
+        return known[symbol].lineno, known[symbol].endlineno
+
+    def outline(self, path: str) -> list[Symbol]:
+        """Top-level and class-member symbols of a file, by line; [] when its symbols are not checkable."""
+        known = self.table(path)
+        if not isinstance(known, dict):
+            return []
+
+        def shown(name: str) -> bool:
+            parent = name.rpartition(".")[0]
+            return parent == "" or (parent in known and known[parent].kind == "class")
+
+        return sorted((s for k, s in known.items() if shown(k)), key=lambda s: s.lineno)
 
 
 # --- resolver -----------------------------------------------------------------------------
