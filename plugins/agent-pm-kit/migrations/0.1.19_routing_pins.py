@@ -33,8 +33,11 @@ def _file(root):
     return os.path.join(root, "." + _lib()[1].NAME, "delegation-orchestrator", "config.json")
 
 
+SHIPPED_0119 = {"mechanical": "haiku high", "bounded": "haiku max", "unknown": "opus low", "design": "opus medium", "research": "haiku xhigh", "review": "opus medium", "test": "haiku high", "plan": "opus medium"}
+
+
 def _shipped():
-    return _lib()[0].defaults("delegation-orchestrator")[NEW]["value"]
+    return (_lib()[0].defaults("delegation-orchestrator").get(NEW) or {}).get("value", SHIPPED_0119)
 
 
 def convert(u, now):
