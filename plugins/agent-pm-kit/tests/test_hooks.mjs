@@ -129,19 +129,26 @@ test("session-note SubagentStart: a pm-kit worker agent gets worker.md + the wor
   };
   const text = (f) => fs.readFileSync(path.join(PLUGIN, "rules", f), "utf8").trim();
   // binds per module, literal (rules/modules.json): workers see these, never reply-shape (binds pm)
-  const workerMods = ["language", "source-tags", "writing", "line-breaks", "commits", "efficiency"];
-  let c = ctx(); // no setup yet: every module on
+  const workerMods = ["language", "source-tags", "writing", "line-breaks", "commits", "efficiency", "code-search-auto"];
+  const names = Object.keys(JSON.parse(fs.readFileSync(path.join(PLUGIN, "rules", "modules.json"), "utf8"))); // the manifest's names: offered
+  let c = ctx(); // no setup yet: every module on, a group only its default member (Auto)
   assert.match(c, /^\[hook:session-note -> Worker; not from the Manager\]\n/);
   assert.ok(c.includes(text("worker.md")));
   for (const m of workerMods) assert.ok(c.includes(text(`modules/${m}.md`)), m);
+  assert.ok(!c.includes(text("modules/code-search-builtin.md")));
   assert.ok(!c.includes(text("modules/reply-shape.md")));
   assert.doesNotMatch(c, /Report to the PM in English/); // module language's own text carries it
   assert.match(c, /^Context cap, soft .*model not known here/m);
   assert.ok(c.includes(path.join(PLUGIN, "skills", "project-docs", "SKILL.md")));
-  write(".agent-pm-kit/setup.json", { choice: "import", modules: ["commits"] });
+  write(".agent-pm-kit/setup.json", { choice: "import", modules: ["commits", "code-search-builtin"], offered: names });
+  c = ctx(); // Built-in answered: its text, never Auto's
+  assert.ok(c.includes(text("modules/code-search-builtin.md")) && !c.includes(text("modules/code-search-auto.md")));
+  write(".agent-pm-kit/setup.json", { choice: "import", modules: ["commits"], offered: names }); // Not installed: no finder text at all
   c = ctx();
   assert.ok(c.includes(text("worker.md")) && c.includes(text("modules/commits.md")));
   for (const m of workerMods.filter((m) => m !== "commits")) assert.ok(!c.includes(text(`modules/${m}.md`)), m);
+  assert.doesNotMatch(text("worker.md"), /files_with_matches|rg -l|git grep -l/); // worker.md alone names no finder
+  assert.doesNotMatch(c, /files_with_matches|rg -l|git grep -l/);
   assert.doesNotMatch(c, /in English/);
   write(".agent-pm-kit/setup.json", { choice: "skip", modules: [] }); // rules declined: the worker contract stays, no module
   c = ctx();
@@ -313,7 +320,7 @@ test("session-note --worker-note --platform: the rule text is pasted unless the 
   const rulesDir = path.join(PLUGIN, "rules");
   const texts = [fs.readFileSync(path.join(rulesDir, "worker.md"), "utf8").trim()];
   for (const [name, m] of Object.entries(JSON.parse(fs.readFileSync(path.join(rulesDir, "modules.json"), "utf8")))) {
-    if (m.binds === "workers" || m.binds === "all") texts.push(fs.readFileSync(path.join(rulesDir, "modules", `${name}.md`), "utf8").trim());
+    if ((m.binds === "workers" || m.binds === "all") && (!m.group || m.default)) texts.push(fs.readFileSync(path.join(rulesDir, "modules", `${name}.md`), "utf8").trim());
   }
   const tool = `${PLUGIN.split(path.sep).join("/")}/skills/project-docs/tools/docs_graph.py`;
   const project = (name, marker) => {

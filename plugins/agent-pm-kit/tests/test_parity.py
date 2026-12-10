@@ -409,6 +409,35 @@ class Parity(unittest.TestCase):
                 py = setup.module_on("tidy", {} if not isinstance(rec, dict) else rec)
                 self.assertEqual(js, py, rec)
 
+    def test_module_on_groups_equal(self):
+        # rule groups on a fixture manifest: no record, a group nobody offered (default on), offered with none chosen (all off), a chosen member, declined, malformed modules
+        url = "file:///" + os.path.join(ROOT, "lib", "modules.mjs").replace("\\", "/").lstrip("/")
+        sys.path.insert(0, os.path.join(ROOT, "tools"))
+        import setup
+        cs = {"group": "code-search", "question": "Which?", "example": "e", "binds": "all", "settings_keys": []}
+        entries = {"tidy": {"question": "Tidy?", "example": "t", "binds": "pm", "settings_keys": []},
+                   "code-search-auto": {**cs, "label": "Auto", "default": True}, "code-search-builtin": {**cs, "label": "Built-in"}}
+        names = list(entries)
+        recs = [None, {"choice": "import", "rules": ["roles"]}, {"choice": "import", "modules": ["tidy"], "offered": ["tidy"]},
+                {"choice": "import", "modules": ["tidy"], "offered": ["tidy", "code-search-builtin"]}, {"choice": "import", "modules": ["code-search-builtin"], "offered": names},
+                {"choice": "import", "modules": []}, {"choice": "skip", "rules": "declined", "modules": [], "offered": names}, {"choice": "import", "modules": "tidy"}]
+        with tempfile.TemporaryDirectory() as d:
+            rules = os.path.join(d, "rules")
+            os.makedirs(os.path.join(rules, "modules"))
+            with open(os.path.join(rules, "modules.json"), "w", encoding="utf-8") as f:
+                json.dump(entries, f)
+            for n in names:
+                with open(os.path.join(rules, "modules", f"{n}.md"), "w", encoding="utf-8") as f:
+                    f.write(f"# {n}\n\n- a line\n")
+            for rec in recs:
+                with self.subTest(rec=rec), tempfile.TemporaryDirectory() as st:
+                    if rec is not None:
+                        with open(os.path.join(st, "setup.json"), "w", encoding="utf-8") as f:
+                            f.write(rec if isinstance(rec, str) else json.dumps(rec))
+                    js = run([shutil.which("node"), "--input-type=module", "-e", f"import * as m from {json.dumps(url)}; console.log(JSON.stringify({json.dumps(names)}.map((n) => m.moduleOn(n, {json.dumps(st)}, {json.dumps(d)}))))"], st)
+                    py = [setup.module_on(n, {} if not isinstance(rec, dict) else rec, mod_root=rules) for n in names]
+                    self.assertEqual(js, py, rec)
+
     def test_keepalive_poll_is_the_job_interval(self):
         # keepalive.mjs derives its idle threshold from the tick interval that schedule.py installs
         url = "file:///" + os.path.join(ROOT, "lib", "keepalive.mjs").replace("\\", "/").lstrip("/")

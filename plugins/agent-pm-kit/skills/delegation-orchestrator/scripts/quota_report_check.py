@@ -19,6 +19,7 @@ Real-log checks: no clock interval spans a reset or an account switch; machines 
 Estimates (quota-estimate mode, Claude tabs): every cell re-derived from the fit-table weights and its data-spend (sum of spend x %/$, dash iff a term has no usable weight); the owner and model tables add up; mode toggle and the methods' weight header present.
 Fable 7 d: the header multiplier and band re-derived from the displayed direct and Opus-remainder rows; the insufficiency marker vs data-n / data-min; data-n re-derived from the log's joined 7 d intervals; the used7 Fable paths end at each account's last fable7 (cap line at FABLE_CAP_PCT); the scoped_w cross-check counts re-derived from the log.
 --selftest: synthetic interleaved two-account log in a temp dir: per-account series and intervals, one path per account, per-account "other client" flag, session -> account attribution, synthetic fit (+2 % on $0 flagged, +8 % outlier kept), remote import, low-data account page, batched fit/LOWESS solvers equal the per-problem loops, cache equal to cold (transcript fresh/append/shrink/rewrite/mtime/corrupt; fit and band memo; --no-cache rebuild); Fable 7 d (constructed weights exact, page checks pass, corrupted copies FAIL); worker task parse (line / none, context_usage child names) and the --by-task rollup (hand numbers).
+--selftest --no-browser: only the groups that start no headless browser (cache, parsing, ...; the full --selftest runs them too, the same PASS lines); a group that starts a browser FAILs the run, so the split cannot rot.
 Exit 1 on any FAIL, 2 on a usage error.
 
 Language: the page's own html lang picks the string table (quota_report.set_lang); --selftest builds its pages in --lang (default <state>/options.json reply_language, else English).
@@ -103,6 +104,9 @@ def find_browser():
 
 def browser():
     """-> browser executable (--browser, else find_browser()); exits 2 when none: the slot checks cannot run without rendering."""
+    if _BROWSER.get("forbidden"):  # --selftest --no-browser: a group that needs a browser belongs to the full run
+        print("FAIL --no-browser: a group started a headless browser; its group in _selftest_groups must say so (browser flag)")
+        sys.exit(1)
     if _BROWSER["path"] is None:
         _BROWSER["path"] = find_browser()
     if not _BROWSER["path"]:
@@ -1754,12 +1758,13 @@ def broken(fn, *args, **kwargs):
     return r
 
 
-def selftest():
+def selftest(browser_free=False):
     """Every block's verdict counts: the block returns (_selftest_blocks, summed) and every PASS/FAIL line printed (a printed FAIL fails the run even when its return is 0).
-    broken() runs are expected detections: they print '  expected ...' and fail nothing. -> 1 on any unexpected FAIL or block return."""
+    broken() runs are expected detections: they print '  expected ...' and fail nothing. -> 1 on any unexpected FAIL or block return.
+    browser_free: only the groups that start no browser (--no-browser)."""
     tap = _VerdictTap(sys.stdout)
     with contextlib.redirect_stdout(tap):
-        blocks = _selftest_blocks()
+        blocks = _selftest_blocks(browser_free)
     print(f"selftest verdicts: {tap.passes} PASS, {tap.fails} FAIL, {tap.expected} expected detections (broken inputs); block returns sum {blocks}")
     return int(bool(blocks) or tap.fails > 0)
 
@@ -2010,7 +2015,7 @@ def samples_selftest():
     return int(not ok)
 
 
-def _selftest_blocks():
+def _selftest_blocks(browser_free=False):
     """Synthetic interleaved log (usage_refresh.py --all-accounts shape): A and B both sampled every 60 s for 6 h (A 10 s, B 20 s past each minute: < 30 s, so the sample nearest HH:00 is never a tie), separate reset times and used %;
     temp files only, never the real log. Expected (derived from the construction, not from the code under test): 361 samples from HH:00:10 to +6 h -> 6 clock hours per account; A +1 % per 30 samples = 2 %/h, B +1 % per 20 = 3 %/h."""
     import tempfile, json
@@ -2032,10 +2037,62 @@ def _selftest_blocks():
     nsamp = q.intervals_by_acct(rows, {}, "5h", 1800)
     ok2 = all(len(v) == 12 for v in nsamp.values())  # 360 min / 30 min per account
     print(f"{'PASS' if ok2 else 'FAIL'} synthetic sample-anchored: {[(a, len(v)) for a, v in nsamp.items()]} (expect 12 each)")
-    wins = {a.get("data-acct"): stamp_of(a)["wins"] for a, _ in slot_list(mini_dom(rows, rows[-1]["t"] + 600)) if a.get("data-slot") == "quota-used5"}
-    ok3 = wins == {SYN_A: 1, SYN_B: 1}
-    print(f"{'PASS' if ok3 else 'FAIL'} synthetic chart: step-line windows per account {wins} (expect 1 each: interleaving is no window boundary)")
-    return bad + (not ok) + (not ok2) + (not ok3) + plan_selftest() + icons_selftest() + samples_selftest() + other_client_selftest(rows) + attribution_selftest() + dispatch_selftest() + robust_selftest() + page_selftest(rows) + est_selftest() + kind_selftest() + batch_selftest() + cache_selftest() + cache_append_selftest() + key_scope_selftest() + fable_selftest() + forecast_selftest() + fc_line_selftest() + layout_selftest() + bars_selftest() + controls_selftest() + table_selftest() + conv_few_selftest() + conv_bars_selftest() + conv_filter_selftest() + meter_tick_selftest() + status_keys_selftest() + title_selftest() + marks_selftest(rows) + axis_selftest() + trend_ratio_selftest() + task_selftest() + check_codex() + codex_archived_selftest() + free_selftest() + platforms_selftest({}) + platforms_selftest(SYNTH_PRICE) + unpriced_selftest() + t3_absent_selftest() + rollout_cache_selftest() + browser_probe_selftest() + len(RENDER_ERRORS)
+    total = bad + (not ok) + (not ok2)
+    if not browser_free:  # the chart check draws a page: a browser
+        wins = {a.get("data-acct"): stamp_of(a)["wins"] for a, _ in slot_list(mini_dom(rows, rows[-1]["t"] + 600)) if a.get("data-slot") == "quota-used5"}
+        ok3 = wins == {SYN_A: 1, SYN_B: 1}
+        print(f"{'PASS' if ok3 else 'FAIL'} synthetic chart: step-line windows per account {wins} (expect 1 each: interleaving is no window boundary)")
+        total += not ok3
+    for fn, args, starts_browser in _selftest_groups(rows):
+        if not (browser_free and starts_browser):
+            total += fn(*args)
+    return total + len(RENDER_ERRORS)
+
+
+def _selftest_groups(rows):
+    """(group, args, starts a browser) in the full run's order; --no-browser runs the False ones. A False group that starts a browser FAILs (browser())."""
+    return [
+        (plan_selftest, (), True),
+        (icons_selftest, (), False),
+        (samples_selftest, (), False),
+        (other_client_selftest, (rows,), False),
+        (attribution_selftest, (), False),
+        (dispatch_selftest, (), False),
+        (robust_selftest, (), False),
+        (page_selftest, (rows,), True),
+        (est_selftest, (), False),
+        (kind_selftest, (), False),
+        (batch_selftest, (), False),
+        (cache_selftest, (), False),
+        (cache_append_selftest, (), False),
+        (key_scope_selftest, (), False),
+        (fable_selftest, (), True),
+        (forecast_selftest, (), False),
+        (fc_line_selftest, (), True),
+        (layout_selftest, (), False),
+        (bars_selftest, (), True),
+        (controls_selftest, (), False),
+        (table_selftest, (), False),
+        (conv_few_selftest, (), False),
+        (conv_bars_selftest, (), False),
+        (conv_filter_selftest, (), True),
+        (meter_tick_selftest, (), False),
+        (status_keys_selftest, (), False),
+        (title_selftest, (), False),
+        (marks_selftest, (rows,), True),
+        (axis_selftest, (), False),
+        (trend_ratio_selftest, (), False),
+        (task_selftest, (), False),
+        (check_codex, (), False),
+        (codex_archived_selftest, (), False),
+        (free_selftest, (), False),
+        (platforms_selftest, ({},), True),
+        (platforms_selftest, (SYNTH_PRICE,), True),
+        (unpriced_selftest, (), False),
+        (t3_absent_selftest, (), False),
+        (rollout_cache_selftest, (), False),
+        (browser_probe_selftest, (), True),
+    ]
 
 
 def has_trend(attrs, body):
@@ -4181,10 +4238,13 @@ def main():
     ap.add_argument("report", nargs="?", metavar="REPORT", help="quota report HTML to check (default: newest <state>/reports/quota-*.html); its html lang picks the string table")
     ap.add_argument("--selftest", action="store_true", help="run the synthetic self-tests instead (temp files only)")
     ap.add_argument("--lang", default=None, help="--selftest only: language of the synthetic pages, BCP-47 as quota_report --lang (default: reply_language in <state>/options.json, else English)")
+    ap.add_argument("--no-browser", action="store_true", help="--selftest only: run just the groups that start no headless browser (cache, parsing, ...); a group that tries to start one FAILs the run")
     ap.add_argument("--browser", metavar="PATH", default="", help="headless Chrome/Edge for the chart renders: a path or a PATH name (default: first found, see BROWSERS / BROWSER_NAMES)")
     a = ap.parse_args()
     if a.lang and not a.selftest:
         ap.error("--lang is for --selftest; a REPORT's language is its html lang")
+    if a.no_browser and not a.selftest:
+        ap.error("--no-browser is for --selftest")
     if a.browser:
         exe = shutil.which(a.browser)  # a path that exists and is executable, or a name on PATH
         if not exe:
@@ -4194,7 +4254,8 @@ def main():
         if a.report is not None:
             ap.error("--selftest takes no REPORT")
         set_lang(_paths.reply_language() if a.lang is None else a.lang)
-        b = selftest()
+        _BROWSER["forbidden"] = a.no_browser
+        b = selftest(browser_free=a.no_browser)
         print("FAIL selftest" if b else "PASS selftest")
         sys.exit(1 if b else 0)
     f = a.report
