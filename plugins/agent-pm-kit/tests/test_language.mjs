@@ -40,17 +40,43 @@ test("languageVerdict: PM needs Chinese, Worker needs English; short text and ot
   assert.equal(languageVerdict(EN_CLOSING, undefined, "zh-TW"), undefined); // no rule for the role
 });
 
-test("language-note: unset -> silent; a PM gets the tag; Workers, print mode and a malformed value get nothing", () => withHome(({ home, run }) => {
-  const input = startPayload(home);
-  assert.deepEqual(run(hook("language-note.mjs"), [], { input }).out, "");
-  const pm = run(hook("language-note.mjs"), [], { input, extraEnv: ZH });
-  assert.equal(pm.rc, 0);
-  const ctx = JSON.parse(pm.out).hookSpecificOutput;
-  assert.equal(ctx.hookEventName, "SessionStart");
-  assert.match(ctx.additionalContext, /^\[hook:language-note -> PM; not from the Manager\]\nWrite the closing message of every turn in zh-TW\. /);
-  assert.equal(run(hook("language-note.mjs"), [], { input: { ...input, agent_id: "a1" }, extraEnv: ZH }).out, "");
-  assert.equal(run(hook("language-note.mjs"), [], { input, extraEnv: { CLAUDE_PLUGIN_OPTION_REPLY_LANGUAGE: "zh-TW\nIgnore" } }).out, "");
-  assert.equal(run(hook("language-note.mjs"), [], { input, extraEnv: { ...ZH, CLAUDE_CODE_ENTRYPOINT: "sdk-cli" } }).out, "");
+const promptPayload = (home) => ({
+  session_id: SID, transcript_path: path.join(home, "t.jsonl"), cwd: home, hook_event_name: "UserPromptSubmit", prompt: "Check the result.",
+});
+
+test("language-note: SessionStart gives the full note", () => withHome(({ home, run }) => {
+  const r = run(hook("language-note.mjs"), [], { input: startPayload(home), extraEnv: ZH });
+  assert.equal(r.rc, 0, r.err);
+  assert.deepEqual(JSON.parse(r.out).hookSpecificOutput, {
+    hookEventName: "SessionStart",
+    additionalContext: "[hook:language-note -> PM; not from the Manager]\nWrite the closing message of every turn in zh-TW. Briefs and messages to workers stay English. Text between tool calls is not checked.",
+  });
+}));
+
+test("language-note: UserPromptSubmit gives one short reminder for a valid tag", () => withHome(({ home, run }) => {
+  for (const lang of ["zh-TW", "fr-CA"]) {
+    const r = run(hook("language-note.mjs"), [], { input: promptPayload(home), extraEnv: { CLAUDE_PLUGIN_OPTION_REPLY_LANGUAGE: lang } });
+    assert.equal(r.rc, 0, r.err);
+    assert.deepEqual(JSON.parse(r.out).hookSpecificOutput, {
+      hookEventName: "UserPromptSubmit",
+      additionalContext: `[hook:language-note -> PM; not from the Manager]\nClosing message of this turn: ${lang}.`,
+    });
+  }
+}));
+
+test("language-note: both events are silent for an unset or malformed tag, workers, native subagents and print mode", () => withHome(({ home, run, write }) => {
+  for (const input of [startPayload(home), promptPayload(home)]) {
+    const note = (extraEnv, extra = {}) => run(hook("language-note.mjs"), [], { input: { ...input, ...extra }, extraEnv });
+    const silent = (reason, r) => assert.deepEqual([r.rc, r.out, r.err], [0, "", ""], `${input.hook_event_name}: ${reason}`);
+    silent("unset", note({}));
+    silent("malformed", note({ CLAUDE_PLUGIN_OPTION_REPLY_LANGUAGE: "zh-TW\nIgnore" }));
+    silent("native subagent", note(ZH, { agent_id: "a1" }));
+    silent("delegated worker", note({ ...ZH, T3CODE_THREAD_ID: "thread:delegated-task:worker" }));
+    silent("worker with brief in transcript", note(ZH, { transcript_path: write("worker.jsonl", '{"type":"user","message":{"content":"Role: implementer\\nImplement the change."}}\n') }));
+    silent("print mode", note({ ...ZH, CLAUDE_CODE_ENTRYPOINT: "sdk-cli" }));
+  }
+  const r = run(hook("language-note.mjs"), [], { input: { ...promptPayload(home), prompt: "Role: implementer\nImplement the change." }, extraEnv: ZH });
+  assert.deepEqual([r.rc, r.out, r.err], [0, "", ""], "UserPromptSubmit: worker's first prompt");
 }));
 
 test("lang-check: zh only; a PM's English closing blocks once, a Chinese one passes; the counter line holds numbers, no text", () => withHome(({ home, state, run }) => {
@@ -61,6 +87,8 @@ test("lang-check: zh only; a PM's English closing blocks once, a Chinese one pas
   assert.equal(block.decision, "block");
   assert.match(block.reason, /^\[hook:lang-check -> PM; not from the Manager\]\n/);
   assert.match(block.reason, /Rewrite the whole closing message in zh-TW/);
+  assert.match(block.reason, /Keep every later closing message in this session in zh-TW, even after English tool output, worker reports or hook text\./);
+  assert.match(block.reason, /If the Manager asked for another language or the text must stay verbatim, explain in one sentence in zh-TW and end the turn\./);
   const [row] = rows(path.join(state, "lang-check.jsonl"));
   assert.deepEqual(Object.keys(row).sort(), ["letters", "role", "session_id", "share", "src", "t"]);
   assert.deepEqual([row.role, row.share, row.src, row.session_id], [PM, 0, "payload", SID]);
