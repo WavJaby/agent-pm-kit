@@ -5,6 +5,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 ## [Unreleased]
 
 ### Added
+- JavaScript source (`.js`, `.mjs`, `.cjs`) supports `docs_graph.py around path#Symbol` and hidden notes on functions, classes, methods, `const` arrows and ESM / CommonJS exports. Repeated names take `[get]` / `[set]` / `[n]`; damaged declarations stay `PARTIAL` and keep their markers.
 - C source and headers support `docs_graph.py around path#Symbol` and hidden notes on functions, prototypes, structs, enums and typedefs. Repeated declarations share a key. Functions with syntax errors keep a verified span when their name and closing brace can be resolved.
 - `docs_graph.py around <path#Symbol>` prints the symbol's span, a ready `read: Read <path> offset= limit=` line and the one-line headers of the same-file symbols it calls (attributes and its own members excluded), capped at `SYMBOL_READ_MAX` = 150 lines (larger classes per member, larger functions in parts, extra callees as one `+k more` line); a stale id prints did-you-mean plus the file outline. `doc#Section` ids get the `read:` line too.
 - Setup asks one code-search question, "What finds code whose location is unknown?": Auto (default, Recommended: the code-graph tool this project has, else Grep), Built-in (Grep names first, then a range), or Not installed (your own tool decides). Graphify `--strict` is named in the Built-in and Auto answers. An existing install gets Auto on the next sync; no action needed on update.

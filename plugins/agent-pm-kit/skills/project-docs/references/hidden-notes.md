@@ -10,7 +10,7 @@ Keep the conclusion in source ("window must be >= 4096"), the evidence in the no
 
 ## Writing a note
 
-A marker is `@@` at the start of a line inside a doc block: a Python module, class, function or attribute docstring (an attribute's docstring is the string literal on the line below it, at the attribute's own indent), a Java or C `/** */` block immediately before a declaration, or a Rust doc run (see language sections below). Text from the marker to the end of the block is the note; text above the marker stays as human documentation.
+A marker is `@@` at the start of a line inside a doc block: a Python module, class, function or attribute docstring (an attribute's docstring is the string literal on the line below it, at the attribute's own indent), a Java, C or JavaScript `/** */` block immediately before a declaration, or a Rust doc run (see language sections below). Text from the marker to the end of the block is the note; text above the marker stays as human documentation.
 
 ```python
 WINDOW: int = 4096
@@ -99,6 +99,15 @@ private static final int MAX_RETRIES = 3;
 - Not keyed: macro invocations, `use`, items inside a function body, tuple-struct fields, fields of a struct-like variant, bodiless `mod m;`, anything inside an ERROR range.
 - Partial parse: an ERROR range gets no keys; clean items outside it are keyed. `stale` prints `PARTIAL <path>` with the line ranges. A note inside such a range reads LOST, and the PARTIAL line above it says why.
 - Every key shape of every backend is citable (`_project._SYMBOL`; selftest `citation_keys_leg`): a mention `` `path#Sym` `` and a link `[label](path#Sym)`, whose parentheses pair up. A symbol never starts with a digit (a line number) or `<` (a placeholder).
+
+### JavaScript (`.js`, `.mjs`, `.cjs`; `tools/_lang_js.py`, full rules in its module docstring)
+
+- Doc block: a `/** */` block (`/**/` is not one) immediately before a declaration. Before `import` or a directive string at file head it is the file's note.
+- Keys: `name` for functions, classes, `const f = () =>`, `let` / `var`; `Class.method`, `Class.field`, `Class.#private`, `Class.[expr]` for a computed name; `default` for an anonymous `export default`.
+- CommonJS: `exports.x` and `module.exports.x` key `x`; `module.exports = {...}` members key bare; `module.exports = function` keys `exports`; `X.prototype.m =` keys `X.m`; object literal members key `obj.member`.
+- Collision: a getter/setter pair or a static and an instance member take `[get]` / `[set]` / `[static]` when the tags tell them apart; else `[2]`, `[3]` in source order. A repeat is never refused.
+- Not keyed: statements inside bodies, destructured bindings, values wrapped in a call (`Object.freeze({...})`), IIFEs, `exports[expr]`, assignments to targets other than `exports`, `module.exports`, `X.prototype`.
+- Damaged declaration: keyed only when its body braces close on their own and its header is error-free. Otherwise its lines are `PARTIAL` in `stale` and its marker stays in source. A damaged `export { x as null }` declares no key: only its line is partial.
 
 ## Lookup: which notes a file gets
 
@@ -192,7 +201,7 @@ A project whose `.notes-hashes.json` or index still holds dotted keys (`src.a.b.
 
 `tools/_lang.py` is the `Backend` contract:
 
-- `parse(text)`: symbols keyed by qualified name inside the file, the module under `""`; no whitespace or backtick in a key; raises on text that will not parse (C and Rust report skipped syntax through `partial`).
+- `parse(text)`: symbols keyed by qualified name inside the file, the module under `""`; no whitespace or backtick in a key; raises on text that will not parse (C, Rust and JavaScript report skipped syntax through `partial`; JavaScript never raises).
 - `partial(text)`: line ranges that `parse` skipped.
 - `strip(text, cuts)`: removes the note half of each doc block, keeps the human half.
 - `shape(text)`: the code with documentation set aside; `extract` requires it identical before and after.

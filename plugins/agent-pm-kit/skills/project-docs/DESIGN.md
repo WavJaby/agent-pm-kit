@@ -90,7 +90,7 @@ Specific to the hidden-notes mechanism (`notes.py`, the hooks); usage is in [ref
 
 ### The selftest
 
-`selftest.py` drives the real entry points (`uv run notes.py`, `git commit`, the installed gate) in a temp directory: extraction, the store, STALE / LOST / STRANDED, the Python legs in `main`, the Java, Rust and C legs (`java_leg`, `rust_leg`, `c_leg`), the code root, same-stem and citation-key legs (`code_root_leg`, `same_stem_leg`, `citation_keys_leg`), the migration (`migration_leg`) and the commit gate. Nothing outside the temp directory is touched. Run it before shipping a change to `notes.py` or the hooks.
+`selftest.py` drives the real entry points (`uv run notes.py`, `git commit`, the installed gate) in a temp directory: extraction, the store, STALE / LOST / STRANDED, the Python legs in `main`, the Java, Rust, C and JavaScript legs (`java_leg`, `rust_leg`, `c_leg`, `js_leg`), the code root, same-stem and citation-key legs (`code_root_leg`, `same_stem_leg`, `citation_keys_leg`), the migration (`migration_leg`) and the commit gate. Nothing outside the temp directory is touched. Run it before shipping a change to `notes.py` or the hooks.
 
 ## Tool docstring: measurements
 
@@ -101,6 +101,6 @@ Specific to the hidden-notes mechanism (`notes.py`, the hooks); usage is in [ref
 
 `notes.py` is a language-neutral core over one `Backend` per language. `tools/_lang.py` is the contract (its docstring holds the identity rule and what each method owes the core); `_LANGUAGES` lists the implementations. The core owns keys, digests, the index, every report and every command; a backend owns how its language spells a definition and a doc block.
 
-Parsers: Python reads with the stdlib `ast`, so the tool needs no third-party parser; its keys follow griffe's static visitor, re-derived on `ast` (`_lang_python.py` header). Java, Rust and C use tree-sitter: `javalang` stops at Java 8 (`_lang_java.py` header).
+Parsers: Python reads with the stdlib `ast`, so the tool needs no third-party parser; its keys follow griffe's static visitor, re-derived on `ast` (`_lang_python.py` header). Java, Rust, C and JavaScript use tree-sitter: `javalang` stops at Java 8 (`_lang_java.py` header).
 
 Adding a language: one `_lang_<name>.py`, one row in `_LANGUAGES` (`_lang.py`), its suffix in `SOURCE_SUFFIXES` (`lib/paths.mjs`; the hooks cannot import Python, and `test_parity.py` holds the two equal), and a selftest leg. A backend without a leg has not been shown to work.
