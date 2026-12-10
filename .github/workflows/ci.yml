@@ -10,12 +10,15 @@ permissions:
 env:
   SCRIPTS: plugins/agent-pm-kit/skills/delegation-orchestrator/scripts
 jobs:
-  test:
+  test:  # 4 cells: every step here runs on every cell; the once-only steps are in test-linux, version and validate
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest]
-        python: ["3.11", "3.13"]
+        include:
+          - {os: ubuntu-latest, python: "3.11"}
+          - {os: ubuntu-latest, python: "3.13"}
+          - {os: windows-latest, python: "3.11"}
+          - {os: macos-latest, python: "3.13"}
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -38,31 +41,43 @@ jobs:
       - run: python -I plugins/agent-pm-kit/tools/personal.py --selftest  # personal store: temp HOMEs only
       - run: python -I "$SCRIPTS/export_usage.py" --selftest
       - run: uv run plugins/agent-pm-kit/skills/project-docs/tools/selftest.py
-      - run: uv run plugins/agent-pm-kit/skills/project-docs/tools/tool_inventory.py --check
       - run: python plugins/agent-pm-kit/tests/test_append_rows.py
       - run: python plugins/agent-pm-kit/tests/test_context_usage.py
-      - run: T="$(python -c 'import tempfile; print(tempfile.mkdtemp())')" && HOME="$T" USERPROFILE="$T" uv run "$SCRIPTS/quota_report_check.py" --selftest
-      - run: T="$(python -c 'import tempfile; print(tempfile.mkdtemp())')" && HOME="$T" USERPROFILE="$T" uv run "$SCRIPTS/quota_report_check.py" --selftest --lang zh-TW
+      - run: T="$(python -c 'import tempfile; print(tempfile.mkdtemp())')" && HOME="$T" USERPROFILE="$T" uv run "$SCRIPTS/quota_report_check.py" --selftest --no-browser  # the cache and parsing checks; the browser checks are in test-linux
+      - run: T="$(python -c 'import tempfile; print(tempfile.mkdtemp())')" && HOME="$T" USERPROFILE="$T" uv run "$SCRIPTS/quota_report_check.py" --selftest --no-browser --lang zh-TW
       - run: uv run plugins/agent-pm-kit/tests/test_parity.py  # shared facts, docs layout, code-root resolver, S1 suffix list; backend deps via its PEP 723 header
       - run: python plugins/agent-pm-kit/tests/test_config.py  # temp HOME only
-      - run: python plugins/agent-pm-kit/tests/test_quota_status.py  # mode table + policies on fixtures; temp HOME only
-      - run: python plugins/agent-pm-kit/tests/test_quota_fit_cache.py  # fits.json shape, plan keys, task pricing on fixtures; temp dir only
       - run: python plugins/agent-pm-kit/tests/test_quota_sample_fit.py  # fit clock, detached start, fit.lock, failure isolation; fake samplers and fit commands
-      - run: python plugins/agent-pm-kit/tests/test_dispatch_cost.py  # dispatch_cost stage rule + anomalies on synthetic transcripts; temp dir only
       - run: python plugins/agent-pm-kit/tests/test_schedule.py  # renders job files of all 3 OS; never installs
-      - run: python plugins/agent-pm-kit/tests/test_usage_schema.py
       - run: python plugins/agent-pm-kit/tests/test_route_log.py  # routing log rows, attempts, audit, Kind: line, --by-task kind; temp state only
-      - run: uv run plugins/agent-pm-kit/tests/test_quota_fit_hour.py  # quota_fit --by-hour: hour factor with mix held fixed, synthetic known effects
-      - run: uv run plugins/agent-pm-kit/tests/test_route.py  # routing model: prior, MAP + Laplace, chains, ties, gates, CLI; numpy via its PEP 723 header; temp state only
       - run: python plugins/agent-pm-kit/tests/test_migrate.py  # migration runner on fixture registries; temp HOME and projects only
       - run: python plugins/agent-pm-kit/tests/test_lease.py  # shared-resource lease: take, renew, expiry, release; temp dir only
+      - run: node --test "plugins/agent-pm-kit/tests/*.mjs"
+  test-linux:  # once, not per cell: the browser checks (quota_report_check starts a headless browser 50 times per run) and the Linux-only tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: astral-sh/setup-uv@v6
+      - run: T="$(python -c 'import tempfile; print(tempfile.mkdtemp())')" && HOME="$T" USERPROFILE="$T" uv run "$SCRIPTS/quota_report_check.py" --selftest
+      - run: T="$(python -c 'import tempfile; print(tempfile.mkdtemp())')" && HOME="$T" USERPROFILE="$T" uv run "$SCRIPTS/quota_report_check.py" --selftest --lang zh-TW
+      - run: uv run plugins/agent-pm-kit/skills/project-docs/tools/tool_inventory.py --check
+      - run: python plugins/agent-pm-kit/tests/test_quota_status.py  # mode table + policies on fixtures; temp HOME only
+      - run: python plugins/agent-pm-kit/tests/test_quota_fit_cache.py  # fits.json shape, plan keys, task pricing on fixtures; temp dir only
+      - run: python plugins/agent-pm-kit/tests/test_dispatch_cost.py  # dispatch_cost stage rule + anomalies on synthetic transcripts; temp dir only
+      - run: python plugins/agent-pm-kit/tests/test_usage_schema.py
+      - run: uv run plugins/agent-pm-kit/tests/test_quota_fit_hour.py  # quota_fit --by-hour: hour factor with mix held fixed, synthetic known effects
+      - run: uv run plugins/agent-pm-kit/tests/test_route.py  # routing model: prior, MAP + Laplace, chains, ties, gates, CLI; numpy via its PEP 723 header; temp state only
       - run: python plugins/agent-pm-kit/tests/test_benchmarks.py  # routing priors: shipped-file rules, local merge, check CLI; temp state only
       - run: python plugins/agent-pm-kit/tests/test_bench_fetch.py  # benchmark download: Arena / Epoch parsing, paging, cost ratios, atomic write, refusals; fixture replies, temp state only
       - run: python tools/bench_refresh.py check  # routing priors: schema, licence, D3 exclusion, price coverage, staleness warning
-      - run: node --test "plugins/agent-pm-kit/tests/*.mjs"
       - run: python tools/lint_public.py --selftest
       - run: python tools/lint_public.py
-      - run: python tools/ci_local.py --selftest  # the local CI runner's parser on a fixture workflow
   version:
     runs-on: ubuntu-latest
     steps:
