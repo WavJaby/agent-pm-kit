@@ -374,7 +374,7 @@ test("dispatch-log post-tool: foreground ledger report -> routing report with th
   assert.ok(report.t >= dispatch.t);
 }));
 
-test("dispatch-log post-tool: Agent brief with Kind: and no model -> one PM note naming BEST's model and the logged row model; a model named, or no Kind: -> no note", () => withHome((h) => {
+test("dispatch-log post-tool: Agent brief with Kind: and no model -> one PM note naming the PICK line's model and the logged row model; a model named, or no Kind: -> no note", () => withHome((h) => {
   const p = project(h);
   h.write(".agent-pm-kit/session-acct.jsonl", `${JSON.stringify({ t: 1, session_id: "<uuid:3ae3de31>", acct: "100000000001", cfg: ".claude", source: "startup", thread: "" })}\n`);
   const base = payload("payload-post-tool-agent-background-1.json");
@@ -382,7 +382,7 @@ test("dispatch-log post-tool: Agent brief with Kind: and no model -> one PM note
   const r = postTool(h, p, { ...base, tool_input: { ...base.tool_input, prompt: brief } });
   assert.equal(r.rc, 0, r.err);
   const text = JSON.parse(r.out).hookSpecificOutput.additionalContext;
-  assert.ok(text.includes("Every dispatch names BEST's model") && text.includes("route.py rank bounded") && text.includes("It ran on claude-haiku-5-5"), text);
+  assert.ok(text.includes("Every dispatch names the PICK line's model") && text.includes("route.py rank bounded") && text.includes("It ran on claude-haiku-5-5"), text);
   assert.equal(postTool(h, p, { ...base, tool_input: { ...base.tool_input, prompt: brief, model: "opus" } }).out, "");
   assert.equal(postTool(h, p, { ...base, tool_input: { ...base.tool_input, prompt: "Role: reviewer\nTask: graph-state\n\nbody" } }).out, "");
 }));

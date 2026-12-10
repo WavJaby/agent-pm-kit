@@ -27,7 +27,6 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - `quota_fit.py --write-fits` writes Antigravity group weights (`gemini-4-hydrogen` borrowed from `gemini-4-neon`), the own/benchmark cost ratio and the task size spread to `fits.json`; `route_pick.cost_of` uses own median $ (>= 3 tasks) or scaled benchmark $ (never raw benchmark $ without a ratio).
 - A decision (`ref` + `record`) shows on its request and never closes it. `at: req:<m>` is refused: use `ref`. A landed commit still closes its request, unless a dispatch on it is running.
 - Sped up hook read-only lookups (`dispatch-log.mjs` checks work + context ids in one `docs_state.py context --work` run, `docs_graph.py around` judges legacy marks only for printed docs and resolves each session's transcript once, `docs_state.py show` / `docs_drift.py` avoid repeated `Path.relative_to` work, and `migrate.py list` probes 0.1.22 in-process and stops 0.1.20 at the first pending entry).
-- `quota_status.py` prints each account's state (`open`, `closed <why>`, `stale <N>m`) and room in place of the mode-table quota line; the pace hook speaks when an open account's room is below `route.room_min`.
 - Claude Code reminds PMs of their configured closing-message language on each prompt. The Stop reminder also applies to later turns in the session.
 
 ## [0.1.24] - 2026-12-10

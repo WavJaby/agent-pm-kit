@@ -102,7 +102,7 @@ export function modelReminder(p) {
   const input = routingInput(p);
   if (!input || (p.tool_name === "Agent" ? p.tool_input?.model : p.tool_input?.target?.model)) return "";
   const ran = input.model === "?" ? "" : ` It ran on ${input.model}.`; // Agent: the response's resolvedModel
-  return `Every dispatch names BEST's model: this call names none, so the worker's model is not set from BEST. Name BEST's first link on every dispatch (\`route.py rank ${input.kind}\`).${ran}`;
+  return `Every dispatch names the PICK line's model: this call names none, so the worker's model is not set from the pick. Name the PICK cell's model on every dispatch (\`route.py rank ${input.kind}\`).${ran}`;
 }
 
 /** Appends the routing row of one input (routingInput) through route_log.py hook; throws when the run fails (stderr named). */

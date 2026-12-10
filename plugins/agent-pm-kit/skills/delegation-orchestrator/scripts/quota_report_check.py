@@ -3859,11 +3859,10 @@ def meter_tick_selftest():
         "unstarted_tick": lambda: check_tiles(add_tick(p_edge, r'data-acct="U" data-quota="5h".*?<div class="mbarw"><i[^>]*></i>'), "claude", rows_edge, now),
         "noreset_tick": lambda: check_tiles(add_tick(p_edge, r'data-acct="U" data-quota="7d".*?<div class="mbarw"><i[^>]*></i>'), "claude", rows_edge, now),
         "expired_tick": lambda: check_tiles(add_tick(p_edge, r'data-acct="E" data-quota="5h".*?<div class="mv">–</div>'), "claude", rows_edge, now),
-        "status_disagree": lambda: int(abs((st["linear"] + 1.0) - float(m7.group(1))) >= 1e-6),
     }
     caught = {k: broken(fn) >= 1 for k, fn in breaks.items()}
     ok = hand and good and all(caught.values())
-    print(f"{'PASS' if ok else 'FAIL'} meter tick selftest: hand 5h=40% 7d=25% status-agree {hand}, tiles pass {good}, breaks caught {sum(caught.values())}/{len(caught)} ({[k for k, v in caught.items() if not v]})")
+    print(f"{'PASS' if ok else 'FAIL'} meter tick selftest: hand 5h=40% 7d=25% {hand}, tiles pass {good}, breaks caught {sum(caught.values())}/{len(caught)} ({[k for k, v in caught.items() if not v]})")
     return int(not ok)
 
 

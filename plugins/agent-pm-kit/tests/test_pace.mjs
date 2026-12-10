@@ -139,7 +139,7 @@ process.stdout.write(JSON.stringify({ ${name}: text }));`;
   const at85 = write("drive-085.mjs", drive("text", row("0123ab", { room: "0.85" })));
   const o1 = JSON.parse(run(at85).out);
   assert.match(o1.text, /0123ab open room 0\.85: room below route\.room_min 0\.9: fewer workers here/);
-  const at95 = write("drive-095.mjs", drive("text", row("0123ab", { room: "0.95" }), "0e69b4ff-1111-4222-8333-444455557777")); // fresh session: no earlier reading to cross from
+  const at95 = write("drive-095.mjs", drive("text", row("0123ab", { room: "0.95" }), SID.replace("6666", "7777"))); // fresh session: no earlier reading to cross from
   assert.equal(JSON.parse(run(at95).out).text, "");  // nothing to say
   write(".agent-pm-kit/delegation-orchestrator/config.json", JSON.stringify({ "route.room_min": 0.8 }));
   const t08 = JSON.parse(run(at85).out).text; // 0.85 is above a configured 0.8: no room line; the config change itself is announced once
