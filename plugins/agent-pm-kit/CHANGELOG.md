@@ -8,12 +8,13 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - C source and headers support `docs_graph.py around path#Symbol` and hidden notes on functions, prototypes, structs, enums and typedefs. Repeated declarations share a key. Functions with syntax errors keep a verified span when their name and closing brace can be resolved.
 - `docs_graph.py around <path#Symbol>` prints the symbol's span, a ready `read: Read <path> offset= limit=` line and the one-line headers of the same-file symbols it calls (attributes and its own members excluded), capped at `SYMBOL_READ_MAX` = 150 lines (larger classes per member, larger functions in parts, extra callees as one `+k more` line); a stale id prints did-you-mean plus the file outline. `doc#Section` ids get the `read:` line too.
 - Setup asks one code-search question, "What finds code whose location is unknown?": Auto (default, Recommended: the code-graph tool this project has, else Grep), Built-in (Grep names first, then a range), or Not installed (your own tool decides). Graphify `--strict` is named in the Built-in and Auto answers. An existing install gets Auto on the next sync; no action needed on update.
+- Rule module `web-research` (setup asks once): search the web when one own fix did not clear a failure and before rebuilding what exists; when a search summary is enough and when the original must be read; how to read GitHub, Stack Overflow, Hacker News, Discourse, V2EX, dev.to and PTT without a browser.
+- Codex workers through T3 may request single commands outside the sandbox (package download, full tests, commits in their own worktree, read-only GETs); the brief line is in `references/t3.md`.
 
 ### Fixed
 - A docs section running to the end of its file ended one line past it, so its size and `read:` limit overshot.
 
 ### Changed
-- Workers of every role search the web when one own fix did not clear a failure and before building what others have likely built; an existing solution goes to the PM as a question, who adopts or rejects it by the decision rules.
 - Worker intake reads a `read:` span first (the code-search modules, `rules/modules/code-search-*.md`), the intake line runs for every `Nodes:` id (dropped the docs/ and code exemption), and `dispatch-log` warns the PM on a stale `doc#Section` or `path#Symbol` context id, naming did-you-mean candidates (`docs_state.py context`).
 - The core worker rule (`rules/worker.md`) no longer names a finder: its find-by-name clause and the intake's `read:` sentence moved into the code-search modules (one per answer), and efficiency's "Grep first" line moved there too (efficiency keeps batching, one filter per call, logs to files). Under Not installed the worker rule keeps the intake command and the read-a-range rule only.
 
