@@ -270,6 +270,89 @@ class TestRouteCli(unittest.TestCase):
             self.assertEqual(doc["kind"], "design")
             self.assertEqual(doc["fallback"], "opus medium claude-code")
 
+    def test_v1_2_text_output_names_each_missing_input_with_its_repair(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            home = os.path.realpath(tmp)
+            state = os.path.join(home, ".agent-pm-kit")
+            os.makedirs(os.path.join(state, "routing"), exist_ok=True)
+            now = time.time()
+            with open(os.path.join(state, "usage-log.jsonl"), "w", encoding="utf-8") as fh:
+                fh.write(json.dumps({"t": now - 30, "acct": "acct1", "used7": 10, "reset": now + 3 * 86400, "used5": 5, "reset5": now + 3600}) + "\n")
+            with open(os.path.join(state, "accounts.json"), "w", encoding="utf-8") as fh:
+                json.dump({"accounts": {"acct1": {"plan": "max5x", "policy": "pace"}}}, fh)
+            env = {**os.environ, "HOME": home, "USERPROFILE": home}
+            r = subprocess.run([sys.executable, "-I", ROUTE, "--state", state, "rank", "bounded"], env=env, capture_output=True, text=True, timeout=60)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("PICK", r.stdout)
+            self.assertIn("quota_fit.py --write-fits", r.stdout)  # no fits.json
+            self.assertIn("bench_fetch.py refresh", r.stdout)     # no benchmark download
+            self.assertIn("route.py offer --refresh", r.stdout)   # no offered list
+
+
+def _bench_xhigh():
+    b = _bench()
+    b["task_cost"][("haiku", "xhigh")] = (0.5, "task")
+    b["tabs"]["s1"][("haiku", "xhigh", "claude-code")] = 1.0
+    return b
+
+
+class TestRound2(unittest.TestCase):
+    """V1.1 efforts (A1 narrowed rule), V1.2 uncosted fallback, V1.6 climb_n 0 / ladder refusal / fallback handover."""
+
+    def test_v1_1_no_rung_kind_picks_the_tried_effort_not_a_cheaper_untried_one(self):
+        # design (on no rung): opus medium 3/3 -> P = (3 x 0.9 + 3) / (3 + 3) = 5.7 / 6 = 0.95 >= 0.85.
+        # opus low is untried, same prior, cheaper: it must stay closed (only tried efforts open on a kind on no rung).
+        cfg = _cfg()
+        own = {(("opus", "medium", "claude-code"), "design"): (3, 0)}
+        res = rp.pick("design", cfg, own, _bench(), _fits(), [_acct("a1")], {}, NOW)
+        self.assertFalse(res["fallback_used"])
+        self.assertEqual(res["pick"]["cell"], ("opus", "medium", "claude-code"))
+
+    def test_v1_1_untried_effort_above_a_passing_tried_one_stays_closed(self):
+        # bounded: haiku high 34/34 -> P = (2.7 + 34) / 37 = 0.9919 passes; haiku xhigh untried above it: closed.
+        cfg = _cfg()
+        own = {(("haiku", "high", "claude-code"), "bounded"): (34, 0)}
+        cells, _ = rp.open_cells("bounded", cfg, own, _bench_xhigh())
+        self.assertEqual({c for c in cells if c[0] == "haiku"}, {("haiku", "high", "claude-code")})
+
+    def test_v1_1_next_effort_up_opens_when_no_tried_effort_passes(self):
+        # haiku high 0/5 -> P = 2.7 / 8 = 0.3375 < bar: the next effort up (xhigh, P = 0.9) opens.
+        cfg = _cfg()
+        own = {(("haiku", "high", "claude-code"), "bounded"): (0, 5)}
+        cells, _ = rp.open_cells("bounded", cfg, own, _bench_xhigh())
+        self.assertIn(("haiku", "xhigh", "claude-code"), cells)
+
+    def test_v1_2_no_fits_no_benchmark_fallback_runs_uncosted(self):
+        # no fits.json, no benchmarks: every open cell is unfitted; the fallback opus medium runs uncosted.
+        # a1: used7 20, 84 h left = 50 % of the week -> room = (100 - 20 - 0) / 50 = 1.6 (no cost7 term).
+        cfg = _cfg()
+        res = rp.pick("bounded", cfg, {}, rp.NO_BENCH, rp.fits_view(None), [_acct("a1")], {}, NOW)
+        self.assertTrue(res["fallback_used"])
+        self.assertEqual(res["pick"]["cell"], ("opus", "medium", "claude-code"))
+        self.assertAlmostEqual(res["pick"]["room"], 1.6, places=4)
+        self.assertIsNone(res["pick"]["c7"])
+
+    def test_v1_6_climb_n_zero_with_no_results_does_not_divide_by_zero(self):
+        cfg = _cfg(**{"route.climb_n": 0})
+        cells, _ = rp.open_cells("bounded", cfg, {}, _bench())
+        self.assertFalse(any(c[0] == "gemini-4-neon" for c in cells))
+
+    def test_v1_6_ladder_refuses_design_and_plan(self):
+        with self.assertRaises(ValueError):
+            rp.ladder_of("mechanical / bounded plan")
+        with self.assertRaises(ValueError):
+            rp.ladder_of("design bounded")
+
+    def test_v1_6_fallback_model_off_hands_over_to_the_accounts_strongest_trusted_model(self):
+        # opus off: the fallback for bounded (opus medium) goes to the first trusted claude-code model in route.trust order: sonnet, cap max.
+        # sonnet max has no benchmark cost -> uncosted; P = 0.9 (its prior equals the reference cell's); a1 room = 1.6.
+        cfg = _cfg(**{"route.trust": {**_cfg()["route.trust"], "opus": "off"}})
+        res = rp.pick("bounded", cfg, {}, _bench(), _fits(), [_acct("a1")], {}, NOW)
+        self.assertTrue(res["fallback_used"])
+        self.assertEqual(res["pick"]["cell"], ("sonnet", "max", "claude-code"))
+        self.assertEqual(res["pick"]["replaces"], "opus medium claude-code")
+        self.assertAlmostEqual(res["pick"]["room"], 1.6, places=4)
+
 
 if __name__ == "__main__":
     unittest.main()

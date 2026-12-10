@@ -188,13 +188,16 @@ def cost_of(cell, kind, plan, bench, fits, own):
 
 # ---- config parsers -----------------------------------------------------------------------------------------------
 
+OFF_LADDER = ("design", "plan")  # A1: on no rung; they open only to tried efforts, the fallback serves the rest
+
+
 def ladder_of(text):
-    """route.ladder 'kind kind / kind' -> rungs [[kind, ...], ...], easiest first. Each kind of route_log.KINDS in one rung at most."""
+    """route.ladder 'kind kind / kind' -> rungs [[kind, ...], ...], easiest first. Each kind of route_log.KINDS in one rung at most; design and plan never."""
     import route_log as rl
     rungs = [r.split() for r in text.split("/")]
     flat = [k for r in rungs for k in r]
-    if not flat or not all(rungs) or len(set(flat)) != len(flat) or set(flat) - set(rl.KINDS):
-        raise ValueError(f"route.ladder {text!r}: rungs 'kind kind / kind', each kind of route_log.KINDS in one rung at most")
+    if not flat or not all(rungs) or len(set(flat)) != len(flat) or set(flat) - set(rl.KINDS) or set(flat) & set(OFF_LADDER):
+        raise ValueError(f"route.ladder {text!r}: rungs 'kind kind / kind', each kind of route_log.KINDS in one rung at most, design and plan excluded")
     return rungs
 
 
@@ -237,6 +240,23 @@ def cell_p(kind, cell, own, bench, fallback):
     return (N0_PRIOR * p0 + d) / (N0_PRIOR + d + f), d, f, src
 
 
+def untried_open(kind, mk, h, effs, tried, own, bench, fb, bar):
+    """A1 untried effort -> [effort] or []. No tried effort -> the lowest untried effort reaching bar. Tried ones pass -> the lowest untried
+    passing effort, only below the lowest passing tried one. None passes -> the effort next up from the highest tried one."""
+    idx = bl.EFFORTS.index
+    passing = [e for e in tried if cell_p(kind, (mk, e, h), own, bench, fb)[0] >= bar]
+    if tried and not passing:
+        return [e for e in effs if idx(e) > idx(max(tried, key=idx))][:1]
+    ceiling = min(passing, key=idx) if passing else None
+    for e in effs:
+        if e in tried:
+            continue
+        p, _, _, src = cell_p(kind, (mk, e, h), own, bench, fb)
+        if src not in ("none", "unscored") and p >= bar:
+            return [e] if ceiling is None or idx(e) < idx(ceiling) else []
+    return []
+
+
 def open_cells(kind, cfg, own, bench, offer=None):
     """-> ({cell: (P, done, fail, prior_src)}, fallback_cell) of trusted cells open for kind (D3 + A1)."""
     rungs = ladder_of(cfg["route.ladder"])
@@ -263,17 +283,11 @@ def open_cells(kind, cfg, own, bench, offer=None):
             if rung > 0:
                 low = [v for (c, k), v in own.items() if c[0] == mk and k in rungs[rung - 1]]
                 n = sum(d + f for d, f in low)
-                if n < climb_n or sum(d for d, _ in low) / n < bar:
-                    continue
+                if n == 0 or n < climb_n or sum(d for d, _ in low) / n < bar:
+                    continue  # no result below to take a pass rate from: no climb (climb_n 0 included)
         opened = list(tried)
-        # A1: open efforts = those with own results + lowest untried effort whose P reaches bar (with a prior)
-        for e in effs:
-            if e in tried:
-                continue
-            p, _, _, src = cell_p(kind, (mk, e, h), own, bench, fb)
-            if src not in ("none", "unscored") and p >= bar:
-                opened.append(e)
-                break
+        if rung is not None:  # a kind on no rung: tried efforts only
+            opened += untried_open(kind, mk, h, effs, tried, own, bench, fb, bar)
         for e in opened:
             c = (mk, e, h)
             out[c] = cell_p(kind, c, own, bench, fb)
@@ -287,8 +301,9 @@ def running_cost(dispatches, rise7, rise5, spread):
     return max(0.0, a7 - max(0.0, rise7)), max(0.0, a5 - max(0.0, rise5))
 
 
-def eval_cell_on_account(cell, p_info, cost, acct, run7, run5, spread, now):
-    """Evaluate one cell on one account -> row dict with room, fit5, closed reason."""
+def eval_cell_on_account(cell, p_info, cost, acct, run7, run5, spread, now, uncosted=False):
+    """Evaluate one cell on one account -> row dict with room, fit5, closed reason. uncosted: no fit (fallback with no fits.json or benchmark):
+    room without the cost7 term, no 5 h check, closed only by the windows themselves."""
     p, d, f, src = p_info
     pol = acct.get("policy", "pace")
     first = pol in FREE_POLICIES
@@ -348,6 +363,11 @@ def eval_cell_on_account(cell, p_info, cost, acct, run7, run5, spread, now):
                 closed = "7d full"
             elif fit5 > 100.0 and pol != "unlimited":
                 closed = "5h"
+    elif uncosted:
+        left7 = 100.0 - u7 - run7
+        room = left7 / time_left_pct
+        if not closed and left7 <= 0.0:
+            closed = "7d full"
     elif not closed:
         closed = "unfitted"
 
@@ -364,6 +384,21 @@ def _acct_matches_cell(acct, cell):
     if acct["harness"] == "antigravity":
         return acct["acct"] == ql.quota_group(vendor(cell[0]))
     return True
+
+
+def fallback_for(acct, fb, cfg, offer):
+    """Fallback cell for one account: fb when its model is trusted; else the account's strongest trusted model (first in route.trust order
+    on the account's harness) at its cap; None when there is none."""
+    trust = {model_key(m): cap for m, cap in cfg["route.trust"].items()}
+    if trust.get(fb[0], "off") != "off":
+        return fb
+    for m, cap in cfg["route.trust"].items():
+        mk = model_key(m)
+        if cap == "off" or cap not in bl.EFFORTS or not offered(mk, offer):
+            continue
+        if HARNESS_OF.get(vendor(mk), "claude-code") == acct["harness"]:
+            return (mk, cap, acct["harness"])
+    return None
 
 
 def pick(kind, cfg, own, bench, fits, accounts, running_by_acct, now, providers=None, offer=None, done=()):
@@ -411,14 +446,15 @@ def pick(kind, cfg, own, bench, fits, accounts, running_by_acct, now, providers=
     fallback_used = False
 
     if chosen is None:
-        fb_p = cell_p(kind, fb, own, bench, fb)
         fb_rows = []
         for a in accts:
-            if not _acct_matches_cell(a, fb):
+            fb_a = fallback_for(a, fb, cfg, offer)
+            if fb_a is None or not _acct_matches_cell(a, fb_a):
                 continue
             run7, run5 = running_by_acct.get(a["acct"], (0.0, 0.0))
-            r = eval_cell_on_account(fb, fb_p, cost_of(fb, kind, a.get("plan"), bench, fits, own_cost), a, run7, run5, spread, now)
+            r = eval_cell_on_account(fb_a, cell_p(kind, fb_a, own, bench, fb), cost_of(fb_a, kind, a.get("plan"), bench, fits, own_cost), a, run7, run5, spread, now, uncosted=True)
             if not r["closed"]:
+                r["replaces"] = None if fb_a == fb else cell_str(fb)
                 fb_rows.append(r)
         fb_rows.sort(key=lambda r: (not r["first"], -(r["room"] if r["room"] is not None else -1e9)))
         if fb_rows:

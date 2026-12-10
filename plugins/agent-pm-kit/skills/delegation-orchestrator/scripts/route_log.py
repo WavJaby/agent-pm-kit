@@ -263,7 +263,7 @@ def hook_row(d, state=None):
     """Hook input {t, brief, kind, session, model, provider, options, cwd, id?} (lib/dispatch-log.mjs routingInput) -> one validated dispatch row, src hook; project = project_key(cwd).
     task = the brief's Task: name (quota_lib.worker_tags, the transcript's rule); no Task: line -> None -> refused (ValueError).
     harness + effort option: provider_of; effort = options[that id], else the brief's Effort: line, else '?'.
-    model -> its price family (quota_parse.family, the key route_model.model_key gives; no numpy here), any harness: a Claude model on antigravity is cell (opus, e, antigravity)."""
+    model -> its price family (quota_parse.family, the key route_pick.model_key gives; no numpy here), any harness: a Claude model on antigravity is cell (opus, e, antigravity)."""
     brief = d.get("brief") if isinstance(d.get("brief"), str) else ""
     provider = d.get("provider")
     harness, eff_id = provider_of(provider)

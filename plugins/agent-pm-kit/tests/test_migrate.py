@@ -2349,6 +2349,52 @@ class TestMigration0125RoutingKeys(unittest.TestCase):
         self.m.apply(self.root)
         self.assertEqual(self.read(), got)
 
+    def test_v1_3_forbid_on_another_harness_is_dropped_not_a_model_off(self):
+        # opus lives on claude-code: a ban on codex is no model-wide off; a ban on its own harness still is
+        self.write({"route.forbid": {"opus-codex": {"model": "opus", "harness": "codex"}}})
+        lines = "\n".join(self.m.plan(self.root))
+        self.assertIn("route.forbid.opus-codex", lines)
+        self.assertIn("dropped (harness 'codex'", lines)
+        self.m.apply(self.root)
+        self.assertNotIn("route.trust", self.read())
+        self.write({"route.forbid": {"opus-cc": {"model": "opus", "harness": "claude-code"}}})
+        self.m.apply(self.root)
+        self.assertEqual(self.read()["route.trust"], {"opus": "off"})
+
+    def test_v1_4_temporary_forbid_and_whole_key_trial_off_convert_with_their_end_time(self):
+        future = 4_000_000_000
+        self.write({"_temp": {
+            "route.forbid.no-neon": {"value": {"model": "gemini-4-neon", "harness": "antigravity"}, "until": future},
+            "route.trial.off": {"value": {"fable": "off"}, "until": future},
+        }})
+        lines = "\n".join(self.m.plan(self.root))
+        self.assertIn("temporary route.trust.gemini-4-neon = 'off' until 4000000000", lines)
+        self.assertIn("temporary route.trust.fable = 'off' until 4000000000", lines)
+        self.m.apply(self.root)
+        got = self.read()
+        self.assertEqual(got["_temp"], {
+            "route.trust.gemini-4-neon": {"value": "off", "until": future},
+            "route.trust.fable": {"value": "off", "until": future},
+        })
+        self.assertFalse(self.m.pending(self.root))
+
+    def test_v1_6_trial_ladder_with_plan_is_dropped_and_printed(self):
+        self.write({"route.trial.ladder": "mechanical / bounded plan"})
+        lines = "\n".join(self.m.plan(self.root))
+        self.assertIn("route.trial.ladder = 'mechanical / bounded plan': dropped", lines)
+        self.m.apply(self.root)
+        self.assertNotIn("route.ladder", self.read())
+
+    def test_v1_6_second_apply_keeps_the_first_backup(self):
+        self.write({"route.pin": {"bounded": "haiku max"}})
+        self.m.apply(self.root)
+        with open(self.path + ".pre-0.1.25", encoding="utf-8") as f:
+            first = f.read()
+        self.write({"route.offer": "gpt-6-luna"})  # retired keys back: a second conversion
+        self.m.apply(self.root)
+        with open(self.path + ".pre-0.1.25", encoding="utf-8") as f:
+            self.assertEqual(f.read(), first)
+
 
 class FastProbes(unittest.TestCase):
     def test_req_citations_in_process_and_personal_memory_short_circuit(self):

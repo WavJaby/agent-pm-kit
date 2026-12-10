@@ -4,11 +4,13 @@
 pending: user config holds any retired route.* key, permanent or under "_temp".
 plan: one line per key: its value and where it goes.
   - route.pin / route.pin.* -> dropped, value printed (pin meant first choice; route.fallback means strongest).
-  - route.forbid -> rules with model (no kind): dropped; if model is on the shipped route.trust list, also sets route.trust.<model> = "off". Rules with kind or without model -> dropped, printed.
-  - route.trial.off -> model on shipped route.trust -> route.trust.<model> = "off", else dropped.
-  - route.trial.ladder -> route.ladder; route.trial.min_n -> route.climb_n (when user-set and new key not already set).
+  - route.forbid rule with model, no kind -> route.trust.<model> = "off" when the model is on the shipped route.trust list and the rule has no harness
+    or its own vendor harness; a rule on another harness is dropped (a ban there is no model-wide off). Rules with kind or without model -> dropped.
+  - route.trial.off.<model> = "off" -> route.trust.<model> = "off" when on the shipped list, else dropped; whole-key route.trial.off = {model: "off"} likewise.
+  - route.trial.ladder -> route.ladder when route.ladder accepts it (no design / plan); route.trial.min_n -> route.climb_n (when user-set and new key not already set).
   - route.offer, route.separate, route.sigma_p_logit, route.project_min_n, route.seed_weight_n, route.trial.margin_p -> dropped, value printed.
-apply: backs up to config.json.pre-0.1.25, atomic write, verifies no retired key remains; any failure restores original bytes.
+  - temporary (_temp) values convert the same way, keeping their end time (route.trust.<model> entries under _temp).
+apply: backs up to config.json.pre-0.1.25 (the first backup is kept), atomic write, verifies no retired key remains; any failure restores original bytes.
 """
 import os, shutil, sys, time
 
@@ -50,6 +52,17 @@ def _held(u):
     return [k for k in u if _is_retired(k)] + [k for k in temps if _is_retired(k)]
 
 
+def _ladder_ok(v):
+    """True when route.ladder accepts the string v (route_pick.ladder_of: no unknown kind, no repeat, no design / plan)."""
+    if not isinstance(v, str):
+        return False
+    try:
+        _lib()[2].ladder_of(v)
+    except ValueError:
+        return False
+    return True
+
+
 def convert(u, now):
     """User config dict -> (new dict, plan lines). Pure: no I/O."""
     C, _, rp = _lib()
@@ -60,14 +73,31 @@ def convert(u, now):
     temps = u.get(TEMP) if isinstance(u.get(TEMP), dict) else None
     new_temps, lines = {}, []
 
-    def off_trust(mod, src_desc):
+    def trust_off(mod, harness):
+        """-> (route.trust key to set 'off', None) or (None, why dropped). A ban on another harness is no model-wide off."""
         mk = rp.model_key(mod)
         if mk not in ship_trust:
-            return f"dropped ({mk!r} not on shipped route.trust)"
+            return None, f"dropped ({mk!r} not on shipped route.trust)"
+        own = rp.HARNESS_OF.get(rp.vendor(mk))
+        if harness is not None and harness != own:
+            return None, f"dropped (harness {harness!r} is not {mk!r}'s own harness {own!r}: a ban there is no model-wide off)"
+        return mk, None
+
+    def off_permanent(mod, harness, src):
+        mk, why = trust_off(mod, harness)
+        if mk is None:
+            return why
         if mk in user_trust:
             return f"dropped (route.trust.{mk} = {user_trust[mk]!r} already set)"
         user_trust[mk] = "off"
-        return f"dropped; route.trust.{mk} = 'off' ({src_desc})"
+        return f"dropped; route.trust.{mk} = 'off' ({src})"
+
+    def off_temp(mod, harness, until):
+        mk, why = trust_off(mod, harness)
+        if mk is None:
+            return why
+        new_temps[f"route.trust.{mk}"] = {"value": "off", "until": until}
+        return f"dropped; temporary route.trust.{mk} = 'off' until {until}"
 
     # Permanent keys
     for k, v in u.items():
@@ -83,7 +113,7 @@ def convert(u, now):
                     if rule == "off" or not isinstance(rule, dict):
                         lines.append(f"route.forbid.{name} = {rule!r}: dropped")
                     elif "model" in rule and "kind" not in rule:
-                        note = off_trust(rule["model"], f"from route.forbid.{name}")
+                        note = off_permanent(rule["model"], rule.get("harness"), f"from route.forbid.{name}")
                         lines.append(f"route.forbid.{name} = {rule!r}: {note}")
                     elif "model" in rule and "kind" in rule:
                         lines.append(f"route.forbid.{name} = {rule!r}: dropped (no per-kind ban)")
@@ -95,28 +125,26 @@ def convert(u, now):
             else:
                 for mod, val in v.items():
                     if val == "off":
-                        note = off_trust(mod, "from route.trial.off")
+                        note = off_permanent(mod, None, "from route.trial.off")
                         lines.append(f"route.trial.off.{mod} = {val!r}: {note}")
                     else:
                         lines.append(f"route.trial.off.{mod} = {val!r}: dropped")
         elif k == "route.trial.ladder":
             if "route.ladder" in out:
                 lines.append(f"route.trial.ladder = {v!r}: dropped (route.ladder already set)")
-            elif isinstance(v, str) and v != d["route.ladder"]["value"]:
+            elif _ladder_ok(v) and v != d["route.ladder"]["value"]:
                 out["route.ladder"] = v
                 lines.append(f"route.trial.ladder = {v!r} -> route.ladder")
             else:
-                lines.append(f"route.trial.ladder = {v!r}: dropped")
+                lines.append(f"route.trial.ladder = {v!r}: dropped (not a route.ladder: design and plan are on no rung)")
         elif k == "route.trial.min_n":
             if "route.climb_n" in out:
                 lines.append(f"route.trial.min_n = {v!r}: dropped (route.climb_n already set)")
-            elif isinstance(v, (int, float)) and not isinstance(v, bool) and v != d["route.climb_n"]["value"]:
+            elif isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 1 and v != d["route.climb_n"]["value"]:
                 out["route.climb_n"] = v
                 lines.append(f"route.trial.min_n = {v!r} -> route.climb_n")
             else:
                 lines.append(f"route.trial.min_n = {v!r}: dropped")
-        elif k in SIMPLE_DROP:
-            lines.append(f"{k} = {v!r}: dropped")
         else:
             lines.append(f"{k} = {v!r}: dropped")
 
@@ -131,19 +159,23 @@ def convert(u, now):
             if not C.live(until, now):
                 lines.append(f"temporary {addr} = {val!r}: dropped (expired)")
                 continue
-            if addr == "route.trial.ladder" and isinstance(val, str):
+            if addr == "route.trial.ladder" and _ladder_ok(val):
                 new_temps["route.ladder"] = {"value": val, "until": until}
                 lines.append(f"temporary {addr} = {val!r} -> temporary route.ladder")
-            elif addr == "route.trial.min_n" and isinstance(val, (int, float)) and not isinstance(val, bool):
+            elif addr == "route.trial.min_n" and isinstance(val, (int, float)) and not isinstance(val, bool) and val >= 1:
                 new_temps["route.climb_n"] = {"value": val, "until": until}
                 lines.append(f"temporary {addr} = {val!r} -> temporary route.climb_n")
+            elif addr == "route.trial.off" and isinstance(val, dict):
+                for mod, mval in val.items():
+                    if mval == "off":
+                        lines.append(f"temporary route.trial.off.{mod} = {mval!r}: {off_temp(mod, None, until)}")
+                    else:
+                        lines.append(f"temporary route.trial.off.{mod} = {mval!r}: dropped")
             elif addr.startswith("route.trial.off.") and val == "off":
-                mod = rp.model_key(addr[len("route.trial.off."):])
-                if mod in ship_trust:
-                    new_temps[f"route.trust.{mod}"] = {"value": "off", "until": until}
-                    lines.append(f"temporary {addr} = {val!r} -> temporary route.trust.{mod}")
-                else:
-                    lines.append(f"temporary {addr} = {val!r}: dropped ({mod!r} not on shipped route.trust)")
+                mod = addr[len("route.trial.off."):]
+                lines.append(f"temporary {addr} = {val!r}: {off_temp(mod, None, until)}")
+            elif addr.startswith("route.forbid.") and isinstance(val, dict) and "model" in val and "kind" not in val:
+                lines.append(f"temporary {addr} = {val!r}: {off_temp(val['model'], val.get('harness'), until)}")
             else:
                 lines.append(f"temporary {addr} = {val!r}: dropped")
 
@@ -163,7 +195,7 @@ def plan(root):
     u = _lib()[1].read_json(path)
     if not _held(u):
         return []
-    return [f"{path}: back up to {path}.pre-{VERSION}, then:"] + convert(u, time.time())[1]
+    return [f"{path}: back up to {path}.pre-{VERSION} (kept if present), then:"] + convert(u, time.time())[1]
 
 
 def apply(root):
@@ -175,7 +207,9 @@ def apply(root):
     new, _ = convert(u, time.time())
     with open(path, "rb") as f:
         orig = f.read()
-    shutil.copy2(path, f"{path}.pre-{VERSION}")
+    bak = f"{path}.pre-{VERSION}"
+    if not os.path.exists(bak):  # the first backup is the pre-migration config; a later run never overwrites it
+        shutil.copy2(path, bak)
     try:
         P.write_json(path, new)
         back = P.read_json(path)

@@ -176,7 +176,8 @@ def run_rank(a, now=None):
     rows, bad = rl.read_rows(a.state)
     obs = rp.log_obs(rows)
     own = rp.own_counts(obs)
-    doc, _ = bench_lib.load(a.state)
+    doc, bench_local = bench_lib.load(a.state)
+    bench_local = bench_local is not None
     bench = rp.bench_view(doc)
     fdoc, fwritten = read_fits(a.state)
     fits = rp.fits_view(fdoc)
@@ -187,7 +188,9 @@ def run_rank(a, now=None):
     running = build_running(rows, accounts, tail, bench, fits, own_cost, now)
     offer, missing = offer_lib.discover(a.state)
     res = rp.pick(a.kind, cfg, own, bench, fits, accounts, running, now, providers=a.providers, offer=offer, done=done)
-    return {"res": res, "bad": bad, "fits_written": fwritten, "offer_missing": missing, "bench_stale": bench_lib.stale(doc, datetime.date.today())}
+    fits_age_h = None if fwritten is None else (now - fwritten) / 3600.0
+    return {"res": res, "bad": bad, "fits_age_h": fits_age_h, "fits_stale": fits_age_h is not None and now - fwritten > quota_sample.fit_refresh_s(),
+            "bench_local": bench_local, "offer_missing": missing, "bench_stale": bench_lib.stale(doc, datetime.date.today())}
 
 
 def _json_row(r):
@@ -202,22 +205,50 @@ def report(run):
         "kind": res["kind"], "bar": res["bar"], "fallback_used": res["fallback_used"],
         "fallback": rp.cell_str(res["fallback"]), "pick": _json_row(res["pick"]),
         "accounts": [_json_row(r) for r in res["accounts"]], "not_trusted": res["not_trusted"],
-        "fits_written": run["fits_written"], "offer_missing": run["offer_missing"],
-        "bench_stale": run["bench_stale"], "bad_rows": run["bad"],
+        "fits_age_h": run["fits_age_h"], "fits_stale": run["fits_stale"], "bench_local": run["bench_local"],
+        "offer_missing": run["offer_missing"], "bench_stale": run["bench_stale"], "bad_rows": run["bad"],
     }
 
 
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def _cmd(script, args):
+    return f"uv run --no-project python {os.path.join(HERE, script)} {args}"
+
+
+def notes(rep):
+    """Inputs missing or stale, each with its repair command (V1.2): the picks above are then uncosted or on the fallback."""
+    out = []
+    if rep["fits_age_h"] is None:
+        out.append(f"fits.json missing (no cost fit): repair: {_cmd('quota_fit.py', '--write-fits')}")
+    elif rep["fits_stale"]:
+        out.append(f"fits.json written {rep['fits_age_h']:.0f} h ago (older than fit.refresh_h): repair: {_cmd('quota_fit.py', '--write-fits')}")
+    if not rep["bench_local"]:
+        out.append(f"no benchmark download (no prior): repair: {_cmd('bench_fetch.py', 'refresh')}")
+    for w in rep["bench_stale"]:
+        out.append(f"benchmark {w}; repair: {_cmd('bench_fetch.py', 'refresh')}")
+    for m in rep["offer_missing"]:
+        fix = _cmd("route.py", "offer --refresh") if m.startswith("antigravity") else "open codex once (writes its models_cache.json)"
+        out.append(f"no offered list from {m}; repair: {fix}")
+    return out
+
+
 def print_report(rep):
+    for line in notes(rep):
+        print(line)
     p = rep["pick"]
     if p is None:
         print(f"PICK none ({rep['kind']}): no open account")
     else:
         fb = " [fallback]" if rep["fallback_used"] else ""
+        if p.get("replaces"):
+            fb += f" [{p['replaces']} is off or not trusted: strongest trusted on this account]"
         band = f" ({p['band7'][0]:.2f}-{p['band7'][1]:.2f})" if p.get("band7") else ""
         c5_str = "-" if p["c5_p80"] is None else f"{p['used5']:.0f}+{p['run5']:.0f}+{p['c5_p80']:.0f}"
+        cost = "uncosted (no fit)" if p["c7"] is None else f"cheapest there {p['c7']:.2f}{band} %7d; 5h {c5_str} of 100"
         print(f"PICK {p['cell']} @{_acct_label(p)}{fb}: passes {p['P']:.2f} (own {p['done']}/{p['done'] + p['fail']}, bar {rep['bar']:.2f}); "
-              f"most room {p['room']:.2f} ({p['left_pct']:.0f} % left, {p['time_left_pct']:.0f} % of the week left); "
-              f"cheapest there {p['c7']:.2f}{band} %7d; 5h {c5_str} of 100")
+              f"most room {p['room']:.2f} ({p['left_pct']:.0f} % left, {p['time_left_pct']:.0f} % of the week left); {cost}")
     for r in rep["accounts"]:
         lbl = _acct_label(r)
         cell = r["cell"] or "-"

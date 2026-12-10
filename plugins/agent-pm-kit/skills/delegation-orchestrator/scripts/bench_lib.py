@@ -1,12 +1,12 @@
 """Routing benchmark priors: shipped data/benchmarks.json (declarations, kind_proxy, anchor; no rows) plus the local download <state>/routing/benchmarks.local.json (fetch dates, rows, cost prior; bench_fetch.py).
 Shape (routing-plan.md §3.5): sources[] one per board (licence, attribution, fetched, source_date, unit, ci_level, scaffold, scale); rows[] {model, effort, harness, source, source_name, score, ci [lo, hi] | null, licence}; kind_proxy {kind: quality, sources [{id, weight}], fallback [{id, weight}]};
 unscored {model: reason}; anchor {high, low, logit_gap, basis}; cost (download only) {licence, attribution, fetched, source_date, basis, table [{model, effort, cost_p50_usd}]}. Weights sum to 1 per non-empty list; quality none = no sources (priors from own data only).
-Download only, never merged: optional [family] (the opt-in record), task_cost [{model, effort, harness, source, usd, per}] (a source's own $ per task / trial; merged into the view, read by route_model.cost_of and prior_table).
+Download only, never merged: optional [family] (the opt-in record), task_cost [{model, effort, harness, source, usd, per}] (a source's own $ per task / trial; merged into the view, read by route_pick.cost_of and prior_table).
 One logit scale for every source (logit_table): zero = midpoint of the two anchor models, unit = anchor.logit_gap between them; a model's score in a source = mean of its rows there.
   scale percent: logit(score / 100), zero = anchor midpoint when the source scores both anchors, else the mean over its cells (no unit change: already a logit).
   scale linear:  logit_gap x (score - midpoint) / (high - low); needs both anchors, high > low (Arena IPS, ECI: no probability scale of their own).
   scale map:     least squares of the onto source's logits on this source's scores over their common models (>= MAP_MIN), applied to every row (a board without one anchor).
-  Sources on one scale -> a kind's fallback values are comparable with its board values; route_model uses the fallback only for a model no board source scores.
+  Sources on one scale -> a kind's fallback values are comparable with its board values; route_pick uses the fallback only for a model no board source scores.
 Shipped: no rows, fetched and source_date null, CC-BY-4.0 declarations only, no Artificial Analysis / Vals / Terminal-Bench source (D3). The mapping (kind_proxy, unscored, anchor) is in the shipped file only.
 Download: the shipped sources' declarations (drift-refused), their fetch dates, rows and cost; plus, per opted-in OPTIONAL family, that family's sources (declared here, drift-refused), rows and task_cost. Never AA or Vals (D3).
 OPTIONAL family (opt-in, local only, e.g. BenchLM CC BY-NC): declarations + a kind_proxy overlay held in this module, never in the shipped file; the overlay fills only kinds the shipped file leaves at quality none and applies only when the download lists the family.
@@ -240,7 +240,7 @@ def problems(doc, shipped):
 
 
 def _cost_problems(c):
-    """-> errors of the download's cost block: Arena agent cost_per_task_p50 ($ per task) per (model, effort); no quota conversion here (route_model.cost_of)."""
+    """-> errors of the download's cost block: Arena agent cost_per_task_p50 ($ per task) per (model, effort); no quota conversion here (route_pick.cost_of)."""
     if not isinstance(c, dict):
         return ["cost: not an object"]
     errs = _keys(c, COST, "cost")

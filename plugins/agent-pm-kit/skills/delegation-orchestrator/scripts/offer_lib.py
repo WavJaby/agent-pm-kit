@@ -1,4 +1,4 @@
-"""Model ids this host can start, from the platforms' own lists: route.py's default offered list (config route.offer overrides it).
+"""Model ids this host can start, from the platforms' own lists (codex models cache, `agy models` cache). No config key overrides them.
 
 codex: <home>/models_cache.json of every Codex home (_paths.codex_homes), the file codex itself refreshes; read at call time, no network; ids with visibility 'hide' left out.
 antigravity: `agy models` is a network call of a few seconds -> never at rank time; refresh_agy caches the parsed ids with their fetch time, discover reads the cache.

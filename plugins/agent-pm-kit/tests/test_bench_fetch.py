@@ -1,6 +1,6 @@
 """bench_fetch: Arena / Epoch parsing, paging, cost ratios, opt-in BenchLM (json keys, page effort tables, strict format), atomic write, refusal rules, CLI. Fixture replies, no network (the fake fetch fails on any other URL).
 
-Reads: tests/fixtures/bench/*, skills/delegation-orchestrator/scripts/bench_fetch.py, bench_lib.py, route_model.py (AST); temp directories only
+Reads: tests/fixtures/bench/*, skills/delegation-orchestrator/scripts/bench_fetch.py, bench_lib.py, route_pick.py (AST); temp directories only
 Default: read-only (writes temp files only, never the real state root)
 """
 import contextlib, copy, datetime, io, json, os, sys, tempfile, unittest, urllib.parse
@@ -170,7 +170,7 @@ class Cost(unittest.TestCase):
         table = {(r["model"], r["effort"]): r for r in self.block()[0]["table"]}
         self.assertEqual(table[("claude-opus-5-5", "max")]["cost_p50_usd"], OPUS_COST_MAX)
         self.assertEqual(table[("claude-fable-5-2", "max")]["cost_p50_usd"], FABLE_COST_MAX)
-        self.assertTrue(all(set(r) == set(bl.COST_ROW) for r in table.values()))  # no quota key: route_model.cost_of converts
+        self.assertTrue(all(set(r) == set(bl.COST_ROW) for r in table.values()))  # no quota key: route_pick.cost_of converts
         self.assertEqual(table[("claude-haiku-5-5", "low")]["cost_p50_usd"], 0.4)  # no Opus anchor needed: Low is priced too
 
     def test_bad_costs_skipped(self):

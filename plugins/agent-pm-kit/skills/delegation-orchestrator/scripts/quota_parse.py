@@ -25,12 +25,12 @@ EDGE = 4096  # bytes fingerprinted at the head and before the consumed offset: a
 TOKEN_TYPES = ("input", "output", "cache_read", "cache_write_5m", "cache_write_1h")
 
 
-# route.offer families beyond PRICE: GPT tiers (codex), Gemini codenames (antigravity). Dash/dot tokens only: 'sol' must not match inside a longer word.
+# Offered families beyond PRICE: GPT tiers (codex), Gemini codenames (antigravity). Dash/dot tokens only: 'sol' must not match inside a longer word.
 OFFERED_TOKENS = ("astra", "sol", "luna", "terra", "carbon", "hydrogen", "neon", "argon")
 
 
 def family(model, offered=False):
-    """Model id -> the PRICE family it contains ('claude-opus-5-5' -> 'opus'). offered=True also takes the GPT tier or Gemini codename token ('gpt-6.2-sol' -> 'sol'), for route.offer only: such an id has no price and keeps its full id as its routing key (route_model.model_key)."""
+    """Model id -> the PRICE family it contains ('claude-opus-5-5' -> 'opus'). offered=True also takes the GPT tier or Gemini codename token ('gpt-6.2-sol' -> 'sol'), for the offered list only: such an id has no price and keeps its full id as its routing key (route_pick.model_key)."""
     m = (model or "").lower()
     f = next((f for f in PRICE if f in m), None)
     if f is None and offered:
