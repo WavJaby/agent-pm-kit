@@ -2,7 +2,7 @@
 
 ## CI and checks
 
-- `.github/workflows/ci.yml` runs every selftest on Windows, macOS and Linux with Python 3.11 and 3.13, and validates the marketplace and plugin.
+- `.github/workflows/ci.yml` job `test` runs its checks on 4 cells (Ubuntu 3.11 and 3.13, Windows 3.11, macOS 3.13) and validates the marketplace and plugin; job `test-linux` runs once on Ubuntu 3.13: the headless-browser checks of `quota_report_check.py` (en and zh-TW; about 10 min per run on macOS, 50 browser starts each) and the Linux-only tests. `tools/ci_local.py` runs the steps of both jobs locally, after its own selftest.
 - `ci` skips pushes to `main`: `main` moves only by fast-forward to a commit whose `ci` passed on a `ci/<name>` branch. `.github/workflows/ci-retry.yml` reruns a failed `ci` run (max 2 extra attempts) only when every failed job is a macOS job that never started (GitHub capacity cancel).
 - `python tools/lint_public.py --history` scans every commit for personal content; `--denylist FILE` adds personal words, one regex per line.
 - `python tools/version_check.py` enforces release policy: the plugin version changes only at release, and the released commit is tagged `vX.Y.Z`. Between releases the version stays fixed and plugin notes go under `## [Unreleased]`; a version above the nearest tag passes as a release in preparation, while a lower version fails. `plugins/agent-pm-kit/CHANGELOG.md` needs a section for the manifest version with Added, Fixed and Action needed subsections.
