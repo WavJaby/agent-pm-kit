@@ -1,0 +1,425 @@
+// SPDX-License-Identifier: MIT
+// Worker dispatch and completion rows in the project ledger (docs/.agent/.ledger.jsonl, append-only JSONL), PM sessions only: workers write no state.
+// post-tool (PostToolUse, matcher Agent|mcp__t3-code__delegate_task): `dispatch` row from the brief + the tool result; a task that completes inside the call (foreground Agent, delegate_task mode "wait" with a result) also gets its `report` row here: no notification or relay follows.
+// post-tool (matcher mcp__t3-code__task_cancel): a `report` row status `cancelled` {reason?} for a dispatched task still running when T3 accepted the cancel (`cancel_requested`):
+// no relay follows a cancelled delegate (measured 2026-12-06 over the local transcripts: none after `cancel_requested`), so without the row it stays `running`. Native TaskStop
+// needs no row: the CLI delivers a task-notification `<status>killed</status>` for the agent at once (recorded 2026-10-20), which `stop` turns into the report.
+// stop (Stop): `report` rows for the completions the transcript received (sticky.completions), one per (id, status), only for ids the ledger holds a `dispatch` row of (earlier completions of the same transcript are not history to backfill); a row already in the ledger is not written again.
+// post-tool (matcher mcp__t3-code__t3_pending_request, mcp__t3-code__t3_thread_send; answerOf): a PM answer to a worker's question (respond, or a send whose message starts CONSULT-ANSWER:) -> `consult` row {t, ts, session, id, thread, answers, resumed?}.
+//   id = the dispatch row whose thread is the call's threadId; answers = the values (no question text); resumed = the taskId a send to a finished thread started (its completion or cancel reports the attempt: attemptOf).
+//   Plus the routing consult (route_log.py consult; by review when an answer starts with [by review]). No ledger, no such dispatch, no answer: nothing. stop: a CONSULT: relay (completions consult) is a question, no report.
+// Results: Agent tool_response = object; delegate_task tool_response = JSON string under T3 (P0b item 1b), a content-block array [{type:"text", text}] in the P0 echo server; the result carries no worktree path / branch in either runtime.
+// Worktree: with isolation "worktree" the call itself creates the worker's linked worktree, so the dispatch row records the linked worktrees of the code root whose admin
+// entry (<common dir>/worktrees/<name>/gitdir, written once by `git worktree add`) was created between the call's tool_use record (transcript timestamp) and now, minus those an
+// earlier dispatch row holds: [{path}]. Several in one window (parallel calls) are all recorded: `docs_state.py show` keeps every one `in use`.
+// since = the call's start (tool_use time), on every worktree-isolated row: T3 delegate_task returns before T3 adds the worktree (measured 2026-12-06: 40 of 46
+// such rows held none; branch created in the second the row was written), so `show` reads a worktree born after `since` and recorded by no row as that worker's, `in use`.
+// Rows: dispatch {t, ts, session, tool, id, thread?, task, role, nodes, model?, isolation?, since?, worktrees?}, report {t, ts, session, id, status, reason?}. id = Agent agentId | delegate_task taskId = the id a completion names.
+// post-tool also reminds the PM (additionalContext) while `migration: incremental` is set: the dispatched task migrates the legacy docs it touches (migrationReminder; the brief's nodes it names come from docs_drift.py --legacy, one uv run).
+// Routing (every PM dispatch whose brief has a `Kind:` line; a corpus or not, the routing log is cross-project): one `dispatch` row in <state>/routing/log.jsonl,
+// written by route_log.py `hook` (uv run; its row shape, provider -> harness / effort option / budget table PROVIDERS, writer lock). No Kind line -> no routing row. Raw call fields: routingInput.
+// The brief text goes to route_log, which reads the task name from its Task: line (no such line -> refused there, one hookError) and the project from cwd (route_log.project_key).
+// A refused routing row is also told to the PM in the same PostToolUse (additionalContext "routing row refused: <reason>"): it can re-dispatch with a valid brief now.
+// A cancel the ledger row is written for also closes the routing attempt: route_log `outcome <task> --outcome abandoned --project <cwd>` (its one outcome writer; the
+// candidate = the task's only open attempt in the project, as `record` without --candidate; none (no Kind: line, or already recorded) -> nothing; several -> refused, told the same way).
+// No docs/.agent in the project (or no project): no ledger row, silent no-op. A malformed payload or result, or a failed routing write, is one hookError row each; the hook always exits 0.
+import { appendFileSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+import { hookError } from "./hook-errors.mjs";
+import { acquire, release } from "./lockfile.mjs";
+import { codeCommonDir, DOCS_TABLE, docsPaths, gitdirTarget, migrationMode, projectRoot, stateOn } from "./paths.mjs";
+import { runTool, runToolBounded } from "./run-tool.mjs";
+import { KIND_LINE } from "./worker-caps.mjs"; // the value is checked by route_log, not here
+import { PM, addContext, completions, readPayload, role, sticky } from "../hooks/sticky.mjs";
+
+const LOCK_WAIT_MS = 2000; // a holder keeps the ledger lock for milliseconds; 2 s rides out a slow disk, then the hook gives up waiting
+const ROUTE_LOG = fileURLToPath(new URL("../skills/delegation-orchestrator/scripts/route_log.py", import.meta.url));
+const ROUTE_TIMEOUT_MS = 60_000; // uv's cold start plus one Python import; a hung run is one hookError
+const ROLES =["implementer", "researcher", "designer", "reviewer", "tester"]; // the five worker roles (rules section Worker)
+const ROLE_LINE = new RegExp(`^Role: (${ROLES.join("|")})[ \\t\\r]*$`, "m");
+export const TASK_LINE = /^Task: (?!<)(\S+)[ \t\r]*$/m; // = quota_lib.TASK_LINE_RE (whole line, one token; prose -> no task); tests/test_parity.py holds them equal
+const TASK_TEXT_LINE = /^Task:[ \t]*(.*?)[ \t\r]*$/m; // loose reader only: warn when a Task value has spaces; TASK_LINE remains the route key grammar
+export const NODES_LINE = /^Nodes:[ \t]*(.*)$/m; // = _project.NODES_LINE; tests/test_parity.py holds them equal
+const NODES_SEP = /[\s,]+/; // = _project.NODES_SEP: spaces and/or commas; a comma is never part of an id
+const CONSULT_TOOLS = new Set(["mcp__t3-code__t3_pending_request", "mcp__t3-code__t3_thread_send"]); // a PM answer to a worker's question (answerOf)
+const CONSULT_ANSWER = "CONSULT-ANSWER:"; // first words of a t3_thread_send answer (rules Worker, Consult / raise)
+const REVIEW_MARK = "[by review]"; // answer prefix: a review worker's answer the PM relayed (routing row by review)
+
+/** {task, role, nodes} of a brief; role absent -> implementer (rules section Worker), Task/Nodes absent -> null / []. */
+export function parseBrief(text) {
+  return {
+    task: TASK_LINE.exec(text)?.[1] ?? null,
+    role: ROLE_LINE.exec(text)?.[1] ?? "implementer",
+    nodes: NODES_LINE.exec(text)?.[1].split(NODES_SEP).filter(Boolean) ?? [],
+  };
+}
+
+/** {kind} of a brief: its Kind: line or null. */
+export function parseRouting(text) {
+  return { kind: KIND_LINE.exec(text)?.[1] ?? null };
+}
+
+/** route_log.py hook input of a dispatch call (Agent or delegate_task) whose brief has a Kind: line; null otherwise. Raw fields only: route_log maps provider ->
+ *  harness, effort option id and budget (route_log.PROVIDERS, one table) and reads Task: / Effort: from the brief. Model: the call's model (a native Agent: its
+ *  resolved model), else '?'. Native Agent -> provider null, options {}. id = Agent agentId | delegate_task taskId. */
+export function routingInput(p, ts = Date.now()) {
+  const agent = p.tool_name === "Agent";
+  if (!agent && p.tool_name !== "mcp__t3-code__delegate_task") return null;
+  const input = p.tool_input ?? {};
+  const text = String(agent ? input.prompt ?? "" : input.task ?? "");
+  const { kind } = parseRouting(text);
+  if (!kind) return null;
+  const target = agent ? {} : input.target ?? {};
+  return {
+    t: ts / 1000,
+    brief: text,
+    kind,
+    session: p.session_id ?? null,
+    model: (agent ? input.model ?? p.tool_response?.resolvedModel : target.model) ?? "?",
+    provider: target.providerInstanceId ?? null,
+    options: target.options ?? {},
+    cwd: p.cwd ?? process.cwd(),
+    id: dispatchId(p) ?? undefined,
+  };
+}
+
+/** Agent agentId or delegate_task taskId; null for a result without one. */
+function dispatchId(p) {
+  if (p.tool_name === "Agent") return typeof p.tool_response?.agentId === "string" ? p.tool_response.agentId : null;
+  if (p.tool_name !== "mcp__t3-code__delegate_task") return null;
+  try {
+    const text = mcpText(p.tool_response);
+    const r = typeof text === "string" ? JSON.parse(text) : null;
+    return typeof r?.taskId === "string" ? r.taskId : null;
+  } catch {
+    return null;
+  }
+}
+
+/** PM note for a routed dispatch (Kind: brief) that names no model (Agent: tool_input.model; delegate_task: target.model). "" otherwise. */
+export function modelReminder(p) {
+  const input = routingInput(p);
+  if (!input || (p.tool_name === "Agent" ? p.tool_input?.model : p.tool_input?.target?.model)) return "";
+  const ran = input.model === "?" ? "" : ` It ran on ${input.model}.`; // Agent: the response's resolvedModel
+  return `Every dispatch names BEST's model: this call names none, so the worker's model is not set from BEST. Name BEST's first link on every dispatch (\`route.py rank ${input.kind}\`).${ran}`;
+}
+
+/** Appends the routing row of one input (routingInput) through route_log.py hook; throws when the run fails (stderr named). */
+export function routingRow(input) {
+  const r = runTool(ROUTE_LOG, ["hook"], { input: JSON.stringify(input), encoding: "utf8", windowsHide: true, timeout: ROUTE_TIMEOUT_MS });
+  if (r.error || r.status !== 0) throw new Error(`route_log hook: ${r.error?.message ?? ((r.stderr ?? "").trim() || `rc ${r.status}`)}`);
+}
+
+/** route_log.py <args> (the one run of every routing write below); throws when the run fails (stderr named). */
+function routeLog(args, label) {
+  const r = runTool(ROUTE_LOG, args, { encoding: "utf8", windowsHide: true, timeout: ROUTE_TIMEOUT_MS });
+  if (r.error || r.status !== 0) throw new Error(`route_log ${label}: ${r.error?.message ?? ((r.stderr ?? "").trim() || `rc ${r.status}`)}`);
+}
+
+/** Appends the abandoned outcome of a cancelled dispatch's routing attempt through route_log.py outcome; throws when the run fails (stderr named). */
+export function routingAbandon(task, cwd) {
+  routeLog(["outcome", task, "--outcome", "abandoned", "--if-open", "--project", cwd], "outcome");
+}
+
+/** Appends report rows for ledger reports by their dispatched ids; unmatched legacy or unrouted ids are ignored by route_log.py. */
+export function routingReports(ids, cwd) {
+  if (ids.length) routeLog(["report", ...ids, "--project", cwd], "report");
+}
+
+/** Appends the consult of a worker's open routing attempt through route_log.py consult (none open -> nothing); throws when the run fails (stderr named). */
+export function routingConsult(task, cwd, by) {
+  routeLog(["consult", task, "--by", by, "--if-open", "--project", cwd], "consult");
+}
+
+/** Runs one routing write; a failure is one hookError row and returns the PM notice "routing row refused: <reason>" (never stops the ledger write); "" on success. */
+function routingSink(write) {
+  try {
+    write();
+    return "";
+  } catch (e) {
+    hookError("dispatch-log routing", e);
+    return `routing row refused: ${e?.message ?? e}`;
+  }
+}
+
+/** Ledger rows of one PostToolUse payload; throws on a result the tool should not return (the caller logs it). */
+export function postToolRows(p, ts = new Date().toISOString()) {
+  const base = { ts, session: p.session_id ?? null };
+  const input = p.tool_input ?? {};
+  let dispatch;
+  const rows = [];
+  if (p.tool_name === "Agent") {
+    const r = p.tool_response;
+    if (typeof r?.agentId !== "string") throw new Error("Agent result without agentId");
+    dispatch = { tool: "Agent", id: r.agentId, ...parseBrief(String(input.prompt ?? "")), model: r.resolvedModel, isolation: input.isolation };
+    if (r.status === "completed") rows.push({ t: "report", id: r.agentId, status: "completed" }); // foreground: no notification follows
+  } else if (p.tool_name === "mcp__t3-code__delegate_task") {
+    const text = mcpText(p.tool_response);
+    if (typeof text !== "string") throw new Error("delegate_task result without text");
+    const r = JSON.parse(text);
+    if (typeof r.taskId !== "string") throw new Error("delegate_task result without taskId");
+    dispatch = { tool: "delegate_task", id: r.taskId, thread: r.childThreadId, ...parseBrief(String(input.task ?? "")), model: input.target?.model, isolation: input.isolation };
+    if (input.mode === "wait" && r.workState === "result_available") rows.push({ t: "report", id: r.taskId, status: r.status }); // waited and finished (a timeout or a question ends the wait without a result: the relay reports it later); workState value seen for completed only
+  } else {
+    throw new Error(`unexpected tool ${p.tool_name}`);
+  }
+  return [{ t: "dispatch", ...dispatch }, ...rows].map((r) => ({ ...base, ...r })); // JSON.stringify drops the undefined optional fields
+}
+
+/** Text of an MCP tool result: a JSON string under T3, a content-block array [{type:"text", text}] in the P0 echo server; undefined otherwise. */
+const mcpText = (r) => (typeof r === "string" ? r : r?.[0]?.text);
+
+/** The attempt a task id belongs to: a PM answer's fresh task (consult `resumed`) -> the dispatch id it resumes; any other id -> itself. */
+const attemptOf = (ledgerRows, taskId) => ledgerRows.find((r) => r.t === "consult" && r.resumed === taskId)?.id ?? taskId;
+
+/** A PM answer to a worker's question from a consult tool call: {thread, answers, resumed?}; null when the call is no answer. answers = the values (respond: keyed by the question text, the keys are not kept);
+ *  resumed = the taskId a send to a finished thread started (an unparsable send result: one hookError, the answer still counts, no resumed). */
+export function answerOf(p) {
+  const input = p.tool_input ?? {};
+  if (typeof input.threadId !== "string") return null;
+  if (p.tool_name === "mcp__t3-code__t3_pending_request") {
+    if (input.action !== "respond" || typeof input.answers !== "object" || input.answers === null) return null;
+    return { thread: input.threadId, answers: Object.values(input.answers).map(String) };
+  }
+  if (p.tool_name !== "mcp__t3-code__t3_thread_send" || !String(input.message ?? "").startsWith(CONSULT_ANSWER)) return null;
+  const answer = { thread: input.threadId, answers: [String(input.message).slice(CONSULT_ANSWER.length).trim()] };
+  try {
+    const text = mcpText(p.tool_response);
+    const r = typeof text === "string" ? JSON.parse(text) : null;
+    if (typeof r?.taskId === "string") answer.resumed = r.taskId;
+  } catch (e) {
+    hookError("dispatch-log consult", e);
+  }
+  return answer;
+}
+
+/** The consult row of a PM answer (answerOf) to a worker dispatched in this ledger: id = the dispatch row whose thread is the call's threadId; [] when none. */
+export function consultRows(p, answer, ledgerRows, ts = new Date().toISOString()) {
+  const d = ledgerRows.filter((r) => r.t === "dispatch" && r.thread === answer.thread).at(-1);
+  if (!d) return [];
+  return [{ t: "consult", ts, session: p.session_id ?? null, id: d.id, thread: answer.thread, answers: answer.answers, ...(answer.resumed ? { resumed: answer.resumed } : {}) }];
+}
+
+/** "review" when an answer starts with the review marker (a review worker's answer the PM relayed), else "pm". */
+export const consultBy = (answers) => (answers.some((x) => x.trimStart().startsWith(REVIEW_MARK)) ? "review" : "pm");
+
+/** The `cancelled` report row of a task_cancel payload (header comment) when T3 accepted the cancel of a dispatch the ledger holds with no report yet; else []. Throws on a result without taskId / status. */
+export function cancelRows(p, ledgerRows, ts = new Date().toISOString()) {
+  const text = mcpText(p.tool_response);
+  if (typeof text !== "string") throw new Error("task_cancel result without text");
+  const r = JSON.parse(text);
+  if (typeof r.taskId !== "string" || typeof r.status !== "string") throw new Error("task_cancel result without taskId or status");
+  const id = attemptOf(ledgerRows, r.taskId);
+  const dispatched = ledgerRows.some((x) => x.t === "dispatch" && x.id === id);
+  const reported = ledgerRows.some((x) => x.t === "report" && x.id === id);
+  if (r.status !== "cancel_requested" || !dispatched || reported) return []; // `failed`: the task had already ended, its relay is the report
+  const reason = typeof p.tool_input?.reason === "string" && p.tool_input.reason.trim() ? p.tool_input.reason.trim() : undefined;
+  return [{ t: "report", ts, session: p.session_id ?? null, id, status: "cancelled", reason }];
+}
+
+/** Time (ms) of the transcript's assistant record holding tool_use `id`: when the call started. null: not found. */
+export function toolUseTime(transcript, id) {
+  let text;
+  try { text = readFileSync(transcript, "utf8"); } catch { return null; }
+  for (const l of text.split("\n")) {
+    if (!id || !l.includes(id) || !l.includes('"tool_use"')) continue;
+    let o;
+    try { o = JSON.parse(l); } catch { continue; }
+    if (o?.type === "assistant" && Array.isArray(o.message?.content) && o.message.content.some((b) => b?.type === "tool_use" && b.id === id)) return Date.parse(o.timestamp) || null;
+  }
+  return null;
+}
+
+/** Linked worktrees of the git common dir `common` whose admin entry was created in [sinceMs, untilMs] and whose path is not in `claimed`: [{path}] (header comment). */
+export function newWorktrees(common, sinceMs, untilMs, claimed) {
+  let names;
+  try { names = readdirSync(`${common}/worktrees`); } catch { return []; }
+  const out = [];
+  for (const name of names.sort()) {
+    const admin = `${common}/worktrees/${name}`;
+    let born, raw;
+    try {
+      born = statSync(`${admin}/gitdir`).mtimeMs;
+      raw = readFileSync(`${admin}/gitdir`, "utf8").trim();
+    } catch { continue; }
+    const wt = gitdirTarget(raw, admin)?.replace(/\/\.git$/, "");
+    if (!wt || born < sinceMs || born > untilMs || claimed.has(wt)) continue;
+    out.push({ path: wt });
+  }
+  return out;
+}
+
+/** The rows with the worktrees the call created added to its dispatch row (header comment), when the call asked for worktree isolation; else unchanged. */
+export function withWorktrees(rows, p, root, ledgerRows, now = Date.now()) {
+  if (p.tool_input?.isolation !== "worktree") return rows;
+  const since = toolUseTime(p.transcript_path, p.tool_use_id);
+  const common = codeCommonDir(root);
+  if (since === null || common === null) return rows;
+  const claimed = new Set(ledgerRows.flatMap((r) => (r.t === "dispatch" && Array.isArray(r.worktrees) ? r.worktrees.map((w) => w?.path) : [])));
+  const found = newWorktrees(common, Math.floor(since), now, claimed);
+  const add = { since: new Date(since).toISOString(), ...(found.length ? { worktrees: found } : {}) };
+  return rows.map((r) => (r.t === "dispatch" ? { ...r, ...add } : r));
+}
+
+const key = (r) => `${r.id} ${r.status}`;
+
+/** Report rows for the completions in the transcript of a dispatched worker that the ledger does not hold yet; a CONSULT: relay is a question (no row); a resumed task's completion reports its attempt. */
+export function stopRows(p, ledgerRows, ts = new Date().toISOString()) {
+  const seen = new Set(ledgerRows.filter((r) => r.t === "report").map(key)); // the ledger's reports, then the rows this call adds (two resumed tasks of one attempt: one row)
+  const dispatched = new Set(ledgerRows.filter((r) => r.t === "dispatch").map((r) => r.id));
+  const out = [];
+  for (const c of completions(p.transcript_path)) {
+    if (c.consult) continue;
+    const row = { id: attemptOf(ledgerRows, c.id), status: c.status };
+    if (!dispatched.has(row.id) || seen.has(key(row))) continue;
+    seen.add(key(row));
+    out.push({ t: "report", ts, session: p.session_id ?? null, ...row });
+  }
+  return out;
+}
+
+const DRIFT = fileURLToPath(new URL("../skills/project-docs/tools/docs_drift.py", import.meta.url));
+const LEGACY_TIMEOUT_MS = 7_000; // inside the hook's 10 s budget (hooks.json) with room for node start + the ledger append; past it the reminder says the legacy nodes could not be read (hook error logged)
+const GRAPH = fileURLToPath(new URL("../skills/project-docs/tools/docs_graph.py", import.meta.url));
+const GRAPH_TIMEOUT_MS = 7_000; // run beside the migration reminder; bounded to the same PostToolUse hook budget
+
+/** PM warning for an invalid Task token or first Nodes id; never prevents the dispatch row. */
+export async function briefWarnings(root, text) {
+  const out = [];
+  const value = TASK_TEXT_LINE.exec(text)?.[1]?.trim();
+  if (value && /\s/.test(value)) out.push("Task: must be one token; this dispatch row will have task null and routing cannot match it.");
+  const nodes = NODES_LINE.exec(text)?.[1];
+  const first = nodes?.split(NODES_SEP).filter(Boolean)[0];
+  if (nodes !== undefined && !first) out.push("Nodes: has no first item; this dispatch row will have no item to validate.");
+  if (!first || !root) return out.join("\n");
+  const r = await runToolBounded(GRAPH, ["around", first], { cwd: root, timeoutMs: GRAPH_TIMEOUT_MS });
+  if (r.timedOut || r.status !== 0) {
+    const why = r.timedOut ? `timed out after ${GRAPH_TIMEOUT_MS} ms` : `${(r.stdout ?? "").trim()} ${(r.stderr ?? "").trim()}`.trim() || `rc ${r.status}`;
+    out.push(/\bno node\b/.test(why) ? `First Nodes item \`${first}\` does not resolve to an id'd section or request; check \`docs_graph.py around ${first}\`.`
+      : `First Nodes item \`${first}\` could not be checked: ${why}.`);
+  } else if (!/^node \S+ (?:section|request)(?:\s|$)/.test((r.stdout ?? "").trimStart())) {
+    out.push(`First Nodes item \`${first}\` does not resolve to an id'd section or request; check \`docs_graph.py around ${first}\`.`);
+  }
+  return out.join("\n");
+}
+
+const STATE = fileURLToPath(new URL("../skills/project-docs/tools/docs_state.py", import.meta.url));
+const CONTEXT_TIMEOUT_MS = 7_000; // run beside the intake check and the migration reminder: the same PostToolUse budget
+
+/** PM warnings for the context ids of a brief's Nodes line (after the first: `doc#Section`, `path#Symbol`; `req:<n>` and plain paths are not judged here). `docs_state.py context`
+ *  judges each by its kind (`_context_problem`, did-you-mean candidates named); one warning line per stale id. Never blocks the dispatch: a failed or timed-out run is one warning. */
+export async function contextWarnings(root, nodes) {
+  const ids = nodes.slice(1).filter((n) => n.includes("#"));
+  if (!ids.length || !root) return "";
+  const r = await runToolBounded(STATE, ["context", ...ids], { cwd: root, timeoutMs: CONTEXT_TIMEOUT_MS });
+  if (r.timedOut || r.status !== 0) {
+    const why = r.timedOut ? `timed out after ${CONTEXT_TIMEOUT_MS} ms` : `${(r.stdout ?? "").trim()} ${(r.stderr ?? "").trim()}`.trim() || `rc ${r.status}`;
+    return `Nodes context ids could not be checked: ${why}.`;
+  }
+  return (r.stdout ?? "").split("\n").map((l) => l.trim()).filter(Boolean).map((l) => `Nodes context id does not resolve, fix the brief before the worker reads it: ${l}`).join("\n");
+}
+
+/** `docs_drift.py --legacy` stdout -> {node: reason}, one `<node> <reason>` line per legacy node. Python writes CRLF on Windows: lines are trimmed and blank ones
+ *  dropped, so no legacy node is {}, never a "" key. */
+export function legacyLines(text) {
+  return Object.fromEntries(text.split("\n").map((l) => l.trim()).filter(Boolean).map((l) => { const i = l.indexOf(" "); return [l.slice(0, i), l.slice(i + 1)]; }));
+}
+
+/** Brief nodes whose doc is legacy -> reason, from `docs_drift.py --legacy` (the one rule, docs_drift.legacy_docs, for the nodes' docs only); throws when the run fails or times out (the reminder then says so, never names every node). */
+export async function legacyNodes(root, nodes) {
+  if (!nodes.length) return {};
+  const r = await runToolBounded(DRIFT, ["--legacy", ...nodes], { cwd: root, timeoutMs: LEGACY_TIMEOUT_MS });
+  if (r.timedOut || r.status !== 0) throw new Error(`docs_drift --legacy: ${r.timedOut ? `timed out after ${LEGACY_TIMEOUT_MS} ms` : (r.stderr ?? "").trim() || `rc ${r.status}`}`);
+  return legacyLines(r.stdout);
+}
+
+/** PM reminder after a dispatch while the project runs an incremental docs migration (`migration: incremental`, L11); "" otherwise. Names only the brief's nodes
+ *  `docs_drift.py --legacy` marks (never a code path, `req:<n>` or a migrated doc); the full list stays `docs_state.py show --filter migration`. */
+export async function migrationReminder(root, rows, legacy = legacyNodes) {
+  if (migrationMode(root) !== "incremental") return "";
+  const nodes = rows.find((r) => r.t === "dispatch")?.nodes ?? [];
+  let named = null; // null = the legacy run failed (one hookError)
+  try {
+    named = Object.keys(await legacy(root, nodes));
+  } catch (e) {
+    hookError("dispatch-log migration", e);
+  }
+  return `Incremental docs migration is on (docs/${DOCS_TABLE.OPT_IN}): this task migrates the legacy docs it touches. ` +
+    (named === null ? "Which of its nodes are legacy docs could not be read (hook error logged). " : named.length ? `Legacy among its nodes: ${named.join(", ")}. ` : "") +
+    "If the brief does not name the legacy docs of the item and the docs it will edit, send them to the worker (`docs_graph.py around <id>` marks a legacy doc; `docs_state.py show --filter migration` lists all), " +
+    "with the playbook's Incremental section (setup references/handoff-retire.md) as the how.";
+}
+
+/** Rows of the ledger; a torn line is skipped. Absent file: none. */
+export function readLedger(file) {
+  let text;
+  try { text = readFileSync(file, "utf8"); } catch (e) { if (e.code === "ENOENT") return []; throw e; }
+  const out = [];
+  for (const l of text.split("\n")) {
+    try { if (l) out.push(JSON.parse(l)); } catch { }
+  }
+  return out;
+}
+
+async function runMode(mode) {
+  if (mode !== "stop" && mode !== "post-tool") throw new Error(`unknown mode ${mode}`);
+  const p = readPayload();
+  if (role(p) !== PM) return;
+  const notes = []; // PostToolUse additionalContext parts: one output object per run
+  try {
+    if (mode === "post-tool") {
+      notes.push(routingSink(() => { const input = routingInput(p); if (input?.id) routingRow(input); }));
+      notes.push(modelReminder(p));
+    }
+    await ledgerWrite(mode, p, notes);
+  } finally {
+    const text = notes.filter(Boolean).join("\n\n");
+    if (text) addContext("PostToolUse", sticky("dispatch-log", PM, text));
+  }
+}
+
+/** The ledger part of runMode: rows of the mode appended; a cancel's routing outcome (header comment); the migration reminder pushed to notes. */
+async function ledgerWrite(mode, p, notes) {
+  const root = projectRoot(p.cwd ?? process.cwd());
+  if (root === null || !stateOn(root)) return;
+  const file = docsPaths(root).ledger;
+  const cancel = mode === "post-tool" && p.tool_name === "mcp__t3-code__task_cancel";
+  const answer = mode === "post-tool" && CONSULT_TOOLS.has(p.tool_name) ? answerOf(p) : null; // a PM answer to a worker's question; null: a send or read that answers none
+  if (mode === "post-tool" && CONSULT_TOOLS.has(p.tool_name) && !answer) return; // nothing to write: no ledger read
+  const ledger = readLedger(file);
+  const rows = mode === "stop" ? stopRows(p, ledger) : cancel ? cancelRows(p, ledger) : answer ? consultRows(p, answer, ledger) : withWorktrees(postToolRows(p), p, root, ledger);
+  if (rows.length) {
+    mkdirSync(dirname(file), { recursive: true });
+    const lock = docsPaths(root).ledgerLock;
+    const held = acquire(lock, LOCK_WAIT_MS); // not acquired in time: append anyway (a hook must never hang a session; the row can then race a ledger rewrite, rarer than losing the row)
+    try {
+      appendFileSync(file, rows.map((r) => `${JSON.stringify(r)}\n`).join("")); // one write: O_APPEND keeps concurrent rows whole
+    } finally {
+      if (held) release(lock);
+    }
+  }
+  const reportIds = rows.filter((r) => r.t === "report").map((r) => r.id);
+  if (reportIds.length) notes.push(routingSink(() => routingReports(reportIds, root)));
+  // ! rows first, tools after: the reminder runs a Python tool; run first, a slow pass got the hook killed at its 10 s budget and the row was lost, silently (6 dispatches, 2026-12-08)
+  if (cancel && rows.length) {
+    const task = ledger.find((x) => x.t === "dispatch" && x.id === rows[0].id)?.task;
+    if (task) notes.push(routingSink(() => routingAbandon(task, p.cwd ?? process.cwd())));
+  } else if (answer && rows.length) {
+    const task = ledger.find((x) => x.t === "dispatch" && x.id === rows[0].id)?.task;
+    if (task) notes.push(routingSink(() => routingConsult(task, p.cwd ?? process.cwd(), consultBy(rows[0].answers))));
+  } else if (mode === "post-tool" && !cancel && !answer) {
+    const text = String(p.tool_name === "Agent" ? p.tool_input?.prompt ?? "" : p.tool_input?.task ?? "");
+    const [migration, warning, context] = await Promise.all([migrationReminder(root, rows), briefWarnings(root, text), contextWarnings(root, parseBrief(text).nodes)]);
+    notes.push(migration, warning, context);
+  }
+}
+
+/** Entry body (hooks/dispatch-log.mjs): argv[2] = post-tool | stop; a failure is one hook-errors.log row, never a failed hook. */
+export async function main() {
+  try {
+    await runMode(process.argv[2]);
+  } catch (e) {
+    hookError(`dispatch-log ${process.argv[2]}`, e);
+  }
+}
