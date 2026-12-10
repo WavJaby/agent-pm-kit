@@ -1356,7 +1356,17 @@ def main() -> int:
                 return 0
             if uncited:
                 raise SystemExit(f"`{args.node}`: no symbol span ({symbols.lookup(rel, key) or 'no language backend for the file'})")
-        lines = around(g, nid, max(1, args.depth), legacy_marks(g))
+        parent_of = {e["from"]: e["to"] for e in g.edges if e["type"] == "parent"}
+        marked = [nid]
+        cur, seen = parent_of.get(nid), {nid}
+        while cur and cur not in seen:
+            seen.add(cur)
+            marked.append(cur)
+            cur = parent_of.get(cur)
+        marked += [e["from"] for e in g.edges if e["type"] == "parent" and e["to"] == nid]
+        doc_ids = list({x.partition("#")[0] for x in marked if g.nodes.get(x, {}).get("type") in ("doc", "section")})
+        from docs_drift import legacy_among
+        lines = around(g, nid, max(1, args.depth), legacy_among(doc_ids, graph=g))
         print("\n".join([lines[0], *symbol_intake(g, nid, symbols), *lines[1:]]))
         return 0
     steps = path(g, find(g, args.a), find(g, args.b))

@@ -15,9 +15,11 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 
 ### Fixed
 - `docs_state.py show --clean --session <id>` no longer blocks compaction on an ended routing attempt or commit-less implementer hand-back while a later-started dispatch of the same task is still running (such as a capped worker's continuation).
+- `context_usage.py --state` reads Codex's own latest usage-log entry (or prints `quota codex: no reading`) instead of falling back to `.claude/usage-now.json` when an `accounts.json` entry has no `cfg`.
 
 ### Changed
 - A decision (`ref` + `record`) shows on its request and never closes it. `at: req:<m>` is refused: use `ref`. A landed commit still closes its request, unless a dispatch on it is running.
+- Sped up hook read-only lookups (`dispatch-log.mjs` checks work + context ids in one `docs_state.py context --work` run, `docs_graph.py around` judges legacy marks only for printed docs and resolves each session's transcript once, `docs_state.py show` / `docs_drift.py` avoid repeated `Path.relative_to` work, and `migrate.py list` probes 0.1.22 in-process and stops 0.1.20 at the first pending entry).
 
 ## [0.1.24] - 2026-12-10
 

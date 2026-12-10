@@ -194,11 +194,20 @@ def is_paper_source(rel: str) -> bool:
     return len(parts) > 2 and parts[1] == "source"
 
 
+def rel_posix(path: Path, base: Path) -> str:
+    """`path.relative_to(base).as_posix()` without Path.relative_to's per-call overhead."""
+    prefix = str(base) + os.sep
+    s = str(path)
+    if s.startswith(prefix):
+        return s[len(prefix):].replace("\\", "/") if os.sep == "\\" else s[len(prefix):]
+    return path.relative_to(base).as_posix()
+
+
 def corpus_docs(docs: Path) -> list[Path]:
     """The managed markdown of the corpus, sorted: not paper sources, not a declared own-docs root (`own_roots`: the project's own system, cited like any external root)."""
     own = own_roots(docs)
     return [p for p in walk_tree(docs, (".md",))[0]
-            if not is_paper_source(rel := p.relative_to(docs).as_posix()) and not is_own(rel, own)]
+            if not is_paper_source(rel := rel_posix(p, docs)) and not is_own(rel, own)]
 
 
 # --- the private corpus on disk: its layout faults and its own repo. One implementation for docs_state.py init and migration 0.1.18_docs_private. ---
@@ -664,7 +673,7 @@ def project_files(repo: Path) -> list[Path]:
     if candidates is None:
         candidates = []
         _walk(repo, candidates)
-    return sorted({p for p in candidates if _kept(p.relative_to(repo).parts[:-1]) and p.is_file()})  # is_file: --cached still lists a file deleted in the work tree
+    return sorted({p for p in candidates if _kept(rel_posix(p, repo).split("/")[:-1]) and p.is_file()})  # is_file: --cached still lists a file deleted in the work tree
 
 
 def code_files(repo: Path, *, suffixes: tuple[str, ...] = (".py",), skip_dunder_init: bool = True) -> list[Path]:
@@ -833,7 +842,7 @@ def _module_code(code: Path, docs: Path) -> list[CodeFile]:
             continue
         if "\0" in text:
             continue
-        files.append((p.relative_to(code).as_posix(), text.replace("\r\n", "\n")))
+        files.append((rel_posix(p, code), text.replace("\r\n", "\n")))
     attrs = _attributes(code, [rel for rel, _ in files])
     globs = module_excludes(docs)
     return [CodeFile(rel, len(text), module_exclusion(rel, "\n".join(text.split("\n", GENERATED_HEAD)[:GENERATED_HEAD]), attrs.get(rel, {}), globs))

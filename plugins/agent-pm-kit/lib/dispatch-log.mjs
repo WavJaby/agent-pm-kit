@@ -281,43 +281,36 @@ export function stopRows(p, ledgerRows, ts = new Date().toISOString()) {
 
 const DRIFT = fileURLToPath(new URL("../skills/project-docs/tools/docs_drift.py", import.meta.url));
 const LEGACY_TIMEOUT_MS = 7_000; // inside the hook's 10 s budget (hooks.json) with room for node start + the ledger append; past it the reminder says the legacy nodes could not be read (hook error logged)
-const GRAPH = fileURLToPath(new URL("../skills/project-docs/tools/docs_graph.py", import.meta.url));
-const GRAPH_TIMEOUT_MS = 7_000; // run beside the migration reminder; bounded to the same PostToolUse hook budget
+const STATE = fileURLToPath(new URL("../skills/project-docs/tools/docs_state.py", import.meta.url));
+const CONTEXT_TIMEOUT_MS = 7_000; // run beside the migration reminder: the same PostToolUse budget
 
-/** PM warning for an invalid Task token or first Nodes id; never prevents the dispatch row. */
+/** PM warnings for an invalid Task token, first Nodes id (must be an id'd section or request), or stale context ids (`doc#Section`, `path#Symbol` after the first);
+ *  one `docs_state.py context --work <first> ...ids` run (no message text, no legacy marks). Never prevents the dispatch row. */
 export async function briefWarnings(root, text) {
   const out = [];
   const value = TASK_TEXT_LINE.exec(text)?.[1]?.trim();
   if (value && /\s/.test(value)) out.push("Task: must be one token; this dispatch row will have task null and routing cannot match it.");
-  const nodes = NODES_LINE.exec(text)?.[1];
-  const first = nodes?.split(NODES_SEP).filter(Boolean)[0];
-  if (nodes !== undefined && !first) out.push("Nodes: has no first item; this dispatch row will have no item to validate.");
+  const rawNodes = NODES_LINE.exec(text)?.[1];
+  const allNodes = rawNodes?.split(NODES_SEP).filter(Boolean) ?? [];
+  const first = allNodes[0];
+  if (rawNodes !== undefined && !first) out.push("Nodes: has no first item; this dispatch row will have no item to validate.");
   if (!first || !root) return out.join("\n");
-  const r = await runToolBounded(GRAPH, ["around", first], { cwd: root, timeoutMs: GRAPH_TIMEOUT_MS });
-  if (r.timedOut || r.status !== 0) {
-    const why = r.timedOut ? `timed out after ${GRAPH_TIMEOUT_MS} ms` : `${(r.stdout ?? "").trim()} ${(r.stderr ?? "").trim()}`.trim() || `rc ${r.status}`;
-    out.push(/\bno node\b/.test(why) ? `First Nodes item \`${first}\` does not resolve to an id'd section or request; check \`docs_graph.py around ${first}\`.`
-      : `First Nodes item \`${first}\` could not be checked: ${why}.`);
-  } else if (!/^node \S+ (?:section|request)(?:\s|$)/.test((r.stdout ?? "").trimStart())) {
-    out.push(`First Nodes item \`${first}\` does not resolve to an id'd section or request; check \`docs_graph.py around ${first}\`.`);
-  }
-  return out.join("\n");
-}
-
-const STATE = fileURLToPath(new URL("../skills/project-docs/tools/docs_state.py", import.meta.url));
-const CONTEXT_TIMEOUT_MS = 7_000; // run beside the intake check and the migration reminder: the same PostToolUse budget
-
-/** PM warnings for the context ids of a brief's Nodes line (after the first: `doc#Section`, `path#Symbol`; `req:<n>` and plain paths are not judged here). `docs_state.py context`
- *  judges each by its kind (`_context_problem`, did-you-mean candidates named); one warning line per stale id. Never blocks the dispatch: a failed or timed-out run is one warning. */
-export async function contextWarnings(root, nodes) {
-  const ids = nodes.slice(1).filter((n) => n.includes("#"));
-  if (!ids.length || !root) return "";
-  const r = await runToolBounded(STATE, ["context", ...ids], { cwd: root, timeoutMs: CONTEXT_TIMEOUT_MS });
+  const ids = allNodes.slice(1).filter((n) => n.includes("#"));
+  const r = await runToolBounded(STATE, ["context", "--work", first, ...ids], { cwd: root, timeoutMs: CONTEXT_TIMEOUT_MS });
   if (r.timedOut || r.status !== 0) {
     const why = r.timedOut ? `timed out after ${CONTEXT_TIMEOUT_MS} ms` : `${(r.stdout ?? "").trim()} ${(r.stderr ?? "").trim()}`.trim() || `rc ${r.status}`;
-    return `Nodes context ids could not be checked: ${why}.`;
+    out.push(`Nodes items could not be checked: ${why}.`);
+    return out.join("\n");
   }
-  return (r.stdout ?? "").split("\n").map((l) => l.trim()).filter(Boolean).map((l) => `Nodes context id does not resolve, fix the brief before the worker reads it: ${l}`).join("\n");
+  for (const line of (r.stdout ?? "").split("\n").map((l) => l.trim()).filter(Boolean)) {
+    if (line.startsWith("work ")) {
+      const near = line.includes("; did you mean ") ? line.slice(line.indexOf("; did you mean ")) : "";
+      out.push(`First Nodes item \`${first}\` does not resolve to an id'd section or request${near}; check \`docs_graph.py around ${first}\`.`);
+    } else {
+      out.push(`Nodes context id does not resolve, fix the brief before the worker reads it: ${line}`);
+    }
+  }
+  return out.join("\n");
 }
 
 /** `docs_drift.py --legacy` stdout -> {node: reason}, one `<node> <reason>` line per legacy node. Python writes CRLF on Windows: lines are trimmed and blank ones
@@ -410,8 +403,8 @@ async function ledgerWrite(mode, p, notes) {
     if (task) notes.push(routingSink(() => routingConsult(task, p.cwd ?? process.cwd(), consultBy(rows[0].answers))));
   } else if (mode === "post-tool" && !cancel && !answer) {
     const text = String(p.tool_name === "Agent" ? p.tool_input?.prompt ?? "" : p.tool_input?.task ?? "");
-    const [migration, warning, context] = await Promise.all([migrationReminder(root, rows), briefWarnings(root, text), contextWarnings(root, parseBrief(text).nodes)]);
-    notes.push(migration, warning, context);
+    const [migration, warning] = await Promise.all([migrationReminder(root, rows), briefWarnings(root, text)]);
+    notes.push(migration, warning);
   }
 }
 

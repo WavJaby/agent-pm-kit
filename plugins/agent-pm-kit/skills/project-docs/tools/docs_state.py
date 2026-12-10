@@ -1256,8 +1256,9 @@ def main() -> int:
     ini = sub.add_parser("init", help="MUTATES: start project state here (docs/.agent + its repo, info/exclude line, opt-in marker and its optin ledger row); only after the manager's yes")
     ini.add_argument("--gate", action="store_true", help="also install the pre-commit gate (git_hooks.py --init); only on the manager's yes to it; refused with --layout off")
     ini.add_argument("--layout", choices=["off"], help="off = dispatch-only: request ledger, item state, Stop gate; no docs corpus, drift or hidden notes")
-    ctx = sub.add_parser("context", help="read-only: judge context ids (`doc#Section`, `req:<n>`, `path#Symbol`) by kind, one `<id>: <why>` line per problem (did-you-mean candidates); no line = all resolve; the dispatch hook runs it on a brief's Nodes ids after the first")
-    ctx.add_argument("ids", nargs="+", metavar="ID")
+    ctx = sub.add_parser("context", help="read-only: judge --work ID (must be an id'd section or request) and context ids (`doc#Section`, `req:<n>`, `path#Symbol`) by kind, one `<id>: <why>` line per problem (`work <id>: <why>` for --work; did-you-mean candidates); no line = all resolve; the dispatch hook runs it on a brief's Nodes ids")
+    ctx.add_argument("--work", metavar="ID", help="first Nodes item: must resolve to an id'd section or request")
+    ctx.add_argument("ids", nargs="*", metavar="ID")
     sh = sub.add_parser("show", help="read-only: the project state derived from graph, git and ledger (module description)")
     sh.add_argument("--filter", action="append", choices=GROUPS, default=[], metavar="GROUP", help=f"only this group, uncapped; repeatable; one of {', '.join(GROUPS)}")
     sh.add_argument("--plan", metavar="DOC", help="only the items of this doc")
@@ -1298,8 +1299,16 @@ def main() -> int:
             return 0
         if args.command == "context":
             g, code = build(states=False), code_root(ROOT, None)
-            symbols = Symbols(code)
-            print("\n".join(f"{name}: {why}" for name in args.ids if (why := _context_problem(g, name, code, symbols))))
+            out: list[str] = []
+            if args.work:
+                node = lookup(g, args.work)
+                if node is None or g.nodes[node]["type"] not in ("section", "request"):
+                    near = _section_near(g, args.work) if "#" in args.work else ""
+                    out.append(f"work {args.work}: names no id'd section or request{near}")
+            symbols = Symbols(code) if args.ids else None
+            out += [f"{name}: {why}" for name in args.ids if (why := _context_problem(g, name, code, symbols))]
+            if out:
+                print("\n".join(out))
             return 0
         try:
             payload = json.load(sys.stdin)

@@ -263,6 +263,24 @@ def platform_entries(home=None):
     return sorted(by.values(), key=lambda e: (e["project"], e["name"], e["hash"]))
 
 
+def has_pending_migration(home=None):
+    """True when any <config>/projects/*/memory/*.md (excluding MEMORY.md) has a content hash not in the ledger; stops at the first hit and skips project_cwd / frontmatter."""
+    from _paths import config_dirs
+    led = read_ledger()
+    for cfg in config_dirs(home or os.path.expanduser("~")):
+        pr = os.path.join(cfg, "projects")
+        for key in sorted(os.listdir(pr)) if os.path.isdir(pr) else []:
+            md = os.path.join(pr, key, "memory")
+            for n in sorted(os.listdir(md)) if os.path.isdir(md) else []:
+                p = os.path.join(md, n)
+                if not n.endswith(".md") or n == "MEMORY.md" or not os.path.isfile(p):
+                    continue
+                text = open(p, encoding="utf-8").read().replace("\r\n", "\n")
+                if hashlib.sha256(text.encode("utf-8")).hexdigest()[:12] not in led:
+                    return True
+    return False
+
+
 def migrate_plan(home=None):
     """-> {entries: [pending ones], done, counts}: pending = not in the ledger."""
     led = read_ledger()

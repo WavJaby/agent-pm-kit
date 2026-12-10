@@ -28,7 +28,7 @@ def _personal():
 
 
 def pending(root):
-    return _personal().migrate_plan(root)["counts"]["pending"] > 0
+    return _personal().has_pending_migration(root)
 
 
 def plan(root):

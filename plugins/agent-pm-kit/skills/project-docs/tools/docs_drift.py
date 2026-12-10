@@ -82,6 +82,7 @@ from _project import (
     own_roots,
     package_root,
     private_refs,
+    rel_posix,
     repo_root,
     section_ids,
 )
@@ -618,7 +619,7 @@ def check_kind(paths: list[Path]) -> list[str]:
     judging them would keep every archived legacy doc a finding forever and an incremental migration could never end."""
     out = []
     for path in paths:
-        rel = path.relative_to(DOCS).as_posix()
+        rel = rel_posix(path, DOCS)
         if not is_private(rel) or is_unmanaged(rel) or is_archived(rel):
             continue
         text = _text(path)
@@ -651,7 +652,7 @@ def check_archive_mirror(paths: list[Path]) -> list[str]:
     """A doc under archive/ outside legacy/ whose first path part is not a live top-level dir: archive mirrors the live tree, older layouts go to legacy/."""
     out = []
     for path in paths:
-        rel = path.relative_to(DOCS).as_posix()
+        rel = rel_posix(path, DOCS)
         if not rel.startswith(ARCHIVE + "/") or rel.startswith(LEGACY + "/"):
             continue
         rest = rel[len(ARCHIVE) + 1:].split("/")
@@ -669,14 +670,15 @@ def legacy_docs(paths: list[Path], state: tuple | None = None, graph=None) -> di
     migration reaches 0; public and own-docs docs are not ours to lay out. An over-long `one_line` is drift (`one-line`), not legacy: the field exists,
     its wording is judged per task. `state`: check_plan_closed's (loaded there only for an unmarked plan doc); `graph`: a build the caller holds, reused for that load."""
     out: dict[str, str] = {}
+    rels = {p: rel_posix(p, DOCS) for p in paths}
     checks = (check_kind, check_archive_mirror, check_plan_path, check_module_path, lambda docs: check_plan_closed(docs, state, graph))
     for check in checks:  # first reason wins: each check judges only the docs no earlier check marked (same marks, less work)
-        todo = [p for p in paths if p.relative_to(DOCS).as_posix() not in out]
+        todo = [p for p in paths if rels[p] not in out]
         for line in (check(todo) if todo else ()):
             rel, _, why = line.partition(": ")
             out.setdefault(rel, why)
     for path in paths:
-        rel = path.relative_to(DOCS).as_posix()
+        rel = rels[path]
         if rel in out or not is_private(rel) or is_unmanaged(rel) or is_archived(rel):
             continue
         text = _text(path)
@@ -708,7 +710,7 @@ def legacy_tag(marks: dict[str, str], nid: str, reason: bool = False) -> str:
     return "" if why is None else f" legacy ({why})" if reason else " legacy"
 
 
-def legacy_among(ids: list[str]) -> dict[str, str]:
+def legacy_among(ids: list[str], graph=None) -> dict[str, str]:
     """The ids (a brief's `Nodes:` words: `plan/x.md#S1`, `.agent/plan/x.md`, `docs/.agent/plan/x.md`) whose doc is legacy -> reason, under `migration: incremental` (else {}).
     Only the docs the ids name are judged, by legacy_docs (the rule and reasons of legacy_marks, for those docs alone); a code path or `req:<n>` names no doc: never judged, no git."""
     if migration_mode(DOCS) != INCREMENTAL or not ids:
@@ -718,7 +720,7 @@ def legacy_among(ids: list[str]) -> dict[str, str]:
         doc = nid.partition("#")[0].removeprefix("docs/")
         cands[nid] = (doc, f"{PRIVATE}/{doc}")
     wanted = {c for pair in cands.values() for c in pair}
-    marks = legacy_docs([p for p in _docs() if p.relative_to(DOCS).as_posix() in wanted])
+    marks = legacy_docs([p for p in _docs() if rel_posix(p, DOCS) in wanted], graph=graph)
     out = {}
     for nid, pair in cands.items():
         hit = next((c for c in pair if c in marks), None)

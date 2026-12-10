@@ -40,7 +40,7 @@ def session_transcripts(prefix: str) -> set[Path]:
     return {p.resolve() for root in cu.local_roots() for p in Path(root).glob(f"*/{prefix}*.jsonl")}
 
 
-def scan(keys: list[str], since: str | None) -> tuple[dict[str, list[dict]], dict[str, list[dict]]]:
+def scan(keys: list[str], since: str | None, paths: dict[str, Path] | None = None) -> tuple[dict[str, list[dict]], dict[str, list[dict]]]:
     """(key -> managerMessages records of its session, key -> automatedNotices records) for the sessions of `keys`; one node run per session. Each message record: {key, ts, parts, uuid?, promptId?}. TranscriptError unless each session has exactly one transcript."""
     by_session: dict[str, list[str]] = {}
     for key in keys:
@@ -48,10 +48,13 @@ def scan(keys: list[str], since: str | None) -> tuple[dict[str, list[dict]], dic
     result: dict[str, list[dict]] = {}
     notices: dict[str, list[dict]] = {}
     for prefix, session_keys in by_session.items():
-        matches = session_transcripts(prefix)
-        if len(matches) != 1:
-            raise TranscriptError(f"msgs {session_keys}: expected one local transcript for session {prefix}, found {len(matches)}")
-        path = matches.pop()
+        if paths and prefix in paths:
+            path = paths[prefix]
+        else:
+            matches = session_transcripts(prefix)
+            if len(matches) != 1:
+                raise TranscriptError(f"msgs {session_keys}: expected one local transcript for session {prefix}, found {len(matches)}")
+            path = matches.pop()
         script = f'''import {{ readFileSync }} from "node:fs";
 import {{ managerMessages, automatedNotices }} from {json.dumps(STICKY.as_uri())};
 const input = JSON.parse(readFileSync(0, "utf8"));
@@ -86,15 +89,18 @@ def stored_text(keys: list[str]) -> dict[str, dict]:
         by_session.setdefault(key.partition(".")[0], []).append(key)
     out: dict[str, dict] = {}
     readable: list[str] = []
+    resolved: dict[str, Path] = {}
     for prefix, session_keys in by_session.items():
-        n = len(session_transcripts(prefix))
+        matches = session_transcripts(prefix)
+        n = len(matches)
         if n == 0:
             out.update({k: {"why": "no transcript on this host"} for k in session_keys})
         elif n > 1:
             out.update({k: {"why": f"ambiguous: {n} transcripts"} for k in session_keys})
         else:
+            resolved[prefix] = matches.pop()
             readable += session_keys
-    messages, notices = scan(readable, None) if readable else ({}, {})
+    messages, notices = scan(readable, None, paths=resolved) if readable else ({}, {})
     legacy: dict[str, list[dict]] = {}
     for records in messages.values():
         for m in records:
