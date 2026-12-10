@@ -21,16 +21,16 @@ const CLI_ENTRIES = ["lib/launch.mjs", "lib/account.mjs", "lib/detach.mjs"];
 const PATH_LOADED = ["lib/run-tool.mjs"];
 // Standalone entries: copied alone to <state>/launch.mjs (bootstrap), so a chunk import would not resolve there; built with no splitting.
 const STANDALONE = ["lib/launch.mjs"];
-// B1.10 ratchet: non-entry modules still reading import.meta.url. Their code sits in a chunk, so the URL is the chunk's.
-// Removed by the A2.2 port (pluginRoot(entry URL) passed down); the check fails on a new name and on a stale one.
-const IMPORT_META_BASELINE = new Set<string>([
-  "plugins/agent-pm-kit/lib/config.mjs",
-  "plugins/agent-pm-kit/lib/detach-core.mjs",
-  "plugins/agent-pm-kit/lib/dispatch-log.mjs",
-  "plugins/agent-pm-kit/lib/hook-errors.mjs",
-  "plugins/agent-pm-kit/lib/modules.mjs",
-  "plugins/agent-pm-kit/lib/pace.mjs",
-  "plugins/agent-pm-kit/skills/project-docs/hooks/notes-stop-core.mjs",
+// B1.10 ratchet: non-entry modules still reading import.meta.url, with their use count (code only). Their code sits in a chunk, so the URL is the chunk's.
+// Removed by the A2.2 port (pluginRoot(entry URL) passed down); the check fails on a new name, a stale one, and a count change either way.
+const IMPORT_META_BASELINE = new Map<string, number>([
+  ["plugins/agent-pm-kit/lib/config.mjs", 1],
+  ["plugins/agent-pm-kit/lib/detach-core.mjs", 1],
+  ["plugins/agent-pm-kit/lib/dispatch-log.mjs", 4],
+  ["plugins/agent-pm-kit/lib/hook-errors.mjs", 1],
+  ["plugins/agent-pm-kit/lib/modules.mjs", 1],
+  ["plugins/agent-pm-kit/lib/pace.mjs", 1],
+  ["plugins/agent-pm-kit/skills/project-docs/hooks/notes-stop-core.mjs", 1],
 ]);
 
 const rel = (p: string): string => path.relative(ROOT, p).split(path.sep).join("/");
@@ -142,11 +142,21 @@ function verdict(name: string, ok: boolean, detail = ""): void {
   if (!ok) failed.push(name);
 }
 const listed = (xs: string[]): string => (xs.length > 8 ? `${xs.slice(0, 8).join(", ")} (+${xs.length - 8})` : xs.join(", "));
+const summary = (): number => {
+  console.log(failed.length ? `build: FAILED (${failed.length}): ${failed.join("; ")}` : "build: ok");
+  return failed.length ? 1 : 0;
+};
 
 async function main(): Promise<number> {
   const testMode = process.argv.includes("--test");
   const out = testMode ? OUT_TEST : OUT_RELEASE;
   const entries = entryList();
+  // Before esbuild: a missing target otherwise crashes the build with "Could not resolve" and no verdict.
+  const absent = [...entries, ...PATH_LOADED].filter((e) => !exists(path.join(PLUGIN, e)));
+  if (absent.length) {
+    verdict(`hooks.json, launcher and path-loaded sources exist (${entries.length} + ${PATH_LOADED.length})`, false, listed(absent));
+    return summary();
+  }
   const entryAbs = new Set(entries.map((e) => path.normalize(path.join(PLUGIN, e))));
   const entryKeys = new Set([...entryAbs].map(rel));
   const pathAbs = new Set(PATH_LOADED.map((e) => path.normalize(path.join(PLUGIN, e))));
@@ -206,10 +216,18 @@ async function main(): Promise<number> {
   // B1.10: import.meta.url only in entry files (ratchet, see IMPORT_META_BASELINE).
   // Code only: a whole-line or block comment naming import.meta.url is not a use.
   const codeOnly = (text: string): string => text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
-  const metaUsers = Object.keys(meta.inputs).filter((k) => !entryKeys.has(k) && codeOnly(fs.readFileSync(path.join(ROOT, k), "utf8")).includes("import.meta.url"));
-  const newUsers = metaUsers.filter((k) => !IMPORT_META_BASELINE.has(k));
-  const staleBase = [...IMPORT_META_BASELINE].filter((k) => !metaUsers.includes(k));
-  verdict(`B1.10 import.meta.url only in entries (baseline ${IMPORT_META_BASELINE.size})`, newUsers.length === 0 && staleBase.length === 0, [...newUsers.map((k) => `new ${k}`), ...staleBase.map((k) => `stale ${k}`)].join(", "));
+  const metaUses = new Map<string, number>();
+  for (const k of Object.keys(meta.inputs)) {
+    if (entryKeys.has(k)) continue;
+    const n = codeOnly(fs.readFileSync(path.join(ROOT, k), "utf8")).split("import.meta.url").length - 1;
+    if (n > 0) metaUses.set(k, n);
+  }
+  const metaBad = [
+    ...[...metaUses].filter(([k]) => !IMPORT_META_BASELINE.has(k)).map(([k, n]) => `new ${k} (${n})`),
+    ...[...metaUses].filter(([k, n]) => IMPORT_META_BASELINE.has(k) && n !== IMPORT_META_BASELINE.get(k)).map(([k, n]) => `${k} ${IMPORT_META_BASELINE.get(k)} -> ${n}`),
+    ...[...IMPORT_META_BASELINE.keys()].filter((k) => !metaUses.has(k)).map((k) => `stale ${k}`),
+  ];
+  verdict(`B1.10 import.meta.url only in entries (baseline ${IMPORT_META_BASELINE.size} files, ${[...IMPORT_META_BASELINE.values()].reduce((a, b) => a + b, 0)} uses)`, metaBad.length === 0, metaBad.join(", "));
 
   // N1: the guard is the first code every entry and path-loaded file runs; NODE_MIN matches the bundle target.
   const guardSrc = fs.readFileSync(GUARD, "utf8");
@@ -240,8 +258,7 @@ async function main(): Promise<number> {
     verdict("built-tree tests", r.status === 0, `${summary}; log ${path.relative(ROOT, log)}`);
   }
 
-  console.log(failed.length ? `build: FAILED (${failed.length}): ${failed.join("; ")}` : "build: ok");
-  return failed.length ? 1 : 0;
+  return summary();
 }
 
 process.exitCode = await main();
