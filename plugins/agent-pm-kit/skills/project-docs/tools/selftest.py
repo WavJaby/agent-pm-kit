@@ -2284,6 +2284,63 @@ def docs_message_gate_leg(tmp: Path) -> None:
     check("ambiguous session transcript -> refused, ledger unchanged", p.returncode == 2 and "found 2" in p.stderr and ledger.read_bytes() == before, p.stderr)
 
 
+def docs_message_text_leg(tmp: Path) -> None:
+    """Message text in the ledger: rec stores text (masked, `!` line), `around` prints it, a null message keeps its text; mask_secrets families and keyword shapes."""
+    print("\nrec: message text is stored masked and printed by around; mask_secrets shapes")
+    from _project import mask_secrets
+
+    cases = {
+        "gh_ token": ("ghp_" + "a" * 22, "[masked:gh]"),
+        "github_pat": ("github_pat_" + "b" * 24, "[masked:github_pat]"),
+        "xox": ("xoxa-123456789-abcdef", "[masked:xox]"),
+        "AKIA": ("AKIA" + "C" * 16, "[masked:AKIA]"),
+        "sk": ("sk-" + "d" * 20, "[masked:sk]"),
+        "PEM": ("-----BEGIN PRIVATE KEY-----\nxyz\n-----END PRIVATE KEY-----", "[masked:pem]"),
+        "access_token": ("access_token: abcdef123456", "access_token: [masked:token]"),
+        "client_secret": ("client_secret=abcdef123456", "client_secret=[masked:secret]"),
+        "password short": ("password: hunter2", "password: [masked:password]"),
+        "ssid any": ("ssid: home", "ssid: [masked:ssid]"),
+        "token 500K": ("token: 500K", "token: 500K"),
+        "secret yes": ("secret: yes", "secret: yes"),
+        "token plain number": ("token: 12345678", "token: 12345678"),
+        "commit hash": ("112b0f5ced99defccbd77e1a2bf8a00399ea2acf", "112b0f5ced99defccbd77e1a2bf8a00399ea2acf"),
+        "ids and paths": ("session a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d key a1b2c3d4.00000001 C:/Users/u/tokens-notes/readme.md", None),
+    }
+    for name, (raw, want) in cases.items():
+        out, n = mask_secrets(raw)
+        if want is None:
+            check(f"mask: {name} unchanged", out == raw and n == 0, out)
+        elif want.startswith("["):
+            check(f"mask: {name} masked", want in out and n >= 1, out)
+        else:
+            check(f"mask: {name} {'kept' if out == want else 'changed'}", out == want, f"{out!r} != {want!r}")
+
+    root = tmp / f"message-text-proj-{time.time_ns()}"
+    new_project(root)
+    private = root / "docs" / PRIVATE
+    private.mkdir(parents=True, exist_ok=True)
+    (private / ".project-docs").write_text("", encoding="utf-8")
+    ledger = private / ".ledger.jsonl"
+    ledger.write_text(json.dumps({"t": "optin", "ts": "2026-12-01T00:00:00.000Z", "session": None}) + "\n", encoding="utf-8")
+    transcript = Path(os.environ["HOME"]) / ".claude" / "projects" / "selftest" / "m2text01.jsonl"
+    transcript.parent.mkdir(parents=True, exist_ok=True)
+
+    def message(mid: str, text: str) -> dict:
+        return {"type": "user", "uuid": f"{mid}-1111-4111-8111-111111111111", "promptId": f"{mid}-0000-4000-8000-000000000000", "promptSource": "sdk",
+                "timestamp": "2026-12-02T00:00:00.000Z", "message": {"role": "user", "content": text}}
+
+    transcript.write_text("".join(json.dumps(r) + "\n" for r in [message("00000011", "please use token: abc123def456 for the job\nsecond line"),
+                                                                 message("00000012", "a null note")]), encoding="utf-8")
+    p = bounded(["uv", "run", str(TOOLS / "docs_state.py"), "rec"], root, json.dumps({"msgs": {"m2text01.00000011": [{"text": "request"}], "m2text01.00000012": None}}))
+    check("rec with message text -> exit 0, masked line", p.returncode == 0 and "! m2text01.00000011: 1 secret(s) masked" in p.stdout, p.stdout + p.stderr)
+    rows = {r["key"]: r for r in (json.loads(x) for x in ledger.read_text(encoding="utf-8").splitlines()) if r.get("t") == "msg" and "text" in r}
+    check("ledger: request message text masked, null message text kept",
+          rows.get("m2text01.00000011", {}).get("text") == "please use token: [masked:token] for the job\nsecond line" and rows.get("m2text01.00000012", {}).get("text") == "a null note", str(rows))
+    g = bounded(["uv", "run", str(TOOLS / "docs_graph.py"), "around", "req:1"], root)
+    check("around req:1 prints the stored text lines", g.returncode == 0 and "msg m2text01.00000011 20" in g.stdout and "  | please use token: [masked:token] for the job" in g.stdout
+          and "  | second line" in g.stdout, g.stdout + g.stderr)
+
+
 def docs_request_leg(tmp: Path) -> None:
     """G3h gate: `docs_state.py rec` and the request nodes of `docs_graph.build` in a temp code repo -- the Q8 example, refusals leave every file byte-identical, the lock, atomic write order, closure by citation / landing, implementer anomaly."""
     print("\nrec: requests, item state, commits, ledger lock, request nodes")
@@ -4254,7 +4311,7 @@ def js_leg(tmp: Path) -> None:
 
 
 LEGS = ("time_bounds", "code_root","plain_worktree", "worktree_gate", "grammar", "index_rename", "same_stem", "c", "js", "citation_keys", "note_store", "docs_move", "docs_archive", "docs_drift_external", "docs_index_code_root", "docs_drift_links", "docs_drift_archive", "docs_layout",
-        "migration_tools", "req_citation_migration", "docs_drift_orphan", "docs_landed", "migration_fixes", "docs_links", "docs_graph", "docs_candidates", "docs_state", "git_state", "docs_request", "seat", "docs_message_gate", "docs_request_policy",
+        "migration_tools", "req_citation_migration", "docs_drift_orphan", "docs_landed", "migration_fixes", "docs_links", "docs_graph", "docs_candidates", "docs_state", "git_state", "docs_request", "seat", "docs_message_gate", "docs_message_text", "docs_request_policy",
         "docs_show", "derived_landing", "docs_drift_leak", "docs_drift_index_unknown", "repo_root", "shared_corpus", "docs_readme", "docs_data", "generated_stale",
         "incremental_migration", "legacy_marker", "drain", "module_mirror", "symbol_intake", "routing_audit", "routing_landing", "docs_resolve", "own_docs", "migration", "ignore", "init", "coprocess", "around_spawns", "change_times")
 # Legs build their own `tmp / <name>` dirs and need nothing from the main project (`root`): each runs as a `--leg <name>` child beside the main sequence.
