@@ -240,7 +240,20 @@ export function managerMessages(path, sinceTs) {
     const ts = o.timestamp ?? o.attachment?.timestamp; // the attachment's own record has no timestamp in the early shape (P0 mid-turn-steer): the one nested in it is its enqueue time
     if (typeof id !== "string" || (sinceTs && ts && ts < sinceTs)) continue;
     const parts = messageParts(o, asked);
-    out.push({ key: `${session}.${id.slice(0, 8)}`, ts, text: answers ? written : parts.text, raw, parts, ...(o.type === "user" ? { promptId: o.promptId } : {}), steer: o.type === "attachment" });
+    out.push({ key: `${session}.${id.slice(0, 8)}`, ts, text: answers ? written : parts.text, raw, parts, ...(o.type === "user" ? { promptId: o.promptId, uuid: o.uuid } : {}), steer: o.type === "attachment" });
+  }
+  return out;
+}
+
+/**
+ * Automated task notices of a transcript: [{key, ts}] for each `user` record that a task-notification origin produced (notManager drops them from managerMessages).
+ * key = as managerMessages (session 8 + promptId 8), so a msg row recorded before the filter names the same key.
+ */
+export function automatedNotices(path) {
+  const session = basename(path ?? "", ".jsonl").slice(0, 8);
+  const out = [];
+  for (const o of transcriptRecords(path)) {
+    if (o.type === "user" && o.origin?.kind === "task-notification" && typeof o.promptId === "string") out.push({ key: `${session}.${o.promptId.slice(0, 8)}`, ts: o.timestamp });
   }
   return out;
 }

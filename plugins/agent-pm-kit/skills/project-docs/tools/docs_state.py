@@ -284,19 +284,28 @@ def session_transcripts(prefix: str) -> set[Path]:
 
 def _manager_messages(keys: list[str], since: str | None) -> dict[str, list[dict]]:
     """Resolve every new key through sticky.managerMessages in its one local session transcript -> key -> records."""
+    return _scan(keys, since)[0]
+
+
+def _scan(keys: list[str], since: str | None) -> tuple[dict[str, list[dict]], dict[str, list[dict]]]:
+    """(key -> managerMessages records of its session, key -> automatedNotices records) for the sessions of `keys`; one node run per session. Each message record: {key, ts, parts, uuid?, promptId?}."""
     by_session: dict[str, list[str]] = {}
     for key in keys:
         by_session.setdefault(key.partition(".")[0], []).append(key)
     result: dict[str, list[dict]] = {}
+    notices: dict[str, list[dict]] = {}
     for prefix, session_keys in by_session.items():
         matches = session_transcripts(prefix)
         if len(matches) != 1:
             raise RecError(f"msgs {session_keys}: expected one local transcript for session {prefix}, found {len(matches)}")
         path = matches.pop()
         script = f'''import {{ readFileSync }} from "node:fs";
-import {{ managerMessages }} from {json.dumps(STICKY.as_uri())};
+import {{ managerMessages, automatedNotices }} from {json.dumps(STICKY.as_uri())};
 const input = JSON.parse(readFileSync(0, "utf8"));
-process.stdout.write(JSON.stringify(managerMessages(input.path, input.since).map(({{ key, ts, parts }}) => ({{ key, ts, parts }}))));
+process.stdout.write(JSON.stringify({{
+  messages: managerMessages(input.path, input.since).map(({{ key, ts, parts, uuid }}) => ({{ key, ts, parts, uuid }})),
+  notices: automatedNotices(input.path),
+}}));
 '''
         try:
             run = subprocess.run(["node", "--input-type=module", "-e", script], input=json.dumps({"path": str(path), "since": since}),
@@ -306,11 +315,14 @@ process.stdout.write(JSON.stringify(managerMessages(input.path, input.since).map
         if run.returncode:
             raise RecError(f"msgs {session_keys}: sticky.managerMessages failed: {(run.stderr or '').strip() or f'rc {run.returncode}'}")
         try:
-            for message in json.loads(run.stdout):
+            out = json.loads(run.stdout)
+            for message in out["messages"]:
                 result.setdefault(message["key"], []).append(message)
+            for notice in out["notices"]:
+                notices.setdefault(notice["key"], []).append(notice)
         except (ValueError, KeyError, TypeError) as e:
             raise RecError(f"msgs {session_keys}: sticky.managerMessages returned invalid output") from e
-    return result
+    return result, notices
 
 
 def _validate(payload: object, g: Graph, code: Path, rows: list[dict]) -> dict:

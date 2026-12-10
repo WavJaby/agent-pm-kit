@@ -2138,7 +2138,9 @@ class MsgText(unittest.TestCase):
             {"t": "msg", "key": "cccc3333.00000003", "session": "cccc3333", "ts": TS, "reqs": None, "text": "stored already"},
             {"t": "msg", "key": "dddd4444.00000004", "session": "dddd4444", "ts": TS, "reqs": None},
             {"t": "msg", "key": "eeee5555.00000005", "session": "eeee5555", "ts": TS, "reqs": None},
-            {"t": "msg", "key": "ffff6666.00000006", "session": "ffff6666", "ts": TS, "reqs": None}]
+            {"t": "msg", "key": "ffff6666.00000006", "session": "ffff6666", "ts": TS, "reqs": None},
+            {"t": "msg", "key": "gggg7777.77777777", "session": "gggg7777", "ts": TS, "reqs": None},  # legacy: the user record's uuid, not its promptId
+            {"t": "msg", "key": "hhhh8888.00000088", "session": "hhhh8888", "ts": TS, "reqs": None}]  # an automated task notice
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
@@ -2153,6 +2155,8 @@ class MsgText(unittest.TestCase):
         self.transcript("dddd4444", "p1", [("00000009", self.TS, "another message")])
         self.transcript("eeee5555", "p1", [("00000005", self.TS, "twice")])
         self.transcript("eeee5555", "p2", [("00000005", self.TS, "twice")])
+        self.transcript("gggg7777", "p1", [("00000099", self.TS, "legacy text", "77777777-1111-4111-8111-111111111111")])
+        self.transcript("hhhh8888", "p1", [("00000088", "2026-12-01T11:00:00.000Z", "<task-notification>done</task-notification>", None, {"kind": "task-notification"})])
 
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
@@ -2164,9 +2168,13 @@ class MsgText(unittest.TestCase):
             fh.write(text)
 
     def transcript(self, session, project, records):
-        """A session file `<session>.jsonl` in a project dir of the test config dir: one typed prompt per (message id, ts, text)."""
-        rows = [{"type": "user", "uuid": f"{mid}-1111-4111-8111-111111111111", "promptId": f"{mid}-0000-4000-8000-000000000000", "promptSource": "sdk",
-                 "timestamp": ts, "message": {"role": "user", "content": text}} for mid, ts, text in records]
+        """A session file `<session>.jsonl` in a project dir of the test config dir: one typed prompt per (message id, ts, text[, uuid, origin])."""
+        rows = []
+        for mid, ts, text, *extra in records:
+            uuid, origin = (extra + [None, None])[:2]
+            row = {"type": "user", "uuid": uuid or f"{mid}-1111-4111-8111-111111111111", "promptId": f"{mid}-0000-4000-8000-000000000000", "promptSource": "sdk",
+                   "timestamp": ts, "message": {"role": "user", "content": text}}
+            rows.append({**row, "origin": origin} if origin else row)
         d = os.path.join(self.cfg, "projects", project)
         os.makedirs(d, exist_ok=True)
         with open(os.path.join(d, f"{session}.jsonl"), "w", encoding="utf-8") as fh:
@@ -2187,9 +2195,9 @@ class MsgText(unittest.TestCase):
         (entry,) = out
         self.assertTrue(entry["pending"])
         self.assertEqual(sorted(entry["lines"]), sorted([
-            "docs/.agent/.ledger.jsonl: msg dddd4444.00000004: marked gone -- no timestamped manager message for the key in its only transcript",
+            "docs/.agent/.ledger.jsonl: msg dddd4444.00000004: skipped -- 0 manager messages for the key in its transcript",
             "docs/.agent/.ledger.jsonl: msg eeee5555.00000005: skipped -- 2 transcripts for session eeee5555",
-            "docs/.agent/.ledger.jsonl: 2 message(s) stored (1 secret(s) masked), 2 marked gone, 1 skipped"]))
+            "docs/.agent/.ledger.jsonl: 3 message(s) stored (1 secret(s) masked), 1 automated notice(s), 1 marked gone, 2 skipped"]))
         self.assertEqual(self.rows(), before)
 
     def test_apply_stores_found_text_masked_marks_gone_and_a_rerun_writes_nothing(self):
@@ -2199,8 +2207,9 @@ class MsgText(unittest.TestCase):
         self.assertEqual(added, {
             "aaaa1111.00000001": {"t": "msg", "key": "aaaa1111.00000001", "session": None, "ts": self.TS, "reqs": None, "text": "deploy token: [masked:token] please"},
             "bbbb2222.00000002": {"t": "msg", "key": "bbbb2222.00000002", "session": None, "ts": "2026-12-01T10:00:00.000Z", "reqs": None, "gone": True},
-            "dddd4444.00000004": {"t": "msg", "key": "dddd4444.00000004", "session": None, "ts": self.TS, "reqs": None, "gone": True},
-            "ffff6666.00000006": {"t": "msg", "key": "ffff6666.00000006", "session": None, "ts": self.TS, "reqs": None, "text": ""}})
+            "ffff6666.00000006": {"t": "msg", "key": "ffff6666.00000006", "session": None, "ts": self.TS, "reqs": None, "text": ""},
+            "gggg7777.77777777": {"t": "msg", "key": "gggg7777.77777777", "session": None, "ts": self.TS, "reqs": None, "text": "legacy text"},
+            "hhhh8888.00000088": {"t": "msg", "key": "hhhh8888.00000088", "session": None, "ts": "2026-12-01T11:00:00.000Z", "reqs": None, "auto": True}})
         self.assertEqual(self.rows()[:len(before)], before)
         after = self.rows()
         self.assertEqual(self.mig("apply", MSG_ID), (0, {"applied": []}))  # only the ambiguous key is left: not pending, nothing written

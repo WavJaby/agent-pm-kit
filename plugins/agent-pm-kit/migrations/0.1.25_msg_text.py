@@ -1,14 +1,15 @@
 # SPDX-License-Identifier: MIT
 """0.1.25: a manager message's text, quotes and option answers are kept in the ledger, so they outlive the transcript (cleanupPeriodDays removes it).
 
-candidates: a `msg` key with no stored part (no row carrying text, quotes, answers or gone), by its session's local transcripts (docs_state.session_transcripts):
-  none -> gone: marker row `gone: true`, ts = the key's first msg row's ts;
-  one, holding the key's message once with a timestamp -> its parts (docs_state._manager_messages = sticky.managerMessages), secrets masked (_project.msg_fields), ts = the message's own ts;
-    empty parts -> `text: ""` (checked, nothing to keep);
-  one, without that message -> gone (the only transcript holds nothing for the key);
-  several -> skipped and listed, never gone; not pending, so the runner's pending-after-apply check holds.
-pending: a candidate whose session has 0 or 1 transcript (ledger + directory listing; no node run). plan: read-only, one line per skipped or gone-with-reason key + one count line.
-apply: the transcript reads run before the lock (one node run per session); under the ledger lock one row per key still without a stored part; verify the ledger ends with them; any failure -> the ledger restored, raise.
+candidates: a `msg` key with no stored part (no row carrying text, quotes, answers, gone or auto), resolved in its session's local transcripts:
+  no transcript on this host -> gone: marker row `gone: true`, ts = the key's first msg row's ts;
+  one transcript, the key a manager message (sticky.managerMessages, promptId key) -> its parts, secrets masked (_project.msg_fields), ts = the message's own ts;
+  one transcript, the key an automated task notice (sticky.automatedNotices) -> marker row `auto: true`, ts = the notice's ts;
+  one transcript, the key a legacy key (before ec221e8: session.<uuid first 8> of a classified user record) -> that record's parts, stored under the legacy key;
+  empty parts -> `text: ""` (checked, nothing to keep);
+  otherwise, or several matches -> skipped and listed, no row.
+pending: a candidate resolves to found or gone (skipped keys are not pending: the runner needs pending false after apply).
+plan: read-only, one line per skipped key + one count line. apply: the transcript reads run before the lock (one node run per session); under the ledger lock one row per key still without a stored part; verify the ledger ends with them; any failure -> the ledger restored, raise.
 A rerun finds no candidate and writes nothing.
 """
 import json
@@ -23,9 +24,9 @@ WHILE_PENDING = "The text of older manager messages is not kept: once their tran
 TOOLS = Path(__file__).resolve().parent.parent / "skills" / "project-docs" / "tools"
 sys.path.insert(0, str(TOOLS))
 from _project import LEDGER, MSG_KEY, ledger_lock, msg_fields, read_ledger  # noqa: E402
-import docs_state  # noqa: E402  session_transcripts, _manager_messages: the one transcript lookup and parser
+import docs_state  # noqa: E402  session_transcripts, _scan: the one transcript lookup and parser
 
-STORED = ("text", "quotes", "answers", "gone")  # a msg row carrying one of these says the key's text state is decided
+STORED = ("text", "quotes", "answers", "gone", "auto")  # a msg row carrying one of these says the key's text state is decided
 
 
 def _ledger(root) -> Path:
@@ -49,55 +50,62 @@ def _by_session(missing: dict[str, dict]) -> dict[str, list[str]]:
     return by
 
 
-def pending(root):
-    ledger = _ledger(root)
-    return ledger.is_file() and any(len(docs_state.session_transcripts(p)) <= 1 for p in _by_session(_missing(read_ledger(ledger))))
-
-
 def _resolve(root) -> dict[str, dict]:
-    """key -> {status: found | gone | skipped, row: first msg row, fields (found: row fields incl. ts), masks, why}. Transcript reads only, nothing written."""
+    """key -> {status: found | gone | auto | skipped, row: first msg row, fields (found: row fields incl. ts), masks, why}. Transcript reads only, nothing written."""
     missing = _missing(read_ledger(_ledger(root)))
     out: dict[str, dict] = {}
     readable: list[str] = []
     for prefix, keys in _by_session(missing).items():
         matches = docs_state.session_transcripts(prefix)
         if not matches:
-            out.update({k: {"status": "gone", "row": missing[k], "why": ""} for k in keys})
+            out.update({k: {"status": "gone", "row": missing[k], "why": "no transcript on this host"} for k in keys})
         elif len(matches) > 1:
             out.update({k: {"status": "skipped", "row": missing[k], "why": f"{len(matches)} transcripts for session {prefix}"} for k in keys})
         else:
             readable += keys
-    hits = docs_state._manager_messages(readable, None) if readable else {}
+    messages, notices = docs_state._scan(readable, None) if readable else ({}, {})
+    legacy: dict[str, list[dict]] = {}  # session.<uuid first 8> -> the user records with that uuid
+    for records in messages.values():
+        for m in records:
+            if m.get("uuid"):
+                legacy.setdefault(f"{m['key'].partition('.')[0]}.{m['uuid'][:8]}", []).append(m)
     for key in readable:
-        found = hits.get(key, [])
-        if len(found) == 1 and isinstance(found[0].get("ts"), str):
-            fields, masks = msg_fields(found[0].get("parts") or {})
-            out[key] = {"status": "found", "row": missing[key], "fields": {"ts": found[0]["ts"], **(fields or {"text": ""})}, "masks": masks}
-        else:
-            out[key] = {"status": "gone", "row": missing[key], "why": "no timestamped manager message for the key in its only transcript"}
+        row = missing[key]
+        hits = messages.get(key) or legacy.get(key) or []
+        if key in notices and not hits:
+            n = notices[key]
+            out[key] = {"status": "auto", "row": row, "ts": n[0].get("ts")} if len(n) == 1 and isinstance(n[0].get("ts"), str) else \
+                {"status": "skipped", "row": row, "why": f"{len(n)} automated notices with this key"}
+            continue
+        if len(hits) != 1 or not isinstance(hits[0].get("ts"), str):
+            out[key] = {"status": "skipped", "row": row, "why": f"{len(hits)} manager messages for the key in its transcript"}
+            continue
+        fields, masks = msg_fields(hits[0].get("parts") or {})
+        out[key] = {"status": "found", "row": row, "fields": {"ts": hits[0]["ts"], **(fields or {"text": ""})}, "masks": masks}
     return out
+
+
+def pending(root):
+    ledger = _ledger(root)
+    return ledger.is_file() and any(v["status"] in ("found", "gone", "auto") for v in _resolve(root).values())
 
 
 def plan(root):
     res = _resolve(root)
-    lines = []
-    for key, v in res.items():
-        if v["status"] == "skipped":
-            lines.append(f"docs/{LEDGER}: msg {key}: skipped -- {v['why']}")
-        elif v["status"] == "gone" and v["why"]:
-            lines.append(f"docs/{LEDGER}: msg {key}: marked gone -- {v['why']}")
     if not res:
         return []
-    found = [v for v in res.values() if v["status"] == "found"]
-    gone = sum(v["status"] == "gone" for v in res.values())
-    skipped = sum(v["status"] == "skipped" for v in res.values())
-    masked = sum(v["masks"] for v in found)
-    return [*lines, f"docs/{LEDGER}: {len(found)} message(s) stored ({masked} secret(s) masked), {gone} marked gone, {skipped} skipped"]
+    lines = [f"docs/{LEDGER}: msg {k}: skipped -- {v['why']}" for k, v in res.items() if v["status"] == "skipped"]
+    count = {s: sum(v["status"] == s for v in res.values()) for s in ("found", "auto", "gone", "skipped")}
+    masked = sum(v["masks"] for v in res.values() if v["status"] == "found")
+    return [*lines, f"docs/{LEDGER}: {count['found']} message(s) stored ({masked} secret(s) masked), {count['auto']} automated notice(s), "
+                    f"{count['gone']} marked gone, {count['skipped']} skipped"]
 
 
 def _row(key: str, v: dict) -> dict:
     if v["status"] == "gone":
         return {"t": "msg", "key": key, "session": None, "ts": v["row"].get("ts"), "reqs": None, "gone": True}
+    if v["status"] == "auto":
+        return {"t": "msg", "key": key, "session": None, "ts": v["ts"], "reqs": None, "auto": True}
     return {"t": "msg", "key": key, "session": None, "reqs": None, **v["fields"]}
 
 
@@ -105,7 +113,7 @@ def apply(root):
     if not pending(root):
         return
     res = _resolve(root)  # transcript reads: before the lock (seconds)
-    rows = [_row(k, v) for k, v in res.items() if v["status"] in ("found", "gone")]
+    rows = [_row(k, v) for k, v in res.items() if v["status"] in ("found", "gone", "auto")]
     ledger = _ledger(root)
     with ledger_lock(Path(root) / "docs"):
         todo = _missing(read_ledger(ledger))  # re-read under the lock: a key stored since the reads wins

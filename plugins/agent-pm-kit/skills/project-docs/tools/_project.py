@@ -1127,8 +1127,9 @@ SECRET_PATTERNS = [
     (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), "AKIA"),
     (re.compile(r"\bAIza[0-9A-Za-z_\-]{30,}"), "AIza"),
 ]
-# Keyword form: the identifier may carry a prefix or suffix (`access_token`, `client_secret`); the label is the keyword. A value is masked only at 8+ characters and not a plain number or amount.
+# Keyword form: the identifier may carry a prefix or suffix (`access_token`, `client_secret`); the label is the keyword. A value is masked only at 8+ characters and not a plain number or amount, except password / passwd / ssid (any non-empty value).
 SECRET_KEYWORD = re.compile(r"\b(?P<name>\w*(?P<kw>password|passwd|token|secret|api_key|ssid))(?P<sep>\s*[:=]\s*)(?P<value>\"[^\"\n]*\"|'[^'\n]*'|[^\s\"',;\[]+)", re.I)
+SECRET_ANY_LENGTH = ("password", "passwd", "ssid")  # any non-empty value masked: these values are short by nature
 SECRET_AMOUNT = re.compile(r"[-+$€£]?\d[\d.,_]*[KMBTkmbt%]?")  # 500, 1,000, 12.5K, $3, 40%: a count or amount, not a secret
 
 
@@ -1143,7 +1144,7 @@ def mask_secrets(text: str) -> tuple[str, int]:
     def keyword(m: re.Match) -> str:
         value = m.group("value")
         inner = value[1:-1] if value[:1] in ('"', "'") else value
-        if len(inner) < 8 or SECRET_AMOUNT.fullmatch(inner):
+        if not inner or (m.group("kw").lower() not in SECRET_ANY_LENGTH and (len(inner) < 8 or SECRET_AMOUNT.fullmatch(inner))):
             return m.group(0)
         masked.append(1)
         return f"{m.group('name')}{m.group('sep')}[masked:{m.group('kw').lower()}]"
