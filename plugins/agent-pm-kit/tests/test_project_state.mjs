@@ -228,7 +228,7 @@ test("stop: two unrecorded messages -> block naming both keys, texts and the rec
   assert.equal(r.rc, 0);
   assert.deepEqual(JSON.parse(r.out), {
     decision: "block",
-    reason: `unrecorded manager messages: ${KEY_HI} "hi"; ${KEY_AGAIN} "再一則". Record them now with one docs_state.py rec call (stdin JSON, a key per message, null = opens and decides nothing, a pure question answered this turn included; a reply that approves or picks, an option answer included, = at + record; a new request left open = text only, at only with record; ref = adds to an existing open request; also = earlier messages of the same request; problems you found yourself are listed in the reply and opened only once the manager confirms, one request per type or module): {"msgs": {"<key>": null | [{"text": "<request, one line>", "at": "<node>", "record": "<decision line>", "also": ["<earlier key>"]} | {"ref": "req:<n>"}]}}`,
+    reason: `unrecorded manager messages: ${KEY_HI} "hi"; ${KEY_AGAIN} "再一則". Record them now with one docs_state.py rec call (stdin JSON; null = opens and decides nothing, a pure question answered this turn too; approve or pick, option answers too = ref + record; item = text (new ask, one request per ask finishable and checkable alone) | ref (existing: + text = reword, alone = question or repeat, opens nothing) | from (split part, two or more per request); at only with record; fold = duplicate; also = earlier keys of the same request): {"msgs": {"<key>": null | [{"text"?: "<request>", "ref"?: "req:<n>", "from"?: "req:<k>", "at"?: "<section>", "record"?: "<decision>", "also"?: ["<key>"]}]}, "fold"?: {"req:<k>": "req:<m>"}}`,
   });
 }));
 
