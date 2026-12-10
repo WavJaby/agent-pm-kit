@@ -2,6 +2,20 @@
 
 Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a Changelog. `Action needed` lists what a user must do after updating; the session-start notice relays those items to the PM.
 
+## [Unreleased]
+
+### Action needed
+- When the session-start notice lists migration `0.1.25_fold_decisions`, run it: each decision written on a request (`at: req:<m>`) moves to its message, and that request folds into request m.
+
+### Added
+- `docs_graph.py around req:<n>` prints each linked manager message's words, read from the local transcript at query time; the ledger stores no text. Quotes, questions and answers print on their own lines.
+- `docs_state.py rec`: `fold` merges a duplicate request into another; its messages and decisions move with it, and it closes into the target.
+- `docs_state.py rec`: `ref` + `text` rewords a request; `from` splits a request into two or more parts, each taking its messages; the source closes into its parts.
+- A new request scoring 0.35 or more against an earlier one (open or closed) is refused and names that request, unless `new` gives a reason. Nearby requests print as `?` lines.
+
+### Changed
+- A decision (`ref` + `record`) shows on its request and never closes it. `at: req:<m>` is refused: use `ref`. A landed commit still closes its request, unless a dispatch on it is running.
+
 ## [0.1.24] - 2026-12-10
 
 ### Action needed
