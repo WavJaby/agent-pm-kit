@@ -1780,7 +1780,7 @@ class RulesDir(unittest.TestCase):
 
 
 MODS_ID = "0.1.19_rules_modules"
-ALL_MODS = ["language", "reply-shape", "source-tags", "writing", "line-breaks", "commits", "efficiency", "code-search-auto"]  # rules/modules.json, manifest order, a group's default member only (literal: the expectation, not a read of the code under test)
+ALL_MODS = ["language", "reply-shape", "source-tags", "writing", "line-breaks", "commits", "efficiency", "code-search-auto", "web-research"]  # rules/modules.json, manifest order, a group's default member only (literal: the expectation, not a read of the code under test)
 CORE = ["decision-gate", "execution", "git", "personal-memory", "roles", "worker"]
 OLD_SET = CORE + ["reporting", "writing"]  # the rule files of 0.1.18 and earlier
 
