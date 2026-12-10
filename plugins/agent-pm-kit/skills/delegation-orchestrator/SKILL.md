@@ -119,6 +119,7 @@ Dispatch-only (`layout: off`, no plan corpus): no plan round; the request is the
 3. Gate a worker's report, question or proposal before the manager sees it: check it against the plan, the decision records and the project rules, then take exactly one of:
    - The documents or the project's decision principles already answer it: answer the worker (a question it waits on: §11 *Answer a worker's question*; otherwise a new brief citing the document), tell the manager the decision and its basis; do not forward the question.
    - The worker contradicts a document or a rule: push back, with that document in the next brief.
+   - The worker found an existing solution online: check the link, licence and upkeep, then decide by the Decision gate, adopting over rebuilding when it fits; one that changes the architecture or needs an install goes to the manager like any other.
    - Implementation showed the document wrong or silent: update the document; ask the manager only if that changes a decision already made, with the evidence.
    Forward a choice only as Decision gate, Communication says. Novel major decisions (architecture change, dropping a target), deletions, installs and anything needing the manager's credentials still go to the manager.
 4. Land, then start the next round, in one response. Routine updates to the manager carry only the result and the next step.

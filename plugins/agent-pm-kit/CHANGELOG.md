@@ -13,6 +13,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - A docs section running to the end of its file ended one line past it, so its size and `read:` limit overshot.
 
 ### Changed
+- Workers of every role search the web when one own fix did not clear a failure and before building what others have likely built; an existing solution goes to the PM as a question, who adopts or rejects it by the decision rules.
 - Worker intake reads a `read:` span first (the code-search modules, `rules/modules/code-search-*.md`), the intake line runs for every `Nodes:` id (dropped the docs/ and code exemption), and `dispatch-log` warns the PM on a stale `doc#Section` or `path#Symbol` context id, naming did-you-mean candidates (`docs_state.py context`).
 - The core worker rule (`rules/worker.md`) no longer names a finder: its find-by-name clause and the intake's `read:` sentence moved into the code-search modules (one per answer), and efficiency's "Grep first" line moved there too (efficiency keeps batching, one filter per call, logs to files). Under Not installed the worker rule keeps the intake command and the read-a-range rule only.
 
