@@ -2230,7 +2230,7 @@ def docs_message_gate_leg(tmp: Path) -> None:
         "0.1.20_state_ledger.py": (plugin / "migrations" / "0.1.20_state_ledger.py", {"state", "away"}),
         "0.1.22_optin_row.py": (plugin / "migrations" / "0.1.22_optin_row.py", {"optin"}),
         "0.1.22_req_citations.py": (plugin / "migrations" / "0.1.22_req_citations.py", {"close"}),
-        "0.1.25_msg_text.py": (plugin / "migrations" / "0.1.25_msg_text.py", {"msg"}),
+        "0.1.25_fold_decisions.py": (plugin / "migrations" / "0.1.25_fold_decisions.py", {"msg", "close"}),
     }
     found = {name: set(re.findall(r'(?:"t"|t)\s*:\s*"([a-z]+)"', path.read_text(encoding="utf-8"))) for name, (path, _expected) in writers.items()}
     doc = (TOOLS / "docs_state.py").read_text(encoding="utf-8").split('"""', 2)[1]
@@ -2284,61 +2284,69 @@ def docs_message_gate_leg(tmp: Path) -> None:
     check("ambiguous session transcript -> refused, ledger unchanged", p.returncode == 2 and "found 2" in p.stderr and ledger.read_bytes() == before, p.stderr)
 
 
-def docs_message_text_leg(tmp: Path) -> None:
-    """Message text in the ledger: rec stores text (masked, `!` line), `around` prints it, a null message keeps its text; mask_secrets families and keyword shapes."""
-    print("\nrec: message text is stored masked and printed by around; mask_secrets shapes")
-    from _project import mask_secrets
-
-    cases = {
-        "gh_ token": ("ghp_" + "a" * 22, "[masked:gh]"),
-        "github_pat": ("github_pat_" + "b" * 24, "[masked:github_pat]"),
-        "xox": ("xoxa-123456789-abcdef", "[masked:xox]"),
-        "AKIA": ("AKIA" + "C" * 16, "[masked:AKIA]"),
-        "sk": ("sk-" + "d" * 20, "[masked:sk]"),
-        "PEM": ("-----BEGIN PRIVATE KEY-----\nxyz\n-----END PRIVATE KEY-----", "[masked:pem]"),
-        "access_token": ("access_token: quartzfox42", "access_token: [masked:token]"),
-        "client_secret": ("client_secret=quartzfox42", "client_secret=[masked:secret]"),
-        "password short": ("password: hunter2", "password: [masked:password]"),
-        "ssid any": ("ssid: home", "ssid: [masked:ssid]"),
-        "token 500K": ("token: 500K", "token: 500K"),
-        "secret yes": ("secret: yes", "secret: yes"),
-        "token plain number": ("token: 12345678", "token: 12345678"),
-        "commit hash": ("112b0f5ced99defccbd77e1a2bf8a00399ea2acf", "112b0f5ced99defccbd77e1a2bf8a00399ea2acf"),
-        "ids and paths": ("session ab12cd34 key a1b2c3d4.00000001 /srv/work/tokens-notes/readme.md", None),
-    }
-    for name, (raw, want) in cases.items():
-        out, n = mask_secrets(raw)
-        if want is None:
-            check(f"mask: {name} unchanged", out == raw and n == 0, out)
-        elif want.startswith("["):
-            check(f"mask: {name} masked", want in out and n >= 1, out)
-        else:
-            check(f"mask: {name} {'kept' if out == want else 'changed'}", out == want, f"{out!r} != {want!r}")
-
-    root = tmp / f"message-text-proj-{time.time_ns()}"
+def docs_around_words_leg(tmp: Path) -> None:
+    """`around` reads a message's words from its local transcript at query time (_transcripts.stored_text): typed text, citation quote, option answer, legacy uuid key, automated notice, missing / ambiguous transcript, not found; a failed lookup -> bare `msg <key>` lines. The ledger holds keys only."""
+    print("\naround: message words are read from the transcript at query time")
+    home = tmp / "home-docs_around_words"
+    home.mkdir(exist_ok=True)
+    os.environ["HOME"] = os.environ["USERPROFILE"] = str(home)
+    root = tmp / f"around-words-proj-{time.time_ns()}"
     new_project(root)
     private = root / "docs" / PRIVATE
     private.mkdir(parents=True, exist_ok=True)
     (private / ".project-docs").write_text("", encoding="utf-8")
     ledger = private / ".ledger.jsonl"
-    ledger.write_text(json.dumps({"t": "optin", "ts": "2026-12-01T00:00:00.000Z", "session": None}) + "\n", encoding="utf-8")
-    transcript = Path(os.environ["HOME"]) / ".claude" / "projects" / "selftest" / "m2text01.jsonl"
-    transcript.parent.mkdir(parents=True, exist_ok=True)
+    day = "2026-12-02T00:00:00.000Z"
+    projects = home / ".claude" / "projects"
 
-    def message(mid: str, text: str) -> dict:
-        return {"type": "user", "uuid": f"{mid}-1111-4111-8111-111111111111", "promptId": f"{mid}-0000-4000-8000-000000000000", "promptSource": "sdk",
-                "timestamp": "2026-12-02T00:00:00.000Z", "message": {"role": "user", "content": text}}
+    def typed(prompt_id: str, text: str, *, uuid: str | None = None, origin: dict | None = None) -> dict:
+        row = {"type": "user", "uuid": uuid or f"{prompt_id}-1111-4111-8111-111111111111", "promptId": f"{prompt_id}-0000-4000-8000-000000000000", "promptSource": "sdk",
+               "timestamp": day, "message": {"role": "user", "content": text}}
+        return {**row, "origin": origin} if origin else row
 
-    transcript.write_text("".join(json.dumps(r) + "\n" for r in [message("00000011", "please use token: quartzfox42 for the job\nsecond line"),
-                                                                 message("00000012", "a null note")]), encoding="utf-8")
-    p = bounded(["uv", "run", str(TOOLS / "docs_state.py"), "rec"], root, json.dumps({"msgs": {"m2text01.00000011": [{"text": "request"}], "m2text01.00000012": None}}))
-    check("rec with message text -> exit 0, masked line", p.returncode == 0 and "! m2text01.00000011: 1 secret(s) masked" in p.stdout, p.stdout + p.stderr)
-    rows = {r["key"]: r for r in (json.loads(x) for x in ledger.read_text(encoding="utf-8").splitlines()) if r.get("t") == "msg" and "text" in r}
-    check("ledger: request message text masked, null message text kept",
-          rows.get("m2text01.00000011", {}).get("text") == "please use token: [masked:token] for the job\nsecond line" and rows.get("m2text01.00000012", {}).get("text") == "a null note", str(rows))
+    asked = {"type": "assistant", "uuid": "asked-1111", "message": {"role": "assistant", "content": [
+        {"type": "tool_use", "id": "tu1", "name": "AskUserQuestion", "input": {"questions": [{"question": "Which path?", "header": "Path", "options": [{"label": "Option A"}, {"label": "Option B"}]}]}}]}}
+    answer = {"type": "user", "uuid": "00000021-1111-4111-8111-111111111111", "promptId": "00000020-0000-4000-8000-000000000000", "timestamp": day,
+              "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "tu1", "content": "answered"}]}, "toolUseResult": {"answers": {"Which path?": "Option B"}}}
+    quote = typed("00000012", 'a reply to quote\n<assistant_citations>[{"citation":{"text":"the plan line","comment":"a note"}}]</assistant_citations>')
+    legacy = typed("00000042", "legacy text", uuid="00000041-1111-4111-8111-111111111111")  # key = session + uuid of the record, before ec221e8
+    notice = typed("00000051", "<task-notification><status>completed</status></task-notification>", origin={"kind": "task-notification"})
+
+    def transcript(project: str, session: str, records: list[dict]) -> None:
+        d = projects / project
+        d.mkdir(parents=True, exist_ok=True)
+        (d / f"{session}.jsonl").write_text("".join(json.dumps(r) + "\n" for r in records), encoding="utf-8")
+
+    transcript("selftest-w", "m2text01", [typed("00000011", "please use token: quartzfox42 for the job\nsecond line"), quote, asked, answer, legacy, notice])
+    (projects / "selftest-w" / "m2fail01.jsonl").mkdir(parents=True)  # a directory: reading it fails, so the node run fails and the lookup raises
+    for project in ("selftest-a", "selftest-b"):
+        transcript(project, "m2ambig0", [typed("00000071", "two copies")])  # session prefix = 8 chars (MSG_KEY)
+
+    keys = ["m2text01.00000011", "m2text01.00000012", "m2text01.00000021", "m2text01.00000041", "m2text01.00000051", "m2miss01.00000061", "m2ambig0.00000071", "m2text01.00000099"]
+    rows = [{"t": "optin", "ts": "2026-12-01T00:00:00.000Z", "session": None},
+            {"t": "req", "id": "req:1", "ts": day, "session": None, "text": "request one", "msg": "m2text01.00000011"},
+            {"t": "req", "id": "req:2", "ts": day, "session": None, "text": "request two", "msg": "m2fail01.00000081"}]
+    rows += [{"t": "msg", "key": key, "session": None, "ts": day, "reqs": ["req:1"]} for key in keys]
+    rows += [{"t": "msg", "key": "m2fail01.00000081", "session": None, "ts": day, "reqs": ["req:2"]}]
+    ledger.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+
     g = bounded(["uv", "run", str(TOOLS / "docs_graph.py"), "around", "req:1"], root)
-    check("around req:1 prints the stored text lines", g.returncode == 0 and "msg m2text01.00000011 20" in g.stdout and "  | please use token: [masked:token] for the job" in g.stdout
-          and "  | second line" in g.stdout, g.stdout + g.stderr)
+    out = g.stdout.splitlines()
+    check("around req:1 exits 0", g.returncode == 0, g.stdout + g.stderr)
+    for line in ["msg m2text01.00000011 2026-12-02", "  | please use token: quartzfox42 for the job", "  | second line",
+                 "msg m2text01.00000012 2026-12-02", "  | a reply to quote", "  > the plan line -- a note",
+                 "msg m2text01.00000021 2026-12-02", "  ? Which path? -> Option B",
+                 "msg m2text01.00000041 2026-12-02", "  | legacy text",
+                 "msg m2text01.00000051 (automated notice)",
+                 "msg m2miss01.00000061 (no transcript on this host)",
+                 "msg m2ambig0.00000071 (ambiguous: 2 transcripts)",
+                 "msg m2text01.00000099 (not found in its transcript)"]:
+        check(f"around req:1 prints {line!r}", line in out, g.stdout)
+    g2 = bounded(["uv", "run", str(TOOLS / "docs_graph.py"), "around", "req:2"], root)
+    check("around with a failed transcript lookup: exit 0, bare msg line", g2.returncode == 0 and "msg m2fail01.00000081" in g2.stdout.splitlines()
+          and not any(line.startswith("msg m2fail01.00000081 ") for line in g2.stdout.splitlines()), g2.stdout + g2.stderr)
+    stored = [json.loads(x) for x in ledger.read_text(encoding="utf-8").splitlines()]
+    check("ledger: message rows hold keys only, no words", all("text" not in r for r in stored if r.get("t") == "msg"), str(stored))
 
 
 def docs_request_leg(tmp: Path) -> None:
@@ -2400,28 +2408,29 @@ def docs_request_leg(tmp: Path) -> None:
                       "a1b2c3d4.00000008": None},
              "state": {f"{P}#S1": "ask which option?", f"{P}#S2": "held P0", f"{P}#S3": None},
              "commits": {f"{P}#S1": main_sha[:7]}})
-    check("rec: output lines", p.returncode == 0 and p.stdout.splitlines() == [
-        f'+ req:1 a1b2c3d4.00000007 "keep manual compaction" -> {P}#D6 closed',
+    check("rec: output lines (an `at` + `record` item stays open: its record is a citation, not a closure)", p.returncode == 0 and p.stdout.splitlines() == [
+        f'+ req:1 a1b2c3d4.00000007 "keep manual compaction" open @{P}#D6',
+        "+ req:1 decided: O3: manual compaction stays; no Now write first",
         '+ req:2 a1b2c3d4.00000007 "probe the Stop payload" open',
         "= a1b2c3d4.00000008 null",
         f"~ {P}#S1 state: (none) -> ask which option?",
         f"~ {P}#S2 state: queued -> held P0",
         f"- {P}#S3 state: queued",
         f"> {P}#S1 {main_sha[:7]} landed",
-        "open requests: 1 (docs_state.py show --filter request)"], p.stdout + p.stderr)  # S1's state is written after its commit landed: a revisited state, no anomaly
+        "open requests: 2 (docs_state.py show --filter request)"], p.stdout + p.stderr)  # S1's state is written after its commit landed: a revisited state, no anomaly
     got = rows()
     check("rec: ledger rows (ts dropped; sha prefix stored full)", all(re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z", r.pop("ts")) for r in got) and got == [
         {"t": "state", "node": f"{N}#S2", "value": "queued", "session": None}, {"t": "state", "node": f"{N}#S3", "value": "queued", "session": None},
         {"t": "req", "id": "req:1", "session": "a1b2c3d4", "msg": "a1b2c3d4.00000007", "text": "keep manual compaction", "at": f"{N}#D6"},
         {"t": "req", "id": "req:2", "session": "a1b2c3d4", "msg": "a1b2c3d4.00000007", "text": "probe the Stop payload"},
-        {"t": "msg", "key": "a1b2c3d4.00000007", "session": "a1b2c3d4", "reqs": ["req:1", "req:2"], "text": "selftest manager message for a1b2c3d4.00000007"},
-        {"t": "msg", "key": "a1b2c3d4.00000008", "session": "a1b2c3d4", "reqs": None, "text": "selftest manager message for a1b2c3d4.00000008"},
+        {"t": "msg", "key": "a1b2c3d4.00000007", "session": "a1b2c3d4", "reqs": ["req:1", "req:2"]},  # no words in the ledger
+        {"t": "msg", "key": "a1b2c3d4.00000008", "session": "a1b2c3d4", "reqs": None},
         {"t": "state", "node": f"{N}#S1", "value": "ask which option?", "session": "a1b2c3d4"}, {"t": "state", "node": f"{N}#S2", "value": "held P0", "session": "a1b2c3d4"},
         {"t": "state", "node": f"{N}#S3", "value": None, "session": "a1b2c3d4"},
         {"t": "commit", "node": f"{N}#S1", "sha": main_sha, "session": "a1b2c3d4"}] and len(main_sha) == 40, str(got))
-    check("rec: doc lines (no state line written; record appended as the section's last line)", plan.read_text(encoding="utf-8") == (
+    check("rec: doc lines (no state line written; the record cites req:1 as `(on req:1)`, not a closure)", plan.read_text(encoding="utf-8") == (
         "# Plan\n\n## S1 First\ntext one\n\n## S2 Second\ntext two\n\n## S3 Third\nbody three\n\n"
-        f"## D6 Decision\nbody six\n- {today} [user] O3: manual compaction stays; no Now write first (req:1)\n\n## P0 Probe\ntail\n"))
+        f"## D6 Decision\nbody six\n- {today} [user] O3: manual compaction stays; no Now write first (on req:1)\n\n## P0 Probe\ntail\n"))
 
     # --- request nodes, req: cites edges, unknown id
     (topic / "q.md").write_text("# Q\n\nCites req:77 and `req:88` here.\n\n```\nreq:99\n```\n", encoding="utf-8")
@@ -2430,7 +2439,7 @@ def docs_request_leg(tmp: Path) -> None:
     g = json.loads(tool("docs_graph.py", "json", cwd=root).stdout)
     nodes = {n["id"]: n for n in g["nodes"]}
     check("graph: request nodes carry text / msg / at / state / closed_by", {k: {x: y for x, y in v.items() if x != "messages"} for k, v in nodes.items() if k.startswith("req:")} == {
-        "req:1": {"id": "req:1", "type": "request", "text": "keep manual compaction", "msgs": ["a1b2c3d4.00000007"], "at": f"{N}#D6", "state": "closed", "closed_by": N},
+        "req:1": {"id": "req:1", "type": "request", "text": "keep manual compaction", "msgs": ["a1b2c3d4.00000007"], "at": f"{N}#D6", "state": "open"},
         "req:2": {"id": "req:2", "type": "request", "text": "probe the Stop payload", "msgs": ["a1b2c3d4.00000007"], "state": "open"}}, str(nodes))
     cites = [(e["from"], e["to"], e["line"]) for e in g["edges"] if e["to"].startswith("req:")]
     check("graph: `req:` cites edge from the citing doc, with its line", cites == [(N, "req:1", 14)], str(cites))
@@ -2520,10 +2529,10 @@ def docs_request_leg(tmp: Path) -> None:
     p = rec({"commits": {"req:2": main_sha[:7], "req:3": feat_sha[:7], f"{N}#S2": main_sha[:7]}})
     check("rec commits for requests: landed / review lines, open count; S2 held, written after the landing -> no anomaly", p.returncode == 0 and p.stdout.splitlines() == [
         f"> req:2 {main_sha[:7]} landed", f"> req:3 {feat_sha[:7]} review feat", f"> {P}#S2 {main_sha[:7]} landed",
-        "open requests: 5 (docs_state.py show --filter request)"], p.stdout + p.stderr)
+        "open requests: 6 (docs_state.py show --filter request)"], p.stdout + p.stderr)
     after = json.loads(py(join).stdout)
-    check("request closed by citation (req:1) or by a landed commit (req:2); an unmerged branch leaves it open (req:3, review on feat)",
-          after["req"]["req:1"] == ["closed", N] and after["req"]["req:2"] == ["closed", main_sha] and after["req"]["req:3"] == ["open", None]
+    check("request closed by a landed commit (req:2); an `(on req:1)` citation and an unmerged branch leave it open (req:1, req:3 review on feat)",
+          after["req"]["req:1"] == ["open", None] and after["req"]["req:2"] == ["closed", main_sha] and after["req"]["req:3"] == ["open", None]
           and after["review"] == {f"{N}#S1": ["feat"], "req:3": ["feat"]} and after["anomalies"] == [], str(after))
     requests_as_items(root, P, N, rec, rows, snapshot, py, commit)
 
@@ -4311,7 +4320,7 @@ def js_leg(tmp: Path) -> None:
 
 
 LEGS = ("time_bounds", "code_root","plain_worktree", "worktree_gate", "grammar", "index_rename", "same_stem", "c", "js", "citation_keys", "note_store", "docs_move", "docs_archive", "docs_drift_external", "docs_index_code_root", "docs_drift_links", "docs_drift_archive", "docs_layout",
-        "migration_tools", "req_citation_migration", "docs_drift_orphan", "docs_landed", "migration_fixes", "docs_links", "docs_graph", "docs_candidates", "docs_state", "git_state", "docs_request", "seat", "docs_message_gate", "docs_message_text", "docs_request_policy",
+        "migration_tools", "req_citation_migration", "docs_drift_orphan", "docs_landed", "migration_fixes", "docs_links", "docs_graph", "docs_candidates", "docs_state", "git_state", "docs_request", "seat", "docs_message_gate", "docs_around_words", "docs_request_policy",
         "docs_show", "derived_landing", "docs_drift_leak", "docs_drift_index_unknown", "repo_root", "shared_corpus", "docs_readme", "docs_data", "generated_stale",
         "incremental_migration", "legacy_marker", "drain", "module_mirror", "symbol_intake", "routing_audit", "routing_landing", "docs_resolve", "own_docs", "migration", "ignore", "init", "coprocess", "around_spawns", "change_times")
 # Legs build their own `tmp / <name>` dirs and need nothing from the main project (`root`): each runs as a `--leg <name>` child beside the main sequence.

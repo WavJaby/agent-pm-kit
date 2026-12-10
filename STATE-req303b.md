@@ -1,24 +1,26 @@
 # req303 slices A2 + B finish: state (remove when finished)
 
 ## done
-- Merged t3/folded-decision-records into t3/ledger-transcript-decisions (fast, no conflicts).
-- A2 code removal (this WIP commit): `_project.py` mask_secrets / msg_fields / SECRET_* gone; `migrations/0.1.25_msg_text.py` deleted (git rm); `docs_state.py` rec: no `fields` plan, no masking, no `msg` text; `_validate` keeps the transcript key check.
-- A2 reader: NEW `tools/_transcripts.py` (session_transcripts, scan = old `_scan`, stored_text = resolver: key -> legacy uuid key -> automated notice -> marker). `docs_state` imports it (`_manager_messages` wraps TranscriptError into RecError, messages unchanged). `docs_graph` imports `stored_text` (no cycle: _transcripts imports neither docs module); `build` no longer reads `text/quotes/answers/gone/auto` or builds `messages`; `around` calls `_message_lines(n["msgs"])` only.
-- `hooks/sticky.mjs` comments: messageParts no longer says "ledger"; code kept.
+- Merged t3/ledger-transcript-decisions (A2 code: `_transcripts.py` resolver, `around` reads words at query time, `_project.py` masking gone).
+- Commit a777921 `feat(migrate)`: M2 `plan` lists folds only, no candidate pairs (PM decision; `lexical_pairs` kept for slice C).
+- Commit c6527fc `test(migrate)`: `FoldDecisions` class replaces `MsgText` (plan, apply + rerun, failed verify restores). Ran alone: 3 OK.
+- selftest.py, UNCOMMITTED: `docs_message_text_leg` deleted; leg `docs_around_words` added (`--leg docs_around_words`: 17 PASS); gate leg writer `0.1.25_fold_decisions.py` {msg, close} replaces `0.1.25_msg_text.py`.
+- selftest.py, UNCOMMITTED: `docs_request_leg` expectations rewritten to spec S2 (new item `at`+`record` stays open, `(on req:1)` line, msg rows without text, open count 6, req:1 open).
 
-## next (not started; in this order)
-1. `tools/selftest.py`: delete `docs_message_text_leg` (line ~2287) and its entry in the leg list (~4314); in `docs_message_gate_leg` remove the `0.1.25_msg_text.py` writer (~2233) and add `0.1.25_fold_decisions.py` (`{"msg", "close"}`) if the regex finds those types. New leg `docs_around_words_leg`: HOME fixture like the gate leg; transcript `m2text01.jsonl` with typed prompt (quote via `<assistant_citations>[{"citation":{"text","comment"}}]</assistant_citations>`), option answer (assistant tool_use name AskUserQuestion, user record tool_result + `toolUseResult.answers`, key = its uuid8), legacy key (user uuid 00000041, promptId 00000042), notice (origin kind task-notification, promptId 00000051), missing transcript key `m2miss01.00000061`, not-found key `m2text01.00000099`. Ledger: req row req:1 + msg rows linking them, no text fields. Assert `around req:1` lines: `msg <key> 2026-12-02`, `  | ...` (unmasked now), `  > quoted line -- a note`, `  ? Which path? -> Option B`, `(automated notice)`, `(no transcript on this host)`, `(not found in its transcript)`; ledger msg rows have no `text`.
-2. Part 2 selftest rewrites (old closure semantics): S8 item 2 cases (`ref`+`record` without `at` = open + msg `records`; with `at` = open + `(on req:<n>)` line; `at` naming a request refused; `fold` closes and moves msgs/decisions; fold of closed request; fold refusals). Old assertions: ~2573-2609 (`at`+`record` closes + `decides`; `-> req:4 closed`; `at` without `record` wording), ~2657-2661 (closed-by-record check). Grep `decides`, `closed`, `record` in `docs_request_leg` / `docs_request_policy_leg` / `requests_as_items`.
-3. `tests/test_migrate.py`: delete class `MsgText` and `MSG_ID` (lines ~2127-2219); add M2 case for `0.1.25_fold_decisions` (rows folded, rerun writes nothing, plan lines, pending false after apply). Fixture: req rows `{t:req,id,ts,session,msg,text,at:"req:<m>",record}` with ledger `msg` keys; expect `msg` `records` row + `close` `into` row.
-4. M2 `plan` pairs (MEASURED 2026-12-10, real project, read-only): `migrate.py plan 0.1.25_fold_decisions` = 49 fold lines, 38 candidate pairs, 49 folded. Its open filter is ledger close rows only; `docs_graph.py json` says 37 of the 38 pairs have a request closed by graph state (landing or doc `(req:n)` citation). Fix: plan takes open = graph state `open` (plan may run docs_graph.build; pending and apply stay ledger-only). Expected after fix: about 1 pair. Then M2 test.
-5. Fix `_project.py` REQ_RECORD comment (~line 1117): it says `rec at+record` writes `(req:<n>)`; now `(req:<n>)` is hand-written only (`rec at+record` writes `(on req:<n>)`, a citation).
-6. CHANGELOG lines for the PM (not written): remove any `0.1.25_msg_text` / message text / mask lines in `[Unreleased]`.
-7. `uv run tools/ci_local.py > .tmp/req303b/ci.log` in the foreground; verdict lines.
-8. Delete this file; commit.
+## next (in this order)
+1. selftest.py `docs_request_policy_leg` ~line 2583: replace `at` form with `{"ref": "req:3", "record": "accepted"}` on msg policy01.00000004: expect req:3 open, no req:4, `decisions` on req:3 node, no `decides` edge.
+2. selftest.py `requests_as_items` (~2593): bullet 3 block -> refusal only (`{"text","at":"req:4"}` with and without record: exit 2, hint `use {"ref": "req:<m>", "record": ...}`, nothing written). Move the decision checks to just before `closed = {...}` (~2650): (a) `{"ref":"req:4","record":"B: smaller ledger"}` -> msg row `reqs ["req:4"]`, `records {"req:4": ...}`, no req row, req:4 open, around shows `decision <date> <key> <line>`; (b) `ref` + `at` = `{P}#D6` + record -> doc line `(on req:4)`, req:4 open; (c) fold: new dup request (take id from output), `fold {dup: req:4}` -> `x <dup> folded into req:4`, close row `into`, msgs/decisions move; fold again -> refused; fold unknown -> refused; fold `req:5` (closed by close row) -> accepted, closed_by fold.
+3. `closed` set + check label: `req:8` -> the fold-closed dup (req:5 too); label "(landing, close row, fold)".
+4. Run `--leg docs_request`, `--leg docs_request_policy`, `--leg docs_around_words`, `--leg docs_message_gate`; then `--leg around_spawns` and `seat` (touched by `around`/`rec`).
+5. `_project.py` REQ_RECORD comment (~line 1117): `rec at+record` writes `(on req:<n>)`; `(req:<n>)` hand-written only. grep: no `mask_secrets`, `msg_fields`, `0.1.25_msg_text`, `MsgText`, `docs_message_text` left in code.
+6. Commit selftest + _project.py as their own commits (one per item). Then merge main, `uv run tools/ci_local.py > .tmp/req303-b1-decisions/ci.log`, verdict lines.
+7. Delete this file; commit.
 
 ## traps
+- Brief's `Nodes:` intake was run for S8 and S2 (legacy `plugin/` path); `docs_graph.py around` for code paths not yet run.
 - `hooks/project-state.mjs` texts (REC_SHAPE, firstBlocks) still describe `at + record`: not this worker's file.
-- Secrets are no longer masked in `around` output (the words come from the transcript; same text as the transcript holds). Mention to PM.
-- `_scan` is now `_transcripts.scan`; `docs_state.session_transcripts` / `_scan` no longer exist (only `_transcripts`).
-- The 0.1.25_fold_decisions migration writes `msg` rows with `records` and `close` rows: `show` and `around` read them.
+- Secrets are no longer masked in `around` output (words come from the transcript; settled).
+- `rec` output grammar: docs_state.py rec docstring (line ~56): `+ req:<m> decided: <record>`, `+ <key> -> req:<n>`, `x req:<k> folded into req:<m>`.
+- Old `at`+`record` closure is gone: request nodes from a doc citation `(req:<n>)` only; `(on req:<n>)` never closes.
+- The 0.1.25_fold_decisions migration writes `msg` rows with `records` and `close` rows (`into`): `show` and `around` read them.
 - S7 example pair 88/89: req:89 closed (ledger), req:88 open: plan excludes it.
