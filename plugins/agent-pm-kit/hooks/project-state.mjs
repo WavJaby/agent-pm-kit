@@ -9,7 +9,7 @@
 // Failure policy: any error in a hook mode -> exit 0, logged (lib/hook-errors.mjs): the gate fails open, visibly; a compaction is never blocked.
 // Usage: node project-state.mjs session-start|pre-compact|stop|prompt < hook-payload.json ; node project-state.mjs pending <transcript.jsonl>
 import { spawnSync } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { hookError } from "../lib/hook-errors.mjs";
@@ -17,13 +17,15 @@ import { DOCS_TABLE, docsPaths, optInAt, projectRoot, stateOn, stateRoot } from 
 import { runTool } from "../lib/run-tool.mjs";
 import { readLedger } from "../lib/dispatch-log.mjs";
 import { PM, addContext, block, isDelegatedThread, managerMessages, promptMessage, readPayload, role, sticky } from "./sticky.mjs";
-import { paceBand } from "../lib/pace.mjs";
+import { paceBand, resetPromptState } from "../lib/pace.mjs";
 
 const SELF = fileURLToPath(import.meta.url);
 const STATE_PY = fileURLToPath(new URL("../skills/project-docs/tools/docs_state.py", import.meta.url));
 const USAGE_PY = fileURLToPath(new URL("../skills/delegation-orchestrator/scripts/context_usage.py", import.meta.url));
 // Each tool's output is bounded by the tool itself (docs_state show --max-chars 6000, context_usage ~3000), so header + both stay under the 10,000-character hook output cap; the two timeouts sum under hooks.json's 45 s.
 const TOOL_TIMEOUT_MS = 20_000;
+const SESSION_BLOCK_DIFF_LIMIT = 0.7;
+const SESSION_BLOCK_RETENTION_MS = 30 * 24 * 60 * 60 * 1000; // Expiry costs one full block; this bounds disk use without changing correctness.
 // PreCompact stdout becomes summary instructions (10,000-character cap per hook).
 const GUIDANCE =
   "PM: project state (open items, manager requests, running workers, merges owed, worktrees) is derived from docs/.agent by `docs_state.py show` and from the session by `context_usage.py --state`, and re-injected after this compaction by the SessionStart hook; no file carries it. " +
@@ -171,15 +173,69 @@ function tool(name, script, args, root) {
   return r.stdout.trim();
 }
 
-/** SessionStart: the derived project state, then the session half, then how the PM reaches its own transcript (`pending` needs it; the hook payload is the only place it is known). */
-function sessionStart(p, root) {
+function blockChanges(previous, current) {
+  const unmatched = (lines, other) => {
+    const counts = new Map();
+    for (const line of other) counts.set(line, (counts.get(line) ?? 0) + 1);
+    return lines.filter((line) => {
+      const n = counts.get(line) ?? 0;
+      if (n) { counts.set(line, n - 1); return false; }
+      return true;
+    });
+  };
+  const oldLines = previous.split(/\r?\n/), newLines = current.split(/\r?\n/);
+  const added = unmatched(newLines, oldLines), gone = unmatched(oldLines, newLines);
+  if (!added.length && !gone.length) return "Project state: unchanged since the previous SessionStart.";
+  const changes = ["Project state changes since the previous SessionStart:", ...added.map((line) => `+ ${line}`), ...gone.map((line) => `gone: ${line}`)].join("\n");
+  return changes.length > current.length * SESSION_BLOCK_DIFF_LIMIT ? current : changes;
+}
+
+/** One per-session block; resume emits only its diff when that is shorter than the full block. */
+export function sessionBlock(sessionId, source, current) {
+  const valid = /^[0-9a-f-]{36}$/.test(sessionId ?? "");
+  const dir = join(stateRoot(), "cache", "project-state");
+  const file = valid ? join(dir, `${sessionId}.json`) : null;
+  let previous = null;
+  if (file) {
+    try {
+      const state = JSON.parse(readFileSync(file, "utf8"));
+      if (typeof state?.block === "string") previous = state.block;
+    } catch { /* missing or broken state means the full block */ }
+  }
+  const output = source === "resume" && previous !== null ? blockChanges(previous, current) : current;
+  if (file) {
+    try {
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, JSON.stringify({ block: current }));
+    } catch { /* state failure must not silence the derived block */ }
+  }
+  cleanSessionBlocks(dir, valid ? sessionId : null, Date.now());
+  return output;
+}
+
+function cleanSessionBlocks(dir, currentSessionId, now) {
+  let names;
+  try { names = readdirSync(dir); } catch { return; }
+  for (const name of names) {
+    if (!/^[0-9a-f-]{36}\.json$/.test(name)) continue;
+    if (name === `${currentSessionId}.json`) continue;
+    const file = join(dir, name);
+    try {
+      if (now - statSync(file).mtimeMs > SESSION_BLOCK_RETENTION_MS) unlinkSync(file);
+    } catch { /* stale cleanup is best effort */ }
+  }
+}
+
+/** SessionStart: project state and the transcript path used by the clean-point check. */
+export function sessionStart(p, root, runProjectTool = tool) {
+  if (p.source !== "resume") resetPromptState(p.session_id);
   const sid = /^[0-9a-f-]{36}$/.test(p.session_id ?? "") ? ["--session", p.session_id] : [];
   const lead = p.source === "compact"
     ? "Post-compaction state for the PM. The summary is not a state carrier; this is. Before acting on anything the summary lists as pending, check it against this block, and read every worker thread's status if the summary mentions a Manager interrupt."
     : "Project state for the PM, derived from the docs graph, git and the ledger.";
-  const parts = [lead, `$ docs_state.py show` + "\n" + tool("docs_state", STATE_PY, ["show"], root), `$ context_usage.py --state` + "\n" + tool("context_usage", USAGE_PY, ["--state", "--cwd", root, ...sid], root)];
+  const parts = [lead, `$ docs_state.py show` + "\n" + runProjectTool("docs_state", STATE_PY, ["show"], root), `$ context_usage.py --state` + "\n" + runProjectTool("context_usage", USAGE_PY, ["--state", "--cwd", root, ...sid], root)];
   if (p.transcript_path) parts.push(`This session's transcript, input of the clean-point check (unrecorded manager message keys for docs_state.py show --clean --session ${p.session_id ?? "<session id>"} --messages): node "${SELF}" pending "${p.transcript_path}"`);
-  addContext("SessionStart", sticky("project-state", PM, parts.join("\n\n")));
+  return sticky("project-state", PM, sessionBlock(p.session_id, p.source, parts.join("\n\n")));
 }
 
 function handle(mode, p) {
@@ -187,7 +243,7 @@ function handle(mode, p) {
   if (mode === "session-start" || mode === "pre-compact") {
     const root = storeRoot(p.cwd);
     if (root === null) return;
-    if (mode === "session-start") sessionStart(p, root);
+    if (mode === "session-start") addContext("SessionStart", sessionStart(p, root));
     else process.stdout.write(sticky("project-state", PM, GUIDANCE));
     return;
   }
