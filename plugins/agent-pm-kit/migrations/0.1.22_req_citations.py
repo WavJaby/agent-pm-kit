@@ -48,8 +48,16 @@ def _doc_cites(docs: Path, open_ids: set[str]) -> tuple[dict[str, str], set[str]
     return bare, recorded
 
 
+def _open_requests(root: Path) -> set[str]:
+    """Request ids open under the current rule, as docs_graph derives them (run in the project: it reads the project's docs and git)."""
+    run = subprocess.run([sys.executable, str(TOOLS / "docs_graph.py"), "json"], cwd=root, capture_output=True, text=True, encoding="utf-8")
+    if run.returncode != 0:
+        raise RuntimeError(f"docs_graph.py json: exit {run.returncode}: {run.stderr.strip()[-400:]}")
+    return {n["id"] for n in json.loads(run.stdout)["nodes"] if n.get("type") == "request" and n.get("state") == "open"}
+
+
 def _candidates(root: Path) -> dict[str, str]:
-    """req id -> citing doc, for each request open now that a live doc cites bare. Empty without a ledger or when no ledger request is open; derived in-process without a graph subprocess."""
+    """req id -> citing doc, for each request open now that a live doc cites bare. Close rows and record citations are judged here; a landed commit closes too and needs git, so the graph runs only when a candidate has a commit row."""
     docs = root / "docs"
     if not (docs / LEDGER).is_file():
         return {}
@@ -60,7 +68,11 @@ def _candidates(root: Path) -> dict[str, str]:
     if not open_ids:
         return {}
     bare, recorded = _doc_cites(docs, open_ids)
-    return {rid: doc for rid, doc in bare.items() if rid not in recorded}
+    cands = {rid: doc for rid, doc in bare.items() if rid not in recorded}
+    if not cands.keys() & {r.get("node") for r in rows if r.get("t") == "commit"}:
+        return cands
+    open_now = _open_requests(root)
+    return {rid: doc for rid, doc in cands.items() if rid in open_now}
 
 
 def pending(root):

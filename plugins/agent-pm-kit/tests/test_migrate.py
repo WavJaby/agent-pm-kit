@@ -2307,6 +2307,12 @@ class FastProbes(unittest.TestCase):
         with mock.patch("subprocess.run", side_effect=AssertionError("must not spawn subprocess")):
             self.assertTrue(m22.pending(root))
             self.assertEqual(m22.plan(root), ["docs/.agent/.ledger.jsonl: close req:1 -- migrated: cited as req:1 in .agent/note.md"])
+        # a commit row: landing closes a request too, only the graph (git) knows
+        with open(os.path.join(docs, ".ledger.jsonl"), "a", encoding="utf-8") as f:
+            f.write(json.dumps({"t": "commit", "node": "req:1", "sha": "0" * 40}) + "\n")
+        with mock.patch.object(m22, "_open_requests", return_value=set()) as graph:
+            self.assertFalse(m22.pending(root))
+            graph.assert_called_once()
         m20 = load_mig("0.1.20_personal_memory")
         p = m20._personal()
         mem = os.path.join(root, ".claude", "projects", "p1", "memory")
