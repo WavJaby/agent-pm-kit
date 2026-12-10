@@ -16,6 +16,8 @@ Routing (SKILL §3.1; per group the §2.1 target applies: each weekly window at 
 3. Effort -> `thought_level` of the same name; above the model's highest value -> its highest (`claude-*` and `gemini-4-carbon`: `high`; `gemini-4-neon`, `gemini-4-hydrogen`: `xhigh`).
 4. Task fit: mechanical, research, review and bounded slices first; a product-code slice with an open unknown stays on a Claude account or waits (shipped `route.forbid` rule `antigravity-unknown`). Reported field failure modes (google-antigravity forum topic 176775): edits outside the assigned scope, partial work reported done. §5 checks of the diff and the gates apply in full.
 
+5. Web: `search_web` works; the harness has no page-reading tool and its terminal sandbox has no network (T3 `agy acp`, probed 2026-12-10). It finds candidates but cannot read the source: its web claims come back `unverified` with URLs and the PM or a Claude worker opens them; a research slice whose result rests on fetched pages goes to another harness.
+
 Not for workers: the `gemini-pro-orchestrator*` models (a worker starts no subagents, `rules/worker.md`); a custom agent (`agy --agent`, `.agents/agents/*`, plugin agents and their subagents: billed at a higher custom-agent rate, maintainer comment on google-antigravity/antigravity-cli issue 1890; T3 runs the default agent), so never commit `.agents/agents/` into a worker's checkout.
 
 ## Start a worker
