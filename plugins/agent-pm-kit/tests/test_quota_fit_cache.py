@@ -15,19 +15,29 @@ import quota_fit as qf  # noqa: E402
 import quota_lib as q  # noqa: E402
 
 POLICY = {"A": {"plan": "Max 5x"}, "B": {"plan": "pro"}}  # canon -> "max5x", "pro"; codex has no plan -> plan_key "unknown-codex"
-FAMILY = {"A": "opus", "B": "haiku", "codex": "gpt-6-luna"}  # the fixture family of each account's intervals
+FAMILY = {"A": "opus", "B": "haiku", "codex": "gpt-6-luna", "Gemini Models": "gemini-4-neon"}  # the fixture family of each account/group's intervals
 FIT = {  # family -> (w, lo, hi) per window, the mock's fit result
-    "5h": {"opus": (0.5, 0.4, 0.6), "haiku": (0.2, 0.15, 0.25), "gpt-6-luna": (14.0, 13.0, 15.0)},
-    "7d": {"opus": (0.1, 0.08, 0.12), "haiku": (0.05, 0.04, 0.06), "gpt-6-luna": (1.5, 1.4, 1.6)},
+    "5h": {"opus": (0.5, 0.4, 0.6), "haiku": (0.2, 0.15, 0.25), "gpt-6-luna": (14.0, 13.0, 15.0), "gemini-4-neon": (3.4, 3.0, 3.8)},
+    "7d": {"opus": (0.1, 0.08, 0.12), "haiku": (0.05, 0.04, 0.06), "gpt-6-luna": (1.5, 1.4, 1.6), "gemini-4-neon": (0.75, 0.6, 0.9)},
 }
 SAMPLES = {  # platform -> rows; intervals mock = one interval per row, so n = row count
     "claude": [{"t": 1000, "acct": "A"}, {"t": 2000, "acct": "A"}, {"t": 1500, "acct": "B"}],
     "codex": [{"t": 1200, "acct": "codex"}],
 }
+METERS = {
+    "antigravity": [{"t": 1000, "acct": "Gemini Models"}, {"t": 2000, "acct": "Gemini Models"}],
+}
 
 
 def fake_intervals(rows, spend, quota, window=1800, **kw):
     return [(quota, r["acct"]) for r in rows]
+
+
+def fake_intervals_by_acct(rows, spend, quota, window=1800, **kw):
+    out = {}
+    for r in rows:
+        out.setdefault(r["acct"], []).append((quota, r["acct"]))
+    return out
 
 
 def fake_fit(ivs, with_flags=False, exclude=(), **kw):
@@ -37,23 +47,37 @@ def fake_fit(ivs, with_flags=False, exclude=(), **kw):
     return res, 0.0, len(ivs), {}, 0.0
 
 
-def run_write(usage=([], {}), fit=fake_fit):
+def run_write(usage=([], {}), fit=fake_fit, meters=None, log_rows=(), task_cost=()):
     a = argparse.Namespace(window=1800, exclude="other")
-    patches = [
-        mock.patch.object(q, "policies", return_value=POLICY),
-        mock.patch.object(q, "detected_plans", return_value={}),
-        mock.patch.object(q, "load_samples", side_effect=lambda since=0, platform="claude", **kw: SAMPLES[platform]),
-        mock.patch.object(q, "load_spend", return_value={}),
-        mock.patch.object(q, "intervals", side_effect=fake_intervals),
-        mock.patch.object(q, "fit", side_effect=fit),
-        mock.patch.object(q, "load_usage", return_value=usage),
-    ]
+    mdata = METERS if meters is None else meters
     with tempfile.TemporaryDirectory() as d:
+        if log_rows:
+            os.makedirs(os.path.join(d, "routing"), exist_ok=True)
+            with open(os.path.join(d, "routing", "log.jsonl"), "w", encoding="utf-8") as f:
+                for r in log_rows:
+                    f.write(json.dumps(r) + "\n")
+        if task_cost:
+            import bench_lib as bl
+            os.makedirs(os.path.join(d, "routing"), exist_ok=True)
+            srcs = [dict(s, fetched="2026-12-02", source_date="2026-11-22") for s in bl.read_doc(bl.SHIPPED)["sources"]]
+            with open(os.path.join(d, "routing", "benchmarks.local.json"), "w", encoding="utf-8") as f:
+                json.dump({"v": 1, "sources": srcs, "rows": [], "task_cost": list(task_cost)}, f)
+        patches = [
+            mock.patch.object(q, "policies", return_value=POLICY),
+            mock.patch.object(q, "detected_plans", return_value={}),
+            mock.patch.object(q, "load_samples", side_effect=lambda since=0, platform="claude", **kw: SAMPLES[platform]),
+            mock.patch.object(q, "load_meters", side_effect=lambda platform="antigravity", since=0, **kw: mdata.get(platform, [])),
+            mock.patch.object(q, "load_spend", return_value={}),
+            mock.patch.object(q, "intervals", side_effect=fake_intervals),
+            mock.patch.object(q, "intervals_by_acct", side_effect=fake_intervals_by_acct),
+            mock.patch.object(q, "fit", side_effect=fit),
+            mock.patch.object(q, "load_usage", return_value=usage),
+        ]
         path = os.path.join(d, "fits.json")
         for p in patches:
             p.start()
         try:
-            qf.write_fits(a, 0, float("inf"), path=path)
+            qf.write_fits(a, 0, float("inf"), path=path, state=d)
         finally:
             for p in patches:
                 p.stop()
@@ -64,10 +88,32 @@ def run_write(usage=([], {}), fit=fake_fit):
 class WriteFits(unittest.TestCase):
     def test_shape_and_plan_keys(self):
         doc = run_write()
-        self.assertEqual(set(doc), {"written", "window", "plans", "tasks"})
+        self.assertEqual(set(doc), {"written", "window", "plans", "tasks", "ratio", "spread"})
         self.assertEqual(doc["window"], 1800)
         self.assertIsInstance(doc["written"], int)
-        self.assertEqual(set(doc["plans"]), {"max5x", "pro", "unknown-codex"})
+        self.assertEqual(set(doc["plans"]), {"max5x", "pro", "unknown-codex", "Gemini Models"})
+        self.assertEqual(doc["ratio"], {"value": None, "n": 0})
+        self.assertEqual(doc["spread"], {"value": None, "n": 0})
+
+    def test_antigravity_group_and_borrowed_hydrogen(self):
+        doc = run_write()
+        gm = doc["plans"]["Gemini Models"]
+        want_neon = {"n": 2, "w5": 3.4, "lo5": 3.0, "hi5": 3.8, "w7": 0.75, "lo7": 0.6, "hi7": 0.9}
+        self.assertEqual(gm["gemini-4-neon"], want_neon)
+        self.assertEqual(gm["gemini-4-hydrogen"], dict(want_neon, borrowed="gemini-4-neon"))
+        self.assertNotIn("Claude and GPT models", doc["plans"])  # no intervals -> stays unfitted
+
+    def test_ratio_and_spread_hand_computed(self):
+        import route_log as rl
+        # 3 done tasks for opus high in bounded: usd [1.0, 2.0, 4.0] -> median 2.0, p80 index int(0.8*3)=2 -> 4.0 -> spread 2.0; bench task_cost 1.0 -> ratio 2.0
+        recs = [(1000.0, "opus", "s1", (), 1.0, "A"), (1000.0, "opus", "s2", (), 2.0, "A"), (1000.0, "opus", "s3", (), 4.0, "A")]
+        sess = {f"s{i}": {"id": f"s{i}", "task": f"T{i}", "task_kind": "bounded", "phase": None} for i in (1, 2, 3)}
+        c = "claude-opus-5-5 high claude-code @A"
+        log_rows = [r for i in (1, 2, 3) for r in (rl.dispatch_row(i, f"T{i}", "bounded", c), rl.outcome_row(i + 10, f"T{i}", c, "done"))]
+        tc = [{"model": "claude-opus-5-5", "effort": "high", "harness": "any", "source": "arena-agent-steering", "usd": 1.0, "per": "task"}]
+        doc = run_write(usage=(recs, sess), log_rows=log_rows, task_cost=tc)
+        self.assertEqual(doc["ratio"], {"value": 2.0, "n": 1})
+        self.assertEqual(doc["spread"], {"value": 2.0, "n": 1})
 
     def test_family_entry_fields_and_values(self):
         doc = run_write()
