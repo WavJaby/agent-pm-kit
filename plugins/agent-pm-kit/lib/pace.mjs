@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// PM pacing hook. `prompt` (UserPromptSubmit) speaks only when something needs action: an account closed (quota_status state closed <why>), an open account whose room is below route.room_min, a stale reading, a context band other than normal -- each with its action in words. All quiet -> nothing; the PM still runs quota_status before each dispatch (SKILL.md §1).
+// PM pace hook. `prompt` (UserPromptSubmit) suppresses digit-only repeats per context; state/band/policy changes and `startup|clear|compact` re-arm.
 // `tool` (PostToolUse, every tool) measures at most once per CHECK_S and speaks only on a change: band, an account closing or opening, its room crossing route.room_min, a stale reading.
 // Also a CHANGE line when the skill config or a stored account policy changed (lib/config.mjs storedKey: <state>/<skill>/config.json, <state>/accounts.json), and one line when an account's policy override or a temporary config override passes its end, or the sampler ends an override at a 7 d window reset.
 // Numbers and rules come from the delegation-orchestrator tools shipped in this plugin (context_usage.py --state: band = its BANDS rule; quota_status.py: account state and room, route_pick.account_row); no second copy here.
@@ -23,6 +23,7 @@ import { KIND_LINE, capSub } from "./worker-caps.mjs";
 const SCRIPTS = fileURLToPath(new URL("../skills/delegation-orchestrator/scripts/", import.meta.url));
 const STATE_DIR = join(stateRoot(), "cache", "pace");
 const SKILL = "delegation-orchestrator";
+const validSession = (id) => /^[0-9a-f-]{36}$/.test(id ?? "");
 // pace.check_s (tool-hook throttle): config key, derivation in its doc; read per run (an unreadable user file reads as the shipped values). Stale = quota_status's per-platform default (no --stale).
 const TOOL_TIMEOUT_MS = 8_000; // settings timeout is 15 s
 // quota_status line: '<acct> [<label>] <state> room <r> left <l> % time-left <t> % used5 <u> 7d reset <when> 5h reset <when>'; state = first | open | closed <why>
@@ -56,17 +57,38 @@ export async function main() {
 export async function pace(p, mode, runTool = run) {
   if (mode !== "prompt" && mode !== "tool") throw new Error(`unknown mode ${mode}`);
   if (!existsSync(usageLog())) return "";
-  const file = join(STATE_DIR, `${/^[0-9a-f-]{36}$/.test(p.session_id ?? "") ? p.session_id : "unknown"}.json`);
+  const file = join(STATE_DIR, `${validSession(p.session_id) ? p.session_id : "unknown"}.json`);
   const old = readState(file);
   const now = Date.now() / 1000;
   const cfg = effective(SKILL, now);
   if (mode === "tool" && now - (old.t ?? 0) < cfg["pace.check_s"]) return "";
-  const cur = { t: now, roomMin: cfg["route.room_min"], ...(await measure(p, old, runTool)), ...safeConfigState(now), overrun: lastOverrun() };
-  mkdirSync(STATE_DIR, { recursive: true });
+  const cur = { t: now, promptKey: old.promptKey, roomMin: cfg["route.room_min"], ...(await measure(p, old, runTool)), ...safeConfigState(now), overrun: lastOverrun() };
   const changes = old.t === undefined ? [] : diff(old, cur);
-  writeFileSync(file, JSON.stringify(cur));
-  const text = (mode === "prompt" ? [line(cur), ...changes] : changes.length ? [...changes, line(cur)] : []).filter(Boolean).join("\n");
+  let text = (mode === "prompt" ? [line(cur), ...changes] : changes.length ? [...changes, line(cur)] : []).filter(Boolean).join("\n");
+  if (mode === "prompt" && text) {
+    const key = text.replace(/\d/g, "");
+    if (typeof old.t === "number" && key === old.promptKey && changes.length === 0) text = "";
+    else cur.promptKey = key;
+  }
+  try {
+    mkdirSync(STATE_DIR, { recursive: true });
+    writeFileSync(file, JSON.stringify(cur));
+  } catch (e) {
+    try { hookError("pace", e); } catch { /* state failure must not silence the prompt */ }
+  }
   return text ? sticky("pace", PM, text) : "";
+}
+
+/** Clears the prompt dedupe key after the session context is replaced. */
+export function resetPromptState(sessionId) {
+  if (!validSession(sessionId)) return;
+  try {
+    const file = join(STATE_DIR, `${sessionId}.json`);
+    const state = JSON.parse(readFileSync(file, "utf8"));
+    if (!state || typeof state !== "object" || Array.isArray(state) || !Object.hasOwn(state, "promptKey")) return;
+    delete state.promptKey;
+    writeFileSync(file, JSON.stringify(state));
+  } catch { /* missing or broken state already fails open on the next prompt */ }
 }
 
 /** Worker wrap-up text for one PostToolUse of a Worker payload, "" when silent (see the header). State <state>/cache/pace/worker-<session>[.<agent>].json = {t, said, ext}: last measure time + highest level said under extension ext (null = none). */
@@ -76,7 +98,7 @@ export async function wrapUp(p, runTool = run) {
   const brief = briefOf(p);
   const sub = brief.role === "researcher" ? null : capSub(brief.kind);
   if (!sub) return "";
-  const sid = /^[0-9a-f-]{36}$/.test(p.session_id ?? "") ? p.session_id : "unknown";
+  const sid = validSession(p.session_id) ? p.session_id : "unknown";
   const file = join(STATE_DIR, `worker-${sid}${agent ? `.${agent}` : ""}.json`);
   const old = readState(file);
   const now = Date.now() / 1000;
@@ -244,11 +266,14 @@ export function diff(old, cur) {
 
 /** The session's last stored measure: {t (epoch s), band (context_usage's band text; null = no usage yet)}, null when none is stored. The Stop gate (hooks/project-state.mjs) reads it; it runs no python. */
 export function paceBand(sessionId) {
-  if (!/^[0-9a-f-]{36}$/.test(sessionId ?? "")) return null;
+  if (!validSession(sessionId)) return null;
   const s = readState(join(STATE_DIR, `${sessionId}.json`));
   return s.t === undefined ? null : { t: s.t, band: s.band ?? null };
 }
 
 function readState(file) {
-  try { return JSON.parse(readFileSync(file, "utf8")); } catch { return {}; }
+  try {
+    const state = JSON.parse(readFileSync(file, "utf8"));
+    return state && typeof state === "object" && !Array.isArray(state) ? state : {};
+  } catch { return {}; }
 }

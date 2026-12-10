@@ -262,7 +262,7 @@ process.stdout.write(text);`);
   const r = run(script);
   assert.equal(r.rc, 0, r.err);
   assert.doesNotMatch(r.out, /gave no parent line|CHANGE/);
-  assert.match(r.out, /band: over 80 % \(fixture rule\)/);
+  assert.equal(r.out, ""); // same action text in this context; timeout state still leaves the stored band unchanged
   assert.equal(JSON.parse(fs.readFileSync(path.join(state, "cache", "pace", `${SID}.json`), "utf8")).band, "over 80 % (fixture rule)");
   assert.match(fs.readFileSync(path.join(state, "hook-errors.log"), "utf8"), /context_usage\.py timed out/);
 }));
@@ -425,3 +425,53 @@ test("wrapNote names the sub-key its cap came from", () => {
   assert.equal(w.said, 1);
   assert.match(w.text, /^Context 315K, past 70 % of your 450K one_concept soft cap \(claude-opus-5-5\): start wrapping up/);
 });
+
+test("pace prompt: digit-only changes stay quiet; room, band, closed and policy transitions speak", () => withHome(({ home, run, write }) => {
+  write(".agent-pm-kit/usage-log.jsonl", "");
+  const script = write("pace-repeat.mjs", `import fs from "node:fs";
+import path from "node:path";
+import { pace } from ${JSON.stringify(new URL("../lib/pace.mjs", import.meta.url).href)};
+import { stateRoot } from ${JSON.stringify(new URL("../lib/paths.mjs", import.meta.url).href)};
+const sid = ${JSON.stringify(SID)}, p = { session_id: sid, cwd: ${JSON.stringify(home)} };
+let ctx = ${JSON.stringify(CTX)}, quota = ${JSON.stringify(row("0123ab", { room: "0.85" }))};
+const read = async (name) => name === "context_usage.py" ? ctx : quota, prompt = () => pace(p, "prompt", read);
+const first = await prompt(); ctx = ctx.replace("45K", "46K"); quota = ${JSON.stringify(row("0123ab", { room: "0.86" }))};
+const repeat = await prompt(); quota = ${JSON.stringify(row("0123ab", { room: "0.95" }))};
+const room = await prompt(); ctx = ctx.replace("under 50 % (fixture rule)", "over 80 % (fixture rule)");
+const band = await prompt();
+quota = ${JSON.stringify(row("0123ab", { room: "0.95" }) + "\n" + row("4567cd", { state: "closed 7d full", room: "0.20", left: "0", tl: "0", u5: "100" }))};
+const closed = await prompt();
+const dir = path.join(stateRoot(), "delegation-orchestrator"); fs.mkdirSync(dir, { recursive: true });
+fs.writeFileSync(path.join(dir, "config.json"), JSON.stringify({ "route.room_min": 0.8 }));
+const policy = await prompt();
+process.stdout.write(JSON.stringify({ first, repeat, room, band, closed, policy }));`);
+  const r = run(script);
+  assert.equal(r.rc, 0, r.err);
+  const o = JSON.parse(r.out);
+  assert.match(o.first, /pace: action needed/);
+  assert.equal(o.repeat, "");
+  assert.match(o.room, /back at or above route\.room_min/);
+  assert.match(o.band, /CHANGE context band/);
+  assert.match(o.closed, /4567cd closed 7d full.*no new worker on this account/);
+  assert.match(o.policy, /CHANGE config:/);
+}));
+
+test("pace prompt: missing, malformed or unwritable state cannot silence the full action text", () => withHome(({ home, run, write }) => {
+  write(".agent-pm-kit/usage-log.jsonl", "");
+  const script = write("pace-state-failure.mjs", `import fs from "node:fs";
+import path from "node:path";
+import { pace } from ${JSON.stringify(new URL("../lib/pace.mjs", import.meta.url).href)};
+import { stateRoot } from ${JSON.stringify(new URL("../lib/paths.mjs", import.meta.url).href)};
+const p = { session_id: ${JSON.stringify(SID)}, cwd: ${JSON.stringify(home)} };
+const ctx = ${JSON.stringify(QUIET_CTX)}, quota = ${JSON.stringify(row("0123ab", { state: "closed 7d full", room: "0.20", left: "0", tl: "0", u5: "100" }))};
+const read = async (name) => name === "context_usage.py" ? ctx : quota;
+const first = await pace(p, "prompt", read), dir = path.join(stateRoot(), "cache", "pace"), file = path.join(dir, ${JSON.stringify(SID + ".json")});
+fs.writeFileSync(file, "{broken"); const broken = await pace(p, "prompt", read);
+fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(path.dirname(dir), { recursive: true }); fs.writeFileSync(dir, "blocked");
+const unwritable = await pace(p, "prompt", read);
+process.stdout.write(JSON.stringify({ first, broken, unwritable }));`);
+  const r = run(script);
+  assert.equal(r.rc, 0, r.err);
+  const o = JSON.parse(r.out);
+  for (const text of Object.values(o)) assert.match(text, /pace: action needed/);
+}));

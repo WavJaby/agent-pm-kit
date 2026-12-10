@@ -376,7 +376,7 @@ const preCompact = (h, p, trigger, extra = {}) => h.run(hook("project-state.mjs"
 const startContext = (r) => JSON.parse(r.out).hookSpecificOutput.additionalContext;
 const STICKY_PM = "[hook:project-state -> PM; not from the Manager]\n";
 
-test("session-start: PM in a project with docs/.agent gets docs_state show + context_usage --state + its transcript path, on every source; compact says the summary is not a state carrier", () => withHome((h) => {
+test("session-start: full state on reset sources; unchanged resume is one line; compact says the summary is not a state carrier", () => withHome((h) => {
   const p = project(h, []); // marker, no ledger file rows: still derived state, nothing needs the ledger
   for (const source of ["startup", "resume", "clear", "compact"]) {
     const r = sessionStart(h, p, source);
@@ -386,6 +386,10 @@ test("session-start: PM in a project with docs/.agent gets docs_state show + con
       ? "Post-compaction state for the PM. The summary is not a state carrier; this is. Before acting on anything the summary lists as pending, check it against this block, and read every worker thread's status if the summary mentions a Manager interrupt."
       : "Project state for the PM, derived from the docs graph, git and the ledger.";
     assert.equal(JSON.parse(r.out).hookSpecificOutput.hookEventName, "SessionStart");
+    if (source === "resume") {
+      assert.equal(ctx, `${STICKY_PM}Project state: unchanged since the previous SessionStart.`);
+      continue;
+    }
     assert.ok(ctx.startsWith(`${STICKY_PM}${lead}\n\n$ docs_state.py show\n`), ctx.slice(0, 400));
     assert.match(ctx, /\n\n\$ context_usage\.py --state\n/);
     assert.doesNotMatch(ctx, /docs_state (not run|failed)|context_usage (not run|failed)/);
@@ -554,4 +558,62 @@ test("project-state prompt: marker present -> no question; a pre-I6 asked entry 
   assert.match(ctx(ask(h, old)), /no project state yet/);
   assert.equal(JSON.parse(fs.readFileSync(askedPath(h), "utf8"))[old].v, 2);
   assert.equal(ask(h, old).out, "");
+}));
+
+test("SessionStart resume: diffs one stored block, reset sources print full, bad state fails open, stale blocks are cleaned", () => withHome((h) => {
+  h.write(".agent-pm-kit/usage-log.jsonl", "");
+  const script = h.write("session-block.mjs", `import fs from "node:fs";
+import path from "node:path";
+import { sessionBlock, sessionStart } from ${JSON.stringify(new URL("../hooks/project-state.mjs", import.meta.url).href)};
+import { pace } from ${JSON.stringify(new URL("../lib/pace.mjs", import.meta.url).href)};
+import { stateRoot } from ${JSON.stringify(new URL("../lib/paths.mjs", import.meta.url).href)};
+const sid = ${JSON.stringify(SESSION)}, sid2 = ${JSON.stringify(uuid("de5340da"))}, sid3 = ${JSON.stringify(uuid("de5340db"))}, sid4 = ${JSON.stringify(uuid("de5340dc"))}, sid5 = ${JSON.stringify(uuid("de5340dd"))};
+const oldRows = Array.from({ length: 12 }, (_, i) => "row " + i + " " + "x".repeat(70));
+const newRows = [...oldRows]; newRows[4] = "changed 4 " + "y".repeat(70); newRows.push("added " + "z".repeat(70));
+const run = (rows) => (name) => name === "docs_state" ? rows.join("\\n") : "usage state";
+const start = sessionStart({ session_id: sid, source: "startup" }, process.env.USERPROFILE, run(oldRows));
+const resume = sessionStart({ session_id: sid, source: "resume" }, process.env.USERPROFILE, run(newRows));
+const unchanged = sessionStart({ session_id: sid, source: "resume" }, process.env.USERPROFILE, run(newRows));
+const ctx = "parent " + sid + " ctx 45K (written 2 min ago) band: over 80 % (fixture rule)\\nchild none written in the window";
+const quota = "0123ab closed 7d full room 0.50 left 0 % time-left 0 % used5 100 7d reset 12-17 05:00 5h reset 12-11 05:40";
+const paceRun = async (name) => name === "context_usage.py" ? ctx : quota, paceInput = { session_id: sid, cwd: process.env.USERPROFILE };
+const firstPrompt = await pace(paceInput, "prompt", paceRun), duplicatePrompt = await pace(paceInput, "prompt", paceRun);
+const paceFile = path.join(stateRoot(), "cache", "pace", sid + ".json");
+const compact = sessionStart({ session_id: sid, source: "compact" }, process.env.USERPROFILE, run(newRows));
+const compactReset = JSON.parse(fs.readFileSync(paceFile, "utf8")).promptKey ?? null;
+const afterCompact = await pace(paceInput, "prompt", paceRun);
+const clear = sessionStart({ session_id: sid, source: "clear" }, process.env.USERPROFILE, run(newRows));
+const clearReset = JSON.parse(fs.readFileSync(paceFile, "utf8")).promptKey ?? null;
+const afterClear = await pace(paceInput, "prompt", paceRun);
+const missing = sessionBlock(sid2, "resume", "missing full block");
+const dir = path.join(stateRoot(), "cache", "project-state"); fs.mkdirSync(dir, { recursive: true });
+fs.writeFileSync(path.join(dir, sid3 + ".json"), "{broken");
+const broken = sessionBlock(sid3, "resume", "broken full block");
+const tooLarge = sessionBlock(sid4, "startup", "old block");
+const largeDiff = sessionBlock(sid4, "resume", "new block");
+const stale = path.join(dir, sid5 + ".json"); fs.writeFileSync(stale, JSON.stringify({ block: "old" })); fs.utimesSync(stale, new Date(0), new Date(0));
+const fresh = path.join(dir, sid2 + ".json"); fs.utimesSync(fresh, new Date(), new Date());
+const unrelated = path.join(dir, "keep.json"); fs.writeFileSync(unrelated, "unrelated");
+sessionBlock(sid2, "resume", "missing full block");
+process.stdout.write(JSON.stringify({ start, resume, unchanged, compact, clear, firstPrompt, duplicatePrompt, afterCompact, afterClear, missing, broken, tooLarge, largeDiff, staleCleaned: !fs.existsSync(stale), freshKept: fs.existsSync(fresh), unrelatedKept: fs.existsSync(unrelated), reset: [compactReset, clearReset] }));`);
+  const r = h.run(script);
+  assert.equal(r.rc, 0, r.err);
+  const o = JSON.parse(r.out);
+  assert.match(o.start, /row 0/);
+  assert.match(o.resume, /Project state changes since the previous SessionStart:/);
+  assert.match(o.resume, /\+ added/);
+  assert.match(o.resume, /gone: row 4/);
+  assert.doesNotMatch(o.resume, /row 0/);
+  assert.match(o.unchanged, /Project state: unchanged since the previous SessionStart\.$/);
+  assert.match(o.compact, /Post-compaction state for the PM/);
+  assert.match(o.clear, /Project state for the PM/);
+  assert.notEqual(o.firstPrompt, "");
+  assert.equal(o.duplicatePrompt, "");
+  assert.match(o.afterCompact, /pace: action needed/);
+  assert.match(o.afterClear, /pace: action needed/);
+  assert.equal(o.missing, "missing full block");
+  assert.equal(o.broken, "broken full block");
+  assert.equal(o.tooLarge, "old block");
+  assert.equal(o.largeDiff, "new block");
+  assert.deepEqual([o.staleCleaned, o.freshKept, o.unrelatedKept, o.reset], [true, true, true, [null, null]]);
 }));
