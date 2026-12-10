@@ -2579,10 +2579,10 @@ def docs_request_policy_leg(tmp: Path) -> None:
     check("handwritten `(req:2)` record closes the request", p.returncode == 0 and request["state"] == "closed" and request["closed_by"].endswith("/plan/p.md") and "req:2" not in requests(), str(request))
 
     p = rec({"msgs": {"policy01.00000003": [{"text": "parent request"}]}})
-    p2 = rec({"msgs": {"policy01.00000004": [{"text": "decision request", "at": "req:3", "record": "accepted"}]}})
+    p2 = rec({"msgs": {"policy01.00000004": [{"ref": "req:3", "record": "accepted"}]}})
     nodes = {n["id"]: n for n in graph()["nodes"] if n["id"].startswith("req:")}
-    check("at req:3 closes the new decision request, leaves req:3 open with a decides edge", p.returncode == 0 and p2.returncode == 0 and nodes["req:3"]["state"] == "open"
-          and nodes["req:4"]["state"] == "closed" and any(e["from"] == "req:4" and e["to"] == "req:3" and e["type"] == "decides" for e in graph()["edges"]), str(nodes))
+    check("ref req:3 + record: the decision is the message's; req:3 stays open, no new request, no decides edge", p.returncode == 0 and p2.returncode == 0 and nodes["req:3"]["state"] == "open"
+          and "req:4" not in nodes and [d["record"] for d in nodes["req:3"].get("decisions") or []] == ["accepted"] and not any(e["type"] == "decides" for e in graph()["edges"]), str(nodes))
     before = ledger.read_bytes()
     p = rec({"close": {"req:3": "done"}})
     check("parent request done close without own evidence -> refused", p.returncode == 2 and ledger.read_bytes() == before, p.stderr)
@@ -2603,19 +2603,11 @@ def requests_as_items(root: Path, P: str, N: str, rec, rows, snapshot, py, commi
         with open(ledger, "a", encoding="utf-8") as f:
             f.write("".join(json.dumps(r) + "\n" for r in new))
 
-    # --- I3 bullet 3: `at: req:<n>` + `record` -> decision on the new req row, closed at once, no doc written, neighbour of req:4
-    docs_before = {k: v for k, v in snapshot().items() if not k.endswith(".ledger.jsonl")}
-    p = rec({"msgs": {"a1b2c3d4.00000050": [{"text": "use option B", "at": "req:4", "record": "B: smaller ledger"}]}})
-    new = rows()[-2]
-    check("I3 at=request: output `-> req:4 closed`, row carries at + record, no doc touched",
-          p.returncode == 0 and p.stdout.splitlines()[0] == '+ req:8 a1b2c3d4.00000050 "use option B" -> req:4 closed' and new.get("at") == "req:4" and new.get("record") == "B: smaller ledger"
-          and {k: v for k, v in snapshot().items() if not k.endswith(".ledger.jsonl")} == docs_before, p.stdout + p.stderr + str(new))
-    p = tool("docs_graph.py", "around", "req:4", cwd=root)
-    check("I3 at=request: the decision is a neighbour of the request in `around`", "1 in decides req:8" in p.stdout, p.stdout + p.stderr)
-    got = json.loads(py(state).stdout)
-    check("I3 at=request: the decision request is closed by its record; the request it concerns stays open", got["req"]["req:8"] == ["closed", "record"] and got["req"]["req:4"] == ["open", None], str(got))
-    p = rec({"msgs": {"a1b2c3d4.00000051": [{"text": "x", "at": "req:4"}]}})
-    check("I3 at=request without record -> refused (no mode branch: `record` needs `at`, `at` needs `record`)", p.returncode == 2 and "`at` without `record`" in p.stderr, p.stderr)
+    # --- an `at` naming a request is refused, with or without record: the decision is `ref` + `record`
+    before = snapshot()
+    for name, item in (("with record", {"text": "use option B", "at": "req:4", "record": "B: smaller ledger"}), ("without record", {"text": "x", "at": "req:4"})):
+        p = rec({"msgs": {"a1b2c3d4.00000050": [item]}})
+        check(f"`at` a request {name} -> refused with the ref hint, nothing written", p.returncode == 2 and 'use {"ref": "req:<m>", "record": ...}' in p.stderr and snapshot() == before, p.stderr)
 
     # --- I3 bullet 2: context ids judged by kind
     (root / "docs" / "guide.md").write_text("# User guide\n", encoding="utf-8")
@@ -2663,13 +2655,42 @@ def requests_as_items(root: Path, P: str, N: str, rec, rows, snapshot, py, commi
     check("around req:4 lists every linked key once: the opening one, then ref / also links", got == [opener, yes, more, q], p.stdout + p.stderr)
     p = tool("docs_graph.py", "around", made or "req:0", cwd=root)
     check("around the confirmed request: the confirmation and the question", [ln.split()[1] for ln in p.stdout.splitlines() if ln.startswith("msg ")] == [yes, q], p.stdout + p.stderr)
-    closed = {k: json.loads(py(state).stdout)["req"][k] for k in ("req:2", "req:5", "req:8")}  # req:8: closed by its `at` + `record` decision
+    # --- decisions: `ref` + `record` keeps req:4 open and stores the record on the msg row; `at` a section + `ref` cites `(on req:4)`, never closes; fold
+    p = rec({"msgs": {"a1b2c3d4.00000050": [{"ref": "req:4", "record": "B: smaller ledger"}]}})
+    new = rows()[-1]
+    check("ref req:4 + record: output `+ req:4 decided`, msg row carries records {req:4: line}, no req row",
+          p.returncode == 0 and "+ req:4 decided: B: smaller ledger" in p.stdout.splitlines() and new.get("t") == "msg" and new.get("key") == "a1b2c3d4.00000050"
+          and new.get("reqs") == ["req:4"] and new.get("records") == {"req:4": "B: smaller ledger"}, p.stdout + p.stderr + str(new))
+    p = tool("docs_graph.py", "around", "req:4", cwd=root)
+    check("ref req:4 + record: `around req:4` prints the decision line", " a1b2c3d4.00000050 B: smaller ledger" in p.stdout, p.stdout + p.stderr)
+    doc = root / "docs" / PRIVATE / P
+    p = rec({"msgs": {"a1b2c3d4.00000052": [{"ref": "req:4", "record": "C: keep the D6 note", "at": f"{P}#D6"}]}})
+    new = rows()[-1]
+    check("ref + at a section: the section line cites `(on req:4)`, the msg row holds no records, req:4 stays open",
+          p.returncode == 0 and doc.read_text(encoding="utf-8").count("C: keep the D6 note (on req:4)") == 1 and "records" not in new
+          and json.loads(py(state).stdout)["req"]["req:4"] == ["open", None], p.stdout + p.stderr + str(new))
+    p = rec({"msgs": {"a1b2c3d4.00000053": [{"text": "duplicate of req:4"}]}})
+    dup = p.stdout.split()[1]
+    p = rec({"fold": {dup: "req:4"}})
+    nodes = {n["id"]: n for n in json.loads(tool("docs_graph.py", "json", cwd=root).stdout)["nodes"]}
+    check("fold: the duplicate closes into req:4 (`x <dup> folded into req:4`), its messages move to req:4; close row carries into",
+          p.returncode == 0 and f"x {dup} folded into req:4" in p.stdout.splitlines() and (rows()[-1]["t"], rows()[-1].get("node"), rows()[-1].get("into")) == ("close", dup, "req:4")
+          and nodes[dup]["state"] == "closed" and nodes[dup]["closed_by"] == "fold" and "a1b2c3d4.00000053" in nodes["req:4"]["msgs"], p.stdout + p.stderr)
+    for name, payload in (("again (already folded)", {dup: "req:4"}), ("unknown", {"req:99": "req:4"}), ("into itself", {"req:4": "req:4"})):
+        before = snapshot()
+        p = rec({"fold": payload})
+        check(f"fold refused: {name} -> exit 2, nothing written", p.returncode == 2 and snapshot() == before, p.stderr)
+    p = rec({"fold": {"req:5": "req:4"}})  # req:5 is closed by its close row: a fold still closes it (closed_by fold)
+    nodes = {n["id"]: n for n in json.loads(tool("docs_graph.py", "json", cwd=root).stdout)["nodes"]}
+    check("fold of a request closed by a close row: accepted, closed_by fold", p.returncode == 0 and "x req:5 folded into req:4" in p.stdout.splitlines()
+          and nodes["req:5"]["closed_by"] == "fold", p.stdout + p.stderr)
+    closed = {k: json.loads(py(state).stdout)["req"][k] for k in ("req:2", "req:5", dup)}  # req:5, dup: closed by fold
     n = len(rows())
-    p = rec({"msgs": {"a1b2c3d4.00000064": [{"ref": k} for k in ("req:2", "req:5", "req:8")]}})
+    p = rec({"msgs": {"a1b2c3d4.00000064": [{"ref": k} for k in ("req:2", "req:5", dup)]}})
     got = json.loads(py(state).stdout)["req"]
-    check("ref to closed requests (landing, close row, at+record) -> one `msg` row, still closed",
-          p.returncode == 0 and [(r["t"], r.get("reqs")) for r in rows()[n:]] == [("msg", ["req:2", "req:5", "req:8"])]
-          and all(closed[k][0] == "closed" and got[k] == closed[k] for k in ("req:2", "req:5", "req:8")), p.stdout + p.stderr + str(got))
+    check("ref to closed requests (landing, close row, fold) -> one `msg` row, still closed",
+          p.returncode == 0 and [(r["t"], r.get("reqs")) for r in rows()[n:]] == [("msg", ["req:2", "req:5", dup])]
+          and all(closed[k][0] == "closed" and got[k] == closed[k] for k in ("req:2", "req:5", dup)), p.stdout + p.stderr + str(got))
     for name, item, want in (("unknown", {"ref": "req:99"}, "no such request"),
                              ("`also` an unrecorded key", {"ref": "req:4", "also": ["a1b2c3d4.000000ff"]}, "`also`"), ("ref with text", {"ref": "req:4", "text": "x"}, "keys from ref")):
         before = snapshot()
