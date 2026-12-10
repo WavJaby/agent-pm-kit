@@ -254,7 +254,8 @@ async function main(): Promise<number> {
     const r = spawnSync(process.execPath, ["--test", ...tests], { cwd: out, encoding: "utf8", maxBuffer: 1 << 28 });
     const log = path.join(ROOT, ".build", "plugin-test.log");
     fs.writeFileSync(log, `${r.stdout}${r.stderr}`);
-    const summary = [...r.stdout.matchAll(/^# (tests|pass|fail|skipped) (\d+)/gm)].map((m) => `${m[1]} ${m[2]}`).join(", ");
+    // Node's --test prints `# tests N` (older) or `ℹ tests N` (Node 24+): both counted.
+    const summary = [...r.stdout.matchAll(/^(?:#|ℹ) (tests|pass|fail|skipped) (\d+)/gmu)].map((m) => `${m[1]} ${m[2]}`).join(", ");
     verdict("built-tree tests", r.status === 0, `${summary}; log ${path.relative(ROOT, log)}`);
   }
 
