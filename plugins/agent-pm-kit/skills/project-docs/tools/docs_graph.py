@@ -41,6 +41,8 @@ around NODE [--depth N]: one line each --
                                   (`symbol_intake`); over SYMBOL_READ_MAX lines: a class reads per member, a function in parts
   decision <date> <key> <record>                        a request only: each decision on it (a `msg` row's `records`), after its messages
   folded into req:<m> / fold req:<k>                    a request folded into m / m's duplicates (edge `folded` is printed as these lines only)
+  split into req:<a>,req:<b> / up req:<k>               a request split into its parts / a split part's source (edge `parent` source `split`, part -> source)
+  text <date> before: "<old>"                          a reworded request: the texts it replaced, oldest first
 Ids are printed without the leading `.agent/` where that is unambiguous; NODE accepts either form.
 While `migration: incremental` is on, the node, up and down lines of a legacy doc (or a section of one) end ` legacy (<reason>)` (`docs_drift.legacy_marks`, the one rule).
 
@@ -48,7 +50,8 @@ Item marks (`_ledger_marks`), ledger rows only, never parsed from docs: the late
   `item_state_at` (its row ts); `away` rows -> attr `away` [{date, text}] (a row with text null clears the node's list). Any item kind: section, request, doc (away only).
 
 Request nodes (`req:<n>`): attrs `text`, `msgs` (every message key linked to it, the one that opened it first; the words are not in the graph: `around` reads them), `at` (node it concerns), `state` open | closed, `closed_by`
-  (first record citation; `close`: a ledger `close` row, `reason` attr; a `close` row with `into`: a fold, `closed_by` fold, `into` attr, edge `folded` -> req:<m>;
+  (first record citation; `close`: a ledger `close` row, `reason` attr; a `close` row with `into`: a fold, `closed_by` fold, `into` attr, edge `folded` -> req:<m>; `into` a list: a split, `closed_by` split, `into` = the parts, edge `parent` part -> req:<k> (source `split`);
+  `texts` [{ts, text}] the replaced texts of a reword (a later `req` row with the same id: the last text wins);
   a decision on it: `decisions` [{key, ts, record}] from `msg` rows' `records`, a fold's target gets its duplicate's messages and decisions;
   or the landed sha via `close_by_landing`, held while a dispatch of the request runs or is in review).
 
@@ -275,10 +278,15 @@ def build(states: bool = True, code_flag: str | None = None, symbols: Symbols | 
             g.node(f"{doc}#{sid}", "section", doc=doc, line=first, end=last, title=lines[first - 1].lstrip("# ").strip())
             g.edge(f"{doc}#{sid}", doc, "parent", source="section")
 
-    for row in read_ledger(DOCS / LEDGER):  # manager requests: ledger `req` rows are their only home; open until a fold, a doc cites `(req:<n>)` or their commit lands (`close_by_landing`)
+    for row in read_ledger(DOCS / LEDGER):  # manager requests: ledger `req` rows are their only home; open until a fold, a split, a doc cites `(req:<n>)` or their commit lands (`close_by_landing`)
         if row.get("t") == "req" and isinstance(row.get("id"), str) and row["id"] not in g.nodes:
             at = row.get("at")
             g.node(row["id"], "request", text=row.get("text"), msgs=[row["msg"]] if row.get("msg") else None, at=(lookup(g, at) or at) if at else None, state="open")
+        elif row.get("t") == "req" and g.nodes.get(row.get("id"), {}).get("type") == "request" and isinstance(row.get("text"), str):  # a reword: the last text wins, the earlier ones are kept
+            n = g.nodes[row["id"]]
+            if isinstance(n.get("text"), str) and n["text"] != row["text"]:
+                n["texts"] = [*(n.get("texts") or []), {"ts": row.get("ts"), "text": n["text"]}]
+            n["text"] = row["text"]
     for row in read_ledger(DOCS / LEDGER):  # `msg` rows link messages to requests and carry decisions; `close` rows end requests: a fold (`into`) or an outcome without a doc or a landing
         if row.get("t") == "msg" and isinstance(row.get("key"), str):
             for rid in row.get("reqs") or []:
@@ -288,15 +296,22 @@ def build(states: bool = True, code_flag: str | None = None, symbols: Symbols | 
                 if g.nodes.get(rid, {}).get("type") == "request":
                     g.nodes[rid].setdefault("decisions", []).append({"key": row["key"], "ts": row.get("ts"), "record": line})
         if row.get("t") == "close" and row.get("node") in g.nodes and g.nodes[row["node"]]["type"] == "request":
-            if row.get("into") in g.nodes and g.nodes[row["into"]]["type"] == "request":  # a fold: closed even when it was closed already
+            if isinstance(row.get("into"), list) and row["into"] and all(p in g.nodes and g.nodes[p]["type"] == "request" for p in row["into"]):  # a split: its parts are children (`parent` edges)
+                g.node(row["node"], "request", state="closed", closed_by="split", reason=row.get("reason"), into=row["into"])
+                for p in row["into"]:
+                    g.edge(p, row["node"], "parent", source="split")
+            elif row.get("into") in g.nodes and g.nodes[row["into"]]["type"] == "request":  # a fold: closed even when it was closed already
                 g.node(row["node"], "request", state="closed", closed_by="fold", reason=row.get("reason"), into=row["into"])
                 g.edge(row["node"], row["into"], "folded")
             elif g.nodes[row["node"]]["state"] == "open":
                 g.node(row["node"], "request", state="closed", closed_by="close", reason=row.get("reason"))
-    for n in [n for n in g.nodes.values() if n.get("into")]:  # a fold: the duplicate's messages and decisions move to the request it folded into
+    for n in [n for n in g.nodes.values() if isinstance(n.get("into"), str)]:  # a fold: the duplicate's messages and decisions move to the request it folded into
         target = g.nodes[n["into"]]
         target["msgs"] = [*(target.get("msgs") or []), *(k for k in n.get("msgs") or [] if k not in (target.get("msgs") or []))] or None
         target["decisions"] = [*(target.get("decisions") or []), *(n.get("decisions") or [])]
+    for e in [e for e in g.edges if e["type"] == "parent" and e.get("source") == "split"]:  # a split part inherits its source's messages; decisions stay on the source (landed work stays there)
+        part, src = g.nodes[e["from"]], g.nodes[e["to"]]
+        part["msgs"] = [*(part.get("msgs") or []), *(k for k in src.get("msgs") or [] if k not in (part.get("msgs") or []))] or None
     _ledger_marks(g, read_ledger(DOCS / LEDGER))
 
     for doc, text in sorted(texts.items()):
@@ -803,10 +818,13 @@ def around(g: Graph, nid: str, depth: int, legacy: dict[str, str] | None = None)
         lines.append(f"up {s(cur)}{mark(cur)}")
         cur = parent_of.get(cur)
     lines += [f"down {s(e['from'])}{mark(e['from'])}" for e in sorted(inc[nid], key=lambda e: e["from"]) if e["type"] == "parent"]
+    lines += [f"text {(t.get('ts') or '')[:10]} before: {json.dumps(t['text'], ensure_ascii=False)}" for t in n.get("texts") or []]  # a reword: the texts it replaced, oldest first
     lines += _message_lines(n.get("msgs") or [])
     lines += [f"decision {(d.get('ts') or '')[:10]} {d['key']} {d['record']}" for d in n.get("decisions") or []]
-    if n.get("into"):
+    if isinstance(n.get("into"), str):
         lines.append(f"folded into {s(n['into'])}")
+    elif n.get("into"):
+        lines.append("split into " + ",".join(s(p) for p in n["into"]))
     lines += [f"fold {s(e['from'])}" for e in inc[nid] if e["type"] == "folded"]
 
     printed: set[tuple] = set()

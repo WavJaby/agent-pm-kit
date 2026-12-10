@@ -2539,6 +2539,65 @@ def docs_request_leg(tmp: Path) -> None:
           and after["review"] == {f"{N}#S1": ["feat"], "req:3": ["feat"]} and after["anomalies"] == [], str(after))
     requests_as_items(root, P, N, rec, rows, snapshot, py, commit)
 
+    # --- S10 reword and split: every refusal leaves the files byte-identical; then the rows, output and graph of each form
+    def open_count() -> int:  # the count `rec` prints: the state loader, git state included (a landed-but-unclosed request is closed there)
+        return int(py("import docs_state as ds\nfrom docs_links import ROOT\nfrom _project import code_root\n"
+                      "g, gs, rows = ds.load_state(code_root(ROOT, None))\nprint(sum(1 for n in g.nodes.values() if n['type'] == 'request' and n['state'] == 'open'))\n").stdout)
+
+    texts = {r["id"]: r["text"] for r in rows() if r.get("t") == "req"}  # the first text of every request so far
+    top = max(int(i.partition(":")[2]) for i in texts)
+    twin = next(i for i, t in texts.items() if t == "fix both follow-ups")  # open, made by requests_as_items
+    key, key2 = "a1b2c3d4.00000031", "a1b2c3d4.00000032"
+    for name, payload in (
+            ("reword of an unknown request", {"msgs": {key: [{"ref": "req:999", "text": "x"}]}}),
+            ("reword to the current text", {"msgs": {key: [{"ref": "req:4", "text": texts["req:4"]}]}}),
+            ("reword given twice in one call", {"msgs": {key: [{"ref": "req:4", "text": "a"}, {"ref": "req:4", "text": "b"}]}}),
+            ("split into one part", {"msgs": {key: [{"text": "only", "from": "req:4"}]}}),
+            ("split part without text", {"msgs": {key: [{"from": "req:4"}, {"text": "b", "from": "req:4"}]}}),
+            ("split of a closed request", {"msgs": {key: [{"text": "a", "from": "req:5"}, {"text": "b", "from": "req:5"}]}}),
+            ("split and reword of one request", {"msgs": {key: [{"text": "a", "from": "req:4"}, {"text": "b", "from": "req:4"}, {"ref": "req:4", "text": "new"}]}}),
+            ("split of a request closed in the same call", {"msgs": {key: [{"text": "a", "from": "req:4"}, {"text": "b", "from": "req:4"}]}, "close": {"req:4": "dropped"}}),
+            ("ref and from in one item", {"msgs": {key: [{"ref": "req:4", "from": "req:4", "text": "a"}]}})):
+        before = snapshot()
+        p = rec(payload)
+        check(f"refused: {name} -> exit 2, files byte-identical", p.returncode == 2 and p.stderr.startswith("refused:") and snapshot() == before, f"rc={p.returncode} {p.stderr}")
+
+    n_open = open_count()
+    p = rec({"msgs": {key: [{"ref": "req:4", "text": "reworded once"}]}})
+    reword_row, link_row = [{k: v for k, v in r.items() if k != "ts"} for r in rows()[-2:]]
+    day = rows()[-2]["ts"][:10]
+    check("reword: `~` line with the old and new text, the link, the open count unchanged", p.returncode == 0 and p.stdout.splitlines() == [
+        f'~ req:4 text: {json.dumps(texts["req:4"])} -> "reworded once"', f"+ {key} -> req:4", f"open requests: {n_open} (docs_state.py show --filter request)"], p.stdout + p.stderr)
+    check("reword: a `req` row with the same id and the new text, no `msg`; the link on the key's `msg` row", reword_row == {"t": "req", "id": "req:4", "session": "a1b2c3d4", "text": "reworded once"}
+          and link_row == {"t": "msg", "key": key, "session": "a1b2c3d4", "reqs": ["req:4"]}, str(reword_row) + str(link_row))
+    node4 = next(n for n in json.loads(tool("docs_graph.py", "json", cwd=root).stdout)["nodes"] if n["id"] == "req:4")
+    check("reword: the graph holds the last text and the replaced one; around prints the replaced text", node4["text"] == "reworded once" and node4.get("texts") == [{"ts": rows()[-2]["ts"], "text": texts["req:4"]}]
+          and f'text {day} before: {json.dumps(texts["req:4"])}' in tool("docs_graph.py", "around", "req:4", cwd=root).stdout.splitlines(), str(node4))
+
+    p = rec({"msgs": {key2: [{"text": "part one of four", "from": "req:4"}, {"text": "part two of four", "from": "req:4"}, {"text": "part one of twin", "from": twin}, {"text": "part two of twin", "from": twin}]}})
+    a, b, c, d = (f"req:{top + k}" for k in range(1, 5))  # the new ids, in call order
+    want = [f'+ {a} {key2} "part one of four" open from req:4', f'+ {b} {key2} "part two of four" open from req:4',
+            f'+ {c} {key2} "part one of twin" open from {twin}', f'+ {d} {key2} "part two of twin" open from {twin}',
+            f"x req:4 split into {a},{b}", f"x {twin} split into {c},{d}", f"open requests: {n_open + 2} (docs_state.py show --filter request)"]
+    check("split: a `+` line per part with `from`, an `x` line per source (two sources in one call), open count +2", p.returncode == 0 and all(line in p.stdout.splitlines() for line in want), p.stdout + p.stderr)
+    splits = [{k: v for k, v in r.items() if k != "ts"} for r in rows() if r.get("t") == "close" and isinstance(r.get("into"), list)]
+    check("split: one close row per source, `into` = its parts; each part's `req` row names its source", splits == [
+        {"t": "close", "node": "req:4", "into": [a, b], "reason": f"split into {a},{b}", "session": "a1b2c3d4"},
+        {"t": "close", "node": twin, "into": [c, d], "reason": f"split into {c},{d}", "session": "a1b2c3d4"}]
+          and [r.get("from") for r in rows() if r.get("t") == "req" and r.get("from")] == ["req:4", "req:4", twin, twin], str(splits))
+    nodes = {n["id"]: n for n in json.loads(tool("docs_graph.py", "json", cwd=root).stdout)["nodes"]}
+    check("split: source closed_by split with `into` = the parts; each part open, its parent edge to the source, and it took the source's messages",
+          nodes["req:4"]["state"] == "closed" and nodes["req:4"]["closed_by"] == "split" and nodes["req:4"]["into"] == [a, b]
+          and nodes[a]["state"] == "open" and nodes[b]["state"] == "open" and key in nodes[a]["msgs"] and key2 in nodes[a]["msgs"]
+          and {"from": a, "to": "req:4", "type": "parent", "source": "split"} in json.loads(tool("docs_graph.py", "json", cwd=root).stdout)["edges"], str(nodes.get("req:4")))
+    around4 = tool("docs_graph.py", "around", "req:4", cwd=root).stdout.splitlines()
+    around_a = tool("docs_graph.py", "around", a, cwd=root).stdout.splitlines()
+    check("split: around prints the split on the source and `up` the source on a part", f"split into {a},{b}" in around4 and "up req:4" in around_a, str(around4) + str(around_a))
+
+    p = rec({"msgs": {"a1b2c3d4.00000033": [{"ref": "req:6"}]}})  # a question about a closed request: links the key, decides nothing, reopens nothing
+    check("question: `ref` without record links the key only; the closed request stays closed", p.returncode == 0 and p.stdout.splitlines()[0] == "+ a1b2c3d4.00000033 -> req:6"
+          and json.loads(tool("docs_graph.py", "json", cwd=root).stdout)["nodes"] and next(n for n in json.loads(tool("docs_graph.py", "json", cwd=root).stdout)["nodes"] if n["id"] == "req:6")["state"] == "closed", p.stdout + p.stderr)
+
 
 def docs_request_policy_leg(tmp: Path) -> None:
     """Bare request mentions stay references, record citations close, request decisions leave their parent open, and done closes need evidence."""
@@ -2695,7 +2754,7 @@ def requests_as_items(root: Path, P: str, N: str, rec, rows, snapshot, py, commi
           p.returncode == 0 and [(r["t"], r.get("reqs")) for r in rows()[n:]] == [("msg", ["req:2", "req:5", dup])]
           and all(closed[k][0] == "closed" and got[k] == closed[k] for k in ("req:2", "req:5", dup)), p.stdout + p.stderr + str(got))
     for name, item, want in (("unknown", {"ref": "req:99"}, "no such request"),
-                             ("`also` an unrecorded key", {"ref": "req:4", "also": ["a1b2c3d4.000000ff"]}, "`also`"), ("ref with text", {"ref": "req:4", "text": "x"}, "keys from ref")):
+                             ("`also` an unrecorded key", {"ref": "req:4", "also": ["a1b2c3d4.000000ff"]}, "`also`"), ("ref and from", {"ref": "req:4", "from": "req:4", "text": "x"}, "in one item")):
         before = snapshot()
         p = rec({"msgs": {"a1b2c3d4.00000063": [{"text": "valid part"}, item]}})
         check(f"refused link: {name} -> exit 2, nothing written", p.returncode == 2 and want in p.stderr and snapshot() == before, f"rc={p.returncode} {p.stderr}")
