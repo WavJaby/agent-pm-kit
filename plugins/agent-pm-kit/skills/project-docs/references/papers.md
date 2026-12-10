@@ -1,6 +1,8 @@
 # Papers: an abstract is a search result, never evidence
 
-The rule is in SKILL.md. Three steps, in order:
+A keyword, author or metadata search returns titles and abstracts only -- nothing from that result may be used for a judgment, a design decision, a measurement comparison, a protocol choice or a citation until the full text has been fetched and read.
+
+Three steps, in order:
 
 1. **Download the source** into `docs/.agent/papers/<paper>/`. **LaTeX first** -- arXiv `/e-print` -- and PDF only when no source is published: PDF extraction silently merges columns and drops subscripts, which is how a tolerance or an exponent gets quoted wrong.
 2. **Read it in a subagent**: hand it the exact question and let it search the downloaded text. The paper stays out of the main context; the answer comes back as a quote with its location.
