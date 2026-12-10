@@ -29,7 +29,7 @@ const GUIDANCE =
   "PM: project state (open items, manager requests, running workers, merges owed, worktrees) is derived from docs/.agent by `docs_state.py show` and from the session by `context_usage.py --state`, and re-injected after this compaction by the SessionStart hook; no file carries it. " +
   "The summary carries the current conversation thread only (what the Manager asked last, in their words; what is half-done in this turn). Do not copy worker lists, land queues, quota or disk state into it.";
 const REASON_TEXT_CHARS = 80; // enough to recognise the message in the block reason, not to restate it
-const REC_SHAPE = '{"msgs": {"<key>": null | [{"text"?: "<request>", "ref"?: "req:<n>", "from"?: "req:<k>", "at"?: "<section>", "record"?: "<decision>", "also"?: ["<key>"]}]}, "fold"?: {"req:<k>": "req:<m>"}}';
+const REC_SHAPE = '{"msgs": {"<key>": null | [{"text"?: "<request>", "ref"?: "req:<n>", "from"?: "req:<k>", "at"?: "<section>", "record"?: "<decision>", "new"?: "<why>", "also"?: ["<key>"]}]}, "fold"?: {"req:<k>": "req:<m>"}}';
 
 /** {rows, since} of the project at cwd when its state marker exists and its ledger holds an `optin` row, else null: `since` = the opt-in instant (`optInAt`), the first message the gate checks. No row (a pre-0.1.22 project): nothing is gated until migration 0.1.22_optin_row writes it. */
 export function adoption(cwd) {
@@ -64,7 +64,7 @@ function firstBlocks(missing) {
 /** The Stop block reason: the missing keys with the start of each message, and the `rec` input shape. */
 export function blockReason(missing) {
   const list = missing.map((m) => `${m.key} ${JSON.stringify(m.text.replace(/\s+/g, " ").slice(0, REASON_TEXT_CHARS))}`).join("; ");
-  return `unrecorded manager messages: ${list}. Record them now with one docs_state.py rec call (stdin JSON; null = opens and decides nothing, a pure question answered this turn too; approve or pick, option answers too = ref + record; item = text (new ask, one request per ask finishable and checkable alone) | ref (existing: + text = reword, alone = question or repeat, opens nothing) | from (split part, two or more per request); at only with record; fold = duplicate; also = earlier keys of the same request): ${REC_SHAPE}`;
+  return `unrecorded manager messages: ${list}. Record them now with one docs_state.py rec call (stdin JSON; null = opens and decides nothing, a pure question answered this turn too; approve or pick, option answers too = ref + record; item = text (new ask, one request per ask; refused near an earlier request or with record, unless new = why) | ref (existing: + text = reword, alone = question or repeat, opens nothing) | from (split part, two or more per request); at only with record; fold = duplicate; also = earlier keys of the same request): ${REC_SHAPE}`;
 }
 
 // Stop gate, T3 PM session (context_usage.t3_thread): at the land or stop band with no /compact queued since the last compaction, block once per band per compaction with that band's exact-call text. The band is the one pace.mjs stored (context_usage's own text; no python here).

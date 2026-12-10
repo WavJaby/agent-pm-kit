@@ -29,7 +29,7 @@ rec: ONE call per turn, before the reply text, JSON on stdin, every key optional
    "commits": {"<doc>#<section id>" | "req:<n>": "<sha or unique prefix>"},
    "close":   {"<dispatch id or unique suffix>" | "<doc>#<section id>" | "req:<n>": "<reason or outcome, one line>"},
    "resolve": {"<dispatch id or unique suffix>": "<reason, one line>"}}
-  <item> = {"text": "<request, one line>", "at"?: "<section>", "record"?: "<decision line>", "also": ["<key>"]}   a new request: one `req` row (id = max in the ledger + 1); it stays open
+  <item> = {"text": "<request, one line>", "at"?: "<section>", "record"?: "<decision line>", "new"?: "<why no listed request covers it>", "also": ["<key>"]}   a new request: one `req` row (id = max in the ledger + 1); it stays open. Refused (exit 2, nothing written) when it has `record` or scores >= SIMILAR_REFUSE against an earlier request (closed ones too), unless `new` is given; the refusal names that request
          | {"ref": "req:<n>", "text"?: "<new wording>", "at"?: "<section>", "record"?: "<decision line>", "also": ["<key>"]}   an existing request: no new request; `text` rewords it (a later `req` row, last text wins); `record` decides it
          | {"text": "<part, one line>", "from": "req:<k>", "at"?, "record"?, "also"?}   a split part: a new request taking k's messages; k closes with `into` = its parts (at least two per k per call); refused unless k is open and this call does not also close, fold or reword k
          A `ref` item without `record` is a question about the request: it links the key and decides nothing (a question about no request: `null`).
@@ -55,7 +55,7 @@ rec: ONE call per turn, before the reply text, JSON on stdin, every key optional
     Clears nothing else: a `commit` row clears a missing commit as before; open routing attempts and unrecorded manager messages are never cleared by a resolve. Resolving an already resolved dispatch writes nothing.
 All input is validated first: any error -> exit 2, nothing written. Then, under the lock file docs/.agent/.ledger.lock (_project.ledger_lock): ids are allocated, all ledger rows
 are appended in one write, then each changed doc is replaced via temp file + os.replace. Ledger first on purpose: a crash in between leaves an open request, never a citation of an unknown id.
-Output, one line per change: `+ req:<n> <key> "<text>" open @<at> [from req:<k>]`, `~ req:<n> text: "<old>" -> "<new>"` (a reword), `x req:<k> split into req:<a>,req:<b>`, `+ req:<m> decided: <record>` (a `record`, on the request it names), `+ <key> -> req:<n>[,...]` (linked by `ref` / `also`; `=` = was already), `= <key> null`, `~ <node> state: <old> -> <new>`, `- <node> state: <old>`, `= <node> state: <value>`,
+Output, one line per change: `+ req:<n> <key> "<text>" open @<at> [from req:<k>]`, `? req:<n> near req:<c> <score|doc|recent> <open|closed> "<text>"` (up to SHOW_MAX per new request, best first; not on a split part or a `ref`), `~ req:<n> text: "<old>" -> "<new>"` (a reword), `x req:<k> split into req:<a>,req:<b>`, `+ req:<m> decided: <record>` (a `record`, on the request it names), `+ <key> -> req:<n>[,...]` (linked by `ref` / `also`; `=` = was already), `= <key> null`, `~ <node> state: <old> -> <new>`, `- <node> state: <old>`, `= <node> state: <value>`,
 `+ <node> away <date> <text>`, `- <node> away: <n> cleared`, `> <node> <sha7> landed | review <branches> | gone`, `x <dispatch id> | req:<n> closed: <reason> | req:<k> folded into req:<m>`, `x <task> routing closed: done <candidate>` and `! <task> routing: ...` (a landed commit's implementer attempts), `+ <dispatch id> resolved: <reason>` (`= <dispatch id> resolved`: already),
 then `open requests: N` and a `!` line per anomaly of the touched nodes. All writes are ledger rows except the decision line `record` appends to a section.
 Every successful rec also finishes an incremental migration: `migration: incremental` with no legacy doc left and no module open (drain next none) -> the line is removed from docs/.agent/.project-docs (the rest byte for byte)
@@ -114,10 +114,14 @@ import _transcripts
 from _transcripts import ROUTE_SCRIPTS
 
 INPUT_KEYS = ("msgs", "state", "away", "commits", "close", "resolve", "fold")
-REQUEST_KEYS = ("text", "at", "record")  # a new request; `also` goes on it and on a `ref` item alike
+REQUEST_KEYS = ("text", "at", "record", "new")  # a new request; `also` goes on it and on a `ref` item alike; `new` = why no earlier request covers it (`_near`)
 SPLIT_KEYS = ("text", "from", "at", "record")  # a part of the open request `from`: a new request that inherits its messages
 REF_KEYS = ("ref", "text", "at", "record")  # an existing request: `text` rewords it, `record` decides it, `at` puts the decision in a section
-SIMILAR_SHOW = 0.30  # lexical floor for listing a duplicate candidate (req303 plan S3, measured on the 2026-12-10 ledger); shown to the PM, never refused
+SIMILAR_SHOW = 0.30  # lexical floor for listing a candidate: a shared-word pair this strong is worth the PM's look; measured on the 2026-12-10 ledger
+SIMILAR_REFUSE = 0.35  # a new request scoring this against an earlier one is refused unless `new`: 2 of 114 plain requests reached it on the 2026-12-10 ledger, both duplicates; re-measure after a month of rows
+RECENT_K = 5  # recency candidates: the last 5 requests this session's rows touched; on the 2026-12-10 ledger they held the parent of 37 of 49 decision rows (a mean of 5 per request)
+SHOW_MAX = 3  # `?` lines per new request, best first
+NEAR_SHORT = 60  # a candidate's text in a `?` line or a refusal, clipped here
 STOPWORDS = frozenset("a an and are as at be by for from has have in is it of on or that the this to was were with".split())
 LATIN_TOKEN = re.compile(r"[a-z0-9_.\-/]+")
 CJK_RUN = re.compile(r"[㐀-鿿]+")
@@ -132,24 +136,67 @@ def _tokens(text: str) -> list[str]:
     return out
 
 
-def lexical_pairs(texts: dict[str, str], floor: float = SIMILAR_SHOW) -> list[tuple[str, str, float]]:
-    """(a, b, cosine) for each pair of request texts scoring >= floor: tf-idf over all of `texts` (the ledger's request texts), L2-normalised."""
-    counts = {k: Counter(_tokens(t)) for k, t in texts.items()}
-    df = Counter(tok for c in counts.values() for tok in c)
+def lexical_scores(texts: dict[str, str], probe: str) -> dict[str, float]:
+    """Cosine of `probe` to each text (key -> score): tf-idf with idf over `texts` (the ledger's request texts), L2-normalised. The one lexical scorer (`_near`)."""
+    df = Counter(tok for t in texts.values() for tok in set(_tokens(t)))
     n = len(texts)
-    vecs: dict[str, dict[str, float]] = {}
-    for k, c in counts.items():
-        w = {t: (1 + math.log(tf)) * math.log((n + 1) / (df[t] + 1)) for t, tf in c.items()}
+
+    def vec(text: str) -> dict[str, float]:
+        w = {t: (1 + math.log(tf)) * math.log((n + 1) / (df[t] + 1)) for t, tf in Counter(_tokens(text)).items()}
         norm = math.sqrt(sum(v * v for v in w.values()))
-        vecs[k] = {t: v / norm for t, v in w.items()} if norm else {}
-    keys = sorted(vecs)
-    out = []
-    for i, a in enumerate(keys):
-        for b in keys[i + 1:]:
-            score = sum(v * vecs[b].get(t, 0.0) for t, v in vecs[a].items())
-            if score >= floor:
-                out.append((a, b, round(score, 2)))
+        return {t: v / norm for t, v in w.items()} if norm else {}
+
+    p = vec(probe)
+    out: dict[str, float] = {}
+    for k, t in texts.items():
+        q = vec(t)
+        out[k] = sum(v * q.get(tok, 0.0) for tok, v in p.items())
     return out
+
+
+def _recent(rows: list[dict], session: str | None) -> list[str]:
+    """The last RECENT_K distinct requests this session's rows touched (req ids in id, node, reqs, nodes, into, records), newest first."""
+    out: list[str] = []
+    if session is None:
+        return out
+    for r in reversed(rows):
+        if r.get("session") != session:
+            continue
+        blob = json.dumps({k: r.get(k) for k in ("id", "node", "reqs", "nodes", "into", "records")}, ensure_ascii=False)
+        out += [m.group(0) for m in REQ_ID.finditer(blob) if m.group(0) not in out]
+        if len(out) >= RECENT_K:
+            break
+    return out[:RECENT_K]
+
+
+def _near(text: str, node: str | None, g: Graph, rows: list[dict], session: str | None) -> dict:
+    """Earlier requests near a new request `text` (its section `node`, or None) -> {"cands": [{id, kind, score, state, text}], at most SHOW_MAX, best first; "top": the best lexical one at >= SIMILAR_SHOW or None}.
+    Folded requests are skipped, closed ones compared with their state. Kinds: lexical (>= SIMILAR_SHOW, top 3), doc (the requests `node`'s doc holds or cites, newest 3), recent (`_recent`)."""
+    reqs = {rid: n for rid, n in g.nodes.items() if n.get("type") == "request" and n.get("closed_by") != "fold"}
+    scores = lexical_scores({rid: n.get("text") or "" for rid, n in reqs.items()}, text)
+    doc = g.nodes.get(node, {}).get("doc") if node else None
+    cited = {e["to"] for e in g.edges if e["type"] == "cites" and e["from"] == doc} if doc else set()
+    in_doc = [rid for rid, n in reqs.items() if doc and (rid in cited or g.nodes.get(n.get("at") or "", {}).get("doc") == doc)]
+    lexical = sorted((rid for rid in scores if rid in reqs and scores[rid] >= SIMILAR_SHOW), key=lambda rid: -scores[rid])
+    order = [(rid, "lexical") for rid in lexical[:3]] + [(rid, "doc") for rid in in_doc[::-1][:3]] + [(rid, "recent") for rid in _recent(rows, session)]
+    cands, seen = [], set()
+    for rid, kind in order:
+        if rid not in seen:
+            seen.add(rid)
+            cands.append({"id": rid, "kind": kind, "score": scores.get(rid, 0.0), "state": reqs[rid]["state"], "text": reqs[rid].get("text") or ""})
+    top = next((c for c in cands if c["kind"] == "lexical"), None)
+    return {"cands": cands[:SHOW_MAX], "top": top}
+
+
+def _refusal(where: str, text: str, near: dict, decision: bool) -> str:
+    """The refusal line of a new request: the request it is near, its score, the two ways on (`ref` to that request, or `new` with a reason)."""
+    top = near["top"]
+    named = f'near {top["id"]} ({top["state"]}, lexical {top["score"]:.2f}) {json.dumps(_clip(top["text"], NEAR_SHORT), ensure_ascii=False)}' if top else "(no earlier request is near)"
+    why = "`record` makes it a decision" if decision else f'"{_clip(text, NEAR_SHORT)}" scores >= {SIMILAR_REFUSE}'
+    ref = f'{{"ref": "{top["id"]}"}} if that request is the one (with `record`: its decision)' if top else '{"ref": "req:<n>"} for the request it decides'
+    return f'{where}: {why}, {named}: {ref}, or "new": "<why no request covers it>" on the item'
+
+
 SHA = re.compile(r"[0-9a-fA-F]{4,40}")
 
 
@@ -310,7 +357,7 @@ def _manager_messages(keys: list[str], since: str | None) -> dict[str, list[dict
 
 
 def _validate(payload: object, g: Graph, code: Path, rows: list[dict]) -> dict:
-    """Input -> plan {msgs: {key: None | [{ref, text, from, at, record, also}]} (text None for a ref item without a reword, from None unless a split part), state: {node: value | None}, away: {node: text | None}, commits: {node: full sha}, close: {dispatch id: reason}, resolve: {dispatch id: reason}, requests: {req id: outcome}, fold: {req id: req id}}, nodes canonical;
+    """Input -> plan {msgs: {key: None | [{ref, text, from, at, record, also, new, near}]} (text None for a ref item without a reword, from None unless a split part; near = `_near` candidates of a new request),state: {node: value | None}, away: {node: text | None}, commits: {node: full sha}, close: {dispatch id: reason}, resolve: {dispatch id: reason}, requests: {req id: outcome}, fold: {req id: req id}}, nodes canonical;
     every problem listed, then RecError. `rows` = the ledger: `close` keys resolve against its running dispatches, `resolve` keys against all its dispatch rows (both accept a unique suffix of the id), `also` keys against its `msg` rows."""
     errors: list[str] = []
     if not isinstance(payload, dict) or not set(payload) <= set(INPUT_KEYS):
@@ -331,6 +378,7 @@ def _validate(payload: object, g: Graph, code: Path, rows: list[dict]) -> dict:
             hits = manager_messages.get(key, [])
             if len(hits) != 1 or (cutoff and (not isinstance(hits[0].get("ts"), str) or hits[0]["ts"] < cutoff)):
                 errors.append(f"msgs {key}: no unique manager message at or after opt-in in the local transcript")
+    session = own_session()  # recency candidates (`_recent`)
     for key, reqs in payload.get("msgs", {}).items():
         if not MSG_KEY.fullmatch(key):
             errors.append(f"msgs {key!r}: key must be <session id first 8>.<message id first 8 hex>")
@@ -378,6 +426,8 @@ def _validate(payload: object, g: Graph, code: Path, rows: list[dict]) -> dict:
             record, at = req.get("record"), req.get("at")
             if record is not None and (not isinstance(record, str) or not record.strip() or "\n" in record):
                 errors.append(f"{where}: `record` must be one non-empty line")
+            if req.get("new") is not None and (not isinstance(req["new"], str) or not req["new"].strip() or "\n" in req["new"]):
+                errors.append(f"{where}: `new` must be one non-empty line: why no listed request covers it")
             if at is not None and record is None:
                 errors.append(f"{where}: `at` without `record`: add `record` (the decision line) or drop `at` (an open request)")
             node = None
@@ -391,7 +441,14 @@ def _validate(payload: object, g: Graph, code: Path, rows: list[dict]) -> dict:
                     errors.append(f"{where}: `at` {at!r} is not an id'd section")
                 elif is_archived(g.nodes[node].get("doc", node)):
                     errors.append(f"{where}: `at` {at!r} is in an archived doc")
-            planned.append({"ref": rid, "text": text, "from": src, "at": node, "record": record, "also": also})
+            near = None
+            if "ref" not in req and "from" not in req and isinstance(text, str) and text.strip() and "\n" not in text:  # a new request: compared with the earlier ones
+                near = _near(text.strip(), node, g, rows, session)
+                lexical = bool(near["top"] and near["top"]["score"] >= SIMILAR_REFUSE)
+                if req.get("new") is None and (record is not None or lexical):
+                    errors.append(_refusal(where, text, near, decision=not lexical))
+            planned.append({"ref": rid, "text": text, "from": src, "at": node, "record": record, "also": also, "new": req.get("new"),
+                            "near": near["cands"] if near else []})
         plan["msgs"][key] = planned
 
     for node_in, value in payload.get("state", {}).items():
@@ -583,12 +640,16 @@ def record(payload: object, now: datetime | None = None) -> list[str]:
                     next_id += 1
                     created.add((key, rid))
                     new_rows.append({"t": "req", "id": rid, "ts": ts, "session": own or key.partition(".")[0], "msg": key, "text": req["text"],
-                                     **({"at": req["at"]} if req["at"] is not None else {}), **({"from": req["from"]} if req["from"] else {})})
+                                     **({"at": req["at"]} if req["at"] is not None else {}), **({"from": req["from"]} if req["from"] else {}),
+                                     **({"new": req["new"]} if req["new"] is not None else {})})
                     if req["from"]:
                         parts.setdefault(req["from"], []).append(rid)
                     where = short(g, req["at"]) if req["at"] else None
                     tail = [f"@{where}" if where else "", f"from {req['from']}" if req["from"] else ""]
                     out.append(f"+ {rid} {key} {json.dumps(req['text'], ensure_ascii=False)} " + " ".join(x for x in ["open", *tail] if x))
+                    for c in req["near"]:
+                        label = f"{c['score']:.2f}" if c["kind"] == "lexical" else c["kind"]
+                        out.append(f"? {rid} near {c['id']} {label} {c['state']} {json.dumps(_clip(c['text'], NEAR_SHORT), ensure_ascii=False)}")
                     touched.append(rid)
                 if req["record"] is None:
                     continue
@@ -823,9 +884,9 @@ SECTION_GROUPS = ("held", "ask", "manager")  # State keywords that list their se
 QUEUED = "queued"  # the `next` keyword: a queued report is listed in `next` only -- under the report cap, queued reports older than the 5 newest were listed nowhere
 
 
-def _clip(text: object) -> str:
+def _clip(text: object, n: int = TEXT_MAX) -> str:
     s = " ".join(str(text).split())
-    return s if len(s) <= TEXT_MAX else s[: TEXT_MAX - 3] + "..."
+    return s if len(s) <= n else s[: n - 3] + "..."
 
 
 def _live(g: Graph, doc: str) -> bool:

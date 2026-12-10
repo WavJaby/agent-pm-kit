@@ -2406,7 +2406,7 @@ def docs_request_leg(tmp: Path) -> None:
     p = rec({"state": {f"{P}#S2": "queued", f"{P}#S3": "queued"}})
     check("rec state alone: one `state` row per item, no doc written", p.returncode == 0 and p.stdout.splitlines()[:2] == [
         f"~ {P}#S2 state: (none) -> queued", f"~ {P}#S3 state: (none) -> queued"] and "State" not in plan.read_text(encoding="utf-8"), p.stdout + p.stderr)
-    p = rec({"msgs": {"a1b2c3d4.00000007": [{"text": "keep manual compaction", "at": f"{P}#D6", "record": "O3: manual compaction stays; no Now write first"},
+    p = rec({"msgs": {"a1b2c3d4.00000007": [{"text": "keep manual compaction", "at": f"{P}#D6", "record": "O3: manual compaction stays; no Now write first", "new": "first request on that decision"},
                                       {"text": "probe the Stop payload"}],
                       "a1b2c3d4.00000008": None},
              "state": {f"{P}#S1": "ask which option?", f"{P}#S2": "held P0", f"{P}#S3": None},
@@ -2424,7 +2424,7 @@ def docs_request_leg(tmp: Path) -> None:
     got = rows()
     check("rec: ledger rows (ts dropped; sha prefix stored full)", all(re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z", r.pop("ts")) for r in got) and got == [
         {"t": "state", "node": f"{N}#S2", "value": "queued", "session": None}, {"t": "state", "node": f"{N}#S3", "value": "queued", "session": None},
-        {"t": "req", "id": "req:1", "session": "a1b2c3d4", "msg": "a1b2c3d4.00000007", "text": "keep manual compaction", "at": f"{N}#D6"},
+        {"t": "req", "id": "req:1", "session": "a1b2c3d4", "msg": "a1b2c3d4.00000007", "text": "keep manual compaction", "at": f"{N}#D6", "new": "first request on that decision"},
         {"t": "req", "id": "req:2", "session": "a1b2c3d4", "msg": "a1b2c3d4.00000007", "text": "probe the Stop payload"},
         {"t": "msg", "key": "a1b2c3d4.00000007", "session": "a1b2c3d4", "reqs": ["req:1", "req:2"]},  # no words in the ledger
         {"t": "msg", "key": "a1b2c3d4.00000008", "session": "a1b2c3d4", "reqs": None},
@@ -2651,6 +2651,73 @@ def docs_request_policy_leg(tmp: Path) -> None:
     plan.write_text(plan.read_text(encoding="utf-8").replace("Manual record (req:2).", "Manual record (req:2). Reference req:3."), encoding="utf-8")
     p = rec({"close": {"req:3": "done"}})
     check("parent req:3 stays open until its own work is closed", p.returncode == 0 and "x req:3 closed" in p.stdout and "request req:3 open" not in requests(), p.stdout + p.stderr)
+
+
+def docs_similar_leg(tmp: Path) -> None:
+    """Similar requests before a new one (req303 S8 item 3): tokenizer, refusal naming the near request (English; CJK + English), `new` stored, a decision refused, closed requests compared, refs and split parts not compared, recency-only listing."""
+    print("\nsimilar requests: tokenizer, refusal, new, closed, ref and split parts")
+    root = tmp / "similar-proj"
+    new_project(root)
+    private = root / "docs" / PRIVATE
+    plan = private / "plan" / "p.md"
+    plan.parent.mkdir(parents=True, exist_ok=True)
+    plan.write_text("---\nkind: plan\nstatus: live\n---\n# P\n\n## S1 Main\nBody\n", encoding="utf-8")
+    (private / ".project-docs").write_text("", encoding="utf-8")
+    ledger = private / ".ledger.jsonl"
+    ledger.write_text(json.dumps({"t": "optin", "ts": "2026-12-01T00:00:00.000Z", "session": None}) + "\n", encoding="utf-8")
+    session = "simtest0-session"  # recency candidates read this session's rows; the key prefix matches it, so the seeded transcript is its own
+    env = {**os.environ, SESSION_ENV: session}
+    cjk = "\u8d26\u672c\u8bf7\u6c42\u8bf4\u660e\u6587\u6863"  # 账本请求说明文档 (the ledger request note doc)
+
+    def rec(payload: object) -> subprocess.CompletedProcess:
+        return bounded(["uv", "run", str(TOOLS / "docs_state.py"), "rec"], root, json.dumps(payload), env=env)
+
+    def rows() -> list[dict]:
+        return [json.loads(ln) for ln in ledger.read_text(encoding="utf-8").splitlines()]
+
+    def reqs() -> list[dict]:
+        return [r for r in rows() if r.get("t") == "req"]
+
+    # five open requests with distinct words: shared words get idf above zero
+    for i, text in enumerate(["fix the parser follow-ups in the ledger", cjk, "release the plugin to the marketplace", "ledger request dedupe for the reviewer", "rotate the signing key next week"], 1):
+        p = rec({"msgs": {f"simtest0.0000000{i}": [{"text": text}]}})
+        check(f"base request {i} recorded as req:{i}", p.returncode == 0 and f"+ req:{i} " in p.stdout, p.stdout + p.stderr)
+
+    code = ("import sys; sys.path.insert(0, " + repr(str(TOOLS)) + ")\n"
+            "import docs_state as ds, json\n"
+            "print(json.dumps([ds._tokens('the parser follow-ups for the ledger, 2026.12 x'), ds._tokens('\\u8d26\\u672c\\u8bf7\\u6c42'), ds._tokens('\\u8d26')]))\n")
+    p = bounded([sys.executable, "-c", code], root)
+    want = [["parser", "follow", "ledger", "2026.1"], ["\u8d26\u672c", "\u672c\u8bf7", "\u8bf7\u6c42"], ["\u8d26"]]  # stopwords and tokens under 3 chars dropped; CJK bigrams; a single char as itself
+    check("tokenizer: Latin stem and filter, CJK bigrams, single CJK char", p.returncode == 0 and json.loads(p.stdout) == want, p.stdout + p.stderr)
+
+    before = ledger.read_bytes()
+    p = rec({"msgs": {"simtest0.00000011": [{"text": "parser follow-ups in the ledger for the reviewer"}]}})
+    check("English near-duplicate refused, naming req:1 with its score and both ways on; nothing written",
+          p.returncode == 2 and "near req:1 (open, lexical " in p.stderr and '"ref"' in p.stderr and '"new"' in p.stderr and ledger.read_bytes() == before, p.stderr)
+    p = rec({"msgs": {"simtest0.00000012": [{"text": "\u8d26\u672c\u8bf7\u6c42 \u8bf4\u660e the ledger"}]}})  # 账本请求 说明 the ledger: CJK bigrams + one English word
+    check("CJK + English near-duplicate refused, naming req:2", p.returncode == 2 and "near req:2 (open, lexical " in p.stderr and ledger.read_bytes() == before, p.stderr)
+    p = rec({"msgs": {"simtest0.00000013": [{"text": "accept option B", "record": "B: smaller ledger"}]}})
+    check("a new request with a record is a decision: refused without `new`, nothing written", p.returncode == 2 and "makes it a decision" in p.stderr and ledger.read_bytes() == before, p.stderr)
+
+    p = rec({"msgs": {"simtest0.00000014": [{"text": "parser follow-ups in the ledger for the reviewer", "new": "the reviewer's own copy, a separate need"}]}})
+    last = reqs()[-1]
+    check("`new` accepts the near request: the reason is on its row, the candidates print (req:1 first, best score)",
+          p.returncode == 0 and last["id"] == "req:6" and last.get("new") == "the reviewer's own copy, a separate need" and "? req:6 near req:1 0." in p.stdout and "? req:6 near req:4 0." in p.stdout, p.stdout + p.stderr)
+
+    p = rec({"close": {"req:1": "dropped"}})
+    check("req:1 closed for the closed-request check", p.returncode == 0, p.stdout + p.stderr)
+    before = ledger.read_bytes()
+    p = rec({"msgs": {"simtest0.00000015": [{"text": "fix the parser follow-ups in the ledger"}]}})
+    check("a closed request is compared too: identical text refused, req:1 named as closed", p.returncode == 2 and "near req:1 (closed, lexical " in p.stderr and ledger.read_bytes() == before, p.stderr)
+
+    p = rec({"msgs": {"simtest0.00000016": [{"text": "vacation photos of the garden"}]}})
+    qs = [ln for ln in p.stdout.splitlines() if ln.startswith("? ")]
+    check("an unrelated request is accepted; its `?` lines are recency candidates only", p.returncode == 0 and qs and all(" recent " in ln for ln in qs), p.stdout + p.stderr)
+    p = rec({"msgs": {"simtest0.00000017": [{"ref": "req:2"}]}})
+    check("a ref item is not compared: a question about req:2 is accepted", p.returncode == 0, p.stdout + p.stderr)
+    p = rec({"msgs": {"simtest0.00000018": [{"text": "fix the parser follow-ups in the ledger", "from": "req:5"}, {"text": "fix the parser follow-ups in the ledger", "from": "req:5"}]}})
+    check("split parts are not compared: two parts identical to the closed req:1 are accepted, with no `?` line",
+          p.returncode == 0 and "x req:5 split into" in p.stdout and not any(ln.startswith("? ") for ln in p.stdout.splitlines()), p.stdout + p.stderr)
 
 
 def requests_as_items(root: Path, P: str, N: str, rec, rows, snapshot, py, commit) -> None:
@@ -4403,7 +4470,7 @@ def js_leg(tmp: Path) -> None:
 
 
 LEGS = ("time_bounds", "code_root","plain_worktree", "worktree_gate", "grammar", "index_rename", "same_stem", "c", "js", "citation_keys", "note_store", "docs_move", "docs_archive", "docs_drift_external", "docs_index_code_root", "docs_drift_links", "docs_drift_archive", "docs_layout",
-        "migration_tools", "req_citation_migration", "docs_drift_orphan", "docs_landed", "migration_fixes", "docs_links", "docs_graph", "docs_candidates", "docs_state", "git_state", "docs_request", "seat", "docs_message_gate", "docs_around_words", "docs_request_policy",
+        "migration_tools", "req_citation_migration", "docs_drift_orphan", "docs_landed", "migration_fixes", "docs_links", "docs_graph", "docs_candidates", "docs_state", "git_state", "docs_request", "seat", "docs_message_gate", "docs_around_words", "docs_request_policy", "docs_similar",
         "docs_show", "derived_landing", "docs_drift_leak", "docs_drift_index_unknown", "repo_root", "shared_corpus", "docs_readme", "docs_data", "generated_stale",
         "incremental_migration", "legacy_marker", "drain", "module_mirror", "symbol_intake", "routing_audit", "routing_landing", "docs_resolve", "own_docs", "migration", "ignore", "init", "coprocess", "around_spawns", "change_times")
 # Legs build their own `tmp / <name>` dirs and need nothing from the main project (`root`): each runs as a `--leg <name>` child beside the main sequence.
