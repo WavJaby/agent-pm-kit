@@ -81,7 +81,7 @@ show [--filter GROUP]... [--plan DOC] [--max-chars N] [--json] [--clean [--messa
   Caps (the plan, Q2): anomaly, running, review, request, held, ask, manager, away uncapped (each line is an action owed); next 3 per plan and 8 in all; report 5 newest; git 8. A capped group ends in
   `(+N: docs_state.py show --filter <group>)`. `--filter` shows only the named groups, uncapped. `--max-chars` (default 6000; 0 = none) drops lines from the tail, last group first, into the same `(+N: ...)` lines.
   `--plan DOC`: only the items of that doc (no git / report group). `--json`: {groups: {group: [line]}, hidden: {group: N}, git_runner: "wsl:<distro>" | "host"}.
-  `--clean [--session ID]`: prints `clean` and exits 0, or the reasons and exits 1: a merge / rebase / cherry-pick in progress in the code root (always); with `--session` (the calling PM's session id, named in the SessionStart injection), that session's own open routing attempts whose worker has ended (route log dispatch rows with `session` = ID, and a ledger `report` row for the same id, any status; a running worker does not block) and its implementer hand-backs with no commit row (ledger dispatch rows with `session` = ID; a hand-back with a `resolve` row is skipped); a manager message with no ledger `msg` row (with `--messages`). Other sessions' and session-less rows never block; older anomalies stay visible in plain `show` (`!` lines, the `routing` line).
+  `--clean [--session ID]`: prints `clean` and exits 0, or the reasons and exits 1: a merge / rebase / cherry-pick in progress in the code root (always); with `--session` (the calling PM's session id, named in the SessionStart injection), that session's own open routing attempts whose worker has ended (route log dispatch rows with `session` = ID, and a ledger `report` row for the same id, any status; a running worker does not block) and its implementer hand-backs with no commit row (ledger dispatch rows with `session` = ID; a hand-back with a `resolve` row is skipped) -- neither blocks while a later-started dispatch of the same task name is still running in this project (`running_dispatches`, e.g. a capped-worker continuation); a manager message with no ledger `msg` row (with `--messages`). Other sessions' and session-less rows never block; older anomalies stay visible in plain `show` (`!` lines, the `routing` line).
   The messages are classified by the Stop-hook's classifier (JS, the only one), so the caller passes their keys: `--messages $(node <plugin>/hooks/project-state.mjs pending <transcript.jsonl>)` prints the unrecorded ones (an empty list = checked, none missing);
   without `--messages` the message check is not made and without `--session` the routing and hand-back checks are not made; the output says so.
 
@@ -1205,34 +1205,43 @@ def show(g: Graph, gs: dict, rows: list[dict], filters: tuple[str, ...] = (), ma
 
 
 def clean_reasons(g: Graph, gs: dict, rows: list[dict], messages: list[str] | None, routing: list[dict] | None = None, session: str | None = None) -> list[str]:
-    """Why the project is not at a clean point (compaction precondition): unfinished git operation, unrecorded manager message, and with `session` (the calling PM's id) its own open route attempts whose worker has ended (dispatch id with a ledger report row, any status) and post-opt-in implementer hand-backs without a commit row that no `resolve` row clears. [] = clean.
+    """Why the project is not at a clean point (compaction precondition): unfinished git operation, unrecorded manager message, and with `session` (the calling PM's id) its own open route attempts whose worker has ended (dispatch id with a ledger report row, any status) and post-opt-in implementer hand-backs without a commit row that no `resolve` row clears, skipping either while a later-started dispatch of the same task name is still running (`running_dispatches`). [] = clean.
     session None: the two session checks are skipped; rows of other sessions and rows without a session never block."""
     reasons = []
     if gs["in_progress"]:
         reasons.append(f"git operation in progress in the code root: {', '.join(gs['in_progress'])}")
     if session is not None:
         running = running_dispatches(rows)  # no report row (any status): the worker still runs, its attempt does not block
-        ended = {r.get("id") for r in rows if r.get("t") == "dispatch" and r.get("id") is not None and r.get("id") not in running}
-        mine = [a for a in routing or [] if (d := a.get("dispatch") or {}).get("session") == session and d.get("id") in ended]
+        ended = {r.get("id"): r for r in rows if r.get("t") == "dispatch" and r.get("id") is not None and r.get("id") not in running}
+        latest_running: dict[str, float] = {}
+        for r in running.values():
+            task, started = r.get("task"), _epoch(r.get("ts"))
+            if isinstance(task, str) and task.strip() and started is not None and started > latest_running.get(task, float("-inf")):
+                latest_running[task] = started
+
+        def continued(task: object, started: float | None) -> bool:
+            return isinstance(task, str) and bool(task.strip()) and started is not None and latest_running.get(task, float("-inf")) > started
+
+        mine = [a for a in routing or [] if (d := a.get("dispatch") or {}).get("session") == session and (row := ended.get(d.get("id"))) is not None and not continued(a.get("task"), _epoch(row.get("ts")))]
         if mine:
             reasons.append(f"open routing attempts: {len(mine)} (route.py audit)")
-    committed = {lookup(g, node) or node for node in commit_pairs(rows)}
-    optin = _epoch(opted_in_at(rows))
-    reports = hand_backs(rows)
-    resolved = resolved_dispatches(rows)
-    for dispatch in rows:
-        if session is None or dispatch.get("session") != session or dispatch.get("t") != "dispatch" or dispatch.get("id") not in reports or (dispatch.get("role") or "implementer") != "implementer" or dispatch.get("id") in resolved:
-            continue
-        when = _epoch(dispatch.get("ts"))
-        if optin is None or when is None or when < optin:
-            continue
-        nodes = dispatch_nodes(dispatch)
-        if not nodes:
-            reasons.append(f"implementer hand-back {dispatch.get('id')} has no Nodes item or commit row")
-            continue
-        node = lookup(g, nodes[0]) or nodes[0]
-        if node not in committed:
-            reasons.append(f"implementer hand-back {dispatch.get('id')} has no commit row for {node}")
+        committed = {lookup(g, node) or node for node in commit_pairs(rows)}
+        optin = _epoch(opted_in_at(rows))
+        reports = hand_backs(rows)
+        resolved = resolved_dispatches(rows)
+        for dispatch in rows:
+            if dispatch.get("session") != session or dispatch.get("t") != "dispatch" or dispatch.get("id") not in reports or (dispatch.get("role") or "implementer") != "implementer" or dispatch.get("id") in resolved:
+                continue
+            when = _epoch(dispatch.get("ts"))
+            if optin is None or when is None or when < optin or continued(dispatch.get("task"), when):
+                continue
+            nodes = dispatch_nodes(dispatch)
+            if not nodes:
+                reasons.append(f"implementer hand-back {dispatch.get('id')} has no Nodes item or commit row")
+                continue
+            node = lookup(g, nodes[0]) or nodes[0]
+            if node not in committed:
+                reasons.append(f"implementer hand-back {dispatch.get('id')} has no commit row for {node}")
     recorded = {r.get("key") for r in rows if r.get("t") == "msg"}
     missing = [k for k in messages or [] if k not in recorded]
     if missing:
