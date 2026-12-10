@@ -170,7 +170,7 @@ class Cost(unittest.TestCase):
         table = {(r["model"], r["effort"]): r for r in self.block()[0]["table"]}
         self.assertEqual(table[("claude-opus-5-5", "max")]["cost_p50_usd"], OPUS_COST_MAX)
         self.assertEqual(table[("claude-fable-5-2", "max")]["cost_p50_usd"], FABLE_COST_MAX)
-        self.assertTrue(all(set(r) == set(bl.COST_ROW) for r in table.values()))  # no quota key: route_pick.cost_of converts
+        self.assertTrue(all(set(r) == set(bl.COST_ROW) for r in table.values()))  # no quota key: route_pick.build_table fuses and converts
         self.assertEqual(table[("claude-haiku-5-5", "low")]["cost_p50_usd"], 0.4)  # no Opus anchor needed: Low is priced too
 
     def test_bad_costs_skipped(self):

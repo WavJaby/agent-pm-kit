@@ -74,6 +74,9 @@ class Schema(unittest.TestCase):
         want = {"v": 1, "type": "pick", "t": 10.5, "kind": "bounded", "project": "C:/repo", "pick": selected, "P": 0.9, "room": 1.25}
         self.assertEqual(got, want)
         self.assertEqual(rl.check_row(got), want)
+        unknown = rl.pick_row(11, "bounded", "C:/repo", {**selected, "budget": "quota-unknown"}, 0.9, None)
+        self.assertEqual((unknown["pick"]["budget"], unknown["P"], unknown["room"]), ("quota-unknown", 0.9, None))
+        self.assertEqual(rl.check_row(unknown), unknown)
         none = rl.pick_row(11, "bounded", "C:/repo", None, None, None)
         self.assertEqual(none, {"v": 1, "type": "pick", "t": 11.0, "kind": "bounded", "project": "C:/repo", "pick": None, "P": None, "room": None})
 

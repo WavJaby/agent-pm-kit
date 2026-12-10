@@ -1,6 +1,6 @@
 ---
 name: delegation-orchestrator
-description: PM rules for dispatching workers. Load before the first Agent, delegate_task or Workflow call in a session, and before choosing a worker's model, effort, account or context cap, writing a brief, or merging a worker report. Holds the routing pick (route.py rank), account state and room (quota_status.py), one-item briefs, merge-then-dispatch, verify-before-relay, keep-alive wakes, context-budget bands and manager-away decision logging. Workers do not need it.
+description: PM rules for dispatching workers. Load before the first Agent, delegate_task or Workflow call in a session, and before choosing a worker's model, effort, account or context cap, writing a brief, or merging a worker report. Holds the routing pick and board (route.py), account state and room (quota_status.py), one-item briefs, merge-then-dispatch, verify-before-relay, keep-alive wakes, context-budget bands and manager-away decision logging. Workers do not need it.
 ---
 
 # Delegation orchestrator
@@ -15,7 +15,7 @@ Platform: this file names concepts only (*italic*, defined in §11). At session 
 
 ## 1. Before each dispatch
 
-Five steps; `route.py rank <kind>` does 2-5 and prints every account's reading, so it is the one call before a dispatch.
+`route.py rank <kind>` does 2-5; use it before dispatch. `route.py board [kind]` prints the read-only table.
 
 1. **Kind.** Name the slice's kind (§3.1). Difficulty goes into the kind, never into a bigger model afterwards. A slice harder than `bounded`: first try to make it cheap-ready (§3.2).
 2. **Trusted.** Only models on the manager's list (`route.trust`), up to their effort cap, on kinds they have climbed to.
@@ -27,10 +27,10 @@ Five steps; `route.py rank <kind>` does 2-5 and prints every account's reading, 
 
 - `PICK <cell> @<account> [fallback]`: no good-enough cell is open; the cell is the kind's fallback (`route.fallback.<kind>`).
 - `PICK none (<kind>): no open account`: wait for the reset that closes the accounts (`quota_status.py`).
-- `NOT TRUSTED: <models>`: offered by a platform, not on `route.trust`. Never dispatch one unasked. Ask the manager. A first yes: `tools/config.py set route.trust.<model> <cap> --for 14d` (14 days; `<cap>` the highest effort). A second yes: the same `set` without `--for`.
+- `TRY`: an underused cell scores at least as well and costs <= 80% of the pick's weekly quota; unknown cost needs a higher score. Ask before using an untrusted cell.
 - A model newer than the offered list: `route.py offer --refresh` (re-reads `agy models`); never hand-set the list.
 - A round not meeting the first-time pass rule: record `fail --cause model|brief|outside` (§5 step 4); only `model` lowers that model's pass rate. Continue from the state note under the same `Task:` name (§11 *Continue a capped worker*). The kind's fallback itself failed -> the manager. A cap without a failed gate is no result: continue at the same model and effort.
-- No usage log yet: say so, offer `/agent-pm-kit:setup` step 7, use the fallback.
+- No quota readings: rank shows one best cell per harness and picks the cheapest good benchmark $, or fallback on a tie/no cost; offer setup step 7.
 
 ## 2. Quota
 
