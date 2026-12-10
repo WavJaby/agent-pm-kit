@@ -13,6 +13,9 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - `docs_state.py rec`: `ref` + `text` rewords a request; `from` splits a request into two or more parts, each taking its messages; the source closes into its parts.
 - A new request scoring 0.35 or more against an earlier one (open or closed) is refused and names that request, unless `new` gives a reason. Nearby requests print as `?` lines.
 
+### Fixed
+- `docs_state.py show --clean --session <id>` no longer blocks compaction on an ended routing attempt or commit-less implementer hand-back while a later-started dispatch of the same task is still running (such as a capped worker's continuation).
+
 ### Changed
 - A decision (`ref` + `record`) shows on its request and never closes it. `at: req:<m>` is refused: use `ref`. A landed commit still closes its request, unless a dispatch on it is running.
 - Claude Code reminds PMs of their configured closing-message language on each prompt. The Stop reminder also applies to later turns in the session.

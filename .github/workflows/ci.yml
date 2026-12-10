@@ -10,7 +10,7 @@ permissions:
 env:
   SCRIPTS: plugins/agent-pm-kit/skills/delegation-orchestrator/scripts
 jobs:
-  test:  # 4 cells: every step here runs on every cell; the once-only steps are in test-linux, version and validate
+  test:  # Python compatibility matrix; parity checks also invoke Node.
     strategy:
       fail-fast: false
       matrix:
@@ -31,7 +31,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
-      - uses: astral-sh/setup-uv@v6  # test_hooks.mjs runs the launcher's python entry through uv, the one runner
+      - uses: astral-sh/setup-uv@v6
       - run: python -I -m compileall -q plugins tools  # every .py parses on this matrix Python (3.11 = the minimum): 3.12-only syntax (same-quote nested f-strings) fails here, not deep in a selftest
       - run: python -I "$SCRIPTS/quota_sample.py" --selftest
       - run: python -I "$SCRIPTS/quota_antigravity_sample.py" --selftest  # fake agy only; never runs agy
@@ -52,7 +52,54 @@ jobs:
       - run: python plugins/agent-pm-kit/tests/test_route_log.py  # routing log rows, attempts, audit, Kind: line, --by-task kind; temp state only
       - run: python plugins/agent-pm-kit/tests/test_migrate.py  # migration runner on fixture registries; temp HOME and projects only
       - run: python plugins/agent-pm-kit/tests/test_lease.py  # shared-resource lease: take, renew, expiry, release; temp dir only
-      - run: node --test "plugins/agent-pm-kit/tests/*.mjs"
+  typecheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.18"
+      - run: npm ci --ignore-scripts
+      - run: npm run typecheck
+  node-test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:  # The Node suite calls Python through uv; keep both Python versions covered on Ubuntu.
+          - {os: ubuntu-latest, node: "22.18", python: "3.11"}
+          - {os: ubuntu-latest, node: "26", python: "3.13"}
+          - {os: windows-latest, node: "22.18", python: "3.11"}
+          - {os: windows-latest, node: "26", python: "3.11"}
+          - {os: macos-latest, node: "22.18", python: "3.13"}
+          - {os: macos-latest, node: "26", python: "3.13"}
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: astral-sh/setup-uv@v6
+      - run: npm ci --ignore-scripts
+      - run: node tools/test_plugin.mjs
+  built-tree:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.18"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: astral-sh/setup-uv@v6
+      - run: npm ci --ignore-scripts
+      - run: npm run build:test
   test-linux:  # once, not per cell: the browser checks (quota_report_check starts a headless browser 50 times per run) and the Linux-only tests
     runs-on: ubuntu-latest
     defaults:
@@ -76,6 +123,7 @@ jobs:
       - run: python plugins/agent-pm-kit/tests/test_benchmarks.py  # routing priors: shipped-file rules, local merge, check CLI; temp state only
       - run: python plugins/agent-pm-kit/tests/test_bench_fetch.py  # benchmark download: Arena / Epoch parsing, paging, cost ratios, atomic write, refusals; fixture replies, temp state only
       - run: python tools/bench_refresh.py check  # routing priors: schema, licence, D3 exclusion, price coverage, staleness warning
+      - run: python -I tools/release_branch.py selftest
       - run: python tools/lint_public.py --selftest
       - run: python tools/lint_public.py
   version:

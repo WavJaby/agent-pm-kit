@@ -4,11 +4,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
 import { tierOf } from "../lib/account-core.mjs";
 import { NAME } from "../lib/paths.mjs";
+import { PLUGIN } from "./harness.mjs";
 
-const CLI = fileURLToPath(new URL("../lib/account.mjs", import.meta.url));
+const CLI = path.join(PLUGIN, "lib", "account.mjs");
 const KEY = "7bc0261905eb"; // sha256("uuid-default")[:12], from an independent implementation (hashlib)
 const login = { oauthAccount: { accountUuid: "uuid-default" } };
 

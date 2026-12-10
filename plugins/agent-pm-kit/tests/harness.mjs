@@ -8,9 +8,10 @@ import { fileURLToPath } from "node:url";
 import { registryKey } from "../lib/migrations.mjs";
 import { NAME, projectRoot } from "../lib/paths.mjs";
 
-export const PLUGIN = fs.realpathSync(fileURLToPath(new URL("..", import.meta.url)));
+export const SOURCE_PLUGIN = fs.realpathSync(fileURLToPath(new URL("..", import.meta.url)));
+export const PLUGIN = fs.realpathSync(process.env.AGENT_PM_KIT_TEST_ROOT ?? SOURCE_PLUGIN);
 export const hook = (n) => path.join(PLUGIN, "hooks", n);
-export const lib = (n) => path.join(PLUGIN, "lib", n); // library modules (code behind a hook entry)
+export const lib = (n) => path.join(SOURCE_PLUGIN, "lib", n); // library modules under test are imported from source
 export const PLUGIN_VERSION = JSON.parse(fs.readFileSync(path.join(PLUGIN, ".claude-plugin", "plugin.json"), "utf8")).version;
 export const SID = "0e69b4ff-1111-4222-8333-444455556666";
 

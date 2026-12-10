@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { test } from "node:test";
-import { PLUGIN, hook, rows, startPayload, withHome } from "./harness.mjs";
+import { PLUGIN, hook, lib, rows, startPayload, withHome } from "./harness.mjs";
 
 // A directory where session-acct writes its row: the append throws. The error code differs by OS, so the tests assert the shape only.
 const breakSessionAcct = (state) => fs.mkdirSync(path.join(state, "session-acct.jsonl"), { recursive: true });
@@ -37,8 +37,8 @@ test("hook error: a malformed Stop payload is logged and never blocks the turn",
 }));
 
 test("hook error: the log keeps its newest 200 rows; 205 failures leave rows 6 to 205; with no mark the report counts a floor of 200", () => withHome(({ home, state, run, write }) => {
-  const lib = pathToFileURL(path.join(PLUGIN, "lib", "hook-errors.mjs")).href;
-  const probe = write("probe.mjs", `import { hookError } from ${JSON.stringify(lib)};\nfor (let i = 1; i <= 205; i++) hookError("probe", new Error("err-" + i));\n`);
+  const url = pathToFileURL(lib("hook-errors.mjs")).href;
+  const probe = write("probe.mjs", `import { hookError } from ${JSON.stringify(url)};\nfor (let i = 1; i <= 205; i++) hookError("probe", new Error("err-" + i));\n`);
   assert.equal(run(probe).rc, 0);
   const kept = rows(path.join(state, "hook-errors.log"));
   assert.equal(kept.length, 200); // 205 written, 5 trimmed

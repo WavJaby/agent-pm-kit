@@ -3589,6 +3589,79 @@ def routing_audit_leg(tmp: Path) -> None:
           and "implementer hand-back impl-nodes-open has no Nodes item or commit row" in clean.stdout and "impl-nodes-done" not in clean.stdout and "impl-open" not in clean.stdout, clean.stdout + clean.stderr)
 
 
+def clean_continuation_leg(tmp: Path) -> None:
+    """`show --clean --session`: an ended routing attempt or commit-less implementer hand-back does not block while a later-started dispatch of the same task is still running; blocks on no continuation, ended continuation, another task, earlier/same-time running dispatch, or missing task name on either side."""
+    print("\nclean: continuation of a capped worker")
+    import docs_state as ds
+
+    root = tmp / "clean-cont"
+    private = root / "docs" / PRIVATE
+    (private / "plan").mkdir(parents=True)
+    new_project(root)
+    (private / "plan" / "p.md").write_text("---\nkind: plan\n---\n# P\n\n## S1 Item\n", encoding="utf-8")
+    (private / ".project-docs").write_text("", encoding="utf-8")
+    here = run(["git", "rev-parse", "--path-format=absolute", "--show-toplevel"], root, check=True).stdout.strip()
+    log = Path(os.environ["HOME"]) / ".agent-pm-kit" / "routing" / "log.jsonl"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    ledger = private / ".ledger.jsonl"
+    ME, OTHER = "sess-me", "sess-other"
+    NODE = f"{PRIVATE}/plan/p.md#S1"
+    c1 = {"model": "haiku", "effort": "max", "harness": "claude-code", "budget": "aaa"}
+    optin = {"t": "optin", "ts": "2026-01-01T00:00:00.000Z", "session": None}
+    rdisp = lambda t, task, rid, s=ME: {"v": 1, "type": "dispatch", "t": t, "task": task, "kind": "bounded", "x": {"files": None, "root_cause": None}, "chain": [c1], "candidate": c1, "rank": None, "score": None, "best": None, "tie": None, "session": s, "src": "hook", "id": rid, "project": here}  # noqa: E731
+    ldisp = lambda rid, ts, task, s=ME: {"t": "dispatch", "id": rid, "ts": ts, "role": "implementer", "nodes": [NODE], "session": s, **({"task": task} if task is not None else {})}  # noqa: E731
+    rep = lambda rid, status="completed": {"t": "report", "id": rid, "status": status}  # noqa: E731
+    ended_r = [rdisp(1.0, "cap-task", "d1")]
+    ended_l = [ldisp("d1", "2026-12-10T01:00:00.000Z", "cap-task"), rep("d1")]
+
+    def run_clean(route_rows: list[dict], ledger_rows: list[dict]) -> subprocess.CompletedProcess:
+        log.write_text("".join(json.dumps(r) + "\n" for r in route_rows), encoding="utf-8")
+        ledger.write_text("".join(json.dumps(r) + "\n" for r in [optin, *ledger_rows]), encoding="utf-8")
+        return tool("docs_state.py", "show", "--clean", "--session", ME, cwd=root)
+
+    p = run_clean(ended_r, [*ended_l, ldisp("d2", "2026-12-10T02:00:00.000Z", "cap-task")])
+    check("clean_continuation_pass: later running continuation of same task clears ended routing attempt and commit-less implementer hand-back",
+          p.returncode == 0 and p.stdout.strip() == "clean (manager messages not checked: pass --messages KEY...)", p.stdout + p.stderr)
+
+    p = run_clean(ended_r, [*ended_l, ldisp("d2", "2026-12-10T02:00:00.000Z", "cap-task", s=OTHER)])
+    check("clean_continuation_pass_other_session: later running continuation from another session of this project also clears both checks",
+          p.returncode == 0 and p.stdout.strip() == "clean (manager messages not checked: pass --messages KEY...)", p.stdout + p.stderr)
+
+    p = run_clean(ended_r, ended_l)
+    check("clean_continuation_block_none: no continuation blocks on both open routing attempt and commit-less implementer hand-back",
+          p.returncode == 1 and "open routing attempts: 1 (route.py audit)" in p.stdout and "implementer hand-back d1 has no commit row" in p.stdout, p.stdout + p.stderr)
+
+    p = run_clean(ended_r, [*ended_l, ldisp("d2", "2026-12-10T02:00:00.000Z", "cap-task"), rep("d2", "cancelled")])
+    check("clean_continuation_block_ended: continuation that has ended too blocks on both checks",
+          p.returncode == 1 and "open routing attempts: 1 (route.py audit)" in p.stdout and "implementer hand-back d1 has no commit row" in p.stdout, p.stdout + p.stderr)
+
+    p = run_clean(ended_r, [*ended_l, ldisp("d2", "2026-12-10T02:00:00.000Z", "other-task")])
+    check("clean_continuation_block_other_task: running worker of another task blocks on both checks",
+          p.returncode == 1 and "open routing attempts: 1 (route.py audit)" in p.stdout and "implementer hand-back d1 has no commit row" in p.stdout, p.stdout + p.stderr)
+
+    p = run_clean(ended_r, [ldisp("d0", "2026-12-10T00:30:00.000Z", "cap-task"), *ended_l])
+    check("clean_continuation_block_earlier: running dispatch started before the ended one blocks on both checks",
+          p.returncode == 1 and "open routing attempts: 1 (route.py audit)" in p.stdout and "implementer hand-back d1 has no commit row" in p.stdout, p.stdout + p.stderr)
+
+    p = run_clean(ended_r, [*ended_l, ldisp("d2", "2026-12-10T01:00:00.000Z", "cap-task")])
+    check("clean_continuation_block_same_time: running dispatch with same start timestamp as the ended one blocks on both checks",
+          p.returncode == 1 and "open routing attempts: 1 (route.py audit)" in p.stdout and "implementer hand-back d1 has no commit row" in p.stdout, p.stdout + p.stderr)
+
+    p = run_clean(ended_r, [*ended_l, ldisp("d2", "2026-12-10T02:00:00.000Z", None)])
+    check("clean_continuation_block_running_missing_task: running dispatch with missing task name blocks on both checks",
+          p.returncode == 1 and "open routing attempts: 1 (route.py audit)" in p.stdout and "implementer hand-back d1 has no commit row" in p.stdout, p.stdout + p.stderr)
+
+    p = run_clean([], [ldisp("d1", "2026-12-10T01:00:00.000Z", None), rep("d1"), ldisp("d2", "2026-12-10T02:00:00.000Z", None), ldisp("d3", "2026-12-10T02:00:00.000Z", "cap-task")])
+    check("clean_continuation_block_ended_handback_missing_task: ended hand-back with missing task name blocks even with later running dispatches",
+          p.returncode == 1 and "implementer hand-back d1 has no commit row" in p.stdout, p.stdout + p.stderr)
+
+    empty_g, empty_gs = ds.Graph(), {"in_progress": []}
+    direct_rows = [optin, ldisp("d1", "2026-12-10T01:00:00.000Z", None), rep("d1"), ldisp("d2", "2026-12-10T02:00:00.000Z", None), ldisp("d3", "2026-12-10T02:00:00.000Z", "cap-task")]
+    direct_reasons = ds.clean_reasons(empty_g, empty_gs, direct_rows, [], [{"task": None, "dispatch": {"id": "d1", "session": ME}}], ME)
+    check("clean_continuation_block_attempt_missing_task: routing attempt with missing task name blocks even with later running dispatches",
+          "open routing attempts: 1 (route.py audit)" in direct_reasons, str(direct_reasons))
+
+
 def routing_landing_leg(tmp: Path) -> None:
     """A landing closes its item's open implementer attempts as done: `rec` `commits` judged landed -> one done row per task; a review hand-back closes nothing; a second rec writes nothing; another item's attempt stays open."""
     print("\nrouting: a landing closes its item's attempts as done")
@@ -4472,7 +4545,7 @@ def js_leg(tmp: Path) -> None:
 LEGS = ("time_bounds", "code_root","plain_worktree", "worktree_gate", "grammar", "index_rename", "same_stem", "c", "js", "citation_keys", "note_store", "docs_move", "docs_archive", "docs_drift_external", "docs_index_code_root", "docs_drift_links", "docs_drift_archive", "docs_layout",
         "migration_tools", "req_citation_migration", "docs_drift_orphan", "docs_landed", "migration_fixes", "docs_links", "docs_graph", "docs_candidates", "docs_state", "git_state", "docs_request", "seat", "docs_message_gate", "docs_around_words", "docs_request_policy", "docs_similar",
         "docs_show", "derived_landing", "docs_drift_leak", "docs_drift_index_unknown", "repo_root", "shared_corpus", "docs_readme", "docs_data", "generated_stale",
-        "incremental_migration", "legacy_marker", "drain", "module_mirror", "symbol_intake", "routing_audit", "routing_landing", "docs_resolve", "own_docs", "migration", "ignore", "init", "coprocess", "around_spawns", "change_times")
+        "incremental_migration", "legacy_marker", "drain", "module_mirror", "symbol_intake", "routing_audit", "clean_continuation", "routing_landing", "docs_resolve", "own_docs", "migration", "ignore", "init", "coprocess", "around_spawns", "change_times")
 # Legs build their own `tmp / <name>` dirs and need nothing from the main project (`root`): each runs as a `--leg <name>` child beside the main sequence.
 # A leg is latency-bound (one `uv run` or hook-driven `git commit` after another, 0.5-1.5 s each), so concurrent legs overlap their waits; alone a leg costs what it cost in sequence.
 
