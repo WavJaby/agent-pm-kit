@@ -27,7 +27,7 @@ Read only when a threshold is questioned. Each figure: date, scope. All were mea
 - 2026-11-07, file-count rule: about 12 files or fewer, design decided: Haiku max DONE 3/9; Opus 14/32. 13+ files: Opus DONE 13/37; Haiku 1/11. One-round DONE: Opus 39 %, Haiku 20 % (z ~1.8, small n). Untested predictors: runtime vs unit gates, root cause vs known design, build count.
 - Break-even: a Haiku round ~$1.4 including the PM, against an Opus slice ~$9.6, so retrying matches Opus only after ~6-7 Haiku rounds. PM context growth and delay are not in that figure.
 - Task-type rule (14 d to 2026-11-24, 5 h % per task, median, `quota_fit.py --by-task`): opus-only 2.45, haiku-only 1.09, Haiku escalated to Opus 4.81 (~2 Opus tasks) in 14 of 90 Haiku-started tasks -> expected Haiku-first cost ~1.69, ~1.45x the tasks per quota, biased toward Haiku (smaller tasks, PM review uncounted).
-- Thresholds (ratio, ahead, used7 keys in `config.defaults.json`) are first guesses (2026-11-07), to be re-fit from measured burn. The 7 d stop line is 100 % because quota left at reset is lost and running out only pauses work.
+- Thresholds of the 2026-11-07 mode table (ratio, ahead, used7; the table is retired, room replaces it) were first guesses, to be re-fit from measured burn. The 7 d stop line is 100 % because quota left at reset is lost and running out only pauses work.
 - 5 h : 7 d exchange rate (2026-11-21, two accounts): 7-11 points of 5 h per point of 7 d, varying by account and hour. Hence "measure it from the account's own log".
 
 ## Output per session (2026-11-02 to 2026-11-05, uncontrolled)

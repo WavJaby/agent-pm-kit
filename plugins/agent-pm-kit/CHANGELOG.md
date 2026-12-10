@@ -6,7 +6,9 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 
 ### Action needed
 - When the session-start notice lists migration `0.1.25_fold_decisions`, run it: each decision written on a request (`at: req:<m>`) moves to its message, and that request folds into request m.
-- When the session-start notice lists migration `0.1.25_routing_keys`, run it: old `route.*` keys are migrated to `route.trust` / `route.ladder` / `route.climb_n`, and `route.pin` values are printed and dropped.
+- When the session-start notice lists migration `0.1.25_routing_keys`, run it: retired `route.*` and `mode.*` keys move to `route.trust` / `route.ladder` / `route.climb_n`. Dropped, values printed: `route.pin` (`route.fallback.<kind>` now means the strongest cell, not a first choice), `route.trial.*`, `route.separate`, `route.offer`, `route.project_min_n`, `route.seed_weight_n`, `route.sigma_p_logit`, and the six `mode.*` thresholds (`quota_status.py` prints each account's state and room instead).
+- Keeping a ban: a model-wide `route.forbid` rule becomes `route.trust.<model> off` when the model is on the shipped list (a rule for another harness is dropped). A per-kind ban has no key and is dropped; to keep a model off every kind, run `tools/config.py set route.trust.<model> off`.
+- Keeping a preference: `tools/config.py set route.trust.<model> <cap>` caps the model's effort; `route.fallback.<kind>` names the model a kind uses when no cell passes; for one slice, write `Route: <why>` in its brief.
 
 ### Added
 - `docs_graph.py around req:<n>` prints each linked manager message's words, read from the local transcript at query time; the ledger stores no text. Quotes, questions and answers print on their own lines.
@@ -20,6 +22,8 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 
 ### Changed
 - `route.py rank` uses `route_pick.py` (pure Python, no numpy, tail-read usage log): picks a trusted open cell meeting `route.bar` (0.85) on the open account with the most room (burn/unlimited first), falling back to `route.fallback.<kind>` when none is open, and prints a `PICK` line, one row per account and `NOT TRUSTED` for un-listed offered models. Replaces `route_model.py`, `SEEDS`, chains, ties and 11 old `route.*` config keys with `route.trust`, `route.fallback`, `route.bar`, `route.ladder`, `route.climb_n` and `route.room_min`.
+- `quota_status.py` prints each account's state (`first | open | closed <why>`) and room, from the function `route.py rank` uses, in place of the mode table and its 5 h forecast; the 5 h check is by task size (the PICK line's `5h` sum against 100). The pace hook speaks when an account closes or opens or its room crosses `route.room_min`; `stop` without an end ends when room is back at 1.
+- The delegation-orchestrator skill (SKILL §1-§3, `references/antigravity.md`) describes the PICK line, account state and room; the mode table, the TRIAL and NEWER lines and the burst procedure are gone.
 - `quota_fit.py --write-fits` writes Antigravity group weights (`gemini-4-hydrogen` borrowed from `gemini-4-neon`), the own/benchmark cost ratio and the task size spread to `fits.json`; `route_pick.cost_of` uses own median $ (>= 3 tasks) or scaled benchmark $ (never raw benchmark $ without a ratio).
 - A decision (`ref` + `record`) shows on its request and never closes it. `at: req:<m>` is refused: use `ref`. A landed commit still closes its request, unless a dispatch on it is running.
 - Sped up hook read-only lookups (`dispatch-log.mjs` checks work + context ids in one `docs_state.py context --work` run, `docs_graph.py around` judges legacy marks only for printed docs and resolves each session's transcript once, `docs_state.py show` / `docs_drift.py` avoid repeated `Path.relative_to` work, and `migrate.py list` probes 0.1.22 in-process and stops 0.1.20 at the first pending entry).
