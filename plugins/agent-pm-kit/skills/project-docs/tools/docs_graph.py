@@ -32,8 +32,8 @@ A link to a missing doc is `docs_drift`'s `dangling`, not repeated here.
 around NODE [--depth N]: one line each --
   node <id> <kind> <status> <size>  size: doc `<KB> <lines>L`, section `L<first>-<end>`, code file `<lines>L`
                                   up <parent> (chain, nearest first)       down <child>
-  msg <key> <date>                                     a request only: each message linked to it (`<session8>.<record8>`), then its stored text: `  | ` text lines,
-                                  `  > quote -- comment`, `  ? question -> answer (notes: ...)`; bare `msg <key>` = no stored text yet; `(no text found)` = no transcript here held it, `(automated notice)` = a task notice (no text kept); a text row beats both
+  msg <key> <date>                                     a request only: each message linked to it (`<session8>.<record8>`), then its words read from the local transcript: `  | ` text lines,
+                                  `  > quote -- comment`, `  ? question -> answer (notes: ...)`; `msg <key> (<why>)` = no words: `no transcript on this host`, `ambiguous: N transcripts`, `automated notice`, `not found in its transcript`; bare `msg <key>` = lookup failed (`_transcripts.stored_text`)
   <d> out|in <type>[:<rel>] <other> [L<line>]          d = hops (1 unless --depth > 1); `via <id>` when d > 1
   code <STATE> <path#Symbol> [detail]                  for a doc: its citations; for a code node: who cites it
   intake (under the node line; a code `path#Symbol` or a doc `doc#Section` with a span): `read: Read <path> offset=<a> limit=<n>` (the body channel);
@@ -47,14 +47,14 @@ While `migration: incremental` is on, the node, up and down lines of a legacy do
 Item marks (`_ledger_marks`), ledger rows only, never parsed from docs: the latest `state` row per node -> attr `item_state` (the value as written, null = none) +
   `item_state_at` (its row ts); `away` rows -> attr `away` [{date, text}] (a row with text null clears the node's list). Any item kind: section, request, doc (away only).
 
-Request nodes (`req:<n>`): attrs `text`, `msgs` (every message key linked to it, the one that opened it first), `messages` (per key: its stored entry `{key, ts, text?, quotes?, answers?, gone?}`, the first `msg` row carrying each field; a key with no row: `{key}` alone), `at` (node it concerns), `state` open | closed, `closed_by`
+Request nodes (`req:<n>`): attrs `text`, `msgs` (every message key linked to it, the one that opened it first; the words are not in the graph: `around` reads them), `at` (node it concerns), `state` open | closed, `closed_by`
   (first record citation; `close`: a ledger `close` row, `reason` attr; a `close` row with `into`: a fold, `closed_by` fold, `into` attr, edge `folded` -> req:<m>;
   a decision on it: `decisions` [{key, ts, record}] from `msg` rows' `records`, a fold's target gets its duplicate's messages and decisions;
   or the landed sha via `close_by_landing`, held while a dispatch of the request runs or is in review).
 
   A section's `title` = its heading text (id included).
 
-json: {"schema": 1, "nodes": [{id, type, title?, kind?, status?, one_line?, doc?, line?, end?, bytes?, lines?, state?, item_state?, item_state_at?, away?, text?, msgs?, messages?, at?, decisions?, into?, closed_by?, reason?}],
+json: {"schema": 1, "nodes": [{id, type, title?, kind?, status?, one_line?, doc?, line?, end?, bytes?, lines?, state?, item_state?, item_state_at?, away?, text?, msgs?, at?, decisions?, into?, closed_by?, reason?}],
        "edges": [{from, to, type, line?, rel?, state?, detail?, source?}], "findings": [str]}
   parent edges carry source = location | frontmatter | section | file; cites edges carry state + detail (docs_links.Row.detail).
 
@@ -118,6 +118,7 @@ from docs_data import change_times, changed_after, refs as data_refs
 from docs_drift import _docs, legacy_marks, legacy_tag
 from docs_index import resolve as resolve_doc
 from _project import _git_argv, code_root, git, git_runner, to_host
+from _transcripts import TranscriptError, stored_text  # `around` reads message words here, at query time; no cycle (_transcripts imports neither docs module)
 from _lang import Symbol
 from docs_links import DOCS, ROOT, Row, Symbols, citations, load, resolve, scalar
 
@@ -278,14 +279,8 @@ def build(states: bool = True, code_flag: str | None = None, symbols: Symbols | 
         if row.get("t") == "req" and isinstance(row.get("id"), str) and row["id"] not in g.nodes:
             at = row.get("at")
             g.node(row["id"], "request", text=row.get("text"), msgs=[row["msg"]] if row.get("msg") else None, at=(lookup(g, at) or at) if at else None, state="open")
-    stored: dict[str, dict] = {}  # msg key -> {key, ts, text?, quotes?, answers?, gone?}: the first row carrying each field (rows add fields later: M1 backfills)
     for row in read_ledger(DOCS / LEDGER):  # `msg` rows link messages to requests and carry decisions; `close` rows end requests: a fold (`into`) or an outcome without a doc or a landing
         if row.get("t") == "msg" and isinstance(row.get("key"), str):
-            entry = stored.setdefault(row["key"], {"key": row["key"], "ts": row.get("ts")})
-            entry.update({f: row[f] for f in ("text", "quotes", "answers") if f in row and f not in entry})
-            for flag in ("gone", "auto"):
-                if row.get(flag):
-                    entry[flag] = True
             for rid in row.get("reqs") or []:
                 if g.nodes.get(rid, {}).get("type") == "request" and row["key"] not in (keys := g.nodes[rid].get("msgs") or []):
                     g.node(rid, "request", msgs=[*keys, row["key"]])
@@ -302,9 +297,6 @@ def build(states: bool = True, code_flag: str | None = None, symbols: Symbols | 
         target = g.nodes[n["into"]]
         target["msgs"] = [*(target.get("msgs") or []), *(k for k in n.get("msgs") or [] if k not in (target.get("msgs") or []))] or None
         target["decisions"] = [*(target.get("decisions") or []), *(n.get("decisions") or [])]
-    for n in g.nodes.values():  # a request's messages: each linked key's stored entry (a key with no `msg` row: its key alone)
-        if n["type"] == "request" and n.get("msgs"):
-            n["messages"] = [stored.get(k, {"key": k}) for k in n["msgs"]]
     _ledger_marks(g, read_ledger(DOCS / LEDGER))
 
     for doc, text in sorted(texts.items()):
@@ -766,21 +758,30 @@ def _marked(marker: str, text: str) -> list[str]:
     return [f"  {marker} {ln}".rstrip() for ln in text.split("\n")]
 
 
-def _message_lines(messages: list[dict]) -> list[str]:
-    """`msg <key> <date>` per linked message, then its stored parts: `  | ` text, `  > quote -- comment`, `  ? question -> answer (notes: ...)`.
-    No stored part yet: bare `msg <key>` (backfill pending); transcript gone: `(no text found)`. Full text, no clip."""
+def _message_lines(keys: list[str]) -> list[str]:
+    """`msg <key> <date>` per linked message, then its words from the transcript (`_transcripts.stored_text`): `  | ` text, `  > quote -- comment`, `  ? question -> answer (notes: ...)`.
+    No words: `msg <key> (<why>)`; a failed lookup never fails `around`: bare `msg <key>`. Full text, no clip."""
+    if not keys:
+        return []
+    try:
+        found = stored_text(keys)
+    except (TranscriptError, OSError):
+        return [f"msg {key}" for key in keys]
     out: list[str] = []
-    for m in messages:
-        day = f" {m['ts'][:10]}" if isinstance(m.get("ts"), str) else ""
-        if not any(f in m for f in ("text", "quotes", "answers")):  # a text row beats the markers: a later row with text wins over gone / auto
-            out.append(f"msg {m['key']}{day} (no text found)" if m.get("gone") else f"msg {m['key']}{day} (automated notice)" if m.get("auto") else f"msg {m['key']}")
+    for key in keys:
+        entry = found[key]
+        if "why" in entry:
+            out.append(f"msg {key} ({entry['why']})")
+        elif entry.get("notice"):
+            out.append(f"msg {key} (automated notice)")
         else:
-            out.append(f"msg {m['key']}{day}")
-            if m.get("text"):
-                out += _marked("|", m["text"])
-            for q in m.get("quotes") or []:
+            parts = entry["parts"]
+            out.append(f"msg {key}" + (f" {entry['ts'][:10]}" if isinstance(entry.get("ts"), str) else ""))
+            if parts.get("text"):
+                out += _marked("|", parts["text"])
+            for q in parts.get("quotes") or []:
                 out += _marked(">", " -- ".join(x for x in (q.get("text"), q.get("comment")) if x))
-            for a in m.get("answers") or []:
+            for a in parts.get("answers") or []:
                 out += _marked("?", f"{a.get('question')} -> {a.get('answer')}" + (f" (notes: {a['notes']})" if a.get("notes") else ""))
     return out
 
@@ -802,7 +803,7 @@ def around(g: Graph, nid: str, depth: int, legacy: dict[str, str] | None = None)
         lines.append(f"up {s(cur)}{mark(cur)}")
         cur = parent_of.get(cur)
     lines += [f"down {s(e['from'])}{mark(e['from'])}" for e in sorted(inc[nid], key=lambda e: e["from"]) if e["type"] == "parent"]
-    lines += _message_lines(n.get("messages") or [])
+    lines += _message_lines(n.get("msgs") or [])
     lines += [f"decision {(d.get('ts') or '')[:10]} {d['key']} {d['record']}" for d in n.get("decisions") or []]
     if n.get("into"):
         lines.append(f"folded into {s(n['into'])}")

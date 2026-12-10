@@ -39,7 +39,7 @@ rec: ONE call per turn, before the reply text, JSON on stdin, every key optional
     `record` without `at`: the decision is stored on the item's `msg` row (`records: {"req:<n>": <record>}`) and shows in `docs_graph.py around req:<n>`.
     `at` naming a request is refused: `use {"ref": "req:<m>", "record": ...}`.
     `fold` {"req:<k>": "req:<m>"}: request k duplicates m. Writes one `close` row `{node: req:<k>, into: req:<m>}`: k closes (also when already closed), its messages and decisions move to m. Refused unless both are requests, differ, and neither is folded already.
-    A new key's text is stored with its `msg` row: `text` (the typed words), `quotes` [{text, comment}], `answers` [{question, answer, notes?}]; secrets masked (`! <key>: <n> secret(s) masked`). A `null` message keeps its text too.
+    The `msg` row keeps the key only, never the text: `docs_graph.py around req:<n>` reads the words from the local transcript at query time.
     A `msgs` key recorded before is refused (checked under the lock).
   state: the item's state, a `state` row (STATE_VALUES grammar: queued, held <blocker>, ask <question>, manager <action>, dropped <date> <why>); null = none (landed, or no longer tracked).
     A value equal to the current one writes nothing.
@@ -97,18 +97,19 @@ import math
 import os
 import re
 import shutil
-import subprocess
 import sys
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
-from _project import (ARCHIVE, EXTERNAL_ROOTS, INCREMENTAL, LAYOUT_LINE, LEDGER, MSG_KEY, OPT_IN, PRIVATE, REQ_ID, clear_migration, code_root, dispatch_nodes, git, init_private_repo, is_archived, msg_fields,
+from _project import (ARCHIVE, EXTERNAL_ROOTS, INCREMENTAL, LAYOUT_LINE, LEDGER, MSG_KEY, OPT_IN, PRIVATE, REQ_ID, clear_migration, code_root, dispatch_nodes, git, init_private_repo, is_archived,
                       drain_mode, layout_on, ledger_lock, migration_mode, opted_in_at, state_on, misplaced_private, read_doc, read_ledger, state_problem, write_doc, own_session, SEAT_UNKNOWN)
 from docs_graph import (ITEM_MARK_TYPES, UNKNOWN_REQUEST, DRAIN_DAYS, Graph, _sections, build, close_by_landing, drain_next, git_state, landed_at, lookup,
                         short)
 from docs_links import DOCS, ROOT, Symbols
 from git_hooks import GateError, corpus_ignored, exclude_file, ignore_corpus, install as install_gate, plan as gate_plan
+import _transcripts
+from _transcripts import ROUTE_SCRIPTS
 
 INPUT_KEYS = ("msgs", "state", "away", "commits", "close", "resolve", "fold")
 REQUEST_KEYS = ("text", "at", "record")  # a new request; `also` goes on it and on a `ref` item alike
@@ -147,8 +148,6 @@ def lexical_pairs(texts: dict[str, str], floor: float = SIMILAR_SHOW) -> list[tu
                 out.append((a, b, round(score, 2)))
     return out
 SHA = re.compile(r"[0-9a-fA-F]{4,40}")
-MANAGER_MESSAGE_TIMEOUT_S = 20  # bound Node startup + the shared transcript classifier before `rec` writes anything
-STICKY = Path(__file__).resolve().parents[3] / "hooks" / "sticky.mjs"
 
 
 class RecError(Exception):
@@ -299,68 +298,12 @@ def _now_iso(now: datetime) -> str:
     return now.astimezone(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")  # the shape JS `toISOString()` writes
 
 
-def _context_usage():
-    """delegation-orchestrator's context_usage (transcript lookups); RecError when it does not load."""
-    if str(ROUTE_SCRIPTS) not in sys.path:
-        sys.path.append(str(ROUTE_SCRIPTS))
-    try:
-        import context_usage
-    except Exception as e:
-        raise RecError(f"context_usage could not locate local transcripts: {e}") from e
-    return context_usage
-
-
-def session_transcripts(prefix: str) -> set[Path]:
-    """Local transcript files of a message key's session (its 8-char prefix): the own session's file, else `<prefix>*.jsonl` in every local config dir. Callers need exactly one."""
-    cu = _context_usage()
-    own = own_session()
-    if own and own.startswith(prefix):
-        path = cu.find_transcript(own)
-        return {Path(path).resolve()} if path else set()
-    return {p.resolve() for root in cu.local_roots() for p in Path(root).glob(f"*/{prefix}*.jsonl")}
-
-
 def _manager_messages(keys: list[str], since: str | None) -> dict[str, list[dict]]:
-    """Resolve every new key through sticky.managerMessages in its one local session transcript -> key -> records."""
-    return _scan(keys, since)[0]
-
-
-def _scan(keys: list[str], since: str | None) -> tuple[dict[str, list[dict]], dict[str, list[dict]]]:
-    """(key -> managerMessages records of its session, key -> automatedNotices records) for the sessions of `keys`; one node run per session. Each message record: {key, ts, parts, uuid?, promptId?}."""
-    by_session: dict[str, list[str]] = {}
-    for key in keys:
-        by_session.setdefault(key.partition(".")[0], []).append(key)
-    result: dict[str, list[dict]] = {}
-    notices: dict[str, list[dict]] = {}
-    for prefix, session_keys in by_session.items():
-        matches = session_transcripts(prefix)
-        if len(matches) != 1:
-            raise RecError(f"msgs {session_keys}: expected one local transcript for session {prefix}, found {len(matches)}")
-        path = matches.pop()
-        script = f'''import {{ readFileSync }} from "node:fs";
-import {{ managerMessages, automatedNotices }} from {json.dumps(STICKY.as_uri())};
-const input = JSON.parse(readFileSync(0, "utf8"));
-process.stdout.write(JSON.stringify({{
-  messages: managerMessages(input.path, input.since).map(({{ key, ts, parts, uuid }}) => ({{ key, ts, parts, uuid }})),
-  notices: automatedNotices(input.path),
-}}));
-'''
-        try:
-            run = subprocess.run(["node", "--input-type=module", "-e", script], input=json.dumps({"path": str(path), "since": since}),
-                                 text=True, encoding="utf-8", capture_output=True, timeout=MANAGER_MESSAGE_TIMEOUT_S, check=False)
-        except (OSError, subprocess.TimeoutExpired) as e:
-            raise RecError(f"msgs {session_keys}: sticky.managerMessages failed: {e}") from e
-        if run.returncode:
-            raise RecError(f"msgs {session_keys}: sticky.managerMessages failed: {(run.stderr or '').strip() or f'rc {run.returncode}'}")
-        try:
-            out = json.loads(run.stdout)
-            for message in out["messages"]:
-                result.setdefault(message["key"], []).append(message)
-            for notice in out["notices"]:
-                notices.setdefault(notice["key"], []).append(notice)
-        except (ValueError, KeyError, TypeError) as e:
-            raise RecError(f"msgs {session_keys}: sticky.managerMessages returned invalid output") from e
-    return result, notices
+    """Resolve every new key through sticky.managerMessages in its one local session transcript -> key -> records (_transcripts.scan; its errors are rec refusals)."""
+    try:
+        return _transcripts.scan(keys, since)[0]
+    except _transcripts.TranscriptError as e:
+        raise RecError(str(e)) from e
 
 
 def _validate(payload: object, g: Graph, code: Path, rows: list[dict]) -> dict:
@@ -369,7 +312,7 @@ def _validate(payload: object, g: Graph, code: Path, rows: list[dict]) -> dict:
     errors: list[str] = []
     if not isinstance(payload, dict) or not set(payload) <= set(INPUT_KEYS):
         raise RecError(f"input must be a JSON object with keys from {', '.join(INPUT_KEYS)}")
-    plan: dict = {"msgs": {}, "fields": {}, "state": {}, "away": {}, "commits": {}, "close": {}, "resolve": {}, "requests": {}, "fold": {}}
+    plan: dict = {"msgs": {}, "state": {},"away": {}, "commits": {}, "close": {}, "resolve": {}, "requests": {}, "fold": {}}
     for part in INPUT_KEYS:
         if not isinstance(payload.get(part, {}), dict):
             errors.append(f"{part}: must be an object")
@@ -385,8 +328,6 @@ def _validate(payload: object, g: Graph, code: Path, rows: list[dict]) -> dict:
             hits = manager_messages.get(key, [])
             if len(hits) != 1 or (cutoff and (not isinstance(hits[0].get("ts"), str) or hits[0]["ts"] < cutoff)):
                 errors.append(f"msgs {key}: no unique manager message at or after opt-in in the local transcript")
-            else:
-                plan["fields"][key] = msg_fields(hits[0].get("parts") or {})  # (row fields, secrets masked): stored with the key's first `msg` row
     for key, reqs in payload.get("msgs", {}).items():
         if not MSG_KEY.fullmatch(key):
             errors.append(f"msgs {key!r}: key must be <session id first 8>.<message id first 8 hex>")
@@ -623,10 +564,7 @@ def record(payload: object, now: datetime | None = None) -> list[str]:
             ids = list(dict.fromkeys(ids))
             add = [i for i in ids if i not in have]
             if key in plan["msgs"] or add:
-                fields, masks = plan["fields"].get(key, ({}, 0))
-                if masks:
-                    out.append(f"! {key}: {masks} secret(s) masked")
-                new_rows.append({"t": "msg", "key": key, "session": own or key.partition(".")[0], "ts": ts, "reqs": add or None, **fields,
+                new_rows.append({"t": "msg", "key": key, "session": own or key.partition(".")[0], "ts": ts, "reqs": add or None,
                                  **({"records": decisions[key]} if key in decisions else {})})
             if not ids:
                 out.append(f"= {key} null")
@@ -1047,9 +985,6 @@ def finish_migration() -> list[str]:
     if not migration_state()[2] or not clear_migration(DOCS):
         return []
     return [f"migration {INCREMENTAL} done: no legacy doc left and no module open; removed the `migration:` line from docs/{OPT_IN}"]
-
-
-ROUTE_SCRIPTS = Path(__file__).resolve().parents[2] / "delegation-orchestrator" / "scripts"
 
 
 def _route_log():

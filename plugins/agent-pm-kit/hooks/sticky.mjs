@@ -189,8 +189,8 @@ function citationParts(text) {
 }
 
 /**
- * What the ledger keeps of a manager message: {text, quotes, answers}. text = the typed text (T3 header, attach boilerplate and citation blocks dropped); quotes = citationParts; answers = [{question, answer[, notes]}] of an option answer (text is then "": the answers hold the words).
- * asked as answersOf. Unmasked: secrets are masked where the ledger row is written (_project.msg_fields).
+ * The words of a manager message: {text, quotes, answers}. text = the typed text (T3 header, attach boilerplate and citation blocks dropped); quotes = citationParts; answers = [{question, answer[, notes]}] of an option answer (text is then "": the answers hold the words).
+ * asked as answersOf. Read by docs_graph.py around at query time (tools/_transcripts.py).
  */
 export function messageParts(o, asked = new Map()) {
   const answers = answersOf(o, asked);
@@ -220,7 +220,7 @@ function notManager(o, text, answers) {
  * Manager messages of a transcript in order, with timestamp >= sinceTs (ISO string; undefined = all): [{key, ts, text, raw, parts, promptId?, steer}]. A message = a typed prompt, a steer, or an answer to the PM's AskUserQuestion options (answersOf).
  * key = session (transcript file name, = the hook's session_id) first 8 + the message id first 8: a typed prompt's `promptId` (= the UserPromptSubmit payload `prompt_id`, so the hint keys it before its record is written), an option answer's own record `uuid` (it shares the turn's promptId, one per answer), a steer attachment's `source_uuid` (it shares the running turn's promptId and no `user` record follows it).
  * Records with `forkedFrom` (history copied into a forked / side-chat session) are not this session's messages. A compaction or resume continues the same session id and file, no `forkedFrom`: its keys are unchanged.
- * text = what the manager wrote (T3 image boilerplate and an unknown T3 header dropped, citation blocks removed; an option answer as answerLine); raw = the record text as written, trimmed (what the UserPromptSubmit `prompt` holds; an option answer has no prompt: = text); parts = messageParts (what the ledger stores). A record without an id cannot be keyed or recorded: skipped.
+ * text = what the manager wrote (T3 image boilerplate and an unknown T3 header dropped, citation blocks removed; an option answer as answerLine); raw = the record text as written, trimmed (what the UserPromptSubmit `prompt` holds; an option answer has no prompt: = text); parts = messageParts. A record without an id cannot be keyed or recorded: skipped.
  */
 export function managerMessages(path, sinceTs) {
   const session = basename(path ?? "", ".jsonl").slice(0, 8);

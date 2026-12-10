@@ -1117,64 +1117,6 @@ REQ_ID = re.compile(r"(?<![A-Za-z0-9_])req:(\d+)(?![A-Za-z0-9_])")  # reference 
 REQ_RECORD = re.compile(r"\(req:(\d+)\)")  # record form written by `rec at+record`; a bare REQ_ID never closes a request
 MSG_KEY = re.compile(r"[0-9A-Za-z-]{8}\.[0-9a-f]{8}")  # fullmatch; = sticky.mjs MESSAGE_KEY (tests/test_parity.py)
 
-# Secrets in manager text, masked before a `msg` row holds it. Each prefix pattern names its family (`[masked:<family>]`); a keyword form keeps the key and masks the value. Prefixes match on a word start only, so hashes, ids and paths stay as written.
-SECRET_PATTERNS = [
-    (re.compile(r"-----BEGIN ([A-Z0-9 ]+)-----[\s\S]*?-----END \1-----"), "pem"),
-    (re.compile(r"\bsk-[A-Za-z0-9_\-]{16,}"), "sk"),
-    (re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}"), "github_pat"),
-    (re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}"), "gh"),
-    (re.compile(r"\bxox[a-z]-[A-Za-z0-9\-]{10,}"), "xox"),
-    (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), "AKIA"),
-    (re.compile(r"\bAIza[0-9A-Za-z_\-]{30,}"), "AIza"),
-]
-# Keyword form: the identifier may carry a prefix or suffix (`access_token`, `client_secret`); the label is the keyword. A value is masked only at 8+ characters and not a plain number or amount, except password / passwd / ssid (any non-empty value).
-SECRET_KEYWORD = re.compile(r"\b(?P<name>\w*(?P<kw>password|passwd|token|secret|api_key|ssid))(?P<sep>\s*[:=]\s*)(?P<value>\"[^\"\n]*\"|'[^'\n]*'|[^\s\"',;\[]+)", re.I)
-SECRET_ANY_LENGTH = ("password", "passwd", "ssid")  # any non-empty value masked: these values are short by nature
-SECRET_AMOUNT = re.compile(r"[-+$€£]?\d[\d.,_]*[KMBTkmbt%]?")  # 500, 1,000, 12.5K, $3, 40%: a count or amount, not a secret
-
-
-def mask_secrets(text: str) -> tuple[str, int]:
-    """(text with each secret replaced by `[masked:<family>]`, count). A keyword value starting `[` is already masked and is left alone."""
-    n = 0
-    for pattern, family in SECRET_PATTERNS:
-        text, k = pattern.subn(f"[masked:{family}]", text)
-        n += k
-    masked = []
-
-    def keyword(m: re.Match) -> str:
-        value = m.group("value")
-        inner = value[1:-1] if value[:1] in ('"', "'") else value
-        if not inner or (m.group("kw").lower() not in SECRET_ANY_LENGTH and (len(inner) < 8 or SECRET_AMOUNT.fullmatch(inner))):
-            return m.group(0)
-        masked.append(1)
-        return f"{m.group('name')}{m.group('sep')}[masked:{m.group('kw').lower()}]"
-
-    text = SECRET_KEYWORD.sub(keyword, text)
-    return text, n + len(masked)
-
-
-def msg_fields(parts: dict) -> tuple[dict, int]:
-    """`msg` row fields of one manager message (hooks/sticky.mjs `messageParts`: {text, quotes, answers}), every string masked -> (fields, masks). A field is written only when non-empty."""
-    masks = 0
-
-    def clean(s: str) -> str:
-        nonlocal masks
-        s, k = mask_secrets(s)
-        masks += k
-        return s
-
-    fields: dict = {}
-    text = clean(parts.get("text") or "")
-    if text:
-        fields["text"] = text
-    quotes = [{k: clean(v) for k, v in q.items()} for q in parts.get("quotes") or []]
-    if quotes:
-        fields["quotes"] = quotes
-    answers = [{k: clean(v) for k, v in a.items()} for a in parts.get("answers") or []]
-    if answers:
-        fields["answers"] = answers
-    return fields, masks
-
 # Seat: a PM's identity = its T3 thread unless that is a delegated child's, else its Claude session id. Rows store the full session id; seat() derives the seat on read. lib/seat.mjs is the twin (tests/test_parity.py holds both to one fixture).
 SESSION_ENV = "CLAUDE_CODE_SESSION_ID"  # set by Claude Code in the Bash tool environment
 SEAT_UNKNOWN = f"seat: unknown (no {SESSION_ENV})"  # `rec` prints it on stderr when the env is unset: its rows then keep the message keys' 8-char prefix
