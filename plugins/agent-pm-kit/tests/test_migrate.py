@@ -2124,39 +2124,29 @@ class OptinRow(unittest.TestCase):
         self.assertTrue(before <= row["ts"] <= after, row)
 
 
-MSG_ID = "0.1.25_msg_text"
+FOLD_ID = "0.1.25_fold_decisions"
+FOLD_PATH = os.path.join(os.path.dirname(os.path.dirname(TOOL)), "migrations", "0.1.25_fold_decisions.py")
 
 
-class MsgText(unittest.TestCase):
-    """The shipped 0.1.25_msg_text through the real migrate.py: a msg key whose transcript holds its message gets the text (secret masked), a key whose session has no transcript a gone marker,
-    a key missing from its one transcript too (listed), an empty message `text: ""`; an ambiguous session is skipped and listed; a rerun writes nothing."""
+class FoldDecisions(unittest.TestCase):
+    """The shipped 0.1.25_fold_decisions through the real migrate.py: a decision `req` row (`at` a request + `record`, not folded yet) moves to its message (`msg` row with `records`) and its request closes into the one it decided; a row without `msg` only closes; a folded row and a row with no `record` stay as they are; plan lists each fold + the count; a rerun writes nothing. In process: a failed verify puts the ledger bytes back."""
 
     TS = "2026-12-01T09:00:00.000Z"
-    ROWS = [{"t": "optin", "ts": TS, "session": None},  # else 0.1.22_optin_row is pending too and `apply` runs it
-            {"t": "msg", "key": "aaaa1111.00000001", "session": "aaaa1111", "ts": TS, "reqs": None},
-            {"t": "msg", "key": "bbbb2222.00000002", "session": "bbbb2222", "ts": "2026-12-01T10:00:00.000Z", "reqs": ["req:1"]},
-            {"t": "msg", "key": "cccc3333.00000003", "session": "cccc3333", "ts": TS, "reqs": None, "text": "stored already"},
-            {"t": "msg", "key": "dddd4444.00000004", "session": "dddd4444", "ts": TS, "reqs": None},
-            {"t": "msg", "key": "eeee5555.00000005", "session": "eeee5555", "ts": TS, "reqs": None},
-            {"t": "msg", "key": "ffff6666.00000006", "session": "ffff6666", "ts": TS, "reqs": None},
-            {"t": "msg", "key": "gggg7777.77777777", "session": "gggg7777", "ts": TS, "reqs": None},  # legacy: the user record's uuid, not its promptId
-            {"t": "msg", "key": "hhhh8888.00000088", "session": "hhhh8888", "ts": TS, "reqs": None}]  # an automated task notice
+    ROWS = [{"t": "optin", "ts": TS, "session": None},  # else 0.1.22_optin_row is pending too
+            {"t": "req", "id": "req:1", "ts": TS, "session": "aaaa1111", "msg": "aaaa1111.00000001", "text": "replan the ledger"},
+            {"t": "req", "id": "req:2", "ts": "2026-12-01T10:00:00.000Z", "session": "bbbb2222", "msg": "bbbb2222.00000002", "text": "good, go with B", "at": "req:1", "record": "chose option B"},
+            {"t": "req", "id": "req:3", "ts": TS, "session": "cccc3333", "msg": "cccc3333.00000003", "text": "older decision", "at": "req:1", "record": "older"},
+            {"t": "close", "node": "req:3", "into": "req:1", "reason": "migrated: decision on req:1", "ts": TS, "session": None},  # already folded
+            {"t": "req", "id": "req:4", "ts": TS, "session": "dddd4444", "msg": "dddd4444.00000004", "text": "see req:1", "at": "req:1"},  # a reference, no record: stays open
+            {"t": "req", "id": "req:5", "ts": TS, "session": None, "text": "no message key", "at": "req:1", "record": "kept"}]  # no msg: only the close row
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
         self.p = os.path.join(self.tmp, "proj")
-        self.cfg = os.path.join(self.tmp, "claude")
         self.env = {k: v for k, v in os.environ.items() if k not in ("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_SESSION_ID")}
-        self.env.update(HOME=self.tmp, USERPROFILE=self.tmp, CLAUDE_CONFIG_DIR=self.cfg)
+        self.env.update(HOME=self.tmp, USERPROFILE=self.tmp, CLAUDE_CONFIG_DIR=os.path.join(self.tmp, "claude"))
         self.w("docs/.agent/.project-docs", "")
         self.w(LEDGER_REL, "".join(json.dumps(r) + "\n" for r in self.ROWS))
-        self.transcript("aaaa1111", "p1", [("00000001", self.TS, "deploy token: quartzfox42 please")])
-        self.transcript("ffff6666", "p1", [("00000006", self.TS, "")])
-        self.transcript("dddd4444", "p1", [("00000009", self.TS, "another message")])
-        self.transcript("eeee5555", "p1", [("00000005", self.TS, "twice")])
-        self.transcript("eeee5555", "p2", [("00000005", self.TS, "twice")])
-        self.transcript("gggg7777", "p1", [("00000099", self.TS, "legacy text", f"{'7' * 8}-1111-4111-8111-111111111111")])
-        self.transcript("hhhh8888", "p1", [("00000088", "2026-12-01T11:00:00.000Z", "<task-notification>done</task-notification>", None, {"kind": "task-notification"})])
 
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
@@ -2167,19 +2157,6 @@ class MsgText(unittest.TestCase):
         with open(f, "w", encoding="utf-8", newline="\n") as fh:
             fh.write(text)
 
-    def transcript(self, session, project, records):
-        """A session file `<session>.jsonl` in a project dir of the test config dir: one typed prompt per (message id, ts, text[, uuid, origin])."""
-        rows = []
-        for mid, ts, text, *extra in records:
-            uuid, origin = (extra + [None, None])[:2]
-            row = {"type": "user", "uuid": uuid or f"{mid}-1111-4111-8111-111111111111", "promptId": f"{mid}-0000-4000-8000-000000000000", "promptSource": "sdk",
-                   "timestamp": ts, "message": {"role": "user", "content": text}}
-            rows.append({**row, "origin": origin} if origin else row)
-        d = os.path.join(self.cfg, "projects", project)
-        os.makedirs(d, exist_ok=True)
-        with open(os.path.join(d, f"{session}.jsonl"), "w", encoding="utf-8") as fh:
-            fh.write("".join(json.dumps(r) + "\n" for r in rows))
-
     def mig(self, *args):
         r = subprocess.run([sys.executable, "-I", TOOL, *args, "--project", self.p], capture_output=True, text=True, env=self.env)
         return r.returncode, json.loads(r.stdout)
@@ -2188,34 +2165,51 @@ class MsgText(unittest.TestCase):
         with open(os.path.join(self.p, *LEDGER_REL.split("/")), encoding="utf-8") as fh:
             return [json.loads(x) for x in fh.read().splitlines()]
 
-    def test_plan_counts_and_lists_skipped_keys_and_writes_nothing(self):
+    def test_plan_lists_each_fold_and_writes_nothing(self):
         before = self.rows()
-        rc, out = self.mig("plan", MSG_ID)
+        rc, out = self.mig("plan", FOLD_ID)
         self.assertEqual(rc, 0)
         (entry,) = out
         self.assertTrue(entry["pending"])
-        self.assertEqual(sorted(entry["lines"]), sorted([
-            "docs/.agent/.ledger.jsonl: msg dddd4444.00000004: marked gone -- 0 manager messages for the key in its transcript",
-            "docs/.agent/.ledger.jsonl: msg eeee5555.00000005: skipped -- 2 transcripts for session eeee5555",
-            "docs/.agent/.ledger.jsonl: 3 message(s) stored (1 secret(s) masked), 1 automated notice(s), 2 marked gone, 1 skipped"]))
+        self.assertEqual(entry["lines"], [
+            "docs/.agent/.ledger.jsonl: fold req:2 -> req:1",
+            "docs/.agent/.ledger.jsonl: fold req:5 -> req:1",
+            "docs/.agent/.ledger.jsonl: 2 decision(s) moved to their message, 2 request(s) folded"])
         self.assertEqual(self.rows(), before)
 
-    def test_apply_stores_found_text_masked_marks_gone_and_a_rerun_writes_nothing(self):
+    def test_apply_moves_decisions_to_their_message_and_a_rerun_writes_nothing(self):
         before = self.rows()
-        self.assertEqual(self.mig("apply", MSG_ID), (0, {"applied": [MSG_ID]}))
-        added = {r["key"]: r for r in self.rows()[len(before):]}
-        self.assertEqual(added, {
-            "aaaa1111.00000001": {"t": "msg", "key": "aaaa1111.00000001", "session": None, "ts": self.TS, "reqs": None, "text": "deploy token: [masked:token] please"},
-            "bbbb2222.00000002": {"t": "msg", "key": "bbbb2222.00000002", "session": None, "ts": "2026-12-01T10:00:00.000Z", "reqs": None, "gone": True},
-            "dddd4444.00000004": {"t": "msg", "key": "dddd4444.00000004", "session": None, "ts": self.TS, "reqs": None, "gone": True},
-            "ffff6666.00000006": {"t": "msg", "key": "ffff6666.00000006", "session": None, "ts": self.TS, "reqs": None, "text": ""},
-            "gggg7777.77777777": {"t": "msg", "key": "gggg7777.77777777", "session": None, "ts": self.TS, "reqs": None, "text": "legacy text"},
-            "hhhh8888.00000088": {"t": "msg", "key": "hhhh8888.00000088", "session": None, "ts": "2026-12-01T11:00:00.000Z", "reqs": None, "auto": True}})
+        self.assertEqual(self.mig("apply", FOLD_ID), (0, {"applied": [FOLD_ID]}))
         self.assertEqual(self.rows()[:len(before)], before)
+        added = self.rows()[len(before):]
+        self.assertEqual(added[0], {"t": "msg", "key": "bbbb2222.00000002", "session": None, "ts": "2026-12-01T10:00:00.000Z", "reqs": ["req:1"], "records": {"req:1": "chose option B"}})
+        self.assertEqual([{k: v for k, v in r.items() if k != "ts"} for r in added[1:]], [
+            {"t": "close", "node": "req:2", "into": "req:1", "reason": "migrated: decision on req:1", "session": None},
+            {"t": "close", "node": "req:5", "into": "req:1", "reason": "migrated: decision on req:1", "session": None}])
+        self.assertRegex(added[1]["ts"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$")
         after = self.rows()
-        self.assertEqual(self.mig("apply", MSG_ID), (0, {"applied": []}))  # only the ambiguous key is left: not pending, nothing written
+        self.assertEqual(self.mig("apply", FOLD_ID), (0, {"applied": []}))  # folded: not pending, nothing written
         self.assertEqual(self.rows(), after)
-        self.assertNotIn(MSG_ID, [m["id"] for m in self.mig("list")[1]])
+        self.assertNotIn(FOLD_ID, [m["id"] for m in self.mig("list")[1]])
+
+    def test_failed_verify_restores_the_ledger(self):
+        spec = importlib.util.spec_from_file_location("fold_decisions_0_1_25", FOLD_PATH)
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        ledger = os.path.join(self.p, *LEDGER_REL.split("/"))
+        with open(ledger, "rb") as fh:
+            raw = fh.read()
+        real, calls = m.read_ledger, []
+
+        def read(path):  # 1st read: the candidates under the lock; 2nd: the verify, which sees one row short
+            calls.append(path)
+            rows = real(path)
+            return rows[:-1] if len(calls) == 2 else rows
+
+        with mock.patch.object(m, "read_ledger", side_effect=read), self.assertRaisesRegex(RuntimeError, "verify: the ledger does not end with the fold rows"):
+            m.apply(self.p)
+        with open(ledger, "rb") as fh:
+            self.assertEqual(fh.read(), raw)
 
 
 class CostUsdOnly(unittest.TestCase):
