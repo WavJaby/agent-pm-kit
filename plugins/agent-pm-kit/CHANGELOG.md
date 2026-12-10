@@ -17,6 +17,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - A new request scoring 0.35 or more against an earlier one (open or closed) is refused and names that request, unless `new` gives a reason. Nearby requests print as `?` lines.
 
 ### Fixed
+- `context_usage.py --state` shows only the first worker node and a count of the rest, keeping session-start output compact.
 - `docs_state.py show --clean --session <id>` no longer blocks compaction on an ended routing attempt or commit-less implementer hand-back while a later-started dispatch of the same task is still running (such as a capped worker's continuation).
 - `context_usage.py --state` reads Codex's own latest usage-log entry (or prints `quota codex: no reading`) instead of falling back to `.claude/usage-now.json` when an `accounts.json` entry has no `cfg`.
 

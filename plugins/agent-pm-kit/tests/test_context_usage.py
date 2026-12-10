@@ -204,11 +204,23 @@ class ConfigDirs(unittest.TestCase):
             for sid, thread, acct in ((A, "", "fedcba9876543210"), ("iiiiiiii-worker", "thread:delegated-task:run12345", "abcdef0123456789")):
                 f.write(json.dumps({"t": now - 3000, "session_id": sid, "acct": acct, "cfg": ".claude", "source": "startup", "thread": thread}) + "\n")
         self.assertEqual(self.worker_out(), [
-            "worker impl-x running 2m ago claude-sonnet-5-5 acct abcdef nodes G3e,G3c [run12345]",  # delegate_task: the worker thread's session-acct row
+            "worker impl-x running 2m ago claude-sonnet-5-5 acct abcdef nodes G3e (+1) [run12345]",  # delegate_task: the worker thread's session-acct row
             "worker lost-one running 20h00m ago ? acct fedcba nodes - [lost0001]",  # native Agent: the dispatching session's row; no model recorded
             "worker audit reported:completed 10m ago claude-opus-5-5 acct fedcba nodes - [c7d8e9f0]",
         ])
         self.assertNotIn("not derivable locally", self.ctx("--state"))  # the worker lines replace the typed-by-hand pointer
+
+    def test_worker_lines_node_counts(self):
+        now = time.time()
+        self.write_ledger([
+            {"t": "dispatch", "ts": self.iso(now - 60 * (i + 1)), "session": A, "id": f"node000{i}", "task": task, "nodes": nodes}
+            for i, (task, nodes) in enumerate((("none", []), ("one", ["item"]), ("several", ["item", "code", "test"])))
+        ])
+        self.assertEqual(self.worker_out(), [
+            "worker none running 1m ago ? acct ? nodes - [node0000]",
+            "worker one running 2m ago ? acct ? nodes item [node0001]",
+            "worker several running 3m ago ? acct ? nodes item (+2) [node0002]",
+        ])
 
     def test_worker_lines_capped_at_ten_with_a_more_line(self):
         now = time.time()

@@ -17,7 +17,7 @@ their context cap show up too.
     A live --extend replaces the three: normal below K, the stop text from K.
   child <task> active|ended|stopped-mid-turn <age> ago ctx <N>K [<id>] -- one per worker transcript written within --hours, newest per task name (continuations share it); task ? = no Task: line, one line each.
     active = written < 10 min ago; ended = last record is an end_turn; stopped-mid-turn = neither (interrupted, or a wait longer than 10 min).
-  worker <task> running|reported:<status> <age> ago <model> acct <hash6> nodes <ids|-> [<id tail>] -- one per ledger `dispatch` row (docs/.agent/.ledger.jsonl of the project --cwd is in; hooks/dispatch-log.mjs): running = no `report` row for its id (always listed), reported = within --hours (age since the report); running first, then newest first, 10 lines + a "(+N more)" line.
+  worker <task> running|reported:<status> <age> ago <model> acct <hash6> nodes <first id|-> [(+N)] [<id tail>] -- first node and count of remaining nodes; one per ledger `dispatch` row (docs/.agent/.ledger.jsonl of the project --cwd is in; hooks/dispatch-log.mjs): running = no `report` row for its id (always listed), reported = within --hours (age since the report); running first, then newest first, 10 lines + a "(+N more)" line.
     acct = session-acct row of the worker's thread (delegate_task) or of the dispatching session (native Agent), `?` when none records it; no project ledger or no dispatch rows -> no worker lines.
   quota <acct> 5h N% 7d N% (7d reset in <t>; read <age> ago) -- per account in <state>/accounts.json, from its usage-now.json as last written by usage_refresh.py / the statusline (not refreshed here).
   The PM session is --session, else the newest transcript within --hours that is not a worker (quota_lib.is_worker: session-acct thread row, else a brief behind its T3 sender line).
@@ -418,7 +418,9 @@ def worker_lines(cwd, hours, now):
         acct = resolve(sid, t or now) if sid else None
         state = f"reported:{rep.get('status', '?')}" if rep else "running"
         age = f" {ago(now, shown)} ago" if shown is not None else ""
-        lines.append((rep is None, shown or 0, f"worker {r.get('task') or '?'} {state}{age} {r.get('model') or '?'} acct {acct[:6] if acct else '?'} nodes {','.join(r.get('nodes') or []) or '-'} [{r['id'][-8:]}]"))
+        nodes = r.get('nodes') or []
+        node = (nodes[0] + (f" (+{len(nodes) - 1})" if len(nodes) > 1 else "")) if nodes else "-"
+        lines.append((rep is None, shown or 0, f"worker {r.get('task') or '?'} {state}{age} {r.get('model') or '?'} acct {acct[:6] if acct else '?'} nodes {node} [{r['id'][-8:]}]"))
     lines.sort(key=lambda x: (not x[0], -x[1]))
     out = [x[2] for x in lines[:CHILDREN_SHOWN]]
     return out + ([f"worker (+{len(lines) - CHILDREN_SHOWN} more)"] if len(lines) > CHILDREN_SHOWN else [])
