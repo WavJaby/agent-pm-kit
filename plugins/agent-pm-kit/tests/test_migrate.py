@@ -2385,6 +2385,13 @@ class TestMigration0125RoutingKeys(unittest.TestCase):
         self.m.apply(self.root)
         self.assertNotIn("route.ladder", self.read())
 
+    def test_v1_6_trial_ladder_with_design_is_dropped_and_printed(self):  # A1: route_pick accepts design on a rung; the migration still drops it
+        self.write({"route.trial.ladder": "mechanical / design bounded"})
+        lines = "\n".join(self.m.plan(self.root))
+        self.assertIn("route.trial.ladder = 'mechanical / design bounded': dropped", lines)
+        self.m.apply(self.root)
+        self.assertNotIn("route.ladder", self.read())
+
     def test_v1_6_second_apply_keeps_the_first_backup(self):
         self.write({"route.pin": {"bounded": "haiku max"}})
         self.m.apply(self.root)

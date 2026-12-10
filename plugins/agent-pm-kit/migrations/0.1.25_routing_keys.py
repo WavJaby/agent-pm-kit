@@ -52,15 +52,18 @@ def _held(u):
     return [k for k in u if _is_retired(k)] + [k for k in temps if _is_retired(k)]
 
 
+MIGRATED_OFF_LADDER = ("design", "plan")  # retired trial ladders named them; route_pick no longer refuses them (A1: on no rung)
+
+
 def _ladder_ok(v):
-    """True when route.ladder accepts the string v (route_pick.ladder_of: no unknown kind, no repeat, no design / plan)."""
+    """True when route.ladder accepts the string v (route_pick.ladder_of: no unknown kind, no repeat) and it names no design / plan."""
     if not isinstance(v, str):
         return False
     try:
-        _lib()[2].ladder_of(v)
+        rungs = _lib()[2].ladder_of(v)
     except ValueError:
         return False
-    return True
+    return not {k for r in rungs for k in r} & set(MIGRATED_OFF_LADDER)
 
 
 def convert(u, now):

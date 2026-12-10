@@ -188,16 +188,13 @@ def cost_of(cell, kind, plan, bench, fits, own):
 
 # ---- config parsers -----------------------------------------------------------------------------------------------
 
-OFF_LADDER = ("design", "plan")  # A1: on no rung; they open only to tried efforts, the fallback serves the rest
-
-
 def ladder_of(text):
-    """route.ladder 'kind kind / kind' -> rungs [[kind, ...], ...], easiest first. Each kind of route_log.KINDS in one rung at most; design and plan never."""
+    """route.ladder 'kind kind / kind' -> rungs [[kind, ...], ...], easiest first. Each kind of route_log.KINDS in one rung at most; a kind on no rung is allowed (A1)."""
     import route_log as rl
     rungs = [r.split() for r in text.split("/")]
     flat = [k for r in rungs for k in r]
-    if not flat or not all(rungs) or len(set(flat)) != len(flat) or set(flat) - set(rl.KINDS) or set(flat) & set(OFF_LADDER):
-        raise ValueError(f"route.ladder {text!r}: rungs 'kind kind / kind', each kind of route_log.KINDS in one rung at most, design and plan excluded")
+    if not flat or not all(rungs) or len(set(flat)) != len(flat) or set(flat) - set(rl.KINDS):
+        raise ValueError(f"route.ladder {text!r}: rungs 'kind kind / kind', each kind of route_log.KINDS in one rung at most")
     return rungs
 
 
