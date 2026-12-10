@@ -1,0 +1,18 @@
+{
+  "name": "agent-pm-kit-toolchain",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "node tools/build_plugin.ts",
+    "build:test": "node tools/build_plugin.ts --test"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "esbuild": "0.28.2",
+    "typescript": "7.0.2"
+  }
+}
