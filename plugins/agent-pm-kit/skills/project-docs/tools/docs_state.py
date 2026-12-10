@@ -178,7 +178,7 @@ def _near(text: str, node: str | None, g: Graph, rows: list[dict], session: str 
     cited = {e["to"] for e in g.edges if e["type"] == "cites" and e["from"] == doc} if doc else set()
     in_doc = [rid for rid, n in reqs.items() if doc and (rid in cited or g.nodes.get(n.get("at") or "", {}).get("doc") == doc)]
     lexical = sorted((rid for rid in scores if rid in reqs and scores[rid] >= SIMILAR_SHOW), key=lambda rid: -scores[rid])
-    order = [(rid, "lexical") for rid in lexical[:3]] + [(rid, "doc") for rid in in_doc[::-1][:3]] + [(rid, "recent") for rid in _recent(rows, session)]
+    order = [(rid, "lexical") for rid in lexical[:3]] + [(rid, "doc") for rid in in_doc[::-1][:3]] + [(rid, "recent") for rid in _recent(rows, session) if rid in reqs]
     cands, seen = [], set()
     for rid, kind in order:
         if rid not in seen:

@@ -2805,6 +2805,9 @@ def requests_as_items(root: Path, P: str, N: str, rec, rows, snapshot, py, commi
     check("fold: the duplicate closes into req:4 (`x <dup> folded into req:4`), its messages move to req:4; close row carries into",
           p.returncode == 0 and f"x {dup} folded into req:4" in p.stdout.splitlines() and (rows()[-1]["t"], rows()[-1].get("node"), rows()[-1].get("into")) == ("close", dup, "req:4")
           and nodes[dup]["state"] == "closed" and nodes[dup]["closed_by"] == "fold" and "a1b2c3d4.00000053" in nodes["req:4"]["msgs"], p.stdout + p.stderr)
+    before = snapshot()
+    p = rec({"msgs": {"a1b2c3d4.00000054": [{"text": "fix both follow-ups"}]}})  # the folded request is among this session's recent ones
+    check("a near-duplicate right after a fold: refused with the near request named, no traceback", p.returncode == 2 and made in p.stderr and "Traceback" not in p.stderr and snapshot() == before, p.stdout + p.stderr)
     for name, payload in (("again (already folded)", {dup: "req:4"}), ("unknown", {"req:99": "req:4"}), ("into itself", {"req:4": "req:4"})):
         before = snapshot()
         p = rec({"fold": payload})
