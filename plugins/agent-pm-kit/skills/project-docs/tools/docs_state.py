@@ -37,6 +37,7 @@ rec: ONE call per turn, before the reply text, JSON on stdin, every key optional
       {"msgs": {"a1b2c3d4.0000000b": [{"text": "fix the parser follow-ups", "also": ["a1b2c3d4.0000000a"]}, {"ref": "req:12"}]}}
     `at` (an id'd section) + `record`: appends `- <date> [user] <record> (req:<n>)` as the last line of that section, which closes the new request in the same call. Only `(req:<n>)` records a decision; a bare `req:<n>` adds a reference edge but stays open.
     `at: "req:<m>"` + `record`: the decision is stored on the new `req` row (`at`, `record`), closing that new request; `req:<m>` stays open until its own record or landed commit. `docs_graph.py around req:<m>` lists the `decides` edge.
+    A new key's text is stored with its `msg` row: `text` (the typed words), `quotes` [{text, comment}], `answers` [{question, answer, notes?}]; secrets masked (`! <key>: <n> secret(s) masked`). A `null` message keeps its text too.
     A `msgs` key recorded before is refused (checked under the lock).
   state: the item's state, a `state` row (STATE_VALUES grammar: queued, held <blocker>, ask <question>, manager <action>, dropped <date> <why>); null = none (landed, or no longer tracked).
     A value equal to the current one writes nothing.
@@ -98,7 +99,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from _project import (ARCHIVE, EXTERNAL_ROOTS, INCREMENTAL, LAYOUT_LINE, LEDGER, MSG_KEY, OPT_IN, PRIVATE, REQ_ID, clear_migration, code_root, dispatch_nodes, git, init_private_repo, is_archived,
+from _project import (ARCHIVE, EXTERNAL_ROOTS, INCREMENTAL, LAYOUT_LINE, LEDGER, MSG_KEY, OPT_IN, PRIVATE, REQ_ID, clear_migration, code_root, dispatch_nodes, git, init_private_repo, is_archived, msg_fields,
                       drain_mode, layout_on, ledger_lock, migration_mode, opted_in_at, state_on, misplaced_private, read_doc, read_ledger, state_problem, write_doc, own_session, SEAT_UNKNOWN)
 from docs_graph import (ITEM_MARK_TYPES, UNKNOWN_REQUEST, DRAIN_DAYS, Graph, _sections, build, close_by_landing, drain_next, git_state, landed_at, lookup,
                         short)
@@ -286,7 +287,7 @@ def _manager_messages(keys: list[str], since: str | None) -> dict[str, list[dict
         script = f'''import {{ readFileSync }} from "node:fs";
 import {{ managerMessages }} from {json.dumps(STICKY.as_uri())};
 const input = JSON.parse(readFileSync(0, "utf8"));
-process.stdout.write(JSON.stringify(managerMessages(input.path, input.since).map(({{ key, ts }}) => ({{ key, ts }}))));
+process.stdout.write(JSON.stringify(managerMessages(input.path, input.since).map(({{ key, ts, parts }}) => ({{ key, ts, parts }}))));
 '''
         try:
             run = subprocess.run(["node", "--input-type=module", "-e", script], input=json.dumps({"path": str(path), "since": since}),
@@ -309,7 +310,7 @@ def _validate(payload: object, g: Graph, code: Path, rows: list[dict]) -> dict:
     errors: list[str] = []
     if not isinstance(payload, dict) or not set(payload) <= set(INPUT_KEYS):
         raise RecError(f"input must be a JSON object with keys from {', '.join(INPUT_KEYS)}")
-    plan: dict = {"msgs": {}, "state": {}, "away": {}, "commits": {}, "close": {}, "resolve": {}, "requests": {}}
+    plan: dict = {"msgs": {}, "fields": {}, "state": {}, "away": {}, "commits": {}, "close": {}, "resolve": {}, "requests": {}}
     for part in INPUT_KEYS:
         if not isinstance(payload.get(part, {}), dict):
             errors.append(f"{part}: must be an object")
@@ -325,6 +326,8 @@ def _validate(payload: object, g: Graph, code: Path, rows: list[dict]) -> dict:
             hits = manager_messages.get(key, [])
             if len(hits) != 1 or (cutoff and (not isinstance(hits[0].get("ts"), str) or hits[0]["ts"] < cutoff)):
                 errors.append(f"msgs {key}: no unique manager message at or after opt-in in the local transcript")
+            else:
+                plan["fields"][key] = msg_fields(hits[0].get("parts") or {})  # (row fields, secrets masked): stored with the key's first `msg` row
     for key, reqs in payload.get("msgs", {}).items():
         if not MSG_KEY.fullmatch(key):
             errors.append(f"msgs {key!r}: key must be <session id first 8>.<message id first 8 hex>")
@@ -542,7 +545,10 @@ def record(payload: object, now: datetime | None = None) -> list[str]:
             ids = list(dict.fromkeys(ids))
             add = [i for i in ids if i not in have]
             if key in plan["msgs"] or add:
-                new_rows.append({"t": "msg", "key": key, "session": own or key.partition(".")[0], "ts": ts, "reqs": add or None})
+                fields, masks = plan["fields"].get(key, ({}, 0))
+                if masks:
+                    out.append(f"! {key}: {masks} secret(s) masked")
+                new_rows.append({"t": "msg", "key": key, "session": own or key.partition(".")[0], "ts": ts, "reqs": add or None, **fields})
             if not ids:
                 out.append(f"= {key} null")
             elif not add:

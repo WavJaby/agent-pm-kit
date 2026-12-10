@@ -1117,6 +1117,51 @@ REQ_ID = re.compile(r"(?<![A-Za-z0-9_])req:(\d+)(?![A-Za-z0-9_])")  # reference 
 REQ_RECORD = re.compile(r"\(req:(\d+)\)")  # record form written by `rec at+record`; a bare REQ_ID never closes a request
 MSG_KEY = re.compile(r"[0-9A-Za-z-]{8}\.[0-9a-f]{8}")  # fullmatch; = sticky.mjs MESSAGE_KEY (tests/test_parity.py)
 
+# Secrets in manager text, masked before a `msg` row holds it. Each prefix pattern names its family (`[masked:<family>]`); a keyword form keeps the key and masks the value. Prefixes match on a word start only, so hashes, ids and paths stay as written.
+SECRET_PATTERNS = [
+    (re.compile(r"-----BEGIN ([A-Z0-9 ]+)-----[\s\S]*?-----END \1-----"), "pem"),
+    (re.compile(r"\bsk-[A-Za-z0-9_\-]{16,}"), "sk"),
+    (re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}"), "github_pat"),
+    (re.compile(r"\bghp_[A-Za-z0-9]{20,}"), "ghp"),
+    (re.compile(r"\bxox[bp]-[A-Za-z0-9\-]{10,}"), "xox"),
+    (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), "AKIA"),
+    (re.compile(r"\bAIza[0-9A-Za-z_\-]{30,}"), "AIza"),
+]
+SECRET_KEYWORD = re.compile(r"\b(password|passwd|token|secret|api_key|ssid)(\s*[:=]\s*)(\"[^\"\n]*\"|'[^'\n]*'|[^\s\"',;\[]+)", re.I)
+
+
+def mask_secrets(text: str) -> tuple[str, int]:
+    """(text with each secret replaced by `[masked:<family>]`, count). A keyword value starting `[` is already masked and is left alone."""
+    n = 0
+    for pattern, family in SECRET_PATTERNS:
+        text, k = pattern.subn(f"[masked:{family}]", text)
+        n += k
+    text, k = SECRET_KEYWORD.subn(lambda m: f"{m.group(1)}{m.group(2)}[masked:{m.group(1).lower()}]", text)
+    return text, n + k
+
+
+def msg_fields(parts: dict) -> tuple[dict, int]:
+    """`msg` row fields of one manager message (hooks/sticky.mjs `messageParts`: {text, quotes, answers}), every string masked -> (fields, masks). A field is written only when non-empty."""
+    masks = 0
+
+    def clean(s: str) -> str:
+        nonlocal masks
+        s, k = mask_secrets(s)
+        masks += k
+        return s
+
+    fields: dict = {}
+    text = clean(parts.get("text") or "")
+    if text:
+        fields["text"] = text
+    quotes = [{k: clean(v) for k, v in q.items()} for q in parts.get("quotes") or []]
+    if quotes:
+        fields["quotes"] = quotes
+    answers = [{k: clean(v) for k, v in a.items()} for a in parts.get("answers") or []]
+    if answers:
+        fields["answers"] = answers
+    return fields, masks
+
 # Seat: a PM's identity = its T3 thread unless that is a delegated child's, else its Claude session id. Rows store the full session id; seat() derives the seat on read. lib/seat.mjs is the twin (tests/test_parity.py holds both to one fixture).
 SESSION_ENV = "CLAUDE_CODE_SESSION_ID"  # set by Claude Code in the Bash tool environment
 SEAT_UNKNOWN = f"seat: unknown (no {SESSION_ENV})"  # `rec` prints it on stderr when the env is unset: its rows then keep the message keys' 8-char prefix

@@ -146,32 +146,67 @@ export const MESSAGE_KEY = /^[0-9A-Za-z-]{8}\.[0-9a-f]{8}$/;
 const hasToolResult = (o) => Array.isArray(o.message?.content) && o.message.content.some((x) => x?.type === "tool_result");
 
 /**
- * Text of a `user` record that answers an AskUserQuestion tool_use, or undefined. asked = Map tool_use id -> its `questions` input, from the assistant records before it: the match is the tool_use id, never the text.
- * `<header>: <answer>` per answered question, joined by "; ": header = the question's chip label (else the question text); answer = the harness's `toolUseResult.answers` value (chosen label, or the typed "Other" text; a multi-select is one comma-joined string under T3 / sdk-ts, a label array under the desktop app: joined by ", "), + ` (notes: ...)` when the manager added a note.
+ * Option answers of a `user` record that answers an AskUserQuestion tool_use: [{question, header, answer[, notes]}], or undefined. asked = Map tool_use id -> its `questions` input, from the assistant records before it: the match is the tool_use id, never the text.
+ * question = the question text (the `answers` key of toolUseResult); header = the question's chip label (else the question text); answer = its value (chosen label, or the typed "Other" text; a multi-select is one comma-joined string under T3 / sdk-ts, a label array under the desktop app: joined by ", "); notes = the manager's note when one was added.
  * No answer (declined, cancelled, an error result, empty answers) -> undefined: the record stays a tool result.
  */
-function answerText(o, asked) {
+function answersOf(o, asked) {
   if (o.type !== "user" || !Array.isArray(o.message?.content)) return undefined;
   const res = o.message.content.find((x) => x?.type === "tool_result" && asked.has(x.tool_use_id));
   const answers = o.toolUseResult?.answers;
   if (!res || res.is_error || !answers || typeof answers !== "object") return undefined;
-  const header = new Map((asked.get(res.tool_use_id) ?? []).map((q) => [q?.question, q?.header]));
+  const headers = new Map((asked.get(res.tool_use_id) ?? []).map((q) => [q?.question, q?.header]));
   const notes = o.toolUseResult.annotations ?? {};
-  const parts = Object.entries(answers).map(([q, a]) => [q, (Array.isArray(a) ? a.join(", ") : typeof a === "string" ? a : "").trim()]).filter(([, a]) => a).map(([q, a]) => {
-    const note = typeof notes[q]?.notes === "string" && notes[q].notes.trim() ? ` (notes: ${notes[q].notes.trim()})` : "";
-    return `${header.get(q) || q}: ${a}${note}`;
-  });
-  return parts.length ? parts.join("; ") : undefined;
+  const out = Object.entries(answers).map(([question, a]) => {
+    const answer = (Array.isArray(a) ? a.join(", ") : typeof a === "string" ? a : "").trim();
+    const note = typeof notes[question]?.notes === "string" ? notes[question].notes.trim() : "";
+    return { question, header: headers.get(question) || question, answer, ...(note ? { notes: note } : {}) };
+  }).filter((x) => x.answer);
+  return out.length ? out : undefined;
 }
 
-/** Why an inputRecords record is not a manager message, or null: structural fields first (they separate every non-T3 kind), then text (nothing else separates T3-injected text from the manager's). text = recordText(o); answer = answerText(o) (an option answer is the manager's words in a tool_result: no text rule applies to it). */
-function notManager(o, text, answer) {
+/** One `<header>: <answer>[ (notes: ...)]` per answer, joined by "; ": the raw text of an option answer (`text`, `raw`). */
+const answerLine = (answers) => answers.map((a) => `${a.header}: ${a.answer}${a.notes ? ` (notes: ${a.notes})` : ""}`).join("; ");
+
+// T3 appends a citation block when the manager quotes the assistant: a JSON list of {citation: {text, comment, ...}} between these tags.
+const CITATION_BLOCK = /<assistant_citations\b[^>]*>[\s\S]*?<\/assistant_citations>/g;
+
+/** Quotes [{text, comment}] of a text's citation blocks (an entry with neither text nor comment is dropped) and the text with the blocks removed. A block whose JSON does not parse gives no quotes and is removed anyway. */
+function citationParts(text) {
+  const quotes = [];
+  const rest = text.replace(CITATION_BLOCK, (block) => {
+    const inner = block.slice(block.indexOf(">") + 1, block.lastIndexOf("</assistant_citations>"));
+    try {
+      for (const c of JSON.parse(inner.slice(inner.indexOf("["), inner.lastIndexOf("]") + 1))) {
+        const quote = typeof c?.citation?.text === "string" ? c.citation.text : "";
+        const comment = typeof c?.citation?.comment === "string" ? c.citation.comment : "";
+        if (quote || comment) quotes.push({ text: quote, comment });
+      }
+    } catch { }
+    return "";
+  });
+  return { text: rest, quotes };
+}
+
+/**
+ * What the ledger keeps of a manager message: {text, quotes, answers}. text = the typed text (T3 header, attach boilerplate and citation blocks dropped); quotes = citationParts; answers = [{question, answer[, notes]}] of an option answer (text is then "": the answers hold the words).
+ * asked as answersOf. Unmasked: secrets are masked where the ledger row is written (_project.msg_fields).
+ */
+export function messageParts(o, asked = new Map()) {
+  const answers = answersOf(o, asked);
+  if (answers) return { text: "", quotes: [], answers: answers.map(({ header, ...kept }) => kept) };
+  const { text, quotes } = citationParts(recordText(o).trim());
+  return { text: text.trim().replace(T3_OTHER_HEADER, "").replace(ATTACH_BOILERPLATE, "").trim(), quotes };
+}
+
+/** Why an inputRecords record is not a manager message, or null: structural fields first (they separate every non-T3 kind), then text (nothing else separates T3-injected text from the manager's). text = recordText(o); answers = answersOf(o) (an option answer is the manager's words in a tool_result: no text rule applies to it). */
+function notManager(o, text, answers) {
   const a = o.attachment;
   // origin = a producer other than the person (task-notification, peer), except kind `human`: the CLI stamps a typed prompt with it (M2 live run).
   const produced = (x) => x && x.kind !== "human";
   if (o.isMeta || o.isCompactSummary || o.promptSource === "system" || produced(o.origin) || produced(a?.origin)) return "structural";
   if (o.rowSource === "harness" || o.rowSource === "hook") return "structural";
-  if (answer !== undefined) return null;
+  if (answers !== undefined) return null;
   if (hasToolResult(o)) return "structural";
   if (a && a.commandMode !== undefined && a.commandMode !== "prompt") return "structural";
   if (T3_HEADER.test(text)) return "t3-header";
@@ -182,10 +217,10 @@ function notManager(o, text, answer) {
 }
 
 /**
- * Manager messages of a transcript in order, with timestamp >= sinceTs (ISO string; undefined = all): [{key, ts, text, raw, promptId?, steer}]. A message = a typed prompt, a steer, or an answer to the PM's AskUserQuestion options (answerText).
+ * Manager messages of a transcript in order, with timestamp >= sinceTs (ISO string; undefined = all): [{key, ts, text, raw, parts, promptId?, steer}]. A message = a typed prompt, a steer, or an answer to the PM's AskUserQuestion options (answersOf).
  * key = session (transcript file name, = the hook's session_id) first 8 + the message id first 8: a typed prompt's `promptId` (= the UserPromptSubmit payload `prompt_id`, so the hint keys it before its record is written), an option answer's own record `uuid` (it shares the turn's promptId, one per answer), a steer attachment's `source_uuid` (it shares the running turn's promptId and no `user` record follows it).
  * Records with `forkedFrom` (history copied into a forked / side-chat session) are not this session's messages. A compaction or resume continues the same session id and file, no `forkedFrom`: its keys are unchanged.
- * text = what the manager wrote (T3 image boilerplate and an unknown T3 header dropped; an option answer as answerText); raw = the record text as written, trimmed (what the UserPromptSubmit `prompt` holds; an option answer has no prompt: = text). A record without an id cannot be keyed or recorded: skipped.
+ * text = what the manager wrote (T3 image boilerplate and an unknown T3 header dropped, citation blocks removed; an option answer as answerLine); raw = the record text as written, trimmed (what the UserPromptSubmit `prompt` holds; an option answer has no prompt: = text); parts = messageParts (what the ledger stores). A record without an id cannot be keyed or recorded: skipped.
  */
 export function managerMessages(path, sinceTs) {
   const session = basename(path ?? "", ".jsonl").slice(0, 8);
@@ -197,15 +232,15 @@ export function managerMessages(path, sinceTs) {
       continue;
     }
     if (o.forkedFrom) continue; // history a side chat / fork copied from its parent (every copied record carries `forkedFrom`, live ones never): the parent's keys already exist under its own session
-    const answer = answerText(o, asked);
-    const written = answer ?? recordText(o);
-    if (notManager(o, written, answer)) continue;
+    const answers = answersOf(o, asked);
+    const written = answers ? answerLine(answers) : recordText(o);
+    if (notManager(o, written, answers)) continue;
     const raw = written.trim();
-    const id = o.type !== "user" ? o.attachment.source_uuid : answer !== undefined ? o.uuid : o.promptId;
+    const id = o.type !== "user" ? o.attachment.source_uuid : answers ? o.uuid : o.promptId;
     const ts = o.timestamp ?? o.attachment?.timestamp; // the attachment's own record has no timestamp in the early shape (P0 mid-turn-steer): the one nested in it is its enqueue time
     if (typeof id !== "string" || (sinceTs && ts && ts < sinceTs)) continue;
-    const text = raw.replace(T3_OTHER_HEADER, "").replace(ATTACH_BOILERPLATE, "").trim();
-    out.push({ key: `${session}.${id.slice(0, 8)}`, ts, text, raw, ...(o.type === "user" ? { promptId: o.promptId } : {}), steer: o.type === "attachment" });
+    const parts = messageParts(o, asked);
+    out.push({ key: `${session}.${id.slice(0, 8)}`, ts, text: answers ? written : parts.text, raw, parts, ...(o.type === "user" ? { promptId: o.promptId } : {}), steer: o.type === "attachment" });
   }
   return out;
 }

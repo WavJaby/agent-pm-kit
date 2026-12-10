@@ -174,6 +174,37 @@ test("managerMessages: an answer counts only when it answers an AskUserQuestion 
   assert.deepEqual(managerMessages(p.transcript).map((m) => [m.key, m.text]), [["de5340d9.e1000001", "Targets: A, B; Name?: typed text (notes: keep it short)"]]);
 }));
 
+// --- messageParts (req303 S4): what the ledger keeps of a message; the synthetic texts are invented, nothing from a real transcript
+test("messageParts: a citation block -> quotes [{text, comment}], removed from text; raw keeps the block", () => withHome((h) => {
+  const block = `<assistant_citations>\n[{"citation": {"version": 1, "environmentId": "e1", "threadId": "t1", "messageId": "m1", "text": "the quoted line", "comment": "why it matters", "start": 0, "end": 15, "prefix": "a", "suffix": "b"}}, {"citation": {"text": "second quote"}}, {"citation": {}}]\n</assistant_citations>`;
+  const body = `Please check this.\n${block}`;
+  const p = project(h, [{ type: "user", uuid: uuid("c1000001"), promptId: uuid("c2000001"), timestamp: "2026-12-06T12:00:00.000Z", message: { role: "user", content: body } }]);
+  const [m] = managerMessages(p.transcript);
+  assert.deepEqual(m.parts, { text: "Please check this.", quotes: [{ text: "the quoted line", comment: "why it matters" }, { text: "second quote", comment: "" }] });
+  assert.equal(m.text, "Please check this.");
+  assert.equal(m.raw, body);
+}));
+
+test("messageParts: a citation block whose JSON does not parse is removed and gives no quotes; a plain message keeps its text and gets no quotes", () => withHome((h) => {
+  const broken = "Note.\n<assistant_citations>\n[{\"citation\": {\"text\": \n</assistant_citations>";
+  const p = project(h, [
+    { type: "user", uuid: uuid("c1000002"), promptId: uuid("c2000002"), timestamp: "2026-12-06T12:00:00.000Z", message: { role: "user", content: broken } },
+    { type: "user", uuid: uuid("c1000003"), promptId: uuid("c2000003"), timestamp: "2026-12-06T12:01:00.000Z", message: { role: "user", content: "plain 中文 text" } },
+  ]);
+  const [a, b] = managerMessages(p.transcript);
+  assert.deepEqual(a.parts, { text: "Note.", quotes: [] });
+  assert.deepEqual(b.parts, { text: "plain 中文 text", quotes: [] });
+}));
+
+test("messageParts: an option answer -> answers [{question, answer, notes}] with the question text; text stays `<header>: <answer>`", () => withHome((h) => {
+  const ask = { type: "assistant", uuid: uuid("c0000001"), message: { content: [{ type: "tool_use", id: "toolu_c1", name: "AskUserQuestion", input: { questions: [{ question: "Which scope applies here?", header: "Scope", options: [{ label: "All" }] }, { question: "Any name?", options: [{ label: "x" }] }] } }] } };
+  const answer = { type: "user", uuid: uuid("c1000004"), timestamp: "2026-12-06T12:02:00.000Z", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_c1", content: "x" }] }, toolUseResult: { answers: { "Which scope applies here?": "All", "Any name?": "typed text" }, annotations: { "Any name?": { notes: "keep it short" } } } };
+  const p = project(h, [ask, answer]);
+  const [m] = managerMessages(p.transcript);
+  assert.equal(m.text, "Scope: All; Any name?: typed text (notes: keep it short)");
+  assert.deepEqual(m.parts, { text: "", quotes: [], answers: [{ question: "Which scope applies here?", answer: "All" }, { question: "Any name?", answer: "typed text", notes: "keep it short" }] });
+}));
+
 test("stop + pending: an unrecorded option answer blocks with its key and text; recorded -> no block, pending empty", () => withHome((h) => {
   const p = project(h, ANSWER());
   assert.equal(JSON.parse(stop(h, p).out).reason.startsWith(`unrecorded manager messages: ${KEY_ANSWER} "驗證環境: 這個帳號 + 新的空專案（建議）". `), true);
