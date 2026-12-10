@@ -33,7 +33,7 @@ around NODE [--depth N]: one line each --
   node <id> <kind> <status> <size>  size: doc `<KB> <lines>L`, section `L<first>-<end>`, code file `<lines>L`
                                   up <parent> (chain, nearest first)       down <child>
   msg <key> <date>                                     a request only: each message linked to it (`<session8>.<record8>`), then its stored text: `  | ` text lines,
-                                  `  > quote -- comment`, `  ? question -> answer (notes: ...)`; bare `msg <key>` = no stored text yet; `(no text: transcript gone)` = transcript gone, `(automated notice)` = a task notice (no text kept); a text row beats both
+                                  `  > quote -- comment`, `  ? question -> answer (notes: ...)`; bare `msg <key>` = no stored text yet; `(no text found)` = no transcript here held it, `(automated notice)` = a task notice (no text kept); a text row beats both
   <d> out|in <type>[:<rel>] <other> [L<line>]          d = hops (1 unless --depth > 1); `via <id>` when d > 1
   code <STATE> <path#Symbol> [detail]                  for a doc: its citations; for a code node: who cites it
   intake (under the node line; a code `path#Symbol` or a doc `doc#Section` with a span): `read: Read <path> offset=<a> limit=<n>` (the body channel);
@@ -759,12 +759,12 @@ def _marked(marker: str, text: str) -> list[str]:
 
 def _message_lines(messages: list[dict]) -> list[str]:
     """`msg <key> <date>` per linked message, then its stored parts: `  | ` text, `  > quote -- comment`, `  ? question -> answer (notes: ...)`.
-    No stored part yet: bare `msg <key>` (backfill pending); transcript gone: `(no text: transcript gone)`. Full text, no clip."""
+    No stored part yet: bare `msg <key>` (backfill pending); transcript gone: `(no text found)`. Full text, no clip."""
     out: list[str] = []
     for m in messages:
         day = f" {m['ts'][:10]}" if isinstance(m.get("ts"), str) else ""
         if not any(f in m for f in ("text", "quotes", "answers")):  # a text row beats the markers: a later row with text wins over gone / auto
-            out.append(f"msg {m['key']}{day} (no text: transcript gone)" if m.get("gone") else f"msg {m['key']}{day} (automated notice)" if m.get("auto") else f"msg {m['key']}")
+            out.append(f"msg {m['key']}{day} (no text found)" if m.get("gone") else f"msg {m['key']}{day} (automated notice)" if m.get("auto") else f"msg {m['key']}")
         else:
             out.append(f"msg {m['key']}{day}")
             if m.get("text"):

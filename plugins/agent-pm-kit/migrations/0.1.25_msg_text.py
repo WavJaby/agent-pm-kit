@@ -2,14 +2,14 @@
 """0.1.25: a manager message's text, quotes and option answers are kept in the ledger, so they outlive the transcript (cleanupPeriodDays removes it).
 
 candidates: a `msg` key with no stored part (no row carrying text, quotes, answers, gone or auto), resolved in its session's local transcripts:
-  no transcript on this host -> gone: marker row `gone: true`, ts = the key's first msg row's ts;
+  no transcript on this host, or one transcript that does not give exactly one message for the key -> gone: marker row `gone: true`, ts = the key's first msg row's ts (a later row with text wins over it);
   one transcript, the key a manager message (sticky.managerMessages, promptId key) -> its parts, secrets masked (_project.msg_fields), ts = the message's own ts;
   one transcript, the key an automated task notice (sticky.automatedNotices) -> marker row `auto: true`, ts = the notice's ts;
   one transcript, the key a legacy key (before ec221e8: session.<uuid first 8> of a classified user record) -> that record's parts, stored under the legacy key;
   empty parts -> `text: ""` (checked, nothing to keep);
-  otherwise, or several matches -> skipped and listed, no row.
-pending: a candidate resolves to found or gone (skipped keys are not pending: the runner needs pending false after apply).
-plan: read-only, one line per skipped key + one count line. apply: the transcript reads run before the lock (one node run per session); under the ledger lock one row per key still without a stored part; verify the ledger ends with them; any failure -> the ledger restored, raise.
+  several transcripts for the session -> skipped and listed, no row.
+pending: a candidate whose session does not have several transcripts. Globs only, no transcript read: it runs at session start under a time bound.
+plan: read-only, one line per skipped key and per key its transcript does not hold, + one count line. apply: the transcript reads run before the lock (one node run per session); under the ledger lock one row per key still without a stored part; verify the ledger ends with them; any failure -> the ledger restored, raise.
 A rerun finds no candidate and writes nothing.
 """
 import json
@@ -51,14 +51,14 @@ def _by_session(missing: dict[str, dict]) -> dict[str, list[str]]:
 
 
 def _resolve(root) -> dict[str, dict]:
-    """key -> {status: found | gone | auto | skipped, row: first msg row, fields (found: row fields incl. ts), masks, why}. Transcript reads only, nothing written."""
+    """key -> {status: found | gone | auto | skipped, row: first msg row, fields (found: row fields incl. ts), masks, why (skipped; gone with a transcript)}. Transcript reads only, nothing written."""
     missing = _missing(read_ledger(_ledger(root)))
     out: dict[str, dict] = {}
     readable: list[str] = []
     for prefix, keys in _by_session(missing).items():
         matches = docs_state.session_transcripts(prefix)
         if not matches:
-            out.update({k: {"status": "gone", "row": missing[k], "why": "no transcript on this host"} for k in keys})
+            out.update({k: {"status": "gone", "row": missing[k]} for k in keys})
         elif len(matches) > 1:
             out.update({k: {"status": "skipped", "row": missing[k], "why": f"{len(matches)} transcripts for session {prefix}"} for k in keys})
         else:
@@ -73,12 +73,10 @@ def _resolve(root) -> dict[str, dict]:
         row = missing[key]
         hits = messages.get(key) or legacy.get(key) or []
         if key in notices and not hits:
-            n = notices[key]
-            out[key] = {"status": "auto", "row": row, "ts": n[0].get("ts")} if len(n) == 1 and isinstance(n[0].get("ts"), str) else \
-                {"status": "skipped", "row": row, "why": f"{len(n)} automated notices with this key"}
+            out[key] = {"status": "auto", "row": row, "ts": notices[key][0].get("ts") or row.get("ts")}
             continue
         if len(hits) != 1 or not isinstance(hits[0].get("ts"), str):
-            out[key] = {"status": "skipped", "row": row, "why": f"{len(hits)} manager messages for the key in its transcript"}
+            out[key] = {"status": "gone", "row": row, "why": f"{len(hits)} manager messages for the key in its transcript"}
             continue
         fields, masks = msg_fields(hits[0].get("parts") or {})
         out[key] = {"status": "found", "row": row, "fields": {"ts": hits[0]["ts"], **(fields or {"text": ""})}, "masks": masks}
@@ -87,14 +85,14 @@ def _resolve(root) -> dict[str, dict]:
 
 def pending(root):
     ledger = _ledger(root)
-    return ledger.is_file() and any(v["status"] in ("found", "gone", "auto") for v in _resolve(root).values())
+    return ledger.is_file() and any(len(docs_state.session_transcripts(prefix)) < 2 for prefix in _by_session(_missing(read_ledger(ledger))))
 
 
 def plan(root):
     res = _resolve(root)
     if not res:
         return []
-    lines = [f"docs/{LEDGER}: msg {k}: skipped -- {v['why']}" for k, v in res.items() if v["status"] == "skipped"]
+    lines = [f"docs/{LEDGER}: msg {k}: {'skipped' if v['status'] == 'skipped' else 'marked gone'} -- {v['why']}" for k, v in res.items() if v.get("why")]
     count = {s: sum(v["status"] == s for v in res.values()) for s in ("found", "auto", "gone", "skipped")}
     masked = sum(v["masks"] for v in res.values() if v["status"] == "found")
     return [*lines, f"docs/{LEDGER}: {count['found']} message(s) stored ({masked} secret(s) masked), {count['auto']} automated notice(s), "

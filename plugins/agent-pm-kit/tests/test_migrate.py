@@ -2129,7 +2129,7 @@ MSG_ID = "0.1.25_msg_text"
 
 class MsgText(unittest.TestCase):
     """The shipped 0.1.25_msg_text through the real migrate.py: a msg key whose transcript holds its message gets the text (secret masked), a key whose session has no transcript a gone marker,
-    an empty message `text: ""`; an ambiguous session and a key missing from its transcript are skipped and listed; a rerun writes nothing."""
+    a key missing from its one transcript too (listed), an empty message `text: ""`; an ambiguous session is skipped and listed; a rerun writes nothing."""
 
     TS = "2026-12-01T09:00:00.000Z"
     ROWS = [{"t": "optin", "ts": TS, "session": None},  # else 0.1.22_optin_row is pending too and `apply` runs it
@@ -2195,9 +2195,9 @@ class MsgText(unittest.TestCase):
         (entry,) = out
         self.assertTrue(entry["pending"])
         self.assertEqual(sorted(entry["lines"]), sorted([
-            "docs/.agent/.ledger.jsonl: msg dddd4444.00000004: skipped -- 0 manager messages for the key in its transcript",
+            "docs/.agent/.ledger.jsonl: msg dddd4444.00000004: marked gone -- 0 manager messages for the key in its transcript",
             "docs/.agent/.ledger.jsonl: msg eeee5555.00000005: skipped -- 2 transcripts for session eeee5555",
-            "docs/.agent/.ledger.jsonl: 3 message(s) stored (1 secret(s) masked), 1 automated notice(s), 1 marked gone, 2 skipped"]))
+            "docs/.agent/.ledger.jsonl: 3 message(s) stored (1 secret(s) masked), 1 automated notice(s), 2 marked gone, 1 skipped"]))
         self.assertEqual(self.rows(), before)
 
     def test_apply_stores_found_text_masked_marks_gone_and_a_rerun_writes_nothing(self):
@@ -2207,6 +2207,7 @@ class MsgText(unittest.TestCase):
         self.assertEqual(added, {
             "aaaa1111.00000001": {"t": "msg", "key": "aaaa1111.00000001", "session": None, "ts": self.TS, "reqs": None, "text": "deploy token: [masked:token] please"},
             "bbbb2222.00000002": {"t": "msg", "key": "bbbb2222.00000002", "session": None, "ts": "2026-12-01T10:00:00.000Z", "reqs": None, "gone": True},
+            "dddd4444.00000004": {"t": "msg", "key": "dddd4444.00000004", "session": None, "ts": self.TS, "reqs": None, "gone": True},
             "ffff6666.00000006": {"t": "msg", "key": "ffff6666.00000006", "session": None, "ts": self.TS, "reqs": None, "text": ""},
             "gggg7777.77777777": {"t": "msg", "key": "gggg7777.77777777", "session": None, "ts": self.TS, "reqs": None, "text": "legacy text"},
             "hhhh8888.00000088": {"t": "msg", "key": "hhhh8888.00000088", "session": None, "ts": "2026-12-01T11:00:00.000Z", "reqs": None, "auto": True}})
