@@ -4,6 +4,8 @@ Expected numbers are hand-computed in comments, never derived by calling the cod
 Every closing reason has a test that makes it fire.
 Default: read-only (temp directories only)
 """
+import contextlib
+import io
 import json
 import math
 import os
@@ -256,6 +258,9 @@ class TestRouteCli(unittest.TestCase):
     def test_rank_ignores_unknown_old_route_keys(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             home = os.path.realpath(tmp)
+            project = os.path.join(home, "repo")
+            os.makedirs(project)
+            self.assertEqual(subprocess.run(["git", "init", "-q", project]).returncode, 0)
             state = os.path.join(home, ".agent-pm-kit")
             os.makedirs(os.path.join(state, "delegation-orchestrator"), exist_ok=True)
             os.makedirs(os.path.join(state, "routing"), exist_ok=True)
@@ -270,11 +275,46 @@ class TestRouteCli(unittest.TestCase):
             with open(os.path.join(state, "routing", "fits.json"), "w", encoding="utf-8") as fh:
                 json.dump({"written": now, "plans": {"max5x": {"opus": {"w5": 2.0, "w7": 0.2}}}, "tasks": [], "ratio": 2.0, "spread": 1.5}, fh)
             env = {**os.environ, "HOME": home, "USERPROFILE": home}
-            r = subprocess.run([sys.executable, "-I", ROUTE, "--state", state, "rank", "design", "--json"], env=env, capture_output=True, text=True, timeout=60)
+            r = subprocess.run([sys.executable, "-I", ROUTE, "--state", state, "rank", "design", "--json"], env=env, capture_output=True, text=True, timeout=60, cwd=project)
             self.assertEqual(r.returncode, 0, r.stderr)
             doc = json.loads(r.stdout)
             self.assertEqual(doc["kind"], "design")
             self.assertEqual(doc["fallback"], "opus medium claude-code")
+            rows, bad = rl.read_rows(state)
+            self.assertEqual(bad, 0)
+            self.assertEqual(len(rows), 1)
+            pick = rows[0]
+            self.assertEqual((pick["type"], pick["kind"], pick["project"]), ("pick", "design", project.replace("\\", "/")))
+            self.assertEqual(pick["pick"], {"model": "opus", "effort": "medium", "harness": "claude-code", "budget": "acct1"})
+            # No prior/outcomes -> p0 = .9, so P = (3 x .9 + 0) / (3 + 0 + 0) = .9.
+            self.assertAlmostEqual(pick["P"], 0.9)
+            self.assertIsInstance(pick["room"], float)
+
+    def test_rank_appends_an_empty_pick_when_no_account_is_open(self):
+        run = {"res": {"kind": "bounded", "bar": 0.85, "fallback_used": False, "fallback": ("opus", "medium", "claude-code"),
+                       "pick": None, "accounts": [], "not_trusted": []},
+               "now": 1000.0, "bad": 0, "fits_age_h": 1.0, "fits_stale": False, "bench_local": True, "offer_missing": [], "bench_stale": []}
+        with tempfile.TemporaryDirectory() as state:
+            with mock.patch.object(rt, "run_rank", return_value=run), mock.patch.object(rl, "caller_project", return_value="C:/repo"):
+                rt.main(["--state", state, "rank", "bounded"])
+            self.assertEqual(rl.read_rows(state), ([{"v": 1, "type": "pick", "t": 1000.0, "kind": "bounded", "project": "C:/repo", "pick": None, "P": None, "room": None}], 0))
+
+    def test_rank_append_failure_keeps_the_pick_line(self):
+        cell = ("gpt-6.2-sol", "max", "codex")
+        pick = {"cell": cell, "P": 0.9, "done": 3, "fail": 0, "room": 1.25, "left_pct": 80.0, "time_left_pct": 70.0,
+                "c5_p80": None, "used5": 0.0, "run5": 0.0, "c7": 0.5, "band7": None, "budget": "codex"}
+        run = {"res": {"kind": "bounded", "bar": 0.85, "fallback_used": False, "fallback": ("opus", "medium", "claude-code"),
+                       "pick": pick, "accounts": [], "not_trusted": []},
+               "now": 1000.0, "bad": 0, "fits_age_h": 1.0, "fits_stale": False, "bench_local": True, "offer_missing": [], "bench_stale": []}
+        out, err = io.StringIO(), io.StringIO()
+        with tempfile.TemporaryDirectory() as state:
+            with mock.patch.object(rt, "run_rank", return_value=run), mock.patch.object(rl, "caller_project", return_value="C:/repo"), \
+                 mock.patch.object(rl, "append", side_effect=OSError("disk full")) as append, \
+                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                rt.main(["--state", state, "rank", "bounded"])
+            self.assertEqual(append.call_args.args[1], state)
+        self.assertIn("PICK gpt-6.2-sol max codex @codex", out.getvalue())
+        self.assertIn("routing log append failed", err.getvalue())
 
     def test_v1_2_text_output_names_each_missing_input_with_its_repair(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:

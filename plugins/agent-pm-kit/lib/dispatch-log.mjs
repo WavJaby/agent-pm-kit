@@ -15,7 +15,7 @@
 // since = the call's start (tool_use time), on every worktree-isolated row: T3 delegate_task returns before T3 adds the worktree (measured 2026-12-06: 40 of 46
 // such rows held none; branch created in the second the row was written), so `show` reads a worktree born after `since` and recorded by no row as that worker's, `in use`.
 // Rows: dispatch {t, ts, session, tool, id, thread?, task, role, nodes, model?, isolation?, since?, worktrees?}, report {t, ts, session, id, status, reason?}. id = Agent agentId | delegate_task taskId = the id a completion names.
-// post-tool also reminds the PM (additionalContext) while `migration: incremental` is set: the dispatched task migrates the legacy docs it touches (migrationReminder; the brief's nodes it names come from docs_drift.py --legacy, one uv run).
+// post-tool also reminds the PM (additionalContext) when a routed dispatch omits its model or its Role/Kind pair does not fit; `migration: incremental` adds the legacy-doc migration reminder.
 // Routing (every PM dispatch whose brief has a `Kind:` line; a corpus or not, the routing log is cross-project): one `dispatch` row in <state>/routing/log.jsonl,
 // written by route_log.py `hook` (uv run; its row shape, provider -> harness / effort option / budget table PROVIDERS, writer lock). No Kind line -> no routing row. Raw call fields: routingInput.
 // The brief text goes to route_log, which reads the task name from its Task: line (no such line -> refused there, one hookError) and the project from cwd (route_log.project_key).
@@ -38,6 +38,7 @@ const ROUTE_LOG = fileURLToPath(new URL("../skills/delegation-orchestrator/scrip
 const ROUTE_TIMEOUT_MS = 60_000; // uv's cold start plus one Python import; a hung run is one hookError
 const ROLES =["implementer", "researcher", "designer", "reviewer", "tester"]; // the five worker roles (rules section Worker)
 const ROLE_LINE = new RegExp(`^Role: (${ROLES.join("|")})[ \\t\\r]*$`, "m");
+const ROUTE_LINE = /^Route:[ \t]*(.*?)[ \t\r]*$/m;
 export const TASK_LINE = /^Task: (?!<)(\S+)[ \t\r]*$/m; // = quota_lib.TASK_LINE_RE (whole line, one token; prose -> no task); tests/test_parity.py holds them equal
 const TASK_TEXT_LINE = /^Task:[ \t]*(.*?)[ \t\r]*$/m; // loose reader only: warn when a Task value has spaces; TASK_LINE remains the route key grammar
 export const NODES_LINE = /^Nodes:[ \t]*(.*)$/m; // = _project.NODES_LINE; tests/test_parity.py holds them equal
@@ -55,12 +56,12 @@ export function parseBrief(text) {
   };
 }
 
-/** {kind} of a brief: its Kind: line or null. */
+/** {kind, reason} of a brief: its Kind: and Route: lines, null when absent. */
 export function parseRouting(text) {
-  return { kind: KIND_LINE.exec(text)?.[1] ?? null };
+  return { kind: KIND_LINE.exec(text)?.[1] ?? null, reason: ROUTE_LINE.exec(text)?.[1] ?? null };
 }
 
-/** route_log.py hook input of a dispatch call (Agent or delegate_task) whose brief has a Kind: line; null otherwise. Raw fields only: route_log maps provider ->
+/** route_log.py hook input of a dispatch call (Agent or delegate_task) whose brief has a Kind: line; null otherwise. Route: text is included only when present. Raw fields: route_log maps provider ->
  *  harness, effort option id and budget (route_log.PROVIDERS, one table) and reads Task: / Effort: from the brief. Model: the call's model (a native Agent: its
  *  resolved model), else '?'. Native Agent -> provider null, options {}. id = Agent agentId | delegate_task taskId. */
 export function routingInput(p, ts = Date.now()) {
@@ -68,13 +69,14 @@ export function routingInput(p, ts = Date.now()) {
   if (!agent && p.tool_name !== "mcp__t3-code__delegate_task") return null;
   const input = p.tool_input ?? {};
   const text = String(agent ? input.prompt ?? "" : input.task ?? "");
-  const { kind } = parseRouting(text);
+  const { kind, reason } = parseRouting(text);
   if (!kind) return null;
   const target = agent ? {} : input.target ?? {};
   return {
     t: ts / 1000,
     brief: text,
     kind,
+    ...(reason === null ? {} : { reason }),
     session: p.session_id ?? null,
     model: (agent ? input.model ?? p.tool_response?.resolvedModel : target.model) ?? "?",
     provider: target.providerInstanceId ?? null,
@@ -103,6 +105,17 @@ export function modelReminder(p) {
   if (!input || (p.tool_name === "Agent" ? p.tool_input?.model : p.tool_input?.target?.model)) return "";
   const ran = input.model === "?" ? "" : ` It ran on ${input.model}.`; // Agent: the response's resolvedModel
   return `Every dispatch names the PICK line's model: this call names none, so the worker's model is not set from the pick. Name the PICK cell's model on every dispatch (\`route.py rank ${input.kind}\`).${ran}`;
+}
+
+/** PM note for a routed brief whose explicit Role: does not fit its Kind:. */
+export function roleKindReminder(p) {
+  const input = routingInput(p);
+  if (!input) return "";
+  const role = ROLE_LINE.exec(input.brief)?.[1];
+  if (!role) return "";
+  const expected = ({ review: "reviewer", research: "researcher", "test": "tester", design: "designer", plan: "designer" })[input.kind] ?? "implementer";
+  if (role === expected) return "";
+  return `Role/Kind mismatch: Role: ${role} does not fit Kind: ${input.kind}; use Role: ${expected}.`;
 }
 
 /** Appends the routing row of one input (routingInput) through route_log.py hook; throws when the run fails (stderr named). */
@@ -364,6 +377,7 @@ async function runMode(mode) {
     if (mode === "post-tool") {
       notes.push(routingSink(() => { const input = routingInput(p); if (input?.id) routingRow(input); }));
       notes.push(modelReminder(p));
+      notes.push(roleKindReminder(p));
     }
     await ledgerWrite(mode, p, notes);
   } finally {

@@ -3,15 +3,15 @@
 # ///
 """Worker routing: pick model, effort and account for a task kind; record outcomes; audit; offer.
 
-rank KIND [--providers ...] [--json]: pure D3 + A1 pick (route_pick.py) on the tail of usage-log.jsonl, routing log, fits.json and benchmarks.
+rank KIND [--providers ...] [--json]: pure D3 + A1 pick (route_pick.py) on the tail of usage-log.jsonl, routing log, fits.json and benchmarks; appends one pick row.
   Prints the PICK line, one row per account (best cell, room, 5 h sum, or why closed) and a NOT TRUSTED line for offered models not on route.trust.
 offer [--refresh]: prints the discovered offered model list; --refresh runs `agy models` first.
 record TASK --outcome done|fail|abandoned [--project DIR|'?']: route_log outcome.
 audit [--all]: route_log audit.
 
 Reads: <state>/routing/log.jsonl, <state>/usage-log.jsonl (tail), <state>/accounts.json, <state>/routing/fits.json, benchmark files, delegation-orchestrator config (route.*), offered-list sources (offer_lib)
-Writes: <state>/routing/log.jsonl (record); <state>/routing/agy-models.json (offer --refresh)
-Default: read-only
+Writes: <state>/routing/log.jsonl (rank pick, record outcome); <state>/routing/agy-models.json (offer --refresh)
+Default: local state root; rank appends even with --json
 """
 import argparse, bisect, collections, datetime, json, os, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -193,7 +193,7 @@ def run_rank(a, now=None):
     i = _inputs(a.state, now)
     res = rp.pick(a.kind, i["cfg"], i["own"], i["bench"], i["fits"], i["accounts"], i["running"], i["now"], providers=a.providers, offer=i["offer"], done=i["done"])
     fits_age_h = None if i["fwritten"] is None else (i["now"] - i["fwritten"]) / 3600.0
-    return {"res": res, "bad": i["bad"], "fits_age_h": fits_age_h, "fits_stale": fits_age_h is not None and i["now"] - i["fwritten"] > quota_sample.fit_refresh_s(),
+    return {"res": res, "now": i["now"], "bad": i["bad"], "fits_age_h": fits_age_h, "fits_stale": fits_age_h is not None and i["now"] - i["fwritten"] > quota_sample.fit_refresh_s(),
             "bench_local": i["bench_local"], "offer_missing": i["missing"], "bench_stale": bench_lib.stale(i["doc"], datetime.date.today())}
 
 
@@ -273,8 +273,20 @@ def print_report(rep):
         print(f"{rep['bad_rows']} log line(s) not a v1 routing row, skipped", file=sys.stderr)
 
 
+def pick_log_row(run):
+    res = run["res"]
+    p = res["pick"]
+    pick = None if p is None else {"model": p["cell"][0], "effort": p["cell"][1], "harness": p["cell"][2], "budget": rl.budget_id(p["budget"])}
+    return rl.pick_row(run["now"], res["kind"], rl.caller_project(None), pick, None if p is None else p["P"], None if p is None else p["room"])
+
+
 def cmd_rank(a):
-    rep = report(run_rank(a))
+    run = run_rank(a)
+    rep = report(run)
+    try:
+        rl.append([pick_log_row(run)], a.state)
+    except Exception as e:
+        print(f"routing log append failed; the PICK output is still available: {e}", file=sys.stderr)
     if a.json:
         print(json.dumps(rep, indent=1))
     else:
@@ -320,7 +332,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--state", help="state root (default ~/.agent-pm-kit)")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    p = sub.add_parser("rank", help="pick model, effort and account for a kind (read-only)")
+    p = sub.add_parser("rank", help="pick model, effort and account for a kind; append the pick row")
     p.add_argument("kind", choices=rl.KINDS)
     p.add_argument("--providers", nargs="+", choices=rl.HARNESSES, help="harnesses this session offers (default all)")
     p.add_argument("--json", action="store_true")

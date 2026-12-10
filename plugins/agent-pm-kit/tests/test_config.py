@@ -574,6 +574,11 @@ class Trial(unittest.TestCase):
         self.assertTrue(0 < d["route.bar"]["value"] < 1)
         self.assertTrue(d["route.trust"]["allow_off"])
 
+    def test_shipped_model_effort_caps_are_uniform(self):
+        trust = defaults()["route.trust"]["value"]
+        self.assertTrue({"gemini-4-neon", "gemini-4-hydrogen"} <= set(trust))
+        self.assertEqual(set(trust.values()), {"max"})
+
 
 class Choices(unittest.TestCase):
     def test_default_range_choices_are_the_report_presets(self):

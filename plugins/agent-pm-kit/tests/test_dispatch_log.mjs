@@ -8,7 +8,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { completions, inputRecords } from "../hooks/sticky.mjs";
-import { answerOf, cancelRows, consultBy, consultRows, legacyLines, legacyNodes, modelReminder, stopRows } from "../lib/dispatch-log.mjs";
+import { answerOf, cancelRows, consultBy, consultRows, legacyLines, legacyNodes, modelReminder, roleKindReminder, stopRows } from "../lib/dispatch-log.mjs";
 import { hook, lib, rows, withHome } from "./harness.mjs";
 
 const FIX = fileURLToPath(new URL("./fixtures/dispatch/", import.meta.url));
@@ -351,7 +351,7 @@ test("dispatch-log post-tool: Agent brief with Kind: -> one routing dispatch row
   postTool(h, p, { ...base, tool_input: { ...base.tool_input, prompt: "Role: reviewer\nTask: graph-state\nKind: bounded\n\nbody" } });
   const cand = { model: "haiku", effort: "?", harness: "claude-code", budget: "100000000001" };
   assert.deepEqual(rows(ROUTING(h)).map(({ t, ...r }) => { assert.equal(typeof t, "number"); return r; }),
-    [{ v: 1, type: "dispatch", task: "graph-state", kind: "bounded", chain: [cand], candidate: cand, rank: null, score: null, best: null, tie: null, session: "<uuid:3ae3de31>", src: "hook", project: fs.realpathSync.native(p.proj).replace(/\\/g, "/"), id: "ab2e6441633e15b58" }]);
+    [{ v: 1, type: "dispatch", task: "graph-state", kind: "bounded", chain: [cand], candidate: cand, session: "<uuid:3ae3de31>", src: "hook", project: fs.realpathSync.native(p.proj).replace(/\\/g, "/"), id: "ab2e6441633e15b58" }]);
   assert.equal("kind" in p.ledger()[0], false);
   postTool(h, p, { ...base, tool_input: { ...base.tool_input, prompt: "Role: reviewer\nTask: graph-state\n\nbody" } });
   assert.equal(rows(ROUTING(h)).length, 1);
@@ -378,11 +378,12 @@ test("dispatch-log post-tool: Agent brief with Kind: and no model -> one PM note
   const p = project(h);
   h.write(".agent-pm-kit/session-acct.jsonl", `${JSON.stringify({ t: 1, session_id: "<uuid:3ae3de31>", acct: "100000000001", cfg: ".claude", source: "startup", thread: "" })}\n`);
   const base = payload("payload-post-tool-agent-background-1.json");
-  const brief = "Role: reviewer\nTask: graph-state\nKind: bounded\n\nbody";
+  const brief = "Role: implementer\nTask: graph-state\nKind: bounded\nRoute: use this selected cell\n\nbody";
   const r = postTool(h, p, { ...base, tool_input: { ...base.tool_input, prompt: brief } });
   assert.equal(r.rc, 0, r.err);
   const text = JSON.parse(r.out).hookSpecificOutput.additionalContext;
   assert.ok(text.includes("Every dispatch names the PICK line's model") && text.includes("route.py rank bounded") && text.includes("It ran on claude-haiku-5-5"), text);
+  assert.equal(rows(ROUTING(h))[0].reason, "use this selected cell");
   assert.equal(postTool(h, p, { ...base, tool_input: { ...base.tool_input, prompt: brief, model: "opus" } }).out, "");
   assert.equal(postTool(h, p, { ...base, tool_input: { ...base.tool_input, prompt: "Role: reviewer\nTask: graph-state\n\nbody" } }).out, "");
 }));
@@ -395,6 +396,28 @@ test("dispatch-log modelReminder: delegate_task with Kind: and no target.model -
   assert.equal(modelReminder(call({ options: {} }, "Role: tester\nTask: t2\n\nbody")), "");
 });
 
+test("dispatch-log roleKindReminder: role and kind pairs follow the same map for every model", () => {
+  const call = (role, kind) => ({ tool_name: "Agent", tool_input: { prompt: `Role: ${role}\nTask: t\nKind: ${kind}\n` } });
+  for (const [role, kind] of [["reviewer", "review"], ["researcher", "research"], ["tester", "test"], ["designer", "design"], ["designer", "plan"], ["implementer", "mechanical"], ["implementer", "bounded"], ["implementer", "unknown"]]) {
+    assert.equal(roleKindReminder(call(role, kind)), "", `${role}/${kind}`);
+  }
+  assert.equal(roleKindReminder(call("reviewer", "bounded")), "Role/Kind mismatch: Role: reviewer does not fit Kind: bounded; use Role: implementer.");
+  assert.equal(roleKindReminder(call("designer", "review")), "Role/Kind mismatch: Role: designer does not fit Kind: review; use Role: reviewer.");
+  assert.equal(roleKindReminder({ tool_name: "Agent", tool_input: { prompt: "Kind: test\n" } }), "");
+});
+
+test("dispatch-log post-tool adds one role/kind mismatch note while keeping named-model calls quiet", () => withHome((h) => {
+  const p = project(h);
+  const base = payload("payload-post-tool-agent-background-1.json");
+  const task = "Role: reviewer\nTask: mismatched-role-kind\nKind: bounded\n\nbody";
+  const r = postTool(h, p, { ...base, tool_input: { ...base.tool_input, prompt: task, model: "opus" } });
+  assert.equal(r.rc, 0, r.err);
+  const text = JSON.parse(r.out).hookSpecificOutput.additionalContext;
+  assert.equal((text.match(/Role\/Kind mismatch/g) ?? []).length, 1, text);
+  assert.ok(text.includes("Role: reviewer does not fit Kind: bounded; use Role: implementer."), text);
+  assert.equal(text.includes("Every dispatch names the PICK line's model"), false, text);
+}));
+
 // The routing task is the Task: name read the transcript's way (route_log hook -> quota_lib.worker_tags): the first word of the line. Nodes ids and the rest of the brief do not
 // change it; the ledger row keeps the whole Task: line. The body holds a non-ASCII character: the brief is piped as UTF-8 and route_log must read it so.
 test("dispatch-log post-tool: real-shaped brief (Nodes ids with / and #, non-ASCII body) -> routing task = the Task: line's one token; a prose Task: line -> no routing row, one hookError, the PM told in the same call, ledger task null (one rule)", () => withHome((h) => {
@@ -403,6 +426,7 @@ test("dispatch-log post-tool: real-shaped brief (Nodes ids with / and #, non-ASC
   const brief = (task) => `Role: implementer\nTask: ${task}\nNodes: plan/plugin/scenario-review.md#P4 plugins/agent-pm-kit/hooks/dispatch-log.mjs\nKind: bounded\nEffort: max\n\nbody ō`;
   postTool(h, p, { ...base, tool_input: { ...base.tool_input, prompt: brief("route-token-capline") } });
   assert.deepEqual(rows(ROUTING(h)).map((r) => [r.task, r.kind, r.candidate.effort]), [["route-token-capline", "bounded", "max"]]);
+  assert.equal("reason" in rows(ROUTING(h))[0], false);
   assert.equal(p.errors().length, 0);
   const r = postTool(h, p, { ...base, tool_input: { ...base.tool_input, prompt: brief("what can be turned off for delegated workers") } });
   assert.equal(rows(ROUTING(h)).length, 1);

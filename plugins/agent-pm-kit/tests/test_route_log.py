@@ -24,10 +24,9 @@ class Schema(unittest.TestCase):
         self.assertEqual(rl.cand_str(c), S)
 
     def test_rows_hold_schema_keys_only(self):
-        d = rl.dispatch_row(10.5, "t1", "bounded", S, chain=[S, T], rank=1, score=0.31,
-                            best={"chain": [T], "gate": None}, tie=False, session="thread:delegated-task:1")
-        self.assertEqual(set(d), {"v", "type", "t", "task", "kind", "chain", "candidate", "rank", "score", "best", "tie", "session"})
-        old = {**d, "x": {"files": 7, "root_cause": True}}  # an older row's x features: read, dropped
+        d = rl.dispatch_row(10.5, "t1", "bounded", S, chain=[S, T], session="thread:delegated-task:1")
+        self.assertEqual(set(d), {"v", "type", "t", "task", "kind", "chain", "candidate", "session"})
+        old = {**d, "rank": 1, "score": 0.31, "best": {"chain": [T], "gate": None}, "tie": False, "x": {"files": 7, "root_cause": True}}
         self.assertEqual(rl.check_row(old), d)
         self.assertEqual(d["chain"], [rl.candidate(S), rl.candidate(T)])
         routed = rl.dispatch_row(10.5, "t1", "bounded", S, id="agent-1")
@@ -38,6 +37,18 @@ class Schema(unittest.TestCase):
         report = rl.report_row(12, "t1", S, "agent-1", project="C:/repo")
         self.assertEqual(set(report), {"v", "type", "t", "task", "candidate", "id", "project"})
         self.assertEqual(rl.check_row(json.loads(json.dumps(report))), report)
+        reasoned = rl.dispatch_row(13, "t1", "bounded", S, project="C:/repo", reason="manager choice")
+        self.assertEqual(reasoned["reason"], "manager choice")
+        self.assertEqual(rl.check_row(reasoned), reasoned)
+
+    def test_pick_row_schema_and_empty_result(self):
+        selected = {"model": "gpt-6.2-sol", "effort": "max", "harness": "codex", "budget": "codex"}
+        got = rl.pick_row(10.5, "bounded", "C:/repo", selected, 0.9, 1.25)
+        want = {"v": 1, "type": "pick", "t": 10.5, "kind": "bounded", "project": "C:/repo", "pick": selected, "P": 0.9, "room": 1.25}
+        self.assertEqual(got, want)
+        self.assertEqual(rl.check_row(got), want)
+        none = rl.pick_row(11, "bounded", "C:/repo", None, None, None)
+        self.assertEqual(none, {"v": 1, "type": "pick", "t": 11.0, "kind": "bounded", "project": "C:/repo", "pick": None, "P": None, "room": None})
 
     def test_rejects_invalid_values(self):
         cases = [
@@ -50,6 +61,10 @@ class Schema(unittest.TestCase):
             lambda: rl.dispatch_row(1, "t1", "bounded", T, chain=[S]),  # dispatched candidate not in the chain
             lambda: rl.outcome_row(1, "t1", S, "capped"),  # a capped round writes no row
             lambda: rl.report_row(1, "t1", S, ""),  # empty dispatch id
+            lambda: rl.dispatch_row(1, "t1", "bounded", S, reason="two\nlines"),
+            lambda: rl.pick_row(1, "bounded", "C:/repo", S, 1.1, 1.0),
+            lambda: rl.pick_row(1, "bounded", "C:/repo", None, 0.9, None),
+            lambda: rl.pick_row(1, "bounded", None, None, None, None),
         ]
         for case in cases:
             with self.subTest(case=case):
@@ -73,6 +88,21 @@ class Log(unittest.TestCase):
     def test_missing_log_reads_empty(self):
         with tempfile.TemporaryDirectory() as d:
             self.assertEqual(rl.read_rows(d), ([], 0))
+
+    def test_pick_for_dispatch_uses_project_kind_and_prior_30_minutes(self):
+        selected = {"model": "gpt-6.2-sol", "effort": "max", "harness": "codex", "budget": "codex"}
+        rows = [
+            {"v": 1, "type": "pick", "t": 199, "kind": "bounded", "project": "C:/repo", "pick": selected, "P": 0.8, "room": 1.0},
+            {"v": 1, "type": "pick", "t": 200, "kind": "bounded", "project": "C:/repo", "pick": selected, "P": 0.85, "room": 1.1},
+            {"v": 1, "type": "pick", "t": 500, "kind": "bounded", "project": "C:/repo", "pick": selected, "P": 0.9, "room": 1.25},
+            {"v": 1, "type": "pick", "t": 1000, "kind": "bounded", "project": "C:/other", "pick": selected, "P": 0.9, "room": 1.25},
+            {"v": 1, "type": "pick", "t": 1100, "kind": "research", "project": "C:/repo", "pick": selected, "P": 0.9, "room": 1.25},
+            {"v": 1, "type": "pick", "t": 2001, "kind": "bounded", "project": "C:/repo", "pick": selected, "P": 0.9, "room": 1.25},
+            rl.dispatch_row(2000, "task-x", "bounded", selected, project="C:/repo"),
+        ]
+        dispatch = rows[-1]
+        self.assertEqual(rl.pick_for_dispatch(rows, dispatch), rows[2])
+        self.assertEqual([(a["task"], a["n"]) for a in rl.attempts(rows)], [("task-x", 1)])
 
 
 class Attempts(unittest.TestCase):
@@ -198,6 +228,7 @@ class Cli(unittest.TestCase):
     def test_hook_writes_dispatch_then_outcome_show_audit(self):
         with tempfile.TemporaryDirectory() as d:
             repo = git_repo(d, "proj")
+            rl.append([rl.pick_row(90, "bounded", rl.project_key(repo), {"model": "opus", "effort": "medium", "harness": "claude-code", "budget": "100000000001"}, 0.9, 1.25)], d)
             r = self.run_hook(d, {"t": 100, "brief": "Task: cli-t\nKind: bounded\n", "kind": "bounded", "session": None, "model": "claude-haiku-5-5", "id": "cli-id",
                                   "provider": None, "options": {}, "cwd": repo})
             self.assertEqual(r.returncode, 0, r.stderr)
@@ -207,13 +238,23 @@ class Cli(unittest.TestCase):
             r = self.run_cli(d, "show")
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertIn("done", r.stdout)
+            self.assertIn("pick opus medium claude-code @100000000001 P 0.90 room 1.25", r.stdout)
             r = self.run_cli(d, "outcome", "cli-t", "--outcome", "done", "--project", repo)  # no open attempt left
             self.assertEqual(r.returncode, 2)
             r = self.run_cli(d, "outcome", "cli-t", "--outcome", "abandoned", "--project", repo, "--if-open")  # the hook's cancel: none open -> nothing, rc 0
             self.assertEqual(r.returncode, 0, r.stderr)
-            self.assertEqual(len(rl.read_rows(d)[0]), 2)
+            self.assertEqual(len(rl.read_rows(d)[0]), 3)
             r = self.run_cli(d, "audit", "--project", repo)  # nothing open: no transcript read
             self.assertEqual((r.returncode, r.stdout.strip()), (0, f"no open attempts (project {rl.project_key(repo)})"))
+
+    def test_show_handles_a_joined_empty_pick(self):
+        with tempfile.TemporaryDirectory() as d:
+            repo = git_repo(d, "proj")
+            project = rl.project_key(repo)
+            rl.append([rl.pick_row(90, "bounded", project, None, None, None), rl.dispatch_row(100, "cli-empty-pick", "bounded", S, project=project)], d)
+            r = self.run_cli(d, "show")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("pick none", r.stdout)
 
     def test_report_subcommand_matches_dispatch_id_and_is_idempotent(self):
         with tempfile.TemporaryDirectory() as d:
@@ -317,8 +358,9 @@ class Cli(unittest.TestCase):
             ]
             for obj, cand in cases:
                 row = rl.hook_row(obj, d)
-                self.assertEqual((row["src"], row["candidate"], row["chain"], row["kind"], row["rank"], row["best"], row["tie"], row["session"], row["id"]),
-                                 ("hook", cand, [cand], "review", None, None, None, obj["session"], "hook-id"), obj)
+                self.assertEqual((row["src"], row["candidate"], row["chain"], row["kind"], row["session"], row["id"]),
+                                 ("hook", cand, [cand], "review", obj["session"], "hook-id"), obj)
+                self.assertNotIn("reason", row)
                 self.assertEqual(rl.read_rows(d)[1], 0)  # hook_row only builds: nothing written
             self.assertFalse(os.path.exists(rl.log_path(d)))
             rl.append([rl.hook_row(base, d)], d)

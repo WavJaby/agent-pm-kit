@@ -1,9 +1,10 @@
 #!/usr/bin/env python
-"""Routing log: dispatch, report and outcome rows, attempts, and the open-attempt audit.
+"""Routing log: pick, dispatch, report and outcome rows, attempts, and the open-attempt audit.
 
-Schema v1. dispatch = a brief went out: task, kind, chain s -> t, candidate dispatched (model, effort, harness, budget), rank, score, best + gate, tie, session, src, id; old rows may lack id. report = its dispatch id completed: task, candidate, id. outcome = its candidate attempt ended; consult = a PM answer to a worker's question in an open attempt.
+Schema v1. pick = one route.py rank result: t, kind, project, pick (candidate), P, room. Readers match a later dispatch by project and kind, with the pick no more than 30 min earlier.
+dispatch = a brief went out: task, kind, chain s -> t, candidate dispatched (model, effort, harness, budget), reason?, session, src, id; old rows may lack id. report = its dispatch id completed: task, candidate, id. outcome = its candidate attempt ended; consult = a PM answer to a worker's question in an open attempt.
 Older rows' `x` (files, root cause) is read and dropped: the model reads no x features.
-Hook rows (src "hook") come from the dispatch hook (lib/dispatch-log.mjs) through `hook`: one JSON object on stdin, one row appended; the task is the brief's Task: name (quota_lib.worker_tags). Rank, score, best and tie stay null there: route.py rank prints them, nothing logs them.
+Hook rows (src "hook") come from the dispatch hook (lib/dispatch-log.mjs) through `hook`: one JSON object on stdin, one row appended; the task is the brief's Task: name (quota_lib.worker_tags).
 outcome = an attempt ended: done (gates passed, review accepted, merged; a landing closes its implementer attempts: close_landed) | fail (gates not passed, or review rejected the round) | abandoned (a capped round writes no row). Outcomes carry no kind: join on task. consult = a PM answer to a worker's question in an open attempt: by pm | review, no outcome and no text; attempts count it (consults).
 project = the project root of the dispatching session (project_key: _project.project_root, absolute, forward slashes; a linked worktree maps to its main checkout), on hook and outcome rows. A row without one (older log, no project root) belongs to project "?".
 Attempt = (project, task, candidate) from its first dispatch to its outcome; a repeat dispatch while open is a continuation, not a new attempt.
@@ -15,7 +16,7 @@ Reads: <state>/routing/log.jsonl; hook also reads <state>/accounts.json, <state>
 Writes: <state>/routing/log.jsonl (hook, report, outcome, consult, close_landed)
 Default: read-only
 """
-import argparse, collections, json, os, re, sys, time
+import argparse, collections, json, math, os, re, sys, time
 from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _paths  # noqa: E402
@@ -28,7 +29,8 @@ V = 1
 KINDS = ("mechanical", "bounded", "unknown", "design", "research", "review", "test", "plan")  # the one kind list; a brief's Kind: line is checked against it here
 HARNESSES = ("claude-code", "codex", "antigravity")
 OUTCOMES = ("done", "fail", "abandoned")  # done = gates passed, review accepted, merged; fail = gates not passed, or passed but the PM rejected the round in review (redone); abandoned = cleared without a result
-TYPES = ("dispatch", "outcome", "consult", "report")
+TYPES = ("pick", "dispatch", "outcome", "consult", "report")
+PICK_DISPATCH_WINDOW_S = 30 * 60  # a dispatch joins only a same-project, same-kind pick from the prior 30 min
 BY = ("pm", "review")  # who answered a worker's question: the PM, or a review worker's answer the PM relayed ([by review] prefix)
 SRCS = ("hook",)  # dispatch rows written by the dispatch hook; hand-written or test rows carry no src
 CAND_KEYS = ("model", "effort", "harness", "budget")
@@ -85,26 +87,31 @@ def proj_key(r):
     return r.get("project") or LEGACY
 
 
-def _count(name, v):
-    """-> v when None or an int >= 0 (bool excluded)."""
-    if v is not None and (isinstance(v, bool) or not isinstance(v, int) or v < 0):
-        raise ValueError(f"{name} {v!r}: want an int >= 0 or null")
+def _reason(v):
+    if v is not None and (not isinstance(v, str) or "\n" in v or "\r" in v):
+        raise ValueError("reason: want one line of text or null")
     return v
 
 
-def _flag(name, v):
-    """-> v when None or a bool, else ValueError."""
-    if v is not None and not isinstance(v, bool):
-        raise ValueError(f"{name} {v!r}: want true, false or null")
-    return v
-
-
-def _score(v):
+def _number(name, v):
     if v is None:
         return None
     if isinstance(v, bool) or not isinstance(v, (int, float)):
-        raise ValueError(f"score {v!r}: want a number or null")
-    return float(v)
+        raise ValueError(f"{name} {v!r}: want a finite number or null")
+    try:
+        n = float(v)
+    except (OverflowError, ValueError):
+        raise ValueError(f"{name} {v!r}: want a finite number or null") from None
+    if not math.isfinite(n):
+        raise ValueError(f"{name} {v!r}: want a finite number or null")
+    return n
+
+
+def _probability(v):
+    n = _number("P", v)
+    if n is not None and not 0 <= n <= 1:
+        raise ValueError(f"P {v!r}: want 0..1 or null")
+    return n
 
 
 def candidate(c):
@@ -132,25 +139,13 @@ def _chain(chain):
     return out
 
 
-def _best(b):
-    if b is None:
-        return None
-    if not isinstance(b, dict) or sorted(b) != ["chain", "gate"]:
-        raise ValueError("best: want {chain, gate}")
-    if b["gate"] is not None and not isinstance(b["gate"], str):
-        raise ValueError(f"best gate {b['gate']!r}: want a reason string or null")
-    return {"chain": _chain(b["chain"]), "gate": b["gate"]}
-
-
-def dispatch_row(t, task, kind, cand, chain=None, rank=None, score=None, best=None, tie=None, session=None, src=None, project=None, id=None):
-    """-> one validated dispatch row. cand: the candidate dispatched now (text or dict); chain: [s] or [s, t], default [cand]; best: {chain, gate} of the unconstrained best, or None.
-    rank, score, best, tie, session, src, project: None when unknown; src and project absent from the row when None."""
+def dispatch_row(t, task, kind, cand, chain=None, session=None, src=None, project=None, id=None, reason=None):
+    """-> one validated dispatch row. cand: the candidate dispatched now; chain: [s] or [s, t], default [cand]."""
     cand = candidate(cand)
     chain = _chain(chain or [cand])
     if cand not in chain:
         raise ValueError("candidate is not in the chain")
     row = {"v": V, "type": "dispatch", "t": float(t), "task": _plain("task", task), "kind": _one("kind", kind, KINDS), "chain": chain, "candidate": cand,
-           "rank": _count("rank", rank), "score": _score(score), "best": _best(best), "tie": _flag("tie", tie),
            "session": None if session is None else _plain("session", session)}
     if src is not None:
         row["src"] = _one("src", src, SRCS)
@@ -158,7 +153,21 @@ def dispatch_row(t, task, kind, cand, chain=None, rank=None, score=None, best=No
         row["project"] = _project(project)
     if id is not None:
         row["id"] = _id(id)
+    if reason is not None:
+        row["reason"] = _reason(reason)
     return row
+
+
+def pick_row(t, kind, project, pick, P, room):
+    """-> one validated rank result; readers match a later dispatch by project/kind within 30 min."""
+    if project is None:
+        raise ValueError("pick project: want a project root")
+    pick = None if pick is None else candidate(pick)
+    P = _probability(P)
+    room = _number("room", room)
+    if (pick is None and (P is not None or room is not None)) or (pick is not None and (P is None or room is None)):
+        raise ValueError("pick, P and room must all be present or all null")
+    return {"v": V, "type": "pick", "t": float(t), "kind": _one("kind", kind, KINDS), "project": _project(project), "pick": pick, "P": P, "room": room}
 
 
 def outcome_row(t, task, cand, outcome, project=None):
@@ -189,8 +198,10 @@ def check_row(r):
     """One parsed log line -> its row rebuilt by the constructors above; ValueError (KeyError, TypeError, AttributeError) when it is not a v1 row."""
     if not isinstance(r, dict) or r.get("v") != V or r.get("type") not in TYPES:
         raise ValueError("not a v1 routing row")
+    if r["type"] == "pick":
+        return pick_row(r["t"], r["kind"], r.get("project"), r.get("pick"), r.get("P"), r.get("room"))
     if r["type"] == "dispatch":
-        return dispatch_row(r["t"], r["task"], r["kind"], r["candidate"], chain=r["chain"], rank=r.get("rank"), score=r.get("score"), best=r.get("best"), tie=r.get("tie"), session=r.get("session"), src=r.get("src"), project=r.get("project"), id=r.get("id"))
+        return dispatch_row(r["t"], r["task"], r["kind"], r["candidate"], chain=r["chain"], session=r.get("session"), src=r.get("src"), project=r.get("project"), id=r.get("id"), reason=r.get("reason"))
     if r["type"] == "consult":
         return consult_row(r["t"], r["task"], r["candidate"], r["by"], project=r.get("project"))
     if r["type"] == "report":
@@ -260,7 +271,7 @@ def budget_of(harness, model, provider, session, state=None):
 
 
 def hook_row(d, state=None):
-    """Hook input {t, brief, kind, session, model, provider, options, cwd, id?} (lib/dispatch-log.mjs routingInput) -> one validated dispatch row, src hook; project = project_key(cwd).
+    """Hook input {t, brief, kind, reason?, session, model, provider, options, cwd, id?} (lib/dispatch-log.mjs routingInput) -> one validated dispatch row, src hook; project = project_key(cwd).
     task = the brief's Task: name (quota_lib.worker_tags, the transcript's rule); no Task: line -> None -> refused (ValueError).
     harness + effort option: provider_of; effort = options[that id], else the brief's Effort: line, else '?'.
     model -> its price family (quota_parse.family, the key route_pick.model_key gives; no numpy here), any harness: a Claude model on antigravity is cell (opus, e, antigravity)."""
@@ -276,7 +287,7 @@ def hook_row(d, state=None):
     cwd = d.get("cwd")
     if "id" in d and d["id"] is None:
         raise ValueError("hook input: id must be a non-empty token")
-    return dispatch_row(d.get("t"), task, d.get("kind"), cand, session=d.get("session"), src="hook", project=project_key(cwd) if isinstance(cwd, str) else None, id=d.get("id"))
+    return dispatch_row(d.get("t"), task, d.get("kind"), cand, session=d.get("session"), src="hook", project=project_key(cwd) if isinstance(cwd, str) else None, id=d.get("id"), reason=d.get("reason"))
 
 
 def append(rows, state=None):
@@ -305,6 +316,16 @@ def read_rows(state=None):
     return rows, bad
 
 
+def pick_for_dispatch(rows, dispatch):
+    """Rows + dispatch -> latest same-project/kind pick in the prior 30 min; no project or match -> None."""
+    if dispatch.get("type") != "dispatch" or dispatch.get("project") is None:
+        return None
+    hits = [(i, r) for i, r in enumerate(rows)
+            if r["type"] == "pick" and r["project"] == dispatch["project"] and r["kind"] == dispatch["kind"]
+            and 0 <= dispatch["t"] - r["t"] <= PICK_DISPATCH_WINDOW_S]
+    return max(hits, key=lambda pair: (pair[1]["t"], pair[0]))[1] if hits else None
+
+
 def attempts(rows):
     """Rows -> attempts [{project, task, kind, candidate, t_open, t_close, outcome, dispatch, n, consults, wall}] in open order; project = proj_key (LEGACY when the row has none).
     An attempt runs from the first dispatch of (project, task, candidate) to its outcome; a repeat dispatch while open is a continuation (capped round): n, no new attempt.
@@ -317,6 +338,8 @@ def attempts(rows):
     out, live = [], {}
     timed = set()
     for r in rows:
+        if r["type"] == "pick":
+            continue
         key = (proj_key(r), r["task"], cand_str(r["candidate"]))
         if r["type"] == "report":
             continue
@@ -476,7 +499,9 @@ def cmd_show(a):
     rows, bad = read_rows(a.state)
     got = [x for x in attempts(rows) if a.task in (None, x["task"])]
     for x in got:
-        print(f"{x['task']:<26} {(x['kind'] or '-'):<10} {_when(x['t_open'])}  {(x['outcome'] or 'open'):<9} n {x['n']}  {cand_str(x['candidate'])}")
+        joined = pick_for_dispatch(rows, x["dispatch"]) if x["dispatch"] else None
+        picked = "" if joined is None else ("  pick none" if joined["pick"] is None else f"  pick {cand_str(joined['pick'])} P {joined['P']:.2f} room {joined['room']:.2f}")
+        print(f"{x['task']:<26} {(x['kind'] or '-'):<10} {_when(x['t_open'])}  {(x['outcome'] or 'open'):<9} n {x['n']}  {cand_str(x['candidate'])}{picked}")
     if not got:
         print("no attempts")
     if bad:
