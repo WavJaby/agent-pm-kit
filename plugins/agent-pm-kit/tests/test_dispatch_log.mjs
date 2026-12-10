@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// hooks/dispatch-log.mjs (ledger dispatch / report rows) and the sticky.mjs readers it uses (inputRecords, completions), on the recorded P0 fixtures in fixtures/dispatch/.
+// lib/dispatch-log.mjs (ledger dispatch / report rows) and the sticky.mjs readers it uses (inputRecords, completions), on the recorded P0 fixtures in fixtures/dispatch/.
 // The fixtures cut long text ("...[N chars cut]"): where a field the parser needs sits in the cut part (status, title), the test restores it with a literal tail.
 import assert from "node:assert/strict";
 import fs from "node:fs";

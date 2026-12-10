@@ -1170,7 +1170,7 @@ def ledger_lock(docs: Path):
 
 
 def read_ledger(path: Path) -> list[dict]:
-    """Rows of the ledger JSONL in file order; absent file -> none, a torn or non-object line is skipped (hooks/dispatch-log.mjs `readLedger` does the same)."""
+    """Rows of the ledger JSONL in file order; absent file -> none, a torn or non-object line is skipped (lib/dispatch-log.mjs `readLedger` does the same)."""
     try:
         text = path.read_text(encoding="utf-8")
     except FileNotFoundError:

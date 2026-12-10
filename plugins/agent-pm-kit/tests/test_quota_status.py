@@ -1,7 +1,7 @@
 """quota_status.py mode: §2 table rows (Hold5h from the 5 h forecast) and the §2.1 policy applied over them, on hand-built usage-log fixtures; the printed line parsed by the pace hook's own parser.
 
 Expected values are derived by hand from the fixture numbers (comments next to each), never by calling the code under test.
-Reads: skills/delegation-orchestrator/scripts/quota_status.py, hooks/pace.mjs (node)
+Reads: skills/delegation-orchestrator/scripts/quota_status.py, lib/pace.mjs (node)
 Default: read-only (temp HOME only)
 """
 import hashlib, json, os, subprocess, sys, tempfile, time, unittest
@@ -228,7 +228,7 @@ class NoLog(unittest.TestCase):
 
 
 class Printed(unittest.TestCase):
-    """quota_status.py's real output under a temp HOME, read back by hooks/pace.mjs summarize(): the parser and the printer stay in step."""
+    """quota_status.py's real output under a temp HOME, read back by lib/pace.mjs summarize(): the parser and the printer stay in step."""
 
     def test_pace_parser_reads_applied_mode_and_5h_forecast(self):
         work = hashlib.sha256(b"uuid-work").hexdigest()[:12]  # lib/account.mjs key of ~/.claude-work -> NAME work
