@@ -42,6 +42,12 @@ function fakeGraphRunner(h, p) {
   fs.writeFileSync(path.join(p.proj, "run"), `const args = process.argv.slice(2);\nif (args.includes("context")) {\n  for (const id of args.slice(args.indexOf("context") + 1)) if (id.includes("stale")) console.log(id + ": names no id'd section or request; did you mean plan/x.md#S1");\n  process.exit(0);\n}\nconst node = process.argv.at(-1);\nif (node.includes("missing")) { console.error("no node " + node); process.exit(1); }\nconsole.log("node " + node + " section L1-2");\n`);
   h.write(".agent-pm-kit/tools.json", { uv: process.execPath });
 }
+// The hook's uv calls with their answers fixed, so no call races its bound under load: docs_drift prints `legacy`; the intake checks (docs_graph around, docs_state context) answer as fakeGraphRunner does; every other call (the ledger row's route_log) goes to the real uv.
+const DRIFT = fileURLToPath(new URL("../skills/project-docs/tools/docs_drift.py", import.meta.url));
+function legacyRunner(h, p, legacy) {
+  fs.writeFileSync(path.join(p.proj, "run"), `const { spawnSync } = require("child_process");\nconst args = process.argv.slice(2);\nconst script = args.find((a) => a.endsWith(".py")) ?? "";\nif (script.endsWith("docs_drift.py")) process.stdout.write(${JSON.stringify(legacy)});\nelse if (script.endsWith("docs_graph.py")) console.log("node " + args.at(-1) + " section L1-2");\nelse if (script.endsWith("docs_state.py") && args.includes("context")) process.exit(0);\nelse process.exitCode = spawnSync("uv", ["run", ...args], { stdio: "inherit" }).status ?? 1;\n`);
+  h.write(".agent-pm-kit/tools.json", { uv: process.execPath });
+}
 const postTool = (h, p, input) => h.run(hook("dispatch-log.mjs"), ["post-tool"], { input: { ...input, cwd: p.proj } });
 const stop = (h, p, transcript, extra = {}) => h.run(hook("dispatch-log.mjs"), ["stop"], { input: { session_id: "s1", transcript_path: transcript, cwd: p.proj, hook_event_name: "Stop", stop_hook_active: false, ...extra } });
 const noTs = (r) => { assert.match(r.ts, ISO); const { ts, ...rest } = r; return rest; };
@@ -138,6 +144,11 @@ test("dispatch-log post-tool: `migration: incremental` in .project-docs -> the r
   const base = payload("payload-post-tool-agent-background-1.json");
   const input = { ...base, tool_input: { ...base.tool_input, prompt: "Role: implementer\nTask: t\nNodes: plan/x.md#S1 plan/x.md#S2\n\nbody" } };
   fs.writeFileSync(path.join(p.proj, "docs", ".agent", ".project-docs"), "owner: pm-a # this checkout\r\nmigration: Incremental\r\n");
+  // The real legacy run, unbounded here: the hook's 7 s bound (LEGACY_TIMEOUT_MS) is load-dependent, so the hook reads this answer from legacyRunner. The bound itself stays in the product.
+  const real = spawnSync("uv", ["run", "--no-project", "--quiet", DRIFT, "--legacy", "plan/x.md#S1", "plan/x.md#S2"], { cwd: p.proj, encoding: "utf8", timeout: 120_000 });
+  assert.equal(real.status, 0, real.stderr);
+  assert.deepEqual(Object.keys(legacyLines(real.stdout)), ["plan/x.md#S1", "plan/x.md#S2"]);
+  legacyRunner(h, p, real.stdout);
   const r = postTool(h, p, input);
   assert.equal(r.rc, 0, r.err);
   const out = JSON.parse(r.out).hookSpecificOutput;
