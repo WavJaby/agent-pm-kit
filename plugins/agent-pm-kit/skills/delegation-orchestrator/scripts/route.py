@@ -221,7 +221,7 @@ def trial_states(rows, bench, now, state=None, cfg=None, own=None, fits=None, of
     return out
 
 
-def trial_line(kind, table, states):
+def trial_line(kind, table, states, runnable=None):
     """One ended-trial question, else the oldest runnable trial part for this kind."""
     ended = [s for s in states.values() if s.get("state") == "ended"]
     if ended:
@@ -248,8 +248,10 @@ def trial_line(kind, table, states):
         else:
             rows = [row for row in table["rows"] if row["cell"][0] == trial["model"] and row["try_path"] and row["trusted"]
                     and not row["off"] and row["P"] >= table["bar"]]
-            if rows:
-                rows = [min(rows, key=lambda item: rp.PLATFORM_EFFORTS.index(item["effort"]))]
+        if runnable is not None:
+            rows = [row for row in rows if runnable(row)]
+        if trial.get("parts") is None and rows:
+            rows = [min(rows, key=lambda item: rp.PLATFORM_EFFORTS.index(item["effort"]))]
         if not rows:
             continue
         rows.sort(key=lambda item: rp.PLATFORM_EFFORTS.index(item["effort"]))
@@ -445,7 +447,25 @@ def run_rank(a, now=None):
     i = _inputs(a.state, now, table_kinds=(a.kind,))
     table = i["tables"][a.kind]
     res = rp.pick(a.kind, i["cfg"], table, i["fits"], i["accounts"], i["running"], i["now"], providers=a.providers, offer=i["offer"])
-    trial = trial_line(a.kind, table, i.get("trial_states", {}))
+    def runnable(row):
+        cell = row["cell"]
+        if a.providers is not None and cell[2] not in a.providers:
+            return False
+        if not i["accounts"]:
+            return True
+        for account in i["accounts"]:
+            if not rp._acct_matches_cell(account, cell):
+                continue
+            cost = rp.table_cost(row, account.get("plan"))
+            run7, run5 = i["running"].get(account["acct"], (0.0, 0.0))
+            p_info = (row["P"], row["pass_weight"], row["fail_weight"], row["prior"])
+            result = rp.eval_cell_on_account(cell, p_info, cost, account, run7, run5, i["fits"].get("spread") or rp.DEFAULT_SPREAD,
+                                             i["now"], uncosted=cost["pct7d"] is None or cost["pct5h"] is None)
+            if not result["closed"]:
+                return True
+        return False
+
+    trial = trial_line(a.kind, table, i.get("trial_states", {}), runnable)
     if trial:
         res["try"] = None
     res["trial"] = trial
