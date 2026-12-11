@@ -1,0 +1,40 @@
+#!/bin/sh
+# project-docs pre-commit gate. Run by lib/launch.mjs (`pre-commit` entry) from the block that `git_hooks.py --init` writes into .git/hooks/pre-commit. Not a symlink target: the launcher finds the current plugin root. Skip once with `git commit --no-verify`.
+#
+# It **checks and fails; it never rewrites**. A hook that rewrites leaves the staged content
+# different from what was reviewed, and here it would be worse than usual: `extract --write`
+# operates on the whole repository, so committing one file would silently strip markers out of
+# files the author never staged. Failing and printing the command keeps that decision with the
+# person making it.
+#
+# Scope is the staged files only. A commit must not fail over a file the author did not touch.
+#
+# ! it sees only what git tracks. In a repo that gitignores `scripts/`, `test/` or `docs/`,
+# those trees are invisible here and the Stop hook is what covers them -- measured on one
+# project: 109 of 289 `.py` files were tracked, and 1 of 11 note-bearing files.
+set -e
+
+# $0 is the path the launcher passed. On Windows it has backslashes, which `${SELF%/*}` does not split, so fold them first.
+SELF=$(printf '%s' "$0" | tr '\\' '/')
+TOOLS="${SELF%/*}/../tools"
+[ -d "$TOOLS" ] || { echo "pre-commit: tools missing at $TOOLS; the plugin root in ~/.agent-pm-kit/root is incomplete. Reinstall agent-pm-kit and start a Claude session (it refreshes the root), then commit again." >&2; exit 1; }
+# uv as lib/run-tool.mjs resolves it (<state>/tools.json "uv", else PATH), passed by the launcher; a Windows path gets / so command -v tests the file.
+UV=$(printf '%s' "${AGENT_PM_KIT_UV:-uv}" | tr '\\' '/')
+command -v "$UV" >/dev/null 2>&1 || { echo "pre-commit: uv not found (~/.agent-pm-kit/tools.json \"uv\", then PATH; tried '$UV'), so the gate cannot check this commit. Install uv (https://docs.astral.sh/uv/) or put its directory on PATH, or record its path with \`tools/schedule.py install\`, then commit again." >&2; exit 1; }
+
+status=0
+
+# 1. Notes written but not yet moved into the notes store. They are not lost -- they are readable in
+#    the source exactly as they stand -- but a commit is one of the boundaries where the write
+#    is worth paying, because the source is about to be published to everyone else.
+"$UV" run --no-project --quiet "$TOOLS/notes.py" pending --staged || status=1
+
+# 2. A staged tool that does not say whether running it is safe.
+"$UV" run --no-project --quiet "$TOOLS/tool_inventory.py" --check --staged || status=1
+
+# 3. The private half leaking: a staged public doc citing docs/.agent/, or docs/.agent itself reachable by git (not ignored, tracked, gitlink).
+"$UV" run --no-project --quiet "$TOOLS/docs_drift.py" --staged --only leak --only visibility || status=1
+
+[ "$status" -eq 0 ] || echo "
+pre-commit: refusing. Nothing was changed. Fix the above, re-stage, and commit again."
+exit "$status"

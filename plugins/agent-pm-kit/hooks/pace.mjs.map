@@ -1,0 +1,7 @@
+{
+  "version": 3,
+  "sources": ["../../../plugins/agent-pm-kit/hooks/pace.mjs"],
+  "sourcesContent": ["import \"../lib/node-guard.ts\"; // SPDX-License-Identifier: MIT\n// Entry (hooks.json, UserPromptSubmit + PostToolUse): `node pace.mjs prompt|tool`. The code is lib/pace.mjs.\nimport { main } from \"../lib/pace.mjs\";\n\nawait main();\n"],
+  "mappings": ";;;;;;;;;;;;AAIA,MAAM,KAAK;",
+  "names": []
+}

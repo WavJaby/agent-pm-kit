@@ -1,0 +1,7 @@
+{
+  "version": 3,
+  "sources": ["../../../plugins/agent-pm-kit/lib/worker-caps.mjs"],
+  "sourcesContent": ["// SPDX-License-Identifier: MIT\n// Brief Kind -> worker.caps_k sub-key: one table, read by the pace hook (wrap-up cap) and the session-start note (cap line).\n// `tooling` has no Kind: the worker picks that row itself; the hook reminds it at the Kind's cap.\n\n/** Brief `Kind:` line (whole line: prose \"Kind: of ...\" is none; `<...>` = an unfilled template); = quota_lib.KIND_LINE_RE. */\nexport const KIND_LINE = /^Kind: (?!<)(\\S+)[ \\t\\r]*$/m;\n\n/** [sub-key, kinds]; sub-key null = no cap (silent). */\nexport const CAP_ROWS = [\n  [\"one_concept\", [\"mechanical\"]],\n  [\"impl\", [\"bounded\", \"unknown\", \"design\", \"plan\", \"review\", \"test\"]],\n  [null, [\"research\"]],\n];\n\n/** Kind -> caps_k sub-key; null for a no-cap row; \"impl\" for a missing or unlisted Kind. */\nexport function capSub(kind) {\n  const row = CAP_ROWS.find(([, kinds]) => kinds.includes(kind));\n  return row ? row[0] : \"impl\";\n}\n"],
+  "mappings": ";AAKO,IAAM,YAAY;AAGlB,IAAM,WAAW;AAAA,EACtB,CAAC,eAAe,CAAC,YAAY,CAAC;AAAA,EAC9B,CAAC,QAAQ,CAAC,WAAW,WAAW,UAAU,QAAQ,UAAU,MAAM,CAAC;AAAA,EACnE,CAAC,MAAM,CAAC,UAAU,CAAC;AACrB;AAGO,SAAS,OAAO,MAAM;AAC3B,QAAM,MAAM,SAAS,KAAK,CAAC,CAAC,EAAE,KAAK,MAAM,MAAM,SAAS,IAAI,CAAC;AAC7D,SAAO,MAAM,IAAI,CAAC,IAAI;AACxB;",
+  "names": []
+}

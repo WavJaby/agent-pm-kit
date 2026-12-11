@@ -1,0 +1,21 @@
+{
+  "v": 1,
+  "sources": [
+    {"id": "arena-agent-steering", "url": "https://huggingface.co/datasets/lmarena-ai/leaderboard-dataset", "subset": "agent_steerability (latest)", "licence": "CC-BY-4.0", "attribution": "Arena (formerly LMArena), lmarena-ai/leaderboard-dataset, subset agent_steerability; CC BY 4.0", "fetched": null, "source_date": null, "unit": "IPS score (tau-hat), fraction, higher is better", "ci_level": "95", "scaffold": "none: human signals on agent steering; effort in model name", "scale": {"type": "linear"}},
+    {"id": "arena-search", "url": "https://huggingface.co/datasets/lmarena-ai/leaderboard-dataset", "subset": "search (latest)", "licence": "CC-BY-4.0", "attribution": "Arena (formerly LMArena), lmarena-ai/leaderboard-dataset, subset search; CC BY 4.0", "fetched": null, "source_date": null, "unit": "Bradley-Terry Arena score (Elo scale), higher is better", "ci_level": "unstated", "scaffold": "none: search-enabled models, pairwise human votes; effort in model name", "scale": {"type": "map", "onto": "epoch-eci"}},
+    {"id": "epoch-eci", "url": "https://epoch.ai/benchmarks", "subset": "epoch_capabilities_index/eci_scores.csv", "licence": "CC-BY-4.0", "attribution": "Epoch AI, 'Capabilities & benchmarking' (epoch.ai/benchmarks); CC BY 4.0", "fetched": null, "source_date": null, "unit": "ECI points, higher is better", "ci_level": "unstated", "scaffold": "API-default settings, no effort", "scale": {"type": "linear"}}
+  ],
+  "kind_proxy": {
+    "mechanical": {"quality": "none", "sources": [], "fallback": []},
+    "bounded": {"quality": "none", "sources": [], "fallback": []},
+    "unknown": {"quality": "none", "sources": [], "fallback": []},
+    "design": {"quality": "poor", "sources": [{"id": "arena-agent-steering", "weight": 1}], "fallback": [{"id": "epoch-eci", "weight": 1}]},
+    "research": {"quality": "poor", "sources": [{"id": "arena-search", "weight": 1}], "fallback": [{"id": "epoch-eci", "weight": 1}]},
+    "review": {"quality": "none", "sources": [], "fallback": []},
+    "test": {"quality": "none", "sources": [], "fallback": []},
+    "plan": {"quality": "poor", "sources": [{"id": "arena-agent-steering", "weight": 1}], "fallback": [{"id": "epoch-eci", "weight": 1}]}
+  },
+  "unscored": {},
+  "anchor": {"high": "claude-opus-5-5", "low": "claude-haiku-5-5", "logit_gap": 0.94, "basis": "own one-round DONE counts 2026-11-07, Opus 27/69 vs Haiku 4/20: logit(27/69) - logit(4/20) = 0.94; sets the logit unit of every source, levels come from own outcomes per kind"},
+  "rows": []
+}

@@ -1,0 +1,17 @@
+# Decision gate
+
+## Communication
+
+- Read before answering. A question about a design, a plan or an earlier decision ("didn't we decide...?") is answered from the plan and decision records, read in this turn and cited; never from memory of the session.
+- Before asking the manager: tools (never ask for a fact they can establish) -> documents -> the project's decision principles -> measurable criteria (size, resource use, performance, maintenance cost). Still open with no safe default: do everything that does not depend on the answer, then ask the smallest concrete question that splits the viable directions, naming the criterion that would tip it; take the answer as a constraint and go on until one defensible direction remains. Manager away: precedent (skill `agent-pm-kit:delegation-orchestrator` §8).
+- Before relaying a plan's slice as done or not done, check it by concept against `git log` (deleted and renamed paths too: `git log --all -S<name>`, `--diff-filter=DR`) and the project's `memory/`, never by grepping the plan's proposed file names: absence of a planned name proves nothing.
+- A decision, a "done" claim or a number reported to the manager rests on what was read or run this session (a document, code, a command's output, a fetched source) or on the manager's word; one resting on memory or reasoning says so. Re-check memory for fast-moving facts (versions, prices, APIs) and earlier-session facts after the thing may have changed.
+
+# Improvement discovery
+
+- A finding that would substantially expand or disrupt the goal: finish, then record it as `docs/.agent/report/R<n>.md` (project-docs).
+- No reports for minor cleanup or obvious changes.
+
+# Knowledge layout
+
+- Where a fact lives: personal store vs project `docs/`: rule personal-memory; a rule: a rule file or `CLAUDE.md`, changed only after explaining why it is durable and getting the manager's yes.

@@ -1,0 +1,3 @@
+# Migrations
+
+One file per release change that must touch user data: `<version>_<slug>.py`. Contract and runner: `tools/migrate.py` docstring. Session start lists pending ones to the PM once per plugin version and migration set: `global` ones once per host, `project` ones once per project root, `corpus` ones once per project root where its docs layout is on (`lib/migrations.mjs`). `corpus` = a migration of the docs layout (corpus, hidden notes, pre-commit gate, docs/.agent/.gitignore): not listed, planned or applied where `layout_on` is false (no `docs/.agent/.project-docs` marker, or a `layout: off` line).

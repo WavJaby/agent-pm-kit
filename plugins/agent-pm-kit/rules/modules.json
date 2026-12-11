@@ -1,0 +1,67 @@
+{
+ "language": {
+  "question": "Code, docs and all worker traffic in English (your replies stay in the reply_language plugin option)?",
+  "example": "a worker reports in English while the PM answers you in zh-TW",
+  "binds": "all",
+  "settings_keys": []
+ },
+ "reply-shape": {
+  "question": "Replies open with the answer: numbered steps, at most 5 options, one next action, no closers?",
+  "example": "\"uv run x.py -- fixes the path; next: rerun the test\"",
+  "binds": "pm",
+  "settings_keys": []
+ },
+ "source-tags": {
+  "question": "Tag every heading of a reply or report with where its content comes from?",
+  "example": "## Result [run], - add X [new][infer]",
+  "binds": "all",
+  "settings_keys": []
+ },
+ "writing": {
+  "question": "Information-dense prose and shorthand code comments?",
+  "example": "\"Fails: cache stale -> rebuild\" rather than \"It seems the failure might be...\"",
+  "binds": "all",
+  "settings_keys": []
+ },
+ "line-breaks": {
+  "question": "Never hard-wrap prose: one line per subject in source and markdown?",
+  "example": "a 300-character paragraph stays one line",
+  "binds": "all",
+  "settings_keys": []
+ },
+ "commits": {
+  "question": "Conventional Commits, no agent attribution trailer (and empty attribution settings), no agent-named branches?",
+  "example": "fix(route): rank once per cell pair, no Co-authored-by line",
+  "binds": "all",
+  "settings_keys": ["attribution"]
+ },
+ "efficiency": {
+  "question": "Batch independent tool calls, one filter per call, logs to files?",
+  "example": "two greps in one response; a test log to a file, then grep its verdict line",
+  "binds": "all",
+  "settings_keys": []
+ },
+ "code-search-auto": {
+  "group": "code-search",
+  "default": true,
+  "label": "Auto",
+  "question": "What finds code whose location is unknown?",
+  "example": "a graph query for the parser, then Read the span it returns; Grep when the project has no graph",
+  "binds": "all",
+  "settings_keys": []
+ },
+ "code-search-builtin": {
+  "group": "code-search",
+  "label": "Built-in",
+  "question": "What finds code whose location is unknown?",
+  "example": "rg -l parse_intake, then Read offset=120 limit=40 around the hit",
+  "binds": "all",
+  "settings_keys": []
+ },
+ "web-research": {
+  "question": "Search the web when stuck and before rebuilding what exists, and read the original when a wrong summary would go unnoticed?",
+  "example": "an error one fix did not clear -> a Stack Overflow answer through its API, confirmed by the failing test",
+  "binds": "all",
+  "settings_keys": []
+ }
+}

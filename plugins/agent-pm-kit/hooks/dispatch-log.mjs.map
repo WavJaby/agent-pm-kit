@@ -1,0 +1,7 @@
+{
+  "version": 3,
+  "sources": ["../../../plugins/agent-pm-kit/hooks/dispatch-log.mjs"],
+  "sourcesContent": ["import \"../lib/node-guard.ts\"; // SPDX-License-Identifier: MIT\n// Entry (hooks.json PostToolUse `post-tool`, Stop `stop`): the code is lib/dispatch-log.mjs.\nimport { main } from \"../lib/dispatch-log.mjs\";\n\nawait main();\n"],
+  "mappings": ";;;;;;;;;;;AAIA,MAAM,KAAK;",
+  "names": []
+}

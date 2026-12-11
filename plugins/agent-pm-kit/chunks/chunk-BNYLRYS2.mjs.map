@@ -1,0 +1,7 @@
+{
+  "version": 3,
+  "sources": ["../../../plugins/agent-pm-kit/lib/options.mjs"],
+  "sourcesContent": ["// SPDX-License-Identifier: MIT\n// Plugin userConfig values as hook processes see them: CLAUDE_PLUGIN_OPTION_<KEY>, absent when the user set nothing (probe P1, state-s2.md).\nconst BCP47 = /^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{1,8})*$/;\n\n/** reply_language as a BCP-47 tag; \"\" when unset, empty or malformed (the value is injected into prompts: no free text). */\nexport function replyLanguage(env = process.env) {\n  const v = (env.CLAUDE_PLUGIN_OPTION_REPLY_LANGUAGE ?? \"\").trim();\n  return BCP47.test(v) ? v : \"\";\n}\n"],
+  "mappings": ";AAEA,IAAM,QAAQ;AAGP,SAAS,cAAc,MAAM,QAAQ,KAAK;AAC/C,QAAM,KAAK,IAAI,uCAAuC,IAAI,KAAK;AAC/D,SAAO,MAAM,KAAK,CAAC,IAAI,IAAI;AAC7B;",
+  "names": []
+}

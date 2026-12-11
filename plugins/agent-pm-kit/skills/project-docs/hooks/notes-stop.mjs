@@ -1,0 +1,665 @@
+import {
+  CODE_KEY,
+  DOCS_TABLE,
+  KEYED_LINE,
+  SOURCE_SUFFIXES,
+  canonPath,
+  docsPaths,
+  findRoot,
+  indexKey,
+  keyPath,
+  layoutOn,
+  optInLines,
+  projectRoot
+} from "../../../chunks/chunk-ALM65NRB.mjs";
+import {
+  runTool
+} from "../../../chunks/chunk-XC4BTBAJ.mjs";
+import {
+  PM,
+  WORKER,
+  role,
+  sticky
+} from "../../../chunks/chunk-JOMZG6WX.mjs";
+import {
+  hookError
+} from "../../../chunks/chunk-HBJN7XFI.mjs";
+
+// plugins/agent-pm-kit/skills/project-docs/hooks/notes-stop-core.mjs
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+var TOOLS = join(dirname(fileURLToPath(import.meta.url)), "..", "tools");
+var NOTES_PY = join(TOOLS, "notes.py");
+var DRIFT_PY = join(TOOLS, "docs_drift.py");
+var DRIFT_CHECKS = [
+  "dangling",
+  "orphan",
+  "uncovered",
+  "paper-source",
+  "duplicate-id",
+  "stale-date",
+  "index-vs-file",
+  "generated-stale",
+  "data-table",
+  "module-size",
+  "module-data"
+];
+var DOT_DIRS_KEPT = /* @__PURE__ */ new Set([DOCS_TABLE.PRIVATE]);
+var PRUNED = /* @__PURE__ */ new Set(["__pycache__", "docs"]);
+var GATE_BEGIN = "# >>> project-docs pre-commit >>>";
+var GATE_BLOCK = `# >>> project-docs pre-commit >>>
+# do not edit: git_hooks.py --init rewrites this block; git commit --no-verify skips the gate for one commit
+pd=$?; [ "$pd" -eq 0 ] || exit "$pd"  # a hook above that failed stops the commit with its own status
+[ -f "$HOME/.agent-pm-kit/launch.mjs" ] || { echo 'project-docs gate: ~/.agent-pm-kit/launch.mjs missing; enable agent-pm-kit in a Claude session, or run git_hooks.py --uninstall' >&2; exit 1; }
+node "$HOME/.agent-pm-kit/launch.mjs" pre-commit "$@" || exit $?
+# <<< project-docs pre-commit <<<
+`;
+var GATE_LEGACY_LINE = "# project-docs:pre-commit-shim";
+var GATE_CHAINED = "pre-commit.project-docs-chained";
+function commonGitDir(root) {
+  const dotgit = join(root, ".git");
+  if (!existsSync(dotgit)) return null;
+  if (statSync(dotgit).isDirectory()) return dotgit;
+  const m = readFileSync(dotgit, "utf8").match(/^gitdir:\s*(.+)$/m);
+  if (!m) throw new Error(`git cannot read the checkout ${root}: ${dotgit} is a file, not a gitdir pointer`);
+  const gitdir = resolve(root, m[1].trim());
+  const commondir = join(gitdir, "commondir");
+  return existsSync(commondir) ? resolve(gitdir, readFileSync(commondir, "utf8").trim()) : gitdir;
+}
+function gateStatus(root) {
+  const common = commonGitDir(root);
+  if (!common) return null;
+  let dir = join(common, "hooks");
+  try {
+    const cfg = readFileSync(join(common, "config"), "utf8");
+    const m = cfg.match(/^\s*hooksPath\s*=\s*(.+)$/m);
+    if (m) {
+      const p = m[1].trim();
+      dir = p.match(/^([A-Za-z]:)?[\\/]/) ? p : join(root, p);
+    }
+  } catch {
+    return null;
+  }
+  const chained = existsSync(join(dir, GATE_CHAINED));
+  let text;
+  try {
+    text = readFileSync(join(dir, "pre-commit"), "utf8");
+  } catch {
+    return chained ? "stale" : "missing";
+  }
+  if (text.includes(GATE_BLOCK)) return chained ? "stale" : "ok";
+  const legacy = text.split("\n", 3).some((l) => l.startsWith(GATE_LEGACY_LINE));
+  return text.includes(GATE_BEGIN) || legacy || chained ? "stale" : "foreign";
+}
+function gateCheck(root) {
+  const s = gateStatus(root);
+  if (s === null || s === "ok") return void 0;
+  const why = s === "missing" ? "no pre-commit hook is installed" : s === "stale" ? "the project-docs gate in pre-commit is out of date" : "the pre-commit hook has no project-docs gate, so the gate may not run";
+  return say(`project-docs: ${why}. Nothing stops an unextracted \`@@\` note from being committed. Install it: \`uv run "${join(TOOLS, "git_hooks.py")}" --init\``);
+}
+var keptParts = (parts) => !parts.some((p) => PRUNED.has(p) || p.startsWith(".") && !DOT_DIRS_KEPT.has(p));
+function walkFiles(root, dir, out) {
+  const stack = [dir];
+  while (stack.length) {
+    const d = stack.pop();
+    let entries;
+    try {
+      entries = readdirSync(d, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const e of entries) {
+      const p = join(d, e.name);
+      if (e.isDirectory()) {
+        if (keptParts([e.name])) stack.push(p);
+      } else {
+        out.push(p.slice(root.length + 1).replaceAll("\\", "/"));
+      }
+    }
+  }
+}
+function gitLs(root, args) {
+  const done = spawnSync("git", ["-C", root, "-c", `safe.directory=${root}`, "ls-files", "-z", ...args], { encoding: "utf8", windowsHide: true, maxBuffer: 256 * 1024 * 1024 });
+  if (done.status === 0) return done.stdout.split("\0").filter(Boolean);
+  if (existsSync(join(root, ".git"))) throw new Error(`git cannot read the checkout ${root}: ${(done.stderr || done.error?.message || "").trim()}`);
+  return null;
+}
+function codeFiles(root) {
+  let rel = gitLs(root, ["--cached", "--others", "--exclude-standard"]);
+  if (rel === null) {
+    rel = [];
+    walkFiles(root, root, rel);
+  } else {
+    for (const ignored of gitLs(root, ["--others", "--ignored", "--exclude-standard", "--directory"]) || []) {
+      const dir = ignored.replace(/\/$/, "");
+      if (ignored.endsWith("/") && dir.split("/").some((p) => DOT_DIRS_KEPT.has(p))) walkFiles(root, join(root, dir), rel);
+    }
+  }
+  return rel.filter((p) => SOURCE_SUFFIXES.some((s) => p.endsWith(s)) && keptParts(p.split("/").slice(0, -1)));
+}
+function hasMarker(abs) {
+  try {
+    return readFileSync(abs, "utf8").includes("@@");
+  } catch {
+    return false;
+  }
+}
+function markedFiles(root) {
+  return codeFiles(root).filter((p) => hasMarker(join(root, p)));
+}
+var EDIT_TOOLS = /* @__PURE__ */ new Set(["Edit", "Write", "MultiEdit"]);
+function editRows(root, keep) {
+  const rows = [];
+  const log = docsPaths(root).hookLog;
+  for (const name of [`${log}.1`, log]) {
+    let text;
+    try {
+      text = readFileSync(name, "utf8");
+    } catch {
+      continue;
+    }
+    for (const line of text.split("\n")) {
+      if (!keep(line)) continue;
+      let row;
+      try {
+        row = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      if (EDIT_TOOLS.has(row.tool)) rows.push(row);
+    }
+  }
+  return rows;
+}
+function sessionEdits(root, sid) {
+  return new Set(editRows(root, (l) => l.includes(sid)).filter((r) => r.session === sid).map((r) => r.file));
+}
+function ownFiles(root, sid) {
+  const base = `${canonPath(root)}/`;
+  return new Set([...sid ? sessionEdits(root, sid) : []].filter((f) => typeof f === "string").map(canonPath).filter((f) => f.startsWith(base)).map((f) => f.slice(base.length)));
+}
+var ACTIVE_SECS = 600;
+var liveAt = (transcript, now) => {
+  try {
+    return now - statSync(transcript).mtimeMs < ACTIVE_SECS * 1e3;
+  } catch {
+    return false;
+  }
+};
+function heldFiles(root, sid) {
+  const base = `${canonPath(root)}/`;
+  const latest = /* @__PURE__ */ new Map();
+  for (const row of editRows(root, (l) => l.includes('"PreToolUse"'))) {
+    const f = typeof row.file === "string" ? canonPath(row.file) : "";
+    if (f.startsWith(base)) latest.set(f.slice(base.length), row);
+  }
+  const now = Date.now(), live = /* @__PURE__ */ new Map(), held = /* @__PURE__ */ new Set();
+  for (const [rel, row] of latest) {
+    if (!row.session || row.session === sid || !row.transcript) continue;
+    if (!live.has(row.transcript)) live.set(row.transcript, liveAt(row.transcript, now));
+    if (live.get(row.transcript)) held.add(rel);
+  }
+  return held;
+}
+function markedCodeFiles(root, sid) {
+  if (!sid) return [];
+  const keys = /* @__PURE__ */ new Set();
+  for (const file of sessionEdits(root, sid)) {
+    let m;
+    try {
+      m = indexKey(root, file);
+    } catch (e) {
+      hookError("notes-stop.code", e);
+      continue;
+    }
+    if (typeof m === "object" && m.key.startsWith(CODE_KEY) && hasMarker(file)) keys.add(m.key);
+  }
+  return [...keys];
+}
+function worktreeMarked(root, cwd) {
+  const none = { dir: null, keys: [] };
+  try {
+    const dir = cwd ? findRoot(cwd, [DOCS_TABLE.ROOT_MARKERS[1]]) : null;
+    if (!dir || !statSync(join(dir, ".git")).isFile()) return none;
+    const probe = indexKey(root, join(dir, "_.py"));
+    if (typeof probe !== "object" || probe.checkout !== canonPath(dir) || probe.checkout === canonPath(root)) return none;
+    if (probe.key.startsWith(CODE_KEY) && probe.checkout.startsWith("//")) return none;
+    return { dir, keys: markedFiles(dir).map((rel) => indexKey(root, join(dir, rel))).filter((k) => typeof k === "object").map((k) => k.key) };
+  } catch (e) {
+    hookError("notes-stop.worktree", e);
+    return none;
+  }
+}
+function noteStats(root) {
+  const { notes } = docsPaths(root);
+  const rels = [];
+  walkFiles(notes, notes, rels);
+  return rels.filter((r) => r.endsWith(".note")).sort().map((r) => ({ rel: r, ...statSync(join(notes, r)) }));
+}
+function indexOutdated(root) {
+  const stats = noteStats(root);
+  if (!stats.length) return false;
+  try {
+    const index = statSync(docsPaths(root).notesIndex).mtimeMs;
+    return stats.some((s) => s.mtimeMs > index);
+  } catch {
+    return true;
+  }
+}
+function annotatedFilesMoved(root) {
+  const p = docsPaths(root).notesHashes;
+  if (!existsSync(p)) return false;
+  const { files = {} } = JSON.parse(readFileSync(p, "utf8"));
+  return Object.entries(files).some(([key, digest]) => {
+    const abs = keyPath(root, key);
+    if (abs === null || !existsSync(abs)) return true;
+    return createHash("sha1").update(readFileSync(abs)).digest("hex").slice(0, 16) !== digest;
+  });
+}
+function tell(message) {
+  return { kind: "context", message };
+}
+function say(message) {
+  return { kind: "notice", message };
+}
+function notesStop(ev, { statePrefix = "", mode = "stop" } = {}) {
+  const root = projectRoot(ev?.cwd || process.cwd());
+  if (!root) return void 0;
+  const pm = pmSession(ev);
+  if (mode === "prompt" && !pm) return void 0;
+  let held, own;
+  const ctx = {
+    prefix: statePrefix,
+    prompt: mode === "prompt",
+    worker: !pm,
+    held: () => held ??= heldFiles(root, ev?.session_id),
+    own: () => own ??= ownFiles(root, ev?.session_id)
+  };
+  if (mode === "prompt") {
+    const parts = [driftCheck(root, ev, ctx), oneLineCheck(root, ctx)].filter(Boolean).map((o) => o.message);
+    return parts.length ? tell(parts.join("\n\n")) : void 0;
+  }
+  const notes = notesCheck(root, ev, ctx);
+  if (pm || notes?.kind === "block") return notes;
+  const drift = driftCheck(root, ev, ctx);
+  if (drift?.kind === "block") return notes ? { kind: "block", reason: `${drift.reason}
+
+${notes.message}` } : drift;
+  const base = notes && drift ? say(`${notes.message}
+
+${drift.message}`) : notes ?? drift;
+  const nudge = oneLineCheck(root, ctx);
+  if (!nudge) return base;
+  return base ? tell(`${nudge.message}
+
+${base.message}`) : nudge;
+}
+function notesCheck(root, ev, ctx) {
+  if (!layoutOn(root) || !existsSync(docsPaths(root).notes)) return void 0;
+  if (annotatedFilesMoved(root) || indexOutdated(root)) {
+    const { report = "", failure } = runStale(root, ctx);
+    if (failure) return blockOnce(root, failure, `project-docs: \`notes.py stale\` failed, so no note is being checked. Repair what it names.
+
+${failure}`, ctx);
+    if (/^(STALE|STRANDED|LOST)/m.test(report)) {
+      return blockOnce(root, report, `project-docs: notes need attention.
+
+${report}`, ctx);
+    }
+  }
+  const own = worktreeMarked(root, ev?.cwd);
+  const marked = [.../* @__PURE__ */ new Set([...markedFiles(root), ...own.keys, ...markedCodeFiles(root, ev?.session_id)])];
+  if (!marked.length) return gateCheck(root);
+  const shown = marked.slice(0, 3).join(", ");
+  const worktree = own.keys.length ? ` In this worktree (${own.dir}): run it from there.` : marked.some((m) => m.startsWith(CODE_KEY)) ? " A code-root file in a worktree: `--checkout <worktree>`." : "";
+  return say(`project-docs: ${marked.length} file(s) carry unextracted \`@@\` notes (${shown}${marked.length > 3 ? `, +${marked.length - 3}` : ""}). They are still readable in the source. Run \`notes.py extract --write\` at a stopping point -- before a commit or a compact.` + worktree);
+}
+function staleInputs(root) {
+  const dp = docsPaths(root);
+  const sig = (p) => {
+    try {
+      const s = statSync(p);
+      return `${s.size}:${s.mtimeMs}`;
+    } catch {
+      return "-";
+    }
+  };
+  const read = (p) => {
+    try {
+      return readFileSync(p, "utf8");
+    } catch {
+      return "";
+    }
+  };
+  const hashes = read(dp.notesHashes);
+  let annotated = [];
+  try {
+    annotated = Object.keys(JSON.parse(hashes).files ?? {});
+  } catch {
+  }
+  const code = keyPath(root, CODE_KEY);
+  const walked = code !== null && canonPath(code) !== canonPath(root) && !canonPath(code).startsWith("//") && existsSync(code) ? codeFiles(code) : [];
+  return createHash("sha1").update(JSON.stringify([
+    noteStats(root).map((s) => `${s.rel}:${s.size}:${s.mtimeMs}`),
+    hashes,
+    sig(dp.notesIndex),
+    read(join(dp.docs, DOCS_TABLE.CODE_ROOT)),
+    code !== null && existsSync(code),
+    codeFiles(root),
+    walked,
+    annotated.map((key) => sig(keyPath(root, key) ?? ""))
+  ])).digest("hex");
+}
+function runStale(root, ctx) {
+  const stamp = stampPath(root, ctx.prefix);
+  const state = readStamp(stamp);
+  if (state.failed && state.failed.inputs === staleInputs(root)) return { failure: state.failed.text };
+  const s = runTool(NOTES_PY, ["stale"], { cwd: root, encoding: "utf8", timeout: 12e4 });
+  if (s.status === 0) {
+    if (state.failed) writeFileSync(stamp, JSON.stringify({ ...state, failed: void 0 }));
+    return { report: `${s.stdout || ""}`.trim() };
+  }
+  const err = `${s.stderr || s.error?.message || ""}`.trim();
+  const text = `notes.py stale failed (${s.status ?? s.error?.code ?? s.signal}): ${err.slice(-2e3)}`;
+  hookError("notes-stop.stale", new Error(`notes.py stale failed: ${err.split(/\r?\n/).at(-1)}`));
+  writeFileSync(stamp, JSON.stringify({ ...state, failed: { inputs: staleInputs(root), text } }));
+  return { failure: text };
+}
+function docsFingerprint(root) {
+  const parts = docsStats(root).map(({ p, sig }) => `${p}:${sig}`);
+  if (!parts.length) return null;
+  for (const name of ["CLAUDE.md", "AGENTS.md"]) {
+    const p = join(root, name);
+    if (existsSync(p)) {
+      const s = statSync(p);
+      parts.push(`${p}:${s.size}:${s.mtimeMs}`);
+    }
+  }
+  return createHash("sha1").update(parts.sort().join("\n")).digest("hex").slice(0, 16);
+}
+function docsStats(root) {
+  const out = [];
+  const stack = [docsPaths(root).docs];
+  while (stack.length) {
+    const dir = stack.pop();
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const e of entries) {
+      const p = join(dir, e.name);
+      if (e.isDirectory()) {
+        if (e.name !== "src" && (!e.name.startsWith(".") || e.name === DOCS_TABLE.PRIVATE)) stack.push(p);
+      } else if (e.name.endsWith(".md")) {
+        const s = statSync(p);
+        out.push({ p, sig: `${s.size}:${s.mtimeMs}` });
+      }
+    }
+  }
+  return out;
+}
+var driftKey = (f) => {
+  const m = f.trim().match(/^(\S+?)(?::\d+)?:\s+(\S+)(.*)$/);
+  if (!m) return f.trim();
+  return [m[1], m[2].replace(/[`,]/g, ""), ...[...m[3].matchAll(/`([^`]*)`/g)].map((t) => t[1])].join(" | ");
+};
+function freshFindings(findings, baseline) {
+  const count = (list) => list.reduce((m, f) => m.set(driftKey(f), (m.get(driftKey(f)) || 0) + 1), /* @__PURE__ */ new Map());
+  const was = count(baseline), now = count(findings);
+  return findings.filter((f) => now.get(driftKey(f)) > (was.get(driftKey(f)) || 0));
+}
+function parseFindings(out) {
+  return out.split("\n").map((l) => l.trimEnd()).filter((l) => l.trim() && !/^===/.test(l) && !/Read-only: nothing was changed\.$/.test(l));
+}
+var pmSession = (ev) => role(ev ?? {}) === PM;
+function driftCheck(root, ev, ctx) {
+  if (!layoutOn(root)) return void 0;
+  const fingerprint = docsFingerprint(root);
+  if (!fingerprint) return void 0;
+  const statePath = docsPaths(root, ctx.prefix).driftState;
+  let state = { fingerprint: "", baseline: [] };
+  try {
+    if (existsSync(statePath)) state = JSON.parse(readFileSync(statePath, "utf8"));
+  } catch {
+  }
+  if (state.fingerprint === fingerprint) return void 0;
+  const r = runTool(DRIFT_PY, DRIFT_CHECKS.flatMap((c) => ["--only", c]), {
+    cwd: root,
+    encoding: "utf8",
+    timeout: 12e4
+  });
+  if (r.status !== 0) return void 0;
+  const findings = parseFindings(`${r.stdout || ""}`);
+  const checks = DRIFT_CHECKS.join(",");
+  const seeding = !state.fingerprint || state.checks !== checks;
+  const held = seeding ? /* @__PURE__ */ new Set() : ctx.held();
+  const own = seeding || !ctx.worker ? void 0 : ctx.own();
+  const isHeld = (f) => {
+    const p = findingPath(f);
+    return p !== void 0 && (held.has(`docs/${p}`) || own !== void 0 && !own.has(`docs/${p}`));
+  };
+  const old = state.baseline || [];
+  const heldNow = findings.filter(isHeld), heldOld = old.filter(isHeld);
+  const holding = freshFindings(heldNow, heldOld).length > 0 || freshFindings(heldOld, heldNow).length > 0;
+  const open = findings.filter((f) => !isHeld(f));
+  const fresh = seeding ? [] : freshFindings(open, old.filter((f) => !isHeld(f)));
+  const areas = parseAreas(readFileSync(docsPaths(root).optIn, "utf8"));
+  writeFileSync(statePath, JSON.stringify({ ...state, fingerprint: holding ? state.fingerprint : fingerprint, checks, baseline: [...open, ...heldOld] }));
+  const me = ownerOf(ev?.cwd ?? root);
+  const theirs = fresh.filter((f) => {
+    const o = areaOwner(areas, findingPath(f));
+    return o && o !== me;
+  });
+  const mine = fresh.filter((f) => !theirs.includes(f));
+  const warned = theirs.length ? (ctx.prompt ? tell : say)(`project-docs: ${theirs.length} new drift finding(s) in areas another session owns (docs/${DOCS_TABLE.OPT_IN}); not blocking, tell their owner.
+
+${theirs.join("\n")}`) : void 0;
+  if (!mine.length) return warned;
+  const report = mine.join("\n");
+  const n = mine.length;
+  const text = `project-docs: docs_drift reports ${n} new finding(s) since the last document change.
+
+${report}`;
+  if (ctx.prompt) return tell(warned ? `${text}
+
+${warned.message}` : text);
+  return blockOnce(root, report, text, ctx);
+}
+var ONE_LINE_FM = /^one_line:[ \t]*(.*?)[ \t]*$/m;
+var SECTION_HEAD = /^(#{2,3})[ \t]+(.+?)[ \t]*$/;
+var FENCE_MD = /^ {0,3}(`{3,}|~{3,})/;
+var PY_SYMBOL = /^(?:async[ \t]+def|def|class)[ \t]+([A-Za-z_]\w*)/gm;
+var PY_DOC_OPEN = /^[rRuUbB]{0,2}("""|'''|"|')/;
+var SHOWN = 5;
+function mdShape(text) {
+  const t = text.replace(/\r\n/g, "\n");
+  const end = t.startsWith("---\n") ? t.indexOf("\n---", 3) : -1;
+  const parts = [];
+  let fence = null;
+  for (const ln of t.split("\n")) {
+    const f = FENCE_MD.exec(ln);
+    if (f) {
+      if (!fence) fence = f[1][0];
+      else if (f[1][0] === fence) fence = null;
+      continue;
+    }
+    const h = fence ? null : SECTION_HEAD.exec(ln);
+    if (h) parts.push(`${h[1]} ${h[2]}`);
+  }
+  return { one: end > 0 ? ONE_LINE_FM.exec(t.slice(0, end))?.[1] ?? null : null, parts };
+}
+function pyShape(text) {
+  const lines = text.replace(/\r\n/g, "\n").split("\n");
+  let i = 0;
+  while (i < lines.length && (!lines[i].trim() || lines[i].startsWith("#"))) i++;
+  const m = PY_DOC_OPEN.exec(lines[i] ?? "");
+  let one = null;
+  if (m) {
+    const rest = lines[i].slice(m[0].length);
+    const close = rest.indexOf(m[1]);
+    one = (close >= 0 ? rest.slice(0, close) : rest).trim();
+    if (!one && close < 0) one = (lines.slice(i + 1).find((l) => l.trim()) ?? "").split(m[1])[0].trim();
+  }
+  return { one, parts: [...text.matchAll(PY_SYMBOL)].map((x) => x[1]) };
+}
+function gitList(root, args) {
+  const done = spawnSync("git", ["-C", root, "-c", `safe.directory=${root}`, ...args, "-z"], { encoding: "utf8", windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
+  return done.status === 0 ? done.stdout.split("\0").filter(Boolean) : [];
+}
+function headText(root, rel) {
+  const done = spawnSync("git", ["-C", root, "-c", `safe.directory=${root}`, "show", `HEAD:${rel}`], { encoding: "utf8", windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
+  return done.status === 0 ? done.stdout : "";
+}
+var named = (xs) => xs.slice(0, SHOWN).join(", ") + (xs.length > SHOWN ? `, +${xs.length - SHOWN}` : "");
+var sigOf = (abs) => {
+  const s = statSync(abs);
+  return `${s.size}:${s.mtimeMs}`;
+};
+function oneLineCheck(root, ctx) {
+  const dp = docsPaths(root, ctx.prefix);
+  if (!layoutOn(root)) return void 0;
+  let state = {};
+  try {
+    state = JSON.parse(readFileSync(dp.driftState, "utf8"));
+  } catch {
+  }
+  const seeding = !state.oneLine;
+  const old = state.oneLine ?? {};
+  const held = seeding ? /* @__PURE__ */ new Set() : ctx.held();
+  const now = {};
+  const hits = [];
+  const created = [];
+  const relOf = (abs) => abs.slice(root.length + 1).replaceAll("\\", "/");
+  for (const { p, sig } of docsStats(root)) {
+    const rel = relOf(p);
+    if (rel.split("/").includes("archive")) continue;
+    const prev = old[rel];
+    if (prev?.sig === sig || held.has(rel)) {
+      if (prev) now[rel] = prev;
+      continue;
+    }
+    let shape;
+    try {
+      shape = mdShape(readFileSync(p, "utf8"));
+    } catch {
+      continue;
+    }
+    now[rel] = { sig, ...shape };
+    if (!prev) created.push(rel);
+    else {
+      const added = shape.parts.filter((h) => !prev.parts.includes(h));
+      if (added.length) hits.push(`${rel}: new section(s) ${named(added)}`);
+    }
+  }
+  const same = (a, b) => a.one === b.one && a.parts.join("\n") === b.parts.join("\n");
+  const vanished = Object.entries(old).filter(([rel]) => rel.endsWith(".md") && !(rel in now)).map(([, v]) => v);
+  for (const rel of created) if (!vanished.some((v) => same(v, now[rel]))) hits.push(`${rel}: created`);
+  const changedPy = /* @__PURE__ */ new Set([...gitList(root, ["diff", "--name-only", "HEAD"]), ...gitList(root, ["ls-files", "--others", "--exclude-standard"])]);
+  for (const rel of changedPy) {
+    if (!rel.endsWith(".py") || !keptParts(rel.split("/").slice(0, -1))) continue;
+    const abs = join(root, rel);
+    let sig, text;
+    try {
+      sig = sigOf(abs);
+      text = readFileSync(abs, "utf8");
+    } catch {
+      continue;
+    }
+    const prev = old[rel];
+    if (prev?.sig === sig || held.has(rel)) {
+      if (prev) now[rel] = prev;
+      continue;
+    }
+    const shape = pyShape(text);
+    now[rel] = { sig, ...shape };
+    const before = prev ? prev.parts : pyShape(headText(root, rel)).parts;
+    const added = shape.parts.filter((s) => !before.includes(s));
+    if (shape.one !== null && added.length) hits.push(`${rel}: new symbol(s) ${named(added)}`);
+  }
+  if (seeding || JSON.stringify(now) !== JSON.stringify(old)) writeFileSync(dp.driftState, JSON.stringify({ ...state, oneLine: now }));
+  if (seeding || !hits.length) return void 0;
+  return tell("project-docs: this turn changed what these files hold. Does each one's `one_line` (for code: the module docstring's first line) still state its whole content? Rewrite it, or split at a seam (skill project-docs). A reminder, nothing blocks; asked once per change.\n" + hits.map((h) => `- ${h}`).join("\n"));
+}
+var OWNER_LINE = /^owner:\s*(\S+)(?:\s+(.+?))?\s*$/i;
+function parseAreas(text) {
+  return optInLines(text).filter((l) => !KEYED_LINE.test(l)).map((l) => l.split(/\s+/)).filter((p) => p.length >= 2).map(([area, owner]) => ({ area: area.replace(/^(\.\/)?(docs\/)?/, ""), owner })).sort((a, b) => b.area.length - a.area.length);
+}
+var areaOwner = (areas, rel) => rel === void 0 ? void 0 : areas.find((a) => rel === a.area || rel.startsWith(a.area.endsWith("/") ? a.area : `${a.area}/`))?.owner;
+var findingPath = (f) => f.trim().match(/^([^\s:`]+\.\w+):/)?.[1]?.replace(/^docs\//, "");
+function ownerOf(cwd) {
+  try {
+    const dir = resolve(cwd ?? "");
+    const root = projectRoot(dir);
+    if (!root) return void 0;
+    const checkout = (d) => real(findRoot(d, [DOCS_TABLE.ROOT_MARKERS[1]]) ?? d);
+    const mine = checkout(dir);
+    for (const l of optInLines(readFileSync(docsPaths(root).optIn, "utf8"))) {
+      const m = OWNER_LINE.exec(l);
+      if (m && checkout(resolve(root, m[2] ?? ".")) === mine) return m[1];
+    }
+    return void 0;
+  } catch {
+    return void 0;
+  }
+}
+var real = (p) => {
+  try {
+    return canonPath(realpathSync.native(p));
+  } catch {
+    return canonPath(p);
+  }
+};
+function stampPath(root, prefix) {
+  const dp = docsPaths(root);
+  return join(existsSync(dp.notes) ? dp.notes : dp.privateDir, `.${prefix}notes-stop-state`);
+}
+function readStamp(stamp) {
+  try {
+    return JSON.parse(readFileSync(stamp, "utf8"));
+  } catch {
+    return {};
+  }
+}
+function blockOnce(root, key, reason, ctx) {
+  const stamp = stampPath(root, ctx.prefix);
+  const state = readStamp(stamp);
+  const blocked = state.blocked ?? [];
+  const id = createHash("sha1").update(key).digest("hex").slice(0, 16);
+  if (blocked.includes(id)) return say(`project-docs: ${key.split(/\r?\n/)[0]} (blocked once already; still open)`);
+  writeFileSync(stamp, JSON.stringify({ ...state, blocked: [...blocked, id] }));
+  return { kind: "block", reason };
+}
+function main() {
+  if (process.argv[2] === "--code-files") {
+    process.stdout.write(JSON.stringify(codeFiles(resolve(process.argv[3]))));
+    process.exit(0);
+  }
+  let raw = "";
+  process.stdin.on("data", (c) => raw += c);
+  process.stdin.on("end", () => {
+    try {
+      const mode = process.argv[2] === "prompt" ? "prompt" : "stop";
+      const ev = JSON.parse(raw);
+      const o = notesStop(ev, { mode });
+      const noted = (text) => sticky("notes-stop", pmSession(ev) ? PM : WORKER, text);
+      if (o?.kind === "block") process.stdout.write(JSON.stringify({ decision: "block", reason: noted(o.reason) }));
+      else if (o?.kind === "notice") {
+        process.stdout.write(JSON.stringify({ systemMessage: o.message }));
+      } else if (o?.kind === "context") {
+        process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: mode === "prompt" ? "UserPromptSubmit" : "Stop", additionalContext: noted(o.message) } }));
+      }
+    } catch (e) {
+      hookError("notes-stop", e);
+    }
+    process.exit(0);
+  });
+}
+
+// plugins/agent-pm-kit/skills/project-docs/hooks/notes-stop.mjs
+main();
+//# sourceMappingURL=notes-stop.mjs.map

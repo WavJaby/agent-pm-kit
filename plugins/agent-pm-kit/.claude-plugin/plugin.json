@@ -1,0 +1,17 @@
+{
+  "name": "agent-pm-kit",
+  "version": "0.1.25",
+  "description": "Turn one Claude Code session into a project manager for your AI agents: briefs, routing by task kind across Claude, Codex and Antigravity accounts, quota pacing, context management and a project docs graph",
+  "author": { "name": "WavJaby" },
+  "repository": "https://github.com/WavJaby/agent-pm-kit",
+  "license": "MIT",
+  "keywords": ["multi-agent", "orchestration", "delegation", "subagents", "quota", "codex", "antigravity", "gemini", "t3-code", "context-management"],
+  "userConfig": {
+    "reply_language": {
+      "type": "string",
+      "title": "Reply language",
+      "description": "Language of replies to you, as a BCP-47 tag (en, zh-TW). Empty: no language hook. The closing-message check (lang-check) runs only for Chinese (zh*) tags; any other language gets the language note and no check.",
+      "default": ""
+    }
+  }
+}
