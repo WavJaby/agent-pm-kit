@@ -126,6 +126,15 @@ const OFFERED = [...SHARED_MODS.slice(0, 1), "reply-shape", ...SHARED_MODS.slice
 const SPLIT_SET = { ...Object.fromEntries(PM_CORE.map((n) => [`pm/${n}`, `pm/${n}.md`])), ...Object.fromEntries(SHARED_CORE.map((n) => [`shared/${n}`, `shared/${n}.md`])), ...Object.fromEntries(WORKER_CORE.map((n) => [`worker/${n}`, `worker/${n}.md`])),
   ...Object.fromEntries(SHARED_MODS.map((n) => [`shared/${n}`, `modules/${n}.md`])), "pm/reply-shape": "modules/reply-shape.md" };
 const HOOK_LIMIT = 9_000; // characters of one hook note, header included; Claude Code cuts at 10,000
+const directoryLink = (target, link) => {
+  fs.mkdirSync(path.dirname(link), { recursive: true });
+  fs.symlinkSync(target, link, "junction");
+};
+const removeDirectoryLink = (link) => {
+  if (!fs.lstatSync(link, { throwIfNoEntry: false })) return;
+  if (fs.lstatSync(link).isSymbolicLink()) fs.unlinkSync(link);
+  else fs.rmdirSync(link);
+};
 const roleNote = ({ home, run }, payload, extraEnv) => {
   const x = run(hook("role-rules.mjs"), [], { input: payload, extraEnv });
   assert.equal(x.rc, 0, x.err);
@@ -139,11 +148,13 @@ const agentStart = ({ home, run }, agent_type = "agent-pm-kit:implementer") => {
   assert.equal(o.hookEventName, "SubagentStart");
   return o.additionalContext;
 };
-/** An install as setup leaves it: the copies, the record, the link of the default config dir (a plain dir: only its presence counts). */
+/** An install as setup leaves it: the copies, the record and a real link to shared/. */
 function installSplit({ home, write }, rec = {}) {
   for (const [name, src] of Object.entries(SPLIT_SET)) write(`.${NAME}/rules/${name}.md`, ruleText(src) + "\n");
   write(`.${NAME}/setup.json`, { choice: "import", installed: Object.keys(SPLIT_SET), modules: OFFERED.filter((n) => n !== "code-search-builtin"), offered: OFFERED, ...rec });
-  fs.mkdirSync(path.join(home, ".claude", "rules", NAME), { recursive: true });
+  const link = path.join(home, ".claude", "rules", NAME);
+  removeDirectoryLink(link);
+  if (rec.choice !== "skip") directoryLink(path.join(home, `.${NAME}`, "rules", "shared"), link);
 }
 /** An install from before the split: one flat set, worker.md with its role table; global as a whole. */
 const FLAT_WORKER = "# Worker\n\n| Role | May |\n\n- old flat contract";
@@ -151,8 +162,18 @@ function installFlat({ home, write }, rec = {}) {
   write(`.${NAME}/rules/worker.md`, FLAT_WORKER + "\n");
   for (const n of ["git", "commits", "reply-shape"]) write(`.${NAME}/rules/${n}.md`, `# ${n}\n\n- old flat ${n}\n`);
   write(`.${NAME}/setup.json`, { choice: "import", installed: ["git", "worker", "reply-shape", "commits"], modules: ["reply-shape", "commits"], offered: OFFERED, ...rec });
-  fs.mkdirSync(path.join(home, ".claude", "rules", NAME), { recursive: true });
+  const link = path.join(home, ".claude", "rules", NAME);
+  removeDirectoryLink(link);
+  directoryLink(path.join(home, `.${NAME}`, "rules"), link);
 }
+
+test("shared rules leave the default worker role in worker/", () => {
+  const shared = path.join(PLUGIN, "rules", "shared");
+  const texts = fs.readdirSync(shared).filter((name) => name.endsWith(".md")).map((name) => fs.readFileSync(path.join(shared, name), "utf8"));
+  assert.ok(texts.some((text) => /start note that says Worker/.test(text) && /otherwise you are the PM/.test(text)));
+  for (const text of texts) assert.doesNotMatch(text, /No role line:/i);
+  assert.match(ruleText("worker/worker.md"), /No role line: implementer\./);
+});
 
 test("role-rules: a PM gets pm/, a worker worker/, each whole in one note under the limit; a file the person added loads; no shared text twice", () => withHome((h) => {
   installSplit(h);
@@ -197,6 +218,14 @@ test("role-rules: silent when this config dir does not load the rules: no setup,
   assert.equal(fs.existsSync(path.join(h.state, "hook-errors.log")), false);
 }));
 
+test("role-rules: a link to another installed audience does not count as the shared rules link", () => withHome((h) => {
+  installSplit(h);
+  const link = path.join(h.home, ".claude", "rules", NAME);
+  removeDirectoryLink(link);
+  directoryLink(path.join(h.state, "rules", "pm"), link);
+  assert.equal(roleNote(h, startPayload(h.home)), "");
+}));
+
 test("role-rules: rules past the note limit are named by path, never cut; the note stays under the limit", () => withHome((h) => {
   installSplit(h);
   const big = h.write(`.${NAME}/rules/pm/aaa.md`, `# Big\n\n${"- a long line of mine\n".repeat(400)}`);
@@ -234,7 +263,7 @@ test("session-note SubagentStart: rules not global -> worker/ whole, then shared
   h.write(`.${NAME}/setup.json`, { choice: "import", modules: ["commits", "code-search-builtin"], offered: OFFERED }); // no link in this config dir
   check("Built-in answered", ["commits", "code-search-builtin"], ["code-search-auto", "language", "reply-shape"]);
   installSplit(h, { choice: "skip", modules: [] }); // copies there for another platform, rules declined here
-  fs.rmSync(path.join(h.home, ".claude"), { recursive: true });
+  fs.rmSync(path.join(h.home, ".claude"), { recursive: true, force: true });
   check("declined: no module", [], [...SHARED_MODS, "reply-shape"]);
 }));
 

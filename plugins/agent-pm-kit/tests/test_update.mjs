@@ -317,9 +317,26 @@ test("setup nudge: rules that change without a version bump nudge again (F1)", (
   const ctx = () => context(run(hookFile, [], { input: startPayload(home) }).out);
   assert.ok(ctx().includes("setup has not run"));
   assert.equal(ctx(), "");
-  fs.appendFileSync(path.join(rootOf(hookFile), "rules", "worker.md"), "one more rule\n");
+  fs.appendFileSync(path.join(rootOf(hookFile), "rules", "worker", "worker.md"), "one more rule\n");
   assert.ok(ctx().includes("setup has not run"));
   assert.equal(fs.readFileSync(path.join(state, "plugin-version"), "utf8").trim(), "0.1.5");
+}));
+
+test("setup nudges: a pending rules split leaves only the migration notice", () => withHome(({ home, run, write }) => {
+  const hookFile = fakePlugin(home, "plugin", "0.1.5", FIXTURE);
+  const root = rootOf(hookFile), a = project(home, "a"), key = registryKey(root);
+  write(".agent-pm-kit/setup.json", JSON.stringify({
+    version: "0.1.5", choice: "import", rules_sha: "old", installed: ["worker"], modules: [], offered: [],
+    platforms: { codex: { choice: "import", rules_sha: "old" }, antigravity: { choice: "import", rules_sha: "old" } },
+  }));
+  write(".agent-pm-kit/migrations.json", JSON.stringify({
+    global: { checked: key, pending: [{ id: "0.1.25_rules_split", scope: "global", summary: "Split rules.", while_pending: "The flat rules remain active." }] },
+    projects: { [a]: { checked: key, pending: [] } },
+  }));
+  const text = context(run(hookFile, [], { input: startPayload(home, "startup", { cwd: a }) }).out);
+  assert.ok(text.includes("has migrations pending") && text.includes("0.1.25_rules_split"), text);
+  assert.ok(!text.includes("setup has not run") && !text.includes("rules shipped by agent-pm-kit"), text);
+  assert.ok(!text.includes("installed for Codex or Antigravity are stale"), text);
 }));
 
 test("bootstrap: a notice that throws costs only itself; the others are emitted and marked (F2)", () => withHome(({ home, state, run, write }) => {

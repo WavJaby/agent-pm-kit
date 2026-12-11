@@ -5,9 +5,9 @@ import { hookError, markHookErrorsReported, unreportedHookErrors } from "../lib/
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { claudeImported, moduleOn, platformImported, setupRecord } from "../lib/modules.mjs";
+import { claudeImported, claudePreSplitImported, moduleOn, platformImported, setupRecord } from "../lib/modules.mjs";
 import { NAME, claudeDir, hookErrorLog, layoutOn, projectRoot, stateOn, stateRoot } from "../lib/paths.mjs";
-import { NOTE_MAX, fitRules, workerRules } from "../lib/rules.mjs";
+import { NOTE_MAX, fitRules, preSplit, workerRules } from "../lib/rules.mjs";
 import { CAP_ROWS } from "../lib/worker-caps.mjs";
 import { PM, WORKER, addContext, readPayload, replyIsRead, role, sticky } from "./sticky.mjs";
 
@@ -58,7 +58,10 @@ export function agentNote(cwd, root = ROOT) {
   let caps = "";
   try { caps = capLine("", "native"); } catch (e) { hookError("session-note:config", e); }
   const lines = [head, caps, intakeLine(root, dispatch)].filter(Boolean).join("\n");
-  const rules = workerRules(root, stateRoot(), setupRecord(), { reached: claudeImported(), on: (n) => moduleOn(n) });
+  const state = stateRoot();
+  const record = setupRecord(state);
+  const reached = preSplit(record) ? claudePreSplitImported(state) : claudeImported(state);
+  const rules = workerRules(root, state, record, { reached, on: (n) => moduleOn(n) });
   if (!rules.length) return lines;
   const open = `${lines}\nWorker rules:\n\n`;
   return open + fitRules(rules, NOTE_MAX - sticky("session-note", WORKER, open).length);

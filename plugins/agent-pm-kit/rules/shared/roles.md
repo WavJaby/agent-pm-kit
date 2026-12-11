@@ -22,7 +22,7 @@ Former names, only in tool and file names: owner / user = manager; parent / main
 
 ## Worker roles
 
-- Role: the brief's first line is `Role: implementer | researcher | designer | reviewer | tester`; the table below is then in force without the brief repeating it. No role line: implementer.
+- Role: the brief's first line is `Role: implementer | researcher | designer | reviewer | tester`; the table below is then in force without the brief repeating it.
 
 | Role | May | May not | Hands back |
 |---|---|---|---|

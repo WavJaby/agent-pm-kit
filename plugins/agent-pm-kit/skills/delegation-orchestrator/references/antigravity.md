@@ -18,7 +18,7 @@ Routing (SKILL §1 and §3.1; per group the §2 room applies: each weekly window
 
 5. Web: `search_web` works; no page tool of its own, and its terminal sandbox has no network and no `gh` config. Pages are read through T3's browser tools: `call_mcp_tool` on server `t3-code`, tool `tool_call`, name `preview_open` -> `preview_snapshot` -> `t3_preview_close`. T3 tells agents not to use them unasked, so the brief names these calls and allows them: read-only, own tab closed after. That browser is the manager's and may be signed in: public pages only.
 
-Not for workers: the `gemini-pro-orchestrator*` models (a worker starts no subagents, `rules/worker.md`); a custom agent (`agy --agent`, `.agents/agents/*`, plugin agents and their subagents: billed at a higher custom-agent rate, maintainer comment on google-antigravity/antigravity-cli issue 1890; T3 runs the default agent), so never commit `.agents/agents/` into a worker's checkout.
+Not for workers: the `gemini-pro-orchestrator*` models (a worker starts no subagents, `rules/worker/worker.md`); a custom agent (`agy --agent`, `.agents/agents/*`, plugin agents and their subagents: billed at a higher custom-agent rate, maintainer comment on google-antigravity/antigravity-cli issue 1890; T3 runs the default agent), so never commit `.agents/agents/` into a worker's checkout.
 
 ## Start a worker
 `delegate_task` with `target` `{providerInstanceId: "antigravity", model: <model>, options: {thought_level: <level>}}` (ids from `orchestrator_capabilities`), `isolation: "worktree"` for a repo-writing role, `role` as the brief's. Brief: the SKILL §4 non-Claude paste (its cap is the `default` entry: no Gemini family entry). `runtimeMode`: omit (inherits the PM's; a mode above the PM's is rejected) when the PM runs `auto`. Never `full-access`: unattended full approval, and agy's `--dangerously-skip-permissions` approves every tool call, sandbox escapes included (antigravity-cli issue 36; the maintainer recommends `"toolPermission": "proceed-in-sandbox"` instead, a host setting: the manager's). `approval-required` / `auto-accept-edits` pause for a person: only when the manager asks for a supervised worker.
@@ -33,7 +33,7 @@ One Antigravity login per T3 instance: `providerInstanceId` `antigravity`. It is
 `t3_thread_send` to its thread, as in `references/t3.md`.
 
 ## Answer a worker's question
-PM-side: `references/t3.md`. The worker's question tool is `ask_question` (`rules/worker.md` Consult / raise).
+PM-side: `references/t3.md`. The worker's question tool is `ask_question` (`rules/worker/worker.md` Consult / raise).
 
 ## Continue a capped worker
 A NEW `delegate_task` with the same `target`, whose brief names the state note. Cannot: `context_usage.py` reads Claude transcripts only, so the PM sees no context size for an Antigravity worker; the pasted cap and wrap-up percent are its only bound.
@@ -42,7 +42,7 @@ A NEW `delegate_task` with the same `target`, whose brief names the state note. 
 By its T3 thread status (`t3_thread_list` / `t3_thread_read`), as in `references/t3.md`. A group at its limit: no new worker on that group's models until its reset (`quota_status.py --platform antigravity`). An error that Antigravity access is disabled: the worker is gone; start no Antigravity worker until the manager has resolved it, and tell the manager (*Notify the manager*).
 
 ## Wait for a background job
-PM-side: `references/t3.md`. A worker's own jobs follow the pasted `rules/worker.md`.
+PM-side: `references/t3.md`. A worker's own jobs follow the pasted `rules/worker/worker.md`.
 
 ## Keep the cache warm
 PM-side: `references/t3.md`.

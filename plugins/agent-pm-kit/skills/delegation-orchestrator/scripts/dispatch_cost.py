@@ -54,7 +54,7 @@ WAIT_TOOLS = frozenset({"t3_background_wait", "Monitor", "TaskOutput", "TaskStop
 READ_ONLY = frozenset({"cat", "ls", "grep", "sed", "tail", "head", "wc", "date", "rg", "find", "for", "while", "foreach", "Get-Content", "Get-ChildItem", "Select-String", "git status"})
 COMMIT_RE = re.compile(r"\bgit\b[^\n]*\bcommit\b")
 SCRATCH_RE = re.compile(r"\.tmp[\\/]")  # a path under a run's .tmp/ (the gate's logs and verdicts)
-# the brief's state note (`State note: <path>`): bookkeeping a worker writes first by rule (rules/worker.md), not its work
+# the brief's state note (`State note: <path>`): bookkeeping a worker writes first by rule (rules/worker/worker.md), not its work
 STATE_NOTE_RE = re.compile(r"state note\W{0,3}\s*`?([^\s`(),;]*[\\/.][^\s`(),;]+)", re.I)  # a path or file name: holds a separator or an extension dot
 GATE_RE = re.compile(r"^Gate: (?!<)(.+?)[ \t\r]*$", re.M)  # the one gate command (brief line); a placeholder `<...>` is none
 ROLE_RE = re.compile(r"^Role: (\w+)", re.M)

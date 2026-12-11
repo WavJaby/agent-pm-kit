@@ -39,9 +39,25 @@ export function moduleOn(name, state = stateRoot(), root = PLUGIN_ROOT) {
   return rec.choice === "import" && counted(name, m, rec);
 }
 
-/** This Claude session's config dir loads the installed rules: choice import recorded and <config>/rules/agent-pm-kit there (a config dir setup never linked has none). */
+function claudeLinkReaches(state, target) {
+  try {
+    const link = fs.realpathSync(path.join(claudeDir(), "rules", NAME));
+    const actual = fs.realpathSync(target);
+    const key = (p) => process.platform === "win32" ? path.normalize(p).toLowerCase() : path.normalize(p);
+    return key(link) === key(actual);
+  } catch {
+    return false;
+  }
+}
+
+/** This Claude session loads shared rules iff its config link resolves to <state>/rules/shared. */
 export function claudeImported(state = stateRoot()) {
-  return setupRecord(state)?.choice === "import" && fs.existsSync(path.join(claudeDir(), "rules", NAME));
+  return claudeLinkReaches(state, path.join(state, "rules", "shared"));
+}
+
+/** A pre-split Claude session loads the flat rules iff its config link resolves to <state>/rules. */
+export function claudePreSplitImported(state = stateRoot()) {
+  return claudeLinkReaches(state, path.join(state, "rules"));
 }
 
 /** Platform rules imported at setup (setup.json "platforms".<platform>.choice = import); no record or an unreadable one -> false. */

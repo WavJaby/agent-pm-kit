@@ -90,7 +90,7 @@ def apply(root):
         bad = [p for p, cfg in zip(paths, dirs) if S.legacy_block(cfg) is not None]
         if bad:
             raise RuntimeError(f"block still present in {', '.join(bad)}")
-        S.link_rules(dirs)  # verifies each link itself; undoes its own links on failure
+        S.link_rules(dirs, target=S.installed_dir())  # this migration predates the audience split
     except Exception as e:
         for p, data in orig.items():
             S.write_if_changed(p, data)  # in place on a hard link: the other config dirs keep sharing the file

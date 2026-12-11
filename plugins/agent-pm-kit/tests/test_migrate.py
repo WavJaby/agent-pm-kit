@@ -1623,7 +1623,10 @@ class HookLogIgnore(unittest.TestCase):
 RULES_ID = "0.1.19_rules_dir"
 PLUGIN = os.path.dirname(os.path.dirname(TOOL))
 SETUP = _setup_module()
-BLOCK_ALL = "<!-- agent-pm-kit:begin -->\n" + "".join(f"@~/.agent-pm-kit/rules/{n[:-3]}\n".replace("\n", ".md\n") for n in sorted(os.listdir(os.path.join(PLUGIN, "rules"))) if n.endswith(".md")) + "<!-- agent-pm-kit:end -->\n"
+CORE = ["decision-gate", "execution", "git", "personal-memory", "roles", "worker"]
+NEW_CORE = ["pm/decision-gate", "pm/execution", "pm/git", "pm/personal-memory", "pm/roles", "shared/decision-gate", "shared/execution", "shared/git", "shared/role-rules", "shared/roles", "worker/execution", "worker/worker"]
+MODULE_PATHS = {"language": "shared/language", "reply-shape": "pm/reply-shape", "source-tags": "shared/source-tags", "writing": "shared/writing", "line-breaks": "shared/line-breaks", "commits": "shared/commits", "efficiency": "shared/efficiency", "code-search-auto": "shared/code-search-auto", "web-research": "shared/web-research"}
+BLOCK_ALL = "<!-- agent-pm-kit:begin -->\n" + "".join(f"@~/.agent-pm-kit/rules/{n}.md\n" for n in sorted(CORE)) + "<!-- agent-pm-kit:end -->\n"
 
 
 class RulesDir(unittest.TestCase):
@@ -1638,9 +1641,9 @@ class RulesDir(unittest.TestCase):
         self.state_rules = os.path.join(self.home, ".agent-pm-kit", "rules")
         for d in (self.cfg, self.proj, self.state_rules):
             os.makedirs(d)
-        for n in os.listdir(os.path.join(PLUGIN, "rules")):
-            if n.endswith(".md"):  # core rule files: what an earlier setup copied there
-                shutil.copy(os.path.join(PLUGIN, "rules", n), self.state_rules)
+        for n in CORE:  # core rule names from the retired flat layout
+            with open(os.path.join(self.state_rules, f"{n}.md"), "w", encoding="utf-8") as f:
+                f.write(f"# old {n}\n")
         self.env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CONFIG_DIR"}
         self.env.update(HOME=self.home, USERPROFILE=self.home)
 
@@ -1701,7 +1704,9 @@ class RulesDir(unittest.TestCase):
         self.assertEqual(sorted(os.listdir(self.link())), sorted(os.listdir(self.state_rules)))
         with open(os.path.join(self.link(), "git.md"), "rb") as a, open(os.path.join(self.state_rules, "git.md"), "rb") as b:
             self.assertEqual(a.read(), b.read())
-        self.assertEqual(self.mig("list")[1], [])
+        pending = [m["id"] for m in self.mig("list")[1]]
+        self.assertNotIn(RULES_ID, pending)
+        self.assertIn("0.1.25_rules_split", pending)
         self.assertEqual(self.mig("apply", RULES_ID), (0, {"applied": []}))
 
     def test_block_mid_file_text_on_both_sides_kept(self):
@@ -1781,7 +1786,6 @@ class RulesDir(unittest.TestCase):
 
 MODS_ID = "0.1.19_rules_modules"
 ALL_MODS = ["language", "reply-shape", "source-tags", "writing", "line-breaks", "commits", "efficiency", "code-search-auto", "web-research"]  # rules/modules.json, manifest order, a group's default member only (literal: the expectation, not a read of the code under test)
-CORE = ["decision-gate", "execution", "git", "personal-memory", "roles", "worker"]
 OLD_SET = CORE + ["reporting", "writing"]  # the rule files of 0.1.18 and earlier
 
 
@@ -1829,7 +1833,7 @@ class RulesModules(unittest.TestCase):
         return out
 
     def files(self):
-        return sorted(n[:-3] for n in os.listdir(self.rules))
+        return sorted(os.path.splitext(os.path.relpath(os.path.join(root, n), self.rules))[0].replace(os.sep, "/") for root, _, files in os.walk(self.rules) for n in files if n.endswith(".md"))
 
     def test_import_gets_every_module_plan_first_writes_nothing(self):
         self.record({"version": "0.1.11", "rules_sha": "x" * 64, "choice": "import", "rules": OLD_SET, "t3": True})
@@ -1837,40 +1841,46 @@ class RulesModules(unittest.TestCase):
         self.assertIn(MODS_ID, [m["id"] for m in self.mig("list")[1]])
         text = "\n".join(self.mig("plan", MODS_ID)[1][0]["lines"])
         self.assertIn(f"choice import (rules {OLD_SET}) -> choice import, modules [{', '.join(ALL_MODS)}]", text)
-        self.assertIn("removes reporting.md (backed up first)", text)
+        self.assertIn("reporting.md", text)
+        self.assertIn("backed up first", text)
         self.assertEqual(self.tree(), before)
         self.assertEqual(self.mig("apply", MODS_ID), (0, {"applied": [MODS_ID]}))
         rec = self.record()
-        self.assertEqual(rec, {"version": "0.1.11", "rules_sha": "x" * 64, "choice": "import", "rules": CORE + ALL_MODS, "modules": ALL_MODS, "t3": True})
-        self.assertEqual(self.files(), sorted(CORE + ALL_MODS))
+        installed = NEW_CORE + [MODULE_PATHS[n] for n in ALL_MODS]
+        self.assertEqual(rec, {"version": "0.1.11", "rules_sha": "x" * 64, "choice": "import", "rules": installed, "modules": ALL_MODS, "t3": True})
+        self.assertEqual(self.files(), sorted(installed))
         self.assertNotIn("code-search-builtin", rec["modules"])  # a group never gets two members
-        with open(os.path.join(self.rules, "commits.md"), "rb") as a, open(os.path.join(PLUGIN, "rules", "modules", "commits.md"), "rb") as b:
+        with open(os.path.join(self.rules, "shared", "commits.md"), "rb") as a, open(os.path.join(PLUGIN, "rules", "modules", "commits.md"), "rb") as b:
             self.assertEqual(a.read(), b.read())
-        self.assertNotIn(MODS_ID, [m["id"] for m in self.mig("list")[1]])
+        pending = [m["id"] for m in self.mig("list")[1]]
+        self.assertNotIn(MODS_ID, pending)
+        self.assertIn(SPLIT_ID, pending)
         self.assertEqual(self.mig("apply", MODS_ID), (0, {"applied": []}))
         # the backup holds the retired file; setup compare no longer refuses
         backups = [os.path.join(self.state, "backup", d) for d in os.listdir(os.path.join(self.state, "backup"))]
         saved = {n for d in backups for n in os.listdir(d)}
         self.assertTrue(any(n.endswith("-reporting.md") for n in saved), saved)
         r = subprocess.run([sys.executable, "-I", os.path.join(PLUGIN, "tools", "setup.py"), "compare"], capture_output=True, text=True, env=self.env)
-        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("migration 0.1.25_rules_split", r.stderr)
 
     def test_merge_maps_picked_files_to_modules_and_installs_the_whole_core(self):
         self.record({"version": "0.1.18", "rules_sha": "y" * 64, "choice": "merge", "rules": ["worker", "git", "reporting"]})
         text = "\n".join(self.mig("plan", MODS_ID)[1][0]["lines"])
-        self.assertIn("core rules install whole: also loads decision-gate, execution, personal-memory, roles", text)
+        self.assertIn("core rules install whole: also loads " + ", ".join(NEW_CORE), text)
         self.assertEqual(self.mig("apply", MODS_ID)[0], 0)
         rec = self.record()
         mods = ["language", "reply-shape", "source-tags", "commits"]
-        self.assertEqual((rec["choice"], rec["modules"], rec["rules"], rec["rules_sha"]), ("import", mods, CORE + mods, "y" * 64))
-        self.assertEqual(self.files(), sorted(CORE + mods))
+        installed = NEW_CORE + [MODULE_PATHS[n] for n in mods]
+        self.assertEqual((rec["choice"], rec["modules"], rec["rules"], rec["rules_sha"]), ("import", mods, installed, "y" * 64))
+        self.assertEqual(self.files(), sorted(installed))
 
     def test_skip_gets_no_module_and_stays_skip(self):
         self.record({"version": "0.1.18", "rules_sha": "z" * 64, "choice": "skip", "rules": "declined"})
         self.assertEqual(self.mig("apply", MODS_ID)[0], 0)
         rec = self.record()
         self.assertEqual((rec["choice"], rec["modules"], rec["rules"]), ("skip", [], "declined"))
-        self.assertEqual(self.files(), CORE)
+        self.assertEqual(self.files(), sorted(NEW_CORE))
 
     def test_no_setup_or_a_module_record_is_not_pending(self):
         self.assertNotIn(MODS_ID, [m["id"] for m in self.mig("list")[1]])
@@ -1899,7 +1909,7 @@ class RulesModules(unittest.TestCase):
 
         def failing():  # setup.py's own write-failure hook: the write of language.md raises after earlier files went
             S = real()
-            S.FAIL_WRITE.add(S.canon(os.path.join(self.rules, "language.md")))
+            S.FAIL_WRITE.add(S.canon(os.path.join(self.rules, MODULE_PATHS["language"] + ".md")))
             return S
         m._setup = failing
         saved = {k: os.environ.get(k) for k in ("HOME", "USERPROFILE")}
@@ -1912,6 +1922,255 @@ class RulesModules(unittest.TestCase):
                 os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
         self.assertEqual(self.tree(), before)
         self.assertIn(MODS_ID, [x["id"] for x in self.mig("list")[1]])
+
+
+SPLIT_ID = "0.1.25_rules_split"
+SPLIT_REPEAT = "**Load skill `agent-pm-kit:design-principles` before a non-trivial decision** (design, architecture, process, optimisation, replacing or extending a mechanism, first change in unfamiliar code): the full rule behind each line. Answer before deciding and again before reporting done:"
+SPLIT_OVERLAP = "- Read before answering. A question about a design, a plan or an earlier decision (\"didn't we decide...?\") is answered from the plan and decision records, read in this turn and cited; never from memory of the session."
+
+
+class RulesSplit(unittest.TestCase):
+    """0.1.25_rules_split: flat rule copies, Claude links and imported platform files -> audience directories; failures restore the old install."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def fixture(self, name, choice="import", platforms=(), linked=False, keep=None):
+        base = os.path.join(self.tmp, name)
+        home = os.path.join(base, "home")
+        state = os.path.join(home, ".agent-pm-kit")
+        rules = os.path.join(state, "rules")
+        claude = os.path.join(home, ".claude")
+        mirror = os.path.join(home, ".claude-work")
+        codex = os.path.join(home, ".codex")
+        gemini = os.path.join(home, ".gemini")
+        os.makedirs(rules)
+        os.makedirs(claude)
+        os.makedirs(mirror)
+        mods = ["language"] if choice == "import" else []
+        old = CORE + mods
+        keep = list(keep or [])
+        for item in old:
+            body = f"# old {item}\n"
+            if item == "decision-gate" and item in keep:
+                body = SPLIT_REPEAT + "\n" + SPLIT_OVERLAP + "\n# user's whole kept file\n"
+            elif item == "worker" and item in keep:
+                body = "# user's whole worker file\n"
+            elif item == "personal-memory" and item in keep:
+                body = "# user's kept personal-memory file\n"
+            elif item == "language" and item in keep:
+                body = "# user's kept module file\n"
+            with open(os.path.join(rules, item + ".md"), "w", encoding="utf-8", newline="") as f:
+                f.write(body)
+        with open(os.path.join(rules, "local.md"), "w", encoding="utf-8", newline="") as f:
+            f.write("# user's added flat file\n")
+        os.makedirs(os.path.join(state, "personal", "entries"), exist_ok=True)
+        os.makedirs(os.path.join(state, "personal", "index"), exist_ok=True)
+        with open(os.path.join(state, "personal", "index", "INDEX.md"), "w", encoding="utf-8") as f:
+            f.write("# Personal memory\n")
+        imported = {p: {"choice": "import", "rules": old, "rules_sha": "old", "files": {}} for p in platforms}
+        rec = {"version": "0.1.24", "rules_sha": "old", "choice": choice, "rules": old if choice == "import" else "declined",
+               "modules": mods, "offered": ALL_MODS, "installed": old, "keep": keep, "platforms": imported}
+        with open(os.path.join(state, "setup.json"), "w", encoding="utf-8") as f:
+            json.dump(rec, f)
+        if linked:
+            with open(os.path.join(state, "config-links.json"), "w", encoding="utf-8") as f:
+                json.dump({"primary": claude, "mirrors": [mirror]}, f)
+        if "codex" in platforms:
+            os.makedirs(codex)
+        if "antigravity" in platforms:
+            os.makedirs(gemini)
+        env = {k: v for k, v in os.environ.items() if k not in ("CLAUDE_CONFIG_DIR", "CODEX_HOME")}
+        env.update(HOME=home, USERPROFILE=home, CLAUDE_CONFIG_DIR=claude, CODEX_HOME=codex)
+        if linked:
+            with mock.patch.dict(os.environ, env):
+                S = _setup_module()
+                for cfg in (claude, mirror):
+                    os.makedirs(os.path.join(cfg, "rules"), exist_ok=True)
+                    S.make_dir_link(rules, S.rules_link(cfg))
+        return {"home": home, "state": state, "rules": rules, "claude": claude, "mirror": mirror, "codex": codex, "gemini": gemini, "env": env, "old": old}
+
+    def tree(self, home):
+        out = {}
+        for root, dirs, files in os.walk(home):
+            dirs[:] = [d for d in dirs if not os.path.relpath(os.path.join(root, d), home).startswith(os.path.join(".agent-pm-kit", "backup"))]
+            for name in files:
+                path = os.path.join(root, name)
+                with open(path, "rb") as f:
+                    out[os.path.relpath(path, home)] = f.read()
+        return out
+
+    def migration(self):
+        path = os.path.join(PLUGIN, "migrations", SPLIT_ID + ".py")
+        spec = importlib.util.spec_from_file_location("split_migration_under_test", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def links(self, S, fixture):
+        configs = [fixture["claude"], fixture["mirror"], *([fixture["extra"]] if fixture.get("extra") else [])]
+        return {(kind, cfg): S.link_target(S.rules_link(cfg, kind)) for kind in ("rules", "personal") for cfg in configs}
+
+    def test_all_platform_plan_is_read_only_and_apply_moves_kept_and_added_files(self):
+        f = self.fixture("all", platforms=("codex", "antigravity"), linked=True, keep=("decision-gate", "personal-memory", "worker", "language"))
+        with mock.patch.dict(os.environ, f["env"]):
+            S = _setup_module()
+            before, links = self.tree(f["home"]), self.links(S, f)
+            run = subprocess.run([sys.executable, "-I", TOOL, "plan", SPLIT_ID, "--scope", "global"], capture_output=True, text=True, env=f["env"])
+            self.assertEqual(run.returncode, 0, run.stderr)
+            row = next(x for x in json.loads(run.stdout) if x["id"] == SPLIT_ID)
+            text = "\n".join(row["lines"])
+            self.assertIn("shared/decision-gate.md", text)
+            self.assertIn("pm/decision-gate.md line 5:", text)
+            self.assertIn(repr(SPLIT_OVERLAP), text)
+            self.assertIn("local.md ->", text)
+            self.assertIn("Codex: rewrite", text)
+            self.assertIn("Antigravity: rewrite", text)
+            self.assertEqual(self.tree(f["home"]), before)
+            self.assertEqual(self.links(S, f), links)
+            migration = self.migration()
+            migration.apply(f["home"])
+            record = S.setup_record()
+            self.assertFalse(S.pre_split(record))
+            self.assertEqual(set(record["keep"]), {"shared/decision-gate", "pm/personal-memory", "worker/worker", "shared/language"})
+            self.assertEqual(S.read_bytes(os.path.join(f["rules"], "shared", "decision-gate.md")), (SPLIT_REPEAT + "\n" + SPLIT_OVERLAP + "\n# user's whole kept file\n").encode())
+            self.assertEqual(S.read_bytes(os.path.join(f["rules"], "worker", "worker.md")), b"# user's whole worker file\n")
+            self.assertEqual(S.read_bytes(os.path.join(f["rules"], "pm", "personal-memory.md")), b"# user's kept personal-memory file\n")
+            self.assertEqual(S.read_bytes(os.path.join(f["rules"], "shared", "language.md")), b"# user's kept module file\n")
+            self.assertEqual(S.read_bytes(os.path.join(f["rules"], "shared", "local.md")), b"# user's added flat file\n")
+            self.assertTrue(os.path.isfile(os.path.join(f["rules"], "pm", "personal-memory.md")))
+            shared = os.path.join(f["rules"], "shared")
+            self.assertEqual(self.links(S, f)[("rules", f["claude"])], S._key(shared))
+            self.assertEqual(self.links(S, f)[("rules", f["mirror"])], S._key(shared))
+            self.assertTrue(os.path.isfile(os.path.join(f["codex"], "AGENTS.override.md")))
+            agy = os.path.join(f["gemini"], "config", "rules", "agent-pm-kit-decision-gate.md")
+            self.assertIn(os.path.join(shared, "decision-gate.md").replace(os.sep, "/"), S.read_text(agy))
+            self.assertTrue(all("/" in n for n in record["platforms"]["codex"]["rules"]))
+            self.assertTrue(all("/" in n for n in record["platforms"]["antigravity"]["rules"]))
+            after = self.tree(f["home"])
+            migration.apply(f["home"])
+            self.assertEqual(self.tree(f["home"]), after)
+            self.assertEqual(migration.plan(f["home"]), [])
+
+    def test_relinks_every_legacy_config_link_and_reports_foreign_links(self):
+        f = self.fixture("links", platforms=("codex", "antigravity"), linked=True)
+        with mock.patch.dict(os.environ, f["env"]):
+            S = _setup_module()
+            extra = os.path.join(f["home"], ".claude-alt")
+            foreign = os.path.join(f["home"], ".claude-foreign")
+            for cfg in (extra, foreign):
+                os.makedirs(cfg)
+                with open(os.path.join(cfg, ".claude.json"), "w", encoding="utf-8") as stream:
+                    stream.write("{}")
+                os.makedirs(os.path.dirname(S.rules_link(cfg)), exist_ok=True)
+            S.make_dir_link(f["rules"], S.rules_link(extra))
+            elsewhere = os.path.join(f["home"], "elsewhere")
+            os.makedirs(elsewhere)
+            S.make_dir_link(elsewhere, S.rules_link(foreign))
+            plan = self.migration().plan(f["home"])
+            self.assertIn(S.rules_link(extra), next(line for line in plan if line.startswith("Claude: link ")))
+            self.assertIn(f"Claude: leave {S.rules_link(foreign)} untouched (foreign)", plan)
+            self.migration().apply(f["home"])
+            shared = os.path.join(f["rules"], "shared")
+            self.assertEqual(S.link_target(S.rules_link(extra)), S._key(shared))
+            self.assertEqual(S.link_target(S.rules_link(foreign)), S._key(elsewhere))
+
+    def test_claude_only_and_no_rules_imported(self):
+        f = self.fixture("claude", linked=True, keep=("decision-gate",))
+        with mock.patch.dict(os.environ, f["env"]):
+            migration = self.migration()
+            migration.apply(f["home"])
+            S = _setup_module()
+            self.assertEqual(self.links(S, f)[("rules", f["claude"])], S._key(os.path.join(f["rules"], "shared")))
+            self.assertFalse(os.path.isdir(f["codex"]))
+            self.assertFalse(os.path.isdir(f["gemini"]))
+        f = self.fixture("skip", choice="skip")
+        with mock.patch.dict(os.environ, f["env"]):
+            migration = self.migration()
+            migration.apply(f["home"])
+            S = _setup_module()
+            record = S.setup_record()
+            self.assertEqual(record["choice"], "skip")
+            self.assertEqual(record["rules"], "declined")
+            self.assertFalse(S.is_link(S.rules_link(f["claude"])))
+            self.assertFalse(migration.pending(f["home"]))
+
+    def test_audience_directory_link_is_refused_before_writes(self):
+        f = self.fixture("linked-audience", choice="skip")
+        outside = os.path.join(self.tmp, "outside")
+        os.makedirs(outside)
+        with mock.patch.dict(os.environ, f["env"]):
+            S = _setup_module()
+            S.make_dir_link(outside, os.path.join(f["rules"], "shared"))
+            migration = self.migration()
+            before = self.tree(f["home"])
+            self.assertIn("not a regular directory", "\n".join(migration.plan(f["home"])))
+            with self.assertRaisesRegex(RuntimeError, "not a regular directory"):
+                migration.apply(f["home"])
+            self.assertEqual(self.tree(f["home"]), before)
+            self.assertEqual(os.listdir(outside), [])
+
+    def test_failure_after_each_write_step_restores_files_record_and_links(self):
+        for step in ("moves", "record", "claude", "legacy-extra", "codex", "antigravity"):
+            with self.subTest(step=step):
+                f = self.fixture(step, platforms=("codex", "antigravity"), linked=True, keep=("decision-gate",))
+                with mock.patch.dict(os.environ, f["env"]):
+                    migration = self.migration()
+                    setup = migration._setup()
+                    extra = None
+                    if step == "legacy-extra":
+                        extra = os.path.join(f["home"], ".claude-alt")
+                        os.makedirs(extra)
+                        with open(os.path.join(extra, ".claude.json"), "w", encoding="utf-8") as stream:
+                            stream.write("{}")
+                        os.makedirs(os.path.dirname(setup.rules_link(extra)), exist_ok=True)
+                        setup.make_dir_link(f["rules"], setup.rules_link(extra))
+                        f["extra"] = extra
+                    before, links = self.tree(f["home"]), self.links(setup, f)
+                    if step == "moves":
+                        real = setup.write_set
+                        setup.write_set = lambda plan: (real(plan), (_ for _ in ()).throw(OSError("forced after moves")))[0]
+                    elif step == "record":
+                        real = setup.write_record
+                        calls = [0]
+                        def write_record(record):
+                            result = real(record)
+                            calls[0] += 1
+                            if calls[0] == 1:
+                                raise OSError("forced after record")
+                            return result
+                        setup.write_record = write_record
+                    elif step == "claude":
+                        real = setup.apply
+                        def apply(*args, **kwargs):
+                            result = real(*args, **kwargs)
+                            raise OSError("forced after claude")
+                        setup.apply = apply
+                    elif step == "legacy-extra":
+                        real = setup.link_rules
+                        def link_rules(dirs, *args, **kwargs):
+                            result = real(dirs, *args, **kwargs)
+                            if extra in dirs:
+                                raise OSError("forced after legacy-extra")
+                            return result
+                        setup.link_rules = link_rules
+                    else:
+                        real = setup.platform_apply
+                        def platform_apply(platform, *args, **kwargs):
+                            result = real(platform, *args, **kwargs)
+                            if platform == step:
+                                raise OSError(f"forced after {step}")
+                            return result
+                        setup.platform_apply = platform_apply
+                    migration._setup = lambda: setup
+                    expected = "forced after legacy-extra" if step == "legacy-extra" else f"forced after {step}"
+                    with self.assertRaisesRegex(RuntimeError, expected):
+                        migration.apply(f["home"])
+                    self.assertEqual(self.tree(f["home"]), before)
+                    self.assertEqual(self.links(setup, f), links)
 
 
 PINS_ID = "0.1.19_routing_pins"

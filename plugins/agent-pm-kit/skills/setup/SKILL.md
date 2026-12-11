@@ -30,14 +30,14 @@ Then run `uv run --no-project --quiet "${CLAUDE_PLUGIN_ROOT}/tools/migrate.py" l
 
 ## 3. Compare the rules
 
-Run `T compare`. It exits 1 naming migration `0.1.19_rules_dir` when CLAUDE.md still holds the retired `<!-- agent-pm-kit:begin -->` import block (declined in step 2): the rules would load twice once linked, so steps 3-4 are skipped until it runs. It also exits 1 when `setup.json` is from before rule modules (a rules choice without a module set, or the retired per-rule merge): migration `0.1.19_rules_modules` converts it; steps 3-4 wait for it the same way. One row per section of the plugin's core `rules/*.md` and of every rule module in `rules/modules.json` (chosen or not; module rows carry `"module": true`):
+Run `T compare`. It exits 1 naming migration `0.1.19_rules_dir` when CLAUDE.md still holds the retired `<!-- agent-pm-kit:begin -->` import block (declined in step 2): the rules would load twice once linked, so steps 3-4 are skipped until it runs. It also exits 1 when `setup.json` is from before rule modules (a rules choice without a module set, or the retired per-rule merge): migration `0.1.19_rules_modules` converts it; steps 3-4 wait for it the same way. One row per section of the plugin's core rules across `shared/`, `pm/` and `worker/`, and of every rule module in `rules/modules.json` (chosen or not; module rows carry `"module": true`):
 
 - `new`: none of its lines is in the user's CLAUDE.md.
 - `same`: every line already present.
 - `differs`: same heading or some lines present; the row carries `rule_text` and `user_text`. Classify `user_text`: origin (`older pm-kit` wording, or `user's own`) and relation -- **contradicting** (following one breaks the other, e.g. a required commit trailer the rule forbids) or **compatible** (other wording, subset, superset).
 - `imported`: loaded through `<config>/rules/agent-pm-kit` (an older pm-kit choice when its rule set differs from this version's).
 
-Show one table: rule file, section, status, origin, proposed action. Contradicting sections: both texts in full; compatible ones: one line on the difference. Also one row per `~/.agent-pm-kit/rules/*.md` that differs from the plugin's copy: origin (`user's own` / `older pm-kit`) and proposed action (`keep` / `replace`); ask per file. A file already kept (its compare rows carry `"kept": true`) defaults to `keep`. A `foreign` row (no section: `rule`, `path`) is a file there that setup never installed: name it in one line; apply never removes it, and Claude loads it with the rules.
+Show one table: rule file, section, status, origin, proposed action. Contradicting sections: both texts in full; compatible ones: one line on the difference. Also one row per user rule under `~/.agent-pm-kit/rules/` that differs from the plugin's copy: origin (`user's own` / `older pm-kit`) and proposed action (`keep` / `replace`); ask per file. A file already kept (its compare rows carry `"kept": true`) defaults to `keep`. A `foreign` row (no section: `rule`, `path`) is a file there that setup never installed: name it in one line; apply never removes it, and Claude loads it with the rules.
 
 ## 4. Rules choice
 

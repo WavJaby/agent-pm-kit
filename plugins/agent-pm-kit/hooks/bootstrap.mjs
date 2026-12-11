@@ -15,7 +15,7 @@ import { actionSince } from "../lib/changelog.mjs";
 import { hookError } from "../lib/hook-errors.mjs";
 import { replyLanguage } from "../lib/options.mjs";
 import { canonPath, home, layoutOn, projectRoot, stateRoot } from "../lib/paths.mjs";
-import { rulesSha, setUnchanged, staleCopies } from "../lib/rules.mjs";
+import { preSplit, rulesSha, setUnchanged, staleCopies } from "../lib/rules.mjs";
 import { startDetached } from "../lib/detach-core.mjs";
 import { toolArgv } from "../lib/run-tool.mjs";
 import { checkNow, deliverNotice } from "../lib/migrations.mjs";
@@ -34,12 +34,19 @@ function sync(file, bytes) {
 
 const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch { return {}; } };
 
+const RULES_SPLIT_MIGRATION = "0.1.25_rules_split";
+const rulesSplitPending = (state, done) => {
+  const pending = readJson(path.join(state, "migrations.json")).global?.pending;
+  return preSplit(done) || (Array.isArray(pending) && pending.some((m) => m.id === RULES_SPLIT_MIGRATION));
+};
+
 // A notice = {text ("" = nothing to say), mark?: records it as delivered, run only after the emit}, or null.
 
 /** Setup nudge, null when the rules this plugin ships are the ones setup last recorded, or were already nudged about. <state>/setup-nudged = their rules_sha. */
 function nudge(state) {
   const version = readJson(path.join(root, ".claude-plugin", "plugin.json")).version ?? "";
   const done = readJson(path.join(state, "setup.json"));
+  if (rulesSplitPending(state, done)) return null;
   const shipped = rulesSha(root, Array.isArray(done.modules) ? done.modules : []);
   if (done.rules_sha === shipped) return null;
   if (done.choice === "import" && setUnchanged(root, done)) return null; // texts only: syncRules applies them
@@ -89,6 +96,7 @@ function t3Lacking() {
 /** Platform rules stale: each installed platform (setup.json platforms.<p>, choice import) whose rules_sha is not the shipped one, and each Codex home whose AGENTS.md changed since setup wrote its override (homes.<dir>.agents_md_sha), and each T3 Antigravity instance lacking the rules entry. Marked by the digest of the details: a re-apply (no detail) removes the mark, so a later change nudges again. */
 function platformNudge(state) {
   const done = readJson(path.join(state, "setup.json"));
+  if (rulesSplitPending(state, done)) return null;
   const shipped = rulesSha(root, Array.isArray(done.modules) ? done.modules : []);
   const mark = path.join(state, "platform-nudged");
   const details = new Set();

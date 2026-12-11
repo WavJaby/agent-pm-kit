@@ -17,7 +17,7 @@
    1. checks node, uv, claude and git, and stops naming the install page of a missing one;
    2. backs up CLAUDE.md and settings.json to `~/.agent-pm-kit/backup/<time>/` (undo with `setup.py restore <dir>`), then lists pending migrations from an older pm-kit install for your approval;
    3. compares the plugin's core rules and every rule module with your CLAUDE.md, section by section (new / same / differs / imported), and marks contradictions;
-   4. links the core rules as `<config dir>/rules/agent-pm-kit` (a junction on Windows), whole or not at all, then asks one yes/no question per opt-in rule module in `rules/modules.json`. The selected modules are shared across configured platforms. CLAUDE.md is never written. When `~/.gemini` exists, setup can import each Antigravity rule from `~/.agent-pm-kit/rules/` and add an entry to each T3 Code Antigravity instance's `config/rules.json`. For Codex, setup generates `AGENTS.override.md` from your `AGENTS.md` and the rules; `AGENTS.md` is never written. Existing pm-kit text in Codex `AGENTS.md` or Antigravity `GEMINI.md` is shown and removed only with your approval;
+   4. links shared rules from `~/.agent-pm-kit/rules/shared/` as `<config dir>/rules/agent-pm-kit` (a junction on Windows), whole or not at all, then asks one yes/no question per opt-in rule module in `rules/modules.json`. The selected modules are shared across configured platforms; PM and worker rules arrive at session start. CLAUDE.md is never written. When `~/.gemini` exists, setup can import each shared Antigravity rule from `~/.agent-pm-kit/rules/shared/` and add an entry to each T3 Code Antigravity instance's `config/rules.json`. For Codex, setup generates `AGENTS.override.md` from your `AGENTS.md` and the shared rules; `AGENTS.md` is never written. Existing pm-kit text in Codex `AGENTS.md` or Antigravity `GEMINI.md` is shown and removed only with your approval;
    5. merges settings snippets: git skip-hook/signing deny rules, empty commit/PR attribution (only with the `commits` module), and config-tool allow rules. Conflicts are shown and replaced only on your choice. With approval, Codex also gets the git deny list in `<codex home>/rules/agent-pm-kit.rules`;
    6. offers to share CLAUDE.md, settings.json, plugins, skills, agents and commands from one primary config dir when you have several Claude config dirs. It uses hard links and junctions; login state is never linked;
    7. offers scheduled jobs (quota sampler and T3 Code keep-alive), platform icons, the status line, and—when `agy` is installed—Antigravity quota recording via the official `agy -p /usage` every five minutes (0 tokens; sign-in is not accessed);
@@ -30,12 +30,12 @@ The shared personal store is `~/.agent-pm-kit/personal/`, private to this machin
 
 - `entries/<slug>.md`: one fact per file, with `name`, one-line `description`, and `type`: `user`, `feedback`, `tool`, or `reference`. Facts about one project belong in that project's private docs.
 - `index/INDEX.md`: generated one-line summaries from `tools/personal.py sync`; never edit it directly. Each session loads the index, then reads relevant entries as needed.
-- The PM writes after your correction or approval, following `rules/personal-memory.md`; workers only propose facts in reports. Sync refuses more than 100 entries or 12,000 bytes. You may edit or delete an entry, then run `uv run <plugin root>/tools/personal.py sync`.
+- The PM writes after your correction or approval, following `rules/pm/personal-memory.md`; workers only propose facts in reports. Sync refuses more than 100 entries or 12,000 bytes. You may edit or delete an entry, then run `uv run <plugin root>/tools/personal.py sync`.
 - Setup creates the store only when absent and configures each platform to load the index: Claude Code uses a rules link, Antigravity imports the index, and Codex appends it to generated `AGENTS.override.md`. On your approval, setup adds the store to each Codex home's `[sandbox_workspace_write] writable_roots`. Removing setup removes its links, files and that config entry, never the store.
 
 ## Rule modules
 
-Core rules in `rules/*.md` (roles, decision gate, execution, git and worker) are installed whole. Personal preferences are opt-in modules in `rules/modules/`, listed in `rules/modules.json`; setup asks once per module and uses the same selection across platforms. Fresh installs enable a module by default unless a contradiction in CLAUDE.md was found, in which case setup shows both texts and defaults it off. Existing installs retain their selection. Rerun `/agent-pm-kit:setup` to change it.
+Core rules in `rules/shared/`, `rules/pm/` and `rules/worker/` (roles, decision gate, execution, git and worker) are installed whole. Personal preferences are opt-in modules in `rules/modules/`, listed in `rules/modules.json`; setup asks once per module and uses the same selection across platforms. Fresh installs enable a module by default unless a contradiction in CLAUDE.md was found, in which case setup shows both texts and defaults it off. Existing installs retain their selection. Rerun `/agent-pm-kit:setup` to change it.
 
 | Module | Holds | Applies to |
 |---|---|---|
@@ -88,7 +88,7 @@ Global options such as reply language are plugin options: `/plugin` → agent-pm
 
 ## State
 
-`~/.agent-pm-kit` is the state root for one OS user, shared across Claude config dirs. It holds usage logs, account policy (`accounts.json`), per-skill settings, keep-alive registrations, quota reports, icons, installed rules (`rules/`: core and selected modules), and `options.json` (a session-start copy of plugin options; tools run from Bash read its reply-language setting).
+`~/.agent-pm-kit` is the state root for one OS user, shared across Claude config dirs. It holds usage logs, account policy (`accounts.json`), per-skill settings, keep-alive registrations, quota reports, icons, installed rules (`rules/shared/`, `rules/pm/`, `rules/worker/` and selected modules), and `options.json` (a session-start copy of plugin options; tools run from Bash read its reply-language setting).
 
 ## OS status
 

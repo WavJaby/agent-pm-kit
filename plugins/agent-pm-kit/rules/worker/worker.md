@@ -2,6 +2,8 @@
 
 Applies when a PM started you. Never address the manager.
 
+- No role line: implementer.
+
 ## Reach
 
 Look it up or run it, also when that needs a request outside your sandbox: a request is normal work, not an exception. Memory only when neither works, tagged `recall`. One command per request, with one line of reason. Your role's row in the table of rule Roles, section Worker roles, still limits what you do.

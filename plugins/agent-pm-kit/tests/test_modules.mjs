@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { claudeImported, moduleOn } from "../lib/modules.mjs";
+import { claudeImported, claudePreSplitImported, moduleOn } from "../lib/modules.mjs";
 
 function withState(rec, fn) {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), "apk-modules-"));
@@ -15,6 +15,10 @@ function withState(rec, fn) {
   } finally {
     fs.rmSync(d, { recursive: true, force: true });
   }
+}
+
+function removeDirLink(link) {
+  try { fs.unlinkSync(link); } catch { fs.rmdirSync(link); }
 }
 
 test("moduleOn: import with the module chosen -> on; another module -> off", () => withState({ choice: "import", rules: ["roles", "tidy"], modules: ["tidy"] }, (d) => {
@@ -78,15 +82,43 @@ test("moduleOn groups: the chosen member on, the other off; declined rules -> ev
   withState({ choice: "skip", rules: "declined", modules: [], offered: ALL_OFFERED }, (d) => assert.equal(moduleOn("code-search-auto", d, root), false));
 }));
 
-test("claudeImported: choice import recorded and the rules link in this session's config dir; either one alone -> false", () => {
+test("claudeImported: only a link to shared/ reaches the split rules; actual link target wins over the record", () => {
   const cfg = fs.mkdtempSync(path.join(os.tmpdir(), "apk-cfg-"));
   const saved = process.env.CLAUDE_CONFIG_DIR;
   process.env.CLAUDE_CONFIG_DIR = cfg;
   try {
     withState({ choice: "import" }, (d) => assert.equal(claudeImported(d), false));
-    fs.mkdirSync(path.join(cfg, "rules", "agent-pm-kit"), { recursive: true });
-    withState({ choice: "import" }, (d) => assert.equal(claudeImported(d), true));
-    withState({ choice: "skip" }, (d) => assert.equal(claudeImported(d), false));
+    withState({ choice: "import" }, (d) => {
+      const shared = path.join(d, "rules", "shared");
+      fs.mkdirSync(shared, { recursive: true });
+      fs.mkdirSync(path.join(cfg, "rules"), { recursive: true });
+      fs.symlinkSync(shared, path.join(cfg, "rules", "agent-pm-kit"), "junction");
+      assert.equal(claudeImported(d), true);
+      assert.equal(claudePreSplitImported(d), false);
+    });
+    removeDirLink(path.join(cfg, "rules", "agent-pm-kit"));
+    withState({ choice: "import" }, (d) => {
+      const pm = path.join(d, "rules", "pm");
+      fs.mkdirSync(pm, { recursive: true });
+      fs.symlinkSync(pm, path.join(cfg, "rules", "agent-pm-kit"), "junction");
+      assert.equal(claudeImported(d), false);
+    });
+    removeDirLink(path.join(cfg, "rules", "agent-pm-kit"));
+    withState({ choice: "import" }, (d) => {
+      const flat = path.join(d, "rules");
+      fs.mkdirSync(flat, { recursive: true });
+      fs.symlinkSync(flat, path.join(cfg, "rules", "agent-pm-kit"), "junction");
+      assert.equal(claudeImported(d), false);
+      assert.equal(claudePreSplitImported(d), true);
+    });
+    removeDirLink(path.join(cfg, "rules", "agent-pm-kit"));
+    withState({ choice: "skip" }, (d) => {
+      const shared = path.join(d, "rules", "shared");
+      fs.mkdirSync(shared, { recursive: true });
+      fs.symlinkSync(shared, path.join(cfg, "rules", "agent-pm-kit"), "junction");
+      assert.equal(claudeImported(d), true);
+    });
+    removeDirLink(path.join(cfg, "rules", "agent-pm-kit"));
     withState(undefined, (d) => assert.equal(claudeImported(d), false));
   } finally {
     if (saved === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = saved;

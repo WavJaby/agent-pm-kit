@@ -5,6 +5,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 ## [Unreleased]
 
 ### Action needed
+- When the session-start notice lists migration `0.1.25_rules_split`, run it: installed rules move from the flat directory into `shared/`, `pm/` and `worker/`, and imported Claude, Codex and Antigravity rules are refreshed.
 - When the session-start notice lists migration `0.1.25_fold_decisions`, run it: each decision written on a request (`at: req:<m>`) moves to its message, and that request folds into request m.
 - When the session-start notice lists migration `0.1.25_routing_keys`, run it: retired `route.*` and `mode.*` keys move to `route.trust` / `route.ladder` / `route.climb_n`. Dropped, values printed: `route.pin` (`route.fallback.<kind>` now means the strongest cell, not a first choice), `route.trial.*`, `route.separate`, `route.offer`, `route.project_min_n`, `route.seed_weight_n`, `route.sigma_p_logit`, and the six `mode.*` thresholds (`quota_status.py` prints each account's state and room instead).
 - Keeping a ban: a model-wide `route.forbid` rule becomes `route.trust.<model> off` when the model is on the shipped list (a rule for another harness is dropped). A per-kind ban has no key and is dropped; to keep a model off every kind, run `tools/config.py set route.trust.<model> off`.
