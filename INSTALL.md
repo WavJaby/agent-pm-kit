@@ -22,7 +22,9 @@
    6. offers to share CLAUDE.md, settings.json, plugins, skills, agents and commands from one primary config dir when you have several Claude config dirs. It uses hard links and junctions; login state is never linked;
    7. offers scheduled jobs (quota sampler and T3 Code keep-alive), platform icons, the status line, and—when `agy` is installed—Antigravity quota recording via the official `agy -p /usage` every five minutes (0 tokens; sign-in is not accessed), and whether the PM may start Codex and Antigravity workers, and Claude workers on your other accounts, directly when T3 Code is not used (off until you say yes);
    8. summarises changes, backup locations and project-docs startup;
-   9. optionally runs every selftest and prepares a redacted install report (see [OS status](#os-status)).
+   9. optionally runs the doctor (every check and the selftests) and prepares a redacted install report (see [OS status](#os-status)).
+
+Something looks wrong later: run `/agent-pm-kit:doctor`, or add a few words on what you saw. It checks the install, names the cause with one proposed fix at a time, and changes nothing without your yes.
 
 ## Personal memory
 
@@ -96,7 +98,7 @@ Global options such as reply language are plugin options: `/plugin` → agent-pm
 - Linux (Arch, systemd user session): verified with all selftests, one observed tick per scheduled job, and one real account poll. Without systemd, `schedule.py install` prints a cron line.
 - macOS: CI runs the selftests. The Keychain-backed sampler remains unverified and needs a Mac with a login. Install reports from macOS users help close this gap.
 
-To report local selftest results, let `/agent-pm-kit:setup` prepare the redacted report, then file it with the [install-report issue form](.github/ISSUE_TEMPLATE/install-report.yml) or open the prefilled link it prints.
+To report how the checks and selftests ran on your machine, let `/agent-pm-kit:doctor` (or the last step of setup) prepare the redacted report, then file it with the [install-report issue form](.github/ISSUE_TEMPLATE/install-report.yml) or open the prefilled link it prints.
 
 ## Report icons
 

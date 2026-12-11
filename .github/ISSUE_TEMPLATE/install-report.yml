@@ -1,12 +1,12 @@
 name: Install report
-description: How agent-pm-kit's selftests and probes ran on your machine.
+description: How agent-pm-kit's doctor checks and selftests ran on your machine.
 title: "install report: "
 labels: ["install-report"]
 body:
   - type: markdown
     attributes:
       value: |
-        Paste the report that `/agent-pm-kit:setup` printed, field by field. The report is already redacted: home paths are `~`; user and host names, emails, UUIDs, account hashes and tokens are replaced. Read it once more before you submit.
+        Paste the report that `/agent-pm-kit:doctor` (or setup) wrote, field by field. The report is already redacted: home paths are `~`; user and host names, emails, UUIDs, account hashes and tokens are replaced. Read it once more before you submit.
   - type: input
     id: plugin
     attributes:
@@ -37,18 +37,24 @@ body:
     validations:
       required: true
   - type: textarea
-    id: selftests
+    id: checks
     attributes:
-      label: Selftests
-      description: "The `## Selftests` table: check, rc, seconds, verdict."
+      label: Checks
+      description: "The `## Checks` table: id, group, status, seconds, reason."
       render: text
     validations:
       required: true
   - type: textarea
-    id: probes
+    id: selftests
     attributes:
-      label: Probes
-      description: "The `## Probes` lines, P1 to P3. Empty if the report was run without a probe."
+      label: Selftests
+      description: "The `## Selftests` table: check, rc, seconds, verdict. Empty if the selftests were not run."
+      render: text
+  - type: textarea
+    id: conflicts
+    attributes:
+      label: Conflicts
+      description: "The `## Conflicts` lines: other plugins and skills, and the agent's view when present."
       render: text
   - type: textarea
     id: notes

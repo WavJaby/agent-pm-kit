@@ -26,6 +26,7 @@ A brief names its work item and context as node ids of the project's doc graph (
 - 🕸️ **Docs as a graph**: section ids, request ledger, `docs_graph.py around`, drift gate, hidden per-file notes
 - 🗂️ **One memory everywhere**: your preferences load in Claude Code, Codex and Antigravity
 - 🛟 **Safe setup**: backup first, byte-identical restore, never overwrites your rules, asks per integration
+- 🩺 **Self-check**: `/agent-pm-kit:doctor` → say what looks wrong → cause + one proposed fix, applied only on your yes
 
 ¹ Maintainer's own usage, Nov–Dec 2026, not a controlled benchmark: −36% per PM call after the context cap (−44% once settled); 1.45× = 14-day median, Haiku-started tasks were smaller on average.
 
