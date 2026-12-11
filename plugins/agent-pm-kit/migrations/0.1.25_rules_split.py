@@ -3,20 +3,31 @@
 
 pending: setup.json has installed names without an audience, or a config-links group still points at <state>/rules.
 plan: flat files, recorded names, Claude links and imported platform rules as they stand -> audience paths; kept core text stays whole.
-apply: backs up all write targets and Claude links, rewrites platform files, then commits setup.json; a failure or interrupted run restores the backup.
+apply: backs up write targets, rewrites platform files, then commits setup.json; a failed run rolls back, an interrupted run resumes from disk.
 """
-import importlib.util, json, os, shutil
+import importlib.util, os, sys
 
 VERSION = "0.1.25"
 SCOPE = "global"  # root = the home directory
 SUMMARY = "Rules: move the flat install into shared/, pm/ and worker/; refresh Claude links, Codex and Antigravity imports."
-WHILE_PENDING = "rule updates and setup nudges wait for the migration, including after a decline."
+WHILE_PENDING = "rule updates and setup nudges wait for the migration, including after a decline. Personal sync regenerates the index. Its Codex override refresh waits for the migration."
 
 SETUP = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools", "setup.py")
 PLATFORMS = ("codex", "antigravity")
+FLAT_CORE_SHA = {  # LF bytes of the last shipped flat rule files, commit 20790f7.
+    "decision-gate": "4eed72f996122f6fdffe3d861c63ebf9617030c59284f22c5b0c5703dc23f2bb",
+    "execution": "1b24d021a3771329f6052a222ad2da9b6fe87f177b1583107b808a2ec3144e09",
+    "git": "5fb48a01cb5597a68132161f2f9efe0a1697037b530e49c32af9aeb3f1f2a6bb",
+    "personal-memory": "8d43068b0bdbb8c6047a46f8645c0b940a8c919691b4aa8194f935205cbadd41",
+    "roles": "2b1f28df2e9da03ee54f7134ef56ffa455ea3227ff163cd2777a9841f236e678",
+    "worker": "fcad167ebc2a5c01eb95435e69ae9587b4fd9b9b1cf0690da6a65ee633691bb8",
+}
 
 
 def _setup():
+    tools = os.path.dirname(SETUP)
+    if tools not in sys.path:
+        sys.path.insert(0, tools)
     spec = importlib.util.spec_from_file_location("apk_setup_for_rules_split", SETUP)
     m = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m)
@@ -61,19 +72,20 @@ def _prepare(S, root):
         raise ValueError("migration 0.1.19_rules_modules must run first")
     modules = S.recorded_modules()
     wanted = S.installed_names(modules)
-    old_links = S.flat_rule_links(root)
-    cfg, dirs = _config(S, old_links)
-    choice = rec.get("choice")
-    if old_links:
-        choice = "import"  # a live link is authoritative: these rules are currently imported.
+    live_links = [d for d in S.split_config_dirs(root)
+                  if any(S.link_reaches(d, target) for target in (S.installed_dir(), S.link_dir()))]
+    cfg, dirs = _config(S, live_links)
+    choice = "import" if live_links else rec.get("choice")
     if choice not in (None, "import", "skip"):
         raise ValueError(f"setup.json choice {choice!r}: expected import or skip")
-    old_names = {n for n in S.recorded_names(rec) if isinstance(n, str) and "/" not in n}
+    manifest = S.manifest()
+    recorded = S.recorded_names(rec)
+    old_names = {n for n in recorded if isinstance(n, str) and "/" not in n}
     old_keep = [n for n in rec.get("keep", []) if isinstance(n, str)] if isinstance(rec.get("keep"), list) else []
-    kept = list(dict.fromkeys(_keep_name(S, n) for n in old_keep))
-    installed_kept = [n for n in kept if n in wanted]
-    paths = []
+    kept = {_keep_name(S, n) for n in old_keep}
+    paths = {}
     moves = []
+    rewrites = []
     rules_dir = S.installed_dir()
     for path in (rules_dir, *(os.path.join(rules_dir, audience) for audience in S.AUDIENCES)):
         if os.path.lexists(path) and (S.is_link(path) or not os.path.isdir(path)):
@@ -97,13 +109,14 @@ def _prepare(S, root):
             target_name = _keep_name(S, stem) if stem in old_keep else None
         else:
             target_name = f"shared/{stem}" if relative.endswith(".md") else None
-            if target_name in wanted:
-                installed_kept.append(target_name)
         if target_name is None and stem in old_names:
-            shipped = [n for n in wanted if n.rsplit("/", 1)[-1] == stem]
-            edited = all(S.read_bytes(source) != S.read_bytes(S.source_file(n)) for n in shipped)
+            flat = S.read_bytes(source).replace(b"\r\n", b"\n")
+            expected = FLAT_CORE_SHA.get(stem)
+            if expected is None and stem in manifest:
+                expected = S.sha(S.read_bytes(S.source_file(S.module_name(stem, manifest))).replace(b"\r\n", b"\n"))
+            edited = S.sha(flat) != expected
             moves.append((source, None, edited))
-            paths.append((source, None))
+            paths[source] = None
             continue
         target = S.installed_path(target_name) if target_name else os.path.join(rules_dir, "shared", relative)
         parent = os.path.dirname(target)
@@ -111,34 +124,48 @@ def _prepare(S, root):
             if os.path.lexists(parent) and (S.is_link(parent) or not os.path.isdir(parent)):
                 raise ValueError(f"{parent} is not a regular directory; move it aside, then rerun")
             parent = os.path.dirname(parent)
-        data = S.read_bytes(source)
-        if os.path.lexists(target):
+        exists = os.path.lexists(target)
+        if exists:
             if S.is_link(target) or not os.path.isfile(target):
                 raise ValueError(f"{target} is not a regular file; move it aside, then rerun")
-            if S.read_bytes(target) != data:
-                raise ValueError(f"{target} already has different text; move it aside, then rerun")
-        paths.extend(((target, data), (source, None)))
-        moves.append((source, target, False))
+        else:
+            paths[target] = S.read_bytes(source)
+        paths[source] = None
+        moves.append((source, target, exists))
     for name in wanted:
         target = S.installed_path(name)
-        if not os.path.lexists(target):
-            continue
-        if S.is_link(target) or not os.path.isfile(target):
+        exists = os.path.lexists(target)
+        if exists and (S.is_link(target) or not os.path.isfile(target)):
             raise ValueError(f"{target} is not a regular file; move it aside, then rerun")
-        if name not in installed_kept and S.read_bytes(target) != S.read_bytes(S.source_file(name)):
-            raise ValueError(f"{target} already has different text; move it aside, then rerun")
-    installed_kept = [n for n in wanted if n in set(installed_kept)]
+        current = S.read_bytes(target) if exists else paths.get(target)
+        if current is None or current == S.read_bytes(S.source_file(name)):
+            continue
+        if name.startswith("shared/") and name not in recorded and name.split("/", 1)[1] not in old_names:
+            kept.add(name)  # previously unowned file under a new shipped name, whether flat or already moved
+        if exists and name not in kept:
+            rewrites.append(target)
+    index = choice == "import" or any((rec.get("platforms") or {}).get(p, {}).get("choice") == "import" for p in PLATFORMS)
+    if index:
+        import personal
+        report, index = personal.index_plan()
+        if index is None:
+            problems = [f"{p['file']}: {p['problem']}" for p in report["problems"]]
+            if report["bound"]["over"]:
+                b = report["bound"]
+                problems.append(f"personal index limit: {b['entries']}/{b['max_entries']} entries, {b['bytes']}/{b['max_bytes']} bytes")
+            raise ValueError("; ".join(problems))
     return {
         "record": rec,
         "modules": modules,
         "wanted": wanted,
-        "keep": installed_kept,
+        "keep": [n for n in wanted if n in kept],
         "choice": choice,
         "cfg": cfg,
         "dirs": dirs,
-        "old_links": old_links,
-        "paths": paths,
+        "paths": list(paths.items()),
         "moves": moves,
+        "rewrites": rewrites,
+        "index": index,
     }
 
 
@@ -167,6 +194,7 @@ def _record_after(S, data):
     rec = dict(data["record"])
     rec["installed"] = data["wanted"]
     if data["choice"] is not None:
+        rec["choice"] = data["choice"]
         rec["rules"] = data["wanted"] if data["choice"] == "import" else "declined"
     rec["modules"] = data["modules"]
     rec["offered"] = list(S.manifest())
@@ -193,9 +221,7 @@ def _backup_paths(S, data):
             paths.extend(S.codex_paths(home)[1] for home in S.codex_homes())
         else:
             paths.extend(S.agy_paths().values())
-            paths.extend(S.t3_manifest(d) for d in S.t3_instances())
-        paths.append(S.personal_index())
-    if data["choice"] == "import":
+    if data["index"] and os.path.lexists(S.personal_store()):
         paths.append(S.personal_index())
     paths.append(os.path.join(S.state_root(), "setup.json"))  # restore the record after the files it describes.
     out, seen = [], set()
@@ -226,26 +252,17 @@ def _restore_links(S, before):
                 os.rmdir(os.path.dirname(path))
             return
         if was_link:
-            if now_link:
-                S.remove_link(path)
-            elif os.path.lexists(path):
-                raise OSError(f"{path}: cannot restore link over a non-link")
             if not target:
                 raise OSError(f"{path}: original link target cannot be resolved")
-            os.makedirs(os.path.dirname(path), exist_ok=True)
-            S.make_dir_link(target, path)
+            if now_link:
+                S.retarget_dir_link(target, path)
+            else:
+                if os.path.lexists(path):
+                    raise OSError(f"{path}: cannot restore link over a non-link")
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                S.make_dir_link(target, path)
 
     S.restore_files((S.rules_link(row[1], row[0]), lambda row=row: restore_one(*row)) for row in before)
-
-
-def _remove_created_store(S, created):
-    if not created:
-        return
-    store = S.personal_store()
-    if _key(store) != _key(os.path.join(S.state_root(), "personal")):
-        raise OSError(f"{store}: unexpected personal store path")
-    if os.path.isdir(store) and not S.is_link(store):
-        shutil.rmtree(store)
 
 
 def _rule_dirs(S, data):
@@ -269,8 +286,6 @@ def plan(root):
     S = _setup()
     if not pending(root):
         return []
-    if os.path.lexists(S.split_recovery_path()):
-        return ["Restore the previous attempt from its backup, then retry the split."]
     try:
         data = _prepare(S, root)
     except (OSError, ValueError, SystemExit) as e:
@@ -278,12 +293,16 @@ def plan(root):
     rec, wanted = data["record"], data["wanted"]
     choice = data["choice"] or "Claude setup unanswered"
     lines = [f"{os.path.join(S.state_root(), 'setup.json')}: flat installed names -> {', '.join(wanted)}; choice {choice}"]
-    for source, target, edited in data["moves"]:
+    for source, target, differs in data["moves"]:
         if target is None:
-            detail = "differs from the shipped text, kept in the backup only" if edited else "remove installed flat copy (backed up first)"
+            detail = "differs from the shipped text, kept in the backup only" if differs else "remove installed flat copy (backed up first)"
             lines.append(f"{source}: {detail}")
+        elif differs:
+            lines.append(f"{source}: keep current {target}; remove flat copy (backed up first)")
         else:
             lines.append(f"{source} -> {target.replace(os.sep, '/')}")
+    for target in data["rewrites"]:
+        lines.append(f"{target}: differs from the shipped text; back up and replace installed copy")
     for old in (rec.get("keep") or []):
         if not isinstance(old, str) or "/" in old:
             continue
@@ -314,7 +333,7 @@ def plan(root):
             lines.append(f"Codex: rewrite {', '.join(paths) if paths else 'recorded imported rules'}")
         else:
             lines.append(f"Antigravity: rewrite imported shared rule files under {S.agy_rules_dir()}")
-    if (data["choice"] == "import" or any((rec.get("platforms") or {}).get(p, {}).get("choice") == "import" for p in PLATFORMS)) and not os.path.lexists(S.personal_store()):
+    if data["index"] and not os.path.lexists(S.personal_store()):
         lines.append(f"initialize {S.personal_store()} if absent")
     lines.append("A failure restores setup.json, rules, imported platform files and the Claude links.")
     return lines
@@ -328,24 +347,7 @@ def apply(root):
         _apply_locked(S, root)
 
 
-def _recover(S, journal):
-    backup = journal["backup"]
-    S.restore_files([
-        (backup, lambda: S.restore(backup)),
-        ("Claude links", lambda: _restore_links(S, journal["links"])),
-        ("rules directories", lambda: _remove_new_rule_dirs(journal["rule_dirs"])),
-        (S.personal_store(), lambda: _remove_created_store(S, not journal["store_existed"])),
-    ])
-    S.remove_file(S.split_recovery_path())
-
-
 def _apply_locked(S, root):
-    recovery = S.split_recovery_path()
-    if os.path.lexists(recovery):
-        journal = S.read_json(recovery)
-        if not journal:
-            raise RuntimeError(f"{recovery}: recovery record unreadable")
-        _recover(S, journal)
     if not S.split_pending(S.setup_record(), root):
         return
     try:
@@ -357,9 +359,7 @@ def _apply_locked(S, root):
         if conflicts:
             raise RuntimeError("; ".join(f"{c['path']}: {c['status']}" for c in conflicts))
     bdir = S.backup_files(_backup_paths(S, data))
-    journal = {"backup": bdir, "links": _link_state(S, data["dirs"]), "rule_dirs": _rule_dirs(S, data),
-               "store_existed": os.path.lexists(S.personal_store())}
-    S.write_if_changed(recovery, json.dumps(journal).encode("utf-8"))
+    links, rule_dirs = _link_state(S, data["dirs"]), _rule_dirs(S, data)
     saved_read, saved_write = S.setup_record, S.write_record
     record = _record_after(S, data)
 
@@ -379,29 +379,29 @@ def _apply_locked(S, root):
                 raise RuntimeError(f"Claude rules conflict: {result['conflicts']}")
         if data["choice"] == "import":
             group = {S.canon(d) for d in S.link_group(data["cfg"])}
-            extra = [d for d in data["old_links"] if S.canon(d) not in group]
+            extra = [d for d in data["dirs"] if S.canon(d) not in group]
             if extra:
                 S.link_rules(extra)
-        if data["choice"] == "import" or any((record.get("platforms") or {}).get(p, {}).get("choice") == "import" for p in PLATFORMS):
+        if data["index"]:
             S.init_store()
-            import personal
-            out, rc = personal.index_update()
-            if rc:
-                raise RuntimeError(f"cannot regenerate the personal index: {out}")
+            S.write_if_changed(S.personal_index(), data["index"])
         for platform in PLATFORMS:
             pr = (data["record"].get("platforms") or {}).get(platform) or {}
             if pr.get("choice") != "import":
                 continue
-            result = S.platform_apply(platform, "import")
+            result = S.platform_apply(platform, "import", update_t3=False)
             if result.get("conflicts"):
                 raise RuntimeError(f"{platform} rules conflict: {result['conflicts']}")
         if S.pre_split(record) or S.flat_rule_links(root):
             raise RuntimeError("setup.json still records flat rules after the split")
         saved_write(record)
-        S.remove_file(recovery)
     except BaseException as e:
         try:
-            _recover(S, journal)
+            S.restore_files([
+                (bdir, lambda: S.restore(bdir)),
+                ("Claude links", lambda: _restore_links(S, links)),
+                ("rules directories", lambda: _remove_new_rule_dirs(rule_dirs)),
+            ])
         except OSError as restore_error:
             raise RuntimeError(f"{e}; rollback failed: {restore_error}; backup: {bdir}") from e
         raise RuntimeError(f"{e}; setup.json, rules and imported platform files put back; Claude links restored (backup: {bdir})") from e

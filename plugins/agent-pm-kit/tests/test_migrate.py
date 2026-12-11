@@ -1938,7 +1938,7 @@ class RulesSplit(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    def fixture(self, name, choice="import", platforms=(), linked=False, keep=None):
+    def fixture(self, name, choice="import", platforms=(), linked=False, keep=None, store=True):
         base = os.path.join(self.tmp, name)
         home = os.path.join(base, "home")
         state = os.path.join(home, ".agent-pm-kit")
@@ -1967,10 +1967,11 @@ class RulesSplit(unittest.TestCase):
                 f.write(body)
         with open(os.path.join(rules, "local.md"), "w", encoding="utf-8", newline="") as f:
             f.write("# user's added flat file\n")
-        os.makedirs(os.path.join(state, "personal", "entries"), exist_ok=True)
-        os.makedirs(os.path.join(state, "personal", "index"), exist_ok=True)
-        with open(os.path.join(state, "personal", "index", "INDEX.md"), "w", encoding="utf-8") as f:
-            f.write("# Personal memory\n")
+        if store:
+            os.makedirs(os.path.join(state, "personal", "entries"), exist_ok=True)
+            os.makedirs(os.path.join(state, "personal", "index"), exist_ok=True)
+            with open(os.path.join(state, "personal", "index", "INDEX.md"), "w", encoding="utf-8") as f:
+                f.write("# Personal memory\n")
         imported = {p: {"choice": "import", "rules": old, "rules_sha": "old", "files": {}} for p in platforms}
         rec = {"version": "0.1.24", "rules_sha": "old", "choice": choice, "rules": old if choice == "import" else "declined",
                "modules": mods, "offered": ALL_MODS, "installed": old, "keep": keep, "platforms": imported}
@@ -2074,6 +2075,136 @@ class RulesSplit(unittest.TestCase):
         notice = self.migration().WHILE_PENDING
         self.assertIn("rule updates and setup nudges wait", notice)
         self.assertIn("after a decline", notice)
+        self.assertIn("Personal sync regenerates the index", notice)
+        self.assertIn("Codex override refresh waits", notice)
+
+    def test_plan_compares_last_shipped_flat_core_and_names_target_rewrite(self):
+        f = self.fixture("old-text", keep=("decision-gate",))
+        # Flat git.md from 20790f7, installed with Windows checkout line endings.
+        old_git = """# Git
+
+- Never skip hooks (`--no-verify`, `--no-gpg-sign`) or bypass a pre-commit gate unless the manager asks; fix the failing check instead.
+- Create worktrees one at a time: parallel `git worktree add` races on `.git/config`.
+- Remove a worktree once its branch is merged or landed, in the same turn: `git worktree remove` (branch kept), worktrees a tool created per thread or task included; the rest at wrap-up (skill `agent-pm-kit:delegation-orchestrator` §8a).
+"""
+        with mock.patch.dict(os.environ, f["env"]):
+            S, migration = _setup_module(), self.migration()
+            source, target = (os.path.join(f["rules"], *p.split("/")) for p in ("git.md", "shared/git.md"))
+            current = S.installed_path("shared/decision-gate")
+            edited = b"# Interim edit to a generated copy\n"
+            S.write_bytes(source, old_git.replace("\n", "\r\n").encode())
+            S.write_bytes(target, edited)
+            S.write_bytes(current, b"# Keep my current decision-gate text\n")
+            plan = migration.plan(f["home"])
+            self.assertIn(f"{source}: remove installed flat copy (backed up first)", plan)
+            self.assertIn(f"{target}: differs from the shipped text; back up and replace installed copy", plan)
+            S.write_bytes(source, S.read_bytes(S.source_file("shared/git")))
+            self.assertIn(f"{source}: differs from the shipped text, kept in the backup only", migration.plan(f["home"]))
+            migration.apply(f["home"])
+            self.assertEqual(S.read_bytes(target), S.read_bytes(S.source_file("shared/git")))
+            self.assertEqual(S.read_bytes(current), b"# Keep my current decision-gate text\n")
+            backup = os.path.join(f["state"], "backup")
+            self.assertIn(edited, self.tree(backup).values())
+
+    def test_plan_refuses_invalid_personal_entries_and_index_over_bound(self):
+        f = self.fixture("preflight")
+        with mock.patch.dict(os.environ, f["env"]):
+            S, migration = _setup_module(), self.migration()
+            entry = os.path.join(S.personal_store(), "entries", "broken.md")
+            for data, problem in ((b"# Invalid entry\n", "description missing or empty"),
+                                  (b"---\nname: broken\ntype: user\ndescription: " + b"x" * 12000 + b"\n---\n\nBody.\n", "personal index limit")):
+                with self.subTest(problem=problem):
+                    S.write_bytes(entry, data)
+                    before = self.tree(f["home"])
+                    self.assertIn(problem, "\n".join(migration.plan(f["home"])))
+                    with self.assertRaisesRegex(RuntimeError, problem):
+                        migration.apply(f["home"])
+                    self.assertEqual(self.tree(f["home"]), before)
+                    self.assertFalse(os.path.exists(os.path.join(f["state"], "backup")))
+
+    def test_pending_personal_sync_and_import_leave_override_for_the_migration(self):
+        f = self.fixture("personal-sync", platforms=("codex",))
+        with mock.patch.dict(os.environ, f["env"]):
+            S = _setup_module()
+            override = os.path.join(f["codex"], "AGENTS.override.md")
+            old = (S.OVR_HEAD + "\n\n# Flat rules\n").encode()
+            S.write_bytes(override, old)
+            personal = os.path.join(PLUGIN, "tools", "personal.py")
+            import_src = os.path.join(f["home"], "mine.md")
+            S.write_bytes(import_src, b"---\nname: mine\ntype: user\ndescription: My preference\n---\n\nBody.\n")
+            for args in (("sync",), ("import", import_src, "--type", "user")):
+                run = subprocess.run([sys.executable, "-I", personal, *args], env=f["env"], capture_output=True, text=True)
+                self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+                out = json.loads(run.stdout)
+                self.assertEqual(out["written"], [S.personal_index()])
+                self.assertIn(SPLIT_ID, out["notice"])
+                self.assertEqual(S.read_bytes(override), old)
+            self.assertTrue(os.path.isfile(out["imported"]))
+            self.assertIn("mine [user] -- My preference", S.read_text(S.personal_index()))
+
+    def test_created_personal_store_stays_after_error(self):
+        f = self.fixture("new-store-error", platforms=("codex",), linked=True, store=False)
+        with mock.patch.dict(os.environ, f["env"]):
+            migration = self.migration()
+            S = migration._setup()
+            before, links = self.tree(f["home"]), self.links(S, f)
+            with mock.patch.object(migration, "_setup", return_value=S), mock.patch.object(S, "platform_apply", side_effect=OSError("forced platform error")):
+                with self.assertRaisesRegex(RuntimeError, "forced platform error.*put back"):
+                    migration.apply(f["home"])
+            tree = {p: data for p, data in self.tree(f["home"]).items() if not p.startswith(os.path.join(".agent-pm-kit", "personal") + os.sep)}
+            self.assertEqual(tree, before)
+            self.assertEqual(self.links(S, f), links)
+            self.assertTrue(os.path.isdir(os.path.join(S.personal_store(), ".git")))
+            self.assertIn("# Personal memory index", S.read_text(S.personal_index()))
+
+    def test_codex_override_keeps_its_header_if_interrupted_before_writing_a_hardlink(self):
+        f = self.fixture("hardlinked-override", platforms=("codex",))
+        with mock.patch.dict(os.environ, f["env"]):
+            S = _setup_module()
+            path = os.path.join(f["codex"], "AGENTS.override.md")
+            mirror = os.path.join(f["codex"], "same-override.md")
+            old = (S.OVR_HEAD + "\n\n# Flat rules\n").encode()
+            S.write_bytes(path, old)
+            os.link(path, mirror)
+            real = open
+
+            def stop_after_open(name, mode, *args, **kwargs):
+                file = real(name, mode, *args, **kwargs)
+                if name == path and ("+" in mode or "w" in mode):
+                    file.close()
+                    raise KeyboardInterrupt
+                return file
+
+            with mock.patch("builtins.open", stop_after_open), self.assertRaises(KeyboardInterrupt):
+                S.write_if_changed(path, (S.OVR_HEAD + "\n\n# Split rules\n").encode())
+            self.assertEqual(S.read_bytes(path), old)
+            self.migration().apply(f["home"])
+            self.assertTrue(os.path.samefile(path, mirror))
+            self.assertNotEqual(S.read_bytes(path), old)
+
+    def test_sharing_violation_on_delete_fails_once_and_rolls_back(self):
+        f = self.fixture("sharing-after-move")
+        with mock.patch.dict(os.environ, f["env"]):
+            migration = self.migration()
+            S = migration._setup()
+            source = os.path.join(f["rules"], "local.md")
+            before = self.tree(f["home"])
+            real = os.remove
+            attempts = []
+
+            def deny_first(path, *args, **kwargs):
+                if path == source and not attempts:
+                    attempts.append(path)
+                    error = PermissionError("forced sharing violation")
+                    error.winerror = 32
+                    raise error
+                return real(path, *args, **kwargs)
+
+            with mock.patch.object(migration, "_setup", return_value=S), mock.patch.object(os, "remove", deny_first):
+                with self.assertRaisesRegex(RuntimeError, "forced sharing violation.*put back"):
+                    migration.apply(f["home"])
+            self.assertEqual(attempts, [source])
+            self.assertEqual(self.tree(f["home"]), before)
 
     def test_personal_index_regenerated_before_codex_override(self):
         f = self.fixture("index", platforms=("codex",), linked=True)
@@ -2143,7 +2274,6 @@ class RulesSplit(unittest.TestCase):
                 self.assertEqual(self.links(S, f), links)
                 partial = self.tree(f["home"])
                 partial.pop(os.path.relpath(path, f["home"]))
-                partial.pop(os.path.relpath(S.split_recovery_path(), f["home"]))
                 before.pop(os.path.relpath(path, f["home"]))
                 self.assertEqual(partial, before)
             finally:
@@ -2152,45 +2282,146 @@ class RulesSplit(unittest.TestCase):
             migration.apply(f["home"])
             self.assertFalse(migration.pending(f["home"]))
 
-    def test_interrupted_platform_steps_block_sync_and_resume_from_backup(self):
+    def test_killed_at_each_write_step_resumes_from_current_files(self):
         child = """
 import sys, os
 sys.path.insert(0, os.path.dirname(sys.argv[1]))
 from test_migrate import RulesSplit
 migration = RulesSplit().migration()
 setup = migration._setup()
-apply_platform = setup.platform_apply
-def crash(platform, *args, **kwargs):
-    if sys.argv[3] == 'before-codex' and platform == 'codex':
-        os._exit(79)
-    result = apply_platform(platform, *args, **kwargs)
-    if sys.argv[3] == 'after-codex' and platform == 'codex':
+migration._setup = lambda: setup
+stage = sys.argv[3]
+if stage == 'copy-personal':
+    name, match = 'write_if_changed', lambda p, data: p == setup.installed_path('shared/local')
+elif stage == 'index':
+    name, match = 'write_if_changed', lambda p, data: p == setup.personal_index()
+elif stage == 'rules-link':
+    name, match = 'retarget_dir_link', lambda target, link: link == setup.rules_link(setup.config_dir())
+elif stage == 'legacy-extra':
+    name, match = 'link_rules', lambda dirs, *args: any(d.endswith('.claude-alt') for d in dirs)
+elif stage in ('codex', 'antigravity'):
+    name, match = 'platform_apply', lambda p, *args: p == stage
+else:
+    name, match = stage, lambda *args: True
+real = getattr(setup, name)
+def crash(*args, **kwargs):
+    result = real(*args, **kwargs)
+    if match(*args):
         os._exit(79)
     return result
-setup.platform_apply = crash
-migration._setup = lambda: setup
+setattr(setup, name, crash)
 migration.apply(sys.argv[2])
 """
-        for stage in ("before-codex", "after-codex"):
+        edit = b"# Edit made while the process was down\n"
+        clean = self.interruption_fixture("clean")
+        with mock.patch.dict(os.environ, clean["env"]):
+            S = _setup_module()
+            S.write_bytes(os.path.join(clean["rules"], "local.md"), edit)
+            self.migration().apply(clean["home"])
+            expected = self.interruption_result(S, clean)
+
+        for stage in ("backup_files", "copy-personal", "write_set", "rules-link", "init_store", "apply", "legacy-extra", "index", "codex", "antigravity", "write_record"):
             with self.subTest(stage=stage):
-                f = self.fixture(stage, platforms=("codex", "antigravity"), linked=True, keep=("decision-gate",))
+                f = self.interruption_fixture(stage)
                 with mock.patch.dict(os.environ, f["env"]):
                     S, migration = _setup_module(), self.migration()
                     rec = S.setup_record()
                     run = subprocess.run([sys.executable, "-c", child, __file__, f["home"], stage], env=f["env"],
                                          capture_output=True, text=True)
                     self.assertEqual(run.returncode, 79, run.stderr)
-                    self.assertTrue(migration.pending(f["home"]))
-                    before = self.tree(f["home"])
-                    self.assertEqual(S.sync_rules(), {"written": [], "codex": [], "recorded": False})
-                    self.assertEqual(self.tree(f["home"]), before)
-                    self.assertEqual(S.setup_record(), rec)
+                    committed = stage == "write_record"
+                    self.assertEqual(migration.pending(f["home"]), not committed)
+                    target = S.installed_path("shared/local")
+                    S.write_bytes(target if os.path.isfile(target) else os.path.join(f["rules"], "local.md"), edit)
                     expired = time.time() - S.LOCK_STALE_S - 1
-                    os.utime(os.path.join(f["state"], "setup.json.lock"), (expired, expired))
+                    lock = os.path.join(f["state"], "setup.json.lock")
+                    os.utime(lock, (expired, expired))
+                    if committed:
+                        os.remove(lock)  # completed apply has no remaining work to acquire the lock for
+                    else:
+                        before, links = self.tree(f["home"]), self.links(S, f)
+                        self.assertEqual(S.sync_rules(), {"written": [], "codex": [], "recorded": False})
+                        self.assertEqual(self.tree(f["home"]), before)
+                        self.assertEqual(S.setup_record(), rec)
+                        rerun = migration._setup()
+                        real = rerun.platform_apply
+
+                        def fail_on_rerun(*args, **kwargs):
+                            real(*args, **kwargs)
+                            raise OSError("forced after writing platform files in the rerun")
+
+                        with mock.patch.object(migration, "_setup", return_value=rerun), mock.patch.object(rerun, "platform_apply", fail_on_rerun):
+                            with self.assertRaisesRegex(RuntimeError, "forced after writing platform files in the rerun"):
+                                migration.apply(f["home"])
+                        before.pop(os.path.relpath(lock, f["home"]))
+                        self.assertEqual(self.tree(f["home"]), before)
+                        self.assertEqual(self.links(S, f), links)
                     migration.apply(f["home"])
                     self.assertFalse(migration.pending(f["home"]))
-                    self.assertIn("user's whole kept file", S.read_text(S.installed_path("shared/decision-gate")))
-                    self.assertIn("/shared/decision-gate.md", S.read_text(S.agy_file("decision-gate")))
+                    if stage == "init_store":
+                        self.assertTrue(os.path.isdir(os.path.join(S.personal_store(), ".git")))
+                    tree, links = self.interruption_result(S, f)
+                    self.assertEqual(links, expected[1])
+                    self.assertEqual(set(tree), set(expected[0]))
+                    for path in tree:
+                        self.assertEqual(tree[path], expected[0][path], path)
+
+    def interruption_fixture(self, name):
+        f = self.fixture(name, choice="skip", platforms=("codex", "antigravity"), linked=True, keep=("decision-gate",), store=name != "init_store")
+        with mock.patch.dict(os.environ, f["env"]):
+            S = _setup_module()
+            S.write_bytes(os.path.join(f["rules"], "role-rules.md"), b"# User rule under a new shipped name\n")
+            f["extra"] = os.path.join(f["home"], ".claude-alt")
+            S.write_bytes(os.path.join(f["extra"], ".claude.json"), b"{}")
+            extra = S.rules_link(f["extra"])
+            os.makedirs(os.path.dirname(extra))
+            S.make_dir_link(f["rules"], extra)
+            instances = os.path.join(f["home"], ".t3", "userdata", "providers", "antigravity")
+            missing, existing = (os.path.join(instances, n) for n in ("missing", "existing"))
+            os.makedirs(missing)
+            manifest = S.t3_manifest(existing)
+            manifest_data = json.dumps({"entries": [{"path": S.agy_rules_dir()}]}, separators=(",", ":")).encode()
+            S.write_bytes(manifest, manifest_data)
+            rec = S.setup_record()
+            owned = {S.canon(manifest): {"created": False}}
+            rec["platforms"]["antigravity"]["t3"] = owned
+            S.write_record(rec)
+            f["t3"], f["manifest"], f["manifest_data"], f["missing"] = owned, manifest, manifest_data, S.t3_manifest(missing)
+            f["codex_config"] = os.path.join(f["codex"], "config.toml")
+            S.write_bytes(f["codex_config"], b'[sandbox_workspace_write]\nwritable_roots = ["leave as recorded"]\n')
+            self.assertFalse(any("T3" in line for line in self.migration().plan(f["home"])))
+        return f
+
+    def interruption_result(self, S, f):
+        self.assertEqual(S.setup_record()["choice"], "import")
+        self.assertIn("shared/role-rules", S.setup_record()["keep"])
+        self.assertEqual(S.read_bytes(S.installed_path("shared/role-rules")), b"# User rule under a new shipped name\n")
+        self.assertEqual(S.setup_record()["platforms"]["antigravity"]["t3"], f["t3"])
+        self.assertEqual(S.read_bytes(f["manifest"]), f["manifest_data"])
+        self.assertIsNone(S.read_bytes(f["missing"]))
+        self.assertEqual(S.read_bytes(f["codex_config"]), b'[sandbox_workspace_write]\nwritable_roots = ["leave as recorded"]\n')
+        home = f["home"]
+        spellings = {s.encode() for p in (home, os.path.normcase(home), home.replace(os.sep, "/")) for s in (p, json.dumps(p)[1:-1])}
+        git_dir = os.path.join(".agent-pm-kit", "personal", ".git") + os.sep
+        tree = {path: data for path, data in self.tree(home).items() if not path.startswith(git_dir)}
+        record_path = os.path.join(".agent-pm-kit", "setup.json")
+        rec = json.loads(tree[record_path])
+        files = rec["platforms"]["antigravity"]["files"]
+        for name, digest in files.items():
+            path = os.path.join(".gemini", "config", "rules", name)
+            self.assertEqual(digest, S.sha(tree[path]), path)
+        for p, data in tree.items():
+            for spelling in spellings:
+                data = data.replace(spelling, b"<home>")
+            tree[p] = data
+        rec = json.loads(tree[record_path])
+        for name in files:
+            path = os.path.join(".gemini", "config", "rules", name)
+            rec["platforms"]["antigravity"]["files"][name] = S.sha(tree[path])
+        tree[record_path] = json.dumps(rec, ensure_ascii=False).encode()
+        links = {kind + "/" + os.path.relpath(cfg, home): os.path.relpath(target, home) if target else None
+                 for (kind, cfg), target in self.links(S, f).items()}
+        return tree, links
 
     def test_platform_flat_record_blocks_sync_even_with_split_installed_names(self):
         f = self.fixture("platform-flat", platforms=("codex",), choice="skip")

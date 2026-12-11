@@ -67,7 +67,7 @@ from datetime import datetime
 
 PLUGIN_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 sys.path.insert(0, os.path.join(PLUGIN_ROOT, "skills", "delegation-orchestrator", "scripts"))
-from _paths import LOCK_POLL_S, LOCK_STALE_S, LOCK_WAIT_S, NAME, agy_path, codex_homes, config_dirs, locked, personal_index, replace, state_root  # the one Python home of the name and the state root (lib/paths.mjs is the other)
+from _paths import LOCK_STALE_S, LOCK_WAIT_S, NAME, agy_path, codex_homes, config_dirs, locked, personal_index, replace, state_root  # the one Python home of the name and the state root (lib/paths.mjs is the other)
 RULES_DIR = os.path.join(PLUGIN_ROOT, "rules")  # core rule files in shared/ pm/ worker/; modules.json + modules/ beside them (MOD_ROOT)
 AUDIENCES = ("shared", "pm", "worker")  # one dir per audience, the same in <state>/rules; only shared/ reaches a platform's global rules, pm/ + worker/ come from the role-rules hook
 BINDS_DIR = {"all": "shared", "pm": "pm", "workers": "worker"}  # a module's binds -> its audience dir
@@ -216,8 +216,9 @@ def write_if_changed(path, data):
         return False
     os.makedirs(os.path.dirname(path), exist_ok=True)
     if os.path.exists(path) and os.stat(path).st_nlink > 1:
-        with open(path, "wb") as f:  # same file id: the other config dirs keep seeing this file
+        with open(path, "r+b") as f:  # same file id; an unchanged ownership header survives interruption
             f.write(data)
+            f.truncate()
         return True
     tmp = f"{path}.{os.getpid()}.tmp"
     with open(tmp, "wb") as f:
@@ -293,22 +294,6 @@ def put_back(src, dst):
         replace(tmp, dst)
 
 
-def remove_file(path):
-    """Retry Windows sharing violations on deletion, as replace does for writes."""
-    import time
-    end = time.monotonic() + LOCK_WAIT_S
-    while True:
-        try:
-            os.remove(path)
-            return
-        except FileNotFoundError:
-            return
-        except PermissionError as e:
-            if getattr(e, "winerror", None) not in (5, 32) or time.monotonic() >= end:
-                raise
-        time.sleep(LOCK_POLL_S)
-
-
 def restore_files(actions):
     """Attempt every named restore action even when one target is blocked."""
     done, errors = {}, []
@@ -335,7 +320,7 @@ def restore(d):
                 put_back(os.path.join(d, rec["saved"]), p)
                 return "restored"
             if os.path.lexists(p):
-                remove_file(p)
+                os.remove(p)
                 return "removed"
             return "absent"
         return restore_files((rec["path"], lambda rec=rec: restore_one(rec)) for rec in m["files"])
@@ -454,12 +439,8 @@ def pre_split(rec):
         isinstance(n, str) and "/" not in n for rules in imported if isinstance(rules, list) for n in rules)
 
 
-def split_recovery_path():
-    return os.path.join(state_root(), "rules-split-recovery.json")
-
-
 def split_config_dirs(root=None):
-    dirs = config_dirs() if root is None else config_dirs(root)
+    dirs = config_dirs(root if root is not None else os.path.expanduser("~"))
     links = read_json(os.path.join(state_root(), "config-links.json"))
     dirs.extend(p for p in [links.get("primary"), *(links.get("mirrors") or [])] if isinstance(p, str))
     unique = {}
@@ -473,7 +454,9 @@ def flat_rule_links(root=None):
 
 
 def split_pending(rec, root=None):
-    return pre_split(rec) or os.path.lexists(split_recovery_path()) or bool(flat_rule_links(root))
+    if pre_split(rec) or flat_rule_links(root):
+        return True
+    return rec.get("choice") != "import" and any(link_reaches(d, link_dir()) for d in split_config_dirs(root))
 
 
 def refuse_unmigrated():
@@ -634,6 +617,48 @@ def make_dir_link(target, link):
         os.symlink(target, link, target_is_directory=True)
 
 
+def retarget_dir_link(target, link):
+    """Replace a live link's destination without a gap where the link is absent."""
+    if not NT:
+        with tempfile.TemporaryDirectory(dir=os.path.dirname(os.path.dirname(link))) as d:
+            staged = os.path.join(d, "link")
+            make_dir_link(target, staged)
+            os.replace(staged, link)
+        return
+
+    import ctypes
+    from ctypes import wintypes as w
+    import struct
+
+    # MoveFileEx cannot replace a Windows directory junction. Set the existing
+    # reparse point in place with the same tag (winioctl.h FSCTL_SET_REPARSE_POINT).
+    tag = os.lstat(link).st_reparse_tag
+    target = os.path.abspath(target)
+    native = "\\??\\UNC\\" + target[2:] if target.startswith("\\\\") else "\\??\\" + target
+    sub, display = native.encode("utf-16le"), target.encode("utf-16le")
+    data = struct.pack("<4H", 0, len(sub), len(sub) + 2, len(display))
+    if tag == stat.IO_REPARSE_TAG_SYMLINK:
+        data += struct.pack("<I", 0)  # absolute symbolic link
+    data += sub + b"\0\0" + display + b"\0\0"
+    buf = struct.pack("<IHH", tag, len(data), 0) + data
+    api = ctypes.WinDLL("kernel32", use_last_error=True)
+    api.CreateFileW.argtypes = [w.LPCWSTR, w.DWORD, w.DWORD, w.LPVOID, w.DWORD, w.DWORD, w.HANDLE]
+    api.CreateFileW.restype = w.HANDLE
+    api.DeviceIoControl.argtypes = [w.HANDLE, w.DWORD, w.LPVOID, w.DWORD, w.LPVOID, w.DWORD, ctypes.POINTER(w.DWORD), w.LPVOID]
+    api.CloseHandle.argtypes = [w.HANDLE]
+    write, share_all, open_existing = 0x40000000, 7, 3
+    open_reparse_point, backup_semantics = 0x00200000, 0x02000000
+    fd = api.CreateFileW(link, write, share_all, None, open_existing, open_reparse_point | backup_semantics, None)
+    if fd == w.HANDLE(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        set_reparse_point = 0x900A4
+        if not api.DeviceIoControl(fd, set_reparse_point, buf, len(buf), None, 0, ctypes.byref(w.DWORD()), None):
+            raise ctypes.WinError(ctypes.get_last_error())
+    finally:
+        api.CloseHandle(fd)
+
+
 def link_rules(dirs, kind="rules", target=None):
     """Links the kind's link in each dir to target (default link_dir(kind); migration 0.1.19_rules_dir names the pre-split <state>/rules). Caller checked link_conflicts. Verifies each dir (exactly the target's .md files load, each with the target's bytes);
     any failure puts every dir's link back as it was, removes a rules/ dir this run made, then raises. -> dirs changed."""
@@ -646,13 +671,14 @@ def link_rules(dirs, kind="rules", target=None):
             p = rules_link(d, kind)
             if link_reaches(d, target, kind):
                 continue
-            if before[d] is not None:
-                remove_link(p)
-            changed.append(d)
             if not os.path.isdir(os.path.dirname(p)):
                 os.makedirs(os.path.dirname(p))
                 made.append(os.path.dirname(p))
-            make_dir_link(target, p)
+            if before[d] is None:
+                make_dir_link(target, p)
+            else:
+                retarget_dir_link(target, p)
+            changed.append(d)
         for d in dirs:
             got = linked_rules(d, kind)
             if got != names or any(read_bytes(os.path.join(rules_link(d, kind), f"{n}.md")) != read_bytes(os.path.join(target, f"{n}.md")) for n in names):
@@ -660,10 +686,10 @@ def link_rules(dirs, kind="rules", target=None):
     except Exception:
         for d in changed:
             p = rules_link(d, kind)
-            if is_link(p):
+            if before[d] is None:
                 remove_link(p)
-            if before[d] is not None:
-                make_dir_link(before[d], p)
+            else:
+                retarget_dir_link(before[d], p)
         for m in made:
             if os.path.isdir(m) and not os.listdir(m):
                 os.rmdir(m)
@@ -963,7 +989,7 @@ def write_set(plan):
                 raise OSError(f"{p}: selftest write failure")
             if data is None:
                 if os.path.lexists(p):
-                    remove_file(p)
+                    os.remove(p)
                     changed.append(p)
             elif write_if_changed(p, data):
                 changed.append(p)
@@ -973,7 +999,8 @@ def write_set(plan):
     except Exception as e:
         def restore_one(p):
             if prev[p] is None:
-                remove_file(p)
+                if os.path.lexists(p):
+                    os.remove(p)
             else:
                 write_if_changed(p, prev[p])
 
@@ -1150,11 +1177,12 @@ def platform_compare(plat):
     return {"present": True, "homes": out, "recorded": {k: rec.get(k) for k in ("choice", "rules")} if rec else None}
 
 
-def platform_apply(plat, choice, store_root=None, keep=None):
+def platform_apply(plat, choice, store_root=None, keep=None, *, update_t3=True):
     """import: writes the pm-kit files of every target of plat from the installed set (core + the modules setup.json records), creates the personal store when absent; skip: records "declined", writes nothing
     (antigravity: takes setup's entry out of each T3 instance's config/rules.json again).
     keep None = the recorded kept names; a list is recorded (either choice).
     store_root (codex import only): True / False adds / removes the store in each home's writable_roots (codex_store_root); None leaves it.
+    update_t3 (Antigravity import): False leaves the T3 manifests and their ownership as recorded.
     Conflicts -> {conflicts}, nothing changed. Refuses while a file the platform loads holds older pm-kit text (refuse_older). Absent platform -> {present: false}."""
     if not platform_compare(plat)["present"]:
         return {"present": False}
@@ -1190,7 +1218,9 @@ def platform_apply(plat, choice, store_root=None, keep=None):
                     conflicts.append({"path": p, "status": st, "detail": "not ours: never replaced; move it aside, then rerun"})
                 continue
             plan.append((p, want))
-        t3_writes, t3, t3_conflicts, skipped = t3_plan(True, rec.get("t3") or {})
+        t3_writes, t3, t3_conflicts, skipped = [], rec.get("t3"), [], []
+        if update_t3:
+            t3_writes, t3, t3_conflicts, skipped = t3_plan(True, t3 or {})
         if conflicts or t3_conflicts:
             return {"conflicts": conflicts + t3_conflicts}
         copy_rules(mods, kept)
@@ -1198,7 +1228,8 @@ def platform_apply(plat, choice, store_root=None, keep=None):
             save_keep(kept)
         created = init_store()
         changed = write_set(plan + t3_writes)
-        save_platform(plat, {**head, "dir": gemini_dir(), "files": {os.path.basename(p): sha(d) for p, d in plan if d is not None}, **({"t3": t3} if t3 else {})})
+        t3_record = {"t3": t3} if t3 or (not update_t3 and "t3" in rec) else {}
+        save_platform(plat, {**head, "dir": gemini_dir(), "files": {os.path.basename(p): sha(d) for p, d in plan if d is not None}, **t3_record})
         return {"written": changed, "store_created": created, **({"t3_own_rules": skipped} if skipped else {}), **head}
     homes = codex_homes()
     if rules is None:

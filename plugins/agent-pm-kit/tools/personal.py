@@ -9,6 +9,7 @@ index/INDEX.md is generated only here: one line per entry `<slug> [type] -- desc
 `check`: validates every entry -> JSON {entries, problems: [{file, problem}]}; rc 1 on a problem. Read-only.
 `sync`: check, then the bound (at most 100 entries, INDEX.md at most 12,000 B), then writes INDEX.md when changed and regenerates each Codex AGENTS.override.md that setup wrote
   (setup.py codex_override, the rule set setup.json records for codex); a problem or a bound breach -> rc 1, nothing written. A store that is a git repo gets one commit of its changes.
+  While the rules split is pending, sync writes the index and leaves the Codex override for the migration.
 `import FILE --type T [--slug S]`: writes FILE (a Claude auto-memory file or any markdown with frontmatter) as entries/<slug>.md with type T, then sync. Slug: --slug, else FILE's name field, else its stem.
   An existing entry is never overwritten (rc 1); an invalid result is removed again (rc 1).
 `bound`: JSON {entries, bytes, max_entries, max_bytes, over}; read-only.
@@ -122,7 +123,7 @@ def bound(rows):
 def codex_sync():
     """Regenerates each Codex override setup wrote (header ours) from the rule set setup.json records -> [written path]. Declined or never set up -> none."""
     rules = (setup.platforms_record().get("codex") or {}).get("rules")
-    if not isinstance(rules, list) or setup.pre_split(setup.setup_record()):  # pre-split: the override stays as written until migration 0.1.25_rules_split
+    if not isinstance(rules, list):
         return []
     out = []
     for h in setup.codex_homes():
@@ -159,26 +160,31 @@ def init_store():
     return True
 
 
-def index_update():
-    """Validate entries and regenerate the index without touching the platform files or git."""
+def index_plan():
+    """Validate entries and the bound, then return (report, index bytes or None)."""
     rows, problems = load()
     b = bound(rows)
-    if problems or b["over"]:
-        return {"problems": problems, "bound": b, "written": []}, 1
-    written = [personal_index()] if setup.write_if_changed(personal_index(), index_text(rows).encode("utf-8")) else []
-    return {"problems": [], "bound": b, "written": written}, 0
+    return {"problems": problems, "bound": b, "written": []}, None if problems or b["over"] else index_text(rows).encode("utf-8")
+
+
+def index_update():
+    """Validate entries and regenerate the index without touching the platform files or git."""
+    out, data = index_plan()
+    if data is None:
+        return out, 1
+    if setup.write_if_changed(personal_index(), data):
+        out["written"].append(personal_index())
+    return out, 0
 
 
 def sync(msg="sync"):
-    pending = {"error": f"run migration {setup.SPLIT_MIGRATION} before syncing", "written": []}
-    if setup.split_pending(setup.setup_record()):
-        return pending, 1
     with setup.locked(os.path.join(setup.state_root(), "setup.json")):
-        if setup.split_pending(setup.setup_record()):
-            return pending, 1
         out, rc = index_update()
         if not rc:
-            out["written"] += codex_sync()
+            if setup.split_pending(setup.setup_record()):
+                out["notice"] = f"Codex override refresh waits for migration {setup.SPLIT_MIGRATION}."
+            else:
+                out["written"] += codex_sync()
             out["committed"] = git_commit(msg)
         return out, rc
 

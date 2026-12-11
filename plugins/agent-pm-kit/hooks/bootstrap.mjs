@@ -37,7 +37,7 @@ const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, "utf8")); }
 const RULES_SPLIT_MIGRATION = "0.1.25_rules_split";
 const rulesSplitPending = (state, done) => {
   const pending = readJson(path.join(state, "migrations.json")).global?.pending;
-  return preSplit(done) || fs.existsSync(path.join(state, "rules-split-recovery.json")) || (Array.isArray(pending) && pending.some((m) => m.id === RULES_SPLIT_MIGRATION));
+  return preSplit(done) || (Array.isArray(pending) && pending.some((m) => m.id === RULES_SPLIT_MIGRATION));
 };
 
 // A notice = {text ("" = nothing to say), mark?: records it as delivered, run only after the emit}, or null.
