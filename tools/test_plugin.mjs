@@ -1,5 +1,7 @@
 // Run the source suite or, with --built, the hook and CLI suites against .build/plugin.
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -16,8 +18,15 @@ const builtSuites = [
   "memory", "notes_stop", "pace", "personal", "project_state", "quota_report_skill", "statusline", "update", "worker_run",
 ];
 const builtFiles = [...builtSuites.map((suite) => `${TESTS}/test_${suite}.mjs`), "tools/test_built_plugin.mjs"];
+const ARTIFACT = path.join(ROOT, ".build", "plugin");
+/** Relative path -> content hash of every file in the artifact. */
+function artifactFiles() {
+  const files = fs.readdirSync(ARTIFACT, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => path.join(e.parentPath, e.name));
+  return new Map(files.map((f) => [path.relative(ARTIFACT, f), createHash("sha256").update(fs.readFileSync(f)).digest("hex")]));
+}
+const before = built ? artifactFiles() : null;
 if (built) {
-  env.AGENT_PM_KIT_TEST_ROOT = path.join(ROOT, ".build", "plugin");
+  env.AGENT_PM_KIT_TEST_ROOT = ARTIFACT;
   env.PYTHONDONTWRITEBYTECODE = "1";
 }
 const result = spawnSync(process.execPath, ["--test", "--test-concurrency", CONCURRENT_FILES, ...(built ? builtFiles : sourceFiles)], {
@@ -27,3 +36,11 @@ const result = spawnSync(process.execPath, ["--test", "--test-concurrency", CONC
 });
 if (result.error) console.error(result.error.message);
 process.exitCode = result.status ?? 1;
+if (before) {  // release publishes only the tree it tested: a test that writes into it must fail here, not at the tag
+  const after = artifactFiles();
+  const changed = [...new Set([...before.keys(), ...after.keys()])].filter((f) => before.get(f) !== after.get(f)).sort();
+  if (changed.length) {
+    console.error(`FAIL the tests changed the built tree: ${changed.join(", ")}`);
+    process.exitCode = 1;
+  }
+}

@@ -243,7 +243,7 @@ async function fixture(body) {
     fs.writeFileSync(brief, text);
     return text;
   };
-  const config = (...args) => exec("python", ["-I", CONFIG, ...args]);
+  const config = (...args) => exec("python", ["-I", "-B", CONFIG, ...args]);  // -I ignores PYTHONDONTWRITEBYTECODE; -B keeps __pycache__ out of the tested tree
   const enable = (harnesses = ["codex"]) => config("set", "worker.headless_harnesses", JSON.stringify(harnesses));
   const startArgs = (args = [], harness = "codex", model = harness === "antigravity" ? AGY_MODEL : harness === "claude-code" ? CLAUDE_MODEL : MODEL) =>
     ["start", "--harness", harness, "--model", model, "--effort", EFFORT, ...args, brief];
