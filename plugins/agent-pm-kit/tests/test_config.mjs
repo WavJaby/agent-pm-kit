@@ -17,7 +17,7 @@ const at = (y, mo, d, h, mi) => new Date(y, mo - 1, d, h, mi).getTime() / 1000; 
 
 test("config choices validate every list element and allow changes in length", () => {
   const entry = D["worker.headless_harnesses"];
-  for (const [value, allowed] of [[[], true], [["codex"], true], [["nope"], false], ["codex", false]]) {
+  for (const [value, allowed] of [[[], true], [["codex"], true], [["antigravity"], true], [["codex", "antigravity"], true], [["nope"], false], ["codex", false]]) {
     assert.equal(valid(entry, value), allowed, JSON.stringify(value));
   }
   assert.equal(valid({ value: ["a", "b"] }, ["a"]), false);

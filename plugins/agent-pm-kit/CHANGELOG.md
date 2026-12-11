@@ -7,6 +7,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 ### Added
 - Headless worker dispatches can record ledger and routing events through `record`.
 - Start, wait for, stop and list headless Codex workers with `worker_run`.
+- Headless `worker_run` supports the Antigravity (`agy`) harness, `answer` / `continue` resume chains, and escalation/denial reporting.
 
 ### Fixed
 None.

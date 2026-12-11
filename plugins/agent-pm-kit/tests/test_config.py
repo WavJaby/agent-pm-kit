@@ -87,7 +87,7 @@ class Cli(unittest.TestCase):
     def test_list_choices_and_headless_harness_config(self):
         key = "worker.headless_harnesses"
         entry = defaults()[key]
-        for value, allowed in [([], True), (["codex"], True), (["nope"], False), ("codex", False)]:
+        for value, allowed in [([], True), (["codex"], True), (["antigravity"], True), (["codex", "antigravity"], True), (["nope"], False), ("codex", False)]:
             with self.subTest(value=value):
                 self.assertEqual(_config.valid_for(entry, value), allowed)
         self.assertFalse(_config.valid_for({"value": ["a", "b"]}, ["a"]))

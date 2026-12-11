@@ -3,7 +3,6 @@ import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { effective } from "./config.mjs";
@@ -14,6 +13,7 @@ import { acquire, LOCK_WAIT_MS, release, writeFileAtomic } from "./lockfile.mjs"
 import { projectRoot, stateRoot } from "./paths.mjs";
 import { pluginRoot } from "./plugin-root.ts";
 import { killProcessTree } from "./run-tool.mjs";
+import { HARNESS_TABLE, isHarnessName, UsageError, type HarnessName } from "./worker-harness.ts";
 
 const SKILL = "delegation-orchestrator";
 const HARNESSES = "worker.headless_harnesses";
@@ -24,7 +24,9 @@ const PROCESS_QUERY_MS = 5000; // Bound the OS query while holding a run lock.
 const START_MS = LOCK_WAIT_MS + PROCESS_QUERY_MS + POLL_MS;
 const WORKTREE_NOTE = "Do not run git commit: the launcher commits your working tree when you end.";
 const USAGE = `Usage:
-  worker_run start --harness codex --model M --effort E [--isolation worktree|none] [--network] [--project DIR] BRIEF_FILE
+  worker_run start --harness codex|antigravity --model M --effort E [--isolation worktree|none] [--network] [--project DIR] BRIEF_FILE
+  worker_run answer ID TEXT|-
+  worker_run continue ID TEXT|-
   worker_run wait ID [--timeout SECONDS]
   worker_run stop ID [--reason TEXT]
   worker_run list [--all]`;
@@ -32,8 +34,9 @@ const USAGE = `Usage:
 type Status = "completed" | "failed" | "cancelled";
 type Run = {
   id: string;
+  attempt_of?: string;
   project: string;
-  harness: "codex";
+  harness: HarnessName;
   model: string;
   effort: string;
   role: string;
@@ -48,7 +51,8 @@ type Run = {
   child_started: string | null;
   started: string;
   dispatch_session: string | null;
-  codex: [string, ...string[]];
+  executable: [string, ...string[]];
+  resume_session?: string | null;
 };
 type Result = {
   id: string;
@@ -59,14 +63,14 @@ type Result = {
   commit_error: string | null;
   error: string | null;
   report: string;
+  escalations: string[] | null;
+  denials: string[];
   started: string;
   ended: string;
 };
 type Termination = { exit: number | null; error: string | null };
 type Stop = { reason: string | null; child_error?: string };
 type Repo = { common: string; startRef: string };
-
-class UsageError extends Error {}
 
 const runs = () => path.join(stateRoot(), "workers", "runs");
 const manifest = (dir: string) => path.join(dir, "run.json");
@@ -76,12 +80,6 @@ const reportFile = (dir: string) => path.join(dir, "report.md");
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 const errorCode = (e: unknown) => (e as NodeJS.ErrnoException)?.code;
 const lastLine = (s: string) => s.trimEnd().split(/\r?\n/).at(-1)?.trim() || null;
-// An argument error ends in help text: its "error:" line carries the cause. RUST_LOG (environment or codex's own .env) adds log lines: those below ERROR are no cause.
-const LOG_NOISE = /^\d{4}-\d\d-\d\dT\S+\s+(?:TRACE|DEBUG|INFO|WARN)\s.*$/gm;
-function stderrCause(s: string): string | null {
-  const text = s.replace(LOG_NOISE, "");
-  return text.match(/^error: .+$/m)?.[0].trim() ?? lastLine(text);
-}
 const samePath = (a: string, b: string) => process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
 
 function readText(file: string): string | null {
@@ -177,55 +175,30 @@ function repoFor(project: string): Repo {
   return { common, startRef };
 }
 
-function codexArgv(): Run["codex"] {
-  // Tests inject argv because Windows cannot execute a .cmd shim without a shell.
-  if (process.env.WORKER_RUN_CODEX !== undefined) {
-    const argv: unknown = JSON.parse(process.env.WORKER_RUN_CODEX);
-    if (!Array.isArray(argv) || argv.length === 0 || !argv.every((s) => typeof s === "string") || !argv[0]) {
-      throw new UsageError("WORKER_RUN_CODEX must be a JSON argv array");
-    }
-    return argv as Run["codex"];
-  }
-  const win = process.platform === "win32";
-  const dirs = (process.env.PATH ?? "").split(path.delimiter);
-  const find = (name: string) => {
-    for (const entry of dirs) {
-      const file = path.resolve(entry.replace(/^"(.*)"$/, "$1"), name);
-      try {
-        fs.accessSync(file, win ? fs.constants.F_OK : fs.constants.X_OK);
-        if (fs.statSync(file).isFile()) return file;
-      } catch { /* next PATH entry */ }
-    }
-    return null;
-  };
-  const codex = find(win ? "codex.exe" : "codex");
-  if (codex) return [codex];
-  if (win && find("codex.cmd")) throw new UsageError("found only a codex.cmd shim on PATH; worker_run requires codex.exe");
-  throw new UsageError("codex was not found on PATH");
-}
-
-function configCommand(root: string): string {
+function configCommand(root: string, harnesses: string[]): string {
   const file = path.join(root, "tools", "config.py").split(path.sep).join("/");
   const quoted = file.includes("'") ? `"${file}"` : `'${file}'`;
-  return `uv run --no-project --quiet ${quoted} set ${HARNESSES} '["codex"]'`;
-}
-
-function codexArgs(dir: string, run: Run): string[] {
-  return [
-    ...run.codex.slice(1), "exec", "--json", "-o", reportFile(dir), "-m", run.model,
-    "-c", `model_reasoning_effort=${run.effort}`, "-c", `sandbox_workspace_write.network_access=${run.network}`,
-    "--approve-for-me", "-C", cwdOf(run), "-", // implies the workspace-write sandbox; codex refuses it beside -s
-  ];
+  return `uv run --no-project --quiet ${quoted} set ${HARNESSES} '${JSON.stringify(harnesses)}'`;
 }
 
 // Task is a brief token; the run ID also has to be a single portable path component.
 const RUN_NAME = /^[^\s/\\:*?"<>|\x00-\x1f]+$/u;
+const ATTEMPT_RE = /^(.*-[1-9]\d*)(?:\.([2-9]|[1-9]\d+))?$/;
 
 function claim(project: string, task: string): { id: string; dir: string } {
   fs.mkdirSync(runs(), { recursive: true });
   for (let n = 1; ; n++) {
     const id = `${task}-${n}`;
     if (branchExists(project, `refs/heads/${id}`)) continue;
+    const dir = path.join(runs(), id);
+    try { fs.mkdirSync(dir); return { id, dir }; }
+    catch (e) { if (errorCode(e) !== "EEXIST") throw e; }
+  }
+}
+
+function claimAttempt(chainId: string, startNum: number): { id: string; dir: string } {
+  for (let k = startNum; ; k++) {
+    const id = `${chainId}.${k}`;
     const dir = path.join(runs(), id);
     try { fs.mkdirSync(dir); return { id, dir }; }
     catch (e) { if (errorCode(e) !== "EEXIST") throw e; }
@@ -244,8 +217,8 @@ function removeWorktree(project: string, worktree: string, branch: string): void
   if (branchExists(project, `refs/heads/${branch}`)) git(project, "branch", "-D", "--", branch);
 }
 
-function workerNote(root: string, project: string): string {
-  const result = spawnSync(process.execPath, [path.join(root, "hooks", "session-note.mjs"), "--worker-note", "--platform", "codex", project], {
+function workerNote(root: string, project: string, harness: HarnessName): string {
+  const result = spawnSync(process.execPath, [path.join(root, "hooks", "session-note.mjs"), "--worker-note", "--platform", harness, project], {
     cwd: project, encoding: "utf8", windowsHide: true,
   });
   if (result.status !== 0) throw result.error ?? new Error(`worker note: ${lastLine(result.stderr || result.stdout) ?? result.status}`);
@@ -253,13 +226,17 @@ function workerNote(root: string, project: string): string {
 }
 
 function spawnWorker(dir: string, run: Run): { child: ChildProcess; done: Promise<Termination> } {
+  const spec = HARNESS_TABLE[run.harness];
+  const hRun = { ...run, cwd: cwdOf(run) };
+  const args = run.resume_session ? spec.resumeArgs(dir, hRun, run.resume_session) : spec.startArgs(dir, hRun);
+  const env = Object.keys(spec.env).length ? { ...process.env, ...spec.env } : process.env;
   const fds: number[] = [];
   try {
     fds.push(fs.openSync(path.join(dir, "brief.md"), "r"));
     fds.push(fs.openSync(path.join(dir, "events.jsonl"), "w"));
     fds.push(fs.openSync(path.join(dir, "stderr.log"), "w"));
-    const child = spawn(run.codex[0], codexArgs(dir, run), {
-      cwd: cwdOf(run), stdio: fds, windowsHide: true, detached: process.platform !== "win32",
+    const child = spawn(run.executable[0], args, {
+      cwd: cwdOf(run), env, stdio: fds, windowsHide: true, detached: process.platform !== "win32",
     });
     const done = new Promise<Termination>((resolve) => {
       let error: string | null = null;
@@ -270,28 +247,6 @@ function spawnWorker(dir: string, run: Run): { child: ChildProcess; done: Promis
   } finally {
     for (const fd of fds) fs.closeSync(fd);
   }
-}
-
-async function events(dir: string) {
-  let session: string | null = null, completed = false, failed = false;
-  let turnError: string | null = null, lastError: string | null = null;
-  const file = path.join(dir, "events.jsonl");
-  if (fs.existsSync(file)) {
-    const input = fs.createReadStream(file);
-    const lines = createInterface({ input, crlfDelay: Infinity });
-    for await (const line of lines) {
-      let event;
-      try { event = JSON.parse(line); } catch { continue; }
-      if (event?.type === "thread.started" && typeof event.thread_id === "string") session = event.thread_id;
-      if (event?.type === "turn.completed") completed = true;
-      if (event?.type === "turn.failed") {
-        failed = true;
-        if (typeof event.error?.message === "string") turnError = event.error.message;
-      }
-      if (event?.type === "error" && typeof event.message === "string") lastError = event.message;
-    }
-  }
-  return { session, completed, failed, error: turnError ?? lastError };
 }
 
 function commit(run: Run): Pick<Result, "commit" | "commit_error"> {
@@ -319,21 +274,24 @@ async function finalize(dir: string, run: Run, termination: Termination, lost = 
     const stop = readJson<Stop>(stopFile(dir));
     // A lost supervisor may leave a detached child. End it before Git reads the worktree.
     const childError = stop?.child_error ?? (lost ? killRecordedChild(run) : null);
-    const observed = await events(dir);
-    const status = stop ? "cancelled" : termination.exit === 0 && observed.completed && !observed.failed ? "completed" : "failed";
+    const observed = await HARNESS_TABLE[run.harness].readOutcome(dir, { ...run, cwd: cwdOf(run) });
+    if (observed.reportText !== null) fs.writeFileSync(reportFile(dir), observed.reportText);
+    const status = stop ? "cancelled" : termination.exit === 0 && observed.completed ? "completed" : "failed";
     const outcomeError = stop ? stop.reason : status === "completed" ? null : lost ? "supervisor lost"
-      : observed.error ?? stderrCause(readText(path.join(dir, "stderr.log")) ?? "") ?? termination.error
-        ?? (termination.exit === 0 ? "missing turn.completed" : `codex exit ${termination.exit}`);
+      : observed.error ?? termination.error
+        ?? (termination.exit === 0 ? observed.missingCompletionError : `${run.harness} exit ${termination.exit}`);
     const error = [outcomeError, childError].filter(Boolean).join("\n") || null;
     const result: Result = {
       id: run.id, status, exit: termination.exit, session: observed.session, ...commit(run), error,
-      report: reportFile(dir), started: run.started, ended: new Date().toISOString(),
+      report: reportFile(dir), escalations: observed.escalations, denials: observed.denials,
+      started: run.started, ended: new Date().toISOString(),
     };
     writeJson(completion(dir), result);
+    const recordId = run.attempt_of ?? run.id;
     try {
       const notice = status === "cancelled"
-        ? await record("cancel", { id: run.id, cwd: run.project, session: run.dispatch_session }, result.ended)
-        : await record("report", { id: run.id, cwd: run.project, session: run.dispatch_session, status }, result.ended);
+        ? await record("cancel", { id: recordId, cwd: run.project, session: run.dispatch_session }, result.ended)
+        : await record("report", { id: recordId, cwd: run.project, session: run.dispatch_session, status }, result.ended);
       if (notice) hookError("worker_run record", notice);
     } catch (e) { hookError("worker_run record", e); }
     return result;
@@ -391,10 +349,14 @@ async function start(root: string, entry: string, args: string[]): Promise<numbe
   if (positionals.length !== 1 || !briefFile || !harness || !model?.trim() || !effort || !/^[a-z]+$/.test(effort)) throw new UsageError(USAGE);
   if (isolation !== undefined && isolation !== "worktree" && isolation !== "none") throw new UsageError("isolation must be worktree or none");
   const config = effective(SKILL);
-  if (harness !== "codex" || !config[HARNESSES].includes(harness)) {
-    throw new UsageError(`harness "${harness}" is not enabled\n${configCommand(root)}`);
+  if (!isHarnessName(harness)) throw new UsageError(`unknown harness "${harness}"`);
+  const allowed: string[] = Array.isArray(config[HARNESSES]) ? config[HARNESSES] : [];
+  if (!allowed.includes(harness)) {
+    throw new UsageError(`harness "${harness}" is not enabled\n${configCommand(root, [...allowed, harness])}`);
   }
-  const codex = codexArgv();
+  const spec = HARNESS_TABLE[harness];
+  if (values.network && !spec.supportsNetwork) throw new UsageError(`harness "${harness}" does not support --network`);
+  const executable = spec.resolveExecutable();
   const project = values.project === undefined ? projectRoot(process.cwd()) ?? process.cwd() : fs.realpathSync.native(values.project);
   if (!fs.statSync(project).isDirectory()) throw new UsageError(`project is not a directory: ${project}`);
   const brief = fs.readFileSync(briefFile, "utf8");
@@ -403,13 +365,13 @@ async function start(root: string, entry: string, args: string[]): Promise<numbe
   const useWorktree = (isolation ?? (role === "implementer" ? "worktree" : "none")) === "worktree";
   const repo = useWorktree ? repoFor(project) : null;
   if (repo) git(project, "check-ref-format", `refs/heads/${task}-1`);
-  const note = workerNote(root, project);
+  const note = workerNote(root, project, harness);
   const text = [note, ...(repo ? [WORKTREE_NOTE] : []), brief].filter(Boolean).join("\n\n");
   const { id, dir } = claim(project, task);
   const run: Run = {
     id, project, harness, model, effort, role, task, worktree: null, branch: null, base: null,
     network: values.network ?? false, launcher_pid: process.pid, supervisor_pid: null, child_pid: null, child_started: null,
-    started: new Date().toISOString(), dispatch_session: process.env.CLAUDE_CODE_SESSION_ID ?? null, codex,
+    started: new Date().toISOString(), dispatch_session: process.env.CLAUDE_CODE_SESSION_ID ?? null, executable,
   };
   let dispatched = false;
   try {
@@ -453,18 +415,117 @@ async function start(root: string, entry: string, args: string[]): Promise<numbe
   }
 }
 
-function findRun(id: string): { dir: string; run: Run } {
-  if (!RUN_NAME.test(id) || !/-[1-9]\d*$/.test(id)) throw new UsageError(`unknown run: ${id}`);
-  const dir = path.join(runs(), id);
-  const run = readJson<Run>(manifest(dir));
-  if (!run) throw new UsageError(`unknown run: ${id}`);
-  return { dir, run };
+function parseRunId(raw: string): { chainId: string; attempt: number | null } {
+  if (!RUN_NAME.test(raw)) throw new UsageError(`unknown run: ${raw}`);
+  const match = ATTEMPT_RE.exec(raw);
+  if (!match) throw new UsageError(`unknown run: ${raw}`);
+  return { chainId: match[1]!, attempt: match[2] ? Number(match[2]) : null };
+}
+
+function listChain(chainId: string): Array<{ id: string; dir: string; run: Run; num: number }> {
+  const rootDir = runs();
+  if (!fs.existsSync(rootDir)) return [];
+  const prefix = `${chainId}.`;
+  const out: Array<{ id: string; dir: string; run: Run; num: number }> = [];
+  for (const entry of fs.readdirSync(rootDir, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    let num: number | null = null;
+    if (entry.name === chainId) num = 1;
+    else if (entry.name.startsWith(prefix)) {
+      const suffix = entry.name.slice(prefix.length);
+      if (/^([2-9]|[1-9]\d+)$/.test(suffix)) num = Number(suffix);
+    }
+    if (num === null) continue;
+    const dir = path.join(rootDir, entry.name);
+    const run = readJson<Run>(manifest(dir));
+    if (run) out.push({ id: entry.name, dir, run, num });
+  }
+  return out.sort((a, b) => a.num - b.num);
+}
+
+function findRun(raw: string): { dir: string; run: Run } {
+  const { chainId, attempt } = parseRunId(raw);
+  if (attempt !== null) {
+    const dir = path.join(runs(), raw);
+    const run = readJson<Run>(manifest(dir));
+    if (!run) throw new UsageError(`unknown run: ${raw}`);
+    return { dir, run };
+  }
+  const latest = listChain(chainId).at(-1);
+  if (!latest) throw new UsageError(`unknown run: ${raw}`);
+  return { dir: latest.dir, run: latest.run };
+}
+
+async function resume(mode: "answer" | "continue", root: string, entry: string, args: string[]): Promise<number> {
+  if (args.length !== 2) throw new UsageError(USAGE);
+  const [rawId, textArg] = args;
+  const { chainId, attempt } = parseRunId(rawId!);
+  const firstDir = path.join(runs(), chainId);
+  const firstRun = readJson<Run>(manifest(firstDir));
+  if (!firstRun) throw new UsageError(`unknown run: ${rawId}`);
+  if (attempt !== null && !readJson<Run>(manifest(path.join(runs(), rawId!)))) throw new UsageError(`unknown run: ${rawId}`);
+  const rawText = textArg === "-" ? fs.readFileSync(0, "utf8") : textArg!;
+  if (!rawText.trim()) throw new UsageError("message text must not be empty");
+  const lock = path.join(firstDir, "chain.lock");
+  if (!acquire(lock, 0, alive)) throw new UsageError(`resume already in progress for ${chainId}`);
+  try {
+    const latest = listChain(chainId).at(-1);
+    if (!latest) throw new UsageError(`unknown run: ${rawId}`);
+    const latestResult = readJson<Result>(completion(latest.dir));
+    if (!latestResult) {
+      throw new UsageError(supervised(latest.run) ? `run ${latest.id} is still running` : `run ${latest.id} has not finalized; run wait first`);
+    }
+    const session = latestResult.session;
+    if (!session) throw new UsageError(`run ${latest.id} has no session id`);
+    let base: string | null = null;
+    if (firstRun.worktree) {
+      if (!fs.existsSync(firstRun.worktree) || !fs.statSync(firstRun.worktree).isDirectory()) {
+        throw new UsageError(`worktree is gone: ${firstRun.worktree}`);
+      }
+      const head = gitResult(firstRun.worktree, "rev-parse", "HEAD");
+      if (head.status !== 0) throw new UsageError(`worktree is gone: ${firstRun.worktree}`);
+      base = head.stdout.trimEnd();
+    } else if (!fs.existsSync(firstRun.project) || !fs.statSync(firstRun.project).isDirectory()) {
+      throw new UsageError(`project directory is gone: ${firstRun.project}`);
+    }
+    const executable = HARNESS_TABLE[firstRun.harness].resolveExecutable();
+    const prompt = mode === "answer" ? (rawText.startsWith("CONSULT-ANSWER:") ? rawText : `CONSULT-ANSWER: ${rawText}`) : rawText;
+    const { id, dir } = claimAttempt(chainId, latest.num + 1);
+    const run: Run = {
+      id, attempt_of: chainId, project: firstRun.project, harness: firstRun.harness, model: firstRun.model,
+      effort: firstRun.effort, role: firstRun.role, task: firstRun.task, worktree: firstRun.worktree,
+      branch: firstRun.branch, base, network: firstRun.network, launcher_pid: process.pid,
+      supervisor_pid: null, child_pid: null, child_started: null, started: new Date().toISOString(),
+      dispatch_session: process.env.CLAUDE_CODE_SESSION_ID ?? firstRun.dispatch_session ?? null,
+      executable, resume_session: session,
+    };
+    try {
+      fs.writeFileSync(path.join(dir, "brief.md"), prompt);
+      for (const filename of ["events.jsonl", "stderr.log", "report.md"]) fs.writeFileSync(path.join(dir, filename), "");
+      if (mode === "answer") {
+        const notice = await record("consult", { id: chainId, by: "pm", cwd: firstRun.project, session: run.dispatch_session });
+        if (notice) console.error(notice);
+      }
+      writeJson(manifest(dir), run);
+      const child = startDetached(process.execPath, [entry, "supervise", dir], { root, cwd: root });
+      await waitForSupervisor(dir, child);
+      console.log(`${id} ${cwdOf(run)} ${dir}`);
+      return 0;
+    } catch (e) {
+      fs.rmSync(dir, { recursive: true, force: true });
+      throw e;
+    }
+  } finally { release(lock); }
 }
 
 function printResult(result: Result): number {
-  console.log(`${result.id} ${result.status} commit=${result.commit?.slice(0, 7) ?? "none"}`);
+  const esc = result.escalations === null ? "unknown" : result.escalations.length ? String(result.escalations.length) : "none";
+  const denialsPart = result.denials?.length ? ` denials=${result.denials.length}` : "";
+  console.log(`${result.id} ${result.status} commit=${result.commit?.slice(0, 7) ?? "none"} escalations=${esc}${denialsPart}`);
   if (result.error) console.log(`error: ${result.error}`);
   if (result.commit_error) console.log(`commit_error: ${result.commit_error}`);
+  for (const cmd of result.escalations ?? []) console.log(`escalation: ${cmd}`);
+  for (const line of result.denials ?? []) console.log(`denial: ${line}`);
   const status = (readText(result.report) ?? "").split(/\r?\n/).reverse().find((line) => line.startsWith("Status:"));
   if (status) console.log(status);
   return result.status === "completed" ? 0 : 1;
@@ -520,7 +581,7 @@ function list(args: string[]): number {
   const { values } = parseArgs({ args, options: { all: { type: "boolean" } } });
   if (!fs.existsSync(runs())) return 0;
   const project = projectRoot(process.cwd()) ?? process.cwd();
-  for (const entry of fs.readdirSync(runs(), { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+  for (const entry of fs.readdirSync(runs(), { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))) {
     if (!entry.isDirectory()) continue;
     const dir = path.join(runs(), entry.name);
     const run = readJson<Run>(manifest(dir));
@@ -539,6 +600,8 @@ export async function main(entryUrl: string): Promise<void> {
   try {
     switch (command) {
       case "start": process.exitCode = await start(pluginRoot(entryUrl), process.argv[1]!, args); break;
+      case "answer": process.exitCode = await resume("answer", pluginRoot(entryUrl), process.argv[1]!, args); break;
+      case "continue": process.exitCode = await resume("continue", pluginRoot(entryUrl), process.argv[1]!, args); break;
       case "wait": process.exitCode = await wait(args); break;
       case "stop": process.exitCode = await stop(args); break;
       case "list": process.exitCode = list(args); break;

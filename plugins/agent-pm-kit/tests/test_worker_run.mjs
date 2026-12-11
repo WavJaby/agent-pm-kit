@@ -14,9 +14,11 @@ import { PLUGIN, hook, loadedMs, rows, withHome } from "./harness.mjs";
 const ENTRY = path.join(PLUGIN, "skills", "delegation-orchestrator", "scripts", "worker_run.mjs");
 const CONFIG = path.join(PLUGIN, "tools", "config.py");
 const MODEL = "gpt-6.2-sol";
+const AGY_MODEL = "gemini-4-neon";
 const EFFORT = "high";
 const DISPATCH_SESSION = "pm-session";
 const CODEX_SESSION = "stub-thread";
+const AGY_SESSION = "agy-conv-1";
 const LIMIT = loadedMs(8); // Includes a cold routing subprocess and a Git worktree checkout.
 const POLL = 25;
 const real = fs.realpathSync.native;
@@ -37,9 +39,10 @@ const dir = path.dirname(report);
 const mode = process.env.WORKER_STUB_MODE;
 const prompt = fs.readFileSync(0, "utf8");
 fs.writeFileSync(path.join(dir, "call.json"), JSON.stringify({ argv, prompt }));
-console.log(JSON.stringify({ type: "thread.started", thread_id: "stub-thread" }));
+if (mode !== "nosession") console.log(JSON.stringify({ type: "thread.started", thread_id: "stub-thread" }));
 console.log("malformed event preserved");
 if (["change", "fail", "hold"].includes(mode)) fs.writeFileSync("worker.txt", mode);
+if (mode === "change2") fs.writeFileSync("worker2.txt", "second");
 if (mode === "hold") {
   const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, " + process.env.WORKER_STUB_LIMIT + ")"], { stdio: "ignore", windowsHide: true });
   child.once("spawn", () => fs.writeFileSync(path.join(dir, "grandchild.pid"), String(child.pid)));
@@ -64,6 +67,54 @@ if (mode === "fail") {
 }
 `;
 
+const AGY_STUB = String.raw`
+const fs = require("node:fs");
+const path = require("node:path");
+const { spawn } = require("node:child_process");
+const argv = process.argv.slice(2);
+const mode = process.env.WORKER_STUB_MODE;
+const outDir = process.env.WORKER_STUB_OUT;
+const prompt = fs.readFileSync(0, "utf8");
+fs.mkdirSync(outDir, { recursive: true });
+fs.appendFileSync(path.join(outDir, "agy-calls.jsonl"), JSON.stringify({
+  argv, prompt, cwd: process.cwd(), disableAutoUpdate: process.env.AGY_CLI_DISABLE_AUTO_UPDATE ?? null,
+}) + "\n");
+if (mode !== "nosession") console.log(JSON.stringify({ event: "init", conversation_id: "agy-conv-1" }));
+if (["change", "hold"].includes(mode)) fs.writeFileSync("worker.txt", mode);
+if (mode === "change2") fs.writeFileSync("worker2.txt", "second-agy");
+if (mode === "hold") {
+  const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, " + process.env.WORKER_STUB_LIMIT + ")"], { stdio: "ignore", windowsHide: true });
+  child.once("spawn", () => fs.writeFileSync(path.join(outDir, "agy-grandchild.pid"), String(child.pid)));
+  return;
+}
+if (mode === "escalate") {
+  console.log(JSON.stringify({
+    event: "step_update",
+    step_update: { step_index: 2, state: "DONE", tool_name: "run_command", tool_info: { parameters: { CommandLine: "echo safe" } } },
+  }));
+  for (const state of ["ACTIVE", "DONE"]) {
+    console.log(JSON.stringify({
+      event: "step_update",
+      step_update: { step_index: 3, state, tool_name: "run_command", tool_info: { parameters: { CommandLine: "curl http://example.com", BypassSandbox: true } } },
+    }));
+  }
+}
+if (mode === "error") {
+  console.error("error: print timeout after 5s with the turn still in progress");
+  console.log(JSON.stringify({ event: "result", result: { conversation_id: "agy-conv-1", status: "ERROR", response: "" } }));
+  process.exitCode = 3;
+} else if (mode === "denied-empty") {
+  console.error('jetski: no output produced — a tool required the "write_file" permission that headless mode cannot prompt for, so it was auto-denied.');
+  console.log(JSON.stringify({ event: "result", result: { conversation_id: "agy-conv-1", status: "SUCCESS", response: "" } }));
+} else if (mode === "denied-partial") {
+  console.error('jetski: a tool required permission so it was auto-denied.');
+  console.log(JSON.stringify({ event: "result", result: { conversation_id: "agy-conv-1", status: "SUCCESS", response: "Partial work\nStatus: agy partial\n" } }));
+} else {
+  const conv = mode === "nosession" ? undefined : "agy-conv-1";
+  console.log(JSON.stringify({ event: "result", result: { ...(conv ? { conversation_id: conv } : {}), status: "SUCCESS", response: "Agy report\nStatus: agy hand-back\n" } }));
+}
+`;
+
 async function until(check, label) {
   const deadline = Date.now() + LIMIT;
   for (;;) {
@@ -81,21 +132,26 @@ async function fixture(body) {
   const project = path.join(home, "test project");
   const external = path.join(home, "other project");
   const stub = path.join(home, "codex-stub.cjs");
+  const agyStub = path.join(home, "agy-stub.cjs");
+  const stubOut = path.join(home, "stub-out");
+  const codexHome = path.join(home, ".codex");
   const brief = path.join(home, "brief.md");
   const ledger = path.join(project, "docs", ".agent", ".ledger.jsonl");
   const routing = path.join(state, "routing", "log.jsonl");
   const env = {
-    ...process.env, HOME: home, USERPROFILE: home, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: path.join(home, "no-gitconfig"),
+    ...process.env, HOME: home, USERPROFILE: home, CODEX_HOME: codexHome, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: path.join(home, "no-gitconfig"),
     CLAUDE_CODE_SESSION_ID: DISPATCH_SESSION, WORKER_RUN_CODEX: JSON.stringify([process.execPath, stub]),
+    WORKER_RUN_AGY: JSON.stringify([process.execPath, agyStub]), WORKER_STUB_OUT: stubOut,
     WORKER_STUB_LIMIT: String(LIMIT * 2), PYTHONDONTWRITEBYTECODE: "1",
   };
   delete env.CLAUDE_CONFIG_DIR;
   const clients = new Map();
-  const cli = (args, { cwd = project, mode = "clean", extra = {} } = {}) => new Promise((resolve, reject) => {
+  const cli = (args, { cwd = project, mode = "clean", extra = {}, input } = {}) => new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [ENTRY, ...args], {
-      cwd, env: { ...env, WORKER_STUB_MODE: mode, ...extra }, stdio: ["ignore", "pipe", "pipe"],
+      cwd, env: { ...env, WORKER_STUB_MODE: mode, ...extra }, stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
       windowsHide: true, detached: process.platform !== "win32",
     });
+    if (input !== undefined) child.stdin.end(input);
     clients.set(child, new Promise((joined) => child.once("close", joined)));
     let out = "", err = "", timeout = false;
     child.stdout.setEncoding("utf8").on("data", (chunk) => { out += chunk; });
@@ -125,13 +181,14 @@ async function fixture(body) {
     return text;
   };
   const config = (...args) => exec("python", ["-I", CONFIG, ...args]);
-  const enable = () => config("set", "worker.headless_harnesses", '["codex"]');
-  const startArgs = (args = []) => ["start", "--harness", "codex", "--model", MODEL, "--effort", EFFORT, ...args, brief];
+  const enable = (harnesses = ["codex"]) => config("set", "worker.headless_harnesses", JSON.stringify(harnesses));
+  const startArgs = (args = [], harness = "codex", model = harness === "antigravity" ? AGY_MODEL : MODEL) =>
+    ["start", "--harness", harness, "--model", model, "--effort", EFFORT, ...args, brief];
   const runDir = (id) => path.join(runs, id);
   const manifest = (id) => read(path.join(runDir(id), "run.json"));
   const result = (id) => read(path.join(runDir(id), "result.json"));
-  const start = async (args = [], options) => {
-    const response = await cli(startArgs(args), options);
+  const start = async (args = [], options, harness = "codex") => {
+    const response = await cli(startArgs(args, harness), options);
     assert.equal(response.code, 0, response.err);
     const id = response.out.trimEnd().split(" ")[0];
     const run = manifest(id);
@@ -146,11 +203,17 @@ async function fixture(body) {
     const file = path.join(runDir(id), "grandchild.pid");
     return fs.existsSync(file) && Number(fs.readFileSync(file, "utf8"));
   }, "stub grandchild pid");
+  const agyCalls = () => {
+    const file = path.join(stubOut, "agy-calls.jsonl");
+    if (!fs.existsSync(file)) return [];
+    return fs.readFileSync(file, "utf8").trim().split(/\r?\n/).filter(Boolean).map((l) => JSON.parse(l));
+  };
 
   try {
     fs.mkdirSync(project);
     fs.mkdirSync(external);
     fs.writeFileSync(stub, STUB);
+    fs.writeFileSync(agyStub, AGY_STUB);
     git("init", "-b", "main");
     git("config", "user.name", "Worker test");
     git("config", "user.email", "worker@example.invalid");
@@ -161,8 +224,8 @@ async function fixture(body) {
     fs.mkdirSync(path.dirname(ledger), { recursive: true });
     fs.writeFileSync(path.join(project, ".git", "info", "exclude"), "/docs/\n");
     fs.writeFileSync(path.join(path.dirname(ledger), ".project-docs"), "");
-    return await body({ home, external, project, runs, ledger, routing, cli, git, enable, config, putBrief,
-      brief, startArgs, start, runDir, result, join, wait, grandchild, run: manifest, exec });
+    return await body({ home, codexHome, stubOut, external, project, runs, ledger, routing, cli, git, enable, config, putBrief,
+      brief, startArgs, start, runDir, result, join, wait, grandchild, agyCalls, run: manifest, exec });
   } finally {
     // Let in-flight starts reach their PID hand-off before inspecting the manifests. Each client has its own bound.
     await Promise.all(clients.values());
@@ -181,6 +244,12 @@ async function fixture(body) {
           if (pidAlive(pid)) process.kill(pid, "SIGKILL");
           grandchildren.push(pid);
         }
+      }
+      const agyGrand = path.join(stubOut, "agy-grandchild.pid");
+      if (fs.existsSync(agyGrand)) {
+        const pid = Number(fs.readFileSync(agyGrand, "utf8"));
+        if (pidAlive(pid)) process.kill(pid, "SIGKILL");
+        grandchildren.push(pid);
       }
       await Promise.all([...pending.map(join), ...grandchildren.map((pid) => until(() => !pidAlive(pid), "stub grandchild cleanup"))]);
     } finally { await fs.promises.rm(home, { recursive: true, force: true, maxRetries: 10 }); }
@@ -256,7 +325,7 @@ test("success passes the exact brief and argv, commits the change and records di
   assert.equal(f.git("-C", run.worktree, "show", "HEAD:worker.txt"), "change");
   assert.equal(f.git("-C", run.worktree, "status", "--porcelain"), "");
   assert.match(fs.readFileSync(path.join(dir, "events.jsonl"), "utf8"), /^malformed event preserved$/m);
-  assert.equal(finish.out.trimEnd(), `${run.id} completed commit=${result.commit.slice(0, 7)}\nStatus: stub hand-back`);
+  assert.equal(finish.out.trimEnd(), `${run.id} completed commit=${result.commit.slice(0, 7)} escalations=unknown\nStatus: stub hand-back`);
   const [dispatch, report] = rows(f.ledger);
   assert.equal(dispatch.tool, "headless");
   assert.equal(dispatch.role, "implementer");
@@ -494,4 +563,302 @@ test("a failed worktree checkout is rolled back before dispatch", () => fixture(
   assert.deepEqual(fs.readdirSync(f.runs), []);
   assert.equal(f.git("branch", "--format=%(refname:short)"), "main");
   assert.equal(f.git("worktree", "list", "--porcelain").match(/^worktree /gm).length, 1);
+}));
+
+test("antigravity start checks config hint, refuses --network, passes argv/stdin/env, writes report.md and handles errors and denials", () => fixture(async (f) => {
+  f.enable(["codex"]);
+  f.putBrief("agy-guard");
+  const refused = await f.cli(f.startArgs([], "antigravity"));
+  assert.equal(refused.code, 2, refused.err);
+  assert.match(refused.err, /harness "antigravity" is not enabled/);
+  assert.match(refused.err, /set worker\.headless_harnesses '\["codex","antigravity"\]'/);
+
+  f.enable(["codex", "antigravity"]);
+  const netRefused = await f.cli(f.startArgs(["--network"], "antigravity"));
+  assert.equal(netRefused.code, 2, netRefused.err);
+  assert.match(netRefused.err, /does not support --network/);
+  assert.equal(fs.existsSync(f.runs), false);
+  assert.equal(fs.existsSync(f.ledger), false);
+  assert.equal(f.git("worktree", "list", "--porcelain").match(/^worktree /gm).length, 1);
+
+  const body = f.putBrief("agy-ok");
+  const note = f.exec(process.execPath, [hook("session-note.mjs"), "--worker-note", "--platform", "antigravity", f.project]).trimEnd();
+  const run = await f.start([], { mode: "change" }, "antigravity");
+  const finish = await f.wait(run.id);
+  await f.join(run);
+  assert.equal(finish.code, 0, finish.err);
+  const result = f.result(run.id);
+  const dir = f.runDir(run.id);
+  const sent = `${note}\n\nDo not run git commit: the launcher commits your working tree when you end.\n\n${body}`;
+  const call = f.agyCalls()[0];
+  assert.deepEqual(call.argv, [
+    "--input-format", "text", "--output-format", "stream-json",
+    "--model", AGY_MODEL, "--effort", EFFORT,
+    "--sandbox", "--mode", "auto", "--settings", '{"toolPermission":"proceed-in-sandbox"}',
+  ]);
+  assert.equal(call.prompt, sent);
+  assert.equal(real(call.cwd), real(run.worktree));
+  assert.equal(call.disableAutoUpdate, "true");
+  assert.equal(fs.readFileSync(path.join(dir, "report.md"), "utf8"), "Agy report\nStatus: agy hand-back\n");
+  assert.equal(result.status, "completed");
+  assert.equal(result.session, AGY_SESSION);
+  assert.deepEqual(result.escalations, []);
+  assert.deepEqual(result.denials, []);
+  assert.equal(finish.out.trimEnd(), `${run.id} completed commit=${result.commit.slice(0, 7)} escalations=none\nStatus: agy hand-back`);
+  assert.deepEqual(rows(f.routing).map((r) => [r.type, r.id, r.candidate.harness]), [["dispatch", run.id, "antigravity"], ["report", run.id, "antigravity"]]);
+
+  f.putBrief("agy-err");
+  const errRun = await f.start([], { mode: "error" }, "antigravity");
+  const errWait = await f.wait(errRun.id);
+  await f.join(errRun);
+  assert.equal(errWait.code, 1);
+  assert.equal(f.result(errRun.id).status, "failed");
+  assert.match(f.result(errRun.id).error, /print timeout/);
+
+  f.putBrief("agy-denied-empty");
+  const deniedRun = await f.start([], { mode: "denied-empty" }, "antigravity");
+  const deniedWait = await f.wait(deniedRun.id);
+  await f.join(deniedRun);
+  const deniedResult = f.result(deniedRun.id);
+  assert.equal(deniedWait.code, 1);
+  assert.equal(deniedResult.status, "failed");
+  assert.match(deniedResult.error, /auto-denied/);
+  assert.equal(deniedResult.denials.length, 1);
+  assert.match(deniedWait.out, /denials=1/);
+  assert.match(deniedWait.out, /^denial: .*auto-denied/m);
+
+  f.putBrief("agy-denied-partial");
+  const partialRun = await f.start([], { mode: "denied-partial" }, "antigravity");
+  const partialWait = await f.wait(partialRun.id);
+  await f.join(partialRun);
+  const partialResult = f.result(partialRun.id);
+  assert.equal(partialWait.code, 0);
+  assert.equal(partialResult.status, "completed");
+  assert.equal(partialResult.denials.length, 1);
+  assert.match(partialWait.out, /denials=1/);
+  assert.match(partialWait.out, /^denial: .*auto-denied/m);
+}));
+
+test("answer and continue resume Codex and Antigravity chains with preserved flags, worktree, commits and ledger", () => fixture(async (f) => {
+  f.enable(["codex", "antigravity"]);
+
+  // Codex chain: start -> answer (literal) -> continue (stdin via -)
+  f.putBrief("chain-codex");
+  const c1 = await f.start(["--network"], { mode: "change" }, "codex");
+  assert.equal((await f.wait(c1.id)).code, 0);
+  await f.join(c1);
+  const commit1 = f.result(c1.id).commit;
+  assert.ok(commit1);
+
+  const ans = await f.cli(["answer", c1.id, "use option B"], { mode: "change2" });
+  assert.equal(ans.code, 0, ans.err);
+  const c2Id = `${c1.id}.2`;
+  assert.equal(ans.out.trimEnd(), `${c2Id} ${c1.worktree} ${f.runDir(c2Id)}`);
+  assert.equal((await f.wait(c1.id)).code, 0);
+  const c2 = f.run(c2Id);
+  await f.join(c2);
+  assert.equal(c2.attempt_of, c1.id);
+  assert.equal(c2.worktree, c1.worktree);
+  assert.equal(c2.base, commit1);
+  assert.equal(c2.network, true);
+  const c2Call = read(path.join(f.runDir(c2Id), "call.json"));
+  assert.equal(c2Call.prompt, "CONSULT-ANSWER: use option B");
+  assert.deepEqual(c2Call.argv, [
+    "exec", "--json", "-o", path.join(f.runDir(c2Id), "report.md"), "-m", MODEL,
+    "-c", `model_reasoning_effort=${EFFORT}`, "-c", "sandbox_workspace_write.network_access=true",
+    "--approve-for-me", "resume", CODEX_SESSION, "-",
+  ]);
+  const commit2 = f.result(c2Id).commit;
+  assert.ok(commit2 && commit2 !== commit1);
+  assert.equal(f.git("-C", c1.worktree, "show", `${commit2}:worker2.txt`), "second");
+
+  // Resume via <id>.<k> with stdin "-" and no file changes -> commit null
+  const cont = await f.cli(["continue", c2Id, "-"], { mode: "clean", input: "finish up\n" });
+  assert.equal(cont.code, 0, cont.err);
+  const c3Id = `${c1.id}.3`;
+  assert.equal(cont.out.trimEnd(), `${c3Id} ${c1.worktree} ${f.runDir(c3Id)}`);
+  assert.equal((await f.wait(c3Id)).code, 0);
+  const c3 = f.run(c3Id);
+  await f.join(c3);
+  assert.equal(c3.attempt_of, c1.id);
+  assert.equal(c3.base, commit2);
+  assert.equal(f.result(c3Id).commit, null);
+  assert.equal(read(path.join(f.runDir(c3Id), "call.json")).prompt, "finish up\n");
+
+  const ledgerRows = rows(f.ledger).filter((r) => r.id === c1.id);
+  assert.deepEqual(ledgerRows.map((r) => r.t), ["dispatch", "report", "consult"]);
+  assert.equal(rows(f.ledger).some((r) => r.id === c2Id || r.id === c3Id), false);
+
+  // Antigravity chain: start -> continue
+  f.putBrief("chain-agy");
+  const a1 = await f.start([], { mode: "change" }, "antigravity");
+  assert.equal((await f.wait(a1.id)).code, 0);
+  await f.join(a1);
+  const aCommit1 = f.result(a1.id).commit;
+
+  const aCont = await f.cli(["continue", a1.id, "step two"], { mode: "change2" });
+  assert.equal(aCont.code, 0, aCont.err);
+  const a2Id = `${a1.id}.2`;
+  assert.equal((await f.wait(a1.id)).code, 0);
+  const a2 = f.run(a2Id);
+  await f.join(a2);
+  assert.equal(a2.attempt_of, a1.id);
+  assert.equal(a2.base, aCommit1);
+  const a2Commit = f.result(a2Id).commit;
+  assert.ok(a2Commit && a2Commit !== aCommit1);
+  assert.equal(f.git("-C", a1.worktree, "show", `${a2Commit}:worker2.txt`), "second-agy");
+  const a2Call = f.agyCalls().at(-1);
+  assert.equal(a2Call.prompt, "step two");
+  assert.deepEqual(a2Call.argv, [
+    "--input-format", "text", "--output-format", "stream-json",
+    "--model", AGY_MODEL, "--effort", EFFORT,
+    "--sandbox", "--mode", "auto", "--settings", '{"toolPermission":"proceed-in-sandbox"}',
+    "--conversation", AGY_SESSION,
+  ]);
+}));
+
+test("resume refuses unknown id, running attempt, missing session, removed worktree and concurrent second resume", () => fixture(async (f) => {
+  f.enable(["codex"]);
+
+  assert.equal((await f.cli(["continue", "missing-1", "hi"])).code, 2);
+
+  // Running attempt refused
+  f.putBrief("still-running");
+  const running = await f.start([], { mode: "hold" });
+  await f.grandchild(running.id);
+  const whileRunning = await f.cli(["continue", running.id, "too soon"]);
+  assert.equal(whileRunning.code, 2, whileRunning.err);
+  assert.match(whileRunning.err, /still running/);
+  assert.equal((await f.cli(["stop", running.id])).code, 0);
+  await f.join(running);
+
+  // Missing session refused
+  f.putBrief("no-session");
+  const noSess = await f.start([], { mode: "nosession" });
+  assert.equal((await f.wait(noSess.id)).code, 0);
+  await f.join(noSess);
+  const noSessRes = await f.cli(["continue", noSess.id, "retry"]);
+  assert.equal(noSessRes.code, 2, noSessRes.err);
+  assert.match(noSessRes.err, /no session id/);
+
+  // Removed worktree refused
+  f.putBrief("gone-wt");
+  const gone = await f.start([], { mode: "clean" });
+  assert.equal((await f.wait(gone.id)).code, 0);
+  await f.join(gone);
+  f.git("worktree", "remove", "--force", gone.worktree);
+  const goneRes = await f.cli(["continue", gone.id, "after remove"]);
+  assert.equal(goneRes.code, 2, goneRes.err);
+  assert.match(goneRes.err, /worktree is gone/);
+
+  // Concurrent resumes: one wins, the other is refused
+  f.putBrief("race");
+  const raced = await f.start([], { mode: "clean" });
+  assert.equal((await f.wait(raced.id)).code, 0);
+  await f.join(raced);
+  const [r1, r2] = await Promise.all([
+    f.cli(["continue", raced.id, "one"], { mode: "hold" }),
+    f.cli(["continue", raced.id, "two"], { mode: "hold" }),
+  ]);
+  assert.deepEqual([r1.code, r2.code].sort(), [0, 2]);
+  assert.equal((await f.cli(["stop", raced.id])).code, 0);
+  await f.join(f.run(`${raced.id}.2`));
+}));
+
+test("wait, stop and list act on chains and individual attempts", () => fixture(async (f) => {
+  f.enable(["codex"]);
+  f.putBrief("chain-ops");
+  const r1 = await f.start([], { mode: "clean" });
+  assert.equal((await f.wait(r1.id)).code, 0);
+  await f.join(r1);
+
+  const cont = await f.cli(["continue", r1.id, "hold now"], { mode: "hold" });
+  assert.equal(cont.code, 0, cont.err);
+  const r2Id = `${r1.id}.2`;
+  const grand = await f.grandchild(r2Id);
+  assert.ok(pidAlive(grand));
+
+  // wait on chain id sees running attempt 2 -> timeout 0 returns 3; wait on r1.id itself? r1.id is chain id, so latest is r2
+  assert.equal((await f.wait(r1.id, ["--timeout", "0"])).code, 3);
+  const listing = await f.cli(["list"]);
+  assert.match(listing.out, new RegExp(`^${r1.id} completed `, "m"));
+  assert.match(listing.out, new RegExp(`^${r2Id.replace(".", "\\.")} running `, "m"));
+
+  // stop on chain id stops latest attempt (r2)
+  assert.equal((await f.cli(["stop", r1.id, "--reason", "stop latest"])).code, 0);
+  await f.join(f.run(r2Id));
+  await until(() => !pidAlive(grand), "chain attempt grandchild");
+  assert.equal(f.result(r2Id).status, "cancelled");
+  assert.equal(f.result(r1.id).status, "completed");
+}));
+
+test("escalations read Codex rollouts (listed, none, unknown, timestamp cutoff) and Antigravity BypassSandbox steps", () => fixture(async (f) => {
+  f.enable(["codex", "antigravity"]);
+
+  // Codex: unknown when no rollout exists
+  f.putBrief("esc-unknown");
+  const unk = await f.start([], { mode: "clean" });
+  const unkWait = await f.wait(unk.id);
+  await f.join(unk);
+  assert.equal(f.result(unk.id).escalations, null);
+  assert.match(unkWait.out, /escalations=unknown/);
+
+  // Codex: empty rollout -> none
+  const sessDir = path.join(f.codexHome, "sessions", "2026", "12", "11");
+  fs.mkdirSync(sessDir, { recursive: true });
+  const rollout = path.join(sessDir, `rollout-2026-12-11T00-00-00-${CODEX_SESSION}.jsonl`);
+  fs.writeFileSync(rollout, JSON.stringify({ timestamp: "2026-12-11T00:00:01Z", type: "session_meta" }) + "\n");
+  f.putBrief("esc-none");
+  const noneRun = await f.start([], { mode: "clean" });
+  const noneWait = await f.wait(noneRun.id);
+  await f.join(noneRun);
+  assert.deepEqual(f.result(noneRun.id).escalations, []);
+  assert.match(noneWait.out, /escalations=none/);
+
+  // Codex: rollout with escalated calls; earlier attempt's escalation not counted on attempt 2
+  const future1 = new Date(Date.now() + 60_000).toISOString();
+  const past = "2020-01-01T00:00:00.000Z";
+  fs.writeFileSync(rollout, [
+    JSON.stringify({ timestamp: past, type: "response_item", payload: { type: "custom_tool_call", input: JSON.stringify({ cmd: "old-cmd", sandbox_permissions: "require_escalated" }) } }),
+    JSON.stringify({ timestamp: future1, type: "response_item", payload: { type: "custom_tool_call", input: "{cmd: 'curl http://example.com', sandbox_permissions: 'require_escalated'}" } }),
+    JSON.stringify({ timestamp: future1, type: "custom_tool_call", input: "raw unparseable sandbox_permissions: 'require_escalated' payload" }),
+    JSON.stringify({ timestamp: future1, type: "response_item", payload: { type: "custom_tool_call", input: JSON.stringify({ cmd: "safe-cmd" }) } }),
+  ].join("\n") + "\n");
+  f.putBrief("esc-codex");
+  const esc1 = await f.start([], { mode: "clean" });
+  const esc1Wait = await f.wait(esc1.id);
+  await f.join(esc1);
+  assert.deepEqual(f.result(esc1.id).escalations, [
+    "curl http://example.com",
+    "raw unparseable sandbox_permissions: 'require_escalated' payload",
+  ]);
+  assert.match(esc1Wait.out, /escalations=2/);
+  assert.match(esc1Wait.out, /^escalation: curl http:\/\/example\.com$/m);
+
+  // Rewrite rollout timestamps to before attempt 2 starts -> attempt 2 sees 0 escalations
+  const before2 = new Date(Date.now() - 5000).toISOString();
+  fs.writeFileSync(rollout, JSON.stringify({
+    timestamp: before2, type: "response_item",
+    payload: { type: "custom_tool_call", input: JSON.stringify({ cmd: "attempt-1-only", sandbox_permissions: "require_escalated" }) },
+  }) + "\n");
+  assert.equal((await f.cli(["continue", esc1.id, "second turn"], { mode: "clean" })).code, 0);
+  const esc2Wait = await f.wait(esc1.id);
+  await f.join(f.run(`${esc1.id}.2`));
+  assert.deepEqual(f.result(`${esc1.id}.2`).escalations, []);
+  assert.match(esc2Wait.out, /escalations=none/);
+
+  // Antigravity: BypassSandbox step deduplicated across ACTIVE/DONE, not counted again on resume
+  f.putBrief("esc-agy");
+  const a1 = await f.start([], { mode: "escalate" }, "antigravity");
+  const a1Wait = await f.wait(a1.id);
+  await f.join(a1);
+  assert.deepEqual(f.result(a1.id).escalations, ["curl http://example.com"]);
+  assert.match(a1Wait.out, /escalations=1/);
+  assert.match(a1Wait.out, /^escalation: curl http:\/\/example\.com$/m);
+
+  assert.equal((await f.cli(["continue", a1.id, "clean second"], { mode: "clean" })).code, 0);
+  const a2Wait = await f.wait(a1.id);
+  await f.join(f.run(`${a1.id}.2`));
+  assert.deepEqual(f.result(`${a1.id}.2`).escalations, []);
+  assert.match(a2Wait.out, /escalations=none/);
 }));

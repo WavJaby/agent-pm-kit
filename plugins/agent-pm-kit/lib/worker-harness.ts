@@ -1,0 +1,268 @@
+// SPDX-License-Identifier: MIT
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { createInterface } from "node:readline";
+
+export type HarnessName = "codex" | "antigravity";
+
+export type HarnessRun = {
+  harness: HarnessName;
+  model: string;
+  effort: string;
+  network: boolean;
+  cwd: string;
+  started: string;
+  executable: [string, ...string[]];
+  resume_session?: string | null;
+};
+
+export type HarnessOutcome = {
+  session: string | null;
+  completed: boolean;
+  error: string | null;
+  reportText: string | null;
+  escalations: string[] | null;
+  denials: string[];
+  missingCompletionError: string;
+};
+
+export type HarnessSpec = {
+  supportsNetwork: boolean;
+  resolveExecutable: () => [string, ...string[]];
+  env: Record<string, string>;
+  startArgs: (dir: string, run: HarnessRun) => string[];
+  resumeArgs: (dir: string, run: HarnessRun, session: string) => string[];
+  readOutcome: (dir: string, run: HarnessRun) => Promise<HarnessOutcome>;
+};
+
+export class UsageError extends Error {}
+
+const errorCode = (e: unknown) => (e as NodeJS.ErrnoException)?.code;
+const lastLine = (s: string) => s.trimEnd().split(/\r?\n/).at(-1)?.trim() || null;
+// An argument error ends in help text: its "error:" line carries the cause. RUST_LOG (environment or codex's own .env) adds log lines: those below ERROR are no cause.
+const LOG_NOISE = /^\d{4}-\d\d-\d\dT\S+\s+(?:TRACE|DEBUG|INFO|WARN)\s.*$/gm;
+
+export function stderrCause(s: string): string | null {
+  const text = s.replace(LOG_NOISE, "");
+  return text.match(/^error: .+$/m)?.[0].trim() ?? lastLine(text);
+}
+
+function readText(file: string): string | null {
+  try { return fs.readFileSync(file, "utf8"); }
+  catch (e) { if (errorCode(e) === "ENOENT") return null; throw e; }
+}
+
+function resolveBin(envVar: string, name: string): [string, ...string[]] {
+  // Tests inject argv because Windows cannot execute a .cmd shim without a shell.
+  if (process.env[envVar] !== undefined) {
+    let argv: unknown;
+    try { argv = JSON.parse(process.env[envVar]!); }
+    catch { throw new UsageError(`${envVar} must be a JSON argv array`); }
+    if (!Array.isArray(argv) || argv.length === 0 || !argv.every((s) => typeof s === "string") || !argv[0]) {
+      throw new UsageError(`${envVar} must be a JSON argv array`);
+    }
+    return argv as [string, ...string[]];
+  }
+  const win = process.platform === "win32";
+  const dirs = (process.env.PATH ?? "").split(path.delimiter);
+  const find = (fileName: string) => {
+    for (const entry of dirs) {
+      const file = path.resolve(entry.replace(/^"(.*)"$/, "$1"), fileName);
+      try {
+        fs.accessSync(file, win ? fs.constants.F_OK : fs.constants.X_OK);
+        if (fs.statSync(file).isFile()) return file;
+      } catch { /* next PATH entry */ }
+    }
+    return null;
+  };
+  const exe = find(win ? `${name}.exe` : name);
+  if (exe) return [exe];
+  if (win && find(`${name}.cmd`)) throw new UsageError(`found only a ${name}.cmd shim on PATH; worker_run requires ${name}.exe`);
+  throw new UsageError(`${name} was not found on PATH`);
+}
+
+function codexCommonArgs(dir: string, run: HarnessRun): string[] {
+  return [
+    ...run.executable.slice(1), "exec", "--json", "-o", path.join(dir, "report.md"), "-m", run.model,
+    "-c", `model_reasoning_effort=${run.effort}`, "-c", `sandbox_workspace_write.network_access=${run.network}`,
+    "--approve-for-me", // implies the workspace-write sandbox; codex refuses it beside -s
+  ];
+}
+
+function findRollout(dir: string, session: string): string | null {
+  let entries: fs.Dirent[];
+  try { entries = fs.readdirSync(dir, { withFileTypes: true }); }
+  catch { return null; }
+  const suffix = `-${session}.jsonl`;
+  for (const entry of entries) {
+    const full = path.join(dir, entry.name);
+    if (entry.isFile() && entry.name.startsWith("rollout-") && entry.name.endsWith(suffix)) return full;
+    if (entry.isDirectory()) {
+      const found = findRollout(full, session);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
+const ESCALATED_RE = /\bsandbox_permissions\b["']?\s*:\s*["']require_escalated["']/;
+const CMD_RE = /\bcmd\b["']?\s*:\s*(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)')/;
+
+async function readCodexEscalations(session: string | null, started: string): Promise<string[] | null> {
+  if (!session) return null;
+  const codexHome = process.env.CODEX_HOME ? path.resolve(process.env.CODEX_HOME) : path.join(os.homedir(), ".codex");
+  const rollout = findRollout(path.join(codexHome, "sessions"), session);
+  if (!rollout) return null;
+  const startedMs = Date.parse(started);
+  const escalations: string[] = [];
+  const lines = createInterface({ input: fs.createReadStream(rollout), crlfDelay: Infinity });
+  for await (const line of lines) {
+    let row: Record<string, unknown>;
+    try { row = JSON.parse(line) as Record<string, unknown>; } catch { continue; }
+    if (typeof row?.timestamp === "string") {
+      const rowMs = Date.parse(row.timestamp);
+      if (Number.isFinite(rowMs) && Number.isFinite(startedMs) && rowMs < startedMs) continue;
+    }
+    const item = (row?.type === "response_item" ? row.payload : row) as Record<string, unknown> | undefined;
+    if (item?.type !== "custom_tool_call") continue;
+    const rawInput = typeof item.input === "string" ? item.input : item.input != null ? JSON.stringify(item.input) : "";
+    if (!ESCALATED_RE.test(rawInput)) continue;
+    let cmd: string | null = null;
+    if (typeof item.input === "object" && item.input !== null && typeof (item.input as Record<string, unknown>).cmd === "string") {
+      cmd = (item.input as Record<string, unknown>).cmd as string;
+    } else {
+      try {
+        const parsed = JSON.parse(rawInput) as Record<string, unknown>;
+        if (parsed && typeof parsed.cmd === "string") cmd = parsed.cmd;
+      } catch {
+        const m = CMD_RE.exec(rawInput);
+        if (m) cmd = (m[1] ?? m[2] ?? "").replace(/\\(["'\\])/g, "$1");
+      }
+    }
+    escalations.push(cmd ?? rawInput.slice(0, 200));
+  }
+  return escalations;
+}
+
+async function readCodexOutcome(dir: string, run: HarnessRun): Promise<HarnessOutcome> {
+  let session: string | null = null, turnCompleted = false, turnFailed = false;
+  let turnError: string | null = null, lastError: string | null = null;
+  const file = path.join(dir, "events.jsonl");
+  if (fs.existsSync(file)) {
+    const lines = createInterface({ input: fs.createReadStream(file), crlfDelay: Infinity });
+    for await (const line of lines) {
+      let event: Record<string, unknown>;
+      try { event = JSON.parse(line) as Record<string, unknown>; } catch { continue; }
+      if (event?.type === "thread.started" && typeof event.thread_id === "string") session = event.thread_id;
+      if (event?.type === "turn.completed") turnCompleted = true;
+      if (event?.type === "turn.failed") {
+        turnFailed = true;
+        const err = event.error as Record<string, unknown> | undefined;
+        if (typeof err?.message === "string") turnError = err.message;
+      }
+      if (event?.type === "error" && typeof event.message === "string") lastError = event.message;
+    }
+  }
+  const resolvedSession = session ?? run.resume_session ?? null;
+  const completed = turnCompleted && !turnFailed;
+  const stderr = readText(path.join(dir, "stderr.log")) ?? "";
+  const error = turnError ?? lastError ?? stderrCause(stderr);
+  const escalations = await readCodexEscalations(resolvedSession, run.started);
+  return {
+    session: resolvedSession, completed, error, reportText: null, escalations, denials: [],
+    missingCompletionError: "missing turn.completed",
+  };
+}
+
+function agyBaseArgs(run: HarnessRun): string[] {
+  return [
+    ...run.executable.slice(1),
+    "--input-format", "text",
+    "--output-format", "stream-json",
+    "--model", run.model,
+    "--effort", run.effort,
+    "--sandbox",
+    "--mode", "auto",
+    "--settings", '{"toolPermission":"proceed-in-sandbox"}',
+  ];
+}
+
+async function readAgyOutcome(dir: string, run: HarnessRun): Promise<HarnessOutcome> {
+  let session: string | null = run.resume_session ?? null;
+  let resultStatus: string | null = null;
+  let response: string | null = null;
+  let resultError: string | null = null;
+  const seenSteps = new Set<number>();
+  const escalations: string[] = [];
+  const file = path.join(dir, "events.jsonl");
+  if (fs.existsSync(file)) {
+    const lines = createInterface({ input: fs.createReadStream(file), crlfDelay: Infinity });
+    for await (const line of lines) {
+      let event: Record<string, unknown>;
+      try { event = JSON.parse(line) as Record<string, unknown>; } catch { continue; }
+      if (event?.event === "init" && typeof event.conversation_id === "string") session = event.conversation_id;
+      if (event?.event === "step_update") {
+        const su = event.step_update as Record<string, unknown> | undefined;
+        const info = su?.tool_info as Record<string, unknown> | undefined;
+        const params = info?.parameters as Record<string, unknown> | undefined;
+        if (su?.tool_name === "run_command" && params?.BypassSandbox === true) {
+          const idx = typeof su.step_index === "number" ? su.step_index : null;
+          if (idx === null || !seenSteps.has(idx)) {
+            if (idx !== null) seenSteps.add(idx);
+            escalations.push(typeof params.CommandLine === "string" ? params.CommandLine : JSON.stringify(params));
+          }
+        }
+      }
+      if (event?.event === "result" && event.result && typeof event.result === "object") {
+        const res = event.result as Record<string, unknown>;
+        if (typeof res.conversation_id === "string") session = res.conversation_id;
+        if (typeof res.status === "string") resultStatus = res.status;
+        if (typeof res.response === "string") response = res.response;
+        if (typeof res.error === "string") resultError = res.error;
+        else if (res.error && typeof (res.error as Record<string, unknown>).message === "string") {
+          resultError = (res.error as Record<string, unknown>).message as string;
+        }
+      }
+    }
+  }
+  const stderr = readText(path.join(dir, "stderr.log")) ?? "";
+  const denials = stderr.split(/\r?\n/).map((line) => line.trim()).filter((line) => line.includes("auto-denied"));
+  const hasResponse = response !== null && response.trim().length > 0;
+  const completed = resultStatus === "SUCCESS" && hasResponse;
+  let error: string | null = null;
+  if (resultStatus === "SUCCESS" && !hasResponse) {
+    error = denials[0] ?? stderrCause(stderr) ?? "empty response";
+  } else if (resultStatus === "ERROR") {
+    error = resultError ?? stderrCause(stderr) ?? "result status ERROR";
+  } else if (!completed) {
+    error = denials[0] ?? stderrCause(stderr);
+  }
+  return {
+    session, completed, error, reportText: response, escalations, denials,
+    missingCompletionError: "missing result event",
+  };
+}
+
+export const HARNESS_TABLE: Record<HarnessName, HarnessSpec> = {
+  codex: {
+    supportsNetwork: true,
+    resolveExecutable: () => resolveBin("WORKER_RUN_CODEX", "codex"),
+    env: {},
+    startArgs: (dir, run) => [...codexCommonArgs(dir, run), "-C", run.cwd, "-"],
+    resumeArgs: (dir, run, session) => [...codexCommonArgs(dir, run), "resume", session, "-"],
+    readOutcome: readCodexOutcome,
+  },
+  antigravity: {
+    supportsNetwork: false,
+    resolveExecutable: () => resolveBin("WORKER_RUN_AGY", "agy"),
+    env: { AGY_CLI_DISABLE_AUTO_UPDATE: "true" },
+    startArgs: (_dir, run) => agyBaseArgs(run),
+    resumeArgs: (_dir, run, session) => [...agyBaseArgs(run), "--conversation", session],
+    readOutcome: readAgyOutcome,
+  },
+};
+
+export function isHarnessName(name: string): name is HarnessName {
+  return Object.prototype.hasOwnProperty.call(HARNESS_TABLE, name);
+}
