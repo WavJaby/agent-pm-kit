@@ -24,12 +24,13 @@ const PROCESS_QUERY_MS = 5000; // Bound the OS query while holding a run lock.
 const START_MS = LOCK_WAIT_MS + PROCESS_QUERY_MS + POLL_MS;
 const WORKTREE_NOTE = "Do not run git commit: the launcher commits your working tree when you end.";
 const USAGE = `Usage:
-  worker_run start --harness codex|antigravity --model M --effort E [--isolation worktree|none] [--network] [--project DIR] BRIEF_FILE
+  worker_run start --harness codex|antigravity --model M --effort E [--isolation worktree|none] [--from BRANCH] [--network] [--project DIR] BRIEF_FILE
   worker_run answer ID TEXT|-
   worker_run continue ID TEXT|-
   worker_run wait ID [--timeout SECONDS]
   worker_run stop ID [--reason TEXT]
-  worker_run list [--all]`;
+  worker_run list [--all]
+  worker_run harnesses`;
 
 type Status = "completed" | "failed" | "cancelled";
 type Run = {
@@ -162,8 +163,13 @@ function branchExists(project: string, ref: string): boolean {
   return gitResult(project, "show-ref", "--verify", "--quiet", ref).status === 0;
 }
 
-function repoFor(project: string): Repo {
+function repoFor(project: string, from?: string): Repo {
   const common = git(project, "rev-parse", "--path-format=absolute", "--git-common-dir");
+  if (from !== undefined) {
+    const startRef = `refs/heads/${from}`;
+    if (!from || !branchExists(project, startRef)) throw new UsageError(`--from: no local branch "${from}"`);
+    return { common, startRef };
+  }
   const root = gitResult(project, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD");
   const remote = root.status === 0 ? root.stdout.trimEnd() : "";
   // origin/HEAD names the default branch. The local branch may include unpushed landings.
@@ -354,7 +360,7 @@ async function start(root: string, entry: string, args: string[]): Promise<numbe
   const { values, positionals } = parseArgs({
     args, allowPositionals: true, options: {
       harness: { type: "string" }, model: { type: "string" }, effort: { type: "string" },
-      isolation: { type: "string" }, network: { type: "boolean" }, project: { type: "string" },
+      isolation: { type: "string" }, from: { type: "string" }, network: { type: "boolean" }, project: { type: "string" },
     },
   });
   const { harness, model, effort, isolation } = values;
@@ -370,7 +376,8 @@ async function start(root: string, entry: string, args: string[]): Promise<numbe
   const { task, role } = parseBrief(brief);
   if (!task || !RUN_NAME.test(task)) throw new UsageError("brief must have a one-token Task: usable as a run name");
   const useWorktree = (isolation ?? (role === "implementer" ? "worktree" : "none")) === "worktree";
-  const repo = useWorktree ? repoFor(project) : null;
+  if (values.from !== undefined && !useWorktree) throw new UsageError("--from needs --isolation worktree");
+  const repo = useWorktree ? repoFor(project, values.from) : null;
   if (repo) git(project, "check-ref-format", `refs/heads/${task}-1`);
   const note = workerNote(root, project, validHarness);
   const text = [note, ...(repo ? [WORKTREE_NOTE] : []), brief].filter(Boolean).join("\n\n");
@@ -614,6 +621,21 @@ function list(args: string[]): number {
   return 0;
 }
 
+/** One line per harness: on | off (worker.headless_harnesses), then its executable or why `start` would refuse it. */
+function harnesses(root: string, args: string[]): number {
+  if (args.length) throw new UsageError(USAGE);
+  const value = effective(SKILL)[HARNESSES];
+  const allowed: string[] = Array.isArray(value) ? value : [];
+  for (const [name, spec] of Object.entries(HARNESS_TABLE)) {
+    let found: string;
+    try { found = spec.resolveExecutable().join(" "); }
+    catch (e) { if (!(e instanceof UsageError)) throw e; found = `missing: ${e.message}`; }
+    console.log(`${name} ${allowed.includes(name) ? "on" : "off"} ${found}`);
+  }
+  console.log(`change: ${configCommand(root, Object.keys(HARNESS_TABLE))}`);
+  return 0;
+}
+
 /** worker_run.mjs CLI entry. The supervisor is an internal re-entry through the same executable. */
 export async function main(entryUrl: string): Promise<void> {
   const [command, ...args] = process.argv.slice(2);
@@ -625,6 +647,7 @@ export async function main(entryUrl: string): Promise<void> {
       case "wait": process.exitCode = await wait(args); break;
       case "stop": process.exitCode = await stop(args); break;
       case "list": process.exitCode = list(args); break;
+      case "harnesses": process.exitCode = harnesses(pluginRoot(entryUrl), args); break;
       case "supervise":
         if (args.length !== 1) throw new UsageError(USAGE);
         await supervise(args[0]!);

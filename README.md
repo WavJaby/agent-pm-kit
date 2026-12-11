@@ -46,17 +46,18 @@ The PM always runs in Claude Code, in a terminal or inside T3 Code. The columns 
 
 | Area | Feature | T3 Code | Claude Code CLI | Codex CLI | Antigravity `agy` CLI |
 |---|---|---|---|---|---|
-| Dispatch & routing | Dispatch workers through the kit | ✅ / ✅ | ✅ / ✅ | ❌ / 📋 | ❌ / 📋 |
-| Dispatch & routing | Cross-provider worker dispatch | ✅ / ✅ | 📋 / 📋 | 📋 / 📋 | 📋 / 📋 |
-| Dispatch & routing | Quota-aware account and model routing | ✅ / ✅ | ✅ / ✅ | ❌ / 📋 | ❌ / 📋 |
-| Worker lifecycle | Briefs, roles, and reporting rules | ✅ / ✅ | ✅ / ✅ | ❌ / 📋 | ❌ / 📋 |
-| Worker lifecycle | Steer or cancel a running worker | ✅ / ✅ | ✅ / ✅ | ❌ / 📋 | ❌ / 📋 |
-| Worker lifecycle | Worker questions to the PM | ✅ / ✅ | ✅ / ✅ | ❌ / 📋 | ❌ / 📋 |
-| Worker lifecycle | Worktree isolation | ✅ / ✅ | ✅ / ✅ | ❌ / 📋 | ❌ / 📋 |
-| Worker lifecycle | Per-dispatch lifecycle log | ✅ / ✅ | ✅ / ✅ | ❌ / 📋 | ❌ / 📋 |
+| Dispatch & routing | Dispatch workers through the kit | ✅ / ✅ | ✅ / ✅ | ❌ / ✅ | ❌ / ✅ |
+| Dispatch & routing | Cross-provider worker dispatch | ✅ / ✅ | ✅ / ✅ | 📋 / ✅ | 📋 / ✅ |
+| Dispatch & routing | Quota-aware account and model routing | ✅ / ✅ | ✅ / ✅ | ❌ / ✅ | ❌ / ✅ |
+| Worker lifecycle | Briefs, roles, and reporting rules | ✅ / ✅ | ✅ / ✅ | ❌ / ✅ | ❌ / ✅ |
+| Worker lifecycle | Steer a running worker | ✅ / ✅ | ✅ / ✅ | ❌ / 📋 | ❌ / 📋 |
+| Worker lifecycle | Cancel a running worker | ✅ / ✅ | ✅ / ✅ | ❌ / ✅ | ❌ / ✅ |
+| Worker lifecycle | Worker questions to the PM | ✅ / ✅ | ✅ / ✅ | ❌ / ✅ | ❌ / ✅ |
+| Worker lifecycle | Worktree isolation | ✅ / ✅ | ✅ / ✅ | ❌ / ✅ | ❌ / ✅ |
+| Worker lifecycle | Per-dispatch lifecycle log | ✅ / ✅ | ✅ / ✅ | ❌ / ✅ | ❌ / ✅ |
 | Context & compaction | Context-cap bands | ✅ / ✅ | ✅ / ✅ | ❌ / 📋 | ❌ / 📋 |
 | Context & compaction | Kit-managed compact and continuation | ✅ / ✅ | ❌ / 📋 | ❌ / 📋 | ❌ / 📋 |
-| Context & compaction | Configure PM and worker effort | ✅ / ✅ | ✅ / ✅ | ❌ / 📋 | ❌ / 📋 |
+| Context & compaction | Configure PM and worker effort | ✅ / ✅ | ✅ / ✅ | ❌ / ✅ | ❌ / ✅ |
 | Quota | Multi-platform quota sampling and report, including Antigravity window fit | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ | ✅ / ✅ |
 | Quota | Per-account pacing and policy | ✅ / ✅ | ✅ / ✅ | ❌ / 📋 | ❌ / 📋 |
 | Quota | Per-plan cost and per-dispatch wall time | 🚧 / 🚧 | 🚧 / 🚧 | ❌ / 📋 | ❌ / 📋 |
@@ -68,6 +69,8 @@ The PM always runs in Claude Code, in a terminal or inside T3 Code. The columns 
 | Setup | Setup and configuration integration | ✅ / ✅ | ✅ / ✅ | ❌ / ✅ | ❌ / ✅ |
 
 ✅ supported · 🚧 in development · 📋 planned · ❌ not supported · ➖ not applicable. Runtime-only features without a kit binding are not counted as kit support. T3 Code workers on Codex or Antigravity can receive configured rules, but Claude hooks do not run in those worker sessions.
+
+Without T3 Code, the PM starts Codex and Antigravity workers itself through the installed `codex` and `agy` CLIs, once you allow it in setup. Such a worker can be stopped, answered and continued after its turn ends, not steered while it runs. Only T3 Code offers that steering, questions in the middle of a turn, and a compaction the PM queues by itself.
 
 ## Data attribution
 

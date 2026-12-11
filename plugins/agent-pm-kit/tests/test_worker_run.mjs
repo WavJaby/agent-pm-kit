@@ -277,6 +277,63 @@ test("configuration hint, invalid brief and unknown run leave no worktrees or ru
   assert.equal(f.git("branch", "--format=%(refname:short)"), "main");
 }));
 
+test("harnesses prints each harness's setting and executable, or why it cannot start", () => fixture(async (f) => {
+  const lines = async (options) => {
+    const response = await f.cli(["harnesses"], options);
+    assert.equal(response.code, 0, response.err);
+    return response.out.trimEnd().split(/\r?\n/);
+  };
+  f.enable([]);
+  const off = await lines();
+  assert.match(off[0], /^codex off \S/);
+  assert.match(off[1], /^antigravity off \S/);
+  assert.match(off[2], /^change: .*worker\.headless_harnesses '\["codex","antigravity"\]'$/);
+  f.enable(["antigravity"]);
+  const bin = path.join(f.home, "no-harness");
+  fs.mkdirSync(bin);
+  const bare = await lines({ extra: { PATH: bin, WORKER_RUN_CODEX: undefined } });
+  assert.equal(bare[0], "codex off missing: codex was not found on PATH");
+  assert.match(bare[1], /^antigravity on (?!missing)/);
+}));
+
+test("--from starts the worktree at another run's branch and refuses an unknown one", () => fixture(async (f) => {
+  f.enable();
+  f.putBrief("first");
+  const first = await f.start([], { mode: "change" });
+  assert.equal((await f.wait(first.id)).code, 0);
+  const head = f.git("rev-parse", first.branch);
+  assert.notEqual(head, f.git("rev-parse", "main"));
+  f.putBrief("second");
+  const second = await f.start(["--from", first.branch]);
+  assert.equal(second.base, head);
+  assert.equal((await f.wait(second.id)).code, 0);
+  for (const [args, error] of [[["--from", "absent"], /no local branch "absent"/], [["--from", first.branch, "--isolation", "none"], /--from needs --isolation worktree/]]) {
+    const refused = await f.cli(f.startArgs(args));
+    assert.equal(refused.code, 2, refused.err);
+    assert.match(refused.err, error);
+  }
+  await f.join(first);
+  await f.join(second);
+}));
+
+test("a continued worker's edits complete a merge left open in its worktree", () => fixture(async (f) => {
+  f.enable();
+  f.putBrief("merge");
+  const run = await f.start([], { mode: "change" });
+  assert.equal((await f.wait(run.id)).code, 0);
+  fs.writeFileSync(path.join(f.project, "worker.txt"), "main side");
+  f.git("add", "worker.txt");
+  f.git("commit", "-m", "Main side");
+  assert.throws(() => f.git("-C", run.worktree, "merge", "main"));
+  const resumed = await f.cli(["continue", run.id, "Resolve worker.txt"], { mode: "change" });
+  assert.equal(resumed.code, 0, resumed.err);
+  const finish = await f.wait(run.id);
+  assert.equal(finish.code, 0, finish.err);
+  assert.equal(f.git("-C", run.worktree, "rev-list", "--parents", "-1", "HEAD").split(" ").length, 3);
+  assert.equal(f.git("-C", run.worktree, "show", "HEAD:worker.txt"), "change");
+  await f.join(JSON.parse(fs.readFileSync(path.join(f.runs, `${run.id}.2`, "run.json"), "utf8")));
+}));
+
 test("PATH lookup refuses a Windows cmd shim and never falls back to a shell", () => fixture(async (f) => {
   f.enable();
   f.putBrief("path-probe");

@@ -518,7 +518,7 @@ class SkillText(unittest.TestCase):
     SKILL = os.path.join(ROOT, "skills", "delegation-orchestrator")
     BINDINGS = tuple(os.path.join("references", n) for n in ("t3.md", "claude-code.md", "antigravity.md"))
     DOCS = ("SKILL.md", os.path.join("references", "measurements.md"), os.path.join("references", "quota-report-cache.md"), *BINDINGS)
-    NOT_PLUGIN = {"CLAUDE.md", "SKILL.md"}  # the user's or project's files, or the doc itself
+    NOT_PLUGIN = {"CLAUDE.md", "SKILL.md", "report.md"}  # the user's or project's files, the doc itself, or worker_run's run-dir file
     # synthetic acct keys of the selftests (fixed fixtures, and sha256("uuid-default")[:12] of fake_claude.py)
     SYNTHETIC_ACCTS = {"444455556666", "aaaa00000001", "aaaa00000006", "bbbb00000002", "cccc00000003", "dddd00000004", "eeee00000005", "7bc0261905eb"}
     PATH = re.compile(r"(~/|<)?(\$\{CLAUDE_PLUGIN_ROOT\}/)?((?:[\w.-]+/)*[\w-]+\.(?:py|mjs|md))\b")
