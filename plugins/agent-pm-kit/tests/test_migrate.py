@@ -2461,7 +2461,7 @@ migration.apply(sys.argv[2])
             path = os.path.join(".gemini", "config", "rules", name)
             self.assertEqual(digest, S.sha(tree[path]), path)
         for p, data in tree.items():
-            for spelling in spellings:
+            for spelling in sorted(spellings, key=len, reverse=True):  # longest first: macOS real path contains the given one (/private/var, /var)
                 data = data.replace(spelling, b"<home>")
             tree[p] = data
         rec = json.loads(tree[record_path])
