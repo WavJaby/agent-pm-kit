@@ -65,6 +65,7 @@ type Result = {
   report: string;
   escalations: string[] | null;
   denials: string[];
+  consult: string | null;
   started: string;
   ended: string;
 };
@@ -294,11 +295,13 @@ async function finalize(dir: string, run: Run, termination: Termination, lost = 
     const result: Result = {
       id: run.id, status, exit: termination.exit, session: observed.session, ...commit(run), error,
       report: reportFile(dir), escalations: observed.escalations, denials: observed.denials,
+      consult: status === "completed" ? question(readText(reportFile(dir)) ?? "") : null,
       started: run.started, ended: new Date().toISOString(),
     };
     writeJson(completion(dir), result);
     const recordId = run.attempt_of ?? run.id;
-    try {
+    // A question is no report: the dispatch stays open until the answered attempt ends.
+    if (!result.consult) try {
       const notice = status === "cancelled"
         ? await record("cancel", { id: recordId, cwd: run.project, session: run.dispatch_session }, result.ended)
         : await record("report", { id: recordId, cwd: run.project, session: run.dispatch_session, status }, result.ended);
@@ -531,6 +534,9 @@ async function resume(mode: "answer" | "continue", root: string, entry: string, 
   } finally { release(lock); }
 }
 
+/** The worker's question (rule Worker, Consult): its CONSULT: line to the end of the report. */
+const question = (report: string) => report.match(/^CONSULT:[\s\S]*/m)?.[0].trim() ?? null;
+
 function printResult(result: Result): number {
   const esc = result.escalations === null ? "unknown" : result.escalations.length ? String(result.escalations.length) : "none";
   const denialsPart = result.denials?.length ? ` denials=${result.denials.length}` : "";
@@ -541,6 +547,7 @@ function printResult(result: Result): number {
   for (const line of result.denials ?? []) console.log(`denial: ${line}`);
   const status = (readText(result.report) ?? "").split(/\r?\n/).reverse().find((line) => line.startsWith("Status:"));
   if (status) console.log(status);
+  if (result.consult) console.log(result.consult);
   return result.status === "completed" ? 0 : 1;
 }
 

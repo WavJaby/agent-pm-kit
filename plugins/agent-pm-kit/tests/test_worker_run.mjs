@@ -42,14 +42,14 @@ const prompt = fs.readFileSync(0, "utf8");
 fs.writeFileSync(path.join(dir, "call.json"), JSON.stringify({ argv, prompt }));
 if (mode !== "nosession") console.log(JSON.stringify({ type: "thread.started", thread_id: "stub-thread" }));
 console.log("malformed event preserved");
-if (["change", "fail", "hold"].includes(mode)) fs.writeFileSync("worker.txt", mode);
+if (["change", "fail", "hold", "consult"].includes(mode)) fs.writeFileSync("worker.txt", mode);
 if (mode === "change2") fs.writeFileSync("worker2.txt", "second");
 if (mode === "hold") {
   const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, " + process.env.WORKER_STUB_LIMIT + ")"], { stdio: "ignore", windowsHide: true });
   child.once("spawn", () => fs.writeFileSync(path.join(dir, "grandchild.pid"), String(child.pid)));
   return;
 }
-fs.writeFileSync(report, "Status: previous\nReport text\nStatus: stub hand-back\n");
+fs.writeFileSync(report, mode === "consult" ? "Report text\nCONSULT: A or B?\nevidence\n" : "Status: previous\nReport text\nStatus: stub hand-back\n");
 if (mode === "fail") {
   console.error("stderr fallback");
   console.log(JSON.stringify({ type: "turn.failed", error: { message: "the turn failed" } }));
@@ -88,17 +88,14 @@ if (mode === "hold") {
   child.once("spawn", () => fs.writeFileSync(path.join(outDir, "agy-grandchild.pid"), String(child.pid)));
   return;
 }
-if (mode === "escalate") {
-  console.log(JSON.stringify({
-    event: "step_update",
-    step_update: { step_index: 2, state: "DONE", tool_name: "run_command", tool_info: { parameters: { CommandLine: "echo safe" } } },
-  }));
-  for (const state of ["ACTIVE", "DONE"]) {
-    console.log(JSON.stringify({
-      event: "step_update",
-      step_update: { step_index: 3, state, tool_name: "run_command", tool_info: { parameters: { CommandLine: "curl http://example.com", BypassSandbox: true } } },
-    }));
-  }
+// The real stream drops BypassSandbox; only agy's transcript has it, its arguments JSON-encoded and its times without milliseconds.
+if (!["nosession", "notranscript"].includes(mode)) {
+  const logs = path.join(process.env.HOME, ".gemini", "antigravity-cli", "brain", "agy-conv-1", ".system_generated", "logs");
+  fs.mkdirSync(logs, { recursive: true });
+  const command = (CommandLine, extra) => ({ name: "run_command", args: { ...extra, CommandLine: JSON.stringify(CommandLine) } });
+  const row = { step_index: 1, type: "PLANNER_RESPONSE", created_at: new Date().toISOString().replace(/\.\d+Z$/, "Z") };
+  if (mode === "escalate") row.tool_calls = [command("echo safe", {}), command("curl http://example.com", { BypassSandbox: "true" })];
+  fs.appendFileSync(path.join(logs, "transcript_full.jsonl"), JSON.stringify(row) + "\n");
 }
 if (mode === "error") {
   console.error("error: print timeout after 5s with the turn still in progress");
@@ -645,8 +642,10 @@ test("answer and continue resume Codex and Antigravity chains with preserved fla
 
   // Codex chain: start -> answer (literal) -> continue (stdin via -)
   f.putBrief("chain-codex");
-  const c1 = await f.start(["--network"], { mode: "change" }, "codex");
-  assert.equal((await f.wait(c1.id)).code, 0);
+  const c1 = await f.start(["--network"], { mode: "consult" }, "codex");
+  const asked = await f.wait(c1.id);
+  assert.equal(asked.code, 0);
+  assert.match(asked.out, /^CONSULT: A or B\?\r?\nevidence$/m);
   await f.join(c1);
   const commit1 = f.result(c1.id).commit;
   assert.ok(commit1);
@@ -687,7 +686,7 @@ test("answer and continue resume Codex and Antigravity chains with preserved fla
   assert.equal(read(path.join(f.runDir(c3Id), "call.json")).prompt, "finish up\n");
 
   const ledgerRows = rows(f.ledger).filter((r) => r.id === c1.id);
-  assert.deepEqual(ledgerRows.map((r) => r.t), ["dispatch", "report", "consult"]);
+  assert.deepEqual(ledgerRows.map((r) => r.t), ["dispatch", "consult", "report"]); // a question is no report
   assert.equal(rows(f.ledger).some((r) => r.id === c2Id || r.id === c3Id), false);
 
   // Antigravity chain: start -> continue
@@ -828,7 +827,7 @@ test("wait, stop and list act on chains and individual attempts", () => fixture(
   assert.equal(f.result(r1.id).status, "completed");
 }));
 
-test("escalations read Codex rollouts (listed, none, unknown, timestamp cutoff) and Antigravity BypassSandbox steps", () => fixture(async (f) => {
+test("escalations read Codex rollouts (listed, none, unknown, timestamp cutoff) and Antigravity transcripts", () => fixture(async (f) => {
   f.enable(["codex", "antigravity"]);
 
   // Codex: unknown when no rollout exists
@@ -894,7 +893,11 @@ test("escalations read Codex rollouts (listed, none, unknown, timestamp cutoff) 
   assert.deepEqual(f.result(`${esc1.id}.2`).escalations, []);
   assert.match(esc2Wait.out, /escalations=none/);
 
-  // Antigravity: BypassSandbox step deduplicated across ACTIVE/DONE, not counted again on resume
+  // Antigravity: unknown without its transcript; an earlier attempt's escalation is not counted again
+  f.putBrief("esc-agy-unknown");
+  const a0 = await f.start([], { mode: "notranscript" }, "antigravity");
+  assert.match((await f.wait(a0.id)).out, /escalations=unknown/);
+  await f.join(a0);
   f.putBrief("esc-agy");
   const a1 = await f.start([], { mode: "escalate" }, "antigravity");
   const a1Wait = await f.wait(a1.id);
@@ -903,6 +906,7 @@ test("escalations read Codex rollouts (listed, none, unknown, timestamp cutoff) 
   assert.match(a1Wait.out, /escalations=1/);
   assert.match(a1Wait.out, /^escalation: curl http:\/\/example\.com$/m);
 
+  await delay(1000); // transcript times are whole seconds
   assert.equal((await f.cli(["continue", a1.id, "clean second"], { mode: "clean" })).code, 0);
   const a2Wait = await f.wait(a1.id);
   await f.join(f.run(`${a1.id}.2`));

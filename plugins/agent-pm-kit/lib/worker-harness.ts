@@ -200,13 +200,35 @@ function agyBaseArgs(run: HarnessRun): string[] {
   ];
 }
 
-async function readAgyOutcome(dir: string, _run: HarnessRun): Promise<HarnessOutcome> {
+/** Commands agy ran outside its sandbox. The event stream drops BypassSandbox; agy's own transcript keeps it, with each argument JSON-encoded. null = no transcript. */
+async function readAgyEscalations(session: string | null, started: string): Promise<string[] | null> {
+  if (!session) return null;
+  const file = path.join(os.homedir(), ".gemini", "antigravity-cli", "brain", session, ".system_generated", "logs", "transcript_full.jsonl");
+  if (!fs.existsSync(file)) return null;
+  const decode = (value: unknown): unknown => {
+    if (typeof value !== "string") return value;
+    try { return JSON.parse(value); } catch { return value; }
+  };
+  const startedS = Math.floor(Date.parse(started) / 1000); // created_at has no milliseconds
+  const escalations: string[] = [];
+  const lines = createInterface({ input: fs.createReadStream(file), crlfDelay: Infinity });
+  for await (const line of lines) {
+    let row: Record<string, unknown>;
+    try { row = JSON.parse(line) as Record<string, unknown>; } catch { continue; }
+    if (Date.parse(String(row?.created_at)) / 1000 < startedS || !Array.isArray(row?.tool_calls)) continue;
+    for (const call of row.tool_calls as Array<{ name?: string; args?: Record<string, unknown> }>) {
+      if (call?.name !== "run_command" || decode(call.args?.BypassSandbox) !== true) continue;
+      escalations.push(String(decode(call.args?.CommandLine) ?? JSON.stringify(call.args)));
+    }
+  }
+  return escalations;
+}
+
+async function readAgyOutcome(dir: string, run: HarnessRun): Promise<HarnessOutcome> {
   let session: string | null = null;
   let resultStatus: string | null = null;
   let response: string | null = null;
   let resultError: string | null = null;
-  const seenSteps = new Set<number>();
-  const escalations: string[] = [];
   const file = path.join(dir, "events.jsonl");
   if (fs.existsSync(file)) {
     const lines = createInterface({ input: fs.createReadStream(file), crlfDelay: Infinity });
@@ -214,18 +236,6 @@ async function readAgyOutcome(dir: string, _run: HarnessRun): Promise<HarnessOut
       let event: Record<string, unknown>;
       try { event = JSON.parse(line) as Record<string, unknown>; } catch { continue; }
       if (event?.event === "init" && typeof event.conversation_id === "string") session = event.conversation_id;
-      if (event?.event === "step_update") {
-        const su = event.step_update as Record<string, unknown> | undefined;
-        const info = su?.tool_info as Record<string, unknown> | undefined;
-        const params = info?.parameters as Record<string, unknown> | undefined;
-        if (su?.tool_name === "run_command" && params?.BypassSandbox === true) {
-          const idx = typeof su.step_index === "number" ? su.step_index : null;
-          if (idx === null || !seenSteps.has(idx)) {
-            if (idx !== null) seenSteps.add(idx);
-            escalations.push(typeof params.CommandLine === "string" ? params.CommandLine : JSON.stringify(params));
-          }
-        }
-      }
       if (event?.event === "result" && event.result && typeof event.result === "object") {
         const res = event.result as Record<string, unknown>;
         if (typeof res.conversation_id === "string") session = res.conversation_id;
@@ -251,7 +261,8 @@ async function readAgyOutcome(dir: string, _run: HarnessRun): Promise<HarnessOut
     error = denials[0] ?? stderrCause(stderr);
   }
   return {
-    session, completed, error, reportText: response, escalations, denials,
+    session, completed, error, reportText: response, denials,
+    escalations: await readAgyEscalations(session ?? run.resume_session ?? null, run.started),
     missingCompletionError: "missing result event",
   };
 }
