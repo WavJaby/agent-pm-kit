@@ -1088,6 +1088,40 @@ class TestTrials(unittest.TestCase):
         return rp.build_table(kind, cfg, {}, rp.NO_BENCH, rp.fits_view(None), offer={"terra": [self.MODEL]},
                               trial_states={self.MODEL: trial})
 
+    def _rank_trial(self, account=None, providers=None, ended=False):
+        trial = {"model": self.MODEL, "state": "ended" if ended else "running", "passes": 0, "misses": 0, "open": 0,
+                 "started": NOW, "until": NOW + 100, "cap": "max", "parts": None}
+        inputs = _route_inputs("bounded", _cfg(), rp.NO_BENCH, rp.fits_view(None), {"terra": [self.MODEL]})
+        inputs["tables"] = {"bounded": self._trial_table("bounded", trial)}
+        inputs["trial_states"] = {self.MODEL: trial}
+        inputs["accounts"] = [] if account is None else [account]
+        args = type("Args", (), {"state": None, "kind": "bounded", "providers": providers})()
+        with mock.patch.object(rt, "_inputs", return_value=inputs):
+            return rt.run_rank(args, NOW)["res"]
+
+    def test_rank_closed_trial_silent(self):
+        self.assertIsNone(self._rank_trial(_acct(harness="codex", plan="codex", used5=100.0))["trial"])
+
+    def test_rank_open_trial_unknown_cost(self):
+        self.assertIsNotNone(self._rank_trial(_acct(harness="codex", plan="codex"))["trial"])
+
+    def test_rank_trial_provider_filter(self):
+        self.assertIsNone(self._rank_trial(providers=["claude-code"])["trial"])
+
+    def test_rank_trial_without_quota(self):
+        self.assertIsNotNone(self._rank_trial()["trial"])
+
+    def test_rank_ended_trial_closed(self):
+        self.assertEqual(self._rank_trial(_acct(harness="codex", plan="codex", used5=100.0), ended=True)["trial"]["state"], "ended")
+
+    def test_rank_silent_trial_try_excludes_trial_model(self):
+        result = self._rank_trial(_acct(harness="codex", plan="codex", used5=100.0))
+        self.assertIsNone(result["trial"])
+        table, picked = TestTry().fixture(trial_state={"state": "running", "skip_try": True})
+        other = {**table["rows"][0], "cell": ("gemini-4-neon", "low", "antigravity"), "trial_state": None}
+        table["rows"].append(other)
+        self.assertEqual(rp.try_for(table, picked)["cell"], other["cell"])
+
     def test_trial_line_uses_lowest_trusted_effort_and_open_dispatch_boundary(self):
         trial = {"model": self.MODEL, "state": "running", "passes": 2, "misses": 0, "open": 0, "started": NOW,
                  "until": NOW + 100, "cap": "max", "parts": None}
