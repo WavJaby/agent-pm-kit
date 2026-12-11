@@ -36,6 +36,12 @@ class Schema(unittest.TestCase):
         legacy = [r for r in rows if r["task"] in ("before", "between", "after")]
         self.assertEqual([a["task"] for a in rl.current_attempts(legacy)], ["before", "between", "after"])
 
+    def test_release_date_in_an_id_is_no_version_part(self):
+        opus = "opus medium claude-code @acct"
+        rows = [rl.dispatch_row(1, "dated", "bounded", opus, model_id="claude-opus-5-5-20261120"), rl.dispatch_row(2, "plain", "bounded", opus, model_id="claude-opus-5-5")]
+        self.assertEqual(rl.current_versions(rows), {"opus": (5, 5)})
+        self.assertEqual([a["task"] for a in rl.current_attempts(rows)], ["dated", "plain"])
+
     def test_current_version_controls_results_and_costs(self):
         import route_pick as rp
         import bench_lib as bl

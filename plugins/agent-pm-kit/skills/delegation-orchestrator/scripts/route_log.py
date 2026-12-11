@@ -395,54 +395,34 @@ def attempts(rows):
     return out
 
 
+def _version(row):
+    """Dispatch row -> (5, 5) from 'claude-opus-5-5' or 'claude-opus-5-5-20261120' (a release date is no version part); None without a versioned Claude id."""
+    family = row["candidate"]["model"]
+    m = re.search(rf"\b{re.escape(family)}-(\d{{1,2}}(?:-\d{{1,2}})*)(?!\d)", row.get("model_id") or "") if family in quota_parse.PRICE else None
+    return tuple(map(int, m.group(1).split("-"))) if m else None
+
+
 def current_versions(rows):
-    """Claude family -> newest recorded numeric version tuple."""
-    versions = {}
+    """Claude family -> newest version recorded in its dispatch rows."""
+    out = {}
     for r in rows:
-        if r["type"] != "dispatch":
-            continue
-        family = r["candidate"]["model"]
-        version = _version(family, r.get("model_id"))
-        if version is not None and version > versions.get(family, ()):
-            versions[family] = version
-    return versions
-
-
-def _version(family, model_id):
-    if family not in ("opus", "sonnet", "haiku", "fable") or not model_id:
-        return None
-    match = re.search(r"(?:^|-)" + re.escape(family) + r"-(\d+(?:-\d+)*)", model_id)
-    return tuple(map(int, match.group(1).split("-"))) if match else None
+        v = _version(r) if r["type"] == "dispatch" else None
+        if v:
+            out[r["candidate"]["model"]] = max(v, out.get(r["candidate"]["model"], v))
+    return out
 
 
 def current_attempts(rows):
-    """Attempts of each Claude family's newest version; missing ids inherit the nearest preceding id, else the first following id. Other models pass through."""
-    latest = current_versions(rows)
-    all_attempts = attempts(rows)
-    first, previous = {}, {}
-    for r in rows:
-        if r["type"] != "dispatch":
-            continue
-        family = r["candidate"]["model"]
-        version = _version(family, r.get("model_id"))
-        if version is not None:
-            first.setdefault(family, version)
-    inherited = {}
-    for r in rows:
-        if r["type"] != "dispatch":
-            continue
-        family = r["candidate"]["model"]
-        version = _version(family, r.get("model_id"))
-        if version is not None:
-            previous[family] = version
-        inherited[id(r)] = version or previous.get(family) or first.get(family)
-    out = []
-    for a in all_attempts:
-        family = a["candidate"]["model"]
-        version = inherited.get(id(a["dispatch"])) if a["dispatch"] else first.get(family)
-        if family not in latest or version == latest[family]:
-            out.append(a)
-    return out
+    """Attempts of each Claude family's newest version. A dispatch without an id counts as the last version recorded before it, else the first after it. Other models, and a family with no recorded version, pass through."""
+    latest, at = current_versions(rows), {}  # at: id(dispatch row) -> version
+    for seq in (rows, reversed(rows)):  # forward fills from the row before; backward only what is still open (rows before the first id)
+        last = {}
+        for r in seq:
+            if r["type"] == "dispatch":
+                family = r["candidate"]["model"]
+                last[family] = at.get(id(r)) or _version(r) or last.get(family)
+                at[id(r)] = last[family]
+    return [a for a in attempts(rows) if at.get(id(a["dispatch"])) == latest.get(a["candidate"]["model"])]
 
 
 def open_attempts(rows, project=None):
