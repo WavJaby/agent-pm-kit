@@ -13,6 +13,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - `worker_run harnesses` lists each harness, whether it is allowed and where its program is.
 - Setup asks whether the PM may start Codex and Antigravity workers, and Claude workers on your other accounts, directly, without T3 Code; off until you say yes.
 - `/agent-pm-kit:doctor` checks this install: prerequisites, plugin manifest, hook errors, migrations, rules per platform, config links, scheduled jobs, personal store, worker harnesses, routing, quota sampler and other plugins, each pass / warn / fail / not tested with a proposed fix; `--full` adds the selftests.
+- `/agent-pm-kit:doctor` by hand: describe what looks wrong; it runs the checks for that symptom, proposes one fix at a time, applies it only on your yes and re-tests (`--symptom`, `--since`).
 
 ### Fixed
 None.

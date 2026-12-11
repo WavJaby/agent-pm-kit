@@ -9,10 +9,10 @@ import { runBounded } from "./run-tool.mjs";
 import { findExecutable } from "./which.ts";
 import { redactor } from "./redact.ts";
 import { pluginRoot } from "./plugin-root.ts";
-import { CHECKS, checksForRoot, validateRegistry, type Check, type Ctx, type Fix, type Result, type Row, type Status } from "./doctor-checks.ts";
+import { CHECKS, TAGS, checksForRoot, validateRegistry, type Check, type Ctx, type Fix, type Result, type Row, type Status } from "./doctor-checks.ts";
 
 export const USAGE = `Usage:
-  doctor [--check ID[,ID]] [--full] [--probe-poll] [--md FILE] [--config-dir DIR]
+  doctor [--check ID[,ID] | --symptom TAG[,TAG]] [--since ISO] [--full] [--probe-poll] [--md FILE] [--config-dir DIR]
   doctor --list-checks
   doctor file-report FILE [--repo OWNER/NAME]`;
 
@@ -259,11 +259,23 @@ function listChecks(checks: Check[]): void {
   process.exitCode = 0;
 }
 
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
+
+function parseSince(raw: string): string {
+  const trimmed = raw.trim();
+  if (!ISO_DATE_RE.test(trimmed) || !Number.isFinite(Date.parse(trimmed))) {
+    throw new UsageError(`invalid --since date: ${raw}`);
+  }
+  return trimmed;
+}
+
 function parseMainArgs(args: string[]) {
   const parsed = parseArgs({
     args,
     options: {
       check: { type: "string" },
+      symptom: { type: "string" },
+      since: { type: "string" },
       full: { type: "boolean" },
       "probe-poll": { type: "boolean" },
       md: { type: "string" },
@@ -298,6 +310,9 @@ async function runDoctor(entryUrl: string, args: string[]): Promise<void> {
     return;
   }
   const requested = typeof values.check === "string" ? values.check.split(",").map((id) => id.trim()) : null;
+  const requestedSymptoms = typeof values.symptom === "string" ? values.symptom.split(",").map((tag) => tag.trim()) : null;
+  if (requested && requestedSymptoms) throw new UsageError("--symptom cannot be combined with --check");
+  const since = typeof values.since === "string" ? parseSince(values.since) : null;
   let selected = checks;
   if (requested) {
     if (requested.some((id) => !id)) throw new UsageError(`--check requires one or more ids; valid ids: ${checks.map((check) => check.id).join(", ")}`);
@@ -305,6 +320,13 @@ async function runDoctor(entryUrl: string, args: string[]): Promise<void> {
     const unknown = [...wanted].filter((id) => !checks.some((check) => check.id === id));
     if (unknown.length) throw new UsageError(`unknown check ${unknown.join(", ")}; valid ids: ${checks.map((check) => check.id).join(", ")}`);
     selected = checks.filter((check) => wanted.has(check.id));
+  } else if (requestedSymptoms) {
+    if (requestedSymptoms.some((tag) => !tag)) throw new UsageError(`--symptom requires one or more tags; valid tags: ${TAGS.join(", ")}`);
+    const validTags = new Set<string>(TAGS);
+    const wanted = new Set(requestedSymptoms);
+    const unknown = [...wanted].filter((tag) => !validTags.has(tag));
+    if (unknown.length) throw new UsageError(`unknown symptom ${unknown.join(", ")}; valid tags: ${TAGS.join(", ")}`);
+    selected = checks.filter((check) => check.group === "base" || check.symptoms.some((tag) => wanted.has(tag)));
   } else if (!values.full && !fakes.length) selected = checks.filter((check) => check.group !== "selftests");
 
   const controller = new AbortController();
@@ -317,7 +339,7 @@ async function runDoctor(entryUrl: string, args: string[]): Promise<void> {
     cwd: process.cwd(),
     uv: findExecutable("uv", { toolsJson: true }).exe,
     probePoll: Boolean(values["probe-poll"]),
-    since: null,
+    since,
     signal: controller.signal,
   };
   const elapsedAt = performance.now();

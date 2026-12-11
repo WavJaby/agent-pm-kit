@@ -870,3 +870,59 @@ test("setup.py: retired modes report, check, and file-report exit 2", () => {
     assert.equal(r.status, 2, `setup.py ${mode} exited ${r.status}, expected 2: ${r.stderr}`);
   }
 });
+
+test("doctor CLI: --help lists --symptom and --since; --symptom validation and selection", () => withHome(({ home, write, run }) => {
+  const help = run(ENTRY, ["--help"]);
+  assert.equal(help.rc, 0, help.err);
+  assert.match(help.out, /--symptom/);
+  assert.match(help.out, /--since/);
+
+  const unknown = run(ENTRY, ["--symptom", "nope"]);
+  assert.equal(unknown.rc, 2);
+  assert.match(unknown.err, /rules-not-followed/);
+
+  const conflict = run(ENTRY, ["--symptom", "language", "--check", "prereq"]);
+  assert.equal(conflict.rc, 2);
+
+  const report = path.join(home, "symptom.md");
+  const quota = run(ENTRY, ["--symptom", "quota-wrong", "--md", report]);
+  assert.ok(quota.rc === 0 || quota.rc === 1, quota.err);
+  const result = JSON.parse(quota.out);
+  assert.deepEqual(
+    result.checks.map((row) => row.id),
+    ["prereq", "plugin-validate", "hook-errors", "migrations", "scheduled-jobs", "poll-hooks", "sampler-rows"],
+  );
+  assert.equal(result.checks.find((row) => row.id === "poll-hooks").status, "not tested");
+  const md = fs.readFileSync(report, "utf8");
+  assert.match(md, /# agent-pm-kit install report/);
+  assert.match(md, /\| sampler-rows \|/);
+
+  // History comparison works for a symptom run: flip hook-errors from pass to warn.
+  const newer = { t: "2026-12-11T00:00:01Z", hook: "SessionStart", msg: "after cutoff", frame: "", version: PLUGIN_VERSION };
+  write(".agent-pm-kit/hook-errors.log", `${JSON.stringify(newer)}\n`);
+  const second = run(ENTRY, ["--symptom", "quota-wrong"]);
+  assert.ok(second.rc === 0 || second.rc === 1, second.err);
+  const hookRow = JSON.parse(second.out).checks.find((row) => row.id === "hook-errors");
+  assert.equal(hookRow.status, "warn");
+  assert.equal(hookRow.was, "pass");
+}));
+
+test("doctor CLI: --since filters hook-errors by timestamp instead of version and rejects bad dates", () => withHome(({ write, run }) => {
+  const bad = run(ENTRY, ["--since", "yesterday"]);
+  assert.equal(bad.rc, 2);
+
+  const before = { t: "2026-12-10T23:59:59Z", hook: "SessionStart", msg: "before cutoff", frame: "", version: PLUGIN_VERSION };
+  write(".agent-pm-kit/hook-errors.log", `${JSON.stringify(before)}\n`);
+  const pass = run(ENTRY, ["--check", "hook-errors", "--since", "2026-12-11T00:00:00Z"]);
+  assert.equal(pass.rc, 0, pass.err);
+  assert.equal(JSON.parse(pass.out).checks[0].status, "pass");
+
+  const after = { t: "2026-12-11T00:00:01Z", hook: "SessionStart", msg: "after cutoff", frame: "", version: "0.0.1" };
+  write(".agent-pm-kit/hook-errors.log", `${JSON.stringify(before)}\n${JSON.stringify(after)}\n`);
+  const warn = run(ENTRY, ["--check", "hook-errors", "--since", "2026-12-11T00:00:00Z"]);
+  assert.equal(warn.rc, 0, warn.err);
+  const row = JSON.parse(warn.out).checks[0];
+  assert.equal(row.status, "warn");
+  assert.equal(row.detail.rows.length, 1);
+  assert.equal(row.detail.rows[0].t, "2026-12-11T00:00:01Z");
+}));

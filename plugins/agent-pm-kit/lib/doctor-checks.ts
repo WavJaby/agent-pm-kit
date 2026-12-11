@@ -254,8 +254,15 @@ async function runHookErrors(ctx: Ctx): Promise<Outcome> {
       return typeof row.t === "string" ? [row] : [];
     } catch { return []; }
   });
-  const current = rows.filter((row) => row.version === plugin.version).slice(-HOOK_LOG_KEEP).sort((a, b) => a.t.localeCompare(b.t));
-  if (!current.length) return { status: "pass", reason: "no hook errors for this version" };
+  const sinceMs = ctx.since ? Date.parse(ctx.since) : null;
+  const matched = sinceMs !== null
+    ? rows.filter((row) => {
+      const t = Date.parse(row.t);
+      return Number.isFinite(t) && t >= sinceMs;
+    })
+    : rows.filter((row) => row.version === plugin.version);
+  const current = matched.slice(-HOOK_LOG_KEEP).sort((a, b) => Date.parse(a.t) - Date.parse(b.t) || a.t.localeCompare(b.t));
+  if (!current.length) return { status: "pass", reason: ctx.since ? `no hook errors since ${ctx.since}` : "no hook errors for this version" };
   const oldest = current[0]!;
   const newest = current.at(-1)!;
   const recent = current.slice(-20);
