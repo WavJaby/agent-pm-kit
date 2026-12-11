@@ -76,8 +76,12 @@ const reportFile = (dir: string) => path.join(dir, "report.md");
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 const errorCode = (e: unknown) => (e as NodeJS.ErrnoException)?.code;
 const lastLine = (s: string) => s.trimEnd().split(/\r?\n/).at(-1)?.trim() || null;
-// An argument error ends in help text: its "error:" line carries the cause.
-const stderrCause = (s: string) => s.match(/^error: .+$/m)?.[0].trim() ?? lastLine(s);
+// An argument error ends in help text: its "error:" line carries the cause. RUST_LOG (environment or codex's own .env) adds log lines: those below ERROR are no cause.
+const LOG_NOISE = /^\d{4}-\d\d-\d\dT\S+\s+(?:TRACE|DEBUG|INFO|WARN)\s.*$/gm;
+function stderrCause(s: string): string | null {
+  const text = s.replace(LOG_NOISE, "");
+  return text.match(/^error: .+$/m)?.[0].trim() ?? lastLine(text);
+}
 const samePath = (a: string, b: string) => process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
 
 function readText(file: string): string | null {
@@ -254,10 +258,8 @@ function spawnWorker(dir: string, run: Run): { child: ChildProcess; done: Promis
     fds.push(fs.openSync(path.join(dir, "brief.md"), "r"));
     fds.push(fs.openSync(path.join(dir, "events.jsonl"), "w"));
     fds.push(fs.openSync(path.join(dir, "stderr.log"), "w"));
-    const env = { ...process.env };
-    delete env.RUST_LOG; // a host's trace setting would bury the cause finalize reads from stderr.log
     const child = spawn(run.codex[0], codexArgs(dir, run), {
-      cwd: cwdOf(run), env, stdio: fds, windowsHide: true, detached: process.platform !== "win32",
+      cwd: cwdOf(run), stdio: fds, windowsHide: true, detached: process.platform !== "win32",
     });
     const done = new Promise<Termination>((resolve) => {
       let error: string | null = null;

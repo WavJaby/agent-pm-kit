@@ -36,7 +36,7 @@ const report = argv[argv.indexOf("-o") + 1];
 const dir = path.dirname(report);
 const mode = process.env.WORKER_STUB_MODE;
 const prompt = fs.readFileSync(0, "utf8");
-fs.writeFileSync(path.join(dir, "call.json"), JSON.stringify({ argv, prompt, rustLog: process.env.RUST_LOG ?? null }));
+fs.writeFileSync(path.join(dir, "call.json"), JSON.stringify({ argv, prompt }));
 console.log(JSON.stringify({ type: "thread.started", thread_id: "stub-thread" }));
 console.log("malformed event preserved");
 if (["change", "fail", "hold"].includes(mode)) fs.writeFileSync("worker.txt", mode);
@@ -57,6 +57,7 @@ if (mode === "fail") {
 } else if (mode === "incomplete") {
   console.error("first stderr line");
   console.error("final stderr line");
+  console.error("2026-12-11T11:12:09.748563Z TRACE codex_api::timing: request sent");
 } else {
   console.log(JSON.stringify({ type: "turn.completed" }));
   if (mode === "nonzero") process.exitCode = 7;
@@ -86,7 +87,7 @@ async function fixture(body) {
   const env = {
     ...process.env, HOME: home, USERPROFILE: home, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: path.join(home, "no-gitconfig"),
     CLAUDE_CODE_SESSION_ID: DISPATCH_SESSION, WORKER_RUN_CODEX: JSON.stringify([process.execPath, stub]),
-    RUST_LOG: "codex=trace", WORKER_STUB_LIMIT: String(LIMIT * 2), PYTHONDONTWRITEBYTECODE: "1",
+    WORKER_STUB_LIMIT: String(LIMIT * 2), PYTHONDONTWRITEBYTECODE: "1",
   };
   delete env.CLAUDE_CONFIG_DIR;
   const clients = new Map();
@@ -234,7 +235,7 @@ test("success passes the exact brief and argv, commits the change and records di
   const sent = `${note}\n\nDo not run git commit: the launcher commits your working tree when you end.\n\n${body}`;
   assert.equal(fs.readFileSync(path.join(dir, "brief.md"), "utf8"), sent);
   assert.deepEqual(read(path.join(dir, "call.json")), {
-    prompt: sent, rustLog: null,
+    prompt: sent,
     argv: ["exec", "--json", "-o", path.join(dir, "report.md"), "-m", MODEL, "-c", `model_reasoning_effort=${EFFORT}`,
       "-c", "sandbox_workspace_write.network_access=false", "--approve-for-me", "-C", run.worktree, "-"],
   });
