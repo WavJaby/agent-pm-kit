@@ -5,6 +5,7 @@ Every closing reason has a test that makes it fire.
 Default: read-only (temp directories only)
 """
 import contextlib
+import datetime
 import io
 import json
 import math
@@ -941,6 +942,310 @@ class TestRecordAudit(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr)
             rows = rl.read_rows(state)[0]
             self.assertEqual((rows[-1]["type"], rl.open_attempts(rows)), ("outcome", []))
+
+
+class TestTrials(unittest.TestCase):
+    MODEL = "gpt-6.1-terra"
+
+    def attempt(self, task, outcome, t, *, model=None, kind="bounded", effort="low", project="C:/p1", cause="model", first=True):
+        model = model or self.MODEL
+        candidate = {"model": model, "effort": effort, "harness": "codex", "budget": "acct1"}
+        rows = [rl.dispatch_row(t, task, kind, candidate, project=project)]
+        if outcome is not None:
+            if outcome == "fail":
+                result = rl.outcome_row(t + 1, task, candidate, outcome, project=project, cause=cause or "model")
+                if cause is None:
+                    result.pop("cause")  # legacy fail row: read as model cause
+            else:
+                result = rl.outcome_row(t + 1, task, candidate, outcome, project=project)
+                if outcome == "done" and not first:
+                    result.pop("first")  # legacy done row: not a first-time pass
+            rows.append(rl.check_row(result))
+        return rows
+
+    def states(self, rows, model, record, *, bench=None, now=NOW, temps=()):
+        with tempfile.TemporaryDirectory() as state:
+            if record is not None:
+                os.makedirs(os.path.join(state, "routing"), exist_ok=True)
+                with open(rt.trials_path(state), "w", encoding="utf-8") as f:
+                    json.dump({"models": {model: record}}, f)
+            with mock.patch.object(rt, "_manual_temp_trust", return_value=temps):
+                cfg = _cfg(**{"route.trust": {model: "max"}})
+                offer = {"terra": [model]} if model == self.MODEL else {}
+                fits = rp.fits_view(None)
+                own = rp.own_counts(rp.log_obs(rows))
+                return rt.trial_states(rows, rp.NO_BENCH if bench is None else bench, now, state,
+                                       cfg=cfg, own=own, fits=fits, offer=offer)
+
+    def record(self, *, started=NOW - 100, **extra):
+        return {"answer": "yes", "at": started, "started": started, "until": NOW + rt.TRIAL_S, "cap": "max", **extra}
+
+    def test_counter_boundaries_and_causes_across_projects(self):
+        cases = ((["done"] * 4 + ["fail"], "running", (4, 1)),
+                 (["done"] * 5, "ended", (5, 0)), (["fail"], "running", (0, 1)),
+                 (["fail", "fail"], "ended", (0, 2)))
+        for index, (outcomes, expected_state, expected) in enumerate(cases):
+            with self.subTest(outcomes=outcomes):
+                rows = []
+                for n, outcome in enumerate(outcomes):
+                    rows += self.attempt(f"task-{index}-{n}", outcome, NOW - 80 + n * 2,
+                                         project=f"C:/project-{n}", kind="bounded" if n % 2 == 0 else "research")
+                got = self.states(rows, self.MODEL, self.record())[self.MODEL]
+                self.assertEqual((got["passes"], got["misses"], got["state"]), (*expected, expected_state))
+
+        rows = []
+        rows += self.attempt("first", "done", NOW - 90, kind="bounded", project="C:/one")
+        rows += self.attempt("model", "fail", NOW - 80, kind="bounded", project="C:/two")
+        rows += self.attempt("legacy", "fail", NOW - 70, kind="research", project="C:/three", cause=None)
+        rows += self.attempt("brief", "fail", NOW - 60, kind="review", project="C:/four", cause="brief")
+        rows += self.attempt("outside", "fail", NOW - 50, kind="test", project="C:/five", cause="outside")
+        rows += self.attempt("abandoned", "abandoned", NOW - 40, kind="design", project="C:/six")
+        rows += self.attempt("old-done", "done", NOW - 30, kind="plan", project="C:/seven", first=False)
+        got = self.states(rows, self.MODEL, self.record())[self.MODEL]
+        self.assertEqual((got["passes"], got["misses"], got["state"]), (1, 2, "ended"))
+        self.assertEqual(got["by_kind"], {"bounded": (1, 1), "research": (0, 1)})
+
+        open_rows = self.attempt("before-start", None, NOW - 200) + self.attempt("during-trial", None, NOW - 50)
+        got = self.states(open_rows, self.MODEL, self.record(started=NOW - 100))[self.MODEL]
+        self.assertEqual(got["open"], 1)
+
+    def test_hand_set_temp_trust_without_trials_file_starts_at_first_dispatch(self):
+        started = NOW - 10
+        rows = self.attempt("hand-set", "done", started, project="C:/other")
+        with tempfile.TemporaryDirectory() as state, mock.patch.object(rt, "_manual_temp_trust", return_value=[(self.MODEL, "low", NOW + 100)]):
+            self.assertFalse(os.path.exists(rt.trials_path(state)))
+            got = rt.trial_states(rows, rp.NO_BENCH, NOW, state)[self.MODEL]
+        self.assertTrue(got["manual"])
+        self.assertEqual((got["started"], got["passes"], got["state"]), (started, 1, "running"))
+
+    def test_whole_map_manual_trial_detection_ignores_unchanged_siblings(self):
+        until = NOW + 100
+        temp = [("route.trust", {self.MODEL: "max", "gpt-6.2-sol": "high"}, until)]
+        permanent = {"route.trust": {"gpt-6.2-sol": "high"}}
+        with mock.patch.object(rt._config, "temps", return_value=temp), mock.patch.object(rt._config, "permanent", return_value=permanent):
+            self.assertEqual(rt._manual_temp_trust(), [(self.MODEL, "max", until)])
+
+    def test_later_expires_at_local_midnight_and_never_reopens_on_score_change(self):
+        late = datetime.datetime(2026, 12, 11, 23, 59).timestamp()
+        next_day = datetime.datetime(2026, 12, 12, 0, 1).timestamp()
+        before = self.states([], self.MODEL, {"answer": "later", "at": late}, now=late)[self.MODEL]
+        after = self.states([], self.MODEL, {"answer": "later", "at": late}, now=next_day)[self.MODEL]
+        self.assertTrue(before["skip_try"])
+        self.assertFalse(after["skip_try"])
+
+        unchanged = {"scores": {"board": {"low@codex": 50.0}}}
+        base = {"scores": {"board": {(self.MODEL, "low", "codex"): 50.0}}}
+        same = self.states([], self.MODEL, {"answer": "never", "at": NOW, **unchanged}, bench=base)[self.MODEL]
+        changed = self.states([], self.MODEL, {"answer": "never", "at": NOW, **unchanged},
+                              bench={"scores": {"board": {(self.MODEL, "low", "codex"): 51.0}}})[self.MODEL]
+        self.assertTrue(same["skip_try"])
+        self.assertFalse(changed["skip_try"])
+
+    def test_try_skips_running_ended_later_and_unchanged_never(self):
+        chosen = {"cell": ("gpt-6-luna", "high", "codex"), "source_scores": {"terminal-eval": 50.0},
+                  "costs": {"codex": {"pct7d": 0.5}}, "benchmark_usd": 0.5, "usd": 1.0, "own_results": 1}
+        row = {"cell": (self.MODEL, "low", "codex"), "off": False, "try_path": True, "own_results": 0,
+               "model_own_results": 0, "effort": "low", "effort_measured": True, "source_scores": {"terminal-eval": 50.0},
+               "costs": {"codex": {"pct7d": 0.4}}, "benchmark_usd": 0.2, "usd": 0.4, "P": 0.9, "state": "not trusted"}
+        table, picked = {"bar": 0.82, "by_cell": {chosen["cell"]: chosen}, "rows": [row]}, {"cell": chosen["cell"], "plan": "codex"}
+        for trial_state in ({"state": "running", "skip_try": True}, {"state": "ended", "skip_try": True},
+                            {"state": "later today", "skip_try": True}, {"state": "never", "skip_try": True}):
+            row["trial_state"] = trial_state
+            self.assertIsNone(rp.try_for(table, picked), trial_state)
+        row["trial_state"] = {"state": "scores changed", "skip_try": False}
+        self.assertEqual(rp.try_for(table, picked)["cell"], row["cell"])
+
+    def _trial_table(self, kind, trial):
+        cfg = _cfg(**{"route.trust": {self.MODEL: "max"},
+                      "route.ladder": "bounded / mechanical design unknown research review test plan"})
+        return rp.build_table(kind, cfg, {}, rp.NO_BENCH, rp.fits_view(None), offer={"terra": [self.MODEL]},
+                              trial_states={self.MODEL: trial})
+
+    def test_trial_line_uses_lowest_trusted_effort_and_open_dispatch_boundary(self):
+        trial = {"model": self.MODEL, "state": "running", "passes": 2, "misses": 0, "open": 0, "started": NOW,
+                 "until": NOW + 100, "cap": "max", "parts": None}
+        table = self._trial_table("bounded", trial)
+        self.assertIsNone(table["by_cell"][(self.MODEL, "low", "codex")]["usd"])
+        self.assertEqual(rt.trial_line("bounded", table, {self.MODEL: trial})["line"],
+                         "TRIAL gpt-6.1-terra low codex: 2/5 passes, 0/2 misses; use it for this task")
+        full = {**trial, "passes": 2, "open": 3}
+        self.assertIsNone(rt.trial_line("bounded", self._trial_table("bounded", full), {self.MODEL: full}))
+        with_room = {**trial, "open": 2}
+        self.assertIsNotNone(rt.trial_line("bounded", self._trial_table("bounded", with_room), {self.MODEL: with_room}))
+        out_of_scope = {**trial, "parts": ["bounded"], "part_cells": {"bounded": (self.MODEL, "low", "codex")}}
+        self.assertIsNone(rt.trial_line("research", self._trial_table("research", out_of_scope), {self.MODEL: out_of_scope}))
+
+    def test_ended_trial_closes_table_fallback_and_rank_prints_one_trial_line(self):
+        trial = {"model": self.MODEL, "state": "ended", "passes": 2, "misses": 3, "open": 0,
+                 "started": NOW - 100, "by_kind": {"bounded": (2, 0), "research": (0, 3)}}
+        table = self._trial_table("bounded", trial)
+        row = table["by_cell"][(self.MODEL, "low", "codex")]
+        self.assertEqual(row["state"], "not open: trial ended")
+        cfg = _cfg(**{"route.trust": {self.MODEL: "max"}})
+        cfg["route.fallback"] = {**cfg["route.fallback"], "bounded": f"{self.MODEL} low@codex"}
+        picked = rp.pick("bounded", cfg, table, rp.fits_view(None), [_acct(harness="codex", plan="codex")], {}, NOW,
+                         offer={"terra": [self.MODEL]})
+        self.assertIsNone(picked["pick"])
+        line = rt.trial_line("bounded", table, {self.MODEL: trial})
+        self.assertIn("2 passes, 3 misses (bounded 2/0, research 0/3)", line["line"])
+
+        inputs = _route_inputs("bounded", cfg, rp.NO_BENCH, rp.fits_view(None), {"terra": [self.MODEL]})
+        inputs["tables"] = {"bounded": table}
+        inputs["trial_states"] = {self.MODEL: trial}
+        mocked_pick = {"kind": "bounded", "bar": table["bar"], "fallback_used": False, "fallback": table["fallback"],
+                       "pick": None, "accounts": [], "quota_unknown": True, "try": {"line": "TRY should be suppressed"}}
+        args = type("Args", (), {"state": None, "kind": "bounded", "providers": None})()
+        with mock.patch.object(rt, "_inputs", return_value=inputs), mock.patch.object(rp, "pick", return_value=mocked_pick):
+            run = rt.run_rank(args, NOW)
+        self.assertIsNone(run["res"]["try"])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rt.print_report(rt.report(run))
+        printed = out.getvalue()
+        self.assertLess(printed.index("PICK none"), printed.index("TRIAL gpt-6.1-terra ended"))
+        self.assertNotIn("TRY should be suppressed", printed)
+
+    def test_part_scope_blocks_an_out_of_part_fallback_cell(self):
+        trial = {"model": self.MODEL, "state": "running", "passes": 0, "misses": 0, "open": 0,
+                 "started": NOW, "parts": ["research:medium"],
+                 "part_cells": {"research:medium": (self.MODEL, "medium", "codex")}, "closed_parts": []}
+        table = self._trial_table("research", trial)
+        low = table["by_cell"][(self.MODEL, "low", "codex")]
+        self.assertTrue(low["trial_blocked"])
+        cfg = _cfg(**{"route.trust": {self.MODEL: "max"}})
+        cfg["route.fallback"] = {**cfg["route.fallback"], "research": f"{self.MODEL} low@codex"}
+        picked = rp.pick("research", cfg, table, rp.fits_view(None), [_acct(harness="codex", plan="codex")], {}, NOW,
+                         offer={"terra": [self.MODEL]})
+        self.assertIsNone(picked["pick"])
+
+    def run_route(self, home, state, *args):
+        env = {**os.environ, "HOME": home, "USERPROFILE": home}
+        env.pop("CODEX_HOME", None)
+        return subprocess.run([sys.executable, "-I", ROUTE, "--state", state, *args], env=env,
+                              capture_output=True, text=True, timeout=60)
+
+    def test_yes_lists_and_writes_only_answer_start_and_temp_cap(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+            home = os.path.realpath(d)
+            state = os.path.join(home, ".agent-pm-kit")
+            before = time.time()
+            result = self.run_route(home, state, "trial", self.MODEL, "yes", "--cap", "low")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            with open(os.path.join(state, "routing", "trials.json"), encoding="utf-8") as f:
+                record = json.load(f)["models"][self.MODEL]
+            self.assertEqual(set(record), {"answer", "at", "started", "until", "cap"})
+            self.assertEqual(record["answer"], "yes")
+            self.assertEqual(record["cap"], "low")
+            self.assertGreaterEqual(record["until"], before + rt.TRIAL_S - 2)
+            with open(os.path.join(state, "delegation-orchestrator", "config.json"), encoding="utf-8") as f:
+                config = json.load(f)
+            temp = config["_temp"][f"route.trust.{self.MODEL}"]
+            self.assertEqual((temp["value"], temp["until"]), ("low", record["until"]))
+            listed = self.run_route(home, state, "trial")
+            self.assertEqual(listed.returncode, 0, listed.stderr)
+            self.assertIn("TRIAL gpt-6.1-terra running: 0/5 passes, 0/2 misses", listed.stdout)
+            continuation = self.run_route(home, state, "trial", self.MODEL, "yes", "--part", "bounded")
+            self.assertEqual(continuation.returncode, 2)
+            self.assertIn("--part needs an ended trial", continuation.stderr)
+
+    def test_later_never_keep_and_drop_answers(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+            home = os.path.realpath(d)
+            state = os.path.join(home, ".agent-pm-kit")
+            os.makedirs(state, exist_ok=True)
+            for model, answer in ((self.MODEL, "later"), ("gpt-6.2-astra", "never")):
+                result = self.run_route(home, state, "trial", model, answer)
+                self.assertEqual(result.returncode, 0, result.stderr)
+            with open(rt.trials_path(state), encoding="utf-8") as f:
+                models = json.load(f)["models"]
+            self.assertEqual(models[self.MODEL]["answer"], "later")
+            self.assertEqual(models["gpt-6.2-astra"]["scores"], {})
+            self.assertFalse(os.path.exists(os.path.join(state, "delegation-orchestrator", "config.json")))
+
+    def test_part_continuation_scopes_cells_counts_only_parts_and_closes_under_bar(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+            home = os.path.realpath(d)
+            state = os.path.join(home, ".agent-pm-kit")
+            now = time.time()
+            config_dir = os.path.join(state, "delegation-orchestrator")
+            os.makedirs(config_dir)
+            with open(os.path.join(config_dir, "config.json"), "w", encoding="utf-8") as f:
+                json.dump({"_temp": {"route.trust": {"value": {self.MODEL: "max", "gpt-6.2-sol": "high"}, "until": now + 600}}}, f)
+            rows = []
+            rows += self.attempt("bounded-1", "done", now - 100, kind="bounded", project="C:/one")
+            rows += self.attempt("bounded-2", "done", now - 90, kind="bounded", project="C:/two")
+            for n in range(3):
+                rows += self.attempt(f"research-{n}", "fail", now - 80 + n * 5, kind="research", project=f"C:/r{n}")
+            rl.append(rows, state)
+            ended = self.run_route(home, state, "trial")
+            self.assertIn("TRIAL gpt-6.1-terra ended: 2 passes, 3 misses (bounded 2/0, research 0/3)", ended.stdout)
+
+            low_refusal = self.run_route(home, state, "trial", self.MODEL, "yes", "--part", "research:low")
+            self.assertEqual(low_refusal.returncode, 2)
+            self.assertIn("trial part under route.bar already: research:low", low_refusal.stderr)
+            continued = self.run_route(home, state, "trial", self.MODEL, "yes", "--part", "bounded", "--part", "research:medium")
+            self.assertEqual(continued.returncode, 0, continued.stderr)
+            self.assertIn("continued on bounded, research:medium", continued.stdout)
+            cap_change = self.run_route(home, state, "trial", self.MODEL, "yes", "--part", "bounded", "--cap", "high")
+            self.assertEqual(cap_change.returncode, 2)
+            self.assertIn("--cap cannot change the effort cap", cap_change.stderr)
+            scoped_list = self.run_route(home, state, "trial", "--part", "bounded")
+            self.assertEqual(scoped_list.returncode, 2)
+            self.assertIn("trial list takes no answer, --cap, or --part", scoped_list.stderr)
+            with open(rt.trials_path(state), encoding="utf-8") as f:
+                record = json.load(f)["models"][self.MODEL]
+            self.assertEqual((record["started"], record["parts"]), (now - 100, ["bounded", "research:medium"]))
+            listing = self.run_route(home, state, "trial")
+            self.assertIn("2/5 passes, 0 misses, 0 open; parts bounded, research:medium", listing.stdout)
+            board = self.run_route(home, state, "board", "research", "--json")
+            self.assertEqual(board.returncode, 0, board.stderr)
+            research_rows = json.loads(board.stdout)["research"]["rows"]
+            low = next(row for row in research_rows if row["model"] == self.MODEL and row["effort"] == "low")
+            medium = next(row for row in research_rows if row["model"] == self.MODEL and row["effort"] == "medium")
+            self.assertEqual(low["state"], "not open: trial on bounded, research:medium only")
+            self.assertIn("trial running on bounded, research:medium", medium["state"])
+            bounded_rank = self.run_route(home, state, "rank", "bounded")
+            research_rank = self.run_route(home, state, "rank", "research")
+            mechanical_rank = self.run_route(home, state, "rank", "mechanical")
+            self.assertIn("TRIAL gpt-6.1-terra low codex: 2/5 passes, 0 misses; use it for this task", bounded_rank.stdout)
+            self.assertIn("TRIAL gpt-6.1-terra medium codex: 2/5 passes, 0 misses; use it for this task", research_rank.stdout)
+            self.assertNotIn("TRIAL gpt-6.1-terra", mechanical_rank.stdout)
+
+            rl.append(self.attempt("research-medium-miss", "fail", time.time() - 1, kind="research", effort="medium", project="C:/later"), state)
+            after_miss = self.run_route(home, state, "trial")
+            self.assertIn("TRIAL gpt-6.1-terra running: 2/5 passes, 1 misses", after_miss.stdout)
+            closed = self.run_route(home, state, "board", "research", "--json")
+            medium = next(row for row in json.loads(closed.stdout)["research"]["rows"]
+                          if row["model"] == self.MODEL and row["effort"] == "medium")
+            self.assertEqual(medium["state"], "not open: trial part research:medium closed")
+            self.assertNotIn("TRIAL gpt-6.1-terra medium codex", self.run_route(home, state, "rank", "research").stdout)
+
+            rl.append(self.attempt("bounded-low-miss", "fail", time.time(), kind="bounded", project="C:/low-miss"), state)
+            after_two_misses = self.run_route(home, state, "trial")
+            self.assertIn("TRIAL gpt-6.1-terra running: 2/5 passes, 2 misses", after_two_misses.stdout)
+            bounded_rank = self.run_route(home, state, "rank", "bounded")
+            self.assertIn("TRIAL gpt-6.1-terra medium codex: 2/5 passes, 2 misses; use it for this task", bounded_rank.stdout)
+
+            for n in range(3):
+                rl.append(self.attempt(f"bounded-extra-{n}", "done", time.time() - 10 + n, kind="bounded",
+                                       project=f"C:/extra-{n}"), state)
+            at_five = self.run_route(home, state, "trial")
+            self.assertIn("TRIAL gpt-6.1-terra ended: 5 passes, 2 misses", at_five.stdout)
+
+    def test_continued_trial_ends_when_every_exact_part_closes(self):
+        rows = self.attempt("medium-miss", "fail", NOW - 10, kind="research", effort="medium")
+        record = self.record(started=NOW - 100, parts=["research:medium"])
+        got = self.states(rows, self.MODEL, record)[self.MODEL]
+        self.assertEqual((got["state"], got["closed_parts"], got["misses"]), ("ended", ["research:medium"], 1))
+
+    def test_continued_trial_has_no_separate_miss_limit(self):
+        rows = []
+        rows += self.attempt("miss-1", "fail", NOW - 20, kind="research", effort="medium")
+        rows += self.attempt("miss-2", "fail", NOW - 10, kind="research", effort="medium")
+        record = self.record(started=NOW - 100, parts=["research:medium"])
+        with mock.patch.object(rt, "_trial_part_cells", return_value={"research:medium": (self.MODEL, "medium", "codex")}):
+            got = self.states(rows, self.MODEL, record)[self.MODEL]
+        self.assertEqual((got["state"], got["passes"], got["misses"], got["closed_parts"]), ("running", 0, 2, []))
 
 
 if __name__ == "__main__":

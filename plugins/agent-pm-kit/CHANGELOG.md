@@ -7,11 +7,12 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 ### Action needed
 - When the session-start notice lists migration `0.1.25_fold_decisions`, run it: each decision written on a request (`at: req:<m>`) moves to its message, and that request folds into request m.
 - When the session-start notice lists migration `0.1.25_routing_keys`, run it: retired `route.*` and `mode.*` keys move to `route.trust` / `route.ladder` / `route.climb_n`. Dropped, values printed: `route.pin` (`route.fallback.<kind>` now means the strongest cell, not a first choice), `route.trial.*`, `route.separate`, `route.offer`, `route.project_min_n`, `route.seed_weight_n`, `route.sigma_p_logit`, and the six `mode.*` thresholds (`quota_status.py` prints each account's state and room instead).
-- Keeping a ban: a model-wide `route.forbid` rule becomes `route.trust.<model> off` when the model is on the shipped list (a rule for another harness is dropped). A per-kind ban has no key and is dropped; to keep a model off every kind, run `tools/config.py set route.trust.<model> off`.
-- Keeping a preference: `tools/config.py set route.trust.<model> <cap>` caps the model's effort; `route.fallback.<kind>` names the model a kind uses when no cell passes; for one slice, write `Route: <why>` in its brief.
+- Keeping a ban: a model-wide `route.forbid` rule becomes `route.trust.<model> off` when the model is on the shipped list (a rule for another harness is dropped). A per-kind ban has no key and is dropped; to keep a model off every kind, leave its `route.trust.<model>` value at `off`.
+- Keeping a preference: `route.py trial MODEL yes --cap EFFORT`, then `route.py trial MODEL keep` after the trial; `route.fallback.<kind>` names the model a kind uses when no cell passes; for one slice, write `Route: <why>` in its brief.
 
 ### Added
-- `route.py board [kind]` prints the per-kind table without logging; `rank` prints one `TRY` line for a better underused cell and handles quota-unknown picks.
+- `route.py trial` records yes/later/never and keep/drop answers, continues ended trials on selected parts, and derives counts from the routing log.
+- `route.py board [kind]` prints the per-kind table without logging; `rank` prints at most one `TRIAL` or `TRY` line and handles quota-unknown picks.
 - `docs_graph.py around req:<n>` prints each linked manager message's words, read from the local transcript at query time; the ledger stores no text. Quotes, questions and answers print on their own lines.
 - `docs_state.py rec`: `fold` merges a duplicate request into another; its messages and decisions move with it, and it closes into the target.
 - `docs_state.py rec`: `ref` + `text` rewords a request; `from` splits a request into two or more parts, each taking its messages; the source closes into its parts.
