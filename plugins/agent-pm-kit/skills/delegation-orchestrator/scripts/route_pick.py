@@ -54,9 +54,9 @@ def sig(a):
 # ---- benchmark prior ----------------------------------------------------------------------------------------------
 
 def bench_view(doc):
-    """bench_lib.load doc -> kind proxies, logit/raw score tables by source, task costs; empty view when no file."""
+    """bench_lib.load doc -> kind proxies, score tables, task costs and exact Arena costs; empty view when no file."""
     if doc is None:
-        return {"kind_proxy": {}, "tabs": {}, "scores": {}, "task_cost": {}}
+        return {"kind_proxy": {}, "tabs": {}, "scores": {}, "task_cost": {}, "arena_cost": {}}
     tabs, scores = {}, {}
     for s in doc["sources"]:
         t = {}
@@ -72,7 +72,9 @@ def bench_view(doc):
     for r in doc.get("task_cost") or []:
         per.setdefault((model_key(r["model"]), r["effort"]), {}).setdefault(r["per"], []).append(r["usd"])
     task_cost = {k: ((sum(v["task"]) / len(v["task"]), "task") if "task" in v else (sum(v["trial"]) / len(v["trial"]), "trial")) for k, v in per.items()}
-    return {"kind_proxy": doc["kind_proxy"], "tabs": tabs, "scores": scores, "task_cost": task_cost}
+    arena_cost = {(model_key(r["model"]), r["effort"]): float(r["cost_p50_usd"])
+                  for r in (doc.get("cost") or {}).get("table", [])}
+    return {"kind_proxy": doc["kind_proxy"], "tabs": tabs, "scores": scores, "task_cost": task_cost, "arena_cost": arena_cost}
 
 
 NO_BENCH = bench_view(None)
@@ -289,9 +291,10 @@ def build_table(kind, cfg, own, bench, fits, done=(), offer=None, extra_cells=()
         samples = own_costs.get((model, effort), [])
         own_n = len(samples)
         benchmark = bench["task_cost"].get((model, effort))
-        benchmark_usd = benchmark[0] if benchmark else None
+        arena_usd = bench.get("arena_cost", {}).get((model, effort))
+        benchmark_usd = benchmark[0] if benchmark else arena_usd
         ratio = fits.get("ratio")
-        scaled_benchmark = benchmark_usd * ratio if benchmark_usd is not None and ratio is not None else None
+        scaled_benchmark = benchmark_usd * ratio if benchmark and ratio is not None else None
         if scaled_benchmark is not None and scaled_benchmark > 0 and own_n:
             usd = math.exp((3 * math.log(scaled_benchmark) + sum(math.log(v) for v in samples)) / (3 + own_n))
             usd_src = f"both {own_n}"
@@ -300,6 +303,8 @@ def build_table(kind, cfg, own, bench, fits, done=(), offer=None, extra_cells=()
         elif own_n:
             usd = math.exp(sum(math.log(v) for v in samples) / own_n)
             usd_src = f"own {own_n}"
+        elif arena_usd is not None and benchmark is None:
+            usd, usd_src = arena_usd, "arena"
         else:
             usd, usd_src = None, None
         costs = {}

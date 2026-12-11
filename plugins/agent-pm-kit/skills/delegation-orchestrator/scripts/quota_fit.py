@@ -12,7 +12,7 @@ Fits: per account, then pooled per plan (quota_lib.plan_of: accounts.json "plan"
 Same robust path and flags as the plain fit (flagged intervals dropped first); sparse hours shrink toward 1; bootstrap 10-90 %. Verdict: hours whose simultaneous 80 % band (max-t over hours) excludes 1, or none.
 
 --by-task: one report per plan, over the plan's accounts only (a task that ran on two plans appears in both, each with that plan's $); same --since/--until; est = $ x the plan's pooled 5h and 7d weights of that window (the plan's pooled line of a plain run with the same flags).
-A task is a worker brief's `Task:` line (quota_lib.task_of); a worker brief without one is untaskable; only worker sessions (subagent or T3 delegated child) carry one.
+A task is a worker brief's `Task:` line (quota_lib.worker_tags); a worker brief without one is untaskable; only worker sessions (subagent or T3 delegated child) carry one.
 Per task: sessions, $ and est 5h / 7d per model, plan share (share of $ in Phase: plan sessions), first/last time, kind (its Kind: line; mixed when sessions disagree).
 Sorted by total $. Summary per model mix: task count, median and mean est per task. Mix: <family>-only; plan+haiku (a plan session, every other session haiku, the plan session not haiku);
 haiku->opus escalation (only haiku and opus, haiku first); mixed (anything else). --verbose lists each task's session ids.
@@ -20,9 +20,9 @@ Not counted: PM review cost (the PM session carries no task; not attributable ye
 
 --platform antigravity fits every quota group x window from its meter readings and priced T3 turns. A missing T3 price leaves spend unfitted; --week does not narrow this report.
 
---write-fits: <state>/routing/fits.json, one atomic write: per plan key (quota_lib.plan_key: the plan, else unknown-<acct>, never pooled across plans) the pooled 5 h and 7 d fits of claude and codex, plus each Antigravity quota group (keyed by group; gemini-4-hydrogen borrows gemini-4-neon's weight, marked "borrowed"), as {w5, lo5, hi5, w7, lo7, hi7, n} per family (n = intervals of the 5 h fit; a null = no fit in that window); claude's --by-task rows (usd per family, est5) priced with those plan weights; and own/benchmark cost ratio + task size spread (p80/median), each with n. Ignores --platform, --week, --by-*.
+--write-fits: <state>/routing/fits.json, one atomic write: per plan key (quota_lib.plan_key: the plan, else unknown-<acct>, never pooled across plans) the pooled 5 h and 7 d fits of claude and codex, plus each Antigravity quota group (keyed by group; gemini-4-hydrogen borrows gemini-4-neon's weight, marked "borrowed"), as {w5, lo5, hi5, w7, lo7, hi7, n} per family (n = intervals of the 5 h fit; a null = no fit in that window); Claude and Codex task rows (usd per family, est5) priced with those plan weights; and own/benchmark cost ratio + task size spread (p80/median), each with n. Ignores --platform, --week, --by-*.
 
-Reads: <state>/usage-log.jsonl, <state>/accounts.json, <config dir>/projects/**/*.jsonl (via quota_lib); --platform codex: its rows and $CODEX_HOME/{sessions,archived_sessions} rollouts; antigravity: its usage-log meter rows and T3 turns (T3_PRICE), no cache.
+Reads: <state>/usage-log.jsonl, <state>/accounts.json, <config dir>/projects/**/*.jsonl (via quota_lib); --platform codex: its rows and $CODEX_HOME/{sessions,archived_sessions} rollouts; antigravity: its usage-log meter rows and T3 turns (T3_PRICE), no cache. Codex task costs leave auth-dependent free models unpriced without opening auth.json.
 Writes: the cache <state>/cache/quota-report/cache.bin (--no-cache rebuilds it); --write-fits: <state>/routing/fits.json.
 Default: mutating
 """
@@ -56,7 +56,7 @@ def main():
     ap.add_argument("--tz", choices=["local", "utc", "pt"], default="local", help="--by-hour: clock of the hour (interval midpoint); pt = America/Los_Angeles (fixed UTC-8 without tzdata)")
     ap.add_argument("--no-cache", action="store_true", help="ignore the cache (<state>/cache/quota-report/cache.bin), recompute everything and replace it; output is the same (claude only)")
     ap.add_argument("--platform", choices=q.PLATFORMS + q.WINDOW_PLATFORMS, default=q.DEFAULT_PLATFORM, help="claude (default), codex, or antigravity (per quota group and window)")
-    ap.add_argument("--write-fits", action="store_true", help="write <state>/routing/fits.json: pooled 5 h / 7 d plan fits (claude, codex) + claude task rows; ignores --platform, --week, --by-*")
+    ap.add_argument("--write-fits", action="store_true", help="write <state>/routing/fits.json: pooled 5 h / 7 d plan fits (Claude, Codex) + Claude and Codex task rows; ignores --platform, --week, --by-*")
     a = ap.parse_args()
     if a.by_task and a.by_hour:
         ap.error("--by-task and --by-hour are separate reports")
@@ -177,7 +177,7 @@ def print_by_hour(r):
 def by_task(a, since, until):
     """--by-task: per plan, load_usage records of its accounts -> per-task rollup (task_rows) -> text (print_by_task). Weights: the plan's pooled fit of this window, 5h and 7d: a % of one plan's quota is never added to another's."""
     recs, sess = q.load_usage(since)
-    recs = [r for r in recs if int(r[0] // 60) * 60 < until]  # main()'s minute filter: the same spend buckets as the pooled fit
+    recs = [r for r in recs if int(r[0] // 60) * 60 < until]  # main()'s minute filter: same spend buckets as the pooled fit
     rows = [r for r in q.load_samples(since) if r["t"] <= until]
     pol = q.policies()
     plan_rows, plan_recs = q.by_plan(rows, pol), q.by_plan(recs, pol, lambda r: r[5])
@@ -194,7 +194,7 @@ def by_task(a, since, until):
 
 
 def task_rows(recs, sess, w5, w7):
-    """Records (load_usage, filtered) + sessions + pooled weights {family: %/$} -> (tasks, untagged).
+    """Priced quota_lib usage records + sessions + pooled weights {family: %/$} -> (tasks, untagged).
     tasks: one dict per task name, sorted by total $ then name. by_fam {family: ($, est 5h, est 7d)} with None where no weight; est5 / est7 None when no family has one;
     missing = families whose est is left out; plan = share of $ in Phase: plan sessions; first / last epoch s; kind = its Kind: line (mixed when sessions disagree, None when none); mix; sessions (for --verbose).
     untagged: {sessions (count), usd, worker (count of worker sessions with no task name), worker_usd, remote_usd}: records of sessions without a task
@@ -347,18 +347,16 @@ def window_fits(platform, since, until, a):
 
 
 def cost_stats(tasks, state=None):
-    """Done routing attempts joined with fits tasks + benchmark task_cost -> (ratio, spread) dicts {value, n}.
+    """Done routing attempts joined with fit tasks + BenchLM or exact Arena cost -> (ratio, spread) dicts {value, n}.
     Cells = (model_key, effort, kind) with >= OWN_MIN_N distinct done tasks; ratio = median(own_med / bench_usd), spread = median(own_p80 / own_med)."""
     import bench_lib as bl
     import quota_parse
+    import route_pick as rp
     import route_log as rl
     mkey = lambda m: quota_parse.family(m) or m  # noqa: E731
     rows, _ = rl.read_rows(state)
     doc, _ = bl.load(state)
-    per = {}
-    for r in (doc or {}).get("task_cost") or []:
-        per.setdefault((mkey(r["model"]), r["effort"]), {}).setdefault(r["per"], []).append(r["usd"])
-    task_cost = {k: (sum(v["task"]) / len(v["task"]) if "task" in v else sum(v["trial"]) / len(v["trial"])) for k, v in per.items()}
+    view = rp.bench_view(doc)
     by_task = {}
     for t in tasks:
         by_task.setdefault(t["task"], []).append(t)
@@ -385,32 +383,39 @@ def cost_stats(tasks, state=None):
             continue
         p80 = xs[min(len(xs) - 1, int(0.8 * len(xs)))]
         spreads.append(p80 / med)
-        if cell2 in task_cost and task_cost[cell2] > 0:
-            ratios.append(med / task_cost[cell2])
+        bench = view["task_cost"].get(cell2)
+        bench_usd = bench[0] if bench else view.get("arena_cost", {}).get(cell2)
+        if bench_usd is not None and bench_usd > 0:
+            ratios.append(med / bench_usd)
     ratio = {"value": float(statistics.median(ratios)), "n": len(ratios)} if ratios else {"value": None, "n": 0}
     spread = {"value": float(statistics.median(spreads)), "n": len(spreads)} if spreads else {"value": None, "n": 0}
     return ratio, spread
 
 
 def write_fits(a, since, until, path=None, state=None):
-    """--write-fits: plan fits of every platform + Antigravity groups + claude's task rows + cost ratio & spread -> fits.json, one atomic write. -> the path."""
+    """--write-fits: plan fits of every platform + Antigravity groups + task rows + cost ratio & spread -> fits.json, one atomic write."""
     pol = q.policies()
+    codex_recs, codex_sess, _ = q.codex_usage(since, auth="")
+    codex_recs = [r for r in codex_recs if r[4] is not None]
+    for meta in codex_sess.values():
+        meta.update(q.worker_tags(meta.get("first", "")) if meta.get("child") or meta.get("delegated") else q.NO_TASK)
     plans = {}
     for platform in q.PLATFORMS:
         rows = [r for r in q.load_samples(since, platform=platform) if r["t"] <= until]
-        spend = {ac: {k: v for k, v in b.items() if k[0] * 60 < until} for ac, b in q.load_spend(since, platform, local_only=True).items()}
+        source = q.spend_buckets(codex_recs) if platform == "codex" else q.load_spend(since, platform, local_only=True)
+        spend = {ac: {k: v for k, v in b.items() if k[0] * 60 < until} for ac, b in source.items()}
         for key, rs in q.by_plan(rows, pol).items():
             plans.setdefault(key, {}).update(plan_fit(rs, spend, a))
     for platform in q.WINDOW_PLATFORMS:
         for group, ent in window_fits(platform, since, until, a).items():
             plans.setdefault(group, {}).update(ent)
-    recs, sess = q.load_usage(since)
-    recs = [r for r in recs if int(r[0] // 60) * 60 < until]  # main()'s minute filter: the same spend buckets as the pooled fit
     tasks = []
-    for key, mine in q.by_plan(recs, pol, lambda r: r[5]).items():
-        ent = plans.get(key, {})
-        rows_t, _ = task_rows(mine, sess, {f: v["w5"] for f, v in ent.items() if v["w5"] is not None}, {f: v["w7"] for f, v in ent.items() if v["w7"] is not None})
-        tasks += [{"task": d["task"], "kind": d["kind"], "plan": key, "usd": {f: u for f, (u, _, _) in d["by_fam"].items()}, "est5": d["est5"]} for d in rows_t]
+    for recs, sess in (q.load_usage(since), (codex_recs, codex_sess)):
+        recs = [r for r in recs if int(r[0] // 60) * 60 < until]
+        for key, mine in q.by_plan(recs, pol, lambda r: r[5]).items():
+            ent = plans.get(key, {})
+            rows_t, _ = task_rows(mine, sess, {f: v["w5"] for f, v in ent.items() if v["w5"] is not None}, {f: v["w7"] for f, v in ent.items() if v["w7"] is not None})
+            tasks += [{"task": d["task"], "kind": d["kind"], "plan": key, "usd": {f: u for f, (u, _, _) in d["by_fam"].items()}, "est5": d["est5"]} for d in rows_t]
     ratio, spread = cost_stats(tasks, state=state)
     path = path or fits_path(state)
     _paths.write_json(path, {"written": int(time.time()), "window": a.window, "plans": plans, "tasks": tasks, "ratio": ratio, "spread": spread})

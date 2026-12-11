@@ -47,7 +47,7 @@ def fake_fit(ivs, with_flags=False, exclude=(), **kw):
     return res, 0.0, len(ivs), {}, 0.0
 
 
-def run_write(usage=([], {}), fit=fake_fit, meters=None, log_rows=(), task_cost=()):
+def run_write(usage=([], {}), codex=([], {}, {}), fit=fake_fit, meters=None, log_rows=(), task_cost=(), arena_cost=()):
     a = argparse.Namespace(window=1800, exclude="other")
     mdata = METERS if meters is None else meters
     with tempfile.TemporaryDirectory() as d:
@@ -56,12 +56,16 @@ def run_write(usage=([], {}), fit=fake_fit, meters=None, log_rows=(), task_cost=
             with open(os.path.join(d, "routing", "log.jsonl"), "w", encoding="utf-8") as f:
                 for r in log_rows:
                     f.write(json.dumps(r) + "\n")
-        if task_cost:
+        if task_cost or arena_cost:
             import bench_lib as bl
             os.makedirs(os.path.join(d, "routing"), exist_ok=True)
             srcs = [dict(s, fetched="2026-12-02", source_date="2026-11-22") for s in bl.read_doc(bl.SHIPPED)["sources"]]
+            local = {"v": 1, "sources": srcs, "rows": [], "task_cost": list(task_cost)}
+            if arena_cost:
+                local["cost"] = {"licence": "CC-BY-4.0", "attribution": "fixture", "fetched": "2026-12-02", "source_date": "2026-11-22",
+                                  "basis": "synthetic exact-effort costs", "table": list(arena_cost)}
             with open(os.path.join(d, "routing", "benchmarks.local.json"), "w", encoding="utf-8") as f:
-                json.dump({"v": 1, "sources": srcs, "rows": [], "task_cost": list(task_cost)}, f)
+                json.dump(local, f)
         patches = [
             mock.patch.object(q, "policies", return_value=POLICY),
             mock.patch.object(q, "detected_plans", return_value={}),
@@ -72,6 +76,7 @@ def run_write(usage=([], {}), fit=fake_fit, meters=None, log_rows=(), task_cost=
             mock.patch.object(q, "intervals_by_acct", side_effect=fake_intervals_by_acct),
             mock.patch.object(q, "fit", side_effect=fit),
             mock.patch.object(q, "load_usage", return_value=usage),
+            mock.patch.object(q, "codex_usage", return_value=codex),
         ]
         path = os.path.join(d, "fits.json")
         for p in patches:
@@ -137,6 +142,30 @@ class WriteFits(unittest.TestCase):
         sess = {"s1": {"id": "s1", "task": "T1", "task_kind": "impl", "phase": None}, "s2": {"id": "s2", "task": None}}  # s2 untagged
         doc = run_write(usage=(recs, sess))
         self.assertEqual(doc["tasks"], [{"task": "T1", "kind": "impl", "plan": "max5x", "usd": {"opus": 2.0}, "est5": 1.0}])  # 2.0 $ x 0.5 %/$
+
+    def test_codex_task_rows_use_worker_tags_and_full_model_id(self):
+        first = '[T3 Code: the agent in T3 thread "thread-1" sent this message, not the user.]\n\nTask: CodexTask\nKind: bounded\nPhase: execution'
+        session = {"id": "thread-1", "first": first, "delegated": True, "child": False, "task": "stale tag", "task_kind": "wrong"}
+        recs = [(1000.0, "gpt-6-luna", "codex-session", (), 0.25, "codex")]
+        doc = run_write(codex=(recs, {"codex-session": session}, {}))
+        self.assertEqual(doc["tasks"], [{"task": "CodexTask", "kind": "bounded", "plan": "unknown-codex", "usd": {"gpt-6-luna": 0.25}, "est5": 3.5}])
+
+    def test_codex_tasks_use_exact_arena_cost_for_ratio_and_spread(self):
+        import route_log as rl
+        tasks = ["C1", "C2", "C3"]
+        amounts = [0.22, 0.44, 0.66]  # median 0.44 / Arena $0.11 = 4; p80 0.66 / median 0.44 = 1.5
+        recs, sessions, logs = [], {}, []
+        cell = "gpt-6.2-sol low codex @codex"
+        for i, (task, usd) in enumerate(zip(tasks, amounts), 1):
+            key = f"codex-session-{i}"
+            first = f"Task: {task}\nKind: bounded\nPhase: execution"
+            sessions[key] = {"id": key, "first": first, "delegated": True, "child": False}
+            recs.append((1000.0 + i, "gpt-6.2-sol", key, (), usd, "codex"))
+            logs += [rl.dispatch_row(i, task, "bounded", cell), rl.outcome_row(i + 10, task, cell, "done")]
+        doc = run_write(codex=(recs, sessions, {}), log_rows=logs,
+                        arena_cost=[{"model": "gpt-6.2-sol", "effort": "low", "cost_p50_usd": 0.11}])
+        self.assertEqual(doc["ratio"], {"value": 4.0, "n": 1})
+        self.assertEqual(doc["spread"], {"value": 1.5, "n": 1})
 
 
 if __name__ == "__main__":

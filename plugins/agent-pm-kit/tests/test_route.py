@@ -558,6 +558,26 @@ class TestRound2(unittest.TestCase):
         self.assertAlmostEqual(res["pick"]["room"], 1.6, places=4)
         self.assertIsNone(res["pick"]["c7"])
 
+    def test_arena_cost_is_exact_effort_fallback_after_benchlm_and_own(self):
+        cfg = _cfg(**{"route.trust": {**_cfg()["route.trust"], "gpt-6.2-sol": "max"}})
+        offer = {"openai": ["gpt-6.2-sol"]}
+        bench = _bench()
+        bench["task_cost"][("gpt-6.2-sol", "max")] = (0.4, "task")
+        bench["arena_cost"] = {("gpt-6.2-sol", "low"): 0.11, ("gpt-6.2-sol", "high"): 0.55,
+                               ("gpt-6.2-sol", "max"): 0.9}
+        fits = _fits()
+        fits["tasks"] = {"own-task": [{"kind": "bounded", "usd": {"gpt-6.2-sol": 0.22}}]}
+        done = [("own-task", "bounded", ("gpt-6.2-sol", "low", "codex"))]
+        table = _table("bounded", cfg=cfg, bench=bench, fits=fits, done=done, offer=offer)
+        low = table["by_cell"][("gpt-6.2-sol", "low", "codex")]
+        medium = table["by_cell"][("gpt-6.2-sol", "medium", "codex")]
+        high = table["by_cell"][("gpt-6.2-sol", "high", "codex")]
+        max_effort = table["by_cell"][("gpt-6.2-sol", "max", "codex")]
+        self.assertEqual((low["usd_src"], low["usd"], low["benchmark_usd"]), ("own 1", 0.22, 0.11))
+        self.assertIsNone(medium["usd"])  # no neighboring Arena effort is scaled into this cell
+        self.assertEqual((high["usd_src"], high["usd"]), ("arena", 0.55))  # ratio 2 does not scale exact Arena costs
+        self.assertEqual((max_effort["usd_src"], max_effort["usd"], max_effort["benchmark_usd"]), ("bench", 0.8, 0.4))
+
     def test_v1_6_climb_n_zero_with_no_results_does_not_divide_by_zero(self):
         cfg = _cfg(**{"route.climb_n": 0})
         table = _table("bounded", cfg, {}, _bench())
@@ -605,6 +625,13 @@ TB = ("tb", 1.0, [("claude-opus-5-5", "max", "claude-code", 60.0), ("claude-haik
 
 class TestPrior(unittest.TestCase):
     """Benchmark prior (ported from the 0.1.23 route_model tests). Expected values hand-derived: logits of 60 / 40 %, n0 by quality."""
+
+    def test_arena_cost_view_uses_exact_model_effort_keys(self):
+        doc = _bdoc(TB)
+        doc["cost"] = {"table": [{"model": "claude-opus-5-5", "effort": "high", "cost_p50_usd": 0.15},
+                                 {"model": "gpt-6.2-sol", "effort": "low", "cost_p50_usd": 0.11}]}
+        view = rp.bench_view(doc)
+        self.assertEqual(view["arena_cost"], {("opus", "high"): 0.15, ("gpt-6.2-sol", "low"): 0.11})
 
     def test_centred_logit_and_fair_n0(self):
         # scores 60 / 40 -> logits +-0.405465 around the anchor midpoint -> z = +-0.405465; fair -> n0 10
