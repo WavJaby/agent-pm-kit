@@ -8,10 +8,10 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - Headless worker dispatches can record ledger and routing events through `record`.
 - Start, wait for, stop and list headless Codex workers with `worker_run`.
 - Headless `worker_run` supports the Antigravity (`agy`) harness, `answer` / `continue` resume chains, and escalation/denial reporting.
-- Headless `worker_run` supports the `claude-code` harness with `--account NAME`, isolated child env, stream-json outcomes/denials, and worker role detection via `AGENT_PM_KIT_WORKER`.
+- `worker_run start --harness claude-code --account NAME` runs a Claude worker on another account, with the worker rules and caps of its own hooks.
 - `worker_run start --from BRANCH` starts the worktree at another run's branch, to continue capped or stopped work.
 - `worker_run harnesses` lists each harness, whether it is allowed and where its program is.
-- Setup asks whether the PM may start Codex and Antigravity workers directly, without T3 Code; off until you say yes.
+- Setup asks whether the PM may start Codex and Antigravity workers, and Claude workers on your other accounts, directly, without T3 Code; off until you say yes.
 
 ### Fixed
 None.
