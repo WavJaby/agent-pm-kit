@@ -76,6 +76,8 @@ const reportFile = (dir: string) => path.join(dir, "report.md");
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 const errorCode = (e: unknown) => (e as NodeJS.ErrnoException)?.code;
 const lastLine = (s: string) => s.trimEnd().split(/\r?\n/).at(-1)?.trim() || null;
+// An argument error ends in help text: its "error:" line carries the cause.
+const stderrCause = (s: string) => s.match(/^error: .+$/m)?.[0].trim() ?? lastLine(s);
 const samePath = (a: string, b: string) => process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
 
 function readText(file: string): string | null {
@@ -208,7 +210,7 @@ function codexArgs(dir: string, run: Run): string[] {
   return [
     ...run.codex.slice(1), "exec", "--json", "-o", reportFile(dir), "-m", run.model,
     "-c", `model_reasoning_effort=${run.effort}`, "-c", `sandbox_workspace_write.network_access=${run.network}`,
-    "--approve-for-me", "-s", "workspace-write", "-C", cwdOf(run), "-",
+    "--approve-for-me", "-C", cwdOf(run), "-", // implies the workspace-write sandbox; codex refuses it beside -s
   ];
 }
 
@@ -252,8 +254,10 @@ function spawnWorker(dir: string, run: Run): { child: ChildProcess; done: Promis
     fds.push(fs.openSync(path.join(dir, "brief.md"), "r"));
     fds.push(fs.openSync(path.join(dir, "events.jsonl"), "w"));
     fds.push(fs.openSync(path.join(dir, "stderr.log"), "w"));
+    const env = { ...process.env };
+    delete env.RUST_LOG; // a host's trace setting would bury the cause finalize reads from stderr.log
     const child = spawn(run.codex[0], codexArgs(dir, run), {
-      cwd: cwdOf(run), stdio: fds, windowsHide: true, detached: process.platform !== "win32",
+      cwd: cwdOf(run), env, stdio: fds, windowsHide: true, detached: process.platform !== "win32",
     });
     const done = new Promise<Termination>((resolve) => {
       let error: string | null = null;
@@ -316,7 +320,7 @@ async function finalize(dir: string, run: Run, termination: Termination, lost = 
     const observed = await events(dir);
     const status = stop ? "cancelled" : termination.exit === 0 && observed.completed && !observed.failed ? "completed" : "failed";
     const outcomeError = stop ? stop.reason : status === "completed" ? null : lost ? "supervisor lost"
-      : observed.error ?? lastLine(readText(path.join(dir, "stderr.log")) ?? "") ?? termination.error
+      : observed.error ?? stderrCause(readText(path.join(dir, "stderr.log")) ?? "") ?? termination.error
         ?? (termination.exit === 0 ? "missing turn.completed" : `codex exit ${termination.exit}`);
     const error = [outcomeError, childError].filter(Boolean).join("\n") || null;
     const result: Result = {

@@ -36,7 +36,7 @@ const report = argv[argv.indexOf("-o") + 1];
 const dir = path.dirname(report);
 const mode = process.env.WORKER_STUB_MODE;
 const prompt = fs.readFileSync(0, "utf8");
-fs.writeFileSync(path.join(dir, "call.json"), JSON.stringify({ argv, prompt }));
+fs.writeFileSync(path.join(dir, "call.json"), JSON.stringify({ argv, prompt, rustLog: process.env.RUST_LOG ?? null }));
 console.log(JSON.stringify({ type: "thread.started", thread_id: "stub-thread" }));
 console.log("malformed event preserved");
 if (["change", "fail", "hold"].includes(mode)) fs.writeFileSync("worker.txt", mode);
@@ -51,6 +51,9 @@ if (mode === "fail") {
   console.log(JSON.stringify({ type: "turn.failed", error: { message: "the turn failed" } }));
   console.log(JSON.stringify({ type: "error", message: "a trailing top-level error" }));
   console.log(JSON.stringify({ type: "turn.completed" }));
+} else if (mode === "usage") {
+  console.error("error: bad argument\n\nUsage: codex exec\n\nFor more information, try '--help'.");
+  process.exitCode = 2;
 } else if (mode === "incomplete") {
   console.error("first stderr line");
   console.error("final stderr line");
@@ -83,7 +86,7 @@ async function fixture(body) {
   const env = {
     ...process.env, HOME: home, USERPROFILE: home, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: path.join(home, "no-gitconfig"),
     CLAUDE_CODE_SESSION_ID: DISPATCH_SESSION, WORKER_RUN_CODEX: JSON.stringify([process.execPath, stub]),
-    WORKER_STUB_LIMIT: String(LIMIT * 2), PYTHONDONTWRITEBYTECODE: "1",
+    RUST_LOG: "codex=trace", WORKER_STUB_LIMIT: String(LIMIT * 2), PYTHONDONTWRITEBYTECODE: "1",
   };
   delete env.CLAUDE_CONFIG_DIR;
   const clients = new Map();
@@ -231,9 +234,9 @@ test("success passes the exact brief and argv, commits the change and records di
   const sent = `${note}\n\nDo not run git commit: the launcher commits your working tree when you end.\n\n${body}`;
   assert.equal(fs.readFileSync(path.join(dir, "brief.md"), "utf8"), sent);
   assert.deepEqual(read(path.join(dir, "call.json")), {
-    prompt: sent,
+    prompt: sent, rustLog: null,
     argv: ["exec", "--json", "-o", path.join(dir, "report.md"), "-m", MODEL, "-c", `model_reasoning_effort=${EFFORT}`,
-      "-c", "sandbox_workspace_write.network_access=false", "--approve-for-me", "-s", "workspace-write", "-C", run.worktree, "-"],
+      "-c", "sandbox_workspace_write.network_access=false", "--approve-for-me", "-C", run.worktree, "-"],
   });
   assert.equal(run.role, "implementer");
   assert.equal(run.branch, run.id);
@@ -270,7 +273,7 @@ test("completion requires a completed event, a clean exit and no failed event", 
   f.enable();
   const cases = [
     ["clean", "completed", 0, null], ["fail", "failed", 0, "the turn failed"], ["incomplete", "failed", 0, "final stderr line"],
-    ["nonzero", "failed", 7, "codex exit 7"],
+    ["nonzero", "failed", 7, "codex exit 7"], ["usage", "failed", 2, "error: bad argument"],
   ];
   for (const [mode, status, exit, error] of cases) {
     f.putBrief(mode);
