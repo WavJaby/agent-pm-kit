@@ -419,6 +419,13 @@ export function isHarnessName(name: string): name is HarnessName {
   return Object.prototype.hasOwnProperty.call(HARNESS_TABLE, name);
 }
 
+/** The line that sets worker.headless_harnesses to this list. */
+export function configCommand(root: string, harnesses: string[]): string {
+  const file = path.join(root, "tools", "config.py").split(path.sep).join("/");
+  const quoted = file.includes("'") ? `"${file}"` : `'${file}'`;
+  return `uv run --no-project --quiet ${quoted} set ${HARNESSES} '${JSON.stringify(harnesses)}'`;
+}
+
 /** Per-harness status: enabled in worker.headless_harnesses, resolved executable or UsageError reason. */
 export function harnessStatus(): Array<{ name: HarnessName; on: boolean; exe: string | null; missing: string | null }> {
   const value = effective(SKILL)[HARNESSES];

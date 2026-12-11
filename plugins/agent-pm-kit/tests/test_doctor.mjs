@@ -3,11 +3,34 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { test } from "node:test";
-import { CHECKS, validateRegistry } from "../lib/doctor-checks.ts";
+import { after, before, test } from "node:test";
+import {
+  CHECKS,
+  classifyConfigLinks,
+  classifyHarnesses,
+  classifyMigrations,
+  classifyPersonalStore,
+  classifyRoutingOffer,
+  classifyRulesAntigravity,
+  classifyRulesClaude,
+  classifyRulesCodex,
+  classifyScheduledJobs,
+  validateRegistry,
+} from "../lib/doctor-checks.ts";
 import { runChecks } from "../lib/doctor.ts";
 import { PLUGIN, PLUGIN_VERSION, withHome } from "./harness.mjs";
+import { stateRoot } from "../lib/paths.mjs";
 import { nameRe } from "../lib/redact.ts";
+
+// Only doctor/: live sessions and the sampler add and rename files in the rest of the real state root.
+function snapshotState(dir) {
+  if (!fs.existsSync(dir)) return null;
+  return fs.readdirSync(dir).sort();
+}
+
+let realStateBefore;
+before(() => { realStateBefore = snapshotState(path.join(stateRoot(), "doctor")); });
+after(() => { assert.deepEqual(snapshotState(path.join(stateRoot(), "doctor")), realStateBefore, "real state root changed during doctor test suite"); });
 
 const ENTRY = path.join(PLUGIN, "skills", "doctor", "scripts", "doctor.mjs");
 const fix = { kind: "offer", action: "run the documented repair", owner: "agent-pm-kit" };
@@ -225,4 +248,407 @@ test("doctor file-report: empty PATH emits a redacted GitHub URL", () => withHom
   assert.ok(output.url.startsWith("https://github.com/someone/agent-pm-kit/issues/new?labels=install-report"));
   assert.ok(!output.url.toLowerCase().includes(path.basename(home).toLowerCase()));
   assert.ok(!output.url.includes("y.io"));
+}));
+
+const FAKE_CTX = { root: "/fake/plugin", state: "/fake/state", cfg: "/fake/cfg", cwd: "/fake/proj" };
+const MIGRATION_REFUSAL_ERR = "agent-pm-kit: /fake/state/rules holds the rules in one directory (an older setup): migration 0.1.25_rules_split moves them into shared/ pm/ worker/ (tools/migrate.py list); compare and apply refuse until it has run\n";
+
+test("registry order: migrations follows hook-errors, the other checks follow in table order", () => {
+  const nonSelftest = CHECKS.filter((item) => item.group !== "selftests").map((item) => item.id);
+  assert.deepEqual(nonSelftest, [
+    "prereq",
+    "plugin-validate",
+    "hook-errors",
+    "migrations",
+    "rules-claude",
+    "rules-codex",
+    "rules-antigravity",
+    "config-links",
+    "scheduled-jobs",
+    "personal-store",
+    "harnesses",
+    "routing-offer",
+  ]);
+});
+
+test("classifyMigrations: pass, warn, migration refusal, and unparseable output", () => {
+  const pass = classifyMigrations({ status: 0, stdout: "[]\n", stderr: "" }, FAKE_CTX);
+  assert.equal(pass.status, "pass");
+  assert.deepEqual(pass.detail, { pending: [] });
+
+  const warn = classifyMigrations({ status: 0, stdout: JSON.stringify([{ id: "0.1.25_rules_split" }, { id: "0.1.26_other" }]), stderr: "" }, FAKE_CTX);
+  assert.equal(warn.status, "warn");
+  assert.equal(warn.reason, "pending: 0.1.25_rules_split, 0.1.26_other");
+  assert.deepEqual(warn.detail, { pending: ["0.1.25_rules_split", "0.1.26_other"] });
+  assert.equal(warn.fix.kind, "offer");
+  assert.ok(warn.fix.action.startsWith("uv run --no-project --quiet \""));
+  assert.match(warn.fix.action, /migrate\.py" plan 0\.1\.25_rules_split --project "\/fake\/proj"/);
+
+  const bad = classifyMigrations({ status: 0, stdout: "not json", stderr: "" }, FAKE_CTX);
+  assert.equal(bad.status, "fail");
+  assert.match(bad.reason, /^check error: unparseable output: not json/);
+});
+
+test("classifyRulesClaude: pass, skip, setup absent, link lost, foreign, migration refusal, unparseable", () => {
+  const imported = JSON.stringify([
+    { rule: "shared/git", section: "Git", status: "imported" },
+    { rule: "shared/optional", section: "Opt", module: true, status: "new" },
+  ]);
+  const pass = classifyRulesClaude({ status: 0, stdout: imported, stderr: "" }, { choice: "import" }, FAKE_CTX);
+  assert.equal(pass.status, "pass");
+
+  const skip = classifyRulesClaude({ status: 0, stdout: "[]", stderr: "" }, { choice: "skip" }, FAKE_CTX);
+  assert.equal(skip.status, "pass");
+  assert.equal(skip.detail, "declined in setup");
+
+  const noSetup = classifyRulesClaude({ status: 0, stdout: "[]", stderr: "" }, null, FAKE_CTX);
+  assert.equal(noSetup.status, "warn");
+  assert.equal(noSetup.reason, "setup not run");
+  assert.equal(noSetup.fix.kind, "offer");
+  assert.match(noSetup.fix.action, /\/agent-pm-kit:setup/);
+
+  const lost = classifyRulesClaude({ status: 0, stdout: JSON.stringify([{ rule: "shared/git", section: "Git", status: "new" }]), stderr: "" }, { choice: "import" }, FAKE_CTX);
+  assert.equal(lost.status, "warn");
+  assert.equal(lost.reason, "rules link lost");
+  assert.equal(lost.fix.kind, "offer");
+  assert.ok(lost.fix.action.startsWith("uv run --no-project --quiet \""));
+  assert.match(lost.fix.action, /setup\.py" backup --config-dir "\/fake\/cfg"/);
+
+  const foreign = classifyRulesClaude({
+    status: 0,
+    stdout: JSON.stringify([
+      { rule: "shared/git", section: "Git", status: "imported" },
+      { rule: "shared/stray", status: "foreign", path: "/fake/state/rules/shared/stray.md" },
+    ]),
+    stderr: "",
+  }, { choice: "import" }, FAKE_CTX);
+  assert.equal(foreign.status, "warn");
+  assert.match(foreign.reason, /foreign file \/fake\/state\/rules\/shared\/stray\.md in the installed rules/);
+  assert.equal(foreign.fix.kind, "report");
+
+  const refused = classifyRulesClaude({ status: 1, stdout: "", stderr: MIGRATION_REFUSAL_ERR }, { choice: "import" }, FAKE_CTX);
+  assert.equal(refused.status, "warn");
+  assert.match(refused.reason, /0\.1\.25_rules_split/);
+  assert.match(refused.fix.action, /migrate\.py" plan 0\.1\.25_rules_split/);
+
+  const bad = classifyRulesClaude({ status: 0, stdout: "not json", stderr: "" }, { choice: "import" }, FAKE_CTX);
+  assert.equal(bad.status, "fail");
+  assert.match(bad.reason, /^check error: unparseable output/);
+});
+
+test("classifyRulesCodex: not tested, pass, warn, fail conflict, migration refusal, unparseable", () => {
+  const absent = classifyRulesCodex({ status: 0, stdout: JSON.stringify({ present: false }), stderr: "" }, FAKE_CTX);
+  assert.equal(absent.status, "not tested");
+  assert.equal(absent.reason, "no Codex home");
+
+  const notChosen = classifyRulesCodex({ status: 0, stdout: JSON.stringify({ present: true, homes: [], recorded: null }), stderr: "" }, FAKE_CTX);
+  assert.equal(notChosen.status, "pass");
+  assert.equal(notChosen.reason, "not chosen in setup");
+
+  const skipped = classifyRulesCodex({ status: 0, stdout: JSON.stringify({ present: true, homes: [], recorded: { choice: "skip" } }), stderr: "" }, FAKE_CTX);
+  assert.equal(skipped.status, "pass");
+
+  const ok = classifyRulesCodex({
+    status: 0,
+    stdout: JSON.stringify({ present: true, homes: [{ dir: "/fake/codex", override: "ours", agents_md_changed: false, older_pm_kit: [] }], recorded: { choice: "import" } }),
+    stderr: "",
+  }, FAKE_CTX);
+  assert.equal(ok.status, "pass");
+
+  const changed = classifyRulesCodex({
+    status: 0,
+    stdout: JSON.stringify({ present: true, homes: [{ dir: "/fake/codex", override: "ours", agents_md_changed: true, older_pm_kit: [] }], recorded: { choice: "import" } }),
+    stderr: "",
+  }, FAKE_CTX);
+  assert.equal(changed.status, "warn");
+  assert.match(changed.reason, /AGENTS\.md changed since setup/);
+  assert.ok(changed.fix.action.startsWith("uv run --no-project --quiet \""));
+
+  const missingOvr = classifyRulesCodex({
+    status: 0,
+    stdout: JSON.stringify({ present: true, homes: [{ dir: "/fake/codex", override: "absent", agents_md_changed: false, older_pm_kit: [] }], recorded: { choice: "import" } }),
+    stderr: "",
+  }, FAKE_CTX);
+  assert.equal(missingOvr.status, "warn");
+  assert.match(missingOvr.reason, /absent/);
+
+  const older = classifyRulesCodex({
+    status: 0,
+    stdout: JSON.stringify({ present: true, homes: [{ dir: "/fake/codex", override: "ours", agents_md_changed: false, older_pm_kit: [{ section: "Git", match: "same" }] }], recorded: { choice: "import" } }),
+    stderr: "",
+  }, FAKE_CTX);
+  assert.equal(older.status, "warn");
+  assert.match(older.reason, /Git/);
+
+  const conflict = classifyRulesCodex({
+    status: 0,
+    stdout: JSON.stringify({ present: true, homes: [{ dir: "/fake/codex", override: "conflict", agents_md_changed: false, older_pm_kit: [] }], recorded: { choice: "import" } }),
+    stderr: "",
+  }, FAKE_CTX);
+  assert.equal(conflict.status, "fail");
+  assert.equal(conflict.fix.kind, "report");
+
+  const refused = classifyRulesCodex({ status: 1, stdout: "", stderr: MIGRATION_REFUSAL_ERR }, FAKE_CTX);
+  assert.equal(refused.status, "warn");
+  assert.match(refused.reason, /0\.1\.25_rules_split/);
+
+  const bad = classifyRulesCodex({ status: 0, stdout: "not json", stderr: "" }, FAKE_CTX);
+  assert.equal(bad.status, "fail");
+  assert.match(bad.reason, /^check error: unparseable output/);
+});
+
+test("classifyRulesAntigravity: not tested, pass (ignoring unselected absent), warn, fail conflict, unparseable", () => {
+  const absent = classifyRulesAntigravity({ status: 0, stdout: JSON.stringify({ present: false }), stderr: "" }, FAKE_CTX);
+  assert.equal(absent.status, "not tested");
+  assert.equal(absent.reason, "no ~/.gemini");
+
+  const notChosen = classifyRulesAntigravity({ status: 0, stdout: JSON.stringify({ present: true, files: [], recorded: null }), stderr: "" }, FAKE_CTX);
+  assert.equal(notChosen.status, "pass");
+
+  const ok = classifyRulesAntigravity({
+    status: 0,
+    stdout: JSON.stringify({
+      present: true,
+      files: [
+        { rule: "git", path: "/fake/.gemini/config/rules/agent-pm-kit-git.md", status: "ours" },
+        { rule: "personal", path: "/fake/.gemini/config/rules/agent-pm-kit-personal.md", status: "ours" },
+        { rule: "unselected-mod", path: "/fake/.gemini/config/rules/agent-pm-kit-unselected-mod.md", status: "absent" },
+      ],
+      t3: [
+        { dir: "/fake/t3/a", path: "/fake/t3/a/config/rules.json", status: "present" },
+        { dir: "/fake/t3/b", path: "/fake/t3/b/config/rules.json", status: "own_rules" },
+      ],
+      recorded: { choice: "import", rules: ["shared/git", "pm/roles"] },
+    }),
+    stderr: "",
+  }, FAKE_CTX);
+  assert.equal(ok.status, "pass");
+
+  const warnFile = classifyRulesAntigravity({
+    status: 0,
+    stdout: JSON.stringify({
+      present: true,
+      files: [{ rule: "git", path: "/fake/.gemini/config/rules/agent-pm-kit-git.md", status: "absent" }],
+      recorded: { choice: "import", rules: ["shared/git"] },
+    }),
+    stderr: "",
+  }, FAKE_CTX);
+  assert.equal(warnFile.status, "warn");
+  assert.match(warnFile.reason, /git/);
+  assert.ok(warnFile.fix.action.startsWith("uv run --no-project --quiet \""));
+
+  const warnT3 = classifyRulesAntigravity({
+    status: 0,
+    stdout: JSON.stringify({
+      present: true,
+      files: [{ rule: "git", path: "/fake/.gemini/config/rules/agent-pm-kit-git.md", status: "ours" }],
+      t3: [{ dir: "/fake/t3/a", path: "/fake/t3/a/config/rules.json", status: "missing" }],
+      recorded: { choice: "import", rules: ["shared/git"] },
+    }),
+    stderr: "",
+  }, FAKE_CTX);
+  assert.equal(warnT3.status, "warn");
+  assert.match(warnT3.reason, /T3/);
+
+  const conflict = classifyRulesAntigravity({
+    status: 0,
+    stdout: JSON.stringify({
+      present: true,
+      files: [{ rule: "git", path: "/fake/.gemini/config/rules/agent-pm-kit-git.md", status: "conflict" }],
+      recorded: { choice: "import", rules: ["shared/git"] },
+    }),
+    stderr: "",
+  }, FAKE_CTX);
+  assert.equal(conflict.status, "fail");
+  assert.equal(conflict.fix.kind, "report");
+
+  const t3Conflict = classifyRulesAntigravity({
+    status: 0,
+    stdout: JSON.stringify({
+      present: true,
+      files: [{ rule: "git", path: "/fake/.gemini/config/rules/agent-pm-kit-git.md", status: "ours" }],
+      t3: [{ dir: "/fake/t3/a", path: "/fake/t3/a/config/rules.json", status: "conflict" }],
+      recorded: { choice: "import", rules: ["shared/git"] },
+    }),
+    stderr: "",
+  }, FAKE_CTX);
+  assert.equal(t3Conflict.status, "fail");
+
+  const bad = classifyRulesAntigravity({ status: 0, stdout: "not json", stderr: "" }, FAKE_CTX);
+  assert.equal(bad.status, "fail");
+  assert.match(bad.reason, /^check error: unparseable output/);
+});
+
+test("classifyConfigLinks: no manifest, intact, relinkable, manual status, excluded, rc 2, unparseable", () => {
+  const one = classifyConfigLinks({ status: 0, stdout: JSON.stringify({ needed: false, dirs: ["/fake/a"] }), stderr: "" }, false, FAKE_CTX);
+  assert.equal(one.status, "pass");
+  assert.equal(one.reason, "one config dir");
+
+  const notLinked = classifyConfigLinks({ status: 0, stdout: JSON.stringify({ needed: true, dirs: ["/fake/a", "/fake/b"], primary: null }), stderr: "" }, false, FAKE_CTX);
+  assert.equal(notLinked.status, "pass");
+  assert.equal(notLinked.reason, "2 config dirs, not linked (setup step 6)");
+
+  const intact = classifyConfigLinks({
+    status: 0,
+    stdout: JSON.stringify({ needed: true, dirs: ["/fake/a", "/fake/b"], mirrors: [{ dir: "/fake/b", excluded: null, items: [{ item: "CLAUDE.md", status: "linked" }] }] }),
+    stderr: "",
+  }, true, FAKE_CTX);
+  assert.equal(intact.status, "pass");
+
+  const relinkable = classifyConfigLinks({
+    status: 0,
+    stdout: JSON.stringify({ needed: true, dirs: ["/fake/a", "/fake/b"], mirrors: [{ dir: "/fake/b", excluded: null, items: [{ item: "CLAUDE.md", status: "new" }] }] }),
+    stderr: "",
+  }, true, FAKE_CTX);
+  assert.equal(relinkable.status, "warn");
+  assert.equal(relinkable.reason, "/fake/b CLAUDE.md: new");
+  assert.equal(relinkable.fix.kind, "offer");
+  assert.ok(relinkable.fix.action.startsWith("node \""));
+  assert.match(relinkable.fix.action, /launch\.mjs" config-links relink$/);
+
+  const manual = classifyConfigLinks({
+    status: 0,
+    stdout: JSON.stringify({ needed: true, dirs: ["/fake/a", "/fake/b"], mirrors: [{ dir: "/fake/b", excluded: null, items: [{ item: "settings.json", status: "differs" }] }] }),
+    stderr: "",
+  }, true, FAKE_CTX);
+  assert.equal(manual.status, "warn");
+  assert.equal(manual.fix.kind, "report");
+  assert.match(manual.fix.action, /differs/);
+
+  const excluded = classifyConfigLinks({
+    status: 0,
+    stdout: JSON.stringify({ needed: true, dirs: ["/fake/a", "/fake/b"], mirrors: [{ dir: "/fake/b", excluded: "other volume: excluded", items: [] }] }),
+    stderr: "",
+  }, true, FAKE_CTX);
+  assert.equal(excluded.status, "warn");
+  assert.match(excluded.reason, /other volume/);
+
+  const gone = classifyConfigLinks({ status: 2, stdout: "", stderr: "agent-pm-kit: /fake/old is not a config dir of this account set\n" }, true, FAKE_CTX);
+  assert.equal(gone.status, "warn");
+  assert.match(gone.reason, /not a config dir/);
+
+  const bad = classifyConfigLinks({ status: 0, stdout: "not json", stderr: "" }, true, FAKE_CTX);
+  assert.equal(bad.status, "fail");
+  assert.match(bad.reason, /^check error: unparseable output/);
+});
+
+test("classifyScheduledJobs: pass, linger=no warn, not installed warn, fail", () => {
+  const pass = classifyScheduledJobs({ status: 0, stdout: "agent-pm-kit-sample: Ready\nagent-pm-kit-keepalive: Ready\n", stderr: "" }, { t3: true }, FAKE_CTX);
+  assert.equal(pass.status, "pass");
+
+  const linger = classifyScheduledJobs({ status: 0, stdout: "agent-pm-kit-sample: active\nlinger: no (user timers stop at logout)\n", stderr: "" }, { t3: true }, FAKE_CTX);
+  assert.equal(linger.status, "warn");
+  assert.equal(linger.reason, "timers stop at logout");
+  assert.equal(linger.fix.kind, "report");
+  assert.match(linger.fix.action, /loginctl enable-linger/);
+
+  const lingerEq = classifyScheduledJobs({ status: 0, stdout: "agent-pm-kit-sample: active\nLinger=no\n", stderr: "" }, { t3: true }, FAKE_CTX);
+  assert.equal(lingerEq.status, "warn");
+
+  const missing = classifyScheduledJobs({ status: 1, stdout: "agent-pm-kit-sample: not installed\nagent-pm-kit-keepalive: Ready\n", stderr: "" }, { t3: true }, FAKE_CTX);
+  assert.equal(missing.status, "warn");
+  assert.match(missing.reason, /agent-pm-kit-sample/);
+  assert.equal(missing.fix.kind, "offer");
+  assert.ok(missing.fix.action.startsWith("uv run --no-project --quiet \""));
+  assert.match(missing.fix.action, /schedule\.py" install --job sample/);
+
+  const fail = classifyScheduledJobs({ status: 2, stdout: "", stderr: "boom\n" }, { t3: true }, FAKE_CTX);
+  assert.equal(fail.status, "fail");
+
+  const noKeepalive = { status: 1, stdout: "agent-pm-kit-sample: Ready\nagent-pm-kit-keepalive: not installed\n", stderr: "" };
+  assert.equal(classifyScheduledJobs(noKeepalive, { t3: true }, FAKE_CTX).status, "warn");
+  for (const record of [null, {}, { t3: false }]) assert.equal(classifyScheduledJobs(noKeepalive, record, FAKE_CTX).status, "pass");
+});
+
+test("classifyPersonalStore: pass, warn with problems, unparseable", () => {
+  const pass = classifyPersonalStore({ status: 0, stdout: JSON.stringify({ entries: 4, problems: [] }), stderr: "" }, FAKE_CTX);
+  assert.equal(pass.status, "pass");
+
+  const warn = classifyPersonalStore({
+    status: 1,
+    stdout: JSON.stringify({
+      entries: 2,
+      problems: [
+        { file: "a.md", problem: "empty body" },
+        { file: "b.md", problem: "missing type" },
+        { file: "c.md", problem: "bad name" },
+        { file: "d.md", problem: "extra" },
+      ],
+    }),
+    stderr: "",
+  }, FAKE_CTX);
+  assert.equal(warn.status, "warn");
+  assert.match(warn.reason, /^4 problems: a\.md: empty body; b\.md: missing type; c\.md: bad name$/);
+  assert.equal(warn.fix.kind, "report");
+  assert.match(warn.fix.action, /personal\.py" sync/);
+
+  const bad = classifyPersonalStore({ status: 0, stdout: "not json", stderr: "" }, FAKE_CTX);
+  assert.equal(bad.status, "fail");
+  assert.match(bad.reason, /^check error: unparseable output/);
+});
+
+test("classifyHarnesses: pass (including off+missing) and fail when on+missing", () => {
+  const pass = classifyHarnesses([
+    { name: "codex", on: true, exe: "/fake/codex", missing: null },
+    { name: "antigravity", on: false, exe: null, missing: "agy was not found on PATH" },
+    { name: "claude-code", on: false, exe: null, missing: "claude was not found on PATH" },
+  ], FAKE_CTX);
+  assert.equal(pass.status, "pass");
+  assert.equal(pass.detail.harnesses.length, 3);
+
+  const fail = classifyHarnesses([
+    { name: "codex", on: true, exe: "/fake/codex", missing: null },
+    { name: "antigravity", on: true, exe: null, missing: "agy was not found on PATH" },
+    { name: "claude-code", on: false, exe: null, missing: null },
+  ], FAKE_CTX);
+  assert.equal(fail.status, "fail");
+  assert.equal(fail.reason, "antigravity: agy was not found on PATH");
+  assert.equal(fail.fix.kind, "offer");
+  assert.match(fail.fix.action, /^uv run --no-project --quiet '.*config\.py' set worker\.headless_harnesses '\["codex"\]'/);
+});
+
+test("classifyRoutingOffer: pass, warn empty, fail non-zero", () => {
+  const pass = classifyRoutingOffer({ status: 0, stdout: "antigravity list fetched 2026-12-09 04:02\nneon: gemini-4-neon\n", stderr: "" }, FAKE_CTX);
+  assert.equal(pass.status, "pass");
+
+  const warn = classifyRoutingOffer({ status: 0, stdout: "no list from codex\ndiscovered: nothing (no filter)\n", stderr: "" }, FAKE_CTX);
+  assert.equal(warn.status, "warn");
+  assert.equal(warn.reason, "no offered models cached");
+  assert.equal(warn.fix.kind, "offer");
+  assert.ok(warn.fix.action.startsWith("uv run --no-project --quiet \""));
+  assert.match(warn.fix.action, /route\.py" offer --refresh$/);
+
+  const fail = classifyRoutingOffer({ status: 1, stdout: "", stderr: "route error\n" }, FAKE_CTX);
+  assert.equal(fail.status, "fail");
+  assert.equal(fail.fix.kind, "report");
+});
+
+test("doctor CLI: setup checks under empty fixture home (real uv + tools)", () => withHome(({ run }) => {
+  const ids = ["migrations", "rules-claude", "rules-codex", "rules-antigravity", "config-links", "scheduled-jobs", "personal-store", "harnesses", "routing-offer"];
+  const result = run(ENTRY, ["--check", ids.join(",")]);
+  assert.equal(result.rc, 0, result.err);
+  const byId = new Map(JSON.parse(result.out).checks.map((row) => [row.id, row]));
+  assert.ok(byId.get("migrations").status === "pass" || byId.get("migrations").status === "warn", JSON.stringify(byId.get("migrations")));
+  assert.equal(byId.get("rules-claude").status, "warn");
+  assert.equal(byId.get("rules-claude").reason, "setup not run");
+  assert.equal(byId.get("rules-codex").status, "not tested");
+  assert.equal(byId.get("rules-antigravity").status, "not tested");
+  assert.equal(byId.get("config-links").status, "pass");
+  assert.equal(byId.get("config-links").reason, "one config dir");
+  assert.ok(byId.get("scheduled-jobs").status === "pass" || byId.get("scheduled-jobs").status === "warn", JSON.stringify(byId.get("scheduled-jobs")));
+  assert.equal(byId.get("personal-store").status, "not tested");
+  assert.equal(byId.get("harnesses").status, "pass");
+  assert.equal(byId.get("routing-offer").status, "warn");
+  assert.equal(byId.get("routing-offer").reason, "no offered models cached");
+}));
+
+test("doctor CLI: uv-dependent checks return not tested when uv is missing", () => withHome(({ home, run }) => {
+  const emptyPath = path.join(home, "empty-path");
+  fs.mkdirSync(emptyPath);
+  const result = run(ENTRY, ["--check", "migrations,rules-claude,config-links,personal-store,routing-offer"], { extraEnv: { PATH: emptyPath } });
+  assert.equal(result.rc, 0, result.err);
+  for (const row of JSON.parse(result.out).checks) {
+    assert.equal(row.status, "not tested", JSON.stringify(row));
+    assert.equal(row.reason, "uv not found", JSON.stringify(row));
+  }
 }));

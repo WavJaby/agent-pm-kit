@@ -14,7 +14,7 @@ import { acquire, LOCK_WAIT_MS, release, writeFileAtomic } from "./lockfile.mjs"
 import { projectRoot, stateRoot } from "./paths.mjs";
 import { pluginRoot } from "./plugin-root.ts";
 import { killProcessTree } from "./run-tool.mjs";
-import { HARNESS_TABLE, HARNESSES, harnessStatus, isHarnessName, SKILL, UsageError, type HarnessAccount, type HarnessName, type HarnessSpec } from "./worker-harness.ts";
+import { configCommand, HARNESS_TABLE, HARNESSES, harnessStatus, isHarnessName, SKILL, UsageError, type HarnessAccount, type HarnessName, type HarnessSpec } from "./worker-harness.ts";
 
 const POLL_MS = 1000;
 const STOP_MS = 15_000;
@@ -180,12 +180,6 @@ function repoFor(project: string, from?: string): Repo {
   if (!startRef) throw new UsageError("cannot resolve the default branch (origin/HEAD, main or master)");
   git(project, "rev-parse", "--verify", `${startRef}^{commit}`);
   return { common, startRef };
-}
-
-function configCommand(root: string, harnesses: string[]): string {
-  const file = path.join(root, "tools", "config.py").split(path.sep).join("/");
-  const quoted = file.includes("'") ? `"${file}"` : `'${file}'`;
-  return `uv run --no-project --quiet ${quoted} set ${HARNESSES} '${JSON.stringify(harnesses)}'`;
 }
 
 function requireHarness(root: string, harness: string): { harness: HarnessName; spec: HarnessSpec; config: ReturnType<typeof effective> } {
