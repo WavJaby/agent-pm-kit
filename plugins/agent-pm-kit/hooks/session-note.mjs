@@ -7,7 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { claudeImported, claudePreSplitImported, moduleOn, platformImported, setupRecord } from "../lib/modules.mjs";
 import { NAME, claudeDir, hookErrorLog, layoutOn, projectRoot, stateOn, stateRoot } from "../lib/paths.mjs";
-import { NOTE_MAX, fitRules, preSplit, workerRules } from "../lib/rules.mjs";
+import { NOTE_MAX, fitRules, nativeRuleFiles, preSplit, workerRules } from "../lib/rules.mjs";
 import { CAP_ROWS } from "../lib/worker-caps.mjs";
 import { PM, WORKER, addContext, readPayload, replyIsRead, role, sticky } from "./sticky.mjs";
 
@@ -57,11 +57,14 @@ export function agentNote(cwd, root = ROOT) {
   const head = "pm-kit worker agent: the Skill and Agent tools are off. " + docsRuleLine(root, dispatch);
   let caps = "";
   try { caps = capLine("", "native"); } catch (e) { hookError("session-note:config", e); }
-  const lines = [head, caps, intakeLine(root, dispatch)].filter(Boolean).join("\n");
   const state = stateRoot();
   const record = setupRecord(state);
   const reached = preSplit(record) ? claudePreSplitImported(state) : claudeImported(state);
-  const rules = workerRules(root, state, record, { reached, on: (n) => moduleOn(n) });
+  const on = (n) => moduleOn(n);
+  const files = reached ? nativeRuleFiles(root, state, record, on) : [];
+  const fallback = files.length ? `If your loaded instructions lack the Worker section, read these worker and shared rule files first: ${files.join(", ")}.` : "";
+  const lines = [head, fallback, caps, intakeLine(root, dispatch)].filter(Boolean).join("\n");
+  const rules = workerRules(root, state, record, { reached, on });
   if (!rules.length) return lines;
   const open = `${lines}\nWorker rules:\n\n`;
   return open + fitRules(rules, NOTE_MAX - sticky("session-note", WORKER, open).length);

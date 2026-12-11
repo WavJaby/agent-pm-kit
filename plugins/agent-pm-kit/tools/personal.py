@@ -159,14 +159,28 @@ def init_store():
     return True
 
 
-def sync(msg="sync"):
+def index_update():
+    """Validate entries and regenerate the index without touching the platform files or git."""
     rows, problems = load()
     b = bound(rows)
     if problems or b["over"]:
         return {"problems": problems, "bound": b, "written": []}, 1
     written = [personal_index()] if setup.write_if_changed(personal_index(), index_text(rows).encode("utf-8")) else []
-    written += codex_sync()
-    return {"problems": [], "bound": b, "written": written, "committed": git_commit(msg)}, 0
+    return {"problems": [], "bound": b, "written": written}, 0
+
+
+def sync(msg="sync"):
+    pending = {"error": f"run migration {setup.SPLIT_MIGRATION} before syncing", "written": []}
+    if setup.split_pending(setup.setup_record()):
+        return pending, 1
+    with setup.locked(os.path.join(setup.state_root(), "setup.json")):
+        if setup.split_pending(setup.setup_record()):
+            return pending, 1
+        out, rc = index_update()
+        if not rc:
+            out["written"] += codex_sync()
+            out["committed"] = git_commit(msg)
+        return out, rc
 
 
 def write_entry(src, typ, slug=None):

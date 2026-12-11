@@ -271,6 +271,9 @@ test("pre-split install (migration pending): a worker agent whose config dir loa
   installFlat(h);
   let c = agentStart(h);
   assert.doesNotMatch(c, /Worker rules:|old flat/);
+  const fallback = c.split("\n").find((line) => line.startsWith("If your loaded instructions lack the Worker section"));
+  assert.ok(fallback?.includes(path.join(h.state, "rules", "worker.md")), c);
+  assert.ok(fallback?.includes(path.join(h.state, "rules", "git.md")), c);
   assert.match(c, /^Intake command/m);
   fs.rmSync(path.join(h.home, ".claude"), { recursive: true });
   c = agentStart(h);
@@ -552,6 +555,15 @@ test("bootstrap: shipped texts changed in an unchanged rule set -> setup.py sync
   const flat = write(`.${NAME}/rules/git.md`, "# Git\n\n- old\n");
   assert.deepEqual(staleCopies(PLUGIN, state, JSON.parse(fs.readFileSync(setupJson, "utf8"))), []);
   assert.equal(fs.readFileSync(flat, "utf8"), "# Git\n\n- old\n");
+  // A partial platform import still carries flat names after the migration notice has been declined.
+  const split = "0.1.25_rules_split";
+  const migrations = currentRecord(home);
+  migrations.global.declined = [split];
+  write(`.${NAME}/migrations.json`, migrations);
+  const partial = { ...record({ offered }), platforms: { codex: { choice: "import", rules: ["git"] } } };
+  write(`.${NAME}/setup.json`, partial);
+  assert.equal(ctx(), "");
+  assert.deepEqual(staleCopies(PLUGIN, state, partial), []);
   // a record from before "offered" (the module questions it answered are unknown): set changed -> the nudge, no sync started (copies current)
   write(`.${NAME}/setup.json`, record({}));
   assert.match(ctx(), /changed since setup last recorded them/);

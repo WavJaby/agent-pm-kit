@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 """tools/migrate.py on a temp plugin copy with fixture migrations; temp HOME and projects only."""
-import importlib.util, json, locale, os, shutil, subprocess, sys, tempfile, unittest
+import importlib.util, json, locale, os, shutil, subprocess, sys, tempfile, time, unittest
 from unittest import mock
 
 TOOL = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools", "migrate.py")
@@ -2055,6 +2055,165 @@ class RulesSplit(unittest.TestCase):
             self.assertEqual(self.tree(f["home"]), after)
             self.assertEqual(migration.plan(f["home"]), [])
 
+    def test_plan_names_nested_files_and_edited_unkept_copies(self):
+        f = self.fixture("nested", platforms=("codex", "antigravity"), linked=True)
+        with mock.patch.dict(os.environ, f["env"]):
+            S = _setup_module()
+            source = os.path.join(f["rules"], "custom", "nested", "local.md")
+            S.write_bytes(source, b"# Nested user rules\n")
+            migration = self.migration()
+            plan = "\n".join(migration.plan(f["home"]))
+            self.assertIn(f"{source} -> ", plan)
+            self.assertIn(f"{os.path.join(f['rules'], 'git.md')}: differs from the shipped text, kept in the backup only", plan)
+            migration.apply(f["home"])
+            self.assertFalse(os.path.exists(source))
+            target = os.path.join(f["rules"], "shared", "custom", "nested", "local.md")
+            self.assertEqual(S.read_bytes(target), b"# Nested user rules\n")
+
+    def test_pending_notice_explains_updates_and_nudges_wait_after_decline(self):
+        notice = self.migration().WHILE_PENDING
+        self.assertIn("rule updates and setup nudges wait", notice)
+        self.assertIn("after a decline", notice)
+
+    def test_personal_index_regenerated_before_codex_override(self):
+        f = self.fixture("index", platforms=("codex",), linked=True)
+        with mock.patch.dict(os.environ, f["env"]):
+            S = _setup_module()
+            entry = os.path.join(S.personal_store(), "entries", "keep.md")
+            S.write_bytes(entry, b"---\nname: keep\ntype: user\ndescription: Keep this preference\n---\n\nBody.\n")
+            self.migration().apply(f["home"])
+            index = S.read_text(S.personal_index())
+            self.assertIn("read `entries/<slug>.md` beside this index first", index)
+            self.assertIn("keep [user] -- Keep this preference\n", index)
+            self.assertTrue(S.read_text(os.path.join(f["codex"], "AGENTS.override.md")).endswith(index))
+
+    @unittest.skipUnless(os.name == "nt", "Windows open handles prevent replacement")
+    def test_locked_codex_and_antigravity_files_leave_old_install_intact(self):
+        import _paths
+        for platform in ("codex", "antigravity"):
+            with self.subTest(platform=platform):
+                f = self.fixture("held-" + platform, platforms=("codex", "antigravity"), linked=True)
+                with mock.patch.dict(os.environ, f["env"]), mock.patch.object(_paths, "LOCK_WAIT_S", 0.2):
+                    S = _setup_module()
+                    if platform == "codex":
+                        path = os.path.join(f["codex"], "AGENTS.override.md")
+                        S.write_bytes(path, (S.OVR_HEAD + "\n\n# Old rules\n").encode())
+                    else:
+                        path = S.agy_file("decision-gate")
+                        old = S.agy_text("decision-gate").replace(b"/shared/", b"/")
+                        S.write_bytes(path, old)
+                        rec = S.setup_record()
+                        rec["platforms"][platform]["files"][os.path.basename(path)] = S.sha(old)
+                        S.write_record(rec)
+                    before, links = self.tree(f["home"]), self.links(S, f)
+                    migration = self.migration()
+                    with open(path, "rb"), self.assertRaisesRegex(RuntimeError, "put back"):
+                        migration.apply(f["home"])
+                    self.assertEqual(self.tree(f["home"]), before)
+                    self.assertEqual(self.links(S, f), links)
+                    self.assertTrue(migration.pending(f["home"]))
+                    migration.apply(f["home"])
+                    self.assertFalse(migration.pending(f["home"]))
+
+    @unittest.skipUnless(os.name == "nt", "Windows open handles prevent replacement")
+    def test_blocked_restore_names_file_and_still_restores_rules_links_and_record(self):
+        import _paths
+        f = self.fixture("held-on-rollback", platforms=("codex", "antigravity"), linked=True)
+        with mock.patch.dict(os.environ, f["env"]), mock.patch.object(_paths, "LOCK_WAIT_S", 0.2):
+            migration = self.migration()
+            S = migration._setup()
+            migration._setup = lambda: S
+            path = os.path.join(f["codex"], "AGENTS.override.md")
+            S.write_bytes(path, (S.OVR_HEAD + "\n\n# Old rules\n").encode())
+            before, links = self.tree(f["home"]), self.links(S, f)
+            platform_apply = S.platform_apply
+            handles = []
+
+            def lock_after_write(platform, *args, **kwargs):
+                result = platform_apply(platform, *args, **kwargs)
+                if platform == "codex":
+                    handles.append(open(path, "rb"))
+                    raise OSError("forced rollback with the new override open")
+                return result
+
+            try:
+                with mock.patch.object(S, "platform_apply", lock_after_write), self.assertRaisesRegex(RuntimeError, r"rollback failed: .*AGENTS\.override\.md"):
+                    migration.apply(f["home"])
+                self.assertTrue(migration.pending(f["home"]))
+                self.assertEqual(self.links(S, f), links)
+                partial = self.tree(f["home"])
+                partial.pop(os.path.relpath(path, f["home"]))
+                partial.pop(os.path.relpath(S.split_recovery_path(), f["home"]))
+                before.pop(os.path.relpath(path, f["home"]))
+                self.assertEqual(partial, before)
+            finally:
+                for handle in handles:
+                    handle.close()
+            migration.apply(f["home"])
+            self.assertFalse(migration.pending(f["home"]))
+
+    def test_interrupted_platform_steps_block_sync_and_resume_from_backup(self):
+        child = """
+import sys, os
+sys.path.insert(0, os.path.dirname(sys.argv[1]))
+from test_migrate import RulesSplit
+migration = RulesSplit().migration()
+setup = migration._setup()
+apply_platform = setup.platform_apply
+def crash(platform, *args, **kwargs):
+    if sys.argv[3] == 'before-codex' and platform == 'codex':
+        os._exit(79)
+    result = apply_platform(platform, *args, **kwargs)
+    if sys.argv[3] == 'after-codex' and platform == 'codex':
+        os._exit(79)
+    return result
+setup.platform_apply = crash
+migration._setup = lambda: setup
+migration.apply(sys.argv[2])
+"""
+        for stage in ("before-codex", "after-codex"):
+            with self.subTest(stage=stage):
+                f = self.fixture(stage, platforms=("codex", "antigravity"), linked=True, keep=("decision-gate",))
+                with mock.patch.dict(os.environ, f["env"]):
+                    S, migration = _setup_module(), self.migration()
+                    rec = S.setup_record()
+                    run = subprocess.run([sys.executable, "-c", child, __file__, f["home"], stage], env=f["env"],
+                                         capture_output=True, text=True)
+                    self.assertEqual(run.returncode, 79, run.stderr)
+                    self.assertTrue(migration.pending(f["home"]))
+                    before = self.tree(f["home"])
+                    self.assertEqual(S.sync_rules(), {"written": [], "codex": [], "recorded": False})
+                    self.assertEqual(self.tree(f["home"]), before)
+                    self.assertEqual(S.setup_record(), rec)
+                    expired = time.time() - S.LOCK_STALE_S - 1
+                    os.utime(os.path.join(f["state"], "setup.json.lock"), (expired, expired))
+                    migration.apply(f["home"])
+                    self.assertFalse(migration.pending(f["home"]))
+                    self.assertIn("user's whole kept file", S.read_text(S.installed_path("shared/decision-gate")))
+                    self.assertIn("/shared/decision-gate.md", S.read_text(S.agy_file("decision-gate")))
+
+    def test_platform_flat_record_blocks_sync_even_with_split_installed_names(self):
+        f = self.fixture("platform-flat", platforms=("codex",), choice="skip")
+        with mock.patch.dict(os.environ, f["env"]):
+            S = _setup_module()
+            S.write_record({**S.setup_record(), "installed": S.installed_names([])})
+            before = self.tree(f["home"])
+            self.assertTrue(self.migration().pending(f["home"]))
+            self.assertEqual(S.sync_rules(), {"written": [], "codex": [], "recorded": False})
+            self.assertEqual(self.tree(f["home"]), before)
+
+    def test_platform_only_import_preserves_unanswered_claude_setup(self):
+        f = self.fixture("codex-only", platforms=("codex",))
+        with mock.patch.dict(os.environ, f["env"]):
+            S = _setup_module()
+            rec = S.setup_record()
+            S.write_record({k: v for k, v in rec.items() if k not in ("choice", "rules")})
+            migration = self.migration()
+            migration.apply(f["home"])
+            self.assertFalse(migration.pending(f["home"]))
+            self.assertNotIn("choice", S.setup_record())
+            self.assertTrue(os.path.isfile(os.path.join(f["codex"], "AGENTS.override.md")))
+
     def test_relinks_every_legacy_config_link_and_reports_foreign_links(self):
         f = self.fixture("links", platforms=("codex", "antigravity"), linked=True)
         with mock.patch.dict(os.environ, f["env"]):
@@ -2066,7 +2225,9 @@ class RulesSplit(unittest.TestCase):
                 with open(os.path.join(cfg, ".claude.json"), "w", encoding="utf-8") as stream:
                     stream.write("{}")
                 os.makedirs(os.path.dirname(S.rules_link(cfg)), exist_ok=True)
-            S.make_dir_link(f["rules"], S.rules_link(extra))
+            intermediary = os.path.join(f["home"], "indirect-rules")
+            S.make_dir_link(f["rules"], intermediary)
+            S.make_dir_link(intermediary, S.rules_link(extra))
             elsewhere = os.path.join(f["home"], "elsewhere")
             os.makedirs(elsewhere)
             S.make_dir_link(elsewhere, S.rules_link(foreign))
@@ -2076,6 +2237,7 @@ class RulesSplit(unittest.TestCase):
             self.migration().apply(f["home"])
             shared = os.path.join(f["rules"], "shared")
             self.assertEqual(S.link_target(S.rules_link(extra)), S._key(shared))
+            self.assertTrue(S.is_link(intermediary))
             self.assertEqual(S.link_target(S.rules_link(foreign)), S._key(elsewhere))
 
     def test_claude_only_and_no_rules_imported(self):

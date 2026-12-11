@@ -61,8 +61,22 @@ export function staleCopies(root, state, rec) {
 /** A setup record from before the audience split: an installed name without its audience dir (flat <state>/rules/<name>.md; the global rules hold the whole set). Migration 0.1.25_rules_split converts it. tools/setup.py pre_split decides the same (tests/test_parity.py). */
 export function preSplit(rec) {
   if (rec === null || typeof rec !== "object") return false;
-  const lists = Object.hasOwn(rec, "installed") ? [rec.installed] : [rec.rules, rec.modules, ...Object.values(rec.platforms ?? {}).map((p) => p?.rules)];
-  return lists.filter(Array.isArray).flat().some((n) => !n.includes("/"));
+  const platforms = Object.values(rec.platforms ?? {});
+  const lists = Object.hasOwn(rec, "installed") ? [rec.installed, ...platforms.filter((p) => p?.choice === "import").map((p) => p.rules)]
+    : [rec.rules, rec.modules, ...platforms.map((p) => p?.rules)];
+  return lists.filter(Array.isArray).flat().some((n) => typeof n === "string" && !n.includes("/"));
+}
+
+/** Files to read when an older native agent definition omitted the global instructions. */
+export function nativeRuleFiles(root, state, rec, on) {
+  const rules = workerRules(root, state, rec, { reached: false, on });
+  if (preSplit(rec) && fs.existsSync(path.join(state, "rules", "worker.md"))) {
+    const dir = path.join(state, "rules");
+    const shared = audienceRules(root, state, "shared", on)
+      .map(({ file }) => path.join(dir, path.basename(file))).filter((file) => fs.existsSync(file));
+    return [...new Set([...rules.map(({ file }) => file), ...shared])];
+  }
+  return rules.map(({ file }) => file);
 }
 
 const part = (file) => ({ file, text: fs.readFileSync(file, "utf8").trim() });

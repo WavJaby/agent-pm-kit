@@ -37,7 +37,7 @@ const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, "utf8")); }
 const RULES_SPLIT_MIGRATION = "0.1.25_rules_split";
 const rulesSplitPending = (state, done) => {
   const pending = readJson(path.join(state, "migrations.json")).global?.pending;
-  return preSplit(done) || (Array.isArray(pending) && pending.some((m) => m.id === RULES_SPLIT_MIGRATION));
+  return preSplit(done) || fs.existsSync(path.join(state, "rules-split-recovery.json")) || (Array.isArray(pending) && pending.some((m) => m.id === RULES_SPLIT_MIGRATION));
 };
 
 // A notice = {text ("" = nothing to say), mark?: records it as delivered, run only after the emit}, or null.
@@ -67,6 +67,7 @@ function nudge(state) {
  *  Detached (no hook waits on Python): this session may load the old texts, the next one the new. A failing sync lands in hook-errors.log via the launcher. -> started. */
 function syncRules(state) {
   const done = readJson(path.join(state, "setup.json"));
+  if (rulesSplitPending(state, done)) return false;
   const shipped = rulesSha(root, Array.isArray(done.modules) ? done.modules : []);
   const imports = [done.choice === "import" ? done.rules_sha : shipped, ...Object.keys(PLATFORM_NAME).map((p) => (done.platforms?.[p]?.choice === "import" ? done.platforms[p].rules_sha : shipped))];
   if (!staleCopies(root, state, done).length && !(setUnchanged(root, done) && imports.some((s) => s !== shipped))) return false;

@@ -67,7 +67,7 @@ from datetime import datetime
 
 PLUGIN_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 sys.path.insert(0, os.path.join(PLUGIN_ROOT, "skills", "delegation-orchestrator", "scripts"))
-from _paths import NAME, agy_path, codex_homes, config_dirs, locked, personal_index, replace, state_root  # the one Python home of the name and the state root (lib/paths.mjs is the other)
+from _paths import LOCK_POLL_S, LOCK_STALE_S, LOCK_WAIT_S, NAME, agy_path, codex_homes, config_dirs, locked, personal_index, replace, state_root  # the one Python home of the name and the state root (lib/paths.mjs is the other)
 RULES_DIR = os.path.join(PLUGIN_ROOT, "rules")  # core rule files in shared/ pm/ worker/; modules.json + modules/ beside them (MOD_ROOT)
 AUDIENCES = ("shared", "pm", "worker")  # one dir per audience, the same in <state>/rules; only shared/ reaches a platform's global rules, pm/ + worker/ come from the role-rules hook
 BINDS_DIR = {"all": "shared", "pm": "pm", "workers": "worker"}  # a module's binds -> its audience dir
@@ -283,10 +283,43 @@ def backup(cfg):
 
 
 def put_back(src, dst):
-    """Copies src over dst as a new file. A hard link at dst is unlinked first: copy2 would write through it into the primary's file."""
-    if os.path.lexists(dst):
-        os.remove(dst)
-    shutil.copy2(src, dst)
+    """Restore differing bytes via replacement, without writing through a hard link."""
+    data = read_bytes(src)
+    if data is None:
+        raise FileNotFoundError(src)
+    if read_bytes(dst) != data:
+        tmp = f"{dst}.{os.getpid()}.tmp"
+        shutil.copy2(src, tmp)
+        replace(tmp, dst)
+
+
+def remove_file(path):
+    """Retry Windows sharing violations on deletion, as replace does for writes."""
+    import time
+    end = time.monotonic() + LOCK_WAIT_S
+    while True:
+        try:
+            os.remove(path)
+            return
+        except FileNotFoundError:
+            return
+        except PermissionError as e:
+            if getattr(e, "winerror", None) not in (5, 32) or time.monotonic() >= end:
+                raise
+        time.sleep(LOCK_POLL_S)
+
+
+def restore_files(actions):
+    """Attempt every named restore action even when one target is blocked."""
+    done, errors = {}, []
+    for path, action in actions:
+        try:
+            done[path] = action()
+        except OSError as e:
+            errors.append(f"{path}: {e}")
+    if errors:
+        raise OSError("; ".join(errors))
+    return done
 
 
 def restore(d):
@@ -295,19 +328,17 @@ def restore(d):
     if m.get("kind") == "links":
         return restore_links(d, m)
     if m.get("kind") == "files":  # backup --platform
-        done = {}
-        for rec in m["files"]:
+        def restore_one(rec):
             p = rec["path"]
             if rec["existed"]:
                 os.makedirs(os.path.dirname(p), exist_ok=True)
                 put_back(os.path.join(d, rec["saved"]), p)
-                done[p] = "restored"
-            elif os.path.lexists(p):
-                os.remove(p)
-                done[p] = "removed"
-            else:
-                done[p] = "absent"
-        return done
+                return "restored"
+            if os.path.lexists(p):
+                remove_file(p)
+                return "removed"
+            return "absent"
+        return restore_files((rec["path"], lambda rec=rec: restore_one(rec)) for rec in m["files"])
     done = {}
     for t, existed in m["files"].items():
         dst = os.path.join(m["config_dir"], t)
@@ -418,7 +449,31 @@ def pre_modules(rec):
 
 def pre_split(rec):
     """A record from before the audience split: an installed name without its audience dir (flat <state>/rules/<name>.md). Migration 0.1.25_rules_split converts it and reads it to do so."""
-    return any("/" not in n for n in recorded_names(rec))
+    imported = [p.get("rules") for p in (rec.get("platforms") or {}).values() if isinstance(p, dict) and p.get("choice") == "import"]
+    return any(isinstance(n, str) and "/" not in n for n in recorded_names(rec)) or any(
+        isinstance(n, str) and "/" not in n for rules in imported if isinstance(rules, list) for n in rules)
+
+
+def split_recovery_path():
+    return os.path.join(state_root(), "rules-split-recovery.json")
+
+
+def split_config_dirs(root=None):
+    dirs = config_dirs() if root is None else config_dirs(root)
+    links = read_json(os.path.join(state_root(), "config-links.json"))
+    dirs.extend(p for p in [links.get("primary"), *(links.get("mirrors") or [])] if isinstance(p, str))
+    unique = {}
+    for d in dirs:
+        unique.setdefault(canon(d), d)
+    return list(unique.values())
+
+
+def flat_rule_links(root=None):
+    return [d for d in split_config_dirs(root) if link_reaches(d, installed_dir())]
+
+
+def split_pending(rec, root=None):
+    return pre_split(rec) or os.path.lexists(split_recovery_path()) or bool(flat_rule_links(root))
 
 
 def refuse_unmigrated():
@@ -755,11 +810,11 @@ def sync_rules():
     """`sync`: the installed copies follow this plugin root (module docstring). Serialised on setup.json's lock: parallel session starts each start one."""
     nothing = {"written": [], "codex": [], "recorded": False}
     rec = setup_record()
-    if not isinstance(rec.get("installed"), list) or pre_split(rec):  # before the lock: it would create <state>; pre-split: the old copies stay until migration 0.1.25_rules_split
+    if not isinstance(rec.get("installed"), list) or split_pending(rec):  # before the lock: it would create <state>
         return nothing
     with locked(os.path.join(state_root(), "setup.json")):
         rec = setup_record()
-        if not isinstance(rec.get("installed"), list) or pre_split(rec):
+        if not isinstance(rec.get("installed"), list) or split_pending(rec):
             return nothing
         keep = set(rec.get("keep") or [])
         if isinstance(rec.get("modules"), list):  # a group the record never offered: its default member joins the installed set now, not when the unanswered nudge is answered
@@ -908,23 +963,30 @@ def write_set(plan):
                 raise OSError(f"{p}: selftest write failure")
             if data is None:
                 if os.path.lexists(p):
-                    os.remove(p)
+                    remove_file(p)
                     changed.append(p)
             elif write_if_changed(p, data):
                 changed.append(p)
         bad = [p for p, data in plan if read_bytes(p) != data]
         if bad:
             raise OSError(f"verify failed: {', '.join(bad)}")
-    except Exception:
-        for p, _ in plan:
+    except Exception as e:
+        def restore_one(p):
             if prev[p] is None:
-                if os.path.lexists(p):
-                    os.remove(p)
-            elif read_bytes(p) != prev[p]:
+                remove_file(p)
+            else:
                 write_if_changed(p, prev[p])
-        for d in sorted(made, key=len, reverse=True):
+
+        def remove_empty(d):
             if os.path.isdir(d) and not os.listdir(d):
                 os.rmdir(d)
+
+        files = [(p, lambda p=p: restore_one(p)) for p in prev]
+        dirs = [(d, lambda d=d: remove_empty(d)) for d in sorted(made, key=len, reverse=True)]
+        try:
+            restore_files(files + dirs)
+        except OSError as rollback:
+            raise OSError(f"{e}; rollback incomplete: {rollback}") from e
         raise
     return changed
 
