@@ -81,6 +81,7 @@ export function routingInput(p, ts = Date.now()) {
     model: (agent ? input.model ?? p.tool_response?.resolvedModel : target.model) ?? "?",
     provider: target.providerInstanceId ?? null,
     options: target.options ?? {},
+    ...(target.acct === undefined ? {} : { acct: target.acct }),
     cwd: p.cwd ?? process.cwd(),
     id: dispatchId(p) ?? undefined,
   };
@@ -376,14 +377,16 @@ export function readLedger(file) {
 export async function record(event, obj, ts = new Date().toISOString()) {
   if (!["dispatch", "report", "cancel", "consult"].includes(event)) throw new Error(`unknown event ${event}`);
   if (typeof obj?.id !== "string" || !obj.id) throw new Error("event requires id");
-  if (event === "dispatch" && !["codex", "antigravity"].includes(obj.provider)) throw new Error("invalid provider");
+  if (event === "dispatch" && !["codex", "antigravity", "claude-code"].includes(obj.provider)) throw new Error("invalid provider");
   if (event === "report" && !["completed", "failed"].includes(obj.status)) throw new Error("invalid report status");
   if (event === "consult" && !["pm", "review"].includes(obj.by)) throw new Error("invalid consult by");
   const cwd = obj.cwd ?? process.cwd();
   const root = projectRoot(cwd);
   const notes = [];
   const notice = (write) => { try { write(); } catch (e) { notes.push(`routing row refused: ${e?.message ?? e}`); } };
-  const payload = { session_id: obj.session, cwd, tool_name: "mcp__t3-code__delegate_task", tool_input: { task: obj.brief, target: { model: obj.model, providerInstanceId: obj.provider, options: { [obj.provider === "codex" ? "reasoningEffort" : "thought_level"]: obj.effort } } }, tool_response: JSON.stringify({ taskId: obj.id, childThreadId: obj.thread }) };
+  const effortKey = obj.provider === "codex" ? "reasoningEffort" : obj.provider === "antigravity" ? "thought_level" : "effort";
+  const target = { model: obj.model, providerInstanceId: obj.provider, options: { [effortKey]: obj.effort }, ...(obj.acct === undefined ? {} : { acct: obj.acct }) };
+  const payload = { session_id: obj.session, cwd, tool_name: "mcp__t3-code__delegate_task", tool_input: { task: obj.brief, target }, tool_response: JSON.stringify({ taskId: obj.id, childThreadId: obj.thread }) };
   const routeDispatch = () => notice(() => { const input = routingInput(payload, Date.parse(ts)); if (input) routingRow(input); });
   if (root === null || !stateOn(root)) { if (event === "dispatch") routeDispatch(); return notes.join("\n\n"); }
   const file = docsPaths(root).ledger;

@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
+import { candidates } from "./account-core.mjs";
 import { effective } from "./config.mjs";
 import { startDetached } from "./detach-core.mjs";
 import { parseBrief, record } from "./dispatch-log.mjs";
@@ -13,7 +14,7 @@ import { acquire, LOCK_WAIT_MS, release, writeFileAtomic } from "./lockfile.mjs"
 import { projectRoot, stateRoot } from "./paths.mjs";
 import { pluginRoot } from "./plugin-root.ts";
 import { killProcessTree } from "./run-tool.mjs";
-import { HARNESS_TABLE, isHarnessName, UsageError, type HarnessName, type HarnessSpec } from "./worker-harness.ts";
+import { HARNESS_TABLE, isHarnessName, UsageError, type HarnessAccount, type HarnessName, type HarnessSpec } from "./worker-harness.ts";
 
 const SKILL = "delegation-orchestrator";
 const HARNESSES = "worker.headless_harnesses";
@@ -24,7 +25,7 @@ const PROCESS_QUERY_MS = 5000; // Bound the OS query while holding a run lock.
 const START_MS = LOCK_WAIT_MS + PROCESS_QUERY_MS + POLL_MS;
 const WORKTREE_NOTE = "Do not run git commit: the launcher commits your working tree when you end.";
 const USAGE = `Usage:
-  worker_run start --harness codex|antigravity --model M --effort E [--isolation worktree|none] [--from BRANCH] [--network] [--project DIR] BRIEF_FILE
+  worker_run start --harness codex|antigravity|claude-code [--account NAME] --model M --effort E [--isolation worktree|none] [--from BRANCH] [--network] [--project DIR] BRIEF_FILE
   worker_run answer ID TEXT|-
   worker_run continue ID TEXT|-
   worker_run wait ID [--timeout SECONDS]
@@ -54,6 +55,7 @@ type Run = {
   dispatch_session: string | null;
   executable: [string, ...string[]];
   resume_session?: string | null;
+  account?: HarnessAccount | null;
 };
 type Result = {
   id: string;
@@ -198,6 +200,19 @@ function requireHarness(root: string, harness: string): { harness: HarnessName; 
   return { harness, spec: HARNESS_TABLE[harness], config };
 }
 
+function resolveAccount(name: string | undefined): HarnessAccount {
+  const cands = candidates();
+  const known = cands.map((c) => c.name).join(", ") || "none";
+  if (!name?.trim()) throw new UsageError(`--account is required for harness "claude-code"; known: ${known}`);
+  const hits = cands.filter((c) => c.name === name);
+  if (hits.length === 1) {
+    const hit = hits[0]!;
+    return { name: hit.name, cfg: hit.isDefault ? null : hit.dir, acct: hit.acct ?? null };
+  }
+  if (hits.length > 1) throw new UsageError(`account "${name}" names ${hits.length} dirs: ${hits.map((c) => c.dir).join(", ")}`);
+  throw new UsageError(`unknown account "${name}"; known: ${known}`);
+}
+
 // Task is a brief token; the run ID also has to be a single portable path component.
 const RUN_NAME = /^[^\s/\\:*?"<>|\x00-\x1f]+$/u;
 const ATTEMPT_RE = /^(.*-[1-9]\d*)(?:\.([2-9]|[1-9]\d+))?$/;
@@ -246,7 +261,7 @@ function spawnWorker(dir: string, run: Run): { child: ChildProcess; done: Promis
   const spec = HARNESS_TABLE[run.harness];
   const hRun = { ...run, cwd: cwdOf(run) };
   const args = run.resume_session ? spec.resumeArgs(dir, hRun, run.resume_session) : spec.startArgs(dir, hRun);
-  const env = Object.keys(spec.env).length ? { ...process.env, ...spec.env } : process.env;
+  const env = spec.env(hRun);
   const fds: number[] = [];
   try {
     fds.push(fs.openSync(path.join(dir, "brief.md"), "r"));
@@ -359,7 +374,7 @@ async function waitForSupervisor(dir: string, child: ChildProcess): Promise<void
 async function start(root: string, entry: string, args: string[]): Promise<number> {
   const { values, positionals } = parseArgs({
     args, allowPositionals: true, options: {
-      harness: { type: "string" }, model: { type: "string" }, effort: { type: "string" },
+      harness: { type: "string" }, account: { type: "string" }, model: { type: "string" }, effort: { type: "string" },
       isolation: { type: "string" }, from: { type: "string" }, network: { type: "boolean" }, project: { type: "string" },
     },
   });
@@ -369,6 +384,8 @@ async function start(root: string, entry: string, args: string[]): Promise<numbe
   if (isolation !== undefined && isolation !== "worktree" && isolation !== "none") throw new UsageError("isolation must be worktree or none");
   const { harness: validHarness, spec, config } = requireHarness(root, harness);
   if (values.network && !spec.supportsNetwork) throw new UsageError(`harness "${validHarness}" does not support --network`);
+  if (!spec.requiresAccount && values.account !== undefined) throw new UsageError(`--account is not valid for harness "${validHarness}"`);
+  const account = spec.requiresAccount ? resolveAccount(values.account) : null;
   const executable = spec.resolveExecutable();
   const project = values.project === undefined ? projectRoot(process.cwd()) ?? process.cwd() : fs.realpathSync.native(values.project);
   if (!fs.statSync(project).isDirectory()) throw new UsageError(`project is not a directory: ${project}`);
@@ -379,13 +396,15 @@ async function start(root: string, entry: string, args: string[]): Promise<numbe
   if (values.from !== undefined && !useWorktree) throw new UsageError("--from needs --isolation worktree");
   const repo = useWorktree ? repoFor(project, values.from) : null;
   if (repo) git(project, "check-ref-format", `refs/heads/${task}-1`);
-  const note = workerNote(root, project, validHarness);
-  const text = [note, ...(repo ? [WORKTREE_NOTE] : []), brief].filter(Boolean).join("\n\n");
+  const text = spec.injectsBriefNotes
+    ? [workerNote(root, project, validHarness), ...(repo ? [WORKTREE_NOTE] : []), brief].filter(Boolean).join("\n\n")
+    : brief;
   const { id, dir } = claim(project, task);
   const run: Run = {
     id, project, harness: validHarness, model, effort, role, task, worktree: null, branch: null, base: null,
     network: values.network ?? false, launcher_pid: process.pid, supervisor_pid: null, child_pid: null, child_started: null,
     started: new Date().toISOString(), dispatch_session: process.env.CLAUDE_CODE_SESSION_ID ?? null, executable,
+    ...(account ? { account } : {}),
   };
   let dispatched = false;
   try {
@@ -404,7 +423,8 @@ async function start(root: string, entry: string, args: string[]): Promise<numbe
     fs.writeFileSync(path.join(dir, "brief.md"), text);
     for (const filename of ["events.jsonl", "stderr.log", "report.md"]) fs.writeFileSync(path.join(dir, filename), "");
     const notice = await record("dispatch", {
-      id, provider: harness, model, effort, brief, cwd: project, session: run.dispatch_session, worktree: run.worktree ?? undefined,
+      id, provider: validHarness, model, effort, brief, cwd: project, session: run.dispatch_session,
+      worktree: run.worktree ?? undefined, ...(account ? { acct: account.acct } : {}),
     });
     dispatched = true;
     if (notice) console.error(notice);
@@ -518,6 +538,7 @@ async function resume(mode: "answer" | "continue", root: string, entry: string, 
       supervisor_pid: null, child_pid: null, child_started: null, started: new Date().toISOString(),
       dispatch_session: process.env.CLAUDE_CODE_SESSION_ID ?? firstRun.dispatch_session ?? null,
       executable, resume_session: session,
+      ...(firstRun.account ? { account: firstRun.account } : {}),
     };
     let launched = false;
     try {

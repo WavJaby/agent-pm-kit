@@ -11,7 +11,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), 
 TOOL = os.path.join(ROOT, "tools", "config.py")
 SKILL = "delegation-orchestrator"
 DEFAULTS = os.path.join(ROOT, "skills", SKILL, "config.defaults.json")
-AMBIENT = ("CLAUDE_CONFIG_DIR", "T3CODE_THREAD_ID")
+AMBIENT = ("CLAUDE_CONFIG_DIR", "T3CODE_THREAD_ID", "AGENT_PM_KIT_WORKER")
 sys.path.insert(0, os.path.dirname(TOOL))  # in process: the same parse and listing code the CLI runs
 sys.path.insert(0, os.path.join(ROOT, "skills", SKILL, "scripts"))
 import config as cfgtool  # noqa: E402
@@ -87,7 +87,7 @@ class Cli(unittest.TestCase):
     def test_list_choices_and_headless_harness_config(self):
         key = "worker.headless_harnesses"
         entry = defaults()[key]
-        for value, allowed in [([], True), (["codex"], True), (["antigravity"], True), (["codex", "antigravity"], True), (["nope"], False), ("codex", False)]:
+        for value, allowed in [([], True), (["codex"], True), (["antigravity"], True), (["claude-code"], True), (["codex", "antigravity", "claude-code"], True), (["nope"], False), ("codex", False)]:
             with self.subTest(value=value):
                 self.assertEqual(_config.valid_for(entry, value), allowed)
         self.assertFalse(_config.valid_for({"value": ["a", "b"]}, ["a"]))

@@ -44,7 +44,7 @@ export function isDelegatedThread(env = process.env) {
 /** PM | Worker. p = hook payload. No evidence of Worker -> PM, sdk-* entrypoints included: T3 runs the PM through the Agent SDK. */
 export function role(p, env = process.env) {
   if (p.agent_id) return WORKER; // native subagent or teammate
-  if (isDelegatedThread(env)) return WORKER; // startup + briefs with neither head
+  if (env.AGENT_PM_KIT_WORKER || isDelegatedThread(env)) return WORKER; // startup + briefs with neither head
   const first = firstPrompt(p.transcript_path) ?? p.prompt; // at the first UserPromptSubmit the transcript has no prompt yet
   if (first !== undefined && isBrief(first)) return WORKER;
   return PM;

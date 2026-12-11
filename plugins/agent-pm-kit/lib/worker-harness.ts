@@ -3,10 +3,18 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
+import { stateRoot } from "./paths.mjs";
 
-export type HarnessName = "codex" | "antigravity";
+export type HarnessName = "codex" | "antigravity" | "claude-code";
+
+export type HarnessAccount = {
+  name: string;
+  cfg: string | null;
+  acct: string | null;
+};
 
 export type HarnessRun = {
+  id: string;
   harness: HarnessName;
   model: string;
   effort: string;
@@ -15,6 +23,7 @@ export type HarnessRun = {
   started: string;
   executable: [string, ...string[]];
   resume_session?: string | null;
+  account?: HarnessAccount | null;
 };
 
 export type HarnessOutcome = {
@@ -29,8 +38,10 @@ export type HarnessOutcome = {
 
 export type HarnessSpec = {
   supportsNetwork: boolean;
+  requiresAccount: boolean;
+  injectsBriefNotes: boolean;
   resolveExecutable: () => [string, ...string[]];
-  env: Record<string, string>;
+  env: (run: HarnessRun) => NodeJS.ProcessEnv;
   startArgs: (dir: string, run: HarnessRun) => string[];
   resumeArgs: (dir: string, run: HarnessRun, session: string) => string[];
   readOutcome: (dir: string, run: HarnessRun) => Promise<HarnessOutcome>;
@@ -53,7 +64,7 @@ function readText(file: string): string | null {
   catch (e) { if (errorCode(e) === "ENOENT") return null; throw e; }
 }
 
-function resolveBin(envVar: string, name: string): [string, ...string[]] {
+function resolveBin(envVar: string, name: string, { toolsJson = false } = {}): [string, ...string[]] {
   // Tests inject argv because Windows cannot execute a .cmd shim without a shell.
   if (process.env[envVar] !== undefined) {
     let argv: unknown;
@@ -63,6 +74,12 @@ function resolveBin(envVar: string, name: string): [string, ...string[]] {
       throw new UsageError(`${envVar} must be a JSON argv array`);
     }
     return argv as [string, ...string[]];
+  }
+  if (toolsJson) {
+    try {
+      const stored = (JSON.parse(fs.readFileSync(path.join(stateRoot(), "tools.json"), "utf8")) as Record<string, unknown>)?.[name];
+      if (typeof stored === "string" && stored && fs.statSync(stored).isFile()) return [stored];
+    } catch { /* missing, malformed or stale: fall back to PATH */ }
   }
   const win = process.platform === "win32";
   const dirs = (process.env.PATH ?? "").split(path.delimiter);
@@ -267,22 +284,148 @@ async function readAgyOutcome(dir: string, run: HarnessRun): Promise<HarnessOutc
   };
 }
 
+// PM-session variables stripped from headless claude-code workers (plus T3CODE_*); user settings like CLAUDE_CODE_GIT_BASH_PATH stay.
+const CLAUDE_STRIP_ENV = new Set([
+  "CLAUDECODE",
+  "CLAUDE_EFFORT",
+  "CLAUDE_PID",
+  "CLAUDE_CODE_ENTRYPOINT",
+  "CLAUDE_CODE_EXECPATH",
+  "CLAUDE_CODE_SESSION_ID",
+  "CLAUDE_CODE_SESSION_ATTENDED",
+  "CLAUDE_CODE_CHILD_SESSION",
+  "CLAUDE_CODE_CHILD_NOTES_DIR",
+  "CLAUDE_CODE_TASK_LIST_ID",
+  "CLAUDE_CODE_MESSAGING_SOCKET",
+  "CLAUDE_CODE_MESSAGING_TOKEN",
+  "CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS",
+  "CLAUDE_AGENT_SDK_VERSION",
+  "CLAUDE_CONFIG_DIR",
+  "AGENT_PM_KIT_WORKER",
+]);
+
+function claudeEnv(run: HarnessRun): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  const win = process.platform === "win32";
+  for (const key of Object.keys(env)) {
+    const norm = win ? key.toUpperCase() : key;
+    if (CLAUDE_STRIP_ENV.has(norm) || norm.startsWith("T3CODE_")) delete env[key];
+  }
+  if (run.account?.cfg) env.CLAUDE_CONFIG_DIR = run.account.cfg;
+  env.AGENT_PM_KIT_WORKER = run.id;
+  return env;
+}
+
+function claudeBaseArgs(run: HarnessRun): string[] {
+  return [
+    ...run.executable.slice(1),
+    "-p",
+    "--model", run.model,
+    "--effort", run.effort,
+    "--permission-mode", "auto",
+    "--permission-prompts", "none",
+    "--output-format", "stream-json",
+    "--verbose",
+  ];
+}
+
+function formatClaudeDenial(entry: unknown): string | null {
+  if (!entry || typeof entry !== "object") return null;
+  const obj = entry as Record<string, unknown>;
+  const tool = typeof obj.tool_name === "string" && obj.tool_name ? obj.tool_name : "unknown";
+  const input = obj.tool_input;
+  let detail = "";
+  if (input && typeof input === "object") {
+    const rec = input as Record<string, unknown>;
+    if (typeof rec.command === "string" && rec.command) detail = rec.command;
+    else if (typeof rec.file_path === "string" && rec.file_path) detail = rec.file_path;
+    else detail = JSON.stringify(rec);
+  } else if (input !== undefined) {
+    detail = typeof input === "string" ? input : JSON.stringify(input);
+  }
+  detail = detail.replace(/\r?\n/g, " ").slice(0, 200);
+  return detail ? `${tool}: ${detail}` : tool;
+}
+
+async function readClaudeOutcome(dir: string, _run: HarnessRun): Promise<HarnessOutcome> {
+  let initSession: string | null = null;
+  let resultSession: string | null = null;
+  let sawResult = false;
+  let subtype: string | null = null;
+  let isError = false;
+  let resultText: string | null = null;
+  let denials: string[] = [];
+  const file = path.join(dir, "events.jsonl");
+  if (fs.existsSync(file)) {
+    const lines = createInterface({ input: fs.createReadStream(file), crlfDelay: Infinity });
+    for await (const line of lines) {
+      let event: Record<string, unknown>;
+      try { event = JSON.parse(line) as Record<string, unknown>; } catch { continue; }
+      if (event?.type === "system" && event?.subtype === "init" && typeof event.session_id === "string") {
+        initSession = event.session_id;
+      }
+      if (event?.type === "result") {
+        sawResult = true;
+        if (typeof event.session_id === "string") resultSession = event.session_id;
+        subtype = typeof event.subtype === "string" ? event.subtype : null;
+        isError = event.is_error === true;
+        resultText = typeof event.result === "string" ? event.result : null;
+        denials = Array.isArray(event.permission_denials)
+          ? event.permission_denials.map(formatClaudeDenial).filter((s): s is string => s !== null)
+          : [];
+      }
+    }
+  }
+  const stderr = readText(path.join(dir, "stderr.log")) ?? "";
+  const hasResult = resultText !== null && resultText.trim().length > 0;
+  const completed = sawResult && subtype === "success" && !isError && hasResult;
+  let error: string | null = null;
+  if (!completed) {
+    if (!sawResult) error = stderrCause(stderr);
+    else if (isError || subtype !== "success") error = (hasResult ? resultText!.trim() : null) ?? subtype ?? stderrCause(stderr);
+    else error = denials[0] ?? stderrCause(stderr) ?? "empty result";
+  }
+  return {
+    session: initSession ?? resultSession,
+    completed,
+    error,
+    reportText: resultText,
+    denials,
+    escalations: [],
+    missingCompletionError: "missing result event",
+  };
+}
+
 export const HARNESS_TABLE: Record<HarnessName, HarnessSpec> = {
   codex: {
     supportsNetwork: true,
+    requiresAccount: false,
+    injectsBriefNotes: true,
     resolveExecutable: () => resolveBin("WORKER_RUN_CODEX", "codex"),
-    env: {},
+    env: () => ({ ...process.env }),
     startArgs: (dir, run) => [...codexCommonArgs(dir, run), "-C", run.cwd, "-"],
     resumeArgs: (dir, run, session) => [...codexCommonArgs(dir, run), "resume", session, "-"],
     readOutcome: readCodexOutcome,
   },
   antigravity: {
     supportsNetwork: false,
+    requiresAccount: false,
+    injectsBriefNotes: true,
     resolveExecutable: () => resolveBin("WORKER_RUN_AGY", "agy"),
-    env: { AGY_CLI_DISABLE_AUTO_UPDATE: "true" },
+    env: () => ({ ...process.env, AGY_CLI_DISABLE_AUTO_UPDATE: "true" }),
     startArgs: (_dir, run) => agyBaseArgs(run),
     resumeArgs: (_dir, run, session) => [...agyBaseArgs(run), "--conversation", session],
     readOutcome: readAgyOutcome,
+  },
+  "claude-code": {
+    supportsNetwork: false,
+    requiresAccount: true,
+    injectsBriefNotes: false,
+    resolveExecutable: () => resolveBin("WORKER_RUN_CLAUDE", "claude", { toolsJson: true }),
+    env: claudeEnv,
+    startArgs: (_dir, run) => claudeBaseArgs(run),
+    resumeArgs: (_dir, run, session) => [...claudeBaseArgs(run), "--resume", session],
+    readOutcome: readClaudeOutcome,
   },
 };
 

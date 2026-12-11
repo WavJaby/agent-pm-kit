@@ -29,6 +29,8 @@ test("session-acct: default dir, then a named dir inside T3, one row each", () =
   assert.notEqual(b.acct, KEY);
   assert.equal(b.source, "resume");
   assert.equal(b.thread, "thread:delegated-task:x");
+  assert.equal(run(hook("session-acct.mjs"), [], { input: startPayload(home), extraEnv: { AGENT_PM_KIT_WORKER: "run-1", T3CODE_THREAD_ID: "parent" } }).rc, 0);
+  assert.equal(rows(path.join(state, "session-acct.jsonl"))[2].thread, "thread:delegated-task:worker-run:run-1");
 }));
 
 test("session-acct: no login -> acct null; malformed payload -> exit 0, no row", () => withHome(({ home, state, run }) => {
@@ -60,6 +62,8 @@ test("session-note: PM by default (no note of its own: silent with default confi
   assert.equal(pm.out, "");
   assert.match(ctx(startPayload(home, "startup", { agent_id: "a1" })), /-> Worker;/);
   assert.match(ctx(startPayload(home), { T3CODE_THREAD_ID: "thread:delegated-task:x" }), /-> Worker;/);
+  assert.match(ctx(startPayload(home), { AGENT_PM_KIT_WORKER: "run-1" }), /-> Worker;/);
+  assert.equal(run(hook("session-note.mjs"), [], { input: startPayload(home), extraEnv: { AGENT_PM_KIT_WORKER: "" } }).out, "");
   write("t.jsonl", JSON.stringify({ type: "user", message: { content: "Role: implementer\nTask: x" } }) + "\n");
   assert.match(ctx(startPayload(home, "compact")), /-> Worker;/);
   assert.doesNotMatch(ctx(startPayload(home, "startup", { agent_id: "a1" })), /[　-鿿]/);

@@ -58,11 +58,15 @@ assert.equal(fs.existsSync(routing), false);
 const invalid = await record("dispatch", { ...obj, id: "bad", brief: "Kind: bounded" }, ts);
 assert.match(invalid, /routing row refused:/);
 assert.equal(rows().find(r => r.id === "bad").task, null);
-for (const [id, provider, model, effort] of [["codex", "codex", "gpt-6.2-sol", "high"], ["agy", "antigravity", "gemini-4-neon", "low"]]) {
-  assert.equal(await record("dispatch", { ...obj, id, provider, model, effort, brief: "Task: " + id + "\\nKind: bounded" }, ts), "");
+for (const [id, provider, model, effort, extra] of [["codex", "codex", "gpt-6.2-sol", "high", {}], ["agy", "antigravity", "gemini-4-neon", "low", {}], ["claude", "claude-code", "claude-sonnet-5-5", "medium", { acct: "200000000002" }]]) {
+  assert.equal(await record("dispatch", { ...obj, id, provider, model, effort, ...extra, brief: "Task: " + id + "\\nKind: bounded" }, ts), "");
 }
 const routed = fs.readFileSync(routing, "utf8").trim().split("\\n").map(JSON.parse);
-assert.deepEqual(routed.map(r => [r.id, r.candidate.harness, r.candidate.effort]), [["codex", "codex", "high"], ["agy", "antigravity", "low"]]);
+assert.deepEqual(routed.map(r => [r.id, r.candidate.harness, r.candidate.effort, r.candidate.budget]), [
+  ["codex", "codex", "high", "codex"],
+  ["agy", "antigravity", "low", "Gemini_Models"],
+  ["claude", "claude-code", "medium", "200000000002"],
+]);
 `);
   const result = h.run(script);
   assert.equal(result.rc, 0, result.err);

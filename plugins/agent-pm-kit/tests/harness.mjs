@@ -22,7 +22,7 @@ export const startPayload = (home, source = "startup", extra = {}) => ({
 export const stopPayload = (home, extra = {}) => ({ session_id: SID, transcript_path: path.join(home, "t.jsonl"), cwd: home, hook_event_name: "Stop", stop_hook_active: false, ...extra });
 
 // Ambient variables a developer's shell may carry; each test sets what it needs through extraEnv.
-const AMBIENT = ["CLAUDE_CONFIG_DIR", "T3CODE_THREAD_ID", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_PLUGIN_OPTION_REPLY_LANGUAGE"];
+const AMBIENT = ["CLAUDE_CONFIG_DIR", "T3CODE_THREAD_ID", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_PLUGIN_OPTION_REPLY_LANGUAGE", "AGENT_PM_KIT_WORKER"];
 
 export function withHome(fn) {
   // .native: expands 8.3 names (TEMP = C:\Users\RUNNER~1 on CI) as projectRoot does; plain realpathSync keeps them -> paths compare unequal

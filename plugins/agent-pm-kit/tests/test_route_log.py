@@ -436,6 +436,8 @@ class Cli(unittest.TestCase):
                  {"model": "opus", "effort": "high", "harness": "antigravity", "budget": "Claude_and_GPT_models"}),
                 ({**base, "provider": "codex", "model": "gpt-6.2-sol", "options": {"reasoningEffort": "xhigh"}}, {"model": "gpt-6.2-sol", "effort": "xhigh", "harness": "codex", "budget": "codex"}),
                 ({**base, "brief": "Task: hk-1\nKind: review\nEffort: medium\n", "provider": "codex", "model": "gpt-6.1-terra"}, {"model": "gpt-6.1-terra", "effort": "medium", "harness": "codex", "budget": "codex"}),
+                ({**base, "provider": "claude-code", "model": "claude-sonnet-5-5", "options": {"effort": "medium"}, "acct": "400000000004"}, {"model": "sonnet", "effort": "medium", "harness": "claude-code", "budget": "400000000004"}),
+                ({**base, "provider": "claude-code", "model": "claude-sonnet-5-5", "options": {"effort": "low"}, "acct": None}, {"model": "sonnet", "effort": "low", "harness": "claude-code", "budget": "?"}),
             ]
             for obj, cand in cases:
                 row = rl.hook_row(obj, d)

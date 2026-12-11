@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { once } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
@@ -16,10 +17,12 @@ const ENTRY = path.join(PLUGIN, "skills", "delegation-orchestrator", "scripts", 
 const CONFIG = path.join(PLUGIN, "tools", "config.py");
 const MODEL = "gpt-6.2-sol";
 const AGY_MODEL = "gemini-4-neon";
+const CLAUDE_MODEL = "claude-sonnet-5-5";
 const EFFORT = "high";
 const DISPATCH_SESSION = "pm-session";
 const CODEX_SESSION = "stub-thread";
 const AGY_SESSION = "agy-conv-1";
+const CLAUDE_SESSION = "claude-sess-1";
 const LIMIT = loadedMs(8); // Includes a cold routing subprocess and a Git worktree checkout.
 const POLL = 25;
 const real = fs.realpathSync.native;
@@ -113,6 +116,65 @@ if (mode === "error") {
 }
 `;
 
+const CLAUDE_STUB = String.raw`
+const fs = require("node:fs");
+const path = require("node:path");
+const { spawnSync } = require("node:child_process");
+const argv = process.argv.slice(2);
+const mode = process.env.WORKER_STUB_MODE;
+const outDir = process.env.WORKER_STUB_OUT;
+const prompt = fs.readFileSync(0, "utf8");
+fs.mkdirSync(outDir, { recursive: true });
+const pick = (keys) => Object.fromEntries(keys.map((k) => [k, Object.prototype.hasOwnProperty.call(process.env, k) ? process.env[k] : null]));
+fs.appendFileSync(path.join(outDir, "claude-calls.jsonl"), JSON.stringify({
+  argv, prompt, cwd: process.cwd(),
+  env: pick([
+    "CLAUDECODE", "CLAUDE_EFFORT", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_ENTRYPOINT",
+    "T3CODE_THREAD_ID", "T3CODE_EXTRA", "CLAUDE_CODE_GIT_BASH_PATH", "CLAUDE_CONFIG_DIR", "AGENT_PM_KIT_WORKER",
+  ]),
+}) + "\n");
+if (mode !== "result-session-only") {
+  console.log(JSON.stringify({ type: "system", subtype: "init", session_id: "claude-sess-1", model: "claude-sonnet-5-5", permissionMode: "auto" }));
+}
+if (mode === "self-commit") {
+  fs.writeFileSync("self.txt", "committed by worker\n");
+  const add = spawnSync("git", ["add", "self.txt"], { encoding: "utf8", windowsHide: true });
+  if (add.status !== 0) throw new Error(add.stderr);
+  const ci = spawnSync("git", ["commit", "-m", "worker own commit"], { encoding: "utf8", windowsHide: true });
+  if (ci.status !== 0) throw new Error(ci.stderr);
+  const head = spawnSync("git", ["rev-parse", "HEAD"], { encoding: "utf8", windowsHide: true }).stdout.trim();
+  fs.writeFileSync(path.join(outDir, "self-commit.txt"), head);
+}
+if (mode === "no-result") {
+  return;
+}
+if (mode === "is-error") {
+  console.log(JSON.stringify({ type: "result", subtype: "error_during_execution", is_error: true, result: "rate limit reached", permission_denials: [], session_id: "claude-sess-1" }));
+  return;
+}
+if (mode === "is-error-subtype") {
+  console.log(JSON.stringify({ type: "result", subtype: "error_max_turns", is_error: true, result: "", permission_denials: [], session_id: "claude-sess-1" }));
+  return;
+}
+if (mode === "empty-result") {
+  console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "", permission_denials: [], session_id: "claude-sess-1" }));
+  return;
+}
+if (mode === "denied") {
+  console.log(JSON.stringify({
+    type: "result", subtype: "success", is_error: false, result: "Partial\nStatus: denied\n", session_id: "claude-sess-1",
+    permission_denials: [
+      { tool_name: "Bash", tool_input: { command: "rm -rf /tmp/x" } },
+      { tool_name: "Write", tool_input: { file_path: "/etc/hosts" } },
+      { tool_name: "Custom", tool_input: { payload: "x".repeat(250) } },
+    ],
+  }));
+  return;
+}
+const sid = mode === "result-session-only" ? "claude-res-only" : "claude-sess-1";
+console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "Claude report\nStatus: claude hand-back\n", permission_denials: [], session_id: sid }));
+`;
+
 async function until(check, label) {
   const deadline = Date.now() + LIMIT;
   for (;;) {
@@ -131,6 +193,7 @@ async function fixture(body) {
   const external = path.join(home, "other project");
   const stub = path.join(home, "codex-stub.cjs");
   const agyStub = path.join(home, "agy-stub.cjs");
+  const claudeStub = path.join(home, "claude-stub.cjs");
   const stubOut = path.join(home, "stub-out");
   const codexHome = path.join(home, ".codex");
   const brief = path.join(home, "brief.md");
@@ -139,10 +202,12 @@ async function fixture(body) {
   const env = {
     ...process.env, HOME: home, USERPROFILE: home, CODEX_HOME: codexHome, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: path.join(home, "no-gitconfig"),
     CLAUDE_CODE_SESSION_ID: DISPATCH_SESSION, WORKER_RUN_CODEX: JSON.stringify([process.execPath, stub]),
-    WORKER_RUN_AGY: JSON.stringify([process.execPath, agyStub]), WORKER_STUB_OUT: stubOut,
-    WORKER_STUB_LIMIT: String(LIMIT * 2), PYTHONDONTWRITEBYTECODE: "1",
+    WORKER_RUN_AGY: JSON.stringify([process.execPath, agyStub]), WORKER_RUN_CLAUDE: JSON.stringify([process.execPath, claudeStub]),
+    WORKER_STUB_OUT: stubOut, WORKER_STUB_LIMIT: String(LIMIT * 2), PYTHONDONTWRITEBYTECODE: "1",
   };
   delete env.CLAUDE_CONFIG_DIR;
+  delete env.AGENT_PM_KIT_WORKER;
+  delete env.T3CODE_THREAD_ID;
   const clients = new Map();
   const cli = (args, { cwd = project, mode = "clean", extra = {}, input, entry = ENTRY } = {}) => new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [entry, ...args], {
@@ -180,7 +245,7 @@ async function fixture(body) {
   };
   const config = (...args) => exec("python", ["-I", CONFIG, ...args]);
   const enable = (harnesses = ["codex"]) => config("set", "worker.headless_harnesses", JSON.stringify(harnesses));
-  const startArgs = (args = [], harness = "codex", model = harness === "antigravity" ? AGY_MODEL : MODEL) =>
+  const startArgs = (args = [], harness = "codex", model = harness === "antigravity" ? AGY_MODEL : harness === "claude-code" ? CLAUDE_MODEL : MODEL) =>
     ["start", "--harness", harness, "--model", model, "--effort", EFFORT, ...args, brief];
   const runDir = (id) => path.join(runs, id);
   const manifest = (id) => read(path.join(runDir(id), "run.json"));
@@ -206,12 +271,18 @@ async function fixture(body) {
     if (!fs.existsSync(file)) return [];
     return fs.readFileSync(file, "utf8").trim().split(/\r?\n/).filter(Boolean).map((l) => JSON.parse(l));
   };
+  const claudeCalls = () => {
+    const file = path.join(stubOut, "claude-calls.jsonl");
+    if (!fs.existsSync(file)) return [];
+    return fs.readFileSync(file, "utf8").trim().split(/\r?\n/).filter(Boolean).map((l) => JSON.parse(l));
+  };
 
   try {
     fs.mkdirSync(project);
     fs.mkdirSync(external);
     fs.writeFileSync(stub, STUB);
     fs.writeFileSync(agyStub, AGY_STUB);
+    fs.writeFileSync(claudeStub, CLAUDE_STUB);
     git("init", "-b", "main");
     git("config", "user.name", "Worker test");
     git("config", "user.email", "worker@example.invalid");
@@ -222,8 +293,8 @@ async function fixture(body) {
     fs.mkdirSync(path.dirname(ledger), { recursive: true });
     fs.writeFileSync(path.join(project, ".git", "info", "exclude"), "/docs/\n");
     fs.writeFileSync(path.join(path.dirname(ledger), ".project-docs"), "");
-    return await body({ home, codexHome, stubOut, external, project, runs, ledger, routing, cli, git, enable, config, putBrief,
-      brief, startArgs, start, runDir, result, join, wait, grandchild, agyCalls, run: manifest, exec });
+    return await body({ home, state, codexHome, stubOut, external, project, runs, ledger, routing, cli, git, enable, config, putBrief,
+      brief, startArgs, start, runDir, result, join, wait, grandchild, agyCalls, claudeCalls, run: manifest, exec });
   } finally {
     // Let in-flight starts reach their PID hand-off before inspecting the manifests. Each client has its own bound.
     await Promise.all(clients.values());
@@ -287,13 +358,21 @@ test("harnesses prints each harness's setting and executable, or why it cannot s
   const off = await lines();
   assert.match(off[0], /^codex off \S/);
   assert.match(off[1], /^antigravity off \S/);
-  assert.match(off[2], /^change: .*worker\.headless_harnesses '\["codex","antigravity"\]'$/);
-  f.enable(["antigravity"]);
+  assert.match(off[2], /^claude-code off \S/);
+  assert.match(off[3], /^change: .*worker\.headless_harnesses '\["codex","antigravity","claude-code"\]'$/);
+  f.enable(["antigravity", "claude-code"]);
   const bin = path.join(f.home, "no-harness");
   fs.mkdirSync(bin);
-  const bare = await lines({ extra: { PATH: bin, WORKER_RUN_CODEX: undefined } });
+  const bare = await lines({ extra: { PATH: bin, WORKER_RUN_CODEX: undefined, WORKER_RUN_CLAUDE: undefined } });
   assert.equal(bare[0], "codex off missing: codex was not found on PATH");
   assert.match(bare[1], /^antigravity on (?!missing)/);
+  assert.equal(bare[2], "claude-code on missing: claude was not found on PATH");
+  const fakeClaude = path.join(bin, "claude-recorded");
+  fs.writeFileSync(fakeClaude, "");
+  fs.mkdirSync(f.state, { recursive: true });
+  fs.writeFileSync(path.join(f.state, "tools.json"), JSON.stringify({ claude: fakeClaude }));
+  const fromTools = await lines({ extra: { PATH: bin, WORKER_RUN_CLAUDE: undefined } });
+  assert.equal(fromTools[2], `claude-code on ${fakeClaude}`);
 }));
 
 test("--from starts the worktree at another run's branch and refuses an unknown one", () => fixture(async (f) => {
@@ -969,4 +1048,147 @@ test("escalations read Codex rollouts (listed, none, unknown, timestamp cutoff) 
   await f.join(f.run(`${a1.id}.2`));
   assert.deepEqual(f.result(`${a1.id}.2`).escalations, []);
   assert.match(a2Wait.out, /escalations=none/);
+}));
+
+test("claude-code: argv, child env, unchanged brief, account lookup, resume, routing, self-commit and outcomes", () => fixture(async (f) => {
+  f.enable(["codex", "antigravity", "claude-code"]);
+  const acctKey = (uuid) => createHash("sha256").update(uuid).digest("hex").slice(0, 12);
+  const defaultDir = path.join(f.home, ".claude");
+  const workDir = path.join(f.home, ".claude-work");
+  fs.mkdirSync(defaultDir, { recursive: true });
+  fs.mkdirSync(workDir, { recursive: true });
+  fs.writeFileSync(path.join(f.home, ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid: "uuid-default" } }));
+  fs.writeFileSync(path.join(workDir, ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid: "uuid-work" } }));
+  const workAcct = acctKey("uuid-work");
+  const defaultAcct = acctKey("uuid-default");
+
+  const rawBrief = f.putBrief("cc-work");
+  // Validation: missing, unknown, misplaced --account and --network
+  for (const [args, harness, pattern] of [
+    [[], "claude-code", /--account is required.*default.*work/],
+    [["--account", "nope"], "claude-code", /unknown account "nope".*default.*work/],
+    [["--account", "work"], "codex", /--account is not valid/],
+    [["--account", "work"], "antigravity", /--account is not valid/],
+    [["--account", "work", "--network"], "claude-code", /does not support --network/],
+  ]) {
+    const refused = await f.cli(f.startArgs(args, harness));
+    assert.equal(refused.code, 2, `${harness} ${args.join(" ")}: ${refused.err}`);
+    assert.match(refused.err, pattern);
+  }
+
+  // Named account: start, exact argv, stripped PM env + kept user env + CLAUDE_CONFIG_DIR + AGENT_PM_KIT_WORKER, unchanged brief, routing row
+  const extraEnv = {
+    CLAUDECODE: "1", CLAUDE_EFFORT: "low", CLAUDE_CODE_ENTRYPOINT: "sdk-ts",
+    T3CODE_THREAD_ID: "thread:pm", T3CODE_EXTRA: "drop-me",
+    CLAUDE_CODE_GIT_BASH_PATH: "C:\\git\\bash.exe",
+    CLAUDE_CONFIG_DIR: path.join(f.home, ".claude-parent"),
+  };
+  const r1 = await f.start(["--account", "work"], { mode: "clean", extra: extraEnv }, "claude-code");
+  assert.deepEqual(r1.account, { name: "work", cfg: workDir, acct: workAcct });
+  const w1 = await f.wait(r1.id);
+  assert.equal(w1.code, 0, w1.out + w1.err);
+  await f.join(r1);
+  assert.equal(f.result(r1.id).status, "completed");
+  assert.equal(f.result(r1.id).session, CLAUDE_SESSION);
+  assert.deepEqual(f.result(r1.id).escalations, []);
+  assert.match(w1.out, /escalations=none/);
+  assert.match(w1.out, /^Status: claude hand-back$/m);
+
+  const call1 = f.claudeCalls()[0];
+  assert.deepEqual(call1.argv, [
+    "-p", "--model", CLAUDE_MODEL, "--effort", EFFORT,
+    "--permission-mode", "auto", "--permission-prompts", "none",
+    "--output-format", "stream-json", "--verbose",
+  ]);
+  assert.equal(call1.prompt, rawBrief);
+  assert.equal(call1.env.CLAUDECODE, null);
+  assert.equal(call1.env.CLAUDE_EFFORT, null);
+  assert.equal(call1.env.CLAUDE_CODE_SESSION_ID, null);
+  assert.equal(call1.env.CLAUDE_CODE_ENTRYPOINT, null);
+  assert.equal(call1.env.T3CODE_THREAD_ID, null);
+  assert.equal(call1.env.T3CODE_EXTRA, null);
+  assert.equal(call1.env.CLAUDE_CODE_GIT_BASH_PATH, "C:\\git\\bash.exe");
+  assert.equal(call1.env.CLAUDE_CONFIG_DIR, workDir);
+  assert.equal(call1.env.AGENT_PM_KIT_WORKER, r1.id);
+
+  // Routing row: harness claude-code, effort from --effort, budget = account's acct without accounts.json t3_provider
+  const routed1 = rows(f.routing).find((r) => r.type === "dispatch" && r.id === r1.id);
+  assert.deepEqual(routed1.candidate, { model: "sonnet", effort: EFFORT, harness: "claude-code", budget: workAcct });
+
+  // Resume keeps the account, passes --resume <session>, updates AGENT_PM_KIT_WORKER to attempt id
+  const cont = await f.cli(["continue", r1.id, "follow up"], { mode: "clean", extra: extraEnv });
+  assert.equal(cont.code, 0, cont.err);
+  const r1bId = `${r1.id}.2`;
+  assert.equal((await f.wait(r1.id)).code, 0);
+  await f.join(f.run(r1bId));
+  assert.deepEqual(f.run(r1bId).account, { name: "work", cfg: workDir, acct: workAcct });
+  const call2 = f.claudeCalls()[1];
+  assert.deepEqual(call2.argv, [
+    "-p", "--model", CLAUDE_MODEL, "--effort", EFFORT,
+    "--permission-mode", "auto", "--permission-prompts", "none",
+    "--output-format", "stream-json", "--verbose", "--resume", CLAUDE_SESSION,
+  ]);
+  assert.equal(call2.prompt, "follow up");
+  assert.equal(call2.env.CLAUDE_CONFIG_DIR, workDir);
+  assert.equal(call2.env.AGENT_PM_KIT_WORKER, r1bId);
+
+  // Default account: CLAUDE_CONFIG_DIR removed even when launcher had it set; worker self-commit returns worker's own HEAD
+  f.putBrief("cc-default");
+  const r2 = await f.start(["--account", "default"], { mode: "self-commit", extra: extraEnv }, "claude-code");
+  assert.deepEqual(r2.account, { name: "default", cfg: null, acct: defaultAcct });
+  const w2 = await f.wait(r2.id);
+  assert.equal(w2.code, 0, w2.out + w2.err);
+  await f.join(r2);
+  const selfCommit = fs.readFileSync(path.join(f.stubOut, "self-commit.txt"), "utf8").trim();
+  assert.equal(f.result(r2.id).commit, selfCommit);
+  assert.equal(f.git("-C", r2.worktree, "log", "-1", "--format=%s"), "worker own commit");
+  const call3 = f.claudeCalls()[2];
+  assert.equal(call3.env.CLAUDE_CONFIG_DIR, null);
+  assert.equal(call3.env.AGENT_PM_KIT_WORKER, r2.id);
+
+  // Outcomes: is_error (with text and with subtype fallback), no result event, empty result, permission_denials, session from result
+  f.putBrief("cc-err");
+  const rErr = await f.start(["--account", "work"], { mode: "is-error" }, "claude-code");
+  assert.equal((await f.wait(rErr.id)).code, 1);
+  await f.join(rErr);
+  assert.equal(f.result(rErr.id).status, "failed");
+  assert.equal(f.result(rErr.id).error, "rate limit reached");
+
+  f.putBrief("cc-err-sub");
+  const rErrSub = await f.start(["--account", "work"], { mode: "is-error-subtype" }, "claude-code");
+  assert.equal((await f.wait(rErrSub.id)).code, 1);
+  await f.join(rErrSub);
+  assert.equal(f.result(rErrSub.id).status, "failed");
+  assert.equal(f.result(rErrSub.id).error, "error_max_turns");
+
+  f.putBrief("cc-nores");
+  const rNoRes = await f.start(["--account", "work"], { mode: "no-result" }, "claude-code");
+  assert.equal((await f.wait(rNoRes.id)).code, 1);
+  await f.join(rNoRes);
+  assert.equal(f.result(rNoRes.id).status, "failed");
+  assert.equal(f.result(rNoRes.id).error, "missing result event");
+
+  f.putBrief("cc-empty");
+  const rEmpty = await f.start(["--account", "work"], { mode: "empty-result" }, "claude-code");
+  assert.equal((await f.wait(rEmpty.id)).code, 1);
+  await f.join(rEmpty);
+  assert.equal(f.result(rEmpty.id).status, "failed");
+  assert.equal(f.result(rEmpty.id).error, "empty result");
+
+  f.putBrief("cc-denied");
+  const rDen = await f.start(["--account", "work"], { mode: "denied" }, "claude-code");
+  const wDen = await f.wait(rDen.id);
+  assert.equal(wDen.code, 0, wDen.out + wDen.err);
+  await f.join(rDen);
+  assert.match(wDen.out, /denials=3/);
+  assert.match(wDen.out, /^denial: Bash: rm -rf \/tmp\/x$/m);
+  assert.match(wDen.out, /^denial: Write: \/etc\/hosts$/m);
+  const customDenial = f.result(rDen.id).denials[2];
+  assert.ok(customDenial.startsWith("Custom: ") && customDenial.length === "Custom: ".length + 200, customDenial);
+
+  f.putBrief("cc-res-sess");
+  const rResSess = await f.start(["--account", "work"], { mode: "result-session-only" }, "claude-code");
+  assert.equal((await f.wait(rResSess.id)).code, 0);
+  await f.join(rResSess);
+  assert.equal(f.result(rResSess.id).session, "claude-res-only");
 }));
