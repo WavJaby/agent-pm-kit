@@ -211,11 +211,15 @@ export function answerOf(p) {
 export function consultRows(p, answer, ledgerRows, ts = new Date().toISOString()) {
   const d = ledgerRows.filter((r) => r.t === "dispatch" && r.thread === answer.thread).at(-1);
   if (!d) return [];
-  return [{ t: "consult", ts, session: p.session_id ?? null, id: d.id, thread: answer.thread, answers: answer.answers, ...(answer.resumed ? { resumed: answer.resumed } : {}) }];
+  return [consultRow(p.session_id, d.id, answer, ts)];
 }
+
+const consultRow = (session, id, answer, ts) => ({ t: "consult", ts, session: session ?? null, id, ...(answer.thread ? { thread: answer.thread } : {}), answers: answer.answers, ...(answer.resumed ? { resumed: answer.resumed } : {}) });
 
 /** "review" when an answer starts with the review marker (a review worker's answer the PM relayed), else "pm". */
 export const consultBy = (answers) => (answers.some((x) => x.trimStart().startsWith(REVIEW_MARK)) ? "review" : "pm");
+
+const reportRow = (session, id, status, ts, extra = {}) => ({ t: "report", ts, session: session ?? null, id, status, ...extra });
 
 /** The `cancelled` report row of a task_cancel payload (header comment) when T3 accepted the cancel of a dispatch the ledger holds with no report yet; else []. Throws on a result without taskId / status. */
 export function cancelRows(p, ledgerRows, ts = new Date().toISOString()) {
@@ -228,7 +232,7 @@ export function cancelRows(p, ledgerRows, ts = new Date().toISOString()) {
   const reported = ledgerRows.some((x) => x.t === "report" && x.id === id);
   if (r.status !== "cancel_requested" || !dispatched || reported) return []; // `failed`: the task had already ended, its relay is the report
   const reason = typeof p.tool_input?.reason === "string" && p.tool_input.reason.trim() ? p.tool_input.reason.trim() : undefined;
-  return [{ t: "report", ts, session: p.session_id ?? null, id, status: "cancelled", reason }];
+  return [reportRow(p.session_id, id, "cancelled", ts, { reason })];
 }
 
 /** Time (ms) of the transcript's assistant record holding tool_use `id`: when the call started. null: not found. */
@@ -287,7 +291,7 @@ export function stopRows(p, ledgerRows, ts = new Date().toISOString()) {
     const row = { id: attemptOf(ledgerRows, c.id), status: c.status };
     if (!dispatched.has(row.id) || seen.has(key(row))) continue;
     seen.add(key(row));
-    out.push({ t: "report", ts, session: p.session_id ?? null, ...row });
+    out.push(reportRow(p.session_id, row.id, row.status, ts));
   }
   return out;
 }
@@ -366,6 +370,51 @@ export function readLedger(file) {
     try { if (l) out.push(JSON.parse(l)); } catch { }
   }
   return out;
+}
+
+/** Record a headless worker event; returns hook notices as text. Later events use the launcher's current project. */
+export async function record(event, obj, ts = new Date().toISOString()) {
+  if (!["dispatch", "report", "cancel", "consult"].includes(event)) throw new Error(`unknown event ${event}`);
+  if (typeof obj?.id !== "string" || !obj.id) throw new Error("event requires id");
+  if (event === "dispatch" && !["codex", "antigravity"].includes(obj.provider)) throw new Error("invalid provider");
+  if (event === "report" && !["completed", "failed"].includes(obj.status)) throw new Error("invalid report status");
+  if (event === "consult" && !["pm", "review"].includes(obj.by)) throw new Error("invalid consult by");
+  const cwd = obj.cwd ?? process.cwd();
+  const root = projectRoot(cwd);
+  const notes = [];
+  const notice = (write) => { try { write(); } catch (e) { notes.push(`routing row refused: ${e?.message ?? e}`); } };
+  const payload = { session_id: obj.session, cwd, tool_name: "mcp__t3-code__delegate_task", tool_input: { task: obj.brief, target: { model: obj.model, providerInstanceId: obj.provider, options: { [obj.provider === "codex" ? "reasoningEffort" : "thought_level"]: obj.effort } } }, tool_response: JSON.stringify({ taskId: obj.id, childThreadId: obj.thread }) };
+  const routeDispatch = () => notice(() => { const input = routingInput(payload, Date.parse(ts)); if (input) routingRow(input); });
+  if (root === null || !stateOn(root)) { if (event === "dispatch") routeDispatch(); return notes.join("\n\n"); }
+  const file = docsPaths(root).ledger;
+  mkdirSync(dirname(file), { recursive: true });
+  const lock = docsPaths(root).ledgerLock;
+  const held = acquire(lock, LOCK_WAIT_MS);
+  let ledger, rows = [], dispatch;
+  try {
+    ledger = readLedger(file);
+    dispatch = ledger.find((r) => r.t === "dispatch" && r.id === obj.id);
+    if (event === "dispatch") {
+      if (dispatch) throw new Error(`duplicate dispatch id ${obj.id}`);
+      rows = postToolRows(payload, ts);
+      rows[0].tool = "headless";
+      if (obj.worktree !== undefined) rows[0].worktrees = [{ path: obj.worktree }];
+    } else {
+      if (!dispatch) throw new Error(`unknown dispatch id ${obj.id}`);
+      const ended = ledger.some((r) => r.t === "report" && r.id === obj.id);
+      if (event === "report" && !ended) rows = [reportRow(obj.session, obj.id, obj.status, ts)];
+      if (event === "cancel") rows = cancelRows({ session_id: obj.session, tool_response: JSON.stringify({ taskId: obj.id, status: "cancel_requested" }) }, ledger, ts);
+      if (event === "consult") rows = [consultRow(obj.session, obj.id, { thread: dispatch.thread, answers: [] }, ts)];
+    }
+    if (rows.length) appendFileSync(file, rows.map((r) => `${JSON.stringify(r)}\n`).join(""));
+  } finally { if (held) release(lock); }
+  if (event === "dispatch") routeDispatch();
+  const ids = rows.filter((r) => r.t === "report").map((r) => r.id);
+  if (ids.length) notice(() => routingReports(ids, root));
+  if (event === "cancel" && rows.length && dispatch.task) notice(() => routingAbandon(dispatch.task, cwd));
+  if (event === "consult" && dispatch.task) notice(() => routingConsult(dispatch.task, cwd, obj.by));
+  if (event === "dispatch") notes.push(await migrationReminder(root, rows));
+  return notes.filter(Boolean).join("\n\n");
 }
 
 async function runMode(mode) {

@@ -2,6 +2,17 @@
 
 Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a Changelog. `Action needed` lists what a user must do after updating; the session-start notice relays those items to the PM.
 
+## [Unreleased]
+
+### Added
+- Headless worker dispatches can record ledger and routing events through `record`.
+
+### Fixed
+None.
+
+### Action needed
+None.
+
 ## [0.1.25] - 2026-12-11
 
 ### Action needed

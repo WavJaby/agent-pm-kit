@@ -20,6 +20,54 @@ const TASK_ID = "node:delegated-task:command%3Amcp%3Ae8c2a3b2-8a72-490d-a77e-203
 const THREAD_ID = TASK_ID.replace("node:", "thread:");
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
+test("docs state tracks headless worktrees and ended workers", () => withHome((h) => {
+  const result = h.exec("python", [fileURLToPath(new URL("./test_headless_state.py", import.meta.url))]);
+  assert.equal(result.rc, 0, result.err);
+}));
+
+test("headless record shares dispatch rows and enforces the event lifecycle", () => withHome((h) => {
+  const p = project(h);
+  const script = h.write("record-test.mjs", `
+import assert from "node:assert/strict";
+import { record, postToolRows } from ${JSON.stringify(pathToFileURL(lib("dispatch-log.mjs")).href)};
+import fs from "node:fs";
+process.chdir(${JSON.stringify(p.proj)});
+const ts = "2026-12-11T00:00:00.000Z";
+const brief = "Role: implementer\\nTask: example\\nNodes: plan/x.md#S1";
+const obj = { id: "one", provider: "codex", model: "model", effort: "high", brief, cwd: process.cwd(), session: "s", thread: "thread", worktree: "C:\\\\work\\\\tree" };
+assert.equal(fs.existsSync(${JSON.stringify(p.file)}), false);
+assert.equal(await record("dispatch", obj, ts), "");
+const rows = () => fs.readFileSync(${JSON.stringify(p.file)}, "utf8").trim().split("\\n").map(JSON.parse);
+const expected = postToolRows({ session_id: "s", tool_name: "mcp__t3-code__delegate_task", tool_input: { task: brief, target: { model: "model" } }, tool_response: JSON.stringify({ taskId: "one", childThreadId: "thread" }) }, ts)[0];
+assert.deepEqual(rows()[0], { ...JSON.parse(JSON.stringify(expected)), tool: "headless", worktrees: [{ path: obj.worktree }] });
+await assert.rejects(record("dispatch", obj, ts), /duplicate/);
+for (const event of ["report", "cancel", "consult"]) await assert.rejects(record(event, { id: "missing", status: "failed", by: "pm" }, ts), /unknown/);
+await record("consult", { id: "one", by: "pm" }, ts);
+await record("report", { id: "one", status: "completed" }, ts);
+const n = rows().length;
+await record("report", { id: "one", status: "failed" }, ts);
+await record("cancel", { id: "one" }, ts);
+assert.equal(rows().length, n);
+await record("dispatch", { ...obj, id: "two", worktree: "/work/tree" }, ts);
+await record("cancel", { id: "two" }, ts);
+await record("cancel", { id: "two" }, ts);
+assert.equal(rows().filter(r => r.id === "two" && r.t === "report").length, 1);
+assert.equal(rows().find(r => r.id === "two").worktrees[0].path, "/work/tree");
+const routing = ${JSON.stringify(path.join(h.state, "routing", "log.jsonl"))};
+assert.equal(fs.existsSync(routing), false);
+const invalid = await record("dispatch", { ...obj, id: "bad", brief: "Kind: bounded" }, ts);
+assert.match(invalid, /routing row refused:/);
+assert.equal(rows().find(r => r.id === "bad").task, null);
+for (const [id, provider, model, effort] of [["codex", "codex", "gpt-6.2-sol", "high"], ["agy", "antigravity", "gemini-4-neon", "low"]]) {
+  assert.equal(await record("dispatch", { ...obj, id, provider, model, effort, brief: "Task: " + id + "\\nKind: bounded" }, ts), "");
+}
+const routed = fs.readFileSync(routing, "utf8").trim().split("\\n").map(JSON.parse);
+assert.deepEqual(routed.map(r => [r.id, r.candidate.harness, r.candidate.effort]), [["codex", "codex", "high"], ["agy", "antigravity", "low"]]);
+`);
+  const result = h.run(script);
+  assert.equal(result.rc, 0, result.err);
+}));
+
 // Project with a corpus (docs/.agent) and a repo; the hook runs from its root. ledger(): rows written so far ([] when none).
 function project(h, { corpus = true } = {}) {
   const proj = path.join(h.home, "proj");
