@@ -19,8 +19,9 @@ const SKILL = "delegation-orchestrator";
 const HARNESSES = "worker.headless_harnesses";
 const POLL_MS = 1000;
 const STOP_MS = 15_000;
-const START_MS = LOCK_WAIT_MS + POLL_MS; // supervisor may wait for one run lock before acknowledging startup
 const START_POLL_MS = 50;
+const PROCESS_QUERY_MS = 5000; // Bound the OS query while holding a run lock.
+const START_MS = LOCK_WAIT_MS + PROCESS_QUERY_MS + POLL_MS;
 const WORKTREE_NOTE = "Do not run git commit: the launcher commits your working tree when you end.";
 const USAGE = `Usage:
   worker_run start --harness codex --model M --effort E [--isolation worktree|none] [--network] [--project DIR] BRIEF_FILE
@@ -44,6 +45,7 @@ type Run = {
   launcher_pid: number;
   supervisor_pid: number | null;
   child_pid: number | null;
+  child_started: string | null;
   started: string;
   dispatch_session: string | null;
   codex: [string, ...string[]];
@@ -61,7 +63,7 @@ type Result = {
   ended: string;
 };
 type Termination = { exit: number | null; error: string | null };
-type Stop = { reason: string | null };
+type Stop = { reason: string | null; child_error?: string };
 type Repo = { common: string; startRef: string };
 
 class UsageError extends Error {}
@@ -107,6 +109,37 @@ function alive(pid: number | null): boolean {
 
 const supervised = (run: Run) => alive(run.supervisor_pid ?? run.launcher_pid);
 
+function processStart(pid: number): string | null {
+  const opts = { encoding: "utf8", windowsHide: true, timeout: PROCESS_QUERY_MS } as const;
+  if (process.platform === "win32") {
+    const systemRoot = process.env.SystemRoot;
+    if (!systemRoot) return null;
+    const shell = path.join(systemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+    const query = `[System.Diagnostics.Process]::GetProcessById(${pid}).StartTime.ToFileTimeUtc()`;
+    const result = spawnSync(shell, ["-NoProfile", "-NonInteractive", "-Command", query], opts);
+    const started = result.stdout?.trim();
+    return result.status === 0 && started && /^\d+$/.test(started) ? started : null;
+  }
+  const result = spawnSync("/bin/ps", ["-o", "lstart=", "-p", String(pid)], {
+    ...opts, env: { ...process.env, LC_ALL: "C", TZ: "UTC0" },
+  });
+  const started = result.stdout?.trim();
+  return result.status === 0 && started && /\d{2}:\d{2}:\d{2}/.test(started) ? started : null;
+}
+
+function killRecordedChild(run: Run): string | null {
+  const pid = run.child_pid;
+  if (!pid || !Number.isInteger(pid) || pid < 1 || pid > 0x7fff_ffff || !alive(pid)) return null;
+  const started = run.child_started ? processStart(pid) : null;
+  if (started && started === run.child_started) {
+    killProcessTree(pid);
+    return null;
+  }
+  if (!alive(pid)) return null;
+  const reason = started ? "did not match this run" : "could not be verified";
+  return `child PID ${pid} is still alive. Its creation time ${reason}.`;
+}
+
 function gitResult(cwd: string, ...args: string[]) {
   return spawnSync("git", args, { cwd, encoding: "utf8", windowsHide: true });
 }
@@ -128,8 +161,11 @@ function repoFor(project: string): Repo {
   const common = git(project, "rev-parse", "--path-format=absolute", "--git-common-dir");
   const root = gitResult(project, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD");
   const remote = root.status === 0 ? root.stdout.trimEnd() : "";
-  // Same default detection as landed-state readers: origin/HEAD, then a local main or master.
-  const startRef = remote || ["refs/heads/main", "refs/heads/master"].find((ref) => branchExists(project, ref));
+  // origin/HEAD names the default branch. The local branch may include unpushed landings.
+  const origin = "refs/remotes/origin/";
+  const local = remote.startsWith(origin) ? `refs/heads/${remote.slice(origin.length)}` : "";
+  const startRef = local && branchExists(project, local) ? local
+    : remote || ["refs/heads/main", "refs/heads/master"].find((ref) => branchExists(project, ref));
   if (!startRef) throw new UsageError("cannot resolve the default branch (origin/HEAD, main or master)");
   git(project, "rev-parse", "--verify", `${startRef}^{commit}`);
   return { common, startRef };
@@ -165,7 +201,7 @@ function codexArgv(): Run["codex"] {
 function configCommand(root: string): string {
   const file = path.join(root, "tools", "config.py").split(path.sep).join("/");
   const quoted = file.includes("'") ? `"${file}"` : `'${file}'`;
-  return `uv run --no-project ${quoted} set ${HARNESSES} '["codex"]'`;
+  return `uv run --no-project --quiet ${quoted} set ${HARNESSES} '["codex"]'`;
 }
 
 function codexArgs(dir: string, run: Run): string[] {
@@ -276,12 +312,13 @@ async function finalize(dir: string, run: Run, termination: Termination, lost = 
     if (existing) return existing;
     const stop = readJson<Stop>(stopFile(dir));
     // A lost supervisor may leave a detached child. End it before Git reads the worktree.
-    if (lost && run.child_pid && alive(run.child_pid)) killProcessTree(run.child_pid);
+    const childError = stop?.child_error ?? (lost ? killRecordedChild(run) : null);
     const observed = await events(dir);
     const status = stop ? "cancelled" : termination.exit === 0 && observed.completed && !observed.failed ? "completed" : "failed";
-    const error = stop ? stop.reason : status === "completed" ? null : lost ? "supervisor lost"
+    const outcomeError = stop ? stop.reason : status === "completed" ? null : lost ? "supervisor lost"
       : observed.error ?? lastLine(readText(path.join(dir, "stderr.log")) ?? "") ?? termination.error
         ?? (termination.exit === 0 ? "missing turn.completed" : `codex exit ${termination.exit}`);
+    const error = [outcomeError, childError].filter(Boolean).join("\n") || null;
     const result: Result = {
       id: run.id, status, exit: termination.exit, session: observed.session, ...commit(run), error,
       report: reportFile(dir), started: run.started, ended: new Date().toISOString(),
@@ -309,6 +346,7 @@ async function supervise(dir: string): Promise<void> {
       if (!fs.existsSync(stopFile(dir))) {
         started = spawnWorker(dir, run);
         run.child_pid = started.child.pid ?? null;
+        run.child_started = run.child_pid ? processStart(run.child_pid) : null;
       }
       writeJson(manifest(dir), run);
     });
@@ -364,7 +402,7 @@ async function start(root: string, entry: string, args: string[]): Promise<numbe
   const { id, dir } = claim(project, task);
   const run: Run = {
     id, project, harness, model, effort, role, task, worktree: null, branch: null, base: null,
-    network: values.network ?? false, launcher_pid: process.pid, supervisor_pid: null, child_pid: null,
+    network: values.network ?? false, launcher_pid: process.pid, supervisor_pid: null, child_pid: null, child_started: null,
     started: new Date().toISOString(), dispatch_session: process.env.CLAUDE_CODE_SESSION_ID ?? null, codex,
   };
   let dispatched = false;
@@ -451,8 +489,12 @@ async function stop(args: string[]): Promise<number> {
     const existing = readJson<Result>(completion(dir));
     if (existing) return existing;
     const run = readJson<Run>(manifest(dir))!;
-    if (!fs.existsSync(stopFile(dir))) writeJson(stopFile(dir), { reason: values.reason ?? null });
-    if (run.child_pid) killProcessTree(run.child_pid);
+    const file = stopFile(dir);
+    const previous = readJson<Stop>(file);
+    const stop = previous ?? { reason: values.reason ?? null };
+    if (!previous) writeJson(file, stop);
+    const childError = killRecordedChild(run);
+    if (childError && childError !== stop.child_error) writeJson(file, { ...stop, child_error: childError });
     return null;
   });
   if (result) { printResult(result); return 0; }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -187,7 +188,7 @@ test("configuration hint, invalid brief and unknown run leave no worktrees or ru
   const refused = await f.cli(f.startArgs());
   assert.equal(refused.code, 2, refused.err);
   assert.match(refused.err, /harness "codex" is not enabled/);
-  const match = /^uv run --no-project (['"])(.+?)\1 set (worker\.headless_harnesses) '(.+)'$/m.exec(refused.err);
+  const match = /^uv run --no-project --quiet (['"])(.+?)\1 set (worker\.headless_harnesses) '(.+)'$/m.exec(refused.err);
   assert.ok(match, refused.err);
   assert.equal(path.normalize(match[2]), CONFIG);
   assert.equal(match[4], '["codex"]');
@@ -316,6 +317,30 @@ test("concurrent starts skip occupied branches, keep distinct runs, and allow ne
   }
 }));
 
+test("origin/HEAD selects the local default branch and falls back to its remote ref", () => fixture(async (f) => {
+  f.enable();
+  const pushed = f.git("rev-parse", "main");
+  f.git("update-ref", "refs/remotes/origin/main", pushed);
+  f.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+  f.git("commit", "--allow-empty", "-m", "Local landing");
+  const landed = f.git("rev-parse", "main");
+  assert.notEqual(landed, pushed);
+
+  f.putBrief("local-default");
+  const local = await f.start();
+  assert.equal((await f.wait(local.id)).code, 0);
+  await f.join(local);
+  assert.equal(local.base, landed);
+
+  f.git("update-ref", "refs/remotes/origin/team/default", pushed);
+  f.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/team/default");
+  f.putBrief("remote-default");
+  const remote = await f.start();
+  assert.equal((await f.wait(remote.id)).code, 0);
+  await f.join(remote);
+  assert.equal(remote.base, pushed);
+}));
+
 test("stop cancels a running process tree, commits its changes and records cancel routing", () => fixture(async (f) => {
   f.enable();
   f.putBrief("cancel-me");
@@ -373,6 +398,52 @@ test("stop finalizes when the supervisor cannot acknowledge cancellation", () =>
   await until(() => !pidAlive(grandchild), "stop fallback grandchild");
   assert.equal(f.result(run.id).status, "cancelled");
   assert.equal(rows(f.ledger).filter((r) => r.t === "report").length, 1);
+}));
+
+test("wait and stop preserve unrelated processes found at a recorded PID", () => fixture(async (f) => {
+  f.enable();
+  const unrelated = spawn(process.execPath, ["-e", `setTimeout(() => {}, ${LIMIT * 2})`], {
+    stdio: "ignore", windowsHide: true, detached: process.platform !== "win32",
+  });
+  const closed = new Promise((resolve) => unrelated.once("close", resolve));
+  try {
+    await once(unrelated, "spawn");
+    if (process.platform !== "win32") await delay(1000); // POSIX lstart has one-second resolution.
+    const cases = [
+      ["wait", true, 1, "failed", /did not match this run/],
+      ["stop", true, 0, "cancelled", /did not match this run/],
+      ["wait", false, 1, "failed", /could not be verified/],
+    ];
+    for (const [command, hasIdentity, code, status, reason] of cases) {
+      f.putBrief(`stale-${command}`);
+      const run = await f.start([], { mode: "hold" });
+      assert.ok(run.child_started);
+      const grandchild = await f.grandchild(run.id);
+      process.kill(run.supervisor_pid, "SIGKILL");
+      await until(() => !pidAlive(run.supervisor_pid), "killed supervisor");
+      killProcessTree(run.child_pid);
+      await f.join(run);
+      await until(() => !pidAlive(grandchild), "original worker grandchild");
+
+      const file = path.join(f.runDir(run.id), "run.json");
+      const stale = { ...run, child_pid: unrelated.pid };
+      if (!hasIdentity) delete stale.child_started;
+      fs.writeFileSync(file, JSON.stringify(stale));
+      try {
+        assert.ok(pidAlive(unrelated.pid));
+        const response = await f.cli([command, run.id]);
+        assert.equal(response.code, code, response.err);
+        assert.ok(pidAlive(unrelated.pid));
+        const result = f.result(run.id);
+        assert.equal(result.status, status);
+        assert.match(result.error, new RegExp(`child PID ${unrelated.pid} is still alive`));
+        assert.match(result.error, reason);
+      } finally { fs.writeFileSync(file, JSON.stringify(run)); }
+    }
+  } finally {
+    if (pidAlive(unrelated.pid)) unrelated.kill("SIGKILL");
+    await closed;
+  }
 }));
 
 test("launcher locks keep a live owner and recover an ended owner", () => withHome(({ home }) => {
