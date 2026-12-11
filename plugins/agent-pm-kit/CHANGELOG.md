@@ -12,9 +12,13 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - `worker_run start --from BRANCH` starts the worktree at another run's branch, to continue capped or stopped work.
 - `worker_run harnesses` lists each harness, whether it is allowed and where its program is.
 - Setup asks whether the PM may start Codex and Antigravity workers, and Claude workers on your other accounts, directly, without T3 Code; off until you say yes.
+- `/agent-pm-kit:doctor` checks this install: prerequisites, plugin manifest, hook errors, migrations, rules per platform, config links, scheduled jobs, personal store, worker harnesses, routing, quota sampler and other plugins, each pass / warn / fail / not tested with a proposed fix; `--full` adds the selftests.
 
 ### Fixed
 None.
+
+### Changed
+- Setup's install report is the doctor's report (setup step 9 runs the doctor); `setup.py report`, `check` and `file-report` are removed: use `doctor.mjs`, `doctor.mjs --check prereq` and `doctor.mjs file-report`.
 
 ### Action needed
 - To use Codex or Antigravity workers without T3 Code, rerun `/agent-pm-kit:setup` and answer yes in step 7.

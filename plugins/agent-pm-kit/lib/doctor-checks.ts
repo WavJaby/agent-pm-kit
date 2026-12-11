@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { NODE_MIN } from "./node-guard.ts";
+import { home } from "./paths.mjs";
 import { findExecutable } from "./which.ts";
 import { runBounded, toolArgv } from "./run-tool.mjs";
 import { configCommand, harnessStatus, type HarnessName } from "./worker-harness.ts";
@@ -12,7 +13,7 @@ export type Tag = (typeof TAGS)[number];
 export type Status = "pass" | "warn" | "fail" | "not tested";
 export type Group = "base" | "rules" | "links" | "jobs" | "quota" | "routing" | "store" | "conflicts" | "selftests";
 export type Fix = { kind: "offer" | "report"; action: string; owner: string };
-export type Outcome = { status: Status; reason?: string; detail?: unknown; fix?: Fix };
+export type Outcome = { status: Status; reason?: string; detail?: unknown; fix?: Fix; reportLines?: readonly string[] };
 export type Ctx = { root: string; state: string; cfg: string; cwd: string; uv: string | null; probePoll: boolean; since: string | null; signal: AbortSignal };
 export type Check = { id: string; group: Group; cost: "ro" | "poll" | "slow"; timeoutMs: number; symptoms: readonly Tag[]; fix: Fix; run(ctx: Ctx): Promise<Outcome> };
 
@@ -20,12 +21,18 @@ const VERSION_TIMEOUT_MS = 30_000;
 const PREREQ_TIMEOUT_MS = VERSION_TIMEOUT_MS * 2;
 const PLUGIN_VALIDATE_TIMEOUT_MS = 60_000;
 const RO_CHECK_TIMEOUT_MS = 60_000;
+const POLL_TIMEOUT_MS = 120_000;
+const SAMPLER_WINDOW_SECONDS = 900;
+const SAMPLER_LOG_TAIL_BYTES = 1 << 20;
 const SELFTEST_TIMEOUT_MS = 600_000;
 const UNPARSEABLE_SNIPPET_MAX = 120;
 const SELFTEST_TAIL = 800; // chars; the row detail must stay an object (rc + label feed the report), so far under the runner's detail bound even when JSON-escaped
 const HOOK_LOG_KEEP = 200;
 const HOOK_LOG_TAIL_BYTES = HOOK_LOG_KEEP * 4096; // <= 200 bounded hook-error rows, each below 4 KiB after JSON escaping
+const DETAIL_LINES_MAX = 30; // keeps other-plugins row.detail a small object well under 2000 chars; full list goes via reportLines to ## Conflicts
 const SELFTEST_FIX: Fix = { kind: "report", action: "File the report; failed selftests are reported, not fixed here.", owner: "agent-pm-kit" };
+export const CM_NOTE = "hidden notes miss Reads that claude-mem's file-read gate denies; `CLAUDE_MEM_FILE_READ_GATE_ENABLED=false` in `~/.claude-mem/settings.json` turns the gate off if notes matter more";
+export const KG_NOTE = "one design corpus per project: pick kg or project-docs per repo";
 
 export type Row = { id: string; group: Group; status: Status; reason: string | null; detail: unknown; seconds: number; cost: Check["cost"]; symptoms: readonly Tag[]; fix: Fix | null; was?: Status };
 export type Result = { version: string; started: string; seconds: number; host: { os: string; release: string; arch: string; node: string }; counts: Record<Status, number>; checks: Row[] };
@@ -46,6 +53,10 @@ const scheduledJobsStaticFix: Fix = { kind: "offer", action: "Run schedule.py in
 const personalStoreStaticFix: Fix = { kind: "report", action: "Edit or delete the named entry, then run personal.py sync.", owner: "user" };
 const harnessesStaticFix: Fix = { kind: "offer", action: "Remove missing harnesses from worker.headless_harnesses with config.py set, or install the CLI and sign in.", owner: "agent-pm-kit" };
 const routingOfferStaticFix: Fix = { kind: "offer", action: "Run route.py offer --refresh (network: agy models).", owner: "agent-pm-kit" };
+const optionEnvStaticFix: Fix = { kind: "report", action: "File the report with this check's detail.", owner: "agent-pm-kit" };
+const pollHooksStaticFix: Fix = { kind: "report", action: "File the report; the sampler's poll should not fire plugin hooks.", owner: "agent-pm-kit" };
+const samplerRowsStaticFix: Fix = { kind: "report", action: "Sign in the missing account (CLAUDE_CONFIG_DIR=<dir> claude, then /login), or install the sample scheduled job.", owner: "user" };
+const otherPluginsStaticFix: Fix = { kind: "report", action: "Adjust the conflicting plugin's setting or pick one design corpus per repo.", owner: "user" };
 
 export type RunOutput = { status: number | null; stdout: string; stderr: string; timedOut?: boolean; error?: string | null };
 export type FixCtx = { root?: string; state?: string; cfg?: string; cwd?: string };
@@ -214,11 +225,11 @@ async function runPluginValidate(ctx: Ctx): Promise<Outcome> {
 
 type HookErrorRow = { t: string; hook?: string; msg?: string; version?: string };
 
-async function readTail(file: string): Promise<string> {
+async function readTail(file: string, maxBytes: number = HOOK_LOG_TAIL_BYTES): Promise<string> {
   const handle = await fs.promises.open(file, "r");
   try {
     const { size } = await handle.stat();
-    const length = Math.min(size, HOOK_LOG_TAIL_BYTES);
+    const length = Math.min(size, maxBytes);
     const buffer = Buffer.alloc(length);
     await handle.read(buffer, 0, length, size - length);
     return buffer.toString("utf8");
@@ -642,6 +653,252 @@ const runRoutingOffer = needsUv(async (ctx) => {
   return classifyRoutingOffer(result, ctx);
 });
 
+export type OptionConfigured = "set" | "empty" | "unset";
+export type OptionSeen = "set" | "empty" | "absent";
+export type OptionSaved = "set" | "empty" | "absent";
+
+export function classifyOptionEnv(configured: OptionConfigured, seen: OptionSeen | null, saved: OptionSaved, claudeVersion?: string): Outcome {
+  if (seen === null) return { status: "not tested", reason: "no session since install" };
+  const detail: Record<string, unknown> = { configured, seen, options: saved };
+  if (configured === "set" && seen === "absent") {
+    if (claudeVersion) detail.claude = claudeVersion;
+    return {
+      status: "fail",
+      reason: "hooks do not receive plugin options: language hook off",
+      detail,
+      fix: { kind: "report", action: "File the report (hooks do not receive plugin options; Claude Code version is in detail).", owner: "agent-pm-kit" },
+    };
+  }
+  if (seen === "set" && saved !== "set") {
+    return {
+      status: "warn",
+      reason: "tools run from Bash do not see the language",
+      detail,
+      fix: { kind: "report", action: "Start a new session (SessionStart rewrites options.json).", owner: "user" },
+    };
+  }
+  if (configured === "set" && seen === "empty") {
+    return {
+      status: "warn",
+      reason: "configured set, hook saw empty",
+      detail,
+      fix: { kind: "report", action: "Start a new session or file the report.", owner: "agent-pm-kit" },
+    };
+  }
+  return { status: "pass", reason: `configured ${configured}, hook saw ${seen}, options.json ${saved}`, detail };
+}
+
+async function runOptionEnv(ctx: Ctx): Promise<Outcome> {
+  const probeFile = path.join(ctx.state, "probe.json");
+  if (!fs.existsSync(probeFile)) return classifyOptionEnv("unset", null, "absent");
+  const probe = readJsonFile(probeFile);
+  const rawSeen = probe?.reply_language_env;
+  const seen: OptionSeen = rawSeen === "set" || rawSeen === "empty" || rawSeen === "absent" ? rawSeen : "absent";
+  let configured: OptionConfigured = "unset";
+  const settings = readJsonFile(path.join(ctx.cfg, "settings.json"));
+  const pluginConfigs = settings?.pluginConfigs;
+  if (pluginConfigs && typeof pluginConfigs === "object" && !Array.isArray(pluginConfigs)) {
+    for (const [key, value] of Object.entries(pluginConfigs as Record<string, unknown>)) {
+      if (key.split("@")[0] === "agent-pm-kit" && value && typeof value === "object" && !Array.isArray(value)) {
+        const obj = value as Record<string, unknown>;
+        const opts = obj.options && typeof obj.options === "object" && !Array.isArray(obj.options) ? obj.options as Record<string, unknown> : obj;
+        const val = opts.reply_language;
+        if (typeof val === "string" && val.length > 0) configured = "set";
+        else if (val === "") configured = "empty";
+      }
+    }
+  }
+  const options = readJsonFile(path.join(ctx.state, "options.json"));
+  const rawSaved = options?.reply_language;
+  const saved: OptionSaved = rawSaved === undefined || rawSaved === null ? "absent" : rawSaved === "" ? "empty" : "set";
+  let claudeVersion: string | undefined;
+  if (configured === "set" && seen === "absent") {
+    const claude = findExecutable("claude");
+    const ver = await commandVersion(claude.exe, claude.shim, ["--version"], ctx);
+    claudeVersion = ver.version;
+  }
+  return classifyOptionEnv(configured, seen, saved, claudeVersion);
+}
+
+function countFileLines(file: string): number {
+  try {
+    const text = fs.readFileSync(file, "utf8");
+    if (!text) return 0;
+    return text.endsWith("\n") ? text.split("\n").length - 1 : text.split("\n").length;
+  } catch {
+    return 0;
+  }
+}
+
+async function runPollHooks(ctx: Ctx): Promise<Outcome> {
+  if (!ctx.probePoll) return { status: "not tested", reason: "needs --probe-poll: one quota poll of this account, no model call" };
+  if (!ctx.uv) return { status: "not tested", reason: "uv not found" };
+  const acctLog = path.join(ctx.state, "session-acct.jsonl");
+  const before = countFileLines(acctLog);
+  const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "agent-pm-kit-poll-"));
+  let result: RunOutput;
+  try {
+    const script = path.join(ctx.root, "skills", "delegation-orchestrator", "scripts", "usage_refresh.py");
+    result = await runBounded(toolArgv(script, ["--force", "--log", path.join(tmpDir, "log.jsonl")]), { timeoutMs: POLL_TIMEOUT_MS, signal: ctx.signal });
+  } finally {
+    await fs.promises.rm(tmpDir, { recursive: true, force: true });
+  }
+  const added = countFileLines(acctLog) - before;
+  if (result.timedOut || result.status !== 0) {
+    return { status: "not tested", reason: "poll failed: no login?", detail: { rc: result.timedOut ? "timeout" : result.status, added } };
+  }
+  if (added === 0) return { status: "pass", reason: "poll fired no plugin hooks", detail: { rc: 0, added: 0 } };
+  return { status: "fail", reason: "the sampler's poll fired plugin hooks", detail: { rc: 0, added } };
+}
+
+export type AccountEntry = { name: string; acct: string; dir: string };
+
+export function parseAccountsList(stdout: string): AccountEntry[] {
+  const out: AccountEntry[] = [];
+  for (const line of lines(stdout)) {
+    const match = /^(\S+)\s+(\S+)\s+(.+)$/.exec(line);
+    if (match) out.push({ name: match[1]!, acct: match[2]!, dir: match[3]!.trim() });
+  }
+  return out;
+}
+
+export function recentSamplerAccts(jsonlText: string, nowSec: number = Date.now() / 1000): Set<string> {
+  const accts = new Set<string>();
+  for (const line of jsonlText.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    try {
+      const obj = JSON.parse(line) as Record<string, unknown>;
+      if (obj && typeof obj === "object" && typeof obj.acct === "string" && obj.acct && nowSec - Number(obj.t ?? 0) < SAMPLER_WINDOW_SECONDS) {
+        accts.add(obj.acct);
+      }
+    } catch { }
+  }
+  return accts;
+}
+
+export function classifySamplerRows(
+  jsonlText: string,
+  accounts: readonly AccountEntry[],
+  options: { nowSec?: number; platform?: string; scheduleWarn?: boolean; ctx?: FixCtx } = {},
+): Outcome {
+  const loggedIn = accounts.filter((entry) => entry.acct && entry.acct !== "-");
+  const recent = recentSamplerAccts(jsonlText, options.nowSec);
+  const missing = loggedIn.filter((entry) => !recent.has(entry.acct));
+  if (!missing.length) {
+    return { status: "pass", reason: `${loggedIn.length} logged-in account(s) sampled in last 15 min`, detail: { loggedIn: loggedIn.length } };
+  }
+  const names = missing.map((entry) => entry.name);
+  const prefix = (options.platform ?? process.platform) === "darwin" ? "macOS Keychain: " : "";
+  const fix: Fix = options.scheduleWarn
+    ? { kind: "offer", action: uvCmd(options.ctx, "tools/schedule.py", ["install", "--job", "sample"]), owner: "agent-pm-kit" }
+    : { kind: "report", action: missing.map((entry) => `Sign in ${entry.name}: CLAUDE_CONFIG_DIR=${q(entry.dir)} claude, then /login`).join("; "), owner: "user" };
+  return {
+    status: "warn",
+    reason: `${prefix}no sample in 15 min: ${names.join(", ")}`,
+    detail: { missing: names },
+    fix,
+  };
+}
+
+const runSamplerRows = needsUv(async (ctx) => {
+  const logFile = path.join(ctx.state, "usage-log.jsonl");
+  let text: string;
+  try {
+    text = await readTail(logFile, SAMPLER_LOG_TAIL_BYTES);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { status: "not tested", reason: "no samples yet" };
+    throw error;
+  }
+  const acctsOut = await runBounded(toolArgv(path.join(ctx.root, "tools", "accounts.py"), ["list"]), { timeoutMs: RO_CHECK_TIMEOUT_MS, signal: ctx.signal });
+  if (acctsOut.timedOut || (acctsOut.status !== 0 && acctsOut.status !== 1)) return failOutput(acctsOut);
+  const accounts = acctsOut.status === 0 ? parseAccountsList(acctsOut.stdout) : [];
+  const loggedIn = accounts.filter((entry) => entry.acct && entry.acct !== "-");
+  const recent = recentSamplerAccts(text);
+  const hasMissing = loggedIn.some((entry) => !recent.has(entry.acct));
+  let scheduleWarn = false;
+  if (hasMissing) {
+    const schedScript = path.join(ctx.root, "tools", "schedule.py");
+    if (fs.existsSync(schedScript)) {
+      const schedOut = await runBounded(toolArgv(schedScript, ["status"]), { timeoutMs: RO_CHECK_TIMEOUT_MS, signal: ctx.signal });
+      if (schedOut.status === 1) {
+        scheduleWarn = classifyScheduledJobs(schedOut, readJsonFile(path.join(ctx.state, "setup.json")), ctx).status === "warn";
+      }
+    }
+  }
+  return classifySamplerRows(text, accounts, { scheduleWarn, ctx });
+});
+
+function isDirectoryPath(target: string): boolean {
+  try { return fs.statSync(target).isDirectory(); } catch { return false; }
+}
+
+async function runOtherPlugins(ctx: Ctx): Promise<Outcome> {
+  const settingsFile = path.join(ctx.cfg, "settings.json");
+  let settingsUnparseable = false;
+  let enabled: string[] = [];
+  if (fs.existsSync(settingsFile)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(settingsFile, "utf8").replace(/^\uFEFF/, "")) as Record<string, unknown>;
+      const plugins = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed.enabledPlugins : null;
+      if (plugins && typeof plugins === "object" && !Array.isArray(plugins)) {
+        enabled = Object.entries(plugins as Record<string, unknown>).filter(([, v]) => v === true).map(([k]) => k).sort();
+      }
+    } catch {
+      settingsUnparseable = true;
+    }
+  }
+  const cmKey = enabled.find((key) => key.startsWith("claude-mem@")) ?? null;
+  const kgKey = enabled.find((key) => key.startsWith("knowledge-graph@")) ?? null;
+  const hasCm = cmKey !== null || isDirectoryPath(path.join(home(), ".claude-mem"));
+  const hasKg = kgKey !== null;
+
+  const conflictLines: string[] = [];
+  if (hasCm) conflictLines.push(`- claude-mem: ${CM_NOTE}`);
+  if (hasKg) conflictLines.push(`- knowledge-graph: ${KG_NOTE}`);
+  for (const key of enabled) {
+    if (key.split("@")[0] !== "agent-pm-kit") conflictLines.push(`- enabled plugin: \`${key}\``);
+  }
+  const skillsDir = path.join(ctx.cfg, "skills");
+  try {
+    const names = fs.readdirSync(skillsDir).filter((name) => !name.startsWith(".") && isDirectoryPath(path.join(skillsDir, name))).sort();
+    for (const name of names) conflictLines.push(`- skill dir: \`${name}\``);
+  } catch { }
+  if (!conflictLines.length) conflictLines.push("- none detected");
+
+  const detail = conflictLines.length > DETAIL_LINES_MAX
+    ? { lines: conflictLines.slice(0, DETAIL_LINES_MAX), total: conflictLines.length }
+    : { lines: conflictLines };
+
+  if (hasCm || hasKg || settingsUnparseable) {
+    const reasons: string[] = [];
+    const actions: string[] = [];
+    const owners: string[] = [];
+    if (hasCm) {
+      reasons.push(CM_NOTE);
+      actions.push("Set CLAUDE_MEM_FILE_READ_GATE_ENABLED=false in ~/.claude-mem/settings.json if hidden notes matter more.");
+      owners.push(cmKey ?? "claude-mem");
+    }
+    if (hasKg) {
+      reasons.push(KG_NOTE);
+      actions.push("Pick one design corpus per repo (knowledge-graph or project-docs).");
+      owners.push(kgKey!);
+    }
+    if (settingsUnparseable) {
+      reasons.push("settings.json unparseable");
+      actions.push(`Fix JSON syntax in ${settingsFile}.`);
+      if (!owners.length) owners.push("user");
+    }
+    return {
+      status: "warn",
+      reason: reasons.join("; "),
+      detail,
+      reportLines: conflictLines,
+      fix: { kind: "report", action: actions.join(" "), owner: owners.join(", ") },
+    };
+  }
+  return { status: "pass", reason: "no known plugin conflicts", detail, reportLines: conflictLines };
+}
+
 const CORE_CHECKS: Check[] = [
   {
     id: "prereq", group: "base", cost: "ro", timeoutMs: PREREQ_TIMEOUT_MS, symptoms: [], fix: prereqFix, run: runPrereq,
@@ -690,6 +947,22 @@ const CORE_CHECKS: Check[] = [
     id: "routing-offer", group: "routing", cost: "ro", timeoutMs: RO_CHECK_TIMEOUT_MS,
     symptoms: ["routing-or-dispatch"], fix: routingOfferStaticFix, run: runRoutingOffer,
   },
+  {
+    id: "option-env", group: "quota", cost: "ro", timeoutMs: VERSION_TIMEOUT_MS,
+    symptoms: ["language"], fix: optionEnvStaticFix, run: runOptionEnv,
+  },
+  {
+    id: "poll-hooks", group: "quota", cost: "poll", timeoutMs: POLL_TIMEOUT_MS,
+    symptoms: ["quota-wrong"], fix: pollHooksStaticFix, run: runPollHooks,
+  },
+  {
+    id: "sampler-rows", group: "quota", cost: "ro", timeoutMs: RO_CHECK_TIMEOUT_MS * 2,
+    symptoms: ["quota-wrong"], fix: samplerRowsStaticFix, run: runSamplerRows,
+  },
+  {
+    id: "other-plugins", group: "conflicts", cost: "ro", timeoutMs: VERSION_TIMEOUT_MS,
+    symptoms: ["memory-wrong", "intake-or-search", "stop-loop-or-block", "session-note-missing"], fix: otherPluginsStaticFix, run: runOtherPlugins,
+  },
 ];
 
 export const CHECKS: Check[] = [...CORE_CHECKS, ...SHIPPED_SELFTESTS.map(selftestCheck)];
@@ -715,12 +988,18 @@ export function checksForRoot(root: string, fakeSelftests: string[] = []): Check
 
 export function validateRegistry(checks: readonly Check[]): void {
   const ids = new Set<string>();
+  const covered = new Set<string>();
   for (const check of checks) {
     if (!/^[a-z0-9:-]+$/.test(check.id)) throw new Error(`invalid id ${check.id}`);
     if (ids.has(check.id)) throw new Error(`duplicate id ${check.id}`);
     ids.add(check.id);
-    for (const symptom of check.symptoms) if (!(TAGS as readonly string[]).includes(symptom)) throw new Error(`${check.id}: unknown symptom ${symptom}`);
+    for (const symptom of check.symptoms) {
+      if (!(TAGS as readonly string[]).includes(symptom)) throw new Error(`${check.id}: unknown symptom ${symptom}`);
+      covered.add(symptom);
+    }
     if (check.fix.kind !== "offer" && check.fix.kind !== "report") throw new Error(`${check.id}: invalid fix kind ${check.fix.kind}`);
     if (!Number.isFinite(check.timeoutMs) || check.timeoutMs <= 0) throw new Error(`${check.id}: timeout must be > 0`);
   }
+  const uncovered = TAGS.filter((tag) => !covered.has(tag));
+  if (uncovered.length) throw new Error(`uncovered symptom tag(s): ${uncovered.join(", ")}`);
 }

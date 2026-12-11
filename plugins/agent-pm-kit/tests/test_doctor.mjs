@@ -1,23 +1,30 @@
 // SPDX-License-Identifier: MIT
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
 import {
   CHECKS,
+  CM_NOTE,
+  KG_NOTE,
   classifyConfigLinks,
   classifyHarnesses,
   classifyMigrations,
+  classifyOptionEnv,
   classifyPersonalStore,
   classifyRoutingOffer,
   classifyRulesAntigravity,
   classifyRulesClaude,
   classifyRulesCodex,
+  classifySamplerRows,
   classifyScheduledJobs,
+  parseAccountsList,
   validateRegistry,
 } from "../lib/doctor-checks.ts";
 import { runChecks } from "../lib/doctor.ts";
+import { toolArgv } from "../lib/run-tool.mjs";
 import { PLUGIN, PLUGIN_VERSION, withHome } from "./harness.mjs";
 import { stateRoot } from "../lib/paths.mjs";
 import { nameRe } from "../lib/redact.ts";
@@ -89,12 +96,14 @@ test("runChecks: races, limits concurrency, keeps registry order, and bounds det
   assert.ok(rows[5].detail.endsWith("(cut)"));
 });
 
-test("validateRegistry: ids, symptoms, fix kinds, and bounds; real registry is valid", () => {
+test("validateRegistry: ids, symptoms, fix kinds, bounds, and full tag coverage; real registry is valid", () => {
   assert.doesNotThrow(() => validateRegistry(CHECKS));
   assert.throws(() => validateRegistry([CHECKS[0], CHECKS[0]]), /duplicate id/);
   assert.throws(() => validateRegistry([{ ...CHECKS[0], symptoms: ["unknown-tag"] }]), /unknown symptom/);
   assert.throws(() => validateRegistry([{ ...CHECKS[0], timeoutMs: 0 }]), /timeout must be > 0/);
   assert.throws(() => validateRegistry([{ ...CHECKS[0], fix: { kind: "other", action: "x", owner: "x" } }]), /invalid fix kind/);
+  const withoutIntake = CHECKS.map((item) => ({ ...item, symptoms: item.symptoms.filter((tag) => tag !== "intake-or-search") }));
+  assert.throws(() => validateRegistry(withoutIntake), /uncovered symptom tag.*intake-or-search/);
 });
 
 test("doctor CLI: prereq fail in empty PATH, unknown check, and list checks", () => withHome(({ home, run }) => {
@@ -268,6 +277,10 @@ test("registry order: migrations follows hook-errors, the other checks follow in
     "personal-store",
     "harnesses",
     "routing-offer",
+    "option-env",
+    "poll-hooks",
+    "sampler-rows",
+    "other-plugins",
   ]);
 });
 
@@ -652,3 +665,208 @@ test("doctor CLI: uv-dependent checks return not tested when uv is missing", () 
     assert.equal(row.reason, "uv not found", JSON.stringify(row));
   }
 }));
+
+test("option-env: truth table via fixture files under withHome", () => withHome(({ write, run }) => {
+  // probe.json absent -> not tested
+  const absent = run(ENTRY, ["--check", "option-env"]);
+  assert.equal(absent.rc, 0, absent.err);
+  let row = JSON.parse(absent.out).checks[0];
+  assert.equal(row.status, "not tested");
+  assert.equal(row.reason, "no session since install");
+
+  // configured unset + hook saw absent -> pass
+  write(".agent-pm-kit/probe.json", JSON.stringify({ reply_language_env: "absent" }));
+  row = JSON.parse(run(ENTRY, ["--check", "option-env"]).out).checks[0];
+  assert.equal(row.status, "pass");
+
+  // configured empty + hook saw empty -> pass
+  write(".claude/settings.json", JSON.stringify({ pluginConfigs: { "agent-pm-kit@agent-pm-kit": { options: { reply_language: "" } } } }));
+  write(".agent-pm-kit/probe.json", JSON.stringify({ reply_language_env: "empty" }));
+  row = JSON.parse(run(ENTRY, ["--check", "option-env"]).out).checks[0];
+  assert.equal(row.status, "pass");
+
+  // configured set + hook saw set + options.json set -> pass
+  write(".claude/settings.json", JSON.stringify({ pluginConfigs: { "agent-pm-kit@agent-pm-kit": { options: { reply_language: "zh-TW" } } } }));
+  write(".agent-pm-kit/probe.json", JSON.stringify({ reply_language_env: "set" }));
+  write(".agent-pm-kit/options.json", JSON.stringify({ reply_language: "zh-TW" }));
+  row = JSON.parse(run(ENTRY, ["--check", "option-env"]).out).checks[0];
+  assert.equal(row.status, "pass");
+
+  // hook saw set + options.json empty -> warn
+  write(".agent-pm-kit/options.json", JSON.stringify({ reply_language: "" }));
+  row = JSON.parse(run(ENTRY, ["--check", "option-env"]).out).checks[0];
+  assert.equal(row.status, "warn");
+  assert.equal(row.reason, "tools run from Bash do not see the language");
+  assert.equal(row.fix.kind, "report");
+
+  // hook saw set + options.json absent -> warn
+  write(".agent-pm-kit/options.json", JSON.stringify({}));
+  row = JSON.parse(run(ENTRY, ["--check", "option-env"]).out).checks[0];
+  assert.equal(row.status, "warn");
+  assert.equal(row.reason, "tools run from Bash do not see the language");
+
+  // configured set (flat pluginConfig) + hook saw absent -> fail with claude in detail
+  write(".claude/settings.json", JSON.stringify({ pluginConfigs: { "agent-pm-kit@market": { reply_language: "ja" } } }));
+  write(".agent-pm-kit/probe.json", JSON.stringify({ reply_language_env: "absent" }));
+  const failed = run(ENTRY, ["--check", "option-env"]);
+  assert.equal(failed.rc, 1, failed.err);
+  row = JSON.parse(failed.out).checks[0];
+  assert.equal(row.status, "fail");
+  assert.equal(row.reason, "hooks do not receive plugin options: language hook off");
+  assert.equal(row.fix.kind, "report");
+  assert.equal(row.fix.owner, "agent-pm-kit");
+  assert.equal(typeof row.detail.claude, "string");
+
+  // direct classifier check for configured set + hook saw empty -> warn
+  assert.equal(classifyOptionEnv("set", "empty", "absent").status, "warn");
+}));
+
+test("poll-hooks: without --probe-poll returns not tested", () => withHome(({ run }) => {
+  const result = run(ENTRY, ["--check", "poll-hooks"]);
+  assert.equal(result.rc, 0, result.err);
+  const row = JSON.parse(result.out).checks[0];
+  assert.equal(row.status, "not tested");
+  assert.equal(row.reason, "needs --probe-poll: one quota poll of this account, no model call");
+}));
+
+test("sampler-rows: warns on account missing recent sample, handles darwin prefix and schedule fix, and absent log", () => {
+  const nowSec = 1_800_000_000;
+  const acctA = "a".repeat(12);
+  const acctB = "b".repeat(12);
+  const accounts = parseAccountsList(`primary      ${acctA} /fake/home/.claude\nsecondary    ${acctB} /fake/home/.claude-two\nloggedout    -            /fake/home/.claude-off\n`);
+  assert.equal(accounts.length, 3);
+  const jsonl = [
+    JSON.stringify({ t: nowSec - 600, acct: acctA }),
+    JSON.stringify({ t: nowSec - 1200, acct: acctB }),
+  ].join("\n") + "\n";
+
+  const warn = classifySamplerRows(jsonl, accounts, { nowSec, platform: "linux", scheduleWarn: false, ctx: FAKE_CTX });
+  assert.equal(warn.status, "warn");
+  assert.equal(warn.reason, "no sample in 15 min: secondary");
+  assert.ok(!warn.reason.includes(acctB), "acct hash must not appear in reason");
+  assert.equal(warn.fix.kind, "report");
+  assert.equal(warn.fix.owner, "user");
+  assert.match(warn.fix.action, /CLAUDE_CONFIG_DIR="\/fake\/home\/\.claude-two" claude, then \/login/);
+
+  const warnDarwin = classifySamplerRows(jsonl, accounts, { nowSec, platform: "darwin", scheduleWarn: true, ctx: FAKE_CTX });
+  assert.equal(warnDarwin.status, "warn");
+  assert.equal(warnDarwin.reason, "macOS Keychain: no sample in 15 min: secondary");
+  assert.equal(warnDarwin.fix.kind, "offer");
+  assert.match(warnDarwin.fix.action, /schedule\.py" install --job sample/);
+
+  const bothRecent = [
+    JSON.stringify({ t: nowSec - 600, acct: acctA }),
+    JSON.stringify({ t: nowSec - 300, acct: acctB }),
+  ].join("\n") + "\n";
+  assert.equal(classifySamplerRows(bothRecent, accounts, { nowSec, platform: "linux" }).status, "pass");
+
+  withHome(({ run }) => {
+    const absent = run(ENTRY, ["--check", "sampler-rows"]);
+    assert.equal(absent.rc, 0, absent.err);
+    const row = JSON.parse(absent.out).checks[0];
+    assert.equal(row.status, "not tested");
+    assert.equal(row.reason, "no samples yet");
+  });
+});
+
+test("other-plugins: four conflict cases, unparseable settings, and 100 skill dirs stay complete in markdown while detail stays small", () => {
+  const cases = [
+    {
+      label: "case-two",
+      settings: { enabledPlugins: { "plain-one@market": true, "plain-two@market": true, "off@market": false, "agent-pm-kit@market": true } },
+      skills: ["my-skill"],
+      cmDir: false,
+      status: "pass",
+      must: ["`plain-one@market`", "`plain-two@market`", "`my-skill`"],
+      mustNot: ["off@market", "agent-pm-kit@market", "file-read gate", "one design corpus", "none detected"],
+    },
+    {
+      label: "case-collision",
+      settings: { enabledPlugins: { "claude-mem@thedotmack": true, "knowledge-graph@kg-market": true } },
+      skills: [],
+      cmDir: false,
+      status: "warn",
+      must: ["file-read gate", "one design corpus", "`claude-mem@thedotmack`", "`knowledge-graph@kg-market`"],
+      mustNot: ["none detected"],
+    },
+    {
+      label: "case-cm-dir",
+      settings: null,
+      skills: [],
+      cmDir: true,
+      status: "warn",
+      must: ["file-read gate"],
+      mustNot: ["one design corpus", "none detected"],
+    },
+    {
+      label: "case-none",
+      settings: null,
+      skills: [],
+      cmDir: false,
+      status: "pass",
+      must: ["- none detected"],
+      mustNot: ["file-read gate", "one design corpus", "enabled plugin", "skill dir"],
+    },
+  ];
+  for (const c of cases) {
+    withHome(({ home, write, run }) => {
+      if (c.settings) write(".claude/settings.json", JSON.stringify(c.settings));
+      for (const s of c.skills) fs.mkdirSync(path.join(home, ".claude", "skills", s), { recursive: true });
+      if (c.cmDir) fs.mkdirSync(path.join(home, ".claude-mem"), { recursive: true });
+      const report = path.join(home, "report.md");
+      const res = run(ENTRY, ["--check", "other-plugins", "--md", report]);
+      assert.equal(res.rc, 0, `${c.label}: ${res.err}`);
+      const row = JSON.parse(res.out).checks[0];
+      assert.equal(row.status, c.status, c.label);
+      if (c.label === "case-collision") {
+        assert.equal(row.reason, `${CM_NOTE}; ${KG_NOTE}`);
+        assert.equal(row.fix.kind, "report");
+        assert.match(row.fix.owner, /claude-mem@thedotmack/);
+        assert.match(row.fix.owner, /knowledge-graph@kg-market/);
+      }
+      const md = fs.readFileSync(report, "utf8");
+      const sec = md.slice(md.indexOf("## Conflicts"), md.indexOf("## Checks"));
+      assert.ok(md.includes("## Conflicts") && md.includes("## Checks"), c.label);
+      for (const m of c.must) assert.ok(sec.includes(m), `${c.label}: ${m} missing from ${sec}`);
+      for (const m of c.mustNot) assert.ok(!sec.includes(m), `${c.label}: ${m} present in ${sec}`);
+      assert.ok(!md.toLowerCase().includes(home.toLowerCase()), `${c.label}: home path in report`);
+    });
+  }
+
+  // unparseable settings.json -> warn
+  withHome(({ write, run }) => {
+    write(".claude/settings.json", "{ not valid json");
+    const row = JSON.parse(run(ENTRY, ["--check", "other-plugins"]).out).checks[0];
+    assert.equal(row.status, "warn");
+    assert.match(row.reason, /settings\.json unparseable/);
+  });
+
+  // 100 skill dirs: detail stays bounded <= 2000 chars AND ## Conflicts lists all 100
+  withHome(({ home, run }) => {
+    for (let i = 0; i < 100; i++) {
+      fs.mkdirSync(path.join(home, ".claude", "skills", `skill-${String(i).padStart(3, "0")}`), { recursive: true });
+    }
+    const report = path.join(home, "many.md");
+    const res = run(ENTRY, ["--check", "other-plugins", "--md", report]);
+    assert.equal(res.rc, 0, res.err);
+    const row = JSON.parse(res.out).checks[0];
+    assert.equal(row.status, "pass");
+    assert.ok(JSON.stringify(row.detail).length <= 2000, `detail exceeded 2000 chars: ${JSON.stringify(row.detail).length}`);
+    assert.equal(typeof row.detail, "object");
+    const md = fs.readFileSync(report, "utf8");
+    const sec = md.slice(md.indexOf("## Conflicts"), md.indexOf("## Checks"));
+    for (let i = 0; i < 100; i++) {
+      const name = `skill-${String(i).padStart(3, "0")}`;
+      assert.ok(sec.includes(`- skill dir: \`${name}\``), `missing ${name} in ## Conflicts`);
+    }
+  });
+});
+
+test("setup.py: retired modes report, check, and file-report exit 2", () => {
+  const setupScript = path.join(PLUGIN, "tools", "setup.py");
+  for (const mode of ["report", "check", "file-report"]) {
+    const argv = toolArgv(setupScript, [mode]);
+    const r = spawnSync(argv[0], argv.slice(1), { encoding: "utf8", timeout: 30_000 });
+    assert.equal(r.status, 2, `setup.py ${mode} exited ${r.status}, expected 2: ${r.stderr}`);
+  }
+});

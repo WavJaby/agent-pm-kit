@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // SessionStart hook: points the stable launcher at this plugin version. Writes <state>/root (this plugin root) and <state>/launch.mjs (copy of lib/launch.mjs), each only when its bytes differ.
-// Also: <state>/probe.json (P1 for the install report), <state>/options.json (userConfig for Bash-run tools, SessionStart only) and one setup nudge per shipped rule set (rules_sha) that differs from the one setup last recorded (a text-only change instead starts `setup.py sync`, syncRules), and one per installed Antigravity / Codex record whose rules_sha or Codex AGENTS.md is stale.
+// Also: <state>/probe.json (doctor check option-env), <state>/options.json (userConfig for Bash-run tools, SessionStart only) and one setup nudge per shipped rule set (rules_sha) that differs from the one setup last recorded (a text-only change instead starts `setup.py sync`, syncRules), and one per installed Antigravity / Codex record whose rules_sha or Codex AGENTS.md is stale.
 // Update notice: <state>/plugin-version holds the version the last PM session start saw; the Action needed items of the versions after it go to the PM once (CHANGELOG.md of this plugin root).
 // Migrations (lib/migrations.mjs): a PM session start runs the check synchronously when the record is not of the shipped registry (bounded by CHECK_TIMEOUT_MS), then shows the owed notice: every start until declined or applied.
 // Notices: each is built under its own guard and marked as delivered only after it was emitted (a migration notice has no mark: owed until declined); one that throws costs that one only, and it comes back next start.
@@ -147,7 +147,7 @@ try {
   fs.mkdirSync(state, { recursive: true });
   sync(path.join(state, "launch.mjs"), fs.readFileSync(path.join(root, "lib", "launch.mjs")));
   sync(path.join(state, "root"), Buffer.from(root, "utf8"));
-  // Probe P1 for setup's install report: does a hook see the reply_language option? Hook env only; Bash-tool processes get no plugin variables.
+  // doctor check option-env (lib/doctor-checks.ts): does a hook see the reply_language option? Hook env only; Bash-tool processes get no plugin variables.
   const v = process.env.CLAUDE_PLUGIN_OPTION_REPLY_LANGUAGE;
   sync(path.join(state, "probe.json"), Buffer.from(JSON.stringify({ reply_language_env: v === undefined ? "absent" : v === "" ? "empty" : "set" }) + "\n"));
   let p = {};

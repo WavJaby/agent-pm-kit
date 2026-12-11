@@ -24,6 +24,7 @@ const DETAIL_MAX = 2000;
 const CUT_MARKER = "(cut)";
 const MILLISECONDS_PER_SECOND = 1000;
 const SECONDS_DIGITS = 1;
+const FULL_REPORT_LINES = new WeakMap<Row, readonly string[]>();
 
 class UsageError extends Error { }
 
@@ -52,8 +53,8 @@ function lastNonEmpty(text: string): string {
   return text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).at(-1) ?? "";
 }
 
-function rowFor(check: Check, status: Status, reason: string | null, detail: unknown, elapsed: number, fix?: Fix): Row {
-  return {
+function rowFor(check: Check, status: Status, reason: string | null, detail: unknown, elapsed: number, fix?: Fix, reportLines?: readonly string[]): Row {
+  const row: Row = {
     id: check.id,
     group: check.group,
     status,
@@ -64,6 +65,8 @@ function rowFor(check: Check, status: Status, reason: string | null, detail: unk
     symptoms: check.symptoms,
     fix: status === "warn" || status === "fail" ? fix ?? check.fix : null,
   };
+  if (reportLines) FULL_REPORT_LINES.set(row, reportLines);
+  return row;
 }
 
 async function runOne(check: Check, ctx: Ctx): Promise<Row> {
@@ -84,7 +87,7 @@ async function runOne(check: Check, ctx: Ctx): Promise<Row> {
     const outcome = await Promise.race([task, timeout]);
     const elapsed = performance.now() - started;
     if ("timedOut" in outcome) return rowFor(check, "fail", `timeout ${secondsLabel(check.timeoutMs / MILLISECONDS_PER_SECOND)}`, null, elapsed);
-    return rowFor(check, outcome.status, outcome.reason ?? null, outcome.detail, elapsed, outcome.fix);
+    return rowFor(check, outcome.status, outcome.reason ?? null, outcome.detail, elapsed, outcome.fix, outcome.reportLines);
   } catch (error) {
     const elapsed = performance.now() - started;
     return rowFor(check, "fail", `check error: ${errorLine(error)}`, null, elapsed);
@@ -168,8 +171,10 @@ function cell(value: unknown, redact: (text: string) => string): string {
 export function markdownReport(result: Result): string {
   const redact = redactor();
   const prereq = objectValue(result.checks.find((row) => row.id === "prereq")?.detail);
-  const conflicts = objectValue(result.checks.find((row) => row.id === "other-plugins")?.detail);
-  const conflictLines = Array.isArray(conflicts.lines) ? conflicts.lines.map(String) : ["- not checked"];
+  const otherRow = result.checks.find((row) => row.id === "other-plugins");
+  const fullConflictLines = otherRow ? FULL_REPORT_LINES.get(otherRow) : undefined;
+  const conflicts = objectValue(otherRow?.detail);
+  const conflictLines = fullConflictLines ? [...fullConflictLines] : Array.isArray(conflicts.lines) ? conflicts.lines.map(String) : ["- not checked"];
   const checks = result.checks.filter((row) => row.group !== "selftests");
   const selftests = result.checks.filter((row) => row.group === "selftests");
   const out = [

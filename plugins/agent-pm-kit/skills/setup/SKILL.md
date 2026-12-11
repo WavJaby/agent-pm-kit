@@ -1,6 +1,6 @@
 ---
 name: setup
-description: Interactive install step of agent-pm-kit. Checks prerequisites, backs up CLAUDE.md and settings.json, compares the plugin's rules with the user's CLAUDE.md and links them into the config dir's rules/ on the user's choice, merges settings snippets, links the config dirs of several accounts on the user's choice, offers the scheduled jobs and the status line, and optionally files an install report. Run only when the user invokes /agent-pm-kit:setup.
+description: Interactive install step of agent-pm-kit. Checks prerequisites, backs up CLAUDE.md and settings.json, compares the plugin's rules with the user's CLAUDE.md and links them into the config dir's rules/ on the user's choice, merges settings snippets, links the config dirs of several accounts on the user's choice, offers the scheduled jobs and the status line, and optionally runs the doctor and files an install report. Run only when the user invokes /agent-pm-kit:setup.
 disable-model-invocation: true
 ---
 
@@ -20,7 +20,7 @@ It acts on this session's config dir (`CLAUDE_CONFIG_DIR`, else `~/.claude`); `-
 
 ## 1. Prerequisites
 
-Run `T check`: `{node, uv, claude, git}` with path and version; rc 1 when one is missing. `uv` missing -> the command fails to start: tell the user to install uv (https://docs.astral.sh/uv/) and stop. Any other missing tool: name it and its install page (node 22+: https://nodejs.org; git: https://git-scm.com), then stop.
+Run `D --check prereq` (`D` = `node "${CLAUDE_PLUGIN_ROOT}/skills/doctor/scripts/doctor.mjs"`). `node` not found, or the line `agent-pm-kit: Node 22 or newer is required`: tell the user to install Node 22+ (https://nodejs.org) and stop. Row `fail`: name each missing tool with the page its `fix.action` gives, then stop.
 
 ## 2. Backup, then pending migrations
 
@@ -120,13 +120,6 @@ Tell the user, short: what changed (`rules/agent-pm-kit` links, the personal sto
 
 Also say: project state runs only in a project that opted in (`docs/.agent/.project-docs`); in a git project with no marker the PM is asked once per project to pick full (state + project-docs), dispatch-only (request ledger, item state, Stop gate) or neither, and runs `docs_state.py init` (`--gate` adds the pre-commit gate) or `init --layout off` on the answer (skill project-docs, `references/adopting.md`). Setup asks nothing about it.
 
-## 9. Install report (optional)
+## 9. Doctor and install report (optional)
 
-Ask whether to run the selftests and file an install report that helps the maintainers support this OS. If yes:
-
-1. `T report --out <temp dir>/agent-pm-kit-report.md`; add `--probe-poll` only if the user agrees to one quota poll of their account (starts `claude -p` once, no model call). Runs every shipped selftest (~1-2 min) and probes P1 (plugin option seen by hooks), P2 (the sampler's poll fires no hooks), P3 (scheduled sampler reaches each account).
-2. Insert `### Possible conflicts (agent's view)` right after the `## Other tools` block, before `## Selftests`. First line: this is your reading of the skill texts, not a measurement. Then one line per other skill or plugin loaded in this session that overlaps agent-pm-kit: name + overlap (same trigger domain, contradicting instructions, the same hook event doing the same job). None -> `- none seen`.
-3. Read the report yourself; anything personal the redaction left -> remove it from the file and say so. Then show it in full, plugin and skill names included.
-4. Ask: file it as a public GitHub issue? Only on an explicit yes: `T file-report <file>` (`gh issue create --label install-report`; without gh, or when gh fails, it prints a prefilled issue URL). No: tell the user where the file is and stop.
-
-Failed selftests are reported, not fixed here.
+Ask whether to run the doctor's full check (every check and the selftests, ~2-3 min) and prepare an install report that helps the maintainers support this OS. Yes: read `${CLAUDE_PLUGIN_ROOT}/skills/doctor/SKILL.md` and follow its section Sweep with `--full`.
