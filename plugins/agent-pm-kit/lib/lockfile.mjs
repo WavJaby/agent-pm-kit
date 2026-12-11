@@ -12,12 +12,24 @@ const DELETE_PENDING = new Set(["EPERM", "EACCES"]); // libuv's codes for ERROR_
 
 export const pause =(ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
-/** Takes `lock`, waiting up to waitMs (0 = one try); a stale lock is reclaimed. -> true when held (release with `release`), false when still held by another after waitMs. */
-export function acquire(lock, waitMs = 0) {
+/** Takes `lock`, waiting up to waitMs (0 = one try). With ownerAlive, writes the owner PID and keeps the lock while that process lives, including operations longer than LOCK_STALE_MS. -> true when held, false when still held by another after waitMs.
+ * @param {string} lock
+ * @param {number} [waitMs]
+ * @param {(pid: number) => boolean} [ownerAlive]
+ */
+export function acquire(lock, waitMs = 0, ownerAlive) {
   const end = Date.now() + waitMs;
   for (;;) {
     try {
-      fs.closeSync(fs.openSync(lock, "wx", LOCK_MODE));
+      const fd = fs.openSync(lock, "wx", LOCK_MODE);
+      let ready = false;
+      try {
+        if (ownerAlive) fs.writeFileSync(fd, String(process.pid));
+        ready = true;
+      } finally {
+        fs.closeSync(fd);
+        if (!ready) fs.rmSync(lock, { force: true });
+      }
       return true;
     } catch (e) {
       // Windows: a lock another process just removed is delete-pending until its last handle closes -> exclusive create fails EPERM, not EEXIST.
@@ -30,11 +42,15 @@ export function acquire(lock, waitMs = 0) {
       if (e.code !== "EEXIST") throw e;
     }
     try {
-      if (Date.now() - fs.statSync(lock).mtimeMs > LOCK_STALE_MS) fs.rmSync(lock, { force: true });
+      const stale = Date.now() - fs.statSync(lock).mtimeMs > LOCK_STALE_MS;
+      const owner = ownerAlive ? Number(fs.readFileSync(lock, "utf8")) : 0;
+      if (owner > 0 ? !ownerAlive?.(owner) : stale) fs.rmSync(lock, { force: true });
       else if (Date.now() >= end) return false;
       else pause(LOCK_POLL_MS);
     } catch (e) {
-      if (e.code !== "ENOENT") throw e; // released meanwhile: retry at once
+      if (e.code === "ENOENT") continue; // released meanwhile: retry at once
+      if (process.platform !== "win32" || !DELETE_PENDING.has(e.code) || Date.now() >= end) throw e;
+      pause(LOCK_POLL_MS);
     }
   }
 }

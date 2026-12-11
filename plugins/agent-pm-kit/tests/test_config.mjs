@@ -6,7 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { diff, safeConfigState } from "../lib/pace.mjs";
-import { activeOverrides, activeTemps, configLine, effective, localWhen, policyOf, storedKey } from "../lib/config.mjs";
+import { activeOverrides, activeTemps, configLine, effective, localWhen, policyOf, storedKey, valid } from "../lib/config.mjs";
 import { PLUGIN, hook, startPayload, withHome } from "./harness.mjs";
 
 const SKILL = "delegation-orchestrator";
@@ -14,6 +14,14 @@ const D = JSON.parse(fs.readFileSync(path.join(PLUGIN, "skills", SKILL, "config.
 const key = (uuid) => createHash("sha256").update(uuid).digest("hex").slice(0, 12);
 const ctxOf = (r) => JSON.parse(r.out).hookSpecificOutput.additionalContext;
 const at = (y, mo, d, h, mi) => new Date(y, mo - 1, d, h, mi).getTime() / 1000; // local clock -> epoch s: the expectation's own derivation
+
+test("config choices validate every list element and allow changes in length", () => {
+  const entry = D["worker.headless_harnesses"];
+  for (const [value, allowed] of [[[], true], [["codex"], true], [["nope"], false], ["codex", false]]) {
+    assert.equal(valid(entry, value), allowed, JSON.stringify(value));
+  }
+  assert.equal(valid({ value: ["a", "b"] }, ["a"]), false);
+});
 
 /** Runs fn with HOME at home and no CLAUDE_CONFIG_DIR: candidates() and accountsFile() read the environment per call. */
 const inHome = (home, fn) => {

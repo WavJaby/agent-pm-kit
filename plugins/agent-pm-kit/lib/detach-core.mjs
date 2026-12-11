@@ -11,14 +11,19 @@ import { pluginRoot } from "./plugin-root.ts";
 
 const TAIL = 2000; // chars of output kept for the last line; hookError cuts its message anyway
 
-/** Starts argv in the background, survives the caller; returns at once. */
-export function startDetached(cmd, args) {
+/** Starts argv in the background, survives the caller; returns the detached launcher.
+ * @param {string} cmd
+ * @param {string[]} args
+ * @param {{root?: string, cwd?: string}} [options]
+ */
+export function startDetached(cmd, args, { root = pluginRoot(import.meta.url), cwd } = {}) {
   // The launcher is the entry, not this module. A relative URL here broke in a bundle: this code sits in a chunk, so ./detach.mjs named chunks/detach.mjs.
   // The walk from a chunk's URL still reaches the plugin root (chunks/ lies under it); A2.2 passes the entry URL down instead.
-  const entry = path.join(pluginRoot(import.meta.url), "lib", "detach.mjs");
-  const child = spawn(process.execPath, [entry, cmd, ...args], { detached: true, stdio: "ignore", windowsHide: true });
+  const entry = path.join(root, "lib", "detach.mjs");
+  const child = spawn(process.execPath, [entry, cmd, ...args], { cwd, detached: true, stdio: "ignore", windowsHide: true });
   child.on("error", (e) => hookError("detach", e));
   child.unref();
+  return child;
 }
 
 function launch(cmd, args) {

@@ -42,8 +42,9 @@ export function kind(v) {
 const isDict = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 // = _config.valid_for: v keeps the default's kind; an entry shipped with allow_off also takes "off" as any dict entry;
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-// choices: the value (or each dict entry) must be one of them.
-const valid = (e, v) => {
+// choices: each element of a list (any length), each dict value or the scalar must be one of them.
+export const valid = (e, v) => {
+  if (Array.isArray(e.value) && Array.isArray(e.choices)) return Array.isArray(v) && v.every((x) => e.choices.includes(x));
   const typed = e.allow_off && isDict(v) && isDict(e.value)
     ? Object.values(v).every((x) => x === "off" || (kind(x) !== null && same(["dict", kind(x)], kind(e.value))))
     : kind(v) !== null && same(kind(v), kind(e.value));

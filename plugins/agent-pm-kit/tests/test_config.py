@@ -84,6 +84,17 @@ class Cli(unittest.TestCase):
         self.assertEqual(self.user_file(), {})
         self.assertEqual(json.loads(self.cfg("get", key).stdout), defaults()["route.trust"]["value"]["gpt-6.2-sol"])
 
+    def test_list_choices_and_headless_harness_config(self):
+        key = "worker.headless_harnesses"
+        entry = defaults()[key]
+        for value, allowed in [([], True), (["codex"], True), (["nope"], False), ("codex", False)]:
+            with self.subTest(value=value):
+                self.assertEqual(_config.valid_for(entry, value), allowed)
+        self.assertFalse(_config.valid_for({"value": ["a", "b"]}, ["a"]))
+        result = self.cfg("set", key, '["codex"]')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f'{key} = ["codex"]  user (default [])', self.cfg("show").stdout)
+
     def test_temporary_set_show_and_plain_set_drops_it(self):
         d = defaults()
         t0 = time.time()

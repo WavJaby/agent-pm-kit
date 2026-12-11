@@ -67,10 +67,12 @@ def valid(default, v, allow_off=False):
 
 
 def valid_for(entry, v):
-    """valid() against one defaults entry {value, doc, allow_off?, choices?}; choices: the value (or each dict entry) must be one of them."""
+    """Validate one defaults entry {value, doc, allow_off?, choices?}; choices apply to each list element (any length), each dict value or the scalar."""
+    ch = entry.get("choices")
+    if isinstance(entry["value"], list) and isinstance(ch, list):
+        return isinstance(v, list) and all(x in ch for x in v)
     if not valid(entry["value"], v, entry.get("allow_off", False)):
         return False
-    ch = entry.get("choices")
     return ch is None or all(x in ch for x in (v.values() if isinstance(v, dict) else [v]))
 
 

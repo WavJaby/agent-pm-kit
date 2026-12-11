@@ -21,7 +21,7 @@ const ENTRIES = new Set((() => {
   const hooks = JSON.parse(fs.readFileSync(path.join(PLUGIN, "hooks", "hooks.json"), "utf8"));
   const fromHooks = Object.values(hooks.hooks).flatMap((groups) => groups.flatMap((g) => g.hooks.map((h) => h.args[0].replace("${CLAUDE_PLUGIN_ROOT}/", ""))));
   const launch = [...fs.readFileSync(path.join(PLUGIN, "lib", "launch.mjs"), "utf8").matchAll(/\["node", "([^"]+)"\]/g)].map((m) => m[1]);
-  return [...fromHooks, ...launch, "lib/launch.mjs", "lib/account.mjs", "lib/detach.mjs"].map((rel) => path.normalize(path.join(PLUGIN, rel)));
+  return [...fromHooks, ...launch, "lib/launch.mjs", "lib/account.mjs", "lib/detach.mjs", "skills/delegation-orchestrator/scripts/worker_run.mjs"].map((rel) => path.normalize(path.join(PLUGIN, rel)));
 })());
 
 // Computed `import(<expression>)` sites: file -> the one plugin file its expression names (launch: run-tool.mjs by root + path; notes-stop test: the core by its CORE constant).
