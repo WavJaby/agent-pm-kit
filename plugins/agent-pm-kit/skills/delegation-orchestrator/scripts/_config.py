@@ -78,8 +78,12 @@ def address(d, addr):
     """ADDR -> (key, sub): KEY itself, or KEY.SUB = one entry of a dict-valued key; None when the defaults d hold neither."""
     if addr in d:
         return addr, None
-    key, _, sub = addr.rpartition(".")
-    return (key, sub) if key in d and isinstance(d[key]["value"], dict) else None
+    parents = [key for key, entry in d.items() if addr.startswith(key + ".") and isinstance(entry["value"], dict)]
+    if not parents:
+        return None
+    key = max(parents, key=len)
+    sub = addr[len(key) + 1:]
+    return (key, sub) if sub else None
 
 
 def temps(skill):

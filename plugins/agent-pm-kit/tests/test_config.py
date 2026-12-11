@@ -3,8 +3,9 @@
 Reads: tools/config.py, skills/*/config.defaults.json, skills/*/SKILL.md, rules/*.md
 Default: read-only (temp HOME only)
 """
-import glob, hashlib, json, os, re, subprocess, sys, tempfile, time, unittest
+import contextlib, glob, hashlib, io, json, os, re, subprocess, sys, tempfile, time, unittest
 from datetime import datetime, timezone
+from unittest import mock
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 TOOL = os.path.join(ROOT, "tools", "config.py")
@@ -16,6 +17,7 @@ sys.path.insert(0, os.path.join(ROOT, "skills", SKILL, "scripts"))
 import config as cfgtool  # noqa: E402
 import quota_lib as q  # noqa: E402  the one reader of an account's policy in force
 import quota_sample  # noqa: E402  the one writer of the end at a 7 d window reset
+import _config  # noqa: E402  the same parser the tool and readers share
 import _paths  # noqa: E402
 
 
@@ -107,6 +109,29 @@ class Cli(unittest.TestCase):
         self.assertIn("temporary worker.wrap_up_pct = 50  expired at", self.cfg("show").stdout)
         self.assertEqual(self.cfg("set", "route.bar", "0.5").returncode, 0)  # any write drops expired rows
         self.assertEqual(list(self.user_file()["_temp"]), ["worker.caps_k.haiku"])
+
+    def test_finish_temp_sub_keeps_or_drops_one_model_in_both_temp_forms(self):
+        now = time.time()
+        for form in ("map", "entry"):
+            for keep in (True, False):
+                with self.subTest(form=form, keep=keep), tempfile.TemporaryDirectory() as home:
+                    skill_root = os.path.join(home, ".agent-pm-kit", SKILL)
+                    os.makedirs(skill_root)
+                    temp = {"route.trust": {"value": {"gpt-6.1-terra": "low", "gpt-6.2-sol": "high"}, "until": now + 600}} if form == "map" else {
+                        "route.trust.gpt-6.1-terra": {"value": "low", "until": now + 600},
+                        "route.trust.gpt-6.2-sol": {"value": "high", "until": now + 600},
+                    }
+                    with open(os.path.join(skill_root, "config.json"), "w", encoding="utf-8") as f:
+                        json.dump({"_temp": temp}, f)
+                    root = os.path.join(home, ".agent-pm-kit")
+                    with mock.patch.object(_paths, "state_root", return_value=root), contextlib.redirect_stdout(io.StringIO()):
+                        cfgtool.cmd_finish_temp_sub("route.trust.gpt-6.1-terra", "low" if keep else None, SKILL, now)
+                        effective = _config.effective(SKILL, now)["route.trust"]
+                        self.assertEqual(effective.get("gpt-6.1-terra"), "low" if keep else None)
+                        self.assertEqual(effective["gpt-6.2-sol"], "high")
+                        later = _config.effective(SKILL, now + 601)["route.trust"]
+                        self.assertEqual(later.get("gpt-6.1-terra"), "low" if keep else None)
+                        self.assertEqual(later["gpt-6.2-sol"], "max")
 
     def test_set_rejects_unknown_key_and_wrong_type(self):
         for args in (["no.such", "1"], ["route.room_min", "many"], ["route.room_min", "true"], ["context.bands_k", '[1, 2, 3]'], ["context.bands_k.opus", "[1, 2]"], ["route.bar.x", "1"], ["route.fallback.design", "3"]):

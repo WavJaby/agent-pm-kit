@@ -66,11 +66,11 @@ def resolve(key, skill):
         return skill_of(key, skill), key, None
     except UsageError:
         skills = [skill] if skill else _config.skills()
-        parents = {parent for s in skills for parent, entry in _config.defaults(s).items()
-                   if key.startswith(parent + ".") and isinstance(entry["value"], dict)}
-        if parents:
-            parent = max(parents, key=len)
-            return skill_of(parent, skill), parent, key[len(parent) + 1:]
+        for s in skills:
+            address = _config.address(_config.defaults(s), key)
+            if address is not None and address[1] is not None:
+                parent, sub = address
+                return skill_of(parent, skill), parent, sub
         raise
 
 
@@ -142,6 +142,45 @@ def cmd_set_temp(addr, value, until, skill, now):
     u.setdefault(_config.TEMP, {})[addr] = {"value": value, "until": until}
     _paths.write_json(_config.user_file(s), u)
     print(f"{addr} = {json.dumps(value)} until {local_when(until, now)}; then {json.dumps(_config.effective(s, until)[key] if sub is None else _config.effective(s, until)[key].get(sub))}")
+    return 0
+
+
+def cmd_finish_temp_sub(addr, keep_value, skill, now):
+    """Finish one temporary KEY.SUB; keep_value promotes it, None drops it, sibling overrides survive."""
+    s, key, sub = resolve(addr, skill)
+    if sub is None:
+        raise UsageError(f"{addr}: expected KEY.SUB")
+    d = _config.defaults(s)
+    if keep_value is not None and _config.apply_temp(d, _config.effective(s, now), addr, keep_value) is None:
+        raise UsageError(f"{addr}: {json.dumps(keep_value)} does not match the default's type ({json.dumps(d[key]['value'])})")
+    u = _config.user(s)
+    drop_temps(u, None, now)
+    if keep_value is not None:
+        whole = dict(_config.permanent(s)[key])
+        whole[sub] = keep_value
+        if whole == d[key]["value"]:
+            u.pop(key, None)
+        else:
+            u[key] = whole
+    temps = u.get(_config.TEMP)
+    if isinstance(temps, dict):
+        for temp_addr in list(temps):
+            if temp_addr == addr:
+                temps.pop(temp_addr)
+            elif temp_addr == key and isinstance(temps[temp_addr], dict) and isinstance(temps[temp_addr].get("value"), dict):
+                values = dict(temps[temp_addr]["value"])
+                if sub in values:
+                    values.pop(sub)
+                    if values:
+                        temps[temp_addr]["value"] = values
+                    else:
+                        temps.pop(temp_addr)
+        if not temps:
+            u.pop(_config.TEMP, None)
+    _paths.write_json(_config.user_file(s), u)
+    current = _config.effective(s, now)[key].get(sub)
+    action = f"kept as {json.dumps(current)}" if keep_value is not None else f"temporary entry removed; now {json.dumps(current)}"
+    print(f"{addr}: {action}")
     return 0
 
 

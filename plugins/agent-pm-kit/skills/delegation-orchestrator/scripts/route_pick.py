@@ -225,7 +225,7 @@ def offered(key, offer):
 PLATFORM_EFFORTS = tuple(e for e in bl.EFFORTS if e != "default")
 
 
-def build_table(kind, cfg, own, bench, fits, done=(), offer=None, extra_cells=()):
+def build_table(kind, cfg, own, bench, fits, done=(), offer=None, extra_cells=(), trial_states=None):
     """Build the one model/effort table used by rank, board, running-cost and TRY."""
     bar = float(cfg["route.bar"])
     climb_n = int(cfg["route.climb_n"])
@@ -322,8 +322,8 @@ def build_table(kind, cfg, own, bench, fits, done=(), offer=None, extra_cells=()
             "prior": source, "source_scores": source_scores,
             "effort_measured": bool(own_results or measured_effort),
             "own_results": own_results, "own_cost_n": own_n, "benchmark_usd": benchmark_usd,
-            "usd": usd, "usd_src": usd_src, "costs": costs,
-            "state": "not open: not evaluated", "open": False, "try_path": False,
+            "usd": usd, "usd_src": usd_src, "costs": costs, "trial_state": (trial_states or {}).get(model),
+            "state": "not open: not evaluated", "open": False, "try_path": False, "trial_blocked": False,
         }
         by_cell[cell] = row
         by_model.setdefault(model, []).append(row)
@@ -363,6 +363,16 @@ def build_table(kind, cfg, own, bench, fits, done=(), offer=None, extra_cells=()
         for row in rows:
             if not row["visible"]:
                 row["state"] = cells[row["cell"]]["reason"]
+            elif row["trial_state"] and row["trial_state"].get("state") == "ended":
+                row["state"], row["trial_blocked"] = "not open: trial ended", True
+            elif row["trial_state"] and row["trial_state"].get("parts") is not None:
+                parts = row["trial_state"]["parts"]
+                selected = [part for part in parts if part.partition(":")[0] == kind and
+                            (":" not in part or part.partition(":")[2] == row["effort"])]
+                if not selected:
+                    row["state"], row["trial_blocked"] = f"not open: trial on {', '.join(parts)} only", True
+                elif all(part in row["trial_state"].get("closed_parts", ()) for part in selected):
+                    row["state"], row["trial_blocked"] = f"not open: trial part {', '.join(selected)} closed", True
             elif cap == "off":
                 row["state"] = "not open: off"
             elif cap not in PLATFORM_EFFORTS:
@@ -401,7 +411,9 @@ def try_for(table, picked):
     chosen_share = chosen_cost.get("pct7d") if plan is not None else (chosen["benchmark_usd"] if chosen["benchmark_usd"] is not None else chosen["usd"])
     options = []
     for row in table["rows"]:
-        if row["cell"] == chosen["cell"] or row["off"] or not row["try_path"] or row["model_own_results"] >= 5:
+        trial = row.get("trial_state") or {}
+        if (row["cell"] == chosen["cell"] or row["off"] or not row["try_path"] or row["model_own_results"] >= 5
+                or trial.get("state") in ("running", "ended") or trial.get("skip_try")):
             continue
         if row["own_results"] and row["P"] < table["bar"]:
             continue
@@ -541,15 +553,16 @@ def _acct_matches_cell(acct, cell):
     return True
 
 
-def fallback_for(acct, fb, cfg, offer):
+def fallback_for(acct, fb, cfg, offer, blocked_models=(), blocked_cells=()):
     """Fallback at/below cap on this harness; else first active trusted model on its harness at cap."""
     trust = {model_key(m): cap for m, cap in cfg["route.trust"].items()}
     cap = trust.get(fb[0])
-    if fb[2] == acct["harness"] and offered(fb[0], offer) and cap in PLATFORM_EFFORTS and PLATFORM_EFFORTS.index(fb[1]) <= PLATFORM_EFFORTS.index(cap):
+    if fb[0] not in blocked_models and fb not in blocked_cells and fb[2] == acct["harness"] and offered(fb[0], offer) and cap in PLATFORM_EFFORTS and PLATFORM_EFFORTS.index(fb[1]) <= PLATFORM_EFFORTS.index(cap):
         return fb
     for m, cap in cfg["route.trust"].items():
         mk = model_key(m)
-        if cap not in PLATFORM_EFFORTS or not offered(mk, offer):
+        cell = (mk, cap, HARNESS_OF.get(vendor(mk), "claude-code"))
+        if mk in blocked_models or cell in blocked_cells or cap not in PLATFORM_EFFORTS or not offered(mk, offer):
             continue
         if HARNESS_OF.get(vendor(mk), "claude-code") == acct["harness"]:
             return (mk, cap, acct["harness"])
@@ -559,13 +572,16 @@ def fallback_for(acct, fb, cfg, offer):
 def _unknown_quota_rows(table, cfg, offer, providers):
     """One best trusted cell per available harness when no quota readings exist."""
     by_harness = {}
+    blocked_models = {row["cell"][0] for row in table["rows"]
+                      if row.get("trial_state") and row["trial_state"].get("state") == "ended"}
+    blocked_cells = {row["cell"] for row in table["rows"] if row.get("trial_blocked")}
     for row in table["rows"]:
-        if providers is None or row["harness"] in providers:
+        if not row.get("trial_blocked") and (providers is None or row["harness"] in providers):
             by_harness.setdefault(row["harness"], []).append(row)
     fallback = table["fallback"]
     rows, ranked = [], []
     for harness, candidates in by_harness.items():
-        fallback_cell = fallback_for({"harness": harness}, fallback, cfg, offer)
+        fallback_cell = fallback_for({"harness": harness}, fallback, cfg, offer, blocked_models, blocked_cells)
         fallback_row = table["by_cell"].get(fallback_cell)
         priced = [r for r in candidates if r["state"] == "open" and r["P"] >= table["bar"] and r["benchmark_usd"] is not None]
         if priced:
@@ -644,8 +660,11 @@ def pick(kind, cfg, table, fits, accounts, running_by_acct, now, providers=None,
 
     if chosen is None:
         fb_rows = []
+        blocked_models = {row["cell"][0] for row in table["rows"]
+                          if row.get("trial_state") and row["trial_state"].get("state") == "ended"}
+        blocked_cells = {row["cell"] for row in table["rows"] if row.get("trial_blocked")}
         for a in accts:
-            fb_a = fallback_for(a, fb, cfg, offer)
+            fb_a = fallback_for(a, fb, cfg, offer, blocked_models, blocked_cells)
             if fb_a is None or not _acct_matches_cell(a, fb_a):
                 continue
             fb_row = table["by_cell"].get(fb_a)
