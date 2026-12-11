@@ -312,11 +312,17 @@ class Parity(unittest.TestCase):
             name = python_paths(d)[0]
         with open(os.path.join(ROOT, ".claude-plugin", "plugin.json"), encoding="utf-8") as f:
             self.assertEqual(json.load(f)["name"], name)
-        market = os.path.join(ROOT, "..", "..", ".claude-plugin", "marketplace.json")
-        if os.path.exists(market):  # absent when only the plugin dir is installed
-            with open(market, encoding="utf-8") as f:
-                m = json.load(f)
-            self.assertEqual([(p["name"], p["source"]) for p in m["plugins"]], [(name, "./plugins/" + name)])
+        repo = os.path.join(ROOT, "..", "..")
+        markets = {}
+        for rel in (".claude-plugin", os.path.join("plugins", ".claude-plugin")):
+            path = os.path.join(repo, rel, "marketplace.json")
+            if os.path.exists(path):  # absent when only the plugin dir is installed
+                with open(path, encoding="utf-8") as f:
+                    markets[rel] = json.load(f)
+        public = {"source": "git-subdir", "url": "https://github.com/WavJaby/" + name + ".git", "path": "plugins/" + name, "ref": "release"}
+        for rel, source in ((".claude-plugin", public), (os.path.join("plugins", ".claude-plugin"), "./" + name)):
+            if rel in markets:
+                self.assertEqual((markets[rel]["name"], [(p["name"], p["source"]) for p in markets[rel]["plugins"]]), (name, [(name, source)]))  # same marketplace name: re-adding keeps the plugin's options
 
     def test_literal_state_dirs_spell_name(self):
         # shell and JSON cannot import NAME: the git shim, the statusline snippet and the pre-commit message spell the state dir out

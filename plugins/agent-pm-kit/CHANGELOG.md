@@ -20,9 +20,11 @@ None.
 
 ### Changed
 - Setup's install report is the doctor's report (setup step 9 runs the doctor); `setup.py report`, `check` and `file-report` are removed: use `doctor.mjs`, `doctor.mjs --check prereq` and `doctor.mjs file-report`.
+- Installs and updates from GitHub now take the last release (branch `release`, bundled hooks) instead of the unreleased state of `main`.
 
 ### Action needed
 - To use Codex or Antigravity workers without T3 Code, rerun `/agent-pm-kit:setup` and answer yes in step 7.
+- Only if you added a clone of this repository as a local marketplace: run `claude plugin marketplace add <clone>/plugins`; the clone's root now installs the release from GitHub.
 
 ## [0.1.25] - 2026-12-11
 

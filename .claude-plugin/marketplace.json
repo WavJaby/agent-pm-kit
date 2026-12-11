@@ -5,7 +5,12 @@
   "plugins": [
     {
       "name": "agent-pm-kit",
-      "source": "./plugins/agent-pm-kit",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/WavJaby/agent-pm-kit.git",
+        "path": "plugins/agent-pm-kit",
+        "ref": "release"
+      },
       "description": "Turn one Claude Code session into a project manager for your AI agents: briefs, routing by task kind across Claude, Codex and Antigravity accounts, quota pacing, context management and a project docs graph"
     }
   ]
