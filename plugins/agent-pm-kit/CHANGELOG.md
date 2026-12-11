@@ -2,7 +2,7 @@
 
 Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a Changelog. `Action needed` lists what a user must do after updating; the session-start notice relays those items to the PM.
 
-## [Unreleased]
+## [0.1.25] - 2026-12-11
 
 ### Action needed
 - When the session-start notice lists migration `0.1.25_rules_split`, run it: installed rules move from the flat directory into `shared/`, `pm/` and `worker/`, and imported Claude, Codex and Antigravity rules are refreshed.
@@ -26,6 +26,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - `context_usage.py --state` reads Codex's own latest usage-log entry (or prints `quota codex: no reading`) instead of falling back to `.claude/usage-now.json` when an `accounts.json` entry has no `cfg`.
 
 ### Changed
+- Installed rules are split by audience: `shared/` loads for everyone, `pm/` and `worker/` text reaches only that role at session start (a Codex worker gets it in its brief).
 - Routing own results and costs use only the newest recorded Claude family version; board shows that version.
 - SessionStart resumes emit changed project-state lines when the diff is shorter than the full block; pace prompt text is suppressed when only digits change and re-arms after context replacement.
 - The project-docs skill is a third shorter: adopting a project, writing tools, hidden notes, papers and the project `CLAUDE.md` rules load from `references/` only when needed.
@@ -34,7 +35,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - `route.py rank` reads P and fused cost from one per-kind table of offered models; it picks a trusted open cell by account room and shows every account. Without quota it picks the cheapest good benchmark dollar among available harnesses; without benchmarks it uses the kind fallback.
 - The routing rules replace `route_model.py`, `SEEDS`, chains, ties and retired `route.*` keys with `route.trust`, `route.fallback`, `route.bar`, `route.ladder`, `route.climb_n` and `route.room_min`.
 - `quota_status.py` prints each account's state (`first | open | closed <why>`) and room, from the function `route.py rank` uses, in place of the mode table and its 5 h forecast; the 5 h check is by task size (the PICK line's `5h` sum against 100). The pace hook speaks when an account closes or opens or its room crosses `route.room_min`; `stop` without an end ends when room is back at 1.
-- The delegation-orchestrator skill (SKILL §1-§3, `references/antigravity.md`) describes the PICK line, account state and room; the mode table, the TRIAL and NEWER lines and the burst procedure are gone.
+- The delegation-orchestrator skill (SKILL §1-§3, `references/antigravity.md`) describes the PICK line, account state and room; the mode table, the NEWER line and the burst procedure are gone, and the TRIAL line now reports a trial the Manager answered.
 - `quota_fit.py --write-fits` writes Antigravity group weights (`gemini-4-hydrogen` borrowed from `gemini-4-neon`), Claude and Codex worker-task rows, the own/benchmark cost ratio and task size spread to `fits.json`; `route_pick.build_table` fuses scaled benchmark dollars (BenchLM, else the Arena cost of that exact effort) with every fitted done-task cost by geometric mean.
 - A decision (`ref` + `record`) shows on its request and never closes it. `at: req:<m>` is refused: use `ref`. A landed commit still closes its request, unless a dispatch on it is running.
 - Sped up hook read-only lookups (`dispatch-log.mjs` checks work + context ids in one `docs_state.py context --work` run, `docs_graph.py around` judges legacy marks only for printed docs and resolves each session's transcript once, `docs_state.py show` / `docs_drift.py` avoid repeated `Path.relative_to` work, and `migrate.py list` probes 0.1.22 in-process and stops 0.1.20 at the first pending entry).
