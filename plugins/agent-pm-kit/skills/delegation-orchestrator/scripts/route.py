@@ -429,7 +429,7 @@ def _inputs(state=None, now=None, table_kinds=()):
     bench = rp.bench_view(doc)
     fdoc, fwritten = read_fits(state)
     fits = rp.fits_view(fdoc)
-    done = [(x["task"], x["kind"], rp.cell_of(x["candidate"])) for x in rl.attempts(rows) if x["outcome"] == "done"]
+    done = [(x["task"], x["kind"], rp.cell_of(x["candidate"])) for x in rl.current_attempts(rows) if x["outcome"] == "done"]
     tail = read_usage_tail(now, state)
     accounts = build_accounts(tail, now, state)
     offer, missing = offer_lib.discover(state)
@@ -440,7 +440,7 @@ def _inputs(state=None, now=None, table_kinds=()):
         tables.setdefault(kind, rp.build_table(kind, cfg, own, bench, fits, done, offer, trial_states=trials))
     return {"now": now, "cfg": cfg, "bad": bad, "own": own, "bench": bench, "bench_local": bench_local is not None,
             "fits": fits, "fwritten": fwritten, "done": done, "accounts": accounts, "running": running, "tables": tables,
-            "quota_known": bool(accounts), "offer": offer, "missing": missing, "doc": doc, "trial_states": trials}
+            "quota_known": bool(accounts), "offer": offer, "missing": missing, "doc": doc, "trial_states": trials, "own_versions": rl.current_versions(rows)}
 
 
 def run_rank(a, now=None):
@@ -640,7 +640,9 @@ def cmd_board(a):
             scores = ", ".join(f"{source} {score:.4g}" for source, score in row["source_scores"].items()) or "no benchmark score"
             source = row["prior"]
             effort = "" if row["effort_measured"] else "; effort not measured"
-            print(f"  {row['model']:<28} {row['effort']:<8} {row['harness']:<13} {row['P']:>5.2f} {own:>11} {bench:>10} {usd:>11} {row['own_cost_n']:>5}  {plan_costs}; {scores}; {source}; {board_state(row)}{effort}")
+            version = i.get("own_versions", {}).get(rp.model_key(row["model"]))
+            version_text = f"; own {'-'.join(map(str, version))}" if version else ""
+            print(f"  {row['model']:<28} {row['effort']:<8} {row['harness']:<13} {row['P']:>5.2f} {own:>11} {bench:>10} {usd:>11} {row['own_cost_n']:>5}  {plan_costs}; {scores}; {source}; {board_state(row)}{effort}{version_text}")
 
 
 def _write_trial(state, model, record):

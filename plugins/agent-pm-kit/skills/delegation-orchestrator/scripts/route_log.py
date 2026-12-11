@@ -2,7 +2,7 @@
 """Routing log: pick, dispatch, report and outcome rows, attempts, and the open-attempt audit.
 
 Schema v1. pick = one route.py rank result: t, kind, project, pick (candidate), P, room; room is null when quota is unknown. Readers match a later dispatch by project and kind, with the pick no more than 30 min earlier.
-dispatch = a brief went out: task, kind, chain s -> t, candidate dispatched (model, effort, harness, budget), reason?, session, src, id; old rows may lack id. report = its dispatch id completed: task, candidate, id. outcome = its candidate attempt ended; consult = a PM answer to a worker's question in an open attempt.
+dispatch = a brief went out: task, kind, chain s -> t, candidate dispatched (model, effort, harness, budget), reason?, session, src, id, model_id?; old rows may lack id or model_id. report = its dispatch id completed: task, candidate, id. outcome = its candidate attempt ended; consult = a PM answer to a worker's question in an open attempt.
 Older rows' `x` (files, root cause) is read and dropped: the model reads no x features.
 Hook rows (src "hook") come from the dispatch hook (lib/dispatch-log.mjs) through `hook`: one JSON object on stdin, one row appended; the task is the brief's Task: name (quota_lib.worker_tags).
 outcome = an attempt ended: done (first-time pass: gates passed, review has no must-fix, no rule broken) | fail (not a first-time pass; cause model|brief|outside required; old missing cause = model) | abandoned (replaced or lost). New done rows carry first=true. Outcomes carry no kind: join on task. consult = a PM answer to a worker's question in an open attempt: by pm | review, no outcome and no text; attempts count it (consults).
@@ -140,7 +140,7 @@ def _chain(chain):
     return out
 
 
-def dispatch_row(t, task, kind, cand, chain=None, session=None, src=None, project=None, id=None, reason=None):
+def dispatch_row(t, task, kind, cand, chain=None, session=None, src=None, project=None, id=None, reason=None, model_id=None):
     """-> one validated dispatch row. cand: the candidate dispatched now; chain: [s] or [s, t], default [cand]."""
     cand = candidate(cand)
     chain = _chain(chain or [cand])
@@ -156,6 +156,8 @@ def dispatch_row(t, task, kind, cand, chain=None, session=None, src=None, projec
         row["id"] = _id(id)
     if reason is not None:
         row["reason"] = _reason(reason)
+    if model_id is not None:
+        row["model_id"] = _plain("model_id", model_id)
     return row
 
 
@@ -213,7 +215,7 @@ def check_row(r):
     if r["type"] == "pick":
         return pick_row(r["t"], r["kind"], r.get("project"), r.get("pick"), r.get("P"), r.get("room"))
     if r["type"] == "dispatch":
-        return dispatch_row(r["t"], r["task"], r["kind"], r["candidate"], chain=r["chain"], session=r.get("session"), src=r.get("src"), project=r.get("project"), id=r.get("id"), reason=r.get("reason"))
+        return dispatch_row(r["t"], r["task"], r["kind"], r["candidate"], chain=r["chain"], session=r.get("session"), src=r.get("src"), project=r.get("project"), id=r.get("id"), reason=r.get("reason"), model_id=r.get("model_id"))
     if r["type"] == "consult":
         return consult_row(r["t"], r["task"], r["candidate"], r["by"], project=r.get("project"))
     if r["type"] == "report":
@@ -297,7 +299,7 @@ def hook_row(d, state=None):
     """Hook input {t, brief, kind, reason?, session, model, provider, options, cwd, id?} (lib/dispatch-log.mjs routingInput) -> one validated dispatch row, src hook; project = project_key(cwd).
     task = the brief's Task: name (quota_lib.worker_tags, the transcript's rule); no Task: line -> None -> refused (ValueError).
     harness + effort option: provider_of; effort = options[that id], else the brief's Effort: line, else '?'.
-    model -> its price family (quota_parse.family, the key route_pick.model_key gives; no numpy here), any harness: a Claude model on antigravity is cell (opus, e, antigravity)."""
+    model -> its price family (quota_parse.family, the key route_pick.model_key gives; no numpy here), any harness: a Claude model on antigravity is cell (opus, e, antigravity); model_id preserves a versioned dispatched id."""
     brief = d.get("brief") if isinstance(d.get("brief"), str) else ""
     provider = d.get("provider")
     harness, eff_id = provider_of(provider)
@@ -310,7 +312,7 @@ def hook_row(d, state=None):
     cwd = d.get("cwd")
     if "id" in d and d["id"] is None:
         raise ValueError("hook input: id must be a non-empty token")
-    return dispatch_row(d.get("t"), task, d.get("kind"), cand, session=d.get("session"), src="hook", project=project_key(cwd) if isinstance(cwd, str) else None, id=d.get("id"), reason=d.get("reason"))
+    return dispatch_row(d.get("t"), task, d.get("kind"), cand, session=d.get("session"), src="hook", project=project_key(cwd) if isinstance(cwd, str) else None, id=d.get("id"), reason=d.get("reason"), model_id=model if re.search(r"\d", model) else None)
 
 
 def append(rows, state=None):
@@ -350,7 +352,7 @@ def pick_for_dispatch(rows, dispatch):
 
 
 def attempts(rows):
-    """Rows -> attempts [{project, task, kind, candidate, t_open, t_close, outcome, cause, first, dispatch, n, consults, wall}] in open order; project = proj_key (LEGACY when the row has none).
+    """Rows -> attempts [{project, task, kind, candidate, model_id, t_open, t_close, outcome, cause, first, dispatch, n, consults, wall}] in open order; model_id is the first dispatch's id; project = proj_key (LEGACY when the row has none).
     An attempt runs from the first dispatch of (project, task, candidate) to its outcome; a repeat dispatch while open is a continuation (capped round): n, no new attempt.
     `wall` sums report t - dispatch t for rounds matched by id; `n` includes rounds without a report. An outcome with no open dispatch makes a closed attempt with dispatch None. outcome None = open; consults = the attempt's consult rows (no outcome)."""
     reports = {}
@@ -375,7 +377,7 @@ def attempts(rows):
                 attempt = live[key]
                 attempt["n"] += 1
             else:
-                attempt = {"project": key[0], "task": r["task"], "kind": r["kind"], "candidate": r["candidate"], "t_open": r["t"], "t_close": None, "outcome": None, "cause": None, "first": None, "dispatch": r, "n": 1, "consults": 0, "wall": 0.0}
+                attempt = {"project": key[0], "task": r["task"], "kind": r["kind"], "candidate": r["candidate"], "model_id": r.get("model_id"), "t_open": r["t"], "t_close": None, "outcome": None, "cause": None, "first": None, "dispatch": r, "n": 1, "consults": 0, "wall": 0.0}
                 live[key] = attempt
                 out.append(attempt)
             dispatch_id = r.get("id")
@@ -387,9 +389,59 @@ def attempts(rows):
             continue
         a = live.pop(key, None)
         if a is None:
-            a = {"project": key[0], "task": r["task"], "kind": None, "candidate": r["candidate"], "t_open": r["t"], "t_close": None, "outcome": None, "cause": None, "first": None, "dispatch": None, "n": 0, "consults": 0, "wall": 0.0}
+            a = {"project": key[0], "task": r["task"], "kind": None, "candidate": r["candidate"], "model_id": None, "t_open": r["t"], "t_close": None, "outcome": None, "cause": None, "first": None, "dispatch": None, "n": 0, "consults": 0, "wall": 0.0}
             out.append(a)
         a["t_close"], a["outcome"], a["cause"], a["first"] = r["t"], r["outcome"], r.get("cause"), r.get("first")
+    return out
+
+
+def current_versions(rows):
+    """Claude family -> newest recorded numeric version tuple."""
+    versions = {}
+    for r in rows:
+        if r["type"] != "dispatch":
+            continue
+        family = r["candidate"]["model"]
+        version = _version(family, r.get("model_id"))
+        if version is not None and version > versions.get(family, ()):
+            versions[family] = version
+    return versions
+
+
+def _version(family, model_id):
+    if family not in ("opus", "sonnet", "haiku", "fable") or not model_id:
+        return None
+    match = re.search(r"(?:^|-)" + re.escape(family) + r"-(\d+(?:-\d+)*)", model_id)
+    return tuple(map(int, match.group(1).split("-"))) if match else None
+
+
+def current_attempts(rows):
+    """Attempts of each Claude family's newest version; missing ids inherit the nearest preceding id, else the first following id. Other models pass through."""
+    latest = current_versions(rows)
+    all_attempts = attempts(rows)
+    first, previous = {}, {}
+    for r in rows:
+        if r["type"] != "dispatch":
+            continue
+        family = r["candidate"]["model"]
+        version = _version(family, r.get("model_id"))
+        if version is not None:
+            first.setdefault(family, version)
+    inherited = {}
+    for r in rows:
+        if r["type"] != "dispatch":
+            continue
+        family = r["candidate"]["model"]
+        version = _version(family, r.get("model_id"))
+        if version is not None:
+            previous[family] = version
+        inherited[id(r)] = version or previous.get(family) or first.get(family)
+    out = []
+    for a in all_attempts:
+        family = a["candidate"]["model"]
+        version = inherited.get(id(a["dispatch"])) if a["dispatch"] else first.get(family)
+        if family not in latest or version == latest[family]:
+            out.append(a)
     return out
 
 

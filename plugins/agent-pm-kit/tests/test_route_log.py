@@ -20,6 +20,34 @@ T = "claude-opus-5-5 medium claude-code @aaaa00000001"  # t: the escalation
 
 
 class Schema(unittest.TestCase):
+    def test_current_versions_and_legacy_rows(self):
+        opus = "opus medium claude-code @acct"
+        gpt = "gpt-6.2-sol medium codex @acct"
+        rows = []
+        for t, task, model_id, cand in [(1, "before", None, opus), (2, "old", "claude-opus-5-5", opus), (3, "between", None, opus), (4, "new", "claude-opus-5-10", opus), (5, "after", None, opus), (6, "gpt", "gpt-6.2-sol", gpt)]:
+            rows.append(rl.dispatch_row(t, task, "bounded", cand, model_id=model_id))
+            rows.append(rl.outcome_row(t + 0.1, task, cand, "done"))
+        self.assertEqual([a["task"] for a in rl.current_attempts(rows)], ["new", "after", "gpt"])
+        self.assertEqual(rl.current_versions(rows), {"opus": (5, 10)})
+        self.assertNotIn("model_id", rl.check_row(rows[0]))
+        self.assertEqual(rl.check_row(rows[2])["model_id"], "claude-opus-5-5")
+        with self.assertRaises(ValueError):
+            rl.dispatch_row(1, "bad", "bounded", opus, model_id="not valid")
+        legacy = [r for r in rows if r["task"] in ("before", "between", "after")]
+        self.assertEqual([a["task"] for a in rl.current_attempts(legacy)], ["before", "between", "after"])
+
+    def test_current_version_controls_results_and_costs(self):
+        import route_pick as rp
+        import bench_lib as bl
+        cand = "opus medium claude-code @acct"
+        rows, tasks = [], []
+        for t, name, version, usd in [(1, "old", "claude-opus-5-5", 100), (2, "new1", "claude-opus-5-10", 2), (3, "new2", None, 4), (4, "new3", None, 6)]:
+            rows.extend([rl.dispatch_row(t, name, "bounded", cand, model_id=version), rl.outcome_row(t + 0.1, name, cand, "done")])
+            tasks.append({"task": name, "kind": "bounded", "usd": {"opus": usd}})
+        self.assertEqual([o["task"] for o in rp.log_obs(rows)], ["new1", "new2", "new3"])
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(rl, "read_rows", return_value=(rows, 0)), mock.patch.object(bl, "load", return_value=({}, None)), mock.patch.object(rp, "bench_view", return_value={"task_cost": {("opus", "medium"): (2, "test")}}):
+            self.assertEqual(qf.cost_stats(tasks, d), ({"value": 2.0, "n": 1}, {"value": 1.5, "n": 1}))  # median 4 / benchmark 2; p80 6 / median 4
+
     def test_candidate_text_and_dict_agree(self):
         c = rl.candidate(S)
         self.assertEqual(c, {"model": "claude-haiku-5-5", "effort": "xhigh", "harness": "claude-code", "budget": "aaaa00000001"})
@@ -405,10 +433,12 @@ class Cli(unittest.TestCase):
             ]
             for obj, cand in cases:
                 row = rl.hook_row(obj, d)
+                self.assertEqual(row["model_id"], obj["model"])
                 self.assertEqual((row["src"], row["candidate"], row["chain"], row["kind"], row["session"], row["id"]),
                                  ("hook", cand, [cand], "review", obj["session"], "hook-id"), obj)
                 self.assertNotIn("reason", row)
                 self.assertEqual(rl.read_rows(d)[1], 0)  # hook_row only builds: nothing written
+            self.assertNotIn("model_id", rl.hook_row({**base, "model": "haiku"}, d))
             self.assertFalse(os.path.exists(rl.log_path(d)))
             rl.append([rl.hook_row(base, d)], d)
             rows, bad = rl.read_rows(d)

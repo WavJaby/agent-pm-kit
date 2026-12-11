@@ -151,10 +151,10 @@ def prior(view, kind, cell):
 # ---- observations & costs -----------------------------------------------------------------------------------------
 
 def log_obs(rows):
-    """Routing log rows -> weighted pass observations; only model-cause fails count."""
+    """Routing log rows -> weighted pass observations for current Claude versions; only model-cause fails count."""
     import route_log as rl
     out = []
-    for a in rl.attempts(rows):
+    for a in rl.current_attempts(rows):
         if a["kind"] is None:
             continue
         if a["outcome"] == "done":

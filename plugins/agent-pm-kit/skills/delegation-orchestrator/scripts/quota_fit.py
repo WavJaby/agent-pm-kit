@@ -347,7 +347,7 @@ def window_fits(platform, since, until, a):
 
 
 def cost_stats(tasks, state=None):
-    """Done routing attempts joined with fit tasks + benchmark task cost (route_pick.bench_view) -> (ratio, spread) dicts {value, n}.
+    """Done routing attempts of current Claude versions joined with fit tasks + benchmark task cost (route_pick.bench_view) -> (ratio, spread) dicts {value, n}.
     Cells = (model_key, effort, kind) with >= OWN_MIN_N distinct done tasks; ratio = median(own_med / bench_usd), spread = median(own_p80 / own_med)."""
     import bench_lib as bl
     import quota_parse
@@ -362,7 +362,7 @@ def cost_stats(tasks, state=None):
         by_task.setdefault(t["task"], []).append(t)
     own = collections.defaultdict(list)
     seen = set()
-    for att in rl.attempts(rows):
+    for att in rl.current_attempts(rows):
         if att["outcome"] != "done" or att["kind"] is None:
             continue
         fam, eff = mkey(att["candidate"]["model"]), att["candidate"]["effort"]

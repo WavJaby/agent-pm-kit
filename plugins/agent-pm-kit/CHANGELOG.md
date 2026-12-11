@@ -25,6 +25,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - `context_usage.py --state` reads Codex's own latest usage-log entry (or prints `quota codex: no reading`) instead of falling back to `.claude/usage-now.json` when an `accounts.json` entry has no `cfg`.
 
 ### Changed
+- Routing own results and costs use only the newest recorded Claude family version; board shows that version.
 - SessionStart resumes emit changed project-state lines when the diff is shorter than the full block; pace prompt text is suppressed when only digits change and re-arms after context replacement.
 - The project-docs skill is a third shorter: adopting a project, writing tools, hidden notes, papers and the project `CLAUDE.md` rules load from `references/` only when needed.
 - Routing results now count first-time passes and model-cause misses; landing auto-closes only one-dispatch attempts. Dotted model IDs work with config `set`/`unset`, and tool inventory checks the active worktree.
