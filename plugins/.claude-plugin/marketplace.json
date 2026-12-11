@@ -1,0 +1,12 @@
+{
+  "name": "agent-pm-kit",
+  "description": "Development marketplace: loads the working tree of this checkout",
+  "owner": { "name": "WavJaby" },
+  "plugins": [
+    {
+      "name": "agent-pm-kit",
+      "source": "./agent-pm-kit",
+      "description": "Turn one Claude Code session into a project manager for your AI agents: briefs, routing by task kind across Claude, Codex and Antigravity accounts, quota pacing, context management and a project docs graph"
+    }
+  ]
+}
