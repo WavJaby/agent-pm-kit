@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
+import { pathToFileURL } from "node:url";
 import { acquire, release } from "../lib/lockfile.mjs";
 import { killProcessTree } from "../lib/run-tool.mjs";
 import { PLUGIN, hook, loadedMs, rows, withHome } from "./harness.mjs";
@@ -146,8 +147,8 @@ async function fixture(body) {
   };
   delete env.CLAUDE_CONFIG_DIR;
   const clients = new Map();
-  const cli = (args, { cwd = project, mode = "clean", extra = {}, input } = {}) => new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [ENTRY, ...args], {
+  const cli = (args, { cwd = project, mode = "clean", extra = {}, input, entry = ENTRY } = {}) => new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [entry, ...args], {
       cwd, env: { ...env, WORKER_STUB_MODE: mode, ...extra }, stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
       windowsHide: true, detached: process.platform !== "win32",
     });
@@ -751,6 +752,41 @@ test("resume refuses unknown id, running attempt, missing session, removed workt
   assert.equal(goneRes.code, 2, goneRes.err);
   assert.match(goneRes.err, /worktree is gone/);
 
+  // Harness removed from worker.headless_harnesses after start -> continue refused with nothing created
+  f.putBrief("revoked");
+  const revoked = await f.start([], { mode: "clean" });
+  assert.equal((await f.wait(revoked.id)).code, 0);
+  await f.join(revoked);
+  f.config("set", "worker.headless_harnesses", "[]");
+  const revRes = await f.cli(["continue", revoked.id, "after revoke"]);
+  assert.equal(revRes.code, 2, revRes.err);
+  assert.match(revRes.err, /harness "codex" is not enabled/);
+  assert.match(revRes.err, /set worker\.headless_harnesses '\["codex"\]'/);
+  assert.equal(fs.existsSync(f.runDir(`${revoked.id}.2`)), false);
+  f.enable(["codex"]);
+
+  // Supervisor dies at once during resume -> attempt 2 kept as failed (session null), later continue uses attempt 1's session
+  f.putBrief("sup-die");
+  const dieBase = await f.start([], { mode: "clean" });
+  assert.equal((await f.wait(dieBase.id)).code, 0);
+  await f.join(dieBase);
+  const badEntry = path.join(f.home, "fail-supervise.mjs");
+  const entryUrl = pathToFileURL(ENTRY).href;
+  fs.writeFileSync(badEntry, `if (process.argv[2] === "supervise") process.exit(1);\n` + "await imp" + `ort(${JSON.stringify(entryUrl)});\n`);
+  const failedResume = await f.cli(["continue", dieBase.id, "die now"], { entry: badEntry });
+  assert.equal(failedResume.code, 1, failedResume.err);
+  const failedDir = f.runDir(`${dieBase.id}.2`);
+  assert.equal(fs.existsSync(failedDir), true);
+  assert.equal(f.result(`${dieBase.id}.2`).status, "failed");
+  assert.equal(f.result(`${dieBase.id}.2`).session, null);
+  const recovered = await f.cli(["continue", dieBase.id, "recover now"], { mode: "change2" });
+  assert.equal(recovered.code, 0, recovered.err);
+  const recId = `${dieBase.id}.3`;
+  assert.equal((await f.wait(dieBase.id)).code, 0);
+  await f.join(f.run(recId));
+  assert.equal(f.result(recId).status, "completed");
+  assert.equal(read(path.join(f.runDir(recId), "call.json")).argv.at(-2), CODEX_SESSION);
+
   // Concurrent resumes: one wins, the other is refused
   f.putBrief("race");
   const raced = await f.start([], { mode: "clean" });
@@ -815,13 +851,21 @@ test("escalations read Codex rollouts (listed, none, unknown, timestamp cutoff) 
   assert.deepEqual(f.result(noneRun.id).escalations, []);
   assert.match(noneWait.out, /escalations=none/);
 
-  // Codex: rollout with escalated calls; earlier attempt's escalation not counted on attempt 2
+  // Codex: rollout with multi-call JS input (plain first, two escalated after), backtick template, shorthand fallback
   const future1 = new Date(Date.now() + 60_000).toISOString();
   const past = "2020-01-01T00:00:00.000Z";
+  const multiCall = [
+    "tools.exec_command({ cmd: 'echo plain' });",
+    "tools.exec_command({ cmd: 'curl http://example.com', sandbox_permissions: 'require_escalated' });",
+    "tools.exec_command({ cmd: `git status`, sandbox_permissions: `require_escalated` });",
+  ].join("\n");
+  const shorthandCall = "tools.exec_command({ cmd, sandbox_permissions: 'require_escalated' });";
+  const interpCall = "tools.exec_command({ cmd: `echo ${target}`, sandbox_permissions: 'require_escalated' });";
   fs.writeFileSync(rollout, [
     JSON.stringify({ timestamp: past, type: "response_item", payload: { type: "custom_tool_call", input: JSON.stringify({ cmd: "old-cmd", sandbox_permissions: "require_escalated" }) } }),
-    JSON.stringify({ timestamp: future1, type: "response_item", payload: { type: "custom_tool_call", input: "{cmd: 'curl http://example.com', sandbox_permissions: 'require_escalated'}" } }),
-    JSON.stringify({ timestamp: future1, type: "custom_tool_call", input: "raw unparseable sandbox_permissions: 'require_escalated' payload" }),
+    JSON.stringify({ timestamp: future1, type: "response_item", payload: { type: "custom_tool_call", input: multiCall } }),
+    JSON.stringify({ timestamp: future1, type: "response_item", payload: { type: "custom_tool_call", input: shorthandCall } }),
+    JSON.stringify({ timestamp: future1, type: "response_item", payload: { type: "custom_tool_call", input: interpCall } }),
     JSON.stringify({ timestamp: future1, type: "response_item", payload: { type: "custom_tool_call", input: JSON.stringify({ cmd: "safe-cmd" }) } }),
   ].join("\n") + "\n");
   f.putBrief("esc-codex");
@@ -830,10 +874,13 @@ test("escalations read Codex rollouts (listed, none, unknown, timestamp cutoff) 
   await f.join(esc1);
   assert.deepEqual(f.result(esc1.id).escalations, [
     "curl http://example.com",
-    "raw unparseable sandbox_permissions: 'require_escalated' payload",
+    "git status",
+    "exec_command({ cmd, sandbox_permissions: 'require_escalated' });",
+    "exec_command({ cmd: `echo ${target}`, sandbox_permissions: 'require_escalated' });",
   ]);
-  assert.match(esc1Wait.out, /escalations=2/);
+  assert.match(esc1Wait.out, /escalations=4/);
   assert.match(esc1Wait.out, /^escalation: curl http:\/\/example\.com$/m);
+  assert.match(esc1Wait.out, /^escalation: git status$/m);
 
   // Rewrite rollout timestamps to before attempt 2 starts -> attempt 2 sees 0 escalations
   const before2 = new Date(Date.now() - 5000).toISOString();

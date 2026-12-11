@@ -106,8 +106,23 @@ function findRollout(dir: string, session: string): string | null {
   return null;
 }
 
-const ESCALATED_RE = /\bsandbox_permissions\b["']?\s*:\s*["']require_escalated["']/;
-const CMD_RE = /\bcmd\b["']?\s*:\s*(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)')/;
+const ESCALATED_RE = /\bsandbox_permissions\b["'`]?\s*:\s*["'`]require_escalated["'`]/;
+const EXEC_SPLIT_RE = /(?=\bexec_command\s*\()/;
+const CMD_RE = /\bcmd\b["']?\s*:\s*(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'|`((?:\\.|[^`\\])*)`)/;
+
+function extractPartCmd(part: string): string {
+  try {
+    const parsed = JSON.parse(part) as Record<string, unknown>;
+    if (parsed && typeof parsed.cmd === "string") return parsed.cmd;
+  } catch { /* JS call or non-JSON input */ }
+  const m = CMD_RE.exec(part);
+  if (m) {
+    if (m[1] !== undefined) return m[1].replace(/\\(["\\])/g, "$1");
+    if (m[2] !== undefined) return m[2].replace(/\\(['\\])/g, "$1");
+    if (m[3] !== undefined && !m[3].includes("${")) return m[3].replace(/\\([`\\])/g, "$1");
+  }
+  return part.trim().slice(0, 200);
+}
 
 async function readCodexEscalations(session: string | null, started: string): Promise<string[] | null> {
   if (!session) return null;
@@ -126,21 +141,19 @@ async function readCodexEscalations(session: string | null, started: string): Pr
     }
     const item = (row?.type === "response_item" ? row.payload : row) as Record<string, unknown> | undefined;
     if (item?.type !== "custom_tool_call") continue;
-    const rawInput = typeof item.input === "string" ? item.input : item.input != null ? JSON.stringify(item.input) : "";
-    if (!ESCALATED_RE.test(rawInput)) continue;
-    let cmd: string | null = null;
-    if (typeof item.input === "object" && item.input !== null && typeof (item.input as Record<string, unknown>).cmd === "string") {
-      cmd = (item.input as Record<string, unknown>).cmd as string;
-    } else {
-      try {
-        const parsed = JSON.parse(rawInput) as Record<string, unknown>;
-        if (parsed && typeof parsed.cmd === "string") cmd = parsed.cmd;
-      } catch {
-        const m = CMD_RE.exec(rawInput);
-        if (m) cmd = (m[1] ?? m[2] ?? "").replace(/\\(["'\\])/g, "$1");
-      }
+    if (typeof item.input === "object" && item.input !== null) {
+      const serialized = JSON.stringify(item.input);
+      if (!ESCALATED_RE.test(serialized)) continue;
+      const obj = item.input as Record<string, unknown>;
+      escalations.push(typeof obj.cmd === "string" ? obj.cmd : serialized.slice(0, 200));
+      continue;
     }
-    escalations.push(cmd ?? rawInput.slice(0, 200));
+    const rawInput = typeof item.input === "string" ? item.input : "";
+    if (!ESCALATED_RE.test(rawInput)) continue;
+    for (const part of rawInput.split(EXEC_SPLIT_RE)) {
+      if (!ESCALATED_RE.test(part)) continue;
+      escalations.push(extractPartCmd(part));
+    }
   }
   return escalations;
 }
@@ -164,13 +177,12 @@ async function readCodexOutcome(dir: string, run: HarnessRun): Promise<HarnessOu
       if (event?.type === "error" && typeof event.message === "string") lastError = event.message;
     }
   }
-  const resolvedSession = session ?? run.resume_session ?? null;
   const completed = turnCompleted && !turnFailed;
   const stderr = readText(path.join(dir, "stderr.log")) ?? "";
   const error = turnError ?? lastError ?? stderrCause(stderr);
-  const escalations = await readCodexEscalations(resolvedSession, run.started);
+  const escalations = await readCodexEscalations(session ?? run.resume_session ?? null, run.started);
   return {
-    session: resolvedSession, completed, error, reportText: null, escalations, denials: [],
+    session, completed, error, reportText: null, escalations, denials: [],
     missingCompletionError: "missing turn.completed",
   };
 }
@@ -188,8 +200,8 @@ function agyBaseArgs(run: HarnessRun): string[] {
   ];
 }
 
-async function readAgyOutcome(dir: string, run: HarnessRun): Promise<HarnessOutcome> {
-  let session: string | null = run.resume_session ?? null;
+async function readAgyOutcome(dir: string, _run: HarnessRun): Promise<HarnessOutcome> {
+  let session: string | null = null;
   let resultStatus: string | null = null;
   let response: string | null = null;
   let resultError: string | null = null;

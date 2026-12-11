@@ -13,7 +13,7 @@ import { acquire, LOCK_WAIT_MS, release, writeFileAtomic } from "./lockfile.mjs"
 import { projectRoot, stateRoot } from "./paths.mjs";
 import { pluginRoot } from "./plugin-root.ts";
 import { killProcessTree } from "./run-tool.mjs";
-import { HARNESS_TABLE, isHarnessName, UsageError, type HarnessName } from "./worker-harness.ts";
+import { HARNESS_TABLE, isHarnessName, UsageError, type HarnessName, type HarnessSpec } from "./worker-harness.ts";
 
 const SKILL = "delegation-orchestrator";
 const HARNESSES = "worker.headless_harnesses";
@@ -179,6 +179,16 @@ function configCommand(root: string, harnesses: string[]): string {
   const file = path.join(root, "tools", "config.py").split(path.sep).join("/");
   const quoted = file.includes("'") ? `"${file}"` : `'${file}'`;
   return `uv run --no-project --quiet ${quoted} set ${HARNESSES} '${JSON.stringify(harnesses)}'`;
+}
+
+function requireHarness(root: string, harness: string): { harness: HarnessName; spec: HarnessSpec; config: ReturnType<typeof effective> } {
+  if (!isHarnessName(harness)) throw new UsageError(`unknown harness "${harness}"`);
+  const config = effective(SKILL);
+  const allowed: string[] = Array.isArray(config[HARNESSES]) ? config[HARNESSES] : [];
+  if (!allowed.includes(harness)) {
+    throw new UsageError(`harness "${harness}" is not enabled\n${configCommand(root, [...allowed, harness])}`);
+  }
+  return { harness, spec: HARNESS_TABLE[harness], config };
 }
 
 // Task is a brief token; the run ID also has to be a single portable path component.
@@ -348,14 +358,8 @@ async function start(root: string, entry: string, args: string[]): Promise<numbe
   const briefFile = positionals[0];
   if (positionals.length !== 1 || !briefFile || !harness || !model?.trim() || !effort || !/^[a-z]+$/.test(effort)) throw new UsageError(USAGE);
   if (isolation !== undefined && isolation !== "worktree" && isolation !== "none") throw new UsageError("isolation must be worktree or none");
-  const config = effective(SKILL);
-  if (!isHarnessName(harness)) throw new UsageError(`unknown harness "${harness}"`);
-  const allowed: string[] = Array.isArray(config[HARNESSES]) ? config[HARNESSES] : [];
-  if (!allowed.includes(harness)) {
-    throw new UsageError(`harness "${harness}" is not enabled\n${configCommand(root, [...allowed, harness])}`);
-  }
-  const spec = HARNESS_TABLE[harness];
-  if (values.network && !spec.supportsNetwork) throw new UsageError(`harness "${harness}" does not support --network`);
+  const { harness: validHarness, spec, config } = requireHarness(root, harness);
+  if (values.network && !spec.supportsNetwork) throw new UsageError(`harness "${validHarness}" does not support --network`);
   const executable = spec.resolveExecutable();
   const project = values.project === undefined ? projectRoot(process.cwd()) ?? process.cwd() : fs.realpathSync.native(values.project);
   if (!fs.statSync(project).isDirectory()) throw new UsageError(`project is not a directory: ${project}`);
@@ -365,11 +369,11 @@ async function start(root: string, entry: string, args: string[]): Promise<numbe
   const useWorktree = (isolation ?? (role === "implementer" ? "worktree" : "none")) === "worktree";
   const repo = useWorktree ? repoFor(project) : null;
   if (repo) git(project, "check-ref-format", `refs/heads/${task}-1`);
-  const note = workerNote(root, project, harness);
+  const note = workerNote(root, project, validHarness);
   const text = [note, ...(repo ? [WORKTREE_NOTE] : []), brief].filter(Boolean).join("\n\n");
   const { id, dir } = claim(project, task);
   const run: Run = {
-    id, project, harness, model, effort, role, task, worktree: null, branch: null, base: null,
+    id, project, harness: validHarness, model, effort, role, task, worktree: null, branch: null, base: null,
     network: values.network ?? false, launcher_pid: process.pid, supervisor_pid: null, child_pid: null, child_started: null,
     started: new Date().toISOString(), dispatch_session: process.env.CLAUDE_CODE_SESSION_ID ?? null, executable,
   };
@@ -466,16 +470,22 @@ async function resume(mode: "answer" | "continue", root: string, entry: string, 
   if (attempt !== null && !readJson<Run>(manifest(path.join(runs(), rawId!)))) throw new UsageError(`unknown run: ${rawId}`);
   const rawText = textArg === "-" ? fs.readFileSync(0, "utf8") : textArg!;
   if (!rawText.trim()) throw new UsageError("message text must not be empty");
+  const { spec } = requireHarness(root, firstRun.harness);
   const lock = path.join(firstDir, "chain.lock");
   if (!acquire(lock, 0, alive)) throw new UsageError(`resume already in progress for ${chainId}`);
   try {
-    const latest = listChain(chainId).at(-1);
+    const chain = listChain(chainId);
+    const latest = chain.at(-1);
     if (!latest) throw new UsageError(`unknown run: ${rawId}`);
     const latestResult = readJson<Result>(completion(latest.dir));
     if (!latestResult) {
       throw new UsageError(supervised(latest.run) ? `run ${latest.id} is still running` : `run ${latest.id} has not finalized; run wait first`);
     }
-    const session = latestResult.session;
+    let session: string | null = null;
+    for (let i = chain.length - 1; i >= 0; i--) {
+      const s = readJson<Result>(completion(chain[i]!.dir))?.session;
+      if (s) { session = s; break; }
+    }
     if (!session) throw new UsageError(`run ${latest.id} has no session id`);
     let base: string | null = null;
     if (firstRun.worktree) {
@@ -488,7 +498,7 @@ async function resume(mode: "answer" | "continue", root: string, entry: string, 
     } else if (!fs.existsSync(firstRun.project) || !fs.statSync(firstRun.project).isDirectory()) {
       throw new UsageError(`project directory is gone: ${firstRun.project}`);
     }
-    const executable = HARNESS_TABLE[firstRun.harness].resolveExecutable();
+    const executable = spec.resolveExecutable();
     const prompt = mode === "answer" ? (rawText.startsWith("CONSULT-ANSWER:") ? rawText : `CONSULT-ANSWER: ${rawText}`) : rawText;
     const { id, dir } = claimAttempt(chainId, latest.num + 1);
     const run: Run = {
@@ -499,20 +509,23 @@ async function resume(mode: "answer" | "continue", root: string, entry: string, 
       dispatch_session: process.env.CLAUDE_CODE_SESSION_ID ?? firstRun.dispatch_session ?? null,
       executable, resume_session: session,
     };
+    let launched = false;
     try {
       fs.writeFileSync(path.join(dir, "brief.md"), prompt);
       for (const filename of ["events.jsonl", "stderr.log", "report.md"]) fs.writeFileSync(path.join(dir, filename), "");
+      writeJson(manifest(dir), run);
       if (mode === "answer") {
         const notice = await record("consult", { id: chainId, by: "pm", cwd: firstRun.project, session: run.dispatch_session });
         if (notice) console.error(notice);
       }
-      writeJson(manifest(dir), run);
+      launched = true;
       const child = startDetached(process.execPath, [entry, "supervise", dir], { root, cwd: root });
       await waitForSupervisor(dir, child);
       console.log(`${id} ${cwdOf(run)} ${dir}`);
       return 0;
     } catch (e) {
-      fs.rmSync(dir, { recursive: true, force: true });
+      if (launched) await finalize(dir, run, { exit: null, error: message(e) });
+      else fs.rmSync(dir, { recursive: true, force: true });
       throw e;
     }
   } finally { release(lock); }
