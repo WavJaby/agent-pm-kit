@@ -30,20 +30,49 @@ export function killProcessTree(pid) {
   else try { process.kill(-pid, "SIGKILL"); } catch { }
 }
 
-/** Async run bounded by timeoutMs -> {status, stdout, stderr, timedOut}. Past the bound the whole tree dies: `uv run` starts python as a child, and a plain kill of uv
- *  (spawnSync's timeout) leaves that python running on Windows -- an orphan holding its cwd and spending the CPU the bound was meant to save. */
-export function runToolBounded(script, args, { cwd, timeoutMs }) {
-  const [cmd, ...rest] = toolArgv(script, args);
+/** Async run bounded by timeoutMs -> {status, stdout, stderr, timedOut, error}. Past the bound the whole tree dies: a child such as `uv run` spawns grandchildren, and a plain kill
+ *  (spawnSync's timeout) leaves them running on Windows -- orphans holding cwd and spending the CPU the bound was meant to save. */
+export function runBounded(argv, { cwd, timeoutMs, env } = {}) {
+  const [cmd, ...rest] = argv;
   return new Promise((resolve) => {
-    const child = spawn(cmd, rest, { cwd, windowsHide: true, detached: process.platform !== "win32", stdio: ["ignore", "pipe", "pipe"] });
+    let settled = false;
+    let timer = null;
+    const done = (res) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      resolve(res);
+    };
+    let child;
+    try {
+      child = spawn(cmd, rest, { cwd, env, windowsHide: true, detached: process.platform !== "win32", stdio: ["ignore", "pipe", "pipe"] });
+    } catch (e) {
+      const msg = String(e.message);
+      done({ status: null, stdout: "", stderr: msg, timedOut: false, error: msg });
+      return;
+    }
     let stdout = "", stderr = "", timedOut = false;
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
     child.stdout.on("data", (d) => { stdout += d; });
     child.stderr.on("data", (d) => { stderr += d; });
-    const timer = setTimeout(() => {
-      timedOut = true;
-      killProcessTree(child.pid);
-    }, timeoutMs);
-    child.on("error", (e) => { clearTimeout(timer); resolve({ status: null, stdout, stderr: String(e.message), timedOut }); });
-    child.on("close", (status) => { clearTimeout(timer); resolve({ status, stdout, stderr, timedOut }); });
+    if (timeoutMs != null) {
+      timer = setTimeout(() => {
+        timedOut = true;
+        if (child.pid) killProcessTree(child.pid);
+      }, timeoutMs);
+    }
+    child.on("error", (e) => {
+      const msg = String(e.message);
+      done({ status: null, stdout, stderr: stderr || msg, timedOut, error: msg });
+    });
+    child.on("close", (status) => {
+      done({ status, stdout, stderr, timedOut, error: null });
+    });
   });
+}
+
+/** Bounded Python tool run through uv. */
+export function runToolBounded(script, args, opts) {
+  return runBounded(toolArgv(script, args), opts);
 }

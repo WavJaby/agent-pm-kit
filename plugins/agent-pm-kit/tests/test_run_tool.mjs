@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: MIT
+// lib/run-tool.mjs runBounded + lib/which.ts findExecutable.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import { runBounded } from "../lib/run-tool.mjs";
+import { findExecutable } from "../lib/which.ts";
+
+const pidAlive = (pid) => {
+  if (!pid) return false;
+  try { process.kill(pid, 0); return true; }
+  catch (e) { return e?.code === "EPERM"; }
+};
+
+test("runBounded: timeout kills the process tree including a sleeping grandchild", async () => {
+  const childScript = [
+    'const { spawn } = require("node:child_process");',
+    // Windows: detached opts gc out of libuv's kill-on-close job object (as uv -> python does); POSIX: non-detached keeps gc in child's process group.
+    'const gc = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { stdio: "ignore", detached: process.platform === "win32", windowsHide: true });',
+    'gc.once("spawn", () => { process.stdout.write(gc.pid + "\\n"); });',
+    "setTimeout(() => {}, 60000);",
+  ].join(" ");
+  const t0 = Date.now();
+  const r = await runBounded([process.execPath, "-e", childScript], { timeoutMs: 2000 });
+  const elapsed = Date.now() - t0;
+  assert.equal(r.timedOut, true);
+  assert.ok(elapsed < 10000, `expected the kill within 8 s of the 2 s bound, took ${elapsed} ms`);
+  const pid = Number(r.stdout.trim());
+  assert.ok(Number.isInteger(pid) && pid > 0, `expected grandchild pid on stdout, got ${JSON.stringify(r.stdout)}`);
+  try {
+    const deadline = Date.now() + 5000;
+    while (pidAlive(pid) && Date.now() < deadline) await delay(50);
+    assert.equal(pidAlive(pid), false, `grandchild pid ${pid} survived timeout`);
+  } finally {
+    if (pidAlive(pid)) {
+      try { process.kill(pid, "SIGKILL"); } catch { }
+    }
+  }
+});
+
+test("runBounded: missing executable resolves with status null and ENOENT error without throwing", async () => {
+  const r = await runBounded(["no-such-exe-xyz"], { timeoutMs: 5000 });
+  assert.equal(r.status, null);
+  assert.equal(r.timedOut, false);
+  assert.match(r.error ?? "", /ENOENT/);
+});
+
+test("runBounded: multibyte UTF-8 split across stdout pipe chunks decodes without U+FFFD", async () => {
+  const expected = "é".repeat(40000);
+  const r = await runBounded([process.execPath, "-e", 'process.stdout.write("\\u00e9".repeat(40000))'], { timeoutMs: 10000 });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.timedOut, false);
+  assert.equal(r.error, null);
+  assert.equal(r.stdout.includes("\uFFFD"), false);
+  assert.equal(r.stdout, expected);
+});
+
+test("findExecutable: Windows returns {exe: null, shim} when PATH holds only x.cmd", { skip: process.platform !== "win32" }, () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "which-win-"));
+  const prevPath = process.env.PATH;
+  try {
+    const cmd = path.join(dir, "x.cmd");
+    fs.writeFileSync(cmd, "@echo off\r\n");
+    process.env.PATH = dir;
+    assert.deepEqual(findExecutable("x"), { exe: null, shim: cmd });
+  } finally {
+    process.env.PATH = prevPath;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("findExecutable: POSIX ignores a non-executable file on PATH", { skip: process.platform === "win32" }, () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "which-posix-"));
+  const prevPath = process.env.PATH;
+  try {
+    const file = path.join(dir, "x");
+    fs.writeFileSync(file, "#!/bin/sh\n");
+    fs.chmodSync(file, 0o644);
+    process.env.PATH = dir;
+    assert.deepEqual(findExecutable("x"), { exe: null, shim: null });
+  } finally {
+    process.env.PATH = prevPath;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

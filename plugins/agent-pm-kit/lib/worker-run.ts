@@ -14,10 +14,8 @@ import { acquire, LOCK_WAIT_MS, release, writeFileAtomic } from "./lockfile.mjs"
 import { projectRoot, stateRoot } from "./paths.mjs";
 import { pluginRoot } from "./plugin-root.ts";
 import { killProcessTree } from "./run-tool.mjs";
-import { HARNESS_TABLE, isHarnessName, UsageError, type HarnessAccount, type HarnessName, type HarnessSpec } from "./worker-harness.ts";
+import { HARNESS_TABLE, HARNESSES, harnessStatus, isHarnessName, SKILL, UsageError, type HarnessAccount, type HarnessName, type HarnessSpec } from "./worker-harness.ts";
 
-const SKILL = "delegation-orchestrator";
-const HARNESSES = "worker.headless_harnesses";
 const POLL_MS = 1000;
 const STOP_MS = 15_000;
 const START_POLL_MS = 50;
@@ -645,13 +643,9 @@ function list(args: string[]): number {
 /** One line per harness: on | off (worker.headless_harnesses), then its executable or why `start` would refuse it. */
 function harnesses(root: string, args: string[]): number {
   if (args.length) throw new UsageError(USAGE);
-  const value = effective(SKILL)[HARNESSES];
-  const allowed: string[] = Array.isArray(value) ? value : [];
-  for (const [name, spec] of Object.entries(HARNESS_TABLE)) {
-    let found: string;
-    try { found = spec.resolveExecutable().join(" "); }
-    catch (e) { if (!(e instanceof UsageError)) throw e; found = `missing: ${e.message}`; }
-    console.log(`${name} ${allowed.includes(name) ? "on" : "off"} ${found}`);
+  for (const row of harnessStatus()) {
+    const found = row.exe ?? `missing: ${row.missing}`;
+    console.log(`${row.name} ${row.on ? "on" : "off"} ${found}`);
   }
   console.log(`change: ${configCommand(root, Object.keys(HARNESS_TABLE))}`);
   return 0;

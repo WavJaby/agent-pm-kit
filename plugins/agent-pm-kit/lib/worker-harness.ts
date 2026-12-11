@@ -3,7 +3,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
-import { stateRoot } from "./paths.mjs";
+import { effective } from "./config.mjs";
+import { findExecutable } from "./which.ts";
+
+export const SKILL = "delegation-orchestrator";
+export const HARNESSES = "worker.headless_harnesses";
 
 export type HarnessName = "codex" | "antigravity" | "claude-code";
 
@@ -75,27 +79,9 @@ function resolveBin(envVar: string, name: string, { toolsJson = false } = {}): [
     }
     return argv as [string, ...string[]];
   }
-  if (toolsJson) {
-    try {
-      const stored = (JSON.parse(fs.readFileSync(path.join(stateRoot(), "tools.json"), "utf8")) as Record<string, unknown>)?.[name];
-      if (typeof stored === "string" && stored && fs.statSync(stored).isFile()) return [stored];
-    } catch { /* missing, malformed or stale: fall back to PATH */ }
-  }
-  const win = process.platform === "win32";
-  const dirs = (process.env.PATH ?? "").split(path.delimiter);
-  const find = (fileName: string) => {
-    for (const entry of dirs) {
-      const file = path.resolve(entry.replace(/^"(.*)"$/, "$1"), fileName);
-      try {
-        fs.accessSync(file, win ? fs.constants.F_OK : fs.constants.X_OK);
-        if (fs.statSync(file).isFile()) return file;
-      } catch { /* next PATH entry */ }
-    }
-    return null;
-  };
-  const exe = find(win ? `${name}.exe` : name);
+  const { exe, shim } = findExecutable(name, { toolsJson });
   if (exe) return [exe];
-  if (win && find(`${name}.cmd`)) throw new UsageError(`found only a ${name}.cmd shim on PATH; worker_run requires ${name}.exe`);
+  if (shim) throw new UsageError(`found only a ${name}.cmd shim on PATH; worker_run requires ${name}.exe`);
   throw new UsageError(`${name} was not found on PATH`);
 }
 
@@ -431,4 +417,18 @@ export const HARNESS_TABLE: Record<HarnessName, HarnessSpec> = {
 
 export function isHarnessName(name: string): name is HarnessName {
   return Object.prototype.hasOwnProperty.call(HARNESS_TABLE, name);
+}
+
+/** Per-harness status: enabled in worker.headless_harnesses, resolved executable or UsageError reason. */
+export function harnessStatus(): Array<{ name: HarnessName; on: boolean; exe: string | null; missing: string | null }> {
+  const value = effective(SKILL)[HARNESSES];
+  const allowed: string[] = Array.isArray(value) ? value : [];
+  return (Object.entries(HARNESS_TABLE) as Array<[HarnessName, HarnessSpec]>).map(([name, spec]) => {
+    try {
+      return { name, on: allowed.includes(name), exe: spec.resolveExecutable().join(" "), missing: null };
+    } catch (e) {
+      if (!(e instanceof UsageError)) throw e;
+      return { name, on: allowed.includes(name), exe: null, missing: e.message };
+    }
+  });
 }
