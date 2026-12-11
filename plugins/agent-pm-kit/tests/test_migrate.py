@@ -2296,7 +2296,7 @@ if stage == 'copy-personal':
 elif stage == 'index':
     name, match = 'write_if_changed', lambda p, data: p == setup.personal_index()
 elif stage == 'rules-link':
-    name, match = 'retarget_dir_link', lambda target, link: link == setup.rules_link(setup.config_dir())
+    name, match = 'make_dir_link', lambda target, link: link == setup.rules_link(setup.config_dir())
 elif stage == 'legacy-extra':
     name, match = 'link_rules', lambda dirs, *args: any(d.endswith('.claude-alt') for d in dirs)
 elif stage in ('codex', 'antigravity'):
@@ -2365,6 +2365,55 @@ migration.apply(sys.argv[2])
                     self.assertEqual(set(tree), set(expected[0]))
                     for path in tree:
                         self.assertEqual(tree[path], expected[0][path], path)
+
+    def test_kill_during_rollback_loses_no_moved_file(self):
+        child = """
+import sys, os
+sys.path.insert(0, os.path.dirname(sys.argv[1]))
+from test_migrate import RulesSplit
+migration = RulesSplit().migration()
+setup = migration._setup()
+migration._setup = lambda: setup
+def fail(*args, **kwargs):
+    raise OSError('forced rollback')
+setup.platform_apply = fail
+real = os.remove
+def crash(path, *args, **kwargs):
+    real(path, *args, **kwargs)
+    if str(path) == setup.installed_path('shared/local'):
+        os._exit(79)
+os.remove = crash
+migration.apply(sys.argv[2])
+"""
+        f = self.interruption_fixture("killed-rollback")
+        with mock.patch.dict(os.environ, f["env"]):
+            S, migration = _setup_module(), self.migration()
+            flat = os.path.join(f["rules"], "local.md")
+            text = S.read_bytes(flat)
+            self.assertIsNotNone(text)
+            run = subprocess.run([sys.executable, "-c", child, __file__, f["home"]], env=f["env"], capture_output=True, text=True)
+            self.assertEqual(run.returncode, 79, run.stderr)
+            self.assertEqual(S.read_bytes(flat), text)
+            expired = time.time() - S.LOCK_STALE_S - 1
+            os.utime(os.path.join(f["state"], "setup.json.lock"), (expired, expired))
+            migration.apply(f["home"])
+            self.assertEqual(S.read_bytes(S.installed_path("shared/local")), text)
+            self.assertFalse(migration.pending(f["home"]))
+
+    def test_skip_after_the_split_is_not_pending_while_another_dir_is_linked(self):
+        f = self.interruption_fixture("skip-later")
+        with mock.patch.dict(os.environ, f["env"]):
+            S, migration = _setup_module(), self.migration()
+            migration.apply(f["home"])
+            S.write_record({**S.setup_record(), "choice": "skip"})
+            self.assertFalse(migration.pending(f["home"]))
+
+    def test_plan_names_a_flat_copy_with_other_text_than_its_target(self):
+        f = self.interruption_fixture("two-copies")
+        with mock.patch.dict(os.environ, f["env"]):
+            S, migration = _setup_module(), self.migration()
+            S.write_bytes(S.installed_path("shared/local"), b"# Earlier copy\n")
+            self.assertTrue(any("local.md exists already and stays; this flat copy has other text, kept in the backup only" in line for line in migration.plan(f["home"])))
 
     def interruption_fixture(self, name):
         f = self.fixture(name, choice="skip", platforms=("codex", "antigravity"), linked=True, keep=("decision-gate",), store=name != "init_store")

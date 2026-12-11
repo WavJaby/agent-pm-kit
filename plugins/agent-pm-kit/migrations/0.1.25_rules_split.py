@@ -85,7 +85,7 @@ def _prepare(S, root):
     kept = {_keep_name(S, n) for n in old_keep}
     paths = {}
     moves = []
-    rewrites = []
+    rewrites, adopted = [], []
     rules_dir = S.installed_dir()
     for path in (rules_dir, *(os.path.join(rules_dir, audience) for audience in S.AUDIENCES)):
         if os.path.lexists(path) and (S.is_link(path) or not os.path.isdir(path)):
@@ -130,8 +130,10 @@ def _prepare(S, root):
                 raise ValueError(f"{target} is not a regular file; move it aside, then rerun")
         else:
             paths[target] = S.read_bytes(source)
+        if not os.access(source, os.W_OK):
+            raise ValueError(f"{source} is read-only; clear that, then rerun")
         paths[source] = None
-        moves.append((source, target, exists))
+        moves.append((source, target, None if not exists else "same" if S.read_bytes(target) == S.read_bytes(source) else "other"))
     for name in wanted:
         target = S.installed_path(name)
         exists = os.path.lexists(target)
@@ -142,6 +144,7 @@ def _prepare(S, root):
             continue
         if name.startswith("shared/") and name not in recorded and name.split("/", 1)[1] not in old_names:
             kept.add(name)  # previously unowned file under a new shipped name, whether flat or already moved
+            adopted.append(target)
         if exists and name not in kept:
             rewrites.append(target)
     index = choice == "import" or any((rec.get("platforms") or {}).get(p, {}).get("choice") == "import" for p in PLATFORMS)
@@ -165,6 +168,7 @@ def _prepare(S, root):
         "paths": list(paths.items()),
         "moves": moves,
         "rewrites": rewrites,
+        "adopted": adopted,
         "index": index,
     }
 
@@ -255,12 +259,11 @@ def _restore_links(S, before):
             if not target:
                 raise OSError(f"{path}: original link target cannot be resolved")
             if now_link:
-                S.retarget_dir_link(target, path)
-            else:
-                if os.path.lexists(path):
-                    raise OSError(f"{path}: cannot restore link over a non-link")
-                os.makedirs(os.path.dirname(path), exist_ok=True)
-                S.make_dir_link(target, path)
+                S.remove_link(path)
+            elif os.path.lexists(path):
+                raise OSError(f"{path}: cannot restore link over a non-link")
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            S.make_dir_link(target, path)
 
     S.restore_files((S.rules_link(row[1], row[0]), lambda row=row: restore_one(*row)) for row in before)
 
@@ -298,9 +301,12 @@ def plan(root):
             detail = "differs from the shipped text, kept in the backup only" if differs else "remove installed flat copy (backed up first)"
             lines.append(f"{source}: {detail}")
         elif differs:
-            lines.append(f"{source}: keep current {target}; remove flat copy (backed up first)")
+            detail = "this flat copy has other text, kept in the backup only" if differs == "other" else "same text, remove flat copy (backed up first)"
+            lines.append(f"{source}: {target} exists already and stays; {detail}")
         else:
             lines.append(f"{source} -> {target.replace(os.sep, '/')}")
+    for target in data["adopted"]:
+        lines.append(f"{target}: not the shipped text of that name; kept as your own file, without rule updates")
     for target in data["rewrites"]:
         lines.append(f"{target}: differs from the shipped text; back up and replace installed copy")
     for old in (rec.get("keep") or []):
@@ -403,7 +409,7 @@ def _apply_locked(S, root):
                 ("rules directories", lambda: _remove_new_rule_dirs(rule_dirs)),
             ])
         except OSError as restore_error:
-            raise RuntimeError(f"{e}; rollback failed: {restore_error}; backup: {bdir}") from e
+            raise RuntimeError(f"{e}; rollback failed: {restore_error}; everything else is put back. Close the program that holds the named file, then rerun (backup: {bdir})") from e
         raise RuntimeError(f"{e}; setup.json, rules and imported platform files put back; Claude links restored (backup: {bdir})") from e
     finally:
         S.setup_record, S.write_record = saved_read, saved_write

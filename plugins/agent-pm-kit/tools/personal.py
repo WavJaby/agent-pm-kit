@@ -181,8 +181,10 @@ def sync(msg="sync"):
     with setup.locked(os.path.join(setup.state_root(), "setup.json")):
         out, rc = index_update()
         if not rc:
-            if setup.split_pending(setup.setup_record()):
-                out["notice"] = f"Codex override refresh waits for migration {setup.SPLIT_MIGRATION}."
+            rec = setup.setup_record()
+            if setup.split_pending(rec):
+                if ((rec.get("platforms") or {}).get("codex") or {}).get("choice") == "import":
+                    out["notice"] = f"Codex override refresh waits for migration {setup.SPLIT_MIGRATION}."
             else:
                 out["written"] += codex_sync()
             out["committed"] = git_commit(msg)

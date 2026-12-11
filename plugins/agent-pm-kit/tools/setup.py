@@ -323,7 +323,8 @@ def restore(d):
                 os.remove(p)
                 return "removed"
             return "absent"
-        return restore_files((rec["path"], lambda rec=rec: restore_one(rec)) for rec in m["files"])
+        # originals back first, created files gone last: a kill in between never leaves a moved text in neither place
+        return restore_files((rec["path"], lambda rec=rec: restore_one(rec)) for rec in sorted(m["files"], key=lambda r: not r["existed"]))
     done = {}
     for t, existed in m["files"].items():
         dst = os.path.join(m["config_dir"], t)
@@ -454,9 +455,7 @@ def flat_rule_links(root=None):
 
 
 def split_pending(rec, root=None):
-    if pre_split(rec) or flat_rule_links(root):
-        return True
-    return rec.get("choice") != "import" and any(link_reaches(d, link_dir()) for d in split_config_dirs(root))
+    return pre_split(rec) or bool(flat_rule_links(root))
 
 
 def refuse_unmigrated():
@@ -617,48 +616,6 @@ def make_dir_link(target, link):
         os.symlink(target, link, target_is_directory=True)
 
 
-def retarget_dir_link(target, link):
-    """Replace a live link's destination without a gap where the link is absent."""
-    if not NT:
-        with tempfile.TemporaryDirectory(dir=os.path.dirname(os.path.dirname(link))) as d:
-            staged = os.path.join(d, "link")
-            make_dir_link(target, staged)
-            os.replace(staged, link)
-        return
-
-    import ctypes
-    from ctypes import wintypes as w
-    import struct
-
-    # MoveFileEx cannot replace a Windows directory junction. Set the existing
-    # reparse point in place with the same tag (winioctl.h FSCTL_SET_REPARSE_POINT).
-    tag = os.lstat(link).st_reparse_tag
-    target = os.path.abspath(target)
-    native = "\\??\\UNC\\" + target[2:] if target.startswith("\\\\") else "\\??\\" + target
-    sub, display = native.encode("utf-16le"), target.encode("utf-16le")
-    data = struct.pack("<4H", 0, len(sub), len(sub) + 2, len(display))
-    if tag == stat.IO_REPARSE_TAG_SYMLINK:
-        data += struct.pack("<I", 0)  # absolute symbolic link
-    data += sub + b"\0\0" + display + b"\0\0"
-    buf = struct.pack("<IHH", tag, len(data), 0) + data
-    api = ctypes.WinDLL("kernel32", use_last_error=True)
-    api.CreateFileW.argtypes = [w.LPCWSTR, w.DWORD, w.DWORD, w.LPVOID, w.DWORD, w.DWORD, w.HANDLE]
-    api.CreateFileW.restype = w.HANDLE
-    api.DeviceIoControl.argtypes = [w.HANDLE, w.DWORD, w.LPVOID, w.DWORD, w.LPVOID, w.DWORD, ctypes.POINTER(w.DWORD), w.LPVOID]
-    api.CloseHandle.argtypes = [w.HANDLE]
-    write, share_all, open_existing = 0x40000000, 7, 3
-    open_reparse_point, backup_semantics = 0x00200000, 0x02000000
-    fd = api.CreateFileW(link, write, share_all, None, open_existing, open_reparse_point | backup_semantics, None)
-    if fd == w.HANDLE(-1).value:
-        raise ctypes.WinError(ctypes.get_last_error())
-    try:
-        set_reparse_point = 0x900A4
-        if not api.DeviceIoControl(fd, set_reparse_point, buf, len(buf), None, 0, ctypes.byref(w.DWORD()), None):
-            raise ctypes.WinError(ctypes.get_last_error())
-    finally:
-        api.CloseHandle(fd)
-
-
 def link_rules(dirs, kind="rules", target=None):
     """Links the kind's link in each dir to target (default link_dir(kind); migration 0.1.19_rules_dir names the pre-split <state>/rules). Caller checked link_conflicts. Verifies each dir (exactly the target's .md files load, each with the target's bytes);
     any failure puts every dir's link back as it was, removes a rules/ dir this run made, then raises. -> dirs changed."""
@@ -674,11 +631,10 @@ def link_rules(dirs, kind="rules", target=None):
             if not os.path.isdir(os.path.dirname(p)):
                 os.makedirs(os.path.dirname(p))
                 made.append(os.path.dirname(p))
-            if before[d] is None:
-                make_dir_link(target, p)
-            else:
-                retarget_dir_link(target, p)
+            if before[d] is not None:
+                remove_link(p)
             changed.append(d)
+            make_dir_link(target, p)
         for d in dirs:
             got = linked_rules(d, kind)
             if got != names or any(read_bytes(os.path.join(rules_link(d, kind), f"{n}.md")) != read_bytes(os.path.join(target, f"{n}.md")) for n in names):
@@ -686,10 +642,10 @@ def link_rules(dirs, kind="rules", target=None):
     except Exception:
         for d in changed:
             p = rules_link(d, kind)
-            if before[d] is None:
+            if is_link(p):
                 remove_link(p)
-            else:
-                retarget_dir_link(before[d], p)
+            if before[d] is not None:
+                make_dir_link(before[d], p)
         for m in made:
             if os.path.isdir(m) and not os.listdir(m):
                 os.rmdir(m)
@@ -1008,7 +964,7 @@ def write_set(plan):
             if os.path.isdir(d) and not os.listdir(d):
                 os.rmdir(d)
 
-        files = [(p, lambda p=p: restore_one(p)) for p in prev]
+        files = [(p, lambda p=p: restore_one(p)) for p in sorted(prev, key=lambda p: prev[p] is None)]  # as restore: originals first
         dirs = [(d, lambda d=d: remove_empty(d)) for d in sorted(made, key=len, reverse=True)]
         try:
             restore_files(files + dirs)
