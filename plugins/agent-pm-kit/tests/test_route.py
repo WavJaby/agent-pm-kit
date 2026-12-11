@@ -357,6 +357,51 @@ class TestRoomAndClosingReasons(unittest.TestCase):
 
 
 class TestRouteCli(unittest.TestCase):
+    def test_rank_notes_order_dedup_and_none(self):
+        inputs = _route_inputs("bounded", _cfg(), rp.NO_BENCH, rp.fits_view(None), bench_local=False)
+        with tempfile.TemporaryDirectory() as state:
+            folder = os.path.join(state, "workers", "models")
+            os.makedirs(folder)
+            for model, summary in (("opus", "Picked"), ("gpt-6.1-terra", "Trial")):
+                with open(os.path.join(folder, model + ".md"), "w", encoding="utf-8") as f:
+                    f.write(summary)
+            trial = {"model": "gpt-6.1-terra", "line": "TRIAL gpt-6.1-terra"}
+            with mock.patch.object(rt, "trial_line", return_value=trial):
+                output = self.rank_with_inputs(state, inputs)
+            self.assertLess(output.index("NOTE opus: Picked"), output.index("NOTE gpt-6.1-terra: Trial"))
+            self.assertLess(output.index("TRIAL gpt-6.1-terra"), output.index("NOTE opus: Picked"))
+            with mock.patch.object(rt, "trial_line", return_value={"model": "opus", "line": "TRIAL opus"}):
+                self.assertEqual(self.rank_with_inputs(state, inputs).count("NOTE opus:"), 1)
+            with mock.patch.object(rt, "trial_line", return_value=trial), mock.patch.object(rp, "pick", return_value={"kind": "bounded", "bar": 0.8, "fallback_used": False, "fallback": ("opus", "medium", "claude-code"), "pick": None, "accounts": [], "try": None}):
+                self.assertIn("NOTE gpt-6.1-terra: Trial", self.rank_with_inputs(state, inputs))
+
+    def test_model_notes_on_rank(self):
+        inputs = _route_inputs("bounded", _cfg(), rp.NO_BENCH, rp.fits_view(None), bench_local=False)
+        with tempfile.TemporaryDirectory() as state:
+            folder = os.path.join(state, "workers", "models")
+            os.makedirs(folder)
+            path = os.path.join(folder, "opus.md")
+            with open(path, "w", encoding="utf-8-sig") as f:
+                f.write("# Heading\n\n  Useful summary  \nMore detail\n")
+            output = self.rank_with_inputs(state, inputs)
+            self.assertIn(f"NOTE opus: Useful summary ({path})", output)
+            doc = json.loads(self.rank_with_inputs(state, inputs, "--json"))
+            self.assertEqual(doc["notes"], [{"model": "opus", "summary": "Useful summary", "path": path}])
+
+    def test_model_notes_missing_and_unreadable(self):
+        inputs = _route_inputs("bounded", _cfg(), rp.NO_BENCH, rp.fits_view(None), bench_local=False)
+        with tempfile.TemporaryDirectory() as state:
+            folder = os.path.join(state, "workers", "models")
+            os.makedirs(folder)
+            path = os.path.join(folder, "opus.md")
+            for content in (None, b"# Heading\n\n", b"\xff"):
+                if content is not None:
+                    with open(path, "wb") as f:
+                        f.write(content)
+                doc = json.loads(self.rank_with_inputs(state, inputs, "--json"))
+                self.assertEqual(doc["notes"], [])
+                self.assertNotIn("NOTE ", self.rank_with_inputs(state, inputs))
+
     def rank_with_inputs(self, state, inputs, *flags):
         out = io.StringIO()
         with mock.patch.object(rt, "_inputs", return_value=inputs), mock.patch.object(rl, "caller_project", return_value="C:/repo"), \

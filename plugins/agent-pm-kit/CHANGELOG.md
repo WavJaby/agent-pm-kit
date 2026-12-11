@@ -14,6 +14,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 ### Added
 - `route.py trial` records yes/later/never and keep/drop answers, continues ended trials on selected parts, and derives counts from the routing log.
 - `route.py board [kind]` prints the per-kind table without logging; `rank` prints at most one `TRIAL` or `TRY` line and handles quota-unknown picks.
+- `route.py rank` shows hand-written model notes for its PICK and TRIAL or TRY, including in JSON.
 - `docs_graph.py around req:<n>` prints each linked manager message's words, read from the local transcript at query time; the ledger stores no text. Quotes, questions and answers print on their own lines.
 - `docs_state.py rec`: `fold` merges a duplicate request into another; its messages and decisions move with it, and it closes into the target.
 - `docs_state.py rec`: `ref` + `text` rewords a request; `from` splits a request into two or more parts, each taking its messages; the source closes into its parts.

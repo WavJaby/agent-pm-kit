@@ -28,6 +28,7 @@ Platform: this file names concepts only (*italic*, defined in §11). At session 
 - `PICK <cell> @<account> [fallback]`: no good-enough cell is open; the cell is the kind's fallback (`route.fallback.<kind>`).
 - `PICK none (<kind>): no open account`: wait for the reset that closes the accounts (`quota_status.py`).
 - `TRY`: score >= pick; cost <=80% pick quota; unknown cost needs higher score. A model not on `route.trust` is never dispatched unasked. Ask: `route.py trial MODEL yes [--cap EFFORT] [--part KIND[:EFFORT]...]` or `route.py trial MODEL later|never|keep|drop`. `TRIAL` shows progress; yes=14d, keep promotes, drop removes temp trust.
+- `NOTE` shows a model's hand-written summary and file path; the PM writes the notes.
 - A model newer than the offered list: `route.py offer --refresh` (re-reads `agy models`); never hand-set the list.
 - A round not meeting the first-time pass rule: record `fail --cause model|brief|outside` (§5 step 4); only `model` lowers that model's pass rate. Continue from the state note under the same `Task:` name (§11 *Continue a capped worker*). The kind's fallback itself failed -> the manager. A cap without a failed gate is no result: continue at the same model and effort.
 - No quota readings: rank shows one best cell per harness and picks the cheapest good benchmark $, or fallback on a tie/no cost; offer setup step 7.

@@ -3,14 +3,14 @@
 # ///
 """Pick a worker model and account, show the model table, record outcomes and audit.
 
-rank KIND [--providers ...] [--json]: use route_pick's per-kind table and append one pick row; prints PICK, account rows and at most one TRIAL or TRY line.
+rank KIND [--providers ...] [--json]: use route_pick's per-kind table and append one pick row; prints PICK, account rows, at most one TRIAL or TRY line and model notes.
 board [KIND] [--json]: print every offered model/effort row with P, fused cost, per-plan quota share and state; read-only.
 trial [MODEL ANSWER] [--cap EFFORT] [--part KIND[:EFFORT] ...]: list trials or record an answer; yes starts or continues temporary trust.
 offer [--refresh]: print the discovered offered model list; --refresh runs `agy models` first.
 record TASK --outcome done|fail|abandoned [--cause model|brief|outside] [--project DIR|'?']: route_log outcome.
 audit [--all]: route_log audit.
 
-Reads: <state>/routing/log.jsonl, <state>/routing/trials.json, <state>/usage-log.jsonl (tail), <state>/accounts.json, <state>/routing/fits.json, benchmark files, delegation-orchestrator config (route.*), offered-list sources (offer_lib)
+Reads: <state>/routing/log.jsonl, <state>/routing/trials.json, <state>/usage-log.jsonl (tail), <state>/accounts.json, <state>/routing/fits.json, <state>/workers/models/<key>.md, benchmark files, delegation-orchestrator config (route.*), offered-list sources (offer_lib)
 Writes: <state>/routing/log.jsonl (rank pick, record outcome); <state>/routing/trials.json; <state>/delegation-orchestrator/config.json (trial answer); <state>/routing/agy-models.json (offer --refresh)
 Default: mutating
 """
@@ -443,6 +443,19 @@ def _inputs(state=None, now=None, table_kinds=()):
             "quota_known": bool(accounts), "offer": offer, "missing": missing, "doc": doc, "trial_states": trials, "own_versions": rl.current_versions(rows)}
 
 
+def model_note(key, state):
+    path = os.path.join(state or _paths.state_root(), "workers", "models", f"{key}.md")
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            for line in f:
+                summary = line.strip()
+                if summary and not summary.startswith("#"):
+                    return {"model": key, "summary": summary, "path": path}
+    except (OSError, UnicodeError):
+        pass
+    return None
+
+
 def run_rank(a, now=None):
     i = _inputs(a.state, now, table_kinds=(a.kind,))
     table = i["tables"][a.kind]
@@ -469,6 +482,15 @@ def run_rank(a, now=None):
     if trial:
         res["try"] = None
     res["trial"] = trial
+    models = []
+    if res["pick"]:
+        models.append(res["pick"]["cell"][0])
+    if trial:
+        models.append(trial["model"])
+    if res.get("try"):
+        models.append(res["try"]["cell"][0])
+    keys = dict.fromkeys(rp.model_key(model) for model in models)
+    res["notes"] = [note for key in keys if (note := model_note(key, a.state))]
     fits_age_h = None if i["fwritten"] is None else (i["now"] - i["fwritten"]) / 3600.0
     return {"res": res, "now": i["now"], "bad": i["bad"], "fits_age_h": fits_age_h, "fits_stale": fits_age_h is not None and i["now"] - i["fwritten"] > quota_sample.fit_refresh_s(),
             "bench_local": i["bench_local"], "offer_missing": i["missing"], "bench_stale": bench_lib.stale(i["doc"], datetime.date.today())}
@@ -493,7 +515,7 @@ def report(run):
         "kind": res["kind"], "bar": res["bar"], "fallback_used": res["fallback_used"],
         "fallback": rp.cell_str(res["fallback"]), "pick": _json_row(res["pick"]),
         "accounts": [_json_row(r) for r in res["accounts"]], **({"trial": res["trial"]} if res.get("trial") else {}),
-        "try": res.get("try"), "quota_unknown": res.get("quota_unknown", False),
+        "try": res.get("try"), "notes": res.get("notes", []), "quota_unknown": res.get("quota_unknown", False),
         "fits_age_h": run["fits_age_h"], "fits_stale": run["fits_stale"], "bench_local": run["bench_local"],
         "offer_missing": run["offer_missing"], "bench_stale": run["bench_stale"], "bad_rows": run["bad"],
         "quota_known": not res.get("quota_unknown", not run.get("quota_known", True)),
@@ -560,6 +582,8 @@ def print_report(rep):
         print(rep["trial"]["line"])
     if rep.get("try"):
         print(rep["try"]["line"])
+    for note in rep.get("notes", []):
+        print(f"NOTE {note['model']}: {note['summary']} ({note['path']})")
     if rep["bad_rows"]:
         print(f"{rep['bad_rows']} log line(s) not a v1 routing row, skipped", file=sys.stderr)
 
