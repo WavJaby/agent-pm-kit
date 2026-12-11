@@ -2450,7 +2450,8 @@ migration.apply(sys.argv[2])
         self.assertIsNone(S.read_bytes(f["missing"]))
         self.assertEqual(S.read_bytes(f["codex_config"]), b'[sandbox_workspace_write]\nwritable_roots = ["leave as recorded"]\n')
         home = f["home"]
-        spellings = {s.encode() for p in (home, os.path.normcase(home), home.replace(os.sep, "/")) for s in (p, json.dumps(p)[1:-1])}
+        bases = (home, os.path.realpath(home))  # setup records real paths; a Windows temp dir may come as its 8.3 short name
+        spellings = {s.encode() for b in bases for p in (b, os.path.normcase(b), b.replace(os.sep, "/")) for s in (p, json.dumps(p)[1:-1])}
         git_dir = os.path.join(".agent-pm-kit", "personal", ".git") + os.sep
         tree = {path: data for path, data in self.tree(home).items() if not path.startswith(git_dir)}
         record_path = os.path.join(".agent-pm-kit", "setup.json")
@@ -2460,7 +2461,7 @@ migration.apply(sys.argv[2])
             path = os.path.join(".gemini", "config", "rules", name)
             self.assertEqual(digest, S.sha(tree[path]), path)
         for p, data in tree.items():
-            for spelling in spellings:
+            for spelling in sorted(spellings, key=len, reverse=True):  # longest first: macOS real path contains the given one (/private/var, /var)
                 data = data.replace(spelling, b"<home>")
             tree[p] = data
         rec = json.loads(tree[record_path])
