@@ -558,24 +558,24 @@ class TestRound2(unittest.TestCase):
         self.assertAlmostEqual(res["pick"]["room"], 1.6, places=4)
         self.assertIsNone(res["pick"]["c7"])
 
-    def test_arena_cost_is_exact_effort_fallback_after_benchlm_and_own(self):
+    def test_arena_cost_is_scaled_and_fused_like_benchlm_at_its_exact_effort(self):
         cfg = _cfg(**{"route.trust": {**_cfg()["route.trust"], "gpt-6.2-sol": "max"}})
         offer = {"openai": ["gpt-6.2-sol"]}
         bench = _bench()
-        bench["task_cost"][("gpt-6.2-sol", "max")] = (0.4, "task")
-        bench["arena_cost"] = {("gpt-6.2-sol", "low"): 0.11, ("gpt-6.2-sol", "high"): 0.55,
-                               ("gpt-6.2-sol", "max"): 0.9}
+        bench["task_cost"].update({("gpt-6.2-sol", "max"): (0.4, "task"), ("gpt-6.2-sol", "low"): (0.11, "arena"),
+                                   ("gpt-6.2-sol", "high"): (0.55, "arena")})
         fits = _fits()
-        fits["tasks"] = {"own-task": [{"kind": "bounded", "usd": {"gpt-6.2-sol": 0.22}}]}
+        fits["tasks"] = {"own-task": [{"kind": "bounded", "usd": {"gpt-6.2-sol": 3.52}}]}
         done = [("own-task", "bounded", ("gpt-6.2-sol", "low", "codex"))]
         table = _table("bounded", cfg=cfg, bench=bench, fits=fits, done=done, offer=offer)
         low = table["by_cell"][("gpt-6.2-sol", "low", "codex")]
         medium = table["by_cell"][("gpt-6.2-sol", "medium", "codex")]
         high = table["by_cell"][("gpt-6.2-sol", "high", "codex")]
         max_effort = table["by_cell"][("gpt-6.2-sol", "max", "codex")]
-        self.assertEqual((low["usd_src"], low["usd"], low["benchmark_usd"]), ("own 1", 0.22, 0.11))
+        self.assertEqual((low["usd_src"], low["benchmark_usd"]), ("both 1", 0.11))
+        self.assertAlmostEqual(low["usd"], 0.44)  # (0.22^3 x 3.52)^(1/4) = 0.22 x 16^(1/4)
         self.assertIsNone(medium["usd"])  # no neighboring Arena effort is scaled into this cell
-        self.assertEqual((high["usd_src"], high["usd"]), ("arena", 0.55))  # ratio 2 does not scale exact Arena costs
+        self.assertEqual((high["usd_src"], high["usd"]), ("arena", 1.10))  # 0.55 x ratio 2
         self.assertEqual((max_effort["usd_src"], max_effort["usd"], max_effort["benchmark_usd"]), ("bench", 0.8, 0.4))
 
     def test_v1_6_climb_n_zero_with_no_results_does_not_divide_by_zero(self):
@@ -626,12 +626,12 @@ TB = ("tb", 1.0, [("claude-opus-5-5", "max", "claude-code", 60.0), ("claude-haik
 class TestPrior(unittest.TestCase):
     """Benchmark prior (ported from the 0.1.23 route_model tests). Expected values hand-derived: logits of 60 / 40 %, n0 by quality."""
 
-    def test_arena_cost_view_uses_exact_model_effort_keys(self):
+    def test_arena_cost_fills_only_cells_without_a_benchlm_cost(self):
         doc = _bdoc(TB)
         doc["cost"] = {"table": [{"model": "claude-opus-5-5", "effort": "high", "cost_p50_usd": 0.15},
                                  {"model": "gpt-6.2-sol", "effort": "low", "cost_p50_usd": 0.11}]}
-        view = rp.bench_view(doc)
-        self.assertEqual(view["arena_cost"], {("opus", "high"): 0.15, ("gpt-6.2-sol", "low"): 0.11})
+        doc["task_cost"] = [{"model": "claude-opus-5-5", "effort": "high", "per": "task", "usd": 0.4}]
+        self.assertEqual(rp.bench_view(doc)["task_cost"], {("opus", "high"): (0.4, "task"), ("gpt-6.2-sol", "low"): (0.11, "arena")})
 
     def test_centred_logit_and_fair_n0(self):
         # scores 60 / 40 -> logits +-0.405465 around the anchor midpoint -> z = +-0.405465; fair -> n0 10

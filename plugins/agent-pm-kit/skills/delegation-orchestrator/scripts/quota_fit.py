@@ -177,7 +177,7 @@ def print_by_hour(r):
 def by_task(a, since, until):
     """--by-task: per plan, load_usage records of its accounts -> per-task rollup (task_rows) -> text (print_by_task). Weights: the plan's pooled fit of this window, 5h and 7d: a % of one plan's quota is never added to another's."""
     recs, sess = q.load_usage(since)
-    recs = [r for r in recs if int(r[0] // 60) * 60 < until]  # main()'s minute filter: same spend buckets as the pooled fit
+    recs = [r for r in recs if int(r[0] // 60) * 60 < until]  # main()'s minute filter: the same spend buckets as the pooled fit
     rows = [r for r in q.load_samples(since) if r["t"] <= until]
     pol = q.policies()
     plan_rows, plan_recs = q.by_plan(rows, pol), q.by_plan(recs, pol, lambda r: r[5])
@@ -347,7 +347,7 @@ def window_fits(platform, since, until, a):
 
 
 def cost_stats(tasks, state=None):
-    """Done routing attempts joined with fit tasks + BenchLM or exact Arena cost -> (ratio, spread) dicts {value, n}.
+    """Done routing attempts joined with fit tasks + benchmark task cost (route_pick.bench_view) -> (ratio, spread) dicts {value, n}.
     Cells = (model_key, effort, kind) with >= OWN_MIN_N distinct done tasks; ratio = median(own_med / bench_usd), spread = median(own_p80 / own_med)."""
     import bench_lib as bl
     import quota_parse
@@ -384,9 +384,8 @@ def cost_stats(tasks, state=None):
         p80 = xs[min(len(xs) - 1, int(0.8 * len(xs)))]
         spreads.append(p80 / med)
         bench = view["task_cost"].get(cell2)
-        bench_usd = bench[0] if bench else view.get("arena_cost", {}).get(cell2)
-        if bench_usd is not None and bench_usd > 0:
-            ratios.append(med / bench_usd)
+        if bench and bench[0] > 0:
+            ratios.append(med / bench[0])
     ratio = {"value": float(statistics.median(ratios)), "n": len(ratios)} if ratios else {"value": None, "n": 0}
     spread = {"value": float(statistics.median(spreads)), "n": len(spreads)} if spreads else {"value": None, "n": 0}
     return ratio, spread
