@@ -24,6 +24,12 @@ export function runTool(script, args = [], opts = {}) {
   return spawnSync(cmd, rest, opts);
 }
 
+/** Ends the process tree rooted at pid. POSIX callers spawn a detached process group with that id. */
+export function killProcessTree(pid) {
+  if (process.platform === "win32") spawnSync("taskkill", ["/T", "/F", "/PID", String(pid)], { windowsHide: true });
+  else try { process.kill(-pid, "SIGKILL"); } catch { }
+}
+
 /** Async run bounded by timeoutMs -> {status, stdout, stderr, timedOut}. Past the bound the whole tree dies: `uv run` starts python as a child, and a plain kill of uv
  *  (spawnSync's timeout) leaves that python running on Windows -- an orphan holding its cwd and spending the CPU the bound was meant to save. */
 export function runToolBounded(script, args, { cwd, timeoutMs }) {
@@ -35,8 +41,7 @@ export function runToolBounded(script, args, { cwd, timeoutMs }) {
     child.stderr.on("data", (d) => { stderr += d; });
     const timer = setTimeout(() => {
       timedOut = true;
-      if (process.platform === "win32") spawnSync("taskkill", ["/T", "/F", "/PID", String(child.pid)], { windowsHide: true });
-      else try { process.kill(-child.pid, "SIGKILL"); } catch { }
+      killProcessTree(child.pid);
     }, timeoutMs);
     child.on("error", (e) => { clearTimeout(timer); resolve({ status: null, stdout, stderr: String(e.message), timedOut }); });
     child.on("close", (status) => { clearTimeout(timer); resolve({ status, stdout, stderr, timedOut }); });
