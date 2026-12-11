@@ -48,6 +48,32 @@ test("runBounded: missing executable resolves with status null and ENOENT error 
   assert.match(r.error ?? "", /ENOENT/);
 });
 
+test("runBounded: abort kills a running child and an already-aborted signal starts none", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "run-abort-"));
+  const marker = path.join(dir, "started");
+  try {
+    const preAborted = new AbortController();
+    preAborted.abort();
+    const skipped = await runBounded([process.execPath, "-e", `require("node:fs").writeFileSync(${JSON.stringify(marker)}, "started")`], { signal: preAborted.signal });
+    assert.equal(skipped.timedOut, true);
+    assert.equal(skipped.status, null);
+    assert.equal(fs.existsSync(marker), false);
+
+    const controller = new AbortController();
+    const pending = runBounded([process.execPath, "-e", "setTimeout(() => {}, 60000)"], { signal: controller.signal });
+    await delay(100);
+    controller.abort();
+    const stopped = await pending;
+    assert.equal(stopped.timedOut, true);
+    assert.equal(stopped.error, null);
+    const timeout = await runBounded([process.execPath, "-e", "setTimeout(() => {}, 60000)"], { timeoutMs: 100 });
+    assert.equal(timeout.timedOut, true);
+    assert.equal(stopped.status, timeout.status);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("runBounded: multibyte UTF-8 split across stdout pipe chunks decodes without U+FFFD", async () => {
   const expected = "é".repeat(40000);
   const r = await runBounded([process.execPath, "-e", 'process.stdout.write("\\u00e9".repeat(40000))'], { timeoutMs: 10000 });

@@ -32,34 +32,45 @@ export function killProcessTree(pid) {
 
 /** Async run bounded by timeoutMs -> {status, stdout, stderr, timedOut, error}. Past the bound the whole tree dies: a child such as `uv run` spawns grandchildren, and a plain kill
  *  (spawnSync's timeout) leaves them running on Windows -- orphans holding cwd and spending the CPU the bound was meant to save. */
-export function runBounded(argv, { cwd, timeoutMs, env } = {}) {
+export function runBounded(argv, { cwd, timeoutMs, env, signal, windowsVerbatimArguments } = {}) {
   const [cmd, ...rest] = argv;
   return new Promise((resolve) => {
     let settled = false;
     let timer = null;
+    let child;
+    let timedOut = false;
+    const abort = () => {
+      timedOut = true;
+      if (child?.pid) killProcessTree(child.pid);
+    };
     const done = (res) => {
       if (settled) return;
       settled = true;
       if (timer) clearTimeout(timer);
+      signal?.removeEventListener("abort", abort);
       resolve(res);
     };
-    let child;
+    if (signal?.aborted) {
+      done({ status: null, stdout: "", stderr: "", timedOut: true, error: null });
+      return;
+    }
     try {
-      child = spawn(cmd, rest, { cwd, env, windowsHide: true, detached: process.platform !== "win32", stdio: ["ignore", "pipe", "pipe"] });
+      child = spawn(cmd, rest, { cwd, env, windowsHide: true, detached: process.platform !== "win32", windowsVerbatimArguments, stdio: ["ignore", "pipe", "pipe"] });
     } catch (e) {
       const msg = String(e.message);
       done({ status: null, stdout: "", stderr: msg, timedOut: false, error: msg });
       return;
     }
-    let stdout = "", stderr = "", timedOut = false;
+    let stdout = "", stderr = "";
     child.stdout.setEncoding("utf8");
     child.stderr.setEncoding("utf8");
     child.stdout.on("data", (d) => { stdout += d; });
     child.stderr.on("data", (d) => { stderr += d; });
+    signal?.addEventListener("abort", abort, { once: true });
+    if (signal?.aborted) abort();
     if (timeoutMs != null) {
       timer = setTimeout(() => {
-        timedOut = true;
-        if (child.pid) killProcessTree(child.pid);
+        abort();
       }, timeoutMs);
     }
     child.on("error", (e) => {

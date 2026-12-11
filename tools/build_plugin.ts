@@ -11,7 +11,7 @@ const OUT_RELEASE = path.join(ROOT, ".build", "plugin");
 const GUARD = path.join(PLUGIN, "lib", "node-guard.ts");
 const TARGET = "node22";
 // Entries not named by hooks.json: the stable launcher (settings/snippets.json, copied to the state root), the CLIs Python or a detached child runs by path.
-const CLI_ENTRIES = ["lib/launch.mjs", "lib/account.mjs", "lib/detach.mjs", "skills/delegation-orchestrator/scripts/worker_run.mjs"];
+const CLI_ENTRIES = ["lib/launch.mjs", "lib/account.mjs", "lib/detach.mjs", "skills/delegation-orchestrator/scripts/worker_run.mjs", "skills/doctor/scripts/doctor.mjs"];
 // Path-loaded: lib/launch.mjs starts lib/run-tool.mjs of the current plugin root by a computed path, so the file must exist as a standalone bundle.
 // A library (7 modules import it), so it is built alone with no splitting and never imported through the graph.
 const PATH_LOADED = ["lib/run-tool.mjs"];

@@ -1,0 +1,370 @@
+// SPDX-License-Identifier: MIT
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { parseArgs } from "node:util";
+import { claudeDir, stateRoot } from "./paths.mjs";
+import { writeFileAtomic } from "./lockfile.mjs";
+import { runBounded } from "./run-tool.mjs";
+import { findExecutable } from "./which.ts";
+import { redactor } from "./redact.ts";
+import { pluginRoot } from "./plugin-root.ts";
+import { CHECKS, checksForRoot, validateRegistry, type Check, type Ctx, type Fix, type Result, type Row, type Status } from "./doctor-checks.ts";
+
+export const USAGE = `Usage:
+  doctor [--check ID[,ID]] [--full] [--probe-poll] [--md FILE] [--config-dir DIR]
+  doctor --list-checks
+  doctor file-report FILE [--repo OWNER/NAME]`;
+
+const MAX_CHECKS = 4;
+const MAX_SELFTESTS = 2;
+const VERDICT_MAX = 200;
+const ISSUE_URL_MAX = 7000;
+const DETAIL_MAX = 2000;
+const CUT_MARKER = "(cut)";
+const MILLISECONDS_PER_SECOND = 1000;
+const SECONDS_DIGITS = 1;
+
+class UsageError extends Error { }
+
+function errorLine(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  return message.split(/\r?\n/, 1)[0]!.trim();
+}
+
+function limitedDetail(detail: unknown): unknown {
+  if (detail === undefined) return null;
+  let serialized: string;
+  try { serialized = JSON.stringify(detail) ?? "null"; } catch { serialized = String(detail); }
+  if (serialized.length <= DETAIL_MAX) return detail;
+  return serialized.slice(0, DETAIL_MAX - CUT_MARKER.length) + CUT_MARKER;
+}
+
+function seconds(ms: number): number {
+  return Number((ms / MILLISECONDS_PER_SECOND).toFixed(SECONDS_DIGITS));
+}
+
+function secondsLabel(value: number): string {
+  return `${value.toFixed(SECONDS_DIGITS)} s`;
+}
+
+function lastNonEmpty(text: string): string {
+  return text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).at(-1) ?? "";
+}
+
+function rowFor(check: Check, status: Status, reason: string | null, detail: unknown, elapsed: number, fix?: Fix): Row {
+  return {
+    id: check.id,
+    group: check.group,
+    status,
+    reason,
+    detail: limitedDetail(detail),
+    seconds: seconds(elapsed),
+    cost: check.cost,
+    symptoms: check.symptoms,
+    fix: status === "warn" || status === "fail" ? fix ?? check.fix : null,
+  };
+}
+
+async function runOne(check: Check, ctx: Ctx): Promise<Row> {
+  const started = performance.now();
+  const controller = new AbortController();
+  const relayAbort = () => controller.abort();
+  if (ctx.signal.aborted) controller.abort();
+  else ctx.signal.addEventListener("abort", relayAbort, { once: true });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const task = Promise.resolve().then(() => check.run({ ...ctx, signal: controller.signal }));
+    const timeout = new Promise<{ timedOut: true }>((resolve) => {
+      timer = setTimeout(() => {
+        controller.abort();
+        resolve({ timedOut: true });
+      }, check.timeoutMs);
+    });
+    const outcome = await Promise.race([task, timeout]);
+    const elapsed = performance.now() - started;
+    if ("timedOut" in outcome) return rowFor(check, "fail", `timeout ${secondsLabel(check.timeoutMs / MILLISECONDS_PER_SECOND)}`, null, elapsed);
+    return rowFor(check, outcome.status, outcome.reason ?? null, outcome.detail, elapsed, outcome.fix);
+  } catch (error) {
+    const elapsed = performance.now() - started;
+    return rowFor(check, "fail", `check error: ${errorLine(error)}`, null, elapsed);
+  } finally {
+    if (timer) clearTimeout(timer);
+    ctx.signal.removeEventListener("abort", relayAbort);
+  }
+}
+
+export async function runChecks(checks: readonly Check[], ctx: Ctx): Promise<Row[]> {
+  const rows: Array<Row | undefined> = new Array(checks.length);
+  const pending = new Set(checks.map((_check, index) => index));
+  let running = 0;
+  let selftestsRunning = 0;
+  let completed = 0;
+  return new Promise((resolve) => {
+    const schedule = () => {
+      while (running < MAX_CHECKS) {
+        const index = [...pending].find((candidate) => checks[candidate]!.group !== "selftests" || selftestsRunning < MAX_SELFTESTS);
+        if (index === undefined) return;
+        pending.delete(index);
+        const check = checks[index]!;
+        running++;
+        if (check.group === "selftests") selftestsRunning++;
+        void runOne(check, ctx).then((row) => {
+          rows[index] = row;
+          running--;
+          if (check.group === "selftests") selftestsRunning--;
+          completed++;
+          process.stderr.write(`doctor: ${row.id} ${row.status} ${secondsLabel(row.seconds)}\n`);
+          if (completed === checks.length) resolve(rows as Row[]);
+          else schedule();
+        });
+      }
+    };
+    if (!checks.length) resolve([]);
+    else schedule();
+  });
+}
+
+function countsFor(rows: Row[]): Record<Status, number> {
+  const counts: Record<Status, number> = { pass: 0, warn: 0, fail: 0, "not tested": 0 };
+  for (const row of rows) counts[row.status]++;
+  return counts;
+}
+
+function stamp(date: Date): string {
+  return date.toISOString().replace(/[-:]/g, "").replace(/\.(\d+)Z$/, "$1Z");
+}
+
+async function recordHistory(result: Result, state: string): Promise<void> {
+  const dir = path.join(state, "doctor");
+  await fs.promises.mkdir(dir, { recursive: true });
+  const jsonFiles = async () => (await fs.promises.readdir(dir, { withFileTypes: true })).filter((entry) => entry.isFile() && entry.name.endsWith(".json")).map((entry) => entry.name).sort();
+  const before = await jsonFiles();
+  if (before.length) {
+    const latest = JSON.parse(await fs.promises.readFile(path.join(dir, before.at(-1)!), "utf8")) as Result;
+    const old = new Map(latest.checks.map((row) => [row.id, row.status]));
+    for (const row of result.checks) {
+      const was = old.get(row.id);
+      if (was !== undefined && was !== row.status) row.was = was;
+    }
+  }
+  const file = path.join(dir, `${stamp(new Date())}-${process.pid}.json`);
+  writeFileAtomic(file, `${JSON.stringify(result, null, 1)}\n`);
+  const after = await jsonFiles();
+  for (const old of after.slice(0, Math.max(0, after.length - 10))) {
+    try { await fs.promises.rm(path.join(dir, old)); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+  }
+}
+
+function objectValue(value: unknown): Record<string, unknown> {
+  return value !== null && typeof value === "object" ? value as Record<string, unknown> : {};
+}
+
+function cell(value: unknown, redact: (text: string) => string): string {
+  return redact(String(value ?? "")).slice(0, VERDICT_MAX).replace(/\|/g, "/").replace(/[\r\n]+/g, " ");
+}
+
+export function markdownReport(result: Result): string {
+  const redact = redactor();
+  const prereq = objectValue(result.checks.find((row) => row.id === "prereq")?.detail);
+  const conflicts = objectValue(result.checks.find((row) => row.id === "other-plugins")?.detail);
+  const conflictLines = Array.isArray(conflicts.lines) ? conflicts.lines.map(String) : ["- not checked"];
+  const checks = result.checks.filter((row) => row.group !== "selftests");
+  const selftests = result.checks.filter((row) => row.group === "selftests");
+  const out = [
+    "# agent-pm-kit install report",
+    "",
+    `- plugin: ${result.version}`,
+    `- os: ${String(prereq.os ?? "missing")}`,
+    `- python: ${String(prereq.python ?? "missing")}`,
+    `- node: ${String(prereq.node ?? `v${result.host.node}`)}`,
+    `- uv: ${String(prereq.uv ?? "missing")}`,
+    `- claude: ${String(prereq.claude ?? "missing")}`,
+    `- git: ${String(prereq.git ?? "missing")}`,
+    "",
+    "## Conflicts",
+    "",
+    ...conflictLines,
+    "",
+    "## Checks",
+    "",
+    "| id | group | status | s | reason |",
+    "|---|---|---|---|---|",
+    ...checks.map((row) => `| ${cell(row.id, redact)} | ${cell(row.group, redact)} | ${cell(row.status, redact)} | ${cell(row.seconds, redact)} | ${cell(row.reason, redact)} |`),
+  ];
+  if (selftests.length) {
+    out.push("", "## Selftests", "", "| check | rc | s | verdict |", "|---|---|---|---|");
+    for (const row of selftests) {
+      const detail = objectValue(row.detail);
+      const label = detail.label ?? row.id.replace(/^selftest:/, "");
+      const rc = detail.rc ?? (row.reason?.startsWith("timeout") ? "timeout" : row.status === "fail" ? "error" : row.status);
+      out.push(`| ${cell(label, redact)} | ${cell(rc, redact)} | ${cell(row.seconds, redact)} | ${cell(row.reason, redact)} |`);
+    }
+  }
+  return `${redact(`${out.join("\n")}\n`)}`;
+}
+
+function repositoryFromManifest(root: string): string | null {
+  const manifest = JSON.parse(fs.readFileSync(path.join(root, ".claude-plugin", "plugin.json"), "utf8")) as { repository?: string | { url?: string } };
+  const repository = typeof manifest.repository === "string" ? manifest.repository : manifest.repository?.url;
+  return /github\.com[/:]([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/i.exec(repository ?? "")?.[1] ?? null;
+}
+
+function issueUrl(repo: string, title: string, body: string): string {
+  const query = new URLSearchParams({ labels: "install-report", title, body });
+  return `https://github.com/${repo}/issues/new?${query.toString()}`;
+}
+
+async function fileReport(root: string, file: string, requestedRepo?: string): Promise<void> {
+  const repo = requestedRepo ?? repositoryFromManifest(root);
+  if (!repo) throw new UsageError("file-report needs --repo OWNER/NAME (plugin.json has no GitHub repository)");
+  if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new UsageError("--repo must be OWNER/NAME");
+  const body = redactor()(await fs.promises.readFile(path.resolve(file), "utf8"));
+  const version = (JSON.parse(await fs.promises.readFile(path.join(root, ".claude-plugin", "plugin.json"), "utf8")) as { version: string }).version;
+  const title = `install report: ${os.type()} ${version}`;
+  const gh = findExecutable("gh").exe;
+  let issue: { filed: string } | null = null;
+  let reason = "gh not found";
+  if (gh) {
+    const result = await runBounded([gh, "issue", "create", "--repo", repo, "--label", "install-report", "--title", title, "--body", body], { timeoutMs: 120_000 });
+    if (result.status === 0 && !result.timedOut) issue = { filed: result.stdout.trim() };
+    else reason = lastNonEmpty(result.stderr) || (result.timedOut ? "gh timed out" : result.error || "gh issue create failed");
+  }
+  if (issue) {
+    process.stdout.write(`${JSON.stringify(issue)}\n`);
+    process.exitCode = 0;
+    return;
+  }
+  let url = issueUrl(repo, title, body);
+  if (url.length > ISSUE_URL_MAX) url = issueUrl(repo, title, `${body.slice(0, Math.floor(ISSUE_URL_MAX / 3))}\n\n(cut: paste the rest of the report file here)`);
+  process.stdout.write(`${JSON.stringify({ filed: null, reason, url })}\n`);
+  process.exitCode = 0;
+}
+
+async function writeMarkdown(file: string, result: Result): Promise<void> {
+  const target = path.resolve(file);
+  await fs.promises.mkdir(path.dirname(target), { recursive: true });
+  await fs.promises.writeFile(target, markdownReport(result), "utf8");
+}
+
+function listChecks(checks: Check[]): void {
+  const list = checks.map((check) => ({ id: check.id, group: check.group, cost: check.cost, symptoms: check.symptoms, fix: check.fix }));
+  process.stdout.write(`${JSON.stringify(list, null, 1)}\n`);
+  process.exitCode = 0;
+}
+
+function parseMainArgs(args: string[]) {
+  const parsed = parseArgs({
+    args,
+    options: {
+      check: { type: "string" },
+      full: { type: "boolean" },
+      "probe-poll": { type: "boolean" },
+      md: { type: "string" },
+      "config-dir": { type: "string" },
+      "list-checks": { type: "boolean" },
+      "fake-selftest": { type: "string", multiple: true },
+      help: { type: "boolean", short: "h" },
+    },
+    allowPositionals: true,
+  });
+  if (parsed.positionals.length) throw new UsageError(USAGE);
+  return parsed.values;
+}
+
+async function runDoctor(entryUrl: string, args: string[]): Promise<void> {
+  const values = parseMainArgs(args);
+  if (values.help) {
+    process.stdout.write(`${USAGE}\n`);
+    process.exitCode = 0;
+    return;
+  }
+  const root = pluginRoot(entryUrl);
+  const fakes = [...new Set((values["fake-selftest"] as string[] | undefined) ?? [])];
+  const checks = checksForRoot(root, fakes);
+  try { validateRegistry(checks); } catch (error) {
+    process.stderr.write(`doctor: registry: ${errorLine(error)}\n`);
+    process.exitCode = 1;
+    return;
+  }
+  if (values["list-checks"]) {
+    listChecks(checks);
+    return;
+  }
+  const requested = typeof values.check === "string" ? values.check.split(",").map((id) => id.trim()) : null;
+  let selected = checks;
+  if (requested) {
+    if (requested.some((id) => !id)) throw new UsageError(`--check requires one or more ids; valid ids: ${checks.map((check) => check.id).join(", ")}`);
+    const wanted = new Set(requested);
+    const unknown = [...wanted].filter((id) => !checks.some((check) => check.id === id));
+    if (unknown.length) throw new UsageError(`unknown check ${unknown.join(", ")}; valid ids: ${checks.map((check) => check.id).join(", ")}`);
+    selected = checks.filter((check) => wanted.has(check.id));
+  } else if (!values.full && !fakes.length) selected = checks.filter((check) => check.group !== "selftests");
+
+  const controller = new AbortController();
+  const started = new Date();
+  const rootManifest = JSON.parse(await fs.promises.readFile(path.join(root, ".claude-plugin", "plugin.json"), "utf8")) as { version: string };
+  const ctx: Ctx = {
+    root,
+    state: stateRoot(),
+    cfg: typeof values["config-dir"] === "string" ? path.resolve(values["config-dir"]) : claudeDir(),
+    cwd: process.cwd(),
+    uv: findExecutable("uv", { toolsJson: true }).exe,
+    probePoll: Boolean(values["probe-poll"]),
+    since: null,
+    signal: controller.signal,
+  };
+  const elapsedAt = performance.now();
+  const checksRun = await runChecks(selected, ctx);
+  const result: Result = {
+    version: rootManifest.version,
+    started: started.toISOString(),
+    seconds: seconds(performance.now() - elapsedAt),
+    host: { os: os.type(), release: os.release(), arch: os.arch(), node: process.versions.node },
+    counts: countsFor(checksRun),
+    checks: checksRun,
+  };
+  try { await recordHistory(result, ctx.state); }
+  catch (error) { process.stderr.write(`doctor: history not written: ${errorLine(error)}\n`); }
+  if (typeof values.md === "string") await writeMarkdown(values.md, result);
+  process.stdout.write(`${JSON.stringify(result, null, 1)}\n`);
+  process.exitCode = result.counts.fail ? 1 : 0;
+}
+
+async function runFileReport(entryUrl: string, args: string[]): Promise<void> {
+  const [file, ...rest] = args;
+  if (!file) throw new UsageError(USAGE);
+  const parsed = parseArgs({ args: rest, options: { repo: { type: "string" } }, allowPositionals: true });
+  if (parsed.positionals.length) throw new UsageError(USAGE);
+  await fileReport(pluginRoot(entryUrl), file, parsed.values.repo);
+}
+
+export async function main(entryUrl: string): Promise<void> {
+  process.stdout.on("error", (error: NodeJS.ErrnoException) => {
+    if (error.code === "EPIPE") process.exitCode = 1;
+    else {
+      try { process.stderr.write(`doctor: stdout: ${errorLine(error)}\n`); } catch { }
+      process.exitCode = 1;
+    }
+  });
+  try { validateRegistry(CHECKS); }
+  catch (error) {
+    process.stderr.write(`doctor: registry: ${errorLine(error)}\n`);
+    process.exitCode = 1;
+    return;
+  }
+  try {
+    const [command, ...args] = process.argv.slice(2);
+    if (command === "file-report") await runFileReport(entryUrl, args);
+    else await runDoctor(entryUrl, process.argv.slice(2));
+  } catch (error) {
+    if (error instanceof UsageError || (error as NodeJS.ErrnoException)?.code?.startsWith("ERR_PARSE_ARGS")) {
+      process.stderr.write(`doctor: ${errorLine(error)}\n${USAGE}\n`);
+      process.exitCode = 2;
+    } else {
+      process.stderr.write(`doctor: ${errorLine(error)}\n`);
+      process.exitCode = 1;
+    }
+  }
+}

@@ -12,7 +12,7 @@ const env = { ...process.env };
 const sourceFiles = [`${TESTS}/*.mjs`];
 // Hook and CLI subprocesses use the artifact. Module imports and fixtures come from the checkout.
 const builtSuites = [
-  "account", "config", "config_links", "dispatch_log", "docs_snap", "hook_errors", "hooks", "language",
+  "account", "config", "config_links", "dispatch_log", "docs_snap", "doctor", "hook_errors", "hooks", "language",
   "memory", "notes_stop", "pace", "personal", "project_state", "quota_report_skill", "statusline", "update", "worker_run",
 ];
 const builtFiles = [...builtSuites.map((suite) => `${TESTS}/test_${suite}.mjs`), "tools/test_built_plugin.mjs"];
