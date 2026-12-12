@@ -1,4 +1,4 @@
-import { automatedNotices, managerMessages } from "../hooks/sticky.mjs";
+import { automatedNotices, managerMessages } from "./sticky.ts";
 
 const [command, transcriptPath, since] = process.argv.slice(2);
 if (command !== "messages" || !transcriptPath) {

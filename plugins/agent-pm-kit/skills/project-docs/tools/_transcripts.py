@@ -1,6 +1,6 @@
 """Manager-message words, read from the local transcripts at query time: `docs_graph.py around` prints them, `docs_state.py rec` checks that a key resolves.
 
-A message key = session prefix + message id prefix (_project.MSG_KEY). Its record is the one hooks/sticky.mjs `managerMessages` gives in the session's one local transcript (one node run per session). The ledger keeps keys only. Failures raise TranscriptError; nothing is written.
+A message key = session prefix + message id prefix (_project.MSG_KEY). Its record is the one lib/sticky.ts `managerMessages` gives in the session's one local transcript (one node run per session). The ledger keeps keys only. Failures raise TranscriptError; nothing is written.
 Imported by docs_state and docs_graph: this module imports neither, so the two do not cycle.
 """
 import json

@@ -9,7 +9,7 @@ import { claudeImported, claudePreSplitImported, moduleOn, platformImported, set
 import { NAME, claudeDir, hookErrorLog, layoutOn, projectRoot, stateOn, stateRoot } from "../lib/paths.ts";
 import { NOTE_MAX, fitRules, nativeRuleFiles, preSplit, workerRules } from "../lib/rules.mjs";
 import { CAP_ROWS } from "../lib/worker-caps.ts";
-import { PM, WORKER, addContext, readPayload, replyIsRead, role, sticky } from "./sticky.mjs";
+import { PM, WORKER, addContext, readPayload, replyIsRead, role, sticky } from "../lib/sticky.ts";
 
 // Worker only: a PM loads each skill by its trigger (rules, skill description), never up front: a forced preload cost ~83 KB per PM session.
 // dispatchOnly = state store on, `layout: off` (isDispatchOnly): no project-docs layout rules, no @@ hidden notes.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// lib/dispatch-log.mjs (ledger dispatch / report rows) and the sticky.mjs readers it uses (inputRecords, completions), on the recorded P0 fixtures in fixtures/dispatch/.
+// lib/dispatch-log.mjs (ledger dispatch / report rows) and the lib/sticky.ts readers it uses (inputRecords, completions), on the recorded P0 fixtures in fixtures/dispatch/.
 // The fixtures cut long text ("...[N chars cut]"): where a field the parser needs sits in the cut part (status, title), the test restores it with a literal tail.
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -7,7 +7,7 @@ import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { completions, inputRecords } from "../hooks/sticky.mjs";
+import { completions, inputRecords } from "../lib/sticky.ts";
 import { answerOf, cancelRows, consultBy, consultRows, legacyLines, legacyNodes, modelReminder, roleKindReminder, stopRows } from "../lib/dispatch-log.mjs";
 import { hook, lib, rows, withHome } from "./harness.mjs";
 

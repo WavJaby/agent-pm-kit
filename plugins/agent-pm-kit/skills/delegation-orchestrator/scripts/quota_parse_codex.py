@@ -45,7 +45,7 @@ FIRST_CHARS = 4000  # first-prompt characters kept: the brief's Task: / Phase: l
 GUARDIAN = "guardian_review"  # thread_source of approval reviews: their first user item is the reviewed conversation, not a prompt
 EMPTY_META = {"id": "", "child": False, "parent": None, "thread_source": "", "project": "", "first": "", "sender": ""}  # child = session_meta source.subagent (spawned thread or guardian review); sender = T3 thread that sent the first prompt
 # T3 sender line on a prompt an agent sent (delegate_task): `[T3 Code: the agent in T3 thread "<id>" sent this message, not the user.]` + newline. The only Python copy.
-# quota_lib.strip_sender and parse_rollout (sender = group 1) use it. Same text as hooks/sticky.mjs SENDER_LINE; tests/test_parity.py holds them equal.
+# quota_lib.strip_sender and parse_rollout (sender = group 1) use it. Same text as lib/sticky.ts SENDER_LINE; tests/test_parity.py holds them equal.
 T3_SENDER_RE = re.compile(r'^\s*\[T3 Code: the agent in T3 thread "([^"\n]*)" sent this message, not the user\.\]\r?\n')
 TAIL_BYTES = 1 << 16  # first read of latest_reading's backward scan; doubles until a reading is found or the file starts (I/O step, not a tuning result)
 

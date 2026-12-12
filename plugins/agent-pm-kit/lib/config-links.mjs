@@ -12,7 +12,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, linkSync, lstatSync, mkdirSync, readFileSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { PM, addContext, block as blockStop, readPayload, role, sticky } from "../hooks/sticky.mjs";
+import { PM, addContext, block as blockStop, readPayload, role, sticky } from "./sticky.ts";
 import { hookError } from "./hook-errors.ts";
 import { renameRetry, writeFileAtomic } from "./lockfile.ts";
 import { stateRoot } from "./paths.ts";

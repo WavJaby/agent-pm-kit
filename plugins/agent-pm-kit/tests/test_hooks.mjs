@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { NAME } from "../lib/paths.ts";
-import { isBrief } from "../hooks/sticky.mjs";
+import { isBrief } from "../lib/sticky.ts";
 import { rulesSha, staleCopies } from "../lib/rules.mjs";
 import { CHILD_WAIT_MS, PLUGIN, PLUGIN_VERSION, SID, SOURCE_PLUGIN, currentRecord, hook, joinMigrate, rows, startPayload, stopPayload, withHome } from "./harness.mjs";
 
@@ -309,7 +309,7 @@ test("session-note --worker-note: project CLAUDE.md files of the project dir and
 
 test("agents/: one worker agent per role, CLAUDE.md files loaded (shared rules, project rules), Skill + Agent + AskUserQuestion denied, PowerShell denied for the roles that run no Windows-native work", () => {
   const dir = path.join(PLUGIN, "agents");
-  // Literal expectation: the five roles of rules/shared/roles.md and hooks/sticky.mjs ROLE_LINE; PowerShell kept where a role builds or runs apps.
+  // Literal expectation: the five roles of rules/shared/roles.md and lib/sticky.ts ROLE_LINE; PowerShell kept where a role builds or runs apps.
   const want = { implementer: ["Skill", "Agent", "AskUserQuestion"], researcher: ["Skill", "Agent", "PowerShell", "AskUserQuestion"], designer: ["Skill", "Agent", "PowerShell", "AskUserQuestion"], reviewer: ["Skill", "Agent", "PowerShell", "AskUserQuestion"], tester: ["Skill", "Agent", "AskUserQuestion"] };
   assert.deepEqual(fs.readdirSync(dir).sort(), Object.keys(want).map((r) => `${r}.md`).sort());
   for (const [r, deny] of Object.entries(want)) {

@@ -13,7 +13,7 @@ import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { PM, WORKER, addContext, firstPrompt, readPayload, replyIsRead, role, sticky } from "../hooks/sticky.mjs";
+import { PM, WORKER, addContext, firstPrompt, readPayload, replyIsRead, role, sticky } from "./sticky.ts";
 import { hookError } from "./hook-errors.ts";
 import { NAME, home, stateRoot, usageLog } from "./paths.ts";
 import { activeOverrides, activeTemps, configLine, effective, family, forFamily, localWhen, storedKey } from "./config.mjs";

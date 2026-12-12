@@ -31,7 +31,7 @@ import { acquire, release } from "./lockfile.ts";
 import { codeCommonDir, DOCS_TABLE, docsPaths, gitdirTarget, migrationMode, projectRoot, stateOn } from "./paths.ts";
 import { runTool, runToolBounded } from "./run-tool.mjs";
 import { KIND_LINE } from "./worker-caps.ts"; // the value is checked by route_log, not here
-import { PM, addContext, completions, readPayload, role, sticky } from "../hooks/sticky.mjs";
+import { PM, addContext, completions, readPayload, role, sticky } from "./sticky.ts";
 
 const LOCK_WAIT_MS = 2000; // a holder keeps the ledger lock for milliseconds; 2 s rides out a slow disk, then the hook gives up waiting
 const ROUTE_LOG = fileURLToPath(new URL("../skills/delegation-orchestrator/scripts/route_log.py", import.meta.url));

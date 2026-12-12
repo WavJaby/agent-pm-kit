@@ -16,7 +16,7 @@ import { hookError } from "../lib/hook-errors.ts";
 import { DOCS_TABLE, docsPaths, optInAt, projectRoot, stateOn, stateRoot } from "../lib/paths.ts";
 import { runTool } from "../lib/run-tool.mjs";
 import { readLedger } from "../lib/dispatch-log.mjs";
-import { PM, addContext, block, isDelegatedThread, managerMessages, promptMessage, readPayload, role, sticky } from "./sticky.mjs";
+import { PM, addContext, block, isDelegatedThread, managerMessages, promptMessage, readPayload, role, sticky } from "../lib/sticky.ts";
 import { paceBand, resetPromptState } from "../lib/pace.mjs";
 
 const SELF = fileURLToPath(import.meta.url);

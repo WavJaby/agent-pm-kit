@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Manager-request gate (graph-state Q8): sticky.mjs managerMessages / promptMessage and hooks/project-state.mjs (stop, prompt, pending), on the recorded P0 / P0b transcripts and payloads in fixtures/messages/ (+ fixtures/dispatch/).
+// Manager-request gate (graph-state Q8): lib/sticky.ts managerMessages / promptMessage and hooks/project-state.mjs (stop, prompt, pending), on the recorded P0 / P0b transcripts and payloads in fixtures/messages/ (+ fixtures/dispatch/).
 // Fixture uuids are redacted to `<uuid:xxxxxxxx>`; the test restores each to a full uuid whose first 8 chars are the placeholder's, so every expected key is `de5340d9.<8 hex of the record uuid in the fixture>` (the session = the transcript file name).
 // The P0 headless fixtures (manager-plain, paste-only, slash-command-args) were cut without the `uuid` of their user records: `withIds` adds the literal ids `a0000001...` in file order.
 import { spawnSync } from "node:child_process";
@@ -8,7 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { BUILTIN_COMMANDS, MESSAGE_KEY, SCHEDULED_LINE, T3_HEADER, managerMessages, promptMessage } from "../hooks/sticky.mjs";
+import { BUILTIN_COMMANDS, MESSAGE_KEY, SCHEDULED_LINE, T3_HEADER, managerMessages, promptMessage } from "../lib/sticky.ts";
 import { hook, rows, withHome } from "./harness.mjs";
 
 const FIX = fileURLToPath(new URL("./fixtures/", import.meta.url));

@@ -22,7 +22,7 @@ import { checkNow, deliverNotice } from "../lib/migrations.mjs";
 import { writeFileAtomic } from "../lib/lockfile.ts";
 import { memoryNotice } from "../lib/memory.mjs";
 import { syncIfStale } from "../lib/personal.mjs";
-import { PM, addContext, readPayload, replyIsRead, role, sticky } from "./sticky.mjs";
+import { PM, addContext, readPayload, replyIsRead, role, sticky } from "../lib/sticky.ts";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 

@@ -19,7 +19,7 @@
 
 import { appendFileSync, existsSync, readFileSync, renameSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { PM, WORKER, addContext, role, sticky } from "../../../hooks/sticky.mjs";
+import { PM, WORKER, addContext, role, sticky } from "../../../lib/sticky.ts";
 import { hookError } from "../../../lib/hook-errors.ts";
 import { canonPath, docsPaths, indexKey, layoutOn, notesProject, projectRoot, SOURCE_SUFFIXES } from "../../../lib/paths.ts";
 

@@ -35,6 +35,12 @@ test("thin entries: the entry set is non-empty and every entry exists", () => {
   for (const e of ENTRIES) assert.ok(fs.existsSync(e), e);
 });
 
+test("hooks/: only command entries and hooks.json", () => {
+  const dir = path.join(PLUGIN, "hooks");
+  const entries = [...ENTRIES].filter((e) => path.dirname(e) === dir).map((e) => path.basename(e));
+  assert.deepEqual(fs.readdirSync(dir).sort(), ["hooks.json", ...entries].sort());
+});
+
 test("thin entries: no file under hooks/, lib/ or skills/ branches on argv[1] or keeps an isDirectRun / isMain self-run check", () => {
   const hits = ["hooks", "lib", "skills"].flatMap((d) => walk(path.join(PLUGIN, d), ".mjs")).filter((f) => /argv\[1\]|isDirectRun|isMain/.test(fs.readFileSync(f, "utf8")));
   assert.deepEqual(hits.map((f) => path.relative(PLUGIN, f)), []);

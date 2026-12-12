@@ -13,7 +13,7 @@ const SID = "0e69b4ff-1111-4222-8333-444455556666";
 const THREAD = "thread:delegated-task:command%3Amcp%3Aabc"; // T3 ids are URL-encoded: `%` must reach t3 unexpanded
 const IDLE = 3600 - 240 - 300; // TTL - poll - margin
 const now = () => Math.floor(Date.now() / 1000);
-// Header text written out, not imported from sticky.mjs: a changed header must fail here.
+// Header text written out, not imported from lib/sticky.ts: a changed header must fail here.
 const WAKE = /^\[hook:keepalive -> PM; not from the Manager\] \[keepalive\] automated idle wake \((\d+) s since the last turn end\)\. Check running workers\/jobs; re-arm or disarm\.$/;
 
 function withHome(fn) {
