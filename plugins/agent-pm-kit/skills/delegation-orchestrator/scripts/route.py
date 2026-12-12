@@ -14,7 +14,7 @@ Reads: <state>/routing/log.jsonl, <state>/routing/trials.json, <state>/usage-log
 Writes: <state>/routing/log.jsonl (rank pick, record outcome); <state>/routing/trials.json; <state>/delegation-orchestrator/config.json (trial answer); <state>/routing/agy-models.json (offer --refresh)
 Default: mutating
 """
-import argparse, bisect, collections, datetime, json, os, statistics, sys, time
+import argparse, bisect, collections, datetime, json, math, os, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "..", "tools")))  # realpath: the skill dir may be a link (~/.agents/skills -> repo); '..' must climb the real tree  # realpath: the skill dir may be a link (~/.agents/skills -> repo); '..' must climb the real tree
 import _config  # noqa: E402
@@ -473,8 +473,10 @@ def _inputs(state=None, now=None, table_kinds=()):
     wall_samples = collections.defaultdict(list)
     for x in done_attempts:
         if x["kind"] and x["wall"] > 0:
-            wall_samples[(rp.cell_of(x["candidate"]), x["kind"])].append(x["wall"] / 60.0)
-    wall = {k: (statistics.median(xs), len(xs)) for k, xs in wall_samples.items()}
+            wall_samples[(rp.cell_of(x["candidate"]), x["kind"])].append(math.log(x["wall"] / 60.0))
+    wall_by_pair = {k: (sum(xs), len(xs)) for k, xs in wall_samples.items()}
+    wall_prior = rp.fuse(None, 0, (sum(total for total, _ in wall_by_pair.values()), sum(n for _, n in wall_by_pair.values())), log=True)
+    wall = (wall_prior, wall_by_pair)
     log = os.path.join(state or _paths.state_root(), "usage-log.jsonl")
     since = now - qp.RATE_S["7d"]
     meters = {plat: ql.load_meters(plat, since=since, log=log) for plat in rp.PLATFORM_OF.values()} if os.path.exists(log) else {}
@@ -607,7 +609,11 @@ def notes(rep):
 
 def _wall_str(row):
     w, n = row.get("wall_min"), row.get("wall_n") or 0
-    return "-" if w is None or n < rp.OWN_MIN_N else f"t {w:.0f} m ({n})"
+    if w is None:
+        return "-"
+    if n >= rp.OWN_MIN_N:
+        return f"t {w:.0f} m ({n})"
+    return f"~t {w:.0f} m ({n or 'prior'})"
 
 
 def _surplus_line(p, sp):
@@ -623,7 +629,13 @@ def _surplus_line(p, sp):
         detail = f"{p['cell']} (no timed cell)"
     else:
         cw = "-" if sp.get("cheapest_wall_min") is None else f"{sp['cheapest_wall_min']:.0f} min"
-        detail = f"{p['cell']} {sp['wall_min']:.0f} min (n {sp['wall_n']}) vs cheapest {sp['cheapest_cell']} {cw}"
+        n = sp["wall_n"]
+        if sp["basis"] == "prior":
+            evidence = f"n {n} + prior" if n else "prior"
+            timing = f"~{sp['wall_min']:.0f} min ({evidence})"
+        else:
+            timing = f"{sp['wall_min']:.0f} min (n {n})"
+        detail = f"{p['cell']} {timing} vs cheapest {sp['cheapest_cell']} {cw}"
     return f"SURPLUS {lbl}: at reset {at_reset} % of {cap_str} % (now7 {now7} %/h < clamp7 {clamp7} %/h): {detail}"
 
 
@@ -644,7 +656,7 @@ def print_report(rep):
             fb += f" [{p['replaces']} is off or not trusted: strongest trusted on this account]"
         band = f" ({p['band7'][0]:.2f}-{p['band7'][1]:.2f})" if p.get("band7") else ""
         c5_str = "-" if p["c5_p80"] is None else f"{p['used5']:.0f}+{p['run5']:.0f}+{p['c5_p80']:.0f}"
-        how = "fastest there" if sp and sp["basis"] == "wall" else "cheapest there"
+        how = "fastest there" if sp and sp["basis"] in ("wall", "prior") else "cheapest there"
         cost = "uncosted (no fit)" if p["c7"] is None else f"{how} {p['c7']:.2f}{band} %7d; 5h {c5_str} of 100"
         own_count = f"{p['pass_weight']:.1f}/{p['pass_weight'] + p['fail_weight']:.1f}"
         print(f"PICK {p['cell']} @{_acct_label(p)}{fb}: passes {p['P']:.2f} (own {own_count}, bar {rep['bar']:.2f}); "
@@ -724,7 +736,7 @@ def board_report(i, kinds):
             "rows": [{"cell": rp.cell_str(row["cell"]), "model": row["model"], "effort": row["effort"], "harness": row["harness"],
                       "P": row["P"], "pass_weight": row["pass_weight"], "fail_weight": row["fail_weight"],
                       "benchmark_usd": row["benchmark_usd"], "usd": row["usd"], "cost": row["usd_src"] or "cost unknown",
-                      "costs": row["costs"], "own_cost_n": row["own_cost_n"], "wall_min": row["wall_min"], "wall_n": row["wall_n"],
+                      "costs": row["costs"], "own_cost_n": row["own_cost_n"], "wall_min": row["wall_min"], "wall_n": row["wall_n"], "wall_src": row["wall_src"],
                       "prior": row["prior"],
                       "source_scores": row["source_scores"], "trusted": row["trusted"], "effort_measured": row["effort_measured"], "state": board_state(row)}
                      for row in table["rows"]],

@@ -20,6 +20,8 @@ PLATFORM_OF = {"claude-code": "claude", "codex": "codex", "antigravity": "antigr
 FREE_POLICIES = ("burn", "unlimited")
 N0 = {"good": 24, "fair": 10, "poor": 3, "none": 0}
 N0_PRIOR = 3  # weight of a poor prior in P = (N0_PRIOR * p0 + pass) / (N0_PRIOR + pass + fail)
+N0_COST = 3  # Existing calibration: benchmark cost carries the weight of three own tasks in log space.
+N0_WALL = 1  # Within-pair log-wall variance / prior-error variance = 1.13 / 1.31 = 0.86, rounded (175 walls, 2026-12-13).
 P_REF = 0.9  # assumed pass rate of the kind's fallback cell
 OLD_DONE_PASS = 12 / 14  # 12 first-time passes among 14 regraded old done rows
 WEEK_S = 7 * 86400
@@ -228,6 +230,18 @@ def offered(key, offer):
 PLATFORM_EFFORTS = tuple(e for e in bl.EFFORTS if e != "default")
 
 
+def fuse(prior, n0, values, log=False):
+    """Fuse a prior with own (sum, count) in probability or log space."""
+    total, n = values
+    if not n0:
+        return (math.exp(total / n) if log else total / n) if n else None
+    if not n:
+        return prior
+    center = math.log(prior) if log else prior
+    mean = (n0 * center + total) / (n0 + n)
+    return math.exp(mean) if log else mean
+
+
 def build_table(kind, cfg, own, bench, fits, done=(), offer=None, extra_cells=(), trial_states=None, wall=None):
     """Build the one model/effort table used by rank, board, running-cost and TRY."""
     bar = float(cfg["route.bar"])
@@ -279,6 +293,7 @@ def build_table(kind, cfg, own, bench, fits, done=(), offer=None, extra_cells=()
                 own_costs.setdefault((model, effort), []).append(value)
 
     plans = fits.get("plans", {})
+    wall_prior, wall_by_pair = wall if wall is not None else (None, {})
     fallback_z = _prior_detail(bench, kind, fallback)[0]
     by_cell, by_model = {}, {}
     for cell, meta in cells.items():
@@ -287,7 +302,7 @@ def build_table(kind, cfg, own, bench, fits, done=(), offer=None, extra_cells=()
         prior_z, _n0, source, _source_effort, _prior_scores = _prior_detail(bench, kind, cell)
         source_scores, measured_effort = _source_scores(bench, cell)
         p0 = sig(math.log(P_REF / (1.0 - P_REF)) + prior_z - fallback_z)
-        probability = (N0_PRIOR * p0 + passed) / (N0_PRIOR + passed + failed)
+        probability = fuse(p0, N0_PRIOR, (passed, passed + failed))
         own_results = int(round(passed + failed))
         samples = own_costs.get((model, effort), [])
         own_n = len(samples)
@@ -295,16 +310,16 @@ def build_table(kind, cfg, own, bench, fits, done=(), offer=None, extra_cells=()
         benchmark_usd = benchmark[0] if benchmark else None
         ratio = fits.get("ratio")
         scaled_benchmark = benchmark_usd * ratio if benchmark_usd is not None and ratio is not None else None
-        if scaled_benchmark is not None and scaled_benchmark > 0 and own_n:
-            usd = math.exp((3 * math.log(scaled_benchmark) + sum(math.log(v) for v in samples)) / (3 + own_n))
+        has_benchmark = scaled_benchmark is not None and scaled_benchmark > 0
+        usd = fuse(scaled_benchmark, N0_COST if has_benchmark else 0, (sum(math.log(v) for v in samples), own_n), log=True)
+        if has_benchmark and own_n:
             usd_src = f"both {own_n}"
-        elif scaled_benchmark is not None and scaled_benchmark > 0:
-            usd, usd_src = scaled_benchmark, "arena" if benchmark[1] == "arena" else "bench"
+        elif has_benchmark:
+            usd_src = "arena" if benchmark[1] == "arena" else "bench"
         elif own_n:
-            usd = math.exp(sum(math.log(v) for v in samples) / own_n)
             usd_src = f"own {own_n}"
         else:
-            usd, usd_src = None, None
+            usd_src = None
         costs = {}
         for plan, by_model_plan in plans.items():
             entry = (by_model_plan or {}).get(model, {})
@@ -317,8 +332,10 @@ def build_table(kind, cfg, own, bench, fits, done=(), offer=None, extra_cells=()
                 "band7": [usd * band[0], usd * band[1]] if usd is not None and isinstance(band, (list, tuple)) and len(band) == 2 else None,
                 "benchmark_usd": benchmark_usd, "own_n": own_n,
             }
-        wall_med, wall_n = (wall or {}).get((cell, kind), (None, 0))
-        wall_min = float(wall_med) if wall_med is not None and wall_n >= OWN_MIN_N else None
+        wall_values = wall_by_pair.get((cell, kind), (0, 0))
+        wall_n = wall_values[1]
+        wall_min = None if wall_prior is None else fuse(wall_prior, N0_WALL, wall_values, log=True)
+        wall_src = None if wall_min is None else (f"both {wall_n}" if wall_n else "prior")
         cap = trust.get(model)
         row = {
             "cell": cell, "model": meta["label"], "effort": effort, "harness": harness,
@@ -327,7 +344,7 @@ def build_table(kind, cfg, own, bench, fits, done=(), offer=None, extra_cells=()
             "prior": source, "source_scores": source_scores,
             "effort_measured": bool(own_results or measured_effort),
             "own_results": own_results, "own_cost_n": own_n, "benchmark_usd": benchmark_usd,
-            "usd": usd, "usd_src": usd_src, "costs": costs, "wall_min": wall_min, "wall_n": wall_n,
+            "usd": usd, "usd_src": usd_src, "costs": costs, "wall_min": wall_min, "wall_n": wall_n, "wall_src": wall_src,
             "trial_state": (trial_states or {}).get(model),
             "state": "not open: not evaluated", "open": False, "try_path": False, "trial_blocked": False,
         }
@@ -674,11 +691,11 @@ def pick(kind, cfg, table, fits, accounts, running_by_acct, now, providers=None,
         best_a = cheapest_a
         open_cells = [r for r in evaluated if not r["closed"]]
         if open_cells and cheapest_a["surplus"] and not cheapest_a["bind5"]:
-            timed = [r for r in open_cells if r["wall_min"] is not None and (r["wall_n"] or 0) >= OWN_MIN_N]
+            timed = [r for r in open_cells if r["wall_min"] is not None]
             if timed:
                 best_a = min(timed, key=lambda r: (r["wall_min"], _cheapest_key(r)))
                 surplus_by_acct[a["acct"]] = {
-                    "basis": "wall", "wall_min": best_a["wall_min"], "wall_n": int(best_a["wall_n"]),
+                    "basis": "wall" if best_a["wall_n"] >= OWN_MIN_N else "prior", "wall_min": best_a["wall_min"], "wall_n": int(best_a["wall_n"]),
                     "cheapest_cell": cheapest_a["cell"], "cheapest_wall_min": cheapest_a["wall_min"], "cheapest_wall_n": int(cheapest_a["wall_n"] or 0),
                     "pace_added7": a.get("pace_added7"),
                 }
