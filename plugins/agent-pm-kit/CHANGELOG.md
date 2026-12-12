@@ -2,7 +2,7 @@
 
 Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a Changelog. `Action needed` lists what a user must do after updating; the session-start notice relays those items to the PM.
 
-## [Unreleased]
+## [0.1.27] - 2026-12-12
 
 ### Fixed
 - Message lookups no longer fail on installs from the release branch.
