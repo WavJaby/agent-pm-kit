@@ -785,7 +785,7 @@ class TestLogObs(unittest.TestCase):
 
 
 class TestRunningAndAccounts(unittest.TestCase):
-    """build_running, running_cost, build_accounts, read_usage_tail (new in S2 round 2; no earlier test). Numbers hand-computed."""
+    """build_running, running_cost, build_accounts over load_meters dict rows. Numbers hand-computed."""
 
     def test_running_cost_sums_open_dispatches_and_subtracts_the_meter_rise(self):
         disp = [(10.0, 4.0), (5.0, 2.0)]  # sums: 7d 15, 5h 6 x spread 1.5 = 9
@@ -814,11 +814,13 @@ class TestRunningAndAccounts(unittest.TestCase):
         self.assertAlmostEqual(out["a1"][0], 0.8, places=9)
         self.assertAlmostEqual(out["a1"][1], 12.0, places=9)
         # 7d meter rose 0.5 in the same window since t1: run7 = 0.8 - 0.5 = 0.3; the 5 h meter has no readings
-        tail = {"claude": {"a1": {"7d": [(now - 700, 10.0, now + 3 * 86400, None), (now - 10, 10.5, now + 3 * 86400, None)], "5h": []}}}
-        self.assertAlmostEqual(rt.build_running(rows, accounts, tail, cfg, {}, rp.NO_BENCH, fits, done, {}, now)[0]["a1"][0], 0.3, places=9)
-        # a new window (reset moved by > 600 s): the rise is the new meter value: 0.8 - 0.1 = 0.7
-        tail_new = {"claude": {"a1": {"7d": [(now - 700, 10.0, now + 3 * 86400, None), (now - 10, 0.1, now + 9 * 86400, None)], "5h": []}}}
-        self.assertAlmostEqual(rt.build_running(rows, accounts, tail_new, cfg, {}, rp.NO_BENCH, fits, done, {}, now)[0]["a1"][0], 0.7, places=9)
+        meters = {"claude": [{"t": now - 700, "acct": "a1", "used7": 10.0, "reset": now + 3 * 86400},
+                             {"t": now - 10, "acct": "a1", "used7": 10.5, "reset": now + 3 * 86400}]}
+        self.assertAlmostEqual(rt.build_running(rows, accounts, meters, cfg, {}, rp.NO_BENCH, fits, done, {}, now)[0]["a1"][0], 0.3, places=9)
+        # a new window (reset moved past RESET_JITTER_S): the rise is the new meter value: 0.8 - 0.1 = 0.7
+        meters_new = {"claude": [{"t": now - 700, "acct": "a1", "used7": 10.0, "reset": now + 3 * 86400},
+                                 {"t": now - 10, "acct": "a1", "used7": 0.1, "reset": now + 9 * 86400}]}
+        self.assertAlmostEqual(rt.build_running(rows, accounts, meters_new, cfg, {}, rp.NO_BENCH, fits, done, {}, now)[0]["a1"][0], 0.7, places=9)
         # no open dispatch on the account -> no entry
         self.assertEqual(rt.build_running([], accounts, {}, cfg, {}, rp.NO_BENCH, fits, done, {}, now), ({}, {}))
 
@@ -827,15 +829,16 @@ class TestRunningAndAccounts(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             with open(os.path.join(d, "accounts.json"), "w", encoding="utf-8") as fh:
                 json.dump({"accounts": {"a1": {"plan": "max5x", "policy": "pace"}}}, fh)
-            tail = {
-                "claude": {
-                    "a1": {"7d": [(now - 900, 15.0, now + 86400, None), (now - 60, 20.0, now + 3 * 86400, 30.0)], "5h": [(now - 60, 5.0, now + 3600)]},
-                    "old": {"7d": [(now - 3600, 50.0, now + 86400, None)], "5h": []},  # 60 min old: stale (> 5 min)
-                    "none": {"7d": [], "5h": [(now - 60, 1.0, now + 3600)]},          # no 7d reading: not an account
-                },
+            meters = {
+                "claude": [
+                    {"t": now - 3600, "acct": "old", "used7": 50.0, "reset": now + 86400},  # 60 min old: stale (> 5 min)
+                    {"t": now - 900, "acct": "a1", "used7": 15.0, "reset": now + 86400},
+                    {"t": now - 60, "acct": "a1", "used7": 20.0, "reset": now + 3 * 86400, "used5": 5.0, "reset5": now + 3600, "scoped": {"Fable": 30.0}},
+                    {"t": now - 60, "acct": "none", "used7": None, "used5": 1.0, "reset5": now + 3600},  # no 7d reading: not an account
+                ],
             }
             with mock.patch.object(rt.ql, "name_of", return_value=None), mock.patch.object(rt.ql, "detected_plans", return_value={}):
-                accts = {a["acct"]: a for a in rt.build_accounts(tail, now, d)}
+                accts = {a["acct"]: a for a in rt.build_accounts(meters, now, d)}
         self.assertEqual(set(accts), {"a1", "old"})
         a1 = accts["a1"]
         # latest reading wins: used7 20 (not 15); the 5 h reading 5; age 1 min
@@ -845,30 +848,41 @@ class TestRunningAndAccounts(unittest.TestCase):
         self.assertTrue(accts["old"]["stale"])
         self.assertIsNone(accts["old"]["used5"])
 
-    def test_read_usage_tail_splits_claude_and_window_platform_rows(self):
-        lines = [
-            {"t": 100, "acct": "a1", "used7": 10, "reset": 500, "used5": 5, "reset5": 200, "scoped": {"Fable": 30}},
-            {"t": 160, "acct": "a1", "used7": 11, "reset": 500},                       # no 5 h reading, no scoped
-            {"t": 170, "platform": "antigravity", "group": "neon", "window": "weekly", "used_pct": 40, "reset_t": 900},
-            {"t": 180, "platform": "antigravity", "group": "neon", "window": "5h", "used_pct": 7, "reset_t": 250},
-            {"t": 190, "platform": "antigravity", "group": "neon", "window": "weekly", "used_pct": None},   # no reading: skipped
+    def test_load_meters_feeds_build_accounts_and_build_running(self):
+        # T1.13: readings at t 100/200/300 (used5 10/12/15, same reset5) -> build_accounts used5 15; dispatch at t 150 -> rise5 = 15 - 10 = 5.
+        now = 350
+        reset7, reset5 = 10000, 5000
+        log_rows = [
+            {"t": 100, "acct": "a1", "used7": 20, "reset": reset7, "used5": 10, "reset5": reset5},
+            {"t": 200, "acct": "a1", "used7": 21, "reset": reset7, "used5": 12, "reset5": reset5},
+            {"t": 300, "acct": "a1", "used7": 22, "reset": reset7, "used5": 15, "reset5": reset5},
         ]
+        cand = {"model": "claude-opus-5-5", "effort": "high", "harness": "claude-code", "budget": "a1"}
+        # One done task at $5.00: pct5h = 5 x 2 = 10, pct7d = 5 x 0.4 = 2; spread 1.0 -> pre-rise run7 = 2, run5 = 10.
+        fits = {"plans": {"max5x": {"opus": {"w5": 2.0, "w7": 0.4}}},
+                "tasks": {"done": [{"kind": "bounded", "usd": {"opus": 5.0}}]}, "ratio": 2.0, "spread": 1.0}
+        done = [("done", "bounded", ("opus", "high", "claude-code"))]
+        disps = [rl.dispatch_row(150, "t1", "bounded", cand)]
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "usage-log.jsonl")
             with open(path, "w", encoding="utf-8", newline="\n") as fh:
-                fh.write("not json\n" + "".join(json.dumps(x) + "\n" for x in lines))
-            out = rt.read_usage_tail(NOW, d)
-            self.assertEqual(out["claude"]["a1"]["7d"], [(100.0, 10.0, 500, 30.0), (160.0, 11.0, 500, None)])
-            self.assertEqual(out["claude"]["a1"]["5h"], [(100.0, 5.0, 200)])
-            self.assertEqual(out["antigravity"]["neon"]["7d"], [(170.0, 40.0, 900, None)])
-            self.assertEqual(out["antigravity"]["neon"]["5h"], [(180.0, 7.0, 250)])
-            # tail_bytes smaller than the file: the partial first line is skipped, only the last line is read
-            with open(path, "w", encoding="utf-8", newline="\n") as fh:
-                fh.write(json.dumps(lines[0]) + "\n" + json.dumps(lines[1]) + "\n")
-            last = json.dumps(lines[1]) + "\n"
-            out2 = rt.read_usage_tail(NOW, d, tail_bytes=len(last.encode()) + 5)
-            self.assertEqual(out2["claude"]["a1"]["7d"], [(160.0, 11.0, 500, None)])
-            self.assertEqual(out2["claude"]["a1"]["5h"], [])
+                fh.writelines(json.dumps(r) + "\n" for r in log_rows)
+            with open(os.path.join(d, "accounts.json"), "w", encoding="utf-8") as fh:
+                json.dump({"accounts": {"a1": {"plan": "max5x", "policy": "pace"}}}, fh)
+            meters = {"claude": rt.ql.load_meters("claude", since=now - rt.qp.RATE_S["7d"], log=path)}
+            with mock.patch.object(rt.ql, "name_of", return_value=None), mock.patch.object(rt.ql, "detected_plans", return_value={}):
+                accounts = rt.build_accounts(meters, now, d)
+        self.assertEqual(len(accounts), 1)
+        self.assertEqual((accounts[0]["used5"], accounts[0]["reset5"]), (15.0, reset5))
+        # latest reading <= 150 is t 100 (used5 10, used7 20); latest <= 350 is t 300 (used5 15, used7 22) -> rise5 = 5, rise7 = 2 -> run5 = 10 - 5 = 5, run7 = 2 - 2 = 0
+        out, _ = rt.build_running(disps, accounts, meters, _cfg(), {}, rp.NO_BENCH, fits, done, {}, now)
+        self.assertAlmostEqual(out["a1"][0], 0.0, places=9)
+        self.assertAlmostEqual(out["a1"][1], 5.0, places=9)
+        # same_window jitter: +60 s <= RESET_JITTER_S (120 s) stays same window (rise5 = 5 -> run5 = 5); +300 s > 120 s is a new window (rise5 = 15 -> run5 = 0)
+        meters_jit = {"claude": [log_rows[0], {**log_rows[2], "reset5": reset5 + 60}]}
+        self.assertAlmostEqual(rt.build_running(disps, accounts, meters_jit, _cfg(), {}, rp.NO_BENCH, fits, done, {}, now)[0]["a1"][1], 5.0, places=9)
+        meters_rst = {"claude": [log_rows[0], {**log_rows[2], "reset5": reset5 + 300}]}
+        self.assertAlmostEqual(rt.build_running(disps, accounts, meters_rst, _cfg(), {}, rp.NO_BENCH, fits, done, {}, now)[0]["a1"][1], 0.0, places=9)
 
 
 class Family(unittest.TestCase):

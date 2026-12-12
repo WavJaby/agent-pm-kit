@@ -10,7 +10,7 @@ offer [--refresh]: print the discovered offered model list; --refresh runs `agy 
 record TASK --outcome done|fail|abandoned [--cause model|brief|outside] [--project DIR|'?']: route_log outcome.
 audit [--all]: route_log audit.
 
-Reads: <state>/routing/log.jsonl, <state>/routing/trials.json, <state>/usage-log.jsonl (tail), <state>/accounts.json, <state>/routing/fits.json, <state>/workers/models/<key>.md, benchmark files, delegation-orchestrator config (route.*), offered-list sources (offer_lib)
+Reads: <state>/routing/log.jsonl, <state>/routing/trials.json, <state>/usage-log.jsonl, <state>/accounts.json, <state>/routing/fits.json, <state>/workers/models/<key>.md, benchmark files, delegation-orchestrator config (route.*), offered-list sources (offer_lib)
 Writes: <state>/routing/log.jsonl (rank pick, record outcome); <state>/routing/trials.json; <state>/delegation-orchestrator/config.json (trial answer); <state>/routing/agy-models.json (offer --refresh)
 Default: mutating
 """
@@ -23,11 +23,11 @@ import bench_lib  # noqa: E402
 import config as config_tool  # noqa: E402  the one writer of per-skill config
 import offer_lib  # noqa: E402
 import quota_lib as ql  # noqa: E402
+import quota_pool as qp  # noqa: E402
 import quota_sample  # noqa: E402
 import route_log as rl  # noqa: E402
 import route_pick as rp  # noqa: E402
 
-TAIL_BYTES = 2 * 1024 * 1024  # tail of usage-log.jsonl to read: covers > 3 h of 1-min samples without parsing the whole file
 TRIAL_PASS_LIMIT = 5  # T2.5: proposal boundary for keep
 TRIAL_MISS_LIMIT = 2  # T2.5: model-cause misses end an unscoped trial
 TRIAL_DAYS = 14  # T2.5: temporary trust duration
@@ -279,66 +279,33 @@ def read_fits(state=None):
     return doc, doc.get("written")
 
 
-def read_usage_tail(now, state=None, tail_bytes=TAIL_BYTES):
-    """Read tail of <state>/usage-log.jsonl -> {platform: {acct: {'7d': [(t, u, reset, scoped7)], '5h': [(t, u, reset)]}}}."""
-    path = os.path.join(state or _paths.state_root(), "usage-log.jsonl")
-    out = collections.defaultdict(lambda: collections.defaultdict(lambda: {"7d": [], "5h": []}))
-    if not os.path.exists(path):
-        return out
-    size = os.path.getsize(path)
-    with open(path, "rb") as f:
-        if size > tail_bytes:
-            f.seek(size - tail_bytes)
-            f.readline()  # skip partial line
-        for raw in f:
-            try:
-                r = json.loads(raw)
-            except ValueError:
-                continue
-            plat = r.get("platform") or ql.DEFAULT_PLATFORM
-            if plat in ql.WINDOW_PLATFORMS:
-                u = r.get("used_pct")
-                if u is None or not r.get("group"):
-                    continue
-                w = "5h" if r.get("window") == "5h" else "7d"
-                if w == "7d":
-                    out[plat][r["group"]]["7d"].append((r["t"], float(u), r.get("reset_t"), None))
-                else:
-                    out[plat][r["group"]]["5h"].append((r["t"], float(u), r.get("reset_t")))
-            elif r.get("acct"):
-                ac = r["acct"]
-                if r.get("used7") is not None:
-                    sc = (r.get("scoped") or {}).get(ql.SCOPED_FABLE)
-                    out[plat][ac]["7d"].append((r["t"], float(r["used7"]), r.get("reset"), float(sc) if sc is not None else None))
-                if r.get("used5") is not None:
-                    out[plat][ac]["5h"].append((r["t"], float(r["used5"]), r.get("reset5")))
-    for by_ac in out.values():
-        for ws in by_ac.values():
-            ws["7d"].sort(key=lambda x: x[0])
-            ws["5h"].sort(key=lambda x: x[0])
-    return out
-
-
 def _latest_at(series, t):
-    """Last entry with entry[0] <= t, or None."""
+    """Last row with row['t'] <= t, or None."""
     if not series:
         return None
-    i = bisect.bisect_right(series, t, key=lambda x: x[0]) - 1
+    i = bisect.bisect_right(series, t, key=lambda r: r["t"]) - 1
     return series[i] if i >= 0 else None
 
 
-def build_accounts(tail, now, state=None):
-    """Tail readings + accounts.json -> list of account dicts for route_pick.pick."""
+def build_accounts(meters, now, state=None):
+    """Meter rows ({platform: load_meters rows}) + accounts.json -> list of account dicts for route_pick.pick."""
     pol = _paths.read_json(os.path.join(state, "accounts.json")).get("accounts", {}) if state else ql.policies()
     accts = []
     for harness, plat in rp.PLATFORM_OF.items():
         stale_m = _stale_min(plat)
-        for ac, ws in sorted(tail.get(plat, {}).items()):
-            r7 = ws["7d"][-1] if ws["7d"] else None
+        by_ac = collections.defaultdict(list)
+        for r in meters.get(plat, ()):
+            ac = r.get("acct")
+            if ac:
+                by_ac[ac].append(r)
+        for ac, rows in sorted(by_ac.items()):
+            r7 = next((r for r in reversed(rows) if r.get("used7") is not None), None)
             if r7 is None:
                 continue
-            r5 = ws["5h"][-1] if ws["5h"] else None
-            t7, u7, reset7, scoped7 = r7
+            r5 = next((r for r in reversed(rows) if r.get("used5") is not None), None)
+            t7, u7, reset7 = r7["t"], float(r7["used7"]), r7.get("reset")
+            sc = (r7.get("scoped") or {}).get(ql.SCOPED_FABLE)
+            scoped7 = float(sc) if sc is not None else None
             age_min = (now - t7) / 60.0
             policy = ql.policy_of(pol, ac, now)
             ra = ql.reset_at_of(pol, ac, now)
@@ -352,13 +319,13 @@ def build_accounts(tail, now, state=None):
                 "plan": plan, "policy": policy, "reset_at": ra,
                 "name": ql.name_of(ac), "t3_provider": (pol.get(ac) or {}).get("t3_provider"),
                 "used7": u7, "reset7": reset7, "scoped7": scoped7,
-                "used5": r5[1] if r5 else None, "reset5": r5[2] if r5 else None,
+                "used5": float(r5["used5"]) if r5 else None, "reset5": r5.get("reset5") if r5 else None,
                 "age_min": round(age_min, 1), "stale": age_min > stale_m,
             })
     return accts
 
 
-def build_running(rows, accounts, tail, cfg, own, bench, fits, done, offer, now, trial_states=None):
+def build_running(rows, accounts, meters, cfg, own, bench, fits, done, offer, now, trial_states=None):
     """Open dispatches (< RUN_MAX_H old) -> ({acct: (run7, run5)}, tables used for their costs)."""
     spread = fits.get("spread") or rp.DEFAULT_SPREAD
     by_budget = {a["budget"]: a for a in accounts}
@@ -404,14 +371,14 @@ def build_running(rows, accounts, tail, cfg, own, bench, fits, done, offer, now,
         if not disps:
             continue
         t0 = first_by_ac[ac]
-        ws = tail.get(a["platform"], {}).get(ac, {"7d": [], "5h": []})
+        ac_rows = [r for r in meters.get(a["platform"], ()) if r.get("acct") == ac]
         rise = [0.0, 0.0]
         for i, w in enumerate(("7d", "5h")):
-            x, y = _latest_at(ws[w], t0), _latest_at(ws[w], now)
+            used_k, reset_k = ql.QUOTAS[w]
+            series = [r for r in ac_rows if r.get(used_k) is not None]
+            x, y = _latest_at(series, t0), _latest_at(series, now)
             if x and y:
-                rx, ry = x[2], y[2]
-                same_win = rx is not None and ry is not None and abs(rx - ry) < 600
-                rise[i] = (y[1] - x[1]) if same_win else y[1]
+                rise[i] = (float(y[used_k]) - float(x[used_k])) if ql.same_window(x.get(reset_k), y.get(reset_k)) else float(y[used_k])
         out[ac] = rp.running_cost(disps, rise[0], rise[1], spread)
     return out, tables
 
@@ -430,12 +397,14 @@ def _inputs(state=None, now=None, table_kinds=()):
     fdoc, fwritten = read_fits(state)
     fits = rp.fits_view(fdoc)
     done = [(x["task"], x["kind"], rp.cell_of(x["candidate"])) for x in rl.current_attempts(rows) if x["outcome"] == "done"]
-    tail = read_usage_tail(now, state)
-    accounts = build_accounts(tail, now, state)
+    log = os.path.join(state or _paths.state_root(), "usage-log.jsonl")
+    since = now - qp.RATE_S["7d"]
+    meters = {plat: ql.load_meters(plat, since=since, log=log) for plat in rp.PLATFORM_OF.values()} if os.path.exists(log) else {}
+    accounts = build_accounts(meters, now, state)
     offer, missing = offer_lib.discover(state)
     cfg = _config.effective(SKILL, now)
     trials = trial_states(rows, bench, now, state, cfg=cfg, own=own, fits=fits, offer=offer)
-    running, tables = build_running(rows, accounts, tail, cfg, own, bench, fits, done, offer, now, trial_states=trials)
+    running, tables = build_running(rows, accounts, meters, cfg, own, bench, fits, done, offer, now, trial_states=trials)
     for kind in table_kinds:
         tables.setdefault(kind, rp.build_table(kind, cfg, own, bench, fits, done, offer, trial_states=trials))
     return {"now": now, "cfg": cfg, "bad": bad, "own": own, "bench": bench, "bench_local": bench_local is not None,

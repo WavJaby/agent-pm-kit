@@ -125,7 +125,7 @@ class Printed(unittest.TestCase):
                   cl("cccc00000003", t=now - 1200, used7=20),  # 20 min old: past the 5 min stale line
                   cl("dddd00000004", used7=100),  # 7 d full: room 0.00
                   cl("eeee00000005")]  # stop by policy: room 1.00
-        ag = [{"t": now, "platform": "antigravity", "group": "Claude and GPT models", "window": "7d", "used_pct": 30.0, "reset_t": now + 84 * H},
+        ag = [{"t": now, "platform": "antigravity", "group": "Claude and GPT models", "window": "weekly", "used_pct": 30.0, "reset_t": now + 84 * H},
               {"t": now, "platform": "antigravity", "group": "Claude and GPT models", "window": "5h", "used_pct": 5.0, "reset_t": now + 2 * H}]
         accounts = {work: {"policy": "pace", "plan": "pro", "t3_provider": "prov_w"}, "bbbb00000002": {"policy": "burn", "plan": "pro"},
                     "cccc00000003": {"policy": "pace", "plan": "pro"}, "dddd00000004": {"policy": "pace", "plan": "pro"},

@@ -43,8 +43,8 @@ import quota_parse_codex as qc  # codex platform selftest (check_codex)
 import quota_parse as qp  # transcript title selftest (title_selftest)
 import quota_codex_sample as qs
 import quota_series as qs_series  # flags per plan (plan_selftest)
-from quota_pool import MIN_ACCT_INTERVALS, XCHK_TOL, usable, weight_ctx
-from quota_report import EST_BAND_MAX, EST_FLOOR, FABLE_CAP_PCT, H, PAD_B, PAD_L, PAD_R, PAD_T, QUOTA_MIN_PTS, RATE_S, RESET_PAD, SLOT_IDS, TREND_MIN_PTS, WINDOW7_S, dual, flag_name, group_est, plotted, t, trended  # one source for the chart geometry, the chart rules and the estimate rule: a copy here would drift silently
+from quota_pool import MIN_ACCT_INTERVALS, RATE_S, XCHK_TOL, usable, weight_ctx
+from quota_report import EST_BAND_MAX, EST_FLOOR, FABLE_CAP_PCT, H, PAD_B, PAD_L, PAD_R, PAD_T, QUOTA_MIN_PTS, RESET_PAD, SLOT_IDS, TREND_MIN_PTS, WINDOW7_S, dual, flag_name, group_est, plotted, t, trended  # one source for the chart geometry, the chart rules and the estimate rule: a copy here would drift silently
 
 BASE = H - PAD_B
 QUOTA_USED = {k: v[0] for k, v in q.QUOTAS.items()}
