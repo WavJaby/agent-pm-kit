@@ -884,6 +884,55 @@ class TestRunningAndAccounts(unittest.TestCase):
         meters_rst = {"claude": [log_rows[0], {**log_rows[2], "reset5": reset5 + 300}]}
         self.assertAlmostEqual(rt.build_running(disps, accounts, meters_rst, _cfg(), {}, rp.NO_BENCH, fits, done, {}, now)[0]["a1"][1], 0.0, places=9)
 
+    def test_t1_22_live_used_run_alignment_and_fit5_contrast(self):
+        # T1.22: spread 1; w5 opus 0.5; meter 40 crossed at tc 1000; opus $1.8 between 1000 and t0 1600 -> est(t0) = 39.5 + 0.9 = 40.4;
+        # dispatch at t0 cost5 3.0; after t0 opus $1 (t 1700), meter 41 crossed at tc 1900, opus $1.6 after -> est(now) = 40.5 + 0.8 = 41.3;
+        # rise 0.9, run5 = 2.1; used5 + run5 = 43.4 = est(t0) + cost5.
+        now = 2100
+        t0 = 1600
+        reset5, reset7 = 10_000, 500_000
+        meters = {"claude": [
+            {"t": 970, "acct": "a1", "used5": 39, "reset5": reset5, "used7": 10, "reset": reset7},
+            {"t": 1030, "acct": "a1", "used5": 40, "reset5": reset5, "used7": 10, "reset": reset7},  # tc = 1000
+            {"t": 1870, "acct": "a1", "used5": 40, "reset5": reset5, "used7": 10, "reset": reset7},
+            {"t": 1930, "acct": "a1", "used5": 41, "reset5": reset5, "used7": 10, "reset": reset7},  # tc = 1900
+        ]}
+        spend = {"claude": [
+            (1200, "opus", "p", (0, 0, 0, 0, 0), 1.8, "a1"),  # in (1000, 1600] -> +0.9
+            (1700, "opus", "p", (0, 0, 0, 0, 0), 1.0, "a1"),  # after t0, before tc 1900
+            (2000, "opus", "p", (0, 0, 0, 0, 0), 1.6, "a1"),  # in (1900, 2100] -> +0.8
+        ]}
+        # Done task at $6.0: pct5h = 6.0 x 0.5 = 3.0, pct7d = 6.0 x 0.065 = 0.39; spread 1.0.
+        fits = {"plans": {"max5x": {"opus": {"w5": 0.5, "w7": 0.065}}}, "k75": {"max5x": {"value": 0.13, "lo": 0.12, "hi": 0.14, "n": 10}},
+                "tasks": {"done": [{"kind": "bounded", "usd": {"opus": 6.0}}]}, "ratio": 2.0, "spread": 1.0}
+        done = [("done", "bounded", ("opus", "high", "claude-code"))]
+        cand = {"model": "claude-opus-5-5", "effort": "high", "harness": "claude-code", "budget": "a1"}
+        disps = [rl.dispatch_row(t0, "t1", "bounded", cand)]
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "accounts.json"), "w", encoding="utf-8") as fh:
+                json.dump({"accounts": {"a1": {"plan": "max5x", "policy": "pace"}}}, fh)
+            with mock.patch.object(rt.ql, "name_of", return_value=None), mock.patch.object(rt.ql, "detected_plans", return_value={}):
+                accounts = rt.build_accounts(meters, now, d, fits=fits, spend=spend)
+        self.assertEqual(len(accounts), 1)
+        a1 = accounts[0]
+        self.assertAlmostEqual(a1["used5"], 41.3, places=6)
+        self.assertEqual((a1["meter5"], a1["err5"]), (41.0, 0.25))
+        running, _ = rt.build_running(disps, accounts, meters, _cfg(), {}, rp.NO_BENCH, fits, done, {}, now, spend=spend)
+        run7, run5 = running["a1"]
+        self.assertAlmostEqual(run5, 2.1, places=6)
+        self.assertAlmostEqual(a1["used5"] + run5, 43.4, places=6)  # est(t0) 40.4 + cost5 3.0
+        self.assertAlmostEqual(run7, 0.39, places=6)  # 7d had no crossing -> bare 10 at both t0 and now -> rise7 = 0
+
+        # fit5 contrast: meter 97, est 97.4, run5 0, c5_p80 2.7 -> fit5 100.1: closed '5h' (bare integer 97 -> 99.7, open).
+        p_info = (0.95, 10.0, 0.0, None)
+        cost = {"pct7d": 0.5, "pct5h": 2.7, "usd": 5.4, "usd_src": "own 3", "band7": None}
+        live_acct = {**a1, "used5": 97.4, "meter5": 97.0, "used7": 20.0, "reset5": now + 3600, "reset7": now + 100 * 3600}
+        bare_acct = {**live_acct, "used5": 97.0}
+        res_live = rp.eval_cell_on_account(("opus", "high", "claude-code"), p_info, cost, live_acct, 0.0, 0.0, 1.0, now)
+        res_bare = rp.eval_cell_on_account(("opus", "high", "claude-code"), p_info, cost, bare_acct, 0.0, 0.0, 1.0, now)
+        self.assertEqual(res_live["closed"], "5h")
+        self.assertEqual(res_bare["closed"], "")
+
 
 class Family(unittest.TestCase):
     """quota_parse.family: PRICE families by default; offered=True also the GPT tier and Gemini codename tokens (route.offer only). Expectations written by hand."""

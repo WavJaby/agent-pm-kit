@@ -287,24 +287,73 @@ def _latest_at(series, t):
     return series[i] if i >= 0 else None
 
 
-def build_accounts(meters, now, state=None):
-    """Meter rows ({platform: load_meters rows}) + accounts.json -> list of account dicts for route_pick.pick."""
+def _w5_map(fits, plan):
+    """fits_view + plan key -> {family: float w5} for live_used; {} when absent."""
+    by_fam = ((fits or {}).get("plans") or {}).get(plan) or {}
+    return {fam: float(e["w5"]) for fam, e in by_fam.items() if isinstance(e, dict) and e.get("w5") is not None}
+
+
+def _k_of(fits, plan):
+    """fits_view + plan key -> float k75['value'] or None."""
+    ent = ((fits or {}).get("k75") or {}).get(plan)
+    if not isinstance(ent, dict) or ent.get("value") is None:
+        return None
+    if ent.get("n") is not None and ent["n"] <= 0:
+        return None
+    return float(ent["value"])
+
+
+def _load_spend(meters, since, state=None):
+    """Load spend once per platform that has meter rows (Antigravity needs no spend load)."""
+    out = {}
+    acct_log = os.path.join(state, "session-acct.jsonl") if state else ql.SESSION_ACCT
+    for plat in rp.PLATFORM_OF.values():
+        if plat in ql.WINDOW_PLATFORMS or not meters.get(plat):
+            continue
+        if plat == ql.DEFAULT_PLATFORM:
+            out[plat] = ql.load_usage(since=since, acct_log=acct_log)[0]
+        elif plat == "codex":
+            out[plat] = ql.codex_responses(since=since)
+    return out
+
+
+def build_accounts(meters, now, state=None, fits=None, spend=None):
+    """Meter rows ({platform: load_meters rows}) + accounts.json -> list of account dicts for route_pick.pick (live used5/used7 + meter5/meter7 + err5/err7)."""
     pol = _paths.read_json(os.path.join(state, "accounts.json")).get("accounts", {}) if state else ql.policies()
+    since = now - qp.RATE_S["7d"]
+    if spend is None and fits and fits.get("plans"):
+        spend = _load_spend(meters, since, state)
     accts = []
     for harness, plat in rp.PLATFORM_OF.items():
         stale_m = _stale_min(plat)
+        plat_rows = meters.get(plat, ())
         by_ac = collections.defaultdict(list)
-        for r in meters.get(plat, ()):
+        for r in plat_rows:
             ac = r.get("acct")
             if ac:
                 by_ac[ac].append(r)
-        for ac, rows in sorted(by_ac.items()):
-            r7 = next((r for r in reversed(rows) if r.get("used7") is not None), None)
+        if not by_ac:
+            continue
+        plan_by_ac = {ac: (ac if plat in ql.WINDOW_PLATFORMS else ql.plan_key(pol, ac)) for ac in by_ac}
+        plat_spend = None if (plat in ql.WINDOW_PLATFORMS or spend is None) else spend.get(plat, ())
+        live = qp.live_rows(plat_rows, plat_spend, lambda ac, pm=plan_by_ac: _w5_map(fits, pm[ac]),
+                            lambda ac, pm=plan_by_ac: _k_of(fits, pm[ac]), plat, now, since=since)
+        live_by_ac = collections.defaultdict(list)
+        for r in live:
+            ac = r.get("acct")
+            if ac:
+                live_by_ac[ac].append(r)
+        for ac, raw_rows in sorted(by_ac.items()):
+            raw_r7 = next((r for r in reversed(raw_rows) if r.get("used7") is not None), None)
+            if raw_r7 is None:
+                continue
+            l_rows = live_by_ac.get(ac, ())
+            r7 = next((r for r in reversed(l_rows) if r.get("used7") is not None), None)
             if r7 is None:
                 continue
-            r5 = next((r for r in reversed(rows) if r.get("used5") is not None), None)
-            t7, u7, reset7 = r7["t"], float(r7["used7"]), r7.get("reset")
-            sc = (r7.get("scoped") or {}).get(ql.SCOPED_FABLE)
+            r5 = next((r for r in reversed(l_rows) if r.get("used5") is not None), None)
+            t7, u7, reset7 = raw_r7["t"], float(r7["used7"]), r7.get("reset")
+            sc = (raw_r7.get("scoped") or {}).get(ql.SCOPED_FABLE)
             scoped7 = float(sc) if sc is not None else None
             age_min = (now - t7) / 60.0
             policy = ql.policy_of(pol, ac, now)
@@ -313,19 +362,20 @@ def build_accounts(meters, now, state=None):
                 lin = ql.even_share(reset7, now, ra)
                 if lin is not None and u7 - lin <= 0:
                     policy = "pace"
-            plan = ac if plat in ql.WINDOW_PLATFORMS else ql.plan_key(pol, ac)
+            plan = plan_by_ac[ac]
             accts.append({
                 "acct": ac, "budget": rl.budget_id(ac), "harness": harness, "platform": plat,
                 "plan": plan, "policy": policy, "reset_at": ra,
                 "name": ql.name_of(ac), "t3_provider": (pol.get(ac) or {}).get("t3_provider"),
-                "used7": u7, "reset7": reset7, "scoped7": scoped7,
-                "used5": float(r5["used5"]) if r5 else None, "reset5": r5.get("reset5") if r5 else None,
+                "used7": u7, "meter7": r7.get("meter7"), "err7": r7.get("err7"), "reset7": reset7, "scoped7": scoped7,
+                "used5": float(r5["used5"]) if r5 else None, "meter5": r5.get("meter5") if r5 else None,
+                "err5": r5.get("err5") if r5 else None, "reset5": r5.get("reset5") if r5 else None,
                 "age_min": round(age_min, 1), "stale": age_min > stale_m,
             })
     return accts
 
 
-def build_running(rows, accounts, meters, cfg, own, bench, fits, done, offer, now, trial_states=None, wall=None):
+def build_running(rows, accounts, meters, cfg, own, bench, fits, done, offer, now, trial_states=None, wall=None, spend=None):
     """Open dispatches (< RUN_MAX_H old) -> ({acct: (run7, run5)}, tables used for their costs)."""
     spread = fits.get("spread") or rp.DEFAULT_SPREAD
     by_budget = {a["budget"]: a for a in accounts}
@@ -364,6 +414,7 @@ def build_running(rows, accounts, meters, cfg, own, bench, fits, done, offer, no
         if c["pct7d"] is not None and c["pct5h"] is not None:
             open_by_ac[a["acct"]].append((c["pct7d"], c["pct5h"]))
             first_by_ac[a["acct"]] = min(first_by_ac.get(a["acct"], now), t0)
+    since = now - qp.RATE_S["7d"]
     out = {}
     for a in accounts:
         ac = a["acct"]
@@ -371,14 +422,26 @@ def build_running(rows, accounts, meters, cfg, own, bench, fits, done, offer, no
         if not disps:
             continue
         t0 = first_by_ac[ac]
-        ac_rows = [r for r in meters.get(a["platform"], ()) if r.get("acct") == ac]
+        plat = a["platform"]
+        plan = a.get("plan")
+        ac_rows = [r for r in meters.get(plat, ()) if r.get("acct") == ac]
+        w5 = _w5_map(fits, plan)
+        k = _k_of(fits, plan)
+        est_err = 0.0 if plat in ql.WINDOW_PLATFORMS else qp.EST_ERR.get(plat, qp.METER_ERR)
+        ac_spend = None if (plat in ql.WINDOW_PLATFORMS or spend is None) else [r for r in spend.get(plat, ()) if r[5] == ac]
         rise = [0.0, 0.0]
         for i, w in enumerate(("7d", "5h")):
             used_k, reset_k = ql.QUOTAS[w]
             series = [r for r in ac_rows if r.get(used_k) is not None]
             x, y = _latest_at(series, t0), _latest_at(series, now)
             if x and y:
-                rise[i] = (float(y[used_k]) - float(x[used_k])) if ql.same_window(x.get(reset_k), y.get(reset_k)) else float(y[used_k])
+                k_q = k if w == "7d" else 1.0
+                est_now, _ = qp.live_used(series, ac_spend, w5, k_q, est_err, now, quota=w, plat=plat, since=since)
+                if ql.same_window(x.get(reset_k), y.get(reset_k)):
+                    est_t0, _ = qp.live_used(series, ac_spend, w5, k_q, est_err, t0, quota=w, plat=plat, since=since)
+                    rise[i] = est_now - est_t0
+                else:
+                    rise[i] = est_now
         out[ac] = rp.running_cost(disps, rise[0], rise[1], spread)
     return out, tables
 
@@ -406,11 +469,12 @@ def _inputs(state=None, now=None, table_kinds=()):
     log = os.path.join(state or _paths.state_root(), "usage-log.jsonl")
     since = now - qp.RATE_S["7d"]
     meters = {plat: ql.load_meters(plat, since=since, log=log) for plat in rp.PLATFORM_OF.values()} if os.path.exists(log) else {}
-    accounts = build_accounts(meters, now, state)
+    spend = _load_spend(meters, since, state) if fits.get("plans") else {}
+    accounts = build_accounts(meters, now, state, fits=fits, spend=spend)
     offer, missing = offer_lib.discover(state)
     cfg = _config.effective(SKILL, now)
     trials = trial_states(rows, bench, now, state, cfg=cfg, own=own, fits=fits, offer=offer)
-    running, tables = build_running(rows, accounts, meters, cfg, own, bench, fits, done, offer, now, trial_states=trials, wall=wall)
+    running, tables = build_running(rows, accounts, meters, cfg, own, bench, fits, done, offer, now, trial_states=trials, wall=wall, spend=spend)
     for kind in table_kinds:
         tables.setdefault(kind, rp.build_table(kind, cfg, own, bench, fits, done, offer, trial_states=trials, wall=wall))
     return {"now": now, "cfg": cfg, "bad": bad, "own": own, "bench": bench, "bench_local": bench_local is not None,
