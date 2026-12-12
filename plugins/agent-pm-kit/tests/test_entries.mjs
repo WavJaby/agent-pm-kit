@@ -27,7 +27,7 @@ const ENTRIES = new Set((() => {
 // Computed `import(<expression>)` sites: file -> the one plugin file its expression names (launch: run-tool.mjs by root + path; notes-stop test: the core by its CORE constant).
 const COMPUTED_IMPORTS = new Map([
   ["lib/launch.mjs", "lib/run-tool.mjs"],
-  ["tests/test_notes_stop.mjs", "skills/project-docs/hooks/notes-stop-core.mjs"],
+  ["tests/test_notes_stop.mjs", "skills/project-docs/hooks/notes-stop-core.ts"],
 ]);
 
 test("thin entries: the entry set is non-empty and every entry exists", () => {

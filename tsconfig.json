@@ -15,5 +15,5 @@
     "noEmit": true,
     "skipLibCheck": true
   },
-  "include": ["plugins/agent-pm-kit/lib/**/*.ts", "tools/**/*.ts"]
+  "include": ["plugins/agent-pm-kit/lib/**/*.ts", "plugins/agent-pm-kit/skills/project-docs/hooks/**/*.ts", "tools/**/*.ts"]
 }

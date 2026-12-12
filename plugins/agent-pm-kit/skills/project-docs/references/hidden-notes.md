@@ -113,7 +113,7 @@ private static final int MAX_RETRIES = 3;
 
 ## Lookup: which notes a file gets
 
-Read hook (`notes-context.mjs`, `record`; `notesProject` and `indexKey` in `lib/paths.ts`), per source file:
+Read hook (`hooks/notes-context-core.ts#record`; `notesProject` and `indexKey` in `lib/paths.ts`), per source file:
 
 1. Project = the file's own corpus (nearest root holding `docs/.agent`). A worktree maps to its primary checkout's corpus when that holds one.
 2. Else the session's cwd corpus, when the file is in its code root (or a worktree of it) or under its tree.
@@ -153,7 +153,7 @@ Run `extract --write` before a compact, before a commit, or at a stopping point.
 
 ## Acting on a report
 
-The Stop hook (`notesStop` in `hooks/notes-stop-core.mjs`) runs `notes.py stale` when an annotated file's bytes changed or the index is outdated. A `stale` run that fails blocks once with its error and is not started again until something it reads changes. `STALE`, `STRANDED` and `LOST` block the turn once per distinct report, ever (`blockOnce`); after that they arrive as system messages. Pending markers and the gate status are reported without blocking. In a worker session the docs drift check runs after them (a drift block carries the notice); in a PM session it runs at the next prompt instead (skill project-docs, drift).
+The Stop hook (`notesStop` in `hooks/notes-stop-core.ts`) runs `notes.py stale` when an annotated file's bytes changed or the index is outdated. A `stale` run that fails blocks once with its error and is not started again until something it reads changes. `STALE`, `STRANDED` and `LOST` block the turn once per distinct report, ever (`blockOnce`); after that they arrive as system messages. Pending markers and the gate status are reported without blocking. In a worker session the docs drift check runs after them (a drift block carries the notice); in a PM session it runs at the next prompt instead (skill project-docs, drift).
 
 Code-root markers: the sweep covers the project's own checkout, plus the session's cwd when that is a linked worktree of the project or of its code root (not a UNC code root). A code root is a UNC walk, slow on WSL, so Stop checks code-root files only when this session edited them: its `Edit`/`Write`/`MultiEdit` targets in `.hook-log` (both generations) that key `@code/` and hold a marker. A code-root file changed by a shell command or by another session is not checked; `notes.py pending --checkout DIR` (the code root or one of its worktrees) lists its markers.
 

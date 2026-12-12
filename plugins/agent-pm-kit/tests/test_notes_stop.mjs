@@ -11,7 +11,7 @@ import { test } from "node:test";
 import { PLUGIN, SID, SOURCE_PLUGIN, loadedMs, stopPayload, withHome } from "./harness.mjs";
 
 const HOOK = path.join(PLUGIN, "skills", "project-docs", "hooks", "notes-stop.mjs");
-const CORE = path.join(SOURCE_PLUGIN, "skills", "project-docs", "hooks", "notes-stop-core.mjs"); // library tests import the core, hook tests run the entry
+const CORE = path.join(SOURCE_PLUGIN, "skills", "project-docs", "hooks", "notes-stop-core.ts"); // library tests import the core, hook tests run the entry
 const BEGIN = "<!-- index:begin -->", END = "<!-- index:end -->";
 
 test("notes-stop: a stale index block is never rewritten; once seeded, a new one blocks as drift `generated-stale`", () => {
