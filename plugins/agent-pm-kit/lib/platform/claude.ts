@@ -20,20 +20,17 @@ export interface ClaudeHookInput {
   readonly model?: string;
 }
 
-export function parsePayload(stdin: string): ClaudeHookInput {
-  return JSON.parse(stdin || "{}");
-}
-
-export function readEvent(stdin: string): HookEvent {
-  const p = parsePayload(stdin);
+export function readEvent(stdin: string, { allowEmpty = true }: { allowEmpty?: boolean } = {}): HookEvent {
+  const p: ClaudeHookInput = JSON.parse(allowEmpty ? stdin || "{}" : stdin);
+  const hasTool = p.tool_name != null || p.tool_input != null || p.tool_response != null || p.tool_use_id != null;
   return {
     platform: "claude",
     event: p.hook_event_name as HookEventName | undefined,
     sessionId: p.session_id ?? null,
     cwd: p.cwd ?? null,
     source: p.source ?? null,
-    prompt: p.prompt == null ? null : { text: p.prompt, id: p.prompt_id ?? null },
-    tool: p.tool_name == null ? null : { name: p.tool_name, input: p.tool_input, response: p.tool_response, useId: p.tool_use_id ?? null },
+    prompt: p.prompt == null && p.prompt_id == null ? null : { text: p.prompt ?? "", id: p.prompt_id ?? null },
+    tool: hasTool ? { name: p.tool_name ?? null, input: p.tool_input, response: p.tool_response, useId: p.tool_use_id ?? null } : null,
     subagent: p.agent_id == null && p.agent_type == null ? null : { id: p.agent_id ?? null, type: typeof p.agent_type === "string" ? p.agent_type : null },
     stopActive: Boolean(p.stop_hook_active),
     lastAssistantText: p.last_assistant_message ?? null,
@@ -44,6 +41,7 @@ export function readEvent(stdin: string): HookEvent {
 
 export function render(output: HookOutput): string {
   switch (output.kind) {
+    case "text": return output.text;
     case "context": return JSON.stringify({ hookSpecificOutput: { hookEventName: output.event, additionalContext: output.text } });
     case "block": return JSON.stringify({ decision: "block", reason: output.reason });
     case "notice": return JSON.stringify({ systemMessage: output.message });

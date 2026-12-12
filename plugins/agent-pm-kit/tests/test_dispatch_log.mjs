@@ -9,7 +9,7 @@ import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { completions, inputRecords } from "../lib/sticky.ts";
 import { answerOf, cancelRows, consultBy, consultRows, legacyLines, legacyNodes, modelReminder, roleKindReminder, stopRows } from "../lib/dispatch-log.ts";
-import { hook, lib, rows, withHome } from "./harness.mjs";
+import { claudeEvent, hook, lib, rows, withHome } from "./harness.mjs";
 
 const FIX = fileURLToPath(new URL("./fixtures/dispatch/", import.meta.url));
 const payload = (n) => JSON.parse(fs.readFileSync(path.join(FIX, n), "utf8")).payload;
@@ -30,6 +30,7 @@ test("headless record shares dispatch rows and enforces the event lifecycle", ()
   const script = h.write("record-test.mjs", `
 import assert from "node:assert/strict";
 import { record, postToolRows } from ${JSON.stringify(pathToFileURL(lib("dispatch-log.ts")).href)};
+import { claudeEvent } from ${JSON.stringify(new URL("./harness.mjs", import.meta.url).href)};
 import fs from "node:fs";
 process.chdir(${JSON.stringify(p.proj)});
 const ts = "2026-12-11T00:00:00.000Z";
@@ -38,7 +39,7 @@ const obj = { id: "one", provider: "codex", model: "model", effort: "high", brie
 assert.equal(fs.existsSync(${JSON.stringify(p.file)}), false);
 assert.equal(await record("dispatch", obj, ts), "");
 const rows = () => fs.readFileSync(${JSON.stringify(p.file)}, "utf8").trim().split("\\n").map(JSON.parse);
-const expected = postToolRows({ session_id: "s", tool_name: "mcp__t3-code__delegate_task", tool_input: { task: brief, target: { model: "model" } }, tool_response: JSON.stringify({ taskId: "one", childThreadId: "thread" }) }, ts)[0];
+const expected = postToolRows(claudeEvent({ session_id: "s", tool_name: "mcp__t3-code__delegate_task", tool_input: { task: brief, target: { model: "model" } }, tool_response: JSON.stringify({ taskId: "one", childThreadId: "thread" }) }), ts)[0];
 assert.deepEqual(rows()[0], { ...JSON.parse(JSON.stringify(expected)), tool: "headless", worktrees: [{ path: obj.worktree }] });
 await assert.rejects(record("dispatch", obj, ts), /duplicate/);
 for (const event of ["report", "cancel", "consult"]) await assert.rejects(record(event, { id: "missing", status: "failed", by: "pm" }, ts), /unknown/);
@@ -443,19 +444,19 @@ test("dispatch-log post-tool: Agent brief with Kind: and no model -> one PM note
 test("dispatch-log modelReminder: delegate_task with Kind: and no target.model -> the note; target.model named -> \"\"; a Kind-less brief -> \"\"", () => {
   const task = "Role: tester\nTask: t2\nKind: test\n\nbody";
   const call = (target, t = task) => ({ tool_name: "mcp__t3-code__delegate_task", tool_input: { task: t, target } });
-  assert.ok(modelReminder(call({ providerInstanceId: "codex-1", options: {} })).includes("route.py rank test"));
-  assert.equal(modelReminder(call({ providerInstanceId: "codex-1", model: "gpt-x", options: {} })), "");
-  assert.equal(modelReminder(call({ options: {} }, "Role: tester\nTask: t2\n\nbody")), "");
+  assert.ok(modelReminder(claudeEvent(call({ providerInstanceId: "codex-1", options: {} }))).includes("route.py rank test"));
+  assert.equal(modelReminder(claudeEvent(call({ providerInstanceId: "codex-1", model: "gpt-x", options: {} }))), "");
+  assert.equal(modelReminder(claudeEvent(call({ options: {} }, "Role: tester\nTask: t2\n\nbody"))), "");
 });
 
 test("dispatch-log roleKindReminder: role and kind pairs follow the same map for every model", () => {
   const call = (role, kind) => ({ tool_name: "Agent", tool_input: { prompt: `Role: ${role}\nTask: t\nKind: ${kind}\n` } });
   for (const [role, kind] of [["reviewer", "review"], ["researcher", "research"], ["tester", "test"], ["designer", "design"], ["designer", "plan"], ["implementer", "mechanical"], ["implementer", "bounded"], ["implementer", "unknown"]]) {
-    assert.equal(roleKindReminder(call(role, kind)), "", `${role}/${kind}`);
+    assert.equal(roleKindReminder(claudeEvent(call(role, kind))), "", `${role}/${kind}`);
   }
-  assert.equal(roleKindReminder(call("reviewer", "bounded")), "Role/Kind mismatch: Role: reviewer does not fit Kind: bounded; use Role: implementer.");
-  assert.equal(roleKindReminder(call("designer", "review")), "Role/Kind mismatch: Role: designer does not fit Kind: review; use Role: reviewer.");
-  assert.equal(roleKindReminder({ tool_name: "Agent", tool_input: { prompt: "Kind: test\n" } }), "");
+  assert.equal(roleKindReminder(claudeEvent(call("reviewer", "bounded"))), "Role/Kind mismatch: Role: reviewer does not fit Kind: bounded; use Role: implementer.");
+  assert.equal(roleKindReminder(claudeEvent(call("designer", "review"))), "Role/Kind mismatch: Role: designer does not fit Kind: review; use Role: reviewer.");
+  assert.equal(roleKindReminder(claudeEvent({ tool_name: "Agent", tool_input: { prompt: "Kind: test\n" } })), "");
 });
 
 test("dispatch-log post-tool adds one role/kind mismatch note while keeping named-model calls quiet", () => withHome((h) => {
@@ -819,24 +820,24 @@ function dispatchWorker(h, p) {
 test("dispatch-log answerOf: respond -> the answer values (question text dropped); a CONSULT-ANSWER send -> its text and the resumed taskId; other actions, tools and messages -> null", () => {
   const respondIn = (input) => ({ tool_name: "mcp__t3-code__t3_pending_request", tool_input: { threadId: THREAD_ID, requestId: "req-1", action: "respond", ...input } });
   const sendIn = (message, response = JSON.stringify({ taskId: RESUMED })) => ({ tool_name: "mcp__t3-code__t3_thread_send", tool_input: { threadId: THREAD_ID, message }, tool_response: response });
-  assert.deepEqual(answerOf(respondIn({ answers: { "Which option?": "B", "How many?": 2 } })), { thread: THREAD_ID, answers: ["B", "2"] });
-  assert.equal(answerOf(respondIn({ action: "list" })), null);
-  assert.equal(answerOf(respondIn({ action: "read" })), null);
-  assert.equal(answerOf(respondIn({ answers: "B" })), null);
-  assert.equal(answerOf({ tool_name: "mcp__t3-code__t3_pending_request", tool_input: { action: "respond", answers: { q: "B" } } }), null); // no threadId
-  assert.deepEqual(answerOf(sendIn("CONSULT-ANSWER:  use option B ")), { thread: THREAD_ID, answers: ["use option B"], resumed: RESUMED });
-  assert.deepEqual(answerOf(sendIn("CONSULT-ANSWER: y", JSON.stringify({ status: "queued" }))), { thread: THREAD_ID, answers: ["y"] }); // no taskId: no resumed
-  assert.equal(answerOf(sendIn("plain message")), null);
-  assert.equal(answerOf({ tool_name: "mcp__t3-code__t3_thread_read", tool_input: { threadId: THREAD_ID } }), null);
+  assert.deepEqual(answerOf(claudeEvent(respondIn({ answers: { "Which option?": "B", "How many?": 2 } }))), { thread: THREAD_ID, answers: ["B", "2"] });
+  assert.equal(answerOf(claudeEvent(respondIn({ action: "list" }))), null);
+  assert.equal(answerOf(claudeEvent(respondIn({ action: "read" }))), null);
+  assert.equal(answerOf(claudeEvent(respondIn({ answers: "B" }))), null);
+  assert.equal(answerOf(claudeEvent({ tool_name: "mcp__t3-code__t3_pending_request", tool_input: { action: "respond", answers: { q: "B" } } })), null); // no threadId
+  assert.deepEqual(answerOf(claudeEvent(sendIn("CONSULT-ANSWER:  use option B "))), { thread: THREAD_ID, answers: ["use option B"], resumed: RESUMED });
+  assert.deepEqual(answerOf(claudeEvent(sendIn("CONSULT-ANSWER: y", JSON.stringify({ status: "queued" })))), { thread: THREAD_ID, answers: ["y"] }); // no taskId: no resumed
+  assert.equal(answerOf(claudeEvent(sendIn("plain message"))), null);
+  assert.equal(answerOf(claudeEvent({ tool_name: "mcp__t3-code__t3_thread_read", tool_input: { threadId: THREAD_ID } })), null);
 });
 
 test("dispatch-log consultRows: the row of the dispatch whose thread is the answer's; keys t/ts/session/id/thread/answers (+ resumed), no question text; no dispatch of that thread -> []", () => {
   const ts = "2026-12-09T10:05:00.000Z";
   const ledger = [{ t: "dispatch", ts: "2026-12-09T10:00:00.000Z", session: "s0", id: "task-a", thread: "thread:a" }, { t: "dispatch", ts: "2026-12-09T10:01:00.000Z", session: "s0", id: TASK_ID, thread: THREAD_ID }];
   const p = { session_id: "s1" };
-  assert.deepEqual(consultRows(p, { thread: THREAD_ID, answers: ["B"] }, ledger, ts), [{ t: "consult", ts, session: "s1", id: TASK_ID, thread: THREAD_ID, answers: ["B"] }]);
-  assert.deepEqual(consultRows(p, { thread: THREAD_ID, answers: ["B"], resumed: RESUMED }, ledger, ts), [{ t: "consult", ts, session: "s1", id: TASK_ID, thread: THREAD_ID, answers: ["B"], resumed: RESUMED }]);
-  assert.deepEqual(consultRows(p, { thread: "thread:none", answers: ["B"] }, ledger, ts), []);
+  assert.deepEqual(consultRows(claudeEvent(p), { thread: THREAD_ID, answers: ["B"] }, ledger, ts), [{ t: "consult", ts, session: "s1", id: TASK_ID, thread: THREAD_ID, answers: ["B"] }]);
+  assert.deepEqual(consultRows(claudeEvent(p), { thread: THREAD_ID, answers: ["B"], resumed: RESUMED }, ledger, ts), [{ t: "consult", ts, session: "s1", id: TASK_ID, thread: THREAD_ID, answers: ["B"], resumed: RESUMED }]);
+  assert.deepEqual(consultRows(claudeEvent(p), { thread: "thread:none", answers: ["B"] }, ledger, ts), []);
 });
 
 test("dispatch-log consultBy: review only when an answer starts with [by review] (blanks before it ignored); any other answer -> pm", () => {
@@ -852,16 +853,16 @@ test("dispatch-log stopRows: a CONSULT: relay is a question (no row); the resume
   const dispatch = { t: "dispatch", ts, session: "s0", id: TASK_ID, thread: THREAD_ID };
   const consult = { t: "consult", ts, session: "s1", id: TASK_ID, thread: THREAD_ID, answers: ["B"], resumed: RESUMED };
   const f = h.write("t.jsonl", jsonl(completionRelay(TASK_ID, THREAD_ID, "CONSULT: A or B?"), completionRelay(RESUMED, THREAD_ID, "report body")));
-  assert.deepEqual(stopRows({ transcript_path: f, session_id: "s1" }, [dispatch], ts), []); // the question writes nothing; the resumed relay has no attempt yet
-  assert.deepEqual(stopRows({ transcript_path: f, session_id: "s1" }, [dispatch, consult], ts), [{ t: "report", ts, session: "s1", id: TASK_ID, status: "completed" }]);
+  assert.deepEqual(stopRows(claudeEvent({ transcript_path: f, session_id: "s1" }), [dispatch], ts), []); // the question writes nothing; the resumed relay has no attempt yet
+  assert.deepEqual(stopRows(claudeEvent({ transcript_path: f, session_id: "s1" }), [dispatch, consult], ts), [{ t: "report", ts, session: "s1", id: TASK_ID, status: "completed" }]);
 }));
 
 test("dispatch-log cancelRows: task_cancel of a resumed task -> the cancelled report of its attempt (the dispatch id); none once that attempt is reported", () => {
   const ts = "2026-12-09T10:07:00.000Z";
   const ledger = [{ t: "dispatch", ts, session: "s0", id: TASK_ID, thread: THREAD_ID }, { t: "consult", ts, session: "s1", id: TASK_ID, thread: THREAD_ID, answers: ["B"], resumed: RESUMED }];
-  const cancel = { session_id: "s1", tool_input: { reason: "Manager: stop." }, tool_response: JSON.stringify({ taskId: RESUMED, status: "cancel_requested" }) };
-  assert.deepEqual(cancelRows(cancel, ledger, ts), [{ t: "report", ts, session: "s1", id: TASK_ID, status: "cancelled", reason: "Manager: stop." }]);
-  assert.deepEqual(cancelRows(cancel, [...ledger, { t: "report", ts, session: "s1", id: TASK_ID, status: "completed" }], ts), []);
+  const cancel = { session_id: "s1", tool_name: "mcp__t3-code__task_cancel", tool_input: { reason: "Manager: stop." }, tool_response: JSON.stringify({ taskId: RESUMED, status: "cancel_requested" }) };
+  assert.deepEqual(cancelRows(claudeEvent(cancel), ledger, ts), [{ t: "report", ts, session: "s1", id: TASK_ID, status: "cancelled", reason: "Manager: stop." }]);
+  assert.deepEqual(cancelRows(claudeEvent(cancel), [...ledger, { t: "report", ts, session: "s1", id: TASK_ID, status: "completed" }], ts), []);
 });
 
 test("dispatch-log completions: consult: true only when the T3 relay's first non-empty body line is CONSULT: (a preface line is not read: named limit, the turn end counts as a report)", () => withHome((h) => {

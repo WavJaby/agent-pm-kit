@@ -21,6 +21,7 @@ import { appendFileSync, existsSync, readFileSync, renameSync, statSync } from "
 import { dirname } from "node:path";
 import { PM, WORKER, addContext, role, sticky } from "../../../lib/sticky.ts";
 import { hookError } from "../../../lib/hook-errors.ts";
+import { readHookEvent } from "../../../lib/platform/index.ts";
 import type { PlatformName } from "../../../lib/platform/types.ts";
 import { canonPath, docsPaths, indexKey, layoutOn, notesProject, projectRoot, SOURCE_SUFFIXES } from "../../../lib/paths.ts";
 
@@ -128,7 +129,7 @@ function logOutcome(project: string, row: OutcomeRow) {
 }
 
 // Notes for the files, in order, within TEXT_CAP ("" when none). Each source file of a project, and each corpus .md an edit tool targets, logs one row there.
-export function hiddenContext(files: string[], event: string, cwd: string | null | undefined, session: string | null = null, tool: string | null = null, transcript: string | null = null): string {
+export function hiddenContext(files: string[], event: string | undefined, cwd: string | null | undefined, session: string | null = null, tool: string | null = null, transcript: string | null = null): string {
   const recs: RecordResult[] = [];
   for (const file of files) {
     try {
@@ -146,18 +147,13 @@ export function hiddenContext(files: string[], event: string, cwd: string | null
 }
 
 // Claude hook body, called by notes-context.mjs: stdin JSON -> one file -> one envelope.
-export function main(_platform: PlatformName): void {
-  let raw = "";
-  process.stdin.on("data", (c) => (raw += c));
-  process.stdin.on("end", () => {
-    try {
-      const ev = JSON.parse(raw);
-      const file = ev?.tool_input?.file_path;
-      const text = file ? hiddenContext([file], ev.hook_event_name, ev.cwd, ev.session_id, ev.tool_name, ev.transcript_path) : "";
-      if (text) addContext(ev.hook_event_name, sticky("notes-context", role(ev) === PM ? PM : WORKER, text));
-    } catch (e) {
-      hookError("notes-context", e); // silent to the turn, logged
-    }
-    process.exit(0);
-  });
+export function main(platform: PlatformName): void {
+  try {
+    const ev = readHookEvent(platform, { allowEmpty: false });
+    const file = (ev.tool?.input as { file_path?: string } | undefined)?.file_path;
+    const text = file ? hiddenContext([file], ev.event, ev.cwd, ev.sessionId, ev.tool?.name, ev.transcript?.ref) : "";
+    if (text) addContext(ev, sticky("notes-context", role(ev) === PM ? PM : WORKER, text));
+  } catch (e) {
+    hookError("notes-context", e); // silent to the turn, logged
+  }
 }

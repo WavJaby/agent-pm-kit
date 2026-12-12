@@ -133,8 +133,9 @@ test("pace: a user config without route.room_min reads the shipped 0.9 (0.85 spe
   write(".agent-pm-kit/usage-log.jsonl", "");
   write(".agent-pm-kit/delegation-orchestrator/config.json", JSON.stringify({ "pace.check_s": 30 }));
   const drive = (name, quota, sid = SID, ctx = QUIET_CTX) => `import { pace } from ${JSON.stringify(new URL("../lib/pace.ts", import.meta.url).href)};
+import { claudeEvent } from ${JSON.stringify(new URL("./harness.mjs", import.meta.url).href)};
 const p = { session_id: ${JSON.stringify(sid)}, cwd: ${JSON.stringify(home)}, transcript_path: "t.jsonl" };
-const text = await pace(p, "prompt", async (n) => (n === "context_usage.py" ? ${JSON.stringify(ctx)} : ${JSON.stringify(quota)}));
+const text = await pace(claudeEvent(p), "prompt", async (n) => (n === "context_usage.py" ? ${JSON.stringify(ctx)} : ${JSON.stringify(quota)}));
 process.stdout.write(JSON.stringify({ ${name}: text }));`;
   const at85 = write("drive-085.mjs", drive("text", row("0123ab", { room: "0.85" })));
   const o1 = JSON.parse(run(at85).out);
@@ -217,14 +218,15 @@ test("pace: with a log, prompt measures (both tools asked) and writes the sessio
   write(".agent-pm-kit/usage-log.jsonl", "");
   const script = write("drive.mjs", `import fs from "node:fs";
 import { pace } from ${JSON.stringify(new URL("../lib/pace.ts", import.meta.url).href)};
+import { claudeEvent } from ${JSON.stringify(new URL("./harness.mjs", import.meta.url).href)};
 const p = { session_id: ${JSON.stringify(SID)}, cwd: ${JSON.stringify(home)}, transcript_path: "t.jsonl" };
 const asked = [];
 const tool = async (name, args) => (asked.push(name), name === "context_usage.py" ? ${JSON.stringify(CTX)} : "");
-const prompt = await pace(p, "prompt", tool);
+const prompt = await pace(claudeEvent(p), "prompt", tool);
 const file = ${JSON.stringify(path.join(state, "cache", "pace", `${SID}.json`))};
 const before = fs.readFileSync(file, "utf8");
 const n = asked.length;
-const later = await pace(p, "tool", tool);
+const later = await pace(claudeEvent(p), "tool", tool);
 process.stdout.write(JSON.stringify({ prompt, asked: asked.slice(0, n), later, askedLater: asked.slice(n), same: fs.readFileSync(file, "utf8") === before, t: JSON.parse(before).t }));`);
   const r = run(script);
   assert.equal(r.rc, 0, r.err);
@@ -253,11 +255,12 @@ test("pace hook: with an account in the log, the direct run measures without a s
 test("pace: context_usage timing out keeps the previous band, emits no CHANGE, and logs to hook-errors.log", () => withHome(({ home, state, run, write }) => {
   write(".agent-pm-kit/usage-log.jsonl", "");
   const script = write("drive.mjs", `import { pace } from ${JSON.stringify(new URL("../lib/pace.ts", import.meta.url).href)};
+import { claudeEvent } from ${JSON.stringify(new URL("./harness.mjs", import.meta.url).href)};
 const p = { session_id: ${JSON.stringify(SID)}, cwd: ${JSON.stringify(home)} };
 const ctx = ${JSON.stringify(CTX.replace("under 50 % (fixture rule)", "over 80 % (fixture rule)"))};
 const tool = (timedOut) => async (name) => (name === "context_usage.py" ? (timedOut ? null : ctx) : "");
-await pace(p, "prompt", tool(false));
-const text = await pace(p, "prompt", tool(true));
+await pace(claudeEvent(p), "prompt", tool(false));
+const text = await pace(claudeEvent(p), "prompt", tool(true));
 process.stdout.write(text);`);
   const r = run(script);
   assert.equal(r.rc, 0, r.err);
@@ -271,13 +274,14 @@ test("pace: a context_usage timeout while the state reads no usage keeps the nul
   write(".agent-pm-kit/usage-log.jsonl", "");
   const script = write("drive.mjs", `import fs from "node:fs";
 import { pace } from ${JSON.stringify(new URL("../lib/pace.ts", import.meta.url).href)};
+import { claudeEvent } from ${JSON.stringify(new URL("./harness.mjs", import.meta.url).href)};
 const p = { session_id: ${JSON.stringify(SID)}, cwd: ${JSON.stringify(home)} };
 const reading = (ctx) => async (name) => (name === "context_usage.py" ? ctx : "");
 const file = ${JSON.stringify(path.join(state, "cache", "pace", `${SID}.json`))};
-const first = await pace(p, "prompt", reading(${JSON.stringify(`parent ${SID}: no main-thread usage in t.jsonl`)}));
-const timedOut = await pace(p, "prompt", reading(null));
+const first = await pace(claudeEvent(p), "prompt", reading(${JSON.stringify(`parent ${SID}: no main-thread usage in t.jsonl`)}));
+const timedOut = await pace(claudeEvent(p), "prompt", reading(null));
 const band = JSON.parse(fs.readFileSync(file, "utf8")).band;
-const next = await pace(p, "prompt", reading(${JSON.stringify(CTX.replace("under 50 % (fixture rule)", "normal"))}));
+const next = await pace(claudeEvent(p), "prompt", reading(${JSON.stringify(CTX.replace("under 50 % (fixture rule)", "normal"))}));
 process.stdout.write(JSON.stringify({ first, timedOut, band, next }));`);
   const r = run(script);
   assert.equal(r.rc, 0, r.err);
@@ -323,12 +327,13 @@ function wrap({ state, write, run }, steps) {
   const script = write("wrap.mjs", `import fs from "node:fs";
 import path from "node:path";
 import { wrapUp } from ${JSON.stringify(new URL("../lib/pace.ts", import.meta.url).href)};
+import { claudeEvent } from ${JSON.stringify(new URL("./harness.mjs", import.meta.url).href)};
 const out = [];
 for (const s of ${JSON.stringify(steps)}) {
   const file = path.join(${JSON.stringify(path.join(state, "cache", "pace"))}, "worker-" + s.p.session_id + (s.p.agent_id ? "." + s.p.agent_id : "") + ".json");
   if (s.fresh) fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, "utf8")), t: 0 }));
   let args = null;
-  const text = await wrapUp(s.p, async (name, a) => { args = [name, ...a]; return s.reply; });
+  const text = await wrapUp(claudeEvent(s.p), async (name, a) => { args = [name, ...a]; return s.reply; });
   out.push({ text, args });
 }
 process.stdout.write(JSON.stringify(out));`);
@@ -431,10 +436,11 @@ test("pace prompt: digit-only changes stay quiet; room, band, closed and policy 
   const script = write("pace-repeat.mjs", `import fs from "node:fs";
 import path from "node:path";
 import { pace } from ${JSON.stringify(new URL("../lib/pace.ts", import.meta.url).href)};
+import { claudeEvent } from ${JSON.stringify(new URL("./harness.mjs", import.meta.url).href)};
 import { stateRoot } from ${JSON.stringify(new URL("../lib/paths.ts", import.meta.url).href)};
 const sid = ${JSON.stringify(SID)}, p = { session_id: sid, cwd: ${JSON.stringify(home)} };
 let ctx = ${JSON.stringify(CTX)}, quota = ${JSON.stringify(row("0123ab", { room: "0.85" }))};
-const read = async (name) => name === "context_usage.py" ? ctx : quota, prompt = () => pace(p, "prompt", read);
+const read = async (name) => name === "context_usage.py" ? ctx : quota, prompt = () => pace(claudeEvent(p), "prompt", read);
 const first = await prompt(); ctx = ctx.replace("45K", "46K"); quota = ${JSON.stringify(row("0123ab", { room: "0.86" }))};
 const repeat = await prompt(); quota = ${JSON.stringify(row("0123ab", { room: "0.95" }))};
 const room = await prompt(); ctx = ctx.replace("under 50 % (fixture rule)", "over 80 % (fixture rule)");
@@ -461,14 +467,15 @@ test("pace prompt: missing, malformed or unwritable state cannot silence the ful
   const script = write("pace-state-failure.mjs", `import fs from "node:fs";
 import path from "node:path";
 import { pace } from ${JSON.stringify(new URL("../lib/pace.ts", import.meta.url).href)};
+import { claudeEvent } from ${JSON.stringify(new URL("./harness.mjs", import.meta.url).href)};
 import { stateRoot } from ${JSON.stringify(new URL("../lib/paths.ts", import.meta.url).href)};
 const p = { session_id: ${JSON.stringify(SID)}, cwd: ${JSON.stringify(home)} };
 const ctx = ${JSON.stringify(QUIET_CTX)}, quota = ${JSON.stringify(row("0123ab", { state: "closed 7d full", room: "0.20", left: "0", tl: "0", u5: "100" }))};
 const read = async (name) => name === "context_usage.py" ? ctx : quota;
-const first = await pace(p, "prompt", read), dir = path.join(stateRoot(), "cache", "pace"), file = path.join(dir, ${JSON.stringify(SID + ".json")});
-fs.writeFileSync(file, "{broken"); const broken = await pace(p, "prompt", read);
+const first = await pace(claudeEvent(p), "prompt", read), dir = path.join(stateRoot(), "cache", "pace"), file = path.join(dir, ${JSON.stringify(SID + ".json")});
+fs.writeFileSync(file, "{broken"); const broken = await pace(claudeEvent(p), "prompt", read);
 fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(path.dirname(dir), { recursive: true }); fs.writeFileSync(dir, "blocked");
-const unwritable = await pace(p, "prompt", read);
+const unwritable = await pace(claudeEvent(p), "prompt", read);
 process.stdout.write(JSON.stringify({ first, broken, unwritable }));`);
   const r = run(script);
   assert.equal(r.rc, 0, r.err);

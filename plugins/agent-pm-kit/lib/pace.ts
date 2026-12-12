@@ -13,18 +13,19 @@ import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { PM, WORKER, addContext, firstPrompt, readPayload, replyIsRead, role, sticky } from "./sticky.ts";
+import { PM, WORKER, addContext, firstPrompt, replyIsRead, role, sticky } from "./sticky.ts";
 import { hookError } from "./hook-errors.ts";
 import { NAME, home, stateRoot, usageLog } from "./paths.ts";
 import { activeOverrides, activeTemps, configLine, effective, family, forFamily, localWhen, storedKey } from "./config.ts";
 import { toolArgv } from "./run-tool.mjs";
 import { KIND_LINE, capSub } from "./worker-caps.ts";
-import type { PlatformName } from "./platform/types.ts";
+import { readHookEvent } from "./platform/index.ts";
+import type { HookEvent, PlatformName } from "./platform/types.ts";
 
 const SCRIPTS = fileURLToPath(new URL("../skills/delegation-orchestrator/scripts/", import.meta.url));
 const STATE_DIR = join(stateRoot(), "cache", "pace");
 const SKILL = "delegation-orchestrator";
-const validSession = (id: string | null | undefined): boolean => /^[0-9a-f-]{36}$/.test(id ?? "");
+const validSession = (id: string | null | undefined): id is string => /^[0-9a-f-]{36}$/.test(id ?? "");
 // pace.check_s (tool-hook throttle): config key, derivation in its doc; read per run (an unreadable user file reads as the shipped values). Stale = quota_status's per-platform default (no --stale).
 const TOOL_TIMEOUT_MS = 8_000; // settings timeout is 15 s
 // quota_status line: '<acct> [<label>] <state> room <r> left <l> % time-left <t> % used5 <u> [used7 ... at-reset <P> % [surplus|bind5]] 7d reset <when> 5h reset <when>'; state = first | open | closed <why>
@@ -36,18 +37,18 @@ const WRAP = 1, CAP = 2; // wrapUp levels, said once each
 type ToolReader = (script: string, args: string[]) => Promise<string | null>;
 
 /** Entry body (hooks/pace.mjs): stdin payload -> sticky text on stdout; argv[2] = prompt | tool. */
-export async function main(_platform: PlatformName) {
+export async function main(platform: PlatformName) {
   try {
-    const p = readPayload();
+    const p = readHookEvent(platform);
     const r = role(p);
     if (r === WORKER && process.argv[2] === "tool") {
       // a Worker's own wrap-up; no replyIsRead gate: the text goes to the worker's context, never to a parsed reply
       const text = await wrapUp(p).catch((e) => (hookError("pace", e), ""));
-      if (text) addContext("PostToolUse", text);
+      if (text) addContext({ platform: p.platform, event: "PostToolUse" }, text);
     } else if (replyIsRead() && r === PM) {
       const mode = process.argv[2]!;
       const text = await pace(p, mode).catch((e) => (hookError("pace", e), ""));
-      if (text) addContext(mode === "prompt" ? "UserPromptSubmit" : "PostToolUse", text);
+      if (text) addContext({ platform: p.platform, event: mode === "prompt" ? "UserPromptSubmit" : "PostToolUse" }, text);
     }
   } catch (e) {
     hookError("pace", e);
@@ -56,10 +57,10 @@ export async function main(_platform: PlatformName) {
 
 
 /** One hook run -> sticky text, "" when silent. prompt always measures; tool measures unless the last measure is younger than pace.check_s. */
-export async function pace(p: any, mode: string, runTool: ToolReader = run): Promise<string> {
+export async function pace(p: HookEvent, mode: string, runTool: ToolReader = run): Promise<string> {
   if (mode !== "prompt" && mode !== "tool") throw new Error(`unknown mode ${mode}`);
   if (!existsSync(usageLog())) return "";
-  const file = join(STATE_DIR, `${validSession(p.session_id) ? p.session_id : "unknown"}.json`);
+  const file = join(STATE_DIR, `${validSession(p.sessionId) ? p.sessionId : "unknown"}.json`);
   const old = readState(file);
   const now = Date.now() / 1000;
   const cfg = effective(SKILL, now);
@@ -94,13 +95,13 @@ export function resetPromptState(sessionId: string): void {
 }
 
 /** Worker wrap-up text for one PostToolUse of a Worker payload, "" when silent (see the header). State <state>/cache/pace/worker-<session>[.<agent>].json = {t, said, ext}: last measure time + highest level said under extension ext (null = none). */
-export async function wrapUp(p: any, runTool: ToolReader = run): Promise<string> {
-  const agent = typeof p.agent_id === "string" && /^[\w-]+$/.test(p.agent_id) ? p.agent_id : "";
-  if (p.agent_id !== undefined && !(agent && String(p.agent_type ?? "").startsWith(AGENT_PREFIX))) return ""; // a subagent that is no pm-kit role agent (Explore, ...)
+export async function wrapUp(p: HookEvent, runTool: ToolReader = run): Promise<string> {
+  const agent = typeof p.subagent?.id === "string" && /^[\w-]+$/.test(p.subagent.id) ? p.subagent.id : "";
+  if (p.subagent?.id != null && !(agent && String(p.subagent?.type ?? "").startsWith(AGENT_PREFIX))) return ""; // a subagent that is no pm-kit role agent (Explore, ...)
   const brief = briefOf(p);
   const sub = brief.role === "researcher" ? null : capSub(brief.kind as string);
   if (!sub) return "";
-  const sid = validSession(p.session_id) ? p.session_id : "unknown";
+  const sid = validSession(p.sessionId) ? p.sessionId : "unknown";
   const file = join(STATE_DIR, `worker-${sid}${agent ? `.${agent}` : ""}.json`);
   const old = readState(file);
   const now = Date.now() / 1000;
@@ -117,17 +118,17 @@ export async function wrapUp(p: any, runTool: ToolReader = run): Promise<string>
 }
 
 /** {role, kind} of a Worker payload: a native agent's role from its agent_type, kind null (its payload carries the parent's transcript); else the first prompt's `Role:` (default implementer) and `Kind:` lines. */
-function briefOf(p: any): { role: string; kind: string | null } {
-  if (p.agent_id !== undefined) return { role: String(p.agent_type ?? "").slice(AGENT_PREFIX.length), kind: null };
-  const text = firstPrompt(p.transcript_path) ?? "";
+function briefOf(p: HookEvent): { role: string; kind: string | null } {
+  if (p.subagent?.id != null) return { role: String(p.subagent?.type ?? "").slice(AGENT_PREFIX.length), kind: null };
+  const text = firstPrompt(p.transcript?.ref) ?? "";
   return { role: ROLE_LINE.exec(text)?.[1] ?? "implementer", kind: KIND_LINE.exec(text)?.[1] ?? null };
 }
 
 /** {tokens, model, ext} of the worker's own context (context_usage.py --json; --agent for a native subagent, whose transcript_path is its parent's; ext = its live extension K or null), null when not readable. */
-async function ownContext(p: any, agent: string, runTool: ToolReader): Promise<{ tokens: number; model: string; ext: number | null } | null> {
+async function ownContext(p: HookEvent, agent: string, runTool: ToolReader): Promise<{ tokens: number; model: string; ext: number | null } | null> {
   const args = ["--json", "--cwd", String(p.cwd ?? home())];
-  if (p.transcript_path) args.push("--transcript", p.transcript_path);
-  else if (/^[0-9a-f-]{36}$/.test(p.session_id ?? "")) args.push("--session", p.session_id);
+  if (p.transcript?.ref) args.push("--transcript", p.transcript?.ref);
+  else if (validSession(p.sessionId)) args.push("--session", p.sessionId);
   else return null;
   if (agent) args.push("--agent", agent);
   try {
@@ -151,10 +152,10 @@ export function wrapNote(tokens: number, capK: any, pct: number, model: string, 
 }
 
 /** Both tools at once; their text goes to summarize(). context_usage timing out is its own state: logged, and ctx + band stay as `old` had them, so no band change is emitted from a missing reading. */
-async function measure(p: any, old: any, runTool: ToolReader): Promise<any> {
+async function measure(p: HookEvent, old: any, runTool: ToolReader): Promise<any> {
   const args = ["--state", "--cwd", String(p.cwd ?? home())];
-  if (p.transcript_path) args.push("--transcript", p.transcript_path); // the cwd moves with the shell; the transcript does not
-  else if (/^[0-9a-f-]{36}$/.test(p.session_id ?? "")) args.push("--session", p.session_id);
+  if (p.transcript?.ref) args.push("--transcript", p.transcript?.ref); // the cwd moves with the shell; the transcript does not
+  else if (validSession(p.sessionId)) args.push("--session", p.sessionId);
   const [ctxText, quotaText] = await Promise.all([runTool("context_usage.py", args), runTool("quota_status.py", [])]);
   const s = summarize(ctxText ?? "", quotaText ?? "");
   if (ctxText === null) {

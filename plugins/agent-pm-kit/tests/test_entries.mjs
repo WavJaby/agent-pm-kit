@@ -10,6 +10,15 @@ import { claudeEvent, hook, rows, SID, startPayload, stopPayload, withHome } fro
 import { render } from "../lib/platform/claude.ts";
 import { PM, WORKER, role } from "../lib/sticky.ts";
 
+test("hook stdin is read by platform adapters", () => {
+  const dirs = ["lib", "hooks", "skills"];
+  const files = dirs.flatMap((dir) => [".ts", ".mjs"].flatMap((ext) => walk(path.join(PLUGIN, dir), ext)));
+  const readsHookStdin = /\bprocess\s*\.\s*stdin\b|\bJSON\s*\.\s*parse\s*\(\s*readFileSync\s*\(\s*0\s*,/;
+  const offenders = files.map((file) => path.relative(PLUGIN, file).split(path.sep).join("/"))
+    .filter((file) => !file.startsWith("lib/platform/") && readsHookStdin.test(fs.readFileSync(path.join(PLUGIN, file), "utf8")));
+  assert.deepEqual(offenders, []);
+});
+
 const PLUGIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SELF = path.normalize(fileURLToPath(import.meta.url));
 

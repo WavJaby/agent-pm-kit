@@ -24,12 +24,11 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runTool } from "../../../lib/run-tool.mjs"; // uv from tools.json or PATH, the one way node starts a Python tool
 import { PM, WORKER, role, sticky } from "../../../lib/sticky.ts";
-import type { ClaudeHookInput } from "../../../lib/sticky.ts";
 import { canonPath, CODE_KEY, DOCS_TABLE, docsPaths, findRoot, indexKey, KEYED_LINE, keyPath, layoutOn, optInLines, projectRoot, SOURCE_SUFFIXES } from "../../../lib/paths.ts";
 import { hookError } from "../../../lib/hook-errors.ts";
-import type { PlatformName } from "../../../lib/platform/types.ts";
+import { readHookEvent, renderHookOutput } from "../../../lib/platform/index.ts";
+import type { HookEvent, PlatformName } from "../../../lib/platform/types.ts";
 
-type HookEvent = ClaudeHookInput | null | undefined;
 type ContextOutcome = { kind: "context"; message: string };
 type NoticeOutcome = { kind: "notice"; message: string };
 type BlockOutcome = { kind: "block"; reason: string };
@@ -371,15 +370,15 @@ function say(message: string): NoticeOutcome {
 // mode: "stop" | "prompt". Drift + one_line are the PM's at "prompt" (UserPromptSubmit context riding the manager's next turn):
 // at Stop they started an extra model turn the UI collapses. A worker gets one prompt (its brief) -> its checks stay at Stop, so it fixes its own
 // links before handing back. Notes stay at Stop for both: they can lose data.
-export function notesStop(ev: ClaudeHookInput, { statePrefix = "", mode = "stop" }: { statePrefix?: string; mode?: "stop" | "prompt" } = {}): Outcome | undefined {
-  const root = projectRoot(ev?.cwd || process.cwd());
+export function notesStop(ev: HookEvent, { statePrefix = "", mode = "stop" }: { statePrefix?: string; mode?: "stop" | "prompt" } = {}): Outcome | undefined {
+  const root = projectRoot(ev.cwd || process.cwd());
   if (!root) return undefined;
   const pm = pmSession(ev);
   if (mode === "prompt" && !pm) return undefined;
   let held: Set<string> | undefined, own: Set<string> | undefined;
   const ctx: StopContext = {
     prefix: statePrefix, prompt: mode === "prompt", worker: !pm,
-    held: () => (held ??= heldFiles(root, ev?.session_id)), own: () => (own ??= ownFiles(root, ev?.session_id)),
+    held: () => (held ??= heldFiles(root, ev.sessionId)), own: () => (own ??= ownFiles(root, ev.sessionId)),
   };
   if (mode === "prompt") {
     const parts = [driftCheck(root, ev, ctx), oneLineCheck(root, ctx)].filter(Boolean).map((o) => (o as MessageOutcome).message);
@@ -416,7 +415,7 @@ export function notesStop(ev: ClaudeHookInput, { statePrefix = "", mode = "stop"
 // reaches a stopping point. This reports; it does not act.
 //
 // ! do not defer indefinitely. A marker sits in a human-facing doc block (docstring, Javadoc) and is one `--no-verify` from shipping. A session is fine; a month is not.
-function notesCheck(root: string, ev: ClaudeHookInput, ctx: StopContext): Outcome | undefined {
+function notesCheck(root: string, ev: HookEvent, ctx: StopContext): Outcome | undefined {
   if (!layoutOn(root) || !existsSync(docsPaths(root).notes)) return undefined;
 
   // Drift in notes that already exist is the half that loses data, so it still blocks, and it
@@ -439,8 +438,8 @@ function notesCheck(root: string, ev: ClaudeHookInput, ctx: StopContext): Outcom
   }
 
   // Pending markers: a plain substring sweep, no `uv`, no write. Never blocks. Project files: the full sweep; code-root files: this session's edits only.
-  const own = worktreeMarked(root, ev?.cwd);
-  const marked = [...new Set([...markedFiles(root), ...own.keys, ...markedCodeFiles(root, ev?.session_id)])];
+  const own = worktreeMarked(root, ev.cwd);
+  const marked = [...new Set([...markedFiles(root), ...own.keys, ...markedCodeFiles(root, ev.sessionId)])];
   if (!marked.length) return gateCheck(root);
   const shown = marked.slice(0, 3).join(", ");
   const worktree = own.keys.length ? ` In this worktree (${own.dir}): run it from there.`
@@ -556,7 +555,7 @@ function parseFindings(out: string): string[] {
 // Opt-in marker: the drift half runs only where `docs/.agent/.project-docs` exists. The hook never writes it (the manager's decision, carried out by `docs_state.py init` or
 // by hand); one stat decides, so a project that did not opt in gets no uv start and no file. Whether it is committed is the project's choice.
 // Not docs/.drift-state (machine state, rewritten every docs change: unfit to commit) nor a CLAUDE.md field (often local, prose to parse).
-const pmSession = (ev: HookEvent): boolean => role((ev ?? {}) as ClaudeHookInput) === PM;
+const pmSession = (ev: HookEvent): boolean => role(ev) === PM;
 
 function driftCheck(root: string, ev: HookEvent, ctx: StopContext): Outcome | undefined {
   if (!layoutOn(root)) return undefined; // no marker or dispatch-only: no drift (the opt-in question is project-state.mjs prompt)
@@ -614,7 +613,7 @@ function driftCheck(root: string, ev: HookEvent, ctx: StopContext): Outcome | un
   const areas = parseAreas(readFileSync(docsPaths(root).optIn, "utf8"));
   // ...state: keeps the one_line snapshot (oneLineCheck)
   writeFileSync(statePath, JSON.stringify({ ...state, fingerprint: holding ? state.fingerprint : fingerprint, checks, baseline: [...open, ...heldOld] }));
-  const me = ownerOf(ev?.cwd ?? root);
+  const me = ownerOf(ev.cwd ?? root);
   const theirs = fresh.filter((f) => { const o = areaOwner(areas, findingPath(f)); return o && o !== me; });
   const mine = fresh.filter((f) => !theirs.includes(f));
   const warned = theirs.length
@@ -828,34 +827,27 @@ function blockOnce(root: string, key: string, reason: string, ctx: StopContext):
   return { kind: "block", reason };
 }
 
-// Claude hook body, called by the entry notes-stop.mjs: stdin JSON -> one outcome -> one stdout object.
-// Claude's notice is event-shaped here; a block is {decision, reason}. Exactly one object: the first outcome wins.
+// Called by notes-stop.mjs: hook event -> one outcome -> one rendered response.
 // `node notes-stop.mjs --code-files ROOT` prints codeFiles(ROOT) as JSON and exits before stdin is read: selftest
 // compares it with _project.code_files, so "the two walkers agree" is a gate instead of a comment.
 // Not called at import: a test that imports this module must not wait on stdin.
-export function main(_platform: PlatformName): void {
+export function main(platform: PlatformName): void {
   if (process.argv[2] === "--code-files") {
     process.stdout.write(JSON.stringify(codeFiles(resolve(process.argv[3]!))));
     process.exit(0);
   }
-  let raw = "";
-  process.stdin.on("data", (c) => (raw += c));
-  process.stdin.on("end", () => {
-    try {
-      const mode = process.argv[2] === "prompt" ? "prompt" : "stop";
-      const ev = JSON.parse(raw);
-      const o = notesStop(ev, { mode });
-      // header on what the model reads; a systemMessage reaches the user's screen only
-      const noted = (text: string): string => sticky("notes-stop", pmSession(ev) ? PM : WORKER, text);
-      if (o?.kind === "block") process.stdout.write(JSON.stringify({ decision: "block", reason: noted(o.reason) }));
-      else if (o?.kind === "notice") {
-        process.stdout.write(JSON.stringify({ systemMessage: o.message }));
-      } else if (o?.kind === "context") {
-        process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: mode === "prompt" ? "UserPromptSubmit" : "Stop", additionalContext: noted(o.message) } }));
-      }
-    } catch (e) {
-      hookError("notes-stop", e); // a broken hook must never trap the turn: logged, exit 0
-    }
-    process.exit(0);
-  });
+  try {
+    const mode = process.argv[2] === "prompt" ? "prompt" : "stop";
+    const ev = readHookEvent(platform, { allowEmpty: false });
+    const outcome = notesStop(ev, { mode });
+    if (!outcome) return;
+    // Header on model-facing text only. A notice goes to the user's screen.
+    const noted = (text: string): string => sticky("notes-stop", pmSession(ev) ? PM : WORKER, text);
+    const output = outcome.kind === "block" ? { kind: "block" as const, reason: noted(outcome.reason) }
+      : outcome.kind === "notice" ? outcome
+      : { kind: "context" as const, event: mode === "prompt" ? "UserPromptSubmit" : "Stop", text: noted(outcome.message) };
+    process.stdout.write(renderHookOutput(platform, output));
+  } catch (e) {
+    hookError("notes-stop", e); // a broken hook must never trap the turn
+  }
 }

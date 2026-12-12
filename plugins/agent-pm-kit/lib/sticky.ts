@@ -3,7 +3,7 @@
 import { closeSync, openSync, readFileSync, readSync } from "node:fs";
 import { basename } from "node:path";
 import { StringDecoder } from "node:string_decoder";
-import { parsePayload, type ClaudeHookInput } from "./platform/claude.ts";
+import type { ClaudeHookInput } from "./platform/claude.ts";
 import { renderHookOutput } from "./platform/index.ts";
 import type { HookEvent } from "./platform/types.ts";
 
@@ -272,22 +272,23 @@ export function automatedNotices(path: string | null | undefined): Notice[] {
 }
 
 /** The message a UserPromptSubmit payload {prompt_id, prompt} announces, or undefined: a `user` record of that prompt_id whose text is the prompt, else (a steer shares the running turn's prompt_id) a queued_command attachment with that text; the later of the two in the transcript wins (an equal text sent in an earlier turn is older). No record of prompt_id at all -> a new typed prompt whose record is not written yet (UserPromptSubmit runs before the write, P0 live run 2026-12-07): its key from the payload, classified on its text alone. Else nothing found -> undefined (a steer whose attachment is not written: the Stop gate is the authority). */
-export function promptMessage(path: string | null | undefined, sinceTs: string | undefined, { prompt_id, prompt }: Pick<ClaudeHookInput, "prompt_id" | "prompt">): ManagerMessage | undefined {
-  const text = (prompt ?? "").trim();
+export function promptMessage(path: string | null | undefined, sinceTs: string | undefined, prompt: HookEvent["prompt"]): ManagerMessage | undefined {
+  const promptId = prompt?.id;
+  const text = (prompt?.text ?? "").trim();
   const all = managerMessages(path, sinceTs);
-  const own = all.findLast((m) => !m.steer && m.promptId === prompt_id && m.raw === text);
-  // A steer counts only inside prompt_id's running turn: transcript order after its first record. Unscoped, an equal-text steer of an older turn won for a new typed prompt whose record was not written yet -> a long-recorded key.
+  const own = all.findLast((m) => !m.steer && m.promptId === promptId && m.raw === text);
+  // A steer counts only inside promptId's running turn: transcript order after its first record. Unscoped, an equal-text steer of an older turn won for a new typed prompt whose record was not written yet -> a long-recorded key.
   let running = false;
   const turnSteers = new Set();
-  if (typeof prompt_id === "string") for (const o of transcriptRecords(path)) {
-    if (o.promptId === prompt_id) running = true;
+  if (typeof promptId === "string") for (const o of transcriptRecords(path)) {
+    if (o.promptId === promptId) running = true;
     else if (running && o.type === "attachment" && typeof o.attachment?.source_uuid === "string") turnSteers.add(o.attachment.source_uuid.slice(0, 8));
   }
   const steer = all.findLast((m) => m.steer && m.raw === text && turnSteers.has(m.key.split(".")[1]));
   if (own && steer) return all.indexOf(steer) > all.indexOf(own) ? steer : own;
-  if (own || steer || typeof prompt_id !== "string" || running) return own ?? steer; // running: a steer not written yet, or not a manager message
+  if (own || steer || typeof promptId !== "string" || running) return own ?? steer; // running: a steer not written yet, or not a manager message
   if (notManager({ type: "user", message: { role: "user", content: text } }, text, undefined)) return undefined;
-  return { key: `${basename(path ?? "", ".jsonl").slice(0, 8)}.${prompt_id.slice(0, 8)}`, text: text.replace(T3_OTHER_HEADER, "").replace(ATTACH_BOILERPLATE, "").trim(), raw: text, promptId: prompt_id, steer: false };
+  return { key: `${basename(path ?? "", ".jsonl").slice(0, 8)}.${promptId.slice(0, 8)}`, text: text.replace(T3_OTHER_HEADER, "").replace(ATTACH_BOILERPLATE, "").trim(), raw: text, promptId, steer: false };
 }
 
 /** First prompt of a transcript, read in chunks up to the first hit (pasted or meta records can push it past any fixed head). */
@@ -313,16 +314,10 @@ export function firstPrompt(path: string | null | undefined): string | undefined
   } finally { closeSync(fd); }
 }
 
-export const readPayload = (): ClaudeHookInput => parsePayload(readFileSync(0, "utf8"));
-
-export function addContext(ev: Pick<HookEvent, "platform" | "event"> | string | null | undefined, text: string): void {
-  const { platform, event } = ev && typeof ev === "object" ? ev : { platform: "claude" as const, event: ev };
+export function addContext({ platform, event }: Pick<HookEvent, "platform" | "event">, text: string): void {
   process.stdout.write(renderHookOutput(platform, { kind: "context", event, text }));
 }
 
-export function block(reason: string): void;
-export function block(ev: HookEvent, reason: string): void;
-export function block(ev: HookEvent | string, reason?: string): void {
-  const output = typeof ev === "string" ? { platform: "claude" as const, reason: ev } : { platform: ev.platform, reason: reason! };
-  process.stdout.write(renderHookOutput(output.platform, { kind: "block", reason: output.reason }));
+export function block(ev: HookEvent, reason: string): void {
+  process.stdout.write(renderHookOutput(ev.platform, { kind: "block", reason }));
 }

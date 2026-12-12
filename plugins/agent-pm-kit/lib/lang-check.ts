@@ -7,12 +7,13 @@
 // Importable: languageVerdict / languageBlock own the scoring and thresholds. Importing runs nothing.
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { PM, WORKER, block, readPayload, replyIsRead, role, sticky } from "./sticky.ts";
+import { PM, WORKER, block, replyIsRead, role, sticky } from "./sticky.ts";
 import { cjkShare } from "./cjk.ts";
 import { hookError } from "./hook-errors.ts";
 import { moduleOn } from "./modules.ts";
 import { replyLanguage } from "./options.ts";
 import { stateRoot } from "./paths.ts";
+import { readHookEvent } from "./platform/index.ts";
 import type { PlatformName } from "./platform/types.ts";
 
 // Basis (both thresholds): 19,268 past closing messages, 4,363 transcripts, 2026-08..11, >= 4 letters, scored against an independent per-sentence label.
@@ -61,20 +62,20 @@ function lastText(path: string): string {
 }
 
 /** Entry body (hooks/lang-check.mjs): stdin payload -> at most one block + one counter line. */
-export function main(_platform: PlatformName) {
+export function main(platform: PlatformName) {
   try {
-    const p = readPayload();
+    const p = readHookEvent(platform);
     const lang = replyLanguage();
-    const r = p.stop_hook_active || !replyIsRead() || !isChinese(lang) ? undefined : role(p);
+    const r = p.stopActive || !replyIsRead() || !isChinese(lang) ? undefined : role(p);
     if (NOTE[r as string] && (r !== WORKER || moduleOn("language"))) {
-      const fromPayload = typeof p.last_assistant_message === "string";
-      const v = languageVerdict(fromPayload ? p.last_assistant_message : lastText(p.transcript_path!), r as string, lang);
+      const fromPayload = typeof p.lastAssistantText === "string";
+      const v = languageVerdict(fromPayload ? p.lastAssistantText : lastText(p.transcript?.ref!), r as string, lang);
       if (v) {
-        block(v.reason);
+        block(p, v.reason);
         const i = process.argv.indexOf("--log");
         const log = i > 0 ? process.argv[i + 1]! : join(stateRoot(), "lang-check.jsonl");
         mkdirSync(dirname(log), { recursive: true });
-        appendFileSync(log, `${JSON.stringify({ t: Math.floor(Date.now() / 1000), session_id: p.session_id, role: r, share: Number(v.share.toFixed(3)), letters: v.letters, src: fromPayload ? "payload" : "transcript" })}\n`);
+        appendFileSync(log, `${JSON.stringify({ t: Math.floor(Date.now() / 1000), session_id: p.sessionId ?? undefined, role: r, share: Number(v.share.toFixed(3)), letters: v.letters, src: fromPayload ? "payload" : "transcript" })}\n`);
       }
     }
   } catch (e) {

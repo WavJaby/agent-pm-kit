@@ -16,10 +16,11 @@ import { hookError } from "./hook-errors.ts";
 import { DOCS_TABLE, docsPaths, optInAt, projectRoot, stateOn, stateRoot } from "./paths.ts";
 import { runTool } from "./run-tool.mjs";
 import { readLedger } from "./dispatch-log.ts";
-import { PM, addContext, block, isDelegatedThread, managerMessages, promptMessage, readPayload, role, sticky, type ClaudeHookInput } from "./sticky.ts";
+import { PM, addContext, block, isDelegatedThread, managerMessages, promptMessage, role, sticky } from "./sticky.ts";
 import { paceBand, resetPromptState } from "./pace.ts";
 import { pluginRoot } from "./plugin-root.ts";
-import type { PlatformName } from "./platform/types.ts";
+import { readHookEvent, renderHookOutput } from "./platform/index.ts";
+import type { HookEvent, PlatformName } from "./platform/types.ts";
 
 type EntryPaths = { self: string; docsStatePy: string; contextUsagePy: string };
 
@@ -120,15 +121,15 @@ export function compactState(path: string, thread: string): { queued: boolean; b
 }
 
 /** The Stop gate's block reason for a T3 PM session at the land or stop band with no /compact queued since the last compaction; "" when silent: not T3, no transcript or measure, another band, the measure older than the last compaction, queued, or blocked before for this band and compaction. */
-export function compactBlock(p: ClaudeHookInput, env: NodeJS.ProcessEnv = process.env): string {
+export function compactBlock(p: HookEvent, env: NodeJS.ProcessEnv = process.env): string {
   const thread = t3Thread(env);
-  if (!thread || !p.transcript_path) return "";
-  const m = paceBand(p.session_id as string);
+  if (!thread || !p.transcript?.ref) return "";
+  const m = paceBand(p.sessionId!);
   if (!m || typeof m.band !== "string" || !BAND_NAME.test(m.band)) return "";
-  const { queued, boundary } = compactState(p.transcript_path, thread);
+  const { queued, boundary } = compactState(p.transcript.ref, thread);
   if (queued || (boundary && boundary.epoch > m.t)) return "";
-  if (!firstBlocks([{ key: `compact:${p.session_id}:${m.band.split(":")[0]}:${boundary?.stamp ?? "none"}` }]).length) return "";
-  return `no /compact queued since the last compaction, at the band: ${m.band}. Or, when the work in flight needs more room, extend this session instead: \`context_usage.py --extend K --session ${p.session_id}\` (K in thousand tokens), stating the size and reason.`;
+  if (!firstBlocks([{ key: `compact:${p.sessionId}:${m.band.split(":")[0]}:${boundary?.stamp ?? "none"}` }]).length) return "";
+  return `no /compact queued since the last compaction, at the band: ${m.band}. Or, when the work in flight needs more room, extend this session instead: \`context_usage.py --extend K --session ${p.sessionId}\` (K in thousand tokens), stating the size and reason.`;
 }
 
 /** Projects already asked (I6), keyed by repo root; in the plugin state root, never in the project. Value {v, date}; a bare date string = asked with the pre-I6 text. */
@@ -155,7 +156,7 @@ export function offerText(dispatchFirst: boolean, docsStatePy: string): string {
 }
 
 /** The I6 notice for a git project with no marker, once per project (ASK_VERSION); else undefined. Cheapest test first. */
-export function offer(cwd: string | undefined, paths: EntryPaths): string | undefined {
+export function offer(cwd: string | null | undefined, paths: EntryPaths): string | undefined {
   const root = projectRoot(resolve(cwd ?? process.cwd()));
   if (root === null || stateOn(root) || !existsSync(join(root, ".git"))) return undefined;
   let asked: Record<string, any> = {};
@@ -167,7 +168,7 @@ export function offer(cwd: string | undefined, paths: EntryPaths): string | unde
 }
 
 /** Root of the project at cwd when its state store is on (stateOn), else null. */
-function storeRoot(cwd: string | undefined): string | null {
+function storeRoot(cwd: string | null | undefined): string | null {
   const root = projectRoot(resolve(cwd ?? process.cwd()));
   return root !== null && stateOn(root) ? root : null;
 }
@@ -198,7 +199,7 @@ function blockChanges(previous: string, current: string): string {
 }
 
 /** One per-session block; resume emits only its diff when that is shorter than the full block. */
-export function sessionBlock(sessionId: string | undefined, source: string | undefined, current: string): string {
+export function sessionBlock(sessionId: string | null | undefined, source: string | null | undefined, current: string): string {
   const valid = /^[0-9a-f-]{36}$/.test(sessionId ?? "");
   const dir = join(stateRoot(), "cache", "project-state");
   const file = valid ? join(dir, `${sessionId}.json`) : null;
@@ -234,40 +235,40 @@ function cleanSessionBlocks(dir: string, currentSessionId: string | null | undef
 }
 
 /** SessionStart: project state and the transcript path used by the clean-point check. */
-export function sessionStart(p: ClaudeHookInput, root: string, paths: EntryPaths, runProjectTool: typeof tool = tool): string {
-  if (p.source !== "resume") resetPromptState(p.session_id as string);
-  const sid = /^[0-9a-f-]{36}$/.test(p.session_id ?? "") ? ["--session", p.session_id as string] : [];
+export function sessionStart(p: HookEvent, root: string, paths: EntryPaths, runProjectTool: typeof tool = tool): string {
+  if (p.source !== "resume") resetPromptState(p.sessionId!);
+  const sid = /^[0-9a-f-]{36}$/.test(p.sessionId ?? "") ? ["--session", p.sessionId as string] : [];
   const lead = p.source === "compact"
     ? "Post-compaction state for the PM. The summary is not a state carrier; this is. Before acting on anything the summary lists as pending, check it against this block, and read every worker thread's status if the summary mentions a Manager interrupt."
     : "Project state for the PM, derived from the docs graph, git and the ledger.";
   const parts = [lead, `$ docs_state.py show` + "\n" + runProjectTool("docs_state", paths.docsStatePy, ["show"], root), `$ context_usage.py --state` + "\n" + runProjectTool("context_usage", paths.contextUsagePy, ["--state", "--cwd", root, ...sid], root)];
-  if (p.transcript_path) parts.push(`This session's transcript, input of the clean-point check (unrecorded manager message keys for docs_state.py show --clean --session ${p.session_id ?? "<session id>"} --messages): node "${paths.self}" pending "${p.transcript_path}"`);
-  return sticky("project-state", PM, sessionBlock(p.session_id, p.source, parts.join("\n\n")));
+  if (p.transcript?.ref) parts.push(`This session's transcript, input of the clean-point check (unrecorded manager message keys for docs_state.py show --clean --session ${p.sessionId ?? "<session id>"} --messages): node "${paths.self}" pending "${p.transcript.ref}"`);
+  return sticky("project-state", PM, sessionBlock(p.sessionId, p.source, parts.join("\n\n")));
 }
 
-function handle(mode: string | undefined, p: ClaudeHookInput, paths: EntryPaths): void {
+function handle(mode: string | undefined, p: HookEvent, paths: EntryPaths): void {
   if (role(p) !== PM) return;
   if (mode === "session-start" || mode === "pre-compact") {
     const root = storeRoot(p.cwd);
     if (root === null) return;
-    if (mode === "session-start") addContext("SessionStart", sessionStart(p, root, paths));
-    else process.stdout.write(sticky("project-state", PM, GUIDANCE));
+    if (mode === "session-start") addContext({ platform: p.platform, event: "SessionStart" }, sessionStart(p, root, paths));
+    else process.stdout.write(renderHookOutput(p.platform, { kind: "text", text: sticky("project-state", PM, GUIDANCE) }));
     return;
   }
   const a = adoption(p.cwd ?? process.cwd());
   if (mode === "stop") {
-    const fresh = a ? firstBlocks(unrecorded(p.transcript_path, a.rows, a.since)) : [];
+    const fresh = a ? firstBlocks(unrecorded(p.transcript?.ref, a.rows, a.since)) : [];
     const reasons = [compactBlock(p), fresh.length ? blockReason(fresh) : ""].filter(Boolean);
-    if (reasons.length) block(reasons.join(" "));
+    if (reasons.length) block(p, reasons.join(" "));
     return;
   }
   if (!a) {
     const text = mode === "prompt" ? offer(p.cwd, paths) : undefined;
-    if (text) addContext("UserPromptSubmit", sticky("project-state", PM, text));
+    if (text) addContext({ platform: p.platform, event: "UserPromptSubmit" }, sticky("project-state", PM, text));
     return;
   }
-  const m = promptMessage(p.transcript_path, a.since, p);
-  if (m) addContext("UserPromptSubmit", sticky("project-state", PM, `manager message key ${m.key}: record it with docs_state.py rec in this turn (an unrecorded key blocks one Stop).`));
+  const m = promptMessage(p.transcript?.ref, a.since, p.prompt);
+  if (m) addContext({ platform: p.platform, event: "UserPromptSubmit" }, sticky("project-state", PM, `manager message key ${m.key}: record it with docs_state.py rec in this turn (an unrecorded key blocks one Stop).`));
 }
 
 function pending(transcript: string | undefined): void {
@@ -277,12 +278,12 @@ function pending(transcript: string | undefined): void {
 }
 
 // Entry body, run by hooks/project-state.mjs (nothing imports the entry).
-export function main(entryUrl: string, _platform: PlatformName): void {
+export function main(entryUrl: string, platform: PlatformName): void {
   const [mode, arg] = process.argv.slice(2);
   try {
     const paths = entryPaths(entryUrl);
     if (mode === "pending") pending(arg);
-    else if (["session-start", "pre-compact", "stop", "prompt"].includes(mode as string)) handle(mode, readPayload(), paths);
+    else if (["session-start", "pre-compact", "stop", "prompt"].includes(mode as string)) handle(mode, readHookEvent(platform), paths);
     else throw new Error(`unknown mode ${mode}`);
   } catch (e) {
     hookError(`project-state ${mode}`, e);

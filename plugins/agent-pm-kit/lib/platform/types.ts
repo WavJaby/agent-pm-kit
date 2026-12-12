@@ -11,7 +11,7 @@ export interface HookEvent {
   readonly cwd: string | null;
   readonly source: string | null;
   readonly prompt: { readonly text: string; readonly id: string | null } | null;
-  readonly tool: { readonly name: string; readonly input: unknown; readonly response: unknown; readonly useId: string | null } | null;
+  readonly tool: { readonly name: string | null; readonly input: unknown; readonly response: unknown; readonly useId: string | null } | null;
   readonly subagent: { readonly id: string | null; readonly type: string | null } | null;
   readonly stopActive: boolean;
   readonly lastAssistantText: string | null;
@@ -20,11 +20,12 @@ export interface HookEvent {
 }
 
 export type HookOutput =
+  | { kind: "text"; text: string }
   | { kind: "context"; event: string | null | undefined; text: string }
   | { kind: "block"; reason: string }
   | { kind: "notice"; message: string };
 
 export interface Platform {
-  readEvent(stdin: string): HookEvent;
+  readEvent(stdin: string, options?: { allowEmpty?: boolean }): HookEvent;
   render(output: HookOutput): string;
 }

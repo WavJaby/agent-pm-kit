@@ -9,7 +9,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { BUILTIN_COMMANDS, MESSAGE_KEY, SCHEDULED_LINE, T3_HEADER, managerMessages, promptMessage } from "../lib/sticky.ts";
-import { hook, rows, withHome } from "./harness.mjs";
+import { claudeEvent, hook, rows, withHome } from "./harness.mjs";
 
 const FIX = fileURLToPath(new URL("./fixtures/", import.meta.url));
 const uuid = (head) => `${head}-1111-4222-8333-444455556666`; // synthetic tail, so no full uuid is spelled in the file
@@ -342,12 +342,12 @@ test("prompt hint: an equal text sent earlier does not win over the current reco
   const user = (id, t) => ({ type: "user", uuid: uuid("ffffffff"), promptId: uuid(id), promptSource: "sdk", message: { role: "user", content: t } });
   const steer = (id, t) => ({ type: "attachment", attachment: { type: "queued_command", prompt: t, commandMode: "prompt", source_uuid: uuid(id) } });
   const older = project(h, [user("c0000001", "ok"), steer("c0000002", "好"), user("c0000003", "好")]);
-  assert.equal(promptMessage(older.transcript, undefined, { prompt_id: uuid("c0000003"), prompt: "好" }).key, "de5340d9.c0000003"); // the steer "好" of turn c0000001 is older
+  assert.equal(promptMessage(older.transcript, undefined, claudeEvent({ prompt_id: uuid("c0000003"), prompt: "好" }).prompt).key, "de5340d9.c0000003"); // the steer "好" of turn c0000001 is older
   const later = project(h, [user("c0000004", "好"), steer("c0000005", "好")]);
-  assert.equal(promptMessage(later.transcript, undefined, { prompt_id: uuid("c0000004"), prompt: "好" }).key, "de5340d9.c0000005"); // same prompt_id, the steer came after the turn's own message
+  assert.equal(promptMessage(later.transcript, undefined, claudeEvent({ prompt_id: uuid("c0000004"), prompt: "好" }).prompt).key, "de5340d9.c0000005"); // same prompt_id, the steer came after the turn's own message
   // new typed prompt, record not written yet (UserPromptSubmit runs first), equal text to a steer of an older turn -> the payload key, never the old steer's
   const unwritten = project(h, [user("c0000006", "ok"), steer("c0000007", "好"), user("c0000008", "next")]);
-  assert.equal(promptMessage(unwritten.transcript, undefined, { prompt_id: uuid("c0000009"), prompt: "好" }).key, "de5340d9.c0000009");
+  assert.equal(promptMessage(unwritten.transcript, undefined, claudeEvent({ prompt_id: uuid("c0000009"), prompt: "好" }).prompt).key, "de5340d9.c0000009");
 }));
 
 // --- pending CLI: the unrecorded keys for `docs_state.py show --clean --session <id> --messages`
@@ -602,11 +602,12 @@ test("SessionStart resume: missing/broken state prints full; stale blocks are cl
 test("SessionStart clear/compact re-arms pace prompt text", () => withHome((h) => {
   h.write(".agent-pm-kit/usage-log.jsonl", "");
   const p = project(h, []), script = h.write("pace-repeat.mjs", `import { pace } from ${JSON.stringify(new URL("../lib/pace.ts", import.meta.url).href)};
+import { claudeEvent } from ${JSON.stringify(new URL("./harness.mjs", import.meta.url).href)};
 const p = { session_id: ${JSON.stringify(SESSION)}, cwd: ${JSON.stringify(h.home)} };
 const ctx = "parent ${SESSION} ctx 45K (written 2 min ago) band: over 80 % (fixture rule)\\nchild none written in the window";
 const quota = "0123ab closed 7d full room 0.50 left 0 % time-left 0 % used5 100 7d reset 12-17 05:00 5h reset 12-11 05:40";
 const read = async (name) => name === "context_usage.py" ? ctx : quota;
-process.stdout.write(await pace(p, "prompt", read));`);
+process.stdout.write(await pace(claudeEvent(p), "prompt", read));`);
   const prompt = () => h.run(script);
   assert.match(prompt().out, /pace: action needed/);
   assert.equal(prompt().out, "");
