@@ -41,6 +41,16 @@ test("hooks/: only command entries and hooks.json", () => {
   assert.deepEqual(fs.readdirSync(dir).sort(), ["hooks.json", ...entries].sort());
 });
 
+test("TypeScript port: .mjs under lib, hooks and project-docs hooks are entries or launch/run-tool", () => {
+  const dirs = ["lib", "hooks", "skills/project-docs/hooks"];
+  const allowed = new Set([
+    ...ENTRIES,
+    ...["lib/launch.mjs", "lib/run-tool.mjs"].map((rel) => path.normalize(path.join(PLUGIN, rel))),
+  ]);
+  const offenders = dirs.flatMap((d) => walk(path.join(PLUGIN, d), ".mjs")).filter((f) => !allowed.has(path.normalize(f)));
+  assert.deepEqual(offenders.map((f) => path.relative(PLUGIN, f).split(path.sep).join("/")), []);
+});
+
 test("thin entries: no file under hooks/, lib/ or skills/ branches on argv[1] or keeps an isDirectRun / isMain self-run check", () => {
   const hits = ["hooks", "lib", "skills"].flatMap((d) => walk(path.join(PLUGIN, d), ".mjs")).filter((f) => /argv\[1\]|isDirectRun|isMain/.test(fs.readFileSync(f, "utf8")));
   assert.deepEqual(hits.map((f) => path.relative(PLUGIN, f)), []);
