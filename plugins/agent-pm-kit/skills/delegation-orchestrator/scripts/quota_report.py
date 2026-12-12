@@ -701,7 +701,7 @@ def weights_head(ctx, ivs5, ivs7):
     wins = [t("qm_win", win=win, n=len(ivs), t0=f"{datetime.fromtimestamp(ivs[0][0]):%m-%d %H:%M}", t1=f"{datetime.fromtimestamp(ivs[-1][1]):%m-%d %H:%M}") if ivs else t("qm_win_none", win=win)
             for win, ivs in (("5h", ivs5), ("7d", ivs7))]
     r = ctx["ratio"]
-    ratio = t("qm_ratio", m=ctx["ref"] or "–", r=r[0], lo=r[1], hi=r[2]) if r else t("qm_ratio_none", m=ctx["ref"] or "–")
+    ratio = t("qm_ratio", r=r[0], lo=r[1], hi=r[2]) if r else t("qm_ratio_none")
     return t("qm_head", weights=t("sep").join(parts) or t("qm_none"), ratio=ratio, windows=t("sep").join(wins), band=EST_BAND_MAX)
 
 
@@ -767,10 +767,12 @@ def tok_block(rows, recs, fam, fit5, window5, ivs=None, unit=None, platform=q.DE
 
 
 def projection(f):
-    """Chart projection of one forecast row -> [t_end, %_end] or None: out -> (run-out, 100); lasts / idle -> (reset, % at reset); full / short / no reset -> none. Same numbers as the row."""
+    """Chart projection of one forecast row -> [t_end, %_end] or None: 7d -> (reset, P); 5h out -> (run-out, 100); 5h lasts / idle -> (reset, % at reset); else none."""
+    if f["quota"] == "7d":
+        return [f["reset"], f["at_reset"]] if f["reset"] is not None and f["at_reset"] is not None else None
     if f["status"] == "out":
         return [f["out"], 100.0]
-    if f["status"] in ("lasts", "idle") and f["reset"] is not None:
+    if f["status"] in ("lasts", "idle") and f["reset"] is not None and f["at_reset"] is not None:
         return [f["reset"], f["at_reset"]]
     return None
 
@@ -806,7 +808,7 @@ def fc_verdict(f, now_t):
 
 
 def forecast_html(fcs, multi, rates, now_t=0, platform=q.DEFAULT_PLATFORM):
-    """Forecast table of one platform. Each row carries the inputs and results as data-* (quota_report_check re-derives them from the log); times are <time data-t> so the page time zone applies."""
+    """Forecast table of one platform. Each row carries its inputs and results as data-*; 7d at-reset is P from pace_projection. quota_report_check re-derives rows from the log; times are <time data-t> so the page time zone applies."""
     tm = time_tag
     rows = []
     for f in fcs:
@@ -2028,7 +2030,7 @@ function flagShape(c,x,y,kind,dpr){const r=4.5*dpr;c.beginPath();if(kind==='othe
 function offMark(c,x,y,dpr){c.beginPath();c.moveTo(x,y);c.lineTo(x+4.5*dpr,y+8*dpr);c.lineTo(x-4.5*dpr,y+8*dpr);c.closePath();c.fill()}
 const stamp=(box,o)=>{box.dataset.stamp=JSON.stringify({...o,cw:box.clientWidth})},sw=(c,dash)=>dash?`<i style="width:16px;height:0;background:none;border-top:2px dashed ${c}"></i>`:`<i style="background:${c}"></i>`;
 const leg=(items,marks)=>items?`<div class="legend"${marks?` data-marks="${marks.join(' ')}"`:''}>${items}</div>`:'',none=txt=>`<p class="muted nochart">${esc(txt)}</p>`;
-const fcEndText=f=>f.st==='out'?fill(T.fc_end_out,{when:mdhm(f.out)}):fill(T.fc_end_at,{p:Math.round(f.eu)});
+const fcEndText=(f,atReset=false)=>f.st==='out'&&!atReset?fill(T.fc_end_out,{when:mdhm(f.out)}):fill(T.fc_end_at,{p:Math.round(f.eu)});
 // tooltip: one div, rows built with textContent; the picked series leads
 function showTip(e,head,rows,extra){tip.replaceChildren(el('div','t',head));for(const r of rows){const d=el('div','r '+(r.pick?'pick':'other')),k=el('i',r.dash?'d':(r.pt?'p':''));
  if(r.pt)k.style.background=r.col;else k.style.borderTopColor=r.col;d.append(k,el(r.pick?'b':'span',null,r.v),el('span',null,r.lab));tip.append(d)}
@@ -2084,7 +2086,7 @@ function quotaChart(box,a,key){const S0=SRC(box),q=key==='used5'?'5h':'7d',L=S0.
   const c=u.ctx,dpr=devicePixelRatio;c.save();c.strokeStyle=css('--t1');c.fillStyle=css('--bg');c.lineWidth=1.5*dpr;  // flags: hollow shape on the line at the interval's end
   for(const z of fls)flagShape(c,u.valToPos(z[0],'x',true),u.valToPos(z[1],'y',true),z[2],dpr);c.restore();
   topLabels(u,labs);
-  if(p&&inR(p[0])&&f.st!=='out')pointLabel(u,p[0],p[1],fcEndText(f),qu,false)};
+  if(p&&inR(p[0])&&(f.st!=='out'||f.quota==='7d'))pointLabel(u,p[0],p[1],fcEndText(f,true),qu,false)};
  const it=[['used',`<span data-mark="used">${sw(qu)}${ics(S0,a)}${esc(T.key_used)}</span>`]];  // legend = the marks this chart draws (checker: legend data-marks = stamp marks)
  if(fv)it.push(['fable',`<span data-mark="fable">${sw(fo)}${ics(S0,a)}${esc(T.leg_fable7)}</span>`]);
  if(fcv)it.push(['fc',`<span data-mark="fc">${sw(qu,1)}${esc(fill(T.leg_fc,{rt:f.rt}))}</span>`]);
@@ -2100,7 +2102,7 @@ function quotaChart(box,a,key){const S0=SRC(box),q=key==='used5'?'5h':'7d',L=S0.
  const fl=fab?fab.win.flatMap(w=>w.filter(pt=>inR(pt[0]))).slice(-1)[0]:null;
  stamp(box,{ymax:100,yt:tk[tk.length-1],range:[x0,x1],n,now:inR(D.now)?D.now:null,wins:s.win.filter(w=>w.some(pt=>inR(pt[0]))).length,caps:fab?L.caps.map(c=>c[0]):[],fable:fl?[fl[0],fl[1]]:null,flags:cnt,marks:mk,
   fc:seg?[Math.max(f.t,x0),fcAt(Math.max(f.t,x0)),Math.min(p[0],x1),fcAt(Math.min(p[0],x1))]:null,
-  end:p&&inR(p[0])?[p[0],p[1]]:null,end_label:p&&inR(p[0])?fcEndText(f):null,reset:f&&inR(f.reset)?f.reset:null,out:f&&f.st==='out'&&inR(f.out)?f.out:null});
+  end:p&&inR(p[0])?[p[0],p[1]]:null,end_label:p&&inR(p[0])?fcEndText(f,true):null,reset:f&&inR(f.reset)?f.reset:null,out:f&&f.st==='out'&&inR(f.out)?f.out:null});
  box.insertAdjacentHTML('beforeend',leg(it.map(x=>x[1]).join(''),mk));
  return [n,0]}
 // hourly $/% of one account (one column): points = that hour's $/% (muted), trend = kernel ratio (ink; spend and Δ% sums over ±3 h) with its bootstrap 10-90 % band (clipped to the plot); hollow shapes = flagged hours; ▲ on the top edge = off scale (value above the row's axis; tooltip has the real value)

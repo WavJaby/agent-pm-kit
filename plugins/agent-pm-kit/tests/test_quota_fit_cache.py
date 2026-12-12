@@ -122,6 +122,37 @@ class WriteFits(unittest.TestCase):
         self.assertAlmostEqual(st["lo"], 0.1258333333, places=6)
         self.assertAlmostEqual(st["hi"], 0.1325, places=6)
 
+    def test_write_fits_k75_ratio_crosscheck_t123(self):
+        # Max 5x: five 40/5.2 windows + five 60/8.4 windows -> k75 .136, p10/p90 .13/.14.
+        # Pro: 50/6.2 -> k75 .124. Both fit ratios are .5/.068 = 7.35, band .476/.068..5236/.068 = 7.00..7.70.
+        rows = {"claude": [], "codex": []}
+        for acct, windows in (("A", [(40, 5.2)] * 5 + [(60, 8.4)] * 5), ("B", [(50, 6.2)])):
+            for i, (d5, d7) in enumerate(windows):
+                reset5 = (i + 1) * 6 * 3600
+                rows["claude"].extend([
+                    {"t": reset5 - 3600, "acct": acct, "used5": 0, "reset5": reset5, "used7": 0, "reset": 900_000},
+                    {"t": reset5 - 60, "acct": acct, "used5": d5, "reset5": reset5, "used7": d7, "reset": 900_000},
+                ])
+
+        def fit_t123(ivs, **kw):
+            if ivs and ivs[0][1] in ("A", "B"):
+                acct = ivs[0][1]
+                row = (0.5, 0.476, 0.5236) if ivs[0][0] == "5h" else (0.068, 0.068, 0.068)
+                return {FAMILY[acct]: row}, 0.0, len(ivs), {}, 0.0
+            return fake_fit(ivs, **kw)
+
+        recs = [(1000.0, "opus", "s1", (), 1.0, "A"), (1000.0, "haiku", "s2", (), 1.0, "B")]
+        with mock.patch.dict(SAMPLES, rows, clear=True), mock.patch("builtins.print") as printed:
+            doc = run_write(usage=(recs, {}), fit=fit_t123)
+        self.assertAlmostEqual(doc["k75"]["max5x"]["value"], 0.136, places=9)
+        self.assertAlmostEqual(doc["k75"]["max5x"]["lo"], 0.13, places=9)
+        self.assertAlmostEqual(doc["k75"]["max5x"]["hi"], 0.14, places=9)
+        self.assertAlmostEqual(doc["k75"]["pro"]["value"], 0.124, places=9)
+        self.assertEqual([c.args[0] for c in printed.call_args_list], [
+            "max5x: k75 0.136 ratio_of 1/R 7.35 [7.00..7.70]",
+            "pro: k75 0.124 ratio_of 1/R 7.35 [7.00..7.70] OUTSIDE (1/k=8.06)",
+        ])
+
     def test_antigravity_group_and_borrowed_hydrogen(self):
         doc = run_write()
         gm = doc["plans"]["Gemini Models"]

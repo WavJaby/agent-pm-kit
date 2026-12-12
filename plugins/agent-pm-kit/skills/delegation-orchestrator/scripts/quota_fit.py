@@ -416,15 +416,33 @@ def write_fits(a, since, until, path=None, state=None):
             plans.setdefault(group, {}).update(ent)
         k75.update(qp.window_ratio(rows))
     tasks = []
+    ref_recs = collections.defaultdict(list)
     for recs, sess in (q.load_usage(since), (codex_recs, codex_sess)):
         recs = [r for r in recs if int(r[0] // 60) * 60 < until]
         for key, mine in q.by_plan(recs, pol, lambda r: r[5]).items():
+            ref_recs[key].extend(mine)
             ent = plans.get(key, {})
             rows_t, _ = task_rows(mine, sess, {f: v["w5"] for f, v in ent.items() if v["w5"] is not None}, {f: v["w7"] for f, v in ent.items() if v["w7"] is not None})
             tasks += [{"task": d["task"], "kind": d["kind"], "plan": key, "usd": {f: u for f, (u, _, _) in d["by_fam"].items()}, "est5": d["est5"]} for d in rows_t]
+    for platform in q.WINDOW_PLATFORMS:
+        for ac, buckets in q.load_spend(since, platform, local_only=True).items():
+            ref_recs[ac].extend((0.0, fam, "", (), usd, ac) for (minute, fam), usd in buckets.items() if minute * 60 < until)
     ratio, spread = cost_stats(tasks, state=state)
     path = path or fits_path(state)
     _paths.write_json(path, {"written": int(time.time()), "window": a.window, "plans": plans, "k75": k75, "tasks": tasks, "ratio": ratio, "spread": spread})
+    for key in sorted(k75):
+        k = k75[key]
+        fit = plans.get(key, {})
+        fit5 = {f: (ent["w5"], ent["lo5"], ent["hi5"]) for f, ent in fit.items() if ent.get("w5") is not None}
+        fit7 = {f: (ent["w7"], ent["lo7"], ent["hi7"]) for f, ent in fit.items() if ent.get("w7") is not None}
+        ratio_of = qp.ratio_of(fit5, fit7, qp.ref_model(ref_recs[key]))
+        if ratio_of is None or k["value"] <= 0:
+            print(f"{key}: k75 {k['value']:.3f} ratio_of 1/R – [–..–]")
+            continue
+        inv_k = 1 / k["value"]
+        outside = inv_k < ratio_of[1] or inv_k > ratio_of[2]
+        verdict = f" OUTSIDE (1/k={inv_k:.2f})" if outside else ""
+        print(f"{key}: k75 {k['value']:.3f} ratio_of 1/R {ratio_of[0]:.2f} [{ratio_of[1]:.2f}..{ratio_of[2]:.2f}]{verdict}")
     return path
 
 
