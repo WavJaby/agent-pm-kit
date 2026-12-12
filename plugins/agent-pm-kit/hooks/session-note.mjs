@@ -6,29 +6,29 @@ import {
   projectRoot,
   stateOn,
   stateRoot
-} from "../chunks/chunk-ALM65NRB.mjs";
+} from "../chunks/chunk-QRL2HICK.mjs";
 import {
   NOTE_MAX,
   fitRules,
   nativeRuleFiles,
   preSplit,
   workerRules
-} from "../chunks/chunk-LXKB345D.mjs";
+} from "../chunks/chunk-UIEBQ32K.mjs";
 import {
   claudeImported,
   claudePreSplitImported,
   moduleOn,
   platformImported,
   setupRecord
-} from "../chunks/chunk-Q2ZN2QPE.mjs";
+} from "../chunks/chunk-W4CLDRXK.mjs";
 import {
   FAMILIES,
   configLine,
   effective,
   family,
   forFamily
-} from "../chunks/chunk-42YZNWLA.mjs";
-import "../chunks/chunk-E66BE265.mjs";
+} from "../chunks/chunk-K24S24OE.mjs";
+import "../chunks/chunk-MM737HVR.mjs";
 import {
   CAP_ROWS
 } from "../chunks/chunk-5WKPJOB3.mjs";
@@ -40,12 +40,12 @@ import {
   replyIsRead,
   role,
   sticky
-} from "../chunks/chunk-JOMZG6WX.mjs";
+} from "../chunks/chunk-QYZN64HG.mjs";
 import {
   hookError,
   markHookErrorsReported,
   unreportedHookErrors
-} from "../chunks/chunk-HBJN7XFI.mjs";
+} from "../chunks/chunk-GVTM2T3B.mjs";
 
 // plugins/agent-pm-kit/hooks/session-note.mjs
 import fs from "node:fs";

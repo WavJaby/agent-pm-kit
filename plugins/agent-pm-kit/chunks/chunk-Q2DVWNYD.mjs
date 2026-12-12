@@ -6,18 +6,18 @@ import {
   migrationMode,
   projectRoot,
   stateOn
-} from "./chunk-ALM65NRB.mjs";
+} from "./chunk-QRL2HICK.mjs";
 import {
   acquire,
   release
-} from "./chunk-D7VL3JIA.mjs";
+} from "./chunk-QLR3BBT6.mjs";
 import {
   KIND_LINE
 } from "./chunk-5WKPJOB3.mjs";
 import {
   runTool,
   runToolBounded
-} from "./chunk-XC4BTBAJ.mjs";
+} from "./chunk-RSO24DU5.mjs";
 import {
   PM,
   addContext,
@@ -25,10 +25,10 @@ import {
   readPayload,
   role,
   sticky
-} from "./chunk-JOMZG6WX.mjs";
+} from "./chunk-QYZN64HG.mjs";
 import {
   hookError
-} from "./chunk-HBJN7XFI.mjs";
+} from "./chunk-GVTM2T3B.mjs";
 
 // plugins/agent-pm-kit/lib/dispatch-log.mjs
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
@@ -74,6 +74,7 @@ function routingInput(p, ts = Date.now()) {
     model: (agent ? input.model ?? p.tool_response?.resolvedModel : target.model) ?? "?",
     provider: target.providerInstanceId ?? null,
     options: target.options ?? {},
+    ...target.acct === void 0 ? {} : { acct: target.acct },
     cwd: p.cwd ?? process.cwd(),
     id: dispatchId(p) ?? void 0
   };
@@ -175,9 +176,11 @@ function answerOf(p) {
 function consultRows(p, answer, ledgerRows, ts = (/* @__PURE__ */ new Date()).toISOString()) {
   const d = ledgerRows.filter((r) => r.t === "dispatch" && r.thread === answer.thread).at(-1);
   if (!d) return [];
-  return [{ t: "consult", ts, session: p.session_id ?? null, id: d.id, thread: answer.thread, answers: answer.answers, ...answer.resumed ? { resumed: answer.resumed } : {} }];
+  return [consultRow(p.session_id, d.id, answer, ts)];
 }
+var consultRow = (session, id, answer, ts) => ({ t: "consult", ts, session: session ?? null, id, ...answer.thread ? { thread: answer.thread } : {}, answers: answer.answers, ...answer.resumed ? { resumed: answer.resumed } : {} });
 var consultBy = (answers) => answers.some((x) => x.trimStart().startsWith(REVIEW_MARK)) ? "review" : "pm";
+var reportRow = (session, id, status, ts, extra = {}) => ({ t: "report", ts, session: session ?? null, id, status, ...extra });
 function cancelRows(p, ledgerRows, ts = (/* @__PURE__ */ new Date()).toISOString()) {
   const text = mcpText(p.tool_response);
   if (typeof text !== "string") throw new Error("task_cancel result without text");
@@ -188,7 +191,7 @@ function cancelRows(p, ledgerRows, ts = (/* @__PURE__ */ new Date()).toISOString
   const reported = ledgerRows.some((x) => x.t === "report" && x.id === id);
   if (r.status !== "cancel_requested" || !dispatched || reported) return [];
   const reason = typeof p.tool_input?.reason === "string" && p.tool_input.reason.trim() ? p.tool_input.reason.trim() : void 0;
-  return [{ t: "report", ts, session: p.session_id ?? null, id, status: "cancelled", reason }];
+  return [reportRow(p.session_id, id, "cancelled", ts, { reason })];
 }
 function toolUseTime(transcript, id) {
   let text;
@@ -252,7 +255,7 @@ function stopRows(p, ledgerRows, ts = (/* @__PURE__ */ new Date()).toISOString()
     const row = { id: attemptOf(ledgerRows, c.id), status: c.status };
     if (!dispatched.has(row.id) || seen.has(key(row))) continue;
     seen.add(key(row));
-    out.push({ t: "report", ts, session: p.session_id ?? null, ...row });
+    out.push(reportRow(p.session_id, row.id, row.status, ts));
   }
   return out;
 }
@@ -326,6 +329,66 @@ function readLedger(file) {
   }
   return out;
 }
+async function record(event, obj, ts = (/* @__PURE__ */ new Date()).toISOString()) {
+  if (!["dispatch", "report", "cancel", "consult"].includes(event)) throw new Error(`unknown event ${event}`);
+  if (typeof obj?.id !== "string" || !obj.id) throw new Error("event requires id");
+  if (event === "dispatch" && !["codex", "antigravity", "claude-code"].includes(obj.provider)) throw new Error("invalid provider");
+  if (event === "report" && !["completed", "failed"].includes(obj.status)) throw new Error("invalid report status");
+  if (event === "consult" && !["pm", "review"].includes(obj.by)) throw new Error("invalid consult by");
+  const cwd = obj.cwd ?? process.cwd();
+  const root = projectRoot(cwd);
+  const notes = [];
+  const notice = (write) => {
+    try {
+      write();
+    } catch (e) {
+      notes.push(`routing row refused: ${e?.message ?? e}`);
+    }
+  };
+  const effortKey = obj.provider === "codex" ? "reasoningEffort" : obj.provider === "antigravity" ? "thought_level" : "effort";
+  const target = { model: obj.model, providerInstanceId: obj.provider, options: { [effortKey]: obj.effort }, ...obj.acct === void 0 ? {} : { acct: obj.acct } };
+  const payload = { session_id: obj.session, cwd, tool_name: "mcp__t3-code__delegate_task", tool_input: { task: obj.brief, target }, tool_response: JSON.stringify({ taskId: obj.id, childThreadId: obj.thread }) };
+  const routeDispatch = () => notice(() => {
+    const input = routingInput(payload, Date.parse(ts));
+    if (input) routingRow(input);
+  });
+  if (root === null || !stateOn(root)) {
+    if (event === "dispatch") routeDispatch();
+    return notes.join("\n\n");
+  }
+  const file = docsPaths(root).ledger;
+  mkdirSync(dirname(file), { recursive: true });
+  const lock = docsPaths(root).ledgerLock;
+  const held = acquire(lock, LOCK_WAIT_MS);
+  let ledger, rows = [], dispatch;
+  try {
+    ledger = readLedger(file);
+    dispatch = ledger.find((r) => r.t === "dispatch" && r.id === obj.id);
+    if (event === "dispatch") {
+      if (dispatch) throw new Error(`duplicate dispatch id ${obj.id}`);
+      rows = postToolRows(payload, ts);
+      rows[0].tool = "headless";
+      if (obj.worktree !== void 0) rows[0].worktrees = [{ path: obj.worktree }];
+    } else {
+      if (!dispatch) throw new Error(`unknown dispatch id ${obj.id}`);
+      const ended = ledger.some((r) => r.t === "report" && r.id === obj.id);
+      if (event === "report" && !ended) rows = [reportRow(obj.session, obj.id, obj.status, ts)];
+      if (event === "cancel") rows = cancelRows({ session_id: obj.session, tool_response: JSON.stringify({ taskId: obj.id, status: "cancel_requested" }) }, ledger, ts);
+      if (event === "consult") rows = [consultRow(obj.session, obj.id, { thread: dispatch.thread, answers: [] }, ts)];
+    }
+    if (rows.length) appendFileSync(file, rows.map((r) => `${JSON.stringify(r)}
+`).join(""));
+  } finally {
+    if (held) release(lock);
+  }
+  if (event === "dispatch") routeDispatch();
+  const ids = rows.filter((r) => r.t === "report").map((r) => r.id);
+  if (ids.length) notice(() => routingReports(ids, root));
+  if (event === "cancel" && rows.length && dispatch.task) notice(() => routingAbandon(dispatch.task, cwd));
+  if (event === "consult" && dispatch.task) notice(() => routingConsult(dispatch.task, cwd, obj.by));
+  if (event === "dispatch") notes.push(await migrationReminder(root, rows));
+  return notes.filter(Boolean).join("\n\n");
+}
 async function runMode(mode) {
   if (mode !== "stop" && mode !== "post-tool") throw new Error(`unknown mode ${mode}`);
   const p = readPayload();
@@ -389,7 +452,9 @@ async function main() {
 }
 
 export {
+  parseBrief,
   readLedger,
+  record,
   main
 };
-//# sourceMappingURL=chunk-WRFVYSJY.mjs.map
+//# sourceMappingURL=chunk-Q2DVWNYD.mjs.map

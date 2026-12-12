@@ -1,11 +1,11 @@
 import {
   claudeDir
-} from "../chunks/chunk-ALM65NRB.mjs";
+} from "../chunks/chunk-QRL2HICK.mjs";
 import {
   acquire,
   release,
   writeFileAtomic
-} from "../chunks/chunk-D7VL3JIA.mjs";
+} from "../chunks/chunk-QLR3BBT6.mjs";
 
 // plugins/agent-pm-kit/lib/statusline-core.mjs
 import { execFileSync } from "node:child_process";

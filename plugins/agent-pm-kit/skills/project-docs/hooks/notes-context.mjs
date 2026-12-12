@@ -6,17 +6,17 @@ import {
   layoutOn,
   notesProject,
   projectRoot
-} from "../../../chunks/chunk-ALM65NRB.mjs";
+} from "../../../chunks/chunk-QRL2HICK.mjs";
 import {
   PM,
   WORKER,
   addContext,
   role,
   sticky
-} from "../../../chunks/chunk-JOMZG6WX.mjs";
+} from "../../../chunks/chunk-QYZN64HG.mjs";
 import {
   hookError
-} from "../../../chunks/chunk-HBJN7XFI.mjs";
+} from "../../../chunks/chunk-GVTM2T3B.mjs";
 
 // plugins/agent-pm-kit/skills/project-docs/hooks/notes-context.mjs
 import { appendFileSync, existsSync, readFileSync, renameSync, statSync } from "node:fs";

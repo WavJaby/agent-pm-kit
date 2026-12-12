@@ -11,19 +11,19 @@ import {
   layoutOn,
   optInLines,
   projectRoot
-} from "../../../chunks/chunk-ALM65NRB.mjs";
+} from "../../../chunks/chunk-QRL2HICK.mjs";
 import {
   runTool
-} from "../../../chunks/chunk-XC4BTBAJ.mjs";
+} from "../../../chunks/chunk-RSO24DU5.mjs";
 import {
   PM,
   WORKER,
   role,
   sticky
-} from "../../../chunks/chunk-JOMZG6WX.mjs";
+} from "../../../chunks/chunk-QYZN64HG.mjs";
 import {
   hookError
-} from "../../../chunks/chunk-HBJN7XFI.mjs";
+} from "../../../chunks/chunk-GVTM2T3B.mjs";
 
 // plugins/agent-pm-kit/skills/project-docs/hooks/notes-stop-core.mjs
 import { spawnSync } from "node:child_process";

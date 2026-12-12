@@ -23,7 +23,7 @@ function isDelegatedThread(env = process.env) {
 }
 function role(p, env = process.env) {
   if (p.agent_id) return WORKER;
-  if (isDelegatedThread(env)) return WORKER;
+  if (env.AGENT_PM_KIT_WORKER || isDelegatedThread(env)) return WORKER;
   const first = firstPrompt(p.transcript_path) ?? p.prompt;
   if (first !== void 0 && isBrief(first)) return WORKER;
   return PM;
@@ -242,4 +242,4 @@ export {
   addContext,
   block
 };
-//# sourceMappingURL=chunk-JOMZG6WX.mjs.map
+//# sourceMappingURL=chunk-QYZN64HG.mjs.map

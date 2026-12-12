@@ -1,10 +1,10 @@
 import {
   accountsFile,
   stateRoot
-} from "./chunk-ALM65NRB.mjs";
+} from "./chunk-QRL2HICK.mjs";
 import {
   candidates
-} from "./chunk-E66BE265.mjs";
+} from "./chunk-MM737HVR.mjs";
 
 // plugins/agent-pm-kit/lib/config.mjs
 import fs from "node:fs";
@@ -38,6 +38,7 @@ function kind(v) {
 var isDict = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 var same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 var valid = (e, v) => {
+  if (Array.isArray(e.value) && Array.isArray(e.choices)) return Array.isArray(v) && v.every((x) => e.choices.includes(x));
   const typed = e.allow_off && isDict(v) && isDict(e.value) ? Object.values(v).every((x) => x === "off" || kind(x) !== null && same(["dict", kind(x)], kind(e.value))) : kind(v) !== null && same(kind(v), kind(e.value));
   return typed && (!Array.isArray(e.choices) || (isDict(v) ? Object.values(v) : [v]).every((x) => e.choices.includes(x)));
 };
@@ -144,4 +145,4 @@ export {
   storedKey,
   configLine
 };
-//# sourceMappingURL=chunk-42YZNWLA.mjs.map
+//# sourceMappingURL=chunk-K24S24OE.mjs.map

@@ -1,32 +1,20 @@
 import {
+  pluginRoot
+} from "./chunk-A2FJXY6R.mjs";
+import {
   hookError
-} from "./chunk-HBJN7XFI.mjs";
+} from "./chunk-GVTM2T3B.mjs";
 
 // plugins/agent-pm-kit/lib/detach-core.mjs
 import { spawn } from "node:child_process";
 import path from "node:path";
-
-// plugins/agent-pm-kit/lib/plugin-root.ts
-import { existsSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-function pluginRoot(entryUrl) {
-  let dir = dirname(fileURLToPath(entryUrl));
-  for (; ; ) {
-    if (existsSync(join(dir, ".claude-plugin", "plugin.json"))) return dir;
-    const up = dirname(dir);
-    if (up === dir) throw new Error(`pluginRoot: no .claude-plugin/plugin.json above ${entryUrl}`);
-    dir = up;
-  }
-}
-
-// plugins/agent-pm-kit/lib/detach-core.mjs
 var TAIL = 2e3;
-function startDetached(cmd, args) {
-  const entry = path.join(pluginRoot(import.meta.url), "lib", "detach.mjs");
-  const child = spawn(process.execPath, [entry, cmd, ...args], { detached: true, stdio: "ignore", windowsHide: true });
+function startDetached(cmd, args, { root = pluginRoot(import.meta.url), cwd } = {}) {
+  const entry = path.join(root, "lib", "detach.mjs");
+  const child = spawn(process.execPath, [entry, cmd, ...args], { cwd, detached: true, stdio: "ignore", windowsHide: true });
   child.on("error", (e) => hookError("detach", e));
   child.unref();
+  return child;
 }
 function launch(cmd, args) {
   const name = path.basename(args.find((a) => a.endsWith(".py")) ?? cmd);
@@ -51,4 +39,4 @@ export {
   startDetached,
   main
 };
-//# sourceMappingURL=chunk-UNAG2VRB.mjs.map
+//# sourceMappingURL=chunk-FMIRCING.mjs.map

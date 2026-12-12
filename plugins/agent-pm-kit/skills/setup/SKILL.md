@@ -1,6 +1,6 @@
 ---
 name: setup
-description: Interactive install step of agent-pm-kit. Checks prerequisites, backs up CLAUDE.md and settings.json, compares the plugin's rules with the user's CLAUDE.md and links them into the config dir's rules/ on the user's choice, merges settings snippets, links the config dirs of several accounts on the user's choice, offers the scheduled jobs and the status line, and optionally files an install report. Run only when the user invokes /agent-pm-kit:setup.
+description: Interactive install step of agent-pm-kit. Checks prerequisites, backs up CLAUDE.md and settings.json, compares the plugin's rules with the user's CLAUDE.md and links them into the config dir's rules/ on the user's choice, merges settings snippets, links the config dirs of several accounts on the user's choice, offers the scheduled jobs and the status line, and optionally runs the doctor and files an install report. Run only when the user invokes /agent-pm-kit:setup.
 disable-model-invocation: true
 ---
 
@@ -20,7 +20,7 @@ It acts on this session's config dir (`CLAUDE_CONFIG_DIR`, else `~/.claude`); `-
 
 ## 1. Prerequisites
 
-Run `T check`: `{node, uv, claude, git}` with path and version; rc 1 when one is missing. `uv` missing -> the command fails to start: tell the user to install uv (https://docs.astral.sh/uv/) and stop. Any other missing tool: name it and its install page (node 22+: https://nodejs.org; git: https://git-scm.com), then stop.
+Run `D --check prereq` (`D` = `node "${CLAUDE_PLUGIN_ROOT}/skills/doctor/scripts/doctor.mjs"`). `node` not found, or the line `agent-pm-kit: Node 22 or newer is required`: tell the user to install Node 22+ (https://nodejs.org) and stop. Row `fail`: name each missing tool with the page its `fix.action` gives, then stop.
 
 ## 2. Backup, then pending migrations
 
@@ -96,6 +96,7 @@ Offer each separately; nothing is installed without a yes.
 
 - Scheduled jobs, one command per job, each only on its own yes: `uv run --no-project --quiet "${CLAUDE_PLUGIN_ROOT}/tools/schedule.py" install --job sample`, and `... install --job keepalive` (below). `sample` records quota use of every account each minute. `schedule.py status` shows them; `uninstall` removes them. Linux: `linger: no` in the output means the jobs stop at logout; ask once whether to keep them running after logout, only on a yes run `loginctl enable-linger "$USER"` and show its output. Windows: the tasks run only while the user is logged on (`InteractiveToken`, set by the install; no option changes it).
 - T3 Code: detect it (`T3CODE_CLI_PATH` set, or `t3` on PATH). Not found: ask whether they use T3 Code; no -> skip `keepalive` and print each item of the `Cannot:` line of `skills/delegation-orchestrator/references/claude-code.md` (plugin root; the list lives only there) as one short sentence; yes -> tell them to put `t3` on PATH or set `T3CODE_CLI_PATH`, then rerun this step. Found: explain `keepalive` (wakes an idle T3 session before its prompt cache expires; one small turn per wake), install only on a yes. Record the answer with `T t3 yes` or `T t3 no`; `no` keeps the pacing bands' self-queued `/compact` text off even inside a T3 session.
+- Codex / Antigravity workers, and Claude workers on your other accounts, without T3 Code: run `node "${CLAUDE_PLUGIN_ROOT}/skills/delegation-orchestrator/scripts/worker_run.mjs" harnesses` (one line per harness: `on|off`, its executable or `missing: <why>`). T3 Code answered yes above: skip silently. Leave out a harness that `was not found on PATH`, and `claude-code` when `tools/accounts.py list` (plugin root) shows one account. Ask once per harness left: "May the PM start <Codex | Antigravity> workers directly? Each runs your installed, signed-in CLI in the background, in its own sandbox and on that account's quota; a command that must leave the sandbox is judged by the CLI's own automatic review, not by you, and the result lists each one that ran, or says when the list is unknown." For `claude-code`: "May the PM start Claude workers on your other accounts (<names>)? Each runs your installed, signed-in `claude` in the background in auto mode, without a sandbox, on that account's quota; what auto mode refuses is listed in the result." Run the printed `change:` command with only the harnesses answered yes (`'[]'` = none); a recorded answer is the default on a rerun. A line `found only a <name>.cmd shim`: installed, but without the `.exe` the launcher needs on PATH; tell the user, do not ask for that harness.
 - Antigravity quota: run `T antigravity`. `{"agy": null}` -> skip silently. A path -> ask "Record Antigravity quota with the official agy CLI?": the `sample` job then runs the unmodified `agy -p /usage` every 5 min (slash command: no model turn, 0 tokens, ~2 s); it never reads or sends agy's sign-in. Record with `T antigravity yes|no`; yes needs the `sample` job.
 - Antigravity model list (only when `T antigravity` printed a path): ask once whether model routing may read it with the official agy CLI (`agy models`: network, a few seconds, no model turn). Only on a yes run `uv run --no-project --quiet "${CLAUDE_PLUGIN_ROOT}/skills/delegation-orchestrator/scripts/route.py" offer --refresh` and show its output. No: Gemini models are not filtered to the newest version. Codex's list needs no step: it is read from `models_cache.json` of each Codex home.
 - Report icons: ask once whether to download the platform marks (Claude, Gemini; OpenAI and Antigravity have none there) from Simple Icons for the quota report (network: cdn.jsdelivr.net, a few KB; without them the report shows a letter mark). Only on a yes run `uv run --no-project --quiet "${CLAUDE_PLUGIN_ROOT}/skills/delegation-orchestrator/scripts/quota_report.py" --fetch-icons` and show its output. The marks are trademarks of their owners; Simple Icons lists them under CC0.
@@ -119,13 +120,6 @@ Tell the user, short: what changed (`rules/agent-pm-kit` links, the personal sto
 
 Also say: project state runs only in a project that opted in (`docs/.agent/.project-docs`); in a git project with no marker the PM is asked once per project to pick full (state + project-docs), dispatch-only (request ledger, item state, Stop gate) or neither, and runs `docs_state.py init` (`--gate` adds the pre-commit gate) or `init --layout off` on the answer (skill project-docs, `references/adopting.md`). Setup asks nothing about it.
 
-## 9. Install report (optional)
+## 9. Doctor and install report (optional)
 
-Ask whether to run the selftests and file an install report that helps the maintainers support this OS. If yes:
-
-1. `T report --out <temp dir>/agent-pm-kit-report.md`; add `--probe-poll` only if the user agrees to one quota poll of their account (starts `claude -p` once, no model call). Runs every shipped selftest (~1-2 min) and probes P1 (plugin option seen by hooks), P2 (the sampler's poll fires no hooks), P3 (scheduled sampler reaches each account).
-2. Insert `### Possible conflicts (agent's view)` right after the `## Other tools` block, before `## Selftests`. First line: this is your reading of the skill texts, not a measurement. Then one line per other skill or plugin loaded in this session that overlaps agent-pm-kit: name + overlap (same trigger domain, contradicting instructions, the same hook event doing the same job). None -> `- none seen`.
-3. Read the report yourself; anything personal the redaction left -> remove it from the file and say so. Then show it in full, plugin and skill names included.
-4. Ask: file it as a public GitHub issue? Only on an explicit yes: `T file-report <file>` (`gh issue create --label install-report`; without gh, or when gh fails, it prints a prefilled issue URL). No: tell the user where the file is and stop.
-
-Failed selftests are reported, not fixed here.
+Ask whether to run the doctor's full check (every check and the selftests, ~2-3 min) and prepare an install report that helps the maintainers support this OS. Yes: read `${CLAUDE_PLUGIN_ROOT}/skills/doctor/SKILL.md` and follow its section Sweep with `--full`.

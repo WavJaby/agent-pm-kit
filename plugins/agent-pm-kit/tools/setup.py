@@ -1,8 +1,7 @@
 #!/usr/bin/env python
-"""Deterministic steps of the setup skill: checks, backup, rules, settings, config links, report.
+"""Deterministic steps of the setup skill: backup, rules, settings, config links, memory.
 
 The skill (skills/setup/SKILL.md) asks the user; this tool only does what a choice settles. Config dir = --config-dir, else CLAUDE_CONFIG_DIR, else ~/.claude.
-`check`: node, uv, claude, git -> JSON {name: {path, version} | null}; rc 1 when one is missing.
 `backup`: copies <config>/CLAUDE.md + settings.json into <state>/backup/<time>/ with manifest.json (which existed); prints the dir. `restore DIR`: puts them back byte-identical, removes those that did not exist.
 `compare`: JSON row per rule section (core rules/<audience>/*.md and every module of rules/modules.json, split at headings; module rows carry "module": true): new | same (every line already in the user's CLAUDE.md) | differs (same heading or some lines present; both texts given) | imported (shared/: loaded through <config>/rules/agent-pm-kit; pm/, worker/: through the role-rules hook while that link is ours). Rule names are installed names "<audience>/<stem>".
 `apply --choice import|skip [--modules a,b] [--keep a,b]`: installs the rule set into <state>/rules/{shared,pm,worker}/ = core rules/<audience>/*.md + the chosen modules (rules/modules/<name>.md into the dir of its binds: all -> shared, pm -> pm, workers -> worker);
@@ -46,7 +45,6 @@ a different scalar is a conflict, listed and kept unless its dotted path is in -
 `links plan|apply [--primary DIR] [--share LIST]`: one setup for several Claude config dirs (lib/account.mjs candidates). Default share: CLAUDE.md + settings.json (hard links), plugins, skills, agents, commands (junctions); projects only when listed. Never credentials or .claude.json.
   plan: per mirror dir and item: new | identical | differs (both texts) | empty-dir | linked | real-dir | primary-lacks | absent | foreign-link | type-mismatch. A mirror on another volume, or with a blocking link, is excluded (manifest lists are shared by all mirrors).
   apply: backs up what it replaces (<state>/backup/<time>/; `restore DIR` undoes it), writes <state>/config-links.json, runs `config-links relink` through the launcher. What relink refuses is reported, not forced.
-`report [--out F] [--probe-poll]`: runs the shipped selftests + probes P1-P3, prints a Markdown report redacted of home paths, user and host names, emails, UUIDs, account hashes, tokens. `## Other tools`: enabled plugin keys, skill dir names, claude-mem / knowledge-graph notes; read-only.
 `memory status|list|off|delete|remove [--project ROOT] [--platform P]`: project facts live only in docs/.agent; ROOT = the main checkout (default cwd).
   status: per Claude config dir {on (no layer of settings.json, <ROOT>/.claude/settings{,.local}.json sets autoMemoryEnabled false), files of <config>/projects/<key>/memory};
   Codex {project: <ROOT>/.codex/config.toml keys, homes: [{home, trusted, keys, on}]}; Antigravity's workspace rule. list: the project's Claude memory files (the PM sorts each into docs/.agent or a cross-project home; the tool never moves).
@@ -56,13 +54,12 @@ a different scalar is a conflict, listed and kept unless its dotted path is in -
   in each Codex home's config.toml lacking it (the project layer loads only when trusted); another trust_level there -> conflicts, kept, rc 1;
   antigravity -> <ROOT>/.agents/rules/agent-pm-kit-memory.md telling the agent not to store project facts in Knowledge (no switch exists).
   delete --files a,b: deletes those store files after backup, on the user's yes; a file outside the project's stores -> refused. remove: reverts every off where the file still holds what setup wrote.
-`file-report F [--repo OWNER/NAME]`: files F as an issue labelled install-report with gh; no gh or gh fails -> prints the prefilled issue URL. Run it only after the user said yes.
 
-Reads: rules/{shared,pm,worker}/*.md, rules/modules.json, rules/modules/*.md, settings/snippets.json, <config>/rules/agent-pm-kit, ~/.gemini, every Codex home, .claude-plugin/plugin.json, <config>/{CLAUDE.md,settings.json}, every account's config dir, <state>/{probe.json,options.json,setup.json,session-acct.jsonl,usage-log.jsonl,config-links.json}, PATH
-Writes: backup, restore, settings change the files named above; sync: <state>/rules/{shared,pm,worker}, <state>/setup.json, <codex home>/AGENTS.override.md; apply/remove: <state>/rules, <state>/setup.json, <config>/rules/agent-pm-kit{,-personal} per group dir, <state>/personal/ when absent; --platform: ~/.gemini/config/rules/agent-pm-kit-*.md, <codex home>/{AGENTS.override.md,rules/agent-pm-kit.rules,config.toml (--store-root)}, drop-old: the user's AGENTS.md / GEMINI.md; links apply writes a backup, <state>/config-links.json and the links in each mirror dir; report writes --out; file-report creates a GitHub issue
+Reads: rules/{shared,pm,worker}/*.md, rules/modules.json, rules/modules/*.md, settings/snippets.json, <config>/rules/agent-pm-kit, ~/.gemini, every Codex home, .claude-plugin/plugin.json, <config>/{CLAUDE.md,settings.json}, every account's config dir, <state>/{setup.json,config-links.json,tools.json}, PATH
+Writes: backup, restore, settings change the files named above; sync: <state>/rules/{shared,pm,worker}, <state>/setup.json, <codex home>/AGENTS.override.md; apply/remove: <state>/rules, <state>/setup.json, <config>/rules/agent-pm-kit{,-personal} per group dir, <state>/personal/ when absent; --platform: ~/.gemini/config/rules/agent-pm-kit-*.md, <codex home>/{AGENTS.override.md,rules/agent-pm-kit.rules,config.toml (--store-root)}, drop-old: the user's AGENTS.md / GEMINI.md; links apply writes a backup, <state>/config-links.json and the links in each mirror dir
 Default: mutating
 """
-import argparse, glob, hashlib, json, os, platform, re, shutil, stat, subprocess, sys, tempfile, time, urllib.parse
+import argparse, glob, hashlib, json, os, re, shutil, stat, subprocess, sys, tempfile
 from datetime import datetime
 
 PLUGIN_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
@@ -83,7 +80,6 @@ MIGRATION = "0.1.19_rules_dir"
 MODULES_MIGRATION = "0.1.19_rules_modules"
 SPLIT_MIGRATION = "0.1.25_rules_split"
 TARGETS = ("CLAUDE.md", "settings.json")
-PREREQS = ("node", "uv", "claude", "git")
 NT = os.name == "nt"
 # config links (section below): one setup shared by several Claude config dirs
 LINK_FILES = ("CLAUDE.md", "settings.json")  # hard links: one file id, every dir sees each edit
@@ -235,24 +231,6 @@ def write_bytes(path, data):
 
 def emit(obj):
     print(json.dumps(obj, indent=1, ensure_ascii=False))
-
-
-# ---- check
-
-def version_of(path):
-    try:
-        r = subprocess.run([path, "--version"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
-        return (r.stdout or r.stderr).strip().splitlines()[0] if (r.stdout or r.stderr).strip() else ""
-    except (OSError, subprocess.SubprocessError):
-        return ""
-
-
-def check():
-    out = {}
-    for t in PREREQS:
-        p = shutil.which(t)
-        out[t] = {"path": p, "version": version_of(p)} if p else None
-    return out
 
 
 # ---- backup / restore
@@ -1926,97 +1904,6 @@ def restore_links(d, m):
     return out
 
 
-# ---- report
-
-def name_re(n):
-    """Whole-token, case-insensitive match of a name: the one rule redactor() applies and its selftest checks. Host `Mac` matches `Mac`, not inside `macOS`."""
-    return re.compile(r"(?<![\w-])" + re.escape(n) + r"(?![\w-])", re.I)
-
-
-def redactor():
-    """-> f(text) replacing everything that identifies the machine or the person.
-    Account name (home basename, USERNAME, USER): masked as a path segment or as an identity field's value, never as a bare word (`user` is English). Host name: whole token anywhere."""
-    home = os.path.expanduser("~")
-    subs = []
-    for h in {home, os.path.realpath(home)}:
-        for v in {h, h.replace("\\", "/"), h.replace("\\", "\\\\"), h.replace("\\", "/").lower(), h.lower()}:
-            if len(v) > 3:
-                subs.append(v)
-    subs.sort(key=len, reverse=True)
-    accounts = {v for v in (os.path.basename(home.rstrip("\\/")), os.environ.get("USERNAME"), os.environ.get("USER")) if v and len(v) >= 3}
-    hosts = {v for v in (platform.node(), platform.node().split(".")[0]) if v and len(v) >= 3}
-    pats = [
-        (re.compile(r"\b[\w.+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}\b", re.I), "<email>"),
-        (re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.I), "<uuid>"),
-        (re.compile(r"(?<![\w-])[0-9a-f]{12,64}(?![\w-])"), "<hex>"),  # account hashes (12 hex) and longer digests
-        (re.compile(r"\b(?:sk-ant-|ghp_|github_pat_|xox[bp]-)[\w-]{10,}"), "<token>"),
-        (re.compile(r"(?i)(?:\b[a-z]:(?:[\\/]{1,4})users|(?<![\w.])/(?:home|Users))[\\/]{1,4}(?!public\b)[\w.-]+"), "~"),  # another user's home
-    ]
-    if accounts:
-        alt = "|".join(re.escape(a) for a in sorted(accounts, key=len, reverse=True))
-        pats += [
-            # path segment: /c/Users/user/x, x\user\y
-            (re.compile(rf"(?:(?<=[\\/])(?:{alt})(?![\w.-])|(?<![\w.-])(?:{alt})(?=[\\/]))", re.I), "<name>"),
-            # identity field: USERNAME=user, "user": "user", account: user
-            (re.compile(rf"(\b(?:user|username|logname|login|account)\b[\"']?\s*[=:]\s*[\"`]?)(?:{alt})(?![\w.-])", re.I), r"\1<name>"),
-        ]
-
-    def f(text):
-        for s in subs:
-            text = re.sub(re.escape(s), "~", text, flags=re.I)
-        for p, r in pats:
-            text = p.sub(r, text)
-        for n in hosts:
-            text = name_re(n).sub("<name>", text)
-        return text
-    return f
-
-
-def default_checks():
-    """-> [(label, argv)] of the selftests this install ships; absent files are skipped."""
-    py, S = sys.executable, os.path.join(PLUGIN_ROOT, "skills", "delegation-orchestrator", "scripts")
-    uv = shutil.which("uv") or "uv"
-    cands = [
-        ("quota_sample", [py, "-I", os.path.join(S, "quota_sample.py"), "--selftest"]),
-        ("usage_refresh", [py, "-I", os.path.join(S, "usage_refresh.py"), "--selftest"]),
-        ("accounts", [py, "-I", os.path.join(PLUGIN_ROOT, "tools", "accounts.py"), "--selftest"]),
-        ("export_usage", [py, "-I", os.path.join(S, "export_usage.py"), "--selftest"]),
-        ("setup", [py, "-I", os.path.abspath(__file__), "--selftest"]),
-        ("project-docs", [uv, "run", "--no-project", "--quiet", os.path.join(PLUGIN_ROOT, "skills", "project-docs", "tools", "selftest.py")]),
-        ("quota_report_check", [uv, "run", "--no-project", "--quiet", os.path.join(S, "quota_report_check.py"), "--selftest"]),
-        ("test_parity", [py, os.path.join(PLUGIN_ROOT, "tests", "test_parity.py")]),
-        ("test_schedule", [py, os.path.join(PLUGIN_ROOT, "tests", "test_schedule.py")]),
-    ]
-    out = [(n, a) for n, a in cands if os.path.exists(next(x for x in a if x.endswith(".py")))]
-    mjs = sorted(glob.glob(os.path.join(PLUGIN_ROOT, "tests", "*.mjs")))
-    if mjs and shutil.which("node"):
-        out.append(("node tests", [shutil.which("node"), "--test"] + [m for m in mjs if os.path.basename(m) != "harness.mjs"]))
-    return out
-
-
-VERDICT_MAX = 200  # one table cell; full logs stay on the user's machine
-
-
-def run_check(argv, timeout=600):
-    """-> (rc, seconds, verdict). Verdict: rc 0 -> last PASS/OK-style line of stdout; else the last stderr line (the exception), so a crash after PASS lines is not shown as a pass."""
-    t0 = time.monotonic()
-    try:
-        r = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, cwd=tempfile.gettempdir())
-        rc, out, err = r.returncode, r.stdout, r.stderr
-    except subprocess.TimeoutExpired:
-        rc, out, err = "timeout", "", ""
-    except OSError as e:
-        rc, out, err = "error", "", str(e)
-    lines = lambda t: [x.strip() for x in t.splitlines() if x.strip()]
-    o, e = lines(out), lines(err)
-    if rc == 0:
-        both = o + e  # node --test and unittest report on stderr
-        verdict = next((x for x in reversed(both) if re.search(r"\b(PASS|FAIL|OK|FAILED|pass|fail)\b", x)), both[-1] if both else "")
-    else:
-        verdict = (e or o or [""])[-1]
-    return rc, round(time.monotonic() - t0, 1), verdict
-
-
 def read_json(path):
     try:
         with open(path, encoding="utf-8-sig") as f:
@@ -2024,130 +1911,6 @@ def read_json(path):
         return v if isinstance(v, dict) else {}
     except (OSError, ValueError):
         return {}
-
-
-def count_lines(path):
-    try:
-        with open(path, "rb") as f:
-            return sum(1 for _ in f)
-    except OSError:
-        return 0
-
-
-def probes(cfg, poll):
-    out = []
-    # P1: does a hook see CLAUDE_PLUGIN_OPTION_REPLY_LANGUAGE? bootstrap.mjs records it per SessionStart; the configured value is the user's settings.
-    seen = read_json(os.path.join(state_root(), "probe.json")).get("reply_language_env", "no session recorded")
-    conf = "unset"
-    for k, v in read_json(os.path.join(cfg, "settings.json")).get("pluginConfigs", {}).items():
-        if k.split("@")[0] == NAME and isinstance(v, dict):
-            val = v.get("options", v).get("reply_language")
-            conf = "set" if val else ("empty" if val == "" else conf)
-    saved = read_json(os.path.join(state_root(), "options.json")).get("reply_language")  # what bootstrap.mjs handed to the Bash-run tools
-    out.append(("P1 option env in hooks", f"configured {conf}, hook saw {seen}, options.json {'absent' if saved is None else 'empty' if saved == '' else 'set'}"))
-    # P2: does the sampler's poll fire plugin hooks? Counts session-acct rows around one real poll.
-    if poll:
-        acct_log = os.path.join(state_root(), "session-acct.jsonl")
-        before = count_lines(acct_log)
-        with tempfile.TemporaryDirectory() as d:
-            rc, s, verdict = run_check([sys.executable, "-I", os.path.join(PLUGIN_ROOT, "skills", "delegation-orchestrator", "scripts", "usage_refresh.py"),
-                                        "--force", "--log", os.path.join(d, "log.jsonl")], timeout=120)
-        added = count_lines(acct_log) - before
-        out.append(("P2 poll fires no hooks", f"poll rc {rc} in {s} s; session rows added {added} -> " +
-                    ("PASS" if rc == 0 and added == 0 else "FAIL" if rc == 0 else "not observed (poll failed: no login?)")))
-    else:
-        out.append(("P2 poll fires no hooks", "not run (needs --probe-poll and a login)"))
-    # P3: scheduled sampler reaches every account (macOS Keychain question; reported on every OS).
-    log = os.path.join(state_root(), "usage-log.jsonl")
-    accts, now = set(), time.time()
-    try:
-        with open(log, "rb") as f:
-            f.seek(max(0, os.path.getsize(log) - (1 << 20)))
-            for line in f.read().decode("utf-8", "replace").splitlines():
-                try:
-                    o = json.loads(line)
-                except ValueError:
-                    continue
-                if isinstance(o, dict) and o.get("acct") and now - float(o.get("t", 0)) < 900:
-                    accts.add(o["acct"])
-    except OSError:
-        pass
-    sched = os.path.join(PLUGIN_ROOT, "tools", "schedule.py")
-    st = run_check([sys.executable, "-I", sched, "status", "--job", "sample"], timeout=60)[2] if os.path.exists(sched) else "schedule.py absent"
-    out.append(("P3 scheduled sampler" + (" (macOS)" if sys.platform == "darwin" else ""), f"accounts with a row in the last 15 min: {len(accts)}; job: {st}"))
-    return out
-
-
-CM_NOTE = ("hidden notes miss Reads that claude-mem's file-read gate denies; `CLAUDE_MEM_FILE_READ_GATE_ENABLED=false` in `~/.claude-mem/settings.json` "
-           "turns the gate off if notes matter more")  # R8 row 4
-KG_NOTE = "one design corpus per project: pick kg or project-docs per repo"  # R8 row 7
-
-
-def other_tools(cfg):
-    """-> lines of `## Other tools`. Read-only, names only: collision notes, enabled plugin keys (value true; own plugin left out), skill dir names."""
-    plugins = read_json(os.path.join(cfg, "settings.json")).get("enabledPlugins")
-    enabled = sorted(k for k, v in (plugins if isinstance(plugins, dict) else {}).items() if v is True)
-    lines = []
-    if any(k.startswith("claude-mem@") for k in enabled) or os.path.isdir(os.path.join(os.path.expanduser("~"), ".claude-mem")):
-        lines.append(f"- claude-mem: {CM_NOTE}")
-    if any(k.startswith("knowledge-graph@") for k in enabled):
-        lines.append(f"- knowledge-graph: {KG_NOTE}")
-    lines += [f"- enabled plugin: `{k}`" for k in enabled if k.split("@")[0] != NAME]
-    skills = os.path.join(cfg, "skills")
-    try:
-        lines += [f"- skill dir: `{n}`" for n in sorted(os.listdir(skills)) if not n.startswith(".") and os.path.isdir(os.path.join(skills, n))]
-    except OSError:
-        pass
-    return lines or ["- none detected"]
-
-
-def build_report(cfg, checks, poll=False):
-    tools = check()
-    lines = [f"# {NAME} install report", "",
-             f"- plugin: {plugin_version()}",
-             f"- os: {platform.system()} {platform.release()} ({platform.machine()})",
-             f"- python: {platform.python_version()}"]
-    lines += [f"- {t}: {v['version'] if v else 'missing'}" for t, v in tools.items()]
-    lines += ["", "## Other tools", ""] + other_tools(cfg)
-    lines += ["", "## Selftests", "", "| check | rc | s | verdict |", "|---|---|---|---|"]
-    red = redactor()
-    for label, argv in checks:
-        rc, s, verdict = run_check(argv)
-        lines.append(f"| {label} | {rc} | {s} | {red(verdict)[:VERDICT_MAX].replace('|', '/')} |")  # cut after redaction: a cut token or path escapes its pattern
-    lines += ["", "## Probes", ""] + [f"- {k}: {v}" for k, v in probes(cfg, poll)]
-    return red("\n".join(lines) + "\n")
-
-
-def repo_from_manifest():
-    with open(os.path.join(PLUGIN_ROOT, ".claude-plugin", "plugin.json"), encoding="utf-8") as f:
-        m = json.load(f)
-    r = m.get("repository")
-    r = r.get("url") if isinstance(r, dict) else r
-    mm = re.search(r"github\.com[/:]([\w.-]+/[\w.-]+?)(?:\.git)?/?$", r or "")
-    return mm.group(1) if mm else None
-
-
-ISSUE_URL_MAX = 7000  # browsers and GitHub reject longer prefilled URLs; the body is cut, the user pastes the rest
-
-
-def file_report(path, repo):
-    with open(path, encoding="utf-8") as f:
-        body = redactor()(f.read())  # again: the user may have edited it
-    title = f"install report: {platform.system()} {plugin_version()}"
-    gh = shutil.which("gh")
-    if gh:
-        r = subprocess.run([gh, "issue", "create", "--repo", repo, "--label", "install-report", "--title", title, "--body", body],
-                           capture_output=True, text=True, encoding="utf-8", errors="replace")
-        if r.returncode == 0:
-            return {"filed": r.stdout.strip()}
-        err = r.stderr.strip().splitlines()[-1:] or [""]
-    else:
-        err = ["gh not found"]
-    q = lambda b: urllib.parse.urlencode({"labels": "install-report", "title": title, "body": b})
-    url = f"https://github.com/{repo}/issues/new?" + q(body)
-    if len(url) > ISSUE_URL_MAX:
-        url = f"https://github.com/{repo}/issues/new?" + q(body[:ISSUE_URL_MAX // 3] + "\n\n(cut: paste the rest of the report file here)")
-    return {"filed": None, "reason": err[0], "url": url}
 
 
 # ---- selftest
@@ -3206,107 +2969,6 @@ def selftest():
         ok(read_json(os.path.join(home, "." + NAME, "setup.json")).get("antigravity") is True, "apply dropped the antigravity answer")
         ok(run(home, "antigravity", "no") == {"antigravity": False, "agy": None}, "antigravity no: record")
         run(home, "antigravity", "maybe", rc=2)
-        # report: fake checks print personal data; the report holds none of it
-        fake = os.path.join(home, "fake.py")
-        with open(fake, "w", encoding="utf-8") as f:
-            # synthetic values lint_public allows, or built at run time: it scans this file
-            f.write("import os\nh=os.path.expanduser('~')\nprint('PASS fake', h + '/mark', h.replace(chr(92),'/'), 'mail a.b@example.org acct 7bc0261905eb uuid 0e69b4ff-1111-4222-8333-444455556666', 'token sk-'+'ant-abcdefghijkl')\n")  # the verdict line is what the report keeps
-        env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CONFIG_DIR"}
-        env.update(HOME=home, USERPROFILE=home)
-        r = subprocess.run([sys.executable, "-I", os.path.abspath(__file__), "report", "--fake-check", fake], env=env, capture_output=True, text=True, encoding="utf-8")
-        rep = r.stdout
-        ok(r.returncode == 0 and "PASS fake" in rep and "## Probes" in rep, f"report rc {r.returncode}: {r.stderr[-300:]}")
-        ok("~/mark" in rep, "report: home not replaced by ~ (the generic patterns alone leave ~/<temp dirs>)")
-        ok(all(m in rep for m in ("<email>", "<hex>", "<uuid>", "<token>")), "report: a synthetic value did not reach the report, the checks below prove nothing")
-        for bad in (home, home.replace("\\", "/"), "a.b@example", "7bc0261905eb", "0e69b4ff-1111", "sk-" + "ant-"):
-            ok(bad.lower() not in rep.lower(), f"report holds {bad!r}")
-        for n in (os.path.basename(home), platform.node()):  # names: the redactor's whole-token rule, so host `Mac` vs `macOS` is no leak
-            ok(not name_re(n).search(rep), f"report holds name {n!r}")
-        crash = os.path.join(home, "crash.py")
-        with open(crash, "w", encoding="utf-8") as f:
-            f.write("print('PASS part one')\n1/0\n")
-        r = subprocess.run([sys.executable, "-I", os.path.abspath(__file__), "report", "--fake-check", crash], env=env, capture_output=True, text=True, encoding="utf-8")
-        ok("| fake | 1 |" in r.stdout and "ZeroDivisionError" in r.stdout and "PASS part one" not in r.stdout, f"report: crash after a PASS line shown as {r.stdout!r}")
-        real_node = platform.node
-        platform.node = lambda: "Mac"  # short host name that is also a prefix of ordinary report text
-        try:
-            red_mac = redactor()("macOS 15 on Mac (mac); host=MAC.")
-        finally:
-            platform.node = real_node
-        ok(red_mac == "macOS 15 on <name> (<name>); host=<name>.", f"host Mac: whole tokens only -> {red_mac!r}")
-        ok(not name_re("Mac").search("macOS 15 / Darwin"), "host Mac: 'macOS' read as a leak")
-        red = redactor()
-        for s in ("C:\\" + "Users\\someone\\x", "/" + "home/someone/x", "/" + "Users/someone/x", "x@" + "y.io"):
-            ok("someone" not in red(s) and "y.io" not in red(s), f"redact {s!r} -> {red(s)!r}")
-        # account `user` is an English word: masked as a path segment or an identity field, kept in prose
-        def as_account(name):
-            keys = ("HOME", "USERPROFILE", "USERNAME", "USER")
-            saved = {k: os.environ.get(k) for k in keys}
-            try:
-                acct_home = os.path.join(tempfile.gettempdir(), name)  # its basename is the account name
-                os.environ.update(HOME=acct_home, USERPROFILE=acct_home, USERNAME=name, USER=name)
-                return redactor()
-            finally:
-                for k, v in saved.items():
-                    if v is None:
-                        os.environ.pop(k, None)
-                    else:
-                        os.environ[k] = v
-        red_user = as_account("user")
-        prose = "the user skill, `user` label, user-level, a user said"
-        ok(red_user(prose) == prose, f"account user: prose changed -> {red_user(prose)!r}")
-        segs = red_user("/c/Users/user/notes.md and x\\user\\y")
-        ok(segs == "/c/Users/<name>/notes.md and x\\<name>\\y", f"account user: path segment -> {segs!r}")
-        ident = red_user('USERNAME=user "user": "user" account: user')
-        ok(ident == 'USERNAME=<name> "user": "<name>" account: <name>', f"account user: identity field -> {ident!r}")
-        # file-report without gh (empty PATH): prefilled URL, redacted again, nothing sent
-        rf = os.path.join(home, "r.md")
-        with open(rf, "w", encoding="utf-8") as f:
-            f.write(f"report {home} x@" + "y.io\n")
-        r = subprocess.run([sys.executable, "-I", os.path.abspath(__file__), "file-report", rf, "--repo", "someone/agent-pm-kit"],
-                           env={**env, "PATH": ""}, capture_output=True, text=True, encoding="utf-8")
-        try:
-            fr = json.loads(r.stdout)
-        except ValueError:
-            fr = {}
-        ok(fr.get("filed") is None and fr.get("url", "").startswith("https://github.com/someone/agent-pm-kit/issues/new?labels=install-report"), f"file-report {r.stdout!r} {r.stderr[-200:]}")
-        ok(os.path.basename(home).lower() not in fr.get("url", "").lower() and "y.io" not in fr.get("url", ""), "file-report URL holds personal data")
-    # other tools: one report run per fixture home; the home basename (the account name) is masked only as a path segment or identity value
-    with tempfile.TemporaryDirectory() as d:
-        check = os.path.join(d, "pass.py")
-        with open(check, "w", encoding="utf-8") as f:
-            f.write("print('PASS other tools fake')\n")
-        cases = [
-            # label, settings.json, skill dirs, ~/.claude-mem exists, must list, must not list
-            ("case-two", {"enabledPlugins": {"plain-one@market": True, "plain-two@market": True, "off@market": False, f"{NAME}@market": True}}, ["my-skill"], False,
-             ["`plain-one@market`", "`plain-two@market`", "`my-skill`"], ["off@market", f"{NAME}@market", "file-read gate", "one design corpus", "none detected"]),
-            ("case-collision", {"enabledPlugins": {"claude-mem@thedotmack": True, "knowledge-graph@kg-market": True}}, [], False,
-             ["file-read gate", "one design corpus", "`claude-mem@thedotmack`", "`knowledge-graph@kg-market`"], ["none detected"]),
-            ("case-cm-dir", {}, [], True, ["file-read gate"], ["one design corpus", "none detected"]),
-            ("case-none", {}, [], False, ["- none detected"], ["file-read gate", "one design corpus", "enabled plugin", "skill dir"]),
-        ]
-        for label, settings, skills, cm_dir, must, must_not in cases:
-            home = os.path.join(d, label)
-            cfg = os.path.join(home, ".claude")
-            os.makedirs(cfg)
-            if settings:
-                with open(os.path.join(cfg, "settings.json"), "w", encoding="utf-8") as f:
-                    json.dump(settings, f)
-            for s in skills:
-                os.makedirs(os.path.join(cfg, "skills", s))
-            if cm_dir:
-                os.makedirs(os.path.join(home, ".claude-mem"))
-            env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CONFIG_DIR"}
-            env.update(HOME=home, USERPROFILE=home)
-            r = subprocess.run([sys.executable, "-I", os.path.abspath(__file__), "report", "--fake-check", check], env=env, capture_output=True, text=True, encoding="utf-8")
-            rep = r.stdout
-            sec = rep[rep.find("## Other tools"):rep.find("## Selftests")]
-            ok(r.returncode == 0 and "## Other tools" in rep and "## Selftests" in rep, f"other tools {label}: rc {r.returncode}: {r.stderr[-200:]}")
-            for m in must:
-                ok(m in sec, f"other tools {label}: {m!r} not listed in {sec!r}")
-            for m in must_not:
-                ok(m not in sec, f"other tools {label}: {m!r} listed in {sec!r}")
-            ok(home.lower() not in rep.lower(), f"other tools {label}: home path in the report")
     hardlink_write_selftest(ok)
     links_selftest(ok, run)
     rules_link_selftest(ok, run)
@@ -3362,8 +3024,8 @@ def platform_main(a, split):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("mode", nargs="?", choices=["check", "backup", "restore", "compare", "apply", "remove", "settings", "drop-old", "links", "report", "file-report", "t3", "antigravity", "memory", "sync"])
-    ap.add_argument("path", nargs="?", help="restore: backup dir; file-report: report file; links: plan or apply; t3: yes or no; antigravity: yes, no or nothing (detect); memory: status, off, list, delete or remove")
+    ap.add_argument("mode", nargs="?", choices=["backup", "restore", "compare", "apply", "remove", "settings", "drop-old", "links", "t3", "antigravity", "memory", "sync"])
+    ap.add_argument("path", nargs="?", help="restore: backup dir; links: plan or apply; t3: yes or no; antigravity: yes, no or nothing (detect); memory: status, off, list, delete or remove")
     ap.add_argument("--config-dir", help="Claude config dir (default: CLAUDE_CONFIG_DIR, else ~/.claude)")
     ap.add_argument("--choice", choices=["import", "skip"], help="apply: import = link core rules + the chosen modules to Claude; skip = remove our Claude rules link, with the module set still recorded")
     ap.add_argument("--modules", help="apply: comma-separated module names from rules/modules.json (\"\" = none; omitted = the recorded set)")
@@ -3371,10 +3033,6 @@ def main():
     ap.add_argument("--fake-modules", help=argparse.SUPPRESS)  # selftest: a dir holding modules.json + modules/ replaces rules/ as the module source
     ap.add_argument("--keys", default="", help="settings: comma-separated top-level snippet keys (default: all)")
     ap.add_argument("--take", default="", help="settings: comma-separated dotted paths whose snippet value replaces a different current value")
-    ap.add_argument("--out", help="report: also write it to this file")
-    ap.add_argument("--probe-poll", action="store_true", help="report: run probe P2 (one real get_usage poll of this account; needs a login)")
-    ap.add_argument("--fake-check", help=argparse.SUPPRESS)  # selftest: replaces the shipped checks with this script
-    ap.add_argument("--repo", help="file-report: OWNER/NAME (default: repository in plugin.json)")
     ap.add_argument("--primary", help="links: the config dir the others link to (plan without it lists the dirs)")
     ap.add_argument("--share", default="", help="links: comma-separated items; default CLAUDE.md,settings.json,plugins,skills,agents,commands (add projects to share history)")
     ap.add_argument("--fake-volume", action="append", default=[], help=argparse.SUPPRESS)  # selftest: dir reported on another volume
@@ -3444,10 +3102,6 @@ def main():
         out = links_apply(primary, dirs, share)
         emit(out)
         return out["relink"]["rc"]
-    if a.mode == "check":
-        r = check()
-        emit(r)
-        return 0 if all(r.values()) else 1
     if a.mode == "backup":
         print(backup(cfg))
     elif a.mode == "restore":
@@ -3491,18 +3145,6 @@ def main():
         emit({"rules_link": unlink_rules(cfg), "personal_link": unlink_rules(cfg, "personal"), "settings": revert_settings(cfg)})
     elif a.mode == "settings":
         emit(settings(cfg, split(a.keys), split(a.take)))
-    elif a.mode == "report":
-        checks = [("fake", [sys.executable, "-I", a.fake_check])] if a.fake_check else default_checks()
-        text = build_report(cfg, checks, a.probe_poll)
-        if a.out:
-            with open(a.out, "w", encoding="utf-8") as f:
-                f.write(text)
-        sys.stdout.write(text)
-    elif a.mode == "file-report":
-        repo = a.repo or repo_from_manifest()
-        if not a.path or not repo:
-            ap.error("file-report needs the report file and --repo OWNER/NAME (plugin.json has no GitHub repository)")
-        emit(file_report(a.path, repo))
     else:
         ap.error("mode required")
     return 0

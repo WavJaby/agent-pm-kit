@@ -1,0 +1,7 @@
+{
+  "version": 3,
+  "sources": ["../../../plugins/agent-pm-kit/lib/plugin-root.ts"],
+  "sourcesContent": ["import { existsSync } from \"node:fs\";\nimport { dirname, join } from \"node:path\";\nimport { fileURLToPath } from \"node:url\";\n\n// Plugin root = nearest ancestor of the entry's file holding .claude-plugin/plugin.json: the same at every entry depth (hooks/, lib/, skills/project-docs/hooks/).\n// Takes the entry's own URL (import.meta.url in an entry), so a chunk never resolves paths from its own location.\nexport function pluginRoot(entryUrl: string): string {\n  let dir = dirname(fileURLToPath(entryUrl));\n  for (;;) {\n    if (existsSync(join(dir, \".claude-plugin\", \"plugin.json\"))) return dir;\n    const up = dirname(dir);\n    if (up === dir) throw new Error(`pluginRoot: no .claude-plugin/plugin.json above ${entryUrl}`);\n    dir = up;\n  }\n}\n\n// Vendored WASM (tree-sitter runtime + grammars) under <root>/vendor/tree-sitter/; no caller before the tree-sitter port.\nexport function wasmPath(entryUrl: string, name: string): string {\n  return join(pluginRoot(entryUrl), \"vendor\", \"tree-sitter\", name);\n}\n"],
+  "mappings": ";AAAA,SAAS,kBAAkB;AAC3B,SAAS,SAAS,YAAY;AAC9B,SAAS,qBAAqB;AAIvB,SAAS,WAAW,UAA0B;AACnD,MAAI,MAAM,QAAQ,cAAc,QAAQ,CAAC;AACzC,aAAS;AACP,QAAI,WAAW,KAAK,KAAK,kBAAkB,aAAa,CAAC,EAAG,QAAO;AACnE,UAAM,KAAK,QAAQ,GAAG;AACtB,QAAI,OAAO,IAAK,OAAM,IAAI,MAAM,mDAAmD,QAAQ,EAAE;AAC7F,UAAM;AAAA,EACR;AACF;",
+  "names": []
+}

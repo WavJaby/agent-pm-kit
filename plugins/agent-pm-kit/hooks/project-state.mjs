@@ -5,21 +5,21 @@ import {
   projectRoot,
   stateOn,
   stateRoot
-} from "../chunks/chunk-ALM65NRB.mjs";
+} from "../chunks/chunk-QRL2HICK.mjs";
 import {
   readLedger
-} from "../chunks/chunk-WRFVYSJY.mjs";
-import "../chunks/chunk-D7VL3JIA.mjs";
+} from "../chunks/chunk-Q2DVWNYD.mjs";
+import "../chunks/chunk-QLR3BBT6.mjs";
 import {
   paceBand,
   resetPromptState
-} from "../chunks/chunk-UPNKGIZL.mjs";
-import "../chunks/chunk-42YZNWLA.mjs";
-import "../chunks/chunk-E66BE265.mjs";
+} from "../chunks/chunk-YL5633CK.mjs";
+import "../chunks/chunk-K24S24OE.mjs";
+import "../chunks/chunk-MM737HVR.mjs";
 import "../chunks/chunk-5WKPJOB3.mjs";
 import {
   runTool
-} from "../chunks/chunk-XC4BTBAJ.mjs";
+} from "../chunks/chunk-RSO24DU5.mjs";
 import {
   PM,
   addContext,
@@ -30,10 +30,10 @@ import {
   readPayload,
   role,
   sticky
-} from "../chunks/chunk-JOMZG6WX.mjs";
+} from "../chunks/chunk-QYZN64HG.mjs";
 import {
   hookError
-} from "../chunks/chunk-HBJN7XFI.mjs";
+} from "../chunks/chunk-GVTM2T3B.mjs";
 
 // plugins/agent-pm-kit/hooks/project-state.mjs
 import { spawnSync } from "node:child_process";

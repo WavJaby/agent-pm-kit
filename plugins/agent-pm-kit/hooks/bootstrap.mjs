@@ -5,30 +5,31 @@ import {
   layoutOn,
   projectRoot,
   stateRoot
-} from "../chunks/chunk-ALM65NRB.mjs";
+} from "../chunks/chunk-QRL2HICK.mjs";
 import {
   preSplit,
   rulesSha,
   setUnchanged,
   staleCopies
-} from "../chunks/chunk-LXKB345D.mjs";
+} from "../chunks/chunk-UIEBQ32K.mjs";
 import {
   startDetached
-} from "../chunks/chunk-UNAG2VRB.mjs";
+} from "../chunks/chunk-FMIRCING.mjs";
+import "../chunks/chunk-A2FJXY6R.mjs";
 import {
   writeFileAtomic
-} from "../chunks/chunk-D7VL3JIA.mjs";
+} from "../chunks/chunk-QLR3BBT6.mjs";
 import {
   replyLanguage
 } from "../chunks/chunk-BNYLRYS2.mjs";
-import "../chunks/chunk-Q2ZN2QPE.mjs";
+import "../chunks/chunk-W4CLDRXK.mjs";
 import {
   candidates
-} from "../chunks/chunk-E66BE265.mjs";
+} from "../chunks/chunk-MM737HVR.mjs";
 import {
   runTool,
   toolArgv
-} from "../chunks/chunk-XC4BTBAJ.mjs";
+} from "../chunks/chunk-RSO24DU5.mjs";
 import {
   PM,
   addContext,
@@ -36,10 +37,10 @@ import {
   replyIsRead,
   role,
   sticky
-} from "../chunks/chunk-JOMZG6WX.mjs";
+} from "../chunks/chunk-QYZN64HG.mjs";
 import {
   hookError
-} from "../chunks/chunk-HBJN7XFI.mjs";
+} from "../chunks/chunk-GVTM2T3B.mjs";
 
 // plugins/agent-pm-kit/hooks/bootstrap.mjs
 import { createHash as createHash2 } from "node:crypto";

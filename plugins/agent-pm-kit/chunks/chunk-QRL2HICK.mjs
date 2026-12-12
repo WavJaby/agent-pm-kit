@@ -309,6 +309,7 @@ function notesProject(file, cwd) {
 }
 
 export {
+  NODE_MIN,
   NAME,
   home,
   stateRoot,
@@ -338,4 +339,4 @@ export {
   codeCommonDir,
   notesProject
 };
-//# sourceMappingURL=chunk-ALM65NRB.mjs.map
+//# sourceMappingURL=chunk-QRL2HICK.mjs.map

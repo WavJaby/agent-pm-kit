@@ -1,6 +1,6 @@
 import {
   LOCK_STALE_MS
-} from "./chunk-ALM65NRB.mjs";
+} from "./chunk-QRL2HICK.mjs";
 
 // plugins/agent-pm-kit/lib/lockfile.mjs
 import fs from "node:fs";
@@ -9,11 +9,19 @@ var LOCK_POLL_MS = 50;
 var LOCK_WAIT_MS = 1e4;
 var DELETE_PENDING = /* @__PURE__ */ new Set(["EPERM", "EACCES"]);
 var pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-function acquire(lock, waitMs = 0) {
+function acquire(lock, waitMs = 0, ownerAlive) {
   const end = Date.now() + waitMs;
   for (; ; ) {
     try {
-      fs.closeSync(fs.openSync(lock, "wx", LOCK_MODE));
+      const fd = fs.openSync(lock, "wx", LOCK_MODE);
+      let ready = false;
+      try {
+        if (ownerAlive) fs.writeFileSync(fd, String(process.pid));
+        ready = true;
+      } finally {
+        fs.closeSync(fd);
+        if (!ready) fs.rmSync(lock, { force: true });
+      }
       return true;
     } catch (e) {
       if (DELETE_PENDING.has(e.code) && process.platform === "win32") {
@@ -24,11 +32,15 @@ function acquire(lock, waitMs = 0) {
       if (e.code !== "EEXIST") throw e;
     }
     try {
-      if (Date.now() - fs.statSync(lock).mtimeMs > LOCK_STALE_MS) fs.rmSync(lock, { force: true });
+      const stale = Date.now() - fs.statSync(lock).mtimeMs > LOCK_STALE_MS;
+      const owner = ownerAlive ? Number(fs.readFileSync(lock, "utf8")) : 0;
+      if (owner > 0 ? !ownerAlive?.(owner) : stale) fs.rmSync(lock, { force: true });
       else if (Date.now() >= end) return false;
       else pause(LOCK_POLL_MS);
     } catch (e) {
-      if (e.code !== "ENOENT") throw e;
+      if (e.code === "ENOENT") continue;
+      if (process.platform !== "win32" || !DELETE_PENDING.has(e.code) || Date.now() >= end) throw e;
+      pause(LOCK_POLL_MS);
     }
   }
 }
@@ -59,9 +71,10 @@ function writeFileAtomic(file, data, opts) {
 }
 
 export {
+  LOCK_WAIT_MS,
   acquire,
   release,
   renameRetry,
   writeFileAtomic
 };
-//# sourceMappingURL=chunk-D7VL3JIA.mjs.map
+//# sourceMappingURL=chunk-QLR3BBT6.mjs.map

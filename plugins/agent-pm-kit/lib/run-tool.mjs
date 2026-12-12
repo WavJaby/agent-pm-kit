@@ -59,36 +59,73 @@ function runTool(script, args = [], opts = {}) {
   const [cmd, ...rest] = toolArgv(script, args);
   return spawnSync(cmd, rest, opts);
 }
-function runToolBounded(script, args, { cwd, timeoutMs }) {
-  const [cmd, ...rest] = toolArgv(script, args);
+function killProcessTree(pid) {
+  if (process.platform === "win32") spawnSync("taskkill", ["/T", "/F", "/PID", String(pid)], { windowsHide: true });
+  else try {
+    process.kill(-pid, "SIGKILL");
+  } catch {
+  }
+}
+function runBounded(argv, { cwd, timeoutMs, env, signal, windowsVerbatimArguments } = {}) {
+  const [cmd, ...rest] = argv;
   return new Promise((resolve) => {
-    const child = spawn(cmd, rest, { cwd, windowsHide: true, detached: process.platform !== "win32", stdio: ["ignore", "pipe", "pipe"] });
-    let stdout = "", stderr = "", timedOut = false;
+    let settled = false;
+    let timer = null;
+    let child;
+    let timedOut = false;
+    const abort = () => {
+      timedOut = true;
+      if (child?.pid) killProcessTree(child.pid);
+    };
+    const done = (res) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      signal?.removeEventListener("abort", abort);
+      resolve(res);
+    };
+    if (signal?.aborted) {
+      done({ status: null, stdout: "", stderr: "", timedOut: true, error: null });
+      return;
+    }
+    try {
+      child = spawn(cmd, rest, { cwd, env, windowsHide: true, detached: process.platform !== "win32", windowsVerbatimArguments, stdio: ["ignore", "pipe", "pipe"] });
+    } catch (e) {
+      const msg = String(e.message);
+      done({ status: null, stdout: "", stderr: msg, timedOut: false, error: msg });
+      return;
+    }
+    let stdout = "", stderr = "";
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
     child.stdout.on("data", (d) => {
       stdout += d;
     });
     child.stderr.on("data", (d) => {
       stderr += d;
     });
-    const timer = setTimeout(() => {
-      timedOut = true;
-      if (process.platform === "win32") spawnSync("taskkill", ["/T", "/F", "/PID", String(child.pid)], { windowsHide: true });
-      else try {
-        process.kill(-child.pid, "SIGKILL");
-      } catch {
-      }
-    }, timeoutMs);
+    signal?.addEventListener("abort", abort, { once: true });
+    if (signal?.aborted) abort();
+    if (timeoutMs != null) {
+      timer = setTimeout(() => {
+        abort();
+      }, timeoutMs);
+    }
     child.on("error", (e) => {
-      clearTimeout(timer);
-      resolve({ status: null, stdout, stderr: String(e.message), timedOut });
+      const msg = String(e.message);
+      done({ status: null, stdout, stderr: stderr || msg, timedOut, error: msg });
     });
     child.on("close", (status) => {
-      clearTimeout(timer);
-      resolve({ status, stdout, stderr, timedOut });
+      done({ status, stdout, stderr, timedOut, error: null });
     });
   });
 }
+function runToolBounded(script, args, opts) {
+  return runBounded(toolArgv(script, args), opts);
+}
 export {
+  killProcessTree,
+  runBounded,
   runTool,
   runToolBounded,
   toolArgv,
