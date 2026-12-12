@@ -113,6 +113,12 @@ class Schema(unittest.TestCase):
         self.assertEqual(rl.check_row(unknown), unknown)
         none = rl.pick_row(11, "bounded", "C:/repo", None, None, None)
         self.assertEqual(none, {"v": 1, "type": "pick", "t": 11.0, "kind": "bounded", "project": "C:/repo", "pick": None, "P": None, "room": None})
+        sp_wall = rl.pick_row(12, "bounded", "C:/repo", selected, 0.9, 1.25, surplus={"basis": "wall", "n": 12})
+        self.assertEqual(sp_wall["surplus"], {"basis": "wall", "n": 12})
+        self.assertEqual(rl.check_row(json.loads(json.dumps(sp_wall))), sp_wall)
+        sp_none = rl.pick_row(13, "bounded", "C:/repo", selected, 0.9, 1.25, surplus={"basis": "no timed cell", "n": 0})
+        self.assertEqual(sp_none["surplus"], {"basis": "no timed cell", "n": 0})
+        self.assertEqual(rl.check_row(json.loads(json.dumps(sp_none))), sp_none)
 
     def test_rejects_invalid_values(self):
         cases = [
@@ -129,6 +135,10 @@ class Schema(unittest.TestCase):
             lambda: rl.pick_row(1, "bounded", "C:/repo", S, 1.1, 1.0),
             lambda: rl.pick_row(1, "bounded", "C:/repo", None, 0.9, None),
             lambda: rl.pick_row(1, "bounded", None, None, None, None),
+            lambda: rl.pick_row(1, "bounded", "C:/repo", S, 0.9, 1.0, surplus={"basis": "bogus", "n": 3}),
+            lambda: rl.pick_row(1, "bounded", "C:/repo", S, 0.9, 1.0, surplus={"basis": "wall", "n": 0}),
+            lambda: rl.pick_row(1, "bounded", "C:/repo", S, 0.9, 1.0, surplus={"basis": "wall", "n": True}),
+            lambda: rl.pick_row(1, "bounded", "C:/repo", None, None, None, surplus={"basis": "no timed cell", "n": 0}),
         ]
         for case in cases:
             with self.subTest(case=case):

@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """Routing log: pick, dispatch, report and outcome rows, attempts, and the open-attempt audit.
 
-Schema v1. pick = one route.py rank result: t, kind, project, pick (candidate), P, room; room is null when quota is unknown. Readers match a later dispatch by project and kind, with the pick no more than 30 min earlier.
+Schema v1. pick = one route.py rank result: t, kind, project, pick (candidate), P, room, surplus?; room is null when quota is unknown, surplus = {basis, n} when picked on a surplus account. Readers match a later dispatch by project and kind, with the pick no more than 30 min earlier.
 dispatch = a brief went out: task, kind, chain s -> t, candidate dispatched (model, effort, harness, budget), reason?, session, src, id, model_id?; old rows may lack id or model_id. report = its dispatch id completed: task, candidate, id. outcome = its candidate attempt ended; consult = a PM answer to a worker's question in an open attempt.
 Older rows' `x` (files, root cause) is read and dropped: the model reads no x features.
 Hook rows (src "hook") come from the dispatch hook (lib/dispatch-log.ts) through `hook`: one JSON object on stdin, one row appended; the task is the brief's Task: name (quota_lib.worker_tags).
@@ -34,6 +34,7 @@ TYPES = ("pick", "dispatch", "outcome", "consult", "report")
 PICK_DISPATCH_WINDOW_S = 30 * 60  # a dispatch joins only a same-project, same-kind pick from the prior 30 min
 BY = ("pm", "review")  # who answered a worker's question: the PM, or a review worker's answer the PM relayed ([by review] prefix)
 SRCS = ("hook",)  # dispatch rows written by the dispatch hook; hand-written or test rows carry no src
+SURPLUS_BASES = ("wall", "no timed cell")  # surplus pick basis: shortest median wall or fallback to cheapest when untimed
 CAND_KEYS = ("model", "effort", "harness", "budget")
 CAND_RE = re.compile(r"(\S+)\s+(\S+)\s+(\S+)\s+@(\S+)")  # candidate text: model effort harness @budget
 PLAIN_RE = re.compile(r"\S{1,200}")
@@ -161,16 +162,33 @@ def dispatch_row(t, task, kind, cand, chain=None, session=None, src=None, projec
     return row
 
 
-def pick_row(t, kind, project, pick, P, room):
+def _surplus(v):
+    """-> validated {basis, n} or None; ValueError when malformed."""
+    if v is None:
+        return None
+    if not isinstance(v, dict) or sorted(v) != ["basis", "n"]:
+        raise ValueError(f"surplus {v!r}: want {{basis, n}} or null")
+    basis = _one("surplus.basis", v["basis"], SURPLUS_BASES)
+    n = v["n"]
+    if isinstance(n, bool) or not isinstance(n, int) or n < 0 or (basis == "wall" and n < 1):
+        raise ValueError(f"surplus.n {n!r}: want a non-negative int (>= 1 for wall)")
+    return {"basis": basis, "n": n}
+
+
+def pick_row(t, kind, project, pick, P, room, surplus=None):
     """-> one validated rank result; readers match a later dispatch by project/kind within 30 min."""
     if project is None:
         raise ValueError("pick project: want a project root")
     pick = None if pick is None else candidate(pick)
     P = _probability(P)
     room = _number("room", room)
-    if (pick is None and (P is not None or room is not None)) or (pick is not None and P is None):
+    surplus = _surplus(surplus)
+    if (pick is None and (P is not None or room is not None or surplus is not None)) or (pick is not None and P is None):
         raise ValueError("pick and P must be present together; room is optional when quota is unknown")
-    return {"v": V, "type": "pick", "t": float(t), "kind": _one("kind", kind, KINDS), "project": _project(project), "pick": pick, "P": P, "room": room}
+    row = {"v": V, "type": "pick", "t": float(t), "kind": _one("kind", kind, KINDS), "project": _project(project), "pick": pick, "P": P, "room": room}
+    if surplus is not None:
+        row["surplus"] = surplus
+    return row
 
 
 def outcome_row(t, task, cand, outcome, project=None, cause=None):
@@ -213,7 +231,7 @@ def check_row(r):
     if not isinstance(r, dict) or r.get("v") != V or r.get("type") not in TYPES:
         raise ValueError("not a v1 routing row")
     if r["type"] == "pick":
-        return pick_row(r["t"], r["kind"], r.get("project"), r.get("pick"), r.get("P"), r.get("room"))
+        return pick_row(r["t"], r["kind"], r.get("project"), r.get("pick"), r.get("P"), r.get("room"), surplus=r.get("surplus"))
     if r["type"] == "dispatch":
         return dispatch_row(r["t"], r["task"], r["kind"], r["candidate"], chain=r["chain"], session=r.get("session"), src=r.get("src"), project=r.get("project"), id=r.get("id"), reason=r.get("reason"), model_id=r.get("model_id"))
     if r["type"] == "consult":

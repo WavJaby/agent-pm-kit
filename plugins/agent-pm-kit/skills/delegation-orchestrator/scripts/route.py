@@ -555,12 +555,20 @@ def _json_row(r):
     return {**r, "cell": None if r["cell"] is None else rp.cell_str(r["cell"])}
 
 
+def _json_surplus(sp):
+    if sp is None:
+        return None
+    return {**sp, "cheapest_cell": None if sp["cheapest_cell"] is None else rp.cell_str(sp["cheapest_cell"])}
+
+
 def report(run):
     res = run["res"]
     return {
         "kind": res["kind"], "bar": res["bar"], "fallback_used": res["fallback_used"],
         "fallback": rp.cell_str(res["fallback"]), "pick": _json_row(res["pick"]),
-        "accounts": [_json_row(r) for r in res["accounts"]], **({"trial": res["trial"]} if res.get("trial") else {}),
+        "accounts": [_json_row(r) for r in res["accounts"]],
+        **({"surplus": _json_surplus(res["surplus"])} if res.get("surplus") else {}),
+        **({"trial": res["trial"]} if res.get("trial") else {}),
         "try": res.get("try"), "notes": res.get("notes", []), "quota_unknown": res.get("quota_unknown", False),
         "fits_age_h": run["fits_age_h"], "fits_stale": run["fits_stale"], "bench_local": run["bench_local"],
         "offer_missing": run["offer_missing"], "bench_stale": run["bench_stale"], "bad_rows": run["bad"],
@@ -600,10 +608,27 @@ def _wall_str(row):
     return "-" if w is None or n < rp.OWN_MIN_N else f"t {w:.0f} m ({n})"
 
 
+def _surplus_line(p, sp):
+    lbl = _acct_label(p)
+    at_reset = "-" if p.get("at_reset7") is None else f"{p['at_reset7']:.0f}"
+    left7, cap7 = p.get("left_pct"), p.get("cap7")
+    cap_left = None if left7 is None else (min(left7, cap7) if cap7 is not None else left7)
+    cap_str = "-" if cap_left is None else f"{cap_left:.0f}"
+    now7 = "-" if p.get("now7") is None else f"{p['now7']:.2f}"
+    clamp7 = "-" if p.get("clamp7") is None else f"{p['clamp7']:.2f}"
+    if sp["basis"] == "no timed cell":
+        detail = f"{p['cell']} (no timed cell)"
+    else:
+        cw = "-" if sp.get("cheapest_wall_min") is None else f"{sp['cheapest_wall_min']:.0f} min"
+        detail = f"{p['cell']} {sp['wall_min']:.0f} min (n {sp['wall_n']}) vs cheapest {sp['cheapest_cell']} {cw}"
+    return f"SURPLUS {lbl}: at reset {at_reset} % of {cap_str} % (now7 {now7} %/h < clamp7 {clamp7} %/h): {detail}"
+
+
 def print_report(rep):
     for line in notes(rep):
         print(line)
     p = rep["pick"]
+    sp = rep.get("surplus")
     if p is None:
         print(f"PICK none ({rep['kind']}): no open account")
     elif p.get("quota_unknown"):
@@ -616,10 +641,13 @@ def print_report(rep):
             fb += f" [{p['replaces']} is off or not trusted: strongest trusted on this account]"
         band = f" ({p['band7'][0]:.2f}-{p['band7'][1]:.2f})" if p.get("band7") else ""
         c5_str = "-" if p["c5_p80"] is None else f"{p['used5']:.0f}+{p['run5']:.0f}+{p['c5_p80']:.0f}"
-        cost = "uncosted (no fit)" if p["c7"] is None else f"cheapest there {p['c7']:.2f}{band} %7d; 5h {c5_str} of 100"
+        how = "fastest there" if sp and sp["basis"] == "wall" else "cheapest there"
+        cost = "uncosted (no fit)" if p["c7"] is None else f"{how} {p['c7']:.2f}{band} %7d; 5h {c5_str} of 100"
         own_count = f"{p['pass_weight']:.1f}/{p['pass_weight'] + p['fail_weight']:.1f}"
         print(f"PICK {p['cell']} @{_acct_label(p)}{fb}: passes {p['P']:.2f} (own {own_count}, bar {rep['bar']:.2f}); "
               f"most room {p['room']:.2f} ({p['left_pct']:.0f} % left, {p['time_left_pct']:.0f} % of the week left); {cost}")
+        if sp:
+            print(_surplus_line(p, sp))
     for r in rep["accounts"]:
         lbl = _acct_label(r)
         cell = r["cell"] or "-"
@@ -645,7 +673,9 @@ def pick_log_row(run):
     res = run["res"]
     p = res["pick"]
     pick = None if p is None else {"model": p["cell"][0], "effort": p["cell"][1], "harness": p["cell"][2], "budget": rl.budget_id(p["budget"])}
-    return rl.pick_row(run["now"], res["kind"], rl.caller_project(None), pick, None if p is None else p["P"], None if p is None else p["room"])
+    sp = res.get("surplus")
+    surplus = None if sp is None else {"basis": sp["basis"], "n": sp["wall_n"]}
+    return rl.pick_row(run["now"], res["kind"], rl.caller_project(None), pick, None if p is None else p["P"], None if p is None else p["room"], surplus=surplus)
 
 
 def cmd_rank(a):

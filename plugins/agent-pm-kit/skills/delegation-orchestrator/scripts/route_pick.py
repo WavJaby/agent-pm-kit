@@ -549,7 +549,8 @@ def eval_cell_on_account(cell, p_info, cost, acct, run7, run5, spread, now, unco
             "used5": u5, "meter5": meter5, "err5": err5, "run5": run5, "c5_p80": c5_p80, "fit5": fit5, "closed": closed, "reset7": eff_reset, "reset5": r5,
             "k": acct.get("k"), "k_n": acct.get("k_n", 0), "r5": acct.get("r5"), "r7_24h": acct.get("r7_24h"),
             "now7": acct.get("now7"), "target7": acct.get("target7"), "clamp7": acct.get("clamp7"), "cap7": cap7,
-            "at_reset7": acct.get("at_reset7"), "surplus": bool(acct.get("surplus", False)), "bind5": bool(acct.get("bind5", False))}
+            "at_reset7": acct.get("at_reset7"), "surplus": bool(acct.get("surplus", False)) and pol == "pace" and not acct.get("stale") and not closed,
+            "bind5": bool(acct.get("bind5", False))}
 
 
 def account_row(acct, run7, run5, now, spread=DEFAULT_SPREAD):
@@ -643,6 +644,7 @@ def pick(kind, cfg, table, fits, accounts, running_by_acct, now, providers=None,
 
     acct_rows = []
     open_good = []
+    surplus_by_acct = {}
     for a in accts:
         run7, run5 = running_by_acct.get(a["acct"], (0.0, 0.0))
         cands = [(cell, row) for cell, row in good.items() if _acct_matches_cell(a, cell)]
@@ -662,10 +664,27 @@ def pick(kind, cfg, table, fits, accounts, running_by_acct, now, providers=None,
             result["wall_min"], result["wall_n"] = cell_row["wall_min"], cell_row["wall_n"]
             result["uncosted"] = uncosted
             evaluated.append(result)
-        # Best cell on this account: open first, then highest room (cheapest c7)
-        evaluated.sort(key=lambda r: (r["closed"] != "", -(r["room"] if r["room"] is not None else -1e9),
-                                      r["benchmark_usd"] if r["uncosted"] and r["benchmark_usd"] is not None else float("inf")))
-        best_a = evaluated[0]
+        # Best cell on this account: open first, then highest room (cheapest c7); surplus + !bind5 picks fastest timed open cell (tie -> cheapest).
+        def _cheapest_key(r):
+            return (r["closed"] != "", -(r["room"] if r["room"] is not None else -1e9),
+                    r["benchmark_usd"] if r["uncosted"] and r["benchmark_usd"] is not None else float("inf"))
+        evaluated.sort(key=_cheapest_key)
+        cheapest_a = evaluated[0]
+        best_a = cheapest_a
+        open_cells = [r for r in evaluated if not r["closed"]]
+        if open_cells and cheapest_a["surplus"] and not cheapest_a["bind5"]:
+            timed = [r for r in open_cells if r["wall_min"] is not None and (r["wall_n"] or 0) >= OWN_MIN_N]
+            if timed:
+                best_a = min(timed, key=lambda r: (r["wall_min"], _cheapest_key(r)))
+                surplus_by_acct[a["acct"]] = {
+                    "basis": "wall", "wall_min": best_a["wall_min"], "wall_n": int(best_a["wall_n"]),
+                    "cheapest_cell": cheapest_a["cell"], "cheapest_wall_min": cheapest_a["wall_min"], "cheapest_wall_n": int(cheapest_a["wall_n"] or 0),
+                }
+            else:
+                surplus_by_acct[a["acct"]] = {
+                    "basis": "no timed cell", "wall_min": None, "wall_n": 0,
+                    "cheapest_cell": cheapest_a["cell"], "cheapest_wall_min": cheapest_a["wall_min"], "cheapest_wall_n": int(cheapest_a["wall_n"] or 0),
+                }
         acct_rows.append(best_a)
         if not best_a["closed"]:
             open_good.append(best_a)
@@ -706,5 +725,6 @@ def pick(kind, cfg, table, fits, accounts, running_by_acct, now, providers=None,
     quota_unknown = not accts
     if quota_unknown:
         acct_rows, chosen, fallback_used = _unknown_quota_rows(table, cfg, offer, providers)
+    surplus_info = None if (chosen is None or fallback_used or quota_unknown) else surplus_by_acct.get(chosen["acct"])
     return {"kind": kind, "bar": bar, "pick": chosen, "fallback_used": fallback_used, "fallback": fb,
-            "accounts": acct_rows, "quota_unknown": quota_unknown, "try": try_for(table, chosen)}
+            "accounts": acct_rows, "quota_unknown": quota_unknown, "surplus": surplus_info, "try": try_for(table, chosen)}
