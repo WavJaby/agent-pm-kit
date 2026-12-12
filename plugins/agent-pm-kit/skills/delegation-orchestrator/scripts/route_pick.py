@@ -3,7 +3,7 @@
 Rows carry P, benchmark sources, fused cost by plan, trust and effort state. Pick, board and TRY share them; no second P/cost path.
 P = (3 x p0 + pass weight) / (3 + pass weight + fail weight), p0 = sig(logit(0.9) + z - z_fallback). Old done rows weigh 12/14 pass, 2/14 fail; only model-cause misses count.
 Cost = exp((3 ln benchmark + sum ln own) / (3 + n)); benchmark = task_cost x fits.ratio, own = each fitted done-task cost. Without benchmark, use the geometric mean of own costs.
-Room = (100 - used7 - run7 - cost7) / (100 x hours_left / 168). Fable takes max(used7, scoped7).
+Room = (min(100 - used7, cap7) - run7 - cost7) / (100 x hours_left / 168) (unclamped when cap7 is None). Fable takes max(used7, scoped7).
 Closed: stop, stale / no reading, used7 >= 100, used5 >= 100, left7 <= 0, used5 + run5 + spread x cost5 > 100 (skipped for unlimited), unfitted.
 
 Default: read-only (library; no CLI)
@@ -481,29 +481,34 @@ def eval_cell_on_account(cell, p_info, cost, acct, run7, run5, spread, now, unco
         return {"cell": cell, "P": p, "pass_weight": passed, "fail_weight": failed, "prior": src, "acct": acct["acct"], "budget": acct["budget"],
                 "name": acct.get("name"), "t3_provider": acct.get("t3_provider"), "harness": acct["harness"], "policy": pol,
                 "first": first, "c7": cost["pct7d"], "c5": cost["pct5h"], "usd": cost["usd"], "usd_src": cost["usd_src"],
-                "band7": cost["band7"], "used7": None, "left_pct": None, "time_left_pct": None, "room": None,
+                "band7": cost["band7"], "used7": None, "meter7": None, "err7": None, "left_pct": None, "time_left_pct": None, "room": None,
                 "benchmark_usd": cost.get("benchmark_usd"), "uncosted": uncosted, "quota_unknown": False, "plan": acct.get("plan"),
-                "used5": None, "run5": run5, "c5_p80": None, "fit5": None, "closed": "no reading", "reset7": None, "reset5": None}
+                "used5": None, "meter5": None, "err5": None, "run5": run5, "c5_p80": None, "fit5": None, "closed": "no reading", "reset7": None, "reset5": None,
+                "k": acct.get("k"), "k_n": acct.get("k_n", 0), "r5": None, "r7_24h": None, "now7": None,
+                "target7": None, "clamp7": None, "cap7": None, "at_reset7": None, "surplus": False, "bind5": False}
 
     # 7d window: unstarted / expired -> 0% used, full week left
     eff_reset = acct.get("reset_at") if acct.get("reset_at") and acct["reset_at"] > now else r7
     if eff_reset is None or eff_reset <= now:
-        u7, left_s = 0.0, float(WEEK_S)
+        u7, meter7, err7, left_s = 0.0, None, None, float(WEEK_S)
     else:
-        u7 = float(u7_raw)
+        u7, meter7, err7 = float(u7_raw), acct.get("meter7"), acct.get("err7")
         if cell is not None and cell[0] == ql.FABLE and scoped7 is not None:
             u7 = max(u7, float(scoped7))
         left_s = max(float(eff_reset - now), 1.0)
 
     # 5h window: unstarted / expired -> 0% used
     if r5 is None or r5 <= now or u5_raw is None:
-        u5 = 0.0
+        u5, meter5, err5 = 0.0, None, None
     else:
-        u5 = float(u5_raw)
+        u5, meter5, err5 = float(u5_raw), acct.get("meter5"), acct.get("err5")
 
     c7, c5 = cost["pct7d"], cost["pct5h"]
     c5_p80 = None if c5 is None else c5 * spread
     time_left_pct = 100.0 * left_s / WEEK_S
+    avail7 = 100.0 - u7
+    cap7 = acct.get("cap7")
+    deliv7 = min(avail7, float(cap7)) if cap7 is not None else avail7
 
     closed = ""
     room = None
@@ -520,8 +525,8 @@ def eval_cell_on_account(cell, p_info, cost, acct, run7, run5, spread, now, unco
         closed = "5h full"
 
     if c7 is not None and c5 is not None:
-        left7 = 100.0 - u7 - run7 - c7
-        room = left7 / time_left_pct
+        left7 = avail7 - run7 - c7
+        room = (deliv7 - run7 - c7) / time_left_pct
         fit5 = u5 + run5 + c5_p80
         if not closed:
             if left7 <= 0.0:
@@ -529,8 +534,8 @@ def eval_cell_on_account(cell, p_info, cost, acct, run7, run5, spread, now, unco
             elif fit5 > 100.0 and pol != "unlimited":
                 closed = "5h"
     elif uncosted:
-        left7 = 100.0 - u7 - run7
-        room = left7 / time_left_pct
+        left7 = avail7 - run7
+        room = (deliv7 - run7) / time_left_pct
         if not closed and left7 <= 0.0:
             closed = "7d full"
     elif not closed:
@@ -540,8 +545,11 @@ def eval_cell_on_account(cell, p_info, cost, acct, run7, run5, spread, now, unco
             "name": acct.get("name"), "t3_provider": acct.get("t3_provider"), "harness": acct["harness"], "policy": pol,
             "first": first, "c7": c7, "c5": c5, "usd": cost["usd"], "usd_src": cost["usd_src"], "band7": cost["band7"],
             "benchmark_usd": cost.get("benchmark_usd"), "uncosted": uncosted, "quota_unknown": False, "plan": acct.get("plan"),
-            "used7": u7, "left_pct": 100.0 - u7, "time_left_pct": time_left_pct, "room": room,
-            "used5": u5, "run5": run5, "c5_p80": c5_p80, "fit5": fit5, "closed": closed, "reset7": eff_reset, "reset5": r5}
+            "used7": u7, "meter7": meter7, "err7": err7, "left_pct": avail7, "time_left_pct": time_left_pct, "room": room,
+            "used5": u5, "meter5": meter5, "err5": err5, "run5": run5, "c5_p80": c5_p80, "fit5": fit5, "closed": closed, "reset7": eff_reset, "reset5": r5,
+            "k": acct.get("k"), "k_n": acct.get("k_n", 0), "r5": acct.get("r5"), "r7_24h": acct.get("r7_24h"),
+            "now7": acct.get("now7"), "target7": acct.get("target7"), "clamp7": acct.get("clamp7"), "cap7": cap7,
+            "at_reset7": acct.get("at_reset7"), "surplus": bool(acct.get("surplus", False)), "bind5": bool(acct.get("bind5", False))}
 
 
 def account_row(acct, run7, run5, now, spread=DEFAULT_SPREAD):

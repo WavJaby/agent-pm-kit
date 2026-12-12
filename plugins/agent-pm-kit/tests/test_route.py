@@ -355,6 +355,25 @@ class TestRoomAndClosingReasons(unittest.TestCase):
         self.assertTrue(res["fallback_used"])
         self.assertEqual(res["pick"]["cell"], ("opus", "medium", "claude-code"))
 
+    def test_room_clamp_in_eval_and_pick_order(self):
+        # T1.11: left7 80, cap7 30, run7 2, c7 1, time-left 50 % -> (30 - 3) / 50 = 0.54; cap7 None -> (80 - 3) / 50 = 1.54.
+        # T1.12: left7 20, cap7 30, run7 2, c7 1, time-left 50 % -> (20 - 3) / 50 = 0.34.
+        p_info = (0.95, 5, 0, "s1")
+        cost = {"usd": 1.0, "usd_src": "bench", "pct5h": 5.0, "pct7d": 1.0, "band7": None}
+        cell = ("haiku", "high", "claude-code")
+        a_clamp = {**_acct("a1", used7=20.0, left_h=84.0), "cap7": 30.0}
+        a_unclamp = {**_acct("a1", used7=20.0, left_h=84.0), "cap7": None}
+        a_left_binds = {**_acct("a1", used7=80.0, left_h=84.0), "cap7": 30.0}
+        self.assertAlmostEqual(rp.eval_cell_on_account(cell, p_info, cost, a_clamp, 2.0, 0.0, 1.0, NOW)["room"], 0.54, places=6)
+        self.assertAlmostEqual(rp.eval_cell_on_account(cell, p_info, cost, a_unclamp, 2.0, 0.0, 1.0, NOW)["room"], 1.54, places=6)
+        self.assertAlmostEqual(rp.eval_cell_on_account(cell, p_info, cost, a_left_binds, 2.0, 0.0, 1.0, NOW)["room"], 0.34, places=6)
+        # Pick order uses clamped room: a1 (left7 80, cap7 30 -> room (30 - 0.08)/50 = 0.5984) loses to a2 (left7 50, unclamped -> 49.92/50 = 0.9984).
+        a1 = {**_acct("a1", used7=20.0, left_h=84.0), "cap7": 30.0}
+        a2 = {**_acct("a2", used7=50.0, left_h=84.0), "cap7": None}
+        res = _pick("mechanical", _cfg(), {}, _bench(), _fits(), [a1, a2], {}, NOW)
+        self.assertEqual(res["pick"]["acct"], "a2")
+        self.assertAlmostEqual(res["pick"]["room"], 49.92 / 50.0, places=4)
+
 
 class TestRouteCli(unittest.TestCase):
     def test_rank_notes_order_dedup_and_none(self):
@@ -932,6 +951,34 @@ class TestRunningAndAccounts(unittest.TestCase):
         res_bare = rp.eval_cell_on_account(("opus", "high", "claude-code"), p_info, cost, bare_acct, 0.0, 0.0, 1.0, now)
         self.assertEqual(res_live["closed"], "5h")
         self.assertEqual(res_bare["closed"], "")
+
+    def test_build_accounts_attaches_rates_and_pace_projection(self):
+        # T = 10 h, active 5h window t5 = 5 h, u5: 0 -> 10 over 3600 s (r5 = 10 %/h), u7: 19 -> 20 over 3600 s (r7_24h = 1.0 %/h).
+        # k = 0.15 (lo = hi = 0.15, n = 10), bare integers (err 0.5 each -> r5_hi = 10 + 1/1 = 11.0).
+        # n5 = (10 - 5)/5 = 1.0; D = 0.15 * ((100 - 10) + 100 * 1.0) = 28.5; left7 = 80; clamp7 = 28.5 / 10 = 2.85; target7 = 8.0.
+        # P = 0.15 * (min(90, 50) + 1 * min(100, 50)) = 15.0; now7 = 1.5; P_hi = 0.15 * (55 + 55) = 16.5 < 28.5 -> surplus True, bind5 False.
+        now = NOW
+        reset5 = now + 5 * 3600
+        reset7 = now + 10 * 3600
+        meters = {"claude": [
+            {"t": now - 3600, "acct": "a1", "used5": 0, "reset5": reset5, "used7": 19, "reset": reset7},
+            {"t": now, "acct": "a1", "used5": 10, "reset5": reset5, "used7": 20, "reset": reset7},
+        ]}
+        fits = {"plans": {}, "k75": {"max5x": {"value": 0.15, "lo": 0.15, "hi": 0.15, "n": 10}}}
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "accounts.json"), "w", encoding="utf-8") as fh:
+                json.dump({"accounts": {"a1": {"plan": "max5x", "policy": "pace"}}}, fh)
+            with mock.patch.object(rt.ql, "name_of", return_value=None), mock.patch.object(rt.ql, "detected_plans", return_value={}):
+                accounts = rt.build_accounts(meters, now, d, fits=fits)
+        a1 = accounts[0]
+        self.assertAlmostEqual(a1["r5"], 10.0, places=6)
+        self.assertAlmostEqual(a1["r7_24h"], 1.0, places=6)
+        self.assertAlmostEqual(a1["cap7"], 28.5, places=6)
+        self.assertAlmostEqual(a1["target7"], 8.0, places=6)
+        self.assertAlmostEqual(a1["clamp7"], 2.85, places=6)
+        self.assertAlmostEqual(a1["at_reset7"], 15.0, places=6)
+        self.assertAlmostEqual(a1["now7"], 1.5, places=6)
+        self.assertEqual((a1["k"], a1["k_n"], a1["surplus"], a1["bind5"]), (0.15, 10, True, False))
 
 
 class Family(unittest.TestCase):

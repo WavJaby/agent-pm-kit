@@ -363,7 +363,10 @@ def build_accounts(meters, now, state=None, fits=None, spend=None):
                 if lin is not None and u7 - lin <= 0:
                     policy = "pace"
             plan = plan_by_ac[ac]
-            accts.append({
+            fc5 = qp.forecast(l_rows, ac, "5h", qp.RATE_S["5h"])
+            fc7 = qp.forecast(l_rows, ac, "7d", qp.RATE_S["7d"])
+            k_ent = ((fits or {}).get("k75") or {}).get(plan)
+            acct_dict = {
                 "acct": ac, "budget": rl.budget_id(ac), "harness": harness, "platform": plat,
                 "plan": plan, "policy": policy, "reset_at": ra,
                 "name": ql.name_of(ac), "t3_provider": (pol.get(ac) or {}).get("t3_provider"),
@@ -371,7 +374,11 @@ def build_accounts(meters, now, state=None, fits=None, spend=None):
                 "used5": float(r5["used5"]) if r5 else None, "meter5": r5.get("meter5") if r5 else None,
                 "err5": r5.get("err5") if r5 else None, "reset5": r5.get("reset5") if r5 else None,
                 "age_min": round(age_min, 1), "stale": age_min > stale_m,
-            })
+            }
+            proj = qp.pace_projection(acct_dict, fc5, k_ent, now)
+            acct_dict.update(proj)
+            acct_dict["r7_24h"] = fc7["rate"] if fc7 is not None else None
+            accts.append(acct_dict)
     return accts
 
 
