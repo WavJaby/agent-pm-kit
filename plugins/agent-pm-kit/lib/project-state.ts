@@ -19,6 +19,7 @@ import { readLedger } from "./dispatch-log.ts";
 import { PM, addContext, block, isDelegatedThread, managerMessages, promptMessage, readPayload, role, sticky, type ClaudeHookInput } from "./sticky.ts";
 import { paceBand, resetPromptState } from "./pace.ts";
 import { pluginRoot } from "./plugin-root.ts";
+import type { PlatformName } from "./platform/types.ts";
 
 type EntryPaths = { self: string; docsStatePy: string; contextUsagePy: string };
 
@@ -276,7 +277,7 @@ function pending(transcript: string | undefined): void {
 }
 
 // Entry body, run by hooks/project-state.mjs (nothing imports the entry).
-export function main(entryUrl: string): void {
+export function main(entryUrl: string, _platform: PlatformName): void {
   const [mode, arg] = process.argv.slice(2);
   try {
     const paths = entryPaths(entryUrl);

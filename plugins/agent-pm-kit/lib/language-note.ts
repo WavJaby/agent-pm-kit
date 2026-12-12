@@ -4,9 +4,10 @@
 import { hookError } from "./hook-errors.ts";
 import { moduleOn } from "./modules.ts";
 import { replyLanguage } from "./options.ts";
+import type { PlatformName } from "./platform/types.ts";
 import { PM, addContext, readPayload, replyIsRead, role, sticky } from "./sticky.ts";
 
-export function main(): void {
+export function main(_platform: PlatformName): void {
   try {
     const lang = replyLanguage();
     if (lang && replyIsRead()) {

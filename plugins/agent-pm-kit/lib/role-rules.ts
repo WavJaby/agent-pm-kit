@@ -9,8 +9,9 @@ import { stateRoot } from "./paths.ts";
 import { pluginRoot } from "./plugin-root.ts";
 import { NOTE_MAX, audienceRules, fitRules, preSplit } from "./rules.ts";
 import { WORKER, addContext, readPayload, role, sticky } from "./sticky.ts";
+import type { PlatformName } from "./platform/types.ts";
 
-export function main(entryUrl: string): void {
+export function main(entryUrl: string, _platform: PlatformName): void {
   try {
     const root = pluginRoot(entryUrl);
     const p = readPayload();

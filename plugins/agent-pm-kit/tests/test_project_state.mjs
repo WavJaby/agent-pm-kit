@@ -37,7 +37,7 @@ function project(h, recs, { adoptTs = "2026-12-04T00:00:00.000Z", msgKeys = [], 
 }
 const stop = (h, p, extra = {}, env = {}) => h.run(hook("project-state.mjs"), ["stop"], { input: { ...payload("payload-stop-block-active-false-29.json"), ...extra, session_id: SESSION, transcript_path: p.transcript, cwd: p.proj }, extraEnv: env });
 const prompt = (h, p, name, extra = {}) => h.run(hook("project-state.mjs"), ["prompt"], { input: { ...payload(name), ...extra, session_id: SESSION, transcript_path: p.transcript, cwd: p.proj } });
-const pending = (h, p, ...args) => h.run(hook("project-state.mjs"), ["pending", ...args], { cwd: p.proj });
+const pending = (h, p, ...args) => h.run(hook("project-state.mjs"), ["pending", ...args], { cwd: p.proj, platform: null });
 const reasonKeys = (r) => [...JSON.parse(r.out).reason.matchAll(/(?<![\w.])([0-9A-Za-z-]{8}\.[0-9a-f]{8}) "/g)].map((m) => m[1]);
 const hintKey = (r) => JSON.parse(r.out).hookSpecificOutput.additionalContext.match(/message key (\S+):/)[1];
 

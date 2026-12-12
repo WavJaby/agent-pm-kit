@@ -6,8 +6,9 @@ import { join } from "node:path";
 import { hookError } from "./hook-errors.ts";
 import { stateRoot } from "./paths.ts";
 import type { ClaudeHookInput } from "./sticky.ts";
+import type { PlatformName } from "./platform/types.ts";
 
-export function main(): void {
+export function main(_platform: PlatformName): void {
   try {
     const id = (JSON.parse(readFileSync(0, "utf8") || "{}") as ClaudeHookInput).session_id;
     if (/^[0-9a-f-]{36}$/.test(id ?? "")) { // id becomes a file name: nothing else passes

@@ -16,6 +16,7 @@ import { PM, addContext, block as blockStop, readPayload, role, sticky } from ".
 import { hookError } from "./hook-errors.ts";
 import { renameRetry, writeFileAtomic } from "./lockfile.ts";
 import { stateRoot } from "./paths.ts";
+import type { PlatformName } from "./platform/types.ts";
 
 type Manifest = { primary: string; mirrors: string[]; hardlinks: string[]; junctions: string[] };
 type State = { good: Record<string, string>; reported: string; repaired: string[] };
@@ -136,7 +137,7 @@ function relink() {
 }
 
 /** Entry body (hooks/config-links.mjs): argv[2] = session-start | stop | relink. */
-export function main(): void {
+export function main(_platform: PlatformName): void {
   const mode = process.argv[2];
   try {
     if (mode === "relink") relink();

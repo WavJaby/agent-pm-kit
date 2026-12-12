@@ -13,6 +13,7 @@ import { hookError } from "./hook-errors.ts";
 import { moduleOn } from "./modules.ts";
 import { replyLanguage } from "./options.ts";
 import { stateRoot } from "./paths.ts";
+import type { PlatformName } from "./platform/types.ts";
 
 // Basis (both thresholds): 19,268 past closing messages, 4,363 transcripts, 2026-08..11, >= 4 letters, scored against an independent per-sentence label.
 // Both roles are bimodal with a near-empty valley at share .05-.3; the threshold sits inside it.
@@ -60,7 +61,7 @@ function lastText(path: string): string {
 }
 
 /** Entry body (hooks/lang-check.mjs): stdin payload -> at most one block + one counter line. */
-export function main() {
+export function main(_platform: PlatformName) {
   try {
     const p = readPayload();
     const lang = replyLanguage();

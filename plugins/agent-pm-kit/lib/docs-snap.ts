@@ -13,6 +13,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { hookError } from "./hook-errors.ts";
 import { LOCK_STALE_MS, docsPaths, projectRoot, stateRoot } from "./paths.ts";
 import type { ClaudeHookInput } from "./sticky.ts";
+import type { PlatformName } from "./platform/types.ts";
 
 const BUDGET_MS = 30_000;
 
@@ -64,7 +65,7 @@ function snap(payload: ClaudeHookInput): void {
   if (failed(commit)) fail(commit, "commit", dir, payload);
 }
 
-export function main(): void {
+export function main(_platform: PlatformName): void {
   try {
     snap(JSON.parse(readFileSync(0, "utf8") || "{}") as ClaudeHookInput);
   } catch (e) {

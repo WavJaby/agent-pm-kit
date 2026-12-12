@@ -21,6 +21,7 @@ import { appendFileSync, existsSync, readFileSync, renameSync, statSync } from "
 import { dirname } from "node:path";
 import { PM, WORKER, addContext, role, sticky } from "../../../lib/sticky.ts";
 import { hookError } from "../../../lib/hook-errors.ts";
+import type { PlatformName } from "../../../lib/platform/types.ts";
 import { canonPath, docsPaths, indexKey, layoutOn, notesProject, projectRoot, SOURCE_SUFFIXES } from "../../../lib/paths.ts";
 
 const TEXT_CAP = 9_500; // injected text, chars; past it the cut symbols are listed and their files marked truncated
@@ -145,7 +146,7 @@ export function hiddenContext(files: string[], event: string, cwd: string | null
 }
 
 // Claude hook body, called by notes-context.mjs: stdin JSON -> one file -> one envelope.
-export function main(): void {
+export function main(_platform: PlatformName): void {
   let raw = "";
   process.stdin.on("data", (c) => (raw += c));
   process.stdin.on("end", () => {

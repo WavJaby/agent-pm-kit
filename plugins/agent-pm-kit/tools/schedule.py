@@ -235,7 +235,7 @@ def unit_dir(kind):
 
 def install(kind, jobs, prefix):
     tools = resolve_tools(jobs)
-    r = run([tools["node"], os.path.join(PLUGIN_ROOT, "hooks", "bootstrap.mjs")])  # one implementation of the launcher copy + root pointer
+    r = run([tools["node"], os.path.join(PLUGIN_ROOT, "hooks", "bootstrap.mjs"), "--platform", "claude"])  # one implementation of the launcher copy + root pointer
     ctx = ctx_for(tools)
     if r.returncode != 0 or not os.path.isfile(ctx["launch"]):
         sys.exit(f"schedule: bootstrap failed: {r.stderr.strip() or 'no launch.mjs written'}")

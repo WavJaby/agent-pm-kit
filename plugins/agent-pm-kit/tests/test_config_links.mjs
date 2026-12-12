@@ -75,13 +75,13 @@ test("config-links relink: makes a missing hard link and a missing junction, pri
   linked(home, write);
   fs.rmSync(path.join(home, ".claude-b", "settings.json"));
   rmLink(path.join(home, ".claude-b", "hooks"));
-  const r = run(hook("config-links.mjs"), ["relink"]);
+  const r = run(hook("config-links.mjs"), ["relink"], { platform: null });
   assert.equal(r.rc, 0, r.err);
   assert.equal(sameFile(path.join(home, ".claude", "settings.json"), path.join(home, ".claude-b", "settings.json")), true);
   assert.equal(fs.realpathSync(path.join(home, ".claude-b", "hooks")), fs.realpathSync(path.join(home, ".claude", "hooks")));
   assert.match(r.out, /fixed: .*settings\.json linked/);
   assert.match(r.out, /fixed: .*hooks junction made/);
-  assert.equal(run(hook("config-links.mjs"), ["relink"]).rc, 0);
+  assert.equal(run(hook("config-links.mjs"), ["relink"], { platform: null }).rc, 0);
 }));
 
 test("config-links relink: refuses different contents and a real directory in the junction's place; exit 1, nothing touched", () => withHome(({ home, run, write }) => {
@@ -91,7 +91,7 @@ test("config-links relink: refuses different contents and a real directory in th
   fs.writeFileSync(b, '{"b":2}\n');
   rmLink(path.join(home, ".claude-b", "hooks"));
   write(".claude-b/hooks/own.mjs", "own\n");
-  const r = run(hook("config-links.mjs"), ["relink"]);
+  const r = run(hook("config-links.mjs"), ["relink"], { platform: null });
   assert.equal(r.rc, 1);
   assert.match(r.err, /not fixed: .*settings\.json is no longer the same file as/);
   assert.match(r.err, /not fixed: .*hooks is a real directory/);
@@ -104,7 +104,7 @@ test("config-links relink: a junction pointing elsewhere is replaced; the other 
   rmLink(path.join(home, ".claude-b", "hooks"));
   write(".other/own.mjs", "own\n");
   fs.symlinkSync(path.join(home, ".other"), path.join(home, ".claude-b", "hooks"), "junction");
-  const r = run(hook("config-links.mjs"), ["relink"]);
+  const r = run(hook("config-links.mjs"), ["relink"], { platform: null });
   assert.equal(r.rc, 0, r.err);
   assert.equal(fs.realpathSync(path.join(home, ".claude-b", "hooks")), fs.realpathSync(path.join(home, ".claude", "hooks")));
   assert.equal(fs.readFileSync(path.join(home, ".other", "own.mjs"), "utf8"), "own\n");

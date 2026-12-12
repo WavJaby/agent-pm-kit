@@ -14,6 +14,7 @@ export const hook = (n) => path.join(PLUGIN, "hooks", n);
 export const lib = (n) => path.join(SOURCE_PLUGIN, "lib", n); // library modules under test are imported from source
 export const PLUGIN_VERSION = JSON.parse(fs.readFileSync(path.join(PLUGIN, ".claude-plugin", "plugin.json"), "utf8")).version;
 export const SID = "0e69b4ff-1111-4222-8333-444455556666";
+const isHookEntry = (file) => /\/(?:hooks|skills\/project-docs\/hooks)\/[^/]+\.mjs$/i.test(path.resolve(file).replaceAll("\\", "/"));
 
 // Payload fixtures: keys as a real SessionStart delivered them (Claude Code 2.1.332); Stop adds stop_hook_active.
 export const startPayload = (home, source = "startup", extra = {}) => ({
@@ -30,8 +31,10 @@ export function withHome(fn) {
   const env = { ...process.env, HOME: home, USERPROFILE: home };
   for (const k of AMBIENT) delete env[k];
   const state = path.join(home, "." + NAME);
-  const run = (file, args = [], { input = "", extraEnv = {}, cwd } = {}) => {
-    const r = spawnSync(process.execPath, [file, ...args], { input: typeof input === "string" ? input : JSON.stringify(input), env: { ...env, ...extraEnv }, encoding: "utf8", cwd });
+  const run = (file, args = [], { input = "", extraEnv = {}, cwd, platform = "claude" } = {}) => {
+    const argv = [...args];
+    if (isHookEntry(file) && platform !== null && !argv.includes("--platform")) argv.push("--platform", platform);
+    const r = spawnSync(process.execPath, [file, ...argv], { input: typeof input === "string" ? input : JSON.stringify(input), env: { ...env, ...extraEnv }, encoding: "utf8", cwd });
     return { rc: r.status, out: r.stdout, err: r.stderr };
   };
   const exec = (cmd, args = [], { extraEnv = {} } = {}) => {  // any program (uv, python) under the same temp home

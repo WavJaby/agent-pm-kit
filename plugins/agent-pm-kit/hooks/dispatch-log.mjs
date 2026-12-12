@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Entry (hooks.json PostToolUse `post-tool`, Stop `stop`): the code is lib/dispatch-log.ts.
 import { main } from "../lib/dispatch-log.ts";
+import { platformOf } from "../lib/platform/index.ts";
 
-await main();
+await main(platformOf(process.argv));
