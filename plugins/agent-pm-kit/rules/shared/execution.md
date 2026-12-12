@@ -4,6 +4,7 @@
 
 - Change one file's contents with the editing tools (Read / Edit / Write), directly -- including when auto mode suggests Bash: Edit checks read-before-edit + unique match, a `sed` typo deletes silently. The line is **one file's contents vs a pattern across files**, never code vs prose: source, doc, manifest and config alike. "Only markdown" / "only one line" are the rationalisations to refuse.
 - Bash owns the mechanical bulk: search, rename, move, split, cross-file single-pattern replace. Dry run first: print the match set, confirm it, then execute.
+- Formatting: the project's own formatter and linter (found by its config: `biome.json`, `.prettierrc*`, `eslint.config.*`, `pyproject.toml` `[tool.ruff]`, `rustfmt.toml`, `.editorconfig`, a `format`/`lint` script) run on the files you changed before a commit, through the project's script when it has one. None configured: match the surrounding file's style. Never add a formatter or reformat code you did not change unless the task says so: the diff grows past the task.
 
 ## Processes
 
