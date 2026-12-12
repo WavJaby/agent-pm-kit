@@ -1,0 +1,174 @@
+"""Checks S2 projection core: window_ratio (k75), pace_projection, fits_view k75 and OWN_MIN_N re-export.
+
+Expected values are hand-derived from req329 D1 / T1 (cases 1-3, 6, 9, 10), never computed by calling the code under test.
+
+Reads: skills/delegation-orchestrator/scripts (quota_pool, quota_lib, quota_fit, route_pick)
+Default: read-only
+"""
+import os, sys, unittest
+
+SCRIPTS = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "skills", "delegation-orchestrator", "scripts"))
+sys.path.insert(0, SCRIPTS)
+import quota_fit as qf  # noqa: E402
+import quota_lib as ql  # noqa: E402
+import quota_pool as qp  # noqa: E402
+import route_pick as rp  # noqa: E402
+
+NOW = 1_797_073_082
+
+
+def _fc5(rate, span_s=3600, err=None, err0=None, status="lasts"):
+    return {"acct": "a1", "quota": "5h", "t": NOW, "t0": NOW - span_s, "rate": rate, "status": status, "err": err, "err0": err0}
+
+
+class WindowRatioTest(unittest.TestCase):
+    def test_t1_10_window_ratio_hand_derived(self):
+        # T1.10: windows (d5 40, d7 5), (d5 60, d7 8), (d5 10, d7 2) -> third excluded (d5 < 20);
+        # pooled k = (5 + 8) / (40 + 60) = 13 / 100 = 0.13; per-window k = [0.125, 0.1333333...];
+        # inclusive p10 = 0.125 + 0.1 * (8/60 - 0.125) = 0.1258333..., p90 = 0.125 + 0.9 * (8/60 - 0.125) = 0.1325.
+        r7 = 100_000
+        rows = [
+            {"acct": "a1", "t": 1000, "used5": 10, "reset5": 18000, "used7": 20, "reset": r7},
+            {"acct": "a1", "t": 5000, "used5": 50, "reset5": 18000, "used7": 25, "reset": r7},
+            {"acct": "a1", "t": 20000, "used5": 0, "reset5": 36000, "used7": 25, "reset": r7},
+            {"acct": "a1", "t": 25000, "used5": 60, "reset5": 36000 + 30, "used7": 33, "reset": r7 + 20},  # reset jitter <= 120s -> same window
+            {"acct": "a1", "t": 40000, "used5": 0, "reset5": 54000, "used7": 33, "reset": r7},
+            {"acct": "a1", "t": 45000, "used5": 10, "reset5": 54000, "used7": 35, "reset": r7},
+        ]
+        res = qp.window_ratio(rows)
+        self.assertEqual(set(res), {"a1"})
+        st = res["a1"]
+        self.assertEqual(st["n"], 2)
+        self.assertAlmostEqual(st["value"], 0.13, places=6)
+        self.assertAlmostEqual(st["lo"], 0.1258333333, places=6)
+        self.assertAlmostEqual(st["hi"], 0.1325, places=6)
+
+    def test_single_window_and_pooled_across_accounts(self):
+        # a1: (d5 40, d7 5); a2: (d5 60, d7 8) -> per-acct n=1 (lo==hi==value); pooled matches T1.10.
+        r7 = 100_000
+        rows = [
+            {"acct": "a1", "t": 1000, "used5": 0, "reset5": 18000, "used7": 10, "reset": r7},
+            {"acct": "a1", "t": 5000, "used5": 40, "reset5": 18000, "used7": 15, "reset": r7},
+            {"acct": "a2", "t": 2000, "used5": 0, "reset5": 19000, "used7": 0, "reset": r7},
+            {"acct": "a2", "t": 6000, "used5": 60, "reset5": 19000, "used7": 8, "reset": r7},
+        ]
+        per = qp.window_ratio(rows)
+        self.assertEqual(per["a1"], {"value": 0.125, "lo": 0.125, "hi": 0.125, "n": 1})
+        pooled = qp.window_ratio(rows, pooled=True)
+        self.assertEqual(pooled["n"], 2)
+        self.assertAlmostEqual(pooled["value"], 0.13, places=6)
+        self.assertAlmostEqual(pooled["lo"], 0.1258333333, places=6)
+        self.assertAlmostEqual(pooled["hi"], 0.1325, places=6)
+
+    def test_7d_reset_splits_5h_window_and_missing_meters_ignored(self):
+        # 7d resets mid-5h-window -> segment splits so negative d7 is never formed; second half has d5=25, d7=3 -> k=0.12.
+        rows = [
+            {"acct": "a1", "t": 1000, "used5": 10, "reset5": 18000, "used7": 90, "reset": 2000},
+            {"acct": "a1", "t": 2500, "used5": 20, "reset5": 18000, "used7": 0, "reset": 606800},
+            {"acct": "a1", "t": 4000, "used5": 45, "reset5": 18000, "used7": 3, "reset": 606800},
+            {"acct": "a2", "t": 1000, "used5": 10, "reset5": 18000, "used7": None, "reset": 2000},
+        ]
+        res = qp.window_ratio(rows)
+        self.assertEqual(set(res), {"a1"})
+        self.assertAlmostEqual(res["a1"]["value"], 0.12, places=6)
+        self.assertEqual(res["a1"]["n"], 1)
+
+
+class PaceProjectionTest(unittest.TestCase):
+    def test_t1_1_codex_snapshot(self):
+        # T1.1: k 0.158, u5 88, t5 3.1 h, r5 43, T 161 h -> cur min(12, 133.3) = 12, n5 = 157.9 / 5 = 31.58,
+        # P = 0.158 * (12 + 31.58 * 100) = 0.158 * 3170 = 500.86 = D; bind5 True; surplus False.
+        acct = {"used7": 56.0, "reset7": NOW + 161 * 3600, "used5": 88.0, "reset5": NOW + int(3.1 * 3600), "policy": "pace"}
+        k = {"value": 0.158, "lo": 0.150, "hi": 0.166, "n": 70}
+        p = qp.pace_projection(acct, _fc5(43.0), k, NOW)
+        self.assertAlmostEqual(p["cap7"], 500.86, places=2)
+        self.assertAlmostEqual(p["at_reset7"], 500.86, places=2)
+        self.assertAlmostEqual(p["clamp7"], 44.0 / 161.0, places=6)
+        self.assertTrue(p["bind5"])
+        self.assertFalse(p["surplus"])
+
+    def test_t1_2_weekly_clamp(self):
+        # T1.2: k 0.15, T 10 h, no active 5h window, left7 80 -> D = 0.15 * 200 = 30, clamp7 = 3.0 %/h.
+        # r5 20 -> P = 30: not surplus. r5 10 (span 1 h, bare integers -> r5_hi 11), k_hi 0.15 -> P_hi = 0.15 * 2 * 55 = 16.5 < 30: surplus.
+        acct = {"used7": 20.0, "reset7": NOW + 10 * 3600, "used5": 0.0, "reset5": None, "policy": "pace"}
+        k = {"value": 0.15, "lo": 0.15, "hi": 0.15, "n": 10}
+        p20 = qp.pace_projection(acct, _fc5(20.0), k, NOW)
+        self.assertAlmostEqual(p20["cap7"], 30.0, places=6)
+        self.assertAlmostEqual(p20["clamp7"], 3.0, places=6)
+        self.assertAlmostEqual(p20["target7"], 8.0, places=6)
+        self.assertAlmostEqual(p20["at_reset7"], 30.0, places=6)
+        self.assertFalse(p20["surplus"])
+        self.assertFalse(p20["bind5"])
+
+        p10 = qp.pace_projection(acct, _fc5(10.0), k, NOW)
+        self.assertAlmostEqual(p10["r5_hi"], 11.0, places=6)
+        self.assertAlmostEqual(p10["at_reset7"], 15.0, places=6)  # 0.15 * 2 * 50
+        self.assertAlmostEqual(p10["now7"], 1.5, places=6)
+        self.assertTrue(p10["surplus"])
+        self.assertFalse(p10["bind5"])
+
+    def test_t1_3_idle(self):
+        # T1.3: r5 0 over 1 h, bare integers -> r5_hi 1, k_hi 0.15, T 100 h, left7 50 -> P_hi = 0.15 * 20 * 5 = 15 < 50: surplus.
+        acct = {"used7": 50.0, "reset7": NOW + 100 * 3600, "used5": 0.0, "reset5": None, "policy": "pace"}
+        k = {"value": 0.15, "lo": 0.15, "hi": 0.15, "n": 10}
+        p = qp.pace_projection(acct, _fc5(0.0, status="idle"), k, NOW)
+        self.assertAlmostEqual(p["r5_hi"], 1.0, places=6)
+        self.assertAlmostEqual(p["at_reset7"], 0.0, places=6)
+        self.assertAlmostEqual(p["now7"], 0.0, places=6)
+        self.assertTrue(p["surplus"])
+
+    def test_t1_6_reset_at_honoured(self):
+        # T1.6: reset_at 10 h ahead overrides provider reset7 100 h ahead -> T = 10 h, target7 = 80 / 10 = 8.0, D = 30, clamp7 = 3.0.
+        acct = {"used7": 20.0, "reset7": NOW + 100 * 3600, "reset_at": NOW + 10 * 3600, "used5": 0.0, "reset5": None, "policy": "pace"}
+        k = {"value": 0.15, "lo": 0.15, "hi": 0.15, "n": 10}
+        p = qp.pace_projection(acct, _fc5(10.0), k, NOW)
+        self.assertAlmostEqual(p["target7"], 8.0, places=6)
+        self.assertAlmostEqual(p["cap7"], 30.0, places=6)
+        self.assertAlmostEqual(p["clamp7"], 3.0, places=6)
+
+    def test_t1_9_k_missing_and_r5_none(self):
+        # T1.9: k missing -> no surplus, cap7/clamp7/at_reset7/now7 None (room unclamped).
+        acct = {"used7": 50.0, "reset7": NOW + 100 * 3600, "used5": 0.0, "reset5": None, "policy": "pace"}
+        for bad_k in (None, {"value": None, "lo": None, "hi": None, "n": 0}):
+            p = qp.pace_projection(acct, _fc5(0.0, status="idle"), bad_k, NOW)
+            self.assertIsNone(p["k"])
+            self.assertIsNone(p["cap7"])
+            self.assertIsNone(p["clamp7"])
+            self.assertIsNone(p["at_reset7"])
+            self.assertIsNone(p["now7"])
+            self.assertFalse(p["surplus"])
+            self.assertAlmostEqual(p["target7"], 0.5, places=6)
+
+        # r5 None (short forecast): cap7/clamp7 known, but at_reset7/now7 None and no surplus.
+        k = {"value": 0.15, "lo": 0.15, "hi": 0.15, "n": 10}
+        p_short = qp.pace_projection(acct, _fc5(None, span_s=300, status="short"), k, NOW)
+        self.assertIsNone(p_short["r5"])
+        self.assertIsNone(p_short["at_reset7"])
+        self.assertIsNone(p_short["now7"])
+        self.assertFalse(p_short["surplus"])
+        self.assertAlmostEqual(p_short["cap7"], 300.0, places=6)
+
+    def test_policy_and_stale_never_surplus(self):
+        base = {"used7": 50.0, "reset7": NOW + 100 * 3600, "used5": 0.0, "reset5": None}
+        k = {"value": 0.15, "lo": 0.15, "hi": 0.15, "n": 10}
+        fc = _fc5(0.0, status="idle")
+        for extra in ({"policy": "burn"}, {"policy": "unlimited"}, {"policy": "stop"}, {"policy": "pace", "stale": True}):
+            p = qp.pace_projection({**base, **extra}, fc, k, NOW)
+            self.assertFalse(p["surplus"], msg=f"expected no surplus for {extra}")
+
+
+class WiringTest(unittest.TestCase):
+    def test_fits_view_exposes_k75(self):
+        self.assertEqual(rp.fits_view(None)["k75"], {})
+        self.assertEqual(rp.fits_view({"plans": {}})["k75"], {})
+        k75 = {"max5x": {"value": 0.13, "lo": 0.125, "hi": 0.133, "n": 10}}
+        self.assertEqual(rp.fits_view({"plans": {}, "k75": k75})["k75"], k75)
+
+    def test_own_min_n_shared_from_quota_lib(self):
+        self.assertEqual(ql.OWN_MIN_N, 3)
+        self.assertIs(qf.OWN_MIN_N, ql.OWN_MIN_N)
+        self.assertIs(rp.OWN_MIN_N, ql.OWN_MIN_N)
+
+
+if __name__ == "__main__":
+    unittest.main()

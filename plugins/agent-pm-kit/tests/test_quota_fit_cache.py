@@ -93,12 +93,34 @@ def run_write(usage=([], {}), codex=([], {}, {}), fit=fake_fit, meters=None, log
 class WriteFits(unittest.TestCase):
     def test_shape_and_plan_keys(self):
         doc = run_write()
-        self.assertEqual(set(doc), {"written", "window", "plans", "tasks", "ratio", "spread"})
+        self.assertEqual(set(doc), {"written", "window", "plans", "k75", "tasks", "ratio", "spread"})
         self.assertEqual(doc["window"], 1800)
         self.assertIsInstance(doc["written"], int)
         self.assertEqual(set(doc["plans"]), {"max5x", "pro", "unknown-codex", "Gemini Models"})
+        self.assertEqual(doc["k75"], {})
         self.assertEqual(doc["ratio"], {"value": None, "n": 0})
         self.assertEqual(doc["spread"], {"value": None, "n": 0})
+
+    def test_write_fits_k75_per_plan_key(self):
+        # Two 5h windows for max5x (d5 40, d7 5) and (d5 60, d7 8) -> k75["max5x"] value 0.13, lo 0.125833..., hi 0.1325, n 2.
+        r7 = 100_000
+        samples = {
+            "claude": [
+                {"t": 1000, "acct": "A", "used5": 0, "reset5": 18000, "used7": 10, "reset": r7},
+                {"t": 5000, "acct": "A", "used5": 40, "reset5": 18000, "used7": 15, "reset": r7},
+                {"t": 20000, "acct": "A", "used5": 0, "reset5": 36000, "used7": 15, "reset": r7},
+                {"t": 25000, "acct": "A", "used5": 60, "reset5": 36000, "used7": 23, "reset": r7},
+            ],
+            "codex": [],
+        }
+        with mock.patch.dict(SAMPLES, samples, clear=True):
+            doc = run_write()
+        self.assertEqual(set(doc["k75"]), {"max5x"})
+        st = doc["k75"]["max5x"]
+        self.assertEqual(st["n"], 2)
+        self.assertAlmostEqual(st["value"], 0.13, places=6)
+        self.assertAlmostEqual(st["lo"], 0.1258333333, places=6)
+        self.assertAlmostEqual(st["hi"], 0.1325, places=6)
 
     def test_antigravity_group_and_borrowed_hydrogen(self):
         doc = run_write()
