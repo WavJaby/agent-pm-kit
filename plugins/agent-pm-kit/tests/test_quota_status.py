@@ -1,8 +1,8 @@
 """quota_status.py: per-account state and room (route_pick.account_row) on hand-built account dicts, the printed line and --json rows,
-and a real run under a temp HOME whose printed lines lib/pace.mjs summarize() reads back.
+and a real run under a temp HOME whose printed lines lib/pace.ts summarize() reads back.
 
 Expected values are derived by hand from the fixture numbers (comments next to each), never by calling the code under test.
-Reads: skills/delegation-orchestrator/scripts/quota_status.py, route_pick.py, lib/pace.mjs (node)
+Reads: skills/delegation-orchestrator/scripts/quota_status.py, route_pick.py, lib/pace.ts (node)
 Default: read-only (temp HOME only)
 """
 import hashlib, json, os, subprocess, sys, tempfile, time, unittest
@@ -97,7 +97,7 @@ class StateAndLine(unittest.TestCase):
 
 
 class Printed(unittest.TestCase):
-    """quota_status.py run under a temp HOME: one line per account, the states and rooms that lib/pace.mjs reads back."""
+    """quota_status.py run under a temp HOME: one line per account, the states and rooms that lib/pace.ts reads back."""
 
     def _home(self, home, claude_rows, accounts, antigravity_rows=()):
         st = os.path.join(home, ".agent-pm-kit")
@@ -155,7 +155,7 @@ class Printed(unittest.TestCase):
                                         "dddd00000004": ("closed", 0.0), "eeee00000005": ("closed", 1.0)})
 
     def _pace_reads(self, text, want):
-        js = "import { summarize } from './lib/pace.mjs'; let t = ''; process.stdin.on('data', (d) => (t += d)).on('end', () => process.stdout.write(JSON.stringify(summarize('', t.replace(/\\r\\n/g, '\\n')).accts)));"
+        js = "import { summarize } from './lib/pace.ts'; let t = ''; process.stdin.on('data', (d) => (t += d)).on('end', () => process.stdout.write(JSON.stringify(summarize('', t.replace(/\\r\\n/g, '\\n')).accts)));"
         p = subprocess.run(["node", "--input-type=module", "-e", js], cwd=ROOT, input=text, capture_output=True, text=True, encoding="utf-8", timeout=60)
         self.assertEqual(p.returncode, 0, p.stderr)
         got = json.loads(p.stdout)

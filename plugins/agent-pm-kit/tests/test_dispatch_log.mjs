@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// lib/dispatch-log.mjs (ledger dispatch / report rows) and the lib/sticky.ts readers it uses (inputRecords, completions), on the recorded P0 fixtures in fixtures/dispatch/.
+// lib/dispatch-log.ts (ledger dispatch / report rows) and the lib/sticky.ts readers it uses (inputRecords, completions), on the recorded P0 fixtures in fixtures/dispatch/.
 // The fixtures cut long text ("...[N chars cut]"): where a field the parser needs sits in the cut part (status, title), the test restores it with a literal tail.
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -8,7 +8,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { completions, inputRecords } from "../lib/sticky.ts";
-import { answerOf, cancelRows, consultBy, consultRows, legacyLines, legacyNodes, modelReminder, roleKindReminder, stopRows } from "../lib/dispatch-log.mjs";
+import { answerOf, cancelRows, consultBy, consultRows, legacyLines, legacyNodes, modelReminder, roleKindReminder, stopRows } from "../lib/dispatch-log.ts";
 import { hook, lib, rows, withHome } from "./harness.mjs";
 
 const FIX = fileURLToPath(new URL("./fixtures/dispatch/", import.meta.url));
@@ -29,7 +29,7 @@ test("headless record shares dispatch rows and enforces the event lifecycle", ()
   const p = project(h);
   const script = h.write("record-test.mjs", `
 import assert from "node:assert/strict";
-import { record, postToolRows } from ${JSON.stringify(pathToFileURL(lib("dispatch-log.mjs")).href)};
+import { record, postToolRows } from ${JSON.stringify(pathToFileURL(lib("dispatch-log.ts")).href)};
 import fs from "node:fs";
 process.chdir(${JSON.stringify(p.proj)});
 const ts = "2026-12-11T00:00:00.000Z";
@@ -234,7 +234,7 @@ test("dispatch-log migrationReminder: names only the nodes the legacy filter mar
   const flag = path.join(p.proj, "docs", ".agent", ".project-docs");
   fs.writeFileSync(flag, "migration: incremental\n");
   // a child process: a failed filter logs a hookError under the child's HOME (the test's temp home), never the real one
-  const script = h.write("remind.mjs", `import { migrationReminder } from ${JSON.stringify(pathToFileURL(lib("dispatch-log.mjs")).href)};
+  const script = h.write("remind.mjs", `import { migrationReminder } from ${JSON.stringify(pathToFileURL(lib("dispatch-log.ts")).href)};
     const rows = [{ t: "dispatch", nodes: ["plan/x.md#S1", "plan/y.md", "src/a.py#f", "req:7"] }];
     const asked = [];
     const some = await migrationReminder(process.argv[2], rows, (root, nodes) => { asked.push(root, nodes); return { "plan/x.md#S1": "no one_line" }; });
@@ -250,7 +250,7 @@ test("dispatch-log migrationReminder: names only the nodes the legacy filter mar
   assert.ok(o.failed.includes("could not be read") && !o.failed.includes("plan/x.md"), o.failed);
   assert.equal(p.errors().length, 1);
   fs.writeFileSync(flag, "owner: pm-a\n");
-  const off = h.write("off.mjs", `import { migrationReminder } from ${JSON.stringify(pathToFileURL(lib("dispatch-log.mjs")).href)};
+  const off = h.write("off.mjs", `import { migrationReminder } from ${JSON.stringify(pathToFileURL(lib("dispatch-log.ts")).href)};
     console.log(JSON.stringify(await migrationReminder(process.argv[2], [{ t: "dispatch", nodes: ["a"] }], () => { throw new Error("not asked while the flag is off"); })));`);
   assert.equal(h.run(off, [p.proj]).out.trim(), '""');
 }));
@@ -264,7 +264,7 @@ test("dispatch-log legacyLines: one `<node> <reason>` per line; CRLF (Python on 
 test("dispatch-log legacyNodes: the real --legacy run of a list with no legacy node -> {} (the tool prints no blank line)", () => withHome((h) => {
   const p = project(h);
   fs.writeFileSync(path.join(p.proj, "docs", ".agent", ".project-docs"), "migration: incremental\n");
-  const script = h.write("none.mjs", `import { legacyNodes } from ${JSON.stringify(pathToFileURL(lib("dispatch-log.mjs")).href)};
+  const script = h.write("none.mjs", `import { legacyNodes } from ${JSON.stringify(pathToFileURL(lib("dispatch-log.ts")).href)};
     console.log(JSON.stringify(await legacyNodes(process.argv[2], ["req:7", "src/a.py#f"])));`);
   const r = h.run(script, [p.proj]);
   assert.equal(r.rc, 0, r.err);
@@ -926,7 +926,7 @@ test("dispatch-log post-tool: task_cancel of a PM answer's resumed task -> one c
 }));
 
 test("dispatch-log briefWarnings: one context --work run judges first id and context ids", () => withHome(async (h) => {
-  const { briefWarnings } = await import("../lib/dispatch-log.mjs");
+  const { briefWarnings } = await import("../lib/dispatch-log.ts");
   const root = path.join(h.home, "proj");
   fs.mkdirSync(path.join(root, "docs", ".agent", "plan"), { recursive: true });
   fs.writeFileSync(path.join(root, "docs", ".agent", ".project-docs"), "", "utf8");

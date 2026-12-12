@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { diff, line, summarize, wrapNote } from "../lib/pace.mjs";
+import { diff, line, summarize, wrapNote } from "../lib/pace.ts";
 import { capSub } from "../lib/worker-caps.ts";
 import { SID, hook, withHome } from "./harness.mjs";
 
@@ -132,7 +132,7 @@ test("overrun: a row newer than the STALE reading extends the STALE text in line
 test("pace: a user config without route.room_min reads the shipped 0.9 (0.85 speaks); with route.room_min 0.8 the same 0.85 is silent; nothing to say -> empty", () => withHome(({ home, state, run, write }) => {
   write(".agent-pm-kit/usage-log.jsonl", "");
   write(".agent-pm-kit/delegation-orchestrator/config.json", JSON.stringify({ "pace.check_s": 30 }));
-  const drive = (name, quota, sid = SID, ctx = QUIET_CTX) => `import { pace } from ${JSON.stringify(new URL("../lib/pace.mjs", import.meta.url).href)};
+  const drive = (name, quota, sid = SID, ctx = QUIET_CTX) => `import { pace } from ${JSON.stringify(new URL("../lib/pace.ts", import.meta.url).href)};
 const p = { session_id: ${JSON.stringify(sid)}, cwd: ${JSON.stringify(home)}, transcript_path: "t.jsonl" };
 const text = await pace(p, "prompt", async (n) => (n === "context_usage.py" ? ${JSON.stringify(ctx)} : ${JSON.stringify(quota)}));
 process.stdout.write(JSON.stringify({ ${name}: text }));`;
@@ -216,7 +216,7 @@ test("pace hook: Workers and print-mode runs get nothing, even with a log", () =
 test("pace: with a log, prompt measures (both tools asked) and writes the session state; a tool call inside pace.check_s is silent, asks nothing and rewrites nothing", () => withHome(({ home, state, run, write }) => {
   write(".agent-pm-kit/usage-log.jsonl", "");
   const script = write("drive.mjs", `import fs from "node:fs";
-import { pace } from ${JSON.stringify(new URL("../lib/pace.mjs", import.meta.url).href)};
+import { pace } from ${JSON.stringify(new URL("../lib/pace.ts", import.meta.url).href)};
 const p = { session_id: ${JSON.stringify(SID)}, cwd: ${JSON.stringify(home)}, transcript_path: "t.jsonl" };
 const asked = [];
 const tool = async (name, args) => (asked.push(name), name === "context_usage.py" ? ${JSON.stringify(CTX)} : "");
@@ -252,7 +252,7 @@ test("pace hook: with an account in the log, the direct run measures without a s
 // A context_usage timeout (run -> null) is a state of its own: logged like any hook failure, ctx + band stay as the last measure had them, so no "gave no parent line" band and no CHANGE line.
 test("pace: context_usage timing out keeps the previous band, emits no CHANGE, and logs to hook-errors.log", () => withHome(({ home, state, run, write }) => {
   write(".agent-pm-kit/usage-log.jsonl", "");
-  const script = write("drive.mjs", `import { pace } from ${JSON.stringify(new URL("../lib/pace.mjs", import.meta.url).href)};
+  const script = write("drive.mjs", `import { pace } from ${JSON.stringify(new URL("../lib/pace.ts", import.meta.url).href)};
 const p = { session_id: ${JSON.stringify(SID)}, cwd: ${JSON.stringify(home)} };
 const ctx = ${JSON.stringify(CTX.replace("under 50 % (fixture rule)", "over 80 % (fixture rule)"))};
 const tool = (timedOut) => async (name) => (name === "context_usage.py" ? (timedOut ? null : ctx) : "");
@@ -270,7 +270,7 @@ process.stdout.write(text);`);
 test("pace: a context_usage timeout while the state reads no usage keeps the null band, so the next reading announces no band change", () => withHome(({ home, state, run, write }) => {
   write(".agent-pm-kit/usage-log.jsonl", "");
   const script = write("drive.mjs", `import fs from "node:fs";
-import { pace } from ${JSON.stringify(new URL("../lib/pace.mjs", import.meta.url).href)};
+import { pace } from ${JSON.stringify(new URL("../lib/pace.ts", import.meta.url).href)};
 const p = { session_id: ${JSON.stringify(SID)}, cwd: ${JSON.stringify(home)} };
 const reading = (ctx) => async (name) => (name === "context_usage.py" ? ctx : "");
 const file = ${JSON.stringify(path.join(state, "cache", "pace", `${SID}.json`))};
@@ -322,7 +322,7 @@ const brief = (role, kind) => JSON.stringify({ type: "user", message: { content:
 function wrap({ state, write, run }, steps) {
   const script = write("wrap.mjs", `import fs from "node:fs";
 import path from "node:path";
-import { wrapUp } from ${JSON.stringify(new URL("../lib/pace.mjs", import.meta.url).href)};
+import { wrapUp } from ${JSON.stringify(new URL("../lib/pace.ts", import.meta.url).href)};
 const out = [];
 for (const s of ${JSON.stringify(steps)}) {
   const file = path.join(${JSON.stringify(path.join(state, "cache", "pace"))}, "worker-" + s.p.session_id + (s.p.agent_id ? "." + s.p.agent_id : "") + ".json");
@@ -430,7 +430,7 @@ test("pace prompt: digit-only changes stay quiet; room, band, closed and policy 
   write(".agent-pm-kit/usage-log.jsonl", "");
   const script = write("pace-repeat.mjs", `import fs from "node:fs";
 import path from "node:path";
-import { pace } from ${JSON.stringify(new URL("../lib/pace.mjs", import.meta.url).href)};
+import { pace } from ${JSON.stringify(new URL("../lib/pace.ts", import.meta.url).href)};
 import { stateRoot } from ${JSON.stringify(new URL("../lib/paths.ts", import.meta.url).href)};
 const sid = ${JSON.stringify(SID)}, p = { session_id: sid, cwd: ${JSON.stringify(home)} };
 let ctx = ${JSON.stringify(CTX)}, quota = ${JSON.stringify(row("0123ab", { room: "0.85" }))};
@@ -460,7 +460,7 @@ test("pace prompt: missing, malformed or unwritable state cannot silence the ful
   write(".agent-pm-kit/usage-log.jsonl", "");
   const script = write("pace-state-failure.mjs", `import fs from "node:fs";
 import path from "node:path";
-import { pace } from ${JSON.stringify(new URL("../lib/pace.mjs", import.meta.url).href)};
+import { pace } from ${JSON.stringify(new URL("../lib/pace.ts", import.meta.url).href)};
 import { stateRoot } from ${JSON.stringify(new URL("../lib/paths.ts", import.meta.url).href)};
 const p = { session_id: ${JSON.stringify(SID)}, cwd: ${JSON.stringify(home)} };
 const ctx = ${JSON.stringify(QUIET_CTX)}, quota = ${JSON.stringify(row("0123ab", { state: "closed 7d full", room: "0.20", left: "0", tl: "0", u5: "100" }))};

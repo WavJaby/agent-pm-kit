@@ -8,7 +8,7 @@ import { parseArgs } from "node:util";
 import { candidates } from "./account-core.ts";
 import { effective } from "./config.ts";
 import { startDetached } from "./detach-core.ts";
-import { parseBrief, record } from "./dispatch-log.mjs";
+import { parseBrief, record } from "./dispatch-log.ts";
 import { hookError } from "./hook-errors.ts";
 import { acquire, LOCK_WAIT_MS, release, writeFileAtomic } from "./lockfile.ts";
 import { projectRoot, stateRoot } from "./paths.ts";

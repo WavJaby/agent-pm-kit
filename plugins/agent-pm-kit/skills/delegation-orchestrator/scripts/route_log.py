@@ -4,7 +4,7 @@
 Schema v1. pick = one route.py rank result: t, kind, project, pick (candidate), P, room; room is null when quota is unknown. Readers match a later dispatch by project and kind, with the pick no more than 30 min earlier.
 dispatch = a brief went out: task, kind, chain s -> t, candidate dispatched (model, effort, harness, budget), reason?, session, src, id, model_id?; old rows may lack id or model_id. report = its dispatch id completed: task, candidate, id. outcome = its candidate attempt ended; consult = a PM answer to a worker's question in an open attempt.
 Older rows' `x` (files, root cause) is read and dropped: the model reads no x features.
-Hook rows (src "hook") come from the dispatch hook (lib/dispatch-log.mjs) through `hook`: one JSON object on stdin, one row appended; the task is the brief's Task: name (quota_lib.worker_tags).
+Hook rows (src "hook") come from the dispatch hook (lib/dispatch-log.ts) through `hook`: one JSON object on stdin, one row appended; the task is the brief's Task: name (quota_lib.worker_tags).
 outcome = an attempt ended: done (first-time pass: gates passed, review has no must-fix, no rule broken) | fail (not a first-time pass; cause model|brief|outside required; old missing cause = model) | abandoned (replaced or lost). New done rows carry first=true. Outcomes carry no kind: join on task. consult = a PM answer to a worker's question in an open attempt: by pm | review, no outcome and no text; attempts count it (consults).
 project = the project root of the dispatching session (project_key: _project.project_root, absolute, forward slashes; a linked worktree maps to its main checkout), on hook and outcome rows. A row without one (older log, no project root) belongs to project "?".
 Attempt = (project, task, candidate) from its first dispatch to its outcome; a repeat dispatch while open is a continuation, not a new attempt.
@@ -298,7 +298,7 @@ def budget_of(harness, model, provider, session, state=None, acct=None):
 
 
 def hook_row(d, state=None):
-    """Hook input {t, brief, kind, reason?, session, model, provider, options, cwd, id?, acct?} (lib/dispatch-log.mjs routingInput) -> one validated dispatch row, src hook; project = project_key(cwd).
+    """Hook input {t, brief, kind, reason?, session, model, provider, options, cwd, id?, acct?} (lib/dispatch-log.ts routingInput) -> one validated dispatch row, src hook; project = project_key(cwd).
     task = the brief's Task: name (quota_lib.worker_tags, the transcript's rule); no Task: line -> None -> refused (ValueError).
     harness + effort option: provider_of; effort = options[that id], else the brief's Effort: line, else '?'.
     model -> its price family (quota_parse.family, the key route_pick.model_key gives; no numpy here), any harness: a Claude model on antigravity is cell (opus, e, antigravity); model_id preserves a versioned dispatched id."""
@@ -599,7 +599,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--state", help="state root (default ~/.agent-pm-kit); the log is <state>/routing/log.jsonl")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    h = sub.add_parser("hook", help="append the dispatch row of one hook input (JSON object on stdin, from dispatch-log.mjs)")
+    h = sub.add_parser("hook", help="append the dispatch row of one hook input (JSON object on stdin, from dispatch-log.ts)")
     h.set_defaults(run=cmd_hook)
     r = sub.add_parser("report", help="append report rows for dispatched worker ids; no matching dispatch -> write nothing")
     r.add_argument("ids", nargs="+", help="Agent agentId or delegate_task taskId")

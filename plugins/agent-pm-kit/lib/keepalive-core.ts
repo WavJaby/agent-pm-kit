@@ -27,11 +27,11 @@ const WAKE_TURN_S = 600;
 const LOG_MAX = 64 * 1024; // ~70 B per line -> ~900 lines, plus as many in tick.log.1
 
 const dir = () => path.join(stateRoot(), "keepalive");
-const regFile = (id) => path.join(dir(), `${id}.json`);
+const regFile = (id: string) => path.join(dir(), `${id}.json`);
 const now = () => Math.floor(Date.now() / 1000);
 
 /** Absolute path of an executable on PATH (PATHEXT on Windows); undefined when absent. */
-export function which(name, env = process.env) {
+export function which(name: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
   const exts = process.platform === "win32" ? (env.PATHEXT ?? ".EXE;.CMD;.BAT").split(";").filter(Boolean) : [""];
   for (const d of (env.PATH ?? env.Path ?? "").split(path.delimiter).filter(Boolean)) {
     for (const e of exts) {
@@ -49,27 +49,27 @@ export function t3Path(env = process.env) {
   return which("t3", env);
 }
 
-function need(v, what) {
+function need(v: string | undefined, what: string): asserts v is string {
   if (!ID.test(v ?? "")) throw new Error(`${what} missing or malformed: '${v ?? ""}'`);
 }
 
-function readRegs() {
-  let names = [];
+function readRegs(): [string, any][] {
+  let names: string[] = [];
   try { names = fs.readdirSync(dir()).filter((n) => n.endsWith(".json")); } catch { }
-  return names.flatMap((n) => {
+  return names.flatMap((n): [string, any][] => {
     try { return [[path.join(dir(), n), JSON.parse(fs.readFileSync(path.join(dir(), n), "utf8"))]]; } catch { return []; }
   });
 }
 
 /** Last activity: newest of the last turn end and the arm time (a fresh arm counts as activity: no instant wake after a long gap). */
-function base(r) {
+function base(r: any): number {
   let last = 0;
   try { last = Number(fs.readFileSync(path.join(stateRoot(), "last-stop", r.session), "utf8").trim()) || 0; } catch { }
   return Math.max(last, Number(r.armed_at) || 0);
 }
 
 /** Runs t3 thread send; -> exit code. A .cmd shim needs cmd.exe: args go through the environment so cmd parses no quote, `%` or `&` in them. */
-function send(t3, thread, msg) {
+function send(t3: string, thread: string, msg: string): number {
   let r;
   if (process.platform === "win32" && /\.(cmd|bat)$/i.test(t3)) {
     const env = { ...process.env, KA_T3: t3, KA_THREAD: thread, KA_MSG: msg };
@@ -81,7 +81,7 @@ function send(t3, thread, msg) {
 }
 
 /** Applies patch (null = remove the file) only while the registration is still the one woken: an arm or disarm during the send wins (no stale write, no resurrected file). Read-then-write: the window is one read and one write. */
-function update(file, woke, patch) {
+function update(file: string, woke: any, patch: any): boolean {
   let cur;
   try { cur = JSON.parse(fs.readFileSync(file, "utf8")); } catch { return false; } // disarmed during the send
   if (JSON.stringify(cur) !== JSON.stringify(woke)) return false; // re-armed during the send
@@ -90,13 +90,13 @@ function update(file, woke, patch) {
   return true;
 }
 
-function appendLog(text) {
+function appendLog(text: string): void {
   const f = path.join(dir(), "tick.log");
   try { if (fs.statSync(f).size > LOG_MAX) fs.renameSync(f, f + ".1"); } catch { }
   fs.appendFileSync(f, text);
 }
 
-function command([mode, session, thread]) {
+function command([mode, session, thread]: string[]): string {
   switch (mode) {
     case "arm": {
       need(session, "session id");
@@ -153,7 +153,7 @@ export function main() {
   try {
     const out = command(process.argv.slice(2));
     if (out) process.stdout.write(out + "\n");
-  } catch (e) {
+  } catch (e: any) {
     process.stderr.write(`keepalive: ${e.message}\n`);
     process.exit(1);
   }

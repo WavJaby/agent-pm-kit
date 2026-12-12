@@ -15,9 +15,9 @@ import { fileURLToPath } from "node:url";
 import { hookError } from "../lib/hook-errors.ts";
 import { DOCS_TABLE, docsPaths, optInAt, projectRoot, stateOn, stateRoot } from "../lib/paths.ts";
 import { runTool } from "../lib/run-tool.mjs";
-import { readLedger } from "../lib/dispatch-log.mjs";
+import { readLedger } from "../lib/dispatch-log.ts";
 import { PM, addContext, block, isDelegatedThread, managerMessages, promptMessage, readPayload, role, sticky } from "../lib/sticky.ts";
-import { paceBand, resetPromptState } from "../lib/pace.mjs";
+import { paceBand, resetPromptState } from "../lib/pace.ts";
 
 const SELF = fileURLToPath(import.meta.url);
 const STATE_PY = fileURLToPath(new URL("../skills/project-docs/tools/docs_state.py", import.meta.url));
@@ -69,7 +69,7 @@ export function blockReason(missing) {
   return `unrecorded manager messages: ${list}. Record them now with one docs_state.py rec call (stdin JSON; null = opens and decides nothing, a pure question answered this turn too; approve or pick, option answers too = ref + record; item = text (new ask, one request per ask; refused near an earlier request or with record, unless new = why) | ref (existing: + text = reword, alone = question or repeat, opens nothing) | from (split part, two or more per request); at only with record; fold = duplicate; also = earlier keys of the same request): ${REC_SHAPE}`;
 }
 
-// Stop gate, T3 PM session (context_usage.t3_thread): at the land or stop band with no /compact queued since the last compaction, block once per band per compaction with that band's exact-call text. The band is the one pace.mjs stored (context_usage's own text; no python here).
+// Stop gate, T3 PM session (context_usage.t3_thread): at the land or stop band with no /compact queued since the last compaction, block once per band per compaction with that band's exact-call text. The band is the one lib/pace.ts stored (context_usage's own text; no python here).
 const BAND_NAME = /(?:^|: )(land|stop): /; // band texts start with their name (context_usage BANDS, T3_RULES)
 const TAIL_BYTES = 4 << 20; // a hook never reads a whole transcript; a queued /compact and the last compaction sit in its tail
 

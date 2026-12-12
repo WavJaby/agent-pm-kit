@@ -1090,7 +1090,7 @@ HEADING_DECOR = r"\s+(?:[*_`~ ]*)"  # bold/code/tilde decoration between the has
 SECTION_ID_BODY = r"[A-Z]\d+[a-z]?(?:-[A-Za-z0-9]+)*"
 SECTION_ID_END = r"(?![A-Za-z0-9])"  # zero-width: never changes what the id group captures
 NODES_LINE = re.compile(r"^Nodes:[ \t]*(.*)$", re.M)  # brief line 3: `Nodes: <item id> [<context ids>...]`, separated by spaces and/or commas
-NODES_SEP = re.compile(r"[\s,]+")  # = dispatch-log.mjs NODES_SEP; a comma is never part of an id (`a#V8b, b#L11` once stored `a#V8b,`)
+NODES_SEP = re.compile(r"[\s,]+")  # = lib/dispatch-log.ts NODES_SEP; a comma is never part of an id (`a#V8b, b#L11` once stored `a#V8b,`)
 
 
 def brief_nodes(text: str) -> list[str]:
@@ -1179,7 +1179,7 @@ def ledger_lock(docs: Path):
 
 
 def read_ledger(path: Path) -> list[dict]:
-    """Rows of the ledger JSONL in file order; absent file -> none, a torn or non-object line is skipped (lib/dispatch-log.mjs `readLedger` does the same)."""
+    """Rows of the ledger JSONL in file order; absent file -> none, a torn or non-object line is skipped (lib/dispatch-log.ts `readLedger` does the same)."""
     try:
         text = path.read_text(encoding="utf-8")
     except FileNotFoundError:

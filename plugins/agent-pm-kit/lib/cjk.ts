@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// CJK share of a reply's prose letters; used by lang-check.mjs and the threshold measurement, so both count the same quantity.
+// CJK share of a reply's prose letters; used by lib/lang-check.ts and the threshold measurement, so both count the same quantity.
 
 /** Drops what is language-neutral: code, URLs, paths, hashes, identifiers, tags. */
 export function prose(t: string): string {

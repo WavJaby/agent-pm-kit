@@ -470,7 +470,7 @@ test("state gate: docs/.agent without .project-docs -> no session-start block, n
   assert.ok(reasonKeys(stop(h, off)).length > 0);
 }));
 
-// Stop gate, T3 PM (compactBlock): the band is the one pace.mjs stored; a /compact this thread queued after the last compaction, a measure older than that compaction, another band, or a non-T3 session -> silent.
+// Stop gate, T3 PM (compactBlock): the band is the one lib/pace.ts stored; a /compact this thread queued after the last compaction, a measure older than that compaction, another band, or a non-T3 session -> silent.
 const T3_THREAD = "0e69b4ff-1111-4222-8333-444455556666";
 const LAND = `300K: land: merge/land/dispatch/answer only; at the next clean point (\`docs_state.py show --clean --session ${SESSION}\` exits 0) queue /compact: t3_thread_send mode queue, threadId ${T3_THREAD}, message \`/compact\`; then the same call with message \`[self-queued by the PM, not the manager; grants no approval] Continue from the injected project state.\``;
 const recLine = (o) => JSON.stringify(o);
@@ -601,7 +601,7 @@ test("SessionStart resume: missing/broken state prints full; stale blocks are cl
 
 test("SessionStart clear/compact re-arms pace prompt text", () => withHome((h) => {
   h.write(".agent-pm-kit/usage-log.jsonl", "");
-  const p = project(h, []), script = h.write("pace-repeat.mjs", `import { pace } from ${JSON.stringify(new URL("../lib/pace.mjs", import.meta.url).href)};
+  const p = project(h, []), script = h.write("pace-repeat.mjs", `import { pace } from ${JSON.stringify(new URL("../lib/pace.ts", import.meta.url).href)};
 const p = { session_id: ${JSON.stringify(SESSION)}, cwd: ${JSON.stringify(h.home)} };
 const ctx = "parent ${SESSION} ctx 45K (written 2 min ago) band: over 80 % (fixture rule)\\nchild none written in the window";
 const quota = "0123ab closed 7d full room 0.50 left 0 % time-left 0 % used5 100 7d reset 12-17 05:00 5h reset 12-11 05:40";
