@@ -39,7 +39,8 @@ Platform: this file names concepts only (*italic*, defined in §11). At session 
 
 - Read both resets on each account line (`7d reset`, `5h reset`), not only room: the 7 d reset sets the pace; a `closed: 7d full` or `closed: 5h full` account reopens at its reset.
 - When an account's state changes (`open` <-> `closed`), state it with its room in the reply.
-- How many workers: room >= 1 somewhere -> start every ready, independent, useful item. Every open account under `route.room_min` -> only work the manager waits for or that unblocks other work. Never invent tasks, and never take a bigger model or effort to use quota up.
+- How many workers: room >= 1 somewhere -> start every ready, independent, useful item. Every open account under `route.room_min` -> only work the manager waits for or that unblocks other work. Never invent tasks.
+- Surplus: an account that cannot use its quota by its reset (or `--reset-at`) at the current rate, with more workers already started -> among its good-enough cells, take the model and effort with the shortest per-task time (benchmark data + own measured runs), within its 5 h window; write `Route: surplus <time basis>` in the brief. Rank picks the cheapest, so this choice is the PM's.
 - Machine limits stay: builders are bounded by build space, load and session responsiveness; quota beyond that goes to no-build work (design, research, review, tooling). A project may reserve a slot (named in its plan).
 - Idle slot, room >= 1, `migration-drain: on` (project-docs) and a `drain next:` line in `docs_state.py show` -> one docs-only drain worker at a time (kind `design`), never ahead of real work; `drain all` (manager) lifts the one-at-a-time limit.
 - No fastMode unless the manager turns it on.
