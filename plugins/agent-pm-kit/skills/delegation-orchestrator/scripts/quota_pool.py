@@ -6,7 +6,7 @@ Reads: as quota_lib (usage log, transcripts, rollouts, T3 database, accounts.jso
 Writes: the quota_lib cache (<state>/cache/quota-report/cache.bin) through load_usage and fit.
 Default: mutating (library; no CLI; load_usage and fit write the cache)
 """
-import bisect, collections, os, sys
+import bisect, collections, os, statistics, sys
 from datetime import datetime
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _config
@@ -19,6 +19,8 @@ MIN_RATE_SPAN_S = 600  # below 10 min of samples in the current window (just res
 # forecast rate windows (--rate5 / --rate7). 5h: used5 moves ~5-20 %/h under load, so 1 h gathers enough integer steps that +-1 % rounding is <= ~20 % of the rate, and still follows a change of pace.
 # 7d: used7 moves ~0-2 %/h, so 24 h gathers ~10-30 steps and spans one daily load cycle (a shorter window swings with time of day).
 RATE_S = {"5h": 3600, "7d": 86400}
+WINDOW_RATIO_MIN_D5 = 20.0  # minimum 5h rise (%) for a 5h window to enter k75: below 20 %, +-1 % integer rounding on d7 dominates the per-window ratio
+METER_ERR = 0.5  # +-0.5 % half-step bound of a bare integer meter reading; fallback in pace_projection when fc5 carries no live err
 XCHK_TOL = 1.0  # % of seven_day: scoped_w is an integer of the same share and fable7 has 0.5 steps, so |diff| <= 1 allows either rounding
 FREE_COL = "(free MTok)"  # fit column of the free MTok (free_check); never a model name
 UNPRICED = "(unpriced)"  # fit column of the unpriced MTok (unpriced_check); never a model name
@@ -90,6 +92,129 @@ def forecasts(rows, accts, rates):
     """forecast() of every account or group x quota that has a reading; read_t = the reading's own time (codex rows repeat the newest reading at the sampler's clock)."""
     read = {(r.get("acct"), qq): r.get("read_t", r["t"]) for r in rows for qq, (u, _) in q.QUOTAS.items() if r.get(u) is not None}
     return [{**f, "read_t": read[ac, qq]} for ac in accts for qq in q.QUOTAS for f in [forecast(rows, ac, qq, rates[qq])] if f]
+
+
+# --- pace projection (7d/5h window ratio + 5h-clamped 7d projection) ---
+def _window_deltas(rows):
+    """Meter rows -> {acct: [(d5, d7), ...]} over 5h windows (same reset5 and same reset7) with both meters present, d5 >= WINDOW_RATIO_MIN_D5 and d7 >= 0."""
+    by_acct = collections.defaultdict(list)
+    for r in rows:
+        if r.get("used5") is not None and r.get("used7") is not None and r.get("reset5") is not None:
+            by_acct[r.get("acct")].append(r)
+    out = {}
+    for ac, rs in by_acct.items():
+        rs.sort(key=lambda r: r["t"])
+        segs = []
+        for r in rs:
+            if segs and q.same_window(r.get("reset5"), segs[-1][-1].get("reset5")) and q.same_window(r.get("reset"), segs[-1][-1].get("reset")):
+                segs[-1].append(r)
+            else:
+                segs.append([r])
+        deltas = []
+        for seg in segs:
+            d5 = float(seg[-1]["used5"]) - float(seg[0]["used5"])
+            d7 = float(seg[-1]["used7"]) - float(seg[0]["used7"])
+            if d5 >= WINDOW_RATIO_MIN_D5 and d7 >= 0.0:
+                deltas.append((d5, d7))
+        if deltas:
+            out[ac] = deltas
+    return out
+
+
+def _ratio_stats(deltas):
+    """[(d5, d7), ...] -> {value: sum d7 / sum d5, lo: p10, hi: p90, n}; None when empty."""
+    if not deltas:
+        return None
+    sum5 = sum(d5 for d5, _ in deltas)
+    sum7 = sum(d7 for _, d7 in deltas)
+    ks = [d7 / d5 for d5, d7 in deltas]
+    if len(ks) >= 2:
+        qs = statistics.quantiles(ks, n=10, method="inclusive")
+        lo, hi = qs[0], qs[-1]
+    else:
+        lo = hi = ks[0]
+    return {"value": sum7 / sum5, "lo": lo, "hi": hi, "n": len(deltas)}
+
+
+def window_ratio(rows, pooled=False):
+    """5h-window 7d/5h ratio k75 from meter rows: pooled sum d7 / sum d5 over 5h windows with d5 >= WINDOW_RATIO_MIN_D5, lo/hi = p10/p90 of per-window k.
+    pooled=False -> {acct: {value, lo, hi, n}}; pooled=True -> one {value, lo, hi, n} across all accounts in rows (or None when empty)."""
+    by = _window_deltas(rows)
+    if pooled:
+        return _ratio_stats([d for ds in by.values() for d in ds])
+    return {ac: st for ac, ds in by.items() if (st := _ratio_stats(ds)) is not None}
+
+
+def _project_7d(k, u5, t5, T, n5, r5):
+    """7d % projected used by reset at 5h burn rate r5 (%/h), each 5h window capped at 100 %."""
+    r = max(0.0, float(r5))
+    cur = min(max(0.0, 100.0 - u5), r * min(t5, T)) if t5 > 0 else 0.0
+    return k * (cur + n5 * min(100.0, 5.0 * r))
+
+
+def pace_projection(acct, fc5, k, now):
+    """Pure 5h-clamped 7d pace projection for one account at `now`.
+    Inputs: acct dict (used7, reset7, reset_at?, used5?, reset5?, policy?, stale?), fc5 = forecast(..., '5h', RATE_S['5h']) or None, k = {value, lo, hi, n} or None.
+    -> dict: k, k_n, r5, r5_hi, target7, cap7 (D), clamp7, at_reset7 (P), now7, surplus, bind5."""
+    k_val = k.get("value") if isinstance(k, dict) and k.get("n", 0) > 0 else None
+    k_ok = k_val is not None and k_val > 0
+    k_n = int(k.get("n", 0)) if isinstance(k, dict) else 0
+    k_hi = float(k["hi"]) if k_ok and k.get("hi") is not None else (float(k_val) if k_ok else None)
+
+    out = {"k": float(k_val) if k_ok else None, "k_n": k_n, "r5": None, "r5_hi": None,
+           "target7": None, "cap7": None, "clamp7": None, "at_reset7": None, "now7": None, "surplus": False, "bind5": False}
+    u7_raw = acct.get("used7")
+    if u7_raw is None:
+        return out
+
+    # 7d window: honour early reset_at, matching route_pick.eval_cell_on_account
+    r7 = acct.get("reset7")
+    eff_reset = acct.get("reset_at") if acct.get("reset_at") and acct["reset_at"] > now else r7
+    if eff_reset is None or eff_reset <= now:
+        u7, T = 0.0, q.WINDOW_S["7d"] / 3600.0
+    else:
+        u7 = float(u7_raw)
+        T = max(float(eff_reset - now), 1.0) / 3600.0
+    left7 = max(0.0, 100.0 - u7)
+    out["target7"] = left7 / T
+
+    # 5h window: active window contributes remaining (100 - u5) and t5 hours; inactive -> 0, 0
+    r5_reset, u5_raw = acct.get("reset5"), acct.get("used5")
+    if r5_reset is not None and r5_reset > now and u5_raw is not None:
+        u5 = float(u5_raw)
+        t5 = float(r5_reset - now) / 3600.0
+    else:
+        u5, t5 = 0.0, 0.0
+    n5 = max(0.0, T - t5) / 5.0
+
+    r5 = fc5.get("rate") if isinstance(fc5, dict) else None
+    if r5 is not None:
+        r5 = float(r5)
+        out["r5"] = r5
+        dt_s = (fc5["t"] - fc5["t0"]) if fc5.get("t") is not None and fc5.get("t0") is not None else 0.0
+        err_last = METER_ERR if fc5.get("err") is None else float(fc5["err"])
+        err_base = METER_ERR if fc5.get("err0") is None else float(fc5["err0"])
+        out["r5_hi"] = r5 + (err_last + err_base) / (dt_s / 3600.0) if dt_s > 0 else r5
+    out["bind5"] = bool(t5 > 0 and (u5 >= 100.0 or (r5 is not None and r5 * t5 >= 100.0 - u5)))
+
+    if not k_ok:
+        return out
+    cur_cap = max(0.0, 100.0 - u5) if t5 > 0 else 0.0
+    D = float(k_val) * (cur_cap + 100.0 * n5)
+    cap_left = min(left7, D)
+    out["cap7"] = D
+    out["clamp7"] = cap_left / T
+
+    if r5 is None:
+        return out
+    P = _project_7d(float(k_val), u5, t5, T, n5, r5)
+    out["at_reset7"] = P
+    out["now7"] = P / T
+    pol = acct.get("policy", "pace")
+    if pol == "pace" and not acct.get("stale") and u7 < 100.0 and u5 < 100.0 and out["r5_hi"] is not None:
+        P_hi = _project_7d(k_hi, u5, t5, T, n5, out["r5_hi"])
+        out["surplus"] = P_hi < cap_left
+    return out
 
 
 # --- record groupings ---

@@ -13,6 +13,7 @@ import math
 import bench_lib as bl
 import quota_lib as ql
 import quota_parse
+from quota_lib import OWN_MIN_N  # noqa: F401 - re-exported for pick/board callers
 
 HARNESS_OF = {"claude": "claude-code", "gpt": "codex", "gemini": "antigravity"}
 PLATFORM_OF = {"claude-code": "claude", "codex": "codex", "antigravity": "antigravity"}
@@ -179,15 +180,15 @@ def own_counts(obs):
 
 
 def fits_view(doc):
-    """fits.json doc (None = no file) -> {plans, tasks, ratio, spread}."""
+    """fits.json doc (None = no file) -> {plans, k75, tasks, ratio, spread}."""
     if doc is None:
-        return {"plans": {}, "tasks": {}, "ratio": None, "spread": None}
+        return {"plans": {}, "k75": {}, "tasks": {}, "ratio": None, "spread": None}
     tasks = {}
     for t in doc.get("tasks", []):
         tasks.setdefault(t["task"], []).append(t)
     ratio = (doc.get("ratio") or {}).get("value") if isinstance(doc.get("ratio"), dict) else doc.get("ratio")
     spread = (doc.get("spread") or {}).get("value") if isinstance(doc.get("spread"), dict) else doc.get("spread")
-    return {"plans": doc.get("plans", {}), "tasks": tasks, "ratio": ratio, "spread": spread}
+    return {"plans": doc.get("plans", {}), "k75": doc.get("k75") or {}, "tasks": tasks, "ratio": ratio, "spread": spread}
 
 
 # ---- config parsers -----------------------------------------------------------------------------------------------

@@ -85,6 +85,7 @@ FABLE = "fable"  # family key (PRICE)
 SCOPED_FABLE = "Fable"  # display_name key of model_scoped; row["scoped"] is {SCOPED_FABLE: util 0-100 of its own cap}
 # the usage endpoint's reset timestamp flips by +-60 s between samples; a real reset moves it by >= 1 h
 RESET_JITTER_S = 120
+OWN_MIN_N = 3  # done tasks per (model, effort, kind) needed for own median, ratio, spread and per-task wall
 
 # Cache: one append-only log of derived state (deleting it costs time, never correctness). Sections, each validated on load:
 # files = per transcript, its parsed entry (quota_parse; key = quota_parse.py's sha256 as PARSE_VER), extended by appended bytes;
