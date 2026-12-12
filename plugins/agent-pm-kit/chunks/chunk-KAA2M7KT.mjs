@@ -1,23 +1,14 @@
 import {
-  DOCS_TABLE,
-  codeCommonDir,
-  docsPaths,
-  gitdirTarget,
-  migrationMode,
-  projectRoot,
-  stateOn
-} from "./chunk-QRL2HICK.mjs";
-import {
   acquire,
   release
-} from "./chunk-QLR3BBT6.mjs";
+} from "./chunk-OINTL2ZZ.mjs";
 import {
   KIND_LINE
 } from "./chunk-5WKPJOB3.mjs";
 import {
   runTool,
   runToolBounded
-} from "./chunk-RSO24DU5.mjs";
+} from "./chunk-2YKTLJUS.mjs";
 import {
   PM,
   addContext,
@@ -25,10 +16,19 @@ import {
   readPayload,
   role,
   sticky
-} from "./chunk-QYZN64HG.mjs";
+} from "./chunk-77LYFTOV.mjs";
 import {
   hookError
-} from "./chunk-GVTM2T3B.mjs";
+} from "./chunk-XFH2R724.mjs";
+import {
+  DOCS_TABLE,
+  codeCommonDir,
+  docsPaths,
+  gitdirTarget,
+  migrationMode,
+  projectRoot,
+  stateOn
+} from "./chunk-5OSVYZTX.mjs";
 
 // plugins/agent-pm-kit/lib/dispatch-log.mjs
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
@@ -457,4 +457,4 @@ export {
   record,
   main
 };
-//# sourceMappingURL=chunk-Q2DVWNYD.mjs.map
+//# sourceMappingURL=chunk-KAA2M7KT.mjs.map

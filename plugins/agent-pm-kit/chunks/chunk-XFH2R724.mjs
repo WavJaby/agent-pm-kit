@@ -1,7 +1,7 @@
 import {
   hookErrorLog,
   hookErrorMark
-} from "./chunk-QRL2HICK.mjs";
+} from "./chunk-5OSVYZTX.mjs";
 
 // plugins/agent-pm-kit/lib/hook-errors.mjs
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -92,4 +92,4 @@ export {
   unreportedHookErrors,
   markHookErrorsReported
 };
-//# sourceMappingURL=chunk-GVTM2T3B.mjs.map
+//# sourceMappingURL=chunk-XFH2R724.mjs.map

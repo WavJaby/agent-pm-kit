@@ -1,27 +1,29 @@
 #!/usr/bin/env node
 import {
-  NODE_MIN,
-  claudeDir,
-  home,
-  stateRoot
-} from "../../../chunks/chunk-QRL2HICK.mjs";
+  NODE_MIN
+} from "../../../chunks/chunk-JLRO7XXL.mjs";
 import {
   configCommand,
   findExecutable,
   harnessStatus
-} from "../../../chunks/chunk-3CWHTBWQ.mjs";
+} from "../../../chunks/chunk-K2MIQSQT.mjs";
 import {
   pluginRoot
 } from "../../../chunks/chunk-A2FJXY6R.mjs";
 import {
   writeFileAtomic
-} from "../../../chunks/chunk-QLR3BBT6.mjs";
-import "../../../chunks/chunk-K24S24OE.mjs";
-import "../../../chunks/chunk-MM737HVR.mjs";
+} from "../../../chunks/chunk-OINTL2ZZ.mjs";
+import "../../../chunks/chunk-NM3XUC2K.mjs";
+import "../../../chunks/chunk-OS2FXXSY.mjs";
 import {
   runBounded,
   toolArgv
-} from "../../../chunks/chunk-RSO24DU5.mjs";
+} from "../../../chunks/chunk-2YKTLJUS.mjs";
+import {
+  claudeDir,
+  home,
+  stateRoot
+} from "../../../chunks/chunk-5OSVYZTX.mjs";
 
 // plugins/agent-pm-kit/lib/doctor.ts
 import fs3 from "node:fs";

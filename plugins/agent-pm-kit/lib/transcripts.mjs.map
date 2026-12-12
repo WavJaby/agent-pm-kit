@@ -1,0 +1,7 @@
+{
+  "version": 3,
+  "sources": ["../../../plugins/agent-pm-kit/lib/transcripts.mjs"],
+  "sourcesContent": ["import \"./node-guard.ts\"; import { automatedNotices, managerMessages } from \"../hooks/sticky.mjs\";\n\nconst [command, transcriptPath, since] = process.argv.slice(2);\nif (command !== \"messages\" || !transcriptPath) {\n  process.stderr.write(\"usage: node lib/transcripts.mjs messages <path> [since]\\n\");\n  process.exitCode = 2;\n} else {\n  process.stdout.write(`${JSON.stringify({ messages: managerMessages(transcriptPath, since), notices: automatedNotices(transcriptPath) })}\\n`);\n}\n"],
+  "mappings": ";;;;;;;AAEA,IAAM,CAAC,SAAS,gBAAgB,KAAK,IAAI,QAAQ,KAAK,MAAM,CAAC;AAC7D,IAAI,YAAY,cAAc,CAAC,gBAAgB;AAC7C,UAAQ,OAAO,MAAM,2DAA2D;AAChF,UAAQ,WAAW;AACrB,OAAO;AACL,UAAQ,OAAO,MAAM,GAAG,KAAK,UAAU,EAAE,UAAU,gBAAgB,gBAAgB,KAAK,GAAG,SAAS,iBAAiB,cAAc,EAAE,CAAC,CAAC;AAAA,CAAI;AAC7I;",
+  "names": []
+}

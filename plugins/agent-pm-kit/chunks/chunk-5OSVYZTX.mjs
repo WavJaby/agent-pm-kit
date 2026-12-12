@@ -1,12 +1,3 @@
-// plugins/agent-pm-kit/lib/node-guard.ts
-var NODE_MIN = 22;
-var major = Number(process.versions.node.split(".")[0]);
-if (major < NODE_MIN) {
-  process.stderr.write(`agent-pm-kit: Node ${NODE_MIN} or newer is required (found v${process.versions.node}); hooks are off until Node is updated: https://nodejs.org
-`);
-  process.exit(1);
-}
-
 // plugins/agent-pm-kit/lib/paths.mjs
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import os from "node:os";
@@ -309,7 +300,6 @@ function notesProject(file, cwd) {
 }
 
 export {
-  NODE_MIN,
   NAME,
   home,
   stateRoot,
@@ -339,4 +329,4 @@ export {
   codeCommonDir,
   notesProject
 };
-//# sourceMappingURL=chunk-QRL2HICK.mjs.map
+//# sourceMappingURL=chunk-5OSVYZTX.mjs.map

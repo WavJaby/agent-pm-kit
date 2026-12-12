@@ -1,34 +1,26 @@
-import {
-  NAME,
-  claudeDir,
-  hookErrorLog,
-  layoutOn,
-  projectRoot,
-  stateOn,
-  stateRoot
-} from "../chunks/chunk-QRL2HICK.mjs";
+import "../chunks/chunk-JLRO7XXL.mjs";
 import {
   NOTE_MAX,
   fitRules,
   nativeRuleFiles,
   preSplit,
   workerRules
-} from "../chunks/chunk-UIEBQ32K.mjs";
+} from "../chunks/chunk-VIPKR24V.mjs";
 import {
   claudeImported,
   claudePreSplitImported,
   moduleOn,
   platformImported,
   setupRecord
-} from "../chunks/chunk-W4CLDRXK.mjs";
+} from "../chunks/chunk-UHX7G33O.mjs";
 import {
   FAMILIES,
   configLine,
   effective,
   family,
   forFamily
-} from "../chunks/chunk-K24S24OE.mjs";
-import "../chunks/chunk-MM737HVR.mjs";
+} from "../chunks/chunk-NM3XUC2K.mjs";
+import "../chunks/chunk-OS2FXXSY.mjs";
 import {
   CAP_ROWS
 } from "../chunks/chunk-5WKPJOB3.mjs";
@@ -40,12 +32,21 @@ import {
   replyIsRead,
   role,
   sticky
-} from "../chunks/chunk-QYZN64HG.mjs";
+} from "../chunks/chunk-77LYFTOV.mjs";
 import {
   hookError,
   markHookErrorsReported,
   unreportedHookErrors
-} from "../chunks/chunk-GVTM2T3B.mjs";
+} from "../chunks/chunk-XFH2R724.mjs";
+import {
+  NAME,
+  claudeDir,
+  hookErrorLog,
+  layoutOn,
+  projectRoot,
+  stateOn,
+  stateRoot
+} from "../chunks/chunk-5OSVYZTX.mjs";
 
 // plugins/agent-pm-kit/hooks/session-note.mjs
 import fs from "node:fs";

@@ -2,6 +2,6 @@
   "version": 3,
   "sources": ["../../../plugins/agent-pm-kit/lib/detach.mjs"],
   "sourcesContent": ["import \"./node-guard.ts\"; // SPDX-License-Identifier: MIT\n// Entry (spawned by startDetached as `node lib/detach.mjs CMD ARGS...`): the code is lib/detach-core.mjs.\nimport { main } from \"./detach-core.mjs\";\n\nmain();\n"],
-  "mappings": ";;;;;;;;AAIA,KAAK;",
+  "mappings": ";;;;;;;;;AAIA,KAAK;",
   "names": []
 }

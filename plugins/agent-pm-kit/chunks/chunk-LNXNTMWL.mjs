@@ -3,7 +3,7 @@ import {
 } from "./chunk-A2FJXY6R.mjs";
 import {
   hookError
-} from "./chunk-GVTM2T3B.mjs";
+} from "./chunk-XFH2R724.mjs";
 
 // plugins/agent-pm-kit/lib/detach-core.mjs
 import { spawn } from "node:child_process";
@@ -39,4 +39,4 @@ export {
   startDetached,
   main
 };
-//# sourceMappingURL=chunk-FMIRCING.mjs.map
+//# sourceMappingURL=chunk-LNXNTMWL.mjs.map

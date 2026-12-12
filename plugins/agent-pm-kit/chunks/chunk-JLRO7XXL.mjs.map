@@ -1,0 +1,7 @@
+{
+  "version": 3,
+  "sources": ["../../../plugins/agent-pm-kit/lib/node-guard.ts"],
+  "sourcesContent": ["// First import of every built entry (tools/build_plugin.ts injects it; sources never import .ts, Node < 22.18 cannot load one).\n// It evaluates before any chunk, so a chunk using a newer API never runs on an old Node.\n// NODE_MIN is the user floor; the build checks it against the esbuild target (node22).\nexport const NODE_MIN = 22;\n\nconst major = Number(process.versions.node.split(\".\")[0]);\nif (major < NODE_MIN) {\n  process.stderr.write(`agent-pm-kit: Node ${NODE_MIN} or newer is required (found v${process.versions.node}); hooks are off until Node is updated: https://nodejs.org\\n`);\n  process.exit(1);\n}\n"],
+  "mappings": ";AAGO,IAAM,WAAW;AAExB,IAAM,QAAQ,OAAO,QAAQ,SAAS,KAAK,MAAM,GAAG,EAAE,CAAC,CAAC;AACxD,IAAI,QAAQ,UAAU;AACpB,UAAQ,OAAO,MAAM,sBAAsB,QAAQ,iCAAiC,QAAQ,SAAS,IAAI;AAAA,CAA8D;AACvK,UAAQ,KAAK,CAAC;AAChB;",
+  "names": []
+}

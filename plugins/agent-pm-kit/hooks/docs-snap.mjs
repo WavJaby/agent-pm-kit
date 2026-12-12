@@ -1,12 +1,13 @@
+import "../chunks/chunk-JLRO7XXL.mjs";
+import {
+  hookError
+} from "../chunks/chunk-XFH2R724.mjs";
 import {
   LOCK_STALE_MS,
   docsPaths,
   projectRoot,
   stateRoot
-} from "../chunks/chunk-QRL2HICK.mjs";
-import {
-  hookError
-} from "../chunks/chunk-GVTM2T3B.mjs";
+} from "../chunks/chunk-5OSVYZTX.mjs";
 
 // plugins/agent-pm-kit/hooks/docs-snap.mjs
 import { spawnSync } from "node:child_process";

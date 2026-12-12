@@ -2,7 +2,7 @@ import {
   accountsFile,
   claudeDir,
   home
-} from "./chunk-QRL2HICK.mjs";
+} from "./chunk-5OSVYZTX.mjs";
 
 // plugins/agent-pm-kit/lib/account-core.mjs
 import { createHash } from "node:crypto";
@@ -74,4 +74,4 @@ export {
   candidates,
   main
 };
-//# sourceMappingURL=chunk-MM737HVR.mjs.map
+//# sourceMappingURL=chunk-OS2FXXSY.mjs.map

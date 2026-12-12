@@ -2,7 +2,7 @@ import {
   NAME,
   claudeDir,
   stateRoot
-} from "./chunk-QRL2HICK.mjs";
+} from "./chunk-5OSVYZTX.mjs";
 
 // plugins/agent-pm-kit/lib/modules.mjs
 import fs from "node:fs";
@@ -61,4 +61,4 @@ export {
   claudePreSplitImported,
   platformImported
 };
-//# sourceMappingURL=chunk-W4CLDRXK.mjs.map
+//# sourceMappingURL=chunk-UHX7G33O.mjs.map

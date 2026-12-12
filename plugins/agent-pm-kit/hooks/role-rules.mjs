@@ -1,27 +1,28 @@
-import {
-  stateRoot
-} from "../chunks/chunk-QRL2HICK.mjs";
+import "../chunks/chunk-JLRO7XXL.mjs";
 import {
   NOTE_MAX,
   audienceRules,
   fitRules,
   preSplit
-} from "../chunks/chunk-UIEBQ32K.mjs";
+} from "../chunks/chunk-VIPKR24V.mjs";
 import {
   claudeImported,
   moduleOn,
   setupRecord
-} from "../chunks/chunk-W4CLDRXK.mjs";
+} from "../chunks/chunk-UHX7G33O.mjs";
 import {
   WORKER,
   addContext,
   readPayload,
   role,
   sticky
-} from "../chunks/chunk-QYZN64HG.mjs";
+} from "../chunks/chunk-77LYFTOV.mjs";
 import {
   hookError
-} from "../chunks/chunk-GVTM2T3B.mjs";
+} from "../chunks/chunk-XFH2R724.mjs";
+import {
+  stateRoot
+} from "../chunks/chunk-5OSVYZTX.mjs";
 
 // plugins/agent-pm-kit/hooks/role-rules.mjs
 import path from "node:path";

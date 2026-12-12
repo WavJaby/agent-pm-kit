@@ -2,6 +2,6 @@
   "version": 3,
   "sources": ["../../../plugins/agent-pm-kit/lib/account.mjs"],
   "sourcesContent": ["import \"./node-guard.ts\"; // SPDX-License-Identifier: MIT\n// Entry (`node lib/account.mjs current|candidates`, run by _paths.py account_mjs): the code is lib/account-core.mjs.\nimport { main } from \"./account-core.mjs\";\n\nmain();\n"],
-  "mappings": ";;;;;;AAIA,KAAK;",
+  "mappings": ";;;;;;;AAIA,KAAK;",
   "names": []
 }

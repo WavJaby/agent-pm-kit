@@ -1,25 +1,18 @@
-import {
-  DOCS_TABLE,
-  docsPaths,
-  optInAt,
-  projectRoot,
-  stateOn,
-  stateRoot
-} from "../chunks/chunk-QRL2HICK.mjs";
+import "../chunks/chunk-JLRO7XXL.mjs";
 import {
   readLedger
-} from "../chunks/chunk-Q2DVWNYD.mjs";
-import "../chunks/chunk-QLR3BBT6.mjs";
+} from "../chunks/chunk-KAA2M7KT.mjs";
+import "../chunks/chunk-OINTL2ZZ.mjs";
 import {
   paceBand,
   resetPromptState
-} from "../chunks/chunk-YL5633CK.mjs";
-import "../chunks/chunk-K24S24OE.mjs";
-import "../chunks/chunk-MM737HVR.mjs";
+} from "../chunks/chunk-LCW7INPM.mjs";
+import "../chunks/chunk-NM3XUC2K.mjs";
+import "../chunks/chunk-OS2FXXSY.mjs";
 import "../chunks/chunk-5WKPJOB3.mjs";
 import {
   runTool
-} from "../chunks/chunk-RSO24DU5.mjs";
+} from "../chunks/chunk-2YKTLJUS.mjs";
 import {
   PM,
   addContext,
@@ -30,10 +23,18 @@ import {
   readPayload,
   role,
   sticky
-} from "../chunks/chunk-QYZN64HG.mjs";
+} from "../chunks/chunk-77LYFTOV.mjs";
 import {
   hookError
-} from "../chunks/chunk-GVTM2T3B.mjs";
+} from "../chunks/chunk-XFH2R724.mjs";
+import {
+  DOCS_TABLE,
+  docsPaths,
+  optInAt,
+  projectRoot,
+  stateOn,
+  stateRoot
+} from "../chunks/chunk-5OSVYZTX.mjs";
 
 // plugins/agent-pm-kit/hooks/project-state.mjs
 import { spawnSync } from "node:child_process";

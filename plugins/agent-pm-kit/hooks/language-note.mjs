@@ -1,10 +1,10 @@
-import "../chunks/chunk-QRL2HICK.mjs";
+import "../chunks/chunk-JLRO7XXL.mjs";
 import {
   replyLanguage
 } from "../chunks/chunk-BNYLRYS2.mjs";
 import {
   moduleOn
-} from "../chunks/chunk-W4CLDRXK.mjs";
+} from "../chunks/chunk-UHX7G33O.mjs";
 import {
   PM,
   addContext,
@@ -12,10 +12,11 @@ import {
   replyIsRead,
   role,
   sticky
-} from "../chunks/chunk-QYZN64HG.mjs";
+} from "../chunks/chunk-77LYFTOV.mjs";
 import {
   hookError
-} from "../chunks/chunk-GVTM2T3B.mjs";
+} from "../chunks/chunk-XFH2R724.mjs";
+import "../chunks/chunk-5OSVYZTX.mjs";
 
 // plugins/agent-pm-kit/hooks/language-note.mjs
 try {

@@ -172,6 +172,14 @@ function managerMessages(path, sinceTs) {
   }
   return out;
 }
+function automatedNotices(path) {
+  const session = basename(path ?? "", ".jsonl").slice(0, 8);
+  const out = [];
+  for (const o of transcriptRecords(path)) {
+    if (o.type === "user" && o.origin?.kind === "task-notification" && typeof o.promptId === "string") out.push({ key: `${session}.${o.promptId.slice(0, 8)}`, ts: o.timestamp });
+  }
+  return out;
+}
 function promptMessage(path, sinceTs, { prompt_id, prompt }) {
   const text = (prompt ?? "").trim();
   const all = managerMessages(path, sinceTs);
@@ -236,10 +244,11 @@ export {
   replyIsRead,
   completions,
   managerMessages,
+  automatedNotices,
   promptMessage,
   firstPrompt,
   readPayload,
   addContext,
   block
 };
-//# sourceMappingURL=chunk-QYZN64HG.mjs.map
+//# sourceMappingURL=chunk-77LYFTOV.mjs.map
