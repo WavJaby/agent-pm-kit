@@ -42,7 +42,7 @@ import _config  # noqa: E402
 import quota_lib as q  # noqa: E402
 import quota_parse as qp  # noqa: E402
 
-sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "project-docs", "tools"))  # sibling skill: the ledger's one reader and path (appended: this dir's modules win)
+sys.path.append(os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "project-docs", "tools"))  # sibling skill: the ledger's one reader and path (appended: this dir's modules win)
 from _project import LEDGER, project_root, read_ledger  # noqa: E402
 
 SKILL = "delegation-orchestrator"

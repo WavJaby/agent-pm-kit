@@ -43,6 +43,7 @@ jobs:
       - run: uv run plugins/agent-pm-kit/skills/project-docs/tools/selftest.py
       - run: python plugins/agent-pm-kit/tests/test_append_rows.py
       - run: python plugins/agent-pm-kit/tests/test_context_usage.py
+      - run: python plugins/agent-pm-kit/tests/test_skill_link.py  # skill scripts through a dir link (Codex ~/.agents/skills); temp dirs only
       - run: T="$(python -c 'import tempfile; print(tempfile.mkdtemp())')" && HOME="$T" USERPROFILE="$T" uv run "$SCRIPTS/quota_report_check.py" --selftest --no-browser  # the cache and parsing checks; the browser checks are in test-linux
       - run: T="$(python -c 'import tempfile; print(tempfile.mkdtemp())')" && HOME="$T" USERPROFILE="$T" uv run "$SCRIPTS/quota_report_check.py" --selftest --no-browser --lang zh-TW
       - run: uv run plugins/agent-pm-kit/tests/test_parity.py  # shared facts, docs layout, code-root resolver, S1 suffix list; backend deps via its PEP 723 header

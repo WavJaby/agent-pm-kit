@@ -16,7 +16,7 @@ Default: mutating
 """
 import argparse, bisect, collections, datetime, json, os, statistics, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "tools")))
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "..", "tools")))  # realpath: the skill dir may be a link (~/.agents/skills -> repo); '..' must climb the real tree  # realpath: the skill dir may be a link (~/.agents/skills -> repo); '..' must climb the real tree
 import _config  # noqa: E402
 import _paths  # noqa: E402
 import bench_lib  # noqa: E402
