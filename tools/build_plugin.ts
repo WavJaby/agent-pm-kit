@@ -26,7 +26,7 @@ const IMPORT_META_BASELINE = new Map<string, number>([
   ["plugins/agent-pm-kit/lib/hook-errors.ts", 1],
   ["plugins/agent-pm-kit/lib/modules.ts", 1],
   ["plugins/agent-pm-kit/lib/pace.ts", 1],
-  ["plugins/agent-pm-kit/skills/project-docs/hooks/notes-stop-core.mjs", 1],
+  ["plugins/agent-pm-kit/skills/project-docs/hooks/notes-stop-core.ts", 1],
 ]);
 
 const rel = (p: string): string => path.relative(ROOT, p).split(path.sep).join("/");

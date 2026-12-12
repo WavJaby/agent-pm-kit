@@ -48,7 +48,7 @@ Specific to the hidden-notes mechanism (`notes.py`, the hooks); usage is in [ref
 
 **An unreachable code root costs only the files that need it.** A missing `.code-root` target used to fail every file of a git-checkout project: the key decision read the code root's gitdir first. Now the project's own checkout never reads it, and the project's worktrees resolve by common dir, so only files under the code root or in another checkout fail. Those still fail visibly (`error:gitdir`), not as `unmapped`: a silent miss would hide a file the code root may own. One resolver, `placeOf` in `lib/paths.ts` and `_place` in `_project.py`, decides both keys.
 
-**The read hooks answer from a JSON index.** `.notes-index.json` is rebuilt wholesale by every write, so it cannot hold a stale entry, and the hooks never start Python or uv (`notes-context.mjs` header). Measured: a `uv` start costs ~1.4 s per call, which the index read avoids.
+**The read hooks answer from a JSON index.** `.notes-index.json` is rebuilt wholesale by every write, so it cannot hold a stale entry, and the hooks never start Python or uv (`notes-context-core.ts` header). Measured: a `uv` start costs ~1.4 s per call, which the index read avoids.
 
 **Digests merge; they are not rebuilt.** `.notes-hashes.json` records each symbol's source as it stood when its note was last affirmed (written, edited, `@@ok`). A later change flags STALE. Rebuilding on every write would re-stamp every note, and STALE could never fire (`_write_index`).
 

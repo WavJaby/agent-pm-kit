@@ -565,7 +565,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 
 def _cmd(script, args):
-    return f"uv run --no-project python {os.path.join(HERE, script)} {args}"
+    # script mode: uv reads the PEP 723 header (numpy); `uv run python <script>` skips it -> ModuleNotFoundError
+    return f"uv run --no-project --quiet {os.path.join(HERE, script)} {args}"
 
 
 def notes(rep):
