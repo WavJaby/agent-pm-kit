@@ -7,6 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { registryKey } from "../lib/migrations.ts";
 import { NAME, projectRoot } from "../lib/paths.ts";
+import { readEvent } from "../lib/platform/claude.ts";
 
 export const SOURCE_PLUGIN = fs.realpathSync(fileURLToPath(new URL("..", import.meta.url)));
 export const PLUGIN = fs.realpathSync(process.env.AGENT_PM_KIT_TEST_ROOT ?? SOURCE_PLUGIN);
@@ -21,6 +22,7 @@ export const startPayload = (home, source = "startup", extra = {}) => ({
   session_id: SID, transcript_path: path.join(home, "t.jsonl"), cwd: home, hook_event_name: "SessionStart", source, ...extra,
 });
 export const stopPayload = (home, extra = {}) => ({ session_id: SID, transcript_path: path.join(home, "t.jsonl"), cwd: home, hook_event_name: "Stop", stop_hook_active: false, ...extra });
+export const claudeEvent = (payload) => readEvent(JSON.stringify(payload));
 
 // Ambient variables a developer's shell may carry; each test sets what it needs through extraEnv.
 const AMBIENT = ["CLAUDE_CONFIG_DIR", "T3CODE_THREAD_ID", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_PLUGIN_OPTION_REPLY_LANGUAGE", "AGENT_PM_KIT_WORKER"];

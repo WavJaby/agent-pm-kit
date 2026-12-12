@@ -22,8 +22,9 @@ import { syncIfStale } from "./personal.ts";
 import { pluginRoot } from "./plugin-root.ts";
 import { preSplit, rulesSha, setUnchanged, staleCopies } from "./rules.ts";
 import { toolArgv } from "./run-tool.mjs";
-import type { PlatformName } from "./platform/types.ts";
-import { PM, addContext, readPayload, replyIsRead, role, sticky, type ClaudeHookInput } from "./sticky.ts";
+import { readHookEvent } from "./platform/index.ts";
+import type { HookEvent, PlatformName } from "./platform/types.ts";
+import { PM, addContext, replyIsRead, role, sticky } from "./sticky.ts";
 
 type Notice = { text: string; mark?: () => void };
 
@@ -136,14 +137,14 @@ function updateNotice(state: string, root: string): Notice | null {
 }
 
 /** Memory notice for cwd's project when its docs layout is on (layoutOn; dispatch-only has no fact home in docs/.agent), else null. */
-function memory(state: string, cwd: string | undefined, root: string): Notice | null {
+function memory(state: string, cwd: string | null, root: string): Notice | null {
   const project = cwd ? projectRoot(path.resolve(cwd)) : null;
   return project !== null && layoutOn(project) ? memoryNotice(state, project, root) : null;
 }
 
 const guarded = <T>(fn: () => T): T | null => { try { return fn(); } catch (e) { hookError("bootstrap", e); return null; } };
 
-export function main(entryUrl: string, _platform: PlatformName): void {
+export function main(entryUrl: string, platform: PlatformName): void {
   try {
     const root = pluginRoot(entryUrl);
     const state = stateRoot();
@@ -153,21 +154,22 @@ export function main(entryUrl: string, _platform: PlatformName): void {
     // doctor check option-env (lib/doctor-checks.ts): does a hook see the reply_language option? Hook env only; Bash-tool processes get no plugin variables.
     const v = process.env.CLAUDE_PLUGIN_OPTION_REPLY_LANGUAGE;
     sync(path.join(state, "probe.json"), Buffer.from(JSON.stringify({ reply_language_env: v === undefined ? "absent" : v === "" ? "empty" : "set" }) + "\n"));
-    let p: ClaudeHookInput = {};
-    try { p = readPayload(); } catch { }
+    let p: HookEvent | undefined;
+    try { p = readHookEvent(platform); } catch { }
     // Bash-tool processes get no plugin variables and a user_config placeholder in skill text stays literal when unset (Bash: bad substitution): tools read the option here.
     // SessionStart only: a script run of this hook (empty stdin) has no option env and would blank it.
-    if (p.hook_event_name === "SessionStart") sync(path.join(state, "options.json"), Buffer.from(JSON.stringify({ reply_language: replyLanguage() }) + "\n"));
+    if (p?.event === "SessionStart") sync(path.join(state, "options.json"), Buffer.from(JSON.stringify({ reply_language: replyLanguage() }) + "\n"));
     // Only a SessionStart payload spends the notices: a script or `schedule.py install` (empty stdin) would use them up unseen.
     // PM sessions a person reads only: a worker would swallow them too, and would record the version before the PM saw it.
     // One additionalContext per run: the notices are joined, so stdout stays one JSON object.
     // Every role: a T3-delegated worker loads the installed rules too. Before the notices: nudge and platformNudge stay silent on what this sync settles.
-    if (p.hook_event_name === "SessionStart") guarded(() => syncRules(state, root));
-    if (p.hook_event_name === "SessionStart" && replyIsRead() && role(p) === PM) {
-      guarded(() => checkNow(state, root, p.cwd)); // before the notices: a stale record is checked in this start; a failed check logs and shows nothing
-      const notices = [() => updateNotice(state, root), () => deliverNotice(state, root, p.cwd), () => memory(state, p.cwd, root), () => nudge(state, root), () => platformNudge(state, root)].map(guarded).filter((n): n is Notice => Boolean(n));
+    if (p?.event === "SessionStart") guarded(() => syncRules(state, root));
+    if (p?.event === "SessionStart" && replyIsRead() && role(p) === PM) {
+      const { cwd } = p;
+      guarded(() => checkNow(state, root, cwd)); // before the notices: a stale record is checked in this start; a failed check logs and shows nothing
+      const notices = [() => updateNotice(state, root), () => deliverNotice(state, root, cwd), () => memory(state, cwd, root), () => nudge(state, root), () => platformNudge(state, root)].map(guarded).filter((n): n is Notice => Boolean(n));
       const texts = notices.filter((n) => n.text).map((n) => sticky("bootstrap", PM, n.text));
-      if (texts.length) addContext("SessionStart", texts.join("\n\n"));
+      if (texts.length) addContext(p, texts.join("\n\n"));
       for (const n of notices) if (n.mark) guarded(n.mark);
       syncIfStale(state, root); // detached; a stale index loads one session late at most
     }

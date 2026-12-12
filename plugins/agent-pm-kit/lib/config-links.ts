@@ -12,11 +12,12 @@
 import { createHash } from "node:crypto";
 import { existsSync, linkSync, lstatSync, mkdirSync, readFileSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { PM, addContext, block as blockStop, readPayload, role, sticky } from "./sticky.ts";
+import { PM, addContext, block as blockStop, role, sticky } from "./sticky.ts";
+import { readHookEvent } from "./platform/index.ts";
 import { hookError } from "./hook-errors.ts";
 import { renameRetry, writeFileAtomic } from "./lockfile.ts";
 import { stateRoot } from "./paths.ts";
-import type { PlatformName } from "./platform/types.ts";
+import type { HookEvent, PlatformName } from "./platform/types.ts";
 
 type Manifest = { primary: string; mirrors: string[]; hardlinks: string[]; junctions: string[] };
 type State = { good: Record<string, string>; reported: string; repaired: string[] };
@@ -107,21 +108,21 @@ function saveState(state: State): void {
 }
 
 /** Hook entry: check + repair in every session; a PM session gets the report (SessionStart context, or a Stop block once per breakage). */
-function hook(mode: "session-start" | "stop", input: any): void {
+function hook(mode: "session-start" | "stop", ev: HookEvent): void {
   const m = loadManifest();
   if (!m) return;
   const state = loadState();
   const { problems, repaired } = check(m, state);
   if (repaired.length) state.repaired = [...state.repaired, ...repaired.map((r) => `${new Date().toISOString()} ${r}`)].slice(-20);
   const sig = problems.join("\n");
-  const isPM = role(input) === PM;
-  const block = isPM && mode === "stop" && problems.length > 0 && !input.stop_hook_active && sig !== state.reported;
+  const isPM = role(ev) === PM;
+  const block = isPM && mode === "stop" && problems.length > 0 && !ev.stopActive && sig !== state.reported;
   state.reported = problems.length ? (block ? sig : state.reported) : "";
   saveState(state);
   if (!problems.length || !isPM) return;
   const msg = `Config-dir link check (hooks/config-links.mjs) found ${problems.length} problem(s) between the Claude config dirs that it left unrepaired; each line says why. Tell the Manager what broke and the exact steps to reconnect it (keep the newer contents; \`${FIX()}\` makes missing links and junctions):\n- ` + problems.join("\n- ");
-  if (mode === "session-start") addContext("SessionStart", sticky("config-links", PM, msg));
-  else if (block) blockStop(sticky("config-links", PM, msg));
+  if (mode === "session-start") addContext({ platform: ev.platform, event: "SessionStart" }, sticky("config-links", PM, msg));
+  else if (block) blockStop(ev, sticky("config-links", PM, msg));
 }
 
 /** Manual repair, no stdin: every link check() can make safe; the rest printed, exit 1. */
@@ -137,11 +138,11 @@ function relink() {
 }
 
 /** Entry body (hooks/config-links.mjs): argv[2] = session-start | stop | relink. */
-export function main(_platform: PlatformName): void {
+export function main(platform: PlatformName): void {
   const mode = process.argv[2];
   try {
     if (mode === "relink") relink();
-    else if (mode === "session-start" || mode === "stop") hook(mode, readPayload());
+    else if (mode === "session-start" || mode === "stop") hook(mode, readHookEvent(platform));
     else throw new Error(`unknown mode ${mode}`);
   } catch (e: any) {
     if (mode === "relink") { // manual run: the user reads the error here

@@ -8,11 +8,10 @@ import { claudeImported, claudePreSplitImported, moduleOn, platformImported, set
 import { NAME, claudeDir, hookErrorLog, layoutOn, projectRoot, stateOn, stateRoot } from "./paths.ts";
 import { NOTE_MAX, fitRules, nativeRuleFiles, preSplit, workerRules } from "./rules.ts";
 import { CAP_ROWS } from "./worker-caps.ts";
-import { PM, WORKER, addContext, readPayload, replyIsRead, role, sticky, type ClaudeHookInput } from "./sticky.ts";
+import { PM, WORKER, addContext, replyIsRead, role, sticky } from "./sticky.ts";
 import { pluginRoot } from "./plugin-root.ts";
+import { readHookEvent } from "./platform/index.ts";
 import { PLATFORM_NAMES, type PlatformName } from "./platform/types.ts";
-
-type SessionNoteInput = ClaudeHookInput & { readonly model?: string };
 type WorkerPlatform = Exclude<PlatformName, "claude">;
 const WORKER_PLATFORMS = PLATFORM_NAMES.filter((platform) => platform !== "claude") as readonly WorkerPlatform[];
 
@@ -56,7 +55,7 @@ function projectLine(cwd: string | undefined): string {
 }
 
 /** SubagentStart note of a pm-kit worker agent (Skill + Agent denied; CLAUDE.md files and the shared rules load as in any session): docs rule, caps (payload has no model), intake command, then the rules its global set lacks (workerRules). root = plugin root. */
-export function agentNote(cwd: string | undefined, root: string): string {
+export function agentNote(cwd: string | null | undefined, root: string): string {
   const dispatch = isDispatchOnly(cwd);
   const head = "pm-kit worker agent: the Skill and Agent tools are off. " + docsRuleLine(root, dispatch);
   let caps = "";
@@ -91,7 +90,7 @@ const capPct = (c: Record<string, unknown>) => `start wrapping up at ${c["worker
 const kindsOf = (val: (sub: string) => string): string => [...CAP_ROWS.map(([sub, ks]) => `${ks.join(", ")} -> ${sub ? `${sub}${val(sub)}` : "none"}`), `tooling or refactor (your own choice): tooling${val("tooling")}`].join("; ");
 
 /** SessionStart `compact` for a PM, any project: the skill bodies are not reloaded after a compaction, so the PM re-invokes them before its next dispatch or docs write (project-docs only where docs/.agent exists). */
-function postCompactLine(cwd: string | undefined): string {
+function postCompactLine(cwd: string | null): string {
   const root = projectRoot(cwd ?? process.cwd());
   const docs = root !== null && fs.existsSync(path.join(root, "docs", ".agent")) ? ", and skill `agent-pm-kit:project-docs`" : "";
   return `After this compaction the skill bodies are not reloaded: re-invoke skill \`agent-pm-kit:delegation-orchestrator\`${docs} before the next dispatch or docs write.`;
@@ -125,7 +124,7 @@ export function defaultCapLine(): string {
 }
 
 /** Dispatch-only project: state store on, `layout: off` (lib/paths.ts). Its layout rules and hidden notes do not apply. No project, no state store, or an error: false (full). */
-export function isDispatchOnly(cwd: string | undefined): boolean {
+export function isDispatchOnly(cwd: string | null | undefined): boolean {
   try {
     const root = typeof cwd === "string" && cwd ? projectRoot(cwd) : null;
     return root !== null && stateOn(root) && !layoutOn(root);
@@ -156,7 +155,7 @@ function errorLine(): string {
 
 // `node hooks/session-note.mjs --worker-note --platform codex|antigravity [dir]`: the non-Claude worker paste (SKILL §4); reads no payload.
 // Usage goes to stdout: hooks/ writes stderr only for config-links (test_hooks invariant).
-export function main(entryUrl: string, _platform: PlatformName): void {
+export function main(entryUrl: string, platform: PlatformName): void {
   const root = pluginRoot(entryUrl);
   if (process.argv[2] === "--worker-note") {
     const [flag, platform, dir] = process.argv.slice(3);
@@ -167,21 +166,21 @@ export function main(entryUrl: string, _platform: PlatformName): void {
     }
   } else {
     try {
-      const p = readPayload() as SessionNoteInput;
-      if (p.hook_event_name === "SubagentStart") {
-        if (typeof p.agent_type === "string" && p.agent_type.startsWith(AGENT_PREFIX)) addContext("SubagentStart", sticky("session-note", WORKER, agentNote(p.cwd, root)));
+      const ev = readHookEvent(platform);
+      if (ev.event === "SubagentStart") {
+        if (ev.subagent?.type?.startsWith(AGENT_PREFIX)) addContext(ev, sticky("session-note", WORKER, agentNote(ev.cwd, root)));
       } else {
-        const r = role(p);
-        const dispatch = isDispatchOnly(p.cwd);
+        const r = role(ev);
+        const dispatch = isDispatchOnly(ev.cwd);
         let extra = "";
-        try { extra = r === PM ? configLine() : capLine(typeof p.model === "string" ? p.model : ""); } catch (e) { hookError("session-note:config", e); }
+        try { extra = r === PM ? configLine() : capLine(ev.model ?? ""); } catch (e) { hookError("session-note:config", e); }
         // Only a SessionStart payload that a person reads spends the report: a script run (empty stdin) or print mode would use it up unseen.
-        const errors = r === PM && p.hook_event_name === "SessionStart" && replyIsRead() ? errorLine() : "";
+        const errors = r === PM && ev.event === "SessionStart" && replyIsRead() ? errorLine() : "";
         const note = r === WORKER ? WORKER_NOTE[dispatch ? "dispatchOnly" : "full"] : "";
         const intake = r === WORKER ? intakeLine(root, dispatch) : "";
-        const compact = r === PM && p.source === "compact" ? postCompactLine(p.cwd) : "";
+        const compact = r === PM && ev.source === "compact" ? postCompactLine(ev.cwd) : "";
         const text = [note, extra, intake, compact, errors].filter(Boolean).join("\n");
-        if (text) addContext("SessionStart", sticky("session-note", r, text));
+        if (text) addContext({ platform: ev.platform, event: "SessionStart" }, sticky("session-note", r, text));
       }
     } catch (e) {
       hookError("session-note", e);

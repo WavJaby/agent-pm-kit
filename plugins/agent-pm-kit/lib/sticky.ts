@@ -3,24 +3,11 @@
 import { closeSync, openSync, readFileSync, readSync } from "node:fs";
 import { basename } from "node:path";
 import { StringDecoder } from "node:string_decoder";
+import { parsePayload, type ClaudeHookInput } from "./platform/claude.ts";
+import { renderHookOutput } from "./platform/index.ts";
+import type { HookEvent } from "./platform/types.ts";
 
-export interface ClaudeHookInput {
-  readonly hook_event_name?: string;
-  readonly session_id?: string;
-  readonly cwd?: string;
-  readonly source?: string;
-  readonly prompt?: string;
-  readonly prompt_id?: string;
-  readonly agent_id?: string;
-  readonly agent_type?: string;
-  readonly tool_name?: string;
-  readonly tool_input?: unknown;
-  readonly tool_response?: unknown;
-  readonly tool_use_id?: string;
-  readonly stop_hook_active?: boolean;
-  readonly last_assistant_message?: string;
-  readonly transcript_path?: string;
-}
+export type { ClaudeHookInput } from "./platform/claude.ts";
 
 type TranscriptRecord = Record<string, any>;
 type Completion = { id: string; status: string; consult?: true };
@@ -68,10 +55,11 @@ export function isDelegatedThread(env: NodeJS.ProcessEnv = process.env): boolean
 }
 
 /** PM | Worker. p = hook payload. No evidence of Worker -> PM, sdk-* entrypoints included: T3 runs the PM through the Agent SDK. */
-export function role(p: ClaudeHookInput, env: NodeJS.ProcessEnv = process.env): string {
-  if (p.agent_id) return WORKER; // native subagent or teammate
+export function role(p: HookEvent | ClaudeHookInput, env: NodeJS.ProcessEnv = process.env): string {
+  const normalized = "platform" in p;
+  if (normalized ? p.subagent?.id : p.agent_id) return WORKER; // native subagent or teammate
   if (env.AGENT_PM_KIT_WORKER || isDelegatedThread(env)) return WORKER; // startup + briefs with neither head
-  const first = firstPrompt(p.transcript_path) ?? p.prompt; // at the first UserPromptSubmit the transcript has no prompt yet
+  const first = firstPrompt(normalized ? p.transcript?.ref : p.transcript_path) ?? (normalized ? p.prompt?.text : p.prompt); // at the first UserPromptSubmit the transcript has no prompt yet
   if (first !== undefined && isBrief(first)) return WORKER;
   return PM;
 }
@@ -325,12 +313,16 @@ export function firstPrompt(path: string | null | undefined): string | undefined
   } finally { closeSync(fd); }
 }
 
-export const readPayload = (): ClaudeHookInput => JSON.parse(readFileSync(0, "utf8") || "{}");
+export const readPayload = (): ClaudeHookInput => parsePayload(readFileSync(0, "utf8"));
 
-export function addContext(event: string, text: string): void {
-  process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: event, additionalContext: text } }));
+export function addContext(ev: Pick<HookEvent, "platform" | "event"> | string | null | undefined, text: string): void {
+  const { platform, event } = ev && typeof ev === "object" ? ev : { platform: "claude" as const, event: ev };
+  process.stdout.write(renderHookOutput(platform, { kind: "context", event, text }));
 }
 
-export function block(reason: string): void {
-  process.stdout.write(JSON.stringify({ decision: "block", reason }));
+export function block(reason: string): void;
+export function block(ev: HookEvent, reason: string): void;
+export function block(ev: HookEvent | string, reason?: string): void {
+  const output = typeof ev === "string" ? { platform: "claude" as const, reason: ev } : { platform: ev.platform, reason: reason! };
+  process.stdout.write(renderHookOutput(output.platform, { kind: "block", reason: output.reason }));
 }

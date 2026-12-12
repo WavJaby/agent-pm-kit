@@ -1,6 +1,18 @@
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { hookError } from "../hook-errors.ts";
-import { PLATFORM_NAMES, type PlatformName } from "./types.ts";
+import * as claude from "./claude.ts";
+import { PLATFORM_NAMES, type HookEvent, type HookOutput, type Platform, type PlatformName } from "./types.ts";
+
+const adapters: Partial<Record<PlatformName, Platform>> = { claude };
+
+export function readHookEvent(platform: PlatformName): HookEvent {
+  return adapters[platform]!.readEvent(readFileSync(0, "utf8"));
+}
+
+export function renderHookOutput(platform: PlatformName, output: HookOutput): string {
+  return adapters[platform]!.render(output);
+}
 
 // These entries also expose CLI commands that do not receive hook config.
 const CLI_MODES: Readonly<Record<string, string>> = {
@@ -24,7 +36,7 @@ export function platformOf(argv: string[]): PlatformName {
   }
 
   const platform = value as PlatformName;
-  if (platform !== "claude") {
+  if (!adapters[platform]) {
     hookError(`${hook}:platform`, new Error(`${platform} hooks are not built (D2.3/D2.4)`));
     process.exit(0);
   }

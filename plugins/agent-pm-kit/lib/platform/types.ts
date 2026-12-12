@@ -1,3 +1,30 @@
 export const PLATFORM_NAMES = ["claude", "codex", "antigravity"] as const;
 
 export type PlatformName = (typeof PLATFORM_NAMES)[number];
+
+export type HookEventName = "SessionStart" | "SubagentStart" | "UserPromptSubmit" | "PreToolUse" | "PostToolUse" | "PreCompact" | "Stop";
+
+export interface HookEvent {
+  readonly platform: PlatformName;
+  readonly event: HookEventName | undefined;
+  readonly sessionId: string | null;
+  readonly cwd: string | null;
+  readonly source: string | null;
+  readonly prompt: { readonly text: string; readonly id: string | null } | null;
+  readonly tool: { readonly name: string; readonly input: unknown; readonly response: unknown; readonly useId: string | null } | null;
+  readonly subagent: { readonly id: string | null; readonly type: string | null } | null;
+  readonly stopActive: boolean;
+  readonly lastAssistantText: string | null;
+  readonly transcript: { readonly ref: string } | null;
+  readonly model: string | null;
+}
+
+export type HookOutput =
+  | { kind: "context"; event: string | null | undefined; text: string }
+  | { kind: "block"; reason: string }
+  | { kind: "notice"; message: string };
+
+export interface Platform {
+  readEvent(stdin: string): HookEvent;
+  render(output: HookOutput): string;
+}

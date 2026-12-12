@@ -6,7 +6,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { hook, rows, startPayload, withHome } from "./harness.mjs";
+import { claudeEvent, hook, rows, SID, startPayload, stopPayload, withHome } from "./harness.mjs";
+import { render } from "../lib/platform/claude.ts";
+import { PM, WORKER, role } from "../lib/sticky.ts";
 
 const PLUGIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SELF = path.normalize(fileURLToPath(import.meta.url));
@@ -52,6 +54,21 @@ test("unknown or unbuilt hook platforms log one hook error and exit 0", () => {
     assert.equal(r.rc, 0, r.err);
     assert.equal(rows(path.join(state, "hook-errors.log")).length, 1);
   });
+});
+
+test("Claude hook I/O: payload fields, role signals and exact output", () => {
+  const ev = claudeEvent(stopPayload("project", { stop_hook_active: true, agent_id: "worker", model: "claude-haiku-5-5" }));
+  assert.equal(ev.platform, "claude");
+  assert.equal(ev.event, "Stop");
+  assert.equal(ev.sessionId, SID);
+  assert.equal(ev.stopActive, true);
+  assert.equal(ev.model, "claude-haiku-5-5");
+  assert.equal(role(ev, {}), WORKER);
+  assert.equal(role(claudeEvent(startPayload("project")), {}), PM);
+  assert.equal(render({ kind: "block", reason: "Try again." }), '{"decision":"block","reason":"Try again."}');
+  const prompt = claudeEvent({ hook_event_name: "UserPromptSubmit", prompt: "Role: implementer\nTask: test" });
+  assert.equal(role(prompt, {}), WORKER);
+  assert.equal(render({ kind: "context", event: prompt.event, text: "Line 1\nLine 2" }), '{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"Line 1\\nLine 2"}}');
 });
 
 test("hooks/: only command entries and hooks.json", () => {

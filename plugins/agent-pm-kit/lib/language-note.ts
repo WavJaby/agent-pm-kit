@@ -4,20 +4,20 @@
 import { hookError } from "./hook-errors.ts";
 import { moduleOn } from "./modules.ts";
 import { replyLanguage } from "./options.ts";
+import { readHookEvent } from "./platform/index.ts";
 import type { PlatformName } from "./platform/types.ts";
-import { PM, addContext, readPayload, replyIsRead, role, sticky } from "./sticky.ts";
+import { PM, addContext, replyIsRead, role, sticky } from "./sticky.ts";
 
-export function main(_platform: PlatformName): void {
+export function main(platform: PlatformName): void {
   try {
     const lang = replyLanguage();
     if (lang && replyIsRead()) {
-      const payload = readPayload();
-      if (role(payload) === PM) {
-        const event = payload.hook_event_name!;
-        const note = event === "UserPromptSubmit"
+      const ev = readHookEvent(platform);
+      if (role(ev) === PM) {
+        const note = ev.event === "UserPromptSubmit"
           ? `Closing message of this turn: ${lang}.`
           : `Write the closing message of every turn in ${lang}.${moduleOn("language") ? " Briefs and messages to workers stay English." : ""} Text between tool calls is not checked.`;
-        addContext(event, sticky("language-note", PM, note));
+        addContext(ev, sticky("language-note", PM, note));
       }
     }
   } catch (e) {
