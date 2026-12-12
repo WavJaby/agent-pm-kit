@@ -20,8 +20,12 @@ export interface ClaudeHookInput {
   readonly model?: string;
 }
 
-export function readEvent(stdin: string, { allowEmpty = true }: { allowEmpty?: boolean } = {}): HookEvent {
-  const p: ClaudeHookInput = JSON.parse(allowEmpty ? stdin || "{}" : stdin);
+export function readEvent(stdin: string): HookEvent {
+  const parsed: unknown = JSON.parse(stdin || "{}");
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new SyntaxError("Expected a JSON object for Claude hook input");
+  }
+  const p = parsed as ClaudeHookInput;
   const hasTool = p.tool_name != null || p.tool_input != null || p.tool_response != null || p.tool_use_id != null;
   return {
     platform: "claude",

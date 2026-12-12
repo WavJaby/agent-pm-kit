@@ -7,16 +7,28 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { claudeEvent, hook, rows, SID, startPayload, stopPayload, withHome } from "./harness.mjs";
-import { render } from "../lib/platform/claude.ts";
+import { readEvent, render } from "../lib/platform/claude.ts";
 import { PM, WORKER, role } from "../lib/sticky.ts";
 
 test("hook stdin is read by platform adapters", () => {
   const dirs = ["lib", "hooks", "skills"];
   const files = dirs.flatMap((dir) => [".ts", ".mjs"].flatMap((ext) => walk(path.join(PLUGIN, dir), ext)));
-  const readsHookStdin = /\bprocess\s*\.\s*stdin\b|\bJSON\s*\.\s*parse\s*\(\s*readFileSync\s*\(\s*0\s*,/;
+  const readsHookStdin = /\bprocess\s*\.\s*stdin\b|\breadFileSync\s*\(\s*0\b/;
+  const stdinClis = new Set([
+    "lib/launch.mjs", // statusline fallback
+    "lib/statusline-core.ts", // statusLine command
+    "lib/worker-run.ts", // "-" argument
+  ]);
   const offenders = files.map((file) => path.relative(PLUGIN, file).split(path.sep).join("/"))
-    .filter((file) => !file.startsWith("lib/platform/") && readsHookStdin.test(fs.readFileSync(path.join(PLUGIN, file), "utf8")));
+    .filter((file) => !file.startsWith("lib/platform/") && !stdinClis.has(file) && readsHookStdin.test(fs.readFileSync(path.join(PLUGIN, file), "utf8")));
   assert.deepEqual(offenders, []);
+});
+
+test("Claude hook input accepts empty stdin and rejects malformed events", () => {
+  assert.deepEqual(readEvent(""), readEvent("{}"));
+  for (const stdin of ["{", "null", "[]", "0", "false", '""']) {
+    assert.throws(() => readEvent(stdin), SyntaxError, stdin);
+  }
 });
 
 const PLUGIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");

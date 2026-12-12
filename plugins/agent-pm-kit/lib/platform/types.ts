@@ -26,6 +26,6 @@ export type HookOutput =
   | { kind: "notice"; message: string };
 
 export interface Platform {
-  readEvent(stdin: string, options?: { allowEmpty?: boolean }): HookEvent;
+  readEvent(stdin: string): HookEvent;
   render(output: HookOutput): string;
 }

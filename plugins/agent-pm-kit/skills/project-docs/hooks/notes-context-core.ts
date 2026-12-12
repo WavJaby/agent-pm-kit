@@ -149,7 +149,7 @@ export function hiddenContext(files: string[], event: string | undefined, cwd: s
 // Claude hook body, called by notes-context.mjs: stdin JSON -> one file -> one envelope.
 export function main(platform: PlatformName): void {
   try {
-    const ev = readHookEvent(platform, { allowEmpty: false });
+    const ev = readHookEvent(platform);
     const file = (ev.tool?.input as { file_path?: string } | undefined)?.file_path;
     const text = file ? hiddenContext([file], ev.event, ev.cwd, ev.sessionId, ev.tool?.name, ev.transcript?.ref) : "";
     if (text) addContext(ev, sticky("notes-context", role(ev) === PM ? PM : WORKER, text));

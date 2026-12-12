@@ -838,7 +838,7 @@ export function main(platform: PlatformName): void {
   }
   try {
     const mode = process.argv[2] === "prompt" ? "prompt" : "stop";
-    const ev = readHookEvent(platform, { allowEmpty: false });
+    const ev = readHookEvent(platform);
     const outcome = notesStop(ev, { mode });
     if (!outcome) return;
     // Header on model-facing text only. A notice goes to the user's screen.
