@@ -3,11 +3,8 @@
 import { closeSync, openSync, readFileSync, readSync } from "node:fs";
 import { basename } from "node:path";
 import { StringDecoder } from "node:string_decoder";
-import type { ClaudeHookInput } from "./platform/claude.ts";
-import { renderHookOutput } from "./platform/index.ts";
-import type { HookEvent } from "./platform/types.ts";
-
-export type { ClaudeHookInput } from "./platform/claude.ts";
+import { platformAdapter, renderHookOutput } from "./platform/index.ts";
+import type { HookEvent, PlatformName } from "./platform/types.ts";
 
 type TranscriptRecord = Record<string, any>;
 type Completion = { id: string; status: string; consult?: true };
@@ -54,23 +51,18 @@ export function isDelegatedThread(env: NodeJS.ProcessEnv = process.env): boolean
   return DELEGATED_THREAD.test(env.T3CODE_THREAD_ID ?? "");
 }
 
-/** PM | Worker. p = hook payload. No evidence of Worker -> PM, sdk-* entrypoints included: T3 runs the PM through the Agent SDK. */
-export function role(p: HookEvent | ClaudeHookInput, env: NodeJS.ProcessEnv = process.env): string {
-  const normalized = "platform" in p;
-  if (normalized ? p.subagent?.id : p.agent_id) return WORKER; // native subagent or teammate
+/** PM | Worker. p = hook event. No evidence of Worker -> PM, sdk-* entrypoints included: T3 runs the PM through the Agent SDK. */
+export function role(p: HookEvent, env: NodeJS.ProcessEnv = process.env): string {
+  if (p.subagent?.id) return WORKER; // native subagent or teammate
   if (env.AGENT_PM_KIT_WORKER || isDelegatedThread(env)) return WORKER; // startup + briefs with neither head
-  const first = firstPrompt(normalized ? p.transcript?.ref : p.transcript_path) ?? (normalized ? p.prompt?.text : p.prompt); // at the first UserPromptSubmit the transcript has no prompt yet
+  const first = firstPrompt(p.transcript?.ref) ?? p.prompt?.text; // at the first UserPromptSubmit the transcript has no prompt yet
   if (first !== undefined && isBrief(first)) return WORKER;
   return PM;
 }
 
-// Entrypoint Claude Code gives a print-mode run; it keeps an inherited value, so a `claude -p` started inside a T3 session reports t3-code and counts as that session.
-// Not sdk-ts: T3 runs sessions through the Agent SDK.
-const PRINT_ENTRYPOINT = "sdk-cli";
-
 /** False for a script: print mode with no T3 thread, where nobody reads the reply and the output may be parsed. */
-export function replyIsRead(env: NodeJS.ProcessEnv = process.env): boolean {
-  return Boolean(env.T3CODE_THREAD_ID) || env.CLAUDE_CODE_ENTRYPOINT !== PRINT_ENTRYPOINT;
+export function replyIsRead(platform: PlatformName, env: NodeJS.ProcessEnv = process.env): boolean {
+  return platformAdapter(platform).replyIsRead(env);
 }
 
 /** Text of a message content: a string as is, a block array as its text blocks joined by a space (image blocks add an empty part), anything else "". */

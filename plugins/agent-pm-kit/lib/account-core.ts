@@ -6,7 +6,8 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { accountsFile, claudeDir, home } from "./paths.ts";
+import { accountsFile, home } from "./paths.ts";
+import { configDir as claudeConfigDir } from "./platform/claude.ts";
 
 const readJson = (file: string): any => {
   try {
@@ -38,7 +39,7 @@ export const nameOf = (cfg: string, isDefault: boolean): string => (isDefault ? 
 
 /** configDir null = the default (variable unset). */
 export function describe(configDir: string | null) {
-  const dir = claudeDir({ CLAUDE_CONFIG_DIR: configDir || undefined });
+  const dir = claudeConfigDir({ CLAUDE_CONFIG_DIR: configDir || undefined });
   const stateFile = configDir ? path.join(dir, ".claude.json") : path.join(home(), ".claude.json");
   const oa = readJson(stateFile)?.oauthAccount;
   const cfg = path.basename(dir);

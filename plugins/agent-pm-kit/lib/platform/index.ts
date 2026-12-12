@@ -6,6 +6,10 @@ import { PLATFORM_NAMES, type HookEvent, type HookOutput, type Platform, type Pl
 
 const adapters: Partial<Record<PlatformName, Platform>> = { claude };
 
+export function platformAdapter(platform: PlatformName): Platform {
+  return adapters[platform]!;
+}
+
 export function readHookEvent(platform: PlatformName): HookEvent {
   return adapters[platform]!.readEvent(readFileSync(0, "utf8"));
 }

@@ -22,7 +22,7 @@ import { syncIfStale } from "./personal.ts";
 import { pluginRoot } from "./plugin-root.ts";
 import { preSplit, rulesSha, setUnchanged, staleCopies } from "./rules.ts";
 import { toolArgv } from "./run-tool.mjs";
-import { readHookEvent } from "./platform/index.ts";
+import { platformAdapter, readHookEvent } from "./platform/index.ts";
 import type { HookEvent, PlatformName } from "./platform/types.ts";
 import { PM, addContext, replyIsRead, role, sticky } from "./sticky.ts";
 
@@ -152,19 +152,19 @@ export function main(entryUrl: string, platform: PlatformName): void {
     sync(path.join(state, "launch.mjs"), fs.readFileSync(path.join(root, "lib", "launch.mjs")));
     sync(path.join(state, "root"), Buffer.from(root, "utf8"));
     // doctor check option-env (lib/doctor-checks.ts): does a hook see the reply_language option? Hook env only; Bash-tool processes get no plugin variables.
-    const v = process.env.CLAUDE_PLUGIN_OPTION_REPLY_LANGUAGE;
+    const v = platformAdapter(platform).replyLanguageOption(process.env);
     sync(path.join(state, "probe.json"), Buffer.from(JSON.stringify({ reply_language_env: v === undefined ? "absent" : v === "" ? "empty" : "set" }) + "\n"));
     let p: HookEvent | undefined;
     try { p = readHookEvent(platform); } catch { }
     // Bash-tool processes get no plugin variables and a user_config placeholder in skill text stays literal when unset (Bash: bad substitution): tools read the option here.
     // SessionStart only: a script run of this hook (empty stdin) has no option env and would blank it.
-    if (p?.event === "SessionStart") sync(path.join(state, "options.json"), Buffer.from(JSON.stringify({ reply_language: replyLanguage() }) + "\n"));
+    if (p?.event === "SessionStart") sync(path.join(state, "options.json"), Buffer.from(JSON.stringify({ reply_language: replyLanguage(process.env, platform) }) + "\n"));
     // Only a SessionStart payload spends the notices: a script or `schedule.py install` (empty stdin) would use them up unseen.
     // PM sessions a person reads only: a worker would swallow them too, and would record the version before the PM saw it.
     // One additionalContext per run: the notices are joined, so stdout stays one JSON object.
     // Every role: a T3-delegated worker loads the installed rules too. Before the notices: nudge and platformNudge stay silent on what this sync settles.
     if (p?.event === "SessionStart") guarded(() => syncRules(state, root));
-    if (p?.event === "SessionStart" && replyIsRead() && role(p) === PM) {
+    if (p?.event === "SessionStart" && replyIsRead(platform) && role(p) === PM) {
       const { cwd } = p;
       guarded(() => checkNow(state, root, cwd)); // before the notices: a stale record is checked in this start; a failed check logs and shows nothing
       const notices = [() => updateNotice(state, root), () => deliverNotice(state, root, cwd), () => memory(state, cwd, root), () => nudge(state, root), () => platformNudge(state, root)].map(guarded).filter((n): n is Notice => Boolean(n));

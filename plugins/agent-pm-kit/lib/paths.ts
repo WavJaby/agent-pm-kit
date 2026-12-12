@@ -14,8 +14,6 @@ export const usageLog = (): string => path.join(stateRoot(), "usage-log.jsonl");
 // Hook failure rows (lib/hook-errors.ts) and the mark of the last SessionStart report; per OS user, like the log.
 export const hookErrorLog = (): string => path.join(stateRoot(), "hook-errors.log");
 export const hookErrorMark = (): string => path.join(stateRoot(), "cache", "hook-errors.mark");
-// Config dir the CLI resolves for env: CLAUDE_CONFIG_DIR made absolute (the CLI does no '~' expansion), else ~/.claude. One rule for account.mjs and statusline.mjs.
-export const claudeDir = (env: NodeJS.ProcessEnv = process.env): string => (env.CLAUDE_CONFIG_DIR ? path.resolve(env.CLAUDE_CONFIG_DIR) : path.join(home(), ".claude"));
 
 // Codex homes of this OS user: CODEX_HOME, ~/.codex, each ~/.codex-* dir holding config.toml or auth.json (another tool's dir on the prefix is no home);
 // existing dirs only, deduplicated. Twin: _paths.codex_homes; tests/test_parity.py holds them equal. Name match and dedup ignore case on Windows, as Python's glob / normcase do.

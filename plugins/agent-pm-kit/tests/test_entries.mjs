@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { claudeEvent, hook, rows, SID, startPayload, stopPayload, withHome } from "./harness.mjs";
-import { readEvent, render, tools as claudeTools } from "../lib/platform/claude.ts";
+import { configDir, readEvent, render, replyIsRead, replyLanguageOption, ruleFiles, tools as claudeTools } from "../lib/platform/claude.ts";
 import { PM, WORKER, role } from "../lib/sticky.ts";
 
 test("hook stdin is read by platform adapters", () => {
@@ -23,6 +23,38 @@ test("hook stdin is read by platform adapters", () => {
     .filter((file) => !file.startsWith("lib/platform/") && !stdinClis.has(file) && readsHookStdin.test(fs.readFileSync(path.join(PLUGIN, file), "utf8")));
   assert.deepEqual(offenders, []);
 });
+
+test("CLAUDE_ env reads stay in platform adapters and allowlisted Claude-specific modules", () => {
+  const dirs = ["lib", "hooks", "skills"];
+  const files = dirs.flatMap((dir) => [".ts", ".mjs"].flatMap((ext) => walk(path.join(PLUGIN, dir), ext)));
+  const readsClaudeEnv = /\benv\s*(?:\.\s*CLAUDE_[A-Z0-9_]+\b(?!\s*=(?!=))|\[\s*["']CLAUDE_[A-Z0-9_]+["']\s*\](?!\s*=(?!=)))/;
+  const claudeEnvModules = new Set([
+    "lib/account-core.ts", // Claude account discovery
+    "lib/memory.ts", // Claude auto-memory report
+    "lib/worker-run.ts", // headless worker dispatch_session (out of S1 scope)
+  ]);
+  const offenders = files.map((file) => path.relative(PLUGIN, file).split(path.sep).join("/"))
+    .filter((file) => !file.startsWith("lib/platform/") && !claudeEnvModules.has(file) && readsClaudeEnv.test(fs.readFileSync(path.join(PLUGIN, file), "utf8")));
+  assert.deepEqual(offenders, []);
+});
+
+test("Claude adapter: replyIsRead, replyLanguageOption, configDir, ruleFiles", () => withHome(({ home, write }) => {
+  assert.equal(replyIsRead({}), true);
+  assert.equal(replyIsRead({ CLAUDE_CODE_ENTRYPOINT: "sdk-cli" }), false);
+  assert.equal(replyIsRead({ CLAUDE_CODE_ENTRYPOINT: "sdk-cli", T3CODE_THREAD_ID: "t1" }), true);
+  assert.equal(replyLanguageOption({}), undefined);
+  assert.equal(replyLanguageOption({ CLAUDE_PLUGIN_OPTION_REPLY_LANGUAGE: "zh-TW" }), "zh-TW");
+  const customCfg = path.join(home, "custom-claude");
+  assert.equal(configDir({ CLAUDE_CONFIG_DIR: customCfg }), path.resolve(customCfg));
+  const userMd = write("custom-claude/CLAUDE.md", "# user\n");
+  const rootMd = write("proj/CLAUDE.md", "# root\n");
+  const dotMd = write("proj/.claude/CLAUDE.md", "# dot\n");
+  const localMd = write("proj/sub/CLAUDE.local.md", "# local\n");
+  const rf = ruleFiles(path.join(home, "proj", "sub"), { CLAUDE_CONFIG_DIR: customCfg });
+  assert.equal(rf.user, path.resolve(userMd));
+  assert.equal(rf.project.includes(rf.user), false);
+  assert.deepEqual(rf.project.slice(-3), [rootMd, dotMd, localMd]);
+}));
 
 test("Claude hook input accepts empty stdin and rejects malformed events", () => {
   assert.deepEqual(readEvent(""), readEvent("{}"));
