@@ -11,7 +11,7 @@ from pathlib import Path
 from _project import own_session
 
 ROUTE_SCRIPTS = Path(__file__).resolve().parents[2] / "delegation-orchestrator" / "scripts"  # context_usage lives there
-STICKY = Path(__file__).resolve().parents[3] / "hooks" / "sticky.mjs"
+TRANSCRIPTS = Path(__file__).resolve().parents[3] / "lib" / "transcripts.mjs"
 MANAGER_MESSAGE_TIMEOUT_S = 20  # bound Node startup + the shared transcript classifier before `rec` writes anything; `around` waits at most this per session
 
 
@@ -55,17 +55,11 @@ def scan(keys: list[str], since: str | None, paths: dict[str, Path] | None = Non
             if len(matches) != 1:
                 raise TranscriptError(f"msgs {session_keys}: expected one local transcript for session {prefix}, found {len(matches)}")
             path = matches.pop()
-        script = f'''import {{ readFileSync }} from "node:fs";
-import {{ managerMessages, automatedNotices }} from {json.dumps(STICKY.as_uri())};
-const input = JSON.parse(readFileSync(0, "utf8"));
-process.stdout.write(JSON.stringify({{
-  messages: managerMessages(input.path, input.since).map(({{ key, ts, parts, uuid }}) => ({{ key, ts, parts, uuid }})),
-  notices: automatedNotices(input.path),
-}}));
-'''
+        args = ["node", str(TRANSCRIPTS), "messages", str(path)]
+        if since is not None:
+            args.append(since)
         try:
-            run = subprocess.run(["node", "--input-type=module", "-e", script], input=json.dumps({"path": str(path), "since": since}),
-                                 text=True, encoding="utf-8", capture_output=True, timeout=MANAGER_MESSAGE_TIMEOUT_S, check=False)
+            run = subprocess.run(args, text=True, encoding="utf-8", capture_output=True, timeout=MANAGER_MESSAGE_TIMEOUT_S, check=False)
         except (OSError, subprocess.TimeoutExpired) as e:
             raise TranscriptError(f"msgs {session_keys}: sticky.managerMessages failed: {e}") from e
         if run.returncode:
@@ -73,6 +67,7 @@ process.stdout.write(JSON.stringify({{
         try:
             out = json.loads(run.stdout)
             for message in out["messages"]:
+                message = {key: message[key] for key in ("key", "ts", "parts", "uuid") if key in message}
                 result.setdefault(message["key"], []).append(message)
             for notice in out["notices"]:
                 notices.setdefault(notice["key"], []).append(notice)

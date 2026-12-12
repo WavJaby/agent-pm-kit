@@ -40,3 +40,38 @@ test("distribution: detach entry runs the child and reports its exit", () => wit
   assert.equal(result.rc, childExit, result.err);
   assert.match(rows(path.join(state, "hook-errors.log"))[0].msg, new RegExp(`exit ${childExit}`));
 }));
+
+test("distribution: transcript CLI and scan use the bundled classifier", () => withHome(({ home, run, exec, write }) => {
+  const transcript = write("de5340d9.jsonl", `${JSON.stringify({
+    type: "user",
+    uuid: "b1000002",
+    promptId: "b1000001",
+    promptSource: "sdk",
+    timestamp: "2026-12-12T00:00:00.000Z",
+    message: { role: "user", content: "built-tree message" },
+  })}\n`);
+  const result = run(path.join(PLUGIN, "lib", "transcripts.mjs"), ["messages", transcript], { cwd: home });
+  assert.equal(result.rc, 0, result.err);
+  const output = JSON.parse(result.out);
+  assert.deepEqual(output.messages.map(({ key, text }) => [key, text]), [["de5340d9.b1000001", "built-tree message"]]);
+  assert.deepEqual(output.notices, []);
+  const scanCode = [
+    "import json, sys",
+    `sys.path.insert(0, ${JSON.stringify(path.join(PLUGIN, "skills", "project-docs", "tools"))})`,
+    "from pathlib import Path",
+    "from _transcripts import scan",
+    `messages, _ = scan(["de5340d9.b1000001"], None, paths={"de5340d9": Path(${JSON.stringify(transcript)})})`,
+    "print(json.dumps(messages))",
+  ].join("\n");
+  const scanned = exec("python", ["-c", scanCode]);
+  assert.equal(scanned.rc, 0, scanned.err);
+  const records = JSON.parse(scanned.out)["de5340d9.b1000001"];
+  assert.deepEqual(records.map(({ key, ts, uuid }) => [key, ts, uuid]), [["de5340d9.b1000001", "2026-12-12T00:00:00.000Z", "b1000002"]]);
+  assert.deepEqual(Object.keys(records[0]).sort(), ["key", "parts", "ts", "uuid"]);
+}));
+
+test("distribution: transcript CLI rejects unsupported usage", () => withHome(({ home, run }) => {
+  const result = run(path.join(PLUGIN, "lib", "transcripts.mjs"), [], { cwd: home });
+  assert.equal(result.rc, 2, result.err);
+  assert.match(result.err, /^usage:/);
+}));
