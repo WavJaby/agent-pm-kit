@@ -1,0 +1,188 @@
+// SPDX-License-Identifier: MIT
+// SessionStart hook: Worker -> what to load and follow; PM -> nothing of its own (silent when the lines below are empty). SubagentStart of a plugin worker agent (agents/<role>.md): agentNote, the worker rules its global rules lack. PM: + one line of non-default config values and account policies (lib/config.ts), + one line of hook errors since the last start (lib/hook-errors.ts). Worker: + its context caps + the intake command (uv runs this install's docs_graph.py). Never fails the session; an error is logged.
+import { configLine, effective, FAMILIES, family, forFamily } from "./config.ts";
+import { hookError, markHookErrorsReported, unreportedHookErrors } from "./hook-errors.ts";
+import fs from "node:fs";
+import path from "node:path";
+import { claudeImported, claudePreSplitImported, moduleOn, platformImported, setupRecord } from "./modules.ts";
+import { NAME, claudeDir, hookErrorLog, layoutOn, projectRoot, stateOn, stateRoot } from "./paths.ts";
+import { NOTE_MAX, fitRules, nativeRuleFiles, preSplit, workerRules } from "./rules.ts";
+import { CAP_ROWS } from "./worker-caps.ts";
+import { PM, WORKER, addContext, readPayload, replyIsRead, role, sticky, type ClaudeHookInput } from "./sticky.ts";
+import { pluginRoot } from "./plugin-root.ts";
+
+type SessionNoteInput = ClaudeHookInput & { readonly model?: string };
+
+// Worker only: a PM loads each skill by its trigger (rules, skill description), never up front: a forced preload cost ~83 KB per PM session.
+// dispatchOnly = state store on, `layout: off` (isDispatchOnly): no project-docs layout rules, no @@ hidden notes.
+// No "report in English" line: rule module `language` carries it and is in context whenever that line would be.
+const WORKER_NOTE = {
+  full: "Follow your brief: role, scope, paths and definition of done are there and in the rules section Worker. Load agent-pm-kit:project-docs only before creating, moving or restructuring files under docs/.",
+  dispatchOnly:
+    "Follow your brief: role, scope, paths and definition of done are there and in the rules section Worker. Do not load project-docs: this project is dispatch-only (layout off), so no docs/ layout rules apply. Write no `@@` hidden notes: nothing extracts them here.",
+};
+// Plugin agent types (agents/<role>.md) start with this; any other subagent gets nothing here.
+const AGENT_PREFIX = `${NAME}:`;
+
+// Project instruction files Claude Code loads from cwd and each ancestor; a non-Claude worker loads none of them.
+const PROJECT_MDS = ["CLAUDE.md", path.join(".claude", "CLAUDE.md"), "CLAUDE.local.md"];
+
+/** Project CLAUDE.md files a non-Claude worker misses: PROJECT_MDS in cwd and every ancestor, outermost first (Claude Code's load order). The user file <config>/CLAUDE.md is not one. */
+export function projectMds(cwd: string | undefined): string[] {
+  if (typeof cwd !== "string" || !cwd) return [];
+  const user = path.resolve(claudeDir(), "CLAUDE.md");
+  const out = [];
+  for (let d = path.resolve(cwd); ; d = path.dirname(d)) {
+    out.unshift(...PROJECT_MDS.map((f) => path.join(d, f)).filter((f) => path.resolve(f) !== user && fs.statSync(f, { throwIfNoEntry: false })?.isFile()));
+    if (path.dirname(d) === d) return out;
+  }
+}
+
+/** Docs rule of a worker note: dispatch-only = no layout rules, no @@ hidden notes; full = the project-docs and design-principles skills by path. */
+function docsRuleLine(root: string, dispatch: boolean): string {
+  const skill = (n: string) => path.join(root, "skills", n, "SKILL.md");
+  return dispatch
+    ? `Skills by path: before a non-trivial design decision read ${skill("design-principles")}. Dispatch-only project (layout off): the docs/ layout rules do not apply; write no @@ hidden notes.`
+    : `Skills by path: before creating, moving or restructuring files under docs/ read ${skill("project-docs")}; before a non-trivial design decision read ${skill("design-principles")}.`;
+}
+
+/** Project CLAUDE.md files of cwd and its ancestors, named as the first read; "" when none. */
+function projectLine(cwd: string | undefined): string {
+  const mds = projectMds(cwd);
+  return mds.length ? `Project instructions, not loaded for you: read first, before anything else (they name the definition of done): ${mds.join(", ")}.` : "";
+}
+
+/** SubagentStart note of a pm-kit worker agent (Skill + Agent denied; CLAUDE.md files and the shared rules load as in any session): docs rule, caps (payload has no model), intake command, then the rules its global set lacks (workerRules). root = plugin root. */
+export function agentNote(cwd: string | undefined, root: string): string {
+  const dispatch = isDispatchOnly(cwd);
+  const head = "pm-kit worker agent: the Skill and Agent tools are off. " + docsRuleLine(root, dispatch);
+  let caps = "";
+  try { caps = capLine("", "native"); } catch (e) { hookError("session-note:config", e); }
+  const state = stateRoot();
+  const record = setupRecord(state);
+  const reached = preSplit(record) ? claudePreSplitImported(state) : claudeImported(state);
+  const on = (n: string) => moduleOn(n);
+  const files = reached ? nativeRuleFiles(root, state, record, on) : [];
+  const fallback = files.length ? `If your loaded instructions lack the Worker section, read these worker and shared rule files first: ${files.join(", ")}.` : "";
+  const lines = [head, fallback, caps, intakeLine(root, dispatch)].filter(Boolean).join("\n");
+  const rules = workerRules(root, state, record, { reached, on });
+  if (!rules.length) return lines;
+  const open = `${lines}\nWorker rules:\n\n`;
+  return open + fitRules(rules, NOTE_MAX - sticky("session-note", WORKER, open).length);
+}
+
+// Probe 2026-12-09 through T3: an imported install reaches both -- Codex via AGENTS.override.md, Antigravity via the instance's config/rules.json (setup writes it; T3 copies no config/rules/).
+const PLATFORMS = ["codex", "antigravity"] as const;
+
+/** Non-Claude brief paste (SKILL §4), printed by `node hooks/session-note.mjs --worker-note --platform P [dir]`: the lines a Claude worker's note carries (same functions, no drift) with the `default` cap row,
+ * + the rules its global set lacks (workerRules): worker/, and shared/ too unless the platform's installed copy reaches the worker (platformImported). */
+export function workerNote(cwd: string, platform: (typeof PLATFORMS)[number], root: string): string {
+  const dispatch = isDispatchOnly(cwd);
+  const lines = [docsRuleLine(root, dispatch), projectLine(cwd), defaultCapLine(), intakeLine(root, dispatch)].filter(Boolean).join("\n");
+  const rules = workerRules(root, stateRoot(), setupRecord(), { reached: platformImported(platform), on: (n) => moduleOn(n) });
+  return [...rules.map((r) => r.text), lines].join("\n\n");
+}
+
+const capOf = (caps: Record<string, unknown>, sub: string) => (typeof caps[sub] === "number" ? `${caps[sub]}k` : "unset");
+const capPct = (c: Record<string, unknown>) => `start wrapping up at ${c["worker.wrap_up_pct"]} % of it`;
+/** Brief Kind -> cap text: "bounded, ... -> impl 300k; ...; tooling or refactor (your own choice): tooling 200k". val(sub) = the value text of a sub-key. */
+const kindsOf = (val: (sub: string) => string): string => [...CAP_ROWS.map(([sub, ks]) => `${ks.join(", ")} -> ${sub ? `${sub}${val(sub)}` : "none"}`), `tooling or refactor (your own choice): tooling${val("tooling")}`].join("; ");
+
+/** SessionStart `compact` for a PM, any project: the skill bodies are not reloaded after a compaction, so the PM re-invokes them before its next dispatch or docs write (project-docs only where docs/.agent exists). */
+function postCompactLine(cwd: string | undefined): string {
+  const root = projectRoot(cwd ?? process.cwd());
+  const docs = root !== null && fs.existsSync(path.join(root, "docs", ".agent")) ? ", and skill `agent-pm-kit:project-docs`" : "";
+  return `After this compaction the skill bodies are not reloaded: re-invoke skill \`agent-pm-kit:delegation-orchestrator\`${docs} before the next dispatch or docs write.`;
+}
+
+/** Worker context caps, one line (worker.caps_k via forFamily, worker.wrap_up_pct): the brief Kind -> sub-key rows of lib/worker-caps.ts CAP_ROWS, + tooling (no Kind: the worker's own choice). model = SessionStart payload model; a known family gets its values inline. runtime "native" = a native Agent role agent (its `<family>:native` entries).
+ *  No model (startup, resume: the payload has none) or an unknown one: the rows by sub-key, then every family's values; the worker takes its own. "" when the caps are off (for the family, or for every family). */
+export function capLine(model: string, runtime?: string): string {
+  const c = effective("delegation-orchestrator");
+  const pct = capPct(c);
+  const subs = [...CAP_ROWS.map(([sub]) => sub).filter(Boolean), "tooling"] as string[];
+  const kinds = kindsOf;
+  const fam = family(model);
+  if (fam) {
+    const caps = forFamily(c["worker.caps_k"], fam, runtime);
+    if (!caps) return "";
+    return `Context cap, soft (rules section Worker) (this session runs ${model}): ${pct}. By brief Kind: ${kinds((sub) => ` ${capOf(caps, sub)}`)}.`;
+  }
+  const rows = FAMILIES.map((f) => [f, forFamily(c["worker.caps_k"], f, runtime)]);
+  if (rows.every(([, caps]) => !caps)) return "";
+  const row = (caps: Record<string, unknown> | null) => (caps ? subs.map((sub) => capOf(caps, sub)).join(" / ") : "off");
+  return `Context cap, soft (rules section Worker) (model not known here: take your family's row): ${pct}. By brief Kind: ${kinds(() => "")}. ` +
+    `${subs.join(" / ")}: ${rows.map(([f, caps]) => `${f} ${row(caps)}`).join("; ")}.`;
+}
+
+/** Non-Claude worker (Codex, Gemini models: no Claude family entry): the `default` row, one line; "" when the caps are off. */
+export function defaultCapLine(): string {
+  const c = effective("delegation-orchestrator");
+  const caps = forFamily(c["worker.caps_k"], null, undefined);
+  return caps ? `Context cap, soft (rules section Worker) (no Claude family for this model: the default row): ${capPct(c)}. By brief Kind: ${kindsOf((sub) => ` ${capOf(caps, sub)}`)}.` : "";
+}
+
+/** Dispatch-only project: state store on, `layout: off` (lib/paths.ts). Its layout rules and hidden notes do not apply. No project, no state store, or an error: false (full). */
+export function isDispatchOnly(cwd: string | undefined): boolean {
+  try {
+    const root = typeof cwd === "string" && cwd ? projectRoot(cwd) : null;
+    return root !== null && stateOn(root) && !layoutOn(root);
+  } catch (e) {
+    hookError("session-note:layout", e);
+    return false;
+  }
+}
+
+/** Worker intake command for this install: uv runs it (plain python lacks the tree-sitter grammars). Forward slashes: one string for PowerShell and Git Bash. Dispatch-only: the ids are req:<n>, code path and docs/ ids, all run through intake. */
+function intakeLine(root: string, dispatch = false): string {
+  const tool = path.join(root, "skills", "project-docs", "tools", "docs_graph.py").split(path.sep).join("/");
+  return dispatch
+    ? `Intake command: uv run --quiet "${tool}" around <id>, once per id on your brief's Nodes: line (dispatch-only: req:<n>, code path and docs/ ids).`
+    : `Intake command: uv run --quiet "${tool}" around <id>, once per id on your brief's Nodes: line.`;
+}
+
+/** One line for the hook errors since the last session start, "" when none. Moves the mark when it reports. Never throws: a broken log is noted on stderr; a mark that cannot be written leaves the rows to be reported again. */
+function errorLine(): string {
+  let f;
+  try { f = unreportedHookErrors(); } catch (e) { hookError("session-note:errors", e); return ""; }
+  if (!f) return "";
+  try { markHookErrorsReported(f.newest); } catch (e) { hookError("session-note:errors", e); }
+  const hooks = [...new Set(f.rows.map((r) => r.hook))].join(", ");
+  const last = f.rows[f.rows.length - 1]!;
+  return `Hook errors: ${f.floor ? "at least " : ""}${f.rows.length} new since the last session start (${hooks}). Newest, ${last.hook}: "${last.msg}" at ${last.t}. Log: ${hookErrorLog()}. Relay to the Manager once, in this turn's closing message.`;
+}
+
+// `node hooks/session-note.mjs --worker-note --platform codex|antigravity [dir]`: the non-Claude worker paste (SKILL §4); reads no payload.
+// Usage goes to stdout: hooks/ writes stderr only for config-links (test_hooks invariant).
+export function main(entryUrl: string): void {
+  const root = pluginRoot(entryUrl);
+  if (process.argv[2] === "--worker-note") {
+    const [flag, platform, dir] = process.argv.slice(3);
+    if (flag === "--platform" && PLATFORMS.includes(platform as (typeof PLATFORMS)[number])) process.stdout.write(`${workerNote(dir || process.cwd(), platform as (typeof PLATFORMS)[number], root)}\n`);
+    else {
+      process.stdout.write(`usage: session-note.mjs --worker-note --platform ${PLATFORMS.join("|")} [project dir]\n`);
+      process.exitCode = 2;
+    }
+  } else {
+    try {
+      const p = readPayload() as SessionNoteInput;
+      if (p.hook_event_name === "SubagentStart") {
+        if (typeof p.agent_type === "string" && p.agent_type.startsWith(AGENT_PREFIX)) addContext("SubagentStart", sticky("session-note", WORKER, agentNote(p.cwd, root)));
+      } else {
+        const r = role(p);
+        const dispatch = isDispatchOnly(p.cwd);
+        let extra = "";
+        try { extra = r === PM ? configLine() : capLine(typeof p.model === "string" ? p.model : ""); } catch (e) { hookError("session-note:config", e); }
+        // Only a SessionStart payload that a person reads spends the report: a script run (empty stdin) or print mode would use it up unseen.
+        const errors = r === PM && p.hook_event_name === "SessionStart" && replyIsRead() ? errorLine() : "";
+        const note = r === WORKER ? WORKER_NOTE[dispatch ? "dispatchOnly" : "full"] : "";
+        const intake = r === WORKER ? intakeLine(root, dispatch) : "";
+        const compact = r === PM && p.source === "compact" ? postCompactLine(p.cwd) : "";
+        const text = [note, extra, intake, compact, errors].filter(Boolean).join("\n");
+        if (text) addContext("SessionStart", sticky("session-note", r, text));
+      }
+    } catch (e) {
+      hookError("session-note", e);
+    }
+  }
+}
