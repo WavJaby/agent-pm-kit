@@ -1484,27 +1484,20 @@ class TestTaskWallTime(unittest.TestCase):
             rows.append(rl.outcome_row(t, task, cand, outcome, cause=cause, project="C:/repo"))
         return rows
 
-    def test_inputs_median_wall_per_cell_and_kind_excludes_non_done_and_untimed(self):
+    def test_fuse_geometric_mean(self):
+        self.assertAlmostEqual(rp.fuse(10, 1, (math.log(40), 1), log=True), 20)
+
+    def test_inputs_fused_wall_per_cell_and_kind_excludes_non_done_and_untimed(self):
         luna = {"model": "gpt-6-luna", "effort": "max", "harness": "codex", "budget": "codex"}
-        opus = {"model": "opus", "effort": "medium", "harness": "claude-code", "budget": "a1"}
         rows = []
-        # luna bounded done walls: 10, (10+10)=20, 30, 50 min -> median (20+30)/2 = 25.0, n = 4.
+        # Done walls of 10 and 40 minutes give G = sqrt(10 × 40) = 20; fusion gives cbrt(20 × 10 × 40) = 20.
         rows += self._done_rows("b1", "bounded", luna, [600.0], NOW - 20000)
-        rows += self._done_rows("b2", "bounded", luna, [600.0, 600.0], NOW - 18000)
-        rows += self._done_rows("b3", "bounded", luna, [1800.0], NOW - 15000)
-        rows += self._done_rows("b4", "bounded", luna, [3000.0], NOW - 12000)
-        # Non-done and untimed attempts must not enter the median or count.
+        rows += self._done_rows("b2", "bounded", luna, [1200.0, 1200.0], NOW - 18000)
+        # Non-done and untimed attempts contribute neither wall nor count.
         rows += self._done_rows("b5", "bounded", luna, [6000.0], NOW - 10000, outcome="fail", cause="model")
         rows += self._done_rows("b6", "bounded", luna, [6000.0], NOW - 9000, outcome="abandoned")
         rows += self._done_rows("b7", "bounded", luna, [6000.0], NOW - 8000, outcome=None)
         rows += self._done_rows("b8", "bounded", luna, [None], NOW - 7000, outcome="done")
-        # luna design done walls: 15, 25 min -> n = 2 (< OWN_MIN_N = 3), separate from bounded.
-        rows += self._done_rows("d1", "design", luna, [900.0], NOW - 6000)
-        rows += self._done_rows("d2", "design", luna, [1500.0], NOW - 5000)
-        # opus bounded done walls: 10, 17, 30 min -> median 17.0, n = 3 (at OWN_MIN_N).
-        rows += self._done_rows("o1", "bounded", opus, [600.0], NOW - 4000)
-        rows += self._done_rows("o2", "bounded", opus, [1020.0], NOW - 3000)
-        rows += self._done_rows("o3", "bounded", opus, [1800.0], NOW - 2000)
 
         with tempfile.TemporaryDirectory() as state:
             rl.append(rows, state)
@@ -1514,32 +1507,23 @@ class TestTaskWallTime(unittest.TestCase):
                 inp = rt._inputs(state, now=NOW, table_kinds=("bounded", "design"))
         luna_b = inp["tables"]["bounded"]["by_cell"][("gpt-6-luna", "max", "codex")]
         luna_d = inp["tables"]["design"]["by_cell"][("gpt-6-luna", "max", "codex")]
-        opus_b = inp["tables"]["bounded"]["by_cell"][("opus", "medium", "claude-code")]
         haiku_b = inp["tables"]["bounded"]["by_cell"][("haiku", "high", "claude-code")]
-        self.assertEqual((luna_b["wall_min"], luna_b["wall_n"]), (25.0, 4))
-        self.assertEqual((luna_d["wall_min"], luna_d["wall_n"]), (None, 2))
-        self.assertEqual((opus_b["wall_min"], opus_b["wall_n"]), (17.0, 3))
-        self.assertEqual((haiku_b["wall_min"], haiku_b["wall_n"]), (None, 0))
+        for row, count, source in ((luna_b, 2, "both 2"), (luna_d, 0, "prior"), (haiku_b, 0, "prior")):
+            self.assertAlmostEqual(row["wall_min"], 20)
+            self.assertEqual((row["wall_n"], row["wall_src"]), (count, source))
 
-    def test_rank_and_board_print_wall_time_and_dash_below_own_min_n(self):
+    def test_rank_and_board_print_prior_timed_and_missing_walls(self):
         cfg, b, f = _cfg(), _bench(), _fits()
         luna = ("gpt-6-luna", "high", "codex")
         haiku = ("haiku", "high", "claude-code")
         opus = ("opus", "medium", "claude-code")
         own = {(luna, "bounded"): (3.0, 0.0), (haiku, "bounded"): (3.0, 0.0)}
-        wall = {(luna, "bounded"): (99.0, 22), (haiku, "bounded"): (17.0, 2)}
+        # G = 25, luna product = 25³ -> 25; haiku wall = 64 -> sqrt(25 × 64) = 40.
+        wall = (25, {(luna, "bounded"): (3 * math.log(25), 3), (haiku, "bounded"): (math.log(64), 1)})
         table = rp.build_table("bounded", cfg, own, b, f, wall=wall)
-        self.assertEqual((table["by_cell"][luna]["wall_min"], table["by_cell"][luna]["wall_n"]), (99.0, 22))
-        self.assertEqual((table["by_cell"][haiku]["wall_min"], table["by_cell"][haiku]["wall_n"]), (None, 2))
-        self.assertEqual((table["by_cell"][opus]["wall_min"], table["by_cell"][opus]["wall_n"]), (None, 0))
-
-        # Picks remain unchanged (cheapest / most room); rank rows show t <m> m (<n>) or -.
         accts = [_acct("c1", harness="codex", plan="codex", used7=20.0, left_h=84.0),
                  _acct("a1", harness="claude-code", plan="max5x", used7=20.0, left_h=84.0)]
         res = rp.pick("bounded", cfg, table, f, accts, {}, NOW)
-        by_acct = {r["acct"]: r for r in res["accounts"]}
-        self.assertEqual((by_acct["c1"]["wall_min"], by_acct["c1"]["wall_n"]), (99.0, 22))
-        self.assertEqual((by_acct["a1"]["wall_min"], by_acct["a1"]["wall_n"]), (None, 2))
 
         run = {"res": res, "now": NOW, "bad": 0, "fits_age_h": 1.0, "fits_stale": False,
                "bench_local": True, "offer_missing": [], "bench_stale": []}
@@ -1549,16 +1533,16 @@ class TestTaskWallTime(unittest.TestCase):
         rank_lines = rank_out.getvalue().splitlines()
         c1_line = next(line for line in rank_lines if line.lstrip().startswith("c1 "))
         a1_line = next(line for line in rank_lines if line.lstrip().startswith("a1 "))
-        self.assertIn("t 99 m (22)", c1_line)
-        self.assertNotIn("t 17 m (2)", a1_line)
-        self.assertIn("  -  ", a1_line)
+        self.assertIn("t 25 m (3)", c1_line)
+        self.assertIn("~t 40 m (1)", a1_line)
 
         # Board JSON and text output carry wall_min/wall_n and print TIME beside OWN N.
         inp = {"tables": {"bounded": table}, "own_versions": {}}
         board_json = rt.board_report(inp, ["bounded"])["bounded"]["rows"]
         by_cell = {r["cell"]: r for r in board_json}
-        self.assertEqual((by_cell["gpt-6-luna high codex"]["wall_min"], by_cell["gpt-6-luna high codex"]["wall_n"]), (99.0, 22))
-        self.assertEqual((by_cell["haiku high claude-code"]["wall_min"], by_cell["haiku high claude-code"]["wall_n"]), (None, 2))
+        self.assertEqual(by_cell["gpt-6-luna high codex"]["wall_src"], "both 3")
+        self.assertEqual(by_cell["haiku high claude-code"]["wall_src"], "both 1")
+        self.assertEqual(by_cell["opus medium claude-code"]["wall_src"], "prior")
         board_out = io.StringIO()
         with mock.patch.object(rt, "_inputs", return_value=inp), contextlib.redirect_stdout(board_out):
             rt.cmd_board(mock.Mock(state=None, kind="bounded", json=False))
@@ -1566,8 +1550,12 @@ class TestTaskWallTime(unittest.TestCase):
         self.assertIn("TIME", board_lines[1])
         luna_line = next(line for line in board_lines if "gpt-6-luna" in line and "high" in line)
         haiku_line = next(line for line in board_lines if "haiku" in line and "high" in line)
-        self.assertIn("t 99 m (22)", luna_line)
-        self.assertNotIn("t 17 m (2)", haiku_line)
+        opus_line = next(line for line in board_lines[2:] if "opus" in line and "medium" in line)
+        self.assertIn("t 25 m (3)", luna_line)
+        self.assertIn("~t 40 m (1)", haiku_line)
+        self.assertIn("~t 25 m (prior)", opus_line)
+        no_prior = rp.build_table("bounded", cfg, own, b, f)
+        self.assertEqual(rt._wall_str(no_prior["by_cell"][opus]), "-")
 
 
 class TestSurplusPick(unittest.TestCase):
@@ -1588,17 +1576,25 @@ class TestSurplusPick(unittest.TestCase):
     def _own(self):
         return {(self.CHEAP, "bounded"): (3.0, 0.0), (self.MID, "bounded"): (3.0, 0.0), (self.FAST, "bounded"): (3.0, 0.0)}
 
+    def _timed_wall(self):
+        # G = 99; choose own products so the fused values are 99 and 17.
+        return (99, {(self.CHEAP, "bounded"): (22 * math.log(99), 22),
+                     (self.FAST, "bounded"): (13 * math.log(17) - math.log(99), 12)})
+
     def test_t1_7_surplus_pick_fastest_tie_fit5_and_no_timed_cell(self):
         cfg, b, f = _cfg(), _bench(), _fits()
-        wall = {(self.CHEAP, "bounded"): (99.0, 22), (self.FAST, "bounded"): (17.0, 12)}
+        wall = self._timed_wall()
         table = rp.build_table("bounded", cfg, self._own(), b, f, wall=wall)
 
         # Surplus + !bind5: picks fastest timed open cell (fast 17 min, n 12) over cheap (99 min, n 22).
         res = rp.pick("bounded", cfg, table, f, [self._surplus_acct()], {}, NOW)
         self.assertEqual(res["pick"]["cell"], self.FAST)
-        self.assertEqual(res["surplus"], {
-            "basis": "wall", "wall_min": 17.0, "wall_n": 12,
-            "cheapest_cell": self.CHEAP, "cheapest_wall_min": 99.0, "cheapest_wall_n": 22,
+        sp = res["surplus"]
+        self.assertAlmostEqual(sp["wall_min"], 17)
+        self.assertAlmostEqual(sp["cheapest_wall_min"], 99)
+        self.assertEqual({k: v for k, v in sp.items() if k not in ("wall_min", "cheapest_wall_min")}, {
+            "basis": "wall", "wall_n": 12,
+            "cheapest_cell": self.CHEAP, "cheapest_wall_n": 22,
             "pace_added7": 16.0,
         })
         run = {"res": res, "now": NOW, "bad": 0, "fits_age_h": 1.0, "fits_stale": False,
@@ -1631,8 +1627,25 @@ class TestSurplusPick(unittest.TestCase):
         res_fit5 = rp.pick("bounded", cfg, table, f, [self._surplus_acct(used5=70.0)], {}, NOW)
         self.assertEqual(res_fit5["pick"]["cell"], self.CHEAP)
 
-        # Fast n 2 (< OWN_MIN_N = 3), no other timed cell -> picks cheap with 'no timed cell'.
-        untimed_table = rp.build_table("bounded", cfg, self._own(), b, f, wall={(self.FAST, "bounded"): (17.0, 2)})
+        # G = 25; three cheap walls with product 60⁴ / 25 fuse to 60.
+        # With one mid wall of 16, its fused wall is sqrt(25 × 16) = 20.
+        for mid_wall, suffix, n in (({}, "~25 min (prior)", 0),
+                                    ({(self.MID, "bounded"): (math.log(16), 1)}, "~20 min (n 1 + prior)", 1)):
+            samples = {(self.CHEAP, "bounded"): (4 * math.log(60) - math.log(25), 3), **mid_wall}
+            prior_table = rp.build_table("bounded", cfg, self._own(), b, f, wall=(25, samples))
+            prior_res = rp.pick("bounded", cfg, prior_table, f, [self._surplus_acct()], {}, NOW)
+            self.assertEqual(prior_res["pick"]["cell"], self.MID)
+            self.assertEqual(prior_res["surplus"]["basis"], "prior")
+            prior_run = {**run, "res": prior_res}
+            prior_out = io.StringIO()
+            with contextlib.redirect_stdout(prior_out):
+                rt.print_report(rt.report(prior_run))
+            self.assertIn("fastest there", prior_out.getvalue())
+            self.assertIn(f"sonnet low claude-code {suffix} vs cheapest haiku high claude-code 60 min", prior_out.getvalue())
+            with mock.patch.object(rl, "caller_project", return_value="C:/repo"):
+                self.assertEqual(rt.pick_log_row(prior_run)["surplus"], {"basis": "prior", "n": n})
+
+        untimed_table = rp.build_table("bounded", cfg, self._own(), b, f)
         res_nt = rp.pick("bounded", cfg, untimed_table, f, [self._surplus_acct()], {}, NOW)
         self.assertEqual(res_nt["pick"]["cell"], self.CHEAP)
         self.assertEqual(res_nt["surplus"]["basis"], "no timed cell")
@@ -1648,14 +1661,15 @@ class TestSurplusPick(unittest.TestCase):
             self.assertEqual(rt.pick_log_row({**run, "res": res_nt})["surplus"], {"basis": "no timed cell", "n": 0})
 
         # Tie on wall_min (mid 17 min vs fast 17 min) -> cheapest (mid: c7 0.40 < fast c7 2.40).
+        prior, samples = wall
         tie_table = rp.build_table("bounded", cfg, self._own(), b, f,
-                                   wall={(self.MID, "bounded"): (17.0, 5), (self.FAST, "bounded"): (17.0, 12)})
+                                   wall=(prior, {**samples, (self.MID, "bounded"): samples[(self.FAST, "bounded")]}))
         res_tie = rp.pick("bounded", cfg, tie_table, f, [self._surplus_acct()], {}, NOW)
         self.assertEqual(res_tie["pick"]["cell"], self.MID)
 
     def test_t1_8_policy_and_stale_are_never_surplus(self):
         cfg, b, f = _cfg(), _bench(), _fits()
-        wall = {(self.CHEAP, "bounded"): (99.0, 22), (self.FAST, "bounded"): (17.0, 12)}
+        wall = self._timed_wall()
         table = rp.build_table("bounded", cfg, self._own(), b, f, wall=wall)
         for label, overrides, expect_cell in (
             ("burn", {"policy": "burn"}, self.CHEAP),
