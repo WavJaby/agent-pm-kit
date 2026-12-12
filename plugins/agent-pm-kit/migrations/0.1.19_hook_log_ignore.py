@@ -20,7 +20,7 @@ from _project import PRIVATE, read_doc, write_doc  # noqa: E402  the corpus dir 
 
 IGNORE = f"{PRIVATE}/.gitignore"  # docs-relative, written by _project.init_private_repo
 LINE = ".hook-log*"  # the PRIVATE_IGNORE entry: covers both logs below
-LOGS = (".hook-log", ".hook-log.1")  # lib/paths.mjs hookLog and its one rotation
+LOGS = (".hook-log", ".hook-log.1")  # lib/paths.ts hookLog and its one rotation
 MESSAGE = "docs: notes hook log ignored and untracked (migration 0.1.19_hook_log_ignore)"
 
 

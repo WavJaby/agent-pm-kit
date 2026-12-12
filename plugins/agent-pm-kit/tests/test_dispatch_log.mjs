@@ -732,7 +732,7 @@ test("completions: a native notification and a T3 relay absorbed mid-turn (queue
   ]);
 }));
 
-// Ledger lock (lib/lockfile.mjs, the protocol of _paths.locked): the hook waits <= 2 s for docs/.agent/.ledger.lock, then appends anyway.
+// Ledger lock (lib/lockfile.ts, the protocol of _paths.locked): the hook waits <= 2 s for docs/.agent/.ledger.lock, then appends anyway.
 const dispatchInput = (h, p) => {
   const base = payload("payload-post-tool-agent-background-1.json");
   return { ...base, tool_input: { ...base.tool_input, prompt: "Role: reviewer\nTask: locked\nNodes: plan/x.md#A1\n\nbody" }, cwd: p.proj };

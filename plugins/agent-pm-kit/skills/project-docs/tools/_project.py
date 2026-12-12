@@ -45,10 +45,10 @@ DRIFT_STATE = f"{PRIVATE}/.drift-state"
 INDEX = f"{PRIVATE}/.index.json"
 EXTERNAL_ROOTS = f"{PRIVATE}/.external-roots"
 DENYLIST = f"{PRIVATE}/.public-denylist"
-LEDGER = f"{PRIVATE}/.ledger.jsonl"  # append-only JSONL of machine-written state rows, tracked by the docs/.agent repo (manager requests live nowhere else); lib/paths.mjs DOCS_TABLE.LEDGER is the same name
-# The code checkout this corpus cites when it is not the project root (docs on the host, checkout in WSL). Read by code_root and code_key; lib/paths.mjs DOCS_TABLE.CODE_ROOT is the same name.
+LEDGER = f"{PRIVATE}/.ledger.jsonl"  # append-only JSONL of machine-written state rows, tracked by the docs/.agent repo (manager requests live nowhere else); lib/paths.ts DOCS_TABLE.LEDGER is the same name
+# The code checkout this corpus cites when it is not the project root (docs on the host, checkout in WSL). Read by code_root and code_key; lib/paths.ts DOCS_TABLE.CODE_ROOT is the same name.
 CODE_ROOT = f"{PRIVATE}/.code-root"
-# Key prefix of the code root's checkouts in the notes index (`@code/<rel>`); lib/paths.mjs indexKey is the same rule.
+# Key prefix of the code root's checkouts in the notes index (`@code/<rel>`); lib/paths.ts indexKey is the same rule.
 CODE_PREFIX = "@code"
 # Not documents: a paper's own LaTeX, machine output and the hidden-notes tree live under docs/
 # and none is prose anyone maintains here. Prefixes, so `reports/x` and `.agent/hidden-note/x` both match.
@@ -257,12 +257,12 @@ def init_private_repo(priv: Path, message: str) -> str:
 
 
 # `.project-docs` keyed lines: `<key>: <value>`; every other non-comment line is an area `<prefix> <owner>` (notes-stop.mjs parseAreas, which skips keyed lines).
-MIGRATION_LINE = re.compile(r"^migration:\s*(\S+)$", re.I)  # = lib/paths.mjs MIGRATION_LINE (tests/test_parity.py); `incremental` = L11 mode
+MIGRATION_LINE = re.compile(r"^migration:\s*(\S+)$", re.I)  # = lib/paths.ts MIGRATION_LINE (tests/test_parity.py); `incremental` = L11 mode
 INCREMENTAL = "incremental"
 DRAIN_LINE = re.compile(r"^migration-drain:\s*(\S+)$", re.I)  # S5 (req:111): `on` drains the next module while `migration: incremental` runs; absent = off
 
 
-LAYOUT_LINE = re.compile(r"^layout:\s*(\S+)$", re.I)  # = lib/paths.mjs LAYOUT_LINE (tests/test_parity.py); `off` = dispatch-only, absent = on
+LAYOUT_LINE = re.compile(r"^layout:\s*(\S+)$", re.I)  # = lib/paths.ts LAYOUT_LINE (tests/test_parity.py); `off` = dispatch-only, absent = on
 
 
 def state_on(docs: Path) -> bool:
@@ -307,7 +307,7 @@ def clear_migration(docs: Path) -> bool:
 
 # (corpus, repo, project). The nearest .git that is not the corpus's own is the repo; it bounds the corpus search: the nearest
 # docs/.agent inside it wins, else the repo. No repo above cwd: the nearest docs/.agent, else the nearest pyproject.toml, so a
-# non-git checkout still counts. The hooks read this list through lib/paths.mjs DOCS_TABLE.ROOT_MARKERS; test_parity.py holds both equal.
+# non-git checkout still counts. The hooks read this list through lib/paths.ts DOCS_TABLE.ROOT_MARKERS; test_parity.py holds both equal.
 ROOT_MARKERS = (f"docs/{PRIVATE}", ".git", "pyproject.toml")
 
 
@@ -326,7 +326,7 @@ def _find_root(markers: tuple[str, ...], bound: Path | None, start: Path) -> Pat
 
 def main_checkout(checkout: Path) -> Path:
     """The main worktree of the linked worktree at checkout (its .git file names <main>/.git/worktrees/<n>); else checkout itself.
-    Itself: a main checkout, a submodule (gitdir .git/modules/x), a worktree of a bare repo or of a submodule (no main checkout above the common dir), an unreadable gitdir. Twin: paths.mjs mainCheckout."""
+    Itself: a main checkout, a submodule (gitdir .git/modules/x), a worktree of a bare repo or of a submodule (no main checkout above the common dir), an unreadable gitdir. Twin: paths.ts mainCheckout."""
     if not (checkout / ".git").is_file():
         return checkout
     common = _common_dir(canon_path(checkout))
@@ -346,7 +346,7 @@ def same_repo(a: Path, b: Path) -> bool:
 
 
 def project_root(cwd: Path | None = None) -> Path | None:
-    """The project root of cwd (default: the process cwd); None when no marker is above it. Twin: paths.mjs projectRoot.
+    """The project root of cwd (default: the process cwd); None when no marker is above it. Twin: paths.ts projectRoot.
     The corpus belongs to the repo, not the checkout: a linked worktree resolves in its main checkout (cwd mapped to the same relative dir there).
     A worktree's own docs/.agent is never read: refused (SystemExit), its contents belong in the main checkout's corpus."""
     cwd = Path(cwd if cwd is not None else Path.cwd()).resolve()  # the form git reports: 8.3 names expanded (RUNNER~1), symlinks followed (/var -> /private/var)
@@ -855,11 +855,11 @@ def module_chars(m: Module, files: list[CodeFile]) -> int:
 
 
 # --- code root (S3) and notes key (S5b): which checkout a source file belongs to, and the key its notes sit under -----------------
-# _place(base, root, f) (S5c): the one resolver, twin of placeOf in lib/paths.mjs. ("code" | "project", checkout) | "unreadable-gitdir" | "foreign". Same rules as there.
+# _place(base, root, f) (S5c): the one resolver, twin of placeOf in lib/paths.ts. ("code" | "project", checkout) | "unreadable-gitdir" | "foreign". Same rules as there.
 # code_key(project, file) -> {"checkout", "rel"} for role "code" (a file in the code root or a worktree of it; rel relative to its checkout); else "not-a-source" | "no-code-root" | "unreadable-gitdir" | "foreign".
-# JS twin: codeKey in lib/paths.mjs; test_parity.py holds both equal. Same rules as canonPath there.
+# JS twin: codeKey in lib/paths.ts; test_parity.py holds both equal. Same rules as canonPath there.
 # index_key(project, file) -> {"key", "checkout"}: `@code/<rel>` for role "code" when the code root is not the project; project-relative otherwise. JS twin: indexKey.
-_WSL_HOST_NAME = r"wsl(?:\.localhost|\$)"  # WSL's UNC host, either spelling: the one definition of "a WSL share" (JS twin in lib/paths.mjs)
+_WSL_HOST_NAME = r"wsl(?:\.localhost|\$)"  # WSL's UNC host, either spelling: the one definition of "a WSL share" (JS twin in lib/paths.ts)
 _WSL_HOST = re.compile(_WSL_HOST_NAME + "$", re.IGNORECASE)
 _WSL_SHARE = re.compile(r"([\\/])\1" + _WSL_HOST_NAME + r"\1([^\\/]+)", re.IGNORECASE)  # one distro's root share, raw or canonical spelling
 _ABS = re.compile(r"(?:[A-Za-z]:)?[\\/]")
@@ -1121,12 +1121,12 @@ SUPERSEDED_MARK = re.compile(r"\*\*\s*SUPERSEDED\b|\*\*Superseded\b|>\s*\*\*Supe
 UNKNOWN_MARK = re.compile(r"!\s+UNKNOWN\b")  # `! UNKNOWN <date> -- <why>`: the claim is known bad
 
 
-# Manager requests (`docs_state.py rec`): `req:<n>` is a project-wide id; only `(req:<n>)` records a decision and closes it, while bare mentions are reference edges. A message key is `<session id first 8>.<message id first 8 hex>` (hooks/sticky.mjs `managerMessages`: typed prompt promptId, option answer record uuid, steer source_uuid; the key locates the original message, so a request carries no `src`).
+# Manager requests (`docs_state.py rec`): `req:<n>` is a project-wide id; only `(req:<n>)` records a decision and closes it, while bare mentions are reference edges. A message key is `<session id first 8>.<message id first 8 hex>` (lib/sticky.ts `managerMessages`: typed prompt promptId, option answer record uuid, steer source_uuid; the key locates the original message, so a request carries no `src`).
 REQ_ID = re.compile(r"(?<![A-Za-z0-9_])req:(\d+)(?![A-Za-z0-9_])")  # reference match searched per line; group 1 = n. Callers blank fenced blocks (`prose(text, spans=False)`), where `req:41` is an example; inline code counts (docs write ids in backticks)
 REQ_RECORD = re.compile(r"\(req:(\d+)\)")  # hand-written only: `rec` writes `(on req:<n>)` (a citation, never a closure); a bare REQ_ID never closes a request
-MSG_KEY = re.compile(r"[0-9A-Za-z-]{8}\.[0-9a-f]{8}")  # fullmatch; = sticky.mjs MESSAGE_KEY (tests/test_parity.py)
+MSG_KEY = re.compile(r"[0-9A-Za-z-]{8}\.[0-9a-f]{8}")  # fullmatch; = lib/sticky.ts MESSAGE_KEY (tests/test_parity.py)
 
-# Seat: a PM's identity = its T3 thread unless that is a delegated child's, else its Claude session id. Rows store the full session id; seat() derives the seat on read. lib/seat.mjs is the twin (tests/test_parity.py holds both to one fixture).
+# Seat: a PM's identity = its T3 thread unless that is a delegated child's, else its Claude session id. Rows store the full session id; seat() derives the seat on read. lib/seat.ts is the twin (tests/test_parity.py holds both to one fixture).
 SESSION_ENV = "CLAUDE_CODE_SESSION_ID"  # set by Claude Code in the Bash tool environment
 SEAT_UNKNOWN = f"seat: unknown (no {SESSION_ENV})"  # `rec` prints it on stderr when the env is unset: its rows then keep the message keys' 8-char prefix
 SESSION_ID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")  # fullmatch; an 8-char key prefix is no session id: a legacy row has no seat
@@ -1164,13 +1164,13 @@ def _acct_rows(path: str) -> list[dict]:
     return rows
 
 
-LEDGER_LOCK = f"{LEDGER.rpartition('/')[0]}/.ledger.lock"  # docs-relative, next to the ledger; lib/paths.mjs DOCS_TABLE.LEDGER_LOCK is the same name
+LEDGER_LOCK = f"{LEDGER.rpartition('/')[0]}/.ledger.lock"  # docs-relative, next to the ledger; lib/paths.ts DOCS_TABLE.LEDGER_LOCK is the same name
 LEDGER_LOCK_WAIT_S = 30  # a holder keeps the lock for one ledger append + a few file replaces (milliseconds); 30 s is slow-disk headroom, not a tuned value
 
 
 @contextmanager
 def ledger_lock(docs: Path):
-    """Exclusive lock file LEDGER_LOCK under `docs` (_paths.locked: exclusive create, a lock older than _paths.LOCK_STALE_S is taken over). Every ledger writer takes it, the dispatch hook (lib/lockfile.mjs, waits <= 2 s then appends anyway) included."""
+    """Exclusive lock file LEDGER_LOCK under `docs` (_paths.locked: exclusive create, a lock older than _paths.LOCK_STALE_S is taken over). Every ledger writer takes it, the dispatch hook (lib/lockfile.ts, waits <= 2 s then appends anyway) included."""
     try:
         with _paths.locked(str(docs / LEDGER), lock=str(docs / LEDGER_LOCK), wait=LEDGER_LOCK_WAIT_S):
             yield

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// One project key (lib/paths.mjs): projectRoot = nearest docs/.agent inside the nearest git repo, else that repo; with no repo, nearest docs/.agent, else nearest pyproject.toml.
+// One project key (lib/paths.ts): projectRoot = nearest docs/.agent inside the nearest git repo, else that repo; with no repo, nearest docs/.agent, else nearest pyproject.toml.
 // The private corpus (docs/.agent, its own .git) never counts as a root, nor does anything at or below it.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";

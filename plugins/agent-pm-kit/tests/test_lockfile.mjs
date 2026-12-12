@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// lib/lockfile.mjs renameRetry / writeFileAtomic: a refused rename is retried up to the bound, then the temp is removed and the error thrown (the JS half of _paths.replace; test_config.py has the Python side).
+// lib/lockfile.ts renameRetry / writeFileAtomic: a refused rename is retried up to the bound, then the temp is removed and the error thrown (the JS half of _paths.replace; test_config.py has the Python side).
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";

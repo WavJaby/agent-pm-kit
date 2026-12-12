@@ -58,7 +58,7 @@ export function trustedRoots(flat) {
 
 const norm = (p) => (process.platform === "win32" ? path.resolve(p).toLowerCase() : path.resolve(p));
 
-/** Codex homes (paths.mjs codexHomes) where memory is on for root: a key true in the user config, the project layer's value winning while trusted. */
+/** Codex homes (paths.ts codexHomes) where memory is on for root: a key true in the user config, the project layer's value winning while trusted. */
 export function codexMemoryOn(root, env = process.env) {
   const proj = tomlFlat(readText(path.join(root, ".codex", "config.toml")));
   return codexHomes(env).filter((d) => {

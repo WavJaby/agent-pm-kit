@@ -8,7 +8,7 @@
 //        node config-links.mjs relink   (manual, no stdin): also makes missing links and junctions; refuses what it cannot make safe; exit 1 while anything is left
 // session-start: while broken, every session start gets the report as additionalContext.
 // stop: blocks the stop once per new breakage (state.reported) so the PM sees the reason and tells the Manager; stop_hook_active or an already-reported signature -> silent.
-// PM sessions only speak (a Worker cannot reach the Manager); check + repair run in every session. Never fails the session; an error is logged (lib/hook-errors.mjs).
+// PM sessions only speak (a Worker cannot reach the Manager); check + repair run in every session. Never fails the session; an error is logged (lib/hook-errors.ts).
 import { createHash } from "node:crypto";
 import { existsSync, linkSync, lstatSync, mkdirSync, readFileSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
