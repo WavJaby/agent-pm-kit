@@ -10,11 +10,11 @@ offer [--refresh]: print the discovered offered model list; --refresh runs `agy 
 record TASK --outcome done|fail|abandoned [--cause model|brief|outside] [--project DIR|'?']: route_log outcome.
 audit [--all]: route_log audit.
 
-Reads: <state>/routing/log.jsonl, <state>/routing/trials.json, <state>/usage-log.jsonl (tail), <state>/accounts.json, <state>/routing/fits.json, <state>/workers/models/<key>.md, benchmark files, delegation-orchestrator config (route.*), offered-list sources (offer_lib)
+Reads: <state>/routing/log.jsonl, <state>/routing/trials.json, <state>/usage-log.jsonl, <state>/accounts.json, <state>/routing/fits.json, <state>/workers/models/<key>.md, benchmark files, delegation-orchestrator config (route.*), offered-list sources (offer_lib)
 Writes: <state>/routing/log.jsonl (rank pick, record outcome); <state>/routing/trials.json; <state>/delegation-orchestrator/config.json (trial answer); <state>/routing/agy-models.json (offer --refresh)
 Default: mutating
 """
-import argparse, bisect, collections, datetime, json, os, sys, time
+import argparse, bisect, collections, datetime, json, os, statistics, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "tools")))
 import _config  # noqa: E402
@@ -23,11 +23,11 @@ import bench_lib  # noqa: E402
 import config as config_tool  # noqa: E402  the one writer of per-skill config
 import offer_lib  # noqa: E402
 import quota_lib as ql  # noqa: E402
+import quota_pool as qp  # noqa: E402
 import quota_sample  # noqa: E402
 import route_log as rl  # noqa: E402
 import route_pick as rp  # noqa: E402
 
-TAIL_BYTES = 2 * 1024 * 1024  # tail of usage-log.jsonl to read: covers > 3 h of 1-min samples without parsing the whole file
 TRIAL_PASS_LIMIT = 5  # T2.5: proposal boundary for keep
 TRIAL_MISS_LIMIT = 2  # T2.5: model-cause misses end an unscoped trial
 TRIAL_DAYS = 14  # T2.5: temporary trust duration
@@ -279,66 +279,33 @@ def read_fits(state=None):
     return doc, doc.get("written")
 
 
-def read_usage_tail(now, state=None, tail_bytes=TAIL_BYTES):
-    """Read tail of <state>/usage-log.jsonl -> {platform: {acct: {'7d': [(t, u, reset, scoped7)], '5h': [(t, u, reset)]}}}."""
-    path = os.path.join(state or _paths.state_root(), "usage-log.jsonl")
-    out = collections.defaultdict(lambda: collections.defaultdict(lambda: {"7d": [], "5h": []}))
-    if not os.path.exists(path):
-        return out
-    size = os.path.getsize(path)
-    with open(path, "rb") as f:
-        if size > tail_bytes:
-            f.seek(size - tail_bytes)
-            f.readline()  # skip partial line
-        for raw in f:
-            try:
-                r = json.loads(raw)
-            except ValueError:
-                continue
-            plat = r.get("platform") or ql.DEFAULT_PLATFORM
-            if plat in ql.WINDOW_PLATFORMS:
-                u = r.get("used_pct")
-                if u is None or not r.get("group"):
-                    continue
-                w = "5h" if r.get("window") == "5h" else "7d"
-                if w == "7d":
-                    out[plat][r["group"]]["7d"].append((r["t"], float(u), r.get("reset_t"), None))
-                else:
-                    out[plat][r["group"]]["5h"].append((r["t"], float(u), r.get("reset_t")))
-            elif r.get("acct"):
-                ac = r["acct"]
-                if r.get("used7") is not None:
-                    sc = (r.get("scoped") or {}).get(ql.SCOPED_FABLE)
-                    out[plat][ac]["7d"].append((r["t"], float(r["used7"]), r.get("reset"), float(sc) if sc is not None else None))
-                if r.get("used5") is not None:
-                    out[plat][ac]["5h"].append((r["t"], float(r["used5"]), r.get("reset5")))
-    for by_ac in out.values():
-        for ws in by_ac.values():
-            ws["7d"].sort(key=lambda x: x[0])
-            ws["5h"].sort(key=lambda x: x[0])
-    return out
-
-
 def _latest_at(series, t):
-    """Last entry with entry[0] <= t, or None."""
+    """Last row with row['t'] <= t, or None."""
     if not series:
         return None
-    i = bisect.bisect_right(series, t, key=lambda x: x[0]) - 1
+    i = bisect.bisect_right(series, t, key=lambda r: r["t"]) - 1
     return series[i] if i >= 0 else None
 
 
-def build_accounts(tail, now, state=None):
-    """Tail readings + accounts.json -> list of account dicts for route_pick.pick."""
+def build_accounts(meters, now, state=None):
+    """Meter rows ({platform: load_meters rows}) + accounts.json -> list of account dicts for route_pick.pick."""
     pol = _paths.read_json(os.path.join(state, "accounts.json")).get("accounts", {}) if state else ql.policies()
     accts = []
     for harness, plat in rp.PLATFORM_OF.items():
         stale_m = _stale_min(plat)
-        for ac, ws in sorted(tail.get(plat, {}).items()):
-            r7 = ws["7d"][-1] if ws["7d"] else None
+        by_ac = collections.defaultdict(list)
+        for r in meters.get(plat, ()):
+            ac = r.get("acct")
+            if ac:
+                by_ac[ac].append(r)
+        for ac, rows in sorted(by_ac.items()):
+            r7 = next((r for r in reversed(rows) if r.get("used7") is not None), None)
             if r7 is None:
                 continue
-            r5 = ws["5h"][-1] if ws["5h"] else None
-            t7, u7, reset7, scoped7 = r7
+            r5 = next((r for r in reversed(rows) if r.get("used5") is not None), None)
+            t7, u7, reset7 = r7["t"], float(r7["used7"]), r7.get("reset")
+            sc = (r7.get("scoped") or {}).get(ql.SCOPED_FABLE)
+            scoped7 = float(sc) if sc is not None else None
             age_min = (now - t7) / 60.0
             policy = ql.policy_of(pol, ac, now)
             ra = ql.reset_at_of(pol, ac, now)
@@ -352,13 +319,13 @@ def build_accounts(tail, now, state=None):
                 "plan": plan, "policy": policy, "reset_at": ra,
                 "name": ql.name_of(ac), "t3_provider": (pol.get(ac) or {}).get("t3_provider"),
                 "used7": u7, "reset7": reset7, "scoped7": scoped7,
-                "used5": r5[1] if r5 else None, "reset5": r5[2] if r5 else None,
+                "used5": float(r5["used5"]) if r5 else None, "reset5": r5.get("reset5") if r5 else None,
                 "age_min": round(age_min, 1), "stale": age_min > stale_m,
             })
     return accts
 
 
-def build_running(rows, accounts, tail, cfg, own, bench, fits, done, offer, now, trial_states=None):
+def build_running(rows, accounts, meters, cfg, own, bench, fits, done, offer, now, trial_states=None, wall=None):
     """Open dispatches (< RUN_MAX_H old) -> ({acct: (run7, run5)}, tables used for their costs)."""
     spread = fits.get("spread") or rp.DEFAULT_SPREAD
     by_budget = {a["budget"]: a for a in accounts}
@@ -385,7 +352,7 @@ def build_running(rows, accounts, tail, cfg, own, bench, fits, done, offer, now,
         open_dispatches.append((r, a, t0, cell))
         extra_cells[kind].add(cell)
     tables = {kind: rp.build_table(kind, cfg, own, bench, fits, done, offer, extra_cells=extra_cells[kind],
-                                   trial_states=trial_states) for kind in extra_cells}
+                                   trial_states=trial_states, wall=wall) for kind in extra_cells}
     open_by_ac = collections.defaultdict(list)
     first_by_ac = {}
     for r, a, t0, cell in open_dispatches:
@@ -404,14 +371,14 @@ def build_running(rows, accounts, tail, cfg, own, bench, fits, done, offer, now,
         if not disps:
             continue
         t0 = first_by_ac[ac]
-        ws = tail.get(a["platform"], {}).get(ac, {"7d": [], "5h": []})
+        ac_rows = [r for r in meters.get(a["platform"], ()) if r.get("acct") == ac]
         rise = [0.0, 0.0]
         for i, w in enumerate(("7d", "5h")):
-            x, y = _latest_at(ws[w], t0), _latest_at(ws[w], now)
+            used_k, reset_k = ql.QUOTAS[w]
+            series = [r for r in ac_rows if r.get(used_k) is not None]
+            x, y = _latest_at(series, t0), _latest_at(series, now)
             if x and y:
-                rx, ry = x[2], y[2]
-                same_win = rx is not None and ry is not None and abs(rx - ry) < 600
-                rise[i] = (y[1] - x[1]) if same_win else y[1]
+                rise[i] = (float(y[used_k]) - float(x[used_k])) if ql.same_window(x.get(reset_k), y.get(reset_k)) else float(y[used_k])
         out[ac] = rp.running_cost(disps, rise[0], rise[1], spread)
     return out, tables
 
@@ -429,17 +396,25 @@ def _inputs(state=None, now=None, table_kinds=()):
     bench = rp.bench_view(doc)
     fdoc, fwritten = read_fits(state)
     fits = rp.fits_view(fdoc)
-    done = [(x["task"], x["kind"], rp.cell_of(x["candidate"])) for x in rl.current_attempts(rows) if x["outcome"] == "done"]
-    tail = read_usage_tail(now, state)
-    accounts = build_accounts(tail, now, state)
+    done_attempts = [x for x in rl.current_attempts(rows) if x["outcome"] == "done"]
+    done = [(x["task"], x["kind"], rp.cell_of(x["candidate"])) for x in done_attempts]
+    wall_samples = collections.defaultdict(list)
+    for x in done_attempts:
+        if x["kind"] and x["wall"] > 0:
+            wall_samples[(rp.cell_of(x["candidate"]), x["kind"])].append(x["wall"] / 60.0)
+    wall = {k: (statistics.median(xs), len(xs)) for k, xs in wall_samples.items()}
+    log = os.path.join(state or _paths.state_root(), "usage-log.jsonl")
+    since = now - qp.RATE_S["7d"]
+    meters = {plat: ql.load_meters(plat, since=since, log=log) for plat in rp.PLATFORM_OF.values()} if os.path.exists(log) else {}
+    accounts = build_accounts(meters, now, state)
     offer, missing = offer_lib.discover(state)
     cfg = _config.effective(SKILL, now)
     trials = trial_states(rows, bench, now, state, cfg=cfg, own=own, fits=fits, offer=offer)
-    running, tables = build_running(rows, accounts, tail, cfg, own, bench, fits, done, offer, now, trial_states=trials)
+    running, tables = build_running(rows, accounts, meters, cfg, own, bench, fits, done, offer, now, trial_states=trials, wall=wall)
     for kind in table_kinds:
-        tables.setdefault(kind, rp.build_table(kind, cfg, own, bench, fits, done, offer, trial_states=trials))
+        tables.setdefault(kind, rp.build_table(kind, cfg, own, bench, fits, done, offer, trial_states=trials, wall=wall))
     return {"now": now, "cfg": cfg, "bad": bad, "own": own, "bench": bench, "bench_local": bench_local is not None,
-            "fits": fits, "fwritten": fwritten, "done": done, "accounts": accounts, "running": running, "tables": tables,
+            "fits": fits, "fwritten": fwritten, "done": done, "wall": wall, "accounts": accounts, "running": running, "tables": tables,
             "quota_known": bool(accounts), "offer": offer, "missing": missing, "doc": doc, "trial_states": trials, "own_versions": rl.current_versions(rows)}
 
 
@@ -548,6 +523,11 @@ def notes(rep):
     return out
 
 
+def _wall_str(row):
+    w, n = row.get("wall_min"), row.get("wall_n") or 0
+    return "-" if w is None or n < rp.OWN_MIN_N else f"t {w:.0f} m ({n})"
+
+
 def print_report(rep):
     for line in notes(rep):
         print(line)
@@ -571,13 +551,14 @@ def print_report(rep):
     for r in rep["accounts"]:
         lbl = _acct_label(r)
         cell = r["cell"] or "-"
+        wall = _wall_str(r)
         if r.get("quota_unknown"):
-            print(f"  {r['harness']:<18} {cell:<34} quota unknown")
+            print(f"  {r['harness']:<18} {cell:<34} {wall:>14}  quota unknown")
             continue
         room = "-" if r["room"] is None else f"{r['room']:.2f}"
         fit5 = "-" if r["fit5"] is None else f"{r['fit5']:.0f}"
         tag = f"closed: {r['closed']}" if r["closed"] else ("first" if r["first"] else "open")
-        print(f"  {lbl:<18} {cell:<34} room {room:>6}  5h {fit5:>4}  {tag}")
+        print(f"  {lbl:<18} {cell:<34} room {room:>6}  5h {fit5:>4}  {wall:>14}  {tag}")
     if rep.get("trial"):
         print(rep["trial"]["line"])
     if rep.get("try"):
@@ -638,7 +619,8 @@ def board_report(i, kinds):
             "rows": [{"cell": rp.cell_str(row["cell"]), "model": row["model"], "effort": row["effort"], "harness": row["harness"],
                       "P": row["P"], "pass_weight": row["pass_weight"], "fail_weight": row["fail_weight"],
                       "benchmark_usd": row["benchmark_usd"], "usd": row["usd"], "cost": row["usd_src"] or "cost unknown",
-                      "costs": row["costs"], "own_cost_n": row["own_cost_n"], "prior": row["prior"],
+                      "costs": row["costs"], "own_cost_n": row["own_cost_n"], "wall_min": row["wall_min"], "wall_n": row["wall_n"],
+                      "prior": row["prior"],
                       "source_scores": row["source_scores"], "trusted": row["trusted"], "effort_measured": row["effort_measured"], "state": board_state(row)}
                      for row in table["rows"]],
         }
@@ -655,18 +637,19 @@ def cmd_board(a):
     for kind in kinds:
         table = i["tables"][kind]
         print(f"{kind} (bar {table['bar']:.2f}; fallback {rp.cell_str(table['fallback'])})")
-        print(f"  {'MODEL':<28} {'EFFORT':<8} {'HARNESS':<13} {'P':>5} {'OWN P/F':>11} {'BENCH $':>10} {'FUSED $':>11} {'OWN N':>5}  %7D by plan / scores / prior / state")
+        print(f"  {'MODEL':<28} {'EFFORT':<8} {'HARNESS':<13} {'P':>5} {'OWN P/F':>11} {'BENCH $':>10} {'FUSED $':>11} {'OWN N':>5} {'TIME':>14}  %7D by plan / scores / prior / state")
         for row in table["rows"]:
             usd = "cost unknown" if row["usd"] is None else f"${row['usd']:.4f}"
             bench = "-" if row["benchmark_usd"] is None else f"${row['benchmark_usd']:.4f}"
             own = f"{row['pass_weight']:.1f}/{row['fail_weight']:.1f}"
+            wall = _wall_str(row)
             plan_costs = ", ".join(f"{plan} {cost['pct7d']:.2f}" for plan, cost in row["costs"].items() if cost["pct7d"] is not None) or "no plan fit"
             scores = ", ".join(f"{source} {score:.4g}" for source, score in row["source_scores"].items()) or "no benchmark score"
             source = row["prior"]
             effort = "" if row["effort_measured"] else "; effort not measured"
             version = i.get("own_versions", {}).get(rp.model_key(row["model"]))
             version_text = f"; own {'-'.join(map(str, version))}" if version else ""
-            print(f"  {row['model']:<28} {row['effort']:<8} {row['harness']:<13} {row['P']:>5.2f} {own:>11} {bench:>10} {usd:>11} {row['own_cost_n']:>5}  {plan_costs}; {scores}; {source}; {board_state(row)}{effort}{version_text}")
+            print(f"  {row['model']:<28} {row['effort']:<8} {row['harness']:<13} {row['P']:>5.2f} {own:>11} {bench:>10} {usd:>11} {row['own_cost_n']:>5} {wall:>14}  {plan_costs}; {scores}; {source}; {board_state(row)}{effort}{version_text}")
 
 
 def _write_trial(state, model, record):

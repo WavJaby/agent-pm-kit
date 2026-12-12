@@ -16,6 +16,9 @@ from quota_series import MIN_DOLLARS
 
 MIN_ACCT_INTERVALS = _config.get("delegation-orchestrator", "fit.min_intervals")  # per-account fit shown only with >= this many intervals; derivation in the key's doc
 MIN_RATE_SPAN_S = 600  # below 10 min of samples in the current window (just reset) one rounding step dominates the rate: no forecast
+# forecast rate windows (--rate5 / --rate7). 5h: used5 moves ~5-20 %/h under load, so 1 h gathers enough integer steps that +-1 % rounding is <= ~20 % of the rate, and still follows a change of pace.
+# 7d: used7 moves ~0-2 %/h, so 24 h gathers ~10-30 steps and spans one daily load cycle (a shorter window swings with time of day).
+RATE_S = {"5h": 3600, "7d": 86400}
 XCHK_TOL = 1.0  # % of seven_day: scoped_w is an integer of the same share and fable7 has 0.5 steps, so |diff| <= 1 allows either rounding
 FREE_COL = "(free MTok)"  # fit column of the free MTok (free_check); never a model name
 UNPRICED = "(unpriced)"  # fit column of the unpriced MTok (unpriced_check); never a model name

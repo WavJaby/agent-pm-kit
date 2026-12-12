@@ -31,7 +31,7 @@ import _config
 import _paths
 import quota_lib as q
 import quota_pool as qp
-from quota_pool import COND_MAX, EST_BAND_MAX, MIN_ACCT_INTERVALS, MIN_RATE_SPAN_S, UNPRICED, WEIGHT_DP, accounts, kind, midnight_of, model_spend, spend_groups, usable
+from quota_pool import COND_MAX, EST_BAND_MAX, MIN_ACCT_INTERVALS, MIN_RATE_SPAN_S, RATE_S, UNPRICED, WEIGHT_DP, accounts, kind, midnight_of, model_spend, spend_groups, usable
 import strings
 import quota_parse_codex
 import dispatch_cost as dc
@@ -65,9 +65,6 @@ RANGE_PRESETS = [["24h", 86400], ["3d", 3 * 86400], ["7d", 7 * 86400], ["30d", 3
 DEFAULT_RANGE = _config.get("delegation-orchestrator", "report.default_range")  # initial chart range per quota window
 TZ_KEYS = ("local", "utc", "pt")  # page_tzs; first = default
 TZ_DEFAULT = TZ_KEYS[0]
-# forecast rate windows (--rate5 / --rate7). 5h: used5 moves ~5-20 %/h under load, so 1 h gathers enough integer steps that +-1 % rounding is <= ~20 % of the rate, and still follows a change of pace.
-# 7d: used7 moves ~0-2 %/h, so 24 h gathers ~10-30 steps and spans one daily load cycle (a shorter window swings with time of day).
-RATE_S = {"5h": 3600, "7d": 86400}
 EST_FLOOR = 0.01  # estimates below this show as "<0.01 %"
 MODE_INPUTS = '<input type="radio" name="qmode" id="qm-est" class="qm-in" checked><input type="radio" name="qmode" id="qm-usd" class="qm-in">'  # quota-estimate mode default, no-JS safe
 

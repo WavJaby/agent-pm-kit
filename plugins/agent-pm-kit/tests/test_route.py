@@ -785,7 +785,7 @@ class TestLogObs(unittest.TestCase):
 
 
 class TestRunningAndAccounts(unittest.TestCase):
-    """build_running, running_cost, build_accounts, read_usage_tail (new in S2 round 2; no earlier test). Numbers hand-computed."""
+    """build_running, running_cost, build_accounts over load_meters dict rows. Numbers hand-computed."""
 
     def test_running_cost_sums_open_dispatches_and_subtracts_the_meter_rise(self):
         disp = [(10.0, 4.0), (5.0, 2.0)]  # sums: 7d 15, 5h 6 x spread 1.5 = 9
@@ -814,11 +814,13 @@ class TestRunningAndAccounts(unittest.TestCase):
         self.assertAlmostEqual(out["a1"][0], 0.8, places=9)
         self.assertAlmostEqual(out["a1"][1], 12.0, places=9)
         # 7d meter rose 0.5 in the same window since t1: run7 = 0.8 - 0.5 = 0.3; the 5 h meter has no readings
-        tail = {"claude": {"a1": {"7d": [(now - 700, 10.0, now + 3 * 86400, None), (now - 10, 10.5, now + 3 * 86400, None)], "5h": []}}}
-        self.assertAlmostEqual(rt.build_running(rows, accounts, tail, cfg, {}, rp.NO_BENCH, fits, done, {}, now)[0]["a1"][0], 0.3, places=9)
-        # a new window (reset moved by > 600 s): the rise is the new meter value: 0.8 - 0.1 = 0.7
-        tail_new = {"claude": {"a1": {"7d": [(now - 700, 10.0, now + 3 * 86400, None), (now - 10, 0.1, now + 9 * 86400, None)], "5h": []}}}
-        self.assertAlmostEqual(rt.build_running(rows, accounts, tail_new, cfg, {}, rp.NO_BENCH, fits, done, {}, now)[0]["a1"][0], 0.7, places=9)
+        meters = {"claude": [{"t": now - 700, "acct": "a1", "used7": 10.0, "reset": now + 3 * 86400},
+                             {"t": now - 10, "acct": "a1", "used7": 10.5, "reset": now + 3 * 86400}]}
+        self.assertAlmostEqual(rt.build_running(rows, accounts, meters, cfg, {}, rp.NO_BENCH, fits, done, {}, now)[0]["a1"][0], 0.3, places=9)
+        # a new window (reset moved past RESET_JITTER_S): the rise is the new meter value: 0.8 - 0.1 = 0.7
+        meters_new = {"claude": [{"t": now - 700, "acct": "a1", "used7": 10.0, "reset": now + 3 * 86400},
+                                 {"t": now - 10, "acct": "a1", "used7": 0.1, "reset": now + 9 * 86400}]}
+        self.assertAlmostEqual(rt.build_running(rows, accounts, meters_new, cfg, {}, rp.NO_BENCH, fits, done, {}, now)[0]["a1"][0], 0.7, places=9)
         # no open dispatch on the account -> no entry
         self.assertEqual(rt.build_running([], accounts, {}, cfg, {}, rp.NO_BENCH, fits, done, {}, now), ({}, {}))
 
@@ -827,15 +829,16 @@ class TestRunningAndAccounts(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             with open(os.path.join(d, "accounts.json"), "w", encoding="utf-8") as fh:
                 json.dump({"accounts": {"a1": {"plan": "max5x", "policy": "pace"}}}, fh)
-            tail = {
-                "claude": {
-                    "a1": {"7d": [(now - 900, 15.0, now + 86400, None), (now - 60, 20.0, now + 3 * 86400, 30.0)], "5h": [(now - 60, 5.0, now + 3600)]},
-                    "old": {"7d": [(now - 3600, 50.0, now + 86400, None)], "5h": []},  # 60 min old: stale (> 5 min)
-                    "none": {"7d": [], "5h": [(now - 60, 1.0, now + 3600)]},          # no 7d reading: not an account
-                },
+            meters = {
+                "claude": [
+                    {"t": now - 3600, "acct": "old", "used7": 50.0, "reset": now + 86400},  # 60 min old: stale (> 5 min)
+                    {"t": now - 900, "acct": "a1", "used7": 15.0, "reset": now + 86400},
+                    {"t": now - 60, "acct": "a1", "used7": 20.0, "reset": now + 3 * 86400, "used5": 5.0, "reset5": now + 3600, "scoped": {"Fable": 30.0}},
+                    {"t": now - 60, "acct": "none", "used7": None, "used5": 1.0, "reset5": now + 3600},  # no 7d reading: not an account
+                ],
             }
             with mock.patch.object(rt.ql, "name_of", return_value=None), mock.patch.object(rt.ql, "detected_plans", return_value={}):
-                accts = {a["acct"]: a for a in rt.build_accounts(tail, now, d)}
+                accts = {a["acct"]: a for a in rt.build_accounts(meters, now, d)}
         self.assertEqual(set(accts), {"a1", "old"})
         a1 = accts["a1"]
         # latest reading wins: used7 20 (not 15); the 5 h reading 5; age 1 min
@@ -845,30 +848,41 @@ class TestRunningAndAccounts(unittest.TestCase):
         self.assertTrue(accts["old"]["stale"])
         self.assertIsNone(accts["old"]["used5"])
 
-    def test_read_usage_tail_splits_claude_and_window_platform_rows(self):
-        lines = [
-            {"t": 100, "acct": "a1", "used7": 10, "reset": 500, "used5": 5, "reset5": 200, "scoped": {"Fable": 30}},
-            {"t": 160, "acct": "a1", "used7": 11, "reset": 500},                       # no 5 h reading, no scoped
-            {"t": 170, "platform": "antigravity", "group": "neon", "window": "weekly", "used_pct": 40, "reset_t": 900},
-            {"t": 180, "platform": "antigravity", "group": "neon", "window": "5h", "used_pct": 7, "reset_t": 250},
-            {"t": 190, "platform": "antigravity", "group": "neon", "window": "weekly", "used_pct": None},   # no reading: skipped
+    def test_load_meters_feeds_build_accounts_and_build_running(self):
+        # T1.13: readings at t 100/200/300 (used5 10/12/15, same reset5) -> build_accounts used5 15; dispatch at t 150 -> rise5 = 15 - 10 = 5.
+        now = 350
+        reset7, reset5 = 10000, 5000
+        log_rows = [
+            {"t": 100, "acct": "a1", "used7": 20, "reset": reset7, "used5": 10, "reset5": reset5},
+            {"t": 200, "acct": "a1", "used7": 21, "reset": reset7, "used5": 12, "reset5": reset5},
+            {"t": 300, "acct": "a1", "used7": 22, "reset": reset7, "used5": 15, "reset5": reset5},
         ]
+        cand = {"model": "claude-opus-5-5", "effort": "high", "harness": "claude-code", "budget": "a1"}
+        # One done task at $5.00: pct5h = 5 x 2 = 10, pct7d = 5 x 0.4 = 2; spread 1.0 -> pre-rise run7 = 2, run5 = 10.
+        fits = {"plans": {"max5x": {"opus": {"w5": 2.0, "w7": 0.4}}},
+                "tasks": {"done": [{"kind": "bounded", "usd": {"opus": 5.0}}]}, "ratio": 2.0, "spread": 1.0}
+        done = [("done", "bounded", ("opus", "high", "claude-code"))]
+        disps = [rl.dispatch_row(150, "t1", "bounded", cand)]
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "usage-log.jsonl")
             with open(path, "w", encoding="utf-8", newline="\n") as fh:
-                fh.write("not json\n" + "".join(json.dumps(x) + "\n" for x in lines))
-            out = rt.read_usage_tail(NOW, d)
-            self.assertEqual(out["claude"]["a1"]["7d"], [(100.0, 10.0, 500, 30.0), (160.0, 11.0, 500, None)])
-            self.assertEqual(out["claude"]["a1"]["5h"], [(100.0, 5.0, 200)])
-            self.assertEqual(out["antigravity"]["neon"]["7d"], [(170.0, 40.0, 900, None)])
-            self.assertEqual(out["antigravity"]["neon"]["5h"], [(180.0, 7.0, 250)])
-            # tail_bytes smaller than the file: the partial first line is skipped, only the last line is read
-            with open(path, "w", encoding="utf-8", newline="\n") as fh:
-                fh.write(json.dumps(lines[0]) + "\n" + json.dumps(lines[1]) + "\n")
-            last = json.dumps(lines[1]) + "\n"
-            out2 = rt.read_usage_tail(NOW, d, tail_bytes=len(last.encode()) + 5)
-            self.assertEqual(out2["claude"]["a1"]["7d"], [(160.0, 11.0, 500, None)])
-            self.assertEqual(out2["claude"]["a1"]["5h"], [])
+                fh.writelines(json.dumps(r) + "\n" for r in log_rows)
+            with open(os.path.join(d, "accounts.json"), "w", encoding="utf-8") as fh:
+                json.dump({"accounts": {"a1": {"plan": "max5x", "policy": "pace"}}}, fh)
+            meters = {"claude": rt.ql.load_meters("claude", since=now - rt.qp.RATE_S["7d"], log=path)}
+            with mock.patch.object(rt.ql, "name_of", return_value=None), mock.patch.object(rt.ql, "detected_plans", return_value={}):
+                accounts = rt.build_accounts(meters, now, d)
+        self.assertEqual(len(accounts), 1)
+        self.assertEqual((accounts[0]["used5"], accounts[0]["reset5"]), (15.0, reset5))
+        # latest reading <= 150 is t 100 (used5 10, used7 20); latest <= 350 is t 300 (used5 15, used7 22) -> rise5 = 5, rise7 = 2 -> run5 = 10 - 5 = 5, run7 = 2 - 2 = 0
+        out, _ = rt.build_running(disps, accounts, meters, _cfg(), {}, rp.NO_BENCH, fits, done, {}, now)
+        self.assertAlmostEqual(out["a1"][0], 0.0, places=9)
+        self.assertAlmostEqual(out["a1"][1], 5.0, places=9)
+        # same_window jitter: +60 s <= RESET_JITTER_S (120 s) stays same window (rise5 = 5 -> run5 = 5); +300 s > 120 s is a new window (rise5 = 15 -> run5 = 0)
+        meters_jit = {"claude": [log_rows[0], {**log_rows[2], "reset5": reset5 + 60}]}
+        self.assertAlmostEqual(rt.build_running(disps, accounts, meters_jit, _cfg(), {}, rp.NO_BENCH, fits, done, {}, now)[0]["a1"][1], 5.0, places=9)
+        meters_rst = {"claude": [log_rows[0], {**log_rows[2], "reset5": reset5 + 300}]}
+        self.assertAlmostEqual(rt.build_running(disps, accounts, meters_rst, _cfg(), {}, rp.NO_BENCH, fits, done, {}, now)[0]["a1"][1], 0.0, places=9)
 
 
 class Family(unittest.TestCase):
@@ -1352,6 +1366,109 @@ class TestTrials(unittest.TestCase):
         with mock.patch.object(rt, "_trial_part_cells", return_value={"research:medium": (self.MODEL, "medium", "codex")}):
             got = self.states(rows, self.MODEL, record)[self.MODEL]
         self.assertEqual((got["state"], got["passes"], got["misses"], got["closed_parts"]), ("running", 0, 2, []))
+
+
+class TestTaskWallTime(unittest.TestCase):
+    @staticmethod
+    def _done_rows(task, kind, cand, rounds, t0, outcome="done", cause=None):
+        """Build dispatch + report (+ optional outcome) rows with exact per-round durations in seconds."""
+        rows, t = [], t0
+        for idx, dur in enumerate(rounds):
+            did = f"{task}-{idx}"
+            rows.append(rl.dispatch_row(t, task, kind, cand, project="C:/repo", id=did))
+            if dur is not None:
+                rows.append(rl.report_row(t + dur, task, cand, did, project="C:/repo"))
+                t += dur + 10.0
+            else:
+                t += 10.0
+        if outcome is not None:
+            rows.append(rl.outcome_row(t, task, cand, outcome, cause=cause, project="C:/repo"))
+        return rows
+
+    def test_inputs_median_wall_per_cell_and_kind_excludes_non_done_and_untimed(self):
+        luna = {"model": "gpt-6-luna", "effort": "max", "harness": "codex", "budget": "codex"}
+        opus = {"model": "opus", "effort": "medium", "harness": "claude-code", "budget": "a1"}
+        rows = []
+        # luna bounded done walls: 10, (10+10)=20, 30, 50 min -> median (20+30)/2 = 25.0, n = 4.
+        rows += self._done_rows("b1", "bounded", luna, [600.0], NOW - 20000)
+        rows += self._done_rows("b2", "bounded", luna, [600.0, 600.0], NOW - 18000)
+        rows += self._done_rows("b3", "bounded", luna, [1800.0], NOW - 15000)
+        rows += self._done_rows("b4", "bounded", luna, [3000.0], NOW - 12000)
+        # Non-done and untimed attempts must not enter the median or count.
+        rows += self._done_rows("b5", "bounded", luna, [6000.0], NOW - 10000, outcome="fail", cause="model")
+        rows += self._done_rows("b6", "bounded", luna, [6000.0], NOW - 9000, outcome="abandoned")
+        rows += self._done_rows("b7", "bounded", luna, [6000.0], NOW - 8000, outcome=None)
+        rows += self._done_rows("b8", "bounded", luna, [None], NOW - 7000, outcome="done")
+        # luna design done walls: 15, 25 min -> n = 2 (< OWN_MIN_N = 3), separate from bounded.
+        rows += self._done_rows("d1", "design", luna, [900.0], NOW - 6000)
+        rows += self._done_rows("d2", "design", luna, [1500.0], NOW - 5000)
+        # opus bounded done walls: 10, 17, 30 min -> median 17.0, n = 3 (at OWN_MIN_N).
+        rows += self._done_rows("o1", "bounded", opus, [600.0], NOW - 4000)
+        rows += self._done_rows("o2", "bounded", opus, [1020.0], NOW - 3000)
+        rows += self._done_rows("o3", "bounded", opus, [1800.0], NOW - 2000)
+
+        with tempfile.TemporaryDirectory() as state:
+            rl.append(rows, state)
+            with mock.patch.object(rt.offer_lib, "discover", return_value=({}, [])), \
+                 mock.patch.object(rt.bench_lib, "load", return_value=(None, None)), \
+                 mock.patch.object(rt._config, "effective", return_value=_cfg()):
+                inp = rt._inputs(state, now=NOW, table_kinds=("bounded", "design"))
+        luna_b = inp["tables"]["bounded"]["by_cell"][("gpt-6-luna", "max", "codex")]
+        luna_d = inp["tables"]["design"]["by_cell"][("gpt-6-luna", "max", "codex")]
+        opus_b = inp["tables"]["bounded"]["by_cell"][("opus", "medium", "claude-code")]
+        haiku_b = inp["tables"]["bounded"]["by_cell"][("haiku", "high", "claude-code")]
+        self.assertEqual((luna_b["wall_min"], luna_b["wall_n"]), (25.0, 4))
+        self.assertEqual((luna_d["wall_min"], luna_d["wall_n"]), (None, 2))
+        self.assertEqual((opus_b["wall_min"], opus_b["wall_n"]), (17.0, 3))
+        self.assertEqual((haiku_b["wall_min"], haiku_b["wall_n"]), (None, 0))
+
+    def test_rank_and_board_print_wall_time_and_dash_below_own_min_n(self):
+        cfg, b, f = _cfg(), _bench(), _fits()
+        luna = ("gpt-6-luna", "high", "codex")
+        haiku = ("haiku", "high", "claude-code")
+        opus = ("opus", "medium", "claude-code")
+        own = {(luna, "bounded"): (3.0, 0.0), (haiku, "bounded"): (3.0, 0.0)}
+        wall = {(luna, "bounded"): (99.0, 22), (haiku, "bounded"): (17.0, 2)}
+        table = rp.build_table("bounded", cfg, own, b, f, wall=wall)
+        self.assertEqual((table["by_cell"][luna]["wall_min"], table["by_cell"][luna]["wall_n"]), (99.0, 22))
+        self.assertEqual((table["by_cell"][haiku]["wall_min"], table["by_cell"][haiku]["wall_n"]), (None, 2))
+        self.assertEqual((table["by_cell"][opus]["wall_min"], table["by_cell"][opus]["wall_n"]), (None, 0))
+
+        # Picks remain unchanged (cheapest / most room); rank rows show t <m> m (<n>) or -.
+        accts = [_acct("c1", harness="codex", plan="codex", used7=20.0, left_h=84.0),
+                 _acct("a1", harness="claude-code", plan="max5x", used7=20.0, left_h=84.0)]
+        res = rp.pick("bounded", cfg, table, f, accts, {}, NOW)
+        by_acct = {r["acct"]: r for r in res["accounts"]}
+        self.assertEqual((by_acct["c1"]["wall_min"], by_acct["c1"]["wall_n"]), (99.0, 22))
+        self.assertEqual((by_acct["a1"]["wall_min"], by_acct["a1"]["wall_n"]), (None, 2))
+
+        run = {"res": res, "now": NOW, "bad": 0, "fits_age_h": 1.0, "fits_stale": False,
+               "bench_local": True, "offer_missing": [], "bench_stale": []}
+        rank_out = io.StringIO()
+        with contextlib.redirect_stdout(rank_out):
+            rt.print_report(rt.report(run))
+        rank_lines = rank_out.getvalue().splitlines()
+        c1_line = next(line for line in rank_lines if line.lstrip().startswith("c1 "))
+        a1_line = next(line for line in rank_lines if line.lstrip().startswith("a1 "))
+        self.assertIn("t 99 m (22)", c1_line)
+        self.assertNotIn("t 17 m (2)", a1_line)
+        self.assertIn("  -  ", a1_line)
+
+        # Board JSON and text output carry wall_min/wall_n and print TIME beside OWN N.
+        inp = {"tables": {"bounded": table}, "own_versions": {}}
+        board_json = rt.board_report(inp, ["bounded"])["bounded"]["rows"]
+        by_cell = {r["cell"]: r for r in board_json}
+        self.assertEqual((by_cell["gpt-6-luna high codex"]["wall_min"], by_cell["gpt-6-luna high codex"]["wall_n"]), (99.0, 22))
+        self.assertEqual((by_cell["haiku high claude-code"]["wall_min"], by_cell["haiku high claude-code"]["wall_n"]), (None, 2))
+        board_out = io.StringIO()
+        with mock.patch.object(rt, "_inputs", return_value=inp), contextlib.redirect_stdout(board_out):
+            rt.cmd_board(mock.Mock(state=None, kind="bounded", json=False))
+        board_lines = board_out.getvalue().splitlines()
+        self.assertIn("TIME", board_lines[1])
+        luna_line = next(line for line in board_lines if "gpt-6-luna" in line and "high" in line)
+        haiku_line = next(line for line in board_lines if "haiku" in line and "high" in line)
+        self.assertIn("t 99 m (22)", luna_line)
+        self.assertNotIn("t 17 m (2)", haiku_line)
 
 
 if __name__ == "__main__":
