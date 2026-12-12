@@ -767,7 +767,7 @@ def tok_block(rows, recs, fam, fit5, window5, ivs=None, unit=None, platform=q.DE
 
 
 def projection(f):
-    """Chart projection of one forecast row -> [t_end, %_end] or None: 7d -> (reset, P); 5h out -> (run-out, 100); 5h lasts / idle -> (reset, % at reset); else none."""
+    """Chart projection of one forecast row -> [t_end, %_end] or None: 7d -> (reset, at-reset total); 5h out -> (run-out, 100); 5h lasts / idle -> (reset, % at reset); else none."""
     if f["quota"] == "7d":
         return [f["reset"], f["at_reset"]] if f["reset"] is not None and f["at_reset"] is not None else None
     if f["status"] == "out":
@@ -808,7 +808,7 @@ def fc_verdict(f, now_t):
 
 
 def forecast_html(fcs, multi, rates, now_t=0, platform=q.DEFAULT_PLATFORM):
-    """Forecast table of one platform. Each row carries its inputs and results as data-*; 7d at-reset is P from pace_projection. quota_report_check re-derives rows from the log; times are <time data-t> so the page time zone applies."""
+    """Forecast table of one platform. Each row carries its inputs and results as data-*; 7d at-reset is min(100, used7 + P). quota_report_check re-derives rows from the log; times are <time data-t> so the page time zone applies."""
     tm = time_tag
     rows = []
     for f in fcs:

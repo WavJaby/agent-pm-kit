@@ -153,24 +153,62 @@ def window_ratio(rows, pooled=False):
     return {ac: st for ac, ds in by.items() if (st := _ratio_stats(ds)) is not None}
 
 
-def _project_7d(k, u5, t5, T, n5, r5):
-    """7d % projected used by reset at 5h burn rate r5 (%/h), each 5h window capped at 100 %."""
-    r = max(0.0, float(r5))
+def _project_7d(k, u5, t5, T, n5, rate):
+    """7d % added by reset at rate (%/h), each 5h window capped at 100 %."""
+    r = max(0.0, float(rate))
     cur = min(max(0.0, 100.0 - u5), r * min(t5, T)) if t5 > 0 else 0.0
-    return k * (cur + n5 * min(100.0, 5.0 * r))
+    h5 = q.WINDOW_S["5h"] / 3600.0
+    return k * (cur + n5 * min(100.0, h5 * r))
 
 
-def pace_projection(acct, fc5, k, now):
-    """Pure 5h-clamped 7d pace projection for one account at `now`.
+def _full_at7(used7, u5, t5, T, k, r, now):
+    """First 7d-full time before reset, with 5h caps and reset gaps."""
+    h5 = q.WINDOW_S["5h"] / 3600.0
+    r = max(0.0, float(r))
+    need = (100.0 - float(used7)) / float(k)
+    horizon = float(now) + float(T) * 3600.0
+    if need <= 0.0:
+        return float(now) if now < horizon else None
+    if r <= 0.0:
+        return None
+
+    if t5 > 0.0:
+        active_h = min(float(t5), float(T))
+        delivered = min(max(0.0, 100.0 - float(u5)), r * active_h)
+        if need <= delivered:
+            full_at = float(now) + need / r * 3600.0
+            return full_at if full_at < horizon else None
+        need -= delivered
+        start = float(now) + active_h * 3600.0
+        if active_h < t5 or start >= horizon:
+            return None
+    else:
+        start = float(now)
+
+    while start < horizon:
+        active_h = min(h5, (horizon - start) / 3600.0)
+        delivered = min(100.0, r * active_h)
+        if need <= delivered:
+            full_at = start + need / r * 3600.0
+            return full_at if full_at < horizon else None
+        need -= delivered
+        start += h5 * 3600.0
+    return None
+
+
+def pace_projection(acct, fc5, k, now, r7_24h=None):
+    """Pure two-window 7d pace projection for one account at `now`, with 5h quota caps.
     Inputs: acct dict (used7, reset7, reset_at?, used5?, reset5?, policy?, stale?), fc5 = forecast(..., '5h', RATE_S['5h']) or None, k = {value, lo, hi, n} or None.
-    -> dict: k, k_n, r5, r5_hi, target7, cap7 (D), clamp7, at_reset7 (P), now7, surplus, bind5."""
+    r7_24h = the existing 24h forecast rate (%7d/h), converted to 5h-equivalent by dividing by k.
+    -> dict: k, k_n, r5, r5_hi, target7, cap7 (D), clamp7, pace_added7 (P), at_reset7 (capped total), full_at7, now7, surplus, bind5."""
     k_val = k.get("value") if isinstance(k, dict) and k.get("n", 0) > 0 else None
     k_ok = k_val is not None and k_val > 0
     k_n = int(k.get("n", 0)) if isinstance(k, dict) else 0
     k_hi = float(k["hi"]) if k_ok and k.get("hi") is not None else (float(k_val) if k_ok else None)
 
     out = {"k": float(k_val) if k_ok else None, "k_n": k_n, "r5": None, "r5_hi": None,
-           "target7": None, "cap7": None, "clamp7": None, "at_reset7": None, "now7": None, "surplus": False, "bind5": False}
+           "target7": None, "cap7": None, "clamp7": None, "pace_added7": None, "at_reset7": None, "full_at7": None,
+           "now7": None, "surplus": False, "bind5": False}
     u7_raw = acct.get("used7")
     if u7_raw is None:
         return out
@@ -193,7 +231,8 @@ def pace_projection(acct, fc5, k, now):
         t5 = float(r5_reset - now) / 3600.0
     else:
         u5, t5 = 0.0, 0.0
-    n5 = max(0.0, T - t5) / 5.0
+    h5 = q.WINDOW_S["5h"] / 3600.0
+    n5 = max(0.0, T - t5) / h5
 
     r5 = fc5.get("rate") if isinstance(fc5, dict) else None
     if r5 is not None:
@@ -213,15 +252,22 @@ def pace_projection(acct, fc5, k, now):
     out["cap7"] = D
     out["clamp7"] = cap_left / T
 
-    if r5 is None:
+    r24_equiv = float(r7_24h) / float(k_val) if r7_24h is not None else None
+    rates = [float(v) for v in (r5, r24_equiv) if v is not None]
+    if not rates:
         return out
-    P = _project_7d(float(k_val), u5, t5, T, n5, r5)
-    out["at_reset7"] = P
+    r = max(0.0, max(rates))
+    P = _project_7d(float(k_val), u5, t5, T, n5, r)
+    out["pace_added7"] = P
+    out["at_reset7"] = min(100.0, u7 + P)
+    out["full_at7"] = _full_at7(u7, u5, t5, T, k_val, r, now)
     out["now7"] = P / T
     pol = acct.get("policy", "pace")
-    if pol == "pace" and not acct.get("stale") and u7 < 100.0 and u5 < 100.0 and out["r5_hi"] is not None:
-        P_hi = _project_7d(k_hi, u5, t5, T, n5, out["r5_hi"])
-        out["surplus"] = P_hi < cap_left
+    if pol == "pace" and not acct.get("stale") and u7 < 100.0 and u5 < 100.0:
+        rates_hi = [out["r5_hi"]] if out["r5_hi"] is not None else []
+        if r7_24h is not None:
+            rates_hi.append(float(r7_24h) / float(k_val))
+        out["surplus"] = bool(rates_hi) and all(_project_7d(k_hi, u5, t5, T, n5, rate) < cap_left for rate in rates_hi)
     return out
 
 
@@ -848,7 +894,7 @@ def pool_of(platform, rows, recs, sess, a, now_t, pol=None):
                 "used5": last5.get("used5") if last5 else None, "reset5": last5.get("reset5") if last5 else None,
                 "policy": q.policy_of(pol, ac, now_t)}
         k = k75_by_acct.get(ac) if k75_by_acct else k75
-        p = pace_projection(acct, fc_by.get((ac, "5h")), k, now_t)
+        p = pace_projection(acct, fc_by.get((ac, "5h")), k, now_t, f7.get("rate"))
         f7["at_reset"] = p["at_reset7"]
     d["excluded"], d["sus_line"], d["sus_hr"], d["sers"], d["hours"] = pool_hours(rows, recs, d["fits"], d["rules"])
     d["xcheck"] = xcheck(rows)

@@ -365,6 +365,8 @@ def build_accounts(meters, now, state=None, fits=None, spend=None):
             plan = plan_by_ac[ac]
             fc5 = qp.forecast(l_rows, ac, "5h", qp.RATE_S["5h"])
             fc7 = qp.forecast(l_rows, ac, "7d", qp.RATE_S["7d"])
+            # r7_24h is in 7d %/h; pace_projection converts it to 5h %/h with k.
+            r7_24h = fc7["rate"] if fc7 is not None else None
             k_ent = ((fits or {}).get("k75") or {}).get(plan)
             acct_dict = {
                 "acct": ac, "budget": rl.budget_id(ac), "harness": harness, "platform": plat,
@@ -375,9 +377,9 @@ def build_accounts(meters, now, state=None, fits=None, spend=None):
                 "err5": r5.get("err5") if r5 else None, "reset5": r5.get("reset5") if r5 else None,
                 "age_min": round(age_min, 1), "stale": age_min > stale_m,
             }
-            proj = qp.pace_projection(acct_dict, fc5, k_ent, now)
+            proj = qp.pace_projection(acct_dict, fc5, k_ent, now, r7_24h)
             acct_dict.update(proj)
-            acct_dict["r7_24h"] = fc7["rate"] if fc7 is not None else None
+            acct_dict["r7_24h"] = r7_24h
             accts.append(acct_dict)
     return accts
 
@@ -610,7 +612,8 @@ def _wall_str(row):
 
 def _surplus_line(p, sp):
     lbl = _acct_label(p)
-    at_reset = "-" if p.get("at_reset7") is None else f"{p['at_reset7']:.0f}"
+    # This S6 comparison uses added P; at_reset7 now includes used7.
+    at_reset = "-" if sp.get("pace_added7") is None else f"{sp['pace_added7']:.0f}"
     left7, cap7 = p.get("left_pct"), p.get("cap7")
     cap_left = None if left7 is None else (min(left7, cap7) if cap7 is not None else left7)
     cap_str = "-" if cap_left is None else f"{cap_left:.0f}"

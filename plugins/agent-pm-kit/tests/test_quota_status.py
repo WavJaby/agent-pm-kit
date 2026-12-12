@@ -107,28 +107,30 @@ class StateAndLine(unittest.TestCase):
         # room 1.00; left 50 % of the week; time-left 50 %; used5 10; used7 50; no rates/k -> dashes; resets 84 h and 2 h ahead
         r = row(acct(name="work", t3_provider="prov_w"))
         got = qs.line(dict(r, state=qs.state_of(r)))
-        self.assertEqual(got, f"aaaa00000001 [work, prov_w] open room 1.00 left 50 % time-left 50 % used5 10 used7 50 r5 - %/h r7 - %/h now7 - %/h target - %/h clamp - %/h at-reset - % 7d reset {when(NOW + 84 * H)} 5h reset {when(NOW + 2 * H)}")
+        self.assertEqual(got, f"aaaa00000001 [work, prov_w] open room 1.00 left 50 % time-left 50 % used5 10 used7 50 r5 - %/h r7 - %/h now7 - %/h target - %/h clamp - %/h at-reset - % full - 7d reset {when(NOW + 84 * H)} 5h reset {when(NOW + 2 * H)}")
 
     def test_line_of_a_closed_account_without_a_reading_prints_dashes(self):
         a = acct(used7=None)
         r = row(a)
         got = qs.line(dict(r, state=qs.state_of(r)))
-        self.assertEqual(got, "aaaa00000001 closed no reading room - left - % time-left - % used5 - used7 - r5 - %/h r7 - %/h now7 - %/h target - %/h clamp - %/h at-reset - % 7d reset - 5h reset -")  # route_pick's no-reading row carries no reset
+        self.assertEqual(got, "aaaa00000001 closed no reading room - left - % time-left - % used5 - used7 - r5 - %/h r7 - %/h now7 - %/h target - %/h clamp - %/h at-reset - % full - 7d reset - 5h reset -")  # route_pick's no-reading row carries no reset
 
     def test_line_live_estimate_rates_and_tags(self):
         # Live estimates (err < 0.5) print <meter> (~<est>); bare integers (err = 0.5) and Antigravity (err = 0) omit (~x).
         # left7 = 100 - 19.8 = 80.2; cap7 = 30.0 -> clamped room = 30.0 / 50.0 = 0.60.
         a = acct(used5=40.1, meter5=40.0, err5=0.25, used7=19.8, meter7=20.0, err7=0.25,
-                 r5=10.0, r7_24h=0.50, now7=1.50, target7=8.00, clamp7=3.00, cap7=30.0, at_reset7=15.0, surplus=True, bind5=False)
+                 r5=10.0, r7_24h=0.50, now7=1.50, target7=8.00, clamp7=3.00, cap7=30.0, at_reset7=34.8,
+                 full_at7=NOW + H, surplus=True, bind5=False)
         r = row(a)
         got = qs.line(dict(r, state=qs.state_of(r)))
-        self.assertEqual(got, f"aaaa00000001 open room 0.60 left 80 % time-left 50 % used5 40 (~40.1) used7 20 (~19.8) r5 10.0 %/h r7 0.50 %/h now7 1.50 %/h target 8.00 %/h clamp 3.00 %/h at-reset 15 % surplus 7d reset {when(NOW + 84 * H)} 5h reset {when(NOW + 2 * H)}")
+        self.assertEqual(got, f"aaaa00000001 open room 0.60 left 80 % time-left 50 % used5 40 (~40.1) used7 20 (~19.8) r5 10.0 %/h r7 0.50 %/h now7 1.50 %/h target 8.00 %/h clamp 3.00 %/h at-reset 35 % full {when(NOW + H)} surplus 7d reset {when(NOW + 84 * H)} 5h reset {when(NOW + 2 * H)}")
         # Bare integer (err = 0.5): no (~x); bind5 overrides surplus.
         a_bare = acct(used5=88.0, meter5=88.0, err5=0.5, used7=50.0, meter7=50.0, err7=0.5,
-                      r5=43.0, r7_24h=1.20, now7=3.11, target7=0.60, clamp7=3.11, cap7=501.0, at_reset7=501.0, surplus=False, bind5=True)
+                      r5=43.0, r7_24h=1.20, now7=3.11, target7=0.60, clamp7=3.11, cap7=501.0, at_reset7=100.0,
+                      full_at7=NOW + 3 * H, surplus=False, bind5=True)
         r_bare = row(a_bare)
         got_bare = qs.line(dict(r_bare, state=qs.state_of(r_bare)))
-        self.assertIn("used5 88 used7 50 r5 43.0 %/h r7 1.20 %/h now7 3.11 %/h target 0.60 %/h clamp 3.11 %/h at-reset 501 % bind5 7d reset ", got_bare)
+        self.assertIn(f"used5 88 used7 50 r5 43.0 %/h r7 1.20 %/h now7 3.11 %/h target 0.60 %/h clamp 3.11 %/h at-reset 100 % full {when(NOW + 3 * H)} bind5 7d reset ", got_bare)
         # Antigravity (err = 0.0): no (~x)
         a_ag = acct(used5=5.0, meter5=5.0, err5=0.0, used7=30.0, meter7=30.0, err7=0.0)
         self.assertIn("used5 5 used7 30 r5 - %/h ", qs.line(dict(row(a_ag), state="open")))
@@ -184,7 +186,7 @@ class Printed(unittest.TestCase):
             self.assertEqual(js.returncode, 0, js.stderr)
             rows = json.loads(js.stdout)
             self.assertEqual({x["acct"]: x["state"] for x in rows}[work], "open")
-            d4_keys = {"meter5", "meter7", "err5", "err7", "k", "k_n", "r5", "r7_24h", "now7", "target7", "clamp7", "cap7", "at_reset7", "surplus", "bind5"}
+            d4_keys = {"meter5", "meter7", "err5", "err7", "k", "k_n", "r5", "r7_24h", "now7", "target7", "clamp7", "cap7", "at_reset7", "full_at7", "surplus", "bind5"}
             for x in rows:
                 self.assertTrue(d4_keys.issubset(x.keys()), sorted(d4_keys - set(x.keys())))
             g = self._run(home, "--platform", "antigravity")

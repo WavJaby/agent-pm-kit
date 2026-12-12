@@ -485,7 +485,7 @@ def eval_cell_on_account(cell, p_info, cost, acct, run7, run5, spread, now, unco
                 "benchmark_usd": cost.get("benchmark_usd"), "uncosted": uncosted, "quota_unknown": False, "plan": acct.get("plan"),
                 "used5": None, "meter5": None, "err5": None, "run5": run5, "c5_p80": None, "fit5": None, "closed": "no reading", "reset7": None, "reset5": None,
                 "k": acct.get("k"), "k_n": acct.get("k_n", 0), "r5": None, "r7_24h": None, "now7": None,
-                "target7": None, "clamp7": None, "cap7": None, "at_reset7": None, "surplus": False, "bind5": False}
+                "target7": None, "clamp7": None, "cap7": None, "at_reset7": None, "full_at7": None, "surplus": False, "bind5": False}
 
     # 7d window: unstarted / expired -> 0% used, full week left
     eff_reset = acct.get("reset_at") if acct.get("reset_at") and acct["reset_at"] > now else r7
@@ -549,7 +549,8 @@ def eval_cell_on_account(cell, p_info, cost, acct, run7, run5, spread, now, unco
             "used5": u5, "meter5": meter5, "err5": err5, "run5": run5, "c5_p80": c5_p80, "fit5": fit5, "closed": closed, "reset7": eff_reset, "reset5": r5,
             "k": acct.get("k"), "k_n": acct.get("k_n", 0), "r5": acct.get("r5"), "r7_24h": acct.get("r7_24h"),
             "now7": acct.get("now7"), "target7": acct.get("target7"), "clamp7": acct.get("clamp7"), "cap7": cap7,
-            "at_reset7": acct.get("at_reset7"), "surplus": bool(acct.get("surplus", False)) and pol == "pace" and not acct.get("stale") and not closed,
+            "at_reset7": acct.get("at_reset7"), "full_at7": acct.get("full_at7"),
+            "surplus": bool(acct.get("surplus", False)) and pol == "pace" and not acct.get("stale") and not closed,
             "bind5": bool(acct.get("bind5", False))}
 
 
@@ -679,11 +680,13 @@ def pick(kind, cfg, table, fits, accounts, running_by_acct, now, providers=None,
                 surplus_by_acct[a["acct"]] = {
                     "basis": "wall", "wall_min": best_a["wall_min"], "wall_n": int(best_a["wall_n"]),
                     "cheapest_cell": cheapest_a["cell"], "cheapest_wall_min": cheapest_a["wall_min"], "cheapest_wall_n": int(cheapest_a["wall_n"] or 0),
+                    "pace_added7": a.get("pace_added7"),
                 }
             else:
                 surplus_by_acct[a["acct"]] = {
                     "basis": "no timed cell", "wall_min": None, "wall_n": 0,
                     "cheapest_cell": cheapest_a["cell"], "cheapest_wall_min": cheapest_a["wall_min"], "cheapest_wall_n": int(cheapest_a["wall_n"] or 0),
+                    "pace_added7": a.get("pace_added7"),
                 }
         acct_rows.append(best_a)
         if not best_a["closed"]:

@@ -368,7 +368,7 @@ def check_ranges(slots, rows, now, ends):
 
 
 def forecast_check(rows, acct, quota, rate_s, k75=None, reset_at=None):
-    """Independent run-out forecast over rows; 7d at-reset uses the D1 5h-clamped P from k75 and the independent 5h rate."""
+    """Independent run-out forecast; 7d at-reset is min(100, used7 + P) using max(r5, r7_24h / k75)."""
     used, reset = q.QUOTAS[quota]
     s = [r for r in rows if r.get("acct") == acct and r.get(used) is not None]
     last = s[-1]
@@ -384,22 +384,28 @@ def forecast_check(rows, acct, quota, rate_s, k75=None, reset_at=None):
         if not isinstance(k75, dict) or k75.get("n", 0) <= 0 or k75.get("value") is None or k75["value"] <= 0:
             return None
         fc5 = forecast_check(rows, acct, "5h", RATE_S["5h"])
-        if fc5["rate"] is None:
+        rates = [float(fc5["rate"])] if fc5["rate"] is not None else []
+        if out["rate"] is not None:
+            rates.append(float(out["rate"]) / float(k75["value"]))
+        if not rates:
             return None
         now = last["t"]
         reset7 = last.get("reset")
         effective_reset = reset_at if reset_at is not None and reset_at > now else reset7
         T = q.WINDOW_S["7d"] / 3600 if effective_reset is None or effective_reset <= now else max(float(effective_reset - now), 1.0) / 3600
+        u7 = 0.0 if effective_reset is None or effective_reset <= now else float(last[used])
         s5 = [r for r in rows if r.get("acct") == acct and r.get("used5") is not None]
         last5 = s5[-1] if s5 else None
         if last5 is not None and last5.get("reset5") is not None and last5["reset5"] > now:
             u5, t5 = float(last5["used5"]), float(last5["reset5"] - now) / 3600
         else:
             u5, t5 = 0.0, 0.0
-        n5 = max(0.0, T - t5) / 5.0
-        r5 = max(0.0, float(fc5["rate"]))
-        cur = min(max(0.0, 100.0 - u5), r5 * min(t5, T)) if t5 > 0 else 0.0
-        return float(k75["value"]) * (cur + n5 * min(100.0, 5.0 * r5))
+        h5 = q.WINDOW_S["5h"] / 3600.0
+        n5 = max(0.0, T - t5) / h5
+        rate = max(0.0, *rates)
+        cur = min(max(0.0, 100.0 - u5), rate * min(t5, T)) if t5 > 0 else 0.0
+        added = float(k75["value"]) * (cur + n5 * min(100.0, h5 * rate))
+        return min(100.0, u7 + added)
 
     def finish(status, at_reset=None):
         return {**out, "status": status, "at_reset": pace_at_reset() if quota == "7d" else at_reset}
@@ -849,7 +855,7 @@ def check_forecast(page, rows, rates=RATE_S, k75_by_acct=None, reset_at_by_acct=
 
 
 def fc_ends(page):
-    """Forecast rows -> {(acct, quota): {t, u, reset, out, status, end}}; 7d ends at P, 5h out at run-out/100, 5h lasts or idle at reset."""
+    """Forecast rows -> {(acct, quota): {t, u, reset, out, status, end}}; 7d ends at the at-reset total, 5h out at run-out/100, 5h lasts or idle at reset."""
     out = {}
     for st, attrs in FC_ROW.findall(page):
         d = dict(re.findall(r'data-([\w_]+)="([^"]*)"', attrs))
@@ -929,12 +935,12 @@ def drop_reset_stamp(dom, acct, key):
 
 
 def fc_line_selftest():
-    """Stamped projection on the forecast_selftest log. Hand ends: A 5h lasts -> (base + 5 h, 60 %); A 7d P -> (base + 3 d, 69 %); B 7d has no P because its 5h rate is short; B 5h short -> no segment.
+    """Stamped projection on the forecast_selftest log. Hand ends: A 5h lasts -> (base + 5 h, 60 %); A 7d total -> (base + 3 d, 77 %); B 7d has no P because k75 is missing; B 5h short -> no segment.
     Views: all (local tz), all + tz=utc (run-out label in UTC), custom ranges ending before the last sample (no segment) and at base + 4 h (5h segment clipped at 50 %, no end marker); a moved stamped end must FAIL."""
     rows, base, last = forecast_rows()
     fcs = forecast_pool(rows, last)["fcs"]
     ends = fc_ends(qr.forecast_html(fcs, True, RATE_S))
-    hand = {("A", "5h"): (base + 5 * 3600, 60), ("A", "7d"): (base + 3 * 86400, 69)}
+    hand = {("A", "5h"): (base + 5 * 3600, 60), ("A", "7d"): (base + 3 * 86400, 77)}
     bad = 0
     for frag, tz in (("r5=all&r7=all", None), ("r5=all&r7=all&tz=utc", timezone.utc), (f"r5={base}-{base + 3600}&r7={base}-{base + 3600}", None), (f"r5={base}-{base + 4 * 3600}&r7=all", None)):
         dom = mini_dom(rows, last + 60, frag=frag)
@@ -972,7 +978,7 @@ def forecast_pool(rows, now):
 def forecast_selftest():
     """Constructed log (temp-free: rows built in memory). A has 60 s samples for 3 h; used5 rises 1 per 6 min, used7 1 per hour; B's 5h window resets 5 min before its last sample.
     Hand: A 5h rate = 10 %/h, reset in 2 h -> at reset 60. A k75 = 3 / 30 = 0.1; 7d reset in 69 h, active 5h in 2 h, n5 = (69 - 2) / 5 = 13.4; P = 0.1 x (20 + 13.4 x 50) = 69.
-    A's 7d observed rate = 3 / 3 h = 1 %/h, so status lasts; P replaces its observed 77 % at reset. B 5h is short, so its 7d P is unavailable."""
+    A's 7d rate = 3 / 3 h = 1 %7d/h, k75=0.1 -> 10 %5h/h; r=max(10,10)=10 and at-reset=min(100, used7 8 + P 69)=77. B has no k75 window and a short 5h rate, so its projection stays unavailable."""
     rows, base, last = forecast_rows()
     pool = forecast_pool(rows, last)
     fcs = pool["fcs"]
@@ -980,15 +986,15 @@ def forecast_selftest():
     a5, a7, b5, b7 = fc["A", "5h"], fc["A", "7d"], fc["B", "5h"], fc["B", "7d"]
     k75_by_acct = window_ratio_check(rows)
     ok_hand = (abs(k75_by_acct["A"]["value"] - 0.1) < 1e-9 and a5["status"] == "lasts" and abs(a5["rate"] - 10) < 1e-9 and abs(a5["at_reset"] - 60) < 1e-9
-               and a7["status"] == "lasts" and abs(a7["rate"] - 1) < 1e-9 and abs(a7["at_reset"] - 69) < 1e-9 and b5["status"] == "short" and b7["status"] == "idle" and b7["at_reset"] is None)
+               and a7["status"] == "lasts" and abs(a7["rate"] - 1) < 1e-9 and abs(a7["at_reset"] - 77) < 1e-9 and b5["status"] == "short" and b7["status"] == "idle" and b7["at_reset"] is None)
     page = qr.forecast_html(fcs, True, RATE_S)
     good = check_forecast(page, rows, k75_by_acct=k75_by_acct) == 0
     caught = (broken(check_forecast, page.replace('data-status="lasts"', 'data-status="out"', 1), rows, RATE_S, k75_by_acct) >= 1
               and broken(check_forecast, page.replace('data-rate="10.0"', 'data-rate="11.0"', 1), rows, RATE_S, k75_by_acct) >= 1
-              and broken(check_forecast, page.replace('data-at_reset="69.0"', 'data-at_reset="70.0"', 1), rows, RATE_S, k75_by_acct) >= 1)
+              and broken(check_forecast, page.replace('data-at_reset="77.0"', 'data-at_reset="78.0"', 1), rows, RATE_S, k75_by_acct) >= 1)
     ok = ok_hand and good and caught
-    print(f"{'PASS' if ok else 'FAIL'} forecast selftest: A 5h {a5['status']} {a5['rate']:.2f} %/h at reset {a5['at_reset']:.1f} (hand 10 / 60), A 7d {a7['status']} {a7['rate']:.2f} %/h at reset P {a7['at_reset']:.1f} (hand 1 / 69), "
-          f"B 5h {b5['status']} and B 7d P unavailable; checker agrees {good}, corrupted status/rate/P caught {caught}")
+    print(f"{'PASS' if ok else 'FAIL'} forecast selftest: A 5h {a5['status']} {a5['rate']:.2f} %/h at reset {a5['at_reset']:.1f} (hand 10 / 60), A 7d {a7['status']} {a7['rate']:.2f} %/h at-reset total {a7['at_reset']:.1f} (hand P 69 + used7 8 = 77), "
+          f"B 5h {b5['status']} and B 7d projection unavailable; checker agrees {good}, corrupted status/rate/at-reset caught {caught}")
     return int(not ok)
 
 

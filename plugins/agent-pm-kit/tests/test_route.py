@@ -953,10 +953,12 @@ class TestRunningAndAccounts(unittest.TestCase):
         self.assertEqual(res_bare["closed"], "")
 
     def test_build_accounts_attaches_rates_and_pace_projection(self):
-        # T = 10 h, active 5h window t5 = 5 h, u5: 0 -> 10 over 3600 s (r5 = 10 %/h), u7: 19 -> 20 over 3600 s (r7_24h = 1.0 %/h).
+        # T = 10 h, active 5h window t5 = 5 h; u5: 0 -> 10 over 3600 s (r5 = 10 %5h/h), u7: 19 -> 20 (r7_24h = 1 %7d/h).
+        # k=0.15 converts r7_24h to 6.67 %5h/h, so r remains 10.
         # k = 0.15 (lo = hi = 0.15, n = 10), bare integers (err 0.5 each -> r5_hi = 10 + 1/1 = 11.0).
         # n5 = (10 - 5)/5 = 1.0; D = 0.15 * ((100 - 10) + 100 * 1.0) = 28.5; left7 = 80; clamp7 = 28.5 / 10 = 2.85; target7 = 8.0.
-        # P = 0.15 * (min(90, 50) + 1 * min(100, 50)) = 15.0; now7 = 1.5; P_hi = 0.15 * (55 + 55) = 16.5 < 28.5 -> surplus True, bind5 False.
+        # P = 0.15 * (min(90, 50) + 1 * min(100, 50)) = 15; at-reset total=20+15=35; now7=1.5.
+        # P_hi at r5_hi = 0.15 * (55 + 55) = 16.5 < 28.5; at r7/k it is 10.0, so surplus True, bind5 False.
         now = NOW
         reset5 = now + 5 * 3600
         reset7 = now + 10 * 3600
@@ -976,7 +978,8 @@ class TestRunningAndAccounts(unittest.TestCase):
         self.assertAlmostEqual(a1["cap7"], 28.5, places=6)
         self.assertAlmostEqual(a1["target7"], 8.0, places=6)
         self.assertAlmostEqual(a1["clamp7"], 2.85, places=6)
-        self.assertAlmostEqual(a1["at_reset7"], 15.0, places=6)
+        self.assertAlmostEqual(a1["pace_added7"], 15.0, places=6)
+        self.assertAlmostEqual(a1["at_reset7"], 35.0, places=6)
         self.assertAlmostEqual(a1["now7"], 1.5, places=6)
         self.assertEqual((a1["k"], a1["k_n"], a1["surplus"], a1["bind5"]), (0.15, 10, True, False))
 
@@ -1575,7 +1578,8 @@ class TestSurplusPick(unittest.TestCase):
     def _surplus_acct(self, **overrides):
         base = {
             **_acct("a1", used7=20.0, left_h=84.0, used5=10.0),
-            "cap7": 30.0, "at_reset7": 16.0, "now7": 1.60, "clamp7": 3.00,
+            # P=16 remains the S6 comparison; the displayed at-reset total is 20+16.
+            "cap7": 30.0, "pace_added7": 16.0, "at_reset7": 36.0, "now7": 1.60, "clamp7": 3.00,
             "surplus": True, "bind5": False,
         }
         base.update(overrides)
@@ -1595,6 +1599,7 @@ class TestSurplusPick(unittest.TestCase):
         self.assertEqual(res["surplus"], {
             "basis": "wall", "wall_min": 17.0, "wall_n": 12,
             "cheapest_cell": self.CHEAP, "cheapest_wall_min": 99.0, "cheapest_wall_n": 22,
+            "pace_added7": 16.0,
         })
         run = {"res": res, "now": NOW, "bad": 0, "fits_age_h": 1.0, "fits_stale": False,
                "bench_local": True, "offer_missing": [], "bench_stale": []}

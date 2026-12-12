@@ -1,6 +1,6 @@
-"""Checks S2 projection core: window_ratio (k75), pace_projection, fits_view k75 and OWN_MIN_N re-export.
+"""Checks projection core: window_ratio (k75), two-window pace_projection, fits_view k75 and OWN_MIN_N re-export.
 
-Expected values are hand-derived from req329 D1 / T1 (cases 1-3, 6, 9, 10), never computed by calling the code under test.
+Expected values are hand-derived from req329 D1 / T1 and S8 (cases 1-3, 6, 8, 9, 10), never computed by calling the code under test.
 
 Reads: skills/delegation-orchestrator/scripts (quota_pool, quota_lib, quota_fit, route_pick)
 Default: read-only
@@ -77,32 +77,35 @@ class WindowRatioTest(unittest.TestCase):
 class PaceProjectionTest(unittest.TestCase):
     def test_t1_1_codex_snapshot(self):
         # T1.1: k 0.158, u5 88, t5 3.1 h, r5 43, T 161 h -> cur min(12, 133.3) = 12, n5 = 157.9 / 5 = 31.58,
-        # P = 0.158 * (12 + 31.58 * 100) = 0.158 * 3170 = 500.86 = D; bind5 True; surplus False.
+        # P = 0.158 * (12 + 31.58 * 100) = 500.86 = D; displayed total min(100, 56 + P) = 100; bind5 True; surplus False.
         acct = {"used7": 56.0, "reset7": NOW + 161 * 3600, "used5": 88.0, "reset5": NOW + int(3.1 * 3600), "policy": "pace"}
         k = {"value": 0.158, "lo": 0.150, "hi": 0.166, "n": 70}
         p = qp.pace_projection(acct, _fc5(43.0), k, NOW)
         self.assertAlmostEqual(p["cap7"], 500.86, places=2)
-        self.assertAlmostEqual(p["at_reset7"], 500.86, places=2)
+        self.assertAlmostEqual(p["pace_added7"], 500.86, places=2)
+        self.assertAlmostEqual(p["at_reset7"], 100.0, places=2)
         self.assertAlmostEqual(p["clamp7"], 44.0 / 161.0, places=6)
         self.assertTrue(p["bind5"])
         self.assertFalse(p["surplus"])
 
     def test_t1_2_weekly_clamp(self):
         # T1.2: k 0.15, T 10 h, no active 5h window, left7 80 -> D = 0.15 * 200 = 30, clamp7 = 3.0 %/h.
-        # r5 20 -> P = 30: not surplus. r5 10 (span 1 h, bare integers -> r5_hi 11), k_hi 0.15 -> P_hi = 0.15 * 2 * 55 = 16.5 < 30: surplus.
+        # r5 20 -> P = 30: not surplus. r5 10 (span 1 h, bare integers -> r5_hi 11), r24 0, k_hi 0.15 -> P_hi = 16.5 < 30: surplus.
         acct = {"used7": 20.0, "reset7": NOW + 10 * 3600, "used5": 0.0, "reset5": None, "policy": "pace"}
         k = {"value": 0.15, "lo": 0.15, "hi": 0.15, "n": 10}
-        p20 = qp.pace_projection(acct, _fc5(20.0), k, NOW)
+        p20 = qp.pace_projection(acct, _fc5(20.0), k, NOW, 0.0)
         self.assertAlmostEqual(p20["cap7"], 30.0, places=6)
+        self.assertAlmostEqual(p20["pace_added7"], 30.0, places=6)
         self.assertAlmostEqual(p20["clamp7"], 3.0, places=6)
         self.assertAlmostEqual(p20["target7"], 8.0, places=6)
-        self.assertAlmostEqual(p20["at_reset7"], 30.0, places=6)
+        self.assertAlmostEqual(p20["at_reset7"], 50.0, places=6)
         self.assertFalse(p20["surplus"])
         self.assertFalse(p20["bind5"])
 
-        p10 = qp.pace_projection(acct, _fc5(10.0), k, NOW)
+        p10 = qp.pace_projection(acct, _fc5(10.0), k, NOW, 0.0)
         self.assertAlmostEqual(p10["r5_hi"], 11.0, places=6)
-        self.assertAlmostEqual(p10["at_reset7"], 15.0, places=6)  # 0.15 * 2 * 50
+        self.assertAlmostEqual(p10["pace_added7"], 15.0, places=6)
+        self.assertAlmostEqual(p10["at_reset7"], 35.0, places=6)  # used7 20 + P 15
         self.assertAlmostEqual(p10["now7"], 1.5, places=6)
         self.assertTrue(p10["surplus"])
         self.assertFalse(p10["bind5"])
@@ -111,11 +114,33 @@ class PaceProjectionTest(unittest.TestCase):
         # T1.3: r5 0 over 1 h, bare integers -> r5_hi 1, k_hi 0.15, T 100 h, left7 50 -> P_hi = 0.15 * 20 * 5 = 15 < 50: surplus.
         acct = {"used7": 50.0, "reset7": NOW + 100 * 3600, "used5": 0.0, "reset5": None, "policy": "pace"}
         k = {"value": 0.15, "lo": 0.15, "hi": 0.15, "n": 10}
-        p = qp.pace_projection(acct, _fc5(0.0, status="idle"), k, NOW)
+        p = qp.pace_projection(acct, _fc5(0.0, status="idle"), k, NOW, 0.0)
         self.assertAlmostEqual(p["r5_hi"], 1.0, places=6)
-        self.assertAlmostEqual(p["at_reset7"], 0.0, places=6)
+        self.assertAlmostEqual(p["pace_added7"], 0.0, places=6)
+        self.assertAlmostEqual(p["at_reset7"], 50.0, places=6)
         self.assertAlmostEqual(p["now7"], 0.0, places=6)
         self.assertTrue(p["surplus"])
+
+    def test_24h_rate_prevents_idle_hour_surplus_and_caps_at_reset(self):
+        # used7 50 leaves 50; T=100 h gives D=0.15 x 20 x 100=300. r5=0 (r5_hi=1) projects P_hi=15.
+        # r24=0.75 %7d/h / k 0.15 = 5 %5h/h, so P_hi=75 >= left7; P=75 and at-reset=min(100,50+75)=100.
+        acct = {"used7": 50.0, "reset7": NOW + 100 * 3600, "used5": 0.0, "reset5": None, "policy": "pace"}
+        k = {"value": 0.15, "lo": 0.15, "hi": 0.15, "n": 10}
+        p = qp.pace_projection(acct, _fc5(0.0, status="idle"), k, NOW, 0.75)
+        self.assertAlmostEqual(p["pace_added7"], 75.0, places=6)
+        self.assertAlmostEqual(p["at_reset7"], 100.0, places=6)
+        self.assertAlmostEqual(p["now7"], 0.75, places=6)
+        self.assertFalse(p["surplus"])
+
+    def test_full_at7_waits_for_reset_after_a_full_5h_window(self):
+        # used7 50 needs 50 / 0.1 = 500 local 5h quota points. The active window has used5=100 and resets in 2 h.
+        # r=25 fills each future window in 4 h, then waits 1 h. Four full windows take 20 h; the fifth fills at +24 h after reset, so full_at7 is NOW + 2 + 24 = 26 h.
+        acct = {"used7": 50.0, "reset7": NOW + 100 * 3600, "used5": 100.0, "reset5": NOW + 2 * 3600, "policy": "pace"}
+        k = {"value": 0.1, "lo": 0.1, "hi": 0.1, "n": 10}
+        p = qp.pace_projection(acct, _fc5(25.0), k, NOW, 0.0)
+        self.assertAlmostEqual(p["pace_added7"], 196.0, places=6)
+        self.assertAlmostEqual(p["at_reset7"], 100.0, places=6)
+        self.assertAlmostEqual(p["full_at7"], NOW + 26 * 3600, places=6)
 
     def test_t1_6_reset_at_honoured(self):
         # T1.6: reset_at 10 h ahead overrides provider reset7 100 h ahead -> T = 10 h, target7 = 80 / 10 = 8.0, D = 30, clamp7 = 3.0.
@@ -127,7 +152,7 @@ class PaceProjectionTest(unittest.TestCase):
         self.assertAlmostEqual(p["clamp7"], 3.0, places=6)
 
     def test_t1_9_k_missing_and_r5_none(self):
-        # T1.9: k missing -> no surplus, cap7/clamp7/at_reset7/now7 None (room unclamped).
+        # T1.9: k missing -> no surplus, cap7/clamp7/at_reset7/full_at7/now7 None (room unclamped).
         acct = {"used7": 50.0, "reset7": NOW + 100 * 3600, "used5": 0.0, "reset5": None, "policy": "pace"}
         for bad_k in (None, {"value": None, "lo": None, "hi": None, "n": 0}):
             p = qp.pace_projection(acct, _fc5(0.0, status="idle"), bad_k, NOW)
@@ -135,6 +160,7 @@ class PaceProjectionTest(unittest.TestCase):
             self.assertIsNone(p["cap7"])
             self.assertIsNone(p["clamp7"])
             self.assertIsNone(p["at_reset7"])
+            self.assertIsNone(p["full_at7"])
             self.assertIsNone(p["now7"])
             self.assertFalse(p["surplus"])
             self.assertAlmostEqual(p["target7"], 0.5, places=6)
@@ -144,6 +170,7 @@ class PaceProjectionTest(unittest.TestCase):
         p_short = qp.pace_projection(acct, _fc5(None, span_s=300, status="short"), k, NOW)
         self.assertIsNone(p_short["r5"])
         self.assertIsNone(p_short["at_reset7"])
+        self.assertIsNone(p_short["full_at7"])
         self.assertIsNone(p_short["now7"])
         self.assertFalse(p_short["surplus"])
         self.assertAlmostEqual(p_short["cap7"], 300.0, places=6)
