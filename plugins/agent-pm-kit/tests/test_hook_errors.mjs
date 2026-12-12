@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Hook failures (lib/hook-errors.mjs): a forced throw is logged and stays silent; SessionStart reports new rows once, PM sessions only; the log keeps its newest 200 rows; an unreadable mark or log does not break session-note.
+// Hook failures (lib/hook-errors.ts): a forced throw is logged and stays silent; SessionStart reports new rows once, PM sessions only; the log keeps its newest 200 rows; an unreadable mark or log does not break session-note.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";

@@ -412,7 +412,7 @@ test("pace, worker: a delegated session reads its brief against the haiku entry 
   assert.equal(fs.existsSync(path.join(state, "cache", "pace", `worker-${sid(2)}.json`)), false);
 }));
 
-test("capSub: brief Kind -> worker.caps_k sub-key (lib/worker-caps.mjs)", () => {
+test("capSub: brief Kind -> worker.caps_k sub-key (lib/worker-caps.ts)", () => {
   assert.equal(capSub("mechanical"), "one_concept");
   for (const k of ["bounded", "unknown", "design", "plan", "review", "test"]) assert.equal(capSub(k), "impl");
   assert.equal(capSub("research"), null);

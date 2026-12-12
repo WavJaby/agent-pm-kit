@@ -6,8 +6,8 @@
 // notes are worth. Its names are note keys, `<key path>#<symbol>`. The index is rebuilt by notes.py on every write, so it cannot go stale
 // relative to the .note files.
 //
-// Project = notesProject (lib/paths.mjs): the file's own corpus (a worktree maps to its main checkout), else the session's (ev.cwd) when its code root holds the file or the file is in its tree.
-// Key = indexKey (lib/paths.mjs): @code/<rel> for a checkout or worktree of a declared code root other than the project; project-relative for the project's own checkouts and worktrees.
+// Project = notesProject (lib/paths.ts): the file's own corpus (a worktree maps to its main checkout), else the session's (ev.cwd) when its code root holds the file or the file is in its tree.
+// Key = indexKey (lib/paths.ts): @code/<rel> for a checkout or worktree of a declared code root other than the project; project-relative for the project's own checkouts and worktrees.
 // Each source file, and each corpus .md an Edit/Write/MultiEdit targets, appends one row to its project's docs/.agent/.hook-log (where docs/.agent exists):
 // {time, session, transcript, event, tool, file, checkout, outcome}; outcome hit | no-notes | no-index | unmapped | truncated | error:<where> | doc (a corpus .md, no notes lookup).
 // tool = the tool name (Edit, Write, MultiEdit, Read). notes-stop reads the edit rows: this session's, for the code-root files it must check for @@ markers (P-c);
@@ -19,7 +19,7 @@
 
 import { appendFileSync, existsSync, readFileSync, renameSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { PM, WORKER, addContext, role, sticky } from "../../../hooks/sticky.mjs";
+import { PM, WORKER, addContext, role, sticky } from "../../../lib/sticky.ts";
 import { hookError } from "../../../lib/hook-errors.ts";
 import { canonPath, docsPaths, indexKey, layoutOn, notesProject, projectRoot, SOURCE_SUFFIXES } from "../../../lib/paths.ts";
 
@@ -32,7 +32,7 @@ const lede = (key, event) =>
     ? `Hidden notes for ${key} -- read before changing it; one may record why the obvious change was already tried and reverted.`
     : `Hidden notes for ${key}.`;
 
-// Index key of file in project, and the checkout it sits in; {outcome} when it has none. The rule is indexKey's (lib/paths.mjs).
+// Index key of file in project, and the checkout it sits in; {outcome} when it has none. The rule is indexKey's (lib/paths.ts).
 function keyOf(project, file) {
   const k = indexKey(project, file);
   if (typeof k === "object") return k;

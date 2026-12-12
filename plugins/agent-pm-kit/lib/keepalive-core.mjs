@@ -11,7 +11,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { stateRoot } from "./paths.ts";
-import { PM, sticky } from "../hooks/sticky.mjs";
+import { PM, sticky } from "./sticky.ts";
 import { effective } from "./config.mjs";
 
 const TTL_S = 3600; // prompt-cache TTL

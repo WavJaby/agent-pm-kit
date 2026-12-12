@@ -12,7 +12,7 @@ The skill (skills/setup/SKILL.md) asks the user; this tool only does what a choi
   --keep: installed rule names (".md" optional) whose file in <state>/rules is the user's: no apply, --platform included, overwrites it (a missing one is still installed).
     Recorded as setup.json "keep"; omitted -> the recorded set; "" -> none (shipped text back). A name outside the installed set -> refused, nothing changed; a recorded one that left the set is removed with its file.
     compare marks each row of a kept file "kept": true.
-  Module questions come from rules/modules.json {name: {question, example, binds, settings_keys, group?, default?, label?}}; a group (members share group, one question, one label each, one default) is one question with one answer. A module is on = rules imported and the set counts it; no set recorded yet -> on, a group member only as its default (module_on = lib/modules.mjs moduleOn).
+  Module questions come from rules/modules.json {name: {question, example, binds, settings_keys, group?, default?, label?}}; a group (members share group, one question, one label each, one default) is one question with one answer. A module is on = rules imported and the set counts it; no set recorded yet -> on, a group member only as its default (module_on = lib/modules.ts moduleOn).
   The link goes into every dir of this config dir's config-links group (primary + mirrors share CLAUDE.md, not rules/). CLAUDE.md is never written. A rules/agent-pm-kit that is a real dir or a link elsewhere = conflict: JSON {conflicts}, rc 1, nothing changed.
   A CLAUDE.md still holding the retired @-import block (<!-- agent-pm-kit:begin --> .. end) -> compare and apply refuse until migration 0.1.19_rules_dir moved it. A setup.json from before modules (a choice, no "modules"; or choice "merge", per-rule merge retired) -> compare and apply refuse until migration 0.1.19_rules_modules converted it.
   A setup.json naming flat installed names (one-directory <state>/rules, before the audience split) -> compare and apply refuse, sync does nothing, until migration 0.1.25_rules_split converted it.
@@ -64,7 +64,7 @@ from datetime import datetime
 
 PLUGIN_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 sys.path.insert(0, os.path.join(PLUGIN_ROOT, "skills", "delegation-orchestrator", "scripts"))
-from _paths import LOCK_STALE_S, LOCK_WAIT_S, NAME, agy_path, codex_homes, config_dirs, locked, personal_index, replace, state_root  # the one Python home of the name and the state root (lib/paths.mjs is the other)
+from _paths import LOCK_STALE_S, LOCK_WAIT_S, NAME, agy_path, codex_homes, config_dirs, locked, personal_index, replace, state_root  # the one Python home of the name and the state root (lib/paths.ts is the other)
 RULES_DIR = os.path.join(PLUGIN_ROOT, "rules")  # core rule files in shared/ pm/ worker/; modules.json + modules/ beside them (MOD_ROOT)
 AUDIENCES = ("shared", "pm", "worker")  # one dir per audience, the same in <state>/rules; only shared/ reaches a platform's global rules, pm/ + worker/ come from the role-rules hook
 BINDS_DIR = {"all": "shared", "pm": "pm", "workers": "worker"}  # a module's binds -> its audience dir
@@ -705,7 +705,7 @@ def save_keep(keep):
 
 
 def counted_in(name, m, rec):
-    """-> whether the record counts module name, choice aside (lib/modules.mjs counted decides the same, tests/test_parity.py). rec {} = no record.
+    """-> whether the record counts module name, choice aside (lib/modules.ts counted decides the same, tests/test_parity.py). rec {} = no record.
     A group no member of rec["offered"] belongs to (the setup never asked it) -> its default member, so its rule loads before any answer; a group offered with no member chosen -> none; else rec["modules"]; no "modules" -> every non-group module."""
     e = m.get(name, {})
     g = e.get("group")
@@ -725,7 +725,7 @@ def recorded_modules():
 
 def module_on(name, rec=None, mod_root=None):
     """Module choice recorded -> on iff rules imported and counted_in (declined rules: all off); no "modules" recorded (no setup yet, an older record) -> counted_in for no record.
-    lib/modules.mjs moduleOn decides the same for the hooks (tests/test_parity.py)."""
+    lib/modules.ts moduleOn decides the same for the hooks (tests/test_parity.py)."""
     m = manifest(mod_root)
     rec = setup_record() if rec is None else rec
     if not isinstance(rec, dict) or "modules" not in rec:
@@ -2435,7 +2435,7 @@ def modules_selftest(ok, run):
 
 def group_selftest(ok, run):
     """Rule groups on fixture manifests: each manifest refusal names its group or module; pick_modules refuses two members of one group; counted_in and module_on give the same
-    answers on the record cases (tests/test_parity.py runs them against lib/modules.mjs); sync after a group appears in an unchanged-offered record installs its default member."""
+    answers on the record cases (tests/test_parity.py runs them against lib/modules.ts); sync after a group appears in an unchanged-offered record installs its default member."""
     cs = {"group": "cs", "question": "Which?", "example": "e", "binds": "pm", "settings_keys": []}
     tidy = {"question": "Tidy?", "example": "t", "binds": "pm", "settings_keys": []}
 

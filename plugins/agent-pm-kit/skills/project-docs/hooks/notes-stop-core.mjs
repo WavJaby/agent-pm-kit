@@ -23,7 +23,7 @@ import { existsSync, readFileSync, readdirSync, realpathSync, statSync, writeFil
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runTool } from "../../../lib/run-tool.mjs"; // uv from tools.json or PATH, the one way node starts a Python tool
-import { PM, WORKER, role, sticky } from "../../../hooks/sticky.mjs";
+import { PM, WORKER, role, sticky } from "../../../lib/sticky.ts";
 import { canonPath, CODE_KEY, DOCS_TABLE, docsPaths, findRoot, indexKey, KEYED_LINE, keyPath, layoutOn, optInLines, projectRoot, SOURCE_SUFFIXES } from "../../../lib/paths.ts";
 import { hookError } from "../../../lib/hook-errors.ts";
 
@@ -40,7 +40,7 @@ const DRIFT_PY = join(TOOLS, "docs_drift.py");
 const DRIFT_CHECKS = ["dangling", "orphan", "uncovered", "paper-source", "duplicate-id",
                       "stale-date", "index-vs-file", "generated-stale", "data-table", "module-size", "module-data"];
 
-// Project root and its markers: lib/paths.mjs (projectRoot, DOCS_TABLE.ROOT_MARKERS), the same walk as _project.repo_root.
+// Project root and its markers: lib/paths.ts (projectRoot, DOCS_TABLE.ROOT_MARKERS), the same walk as _project.repo_root.
 
 // A plain substring sweep, ahead of `uv run`. Turns where nobody wrote a marker are the
 // overwhelming majority, and this is the difference between paying ~1.4s of uv startup on
@@ -741,7 +741,7 @@ function oneLineCheck(root, ctx) {
     + hits.map((h) => `- ${h}`).join("\n"));
 }
 
-// docs/.agent/.project-docs body: one `<docs-relative path prefix> <owner>` per line, plus keyed settings (lib/paths.mjs KEYED_LINE): `owner: <name> [<checkout>]` lines (one per checkout's PM, ownerOf)
+// docs/.agent/.project-docs body: one `<docs-relative path prefix> <owner>` per line, plus keyed settings (lib/paths.ts KEYED_LINE): `owner: <name> [<checkout>]` lines (one per checkout's PM, ownerOf)
 // and `migration: incremental` (migrationMode); `#` comments and blank lines skipped. Empty file = opted in,
 // nothing owned -> every finding is this session's. Longest prefix wins; `plan/` owns plan/x.md, `plan/x.md` owns that file alone.
 const OWNER_LINE = /^owner:\s*(\S+)(?:\s+(.+?))?\s*$/i; // name, checkout (absolute or relative to the project root; none = the project root's checkout)

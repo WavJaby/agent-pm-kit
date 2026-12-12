@@ -146,10 +146,10 @@ class Parity(unittest.TestCase):
         self.assertEqual(js, _paths.BCP47.pattern)
 
     def test_brief_rule_equal(self):
-        # hooks (sticky.mjs isBrief) and tools (quota_lib.is_brief) decide "worker brief" by one rule: same verdict on every sample
+        # hooks (lib/sticky.ts isBrief) and tools (quota_lib.is_brief) decide "worker brief" by one rule: same verdict on every sample
         samples = ["Act as the implementer sub-agent for this task.\n\nTask: x", "Act as the reviewer and check this", "Role: implementer\nTask: x",
                    "Role: tester", "  Role: designer\r\nx", "Role: boss\nx", "Role: implementer and more", "hello", ""]
-        url = "file:///" + os.path.join(ROOT, "hooks", "sticky.mjs").replace("\\", "/").lstrip("/")
+        url = "file:///" + os.path.join(ROOT, "lib", "sticky.ts").replace("\\", "/").lstrip("/")
         node = run([shutil.which("node"), "--input-type=module", "-e",
                     f"import {{ isBrief }} from {json.dumps(url)}; console.log(JSON.stringify({json.dumps(samples)}.map(isBrief)))"], ROOT)
         sys.path.insert(0, SCRIPTS)
@@ -158,7 +158,7 @@ class Parity(unittest.TestCase):
         self.assertEqual(node, [True, False, True, True, True, False, False, False, False])
 
     def test_sender_line_equal(self):
-        # hooks (sticky.mjs stripSenderHeader) and tools (quota_parse_codex.T3_SENDER_RE, quota_lib.strip_sender) match the T3 sender line by one pattern: same verdict and same text on every sample
+        # hooks (lib/sticky.ts stripSenderHeader) and tools (quota_parse_codex.T3_SENDER_RE, quota_lib.strip_sender) match the T3 sender line by one pattern: same verdict and same text on every sample
         samples = ['[T3 Code: the agent in T3 thread "pm-thread-1" sent this message, not the user.]\n\nAct as the implementer sub-agent for this task.\n\nTask: x',
                    '[T3 Code: the agent in T3 thread "" sent this message, not the user.]\nRole: tester',  # empty id: still a sender line
                    '  [T3 Code: the agent in T3 thread "t" sent this message, not the user.]\r\nhello',
@@ -167,7 +167,7 @@ class Parity(unittest.TestCase):
                    'Owner note.\n[T3 Code: the agent in T3 thread "t" sent this message, not the user.]\nhello',  # not the first line
                    '[T3 Code: the agent in T3 thread "a"b" sent this message, not the user.]\nhello',  # quote in the id
                    'Act as the reviewer and check this', ""]
-        url = "file:///" + os.path.join(ROOT, "hooks", "sticky.mjs").replace("\\", "/").lstrip("/")
+        url = "file:///" + os.path.join(ROOT, "lib", "sticky.ts").replace("\\", "/").lstrip("/")
         node = run([shutil.which("node"), "--input-type=module", "-e",
                     f"import {{ stripSenderHeader }} from {json.dumps(url)}; console.log(JSON.stringify({json.dumps(samples)}.map((s) => stripSenderHeader(s))))"], ROOT)
         sys.path.insert(0, SCRIPTS)
@@ -179,9 +179,9 @@ class Parity(unittest.TestCase):
         self.assertEqual(hit, [True, True, True, False, False, False, False, False, False])
 
     def test_message_key_equal(self):
-        # hooks (sticky.mjs MESSAGE_KEY, the key the Stop gate and the prompt hint name) and tools (_project.MSG_KEY, what `docs_state.py rec` accepts) take one key shape: same verdict on every sample
+        # hooks (lib/sticky.ts MESSAGE_KEY, the key the Stop gate and the prompt hint name) and tools (_project.MSG_KEY, what `docs_state.py rec` accepts) take one key shape: same verdict on every sample
         samples = ["a1b2c3d4.9f3e21aa", "de5340d9.6f77006c", "a1b2c3d4.m7", "a1b2c3d4.9F3E21AA", "a1b2c3d4.9f3e21a", "a1b2c3d4.9f3e21aab", "a1b2c3d.9f3e21aa", "a1b2c3d45.9f3e21aa", "a1b2c3d4", "a1b2c3d4.9f3e21aa\n", "a1b2-3d4.9f3e21aa", ""]
-        url = "file:///" + os.path.join(ROOT, "hooks", "sticky.mjs").replace("\\", "/").lstrip("/")
+        url = "file:///" + os.path.join(ROOT, "lib", "sticky.ts").replace("\\", "/").lstrip("/")
         node = run([shutil.which("node"), "--input-type=module", "-e",
                     f"import {{ MESSAGE_KEY }} from {json.dumps(url)}; console.log(JSON.stringify({json.dumps(samples)}.map((s) => MESSAGE_KEY.test(s))))"], ROOT)
         sys.path.insert(0, os.path.join(ROOT, "skills", "project-docs", "tools"))

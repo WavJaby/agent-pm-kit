@@ -3,9 +3,9 @@
 import assert from "node:assert/strict";
 import path from "node:path";
 import { test } from "node:test";
-import { cjkShare } from "../hooks/cjk.mjs";
+import { cjkShare } from "../lib/cjk.ts";
 import { isChinese, languageVerdict } from "../lib/lang-check.mjs";
-import { PM, WORKER } from "../hooks/sticky.mjs";
+import { PM, WORKER } from "../lib/sticky.ts";
 import { replyLanguage } from "../lib/options.ts";
 import { SID, hook, rows, startPayload, stopPayload, withHome } from "./harness.mjs";
 

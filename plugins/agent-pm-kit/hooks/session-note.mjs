@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// SessionStart hook: Worker -> what to load and follow; PM -> nothing of its own (silent when the lines below are empty). SubagentStart of a plugin worker agent (agents/<role>.md): agentNote, the worker rules its global rules lack. PM: + one line of non-default config values and account policies (lib/config.mjs), + one line of hook errors since the last start (lib/hook-errors.mjs). Worker: + its context caps + the intake command (uv runs this install's docs_graph.py). Never fails the session; an error is logged.
+// SessionStart hook: Worker -> what to load and follow; PM -> nothing of its own (silent when the lines below are empty). SubagentStart of a plugin worker agent (agents/<role>.md): agentNote, the worker rules its global rules lack. PM: + one line of non-default config values and account policies (lib/config.mjs), + one line of hook errors since the last start (lib/hook-errors.ts). Worker: + its context caps + the intake command (uv runs this install's docs_graph.py). Never fails the session; an error is logged.
 import { configLine, effective, FAMILIES, family, forFamily } from "../lib/config.mjs";
 import { hookError, markHookErrorsReported, unreportedHookErrors } from "../lib/hook-errors.ts";
 import fs from "node:fs";
@@ -9,7 +9,7 @@ import { claudeImported, claudePreSplitImported, moduleOn, platformImported, set
 import { NAME, claudeDir, hookErrorLog, layoutOn, projectRoot, stateOn, stateRoot } from "../lib/paths.ts";
 import { NOTE_MAX, fitRules, nativeRuleFiles, preSplit, workerRules } from "../lib/rules.mjs";
 import { CAP_ROWS } from "../lib/worker-caps.ts";
-import { PM, WORKER, addContext, readPayload, replyIsRead, role, sticky } from "./sticky.mjs";
+import { PM, WORKER, addContext, readPayload, replyIsRead, role, sticky } from "../lib/sticky.ts";
 
 // Worker only: a PM loads each skill by its trigger (rules, skill description), never up front: a forced preload cost ~83 KB per PM session.
 // dispatchOnly = state store on, `layout: off` (isDispatchOnly): no project-docs layout rules, no @@ hidden notes.
@@ -94,7 +94,7 @@ function postCompactLine(cwd) {
   return `After this compaction the skill bodies are not reloaded: re-invoke skill \`agent-pm-kit:delegation-orchestrator\`${docs} before the next dispatch or docs write.`;
 }
 
-/** Worker context caps, one line (worker.caps_k via forFamily, worker.wrap_up_pct): the brief Kind -> sub-key rows of lib/worker-caps.mjs CAP_ROWS, + tooling (no Kind: the worker's own choice). model = SessionStart payload model; a known family gets its values inline. runtime "native" = a native Agent role agent (its `<family>:native` entries).
+/** Worker context caps, one line (worker.caps_k via forFamily, worker.wrap_up_pct): the brief Kind -> sub-key rows of lib/worker-caps.ts CAP_ROWS, + tooling (no Kind: the worker's own choice). model = SessionStart payload model; a known family gets its values inline. runtime "native" = a native Agent role agent (its `<family>:native` entries).
  *  No model (startup, resume: the payload has none) or an unknown one: the rows by sub-key, then every family's values; the worker takes its own. "" when the caps are off (for the family, or for every family). */
 export function capLine(model, runtime) {
   const c = effective("delegation-orchestrator");
@@ -121,7 +121,7 @@ export function defaultCapLine() {
   return caps ? `Context cap, soft (rules section Worker) (no Claude family for this model: the default row): ${capPct(c)}. By brief Kind: ${kindsOf((sub) => ` ${capOf(caps, sub)}`)}.` : "";
 }
 
-/** Dispatch-only project: state store on, `layout: off` (lib/paths.mjs). Its layout rules and hidden notes do not apply. No project, no state store, or an error: false (full). */
+/** Dispatch-only project: state store on, `layout: off` (lib/paths.ts). Its layout rules and hidden notes do not apply. No project, no state store, or an error: false (full). */
 export function isDispatchOnly(cwd) {
   try {
     const root = typeof cwd === "string" && cwd ? projectRoot(cwd) : null;

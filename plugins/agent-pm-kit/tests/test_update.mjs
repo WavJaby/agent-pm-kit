@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Update notice: bootstrap tells the PM once, on a plugin version change, the Action needed items of the versions it skipped; lib/changelog.mjs reads them.
+// Update notice: bootstrap tells the PM once, on a plugin version change, the Action needed items of the versions it skipped; lib/changelog.ts reads them.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";

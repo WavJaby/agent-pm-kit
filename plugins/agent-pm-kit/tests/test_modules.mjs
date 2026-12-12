@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// lib/modules.mjs moduleOn: the chosen rule modules as setup.json records them; declined rules switch every module off; no recorded choice -> the default, on.
+// lib/modules.ts moduleOn: the chosen rule modules as setup.json records them; declined rules switch every module off; no recorded choice -> the default, on.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";

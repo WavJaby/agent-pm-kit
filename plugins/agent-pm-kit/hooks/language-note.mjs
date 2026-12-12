@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SessionStart (startup, resume, clear, compact): full reply_language note. UserPromptSubmit: repeat one line because 42 of 111 PM Stop blocks since 2026-11-24 came within three turns of the previous block.
 // Valid reply_language tags get both notes (Stop checks zh* only). PM only; print mode and an unset language are silent. The full note mentions worker English only while rule module `language` is on.
-import { PM, addContext, readPayload, replyIsRead, role, sticky } from "./sticky.mjs";
+import { PM, addContext, readPayload, replyIsRead, role, sticky } from "../lib/sticky.ts";
 import { hookError } from "../lib/hook-errors.ts";
 import { moduleOn } from "../lib/modules.ts";
 import { replyLanguage } from "../lib/options.ts";

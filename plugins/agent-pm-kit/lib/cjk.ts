@@ -2,7 +2,7 @@
 // CJK share of a reply's prose letters; used by lang-check.mjs and the threshold measurement, so both count the same quantity.
 
 /** Drops what is language-neutral: code, URLs, paths, hashes, identifiers, tags. */
-export function prose(t) {
+export function prose(t: string): string {
   return t
     .replace(/^[ \t]*(`{3,}|~{3,})[\s\S]*?(?:^[ \t]*\1[ \t]*$|(?![\s\S]))/gm, " ") // fenced; an unclosed fence runs to the end
     .replace(/(`+)[^`][\s\S]*?\1/g, " ")
@@ -18,7 +18,7 @@ export function prose(t) {
 }
 
 /** {cjk, letters, share}; share is null with no letters. Han only: kana and hangul count as plain letters. */
-export function cjkShare(t) {
+export function cjkShare(t: string): { cjk: number; letters: number; share: number | null } {
   const p = prose(t);
   const cjk = (p.match(/\p{Script=Han}/gu) ?? []).length;
   const letters = (p.match(/\p{L}/gu) ?? []).length;

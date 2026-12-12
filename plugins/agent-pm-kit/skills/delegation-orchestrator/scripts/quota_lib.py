@@ -769,7 +769,7 @@ def brief_core(first):
     return (first[m.end():] if m else (first or "")).strip()
 
 
-# Brief signals = exactly what the kit's own dispatch paths write (hooks/sticky.mjs isBrief, the same two patterns; tests/test_parity.py holds them equal):
+# Brief signals = exactly what the kit's own dispatch paths write (lib/sticky.ts isBrief, the same two patterns; tests/test_parity.py holds them equal):
 # T3's wrapper sentence on its own line, or a first line `Role: <one of the five roles>`. Never a bare prefix a person may type ("Act as the reviewer and ...").
 BRIEF_HEAD_RE = re.compile(r"Act as the \S+ sub-agent for this task\.(\r?\n|$)")
 ROLE_LINE_RE = re.compile(r"Role: (implementer|researcher|designer|reviewer|tester)[ \t]*(\r?\n|$)")
