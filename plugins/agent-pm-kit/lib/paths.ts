@@ -5,28 +5,28 @@ import os from "node:os";
 import path from "node:path";
 
 export const NAME = "agent-pm-kit";
-export const home = () => os.homedir();
+export const home = (): string => os.homedir();
 // Per OS user, not per config dir: log, account policy and registrations describe all accounts together, and plugin data would be deleted on uninstall.
-export const stateRoot = () => path.join(home(), "." + NAME);
-export const accountsFile = () => path.join(stateRoot(), "accounts.json");
+export const stateRoot = (): string => path.join(home(), "." + NAME);
+export const accountsFile = (): string => path.join(stateRoot(), "accounts.json");
 // Same name as _paths.LOG (written by the usage-sample task); pace's silent-without-log gate depends on it.
-export const usageLog = () => path.join(stateRoot(), "usage-log.jsonl");
+export const usageLog = (): string => path.join(stateRoot(), "usage-log.jsonl");
 // Hook failure rows (lib/hook-errors.mjs) and the mark of the last SessionStart report; per OS user, like the log.
-export const hookErrorLog = () => path.join(stateRoot(), "hook-errors.log");
-export const hookErrorMark = () => path.join(stateRoot(), "cache", "hook-errors.mark");
+export const hookErrorLog = (): string => path.join(stateRoot(), "hook-errors.log");
+export const hookErrorMark = (): string => path.join(stateRoot(), "cache", "hook-errors.mark");
 // Config dir the CLI resolves for env: CLAUDE_CONFIG_DIR made absolute (the CLI does no '~' expansion), else ~/.claude. One rule for account.mjs and statusline.mjs.
-export const claudeDir = (env = process.env) => (env.CLAUDE_CONFIG_DIR ? path.resolve(env.CLAUDE_CONFIG_DIR) : path.join(home(), ".claude"));
+export const claudeDir = (env: NodeJS.ProcessEnv = process.env): string => (env.CLAUDE_CONFIG_DIR ? path.resolve(env.CLAUDE_CONFIG_DIR) : path.join(home(), ".claude"));
 
 // Codex homes of this OS user: CODEX_HOME, ~/.codex, each ~/.codex-* dir holding config.toml or auth.json (another tool's dir on the prefix is no home);
 // existing dirs only, deduplicated. Twin: _paths.codex_homes; tests/test_parity.py holds them equal. Name match and dedup ignore case on Windows, as Python's glob / normcase do.
-export function codexHomes(env = process.env) {
-  const fold = (s) => (process.platform === "win32" ? s.toLowerCase() : s);
-  const is = (p, kind) => { try { return statSync(p)[kind](); } catch { return false; } };
-  let names = [];
+export function codexHomes(env: NodeJS.ProcessEnv = process.env): string[] {
+  const fold = (s: string): string => (process.platform === "win32" ? s.toLowerCase() : s);
+  const is = (p: string, kind: "isFile" | "isDirectory"): boolean => { try { return statSync(p)[kind](); } catch { return false; } };
+  let names: string[] = [];
   try { names = readdirSync(home()); } catch { }
   const siblings = names.filter((n) => fold(n).startsWith(".codex-")).map((n) => path.join(home(), n))
     .filter((d) => ["config.toml", "auth.json"].some((f) => is(path.join(d, f), "isFile"))).sort();
-  const out = new Map();
+  const out = new Map<string, string>();
   for (const d of [env.CODEX_HOME, path.join(home(), ".codex"), ...siblings]) {
     if (!d || !is(d, "isDirectory")) continue;
     const key = fold(realPath(d));
@@ -57,18 +57,18 @@ export const DOCS_TABLE = Object.freeze({
   CODE_ROOT: `${PRIVATE}/.code-root`, // the code checkout this corpus cites when it is not the project root; read by codeKey
   UNMANAGED: ["reports", NOTES],
   ROOT_MARKERS: [`docs/${PRIVATE}`, ".git", "pyproject.toml"], // [corpus, repo, project]: the repo bounds the corpus search; project applies only with no repo above cwd
-});
+} as const);
 
 // Suffixes of every language backend (tools/_lang.py). The hooks cannot import Python: this is their mirror of _lang.source_suffixes().
 // Not a DOCS_TABLE key: that table mirrors _project.py key for key.
 export const SOURCE_SUFFIXES = Object.freeze([".py", ".java", ".rs", ".c", ".h", ".js", ".mjs", ".cjs"]);
 
 // The candidate docs/.agent holds the private corpus's own .git: it never marks a project root. Nor does anything at or below docs/.agent.
-export const isPrivateRepo = (dir) => path.basename(dir) === PRIVATE && path.basename(path.dirname(dir)) === "docs";
+export const isPrivateRepo = (dir: string): boolean => path.basename(dir) === PRIVATE && path.basename(path.dirname(dir)) === "docs";
 
 // Nearest dir at or above cwd holding one of markers (names relative to that dir); null when none. Dirs at or below the topmost docs/.agent on the chain are the corpus:
 // never candidates. bound: the search stops after that dir (inclusive); null = the whole chain.
-export function findRoot(cwd, markers, bound = null) {
+export function findRoot(cwd: string, markers: readonly string[], bound: string | null = null): string | null {
   const chain = [];
   for (let dir = path.resolve(cwd); ; dir = path.dirname(dir)) {
     chain.push(dir);
@@ -83,18 +83,18 @@ export function findRoot(cwd, markers, bound = null) {
 // the nearest docs/.agent inside it, else the repo. No repo above cwd: the nearest docs/.agent, else the nearest pyproject.toml. Mirror of _project.repo_root.
 // The corpus belongs to the repo, not the checkout: a linked worktree resolves in its main checkout, cwd mapped to the same relative dir there; the worktree's
 // own docs/.agent is never read (_project.repo_root refuses it; a hook only skips it, it never blocks a session on layout).
-export function projectRoot(cwd) {
+export function projectRoot(cwd: string): string | null {
   const [corpus, repo, project] = DOCS_TABLE.ROOT_MARKERS;
   cwd = realPath(cwd); // the form git reports: 8.3 names expanded (RUNNER~1), symlinks followed (/var -> /private/var); = Path.resolve() in _project
   let git = findRoot(cwd, [repo]);
   let start = cwd;
   const main = git === null ? null : mainCheckout(git);
-  if (main !== null && main !== git) [start, git] = [path.join(main, path.relative(git, cwd)), main];
+  if (main !== null && main !== git) [start, git] = [path.join(main, path.relative(git as string, cwd)), main];
   return findRoot(start, [corpus], git) ?? git ?? findRoot(cwd, [project]);
 }
 
 // Absolute, symlinks and 8.3 names resolved; a missing path only made absolute (Python Path.resolve(strict=False) resolves its existing prefix: same for every existing cwd).
-const realPath = (p) => {
+const realPath = (p: string): string => {
   try {
     return realpathSync.native(p);
   } catch {
@@ -104,45 +104,45 @@ const realPath = (p) => {
 
 // The main worktree of the linked worktree at checkout (its .git file names <main>/.git/worktrees/<n>), native separators; else checkout itself.
 // Itself: a main checkout, a submodule, a worktree of a bare repo or of a submodule (no main checkout above the common dir), an unreadable gitdir. Twin: _project.main_checkout.
-export function mainCheckout(checkout) {
+export function mainCheckout(checkout: string): string {
   const dotgit = path.join(checkout, ".git");
   if (!existsSync(dotgit) || isDir(dotgit)) return checkout;
   const common = commonDir(canonPath(checkout));
-  return common !== null && common.endsWith("/.git") ? path.resolve(parentDir(common)) : checkout;
+  return common !== null && common.endsWith("/.git") ? path.resolve(parentDir(common)!) : checkout;
 }
 
 // docs/.agent/.project-docs lines, `#` comments stripped: a keyed line `<key>: <value>` is a setting (owner, migration), every other line an area `<prefix> <owner>`.
 export const KEYED_LINE = /^[A-Za-z][\w-]*:/;
 export const MIGRATION_LINE = /^migration:\s*(\S+)$/i; // = _project.MIGRATION_LINE (test_parity.py); `incremental` = L11 incremental docs migration
-export const optInLines = (text) => text.split(/\r?\n/).map((l) => l.replace(/#.*/, "").trim()).filter(Boolean);
+export const optInLines = (text: string): string[] => text.split(/\r?\n/).map((l) => l.replace(/#.*/, "").trim()).filter(Boolean);
 
 export const LAYOUT_LINE = /^layout:\s*(\S+)$/i; // = _project.LAYOUT_LINE (test_parity.py); `off` = dispatch-only, absent = on
 
 /** PM state store on (ledger, requests, Stop gate): the .project-docs marker exists (= _project.state_on). The one state gate; a bare docs/.agent dir gates nothing. */
-export function stateOn(root) {
+export function stateOn(root: string): boolean {
   try { return statSync(docsPaths(root).optIn).isFile(); } catch { return false; }
 }
 
 /** Opt-in instant: ts of the last `optin` row of the ledger rows (= _project.opted_in_at): where the Stop gate starts checking manager messages; null = no row (a pre-0.1.22 project). */
-export function optInAt(rows) {
-  return rows.findLast((r) => r.t === "optin" && typeof r.ts === "string")?.ts ?? null;
+export function optInAt(rows: readonly { t?: unknown; ts?: unknown }[]): string | null {
+  return rows.findLast((r): r is { t?: unknown; ts: string } => r.t === "optin" && typeof r.ts === "string")?.ts ?? null;
 }
 
 /** Docs layout on (corpus, drift, hidden notes): stateOn and no `layout: off` line (= _project.layout_on). */
-export function layoutOn(root) {
+export function layoutOn(root: string): boolean {
   if (!stateOn(root)) return false;
   let text;
   try { text = readFileSync(docsPaths(root).optIn, "utf8"); } catch { return false; }
-  return !optInLines(text).some((l) => LAYOUT_LINE.exec(l)?.[1].toLowerCase() === "off");
+  return !optInLines(text).some((l) => LAYOUT_LINE.exec(l)?.[1]!.toLowerCase() === "off");
 }
 
 /** Value of the `migration:` line of the project's .project-docs, lower-cased (= _project.migration_mode); null = none or no file. */
-export function migrationMode(root) {
+export function migrationMode(root: string): string | null {
   let text;
   try { text = readFileSync(docsPaths(root).optIn, "utf8"); } catch { return null; }
   for (const l of optInLines(text)) {
     const m = MIGRATION_LINE.exec(l);
-    if (m) return m[1].toLowerCase();
+    if (m) return m[1]!.toLowerCase();
   }
   return null;
 }
@@ -151,7 +151,7 @@ export function migrationMode(root) {
 export const LOCK_STALE_MS = 60_000;
 
 /** Absolute paths of the docs-layout files of the project at root. prefix "codex-" -> .codex-drift-state. */
-export function docsPaths(root, prefix = "") {
+export function docsPaths(root: string, prefix = "") {
   const docs = path.join(root, "docs");
   const notes = path.join(docs, DOCS_TABLE.NOTES);
   return {
@@ -178,7 +178,7 @@ export function docsPaths(root, prefix = "") {
 // canonPath: forward slashes, no `.`/`..`/empty segments, no trailing slash.
 // UNC host lower-cased, wsl$ = wsl.localhost, WSL distro lower-cased (measured: //wsl.localhost/debian resolves like /Debian), rest case-sensitive; drive letter upper-cased.
 // Split by hand: node's path.posix.normalize collapses a leading //, so UNC cannot go through it.
-export function canonPath(p) {
+export function canonPath(p: unknown): string {
   const s = String(p).replace(/\\/g, "/");
   if (s.startsWith("//")) {
     const [host = "", share, ...rest] = s.slice(2).split("/");
@@ -187,13 +187,13 @@ export function canonPath(p) {
     const out = normSegs(rest, true);
     return out.length ? `${head}/${out.join("/")}` : head;
   }
-  if (/^[A-Za-z]:(\/|$)/.test(s)) return `${s[0].toUpperCase()}:/${normSegs(s.slice(2).split("/"), true).join("/")}`;
+  if (/^[A-Za-z]:(\/|$)/.test(s)) return `${s[0]!.toUpperCase()}:/${normSegs(s.slice(2).split("/"), true).join("/")}`;
   if (s.startsWith("/")) return `/${normSegs(s.slice(1).split("/"), true).join("/")}`;
   return normSegs(s.split("/"), false).join("/");
 }
 
 // `..` climbs only inside the path: a rooted path (drive, UNC share, /) stops at its root; a relative one keeps leading `..`.
-function normSegs(parts, rooted) {
+function normSegs(parts: string[], rooted: boolean): string[] {
   const out = [];
   for (const x of parts) {
     if (x === "" || x === ".") continue;
@@ -204,11 +204,11 @@ function normSegs(parts, rooted) {
   return out;
 }
 
-const isAbs = (p) => /^([A-Za-z]:)?[\\/]/.test(p);
-const absolute = (base, p) => (isAbs(p) ? p : `${base}/${p}`);
-const child = (dir, name) => (dir.endsWith("/") ? `${dir}${name}` : `${dir}/${name}`);
-const under = (f, d) => f === d || f.startsWith(d.endsWith("/") ? d : `${d}/`); // canonical: f is d or below it
-const isDir = (p) => {
+const isAbs = (p: string): boolean => /^([A-Za-z]:)?[\\/]/.test(p);
+const absolute = (base: string, p: string): string => (isAbs(p) ? p : `${base}/${p}`);
+const child = (dir: string, name: string): string => (dir.endsWith("/") ? `${dir}${name}` : `${dir}/${name}`);
+const under = (f: string, d: string): boolean => f === d || f.startsWith(d.endsWith("/") ? d : `${d}/`); // canonical: f is d or below it
+const isDir = (p: string): boolean => {
   try {
     return statSync(p).isDirectory();
   } catch {
@@ -216,8 +216,8 @@ const isDir = (p) => {
   }
 };
 // Root of a canonical path: "/", "X:/", "//host/share" (or "//host"). Parent of a canonical dir; null at its root.
-const isRoot = (c) => c === "/" || /^[A-Z]:\/$/.test(c) || /^\/\/[^/]+(\/[^/]+)?$/.test(c);
-function parentDir(c) {
+const isRoot = (c: string): boolean => c === "/" || /^[A-Z]:\/$/.test(c) || /^\/\/[^/]+(\/[^/]+)?$/.test(c);
+function parentDir(c: string): string | null {
   if (isRoot(c)) return null;
   const p = c.slice(0, c.lastIndexOf("/"));
   if (p === "") return "/";
@@ -226,7 +226,7 @@ function parentDir(c) {
 
 // The gitdir a .git file names, canonical, from its checkout dir (canonical). A POSIX gitdir is git's own path in a native checkout, and maps under the distro in a WSL checkout
 // (//wsl.localhost/<distro>/...); under a drive or other UNC checkout it cannot be mapped: null.
-export function gitdirTarget(raw, dir) {
+export function gitdirTarget(raw: string, dir: string): string | null {
   const s = raw.replace(/\\/g, "/");
   if (s.startsWith("//") || /^[A-Za-z]:\//.test(s)) return canonPath(s);
   if (s.startsWith("/")) {
@@ -240,7 +240,7 @@ export function gitdirTarget(raw, dir) {
 // Canonical git common dir of the checkout at dir: its .git dir, or for a .git file the gitdir it names, reduced to the common dir above worktrees/<name>.
 // Realpath'd: the repo's identity, whatever alias dir or the gitdir line uses (8.3 RUNNER~1, /var -> /private/var; git writes its own realpath).
 // null: .git missing, unreadable, no gitdir line, or the gitdir is not a dir. A submodule's gitdir (.git/modules/x) is its own common dir.
-function commonDir(dir) {
+function commonDir(dir: string): string | null {
   const dotgit = child(dir, ".git");
   if (isDir(dotgit)) return canonPath(realpathSync.native(dotgit));
   let text;
@@ -259,7 +259,7 @@ function commonDir(dir) {
 
 // Nearest dir at or above the file's dir that holds .git (dir or file); null when none. bound: the walk stops after it (inclusive).
 // The first .git found is the answer, readable or not: an unreadable .git is never a reason to look higher.
-function nearestCheckout(file, bound = null) {
+function nearestCheckout(file: string, bound: string | null = null): string | null {
   for (let dir = parentDir(file); dir !== null; dir = parentDir(dir)) {
     if (existsSync(child(dir, ".git"))) return dir;
     if (dir === bound) break;
@@ -268,23 +268,25 @@ function nearestCheckout(file, bound = null) {
 }
 
 // First non-comment line of docs/.agent/.code-root; null when the file is absent or holds no entry.
-function codeRootEntry(root) {
+function codeRootEntry(root: string): string | null {
   const f = `${root}/docs/${DOCS_TABLE.CODE_ROOT}`;
   if (!existsSync(f)) return null;
   return readFileSync(f, "utf8").split("\n").map((l) => l.trim()).find((l) => l && !l.startsWith("#")) ?? null;
 }
 
 // Canonical code root of the project at base: the checkout .code-root names, else base. null: none declared and base holds no .git.
-function codeRootOf(base) {
+function codeRootOf(base: string): string | null {
   const entry = codeRootEntry(base);
   if (entry === null) return existsSync(child(base, ".git")) ? base : null;
   return canonPath(absolute(base, entry));
 }
 
-const relOf = (f, d) => f.slice(d.endsWith("/") ? d.length : d.length + 1); // canonical f below canonical dir d
+const relOf = (f: string, d: string): string => f.slice(d.endsWith("/") ? d.length : d.length + 1); // canonical f below canonical dir d
 export const CODE_KEY = "@code/"; // notes-key prefix of a file in the code root (Python: _project.CODE_PREFIX without the slash)
 
-function placeOf(base, root, f) {
+type Place = { role: "code" | "project"; checkout: string } | "unreadable-gitdir" | "foreign";
+
+function placeOf(base: string, root: string, f: string): Place {
   const checkout = nearestCheckout(f, under(f, base) ? base : null);
   if (checkout === null) return under(f, root) && commonDir(root) === null ? "unreadable-gitdir" : "foreign";
   if (checkout === base) {
@@ -299,7 +301,7 @@ function placeOf(base, root, f) {
   return rootCommon === null ? "unreadable-gitdir" : "foreign";
 }
 
-export function codeKey(project, file) {
+export function codeKey(project: string | null | undefined, file: unknown): "not-a-source" | "no-code-root" | "unreadable-gitdir" | "foreign" | { checkout: string; rel: string } {
   if (!SOURCE_SUFFIXES.some((x) => String(file).endsWith(x))) return "not-a-source";
   if (project == null) return "no-code-root";
   const base = canonPath(project);
@@ -315,7 +317,7 @@ export function codeKey(project, file) {
 // Notes key of a source file (S5b): {key, checkout}, else "unreadable-gitdir" | "unmapped" | "not-a-source". Python twin: _project.index_key; test_parity.py holds both equal.
 // key = `@code/<rel>` iff the project declares a code root other than itself and the file's checkout is that root or a worktree of it.
 // Else project-relative: rel to the file's checkout when that is a checkout of the project's own repo (primary or worktree, nested or not); else rel to the project, for a file in its tree.
-export function indexKey(project, file) {
+export function indexKey(project: string | null | undefined, file: unknown): "not-a-source" | "unmapped" | "unreadable-gitdir" | { key: string; checkout: string } {
   if (!SOURCE_SUFFIXES.some((x) => String(file).endsWith(x))) return "not-a-source";
   if (project == null) return "unmapped";
   const base = canonPath(project);
@@ -329,7 +331,7 @@ export function indexKey(project, file) {
 
 // Inverse of indexKey: the path a notes key names (`@code/<rel>` under the code root, else under the project). null: a code key with no code root.
 // JS only: notes.py resolves keys through its registry, and the Stop hook cannot import it.
-export function keyPath(project, key) {
+export function keyPath(project: string, key: string): string | null {
   const base = canonPath(project);
   if (!key.startsWith(CODE_KEY)) return path.join(base, key);
   const root = codeRootOf(base);
@@ -337,17 +339,17 @@ export function keyPath(project, key) {
 }
 
 // --- which project's notes a source file gets (the hook's pick) ---
-const hasCorpus = (root) => stateOn(root); // the corpus is the project with the state marker: a bare docs/.agent gates nothing
+const hasCorpus = (root: string): boolean => stateOn(root); // the corpus is the project with the state marker: a bare docs/.agent gates nothing
 
 // Canonical git common dir of the project's code root (docs/.agent/.code-root, else the project itself); null: no readable repo.
-export function codeCommonDir(root) {
+export function codeCommonDir(root: string): string | null {
   const code = codeRootOf(canonPath(root));
   return code === null ? null : commonDir(code);
 }
 
 // Corpus covering dir: projectRoot(dir) (a worktree already resolved in its main checkout) when it holds docs/.agent. Canonical root; null: none.
 // unreadable: no corpus, and the root is a checkout whose .git file names an unreadable gitdir, so it could not be placed.
-function corpusOf(dir) {
+function corpusOf(dir: string): { root: string | null; unreadable: boolean } {
   const found = projectRoot(dir);
   if (found === null) return { root: null, unreadable: false };
   const root = canonPath(found);
@@ -358,7 +360,7 @@ function corpusOf(dir) {
 
 // {project, cwdProject, unreadable}. (a) the file's own corpus; (b) else the cwd's corpus when its codeKey holds the file or the file is in its tree; (c) else project null.
 // cwdProject: where an unmapped or error row goes. unreadable: a gitdir the decision needed is unreadable, so the row is error:gitdir, not unmapped.
-export function notesProject(file, cwd) {
+export function notesProject(file: string, cwd: string | null | undefined): { project: string | null; cwdProject: string | null; unreadable: boolean } {
   const own = corpusOf(path.dirname(file));
   if (own.root !== null) return { project: own.root, cwdProject: null, unreadable: false };
   const cwdProject = cwd ? corpusOf(cwd).root : null;

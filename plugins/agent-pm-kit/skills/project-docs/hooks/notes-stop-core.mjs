@@ -24,8 +24,8 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runTool } from "../../../lib/run-tool.mjs"; // uv from tools.json or PATH, the one way node starts a Python tool
 import { PM, WORKER, role, sticky } from "../../../hooks/sticky.mjs";
-import { canonPath, CODE_KEY, DOCS_TABLE, docsPaths, findRoot, indexKey, KEYED_LINE, keyPath, layoutOn, optInLines, projectRoot, SOURCE_SUFFIXES } from "../../../lib/paths.mjs";
-import { hookError } from "../../../lib/hook-errors.mjs";
+import { canonPath, CODE_KEY, DOCS_TABLE, docsPaths, findRoot, indexKey, KEYED_LINE, keyPath, layoutOn, optInLines, projectRoot, SOURCE_SUFFIXES } from "../../../lib/paths.ts";
+import { hookError } from "../../../lib/hook-errors.ts";
 
 // The tools ship beside this hook: the plugin root moves per version, so no home-relative path.
 const TOOLS = join(dirname(fileURLToPath(import.meta.url)), "..", "tools");

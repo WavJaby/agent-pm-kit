@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { tierOf } from "../lib/account-core.mjs";
-import { NAME } from "../lib/paths.mjs";
+import { NAME } from "../lib/paths.ts";
 import { PLUGIN } from "./harness.mjs";
 
 const CLI = path.join(PLUGIN, "lib", "account.mjs");

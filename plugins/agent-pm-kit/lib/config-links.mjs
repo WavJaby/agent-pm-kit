@@ -13,9 +13,9 @@ import { createHash } from "node:crypto";
 import { existsSync, linkSync, lstatSync, mkdirSync, readFileSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PM, addContext, block as blockStop, readPayload, role, sticky } from "../hooks/sticky.mjs";
-import { hookError } from "./hook-errors.mjs";
-import { renameRetry, writeFileAtomic } from "./lockfile.mjs";
-import { stateRoot } from "./paths.mjs";
+import { hookError } from "./hook-errors.ts";
+import { renameRetry, writeFileAtomic } from "./lockfile.ts";
+import { stateRoot } from "./paths.ts";
 
 // fix text names the stable launcher, not this versioned path: old plugin roots are deleted on update
 const FIX = () => `node "${join(stateRoot(), "launch.mjs")}" config-links relink`;

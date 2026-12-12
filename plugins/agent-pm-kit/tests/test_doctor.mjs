@@ -26,7 +26,7 @@ import {
 import { runChecks } from "../lib/doctor.ts";
 import { toolArgv } from "../lib/run-tool.mjs";
 import { PLUGIN, PLUGIN_VERSION, withHome } from "./harness.mjs";
-import { stateRoot } from "../lib/paths.mjs";
+import { stateRoot } from "../lib/paths.ts";
 import { nameRe } from "../lib/redact.ts";
 
 // Only doctor/: live sessions and the sampler add and rename files in the rest of the real state root.

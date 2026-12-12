@@ -8,7 +8,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { NAME } from "../lib/paths.mjs";
+import { NAME } from "../lib/paths.ts";
 import { ancestorArgs, elapsedText, render, roundHalfEven, tokens } from "../lib/statusline-core.mjs";
 import { loadCases, makeWorkspace, SHARED_USAGE } from "./fixtures/statusline/workspace.mjs";
 import { PLUGIN } from "./harness.mjs";

@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { claudeImported, claudePreSplitImported, moduleOn } from "../lib/modules.mjs";
+import { claudeImported, claudePreSplitImported, moduleOn } from "../lib/modules.ts";
 
 function withState(rec, fn) {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), "apk-modules-"));

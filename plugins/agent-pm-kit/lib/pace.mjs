@@ -14,11 +14,11 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PM, WORKER, addContext, firstPrompt, readPayload, replyIsRead, role, sticky } from "../hooks/sticky.mjs";
-import { hookError } from "./hook-errors.mjs";
-import { NAME, home, stateRoot, usageLog } from "./paths.mjs";
+import { hookError } from "./hook-errors.ts";
+import { NAME, home, stateRoot, usageLog } from "./paths.ts";
 import { activeOverrides, activeTemps, configLine, effective, family, forFamily, localWhen, storedKey } from "./config.mjs";
 import { toolArgv } from "./run-tool.mjs";
-import { KIND_LINE, capSub } from "./worker-caps.mjs";
+import { KIND_LINE, capSub } from "./worker-caps.ts";
 
 const SCRIPTS = fileURLToPath(new URL("../skills/delegation-orchestrator/scripts/", import.meta.url));
 const STATE_DIR = join(stateRoot(), "cache", "pace");

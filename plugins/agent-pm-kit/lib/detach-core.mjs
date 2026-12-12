@@ -6,7 +6,7 @@
 // The launcher is also the one place that sees the exit code, so every platform goes through it: non-zero or no start -> one hook-errors.log row with the last output line.
 import { spawn } from "node:child_process";
 import path from "node:path";
-import { hookError } from "./hook-errors.mjs";
+import { hookError } from "./hook-errors.ts";
 import { pluginRoot } from "./plugin-root.ts";
 
 const TAIL = 2000; // chars of output kept for the last line; hookError cuts its message anyway

@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: MIT
 // SessionStart hook: Worker -> what to load and follow; PM -> nothing of its own (silent when the lines below are empty). SubagentStart of a plugin worker agent (agents/<role>.md): agentNote, the worker rules its global rules lack. PM: + one line of non-default config values and account policies (lib/config.mjs), + one line of hook errors since the last start (lib/hook-errors.mjs). Worker: + its context caps + the intake command (uv runs this install's docs_graph.py). Never fails the session; an error is logged.
 import { configLine, effective, FAMILIES, family, forFamily } from "../lib/config.mjs";
-import { hookError, markHookErrorsReported, unreportedHookErrors } from "../lib/hook-errors.mjs";
+import { hookError, markHookErrorsReported, unreportedHookErrors } from "../lib/hook-errors.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { claudeImported, claudePreSplitImported, moduleOn, platformImported, setupRecord } from "../lib/modules.mjs";
-import { NAME, claudeDir, hookErrorLog, layoutOn, projectRoot, stateOn, stateRoot } from "../lib/paths.mjs";
+import { claudeImported, claudePreSplitImported, moduleOn, platformImported, setupRecord } from "../lib/modules.ts";
+import { NAME, claudeDir, hookErrorLog, layoutOn, projectRoot, stateOn, stateRoot } from "../lib/paths.ts";
 import { NOTE_MAX, fitRules, nativeRuleFiles, preSplit, workerRules } from "../lib/rules.mjs";
-import { CAP_ROWS } from "../lib/worker-caps.mjs";
+import { CAP_ROWS } from "../lib/worker-caps.ts";
 import { PM, WORKER, addContext, readPayload, replyIsRead, role, sticky } from "./sticky.mjs";
 
 // Worker only: a PM loads each skill by its trigger (rules, skill description), never up front: a forced preload cost ~83 KB per PM session.

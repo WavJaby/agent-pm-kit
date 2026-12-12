@@ -7,9 +7,9 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { cmpVersion } from "./changelog.mjs";
-import { hookError } from "./hook-errors.mjs";
-import { layoutOn, projectRoot } from "./paths.mjs";
+import { cmpVersion } from "./changelog.ts";
+import { hookError } from "./hook-errors.ts";
+import { layoutOn, projectRoot } from "./paths.ts";
 import { runTool } from "./run-tool.mjs";
 
 const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch { return {}; } };

@@ -6,8 +6,8 @@
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { current } from "../lib/account-core.mjs";
-import { hookError } from "../lib/hook-errors.mjs";
-import { stateRoot } from "../lib/paths.mjs";
+import { hookError } from "../lib/hook-errors.ts";
+import { stateRoot } from "../lib/paths.ts";
 
 try {
   const p = JSON.parse(readFileSync(0, "utf8") || "{}");

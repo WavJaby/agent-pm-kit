@@ -4,7 +4,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { stateRoot } from "./paths.mjs";
+import { stateRoot } from "./paths.ts";
 
 /** Stored path while it is a file (a reinstall or a moved uv leaves a stale record), else "uv" for PATH. */
 export function uv() {

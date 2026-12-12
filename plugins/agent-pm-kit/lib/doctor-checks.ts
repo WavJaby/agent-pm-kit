@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { NODE_MIN } from "./node-guard.ts";
-import { home } from "./paths.mjs";
+import { home } from "./paths.ts";
 import { findExecutable } from "./which.ts";
 import { runBounded, toolArgv } from "./run-tool.mjs";
 import { configCommand, harnessStatus, type HarnessName } from "./worker-harness.ts";

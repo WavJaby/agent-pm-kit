@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import fs from "node:fs";
 import path from "node:path";
-import { stateRoot } from "./paths.mjs";
+import { stateRoot } from "./paths.ts";
 
 /** Resolves an executable on PATH (and optionally <state>/tools.json first); on Windows returns shim when only <name>.cmd exists. */
 export function findExecutable(name: string, { toolsJson = false } = {}): { exe: string | null; shim: string | null } {

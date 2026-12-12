@@ -20,8 +20,8 @@
 import { appendFileSync, existsSync, readFileSync, renameSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { PM, WORKER, addContext, role, sticky } from "../../../hooks/sticky.mjs";
-import { hookError } from "../../../lib/hook-errors.mjs";
-import { canonPath, docsPaths, indexKey, layoutOn, notesProject, projectRoot, SOURCE_SUFFIXES } from "../../../lib/paths.mjs";
+import { hookError } from "../../../lib/hook-errors.ts";
+import { canonPath, docsPaths, indexKey, layoutOn, notesProject, projectRoot, SOURCE_SUFFIXES } from "../../../lib/paths.ts";
 
 const TEXT_CAP = 9_500; // injected text, chars; past it the cut symbols are listed and their files marked truncated
 const LOG_ROTATE = 1024 * 1024; // .hook-log -> .hook-log.1 at 1 MiB; one rotation kept

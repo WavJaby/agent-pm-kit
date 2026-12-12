@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { indexStale } from "../lib/personal.mjs";
-import { NAME } from "../lib/paths.mjs";
+import { NAME } from "../lib/paths.ts";
 import { CHILD_WAIT_MS, currentRecord, hook, startPayload, withHome } from "./harness.mjs";
 
 const T0 = new Date("2026-12-01T00:00:00Z"), T1 = new Date("2026-12-02T00:00:00Z");

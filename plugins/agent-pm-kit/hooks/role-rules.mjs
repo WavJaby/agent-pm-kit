@@ -5,9 +5,9 @@
 // Native role agent: SubagentStart, session-note.mjs. Never fails the session; an error is logged.
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { hookError } from "../lib/hook-errors.mjs";
-import { claudeImported, moduleOn, setupRecord } from "../lib/modules.mjs";
-import { stateRoot } from "../lib/paths.mjs";
+import { hookError } from "../lib/hook-errors.ts";
+import { claudeImported, moduleOn, setupRecord } from "../lib/modules.ts";
+import { stateRoot } from "../lib/paths.ts";
 import { NOTE_MAX, audienceRules, fitRules, preSplit } from "../lib/rules.mjs";
 import { WORKER, addContext, readPayload, role, sticky } from "./sticky.mjs";
 

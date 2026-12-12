@@ -7,7 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import * as paths from "../lib/paths.mjs";
+import * as paths from "../lib/paths.ts";
 
 // Fixture tree in a fresh temp dir, removed after fn. p(...rel): absolute path; mk(rel): dir; touch(rel): empty file, parents made.
 function tree(fn) {

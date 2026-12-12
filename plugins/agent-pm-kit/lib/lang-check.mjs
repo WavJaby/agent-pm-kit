@@ -9,10 +9,10 @@ import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { PM, WORKER, block, readPayload, replyIsRead, role, sticky } from "../hooks/sticky.mjs";
 import { cjkShare } from "../hooks/cjk.mjs";
-import { hookError } from "./hook-errors.mjs";
-import { moduleOn } from "./modules.mjs";
-import { replyLanguage } from "./options.mjs";
-import { stateRoot } from "./paths.mjs";
+import { hookError } from "./hook-errors.ts";
+import { moduleOn } from "./modules.ts";
+import { replyLanguage } from "./options.ts";
+import { stateRoot } from "./paths.ts";
 
 // Basis (both thresholds): 19,268 past closing messages, 4,363 transcripts, 2026-08..11, >= 4 letters, scored against an independent per-sentence label.
 // Both roles are bimodal with a near-empty valley at share .05-.3; the threshold sits inside it.

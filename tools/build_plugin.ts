@@ -23,8 +23,8 @@ const IMPORT_META_BASELINE = new Map<string, number>([
   ["plugins/agent-pm-kit/lib/config.mjs", 1],
   ["plugins/agent-pm-kit/lib/detach-core.mjs", 1],
   ["plugins/agent-pm-kit/lib/dispatch-log.mjs", 3],
-  ["plugins/agent-pm-kit/lib/hook-errors.mjs", 1],
-  ["plugins/agent-pm-kit/lib/modules.mjs", 1],
+  ["plugins/agent-pm-kit/lib/hook-errors.ts", 1],
+  ["plugins/agent-pm-kit/lib/modules.ts", 1],
   ["plugins/agent-pm-kit/lib/pace.mjs", 1],
   ["plugins/agent-pm-kit/skills/project-docs/hooks/notes-stop-core.mjs", 1],
 ]);

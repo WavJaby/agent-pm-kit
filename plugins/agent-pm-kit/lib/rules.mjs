@@ -4,7 +4,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { manifestOf } from "./modules.mjs";
+import { manifestOf } from "./modules.ts";
 
 const AUDIENCES = ["shared", "pm", "worker"]; // one dir each, the same in <state>/rules; only shared/ is linked or generated into a platform's global rules (= setup.py AUDIENCES)
 const BINDS_DIR = { all: "shared", pm: "pm", workers: "worker" }; // a module's binds -> its audience dir (= setup.py BINDS_DIR)

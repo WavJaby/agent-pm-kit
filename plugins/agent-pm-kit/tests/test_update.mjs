@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { actionSince, cmpVersion } from "../lib/changelog.mjs";
+import { actionSince, cmpVersion } from "../lib/changelog.ts";
 import { CHECK_TIMEOUT_MS, deliverNotice, registryKey } from "../lib/migrations.mjs";
 import { CHILD_WAIT_MS, PLUGIN, currentRecord, joinMigrate, startPayload, withHome } from "./harness.mjs";
 

@@ -9,7 +9,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
-import { acquire, release } from "../lib/lockfile.mjs";
+import { acquire, release } from "../lib/lockfile.ts";
 import { killProcessTree } from "../lib/run-tool.mjs";
 import { PLUGIN, hook, loadedMs, rows, withHome } from "./harness.mjs";
 

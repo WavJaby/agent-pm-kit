@@ -3,8 +3,8 @@
 // Read by the cache keep-alive timer, which wakes the session only after 55 min with no turn (any turn refreshes the prompt cache itself).
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { hookError } from "../lib/hook-errors.mjs";
-import { stateRoot } from "../lib/paths.mjs";
+import { hookError } from "../lib/hook-errors.ts";
+import { stateRoot } from "../lib/paths.ts";
 
 try {
   const id = JSON.parse(readFileSync(0, "utf8") || "{}").session_id;

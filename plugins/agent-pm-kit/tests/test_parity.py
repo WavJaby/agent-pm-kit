@@ -4,7 +4,7 @@
 # ///
 """Holds the facts that exist once per runtime equal: name, home, state root, accounts file, usage log, lock stale age, config dirs, Codex homes, effective skill config, keep-alive tick interval; the quota_report string tables have the same keys and format fields in every language.
 
-Reads: lib/paths.mjs, skills/project-docs/tools/_project.py, skills/project-docs/tools/_lang.py, lib/account.mjs, lib/config.mjs, scripts/_config.py, skills/*/config.defaults.json, lib/keepalive.mjs, tools/schedule.py, scripts/_paths.py, scripts/strings/*.py, plugin.json, marketplace.json (repo root, when present), skills/project-docs/tools/git_hooks.py, skills/project-docs/hooks/pre-commit, skills/project-docs/hooks/notes-stop-core.mjs, settings/snippets.json
+Reads: lib/paths.ts, skills/project-docs/tools/_project.py, skills/project-docs/tools/_lang.py, lib/account.mjs, lib/config.mjs, scripts/_config.py, skills/*/config.defaults.json, lib/keepalive.mjs, tools/schedule.py, scripts/_paths.py, scripts/strings/*.py, plugin.json, marketplace.json (repo root, when present), skills/project-docs/tools/git_hooks.py, skills/project-docs/hooks/pre-commit, skills/project-docs/hooks/notes-stop-core.mjs, settings/snippets.json
 Default: read-only
 """
 import importlib, json, os, re, shutil, string, subprocess, sys, tempfile, unittest
@@ -21,7 +21,7 @@ def run(argv, home):
 
 
 def node_paths(home):
-    url = "file:///" + os.path.join(ROOT, "lib", "paths.mjs").replace("\\", "/").lstrip("/")
+    url = "file:///" + os.path.join(ROOT, "lib", "paths.ts").replace("\\", "/").lstrip("/")
     return run([shutil.which("node"), "--input-type=module", "-e", f"import * as p from {json.dumps(url)}; console.log(JSON.stringify([p.NAME, p.home(), p.stateRoot(), p.accountsFile(), p.usageLog(), p.LOCK_STALE_MS]))"], home)
 
 
@@ -48,7 +48,7 @@ class Parity(unittest.TestCase):
             self.assertEqual(node_paths(d)[1], d)
 
     def test_codex_homes_equal(self):
-        url = "file:///" + os.path.join(ROOT, "lib", "paths.mjs").replace("\\", "/").lstrip("/")
+        url = "file:///" + os.path.join(ROOT, "lib", "paths.ts").replace("\\", "/").lstrip("/")
         node = [shutil.which("node"), "--input-type=module", "-e", f"import {{ codexHomes }} from {json.dumps(url)}; console.log(JSON.stringify(codexHomes()))"]
         py = [sys.executable, "-c", f"import sys, json; sys.path.insert(0, {SCRIPTS!r}); import _paths as p; print(json.dumps(p.codex_homes()))"]
         with tempfile.TemporaryDirectory() as d:
@@ -68,8 +68,8 @@ class Parity(unittest.TestCase):
                 self.assertEqual(got, [want, want], codex_home)
 
     def test_lock_protocol_equal(self):
-        # lib/lockfile.mjs and _paths.locked are one exclusive-create protocol: same file mode, poll interval, stale age (test_paths_equal) and the ledger lock path of both runtimes
-        url = "file:///" + os.path.join(ROOT, "lib", "lockfile.mjs").replace("\\", "/").lstrip("/")
+        # lib/lockfile.ts and _paths.locked are one exclusive-create protocol: same file mode, poll interval, stale age (test_paths_equal) and the ledger lock path of both runtimes
+        url = "file:///" + os.path.join(ROOT, "lib", "lockfile.ts").replace("\\", "/").lstrip("/")
         node = run([shutil.which("node"), "--input-type=module", "-e", f"import * as l from {json.dumps(url)}; console.log(JSON.stringify([l.LOCK_MODE, l.LOCK_POLL_MS, l.LOCK_WAIT_MS]))"], ROOT)
         sys.path.insert(0, SCRIPTS)
         import _paths
@@ -138,8 +138,8 @@ class Parity(unittest.TestCase):
         self.assertEqual(node, want)
 
     def test_reply_language_rule_equal(self):
-        # bootstrap.mjs validates with lib/options.mjs, the Python tools re-validate options.json with _paths.BCP47: one rule
-        with open(os.path.join(ROOT, "lib", "options.mjs"), encoding="utf-8") as f:
+        # bootstrap.mjs validates with lib/options.ts, the Python tools re-validate options.json with _paths.BCP47: one rule
+        with open(os.path.join(ROOT, "lib", "options.ts"), encoding="utf-8") as f:
             js = re.search(r"const BCP47 = /(.*)/;", f.read()).group(1)
         sys.path.insert(0, SCRIPTS)
         import _paths
@@ -190,9 +190,9 @@ class Parity(unittest.TestCase):
         self.assertEqual(node, [True, True, False, False, False, False, False, False, False, False, True, False])
 
     def test_migration_line_equal(self):
-        # hooks (lib/paths.mjs MIGRATION_LINE, dispatch reminder) and tools (_project.MIGRATION_LINE, docs_state show) read one `migration:` line rule
+        # hooks (lib/paths.ts MIGRATION_LINE, dispatch reminder) and tools (_project.MIGRATION_LINE, docs_state show) read one `migration:` line rule
         samples = ["migration: incremental", "migration:incremental", "Migration: Incremental", "migration:", "migration: a b", " migration: x", "migrations: x", "owner: x", ""]
-        url = "file:///" + os.path.join(ROOT, "lib", "paths.mjs").replace("\\", "/").lstrip("/")
+        url = "file:///" + os.path.join(ROOT, "lib", "paths.ts").replace("\\", "/").lstrip("/")
         node = run([shutil.which("node"), "--input-type=module", "-e",
                     f"import {{ MIGRATION_LINE }} from {json.dumps(url)}; console.log(JSON.stringify({json.dumps(samples)}.map((s) => MIGRATION_LINE.exec(s)?.[1] ?? null)))"], ROOT)
         sys.path.insert(0, os.path.join(ROOT, "skills", "project-docs", "tools"))
@@ -201,7 +201,7 @@ class Parity(unittest.TestCase):
         self.assertEqual(node, ["incremental", "incremental", "Incremental", None, None, None, None, None, None])
 
     def test_seat_equal(self):
-        # the seat (_project.seat, lib/seat.mjs) on one session-acct fixture: a resumed session = its thread; outside T3, in a delegated child's thread or with no row = its own id; a legacy or absent id = no seat
+        # the seat (_project.seat, lib/seat.ts) on one session-acct fixture: a resumed session = its thread; outside T3, in a delegated child's thread or with no row = its own id; a legacy or absent id = no seat
         PLAIN, PM, RESUMED = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222", "33333333-3333-4333-8333-333333333333"
         CHILD, BLANK_FIRST, NO_ROWS = "44444444-4444-4444-8444-444444444444", "55555555-5555-4555-8555-555555555555", "66666666-6666-4666-8666-666666666666"
         THREAD, CHILD_THREAD = "t3-thread-pm", "thread:delegated-task:command%3Amcp%3Aaaaaaaa%3Adelegate-task%3Abbbbbbbb"
@@ -217,7 +217,7 @@ class Parity(unittest.TestCase):
             log, absent = os.path.join(d, "session-acct.jsonl"), os.path.join(d, "absent.jsonl")
             with open(log, "w", encoding="utf-8") as f:
                 f.write("".join(json.dumps(r) + "\n" for r in rows) + "not json\n")
-            url = "file:///" + os.path.join(ROOT, "lib", "seat.mjs").replace("\\", "/").lstrip("/")
+            url = "file:///" + os.path.join(ROOT, "lib", "seat.ts").replace("\\", "/").lstrip("/")
             node = run([shutil.which("node"), "--input-type=module", "-e",
                         f"import {{ seat }} from {json.dumps(url)}; const ss = {json.dumps(sessions)}; console.log(JSON.stringify([...ss.map((s) => seat(s, {json.dumps(log)})), seat({json.dumps(PLAIN)}, {json.dumps(absent)})]))"], d)
             sys.path.insert(0, os.path.join(ROOT, "skills", "project-docs", "tools"))
@@ -227,11 +227,11 @@ class Parity(unittest.TestCase):
         self.assertEqual(node, want)
 
     def test_layer_gates_equal(self):
-        # dispatch-only I1: hooks (lib/paths.mjs stateOn, layoutOn, LAYOUT_LINE) and tools (_project.state_on, layout_on, LAYOUT_LINE) read one marker + one key.
+        # dispatch-only I1: hooks (lib/paths.ts stateOn, layoutOn, LAYOUT_LINE) and tools (_project.state_on, layout_on, LAYOUT_LINE) read one marker + one key.
         # Rows (marker text or None = no marker, [state_on, layout_on]); a bare docs/.agent is off for both; own_roots implies [""] only where layout is off.
         rows = [(None, [False, False]), ("", [True, True]), ("layout: off\n", [True, False]), ("Layout: OFF # dispatch-only\r\n", [True, False]),
                 ("# layout: off\n", [True, True]), ("layout: on\n", [True, True]), ("layout:off\nowner: pm-a\n", [True, False]), ("layouts: off\n", [True, True])]
-        url = "file:///" + os.path.join(ROOT, "lib", "paths.mjs").replace("\\", "/").lstrip("/")
+        url = "file:///" + os.path.join(ROOT, "lib", "paths.ts").replace("\\", "/").lstrip("/")
         sys.path.insert(0, PROJECT_DOCS_TOOLS)
         import _project
         from pathlib import Path
@@ -416,8 +416,8 @@ class Parity(unittest.TestCase):
                 self.assertEqual((got, setup.pre_split(rec)), (want, want))
 
     def test_module_on_equal(self):
-        # hooks gate text on lib/modules.mjs moduleOn; setup gates module-owned settings keys on tools/setup.py module_on: one decision, two languages
-        url = "file:///" + os.path.join(ROOT, "lib", "modules.mjs").replace("\\", "/").lstrip("/")
+        # hooks gate text on lib/modules.ts moduleOn; setup gates module-owned settings keys on tools/setup.py module_on: one decision, two languages
+        url = "file:///" + os.path.join(ROOT, "lib", "modules.ts").replace("\\", "/").lstrip("/")
         sys.path.insert(0, os.path.join(ROOT, "tools"))
         import setup
         recs = [None, "{bad", {"choice": "import", "rules": ["roles"]}, {"choice": "skip", "rules": "declined"}, {"choice": "import", "modules": ["tidy"]},
@@ -433,7 +433,7 @@ class Parity(unittest.TestCase):
 
     def test_module_on_groups_equal(self):
         # rule groups on a fixture manifest: no record, a group nobody offered (default on), offered with none chosen (all off), a chosen member, declined, malformed modules
-        url = "file:///" + os.path.join(ROOT, "lib", "modules.mjs").replace("\\", "/").lstrip("/")
+        url = "file:///" + os.path.join(ROOT, "lib", "modules.ts").replace("\\", "/").lstrip("/")
         sys.path.insert(0, os.path.join(ROOT, "tools"))
         import setup
         cs = {"group": "code-search", "question": "Which?", "example": "e", "binds": "all", "settings_keys": []}
@@ -603,14 +603,14 @@ class ScriptHeaders(unittest.TestCase):
 
 
 class DocsLayout(unittest.TestCase):
-    """docs layout: lib/paths.mjs (DOCS_TABLE, projectRoot) and _project.py hold one table and one root walk; both root finders agree on one fixture tree."""
+    """docs layout: lib/paths.ts (DOCS_TABLE, projectRoot) and _project.py hold one table and one root walk; both root finders agree on one fixture tree."""
     TOOLS = os.path.join(ROOT, "skills", "project-docs", "tools")
-    # _project.py's docs-layout names; lib/paths.mjs DOCS_TABLE must have exactly these keys
+    # _project.py's docs-layout names; lib/paths.ts DOCS_TABLE must have exactly these keys
     NAMES = {"PRIVATE", "PUBLIC_KINDS", "PLAN", "NOTES", "NOTES_INDEX", "NOTES_HASHES", "PAPERS", "OPT_IN", "DRIFT_STATE", "INDEX", "EXTERNAL_ROOTS", "DENYLIST", "LEDGER", "LEDGER_LOCK", "CODE_ROOT", "UNMANAGED", "ROOT_MARKERS"}
 
     @staticmethod
     def node(expr):
-        url = "file:///" + os.path.join(ROOT, "lib", "paths.mjs").replace("\\", "/").lstrip("/")
+        url = "file:///" + os.path.join(ROOT, "lib", "paths.ts").replace("\\", "/").lstrip("/")
         code = f"import * as p from {json.dumps(url)}; console.log(JSON.stringify({expr}))"
         return json.loads(subprocess.run([shutil.which("node"), "--input-type=module", "-e", code], capture_output=True, text=True, encoding="utf-8", check=True).stdout)
 
@@ -698,7 +698,7 @@ class DocsLayout(unittest.TestCase):
 
 
 class CodeRoot(unittest.TestCase):
-    """S3 code-root resolver and S5b notes key: canonPath, gitdirTarget, codeKey, indexKey (lib/paths.mjs) answer like canon_path, gitdir_target, code_key, index_key (_project.py) on every row.
+    """S3 code-root resolver and S5b notes key: canonPath, gitdirTarget, codeKey, indexKey (lib/paths.ts) answer like canon_path, gitdir_target, code_key, index_key (_project.py) on every row.
     Rows are literal: expected values are written here, never taken from the code under test. Disk rows run on temp fixtures (fake .git files), so no WSL is needed in CI;
     UNC spellings are pure rows (canon, gitdir), because a real WSL share cannot be read here. SOURCE_SUFFIXES (the hooks' list) equals every backend's suffixes (S1)."""
 
@@ -748,7 +748,7 @@ class CodeRoot(unittest.TestCase):
 
     @staticmethod
     def rows(T: str) -> list[tuple[str, str, list, object]]:
-        """(lib/paths.mjs name, _project.py name, args, expected)."""
+        """(lib/paths.ts name, _project.py name, args, expected)."""
         code, proj, proj2, proj3, proj4, proj5, proj6, proj7, proj8 = (f"{T}/code", f"{T}/proj", f"{T}/proj2", f"{T}/proj3", f"{T}/proj4", f"{T}/proj5", f"{T}/proj6",
                                                                       f"{T}/proj7", f"{T}/proj8")
         at_code = {"checkout": code, "rel": "src/a.py"}
@@ -844,7 +844,7 @@ class CodeRoot(unittest.TestCase):
             py = [getattr(_project, k)(*args) for _, k, args, _ in rows]
         for (j, _, args, want), a, b in zip(rows, js, py):
             with self.subTest(fn=j, args=args):
-                self.assertEqual(a, want, "lib/paths.mjs")
+                self.assertEqual(a, want, "lib/paths.ts")
                 self.assertEqual(b, want, "_project.py")
 
     def test_rows_equal_through_an_alias(self):
@@ -877,11 +877,11 @@ class CodeRoot(unittest.TestCase):
                 os.rmdir(alias)  # the junction itself first: rmtree before 3.12 may descend into a junction
         for (j, _, args, want), a, b in zip(rows, js, py):
             with self.subTest(fn=j, args=args):
-                self.assertEqual(a, want, "lib/paths.mjs")
+                self.assertEqual(a, want, "lib/paths.ts")
                 self.assertEqual(b, want, "_project.py")
 
     def test_source_suffixes_equal(self):
-        # S1: the hooks' list (lib/paths.mjs SOURCE_SUFFIXES) = every language backend's (_lang.source_suffixes()): a suffix added or dropped on one side turns this red
+        # S1: the hooks' list (lib/paths.ts SOURCE_SUFFIXES) = every language backend's (_lang.source_suffixes()): a suffix added or dropped on one side turns this red
         sys.path.insert(0, DocsLayout.TOOLS)
         import _lang
         js = DocsLayout.node("p.SOURCE_SUFFIXES")

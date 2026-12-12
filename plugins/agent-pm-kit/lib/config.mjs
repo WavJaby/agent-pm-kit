@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { candidates } from "./account-core.mjs";
-import { accountsFile, stateRoot } from "./paths.mjs";
+import { accountsFile, stateRoot } from "./paths.ts";
 
 const SKILLS = fileURLToPath(new URL("../skills/", import.meta.url));
 const DEFAULTS = "config.defaults.json";

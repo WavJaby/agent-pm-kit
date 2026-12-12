@@ -2,7 +2,7 @@
 // Exclusive-create lock file + atomic file replace, the JS half of _paths.locked and _paths.replace (scripts/_paths.py): `open(lock, "wx")` mode LOCK_MODE, a lock older than LOCK_STALE_MS is removed and retaken, polled every LOCK_POLL_MS.
 // tests/test_parity.py holds path, mode, stale age, poll and replace bound equal. Users: migrations.mjs (<state file>.lock), dispatch-log.mjs (docs/.agent/.ledger.lock).
 import fs from "node:fs";
-import { LOCK_STALE_MS } from "./paths.mjs";
+import { LOCK_STALE_MS } from "./paths.ts";
 
 export const LOCK_MODE = 0o600; // = _paths.LOCK_MODE
 export const LOCK_POLL_MS = 50;
@@ -10,14 +10,16 @@ export const LOCK_WAIT_MS = 10_000; // = _paths.LOCK_WAIT_S * 1000: a holder doe
 
 const DELETE_PENDING = new Set(["EPERM", "EACCES"]); // libuv's codes for ERROR_ACCESS_DENIED
 
-export const pause =(ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+export const pause = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+type RenameOptions = { dropTmp?: boolean; rename?: typeof fs.renameSync; sleep?: typeof pause };
 
 /** Takes `lock`, waiting up to waitMs (0 = one try). With ownerAlive, writes the owner PID and keeps the lock while that process lives, including operations longer than LOCK_STALE_MS. -> true when held, false when still held by another after waitMs.
  * @param {string} lock
  * @param {number} [waitMs]
  * @param {(pid: number) => boolean} [ownerAlive]
  */
-export function acquire(lock, waitMs = 0, ownerAlive) {
+export function acquire(lock: string, waitMs = 0, ownerAlive?: (pid: number) => boolean): boolean {
   const end = Date.now() + waitMs;
   for (;;) {
     try {
@@ -34,12 +36,12 @@ export function acquire(lock, waitMs = 0, ownerAlive) {
     } catch (e) {
       // Windows: a lock another process just removed is delete-pending until its last handle closes -> exclusive create fails EPERM, not EEXIST.
       // = held: poll; past waitMs a real denial throws as itself (= _paths.locked).
-      if (DELETE_PENDING.has(e.code) && process.platform === "win32") {
+      if (DELETE_PENDING.has((e as NodeJS.ErrnoException).code ?? "") && process.platform === "win32") {
         if (Date.now() >= end) throw e;
         pause(LOCK_POLL_MS);
         continue;
       }
-      if (e.code !== "EEXIST") throw e;
+      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
     }
     try {
       const stale = Date.now() - fs.statSync(lock).mtimeMs > LOCK_STALE_MS;
@@ -48,25 +50,25 @@ export function acquire(lock, waitMs = 0, ownerAlive) {
       else if (Date.now() >= end) return false;
       else pause(LOCK_POLL_MS);
     } catch (e) {
-      if (e.code === "ENOENT") continue; // released meanwhile: retry at once
-      if (process.platform !== "win32" || !DELETE_PENDING.has(e.code) || Date.now() >= end) throw e;
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") continue; // released meanwhile: retry at once
+      if (process.platform !== "win32" || !DELETE_PENDING.has((e as NodeJS.ErrnoException).code ?? "") || Date.now() >= end) throw e;
       pause(LOCK_POLL_MS);
     }
   }
 }
 
-export const release = (lock) => fs.rmSync(lock, { force: true });
+export const release = (lock: string): void => fs.rmSync(lock, { force: true });
 
-const REFUSED = new Set(["EPERM", "EACCES", "EBUSY"]); // Windows refuses to rename over a file another process holds open
+const REFUSED = new Set<string>(["EPERM", "EACCES", "EBUSY"]); // Windows refuses to rename over a file another process holds open
 
 /** renameSync(tmp, dest), retried while the target is held open (REFUSED), every LOCK_POLL_MS up to LOCK_WAIT_MS; then throws and removes tmp (dropTmp: false keeps it: a rename of a live file). Other errors throw at once.
  * Measured 2026-12-08 (Python side, see _paths.replace): 26 of 2000 replaces refused against a reader polling every 20 ms. rename / sleep: test seams. */
-export function renameRetry(tmp, dest, { dropTmp = true, rename = fs.renameSync, sleep = pause } = {}) {
+export function renameRetry(tmp: string, dest: string, { dropTmp = true, rename = fs.renameSync, sleep = pause }: RenameOptions = {}): void {
   for (let waited = 0; ; waited += LOCK_POLL_MS) {
     try {
       return rename(tmp, dest);
     } catch (e) {
-      if (!REFUSED.has(e.code) || waited >= LOCK_WAIT_MS) {
+      if (!REFUSED.has((e as NodeJS.ErrnoException).code ?? "") || waited >= LOCK_WAIT_MS) {
         if (dropTmp) fs.rmSync(tmp, { force: true });
         throw e;
       }
@@ -76,7 +78,7 @@ export function renameRetry(tmp, dest, { dropTmp = true, rename = fs.renameSync,
 }
 
 /** Temp file beside `file` + renameRetry: a reader sees the old file or the new one, never half. The one JS writer of a state file; throws like renameRetry. */
-export function writeFileAtomic(file, data, opts) {
+export function writeFileAtomic(file: string, data: string | NodeJS.ArrayBufferView, opts?: RenameOptions): void {
   const tmp = `${file}.${process.pid}.tmp`;
   try {
     fs.writeFileSync(tmp, data);

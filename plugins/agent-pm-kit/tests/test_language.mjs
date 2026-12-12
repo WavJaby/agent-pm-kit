@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { cjkShare } from "../hooks/cjk.mjs";
 import { isChinese, languageVerdict } from "../lib/lang-check.mjs";
 import { PM, WORKER } from "../hooks/sticky.mjs";
-import { replyLanguage } from "../lib/options.mjs";
+import { replyLanguage } from "../lib/options.ts";
 import { SID, hook, rows, startPayload, stopPayload, withHome } from "./harness.mjs";
 
 const ZH = { CLAUDE_PLUGIN_OPTION_REPLY_LANGUAGE: "zh-TW" };

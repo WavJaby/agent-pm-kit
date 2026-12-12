@@ -6,19 +6,21 @@
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { hookErrorLog, hookErrorMark } from "./paths.mjs";
+import { hookErrorLog, hookErrorMark } from "./paths.ts";
 
 const KEEP = 200;
 const MSG_MAX = 300;
 const FRAME_MAX = 200;
 const PLUGIN_JSON = resolve(dirname(fileURLToPath(import.meta.url)), "..", ".claude-plugin", "plugin.json");
 
+type HookErrorRow = { t: string; [key: string]: unknown };
+
 /** Stderr note + one row {t, hook, msg, frame, version}. Never throws; the note says whether the row was written. */
-export function hookError(hook, e) {
+export function hookError(hook: string, e: unknown): void {
   let msg = "";
   let logged = false;
   try {
-    msg = oneLine(e?.message ?? e).slice(0, MSG_MAX);
+    msg = oneLine((e as { message?: unknown } | null | undefined)?.message ?? e).slice(0, MSG_MAX);
     append(hookErrorLog(), `${JSON.stringify({ t: new Date().toISOString(), hook, msg, frame: frameOf(e).slice(0, FRAME_MAX), version: pluginVersion() })}\n`);
     logged = true;
   } catch { } // no channel left: the note below says "log not written"
@@ -28,7 +30,7 @@ export function hookError(hook, e) {
 }
 
 /** Log rows newer than the mark, oldest first; undefined when none. floor: all KEEP rows are new, so older new rows may be trimmed and the count is a floor. */
-export function unreportedHookErrors() {
+export function unreportedHookErrors(): { rows: HookErrorRow[]; newest: string; floor: boolean } | undefined {
   const mark = readMark();
   const fresh = parseRows(readLog()).filter((r) => r.t > mark);
   if (!fresh.length) return undefined;
@@ -36,13 +38,13 @@ export function unreportedHookErrors() {
 }
 
 /** Moves the mark to t, the newest reported row's time. */
-export function markHookErrorsReported(t) {
+export function markHookErrorsReported(t: string): void {
   mkdirSync(dirname(hookErrorMark()), { recursive: true });
   writeFileSync(hookErrorMark(), `${t}\n`);
 }
 
 /** Append one row, then trim to the newest KEEP rows. The trim rewrites in place, not by rename: a rename over a file a reader holds open fails on Windows and the log would grow past KEEP. A row another process appends during the trim is lost (diagnostic log, accepted). */
-function append(file, line) {
+function append(file: string, line: string): void {
   mkdirSync(dirname(file), { recursive: true });
   appendFileSync(file, line);
   try {
@@ -52,31 +54,31 @@ function append(file, line) {
 }
 
 // Unreadable mark = none: the rows come back and are reported again, so the failure stays visible.
-function readMark() {
+function readMark(): string {
   try { return readFileSync(hookErrorMark(), "utf8").trim(); } catch { return ""; }
 }
 
 // No log = no errors; any other read failure propagates to the caller.
-function readLog() {
-  try { return readFileSync(hookErrorLog(), "utf8"); } catch (e) { if (e.code === "ENOENT") return ""; throw e; }
+function readLog(): string {
+  try { return readFileSync(hookErrorLog(), "utf8"); } catch (e) { if ((e as NodeJS.ErrnoException).code === "ENOENT") return ""; throw e; }
 }
 
-function parseRows(text) {
-  const out = [];
+function parseRows(text: string): HookErrorRow[] {
+  const out: HookErrorRow[] = [];
   for (const l of text.split("\n")) {
     if (!l) continue;
-    try { const o = JSON.parse(l); if (typeof o?.t === "string") out.push(o); } catch { } // torn line from a concurrent append: skipped
+    try { const o = JSON.parse(l) as { t?: unknown } | null; if (typeof o?.t === "string") out.push(o as HookErrorRow); } catch { } // torn line from a concurrent append: skipped
   }
   return out;
 }
 
-function pluginVersion() {
+function pluginVersion(): string {
   try { return JSON.parse(readFileSync(PLUGIN_JSON, "utf8")).version ?? ""; } catch { return ""; } // no manifest in this copy: version unknown
 }
 
 /** First "at ..." line of an Error's stack; "" for a value without one. */
-function frameOf(e) {
-  return String(e?.stack ?? "").split("\n").find((l) => /^\s+at /.test(l))?.trim() ?? "";
+function frameOf(e: unknown): string {
+  return String((e as { stack?: unknown } | null | undefined)?.stack ?? "").split("\n").find((l) => /^\s+at /.test(l))?.trim() ?? "";
 }
 
-const oneLine = (s) => String(s).replace(/\s+/g, " ").trim();
+const oneLine = (s: unknown): string => String(s).replace(/\s+/g, " ").trim();

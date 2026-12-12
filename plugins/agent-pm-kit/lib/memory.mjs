@@ -4,8 +4,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { candidates } from "./account-core.mjs";
-import { writeFileAtomic } from "./lockfile.mjs";
-import { codexHomes } from "./paths.mjs";
+import { writeFileAtomic } from "./lockfile.ts";
+import { codexHomes } from "./paths.ts";
 
 const readText = (f) => { try { return fs.readFileSync(f, "utf8").replace(/^﻿/, ""); } catch { return ""; } };
 const readJson = (f) => { try { return JSON.parse(readText(f)); } catch { return null; } };

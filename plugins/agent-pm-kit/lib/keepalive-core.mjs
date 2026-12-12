@@ -10,7 +10,7 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { stateRoot } from "./paths.mjs";
+import { stateRoot } from "./paths.ts";
 import { PM, sticky } from "../hooks/sticky.mjs";
 import { effective } from "./config.mjs";
 

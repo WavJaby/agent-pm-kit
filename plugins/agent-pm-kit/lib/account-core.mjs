@@ -6,7 +6,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { accountsFile, claudeDir, home } from "./paths.mjs";
+import { accountsFile, claudeDir, home } from "./paths.ts";
 
 const readJson = (file) => {
   try {

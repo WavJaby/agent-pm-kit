@@ -10,8 +10,8 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
-import { hookError } from "../lib/hook-errors.mjs";
-import { LOCK_STALE_MS, docsPaths, projectRoot, stateRoot } from "../lib/paths.mjs";
+import { hookError } from "../lib/hook-errors.ts";
+import { LOCK_STALE_MS, docsPaths, projectRoot, stateRoot } from "../lib/paths.ts";
 
 const BUDGET_MS = 30_000;
 

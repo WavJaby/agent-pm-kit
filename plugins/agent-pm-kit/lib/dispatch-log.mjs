@@ -26,11 +26,11 @@
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { hookError } from "./hook-errors.mjs";
-import { acquire, release } from "./lockfile.mjs";
-import { codeCommonDir, DOCS_TABLE, docsPaths, gitdirTarget, migrationMode, projectRoot, stateOn } from "./paths.mjs";
+import { hookError } from "./hook-errors.ts";
+import { acquire, release } from "./lockfile.ts";
+import { codeCommonDir, DOCS_TABLE, docsPaths, gitdirTarget, migrationMode, projectRoot, stateOn } from "./paths.ts";
 import { runTool, runToolBounded } from "./run-tool.mjs";
-import { KIND_LINE } from "./worker-caps.mjs"; // the value is checked by route_log, not here
+import { KIND_LINE } from "./worker-caps.ts"; // the value is checked by route_log, not here
 import { PM, addContext, completions, readPayload, role, sticky } from "../hooks/sticky.mjs";
 
 const LOCK_WAIT_MS = 2000; // a holder keeps the ledger lock for milliseconds; 2 s rides out a slow disk, then the hook gives up waiting

@@ -6,7 +6,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { NAME } from "../lib/paths.mjs";
+import { NAME } from "../lib/paths.ts";
 import { isBrief } from "../hooks/sticky.mjs";
 import { rulesSha, staleCopies } from "../lib/rules.mjs";
 import { CHILD_WAIT_MS, PLUGIN, PLUGIN_VERSION, SID, SOURCE_PLUGIN, currentRecord, hook, joinMigrate, rows, startPayload, stopPayload, withHome } from "./harness.mjs";
@@ -601,7 +601,7 @@ test("bootstrap: an imported Antigravity record nudges for a T3 instance lacking
 function fakeRoot(home) {
   const r = path.join(home, "fake-root");
   const put = (rel, text) => { fs.mkdirSync(path.dirname(path.join(r, rel)), { recursive: true }); fs.writeFileSync(path.join(r, rel), text); };
-  for (const f of ["run-tool.mjs", "paths.mjs"]) put(`lib/${f}`, fs.readFileSync(path.join(SOURCE_PLUGIN, "lib", f)));
+  for (const f of ["run-tool.mjs", "paths.ts"]) put(`lib/${f}`, fs.readFileSync(path.join(SOURCE_PLUGIN, "lib", f)));
   put("lib/statusline.mjs", 'import fs from "node:fs";\nprocess.stdout.write("SL " + process.argv.slice(2).join(",") + " " + fs.readFileSync(0, "utf8"));\nprocess.exit(3);\n');
   put("skills/delegation-orchestrator/scripts/quota_sample.py", 'import sys\nprint("PY " + ",".join(sys.argv[1:]))\n');
   return r;

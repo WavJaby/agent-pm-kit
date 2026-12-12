@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { acquire, LOCK_POLL_MS, LOCK_WAIT_MS, release, renameRetry, writeFileAtomic } from "../lib/lockfile.mjs";
+import { acquire, LOCK_POLL_MS, LOCK_WAIT_MS, release, renameRetry, writeFileAtomic } from "../lib/lockfile.ts";
 
 const refused = (code) => Object.assign(new Error(code), { code });
 /** rename seam failing `times` times with `code`, then real; counts attempts and the sleeps between them. */

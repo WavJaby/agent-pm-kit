@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { registryKey } from "../lib/migrations.mjs";
-import { NAME, projectRoot } from "../lib/paths.mjs";
+import { NAME, projectRoot } from "../lib/paths.ts";
 
 export const SOURCE_PLUGIN = fs.realpathSync(fileURLToPath(new URL("..", import.meta.url)));
 export const PLUGIN = fs.realpathSync(process.env.AGENT_PM_KIT_TEST_ROOT ?? SOURCE_PLUGIN);

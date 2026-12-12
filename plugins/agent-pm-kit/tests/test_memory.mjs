@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { projectKey, tomlFlat, trustedRoots } from "../lib/memory.mjs";
-import { NAME } from "../lib/paths.mjs";
+import { NAME } from "../lib/paths.ts";
 import { currentRecord, hook, startPayload, withHome } from "./harness.mjs";
 
 test("projectKey: every char but [A-Za-z0-9] -> '-'", () => {

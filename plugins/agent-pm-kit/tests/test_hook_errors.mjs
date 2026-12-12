@@ -37,7 +37,7 @@ test("hook error: a malformed Stop payload is logged and never blocks the turn",
 }));
 
 test("hook error: the log keeps its newest 200 rows; 205 failures leave rows 6 to 205; with no mark the report counts a floor of 200", () => withHome(({ home, state, run, write }) => {
-  const url = pathToFileURL(lib("hook-errors.mjs")).href;
+  const url = pathToFileURL(lib("hook-errors.ts")).href;
   const probe = write("probe.mjs", `import { hookError } from ${JSON.stringify(url)};\nfor (let i = 1; i <= 205; i++) hookError("probe", new Error("err-" + i));\n`);
   assert.equal(run(probe).rc, 0);
   const kept = rows(path.join(state, "hook-errors.log"));

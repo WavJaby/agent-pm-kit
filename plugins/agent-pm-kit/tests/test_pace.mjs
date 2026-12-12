@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { diff, line, summarize, wrapNote } from "../lib/pace.mjs";
-import { capSub } from "../lib/worker-caps.mjs";
+import { capSub } from "../lib/worker-caps.ts";
 import { SID, hook, withHome } from "./harness.mjs";
 
 // context_usage.py --state parent line (its format: parent <sid> ctx <N>K (written <age> ago) band: <rule>; before the first assistant turn: parent <sid>: no main-thread usage in <path>, or parent: no non-worker transcript ...) and quota_status.py account lines (<acct key, 12 hex, or ?> [optional [name, t3_provider] label] <mode> ... used5 N used7 N; indented "forecast <5h|7d> <state>: <text>" line).
@@ -431,7 +431,7 @@ test("pace prompt: digit-only changes stay quiet; room, band, closed and policy 
   const script = write("pace-repeat.mjs", `import fs from "node:fs";
 import path from "node:path";
 import { pace } from ${JSON.stringify(new URL("../lib/pace.mjs", import.meta.url).href)};
-import { stateRoot } from ${JSON.stringify(new URL("../lib/paths.mjs", import.meta.url).href)};
+import { stateRoot } from ${JSON.stringify(new URL("../lib/paths.ts", import.meta.url).href)};
 const sid = ${JSON.stringify(SID)}, p = { session_id: sid, cwd: ${JSON.stringify(home)} };
 let ctx = ${JSON.stringify(CTX)}, quota = ${JSON.stringify(row("0123ab", { room: "0.85" }))};
 const read = async (name) => name === "context_usage.py" ? ctx : quota, prompt = () => pace(p, "prompt", read);
@@ -461,7 +461,7 @@ test("pace prompt: missing, malformed or unwritable state cannot silence the ful
   const script = write("pace-state-failure.mjs", `import fs from "node:fs";
 import path from "node:path";
 import { pace } from ${JSON.stringify(new URL("../lib/pace.mjs", import.meta.url).href)};
-import { stateRoot } from ${JSON.stringify(new URL("../lib/paths.mjs", import.meta.url).href)};
+import { stateRoot } from ${JSON.stringify(new URL("../lib/paths.ts", import.meta.url).href)};
 const p = { session_id: ${JSON.stringify(SID)}, cwd: ${JSON.stringify(home)} };
 const ctx = ${JSON.stringify(QUIET_CTX)}, quota = ${JSON.stringify(row("0123ab", { state: "closed 7d full", room: "0.20", left: "0", tl: "0", u5: "100" }))};
 const read = async (name) => name === "context_usage.py" ? ctx : quota;

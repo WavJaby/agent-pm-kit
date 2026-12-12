@@ -8,8 +8,8 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { acquire, release, writeFileAtomic } from "./lockfile.mjs";
-import { claudeDir } from "./paths.mjs";
+import { acquire, release, writeFileAtomic } from "./lockfile.ts";
+import { claudeDir } from "./paths.ts";
 
 const ESC = "\u001b";
 const C = {
