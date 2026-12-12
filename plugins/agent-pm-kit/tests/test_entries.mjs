@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { hook, rows, startPayload, withHome } from "./harness.mjs";
 
 const PLUGIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SELF = path.normalize(fileURLToPath(import.meta.url));
@@ -33,6 +34,24 @@ const COMPUTED_IMPORTS = new Map([
 test("thin entries: the entry set is non-empty and every entry exists", () => {
   assert.notEqual(ENTRIES.size, 0);
   for (const e of ENTRIES) assert.ok(fs.existsSync(e), e);
+});
+
+test("hook entry without a platform logs one hook error and exits 0", () => withHome(({ home, state, run }) => {
+  const r = run(hook("bootstrap.mjs"), [], { input: startPayload(home), platform: null });
+  assert.equal(r.rc, 0, r.err);
+  assert.equal(r.out, "");
+  assert.equal(r.err.trim().split(/\r?\n/).length, 1);
+  const errors = rows(path.join(state, "hook-errors.log"));
+  assert.equal(errors.length, 1);
+  assert.match(errors[0].msg, /missing --platform/);
+}));
+
+test("unknown or unbuilt hook platforms log one hook error and exit 0", () => {
+  for (const platform of ["other", "codex", "antigravity"]) withHome(({ home, state, run }) => {
+    const r = run(hook("bootstrap.mjs"), ["--platform", platform], { input: startPayload(home) });
+    assert.equal(r.rc, 0, r.err);
+    assert.equal(rows(path.join(state, "hook-errors.log")).length, 1);
+  });
 });
 
 test("hooks/: only command entries and hooks.json", () => {

@@ -22,6 +22,7 @@ import { syncIfStale } from "./personal.ts";
 import { pluginRoot } from "./plugin-root.ts";
 import { preSplit, rulesSha, setUnchanged, staleCopies } from "./rules.ts";
 import { toolArgv } from "./run-tool.mjs";
+import type { PlatformName } from "./platform/types.ts";
 import { PM, addContext, readPayload, replyIsRead, role, sticky, type ClaudeHookInput } from "./sticky.ts";
 
 type Notice = { text: string; mark?: () => void };
@@ -142,7 +143,7 @@ function memory(state: string, cwd: string | undefined, root: string): Notice | 
 
 const guarded = <T>(fn: () => T): T | null => { try { return fn(); } catch (e) { hookError("bootstrap", e); return null; } };
 
-export function main(entryUrl: string): void {
+export function main(entryUrl: string, _platform: PlatformName): void {
   try {
     const root = pluginRoot(entryUrl);
     const state = stateRoot();

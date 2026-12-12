@@ -10,8 +10,11 @@ import { NOTE_MAX, fitRules, nativeRuleFiles, preSplit, workerRules } from "./ru
 import { CAP_ROWS } from "./worker-caps.ts";
 import { PM, WORKER, addContext, readPayload, replyIsRead, role, sticky, type ClaudeHookInput } from "./sticky.ts";
 import { pluginRoot } from "./plugin-root.ts";
+import { PLATFORM_NAMES, type PlatformName } from "./platform/types.ts";
 
 type SessionNoteInput = ClaudeHookInput & { readonly model?: string };
+type WorkerPlatform = Exclude<PlatformName, "claude">;
+const WORKER_PLATFORMS = PLATFORM_NAMES.filter((platform) => platform !== "claude") as readonly WorkerPlatform[];
 
 // Worker only: a PM loads each skill by its trigger (rules, skill description), never up front: a forced preload cost ~83 KB per PM session.
 // dispatchOnly = state store on, `layout: off` (isDispatchOnly): no project-docs layout rules, no @@ hidden notes.
@@ -72,11 +75,10 @@ export function agentNote(cwd: string | undefined, root: string): string {
 }
 
 // Probe 2026-12-09 through T3: an imported install reaches both -- Codex via AGENTS.override.md, Antigravity via the instance's config/rules.json (setup writes it; T3 copies no config/rules/).
-const PLATFORMS = ["codex", "antigravity"] as const;
 
 /** Non-Claude brief paste (SKILL §4), printed by `node hooks/session-note.mjs --worker-note --platform P [dir]`: the lines a Claude worker's note carries (same functions, no drift) with the `default` cap row,
  * + the rules its global set lacks (workerRules): worker/, and shared/ too unless the platform's installed copy reaches the worker (platformImported). */
-export function workerNote(cwd: string, platform: (typeof PLATFORMS)[number], root: string): string {
+export function workerNote(cwd: string, platform: WorkerPlatform, root: string): string {
   const dispatch = isDispatchOnly(cwd);
   const lines = [docsRuleLine(root, dispatch), projectLine(cwd), defaultCapLine(), intakeLine(root, dispatch)].filter(Boolean).join("\n");
   const rules = workerRules(root, stateRoot(), setupRecord(), { reached: platformImported(platform), on: (n) => moduleOn(n) });
@@ -154,13 +156,13 @@ function errorLine(): string {
 
 // `node hooks/session-note.mjs --worker-note --platform codex|antigravity [dir]`: the non-Claude worker paste (SKILL §4); reads no payload.
 // Usage goes to stdout: hooks/ writes stderr only for config-links (test_hooks invariant).
-export function main(entryUrl: string): void {
+export function main(entryUrl: string, _platform: PlatformName): void {
   const root = pluginRoot(entryUrl);
   if (process.argv[2] === "--worker-note") {
     const [flag, platform, dir] = process.argv.slice(3);
-    if (flag === "--platform" && PLATFORMS.includes(platform as (typeof PLATFORMS)[number])) process.stdout.write(`${workerNote(dir || process.cwd(), platform as (typeof PLATFORMS)[number], root)}\n`);
+    if (flag === "--platform" && WORKER_PLATFORMS.includes(platform as WorkerPlatform)) process.stdout.write(`${workerNote(dir || process.cwd(), platform as WorkerPlatform, root)}\n`);
     else {
-      process.stdout.write(`usage: session-note.mjs --worker-note --platform ${PLATFORMS.join("|")} [project dir]\n`);
+      process.stdout.write(`usage: session-note.mjs --worker-note --platform ${WORKER_PLATFORMS.join("|")} [project dir]\n`);
       process.exitCode = 2;
     }
   } else {

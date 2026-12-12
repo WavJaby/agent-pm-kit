@@ -40,7 +40,7 @@ test("pre-commit gate runs the plugin root the pointer names", { skip: HAS_UV ? 
     const env = { ...process.env, HOME: home, USERPROFILE: home };
     delete env.AGENT_PM_KIT_WORKER;
     const git = (...args) => run("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], repo, env);
-    const boot = (root) => run(process.execPath, [path.join(root, "hooks", "bootstrap.mjs")], tmp, env);
+    const boot = (root) => run(process.execPath, [path.join(root, "hooks", "bootstrap.mjs"), "--platform", "claude"], tmp, env);
     const gitInit = path.join(rootB, "skills", "project-docs", "tools", "git_hooks.py");
 
     assert.equal(run("git", ["init", "-q"], repo, env).status, 0);
@@ -92,7 +92,7 @@ test("pre-commit gate refuses, naming uv, when uv is neither in tools.json nor o
     copyPlugin(root);
     const env = { ...process.env, HOME: home, USERPROFILE: home };
     delete env.AGENT_PM_KIT_WORKER;
-    assert.equal(run(process.execPath, [path.join(root, "hooks", "bootstrap.mjs")], tmp, env).status, 0);
+    assert.equal(run(process.execPath, [path.join(root, "hooks", "bootstrap.mjs"), "--platform", "claude"], tmp, env).status, 0);
     assert.equal(run("git", ["init", "-q"], repo, env).status, 0);
     // git_hooks.py runs under python (PEP 723 header, no uv needed) and writes the shim
     assert.equal(run("python", [path.join(root, "skills", "project-docs", "tools", "git_hooks.py"), "--init"], repo, env).status, 0);

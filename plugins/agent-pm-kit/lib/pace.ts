@@ -19,6 +19,7 @@ import { NAME, home, stateRoot, usageLog } from "./paths.ts";
 import { activeOverrides, activeTemps, configLine, effective, family, forFamily, localWhen, storedKey } from "./config.ts";
 import { toolArgv } from "./run-tool.mjs";
 import { KIND_LINE, capSub } from "./worker-caps.ts";
+import type { PlatformName } from "./platform/types.ts";
 
 const SCRIPTS = fileURLToPath(new URL("../skills/delegation-orchestrator/scripts/", import.meta.url));
 const STATE_DIR = join(stateRoot(), "cache", "pace");
@@ -35,7 +36,7 @@ const WRAP = 1, CAP = 2; // wrapUp levels, said once each
 type ToolReader = (script: string, args: string[]) => Promise<string | null>;
 
 /** Entry body (hooks/pace.mjs): stdin payload -> sticky text on stdout; argv[2] = prompt | tool. */
-export async function main() {
+export async function main(_platform: PlatformName) {
   try {
     const p = readPayload();
     const r = role(p);

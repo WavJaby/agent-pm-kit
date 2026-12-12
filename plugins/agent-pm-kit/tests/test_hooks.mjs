@@ -499,7 +499,7 @@ test("session-note --worker-note --platform: worker/ always, shared/ too unless 
   fs.rmSync(path.join(home, ".claude"), { recursive: true });
   assert.ok(d.out.includes("Dispatch-only project (layout off)") && d.out.includes(`Intake command: uv run --quiet "${tool}" around <id>, once per id on your brief's Nodes: line (dispatch-only`), d.out);
   for (const args of [["--worker-note", full], ["--worker-note", "--platform", "claude", full]]) {
-    const r = run(hook("session-note.mjs"), args);
+    const r = run(hook("session-note.mjs"), args, { platform: null });
     assert.equal(r.rc, 2, args.join(" "));
     assert.match(r.out, /usage: session-note\.mjs --worker-note --platform codex\|antigravity/);
   }
@@ -706,7 +706,9 @@ test("hooks.json: no duplicate keys; exec form; the (event, matcher, script, arg
     assert.match(h.args[0], /^\$\{CLAUDE_PLUGIN_ROOT\}\/(hooks|skills\/project-docs\/hooks)\/[\w-]+\.mjs$/);
     const f = h.args[0].replace("${CLAUDE_PLUGIN_ROOT}", PLUGIN);
     assert.ok(fs.existsSync(f), f);
-    tuples.push([event, g.matcher ?? null, path.basename(f), h.args.slice(1)]);
+    const args = h.args.slice(1);
+    assert.deepEqual(args.splice(-2), ["--platform", "claude"], h.args[0]);
+    tuples.push([event, g.matcher ?? null, path.basename(f), args]);
   }
   // Literal expected set: edit together with hooks.json. A dropped or doubled registration fails here.
   const expected = [

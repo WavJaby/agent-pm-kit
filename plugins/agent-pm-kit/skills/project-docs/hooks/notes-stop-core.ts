@@ -27,6 +27,7 @@ import { PM, WORKER, role, sticky } from "../../../lib/sticky.ts";
 import type { ClaudeHookInput } from "../../../lib/sticky.ts";
 import { canonPath, CODE_KEY, DOCS_TABLE, docsPaths, findRoot, indexKey, KEYED_LINE, keyPath, layoutOn, optInLines, projectRoot, SOURCE_SUFFIXES } from "../../../lib/paths.ts";
 import { hookError } from "../../../lib/hook-errors.ts";
+import type { PlatformName } from "../../../lib/platform/types.ts";
 
 type HookEvent = ClaudeHookInput | null | undefined;
 type ContextOutcome = { kind: "context"; message: string };
@@ -832,7 +833,7 @@ function blockOnce(root: string, key: string, reason: string, ctx: StopContext):
 // `node notes-stop.mjs --code-files ROOT` prints codeFiles(ROOT) as JSON and exits before stdin is read: selftest
 // compares it with _project.code_files, so "the two walkers agree" is a gate instead of a comment.
 // Not called at import: a test that imports this module must not wait on stdin.
-export function main(): void {
+export function main(_platform: PlatformName): void {
   if (process.argv[2] === "--code-files") {
     process.stdout.write(JSON.stringify(codeFiles(resolve(process.argv[3]!))));
     process.exit(0);

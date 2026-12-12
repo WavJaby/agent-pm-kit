@@ -4742,7 +4742,7 @@ def main() -> int:
         home = tmp / "home"
         home.mkdir()
         os.environ["HOME"] = os.environ["USERPROFILE"] = str(home)
-        run(["node", str(TOOLS.parents[2] / "hooks" / "bootstrap.mjs")], tmp, check=True)
+        run(["node", str(TOOLS.parents[2] / "hooks" / "bootstrap.mjs"), "--platform", "claude"], tmp, check=True)
         pool = LegPool(tmp, home, args.jobs)
         new_project(root)
         (root / "src" / "demo" / "thing.py").write_text(SOURCE, encoding="utf-8")
