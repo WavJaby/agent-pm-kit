@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: MIT
+import fs from "node:fs";
+import path from "node:path";
+import { home } from "../paths.ts";
 import type { HookEvent, HookEventName, HookOutput } from "./types.ts";
 
 export interface ClaudeHookInput {
@@ -49,5 +52,37 @@ export function render(output: HookOutput): string {
     case "context": return JSON.stringify({ hookSpecificOutput: { hookEventName: output.event, additionalContext: output.text } });
     case "block": return JSON.stringify({ decision: "block", reason: output.reason });
     case "notice": return JSON.stringify({ systemMessage: output.message });
+  }
+}
+
+// Entrypoint Claude Code gives a print-mode run; it keeps an inherited value, so a `claude -p` started inside a T3 session reports t3-code and counts as that session.
+// Not sdk-ts: T3 runs sessions through the Agent SDK.
+const PRINT_ENTRYPOINT = "sdk-cli";
+
+/** False for a script: print mode with no T3 thread, where nobody reads the reply and the output may be parsed. */
+export function replyIsRead(env: NodeJS.ProcessEnv = process.env): boolean {
+  return Boolean(env.T3CODE_THREAD_ID) || env.CLAUDE_CODE_ENTRYPOINT !== PRINT_ENTRYPOINT;
+}
+
+/** Raw reply_language plugin userConfig value as Claude Code passes it to hook processes; undefined when unset. */
+export function replyLanguageOption(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  return env.CLAUDE_PLUGIN_OPTION_REPLY_LANGUAGE;
+}
+
+// Config dir the CLI resolves for env: CLAUDE_CONFIG_DIR made absolute (the CLI does no '~' expansion), else ~/.claude. One rule for account.mjs and statusline.mjs.
+export function configDir(env: NodeJS.ProcessEnv = process.env): string {
+  return env.CLAUDE_CONFIG_DIR ? path.resolve(env.CLAUDE_CONFIG_DIR) : path.join(home(), ".claude");
+}
+
+// Project instruction files Claude Code loads from cwd and each ancestor; a non-Claude worker loads none of them.
+const PROJECT_MDS = ["CLAUDE.md", path.join(".claude", "CLAUDE.md"), "CLAUDE.local.md"];
+
+/** Claude Code's user and project instruction files for cwd (project: outermost first, user excluded). */
+export function ruleFiles(cwd: string, env: NodeJS.ProcessEnv = process.env): { user: string; project: readonly string[] } {
+  const user = path.resolve(configDir(env), "CLAUDE.md");
+  const project: string[] = [];
+  for (let d = path.resolve(cwd); ; d = path.dirname(d)) {
+    project.unshift(...PROJECT_MDS.map((f) => path.join(d, f)).filter((f) => path.resolve(f) !== user && fs.statSync(f, { throwIfNoEntry: false })?.isFile()));
+    if (path.dirname(d) === d) return { user, project };
   }
 }

@@ -5,12 +5,12 @@ import { hookError, markHookErrorsReported, unreportedHookErrors } from "./hook-
 import fs from "node:fs";
 import path from "node:path";
 import { claudeImported, claudePreSplitImported, moduleOn, platformImported, setupRecord } from "./modules.ts";
-import { NAME, claudeDir, hookErrorLog, layoutOn, projectRoot, stateOn, stateRoot } from "./paths.ts";
+import { NAME, hookErrorLog, layoutOn, projectRoot, stateOn, stateRoot } from "./paths.ts";
 import { NOTE_MAX, fitRules, nativeRuleFiles, preSplit, workerRules } from "./rules.ts";
 import { CAP_ROWS } from "./worker-caps.ts";
 import { PM, WORKER, addContext, replyIsRead, role, sticky } from "./sticky.ts";
 import { pluginRoot } from "./plugin-root.ts";
-import { readHookEvent } from "./platform/index.ts";
+import { platformAdapter, readHookEvent } from "./platform/index.ts";
 import { PLATFORM_NAMES, type PlatformName } from "./platform/types.ts";
 type WorkerPlatform = Exclude<PlatformName, "claude">;
 const WORKER_PLATFORMS = PLATFORM_NAMES.filter((platform) => platform !== "claude") as readonly WorkerPlatform[];
@@ -26,18 +26,10 @@ const WORKER_NOTE = {
 // Plugin agent types (agents/<role>.md) start with this; any other subagent gets nothing here.
 const AGENT_PREFIX = `${NAME}:`;
 
-// Project instruction files Claude Code loads from cwd and each ancestor; a non-Claude worker loads none of them.
-const PROJECT_MDS = ["CLAUDE.md", path.join(".claude", "CLAUDE.md"), "CLAUDE.local.md"];
-
-/** Project CLAUDE.md files a non-Claude worker misses: PROJECT_MDS in cwd and every ancestor, outermost first (Claude Code's load order). The user file <config>/CLAUDE.md is not one. */
+/** Project CLAUDE.md files a non-Claude worker misses: Claude's project rule files in cwd and every ancestor, outermost first. The user file <config>/CLAUDE.md is not one. */
 export function projectMds(cwd: string | undefined): string[] {
   if (typeof cwd !== "string" || !cwd) return [];
-  const user = path.resolve(claudeDir(), "CLAUDE.md");
-  const out = [];
-  for (let d = path.resolve(cwd); ; d = path.dirname(d)) {
-    out.unshift(...PROJECT_MDS.map((f) => path.join(d, f)).filter((f) => path.resolve(f) !== user && fs.statSync(f, { throwIfNoEntry: false })?.isFile()));
-    if (path.dirname(d) === d) return out;
-  }
+  return [...platformAdapter("claude").ruleFiles(cwd, process.env).project];
 }
 
 /** Docs rule of a worker note: dispatch-only = no layout rules, no @@ hidden notes; full = the project-docs and design-principles skills by path. */
@@ -175,7 +167,7 @@ export function main(entryUrl: string, platform: PlatformName): void {
         let extra = "";
         try { extra = r === PM ? configLine() : capLine(ev.model ?? ""); } catch (e) { hookError("session-note:config", e); }
         // Only a SessionStart payload that a person reads spends the report: a script run (empty stdin) or print mode would use it up unseen.
-        const errors = r === PM && ev.event === "SessionStart" && replyIsRead() ? errorLine() : "";
+        const errors = r === PM && ev.event === "SessionStart" && replyIsRead(platform) ? errorLine() : "";
         const note = r === WORKER ? WORKER_NOTE[dispatch ? "dispatchOnly" : "full"] : "";
         const intake = r === WORKER ? intakeLine(root, dispatch) : "";
         const compact = r === PM && ev.source === "compact" ? postCompactLine(ev.cwd) : "";

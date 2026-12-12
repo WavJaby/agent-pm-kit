@@ -28,4 +28,8 @@ export type HookOutput =
 export interface Platform {
   readEvent(stdin: string): HookEvent;
   render(output: HookOutput): string;
+  replyIsRead(env?: NodeJS.ProcessEnv): boolean;
+  replyLanguageOption(env?: NodeJS.ProcessEnv): string | undefined;
+  configDir(env?: NodeJS.ProcessEnv): string;
+  ruleFiles(cwd: string, env?: NodeJS.ProcessEnv): { user: string; project: readonly string[] };
 }

@@ -4,7 +4,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { NAME, claudeDir, stateRoot } from "./paths.ts";
+import { NAME, stateRoot } from "./paths.ts";
+import { configDir as claudeConfigDir } from "./platform/claude.ts";
 
 const PLUGIN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -45,7 +46,7 @@ export function moduleOn(name: string, state: string = stateRoot(), root: string
 
 function claudeLinkReaches(_state: string, target: string): boolean {
   try {
-    const link = fs.realpathSync(path.join(claudeDir(), "rules", NAME));
+    const link = fs.realpathSync(path.join(claudeConfigDir(), "rules", NAME));
     const actual = fs.realpathSync(target);
     const key = (p: string): string => process.platform === "win32" ? path.normalize(p).toLowerCase() : path.normalize(p);
     return key(link) === key(actual);

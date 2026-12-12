@@ -65,8 +65,8 @@ function lastText(path: string): string {
 export function main(platform: PlatformName) {
   try {
     const p = readHookEvent(platform);
-    const lang = replyLanguage();
-    const r = p.stopActive || !replyIsRead() || !isChinese(lang) ? undefined : role(p);
+    const lang = replyLanguage(process.env, platform);
+    const r = p.stopActive || !replyIsRead(platform) || !isChinese(lang) ? undefined : role(p);
     if (NOTE[r as string] && (r !== WORKER || moduleOn("language"))) {
       const fromPayload = typeof p.lastAssistantText === "string";
       const v = languageVerdict(fromPayload ? p.lastAssistantText : lastText(p.transcript?.ref!), r as string, lang);

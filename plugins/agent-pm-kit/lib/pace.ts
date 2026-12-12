@@ -45,7 +45,7 @@ export async function main(platform: PlatformName) {
       // a Worker's own wrap-up; no replyIsRead gate: the text goes to the worker's context, never to a parsed reply
       const text = await wrapUp(p).catch((e) => (hookError("pace", e), ""));
       if (text) addContext({ platform: p.platform, event: "PostToolUse" }, text);
-    } else if (replyIsRead() && r === PM) {
+    } else if (replyIsRead(platform) && r === PM) {
       const mode = process.argv[2]!;
       const text = await pace(p, mode).catch((e) => (hookError("pace", e), ""));
       if (text) addContext({ platform: p.platform, event: mode === "prompt" ? "UserPromptSubmit" : "PostToolUse" }, text);

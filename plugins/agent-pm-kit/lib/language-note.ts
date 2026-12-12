@@ -10,8 +10,8 @@ import { PM, addContext, replyIsRead, role, sticky } from "./sticky.ts";
 
 export function main(platform: PlatformName): void {
   try {
-    const lang = replyLanguage();
-    if (lang && replyIsRead()) {
+    const lang = replyLanguage(process.env, platform);
+    if (lang && replyIsRead(platform)) {
       const ev = readHookEvent(platform);
       if (role(ev) === PM) {
         const note = ev.event === "UserPromptSubmit"

@@ -9,7 +9,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { acquire, release, writeFileAtomic } from "./lockfile.ts";
-import { claudeDir } from "./paths.ts";
+import { configDir as claudeConfigDir } from "./platform/claude.ts";
 
 const ESC = "\u001b";
 type GitState = { branch: string; dirty: string };
@@ -285,7 +285,7 @@ export function main() {
   try {
     raw = fs.readFileSync(0, "utf8");
   } catch {}
-  const dir = claudeDir();
+  const dir = claudeConfigDir();
   // usage-now.json has a second writer, usage_refresh.py (a whole-file replace per poll): render reads the file to merge and writeUsage replaces it, so both run under its lock (_paths.locked, same <file>.lock).
   // Held by the poller (ms: one replace) -> this refresh is rendered without a write; the next refresh writes again.
   const file = path.join(dir, "usage-now.json");

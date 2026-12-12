@@ -3,7 +3,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { claudeDir, stateRoot } from "./paths.ts";
+import { stateRoot } from "./paths.ts";
+import { configDir as claudeConfigDir } from "./platform/claude.ts";
 import { writeFileAtomic } from "./lockfile.ts";
 import { runBounded } from "./run-tool.mjs";
 import { findExecutable } from "./which.ts";
@@ -335,7 +336,7 @@ async function runDoctor(entryUrl: string, args: string[]): Promise<void> {
   const ctx: Ctx = {
     root,
     state: stateRoot(),
-    cfg: typeof values["config-dir"] === "string" ? path.resolve(values["config-dir"]) : claudeDir(),
+    cfg: typeof values["config-dir"] === "string" ? path.resolve(values["config-dir"]) : claudeConfigDir(),
     cwd: process.cwd(),
     uv: findExecutable("uv", { toolsJson: true }).exe,
     probePoll: Boolean(values["probe-poll"]),
