@@ -1368,5 +1368,108 @@ class TestTrials(unittest.TestCase):
         self.assertEqual((got["state"], got["passes"], got["misses"], got["closed_parts"]), ("running", 0, 2, []))
 
 
+class TestTaskWallTime(unittest.TestCase):
+    @staticmethod
+    def _done_rows(task, kind, cand, rounds, t0, outcome="done", cause=None):
+        """Build dispatch + report (+ optional outcome) rows with exact per-round durations in seconds."""
+        rows, t = [], t0
+        for idx, dur in enumerate(rounds):
+            did = f"{task}-{idx}"
+            rows.append(rl.dispatch_row(t, task, kind, cand, project="C:/repo", id=did))
+            if dur is not None:
+                rows.append(rl.report_row(t + dur, task, cand, did, project="C:/repo"))
+                t += dur + 10.0
+            else:
+                t += 10.0
+        if outcome is not None:
+            rows.append(rl.outcome_row(t, task, cand, outcome, cause=cause, project="C:/repo"))
+        return rows
+
+    def test_inputs_median_wall_per_cell_and_kind_excludes_non_done_and_untimed(self):
+        luna = {"model": "gpt-6-luna", "effort": "max", "harness": "codex", "budget": "codex"}
+        opus = {"model": "opus", "effort": "medium", "harness": "claude-code", "budget": "a1"}
+        rows = []
+        # luna bounded done walls: 10, (10+10)=20, 30, 50 min -> median (20+30)/2 = 25.0, n = 4.
+        rows += self._done_rows("b1", "bounded", luna, [600.0], NOW - 20000)
+        rows += self._done_rows("b2", "bounded", luna, [600.0, 600.0], NOW - 18000)
+        rows += self._done_rows("b3", "bounded", luna, [1800.0], NOW - 15000)
+        rows += self._done_rows("b4", "bounded", luna, [3000.0], NOW - 12000)
+        # Non-done and untimed attempts must not enter the median or count.
+        rows += self._done_rows("b5", "bounded", luna, [6000.0], NOW - 10000, outcome="fail", cause="model")
+        rows += self._done_rows("b6", "bounded", luna, [6000.0], NOW - 9000, outcome="abandoned")
+        rows += self._done_rows("b7", "bounded", luna, [6000.0], NOW - 8000, outcome=None)
+        rows += self._done_rows("b8", "bounded", luna, [None], NOW - 7000, outcome="done")
+        # luna design done walls: 15, 25 min -> n = 2 (< OWN_MIN_N = 3), separate from bounded.
+        rows += self._done_rows("d1", "design", luna, [900.0], NOW - 6000)
+        rows += self._done_rows("d2", "design", luna, [1500.0], NOW - 5000)
+        # opus bounded done walls: 10, 17, 30 min -> median 17.0, n = 3 (at OWN_MIN_N).
+        rows += self._done_rows("o1", "bounded", opus, [600.0], NOW - 4000)
+        rows += self._done_rows("o2", "bounded", opus, [1020.0], NOW - 3000)
+        rows += self._done_rows("o3", "bounded", opus, [1800.0], NOW - 2000)
+
+        with tempfile.TemporaryDirectory() as state:
+            rl.append(rows, state)
+            with mock.patch.object(rt.offer_lib, "discover", return_value=({}, [])), \
+                 mock.patch.object(rt.bench_lib, "load", return_value=(None, None)), \
+                 mock.patch.object(rt._config, "effective", return_value=_cfg()):
+                inp = rt._inputs(state, now=NOW, table_kinds=("bounded", "design"))
+        luna_b = inp["tables"]["bounded"]["by_cell"][("gpt-6-luna", "max", "codex")]
+        luna_d = inp["tables"]["design"]["by_cell"][("gpt-6-luna", "max", "codex")]
+        opus_b = inp["tables"]["bounded"]["by_cell"][("opus", "medium", "claude-code")]
+        haiku_b = inp["tables"]["bounded"]["by_cell"][("haiku", "high", "claude-code")]
+        self.assertEqual((luna_b["wall_min"], luna_b["wall_n"]), (25.0, 4))
+        self.assertEqual((luna_d["wall_min"], luna_d["wall_n"]), (None, 2))
+        self.assertEqual((opus_b["wall_min"], opus_b["wall_n"]), (17.0, 3))
+        self.assertEqual((haiku_b["wall_min"], haiku_b["wall_n"]), (None, 0))
+
+    def test_rank_and_board_print_wall_time_and_dash_below_own_min_n(self):
+        cfg, b, f = _cfg(), _bench(), _fits()
+        luna = ("gpt-6-luna", "high", "codex")
+        haiku = ("haiku", "high", "claude-code")
+        opus = ("opus", "medium", "claude-code")
+        own = {(luna, "bounded"): (3.0, 0.0), (haiku, "bounded"): (3.0, 0.0)}
+        wall = {(luna, "bounded"): (99.0, 22), (haiku, "bounded"): (17.0, 2)}
+        table = rp.build_table("bounded", cfg, own, b, f, wall=wall)
+        self.assertEqual((table["by_cell"][luna]["wall_min"], table["by_cell"][luna]["wall_n"]), (99.0, 22))
+        self.assertEqual((table["by_cell"][haiku]["wall_min"], table["by_cell"][haiku]["wall_n"]), (None, 2))
+        self.assertEqual((table["by_cell"][opus]["wall_min"], table["by_cell"][opus]["wall_n"]), (None, 0))
+
+        # Picks remain unchanged (cheapest / most room); rank rows show t <m> m (<n>) or -.
+        accts = [_acct("c1", harness="codex", plan="codex", used7=20.0, left_h=84.0),
+                 _acct("a1", harness="claude-code", plan="max5x", used7=20.0, left_h=84.0)]
+        res = rp.pick("bounded", cfg, table, f, accts, {}, NOW)
+        by_acct = {r["acct"]: r for r in res["accounts"]}
+        self.assertEqual((by_acct["c1"]["wall_min"], by_acct["c1"]["wall_n"]), (99.0, 22))
+        self.assertEqual((by_acct["a1"]["wall_min"], by_acct["a1"]["wall_n"]), (None, 2))
+
+        run = {"res": res, "now": NOW, "bad": 0, "fits_age_h": 1.0, "fits_stale": False,
+               "bench_local": True, "offer_missing": [], "bench_stale": []}
+        rank_out = io.StringIO()
+        with contextlib.redirect_stdout(rank_out):
+            rt.print_report(rt.report(run))
+        rank_lines = rank_out.getvalue().splitlines()
+        c1_line = next(line for line in rank_lines if line.lstrip().startswith("c1 "))
+        a1_line = next(line for line in rank_lines if line.lstrip().startswith("a1 "))
+        self.assertIn("t 99 m (22)", c1_line)
+        self.assertNotIn("t 17 m (2)", a1_line)
+        self.assertIn("  -  ", a1_line)
+
+        # Board JSON and text output carry wall_min/wall_n and print TIME beside OWN N.
+        inp = {"tables": {"bounded": table}, "own_versions": {}}
+        board_json = rt.board_report(inp, ["bounded"])["bounded"]["rows"]
+        by_cell = {r["cell"]: r for r in board_json}
+        self.assertEqual((by_cell["gpt-6-luna high codex"]["wall_min"], by_cell["gpt-6-luna high codex"]["wall_n"]), (99.0, 22))
+        self.assertEqual((by_cell["haiku high claude-code"]["wall_min"], by_cell["haiku high claude-code"]["wall_n"]), (None, 2))
+        board_out = io.StringIO()
+        with mock.patch.object(rt, "_inputs", return_value=inp), contextlib.redirect_stdout(board_out):
+            rt.cmd_board(mock.Mock(state=None, kind="bounded", json=False))
+        board_lines = board_out.getvalue().splitlines()
+        self.assertIn("TIME", board_lines[1])
+        luna_line = next(line for line in board_lines if "gpt-6-luna" in line and "high" in line)
+        haiku_line = next(line for line in board_lines if "haiku" in line and "high" in line)
+        self.assertIn("t 99 m (22)", luna_line)
+        self.assertNotIn("t 17 m (2)", haiku_line)
+
+
 if __name__ == "__main__":
     unittest.main()

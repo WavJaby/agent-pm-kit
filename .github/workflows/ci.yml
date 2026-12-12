@@ -116,6 +116,7 @@ jobs:
       - run: uv run plugins/agent-pm-kit/skills/project-docs/tools/tool_inventory.py --check
       - run: python plugins/agent-pm-kit/tests/test_quota_status.py  # mode table + policies on fixtures; temp HOME only
       - run: python plugins/agent-pm-kit/tests/test_quota_fit_cache.py  # fits.json shape, plan keys, task pricing on fixtures; temp dir only
+      - run: python plugins/agent-pm-kit/tests/test_pace_projection.py  # window_ratio k75, 5h-clamped pace projection; hand-derived cases, read-only
       - run: python plugins/agent-pm-kit/tests/test_dispatch_cost.py  # dispatch_cost stage rule + anomalies on synthetic transcripts; temp dir only
       - run: python plugins/agent-pm-kit/tests/test_usage_schema.py
       - run: uv run plugins/agent-pm-kit/tests/test_quota_fit_hour.py  # quota_fit --by-hour: hour factor with mix held fixed, synthetic known effects

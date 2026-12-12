@@ -228,7 +228,7 @@ def offered(key, offer):
 PLATFORM_EFFORTS = tuple(e for e in bl.EFFORTS if e != "default")
 
 
-def build_table(kind, cfg, own, bench, fits, done=(), offer=None, extra_cells=(), trial_states=None):
+def build_table(kind, cfg, own, bench, fits, done=(), offer=None, extra_cells=(), trial_states=None, wall=None):
     """Build the one model/effort table used by rank, board, running-cost and TRY."""
     bar = float(cfg["route.bar"])
     climb_n = int(cfg["route.climb_n"])
@@ -317,6 +317,8 @@ def build_table(kind, cfg, own, bench, fits, done=(), offer=None, extra_cells=()
                 "band7": [usd * band[0], usd * band[1]] if usd is not None and isinstance(band, (list, tuple)) and len(band) == 2 else None,
                 "benchmark_usd": benchmark_usd, "own_n": own_n,
             }
+        wall_med, wall_n = (wall or {}).get((cell, kind), (None, 0))
+        wall_min = float(wall_med) if wall_med is not None and wall_n >= OWN_MIN_N else None
         cap = trust.get(model)
         row = {
             "cell": cell, "model": meta["label"], "effort": effort, "harness": harness,
@@ -325,7 +327,8 @@ def build_table(kind, cfg, own, bench, fits, done=(), offer=None, extra_cells=()
             "prior": source, "source_scores": source_scores,
             "effort_measured": bool(own_results or measured_effort),
             "own_results": own_results, "own_cost_n": own_n, "benchmark_usd": benchmark_usd,
-            "usd": usd, "usd_src": usd_src, "costs": costs, "trial_state": (trial_states or {}).get(model),
+            "usd": usd, "usd_src": usd_src, "costs": costs, "wall_min": wall_min, "wall_n": wall_n,
+            "trial_state": (trial_states or {}).get(model),
             "state": "not open: not evaluated", "open": False, "try_path": False, "trial_blocked": False,
         }
         by_cell[cell] = row
@@ -604,6 +607,7 @@ def _unknown_quota_rows(table, cfg, offer, providers):
             "t3_provider": None, "harness": harness, "policy": "pace", "first": False,
             "c7": None, "c5": None, "usd": cost["usd"], "usd_src": cost["usd_src"], "band7": None,
             "benchmark_usd": selected["benchmark_usd"], "uncosted": cost["usd"] is None, "quota_unknown": True, "plan": None,
+            "wall_min": selected["wall_min"], "wall_n": selected["wall_n"],
             "used7": None, "left_pct": None, "time_left_pct": None, "room": None, "used5": None, "run5": 0.0,
             "c5_p80": None, "fit5": None, "closed": "", "reset7": None, "reset5": None,
         }
@@ -637,7 +641,7 @@ def pick(kind, cfg, table, fits, accounts, running_by_acct, now, providers=None,
         if not cands:  # no good-enough cell for this harness: the account's own state, no cell
             row = account_row(a, run7, run5, now, spread)
             row.update(cell=None, P=None, pass_weight=0.0, fail_weight=0.0, prior=None, c7=None, c5=None, c5_p80=None, fit5=None, usd=None, usd_src=None, band7=None,
-                       benchmark_usd=None, uncosted=False, quota_unknown=False, plan=a.get("plan"), closed=row["closed"] or "no open cell")
+                       benchmark_usd=None, wall_min=None, wall_n=0, uncosted=False, quota_unknown=False, plan=a.get("plan"), closed=row["closed"] or "no open cell")
             acct_rows.append(row)
             continue
         evaluated = []
@@ -647,6 +651,7 @@ def pick(kind, cfg, table, fits, accounts, running_by_acct, now, providers=None,
             p_info = (cell_row["P"], cell_row["pass_weight"], cell_row["fail_weight"], cell_row["prior"])
             result = eval_cell_on_account(cell, p_info, cost, a, run7, run5, spread, now, uncosted=uncosted)
             result["benchmark_usd"], result["plan"] = cell_row["benchmark_usd"], a.get("plan")
+            result["wall_min"], result["wall_n"] = cell_row["wall_min"], cell_row["wall_n"]
             result["uncosted"] = uncosted
             evaluated.append(result)
         # Best cell on this account: open first, then highest room (cheapest c7)
@@ -679,6 +684,7 @@ def pick(kind, cfg, table, fits, accounts, running_by_acct, now, providers=None,
             r = eval_cell_on_account(fb_a, p_info, cost, a, run7, run5, spread, now,
                                      uncosted=cost["pct7d"] is None or cost["pct5h"] is None)
             r["benchmark_usd"], r["plan"] = fb_row["benchmark_usd"], a.get("plan")
+            r["wall_min"], r["wall_n"] = fb_row["wall_min"], fb_row["wall_n"]
             r["uncosted"] = cost["usd"] is None
             if not r["closed"]:
                 r["replaces"] = None if fb_a == fb else cell_str(fb)
