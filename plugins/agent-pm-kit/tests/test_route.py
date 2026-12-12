@@ -355,6 +355,25 @@ class TestRoomAndClosingReasons(unittest.TestCase):
         self.assertTrue(res["fallback_used"])
         self.assertEqual(res["pick"]["cell"], ("opus", "medium", "claude-code"))
 
+    def test_room_clamp_in_eval_and_pick_order(self):
+        # T1.11: left7 80, cap7 30, run7 2, c7 1, time-left 50 % -> (30 - 3) / 50 = 0.54; cap7 None -> (80 - 3) / 50 = 1.54.
+        # T1.12: left7 20, cap7 30, run7 2, c7 1, time-left 50 % -> (20 - 3) / 50 = 0.34.
+        p_info = (0.95, 5, 0, "s1")
+        cost = {"usd": 1.0, "usd_src": "bench", "pct5h": 5.0, "pct7d": 1.0, "band7": None}
+        cell = ("haiku", "high", "claude-code")
+        a_clamp = {**_acct("a1", used7=20.0, left_h=84.0), "cap7": 30.0}
+        a_unclamp = {**_acct("a1", used7=20.0, left_h=84.0), "cap7": None}
+        a_left_binds = {**_acct("a1", used7=80.0, left_h=84.0), "cap7": 30.0}
+        self.assertAlmostEqual(rp.eval_cell_on_account(cell, p_info, cost, a_clamp, 2.0, 0.0, 1.0, NOW)["room"], 0.54, places=6)
+        self.assertAlmostEqual(rp.eval_cell_on_account(cell, p_info, cost, a_unclamp, 2.0, 0.0, 1.0, NOW)["room"], 1.54, places=6)
+        self.assertAlmostEqual(rp.eval_cell_on_account(cell, p_info, cost, a_left_binds, 2.0, 0.0, 1.0, NOW)["room"], 0.34, places=6)
+        # Pick order uses clamped room: a1 (left7 80, cap7 30 -> room (30 - 0.08)/50 = 0.5984) loses to a2 (left7 50, unclamped -> 49.92/50 = 0.9984).
+        a1 = {**_acct("a1", used7=20.0, left_h=84.0), "cap7": 30.0}
+        a2 = {**_acct("a2", used7=50.0, left_h=84.0), "cap7": None}
+        res = _pick("mechanical", _cfg(), {}, _bench(), _fits(), [a1, a2], {}, NOW)
+        self.assertEqual(res["pick"]["acct"], "a2")
+        self.assertAlmostEqual(res["pick"]["room"], 49.92 / 50.0, places=4)
+
 
 class TestRouteCli(unittest.TestCase):
     def test_rank_notes_order_dedup_and_none(self):
@@ -932,6 +951,34 @@ class TestRunningAndAccounts(unittest.TestCase):
         res_bare = rp.eval_cell_on_account(("opus", "high", "claude-code"), p_info, cost, bare_acct, 0.0, 0.0, 1.0, now)
         self.assertEqual(res_live["closed"], "5h")
         self.assertEqual(res_bare["closed"], "")
+
+    def test_build_accounts_attaches_rates_and_pace_projection(self):
+        # T = 10 h, active 5h window t5 = 5 h, u5: 0 -> 10 over 3600 s (r5 = 10 %/h), u7: 19 -> 20 over 3600 s (r7_24h = 1.0 %/h).
+        # k = 0.15 (lo = hi = 0.15, n = 10), bare integers (err 0.5 each -> r5_hi = 10 + 1/1 = 11.0).
+        # n5 = (10 - 5)/5 = 1.0; D = 0.15 * ((100 - 10) + 100 * 1.0) = 28.5; left7 = 80; clamp7 = 28.5 / 10 = 2.85; target7 = 8.0.
+        # P = 0.15 * (min(90, 50) + 1 * min(100, 50)) = 15.0; now7 = 1.5; P_hi = 0.15 * (55 + 55) = 16.5 < 28.5 -> surplus True, bind5 False.
+        now = NOW
+        reset5 = now + 5 * 3600
+        reset7 = now + 10 * 3600
+        meters = {"claude": [
+            {"t": now - 3600, "acct": "a1", "used5": 0, "reset5": reset5, "used7": 19, "reset": reset7},
+            {"t": now, "acct": "a1", "used5": 10, "reset5": reset5, "used7": 20, "reset": reset7},
+        ]}
+        fits = {"plans": {}, "k75": {"max5x": {"value": 0.15, "lo": 0.15, "hi": 0.15, "n": 10}}}
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "accounts.json"), "w", encoding="utf-8") as fh:
+                json.dump({"accounts": {"a1": {"plan": "max5x", "policy": "pace"}}}, fh)
+            with mock.patch.object(rt.ql, "name_of", return_value=None), mock.patch.object(rt.ql, "detected_plans", return_value={}):
+                accounts = rt.build_accounts(meters, now, d, fits=fits)
+        a1 = accounts[0]
+        self.assertAlmostEqual(a1["r5"], 10.0, places=6)
+        self.assertAlmostEqual(a1["r7_24h"], 1.0, places=6)
+        self.assertAlmostEqual(a1["cap7"], 28.5, places=6)
+        self.assertAlmostEqual(a1["target7"], 8.0, places=6)
+        self.assertAlmostEqual(a1["clamp7"], 2.85, places=6)
+        self.assertAlmostEqual(a1["at_reset7"], 15.0, places=6)
+        self.assertAlmostEqual(a1["now7"], 1.5, places=6)
+        self.assertEqual((a1["k"], a1["k_n"], a1["surplus"], a1["bind5"]), (0.15, 10, True, False))
 
 
 class Family(unittest.TestCase):
@@ -1518,6 +1565,107 @@ class TestTaskWallTime(unittest.TestCase):
         haiku_line = next(line for line in board_lines if "haiku" in line and "high" in line)
         self.assertIn("t 99 m (22)", luna_line)
         self.assertNotIn("t 17 m (2)", haiku_line)
+
+
+class TestSurplusPick(unittest.TestCase):
+    CHEAP = ("haiku", "high", "claude-code")    # usd 0.4, c5 0.8 (p80 1.2), c7 0.08
+    MID = ("sonnet", "low", "claude-code")      # usd 2.0, c5 4.0 (p80 6.0), c7 0.40
+    FAST = ("opus", "medium", "claude-code")    # usd 12.0, c5 24.0 (p80 36.0), c7 2.40
+
+    def _surplus_acct(self, **overrides):
+        base = {
+            **_acct("a1", used7=20.0, left_h=84.0, used5=10.0),
+            "cap7": 30.0, "at_reset7": 16.0, "now7": 1.60, "clamp7": 3.00,
+            "surplus": True, "bind5": False,
+        }
+        base.update(overrides)
+        return base
+
+    def _own(self):
+        return {(self.CHEAP, "bounded"): (3.0, 0.0), (self.MID, "bounded"): (3.0, 0.0), (self.FAST, "bounded"): (3.0, 0.0)}
+
+    def test_t1_7_surplus_pick_fastest_tie_fit5_and_no_timed_cell(self):
+        cfg, b, f = _cfg(), _bench(), _fits()
+        wall = {(self.CHEAP, "bounded"): (99.0, 22), (self.FAST, "bounded"): (17.0, 12)}
+        table = rp.build_table("bounded", cfg, self._own(), b, f, wall=wall)
+
+        # Surplus + !bind5: picks fastest timed open cell (fast 17 min, n 12) over cheap (99 min, n 22).
+        res = rp.pick("bounded", cfg, table, f, [self._surplus_acct()], {}, NOW)
+        self.assertEqual(res["pick"]["cell"], self.FAST)
+        self.assertEqual(res["surplus"], {
+            "basis": "wall", "wall_min": 17.0, "wall_n": 12,
+            "cheapest_cell": self.CHEAP, "cheapest_wall_min": 99.0, "cheapest_wall_n": 22,
+        })
+        run = {"res": res, "now": NOW, "bad": 0, "fits_age_h": 1.0, "fits_stale": False,
+               "bench_local": True, "offer_missing": [], "bench_stale": []}
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rt.print_report(rt.report(run))
+        self.assertIn(
+            "SURPLUS a1: at reset 16 % of 30 % (now7 1.60 %/h < clamp7 3.00 %/h): "
+            "opus medium claude-code 17 min (n 12) vs cheapest haiku high claude-code 99 min",
+            out.getvalue(),
+        )
+        with mock.patch.object(rl, "caller_project", return_value="C:/repo"):
+            log_row = rt.pick_log_row(run)
+        self.assertEqual(log_row["surplus"], {"basis": "wall", "n": 12})
+
+        # Not surplus -> cheapest; no SURPLUS line, no surplus field on pick log row.
+        res_not = rp.pick("bounded", cfg, table, f, [self._surplus_acct(surplus=False)], {}, NOW)
+        self.assertEqual(res_not["pick"]["cell"], self.CHEAP)
+        self.assertIsNone(res_not["surplus"])
+        with mock.patch.object(rl, "caller_project", return_value="C:/repo"):
+            self.assertNotIn("surplus", rt.pick_log_row({**run, "res": res_not}))
+
+        # bind5 true -> cheapest; no surplus pick.
+        res_bind = rp.pick("bounded", cfg, table, f, [self._surplus_acct(bind5=True)], {}, NOW)
+        self.assertEqual(res_bind["pick"]["cell"], self.CHEAP)
+        self.assertIsNone(res_bind["surplus"])
+
+        # Fast closed by fit5 (used5 70 + c5_p80 36 = 106 > 100); cheap open (70 + 1.2 = 71.2 <= 100) -> picks cheap.
+        res_fit5 = rp.pick("bounded", cfg, table, f, [self._surplus_acct(used5=70.0)], {}, NOW)
+        self.assertEqual(res_fit5["pick"]["cell"], self.CHEAP)
+
+        # Fast n 2 (< OWN_MIN_N = 3), no other timed cell -> picks cheap with 'no timed cell'.
+        untimed_table = rp.build_table("bounded", cfg, self._own(), b, f, wall={(self.FAST, "bounded"): (17.0, 2)})
+        res_nt = rp.pick("bounded", cfg, untimed_table, f, [self._surplus_acct()], {}, NOW)
+        self.assertEqual(res_nt["pick"]["cell"], self.CHEAP)
+        self.assertEqual(res_nt["surplus"]["basis"], "no timed cell")
+        self.assertEqual(res_nt["surplus"]["wall_n"], 0)
+        out_nt = io.StringIO()
+        with contextlib.redirect_stdout(out_nt):
+            rt.print_report(rt.report({**run, "res": res_nt}))
+        self.assertIn(
+            "SURPLUS a1: at reset 16 % of 30 % (now7 1.60 %/h < clamp7 3.00 %/h): haiku high claude-code (no timed cell)",
+            out_nt.getvalue(),
+        )
+        with mock.patch.object(rl, "caller_project", return_value="C:/repo"):
+            self.assertEqual(rt.pick_log_row({**run, "res": res_nt})["surplus"], {"basis": "no timed cell", "n": 0})
+
+        # Tie on wall_min (mid 17 min vs fast 17 min) -> cheapest (mid: c7 0.40 < fast c7 2.40).
+        tie_table = rp.build_table("bounded", cfg, self._own(), b, f,
+                                   wall={(self.MID, "bounded"): (17.0, 5), (self.FAST, "bounded"): (17.0, 12)})
+        res_tie = rp.pick("bounded", cfg, tie_table, f, [self._surplus_acct()], {}, NOW)
+        self.assertEqual(res_tie["pick"]["cell"], self.MID)
+
+    def test_t1_8_policy_and_stale_are_never_surplus(self):
+        cfg, b, f = _cfg(), _bench(), _fits()
+        wall = {(self.CHEAP, "bounded"): (99.0, 22), (self.FAST, "bounded"): (17.0, 12)}
+        table = rp.build_table("bounded", cfg, self._own(), b, f, wall=wall)
+        for label, overrides, expect_cell in (
+            ("burn", {"policy": "burn"}, self.CHEAP),
+            ("unlimited", {"policy": "unlimited"}, self.CHEAP),
+            ("stop", {"policy": "stop"}, None),
+            ("stale", {"stale": True}, None),
+        ):
+            with self.subTest(case=label):
+                res = rp.pick("bounded", cfg, table, f, [self._surplus_acct(**overrides)], {}, NOW)
+                self.assertIsNone(res["surplus"])
+                if expect_cell is None:
+                    self.assertIsNone(res["pick"])
+                else:
+                    self.assertEqual(res["pick"]["cell"], expect_cell)
+                    self.assertFalse(res["pick"]["surplus"])
 
 
 if __name__ == "__main__":

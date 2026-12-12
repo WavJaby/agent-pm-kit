@@ -20,11 +20,11 @@ WEEK_H = 168  # route_pick.WEEK_S = 7 d: time-left % = 100 x hours left / 168
 
 
 def acct(ac="aaaa00000001", *, policy="pace", used7=50.0, reset7_h=84, used5=10.0, reset5_h=2, run5=0.0, stale=False, age_min=1.0,
-         harness="claude-code", name=None, t3_provider=None):
+         harness="claude-code", name=None, t3_provider=None, **extra):
     """Account dict as route.build_accounts makes it; 7 d reset 84 h ahead = half the week left (time-left 50 %)."""
     return {"acct": ac, "budget": ac, "harness": harness, "platform": "claude", "policy": policy, "plan": "pro", "reset_at": None,
             "name": name, "t3_provider": t3_provider, "used7": used7, "reset7": NOW + reset7_h * H, "scoped7": None,
-            "used5": used5, "reset5": None if reset5_h is None else NOW + reset5_h * H, "age_min": age_min, "stale": stale}
+            "used5": used5, "reset5": None if reset5_h is None else NOW + reset5_h * H, "age_min": age_min, "stale": stale, **extra}
 
 
 def row(a, run5=0.0, run7=0.0):
@@ -75,6 +75,26 @@ class AccountRoom(unittest.TestCase):
         r = row(acct(reset7_h=-1))  # window over: 0 % used, the full week left (time-left 100 %): room 100 / 100
         self.assertEqual((r["used7"], r["time_left_pct"], r["room"], r["closed"]), (0.0, 100.0, 1.0, ""))
 
+    def test_t1_11_room_clamp_when_cap7_binds(self):
+        # T1.11: left7 80 (used7 20), D 30 (cap7 30), run7 2, c7 1, time-left 50 % -> (30 - 3) / 50 = 0.54; D None -> (80 - 3) / 50 = 1.54.
+        p_info = (0.95, 5, 0, "s1")
+        cost = {"usd": 1.0, "usd_src": "bench", "pct5h": 5.0, "pct7d": 1.0, "band7": None}
+        r_clamped = rp.eval_cell_on_account(("opus", "high", "claude-code"), p_info, cost, acct(used7=20.0, cap7=30.0), 2.0, 0.0, 1.0, NOW)
+        r_unclamped = rp.eval_cell_on_account(("opus", "high", "claude-code"), p_info, cost, acct(used7=20.0, cap7=None), 2.0, 0.0, 1.0, NOW)
+        self.assertAlmostEqual(r_clamped["room"], 0.54, places=6)
+        self.assertAlmostEqual(r_unclamped["room"], 1.54, places=6)
+        # account_row (c7 = 0): (min(80, 30) - 2) / 50 = 0.56 vs (80 - 2) / 50 = 1.56
+        self.assertAlmostEqual(row(acct(used7=20.0, cap7=30.0), run7=2.0)["room"], 0.56, places=6)
+        self.assertAlmostEqual(row(acct(used7=20.0, cap7=None), run7=2.0)["room"], 1.56, places=6)
+
+    def test_t1_12_room_not_clamped_when_left7_binds(self):
+        # T1.12: left7 20 (used7 80), D 30 (cap7 30), run7 2, c7 1, time-left 50 % -> (20 - 3) / 50 = 0.34.
+        p_info = (0.95, 5, 0, "s1")
+        cost = {"usd": 1.0, "usd_src": "bench", "pct5h": 5.0, "pct7d": 1.0, "band7": None}
+        r = rp.eval_cell_on_account(("opus", "high", "claude-code"), p_info, cost, acct(used7=80.0, cap7=30.0), 2.0, 0.0, 1.0, NOW)
+        self.assertAlmostEqual(r["room"], 0.34, places=6)
+        self.assertAlmostEqual(row(acct(used7=80.0, cap7=30.0), run7=2.0)["room"], 0.36, places=6)
+
 
 class StateAndLine(unittest.TestCase):
     def test_state_words(self):
@@ -84,16 +104,34 @@ class StateAndLine(unittest.TestCase):
         self.assertEqual(qs.state_of(row(acct(stale=True, age_min=12.0))), "closed stale 12m")
 
     def test_line_of_an_open_account_with_a_label(self):
-        # room 1.00; left 50 % of the week; time-left 50 %; used5 10; resets 84 h and 2 h ahead
+        # room 1.00; left 50 % of the week; time-left 50 %; used5 10; used7 50; no rates/k -> dashes; resets 84 h and 2 h ahead
         r = row(acct(name="work", t3_provider="prov_w"))
         got = qs.line(dict(r, state=qs.state_of(r)))
-        self.assertEqual(got, f"aaaa00000001 [work, prov_w] open room 1.00 left 50 % time-left 50 % used5 10 7d reset {when(NOW + 84 * H)} 5h reset {when(NOW + 2 * H)}")
+        self.assertEqual(got, f"aaaa00000001 [work, prov_w] open room 1.00 left 50 % time-left 50 % used5 10 used7 50 r5 - %/h r7 - %/h now7 - %/h target - %/h clamp - %/h at-reset - % 7d reset {when(NOW + 84 * H)} 5h reset {when(NOW + 2 * H)}")
 
     def test_line_of_a_closed_account_without_a_reading_prints_dashes(self):
         a = acct(used7=None)
         r = row(a)
         got = qs.line(dict(r, state=qs.state_of(r)))
-        self.assertEqual(got, "aaaa00000001 closed no reading room - left - % time-left - % used5 - 7d reset - 5h reset -")  # route_pick's no-reading row carries no reset
+        self.assertEqual(got, "aaaa00000001 closed no reading room - left - % time-left - % used5 - used7 - r5 - %/h r7 - %/h now7 - %/h target - %/h clamp - %/h at-reset - % 7d reset - 5h reset -")  # route_pick's no-reading row carries no reset
+
+    def test_line_live_estimate_rates_and_tags(self):
+        # Live estimates (err < 0.5) print <meter> (~<est>); bare integers (err = 0.5) and Antigravity (err = 0) omit (~x).
+        # left7 = 100 - 19.8 = 80.2; cap7 = 30.0 -> clamped room = 30.0 / 50.0 = 0.60.
+        a = acct(used5=40.1, meter5=40.0, err5=0.25, used7=19.8, meter7=20.0, err7=0.25,
+                 r5=10.0, r7_24h=0.50, now7=1.50, target7=8.00, clamp7=3.00, cap7=30.0, at_reset7=15.0, surplus=True, bind5=False)
+        r = row(a)
+        got = qs.line(dict(r, state=qs.state_of(r)))
+        self.assertEqual(got, f"aaaa00000001 open room 0.60 left 80 % time-left 50 % used5 40 (~40.1) used7 20 (~19.8) r5 10.0 %/h r7 0.50 %/h now7 1.50 %/h target 8.00 %/h clamp 3.00 %/h at-reset 15 % surplus 7d reset {when(NOW + 84 * H)} 5h reset {when(NOW + 2 * H)}")
+        # Bare integer (err = 0.5): no (~x); bind5 overrides surplus.
+        a_bare = acct(used5=88.0, meter5=88.0, err5=0.5, used7=50.0, meter7=50.0, err7=0.5,
+                      r5=43.0, r7_24h=1.20, now7=3.11, target7=0.60, clamp7=3.11, cap7=501.0, at_reset7=501.0, surplus=False, bind5=True)
+        r_bare = row(a_bare)
+        got_bare = qs.line(dict(r_bare, state=qs.state_of(r_bare)))
+        self.assertIn("used5 88 used7 50 r5 43.0 %/h r7 1.20 %/h now7 3.11 %/h target 0.60 %/h clamp 3.11 %/h at-reset 501 % bind5 7d reset ", got_bare)
+        # Antigravity (err = 0.0): no (~x)
+        a_ag = acct(used5=5.0, meter5=5.0, err5=0.0, used7=30.0, meter7=30.0, err7=0.0)
+        self.assertIn("used5 5 used7 30 r5 - %/h ", qs.line(dict(row(a_ag), state="open")))
 
 
 class Printed(unittest.TestCase):
@@ -146,6 +184,9 @@ class Printed(unittest.TestCase):
             self.assertEqual(js.returncode, 0, js.stderr)
             rows = json.loads(js.stdout)
             self.assertEqual({x["acct"]: x["state"] for x in rows}[work], "open")
+            d4_keys = {"meter5", "meter7", "err5", "err7", "k", "k_n", "r5", "r7_24h", "now7", "target7", "clamp7", "cap7", "at_reset7", "surplus", "bind5"}
+            for x in rows:
+                self.assertTrue(d4_keys.issubset(x.keys()), sorted(d4_keys - set(x.keys())))
             g = self._run(home, "--platform", "antigravity")
             self.assertEqual(g.returncode, 0, g.stderr)
             # left 70 / 50 = 1.40; the group's name has spaces and is the key

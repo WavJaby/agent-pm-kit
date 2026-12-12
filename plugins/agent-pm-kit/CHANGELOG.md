@@ -5,6 +5,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 ## [Unreleased]
 
 ### Added
+- `route.py rank` detects surplus accounts (projected 7 d burn under the 5 h-clamped target with the 5 h window not filling), prints a `SURPLUS` line, picks the account's fastest timed good-enough cell (ties broken by cost; cheapest with `no timed cell` when none has enough own runs), and records the surplus basis in the pick log; the manual `Route: surplus` brief line is retired.
 - Rule Execution: agents run the project's own formatter and linter on the files they changed, match the surrounding style when there is none, and never reformat code outside the task.
 
 ### Fixed
