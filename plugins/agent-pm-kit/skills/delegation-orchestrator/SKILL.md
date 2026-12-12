@@ -9,7 +9,7 @@ PM-side rules only. Role table: `rules/shared/roles.md`. Worker rules: `rules/wo
 
 Tools: every script below lives in `${CLAUDE_PLUGIN_ROOT}/skills/delegation-orchestrator/scripts/` and runs as `uv run --no-project --quiet "${CLAUDE_PLUGIN_ROOT}/skills/delegation-orchestrator/scripts/<name>.py" [args]`; `--help` on each defines its output. State root `~/.agent-pm-kit/` (one per OS user, shared by every config dir).
 
-Config: thresholds, context bands, worker caps and the routing settings are keys (`context.*`, `worker.*`, `route.*`, `fit.*`, `report.*`, `pace.*`), named here by key only. Defaults and their meaning: `config.defaults.json` beside this file; the manager's changes: `~/.agent-pm-kit/delegation-orchestrator/config.json`. Values: `uv run --no-project --quiet "${CLAUDE_PLUGIN_ROOT}/tools/config.py" show --skill delegation-orchestrator`; `set KEY VALUE` changes one (`--for 3h` / `--until HH:MM`: temporary, the permanent value returns at the end); `accounts NAME --policy P` sets an account's policy (§2.1). The session-start note names every non-default value and each account's policy; the `pace` hook adds a `CHANGE config` line when either changes.
+Config: thresholds, context bands, worker caps and the routing settings are keys (`context.*`, `worker.*`, `route.*`, `fit.*`, `report.*`, `pace.*`), named here by key only. Defaults and their meaning: `config.defaults.json` beside this file; the manager's changes: `~/.agent-pm-kit/delegation-orchestrator/config.json`. Values: `uv run --no-project --quiet "${CLAUDE_PLUGIN_ROOT}/tools/config.py" show --skill delegation-orchestrator`; `set KEY VALUE` changes one (`--for 3h` / `--until HH:MM`: temporary, the permanent value returns at the end); `accounts NAME --policy P` sets a budget's policy (§2.1). The session-start note names every non-default value and each budget's policy; the `pace` hook adds a `CHANGE config` line when either changes.
 
 Platform: this file names concepts only (*italic*, defined in §11). At session start check the tool list: T3 Code tools present (`delegate_task`, `t3_thread_send`) -> load `references/t3.md`, else `references/claude-code.md`. The binding maps each §11 concept to concrete calls and lists what the platform cannot do; where it cannot, follow its fallback. Before routing a worker to Antigravity also load `references/antigravity.md`.
 
@@ -51,7 +51,7 @@ Pipeline: plan -> brief -> implement. A `plan` worker turns 2-3 queued items int
 
 ### 2.1 Accounts
 
-Each logged-in account has its own 5 h and 7 d quota; `uv run --no-project --quiet "${CLAUDE_PLUGIN_ROOT}/tools/accounts.py" list` prints name, `acct` key and config dir (`tools/accounts.py run NAME -- ARGS` starts claude under one). The manager's overrides, written with `tools/config.py accounts NAME ...` so they survive compaction and end by themselves:
+Claude login accounts, Codex (`codex`), and Antigravity groups (`Gemini Models`, `Claude and GPT models`) each have their own 5 h and 7 d quota; `quota_status.py --platform` prints current budgets. `tools/accounts.py list` prints Claude names, keys and config dirs (`tools/accounts.py run NAME -- ARGS` starts claude under one). `tools/config.py accounts NAME ...` accepts those Claude names, `codex`, or either Antigravity group; each override is stored under the budget key used by `quota_status.py` and `route.py`.
 
 | Override | Effect | Ends |
 |---|---|---|
@@ -61,7 +61,7 @@ Each logged-in account has its own 5 h and 7 d quota; `uv run --no-project --qui
 | `--reset-at WHEN` | the manager resets the 7 d window at WHEN: room counts to WHEN | at WHEN |
 
 - No entry = `pace`: room alone decides. `--until ""` = permanent, only when the manager says so. Only the manager sets an override; used7 at 100 on a `burn` account -> tell the manager.
-- `--plan LABEL` (`max5x`, `pro`) decides which accounts share a cost fit; unset = the tier the CLI recorded.
+- `--plan LABEL` (`max5x`, `pro`) decides which Claude accounts share a cost fit; unset = the tier the CLI recorded. `--plan` and `--provider` apply only to Claude account names.
 - Switching the main session's account re-writes the whole prompt prefix: only right after `/compact`.
 
 ## 3. Routing

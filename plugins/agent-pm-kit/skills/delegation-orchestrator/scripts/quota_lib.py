@@ -407,8 +407,8 @@ def row_platform(r):
     return r.get("platform", DEFAULT_PLATFORM)
 
 
-POLICY_FILE = _paths.ACCOUNTS  # "accounts": {acct: {plan, policy, policy_until, policy_end, t3_provider, cfg, ...}}, owned by the orchestrator (SKILL.md §2.1)
-POLICIES = ("pace", "burn", "unlimited", "stop")  # SKILL.md §2.1, applied by route.build_accounts; unlisted account = pace; tools/config.py accepts these
+POLICY_FILE = _paths.ACCOUNTS  # "accounts": {budget_key: {plan, policy, policy_until, policy_end, reset_at, t3_provider, ...}}, owned by the orchestrator (SKILL.md §2.1)
+POLICIES = ("pace", "burn", "unlimited", "stop")  # SKILL.md §2.1, applied by route.build_accounts; unlisted budget = pace; tools/config.py accepts these
 
 
 def policies():
@@ -437,7 +437,7 @@ def policy_of(pol, ac, now=None):
 
 
 def reset_at_of(pol, ac, now=None):
-    """Manager's early 7 d reset (config.py accounts --reset-at) in force -> epoch s, else None once that time passes. Its end at a window reset is written into the file (end_at_window_reset)."""
+    """Budget key's early 7 d reset (config.py accounts --reset-at) in force -> epoch s, else None once it passes. Window-reset end: end_at_window_reset."""
     at = (pol.get(ac) or {}).get("reset_at")
     return at if _config.live(at, now) else None
 
@@ -448,8 +448,8 @@ def window_bound(e):
 
 
 def end_at_window_reset(entries, latest):
-    """The one writer of the 7 d window-reset end (quota_sample --write after each Claude sampling). entries = accounts.json "accounts", changed in place; latest = latest_7d {acct: {used, reset}} of the newest reading.
-    Per account with a reading: a policy_end 7d_reset or even override whose window reset before policy_until -> dropped whole (policy too); a reset_at whose window reset after reset_ref -> dropped with reset_ref; a reset_at without reset_ref (set before any reading) -> reset_ref = that reading's reset.
+    """The one writer of the 7 d window-reset end (quota_sample --write after any platform sampling). entries = accounts.json "accounts", changed in place; latest = latest_7d {budget_key: {used, reset}} of the newest reading.
+    Per budget with a reading: a policy_end 7d_reset or even override whose window reset before policy_until -> dropped whole (policy too); a reset_at whose window reset after reset_ref -> dropped with reset_ref; a reset_at without reset_ref (set before any reading) -> reset_ref = that reading's reset.
     -> True when entries changed."""
     changed = False
     for acct in list(entries):
@@ -502,7 +502,7 @@ TAIL_BYTES = 1 << 20  # ~1 MB of log = hours of rows at today's ~3 rows/min: hol
 
 
 def latest_7d(accts, log=LOG, platform=DEFAULT_PLATFORM):
-    """-> {acct: {"used": 7 d used %, "reset": 7 d resets_at}} of its newest valid reading for accts (used None when that row lacks it); absent = no reading. Reads the log's last TAIL_BYTES, the whole log only when an account is missing there; {} without a log."""
+    """-> {budget key: {"used": 7 d used %, "reset": 7 d resets_at}}; platform=None scans all usage-log formats. Reads the log's last TAIL_BYTES, the whole log only when a requested key is missing there; {} without a log."""
     want, found = set(accts), {}
     used_key, reset_key = QUOTAS["7d"]
 
@@ -512,8 +512,21 @@ def latest_7d(accts, log=LOG, platform=DEFAULT_PLATFORM):
                 r = json.loads(line)
             except ValueError:
                 continue
-            if sample_ok(r) and row_platform(r) == platform and r.get("acct") in want and _num(r.get(reset_key)):
-                found[r["acct"]] = {"used": r.get(used_key) if _num(r.get(used_key)) else None, "reset": r[reset_key]}  # log is append-only in t order: the last one wins
+            if not isinstance(r, dict):
+                continue
+            plat = row_platform(r)
+            if platform is not None and plat != platform:
+                continue
+            if plat in WINDOW_PLATFORMS:
+                if not window_ok(r) or WINDOW_QUOTAS.get(r.get("window")) != "7d":
+                    continue
+                acct, used, reset = r["group"], r.get("used_pct"), r.get("reset_t")
+            else:
+                if not sample_ok(r):
+                    continue
+                acct, used, reset = r.get("acct"), r.get(used_key), r.get(reset_key)
+            if acct in want and _num(reset):
+                found[acct] = {"used": used if _num(used) else None, "reset": reset}  # append-only log: last reading wins
 
     try:
         size = os.path.getsize(log)
@@ -544,7 +557,16 @@ def detected_plans():
 
 def name_of(ac):
     """acct -> account NAME (lib/account.mjs nameOf = tools/accounts.py list); None for a key no config dir holds (Codex, Antigravity group, logged out): never guessed."""
-    return next((c.get("name") for c in _paths.account_entries() if ac and c.get("acct") == ac), None)
+    return next((target["display_name"] for target in budget_targets() if ac and target["acct"] == ac), None)
+
+
+def budget_targets():
+    """User-facing NAMEs -> existing quota keys: Claude candidates, Codex, and Antigravity groups."""
+    out = [{"name": c.get("name"), "display_name": c.get("name"), "acct": c.get("acct"), "platform": DEFAULT_PLATFORM, "dir": c.get("dir")}
+           for c in _paths.account_entries()]
+    out.append({"name": CODEX_ACCT, "display_name": None, "acct": CODEX_ACCT, "platform": "codex", "dir": None})
+    out.extend({"name": group, "display_name": None, "acct": group, "platform": "antigravity", "dir": None} for group, _ in T3_GROUPS)
+    return out
 
 
 def plan_of(pol, ac):
