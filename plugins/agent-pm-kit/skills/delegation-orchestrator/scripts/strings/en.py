@@ -82,7 +82,7 @@ T = {
     "nochart_none": "no clock hour with spend above ${m:g}: no chart", "nochart_nostep": "{n} clock hours have spend but the quota % made no integer step (+0%): no finite $/%, no chart",
     "trend_none": "no trend drawn", "notrend_few": "{none}: longest run of unexcluded clock hours is {k}, at least {min} needed (adjacent hours ≤ {span:g} h apart)", "notrend_tod": "{none}: {k} unexcluded clock hours, at least {min} needed", "notrend_nostep": "{none}: Σ Δ% in the kernel below {floor:g} %, no finite $/%",
     "qm_est": "Quota estimate", "qm_usd": "Dollars", "qm_th": "Quota estimate (5h / 7d)",
-    "qm_ratio": "{m} 5h/7d ratio {r:.2f} ({lo:.2f}..{hi:.2f})", "qm_ratio_none": "{m} 5h/7d ratio unusable, 7d cannot be derived",
+    "qm_ratio": "k75-derived 5h/7d ratio {r:.2f} ({lo:.2f}..{hi:.2f})", "qm_ratio_none": "k75 ratio unusable, 7d cannot be derived",
     "qm_basis_own": "account {a} fit", "qm_basis_pooled": "pooled weight", "qm_basis_fallback": "pooled weight (account {a}'s row unusable)",
     "qm_basis_derived": "derived as 5h ÷ ratio {r:.2f}", "qm_basis_none": "no usable weight",
     "qm_why_no5h": "pooled 5h weight unusable too, cannot derive", "qm_why_noratio": "5h/7d ratio unusable, cannot derive", "qm_why_unp": "unpriced model, no weight", "qm_why_free": "free-model weight unusable",

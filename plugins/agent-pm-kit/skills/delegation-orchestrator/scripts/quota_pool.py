@@ -153,24 +153,62 @@ def window_ratio(rows, pooled=False):
     return {ac: st for ac, ds in by.items() if (st := _ratio_stats(ds)) is not None}
 
 
-def _project_7d(k, u5, t5, T, n5, r5):
-    """7d % projected used by reset at 5h burn rate r5 (%/h), each 5h window capped at 100 %."""
-    r = max(0.0, float(r5))
+def _project_7d(k, u5, t5, T, n5, rate):
+    """7d % added by reset at rate (%/h), each 5h window capped at 100 %."""
+    r = max(0.0, float(rate))
     cur = min(max(0.0, 100.0 - u5), r * min(t5, T)) if t5 > 0 else 0.0
-    return k * (cur + n5 * min(100.0, 5.0 * r))
+    h5 = q.WINDOW_S["5h"] / 3600.0
+    return k * (cur + n5 * min(100.0, h5 * r))
 
 
-def pace_projection(acct, fc5, k, now):
-    """Pure 5h-clamped 7d pace projection for one account at `now`.
+def _full_at7(used7, u5, t5, T, k, r, now):
+    """First 7d-full time before reset, with 5h caps and reset gaps."""
+    h5 = q.WINDOW_S["5h"] / 3600.0
+    r = max(0.0, float(r))
+    need = (100.0 - float(used7)) / float(k)
+    horizon = float(now) + float(T) * 3600.0
+    if need <= 0.0:
+        return float(now) if now < horizon else None
+    if r <= 0.0:
+        return None
+
+    if t5 > 0.0:
+        active_h = min(float(t5), float(T))
+        delivered = min(max(0.0, 100.0 - float(u5)), r * active_h)
+        if need <= delivered:
+            full_at = float(now) + need / r * 3600.0
+            return full_at if full_at < horizon else None
+        need -= delivered
+        start = float(now) + active_h * 3600.0
+        if active_h < t5 or start >= horizon:
+            return None
+    else:
+        start = float(now)
+
+    while start < horizon:
+        active_h = min(h5, (horizon - start) / 3600.0)
+        delivered = min(100.0, r * active_h)
+        if need <= delivered:
+            full_at = start + need / r * 3600.0
+            return full_at if full_at < horizon else None
+        need -= delivered
+        start += h5 * 3600.0
+    return None
+
+
+def pace_projection(acct, fc5, k, now, r7_24h=None):
+    """Pure two-window 7d pace projection for one account at `now`, with 5h quota caps.
     Inputs: acct dict (used7, reset7, reset_at?, used5?, reset5?, policy?, stale?), fc5 = forecast(..., '5h', RATE_S['5h']) or None, k = {value, lo, hi, n} or None.
-    -> dict: k, k_n, r5, r5_hi, target7, cap7 (D), clamp7, at_reset7 (P), now7, surplus, bind5."""
+    r7_24h = the existing 24h forecast rate (%7d/h), converted to 5h-equivalent by dividing by k.
+    -> dict: k, k_n, r5, r5_hi, target7, cap7 (D), clamp7, pace_added7 (P), at_reset7 (capped total), full_at7, now7, surplus, bind5."""
     k_val = k.get("value") if isinstance(k, dict) and k.get("n", 0) > 0 else None
     k_ok = k_val is not None and k_val > 0
     k_n = int(k.get("n", 0)) if isinstance(k, dict) else 0
     k_hi = float(k["hi"]) if k_ok and k.get("hi") is not None else (float(k_val) if k_ok else None)
 
     out = {"k": float(k_val) if k_ok else None, "k_n": k_n, "r5": None, "r5_hi": None,
-           "target7": None, "cap7": None, "clamp7": None, "at_reset7": None, "now7": None, "surplus": False, "bind5": False}
+           "target7": None, "cap7": None, "clamp7": None, "pace_added7": None, "at_reset7": None, "full_at7": None,
+           "now7": None, "surplus": False, "bind5": False}
     u7_raw = acct.get("used7")
     if u7_raw is None:
         return out
@@ -193,7 +231,8 @@ def pace_projection(acct, fc5, k, now):
         t5 = float(r5_reset - now) / 3600.0
     else:
         u5, t5 = 0.0, 0.0
-    n5 = max(0.0, T - t5) / 5.0
+    h5 = q.WINDOW_S["5h"] / 3600.0
+    n5 = max(0.0, T - t5) / h5
 
     r5 = fc5.get("rate") if isinstance(fc5, dict) else None
     if r5 is not None:
@@ -213,15 +252,22 @@ def pace_projection(acct, fc5, k, now):
     out["cap7"] = D
     out["clamp7"] = cap_left / T
 
-    if r5 is None:
+    r24_equiv = float(r7_24h) / float(k_val) if r7_24h is not None else None
+    rates = [float(v) for v in (r5, r24_equiv) if v is not None]
+    if not rates:
         return out
-    P = _project_7d(float(k_val), u5, t5, T, n5, r5)
-    out["at_reset7"] = P
+    r = max(0.0, max(rates))
+    P = _project_7d(float(k_val), u5, t5, T, n5, r)
+    out["pace_added7"] = P
+    out["at_reset7"] = min(100.0, u7 + P)
+    out["full_at7"] = _full_at7(u7, u5, t5, T, k_val, r, now)
     out["now7"] = P / T
     pol = acct.get("policy", "pace")
-    if pol == "pace" and not acct.get("stale") and u7 < 100.0 and u5 < 100.0 and out["r5_hi"] is not None:
-        P_hi = _project_7d(k_hi, u5, t5, T, n5, out["r5_hi"])
-        out["surplus"] = P_hi < cap_left
+    if pol == "pace" and not acct.get("stale") and u7 < 100.0 and u5 < 100.0:
+        rates_hi = [out["r5_hi"]] if out["r5_hi"] is not None else []
+        if r7_24h is not None:
+            rates_hi.append(float(r7_24h) / float(k_val))
+        out["surplus"] = bool(rates_hi) and all(_project_7d(k_hi, u5, t5, T, n5, rate) < cap_left for rate in rates_hi)
     return out
 
 
@@ -620,11 +666,16 @@ def ratio_of(pool5, pool7, ref):
     return a[0] / b[0], a[1] / b[2], a[2] / b[1]
 
 
-def weight_ctx(fit5, fit7, acct5, acct7, ref, kinds=None, free=None, samples=None):
-    """Estimator context of one pool: {'5h': (pooled {model: row}, {owner: {model: row}}), '7d': (...), 'ref', 'ratio': ratio_of or None, 'kinds': {model: term kind} (default priced),
-    'free': {window: row or None} (free model: (0, 0, 0) under rule "keep", the measured %/MTok row under "exclude"), 'samples': {window: {model: n}}}; rows at the shown precision."""
+def weight_ctx(fit5, fit7, acct5, acct7, ref, k75, kinds=None, free=None, samples=None):
+    """Estimator context of one pool: {'5h': (pooled {model: row}, {owner: {model: row}}), '7d': (...), 'ref', 'ratio': inverse k75 or None, 'ratio_of': fit cross-check,
+    'kinds': {model: term kind} (default priced), 'free': {window: row or None} (free model: (0, 0, 0) under rule "keep", the measured %/MTok row under "exclude"), 'samples': {window: {model: n}}}; rows at the shown precision."""
     p5, p7 = displayed(fit5), displayed(fit7)
-    return {"5h": (p5, {ac: displayed(r) for ac, r in acct5.items()}), "7d": (p7, {ac: displayed(r) for ac, r in acct7.items()}), "ref": ref, "ratio": ratio_of(p5, p7, ref),
+    ratio = None
+    if isinstance(k75, dict) and k75.get("n", 0) > 0 and k75.get("value") is not None and k75["value"] > 0:
+        k, lo, hi = float(k75["value"]), float(k75["lo"]), float(k75["hi"])
+        ratio = (1 / k, 1 / hi, float("inf") if lo == 0 else 1 / lo)
+    return {"5h": (p5, {ac: displayed(r) for ac, r in acct5.items()}), "7d": (p7, {ac: displayed(r) for ac, r in acct7.items()}), "ref": ref, "ratio": ratio,
+            "ratio_of": ratio_of(p5, p7, ref),
             "kinds": kinds or {}, "free": free or {}, "samples": samples or {}}
 
 
@@ -634,7 +685,8 @@ def pool_ctx(pool):
     free = {}
     for qq, c in pool["free"].items():
         free[qq] = (0.0, 0.0, 0.0) if c is None or c["rule"] == "keep" else (tuple(round(v, WEIGHT_DP) for v in c["w"]) if c["w"] else None)
-    return weight_ctx(f["fit5"], f["fit7"], f["acct_fit5"], f["acct_fit7"], ref_model(pool["recs"]), {r[1]: term_kind(r) for r in pool["recs"]}, free, f["samples"])
+    return weight_ctx(f["fit5"], f["fit7"], f["acct_fit5"], f["acct_fit7"], ref_model(pool["recs"]), pool["k75"],
+                      {r[1]: term_kind(r) for r in pool["recs"]}, free, f["samples"])
 
 
 def resolve(ctx, win, ac, m):
@@ -810,18 +862,41 @@ def tok_fits(rows, recs, accts, win, rule):
 
 
 # --- pools ---
-def pool_of(platform, rows, recs, sess, a, now_t):
+def pool_of(platform, rows, recs, sess, a, now_t, pol=None):
     """Everything one pool computes, the same for every platform: forecasts; free-response check + fit rule and unpriced-column check per window; fits, flags, hourly series; estimate inputs and context; session / machine totals; token-type intervals."""
+    pol = q.policies() if pol is None else pol
     accts = accounts(rows)
     windows = {"5h": a.window5, "7d": a.window7}
-    d = {"platform": platform, "rows": rows, "recs": recs, "sess": sess, "accts": accts, "fcs": forecasts(rows, accts, {"5h": a.rate5, "7d": a.rate7}), "priced": any(r[4] is not None for r in recs)}
+    k75 = window_ratio(rows, pooled=True)
+    k75_by_acct = window_ratio(rows) if platform in q.WINDOW_PLATFORMS else {}
+    d = {"platform": platform, "rows": rows, "recs": recs, "sess": sess, "accts": accts, "k75": k75, "priced": any(r[4] is not None for r in recs)}
     d["free"] = {qq: free_check(rows, recs, qq, w) for qq, w in windows.items()}
     d["pairs"] = {qq: pair_rates(rows, recs, qq) for qq in windows} if any(d["free"].values()) else {}
     d["rules"] = {qq: (c["rule"] if c else "exclude") for qq, c in d["free"].items()}  # no free response: nothing to leave out
     d["unp"] = {qq: unpriced_check(rows, recs, qq, w) for qq, w in windows.items()}
     d["fits"] = pool_fits(rows, recs, sess, accts, windows, d["rules"])
-    d["excluded"], d["sus_line"], d["sus_hr"], d["sers"], d["hours"] = pool_hours(rows, recs, d["fits"], d["rules"])
     d["ctx"] = pool_ctx(d)
+    w5 = {fam: row[0] for fam, row in d["ctx"]["5h"][0].items()}
+    live = live_rows(rows, recs, lambda _: w5, lambda ac: (k75_by_acct.get(ac) or {}).get("value") if k75_by_acct else (k75 or {}).get("value"),
+                     platform, now_t, since=now_t - RATE_S["7d"])
+    d["fcs"] = forecasts(live, accounts(live), {"5h": a.rate5, "7d": a.rate7})
+    fc_by = {(f["acct"], f["quota"]): f for f in d["fcs"]}
+    for f7 in d["fcs"]:
+        if f7["quota"] != "7d":
+            continue
+        ac = f7["acct"]
+        own = [r for r in live if r.get("acct") == ac]
+        last7 = next((r for r in reversed(own) if r.get("used7") is not None), None)
+        last5 = next((r for r in reversed(own) if r.get("used5") is not None), None)
+        if last7 is None:
+            continue
+        acct = {"used7": last7["used7"], "reset7": last7.get("reset"), "reset_at": q.reset_at_of(pol, ac, now_t),
+                "used5": last5.get("used5") if last5 else None, "reset5": last5.get("reset5") if last5 else None,
+                "policy": q.policy_of(pol, ac, now_t)}
+        k = k75_by_acct.get(ac) if k75_by_acct else k75
+        p = pace_projection(acct, fc_by.get((ac, "5h")), k, now_t, f7.get("rate"))
+        f7["at_reset"] = p["at_reset7"]
+    d["excluded"], d["sus_line"], d["sus_hr"], d["sers"], d["hours"] = pool_hours(rows, recs, d["fits"], d["rules"])
     d["xcheck"] = xcheck(rows)
     d["by_s"], d["split"], d["mach"] = session_totals(recs, sess)
     d.update(spend_terms(recs, sess, midnight_of(now_t)))
@@ -835,15 +910,15 @@ def claude_pool(a, plan, rows_plan, recs_all, sess, pol, now_t):
     since = plan_since(a, rows_plan)
     rows = [r for r in rows_plan if r["t"] >= since]
     recs = [r for r in recs_all if r[0] >= since and plan_key(q.DEFAULT_PLATFORM, pol, r[5]) == (q.DEFAULT_PLATFORM, plan)]
-    return {**pool_of(q.DEFAULT_PLATFORM, rows, recs, sess, a, now_t), "plan": plan, "since": since}
+    return {**pool_of(q.DEFAULT_PLATFORM, rows, recs, sess, a, now_t, pol), "plan": plan, "since": since}
 
 
-def platform_pool(platform, a, now_t):
+def platform_pool(platform, a, now_t, pol=None):
     """One non-Claude platform's pool: its readings and records since --since, + turns left out (T3 turns without complete tokens)."""
     since = q.parse_since(a.since) if a.since else 0
     rows = q.load_meters(platform, since)
     recs, sess, left = q.PLATFORM_USAGE[platform](since)
-    return {**pool_of(platform, rows, recs, sess, a, now_t), "left": left, "since": since}
+    return {**pool_of(platform, rows, recs, sess, a, now_t, pol), "left": left, "since": since}
 
 
 def load_run(a, now_t):
@@ -853,6 +928,6 @@ def load_run(a, now_t):
     pools = {}
     if plans:
         recs, sess = q.load_usage(min(plan_since(a, v) for v in plans.values()))
-        pools = {(q.DEFAULT_PLATFORM, k): claude_pool(a, k, v, recs, sess, pol, now_t) for k, v in plans.items()}
-    pools.update({(p, p): platform_pool(p, a, now_t) for p in q.PLATFORMS + q.WINDOW_PLATFORMS if p != q.DEFAULT_PLATFORM})
+    pools = {(q.DEFAULT_PLATFORM, k): claude_pool(a, k, v, recs, sess, pol, now_t) for k, v in plans.items()}
+    pools.update({(p, p): platform_pool(p, a, now_t, pol) for p in q.PLATFORMS + q.WINDOW_PLATFORMS if p != q.DEFAULT_PLATFORM})
     return pools
