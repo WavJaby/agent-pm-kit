@@ -171,6 +171,43 @@ class LiveUsedTest(unittest.TestCase):
         self.assertAlmostEqual(p_bare["r5"], 8.5, places=6)
         self.assertAlmostEqual(p_bare["r5_hi"], 9.25, places=6)
 
+    def test_live_rows_plateau_100_reset_and_unpriced_spend(self):
+        # Plateau at 40 (tc=990) with incremental spend, then 100 (cache reset), then new window at 0, then unpriced spend mid-plateau.
+        r5_a = 20_000
+        r5_b = 40_000
+        open_b = r5_b - ql.WINDOW_S["5h"]  # 22_000
+        rows = [
+            {"t": 960, "acct": "a1", "used5": 39, "reset5": r5_a},
+            {"t": 1020, "acct": "a1", "used5": 40, "reset5": r5_a},           # tc=990, spend $0.4 at 1000 -> 39.5 + 0.2 = 39.7
+            {"t": 1080, "acct": "a1", "used5": 40, "reset5": r5_a},           # plateau: +$0.6 at 1050 -> 39.5 + 0.5 = 40.0
+            {"t": 1140, "acct": "a1", "used5": 40, "reset5": r5_a},           # plateau: +$None at 1100 -> bare 40.0, err 0.5
+            {"t": 1200, "acct": "a1", "used5": 100, "reset5": r5_a},          # 100 -> 100.0, err 0.5
+            {"t": open_b + 120, "acct": "a1", "used5": 0, "reset5": r5_b},    # new window open: $0.6 at open_b+60 -> 0.3, err 0.25
+            {"t": open_b + 180, "acct": "a1", "used5": 0, "reset5": r5_b},    # plateau: +$0.4 at open_b+150 -> 0.5, err 0.25
+        ]
+        spend = [
+            _rec(1000, "opus", 0.4),
+            _rec(1050, "opus", 0.6),
+            _rec(1100, "opus", None),
+            _rec(open_b + 60, "opus", 0.6),
+            _rec(open_b + 150, "opus", 0.4),
+        ]
+        live = qp.live_rows(rows, spend, lambda _: W5, lambda _: 0.13, "claude", open_b + 240)
+        expected = [
+            (39.0, 0.5),
+            (39.7, 0.25),
+            (40.0, 0.25),
+            (40.0, 0.5),
+            (100.0, 0.5),
+            (0.3, 0.25),
+            (0.5, 0.25),
+            (0.5, 0.25),  # synthetic `now` row at open_b + 240
+        ]
+        self.assertEqual(len(live), len(expected))
+        for r, (exp_u, exp_e) in zip(live, expected):
+            self.assertAlmostEqual(r["used5"], exp_u, places=6)
+            self.assertEqual(r["err5"], exp_e)
+
 
 if __name__ == "__main__":
     unittest.main()
