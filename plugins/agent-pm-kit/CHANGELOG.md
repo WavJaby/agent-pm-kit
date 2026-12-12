@@ -2,6 +2,17 @@
 
 Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a Changelog. `Action needed` lists what a user must do after updating; the session-start notice relays those items to the PM.
 
+## [Unreleased]
+
+### Added
+- Rule Execution: agents run the project's own formatter and linter on the files they changed, match the surrounding style when there is none, and never reformat code outside the task.
+
+### Fixed
+None.
+
+### Action needed
+None.
+
 ## [0.1.27] - 2026-12-12
 
 ### Added
