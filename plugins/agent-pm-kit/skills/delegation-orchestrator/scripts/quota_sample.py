@@ -17,7 +17,7 @@ Scheduled every minute by tools/schedule.py: `node <state>/launch.mjs sample --w
 Fit job: `quota_fit.py --write-fits` (fits.json, read by route.py) is due every fit.refresh_h. It starts detached: the run does not wait for it and its result never sets the exit code. One at a time under fit.lock (a separate lock, so a fit never blocks the samplers), own timeout FIT_TIMEOUT_S, its result line in fit.log. --fit-job is its internal entry.
 
 Reads: the usage log (tail first, whole file only for a platform the tail lacks), the state file, accounts.json
-Window-reset end: after a Claude sampling, accounts.json is rewritten when a stored override ended at an account's 7 d window reset (quota_lib.end_at_window_reset) or stop's even rate (quota_lib.end_at_even_rate); one writer per rule, readers apply the time rule only.
+Window-reset end: after any quota sampling, accounts.json is rewritten when a stored override ended at a budget's 7 d reset (quota_lib.end_at_window_reset) or stop's even rate (quota_lib.end_at_even_rate); one writer per rule, readers apply the time rule only.
 
 Writes: with --write, runs the samplers (they append rows to the log), stamps attempts (and the fit start) in the state file, appends overruns.jsonl on a stale lock, writes accounts.json on a window-reset end, and starts the detached fit child (fit.lock, fit.log, fits.json); default dry-run prints what is due and writes nothing
 Default: dry-run
@@ -195,13 +195,13 @@ def load_state(path):
 
 
 def end_window_overrides(accounts, log, now):
-    """accounts.json: quota_lib.end_at_window_reset and end_at_even_rate with each window-bound account's newest reading, under the file's lock. -> True when it rewrote the file.
+    """accounts.json: quota_lib.end_at_window_reset and end_at_even_rate with each window-bound budget's newest reading, under the file's lock. -> True when it rewrote the file.
     The log is read outside the lock: the readings do not depend on the file, and the lock holds only the read-modify-write."""
     entries = _paths.read_json(accounts).get("accounts")
     pending = [a for a, e in entries.items() if q.window_bound(e)] if isinstance(entries, dict) else []
     if not pending:
         return False
-    latest = q.latest_7d(pending, log)
+    latest = q.latest_7d(pending, log, platform=None)
     if not latest:
         return False
     with _paths.locked(accounts):
@@ -274,7 +274,7 @@ def fit_job(state_dir, now=None):
 
 
 def sample(platforms, log, state_dir, write, now=None, out=print, accounts=_paths.ACCOUNTS, fits_file=None):
-    """One pass -> exit code. log None = default log, passed to children only when given. accounts = the policy file the window-reset end is written into (after a Claude sampling).
+    """One pass -> exit code. log None = default log, passed to children only when given. accounts = the policy file the window-reset end is written into after any platform sampling.
     fits_file = the fits.json the fit clock reads (default quota_fit.fits_path()). The fit is not in the exit code."""
     now = time.time() if now is None else now
     os.makedirs(state_dir, exist_ok=True)
@@ -313,13 +313,12 @@ def sample(platforms, log, state_dir, write, now=None, out=print, accounts=_path
         code, err = results.get(p, (1, "no result"))
         out(f"{p}: rc {code}" + (f" ({err})" if code and err else ""))
         rc |= code != 0
-    if "claude" in names:
-        try:
-            if end_window_overrides(accounts, log or q.LOG, now):
-                out("accounts: 7d window reset -> ended overrides / reset-at written")
-        except (OSError, TimeoutError) as e:
-            out(f"accounts: window-reset end not written: {e}")
-            rc = 1
+    try:
+        if end_window_overrides(accounts, log or q.LOG, now):
+            out("accounts: 7d window reset -> ended overrides / reset-at written")
+    except (OSError, TimeoutError) as e:
+        out(f"accounts: window-reset end not written: {e}")
+        rc = 1
     return int(rc)
 
 

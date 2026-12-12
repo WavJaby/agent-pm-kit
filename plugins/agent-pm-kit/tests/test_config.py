@@ -1,4 +1,4 @@
-"""tools/config.py under a temp HOME (merge, validation, show, temporary overrides, accounts by NAME, the end of an account override: flags, parse, write cleanup, listing) and the rule that skill and rule text name config keys, never their default numbers.
+"""tools/config.py under a temp HOME (merge, validation, show, temporary overrides, budget NAME resolution, reset cleanup, listing) and the rule that skill and rule text name config keys, never their default numbers.
 
 Reads: tools/config.py, skills/*/config.defaults.json, skills/*/SKILL.md, rules/*.md
 Default: read-only (temp HOME only)
@@ -10,6 +10,7 @@ from unittest import mock
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 TOOL = os.path.join(ROOT, "tools", "config.py")
 SKILL = "delegation-orchestrator"
+SCRIPTS = os.path.join(ROOT, "skills", SKILL, "scripts")
 DEFAULTS = os.path.join(ROOT, "skills", SKILL, "config.defaults.json")
 AMBIENT = ("CLAUDE_CONFIG_DIR", "T3CODE_THREAD_ID", "AGENT_PM_KIT_WORKER")
 sys.path.insert(0, os.path.dirname(TOOL))  # in process: the same parse and listing code the CLI runs
@@ -30,15 +31,20 @@ class Cli(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.home = os.path.realpath(self.tmp.name)
+        self.state = os.path.join(self.home, ".agent-pm-kit")
         self.user = os.path.join(self.home, ".agent-pm-kit", SKILL, "config.json")
 
     def tearDown(self):
         self.tmp.cleanup()
 
     def cfg(self, *args):
+        return self.run_script(TOOL, *args)
+
+    def run_script(self, script, *args):
         env = {k: v for k, v in os.environ.items() if k not in AMBIENT}
         env.update(HOME=self.home, USERPROFILE=self.home)
-        return subprocess.run([sys.executable, "-I", TOOL, *args], env=env, capture_output=True, text=True, encoding="utf-8", timeout=120)
+        env.pop("CODEX_HOME", None)
+        return subprocess.run([sys.executable, "-I", script, *args], env=env, capture_output=True, text=True, encoding="utf-8", timeout=120)
 
     def user_file(self):
         with open(self.user, encoding="utf-8") as f:
@@ -182,6 +188,91 @@ class Cli(unittest.TestCase):
         self.assertEqual(self.cfg("accounts", "nosuch", "--policy", "burn").returncode, 2)
         self.assertEqual(self.cfg("accounts", "--policy", "burn").returncode, 2)
 
+    def test_non_claude_budgets_accept_overrides_and_list(self):
+        group = "Claude and GPT models"
+        now = time.time()
+        reset = int(now + 3 * 86400)
+        reset_at = datetime.fromtimestamp(now + 86400).isoformat(timespec="minutes")
+        until = datetime.fromtimestamp(now + 3 * 3600).isoformat(timespec="minutes")
+        self.write_budget_reading("codex", "codex", reset)
+        self.write_budget_reading(group, "antigravity", reset, append=True)
+        before_ag = next(r for r in self.quota_rows("antigravity") if r["acct"] == group)
+
+        codex = self.cfg("accounts", "codex", "--policy", "burn", "--for", "2h", "--reset-at", reset_at)
+        self.assertEqual(codex.returncode, 0, codex.stderr)
+        agy = self.cfg("accounts", group, "--policy", "unlimited", "--until", until, "--reset-at", reset_at)
+        self.assertEqual(agy.returncode, 0, agy.stderr)
+        after_ag = next(r for r in self.quota_rows("antigravity") if r["acct"] == group)
+        self.assertGreater(after_ag["room"], before_ag["room"])
+        stored = self.accounts()
+        self.assertEqual(stored["codex"]["reset_ref"], reset)
+        self.assertEqual(stored[group]["reset_ref"], reset)
+        listing = self.cfg("accounts").stdout
+        self.assertRegex(listing, r"codex\s+codex policy burn until ")
+        self.assertIn(f"{group} {group} policy unlimited until ", listing)
+        self.assertIn(" reset-at ", listing)
+
+        before = self.accounts()
+        for budget in ("codex", group):
+            for flag, value in (("--plan", "pro"), ("--provider", "instance-1")):
+                r = self.cfg("accounts", budget, flag, value)
+                self.assertEqual(r.returncode, 2, (budget, flag, r.stderr))
+                self.assertIn("apply only to Claude accounts", r.stderr)
+        self.assertEqual(self.accounts(), before)
+
+        self.assertEqual(self.cfg("accounts", "codex", "--policy", "", "--for", "", "--reset-at", "").returncode, 0)
+        self.assertEqual(self.cfg("accounts", group, "--policy", "", "--until", "", "--reset-at", "").returncode, 0)
+        self.assertNotIn("codex", self.accounts())
+        self.assertNotIn(group, self.accounts())
+
+    def test_codex_reset_at_changes_quota_status_and_route_rank_room(self):
+        now = time.time()
+        reset = int(now + 84 * 3600)
+        early_text = datetime.fromtimestamp(now + 42 * 3600).isoformat(timespec="minutes")
+        self.write_budget_reading("codex", "codex", reset)
+
+        before_status = next(r for r in self.quota_rows("codex") if r["acct"] == "codex")
+        self.assertAlmostEqual(before_status["room"], 1.0, delta=0.15)  # 50 % used with 84 h of the 168 h week left
+        before_rank = self.run_script(os.path.join(SCRIPTS, "route.py"), "--state", self.state, "rank", "bounded", "--json")
+        self.assertEqual(before_rank.returncode, 0, before_rank.stderr)
+        before_doc = json.loads(before_rank.stdout)
+        before_row = next(r for r in before_doc["accounts"] if r["acct"] == "codex")
+
+        set_reset = self.cfg("accounts", "codex", "--reset-at", early_text)
+        self.assertEqual(set_reset.returncode, 0, set_reset.stderr)
+        after_status = next(r for r in self.quota_rows("codex") if r["acct"] == "codex")
+        self.assertGreater(after_status["room"], before_status["room"])
+        self.assertAlmostEqual(after_status["room"], 2.0, delta=0.2)  # 50 % used with 42 h of the 168 h week left
+
+        after_rank = self.run_script(os.path.join(SCRIPTS, "route.py"), "--state", self.state, "rank", "bounded", "--json")
+        self.assertEqual(after_rank.returncode, 0, after_rank.stderr)
+        after_doc = json.loads(after_rank.stdout)
+        after_row = next(r for r in after_doc["accounts"] if r["acct"] == "codex")
+        self.assertGreater(after_row["room"], before_row["room"])
+
+        removed = self.cfg("accounts", "codex", "--reset-at", "")
+        self.assertEqual(removed.returncode, 0, removed.stderr)
+        self.assertNotIn("codex", self.accounts())
+
+    def test_window_reset_cleanup_handles_codex_and_antigravity_budgets(self):
+        group = "Gemini Models"
+        now = time.time()
+        reset = int(now + 3 * 86400)
+        reset_at = datetime.fromtimestamp(now + 86400).isoformat(timespec="minutes")
+        self.write_budget_reading("codex", "codex", reset)
+        self.write_budget_reading(group, "antigravity", reset, append=True)
+        for budget in ("codex", group):
+            r = self.cfg("accounts", budget, "--reset-at", reset_at)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(self.accounts()[budget]["reset_ref"], reset)
+
+        next_reset = reset + 7 * 86400
+        self.write_budget_reading("codex", "codex", next_reset, append=True)
+        self.write_budget_reading(group, "antigravity", next_reset, append=True)
+        self.assertTrue(self.sampler_pass())
+        self.assertNotIn("codex", self.accounts())
+        self.assertNotIn(group, self.accounts())
+
     def test_for_and_until_store_an_end_between_the_clock_readings(self):
         acct = self.login_work()
         b = time.time()
@@ -224,6 +315,21 @@ class Cli(unittest.TestCase):
         with open(os.path.join(self.home, ".agent-pm-kit", "usage-log.jsonl"), "w", encoding="utf-8") as f:
             for t, r in ((time.time() - 7200, reset - 7 * 86400), (time.time() - 60, reset)):  # the latest reading's window is the one in force
                 f.write(json.dumps({"t": t, "acct": acct, "used5": 1, "reset5": t + 3600, "used7": used7, "reset": r}) + "\n")
+
+    def write_budget_reading(self, budget, platform, reset, used7=50, append=False):
+        os.makedirs(self.state, exist_ok=True)
+        t = time.time()
+        if platform == "antigravity":
+            row = {"t": t, "platform": platform, "group": budget, "window": "weekly", "used_pct": used7, "reset_t": reset}
+        else:
+            row = {"t": t, "platform": platform, "acct": budget, "used7": used7, "reset": reset}
+        with open(os.path.join(self.state, "usage-log.jsonl"), "a" if append else "w", encoding="utf-8") as f:
+            f.write(json.dumps(row) + "\n")
+
+    def quota_rows(self, platform):
+        r = self.run_script(os.path.join(SCRIPTS, "quota_status.py"), "--json", "--platform", platform)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(r.stdout)
 
     def test_burn_and_unlimited_without_end_stop_at_the_7d_reset(self):
         acct = self.login_work()
@@ -286,7 +392,7 @@ class Cli(unittest.TestCase):
         self.assertIn("policy pace", self.cfg("accounts").stdout)
 
     def sampler_pass(self):
-        """The sampler's write after a Claude sampling, on this temp HOME's files. -> True when it rewrote accounts.json."""
+        """The sampler's write after a quota sample, on this temp HOME's files. -> True when it rewrote accounts.json."""
         st = os.path.join(self.home, ".agent-pm-kit")
         return quota_sample.end_window_overrides(os.path.join(st, "accounts.json"), os.path.join(st, "usage-log.jsonl"), time.time())
 
