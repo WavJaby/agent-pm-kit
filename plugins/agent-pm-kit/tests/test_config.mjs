@@ -6,7 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { diff, safeConfigState } from "../lib/pace.mjs";
-import { activeOverrides, activeTemps, configLine, effective, localWhen, policyOf, storedKey, valid } from "../lib/config.mjs";
+import { activeOverrides, activeTemps, configLine, effective, localWhen, policyOf, storedKey, valid } from "../lib/config.ts";
 import { PLUGIN, hook, startPayload, withHome } from "./harness.mjs";
 
 const SKILL = "delegation-orchestrator";

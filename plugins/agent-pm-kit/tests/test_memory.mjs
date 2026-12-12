@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
-// Project memory notice (lib/memory.mjs via hooks/bootstrap.mjs): once per docs/.agent project while a platform memory is on or the project's Claude store holds files.
+// Project memory notice (lib/memory.ts via hooks/bootstrap.mjs): once per docs/.agent project while a platform memory is on or the project's Claude store holds files.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { projectKey, tomlFlat, trustedRoots } from "../lib/memory.mjs";
+import { projectKey, tomlFlat, trustedRoots } from "../lib/memory.ts";
 import { NAME } from "../lib/paths.ts";
 import { currentRecord, hook, startPayload, withHome } from "./harness.mjs";
 
@@ -22,7 +22,7 @@ test("tomlFlat + trustedRoots: flat keys per table, comments dropped; trusted pr
 
 test("codexMemoryOn: a user key true -> on; the project layer's false wins only while trusted", () => withHome(({ home, exec, write }) => {
   const root = path.join(home, "p");
-  const url = JSON.stringify(new URL("../lib/memory.mjs", import.meta.url).href);
+  const url = JSON.stringify(new URL("../lib/memory.ts", import.meta.url).href);
   const on = () => JSON.parse(exec(process.execPath, ["--input-type=module", "-e", `import { codexMemoryOn } from ${url}; console.log(codexMemoryOn(${JSON.stringify(root)}).length)`]).out);
   write(".codex/config.toml", "[features]\nmemories = true\n");
   assert.equal(on(), 1);

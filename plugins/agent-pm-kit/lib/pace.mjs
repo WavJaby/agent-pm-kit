@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // PM pace hook. `prompt` (UserPromptSubmit) suppresses digit-only repeats per context; state/band/policy changes and `startup|clear|compact` re-arm.
 // `tool` (PostToolUse, every tool) measures at most once per CHECK_S and speaks only on a change: band, an account closing or opening, its room crossing route.room_min, a stale reading.
-// Also a CHANGE line when the skill config or a stored account policy changed (lib/config.mjs storedKey: <state>/<skill>/config.json, <state>/accounts.json), and one line when an account's policy override or a temporary config override passes its end, or the sampler ends an override at a 7 d window reset.
+// Also a CHANGE line when the skill config or a stored account policy changed (lib/config.ts storedKey: <state>/<skill>/config.json, <state>/accounts.json), and one line when an account's policy override or a temporary config override passes its end, or the sampler ends an override at a 7 d window reset.
 // Numbers and rules come from the delegation-orchestrator tools shipped in this plugin (context_usage.py --state: band = its BANDS rule; quota_status.py: account state and room, route_pick.account_row); no second copy here.
 // Both tools run at once through lib/run-tool.mjs (uv run). Silent without the usage log (the sampler has not written one yet), for Workers and for print-mode runs.
 // Failure policy: any error -> exit 0, logged to hook-errors.log (lib/hook-errors.ts); never blocks a prompt or a tool.
@@ -16,7 +16,7 @@ import { fileURLToPath } from "node:url";
 import { PM, WORKER, addContext, firstPrompt, readPayload, replyIsRead, role, sticky } from "./sticky.ts";
 import { hookError } from "./hook-errors.ts";
 import { NAME, home, stateRoot, usageLog } from "./paths.ts";
-import { activeOverrides, activeTemps, configLine, effective, family, forFamily, localWhen, storedKey } from "./config.mjs";
+import { activeOverrides, activeTemps, configLine, effective, family, forFamily, localWhen, storedKey } from "./config.ts";
 import { toolArgv } from "./run-tool.mjs";
 import { KIND_LINE, capSub } from "./worker-caps.ts";
 

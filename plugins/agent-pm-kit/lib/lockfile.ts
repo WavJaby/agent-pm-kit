@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Exclusive-create lock file + atomic file replace, the JS half of _paths.locked and _paths.replace (scripts/_paths.py): `open(lock, "wx")` mode LOCK_MODE, a lock older than LOCK_STALE_MS is removed and retaken, polled every LOCK_POLL_MS.
-// tests/test_parity.py holds path, mode, stale age, poll and replace bound equal. Users: migrations.mjs (<state file>.lock), dispatch-log.mjs (docs/.agent/.ledger.lock).
+// tests/test_parity.py holds path, mode, stale age, poll and replace bound equal. Users: migrations.ts (<state file>.lock), dispatch-log.mjs (docs/.agent/.ledger.lock).
 import fs from "node:fs";
 import { LOCK_STALE_MS } from "./paths.ts";
 

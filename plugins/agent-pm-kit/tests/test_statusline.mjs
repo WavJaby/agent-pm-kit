@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { NAME } from "../lib/paths.ts";
-import { ancestorArgs, elapsedText, render, roundHalfEven, tokens } from "../lib/statusline-core.mjs";
+import { ancestorArgs, elapsedText, render, roundHalfEven, tokens } from "../lib/statusline-core.ts";
 import { loadCases, makeWorkspace, SHARED_USAGE } from "./fixtures/statusline/workspace.mjs";
 import { PLUGIN } from "./harness.mjs";
 

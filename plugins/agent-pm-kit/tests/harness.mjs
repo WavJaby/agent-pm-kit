@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { registryKey } from "../lib/migrations.mjs";
+import { registryKey } from "../lib/migrations.ts";
 import { NAME, projectRoot } from "../lib/paths.ts";
 
 export const SOURCE_PLUGIN = fs.realpathSync(fileURLToPath(new URL("..", import.meta.url)));

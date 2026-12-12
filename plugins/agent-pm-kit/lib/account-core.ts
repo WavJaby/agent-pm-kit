@@ -8,7 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { accountsFile, claudeDir, home } from "./paths.ts";
 
-const readJson = (file) => {
+const readJson = (file: string): any => {
   try {
     return JSON.parse(fs.readFileSync(file, "utf8").replace(/^﻿/, ""));
   } catch {
@@ -16,14 +16,14 @@ const readJson = (file) => {
   }
 };
 
-const keyOf = (oa) => (typeof oa?.accountUuid === "string" && oa.accountUuid ? createHash("sha256").update(oa.accountUuid, "utf8").digest("hex").slice(0, 12) : null);
+const keyOf = (oa: any): string | null => (typeof oa?.accountUuid === "string" && oa.accountUuid ? createHash("sha256").update(oa.accountUuid, "utf8").digest("hex").slice(0, 12) : null);
 
 /** Key of the account a state file names, or null. */
-export const acctKey = (stateFile) => keyOf(readJson(stateFile)?.oauthAccount);
+export const acctKey = (stateFile: string): string | null => keyOf(readJson(stateFile)?.oauthAccount);
 
 /** Subscription tier the CLI recorded: oauthAccount.organizationType claude_<base> + organizationRateLimitTier ..._<n>x -> "max 5x", "pro"; null when absent or not a claude_* type.
  * Seen in CLI state files: claude_max + default_claude_max_5x, claude_pro + default_claude_ai. */
-export function tierOf(oa) {
+export function tierOf(oa: any): string | null {
   const type = oa?.organizationType, rate = oa?.organizationRateLimitTier;
   if (typeof type !== "string" || !/^claude_[a-z]+$/.test(type)) return null;
   const base = type.slice("claude_".length);
@@ -34,10 +34,10 @@ export function tierOf(oa) {
 const PREFIX = ".claude-";
 
 /** Account NAME (tools/accounts.py, tools/config.py accounts): default for the variable unset, else the dir name without .claude-. */
-export const nameOf = (cfg, isDefault) => (isDefault ? "default" : cfg.startsWith(PREFIX) && cfg.length > PREFIX.length ? cfg.slice(PREFIX.length) : cfg);
+export const nameOf = (cfg: string, isDefault: boolean): string => (isDefault ? "default" : cfg.startsWith(PREFIX) && cfg.length > PREFIX.length ? cfg.slice(PREFIX.length) : cfg);
 
 /** configDir null = the default (variable unset). */
-export function describe(configDir) {
+export function describe(configDir: string | null) {
   const dir = claudeDir({ CLAUDE_CONFIG_DIR: configDir || undefined });
   const stateFile = configDir ? path.join(dir, ".claude.json") : path.join(home(), ".claude.json");
   const oa = readJson(stateFile)?.oauthAccount;
@@ -51,12 +51,12 @@ export const current = (env = process.env) => describe(env.CLAUDE_CONFIG_DIR || 
 // A ~/.claude-* sibling counts only with <dir>/.claude.json: the CLI writes it on its first start under CLAUDE_CONFIG_DIR, before any login -> a fresh second account has it,
 // while other tools' data dirs on the same prefix (~/.claude-mem) never do. settings.json / projects/ are no evidence: absent in a fresh dir, and claude-mem keeps its own settings.json (+ .env) in ~/.claude-mem.
 // Dirs listed in accounts.json are explicit and skip this test.
-const isConfigDir = (dir) => {
+const isConfigDir = (dir: string): boolean => {
   try { return fs.statSync(path.join(dir, ".claude.json")).isFile(); } catch { return false; }
 };
 
 /** ~/.claude, each ~/.claude-* dir holding a .claude.json, dirs listed in accounts.json ("dirs"); one entry per real directory, the default first. */
-export function candidates() {
+export function candidates(): ReturnType<typeof describe>[] {
   const h = home();
   const listed = readJson(accountsFile())?.dirs;
   const extra = fs.readdirSync(h).filter((n) => n.startsWith(PREFIX)).sort().map((n) => path.join(h, n)).filter(isConfigDir);
@@ -79,7 +79,7 @@ export function candidates() {
 
 /** Entry body (lib/account.mjs): argv[2] = current | candidates, JSON on stdout. */
 export function main() {
-  const fn = { current, candidates }[process.argv[2]];
+  const fn = ({ current, candidates } as Record<string, () => unknown>)[process.argv[2] as string];
   if (!fn) {
     process.stderr.write("usage: account.mjs current|candidates\n");
     process.exit(2);

@@ -12,7 +12,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { stateRoot } from "./paths.ts";
 import { PM, sticky } from "./sticky.ts";
-import { effective } from "./config.mjs";
+import { effective } from "./config.ts";
 
 const TTL_S = 3600; // prompt-cache TTL
 export const POLL_S = 240; // tick interval; tools/schedule.py JOBS["keepalive"] holds the same value (tests/test_parity.py)

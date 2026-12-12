@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { tierOf } from "../lib/account-core.mjs";
+import { tierOf } from "../lib/account-core.ts";
 import { NAME } from "../lib/paths.ts";
 import { PLUGIN } from "./harness.mjs";
 

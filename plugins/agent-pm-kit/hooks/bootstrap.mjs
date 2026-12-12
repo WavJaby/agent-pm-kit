@@ -2,10 +2,10 @@
 // SessionStart hook: points the stable launcher at this plugin version. Writes <state>/root (this plugin root) and <state>/launch.mjs (copy of lib/launch.mjs), each only when its bytes differ.
 // Also: <state>/probe.json (doctor check option-env), <state>/options.json (userConfig for Bash-run tools, SessionStart only) and one setup nudge per shipped rule set (rules_sha) that differs from the one setup last recorded (a text-only change instead starts `setup.py sync`, syncRules), and one per installed Antigravity / Codex record whose rules_sha or Codex AGENTS.md is stale.
 // Update notice: <state>/plugin-version holds the version the last PM session start saw; the Action needed items of the versions after it go to the PM once (CHANGELOG.md of this plugin root).
-// Migrations (lib/migrations.mjs): a PM session start runs the check synchronously when the record is not of the shipped registry (bounded by CHECK_TIMEOUT_MS), then shows the owed notice: every start until declined or applied.
+// Migrations (lib/migrations.ts): a PM session start runs the check synchronously when the record is not of the shipped registry (bounded by CHECK_TIMEOUT_MS), then shows the owed notice: every start until declined or applied.
 // Notices: each is built under its own guard and marked as delivered only after it was emitted (a migration notice has no mark: owed until declined); one that throws costs that one only, and it comes back next start.
-// Personal store (lib/personal.mjs): a PM session start runs `personal.py sync` detached when an entry is newer than INDEX.md; silent otherwise.
-// Project memory (lib/memory.mjs): a PM session start in a project with docs/.agent tells once per project when a platform memory is on or the project's Claude store holds files.
+// Personal store (lib/personal.ts): a PM session start runs `personal.py sync` detached when an entry is newer than INDEX.md; silent otherwise.
+// Project memory (lib/memory.ts): a PM session start in a project with docs/.agent tells once per project when a platform memory is on or the project's Claude store holds files.
 // Root from the module URL, not CLAUDE_PLUGIN_ROOT: same value inside Claude, and tests need no env. Several config dirs on different versions: last session start wins.
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -15,13 +15,13 @@ import { actionSince } from "../lib/changelog.ts";
 import { hookError } from "../lib/hook-errors.ts";
 import { replyLanguage } from "../lib/options.ts";
 import { canonPath, home, layoutOn, projectRoot, stateRoot } from "../lib/paths.ts";
-import { preSplit, rulesSha, setUnchanged, staleCopies } from "../lib/rules.mjs";
-import { startDetached } from "../lib/detach-core.mjs";
+import { preSplit, rulesSha, setUnchanged, staleCopies } from "../lib/rules.ts";
+import { startDetached } from "../lib/detach-core.ts";
 import { toolArgv } from "../lib/run-tool.mjs";
-import { checkNow, deliverNotice } from "../lib/migrations.mjs";
+import { checkNow, deliverNotice } from "../lib/migrations.ts";
 import { writeFileAtomic } from "../lib/lockfile.ts";
-import { memoryNotice } from "../lib/memory.mjs";
-import { syncIfStale } from "../lib/personal.mjs";
+import { memoryNotice } from "../lib/memory.ts";
+import { syncIfStale } from "../lib/personal.ts";
 import { PM, addContext, readPayload, replyIsRead, role, sticky } from "../lib/sticky.ts";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");

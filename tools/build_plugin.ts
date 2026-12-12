@@ -20,8 +20,8 @@ const STANDALONE = ["lib/launch.mjs"];
 // B1.10 ratchet: non-entry modules still reading import.meta.url, with their use count (code only). Their code sits in a chunk, so the URL is the chunk's.
 // Removed by the A2.2 port (pluginRoot(entry URL) passed down); the check fails on a new name, a stale one, and a count change either way.
 const IMPORT_META_BASELINE = new Map<string, number>([
-  ["plugins/agent-pm-kit/lib/config.mjs", 1],
-  ["plugins/agent-pm-kit/lib/detach-core.mjs", 1],
+  ["plugins/agent-pm-kit/lib/config.ts", 1],
+  ["plugins/agent-pm-kit/lib/detach-core.ts", 1],
   ["plugins/agent-pm-kit/lib/dispatch-log.mjs", 3],
   ["plugins/agent-pm-kit/lib/hook-errors.ts", 1],
   ["plugins/agent-pm-kit/lib/modules.ts", 1],

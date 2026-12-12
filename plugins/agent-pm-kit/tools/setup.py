@@ -184,7 +184,7 @@ def pick_modules(names):
 
 def rules_sha(modules=(), core_dir=None, mod_root=None):
     """sha256 over name NUL bytes NUL per core rule file ("<audience>/<stem>.md", sorted), then modules.json, then modules/<name>.md per chosen module the manifest lists (sorted).
-    A chosen module's text, the module list and the core change it; an unchosen module's text does not. lib/rules.mjs rulesSha computes the same (tests/test_parity.py)."""
+    A chosen module's text, the module list and the core change it; an unchosen module's text does not. lib/rules.ts rulesSha computes the same (tests/test_parity.py)."""
     root = mod_root or core_dir or MOD_ROOT[0]
     h = hashlib.sha256()
     parts = [(f"{n}.md", f) for n, f in rule_files(core_dir)] + [("modules.json", os.path.join(root, "modules.json"))]
@@ -759,7 +759,7 @@ def apply(cfg, choice, modules=None, keep=None):
 
 def set_unchanged(rec):
     """-> True when this plugin ships the rule set rec installed: offered == the manifest's module names (no new module question) and installed == core names + the chosen modules' installed names in manifest order.
-    Then only texts changed, which sync applies without asking. lib/rules.mjs setUnchanged decides the same (tests/test_parity.py)."""
+    Then only texts changed, which sync applies without asking. lib/rules.ts setUnchanged decides the same (tests/test_parity.py)."""
     if not all(isinstance(rec.get(k), list) for k in ("installed", "modules", "offered")):
         return False
     m = list(manifest())
@@ -1477,11 +1477,11 @@ AGY_MEMORY_RULE = (b"---\ntrigger: always_on\n---\n\n"
 AGY_MEMORY_FILE = (".agents", "rules", f"{NAME}-memory.md")  # workspace rule dir Antigravity loads from cwd up to the .git root; Knowledge has no switch
 
 
-PROJECT_SETTINGS = ("settings.json", "settings.local.json")  # read at the checkout Claude runs in; a linked worktree does not read the main checkout's (probe 2026-12-07, 2.1.337) (= lib/memory.mjs)
+PROJECT_SETTINGS = ("settings.json", "settings.local.json")  # read at the checkout Claude runs in; a linked worktree does not read the main checkout's (probe 2026-12-07, 2.1.337) (= lib/memory.ts)
 
 
 def project_key(root):
-    """Claude Code's dir name for a project under <config>/projects/: every char but [A-Za-z0-9] -> "-" (= lib/memory.mjs projectKey). Very long paths get a hash suffix upstream: not handled."""
+    """Claude Code's dir name for a project under <config>/projects/: every char but [A-Za-z0-9] -> "-" (= lib/memory.ts projectKey). Very long paths get a hash suffix upstream: not handled."""
     return re.sub(r"[^A-Za-z0-9]", "-", os.path.abspath(root))
 
 

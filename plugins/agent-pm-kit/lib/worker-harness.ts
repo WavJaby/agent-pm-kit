@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
-import { effective } from "./config.mjs";
+import { effective } from "./config.ts";
 import { findExecutable } from "./which.ts";
 
 export const SKILL = "delegation-orchestrator";

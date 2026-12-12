@@ -12,6 +12,8 @@ import { acquire, release, writeFileAtomic } from "./lockfile.ts";
 import { claudeDir } from "./paths.ts";
 
 const ESC = "\u001b";
+type GitState = { branch: string; dirty: string };
+type JsonObject = Record<string, any>;
 const C = {
   blue: `${ESC}[38;2;0;153;255m`,
   orange: `${ESC}[38;2;255;176;85m`,
@@ -28,17 +30,17 @@ const SEP = ` ${C.dim}│${C.reset} `;
 const CONTEXT_DEFAULT = 200000;
 const STALE_AFTER_S = 300; // = usage_refresh.py --max-age default (seconds)
 const SKIP_PERMS = "--dangerously-skip-permissions";
-const NO_GIT = { branch: "", dirty: "" };
+const NO_GIT: GitState = { branch: "", dirty: "" };
 
-const long = (v) => {
+const long = (v: any): number => {
   const n = Math.trunc(Number(v));
   return Number.isFinite(n) ? n : 0;
 };
-const hasPct = (w) => w != null && w.used_percentage != null;
-const pctColor = (p) => (p >= 90 ? C.red : p >= 70 ? C.yellow : p >= 50 ? C.orange : C.green);
+const hasPct = (w: any): boolean => w != null && w.used_percentage != null;
+const pctColor = (p: number): string => (p >= 90 ? C.red : p >= 70 ? C.yellow : p >= 50 ? C.orange : C.green);
 
 // .NET/PowerShell [math]::Round(x, ToEven): exact .5 goes to the even neighbour.
-export function roundHalfEven(x) {
+export function roundHalfEven(x: number): number {
   const f = Math.floor(x);
   const d = x - f;
   if (d !== 0.5) return d < 0.5 ? f : f + 1;
@@ -46,7 +48,7 @@ export function roundHalfEven(x) {
 }
 
 // 1234 -> '1.2k'. k.25 / k.75 are exact binary ties: half-even by hand (toFixed picks up on ties).
-export function tokens(n) {
+export function tokens(n: number): string {
   if (n < 1000) return String(n);
   if (n % 500 === 250) {
     let t = Math.floor(n / 100);
@@ -57,14 +59,14 @@ export function tokens(n) {
 }
 
 // 65 -> '1m', 3725 -> '1h2m', -5 -> '-5s' (negatives print too).
-export function elapsedText(s) {
+export function elapsedText(s: number): string {
   if (s >= 3600) return `${Math.floor(s / 3600)}h${Math.floor((s % 3600) / 60)}m`;
   if (s >= 60) return `${Math.floor(s / 60)}m`;
   return `${s}s`;
 }
 
 // 10 cells, clamped to 0..100; colour of the clamped value (as Get-Bar).
-function bar(p) {
+function bar(p: number): string {
   const c = Math.min(100, Math.max(0, p));
   const filled = Math.floor((c * 10) / 100);
   return `${pctColor(c)}${"●".repeat(filled)}${C.dim}${"○".repeat(10 - filled)}${C.reset}`;
@@ -73,7 +75,7 @@ function bar(p) {
 // Local time: 'HH:mm', or 'mon d, HH:mm' with lowercase month.
 let hmFmt;
 let monFmt;
-function resetText(epoch, withDate) {
+function resetText(epoch: number, withDate: boolean): string {
   hmFmt ??= new Intl.DateTimeFormat("en-US", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
   const d = new Date(epoch * 1000);
   if (!withDate) return hmFmt.format(d);
@@ -82,7 +84,7 @@ function resetText(epoch, withDate) {
 }
 
 // One rate row. Missing, or resets_at not ahead: '-' over an empty bar, no reset time, no stale tag.
-function rateLine(label, pad, w, withDate, tag, now) {
+function rateLine(label: string, pad: string, w: any, withDate: boolean, tag: string, now: number): string {
   const head = `${C.white}${label}${C.reset}${pad}`;
   const ep = w?.resets_at ? long(w.resets_at) : 0;
   if (!hasPct(w) || (ep > 0 && ep <= now)) return `${head}${C.dim}${"○".repeat(10)}${C.reset} ${C.dim}   -${C.reset}`;
@@ -94,7 +96,7 @@ function rateLine(label, pad, w, withDate, tag, now) {
 }
 
 // Age tag for a usage-now.json window: its own written_at, else the file's top-level one. Older than 300 s -> tag.
-function staleTag(win, fileWritten, now) {
+function staleTag(win: any, fileWritten: any, now: number): string {
   const at = win?.written_at ? win.written_at : fileWritten;
   if (!at) return "";
   const age = now - long(at);
@@ -102,7 +104,7 @@ function staleTag(win, fileWritten, now) {
 }
 
 // One window of the usage-now.json write: stdin value stamped now; else the file's value while resets_at is ahead, keeping its reading time; else null.
-function snapWindow(stdinWin, fileWin, fileWritten, now) {
+function snapWindow(stdinWin: any, fileWin: any, fileWritten: any, now: number): JsonObject | null {
   if (hasPct(stdinWin)) return { used_percentage: stdinWin.used_percentage, resets_at: stdinWin.resets_at ?? null, written_at: now };
   if (hasPct(fileWin) && fileWin.resets_at && long(fileWin.resets_at) > now) {
     return { used_percentage: fileWin.used_percentage, resets_at: fileWin.resets_at, written_at: (fileWin.written_at ? fileWin.written_at : fileWritten) ?? null };
@@ -111,10 +113,10 @@ function snapWindow(stdinWin, fileWin, fileWritten, now) {
 }
 
 // Basename of cwd, either separator (Windows paths use backslash).
-const leafOf = (cwd) => cwd.split(/[\\/]+/).filter(Boolean).pop() || cwd;
+const leafOf = (cwd: string): string => cwd.split(/[\\/]+/).filter(Boolean).pop() || cwd;
 
 // Branch from '# branch.head'; dirty = any entry line (one git status --porcelain=v2 --branch call).
-export function gitState(cwd) {
+export function gitState(cwd: string): GitState {
   try {
     if (!fs.statSync(cwd).isDirectory()) return NO_GIT;
   } catch {
@@ -141,16 +143,16 @@ export function gitState(cwd) {
 }
 
 // Argv of the ancestors of ppid from `ps -A -o pid=,ppid=,args=` text, nearest first, at most 8, stops at init.
-export function ancestorArgs(psText, ppid) {
-  const parent = new Map();
+export function ancestorArgs(psText: string, ppid: number): string[] {
+  const parent = new Map<number, { ppid: number; args: string }>();
   for (const ln of psText.split("\n")) {
     const m = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(ln);
-    if (m) parent.set(Number(m[1]), { ppid: Number(m[2]), args: m[3] });
+    if (m) parent.set(Number(m[1]), { ppid: Number(m[2]!), args: m[3]! });
   }
   const out = [];
   let pid = ppid;
   for (let i = 0; i < 8 && pid > 1 && parent.has(pid); i++) {
-    const p = parent.get(pid);
+    const p = parent.get(pid)!;
     out.push(p.args);
     pid = p.ppid;
   }
@@ -158,7 +160,7 @@ export function ancestorArgs(psText, ppid) {
 }
 
 // Real ancestors: POSIX only. Windows: none (reading a parent's args needs a WMI/CIM spawn per refresh).
-function parentArgs() {
+function parentArgs(): string[] {
   if (process.platform === "win32") return [];
   try {
     return ancestorArgs(execFileSync("ps", ["-A", "-o", "pid=,ppid=,args="], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], windowsHide: true, timeout: 2000 }), process.ppid);
@@ -167,7 +169,7 @@ function parentArgs() {
   }
 }
 
-function parseObject(text) {
+function parseObject(text: string): JsonObject | null {
   try {
     const v = JSON.parse(text.replace(/^﻿/, ""));
     return v && typeof v === "object" && !Array.isArray(v) ? v : null;
@@ -176,7 +178,7 @@ function parseObject(text) {
   }
 }
 
-function readJson(file) {
+function readJson(file: string): JsonObject | null {
   try {
     return parseObject(fs.readFileSync(file, "utf8"));
   } catch {
@@ -188,7 +190,14 @@ function readJson(file) {
  * statusLine stdin JSON -> { out, usage }. usage = usage-now.json content to write, or null (no stdin rate_limits: no write).
  * Pure apart from reads (settings.json, usage-now.json) and git; now, ancestors and git (cwd -> { branch, dirty }) injected for tests.
  */
-export function render({ raw = "", dir, now, fallbackCwd = process.cwd(), ancestors = () => [], git = gitState }) {
+export function render({ raw = "", dir, now, fallbackCwd = process.cwd(), ancestors = () => [], git = gitState }: {
+  raw?: string;
+  dir: string;
+  now: number;
+  fallbackCwd?: string;
+  ancestors?: () => string[];
+  git?: (cwd: string) => GitState;
+}): { out: string; usage: JsonObject | null } {
   if (!raw.trim()) return { out: "Claude", usage: null };
   const j = parseObject(raw);
 
@@ -251,7 +260,7 @@ export function render({ raw = "", dir, now, fallbackCwd = process.cwd(), ancest
   if (rateLines.length) out += `\n\n${rateLines.join("\n")}`;
 
   // ---- side effect: stdin rate_limits -> usage-now.json (the statusLine is the freshest source)
-  let usage = null;
+  let usage: JsonObject | null = null;
   if (rl && typeof rl === "object") {
     usage = {
       five_hour: snapWindow(rl.five_hour, file?.five_hour, file?.written_at, now),
@@ -265,7 +274,7 @@ export function render({ raw = "", dir, now, fallbackCwd = process.cwd(), ancest
   return { out, usage };
 }
 
-function writeUsage(file, usage) {
+function writeUsage(file: string, usage: JsonObject): void {
   try {
     writeFileAtomic(file, JSON.stringify(usage));
   } catch {}

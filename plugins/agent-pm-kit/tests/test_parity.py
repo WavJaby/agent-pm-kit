@@ -4,7 +4,7 @@
 # ///
 """Holds the facts that exist once per runtime equal: name, home, state root, accounts file, usage log, lock stale age, config dirs, Codex homes, effective skill config, keep-alive tick interval; the quota_report string tables have the same keys and format fields in every language.
 
-Reads: lib/paths.ts, skills/project-docs/tools/_project.py, skills/project-docs/tools/_lang.py, lib/account.mjs, lib/config.mjs, scripts/_config.py, skills/*/config.defaults.json, lib/keepalive.mjs, tools/schedule.py, scripts/_paths.py, scripts/strings/*.py, plugin.json, marketplace.json (repo root, when present), skills/project-docs/tools/git_hooks.py, skills/project-docs/hooks/pre-commit, skills/project-docs/hooks/notes-stop-core.mjs, settings/snippets.json
+Reads: lib/paths.ts, skills/project-docs/tools/_project.py, skills/project-docs/tools/_lang.py, lib/account.mjs, lib/config.ts, scripts/_config.py, skills/*/config.defaults.json, lib/keepalive.mjs, tools/schedule.py, scripts/_paths.py, scripts/strings/*.py, plugin.json, marketplace.json (repo root, when present), skills/project-docs/tools/git_hooks.py, skills/project-docs/hooks/pre-commit, skills/project-docs/hooks/notes-stop-core.mjs, settings/snippets.json
 Default: read-only
 """
 import importlib, json, os, re, shutil, string, subprocess, sys, tempfile, unittest
@@ -97,7 +97,7 @@ class Parity(unittest.TestCase):
             self.assertEqual(len(dirs), 3)
 
     def test_config_effective_equal(self):
-        # hooks read lib/config.mjs, tools read scripts/_config.py: same files, same rules (ignore: unknown key, other type, other list shape, other dict value kind, bool for a number; a dict merges over the default entries)
+        # hooks read lib/config.ts, tools read scripts/_config.py: same files, same rules (ignore: unknown key, other type, other list shape, other dict value kind, bool for a number; a dict merges over the default entries)
         skill = "delegation-orchestrator"
         user = {"route.room_min": 0.8, "route.bar": "0.5", "context.bands_k": {"default": [1, 2, 3], "fable": "off"}, "worker.caps_k": {"haiku": {"impl": 9}, "opus": "off"}, "report.default_range": {"5h": "3d", "7d": "2d"}, "pace.check_s": 30,
                 "fit.min_intervals": 30, "route.climb_n": {"a": 1},
@@ -108,7 +108,7 @@ class Parity(unittest.TestCase):
             os.makedirs(os.path.join(d, ".agent-pm-kit", skill))
             with open(os.path.join(d, ".agent-pm-kit", skill, "config.json"), "w", encoding="utf-8") as f:
                 json.dump(user, f)
-            url = "file:///" + os.path.join(ROOT, "lib", "config.mjs").replace("\\", "/").lstrip("/")
+            url = "file:///" + os.path.join(ROOT, "lib", "config.ts").replace("\\", "/").lstrip("/")
             node = run([shutil.which("node"), "--input-type=module", "-e", f"import * as c from {json.dumps(url)}; console.log(JSON.stringify([c.skills(), c.effective({json.dumps(skill)})]))"], d)
             py = run([sys.executable, "-c", f"import sys, json; sys.path.insert(0, {SCRIPTS!r}); import _config as c; print(json.dumps([c.skills(), c.effective({skill!r})]))"], d)
             self.assertEqual(node, py)
@@ -129,7 +129,7 @@ class Parity(unittest.TestCase):
         v = {"default": {"impl": 300, "tooling": 200}, "haiku": {"impl": 200}, "haiku:native": {"impl": 150}, "opus": "off", "opus:native": {"impl": 90}, "sonnet:native": "off"}
         cases = [["haiku", None], ["haiku", "native"], ["opus", None], ["opus", "native"], ["sonnet", None], ["sonnet", "native"], ["fable", "native"], [None, "native"]]
         want = [{"impl": 200, "tooling": 200}, {"impl": 150, "tooling": 200}, None, {"impl": 90, "tooling": 200}, {"impl": 300, "tooling": 200}, None, {"impl": 300, "tooling": 200}, {"impl": 300, "tooling": 200}]
-        url = "file:///" + os.path.join(ROOT, "lib", "config.mjs").replace("\\", "/").lstrip("/")
+        url = "file:///" + os.path.join(ROOT, "lib", "config.ts").replace("\\", "/").lstrip("/")
         with tempfile.TemporaryDirectory() as d:
             node = run([shutil.which("node"), "--input-type=module", "-e", f"import {{ forFamily }} from {json.dumps(url)}; console.log(JSON.stringify({json.dumps(cases)}.map(([f, r]) => forFamily({json.dumps(v)}, f, r ?? undefined) ?? null)))"], d)
         sys.path.insert(0, SCRIPTS)
@@ -338,8 +338,8 @@ class Parity(unittest.TestCase):
                     self.assertIn(text, f.read())
 
     def test_rules_sha_equal(self):
-        # bootstrap.mjs compares lib/rules.mjs rulesSha with the sha tools/setup.py recorded in setup.json
-        url = "file:///" + os.path.join(ROOT, "lib", "rules.mjs").replace("\\", "/").lstrip("/")
+        # bootstrap.mjs compares lib/rules.ts rulesSha with the sha tools/setup.py recorded in setup.json
+        url = "file:///" + os.path.join(ROOT, "lib", "rules.ts").replace("\\", "/").lstrip("/")
         with tempfile.TemporaryDirectory() as d:
             node = run([shutil.which("node"), "--input-type=module", "-e", f"import * as r from {json.dumps(url)}; console.log(JSON.stringify(r.rulesSha({json.dumps(ROOT)})))"], d)
         sys.path.insert(0, os.path.join(ROOT, "tools"))
@@ -364,8 +364,8 @@ class Parity(unittest.TestCase):
             self.assertNotEqual(py(["tidy"]), py([]))
 
     def test_set_unchanged_equal(self):
-        # bootstrap.mjs skips the setup nudge and lets `setup.py sync` record the sha on lib/rules.mjs setUnchanged; sync records it on tools/setup.py set_unchanged: one decision, two languages
-        url = "file:///" + os.path.join(ROOT, "lib", "rules.mjs").replace("\\", "/").lstrip("/")
+        # bootstrap.mjs skips the setup nudge and lets `setup.py sync` record the sha on lib/rules.ts setUnchanged; sync records it on tools/setup.py set_unchanged: one decision, two languages
+        url = "file:///" + os.path.join(ROOT, "lib", "rules.ts").replace("\\", "/").lstrip("/")
         sys.path.insert(0, os.path.join(ROOT, "tools"))
         import setup
         with tempfile.TemporaryDirectory() as d:
@@ -402,8 +402,8 @@ class Parity(unittest.TestCase):
                 setup.RULES_DIR, setup.MOD_ROOT[0] = saved
 
     def test_pre_split_equal(self):
-        # the hooks leave a pre-split install alone on lib/rules.mjs preSplit; setup refuses or skips it on tools/setup.py pre_split: one decision, two languages
-        url = "file:///" + os.path.join(ROOT, "lib", "rules.mjs").replace("\\", "/").lstrip("/")
+        # the hooks leave a pre-split install alone on lib/rules.ts preSplit; setup refuses or skips it on tools/setup.py pre_split: one decision, two languages
+        url = "file:///" + os.path.join(ROOT, "lib", "rules.ts").replace("\\", "/").lstrip("/")
         sys.path.insert(0, os.path.join(ROOT, "tools"))
         import setup
         recs = [({}, False), ({"installed": []}, False), ({"installed": ["shared/git", "pm/git"], "modules": ["tidy"]}, False), ({"installed": ["shared/git", "worker"]}, True), ({"installed": ["git"]}, True),

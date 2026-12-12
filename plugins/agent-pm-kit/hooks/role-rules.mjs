@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { hookError } from "../lib/hook-errors.ts";
 import { claudeImported, moduleOn, setupRecord } from "../lib/modules.ts";
 import { stateRoot } from "../lib/paths.ts";
-import { NOTE_MAX, audienceRules, fitRules, preSplit } from "../lib/rules.mjs";
+import { NOTE_MAX, audienceRules, fitRules, preSplit } from "../lib/rules.ts";
 import { WORKER, addContext, readPayload, role, sticky } from "../lib/sticky.ts";
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));

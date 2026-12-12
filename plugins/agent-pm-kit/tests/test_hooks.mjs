@@ -8,7 +8,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { NAME } from "../lib/paths.ts";
 import { isBrief } from "../lib/sticky.ts";
-import { rulesSha, staleCopies } from "../lib/rules.mjs";
+import { rulesSha, staleCopies } from "../lib/rules.ts";
 import { CHILD_WAIT_MS, PLUGIN, PLUGIN_VERSION, SID, SOURCE_PLUGIN, currentRecord, hook, joinMigrate, rows, startPayload, stopPayload, withHome } from "./harness.mjs";
 
 const KEY = "7bc0261905eb"; // sha256("uuid-default")[:12], independent implementation (hashlib)
@@ -122,7 +122,7 @@ test("session-note dispatch-only (state store on, layout: off): a Worker gets no
   assert.deepEqual(intakeOf(sub(full)), [fullIntake]);
 }));
 
-// Rules fixtures. Expectations are read from the shipped tree by literal file names, never through lib/rules.mjs.
+// Rules fixtures. Expectations are read from the shipped tree by literal file names, never through lib/rules.ts.
 const ruleText = (f) => fs.readFileSync(path.join(PLUGIN, "rules", f), "utf8").trim();
 const PM_CORE = ["decision-gate", "execution", "git", "personal-memory", "roles"], WORKER_CORE = ["execution", "worker"], SHARED_CORE = ["decision-gate", "execution", "git", "role-rules", "roles"];
 const SHARED_MODS = ["language", "source-tags", "writing", "line-breaks", "commits", "efficiency", "code-search-auto", "web-research"]; // binds all, the fresh-install set
@@ -414,7 +414,7 @@ test("bootstrap: setup nudge once per shipped rule set for the PM, silent once s
   fs.writeFileSync(path.join(state, "setup-nudged"), "1".repeat(64));
   assert.match(ctx(startPayload(home)), /changed since the Manager reviewed and declined them/);
   // setup recorded exactly these rules: silent even for a version never nudged
-  const sha = spawnSync(process.execPath, ["--input-type=module", "-e", `import { rulesSha } from ${JSON.stringify(new URL("../lib/rules.mjs", import.meta.url).href)}; console.log(rulesSha(${JSON.stringify(PLUGIN)}));`], { encoding: "utf8" }).stdout.trim();
+  const sha = spawnSync(process.execPath, ["--input-type=module", "-e", `import { rulesSha } from ${JSON.stringify(new URL("../lib/rules.ts", import.meta.url).href)}; console.log(rulesSha(${JSON.stringify(PLUGIN)}));`], { encoding: "utf8" }).stdout.trim();
   write(`.${NAME}/setup.json`, { version: PLUGIN_VERSION, rules_sha: sha, choice: "skip", rules: "declined", modules: [] });
   fs.rmSync(path.join(state, "setup-nudged"));
   assert.equal(ctx(startPayload(home)), "");

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
-// Personal store freshness (lib/personal.mjs via hooks/bootstrap.mjs): a PM session start syncs INDEX.md detached when an entry is newer; silent otherwise.
+// Personal store freshness (lib/personal.ts via hooks/bootstrap.mjs): a PM session start syncs INDEX.md detached when an entry is newer; silent otherwise.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { indexStale } from "../lib/personal.mjs";
+import { indexStale } from "../lib/personal.ts";
 import { NAME } from "../lib/paths.ts";
 import { CHILD_WAIT_MS, currentRecord, hook, startPayload, withHome } from "./harness.mjs";
 
