@@ -45,7 +45,7 @@ import _paths  # noqa: E402
 import quota_lib  # noqa: E402
 from quota_lib import LOCAL, PRICE, T3_DELEGATED_PREFIX, account_map, family, is_worker, session_threads, strip_sender, task_of, usage_roots  # noqa: E402
 
-sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "project-docs", "tools"))  # sibling skill of the same plugin: the ledger's one reader and path (appended: this dir's _config/_paths win)
+sys.path.append(os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "project-docs", "tools"))  # sibling skill of the same plugin: the ledger's one reader and path (appended: this dir's _config/_paths win)
 from _project import LEDGER, project_root, read_ledger  # noqa: E402
 
 # Context window per model family: 1M for every current model (claude-api skill shared/models.md: Fable 5.2, Opus 5.5, Sonnet 5.5, Haiku 5.5).

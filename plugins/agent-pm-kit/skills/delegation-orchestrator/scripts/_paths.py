@@ -51,7 +51,7 @@ CACHE = os.path.join(STATE, "cache")
 TOOLS = os.path.join(STATE, "tools.json")  # {"claude", "node", "uv": abs path}, stored by tools/schedule.py install: launchd / systemd start with a minimal PATH
 OPTIONS = os.path.join(STATE, "options.json")  # {"reply_language"}: userConfig as the last SessionStart saw it (hooks/bootstrap.mjs); Bash-run tools get no plugin variables
 BCP47 = re.compile(r"^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{1,8})*$")  # = lib/options.ts BCP47; tests/test_parity.py holds them equal
-PLUGIN_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
+PLUGIN_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", ".."))  # realpath: link-independent, see route.py
 
 
 def read_json(path):

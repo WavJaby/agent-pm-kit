@@ -79,5 +79,200 @@ class UsageLogRowKinds(unittest.TestCase):
         self.assertEqual([(r["t"], r["used7"]) for r in rows], [(120, 1.4)])
 
 
+class SinceBoundedReaders(unittest.TestCase):
+    """since-bounded reads match full reads filtered by since (multi-block seek, boundary out-of-order rows, partial last line, mtime skip)."""
+
+    def _write_multiblock_log(self, path, since):
+        # Pad >2x LOG_BLOCK_BYTES of old rows before since - LOG_ORDER_MARGIN_S so backward seek stops before byte 0.
+        old_t = since - 10_000
+        pad = "".join(
+            json.dumps({"t": old_t + i, "used7": 1, "reset": old_t + 604800, "used5": 0, "reset5": old_t + 18000, "acct": "a1"}) + "\n"
+            for i in range(1600)
+        )
+        # Rows around the boundary, intentionally out of order (within LOG_ORDER_MARGIN_S), plus a malformed line and a partial last line.
+        tail = [
+            json.dumps({"t": since + 15, "used7": 21, "reset": since + 604800, "used5": 5, "reset5": since + 18000, "acct": "a1"}),
+            json.dumps({"t": since - 40, "used7": 20, "reset": since + 604800, "used5": 4, "reset5": since + 18000, "acct": "a1"}),
+            json.dumps({"t": since + 5, "used7": 20, "reset": since + 604800, "used5": 4, "reset5": since + 18000, "acct": "a1"}),
+            json.dumps({"t": since + 10, "platform": "codex", "used7": 12, "reset": since + 604800, "used5": 3, "reset5": since + 18000, "acct": "codex"}),
+            json.dumps({"t": since - 20, "platform": "codex", "used7": 11, "reset": since + 604800, "used5": 2, "reset5": since + 18000, "acct": "codex"}),
+            json.dumps({"t": since + 30, "platform": "antigravity", "group": "G", "window": "weekly", "used_pct": 14.5, "reset_t": since + 500000}),
+            json.dumps({"t": since - 10, "platform": "antigravity", "group": "G", "window": "weekly", "used_pct": 14.0, "reset_t": since + 500000}),
+            json.dumps({"t": since + 30, "platform": "antigravity", "group": "G", "window": "5h", "used_pct": 6.25, "reset_t": since + 18000}),
+            "{malformed-terminated",
+        ]
+        # UTF-8 BOM at byte 0 + padded old rows + boundary tail + unterminated partial last line.
+        with open(path, "w", encoding="utf-8-sig", newline="\n") as f:
+            f.write(pad + "\n".join(tail) + "\n" + '{"t": 9999999999, "used7": 50')
+
+    def test_load_samples_since_bounded_and_no_resource_warning(self):
+        import gc, io, shutil, tempfile, warnings
+        from contextlib import redirect_stderr
+        import quota_lib as q
+        since = 1_800_000_000
+        d = tempfile.mkdtemp()
+        try:
+            log = os.path.join(d, "usage-log.jsonl")
+            self._write_multiblock_log(log, since)
+            self.assertGreater(os.path.getsize(log), 2 * q.LOG_BLOCK_BYTES)
+            q._MALFORMED_SEEN.discard(log)
+            err = io.StringIO()
+            with warnings.catch_warnings(record=True) as ws:
+                warnings.simplefilter("always", ResourceWarning)
+                with redirect_stderr(err):
+                    got = q.load_samples(since=since, log=log, platform="claude")
+                    full = [r for r in q.load_samples(since=0, log=log, platform="claude") if r["t"] >= since]
+                gc.collect()
+            self.assertEqual([w for w in ws if issubclass(w.category, ResourceWarning)], [])
+            expected = [
+                {"t": since + 5, "used7": 20, "reset": since + 604800, "used5": 4, "reset5": since + 18000, "acct": "a1", "fable7": None},
+                {"t": since + 15, "used7": 21, "reset": since + 604800, "used5": 5, "reset5": since + 18000, "acct": "a1", "fable7": None},
+            ]
+            self.assertEqual(got, expected)
+            self.assertEqual(got, full)
+            # Only the 1 terminated malformed line is counted; the unterminated partial last line is ignored.
+            self.assertIn("skipped 1 malformed", err.getvalue())
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+    def test_load_windows_and_load_meters_since_bounded(self):
+        import shutil, tempfile
+        import quota_lib as q
+        since = 1_800_000_000
+        d = tempfile.mkdtemp()
+        try:
+            log = os.path.join(d, "usage-log.jsonl")
+            self._write_multiblock_log(log, since)
+            q._MALFORMED_SEEN.add(log)  # silence stderr warning already tested above
+            got_w = q.load_windows("antigravity", since=since, log=log)
+            full_w = [r for r in q.load_windows("antigravity", since=0, log=log) if r["t"] >= since]
+            expected_w = [
+                {"t": since + 30, "platform": "antigravity", "group": "G", "window": "weekly", "used_pct": 14.5, "reset_t": since + 500000},
+                {"t": since + 30, "platform": "antigravity", "group": "G", "window": "5h", "used_pct": 6.25, "reset_t": since + 18000},
+            ]
+            self.assertEqual(got_w, expected_w)
+            self.assertEqual(got_w, full_w)
+
+            got_ag = q.load_meters("antigravity", since=since, log=log)
+            full_ag = [r for r in q.load_meters("antigravity", since=0, log=log) if r["t"] >= since]
+            expected_ag = [{
+                "t": since + 30, "platform": "antigravity", "acct": "G",
+                "used5": 6.25, "reset5": since + 18000, "used7": 14.5, "reset": since + 500000,
+            }]
+            self.assertEqual(got_ag, expected_ag)
+            self.assertEqual(got_ag, full_ag)
+
+            got_cx = q.load_meters("codex", since=since, log=log)
+            full_cx = [r for r in q.load_meters("codex", since=0, log=log) if r["t"] >= since]
+            expected_cx = [{
+                "t": since + 10, "platform": "codex", "used7": 12, "reset": since + 604800,
+                "used5": 3, "reset5": since + 18000, "acct": "codex", "fable7": None,
+            }]
+            self.assertEqual(got_cx, expected_cx)
+            self.assertEqual(got_cx, full_cx)
+            self.assertEqual(q.load_windows("antigravity", since=since, log=os.path.join(d, "missing.jsonl")), [])
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+    def test_load_usage_since_skips_old_mtime_and_matches_full(self):
+        import shutil, tempfile
+        import quota_lib as q
+        since = 1_800_000_000
+        d = tempfile.mkdtemp()
+        try:
+            proj = os.path.join(d, "projA")
+            sub = os.path.join(proj, "sess-new", "subagents")
+            os.makedirs(sub)
+            old_f = os.path.join(proj, "sess-old.jsonl")
+            new_f = os.path.join(proj, "sess-new.jsonl")
+            child_f = os.path.join(sub, "agent-1.jsonl")
+
+            def _asst(ts, mid, rid, inp, out):
+                return json.dumps({
+                    "type": "assistant", "timestamp": iso(ts), "requestId": rid,
+                    "message": {"id": mid, "model": "claude-haiku-4-5", "usage": {"input_tokens": inp, "output_tokens": out}},
+                })
+
+            with open(old_f, "w", encoding="utf-8") as f:
+                f.write(_asst(since - 200, "m0", "r0", 1_000_000, 0) + "\n")
+            with open(new_f, "w", encoding="utf-8") as f:
+                f.write(_asst(since - 50, "m1", "r1", 1_000_000, 0) + "\n")
+                f.write(_asst(since + 20, "m2", "r2", 1_000_000, 0) + "\n")
+                f.write('{"type": "assistant", "timestamp":')  # partial last line
+            with open(child_f, "w", encoding="utf-8") as f:
+                f.write(_asst(since + 30, "m3", "r3", 0, 1_000_000) + "\n")
+
+            os.utime(old_f, (since - 100, since - 100))
+            os.utime(new_f, (since + 100, since + 100))
+            os.utime(child_f, (since + 100, since + 100))
+
+            q.configure(enabled=False)
+            try:
+                recs, sess = q.load_usage(since=since, roots=[(q.LOCAL, d)], resolve=lambda _sid, _t: "a1", acct_log=os.path.join(d, "none.jsonl"))
+                full_recs, _ = q.load_usage(since=0, roots=[(q.LOCAL, d)], resolve=lambda _sid, _t: "a1", acct_log=os.path.join(d, "none.jsonl"))
+            finally:
+                q.configure(enabled=True)
+
+            # Haiku 5.5 PRICE=(0.10, 0.50, 0.01) with 5x tier above 100K prompt: 1M in -> 0.10*5=$0.50; 0 in + 1M out -> 0.50*1=$0.50.
+            expected = [
+                (float(since + 20), "haiku", new_f, (1_000_000, 0, 0, 0, 0), 0.5, "a1"),
+                (float(since + 30), "haiku", child_f, (0, 1_000_000, 0, 0, 0), 0.5, "a1"),
+            ]
+            self.assertEqual(sorted(recs), sorted(expected))
+            self.assertEqual(sorted(recs), sorted(r for r in full_recs if r[0] >= since))
+            self.assertNotIn(old_f, sess)
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+    def test_codex_responses_since_skips_old_mtime_and_matches_full(self):
+        import shutil, tempfile
+        import quota_lib as q
+        since = 1_800_000_000
+        d = tempfile.mkdtemp()
+        try:
+            sdir = os.path.join(d, "sessions", "2026", "12", "12")
+            adir = os.path.join(d, "archived_sessions")
+            os.makedirs(sdir)
+            os.makedirs(adir)
+            old_f = os.path.join(sdir, "rollout-old.jsonl")
+            new_f = os.path.join(adir, "rollout-new.jsonl")
+
+            def _turn(ts, tid):
+                return json.dumps({"timestamp": iso(ts), "type": "turn_context", "payload": {"turn_id": tid, "model": "gpt-6-luna"}})
+
+            def _resp(ts, tid, rid, inp, out):
+                return json.dumps({
+                    "timestamp": iso(ts), "type": "token_usage_record",
+                    "payload": {"turn_id": tid, "response_id": rid, "usage": {"input_tokens": inp, "cached_input_tokens": 0, "output_tokens": out}},
+                })
+
+            with open(old_f, "w", encoding="utf-8") as f:
+                f.write(_turn(since - 250, "t0") + "\n" + _resp(since - 200, "t0", "resp0", 1_000_000, 0) + "\n")
+            with open(new_f, "w", encoding="utf-8") as f:
+                f.write(_turn(since - 60, "t1") + "\n" + _resp(since - 50, "t1", "resp1", 1_000_000, 0) + "\n")
+                f.write(_resp(since + 25, "t1", "resp2", 1_000_000, 2_000_000) + "\n")
+                f.write('{"timestamp": "2026-12-12T00:00:00Z", "type":')  # partial last line
+
+            os.utime(old_f, (since - 100, since - 100))
+            os.utime(new_f, (since + 100, since + 100))
+
+            q.configure(enabled=False)
+            try:
+                recs, sess, _ = q.codex_usage(since=since, root=d, auth="chatgpt")
+                got = q.codex_responses(since=since, root=d, auth="chatgpt")
+                full = q.codex_responses(since=0, root=d, auth="chatgpt")
+            finally:
+                q.configure(enabled=True)
+
+            # gpt-6-luna above-tier (>272k input): $0.2/MTok input, $0.75/MTok output -> 1*0.2 + 2*0.75 = $1.70.
+            expected = [(float(since + 25), "gpt-6-luna", new_f, (1_000_000, 2_000_000, 0, 0, 0), 1.7, q.CODEX_ACCT)]
+            self.assertEqual(got, expected)
+            self.assertEqual(recs, expected)
+            self.assertEqual(got, [r for r in full if r[0] >= since])
+            self.assertNotIn(old_f, sess)
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+
 if __name__ == "__main__":
     unittest.main()

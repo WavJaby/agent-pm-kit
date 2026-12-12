@@ -588,6 +588,8 @@ def by_plan(items, pol, acct=lambda r: r.get("acct")):
     return out
 
 
+LOG_BLOCK_BYTES = 1 << 16  # backward-seek read step for usage-log.jsonl when since > 0 (I/O step, same as quota_parse_codex.TAIL_BYTES)
+LOG_ORDER_MARGIN_S = 3600  # backward scan stops once a block reaches t < since - margin; absorbs concurrent sampler fetch delays (measured host max recent inversion: 0 s)
 _MALFORMED_SEEN = set()
 _num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
 
@@ -609,10 +611,53 @@ def row_ok(r):
     return isinstance(r, dict) and (window_ok(r) if r.get("platform") in WINDOW_PLATFORMS else sample_ok(r))
 
 
+def _log_lines_since(path, since=0, errors="strict"):
+    """Yield lines of an append-only JSONL usage log covering t >= since in file order (trailing newline preserved).
+    since <= 0 streams forward from byte 0; since > 0 seeks backward from EOF in LOG_BLOCK_BYTES blocks until a block's first valid row has t < since - LOG_ORDER_MARGIN_S."""
+    if since <= 0:
+        with open(path, encoding="utf-8-sig", errors=errors) as f:
+            yield from f
+        return
+    cutoff = since - LOG_ORDER_MARGIN_S
+    blocks = []
+    with open(path, "rb") as f:
+        pos = f.seek(0, os.SEEK_END)
+        carry = b""
+        stop = False
+        while pos > 0 and not stop:
+            step = min(pos, LOG_BLOCK_BYTES)
+            pos -= step
+            f.seek(pos)
+            buf = f.read(step) + carry
+            parts = buf.splitlines(keepends=True)
+            if pos > 0:
+                carry = parts[0] if parts else b""
+                chunk = parts[1:]
+            else:
+                carry = b""
+                chunk = parts
+                if chunk and chunk[0].startswith(b"\xef\xbb\xbf"):
+                    chunk[0] = chunk[0][3:]
+            if chunk:
+                blocks.append(chunk)
+                for raw in chunk:
+                    try:
+                        r = json.loads(raw)
+                    except ValueError:
+                        continue
+                    if isinstance(r, dict) and _num(r.get("t")):
+                        if r["t"] < cutoff:
+                            stop = True
+                        break
+    for chunk in reversed(blocks):
+        for raw in chunk:
+            yield raw.decode("utf-8", errors=errors)
+
+
 def load_samples(since=0, log=LOG, platform=DEFAULT_PLATFORM):
     """-> rows of one platform sorted by t; every row has "acct" (rows logged before the sampler recorded it take the first logged acct: they belong to the original account) and "fable7" (fable7(), None without scoped)."""
     rows, bad = [], 0
-    for line in open(log, encoding="utf-8-sig"):
+    for line in _log_lines_since(log, since):
         try:
             r = json.loads(line)
         except ValueError:
@@ -636,7 +681,19 @@ def load_samples(since=0, log=LOG, platform=DEFAULT_PLATFORM):
 
 def load_windows(platform, since=0, log=LOG):
     """-> rows of one WINDOW_PLATFORMS platform with t >= since, sorted by t. No acct: a row is one (group, window) reading."""
-    return sorted((r for r in _jsonl(log) if isinstance(r, dict) and r.get("platform") == platform and window_ok(r) and r["t"] >= since), key=lambda r: r["t"])
+    rows = []
+    try:
+        for line in _log_lines_since(log, since, errors="ignore"):
+            try:
+                r = json.loads(line)
+            except Exception:
+                continue
+            if isinstance(r, dict) and r.get("platform") == platform and window_ok(r) and r["t"] >= since:
+                rows.append(r)
+    except OSError:
+        return []
+    rows.sort(key=lambda r: r["t"])
+    return rows
 
 
 def load_meters(platform=DEFAULT_PLATFORM, since=0, log=LOG):
@@ -839,6 +896,29 @@ def _transcript(path, st):
     return ent
 
 
+def _jsonl_files_since(root, since=0):
+    """-> sorted *.jsonl paths under root whose mtime >= since; uses scandir so Windows reuses FindFirstFile stat without extra syscalls."""
+    out = []
+    stack = [root]
+    while stack:
+        d = stack.pop()
+        try:
+            with os.scandir(d) as it:
+                for e in it:
+                    try:
+                        if e.is_dir(follow_symlinks=False):
+                            stack.append(e.path)
+                        elif e.name.endswith(".jsonl"):
+                            if e.stat(follow_symlinks=e.is_symlink()).st_mtime >= since:
+                                out.append(e.path)
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    out.sort()
+    return out
+
+
 def load_usage(since=0, roots=None, resolve=None, acct_log=SESSION_ACCT):
     """One pass over transcripts of every root -> (records, sessions).
     roots: [(machine, dir)] (default usage_roots(): local projects + each remote import). Remote files carry usage only (no prompts/titles).
@@ -852,12 +932,10 @@ def load_usage(since=0, roots=None, resolve=None, acct_log=SESSION_ACCT):
     recs, sess, seen = [], {}, set()
     resolve = resolve or account_map()[0]
     threads, uses, results = session_threads(acct_log), {}, {}
-    st = _store()
-    files = [(m, root, f) for m, root in (roots or usage_roots()) for f in glob.glob(os.path.join(root, "**", "*.jsonl"), recursive=True)]
+    files = [(m, root, f) for m, root in (roots or usage_roots()) for f in _jsonl_files_since(root, since)]
+    st = _store() if files else None
     for machine, root, f in files:
         try:
-            if os.path.getmtime(f) < since:
-                continue
             ent = _transcript(f, st)
         except OSError:
             continue
@@ -938,10 +1016,15 @@ def codex_usage(since=0, root=None, auth=None):
     """-> (records, sessions, {}) of the plain rollouts under root (CODEX_HOME: sessions/** and archived_sessions; PLATFORM_USAGE shape). records: every response, t >= since: [(t, model or NO_TURN, path, tokens, usd or None, acct)]; usd None = unpriced model; usd 0.0 = free (quota_parse_codex.is_free under the sign-in: auth, default codex_auth_mode()).
     Dedup by response_id across files in path order (first copy wins). sessions {path: _session}: child = session_meta names a sub-agent (spawned thread or guardian review); delegated = T3 names an agent thread as the first prompt's sender (quota_parse_codex.T3_SENDER_RE), else DELEGATED_RE on the first prompt (no exact record in a rollout)."""
     auth = codex_auth_mode() if auth is None else auth
-    recs, sess, seen, st = [], {}, set(), _store()
+    recs, sess, seen, st = [], {}, set(), None
     for path in quota_parse_codex.rollout_paths(CODEX_HOME if root is None else root):
-        if os.path.getmtime(path) < since:
+        try:
+            if os.path.getmtime(path) < since:
+                continue
+        except OSError:
             continue
+        if st is None:
+            st = _store()
         spend, m = _rollout_parsed(path, st)
         for rid, t, model, tok, usd in spend:
             if rid is not None and rid in seen:
