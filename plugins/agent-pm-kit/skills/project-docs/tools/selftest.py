@@ -4094,7 +4094,7 @@ def init_leg(tmp: Path) -> None:
         check("after init, `rec` is accepted", p.returncode == 0, p.stdout + p.stderr)
         (priv / "memory").mkdir()
         (priv / "memory" / "M1.md").write_text("---\none_line: first memory\n---\n# M1\n", encoding="utf-8")
-        snap = run_in(["node", str(TOOLS.parents[2] / "hooks" / "docs-snap.mjs")], repo, json.dumps({"cwd": str(repo), "session_id": "init-leg", "hook_event_name": "Stop"}))
+        snap = run_in(["node", str(TOOLS.parents[2] / "hooks" / "docs-snap.mjs"), "--platform", "claude"], repo, json.dumps({"cwd": str(repo), "session_id": "init-leg", "hook_event_name": "Stop"}))
         subjects = run(["git", "log", "--format=%s"], priv).stdout.splitlines()
         check("docs-snap commits the new corpus on Stop", snap.returncode == 0 and subjects[0].startswith("docs(snap): init-leg") and len(subjects) == 2,
               str(subjects) + snap.stderr)
