@@ -26,7 +26,7 @@ import { runTool } from "../../../lib/run-tool.mjs"; // uv from tools.json or PA
 import { PM, WORKER, role, sticky } from "../../../lib/sticky.ts";
 import { canonPath, CODE_KEY, DOCS_TABLE, docsPaths, findRoot, indexKey, KEYED_LINE, keyPath, layoutOn, optInLines, projectRoot, SOURCE_SUFFIXES } from "../../../lib/paths.ts";
 import { hookError } from "../../../lib/hook-errors.ts";
-import { readHookEvent, renderHookOutput } from "../../../lib/platform/index.ts";
+import { platformTools, readHookEvent, renderHookOutput } from "../../../lib/platform/index.ts";
 import type { HookEvent, PlatformName } from "../../../lib/platform/types.ts";
 
 type ContextOutcome = { kind: "context"; message: string };
@@ -222,8 +222,8 @@ function markedFiles(root: string): string[] {
 
 // Edit/Write/MultiEdit rows of the notes-context log (docs/.agent/.hook-log), oldest first. Both generations: a rotation can split one session's rows.
 // keep: a substring test before the parse (most rows are Reads, or another session's).
-const EDIT_TOOLS = new Set(["Edit", "Write", "MultiEdit"]);
-function editRows(root: string, keep: (line: string) => boolean): EditLogRow[] {
+function editRows(root: string, platform: PlatformName, keep: (line: string) => boolean): EditLogRow[] {
+  const editTools = new Set(platformTools(platform).edit);
   const rows: EditLogRow[] = [];
   const log = docsPaths(root).hookLog;
   for (const name of [`${log}.1`, log]) {
@@ -241,7 +241,7 @@ function editRows(root: string, keep: (line: string) => boolean): EditLogRow[] {
       } catch {
         continue; // a torn line from a concurrent append
       }
-      if (EDIT_TOOLS.has(row.tool)) rows.push(row);
+      if (editTools.has(row.tool)) rows.push(row);
     }
   }
   return rows;
@@ -249,14 +249,14 @@ function editRows(root: string, keep: (line: string) => boolean): EditLogRow[] {
 
 // Code-root files (P-c): never swept. A walk of a code root is a UNC walk (841 files ~11 s, A§1), and the only code-root markers this session can have
 // written sit in its own Edit/Write targets, which the outcome log names.
-function sessionEdits(root: string, sid: string | null | undefined): Set<string> {
-  return new Set<string>(editRows(root, (l) => l.includes(sid as string)).filter((r) => r.session === sid).map((r) => r.file));
+function sessionEdits(root: string, sid: string | null | undefined, platform: PlatformName): Set<string> {
+  return new Set<string>(editRows(root, platform, (l) => l.includes(sid as string)).filter((r) => r.session === sid).map((r) => r.file));
 }
 
 // Root-relative paths this session wrote (Edit/Write targets under root; a worktree session's corpus edits land in the main checkout's docs/).
-function ownFiles(root: string, sid: string | null | undefined): Set<string> {
+function ownFiles(root: string, sid: string | null | undefined, platform: PlatformName): Set<string> {
   const base = `${canonPath(root)}/`;
-  return new Set([...(sid ? sessionEdits(root, sid) : [])].filter((f) => typeof f === "string").map(canonPath).filter((f) => f.startsWith(base)).map((f) => f.slice(base.length)));
+  return new Set([...(sid ? sessionEdits(root, sid, platform) : [])].filter((f) => typeof f === "string").map(canonPath).filter((f) => f.startsWith(base)).map((f) => f.slice(base.length)));
 }
 
 // A writer session is live while its transcript was written this recently. = context_usage.py ACTIVE_SECS (test_notes_stop holds them equal):
@@ -267,10 +267,10 @@ const liveAt = (transcript: string, now: number): boolean => { try { return now 
 // Root-relative paths (`docs/.agent/plan/x.md`, `src/m.py`) whose latest logged writer is another live session: their drift findings and one_line
 // reminders are that session's, delivered at its own Stop. A row without session or transcript (older rows), a writer gone quiet, and a file no
 // session logged (a Bash write) stay with whoever stops.
-function heldFiles(root: string, sid: string | null | undefined): Set<string> {
+function heldFiles(root: string, sid: string | null | undefined, platform: PlatformName): Set<string> {
   const base = `${canonPath(root)}/`;
   const latest = new Map<string, EditLogRow>();
-  for (const row of editRows(root, (l) => l.includes('"PreToolUse"'))) {
+  for (const row of editRows(root, platform, (l) => l.includes('"PreToolUse"'))) {
     const f = typeof row.file === "string" ? canonPath(row.file) : "";
     if (f.startsWith(base)) latest.set(f.slice(base.length), row);
   }
@@ -284,10 +284,10 @@ function heldFiles(root: string, sid: string | null | undefined): Set<string> {
 }
 
 // One `@code/<rel>` label per notes key that holds a marker (a worktree copy and the primary share their key). Files outside the code root are the sweep's.
-function markedCodeFiles(root: string, sid: string | null | undefined): string[] {
+function markedCodeFiles(root: string, sid: string | null | undefined, platform: PlatformName): string[] {
   if (!sid) return [];
   const keys = new Set<string>();
-  for (const file of sessionEdits(root, sid)) {
+  for (const file of sessionEdits(root, sid, platform)) {
     let m;
     try {
       m = indexKey(root, file);
@@ -378,7 +378,7 @@ export function notesStop(ev: HookEvent, { statePrefix = "", mode = "stop" }: { 
   let held: Set<string> | undefined, own: Set<string> | undefined;
   const ctx: StopContext = {
     prefix: statePrefix, prompt: mode === "prompt", worker: !pm,
-    held: () => (held ??= heldFiles(root, ev.sessionId)), own: () => (own ??= ownFiles(root, ev.sessionId)),
+    held: () => (held ??= heldFiles(root, ev.sessionId, ev.platform)), own: () => (own ??= ownFiles(root, ev.sessionId, ev.platform)),
   };
   if (mode === "prompt") {
     const parts = [driftCheck(root, ev, ctx), oneLineCheck(root, ctx)].filter(Boolean).map((o) => (o as MessageOutcome).message);
@@ -439,7 +439,7 @@ function notesCheck(root: string, ev: HookEvent, ctx: StopContext): Outcome | un
 
   // Pending markers: a plain substring sweep, no `uv`, no write. Never blocks. Project files: the full sweep; code-root files: this session's edits only.
   const own = worktreeMarked(root, ev.cwd);
-  const marked = [...new Set([...markedFiles(root), ...own.keys, ...markedCodeFiles(root, ev.sessionId)])];
+  const marked = [...new Set([...markedFiles(root), ...own.keys, ...markedCodeFiles(root, ev.sessionId, ev.platform)])];
   if (!marked.length) return gateCheck(root);
   const shown = marked.slice(0, 3).join(", ");
   const worktree = own.keys.length ? ` In this worktree (${own.dir}): run it from there.`

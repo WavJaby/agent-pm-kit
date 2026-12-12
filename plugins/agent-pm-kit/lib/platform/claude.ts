@@ -1,5 +1,19 @@
 // SPDX-License-Identifier: MIT
-import type { HookEvent, HookEventName, HookOutput } from "./types.ts";
+import type { HookEvent, HookEventName, HookOutput, ToolKind } from "./types.ts";
+
+export const tools: Readonly<Record<ToolKind, readonly string[]>> = {
+  "dispatch-native": ["Agent"],
+  "dispatch-t3": ["mcp__t3-code__delegate_task"],
+  "cancel-t3": ["mcp__t3-code__task_cancel"],
+  "pending-t3": ["mcp__t3-code__t3_pending_request"],
+  "send-t3": ["mcp__t3-code__t3_thread_send"],
+  read: ["Read"],
+  edit: ["Edit", "Write", "MultiEdit"],
+};
+
+const TOOL_KIND = new Map<string, ToolKind>(
+  (Object.entries(tools) as [ToolKind, readonly string[]][]).flatMap(([kind, names]) => names.map((name): [string, ToolKind] => [name, kind])),
+);
 
 export interface ClaudeHookInput {
   readonly hook_event_name?: string;
@@ -34,7 +48,7 @@ export function readEvent(stdin: string): HookEvent {
     cwd: p.cwd ?? null,
     source: p.source ?? null,
     prompt: p.prompt == null && p.prompt_id == null ? null : { text: p.prompt ?? "", id: p.prompt_id ?? null },
-    tool: hasTool ? { name: p.tool_name ?? null, input: p.tool_input, response: p.tool_response, useId: p.tool_use_id ?? null } : null,
+    tool: hasTool ? { name: p.tool_name ?? null, kind: p.tool_name == null ? null : (TOOL_KIND.get(p.tool_name) ?? null), input: p.tool_input, response: p.tool_response, useId: p.tool_use_id ?? null } : null,
     subagent: p.agent_id == null && p.agent_type == null ? null : { id: p.agent_id ?? null, type: typeof p.agent_type === "string" ? p.agent_type : null },
     stopActive: Boolean(p.stop_hook_active),
     lastAssistantText: p.last_assistant_message ?? null,

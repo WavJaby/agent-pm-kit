@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { claudeEvent, hook, rows, SID, startPayload, stopPayload, withHome } from "./harness.mjs";
-import { readEvent, render } from "../lib/platform/claude.ts";
+import { readEvent, render, tools as claudeTools } from "../lib/platform/claude.ts";
 import { PM, WORKER, role } from "../lib/sticky.ts";
 
 test("hook stdin is read by platform adapters", () => {
@@ -29,6 +29,21 @@ test("Claude hook input accepts empty stdin and rejects malformed events", () =>
   for (const stdin of ["{", "null", "[]", "0", "false", '""']) {
     assert.throws(() => readEvent(stdin), SyntaxError, stdin);
   }
+});
+
+test("hooks.json tool matchers match claude.tools and readEvent classifies every tool", () => {
+  const hooks = JSON.parse(fs.readFileSync(path.join(PLUGIN, "hooks", "hooks.json"), "utf8")).hooks;
+  const matcherNames = ["PreToolUse", "PostToolUse"]
+    .flatMap((event) => hooks[event] ?? [])
+    .flatMap((group) => (group.matcher ? group.matcher.split("|") : []));
+  const tableNames = Object.values(claudeTools).flat();
+  assert.deepEqual([...matcherNames].sort(), [...tableNames].sort());
+  for (const [kind, names] of Object.entries(claudeTools)) {
+    for (const name of names) {
+      assert.equal(readEvent(JSON.stringify({ tool_name: name })).tool?.kind, kind, name);
+    }
+  }
+  assert.equal(readEvent(JSON.stringify({ tool_name: "UnknownTool" })).tool?.kind, null);
 });
 
 const PLUGIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");

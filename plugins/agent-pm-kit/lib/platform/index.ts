@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { hookError } from "../hook-errors.ts";
 import * as claude from "./claude.ts";
-import { PLATFORM_NAMES, type HookEvent, type HookOutput, type Platform, type PlatformName } from "./types.ts";
+import { PLATFORM_NAMES, type HookEvent, type HookOutput, type Platform, type PlatformName, type ToolKind } from "./types.ts";
 
 const adapters: Partial<Record<PlatformName, Platform>> = { claude };
 
@@ -12,6 +12,10 @@ export function readHookEvent(platform: PlatformName): HookEvent {
 
 export function renderHookOutput(platform: PlatformName, output: HookOutput): string {
   return adapters[platform]!.render(output);
+}
+
+export function platformTools(platform: PlatformName): Readonly<Record<ToolKind, readonly string[]>> {
+  return adapters[platform]!.tools;
 }
 
 // These entries also expose CLI commands that do not receive hook config.

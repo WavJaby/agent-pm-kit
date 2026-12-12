@@ -21,7 +21,7 @@ import { appendFileSync, existsSync, readFileSync, renameSync, statSync } from "
 import { dirname } from "node:path";
 import { PM, WORKER, addContext, role, sticky } from "../../../lib/sticky.ts";
 import { hookError } from "../../../lib/hook-errors.ts";
-import { readHookEvent } from "../../../lib/platform/index.ts";
+import { platformTools, readHookEvent } from "../../../lib/platform/index.ts";
 import type { PlatformName } from "../../../lib/platform/types.ts";
 import { canonPath, docsPaths, indexKey, layoutOn, notesProject, projectRoot, SOURCE_SUFFIXES } from "../../../lib/paths.ts";
 
@@ -86,7 +86,6 @@ function record(file: string, cwd: string | null | undefined): RecordResult | nu
 
 // A corpus .md an edit targets: a doc row for the project whose docs/ holds it (its layout must be on). null: not .md, or outside every corpus's docs/.
 // A worktree's own docs/ maps to the main checkout's project but is not under its docs/: no row (the Stop hook diffs the main checkout's corpus only).
-const EDIT_TOOLS = new Set(["Edit", "Write", "MultiEdit"]);
 function docRecord(file: string): RecordResult | null {
   if (!file.endsWith(".md")) return null;
   const root = projectRoot(dirname(file));
@@ -129,11 +128,12 @@ function logOutcome(project: string, row: OutcomeRow) {
 }
 
 // Notes for the files, in order, within TEXT_CAP ("" when none). Each source file of a project, and each corpus .md an edit tool targets, logs one row there.
-export function hiddenContext(files: string[], event: string | undefined, cwd: string | null | undefined, session: string | null = null, tool: string | null = null, transcript: string | null = null): string {
+export function hiddenContext(files: string[], event: string | undefined, cwd: string | null | undefined, session: string | null = null, tool: string | null = null, transcript: string | null = null, platform: PlatformName = "claude"): string {
+  const isEdit = tool !== null && platformTools(platform).edit.includes(tool);
   const recs: RecordResult[] = [];
   for (const file of files) {
     try {
-      const r = record(file, cwd) ?? (EDIT_TOOLS.has(tool as string) ? docRecord(file) : null);
+      const r = record(file, cwd) ?? (isEdit ? docRecord(file) : null);
       if (r) recs.push(r);
     } catch (e) {
       hookError("notes-context", e); // a bug, not a file state: one hook-errors row, the output is unaffected
@@ -151,7 +151,7 @@ export function main(platform: PlatformName): void {
   try {
     const ev = readHookEvent(platform);
     const file = (ev.tool?.input as { file_path?: string } | undefined)?.file_path;
-    const text = file ? hiddenContext([file], ev.event, ev.cwd, ev.sessionId, ev.tool?.name, ev.transcript?.ref) : "";
+    const text = file ? hiddenContext([file], ev.event, ev.cwd, ev.sessionId, ev.tool?.name, ev.transcript?.ref, platform) : "";
     if (text) addContext(ev, sticky("notes-context", role(ev) === PM ? PM : WORKER, text));
   } catch (e) {
     hookError("notes-context", e); // silent to the turn, logged

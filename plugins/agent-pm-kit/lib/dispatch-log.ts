@@ -32,7 +32,7 @@ import { codeCommonDir, DOCS_TABLE, docsPaths, gitdirTarget, migrationMode, proj
 import { runTool, runToolBounded } from "./run-tool.mjs";
 import { KIND_LINE } from "./worker-caps.ts"; // the value is checked by route_log, not here
 import { readHookEvent } from "./platform/index.ts";
-import type { HookEvent, PlatformName } from "./platform/types.ts";
+import type { HookEvent, PlatformName, ToolKind } from "./platform/types.ts";
 import { PM, addContext, completions, role, sticky } from "./sticky.ts";
 
 const LOCK_WAIT_MS = 2000; // a holder keeps the ledger lock for milliseconds; 2 s rides out a slow disk, then the hook gives up waiting
@@ -45,7 +45,7 @@ export const TASK_LINE = /^Task: (?!<)(\S+)[ \t\r]*$/m; // = quota_lib.TASK_LINE
 const TASK_TEXT_LINE = /^Task:[ \t]*(.*?)[ \t\r]*$/m; // loose reader only: warn when a Task value has spaces; TASK_LINE remains the route key grammar
 export const NODES_LINE = /^Nodes:[ \t]*(.*)$/m; // = _project.NODES_LINE; tests/test_parity.py holds them equal
 const NODES_SEP = /[\s,]+/; // = _project.NODES_SEP: spaces and/or commas; a comma is never part of an id
-const CONSULT_TOOLS = new Set(["mcp__t3-code__t3_pending_request", "mcp__t3-code__t3_thread_send"]); // a PM answer to a worker's question (answerOf)
+const isConsultTool = (kind: ToolKind | null | undefined): boolean => kind === "pending-t3" || kind === "send-t3"; // a PM answer to a worker's question (answerOf)
 const CONSULT_ANSWER = "CONSULT-ANSWER:"; // first words of a t3_thread_send answer (rules Worker, Consult / raise)
 const REVIEW_MARK = "[by review]"; // answer prefix: a review worker's answer the PM relayed (routing row by review)
 
@@ -67,8 +67,8 @@ export function parseRouting(text: string): { kind: string | null; reason: strin
  *  harness, effort option id and budget (route_log.PROVIDERS, one table) and reads Task: / Effort: from the brief. Model: the call's model (a native Agent: its
  *  resolved model), else '?'. Native Agent -> provider null, options {}. id = Agent agentId | delegate_task taskId. */
 export function routingInput(p: Pick<HookEvent, "tool" | "sessionId" | "cwd">, ts: number = Date.now()): any {
-  const agent = p.tool?.name === "Agent";
-  if (!agent && p.tool?.name !== "mcp__t3-code__delegate_task") return null;
+  const agent = p.tool?.kind === "dispatch-native";
+  if (!agent && p.tool?.kind !== "dispatch-t3") return null;
   const input = (p.tool?.input as any) ?? {};
   const text = String(agent ? input.prompt ?? "" : input.task ?? "");
   const { kind, reason } = parseRouting(text);
@@ -91,11 +91,11 @@ export function routingInput(p: Pick<HookEvent, "tool" | "sessionId" | "cwd">, t
 
 /** Agent agentId or delegate_task taskId; null for a result without one. */
 function dispatchId(p: Pick<HookEvent, "tool">): string | null {
-  if (p.tool?.name === "Agent") {
+  if (p.tool?.kind === "dispatch-native") {
     const response = p.tool.response as { agentId?: unknown } | null | undefined;
     return typeof response?.agentId === "string" ? response.agentId : null;
   }
-  if (p.tool?.name !== "mcp__t3-code__delegate_task") return null;
+  if (p.tool?.kind !== "dispatch-t3") return null;
   try {
     const text = mcpText(p.tool?.response);
     const r = typeof text === "string" ? JSON.parse(text) : null;
@@ -109,7 +109,7 @@ function dispatchId(p: Pick<HookEvent, "tool">): string | null {
 export function modelReminder(p: HookEvent): string {
   const input = routingInput(p);
   const toolInput = p.tool?.input as { model?: unknown; target?: { model?: unknown } } | undefined;
-  if (!input || (p.tool?.name === "Agent" ? toolInput?.model : toolInput?.target?.model)) return "";
+  if (!input || (p.tool?.kind === "dispatch-native" ? toolInput?.model : toolInput?.target?.model)) return "";
   const ran = input.model === "?" ? "" : ` It ran on ${input.model}.`; // Agent: the response's resolvedModel
   return `Every dispatch names the PICK line's model: this call names none, so the worker's model is not set from the pick. Name the PICK cell's model on every dispatch (\`route.py rank ${input.kind}\`).${ran}`;
 }
@@ -169,12 +169,12 @@ export function postToolRows(p: Pick<HookEvent, "tool" | "sessionId">, ts: strin
   const input = (p.tool?.input as any) ?? {};
   let dispatch;
   const rows: any[] = [];
-  if (p.tool?.name === "Agent") {
+  if (p.tool?.kind === "dispatch-native") {
     const r = p.tool.response as any;
     if (typeof r?.agentId !== "string") throw new Error("Agent result without agentId");
     dispatch = { tool: "Agent", id: r.agentId, ...parseBrief(String(input.prompt ?? "")), model: r.resolvedModel, isolation: input.isolation };
     if (r.status === "completed") rows.push({ t: "report", id: r.agentId, status: "completed" }); // foreground: no notification follows
-  } else if (p.tool?.name === "mcp__t3-code__delegate_task") {
+  } else if (p.tool?.kind === "dispatch-t3") {
     const text = mcpText(p.tool?.response);
     if (typeof text !== "string") throw new Error("delegate_task result without text");
     const r = JSON.parse(text);
@@ -198,11 +198,11 @@ const attemptOf = (ledgerRows: any[], taskId: string): any => ledgerRows.find((r
 export function answerOf(p: HookEvent): { thread: string; answers: string[]; resumed?: string } | null {
   const input = (p.tool?.input as any) ?? {};
   if (typeof input.threadId !== "string") return null;
-  if (p.tool?.name === "mcp__t3-code__t3_pending_request") {
+  if (p.tool?.kind === "pending-t3") {
     if (input.action !== "respond" || typeof input.answers !== "object" || input.answers === null) return null;
     return { thread: input.threadId, answers: Object.values(input.answers).map(String) };
   }
-  if (p.tool?.name !== "mcp__t3-code__t3_thread_send" || !String(input.message ?? "").startsWith(CONSULT_ANSWER)) return null;
+  if (p.tool?.kind !== "send-t3" || !String(input.message ?? "").startsWith(CONSULT_ANSWER)) return null;
   const answer: { thread: string; answers: string[]; resumed?: string } = { thread: input.threadId, answers: [String(input.message).slice(CONSULT_ANSWER.length).trim()] };
   try {
     const text = mcpText(p.tool?.response);
@@ -394,7 +394,7 @@ export async function record(event: string, obj: any, ts: string = new Date().to
   const notice = (write: () => void) => { try { write(); } catch (e: any) { notes.push(`routing row refused: ${e?.message ?? e}`); } };
   const effortKey = obj.provider === "codex" ? "reasoningEffort" : obj.provider === "antigravity" ? "thought_level" : "effort";
   const target = { model: obj.model, providerInstanceId: obj.provider, options: { [effortKey]: obj.effort }, ...(obj.acct === undefined ? {} : { acct: obj.acct }) };
-  const dispatchEvent = { sessionId: obj.session ?? null, cwd, tool: { name: "mcp__t3-code__delegate_task", input: { task: obj.brief, target }, response: JSON.stringify({ taskId: obj.id, childThreadId: obj.thread }), useId: null } };
+  const dispatchEvent = { sessionId: obj.session ?? null, cwd, tool: { name: "delegate_task", kind: "dispatch-t3" as const, input: { task: obj.brief, target }, response: JSON.stringify({ taskId: obj.id, childThreadId: obj.thread }), useId: null } };
   const routeDispatch = () => notice(() => { const input = routingInput(dispatchEvent, Date.parse(ts)); if (input) routingRow(input); });
   if (root === null || !stateOn(root)) { if (event === "dispatch") routeDispatch(); return notes.join("\n\n"); }
   const file = docsPaths(root).ledger;
@@ -414,7 +414,7 @@ export async function record(event: string, obj: any, ts: string = new Date().to
       if (!dispatch) throw new Error(`unknown dispatch id ${obj.id}`);
       const ended = ledger.some((r) => r.t === "report" && r.id === obj.id);
       if (event === "report" && !ended) rows = [reportRow(obj.session, obj.id, obj.status, ts)];
-      if (event === "cancel") rows = cancelRows({ sessionId: obj.session ?? null, tool: { name: "mcp__t3-code__task_cancel", input: undefined, response: JSON.stringify({ taskId: obj.id, status: "cancel_requested" }), useId: null } }, ledger, ts);
+      if (event === "cancel") rows = cancelRows({ sessionId: obj.session ?? null, tool: { name: "task_cancel", kind: "cancel-t3" as const, input: undefined, response: JSON.stringify({ taskId: obj.id, status: "cancel_requested" }), useId: null } }, ledger, ts);
       if (event === "consult") rows = [consultRow(obj.session, obj.id, { thread: dispatch.thread, answers: [] }, ts)];
     }
     if (rows.length) appendFileSync(file, rows.map((r) => `${JSON.stringify(r)}\n`).join(""));
@@ -451,9 +451,10 @@ async function ledgerWrite(mode: string, p: HookEvent, notes: string[]): Promise
   const root = projectRoot(p.cwd ?? process.cwd());
   if (root === null || !stateOn(root)) return;
   const file = docsPaths(root).ledger;
-  const cancel = mode === "post-tool" && p.tool?.name === "mcp__t3-code__task_cancel";
-  const answer = mode === "post-tool" && CONSULT_TOOLS.has(p.tool?.name ?? "") ? answerOf(p) : null; // a PM answer to a worker's question; null: a send or read that answers none
-  if (mode === "post-tool" && CONSULT_TOOLS.has(p.tool?.name ?? "") && !answer) return; // nothing to write: no ledger read
+  const cancel = mode === "post-tool" && p.tool?.kind === "cancel-t3";
+  const consult = mode === "post-tool" && isConsultTool(p.tool?.kind);
+  const answer = consult ? answerOf(p) : null; // a PM answer to a worker's question; null: a send or read that answers none
+  if (consult && !answer) return; // nothing to write: no ledger read
   const ledger = readLedger(file);
   const rows: any[] = mode === "stop" ? stopRows(p, ledger) : cancel ? cancelRows(p, ledger) : answer ? consultRows(p, answer, ledger) : withWorktrees(postToolRows(p), p, root, ledger);
   if (rows.length) {
@@ -477,7 +478,7 @@ async function ledgerWrite(mode: string, p: HookEvent, notes: string[]): Promise
     if (task) notes.push(routingSink(() => routingConsult(task, p.cwd ?? process.cwd(), consultBy(rows[0]!.answers))));
   } else if (mode === "post-tool" && !cancel && !answer) {
     const input = p.tool?.input as { prompt?: unknown; task?: unknown } | undefined;
-    const text = String((p.tool?.name === "Agent" ? input?.prompt : input?.task) ?? "");
+    const text = String((p.tool?.kind === "dispatch-native" ? input?.prompt : input?.task) ?? "");
     const [migration, warning] = await Promise.all([migrationReminder(root, rows), briefWarnings(root, text)]);
     notes.push(migration, warning);
   }
