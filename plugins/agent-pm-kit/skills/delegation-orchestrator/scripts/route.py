@@ -14,7 +14,7 @@ Reads: <state>/routing/log.jsonl, <state>/routing/trials.json, <state>/usage-log
 Writes: <state>/routing/log.jsonl (rank pick, record outcome); <state>/routing/trials.json; <state>/delegation-orchestrator/config.json (trial answer); <state>/routing/agy-models.json (offer --refresh)
 Default: mutating
 """
-import argparse, bisect, collections, datetime, json, os, sys, time
+import argparse, bisect, collections, datetime, json, os, statistics, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "tools")))
 import _config  # noqa: E402
@@ -325,7 +325,7 @@ def build_accounts(meters, now, state=None):
     return accts
 
 
-def build_running(rows, accounts, meters, cfg, own, bench, fits, done, offer, now, trial_states=None):
+def build_running(rows, accounts, meters, cfg, own, bench, fits, done, offer, now, trial_states=None, wall=None):
     """Open dispatches (< RUN_MAX_H old) -> ({acct: (run7, run5)}, tables used for their costs)."""
     spread = fits.get("spread") or rp.DEFAULT_SPREAD
     by_budget = {a["budget"]: a for a in accounts}
@@ -352,7 +352,7 @@ def build_running(rows, accounts, meters, cfg, own, bench, fits, done, offer, no
         open_dispatches.append((r, a, t0, cell))
         extra_cells[kind].add(cell)
     tables = {kind: rp.build_table(kind, cfg, own, bench, fits, done, offer, extra_cells=extra_cells[kind],
-                                   trial_states=trial_states) for kind in extra_cells}
+                                   trial_states=trial_states, wall=wall) for kind in extra_cells}
     open_by_ac = collections.defaultdict(list)
     first_by_ac = {}
     for r, a, t0, cell in open_dispatches:
@@ -396,7 +396,13 @@ def _inputs(state=None, now=None, table_kinds=()):
     bench = rp.bench_view(doc)
     fdoc, fwritten = read_fits(state)
     fits = rp.fits_view(fdoc)
-    done = [(x["task"], x["kind"], rp.cell_of(x["candidate"])) for x in rl.current_attempts(rows) if x["outcome"] == "done"]
+    done_attempts = [x for x in rl.current_attempts(rows) if x["outcome"] == "done"]
+    done = [(x["task"], x["kind"], rp.cell_of(x["candidate"])) for x in done_attempts]
+    wall_samples = collections.defaultdict(list)
+    for x in done_attempts:
+        if x["kind"] and x["wall"] > 0:
+            wall_samples[(rp.cell_of(x["candidate"]), x["kind"])].append(x["wall"] / 60.0)
+    wall = {k: (statistics.median(xs), len(xs)) for k, xs in wall_samples.items()}
     log = os.path.join(state or _paths.state_root(), "usage-log.jsonl")
     since = now - qp.RATE_S["7d"]
     meters = {plat: ql.load_meters(plat, since=since, log=log) for plat in rp.PLATFORM_OF.values()} if os.path.exists(log) else {}
@@ -404,11 +410,11 @@ def _inputs(state=None, now=None, table_kinds=()):
     offer, missing = offer_lib.discover(state)
     cfg = _config.effective(SKILL, now)
     trials = trial_states(rows, bench, now, state, cfg=cfg, own=own, fits=fits, offer=offer)
-    running, tables = build_running(rows, accounts, meters, cfg, own, bench, fits, done, offer, now, trial_states=trials)
+    running, tables = build_running(rows, accounts, meters, cfg, own, bench, fits, done, offer, now, trial_states=trials, wall=wall)
     for kind in table_kinds:
-        tables.setdefault(kind, rp.build_table(kind, cfg, own, bench, fits, done, offer, trial_states=trials))
+        tables.setdefault(kind, rp.build_table(kind, cfg, own, bench, fits, done, offer, trial_states=trials, wall=wall))
     return {"now": now, "cfg": cfg, "bad": bad, "own": own, "bench": bench, "bench_local": bench_local is not None,
-            "fits": fits, "fwritten": fwritten, "done": done, "accounts": accounts, "running": running, "tables": tables,
+            "fits": fits, "fwritten": fwritten, "done": done, "wall": wall, "accounts": accounts, "running": running, "tables": tables,
             "quota_known": bool(accounts), "offer": offer, "missing": missing, "doc": doc, "trial_states": trials, "own_versions": rl.current_versions(rows)}
 
 
@@ -517,6 +523,11 @@ def notes(rep):
     return out
 
 
+def _wall_str(row):
+    w, n = row.get("wall_min"), row.get("wall_n") or 0
+    return "-" if w is None or n < rp.OWN_MIN_N else f"t {w:.0f} m ({n})"
+
+
 def print_report(rep):
     for line in notes(rep):
         print(line)
@@ -540,13 +551,14 @@ def print_report(rep):
     for r in rep["accounts"]:
         lbl = _acct_label(r)
         cell = r["cell"] or "-"
+        wall = _wall_str(r)
         if r.get("quota_unknown"):
-            print(f"  {r['harness']:<18} {cell:<34} quota unknown")
+            print(f"  {r['harness']:<18} {cell:<34} {wall:>14}  quota unknown")
             continue
         room = "-" if r["room"] is None else f"{r['room']:.2f}"
         fit5 = "-" if r["fit5"] is None else f"{r['fit5']:.0f}"
         tag = f"closed: {r['closed']}" if r["closed"] else ("first" if r["first"] else "open")
-        print(f"  {lbl:<18} {cell:<34} room {room:>6}  5h {fit5:>4}  {tag}")
+        print(f"  {lbl:<18} {cell:<34} room {room:>6}  5h {fit5:>4}  {wall:>14}  {tag}")
     if rep.get("trial"):
         print(rep["trial"]["line"])
     if rep.get("try"):
@@ -607,7 +619,8 @@ def board_report(i, kinds):
             "rows": [{"cell": rp.cell_str(row["cell"]), "model": row["model"], "effort": row["effort"], "harness": row["harness"],
                       "P": row["P"], "pass_weight": row["pass_weight"], "fail_weight": row["fail_weight"],
                       "benchmark_usd": row["benchmark_usd"], "usd": row["usd"], "cost": row["usd_src"] or "cost unknown",
-                      "costs": row["costs"], "own_cost_n": row["own_cost_n"], "prior": row["prior"],
+                      "costs": row["costs"], "own_cost_n": row["own_cost_n"], "wall_min": row["wall_min"], "wall_n": row["wall_n"],
+                      "prior": row["prior"],
                       "source_scores": row["source_scores"], "trusted": row["trusted"], "effort_measured": row["effort_measured"], "state": board_state(row)}
                      for row in table["rows"]],
         }
@@ -624,18 +637,19 @@ def cmd_board(a):
     for kind in kinds:
         table = i["tables"][kind]
         print(f"{kind} (bar {table['bar']:.2f}; fallback {rp.cell_str(table['fallback'])})")
-        print(f"  {'MODEL':<28} {'EFFORT':<8} {'HARNESS':<13} {'P':>5} {'OWN P/F':>11} {'BENCH $':>10} {'FUSED $':>11} {'OWN N':>5}  %7D by plan / scores / prior / state")
+        print(f"  {'MODEL':<28} {'EFFORT':<8} {'HARNESS':<13} {'P':>5} {'OWN P/F':>11} {'BENCH $':>10} {'FUSED $':>11} {'OWN N':>5} {'TIME':>14}  %7D by plan / scores / prior / state")
         for row in table["rows"]:
             usd = "cost unknown" if row["usd"] is None else f"${row['usd']:.4f}"
             bench = "-" if row["benchmark_usd"] is None else f"${row['benchmark_usd']:.4f}"
             own = f"{row['pass_weight']:.1f}/{row['fail_weight']:.1f}"
+            wall = _wall_str(row)
             plan_costs = ", ".join(f"{plan} {cost['pct7d']:.2f}" for plan, cost in row["costs"].items() if cost["pct7d"] is not None) or "no plan fit"
             scores = ", ".join(f"{source} {score:.4g}" for source, score in row["source_scores"].items()) or "no benchmark score"
             source = row["prior"]
             effort = "" if row["effort_measured"] else "; effort not measured"
             version = i.get("own_versions", {}).get(rp.model_key(row["model"]))
             version_text = f"; own {'-'.join(map(str, version))}" if version else ""
-            print(f"  {row['model']:<28} {row['effort']:<8} {row['harness']:<13} {row['P']:>5.2f} {own:>11} {bench:>10} {usd:>11} {row['own_cost_n']:>5}  {plan_costs}; {scores}; {source}; {board_state(row)}{effort}{version_text}")
+            print(f"  {row['model']:<28} {row['effort']:<8} {row['harness']:<13} {row['P']:>5.2f} {own:>11} {bench:>10} {usd:>11} {row['own_cost_n']:>5} {wall:>14}  {plan_costs}; {scores}; {source}; {board_state(row)}{effort}{version_text}")
 
 
 def _write_trial(state, model, record):
