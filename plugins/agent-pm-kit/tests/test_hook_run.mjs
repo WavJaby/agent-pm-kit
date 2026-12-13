@@ -260,6 +260,51 @@ test("end-to-end launch.mjs hook UserPromptSubmit --platform codex: a PM's first
   assert.doesNotMatch(skipped.out, /\[hook:role-rules/);
 }));
 
+// Every shipped rule text (core + all modules) installed: the largest PM rules note.
+function installAllRules(state) {
+  const manifest = JSON.parse(fs.readFileSync(path.join(PLUGIN, "rules", "modules.json"), "utf8"));
+  const installed = [];
+  const put = (audience, source, name) => {
+    fs.mkdirSync(path.join(state, "rules", audience), { recursive: true });
+    fs.copyFileSync(source, path.join(state, "rules", audience, `${name}.md`));
+    installed.push(`${audience}/${name}`);
+  };
+  for (const audience of ["shared", "pm", "worker"]) {
+    for (const f of fs.readdirSync(path.join(PLUGIN, "rules", audience))) put(audience, path.join(PLUGIN, "rules", audience, f), f.slice(0, -3));
+  }
+  const modules = Object.keys(manifest);
+  for (const name of modules) put({ all: "shared", pm: "pm", workers: "worker" }[manifest[name].binds], path.join(PLUGIN, "rules", "modules", `${name}.md`), name);
+  fs.writeFileSync(path.join(state, "setup.json"), JSON.stringify({ choice: "import", modules, installed, keep: installed, rules_sha: rulesSha(PLUGIN, modules), platforms: { codex: { choice: "import" } } }));
+}
+
+test("end-to-end launch.mjs hook --platform codex: the largest PM start note (every rule module, a CJK ledger past docs_state's cap) stays under the additionalContextLimit setup writes", () => withHome(({ home, state, run, exec, write }) => {
+  const launcher = installCodexLauncher(home, state);
+  installAllRules(state);
+  const proj = path.join(home, "proj");
+  const reqs = Array.from({ length: 150 }, (_, i) => ({ t: "req", id: `req:${i + 1}`, ts: "2026-12-13T11:00:00.000Z", session: "aaaaaaaa", text: "合成的未完成需求說明文字".repeat(8) }));
+  write(path.join("proj", "docs", ".agent", ".project-docs"), "layout: off\n");
+  write(path.join("proj", "docs", ".agent", ".ledger.jsonl"), jsonl({ t: "optin", ts: "2026-12-13T10:00:00.000Z" }, ...reqs));
+  write(path.join(".codex", "config.toml"), "");
+  const setup = exec("uv", ["run", "--quiet", path.join(PLUGIN, "tools", "setup.py"), "hooks", "--platform", "codex"], { extraEnv: { CODEX_HOME: path.join(home, ".codex") }, cwd: home });
+  assert.equal(setup.rc, 0, setup.err);
+  const groups = JSON.parse(fs.readFileSync(path.join(home, ".codex", "hooks.json"), "utf8")).hooks;
+  const limit = groups.UserPromptSubmit[0].hooks[0].additionalContextLimit;
+  assert.equal(groups.SessionStart[0].hooks[0].additionalContextLimit, limit); // resume / clear / compact start notes
+
+  const rollout = write(ROLLOUT_NAME, jsonl(
+    { timestamp: "2026-12-13T11:46:01.000Z", type: "session_meta", payload: { id: SID_A } },
+    { timestamp: "2026-12-13T11:46:03.000Z", type: "turn_context", payload: { turn_id: TURN_1, model: "gpt-6-luna" } },
+  ));
+  const r = run(launcher, ["hook", "UserPromptSubmit", "--platform", "codex"], { input: upsPayload(proj, rollout, `${SENDER}Plan the release.`, TURN_1), cwd: proj, platform: null });
+  assert.equal(r.rc, 0, r.err);
+  const ctx = JSON.parse(r.out).hookSpecificOutput?.additionalContext ?? "";
+  assert.match(ctx, /\[hook:role-rules -> PM;/);
+  assert.match(ctx, /\(\+\d+: docs_state\.py show --filter /); // the ledger block is at its cap
+  const tokens = Math.ceil(Buffer.byteLength(ctx, "utf8") / 4); // Codex's own estimate (codex-rs approx_token_count)
+  assert.ok(tokens > 2500, `${tokens} tokens: the fixture no longer passes Codex's default limit`);
+  assert.ok(tokens <= limit, `start note ${tokens} tokens > additionalContextLimit ${limit}`);
+}));
+
 test("runEntry enforces per-entry timeout and logs failing children without throwing", async () => {
   const home = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "hooks-")));
   const state = path.join(home, ".agent-pm-kit");

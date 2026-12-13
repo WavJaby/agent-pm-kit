@@ -1326,13 +1326,21 @@ CODEX_HOOK_EVENTS = ("SessionStart", "UserPromptSubmit", "PreToolUse", "PostTool
 CODEX_HOOK_ENTRY_MAX = 130  # largest per-entry timeout in hooks/hooks.json (Stop entries) = the dispatcher's own outer bound (hook-run.ts outerTimeoutSec); selftest checks it
 CODEX_HOOK_START = 10  # node start + dispatcher load + merge around the parallel entries: P6 measured hooks <= 3 ms inside node, node start unmeasured -> the smallest entry timeout in hooks.json as margin
 CODEX_HOOK_TIMEOUT = CODEX_HOOK_ENTRY_MAX + CODEX_HOOK_START  # seconds; a change re-asks trust for all 6 groups
-# No additionalContextLimit key: Codex's default applies; the plan names no needed value and P3 left the limit untested -> adding one now would be a guess that also costs a re-trust.
+# Past a handler's additionalContextLimit Codex writes its additionalContext to a temp file and gives the model a truncated preview (unset = 2,500; 0 = never; codex-rs/hooks/src/output_spill.rs).
+# hooks.json key `additionalContextLimit`: codex-rs/protocol/src/hooks.rs HookHandlerConfig::Command; tokens = UTF-8 bytes / 4 (codex-rs/utils/string/src/truncate.rs approx_token_count).
+# The dispatcher merges every entry of an event into one output -> one limit holds them all. Measured PM first-prompt note, every rule module, full ledger: 3,665 tokens English, 5,958 Chinese; a live run 4,327.
+# Ceiling of the entries' own char caps: rules 9,000 ASCII + project state 10,000 all CJK (3 bytes each) + 2,000 other -> (9,000 + 30,000 + 2,000) / 4 = 10,250. Above it, not 0: a runaway note still goes to a file.
+CODEX_CONTEXT_LIMIT = 12_000
+CODEX_CONTEXT_EVENTS = ("SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse")  # the events that emit additionalContext; on PreCompact / Stop Codex warns and ignores the key (hooks/src/engine/discovery.rs)
 CODEX_TRUST_STEP = "trust the agent-pm-kit hooks once per Codex home: Codex CLI `/hooks`, or the Codex app's Settings > Hooks"
 
 
 def codex_hook_group(event):
     state = state_root().replace("\\", "/")
-    return {"hooks": [{"type": "command", "command": f'node "{state}/launch.mjs" hook {event} --platform codex', "timeout": CODEX_HOOK_TIMEOUT}]}
+    handler = {"type": "command", "command": f'node "{state}/launch.mjs" hook {event} --platform codex', "timeout": CODEX_HOOK_TIMEOUT}
+    if event in CODEX_CONTEXT_EVENTS:
+        handler["additionalContextLimit"] = CODEX_CONTEXT_LIMIT
+    return {"hooks": [handler]}
 
 
 def codex_hooks_file(h):
@@ -2444,7 +2452,8 @@ def codex_hooks_selftest(ok, run):
         a = run(h, "hooks", "--platform", "codex")
         doc = read_json(p)["hooks"]
         state = os.path.join(h, f".{NAME}").replace("\\", "/")
-        mine = lambda ev: {"hooks": [{"type": "command", "command": f'node "{state}/launch.mjs" hook {ev} --platform codex', "timeout": max(touts) + min(touts)}]}
+        limit = {e: {"additionalContextLimit": 12000} for e in ("SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse")}  # the events Codex reads the key on, written out
+        mine = lambda ev: {"hooks": [{"type": "command", "command": f'node "{state}/launch.mjs" hook {ev} --platform codex', "timeout": max(touts) + min(touts), **limit.get(ev, {})}]}
         ok(doc["SessionStart"] == [fa, mine("SessionStart")] and doc["Stop"] == [fb, fc, mine("Stop")] and doc["PermissionRequest"] == [fp]
            and all(doc[e] == [mine(e)] for e in events if e not in ("SessionStart", "Stop")), f"codex hooks: not appended after foreign groups: {doc}")
         ok(a["homes"][0]["added"] == events and "/hooks" in a.get("next", "") and os.path.isdir(a.get("backup", "")), f"codex hooks: output {a}")
@@ -2459,6 +2468,17 @@ def codex_hooks_selftest(ok, run):
         write_bytes(p, json.dumps(d).encode())
         run(h, "hooks", "--platform", "codex")
         ok(read_json(p)["hooks"]["Stop"] == [fb, fc, mine("Stop"), fd], "codex hooks: rerun moved a later foreign group")
+        # an earlier install's groups (no limit), as hooks.json and setup.json hold them: the rerun replaces each at its own index
+        old = lambda ev: {"hooks": [{k: v for k, v in mine(ev)["hooks"][0].items() if k != "additionalContextLimit"}]}
+        rp = os.path.join(h, f".{NAME}", "setup.json")
+        d, s = read_json(p), read_json(rp)
+        d["hooks"] = {e: [old(e) if g == mine(e) else g for g in gs] for e, gs in d["hooks"].items()}
+        s["platforms"]["codex-hooks"] = {os.path.abspath(home): {e: old(e) for e in events}}
+        write_bytes(p, json.dumps(d).encode())
+        write_bytes(rp, json.dumps(s).encode())
+        u = run(h, "hooks", "--platform", "codex")["homes"][0]
+        ok(u["replaced"] == list(limit) and u["added"] == [] and read_json(p)["hooks"]["Stop"] == [fb, fc, mine("Stop"), fd]
+           and read_json(p)["hooks"]["SessionStart"] == [fa, mine("SessionStart")], f"codex hooks: earlier groups not replaced in place {u}")
         r = run(h, "hooks", "--platform", "codex", "--remove")
         ok(read_json(p)["hooks"] == {"SessionStart": [fa], "Stop": [fb, fc, fd], "PermissionRequest": [fp]} and r["homes"][0]["removed"] == events, f"codex hooks remove: {read_json(p)}")
         ok("codex-hooks" not in (read_json(os.path.join(h, f".{NAME}", "setup.json")).get("platforms") or {}), "codex hooks remove: record kept")
