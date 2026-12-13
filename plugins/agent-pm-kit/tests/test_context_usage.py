@@ -447,5 +447,128 @@ class QuotaLines(unittest.TestCase):
         self.assertIn("quota codex 5h 12% 7d 34%", lines[1])
 
 
+CX = "11111111-1111-4111-8111-111111111111"  # a Codex session id: the UUID ending its rollout name (a lint_public allowed synthetic)
+OLD = "22222222-2222-4222-8222-222222222222"
+CX_MODEL = "gpt-5.5"
+
+
+def codex_stamp(t):
+    return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(t)) + ".000Z"
+
+
+def codex_token_row(t, tokens):
+    """A token_count event_msg with info (what Codex writes per response): last_token_usage.input_tokens = the prompt of the last request."""
+    return {"timestamp": codex_stamp(t), "type": "event_msg",
+            "payload": {"type": "token_count", "info": {"last_token_usage": {"input_tokens": tokens, "output_tokens": 500}, "model_context_window": 258_400}}}
+
+
+class CodexRollouts(unittest.TestCase):
+    """--platform codex on a synthetic rollout under a temp HOME (CODEX_HOME blank: the real ~/.codex is never read)."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="ctx-codex-test-")
+        self.home = os.path.join(self.tmp, "home")
+        self.cwd = os.path.join(self.tmp, "work", "proj")
+        os.makedirs(self.cwd)
+        self.root = os.path.join(self.home, ".codex")
+        self.path = os.path.join(self.root, "sessions", "2026", "12", "13", f"rollout-2026-12-13T10-00-00-{CX}.jsonl")
+        self.write_rollout(150_000)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def write_rollout(self, tokens):
+        """Rollout ending in a rate-limit-only token_count (info null: skipped), so the last token_count with info is the one read."""
+        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        now = time.time()
+        rows = [{"timestamp": codex_stamp(now - 300), "type": "turn_context", "payload": {"model": CX_MODEL}},
+                codex_token_row(now - 200, 80_000), codex_token_row(now - 100, tokens),
+                {"timestamp": codex_stamp(now - 50), "type": "event_msg", "payload": {"type": "token_count", "info": None, "rate_limits": {}}}]
+        with open(self.path, "w", encoding="utf-8") as f:
+            f.write("".join(json.dumps(r) + "\n" for r in rows))
+
+    def append(self, row):
+        with open(self.path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(row) + "\n")
+
+    def run_ctx(self, *args):
+        env = {k: v for k, v in os.environ.items() if k not in ("CLAUDE_CONFIG_DIR", "T3CODE_THREAD_ID")}
+        env.update(HOME=self.home, USERPROFILE=self.home, CODEX_HOME="")
+        return subprocess.run([sys.executable, CTX, "--platform", "codex", "--cwd", self.cwd, *args], env=env, capture_output=True, text=True, encoding="utf-8")
+
+    def ctx(self, *args):
+        r = self.run_ctx(*args)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout
+
+    def extend_state(self):
+        with open(os.path.join(self.home, ".agent-pm-kit", "context-extend.json"), encoding="utf-8") as f:
+            return json.load(f)
+
+    def test_report_reads_last_token_count_info_and_skips_rate_limit_only_rows(self):
+        out = self.ctx("--session", CX)
+        self.assertIn(f"session {CX}  model {CX_MODEL}", out)
+        self.assertIn("context 150,000 / 258,400 = 58.0 %", out)
+        self.assertIn("verdict: ok", out)
+        self.assertIn("context 150,000 / 258,400", self.ctx("--transcript", self.path))  # a hook's transcript_path form
+
+    def test_active_lists_rollouts_written_in_the_window_only(self):
+        old = os.path.join(self.root, "sessions", "2026", "12", "01", f"rollout-2026-12-01T10-00-00-{OLD}.jsonl")
+        os.makedirs(os.path.dirname(old), exist_ok=True)
+        with open(old, "w", encoding="utf-8") as f:
+            f.write(json.dumps(codex_token_row(time.time() - 3600, 40_000)) + "\n")
+        os.utime(old, (time.time() - 3 * 3600, time.time() - 3 * 3600))
+        out = self.ctx("--active", "60")
+        self.assertIn(f"{CX[:8]}    150,000", out)
+        self.assertNotIn(OLD[:8], out)
+
+    def test_state_is_the_parent_line_only_with_its_band(self):
+        lines = self.ctx("--state", "--session", CX).splitlines()
+        self.assertEqual(len(lines), 1, lines)
+        self.assertTrue(lines[0].startswith(f"parent {CX[:8]} ctx 150K (written "), lines[0])
+        self.assertEqual(PACE_RE.search(lines[0]).group(2), "normal")
+
+    def test_json_carries_context_and_no_extension_until_one_is_set(self):
+        r = json.loads(self.ctx("--json", "--session", CX))
+        self.assertEqual((r["session"], r["tokens"], r["window"], r["extend"], r["compacts"]), (CX, 150_000, 258_400, None, []))
+
+    def test_extend_quiet_below_k_then_stop_text_from_k_and_off_clears(self):
+        self.assertEqual(len(self.ctx("--extend", "200", "--session", CX).splitlines()), 1)  # one confirmation line
+        self.assertEqual(list(self.extend_state()), [CX])  # the same store as Claude's, keyed by the session id
+        self.assertEqual(json.loads(self.ctx("--json", "--session", CX))["extend"], 200)
+        self.assertEqual(PACE_RE.search(self.ctx("--state", "--session", CX)).group(2), "normal (extended to 200K by the PM)")
+        self.write_rollout(220_000)  # the session grows past K
+        stop = f"stop: run `docs_state.py show --clean --session {CX}`; clean -> tell the manager once that /compact is clean (a notice, not a question); not clean -> finish the blocking item first"
+        self.assertIn(f"band: 200K: extension 200K reached: {stop}", self.ctx("--state", "--session", CX))
+        self.ctx("--extend", "off", "--session", CX)
+        self.assertEqual(self.extend_state(), {})
+        self.assertNotIn("extension", self.ctx("--state", "--session", CX))
+
+    def test_extend_refused_at_or_below_current_context(self):
+        r = self.run_ctx("--extend", "150", "--session", CX)  # the session is at 150K
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("is at 150K already", r.stderr)
+        self.assertFalse(os.path.exists(os.path.join(self.home, ".agent-pm-kit", "context-extend.json")))
+
+    def test_compacted_record_after_set_voids_the_extension(self):
+        self.ctx("--extend", "200", "--session", CX)
+        self.append({"timestamp": codex_stamp(time.time() + 60), "type": "compacted", "payload": {}})
+        self.assertIsNone(json.loads(self.ctx("--json", "--session", CX))["extend"])
+        self.assertNotIn("extended", self.ctx("--state", "--session", CX))
+
+    def test_context_compaction_item_after_set_also_voids_it(self):
+        self.ctx("--extend", "200", "--session", CX)
+        self.append({"timestamp": codex_stamp(time.time() + 60), "type": "event_msg",
+                     "payload": {"type": "item_completed", "item": {"type": "ContextCompaction"}}})
+        self.assertIsNone(json.loads(self.ctx("--json", "--session", CX))["extend"])
+
+    def test_compaction_before_set_and_other_items_do_not_void_it(self):
+        self.append({"timestamp": codex_stamp(time.time() - 3600), "type": "compacted", "payload": {}})
+        self.append({"timestamp": codex_stamp(time.time() + 60), "type": "event_msg",
+                     "payload": {"type": "item_completed", "item": {"type": "AgentMessage"}}})
+        self.ctx("--extend", "200", "--session", CX)  # set now: the compaction above is older
+        self.assertEqual(json.loads(self.ctx("--json", "--session", CX))["extend"], 200)
+
+
 if __name__ == "__main__":
     unittest.main()
