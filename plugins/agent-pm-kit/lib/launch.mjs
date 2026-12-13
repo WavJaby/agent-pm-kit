@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Stable entry point for everything started outside Claude (scheduled jobs, statusLine, git hooks): the plugin root changes per version and old roots are deleted.
 // hooks/bootstrap.mjs copies this file to <state>/launch.mjs and writes the current root to <state>/root at each SessionStart. Self-contained: it runs from the state root.
-// usage: node <state>/launch.mjs <statusline|keepalive|sample|pre-commit|config-links> [args]
+// usage: node <state>/launch.mjs <statusline|keepalive|sample|pre-commit|config-links|hook> [args]
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -14,6 +14,7 @@ const TABLE = {
   sample: ["python", "skills/delegation-orchestrator/scripts/quota_sample.py"],
   "pre-commit": ["sh", "skills/project-docs/hooks/pre-commit"],
   "config-links": ["node", "hooks/config-links.mjs"],
+  hook: ["node", "hooks/run.mjs"],
 };
 
 const here = path.dirname(fileURLToPath(import.meta.url));

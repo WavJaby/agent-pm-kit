@@ -3,7 +3,7 @@ import path from "node:path";
 import { hookError } from "../hook-errors.ts";
 import * as claude from "./claude.ts";
 import * as codex from "./codex.ts";
-import { PLATFORM_NAMES, type HookEvent, type HookOutput, type Platform, type PlatformName, type ToolKind } from "./types.ts";
+import { PLATFORM_NAMES, type DispatchedPlatform, type HookEvent, type HookOutput, type Platform, type PlatformName, type ToolKind } from "./types.ts";
 
 const adapters: Partial<Record<PlatformName, Platform>> = { claude, codex };
 
@@ -11,8 +11,18 @@ export function platformAdapter(platform: PlatformName): Platform {
   return adapters[platform]!;
 }
 
+export function dispatchedPlatform(platform: PlatformName): DispatchedPlatform | null {
+  const a = adapters[platform];
+  if (!a || !("merge" in a) || !("startPayload" in a)) return null;
+  return a as DispatchedPlatform;
+}
+
+export function readHookStdin(): string {
+  return readFileSync(0, "utf8");
+}
+
 export function readHookEvent(platform: PlatformName): HookEvent {
-  return adapters[platform]!.readEvent(readFileSync(0, "utf8"));
+  return adapters[platform]!.readEvent(readHookStdin());
 }
 
 export function renderHookOutput(platform: PlatformName, output: HookOutput): string {

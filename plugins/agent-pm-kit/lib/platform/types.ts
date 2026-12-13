@@ -2,7 +2,9 @@ export const PLATFORM_NAMES = ["claude", "codex", "antigravity"] as const;
 
 export type PlatformName = (typeof PLATFORM_NAMES)[number];
 
-export type HookEventName = "SessionStart" | "SubagentStart" | "UserPromptSubmit" | "PreToolUse" | "PostToolUse" | "PreCompact" | "Stop";
+export const HOOK_EVENT_NAMES = ["SessionStart", "SubagentStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PreCompact", "Stop"] as const;
+
+export type HookEventName = (typeof HOOK_EVENT_NAMES)[number];
 
 export type ToolKind = "dispatch-native" | "dispatch-t3" | "cancel-t3" | "pending-t3" | "send-t3" | "read" | "edit";
 
@@ -96,6 +98,7 @@ export interface Platform {
 }
 
 export interface DispatchedPlatform extends Platform {
+  readonly deferStartup?: boolean;
   merge(outputs: string[], event: HookEventName): string;
   startPayload(payload: Record<string, unknown>): Record<string, unknown> | null;
 }

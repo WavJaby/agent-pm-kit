@@ -1,0 +1,295 @@
+// SPDX-License-Identifier: MIT
+// Hook dispatcher tests (S2 C2): matcher translation, startup deferral + dedup, parallel run, per-entry timeout, and end-to-end launch.mjs hook route.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { PLUGIN, SID, currentRecord, hook, rows, withHome } from "./harness.mjs";
+import { loadHooksConfig, outerTimeoutSec, platformEntries, runEntry, selectEntries, translateToolMatcher } from "../lib/hook-run.ts";
+import { rulesSha } from "../lib/rules.ts";
+import { adapter as codexAdapter, tools as codexTools } from "../lib/platform/codex.ts";
+import { tools as claudeTools } from "../lib/platform/claude.ts";
+
+const SID_A = SID.replace(/.{8}$/, "aaaa1111");
+const TURN_1 = SID.replace(/.{8}$/, "00000001");
+const TURN_2 = SID.replace(/.{8}$/, "00000002");
+const ROLLOUT_NAME = `rollout-2026-12-13T19-46-01-${SID_A}.jsonl`;
+
+const SENDER = '[T3 Code: the agent in T3 thread "mcp:synthetic-parent" sent this message, not the user.]\n\n';
+const WORKER_BRIEF = `${SENDER}Act as the implementer sub-agent for this task.\n\nRole: implementer\nTask: synthetic-c2\n`;
+const FOLLOWUP_PROMPT = `${SENDER}Second turn follow-up without a role header.`;
+
+const jsonl = (...records) => records.map((r) => JSON.stringify(r)).join("\n") + "\n";
+
+const upsPayload = (cwd, transcript, prompt, turn = TURN_1) => ({
+  session_id: SID_A,
+  turn_id: turn,
+  transcript_path: transcript,
+  cwd,
+  hook_event_name: "UserPromptSubmit",
+  model: "gpt-6-luna",
+  permission_mode: "default",
+  prompt,
+});
+
+const sessionStartPayload = (cwd, transcript, source = "startup") => ({
+  session_id: SID_A,
+  transcript_path: transcript,
+  cwd,
+  hook_event_name: "SessionStart",
+  model: "gpt-6-luna",
+  permission_mode: "default",
+  source,
+});
+
+const toolPayload = (event, cwd, transcript, toolName) => ({
+  session_id: SID_A,
+  turn_id: TURN_1,
+  transcript_path: transcript,
+  cwd,
+  hook_event_name: event,
+  model: "gpt-6-luna",
+  permission_mode: "default",
+  tool_name: toolName,
+  tool_input: {},
+  tool_use_id: "call-1",
+});
+
+test("translateToolMatcher maps Claude names through ToolKind to codex.tools and drops unsupported kinds", () => {
+  assert.deepEqual(translateToolMatcher("Read", codexTools, claudeTools), []);
+  assert.deepEqual(translateToolMatcher("Edit|Write|MultiEdit", codexTools, claudeTools), ["apply_patch"]);
+  assert.deepEqual(
+    translateToolMatcher("Agent|mcp__t3-code__delegate_task|mcp__t3-code__task_cancel|mcp__t3-code__t3_pending_request|mcp__t3-code__t3_thread_send", codexTools, claudeTools),
+    [
+      "mcp__t3_code_direct__delegate_task",
+      "mcp__t3_code_direct__task_cancel",
+      "mcp__t3_code_direct__t3_pending_request",
+      "mcp__t3_code_direct__t3_thread_send",
+    ],
+  );
+});
+
+test("Codex entry list equals hooks.json minus kinds Codex lacks, and outerTimeoutSec equals max hooks.json timeout", () => {
+  const config = loadHooksConfig(PLUGIN);
+  const actual = platformEntries(config, "codex");
+
+  // Independently derive expected entries from hooks.json: every entry except tool-event groups whose kinds are all empty in codex.tools.
+  const nameToKind = new Map(Object.entries(claudeTools).flatMap(([k, ns]) => ns.map((n) => [n, k])));
+  const expected = {};
+  let expectedMaxTimeout = 0;
+  for (const [event, groups] of Object.entries(config.hooks)) {
+    const kept = [];
+    for (const g of groups) {
+      for (const h of g.hooks) {
+        if (typeof h.timeout === "number" && h.timeout > expectedMaxTimeout) expectedMaxTimeout = h.timeout;
+      }
+      if ((event === "PreToolUse" || event === "PostToolUse") && g.matcher) {
+        const hasAny = g.matcher.split("|").some((name) => (codexTools[nameToKind.get(name)] ?? []).length > 0);
+        if (!hasAny) continue;
+      }
+      kept.push(...g.hooks);
+    }
+    expected[event] = kept;
+  }
+
+  assert.deepEqual(actual, expected);
+  // Specifically verify PostToolUse drops Read (notes-context.mjs) while keeping pace.mjs and dispatch-log.mjs.
+  assert.deepEqual(
+    actual.PostToolUse.map((h) => path.basename(h.args[0])),
+    ["pace.mjs", "dispatch-log.mjs"],
+  );
+  assert.equal(outerTimeoutSec(config), expectedMaxTimeout);
+});
+
+test("selectEntries defers SessionStart(startup) to first prompt with dedup and keeps non-startup SessionStart", () => withHome(({ home, write }) => {
+  const config = loadHooksConfig(PLUGIN);
+  const rollout = write(ROLLOUT_NAME, jsonl(
+    { timestamp: "2026-12-13T11:46:01.000Z", type: "session_meta", payload: { id: SID_A } },
+    { timestamp: "2026-12-13T11:46:03.000Z", type: "turn_context", payload: { turn_id: TURN_1, model: "gpt-6-luna" } },
+  ));
+
+  // SessionStart(startup) is deferred -> [].
+  const ssStartup = sessionStartPayload(home, rollout, "startup");
+  assert.deepEqual(selectEntries(config, "SessionStart", ssStartup, JSON.stringify(ssStartup), codexAdapter, "codex", PLUGIN), []);
+
+  // SessionStart(resume) runs at SessionStart (skips role-rules which only matches startup|clear|compact).
+  const ssResume = sessionStartPayload(home, rollout, "resume");
+  const resumeEntries = selectEntries(config, "SessionStart", ssResume, JSON.stringify(ssResume), codexAdapter, "codex", PLUGIN);
+  assert.deepEqual(
+    resumeEntries.map((e) => e.label),
+    ["bootstrap.mjs", "session-acct.mjs", "session-note.mjs", "language-note.mjs", "config-links.mjs", "project-state.mjs"],
+  );
+
+  // First UserPromptSubmit runs SessionStart(startup) entries (rewritten payload) + UPS own entries deduped by entry+args.
+  const row1 = upsPayload(home, rollout, WORKER_BRIEF, TURN_1);
+  const firstEntries = selectEntries(config, "UserPromptSubmit", row1, JSON.stringify(row1), codexAdapter, "codex", PLUGIN);
+  assert.deepEqual(
+    firstEntries.map((e) => [e.label, e.args[1]]),
+    [
+      ["bootstrap.mjs", "--platform"],
+      ["session-acct.mjs", "--platform"],
+      ["session-note.mjs", "--platform"],
+      ["language-note.mjs", "--platform"],
+      ["config-links.mjs", "session-start"],
+      ["role-rules.mjs", "--platform"],
+      ["project-state.mjs", "session-start"],
+      ["pace.mjs", "prompt"],
+      ["project-state.mjs", "prompt"],
+      ["notes-stop.mjs", "prompt"],
+    ],
+  );
+  // First 7 carry rewritten SessionStart(startup) stdin; last 3 carry original UserPromptSubmit stdin; all target --platform codex.
+  for (const e of firstEntries.slice(0, 7)) {
+    const p = JSON.parse(e.stdin);
+    assert.equal(p.hook_event_name, "SessionStart");
+    assert.equal(p.source, "startup");
+    assert.equal(e.args[e.args.indexOf("--platform") + 1], "codex");
+  }
+  for (const e of firstEntries.slice(7)) {
+    assert.equal(JSON.parse(e.stdin).hook_event_name, "UserPromptSubmit");
+    assert.equal(e.args[e.args.indexOf("--platform") + 1], "codex");
+  }
+
+  // Second UserPromptSubmit (rollout now holds UserMessage) runs only the 4 UPS entries.
+  write(ROLLOUT_NAME, jsonl(
+    { timestamp: "2026-12-13T11:46:01.000Z", type: "session_meta", payload: { id: SID_A } },
+    { timestamp: "2026-12-13T11:46:03.500Z", type: "event_msg", payload: { type: "item_completed", turn_id: TURN_1, item: { type: "UserMessage", id: "m1", content: [{ type: "text", text: WORKER_BRIEF }] } } },
+  ));
+  const row2 = upsPayload(home, rollout, FOLLOWUP_PROMPT, TURN_2);
+  const secondEntries = selectEntries(config, "UserPromptSubmit", row2, JSON.stringify(row2), codexAdapter, "codex", PLUGIN);
+  assert.deepEqual(
+    secondEntries.map((e) => e.label),
+    ["language-note.mjs", "pace.mjs", "project-state.mjs", "notes-stop.mjs"],
+  );
+
+  // Tool event matching after translation: PreToolUse(apply_patch) matches notes-context; PreToolUse(Bash) matches nothing.
+  const prePatch = toolPayload("PreToolUse", home, rollout, "apply_patch");
+  assert.deepEqual(selectEntries(config, "PreToolUse", prePatch, JSON.stringify(prePatch), codexAdapter, "codex", PLUGIN).map((e) => e.label), ["notes-context.mjs"]);
+  const preBash = toolPayload("PreToolUse", home, rollout, "Bash");
+  assert.deepEqual(selectEntries(config, "PreToolUse", preBash, JSON.stringify(preBash), codexAdapter, "codex", PLUGIN), []);
+
+  // PostToolUse(mcp__t3_code_direct__delegate_task) matches pace + dispatch-log; PostToolUse(Read) matches pace only (Read dropped).
+  const postDelegate = toolPayload("PostToolUse", home, rollout, "mcp__t3_code_direct__delegate_task");
+  assert.deepEqual(selectEntries(config, "PostToolUse", postDelegate, JSON.stringify(postDelegate), codexAdapter, "codex", PLUGIN).map((e) => e.label), ["pace.mjs", "dispatch-log.mjs"]);
+  const postRead = toolPayload("PostToolUse", home, rollout, "Read");
+  assert.deepEqual(selectEntries(config, "PostToolUse", postRead, JSON.stringify(postRead), codexAdapter, "codex", PLUGIN).map((e) => e.label), ["pace.mjs"]);
+}));
+
+test("end-to-end launch.mjs hook UserPromptSubmit --platform codex: worker rules on row 1, absent on row 2", () => withHome(({ home, state, run, write }) => {
+  // Install launcher + root pointer into temp state dir, and configure split rules so role-rules emits worker rules.
+  fs.mkdirSync(state, { recursive: true });
+  const launcher = path.join(state, "launch.mjs");
+  fs.copyFileSync(path.join(PLUGIN, "lib", "launch.mjs"), launcher);
+  fs.writeFileSync(path.join(state, "root"), PLUGIN + "\n");
+  fs.writeFileSync(path.join(state, "migrations.json"), JSON.stringify(currentRecord(home)));
+  fs.writeFileSync(path.join(state, "setup.json"), JSON.stringify({ choice: "import", installed: ["shared/roles", "worker/worker"], keep: ["shared/roles", "worker/worker"], rules_sha: rulesSha(PLUGIN) }));
+
+  const sharedDir = path.join(state, "rules", "shared");
+  const workerDir = path.join(state, "rules", "worker");
+  fs.mkdirSync(sharedDir, { recursive: true });
+  fs.mkdirSync(workerDir, { recursive: true });
+  fs.writeFileSync(path.join(workerDir, "worker.md"), "# Worker\nSynthetic worker rule text.\n");
+  const claudeRulesDir = path.join(home, ".claude", "rules");
+  const claudeLink = path.join(claudeRulesDir, "agent-pm-kit");
+  fs.mkdirSync(claudeRulesDir, { recursive: true });
+  fs.symlinkSync(sharedDir, claudeLink, process.platform === "win32" ? "junction" : "dir");
+  try {
+    // Row 1: first prompt (no UserMessage in rollout yet).
+    const rollout = write(ROLLOUT_NAME, jsonl(
+      { timestamp: "2026-12-13T11:46:01.000Z", type: "session_meta", payload: { id: SID_A } },
+      { timestamp: "2026-12-13T11:46:03.000Z", type: "turn_context", payload: { turn_id: TURN_1, model: "gpt-6-luna" } },
+    ));
+
+    // SessionStart(startup) via launcher produces no output (deferred).
+    const ss = run(launcher, ["hook", "SessionStart", "--platform", "codex"], {
+      input: sessionStartPayload(home, rollout, "startup"),
+      cwd: home,
+      platform: null,
+    });
+    assert.equal(ss.rc, 0, ss.err);
+    assert.equal(ss.out, "");
+
+    // Row 1 UserPromptSubmit via launcher prints one JSON object with worker rules present.
+    const r1 = run(launcher, ["hook", "UserPromptSubmit", "--platform", "codex"], {
+      input: upsPayload(home, rollout, WORKER_BRIEF, TURN_1),
+      cwd: home,
+      platform: null,
+    });
+    assert.equal(r1.rc, 0, r1.err);
+    const out1 = JSON.parse(r1.out);
+    assert.equal(out1.hookSpecificOutput?.hookEventName, "UserPromptSubmit");
+    assert.match(out1.hookSpecificOutput?.additionalContext ?? "", /\[hook:role-rules -> Worker; not from the Manager\]/);
+    assert.match(out1.hookSpecificOutput?.additionalContext ?? "", /Synthetic worker rule text\./);
+
+    // Row 2: rollout now holds row 1's UserMessage; follow-up prompt has no Role: line -> worker rules absent.
+    write(ROLLOUT_NAME, jsonl(
+      { timestamp: "2026-12-13T11:46:01.000Z", type: "session_meta", payload: { id: SID_A } },
+      { timestamp: "2026-12-13T11:46:03.500Z", type: "event_msg", payload: { type: "item_completed", turn_id: TURN_1, item: { type: "UserMessage", id: "m1", content: [{ type: "text", text: WORKER_BRIEF }] } } },
+    ));
+    const r2 = run(launcher, ["hook", "UserPromptSubmit", "--platform", "codex"], {
+      input: upsPayload(home, rollout, FOLLOWUP_PROMPT, TURN_2),
+      cwd: home,
+      platform: null,
+    });
+    assert.equal(r2.rc, 0, r2.err);
+    assert.doesNotMatch(r2.out, /\[hook:role-rules/);
+    assert.doesNotMatch(r2.out, /Synthetic worker rule text\./);
+  } finally {
+    try { fs.unlinkSync(claudeLink); } catch {}
+  }
+}));
+
+test("runEntry enforces per-entry timeout and logs failing children without throwing", async () => {
+  const home = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "hooks-")));
+  const state = path.join(home, ".agent-pm-kit");
+  const prevHome = process.env.HOME;
+  const prevProfile = process.env.USERPROFILE;
+  process.env.HOME = home;
+  process.env.USERPROFILE = home;
+  try {
+    const slow = path.join(home, "slow.mjs");
+    const fail = path.join(home, "fail.mjs");
+    const ok = path.join(home, "ok.mjs");
+    fs.writeFileSync(slow, "setTimeout(() => { process.stdout.write('late'); }, 10000);\n");
+    fs.writeFileSync(fail, "process.exit(2);\n");
+    fs.writeFileSync(ok, "process.stdout.write('ok-out');\n");
+
+    const [slowOut, failOut, okOut] = await Promise.all([
+      runEntry({ key: "slow", label: "slow.mjs", command: process.execPath, args: [slow], stdin: "{}", timeoutMs: 150 }),
+      runEntry({ key: "fail", label: "fail.mjs", command: process.execPath, args: [fail], stdin: "{}", timeoutMs: 5000 }),
+      runEntry({ key: "ok", label: "ok.mjs", command: process.execPath, args: [ok], stdin: "{}", timeoutMs: 5000 }),
+    ]);
+
+    assert.equal(slowOut, "");
+    assert.equal(failOut, "");
+    assert.equal(okOut, "ok-out");
+
+    const errs = rows(path.join(state, "hook-errors.log"));
+    assert.equal(errs.length, 2);
+    assert.ok(errs.some((r) => /slow\.mjs timed out/.test(r.msg)));
+    assert.ok(errs.some((r) => /fail\.mjs exited 2/.test(r.msg)));
+  } finally {
+    if (prevHome === undefined) delete process.env.HOME; else process.env.HOME = prevHome;
+    if (prevProfile === undefined) delete process.env.USERPROFILE; else process.env.USERPROFILE = prevProfile;
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("hooks/run.mjs logs one hook error and exits 0 on invalid event, non-dispatched platform, or bad JSON", () => {
+  for (const [args, input, pattern] of [
+    [["--platform", "codex"], "{}", /missing hook event/],
+    [["BogusEvent", "--platform", "codex"], "{}", /unknown hook event/],
+    [["UserPromptSubmit", "--platform", "claude"], "{}", /does not use the hook dispatcher/],
+    [["UserPromptSubmit", "--platform", "codex"], "{bad", /JSON/i],
+  ]) {
+    withHome(({ home, state, run }) => {
+      const r = run(hook("run.mjs"), args, { input, cwd: home, platform: null });
+      assert.equal(r.rc, 0, r.err);
+      assert.equal(r.out, "");
+      const errs = rows(path.join(state, "hook-errors.log"));
+      assert.equal(errs.length, 1);
+      assert.match(errs[0].msg, pattern);
+    });
+  }
+});

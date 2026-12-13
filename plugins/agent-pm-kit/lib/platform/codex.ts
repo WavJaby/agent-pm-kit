@@ -180,5 +180,8 @@ export function transcriptAt(ref: string): Transcript {
   return codexTranscript(ref);
 }
 
+/** Codex defers SessionStart(startup) to the session's first UserPromptSubmit because the role is first known there (S2 H1). */
+export const deferStartup = true;
+
 // Compile-time check that this module satisfies DispatchedPlatform.
-export const adapter: DispatchedPlatform = { readEvent, render, tools, merge, startPayload, replyIsRead, replyLanguageOption, configDir, ruleFiles, transcriptAt };
+export const adapter: DispatchedPlatform = { deferStartup, readEvent, render, tools, merge, startPayload, replyIsRead, replyLanguageOption, configDir, ruleFiles, transcriptAt };
