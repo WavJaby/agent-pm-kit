@@ -146,12 +146,12 @@ export function hiddenContext(files: string[], event: string | undefined, cwd: s
   return text;
 }
 
-// Claude hook body, called by notes-context.mjs: stdin JSON -> one file -> one envelope.
+// Hook body, called by notes-context.mjs: stdin JSON -> the adapter's paths (ev.tool.paths) -> one envelope.
 export function main(platform: PlatformName): void {
   try {
     const ev = readHookEvent(platform);
-    const file = (ev.tool?.input as { file_path?: string } | undefined)?.file_path;
-    const text = file ? hiddenContext([file], ev.event, ev.cwd, ev.sessionId, ev.tool?.name, ev.transcript?.ref, platform) : "";
+    const files = [...(ev.tool?.paths ?? [])];
+    const text = files.length ? hiddenContext(files, ev.event, ev.cwd, ev.sessionId, ev.tool?.name, ev.transcript?.ref, platform) : "";
     if (text) addContext(ev, sticky("notes-context", role(ev) === PM ? PM : WORKER, text));
   } catch (e) {
     hookError("notes-context", e); // silent to the turn, logged

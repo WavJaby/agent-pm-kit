@@ -38,6 +38,12 @@ export interface ClaudeHookInput {
   readonly model?: string;
 }
 
+// Read/Edit/Write/MultiEdit input carries one file_path; other tools name none.
+function filePaths(input: unknown): string[] {
+  const fp = (input as { file_path?: unknown } | null | undefined)?.file_path;
+  return typeof fp === "string" && fp !== "" ? [fp] : [];
+}
+
 export function readEvent(stdin: string): HookEvent {
   const parsed: unknown = JSON.parse(stdin || "{}");
   if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
@@ -52,7 +58,7 @@ export function readEvent(stdin: string): HookEvent {
     cwd: p.cwd ?? null,
     source: p.source ?? null,
     prompt: p.prompt == null && p.prompt_id == null ? null : { text: p.prompt ?? "", id: p.prompt_id ?? null },
-    tool: hasTool ? { name: p.tool_name ?? null, kind: p.tool_name == null ? null : (TOOL_KIND.get(p.tool_name) ?? null), input: p.tool_input, response: p.tool_response, useId: p.tool_use_id ?? null } : null,
+    tool: hasTool ? { name: p.tool_name ?? null, kind: p.tool_name == null ? null : (TOOL_KIND.get(p.tool_name) ?? null), input: p.tool_input, response: p.tool_response, useId: p.tool_use_id ?? null, paths: filePaths(p.tool_input) } : null,
     subagent: p.agent_id == null && p.agent_type == null ? null : { id: p.agent_id ?? null, type: typeof p.agent_type === "string" ? p.agent_type : null },
     stopActive: Boolean(p.stop_hook_active),
     lastAssistantText: p.last_assistant_message ?? null,

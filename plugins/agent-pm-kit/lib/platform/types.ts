@@ -72,7 +72,8 @@ export interface HookEvent {
   readonly cwd: string | null;
   readonly source: string | null;
   readonly prompt: { readonly text: string; readonly id: string | null } | null;
-  readonly tool: { readonly name: string | null; readonly kind: ToolKind | null; readonly input: unknown; readonly response: unknown; readonly useId: string | null } | null;
+  // paths: host paths the call edits or reads, set by the adapter (Claude: file_path; Codex: apply_patch targets, literal shell-read operands); [] when none.
+  readonly tool: { readonly name: string | null; readonly kind: ToolKind | null; readonly input: unknown; readonly response: unknown; readonly useId: string | null; readonly paths: readonly string[] } | null;
   readonly subagent: { readonly id: string | null; readonly type: string | null } | null;
   readonly stopActive: boolean;
   readonly lastAssistantText: string | null;

@@ -57,7 +57,7 @@ const toolPayload = (event, cwd, transcript, toolName) => ({
 });
 
 test("translateToolMatcher maps Claude names through ToolKind to codex.tools and drops unsupported kinds", () => {
-  assert.deepEqual(translateToolMatcher("Read", codexTools, claudeTools), []);
+  assert.deepEqual(translateToolMatcher("Read", codexTools, claudeTools), ["Bash"]); // Bash literal reads feed the notes hook
   assert.deepEqual(translateToolMatcher("Edit|Write|MultiEdit", codexTools, claudeTools), ["apply_patch"]);
   assert.deepEqual(
     translateToolMatcher("Agent|mcp__t3-code__delegate_task|mcp__t3-code__task_cancel|mcp__t3-code__t3_pending_request|mcp__t3-code__t3_thread_send", codexTools, claudeTools),
@@ -94,10 +94,10 @@ test("Codex entry list equals hooks.json minus kinds Codex lacks, and outerTimeo
   }
 
   assert.deepEqual(actual, expected);
-  // Specifically verify PostToolUse drops Read (notes-context.mjs) while keeping pace.mjs and dispatch-log.mjs.
+  // PostToolUse keeps pace.mjs, notes-context.mjs (the Claude Read group translates to Bash) and dispatch-log.mjs.
   assert.deepEqual(
     actual.PostToolUse.map((h) => path.basename(h.args[0])),
-    ["pace.mjs", "dispatch-log.mjs"],
+    ["pace.mjs", "notes-context.mjs", "dispatch-log.mjs"],
   );
   assert.equal(outerTimeoutSec(config), expectedMaxTimeout);
 });
@@ -169,9 +169,11 @@ test("selectEntries defers SessionStart(startup) to first prompt with dedup and 
   const preBash = toolPayload("PreToolUse", home, rollout, "Bash");
   assert.deepEqual(selectEntries(config, "PreToolUse", preBash, JSON.stringify(preBash), codexAdapter, "codex", PLUGIN), []);
 
-  // PostToolUse(mcp__t3_code_direct__delegate_task) matches pace + dispatch-log; PostToolUse(Read) matches pace only (Read dropped).
+  // PostToolUse(mcp__t3_code_direct__delegate_task) matches pace + dispatch-log; PostToolUse(Bash) matches pace + notes-context; PostToolUse(Read) matches pace only (no Codex tool named Read).
   const postDelegate = toolPayload("PostToolUse", home, rollout, "mcp__t3_code_direct__delegate_task");
   assert.deepEqual(selectEntries(config, "PostToolUse", postDelegate, JSON.stringify(postDelegate), codexAdapter, "codex", PLUGIN).map((e) => e.label), ["pace.mjs", "dispatch-log.mjs"]);
+  const postBash = toolPayload("PostToolUse", home, rollout, "Bash");
+  assert.deepEqual(selectEntries(config, "PostToolUse", postBash, JSON.stringify(postBash), codexAdapter, "codex", PLUGIN).map((e) => e.label), ["pace.mjs", "notes-context.mjs"]);
   const postRead = toolPayload("PostToolUse", home, rollout, "Read");
   assert.deepEqual(selectEntries(config, "PostToolUse", postRead, JSON.stringify(postRead), codexAdapter, "codex", PLUGIN).map((e) => e.label), ["pace.mjs"]);
 }));

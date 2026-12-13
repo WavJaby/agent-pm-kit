@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { SID, withHome } from "./harness.mjs";
+import { PLUGIN, SID, withHome } from "./harness.mjs";
 import { platformAdapter } from "../lib/platform/index.ts";
 import { configDir, merge, readEvent, render, replyIsRead, replyLanguageOption, ruleFiles, startPayload, tools as codexTools, transcriptAt } from "../lib/platform/codex.ts";
 import { codexSessionKey, stripWinLongPrefix } from "../lib/platform/codex-transcript.ts";
@@ -106,7 +106,8 @@ test("readEvent parses every C0 probe event shape and preserves probed tool shap
   const preBash = readEvent(JSON.stringify(preToolRow(home, rollout, "Bash", { command: "echo ok" })));
   assert.equal(preBash.event, "PreToolUse");
   assert.equal(preBash.tool?.name, "Bash");
-  assert.equal(preBash.tool?.kind, null);
+  assert.equal(preBash.tool?.kind, "read");
+  assert.deepEqual(preBash.tool?.paths, []); // reads are PostToolUse only
   assert.deepEqual(preBash.tool?.input, { command: "echo ok" });
   assert.equal(preBash.tool?.response, undefined);
   assert.equal(preBash.tool?.useId, "exec-synthetic-1");
@@ -146,7 +147,7 @@ test("readEvent accepts empty stdin, rejects malformed JSON, and classifies code
     assert.throws(() => readEvent(stdin), SyntaxError, stdin);
   }
   assert.deepEqual(codexTools["dispatch-native"], []);
-  assert.deepEqual(codexTools.read, []);
+  assert.deepEqual(codexTools.read, ["Bash"]);
   assert.deepEqual(codexTools.edit, ["apply_patch"]);
   for (const [kind, names] of Object.entries(codexTools)) {
     for (const name of names) {
@@ -154,9 +155,128 @@ test("readEvent accepts empty stdin, rejects malformed JSON, and classifies code
     }
   }
   // Claude's T3 prefix and native tools are not Codex tools.
-  for (const name of ["mcp__t3-code__delegate_task", "Agent", "Read", "Edit", "Bash"]) {
+  for (const name of ["mcp__t3-code__delegate_task", "Agent", "Read", "Edit"]) {
     assert.equal(readEvent(JSON.stringify({ tool_name: name })).tool?.kind, null, name);
   }
+});
+
+// Notes-context on Codex (C6b): the notes-context hook entry run as Codex (--platform codex) on payload rows, cwd in a temp project.
+const NOTES_HOOK = path.join(PLUGIN, "skills", "project-docs", "hooks", "notes-context.mjs");
+const NOTE_A = "NOTE-A-7731: hop below window/4 misses transients.";
+const NOTE_B = "NOTE-B-4417: 3 chosen because 4 overflowed the buffer.";
+const NOTE_C = "NOTE-C-2290: spaced name.";
+
+function notesProject(h) {
+  h.write("host/docs/.agent/.project-docs", "");
+  h.write("host/docs/.agent/hidden-note/.notes-index.json", {
+    "src/a.py": { "Picker.analyse": NOTE_A },
+    "src/b.java": { "Retry.MAX": NOTE_B },
+    "src/spaced name.py": { "Spaced.run": NOTE_C },
+  });
+  for (const f of ["src/a.py", "src/b.java", "src/plain.py", "src/spaced name.py", "src/sub/x.py"]) h.write(`host/${f}`, "x = 1\n");
+  return path.join(h.home, "host");
+}
+
+// additionalContext of the hook's envelope for row ("" when silent); exit 0 and the event name asserted.
+function codexNotes(h, row) {
+  const r = h.run(NOTES_HOOK, [], { platform: "codex", input: row });
+  assert.equal(r.rc, 0, r.err);
+  if (r.out === "") return "";
+  const hso = JSON.parse(r.out).hookSpecificOutput;
+  assert.equal(hso.hookEventName, row.hook_event_name);
+  return hso.additionalContext;
+}
+function hits(h, row, wants, unwanted = []) {
+  const text = codexNotes(h, row);
+  for (const w of wants) assert.ok(text.includes(w), `missing ${w}: ${JSON.stringify(row).slice(0, 160)} -> ${text.slice(0, 120)}`);
+  for (const u of unwanted) assert.ok(!text.includes(u), `unwanted ${u}: ${JSON.stringify(row).slice(0, 160)}`);
+}
+function none(h, row) {
+  assert.equal(codexNotes(h, row), "", JSON.stringify(row).slice(0, 160));
+}
+
+test("notes-context on Codex: apply_patch paths (PreToolUse) give edit notes; rule-sync cases", () => withHome((h) => {
+  const cwd = notesProject(h);
+  const row = (command, extra = {}) => preToolRow(cwd, null, "apply_patch", { command }, extra);
+  const P = (...lines) => ["*** Begin Patch", ...lines, "*** End Patch"].join("\n");
+  const HUNK = ["@@", "-old", "+new"];
+
+  hits(h, row(P("*** Update File: src/a.py", ...HUNK, "*** Update File: src/b.java", ...HUNK)), [NOTE_A, NOTE_B]);
+  hits(h, row(P("*** Add File: src/a.py", "+x", "*** Delete File: src/b.java")), [NOTE_A, NOTE_B]);
+  hits(h, row(P("*** Update File: src/a.py", "*** Move to: src/plain.py", ...HUNK)), [NOTE_A], [NOTE_B]);
+  hits(h, row(P("*** Update File: src/plain.py", "*** Move to: src/b.java", ...HUNK)), [NOTE_B], [NOTE_A]);
+  none(h, row(P("*** Update File: src/plain.py", "@@", "-old", "+*** Update File: src/b.java", " *** Move to: src/a.py")));
+  hits(h, row(["*** Begin Patch", "*** Update File: src/a.py", "@@", "-old", "+new", "*** End Patch"].join("\r\n")), [NOTE_A]);
+  const dup = codexNotes(h, row(P("*** Update File: src/a.py", "*** Update File: src/a.py")));
+  assert.equal(dup.split(NOTE_A).length - 1, 1, "duplicate path -> one section");
+  hits(h, row(P(`*** Update File: ${path.join(cwd, "src", "b.java")}`)), [NOTE_B]);
+  if (process.platform === "win32") hits(h, row(P(`*** Update File: /mnt/${cwd[0].toLowerCase()}${cwd.slice(2).replace(/\\/g, "/")}/src/a.py`)), [NOTE_A]);
+  none(h, row(P("*** Update File: /home/wavjaby/atl-next/src/a.py")));
+  none(h, row("*** Begin Patch\n*** Update File: src/a.py\n@@\n-old\n+new"));
+  none(h, row("*** Update File: src/a.py\n*** End Patch"));
+  none(h, preToolRow(cwd, null, "apply_patch", { command: P("*** Update File: src/a.py") }, { tool_target_is_remote: true }));
+  // Pairing: apply_patch is read on PreToolUse only; other tool/event pairs give nothing.
+  none(h, { ...row(P("*** Update File: src/a.py")), hook_event_name: "PostToolUse" });
+  none(h, { ...row(P("*** Update File: src/a.py")), hook_event_name: "Stop" });
+  none(h, preToolRow(cwd, null, "Edit", { file_path: path.join(cwd, "src", "a.py") }));
+}));
+
+test("notes-context on Codex: Bash literal reads (PostToolUse) give read notes; rule-sync cases", () => withHome((h) => {
+  const cwd = notesProject(h);
+  const sh = (command, extra = {}) => postToolRow(cwd, null, "Bash", { command, ...extra }, "fixture");
+
+  hits(h, sh("Get-Content -LiteralPath 'src/a.py'"), [NOTE_A]);
+  hits(h, sh("Get-Content src/b.java"), [NOTE_B]);
+  hits(h, sh("cat -- src/a.py"), [NOTE_A]);
+  hits(h, sh("cat src/b.java"), [NOTE_B]);
+  hits(h, sh("sed -n '1,80p' src/a.py"), [NOTE_A]);
+  hits(h, sh("rg -n -- Picker src/a.py"), [NOTE_A]);
+  hits(h, sh("rg -n src/b.java src/a.py"), [NOTE_A], [NOTE_B]);
+  hits(h, sh("Get-Content -LiteralPath 'src/spaced name.py'"), [NOTE_C]);
+  hits(h, sh(`Get-Content -LiteralPath '${path.join(cwd, "src", "b.java")}'`), [NOTE_B]);
+  if (process.platform === "win32") {
+    hits(h, sh("Get-Content src\\b.java"), [NOTE_B]);
+    hits(h, sh(`cat '/mnt/${cwd[0].toLowerCase()}${cwd.slice(2).replace(/\\/g, "/")}/src/spaced name.py'`), [NOTE_C]);
+  }
+  hits(h, sh("cat a.py", { workdir: path.join(cwd, "src") }), [NOTE_A]);
+  for (const command of [
+    "Get-Content src/a.py; Get-Content src/b.java",
+    "cat src/a.py | cat",
+    "cat src/a.py > out.txt",
+    'cat "$HOME/src/a.py"',
+    "cat src/*.py",
+    "cat src/'a'.py",
+    "cat src/spaced\\ name.py",
+    "cat src/a.py\ncat src/b.java",
+    "Get-Content -Raw src/a.py",
+    "cat -v src/a.py",
+    "rg -i Picker src/a.py",
+    "sed -n '/Picker/p' src/a.py",
+    "sed '1,80p' src/a.py",
+    "Get-Content src/sub",
+    "rg -n src/a.py",
+    "npm test",
+    "w 'cat src/a.py'",
+    "cat /home/wavjaby/atl-next/src/a.py",
+    "cat src/plain.py",
+  ]) none(h, sh(command));
+  none(h, sh("cat a.py", { workdir: 5 }));
+  none(h, { ...sh("cat src/a.py"), cwd: "src" });
+  const { cwd: _unused, ...noCwd } = sh("cat src/a.py");
+  none(h, noCwd);
+  none(h, { ...sh("cat src/a.py"), hook_event_name: "PreToolUse" });
+  none(h, postToolRow(cwd, null, "mcp__x__read", { command: "cat src/a.py" }, "fixture"));
+  const malformed = h.run(NOTES_HOOK, [], { platform: "codex", input: '{"hook_event_name":"PostToolUse",' });
+  assert.equal(malformed.rc, 0, malformed.err);
+  assert.equal(malformed.out, "");
+}));
+
+test("claude adapter sets tool.paths from file_path (notes-context input)", () => {
+  const claude = platformAdapter("claude");
+  const ev = (row) => claude.readEvent(JSON.stringify(row)).tool?.paths;
+  assert.deepEqual(ev({ hook_event_name: "PostToolUse", tool_name: "Read", tool_input: { file_path: "/x/a.py" } }), ["/x/a.py"]);
+  assert.deepEqual(ev({ hook_event_name: "PreToolUse", tool_name: "Edit", tool_input: {} }), []);
+  assert.deepEqual(ev({ hook_event_name: "PostToolUse", tool_name: "Bash", tool_input: { command: "cat x" } }), []);
 });
 
 test("transcript_path strips \\\\?\\ prefix and sessionKey uses last 8 hex of UUIDv7", () => {

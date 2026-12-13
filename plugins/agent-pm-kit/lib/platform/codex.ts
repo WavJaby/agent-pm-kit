@@ -6,14 +6,14 @@ import { codexTranscript, rolloutFirstPrompt, stripWinLongPrefix } from "./codex
 import type { DispatchedPlatform, HookEvent, HookEventName, HookOutput, ToolKind, Transcript } from "./types.ts";
 
 // C0 measured T3 MCP prefix `mcp__t3_code_direct__` on delegate_task; cancel/pending/send names follow that prefix (not individually probed in C0).
-// dispatch-native is empty (S2 K2 decision 3); read is empty (shell reads translated to read events in C6b).
+// dispatch-native is empty (S2 K2 decision 3). read = Bash: its literal reads reach the notes hook as read paths (touchedPaths); without it hook-run drops the Claude Read group.
 export const tools: Readonly<Record<ToolKind, readonly string[]>> = {
   "dispatch-native": [],
   "dispatch-t3": ["mcp__t3_code_direct__delegate_task"],
   "cancel-t3": ["mcp__t3_code_direct__task_cancel"],
   "pending-t3": ["mcp__t3_code_direct__t3_pending_request"],
   "send-t3": ["mcp__t3_code_direct__t3_thread_send"],
-  read: [],
+  read: ["Bash"],
   edit: ["apply_patch"],
 };
 
@@ -42,6 +42,183 @@ export interface CodexHookInput {
   readonly permission_mode?: string;
 }
 
+// Notes-context paths (ported from rule-sync's Codex notes adapter; the cases are kept in tests/test_platform_codex.mjs).
+// Event pairing: apply_patch edits before the change (PreToolUse); Bash reads after its output (PostToolUse).
+const PATH_EVENT = new Map<string, string>([["apply_patch", "PreToolUse"], ["Bash", "PostToolUse"]]);
+const UNSAFE = /[$`|&;<>(){}*?[\]~#]/; // expansion, redirect, pipe, compound, glob, brace, comment
+const WIN = process.platform === "win32";
+
+// Payload path -> path this host opens; undefined for non-strings, WSL-only and drive-relative paths.
+// On Windows /mnt/<drive>/ maps to the drive; other rooted paths (no drive) are WSL-only.
+function hostPath(p: unknown): string | undefined {
+  if (typeof p !== "string" || p === "" || p.includes("\0")) return undefined;
+  if (!WIN) return p;
+  const m = /^\/mnt\/([A-Za-z])(?:\/(.*))?$/.exec(p);
+  if (m) return `${m[1]!.toUpperCase()}:\\${(m[2] ?? "").replace(/\//g, "\\")}`;
+  if (/^[\\/]/.test(p) && !/^[\\/]{2}[^\\/]/.test(p)) return undefined; // rooted without drive; UNC passes
+  if (/^[A-Za-z]:(?![\\/])/.test(p)) return undefined; // drive-relative
+  return p;
+}
+
+function resolveIn(base: string, p: unknown): string | undefined {
+  const h = hostPath(p);
+  return h === undefined ? undefined : path.resolve(base, h); // an absolute p ignores base
+}
+
+// cwd must be an absolute host path; anything else disables the paths.
+function usableCwd(p: unknown): string | undefined {
+  const h = hostPath(p);
+  return h !== undefined && path.isAbsolute(h) ? h : undefined;
+}
+
+function isFile(p: string): boolean {
+  try {
+    return fs.statSync(p, { throwIfNoEntry: false })?.isFile() === true;
+  } catch {
+    return false;
+  }
+}
+
+// One literal command -> words, or undefined. Quotes group spaces; a quoted word stands alone (no concatenation);
+// double quotes do not expand; backslash is a path separator, so an escaped space is refused.
+function words(s: string): string[] | undefined {
+  const out: string[] = [];
+  let i = 0;
+  while (i < s.length) {
+    if (s[i] === " " || s[i] === "\t") {
+      i++;
+      continue;
+    }
+    let w = "";
+    if (s[i] === "'" || s[i] === '"') {
+      const end = s.indexOf(s[i]!, i + 1);
+      if (end < 0) return undefined;
+      const body = s.slice(i + 1, end);
+      if (s[i] === '"' && /[$`]/.test(body)) return undefined;
+      w = body;
+      i = end + 1;
+      if (i < s.length && s[i] !== " " && s[i] !== "\t") return undefined; // concatenation
+    } else {
+      while (i < s.length && s[i] !== " " && s[i] !== "\t") {
+        const c = s[i]!;
+        if (c === "'" || c === '"' || UNSAFE.test(c)) return undefined;
+        if (c === "@" && w === "") return undefined; // splat / array
+        if (c === "\\" && /[ \t]/.test(s[i + 1] ?? "")) return undefined;
+        w += c;
+        i++;
+      }
+    }
+    out.push(w);
+  }
+  return out;
+}
+
+// Get-Content [-LiteralPath] FILE... ; the flag is case-insensitive and given once.
+function getContent(args: string[]): string[] | undefined {
+  let flag = false;
+  const ops: string[] = [];
+  for (const a of args) {
+    if (/^-literalpath$/i.test(a)) {
+      if (flag) return undefined;
+      flag = true;
+    } else if (a.startsWith("-")) {
+      return undefined;
+    } else {
+      ops.push(a);
+    }
+  }
+  return ops;
+}
+
+// cat [--] FILE...
+function cat(args: string[]): string[] | undefined {
+  if (args[0] === "--") return args.slice(1);
+  return args.some((a) => a.startsWith("-")) ? undefined : args;
+}
+
+// sed -n N[,M]p FILE... ; numeric print ranges only.
+function sed(args: string[]): string[] | undefined {
+  if (args[0] !== "-n" || !/^\d+(,\d+)?p$/.test(args[1] ?? "")) return undefined;
+  const rest = args.slice(2);
+  return rest.some((a) => a.startsWith("-")) ? undefined : rest;
+}
+
+// rg [-n] [--] PATTERN FILE... ; the first positional is the pattern, never a file.
+function rg(args: string[]): string[] | undefined {
+  let i = args[0] === "-n" ? 1 : 0;
+  if (args[i] === "--") i++;
+  else if (args[i]?.startsWith("-")) return undefined;
+  const rest = args.slice(i + 1);
+  return rest.some((a) => a.startsWith("-")) ? undefined : rest;
+}
+
+const SHELL = new Map<string, (args: string[]) => string[] | undefined>([
+  ["get-content", getContent],
+  ["cat", cat],
+  ["sed", sed],
+  ["rg", rg],
+]);
+
+// Literal shell read -> host file paths. Explicit operands only; directories and missing files drop out.
+function shellFiles(command: unknown, base: string): string[] {
+  if (typeof command !== "string" || /[\r\n]/.test(command)) return [];
+  const w = words(command);
+  if (!w?.length) return [];
+  const ops = SHELL.get(w[0]!.toLowerCase())?.(w.slice(1));
+  if (!ops) return [];
+  const files = new Set<string>();
+  for (const op of ops) {
+    const f = resolveIn(base, op);
+    if (f !== undefined && isFile(f)) files.add(f);
+  }
+  return [...files];
+}
+
+// apply_patch envelope -> host paths of add/update/delete files and move destinations. Sentinels required.
+// Only envelope headers count: hunk lines start with ' ', '+' or '-'. Move to counts only directly after Update File.
+function patchFiles(command: unknown, base: string): string[] {
+  if (typeof command !== "string") return [];
+  const lines = command.split("\n").map((l) => l.replace(/\r$/, ""));
+  let first = 0;
+  while (first < lines.length && lines[first]!.trim() === "") first++;
+  let last = lines.length - 1;
+  while (last >= 0 && lines[last]!.trim() === "") last--;
+  if (first > last || lines[first]!.trim() !== "*** Begin Patch" || lines[last]!.trim() !== "*** End Patch") return [];
+  const paths = new Set<string>();
+  let movable = false;
+  for (const line of lines.slice(first + 1, last)) {
+    const header = /^\*\*\* (?:Add|Update|Delete) File: (.+)$/.exec(line);
+    const move = /^\*\*\* Move to: (.+)$/.exec(line);
+    if (header) {
+      paths.add(header[1]!.trim());
+      movable = line.startsWith("*** Update File:");
+    } else {
+      if (move && movable) paths.add(move[1]!.trim());
+      movable = false;
+    }
+  }
+  const files = new Set<string>();
+  for (const p of paths) {
+    const f = resolveIn(base, p);
+    if (f !== undefined) files.add(f);
+  }
+  return [...files];
+}
+
+// Host paths this call edits (apply_patch) or literally reads (Bash) on its PATH_EVENT; [] for any other tool/event pair.
+function touchedPaths(p: CodexHookInput): string[] {
+  const name = p.tool_name ?? "";
+  const want = PATH_EVENT.get(name);
+  if (want === undefined || want !== p.hook_event_name) return [];
+  if (name === "apply_patch" && p.tool_target_is_remote === true) return []; // remote target: the local file of that path is not the edited one
+  const cwd = usableCwd(p.cwd);
+  if (cwd === undefined) return [];
+  const input = (p.tool_input ?? {}) as { command?: unknown; workdir?: unknown };
+  const base = input.workdir == null ? cwd : resolveIn(cwd, input.workdir);
+  if (base === undefined) return [];
+  return name === "apply_patch" ? patchFiles(input.command, base) : shellFiles(input.command, base);
+}
+
 export function readEvent(stdin: string): HookEvent {
   const parsed: unknown = JSON.parse(stdin || "{}");
   if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
@@ -56,7 +233,7 @@ export function readEvent(stdin: string): HookEvent {
     cwd: p.cwd ?? null,
     source: p.source ?? null,
     prompt: p.prompt == null ? null : { text: p.prompt, id: p.turn_id ?? null }, // turn_id = the rollout UserMessage's payload turn_id (promptMessage)
-    tool: hasTool ? { name: p.tool_name ?? null, kind: p.tool_name == null ? null : (TOOL_KIND.get(p.tool_name) ?? null), input: p.tool_input, response: p.tool_response, useId: p.tool_use_id ?? null } : null,
+    tool: hasTool ? { name: p.tool_name ?? null, kind: p.tool_name == null ? null : (TOOL_KIND.get(p.tool_name) ?? null), input: p.tool_input, response: p.tool_response, useId: p.tool_use_id ?? null, paths: touchedPaths(p) } : null,
     subagent: null,
     stopActive: Boolean(p.stop_hook_active),
     lastAssistantText: p.last_assistant_message ?? null,
