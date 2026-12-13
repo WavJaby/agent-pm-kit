@@ -176,68 +176,86 @@ test("selectEntries defers SessionStart(startup) to first prompt with dedup and 
   assert.deepEqual(selectEntries(config, "PostToolUse", postRead, JSON.stringify(postRead), codexAdapter, "codex", PLUGIN).map((e) => e.label), ["pace.mjs"]);
 }));
 
-test("end-to-end launch.mjs hook UserPromptSubmit --platform codex: worker rules on row 1, absent on row 2", () => withHome(({ home, state, run, write }) => {
-  // Install launcher + root pointer into temp state dir, and configure split rules so role-rules emits worker rules.
+// Launcher + root pointer in the temp state dir; Codex imported (setup.json platforms.codex) and a worker rule file, so role-rules emits the worker's rules.
+function installCodexLauncher(home, state) {
   fs.mkdirSync(state, { recursive: true });
   const launcher = path.join(state, "launch.mjs");
   fs.copyFileSync(path.join(PLUGIN, "lib", "launch.mjs"), launcher);
   fs.writeFileSync(path.join(state, "root"), PLUGIN + "\n");
   fs.writeFileSync(path.join(state, "migrations.json"), JSON.stringify(currentRecord(home)));
-  fs.writeFileSync(path.join(state, "setup.json"), JSON.stringify({ choice: "import", installed: ["shared/roles", "worker/worker"], keep: ["shared/roles", "worker/worker"], rules_sha: rulesSha(PLUGIN) }));
+  fs.writeFileSync(path.join(state, "setup.json"), JSON.stringify({ choice: "import", installed: ["shared/roles", "worker/worker"], keep: ["shared/roles", "worker/worker"], rules_sha: rulesSha(PLUGIN), platforms: { codex: { choice: "import" } } }));
+  fs.mkdirSync(path.join(state, "rules", "shared"), { recursive: true });
+  fs.mkdirSync(path.join(state, "rules", "worker"), { recursive: true });
+  fs.writeFileSync(path.join(state, "rules", "worker", "worker.md"), "# Worker\nSynthetic worker rule text.\n");
+  return launcher;
+}
 
-  const sharedDir = path.join(state, "rules", "shared");
-  const workerDir = path.join(state, "rules", "worker");
-  fs.mkdirSync(sharedDir, { recursive: true });
-  fs.mkdirSync(workerDir, { recursive: true });
-  fs.writeFileSync(path.join(workerDir, "worker.md"), "# Worker\nSynthetic worker rule text.\n");
-  const claudeRulesDir = path.join(home, ".claude", "rules");
-  const claudeLink = path.join(claudeRulesDir, "agent-pm-kit");
-  fs.mkdirSync(claudeRulesDir, { recursive: true });
-  fs.symlinkSync(sharedDir, claudeLink, process.platform === "win32" ? "junction" : "dir");
-  try {
-    // Row 1: first prompt (no UserMessage in rollout yet).
-    const rollout = write(ROLLOUT_NAME, jsonl(
-      { timestamp: "2026-12-13T11:46:01.000Z", type: "session_meta", payload: { id: SID_A } },
-      { timestamp: "2026-12-13T11:46:03.000Z", type: "turn_context", payload: { turn_id: TURN_1, model: "gpt-6-luna" } },
-    ));
+test("end-to-end launch.mjs hook UserPromptSubmit --platform codex: worker rules and the default cap row on row 1, absent on row 2", () => withHome(({ home, state, run, write }) => {
+  const launcher = installCodexLauncher(home, state);
+  // Row 1: first prompt (no UserMessage in rollout yet).
+  const rollout = write(ROLLOUT_NAME, jsonl(
+    { timestamp: "2026-12-13T11:46:01.000Z", type: "session_meta", payload: { id: SID_A } },
+    { timestamp: "2026-12-13T11:46:03.000Z", type: "turn_context", payload: { turn_id: TURN_1, model: "gpt-6-luna" } },
+  ));
 
-    // SessionStart(startup) via launcher produces no output (deferred).
-    const ss = run(launcher, ["hook", "SessionStart", "--platform", "codex"], {
-      input: sessionStartPayload(home, rollout, "startup"),
-      cwd: home,
-      platform: null,
-    });
-    assert.equal(ss.rc, 0, ss.err);
-    assert.equal(ss.out, "");
+  // SessionStart(startup) via launcher produces no output (deferred).
+  const ss = run(launcher, ["hook", "SessionStart", "--platform", "codex"], {
+    input: sessionStartPayload(home, rollout, "startup"),
+    cwd: home,
+    platform: null,
+  });
+  assert.equal(ss.rc, 0, ss.err);
+  assert.equal(ss.out, "");
 
-    // Row 1 UserPromptSubmit via launcher prints one JSON object with worker rules present.
-    const r1 = run(launcher, ["hook", "UserPromptSubmit", "--platform", "codex"], {
-      input: upsPayload(home, rollout, WORKER_BRIEF, TURN_1),
-      cwd: home,
-      platform: null,
-    });
-    assert.equal(r1.rc, 0, r1.err);
-    const out1 = JSON.parse(r1.out);
-    assert.equal(out1.hookSpecificOutput?.hookEventName, "UserPromptSubmit");
-    assert.match(out1.hookSpecificOutput?.additionalContext ?? "", /\[hook:role-rules -> Worker; not from the Manager\]/);
-    assert.match(out1.hookSpecificOutput?.additionalContext ?? "", /Synthetic worker rule text\./);
+  // Row 1 UserPromptSubmit via launcher prints one JSON object: role-rules worker rules, session-note worker note with the default cap row (no Claude family for gpt-6-luna).
+  const r1 = run(launcher, ["hook", "UserPromptSubmit", "--platform", "codex"], {
+    input: upsPayload(home, rollout, WORKER_BRIEF, TURN_1),
+    cwd: home,
+    platform: null,
+  });
+  assert.equal(r1.rc, 0, r1.err);
+  const out1 = JSON.parse(r1.out);
+  assert.equal(out1.hookSpecificOutput?.hookEventName, "UserPromptSubmit");
+  const ctx1 = out1.hookSpecificOutput?.additionalContext ?? "";
+  assert.match(ctx1, /\[hook:role-rules -> Worker; not from the Manager\]/);
+  assert.match(ctx1, /Synthetic worker rule text\./);
+  assert.match(ctx1, /Follow your brief: role, scope, paths and definition of done/);
+  assert.match(ctx1, /Context cap, soft \(rules section Worker\) \(no Claude family for this model: the default row\)/);
+  assert.doesNotMatch(ctx1, /model not known here/);
+  assert.doesNotMatch(ctx1, /Plugin root for/);
 
-    // Row 2: rollout now holds row 1's UserMessage; follow-up prompt has no Role: line -> worker rules absent.
-    write(ROLLOUT_NAME, jsonl(
-      { timestamp: "2026-12-13T11:46:01.000Z", type: "session_meta", payload: { id: SID_A } },
-      { timestamp: "2026-12-13T11:46:03.500Z", type: "event_msg", payload: { type: "item_completed", turn_id: TURN_1, item: { type: "UserMessage", id: "m1", content: [{ type: "text", text: WORKER_BRIEF }] } } },
-    ));
-    const r2 = run(launcher, ["hook", "UserPromptSubmit", "--platform", "codex"], {
-      input: upsPayload(home, rollout, FOLLOWUP_PROMPT, TURN_2),
-      cwd: home,
-      platform: null,
-    });
-    assert.equal(r2.rc, 0, r2.err);
-    assert.doesNotMatch(r2.out, /\[hook:role-rules/);
-    assert.doesNotMatch(r2.out, /Synthetic worker rule text\./);
-  } finally {
-    try { fs.unlinkSync(claudeLink); } catch {}
-  }
+  // Row 2: rollout now holds row 1's UserMessage; follow-up prompt has no Role: line -> worker rules absent.
+  write(ROLLOUT_NAME, jsonl(
+    { timestamp: "2026-12-13T11:46:01.000Z", type: "session_meta", payload: { id: SID_A } },
+    { timestamp: "2026-12-13T11:46:03.500Z", type: "event_msg", payload: { type: "item_completed", turn_id: TURN_1, item: { type: "UserMessage", id: "m1", content: [{ type: "text", text: WORKER_BRIEF }] } } },
+  ));
+  const r2 = run(launcher, ["hook", "UserPromptSubmit", "--platform", "codex"], {
+    input: upsPayload(home, rollout, FOLLOWUP_PROMPT, TURN_2),
+    cwd: home,
+    platform: null,
+  });
+  assert.equal(r2.rc, 0, r2.err);
+  assert.doesNotMatch(r2.out, /\[hook:role-rules/);
+  assert.doesNotMatch(r2.out, /Synthetic worker rule text\./);
+}));
+
+test("end-to-end launch.mjs hook UserPromptSubmit --platform codex: a PM's first prompt gets the plugin root for CLAUDE_PLUGIN_ROOT text, no worker note; no import -> no role-rules", () => withHome(({ home, state, run, write }) => {
+  const launcher = installCodexLauncher(home, state);
+  const rollout = write(ROLLOUT_NAME, jsonl(
+    { timestamp: "2026-12-13T11:46:01.000Z", type: "session_meta", payload: { id: SID_A } },
+    { timestamp: "2026-12-13T11:46:03.000Z", type: "turn_context", payload: { turn_id: TURN_1, model: "gpt-6-luna" } },
+  ));
+  const pm = run(launcher, ["hook", "UserPromptSubmit", "--platform", "codex"], { input: upsPayload(home, rollout, `${SENDER}Plan the release.`, TURN_1), cwd: home, platform: null });
+  assert.equal(pm.rc, 0, pm.err);
+  const ctx = JSON.parse(pm.out).hookSpecificOutput?.additionalContext ?? "";
+  assert.match(ctx, /Plugin root for "\$\{CLAUDE_PLUGIN_ROOT\}" in skill and reference text \(codex does not expand it\): /);
+  assert.doesNotMatch(ctx, /Follow your brief/);
+
+  // Declined on Codex (setup.json platforms.codex skip): role-rules silent; the PM's plugin root line still names the root.
+  write(path.join(".agent-pm-kit", "setup.json"), { choice: "import", installed: [], keep: [], rules_sha: rulesSha(PLUGIN), platforms: { codex: { choice: "skip" } } });
+  const skipped = run(launcher, ["hook", "UserPromptSubmit", "--platform", "codex"], { input: upsPayload(home, rollout, `${SENDER}Plan the release.`, TURN_1), cwd: home, platform: null });
+  assert.equal(skipped.rc, 0, skipped.err);
+  assert.doesNotMatch(skipped.out, /\[hook:role-rules/);
 }));
 
 test("runEntry enforces per-entry timeout and logs failing children without throwing", async () => {

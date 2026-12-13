@@ -162,6 +162,47 @@ def _last_reading(path):
         n *= 2
 
 
+def context_of(path):
+    """Newest context reading of one rollout -> {t, tokens, window, model}, None when no token_count with info yet.
+    tokens = last_token_usage.input_tokens: the prompt of the last request, cached included (CODEX_TIER_TOKENS counts it the same way); window = model_context_window.
+    model = the newest turn_context's model in the scanned tail (None when the tail holds none). Backward tail scan, window doubling as _last_reading."""
+    size = os.path.getsize(path)
+    n = TAIL_BYTES
+    while True:
+        with open(path, "rb") as f:
+            f.seek(max(0, size - n))
+            lines = f.read().split(b"\n")
+        if size > n:  # the first piece starts mid-line
+            lines = lines[1:]
+        found, model = None, None
+        for raw in reversed(lines):
+            if found is None and b'"token_count"' in raw:
+                found = _token_info(_load(raw))
+            if model is None and b'"turn_context"' in raw:
+                d = _load(raw)
+                if isinstance(d, dict) and d.get("type") == "turn_context":
+                    model = (d.get("payload") or {}).get("model")
+            if found is not None and model is not None:
+                break
+        if found is not None:
+            return {"t": found[0], "tokens": found[1], "window": found[2], "model": model}
+        if n >= size:
+            return None
+        n *= 2
+
+
+def _token_info(d):
+    """Parsed line -> (t, input tokens of the last request, model_context_window) for an event_msg token_count with info; None otherwise."""
+    pl = d.get("payload") if isinstance(d, dict) and isinstance(d.get("payload"), dict) else {}
+    info = pl.get("info")
+    if not isinstance(d, dict) or d.get("type") != "event_msg" or pl.get("type") != "token_count" or not isinstance(info, dict):
+        return None
+    last = info.get("last_token_usage")
+    if not isinstance(last, dict) or not isinstance(last.get("input_tokens"), int):
+        return None
+    return (_ts(d["timestamp"]), last["input_tokens"], info.get("model_context_window"))
+
+
 def latest_reading(root):
     """-> (t, windows) of the newest codex reading under root, or None (passive source: no network, no model call).
     Files are tried newest mtime first; a file holds no reading newer than its mtime, so the scan stops at the first file older than the best reading."""

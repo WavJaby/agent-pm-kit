@@ -81,6 +81,11 @@ const capPct = (c: Record<string, unknown>) => `start wrapping up at ${c["worker
 /** Brief Kind -> cap text: "bounded, ... -> impl 300k; ...; tooling or refactor (your own choice): tooling 200k". val(sub) = the value text of a sub-key. */
 const kindsOf = (val: (sub: string) => string): string => [...CAP_ROWS.map(([sub, ks]) => `${ks.join(", ")} -> ${sub ? `${sub}${val(sub)}` : "none"}`), `tooling or refactor (your own choice): tooling${val("tooling")}`].join("; ");
 
+/** Non-Claude PM: the skill text names scripts as ${CLAUDE_PLUGIN_ROOT}/..., which only Claude expands; this line gives the root to substitute. */
+function pluginRootLine(root: string, platform: PlatformName): string {
+  return `Plugin root for "\${CLAUDE_PLUGIN_ROOT}" in skill and reference text (${platform} does not expand it): ${root}.`;
+}
+
 /** SessionStart `compact` for a PM, any project: the skill bodies are not reloaded after a compaction, so the PM re-invokes them before its next dispatch or docs write (project-docs only where docs/.agent exists). */
 function postCompactLine(cwd: string | null): string {
   const root = projectRoot(cwd ?? process.cwd());
@@ -89,8 +94,8 @@ function postCompactLine(cwd: string | null): string {
 }
 
 /** Worker context caps, one line (worker.caps_k via forFamily, worker.wrap_up_pct): the brief Kind -> sub-key rows of lib/worker-caps.ts CAP_ROWS, + tooling (no Kind: the worker's own choice). model = SessionStart payload model; a known family gets its values inline. runtime "native" = a native Agent role agent (its `<family>:native` entries).
- *  No model (startup, resume: the payload has none) or an unknown one: the rows by sub-key, then every family's values; the worker takes its own. "" when the caps are off (for the family, or for every family). */
-export function capLine(model: string, runtime?: string): string {
+ *  Claude, no model (startup, resume: the payload has none) or an unknown one: the rows by sub-key, then every family's values; the worker takes its own. Other platforms (Codex): no Claude family, the `default` row (defaultCapLine). "" when the caps are off (for the family, or for every family). */
+export function capLine(model: string, runtime?: string, platform: PlatformName = "claude"): string {
   const c = effective("delegation-orchestrator");
   const pct = capPct(c);
   const subs = [...CAP_ROWS.map(([sub]) => sub).filter(Boolean), "tooling"] as string[];
@@ -101,6 +106,7 @@ export function capLine(model: string, runtime?: string): string {
     if (!caps) return "";
     return `Context cap, soft (rules section Worker) (this session runs ${model}): ${pct}. By brief Kind: ${kinds((sub) => ` ${capOf(caps, sub)}`)}.`;
   }
+  if (platform !== "claude") return defaultCapLine();
   const rows = FAMILIES.map((f) => [f, forFamily(c["worker.caps_k"], f, runtime)]);
   if (rows.every(([, caps]) => !caps)) return "";
   const row = (caps: Record<string, unknown> | null) => (caps ? subs.map((sub) => capOf(caps, sub)).join(" / ") : "off");
@@ -165,13 +171,14 @@ export function main(entryUrl: string, platform: PlatformName): void {
         const r = role(ev);
         const dispatch = isDispatchOnly(ev.cwd);
         let extra = "";
-        try { extra = r === PM ? configLine() : capLine(ev.model ?? ""); } catch (e) { hookError("session-note:config", e); }
+        try { extra = r === PM ? configLine() : capLine(ev.model ?? "", undefined, ev.platform); } catch (e) { hookError("session-note:config", e); }
+        const rootLine = r === PM && ev.platform !== "claude" ? pluginRootLine(root, ev.platform) : "";
         // Only a SessionStart payload that a person reads spends the report: a script run (empty stdin) or print mode would use it up unseen.
         const errors = r === PM && ev.event === "SessionStart" && replyIsRead(platform) ? errorLine() : "";
         const note = r === WORKER ? WORKER_NOTE[dispatch ? "dispatchOnly" : "full"] : "";
         const intake = r === WORKER ? intakeLine(root, dispatch) : "";
         const compact = r === PM && ev.source === "compact" ? postCompactLine(ev.cwd) : "";
-        const text = [note, extra, intake, compact, errors].filter(Boolean).join("\n");
+        const text = [note, extra, rootLine, intake, compact, errors].filter(Boolean).join("\n");
         if (text) addContext({ platform: ev.platform, event: "SessionStart" }, sticky("session-note", r, text));
       }
     } catch (e) {

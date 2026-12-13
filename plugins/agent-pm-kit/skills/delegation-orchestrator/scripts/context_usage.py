@@ -27,6 +27,9 @@ their context cap show up too.
   Stored in <state>/context-extend.json as {session or agent id: {"k", "set"}}; a compaction of that thread after set ends it (a native subagent's: in its own transcript), and each write drops the void entries. K at or below the thread's context: refused, exit 2. off clears. Default session: the one --state names.
 
 Reads: <cfg>/projects/<project>/<session>.jsonl for every config dir (CLAUDE_CONFIG_DIR first, then _paths.config_dirs()); --state also <project>/docs/.agent/.ledger.jsonl,<state>/context-extend.json, <state>/accounts.json, <state>/session-acct.jsonl, ~/<cfg>/usage-now.json, delegation-orchestrator config (context.bands_k, context.warn_k)
+--platform codex: the same report for a Codex rollout jsonl (--transcript = a hook's transcript_path, or --session under the Codex homes): context = last request's input tokens of its last token_count info, window = model_context_window;
+  --active, --state (parent line + band) and --json work; child, worker, quota and --extend lines are Claude-only.
+
 Default: read-only
 """
 import argparse
@@ -43,6 +46,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _config  # noqa: E402
 import _paths  # noqa: E402
 import quota_lib  # noqa: E402
+import quota_parse_codex  # noqa: E402
 from quota_lib import LOCAL, PRICE, T3_DELEGATED_PREFIX, account_map, family, is_worker, session_threads, strip_sender, task_of, usage_roots  # noqa: E402
 
 sys.path.append(os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "project-docs", "tools"))  # sibling skill of the same plugin: the ledger's one reader and path (appended: this dir's _config/_paths win)
@@ -545,8 +549,88 @@ def measure(path, sidechain=False):
             "read_cost_usd": round(tokens * PRICE[fam][2] / 1e6, 3)}
 
 
+def win_path(p):
+    """Strip the Windows verbatim prefix Codex may put on transcript_path (`\\\\?\\`)."""
+    return p[4:] if p.startswith("\\\\?\\") else p
+
+
+def codex_session(path):
+    """Session id of a rollout: the UUID ending its name rollout-<timestamp>-<uuid>.jsonl (the timestamp is the stem's start, not the id)."""
+    return os.path.splitext(os.path.basename(path))[0][-36:]
+
+
+def codex_measure(path):
+    """{session, model, at, tokens, window, pct} of a Codex rollout: quota_parse_codex.context_of (last token_count info); None when it has none yet."""
+    c = quota_parse_codex.context_of(path)
+    if not c:
+        return None
+    tokens, window = c["tokens"], c["window"]
+    return {"session": codex_session(path), "model": c["model"], "at": iso_utc(c["t"]), "tokens": tokens, "window": window,
+            "pct": round(100 * tokens / window, 1) if window else None}
+
+
+def codex_parent_line(path, now):
+    """--state line for a Codex rollout, same shape as parent_line; no extension (--extend is Claude-only) and no child/worker lines."""
+    r = codex_measure(path)
+    if not r:
+        return f"parent {codex_session(path)[:8]}: no token_count with info in {path}"
+    head = f"parent {r['session'][:8]} ctx {r['tokens'] // 1000}K (written {ago(now, os.path.getmtime(path))} ago)"
+    b = band(r["tokens"], family(r["model"]), t3=t3_thread(), session=r["session"])
+    if b is None:
+        return head
+    at, rule = b
+    return f"{head} band: {at // 1000}K: {rule}" if at else f"{head} band: {rule}"
+
+
+def codex_path(session):
+    """The rollout of a session id under every Codex home (sessions and archived_sessions); None when none has it."""
+    return next((p for root in _paths.codex_homes() for p in quota_parse_codex.rollout_paths(root) if codex_session(p) == session), None)
+
+
+def codex_main(a):
+    """--platform codex: one Codex rollout (a hook's transcript_path, or --session's rollout under the Codex homes). --active lists rollouts written in the last MIN minutes;
+    --state prints the parent line. Child, worker, quota and --extend lines are not built for Codex (C4)."""
+    if a.extend is not None:
+        sys.exit("--extend: not built for --platform codex")
+    if a.active is not None:
+        cut = time.time() - a.active * 60
+        files = [p for root in _paths.codex_homes() for p in quota_parse_codex.rollout_paths(root) if os.path.getmtime(p) >= cut]
+        rows = [r for r in (codex_measure(p) for p in files) if r]
+        if a.json:
+            print(json.dumps(rows, indent=1))
+        else:
+            for r in sorted(rows, key=lambda r: -r["tokens"]):
+                flag = "  WARN" if r["tokens"] >= a.warn_tokens else ""
+                print(f"{r['session'][:8]}  {r['tokens']:>9,}  {str(r['pct']):>5}%  {str(r['model']):<16}{flag}")
+        return
+    if a.transcript:
+        path = win_path(a.transcript)
+    elif a.session:
+        path = codex_path(a.session)
+    else:
+        newest = sorted((p for root in _paths.codex_homes() for p in quota_parse_codex.rollout_paths(root)), key=os.path.getmtime, reverse=True)
+        path = newest[0] if newest else None
+    if not path or not os.path.isfile(path):
+        sys.exit(f"no Codex rollout for {a.transcript or a.session or 'the newest session'}")
+    if a.state:
+        print(codex_parent_line(path, time.time()))
+        return
+    r = codex_measure(path)
+    if not r:
+        sys.exit(f"no token_count with info in {path}")
+    r["extend"], r["compacts"] = None, []
+    r["verdict"] = "compact-now" if r["tokens"] >= a.warn_tokens else "ok"
+    if a.json:
+        print(json.dumps(r, indent=1))
+        return
+    print(f"session {r['session']}  model {r['model']}  at {r['at']}")
+    print(f"context {r['tokens']:,} / {r['window']:,} = {r['pct']} %")
+    print(f"verdict: {r['verdict']} (warn at {a.warn_tokens:,})")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--platform", choices=["claude", "codex"], default="claude", help="transcript format: claude (default) or codex (a Codex rollout jsonl; only --transcript / --session / --active / --state / --json)")
     ap.add_argument("--session", help="session id (transcript file stem); default: the newest transcript in the project dir -- check the printed id")
     ap.add_argument("--cwd", default=os.getcwd(), help="project working directory that names the transcript dir, else its nearest ancestor with one (default: current dir)")
     ap.add_argument("--active", type=float, metavar="MIN", help="list every session written in the last MIN minutes instead of one session")
@@ -560,6 +644,8 @@ def main():
     a = ap.parse_args()
     if a.warn_tokens is None:
         a.warn_tokens = _config.get("delegation-orchestrator", "context.warn_k") * 1000
+    if a.platform == "codex":
+        return codex_main(a)
 
     dirs = project_dirs(a.cwd)
     if a.transcript:  # a harness may derive transcript_path from the shell's current cwd: a dir that need not exist -> only its stem counts then

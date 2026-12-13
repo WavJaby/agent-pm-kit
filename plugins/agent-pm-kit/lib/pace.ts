@@ -118,6 +118,9 @@ export async function wrapUp(p: HookEvent, runTool: ToolReader = run): Promise<s
 }
 
 /** {role, kind} of a Worker payload: a native agent's role from its agent_type, kind null (its payload carries the parent's transcript); else the first prompt's `Role:` (default implementer) and `Kind:` lines. */
+/** context_usage.py reads a Codex rollout for a Codex payload; Claude is its default format. */
+const platformArgs = (p: HookEvent): string[] => (p.platform === "codex" ? ["--platform", "codex"] : []);
+
 function briefOf(p: HookEvent): { role: string; kind: string | null } {
   if (p.subagent?.id != null) return { role: String(p.subagent?.type ?? "").slice(AGENT_PREFIX.length), kind: null };
   const text = p.transcript?.firstPrompt() ?? "";
@@ -126,7 +129,7 @@ function briefOf(p: HookEvent): { role: string; kind: string | null } {
 
 /** {tokens, model, ext} of the worker's own context (context_usage.py --json; --agent for a native subagent, whose transcript_path is its parent's; ext = its live extension K or null), null when not readable. */
 async function ownContext(p: HookEvent, agent: string, runTool: ToolReader): Promise<{ tokens: number; model: string; ext: number | null } | null> {
-  const args = ["--json", "--cwd", String(p.cwd ?? home())];
+  const args = ["--json", "--cwd", String(p.cwd ?? home()), ...platformArgs(p)];
   if (p.transcript?.ref) args.push("--transcript", p.transcript?.ref);
   else if (validSession(p.sessionId)) args.push("--session", p.sessionId);
   else return null;
@@ -153,7 +156,7 @@ export function wrapNote(tokens: number, capK: any, pct: number, model: string, 
 
 /** Both tools at once; their text goes to summarize(). context_usage timing out is its own state: logged, and ctx + band stay as `old` had them, so no band change is emitted from a missing reading. */
 async function measure(p: HookEvent, old: any, runTool: ToolReader): Promise<any> {
-  const args = ["--state", "--cwd", String(p.cwd ?? home())];
+  const args = ["--state", "--cwd", String(p.cwd ?? home()), ...platformArgs(p)];
   if (p.transcript?.ref) args.push("--transcript", p.transcript?.ref); // the cwd moves with the shell; the transcript does not
   else if (validSession(p.sessionId)) args.push("--session", p.sessionId);
   const [ctxText, quotaText] = await Promise.all([runTool("context_usage.py", args), runTool("quota_status.py", [])]);
