@@ -3,6 +3,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { SID, withHome } from "./harness.mjs";
 import { platformAdapter } from "../lib/platform/index.ts";
 import { configDir, merge, readEvent, render, replyIsRead, replyLanguageOption, ruleFiles, startPayload, tools as codexTools, transcriptAt } from "../lib/platform/codex.ts";
@@ -224,7 +226,7 @@ test("PM session stays PM on row 1 and row 2", () => withHome(({ home, write }) 
   assert.equal(role(ev2, {}), PM);
 }));
 
-test("codex transcript: lastAssistantText, compactState, and C5 throws", () => withHome(({ write }) => {
+test("codex transcript: lastAssistantText, compactState, and empty C5 methods without messages", () => withHome(({ write }) => {
   const rollout = write(ROLLOUT_NAME_A, jsonl(
     { timestamp: "2026-12-13T11:46:05.000Z", type: "event_msg", payload: { type: "item_completed", turn_id: TURN_1, item: { type: "AgentMessage", id: "a1", content: [{ type: "text", text: "from item" }] } } },
     { timestamp: "2026-12-13T11:46:10.000Z", type: "compacted", payload: {} },
@@ -247,11 +249,12 @@ test("codex transcript: lastAssistantText, compactState, and C5 throws", () => w
   assert.equal(missing.lastAssistantText(), undefined);
   assert.deepEqual(missing.compactState("t1"), { queued: false, boundary: null });
 
-  assert.throws(() => t.managerMessages(), /not built \(C5\)/);
-  assert.throws(() => t.automatedNotices(), /not built \(C5\)/);
-  assert.throws(() => t.promptMessage(undefined, null), /not built \(C5\)/);
-  assert.throws(() => t.completions(), /not built \(C5\)/);
-  assert.throws(() => t.toolUseTime("call_1"), /not built \(C5\)/);
+  // No UserMessage, relay or tool-call record in this rollout: the C5 methods answer empty.
+  assert.deepEqual(t.managerMessages(), []);
+  assert.deepEqual(t.automatedNotices(), []);
+  assert.equal(t.promptMessage(undefined, null), undefined);
+  assert.deepEqual(t.completions(), []);
+  assert.equal(t.toolUseTime("call_1"), null);
 }));
 
 test("render and merge combine contexts, blocks, notices, and plain text", () => {
@@ -300,4 +303,79 @@ test("codex configDir, ruleFiles, replyIsRead, replyLanguageOption", () => withH
   assert.equal(rf.user, path.resolve(userMd));
   assert.equal(rf.project.includes(rf.user), false);
   assert.deepEqual(rf.project.slice(-2), [rootMd, subOverride]);
+}));
+
+// C5: manager messages, prompt hint, completions and tool-call time from a synthetic rollout. Item ids: placeholder UUIDs from lint_public ALLOWED (tail = key tail).
+const TURN_3 = SID.replace(/.{8}$/, "00000003");
+const ID_1 = "11111111-1111-4111-8111-111111111111"; // key tail 11111111
+const ID_2 = "22222222-2222-4222-8222-222222222222"; // tail 22222222: T3 sender line, not a manager message
+const ID_3 = "33333333-3333-4333-8333-333333333333"; // tail 33333333: 55 s after ID_1 (< 65 s): keys stay distinct
+const ID_4 = "44444444-4444-4444-8444-444444444444"; // tail 44444444
+const userItem = (id, turn, text, timestamp) => ({ timestamp, type: "event_msg", payload: { type: "item_completed", turn_id: turn, item: { type: "UserMessage", id, content: [{ type: "text", text }] } } });
+
+test("codex managerMessages: key = rollout + item tail, turn_id as promptId, T3 texts and compaction records skipped", () => withHome(({ write }) => {
+  const rollout = write(ROLLOUT_NAME_A, jsonl(
+    { timestamp: "2026-12-13T11:46:02.000Z", type: "session_meta", payload: { id: SID_A } },
+    { timestamp: "2026-12-13T11:46:03.000Z", type: "turn_context", payload: { turn_id: TURN_1, model: "gpt-6-luna" } },
+    userItem(ID_1, TURN_1, "Please check the plan for slice C5.", "2026-12-13T11:46:10.000Z"),
+    { timestamp: "2026-12-13T11:46:20.000Z", type: "event_msg", payload: { type: "item_completed", turn_id: TURN_1, item: { type: "AgentMessage", id: "a1", content: [{ type: "text", text: "on it" }] } } },
+    { timestamp: "2026-12-13T11:46:25.000Z", type: "compacted", payload: {} },
+    userItem(ID_2, TURN_1, `${SENDER}Role: implementer\nTask: synthetic`, "2026-12-13T11:46:30.000Z"),
+    userItem(ID_3, TURN_2, "Ship it.", "2026-12-13T11:47:05.000Z"),
+  ));
+  const t = transcriptAt(rollout);
+  const msgs = t.managerMessages();
+  assert.deepEqual(msgs.map((m) => m.key), ["aaaa1111.11111111", "aaaa1111.33333333"]);
+  for (const m of msgs) assert.match(m.key, MESSAGE_KEY);
+  assert.deepEqual(msgs[0], { key: "aaaa1111.11111111", ts: "2026-12-13T11:46:10.000Z", text: "Please check the plan for slice C5.", raw: "Please check the plan for slice C5.", parts: { text: "Please check the plan for slice C5.", quotes: [] }, promptId: TURN_1, steer: false });
+  assert.equal(msgs[1].promptId, TURN_2);
+  assert.equal(msgs[1].text, "Ship it.");
+  assert.deepEqual(t.managerMessages("2026-12-13T11:46:30.000Z").map((m) => m.key), ["aaaa1111.33333333"]);
+}));
+
+test("codex promptMessage: no hint before the UserMessage is written (C0 P1); matched by turn_id and text after", () => withHome(({ write }) => {
+  const rollout = write(ROLLOUT_NAME_A, jsonl({ timestamp: "2026-12-13T11:46:03.000Z", type: "turn_context", payload: { turn_id: TURN_3, model: "gpt-6-luna" } }));
+  const t = transcriptAt(rollout);
+  assert.equal(t.promptMessage(undefined, { text: "Ship it.", id: TURN_3 }), undefined);
+  write(ROLLOUT_NAME_A, jsonl(userItem(ID_1, TURN_3, "Ship it.", "2026-12-13T11:46:10.000Z")));
+  assert.equal(t.promptMessage(undefined, { text: "Ship it.", id: TURN_3 })?.key, "aaaa1111.11111111");
+  assert.equal(t.promptMessage(undefined, { text: "Ship it.", id: null }), undefined);
+  assert.equal(t.promptMessage(undefined, { text: "Other text", id: TURN_3 }), undefined);
+}));
+
+test("codex completions: T3 relay once per (id, status), CONSULT flagged, unparsed relay skipped; relays are no manager messages", () => withHome(({ write }) => {
+  const rollout = write(ROLLOUT_NAME_A, jsonl(
+    userItem(ID_1, TURN_1, "Delegated task t1 (research) in child thread c1 [completed]:\nreport text", "2026-12-13T11:46:10.000Z"),
+    userItem(ID_2, TURN_1, "Delegated task t2 (build) in child thread c2 [failed]:\nCONSULT: which slice first?", "2026-12-13T11:46:20.000Z"),
+    userItem(ID_3, TURN_1, "Delegated task t1 (research) in child thread c1 [completed]:\nreport again", "2026-12-13T11:46:30.000Z"),
+    userItem(ID_4, TURN_1, "Delegated task broken line", "2026-12-13T11:46:40.000Z"),
+  ));
+  const t = transcriptAt(rollout);
+  assert.deepEqual(t.completions(), [{ id: "t1", status: "completed" }, { id: "t2", status: "failed", consult: true }]);
+  assert.deepEqual(t.managerMessages(), []);
+  assert.deepEqual(t.automatedNotices(), []);
+}));
+
+test("codex toolUseTime: call_id of a custom_tool_call or function_call record -> the record's time", () => withHome(({ write }) => {
+  const rollout = write(ROLLOUT_NAME_A, jsonl(
+    { timestamp: "2026-12-13T11:46:20.000Z", type: "response_item", payload: { type: "custom_tool_call", call_id: "call_apply_1", name: "apply_patch", input: "*** Begin Patch" } },
+    { timestamp: "2026-12-13T11:46:30.000Z", type: "response_item", payload: { type: "function_call", call_id: "call_mcp_1", name: "mcp__t3_code_direct__delegate_task", arguments: "{}" } },
+  ));
+  const t = transcriptAt(rollout);
+  assert.equal(t.toolUseTime("call_mcp_1"), Date.parse("2026-12-13T11:46:30.000Z"));
+  assert.equal(t.toolUseTime("call_apply_1"), Date.parse("2026-12-13T11:46:20.000Z"));
+  assert.equal(t.toolUseTime("call_none"), null);
+  assert.equal(t.toolUseTime(null), null);
+}));
+
+test("lib/transcripts.mjs messages <rollout> --platform codex: messages JSON; unknown platform -> usage exit 2", () => withHome(({ home, write }) => {
+  const rollout = write(ROLLOUT_NAME_A, jsonl(userItem(ID_1, TURN_1, "Please check the plan for slice C5.", "2026-12-13T11:46:10.000Z")));
+  const script = fileURLToPath(new URL("../lib/transcripts.mjs", import.meta.url));
+  const ok = spawnSync(process.execPath, [script, "messages", rollout, "--platform", "codex"], { cwd: home, encoding: "utf8" });
+  assert.equal(ok.status, 0, ok.stderr);
+  const out = JSON.parse(ok.stdout);
+  assert.deepEqual(out.messages.map((m) => m.key), ["aaaa1111.11111111"]);
+  assert.deepEqual(out.notices, []);
+  const bad = spawnSync(process.execPath, [script, "messages", rollout, "--platform", "nope"], { cwd: home, encoding: "utf8" });
+  assert.equal(bad.status, 2);
 }));

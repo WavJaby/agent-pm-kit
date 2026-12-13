@@ -22,7 +22,7 @@ const TOOL_KIND = new Map<string, ToolKind>(
 );
 
 // Keys observed across C0 probe rows (SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, Stop).
-// PreCompact was not reached in C0 (payload fields unverified). turn_id, permission_mode, tool_target_is_remote stay unexposed on HookEvent (S2 T2).
+// PreCompact was not reached in C0 (payload fields unverified). permission_mode, tool_target_is_remote stay unexposed on HookEvent (S2 T2); turn_id reaches it as prompt.id.
 export interface CodexHookInput {
   readonly hook_event_name?: string;
   readonly session_id?: string;
@@ -55,7 +55,7 @@ export function readEvent(stdin: string): HookEvent {
     sessionId: p.session_id ?? null,
     cwd: p.cwd ?? null,
     source: p.source ?? null,
-    prompt: p.prompt == null ? null : { text: p.prompt, id: null },
+    prompt: p.prompt == null ? null : { text: p.prompt, id: p.turn_id ?? null }, // turn_id = the rollout UserMessage's payload turn_id (promptMessage)
     tool: hasTool ? { name: p.tool_name ?? null, kind: p.tool_name == null ? null : (TOOL_KIND.get(p.tool_name) ?? null), input: p.tool_input, response: p.tool_response, useId: p.tool_use_id ?? null } : null,
     subagent: null,
     stopActive: Boolean(p.stop_hook_active),

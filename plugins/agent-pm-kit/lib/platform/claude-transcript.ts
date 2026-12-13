@@ -52,6 +52,12 @@ const RELAY = /^Delegated task (\S+) \(.*\) in child thread \S+ \[([^\]]+)\]:$/;
 // A worker's CONSULT: turn end (rules Worker, Consult / raise): the report's first non-empty line; a question, not a finished report.
 const CONSULT_BODY = /^\s*CONSULT:/;
 
+/** A T3 completion relay's {id, status, consult} from its text: the first line `Delegated task <id> (<title>) in child thread <thread> [<status>]:` (undefined id/status when it does not parse); consult = the report is a CONSULT:. Shared with the Codex reader. */
+export function relayCompletion(text: string): { id?: string; status?: string; consult: boolean } {
+  const [, id, status] = (RELAY.exec((text.split("\n", 1)[0] as string).trimEnd()) ?? []) as Array<string | undefined>;
+  return { id, status, consult: CONSULT_BODY.test(text.slice(text.indexOf("\n") + 1)) };
+}
+
 /** Worker completions the session received: [{id, status[, consult: true]}] in transcript order, one per (id, status); consult = a T3 relay whose report is a CONSULT: question. Native task-notification and T3 relay read through inputRecords; a record that claims either kind but does not parse is skipped. */
 export function completions(path: string | null | undefined): Completion[] {
   const out = [];
@@ -65,8 +71,7 @@ export function completions(path: string | null | undefined): Completion[] {
       id = NOTIFICATION_ID.exec(text)?.[1];
       status = NOTIFICATION_STATUS.exec(text)?.[1];
     } else if (text.startsWith("Delegated task ")) {
-      [, id, status] = (RELAY.exec((text.split("\n", 1)[0] as string).trimEnd()) ?? []) as Array<string | undefined>;
-      consult = CONSULT_BODY.test(text.slice(text.indexOf("\n") + 1));
+      ({ id, status, consult } = relayCompletion(text));
     }
     if (!id || !status || seen.has(`${id} ${status}`)) continue;
     seen.add(`${id} ${status}`);
@@ -112,7 +117,12 @@ const answerLine = (answers: Answer[]): string => answers.map((a) => `${a.header
 export function messageParts(o: TranscriptRecord, asked: Map<string, any> = new Map<string, any>()): MessageParts {
   const answers = answersOf(o, asked);
   if (answers) return { text: "", quotes: [], answers: answers.map(({ header, ...kept }) => kept) };
-  const { text, quotes } = citationParts(recordText(o).trim());
+  return textParts(recordText(o));
+}
+
+/** Typed text of a manager message with its citation quotes: T3 image boilerplate and an unknown T3 header dropped. Shared with the Codex reader. */
+export function textParts(raw: string): MessageParts {
+  const { text, quotes } = citationParts(raw.trim());
   return { text: text.trim().replace(T3_OTHER_HEADER, "").replace(ATTACH_BOILERPLATE, "").trim(), quotes };
 }
 
@@ -126,6 +136,11 @@ function notManager(o: TranscriptRecord, text: string, answers: Answer[] | undef
   if (answers !== undefined) return null;
   if (hasToolResult(o)) return "structural";
   if (a && a.commandMode !== undefined && a.commandMode !== "prompt") return "structural";
+  return textReason(text);
+}
+
+/** Why a manager-typed text is not one, judged on its words alone (T3 sender header, T3-injected text, harness local command), or null. Shared with the Codex reader. */
+export function textReason(text: string): string | null {
   if (T3_HEADER.test(text)) return "t3-header";
   const body = text.replace(T3_OTHER_HEADER, "").trimStart();
   if (T3_INJECTED.some((p) => body.startsWith(p))) return "t3-injected";
