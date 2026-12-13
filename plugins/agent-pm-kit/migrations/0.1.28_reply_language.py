@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 """0.1.28: reply_language moves from the Claude plugin option (userConfig, retired) into <home>/.agent-pm-kit/options.json, the one source every platform reads.
 
-pending: options.json has no reply_language key and the default config dir's settings.json (CLAUDE_CONFIG_DIR, else <home>/.claude) holds a valid BCP-47 reply_language for an agent-pm-kit pluginConfigs entry.
+pending: options.json has no reply_language key and <home>/.claude/settings.json holds a valid BCP-47 reply_language for an agent-pm-kit pluginConfigs entry.
 plan: that value copied into options.json; the userConfig entry note (a value left in settings.json pluginConfigs has no effect any more).
 apply: writes options.json with the key (other keys kept, temp + replace), reads it back; a failure restores the file's bytes (or removes it when it was absent) and raises. An existing key is never overwritten.
 """
@@ -23,7 +23,7 @@ def _opts(root):
 
 
 def _settings(root):
-    return os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(root, ".claude"), "settings.json")
+    return os.path.join(root, ".claude", "settings.json")  # the default dir only: account dirs share this file; CLAUDE_CONFIG_DIR (an account dir) is ignored
 
 
 def _userconfig(root):

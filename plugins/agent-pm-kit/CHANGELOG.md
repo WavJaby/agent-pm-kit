@@ -9,10 +9,14 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - Rule Execution: agents run the project's own formatter and linter on the files they changed, match the surrounding style when there is none, and never reformat code outside the task.
 - Codex hooks: `setup.py hooks --platform codex [--remove]` appends one launcher entry per event (SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PreCompact, Stop) to each Codex home's `hooks.json` (`node "<state>/launch.mjs" hook <Event> --platform codex`, foreign entries and their positions kept) and records them in `setup.json`; doctor row `hooks-codex` reports an entry missing or not trusted.
 
+### Changed
+- Reply language has one kit-owned source, `<state>/options.json`, read on every platform; the Claude plugin option `reply_language` (userConfig) is retired. `setup.py language [TAG]` shows or writes it; doctor row `option-env` is now `reply-language`; migration 0.1.28 copies a value set in the Claude plugin settings once.
+
 ### Fixed
 None.
 
 ### Action needed
+- Set the reply language: run the setup skill's reply language step (`T language <tag>`) unless migration 0.1.28 copied one. Until `options.json` holds `reply_language`, the language note and lang-check stay off on every platform.
 - Codex users: run the setup skill's Codex hooks step (`setup.py hooks --platform codex`), then trust the 6 agent-pm-kit hooks once per Codex home (Codex CLI `/hooks`, or the Codex app's Settings > Hooks).
 
 ## [0.1.27] - 2026-12-12

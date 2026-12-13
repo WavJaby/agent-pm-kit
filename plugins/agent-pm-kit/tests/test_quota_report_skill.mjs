@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { loadedMs, PLUGIN, joinMigrate, withHome } from "./harness.mjs";
+import { loadedMs, PLUGIN, hook, joinMigrate, startPayload, withHome } from "./harness.mjs";
 
 const SKILL = fs.readFileSync(path.join(PLUGIN, "skills", "quota-report", "SKILL.md"), "utf8");
 
@@ -46,6 +46,8 @@ test("quota-report skill: prints only the report path, the page in the reply_lan
   for (const [lang, htmlLang] of [[null, "en"], ["", "en"], ["en", "en"], ["zh-TW", "zh-Hant-TW"]]) {
     if (lang !== null) { // null: no options.json yet
       write(".agent-pm-kit/options.json", { reply_language: lang }); // what setup writes
+      const b = run(hook("bootstrap.mjs"), [], { input: startPayload(home) }); // session start: runs the migration check
+      assert.equal(b.rc, 0, b.err);
       joinMigrate(state, home);
     }
     const r = exec(cmd, args, { extraEnv: env });

@@ -347,7 +347,7 @@ test("bootstrap: pointer + launcher written, unchanged bytes not rewritten, stal
   fs.writeFileSync(root, "/gone");
   run(hook("bootstrap.mjs"), [], { input: "{}" });
   assert.equal(fs.readFileSync(root, "utf8"), PLUGIN);
-  assert.deepEqual(fs.readdirSync(state).sort(), ["launch.mjs", "probe.json", "root"]); // no temp file left; "{}" is no SessionStart: no nudge marker
+  assert.deepEqual(fs.readdirSync(state).sort(), ["launch.mjs", "root"]); // no temp file left; "{}" is no SessionStart: no nudge marker
 }));
 
 test("joinMigrate: throws naming the file when no record, returns on a current record with the lock free, throws 'held' while the lock exists", () => withHome(({ home, state }) => {

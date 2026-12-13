@@ -3171,6 +3171,62 @@ def run_classes_in_parallel(jobs):
     return int(any(rc for _, rc, _ in results))
 
 
+REPLY_LANGUAGE_ID = "0.1.28_reply_language"
+
+
+class ReplyLanguageMigration(unittest.TestCase):
+    """The shipped 0.1.28_reply_language through the real migrate.py on a temp HOME: <home>/.claude/settings.json's plugin option copied into options.json once; an existing key and CLAUDE_CONFIG_DIR are never read."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.home = os.path.join(self.tmp, "home")
+        self.proj = os.path.join(self.tmp, "proj")
+        self.opts = os.path.join(self.home, ".agent-pm-kit", "options.json")
+        self.settings = os.path.join(self.home, ".claude", "settings.json")
+        os.makedirs(os.path.dirname(self.settings))
+        os.makedirs(os.path.dirname(self.opts))
+        os.makedirs(self.proj)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def settings_at(self, path, tag):
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"pluginConfigs": {"agent-pm-kit@marketplace": {"options": {"reply_language": tag}}}}, f)
+
+    def mig(self, *args, env_extra=None):
+        env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CONFIG_DIR"}  # the runner's account dir never leaks in
+        env.update({"HOME": self.home, "USERPROFILE": self.home, **(env_extra or {})})
+        r = subprocess.run([sys.executable, "-I", TOOL, *args, "--project", self.proj], capture_output=True, text=True, env=env)
+        return r.returncode, json.loads(r.stdout)
+
+    def test_copies_the_claude_option_once(self):
+        self.settings_at(self.settings, "zh-TW")
+        self.assertIn(REPLY_LANGUAGE_ID, [m["id"] for m in self.mig("list")[1]])
+        self.assertEqual(self.mig("apply", REPLY_LANGUAGE_ID), (0, {"applied": [REPLY_LANGUAGE_ID]}))
+        with open(self.opts, encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["reply_language"], "zh-TW")
+        self.assertEqual(self.mig("list")[1], [])
+
+    def test_existing_key_is_kept(self):
+        self.settings_at(self.settings, "zh-TW")
+        with open(self.opts, "w", encoding="utf-8") as f:
+            json.dump({"reply_language": "en"}, f)
+        self.assertEqual(self.mig("list")[1], [])
+        self.assertEqual(self.mig("apply", REPLY_LANGUAGE_ID), (0, {"applied": []}))
+        with open(self.opts, encoding="utf-8") as f:
+            self.assertEqual(json.load(f), {"reply_language": "en"})
+
+    def test_only_the_default_config_dir_is_read(self):
+        acct = os.path.join(self.tmp, "acct")
+        os.makedirs(acct)
+        self.settings_at(os.path.join(acct, "settings.json"), "zh-TW")
+        extra = {"CLAUDE_CONFIG_DIR": acct}
+        self.assertEqual(self.mig("list", env_extra=extra)[1], [])
+        self.assertEqual(self.mig("apply", REPLY_LANGUAGE_ID, env_extra=extra), (0, {"applied": []}))
+        self.assertFalse(os.path.exists(self.opts))
+
+
 if __name__ == "__main__":
     if len(sys.argv) > 1:  # `test_migrate.py <Class[.test]> ...`: plain unittest, what each child runs
         unittest.main()
