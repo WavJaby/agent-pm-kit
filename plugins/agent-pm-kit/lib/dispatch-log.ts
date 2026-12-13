@@ -8,7 +8,7 @@
 // post-tool (matcher mcp__t3-code__t3_pending_request, mcp__t3-code__t3_thread_send; answerOf): a PM answer to a worker's question (respond, or a send whose message starts CONSULT-ANSWER:) -> `consult` row {t, ts, session, id, thread, answers, resumed?}.
 //   id = the dispatch row whose thread is the call's threadId; answers = the values (no question text); resumed = the taskId a send to a finished thread started (its completion or cancel reports the attempt: attemptOf).
 //   Plus the routing consult (route_log.py consult; by review when an answer starts with [by review]). No ledger, no such dispatch, no answer: nothing. stop: a CONSULT: relay (completions consult) is a question, no report.
-// Results: Agent tool_response = object; delegate_task tool_response = JSON string under T3 (P0b item 1b), a content-block array [{type:"text", text}] in the P0 echo server; the result carries no worktree path / branch in either runtime.
+// Results: Agent tool_response = object; delegate_task tool_response = JSON string under T3 (P0b item 1b), a content-block array [{type:"text", text}] in the P0 echo server, {content, structuredContent, isError} on Codex (C0 P2; mcpText reads its text); the result carries no worktree path / branch in any runtime.
 // Worktree: with isolation "worktree" the call itself creates the worker's linked worktree, so the dispatch row records the linked worktrees of the code root whose admin
 // entry (<common dir>/worktrees/<name>/gitdir, written once by `git worktree add`) was created between the call's tool_use record (transcript timestamp) and now, minus those an
 // earlier dispatch row holds: [{path}]. Several in one window (parallel calls) are all recorded: `docs_state.py show` keeps every one `in use`.
@@ -187,8 +187,8 @@ export function postToolRows(p: Pick<HookEvent, "tool" | "sessionId">, ts: strin
   return [{ t: "dispatch", ...dispatch }, ...rows].map((r) => ({ ...base, ...r })); // JSON.stringify drops the undefined optional fields
 }
 
-/** Text of an MCP tool result: a JSON string under T3, a content-block array [{type:"text", text}] in the P0 echo server; undefined otherwise. */
-const mcpText = (r: any): any => (typeof r === "string" ? r : r?.[0]?.text);
+/** Text of an MCP tool result: a JSON string under T3 (Claude), a content-block array [{type:"text", text}] in the P0 echo server, {content, structuredContent, isError} on Codex (C0 P2); undefined otherwise. */
+const mcpText = (r: any): any => (typeof r === "string" ? r : Array.isArray(r) ? r[0]?.text : r?.content?.[0]?.text);
 
 /** The attempt a task id belongs to: a PM answer's fresh task (consult `resumed`) -> the dispatch id it resumes; any other id -> itself. */
 const attemptOf = (ledgerRows: any[], taskId: string): any => ledgerRows.find((r) => r.t === "consult" && r.resumed === taskId)?.id ?? taskId;
