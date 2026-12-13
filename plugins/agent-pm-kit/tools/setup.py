@@ -35,6 +35,9 @@ The skill (skills/setup/SKILL.md) asks the user; this tool only does what a choi
   settings --platform codex: <home>/rules/agent-pm-kit.rules = prefix_rule(decision="forbidden") per snippets permissions.deny entry, checked with `codex execpolicy check` when codex is on PATH.
   compare lists `older_pm_kit` sections of the user's files (match same | differs); apply refuses while a `same` one is loaded; drop-old removes them (+ --sections named differs ones) on the user's yes.
   A file at setup's path that setup did not write = conflict, rc 1, nothing changed; a failed write puts every file of that apply back. backup --platform saves every file setup may write; `restore DIR` undoes.
+`hooks --platform codex [--remove]`: per Codex home, appends one group per dispatcher event (SessionStart UserPromptSubmit PreToolUse PostToolUse PreCompact Stop) at the end of that event's list in <home>/hooks.json,
+  command `node "<state>/launch.mjs" hook <Event> --platform codex`, timeout CODEX_HOOK_TIMEOUT; foreign groups and their positions unchanged; idempotent; records them in setup.json platforms."codex-hooks";
+  --remove deletes only recorded groups. Backup first. Never writes config.toml [hooks.state]: the user trusts the 6 hooks once (output "next": Codex CLI /hooks or the app's Settings > Hooks).
 `t3 yes|no`: records the user's T3 Code answer as setup.json "t3" (true|false); false keeps the pacing bands' T3 text (self-queued /compact) off even inside a T3 session.
 `antigravity [yes|no]`: no answer -> JSON {"agy": path | null} (tools.json, PATH, the installer's directory). yes -> stores agy's path in <state>/tools.json "agy" (scheduled jobs start with a minimal PATH) and records setup.json "antigravity": true,
 so quota_sample runs the official agy `/usage` (0 tokens) every 300 s; rc 1 when agy is not found. no -> records false: the sampler stays off.
@@ -56,7 +59,7 @@ a different scalar is a conflict, listed and kept unless its dotted path is in -
   delete --files a,b: deletes those store files after backup, on the user's yes; a file outside the project's stores -> refused. remove: reverts every off where the file still holds what setup wrote.
 
 Reads: rules/{shared,pm,worker}/*.md, rules/modules.json, rules/modules/*.md, settings/snippets.json, <config>/rules/agent-pm-kit, ~/.gemini, every Codex home, .claude-plugin/plugin.json, <config>/{CLAUDE.md,settings.json}, every account's config dir, <state>/{setup.json,config-links.json,tools.json}, PATH
-Writes: backup, restore, settings change the files named above; sync: <state>/rules/{shared,pm,worker}, <state>/setup.json, <codex home>/AGENTS.override.md; apply/remove: <state>/rules, <state>/setup.json, <config>/rules/agent-pm-kit{,-personal} per group dir, <state>/personal/ when absent; --platform: ~/.gemini/config/rules/agent-pm-kit-*.md, <codex home>/{AGENTS.override.md,rules/agent-pm-kit.rules,config.toml (--store-root)}, drop-old: the user's AGENTS.md / GEMINI.md; links apply writes a backup, <state>/config-links.json and the links in each mirror dir
+Writes: backup, restore, settings change the files named above; sync: <state>/rules/{shared,pm,worker}, <state>/setup.json, <codex home>/AGENTS.override.md; apply/remove: <state>/rules, <state>/setup.json, <config>/rules/agent-pm-kit{,-personal} per group dir, <state>/personal/ when absent; --platform: ~/.gemini/config/rules/agent-pm-kit-*.md, <codex home>/{AGENTS.override.md,rules/agent-pm-kit.rules,config.toml (--store-root),hooks.json (hooks)}, drop-old: the user's AGENTS.md / GEMINI.md; links apply writes a backup, <state>/config-links.json and the links in each mirror dir
 Default: mutating
 """
 import argparse, glob, hashlib, json, os, re, shutil, stat, subprocess, sys, tempfile
@@ -1314,11 +1317,89 @@ def platform_remove(plat):
     return out
 
 
+# Codex hooks (S2 H1 a): one launcher group per event the dispatcher (hooks/run.mjs via `launch.mjs hook`) serves, in each home's hooks.json.
+# Codex trusts a user hooks.json handler by its definition hash (event, matcher, handler config) under a positional key
+# `<hooks file>:<event_snake>:<group i>:<handler j>` in config.toml [hooks.state] -> command + timeout fixed, groups only appended (an insert shifts a foreign group's i
+# and drops its trust); plugin updates never re-ask. [hooks.state] is the user's consent: never written here.
+CODEX_HOOK_EVENTS = ("SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PreCompact", "Stop")
+CODEX_HOOK_ENTRY_MAX = 130  # largest per-entry timeout in hooks/hooks.json (Stop entries) = the dispatcher's own outer bound (hook-run.ts outerTimeoutSec); selftest checks it
+CODEX_HOOK_START = 10  # node start + dispatcher load + merge around the parallel entries: P6 measured hooks <= 3 ms inside node, node start unmeasured -> the smallest entry timeout in hooks.json as margin
+CODEX_HOOK_TIMEOUT = CODEX_HOOK_ENTRY_MAX + CODEX_HOOK_START  # seconds; a change re-asks trust for all 6 groups
+# No additionalContextLimit key: Codex's default applies; the plan names no needed value and P3 left the limit untested -> adding one now would be a guess that also costs a re-trust.
+CODEX_TRUST_STEP = "trust the agent-pm-kit hooks once per Codex home: Codex CLI `/hooks`, or the Codex app's Settings > Hooks"
+
+
+def codex_hook_group(event):
+    state = state_root().replace("\\", "/")
+    return {"hooks": [{"type": "command", "command": f'node "{state}/launch.mjs" hook {event} --platform codex', "timeout": CODEX_HOOK_TIMEOUT}]}
+
+
+def codex_hooks_file(h):
+    return os.path.join(h, "hooks.json")
+
+
+def codex_hooks(remove=False):
+    """`hooks --platform codex [--remove]`: appends setup's groups to each home's hooks.json (never inserts or reorders), records them in setup.json platforms."codex-hooks"
+    {home: {event: group}}; a recorded group that differs from today's (state dir or timeout changed) is replaced in place (same i). --remove deletes only recorded groups.
+    Unparseable hooks.json or a non-list event value = conflict, that home untouched. Backup first; `restore DIR` undoes."""
+    homes = codex_homes()
+    if not homes:
+        return {"present": False}
+    rec = dict(platforms_record().get("codex-hooks") or {})
+    out = {"backup": backup_files([codex_hooks_file(h) for h in homes]), "homes": [], "conflicts": []}
+    for h in homes:
+        p = codex_hooks_file(h)
+        key = os.path.abspath(h)
+        raw = read_bytes(p)
+        try:
+            doc = json.loads(raw.decode("utf-8-sig")) if raw and raw.strip() else {}
+            hooks = doc.setdefault("hooks", {}) if isinstance(doc, dict) else None
+            if not isinstance(hooks, dict) or any(not isinstance(hooks.get(e, []), list) for e in CODEX_HOOK_EVENTS):
+                raise ValueError("hooks is not an object of event lists")
+        except ValueError as e:
+            out["conflicts"].append({"path": p, "status": "conflict", "error": str(e)[:200]})
+            continue
+        mine = dict(rec.get(key) or {})
+        row = {"home": h, "file": p, "added": [], "replaced": [], "removed": [], "same": []}
+        for ev in CODEX_HOOK_EVENTS:
+            arr, old = hooks.get(ev, []), mine.get(ev)
+            if remove:
+                if old is not None and old in arr:
+                    arr.remove(old)
+                    row["removed"].append(ev)
+                mine.pop(ev, None)
+                if ev in hooks and not arr:
+                    del hooks[ev]
+                continue
+            new = codex_hook_group(ev)
+            if new in arr:
+                row["same"].append(ev)
+            elif old is not None and old in arr:
+                arr[arr.index(old)] = new
+                row["replaced"].append(ev)
+            else:
+                arr.append(new)
+                row["added"].append(ev)
+            hooks[ev] = arr
+            mine[ev] = new
+        if mine:
+            rec[key] = mine
+        else:
+            rec.pop(key, None)
+        if row["added"] or row["replaced"] or row["removed"]:
+            write_bytes(p, (json.dumps(doc, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
+        out["homes"].append(row)
+    save_platform("codex-hooks", rec or None)
+    if not remove:
+        out["next"] = CODEX_TRUST_STEP
+    return out
+
+
 def platform_targets(plat):
     """-> every path setup may write for plat: what backup --platform saves."""
     if plat == "antigravity":
         return user_files(plat) + list(agy_paths().values()) + [t3_manifest(d) for d in t3_instances()]
-    return [p for h in codex_homes() for p in (*codex_paths(h), os.path.join(h, "config.toml"))]
+    return [p for h in codex_homes() for p in (*codex_paths(h), os.path.join(h, "config.toml"), codex_hooks_file(h))]
 
 
 def backup_files(paths):
@@ -2342,6 +2423,49 @@ def platforms_selftest(ok, run):
         ok("platforms" not in read_json(os.path.join(h, st, "setup.json")), "codex remove: record left")
 
 
+def codex_hooks_selftest(ok, run):
+    """hooks --platform codex on temp homes: absent; append-only beside foreign groups (their i kept); rerun no byte; a foreign group added later stays put; remove only setup's; conflict untouched."""
+    events = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PreCompact", "Stop"]  # spec (plan S2 H1), written out
+    with open(os.path.join(PLUGIN_ROOT, "hooks", "hooks.json"), encoding="utf-8") as f:
+        touts = [x["timeout"] for gs in json.load(f)["hooks"].values() for g in gs for x in g["hooks"] if "timeout" in x]
+    ok(CODEX_HOOK_ENTRY_MAX == max(touts) and CODEX_HOOK_START == min(touts), f"codex hooks: timeout constants drifted from hooks/hooks.json {sorted(set(touts))}")
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as h:
+        ok(run(h, "hooks", "--platform", "codex") == {"present": False}, "codex hooks absent: not present")
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as h:
+        home = os.path.join(h, ".codex")
+        os.makedirs(home)
+        p = os.path.join(home, "hooks.json")
+        fa = {"matcher": "startup", "hooks": [{"type": "command", "command": "foreign-a", "timeout": 5}]}
+        fb, fc = {"hooks": [{"type": "command", "command": "foreign-b"}]}, {"hooks": [{"type": "command", "command": "foreign-c"}]}
+        fp = {"hooks": [{"type": "command", "command": "foreign-perm"}]}
+        foreign = {"hooks": {"SessionStart": [fa], "Stop": [fb, fc], "PermissionRequest": [fp]}}
+        write_bytes(p, json.dumps(foreign).encode())
+        a = run(h, "hooks", "--platform", "codex")
+        doc = read_json(p)["hooks"]
+        state = os.path.join(h, f".{NAME}").replace("\\", "/")
+        mine = lambda ev: {"hooks": [{"type": "command", "command": f'node "{state}/launch.mjs" hook {ev} --platform codex', "timeout": max(touts) + min(touts)}]}
+        ok(doc["SessionStart"] == [fa, mine("SessionStart")] and doc["Stop"] == [fb, fc, mine("Stop")] and doc["PermissionRequest"] == [fp]
+           and all(doc[e] == [mine(e)] for e in events if e not in ("SessionStart", "Stop")), f"codex hooks: not appended after foreign groups: {doc}")
+        ok(a["homes"][0]["added"] == events and "/hooks" in a.get("next", "") and os.path.isdir(a.get("backup", "")), f"codex hooks: output {a}")
+        ok(not os.path.exists(os.path.join(home, "config.toml")), "codex hooks: config.toml written")
+        rec = read_json(os.path.join(h, f".{NAME}", "setup.json"))["platforms"]["codex-hooks"]
+        ok(rec == {os.path.abspath(home): {e: mine(e) for e in events}}, f"codex hooks: record {rec}")
+        b1 = read_bytes(p)
+        ok(run(h, "hooks", "--platform", "codex")["homes"][0]["same"] == events and read_bytes(p) == b1, "codex hooks: rerun changed hooks.json")
+        d = read_json(p)
+        fd = {"hooks": [{"type": "command", "command": "foreign-d"}]}
+        d["hooks"]["Stop"].append(fd)
+        write_bytes(p, json.dumps(d).encode())
+        run(h, "hooks", "--platform", "codex")
+        ok(read_json(p)["hooks"]["Stop"] == [fb, fc, mine("Stop"), fd], "codex hooks: rerun moved a later foreign group")
+        r = run(h, "hooks", "--platform", "codex", "--remove")
+        ok(read_json(p)["hooks"] == {"SessionStart": [fa], "Stop": [fb, fc, fd], "PermissionRequest": [fp]} and r["homes"][0]["removed"] == events, f"codex hooks remove: {read_json(p)}")
+        ok("codex-hooks" not in (read_json(os.path.join(h, f".{NAME}", "setup.json")).get("platforms") or {}), "codex hooks remove: record kept")
+        write_bytes(p, b"{not json")
+        c = run(h, "hooks", "--platform", "codex", rc=1)
+        ok(read_bytes(p) == b"{not json" and c["conflicts"][0]["path"] == p, f"codex hooks: conflict {c}")
+
+
 def modules_selftest(ok, run):
     """Rule modules on a fixture manifest (--fake-modules; the shipped set is empty): compare rows, the flat installed set, the recorded set (kept when --modules is omitted,
     shared by Antigravity and Codex), rules_sha scope, a retired merge record refused, a broken manifest refused. Expected values are literals or spec_sha."""
@@ -2973,6 +3097,7 @@ def selftest():
     links_selftest(ok, run)
     rules_link_selftest(ok, run)
     platforms_selftest(ok, run)
+    codex_hooks_selftest(ok, run)
     personal_selftest(ok, run)
     modules_selftest(ok, run)
     group_selftest(ok, run)
@@ -2984,7 +3109,7 @@ def selftest():
     ok(real_after == real_before, "the real config dir changed")
     ok((sorted(os.listdir(real_state)) if os.path.isdir(real_state) else None) == real_state_before, "the real state root changed")
     ok(real_other() == real_other_before, "a real Codex home or ~/.gemini changed")
-    print(f"{'FAIL' if fails else 'PASS'} selftest: {len(fails)} failures, rules, rules-link, rule modules, rules sync, rule tree guards, config-links, Antigravity and Codex fixture homes, personal store")
+    print(f"{'FAIL' if fails else 'PASS'} selftest: {len(fails)} failures, rules, rules-link, rule modules, rules sync, rule tree guards, config-links, Antigravity and Codex fixture homes, Codex hooks, personal store")
     return 1 if fails else 0
 
 
@@ -3024,7 +3149,7 @@ def platform_main(a, split):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("mode", nargs="?", choices=["backup", "restore", "compare", "apply", "remove", "settings", "drop-old", "links", "t3", "antigravity", "memory", "sync"])
+    ap.add_argument("mode", nargs="?", choices=["backup", "restore", "compare", "apply", "remove", "settings", "drop-old", "links", "t3", "antigravity", "memory", "sync", "hooks"])
     ap.add_argument("path", nargs="?", help="restore: backup dir; links: plan or apply; t3: yes or no; antigravity: yes, no or nothing (detect); memory: status, off, list, delete or remove")
     ap.add_argument("--config-dir", help="Claude config dir (default: CLAUDE_CONFIG_DIR, else ~/.claude)")
     ap.add_argument("--choice", choices=["import", "skip"], help="apply: import = link core rules + the chosen modules to Claude; skip = remove our Claude rules link, with the module set still recorded")
@@ -3042,6 +3167,7 @@ def main():
     ap.add_argument("--fail-write", action="append", default=[], help=argparse.SUPPRESS)  # selftest: a write to this path raises (restore path)
     ap.add_argument("--project", help="memory: the project's main checkout root (default: cwd)")
     ap.add_argument("--files", default="", help="memory delete: comma-separated files from `memory list`")
+    ap.add_argument("--remove", action="store_true", help="hooks --platform codex: delete only the groups setup recorded")
     ap.add_argument("--selftest", action="store_true", help="fixture homes in temp dirs; never touches the real config dir")
     a = ap.parse_args()
     if a.selftest:
@@ -3055,6 +3181,14 @@ def main():
         ap.error("--modules goes with apply")
     if a.keep is not None and a.mode != "apply":
         ap.error("--keep goes with apply")
+    if a.remove and a.mode != "hooks":
+        ap.error("--remove goes with hooks")
+    if a.mode == "hooks":
+        if a.platform != "codex":
+            ap.error("hooks needs --platform codex (Claude and Antigravity load the plugin's own hooks)")
+        out = codex_hooks(a.remove)
+        emit(out)
+        return 1 if out.get("conflicts") else 0
     if a.platform != "claude" and a.mode in ("backup", "compare", "apply", "remove", "settings", "drop-old"):
         return platform_main(a, split)
     if a.mode == "memory":

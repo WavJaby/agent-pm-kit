@@ -7,12 +7,13 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 ### Added
 - `route.py rank` detects surplus accounts (projected 7 d burn under the 5 h-clamped target with the 5 h window not filling), prints a `SURPLUS` line, picks the account's fastest timed good-enough cell (ties broken by cost; cheapest with `no timed cell` when none has enough own runs), and records the surplus basis in the pick log; the manual `Route: surplus` brief line is retired.
 - Rule Execution: agents run the project's own formatter and linter on the files they changed, match the surrounding style when there is none, and never reformat code outside the task.
+- Codex hooks: `setup.py hooks --platform codex [--remove]` appends one launcher entry per event (SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PreCompact, Stop) to each Codex home's `hooks.json` (`node "<state>/launch.mjs" hook <Event> --platform codex`, foreign entries and their positions kept) and records them in `setup.json`; doctor row `hooks-codex` reports an entry missing or not trusted.
 
 ### Fixed
 None.
 
 ### Action needed
-None.
+- Codex users: run the setup skill's Codex hooks step (`setup.py hooks --platform codex`), then trust the 6 agent-pm-kit hooks once per Codex home (Codex CLI `/hooks`, or the Codex app's Settings > Hooks).
 
 ## [0.1.27] - 2026-12-12
 

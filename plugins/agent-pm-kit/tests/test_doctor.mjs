@@ -16,6 +16,8 @@ import {
   classifyPersonalStore,
   classifyRoutingOffer,
   classifyRulesAntigravity,
+  classifyCodexHooks,
+  codexTrustedKeys,
   classifyRulesClaude,
   classifyRulesCodex,
   classifySamplerRows,
@@ -271,6 +273,7 @@ test("registry order: migrations follows hook-errors, the other checks follow in
     "migrations",
     "rules-claude",
     "rules-codex",
+    "hooks-codex",
     "rules-antigravity",
     "config-links",
     "scheduled-jobs",
@@ -408,6 +411,32 @@ test("classifyRulesCodex: not tested, pass, warn, fail conflict, migration refus
   const bad = classifyRulesCodex({ status: 0, stdout: "not json", stderr: "" }, FAKE_CTX);
   assert.equal(bad.status, "fail");
   assert.match(bad.reason, /^check error: unparseable output/);
+});
+
+test("classifyCodexHooks: own groups present and trusted by positional key; missing, untrusted, not installed", () => {
+  const home = path.resolve("/fake/codex");
+  const file = path.join(home, "hooks.json");
+  const g = (ev) => ({ hooks: [{ type: "command", command: `node "/s/launch.mjs" hook ${ev} --platform codex`, timeout: 140 }] });
+  const foreign = { hooks: [{ type: "command", command: "foreign" }] };
+  const hooks = { hooks: { SessionStart: [foreign, g("SessionStart")], Stop: [g("Stop")] } };
+  const rec = { [home]: { SessionStart: g("SessionStart"), Stop: g("Stop") } };
+  const key = (ev, i) => JSON.stringify(`${file}:${ev}:${i}:0`);
+  const both = `[hooks.state.${key("session_start", 1)}]\ntrusted_hash = "sha256:aa"\n\n[hooks.state]\n${key("stop", 0)} = { enabled = true, trusted_hash = "sha256:bb" }\n`;
+  assert.deepEqual([...codexTrustedKeys(both)].sort(), [`${file}:session_start:1:0`, `${file}:stop:0:0`]);
+  assert.equal(classifyCodexHooks(rec, []).status, "not tested");
+  assert.equal(classifyCodexHooks(rec, [{ home, hooks, toml: both }]).status, "pass");
+  const wrongI = both.replace(key("session_start", 1), key("session_start", 0));
+  const untrusted = classifyCodexHooks(rec, [{ home, hooks, toml: wrongI }]);
+  assert.equal(untrusted.status, "warn");
+  assert.match(untrusted.reason, /1 agent-pm-kit hook\(s\) not trusted: .*\/hooks.*Settings > Hooks/);
+  assert.deepEqual(untrusted.detail.untrusted, [`${file} SessionStart`]);
+  const missing = classifyCodexHooks(rec, [{ home, hooks: { hooks: { Stop: [g("Stop")] } }, toml: both }]);
+  assert.equal(missing.status, "fail");
+  assert.deepEqual(missing.detail.missing, [`${file} SessionStart`]);
+  const none = classifyCodexHooks(null, [{ home, hooks: null, toml: "" }]);
+  assert.equal(none.status, "warn");
+  assert.equal(none.reason, "Codex hooks not installed");
+  assert.match(none.fix.action, /setup\.py hooks --platform codex/);
 });
 
 test("classifyRulesAntigravity: not tested, pass (ignoring unselected absent), warn, fail conflict, unparseable", () => {
