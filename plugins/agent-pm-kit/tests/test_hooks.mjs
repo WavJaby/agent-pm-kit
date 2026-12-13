@@ -40,6 +40,13 @@ test("session-acct: no login -> acct null; malformed payload -> exit 0, no row",
   assert.equal(rows(path.join(state, "session-acct.jsonl"))[0].acct, null);
 }));
 
+test("session-acct --platform codex: the Codex budget key and CODEX_HOME's dir name, never the Claude login", () => withHome(({ home, state, run, write }) => {
+  write(".claude.json", { oauthAccount: { accountUuid: "uuid-default" } });
+  const extraEnv = { CODEX_HOME: path.join(home, ".codex-b") };
+  assert.equal(run(hook("session-acct.mjs"), [], { input: startPayload(home), extraEnv, platform: "codex" }).rc, 0);
+  assert.deepEqual({ ...rows(path.join(state, "session-acct.jsonl"))[0], t: 0 }, { t: 0, session_id: SID, acct: "codex", cfg: ".codex-b", source: "startup", thread: "" });
+}));
+
 test("last-stop: epoch seconds per session; ids that are not a UUID write nothing", () => withHome(({ home, state, run }) => {
   const t0 = Math.floor(Date.now() / 1000);
   assert.equal(run(hook("last-stop.mjs"), [], { input: stopPayload(home) }).rc, 0);

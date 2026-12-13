@@ -67,6 +67,21 @@ class Parity(unittest.TestCase):
                 got = [json.loads(subprocess.run(argv, env=env, capture_output=True, text=True, encoding="utf-8", check=True).stdout) for argv in (node, py)]
                 self.assertEqual(got, [want, want], codex_home)
 
+    def test_codex_session_row(self):
+        # lib/session-acct.ts CODEX_ACCT = quota_lib's Codex budget key; a Codex row beside a Claude one is read by the attribution (account_map) and the seat readers
+        url = "file:///" + os.path.join(ROOT, "lib", "session-acct.ts").replace("\\", "/").lstrip("/")
+        node = run([shutil.which("node"), "--input-type=module", "-e", f"import {{ CODEX_ACCT }} from {json.dumps(url)}; console.log(JSON.stringify(CODEX_ACCT))"], ROOT)
+        with tempfile.TemporaryDirectory() as d:
+            log = os.path.join(d, "session-acct.jsonl")
+            claude, codex = "0e69b4ff-1111-4222-8333-444455556666", "0e69b4ff-1111-4222-8333-4444aaaa1111"
+            with open(log, "w", encoding="utf-8") as f:
+                for sid, acct, cfg, thread in ((claude, "7bc0261905eb", ".claude", ""), (codex, node, ".codex", "thread-1")):
+                    f.write(json.dumps({"t": 1, "session_id": sid, "acct": acct, "cfg": cfg, "source": "startup", "thread": thread}) + "\n")
+            code = (f"import sys, json; sys.path[:0] = [{SCRIPTS!r}, {PROJECT_DOCS_TOOLS!r}]; import quota_lib as q, _project as p; "
+                    f"resolve, default = q.account_map(log={log!r}, home={d!r}, samples={os.path.join(d, 'none.jsonl')!r}); "
+                    f"print(json.dumps([q.CODEX_ACCT, resolve({codex!r}, 2), resolve({claude!r}, 2), default, p.seat({codex!r}, {log!r})]))")
+            self.assertEqual(run([sys.executable, "-c", code], d), [node, node, "7bc0261905eb", "7bc0261905eb", "thread-1"])
+
     def test_lock_protocol_equal(self):
         # lib/lockfile.ts and _paths.locked are one exclusive-create protocol: same file mode, poll interval, stale age (test_paths_equal) and the ledger lock path of both runtimes
         url = "file:///" + os.path.join(ROOT, "lib", "lockfile.ts").replace("\\", "/").lstrip("/")
