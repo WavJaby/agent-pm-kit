@@ -79,11 +79,6 @@ export function replyIsRead(env: NodeJS.ProcessEnv = process.env): boolean {
   return Boolean(env.T3CODE_THREAD_ID) || env.CLAUDE_CODE_ENTRYPOINT !== PRINT_ENTRYPOINT;
 }
 
-/** Raw reply_language plugin userConfig value as Claude Code passes it to hook processes; undefined when unset. */
-export function replyLanguageOption(env: NodeJS.ProcessEnv = process.env): string | undefined {
-  return env.CLAUDE_PLUGIN_OPTION_REPLY_LANGUAGE;
-}
-
 // Config dir the CLI resolves for env: CLAUDE_CONFIG_DIR made absolute (the CLI does no '~' expansion), else ~/.claude. One rule for account.mjs and statusline.mjs.
 export function configDir(env: NodeJS.ProcessEnv = process.env): string {
   return env.CLAUDE_CONFIG_DIR ? path.resolve(env.CLAUDE_CONFIG_DIR) : path.join(home(), ".claude");

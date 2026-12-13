@@ -38,6 +38,7 @@ The skill (skills/setup/SKILL.md) asks the user; this tool only does what a choi
 `hooks --platform codex [--remove]`: per Codex home, appends one group per dispatcher event (SessionStart UserPromptSubmit PreToolUse PostToolUse PreCompact Stop) at the end of that event's list in <home>/hooks.json,
   command `node "<state>/launch.mjs" hook <Event> --platform codex`, timeout CODEX_HOOK_TIMEOUT; foreign groups and their positions unchanged; idempotent; records them in setup.json platforms."codex-hooks";
   --remove deletes only recorded groups. Backup first. Never writes config.toml [hooks.state]: the user trusts the 6 hooks once (output "next": Codex CLI /hooks or the app's Settings > Hooks).
+`language [TAG]`: writes <state>/options.json reply_language, the one source every platform's hooks and tools read (other keys kept); no TAG shows it; TAG a BCP-47 tag (en, zh-TW), "" = none.
 `t3 yes|no`: records the user's T3 Code answer as setup.json "t3" (true|false); false keeps the pacing bands' T3 text (self-queued /compact) off even inside a T3 session.
 `antigravity [yes|no]`: no answer -> JSON {"agy": path | null} (tools.json, PATH, the installer's directory). yes -> stores agy's path in <state>/tools.json "agy" (scheduled jobs start with a minimal PATH) and records setup.json "antigravity": true,
 so quota_sample runs the official agy `/usage` (0 tokens) every 300 s; rc 1 when agy is not found. no -> records false: the sampler stays off.
@@ -67,7 +68,7 @@ from datetime import datetime
 
 PLUGIN_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 sys.path.insert(0, os.path.join(PLUGIN_ROOT, "skills", "delegation-orchestrator", "scripts"))
-from _paths import LOCK_STALE_S, LOCK_WAIT_S, NAME, agy_path, codex_homes, config_dirs, locked, personal_index, replace, state_root  # the one Python home of the name and the state root (lib/paths.ts is the other)
+from _paths import BCP47, LOCK_STALE_S, LOCK_WAIT_S, NAME, agy_path, codex_homes, config_dirs, locked, personal_index, replace, state_root  # the one Python home of the name and the state root (lib/paths.ts is the other)
 RULES_DIR = os.path.join(PLUGIN_ROOT, "rules")  # core rule files in shared/ pm/ worker/; modules.json + modules/ beside them (MOD_ROOT)
 AUDIENCES = ("shared", "pm", "worker")  # one dir per audience, the same in <state>/rules; only shared/ reaches a platform's global rules, pm/ + worker/ come from the role-rules hook
 BINDS_DIR = {"all": "shared", "pm": "pm", "workers": "worker"}  # a module's binds -> its audience dir
@@ -3081,6 +3082,9 @@ def selftest():
         run(home, "apply", "--choice", "skip")
         ok(read_json(os.path.join(home, "." + NAME, "setup.json")).get("t3") is False, "apply dropped the t3 answer")
         ok(run(home, "t3", "yes") == {"t3": True}, "t3 yes: record")
+        ok(run(home, "language", "zh-TW") == {"reply_language": "zh-TW"} and read_json(os.path.join(home, "." + NAME, "options.json")) == {"reply_language": "zh-TW"}, "language zh-TW: options.json")
+        ok(run(home, "language") == {"reply_language": "zh-TW"}, "language: show")
+        ok(run(home, "language", "") == {"reply_language": ""} and read_json(os.path.join(home, "." + NAME, "options.json")) == {"reply_language": ""}, "language none: empty tag kept")
         fake_agy = os.path.join(home, "fake-agy.exe")
         open(fake_agy, "w").close()
         with open(os.path.join(home, "." + NAME, "tools.json"), "w", encoding="utf-8") as f:
@@ -3149,8 +3153,8 @@ def platform_main(a, split):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("mode", nargs="?", choices=["backup", "restore", "compare", "apply", "remove", "settings", "drop-old", "links", "t3", "antigravity", "memory", "sync", "hooks"])
-    ap.add_argument("path", nargs="?", help="restore: backup dir; links: plan or apply; t3: yes or no; antigravity: yes, no or nothing (detect); memory: status, off, list, delete or remove")
+    ap.add_argument("mode", nargs="?", choices=["backup", "restore", "compare", "apply", "remove", "settings", "drop-old", "links", "t3", "language", "antigravity", "memory", "sync", "hooks"])
+    ap.add_argument("path", nargs="?", help="restore: backup dir; links: plan or apply; t3: yes or no; language: BCP-47 tag or \"\" (none), omitted = show; antigravity: yes, no or nothing (detect); memory: status, off, list, delete or remove")
     ap.add_argument("--config-dir", help="Claude config dir (default: CLAUDE_CONFIG_DIR, else ~/.claude)")
     ap.add_argument("--choice", choices=["import", "skip"], help="apply: import = link core rules + the chosen modules to Claude; skip = remove our Claude rules link, with the module set still recorded")
     ap.add_argument("--modules", help="apply: comma-separated module names from rules/modules.json (\"\" = none; omitted = the recorded set)")
@@ -3260,6 +3264,17 @@ def main():
             ap.error("t3 needs yes or no")
         write_record({**setup_record(), "t3": a.path == "yes"})
         emit({"t3": a.path == "yes"})
+    elif a.mode == "language":
+        opts = os.path.join(state_root(), "options.json")
+        if a.path is None:
+            emit({"reply_language": read_json(opts).get("reply_language")})
+        else:
+            tag = a.path.strip()
+            if tag and not BCP47.match(tag):
+                ap.error("language takes a BCP-47 tag (en, zh-TW) or \"\" for none")
+            with locked(opts):
+                write_if_changed(opts, (json.dumps({**read_json(opts), "reply_language": tag}, indent=1, ensure_ascii=False) + "\n").encode("utf-8"))
+            emit({"reply_language": tag})
     elif a.mode == "antigravity":
         agy = agy_path()
         if a.path is None:

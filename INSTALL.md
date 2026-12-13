@@ -49,7 +49,7 @@ Core rules in `rules/shared/`, `rules/pm/` and `rules/worker/` (roles, decision 
 | `commits` | Conventional Commits, no agent attribution trailer, task-named branches; enables the empty attribution settings snippet. | PM and workers |
 | `efficiency` | Grep before reading, batch independent calls, and keep logs to files. | PM and workers |
 
-In Claude Code, the `reply_language` plugin option sets the PM's closing-message language. The PM gets the full note at session start and a short reminder on each prompt. The Stop check applies to Chinese (`zh*`) reply languages.
+Setup asks the reply language (`setup.py language <tag>`, stored as `reply_language` in `~/.agent-pm-kit/options.json`); it sets the PM's closing-message language on every platform. The PM gets the full note at session start and a short reminder on each prompt. The Stop check applies to Chinese (`zh*`) reply languages.
 
 `setup.py --selftest` checks that the manifest matches module files, core rules do not name optional modules, and each rule line lives in one file.
 
@@ -86,7 +86,7 @@ With T3 Code (the `t3` CLI, found through `T3CODE_CLI_PATH` or PATH), keep-alive
 
 ## Settings
 
-Global options such as reply language are plugin options: `/plugin` → agent-pm-kit → configure. Skill defaults and their meanings are in `skills/<skill>/config.defaults.json`; current delegation-orchestrator settings include quota thresholds, context bands, worker context caps and routing. Changed keys go in `~/.agent-pm-kit/<skill>/config.json`. Show or edit them with `uv run --no-project --quiet "$ROOT/tools/config.py" show | set KEY VALUE | unset KEY`. Set account policy with `config.py accounts NAME --policy pace|burn|unlimited|stop [--until WHEN | --for DURATION] [--reset-at WHEN] [--plan LABEL]`; names come from `tools/accounts.py list`. `--reset-at` records an early reset of the manager's seven-day window. `burn` and `unlimited` without an end stop at the next seven-day reset; `stop` without an end lasts until use falls back to its linear share or the window resets.
+Global options such as reply language are kept in `~/.agent-pm-kit/options.json`, written by setup, not plugin options. Skill defaults and their meanings are in `skills/<skill>/config.defaults.json`; current delegation-orchestrator settings include quota thresholds, context bands, worker context caps and routing. Changed keys go in `~/.agent-pm-kit/<skill>/config.json`. Show or edit them with `uv run --no-project --quiet "$ROOT/tools/config.py" show | set KEY VALUE | unset KEY`. Set account policy with `config.py accounts NAME --policy pace|burn|unlimited|stop [--until WHEN | --for DURATION] [--reset-at WHEN] [--plan LABEL]`; names come from `tools/accounts.py list`. `--reset-at` records an early reset of the manager's seven-day window. `burn` and `unlimited` without an end stop at the next seven-day reset; `stop` without an end lasts until use falls back to its linear share or the window resets.
 
 ## State
 

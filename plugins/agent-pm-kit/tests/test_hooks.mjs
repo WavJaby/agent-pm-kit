@@ -360,23 +360,17 @@ test("joinMigrate: throws naming the file when no record, returns on a current r
   assert.throws(() => joinMigrate(state, home, PLUGIN, 0), /lock held/);
 }));
 
-test("bootstrap: SessionStart writes options.json {reply_language} from the hook env (validated); a non-SessionStart run leaves it", () => withHome(({ home, state, run }) => {
+test("bootstrap: options.json is setup's, not the hook's: bootstrap neither writes it nor reads a plugin env var; no probe.json", () => withHome(({ home, state, run, write }) => {
   const opts = path.join(state, "options.json");
-  const read = () => JSON.parse(fs.readFileSync(opts, "utf8"));
-  const r0 = run(hook("bootstrap.mjs"), [], { input: startPayload(home), extraEnv: { CLAUDE_PLUGIN_OPTION_REPLY_LANGUAGE: "zh-TW" } });
-  assert.equal(r0.rc, 0, r0.err);
-  joinMigrate(state, home);
-  assert.deepEqual(read(), { reply_language: "zh-TW" });
+  write(`.${NAME}/options.json`, { reply_language: "zh-TW" });
   const old = new Date(2000, 0, 1);
   fs.utimesSync(opts, old, old);
-  run(hook("bootstrap.mjs"), [], { input: startPayload(home), extraEnv: { CLAUDE_PLUGIN_OPTION_REPLY_LANGUAGE: "zh-TW" } });
-  assert.equal(fs.statSync(opts).mtimeMs, old.getTime()); // same bytes: not rewritten
-  run(hook("bootstrap.mjs"), [], { input: "{}" }); // script run: no option env, must not blank it
-  assert.deepEqual(read(), { reply_language: "zh-TW" });
-  run(hook("bootstrap.mjs"), [], { input: startPayload(home), extraEnv: { CLAUDE_PLUGIN_OPTION_REPLY_LANGUAGE: "en; rm -rf ~" } });
-  assert.deepEqual(read(), { reply_language: "" }); // not a BCP-47 tag
-  run(hook("bootstrap.mjs"), [], { input: startPayload(home) }); // option unset
-  assert.deepEqual(read(), { reply_language: "" });
+  const r = run(hook("bootstrap.mjs"), [], { input: startPayload(home), extraEnv: { CLAUDE_PLUGIN_OPTION_REPLY_LANGUAGE: "en" } });
+  assert.equal(r.rc, 0, r.err);
+  joinMigrate(state, home);
+  assert.deepEqual(JSON.parse(fs.readFileSync(opts, "utf8")), { reply_language: "zh-TW" });
+  assert.equal(fs.statSync(opts).mtimeMs, old.getTime()); // not rewritten
+  assert.equal(fs.existsSync(path.join(state, "probe.json")), false);
 }));
 
 test("bootstrap: a run without a SessionStart payload (script, schedule install) gets no nudge and does not use it up",() => withHome(({ home, state, run }) => {
@@ -418,9 +412,6 @@ test("bootstrap: setup nudge once per shipped rule set for the PM, silent once s
   write(`.${NAME}/setup.json`, { version: PLUGIN_VERSION, rules_sha: sha, choice: "skip", rules: "declined", modules: [] });
   fs.rmSync(path.join(state, "setup-nudged"));
   assert.equal(ctx(startPayload(home)), "");
-  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(state, "probe.json"), "utf8")), { reply_language_env: "absent" });
-  ctx(startPayload(home), { CLAUDE_PLUGIN_OPTION_REPLY_LANGUAGE: "" });
-  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(state, "probe.json"), "utf8")), { reply_language_env: "empty" });
 }));
 
 test("session-note --worker-note: the non-Claude paste carries the lines a Claude worker's note carries (project CLAUDE.md first, docs rule, default cap row, intake; dispatch-only variant on layout off)", () => withHome(({ home, run, write }) => {

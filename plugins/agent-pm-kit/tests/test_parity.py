@@ -138,7 +138,7 @@ class Parity(unittest.TestCase):
         self.assertEqual(node, want)
 
     def test_reply_language_rule_equal(self):
-        # bootstrap.mjs validates with lib/options.ts, the Python tools re-validate options.json with _paths.BCP47: one rule
+        # the hooks validate with lib/options.ts, the Python tools re-validate options.json with _paths.BCP47: one rule
         with open(os.path.join(ROOT, "lib", "options.ts"), encoding="utf-8") as f:
             js = re.search(r"const BCP47 = /(.*)/;", f.read()).group(1)
         sys.path.insert(0, SCRIPTS)

@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { NODE_MIN } from "./node-guard.ts";
 import { codexHomes, home } from "./paths.ts";
+import { replyLanguageOf } from "./options.ts";
 import { isDeepStrictEqual } from "node:util";
 import { findExecutable } from "./which.ts";
 import { runBounded, toolArgv } from "./run-tool.mjs";
@@ -56,7 +57,7 @@ const scheduledJobsStaticFix: Fix = { kind: "offer", action: "Run schedule.py in
 const personalStoreStaticFix: Fix = { kind: "report", action: "Edit or delete the named entry, then run personal.py sync.", owner: "user" };
 const harnessesStaticFix: Fix = { kind: "offer", action: "Remove missing harnesses from worker.headless_harnesses with config.py set, or install the CLI and sign in.", owner: "agent-pm-kit" };
 const routingOfferStaticFix: Fix = { kind: "offer", action: "Run route.py offer --refresh (network: agy models).", owner: "agent-pm-kit" };
-const optionEnvStaticFix: Fix = { kind: "report", action: "File the report with this check's detail.", owner: "agent-pm-kit" };
+const replyLanguageStaticFix: Fix = { kind: "report", action: "File the report with this check's detail.", owner: "agent-pm-kit" };
 const pollHooksStaticFix: Fix = { kind: "report", action: "File the report; the sampler's poll should not fire plugin hooks.", owner: "agent-pm-kit" };
 const samplerRowsStaticFix: Fix = { kind: "report", action: "Sign in the missing account (CLAUDE_CONFIG_DIR=<dir> claude, then /login), or install the sample scheduled job.", owner: "user" };
 const otherPluginsStaticFix: Fix = { kind: "report", action: "Adjust the conflicting plugin's setting or pick one design corpus per repo.", owner: "user" };
@@ -723,71 +724,28 @@ const runRoutingOffer = needsUv(async (ctx) => {
   return classifyRoutingOffer(result, ctx);
 });
 
-export type OptionConfigured = "set" | "empty" | "unset";
-export type OptionSeen = "set" | "empty" | "absent";
-export type OptionSaved = "set" | "empty" | "absent";
+export type ReplyLanguageSaved = "tag" | "empty" | "absent" | "malformed";
 
-export function classifyOptionEnv(configured: OptionConfigured, seen: OptionSeen | null, saved: OptionSaved, claudeVersion?: string): Outcome {
-  if (seen === null) return { status: "not tested", reason: "no session since install" };
-  const detail: Record<string, unknown> = { configured, seen, options: saved };
-  if (configured === "set" && seen === "absent") {
-    if (claudeVersion) detail.claude = claudeVersion;
-    return {
-      status: "fail",
-      reason: "hooks do not receive plugin options: language hook off",
-      detail,
-      fix: { kind: "report", action: "File the report (hooks do not receive plugin options; Claude Code version is in detail).", owner: "agent-pm-kit" },
-    };
+/** Row for <state>/options.json reply_language, the kit's one source (setup writes it). */
+export function classifyReplyLanguage(saved: ReplyLanguageSaved, tag = ""): Outcome {
+  if (saved === "absent") {
+    return { status: "warn", reason: "reply language not set: language note and lang-check are off", detail: {}, fix: { kind: "report", action: "Run the setup skill's reply language step (setup.py language <tag>, or \"\" for none).", owner: "user" } };
   }
-  if (seen === "set" && saved !== "set") {
-    return {
-      status: "warn",
-      reason: "tools run from Bash do not see the language",
-      detail,
-      fix: { kind: "report", action: "Start a new session (SessionStart rewrites options.json).", owner: "user" },
-    };
+  if (saved === "malformed") {
+    return { status: "warn", reason: "reply_language in options.json is not a BCP-47 tag: ignored", detail: {}, fix: { kind: "report", action: "Rerun setup.py language <tag> with a BCP-47 tag (en, zh-TW).", owner: "user" } };
   }
-  if (configured === "set" && seen === "empty") {
-    return {
-      status: "warn",
-      reason: "configured set, hook saw empty",
-      detail,
-      fix: { kind: "report", action: "Start a new session or file the report.", owner: "agent-pm-kit" },
-    };
-  }
-  return { status: "pass", reason: `configured ${configured}, hook saw ${seen}, options.json ${saved}`, detail };
+  if (saved === "empty") return { status: "pass", reason: "reply language empty: no language hook", detail: {} };
+  return { status: "pass", reason: `reply language ${tag}`, detail: {} };
 }
 
-async function runOptionEnv(ctx: Ctx): Promise<Outcome> {
-  const probeFile = path.join(ctx.state, "probe.json");
-  if (!fs.existsSync(probeFile)) return classifyOptionEnv("unset", null, "absent");
-  const probe = readJsonFile(probeFile);
-  const rawSeen = probe?.reply_language_env;
-  const seen: OptionSeen = rawSeen === "set" || rawSeen === "empty" || rawSeen === "absent" ? rawSeen : "absent";
-  let configured: OptionConfigured = "unset";
-  const settings = readJsonFile(path.join(ctx.cfg, "settings.json"));
-  const pluginConfigs = settings?.pluginConfigs;
-  if (pluginConfigs && typeof pluginConfigs === "object" && !Array.isArray(pluginConfigs)) {
-    for (const [key, value] of Object.entries(pluginConfigs as Record<string, unknown>)) {
-      if (key.split("@")[0] === "agent-pm-kit" && value && typeof value === "object" && !Array.isArray(value)) {
-        const obj = value as Record<string, unknown>;
-        const opts = obj.options && typeof obj.options === "object" && !Array.isArray(obj.options) ? obj.options as Record<string, unknown> : obj;
-        const val = opts.reply_language;
-        if (typeof val === "string" && val.length > 0) configured = "set";
-        else if (val === "") configured = "empty";
-      }
-    }
-  }
-  const options = readJsonFile(path.join(ctx.state, "options.json"));
-  const rawSaved = options?.reply_language;
-  const saved: OptionSaved = rawSaved === undefined || rawSaved === null ? "absent" : rawSaved === "" ? "empty" : "set";
-  let claudeVersion: string | undefined;
-  if (configured === "set" && seen === "absent") {
-    const claude = findExecutable("claude");
-    const ver = await commandVersion(claude.exe, claude.shim, ["--version"], ctx);
-    claudeVersion = ver.version;
-  }
-  return classifyOptionEnv(configured, seen, saved, claudeVersion);
+async function runReplyLanguage(ctx: Ctx): Promise<Outcome> {
+  const opts = readJsonFile(path.join(ctx.state, "options.json"));
+  const raw = opts?.reply_language;
+  if (raw === undefined || raw === null) return classifyReplyLanguage("absent");
+  if (typeof raw !== "string") return classifyReplyLanguage("malformed");
+  if (raw.trim() === "") return classifyReplyLanguage("empty");
+  const tag = replyLanguageOf(opts ?? {});
+  return tag ? classifyReplyLanguage("tag", tag) : classifyReplyLanguage("malformed");
 }
 
 function countFileLines(file: string): number {
@@ -1022,8 +980,8 @@ const CORE_CHECKS: Check[] = [
     symptoms: ["routing-or-dispatch"], fix: routingOfferStaticFix, run: runRoutingOffer,
   },
   {
-    id: "option-env", group: "quota", cost: "ro", timeoutMs: VERSION_TIMEOUT_MS,
-    symptoms: ["language"], fix: optionEnvStaticFix, run: runOptionEnv,
+    id: "reply-language", group: "quota", cost: "ro", timeoutMs: VERSION_TIMEOUT_MS,
+    symptoms: ["language"], fix: replyLanguageStaticFix, run: runReplyLanguage,
   },
   {
     id: "poll-hooks", group: "quota", cost: "poll", timeoutMs: POLL_TIMEOUT_MS,

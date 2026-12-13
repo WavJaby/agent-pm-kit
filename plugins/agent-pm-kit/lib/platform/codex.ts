@@ -149,11 +149,6 @@ export function replyIsRead(_env: NodeJS.ProcessEnv = process.env): boolean {
   return true;
 }
 
-/** No plugin userConfig env transport on Codex; always undefined. */
-export function replyLanguageOption(_env: NodeJS.ProcessEnv = process.env): string | undefined {
-  return undefined;
-}
-
 /** Codex config dir: CODEX_HOME resolved, else ~/.codex. */
 export function configDir(env: NodeJS.ProcessEnv = process.env): string {
   return env.CODEX_HOME ? path.resolve(env.CODEX_HOME) : path.join(home(), ".codex");
@@ -184,4 +179,4 @@ export function transcriptAt(ref: string): Transcript {
 export const deferStartup = true;
 
 // Compile-time check that this module satisfies DispatchedPlatform.
-export const adapter: DispatchedPlatform = { deferStartup, readEvent, render, tools, merge, startPayload, replyIsRead, replyLanguageOption, configDir, ruleFiles, transcriptAt };
+export const adapter: DispatchedPlatform = { deferStartup, readEvent, render, tools, merge, startPayload, replyIsRead, configDir, ruleFiles, transcriptAt };

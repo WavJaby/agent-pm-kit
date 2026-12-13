@@ -51,7 +51,7 @@ export function languageBlock(text: string, r: string, lang = replyLanguage()): 
 export function main(platform: PlatformName) {
   try {
     const p = readHookEvent(platform);
-    const lang = replyLanguage(process.env, platform);
+    const lang = replyLanguage();
     const r = p.stopActive || !replyIsRead(platform) || !isChinese(lang) ? undefined : role(p);
     if (NOTE[r as string] && (r !== WORKER || moduleOn("language"))) {
       const fromPayload = typeof p.lastAssistantText === "string";
