@@ -10,7 +10,7 @@ import { PM, addContext, replyIsRead, role, sticky } from "./sticky.ts";
 
 export function main(platform: PlatformName): void {
   try {
-    const lang = replyLanguage(process.env, platform);
+    const lang = replyLanguage();
     if (lang && replyIsRead(platform)) {
       const ev = readHookEvent(platform);
       if (role(ev) === PM) {

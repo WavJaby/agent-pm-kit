@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { claudeEvent, hook, rows, SID, startPayload, stopPayload, withHome } from "./harness.mjs";
-import { configDir, readEvent, render, replyIsRead, replyLanguageOption, ruleFiles, tools as claudeTools, transcriptAt } from "../lib/platform/claude.ts";
+import { configDir, readEvent, render, replyIsRead, ruleFiles, tools as claudeTools, transcriptAt } from "../lib/platform/claude.ts";
 import { PM, WORKER, role } from "../lib/sticky.ts";
 
 test("hook stdin is read by platform adapters", () => {
@@ -76,12 +76,10 @@ test("Claude adapter: transcriptAt and readEvent expose Transcript methods", () 
   assert.equal(ev.transcript?.firstPrompt(), "hello");
 }));
 
-test("Claude adapter: replyIsRead, replyLanguageOption, configDir, ruleFiles", () => withHome(({ home, write }) => {
+test("Claude adapter: replyIsRead, configDir, ruleFiles", () => withHome(({ home, write }) => {
   assert.equal(replyIsRead({}), true);
   assert.equal(replyIsRead({ CLAUDE_CODE_ENTRYPOINT: "sdk-cli" }), false);
   assert.equal(replyIsRead({ CLAUDE_CODE_ENTRYPOINT: "sdk-cli", T3CODE_THREAD_ID: "t1" }), true);
-  assert.equal(replyLanguageOption({}), undefined);
-  assert.equal(replyLanguageOption({ CLAUDE_PLUGIN_OPTION_REPLY_LANGUAGE: "zh-TW" }), "zh-TW");
   const customCfg = path.join(home, "custom-claude");
   assert.equal(configDir({ CLAUDE_CONFIG_DIR: customCfg }), path.resolve(customCfg));
   const userMd = write("custom-claude/CLAUDE.md", "# user\n");

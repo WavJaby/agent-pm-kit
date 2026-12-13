@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
 // /agent-pm-kit:quota-report: the command in its SKILL.md, substituted as Claude Code does, prints only the written report path, in the configured language, and starts no browser.
-// The language reaches the tool through <state>/options.json, written by the SessionStart hook (bootstrap.mjs): skill text holds no ${user_config.*} (literal when unset -> Bash bad substitution, S12b F1).
+// The language reaches the tool through <state>/options.json, written by setup (setup.py language): skill text holds no ${user_config.*} (literal when unset -> Bash bad substitution, S12b F1).
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { loadedMs, PLUGIN, hook, joinMigrate, startPayload, withHome } from "./harness.mjs";
+import { loadedMs, PLUGIN, joinMigrate, withHome } from "./harness.mjs";
 
 const SKILL = fs.readFileSync(path.join(PLUGIN, "skills", "quota-report", "SKILL.md"), "utf8");
 
@@ -39,14 +39,13 @@ test("quota-report skill: the command has no --open, no --lang and runs uv on th
   assert.doesNotMatch(SKILL, /\$\{user_config/);
 });
 
-test("quota-report skill: prints only the report path, the page in the reply_language the SessionStart hook saved, no browser started", { timeout: loadedMs(11) }, () => withHome(({ home, state, run, exec, write }) => {
+test("quota-report skill: prints only the report path, the page in the reply_language setup saved, no browser started", { timeout: loadedMs(11) }, () => withHome(({ home, state, run, exec, write }) => {
   write(".agent-pm-kit/usage-log.jsonl", usageLog());
   const [env, marker] = browserProbe(home);
   const [cmd, ...args] = skillArgv();
   for (const [lang, htmlLang] of [[null, "en"], ["", "en"], ["en", "en"], ["zh-TW", "zh-Hant-TW"]]) {
-    if (lang !== null) { // null: no session yet, no options.json
-      const b = run(hook("bootstrap.mjs"), [], { input: startPayload(home), extraEnv: { CLAUDE_PLUGIN_OPTION_REPLY_LANGUAGE: lang } });
-      assert.equal(b.rc, 0, b.err);
+    if (lang !== null) { // null: no options.json yet
+      write(".agent-pm-kit/options.json", { reply_language: lang }); // what setup writes
       joinMigrate(state, home);
     }
     const r = exec(cmd, args, { extraEnv: env });

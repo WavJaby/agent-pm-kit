@@ -7,7 +7,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { PLUGIN, SID, withHome } from "./harness.mjs";
 import { platformAdapter } from "../lib/platform/index.ts";
-import { configDir, merge, readEvent, render, replyIsRead, replyLanguageOption, ruleFiles, startPayload, tools as codexTools, transcriptAt } from "../lib/platform/codex.ts";
+import { configDir, merge, readEvent, render, replyIsRead, ruleFiles, startPayload, tools as codexTools, transcriptAt } from "../lib/platform/codex.ts";
 import { codexSessionKey, stripWinLongPrefix } from "../lib/platform/codex-transcript.ts";
 import { MESSAGE_KEY, PM, WORKER, role } from "../lib/sticky.ts";
 
@@ -410,9 +410,8 @@ test("render and merge combine contexts, blocks, notices, and plain text", () =>
   });
 });
 
-test("codex configDir, ruleFiles, replyIsRead, replyLanguageOption", () => withHome(({ home, write }) => {
+test("codex configDir, ruleFiles, replyIsRead", () => withHome(({ home, write }) => {
   assert.equal(replyIsRead({}), true);
-  assert.equal(replyLanguageOption({}), undefined);
   const customCfg = path.join(home, "custom-codex");
   assert.equal(configDir({ CODEX_HOME: customCfg }), path.resolve(customCfg));
   const userMd = write("custom-codex/AGENTS.md", "# user\n");

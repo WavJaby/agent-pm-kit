@@ -92,7 +92,6 @@ export interface Platform {
   render(output: HookOutput): string;
   readonly tools: Readonly<Record<ToolKind, readonly string[]>>;
   replyIsRead(env?: NodeJS.ProcessEnv): boolean;
-  replyLanguageOption(env?: NodeJS.ProcessEnv): string | undefined;
   configDir(env?: NodeJS.ProcessEnv): string;
   ruleFiles(cwd: string, env?: NodeJS.ProcessEnv): { user: string; project: readonly string[] };
   transcriptAt(ref: string): Transcript;
