@@ -73,7 +73,7 @@ class Parity(unittest.TestCase):
         node = run([shutil.which("node"), "--input-type=module", "-e", f"import {{ CODEX_ACCT }} from {json.dumps(url)}; console.log(JSON.stringify(CODEX_ACCT))"], ROOT)
         with tempfile.TemporaryDirectory() as d:
             log = os.path.join(d, "session-acct.jsonl")
-            claude, codex = "0e69b4ff-1111-4222-8333-444455556666", "0e69b4ff-1111-4222-8333-4444aaaa1111"
+            claude, codex = "0e69b4ff-1111-4222-8333-444455556666", "11111111-1111-4111-8111-111111111111"
             with open(log, "w", encoding="utf-8") as f:
                 for sid, acct, cfg, thread in ((claude, "7bc0261905eb", ".claude", ""), (codex, node, ".codex", "thread-1")):
                     f.write(json.dumps({"t": 1, "session_id": sid, "acct": acct, "cfg": cfg, "source": "startup", "thread": thread}) + "\n")
