@@ -30,7 +30,8 @@ const read = (file) => JSON.parse(fs.readFileSync(file, "utf8"));
 const pidAlive = (pid) => {
   if (!pid) return false;
   try { return process.kill(pid, 0); }
-  catch (e) { if (e.code !== "ESRCH") throw e; return false; }
+  // EPERM: ours are always signalable -> the PID now names another user's process, ours ended.
+  catch (e) { if (e.code !== "ESRCH" && e.code !== "EPERM") throw e; return false; }
 };
 
 const STUB = String.raw`
@@ -48,7 +49,7 @@ console.log("malformed event preserved");
 if (["change", "fail", "hold", "consult"].includes(mode)) fs.writeFileSync("worker.txt", mode);
 if (mode === "change2") fs.writeFileSync("worker2.txt", "second");
 if (mode === "hold") {
-  const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, " + process.env.WORKER_STUB_LIMIT + ")"], { stdio: "ignore", windowsHide: true });
+  const child = spawn(process.execPath, ["-e", process.env.WORKER_STUB_HOLD], { stdio: "ignore", windowsHide: true });
   child.once("spawn", () => fs.writeFileSync(path.join(dir, "grandchild.pid"), String(child.pid)));
   return;
 }
@@ -87,8 +88,7 @@ if (mode !== "nosession") console.log(JSON.stringify({ event: "init", conversati
 if (["change", "hold"].includes(mode)) fs.writeFileSync("worker.txt", mode);
 if (mode === "change2") fs.writeFileSync("worker2.txt", "second-agy");
 if (mode === "hold") {
-  const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, " + process.env.WORKER_STUB_LIMIT + ")"], { stdio: "ignore", windowsHide: true });
-  child.once("spawn", () => fs.writeFileSync(path.join(outDir, "agy-grandchild.pid"), String(child.pid)));
+  spawn(process.execPath, ["-e", process.env.WORKER_STUB_HOLD], { stdio: "ignore", windowsHide: true });
   return;
 }
 // The real stream drops BypassSandbox; only agy's transcript has it, its arguments JSON-encoded and its times without milliseconds.
@@ -197,13 +197,15 @@ async function fixture(body) {
   const stubOut = path.join(home, "stub-out");
   const codexHome = path.join(home, ".codex");
   const brief = path.join(home, "brief.md");
+  const keep = path.join(home, "keep-stubs"); // held stub processes live while it exists
   const ledger = path.join(project, "docs", ".agent", ".ledger.jsonl");
   const routing = path.join(state, "routing", "log.jsonl");
   const env = {
     ...process.env, HOME: home, USERPROFILE: home, CODEX_HOME: codexHome, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: path.join(home, "no-gitconfig"),
     CLAUDE_CODE_SESSION_ID: DISPATCH_SESSION, WORKER_RUN_CODEX: JSON.stringify([process.execPath, stub]),
     WORKER_RUN_AGY: JSON.stringify([process.execPath, agyStub]), WORKER_RUN_CLAUDE: JSON.stringify([process.execPath, claudeStub]),
-    WORKER_STUB_OUT: stubOut, WORKER_STUB_LIMIT: String(LIMIT * 2), PYTHONDONTWRITEBYTECODE: "1",
+    WORKER_STUB_OUT: stubOut, PYTHONDONTWRITEBYTECODE: "1",
+    WORKER_STUB_HOLD: `setInterval(() => require("node:fs").existsSync(${JSON.stringify(keep)}) || process.exit(), ${POLL}); setTimeout(() => process.exit(), ${LIMIT * 2});`,
   };
   delete env.CLAUDE_CONFIG_DIR;
   delete env.AGENT_PM_KIT_WORKER;
@@ -258,9 +260,9 @@ async function fixture(body) {
     assert.equal(response.out.trimEnd(), `${id} ${run.worktree ?? run.project} ${runDir(id)}`);
     return run;
   };
-  const join = async (run) => {
-    await until(() => !pidAlive(run.supervisor_pid) && !pidAlive(run.child_pid), `${run.id} processes to exit`);
-  };
+  // finalize holds run.lock from before result.json to its last write. Not a PID check: Windows reuses a finished process's PID.
+  const finalized = (id) => fs.existsSync(path.join(runDir(id), "result.json")) && !fs.existsSync(path.join(runDir(id), "run.lock"));
+  const join = (run) => until(() => finalized(run.id), `${run.id} to finalize`);
   const wait = (id, args = []) => cli(["wait", id, ...args]);
   const grandchild = (id) => until(() => {
     const file = path.join(runDir(id), "grandchild.pid");
@@ -283,6 +285,7 @@ async function fixture(body) {
     fs.writeFileSync(stub, STUB);
     fs.writeFileSync(agyStub, AGY_STUB);
     fs.writeFileSync(claudeStub, CLAUDE_STUB);
+    fs.writeFileSync(keep, "");
     git("init", "-b", "main");
     git("config", "user.name", "Worker test");
     git("config", "user.email", "worker@example.invalid");
@@ -298,29 +301,12 @@ async function fixture(body) {
   } finally {
     // Let in-flight starts reach their PID hand-off before inspecting the manifests. Each client has its own bound.
     await Promise.all(clients.values());
-    const pending = fs.existsSync(runs) ? fs.readdirSync(runs).flatMap((id) => {
-      const file = path.join(runDir(id), "run.json");
-      return fs.existsSync(file) ? [read(file)] : [];
-    }) : [];
+    // Never signal a recorded PID here: a finished run's PID soon names another process (a parallel test's supervisor, a console host).
     try {
-      const grandchildren = [];
-      for (const run of pending) {
-        if (pidAlive(run.supervisor_pid)) process.kill(run.supervisor_pid, "SIGKILL");
-        if (pidAlive(run.child_pid)) killProcessTree(run.child_pid);
-        const file = path.join(runDir(run.id), "grandchild.pid");
-        if (fs.existsSync(file)) {
-          const pid = Number(fs.readFileSync(file, "utf8"));
-          if (pidAlive(pid)) process.kill(pid, "SIGKILL");
-          grandchildren.push(pid);
-        }
-      }
-      const agyGrand = path.join(stubOut, "agy-grandchild.pid");
-      if (fs.existsSync(agyGrand)) {
-        const pid = Number(fs.readFileSync(agyGrand, "utf8"));
-        if (pidAlive(pid)) process.kill(pid, "SIGKILL");
-        grandchildren.push(pid);
-      }
-      await Promise.all([...pending.map(join), ...grandchildren.map((pid) => until(() => !pidAlive(pid), "stub grandchild cleanup"))]);
+      fs.rmSync(keep, { force: true });
+      const ids = fs.existsSync(runs) ? fs.readdirSync(runs).filter((id) => fs.existsSync(path.join(runDir(id), "run.json"))) : [];
+      // A supervisor the test killed leaves no result.json.
+      await Promise.all(ids.map((id) => until(() => finalized(id) || !pidAlive(manifest(id).supervisor_pid), `${id} supervisor to exit`)));
     } finally { await fs.promises.rm(home, { recursive: true, force: true, maxRetries: 10 }); }
   }
 }
@@ -629,7 +615,7 @@ test("wait and stop preserve unrelated processes found at a recorded PID", () =>
       process.kill(run.supervisor_pid, "SIGKILL");
       await until(() => !pidAlive(run.supervisor_pid), "killed supervisor");
       killProcessTree(run.child_pid);
-      await f.join(run);
+      await until(() => !pidAlive(run.child_pid), "original worker child");
       await until(() => !pidAlive(grandchild), "original worker grandchild");
 
       const file = path.join(f.runDir(run.id), "run.json");
