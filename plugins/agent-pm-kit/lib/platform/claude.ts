@@ -2,7 +2,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { home } from "../paths.ts";
-import type { HookEvent, HookEventName, HookOutput, ToolKind } from "./types.ts";
+import { claudeTranscript } from "./claude-transcript.ts";
+import type { HookEvent, HookEventName, HookOutput, ToolKind, Transcript } from "./types.ts";
 
 export const tools: Readonly<Record<ToolKind, readonly string[]>> = {
   "dispatch-native": ["Agent"],
@@ -55,7 +56,7 @@ export function readEvent(stdin: string): HookEvent {
     subagent: p.agent_id == null && p.agent_type == null ? null : { id: p.agent_id ?? null, type: typeof p.agent_type === "string" ? p.agent_type : null },
     stopActive: Boolean(p.stop_hook_active),
     lastAssistantText: p.last_assistant_message ?? null,
-    transcript: p.transcript_path == null ? null : { ref: p.transcript_path },
+    transcript: p.transcript_path == null ? null : claudeTranscript(p.transcript_path),
     model: typeof p.model === "string" ? p.model : null,
   };
 }
@@ -99,4 +100,8 @@ export function ruleFiles(cwd: string, env: NodeJS.ProcessEnv = process.env): { 
     project.unshift(...PROJECT_MDS.map((f) => path.join(d, f)).filter((f) => path.resolve(f) !== user && fs.statSync(f, { throwIfNoEntry: false })?.isFile()));
     if (path.dirname(d) === d) return { user, project };
   }
+}
+
+export function transcriptAt(ref: string): Transcript {
+  return claudeTranscript(ref);
 }

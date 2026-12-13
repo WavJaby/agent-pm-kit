@@ -9,18 +9,18 @@
 // Failure policy: any error in a hook mode -> exit 0, logged (lib/hook-errors.ts): the gate fails open, visibly; a compaction is never blocked.
 // Usage: node project-state.mjs session-start|pre-compact|stop|prompt < hook-payload.json ; node project-state.mjs pending <transcript.jsonl>
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { hookError } from "./hook-errors.ts";
 import { DOCS_TABLE, docsPaths, optInAt, projectRoot, stateOn, stateRoot } from "./paths.ts";
 import { runTool } from "./run-tool.mjs";
 import { readLedger } from "./dispatch-log.ts";
-import { PM, addContext, block, isDelegatedThread, managerMessages, promptMessage, role, sticky } from "./sticky.ts";
+import { PM, addContext, block, isDelegatedThread, role, sticky } from "./sticky.ts";
 import { paceBand, resetPromptState } from "./pace.ts";
 import { pluginRoot } from "./plugin-root.ts";
-import { readHookEvent, renderHookOutput } from "./platform/index.ts";
-import type { HookEvent, PlatformName } from "./platform/types.ts";
+import { platformAdapter, readHookEvent, renderHookOutput } from "./platform/index.ts";
+import type { HookEvent, ManagerMessage, PlatformName, Transcript } from "./platform/types.ts";
 
 type EntryPaths = { self: string; docsStatePy: string; contextUsagePy: string };
 
@@ -53,9 +53,9 @@ export function adoption(cwd: string): { rows: ReturnType<typeof readLedger>; si
 }
 
 /** Manager messages since `since` whose key has no ledger `msg` row, in transcript order. */
-export function unrecorded(transcriptPath: string | undefined, rows: ReturnType<typeof readLedger>, since: string): ReturnType<typeof managerMessages> {
+export function unrecorded(transcript: Transcript | null, rows: ReturnType<typeof readLedger>, since: string): ManagerMessage[] {
   const recorded = new Set(rows.filter((r) => r.t === "msg").map((r) => r.key));
-  return managerMessages(transcriptPath, since).filter((m) => !recorded.has(m.key));
+  return (transcript?.managerMessages(since) ?? []).filter((m) => !recorded.has(m.key));
 }
 
 /** Keys the Stop gate has blocked on, ever (one block per key). Per OS user: message keys are session-scoped, so one file serves every project. */
@@ -81,7 +81,6 @@ export function blockReason(missing: ReturnType<typeof unrecorded>): string {
 
 // Stop gate, T3 PM session (context_usage.t3_thread): at the land or stop band with no /compact queued since the last compaction, block once per band per compaction with that band's exact-call text. The band is the one lib/pace.ts stored (context_usage's own text; no python here).
 const BAND_NAME = /(?:^|: )(land|stop): /; // band texts start with their name (context_usage BANDS, T3_RULES)
-const TAIL_BYTES = 4 << 20; // a hook never reads a whole transcript; a queued /compact and the last compaction sit in its tail
 
 /** The PM's own thread id in a T3 PM session, else "" (context_usage.t3_thread in JS): T3CODE_THREAD_ID set, not a delegated thread, unless setup.json records t3: false. */
 export function t3Thread(env: NodeJS.ProcessEnv = process.env): string {
@@ -92,41 +91,13 @@ export function t3Thread(env: NodeJS.ProcessEnv = process.env): string {
   return setup.t3 === false ? "" : thread;
 }
 
-/** The transcript's last TAIL_BYTES as lines; the first may be cut (JSON.parse skips it). */
-function tailLines(path: string): string[] {
-  const size = statSync(path).size;
-  const len = Math.min(size, TAIL_BYTES);
-  const buf = Buffer.alloc(len);
-  const fd = openSync(path, "r");
-  try { readSync(fd, buf, 0, len, size - len); } finally { closeSync(fd); }
-  return buf.toString("utf8").split("\n");
-}
-
-const parseLine = (line: string): any => { try { return JSON.parse(line); } catch { return null; } };
-
-/** Scan back from the end; the first of: this thread's own t3_thread_send tool_use with message /compact (queued), or the last main-thread compact_boundary ({stamp, epoch}). Neither -> nothing queued, no boundary. */
-export function compactState(path: string, thread: string): { queued: boolean; boundary: { stamp: any; epoch: number } | null } {
-  const lines = tailLines(path);
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const line = lines[i]!;
-    if (line.includes('"compact_boundary"')) {
-      const o = parseLine(line);
-      if (o?.subtype === "compact_boundary" && !o.isSidechain) return { queued: false, boundary: { stamp: o.timestamp ?? "?", epoch: Date.parse(o.timestamp) / 1000 } };
-    } else if (line.includes('"/compact"') && line.includes("t3_thread_send")) {
-      const content = parseLine(line)?.message?.content;
-      if (Array.isArray(content) && content.some((c) => c?.type === "tool_use" && /t3_thread_send$/.test(c.name ?? "") && c.input?.threadId === thread && String(c.input?.message ?? "").trim() === "/compact")) return { queued: true, boundary: null };
-    }
-  }
-  return { queued: false, boundary: null };
-}
-
 /** The Stop gate's block reason for a T3 PM session at the land or stop band with no /compact queued since the last compaction; "" when silent: not T3, no transcript or measure, another band, the measure older than the last compaction, queued, or blocked before for this band and compaction. */
 export function compactBlock(p: HookEvent, env: NodeJS.ProcessEnv = process.env): string {
   const thread = t3Thread(env);
   if (!thread || !p.transcript?.ref) return "";
   const m = paceBand(p.sessionId!);
   if (!m || typeof m.band !== "string" || !BAND_NAME.test(m.band)) return "";
-  const { queued, boundary } = compactState(p.transcript.ref, thread);
+  const { queued, boundary } = p.transcript.compactState(thread);
   if (queued || (boundary && boundary.epoch > m.t)) return "";
   if (!firstBlocks([{ key: `compact:${p.sessionId}:${m.band.split(":")[0]}:${boundary?.stamp ?? "none"}` }]).length) return "";
   return `no /compact queued since the last compaction, at the band: ${m.band}. Or, when the work in flight needs more room, extend this session instead: \`context_usage.py --extend K --session ${p.sessionId}\` (K in thousand tokens), stating the size and reason.`;
@@ -257,7 +228,7 @@ function handle(mode: string | undefined, p: HookEvent, paths: EntryPaths): void
   }
   const a = adoption(p.cwd ?? process.cwd());
   if (mode === "stop") {
-    const fresh = a ? firstBlocks(unrecorded(p.transcript?.ref, a.rows, a.since)) : [];
+    const fresh = a ? firstBlocks(unrecorded(p.transcript, a.rows, a.since)) : [];
     const reasons = [compactBlock(p), fresh.length ? blockReason(fresh) : ""].filter(Boolean);
     if (reasons.length) block(p, reasons.join(" "));
     return;
@@ -267,14 +238,14 @@ function handle(mode: string | undefined, p: HookEvent, paths: EntryPaths): void
     if (text) addContext({ platform: p.platform, event: "UserPromptSubmit" }, sticky("project-state", PM, text));
     return;
   }
-  const m = promptMessage(p.transcript?.ref, a.since, p.prompt);
+  const m = p.transcript?.promptMessage(a.since, p.prompt);
   if (m) addContext({ platform: p.platform, event: "UserPromptSubmit" }, sticky("project-state", PM, `manager message key ${m.key}: record it with docs_state.py rec in this turn (an unrecorded key blocks one Stop).`));
 }
 
-function pending(transcript: string | undefined): void {
+function pending(transcript: string | undefined, platform: PlatformName): void {
   if (!transcript) throw new Error("usage: project-state.mjs pending <transcript.jsonl>");
   const a = adoption(process.cwd());
-  if (a) process.stdout.write(unrecorded(transcript, a.rows, a.since).map((m) => `${m.key}\n`).join(""));
+  if (a) process.stdout.write(unrecorded(platformAdapter(platform).transcriptAt(transcript), a.rows, a.since).map((m) => `${m.key}\n`).join(""));
 }
 
 // Entry body, run by hooks/project-state.mjs (nothing imports the entry).
@@ -282,7 +253,7 @@ export function main(entryUrl: string, platform: PlatformName): void {
   const [mode, arg] = process.argv.slice(2);
   try {
     const paths = entryPaths(entryUrl);
-    if (mode === "pending") pending(arg);
+    if (mode === "pending") pending(arg, platform);
     else if (["session-start", "pre-compact", "stop", "prompt"].includes(mode as string)) handle(mode, readHookEvent(platform), paths);
     else throw new Error(`unknown mode ${mode}`);
   } catch (e) {

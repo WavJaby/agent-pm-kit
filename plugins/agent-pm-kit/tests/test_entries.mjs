@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { claudeEvent, hook, rows, SID, startPayload, stopPayload, withHome } from "./harness.mjs";
-import { configDir, readEvent, render, replyIsRead, replyLanguageOption, ruleFiles, tools as claudeTools } from "../lib/platform/claude.ts";
+import { configDir, readEvent, render, replyIsRead, replyLanguageOption, ruleFiles, tools as claudeTools, transcriptAt } from "../lib/platform/claude.ts";
 import { PM, WORKER, role } from "../lib/sticky.ts";
 
 test("hook stdin is read by platform adapters", () => {
@@ -37,6 +37,44 @@ test("CLAUDE_ env reads stay in platform adapters and allowlisted Claude-specifi
     .filter((file) => !file.startsWith("lib/platform/") && !claudeEnvModules.has(file) && readsClaudeEnv.test(fs.readFileSync(path.join(PLUGIN, file), "utf8")));
   assert.deepEqual(offenders, []);
 });
+
+test("transcript_path reads and JSONL transcript parsing stay in platform adapters", () => {
+  const dirs = ["lib", "hooks", "skills"];
+  const files = dirs.flatMap((dir) => [".ts", ".mjs"].flatMap((ext) => walk(path.join(PLUGIN, dir), ext)));
+  const stripComments = (src) => src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+  const readsTranscriptPath = /\btranscript_path\b/;
+  const transcriptMarker = /"compact_boundary"|"queued_command"|"tool_use"|"assistant"|\bisSidechain\b|\bisCompactSummary\b|transcript_full\.jsonl|rollout-|\bpromptText\b|\binputRecords\b|\btranscriptRecords\b/;
+  const parsesTranscriptJsonl = (src) => /\bJSON\.parse\b/.test(src) && transcriptMarker.test(src);
+  const transcriptClis = new Set([
+    "lib/worker-harness.ts", // headless worker CLI reads Codex rollout-*.jsonl and agy transcript_full.jsonl (out of S1 scope)
+  ]);
+  const offenders = files.map((file) => path.relative(PLUGIN, file).split(path.sep).join("/"))
+    .filter((file) => {
+      if (file.startsWith("lib/platform/") || transcriptClis.has(file)) return false;
+      const code = stripComments(fs.readFileSync(path.join(PLUGIN, file), "utf8"));
+      return readsTranscriptPath.test(code) || parsesTranscriptJsonl(code);
+    });
+  assert.deepEqual(offenders, []);
+});
+
+test("Claude adapter: transcriptAt and readEvent expose Transcript methods", () => withHome(({ write }) => {
+  const promptId = SID.replace(/^.{8}/, "aaaa1111");
+  const file = write(`${SID}.jsonl`, [
+    JSON.stringify({ type: "user", promptId, timestamp: "2026-12-10T00:00:00.000Z", message: { role: "user", content: "hello" } }),
+    JSON.stringify({ type: "assistant", timestamp: "2026-12-10T00:00:05.000Z", message: { role: "assistant", content: [{ type: "tool_use", id: "tu1", name: "Agent", input: {} }, { type: "text", text: "done" }] } }),
+  ].join("\n") + "\n");
+  const t = transcriptAt(file);
+  assert.equal(t.ref, file);
+  assert.equal(t.sessionKey, SID.slice(0, 8));
+  assert.equal(t.firstPrompt(), "hello");
+  assert.equal(t.lastAssistantText(), "done");
+  assert.equal(t.toolUseTime("tu1"), Date.parse("2026-12-10T00:00:05.000Z"));
+  assert.deepEqual(t.compactState("t1"), { queued: false, boundary: null });
+  assert.deepEqual(t.managerMessages().map((m) => m.key), [`${SID.slice(0, 8)}.aaaa1111`]);
+  const ev = readEvent(JSON.stringify({ transcript_path: file }));
+  assert.equal(ev.transcript?.ref, file);
+  assert.equal(ev.transcript?.firstPrompt(), "hello");
+}));
 
 test("Claude adapter: replyIsRead, replyLanguageOption, configDir, ruleFiles", () => withHome(({ home, write }) => {
   assert.equal(replyIsRead({}), true);

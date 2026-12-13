@@ -5,7 +5,7 @@
 // Counter: one JSON line per block in <state>/lang-check.jsonl (numbers + session id, no text); src says which input was judged.
 // Usage: node hooks/lang-check.mjs [--log PATH] < hook-payload.json
 // Importable: languageVerdict / languageBlock own the scoring and thresholds. Importing runs nothing.
-import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { PM, WORKER, block, replyIsRead, role, sticky } from "./sticky.ts";
 import { cjkShare } from "./cjk.ts";
@@ -47,20 +47,6 @@ export function languageBlock(text: string, r: string, lang = replyLanguage()): 
   return languageVerdict(text, r, lang)?.reason;
 }
 
-/** Last assistant text in the transcript. Fallback only: the file may lag behind the Stop event; the payload's last_assistant_message does not. */
-function lastText(path: string): string {
-  const lines = readFileSync(path, "utf8").split("\n");
-  for (let i = lines.length - 1; i >= 0; i--) {
-    if (!lines[i]!.includes('"assistant"')) continue;
-    let o;
-    try { o = JSON.parse(lines[i]!); } catch { continue; }
-    if (o.type !== "assistant" || !Array.isArray(o.message?.content)) continue;
-    const t = o.message.content.filter((x: any) => x.type === "text").map((x: any) => x.text).join("\n").trim();
-    if (t) return t;
-  }
-  return "";
-}
-
 /** Entry body (hooks/lang-check.mjs): stdin payload -> at most one block + one counter line. */
 export function main(platform: PlatformName) {
   try {
@@ -69,7 +55,7 @@ export function main(platform: PlatformName) {
     const r = p.stopActive || !replyIsRead(platform) || !isChinese(lang) ? undefined : role(p);
     if (NOTE[r as string] && (r !== WORKER || moduleOn("language"))) {
       const fromPayload = typeof p.lastAssistantText === "string";
-      const v = languageVerdict(fromPayload ? p.lastAssistantText : lastText(p.transcript?.ref!), r as string, lang);
+      const v = languageVerdict(fromPayload ? p.lastAssistantText : (p.transcript?.lastAssistantText() ?? ""), r as string, lang);
       if (v) {
         block(p, v.reason);
         const i = process.argv.indexOf("--log");

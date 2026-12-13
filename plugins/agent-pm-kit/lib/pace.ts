@@ -13,7 +13,7 @@ import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { PM, WORKER, addContext, firstPrompt, replyIsRead, role, sticky } from "./sticky.ts";
+import { PM, WORKER, addContext, replyIsRead, role, sticky } from "./sticky.ts";
 import { hookError } from "./hook-errors.ts";
 import { NAME, home, stateRoot, usageLog } from "./paths.ts";
 import { activeOverrides, activeTemps, configLine, effective, family, forFamily, localWhen, storedKey } from "./config.ts";
@@ -120,7 +120,7 @@ export async function wrapUp(p: HookEvent, runTool: ToolReader = run): Promise<s
 /** {role, kind} of a Worker payload: a native agent's role from its agent_type, kind null (its payload carries the parent's transcript); else the first prompt's `Role:` (default implementer) and `Kind:` lines. */
 function briefOf(p: HookEvent): { role: string; kind: string | null } {
   if (p.subagent?.id != null) return { role: String(p.subagent?.type ?? "").slice(AGENT_PREFIX.length), kind: null };
-  const text = firstPrompt(p.transcript?.ref) ?? "";
+  const text = p.transcript?.firstPrompt() ?? "";
   return { role: ROLE_LINE.exec(text)?.[1] ?? "implementer", kind: KIND_LINE.exec(text)?.[1] ?? null };
 }
 

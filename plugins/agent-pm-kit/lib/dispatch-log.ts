@@ -33,7 +33,7 @@ import { runTool, runToolBounded } from "./run-tool.mjs";
 import { KIND_LINE } from "./worker-caps.ts"; // the value is checked by route_log, not here
 import { readHookEvent } from "./platform/index.ts";
 import type { HookEvent, PlatformName, ToolKind } from "./platform/types.ts";
-import { PM, addContext, completions, role, sticky } from "./sticky.ts";
+import { PM, addContext, role, sticky } from "./sticky.ts";
 
 const LOCK_WAIT_MS = 2000; // a holder keeps the ledger lock for milliseconds; 2 s rides out a slow disk, then the hook gives up waiting
 const ROUTE_LOG = fileURLToPath(new URL("../skills/delegation-orchestrator/scripts/route_log.py", import.meta.url));
@@ -243,20 +243,6 @@ export function cancelRows(p: Pick<HookEvent, "tool" | "sessionId">, ledgerRows:
   return [reportRow(p.sessionId, id, "cancelled", ts, { reason })];
 }
 
-/** Time (ms) of the transcript's assistant record holding tool_use `id`: when the call started. null: not found. */
-export function toolUseTime(transcript: string | undefined, id: string | null | undefined): number | null {
-  if (!transcript || !id) return null;
-  let text;
-  try { text = readFileSync(transcript, "utf8"); } catch { return null; }
-  for (const l of text.split("\n")) {
-    if (!l.includes(id) || !l.includes('"tool_use"')) continue;
-    let o;
-    try { o = JSON.parse(l); } catch { continue; }
-    if (o?.type === "assistant" && Array.isArray(o.message?.content) && o.message.content.some((b: any) => b?.type === "tool_use" && b.id === id)) return Date.parse(o.timestamp) || null;
-  }
-  return null;
-}
-
 /** Linked worktrees of the git common dir `common` whose admin entry was created in [sinceMs, untilMs] and whose path is not in `claimed`: [{path}] (header comment). */
 export function newWorktrees(common: string, sinceMs: number, untilMs: number, claimed: Set<string>): { path: string }[] {
   let names: string[];
@@ -279,7 +265,7 @@ export function newWorktrees(common: string, sinceMs: number, untilMs: number, c
 /** The rows with the worktrees the call created added to its dispatch row (header comment), when the call asked for worktree isolation; else unchanged. */
 export function withWorktrees(rows: any[], p: HookEvent, root: string, ledgerRows: any[], now: number = Date.now()): any[] {
   if ((p.tool?.input as any)?.isolation !== "worktree") return rows;
-  const since = toolUseTime(p.transcript?.ref, p.tool?.useId);
+  const since = p.transcript?.toolUseTime(p.tool?.useId) ?? null;
   const common = codeCommonDir(root);
   if (since === null || common === null) return rows;
   const claimed = new Set(ledgerRows.flatMap((r) => (r.t === "dispatch" && Array.isArray(r.worktrees) ? r.worktrees.map((w: any) => w?.path) : [])));
@@ -295,7 +281,7 @@ export function stopRows(p: HookEvent, ledgerRows: any[], ts: string = new Date(
   const seen = new Set(ledgerRows.filter((r) => r.t === "report").map(key)); // the ledger's reports, then the rows this call adds (two resumed tasks of one attempt: one row)
   const dispatched = new Set(ledgerRows.filter((r) => r.t === "dispatch").map((r) => r.id));
   const out: any[] = [];
-  for (const c of completions(p.transcript?.ref)) {
+  for (const c of p.transcript?.completions() ?? []) {
     if (c.consult) continue;
     const row = { id: attemptOf(ledgerRows, c.id), status: c.status };
     if (!dispatched.has(row.id) || seen.has(key(row))) continue;

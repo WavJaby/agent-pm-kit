@@ -1,0 +1,293 @@
+// SPDX-License-Identifier: MIT
+// Claude Code JSONL transcript reader (adapter implementation of Transcript).
+import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs";
+import { basename } from "node:path";
+import { StringDecoder } from "node:string_decoder";
+import { ATTACH_BOILERPLATE, T3_HEADER, T3_INJECTED, T3_OTHER_HEADER, citationParts } from "../sticky.ts";
+import type { CompactState, Completion, HookEvent, ManagerMessage, MessageParts, Notice, Transcript } from "./types.ts";
+
+type TranscriptRecord = Record<string, any>;
+type Answer = { question: string; header: any; answer: string; notes?: string };
+
+/** Text of a message content: a string as is, a block array as its text blocks joined by a space (image blocks add an empty part), anything else "". */
+const contentText = (c: any): string => (typeof c === "string" ? c : Array.isArray(c) ? c.map((x) => x?.text ?? "").join(" ") : "");
+
+/** Text of a user record that is a prompt; undefined for tool results, meta records and harness tags. */
+export function promptText(o: TranscriptRecord): string | undefined {
+  if (o?.type !== "user" || o.isMeta) return undefined;
+  const t = contentText(o.message?.content).trim();
+  return t && !t.startsWith("<") ? t : undefined;
+}
+
+// The harness tool that puts options to the manager; its answer comes back as a tool_result in a `user` record.
+const ASK_TOOL = "AskUserQuestion";
+const isInput = (o: TranscriptRecord): boolean => o?.type === "user" || (o?.type === "attachment" && o.attachment?.type === "queued_command");
+const asksQuestion = (o: TranscriptRecord): boolean => o?.type === "assistant" && Array.isArray(o.message?.content) && o.message.content.some((x: any) => x?.type === "tool_use" && x.name === ASK_TOOL);
+
+/** The one record reader: input records (inputRecords) + assistant records holding an AskUserQuestion tool_use, in transcript order; a torn last line is skipped, a missing file yields nothing. */
+function* transcriptRecords(path: string | null | undefined): Generator<TranscriptRecord> {
+  let text: string;
+  try { text = readFileSync(path as string, "utf8"); } catch (e) { if ((e as NodeJS.ErrnoException).code === "ENOENT") return; throw e; }
+  for (const l of text.split("\n")) {
+    if (!l.includes('"user"') && !l.includes('"queued_command"') && !l.includes(`"${ASK_TOOL}"`)) continue; // cheap filter before the parse: transcripts hold mostly assistant and tool records
+    let o: TranscriptRecord;
+    try { o = JSON.parse(l); } catch { continue; }
+    if (isInput(o) || asksQuestion(o)) yield o;
+  }
+}
+
+/** Records that carry text into the session, in transcript order: every `user` record and every `queued_command` attachment (a message absorbed mid-turn has no `user` record). */
+export function* inputRecords(path: string | null | undefined): Generator<TranscriptRecord> {
+  for (const o of transcriptRecords(path)) if (isInput(o)) yield o;
+}
+
+/** Text of an inputRecords record, untrimmed (promptText drops the records a reader of notifications needs). */
+export const recordText = (o: TranscriptRecord): string => contentText(o.type === "user" ? o.message?.content : o.attachment?.prompt);
+
+// Native `<task-notification>`: origin.kind marks it (on the record, or on the attachment when absorbed mid-turn); id = the launching Agent's agentId.
+const NOTIFICATION_ID = /<task-id>([^<]+)<\/task-id>/;
+const NOTIFICATION_STATUS = /<status>([^<]+)<\/status>/;
+// T3 completion relay, first line: `Delegated task <taskId> (<title>) in child thread <childThreadId> [<status>]:`; the report follows. Shape from the recorded relay (P0 Items 3c); title may hold parentheses.
+const RELAY = /^Delegated task (\S+) \(.*\) in child thread \S+ \[([^\]]+)\]:$/;
+// A worker's CONSULT: turn end (rules Worker, Consult / raise): the report's first non-empty line; a question, not a finished report.
+const CONSULT_BODY = /^\s*CONSULT:/;
+
+/** Worker completions the session received: [{id, status[, consult: true]}] in transcript order, one per (id, status); consult = a T3 relay whose report is a CONSULT: question. Native task-notification and T3 relay read through inputRecords; a record that claims either kind but does not parse is skipped. */
+export function completions(path: string | null | undefined): Completion[] {
+  const out = [];
+  const seen = new Set();
+  for (const o of inputRecords(path)) {
+    const text = recordText(o);
+    let id: string | undefined;
+    let status: string | undefined;
+    let consult = false;
+    if ((o.origin ?? o.attachment?.origin)?.kind === "task-notification") {
+      id = NOTIFICATION_ID.exec(text)?.[1];
+      status = NOTIFICATION_STATUS.exec(text)?.[1];
+    } else if (text.startsWith("Delegated task ")) {
+      [, id, status] = (RELAY.exec((text.split("\n", 1)[0] as string).trimEnd()) ?? []) as Array<string | undefined>;
+      consult = CONSULT_BODY.test(text.slice(text.indexOf("\n") + 1));
+    }
+    if (!id || !status || seen.has(`${id} ${status}`)) continue;
+    seen.add(`${id} ${status}`);
+    out.push(consult ? { id, status, consult } : { id, status });
+  }
+  return out;
+}
+
+// Commands the harness runs itself, no model turn: their record is not a request, whatever the args. Only `compact` is measured (P0b Item 3b); the rest is the harness's local-command set, to re-check against a fixture when one shows up.
+export const BUILTIN_COMMANDS = ["agents", "clear", "compact", "config", "context", "cost", "doctor", "exit", "help", "hooks", "mcp", "memory", "model", "permissions", "plugin", "resume", "rewind", "status", "theme", "usage", "vim"];
+const LOCAL_STDOUT = "<local-command-stdout>";
+const COMMAND_NAME = /<command-name>\/([^<\s]+)<\/command-name>/;
+
+const hasToolResult = (o: TranscriptRecord): boolean => Array.isArray(o.message?.content) && o.message.content.some((x: any) => x?.type === "tool_result");
+
+/**
+ * Option answers of a `user` record that answers an AskUserQuestion tool_use: [{question, header, answer[, notes]}], or undefined. asked = Map tool_use id -> its `questions` input, from the assistant records before it: the match is the tool_use id, never the text.
+ * question = the question text (the `answers` key of toolUseResult); header = the question's chip label (else the question text); answer = its value (chosen label, or the typed "Other" text; a multi-select is one comma-joined string under T3 / sdk-ts, a label array under the desktop app: joined by ", "); notes = the manager's note when one was added.
+ * No answer (declined, cancelled, an error result, empty answers) -> undefined: the record stays a tool result.
+ */
+function answersOf(o: TranscriptRecord, asked: Map<string, any>): Answer[] | undefined {
+  if (o.type !== "user" || !Array.isArray(o.message?.content)) return undefined;
+  const res = o.message.content.find((x: any) => x?.type === "tool_result" && asked.has(x.tool_use_id));
+  const answers = o.toolUseResult?.answers;
+  if (!res || res.is_error || !answers || typeof answers !== "object") return undefined;
+  const headers = new Map((asked.get(res.tool_use_id) ?? []).map((q: any) => [q?.question, q?.header]));
+  const notes = o.toolUseResult.annotations ?? {};
+  const out = Object.entries(answers).map(([question, a]) => {
+    const answer = (Array.isArray(a) ? a.join(", ") : typeof a === "string" ? a : "").trim();
+    const note = typeof notes[question]?.notes === "string" ? notes[question].notes.trim() : "";
+    return { question, header: headers.get(question) || question, answer, ...(note ? { notes: note } : {}) };
+  }).filter((x) => x.answer);
+  return out.length ? out : undefined;
+}
+
+/** One `<header>: <answer>[ (notes: ...)]` per answer, joined by "; ": the raw text of an option answer (`text`, `raw`). */
+const answerLine = (answers: Answer[]): string => answers.map((a) => `${a.header}: ${a.answer}${a.notes ? ` (notes: ${a.notes})` : ""}`).join("; ");
+
+/**
+ * The words of a manager message: {text, quotes, answers}. text = the typed text (T3 header, attach boilerplate and citation blocks dropped); quotes = citationParts; answers = [{question, answer[, notes]}] of an option answer (text is then "": the answers hold the words).
+ * asked as answersOf. Read by docs_graph.py around at query time (tools/_transcripts.py).
+ */
+export function messageParts(o: TranscriptRecord, asked: Map<string, any> = new Map<string, any>()): MessageParts {
+  const answers = answersOf(o, asked);
+  if (answers) return { text: "", quotes: [], answers: answers.map(({ header, ...kept }) => kept) };
+  const { text, quotes } = citationParts(recordText(o).trim());
+  return { text: text.trim().replace(T3_OTHER_HEADER, "").replace(ATTACH_BOILERPLATE, "").trim(), quotes };
+}
+
+/** Why an inputRecords record is not a manager message, or null: structural fields first (they separate every non-T3 kind), then text (nothing else separates T3-injected text from the manager's). text = recordText(o); answers = answersOf(o) (an option answer is the manager's words in a tool_result: no text rule applies to it). */
+function notManager(o: TranscriptRecord, text: string, answers: Answer[] | undefined): string | null {
+  const a = o.attachment;
+  // origin = a producer other than the person (task-notification, peer), except kind `human`: the CLI stamps a typed prompt with it (M2 live run).
+  const produced = (x: any) => x && x.kind !== "human";
+  if (o.isMeta || o.isCompactSummary || o.promptSource === "system" || produced(o.origin) || produced(a?.origin)) return "structural";
+  if (o.rowSource === "harness" || o.rowSource === "hook") return "structural";
+  if (answers !== undefined) return null;
+  if (hasToolResult(o)) return "structural";
+  if (a && a.commandMode !== undefined && a.commandMode !== "prompt") return "structural";
+  if (T3_HEADER.test(text)) return "t3-header";
+  const body = text.replace(T3_OTHER_HEADER, "").trimStart();
+  if (T3_INJECTED.some((p) => body.startsWith(p))) return "t3-injected";
+  if (body.startsWith(LOCAL_STDOUT) || (body.startsWith("<command-") && BUILTIN_COMMANDS.includes(COMMAND_NAME.exec(body)?.[1] as string))) return "local-command";
+  return null;
+}
+
+/**
+ * Manager messages of a transcript in order, with timestamp >= sinceTs (ISO string; undefined = all): [{key, ts, text, raw, parts, promptId?, steer}]. A message = a typed prompt, a steer, or an answer to the PM's AskUserQuestion options (answersOf).
+ * key = session (transcript file name, = the hook's session_id) first 8 + the message id first 8: a typed prompt's `promptId` (= the UserPromptSubmit payload `prompt_id`, so the hint keys it before its record is written), an option answer's own record `uuid` (it shares the turn's promptId, one per answer), a steer attachment's `source_uuid` (it shares the running turn's promptId and no `user` record follows it).
+ * Records with `forkedFrom` (history copied into a forked / side-chat session) are not this session's messages. A compaction or resume continues the same session id and file, no `forkedFrom`: its keys are unchanged.
+ * text = what the manager wrote (T3 image boilerplate and an unknown T3 header dropped, citation blocks removed; an option answer as answerLine); raw = the record text as written, trimmed (what the UserPromptSubmit `prompt` holds; an option answer has no prompt: = text); parts = messageParts. A record without an id cannot be keyed or recorded: skipped.
+ */
+export function managerMessages(path: string | null | undefined, sinceTs?: string): ManagerMessage[] {
+  const session = basename(path ?? "", ".jsonl").slice(0, 8);
+  const out = [];
+  const asked = new Map<string, any>();
+  for (const o of transcriptRecords(path)) {
+    if (o.type === "assistant") {
+      for (const x of o.message.content) if (x?.type === "tool_use" && x.name === ASK_TOOL) asked.set(x.id, x.input?.questions);
+      continue;
+    }
+    if (o.forkedFrom) continue; // history a side chat / fork copied from its parent (every copied record carries `forkedFrom`, live ones never): the parent's keys already exist under its own session
+    const answers = answersOf(o, asked);
+    const written = answers ? answerLine(answers) : recordText(o);
+    if (notManager(o, written, answers)) continue;
+    const raw = written.trim();
+    const id = o.type !== "user" ? o.attachment.source_uuid : answers ? o.uuid : o.promptId;
+    const ts = o.timestamp ?? o.attachment?.timestamp; // the attachment's own record has no timestamp in the early shape (P0 mid-turn-steer): the one nested in it is its enqueue time
+    if (typeof id !== "string" || (sinceTs && ts && ts < sinceTs)) continue;
+    const parts = messageParts(o, asked);
+    out.push({ key: `${session}.${id.slice(0, 8)}`, ts, text: answers ? written : parts.text, raw, parts, ...(o.type === "user" ? { promptId: o.promptId, uuid: o.uuid } : {}), steer: o.type === "attachment" });
+  }
+  return out;
+}
+
+/**
+ * Automated task notices of a transcript: [{key, ts}] for each `user` record that a task-notification origin produced (notManager drops them from managerMessages).
+ * key = as managerMessages (session 8 + promptId 8), so a msg row recorded before the filter names the same key.
+ */
+export function automatedNotices(path: string | null | undefined): Notice[] {
+  const session = basename(path ?? "", ".jsonl").slice(0, 8);
+  const out = [];
+  for (const o of transcriptRecords(path)) {
+    if (o.type === "user" && o.origin?.kind === "task-notification" && typeof o.promptId === "string") out.push({ key: `${session}.${o.promptId.slice(0, 8)}`, ts: o.timestamp });
+  }
+  return out;
+}
+
+/** The message a UserPromptSubmit payload {prompt_id, prompt} announces, or undefined: a `user` record of that prompt_id whose text is the prompt, else (a steer shares the running turn's prompt_id) a queued_command attachment with that text; the later of the two in the transcript wins (an equal text sent in an earlier turn is older). No record of prompt_id at all -> a new typed prompt whose record is not written yet (UserPromptSubmit runs before the write, P0 live run 2026-12-07): its key from the payload, classified on its text alone. Else nothing found -> undefined (a steer whose attachment is not written: the Stop gate is the authority). */
+export function promptMessage(path: string | null | undefined, sinceTs: string | undefined, prompt: HookEvent["prompt"]): ManagerMessage | undefined {
+  const promptId = prompt?.id;
+  const text = (prompt?.text ?? "").trim();
+  const all = managerMessages(path, sinceTs);
+  const own = all.findLast((m) => !m.steer && m.promptId === promptId && m.raw === text);
+  // A steer counts only inside promptId's running turn: transcript order after its first record. Unscoped, an equal-text steer of an older turn won for a new typed prompt whose record was not written yet -> a long-recorded key.
+  let running = false;
+  const turnSteers = new Set();
+  if (typeof promptId === "string") for (const o of transcriptRecords(path)) {
+    if (o.promptId === promptId) running = true;
+    else if (running && o.type === "attachment" && typeof o.attachment?.source_uuid === "string") turnSteers.add(o.attachment.source_uuid.slice(0, 8));
+  }
+  const steer = all.findLast((m) => m.steer && m.raw === text && turnSteers.has(m.key.split(".")[1]));
+  if (own && steer) return all.indexOf(steer) > all.indexOf(own) ? steer : own;
+  if (own || steer || typeof promptId !== "string" || running) return own ?? steer; // running: a steer not written yet, or not a manager message
+  if (notManager({ type: "user", message: { role: "user", content: text } }, text, undefined)) return undefined;
+  return { key: `${basename(path ?? "", ".jsonl").slice(0, 8)}.${promptId.slice(0, 8)}`, text: text.replace(T3_OTHER_HEADER, "").replace(ATTACH_BOILERPLATE, "").trim(), raw: text, promptId, steer: false };
+}
+
+/** First prompt of a transcript, read in chunks up to the first hit (pasted or meta records can push it past any fixed head). */
+export function firstPrompt(path: string | null | undefined): string | undefined {
+  if (!path) return undefined;
+  let fd: number;
+  try { fd = openSync(path, "r"); } catch { return undefined; } // startup: file not created yet
+  try {
+    const buf = Buffer.alloc(1 << 16); // I/O chunk only, no effect on the result
+    const dec = new StringDecoder("utf8");
+    let rest = "";
+    for (;;) {
+      const n = readSync(fd, buf, 0, buf.length, null);
+      rest += n ? dec.write(buf.subarray(0, n)) : "\n";
+      const lines = rest.split("\n");
+      rest = lines.pop() as string;
+      for (const l of lines) {
+        if (!l.includes('"user"')) continue;
+        try { const t = promptText(JSON.parse(l)); if (t !== undefined) return t; } catch { }
+      }
+      if (!n) return undefined;
+    }
+  } finally { closeSync(fd); }
+}
+
+/** Time (ms) of the transcript's assistant record holding tool_use `id`: when the call started. null: not found. */
+export function toolUseTime(transcript: string | undefined, id: string | null | undefined): number | null {
+  if (!transcript || !id) return null;
+  let text;
+  try { text = readFileSync(transcript, "utf8"); } catch { return null; }
+  for (const l of text.split("\n")) {
+    if (!l.includes(id) || !l.includes('"tool_use"')) continue;
+    let o;
+    try { o = JSON.parse(l); } catch { continue; }
+    if (o?.type === "assistant" && Array.isArray(o.message?.content) && o.message.content.some((b: any) => b?.type === "tool_use" && b.id === id)) return Date.parse(o.timestamp) || null;
+  }
+  return null;
+}
+
+/** Last assistant text in the transcript, or undefined. Fallback only: the file may lag behind the Stop event; the payload's last_assistant_message does not. */
+export function lastAssistantText(path: string): string | undefined {
+  const lines = readFileSync(path, "utf8").split("\n");
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (!lines[i]!.includes('"assistant"')) continue;
+    let o;
+    try { o = JSON.parse(lines[i]!); } catch { continue; }
+    if (o.type !== "assistant" || !Array.isArray(o.message?.content)) continue;
+    const t = o.message.content.filter((x: any) => x.type === "text").map((x: any) => x.text).join("\n").trim();
+    if (t) return t;
+  }
+  return undefined;
+}
+
+const TAIL_BYTES = 4 << 20; // a hook never reads a whole transcript; a queued /compact and the last compaction sit in its tail
+
+/** The transcript's last TAIL_BYTES as lines; the first may be cut (JSON.parse skips it). */
+function tailLines(path: string): string[] {
+  const size = statSync(path).size;
+  const len = Math.min(size, TAIL_BYTES);
+  const buf = Buffer.alloc(len);
+  const fd = openSync(path, "r");
+  try { readSync(fd, buf, 0, len, size - len); } finally { closeSync(fd); }
+  return buf.toString("utf8").split("\n");
+}
+
+const parseLine = (line: string): any => { try { return JSON.parse(line); } catch { return null; } };
+
+/** Scan back from the end; the first of: this thread's own t3_thread_send tool_use with message /compact (queued), or the last main-thread compact_boundary ({stamp, epoch}). Neither -> nothing queued, no boundary. */
+export function compactState(path: string, thread: string): CompactState {
+  const lines = tailLines(path);
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i]!;
+    if (line.includes('"compact_boundary"')) {
+      const o = parseLine(line);
+      if (o?.subtype === "compact_boundary" && !o.isSidechain) return { queued: false, boundary: { stamp: o.timestamp ?? "?", epoch: Date.parse(o.timestamp) / 1000 } };
+    } else if (line.includes('"/compact"') && line.includes("t3_thread_send")) {
+      const content = parseLine(line)?.message?.content;
+      if (Array.isArray(content) && content.some((c) => c?.type === "tool_use" && /t3_thread_send$/.test(c.name ?? "") && c.input?.threadId === thread && String(c.input?.message ?? "").trim() === "/compact")) return { queued: true, boundary: null };
+    }
+  }
+  return { queued: false, boundary: null };
+}
+
+/** Claude Code Transcript handle for one JSONL path. */
+export function claudeTranscript(ref: string): Transcript {
+  return {
+    ref,
+    sessionKey: basename(ref, ".jsonl").slice(0, 8),
+    firstPrompt: () => firstPrompt(ref),
+    managerMessages: (sinceTs?: string) => managerMessages(ref, sinceTs),
+    automatedNotices: () => automatedNotices(ref),
+    promptMessage: (sinceTs: string | undefined, prompt: HookEvent["prompt"]) => promptMessage(ref, sinceTs, prompt),
+    completions: () => completions(ref),
+    toolUseTime: (useId: string | null | undefined) => toolUseTime(ref, useId),
+    lastAssistantText: () => lastAssistantText(ref),
+    compactState: (thread: string) => compactState(ref, thread),
+  };
+}

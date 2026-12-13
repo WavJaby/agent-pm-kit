@@ -6,6 +6,63 @@ export type HookEventName = "SessionStart" | "SubagentStart" | "UserPromptSubmit
 
 export type ToolKind = "dispatch-native" | "dispatch-t3" | "cancel-t3" | "pending-t3" | "send-t3" | "read" | "edit";
 
+export interface Quote {
+  readonly text: string;
+  readonly comment: string;
+}
+
+export interface MessageAnswer {
+  readonly question: string;
+  readonly answer: string;
+  readonly notes?: string;
+}
+
+export interface MessageParts {
+  readonly text: string;
+  readonly quotes: Quote[];
+  readonly answers?: MessageAnswer[];
+}
+
+export interface ManagerMessage {
+  readonly key: string;
+  readonly ts?: any;
+  readonly text: string;
+  readonly raw: string;
+  readonly parts?: MessageParts;
+  readonly promptId?: string;
+  readonly uuid?: string;
+  readonly steer: boolean;
+}
+
+export interface Notice {
+  readonly key: string;
+  readonly ts?: any;
+}
+
+export interface Completion {
+  readonly id: string;
+  readonly status: string;
+  readonly consult?: true;
+}
+
+export interface CompactState {
+  readonly queued: boolean;
+  readonly boundary: { readonly stamp: any; readonly epoch: number } | null;
+}
+
+export interface Transcript {
+  readonly ref: string;
+  readonly sessionKey: string;
+  firstPrompt(): string | undefined;
+  managerMessages(sinceTs?: string): ManagerMessage[];
+  automatedNotices(): Notice[];
+  promptMessage(sinceTs: string | undefined, prompt: HookEvent["prompt"]): ManagerMessage | undefined;
+  completions(): Completion[];
+  toolUseTime(useId: string | null | undefined): number | null;
+  lastAssistantText(): string | undefined;
+  compactState(thread: string): CompactState;
+}
+
 export interface HookEvent {
   readonly platform: PlatformName;
   readonly event: HookEventName | undefined;
@@ -17,7 +74,7 @@ export interface HookEvent {
   readonly subagent: { readonly id: string | null; readonly type: string | null } | null;
   readonly stopActive: boolean;
   readonly lastAssistantText: string | null;
-  readonly transcript: { readonly ref: string } | null;
+  readonly transcript: Transcript | null;
   readonly model: string | null;
 }
 
@@ -35,4 +92,5 @@ export interface Platform {
   replyLanguageOption(env?: NodeJS.ProcessEnv): string | undefined;
   configDir(env?: NodeJS.ProcessEnv): string;
   ruleFiles(cwd: string, env?: NodeJS.ProcessEnv): { user: string; project: readonly string[] };
+  transcriptAt(ref: string): Transcript;
 }
