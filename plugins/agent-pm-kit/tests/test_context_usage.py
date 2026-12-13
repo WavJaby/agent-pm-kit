@@ -512,6 +512,16 @@ class CodexRollouts(unittest.TestCase):
         self.assertIn("verdict: ok", out)
         self.assertIn("context 150,000 / 258,400", self.ctx("--transcript", self.path))  # a hook's transcript_path form
 
+    def test_model_read_from_a_turn_context_past_the_first_tail_window(self):
+        # one long turn: > 64 KiB of items between its turn_context and the last token_count
+        for _ in range(40):
+            self.append({"timestamp": codex_stamp(time.time()), "type": "response_item", "payload": {"type": "function_call_output", "output": "x" * 5000}})
+        self.append(codex_token_row(time.time(), 160_000))
+        self.assertGreater(os.path.getsize(self.path), 3 * (1 << 16))
+        out = self.ctx("--session", CX)
+        self.assertIn(f"session {CX}  model {CX_MODEL}", out)
+        self.assertIn("context 160,000 / 258,400", out)
+
     def test_active_lists_rollouts_written_in_the_window_only(self):
         old = os.path.join(self.root, "sessions", "2026", "12", "01", f"rollout-2026-12-01T10-00-00-{OLD}.jsonl")
         os.makedirs(os.path.dirname(old), exist_ok=True)
