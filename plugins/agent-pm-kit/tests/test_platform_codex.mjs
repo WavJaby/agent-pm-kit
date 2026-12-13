@@ -211,7 +211,7 @@ test("notes-context on Codex: apply_patch paths (PreToolUse) give edit notes; ru
   assert.equal(dup.split(NOTE_A).length - 1, 1, "duplicate path -> one section");
   hits(h, row(P(`*** Update File: ${path.join(cwd, "src", "b.java")}`)), [NOTE_B]);
   if (process.platform === "win32") hits(h, row(P(`*** Update File: /mnt/${cwd[0].toLowerCase()}${cwd.slice(2).replace(/\\/g, "/")}/src/a.py`)), [NOTE_A]);
-  none(h, row(P("*** Update File: /home/wavjaby/atl-next/src/a.py")));
+  none(h, row(P("*** Update File: /srv/atl-next/src/a.py")));
   none(h, row("*** Begin Patch\n*** Update File: src/a.py\n@@\n-old\n+new"));
   none(h, row("*** Update File: src/a.py\n*** End Patch"));
   none(h, preToolRow(cwd, null, "apply_patch", { command: P("*** Update File: src/a.py") }, { tool_target_is_remote: true }));
@@ -257,7 +257,7 @@ test("notes-context on Codex: Bash literal reads (PostToolUse) give read notes; 
     "rg -n src/a.py",
     "npm test",
     "w 'cat src/a.py'",
-    "cat /home/wavjaby/atl-next/src/a.py",
+    "cat /srv/atl-next/src/a.py",
     "cat src/plain.py",
   ]) none(h, sh(command));
   none(h, sh("cat a.py", { workdir: 5 }));
