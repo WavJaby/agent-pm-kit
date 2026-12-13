@@ -2,9 +2,10 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { hookError } from "../hook-errors.ts";
 import * as claude from "./claude.ts";
+import * as codex from "./codex.ts";
 import { PLATFORM_NAMES, type HookEvent, type HookOutput, type Platform, type PlatformName, type ToolKind } from "./types.ts";
 
-const adapters: Partial<Record<PlatformName, Platform>> = { claude };
+const adapters: Partial<Record<PlatformName, Platform>> = { claude, codex };
 
 export function platformAdapter(platform: PlatformName): Platform {
   return adapters[platform]!;
@@ -45,7 +46,7 @@ export function platformOf(argv: string[]): PlatformName {
 
   const platform = value as PlatformName;
   if (!adapters[platform]) {
-    hookError(`${hook}:platform`, new Error(`${platform} hooks are not built (D2.3/D2.4)`));
+    hookError(`${hook}:platform`, new Error(`${platform} hooks are not built (D2.4)`));
     process.exit(0);
   }
 

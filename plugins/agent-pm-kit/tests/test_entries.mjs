@@ -155,7 +155,7 @@ test("hook entry without a platform logs one hook error and exits 0", () => with
 }));
 
 test("unknown or unbuilt hook platforms log one hook error and exit 0", () => {
-  for (const platform of ["other", "codex", "antigravity"]) withHome(({ home, state, run }) => {
+  for (const platform of ["other", "antigravity"]) withHome(({ home, state, run }) => {
     const r = run(hook("bootstrap.mjs"), ["--platform", platform], { input: startPayload(home) });
     assert.equal(r.rc, 0, r.err);
     assert.equal(rows(path.join(state, "hook-errors.log")).length, 1);

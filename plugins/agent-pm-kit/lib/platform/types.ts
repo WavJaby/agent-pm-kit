@@ -94,3 +94,8 @@ export interface Platform {
   ruleFiles(cwd: string, env?: NodeJS.ProcessEnv): { user: string; project: readonly string[] };
   transcriptAt(ref: string): Transcript;
 }
+
+export interface DispatchedPlatform extends Platform {
+  merge(outputs: string[], event: HookEventName): string;
+  startPayload(payload: Record<string, unknown>): Record<string, unknown> | null;
+}

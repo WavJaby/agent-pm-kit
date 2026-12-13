@@ -1,0 +1,303 @@
+// SPDX-License-Identifier: MIT
+// Codex platform adapter tests: fixtures built from C0 probe key sets (synthetic text only, no real rollouts).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import path from "node:path";
+import { SID, withHome } from "./harness.mjs";
+import { platformAdapter } from "../lib/platform/index.ts";
+import { configDir, merge, readEvent, render, replyIsRead, replyLanguageOption, ruleFiles, startPayload, tools as codexTools, transcriptAt } from "../lib/platform/codex.ts";
+import { codexSessionKey, stripWinLongPrefix } from "../lib/platform/codex-transcript.ts";
+import { MESSAGE_KEY, PM, WORKER, role } from "../lib/sticky.ts";
+
+// Two session ids sharing the same first 8 hex (like UUIDv7 time bits) and differing in the last 8 hex.
+const SID_A = SID.replace(/.{8}$/, "aaaa1111");
+const SID_B = SID.replace(/.{8}$/, "bbbb2222");
+const TURN_1 = SID.replace(/.{8}$/, "00000001");
+const TURN_2 = SID.replace(/.{8}$/, "00000002");
+const ROLLOUT_NAME_A = `rollout-2026-12-13T19-46-01-${SID_A}.jsonl`;
+const ROLLOUT_NAME_B = `rollout-2026-12-13T19-46-50-${SID_B}.jsonl`;
+
+const SENDER = '[T3 Code: the agent in T3 thread "mcp:synthetic-parent" sent this message, not the user.]\n\n';
+const WORKER_BRIEF = `${SENDER}Act as the test sub-agent for this task.\n\nRole: tester\nTask: synthetic-task\n`;
+const FOLLOWUP_PROMPT = `${SENDER}Second turn follow-up without a role header.`;
+
+// Real C0 probe key sets with synthetic values (docs/.agent/plan/plugin/evidence/req323-codex-{hook,ups}-probe.jsonl).
+const sessionStartRow = (cwd, transcript, source = "startup") => ({
+  session_id: SID_A,
+  transcript_path: transcript,
+  cwd,
+  hook_event_name: "SessionStart",
+  model: "gpt-6-luna",
+  permission_mode: "default",
+  source,
+});
+
+const upsRow = (cwd, transcript, prompt, turn = TURN_1) => ({
+  session_id: SID_A,
+  turn_id: turn,
+  transcript_path: transcript,
+  cwd,
+  hook_event_name: "UserPromptSubmit",
+  model: "gpt-6-luna",
+  permission_mode: "default",
+  prompt,
+});
+
+const preToolRow = (cwd, transcript, toolName, toolInput, extra = {}) => ({
+  session_id: SID_A,
+  turn_id: TURN_1,
+  transcript_path: transcript,
+  cwd,
+  hook_event_name: "PreToolUse",
+  model: "gpt-6-luna",
+  permission_mode: "default",
+  tool_name: toolName,
+  tool_input: toolInput,
+  tool_use_id: "exec-synthetic-1",
+  ...extra,
+});
+
+const postToolRow = (cwd, transcript, toolName, toolInput, toolResponse, extra = {}) => ({
+  ...preToolRow(cwd, transcript, toolName, toolInput, extra),
+  hook_event_name: "PostToolUse",
+  tool_response: toolResponse,
+});
+
+const stopRow = (cwd, transcript, stopActive, lastMsg) => ({
+  session_id: SID_A,
+  turn_id: TURN_1,
+  transcript_path: transcript,
+  cwd,
+  hook_event_name: "Stop",
+  model: "gpt-6-luna",
+  permission_mode: "default",
+  stop_hook_active: stopActive,
+  last_assistant_message: lastMsg,
+});
+
+const jsonl = (...records) => records.map((r) => JSON.stringify(r)).join("\n") + "\n";
+
+test("codex adapter is registered in platform/index.ts", () => {
+  const a = platformAdapter("codex");
+  assert.equal(a.readEvent, readEvent);
+  assert.equal(a.render, render);
+  assert.equal(a.tools, codexTools);
+});
+
+test("readEvent parses every C0 probe event shape and preserves probed tool shapes", () => withHome(({ home, write }) => {
+  const rollout = write(ROLLOUT_NAME_A, jsonl({ type: "session_meta", payload: { id: SID_A } }));
+
+  const ss = readEvent(JSON.stringify(sessionStartRow(home, rollout)));
+  assert.equal(ss.platform, "codex");
+  assert.equal(ss.event, "SessionStart");
+  assert.equal(ss.sessionId, SID_A);
+  assert.equal(ss.cwd, home);
+  assert.equal(ss.source, "startup");
+  assert.equal(ss.model, "gpt-6-luna");
+  assert.equal(ss.prompt, null);
+  assert.equal(ss.tool, null);
+  assert.equal(ss.subagent, null);
+  assert.equal(ss.stopActive, false);
+  assert.equal(ss.lastAssistantText, null);
+  assert.equal(ss.transcript?.ref, rollout);
+
+  const preBash = readEvent(JSON.stringify(preToolRow(home, rollout, "Bash", { command: "echo ok" })));
+  assert.equal(preBash.event, "PreToolUse");
+  assert.equal(preBash.tool?.name, "Bash");
+  assert.equal(preBash.tool?.kind, null);
+  assert.deepEqual(preBash.tool?.input, { command: "echo ok" });
+  assert.equal(preBash.tool?.response, undefined);
+  assert.equal(preBash.tool?.useId, "exec-synthetic-1");
+
+  const postBash = readEvent(JSON.stringify(postToolRow(home, rollout, "Bash", { command: "echo ok" }, "ok\n")));
+  assert.equal(postBash.event, "PostToolUse");
+  assert.equal(postBash.tool?.response, "ok\n");
+
+  const patchInput = { command: "*** Begin Patch\n*** Add File: a.txt\n+hi\n*** End Patch" };
+  const postPatch = readEvent(JSON.stringify(postToolRow(home, rollout, "apply_patch", patchInput, "Exit code: 0\n", { tool_target_is_remote: false })));
+  assert.equal(postPatch.tool?.name, "apply_patch");
+  assert.equal(postPatch.tool?.kind, "edit");
+  assert.deepEqual(postPatch.tool?.input, patchInput);
+  assert.equal(postPatch.tool?.response, "Exit code: 0\n");
+
+  const mcpInput = { task: "synthetic", title: "child", target: { providerInstanceId: "codex", model: "gpt-6-luna" }, mode: "async" };
+  const mcpResp = { content: [{ type: "text", text: '{"taskId":"t1"}' }], structuredContent: { taskId: "t1" }, isError: false };
+  const postMcp = readEvent(JSON.stringify(postToolRow(home, rollout, "mcp__t3_code_direct__delegate_task", mcpInput, mcpResp, { tool_use_id: "call_synthetic" })));
+  assert.equal(postMcp.tool?.kind, "dispatch-t3");
+  assert.deepEqual(postMcp.tool?.input, mcpInput);
+  assert.deepEqual(postMcp.tool?.response, mcpResp);
+  assert.equal(postMcp.tool?.useId, "call_synthetic");
+
+  const stop1 = readEvent(JSON.stringify(stopRow(home, rollout, false, "First reply")));
+  assert.equal(stop1.event, "Stop");
+  assert.equal(stop1.stopActive, false);
+  assert.equal(stop1.lastAssistantText, "First reply");
+
+  const stop2 = readEvent(JSON.stringify(stopRow(home, rollout, true, "Second reply")));
+  assert.equal(stop2.stopActive, true);
+  assert.equal(stop2.lastAssistantText, "Second reply");
+}));
+
+test("readEvent accepts empty stdin, rejects malformed JSON, and classifies codex.tools", () => {
+  assert.deepEqual(readEvent(""), readEvent("{}"));
+  for (const stdin of ["{", "null", "[]", "0", "false", '""']) {
+    assert.throws(() => readEvent(stdin), SyntaxError, stdin);
+  }
+  assert.deepEqual(codexTools["dispatch-native"], []);
+  assert.deepEqual(codexTools.read, []);
+  assert.deepEqual(codexTools.edit, ["apply_patch"]);
+  for (const [kind, names] of Object.entries(codexTools)) {
+    for (const name of names) {
+      assert.equal(readEvent(JSON.stringify({ tool_name: name })).tool?.kind, kind, name);
+    }
+  }
+  // Claude's T3 prefix and native tools are not Codex tools.
+  for (const name of ["mcp__t3-code__delegate_task", "Agent", "Read", "Edit", "Bash"]) {
+    assert.equal(readEvent(JSON.stringify({ tool_name: name })).tool?.kind, null, name);
+  }
+});
+
+test("transcript_path strips \\\\?\\ prefix and sessionKey uses last 8 hex of UUIDv7", () => {
+  const rawWin = `\\\\?\\C:\\work\\codex\\sessions\\2026\\12\\13\\${ROLLOUT_NAME_A}`;
+  const cleanWin = `C:\\work\\codex\\sessions\\2026\\12\\13\\${ROLLOUT_NAME_A}`;
+  assert.equal(stripWinLongPrefix(rawWin), cleanWin);
+  assert.equal(stripWinLongPrefix(cleanWin), cleanWin);
+
+  const keyA = codexSessionKey(rawWin);
+  const keyB = codexSessionKey(`C:\\work\\codex\\sessions\\2026\\12\\13\\${ROLLOUT_NAME_B}`);
+  assert.equal(keyA, "aaaa1111");
+  assert.equal(keyB, "bbbb2222");
+  assert.notEqual(keyA, keyB);
+  assert.match(`${keyA}.1234abcd`, MESSAGE_KEY);
+
+  const ev = readEvent(JSON.stringify(upsRow("C:\\proj", rawWin, "hello")));
+  assert.equal(ev.transcript?.ref, cleanWin);
+  assert.equal(ev.transcript?.sessionKey, "aaaa1111");
+});
+
+test("first-prompt Worker role on UPS row 1 (no UserMessage yet) is kept on UPS row 2 (\\\\?\\ path)", () => withHome(({ home, write }) => {
+  // Row 1: rollout exists with turn_context for current turn, but no UserMessage item yet (C0 P1).
+  const rollout = write(ROLLOUT_NAME_A, jsonl(
+    { timestamp: "2026-12-13T11:46:01.000Z", type: "session_meta", payload: { id: SID_A } },
+    { timestamp: "2026-12-13T11:46:03.000Z", type: "turn_context", payload: { turn_id: TURN_1, model: "gpt-6-luna" } },
+  ));
+  const row1Payload = upsRow(home, rollout, WORKER_BRIEF, TURN_1);
+  const ev1 = readEvent(JSON.stringify(row1Payload));
+  assert.equal(ev1.prompt?.text, WORKER_BRIEF);
+  assert.equal(ev1.transcript?.firstPrompt(), "Act as the test sub-agent for this task.\n\nRole: tester\nTask: synthetic-task");
+  assert.equal(role(ev1, {}), WORKER);
+
+  // startPayload rewrites row 1 to SessionStart(startup) while preserving prompt so role() still sees Worker.
+  const rewritten = startPayload(row1Payload);
+  assert.notEqual(rewritten, null);
+  assert.equal(rewritten.hook_event_name, "SessionStart");
+  assert.equal(rewritten.source, "startup");
+  assert.equal(role(readEvent(JSON.stringify(rewritten)), {}), WORKER);
+
+  // Row 2: rollout now holds row 1's UserMessage; transcript_path arrives with \\?\ prefix; prompt has no Role: line.
+  write(ROLLOUT_NAME_A, jsonl(
+    { timestamp: "2026-12-13T11:46:01.000Z", type: "session_meta", payload: { id: SID_A } },
+    { timestamp: "2026-12-13T11:46:03.500Z", type: "event_msg", payload: { type: "item_completed", turn_id: TURN_1, item: { type: "UserMessage", id: "item-1", content: [{ type: "text", text: WORKER_BRIEF }] } } },
+  ));
+  const verbatimPath = `\\\\?\\${rollout}`;
+  const row2Payload = upsRow(home, verbatimPath, FOLLOWUP_PROMPT, TURN_2);
+  const ev2 = readEvent(JSON.stringify(row2Payload));
+  assert.equal(ev2.transcript?.ref, rollout);
+  assert.equal(ev2.transcript?.firstPrompt(), "Act as the test sub-agent for this task.\n\nRole: tester\nTask: synthetic-task");
+  assert.equal(role(ev2, {}), WORKER);
+
+  // startPayload returns null on row 2 (rollout already has a UserMessage) and on non-UPS events.
+  assert.equal(startPayload(row2Payload), null);
+  assert.equal(startPayload(sessionStartRow(home, rollout)), null);
+  assert.equal(startPayload(stopRow(home, rollout, false, "done")), null);
+}));
+
+test("PM session stays PM on row 1 and row 2", () => withHome(({ home, write }) => {
+  const rollout = write(ROLLOUT_NAME_B, jsonl({ type: "session_meta", payload: { id: SID_B } }));
+  const ev1 = readEvent(JSON.stringify(upsRow(home, rollout, "Please check the plan for slice C1.", TURN_1)));
+  assert.equal(role(ev1, {}), PM);
+
+  write(ROLLOUT_NAME_B, jsonl(
+    { type: "event_msg", payload: { type: "item_completed", turn_id: TURN_1, item: { type: "UserMessage", id: "item-1", content: "Please check the plan for slice C1." } } },
+  ));
+  const ev2 = readEvent(JSON.stringify(upsRow(home, rollout, "Role: implementer\nTask: quoted in turn 2", TURN_2)));
+  assert.equal(role(ev2, {}), PM);
+}));
+
+test("codex transcript: lastAssistantText, compactState, and C5 throws", () => withHome(({ write }) => {
+  const rollout = write(ROLLOUT_NAME_A, jsonl(
+    { timestamp: "2026-12-13T11:46:05.000Z", type: "event_msg", payload: { type: "item_completed", turn_id: TURN_1, item: { type: "AgentMessage", id: "a1", content: [{ type: "text", text: "from item" }] } } },
+    { timestamp: "2026-12-13T11:46:10.000Z", type: "compacted", payload: {} },
+    { timestamp: "2026-12-13T11:46:15.000Z", type: "event_msg", payload: { type: "task_complete", last_agent_message: "from task_complete" } },
+  ));
+  const t = transcriptAt(rollout);
+  assert.equal(t.lastAssistantText(), "from task_complete");
+  assert.deepEqual(t.compactState("t1"), { queued: false, boundary: { stamp: "2026-12-13T11:46:10.000Z", epoch: Date.parse("2026-12-13T11:46:10.000Z") / 1000 } });
+
+  const itemOnly = write(ROLLOUT_NAME_B, jsonl(
+    { timestamp: "2026-12-13T11:47:00.000Z", type: "event_msg", payload: { type: "item_completed", turn_id: TURN_1, item: { type: "ContextCompaction", id: "c1" } } },
+    { timestamp: "2026-12-13T11:47:05.000Z", type: "event_msg", payload: { type: "item_completed", turn_id: TURN_1, item: { type: "AgentMessage", id: "a2", content: [{ type: "Text", text: "agent reply" }] } } },
+  ));
+  const t2 = transcriptAt(itemOnly);
+  assert.equal(t2.lastAssistantText(), "agent reply");
+  assert.deepEqual(t2.compactState("t1"), { queued: false, boundary: { stamp: "2026-12-13T11:47:00.000Z", epoch: Date.parse("2026-12-13T11:47:00.000Z") / 1000 } });
+
+  const missing = transcriptAt(path.join(path.dirname(rollout), "missing.jsonl"));
+  assert.equal(missing.firstPrompt(), undefined);
+  assert.equal(missing.lastAssistantText(), undefined);
+  assert.deepEqual(missing.compactState("t1"), { queued: false, boundary: null });
+
+  assert.throws(() => t.managerMessages(), /not built \(C5\)/);
+  assert.throws(() => t.automatedNotices(), /not built \(C5\)/);
+  assert.throws(() => t.promptMessage(undefined, null), /not built \(C5\)/);
+  assert.throws(() => t.completions(), /not built \(C5\)/);
+  assert.throws(() => t.toolUseTime("call_1"), /not built \(C5\)/);
+}));
+
+test("render and merge combine contexts, blocks, notices, and plain text", () => {
+  assert.equal(render({ kind: "text", text: "plain" }), "plain");
+  assert.equal(render({ kind: "context", event: "UserPromptSubmit", text: "note" }), '{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"note"}}');
+  assert.equal(render({ kind: "block", reason: "stop" }), '{"decision":"block","reason":"stop"}');
+  assert.equal(render({ kind: "notice", message: "heads up" }), '{"systemMessage":"heads up"}');
+
+  assert.equal(merge(["", "   "], "UserPromptSubmit"), "");
+  assert.equal(merge(["first plain", "", "second plain"], "PreCompact"), "first plain\n\nsecond plain");
+
+  const mergedCtx = JSON.parse(merge([
+    render({ kind: "context", event: "SessionStart", text: "rules" }),
+    "",
+    render({ kind: "context", event: "UserPromptSubmit", text: "state" }),
+  ], "UserPromptSubmit"));
+  assert.deepEqual(mergedCtx, {
+    hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: "rules\n\nstate" },
+  });
+
+  const mergedStop = JSON.parse(merge([
+    render({ kind: "block", reason: "reason 1" }),
+    render({ kind: "notice", message: "notice 1" }),
+    render({ kind: "block", reason: "reason 2" }),
+    render({ kind: "notice", message: "notice 2" }),
+    render({ kind: "context", event: "Stop", text: "ctx" }),
+  ], "Stop"));
+  assert.deepEqual(mergedStop, {
+    decision: "block",
+    reason: "reason 1\n\nreason 2",
+    systemMessage: "notice 1\nnotice 2",
+    hookSpecificOutput: { hookEventName: "Stop", additionalContext: "ctx" },
+  });
+});
+
+test("codex configDir, ruleFiles, replyIsRead, replyLanguageOption", () => withHome(({ home, write }) => {
+  assert.equal(replyIsRead({}), true);
+  assert.equal(replyLanguageOption({}), undefined);
+  const customCfg = path.join(home, "custom-codex");
+  assert.equal(configDir({ CODEX_HOME: customCfg }), path.resolve(customCfg));
+  const userMd = write("custom-codex/AGENTS.md", "# user\n");
+  write("custom-codex/AGENTS.override.md", "# override\n");
+  const rootMd = write("proj/AGENTS.md", "# root\n");
+  const subOverride = write("proj/sub/AGENTS.override.md", "# sub\n");
+  const rf = ruleFiles(path.join(home, "proj", "sub"), { CODEX_HOME: customCfg });
+  assert.equal(rf.user, path.resolve(userMd));
+  assert.equal(rf.project.includes(rf.user), false);
+  assert.deepEqual(rf.project.slice(-2), [rootMd, subOverride]);
+}));
