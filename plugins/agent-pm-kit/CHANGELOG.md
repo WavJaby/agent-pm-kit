@@ -2,7 +2,7 @@
 
 Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a Changelog. `Action needed` lists what a user must do after updating; the session-start notice relays those items to the PM.
 
-## [Unreleased]
+## [0.1.28] - 2026-12-14
 
 ### Added
 - `route.py rank` detects surplus accounts (projected 7 d burn under the 5 h-clamped target with the 5 h window not filling), prints a `SURPLUS` line, picks the account's fastest timed good-enough cell (ties broken by cost; cheapest with `no timed cell` when none has enough own runs), and records the surplus basis in the pick log; the manual `Route: surplus` brief line is retired.
