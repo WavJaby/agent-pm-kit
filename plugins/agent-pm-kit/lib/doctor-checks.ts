@@ -493,12 +493,12 @@ export function codexHookHash(event: string, group: Record<string, unknown>, han
 }
 
 /** Own groups (setup.json platforms."codex-hooks" {home: {event: group}}) present in each home's hooks.json; each handler trusted under `<hooks file>:<event_snake>:<i>:<j>` with a stored hash equal to codexHookHash.
- * Stored hash not in sha256:<hex> form (another Codex hashing): presence only, never stale. */
+ * A stored hash not in sha256:<hex> form is unverifiable (Codex may have changed its hashing), never a pass. */
 export function classifyCodexHooks(recorded: Record<string, unknown> | null, homes: readonly CodexHome[]): Outcome {
   if (!homes.length) return { status: "not tested", reason: "no Codex home" };
   const fold = (p: string): string => { const n = path.resolve(p).replace(/\\/g, "/"); return process.platform === "win32" ? n.toLowerCase() : n; };
   const rec = new Map(Object.entries(recorded ?? {}).map(([h, g]) => [fold(h), g as Record<string, unknown>]));
-  const missing: string[] = [], untrusted: string[] = [], stale: string[] = [], setupBug: string[] = [], unset: string[] = [];
+  const missing: string[] = [], untrusted: string[] = [], stale: string[] = [], unverifiable: string[] = [], setupBug: string[] = [], unset: string[] = [];
   for (const h of homes) {
     const own = rec.get(fold(h.home));
     if (!own) { unset.push(h.home); continue; }
@@ -515,16 +515,18 @@ export function classifyCodexHooks(recorded: Record<string, unknown> | null, hom
         if (hash === null) { setupBug.push(`${file} ${ev}`); continue; }
         const stored = trusted.get(`${fold(file)}:${CODEX_EVENT_SNAKE[ev]}:${i}:${j}`);
         if (stored === undefined) untrusted.push(`${file} ${ev}`);
-        else if (CODEX_HOOK_HASH.test(stored) && stored !== hash) stale.push(`${file} ${ev}`);
+        else if (!CODEX_HOOK_HASH.test(stored)) unverifiable.push(`${file} ${ev}`);
+        else if (stored !== hash) stale.push(`${file} ${ev}`);
       }
     }
   }
-  const detail = { missing, untrusted, stale, setup_bug: setupBug, not_installed: unset };
+  const detail = { missing, untrusted, stale, unverifiable, setup_bug: setupBug, not_installed: unset };
   if (missing.length) return { status: "fail", reason: `${missing.length} agent-pm-kit hook group(s) missing from hooks.json`, detail, fix: hooksCodexStaticFix };
   if (setupBug.length) return { status: "fail", reason: `${setupBug.length} agent-pm-kit hook(s) recorded with a non-command handler: setup bug`, detail, fix: hookFix };
   if (unset.length === homes.length) return { status: "warn", reason: "Codex hooks not installed", detail, fix: hooksCodexStaticFix };
   if (untrusted.length) return { status: "warn", reason: `${untrusted.length} agent-pm-kit hook(s) not trusted: ${CODEX_TRUST_STEP}`, detail, fix: trustFix };
   if (stale.length) return { status: "warn", reason: `${stale.length} agent-pm-kit hook(s) modified since trusted: ${CODEX_TRUST_STEP}`, detail, fix: trustFix };
+  if (unverifiable.length) return { status: "warn", reason: `${unverifiable.length} agent-pm-kit hook(s) unverifiable: stored trust hash format unknown (Codex changed its hashing?); ${CODEX_TRUST_STEP}`, detail, fix: trustFix };
   if (unset.length) return { status: "warn", reason: `Codex hooks not installed in ${unset.join(", ")}`, detail, fix: hooksCodexStaticFix };
   return { status: "pass", reason: "hooks present and trusted" };
 }

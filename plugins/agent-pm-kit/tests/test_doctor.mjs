@@ -459,7 +459,7 @@ test("codexHookHash: matcher-less Stop/UserPromptSubmit, matcher kept on PreTool
   assert.equal(codexHookHash("Stop", { hooks: [{ type: "prompt", prompt: "x" }] }, 0), null);
 });
 
-test("classifyCodexHooks: a changed command under a stored hash warns modified; a setup-recorded non-command handler is a setup bug; a non-sha stored hash is presence only", () => {
+test("classifyCodexHooks: a changed command under a stored hash warns modified; a setup-recorded non-command handler is a setup bug; a stored hash outside sha256:<hex> is unverifiable", () => {
   const home = path.resolve("/fake/codex");
   const file = path.join(home, "hooks.json");
   const trustedStop = (value) => `[hooks.state]\n${JSON.stringify(`${file}:stop:0:0`)} = { trusted_hash = "${value}" }\n`;
@@ -475,7 +475,10 @@ test("classifyCodexHooks: a changed command under a stored hash warns modified; 
   assert.match(bug.reason, /non-command handler: setup bug/);
   assert.deepEqual(bug.detail.setup_bug, [`${file} Stop`]);
   const stop = { hooks: [cmdHandler("Stop")] };
-  assert.equal(classifyCodexHooks({ [home]: { Stop: stop } }, [{ home, hooks: { hooks: { Stop: [stop] } }, toml: trustedStop("legacy-scheme") }]).status, "pass");
+  const legacy = classifyCodexHooks({ [home]: { Stop: stop } }, [{ home, hooks: { hooks: { Stop: [stop] } }, toml: trustedStop("legacy-scheme") }]);
+  assert.equal(legacy.status, "warn");
+  assert.match(legacy.reason, /^1 agent-pm-kit hook\(s\) unverifiable: stored trust hash format unknown \(Codex changed its hashing\?\).*Settings > Hooks/);
+  assert.deepEqual(legacy.detail.unverifiable, [`${file} Stop`]);
 });
 
 test("classifyRulesAntigravity: not tested, pass (ignoring unselected absent), warn, fail conflict, unparseable", () => {
