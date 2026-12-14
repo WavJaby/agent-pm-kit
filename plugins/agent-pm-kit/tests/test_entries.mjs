@@ -105,7 +105,7 @@ test("hooks.json tool matchers match claude.tools and readEvent classifies every
     .flatMap((event) => hooks[event] ?? [])
     .flatMap((group) => (group.matcher ? group.matcher.split("|") : []));
   const tableNames = Object.values(claudeTools).flat();
-  assert.deepEqual([...matcherNames].sort(), [...tableNames].sort());
+  assert.deepEqual([...new Set(matcherNames)].sort(), [...tableNames].sort());
   for (const [kind, names] of Object.entries(claudeTools)) {
     for (const name of names) {
       assert.equal(readEvent(JSON.stringify({ tool_name: name })).tool?.kind, kind, name);
