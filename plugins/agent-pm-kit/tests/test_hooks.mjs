@@ -294,7 +294,7 @@ test("pre-split install (migration pending): a worker agent whose config dir loa
 
 test("session-note --worker-note: project CLAUDE.md files of the project dir and its ancestors named as read-first, outermost first; none -> no line", () => withHome(({ home, run, write }) => {
   const line = (cwd) => {
-    const r = run(hook("session-note.mjs"), ["--worker-note", "--platform", "codex", cwd]);
+    const r = run(hook("session-note.mjs"), ["--worker-note", "--platform", "antigravity", cwd]);
     return r.out.split("\n").find((l) => l.startsWith("Project instructions"));
   };
   // Files above the temp home are the machine's, not the fixture's: listed by a walk of their own (names literal, outermost first).
@@ -430,7 +430,7 @@ test("session-note --worker-note: the non-Claude paste carries the lines a Claud
   };
   const dispatch = project("dispatch", "layout: off\n"), full = project("full", "");
   write("full/CLAUDE.md", "# project rules\n");
-  const f = run(hook("session-note.mjs"), ["--worker-note", "--platform", "codex", full]), d = run(hook("session-note.mjs"), ["--worker-note", "--platform", "codex", dispatch]);
+  const f = run(hook("session-note.mjs"), ["--worker-note", "--platform", "antigravity", full]), d = run(hook("session-note.mjs"), ["--worker-note", "--platform", "antigravity", dispatch]);
   assert.deepEqual([f.rc, d.rc], [0, 0], f.err + d.err);
   assert.ok(f.out.split("\n").some((l) => l.startsWith("Project instructions, not loaded for you") && l.includes(path.join(full, "CLAUDE.md"))), f.out); // the ancestor walk may add the user's own .claude/CLAUDE.md too
   assert.match(f.out, /Context cap, soft \(rules section Worker\) \(no Claude family for this model: the default row\): start wrapping up at 70 % of it\. By brief Kind: mechanical -> one_concept 450k; bounded, unknown, design, plan, review, test -> impl 300k; research -> none; tooling or refactor \(your own choice\): tooling 200k\./);
@@ -458,9 +458,6 @@ test("session-note --worker-note --platform: worker/ always, shared/ too unless 
   const full = project("full", ""), dispatch = project("dispatch", "layout: off\n");
   const paste = (platform, dir = full) => run(hook("session-note.mjs"), ["--worker-note", "--platform", platform, dir]);
   const cases = [
-    ["codex imported", "codex", { platforms: { codex: { choice: "import" } } }, false],
-    ["codex skipped", "codex", { platforms: { codex: { choice: "skip" } } }, true],
-    ["codex, no setup record", "codex", null, true],
     ["antigravity imported", "antigravity", { platforms: { antigravity: { choice: "import" } } }, false],
     ["antigravity skipped", "antigravity", { platforms: { antigravity: { choice: "skip" } } }, true],
   ];
@@ -474,17 +471,17 @@ test("session-note --worker-note --platform: worker/ always, shared/ too unless 
     assert.ok(!r.out.includes(ruleText("pm/personal-memory.md")) && !r.out.includes(ruleText("modules/reply-shape.md")), label);
     assert.ok(r.out.includes(`Intake command: uv run --quiet "${tool}" around <id>, once per id on your brief's Nodes: line.`), label);
   }
-  write(`.${NAME}/setup.json`, { platforms: { codex: { choice: "import" } } });
-  const d = paste("codex", dispatch);
+  write(`.${NAME}/setup.json`, { platforms: { antigravity: { choice: "import" } } });
+  const d = paste("antigravity", dispatch);
   assert.equal(d.rc, 0, d.err);
-  for (const t of shared) assert.equal(d.out.includes(t), false, "dispatch-only, codex imported");
+  for (const t of shared) assert.equal(d.out.includes(t), false, "dispatch-only, antigravity imported");
   // from the installed copies, a kept or added file included
-  installSplit(h, { platforms: { codex: { choice: "import" } } });
+  installSplit(h, { platforms: { antigravity: { choice: "import" } } });
   write(`.${NAME}/rules/worker/mine.md`, "# Mine\n\n- my worker rule\n");
-  assert.ok(paste("codex").out.includes("- my worker rule"));
+  assert.ok(paste("antigravity").out.includes("- my worker rule"));
   fs.rmSync(path.join(state, "rules"), { recursive: true });
   // pre-split record (migration pending): reached by the old override -> nothing more, as before; not reached -> the old flat contract; its copy gone -> the shipped rules
-  const note = (rec) => { installFlat(h, { platforms: { codex: rec } }); return paste("codex").out; };
+  const note = (rec) => { installFlat(h, { platforms: { antigravity: rec } }); return paste("antigravity").out; };
   let o = note({ choice: "import" });
   assert.ok(!o.includes("old flat") && !o.includes(own[1]) && o.includes("Intake command"), o);
   for (const rec of [{ choice: "skip" }, undefined]) {
@@ -492,14 +489,14 @@ test("session-note --worker-note --platform: worker/ always, shared/ too unless 
     assert.ok(o.includes(FLAT_WORKER) && o.includes("- old flat commits") && !o.includes("old flat reply-shape"), o);
   }
   fs.rmSync(path.join(state, "rules", "worker.md"));
-  o = paste("codex").out;
+  o = paste("antigravity").out;
   for (const t of [...own, ruleText("shared/roles.md")]) assert.ok(o.includes(t));
   fs.rmSync(path.join(home, ".claude"), { recursive: true });
   assert.ok(d.out.includes("Dispatch-only project (layout off)") && d.out.includes(`Intake command: uv run --quiet "${tool}" around <id>, once per id on your brief's Nodes: line (dispatch-only`), d.out);
-  for (const args of [["--worker-note", full], ["--worker-note", "--platform", "claude", full]]) {
+  for (const args of [["--worker-note", full], ["--worker-note", "--platform", "claude", full], ["--worker-note", "--platform", "codex", full]]) {
     const r = run(hook("session-note.mjs"), args, { platform: null });
     assert.equal(r.rc, 2, args.join(" "));
-    assert.match(r.out, /usage: session-note\.mjs --worker-note --platform codex\|antigravity/);
+    assert.match(r.out, /usage: session-note\.mjs --worker-note --platform antigravity \[project dir\]/);
   }
 }));
 

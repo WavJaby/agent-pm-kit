@@ -13,6 +13,7 @@ import { hookError } from "./hook-errors.ts";
 import { acquire, LOCK_WAIT_MS, release, writeFileAtomic } from "./lockfile.ts";
 import { projectRoot, stateRoot } from "./paths.ts";
 import { pluginRoot } from "./plugin-root.ts";
+import { workerNote as sessionWorkerNote } from "./session-note.ts";
 import { killProcessTree } from "./run-tool.mjs";
 import { configCommand, HARNESS_TABLE, HARNESSES, harnessStatus, isHarnessName, SKILL, UsageError, type HarnessAccount, type HarnessName, type HarnessSpec } from "./worker-harness.ts";
 
@@ -241,12 +242,9 @@ function removeWorktree(project: string, worktree: string, branch: string): void
   if (branchExists(project, `refs/heads/${branch}`)) git(project, "branch", "-D", "--", branch);
 }
 
+/** Worker note of a brief-injecting harness (codex, antigravity): session-note's builder, in-process. */
 function workerNote(root: string, project: string, harness: HarnessName): string {
-  const result = spawnSync(process.execPath, [path.join(root, "hooks", "session-note.mjs"), "--worker-note", "--platform", harness, project], {
-    cwd: project, encoding: "utf8", windowsHide: true,
-  });
-  if (result.status !== 0) throw result.error ?? new Error(`worker note: ${lastLine(result.stderr || result.stdout) ?? result.status}`);
-  return result.stdout.trimEnd();
+  return sessionWorkerNote(project, harness as Exclude<HarnessName, "claude-code">, root);
 }
 
 function spawnWorker(dir: string, run: Run): { child: ChildProcess; done: Promise<Termination> } {

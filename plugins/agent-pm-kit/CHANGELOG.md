@@ -9,6 +9,8 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - State notes are guarded by code. A dispatch whose `Task:` already has a running dispatch in the project is refused before it starts (hook on `Agent` and `delegate_task`, Claude and Codex; `worker_run start`). The note is deleted when the task ends (`done`, `abandoned`, a landing, `task_cancel`), never while a dispatch or attempt of it is open; `fail` keeps it. `docs_state.py show` lists leftover notes, `route.py note --remove <task>...` deletes them.
 - Codex writable roots: `setup.py apply --platform codex` takes `--writable-root personal=yes|no` and `--writable-root state-notes=yes|no` (repeatable) in place of `--store-root`; the output key is `writable_roots`.
 
+- Codex worker briefs carry no paste: a Codex worker gets its note and worker rules from the Codex hooks setup installs (an untrusted Codex home is reported by the doctor); `session-note.mjs --worker-note --platform codex` is removed, Antigravity keeps the paste.
+
 ### Action needed
 - Codex users: rerun setup's Codex step and allow worker state notes (`--writable-root state-notes=yes`); without it a Codex worker asks for approval at each write of its state note.
 

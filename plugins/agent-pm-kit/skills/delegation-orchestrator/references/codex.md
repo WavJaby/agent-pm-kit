@@ -10,7 +10,7 @@ State notes (SKILL §4): `<state>/state-notes` is outside the workspace. A Codex
 No native subagent on Codex: every worker is `mcp__t3_code_direct__delegate_task`, model and effort in `target` and `target.options` (`reasoningEffort` for a Codex model). `isolation: "worktree"` for repo-writing roles; async (no `mode: "wait"`), so the report arrives as a task notification. The native-`Agent` branch of `references/t3.md` does not apply.
 
 ## Start a worker on another provider
-As `references/t3.md`: `delegate_task` with that provider's model in `target`, its brief the SKILL §4 paste. A Claude-model worker is the same call with the Claude provider.
+As `references/t3.md`: `delegate_task` with that provider's model in `target`, its brief an ordinary brief (rules and note from its hooks, SKILL §4). A Claude-model worker is the same call with the Claude provider.
 
 ## Route a worker to an account
 As `references/t3.md`: `delegate_task` with `providerInstanceId`.

@@ -11,9 +11,10 @@ import { CAP_ROWS } from "./worker-caps.ts";
 import { PM, WORKER, addContext, replyIsRead, role, sticky } from "./sticky.ts";
 import { pluginRoot } from "./plugin-root.ts";
 import { platformAdapter, readHookEvent } from "./platform/index.ts";
-import { PLATFORM_NAMES, type PlatformName } from "./platform/types.ts";
+import type { PlatformName } from "./platform/types.ts";
 type WorkerPlatform = Exclude<PlatformName, "claude">;
-const WORKER_PLATFORMS = PLATFORM_NAMES.filter((platform) => platform !== "claude") as readonly WorkerPlatform[];
+// Codex gets no paste: its trusted hooks deliver the note and rules (setup writes them; the doctor reports an untrusted home).
+const WORKER_PLATFORMS: readonly WorkerPlatform[] = ["antigravity"];
 
 // Worker only: a PM loads each skill by its trigger (rules, skill description), never up front: a forced preload cost ~83 KB per PM session.
 // dispatchOnly = state store on, `layout: off` (isDispatchOnly): no project-docs layout rules, no @@ hidden notes.
@@ -67,7 +68,7 @@ export function agentNote(cwd: string | null | undefined, root: string): string 
 
 // Probe 2026-12-09 through T3: an imported install reaches both -- Codex via AGENTS.override.md, Antigravity via the instance's config/rules.json (setup writes it; T3 copies no config/rules/).
 
-/** Non-Claude brief paste (SKILL §4), printed by `node hooks/session-note.mjs --worker-note --platform P [dir]`: the lines a Claude worker's note carries (same functions, no drift) with the `default` cap row,
+/** Non-Claude worker note: the Antigravity paste (`--worker-note`, SKILL §4) and worker_run's brief note for the codex and antigravity harnesses (lib/worker-run.ts): the lines a Claude worker's note carries (same functions, no drift) with the `default` cap row,
  * + the rules its global set lacks (workerRules): worker/, and shared/ too unless the platform's installed copy reaches the worker (platformImported). */
 export function workerNote(cwd: string, platform: WorkerPlatform, root: string): string {
   const dispatch = isDispatchOnly(cwd);
@@ -151,7 +152,7 @@ function errorLine(): string {
   return `Hook errors: ${f.floor ? "at least " : ""}${f.rows.length} new since the last session start (${hooks}). Newest, ${last.hook}: "${last.msg}" at ${last.t}. Log: ${hookErrorLog()}. Relay to the Manager once, in this turn's closing message.`;
 }
 
-// `node hooks/session-note.mjs --worker-note --platform codex|antigravity [dir]`: the non-Claude worker paste (SKILL §4); reads no payload.
+// `node hooks/session-note.mjs --worker-note --platform antigravity [dir]`: the Antigravity worker paste (SKILL §4); reads no payload.
 // Usage goes to stdout: hooks/ writes stderr only for config-links (test_hooks invariant).
 export function main(entryUrl: string, platform: PlatformName): void {
   const root = pluginRoot(entryUrl);

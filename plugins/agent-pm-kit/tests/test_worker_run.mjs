@@ -413,7 +413,6 @@ test("success passes the exact brief and argv, commits the change and records di
   f.enable();
   f.git("config", "status.showUntrackedFiles", "no");
   const body = f.putBrief("changed");
-  const note = f.exec(process.execPath, [hook("session-note.mjs"), "--worker-note", "--platform", "codex", f.project]).trimEnd();
   const base = f.git("rev-parse", "main");
   const run = await f.start([], { mode: "change" });
   const finish = await f.wait(run.id);
@@ -421,8 +420,10 @@ test("success passes the exact brief and argv, commits the change and records di
   assert.equal(finish.code, 0, finish.err);
   const result = f.result(run.id);
   const dir = f.runDir(run.id);
-  const sent = `${note}\n\nDo not run git commit: the launcher commits your working tree when you end.\n\n${body}`;
-  assert.equal(fs.readFileSync(path.join(dir, "brief.md"), "utf8"), sent);
+  // the worker note leads the brief (its intake line), then the launcher's worktree note, then the brief
+  const sent = fs.readFileSync(path.join(dir, "brief.md"), "utf8");
+  assert.match(sent, /^Intake command: uv run --quiet ".*docs_graph\.py" around <id>/m);
+  assert.ok(sent.endsWith(`\n\nDo not run git commit: the launcher commits your working tree when you end.\n\n${body}`), sent);
   assert.deepEqual(read(path.join(dir, "call.json")), {
     prompt: sent,
     argv: ["exec", "--json", "-o", path.join(dir, "report.md"), "-m", MODEL, "-c", `model_reasoning_effort=${EFFORT}`,
