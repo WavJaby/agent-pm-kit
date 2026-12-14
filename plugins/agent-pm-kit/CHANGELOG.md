@@ -12,6 +12,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - Codex worker briefs carry no paste: a Codex worker gets its note and worker rules from the Codex hooks setup installs (an untrusted Codex home is reported by the doctor); `session-note.mjs --worker-note --platform codex` is removed, Antigravity keeps the paste.
 
 ### Fixed
+- Doctor's Codex hooks row recomputes each setup-written hook's trust hash: a hook whose definition changed after trust (Codex shows it Modified and skips it) warns with the re-trust step; a setup-recorded non-command handler is reported as a setup bug.
 - A worker run's liveness is its supervisor's identity, PID plus process start time recorded at launch, not a bare PID: a run whose PID was reused by an unrelated live process reads as `lost` in `list`, `wait` and `resume`; a live PID whose start time cannot be read fails the command instead of guessing.
 
 ### Action needed

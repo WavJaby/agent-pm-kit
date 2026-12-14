@@ -17,6 +17,7 @@ import {
   classifyRoutingOffer,
   classifyRulesAntigravity,
   classifyCodexHooks,
+  codexHookHash,
   codexTrustedKeys,
   classifyRulesClaude,
   classifyRulesCodex,
@@ -413,16 +414,28 @@ test("classifyRulesCodex: not tested, pass, warn, fail conflict, migration refus
   assert.match(bad.reason, /^check error: unparseable output/);
 });
 
+// Reference hashes: recompute script (Codex trust recipe, 9/9 vs Codex-stored [hooks.state] on the host) on these synthetic identities. Host commands carry a user path, so the fixtures use `/s/launch.mjs`.
+const REF = {
+  session_start: "sha256:ed44140606f7f6b9224d66f14e0930d29c482902ea2617392453591a429d842c",
+  stop: "sha256:163df037c911269e8480a3687a8fa63c264ba6d9cdf4e1ca0dd1fbd6846d1389",
+  user_prompt_submit_limit: "sha256:e05fcc5fe5a8a5b586c90e4ce9c8311545cb69d184d3d1af0e2a1d15c501df7d",
+  pre_tool_use_matcher: "sha256:c0d8ca6b0b3b82f5e2e1376d81c2c0d039c4338be13fbc6871d782fdc363cecd",
+};
+const cmdHandler = (ev, extra = {}) => ({ type: "command", command: `node "/s/launch.mjs" hook ${ev} --platform codex`, timeout: 140, ...extra });
+
 test("classifyCodexHooks: own groups present and trusted by positional key; missing, untrusted, not installed", () => {
   const home = path.resolve("/fake/codex");
   const file = path.join(home, "hooks.json");
-  const g = (ev) => ({ hooks: [{ type: "command", command: `node "/s/launch.mjs" hook ${ev} --platform codex`, timeout: 140 }] });
+  const g = (ev) => ({ hooks: [cmdHandler(ev)] });
   const foreign = { hooks: [{ type: "command", command: "foreign" }] };
   const hooks = { hooks: { SessionStart: [foreign, g("SessionStart")], Stop: [g("Stop")] } };
   const rec = { [home]: { SessionStart: g("SessionStart"), Stop: g("Stop") } };
   const key = (ev, i) => JSON.stringify(`${file}:${ev}:${i}:0`);
-  const both = `[hooks.state.${key("session_start", 1)}]\ntrusted_hash = "sha256:aa"\n\n[hooks.state]\n${key("stop", 0)} = { enabled = true, trusted_hash = "sha256:bb" }\n`;
-  assert.deepEqual([...codexTrustedKeys(both)].sort(), [`${file}:session_start:1:0`, `${file}:stop:0:0`]);
+  const both = `[hooks.state.${key("session_start", 1)}]\ntrusted_hash = "${REF.session_start}"\n\n[hooks.state]\n${key("stop", 0)} = { enabled = true, trusted_hash = "${REF.stop}" }\n`;
+  assert.deepEqual([...codexTrustedKeys(both).keys()].sort(), [`${file}:session_start:1:0`, `${file}:stop:0:0`]);
+  assert.equal(codexTrustedKeys(both).get(`${file}:stop:0:0`), REF.stop);
+  assert.equal(codexHookHash("SessionStart", g("SessionStart"), 0), REF.session_start);
+  assert.equal(codexHookHash("Stop", g("Stop"), 0), REF.stop);
   assert.equal(classifyCodexHooks(rec, []).status, "not tested");
   assert.equal(classifyCodexHooks(rec, [{ home, hooks, toml: both }]).status, "pass");
   const wrongI = both.replace(key("session_start", 1), key("session_start", 0));
@@ -437,6 +450,32 @@ test("classifyCodexHooks: own groups present and trusted by positional key; miss
   assert.equal(none.status, "warn");
   assert.equal(none.reason, "Codex hooks not installed");
   assert.match(none.fix.action, /setup\.py hooks --platform codex/);
+});
+
+test("codexHookHash: matcher-less Stop/UserPromptSubmit, matcher kept on PreToolUse, Stop ignores a matcher; non-command -> null", () => {
+  assert.equal(codexHookHash("UserPromptSubmit", { hooks: [cmdHandler("UserPromptSubmit", { additionalContextLimit: 12000 })] }, 0), REF.user_prompt_submit_limit);
+  assert.equal(codexHookHash("PreToolUse", { matcher: "^apply_patch$", hooks: [cmdHandler("PreToolUse")] }, 0), REF.pre_tool_use_matcher);
+  assert.equal(codexHookHash("Stop", { matcher: "^x$", hooks: [cmdHandler("Stop")] }, 0), REF.stop);
+  assert.equal(codexHookHash("Stop", { hooks: [{ type: "prompt", prompt: "x" }] }, 0), null);
+});
+
+test("classifyCodexHooks: a changed command under a stored hash warns modified; a setup-recorded non-command handler is a setup bug; a non-sha stored hash is presence only", () => {
+  const home = path.resolve("/fake/codex");
+  const file = path.join(home, "hooks.json");
+  const trustedStop = (value) => `[hooks.state]\n${JSON.stringify(`${file}:stop:0:0`)} = { trusted_hash = "${value}" }\n`;
+  const changed = { hooks: [cmdHandler("Stop", { timeout: 150 })] };
+  const stale = classifyCodexHooks({ [home]: { Stop: changed } }, [{ home, hooks: { hooks: { Stop: [changed] } }, toml: trustedStop(REF.stop) }]);
+  assert.equal(stale.status, "warn");
+  assert.match(stale.reason, /^1 agent-pm-kit hook\(s\) modified since trusted: .*Settings > Hooks/);
+  assert.deepEqual(stale.detail.stale, [`${file} Stop`]);
+  assert.equal(stale.fix.owner, "user");
+  const prompt = { hooks: [{ type: "prompt", prompt: "x" }] };
+  const bug = classifyCodexHooks({ [home]: { Stop: prompt } }, [{ home, hooks: { hooks: { Stop: [prompt] } }, toml: "" }]);
+  assert.equal(bug.status, "fail");
+  assert.match(bug.reason, /non-command handler: setup bug/);
+  assert.deepEqual(bug.detail.setup_bug, [`${file} Stop`]);
+  const stop = { hooks: [cmdHandler("Stop")] };
+  assert.equal(classifyCodexHooks({ [home]: { Stop: stop } }, [{ home, hooks: { hooks: { Stop: [stop] } }, toml: trustedStop("legacy-scheme") }]).status, "pass");
 });
 
 test("classifyRulesAntigravity: not tested, pass (ignoring unselected absent), warn, fail conflict, unparseable", () => {

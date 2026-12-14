@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -50,6 +51,7 @@ const migrationsStaticFix: Fix = { kind: "offer", action: 'Run migrate.py plan <
 const rulesClaudeStaticFix: Fix = { kind: "offer", action: 'Run setup.py backup --config-dir "<cfg>", then setup.py apply --choice import --config-dir "<cfg>" (or /agent-pm-kit:setup if not set up).', owner: "agent-pm-kit" };
 const rulesCodexStaticFix: Fix = { kind: "offer", action: "Run setup.py backup --platform codex, then setup.py apply --platform codex --choice import.", owner: "agent-pm-kit" };
 const CODEX_TRUST_STEP = "trust them once per home: Codex CLI `/hooks`, or the Codex app's Settings > Hooks";
+const trustFix: Fix = { kind: "report", action: `In Codex, ${CODEX_TRUST_STEP}.`, owner: "user" };
 const hooksCodexStaticFix: Fix = { kind: "offer", action: `Run setup.py backup --platform codex, then setup.py hooks --platform codex; then ${CODEX_TRUST_STEP}.`, owner: "agent-pm-kit" };
 const rulesAgyStaticFix: Fix = { kind: "offer", action: "Run setup.py backup --platform antigravity, then setup.py apply --platform antigravity --choice import.", owner: "agent-pm-kit" };
 const configLinksStaticFix: Fix = { kind: "offer", action: 'Run node "<state>/launch.mjs" config-links relink.', owner: "agent-pm-kit" };
@@ -442,10 +444,10 @@ const runRulesCodex = needsUv(async (ctx) => {
 // Codex hook key labels (codex-rs hooks/src/lib.rs hook_event_key_label) for the events setup.py CODEX_HOOK_EVENTS installs.
 const CODEX_EVENT_SNAKE: Record<string, string> = { SessionStart: "session_start", UserPromptSubmit: "user_prompt_submit", PreToolUse: "pre_tool_use", PostToolUse: "post_tool_use", PreCompact: "pre_compact", Stop: "stop" };
 
-/** config.toml text -> [hooks.state] keys holding a non-empty trusted_hash. Both TOML shapes: `[hooks.state."<key>"]` tables and `"<key>" = { trusted_hash = "..." }` under [hooks.state]. Presence only: Codex's hash is never computed here. */
-export function codexTrustedKeys(toml: string): Set<string> {
+/** config.toml text -> [hooks.state] key -> trusted_hash (non-empty). Both TOML shapes: `[hooks.state."<key>"]` tables and `"<key>" = { trusted_hash = "..." }` under [hooks.state]. */
+export function codexTrustedKeys(toml: string): Map<string, string> {
   const unq = (k: string): string => (k.startsWith('"') ? JSON.parse(k) as string : k.slice(1, -1));
-  const out = new Set<string>();
+  const out = new Map<string, string>();
   let table: string | null = null;
   for (const raw of toml.split(/\r?\n/)) {
     const line = raw.trim();
@@ -453,26 +455,55 @@ export function codexTrustedKeys(toml: string): Set<string> {
     if (sub) { table = unq(sub[1]!); continue; }
     if (/^\[/.test(line)) { table = /^\[\s*hooks\.state\s*\]$/.test(line) ? "" : null; continue; }
     if (table === null) continue;
-    if (table && /^trusted_hash\s*=\s*["'][^"']+["']/.test(line)) out.add(table);
+    const hash = table ? line.match(/^trusted_hash\s*=\s*["']([^"']+)["']/) : null;
+    if (table && hash) out.set(table, hash[1]!);
     const inl = !table && line.match(/^("(?:[^"\\]|\\.)*"|'[^']*')\s*=\s*\{(.*)\}\s*$/);
-    if (inl && /(^|[,{\s])trusted_hash\s*=\s*["'][^"']+["']/.test(inl[2]!)) out.add(unq(inl[1]!));
+    const inlHash = inl ? inl[2]!.match(/(^|[,{\s])trusted_hash\s*=\s*["']([^"']+)["']/) : null;
+    if (inl && inlHash) out.set(unq(inl[1]!), inlHash[2]!);
   }
   return out;
 }
 
 export type CodexHome = { home: string; hooks: unknown; toml: string };
 
-/** Own groups (setup.json platforms."codex-hooks" {home: {event: group}}) present in each home's hooks.json, each trusted under `<hooks file>:<event_snake>:<i>:<j>`. */
+// Codex trust hash: openai/codex @4f723cf (main, 2026-12-14), codex-rs/hooks/src/engine/discovery.rs hook_hash + append_matcher_groups; codex-rs/config/src/fingerprint.rs version_for_toml.
+// sha256 of compact JSON with keys sorted recursively, of {event_name, hooks: [one handler], matcher?}. Matcher kept only for these events.
+// Checked 9/9 against Codex-stored [hooks.state] trusted_hash on codex-cli 0.177.4 (2026-12-15), incl. matcher, additionalContextLimit 12000, timeout 140.
+const CODEX_MATCHER_EVENTS = new Set(["PreToolUse", "PostToolUse", "SessionStart", "PreCompact"]);
+const CODEX_HOOK_HASH = /^sha256:[0-9a-f]{64}$/;
+const sortKeys = (v: unknown): unknown => Array.isArray(v) ? v.map(sortKeys) : v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sortKeys((v as Record<string, unknown>)[k])])) : v;
+
+/** Codex trust hash of handler `handlerIndex` of a hooks.json `group` under `event`. Command handlers only: any other type or event -> null (a setup bug, reported by classifyCodexHooks). */
+export function codexHookHash(event: string, group: Record<string, unknown>, handlerIndex: number): string | null {
+  const snake = CODEX_EVENT_SNAKE[event];
+  const h = (Array.isArray(group.hooks) ? group.hooks[handlerIndex] : undefined) as Record<string, unknown> | undefined;
+  if (!snake || !h || h.type !== "command" || typeof h.command !== "string") return null;
+  // Codex: commandWindows replaces command on Windows; timeout default 600, floor 1; async always present; statusMessage and additionalContextLimit omitted at default (2500).
+  const handler: Record<string, unknown> = {
+    type: "command",
+    command: process.platform === "win32" && typeof h.commandWindows === "string" ? h.commandWindows : h.command,
+    timeout: Math.max(1, typeof h.timeout === "number" ? h.timeout : 600),
+    async: h.async === true,
+  };
+  if (typeof h.statusMessage === "string") handler.statusMessage = h.statusMessage;
+  if (h.additionalContextLimit !== undefined && h.additionalContextLimit !== 2500) handler.additionalContextLimit = h.additionalContextLimit;
+  const identity: Record<string, unknown> = { event_name: snake, hooks: [handler] };
+  if (CODEX_MATCHER_EVENTS.has(event) && typeof group.matcher === "string") identity.matcher = group.matcher;
+  return "sha256:" + crypto.createHash("sha256").update(JSON.stringify(sortKeys(identity))).digest("hex");
+}
+
+/** Own groups (setup.json platforms."codex-hooks" {home: {event: group}}) present in each home's hooks.json; each handler trusted under `<hooks file>:<event_snake>:<i>:<j>` with a stored hash equal to codexHookHash.
+ * Stored hash not in sha256:<hex> form (another Codex hashing): presence only, never stale. */
 export function classifyCodexHooks(recorded: Record<string, unknown> | null, homes: readonly CodexHome[]): Outcome {
   if (!homes.length) return { status: "not tested", reason: "no Codex home" };
   const fold = (p: string): string => { const n = path.resolve(p).replace(/\\/g, "/"); return process.platform === "win32" ? n.toLowerCase() : n; };
   const rec = new Map(Object.entries(recorded ?? {}).map(([h, g]) => [fold(h), g as Record<string, unknown>]));
-  const missing: string[] = [], untrusted: string[] = [], unset: string[] = [];
+  const missing: string[] = [], untrusted: string[] = [], stale: string[] = [], setupBug: string[] = [], unset: string[] = [];
   for (const h of homes) {
     const own = rec.get(fold(h.home));
     if (!own) { unset.push(h.home); continue; }
     const file = path.join(h.home, "hooks.json");
-    const trusted = new Set([...codexTrustedKeys(h.toml)].map((k) => { const m = k.match(/^(.*):([a-z_]+:\d+:\d+)$/); return m ? `${fold(m[1]!)}:${m[2]}` : k; }));
+    const trusted = new Map([...codexTrustedKeys(h.toml)].map(([k, hash]) => { const m = k.match(/^(.*):([a-z_]+:\d+:\d+)$/); return [m ? `${fold(m[1]!)}:${m[2]}` : k, hash] as const; }));
     const events = (h.hooks as { hooks?: Record<string, unknown> } | null)?.hooks ?? {};
     for (const [ev, group] of Object.entries(own)) {
       const arr = Array.isArray(events[ev]) ? events[ev] as unknown[] : [];
@@ -480,14 +511,20 @@ export function classifyCodexHooks(recorded: Record<string, unknown> | null, hom
       if (i < 0) { missing.push(`${file} ${ev}`); continue; }
       const handlers = (group as { hooks?: unknown[] }).hooks ?? [];
       for (let j = 0; j < handlers.length; j++) {
-        if (!trusted.has(`${fold(file)}:${CODEX_EVENT_SNAKE[ev] ?? ev}:${i}:${j}`)) untrusted.push(`${file} ${ev}`);
+        const hash = codexHookHash(ev, group as Record<string, unknown>, j);
+        if (hash === null) { setupBug.push(`${file} ${ev}`); continue; }
+        const stored = trusted.get(`${fold(file)}:${CODEX_EVENT_SNAKE[ev]}:${i}:${j}`);
+        if (stored === undefined) untrusted.push(`${file} ${ev}`);
+        else if (CODEX_HOOK_HASH.test(stored) && stored !== hash) stale.push(`${file} ${ev}`);
       }
     }
   }
-  const detail = { missing, untrusted, not_installed: unset };
+  const detail = { missing, untrusted, stale, setup_bug: setupBug, not_installed: unset };
   if (missing.length) return { status: "fail", reason: `${missing.length} agent-pm-kit hook group(s) missing from hooks.json`, detail, fix: hooksCodexStaticFix };
+  if (setupBug.length) return { status: "fail", reason: `${setupBug.length} agent-pm-kit hook(s) recorded with a non-command handler: setup bug`, detail, fix: hookFix };
   if (unset.length === homes.length) return { status: "warn", reason: "Codex hooks not installed", detail, fix: hooksCodexStaticFix };
-  if (untrusted.length) return { status: "warn", reason: `${untrusted.length} agent-pm-kit hook(s) not trusted: ${CODEX_TRUST_STEP}`, detail, fix: { kind: "report", action: `In Codex, ${CODEX_TRUST_STEP}.`, owner: "user" } };
+  if (untrusted.length) return { status: "warn", reason: `${untrusted.length} agent-pm-kit hook(s) not trusted: ${CODEX_TRUST_STEP}`, detail, fix: trustFix };
+  if (stale.length) return { status: "warn", reason: `${stale.length} agent-pm-kit hook(s) modified since trusted: ${CODEX_TRUST_STEP}`, detail, fix: trustFix };
   if (unset.length) return { status: "warn", reason: `Codex hooks not installed in ${unset.join(", ")}`, detail, fix: hooksCodexStaticFix };
   return { status: "pass", reason: "hooks present and trusted" };
 }
