@@ -15,19 +15,23 @@ const pidAlive = (pid) => {
   catch (e) { return e?.code === "EPERM"; }
 };
 
+// Child and grandchild both sleep this long. Without a kill, runBounded resolves only when the child exits: >= CHILD_LIFE_MS after start.
+// So elapsed < CHILD_LIFE_MS proves the tree kill ended the run; no slack needed. timedOut alone does not: the timer sets it even if the kill fails.
+const CHILD_LIFE_MS = 60000;
+
 test("runBounded: timeout kills the process tree including a sleeping grandchild", async () => {
   const childScript = [
     'const { spawn } = require("node:child_process");',
     // Windows: detached opts gc out of libuv's kill-on-close job object (as uv -> python does); POSIX: non-detached keeps gc in child's process group.
-    'const gc = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { stdio: "ignore", detached: process.platform === "win32", windowsHide: true });',
+    `const gc = spawn(process.execPath, ["-e", "setTimeout(() => {}, ${CHILD_LIFE_MS})"], { stdio: "ignore", detached: process.platform === "win32", windowsHide: true });`,
     'gc.once("spawn", () => { process.stdout.write(gc.pid + "\\n"); });',
-    "setTimeout(() => {}, 60000);",
+    `setTimeout(() => {}, ${CHILD_LIFE_MS});`,
   ].join(" ");
-  const t0 = Date.now();
+  const t0 = performance.now();
   const r = await runBounded([process.execPath, "-e", childScript], { timeoutMs: 2000 });
-  const elapsed = Date.now() - t0;
+  const elapsed = performance.now() - t0;
   assert.equal(r.timedOut, true);
-  assert.ok(elapsed < 10000, `expected the kill within 8 s of the 2 s bound, took ${elapsed} ms`);
+  assert.ok(elapsed < CHILD_LIFE_MS, `expected the kill before the child's own ${CHILD_LIFE_MS} ms sleep ended, took ${Math.round(elapsed)} ms`);
   const pid = Number(r.stdout.trim());
   assert.ok(Number.isInteger(pid) && pid > 0, `expected grandchild pid on stdout, got ${JSON.stringify(r.stdout)}`);
   try {
