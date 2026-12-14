@@ -70,6 +70,7 @@ show [--filter GROUP]... [--plan DOC] [--max-chars N] [--json] [--clean [--messa
                 `migration-drain: on` (req:111) with `migration: incremental` adds `drain next: <module> (<n> legacy doc(s), <c> commits 30 d)`: the module an idle slot drains next (docs_graph.drain_next); `none` when every module is migrated. Any other value is an anomaly.
   running       dispatch rows with no report row yet (a cancel or `rec close` is one): `<item> <role> <id> <task> [model]`
   routing       one line: this project's open routing attempts (<state>/routing/log.jsonl dispatch rows of the cwd's project root with no outcome; route_log.open_attempts): the count, the 3 oldest task names and `route.py audit`. Not with `--plan`.
+                A second line lists this project's leftover state notes (route_log.leftover_notes: the note's task has no running dispatch and no open attempt), each with its last routing outcome (`fail`: a continuation still reads the note), and the command that removes them.
   review        an item or request whose recorded commit is on an unmerged branch (merge owed): `<node> <sha7> <branches>`
   request       open manager requests with no item state (a request in review is listed there only): bare `req:<n>` references add graph edges; only a live doc's `(req:<n>)` record citation closes it
   held / ask / manager   items (sections, open requests) in state `held|ask|manager <text>` (`held` with a recorded unmerged commit also names it)
@@ -85,7 +86,7 @@ show [--filter GROUP]... [--plan DOC] [--max-chars N] [--json] [--clean [--messa
   The messages are classified by the Stop-hook's classifier (JS, the only one), so the caller passes their keys: `--messages $(node <plugin>/hooks/project-state.mjs pending <transcript.jsonl>)` prints the unrecorded ones (an empty list = checked, none missing);
   without `--messages` the message check is not made and without `--session` the routing and hand-back checks are not made; the output says so.
 
-Reads: docs/.agent/.ledger.jsonl, docs/.agent/.project-docs, docs/ (the graph), git of the code root; show also ~/.agent-pm-kit/routing/log.jsonl
+Reads: docs/.agent/.ledger.jsonl, docs/.agent/.project-docs, docs/ (the graph), git of the code root; show also ~/.agent-pm-kit/routing/log.jsonl and the names in ~/.agent-pm-kit/state-notes/<project key>/
 Writes: rec: ledger, a decision line in a section (`record` with a section `at`), the removal of a finished `migration:` line in .project-docs; init: docs/.agent (marker, .external-roots, .gitignore, its repo), the ledger's `optin` row, the git info/exclude, with --gate the pre-commit hook; show: nothing
 Default: mutating
 """
@@ -105,7 +106,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from _project import (ARCHIVE, EXTERNAL_ROOTS, INCREMENTAL, LAYOUT_LINE, LEDGER, MSG_KEY, OPT_IN, PRIVATE, REQ_ID, clear_migration, code_root, dispatch_nodes, git, init_private_repo, is_archived,
-                      drain_mode, layout_on, ledger_lock, migration_mode, opted_in_at, state_on, misplaced_private, read_doc, read_ledger, state_problem, write_doc, own_session, SEAT_UNKNOWN)
+                      drain_mode, layout_on, ledger_lock, migration_mode, opted_in_at, state_on, misplaced_private, read_doc, read_ledger, state_problem, write_doc, own_session, running_dispatches, SEAT_UNKNOWN)
 from docs_graph import (ITEM_MARK_TYPES, UNKNOWN_REQUEST, DRAIN_DAYS, Graph, _sections, build, close_by_landing, drain_next, git_state, landed_at, lookup,
                         short)
 from docs_links import DOCS, ROOT, Symbols
@@ -210,12 +211,6 @@ ENDED = ("cancelled", "killed", "closed")  # report statuses that end a dispatch
 def hand_backs(rows: list[dict]) -> set:
     """Dispatch ids with a `report` row that hands work back (status not in ENDED): judged for review and for a missing commit."""
     return {r.get("id") for r in rows if r.get("t") == "report" and r.get("status") not in ENDED}
-
-
-def running_dispatches(rows: list[dict]) -> dict[str, dict]:
-    """id -> dispatch row for each dispatch with no `report` row (any status); a re-dispatch of the id replaces the row."""
-    reported = {r.get("id") for r in rows if r.get("t") == "report"}
-    return {r.get("id"): r for r in rows if r.get("t") == "dispatch" and r.get("id") not in reported}
 
 
 def dispatch_hits(key: str, ids: list[str]) -> list[str]:
@@ -1114,6 +1109,15 @@ def routing_state() -> list[dict]:
     return rl.open_attempts(rl.read_rows()[0], proj)
 
 
+def note_state() -> list[tuple[str, str | None]]:
+    """Leftover state notes of this project: route_log.leftover_notes of the cwd's project root. Outside a project: none."""
+    rl = _route_log()
+    try:
+        return rl.leftover_notes(rl.caller_project(None))
+    except ValueError:  # no project root above the cwd
+        return []
+
+
 def landing_routes(g: Graph, gs: dict, rows: list[dict], commits: dict[str, str]) -> list[str]:
     """Landed commits -> one-dispatch implementer attempts closed as first-time passes (route_log.close_landed). An item's tasks: its implementer Task: names (first dispatch node = item; no role = implementer).
     gs state `landed` = commit on the default branch; a review hand-back closes nothing. -> output lines: `x <task> routing closed: done <candidate>`; `! <task> routing: <record instruction>` for open attempts not auto-closed."""
@@ -1136,6 +1140,14 @@ def landing_routes(g: Graph, gs: dict, rows: list[dict], commits: dict[str, str]
 
 
 ROUTING_OLDEST = 3  # open routing tasks named on the `routing` line, oldest open first; `route.py audit` lists all
+
+
+def note_lines(notes: list[tuple[str, str | None]] | None) -> list[str]:
+    """The `routing` group's leftover state notes: task, last outcome, the one remove command."""
+    if not notes:
+        return []
+    named = ", ".join(f"{task} ({outcome or 'no outcome'})" for task, outcome in notes)
+    return [f"routing {len(notes)} leftover state note(s): {named}; remove those no continuation will read: route.py note --remove {' '.join(task for task, _ in notes)}"]
 
 
 def routing_lines(opens: list[dict] | None) -> list[str]:
@@ -1179,12 +1191,12 @@ def drain_line(g: Graph, code: Path, migration: tuple[str | None, dict[str, str]
 
 
 def view(g: Graph, gs: dict, rows: list[dict], filters: tuple[str, ...] = (), max_chars: int = DEFAULT_MAX_CHARS, plan: str | None = None,
-         migration: tuple[str | None, dict[str, str], bool] | None = None, routing: list[dict] | None = None, drain: str | None = None) -> tuple[dict[str, list[str]], dict[str, int]]:
+         migration: tuple[str | None, dict[str, str], bool] | None = None, routing: list[dict] | None = None, drain: str | None = None, notes: list[tuple[str, str | None]] | None = None) -> tuple[dict[str, list[str]], dict[str, int]]:
     """`derive`, then the groups in `filters` (all when empty; named groups are uncapped) cut from the tail, last group first, until the output fits `max_chars` (0 = no bound).
-    A cut line is counted into its group's `(+N: ...)` line, never dropped silently. `migration` = `migration_state()`, `routing` = `routing_state()` (None: no group; `--plan` passes neither)."""
+    A cut line is counted into its group's `(+N: ...)` line, never dropped silently. `migration` = `migration_state()`, `routing` = `routing_state()`, `notes` = `note_state()` (None: no line; `--plan` passes none of them)."""
     groups, hidden = derive(g, gs, rows, plan, capped=not filters, legacy=migration[1] if migration else None)
     groups["migration"] = migration_lines(migration, capped=not filters) + ([drain] if drain else [])
-    groups["routing"] = routing_lines(routing)
+    groups["routing"] = routing_lines(routing) + note_lines(notes)
     names = [n for n in GROUPS if not filters or n in filters]
     groups = {n: groups[n] for n in names}
     hidden = {n: hidden[n] for n in names}
@@ -1198,9 +1210,9 @@ def view(g: Graph, gs: dict, rows: list[dict], filters: tuple[str, ...] = (), ma
 
 
 def show(g: Graph, gs: dict, rows: list[dict], filters: tuple[str, ...] = (), max_chars: int = DEFAULT_MAX_CHARS, plan: str | None = None,
-         migration: tuple[str | None, dict[str, str], bool] | None = None, routing: list[dict] | None = None, drain: str | None = None) -> list[str]:
+         migration: tuple[str | None, dict[str, str], bool] | None = None, routing: list[dict] | None = None, drain: str | None = None, notes: list[tuple[str, str | None]] | None = None) -> list[str]:
     """The output lines of `docs_state.py show` (module docstring)."""
-    groups, hidden = view(g, gs, rows, filters, max_chars, plan, migration, routing, drain)
+    groups, hidden = view(g, gs, rows, filters, max_chars, plan, migration, routing, drain, notes)
     return _flat(list(groups), groups, hidden) or ["no open state"]
 
 
@@ -1288,11 +1300,12 @@ def main() -> int:
             migration = migration_state((g, gs, rows)) if plan is None else None
             drain = drain_line(g, code, migration) if plan is None else None
             routing = routing_state() if plan is None else None
+            notes = note_state() if plan is None else None
             if args.json:
-                groups, hidden = view(g, gs, rows, tuple(args.filter), args.max_chars, plan, migration, routing, drain)
+                groups, hidden = view(g, gs, rows, tuple(args.filter), args.max_chars, plan, migration, routing, drain, notes)
                 print(json.dumps({"groups": groups, "hidden": hidden, "git_runner": gs["runner"]["name"]}, ensure_ascii=False, indent=1))
             else:
-                print("\n".join(show(g, gs, rows, tuple(args.filter), args.max_chars, plan, migration, routing, drain)))
+                print("\n".join(show(g, gs, rows, tuple(args.filter), args.max_chars, plan, migration, routing, drain, notes)))
             return 0
         if args.command == "init":
             print("\n".join(init(args.gate, args.layout == "off")))

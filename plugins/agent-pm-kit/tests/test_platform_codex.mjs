@@ -395,6 +395,10 @@ test("render and merge combine contexts, blocks, notices, and plain text", () =>
     hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: "rules\n\nstate" },
   });
 
+  const deny = render({ kind: "deny", reason: "busy" });
+  assert.deepEqual(JSON.parse(merge([deny, render({ kind: "context", event: "PreToolUse", text: "note" })], "PreToolUse")),
+    { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: "busy", additionalContext: "note" } });
+
   const mergedStop = JSON.parse(merge([
     render({ kind: "block", reason: "reason 1" }),
     render({ kind: "notice", message: "notice 1" }),

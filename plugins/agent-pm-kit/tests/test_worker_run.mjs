@@ -496,18 +496,36 @@ test("hook refusal preserves the staged change and reports the last hook line", 
   assert.equal(f.git("-C", run.worktree, "status", "--porcelain"), "A  worker.txt");
 }));
 
-test("concurrent starts skip occupied branches, keep distinct runs, and allow network explicitly", () => fixture(async (f) => {
+test("concurrent starts of one Task: one runs, one is refused; starts skip occupied branches, keep distinct runs, and allow network explicitly", () => fixture(async (f) => {
   f.enable();
   f.putBrief("parallel");
   f.git("branch", "parallel-1");
-  const launched = await Promise.all([f.start(["--network"]), f.start()]);
-  assert.deepEqual(launched.map((run) => run.id).sort(), ["parallel-2", "parallel-3"]);
+  const both = await Promise.all([f.cli(f.startArgs(["--network"])), f.cli(f.startArgs(["--network"]))]);
+  const refused = both.filter((r) => r.code !== 0);
+  assert.equal(refused.length, 1);
+  assert.match(refused[0].err, /Task: parallel already has a running dispatch/);
+  const first = f.run(both.find((r) => r.code === 0).out.split(" ")[0]);
+  assert.equal((await f.wait(first.id)).code, 0);
+  await f.join(first);
+  const launched = [first, await f.start()];
+  assert.equal((await f.wait(launched[1].id)).code, 0);
+  await f.join(launched[1]);
+  assert.equal(new Set(["parallel-1", ...launched.map((run) => run.id)]).size, 3);
   for (const [i, run] of launched.entries()) {
-    assert.equal((await f.wait(run.id)).code, 0);
-    await f.join(run);
     assert.equal(run.network, i === 0);
     assert.ok(read(path.join(f.runDir(run.id), "call.json")).argv.includes(`sandbox_workspace_write.network_access=${i === 0}`));
   }
+}));
+
+test("start refuses a Task that already has a running dispatch, leaving no run directory or branch", () => fixture(async (f) => {
+  f.enable();
+  f.putBrief("busy");
+  fs.writeFileSync(f.ledger, `${JSON.stringify({ t: "dispatch", ts: "2026-12-14T00:00:00.000Z", id: "w-1", task: "busy", role: "implementer" })}\n`);
+  const refused = await f.cli(f.startArgs());
+  assert.notEqual(refused.code, 0);
+  assert.match(refused.err, /already has a running dispatch w-1/);
+  assert.equal(fs.existsSync(f.runDir("busy-1")), false);
+  assert.equal(f.git("branch", "--list", "busy-1"), "");
 }));
 
 test("origin/HEAD selects the local default branch and falls back to its remote ref", () => fixture(async (f) => {

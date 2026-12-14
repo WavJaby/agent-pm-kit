@@ -5,7 +5,8 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 ## [Unreleased]
 
 ### Changed
-- Worker state notes leave git: they live at `<state>/state-notes/<project key>/<Task>.md` (`route.py note <task>` prints the path), are never committed, a continuation worker reads the same file, and the PM deletes it when the task lands or is abandoned. An Antigravity headless worker cannot write there: it reports done / next / traps and the PM writes the file.
+- Worker state notes leave git: they live at `<state>/state-notes/<project key>/<Task>.md` (`route.py note <task>` prints the path), are never committed, and a continuation worker reads the same file. An Antigravity headless worker cannot write there: it reports done / next / traps and the PM writes the file.
+- State notes are guarded by code. A dispatch whose `Task:` already has a running dispatch in the project is refused before it starts (hook on `Agent` and `delegate_task`, Claude and Codex; `worker_run start`). The note is deleted when the task ends (`done`, `abandoned`, a landing, `task_cancel`), never while a dispatch or attempt of it is open; `fail` keeps it. `docs_state.py show` lists leftover notes, `route.py note --remove <task>...` deletes them.
 - Codex writable roots: `setup.py apply --platform codex` takes `--writable-root personal=yes|no` and `--writable-root state-notes=yes|no` (repeatable) in place of `--store-root`; the output key is `writable_roots`.
 
 ### Action needed

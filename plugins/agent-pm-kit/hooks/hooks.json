@@ -80,6 +80,12 @@
     ],
     "PreToolUse": [
       {
+        "matcher": "Agent|mcp__t3-code__delegate_task",
+        "hooks": [
+          { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/dispatch-log.mjs", "pre-tool", "--platform", "claude"], "timeout": 10 }
+        ]
+      },
+      {
         "matcher": "Edit|Write|MultiEdit",
         "hooks": [
           { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/skills/project-docs/hooks/notes-context.mjs", "--platform", "claude"], "timeout": 130 }

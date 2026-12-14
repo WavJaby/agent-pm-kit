@@ -163,9 +163,11 @@ test("selectEntries defers SessionStart(startup) to first prompt with dedup and 
     ["language-note.mjs", "pace.mjs", "project-state.mjs", "notes-stop.mjs"],
   );
 
-  // Tool event matching after translation: PreToolUse(apply_patch) matches notes-context; PreToolUse(Bash) matches nothing.
+  // Tool event matching after translation: PreToolUse(apply_patch) matches notes-context; PreToolUse(delegate_task) matches dispatch-log; PreToolUse(Bash) matches nothing.
   const prePatch = toolPayload("PreToolUse", home, rollout, "apply_patch");
   assert.deepEqual(selectEntries(config, "PreToolUse", prePatch, JSON.stringify(prePatch), codexAdapter, "codex", PLUGIN).map((e) => e.label), ["notes-context.mjs"]);
+  const preDelegate = toolPayload("PreToolUse", home, rollout, "mcp__t3_code_direct__delegate_task");
+  assert.deepEqual(selectEntries(config, "PreToolUse", preDelegate, JSON.stringify(preDelegate), codexAdapter, "codex", PLUGIN).map((e) => e.label), ["dispatch-log.mjs"]);
   const preBash = toolPayload("PreToolUse", home, rollout, "Bash");
   assert.deepEqual(selectEntries(config, "PreToolUse", preBash, JSON.stringify(preBash), codexAdapter, "codex", PLUGIN), []);
 

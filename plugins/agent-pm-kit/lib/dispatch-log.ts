@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Worker dispatch and completion rows in the project ledger (docs/.agent/.ledger.jsonl, append-only JSONL), PM sessions only: workers write no state.
+// pre-tool (PreToolUse, matcher Agent|mcp__t3-code__delegate_task): denies a dispatch whose Task: already has a running dispatch in the ledger: every session of a task writes one state note (_paths.state_note_path).
+//   Running = runningDispatches over the ledger + the reports `stop` would write now: a completion reaches the PM before the turn's Stop records it, and its continuation goes out in that same turn. No ledger -> no completion is recorded anywhere, nothing to judge: allowed. worker_run start is no tool call: record() makes the same check.
 // post-tool (PostToolUse, matcher Agent|mcp__t3-code__delegate_task): `dispatch` row from the brief + the tool result; a task that completes inside the call (foreground Agent, delegate_task mode "wait" with a result) also gets its `report` row here: no notification or relay follows.
 // post-tool (matcher mcp__t3-code__task_cancel): a `report` row status `cancelled` {reason?} for a dispatched task still running when T3 accepted the cancel (`cancel_requested`):
 // no relay follows a cancelled delegate (measured 2026-12-06 over the local transcripts: none after `cancel_requested`), so without the row it stays `running`. Native TaskStop
@@ -33,7 +35,7 @@ import { runTool, runToolBounded } from "./run-tool.mjs";
 import { KIND_LINE } from "./worker-caps.ts"; // the value is checked by route_log, not here
 import { readHookEvent } from "./platform/index.ts";
 import type { HookEvent, PlatformName, ToolKind } from "./platform/types.ts";
-import { PM, addContext, role, sticky } from "./sticky.ts";
+import { PM, addContext, deny, role, sticky } from "./sticky.ts";
 
 const LOCK_WAIT_MS = 2000; // a holder keeps the ledger lock for milliseconds; 2 s rides out a slow disk, then the hook gives up waiting
 const ROUTE_LOG = fileURLToPath(new URL("../skills/delegation-orchestrator/scripts/route_log.py", import.meta.url));
@@ -63,6 +65,12 @@ export function parseRouting(text: string): { kind: string | null; reason: strin
   return { kind: KIND_LINE.exec(text)?.[1] ?? null, reason: ROUTE_LINE.exec(text)?.[1] ?? null };
 }
 
+/** Brief text of a dispatch call (Agent prompt | delegate_task task); "" when absent. */
+function briefText(p: Pick<HookEvent, "tool">): string {
+  const input = p.tool?.input as { prompt?: unknown; task?: unknown } | undefined;
+  return String((p.tool?.kind === "dispatch-native" ? input?.prompt : input?.task) ?? "");
+}
+
 /** route_log.py hook input of a dispatch call (Agent or delegate_task) whose brief has a Kind: line; null otherwise. Route: text is included only when present. Raw fields: route_log maps provider ->
  *  harness, effort option id and budget (route_log.PROVIDERS, one table) and reads Task: / Effort: from the brief. Model: the call's model (a native Agent: its
  *  resolved model), else '?'. Native Agent -> provider null, options {}. id = Agent agentId | delegate_task taskId. */
@@ -70,7 +78,7 @@ export function routingInput(p: Pick<HookEvent, "tool" | "sessionId" | "cwd">, t
   const agent = p.tool?.kind === "dispatch-native";
   if (!agent && p.tool?.kind !== "dispatch-t3") return null;
   const input = (p.tool?.input as any) ?? {};
-  const text = String(agent ? input.prompt ?? "" : input.task ?? "");
+  const text = briefText(p);
   const { kind, reason } = parseRouting(text);
   if (!kind) return null;
   const target = agent ? {} : input.target ?? {};
@@ -228,6 +236,19 @@ export const consultBy = (answers: string[]): "review" | "pm" => (answers.some((
 
 const reportRow = (session: any, id: any, status: any, ts: string, extra: any = {}): any => ({ t: "report", ts, session: session ?? null, id, status, ...extra });
 
+/** Dispatch rows with no report row (any status): the workers still running; = _project.running_dispatches. */
+export function runningDispatches(ledgerRows: any[]): any[] {
+  const reported = new Set(ledgerRows.filter((r) => r.t === "report").map((r) => r.id));
+  return ledgerRows.filter((r) => r.t === "dispatch" && !reported.has(r.id));
+}
+
+/** Why a new dispatch of `task` must not start: one line naming the task's running dispatch; "" = it may. */
+function taskBusy(ledgerRows: any[], task: string | null): string {
+  const d = task === null ? undefined : runningDispatches(ledgerRows).findLast((r) => r.task === task);
+  if (!d) return "";
+  return `Task: ${task} already has a running dispatch ${d.id} (${d.role ?? "implementer"}, started ${d.ts}); two workers would write one state note. Wait for its report or steer it; end it with task_cancel, TaskStop or worker_run stop, a lost worker with docs_state.py rec close {"${d.id}": "<reason>"}; separate work takes its own Task: name.`;
+}
+
 /** The `cancelled` report row of a task_cancel payload (header comment) when T3 accepted the cancel of a dispatch the ledger holds with no report yet; else []. Throws on a result without taskId / status. */
 export function cancelRows(p: Pick<HookEvent, "tool" | "sessionId">, ledgerRows: any[], ts: string = new Date().toISOString()): any[] {
   const text = mcpText(p.tool?.response);
@@ -235,9 +256,7 @@ export function cancelRows(p: Pick<HookEvent, "tool" | "sessionId">, ledgerRows:
   const r = JSON.parse(text);
   if (typeof r.taskId !== "string" || typeof r.status !== "string") throw new Error("task_cancel result without taskId or status");
   const id = attemptOf(ledgerRows, r.taskId);
-  const dispatched = ledgerRows.some((x) => x.t === "dispatch" && x.id === id);
-  const reported = ledgerRows.some((x) => x.t === "report" && x.id === id);
-  if (r.status !== "cancel_requested" || !dispatched || reported) return []; // `failed`: the task had already ended, its relay is the report
+  if (r.status !== "cancel_requested" || !runningDispatches(ledgerRows).some((x) => x.id === id)) return []; // `failed`: the task had already ended, its relay is the report
   const rawReason = (p.tool?.input as { reason?: unknown } | undefined)?.reason;
   const reason = typeof rawReason === "string" ? rawReason.trim() || undefined : undefined;
   return [reportRow(p.sessionId, id, "cancelled", ts, { reason })];
@@ -394,6 +413,8 @@ export async function record(event: string, obj: any, ts: string = new Date().to
     if (event === "dispatch") {
       if (dispatch) throw new Error(`duplicate dispatch id ${obj.id}`);
       rows = postToolRows(dispatchEvent, ts);
+      const busy = taskBusy(ledger, rows[0]!.task); // under the ledger lock: of two concurrent starts one is refused
+      if (busy) throw new Error(busy);
       rows[0]!.tool = "headless";
       if (obj.worktree !== undefined) rows[0]!.worktrees = [{ path: obj.worktree }];
     } else {
@@ -415,9 +436,17 @@ export async function record(event: string, obj: any, ts: string = new Date().to
 }
 
 async function runMode(mode: string, platform: PlatformName): Promise<void> {
-  if (mode !== "stop" && mode !== "post-tool") throw new Error(`unknown mode ${mode}`);
+  if (mode !== "stop" && mode !== "post-tool" && mode !== "pre-tool") throw new Error(`unknown mode ${mode}`);
   const p = readHookEvent(platform);
   if (role(p) !== PM) return;
+  if (mode === "pre-tool") {
+    const root = projectRoot(p.cwd ?? process.cwd());
+    if (root === null || !stateOn(root)) return;
+    const ledger = readLedger(docsPaths(root).ledger);
+    const busy = taskBusy([...ledger, ...stopRows(p, ledger)], parseBrief(briefText(p)).task);
+    if (busy) deny(p, busy);
+    return;
+  }
   const notes: string[] = []; // PostToolUse additionalContext parts: one output object per run
   try {
     if (mode === "post-tool") {
@@ -463,14 +492,12 @@ async function ledgerWrite(mode: string, p: HookEvent, notes: string[]): Promise
     const task = ledger.find((x) => x.t === "dispatch" && x.id === rows[0]!.id)?.task;
     if (task) notes.push(routingSink(() => routingConsult(task, p.cwd ?? process.cwd(), consultBy(rows[0]!.answers))));
   } else if (mode === "post-tool" && !cancel && !answer) {
-    const input = p.tool?.input as { prompt?: unknown; task?: unknown } | undefined;
-    const text = String((p.tool?.kind === "dispatch-native" ? input?.prompt : input?.task) ?? "");
-    const [migration, warning] = await Promise.all([migrationReminder(root, rows), briefWarnings(root, text)]);
+    const [migration, warning] = await Promise.all([migrationReminder(root, rows), briefWarnings(root, briefText(p))]);
     notes.push(migration, warning);
   }
 }
 
-/** Entry body (hooks/dispatch-log.mjs): argv[2] = post-tool | stop; a failure is one hook-errors.log row, never a failed hook. */
+/** Entry body (hooks/dispatch-log.mjs): argv[2] = pre-tool | post-tool | stop; a failure is one hook-errors.log row, never a failed hook. */
 export async function main(platform: PlatformName) {
   try {
     await runMode(process.argv[2]!, platform);

@@ -939,3 +939,74 @@ test("dispatch-log briefWarnings: one context --work run judges first id and con
   assert.match(bad, /did you mean plan\/p\.md#S10/);
   assert.match(bad, /Nodes context id does not resolve.*plan\/p\.md#S29/);
 }));
+
+// One state note per Task: (req:344). preTool(): the PreToolUse payload of a dispatch of `task`, before any result exists.
+const preTool = (h, p, task, { tool = "Agent", platform = "claude", extra = {} } = {}) => h.run(hook("dispatch-log.mjs"), ["pre-tool"], { platform, input: {
+  session_id: "s1", cwd: p.proj, hook_event_name: "PreToolUse", tool_name: tool, tool_use_id: "u1",
+  tool_input: { [tool === "Agent" ? "prompt" : "task"]: `Role: implementer\nTask: ${task}\nKind: bounded\n` }, ...extra } });
+const ledgerRows = (p, ...list) => fs.writeFileSync(p.file, list.map((r) => `${JSON.stringify(r)}\n`).join(""));
+const RUNNING = { t: "dispatch", ts: "2026-12-14T00:00:00.000Z", session: "s0", tool: "Agent", id: "w-1", task: "busy", role: "implementer", nodes: [] };
+
+test("dispatch-log pre-tool: a Task with a running dispatch is denied on every dispatch tool, naming that dispatch; another Task passes", () => withHome((h) => {
+  const p = project(h);
+  ledgerRows(p, RUNNING);
+  for (const [tool, platform] of [["Agent", "claude"], ["mcp__t3-code__delegate_task", "claude"], ["mcp__t3_code_direct__delegate_task", "codex"]]) {
+    const r = preTool(h, p, "busy", { tool, platform });
+    const out = JSON.parse(r.out).hookSpecificOutput;
+    assert.equal(out.hookEventName, "PreToolUse");
+    assert.equal(out.permissionDecision, "deny", tool);
+    assert.match(out.permissionDecisionReason, /^Task: busy already has a running dispatch w-1 [^\n]*$/);
+    assert.equal(preTool(h, p, "free", { tool, platform }).out, "");
+  }
+  assert.equal(p.ledger().length, 1); // judges only
+  assert.deepEqual(p.errors(), []);
+}));
+
+test("dispatch-log pre-tool: an ended worker (any report status) does not block its continuation, nor does a completion the transcript holds before Stop records it", () => withHome((h) => {
+  const p = project(h);
+  for (const status of ["completed", "failed", "cancelled", "closed"]) {
+    ledgerRows(p, RUNNING, { t: "report", id: "w-1", status });
+    assert.equal(preTool(h, p, "busy").out, "", status);
+  }
+  ledgerRows(p, { ...RUNNING, id: TASK_ID });
+  const t = transcript(h);
+  assert.notEqual(preTool(h, p, "busy").out, "");
+  assert.equal(preTool(h, p, "busy", { extra: { transcript_path: t } }).out, "");
+}));
+
+test("dispatch-log pre-tool: no ledger, no Task: name or a worker session -> allowed; a malformed payload -> one hookError row, allowed", () => withHome((h) => {
+  const bare = project(h, { corpus: false });
+  assert.equal(preTool(h, bare, "busy").out, "");
+  const p = project(h);
+  ledgerRows(p, RUNNING, { ...RUNNING, id: "w-2", task: null });
+  assert.equal(preTool(h, p, "busy with spaces").out, "");
+  assert.equal(preTool(h, p, "busy", { extra: { agent_id: "sub" } }).out, "");
+  assert.deepEqual(p.errors(), []);
+  const r = h.run(hook("dispatch-log.mjs"), ["pre-tool"], { input: "{" });
+  assert.equal(r.rc, 0);
+  assert.equal(r.out, "");
+  assert.equal(p.errors().length, 1);
+}));
+
+test("dispatch-log: a T3 task_cancel deletes the task's state note; another task's note stays", () => withHome((h) => {
+  const p = project(h);
+  const base = payload("payload-post-tool-agent-background-1.json");
+  postTool(h, p, { ...base, tool_response: { ...base.tool_response, agentId: CANCELLED }, tool_input: { ...base.tool_input, prompt: "Role: implementer\nTask: cxl\nKind: bounded\n\nbody" } });
+  const dir = `.agent-pm-kit/state-notes/${rows(ROUTING(h))[0].project.replace(/[^A-Za-z0-9]/g, "-")}`;
+  const [note, other] = [h.write(`${dir}/cxl.md`, "x"), h.write(`${dir}/other.md`, "x")];
+  assert.equal(postTool(h, p, cancelPayload()).rc, 0);
+  assert.deepEqual([fs.existsSync(note), fs.existsSync(other)], [false, true]);
+  assert.deepEqual(p.errors(), []);
+}));
+
+test("dispatch-log stop: an outcome recorded before the worker's report reaches the ledger keeps the note; the Stop that records the report deletes it", () => withHome((h) => {
+  const p = project(h);
+  const { taskId, thread } = dispatchWorker(h, p);
+  const { project: root, task } = rows(ROUTING(h))[0];
+  const note = h.write(`.agent-pm-kit/state-notes/${root.replace(/[^A-Za-z0-9]/g, "-")}/${task}.md`, "x");
+  const record = h.exec("uv", ["run", "--quiet", fileURLToPath(new URL("../skills/delegation-orchestrator/scripts/route_log.py", import.meta.url)), "outcome", task, "--outcome", "done", "--project", p.proj]);
+  assert.equal(record.rc, 0, record.err);
+  assert.equal(fs.existsSync(note), true);
+  stop(h, p, h.write("t.jsonl", jsonl(completionRelay(taskId, thread, "report body"))));
+  assert.equal(fs.existsSync(note), false);
+}));

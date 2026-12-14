@@ -72,6 +72,7 @@ export function render(output: HookOutput): string {
     case "text": return output.text;
     case "context": return JSON.stringify({ hookSpecificOutput: { hookEventName: output.event, additionalContext: output.text } });
     case "block": return JSON.stringify({ decision: "block", reason: output.reason });
+    case "deny": return JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: output.reason } });
     case "notice": return JSON.stringify({ systemMessage: output.message });
   }
 }

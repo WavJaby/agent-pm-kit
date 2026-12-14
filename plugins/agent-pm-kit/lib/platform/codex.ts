@@ -242,23 +242,25 @@ export function readEvent(stdin: string): HookEvent {
   };
 }
 
-// SessionStart, UserPromptSubmit, PostToolUse additionalContext and Stop decision:block verified in C0 P3; systemMessage (notice) not tested in C0.
+// SessionStart, UserPromptSubmit, PostToolUse additionalContext and Stop decision:block verified in C0 P3; systemMessage (notice) not tested in C0. PreToolUse deny: codex-rs/hooks/src/engine/output_parser.rs reads permissionDecision deny + a non-empty reason; allow / ask without updatedInput are refused there.
 export function render(output: HookOutput): string {
   switch (output.kind) {
     case "text": return output.text;
     case "context": return JSON.stringify({ hookSpecificOutput: { hookEventName: output.event, additionalContext: output.text } });
     case "block": return JSON.stringify({ decision: "block", reason: output.reason });
+    case "deny": return JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: output.reason } });
     case "notice": return JSON.stringify({ systemMessage: output.message });
   }
 }
 
 /**
- * Merge child hook outputs (in hooks.json order) into one Codex output for `event`: contexts joined, any block blocks (reasons joined), notices joined.
+ * Merge child hook outputs (in hooks.json order) into one Codex output for `event`: contexts joined, any block blocks and any deny denies (reasons joined), notices joined.
  * Merged hookSpecificOutput always carries `event` (deferred SessionStart entries at first UserPromptSubmit emit hookEventName: UserPromptSubmit).
  */
 export function merge(outputs: string[], event: HookEventName): string {
   let blocked = false;
   const reasons: string[] = [];
+  const denials: string[] = [];
   const notices: string[] = [];
   const contexts: string[] = [];
   const texts: string[] = [];
@@ -289,7 +291,11 @@ export function merge(outputs: string[], event: HookEventName): string {
     }
     const hso = o.hookSpecificOutput;
     if (hso !== null && typeof hso === "object" && !Array.isArray(hso)) {
-      const ctx = (hso as Record<string, unknown>).additionalContext;
+      const { additionalContext: ctx, permissionDecision, permissionDecisionReason: why } = hso as Record<string, unknown>;
+      if (permissionDecision === "deny" && typeof why === "string" && why) {
+        denials.push(why);
+        used = true;
+      }
       if (typeof ctx === "string" && ctx) {
         contexts.push(ctx);
         used = true;
@@ -306,7 +312,13 @@ export function merge(outputs: string[], event: HookEventName): string {
     out.reason = reasons.join("\n\n");
   }
   if (notices.length > 0) out.systemMessage = notices.join("\n");
-  if (contexts.length > 0) out.hookSpecificOutput = { hookEventName: event, additionalContext: contexts.join("\n\n") };
+  if (contexts.length > 0 || denials.length > 0) {
+    out.hookSpecificOutput = {
+      hookEventName: event,
+      ...(denials.length > 0 ? { permissionDecision: "deny", permissionDecisionReason: denials.join("\n\n") } : {}),
+      ...(contexts.length > 0 ? { additionalContext: contexts.join("\n\n") } : {}),
+    };
+  }
   return JSON.stringify(out);
 }
 

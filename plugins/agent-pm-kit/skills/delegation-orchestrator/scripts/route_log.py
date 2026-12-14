@@ -11,9 +11,11 @@ Attempt = (project, task, candidate) from its first dispatch to its outcome; a r
 audit = the caller's project's open attempts with each task's last worker activity (Claude transcripts via quota_lib.load_usage, cache off); --all: every project. The PM clears one with outcome --outcome abandoned, which closes only an attempt of its own project (--project '?' for the legacy rows).
 Local state only, never a repo: task names stay here (they may name private projects); budgets are acct hashes or quota groups.
 hook, outcome and consult append one row; report appends one row per matched id; close_landed appends first-time done rows only for one-dispatch attempts; show and audit only read; a bare run prints help.
+State note (_paths.state_note_path) = one per task, deleted here and nowhere else (drop_notes): once the task's last outcome is done or abandoned, no attempt of it is open and no dispatch of it runs.
+Tried after each write that can make the last of these true: outcome, close_landed, and report (the PM records an outcome in the turn that brings the worker's report, the ledger holds that report only from the turn's Stop on). fail keeps it: the task goes on and its continuation reads the note.
 
-Reads: <state>/routing/log.jsonl; hook also reads <state>/accounts.json, <state>/session-acct.jsonl; audit also reads Claude transcripts (quota_lib.load_usage)
-Writes: <state>/routing/log.jsonl (hook, report, outcome, consult, close_landed)
+Reads: <state>/routing/log.jsonl; report, outcome and close_landed also read the project's ledger (docs/.agent/.ledger.jsonl); hook also reads <state>/accounts.json, <state>/session-acct.jsonl; audit also reads Claude transcripts (quota_lib.load_usage)
+Writes: <state>/routing/log.jsonl (hook, report, outcome, consult, close_landed); deletes <state>/state-notes/<project key>/<task>.md (report, outcome, close_landed)
 Default: read-only
 """
 import argparse, collections, json, math, os, re, sys, time
@@ -23,7 +25,7 @@ import _paths  # noqa: E402
 import quota_lib as q  # noqa: E402
 import quota_parse  # noqa: E402
 sys.path.append(os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "project-docs", "tools"))  # sibling skill of the same plugin: the one project root (_project.project_root); appended: this dir's modules win
-from _project import project_root  # noqa: E402
+from _project import LEDGER, project_root, read_ledger, running_dispatches  # noqa: E402
 
 V = 1
 KINDS = ("mechanical", "bounded", "unknown", "design", "research", "review", "test", "plan")  # the one kind list; a brief's Kind: line is checked against it here
@@ -450,6 +452,48 @@ def open_attempts(rows, project=None):
     return [a for a in attempts(rows) if a["outcome"] is None and project in (None, a["project"])]
 
 
+NOTE_ENDS = ("done", "abandoned")  # outcomes that end a task, so its state note goes; fail: the task continues
+
+
+def live_tasks(project, rows):
+    """Tasks of the project with an open attempt or a running ledger dispatch: their state note is in use. A project without a ledger records no completion: open attempts alone decide."""
+    ledger = [] if project == LEGACY else read_ledger(Path(project) / "docs" / LEDGER)
+    return {a["task"] for a in open_attempts(rows, project)} | {r.get("task") for r in running_dispatches(ledger).values()}
+
+
+def last_outcome(project, task, rows):
+    """The task's latest outcome in the project; None = none recorded."""
+    return next((r["outcome"] for r in reversed(rows) if r["type"] == "outcome" and r["task"] == task and proj_key(r) == project), None)
+
+
+def drop_notes(project, tasks, state=None):
+    """Delete the state note of each task that ended (module docstring). A note that cannot be deleted (open in another program) is named on stderr and stays a leftover: the row this follows is already written."""
+    if project == LEGACY:
+        return
+    rows = read_rows(state)[0]
+    live = live_tasks(project, rows)
+    for task in sorted(set(tasks) - live):
+        if last_outcome(project, task, rows) not in NOTE_ENDS:
+            continue
+        try:
+            os.remove(_paths.state_note_path(project, task, state))
+        except (FileNotFoundError, ValueError):  # ValueError: the task is no file name, so it never had a note
+            pass
+        except OSError as e:
+            print(f"state note of {task} not deleted: {e}", file=sys.stderr)
+
+
+def leftover_notes(project, state=None):
+    """-> [(task, last outcome | None)] of the project's state notes whose task is not live, by name."""
+    try:
+        names = os.listdir(os.path.dirname(_paths.state_note_path(project, "x", state)))
+    except FileNotFoundError:
+        return []
+    rows = read_rows(state)[0]
+    live = live_tasks(project, rows)
+    return [(t, last_outcome(project, t, rows)) for t in sorted(n[:-3] for n in names if n.endswith(".md")) if t not in live]
+
+
 def close_landed(project, tasks, state=None, t=None):
     """A landing marks a one-dispatch open attempt done; other attempts stay open with their record instruction. -> (closed attempts, task -> instruction)."""
     opens = [a for a in open_attempts(read_rows(state)[0], project) if a["task"] in tasks]
@@ -467,6 +511,7 @@ def close_landed(project, tasks, state=None, t=None):
     if closed:
         now = time.time() if t is None else t
         append([outcome_row(now, a["task"], a["candidate"], "done", project=None if project == LEGACY else project) for a in closed], state)
+        drop_notes(project, {a["task"] for a in closed}, state)
     return closed, dict(sorted(left.items()))
 
 
@@ -522,7 +567,7 @@ def cmd_report(a):
     proj = caller_project(a.project)
     rows = read_rows(a.state)[0]
     now = time.time()
-    out, seen = [], set()
+    out, seen, tasks = [], set(), set()
     for id in a.ids:
         _id(id)
         if id in seen:
@@ -535,6 +580,7 @@ def cmd_report(a):
         if len(identities) != 1:
             raise ValueError(f"dispatch id {id!r} names more than one routing attempt in project {proj}")
         task, candidate_text = next(iter(identities))
+        tasks.add(task)
         existing = [r for r in rows if r["type"] == "report" and r["id"] == id and proj_key(r) == proj]
         if existing:
             if any(r["task"] != task or cand_str(r["candidate"]) != candidate_text for r in existing):
@@ -544,6 +590,7 @@ def cmd_report(a):
         out.append(report_row(now, dispatch["task"], dispatch["candidate"], id, project=None if proj == LEGACY else proj))
     if out:
         append(out, a.state)
+    drop_notes(proj, tasks, a.state)
 
 
 def _attempt_candidate(a, proj):
@@ -565,6 +612,7 @@ def cmd_outcome(a):
         return
     row = outcome_row(time.time(), a.task, cand, a.outcome, project=None if proj == LEGACY else proj, cause=a.cause)
     append([row], a.state)
+    drop_notes(proj, {a.task}, a.state)
     detail = f" cause {row['cause']}" if "cause" in row else (" first" if row.get("first") else "")
     print(f"outcome {row['task']} {row['outcome']}{detail} {cand_str(row['candidate'])}")
 

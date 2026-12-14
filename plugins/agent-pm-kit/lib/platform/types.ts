@@ -85,6 +85,7 @@ export type HookOutput =
   | { kind: "text"; text: string }
   | { kind: "context"; event: string | null | undefined; text: string }
   | { kind: "block"; reason: string }
+  | { kind: "deny"; reason: string } // PreToolUse only: the tool call does not run, the model reads the reason
   | { kind: "notice"; message: string };
 
 export interface Platform {

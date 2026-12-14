@@ -91,6 +91,10 @@ export function addContext({ platform, event }: Pick<HookEvent, "platform" | "ev
   process.stdout.write(renderHookOutput(platform, { kind: "context", event, text }));
 }
 
+export function deny(ev: HookEvent, reason: string): void {
+  process.stdout.write(renderHookOutput(ev.platform, { kind: "deny", reason }));
+}
+
 export function block(ev: HookEvent, reason: string): void {
   process.stdout.write(renderHookOutput(ev.platform, { kind: "block", reason }));
 }
