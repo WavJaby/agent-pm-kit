@@ -55,7 +55,7 @@ READ_ONLY = frozenset({"cat", "ls", "grep", "sed", "tail", "head", "wc", "date",
 COMMIT_RE = re.compile(r"\bgit\b[^\n]*\bcommit\b")
 SCRATCH_RE = re.compile(r"\.tmp[\\/]")  # a path under a run's .tmp/ (the gate's logs and verdicts)
 # the brief's state note (`State note: <path>`): bookkeeping a worker writes first by rule (rules/worker/worker.md), not its work
-STATE_NOTE_RE = re.compile(r"state note\W{0,3}\s*`?([^\s`(),;]*[\\/.][^\s`(),;]+)", re.I)  # a path or file name: holds a separator or an extension dot
+STATE_NOTE_RE = re.compile(r"state note[\s:*=]*(?:`([^`\n]*[\\/.][^`\n]+)`|([^\s`(),;]*[\\/.][^\s`(),;]+))", re.I)  # a path or file name: holds a separator or an extension dot; backticked may hold spaces (a home dir)
 GATE_RE = re.compile(r"^Gate: (?!<)(.+?)[ \t\r]*$", re.M)  # the one gate command (brief line); a placeholder `<...>` is none
 ROLE_RE = re.compile(r"^Role: (\w+)", re.M)
 NOW_RE = re.compile(r"^Now: (.+?)\s*$", re.M)
@@ -132,7 +132,7 @@ def norm(p):
 
 def state_notes(brief):
     """Normalised paths the brief names as its state note: absolute, or relative to the worker's checkout (matched as a path suffix, is_note)."""
-    return {norm(m.group(1).rstrip(".")) for m in STATE_NOTE_RE.finditer(brief or "")}
+    return {norm((m.group(1) or m.group(2)).rstrip(".")) for m in STATE_NOTE_RE.finditer(brief or "")}
 
 
 def is_note(target, notes):

@@ -9,6 +9,7 @@ trial [MODEL ANSWER] [--cap EFFORT] [--part KIND[:EFFORT] ...]: list trials or r
 offer [--refresh]: print the discovered offered model list; --refresh runs `agy models` first.
 record TASK --outcome done|fail|abandoned [--cause model|brief|outside] [--project DIR|'?']: route_log outcome.
 audit [--all]: route_log audit.
+note TASK [--project DIR]: print the task's state-note path (_paths.state_note_path); read-only, the PM writes it into the brief and deletes the file when the task lands or is abandoned.
 
 Reads: <state>/routing/log.jsonl, <state>/routing/trials.json, <state>/usage-log.jsonl, <state>/accounts.json, <state>/routing/fits.json, <state>/workers/models/<key>.md, benchmark files, delegation-orchestrator config (route.*), offered-list sources (offer_lib)
 Writes: <state>/routing/log.jsonl (rank pick, record outcome); <state>/routing/trials.json; <state>/delegation-orchestrator/config.json (trial answer); <state>/routing/agy-models.json (offer --refresh)
@@ -925,6 +926,13 @@ def cmd_audit(a):
     _log_cli(a, ["audit"] + (["--all"] if a.all else []) + (["--project", a.project] if a.project else []))
 
 
+def cmd_note(a):
+    root = rl.caller_project(a.project)
+    if root == rl.LEGACY:
+        raise ValueError("note: --project wants a repo dir")
+    print(_paths.state_note_path(root, a.task, a.state).replace(os.sep, "/"))
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--state", help="state root (default ~/.agent-pm-kit)")
@@ -958,6 +966,10 @@ def main(argv=None):
     u.add_argument("--project", help="project dir (default: the current dir's project root); '?' = rows without a project")
     u.add_argument("--all", action="store_true", help="every project, '?' included")
     u.set_defaults(run=cmd_audit)
+    n = sub.add_parser("note", help="print a task's state-note path; read-only")
+    n.add_argument("task")
+    n.add_argument("--project", help="project dir (default: the current dir's project root)")
+    n.set_defaults(run=cmd_note)
     a = ap.parse_args(argv)
     try:
         a.run(a)

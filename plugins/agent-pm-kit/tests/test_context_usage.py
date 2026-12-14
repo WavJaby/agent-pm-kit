@@ -421,6 +421,16 @@ class HistoryWorkers(unittest.TestCase):
         self.assertIsNone(by_id["cccccccc-pm"]["task"])
 
 
+class Labels(unittest.TestCase):
+    def test_a_brief_citing_its_state_note_is_named_by_the_task(self):
+        brief = "Act as the implementation sub-agent. State note: `D:/a b/.agent-pm-kit/state-notes/E--p/req7-task.md`"
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "t.jsonl")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(json.dumps({"type": "user", "message": {"content": brief}}) + "\n")
+            self.assertEqual(context_usage.label(path), "req7-task")
+
+
 class QuotaLines(unittest.TestCase):
     def test_account_without_cfg_uses_own_platform_log_never_claude(self):
         import _paths, quota_lib

@@ -2,6 +2,15 @@
 
 Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a Changelog. `Action needed` lists what a user must do after updating; the session-start notice relays those items to the PM.
 
+## [Unreleased]
+
+### Changed
+- Worker state notes leave git: they live at `<state>/state-notes/<project key>/<Task>.md` (`route.py note <task>` prints the path), are never committed, a continuation worker reads the same file, and the PM deletes it when the task lands or is abandoned. An Antigravity headless worker cannot write there: it reports done / next / traps and the PM writes the file.
+- Codex writable roots: `setup.py apply --platform codex` takes `--writable-root personal=yes|no` and `--writable-root state-notes=yes|no` (repeatable) in place of `--store-root`; the output key is `writable_roots`.
+
+### Action needed
+- Codex users: rerun setup's Codex step and allow worker state notes (`--writable-root state-notes=yes`); without it a Codex worker asks for approval at each write of its state note.
+
 ## [0.1.28] - 2026-12-14
 
 ### Added

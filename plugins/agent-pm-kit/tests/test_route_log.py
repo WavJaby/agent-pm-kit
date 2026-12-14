@@ -3,7 +3,7 @@
 Reads: skills/delegation-orchestrator/scripts (route_log, quota_lib, quota_fit); temp directories only
 Default: read-only (library and CLI tests; writes temp files only, never the real state root)
 """
-import argparse, contextlib, io, json, os, subprocess, sys, tempfile, unittest
+import argparse, contextlib, io, json, os, re, subprocess, sys, tempfile, unittest
 from unittest import mock
 
 SCRIPTS = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "skills", "delegation-orchestrator", "scripts"))
@@ -388,6 +388,28 @@ class Cli(unittest.TestCase):
             r = self.run_cli(d, "outcome", "fixes", "--outcome", "done", "--project", os.path.join(d, "not-a-repo"))
             self.assertEqual(r.returncode, 2)
             self.assertIn("not in a git repo", r.stderr)
+
+    def test_note_prints_one_path_per_project_and_task(self):  # route.py note: <state>/state-notes/<dir key of the project root>/<task>.md; a linked worktree names its main checkout's
+        with tempfile.TemporaryDirectory() as d:
+            main = git_repo(d, "main")
+            subprocess.run(["git", "-C", main, "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "i"], check=True)
+            wt, state = os.path.join(d, "wt"), os.path.join(d, "st")
+            subprocess.run(["git", "-C", main, "worktree", "add", "-q", wt, "-b", "wt"], check=True)
+            route = os.path.join(os.path.dirname(rl.__file__), "route.py")
+
+            def note(*args):
+                return subprocess.run([sys.executable, route, "--state", state, "note", *args], capture_output=True, encoding="utf-8", cwd=d)
+
+            got = note("w1", "--project", wt)
+            self.assertEqual(got.returncode, 0, got.stderr)
+            key = re.sub(r"[^A-Za-z0-9]", "-", os.path.abspath(rl.project_key(main)))
+            self.assertEqual(got.stdout.strip(), os.path.join(state, "state-notes", key, "w1.md").replace(os.sep, "/"))
+            self.assertEqual(note("w1", "--project", main).stdout, got.stdout)
+            self.assertFalse(os.path.exists(state))  # read-only
+            for bad in ("a/b", "..", "two words"):
+                r = note(bad, "--project", main)
+                self.assertEqual(r.returncode, 2, bad)
+                self.assertIn("usable as a file name", r.stderr)
 
     def test_project_key_is_the_project_root(self):  # _project.project_root: a linked worktree -> its main checkout; a non-git dir with docs/.agent -> itself; nothing -> refusal; a stray corpus in a linked worktree -> refusal
         with tempfile.TemporaryDirectory() as d:

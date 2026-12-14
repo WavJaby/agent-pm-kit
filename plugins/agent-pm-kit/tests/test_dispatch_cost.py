@@ -93,6 +93,10 @@ class StageRule(unittest.TestCase):
         self.assertIn("12 resp, D 78K", head)
         self.assertIn("I 4r 10K 13% | E 3r 23K 29% | T - | G 4r 34K 44% | W 1r 11K 14%", head)
 
+    def test_state_note_backticked_path_with_spaces(self):  # <state>/state-notes under a home dir with a space
+        p = "D:/a b/.agent-pm-kit/state-notes/E--p/w.md"
+        self.assertEqual(dc.state_notes(f"**State note**: `{p}` (outside git)."), {os.path.normcase(os.path.normpath(p))})
+
     def test_state_note_path(self):
         self.assertEqual(dc.state_notes("State note: notes/w-state.md (outside the repo)."), {os.path.normcase(os.path.normpath("notes/w-state.md"))})
 

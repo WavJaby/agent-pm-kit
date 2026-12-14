@@ -30,8 +30,8 @@ The skill (skills/setup/SKILL.md) asks the user; this tool only does what a choi
   Each T3 Code instance (~/.t3/userdata/providers/antigravity/<id>/) gets {"path": "<~/.gemini/config/rules>"} in config/rules.json (other entries kept; unparseable = conflict; an instance with its own config/rules/ is left out,
   t3_own_rules); compare lists each under t3; skip and remove take out only the entry setup added, and delete the file when setup made it and nothing is left.
   Codex: apply generates <home>/AGENTS.override.md whole = AGENTS.md + the installed shared/ rule texts + <state>/personal/index/INDEX.md when present (Codex reads it instead of AGENTS.md); AGENTS.md is never written; setup.json keeps its sha (compare: agents_md_changed).
-  Import on either platform creates the personal store as Claude's does. --store-root yes|no (codex): adds / removes the store in each home's config.toml [sandbox_workspace_write] writable_roots
-  (setup.json platforms."codex-store-root"; a multi-line or non-list value = conflict, rc 1); remove --platform codex removes setup's entry.
+  Import on either platform creates the personal store as Claude's does. --writable-root NAME=yes|no (codex, repeatable; NAME = personal | state-notes): adds / removes that kit dir in each home's config.toml [sandbox_workspace_write] writable_roots
+  (setup.json platforms."codex-store-root"; a multi-line or non-list value = conflict, rc 1); remove --platform codex removes setup's entries.
   settings --platform codex: <home>/rules/agent-pm-kit.rules = prefix_rule(decision="forbidden") per snippets permissions.deny entry, checked with `codex execpolicy check` when codex is on PATH.
   compare lists `older_pm_kit` sections of the user's files (match same | differs); apply refuses while a `same` one is loaded; drop-old removes them (+ --sections named differs ones) on the user's yes.
   A file at setup's path that setup did not write = conflict, rc 1, nothing changed; a failed write puts every file of that apply back. backup --platform saves every file setup may write; `restore DIR` undoes.
@@ -60,7 +60,7 @@ a different scalar is a conflict, listed and kept unless its dotted path is in -
   delete --files a,b: deletes those store files after backup, on the user's yes; a file outside the project's stores -> refused. remove: reverts every off where the file still holds what setup wrote.
 
 Reads: rules/{shared,pm,worker}/*.md, rules/modules.json, rules/modules/*.md, settings/snippets.json, <config>/rules/agent-pm-kit, ~/.gemini, every Codex home, .claude-plugin/plugin.json, <config>/{CLAUDE.md,settings.json}, every account's config dir, <state>/{setup.json,config-links.json,tools.json}, PATH
-Writes: backup, restore, settings change the files named above; sync: <state>/rules/{shared,pm,worker}, <state>/setup.json, <codex home>/AGENTS.override.md; apply/remove: <state>/rules, <state>/setup.json, <config>/rules/agent-pm-kit{,-personal} per group dir, <state>/personal/ when absent; --platform: ~/.gemini/config/rules/agent-pm-kit-*.md, <codex home>/{AGENTS.override.md,rules/agent-pm-kit.rules,config.toml (--store-root),hooks.json (hooks)}, drop-old: the user's AGENTS.md / GEMINI.md; links apply writes a backup, <state>/config-links.json and the links in each mirror dir
+Writes: backup, restore, settings change the files named above; sync: <state>/rules/{shared,pm,worker}, <state>/setup.json, <codex home>/AGENTS.override.md; apply/remove: <state>/rules, <state>/setup.json, <config>/rules/agent-pm-kit{,-personal} per group dir, <state>/personal/ when absent; --platform: ~/.gemini/config/rules/agent-pm-kit-*.md, <codex home>/{AGENTS.override.md,rules/agent-pm-kit.rules,config.toml (--writable-root; state-notes also creates <state>/state-notes/),hooks.json (hooks)}, drop-old: the user's AGENTS.md / GEMINI.md; links apply writes a backup, <state>/config-links.json and the links in each mirror dir
 Default: mutating
 """
 import argparse, glob, hashlib, json, os, re, shutil, stat, subprocess, sys, tempfile
@@ -68,7 +68,7 @@ from datetime import datetime
 
 PLUGIN_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 sys.path.insert(0, os.path.join(PLUGIN_ROOT, "skills", "delegation-orchestrator", "scripts"))
-from _paths import BCP47, LOCK_STALE_S, LOCK_WAIT_S, NAME, agy_path, codex_homes, config_dirs, locked, personal_index, replace, state_root  # the one Python home of the name and the state root (lib/paths.ts is the other)
+from _paths import BCP47, LOCK_STALE_S, LOCK_WAIT_S, NAME, agy_path, codex_homes, config_dirs, locked, personal_index, replace, dir_key, state_notes_dir, state_root  # the one Python home of the name and the state root (lib/paths.ts is the other)
 RULES_DIR = os.path.join(PLUGIN_ROOT, "rules")  # core rule files in shared/ pm/ worker/; modules.json + modules/ beside them (MOD_ROOT)
 AUDIENCES = ("shared", "pm", "worker")  # one dir per audience, the same in <state>/rules; only shared/ reaches a platform's global rules, pm/ + worker/ come from the role-rules hook
 BINDS_DIR = {"all": "shared", "pm": "pm", "workers": "worker"}  # a module's binds -> its audience dir
@@ -1115,11 +1115,11 @@ def platform_compare(plat):
     return {"present": True, "homes": out, "recorded": {k: rec.get(k) for k in ("choice", "rules")} if rec else None}
 
 
-def platform_apply(plat, choice, store_root=None, keep=None, *, update_t3=True):
+def platform_apply(plat, choice, roots=None, keep=None, *, update_t3=True):
     """import: writes the pm-kit files of every target of plat from the installed set (core + the modules setup.json records), creates the personal store when absent; skip: records "declined", writes nothing
     (antigravity: takes setup's entry out of each T3 instance's config/rules.json again).
     keep None = the recorded kept names; a list is recorded (either choice).
-    store_root (codex import only): True / False adds / removes the store in each home's writable_roots (codex_store_root); None leaves it.
+    roots (codex import only): {name: bool} for codex_writable_roots; None leaves them.
     update_t3 (Antigravity import): False leaves the T3 manifests and their ownership as recorded.
     Conflicts -> {conflicts}, nothing changed. Refuses while a file the platform loads holds older pm-kit text (refuse_older). Absent platform -> {present: false}."""
     if not platform_compare(plat)["present"]:
@@ -1187,18 +1187,21 @@ def platform_apply(plat, choice, store_root=None, keep=None, *, update_t3=True):
     changed = write_set(plan)
     save_platform(plat, {**head, "homes": {canon(h): {"agents_md_sha": sha(read_bytes(codex_paths(h)[0]))} for h in homes}})
     out = {"written": changed, "store_created": created, **head}
-    if store_root is not None:
-        out["store_root"] = codex_store_root(store_root)
+    if roots:
+        out["writable_roots"] = codex_writable_roots(roots)
     return out
 
 
-# ---- Codex writable root for the personal store (D2, on the user's yes). workspace-write lets Codex write only under the workspace, temp and
-# [sandbox_workspace_write] writable_roots (probe 2026-12-07, codex-cli 0.174.0, `codex sandbox`: a dir outside both denied, allowed once listed) -> a Codex PM can write entries and run sync.
+# ---- Codex writable roots for the kit's own dirs (D2, on the user's yes, one per root). workspace-write lets Codex write only under the workspace, temp and
+# [sandbox_workspace_write] writable_roots (probe 2026-12-07, codex-cli 0.174.0, `codex sandbox`: a dir outside both denied, allowed once listed)
+# -> a Codex PM can write entries and run sync; a Codex worker can write its state note.
 WR_TABLE, WR_KEY = "sandbox_workspace_write", "writable_roots"
+WR_RECORD = "codex-store-root"  # setup.json platforms.<key>: {config path: {created_key, added: [names]}}; an entry without "added" predates a second root = ["personal"]
+WRITABLE_ROOTS = {"personal": personal_store, "state-notes": state_notes_dir}  # name -> dir; this order in the config line
 
 
-def store_root_value():
-    return personal_store().replace(os.sep, "/")
+def wr_value(name):
+    return WRITABLE_ROOTS[name]().replace(os.sep, "/")
 
 
 def wr_line(items):
@@ -1218,30 +1221,41 @@ def wr_roots(text):
     return (cur if isinstance(cur, list) else None), one
 
 
-def codex_store_root(on):
-    """on: adds the store to writable_roots in each Codex home's config.toml (recorded in setup.json platforms."codex-store-root" per file: whether setup created the key);
-    off: removes what setup added. A config that is no TOML, a non-list value or a multi-line array -> conflict, kept. -> {written, conflicts}."""
-    rec = dict(platforms_record().get("codex-store-root") or {})
-    me, out = store_root_value(), {"written": [], "conflicts": []}
+def codex_writable_roots(want):
+    """want {name of WRITABLE_ROOTS: bool}, a name left out stays as it is. True adds that dir to writable_roots in each Codex home's config.toml (and creates it), recorded per file
+    (WR_RECORD); False removes what setup added, never the user's own line. A config that is no TOML, a non-list value or a multi-line array -> conflict, kept. -> {written, conflicts}."""
+    rec = dict(platforms_record().get(WR_RECORD) or {})
+    out = {"written": [], "conflicts": []}
+    for name, on in want.items():
+        if on:
+            os.makedirs(WRITABLE_ROOTS[name](), exist_ok=True)
     for h in codex_homes():
         p = os.path.join(h, "config.toml")
         text = (read_bytes(p) or b"").decode("utf-8-sig")
         roots, one = wr_roots(text)
-        mine = [x for x in (roots or []) if isinstance(x, str) and canon(x) == canon(me)]
-        if on and mine or not on and canon(p) not in rec:
+        mine = rec.get(canon(p))
+        added = set(mine.get("added", ["personal"])) if mine else set()
+        listed = {canon(x) for x in roots or [] if isinstance(x, str)}
+        add = [n for n in WRITABLE_ROOTS if want.get(n) is True and canon(wr_value(n)) not in listed]
+        drop = [n for n in WRITABLE_ROOTS if want.get(n) is False and n in added]
+        if not add and not drop:
             continue
         if roots is None or not one:
-            out["conflicts"].append({"path": p, "detail": f"[{WR_TABLE}] {WR_KEY} is not a one-line list: add {me} by hand"})
+            todo = ", ".join([f"add {wr_value(n)}" for n in add] + [f"remove {wr_value(n)}" for n in drop])
+            out["conflicts"].append({"path": p, "detail": f"[{WR_TABLE}] {WR_KEY} is not a one-line list: {todo} by hand"})
             continue
-        if on:
-            new, rec[canon(p)] = toml_set(text, WR_TABLE, wr_line(roots + [me]), WR_KEY), {"created_key": not roots}
+        gone = {canon(wr_value(n)) for n in drop}
+        new_roots = [x for x in roots if not (isinstance(x, str) and canon(x) in gone)] + [wr_value(n) for n in add]
+        created = mine.get("created_key") if mine else not roots
+        new = toml_set(text, WR_TABLE, wr_line(new_roots), WR_KEY) if new_roots or not created else toml_del(text, WR_TABLE, WR_KEY)
+        added = (added - set(drop)) | set(add)
+        if added:
+            rec[canon(p)] = {"created_key": created, "added": [n for n in WRITABLE_ROOTS if n in added]}
         else:
-            rest = [x for x in roots if x not in mine]
-            new = toml_set(text, WR_TABLE, wr_line(rest), WR_KEY) if rest or not rec[canon(p)].get("created_key") else toml_del(text, WR_TABLE, WR_KEY)
-            rec.pop(canon(p))
+            rec.pop(canon(p), None)
         if write_if_changed(p, new.encode("utf-8")):
             out["written"].append(p)
-    save_platform("codex-store-root", rec or None)
+    save_platform(WR_RECORD, rec or None)
     return out
 
 
@@ -1312,7 +1326,7 @@ def platform_remove(plat):
                 out["removed"] += write_set([(p, None)])
             elif st == "conflict":
                 out["kept"].append({"path": p, "status": st})
-    out["store_root"] = codex_store_root(False)
+    out["writable_roots"] = codex_writable_roots({n: False for n in WRITABLE_ROOTS})
     save_platform(plat, None)
     save_platform("codex-deny", None)
     return out
@@ -1570,9 +1584,7 @@ AGY_MEMORY_FILE = (".agents", "rules", f"{NAME}-memory.md")  # workspace rule di
 PROJECT_SETTINGS = ("settings.json", "settings.local.json")  # read at the checkout Claude runs in; a linked worktree does not read the main checkout's (probe 2026-12-07, 2.1.337) (= lib/memory.ts)
 
 
-def project_key(root):
-    """Claude Code's dir name for a project under <config>/projects/: every char but [A-Za-z0-9] -> "-" (= lib/memory.ts projectKey). Very long paths get a hash suffix upstream: not handled."""
-    return re.sub(r"[^A-Za-z0-9]", "-", os.path.abspath(root))
+project_key = dir_key  # Claude Code's dir name for a project under <config>/projects/ (memory_dir)
 
 
 def memory_dir(cfg, root):
@@ -2207,7 +2219,7 @@ PERSONAL_HEAD = "<!-- generated by personal.py sync from ../entries/*.md; never 
 
 def personal_selftest(ok, run):
     """Personal store: Claude apply creates it (entries/, header-only INDEX.md, git) and links its index/; an existing store is never written; remove takes the link, never the store;
-    Codex --store-root adds / removes the store in writable_roots, a multi-line array is a conflict. Expected bytes are literals."""
+    Codex --writable-root adds / removes the kit's dirs in writable_roots, a multi-line array is a conflict. Expected bytes are literals."""
     st = f".{NAME}"
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as h:
         cfg = os.path.join(h, ".claude")
@@ -2230,29 +2242,50 @@ def personal_selftest(ok, run):
         t0 = tree_snapshot(os.path.join(h, st, "personal"))
         a = run(h, "apply", "--choice", "import")
         ok(a.get("personal") == {"store_created": False, "linked": []} and tree_snapshot(os.path.join(h, st, "personal")) == t0, f"personal foreign store: {a.get('personal')}")
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as h:  # Codex writable root
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as h:  # Codex writable roots
         cx = os.path.join(h, ".codex")
         cfgt = os.path.join(cx, "config.toml")
         me = os.path.join(h, st, "personal").replace("\\", "/")
-        orig = b'model = "x"\n\n[sandbox_workspace_write]\nnetwork_access = true\n'
+        notes = os.path.join(h, st, "state-notes").replace("\\", "/")
+        apply = ("apply", "--platform", "codex", "--choice", "import")
+        yes, no = ("--writable-root", "personal=yes"), ("--writable-root", "personal=no")
+        both = (*yes, "--writable-root", "state-notes=yes")
+        head, tail = b'model = "x"\n\n[sandbox_workspace_write]\n', b"network_access = true\n"
+        orig = head + tail
         write_bytes(cfgt, orig)
-        a = run(h, "apply", "--platform", "codex", "--choice", "import", "--store-root", "yes")
-        want = b'model = "x"\n\n[sandbox_workspace_write]\nwritable_roots = ["' + me.encode() + b'"]\nnetwork_access = true\n'
-        ok(a.get("store_root") == {"written": [cfgt], "conflicts": []} and read_bytes(cfgt) == want, f"codex store root: {read_bytes(cfgt)!r}")
+        a = run(h, *apply, *yes)
+        want = head + b'writable_roots = ["' + me.encode() + b'"]\n' + tail
+        ok(a.get("writable_roots") == {"written": [cfgt], "conflicts": []} and read_bytes(cfgt) == want and not os.path.exists(notes), f"codex writable root: {read_bytes(cfgt)!r}")
         ok(read_text(os.path.join(cx, "AGENTS.override.md")).endswith("\n\n" + PERSONAL_HEAD), "codex: override lacks the index tail")
-        ok(run(h, "apply", "--platform", "codex", "--choice", "import", "--store-root", "yes")["store_root"]["written"] == [] and read_bytes(cfgt) == want, "codex store root: rerun wrote")
+        ok(run(h, *apply, *yes)["writable_roots"]["written"] == [] and read_bytes(cfgt) == want, "codex writable root: rerun wrote")
+        run(h, *apply, "--writable-root", "state-notes=yes")  # a second root beside the first, the dir created
+        two = head + b'writable_roots = ["' + me.encode() + b'", "' + notes.encode() + b'"]\n' + tail
+        ok(read_bytes(cfgt) == two and os.path.isdir(notes), f"codex writable root state-notes: {read_bytes(cfgt)!r}")
+        run(h, *apply, *no)  # the key setup made stays while a root of setup's is left
+        ok(read_bytes(cfgt) == head + b'writable_roots = ["' + notes.encode() + b'"]\n' + tail, f"codex writable root one off: {read_bytes(cfgt)!r}")
         rm = run(h, "remove", "--platform", "codex")
-        ok(rm.get("store_root") == {"written": [cfgt], "conflicts": []} and read_bytes(cfgt) == orig and os.path.isdir(os.path.join(h, st, "personal")), f"codex store root remove: {read_bytes(cfgt)!r}")
-        write_bytes(cfgt, b"[sandbox_workspace_write]\nwritable_roots = ['C:/work']\n")  # the user's own root: appended to, kept on remove
-        run(h, "apply", "--platform", "codex", "--choice", "import", "--store-root", "yes")
-        ok(read_bytes(cfgt) == b'[sandbox_workspace_write]\nwritable_roots = ["C:/work", "' + me.encode() + b'"]\n', f"codex store root append: {read_bytes(cfgt)!r}")
-        run(h, "apply", "--platform", "codex", "--choice", "import", "--store-root", "no")
-        ok(read_bytes(cfgt) == b'[sandbox_workspace_write]\nwritable_roots = ["C:/work"]\n', f"codex store root no: {read_bytes(cfgt)!r}")
+        ok(rm.get("writable_roots") == {"written": [cfgt], "conflicts": []} and read_bytes(cfgt) == orig and os.path.isdir(os.path.join(h, st, "personal")), f"codex writable root remove: {read_bytes(cfgt)!r}")
+        write_bytes(cfgt, b"[sandbox_workspace_write]\nwritable_roots = ['C:/work', '" + notes.encode() + b"']\n")  # the user's own roots: appended to, kept on remove
+        run(h, *apply, *both)
+        ok(read_bytes(cfgt) == b'[sandbox_workspace_write]\nwritable_roots = ["C:/work", "' + notes.encode() + b'", "' + me.encode() + b'"]\n', f"codex writable root append: {read_bytes(cfgt)!r}")
+        run(h, *apply, *no, "--writable-root", "state-notes=no")
+        ok(read_bytes(cfgt) == b'[sandbox_workspace_write]\nwritable_roots = ["C:/work", "' + notes.encode() + b'"]\n', f"codex writable root no: {read_bytes(cfgt)!r}")
+        write_bytes(cfgt, orig)  # a record from before the second root (no "added") = the store
+        run(h, *apply, *yes)
+        sj = os.path.join(h, st, "setup.json")
+        doc = json.loads(read_text(sj))
+        for r in doc["platforms"]["codex-store-root"].values():
+            r.pop("added")
+        write_bytes(sj, json.dumps(doc).encode())
+        run(h, *apply, *no)
+        ok(read_bytes(cfgt) == orig, f"codex writable root old record: {read_bytes(cfgt)!r}")
         multi = b"[sandbox_workspace_write]\nwritable_roots = [\n  'C:/work',\n]\n"
         write_bytes(cfgt, multi)
-        c = run(h, "apply", "--platform", "codex", "--choice", "import", "--store-root", "yes", rc=1)
-        ok([x["path"] for x in c.get("store_root", {}).get("conflicts", [])] == [cfgt] and read_bytes(cfgt) == multi, f"codex store root multi-line: {c.get('store_root')}")
-        ok("--store-root" in str(run(h, "apply", "--platform", "antigravity", "--choice", "import", "--store-root", "yes", rc=1)), "store-root accepted for antigravity")
+        c = run(h, *apply, *both, rc=1)
+        got = c.get("writable_roots", {}).get("conflicts", [])
+        ok([x["path"] for x in got] == [cfgt] and me in got[0]["detail"] and notes in got[0]["detail"] and read_bytes(cfgt) == multi, f"codex writable root multi-line: {got}")
+        ok("--writable-root" in str(run(h, "apply", "--platform", "antigravity", "--choice", "import", *yes, rc=1)), "writable-root accepted for antigravity")
+        ok("NAME=yes|no" in str(run(h, *apply, "--writable-root", "other=yes", rc=1)), "writable-root: unknown name accepted")
 
 
 def platforms_selftest(ok, run):
@@ -3151,13 +3184,19 @@ def platform_main(a, split):
         try:
             if a.modules is not None:
                 raise SystemExit("apply --platform takes no --modules: the set is one per person, chosen by `apply` (Claude) and recorded in setup.json")
-            if a.store_root is not None and plat != "codex":
-                raise SystemExit("--store-root: Codex only (Claude and Antigravity read the store without a sandbox grant)")
-            out = platform_apply(plat, a.choice, None if a.store_root is None else a.store_root == "yes", None if a.keep is None else split(a.keep))
+            if a.writable_root and plat != "codex":
+                raise SystemExit("--writable-root: Codex only (a Codex sandbox grant)")
+            roots = {}
+            for item in a.writable_root or []:
+                name, _, answer = item.partition("=")
+                if name not in WRITABLE_ROOTS or answer not in ("yes", "no"):
+                    raise SystemExit(f"--writable-root {item}: want NAME=yes|no, NAME one of {', '.join(WRITABLE_ROOTS)}")
+                roots[name] = answer == "yes"
+            out = platform_apply(plat, a.choice, roots, None if a.keep is None else split(a.keep))
         except OSError as e:
             sys.exit(f"{NAME}: apply failed, every file put back as it was: {e}")
         emit(out)
-        return 1 if out.get("conflicts") or (out.get("store_root") or {}).get("conflicts") else 0
+        return 1 if out.get("conflicts") or (out.get("writable_roots") or {}).get("conflicts") else 0
     elif a.mode == "remove":
         emit(platform_remove(plat))
     elif a.mode == "settings":
@@ -3185,7 +3224,7 @@ def main():
     ap.add_argument("--primary", help="links: the config dir the others link to (plan without it lists the dirs)")
     ap.add_argument("--share", default="", help="links: comma-separated items; default CLAUDE.md,settings.json,plugins,skills,agents,commands (add projects to share history)")
     ap.add_argument("--fake-volume", action="append", default=[], help=argparse.SUPPRESS)  # selftest: dir reported on another volume
-    ap.add_argument("--store-root", choices=["yes", "no"], help="apply --platform codex: the user's answer to letting Codex write the personal store (yes adds it to [sandbox_workspace_write] writable_roots, no removes what setup added); omitted = unchanged")
+    ap.add_argument("--writable-root", action="append", metavar="NAME=yes|no", help="apply --platform codex: the user's answer, per kit dir (personal = the personal store, state-notes = worker state notes), to letting Codex write it (yes adds it to [sandbox_workspace_write] writable_roots, no removes what setup added); a name left out stays")
     ap.add_argument("--platform", choices=PLATFORMS, default="claude", help="backup, compare, apply, remove, settings, drop-old: claude (default; the config dir), antigravity (~/.gemini), codex (every Codex home); memory off: claude = <ROOT>/.claude/settings.json")
     ap.add_argument("--sections", default="", help="drop-old: comma-separated section titles compare listed as match differs, dropped too on the user's yes")
     ap.add_argument("--fail-write", action="append", default=[], help=argparse.SUPPRESS)  # selftest: a write to this path raises (restore path)
