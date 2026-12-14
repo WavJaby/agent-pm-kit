@@ -17,7 +17,8 @@ var TABLE = {
   keepalive: ["node", "lib/keepalive.mjs"],
   sample: ["python", "skills/delegation-orchestrator/scripts/quota_sample.py"],
   "pre-commit": ["sh", "skills/project-docs/hooks/pre-commit"],
-  "config-links": ["node", "hooks/config-links.mjs"]
+  "config-links": ["node", "hooks/config-links.mjs"],
+  hook: ["node", "hooks/run.mjs"]
 };
 var here = path.dirname(fileURLToPath(import.meta.url));
 process.env[process.platform === "win32" ? "USERPROFILE" : "HOME"] = path.dirname(here);

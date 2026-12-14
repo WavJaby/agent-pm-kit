@@ -64,7 +64,7 @@ private static final int MAX_RETRIES = 3;
 ### Code root and `@code/`
 
 - `docs/.agent/.code-root` names a checkout the corpus cites: first non-comment line, absolute or relative to the project root. No file: the project is its own code root, and keys stay project-relative.
-- Key rule (`_project.index_key`, `indexKey` in `plugins/agent-pm-kit/lib/paths.mjs`; test_parity holds them equal). Identity is the git common dir, so a worktree of the code root counts and a clone does not.
+- Key rule (`_project.index_key`, `indexKey` in `plugins/agent-pm-kit/lib/paths.ts`; test_parity holds them equal). Identity is the git common dir, so a worktree of the code root counts and a clone does not.
   - File of the code root or of a worktree of it: key path `@code/<rel>`, note file `docs/.agent/hidden-note/@code/<rel>.note`.
   - Every other file: project-relative key, worktrees of the project included. The project's own checkout stays project-relative even when the code root is another worktree of the same repo; that code-root worktree keeps `@code/`.
 - A project file or directory named `@code` is refused when a code root is declared.
@@ -113,7 +113,7 @@ private static final int MAX_RETRIES = 3;
 
 ## Lookup: which notes a file gets
 
-Read hook (`notes-context.mjs`, `record`; `notesProject` and `indexKey` in `lib/paths.mjs`), per source file:
+Read hook (`hooks/notes-context-core.ts#record`; `notesProject` and `indexKey` in `lib/paths.ts`), per source file:
 
 1. Project = the file's own corpus (nearest root holding `docs/.agent`). A worktree maps to its primary checkout's corpus when that holds one.
 2. Else the session's cwd corpus, when the file is in its code root (or a worktree of it) or under its tree.
@@ -137,7 +137,7 @@ Notes come from `docs/.agent/hidden-note/.notes-index.json`, which every `notes.
 | `error:index` | `.notes-index.json` unreadable or malformed |
 | `doc` | a corpus `.md` an edit tool targets; no notes lookup |
 
-A bug also writes one row to the hook-errors log (`lib/hook-errors.mjs`); the hook output stays empty.
+A bug also writes one row to the hook-errors log (`lib/hook-errors.ts`); the hook output stays empty.
 
 ## Commit gate
 
@@ -153,7 +153,7 @@ Run `extract --write` before a compact, before a commit, or at a stopping point.
 
 ## Acting on a report
 
-The Stop hook (`notesStop` in `hooks/notes-stop-core.mjs`) runs `notes.py stale` when an annotated file's bytes changed or the index is outdated. A `stale` run that fails blocks once with its error and is not started again until something it reads changes. `STALE`, `STRANDED` and `LOST` block the turn once per distinct report, ever (`blockOnce`); after that they arrive as system messages. Pending markers and the gate status are reported without blocking. In a worker session the docs drift check runs after them (a drift block carries the notice); in a PM session it runs at the next prompt instead (skill project-docs, drift).
+The Stop hook (`notesStop` in `hooks/notes-stop-core.ts`) runs `notes.py stale` when an annotated file's bytes changed or the index is outdated. A `stale` run that fails blocks once with its error and is not started again until something it reads changes. `STALE`, `STRANDED` and `LOST` block the turn once per distinct report, ever (`blockOnce`); after that they arrive as system messages. Pending markers and the gate status are reported without blocking. In a worker session the docs drift check runs after them (a drift block carries the notice); in a PM session it runs at the next prompt instead (skill project-docs, drift).
 
 Code-root markers: the sweep covers the project's own checkout, plus the session's cwd when that is a linked worktree of the project or of its code root (not a UNC code root). A code root is a UNC walk, slow on WSL, so Stop checks code-root files only when this session edited them: its `Edit`/`Write`/`MultiEdit` targets in `.hook-log` (both generations) that key `@code/` and hold a marker. A code-root file changed by a shell command or by another session is not checked; `notes.py pending --checkout DIR` (the code root or one of its worktrees) lists its markers.
 
@@ -209,4 +209,4 @@ A project whose `.notes-hashes.json` or index still holds dotted keys (`src.a.b.
 - `shape(text)`: the code with documentation set aside; `extract` requires it identical before and after.
 - `skip(path)`, `default_package(repo)`, `declared` (trailing `Key:` lines another tool owns).
 
-A new language: `tools/_lang_<name>.py`; one row in `_LANGUAGES` (`_lang.py`); its suffix in `SOURCE_SUFFIXES` (`lib/paths.mjs`; `plugins/agent-pm-kit/tests/test_parity.py` holds it equal to `_lang.source_suffixes()`); a selftest leg in `tools/selftest.py`.
+A new language: `tools/_lang_<name>.py`; one row in `_LANGUAGES` (`_lang.py`); its suffix in `SOURCE_SUFFIXES` (`lib/paths.ts`; `plugins/agent-pm-kit/tests/test_parity.py` holds it equal to `_lang.source_suffixes()`); a selftest leg in `tools/selftest.py`.

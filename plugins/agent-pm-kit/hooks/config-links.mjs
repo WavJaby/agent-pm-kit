@@ -1,25 +1,23 @@
 #!/usr/bin/env node
-import "../chunks/chunk-JLRO7XXL.mjs";
+import {
+  hookError,
+  stateRoot
+} from "../chunks/chunk-JSB5YLDV.mjs";
 import {
   renameRetry,
   writeFileAtomic
-} from "../chunks/chunk-OINTL2ZZ.mjs";
+} from "../chunks/chunk-ETIMHWVS.mjs";
 import {
   PM,
   addContext,
   block,
-  readPayload,
+  platformOf,
+  readHookEvent,
   role,
   sticky
-} from "../chunks/chunk-77LYFTOV.mjs";
-import {
-  hookError
-} from "../chunks/chunk-XFH2R724.mjs";
-import {
-  stateRoot
-} from "../chunks/chunk-5OSVYZTX.mjs";
+} from "../chunks/chunk-BVE4724N.mjs";
 
-// plugins/agent-pm-kit/lib/config-links.mjs
+// plugins/agent-pm-kit/lib/config-links.ts
 import { createHash } from "node:crypto";
 import { existsSync, linkSync, lstatSync, mkdirSync, readFileSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -145,22 +143,22 @@ function saveState(state) {
   mkdirSync(stateRoot(), { recursive: true });
   writeFileAtomic(stateFile(), JSON.stringify(state, null, 1));
 }
-function hook(mode, input) {
+function hook(mode, ev) {
   const m = loadManifest();
   if (!m) return;
   const state = loadState();
   const { problems, repaired } = check(m, state);
   if (repaired.length) state.repaired = [...state.repaired, ...repaired.map((r) => `${(/* @__PURE__ */ new Date()).toISOString()} ${r}`)].slice(-20);
   const sig = problems.join("\n");
-  const isPM = role(input) === PM;
-  const block2 = isPM && mode === "stop" && problems.length > 0 && !input.stop_hook_active && sig !== state.reported;
+  const isPM = role(ev) === PM;
+  const block2 = isPM && mode === "stop" && problems.length > 0 && !ev.stopActive && sig !== state.reported;
   state.reported = problems.length ? block2 ? sig : state.reported : "";
   saveState(state);
   if (!problems.length || !isPM) return;
   const msg = `Config-dir link check (hooks/config-links.mjs) found ${problems.length} problem(s) between the Claude config dirs that it left unrepaired; each line says why. Tell the Manager what broke and the exact steps to reconnect it (keep the newer contents; \`${FIX()}\` makes missing links and junctions):
 - ` + problems.join("\n- ");
-  if (mode === "session-start") addContext("SessionStart", sticky("config-links", PM, msg));
-  else if (block2) block(sticky("config-links", PM, msg));
+  if (mode === "session-start") addContext({ platform: ev.platform, event: "SessionStart" }, sticky("config-links", PM, msg));
+  else if (block2) block(ev, sticky("config-links", PM, msg));
 }
 function relink() {
   const m = loadManifest();
@@ -179,11 +177,11 @@ function relink() {
 `);
   process.exitCode = problems.length ? 1 : 0;
 }
-function main() {
+function main(platform) {
   const mode = process.argv[2];
   try {
     if (mode === "relink") relink();
-    else if (mode === "session-start" || mode === "stop") hook(mode, readPayload());
+    else if (mode === "session-start" || mode === "stop") hook(mode, readHookEvent(platform));
     else throw new Error(`unknown mode ${mode}`);
   } catch (e) {
     if (mode === "relink") {
@@ -195,5 +193,5 @@ function main() {
 }
 
 // plugins/agent-pm-kit/hooks/config-links.mjs
-main();
+main(platformOf(process.argv));
 //# sourceMappingURL=config-links.mjs.map

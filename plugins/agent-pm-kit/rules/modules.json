@@ -1,6 +1,6 @@
 {
  "language": {
-  "question": "Code, docs and all worker traffic in English (your replies stay in the reply_language plugin option)?",
+  "question": "Code, docs and all worker traffic in English (your replies stay in the reply language you set at setup)?",
   "example": "a worker reports in English while the PM answers you in zh-TW",
   "binds": "all",
   "settings_keys": []

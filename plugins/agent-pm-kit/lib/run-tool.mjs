@@ -12,7 +12,7 @@ import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path2 from "node:path";
 
-// plugins/agent-pm-kit/lib/paths.mjs
+// plugins/agent-pm-kit/lib/paths.ts
 import os from "node:os";
 import path from "node:path";
 var NAME = "agent-pm-kit";
@@ -36,7 +36,7 @@ var DOCS_TABLE = Object.freeze({
   LEDGER: `${PRIVATE}/.ledger.jsonl`,
   // append-only JSONL of machine-written state rows (dispatch, report, ...); tracked by the docs/.agent repo, the only home of manager requests
   LEDGER_LOCK: `${PRIVATE}/.ledger.lock`,
-  // lib/lockfile.mjs lock of every ledger writer, = _paths.locked's protocol; ignored by the docs/.agent repo
+  // lib/lockfile.ts lock of every ledger writer, = _paths.locked's protocol; ignored by the docs/.agent repo
   CODE_ROOT: `${PRIVATE}/.code-root`,
   // the code checkout this corpus cites when it is not the project root; read by codeKey
   UNMANAGED: ["reports", NOTES],

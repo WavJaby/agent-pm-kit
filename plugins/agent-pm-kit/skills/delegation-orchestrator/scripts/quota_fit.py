@@ -20,7 +20,7 @@ Not counted: PM review cost (the PM session carries no task; not attributable ye
 
 --platform antigravity fits every quota group x window from its meter readings and priced T3 turns. A missing T3 price leaves spend unfitted; --week does not narrow this report.
 
---write-fits: <state>/routing/fits.json, one atomic write: per plan key (quota_lib.plan_key: the plan, else unknown-<acct>, never pooled across plans) the pooled 5 h and 7 d fits of claude and codex, plus each Antigravity quota group (keyed by group; gemini-4-hydrogen borrows gemini-4-neon's weight, marked "borrowed"), as {w5, lo5, hi5, w7, lo7, hi7, n} per family (n = intervals of the 5 h fit; a null = no fit in that window); Claude and Codex task rows (usd per family, est5) priced with those plan weights; and own/benchmark cost ratio + task size spread (p80/median), each with n. Ignores --platform, --week, --by-*.
+--write-fits: <state>/routing/fits.json, one atomic write: per plan key (quota_lib.plan_key: the plan, else unknown-<acct>, never pooled across plans) the pooled 5 h and 7 d fits of claude and codex, plus each Antigravity quota group (keyed by group; gemini-4-hydrogen borrows gemini-4-neon's weight, marked "borrowed"), as {w5, lo5, hi5, w7, lo7, hi7, n} per family (n = intervals of the 5 h fit; a null = no fit in that window); per-plan 7d/5h window ratios k75 ({value, lo, hi, n}); Claude and Codex task rows (usd per family, est5) priced with those plan weights; and own/benchmark cost ratio + task size spread (p80/median), each with n. Ignores --platform, --week, --by-*.
 
 Reads: <state>/usage-log.jsonl, <state>/accounts.json, <config dir>/projects/**/*.jsonl (via quota_lib); --platform codex: its rows and $CODEX_HOME/{sessions,archived_sessions} rollouts; antigravity: its usage-log meter rows and T3 turns (T3_PRICE), no cache. Codex task costs leave auth-dependent free models unpriced without opening auth.json.
 Writes: the cache <state>/cache/quota-report/cache.bin (--no-cache rebuilds it); --write-fits: <state>/routing/fits.json.
@@ -32,12 +32,13 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _config  # noqa: E402
 import _paths  # noqa: E402
 import quota_lib as q
+import quota_pool as qp
+from quota_lib import OWN_MIN_N
 
 EXCLUDE_KINDS = {"none": (), "other": ("other",), "both": ("other", "outlier")}  # --exclude -> flag kinds dropped before the refit
 MIX_ORDER = ["opus-only", "haiku-only", "plan+haiku", "haiku->opus escalation", "mixed"]  # --by-task summary rows; <family>-only rows follow when present
 FITS = "fits.json"  # <state>/routing/: --write-fits output; route.py reads it, quota_sample.py's fit clock reads its "written"
 AGY_BORROW = {"gemini-4-hydrogen": "gemini-4-neon"}  # model -> weight source when unfitted (no own spend to fit yet); marked "borrowed"
-OWN_MIN_N = 3  # done tasks per (model, effort, kind) needed for own median, ratio and spread
 
 
 def main():
@@ -325,9 +326,9 @@ def plan_fit(rs, spend, a):
     return _pack_fits(fits["5h"][0], fits["5h"][1], fits["7d"][0])
 
 
-def window_fits(platform, since, until, a):
+def window_fits(platform, since, until, a, rows=None):
     """One WINDOW_PLATFORMS platform -> {group: {family: {n, w5, ..., borrowed?}}}; groups without enough intervals stay unfitted."""
-    rows = [r for r in q.load_meters(platform, since) if r["t"] <= until]
+    rows = [r for r in q.load_meters(platform, since) if r["t"] <= until] if rows is None else rows
     spend = {ac: {k: v for k, v in b.items() if k[0] * 60 < until} for ac, b in q.load_spend(since, platform, local_only=True).items()}
     groups = list(dict.fromkeys([*(g for g, _ in q.T3_GROUPS), *(r["acct"] for r in rows)]))
     by = {quota: q.intervals_by_acct(rows, spend, quota, a.window) for quota in q.WINDOW_QUOTAS.values()}
@@ -392,32 +393,56 @@ def cost_stats(tasks, state=None):
 
 
 def write_fits(a, since, until, path=None, state=None):
-    """--write-fits: plan fits of every platform + Antigravity groups + task rows + cost ratio & spread -> fits.json, one atomic write."""
+    """--write-fits: plan fits of every platform + Antigravity groups + per-plan k75 + task rows + cost ratio & spread -> fits.json, one atomic write."""
     pol = q.policies()
     codex_recs, codex_sess, _ = q.codex_usage(since, auth="")
     codex_recs = [r for r in codex_recs if r[4] is not None]
     for meta in codex_sess.values():
         meta.update(q.worker_tags(meta.get("first", "")) if meta.get("child") or meta.get("delegated") else q.NO_TASK)
     plans = {}
+    k75 = {}
     for platform in q.PLATFORMS:
         rows = [r for r in q.load_samples(since, platform=platform) if r["t"] <= until]
         source = q.spend_buckets(codex_recs) if platform == "codex" else q.load_spend(since, platform, local_only=True)
         spend = {ac: {k: v for k, v in b.items() if k[0] * 60 < until} for ac, b in source.items()}
         for key, rs in q.by_plan(rows, pol).items():
             plans.setdefault(key, {}).update(plan_fit(rs, spend, a))
+            ratio_k = qp.window_ratio(rs, pooled=True)
+            if ratio_k is not None:
+                k75[key] = ratio_k
     for platform in q.WINDOW_PLATFORMS:
-        for group, ent in window_fits(platform, since, until, a).items():
+        rows = [r for r in q.load_meters(platform, since) if r["t"] <= until]
+        for group, ent in window_fits(platform, since, until, a, rows=rows).items():
             plans.setdefault(group, {}).update(ent)
+        k75.update(qp.window_ratio(rows))
     tasks = []
+    ref_recs = collections.defaultdict(list)
     for recs, sess in (q.load_usage(since), (codex_recs, codex_sess)):
         recs = [r for r in recs if int(r[0] // 60) * 60 < until]
         for key, mine in q.by_plan(recs, pol, lambda r: r[5]).items():
+            ref_recs[key].extend(mine)
             ent = plans.get(key, {})
             rows_t, _ = task_rows(mine, sess, {f: v["w5"] for f, v in ent.items() if v["w5"] is not None}, {f: v["w7"] for f, v in ent.items() if v["w7"] is not None})
             tasks += [{"task": d["task"], "kind": d["kind"], "plan": key, "usd": {f: u for f, (u, _, _) in d["by_fam"].items()}, "est5": d["est5"]} for d in rows_t]
+    for platform in q.WINDOW_PLATFORMS:
+        for ac, buckets in q.load_spend(since, platform, local_only=True).items():
+            ref_recs[ac].extend((0.0, fam, "", (), usd, ac) for (minute, fam), usd in buckets.items() if minute * 60 < until)
     ratio, spread = cost_stats(tasks, state=state)
     path = path or fits_path(state)
-    _paths.write_json(path, {"written": int(time.time()), "window": a.window, "plans": plans, "tasks": tasks, "ratio": ratio, "spread": spread})
+    _paths.write_json(path, {"written": int(time.time()), "window": a.window, "plans": plans, "k75": k75, "tasks": tasks, "ratio": ratio, "spread": spread})
+    for key in sorted(k75):
+        k = k75[key]
+        fit = plans.get(key, {})
+        fit5 = {f: (ent["w5"], ent["lo5"], ent["hi5"]) for f, ent in fit.items() if ent.get("w5") is not None}
+        fit7 = {f: (ent["w7"], ent["lo7"], ent["hi7"]) for f, ent in fit.items() if ent.get("w7") is not None}
+        ratio_of = qp.ratio_of(fit5, fit7, qp.ref_model(ref_recs[key]))
+        if ratio_of is None or k["value"] <= 0:
+            print(f"{key}: k75 {k['value']:.3f} ratio_of 1/R – [–..–]")
+            continue
+        inv_k = 1 / k["value"]
+        outside = inv_k < ratio_of[1] or inv_k > ratio_of[2]
+        verdict = f" OUTSIDE (1/k={inv_k:.2f})" if outside else ""
+        print(f"{key}: k75 {k['value']:.3f} ratio_of 1/R {ratio_of[0]:.2f} [{ratio_of[1]:.2f}..{ratio_of[2]:.2f}]{verdict}")
     return path
 
 

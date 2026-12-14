@@ -1,14 +1,14 @@
-import "../chunks/chunk-JLRO7XXL.mjs";
+import "../chunks/chunk-JSB5YLDV.mjs";
 import {
   acquire,
   release,
   writeFileAtomic
-} from "../chunks/chunk-OINTL2ZZ.mjs";
+} from "../chunks/chunk-ETIMHWVS.mjs";
 import {
-  claudeDir
-} from "../chunks/chunk-5OSVYZTX.mjs";
+  configDir
+} from "../chunks/chunk-BVE4724N.mjs";
 
-// plugins/agent-pm-kit/lib/statusline-core.mjs
+// plugins/agent-pm-kit/lib/statusline-core.ts
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -228,7 +228,7 @@ function main() {
     raw = fs.readFileSync(0, "utf8");
   } catch {
   }
-  const dir = claudeDir();
+  const dir = configDir();
   const file = path.join(dir, "usage-now.json");
   const lock = `${file}.lock`;
   let held = false;

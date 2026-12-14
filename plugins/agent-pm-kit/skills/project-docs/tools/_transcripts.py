@@ -1,6 +1,6 @@
 """Manager-message words, read from the local transcripts at query time: `docs_graph.py around` prints them, `docs_state.py rec` checks that a key resolves.
 
-A message key = session prefix + message id prefix (_project.MSG_KEY). Its record is the one hooks/sticky.mjs `managerMessages` gives in the session's one local transcript (one node run per session). The ledger keeps keys only. Failures raise TranscriptError; nothing is written.
+A message key = session prefix + message id prefix (_project.MSG_KEY). Its record is the one lib/sticky.ts `managerMessages` gives in the session's one local transcript (one node run per session). The ledger keeps keys only. Failures raise TranscriptError; nothing is written.
 Imported by docs_state and docs_graph: this module imports neither, so the two do not cycle.
 """
 import json
@@ -30,14 +30,29 @@ def _context_usage():
     return context_usage
 
 
+def platform_of(path: Path) -> str:
+    """Transcript format of a local file: a Codex rollout (`rollout-<time>-<session>.jsonl`), else Claude Code's `<session>.jsonl`. Same name rule as _paths/quota_parse_codex.rollout_paths."""
+    return "codex" if path.name.startswith("rollout-") else "claude"
+
+
+def _codex_rollouts(prefix: str) -> set[Path]:
+    """Codex rollouts under every Codex home whose session id (UUIDv7) ends in the key prefix: a Codex key = the rollout's last 8 hex."""
+    _context_usage()  # puts delegation-orchestrator's scripts on sys.path
+    import _paths
+    import quota_parse_codex
+    from context_usage import codex_session
+    return {Path(p).resolve() for root in _paths.codex_homes() for p in quota_parse_codex.rollout_paths(root) if codex_session(p)[-8:] == prefix}
+
+
 def session_transcripts(prefix: str) -> set[Path]:
-    """Local transcript files of a message key's session (its 8-char prefix): the own session's file, else `<prefix>*.jsonl` in every local config dir. Callers need exactly one."""
+    """Local transcript files of a message key's session (its 8-char prefix): the own session's file, else `<prefix>*.jsonl` in every local config dir, plus the Codex rollouts ending in the prefix. Callers need exactly one."""
     cu = _context_usage()
     own = own_session()
     if own and own.startswith(prefix):
         path = cu.find_transcript(own)
         return {Path(path).resolve()} if path else set()
-    return {p.resolve() for root in cu.local_roots() for p in Path(root).glob(f"*/{prefix}*.jsonl")}
+    claude = {p.resolve() for root in cu.local_roots() for p in Path(root).glob(f"*/{prefix}*.jsonl")}
+    return claude | _codex_rollouts(prefix)
 
 
 def scan(keys: list[str], since: str | None, paths: dict[str, Path] | None = None) -> tuple[dict[str, list[dict]], dict[str, list[dict]]]:
@@ -58,6 +73,7 @@ def scan(keys: list[str], since: str | None, paths: dict[str, Path] | None = Non
         args = ["node", str(TRANSCRIPTS), "messages", str(path)]
         if since is not None:
             args.append(since)
+        args += ["--platform", platform_of(path)]
         try:
             run = subprocess.run(args, text=True, encoding="utf-8", capture_output=True, timeout=MANAGER_MESSAGE_TIMEOUT_S, check=False)
         except (OSError, subprocess.TimeoutExpired) as e:

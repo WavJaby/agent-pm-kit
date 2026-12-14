@@ -42,11 +42,11 @@ import _config  # noqa: E402
 import quota_lib as q  # noqa: E402
 import quota_parse as qp  # noqa: E402
 
-sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "project-docs", "tools"))  # sibling skill: the ledger's one reader and path (appended: this dir's modules win)
+sys.path.append(os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "project-docs", "tools"))  # sibling skill: the ledger's one reader and path (appended: this dir's modules win)
 from _project import LEDGER, project_root, read_ledger  # noqa: E402
 
 SKILL = "delegation-orchestrator"
-DISPATCH_TOOLS = ("Agent", "mcp__t3-code__delegate_task")  # the dispatch-log hook's matcher (lib/dispatch-log.mjs)
+DISPATCH_TOOLS = ("Agent", "mcp__t3-code__delegate_task")  # the dispatch-log hook's matcher (lib/dispatch-log.ts)
 BRIEF_KEY = {"Agent": "prompt", "mcp__t3-code__delegate_task": "task"}
 WRITE_TOOLS = frozenset({"Edit", "Write", "MultiEdit", "NotebookEdit", "apply_patch"})  # apply_patch: Codex
 SHELL_TOOLS = frozenset({"Bash", "PowerShell"})

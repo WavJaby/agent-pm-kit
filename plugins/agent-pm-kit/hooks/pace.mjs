@@ -1,15 +1,15 @@
-import "../chunks/chunk-JLRO7XXL.mjs";
+import "../chunks/chunk-JSB5YLDV.mjs";
 import {
   main
-} from "../chunks/chunk-LCW7INPM.mjs";
-import "../chunks/chunk-NM3XUC2K.mjs";
-import "../chunks/chunk-OS2FXXSY.mjs";
-import "../chunks/chunk-5WKPJOB3.mjs";
-import "../chunks/chunk-2YKTLJUS.mjs";
-import "../chunks/chunk-77LYFTOV.mjs";
-import "../chunks/chunk-XFH2R724.mjs";
-import "../chunks/chunk-5OSVYZTX.mjs";
+} from "../chunks/chunk-V3YDG6YW.mjs";
+import "../chunks/chunk-3J5C7ZSG.mjs";
+import "../chunks/chunk-JFUWRN4R.mjs";
+import "../chunks/chunk-F53IDPRV.mjs";
+import "../chunks/chunk-YI5Y6YAG.mjs";
+import {
+  platformOf
+} from "../chunks/chunk-BVE4724N.mjs";
 
 // plugins/agent-pm-kit/hooks/pace.mjs
-await main();
+await main(platformOf(process.argv));
 //# sourceMappingURL=pace.mjs.map

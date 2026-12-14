@@ -27,7 +27,7 @@ Report file: one page, a tab per pool + All (quota_report.report); the checks ab
 Reads: REPORT (default: newest <state>/reports/quota-*.html); <state>/usage-log.jsonl and <state>/quota-remote/ host directories (real-log checks); the browser (--browser PATH, default: first executable of BROWSERS, then BROWSER_NAMES on PATH). --selftest writes temp files only.
 Default: read-only
 """
-import argparse, base64, collections, contextlib, glob, html as htmllib, io, json, math, os, re, shutil, string, struct, subprocess, sys, tempfile, xml.etree.ElementTree as ET, zlib
+import argparse, base64, collections, contextlib, glob, html as htmllib, io, json, math, os, re, shutil, statistics, string, struct, subprocess, sys, tempfile, xml.etree.ElementTree as ET, zlib
 from html.parser import HTMLParser
 from datetime import datetime, timezone
 
@@ -43,8 +43,8 @@ import quota_parse_codex as qc  # codex platform selftest (check_codex)
 import quota_parse as qp  # transcript title selftest (title_selftest)
 import quota_codex_sample as qs
 import quota_series as qs_series  # flags per plan (plan_selftest)
-from quota_pool import MIN_ACCT_INTERVALS, XCHK_TOL, usable, weight_ctx
-from quota_report import EST_BAND_MAX, EST_FLOOR, FABLE_CAP_PCT, H, PAD_B, PAD_L, PAD_R, PAD_T, QUOTA_MIN_PTS, RATE_S, RESET_PAD, SLOT_IDS, TREND_MIN_PTS, WINDOW7_S, dual, flag_name, group_est, plotted, t, trended  # one source for the chart geometry, the chart rules and the estimate rule: a copy here would drift silently
+from quota_pool import MIN_ACCT_INTERVALS, RATE_S, XCHK_TOL, usable, weight_ctx
+from quota_report import EST_BAND_MAX, EST_FLOOR, FABLE_CAP_PCT, H, PAD_B, PAD_L, PAD_R, PAD_T, QUOTA_MIN_PTS, RESET_PAD, SLOT_IDS, TREND_MIN_PTS, WINDOW7_S, dual, flag_name, group_est, plotted, t, trended  # one source for the chart geometry, the chart rules and the estimate rule: a copy here would drift silently
 
 BASE = H - PAD_B
 QUOTA_USED = {k: v[0] for k, v in q.QUOTAS.items()}
@@ -367,9 +367,8 @@ def check_ranges(slots, rows, now, ends):
     return int(bool(bad) or not n)
 
 
-def forecast_check(rows, acct, quota, rate_s):
-    """Independent run-out forecast: the account's samples with this quota; the current window = the trailing run whose reset is within RESET_JITTER_S of the last one's;
-    base = the newest window sample at or before last - rate_s, else the window's first; rate %/h = d used / d t; run-out = last t + (100 - used) / rate."""
+def forecast_check(rows, acct, quota, rate_s, k75=None, reset_at=None):
+    """Independent run-out forecast; 7d at-reset is min(100, used7 + P) using max(r5, r7_24h / k75)."""
     used, reset = q.QUOTAS[quota]
     s = [r for r in rows if r.get("acct") == acct and r.get(used) is not None]
     last = s[-1]
@@ -380,18 +379,49 @@ def forecast_check(rows, acct, quota, rate_s):
     older = [r for r in win if r["t"] <= last["t"] - rate_s]
     b = older[-1] if older else win[0]
     out = {"used": last[used], "t0": b["t"], "u0": b[used], "reset": last.get(reset), "rate": None, "out": None, "at_reset": None}
+
+    def pace_at_reset():
+        if not isinstance(k75, dict) or k75.get("n", 0) <= 0 or k75.get("value") is None or k75["value"] <= 0:
+            return None
+        fc5 = forecast_check(rows, acct, "5h", RATE_S["5h"])
+        rates = [float(fc5["rate"])] if fc5["rate"] is not None else []
+        if out["rate"] is not None:
+            rates.append(float(out["rate"]) / float(k75["value"]))
+        if not rates:
+            return None
+        now = last["t"]
+        reset7 = last.get("reset")
+        effective_reset = reset_at if reset_at is not None and reset_at > now else reset7
+        T = q.WINDOW_S["7d"] / 3600 if effective_reset is None or effective_reset <= now else max(float(effective_reset - now), 1.0) / 3600
+        u7 = 0.0 if effective_reset is None or effective_reset <= now else float(last[used])
+        s5 = [r for r in rows if r.get("acct") == acct and r.get("used5") is not None]
+        last5 = s5[-1] if s5 else None
+        if last5 is not None and last5.get("reset5") is not None and last5["reset5"] > now:
+            u5, t5 = float(last5["used5"]), float(last5["reset5"] - now) / 3600
+        else:
+            u5, t5 = 0.0, 0.0
+        h5 = q.WINDOW_S["5h"] / 3600.0
+        n5 = max(0.0, T - t5) / h5
+        rate = max(0.0, *rates)
+        cur = min(max(0.0, 100.0 - u5), rate * min(t5, T)) if t5 > 0 else 0.0
+        added = float(k75["value"]) * (cur + n5 * min(100.0, h5 * rate))
+        return min(100.0, u7 + added)
+
+    def finish(status, at_reset=None):
+        return {**out, "status": status, "at_reset": pace_at_reset() if quota == "7d" else at_reset}
+
     if last[used] >= 100:
-        return {**out, "status": "full"}
+        return finish("full")
     if last["t"] - b["t"] < qpool.MIN_RATE_SPAN_S:
-        return {**out, "status": "short"}
+        return finish("short")
     rate_h = (last[used] - b[used]) / ((last["t"] - b["t"]) / 3600)
     out["rate"] = rate_h
     if rate_h <= 0:
-        return {**out, "status": "idle", "at_reset": last[used]}
+        return finish("idle", last[used])
     out["out"] = last["t"] + (100 - last[used]) / rate_h * 3600
     if out["reset"] is not None and out["out"] >= out["reset"]:
-        return {**out, "status": "lasts", "at_reset": min(100, last[used] + rate_h * (out["reset"] - last["t"]) / 3600)}
-    return {**out, "status": "out"}
+        return finish("lasts", min(100, last[used] + rate_h * (out["reset"] - last["t"]) / 3600))
+    return finish("out")
 
 
 FC_ROW = re.compile(r'<tr class="fc[^"]*" data-status="(\w+)" ([^>]*)>')
@@ -403,6 +433,10 @@ def mini_page(rows, now, sers=None, frag="r5=all&r7=all", sus=None, sus_hr=None)
     utc = timezone.utc
     hourly, tod = qr.chart_data(accts, sers or {}, sus_hr or {}, qr.page_tzs(utc), utc) if sers is not None else ({}, {})
     fcs = [f for ac in accts for qq in ("5h", "7d") for f in [qpool.forecast(rows, ac, qq, RATE_S[qq])] if f]
+    k75_by_acct = window_ratio_check(rows)
+    for f in fcs:
+        if f["quota"] == "7d":
+            f["at_reset"] = forecast_check(rows, f["acct"], "7d", RATE_S["7d"], k75_by_acct.get(f["acct"]))["at_reset"]
     data = qr.qdata_of(now, {"p": qr.pool_block("claude", rows, rows[0]["t"], accts, fcs, hourly, tod, sus or {})})
     slots = [qr.slot_div(f"quota-{u}", ac, "line", g, u, pool="p") for ac in accts for u, g in (("used5", "5h"), ("used7", "7d"))]
     if sers is not None:
@@ -791,8 +825,11 @@ def marks_selftest(rows):
     return int(not ok)
 
 
-def check_forecast(page, rows, rates=RATE_S):
-    """Forecast rows vs forecast_check on the log: status, base, rate (data-* carry 4 dp), run-out and % at reset (1 s / 0.01 % for rounding). Every account x quota with samples has a row. -> 1 on FAIL."""
+def check_forecast(page, rows, rates=RATE_S, k75_by_acct=None, reset_at_by_acct=None):
+    """Forecast rows vs forecast_check on live rows; k75 may be one shared pool row or per-account rows. -> 1 on FAIL."""
+    k75_by_acct = window_ratio_check(rows) if k75_by_acct is None else k75_by_acct
+    reset_at_by_acct = reset_at_by_acct or {}
+    k_of = lambda ac: k75_by_acct if isinstance(k75_by_acct, dict) and "value" in k75_by_acct else k75_by_acct.get(ac)
     got = {}
     for st, attrs in FC_ROW.findall(page):
         d = dict(re.findall(r'data-([\w_]+)="([^"]*)"', attrs))
@@ -803,27 +840,32 @@ def check_forecast(page, rows, rates=RATE_S):
         bad += 1
         print(f"FAIL forecast rows: {sorted(got)} expected {sorted(want_keys)}")
     for (ac, qq), (st, d) in got.items():
-        w = forecast_check(rows, ac, qq, rates[qq])
+        w = forecast_check(rows, ac, qq, rates[qq], k_of(ac), reset_at_by_acct.get(ac))
         num = lambda k: None if d.get(k, "") == "" else float(d[k])
         close = lambda x, y, tol: (x is None) == (y is None) and (x is None or abs(x - y) <= tol)
         ok = (st == w["status"] and close(num("used"), w["used"], 1e-9) and close(num("t0"), w["t0"], 1e-6) and close(num("rate"), w["rate"], 1e-3)
               and close(num("out"), w["out"], 1.0) and close(num("at_reset"), w["at_reset"], 0.01))
         bad += not ok
         print(f"{'PASS' if ok else 'FAIL'} forecast {ac} {qq}: {st} (expect {w['status']}), rate {d.get('rate')} %/h (expect {None if w['rate'] is None else round(w['rate'], 4)}), "
-              f"run-out {d.get('out') or '-'} (expect {'-' if w['out'] is None else round(w['out'])}), at reset {d.get('at_reset') or '-'}")
+              f"run-out {d.get('out') or '-'} (expect {'-' if w['out'] is None else round(w['out'])}), at reset {d.get('at_reset') or '-'} (expect {'-' if w['at_reset'] is None else round(w['at_reset'], 4)})"
+              + (f", k75 {k_of(ac)!r}, reset_at {reset_at_by_acct.get(ac)!r}" if not ok else ""))
     return int(bool(bad))
 
 
 
 
 def fc_ends(page):
-    """Forecast rows -> {(acct, quota): {t, u, reset, status, end}}; end = the dashed projection's end from the row's own data-*: out -> (run-out, 100 %), lasts / idle -> (reset, % at reset), else None."""
+    """Forecast rows -> {(acct, quota): {t, u, reset, out, status, end}}; 7d ends at the at-reset total, 5h out at run-out/100, 5h lasts or idle at reset."""
     out = {}
     for st, attrs in FC_ROW.findall(page):
         d = dict(re.findall(r'data-([\w_]+)="([^"]*)"', attrs))
         num = lambda k: None if d.get(k, "") == "" else float(d[k])
-        end = (num("out"), 100.0) if st == "out" else (num("reset"), num("at_reset")) if st in ("lasts", "idle") and num("reset") is not None else None
-        out[htmllib.unescape(d["acct"]), d["quota"]] = {"t": num("t"), "u": num("used"), "reset": num("reset"), "status": st, "end": end}
+        quota = d["quota"]
+        if quota == "7d":
+            end = (num("reset"), num("at_reset")) if num("reset") is not None and num("at_reset") is not None else None
+        else:
+            end = (num("out"), 100.0) if st == "out" else (num("reset"), num("at_reset")) if st in ("lasts", "idle") and num("reset") is not None and num("at_reset") is not None else None
+        out[htmllib.unescape(d["acct"]), quota] = {"t": num("t"), "u": num("used"), "reset": num("reset"), "out": num("out"), "status": st, "end": end}
     return out
 
 
@@ -849,7 +891,7 @@ def check_fc_stamps(dom, ends, now, tz=None, tag=""):
         A, B = s["range"]
         vis = e is not None and e["end"] is not None and e["end"][0] > e["t"] and e["t"] < B and e["end"][0] > A
         if not vis:
-            ok_seg = s["fc"] is None and s["end"] is None and s["end_label"] is None and s["out"] is None
+            ok_seg = s["fc"] is None and s["end"] is None and s["end_label"] is None
             lab = "none expected"
         else:
             et, eu = e["end"]
@@ -858,13 +900,15 @@ def check_fc_stamps(dom, ends, now, tz=None, tag=""):
             want_seg = [t0, u_at(t0), t1, u_at(t1)]
             ok_seg = s["fc"] is not None and all(abs(x - y) <= (TIME_TOL_S if i % 2 == 0 else USED_TOL) for i, (x, y) in enumerate(zip(s["fc"], want_seg)))
             inside = A <= et <= B
-            lab = (t("fc_end_out", when=f"{datetime.fromtimestamp(et, tz):%m-%d %H:%M}") if e["status"] == "out" else t("fc_end_at", p=int(eu + 0.5))) if inside else None
+            lab = (t("fc_end_out", when=f"{datetime.fromtimestamp(et, tz):%m-%d %H:%M}") if e["status"] == "out" and g != "7d" else t("fc_end_at", p=int(eu + 0.5))) if inside else None
             ok_end = (s["end"] is not None and abs(s["end"][0] - et) <= TIME_TOL_S and abs(s["end"][1] - eu) <= USED_TOL and s["end_label"] == lab) if inside else s["end"] is None and s["end_label"] is None
-            want_out = et if inside and e["status"] == "out" else None
-            ok_out = (s["out"] is None) if want_out is None else (s["out"] is not None and abs(s["out"] - want_out) <= TIME_TOL_S)
-            ok_seg = ok_seg and ok_end and ok_out
+            ok_seg = ok_seg and ok_end
             if inside:
                 got[ac, g] = (s["end"][0], s["end"][1])
+        out_in = e is not None and e["status"] == "out" and e["out"] is not None and A <= e["out"] <= B
+        want_out = e["out"] if out_in else None
+        ok_out = (s["out"] is None) if want_out is None else (s["out"] is not None and abs(s["out"] - want_out) <= TIME_TOL_S)
+        ok_seg = ok_seg and ok_out
         # reset mark, both ways, for every drawn line (also short / full rows): next reset inside the range -> stamped and equal; outside -> no stamp
         rst_in = e is not None and e["reset"] is not None and A <= e["reset"] <= B
         ok_rst = (s["reset"] is not None and abs(s["reset"] - e["reset"]) <= TIME_TOL_S) if rst_in else s["reset"] is None
@@ -891,12 +935,12 @@ def drop_reset_stamp(dom, acct, key):
 
 
 def fc_line_selftest():
-    """Stamped projection on the forecast_selftest log. Hand ends: A 5h lasts -> (base + 5 h, 60 %); A 7d out -> (last + 44.5 h, 100 %); B 7d idle (used7 flat 9) -> (base + 4 d, 9 %); B 5h short -> no segment.
+    """Stamped projection on the forecast_selftest log. Hand ends: A 5h lasts -> (base + 5 h, 60 %); A 7d total -> (base + 3 d, 77 %); B 7d has no P because k75 is missing; B 5h short -> no segment.
     Views: all (local tz), all + tz=utc (run-out label in UTC), custom ranges ending before the last sample (no segment) and at base + 4 h (5h segment clipped at 50 %, no end marker); a moved stamped end must FAIL."""
     rows, base, last = forecast_rows()
-    fcs = [qpool.forecast(rows, ac, qq, RATE_S[qq]) for ac in ("A", "B") for qq in ("5h", "7d")]
+    fcs = forecast_pool(rows, last)["fcs"]
     ends = fc_ends(qr.forecast_html(fcs, True, RATE_S))
-    hand = {("A", "5h"): (base + 5 * 3600, 60), ("A", "7d"): (last + 44.5 * 3600, 100), ("B", "7d"): (base + 4 * 86400, 9)}
+    hand = {("A", "5h"): (base + 5 * 3600, 60), ("A", "7d"): (base + 3 * 86400, 77)}
     bad = 0
     for frag, tz in (("r5=all&r7=all", None), ("r5=all&r7=all&tz=utc", timezone.utc), (f"r5={base}-{base + 3600}&r7={base}-{base + 3600}", None), (f"r5={base}-{base + 4 * 3600}&r7=all", None)):
         dom = mini_dom(rows, last + 60, frag=frag)
@@ -919,28 +963,38 @@ def fc_line_selftest():
 def forecast_rows():
     """forecast_selftest's constructed log -> (rows, base, last t)."""
     base = 1794682800
-    rows = [{"t": base + 60 * m, "acct": "A", "used5": 10 + m // 6, "reset5": base + 5 * 3600, "used7": 5 + m // 30, "reset": base + 3 * 86400} for m in range(181)]
+    rows = [{"t": base + 60 * m, "acct": "A", "used5": 10 + m // 6, "reset5": base + 5 * 3600, "used7": 5 + m // 60, "reset": base + 3 * 86400} for m in range(181)]
     rows += [{"t": base + 60 * m, "acct": "B", "used5": 50 if m < 175 else 1, "reset5": base + 3600 if m < 175 else base + 6 * 3600, "used7": 9, "reset": base + 4 * 86400} for m in range(181)]
     rows.sort(key=lambda r: r["t"])
     return rows, base, base + 180 * 60
 
 
+def forecast_pool(rows, now):
+    """Report pool forecast fixture with raw Antigravity meters and no spend."""
+    a = argparse.Namespace(window5=1800, window7=WINDOW7_S, rate5=RATE_S["5h"], rate7=RATE_S["7d"], since="")
+    return qpool.pool_of("antigravity", rows, [], {}, a, now, pol={})
+
+
 def forecast_selftest():
-    """Constructed log (temp-free: rows built in memory). Account A, 60 s samples for 3 h from base; used5 = 10 + 1 per 6 min, reset5 = base + 5 h; used7 = 5 + 1 per 30 min, reset = base + 3 d.
-    Hand: last t = base + 180 min. 5h: used 40, base sample = t - 1 h (used 30) -> 10 %/h; run-out = +6 h > reset (+2 h) -> lasts, at reset 40 + 2 x 10 = 60 %.
-    7d: rate window 24 h > 3 h of data -> base = first sample (used 5); used 11 -> 6 % / 3 h = 2 %/h; run-out = last + 89 / 2 h = +44.5 h < reset (+69 h) -> out.
-    B: one window that reset 5 min before its last sample -> short (no forecast)."""
+    """Constructed log (temp-free: rows built in memory). A has 60 s samples for 3 h; used5 rises 1 per 6 min, used7 1 per hour; B's 5h window resets 5 min before its last sample.
+    Hand: A 5h rate = 10 %/h, reset in 2 h -> at reset 60. A k75 = 3 / 30 = 0.1; 7d reset in 69 h, active 5h in 2 h, n5 = (69 - 2) / 5 = 13.4; P = 0.1 x (20 + 13.4 x 50) = 69.
+    A's 7d rate = 3 / 3 h = 1 %7d/h, k75=0.1 -> 10 %5h/h; r=max(10,10)=10 and at-reset=min(100, used7 8 + P 69)=77. B has no k75 window and a short 5h rate, so its projection stays unavailable."""
     rows, base, last = forecast_rows()
-    a5, a7, b5 = qpool.forecast(rows, "A", "5h", RATE_S["5h"]), qpool.forecast(rows, "A", "7d", RATE_S["7d"]), qpool.forecast(rows, "B", "5h", RATE_S["5h"])
-    ok_hand = (a5["status"] == "lasts" and abs(a5["rate"] - 10) < 1e-9 and abs(a5["at_reset"] - 60) < 1e-9 and a7["status"] == "out" and abs(a7["rate"] - 2) < 1e-9
-               and abs(a7["out"] - (last + 44.5 * 3600)) < 1e-6 and b5["status"] == "short")
-    fcs = [qpool.forecast(rows, ac, qq, RATE_S[qq]) for ac in ("A", "B") for qq in ("5h", "7d")]
+    pool = forecast_pool(rows, last)
+    fcs = pool["fcs"]
+    fc = {(f["acct"], f["quota"]): f for f in fcs}
+    a5, a7, b5, b7 = fc["A", "5h"], fc["A", "7d"], fc["B", "5h"], fc["B", "7d"]
+    k75_by_acct = window_ratio_check(rows)
+    ok_hand = (abs(k75_by_acct["A"]["value"] - 0.1) < 1e-9 and a5["status"] == "lasts" and abs(a5["rate"] - 10) < 1e-9 and abs(a5["at_reset"] - 60) < 1e-9
+               and a7["status"] == "lasts" and abs(a7["rate"] - 1) < 1e-9 and abs(a7["at_reset"] - 77) < 1e-9 and b5["status"] == "short" and b7["status"] == "idle" and b7["at_reset"] is None)
     page = qr.forecast_html(fcs, True, RATE_S)
-    good = check_forecast(page, rows) == 0
-    caught = broken(check_forecast, page.replace('data-status="out"', 'data-status="lasts"', 1), rows) >= 1 and broken(check_forecast, re.sub(r'data-rate="2\.0"', 'data-rate="2.5"', page, count=1), rows) >= 1
+    good = check_forecast(page, rows, k75_by_acct=k75_by_acct) == 0
+    caught = (broken(check_forecast, page.replace('data-status="lasts"', 'data-status="out"', 1), rows, RATE_S, k75_by_acct) >= 1
+              and broken(check_forecast, page.replace('data-rate="10.0"', 'data-rate="11.0"', 1), rows, RATE_S, k75_by_acct) >= 1
+              and broken(check_forecast, page.replace('data-at_reset="77.0"', 'data-at_reset="78.0"', 1), rows, RATE_S, k75_by_acct) >= 1)
     ok = ok_hand and good and caught
-    print(f"{'PASS' if ok else 'FAIL'} forecast selftest: A 5h {a5['status']} {a5['rate']:.2f} %/h at reset {a5['at_reset']:.1f} (hand lasts 10 / 60), A 7d {a7['status']} {a7['rate']:.2f} %/h "
-          f"(hand out 2, +44.5 h), B 5h {b5['status']} (hand short); checker agrees {good}, corrupted copies caught {caught}")
+    print(f"{'PASS' if ok else 'FAIL'} forecast selftest: A 5h {a5['status']} {a5['rate']:.2f} %/h at reset {a5['at_reset']:.1f} (hand 10 / 60), A 7d {a7['status']} {a7['rate']:.2f} %/h at-reset total {a7['at_reset']:.1f} (hand P 69 + used7 8 = 77), "
+          f"B 5h {b5['status']} and B 7d projection unavailable; checker agrees {good}, corrupted status/rate/at-reset caught {caught}")
     return int(not ok)
 
 
@@ -1023,12 +1077,65 @@ def ref_check(page):
     return min(rows, key=lambda r: (-r[1], r[0]))[0] if rows else None
 
 
-def ratio_check(fit, ref):
-    """ref's 5h/7d ratio from its pooled rows the page shows (the rule of quota_pool.ratio_of) -> (R, R_lo, R_hi) or None."""
-    a, b = fit.get(("5h", None, ref)), fit.get(("7d", None, ref))
-    if not a or not b or usable(a) or usable(b):
+def window_ratio_check(rows, pooled=False):
+    """Raw meter rows -> independently re-derived k75 by owner or pool; live rows use meter5/meter7 for the raw readings."""
+    by_acct = collections.defaultdict(list)
+    for r in rows:
+        u5 = r.get("meter5") if "meter5" in r else r.get("used5")
+        u7 = r.get("meter7") if "meter7" in r else r.get("used7")
+        if u5 is not None and u7 is not None and r.get("reset5") is not None:
+            by_acct[r.get("acct")].append((r, float(u5), float(u7)))
+    all_deltas, per_acct = [], {}
+    for ac, values in by_acct.items():
+        values.sort(key=lambda x: x[0]["t"])
+        segments = []
+        for row, u5, u7 in values:
+            if segments and q.same_window(row.get("reset5"), segments[-1][-1][0].get("reset5")) and q.same_window(row.get("reset"), segments[-1][-1][0].get("reset")):
+                segments[-1].append((row, u5, u7))
+            else:
+                segments.append([(row, u5, u7)])
+        deltas = []
+        for seg in segments:
+            d5, d7 = seg[-1][1] - seg[0][1], seg[-1][2] - seg[0][2]
+            if d5 >= qpool.WINDOW_RATIO_MIN_D5 and d7 >= 0:
+                deltas.append((d5, d7))
+        if deltas:
+            per_acct[ac] = deltas
+            all_deltas.extend(deltas)
+
+    def stats(deltas):
+        if not deltas:
+            return None
+        ks = [d7 / d5 for d5, d7 in deltas]
+        lo, hi = (statistics.quantiles(ks, n=10, method="inclusive")[0], statistics.quantiles(ks, n=10, method="inclusive")[-1]) if len(ks) >= 2 else (ks[0], ks[0])
+        return {"value": sum(d7 for _, d7 in deltas) / sum(d5 for d5, _ in deltas), "lo": lo, "hi": hi, "n": len(deltas)}
+
+    return stats(all_deltas) if pooled else {ac: st for ac, ds in per_acct.items() if (st := stats(ds)) is not None}
+
+
+def ratio_check(k75):
+    """k75 {value, lo, hi, n} -> inverse 5h/7d ratio and inverse band used by derived 7d weights."""
+    if not isinstance(k75, dict) or k75.get("n", 0) <= 0 or k75.get("value") is None or k75["value"] <= 0:
         return None
-    return a[0] / b[0], a[1] / b[2], a[2] / b[1]
+    k, lo, hi = float(k75["value"]), float(k75["lo"]), float(k75["hi"])
+    return 1 / k, 1 / hi, float("inf") if lo == 0 else 1 / lo
+
+
+def forecast_check_inputs(page, rows, platform, now, since=0, pol=None):
+    """Report page + its raw rows -> live forecast rows and independent k75 inputs for forecast and estimate checks."""
+    pooled_k75 = window_ratio_check(rows, pooled=True)
+    k75_by_acct = window_ratio_check(rows) if platform in q.WINDOW_PLATFORMS else {ac: pooled_k75 for ac in qr.accounts(rows)}
+    fit = fit_rows(sec_of(plain(page), "sec-fit"))
+    w5 = {fam: row[0] for (win, ac, fam), row in fit.items() if win == "5h" and ac is None}
+    if platform == q.DEFAULT_PLATFORM:
+        recs = q.load_usage(since)[0]
+    else:
+        recs = q.PLATFORM_USAGE[platform](since)[0]
+    recs = [r for r in recs if r[0] <= now]
+    live = qpool.live_rows(rows, recs, lambda _: w5, lambda ac: (k75_by_acct.get(ac) or {}).get("value"), platform, now, since=now - RATE_S["7d"])
+    pol = q.policies() if pol is None else pol
+    reset_at_by_acct = {ac: q.reset_at_of(pol, ac, now) for ac in qr.accounts(rows)}
+    return live, k75_by_acct, reset_at_by_acct, ratio_check(pooled_k75)
 
 
 def resolve_check(fit, ratio, win, ac, fam):
@@ -1061,11 +1168,10 @@ def expected_terms(fit, ratio, win, spend):
     return total, sorted(bases)
 
 
-def check_est(sec_fit, page, ref):
-    """Estimate cells re-derived from the fit table and data-spend: each term's weight by resolve_check's rule (own usable row, pooled fallback, 7d derived), a sum per window, a dash iff a term has none;
+def check_est(sec_fit, page, ratio):
+    """Estimate cells re-derived from the fit table, data-spend and k75-derived ratio: each term's weight by resolve_check's rule (own usable row, pooled fallback, 7d derived), a sum per window, a dash iff a term has none;
     the data-basis marker must name the bases used; session, account and model tables add up to the same totals when no dash remains. -> 1 on FAIL."""
     fit = fit_rows(sec_fit)
-    ratio = ratio_check(fit, ref)
     bad = dashes = cells = 0
     for m in EST_RE.finditer(page):
         cells += 1
@@ -1124,14 +1230,13 @@ def check_est(sec_fit, page, ref):
     return int(bool(bad))
 
 
-def check_mode(page, fit, ref):
-    """Mode toggle: quota-estimate mode is the default radio; localStorage read and written inside try/catch; the header names every pooled weight the estimates use. -> 1 on FAIL."""
+def check_mode(page, fit, ratio):
+    """Mode toggle: estimate is default, localStorage reads/writes inside try/catch, and the header names pooled weights plus the k75-derived ratio."""
     radio = '<input type="radio" name="qmode" id="qm-est" class="qm-in" checked><input type="radio" name="qmode" id="qm-usd" class="qm-in">' in page
     store = "try{return localStorage.getItem" in page and "try{localStorage.setItem" in page
     mh = re.search(r'<p class="muted qhead">(.*?)</p>', page, re.S)
     head = htmllib.unescape(mh.group(1)) if mh else ""
     pooled = [w for (_, ac, _), (w, _, _) in fit.items() if ac is None]
-    ratio = ratio_check(fit, ref)
     names = bool(pooled) and all(f"{w:.3f}" in head for w in pooled) and (ratio is None or f"{ratio[0]:.2f}" in head)
     ok = radio and store and names
     print(f"{'PASS' if ok else 'FAIL'} mode toggle: est default {radio}, localStorage in try/catch {store}, header names {len(pooled)} pooled weights {names}")
@@ -1141,22 +1246,26 @@ def check_mode(page, fit, ref):
 def est_selftest():
     """Two-model case on one account; expected numbers worked out here by hand, not taken from quota_report.
     Pooled 5h: opus 0.500 (0.480..0.520), fable 0.200 (0.190..0.210). Pooled 7d: opus 0.050 (0.048..0.052), fable 0.040 (-0.010..0.090): its band reaches 0, so unusable.
-    Opus 5h/7d ratio from the pooled Opus rows: 0.500 / 0.050 = 10.0; band 0.480 / 0.052 .. 0.520 / 0.048 = 9.23 .. 10.83.
+    k75 = 0.136 (0.130..0.140), so 1/k75 = 7.35 (7.14..7.69); a pooled 5h weight 0.500 derives 7d 0.068, band 0.0624..0.0728. Fit ratio_of remains a cross-check at 10.0 (9.23..10.83), not the derivation source.
     A's own 5h row for opus: 0.600 (-0.300..0.900): its band reaches 0, so opus 5h falls back to the pooled 0.500 (basis fallback).
-    A has no own fable row: fable 5h = pooled 0.200 (basis pooled). Fable 7d has no usable pooled row: derived = 0.200 / 10.0 = 0.020, band 0.190 / 10.83 .. 0.210 / 9.23 = 0.0175 .. 0.0228, usable (hi <= 2 lo) (basis derived). Opus 7d = pooled 0.050 (basis pooled).
+    A has no own fable row: fable 5h = pooled 0.200 (basis pooled). Fable 7d has no usable pooled row: derived = 0.200 x 0.136 = 0.0272, band 0.190 x 0.130 .. 0.210 x 0.140 = 0.0247 .. 0.0294, usable (hi <= 2 lo) (basis derived). Opus 7d = pooled 0.050 (basis pooled).
     Spend on A: opus $2.00, fable $5.00.
-    Hand: 5h = 2.00 x 0.500 + 5.00 x 0.200 = 1.00 + 1.00 = 2.00 %. 7d = 2.00 x 0.050 + 5.00 x 0.020 = 0.10 + 0.10 = 0.20 %.
+    Hand: 5h = 2.00 x 0.500 + 5.00 x 0.200 = 2.00 %. 7d = 2.00 x 0.050 + 5.00 x 0.0272 = 0.10 + 0.136 = 0.236 %.
     The second cell adds sonnet $1.00, which has no weight in any window (no pooled row, nothing to derive from): both windows dash."""
+    k75 = {"value": 0.136, "lo": 0.130, "hi": 0.140, "n": 10}
+    ratio = ratio_check(k75)
     ctx = weight_ctx({"opus": (0.50, 0.48, 0.52), "fable": (0.20, 0.19, 0.21)},
                      {"opus": (0.05, 0.048, 0.052), "fable": (0.04, -0.01, 0.09)},
-                     {"A": {"opus": (0.60, -0.30, 0.90)}}, {}, "opus")
+                     {"A": {"opus": (0.60, -0.30, 0.90)}}, {}, "opus", k75)
+    direct_ctx = weight_ctx({"opus": (0.50, 0.48, 0.52)}, {}, {}, {}, "opus", k75)
+    direct7, _, _ = qpool.resolve(direct_ctx, "7d", "A", "opus")
     spend = [("A", "opus", 2.00), ("A", "fable", 5.00)]
     v5, _, b5 = group_est(ctx, "5h", spend)
     v7, _, b7 = group_est(ctx, "7d", spend)
     spend2 = spend + [("A", "sonnet", 1.00)]
     d5, _, _ = group_est(ctx, "5h", spend2)
     d7, _, _ = group_est(ctx, "7d", spend2)
-    ok_report = (v5 is not None and abs(v5 - 2.00) < 1e-9 and v7 is not None and abs(v7 - 0.20) < 1e-9
+    ok_report = (v5 is not None and abs(v5 - 2.00) < 1e-9 and v7 is not None and abs(v7 - 0.236) < 1e-9
                  and b5 == ["fallback", "pooled"] and b7 == ["derived", "pooled"] and d5 is None and d7 is None)
     fit_txt = ("<tr><td>5h</td><td>opus</td><td>2.00</td><td>1.67</td><td>2.50</td><td>200</td><td>0.500</td><td>0.480..0.520</td><td>40</td><td>1.00</td></tr>"
                "<tr><td>5h</td><td>fable</td><td>5.00</td><td>4.55</td><td>5.56</td><td>500</td><td>0.200</td><td>0.190..0.210</td><td>40</td><td>1.00</td></tr>"
@@ -1164,16 +1273,20 @@ def est_selftest():
                "<tr><td>7d</td><td>fable</td><td>25.00</td><td>-10.00</td><td>90.00</td><td>2500</td><td>0.040</td><td>-0.010..0.090</td><td>40</td><td>1.00</td></tr>"
                f"<tr><td>{t('acct_row', k='5h', a='A')}</td><td>opus</td><td>1.67</td><td>-3.33</td><td>3.33</td><td>167</td><td>0.600</td><td>-0.300..0.900</td><td>40</td><td>1.00</td></tr>")
     cells = dual(ctx, spend, "$7.00") + dual(ctx, spend2, "$8.00")
-    bad_ok = check_est(fit_txt, cells, "opus")
-    bad_value = broken(check_est, fit_txt, cells.replace("5h 2.00 %", "5h 2.50 %"), "opus")
-    bad_basis = broken(check_est, fit_txt, cells.replace('data-basis="5h=fallback,pooled;7d=derived,pooled"', 'data-basis="5h=own,pooled;7d=derived,pooled"'), "opus")
+    bad_ok = check_est(fit_txt, cells, ratio)
+    bad_value = broken(check_est, fit_txt, cells.replace("5h 2.00 %", "5h 2.50 %"), ratio)
+    bad_basis = broken(check_est, fit_txt, cells.replace('data-basis="5h=fallback,pooled;7d=derived,pooled"', 'data-basis="5h=own,pooled;7d=derived,pooled"'), ratio)
     # two accounts (B: no own rows -> pooled opus 0.500 / 0.050; hand: B $1.00 -> 5h 0.50 %, 7d 0.05 %): one segment per account, never "5h 2.50 %" summed
     two = dual(ctx, spend + [("B", "opus", 1.00)], "$8.00")
     two_txt = re.search(r'<span class="q-est"[^>]*>([^<]*)</span>', two).group(1)
-    ok_two = two_txt == t("acct_seg", a="A") + "5h 2.00 % · 7d 0.20 %" + t("seg_sep") + t("acct_seg", a="B") + "5h 0.50 % · 7d 0.05 %" and check_est(fit_txt, two, "opus") == 0
-    bad_sum = broken(check_est, fit_txt, two.replace(two_txt, "5h 2.50 % · 7d 0.25 %"), "opus")  # the cross-account sum the page must never show
+    ok_two = two_txt == t("acct_seg", a="A") + "5h 2.00 % · 7d 0.24 %" + t("seg_sep") + t("acct_seg", a="B") + "5h 0.50 % · 7d 0.05 %" and check_est(fit_txt, two, ratio) == 0
+    bad_sum = broken(check_est, fit_txt, two.replace(two_txt, "5h 2.50 % · 7d 0.29 %"), ratio)  # the cross-account sum the page must never show
     ok = ok_report and bad_ok == 0 and bad_value >= 1 and bad_basis >= 1 and ok_two and bad_sum >= 1
-    print(f"{'PASS' if ok else 'FAIL'} estimate selftest: 5h {v5} (hand 2.00), 7d {v7} (hand 0.20), bases {b5} / {b7}, sonnet cell dashes {d5 is None and d7 is None}, checker agrees {bad_ok == 0}, corrupted value and basis caught {bad_value >= 1 and bad_basis >= 1}; "
+    ok_crosscheck = (ctx["ratio_of"] is not None and abs(ctx["ratio_of"][0] - 10.0) < 1e-9 and abs(ctx["ratio"][0] - 1 / 0.136) < 1e-9
+                     and direct7 is not None and abs(direct7[0] - 0.068) < 1e-9 and abs(direct7[1] - 0.0624) < 1e-9 and abs(direct7[2] - 0.0728) < 1e-9)
+    ok = ok and ok_crosscheck
+    print(f"{'PASS' if ok else 'FAIL'} estimate selftest: 5h {v5} (hand 2.00), 7d {v7} (hand 0.236), bases {b5} / {b7}, k75 ratio {ctx['ratio'][0]:.2f}, 0.500 derives {direct7}, ratio_of cross-check {ctx['ratio_of'][0] if ctx['ratio_of'] else None}; "
+          f"sonnet cell dashes {d5 is None and d7 is None}, checker agrees {bad_ok == 0}, corrupted value and basis caught {bad_value >= 1 and bad_basis >= 1}; "
           f"two accounts per segment {ok_two} ({two_txt!r}), summed % caught {bad_sum >= 1}")
     return int(not ok)
 
@@ -3174,7 +3287,7 @@ def t3_truth(until, db=None, prices=None):
     return out, tags, left
 
 
-def check_platform(page, doms, qd, p, rows, truth):
+def check_platform(page, doms, qd, p, rows, truth, pol=None):
     """One non-Claude pool's tab (page = its pane, static; doms = [(view tag, rendered pane)], default view first; qd = pool_qd): the shared chart, range, marks, axis and forecast checks,
     then its tiles, spend, groups, hourly stacks and fits against truth = (responses, tags, turns left out). -> bad count."""
     responses, tags, left = truth
@@ -3184,7 +3297,8 @@ def check_platform(page, doms, qd, p, rows, truth):
     ends, accts = fc_ends(page), qr.accounts(rows)
     hours = max((sum(len(d["pts"]) for d in qd["hourly"].get(g, {}).values()) for g in q.QUOTAS), default=0)
     charts = priced and hours >= TREND_MIN_PTS
-    bad = check_trend_fit(qd, p) + check_forecast(page, rows) + check_tiles(page, p, rows, now)
+    live, k75_by_acct, reset_at_by_acct, _ = forecast_check_inputs(page, rows, p, now, pol=pol)
+    bad = check_trend_fit(qd, p) + check_forecast(page, live, k75_by_acct=k75_by_acct, reset_at_by_acct=reset_at_by_acct) + check_tiles(page, p, live, now)
     for k, (tag, dom) in enumerate(doms):
         bad += check_slots(slot_list(dom), accts, now, qd, spend=("spend-mtok", "spend-usd", "spend-est") if priced else ("spend-mtok",), slot_ids=SLOT_IDS if charts else ())
         bad += check_marks(dom, qd, tag) + check_hourly_axis(dom, qd, tag) + check_fc_stamps(dom, ends, now, None, f"{p} {tag}")[0]
@@ -3387,8 +3501,8 @@ def platforms_selftest(prices):
     win = {"5h": 1800, "7d": WINDOW7_S}
     page_raster = re.sub(r'<svg class="icdefs".*?</svg>', lambda m: qr.icon_defs(icons_tmp.name), page, count=1, flags=re.S)
     page_letter = page
-    good = (check_platform(csec, pdoms["codex"], pool_qd(qd, "codex"), "codex", cx["rows"], (truth, tags, 0)) + check_platform(asec, pdoms["antigravity"], pool_qd(qd, "antigravity"), "antigravity", ag["rows"], ag_truth)
-            + check_tiles(clsec, "claude", rows_c, end) + check_icons(page, shown) + check_icons(page_raster, shown, icons=icons_tmp.name) + shell + controls_check(page) + check_sections(page) + check_union(page, doms)) == 0
+    good = (check_platform(csec, pdoms["codex"], pool_qd(qd, "codex"), "codex", cx["rows"], (truth, tags, 0), pol={}) + check_platform(asec, pdoms["antigravity"], pool_qd(qd, "antigravity"), "antigravity", ag["rows"], ag_truth, pol={})
+            + check_tiles(clsec, "claude", rows_c, end) + check_icons(page, shown, icons=os.path.join(icons_tmp.name, "none")) + check_icons(page_raster, shown, icons=icons_tmp.name) + shell + controls_check(page) + check_sections(page) + check_union(page, doms)) == 0
     qcx, qag = qd["pools"]["codex"], qd["pools"]["antigravity"]
     spend_off = {**qag, "spend": {**qag["spend"], "mtok": [[h, [v * 2 for v in vs]] for h, vs in qag["spend"]["mtok"]]}}
     s = lambda old, new, text=page: text.replace(old, new, 1) if old in text else None  # None: the break did not apply -> fails below
@@ -3454,15 +3568,16 @@ def platforms_selftest(prices):
         for k in ("no-price text gone", "no-price section with a $", "no-price fit shown", "turns left out miscounted", "a $ total with nothing priced"):
             breaks.pop(k)
     few = [(k, m) for k in ("codex", "antigravity") for m in [re.search(r'(<span class="cpct" [^>]*data-why="few"[^>]*>)([^<]*)</span>', doms[k])] if m]
-    tab_good = all(check_conv(doms[k], tab_of(page, k)) == 0 for k in ("codex", "antigravity")) and check_conv(doms["all"], few=False) + check_conv_bars(doms["all"]) + check_conv_bars(doms["antigravity"], tok=not prices) + check_nosum(doms["all"] + page) == 0 and (bool(few) or not prices)  # a few-samples cell: the priced antigravity model below $1 (no fit, no 5h weight to derive from); without prices every codex weight is usable
+    ratio_by_platform = {"codex": ratio_check(window_ratio_check(cx["rows"], pooled=True)), "antigravity": ratio_check(window_ratio_check(ag["rows"], pooled=True))}
+    tab_good = all(check_conv(doms[k], tab_of(page, k), ratio=ratio_by_platform[k]) == 0 for k in ("codex", "antigravity")) and check_conv(doms["all"], few=False) + check_conv_bars(doms["all"]) + check_conv_bars(doms["antigravity"], tok=not prices) + check_nosum(doms["all"] + page) == 0 and (bool(few) or not prices)  # a few-samples cell: the priced antigravity model below $1 (no fit, no 5h weight to derive from); without prices every codex weight is usable
     if not prices:  # no-price tab: MTok bars; a $ label or an out-of-order bar must fail
         breaks["no-price bars in $"] = lambda: check_conv_bars(re.sub(r'(<text class="val"[^>]*>[\d.]+) MTok', r"\1 $", doms["antigravity"], count=1), tok=True)
         breaks["no-price bars out of order"] = lambda: check_conv_bars(re.sub(r'(data-bar="conv" [^>]*data-mtok=")[\d.]+', r"\g<1>0.000001", doms["antigravity"], count=1), tok=True)
     good = good and tab_good
     if few:
         fk, fm = few[0]
-        breaks.update({"few samples shows a value": lambda: check_conv(doms[fk].replace(fm.group(0), fm.group(1) + "0.50 %</span>", 1), tab_of(page, fk)),
-                       "few samples count off": lambda: check_conv(doms[fk].replace(fm.group(0), fm.group(1) + fm.group(2).replace("/", "1 /", 1) + "</span>", 1), tab_of(page, fk))})
+        breaks.update({"few samples shows a value": lambda: check_conv(doms[fk].replace(fm.group(0), fm.group(1) + "0.50 %</span>", 1), tab_of(page, fk), ratio=ratio_by_platform[fk]),
+                       "few samples count off": lambda: check_conv(doms[fk].replace(fm.group(0), fm.group(1) + fm.group(2).replace("/", "1 /", 1) + "</span>", 1), tab_of(page, fk), ratio=ratio_by_platform[fk])})
     print(f"{'PASS' if tab_good else 'FAIL'} tabs selftest: conversations per tab (sorted, few-samples cells), All's bars and no-%-sum on the synthetic page")
     caught = {}
     for k, fn in breaks.items():
@@ -3531,17 +3646,17 @@ def fit_facts(page):
     return fit, smp, ref_check(page)
 
 
-def check_conv(dom, page=None, few=True):
+def check_conv(dom, page=None, few=True, ratio=None):
     """A tab's conversation table (rendered rows): sorted by $ then MTok; a "few samples" cell lists, in the row's model order, every priced model of the cell's owner that resolves to no weight (resolve_check on the fit table the tab shows)
     and has fewer than MIN_ACCT_INTERVALS samples, each with its own count; none = conv_band. Owner's models: antigravity = the row's models of the owner's quota group; else every model of the row.
-    page: the static tab whose fit table the cells read (a pool tab; None = dom itself); All skips the few cells (each pool's tab checks its own). A lacking model without a fit-table row has no count to compare: that cell is skipped. -> 1 on FAIL."""
+    page: the static tab whose fit table the cells read (a pool tab; None = dom itself); ratio: independently measured k75-derived 5h/7d ratio; All skips the few cells (each pool's tab checks its own). A lacking model without a fit-table row has no count to compare: that cell is skipped. -> 1 on FAIL."""
     bad = 0
     rows = [(dict(FULL_ATTR.findall(a)), body) for a, body in re.findall(r'<tr class="conv" ([^>]*)>(.*?)</tr>', dom, re.S)]
     key = [(-float(a["data-usd"]), -float(a["data-mtok"])) for a, _ in rows]
     ok = key == sorted(key) and bool(rows)
     bad += not ok
     print(f"{'PASS' if ok else 'FAIL'} conversations: {len(rows)} rows, sorted by $ then MTok {key == sorted(key)}")
-    fit, smp, ref = fit_facts(page if page is not None else dom)
+    fit, smp, _ = fit_facts(page if page is not None else dom)
     n_few = skipped = 0
     for a, body in rows if few else ():
         p = a["data-platform"]
@@ -3555,7 +3670,7 @@ def check_conv(dom, page=None, few=True):
                 owner = htmllib.unescape(s["data-acct"]) or None
                 models = [m for m in htmllib.unescape(a["data-models"]).split("|") if p not in q.WINDOW_PLATFORMS or q.quota_group(m) == owner]
                 priced = [m for m in models if m not in qc.CODEX_FREE and (qq, m) in smp or (qq, None, m) in fit]
-                lack = [m for m in priced if resolve_check(fit, ratio_check(fit, ref), qq, owner, m)[0] is None]
+                lack = [m for m in priced if resolve_check(fit, ratio, qq, owner, m)[0] is None]
                 if any((qq, m) not in smp for m in lack):
                     skipped += 1
                     continue
@@ -3683,7 +3798,7 @@ def conv_filter_selftest():
     """Conversation date filter of a tab (All here: two pools): hand-derived records over 3+ days & 2 platforms (claude + codex), presets (today/yesterday/7d/30d/all), custom range, midnight split across UTC vs PT, non-additive fallback, empty range, fold, URL fragment restore; broken control per rule. -> 1 on FAIL."""
     ts = lambda y, m, d, H, M=0: datetime(y, m, d, H, M, tzinfo=timezone.utc).timestamp()
     now = ts(2026, 11, 25, 12, 0)  # 2026-11-25 12:00 UTC = 2026-11-25 04:00 PT
-    ctx = weight_ctx({"opus": (0.50, 0.48, 0.52)}, {"opus": (0.05, 0.048, 0.052)}, {}, {}, "opus")
+    ctx = weight_ctx({"opus": (0.50, 0.48, 0.52)}, {"opus": (0.05, 0.048, 0.052)}, {}, {}, "opus", None)
     # Claude records: c-mid spans PT midnight (02:30Z = Nov 24 18:30 PT, $10; 10:30Z = Nov 25 02:30 PT, $4); c-old40 on Oct 16 ($3)
     c_recs = [
         (ts(2026, 11, 25, 2, 30), "opus", "c-mid", (1_000_000, 0, 0, 0, 0), 10.0, "A"),
@@ -3706,7 +3821,7 @@ def conv_filter_selftest():
             (ts(2026, 11, 15, 12, 0), "gpt-6.1-sol", "x-old10", (1_000_000, 0, 0, 0, 0), 5.0, "codex"),
         ],
         "sess": {k: {"project": "C", "title": k, "prompt": "", "id": k} for k in ("x-span", "x-old10")},
-        "ctx": weight_ctx({"gpt-6.1-sol": (0.5, 0.48, 0.52)}, {}, {}, {}, "gpt-6.1-sol", samples={"5h": {"gpt-6.1-sol": 25}, "7d": {"gpt-6.1-sol": 3}}),
+        "ctx": weight_ctx({"gpt-6.1-sol": (0.5, 0.48, 0.52)}, {}, {}, {}, "gpt-6.1-sol", None, samples={"5h": {"gpt-6.1-sol": 25}, "7d": {"gpt-6.1-sol": 3}}),
     }
     c_rows = qr.conv_rows({"platform": "claude", "accts": ["A"], "recs": c_recs, "sess": c_sess, "ctx": ctx})
     x_rows = qr.conv_rows(cx)
@@ -4133,6 +4248,7 @@ def check_claude_tab(f, raw, key, page, qd, by_plan):
     rows_rep = [r for r in rows_real if r["t"] >= since][:int(pa["rows"])]  # the rows the report read; the sampler appends while this runs
     s, pq = plain(page), pool_qd(qd, key)
     accts, now_t = pq["accts"], qd["now"]
+    live, k75_by_acct, reset_at_by_acct, ratio = forecast_check_inputs(page, rows_rep, q.DEFAULT_PLATFORM, now_t, since)
     bad = 0
     starts = [datetime.fromtimestamp(p[0]).minute for ch in pq["hourly"].values() for d in ch.values() for p in d["pts"]]  # every hourly point starts at minute 00
     off = [m for m in starts if m != 0]
@@ -4152,10 +4268,10 @@ def check_claude_tab(f, raw, key, page, qd, by_plan):
             bad += check_ranges(slots, rows_rep, now_t, ends)
             dom_default = dom
     bad += check_fc_stamps(render_tab(f, key, "tz=utc"), ends, now_t, timezone.utc, "#tz=utc")[0]  # run-out labels follow the page time zone
-    bad += check_forecast(s, rows_rep)
+    bad += check_forecast(s, live, k75_by_acct=k75_by_acct, reset_at_by_acct=reset_at_by_acct)
     ref = ref_check(s)
-    bad += check_est(sec_of(s, "sec-fit"), s, ref)
-    bad += check_mode(plain(tab_view(raw, key)), fit_rows(sec_of(s, "sec-fit")), ref)
+    bad += check_est(sec_of(s, "sec-fit"), s, ratio)
+    bad += check_mode(plain(tab_view(raw, key)), fit_rows(sec_of(s, "sec-fit")), ratio)
     ac = (re.search(r'<table class="accts"[^>]*>.*?</table>', s, re.S) or re.match("", "")).group(0)
     na_rows = len(re.findall(r"<tr><td>", ac)) - 1  # minus the total row
     pols = {a: q.policy_of(q.policies(), a) for a in accts}  # accounts.json: the policy names are the owner's, not a fixed set
@@ -4164,8 +4280,8 @@ def check_claude_tab(f, raw, key, page, qd, by_plan):
     print(f"{'PASS' if ok else 'FAIL'} accounts table: {na_rows} account rows, policies shown {sorted(set(pols.values()))}")
     bad += check_spans(rows_real)
     bad += check_fable(s, sec_of(s, "sec-fit") + sec_of(s, "sec-extra"), dom_default, sec_of(s, "sec-methods"), rows_rep)
-    bad += check_tiles(page, q.DEFAULT_PLATFORM, rows_rep, now_t)
-    bad += check_conv(dom_default, page) + check_conv_bars(dom_default)
+    bad += check_tiles(page, q.DEFAULT_PLATFORM, live, now_t)
+    bad += check_conv(dom_default, page, ratio=ratio) + check_conv_bars(dom_default)
     bad += check_bars(dom_default, bars_expected(s), "#default") if 'class="mbox"' in page else 0
     # $/% headline + fit table: 1 / the reference model's pooled 5h weight; 100 % = 100 x $/% (derived, not stored); no 5h row -> the headline's few state
     m = re.search(rf"<tr><td>5h</td><td>{re.escape(ref or '-')}</td><td>([\d.]+)</td><td>[\d.]+</td><td>[^<]+</td><td>(\d+)</td>", sec_of(s, "sec-fit"))
@@ -4217,7 +4333,8 @@ def check_page(f):
         if truth is None:  # no T3 database: this platform's truth checks have nothing to compare with
             print(f"SKIP {p} truth checks: no T3 database at {q.T3_DB}")
             continue
-        bad += check_platform(page, pdoms, pq, p, rows_p, truth) + check_conv(pdoms[0][1], page) + check_conv_bars(pdoms[0][1], tok=not any(r["priced"] for r in pq["conv"]))
+        ratio = ratio_check(window_ratio_check(rows_p, pooled=True))
+        bad += check_platform(page, pdoms, pq, p, rows_p, truth) + check_conv(pdoms[0][1], page, ratio=ratio) + check_conv_bars(pdoms[0][1], tok=not any(r["priced"] for r in pq["conv"]))
     print("== tab all")
     full = render(f, "tab=all")
     doms["all"] = tab_of(full, "all")

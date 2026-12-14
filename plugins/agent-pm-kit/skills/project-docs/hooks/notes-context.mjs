@@ -1,27 +1,28 @@
-import "../../../chunks/chunk-JLRO7XXL.mjs";
-import {
-  PM,
-  WORKER,
-  addContext,
-  role,
-  sticky
-} from "../../../chunks/chunk-77LYFTOV.mjs";
-import {
-  hookError
-} from "../../../chunks/chunk-XFH2R724.mjs";
+#!/usr/bin/env node
 import {
   SOURCE_SUFFIXES,
   canonPath,
   docsPaths,
+  hookError,
   indexKey,
   layoutOn,
   notesProject,
   projectRoot
-} from "../../../chunks/chunk-5OSVYZTX.mjs";
+} from "../../../chunks/chunk-JSB5YLDV.mjs";
+import {
+  PM,
+  WORKER,
+  addContext,
+  platformOf,
+  platformTools,
+  readHookEvent,
+  role,
+  sticky
+} from "../../../chunks/chunk-BVE4724N.mjs";
 
-// plugins/agent-pm-kit/skills/project-docs/hooks/notes-context.mjs
+// plugins/agent-pm-kit/skills/project-docs/hooks/notes-context-core.ts
 import { appendFileSync, existsSync, readFileSync, renameSync, statSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname } from "node:path";
 var TEXT_CAP = 9500;
 var LOG_ROTATE = 1024 * 1024;
 var SEP = "\n\n";
@@ -63,7 +64,6 @@ function record(file, cwd) {
   }
   return { ...r, outcome: r.entries.length ? "hit" : "no-notes" };
 }
-var EDIT_TOOLS = /* @__PURE__ */ new Set(["Edit", "Write", "MultiEdit"]);
 function docRecord(file) {
   if (!file.endsWith(".md")) return null;
   const root = projectRoot(dirname(file));
@@ -101,11 +101,12 @@ function logOutcome(project, row) {
     hookError("notes-context.log", e);
   }
 }
-function hiddenContext(files, event, cwd, session = null, tool = null, transcript = null) {
+function hiddenContext(files, event, cwd, session = null, tool = null, transcript = null, platform = "claude") {
+  const isEdit = tool !== null && platformTools(platform).edit.includes(tool);
   const recs = [];
   for (const file of files) {
     try {
-      const r = record(file, cwd) ?? (EDIT_TOOLS.has(tool) ? docRecord(file) : null);
+      const r = record(file, cwd) ?? (isEdit ? docRecord(file) : null);
       if (r) recs.push(r);
     } catch (e) {
       hookError("notes-context", e);
@@ -117,23 +118,17 @@ function hiddenContext(files, event, cwd, session = null, tool = null, transcrip
   for (const r of recs) logOutcome(r.project, { time, session: session ?? null, transcript: transcript ?? null, event: event ?? null, tool: tool ?? null, file: r.file, checkout: r.checkout, outcome: r.outcome });
   return text;
 }
-function main() {
-  let raw = "";
-  process.stdin.on("data", (c) => raw += c);
-  process.stdin.on("end", () => {
-    try {
-      const ev = JSON.parse(raw);
-      const file = ev?.tool_input?.file_path;
-      const text = file ? hiddenContext([file], ev.hook_event_name, ev.cwd, ev.session_id, ev.tool_name, ev.transcript_path) : "";
-      if (text) addContext(ev.hook_event_name, sticky("notes-context", role(ev) === PM ? PM : WORKER, text));
-    } catch (e) {
-      hookError("notes-context", e);
-    }
-    process.exit(0);
-  });
+function main(platform) {
+  try {
+    const ev = readHookEvent(platform);
+    const files = [...ev.tool?.paths ?? []];
+    const text = files.length ? hiddenContext(files, ev.event, ev.cwd, ev.sessionId, ev.tool?.name, ev.transcript?.ref, platform) : "";
+    if (text) addContext(ev, sticky("notes-context", role(ev) === PM ? PM : WORKER, text));
+  } catch (e) {
+    hookError("notes-context", e);
+  }
 }
-main();
-export {
-  hiddenContext
-};
+
+// plugins/agent-pm-kit/skills/project-docs/hooks/notes-context.mjs
+main(platformOf(process.argv));
 //# sourceMappingURL=notes-context.mjs.map

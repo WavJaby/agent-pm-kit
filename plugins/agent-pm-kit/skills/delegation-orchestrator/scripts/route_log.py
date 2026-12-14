@@ -1,10 +1,10 @@
 #!/usr/bin/env python
 """Routing log: pick, dispatch, report and outcome rows, attempts, and the open-attempt audit.
 
-Schema v1. pick = one route.py rank result: t, kind, project, pick (candidate), P, room; room is null when quota is unknown. Readers match a later dispatch by project and kind, with the pick no more than 30 min earlier.
+Schema v1. pick = one route.py rank result: t, kind, project, pick (candidate), P, room, surplus?; room is null when quota is unknown, surplus = {basis, n} when picked on a surplus account. Readers match a later dispatch by project and kind, with the pick no more than 30 min earlier.
 dispatch = a brief went out: task, kind, chain s -> t, candidate dispatched (model, effort, harness, budget), reason?, session, src, id, model_id?; old rows may lack id or model_id. report = its dispatch id completed: task, candidate, id. outcome = its candidate attempt ended; consult = a PM answer to a worker's question in an open attempt.
 Older rows' `x` (files, root cause) is read and dropped: the model reads no x features.
-Hook rows (src "hook") come from the dispatch hook (lib/dispatch-log.mjs) through `hook`: one JSON object on stdin, one row appended; the task is the brief's Task: name (quota_lib.worker_tags).
+Hook rows (src "hook") come from the dispatch hook (lib/dispatch-log.ts) through `hook`: one JSON object on stdin, one row appended; the task is the brief's Task: name (quota_lib.worker_tags).
 outcome = an attempt ended: done (first-time pass: gates passed, review has no must-fix, no rule broken) | fail (not a first-time pass; cause model|brief|outside required; old missing cause = model) | abandoned (replaced or lost). New done rows carry first=true. Outcomes carry no kind: join on task. consult = a PM answer to a worker's question in an open attempt: by pm | review, no outcome and no text; attempts count it (consults).
 project = the project root of the dispatching session (project_key: _project.project_root, absolute, forward slashes; a linked worktree maps to its main checkout), on hook and outcome rows. A row without one (older log, no project root) belongs to project "?".
 Attempt = (project, task, candidate) from its first dispatch to its outcome; a repeat dispatch while open is a continuation, not a new attempt.
@@ -22,7 +22,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _paths  # noqa: E402
 import quota_lib as q  # noqa: E402
 import quota_parse  # noqa: E402
-sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "project-docs", "tools"))  # sibling skill of the same plugin: the one project root (_project.project_root); appended: this dir's modules win
+sys.path.append(os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "project-docs", "tools"))  # sibling skill of the same plugin: the one project root (_project.project_root); appended: this dir's modules win
 from _project import project_root  # noqa: E402
 
 V = 1
@@ -34,6 +34,7 @@ TYPES = ("pick", "dispatch", "outcome", "consult", "report")
 PICK_DISPATCH_WINDOW_S = 30 * 60  # a dispatch joins only a same-project, same-kind pick from the prior 30 min
 BY = ("pm", "review")  # who answered a worker's question: the PM, or a review worker's answer the PM relayed ([by review] prefix)
 SRCS = ("hook",)  # dispatch rows written by the dispatch hook; hand-written or test rows carry no src
+SURPLUS_BASES = ("wall", "prior", "no timed cell")  # Shortest fused wall, or cheapest when timing is unavailable.
 CAND_KEYS = ("model", "effort", "harness", "budget")
 CAND_RE = re.compile(r"(\S+)\s+(\S+)\s+(\S+)\s+@(\S+)")  # candidate text: model effort harness @budget
 PLAIN_RE = re.compile(r"\S{1,200}")
@@ -161,16 +162,33 @@ def dispatch_row(t, task, kind, cand, chain=None, session=None, src=None, projec
     return row
 
 
-def pick_row(t, kind, project, pick, P, room):
+def _surplus(v):
+    """-> validated {basis, n} or None; ValueError when malformed."""
+    if v is None:
+        return None
+    if not isinstance(v, dict) or sorted(v) != ["basis", "n"]:
+        raise ValueError(f"surplus {v!r}: want {{basis, n}} or null")
+    basis = _one("surplus.basis", v["basis"], SURPLUS_BASES)
+    n = v["n"]
+    if isinstance(n, bool) or not isinstance(n, int) or n < 0 or (basis == "wall" and n < 1):
+        raise ValueError(f"surplus.n {n!r}: want a non-negative int (>= 1 for wall)")
+    return {"basis": basis, "n": n}
+
+
+def pick_row(t, kind, project, pick, P, room, surplus=None):
     """-> one validated rank result; readers match a later dispatch by project/kind within 30 min."""
     if project is None:
         raise ValueError("pick project: want a project root")
     pick = None if pick is None else candidate(pick)
     P = _probability(P)
     room = _number("room", room)
-    if (pick is None and (P is not None or room is not None)) or (pick is not None and P is None):
+    surplus = _surplus(surplus)
+    if (pick is None and (P is not None or room is not None or surplus is not None)) or (pick is not None and P is None):
         raise ValueError("pick and P must be present together; room is optional when quota is unknown")
-    return {"v": V, "type": "pick", "t": float(t), "kind": _one("kind", kind, KINDS), "project": _project(project), "pick": pick, "P": P, "room": room}
+    row = {"v": V, "type": "pick", "t": float(t), "kind": _one("kind", kind, KINDS), "project": _project(project), "pick": pick, "P": P, "room": room}
+    if surplus is not None:
+        row["surplus"] = surplus
+    return row
 
 
 def outcome_row(t, task, cand, outcome, project=None, cause=None):
@@ -213,7 +231,7 @@ def check_row(r):
     if not isinstance(r, dict) or r.get("v") != V or r.get("type") not in TYPES:
         raise ValueError("not a v1 routing row")
     if r["type"] == "pick":
-        return pick_row(r["t"], r["kind"], r.get("project"), r.get("pick"), r.get("P"), r.get("room"))
+        return pick_row(r["t"], r["kind"], r.get("project"), r.get("pick"), r.get("P"), r.get("room"), surplus=r.get("surplus"))
     if r["type"] == "dispatch":
         return dispatch_row(r["t"], r["task"], r["kind"], r["candidate"], chain=r["chain"], session=r.get("session"), src=r.get("src"), project=r.get("project"), id=r.get("id"), reason=r.get("reason"), model_id=r.get("model_id"))
     if r["type"] == "consult":
@@ -298,7 +316,7 @@ def budget_of(harness, model, provider, session, state=None, acct=None):
 
 
 def hook_row(d, state=None):
-    """Hook input {t, brief, kind, reason?, session, model, provider, options, cwd, id?, acct?} (lib/dispatch-log.mjs routingInput) -> one validated dispatch row, src hook; project = project_key(cwd).
+    """Hook input {t, brief, kind, reason?, session, model, provider, options, cwd, id?, acct?} (lib/dispatch-log.ts routingInput) -> one validated dispatch row, src hook; project = project_key(cwd).
     task = the brief's Task: name (quota_lib.worker_tags, the transcript's rule); no Task: line -> None -> refused (ValueError).
     harness + effort option: provider_of; effort = options[that id], else the brief's Effort: line, else '?'.
     model -> its price family (quota_parse.family, the key route_pick.model_key gives; no numpy here), any harness: a Claude model on antigravity is cell (opus, e, antigravity); model_id preserves a versioned dispatched id."""
@@ -599,7 +617,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--state", help="state root (default ~/.agent-pm-kit); the log is <state>/routing/log.jsonl")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    h = sub.add_parser("hook", help="append the dispatch row of one hook input (JSON object on stdin, from dispatch-log.mjs)")
+    h = sub.add_parser("hook", help="append the dispatch row of one hook input (JSON object on stdin, from dispatch-log.ts)")
     h.set_defaults(run=cmd_hook)
     r = sub.add_parser("report", help="append report rows for dispatched worker ids; no matching dispatch -> write nothing")
     r.add_argument("ids", nargs="+", help="Agent agentId or delegate_task taskId")

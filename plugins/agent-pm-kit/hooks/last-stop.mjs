@@ -1,22 +1,29 @@
-import "../chunks/chunk-JLRO7XXL.mjs";
+#!/usr/bin/env node
 import {
-  hookError
-} from "../chunks/chunk-XFH2R724.mjs";
-import {
+  hookError,
   stateRoot
-} from "../chunks/chunk-5OSVYZTX.mjs";
+} from "../chunks/chunk-JSB5YLDV.mjs";
+import {
+  platformOf,
+  readHookEvent
+} from "../chunks/chunk-BVE4724N.mjs";
+
+// plugins/agent-pm-kit/lib/last-stop.ts
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+function main(platform) {
+  try {
+    const id = readHookEvent(platform).sessionId;
+    if (/^[0-9a-f-]{36}$/.test(id ?? "")) {
+      const dir = join(stateRoot(), "last-stop");
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, id), String(Math.floor(Date.now() / 1e3)));
+    }
+  } catch (e) {
+    hookError("last-stop", e);
+  }
+}
 
 // plugins/agent-pm-kit/hooks/last-stop.mjs
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-try {
-  const id = JSON.parse(readFileSync(0, "utf8") || "{}").session_id;
-  if (/^[0-9a-f-]{36}$/.test(id ?? "")) {
-    const dir = join(stateRoot(), "last-stop");
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, id), String(Math.floor(Date.now() / 1e3)));
-  }
-} catch (e) {
-  hookError("last-stop", e);
-}
+main(platformOf(process.argv));
 //# sourceMappingURL=last-stop.mjs.map

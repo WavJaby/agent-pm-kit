@@ -45,9 +45,10 @@ FIRST_CHARS = 4000  # first-prompt characters kept: the brief's Task: / Phase: l
 GUARDIAN = "guardian_review"  # thread_source of approval reviews: their first user item is the reviewed conversation, not a prompt
 EMPTY_META = {"id": "", "child": False, "parent": None, "thread_source": "", "project": "", "first": "", "sender": ""}  # child = session_meta source.subagent (spawned thread or guardian review); sender = T3 thread that sent the first prompt
 # T3 sender line on a prompt an agent sent (delegate_task): `[T3 Code: the agent in T3 thread "<id>" sent this message, not the user.]` + newline. The only Python copy.
-# quota_lib.strip_sender and parse_rollout (sender = group 1) use it. Same text as hooks/sticky.mjs SENDER_LINE; tests/test_parity.py holds them equal.
+# quota_lib.strip_sender and parse_rollout (sender = group 1) use it. Same text as lib/sticky.ts SENDER_LINE; tests/test_parity.py holds them equal.
 T3_SENDER_RE = re.compile(r'^\s*\[T3 Code: the agent in T3 thread "([^"\n]*)" sent this message, not the user\.\]\r?\n')
 TAIL_BYTES = 1 << 16  # first read of latest_reading's backward scan; doubles until a reading is found or the file starts (I/O step, not a tuning result)
+MODEL_SCAN_BYTES = TAIL_BYTES << 8  # 16 MiB: context_of's reach back for the turn_context of a long turn (it sat 208 KB before the end in a live run); pace runs it per tool call -> not the whole file
 
 
 ROLLOUT_DIRS = ("sessions", "archived_sessions")  # under CODEX_HOME: sessions/**/rollout-*.jsonl + flat archived_sessions/rollout-*.jsonl
@@ -160,6 +161,47 @@ def _last_reading(path):
         if n >= size:
             return None
         n *= 2
+
+
+def context_of(path):
+    """Newest context reading of one rollout -> {t, tokens, window, model}, None when no token_count with info yet.
+    tokens = last_token_usage.input_tokens: the prompt of the last request, cached included (CODEX_TIER_TOKENS counts it the same way); window = model_context_window.
+    model = the newest turn_context's model; None when none sits in the last MODEL_SCAN_BYTES. Backward tail scan, window doubling as _last_reading."""
+    size = os.path.getsize(path)
+    n = TAIL_BYTES
+    while True:
+        with open(path, "rb") as f:
+            f.seek(max(0, size - n))
+            lines = f.read().split(b"\n")
+        if size > n:  # the first piece starts mid-line
+            lines = lines[1:]
+        found, model = None, None
+        for raw in reversed(lines):
+            if found is None and b'"token_count"' in raw:
+                found = _token_info(_load(raw))
+            if model is None and b'"turn_context"' in raw:
+                d = _load(raw)
+                if isinstance(d, dict) and d.get("type") == "turn_context":
+                    model = (d.get("payload") or {}).get("model")
+            if found is not None and model is not None:
+                break
+        if found is not None and (model is not None or n >= min(size, MODEL_SCAN_BYTES)):  # one turn_context opens a turn: its output can be far past the first window
+            return {"t": found[0], "tokens": found[1], "window": found[2], "model": model}
+        if n >= size:
+            return None
+        n *= 2
+
+
+def _token_info(d):
+    """Parsed line -> (t, input tokens of the last request, model_context_window) for an event_msg token_count with info; None otherwise."""
+    pl = d.get("payload") if isinstance(d, dict) and isinstance(d.get("payload"), dict) else {}
+    info = pl.get("info")
+    if not isinstance(d, dict) or d.get("type") != "event_msg" or pl.get("type") != "token_count" or not isinstance(info, dict):
+        return None
+    last = info.get("last_token_usage")
+    if not isinstance(last, dict) or not isinstance(last.get("input_tokens"), int):
+        return None
+    return (_ts(d["timestamp"]), last["input_tokens"], info.get("model_context_window"))
 
 
 def latest_reading(root):

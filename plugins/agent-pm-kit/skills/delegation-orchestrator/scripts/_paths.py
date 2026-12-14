@@ -1,4 +1,4 @@
-"""Paths and host programs of the Python tools. NAME, STATE and codex_homes exist a second time in lib/paths.mjs; tests/test_parity.py holds them equal.
+"""Paths and host programs of the Python tools. NAME, STATE and codex_homes exist a second time in lib/paths.ts; tests/test_parity.py holds them equal.
 
 Default: read-only (library; no CLI)
 """
@@ -49,9 +49,9 @@ ACCOUNTS = os.path.join(STATE, "accounts.json")  # {"accounts": {acct: {plan, po
 REMOTE = os.path.join(STATE, "quota-remote")
 CACHE = os.path.join(STATE, "cache")
 TOOLS = os.path.join(STATE, "tools.json")  # {"claude", "node", "uv": abs path}, stored by tools/schedule.py install: launchd / systemd start with a minimal PATH
-OPTIONS = os.path.join(STATE, "options.json")  # {"reply_language"}: userConfig as the last SessionStart saw it (hooks/bootstrap.mjs); Bash-run tools get no plugin variables
-BCP47 = re.compile(r"^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{1,8})*$")  # = lib/options.mjs BCP47; tests/test_parity.py holds them equal
-PLUGIN_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
+OPTIONS = os.path.join(STATE, "options.json")  # {"reply_language"}: written by setup (tools/setup.py language); the one source of every hook and tool
+BCP47 = re.compile(r"^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{1,8})*$")  # = lib/options.ts BCP47; tests/test_parity.py holds them equal
+PLUGIN_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", ".."))  # realpath: link-independent, see route.py
 
 
 def read_json(path):
@@ -95,13 +95,13 @@ LOCK_WAIT_S = 10  # a holder does one read + one write (ms); 10 s rides out a st
 LOCK_STALE_S = 60  # a lock file this old outlived any update (ms): its holder died mid-update -> taken over. Two takers of one stale lock can both win: accepted, only after a crash
 
 
-LOCK_MODE = 0o600  # = lib/lockfile.mjs LOCK_MODE; test_parity holds them equal
+LOCK_MODE = 0o600  # = lib/lockfile.ts LOCK_MODE; test_parity holds them equal
 LOCK_POLL_S = 0.05  # = LOCK_POLL_MS
 
 
 @contextlib.contextmanager
 def locked(path, *, lock=None, wait=LOCK_WAIT_S):
-    """Exclusive read-modify-write of path between processes (tools/config.py and the sampler on accounts.json, every ledger writer via _project.ledger_lock): holds `lock` (default <path>.lock), created exclusively, removed on exit. TimeoutError after `wait` s. The node half is lib/lockfile.mjs."""
+    """Exclusive read-modify-write of path between processes (tools/config.py and the sampler on accounts.json, every ledger writer via _project.ledger_lock): holds `lock` (default <path>.lock), created exclusively, removed on exit. TimeoutError after `wait` s. The node half is lib/lockfile.ts."""
     lock, end = lock or path + ".lock", time.monotonic() + wait
     os.makedirs(os.path.dirname(path), exist_ok=True)
     while True:

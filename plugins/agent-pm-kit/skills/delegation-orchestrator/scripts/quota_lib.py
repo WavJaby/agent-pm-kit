@@ -85,6 +85,7 @@ FABLE = "fable"  # family key (PRICE)
 SCOPED_FABLE = "Fable"  # display_name key of model_scoped; row["scoped"] is {SCOPED_FABLE: util 0-100 of its own cap}
 # the usage endpoint's reset timestamp flips by +-60 s between samples; a real reset moves it by >= 1 h
 RESET_JITTER_S = 120
+OWN_MIN_N = 3  # done tasks per (model, effort, kind) needed for own median, ratio, spread and per-task wall
 
 # Cache: one append-only log of derived state (deleting it costs time, never correctness). Sections, each validated on load:
 # files = per transcript, its parsed entry (quota_parse; key = quota_parse.py's sha256 as PARSE_VER), extended by appended bytes;
@@ -407,8 +408,8 @@ def row_platform(r):
     return r.get("platform", DEFAULT_PLATFORM)
 
 
-POLICY_FILE = _paths.ACCOUNTS  # "accounts": {acct: {plan, policy, policy_until, policy_end, t3_provider, cfg, ...}}, owned by the orchestrator (SKILL.md §2.1)
-POLICIES = ("pace", "burn", "unlimited", "stop")  # SKILL.md §2.1, applied by route.build_accounts; unlisted account = pace; tools/config.py accepts these
+POLICY_FILE = _paths.ACCOUNTS  # "accounts": {budget_key: {plan, policy, policy_until, policy_end, reset_at, t3_provider, ...}}, owned by the orchestrator (SKILL.md §2.1)
+POLICIES = ("pace", "burn", "unlimited", "stop")  # SKILL.md §2.1, applied by route.build_accounts; unlisted budget = pace; tools/config.py accepts these
 
 
 def policies():
@@ -437,7 +438,7 @@ def policy_of(pol, ac, now=None):
 
 
 def reset_at_of(pol, ac, now=None):
-    """Manager's early 7 d reset (config.py accounts --reset-at) in force -> epoch s, else None once that time passes. Its end at a window reset is written into the file (end_at_window_reset)."""
+    """Budget key's early 7 d reset (config.py accounts --reset-at) in force -> epoch s, else None once it passes. Window-reset end: end_at_window_reset."""
     at = (pol.get(ac) or {}).get("reset_at")
     return at if _config.live(at, now) else None
 
@@ -448,8 +449,8 @@ def window_bound(e):
 
 
 def end_at_window_reset(entries, latest):
-    """The one writer of the 7 d window-reset end (quota_sample --write after each Claude sampling). entries = accounts.json "accounts", changed in place; latest = latest_7d {acct: {used, reset}} of the newest reading.
-    Per account with a reading: a policy_end 7d_reset or even override whose window reset before policy_until -> dropped whole (policy too); a reset_at whose window reset after reset_ref -> dropped with reset_ref; a reset_at without reset_ref (set before any reading) -> reset_ref = that reading's reset.
+    """The one writer of the 7 d window-reset end (quota_sample --write after any platform sampling). entries = accounts.json "accounts", changed in place; latest = latest_7d {budget_key: {used, reset}} of the newest reading.
+    Per budget with a reading: a policy_end 7d_reset or even override whose window reset before policy_until -> dropped whole (policy too); a reset_at whose window reset after reset_ref -> dropped with reset_ref; a reset_at without reset_ref (set before any reading) -> reset_ref = that reading's reset.
     -> True when entries changed."""
     changed = False
     for acct in list(entries):
@@ -502,7 +503,7 @@ TAIL_BYTES = 1 << 20  # ~1 MB of log = hours of rows at today's ~3 rows/min: hol
 
 
 def latest_7d(accts, log=LOG, platform=DEFAULT_PLATFORM):
-    """-> {acct: {"used": 7 d used %, "reset": 7 d resets_at}} of its newest valid reading for accts (used None when that row lacks it); absent = no reading. Reads the log's last TAIL_BYTES, the whole log only when an account is missing there; {} without a log."""
+    """-> {budget key: {"used": 7 d used %, "reset": 7 d resets_at}}; platform=None scans all usage-log formats. Reads the log's last TAIL_BYTES, the whole log only when a requested key is missing there; {} without a log."""
     want, found = set(accts), {}
     used_key, reset_key = QUOTAS["7d"]
 
@@ -512,8 +513,21 @@ def latest_7d(accts, log=LOG, platform=DEFAULT_PLATFORM):
                 r = json.loads(line)
             except ValueError:
                 continue
-            if sample_ok(r) and row_platform(r) == platform and r.get("acct") in want and _num(r.get(reset_key)):
-                found[r["acct"]] = {"used": r.get(used_key) if _num(r.get(used_key)) else None, "reset": r[reset_key]}  # log is append-only in t order: the last one wins
+            if not isinstance(r, dict):
+                continue
+            plat = row_platform(r)
+            if platform is not None and plat != platform:
+                continue
+            if plat in WINDOW_PLATFORMS:
+                if not window_ok(r) or WINDOW_QUOTAS.get(r.get("window")) != "7d":
+                    continue
+                acct, used, reset = r["group"], r.get("used_pct"), r.get("reset_t")
+            else:
+                if not sample_ok(r):
+                    continue
+                acct, used, reset = r.get("acct"), r.get(used_key), r.get(reset_key)
+            if acct in want and _num(reset):
+                found[acct] = {"used": used if _num(used) else None, "reset": reset}  # append-only log: last reading wins
 
     try:
         size = os.path.getsize(log)
@@ -544,7 +558,16 @@ def detected_plans():
 
 def name_of(ac):
     """acct -> account NAME (lib/account.mjs nameOf = tools/accounts.py list); None for a key no config dir holds (Codex, Antigravity group, logged out): never guessed."""
-    return next((c.get("name") for c in _paths.account_entries() if ac and c.get("acct") == ac), None)
+    return next((target["display_name"] for target in budget_targets() if ac and target["acct"] == ac), None)
+
+
+def budget_targets():
+    """User-facing NAMEs -> existing quota keys: Claude candidates, Codex, and Antigravity groups."""
+    out = [{"name": c.get("name"), "display_name": c.get("name"), "acct": c.get("acct"), "platform": DEFAULT_PLATFORM, "dir": c.get("dir")}
+           for c in _paths.account_entries()]
+    out.append({"name": CODEX_ACCT, "display_name": None, "acct": CODEX_ACCT, "platform": "codex", "dir": None})
+    out.extend({"name": group, "display_name": None, "acct": group, "platform": "antigravity", "dir": None} for group, _ in T3_GROUPS)
+    return out
 
 
 def plan_of(pol, ac):
@@ -565,6 +588,8 @@ def by_plan(items, pol, acct=lambda r: r.get("acct")):
     return out
 
 
+LOG_BLOCK_BYTES = 1 << 16  # backward-seek read step for usage-log.jsonl when since > 0 (I/O step, same as quota_parse_codex.TAIL_BYTES)
+LOG_ORDER_MARGIN_S = 3600  # backward scan stops once a block reaches t < since - margin; absorbs concurrent sampler fetch delays (measured host max recent inversion: 0 s)
 _MALFORMED_SEEN = set()
 _num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
 
@@ -586,10 +611,53 @@ def row_ok(r):
     return isinstance(r, dict) and (window_ok(r) if r.get("platform") in WINDOW_PLATFORMS else sample_ok(r))
 
 
+def _log_lines_since(path, since=0, errors="strict"):
+    """Yield lines of an append-only JSONL usage log covering t >= since in file order (trailing newline preserved).
+    since <= 0 streams forward from byte 0; since > 0 seeks backward from EOF in LOG_BLOCK_BYTES blocks until a block's first valid row has t < since - LOG_ORDER_MARGIN_S."""
+    if since <= 0:
+        with open(path, encoding="utf-8-sig", errors=errors) as f:
+            yield from f
+        return
+    cutoff = since - LOG_ORDER_MARGIN_S
+    blocks = []
+    with open(path, "rb") as f:
+        pos = f.seek(0, os.SEEK_END)
+        carry = b""
+        stop = False
+        while pos > 0 and not stop:
+            step = min(pos, LOG_BLOCK_BYTES)
+            pos -= step
+            f.seek(pos)
+            buf = f.read(step) + carry
+            parts = buf.splitlines(keepends=True)
+            if pos > 0:
+                carry = parts[0] if parts else b""
+                chunk = parts[1:]
+            else:
+                carry = b""
+                chunk = parts
+                if chunk and chunk[0].startswith(b"\xef\xbb\xbf"):
+                    chunk[0] = chunk[0][3:]
+            if chunk:
+                blocks.append(chunk)
+                for raw in chunk:
+                    try:
+                        r = json.loads(raw)
+                    except ValueError:
+                        continue
+                    if isinstance(r, dict) and _num(r.get("t")):
+                        if r["t"] < cutoff:
+                            stop = True
+                        break
+    for chunk in reversed(blocks):
+        for raw in chunk:
+            yield raw.decode("utf-8", errors=errors)
+
+
 def load_samples(since=0, log=LOG, platform=DEFAULT_PLATFORM):
     """-> rows of one platform sorted by t; every row has "acct" (rows logged before the sampler recorded it take the first logged acct: they belong to the original account) and "fable7" (fable7(), None without scoped)."""
     rows, bad = [], 0
-    for line in open(log, encoding="utf-8-sig"):
+    for line in _log_lines_since(log, since):
         try:
             r = json.loads(line)
         except ValueError:
@@ -613,7 +681,19 @@ def load_samples(since=0, log=LOG, platform=DEFAULT_PLATFORM):
 
 def load_windows(platform, since=0, log=LOG):
     """-> rows of one WINDOW_PLATFORMS platform with t >= since, sorted by t. No acct: a row is one (group, window) reading."""
-    return sorted((r for r in _jsonl(log) if isinstance(r, dict) and r.get("platform") == platform and window_ok(r) and r["t"] >= since), key=lambda r: r["t"])
+    rows = []
+    try:
+        for line in _log_lines_since(log, since, errors="ignore"):
+            try:
+                r = json.loads(line)
+            except Exception:
+                continue
+            if isinstance(r, dict) and r.get("platform") == platform and window_ok(r) and r["t"] >= since:
+                rows.append(r)
+    except OSError:
+        return []
+    rows.sort(key=lambda r: r["t"])
+    return rows
 
 
 def load_meters(platform=DEFAULT_PLATFORM, since=0, log=LOG):
@@ -747,7 +827,7 @@ def brief_core(first):
     return (first[m.end():] if m else (first or "")).strip()
 
 
-# Brief signals = exactly what the kit's own dispatch paths write (hooks/sticky.mjs isBrief, the same two patterns; tests/test_parity.py holds them equal):
+# Brief signals = exactly what the kit's own dispatch paths write (lib/sticky.ts isBrief, the same two patterns; tests/test_parity.py holds them equal):
 # T3's wrapper sentence on its own line, or a first line `Role: <one of the five roles>`. Never a bare prefix a person may type ("Act as the reviewer and ...").
 BRIEF_HEAD_RE = re.compile(r"Act as the \S+ sub-agent for this task\.(\r?\n|$)")
 ROLE_LINE_RE = re.compile(r"Role: (implementer|researcher|designer|reviewer|tester)[ \t]*(\r?\n|$)")
@@ -816,6 +896,29 @@ def _transcript(path, st):
     return ent
 
 
+def _jsonl_files_since(root, since=0):
+    """-> sorted *.jsonl paths under root whose mtime >= since; uses scandir so Windows reuses FindFirstFile stat without extra syscalls."""
+    out = []
+    stack = [root]
+    while stack:
+        d = stack.pop()
+        try:
+            with os.scandir(d) as it:
+                for e in it:
+                    try:
+                        if e.is_dir(follow_symlinks=False):
+                            stack.append(e.path)
+                        elif e.name.endswith(".jsonl"):
+                            if e.stat(follow_symlinks=e.is_symlink()).st_mtime >= since:
+                                out.append(e.path)
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    out.sort()
+    return out
+
+
 def load_usage(since=0, roots=None, resolve=None, acct_log=SESSION_ACCT):
     """One pass over transcripts of every root -> (records, sessions).
     roots: [(machine, dir)] (default usage_roots(): local projects + each remote import). Remote files carry usage only (no prompts/titles).
@@ -829,12 +932,10 @@ def load_usage(since=0, roots=None, resolve=None, acct_log=SESSION_ACCT):
     recs, sess, seen = [], {}, set()
     resolve = resolve or account_map()[0]
     threads, uses, results = session_threads(acct_log), {}, {}
-    st = _store()
-    files = [(m, root, f) for m, root in (roots or usage_roots()) for f in glob.glob(os.path.join(root, "**", "*.jsonl"), recursive=True)]
+    files = [(m, root, f) for m, root in (roots or usage_roots()) for f in _jsonl_files_since(root, since)]
+    st = _store() if files else None
     for machine, root, f in files:
         try:
-            if os.path.getmtime(f) < since:
-                continue
             ent = _transcript(f, st)
         except OSError:
             continue
@@ -915,10 +1016,15 @@ def codex_usage(since=0, root=None, auth=None):
     """-> (records, sessions, {}) of the plain rollouts under root (CODEX_HOME: sessions/** and archived_sessions; PLATFORM_USAGE shape). records: every response, t >= since: [(t, model or NO_TURN, path, tokens, usd or None, acct)]; usd None = unpriced model; usd 0.0 = free (quota_parse_codex.is_free under the sign-in: auth, default codex_auth_mode()).
     Dedup by response_id across files in path order (first copy wins). sessions {path: _session}: child = session_meta names a sub-agent (spawned thread or guardian review); delegated = T3 names an agent thread as the first prompt's sender (quota_parse_codex.T3_SENDER_RE), else DELEGATED_RE on the first prompt (no exact record in a rollout)."""
     auth = codex_auth_mode() if auth is None else auth
-    recs, sess, seen, st = [], {}, set(), _store()
+    recs, sess, seen, st = [], {}, set(), None
     for path in quota_parse_codex.rollout_paths(CODEX_HOME if root is None else root):
-        if os.path.getmtime(path) < since:
+        try:
+            if os.path.getmtime(path) < since:
+                continue
+        except OSError:
             continue
+        if st is None:
+            st = _store()
         spend, m = _rollout_parsed(path, st)
         for rid, t, model, tok, usd in spend:
             if rid is not None and rid in seen:

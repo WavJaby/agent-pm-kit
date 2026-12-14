@@ -298,7 +298,7 @@ def archive_pair(doc: str) -> tuple[str, str]:
     return doc, f"{ARCHIVE}/{doc[len(PRIVATE) + 1:]}"
 
 
-KEYED_LINE = re.compile(r"^[A-Za-z][\w-]*:")  # = lib/paths.mjs KEYED_LINE: `owner:`, `migration:`, `module-exclude:` lines are settings, not areas
+KEYED_LINE = re.compile(r"^[A-Za-z][\w-]*:")  # = lib/paths.ts KEYED_LINE: `owner:`, `migration:`, `module-exclude:` lines are settings, not areas
 AREA_FORM = re.compile(r"^(\./)?(docs/)?(.*?)(/?)$")
 
 

@@ -2,18 +2,21 @@
 # requires-python = ">=3.11"
 # dependencies = ["numpy"]
 # ///
-"""Per-account quota state (first | open | closed <why>), room, used5, both reset times.
+"""Per-account quota state, clamped room, live used5/used7, burn rates, 7d target and resets.
 
-One line per account of --platform (default claude). Figures come from route.account_rows, i.e. route_pick.account_row, the same
-function route.py rank uses for an account with no good-enough cell: room and closing reasons have one formula.
-  state     = first (policy burn / unlimited: filled first) | open | closed <why>: stop, stale <N> m, 7d full, 5h full, 5h (open dispatches
-              past 100 on the 5 h window), no open cell (rank only)
-  room      = (100 - used7 - running7) / time-left %: 1 = on the even share of the week, below 1 = ahead (route.room_min is the pace hook's line)
-  left %    = 100 - used7; time-left % = share of the 7 d window left; used5 = the 5 h window's used %
+One line per account of --platform (default claude). Figures come from route.account_rows, i.e. route_pick.account_row, the same function route.py rank uses for an account with no good-enough cell: room and closing reasons have one formula.
+  state     = first (policy burn / unlimited: filled first) | open | closed <why>: stop, stale <N> m, 7d full, 5h full, 5h (open dispatches past 100 on the 5 h window), no open cell (rank only)
+  room      = (min(left7, cap7) - running7) / time-left % (unclamped when cap7 is None): 1 = on the even share of the week, below 1 = ahead (route.room_min is the pace hook's line)
+  left %    = 100 - used7 (live estimate); time-left % = share of the 7 d window left
+  used5 / used7 = <meter> (~<est>) when a live fractional estimate exists, else <meter> (or "-" when absent)
+  r5 / r7   = trailing 5 h (60 min) and 7 d (24 h) meter rates (%/h); projection uses max(r5, r7 / k), where k is the 7d/5h ratio
+  now7      = P / T (%/h); target = left7 / T (%/h); clamp = min(left7, cap7) / T (%/h)
+  at-reset = min(100, used7 + P); full = when used7 + cumulative projected use reaches 100 before reset, with each 5 h window capped at 100; optional tag surplus | bind5
   7d / 5h reset = the reset time in force (a manager's early 7 d reset counts); "-" when none
   stop without an end ends when room is back at 1 (quota_lib.stop_even: the sampler's even-share check, applied in route.build_accounts)
   Accounts are rows of the usage log: Claude and Codex accounts (acct = hash), Antigravity quota groups (acct = group).
-  --json   = one object per account and quota group (--platform's only, else every platform): route_pick.account_row fields + platform, state.
+  --json    = one object per account and quota group (--platform's only, else every platform): route_pick.account_row fields + platform, state
+    Fields include used5/used7 live estimates, meter5, meter7, err5, err7, k, k_n, r5, r7_24h, now7, target7, clamp7, cap7, at_reset7, full_at7, surplus, bind5.
 Exit 1 when no account has a reading.
 Reads: <state>/usage-log.jsonl, <state>/accounts.json, <state>/routing (log, fits, benchmarks), delegation-orchestrator config (route.*)
 Default: read-only
@@ -27,6 +30,7 @@ from datetime import datetime
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import quota_lib as q  # noqa: E402
+import quota_pool as qp  # noqa: E402
 import route  # noqa: E402
 import route_pick as rp  # noqa: E402
 
@@ -56,12 +60,25 @@ def _when(t):
     return "-" if t is None else f"{datetime.fromtimestamp(t):%m-%d %H:%M}"
 
 
+def _used(est, meter, err):
+    if est is None:
+        return "-"
+    if meter is not None and err is not None and 0 < err < qp.METER_ERR:
+        return f"{meter:.0f} (~{est:.1f})"
+    return f"{est:.0f}"
+
+
 def line(r):
-    """One account: '<acct> [<name>, <t3_provider>] <state> room <r> left <l> % time-left <t> % used5 <u> 7d reset <when> 5h reset <when>'."""
+    """One account: '<acct> [<name>, <t3_provider>] <state> room <r> left <l> % time-left <t> % used5 <m>[ (~<e>)] used7 <m>[ (~<e>)] r5 <x> %/h r7 <24h> %/h now7 <x> %/h target <t> %/h clamp <c> %/h at-reset <total> % full <MM-DD HH:MM>|- [surplus|bind5] 7d reset <when> 5h reset <when>'."""
     lbl = f" [{r['name'] or '-'}, {r['t3_provider']}]" if r["t3_provider"] else (f" [{r['name']}]" if r["name"] else "")
     room = "-" if r["room"] is None else f"{r['room']:.2f}"
+    u5 = _used(r.get("used5"), r.get("meter5"), r.get("err5"))
+    u7 = _used(r.get("used7"), r.get("meter7"), r.get("err7"))
+    flag = " bind5" if r.get("bind5") else (" surplus" if r.get("surplus") else "")
     return (f"{r['acct']}{lbl} {r['state']} room {room} left {_num(r['left_pct'])} % time-left {_num(r['time_left_pct'])} % "
-            f"used5 {_num(r['used5'])} 7d reset {_when(r['reset7'])} 5h reset {_when(r['reset5'])}")
+            f"used5 {u5} used7 {u7} r5 {_num(r.get('r5'), 1)} %/h r7 {_num(r.get('r7_24h'), 2)} %/h "
+            f"now7 {_num(r.get('now7'), 2)} %/h target {_num(r.get('target7'), 2)} %/h clamp {_num(r.get('clamp7'), 2)} %/h "
+            f"at-reset {_num(r.get('at_reset7'))} % full {_when(r.get('full_at7'))}{flag} 7d reset {_when(r['reset7'])} 5h reset {_when(r['reset5'])}")
 
 
 def main():

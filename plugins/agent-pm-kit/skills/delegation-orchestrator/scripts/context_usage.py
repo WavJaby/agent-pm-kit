@@ -27,6 +27,9 @@ their context cap show up too.
   Stored in <state>/context-extend.json as {session or agent id: {"k", "set"}}; a compaction of that thread after set ends it (a native subagent's: in its own transcript), and each write drops the void entries. K at or below the thread's context: refused, exit 2. off clears. Default session: the one --state names.
 
 Reads: <cfg>/projects/<project>/<session>.jsonl for every config dir (CLAUDE_CONFIG_DIR first, then _paths.config_dirs()); --state also <project>/docs/.agent/.ledger.jsonl,<state>/context-extend.json, <state>/accounts.json, <state>/session-acct.jsonl, ~/<cfg>/usage-now.json, delegation-orchestrator config (context.bands_k, context.warn_k)
+--platform codex: the same report for a Codex rollout jsonl (--transcript = a hook's transcript_path, or --session under the Codex homes): context = last request's input tokens of its last token_count info, window = model_context_window;
+  --active, --state (parent line + band), --json and --extend work (a Codex compaction = a `compacted` record or ContextCompaction item after set); child, worker and quota lines are Claude-only.
+
 Default: read-only
 """
 import argparse
@@ -43,9 +46,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _config  # noqa: E402
 import _paths  # noqa: E402
 import quota_lib  # noqa: E402
+import quota_parse_codex  # noqa: E402
 from quota_lib import LOCAL, PRICE, T3_DELEGATED_PREFIX, account_map, family, is_worker, session_threads, strip_sender, task_of, usage_roots  # noqa: E402
 
-sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "project-docs", "tools"))  # sibling skill of the same plugin: the ledger's one reader and path (appended: this dir's _config/_paths win)
+sys.path.append(os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "project-docs", "tools"))  # sibling skill of the same plugin: the ledger's one reader and path (appended: this dir's _config/_paths win)
 from _project import LEDGER, project_root, read_ledger  # noqa: E402
 
 # Context window per model family: 1M for every current model (claude-api skill shared/models.md: Fable 5.2, Opus 5.5, Sonnet 5.5, Haiku 5.5).
@@ -247,8 +251,10 @@ def entry_of(e):
     return None if t is None else (e["k"], t)
 
 
-def compacted_after(path, since, sidechain=False):
-    """True when the transcript has a compact_boundary of its own thread newer than epoch since: a compaction ends an extension. Own thread = main-thread records, or with sidechain=True (a native subagent's own file) the sidechain ones; a subagent's compaction never ends its parent's."""
+def compacted_after(path, since, sidechain=False, codex=False):
+    """True when the transcript has a compact_boundary of its own thread newer than epoch since: a compaction ends an extension. Own thread = main-thread records, or with sidechain=True (a native subagent's own file) the sidechain ones; a subagent's compaction never ends its parent's. codex=True: a Codex rollout (codex_compacted_after)."""
+    if codex:
+        return codex_compacted_after(path, since)
     with open(path, encoding="utf-8", errors="replace") as f:
         for line in f:
             if '"compact_boundary"' not in line:
@@ -263,10 +269,10 @@ def compacted_after(path, since, sidechain=False):
     return False
 
 
-def extension_of(key, path, sidechain=False):
+def extension_of(key, path, sidechain=False, codex=False):
     """Thousand tokens of the live extension of key (session id, or agent id with sidechain=True), None when none; void (None) once its transcript at path has a compaction of its own thread newer than set."""
     got = entry_of(_paths.read_json(extend_file()).get(key))
-    return None if got is None or compacted_after(path, got[1], sidechain) else got[0]
+    return None if got is None or compacted_after(path, got[1], sidechain, codex) else got[0]
 
 
 def find_transcript(session):
@@ -283,6 +289,15 @@ def own_transcript(key):
     return next(((p, True) for r in local_roots() for p in glob.glob(os.path.join(glob.escape(r), pat))), (None, False))
 
 
+def extension_transcript(key):
+    """(path, sidechain, codex) of an extension key: its Claude transcript (own_transcript), else its Codex rollout (codex_path); (None, False, False) when neither."""
+    t, side = own_transcript(key)
+    if t:
+        return t, side, False
+    t = codex_path(key)
+    return (t, False, True) if t else (None, False, False)
+
+
 def pruned_extensions():
     """The state file's entries minus malformed and void ones (a compaction of the thread after set); an entry whose transcript is not found is kept."""
     out = {}
@@ -290,8 +305,8 @@ def pruned_extensions():
         got = entry_of(e)
         if got is None:
             continue
-        t, side = own_transcript(key)
-        if not (t and compacted_after(t, got[1], side)):
+        t, side, codex = extension_transcript(key)
+        if not (t and compacted_after(t, got[1], side, codex)):
             out[key] = e
     return out
 
@@ -500,9 +515,11 @@ def refuse(msg):
 
 
 def extend(a, dirs, now):
-    """--extend K|off: store or clear the extension of a PM session or worker (--session: a session or native agent id), else of the PM session --state names; prints one line."""
-    side = False
-    if a.session:
+    """--extend K|off: store or clear the extension of a PM session or worker (--session: a session or native agent id), else of the PM session --state names; --platform codex: the rollout codex_rollout names, keyed by its session id; prints one line."""
+    side, codex = False, a.platform == "codex"
+    if codex:
+        path = codex_rollout(a)
+    elif a.session:
         path = session_path(dirs, a.session)
         if not path:
             path, side = own_transcript(a.session)
@@ -511,7 +528,10 @@ def extend(a, dirs, now):
         path = pm_path(dirs, None, files, kinds)
     if not path:
         sys.exit("no transcript for --extend: pass --session, or no non-worker transcript in the window")
-    sid = a.session if side else os.path.splitext(os.path.basename(path))[0]
+    if codex:
+        sid = codex_session(path)
+    else:
+        sid = a.session if side else os.path.splitext(os.path.basename(path))[0]
     entries = pruned_extensions()
     if a.extend == "off":
         entries.pop(sid, None)
@@ -524,7 +544,12 @@ def extend(a, dirs, now):
         k = 0
     if k < 1:
         refuse(f"--extend takes thousand tokens (a whole number above 0) or off, not {a.extend!r}")
-    tokens = (measure(path, True) or {}).get("tokens", 0) if side else tail_state(path)[0] or 0
+    if codex:
+        tokens = (codex_measure(path) or {}).get("tokens", 0)
+    elif side:
+        tokens = (measure(path, True) or {}).get("tokens", 0)
+    else:
+        tokens = tail_state(path)[0] or 0
     if k * 1000 <= tokens:
         refuse(f"refused: {sid[:8]} is at {tokens // 1000}K already; --extend {k}K must be above that")
     entries[sid] = {"k": k, "set": iso_utc(now)}
@@ -545,8 +570,115 @@ def measure(path, sidechain=False):
             "read_cost_usd": round(tokens * PRICE[fam][2] / 1e6, 3)}
 
 
+def win_path(p):
+    """Strip the Windows verbatim prefix Codex may put on transcript_path (`\\\\?\\`)."""
+    return p[4:] if p.startswith("\\\\?\\") else p
+
+
+def codex_session(path):
+    """Session id of a rollout: the UUID ending its name rollout-<timestamp>-<uuid>.jsonl (the timestamp is the stem's start, not the id)."""
+    return os.path.splitext(os.path.basename(path))[0][-36:]
+
+
+def codex_measure(path):
+    """{session, model, at, tokens, window, pct} of a Codex rollout: quota_parse_codex.context_of (last token_count info); None when it has none yet."""
+    c = quota_parse_codex.context_of(path)
+    if not c:
+        return None
+    tokens, window = c["tokens"], c["window"]
+    return {"session": codex_session(path), "model": c["model"], "at": iso_utc(c["t"]), "tokens": tokens, "window": window,
+            "pct": round(100 * tokens / window, 1) if window else None}
+
+
+def codex_parent_line(path, now):
+    """--state line for a Codex rollout, same shape as parent_line (its extension included); no child/worker lines."""
+    r = codex_measure(path)
+    if not r:
+        return f"parent {codex_session(path)[:8]}: no token_count with info in {path}"
+    head = f"parent {r['session'][:8]} ctx {r['tokens'] // 1000}K (written {ago(now, os.path.getmtime(path))} ago)"
+    b = band(r["tokens"], family(r["model"]), t3=t3_thread(), ext=extension_of(r["session"], path, codex=True), session=r["session"])
+    if b is None:
+        return head
+    at, rule = b
+    return f"{head} band: {at // 1000}K: {rule}" if at else f"{head} band: {rule}"
+
+
+def codex_path(session):
+    """The rollout of a session id under every Codex home (sessions and archived_sessions); None when none has it."""
+    return next((p for root in _paths.codex_homes() for p in quota_parse_codex.rollout_paths(root) if codex_session(p) == session), None)
+
+
+def codex_compacted_after(path, since):
+    """True when the rollout has a compaction newer than epoch since: a `compacted` record, or an event_msg item_completed ContextCompaction (the two boundaries codex-transcript.ts reads)."""
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            if '"compacted"' not in line and '"ContextCompaction"' not in line:
+                continue
+            try:
+                o = json.loads(line)
+            except Exception:
+                continue
+            if not isinstance(o, dict):
+                continue
+            pl = o.get("payload") if isinstance(o.get("payload"), dict) else {}
+            item = pl.get("item") if isinstance(pl.get("item"), dict) else {}
+            boundary = o.get("type") == "compacted" or (o.get("type") == "event_msg" and pl.get("type") == "item_completed" and item.get("type") == "ContextCompaction")
+            t = utc_epoch(o.get("timestamp"))
+            if boundary and t is not None and t > since:
+                return True
+    return False
+
+
+def codex_rollout(a):
+    """The rollout a --platform codex call names: --transcript, else --session's rollout under the Codex homes, else the newest one; None when none is a file."""
+    if a.transcript:
+        p = win_path(a.transcript)
+    elif a.session:
+        p = codex_path(a.session)
+    else:
+        newest = sorted((p for root in _paths.codex_homes() for p in quota_parse_codex.rollout_paths(root)), key=os.path.getmtime, reverse=True)
+        p = newest[0] if newest else None
+    return p if p and os.path.isfile(p) else None
+
+
+def codex_main(a):
+    """--platform codex: one Codex rollout (codex_rollout). --active lists rollouts written in the last MIN minutes; --state prints the parent line; --extend as for Claude
+    (same store, keyed by session id). Child, worker and quota lines are Claude-only."""
+    if a.extend is not None:
+        return extend(a, None, time.time())
+    if a.active is not None:
+        cut = time.time() - a.active * 60
+        files = [p for root in _paths.codex_homes() for p in quota_parse_codex.rollout_paths(root) if os.path.getmtime(p) >= cut]
+        rows = [r for r in (codex_measure(p) for p in files) if r]
+        if a.json:
+            print(json.dumps(rows, indent=1))
+        else:
+            for r in sorted(rows, key=lambda r: -r["tokens"]):
+                flag = "  WARN" if r["tokens"] >= a.warn_tokens else ""
+                print(f"{r['session'][:8]}  {r['tokens']:>9,}  {str(r['pct']):>5}%  {str(r['model']):<16}{flag}")
+        return
+    path = codex_rollout(a)
+    if not path:
+        sys.exit(f"no Codex rollout for {a.transcript or a.session or 'the newest session'}")
+    if a.state:
+        print(codex_parent_line(path, time.time()))
+        return
+    r = codex_measure(path)
+    if not r:
+        sys.exit(f"no token_count with info in {path}")
+    r["extend"], r["compacts"] = extension_of(r["session"], path, codex=True), []
+    r["verdict"] = "compact-now" if r["tokens"] >= a.warn_tokens else "ok"
+    if a.json:
+        print(json.dumps(r, indent=1))
+        return
+    print(f"session {r['session']}  model {r['model']}  at {r['at']}")
+    print(f"context {r['tokens']:,} / {r['window']:,} = {r['pct']} %")
+    print(f"verdict: {r['verdict']} (warn at {a.warn_tokens:,})")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--platform", choices=["claude", "codex"], default="claude", help="transcript format: claude (default) or codex (a Codex rollout jsonl; only --transcript / --session / --active / --state / --json / --extend)")
     ap.add_argument("--session", help="session id (transcript file stem); default: the newest transcript in the project dir -- check the printed id")
     ap.add_argument("--cwd", default=os.getcwd(), help="project working directory that names the transcript dir, else its nearest ancestor with one (default: current dir)")
     ap.add_argument("--active", type=float, metavar="MIN", help="list every session written in the last MIN minutes instead of one session")
@@ -560,6 +692,8 @@ def main():
     a = ap.parse_args()
     if a.warn_tokens is None:
         a.warn_tokens = _config.get("delegation-orchestrator", "context.warn_k") * 1000
+    if a.platform == "codex":
+        return codex_main(a)
 
     dirs = project_dirs(a.cwd)
     if a.transcript:  # a harness may derive transcript_path from the shell's current cwd: a dir that need not exist -> only its stem counts then

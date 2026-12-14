@@ -21,7 +21,7 @@ from xml.sax.saxutils import escape
 
 PLUGIN_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 sys.path.insert(0, os.path.join(PLUGIN_ROOT, "skills", "delegation-orchestrator", "scripts"))
-from _paths import NAME, locked, replace, state_root  # the one Python home of the name and the state root (lib/paths.mjs is the other)
+from _paths import NAME, locked, replace, state_root  # the one Python home of the name and the state root (lib/paths.ts is the other)
 
 # interval_s: sample = quota_sample.py's smallest cadence (claude, 60 s); keepalive = lib/keepalive.mjs POLL_S (tests/test_parity.py).
 # limit_s: sample = quota_sample's 3 min run bound; keepalive = one t3 send (60 s timeout in keepalive.mjs).
@@ -235,7 +235,7 @@ def unit_dir(kind):
 
 def install(kind, jobs, prefix):
     tools = resolve_tools(jobs)
-    r = run([tools["node"], os.path.join(PLUGIN_ROOT, "hooks", "bootstrap.mjs")])  # one implementation of the launcher copy + root pointer
+    r = run([tools["node"], os.path.join(PLUGIN_ROOT, "hooks", "bootstrap.mjs"), "--platform", "claude"])  # one implementation of the launcher copy + root pointer
     ctx = ctx_for(tools)
     if r.returncode != 0 or not os.path.isfile(ctx["launch"]):
         sys.exit(f"schedule: bootstrap failed: {r.stderr.strip() or 'no launch.mjs written'}")

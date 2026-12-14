@@ -1,72 +1,68 @@
-import "../chunks/chunk-JLRO7XXL.mjs";
+#!/usr/bin/env node
+import {
+  NAME,
+  hookError,
+  hookErrorLog,
+  layoutOn,
+  markHookErrorsReported,
+  projectRoot,
+  stateOn,
+  stateRoot,
+  unreportedHookErrors
+} from "../chunks/chunk-JSB5YLDV.mjs";
 import {
   NOTE_MAX,
   fitRules,
   nativeRuleFiles,
   preSplit,
   workerRules
-} from "../chunks/chunk-VIPKR24V.mjs";
+} from "../chunks/chunk-B7YHCNZO.mjs";
+import {
+  pluginRoot
+} from "../chunks/chunk-A2FJXY6R.mjs";
 import {
   claudeImported,
   claudePreSplitImported,
   moduleOn,
   platformImported,
   setupRecord
-} from "../chunks/chunk-UHX7G33O.mjs";
+} from "../chunks/chunk-TNNJDZE4.mjs";
 import {
   FAMILIES,
   configLine,
   effective,
   family,
   forFamily
-} from "../chunks/chunk-NM3XUC2K.mjs";
-import "../chunks/chunk-OS2FXXSY.mjs";
+} from "../chunks/chunk-3J5C7ZSG.mjs";
+import "../chunks/chunk-JFUWRN4R.mjs";
 import {
   CAP_ROWS
-} from "../chunks/chunk-5WKPJOB3.mjs";
+} from "../chunks/chunk-F53IDPRV.mjs";
 import {
+  PLATFORM_NAMES,
   PM,
   WORKER,
   addContext,
-  readPayload,
+  platformAdapter,
+  platformOf,
+  readHookEvent,
   replyIsRead,
   role,
   sticky
-} from "../chunks/chunk-77LYFTOV.mjs";
-import {
-  hookError,
-  markHookErrorsReported,
-  unreportedHookErrors
-} from "../chunks/chunk-XFH2R724.mjs";
-import {
-  NAME,
-  claudeDir,
-  hookErrorLog,
-  layoutOn,
-  projectRoot,
-  stateOn,
-  stateRoot
-} from "../chunks/chunk-5OSVYZTX.mjs";
+} from "../chunks/chunk-BVE4724N.mjs";
 
-// plugins/agent-pm-kit/hooks/session-note.mjs
+// plugins/agent-pm-kit/lib/session-note.ts
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+var WORKER_PLATFORMS = PLATFORM_NAMES.filter((platform) => platform !== "claude");
 var WORKER_NOTE = {
   full: "Follow your brief: role, scope, paths and definition of done are there and in the rules section Worker. Load agent-pm-kit:project-docs only before creating, moving or restructuring files under docs/.",
   dispatchOnly: "Follow your brief: role, scope, paths and definition of done are there and in the rules section Worker. Do not load project-docs: this project is dispatch-only (layout off), so no docs/ layout rules apply. Write no `@@` hidden notes: nothing extracts them here."
 };
-var ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 var AGENT_PREFIX = `${NAME}:`;
-var PROJECT_MDS = ["CLAUDE.md", path.join(".claude", "CLAUDE.md"), "CLAUDE.local.md"];
 function projectMds(cwd) {
   if (typeof cwd !== "string" || !cwd) return [];
-  const user = path.resolve(claudeDir(), "CLAUDE.md");
-  const out = [];
-  for (let d = path.resolve(cwd); ; d = path.dirname(d)) {
-    out.unshift(...PROJECT_MDS.map((f) => path.join(d, f)).filter((f) => path.resolve(f) !== user && fs.statSync(f, { throwIfNoEntry: false })?.isFile()));
-    if (path.dirname(d) === d) return out;
-  }
+  return [...platformAdapter("claude").ruleFiles(cwd, process.env).project];
 }
 function docsRuleLine(root, dispatch) {
   const skill = (n) => path.join(root, "skills", n, "SKILL.md");
@@ -76,7 +72,7 @@ function projectLine(cwd) {
   const mds = projectMds(cwd);
   return mds.length ? `Project instructions, not loaded for you: read first, before anything else (they name the definition of done): ${mds.join(", ")}.` : "";
 }
-function agentNote(cwd, root = ROOT) {
+function agentNote(cwd, root) {
   const dispatch = isDispatchOnly(cwd);
   const head = "pm-kit worker agent: the Skill and Agent tools are off. " + docsRuleLine(root, dispatch);
   let caps = "";
@@ -100,8 +96,7 @@ Worker rules:
 `;
   return open + fitRules(rules, NOTE_MAX - sticky("session-note", WORKER, open).length);
 }
-var PLATFORMS = ["codex", "antigravity"];
-function workerNote(cwd, platform, root = ROOT) {
+function workerNote(cwd, platform, root) {
   const dispatch = isDispatchOnly(cwd);
   const lines = [docsRuleLine(root, dispatch), projectLine(cwd), defaultCapLine(), intakeLine(root, dispatch)].filter(Boolean).join("\n");
   const rules = workerRules(root, stateRoot(), setupRecord(), { reached: platformImported(platform), on: (n) => moduleOn(n) });
@@ -110,12 +105,15 @@ function workerNote(cwd, platform, root = ROOT) {
 var capOf = (caps, sub) => typeof caps[sub] === "number" ? `${caps[sub]}k` : "unset";
 var capPct = (c) => `start wrapping up at ${c["worker.wrap_up_pct"]} % of it`;
 var kindsOf = (val) => [...CAP_ROWS.map(([sub, ks]) => `${ks.join(", ")} -> ${sub ? `${sub}${val(sub)}` : "none"}`), `tooling or refactor (your own choice): tooling${val("tooling")}`].join("; ");
+function pluginRootLine(root, platform) {
+  return `Plugin root for "\${CLAUDE_PLUGIN_ROOT}" in skill and reference text (${platform} does not expand it): ${root}.`;
+}
 function postCompactLine(cwd) {
   const root = projectRoot(cwd ?? process.cwd());
   const docs = root !== null && fs.existsSync(path.join(root, "docs", ".agent")) ? ", and skill `agent-pm-kit:project-docs`" : "";
   return `After this compaction the skill bodies are not reloaded: re-invoke skill \`agent-pm-kit:delegation-orchestrator\`${docs} before the next dispatch or docs write.`;
 }
-function capLine(model, runtime) {
+function capLine(model, runtime, platform = "claude") {
   const c = effective("delegation-orchestrator");
   const pct = capPct(c);
   const subs = [...CAP_ROWS.map(([sub]) => sub).filter(Boolean), "tooling"];
@@ -126,6 +124,7 @@ function capLine(model, runtime) {
     if (!caps) return "";
     return `Context cap, soft (rules section Worker) (this session runs ${model}): ${pct}. By brief Kind: ${kinds((sub) => ` ${capOf(caps, sub)}`)}.`;
   }
+  if (platform !== "claude") return defaultCapLine();
   const rows = FAMILIES.map((f) => [f, forFamily(c["worker.caps_k"], f, runtime)]);
   if (rows.every(([, caps]) => !caps)) return "";
   const row = (caps) => caps ? subs.map((sub) => capOf(caps, sub)).join(" / ") : "off";
@@ -167,46 +166,45 @@ function errorLine() {
   const last = f.rows[f.rows.length - 1];
   return `Hook errors: ${f.floor ? "at least " : ""}${f.rows.length} new since the last session start (${hooks}). Newest, ${last.hook}: "${last.msg}" at ${last.t}. Log: ${hookErrorLog()}. Relay to the Manager once, in this turn's closing message.`;
 }
-if (process.argv[2] === "--worker-note") {
-  const [flag, platform, dir] = process.argv.slice(3);
-  if (flag === "--platform" && PLATFORMS.includes(platform)) process.stdout.write(`${workerNote(dir || process.cwd(), platform)}
+function main(entryUrl, platform) {
+  const root = pluginRoot(entryUrl);
+  if (process.argv[2] === "--worker-note") {
+    const [flag, platform2, dir] = process.argv.slice(3);
+    if (flag === "--platform" && WORKER_PLATFORMS.includes(platform2)) process.stdout.write(`${workerNote(dir || process.cwd(), platform2, root)}
 `);
-  else {
-    process.stdout.write(`usage: session-note.mjs --worker-note --platform ${PLATFORMS.join("|")} [project dir]
+    else {
+      process.stdout.write(`usage: session-note.mjs --worker-note --platform ${WORKER_PLATFORMS.join("|")} [project dir]
 `);
-    process.exitCode = 2;
-  }
-} else {
-  try {
-    const p = readPayload();
-    if (p.hook_event_name === "SubagentStart") {
-      if (typeof p.agent_type === "string" && p.agent_type.startsWith(AGENT_PREFIX)) addContext("SubagentStart", sticky("session-note", WORKER, agentNote(p.cwd)));
-    } else {
-      const r = role(p);
-      const dispatch = isDispatchOnly(p.cwd);
-      let extra = "";
-      try {
-        extra = r === PM ? configLine() : capLine(typeof p.model === "string" ? p.model : "");
-      } catch (e) {
-        hookError("session-note:config", e);
-      }
-      const errors = r === PM && p.hook_event_name === "SessionStart" && replyIsRead() ? errorLine() : "";
-      const note = r === WORKER ? WORKER_NOTE[dispatch ? "dispatchOnly" : "full"] : "";
-      const intake = r === WORKER ? intakeLine(ROOT, dispatch) : "";
-      const compact = r === PM && p.source === "compact" ? postCompactLine(p.cwd) : "";
-      const text = [note, extra, intake, compact, errors].filter(Boolean).join("\n");
-      if (text) addContext("SessionStart", sticky("session-note", r, text));
+      process.exitCode = 2;
     }
-  } catch (e) {
-    hookError("session-note", e);
+  } else {
+    try {
+      const ev = readHookEvent(platform);
+      if (ev.event === "SubagentStart") {
+        if (ev.subagent?.type?.startsWith(AGENT_PREFIX)) addContext(ev, sticky("session-note", WORKER, agentNote(ev.cwd, root)));
+      } else {
+        const r = role(ev);
+        const dispatch = isDispatchOnly(ev.cwd);
+        let extra = "";
+        try {
+          extra = r === PM ? configLine() : capLine(ev.model ?? "", void 0, ev.platform);
+        } catch (e) {
+          hookError("session-note:config", e);
+        }
+        const rootLine = r === PM && ev.platform !== "claude" ? pluginRootLine(root, ev.platform) : "";
+        const errors = r === PM && ev.event === "SessionStart" && replyIsRead(platform) ? errorLine() : "";
+        const note = r === WORKER ? WORKER_NOTE[dispatch ? "dispatchOnly" : "full"] : "";
+        const intake = r === WORKER ? intakeLine(root, dispatch) : "";
+        const compact = r === PM && ev.source === "compact" ? postCompactLine(ev.cwd) : "";
+        const text = [note, extra, rootLine, intake, compact, errors].filter(Boolean).join("\n");
+        if (text) addContext({ platform: ev.platform, event: "SessionStart" }, sticky("session-note", r, text));
+      }
+    } catch (e) {
+      hookError("session-note", e);
+    }
   }
 }
-export {
-  agentNote,
-  capLine,
-  defaultCapLine,
-  isDispatchOnly,
-  projectMds,
-  workerNote
-};
+
+// plugins/agent-pm-kit/hooks/session-note.mjs
+main(import.meta.url, platformOf(process.argv));
 //# sourceMappingURL=session-note.mjs.map

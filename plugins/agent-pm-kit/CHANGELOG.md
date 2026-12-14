@@ -2,6 +2,29 @@
 
 Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a Changelog. `Action needed` lists what a user must do after updating; the session-start notice relays those items to the PM.
 
+## [0.1.28] - 2026-12-14
+
+### Added
+- `route.py rank` detects surplus accounts (projected 7 d burn under the 5 h-clamped target with the 5 h window not filling), prints a `SURPLUS` line, picks the account's fastest timed good-enough cell (ties broken by cost; cheapest with `no timed cell` when none has enough own runs), and records the surplus basis in the pick log; the manual `Route: surplus` brief line is retired.
+- Rule Execution: agents run the project's own formatter and linter on the files they changed, match the surrounding style when there is none, and never reformat code outside the task.
+- Codex hooks: `setup.py hooks --platform codex [--remove]` appends one launcher entry per event (SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PreCompact, Stop) to each Codex home's `hooks.json` (`node "<state>/launch.mjs" hook <Event> --platform codex`, foreign entries and their positions kept) and records them in `setup.json`; doctor row `hooks-codex` reports an entry missing or not trusted.
+- Codex workers get their role rules and the default `worker.caps_k` row on their first prompt.
+- `context_usage.py --platform codex` reads a Codex rollout (`--transcript`, `--session`, `--active`, `--state`, `--json`); `--extend K|off` works on Codex sessions, and a Codex compaction ends an extension.
+- Codex rollout transcripts supply manager message keys for ledger records, worker completion notices and tool-call timestamps. Project-docs detects the transcript format per file.
+- Codex PM dispatch via T3 `delegate_task` records dispatch and routing rows. Codex Stop checks reply language and, in projects with a ledger, blocks once per unrecorded manager message key.
+- Codex notes-context uses local `apply_patch` targets and literal shell reads, including `Get-Content`, `cat`, `sed -n` and `rg` with explicit file paths.
+- The delegation orchestrator loads its Codex PM binding (`references/codex.md`) in T3 Code. The binding covers worker dispatch through T3 and sandbox approval requests.
+
+### Changed
+- Reply language has one kit-owned source, `<state>/options.json`, read on every platform; the Claude plugin option `reply_language` (userConfig) is retired. `setup.py language [TAG]` shows or writes it; doctor row `option-env` is now `reply-language`; migration 0.1.28 copies a value set in the Claude plugin settings once.
+
+### Fixed
+None.
+
+### Action needed
+- Set the reply language: run the setup skill's reply language step (`T language <tag>`) unless migration 0.1.28 copied one. Until `options.json` holds `reply_language`, the language note and lang-check stay off on every platform.
+- Codex users: run the setup skill's Codex hooks step (`setup.py hooks --platform codex`), then trust the 6 agent-pm-kit hooks once per Codex home (Codex CLI `/hooks`, or the Codex app's Settings > Hooks).
+
 ## [0.1.27] - 2026-12-12
 
 ### Added

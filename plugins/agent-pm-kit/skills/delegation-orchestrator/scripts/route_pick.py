@@ -3,7 +3,7 @@
 Rows carry P, benchmark sources, fused cost by plan, trust and effort state. Pick, board and TRY share them; no second P/cost path.
 P = (3 x p0 + pass weight) / (3 + pass weight + fail weight), p0 = sig(logit(0.9) + z - z_fallback). Old done rows weigh 12/14 pass, 2/14 fail; only model-cause misses count.
 Cost = exp((3 ln benchmark + sum ln own) / (3 + n)); benchmark = task_cost x fits.ratio, own = each fitted done-task cost. Without benchmark, use the geometric mean of own costs.
-Room = (100 - used7 - run7 - cost7) / (100 x hours_left / 168). Fable takes max(used7, scoped7).
+Room = (min(100 - used7, cap7) - run7 - cost7) / (100 x hours_left / 168) (unclamped when cap7 is None). Fable takes max(used7, scoped7).
 Closed: stop, stale / no reading, used7 >= 100, used5 >= 100, left7 <= 0, used5 + run5 + spread x cost5 > 100 (skipped for unlimited), unfitted.
 
 Default: read-only (library; no CLI)
@@ -13,12 +13,15 @@ import math
 import bench_lib as bl
 import quota_lib as ql
 import quota_parse
+from quota_lib import OWN_MIN_N  # noqa: F401 - re-exported for pick/board callers
 
 HARNESS_OF = {"claude": "claude-code", "gpt": "codex", "gemini": "antigravity"}
 PLATFORM_OF = {"claude-code": "claude", "codex": "codex", "antigravity": "antigravity"}
 FREE_POLICIES = ("burn", "unlimited")
 N0 = {"good": 24, "fair": 10, "poor": 3, "none": 0}
 N0_PRIOR = 3  # weight of a poor prior in P = (N0_PRIOR * p0 + pass) / (N0_PRIOR + pass + fail)
+N0_COST = 3  # Existing calibration: benchmark cost carries the weight of three own tasks in log space.
+N0_WALL = 1  # Within-pair log-wall variance / prior-error variance = 1.13 / 1.31 = 0.86, rounded (175 walls, 2026-12-13).
 P_REF = 0.9  # assumed pass rate of the kind's fallback cell
 OLD_DONE_PASS = 12 / 14  # 12 first-time passes among 14 regraded old done rows
 WEEK_S = 7 * 86400
@@ -179,15 +182,15 @@ def own_counts(obs):
 
 
 def fits_view(doc):
-    """fits.json doc (None = no file) -> {plans, tasks, ratio, spread}."""
+    """fits.json doc (None = no file) -> {plans, k75, tasks, ratio, spread}."""
     if doc is None:
-        return {"plans": {}, "tasks": {}, "ratio": None, "spread": None}
+        return {"plans": {}, "k75": {}, "tasks": {}, "ratio": None, "spread": None}
     tasks = {}
     for t in doc.get("tasks", []):
         tasks.setdefault(t["task"], []).append(t)
     ratio = (doc.get("ratio") or {}).get("value") if isinstance(doc.get("ratio"), dict) else doc.get("ratio")
     spread = (doc.get("spread") or {}).get("value") if isinstance(doc.get("spread"), dict) else doc.get("spread")
-    return {"plans": doc.get("plans", {}), "tasks": tasks, "ratio": ratio, "spread": spread}
+    return {"plans": doc.get("plans", {}), "k75": doc.get("k75") or {}, "tasks": tasks, "ratio": ratio, "spread": spread}
 
 
 # ---- config parsers -----------------------------------------------------------------------------------------------
@@ -227,7 +230,19 @@ def offered(key, offer):
 PLATFORM_EFFORTS = tuple(e for e in bl.EFFORTS if e != "default")
 
 
-def build_table(kind, cfg, own, bench, fits, done=(), offer=None, extra_cells=(), trial_states=None):
+def fuse(prior, n0, values, log=False):
+    """Fuse a prior with own (sum, count) in probability or log space."""
+    total, n = values
+    if not n0:
+        return (math.exp(total / n) if log else total / n) if n else None
+    if not n:
+        return prior
+    center = math.log(prior) if log else prior
+    mean = (n0 * center + total) / (n0 + n)
+    return math.exp(mean) if log else mean
+
+
+def build_table(kind, cfg, own, bench, fits, done=(), offer=None, extra_cells=(), trial_states=None, wall=None):
     """Build the one model/effort table used by rank, board, running-cost and TRY."""
     bar = float(cfg["route.bar"])
     climb_n = int(cfg["route.climb_n"])
@@ -278,6 +293,7 @@ def build_table(kind, cfg, own, bench, fits, done=(), offer=None, extra_cells=()
                 own_costs.setdefault((model, effort), []).append(value)
 
     plans = fits.get("plans", {})
+    wall_prior, wall_by_pair = wall if wall is not None else (None, {})
     fallback_z = _prior_detail(bench, kind, fallback)[0]
     by_cell, by_model = {}, {}
     for cell, meta in cells.items():
@@ -286,7 +302,7 @@ def build_table(kind, cfg, own, bench, fits, done=(), offer=None, extra_cells=()
         prior_z, _n0, source, _source_effort, _prior_scores = _prior_detail(bench, kind, cell)
         source_scores, measured_effort = _source_scores(bench, cell)
         p0 = sig(math.log(P_REF / (1.0 - P_REF)) + prior_z - fallback_z)
-        probability = (N0_PRIOR * p0 + passed) / (N0_PRIOR + passed + failed)
+        probability = fuse(p0, N0_PRIOR, (passed, passed + failed))
         own_results = int(round(passed + failed))
         samples = own_costs.get((model, effort), [])
         own_n = len(samples)
@@ -294,16 +310,16 @@ def build_table(kind, cfg, own, bench, fits, done=(), offer=None, extra_cells=()
         benchmark_usd = benchmark[0] if benchmark else None
         ratio = fits.get("ratio")
         scaled_benchmark = benchmark_usd * ratio if benchmark_usd is not None and ratio is not None else None
-        if scaled_benchmark is not None and scaled_benchmark > 0 and own_n:
-            usd = math.exp((3 * math.log(scaled_benchmark) + sum(math.log(v) for v in samples)) / (3 + own_n))
+        has_benchmark = scaled_benchmark is not None and scaled_benchmark > 0
+        usd = fuse(scaled_benchmark, N0_COST if has_benchmark else 0, (sum(math.log(v) for v in samples), own_n), log=True)
+        if has_benchmark and own_n:
             usd_src = f"both {own_n}"
-        elif scaled_benchmark is not None and scaled_benchmark > 0:
-            usd, usd_src = scaled_benchmark, "arena" if benchmark[1] == "arena" else "bench"
+        elif has_benchmark:
+            usd_src = "arena" if benchmark[1] == "arena" else "bench"
         elif own_n:
-            usd = math.exp(sum(math.log(v) for v in samples) / own_n)
             usd_src = f"own {own_n}"
         else:
-            usd, usd_src = None, None
+            usd_src = None
         costs = {}
         for plan, by_model_plan in plans.items():
             entry = (by_model_plan or {}).get(model, {})
@@ -316,6 +332,10 @@ def build_table(kind, cfg, own, bench, fits, done=(), offer=None, extra_cells=()
                 "band7": [usd * band[0], usd * band[1]] if usd is not None and isinstance(band, (list, tuple)) and len(band) == 2 else None,
                 "benchmark_usd": benchmark_usd, "own_n": own_n,
             }
+        wall_values = wall_by_pair.get((cell, kind), (0, 0))
+        wall_n = wall_values[1]
+        wall_min = None if wall_prior is None else fuse(wall_prior, N0_WALL, wall_values, log=True)
+        wall_src = None if wall_min is None else (f"both {wall_n}" if wall_n else "prior")
         cap = trust.get(model)
         row = {
             "cell": cell, "model": meta["label"], "effort": effort, "harness": harness,
@@ -324,7 +344,8 @@ def build_table(kind, cfg, own, bench, fits, done=(), offer=None, extra_cells=()
             "prior": source, "source_scores": source_scores,
             "effort_measured": bool(own_results or measured_effort),
             "own_results": own_results, "own_cost_n": own_n, "benchmark_usd": benchmark_usd,
-            "usd": usd, "usd_src": usd_src, "costs": costs, "trial_state": (trial_states or {}).get(model),
+            "usd": usd, "usd_src": usd_src, "costs": costs, "wall_min": wall_min, "wall_n": wall_n, "wall_src": wall_src,
+            "trial_state": (trial_states or {}).get(model),
             "state": "not open: not evaluated", "open": False, "try_path": False, "trial_blocked": False,
         }
         by_cell[cell] = row
@@ -477,29 +498,34 @@ def eval_cell_on_account(cell, p_info, cost, acct, run7, run5, spread, now, unco
         return {"cell": cell, "P": p, "pass_weight": passed, "fail_weight": failed, "prior": src, "acct": acct["acct"], "budget": acct["budget"],
                 "name": acct.get("name"), "t3_provider": acct.get("t3_provider"), "harness": acct["harness"], "policy": pol,
                 "first": first, "c7": cost["pct7d"], "c5": cost["pct5h"], "usd": cost["usd"], "usd_src": cost["usd_src"],
-                "band7": cost["band7"], "used7": None, "left_pct": None, "time_left_pct": None, "room": None,
+                "band7": cost["band7"], "used7": None, "meter7": None, "err7": None, "left_pct": None, "time_left_pct": None, "room": None,
                 "benchmark_usd": cost.get("benchmark_usd"), "uncosted": uncosted, "quota_unknown": False, "plan": acct.get("plan"),
-                "used5": None, "run5": run5, "c5_p80": None, "fit5": None, "closed": "no reading", "reset7": None, "reset5": None}
+                "used5": None, "meter5": None, "err5": None, "run5": run5, "c5_p80": None, "fit5": None, "closed": "no reading", "reset7": None, "reset5": None,
+                "k": acct.get("k"), "k_n": acct.get("k_n", 0), "r5": None, "r7_24h": None, "now7": None,
+                "target7": None, "clamp7": None, "cap7": None, "at_reset7": None, "full_at7": None, "surplus": False, "bind5": False}
 
     # 7d window: unstarted / expired -> 0% used, full week left
     eff_reset = acct.get("reset_at") if acct.get("reset_at") and acct["reset_at"] > now else r7
     if eff_reset is None or eff_reset <= now:
-        u7, left_s = 0.0, float(WEEK_S)
+        u7, meter7, err7, left_s = 0.0, None, None, float(WEEK_S)
     else:
-        u7 = float(u7_raw)
+        u7, meter7, err7 = float(u7_raw), acct.get("meter7"), acct.get("err7")
         if cell is not None and cell[0] == ql.FABLE and scoped7 is not None:
             u7 = max(u7, float(scoped7))
         left_s = max(float(eff_reset - now), 1.0)
 
     # 5h window: unstarted / expired -> 0% used
     if r5 is None or r5 <= now or u5_raw is None:
-        u5 = 0.0
+        u5, meter5, err5 = 0.0, None, None
     else:
-        u5 = float(u5_raw)
+        u5, meter5, err5 = float(u5_raw), acct.get("meter5"), acct.get("err5")
 
     c7, c5 = cost["pct7d"], cost["pct5h"]
     c5_p80 = None if c5 is None else c5 * spread
     time_left_pct = 100.0 * left_s / WEEK_S
+    avail7 = 100.0 - u7
+    cap7 = acct.get("cap7")
+    deliv7 = min(avail7, float(cap7)) if cap7 is not None else avail7
 
     closed = ""
     room = None
@@ -516,8 +542,8 @@ def eval_cell_on_account(cell, p_info, cost, acct, run7, run5, spread, now, unco
         closed = "5h full"
 
     if c7 is not None and c5 is not None:
-        left7 = 100.0 - u7 - run7 - c7
-        room = left7 / time_left_pct
+        left7 = avail7 - run7 - c7
+        room = (deliv7 - run7 - c7) / time_left_pct
         fit5 = u5 + run5 + c5_p80
         if not closed:
             if left7 <= 0.0:
@@ -525,8 +551,8 @@ def eval_cell_on_account(cell, p_info, cost, acct, run7, run5, spread, now, unco
             elif fit5 > 100.0 and pol != "unlimited":
                 closed = "5h"
     elif uncosted:
-        left7 = 100.0 - u7 - run7
-        room = left7 / time_left_pct
+        left7 = avail7 - run7
+        room = (deliv7 - run7) / time_left_pct
         if not closed and left7 <= 0.0:
             closed = "7d full"
     elif not closed:
@@ -536,8 +562,13 @@ def eval_cell_on_account(cell, p_info, cost, acct, run7, run5, spread, now, unco
             "name": acct.get("name"), "t3_provider": acct.get("t3_provider"), "harness": acct["harness"], "policy": pol,
             "first": first, "c7": c7, "c5": c5, "usd": cost["usd"], "usd_src": cost["usd_src"], "band7": cost["band7"],
             "benchmark_usd": cost.get("benchmark_usd"), "uncosted": uncosted, "quota_unknown": False, "plan": acct.get("plan"),
-            "used7": u7, "left_pct": 100.0 - u7, "time_left_pct": time_left_pct, "room": room,
-            "used5": u5, "run5": run5, "c5_p80": c5_p80, "fit5": fit5, "closed": closed, "reset7": eff_reset, "reset5": r5}
+            "used7": u7, "meter7": meter7, "err7": err7, "left_pct": avail7, "time_left_pct": time_left_pct, "room": room,
+            "used5": u5, "meter5": meter5, "err5": err5, "run5": run5, "c5_p80": c5_p80, "fit5": fit5, "closed": closed, "reset7": eff_reset, "reset5": r5,
+            "k": acct.get("k"), "k_n": acct.get("k_n", 0), "r5": acct.get("r5"), "r7_24h": acct.get("r7_24h"),
+            "now7": acct.get("now7"), "target7": acct.get("target7"), "clamp7": acct.get("clamp7"), "cap7": cap7,
+            "at_reset7": acct.get("at_reset7"), "full_at7": acct.get("full_at7"),
+            "surplus": bool(acct.get("surplus", False)) and pol == "pace" and not acct.get("stale") and not closed,
+            "bind5": bool(acct.get("bind5", False))}
 
 
 def account_row(acct, run7, run5, now, spread=DEFAULT_SPREAD):
@@ -603,6 +634,7 @@ def _unknown_quota_rows(table, cfg, offer, providers):
             "t3_provider": None, "harness": harness, "policy": "pace", "first": False,
             "c7": None, "c5": None, "usd": cost["usd"], "usd_src": cost["usd_src"], "band7": None,
             "benchmark_usd": selected["benchmark_usd"], "uncosted": cost["usd"] is None, "quota_unknown": True, "plan": None,
+            "wall_min": selected["wall_min"], "wall_n": selected["wall_n"],
             "used7": None, "left_pct": None, "time_left_pct": None, "room": None, "used5": None, "run5": 0.0,
             "c5_p80": None, "fit5": None, "closed": "", "reset7": None, "reset5": None,
         }
@@ -630,13 +662,14 @@ def pick(kind, cfg, table, fits, accounts, running_by_acct, now, providers=None,
 
     acct_rows = []
     open_good = []
+    surplus_by_acct = {}
     for a in accts:
         run7, run5 = running_by_acct.get(a["acct"], (0.0, 0.0))
         cands = [(cell, row) for cell, row in good.items() if _acct_matches_cell(a, cell)]
         if not cands:  # no good-enough cell for this harness: the account's own state, no cell
             row = account_row(a, run7, run5, now, spread)
             row.update(cell=None, P=None, pass_weight=0.0, fail_weight=0.0, prior=None, c7=None, c5=None, c5_p80=None, fit5=None, usd=None, usd_src=None, band7=None,
-                       benchmark_usd=None, uncosted=False, quota_unknown=False, plan=a.get("plan"), closed=row["closed"] or "no open cell")
+                       benchmark_usd=None, wall_min=None, wall_n=0, uncosted=False, quota_unknown=False, plan=a.get("plan"), closed=row["closed"] or "no open cell")
             acct_rows.append(row)
             continue
         evaluated = []
@@ -646,12 +679,32 @@ def pick(kind, cfg, table, fits, accounts, running_by_acct, now, providers=None,
             p_info = (cell_row["P"], cell_row["pass_weight"], cell_row["fail_weight"], cell_row["prior"])
             result = eval_cell_on_account(cell, p_info, cost, a, run7, run5, spread, now, uncosted=uncosted)
             result["benchmark_usd"], result["plan"] = cell_row["benchmark_usd"], a.get("plan")
+            result["wall_min"], result["wall_n"] = cell_row["wall_min"], cell_row["wall_n"]
             result["uncosted"] = uncosted
             evaluated.append(result)
-        # Best cell on this account: open first, then highest room (cheapest c7)
-        evaluated.sort(key=lambda r: (r["closed"] != "", -(r["room"] if r["room"] is not None else -1e9),
-                                      r["benchmark_usd"] if r["uncosted"] and r["benchmark_usd"] is not None else float("inf")))
-        best_a = evaluated[0]
+        # Best cell on this account: open first, then highest room (cheapest c7); surplus + !bind5 picks fastest timed open cell (tie -> cheapest).
+        def _cheapest_key(r):
+            return (r["closed"] != "", -(r["room"] if r["room"] is not None else -1e9),
+                    r["benchmark_usd"] if r["uncosted"] and r["benchmark_usd"] is not None else float("inf"))
+        evaluated.sort(key=_cheapest_key)
+        cheapest_a = evaluated[0]
+        best_a = cheapest_a
+        open_cells = [r for r in evaluated if not r["closed"]]
+        if open_cells and cheapest_a["surplus"] and not cheapest_a["bind5"]:
+            timed = [r for r in open_cells if r["wall_min"] is not None]
+            if timed:
+                best_a = min(timed, key=lambda r: (r["wall_min"], _cheapest_key(r)))
+                surplus_by_acct[a["acct"]] = {
+                    "basis": "wall" if best_a["wall_n"] >= OWN_MIN_N else "prior", "wall_min": best_a["wall_min"], "wall_n": int(best_a["wall_n"]),
+                    "cheapest_cell": cheapest_a["cell"], "cheapest_wall_min": cheapest_a["wall_min"], "cheapest_wall_n": int(cheapest_a["wall_n"] or 0),
+                    "pace_added7": a.get("pace_added7"),
+                }
+            else:
+                surplus_by_acct[a["acct"]] = {
+                    "basis": "no timed cell", "wall_min": None, "wall_n": 0,
+                    "cheapest_cell": cheapest_a["cell"], "cheapest_wall_min": cheapest_a["wall_min"], "cheapest_wall_n": int(cheapest_a["wall_n"] or 0),
+                    "pace_added7": a.get("pace_added7"),
+                }
         acct_rows.append(best_a)
         if not best_a["closed"]:
             open_good.append(best_a)
@@ -678,6 +731,7 @@ def pick(kind, cfg, table, fits, accounts, running_by_acct, now, providers=None,
             r = eval_cell_on_account(fb_a, p_info, cost, a, run7, run5, spread, now,
                                      uncosted=cost["pct7d"] is None or cost["pct5h"] is None)
             r["benchmark_usd"], r["plan"] = fb_row["benchmark_usd"], a.get("plan")
+            r["wall_min"], r["wall_n"] = fb_row["wall_min"], fb_row["wall_n"]
             r["uncosted"] = cost["usd"] is None
             if not r["closed"]:
                 r["replaces"] = None if fb_a == fb else cell_str(fb)
@@ -691,5 +745,6 @@ def pick(kind, cfg, table, fits, accounts, running_by_acct, now, providers=None,
     quota_unknown = not accts
     if quota_unknown:
         acct_rows, chosen, fallback_used = _unknown_quota_rows(table, cfg, offer, providers)
+    surplus_info = None if (chosen is None or fallback_used or quota_unknown) else surplus_by_acct.get(chosen["acct"])
     return {"kind": kind, "bar": bar, "pick": chosen, "fallback_used": fallback_used, "fallback": fb,
-            "accounts": acct_rows, "quota_unknown": quota_unknown, "try": try_for(table, chosen)}
+            "accounts": acct_rows, "quota_unknown": quota_unknown, "surplus": surplus_info, "try": try_for(table, chosen)}

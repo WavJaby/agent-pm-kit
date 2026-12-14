@@ -10,24 +10,24 @@ offer [--refresh]: print the discovered offered model list; --refresh runs `agy 
 record TASK --outcome done|fail|abandoned [--cause model|brief|outside] [--project DIR|'?']: route_log outcome.
 audit [--all]: route_log audit.
 
-Reads: <state>/routing/log.jsonl, <state>/routing/trials.json, <state>/usage-log.jsonl (tail), <state>/accounts.json, <state>/routing/fits.json, <state>/workers/models/<key>.md, benchmark files, delegation-orchestrator config (route.*), offered-list sources (offer_lib)
+Reads: <state>/routing/log.jsonl, <state>/routing/trials.json, <state>/usage-log.jsonl, <state>/accounts.json, <state>/routing/fits.json, <state>/workers/models/<key>.md, benchmark files, delegation-orchestrator config (route.*), offered-list sources (offer_lib)
 Writes: <state>/routing/log.jsonl (rank pick, record outcome); <state>/routing/trials.json; <state>/delegation-orchestrator/config.json (trial answer); <state>/routing/agy-models.json (offer --refresh)
 Default: mutating
 """
-import argparse, bisect, collections, datetime, json, os, sys, time
+import argparse, bisect, collections, datetime, json, math, os, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "tools")))
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "..", "tools")))  # realpath: the skill dir may be a link (~/.agents/skills -> repo); '..' must climb the real tree  # realpath: the skill dir may be a link (~/.agents/skills -> repo); '..' must climb the real tree
 import _config  # noqa: E402
 import _paths  # noqa: E402
 import bench_lib  # noqa: E402
 import config as config_tool  # noqa: E402  the one writer of per-skill config
 import offer_lib  # noqa: E402
 import quota_lib as ql  # noqa: E402
+import quota_pool as qp  # noqa: E402
 import quota_sample  # noqa: E402
 import route_log as rl  # noqa: E402
 import route_pick as rp  # noqa: E402
 
-TAIL_BYTES = 2 * 1024 * 1024  # tail of usage-log.jsonl to read: covers > 3 h of 1-min samples without parsing the whole file
 TRIAL_PASS_LIMIT = 5  # T2.5: proposal boundary for keep
 TRIAL_MISS_LIMIT = 2  # T2.5: model-cause misses end an unscoped trial
 TRIAL_DAYS = 14  # T2.5: temporary trust duration
@@ -279,66 +279,82 @@ def read_fits(state=None):
     return doc, doc.get("written")
 
 
-def read_usage_tail(now, state=None, tail_bytes=TAIL_BYTES):
-    """Read tail of <state>/usage-log.jsonl -> {platform: {acct: {'7d': [(t, u, reset, scoped7)], '5h': [(t, u, reset)]}}}."""
-    path = os.path.join(state or _paths.state_root(), "usage-log.jsonl")
-    out = collections.defaultdict(lambda: collections.defaultdict(lambda: {"7d": [], "5h": []}))
-    if not os.path.exists(path):
-        return out
-    size = os.path.getsize(path)
-    with open(path, "rb") as f:
-        if size > tail_bytes:
-            f.seek(size - tail_bytes)
-            f.readline()  # skip partial line
-        for raw in f:
-            try:
-                r = json.loads(raw)
-            except ValueError:
-                continue
-            plat = r.get("platform") or ql.DEFAULT_PLATFORM
-            if plat in ql.WINDOW_PLATFORMS:
-                u = r.get("used_pct")
-                if u is None or not r.get("group"):
-                    continue
-                w = "5h" if r.get("window") == "5h" else "7d"
-                if w == "7d":
-                    out[plat][r["group"]]["7d"].append((r["t"], float(u), r.get("reset_t"), None))
-                else:
-                    out[plat][r["group"]]["5h"].append((r["t"], float(u), r.get("reset_t")))
-            elif r.get("acct"):
-                ac = r["acct"]
-                if r.get("used7") is not None:
-                    sc = (r.get("scoped") or {}).get(ql.SCOPED_FABLE)
-                    out[plat][ac]["7d"].append((r["t"], float(r["used7"]), r.get("reset"), float(sc) if sc is not None else None))
-                if r.get("used5") is not None:
-                    out[plat][ac]["5h"].append((r["t"], float(r["used5"]), r.get("reset5")))
-    for by_ac in out.values():
-        for ws in by_ac.values():
-            ws["7d"].sort(key=lambda x: x[0])
-            ws["5h"].sort(key=lambda x: x[0])
-    return out
-
-
 def _latest_at(series, t):
-    """Last entry with entry[0] <= t, or None."""
+    """Last row with row['t'] <= t, or None."""
     if not series:
         return None
-    i = bisect.bisect_right(series, t, key=lambda x: x[0]) - 1
+    i = bisect.bisect_right(series, t, key=lambda r: r["t"]) - 1
     return series[i] if i >= 0 else None
 
 
-def build_accounts(tail, now, state=None):
-    """Tail readings + accounts.json -> list of account dicts for route_pick.pick."""
+def _w5_map(fits, plan):
+    """fits_view + plan key -> {family: float w5} for live_used; {} when absent."""
+    by_fam = ((fits or {}).get("plans") or {}).get(plan) or {}
+    return {fam: float(e["w5"]) for fam, e in by_fam.items() if isinstance(e, dict) and e.get("w5") is not None}
+
+
+def _k_of(fits, plan):
+    """fits_view + plan key -> float k75['value'] or None."""
+    ent = ((fits or {}).get("k75") or {}).get(plan)
+    if not isinstance(ent, dict) or ent.get("value") is None:
+        return None
+    if ent.get("n") is not None and ent["n"] <= 0:
+        return None
+    return float(ent["value"])
+
+
+def _load_spend(meters, since, state=None):
+    """Load spend once per platform that has meter rows (Antigravity needs no spend load)."""
+    out = {}
+    acct_log = os.path.join(state, "session-acct.jsonl") if state else ql.SESSION_ACCT
+    for plat in rp.PLATFORM_OF.values():
+        if plat in ql.WINDOW_PLATFORMS or not meters.get(plat):
+            continue
+        if plat == ql.DEFAULT_PLATFORM:
+            out[plat] = ql.load_usage(since=since, acct_log=acct_log)[0]
+        elif plat == "codex":
+            out[plat] = ql.codex_responses(since=since)
+    return out
+
+
+def build_accounts(meters, now, state=None, fits=None, spend=None):
+    """Meter rows ({platform: load_meters rows}) + accounts.json -> list of account dicts for route_pick.pick (live used5/used7 + meter5/meter7 + err5/err7)."""
     pol = _paths.read_json(os.path.join(state, "accounts.json")).get("accounts", {}) if state else ql.policies()
+    since = now - qp.RATE_S["7d"]
+    if spend is None and fits and fits.get("plans"):
+        spend = _load_spend(meters, since, state)
     accts = []
     for harness, plat in rp.PLATFORM_OF.items():
         stale_m = _stale_min(plat)
-        for ac, ws in sorted(tail.get(plat, {}).items()):
-            r7 = ws["7d"][-1] if ws["7d"] else None
+        plat_rows = meters.get(plat, ())
+        by_ac = collections.defaultdict(list)
+        for r in plat_rows:
+            ac = r.get("acct")
+            if ac:
+                by_ac[ac].append(r)
+        if not by_ac:
+            continue
+        plan_by_ac = {ac: (ac if plat in ql.WINDOW_PLATFORMS else ql.plan_key(pol, ac)) for ac in by_ac}
+        plat_spend = None if (plat in ql.WINDOW_PLATFORMS or spend is None) else spend.get(plat, ())
+        live = qp.live_rows(plat_rows, plat_spend, lambda ac, pm=plan_by_ac: _w5_map(fits, pm[ac]),
+                            lambda ac, pm=plan_by_ac: _k_of(fits, pm[ac]), plat, now, since=since)
+        live_by_ac = collections.defaultdict(list)
+        for r in live:
+            ac = r.get("acct")
+            if ac:
+                live_by_ac[ac].append(r)
+        for ac, raw_rows in sorted(by_ac.items()):
+            raw_r7 = next((r for r in reversed(raw_rows) if r.get("used7") is not None), None)
+            if raw_r7 is None:
+                continue
+            l_rows = live_by_ac.get(ac, ())
+            r7 = next((r for r in reversed(l_rows) if r.get("used7") is not None), None)
             if r7 is None:
                 continue
-            r5 = ws["5h"][-1] if ws["5h"] else None
-            t7, u7, reset7, scoped7 = r7
+            r5 = next((r for r in reversed(l_rows) if r.get("used5") is not None), None)
+            t7, u7, reset7 = raw_r7["t"], float(r7["used7"]), r7.get("reset")
+            sc = (raw_r7.get("scoped") or {}).get(ql.SCOPED_FABLE)
+            scoped7 = float(sc) if sc is not None else None
             age_min = (now - t7) / 60.0
             policy = ql.policy_of(pol, ac, now)
             ra = ql.reset_at_of(pol, ac, now)
@@ -346,19 +362,29 @@ def build_accounts(tail, now, state=None):
                 lin = ql.even_share(reset7, now, ra)
                 if lin is not None and u7 - lin <= 0:
                     policy = "pace"
-            plan = ac if plat in ql.WINDOW_PLATFORMS else ql.plan_key(pol, ac)
-            accts.append({
+            plan = plan_by_ac[ac]
+            fc5 = qp.forecast(l_rows, ac, "5h", qp.RATE_S["5h"])
+            fc7 = qp.forecast(l_rows, ac, "7d", qp.RATE_S["7d"])
+            # r7_24h is in 7d %/h; pace_projection converts it to 5h %/h with k.
+            r7_24h = fc7["rate"] if fc7 is not None else None
+            k_ent = ((fits or {}).get("k75") or {}).get(plan)
+            acct_dict = {
                 "acct": ac, "budget": rl.budget_id(ac), "harness": harness, "platform": plat,
                 "plan": plan, "policy": policy, "reset_at": ra,
                 "name": ql.name_of(ac), "t3_provider": (pol.get(ac) or {}).get("t3_provider"),
-                "used7": u7, "reset7": reset7, "scoped7": scoped7,
-                "used5": r5[1] if r5 else None, "reset5": r5[2] if r5 else None,
+                "used7": u7, "meter7": r7.get("meter7"), "err7": r7.get("err7"), "reset7": reset7, "scoped7": scoped7,
+                "used5": float(r5["used5"]) if r5 else None, "meter5": r5.get("meter5") if r5 else None,
+                "err5": r5.get("err5") if r5 else None, "reset5": r5.get("reset5") if r5 else None,
                 "age_min": round(age_min, 1), "stale": age_min > stale_m,
-            })
+            }
+            proj = qp.pace_projection(acct_dict, fc5, k_ent, now, r7_24h)
+            acct_dict.update(proj)
+            acct_dict["r7_24h"] = r7_24h
+            accts.append(acct_dict)
     return accts
 
 
-def build_running(rows, accounts, tail, cfg, own, bench, fits, done, offer, now, trial_states=None):
+def build_running(rows, accounts, meters, cfg, own, bench, fits, done, offer, now, trial_states=None, wall=None, spend=None):
     """Open dispatches (< RUN_MAX_H old) -> ({acct: (run7, run5)}, tables used for their costs)."""
     spread = fits.get("spread") or rp.DEFAULT_SPREAD
     by_budget = {a["budget"]: a for a in accounts}
@@ -385,7 +411,7 @@ def build_running(rows, accounts, tail, cfg, own, bench, fits, done, offer, now,
         open_dispatches.append((r, a, t0, cell))
         extra_cells[kind].add(cell)
     tables = {kind: rp.build_table(kind, cfg, own, bench, fits, done, offer, extra_cells=extra_cells[kind],
-                                   trial_states=trial_states) for kind in extra_cells}
+                                   trial_states=trial_states, wall=wall) for kind in extra_cells}
     open_by_ac = collections.defaultdict(list)
     first_by_ac = {}
     for r, a, t0, cell in open_dispatches:
@@ -397,6 +423,7 @@ def build_running(rows, accounts, tail, cfg, own, bench, fits, done, offer, now,
         if c["pct7d"] is not None and c["pct5h"] is not None:
             open_by_ac[a["acct"]].append((c["pct7d"], c["pct5h"]))
             first_by_ac[a["acct"]] = min(first_by_ac.get(a["acct"], now), t0)
+    since = now - qp.RATE_S["7d"]
     out = {}
     for a in accounts:
         ac = a["acct"]
@@ -404,14 +431,26 @@ def build_running(rows, accounts, tail, cfg, own, bench, fits, done, offer, now,
         if not disps:
             continue
         t0 = first_by_ac[ac]
-        ws = tail.get(a["platform"], {}).get(ac, {"7d": [], "5h": []})
+        plat = a["platform"]
+        plan = a.get("plan")
+        ac_rows = [r for r in meters.get(plat, ()) if r.get("acct") == ac]
+        w5 = _w5_map(fits, plan)
+        k = _k_of(fits, plan)
+        est_err = 0.0 if plat in ql.WINDOW_PLATFORMS else qp.EST_ERR.get(plat, qp.METER_ERR)
+        ac_spend = None if (plat in ql.WINDOW_PLATFORMS or spend is None) else [r for r in spend.get(plat, ()) if r[5] == ac]
         rise = [0.0, 0.0]
         for i, w in enumerate(("7d", "5h")):
-            x, y = _latest_at(ws[w], t0), _latest_at(ws[w], now)
+            used_k, reset_k = ql.QUOTAS[w]
+            series = [r for r in ac_rows if r.get(used_k) is not None]
+            x, y = _latest_at(series, t0), _latest_at(series, now)
             if x and y:
-                rx, ry = x[2], y[2]
-                same_win = rx is not None and ry is not None and abs(rx - ry) < 600
-                rise[i] = (y[1] - x[1]) if same_win else y[1]
+                k_q = k if w == "7d" else 1.0
+                est_now, _ = qp.live_used(series, ac_spend, w5, k_q, est_err, now, quota=w, plat=plat, since=since)
+                if ql.same_window(x.get(reset_k), y.get(reset_k)):
+                    est_t0, _ = qp.live_used(series, ac_spend, w5, k_q, est_err, t0, quota=w, plat=plat, since=since)
+                    rise[i] = est_now - est_t0
+                else:
+                    rise[i] = est_now
         out[ac] = rp.running_cost(disps, rise[0], rise[1], spread)
     return out, tables
 
@@ -429,17 +468,28 @@ def _inputs(state=None, now=None, table_kinds=()):
     bench = rp.bench_view(doc)
     fdoc, fwritten = read_fits(state)
     fits = rp.fits_view(fdoc)
-    done = [(x["task"], x["kind"], rp.cell_of(x["candidate"])) for x in rl.current_attempts(rows) if x["outcome"] == "done"]
-    tail = read_usage_tail(now, state)
-    accounts = build_accounts(tail, now, state)
+    done_attempts = [x for x in rl.current_attempts(rows) if x["outcome"] == "done"]
+    done = [(x["task"], x["kind"], rp.cell_of(x["candidate"])) for x in done_attempts]
+    wall_samples = collections.defaultdict(list)
+    for x in done_attempts:
+        if x["kind"] and x["wall"] > 0:
+            wall_samples[(rp.cell_of(x["candidate"]), x["kind"])].append(math.log(x["wall"] / 60.0))
+    wall_by_pair = {k: (sum(xs), len(xs)) for k, xs in wall_samples.items()}
+    wall_prior = rp.fuse(None, 0, (sum(total for total, _ in wall_by_pair.values()), sum(n for _, n in wall_by_pair.values())), log=True)
+    wall = (wall_prior, wall_by_pair)
+    log = os.path.join(state or _paths.state_root(), "usage-log.jsonl")
+    since = now - qp.RATE_S["7d"]
+    meters = {plat: ql.load_meters(plat, since=since, log=log) for plat in rp.PLATFORM_OF.values()} if os.path.exists(log) else {}
+    spend = _load_spend(meters, since, state) if fits.get("plans") else {}
+    accounts = build_accounts(meters, now, state, fits=fits, spend=spend)
     offer, missing = offer_lib.discover(state)
     cfg = _config.effective(SKILL, now)
     trials = trial_states(rows, bench, now, state, cfg=cfg, own=own, fits=fits, offer=offer)
-    running, tables = build_running(rows, accounts, tail, cfg, own, bench, fits, done, offer, now, trial_states=trials)
+    running, tables = build_running(rows, accounts, meters, cfg, own, bench, fits, done, offer, now, trial_states=trials, wall=wall, spend=spend)
     for kind in table_kinds:
-        tables.setdefault(kind, rp.build_table(kind, cfg, own, bench, fits, done, offer, trial_states=trials))
+        tables.setdefault(kind, rp.build_table(kind, cfg, own, bench, fits, done, offer, trial_states=trials, wall=wall))
     return {"now": now, "cfg": cfg, "bad": bad, "own": own, "bench": bench, "bench_local": bench_local is not None,
-            "fits": fits, "fwritten": fwritten, "done": done, "accounts": accounts, "running": running, "tables": tables,
+            "fits": fits, "fwritten": fwritten, "done": done, "wall": wall, "accounts": accounts, "running": running, "tables": tables,
             "quota_known": bool(accounts), "offer": offer, "missing": missing, "doc": doc, "trial_states": trials, "own_versions": rl.current_versions(rows)}
 
 
@@ -509,12 +559,20 @@ def _json_row(r):
     return {**r, "cell": None if r["cell"] is None else rp.cell_str(r["cell"])}
 
 
+def _json_surplus(sp):
+    if sp is None:
+        return None
+    return {**sp, "cheapest_cell": None if sp["cheapest_cell"] is None else rp.cell_str(sp["cheapest_cell"])}
+
+
 def report(run):
     res = run["res"]
     return {
         "kind": res["kind"], "bar": res["bar"], "fallback_used": res["fallback_used"],
         "fallback": rp.cell_str(res["fallback"]), "pick": _json_row(res["pick"]),
-        "accounts": [_json_row(r) for r in res["accounts"]], **({"trial": res["trial"]} if res.get("trial") else {}),
+        "accounts": [_json_row(r) for r in res["accounts"]],
+        **({"surplus": _json_surplus(res["surplus"])} if res.get("surplus") else {}),
+        **({"trial": res["trial"]} if res.get("trial") else {}),
         "try": res.get("try"), "notes": res.get("notes", []), "quota_unknown": res.get("quota_unknown", False),
         "fits_age_h": run["fits_age_h"], "fits_stale": run["fits_stale"], "bench_local": run["bench_local"],
         "offer_missing": run["offer_missing"], "bench_stale": run["bench_stale"], "bad_rows": run["bad"],
@@ -526,7 +584,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 
 def _cmd(script, args):
-    return f"uv run --no-project python {os.path.join(HERE, script)} {args}"
+    # script mode: uv reads the PEP 723 header (numpy); `uv run python <script>` skips it -> ModuleNotFoundError
+    return f"uv run --no-project --quiet {os.path.join(HERE, script)} {args}"
 
 
 def notes(rep):
@@ -548,10 +607,43 @@ def notes(rep):
     return out
 
 
+def _wall_str(row):
+    w, n = row.get("wall_min"), row.get("wall_n") or 0
+    if w is None:
+        return "-"
+    if n >= rp.OWN_MIN_N:
+        return f"t {w:.0f} m ({n})"
+    return f"~t {w:.0f} m ({n or 'prior'})"
+
+
+def _surplus_line(p, sp):
+    lbl = _acct_label(p)
+    # This S6 comparison uses added P; at_reset7 now includes used7.
+    at_reset = "-" if sp.get("pace_added7") is None else f"{sp['pace_added7']:.0f}"
+    left7, cap7 = p.get("left_pct"), p.get("cap7")
+    cap_left = None if left7 is None else (min(left7, cap7) if cap7 is not None else left7)
+    cap_str = "-" if cap_left is None else f"{cap_left:.0f}"
+    now7 = "-" if p.get("now7") is None else f"{p['now7']:.2f}"
+    clamp7 = "-" if p.get("clamp7") is None else f"{p['clamp7']:.2f}"
+    if sp["basis"] == "no timed cell":
+        detail = f"{p['cell']} (no timed cell)"
+    else:
+        cw = "-" if sp.get("cheapest_wall_min") is None else f"{sp['cheapest_wall_min']:.0f} min"
+        n = sp["wall_n"]
+        if sp["basis"] == "prior":
+            evidence = f"n {n} + prior" if n else "prior"
+            timing = f"~{sp['wall_min']:.0f} min ({evidence})"
+        else:
+            timing = f"{sp['wall_min']:.0f} min (n {n})"
+        detail = f"{p['cell']} {timing} vs cheapest {sp['cheapest_cell']} {cw}"
+    return f"SURPLUS {lbl}: at reset {at_reset} % of {cap_str} % (now7 {now7} %/h < clamp7 {clamp7} %/h): {detail}"
+
+
 def print_report(rep):
     for line in notes(rep):
         print(line)
     p = rep["pick"]
+    sp = rep.get("surplus")
     if p is None:
         print(f"PICK none ({rep['kind']}): no open account")
     elif p.get("quota_unknown"):
@@ -564,20 +656,24 @@ def print_report(rep):
             fb += f" [{p['replaces']} is off or not trusted: strongest trusted on this account]"
         band = f" ({p['band7'][0]:.2f}-{p['band7'][1]:.2f})" if p.get("band7") else ""
         c5_str = "-" if p["c5_p80"] is None else f"{p['used5']:.0f}+{p['run5']:.0f}+{p['c5_p80']:.0f}"
-        cost = "uncosted (no fit)" if p["c7"] is None else f"cheapest there {p['c7']:.2f}{band} %7d; 5h {c5_str} of 100"
+        how = "fastest there" if sp and sp["basis"] in ("wall", "prior") else "cheapest there"
+        cost = "uncosted (no fit)" if p["c7"] is None else f"{how} {p['c7']:.2f}{band} %7d; 5h {c5_str} of 100"
         own_count = f"{p['pass_weight']:.1f}/{p['pass_weight'] + p['fail_weight']:.1f}"
         print(f"PICK {p['cell']} @{_acct_label(p)}{fb}: passes {p['P']:.2f} (own {own_count}, bar {rep['bar']:.2f}); "
               f"most room {p['room']:.2f} ({p['left_pct']:.0f} % left, {p['time_left_pct']:.0f} % of the week left); {cost}")
+        if sp:
+            print(_surplus_line(p, sp))
     for r in rep["accounts"]:
         lbl = _acct_label(r)
         cell = r["cell"] or "-"
+        wall = _wall_str(r)
         if r.get("quota_unknown"):
-            print(f"  {r['harness']:<18} {cell:<34} quota unknown")
+            print(f"  {r['harness']:<18} {cell:<34} {wall:>14}  quota unknown")
             continue
         room = "-" if r["room"] is None else f"{r['room']:.2f}"
         fit5 = "-" if r["fit5"] is None else f"{r['fit5']:.0f}"
         tag = f"closed: {r['closed']}" if r["closed"] else ("first" if r["first"] else "open")
-        print(f"  {lbl:<18} {cell:<34} room {room:>6}  5h {fit5:>4}  {tag}")
+        print(f"  {lbl:<18} {cell:<34} room {room:>6}  5h {fit5:>4}  {wall:>14}  {tag}")
     if rep.get("trial"):
         print(rep["trial"]["line"])
     if rep.get("try"):
@@ -592,7 +688,9 @@ def pick_log_row(run):
     res = run["res"]
     p = res["pick"]
     pick = None if p is None else {"model": p["cell"][0], "effort": p["cell"][1], "harness": p["cell"][2], "budget": rl.budget_id(p["budget"])}
-    return rl.pick_row(run["now"], res["kind"], rl.caller_project(None), pick, None if p is None else p["P"], None if p is None else p["room"])
+    sp = res.get("surplus")
+    surplus = None if sp is None else {"basis": sp["basis"], "n": sp["wall_n"]}
+    return rl.pick_row(run["now"], res["kind"], rl.caller_project(None), pick, None if p is None else p["P"], None if p is None else p["room"], surplus=surplus)
 
 
 def cmd_rank(a):
@@ -638,7 +736,8 @@ def board_report(i, kinds):
             "rows": [{"cell": rp.cell_str(row["cell"]), "model": row["model"], "effort": row["effort"], "harness": row["harness"],
                       "P": row["P"], "pass_weight": row["pass_weight"], "fail_weight": row["fail_weight"],
                       "benchmark_usd": row["benchmark_usd"], "usd": row["usd"], "cost": row["usd_src"] or "cost unknown",
-                      "costs": row["costs"], "own_cost_n": row["own_cost_n"], "prior": row["prior"],
+                      "costs": row["costs"], "own_cost_n": row["own_cost_n"], "wall_min": row["wall_min"], "wall_n": row["wall_n"], "wall_src": row["wall_src"],
+                      "prior": row["prior"],
                       "source_scores": row["source_scores"], "trusted": row["trusted"], "effort_measured": row["effort_measured"], "state": board_state(row)}
                      for row in table["rows"]],
         }
@@ -655,18 +754,19 @@ def cmd_board(a):
     for kind in kinds:
         table = i["tables"][kind]
         print(f"{kind} (bar {table['bar']:.2f}; fallback {rp.cell_str(table['fallback'])})")
-        print(f"  {'MODEL':<28} {'EFFORT':<8} {'HARNESS':<13} {'P':>5} {'OWN P/F':>11} {'BENCH $':>10} {'FUSED $':>11} {'OWN N':>5}  %7D by plan / scores / prior / state")
+        print(f"  {'MODEL':<28} {'EFFORT':<8} {'HARNESS':<13} {'P':>5} {'OWN P/F':>11} {'BENCH $':>10} {'FUSED $':>11} {'OWN N':>5} {'TIME':>14}  %7D by plan / scores / prior / state")
         for row in table["rows"]:
             usd = "cost unknown" if row["usd"] is None else f"${row['usd']:.4f}"
             bench = "-" if row["benchmark_usd"] is None else f"${row['benchmark_usd']:.4f}"
             own = f"{row['pass_weight']:.1f}/{row['fail_weight']:.1f}"
+            wall = _wall_str(row)
             plan_costs = ", ".join(f"{plan} {cost['pct7d']:.2f}" for plan, cost in row["costs"].items() if cost["pct7d"] is not None) or "no plan fit"
             scores = ", ".join(f"{source} {score:.4g}" for source, score in row["source_scores"].items()) or "no benchmark score"
             source = row["prior"]
             effort = "" if row["effort_measured"] else "; effort not measured"
             version = i.get("own_versions", {}).get(rp.model_key(row["model"]))
             version_text = f"; own {'-'.join(map(str, version))}" if version else ""
-            print(f"  {row['model']:<28} {row['effort']:<8} {row['harness']:<13} {row['P']:>5.2f} {own:>11} {bench:>10} {usd:>11} {row['own_cost_n']:>5}  {plan_costs}; {scores}; {source}; {board_state(row)}{effort}{version_text}")
+            print(f"  {row['model']:<28} {row['effort']:<8} {row['harness']:<13} {row['P']:>5.2f} {own:>11} {bench:>10} {usd:>11} {row['own_cost_n']:>5} {wall:>14}  {plan_costs}; {scores}; {source}; {board_state(row)}{effort}{version_text}")
 
 
 def _write_trial(state, model, record):

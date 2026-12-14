@@ -1,14 +1,14 @@
-import "../chunks/chunk-JLRO7XXL.mjs";
+import "../chunks/chunk-JSB5YLDV.mjs";
 import {
   main
-} from "../chunks/chunk-KAA2M7KT.mjs";
-import "../chunks/chunk-OINTL2ZZ.mjs";
-import "../chunks/chunk-5WKPJOB3.mjs";
-import "../chunks/chunk-2YKTLJUS.mjs";
-import "../chunks/chunk-77LYFTOV.mjs";
-import "../chunks/chunk-XFH2R724.mjs";
-import "../chunks/chunk-5OSVYZTX.mjs";
+} from "../chunks/chunk-2GMYWKMQ.mjs";
+import "../chunks/chunk-ETIMHWVS.mjs";
+import "../chunks/chunk-F53IDPRV.mjs";
+import "../chunks/chunk-YI5Y6YAG.mjs";
+import {
+  platformOf
+} from "../chunks/chunk-BVE4724N.mjs";
 
 // plugins/agent-pm-kit/hooks/dispatch-log.mjs
-await main();
+await main(platformOf(process.argv));
 //# sourceMappingURL=dispatch-log.mjs.map

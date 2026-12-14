@@ -1,16 +1,3 @@
-import "../../../chunks/chunk-JLRO7XXL.mjs";
-import {
-  runTool
-} from "../../../chunks/chunk-2YKTLJUS.mjs";
-import {
-  PM,
-  WORKER,
-  role,
-  sticky
-} from "../../../chunks/chunk-77LYFTOV.mjs";
-import {
-  hookError
-} from "../../../chunks/chunk-XFH2R724.mjs";
 import {
   CODE_KEY,
   DOCS_TABLE,
@@ -19,14 +6,28 @@ import {
   canonPath,
   docsPaths,
   findRoot,
+  hookError,
   indexKey,
   keyPath,
   layoutOn,
   optInLines,
   projectRoot
-} from "../../../chunks/chunk-5OSVYZTX.mjs";
+} from "../../../chunks/chunk-JSB5YLDV.mjs";
+import {
+  runTool
+} from "../../../chunks/chunk-YI5Y6YAG.mjs";
+import {
+  PM,
+  WORKER,
+  platformOf,
+  platformTools,
+  readHookEvent,
+  renderHookOutput,
+  role,
+  sticky
+} from "../../../chunks/chunk-BVE4724N.mjs";
 
-// plugins/agent-pm-kit/skills/project-docs/hooks/notes-stop-core.mjs
+// plugins/agent-pm-kit/skills/project-docs/hooks/notes-stop-core.ts
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
@@ -151,8 +152,8 @@ function hasMarker(abs) {
 function markedFiles(root) {
   return codeFiles(root).filter((p) => hasMarker(join(root, p)));
 }
-var EDIT_TOOLS = /* @__PURE__ */ new Set(["Edit", "Write", "MultiEdit"]);
-function editRows(root, keep) {
+function editRows(root, platform, keep) {
+  const editTools = new Set(platformTools(platform).edit);
   const rows = [];
   const log = docsPaths(root).hookLog;
   for (const name of [`${log}.1`, log]) {
@@ -170,17 +171,17 @@ function editRows(root, keep) {
       } catch {
         continue;
       }
-      if (EDIT_TOOLS.has(row.tool)) rows.push(row);
+      if (editTools.has(row.tool)) rows.push(row);
     }
   }
   return rows;
 }
-function sessionEdits(root, sid) {
-  return new Set(editRows(root, (l) => l.includes(sid)).filter((r) => r.session === sid).map((r) => r.file));
+function sessionEdits(root, sid, platform) {
+  return new Set(editRows(root, platform, (l) => l.includes(sid)).filter((r) => r.session === sid).map((r) => r.file));
 }
-function ownFiles(root, sid) {
+function ownFiles(root, sid, platform) {
   const base = `${canonPath(root)}/`;
-  return new Set([...sid ? sessionEdits(root, sid) : []].filter((f) => typeof f === "string").map(canonPath).filter((f) => f.startsWith(base)).map((f) => f.slice(base.length)));
+  return new Set([...sid ? sessionEdits(root, sid, platform) : []].filter((f) => typeof f === "string").map(canonPath).filter((f) => f.startsWith(base)).map((f) => f.slice(base.length)));
 }
 var ACTIVE_SECS = 600;
 var liveAt = (transcript, now) => {
@@ -190,10 +191,10 @@ var liveAt = (transcript, now) => {
     return false;
   }
 };
-function heldFiles(root, sid) {
+function heldFiles(root, sid, platform) {
   const base = `${canonPath(root)}/`;
   const latest = /* @__PURE__ */ new Map();
-  for (const row of editRows(root, (l) => l.includes('"PreToolUse"'))) {
+  for (const row of editRows(root, platform, (l) => l.includes('"PreToolUse"'))) {
     const f = typeof row.file === "string" ? canonPath(row.file) : "";
     if (f.startsWith(base)) latest.set(f.slice(base.length), row);
   }
@@ -205,10 +206,10 @@ function heldFiles(root, sid) {
   }
   return held;
 }
-function markedCodeFiles(root, sid) {
+function markedCodeFiles(root, sid, platform) {
   if (!sid) return [];
   const keys = /* @__PURE__ */ new Set();
-  for (const file of sessionEdits(root, sid)) {
+  for (const file of sessionEdits(root, sid, platform)) {
     let m;
     try {
       m = indexKey(root, file);
@@ -267,7 +268,7 @@ function say(message) {
   return { kind: "notice", message };
 }
 function notesStop(ev, { statePrefix = "", mode = "stop" } = {}) {
-  const root = projectRoot(ev?.cwd || process.cwd());
+  const root = projectRoot(ev.cwd || process.cwd());
   if (!root) return void 0;
   const pm = pmSession(ev);
   if (mode === "prompt" && !pm) return void 0;
@@ -276,8 +277,8 @@ function notesStop(ev, { statePrefix = "", mode = "stop" } = {}) {
     prefix: statePrefix,
     prompt: mode === "prompt",
     worker: !pm,
-    held: () => held ??= heldFiles(root, ev?.session_id),
-    own: () => own ??= ownFiles(root, ev?.session_id)
+    held: () => held ??= heldFiles(root, ev.sessionId, ev.platform),
+    own: () => own ??= ownFiles(root, ev.sessionId, ev.platform)
   };
   if (mode === "prompt") {
     const parts = [driftCheck(root, ev, ctx), oneLineCheck(root, ctx)].filter(Boolean).map((o) => o.message);
@@ -285,13 +286,14 @@ function notesStop(ev, { statePrefix = "", mode = "stop" } = {}) {
   }
   const notes = notesCheck(root, ev, ctx);
   if (pm || notes?.kind === "block") return notes;
+  const notesMessage = notes;
   const drift = driftCheck(root, ev, ctx);
-  if (drift?.kind === "block") return notes ? { kind: "block", reason: `${drift.reason}
+  if (drift?.kind === "block") return notesMessage ? { kind: "block", reason: `${drift.reason}
 
-${notes.message}` } : drift;
-  const base = notes && drift ? say(`${notes.message}
+${notesMessage.message}` } : drift;
+  const base = notesMessage && drift ? say(`${notesMessage.message}
 
-${drift.message}`) : notes ?? drift;
+${drift.message}`) : notesMessage ?? drift;
   const nudge = oneLineCheck(root, ctx);
   if (!nudge) return base;
   return base ? tell(`${nudge.message}
@@ -311,8 +313,8 @@ ${failure}`, ctx);
 ${report}`, ctx);
     }
   }
-  const own = worktreeMarked(root, ev?.cwd);
-  const marked = [.../* @__PURE__ */ new Set([...markedFiles(root), ...own.keys, ...markedCodeFiles(root, ev?.session_id)])];
+  const own = worktreeMarked(root, ev.cwd);
+  const marked = [.../* @__PURE__ */ new Set([...markedFiles(root), ...own.keys, ...markedCodeFiles(root, ev.sessionId, ev.platform)])];
   if (!marked.length) return gateCheck(root);
   const shown = marked.slice(0, 3).join(", ");
   const worktree = own.keys.length ? ` In this worktree (${own.dir}): run it from there.` : marked.some((m) => m.startsWith(CODE_KEY)) ? " A code-root file in a worktree: `--checkout <worktree>`." : "";
@@ -417,7 +419,7 @@ function freshFindings(findings, baseline) {
 function parseFindings(out) {
   return out.split("\n").map((l) => l.trimEnd()).filter((l) => l.trim() && !/^===/.test(l) && !/Read-only: nothing was changed\.$/.test(l));
 }
-var pmSession = (ev) => role(ev ?? {}) === PM;
+var pmSession = (ev) => role(ev) === PM;
 function driftCheck(root, ev, ctx) {
   if (!layoutOn(root)) return void 0;
   const fingerprint = docsFingerprint(root);
@@ -451,7 +453,7 @@ function driftCheck(root, ev, ctx) {
   const fresh = seeding ? [] : freshFindings(open, old.filter((f) => !isHeld(f)));
   const areas = parseAreas(readFileSync(docsPaths(root).optIn, "utf8"));
   writeFileSync(statePath, JSON.stringify({ ...state, fingerprint: holding ? state.fingerprint : fingerprint, checks, baseline: [...open, ...heldOld] }));
-  const me = ownerOf(ev?.cwd ?? root);
+  const me = ownerOf(ev.cwd ?? root);
   const theirs = fresh.filter((f) => {
     const o = areaOwner(areas, findingPath(f));
     return o && o !== me;
@@ -588,7 +590,10 @@ function oneLineCheck(root, ctx) {
 }
 var OWNER_LINE = /^owner:\s*(\S+)(?:\s+(.+?))?\s*$/i;
 function parseAreas(text) {
-  return optInLines(text).filter((l) => !KEYED_LINE.test(l)).map((l) => l.split(/\s+/)).filter((p) => p.length >= 2).map(([area, owner]) => ({ area: area.replace(/^(\.\/)?(docs\/)?/, ""), owner })).sort((a, b) => b.area.length - a.area.length);
+  return optInLines(text).filter((l) => !KEYED_LINE.test(l)).map((l) => l.split(/\s+/)).filter((p) => p.length >= 2).map((p) => {
+    const [area, owner] = p;
+    return { area: area.replace(/^(\.\/)?(docs\/)?/, ""), owner };
+  }).sort((a, b) => b.area.length - a.area.length);
 }
 var areaOwner = (areas, rel) => rel === void 0 ? void 0 : areas.find((a) => rel === a.area || rel.startsWith(a.area.endsWith("/") ? a.area : `${a.area}/`))?.owner;
 var findingPath = (f) => f.trim().match(/^([^\s:`]+\.\w+):/)?.[1]?.replace(/^docs\//, "");
@@ -635,32 +640,24 @@ function blockOnce(root, key, reason, ctx) {
   writeFileSync(stamp, JSON.stringify({ ...state, blocked: [...blocked, id] }));
   return { kind: "block", reason };
 }
-function main() {
+function main(platform) {
   if (process.argv[2] === "--code-files") {
     process.stdout.write(JSON.stringify(codeFiles(resolve(process.argv[3]))));
     process.exit(0);
   }
-  let raw = "";
-  process.stdin.on("data", (c) => raw += c);
-  process.stdin.on("end", () => {
-    try {
-      const mode = process.argv[2] === "prompt" ? "prompt" : "stop";
-      const ev = JSON.parse(raw);
-      const o = notesStop(ev, { mode });
-      const noted = (text) => sticky("notes-stop", pmSession(ev) ? PM : WORKER, text);
-      if (o?.kind === "block") process.stdout.write(JSON.stringify({ decision: "block", reason: noted(o.reason) }));
-      else if (o?.kind === "notice") {
-        process.stdout.write(JSON.stringify({ systemMessage: o.message }));
-      } else if (o?.kind === "context") {
-        process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: mode === "prompt" ? "UserPromptSubmit" : "Stop", additionalContext: noted(o.message) } }));
-      }
-    } catch (e) {
-      hookError("notes-stop", e);
-    }
-    process.exit(0);
-  });
+  try {
+    const mode = process.argv[2] === "prompt" ? "prompt" : "stop";
+    const ev = readHookEvent(platform);
+    const outcome = notesStop(ev, { mode });
+    if (!outcome) return;
+    const noted = (text) => sticky("notes-stop", pmSession(ev) ? PM : WORKER, text);
+    const output = outcome.kind === "block" ? { kind: "block", reason: noted(outcome.reason) } : outcome.kind === "notice" ? outcome : { kind: "context", event: mode === "prompt" ? "UserPromptSubmit" : "Stop", text: noted(outcome.message) };
+    process.stdout.write(renderHookOutput(platform, output));
+  } catch (e) {
+    hookError("notes-stop", e);
+  }
 }
 
 // plugins/agent-pm-kit/skills/project-docs/hooks/notes-stop.mjs
-main();
+main(platformOf(process.argv));
 //# sourceMappingURL=notes-stop.mjs.map

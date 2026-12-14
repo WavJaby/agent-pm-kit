@@ -1,25 +1,37 @@
-import "../chunks/chunk-JLRO7XXL.mjs";
+#!/usr/bin/env node
+import {
+  hookError,
+  stateRoot
+} from "../chunks/chunk-JSB5YLDV.mjs";
 import {
   current
-} from "../chunks/chunk-OS2FXXSY.mjs";
+} from "../chunks/chunk-JFUWRN4R.mjs";
 import {
-  hookError
-} from "../chunks/chunk-XFH2R724.mjs";
-import {
-  stateRoot
-} from "../chunks/chunk-5OSVYZTX.mjs";
+  dispatchedPlatform,
+  platformOf,
+  readHookEvent
+} from "../chunks/chunk-BVE4724N.mjs";
+
+// plugins/agent-pm-kit/lib/session-acct.ts
+import { appendFileSync, mkdirSync } from "node:fs";
+import { basename, join } from "node:path";
+var CODEX_ACCT = "codex";
+function account(platform) {
+  return platform === "codex" ? { acct: CODEX_ACCT, cfg: basename(dispatchedPlatform(platform).configDir()) } : current();
+}
+function main(platform) {
+  try {
+    const ev = readHookEvent(platform);
+    const a = account(platform);
+    const thread = process.env.AGENT_PM_KIT_WORKER ? `thread:delegated-task:worker-run:${process.env.AGENT_PM_KIT_WORKER}` : process.env.T3CODE_THREAD_ID ?? "";
+    const row = { t: Math.floor(Date.now() / 1e3), session_id: ev.sessionId, acct: a.acct, cfg: a.cfg, source: ev.source, thread };
+    mkdirSync(stateRoot(), { recursive: true });
+    appendFileSync(join(stateRoot(), "session-acct.jsonl"), JSON.stringify(row) + "\n");
+  } catch (e) {
+    hookError("session-acct", e);
+  }
+}
 
 // plugins/agent-pm-kit/hooks/session-acct.mjs
-import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-try {
-  const p = JSON.parse(readFileSync(0, "utf8") || "{}");
-  const a = current();
-  const thread = process.env.AGENT_PM_KIT_WORKER ? `thread:delegated-task:worker-run:${process.env.AGENT_PM_KIT_WORKER}` : process.env.T3CODE_THREAD_ID ?? "";
-  const row = { t: Math.floor(Date.now() / 1e3), session_id: p.session_id ?? null, acct: a.acct, cfg: a.cfg, source: p.source ?? null, thread };
-  mkdirSync(stateRoot(), { recursive: true });
-  appendFileSync(join(stateRoot(), "session-acct.jsonl"), JSON.stringify(row) + "\n");
-} catch (e) {
-  hookError("session-acct", e);
-}
+main(platformOf(process.argv));
 //# sourceMappingURL=session-acct.mjs.map

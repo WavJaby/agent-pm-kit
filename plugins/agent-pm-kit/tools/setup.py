@@ -12,7 +12,7 @@ The skill (skills/setup/SKILL.md) asks the user; this tool only does what a choi
   --keep: installed rule names (".md" optional) whose file in <state>/rules is the user's: no apply, --platform included, overwrites it (a missing one is still installed).
     Recorded as setup.json "keep"; omitted -> the recorded set; "" -> none (shipped text back). A name outside the installed set -> refused, nothing changed; a recorded one that left the set is removed with its file.
     compare marks each row of a kept file "kept": true.
-  Module questions come from rules/modules.json {name: {question, example, binds, settings_keys, group?, default?, label?}}; a group (members share group, one question, one label each, one default) is one question with one answer. A module is on = rules imported and the set counts it; no set recorded yet -> on, a group member only as its default (module_on = lib/modules.mjs moduleOn).
+  Module questions come from rules/modules.json {name: {question, example, binds, settings_keys, group?, default?, label?}}; a group (members share group, one question, one label each, one default) is one question with one answer. A module is on = rules imported and the set counts it; no set recorded yet -> on, a group member only as its default (module_on = lib/modules.ts moduleOn).
   The link goes into every dir of this config dir's config-links group (primary + mirrors share CLAUDE.md, not rules/). CLAUDE.md is never written. A rules/agent-pm-kit that is a real dir or a link elsewhere = conflict: JSON {conflicts}, rc 1, nothing changed.
   A CLAUDE.md still holding the retired @-import block (<!-- agent-pm-kit:begin --> .. end) -> compare and apply refuse until migration 0.1.19_rules_dir moved it. A setup.json from before modules (a choice, no "modules"; or choice "merge", per-rule merge retired) -> compare and apply refuse until migration 0.1.19_rules_modules converted it.
   A setup.json naming flat installed names (one-directory <state>/rules, before the audience split) -> compare and apply refuse, sync does nothing, until migration 0.1.25_rules_split converted it.
@@ -35,6 +35,10 @@ The skill (skills/setup/SKILL.md) asks the user; this tool only does what a choi
   settings --platform codex: <home>/rules/agent-pm-kit.rules = prefix_rule(decision="forbidden") per snippets permissions.deny entry, checked with `codex execpolicy check` when codex is on PATH.
   compare lists `older_pm_kit` sections of the user's files (match same | differs); apply refuses while a `same` one is loaded; drop-old removes them (+ --sections named differs ones) on the user's yes.
   A file at setup's path that setup did not write = conflict, rc 1, nothing changed; a failed write puts every file of that apply back. backup --platform saves every file setup may write; `restore DIR` undoes.
+`hooks --platform codex [--remove]`: per Codex home, appends one group per dispatcher event (SessionStart UserPromptSubmit PreToolUse PostToolUse PreCompact Stop) at the end of that event's list in <home>/hooks.json,
+  command `node "<state>/launch.mjs" hook <Event> --platform codex`, timeout CODEX_HOOK_TIMEOUT; foreign groups and their positions unchanged; idempotent; records them in setup.json platforms."codex-hooks";
+  --remove deletes only recorded groups. Backup first. Never writes config.toml [hooks.state]: the user trusts the 6 hooks once (output "next": Codex CLI /hooks or the app's Settings > Hooks).
+`language [TAG]`: writes <state>/options.json reply_language, the one source every platform's hooks and tools read (other keys kept); no TAG shows it; TAG a BCP-47 tag (en, zh-TW), "" = none.
 `t3 yes|no`: records the user's T3 Code answer as setup.json "t3" (true|false); false keeps the pacing bands' T3 text (self-queued /compact) off even inside a T3 session.
 `antigravity [yes|no]`: no answer -> JSON {"agy": path | null} (tools.json, PATH, the installer's directory). yes -> stores agy's path in <state>/tools.json "agy" (scheduled jobs start with a minimal PATH) and records setup.json "antigravity": true,
 so quota_sample runs the official agy `/usage` (0 tokens) every 300 s; rc 1 when agy is not found. no -> records false: the sampler stays off.
@@ -56,7 +60,7 @@ a different scalar is a conflict, listed and kept unless its dotted path is in -
   delete --files a,b: deletes those store files after backup, on the user's yes; a file outside the project's stores -> refused. remove: reverts every off where the file still holds what setup wrote.
 
 Reads: rules/{shared,pm,worker}/*.md, rules/modules.json, rules/modules/*.md, settings/snippets.json, <config>/rules/agent-pm-kit, ~/.gemini, every Codex home, .claude-plugin/plugin.json, <config>/{CLAUDE.md,settings.json}, every account's config dir, <state>/{setup.json,config-links.json,tools.json}, PATH
-Writes: backup, restore, settings change the files named above; sync: <state>/rules/{shared,pm,worker}, <state>/setup.json, <codex home>/AGENTS.override.md; apply/remove: <state>/rules, <state>/setup.json, <config>/rules/agent-pm-kit{,-personal} per group dir, <state>/personal/ when absent; --platform: ~/.gemini/config/rules/agent-pm-kit-*.md, <codex home>/{AGENTS.override.md,rules/agent-pm-kit.rules,config.toml (--store-root)}, drop-old: the user's AGENTS.md / GEMINI.md; links apply writes a backup, <state>/config-links.json and the links in each mirror dir
+Writes: backup, restore, settings change the files named above; sync: <state>/rules/{shared,pm,worker}, <state>/setup.json, <codex home>/AGENTS.override.md; apply/remove: <state>/rules, <state>/setup.json, <config>/rules/agent-pm-kit{,-personal} per group dir, <state>/personal/ when absent; --platform: ~/.gemini/config/rules/agent-pm-kit-*.md, <codex home>/{AGENTS.override.md,rules/agent-pm-kit.rules,config.toml (--store-root),hooks.json (hooks)}, drop-old: the user's AGENTS.md / GEMINI.md; links apply writes a backup, <state>/config-links.json and the links in each mirror dir
 Default: mutating
 """
 import argparse, glob, hashlib, json, os, re, shutil, stat, subprocess, sys, tempfile
@@ -64,7 +68,7 @@ from datetime import datetime
 
 PLUGIN_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 sys.path.insert(0, os.path.join(PLUGIN_ROOT, "skills", "delegation-orchestrator", "scripts"))
-from _paths import LOCK_STALE_S, LOCK_WAIT_S, NAME, agy_path, codex_homes, config_dirs, locked, personal_index, replace, state_root  # the one Python home of the name and the state root (lib/paths.mjs is the other)
+from _paths import BCP47, LOCK_STALE_S, LOCK_WAIT_S, NAME, agy_path, codex_homes, config_dirs, locked, personal_index, replace, state_root  # the one Python home of the name and the state root (lib/paths.ts is the other)
 RULES_DIR = os.path.join(PLUGIN_ROOT, "rules")  # core rule files in shared/ pm/ worker/; modules.json + modules/ beside them (MOD_ROOT)
 AUDIENCES = ("shared", "pm", "worker")  # one dir per audience, the same in <state>/rules; only shared/ reaches a platform's global rules, pm/ + worker/ come from the role-rules hook
 BINDS_DIR = {"all": "shared", "pm": "pm", "workers": "worker"}  # a module's binds -> its audience dir
@@ -184,7 +188,7 @@ def pick_modules(names):
 
 def rules_sha(modules=(), core_dir=None, mod_root=None):
     """sha256 over name NUL bytes NUL per core rule file ("<audience>/<stem>.md", sorted), then modules.json, then modules/<name>.md per chosen module the manifest lists (sorted).
-    A chosen module's text, the module list and the core change it; an unchosen module's text does not. lib/rules.mjs rulesSha computes the same (tests/test_parity.py)."""
+    A chosen module's text, the module list and the core change it; an unchosen module's text does not. lib/rules.ts rulesSha computes the same (tests/test_parity.py)."""
     root = mod_root or core_dir or MOD_ROOT[0]
     h = hashlib.sha256()
     parts = [(f"{n}.md", f) for n, f in rule_files(core_dir)] + [("modules.json", os.path.join(root, "modules.json"))]
@@ -705,7 +709,7 @@ def save_keep(keep):
 
 
 def counted_in(name, m, rec):
-    """-> whether the record counts module name, choice aside (lib/modules.mjs counted decides the same, tests/test_parity.py). rec {} = no record.
+    """-> whether the record counts module name, choice aside (lib/modules.ts counted decides the same, tests/test_parity.py). rec {} = no record.
     A group no member of rec["offered"] belongs to (the setup never asked it) -> its default member, so its rule loads before any answer; a group offered with no member chosen -> none; else rec["modules"]; no "modules" -> every non-group module."""
     e = m.get(name, {})
     g = e.get("group")
@@ -725,7 +729,7 @@ def recorded_modules():
 
 def module_on(name, rec=None, mod_root=None):
     """Module choice recorded -> on iff rules imported and counted_in (declined rules: all off); no "modules" recorded (no setup yet, an older record) -> counted_in for no record.
-    lib/modules.mjs moduleOn decides the same for the hooks (tests/test_parity.py)."""
+    lib/modules.ts moduleOn decides the same for the hooks (tests/test_parity.py)."""
     m = manifest(mod_root)
     rec = setup_record() if rec is None else rec
     if not isinstance(rec, dict) or "modules" not in rec:
@@ -759,7 +763,7 @@ def apply(cfg, choice, modules=None, keep=None):
 
 def set_unchanged(rec):
     """-> True when this plugin ships the rule set rec installed: offered == the manifest's module names (no new module question) and installed == core names + the chosen modules' installed names in manifest order.
-    Then only texts changed, which sync applies without asking. lib/rules.mjs setUnchanged decides the same (tests/test_parity.py)."""
+    Then only texts changed, which sync applies without asking. lib/rules.ts setUnchanged decides the same (tests/test_parity.py)."""
     if not all(isinstance(rec.get(k), list) for k in ("installed", "modules", "offered")):
         return False
     m = list(manifest())
@@ -1314,11 +1318,97 @@ def platform_remove(plat):
     return out
 
 
+# Codex hooks (S2 H1 a): one launcher group per event the dispatcher (hooks/run.mjs via `launch.mjs hook`) serves, in each home's hooks.json.
+# Codex trusts a user hooks.json handler by its definition hash (event, matcher, handler config) under a positional key
+# `<hooks file>:<event_snake>:<group i>:<handler j>` in config.toml [hooks.state] -> command + timeout fixed, groups only appended (an insert shifts a foreign group's i
+# and drops its trust); plugin updates never re-ask. [hooks.state] is the user's consent: never written here.
+CODEX_HOOK_EVENTS = ("SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PreCompact", "Stop")
+CODEX_HOOK_ENTRY_MAX = 130  # largest per-entry timeout in hooks/hooks.json (Stop entries) = the dispatcher's own outer bound (hook-run.ts outerTimeoutSec); selftest checks it
+CODEX_HOOK_START = 10  # node start + dispatcher load + merge around the parallel entries: P6 measured hooks <= 3 ms inside node, node start unmeasured -> the smallest entry timeout in hooks.json as margin
+CODEX_HOOK_TIMEOUT = CODEX_HOOK_ENTRY_MAX + CODEX_HOOK_START  # seconds; a change re-asks trust for all 6 groups
+# Past a handler's additionalContextLimit Codex writes its additionalContext to a temp file and gives the model a truncated preview (unset = 2,500; 0 = never; codex-rs/hooks/src/output_spill.rs).
+# hooks.json key `additionalContextLimit`: codex-rs/protocol/src/hooks.rs HookHandlerConfig::Command; tokens = UTF-8 bytes / 4 (codex-rs/utils/string/src/truncate.rs approx_token_count).
+# The dispatcher merges every entry of an event into one output -> one limit holds them all. Measured PM first-prompt note, every rule module, full ledger: 3,665 tokens English, 5,958 Chinese; a live run 4,327.
+# Ceiling of the entries' own char caps: rules 9,000 ASCII + project state 10,000 all CJK (3 bytes each) + 2,000 other -> (9,000 + 30,000 + 2,000) / 4 = 10,250. Above it, not 0: a runaway note still goes to a file.
+CODEX_CONTEXT_LIMIT = 12_000
+CODEX_CONTEXT_EVENTS = ("SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse")  # the events that emit additionalContext; on PreCompact / Stop Codex warns and ignores the key (hooks/src/engine/discovery.rs)
+CODEX_TRUST_STEP = "trust the agent-pm-kit hooks once per Codex home: Codex CLI `/hooks`, or the Codex app's Settings > Hooks"
+
+
+def codex_hook_group(event):
+    state = state_root().replace("\\", "/")
+    handler = {"type": "command", "command": f'node "{state}/launch.mjs" hook {event} --platform codex', "timeout": CODEX_HOOK_TIMEOUT}
+    if event in CODEX_CONTEXT_EVENTS:
+        handler["additionalContextLimit"] = CODEX_CONTEXT_LIMIT
+    return {"hooks": [handler]}
+
+
+def codex_hooks_file(h):
+    return os.path.join(h, "hooks.json")
+
+
+def codex_hooks(remove=False):
+    """`hooks --platform codex [--remove]`: appends setup's groups to each home's hooks.json (never inserts or reorders), records them in setup.json platforms."codex-hooks"
+    {home: {event: group}}; a recorded group that differs from today's (state dir or timeout changed) is replaced in place (same i). --remove deletes only recorded groups.
+    Unparseable hooks.json or a non-list event value = conflict, that home untouched. Backup first; `restore DIR` undoes."""
+    homes = codex_homes()
+    if not homes:
+        return {"present": False}
+    rec = dict(platforms_record().get("codex-hooks") or {})
+    out = {"backup": backup_files([codex_hooks_file(h) for h in homes]), "homes": [], "conflicts": []}
+    for h in homes:
+        p = codex_hooks_file(h)
+        key = os.path.abspath(h)
+        raw = read_bytes(p)
+        try:
+            doc = json.loads(raw.decode("utf-8-sig")) if raw and raw.strip() else {}
+            hooks = doc.setdefault("hooks", {}) if isinstance(doc, dict) else None
+            if not isinstance(hooks, dict) or any(not isinstance(hooks.get(e, []), list) for e in CODEX_HOOK_EVENTS):
+                raise ValueError("hooks is not an object of event lists")
+        except ValueError as e:
+            out["conflicts"].append({"path": p, "status": "conflict", "error": str(e)[:200]})
+            continue
+        mine = dict(rec.get(key) or {})
+        row = {"home": h, "file": p, "added": [], "replaced": [], "removed": [], "same": []}
+        for ev in CODEX_HOOK_EVENTS:
+            arr, old = hooks.get(ev, []), mine.get(ev)
+            if remove:
+                if old is not None and old in arr:
+                    arr.remove(old)
+                    row["removed"].append(ev)
+                mine.pop(ev, None)
+                if ev in hooks and not arr:
+                    del hooks[ev]
+                continue
+            new = codex_hook_group(ev)
+            if new in arr:
+                row["same"].append(ev)
+            elif old is not None and old in arr:
+                arr[arr.index(old)] = new
+                row["replaced"].append(ev)
+            else:
+                arr.append(new)
+                row["added"].append(ev)
+            hooks[ev] = arr
+            mine[ev] = new
+        if mine:
+            rec[key] = mine
+        else:
+            rec.pop(key, None)
+        if row["added"] or row["replaced"] or row["removed"]:
+            write_bytes(p, (json.dumps(doc, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
+        out["homes"].append(row)
+    save_platform("codex-hooks", rec or None)
+    if not remove:
+        out["next"] = CODEX_TRUST_STEP
+    return out
+
+
 def platform_targets(plat):
     """-> every path setup may write for plat: what backup --platform saves."""
     if plat == "antigravity":
         return user_files(plat) + list(agy_paths().values()) + [t3_manifest(d) for d in t3_instances()]
-    return [p for h in codex_homes() for p in (*codex_paths(h), os.path.join(h, "config.toml"))]
+    return [p for h in codex_homes() for p in (*codex_paths(h), os.path.join(h, "config.toml"), codex_hooks_file(h))]
 
 
 def backup_files(paths):
@@ -1477,11 +1567,11 @@ AGY_MEMORY_RULE = (b"---\ntrigger: always_on\n---\n\n"
 AGY_MEMORY_FILE = (".agents", "rules", f"{NAME}-memory.md")  # workspace rule dir Antigravity loads from cwd up to the .git root; Knowledge has no switch
 
 
-PROJECT_SETTINGS = ("settings.json", "settings.local.json")  # read at the checkout Claude runs in; a linked worktree does not read the main checkout's (probe 2026-12-07, 2.1.337) (= lib/memory.mjs)
+PROJECT_SETTINGS = ("settings.json", "settings.local.json")  # read at the checkout Claude runs in; a linked worktree does not read the main checkout's (probe 2026-12-07, 2.1.337) (= lib/memory.ts)
 
 
 def project_key(root):
-    """Claude Code's dir name for a project under <config>/projects/: every char but [A-Za-z0-9] -> "-" (= lib/memory.mjs projectKey). Very long paths get a hash suffix upstream: not handled."""
+    """Claude Code's dir name for a project under <config>/projects/: every char but [A-Za-z0-9] -> "-" (= lib/memory.ts projectKey). Very long paths get a hash suffix upstream: not handled."""
     return re.sub(r"[^A-Za-z0-9]", "-", os.path.abspath(root))
 
 
@@ -2342,6 +2432,61 @@ def platforms_selftest(ok, run):
         ok("platforms" not in read_json(os.path.join(h, st, "setup.json")), "codex remove: record left")
 
 
+def codex_hooks_selftest(ok, run):
+    """hooks --platform codex on temp homes: absent; append-only beside foreign groups (their i kept); rerun no byte; a foreign group added later stays put; remove only setup's; conflict untouched."""
+    events = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PreCompact", "Stop"]  # spec (plan S2 H1), written out
+    with open(os.path.join(PLUGIN_ROOT, "hooks", "hooks.json"), encoding="utf-8") as f:
+        touts = [x["timeout"] for gs in json.load(f)["hooks"].values() for g in gs for x in g["hooks"] if "timeout" in x]
+    ok(CODEX_HOOK_ENTRY_MAX == max(touts) and CODEX_HOOK_START == min(touts), f"codex hooks: timeout constants drifted from hooks/hooks.json {sorted(set(touts))}")
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as h:
+        ok(run(h, "hooks", "--platform", "codex") == {"present": False}, "codex hooks absent: not present")
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as h:
+        home = os.path.join(h, ".codex")
+        os.makedirs(home)
+        p = os.path.join(home, "hooks.json")
+        fa = {"matcher": "startup", "hooks": [{"type": "command", "command": "foreign-a", "timeout": 5}]}
+        fb, fc = {"hooks": [{"type": "command", "command": "foreign-b"}]}, {"hooks": [{"type": "command", "command": "foreign-c"}]}
+        fp = {"hooks": [{"type": "command", "command": "foreign-perm"}]}
+        foreign = {"hooks": {"SessionStart": [fa], "Stop": [fb, fc], "PermissionRequest": [fp]}}
+        write_bytes(p, json.dumps(foreign).encode())
+        a = run(h, "hooks", "--platform", "codex")
+        doc = read_json(p)["hooks"]
+        state = os.path.join(h, f".{NAME}").replace("\\", "/")
+        limit = {e: {"additionalContextLimit": 12000} for e in ("SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse")}  # the events Codex reads the key on, written out
+        mine = lambda ev: {"hooks": [{"type": "command", "command": f'node "{state}/launch.mjs" hook {ev} --platform codex', "timeout": max(touts) + min(touts), **limit.get(ev, {})}]}
+        ok(doc["SessionStart"] == [fa, mine("SessionStart")] and doc["Stop"] == [fb, fc, mine("Stop")] and doc["PermissionRequest"] == [fp]
+           and all(doc[e] == [mine(e)] for e in events if e not in ("SessionStart", "Stop")), f"codex hooks: not appended after foreign groups: {doc}")
+        ok(a["homes"][0]["added"] == events and "/hooks" in a.get("next", "") and os.path.isdir(a.get("backup", "")), f"codex hooks: output {a}")
+        ok(not os.path.exists(os.path.join(home, "config.toml")), "codex hooks: config.toml written")
+        rec = read_json(os.path.join(h, f".{NAME}", "setup.json"))["platforms"]["codex-hooks"]
+        ok(rec == {os.path.abspath(home): {e: mine(e) for e in events}}, f"codex hooks: record {rec}")
+        b1 = read_bytes(p)
+        ok(run(h, "hooks", "--platform", "codex")["homes"][0]["same"] == events and read_bytes(p) == b1, "codex hooks: rerun changed hooks.json")
+        d = read_json(p)
+        fd = {"hooks": [{"type": "command", "command": "foreign-d"}]}
+        d["hooks"]["Stop"].append(fd)
+        write_bytes(p, json.dumps(d).encode())
+        run(h, "hooks", "--platform", "codex")
+        ok(read_json(p)["hooks"]["Stop"] == [fb, fc, mine("Stop"), fd], "codex hooks: rerun moved a later foreign group")
+        # an earlier install's groups (no limit), as hooks.json and setup.json hold them: the rerun replaces each at its own index
+        old = lambda ev: {"hooks": [{k: v for k, v in mine(ev)["hooks"][0].items() if k != "additionalContextLimit"}]}
+        rp = os.path.join(h, f".{NAME}", "setup.json")
+        d, s = read_json(p), read_json(rp)
+        d["hooks"] = {e: [old(e) if g == mine(e) else g for g in gs] for e, gs in d["hooks"].items()}
+        s["platforms"]["codex-hooks"] = {os.path.abspath(home): {e: old(e) for e in events}}
+        write_bytes(p, json.dumps(d).encode())
+        write_bytes(rp, json.dumps(s).encode())
+        u = run(h, "hooks", "--platform", "codex")["homes"][0]
+        ok(u["replaced"] == list(limit) and u["added"] == [] and read_json(p)["hooks"]["Stop"] == [fb, fc, mine("Stop"), fd]
+           and read_json(p)["hooks"]["SessionStart"] == [fa, mine("SessionStart")], f"codex hooks: earlier groups not replaced in place {u}")
+        r = run(h, "hooks", "--platform", "codex", "--remove")
+        ok(read_json(p)["hooks"] == {"SessionStart": [fa], "Stop": [fb, fc, fd], "PermissionRequest": [fp]} and r["homes"][0]["removed"] == events, f"codex hooks remove: {read_json(p)}")
+        ok("codex-hooks" not in (read_json(os.path.join(h, f".{NAME}", "setup.json")).get("platforms") or {}), "codex hooks remove: record kept")
+        write_bytes(p, b"{not json")
+        c = run(h, "hooks", "--platform", "codex", rc=1)
+        ok(read_bytes(p) == b"{not json" and c["conflicts"][0]["path"] == p, f"codex hooks: conflict {c}")
+
+
 def modules_selftest(ok, run):
     """Rule modules on a fixture manifest (--fake-modules; the shipped set is empty): compare rows, the flat installed set, the recorded set (kept when --modules is omitted,
     shared by Antigravity and Codex), rules_sha scope, a retired merge record refused, a broken manifest refused. Expected values are literals or spec_sha."""
@@ -2435,7 +2580,7 @@ def modules_selftest(ok, run):
 
 def group_selftest(ok, run):
     """Rule groups on fixture manifests: each manifest refusal names its group or module; pick_modules refuses two members of one group; counted_in and module_on give the same
-    answers on the record cases (tests/test_parity.py runs them against lib/modules.mjs); sync after a group appears in an unchanged-offered record installs its default member."""
+    answers on the record cases (tests/test_parity.py runs them against lib/modules.ts); sync after a group appears in an unchanged-offered record installs its default member."""
     cs = {"group": "cs", "question": "Which?", "example": "e", "binds": "pm", "settings_keys": []}
     tidy = {"question": "Tidy?", "example": "t", "binds": "pm", "settings_keys": []}
 
@@ -2957,6 +3102,9 @@ def selftest():
         run(home, "apply", "--choice", "skip")
         ok(read_json(os.path.join(home, "." + NAME, "setup.json")).get("t3") is False, "apply dropped the t3 answer")
         ok(run(home, "t3", "yes") == {"t3": True}, "t3 yes: record")
+        ok(run(home, "language", "zh-TW") == {"reply_language": "zh-TW"} and read_json(os.path.join(home, "." + NAME, "options.json")) == {"reply_language": "zh-TW"}, "language zh-TW: options.json")
+        ok(run(home, "language") == {"reply_language": "zh-TW"}, "language: show")
+        ok(run(home, "language", "") == {"reply_language": ""} and read_json(os.path.join(home, "." + NAME, "options.json")) == {"reply_language": ""}, "language none: empty tag kept")
         fake_agy = os.path.join(home, "fake-agy.exe")
         open(fake_agy, "w").close()
         with open(os.path.join(home, "." + NAME, "tools.json"), "w", encoding="utf-8") as f:
@@ -2973,6 +3121,7 @@ def selftest():
     links_selftest(ok, run)
     rules_link_selftest(ok, run)
     platforms_selftest(ok, run)
+    codex_hooks_selftest(ok, run)
     personal_selftest(ok, run)
     modules_selftest(ok, run)
     group_selftest(ok, run)
@@ -2984,7 +3133,7 @@ def selftest():
     ok(real_after == real_before, "the real config dir changed")
     ok((sorted(os.listdir(real_state)) if os.path.isdir(real_state) else None) == real_state_before, "the real state root changed")
     ok(real_other() == real_other_before, "a real Codex home or ~/.gemini changed")
-    print(f"{'FAIL' if fails else 'PASS'} selftest: {len(fails)} failures, rules, rules-link, rule modules, rules sync, rule tree guards, config-links, Antigravity and Codex fixture homes, personal store")
+    print(f"{'FAIL' if fails else 'PASS'} selftest: {len(fails)} failures, rules, rules-link, rule modules, rules sync, rule tree guards, config-links, Antigravity and Codex fixture homes, Codex hooks, personal store")
     return 1 if fails else 0
 
 
@@ -3024,8 +3173,8 @@ def platform_main(a, split):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("mode", nargs="?", choices=["backup", "restore", "compare", "apply", "remove", "settings", "drop-old", "links", "t3", "antigravity", "memory", "sync"])
-    ap.add_argument("path", nargs="?", help="restore: backup dir; links: plan or apply; t3: yes or no; antigravity: yes, no or nothing (detect); memory: status, off, list, delete or remove")
+    ap.add_argument("mode", nargs="?", choices=["backup", "restore", "compare", "apply", "remove", "settings", "drop-old", "links", "t3", "language", "antigravity", "memory", "sync", "hooks"])
+    ap.add_argument("path", nargs="?", help="restore: backup dir; links: plan or apply; t3: yes or no; language: BCP-47 tag or \"\" (none), omitted = show; antigravity: yes, no or nothing (detect); memory: status, off, list, delete or remove")
     ap.add_argument("--config-dir", help="Claude config dir (default: CLAUDE_CONFIG_DIR, else ~/.claude)")
     ap.add_argument("--choice", choices=["import", "skip"], help="apply: import = link core rules + the chosen modules to Claude; skip = remove our Claude rules link, with the module set still recorded")
     ap.add_argument("--modules", help="apply: comma-separated module names from rules/modules.json (\"\" = none; omitted = the recorded set)")
@@ -3042,6 +3191,7 @@ def main():
     ap.add_argument("--fail-write", action="append", default=[], help=argparse.SUPPRESS)  # selftest: a write to this path raises (restore path)
     ap.add_argument("--project", help="memory: the project's main checkout root (default: cwd)")
     ap.add_argument("--files", default="", help="memory delete: comma-separated files from `memory list`")
+    ap.add_argument("--remove", action="store_true", help="hooks --platform codex: delete only the groups setup recorded")
     ap.add_argument("--selftest", action="store_true", help="fixture homes in temp dirs; never touches the real config dir")
     a = ap.parse_args()
     if a.selftest:
@@ -3055,6 +3205,14 @@ def main():
         ap.error("--modules goes with apply")
     if a.keep is not None and a.mode != "apply":
         ap.error("--keep goes with apply")
+    if a.remove and a.mode != "hooks":
+        ap.error("--remove goes with hooks")
+    if a.mode == "hooks":
+        if a.platform != "codex":
+            ap.error("hooks needs --platform codex (Claude and Antigravity load the plugin's own hooks)")
+        out = codex_hooks(a.remove)
+        emit(out)
+        return 1 if out.get("conflicts") else 0
     if a.platform != "claude" and a.mode in ("backup", "compare", "apply", "remove", "settings", "drop-old"):
         return platform_main(a, split)
     if a.mode == "memory":
@@ -3126,6 +3284,17 @@ def main():
             ap.error("t3 needs yes or no")
         write_record({**setup_record(), "t3": a.path == "yes"})
         emit({"t3": a.path == "yes"})
+    elif a.mode == "language":
+        opts = os.path.join(state_root(), "options.json")
+        if a.path is None:
+            emit({"reply_language": read_json(opts).get("reply_language")})
+        else:
+            tag = a.path.strip()
+            if tag and not BCP47.match(tag):
+                ap.error("language takes a BCP-47 tag (en, zh-TW) or \"\" for none")
+            with locked(opts):
+                write_if_changed(opts, (json.dumps({**read_json(opts), "reply_language": tag}, indent=1, ensure_ascii=False) + "\n").encode("utf-8"))
+            emit({"reply_language": tag})
     elif a.mode == "antigravity":
         agy = agy_path()
         if a.path is None:

@@ -84,7 +84,7 @@ T = {
     "nochart_none": "沒有花費超過 ${m:g} 的整點，未繪圖", "nochart_nostep": "{n} 個整點有花費，但額度百分比沒有整數步進（+0%），沒有可算的 $/%，未繪圖",
     "trend_none": "趨勢未繪出", "notrend_few": "{none}：最長一段未排除的整點 {k} 個，需要至少 {min} 個（相鄰整點間隔 ≤ {span:g} h）", "notrend_tod": "{none}：未排除的整點 {k} 個，需要至少 {min} 個", "notrend_nostep": "{none}：核內 Σ Δ% 低於 {floor:g} %，沒有可算的 $/%",
     "qm_est": "額度估算", "qm_usd": "美元", "qm_th": "額度估算（5h / 7d）",
-    "qm_ratio": "{m} 5h/7d 比值 {r:.2f}（{lo:.2f}..{hi:.2f}）", "qm_ratio_none": "{m} 5h/7d 比值不可用，7d 無法推得",
+    "qm_ratio": "k75 推得的 5h/7d 比值 {r:.2f}（{lo:.2f}..{hi:.2f}）", "qm_ratio_none": "k75 比值不可用，7d 無法推得",
     "qm_basis_own": "帳號 {a} 擬合", "qm_basis_pooled": "池化權重", "qm_basis_fallback": "池化權重（帳號 {a} 的列不可用）",
     "qm_basis_derived": "由 5h ÷ 比值 {r:.2f} 推得", "qm_basis_none": "無可用權重",
     "qm_why_no5h": "池化 5h 權重也不可用，無法推得", "qm_why_noratio": "5h/7d 比值不可用，無法推得", "qm_why_unp": "未定價模型，沒有權重", "qm_why_free": "免費模型權重不可用",

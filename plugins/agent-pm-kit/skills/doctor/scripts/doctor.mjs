@@ -1,29 +1,33 @@
 #!/usr/bin/env node
 import {
-  NODE_MIN
-} from "../../../chunks/chunk-JLRO7XXL.mjs";
+  NODE_MIN,
+  codexHomes,
+  home,
+  stateRoot
+} from "../../../chunks/chunk-JSB5YLDV.mjs";
 import {
   configCommand,
   findExecutable,
   harnessStatus
-} from "../../../chunks/chunk-K2MIQSQT.mjs";
+} from "../../../chunks/chunk-X7GFA7ZM.mjs";
 import {
   pluginRoot
 } from "../../../chunks/chunk-A2FJXY6R.mjs";
 import {
   writeFileAtomic
-} from "../../../chunks/chunk-OINTL2ZZ.mjs";
-import "../../../chunks/chunk-NM3XUC2K.mjs";
-import "../../../chunks/chunk-OS2FXXSY.mjs";
+} from "../../../chunks/chunk-ETIMHWVS.mjs";
+import {
+  replyLanguageOf
+} from "../../../chunks/chunk-UMKRPMRU.mjs";
+import "../../../chunks/chunk-3J5C7ZSG.mjs";
+import "../../../chunks/chunk-JFUWRN4R.mjs";
 import {
   runBounded,
   toolArgv
-} from "../../../chunks/chunk-2YKTLJUS.mjs";
+} from "../../../chunks/chunk-YI5Y6YAG.mjs";
 import {
-  claudeDir,
-  home,
-  stateRoot
-} from "../../../chunks/chunk-5OSVYZTX.mjs";
+  configDir
+} from "../../../chunks/chunk-BVE4724N.mjs";
 
 // plugins/agent-pm-kit/lib/doctor.ts
 import fs3 from "node:fs";
@@ -79,6 +83,7 @@ function redactor(opts = {}) {
 import fs2 from "node:fs";
 import os2 from "node:os";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 var TAGS = ["rules-not-followed", "session-note-missing", "stop-loop-or-block", "slow-session", "quota-wrong", "routing-or-dispatch", "docs-state-wrong", "links-broken", "memory-wrong", "intake-or-search", "language"];
 var VERSION_TIMEOUT_MS = 3e4;
 var PREREQ_TIMEOUT_MS = VERSION_TIMEOUT_MS * 2;
@@ -106,13 +111,15 @@ var hookFix = { kind: "report", action: "File the rows with the doctor report.",
 var migrationsStaticFix = { kind: "offer", action: `Run migrate.py plan <ID> --project "<cwd>", then migrate.py apply <ID> --project "<cwd>" on the user's yes (apply restores on failure).`, owner: "agent-pm-kit" };
 var rulesClaudeStaticFix = { kind: "offer", action: 'Run setup.py backup --config-dir "<cfg>", then setup.py apply --choice import --config-dir "<cfg>" (or /agent-pm-kit:setup if not set up).', owner: "agent-pm-kit" };
 var rulesCodexStaticFix = { kind: "offer", action: "Run setup.py backup --platform codex, then setup.py apply --platform codex --choice import.", owner: "agent-pm-kit" };
+var CODEX_TRUST_STEP = "trust them once per home: Codex CLI `/hooks`, or the Codex app's Settings > Hooks";
+var hooksCodexStaticFix = { kind: "offer", action: `Run setup.py backup --platform codex, then setup.py hooks --platform codex; then ${CODEX_TRUST_STEP}.`, owner: "agent-pm-kit" };
 var rulesAgyStaticFix = { kind: "offer", action: "Run setup.py backup --platform antigravity, then setup.py apply --platform antigravity --choice import.", owner: "agent-pm-kit" };
 var configLinksStaticFix = { kind: "offer", action: 'Run node "<state>/launch.mjs" config-links relink.', owner: "agent-pm-kit" };
 var scheduledJobsStaticFix = { kind: "offer", action: "Run schedule.py install --job <job> on the user's yes.", owner: "agent-pm-kit" };
 var personalStoreStaticFix = { kind: "report", action: "Edit or delete the named entry, then run personal.py sync.", owner: "user" };
 var harnessesStaticFix = { kind: "offer", action: "Remove missing harnesses from worker.headless_harnesses with config.py set, or install the CLI and sign in.", owner: "agent-pm-kit" };
 var routingOfferStaticFix = { kind: "offer", action: "Run route.py offer --refresh (network: agy models).", owner: "agent-pm-kit" };
-var optionEnvStaticFix = { kind: "report", action: "File the report with this check's detail.", owner: "agent-pm-kit" };
+var replyLanguageStaticFix = { kind: "report", action: "File the report with this check's detail.", owner: "agent-pm-kit" };
 var pollHooksStaticFix = { kind: "report", action: "File the report; the sampler's poll should not fire plugin hooks.", owner: "agent-pm-kit" };
 var samplerRowsStaticFix = { kind: "report", action: "Sign in the missing account (CLAUDE_CONFIG_DIR=<dir> claude, then /login), or install the sample scheduled job.", owner: "user" };
 var otherPluginsStaticFix = { kind: "report", action: "Adjust the conflicting plugin's setting or pick one design corpus per repo.", owner: "user" };
@@ -460,6 +467,81 @@ var runRulesCodex = needsUv(async (ctx) => {
   const result = await runBounded(toolArgv(path.join(ctx.root, "tools", "setup.py"), ["compare", "--platform", "codex"]), { timeoutMs: RO_CHECK_TIMEOUT_MS, signal: ctx.signal });
   return classifyRulesCodex(result, ctx);
 });
+var CODEX_EVENT_SNAKE = { SessionStart: "session_start", UserPromptSubmit: "user_prompt_submit", PreToolUse: "pre_tool_use", PostToolUse: "post_tool_use", PreCompact: "pre_compact", Stop: "stop" };
+function codexTrustedKeys(toml) {
+  const unq = (k) => k.startsWith('"') ? JSON.parse(k) : k.slice(1, -1);
+  const out = /* @__PURE__ */ new Set();
+  let table = null;
+  for (const raw of toml.split(/\r?\n/)) {
+    const line = raw.trim();
+    const sub = line.match(/^\[\s*hooks\.state\.("(?:[^"\\]|\\.)*"|'[^']*')\s*\]$/);
+    if (sub) {
+      table = unq(sub[1]);
+      continue;
+    }
+    if (/^\[/.test(line)) {
+      table = /^\[\s*hooks\.state\s*\]$/.test(line) ? "" : null;
+      continue;
+    }
+    if (table === null) continue;
+    if (table && /^trusted_hash\s*=\s*["'][^"']+["']/.test(line)) out.add(table);
+    const inl = !table && line.match(/^("(?:[^"\\]|\\.)*"|'[^']*')\s*=\s*\{(.*)\}\s*$/);
+    if (inl && /(^|[,{\s])trusted_hash\s*=\s*["'][^"']+["']/.test(inl[2])) out.add(unq(inl[1]));
+  }
+  return out;
+}
+function classifyCodexHooks(recorded, homes) {
+  if (!homes.length) return { status: "not tested", reason: "no Codex home" };
+  const fold = (p) => {
+    const n = path.resolve(p).replace(/\\/g, "/");
+    return process.platform === "win32" ? n.toLowerCase() : n;
+  };
+  const rec = new Map(Object.entries(recorded ?? {}).map(([h, g]) => [fold(h), g]));
+  const missing = [], untrusted = [], unset = [];
+  for (const h of homes) {
+    const own = rec.get(fold(h.home));
+    if (!own) {
+      unset.push(h.home);
+      continue;
+    }
+    const file = path.join(h.home, "hooks.json");
+    const trusted = new Set([...codexTrustedKeys(h.toml)].map((k) => {
+      const m = k.match(/^(.*):([a-z_]+:\d+:\d+)$/);
+      return m ? `${fold(m[1])}:${m[2]}` : k;
+    }));
+    const events = h.hooks?.hooks ?? {};
+    for (const [ev, group] of Object.entries(own)) {
+      const arr = Array.isArray(events[ev]) ? events[ev] : [];
+      const i = arr.findIndex((g) => isDeepStrictEqual(g, group));
+      if (i < 0) {
+        missing.push(`${file} ${ev}`);
+        continue;
+      }
+      const handlers = group.hooks ?? [];
+      for (let j = 0; j < handlers.length; j++) {
+        if (!trusted.has(`${fold(file)}:${CODEX_EVENT_SNAKE[ev] ?? ev}:${i}:${j}`)) untrusted.push(`${file} ${ev}`);
+      }
+    }
+  }
+  const detail = { missing, untrusted, not_installed: unset };
+  if (missing.length) return { status: "fail", reason: `${missing.length} agent-pm-kit hook group(s) missing from hooks.json`, detail, fix: hooksCodexStaticFix };
+  if (unset.length === homes.length) return { status: "warn", reason: "Codex hooks not installed", detail, fix: hooksCodexStaticFix };
+  if (untrusted.length) return { status: "warn", reason: `${untrusted.length} agent-pm-kit hook(s) not trusted: ${CODEX_TRUST_STEP}`, detail, fix: { kind: "report", action: `In Codex, ${CODEX_TRUST_STEP}.`, owner: "user" } };
+  if (unset.length) return { status: "warn", reason: `Codex hooks not installed in ${unset.join(", ")}`, detail, fix: hooksCodexStaticFix };
+  return { status: "pass", reason: "hooks present and trusted" };
+}
+async function runHooksCodex(ctx) {
+  const read = (f) => {
+    try {
+      return fs2.readFileSync(f, "utf8");
+    } catch {
+      return "";
+    }
+  };
+  const homes = codexHomes().map((h) => ({ home: h, hooks: readJsonFile(path.join(h, "hooks.json")), toml: read(path.join(h, "config.toml")) }));
+  const platforms = readJsonFile(path.join(ctx.state, "setup.json"))?.platforms;
+  return classifyCodexHooks(platforms?.["codex-hooks"] ?? null, homes);
+}
 function classifyRulesAntigravity(out, ctx) {
   const refusal = migrationRefusal(out, ctx);
   if (refusal) return refusal;
@@ -669,66 +751,24 @@ var runRoutingOffer = needsUv(async (ctx) => {
   const result = await runBounded(toolArgv(path.join(ctx.root, "skills", "delegation-orchestrator", "scripts", "route.py"), ["offer"]), { timeoutMs: RO_CHECK_TIMEOUT_MS, signal: ctx.signal });
   return classifyRoutingOffer(result, ctx);
 });
-function classifyOptionEnv(configured, seen, saved, claudeVersion) {
-  if (seen === null) return { status: "not tested", reason: "no session since install" };
-  const detail = { configured, seen, options: saved };
-  if (configured === "set" && seen === "absent") {
-    if (claudeVersion) detail.claude = claudeVersion;
-    return {
-      status: "fail",
-      reason: "hooks do not receive plugin options: language hook off",
-      detail,
-      fix: { kind: "report", action: "File the report (hooks do not receive plugin options; Claude Code version is in detail).", owner: "agent-pm-kit" }
-    };
+function classifyReplyLanguage(saved, tag = "") {
+  if (saved === "absent") {
+    return { status: "warn", reason: "reply language not set: language note and lang-check are off", detail: {}, fix: { kind: "report", action: `Run the setup skill's reply language step (setup.py language <tag>, or "" for none).`, owner: "user" } };
   }
-  if (seen === "set" && saved !== "set") {
-    return {
-      status: "warn",
-      reason: "tools run from Bash do not see the language",
-      detail,
-      fix: { kind: "report", action: "Start a new session (SessionStart rewrites options.json).", owner: "user" }
-    };
+  if (saved === "malformed") {
+    return { status: "warn", reason: "reply_language in options.json is not a BCP-47 tag: ignored", detail: {}, fix: { kind: "report", action: "Rerun setup.py language <tag> with a BCP-47 tag (en, zh-TW).", owner: "user" } };
   }
-  if (configured === "set" && seen === "empty") {
-    return {
-      status: "warn",
-      reason: "configured set, hook saw empty",
-      detail,
-      fix: { kind: "report", action: "Start a new session or file the report.", owner: "agent-pm-kit" }
-    };
-  }
-  return { status: "pass", reason: `configured ${configured}, hook saw ${seen}, options.json ${saved}`, detail };
+  if (saved === "empty") return { status: "pass", reason: "reply language empty: no language hook", detail: {} };
+  return { status: "pass", reason: `reply language ${tag}`, detail: {} };
 }
-async function runOptionEnv(ctx) {
-  const probeFile = path.join(ctx.state, "probe.json");
-  if (!fs2.existsSync(probeFile)) return classifyOptionEnv("unset", null, "absent");
-  const probe = readJsonFile(probeFile);
-  const rawSeen = probe?.reply_language_env;
-  const seen = rawSeen === "set" || rawSeen === "empty" || rawSeen === "absent" ? rawSeen : "absent";
-  let configured = "unset";
-  const settings = readJsonFile(path.join(ctx.cfg, "settings.json"));
-  const pluginConfigs = settings?.pluginConfigs;
-  if (pluginConfigs && typeof pluginConfigs === "object" && !Array.isArray(pluginConfigs)) {
-    for (const [key, value] of Object.entries(pluginConfigs)) {
-      if (key.split("@")[0] === "agent-pm-kit" && value && typeof value === "object" && !Array.isArray(value)) {
-        const obj = value;
-        const opts = obj.options && typeof obj.options === "object" && !Array.isArray(obj.options) ? obj.options : obj;
-        const val = opts.reply_language;
-        if (typeof val === "string" && val.length > 0) configured = "set";
-        else if (val === "") configured = "empty";
-      }
-    }
-  }
-  const options = readJsonFile(path.join(ctx.state, "options.json"));
-  const rawSaved = options?.reply_language;
-  const saved = rawSaved === void 0 || rawSaved === null ? "absent" : rawSaved === "" ? "empty" : "set";
-  let claudeVersion;
-  if (configured === "set" && seen === "absent") {
-    const claude = findExecutable("claude");
-    const ver = await commandVersion(claude.exe, claude.shim, ["--version"], ctx);
-    claudeVersion = ver.version;
-  }
-  return classifyOptionEnv(configured, seen, saved, claudeVersion);
+async function runReplyLanguage(ctx) {
+  const opts = readJsonFile(path.join(ctx.state, "options.json"));
+  const raw = opts?.reply_language;
+  if (raw === void 0 || raw === null) return classifyReplyLanguage("absent");
+  if (typeof raw !== "string") return classifyReplyLanguage("malformed");
+  if (raw.trim() === "") return classifyReplyLanguage("empty");
+  const tag = replyLanguageOf(opts ?? {});
+  return tag ? classifyReplyLanguage("tag", tag) : classifyReplyLanguage("malformed");
 }
 function countFileLines(file) {
   try {
@@ -950,6 +990,15 @@ var CORE_CHECKS = [
     run: runRulesCodex
   },
   {
+    id: "hooks-codex",
+    group: "rules",
+    cost: "ro",
+    timeoutMs: RO_CHECK_TIMEOUT_MS,
+    symptoms: ["rules-not-followed", "session-note-missing"],
+    fix: hooksCodexStaticFix,
+    run: runHooksCodex
+  },
+  {
     id: "rules-antigravity",
     group: "rules",
     cost: "ro",
@@ -1004,13 +1053,13 @@ var CORE_CHECKS = [
     run: runRoutingOffer
   },
   {
-    id: "option-env",
+    id: "reply-language",
     group: "quota",
     cost: "ro",
     timeoutMs: VERSION_TIMEOUT_MS,
     symptoms: ["language"],
-    fix: optionEnvStaticFix,
-    run: runOptionEnv
+    fix: replyLanguageStaticFix,
+    run: runReplyLanguage
   },
   {
     id: "poll-hooks",
@@ -1400,7 +1449,7 @@ async function runDoctor(entryUrl, args) {
   const ctx = {
     root,
     state: stateRoot(),
-    cfg: typeof values["config-dir"] === "string" ? path2.resolve(values["config-dir"]) : claudeDir(),
+    cfg: typeof values["config-dir"] === "string" ? path2.resolve(values["config-dir"]) : configDir(),
     cwd: process.cwd(),
     uv: findExecutable("uv", { toolsJson: true }).exe,
     probePoll: Boolean(values["probe-poll"]),

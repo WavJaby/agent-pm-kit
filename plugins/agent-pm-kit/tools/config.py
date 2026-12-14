@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Shows and changes the per-skill config and the per-account policy.
+"""Shows and changes per-skill config and per-budget quota overrides.
 
 Skill config: shipped skills/<skill>/config.defaults.json ({key: {value, doc}}) + user <state>/<skill>/config.json (changed keys only). Tools read the effective value; skill and rule text name keys only.
   show [--skill S] [--doc]  every key: effective value, `default` or `user (default X)`; temporary overrides with their end (`until 17:30`, or `expired at`); user keys that are ignored (unknown key, wrong type) are listed with the reason.
@@ -12,19 +12,20 @@ Skill config: shipped skills/<skill>/config.defaults.json ({key: {value, doc}}) 
                             A plain set or unset of KEY drops the temporary overrides on KEY and its entries; the next write drops expired ones.
   unset KEY [--skill S]     back to the default.
   --skill is needed only when two skills ship the same key.
-Account policy: <state>/accounts.json "accounts" {acct: {plan, policy, policy_until, policy_end, reset_at, reset_ref, t3_provider}}; NAME as tools/accounts.py list prints it.
-  accounts                  every logged-in account: NAME, acct, policy in force (unlisted = pace), an override's end (`until` or `expired`), plan, t3_provider.
+Budget policy: <state>/accounts.json "accounts" {budget_key: {plan, policy, policy_until, policy_end, reset_at, reset_ref, t3_provider}}; keys are Claude account ids, "codex", or Antigravity group names.
+  accounts                  logged-in Claude accounts plus Codex and both Antigravity groups: NAME, budget key, policy in force (unlisted = pace), override end (`until` or `expired`), plan, t3_provider.
   accounts NAME [--policy pace|burn|unlimited|stop] [--until WHEN | --for DURATION] [--reset-at WHEN] [--plan LABEL] [--provider ID]
-                            set fields; an empty value removes the field. An account without a login on record: exit 2.
-                            --policy alone is permanent, except burn, unlimited and stop: burn and unlimited end at the account's next 7 d reset (resets_at of its latest usage-log reading while still ahead; none -> now + 7 d), stored as policy_until + policy_end "7d_reset".
+                            NAME is a Claude account name, "codex", or an Antigravity group; empty values remove fields. A Claude account without a login on record: exit 2.
+                            --plan and --provider apply only to Claude accounts.
+                            --policy alone is permanent, except burn, unlimited and stop: burn and unlimited end at the budget's next 7 d reset (latest usage-log reading while still ahead; none -> now + 7 d), stored as policy_until + policy_end "7d_reset".
                             stop alone ends at its even rate (7 d used at or under its linear share, ahead <= 0) or at that reset, stored as policy_until + policy_end "even". Set while already at or under its even rate, it ends at the next sampling; use --until / --for to hold it while behind.
                             Keep burn across a reset: set it again after the reset, or --until "" for a permanent one. With --until or --for it is an override: the account reads pace once its end has passed.
                             WHEN: HH:MM (local; today, or tomorrow once that time has passed) or an ISO-8601 datetime still in the future (else exit 2). DURATION: 30m, 3h or 2d from now.
                             --until "" or --for "" removes the end (permanent). --until or --for without --policy: exit 2.
-                            --reset-at WHEN: the manager will reset the account's 7 d window early at WHEN; quota_status paces the week toward it (need, ratio, linear, ahead). Stored as reset_at + reset_ref (resets_at of the latest reading while still ahead;
+                            --reset-at WHEN: the manager will reset the budget's 7 d window early at WHEN; quota_status paces the week toward it (need, ratio, linear, ahead). Stored as reset_at + reset_ref (resets_at of the latest reading while still ahead;
                             none -> the sampler fills it from the next reading); it ends when WHEN passes or the window resets. WHEN after the provider's own 7 d reset of the latest reading: exit 2. "" removes it. Independent of --policy.
                             Readers apply the time rule only and never rewrite the file. The sampler (quota_sample.py --write) writes the end at a 7 d window reset (and stop's even-rate end) within a minute of the reading; the next config.py write drops every expired override, its policy included, and every passed reset_at. Both write under <state>/accounts.json.lock.
-Hooks deliver the result: the PM's session start names every non-default value and each account's policy; the pace hook adds a CHANGE line when either file changes, and one line when an override ends.
+Hooks deliver the result: the PM's session start names every non-default value and each budget's policy; the pace hook adds a CHANGE line when either file changes, and one line when an override ends.
 
 Reads: skills/*/config.defaults.json, <state>/<skill>/config.json, <state>/accounts.json, <state>/usage-log.jsonl (7 d reset of a burn), lib/account.mjs candidates
 Writes: <state>/<skill>/config.json (set, unset), <state>/accounts.json (accounts with a field flag)
@@ -38,11 +39,10 @@ sys.path.insert(0, os.path.join(ROOT, "skills", "delegation-orchestrator", "scri
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _config  # noqa: E402
 import _paths  # noqa: E402
-import accounts as acc  # noqa: E402  NAME -> account, the one discovery
 import quota_lib as q  # noqa: E402  the one reader of an account's policy in force (policy_of, policy_expired) and the policy names (POLICIES)
 
 PLAN_FIELDS = {"plan": "plan", "provider": "t3_provider"}  # flag -> accounts.json key
-END_AT_RESET = {"burn": "7d_reset", "unlimited": "7d_reset", "stop": "even"}  # set without an end -> policy_until = the account's next 7 d reset; policy_end = how the sampler ends it early. A spend-everything week must not roll into the next one unasked
+END_AT_RESET = {"burn": "7d_reset", "unlimited": "7d_reset", "stop": "even"}  # set without an end -> policy_until = the budget's next 7 d reset; policy_end = how the sampler ends it early. A spend-everything week must not roll into the next one unasked
 UNIT_S = {"m": 60, "h": 3600, "d": 86400}  # --for units, seconds
 
 
@@ -254,25 +254,25 @@ def expiry_of(a, now):
     return None
 
 
-def latest_reset(acct):
-    """acct's 7 d resets_at of its newest usage-log reading; None without one."""
-    return (q.latest_7d([acct]).get(acct) or {}).get("reset")
+def latest_reset(budget, platform):
+    """Budget key's newest 7 d reset from its platform's usage-log rows; None without one."""
+    return (q.latest_7d([budget], platform=platform).get(budget) or {}).get("reset")
 
 
 def expire_stale(entries, now):
     """Write-time cleanup by the time rule: an expired override goes whole, policy included -- keeping the policy would revive it once policy_until is gone; a passed reset_at goes too.
     The end at a 7 d window reset or stop's even rate is the sampler's (quota_lib.end_at_window_reset, end_at_even_rate), written within a minute of the reading."""
-    for acct in list(entries):
-        e = entries[acct]
-        if "reset_at" in e and q.reset_at_of(entries, acct, now) is None:
+    for budget in list(entries):
+        e = entries[budget]
+        if "reset_at" in e and q.reset_at_of(entries, budget, now) is None:
             e.pop("reset_at")
             e.pop("reset_ref", None)
         if q.policy_expired(e, now):
-            entries[acct].pop("policy", None)
-            entries[acct].pop("policy_until", None)
-            entries[acct].pop("policy_end", None)
-        if not entries[acct]:
-            entries.pop(acct)
+            entries[budget].pop("policy", None)
+            entries[budget].pop("policy_until", None)
+            entries[budget].pop("policy_end", None)
+        if not entries[budget]:
+            entries.pop(budget)
 
 
 def policy_text(entries, acct, now):
@@ -290,40 +290,48 @@ def cmd_accounts(name, fields, expiry, now, reset_at=None):
     """fields: policy, plan, provider -> None (not given), "" (remove) or the value. expiry, reset_at: None, "" (remove) or epoch s."""
     pol = _paths.read_json(_paths.ACCOUNTS)
     entries = pol.setdefault("accounts", {})
+    targets = q.budget_targets()
     if name is None:
-        for c in acc.usage_refresh.candidates():
-            if c["acct"]:
-                e = entries.get(c["acct"], {})
-                ra = q.reset_at_of(entries, c["acct"], now)
-                print(f"{c['name']:<12} {c['acct']} " + policy_text(entries, c["acct"], now) + (f" reset-at {local_when(ra, now)}" if ra else "") + "".join(f" {f} {e[k]}" for f, k in PLAN_FIELDS.items() if e.get(k)))
+        for target in targets:
+            budget = target["acct"]
+            if budget:
+                e = entries.get(budget, {})
+                ra = q.reset_at_of(entries, budget, now)
+                print(f"{target['name']:<12} {budget} " + policy_text(entries, budget, now) + (f" reset-at {local_when(ra, now)}" if ra else "") + "".join(f" {f} {e[k]}" for f, k in PLAN_FIELDS.items() if e.get(k)))
         return 0
-    try:
-        c = acc.find(name)
-    except LookupError as e:
-        raise UsageError(str(e))
-    if not c["acct"]:
-        raise UsageError(f"{name!r} has no login on record ({c['dir']}): log in once, then set its policy")
+    matches = [target for target in targets if target["name"] == name]
+    if len(matches) > 1:
+        raise UsageError(f"{name!r} names {len(matches)} budgets")
+    if not matches:
+        known = ", ".join(target["name"] for target in targets if target["name"])
+        raise UsageError(f"no budget named {name!r}; known: {known or 'none'}")
+    target = matches[0]
+    if not target["acct"]:
+        raise UsageError(f"{name!r} has no login on record ({target['dir']}): log in once, then set its policy")
+    budget = target["acct"]
+    if target["platform"] != q.DEFAULT_PLATFORM and any(fields[k] is not None for k in PLAN_FIELDS):
+        raise UsageError("--plan and --provider apply only to Claude accounts")
     if any(v is not None for v in (*fields.values(), expiry, reset_at)):
         if fields["policy"] and fields["policy"] not in q.POLICIES:
             raise UsageError(f"policy {fields['policy']!r}: one of {', '.join(q.POLICIES)}")
         if expiry not in (None, "") and not fields["policy"]:
             raise UsageError("--until/--for needs --policy: the override names the policy it holds")
         # provider's 7 d reset of the newest reading, while still ahead; a passed one names an old window -> None (the sampler fills reset_ref from the next reading)
-        ref = latest_reset(c["acct"]) if reset_at or fields["policy"] in END_AT_RESET else None
+        ref = latest_reset(budget, target["platform"]) if reset_at or fields["policy"] in END_AT_RESET else None
         ref = ref if ref is not None and ref > now else None
         if reset_at and ref is not None and reset_at > ref:
             raise UsageError(f"--reset-at {local_when(reset_at, now)} is after the provider's own 7 d reset at {local_when(ref, now)}: the window resets there first; give an earlier time")
         with _paths.locked(_paths.ACCOUNTS):
             pol = _paths.read_json(_paths.ACCOUNTS)  # re-read under the lock: the sampler may have written since
             entries = pol.setdefault("accounts", {})
-            update_entry(entries, c["acct"], fields, expiry, reset_at, ref, now)
+            update_entry(entries, budget, fields, expiry, reset_at, ref, now)
             _paths.write_json(_paths.ACCOUNTS, pol)
-    print(f"{name} {c['acct']} " + json.dumps(entries.get(c["acct"], {})))
+    print(f"{name} {budget} " + json.dumps(entries.get(budget, {})))
     return 0
 
 
 def update_entry(entries, acct, fields, expiry, reset_at, ref, now):
-    """The write of cmd_accounts on entries (changed in place): expired overrides dropped first, then the given fields. ref = the provider's 7 d reset still ahead, or None."""
+    """The write of cmd_accounts on entries (changed in place): expired overrides dropped first, then the given fields. ref = the budget's 7 d reset still ahead, or None."""
     expire_stale(entries, now)
     e = entries.setdefault(acct, {})
     if fields["policy"] is not None:
@@ -379,7 +387,7 @@ def main(argv=None):
     p = sub.add_parser("unset", help="back to the default")
     p.add_argument("key", metavar="KEY")
     p.add_argument("--skill")
-    p = sub.add_parser("accounts", help="list or set account policy (with an optional end), plan, t3_provider by NAME")
+    p = sub.add_parser("accounts", help="list or set quota overrides by Claude, Codex, or Antigravity budget NAME")
     p.add_argument("name", metavar="NAME", nargs="?")
     p.add_argument("--policy", help=f"one of {', '.join(q.POLICIES)}; empty removes; alone it is permanent")
     end = p.add_mutually_exclusive_group()
