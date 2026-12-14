@@ -597,6 +597,27 @@ test("wait recovers a killed supervisor, ends the remaining tree and writes one 
   assert.equal(rows(f.ledger).filter((r) => r.t === "report").length, 1);
 }));
 
+test("a recorded supervisor PID reused by an unrelated live process reads as lost", () => fixture(async (f) => {
+  f.enable();
+  f.putBrief("pid-reuse");
+  const run = await f.start([], { mode: "hold" });
+  const grandchild = await f.grandchild(run.id);
+  process.kill(run.supervisor_pid, "SIGKILL");
+  await until(() => !pidAlive(run.supervisor_pid), "killed supervisor");
+  killProcessTree(run.child_pid);
+  await until(() => !pidAlive(run.child_pid), "original worker child");
+  await until(() => !pidAlive(grandchild), "original worker grandchild");
+  // The test process is alive and unrelated to the run; no start time it can have is "0", so the record names no process.
+  const file = path.join(f.runDir(run.id), "run.json");
+  fs.writeFileSync(file, JSON.stringify({ ...run, supervisor_pid: process.pid, supervisor_started: "0" }));
+  assert.match((await f.cli(["list"])).out, /^pid-reuse-1 lost /m);
+  const response = await f.cli(["wait", run.id]);
+  assert.equal(response.code, 1, response.err);
+  assert.equal(f.result(run.id).error, "supervisor lost");
+  assert.ok(pidAlive(process.pid));
+  await f.join(run);
+}));
+
 test("stop finalizes when the supervisor cannot acknowledge cancellation", () => fixture(async (f) => {
   f.enable();
   f.putBrief("stop-lost");

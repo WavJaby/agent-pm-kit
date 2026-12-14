@@ -47,7 +47,9 @@ type Run = {
   base: string | null;
   network: boolean;
   launcher_pid: number;
+  launcher_started: string | null;
   supervisor_pid: number | null;
+  supervisor_started: string | null;
   child_pid: number | null;
   child_started: string | null;
   started: string;
@@ -114,7 +116,28 @@ function alive(pid: number | null): boolean {
   catch (e) { if (errorCode(e) === "ESRCH") return false; if (errorCode(e) === "EPERM") return true; throw e; }
 }
 
-const supervised = (run: Run) => alive(run.supervisor_pid ?? run.launcher_pid);
+// Identity = PID + start time: Windows reuses a PID at once, so a bare PID never shows that its owner still lives.
+function selfStart(): string {
+  const started = processStart(process.pid);
+  if (!started) throw new Error("cannot read this process's start time");
+  return started;
+}
+
+// A dead PID answers without a query. A live PID whose start time cannot be read throws: neither running nor lost; a retry decides.
+// A PID that ends during the query reads as dead (the query fails on a gone process too).
+function owned(pid: number | null, started: string | null): boolean {
+  if (!pid || !alive(pid)) return false;
+  const now = processStart(pid);
+  if (now === null) {
+    if (!alive(pid)) return false;
+    throw new Error(`cannot read start time of PID ${pid}`);
+  }
+  return now === started;
+}
+
+const supervised = (run: Run) => run.supervisor_pid !== null
+  ? owned(run.supervisor_pid, run.supervisor_started)
+  : owned(run.launcher_pid, run.launcher_started);
 
 function processStart(pid: number): string | null {
   const opts = { encoding: "utf8", windowsHide: true, timeout: PROCESS_QUERY_MS } as const;
@@ -331,6 +354,7 @@ async function supervise(dir: string): Promise<void> {
     locked(runLock(dir), () => {
       if (fs.existsSync(completion(dir))) return;
       run.supervisor_pid = process.pid;
+      run.supervisor_started = selfStart();
       if (!fs.existsSync(stopFile(dir))) {
         started = spawnWorker(dir, run);
         run.child_pid = started.child.pid ?? null;
@@ -389,10 +413,12 @@ async function start(root: string, entry: string, args: string[]): Promise<numbe
   const text = spec.injectsBriefNotes
     ? [workerNote(root, project, validHarness), ...(repo ? [WORKTREE_NOTE] : []), brief].filter(Boolean).join("\n\n")
     : brief;
+  const launcherStarted = selfStart();
   const { id, dir } = claim(project, task);
   const run: Run = {
     id, project, harness: validHarness, model, effort, role, task, worktree: null, branch: null, base: null,
-    network: values.network ?? false, launcher_pid: process.pid, supervisor_pid: null, child_pid: null, child_started: null,
+    network: values.network ?? false, launcher_pid: process.pid, launcher_started: launcherStarted,
+    supervisor_pid: null, supervisor_started: null, child_pid: null, child_started: null,
     started: new Date().toISOString(), dispatch_session: process.env.CLAUDE_CODE_SESSION_ID ?? null, executable,
     ...(account ? { account } : {}),
   };
@@ -520,12 +546,13 @@ async function resume(mode: "answer" | "continue", root: string, entry: string, 
     }
     const executable = spec.resolveExecutable();
     const prompt = mode === "answer" ? (rawText.startsWith("CONSULT-ANSWER:") ? rawText : `CONSULT-ANSWER: ${rawText}`) : rawText;
+    const launcherStarted = selfStart();
     const { id, dir } = claimAttempt(chainId, latest.num + 1);
     const run: Run = {
       id, attempt_of: chainId, project: firstRun.project, harness: firstRun.harness, model: firstRun.model,
       effort: firstRun.effort, role: firstRun.role, task: firstRun.task, worktree: firstRun.worktree,
-      branch: firstRun.branch, base, network: firstRun.network, launcher_pid: process.pid,
-      supervisor_pid: null, child_pid: null, child_started: null, started: new Date().toISOString(),
+      branch: firstRun.branch, base, network: firstRun.network, launcher_pid: process.pid, launcher_started: launcherStarted,
+      supervisor_pid: null, supervisor_started: null, child_pid: null, child_started: null, started: new Date().toISOString(),
       dispatch_session: process.env.CLAUDE_CODE_SESSION_ID ?? firstRun.dispatch_session ?? null,
       executable, resume_session: session,
       ...(firstRun.account ? { account: firstRun.account } : {}),
