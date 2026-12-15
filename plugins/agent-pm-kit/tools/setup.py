@@ -8,8 +8,9 @@ The skill (skills/setup/SKILL.md) asks the user; this tool only does what a choi
   import links <config>/rules/agent-pm-kit -> <state>/rules/shared (junction on Windows, symlink elsewhere): only shared/ is global, hooks/role-rules.mjs gives pm/ or worker/ by role; skip links nothing.
   --modules: one set per person, shared by every platform (setup.json "modules"); omitted -> the recorded set (none recorded yet -> non-group modules + each group's default member: the fresh-install default); "" -> none.
   Removes only a file setup installed earlier and the set no longer holds (setup.json "installed"); any other .md there is the user's: never removed, listed by compare as a row {rule, status "foreign", path}
-    (Claude loads it through the link; Antigravity and Codex get the installed set only).
+    (every platform loads it: Claude through the link, Codex and Antigravity through their files, see shared_delivered).
   --keep: installed rule names (".md" optional) whose file in <state>/rules is the user's: no apply, --platform included, overwrites it (a missing one is still installed).
+    A kit name whose file is the user's (not installed before, other bytes) and not kept -> refused before any write (rename it or keep it).
     Recorded as setup.json "keep"; omitted -> the recorded set; "" -> none (shipped text back). A name outside the installed set -> refused, nothing changed; a recorded one that left the set is removed with its file.
     compare marks each row of a kept file "kept": true.
   Module questions come from rules/modules.json {name: {question, example, binds, settings_keys, group?, default?, label?}}; a group (members share group, one question, one label each, one default) is one question with one answer. A module is on = rules imported and the set counts it; no set recorded yet -> on, a group member only as its default (module_on = lib/modules.ts moduleOn).
@@ -18,18 +19,18 @@ The skill (skills/setup/SKILL.md) asks the user; this tool only does what a choi
   A setup.json naming flat installed names (one-directory <state>/rules, before the audience split) -> compare and apply refuse, sync does nothing, until migration 0.1.25_rules_split converted it.
   Records <state>/setup.json {version, rules_sha, choice, rules, modules, offered, installed, keep (when any)}; rules_sha covers core + chosen modules + the manifest; offered = the manifest's module names the user answered; skip records rules "declined" (reviewed, not imported: the nudge returns only when the shipped rules change). A second run with the same choice changes no byte.
   <state>/rules holds copies, not links: an unprivileged Windows file symlink fails (WinError 1314 / EPERM without Developer Mode) and a hard link breaks when the plugin or an editor replaces the file; `sync` keeps the copies current.
-`sync`: run detached by the bootstrap hook when an installed copy differs from this plugin root's file. Rewrites each installed, not kept file of <state>/rules from the plugin, regenerates each Codex override setup wrote (personal.py codex_sync);
+`sync`: run detached by the bootstrap hook when an installed copy differs from this plugin root's file. Rewrites each installed, not kept file of <state>/rules from the plugin, regenerates each Codex override setup wrote (personal.py codex_sync), writes or removes the Antigravity import files when imported (agy_sync);
   when the set is unchanged (set_unchanged: same core names, chosen modules and offered modules) also records the shipped rules_sha on the Claude record and each platform record whose choice is import (no setup nudge).
   A new core file, a dropped or new module: texts of the installed set still synced, rules_sha kept -> the setup nudge asks. No "installed" recorded -> nothing done. JSON {written, codex, recorded}.
   import also creates the personal store <state>/personal/ when absent (personal.py init_store: entries/, header-only index/INDEX.md, git repo; an existing store is never written)
   and links <config>/rules/agent-pm-kit-personal -> <state>/personal/index/ per group dir (output "personal": {store_created, linked}; a real dir or foreign link there = conflict as above).
 `remove`: deletes our rules/agent-pm-kit and rules/agent-pm-kit-personal links in each dir of the group (never the store) (a real dir or foreign link is listed as kept) and reverts the recorded settings changes.
 `--platform antigravity|codex` (default claude) on backup, compare, apply, remove, settings, drop-old: the same rules for the other platforms; one with no home (~/.gemini; CODEX_HOME, ~/.codex, ~/.codex-*) -> {"present": false}, nothing written.
-  Antigravity: apply writes ~/.gemini/config/rules/agent-pm-kit-<stem>.md per installed shared/ rule file (`trigger: always_on` + `@[<rule>](<absolute path of <state>/rules/<rule>.md>)`, inlined at load);
+  Antigravity: apply writes ~/.gemini/config/rules/agent-pm-kit-<stem>.md per shared_delivered rule (kit rules of shared/ + the user's own shared/ files; `trigger: always_on` + `@[<rule>](<absolute path of <state>/rules/shared/<rule>.md>)`, inlined at load); output agy_bytes = the inlined bytes (reported, never refused);
   plus agent-pm-kit-personal.md importing <state>/personal/index/INDEX.md the same way; a state path holding ")" or a line break is refused (agy's include pattern ends the path at the first ")"; spaces and "(" pass).
   Each T3 Code instance (~/.t3/userdata/providers/antigravity/<id>/) gets {"path": "<~/.gemini/config/rules>"} in config/rules.json (other entries kept; unparseable = conflict; an instance with its own config/rules/ is left out,
   t3_own_rules); compare lists each under t3; skip and remove take out only the entry setup added, and delete the file when setup made it and nothing is left.
-  Codex: apply generates <home>/AGENTS.override.md whole = AGENTS.md + the installed shared/ rule texts + <state>/personal/index/INDEX.md when present (Codex reads it instead of AGENTS.md); AGENTS.md is never written; setup.json keeps its sha (compare: agents_md_changed).
+  Codex: apply generates <home>/AGENTS.override.md whole = AGENTS.md + the shared_delivered rule texts + <state>/personal/index/INDEX.md when present (Codex reads it instead of AGENTS.md); AGENTS.md is never written; setup.json keeps its sha (compare: agents_md_changed).
   Import on either platform creates the personal store as Claude's does. --writable-root NAME=yes|no (codex, repeatable; NAME = personal | state-notes): adds / removes that kit dir in each home's config.toml [sandbox_workspace_write] writable_roots
   (setup.json platforms."codex-store-root"; a multi-line or non-list value = conflict, rc 1); remove --platform codex removes setup's entries.
   settings --platform codex: <home>/rules/agent-pm-kit.rules = prefix_rule(decision="forbidden") per snippets permissions.deny entry, checked with `codex execpolicy check` when codex is on PATH.
@@ -669,8 +670,12 @@ def installed_before():
 def copy_rules(modules, keep=()):
     """Writes core rules/<audience>/*.md + the chosen modules' rules/modules/<name>.md into <state>/rules/<audience>/ and records the names as setup.json "installed".
     Removes only what installed_before names and the set no longer holds (a module no longer chosen, a rule a newer version dropped): any other file is the user's.
-    A name in keep whose file exists stays as it is: the user's text."""
+    A name in keep whose file exists stays as it is: the user's text. A wanted name whose file is the user's (not installed before, not kept, other bytes) -> SystemExit before any write."""
     want = installed_names(modules)
+    prev = installed_before()
+    theirs = [r for r in want if r not in keep and r not in prev and os.path.isfile(installed_path(r)) and read_bytes(installed_path(r)) != read_bytes(source_file(r))]
+    if theirs:
+        raise SystemExit(f"{NAME}: {', '.join(theirs)} in {installed_dir()} is your own file under a plugin rule name: rename it, or keep it (apply --keep), then rerun")
     for rule in want:
         path = installed_path(rule)
         if rule not in keep or not os.path.isfile(path):
@@ -791,7 +796,9 @@ def sync_rules():
                    and write_if_changed(installed_path(r), read_bytes(source_file(r)))]
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         import personal
-        codex = personal.codex_sync()  # the override inlines <state>/rules: regenerated from the copies just written
+        codex = personal.codex_sync(shared_delivered(recorded_modules()))  # the override inlines <state>/rules: regenerated from the copies just written
+        agy_sync(rec)  # import files follow the set too: an own file added since the last setup reaches Antigravity at this session start
+        rec = setup_record()  # agy_sync saved platforms.antigravity.files: the write below must keep it
         same = set_unchanged(rec)
         if same:
             shipped = rules_sha(rec["modules"])
@@ -827,9 +834,18 @@ def agy_file(rule):
     return os.path.join(agy_rules_dir(), f"{NAME}-{rule}.md")
 
 
-def shared_stems(rules):
-    """-> stems of the installed names in shared/, in the given order: the part of an installed set a platform's global rules carry."""
-    return [r.split("/", 1)[1] for r in rules if r.startswith("shared/")]
+def own_shared():
+    """-> stems of the .md files in <state>/rules/shared/ that no kit name (core or any module, chosen or not) covers: the person's own rules."""
+    m = manifest()
+    kit = {n.split("/", 1)[1] for n in core_names() + [module_name(x, m) for x in m] if n.startswith("shared/")}
+    d = os.path.join(installed_dir(), "shared")
+    stems = [os.path.splitext(os.path.basename(f))[0] for f in glob.glob(os.path.join(d, "*.md"))] if os.path.isdir(d) else []
+    return sorted(s for s in stems if s not in kit)
+
+
+def shared_delivered(mods):
+    """-> stems every platform's global rules carry: the chosen kit rules of shared/ plus own_shared(). A module not chosen never (its file, if any, is off)."""
+    return sorted({n.split("/", 1)[1] for n in installed_names(mods) if n.startswith("shared/")} | set(own_shared()))
 
 
 PERSONAL = "personal"  # agy file agent-pm-kit-personal.md imports the store's INDEX.md (no rule file of that name)
@@ -988,13 +1004,44 @@ def agy_status(path, rule, recorded):
 
 
 def agy_paths():
-    """-> {stem: path} for every shared/ core rule and every module plus every agent-pm-kit-*.md already in the rules dir."""
-    out = {n.split("/", 1)[1]: None for n, _ in rule_files() if n.startswith("shared/")}
+    """-> {stem: path} for every shared/ rule shared_delivered, every module plus every agent-pm-kit-*.md already in the rules dir."""
+    out = {n: None for n in shared_delivered(recorded_modules())}
     out.update({n: None for n in manifest()})  # a pm or workers module: its file from an older set is removed
     out[PERSONAL] = None
     for f in glob.glob(os.path.join(agy_rules_dir(), f"{NAME}-*.md")):
         out[os.path.basename(f)[len(NAME) + 1:-3]] = None
     return {r: agy_file(r) for r in sorted(out)}
+
+
+def agy_plan():
+    """-> ([(path, bytes | None = remove)], conflicts) for the import files: every shared_delivered stem and the personal file written, every other file of ours removed.
+    A file of the user's under our name is a conflict, never replaced (listed only when a write was planned)."""
+    rec = platforms_record().get("antigravity") or {}
+    recorded = set((rec.get("files") or {}).values())
+    dlv = set(shared_delivered(recorded_modules()))
+    plan, conflicts = [], []
+    for r, p in agy_paths().items():
+        st = agy_status(p, r, recorded)
+        want = agy_text(r) if r in dlv or r == PERSONAL else None
+        if st == "conflict":
+            if want is not None:
+                conflicts.append({"path": p, "status": st, "detail": "not ours: never replaced; move it aside, then rerun"})
+            continue
+        plan.append((p, want))
+    return plan, conflicts
+
+
+def agy_sync(rec):
+    """sync: with Antigravity imported, its import files follow the installed set (written when missing or older, removed when gone); a conflict is left for apply to name. -> written paths."""
+    agy = (rec.get("platforms") or {}).get("antigravity") or {}
+    if agy.get("choice") != "import" or not os.path.isdir(gemini_dir()):
+        return []
+    plan, _ = agy_plan()
+    changed = write_set(plan)
+    files = {os.path.basename(p): sha(d) for p, d in plan if d is not None}
+    if files != agy.get("files"):
+        save_platform("antigravity", {**agy, "files": files})
+    return changed
 
 
 # T3 Code runs `agy acp --gemini-dir <instance>` and brings no config/rules/ into <instance>; agy also loads the folders <instance>/config/rules.json
@@ -1069,11 +1116,12 @@ def ours_head(path, head):
     return "ours" if b.decode("utf-8-sig", "replace").split("\n", 1)[0].rstrip("\r") == head else "conflict"
 
 
-def codex_override(agents_md, rules):
-    """-> AGENTS.override.md bytes: header, the user's AGENTS.md as it is, the text of each shared/ rule of the installed names rules from <state>/rules/shared, then the personal store's INDEX.md when present.
+def codex_override(agents_md, delivered):
+    """-> AGENTS.override.md bytes: header, the user's AGENTS.md as it is, the text of each delivered stem (shared_delivered), then the personal store's INDEX.md when present.
+    delivered comes from the caller: personal.py imports a second copy of this module that never sees a fixture manifest.
     Codex has no import syntax -> the index is copied in; personal.py sync regenerates the override through this function after each index change."""
     own = read_text(agents_md).rstrip("\n")
-    parts = [OVR_HEAD] + ([own] if own.strip() else []) + [read_text(installed_path(f"shared/{r}")).rstrip("\n") for r in sorted(shared_stems(rules))]  # by name, as Claude's rules/ dir and agy's file names; no text depends on the order
+    parts = [OVR_HEAD] + ([own] if own.strip() else []) + [read_text(installed_path(f"shared/{r}")).rstrip("\n") for r in delivered]  # by name, as Claude's rules/ dir and agy's file names
     index = read_text(personal_index()).rstrip("\n")
     parts += [index] if index.strip() else []
     return ("\n\n".join(parts) + "\n").encode("utf-8")
@@ -1099,7 +1147,8 @@ def platform_compare(plat):
         if not os.path.isdir(gemini_dir()):
             return {"present": False}
         recorded = set((rec.get("files") or {}).values())
-        files = [{"rule": r, "path": p, "status": agy_status(p, r, recorded)} for r, p in agy_paths().items()]
+        own = set(own_shared())
+        files = [{"rule": r, "path": p, "status": agy_status(p, r, recorded), **({"own": True} if r in own else {})} for r, p in agy_paths().items()]
         t3 = [{"dir": d, "path": t3_manifest(d), "status": t3_status(d)} for d in t3_instances()]
         return {"present": True, "dir": gemini_dir(), "files": files, **({"t3": t3} if t3 else {}), "older_pm_kit": olds(user_files(plat)),
                 "recorded": {k: rec.get(k) for k in ("choice", "rules")} if rec else None}
@@ -1141,21 +1190,16 @@ def platform_apply(plat, choice, roots=None, keep=None, *, update_t3=True):
             save_platform(plat, {**head, "files": rec.get("files") or {}, **({"t3": t3} if t3 else {})})
             return {"written": changed, **head, **({"conflicts": conflicts} if conflicts else {})}
         refuse_agy_path()
-        recorded = set((rec.get("files") or {}).values())
-        inlined = {r: installed_path(r) for r in rules if r.startswith("shared/")}
-        inlined = {r: p if r in kept and os.path.isfile(p) else source_file(r) for r, p in inlined.items()}  # the text agy will load
+        own = set(own_shared())
+        inlined = {}  # the text agy will load: the person's own file, a kept kit file, else the shipped one
+        for r in shared_delivered(mods):
+            p = installed_path(f"shared/{r}")
+            inlined[r] = p if r in own or (f"shared/{r}" in kept and os.path.isfile(p)) else source_file(f"shared/{r}")
         big = [f"{r}.md ({os.path.getsize(p)} B)" for r, p in inlined.items() if os.path.getsize(p) > AGY_MAX]
         if big:
             raise SystemExit(f"{NAME}: over Antigravity's {AGY_MAX} B per-file cap (would be truncated): {', '.join(big)}")
-        plan, conflicts = [], []
-        for r, p in agy_paths().items():
-            st = agy_status(p, r, recorded)
-            want = agy_text(r) if r in shared_stems(rules) or r == PERSONAL else None
-            if st == "conflict":
-                if want is not None:
-                    conflicts.append({"path": p, "status": st, "detail": "not ours: never replaced; move it aside, then rerun"})
-                continue
-            plan.append((p, want))
+        agy_bytes = sum(os.path.getsize(p) for p in inlined.values())  # reported only (manager decision O3): no token-budget refusal
+        plan, conflicts = agy_plan()
         t3_writes, t3, t3_conflicts, skipped = [], rec.get("t3"), [], []
         if update_t3:
             t3_writes, t3, t3_conflicts, skipped = t3_plan(True, t3 or {})
@@ -1168,7 +1212,7 @@ def platform_apply(plat, choice, roots=None, keep=None, *, update_t3=True):
         changed = write_set(plan + t3_writes)
         t3_record = {"t3": t3} if t3 or (not update_t3 and "t3" in rec) else {}
         save_platform(plat, {**head, "dir": gemini_dir(), "files": {os.path.basename(p): sha(d) for p, d in plan if d is not None}, **t3_record})
-        return {"written": changed, "store_created": created, **({"t3_own_rules": skipped} if skipped else {}), **head}
+        return {"written": changed, "store_created": created, "agy_bytes": agy_bytes, **({"t3_own_rules": skipped} if skipped else {}), **head}
     homes = codex_homes()
     if rules is None:
         if keep is not None:
@@ -1183,7 +1227,7 @@ def platform_apply(plat, choice, roots=None, keep=None, *, update_t3=True):
     if keep is not None:
         save_keep(kept)
     created = init_store()  # before the overrides: each carries the store's INDEX.md as its tail
-    plan = [(codex_paths(h)[1], codex_override(codex_paths(h)[0], rules)) for h in homes]
+    plan = [(codex_paths(h)[1], codex_override(codex_paths(h)[0], shared_delivered(mods))) for h in homes]
     changed = write_set(plan)
     save_platform(plat, {**head, "homes": {canon(h): {"agents_md_sha": sha(read_bytes(codex_paths(h)[0]))} for h in homes}})
     out = {"written": changed, "store_created": created, **head}
@@ -2399,6 +2443,22 @@ def platforms_selftest(ok, run):
         os.makedirs(os.path.join(old, "config", "rules"))
         a = run(h, "apply", "--platform", "antigravity", "--choice", "import")
         ok(a.get("t3_own_rules") == [old] and read_json(po) == {"entries": [{"path": "D:/mine"}]} and statuses() == ["present", "own_rules"], f"t3 own rules: {a!r:.300}")
+    # ---- the person's own shared/ file: Codex's override and Antigravity's import file carry it; gone -> its import file goes on the next apply
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as h:
+        os.makedirs(os.path.join(h, ".gemini"))
+        os.makedirs(os.path.join(h, ".codex"))
+        rd = os.path.join(h, ".gemini", "config", "rules")
+        own, agy = os.path.join(h, st, "rules", "shared", "mine.md"), os.path.join(rd, f"{NAME}-mine.md")
+        run(h, "apply", "--choice", "import")
+        write_bytes(own, b"# Mine rule\n\n- my own shared line\n")
+        ok([f for f in run(h, "compare", "--platform", "antigravity")["files"] if f.get("own")] == [{"rule": "mine", "path": agy, "status": "absent", "own": True}], "own shared file: compare row")
+        run(h, "apply", "--platform", "codex", "--choice", "import")
+        ok("# Mine rule\n\n- my own shared line" in read_text(os.path.join(h, ".codex", "AGENTS.override.md")), "own shared file: not in the codex override")
+        run(h, "apply", "--platform", "antigravity", "--choice", "import")
+        ok(read_bytes(agy) == b"---\ntrigger: always_on\n---\n\n@[mine](" + own.replace("\\", "/").encode() + b")\n", f"own shared file: import file {read_bytes(agy)!r}")
+        os.remove(own)
+        run(h, "apply", "--platform", "antigravity", "--choice", "import")
+        ok(not os.path.exists(agy), "own shared file gone: its import file not removed")
     # ---- Codex
     head = "<!-- agent-pm-kit:generated by /agent-pm-kit:setup = AGENTS.md + ~/.agent-pm-kit/rules; edit those, then rerun setup -->"
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as h:
@@ -2751,6 +2811,20 @@ def keep_selftest(ok, run):
         run(h, "apply", "--choice", "import", "--keep", f"shared/{mod}")
         run(h, "apply", "--choice", "import", "--modules", "")
         ok(not os.path.exists(os.path.join(h, st, "rules", "shared", f"{mod}.md")) and "keep" not in rec(), f"keep: unchosen module {mod} left")
+    # a kit name that is the user's file (not installed before, other bytes): every apply refuses naming it, nothing written; --keep takes it
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as h:
+        os.makedirs(os.path.join(h, ".gemini"))
+        run(h, "apply", "--choice", "import")
+        exe = os.path.join(h, st, "rules", "shared", "execution.md")
+        now = read_json(os.path.join(h, st, "setup.json"))
+        write_bytes(os.path.join(h, st, "setup.json"), json.dumps({**now, "installed": [n for n in now["installed"] if n != "shared/execution"]}).encode())
+        write_bytes(exe, b"# Theirs\n")
+        before = tree_snapshot(h)
+        for args in (("apply", "--choice", "import"), ("apply", "--platform", "antigravity", "--choice", "import")):
+            r = run(h, *args, rc=1)
+            ok("shared/execution" in str(r) and tree_snapshot(h) == before, f"collision: not refused naming it {args} {r!r:.200}")
+        a = run(h, "apply", "--choice", "import", "--keep", "shared/execution")
+        ok(a.get("keep") == ["shared/execution"] and read_bytes(exe) == b"# Theirs\n", f"collision: keep did not take it {a!r:.200}")
 
 
 def sync_selftest(ok, run):
@@ -2795,6 +2869,22 @@ def sync_selftest(ok, run):
         write_bytes(os.path.join(mods, "modules", "tidy.md"), new_tidy)
         s = run(h, "sync", *fm)
         ok(s["written"] == ["shared/tidy"] and s["recorded"] is False and rec() == before and copy("shared/loud") is None, f"sync set changed: {s}")
+    # the person's own shared/ file added after setup: sync writes its Antigravity import file and the Codex override; removed -> the import file goes
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as h:
+        os.makedirs(os.path.join(h, ".gemini"))
+        os.makedirs(os.path.join(h, ".codex"))
+        run(h, "apply", "--choice", "import")
+        run(h, "apply", "--platform", "codex", "--choice", "import")
+        run(h, "apply", "--platform", "antigravity", "--choice", "import")
+        own = os.path.join(h, st, "rules", "shared", "mine.md")
+        agy = os.path.join(h, ".gemini", "config", "rules", f"{NAME}-mine.md")
+        write_bytes(own, b"# Mine rule\n\n- my own shared line\n")
+        run(h, "sync")
+        ok(read_bytes(agy) == b"---\ntrigger: always_on\n---\n\n@[mine](" + own.replace("\\", "/").encode() + b")\n", "sync: own file has no agy import file")
+        ok("# Mine rule\n\n- my own shared line" in read_text(os.path.join(h, ".codex", "AGENTS.override.md")), "sync: own file not in the codex override")
+        os.remove(own)
+        run(h, "sync")
+        ok(not os.path.exists(agy), "sync: gone own file's import file not removed")
 
 
 SPEC_DIRS = {"all": "shared", "pm": "pm", "workers": "worker"}  # selftest expectation of BINDS_DIR, written out

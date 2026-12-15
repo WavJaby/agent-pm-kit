@@ -563,6 +563,24 @@ test("classifyRulesAntigravity: not tested, pass (ignoring unselected absent), w
   assert.match(bad.reason, /^check error: unparseable output/);
 });
 
+test("classifyRulesAntigravity: an own shared file without its import file warns whatever the record says", () => {
+  const own = classifyRulesAntigravity({
+    status: 0,
+    stdout: JSON.stringify({
+      present: true,
+      files: [
+        { rule: "git", path: "/fake/.gemini/config/rules/agent-pm-kit-git.md", status: "ours" },
+        { rule: "mine", path: "/fake/.gemini/config/rules/agent-pm-kit-mine.md", status: "absent", own: true },
+      ],
+      recorded: { choice: "import", rules: ["shared/git"] },
+    }),
+    stderr: "",
+  }, FAKE_CTX);
+  assert.equal(own.status, "warn");
+  assert.match(own.reason, /own rule\(s\) without import file: mine/);
+  assert.deepEqual(own.detail.own, ["mine"]);
+});
+
 test("classifyConfigLinks: no manifest, intact, relinkable, manual status, excluded, rc 2, unparseable", () => {
   const one = classifyConfigLinks({ status: 0, stdout: JSON.stringify({ needed: false, dirs: ["/fake/a"] }), stderr: "" }, false, FAKE_CTX);
   assert.equal(one.status, "pass");

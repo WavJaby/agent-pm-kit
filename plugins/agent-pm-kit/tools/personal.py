@@ -120,15 +120,18 @@ def bound(rows):
     return {"entries": len(rows), "bytes": len(data), "max_entries": MAX_ENTRIES, "max_bytes": MAX_BYTES, "over": len(rows) > MAX_ENTRIES or len(data) > MAX_BYTES}
 
 
-def codex_sync():
-    """Regenerates each Codex override setup wrote (header ours) from the rule set setup.json records -> [written path]. Declined or never set up -> none."""
+def codex_sync(delivered=None):
+    """Regenerates each Codex override setup wrote (header ours) -> [written path]. delivered = setup.shared_delivered of the caller (None: this module's own view, the store's index command).
+    Declined or never set up (no codex rules record) -> none."""
     rules = (setup.platforms_record().get("codex") or {}).get("rules")
     if not isinstance(rules, list):
         return []
+    if delivered is None:
+        delivered = setup.shared_delivered(setup.recorded_modules())
     out = []
     for h in setup.codex_homes():
         agents, ovr, _ = setup.codex_paths(h)
-        if setup.ours_head(ovr, setup.OVR_HEAD) == "ours" and setup.write_if_changed(ovr, setup.codex_override(agents, rules)):
+        if setup.ours_head(ovr, setup.OVR_HEAD) == "ours" and setup.write_if_changed(ovr, setup.codex_override(agents, delivered)):
             out.append(ovr)
     return out
 
