@@ -39,6 +39,8 @@ The skill (skills/setup/SKILL.md) asks the user; this tool only does what a choi
 `hooks --platform codex [--remove]`: per Codex home, appends one group per dispatcher event (SessionStart UserPromptSubmit PreToolUse PostToolUse PreCompact Stop) at the end of that event's list in <home>/hooks.json,
   command `node "<state>/launch.mjs" hook <Event> --platform codex`, timeout CODEX_HOOK_TIMEOUT; foreign groups and their positions unchanged; idempotent; records them in setup.json platforms."codex-hooks";
   --remove deletes only recorded groups. Backup first. Never writes config.toml [hooks.state]: the user trusts the 6 hooks once (output "next": Codex CLI /hooks or the app's Settings > Hooks).
+`own-rules scan`: read-only JSON, one row per section of the person's global instruction files on every target (Claude config dirs, Codex homes, Antigravity; kit files and the generated override excluded):
+  {key "<platform>:<path>#<title>", platform, paths (hard-linked names), title, sha, text, recorded, state new | changed | answered (setup.json "own_rules"), twins (same text), rivals (same title, other text), signals}.
 `language [TAG]`: writes <state>/options.json reply_language, the one source every platform's hooks and tools read (other keys kept); no TAG shows it; TAG a BCP-47 tag (en, zh-TW), "" = none.
 `t3 yes|no`: records the user's T3 Code answer as setup.json "t3" (true|false); false keeps the pacing bands' T3 text (self-queued /compact) off even inside a T3 session.
 `antigravity [yes|no]`: no answer -> JSON {"agy": path | null} (tools.json, PATH, the installer's directory). yes -> stores agy's path in <state>/tools.json "agy" (scheduled jobs start with a minimal PATH) and records setup.json "antigravity": true,
@@ -935,6 +937,100 @@ def refuse_older(plat):
     if hits:
         raise SystemExit(f"{NAME}: {', '.join(hits)} still holds pm-kit rule text (older pm-kit): the rules would load twice; show `compare --platform {plat}`, "
                          f"then on the user's yes run `drop-old --platform {plat}` (backup first), or answer skip")
+
+
+# ---- own rules: the person's sections in every platform's global instruction files (read-only scan)
+
+def own_files():
+    """-> [(platform, path)] of the files each platform loads globally that are the person's, present or not: per Claude config dir CLAUDE.md + rules/**/*.md,
+    per Codex home AGENTS.md (never the generated override), Antigravity AGY_USER_FILES + config/rules/*.md. Kit files out: anything resolving into the state root (the two links), agent-pm-kit-*.md."""
+    ours = canon(state_root()) + os.sep
+    out = []
+    for d in split_config_dirs():
+        out.append(("claude", os.path.join(d, TARGETS[0])))
+        out += [("claude", f) for f in sorted(glob.glob(os.path.join(glob.escape(d), "rules", "**", "*.md"), recursive=True)) if not canon(f).startswith(ours)]
+    out += [("codex", codex_paths(h)[0]) for h in codex_homes()]
+    out += [("antigravity", f) for f in user_files("antigravity")]
+    out += [("antigravity", f) for f in sorted(glob.glob(os.path.join(glob.escape(agy_rules_dir()), "*.md"))) if not os.path.basename(f).startswith(f"{NAME}-")]
+    return out
+
+
+def own_targets():
+    """-> [{platform, key, paths}] per existing own file: one row per file id and platform, paths = its hard-linked names; key = "<platform>:<canon first path>"."""
+    groups = {}
+    for plat, p in own_files():
+        if not os.path.isfile(p):
+            continue
+        st = os.stat(p)
+        names = groups.setdefault((plat, st.st_dev, st.st_ino), [])
+        if canon(p) not in map(canon, names):  # two config dirs reaching one rules dir: one name
+            names.append(p)
+    return [{"platform": k[0], "key": f"{k[0]}:{canon(v[0])}", "paths": v} for k, v in groups.items()]
+
+
+def section_sha(body):
+    """-> sha256 of the non-empty norm()ed body lines joined by one space: a re-wrap or an indentation change is no change."""
+    return sha(" ".join(x for x in map(norm, body) if x).encode("utf-8"))
+
+
+def adapter_tools(plat):
+    """-> tool names of lib/platform/<plat>.ts "tools" (the one table; no adapter -> none). Plain words (Read, Bash, Agent) out: they read as prose."""
+    src = read_text(os.path.join(PLUGIN_ROOT, "lib", "platform", f"{plat}.ts"))
+    block = re.search(r"export const tools\b[^\n]*=\s*\{(.*?)\n\};", src, re.S)
+    names = [n for arr in re.findall(r"\[([^\]]*)\]", block.group(1) if block else "") for n in re.findall(r'"([^"]+)"', arr)]
+    return {n for n in names if re.search(r"_|[a-z][A-Z]", n)}
+
+
+def own_signals():
+    """OWN_SIGNALS -> {platform: names that belong to it}: its adapter's tool names, its home dir and instruction files. A name two platforms share signals only in a third one's file."""
+    paths = {"claude": (".claude", TARGETS[0]),
+             "codex": (".codex", *(os.path.basename(p) for p in codex_paths("")[:2])),
+             "antigravity": (os.path.basename(gemini_dir()), *(os.path.basename(f) for f in AGY_USER_FILES))}
+    return {plat: adapter_tools(plat) | set(paths[plat]) for plat in PLATFORMS}
+
+
+def model_families():
+    """-> model family names of route.py's trusted models (config.defaults.json route.trust): "gpt-6-luna" -> "gpt"."""
+    with open(os.path.join(PLUGIN_ROOT, "skills", "delegation-orchestrator", "config.defaults.json"), encoding="utf-8") as f:
+        return sorted({m.split("-")[0] for m in json.load(f)["route.trust"]["value"]})
+
+
+def own_scan():
+    """-> one row per non-empty section (preamble title "" included) of every own_targets file: {key, platform, paths, title, sha, text, recorded: answer | None,
+    state: new | changed | answered (against setup.json own_rules), twins: keys of equal sha, rivals: keys of equal title and other sha, signals}. Signals are facts, never a verdict."""
+    names = own_signals()
+    model = re.compile(rf"(?<![\w./\\-])({'|'.join(map(re.escape, model_families()))})(?![\w/\\]|\.\w)", re.I)  # not inside a path or file name
+    record = setup_record().get("own_rules") or {}
+    rows = []
+    for t in own_targets():
+        path, plat = t["paths"][0], t["platform"]
+        try:
+            lines = read_text(path).split("\n")
+        except UnicodeDecodeError:
+            raise SystemExit(f"{NAME}: {path} is not UTF-8 text")
+        kit = {x["start"]: x["rule"] for x in older_pm_kit(path)}
+        seen = {}
+        for title, head, start, end in spans(lines):
+            body = lines[start:end]
+            if not any(map(norm, body)):  # a heading over sub-sections only, an empty preamble
+                continue
+            name = norm(title)
+            seen[name] = seen.get(name, 0) + 1
+            key = f"{t['key']}#{name}" + (f"~{seen[name]}" if seen[name] > 1 else "")  # one title twice in a file
+            text = "\n".join(lines[start if head is None else head:end]).strip("\n")
+            signals = [{"kind": "platform", "platform": other, "name": n} for other in PLATFORMS if other != plat
+                       for n in sorted(names[other] - names[plat]) if re.search(rf"(?<!\w){re.escape(n)}(?![\w-])", text)]
+            signals += [{"kind": "model", "name": n} for n in sorted({m.lower() for m in model.findall(text)})]
+            if head in kit:
+                signals.append({"kind": "kit", "rule": kit[head]})
+            row = record.get(key)
+            digest = section_sha(body)
+            rows.append({"key": key, "platform": plat, "paths": t["paths"], "title": title, "sha": digest, "text": text, "recorded": row.get("answer") if row else None,
+                         "state": "new" if not row else "answered" if row.get("sha") == digest else "changed", "signals": signals})
+    for r in rows:
+        r["twins"] = [o["key"] for o in rows if o is not r and o["sha"] == r["sha"]]
+        r["rivals"] = [o["key"] for o in rows if r["title"] and norm(o["title"]) == norm(r["title"]) and o["sha"] != r["sha"]]
+    return rows
 
 
 def write_set(plan):
@@ -2757,6 +2853,50 @@ def group_selftest(ok, run):
         ok(rec.get("offered") == ["tidy"] and rec.get("modules") == ["tidy"], f"group sync: offered or modules changed {rec}")
 
 
+def own_rules_selftest(ok, run):
+    """own-rules scan on fixture homes: hard-linked CLAUDE.md = one key; a re-wrapped copy = twin, a differing same heading = rival; kit files and the override never listed; signals; record states."""
+    st = f".{NAME}"
+    shell, wrapped, other = b"# Shell\n\n- use pwsh for scripts and bash for pipes\n", b"# Shell\n\n- use pwsh for scripts\n  and bash for pipes\n", b"# Shell\n\n- use bash\n"
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as h:
+        a, b, codex, gem = (os.path.join(h, d) for d in (".claude", ".claude-b", ".codex", ".gemini"))
+        write_bytes(os.path.join(a, "CLAUDE.md"), shell)
+        write_bytes(os.path.join(b, ".claude.json"), b"{}")
+        os.link(os.path.join(a, "CLAUDE.md"), os.path.join(b, "CLAUDE.md"))
+        git = read_bytes(os.path.join(RULES_DIR, "shared", "git.md"))
+        write_bytes(os.path.join(a, "rules", "mine.md"), b"Intro for Haiku.\n\n# Tools\n\n- patch with apply_patch, never `Read` ~/.gemini/GEMINI.md\n" + git)
+        write_bytes(os.path.join(codex, "AGENTS.md"), wrapped)
+        write_bytes(os.path.join(gem, "AGENTS.md"), other)
+        run(h, "apply", "--choice", "import")
+        run(h, "apply", "--platform", "codex", "--choice", "import")
+        run(h, "apply", "--platform", "antigravity", "--choice", "import")
+        ok(os.path.isfile(os.path.join(codex, "AGENTS.override.md")) and glob.glob(os.path.join(gem, "config", "rules", f"{NAME}-*.md")), "own scan: fixture has no kit files to exclude")
+        key = lambda plat, path, title: f"{plat}:{os.path.normcase(os.path.realpath(path))}#{title}"
+        ca, mine = key("claude", os.path.join(a, "CLAUDE.md"), "shell"), os.path.join(a, "rules", "mine.md")
+        cx, ag = key("codex", os.path.join(codex, "AGENTS.md"), "shell"), key("antigravity", os.path.join(gem, "AGENTS.md"), "shell")
+        before = tree_snapshot(h)
+        rows = {r["key"]: r for r in run(h, "own-rules", "scan")}
+        ok(tree_snapshot(h) == before, "own scan wrote something")
+        want = {ca, cx, ag, key("claude", mine, ""), key("claude", mine, "tools"), key("claude", mine, "git")}
+        ok(set(rows) == want, f"own scan: keys {sorted(rows)} != {sorted(want)}")
+        if set(rows) != want:
+            return
+        same = hashlib.sha256(b"use pwsh for scripts and bash for pipes").hexdigest()
+        ok(rows[ca]["sha"] == same and rows[cx]["sha"] == same, f"own scan: re-wrap changed the sha {rows[ca]['sha']} {rows[cx]['sha']}")
+        ok(rows[ca]["paths"] == [os.path.join(a, "CLAUDE.md"), os.path.join(b, "CLAUDE.md")], f"own scan: hard-linked names {rows[ca]['paths']}")
+        ok(rows[ca]["twins"] == [cx] and rows[ca]["rivals"] == [ag] and sorted(rows[ag]["rivals"]) == sorted([ca, cx]) and rows[ag]["twins"] == [], f"own scan: twins / rivals {rows[ca]} {rows[ag]}")
+        ok(rows[ca]["text"] == shell.decode().strip("\n") and rows[ca]["signals"] == [] and rows[ca]["state"] == "new" and rows[ca]["recorded"] is None, f"own scan: row {rows[ca]}")
+        got = [(s["kind"], s.get("platform"), s.get("name")) for s in rows[key("claude", mine, "tools")]["signals"]]
+        ok(got == [("platform", "antigravity", ".gemini"), ("platform", "antigravity", "GEMINI.md"), ("platform", "codex", "apply_patch")], f"own scan: platform signals {got}")
+        ok(rows[key("claude", mine, "")]["signals"] == [{"kind": "model", "name": "haiku"}], f"own scan: model signal {rows[key('claude', mine, '')]['signals']}")
+        ok([s["rule"].split("/")[1] for s in rows[key("claude", mine, "git")]["signals"] if s["kind"] == "kit"] == ["git"], f"own scan: kit signal {rows[key('claude', mine, 'git')]['signals']}")
+        rec_path = os.path.join(h, st, "setup.json")
+        record = {ca: {"sha": same, "answer": "shared"}, cx: {"sha": "stale", "answer": "platform"}}
+        write_bytes(rec_path, json.dumps({**read_json(rec_path), "own_rules": record}).encode())
+        rows = {r["key"]: r for r in run(h, "own-rules", "scan")}
+        got = [(rows[k]["state"], rows[k]["recorded"]) for k in (ca, cx, ag)]
+        ok(got == [("answered", "shared"), ("changed", "platform"), ("new", None)], f"own scan: record states {got}")
+
+
 def keep_selftest(ok, run):
     """--keep on a temp home: the user's text survives later applies of every platform and reaches the Codex override; "" restores; unknown refused; a kept name that leaves the set goes."""
     st = f".{NAME}"
@@ -3281,11 +3421,12 @@ def selftest():
     memory_selftest(ok, run)
     keep_selftest(ok, run)
     sync_selftest(ok, run)
+    own_rules_selftest(ok, run)
     real_after = {t: hashlib.sha256(read_bytes(os.path.join(real, t)) or b"").hexdigest() for t in TARGETS}
     ok(real_after == real_before, "the real config dir changed")
     ok((sorted(os.listdir(real_state)) if os.path.isdir(real_state) else None) == real_state_before, "the real state root changed")
     ok(real_other() == real_other_before, "a real Codex home or ~/.gemini changed")
-    print(f"{'FAIL' if fails else 'PASS'} selftest: {len(fails)} failures, rules, rules-link, rule modules, rules sync, rule tree guards, config-links, Antigravity and Codex fixture homes, Codex hooks, personal store")
+    print(f"{'FAIL' if fails else 'PASS'} selftest: {len(fails)} failures, rules, rules-link, rule modules, rules sync, rule tree guards, config-links, Antigravity and Codex fixture homes, Codex hooks, personal store, own-rules scan")
     return 1 if fails else 0
 
 
@@ -3331,8 +3472,8 @@ def platform_main(a, split):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("mode", nargs="?", choices=["backup", "restore", "compare", "apply", "remove", "settings", "drop-old", "links", "t3", "language", "antigravity", "memory", "sync", "hooks"])
-    ap.add_argument("path", nargs="?", help="restore: backup dir; links: plan or apply; t3: yes or no; language: BCP-47 tag or \"\" (none), omitted = show; antigravity: yes, no or nothing (detect); memory: status, off, list, delete or remove")
+    ap.add_argument("mode", nargs="?", choices=["backup", "restore", "compare", "apply", "remove", "settings", "drop-old", "links", "t3", "language", "antigravity", "memory", "sync", "hooks", "own-rules"])
+    ap.add_argument("path", nargs="?", help="restore: backup dir; own-rules: scan; links: plan or apply; t3: yes or no; language: BCP-47 tag or \"\" (none), omitted = show; antigravity: yes, no or nothing (detect); memory: status, off, list, delete or remove")
     ap.add_argument("--config-dir", help="Claude config dir (default: CLAUDE_CONFIG_DIR, else ~/.claude)")
     ap.add_argument("--choice", choices=["import", "skip"], help="apply: import = link core rules + the chosen modules to Claude; skip = remove our Claude rules link, with the module set still recorded")
     ap.add_argument("--modules", help="apply: comma-separated module names from rules/modules.json (\"\" = none; omitted = the recorded set)")
@@ -3373,6 +3514,11 @@ def main():
         return 1 if out.get("conflicts") else 0
     if a.platform != "claude" and a.mode in ("backup", "compare", "apply", "remove", "settings", "drop-old"):
         return platform_main(a, split)
+    if a.mode == "own-rules":
+        if a.path != "scan":
+            ap.error("own-rules needs scan")
+        emit(own_scan())
+        return 0
     if a.mode == "memory":
         root = os.path.abspath(a.project or os.getcwd())
         if a.path == "status":

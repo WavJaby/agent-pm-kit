@@ -63,6 +63,8 @@ Then run `T apply --choice import|skip --modules a,b --keep c,d` (`--modules ""`
 
 ### Antigravity and Codex
 
+`T own-rules scan` (read-only) lists every section of the Manager's own global instruction files on all platforms, with duplicates, same-title differences and platform / model signals.
+
 Then the same for each other platform, `P` = `antigravity` (`~/.gemini`) or `codex` (every Codex home: `CODEX_HOME`, `~/.codex`, `~/.codex-*` with `config.toml` or `auth.json`). `T compare --platform P` -> `{"present": false}`: skip it silently. Otherwise:
 
 1. `older_pm_kit` rows: sections of the user's own files the platform loads (Antigravity `GEMINI.md`/`AGENTS.md`, Codex `AGENTS.md`, e.g. written by a personal rule-sync) under a pm-kit heading. `match: same` = pm-kit text (origin `older pm-kit`); `match: differs` carries `user_text` + `rule_text`: classify origin and relation as in step 3. Show them; propose `drop` for `older pm-kit`. `apply` refuses while a `same` row is present (rules would load twice).
