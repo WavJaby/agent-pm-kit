@@ -55,6 +55,7 @@ The PM always runs in Claude Code, in a terminal or inside T3 Code. The columns 
 | Worker lifecycle | Cancel a running worker | ✅ / ✅ | ✅ / ✅ | ❌ / ✅ | ❌ / ✅ |
 | Worker lifecycle | Worker questions to the PM | ✅ / ✅ | ✅ / ✅ | ❌ / ✅ | ❌ / ✅ |
 | Worker lifecycle | Worktree isolation | ✅ / ✅ | ✅ / ✅ | ❌ / ✅ | ❌ / ✅ |
+| Worker lifecycle | Gitignored project rules and skills (a private `CLAUDE.md`, `.agents/`, `.claude/skills/`) in worker worktrees | ✅ / 📋 | ✅ / 📋 | ❌ / 📋 | ❌ / 📋 |
 | Worker lifecycle | Per-dispatch lifecycle log | ✅ / ✅ | ✅ / ✅ | ❌ / ✅ | ❌ / ✅ |
 | Context & compaction | Context-cap bands | ✅ / ✅ | ✅ / ✅ | ❌ / 📋 | ❌ / 📋 |
 | Context & compaction | Kit-managed compact and continuation | ✅ / ✅ | ❌ / 📋 | ❌ / 📋 | ❌ / 📋 |
@@ -69,7 +70,7 @@ The PM always runs in Claude Code, in a terminal or inside T3 Code. The columns 
 | Project-docs | Stop-hook checks and pre-commit gate | ✅ / ✅ | ✅ / ✅ | ❌ / ❌ | ❌ / ❌ |
 | Setup | Setup and configuration integration | ✅ / ✅ | ✅ / ✅ | ❌ / ✅ | ❌ / ✅ |
 
-✅ supported · 🚧 in development · 📋 planned · ❌ not supported · ➖ not applicable. Runtime-only features without a kit binding are not counted as kit support. T3 Code workers on Codex or Antigravity can receive configured rules, but Claude hooks do not run in those worker sessions.
+✅ supported · 🚧 in development · 📋 planned · ❌ not supported · ➖ not applicable. Runtime-only features without a kit binding are not counted as kit support. T3 Code workers on Codex or Antigravity can receive configured rules, but Claude hooks do not run in those worker sessions. Tracked project rule files (`AGENTS.md`, `CLAUDE.md`) reach every worker; gitignored project rules and skills stay in the main checkout, so a worker in its own worktree does not load them yet.
 
 Without T3 Code, the PM starts Codex and Antigravity workers itself through the installed `codex` and `agy` CLIs, once you allow it in setup. Such a worker can be stopped, answered and continued after its turn ends, not steered while it runs. Only T3 Code offers that steering, questions in the middle of a turn, and a compaction the PM queues by itself.
 
