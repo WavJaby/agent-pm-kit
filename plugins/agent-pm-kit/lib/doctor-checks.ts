@@ -365,8 +365,18 @@ export function classifyRulesClaude(out: RunOutput, setupRecord: Record<string, 
   if (!setupRecord || typeof setupRecord.choice !== "string") {
     return { status: "warn", reason: "setup not run", fix: { kind: "offer", action: "/agent-pm-kit:setup", owner: "agent-pm-kit" } };
   }
-  if (setupRecord.choice === "skip") return { status: "pass", reason: "declined in setup", detail: "declined in setup" };
   const rows = parsed.value as Array<Record<string, unknown>>;
+  const shadowed = rows.filter((row) => row?.status === "shadowed").map((row) => String(row.path ?? row.rule ?? "unknown"));
+  // before the declined exit: the other platforms install the same set. Before the link check: its apply would refuse these files.
+  if (shadowed.length) {
+    return {
+      status: "warn",
+      reason: `your own file ${shadowed[0]} holds a plugin rule name: that plugin rule is not installed`,
+      detail: { shadowed: shadowed.slice(0, 10) },
+      fix: { kind: "report", action: `Rename your file(s), or keep them (setup.py apply --keep), then run /agent-pm-kit:setup: ${shadowed.slice(0, 5).join(", ")}`, owner: "user" },
+    };
+  }
+  if (setupRecord.choice === "skip") return { status: "pass", reason: "declined in setup", detail: "declined in setup" };
   const foreign = rows.filter((row) => row?.status === "foreign");
   const missingCore = rows.filter((row) => !row?.module && row?.status !== "foreign" && row?.status !== "imported");
   const cfg = ctx?.cfg ?? "";

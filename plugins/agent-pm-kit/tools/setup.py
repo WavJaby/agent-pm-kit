@@ -10,7 +10,7 @@ The skill (skills/setup/SKILL.md) asks the user; this tool only does what a choi
   Removes only a file setup installed earlier and the set no longer holds (setup.json "installed"); any other .md there is the user's: never removed, listed by compare as a row {rule, status "foreign", path}
     (every platform loads it: Claude through the link, Codex and Antigravity through their files, see shared_delivered).
   --keep: installed rule names (".md" optional) whose file in <state>/rules is the user's: no apply, --platform included, overwrites it (a missing one is still installed).
-    A kit name whose file is the user's (not installed before, other bytes) and not kept -> refused before any write (rename it or keep it).
+    A kit name whose file is the user's (not installed before, other bytes) and not kept -> refused before any write (rename it or keep it). `sync` never refuses: a module new to the record whose file is the user's is left as it is and out of "installed"; compare lists each such name as a row {rule, status "shadowed", path}.
     Recorded as setup.json "keep"; omitted -> the recorded set; "" -> none (shipped text back). A name outside the installed set -> refused, nothing changed; a recorded one that left the set is removed with its file.
     compare marks each row of a kept file "kept": true.
   Module questions come from rules/modules.json {name: {question, example, binds, settings_keys, group?, default?, label?}}; a group (members share group, one question, one label each, one default) is one question with one answer. A module is on = rules imported and the set counts it; no set recorded yet -> on, a group member only as its default (module_on = lib/modules.ts moduleOn).
@@ -494,6 +494,8 @@ def compare(cfg):
         name = os.path.splitext(os.path.relpath(f, installed_dir()))[0].replace(os.sep, "/")
         if name not in ours:
             rows.append({"rule": name, "status": "foreign", "path": f})
+    prev, keep = installed_before(), set(setup_record().get("keep") or [])
+    rows += [{"rule": n, "status": "shadowed", "path": installed_path(n)} for n in installed_names(recorded_modules()) if users_file(n, prev, keep)]
     return rows
 
 
@@ -667,13 +669,20 @@ def installed_before():
     return recorded_names(setup_record())
 
 
+def users_file(rule, prev, keep=()):
+    """-> True when the file at this plugin rule name is the person's: not installed before (prev), not kept, other bytes than the shipped ones."""
+    if rule in keep or rule in prev or not os.path.isfile(installed_path(rule)):
+        return False
+    return read_bytes(installed_path(rule)) != read_bytes(source_file(rule))
+
+
 def copy_rules(modules, keep=()):
     """Writes core rules/<audience>/*.md + the chosen modules' rules/modules/<name>.md into <state>/rules/<audience>/ and records the names as setup.json "installed".
     Removes only what installed_before names and the set no longer holds (a module no longer chosen, a rule a newer version dropped): any other file is the user's.
     A name in keep whose file exists stays as it is: the user's text. A wanted name whose file is the user's (not installed before, not kept, other bytes) -> SystemExit before any write."""
     want = installed_names(modules)
     prev = installed_before()
-    theirs = [r for r in want if r not in keep and r not in prev and os.path.isfile(installed_path(r)) and read_bytes(installed_path(r)) != read_bytes(source_file(r))]
+    theirs = [r for r in want if users_file(r, prev, keep)]
     if theirs:
         raise SystemExit(f"{NAME}: {', '.join(theirs)} in {installed_dir()} is your own file under a plugin rule name: rename it, or keep it (apply --keep), then rerun")
     for rule in want:
@@ -789,6 +798,7 @@ def sync_rules():
         if isinstance(rec.get("modules"), list):  # a group the record never offered: its default member joins the installed set now, not when the unanswered nudge is answered
             m = manifest()
             new = [module_name(n, m) for n in recorded_modules() if module_name(n, m) not in rec["installed"]]
+            new = [n for n in new if not users_file(n, rec["installed"], keep)]  # the person's file stays and stays theirs: compare lists it as shadowed (no refusal at session start)
             if new:
                 rec = {**rec, "installed": rec["installed"] + new}
                 write_record(rec)
@@ -2869,6 +2879,25 @@ def sync_selftest(ok, run):
         write_bytes(os.path.join(mods, "modules", "tidy.md"), new_tidy)
         s = run(h, "sync", *fm)
         ok(s["written"] == ["shared/tidy"] and s["recorded"] is False and rec() == before and copy("shared/loud") is None, f"sync set changed: {s}")
+    # a module new to the record whose file is the person's: sync leaves it, keeps the name out of installed, compare names it; the shipped bytes or keep -> no row
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as h:
+        mods = os.path.join(h, "fixture-mods")
+        grouped = {"question": "Loud?", "example": "loud", "binds": "all", "settings_keys": [], "group": "volume", "label": "loud", "default": True}
+        write_bytes(os.path.join(mods, "modules.json"), json.dumps({"tidy": entry}).encode())
+        write_bytes(os.path.join(mods, "modules", "tidy.md"), old_tidy)
+        fm = ("--fake-modules", mods)
+        rec = lambda: read_json(os.path.join(h, st, "setup.json"))
+        theirs = os.path.join(h, st, "rules", "shared", "loud.md")
+        run(h, "apply", "--choice", "import", "--modules", "tidy", *fm)
+        write_bytes(theirs, b"# Mine loud\n")
+        write_bytes(os.path.join(mods, "modules.json"), json.dumps({"tidy": entry, "loud": grouped}).encode())
+        write_bytes(os.path.join(mods, "modules", "loud.md"), b"# Loud\n")
+        s = run(h, "sync", *fm)
+        ok("shared/loud" not in s["written"] and read_bytes(theirs) == b"# Mine loud\n" and "shared/loud" not in rec()["installed"], f"sync: the person's file under a new module name was taken: {s} {rec().get('installed')}")
+        rows = [(r["rule"], r["path"]) for r in run(h, "compare", *fm) if r["status"] == "shadowed"]
+        ok(rows == [("shared/loud", theirs)], f"compare: shadowed rows {rows}")
+        write_bytes(theirs, b"# Loud\n")
+        ok(not [r for r in run(h, "compare", *fm) if r["status"] == "shadowed"], "compare: shipped bytes listed as shadowed")
     # the person's own shared/ file added after setup: sync writes its Antigravity import file and the Codex override; removed -> the import file goes
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as h:
         os.makedirs(os.path.join(h, ".gemini"))

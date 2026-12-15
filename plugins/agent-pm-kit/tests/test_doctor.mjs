@@ -343,6 +343,17 @@ test("classifyRulesClaude: pass, skip, setup absent, link lost, foreign, migrati
   assert.match(foreign.reason, /foreign file \/fake\/state\/rules\/shared\/stray\.md in the installed rules/);
   assert.equal(foreign.fix.kind, "report");
 
+  const shadowedRows = JSON.stringify([
+    { rule: "shared/git", section: "Git", status: "new" },
+    { rule: "shared/tidy", status: "shadowed", path: "/fake/state/rules/shared/tidy.md" },
+  ]);
+  for (const choice of ["import", "skip"]) {
+    const shadowed = classifyRulesClaude({ status: 0, stdout: shadowedRows, stderr: "" }, { choice }, FAKE_CTX);
+    assert.equal(shadowed.status, "warn");
+    assert.match(shadowed.reason, /your own file \/fake\/state\/rules\/shared\/tidy\.md holds a plugin rule name/);
+    assert.equal(shadowed.fix.kind, "report");
+  }
+
   const refused = classifyRulesClaude({ status: 1, stdout: "", stderr: MIGRATION_REFUSAL_ERR }, { choice: "import" }, FAKE_CTX);
   assert.equal(refused.status, "warn");
   assert.match(refused.reason, /0\.1\.25_rules_split/);
