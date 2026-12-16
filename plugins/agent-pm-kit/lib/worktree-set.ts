@@ -135,7 +135,7 @@ function openSet(arg: string): { wt: string; main: string } {
 }
 
 // The private repos the project-rule outputs are made from (.agents) and tracked in (.claude).
-const RULE_REPOS = [".agents", ".claude"];
+export const RULE_REPOS = [".agents", ".claude"];
 
 // Regenerates root's .claude outputs (lib/project-rules.ts) and commits them; only where .claude is a private repo: elsewhere they would land in the code checkout.
 // A .claude already dirty is left uncommitted: the commit holds generated files only, never someone's edits.
