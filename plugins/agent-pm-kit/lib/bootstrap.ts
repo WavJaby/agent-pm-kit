@@ -16,7 +16,7 @@ import { hookError } from "./hook-errors.ts";
 import { writeFileAtomic } from "./lockfile.ts";
 import { memoryNotice } from "./memory.ts";
 import { checkNow, deliverNotice } from "./migrations.ts";
-import { canonPath, home, layoutOn, projectRoot, stateRoot } from "./paths.ts";
+import { canonPath, home, layoutOn, projectRoot, projectStateRoot, stateRoot } from "./paths.ts";
 import { syncIfStale } from "./personal.ts";
 import { pluginRoot } from "./plugin-root.ts";
 import { codexStale, preSplit, rulesSha, setUnchanged, staleCopies } from "./rules.ts";
@@ -138,7 +138,7 @@ function updateNotice(state: string, root: string): Notice | null {
 /** Memory notice for cwd's project when its docs layout is on (layoutOn; dispatch-only has no fact home in docs/.agent), else null. */
 function memory(state: string, cwd: string | null, root: string): Notice | null {
   const project = cwd ? projectRoot(path.resolve(cwd)) : null;
-  return project !== null && layoutOn(project) ? memoryNotice(state, project, root) : null;
+  return project !== null && layoutOn(project) ? memoryNotice(state, projectStateRoot(project), root) : null;
 }
 
 const guarded = <T>(fn: () => T): T | null => { try { return fn(); } catch (e) { hookError("bootstrap", e); return null; } };

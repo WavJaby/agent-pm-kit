@@ -79,16 +79,36 @@ export function findRoot(cwd: string, markers: readonly string[], bound: string 
 
 // One key for every tool, [corpus, repo, project] = ROOT_MARKERS. The nearest .git that is not the corpus's own is the repo; it bounds the corpus search:
 // the nearest docs/.agent inside it, else the repo. No repo above cwd: the nearest docs/.agent, else the nearest pyproject.toml. Mirror of _project.repo_root.
-// The corpus belongs to the repo, not the checkout: a linked worktree resolves in its main checkout, cwd mapped to the same relative dir there; the worktree's
-// own docs/.agent is never read (_project.repo_root refuses it; a hook only skips it, it never blocks a session on layout).
+// The corpus belongs to the repo, not the checkout: a linked worktree resolves in its main checkout, cwd mapped to the same relative dir there. Except a worktree
+// whose docs/.agent is a worktree of the main docs/.agent's repo: own content, so the worktree is the root (state: projectStateRoot). Any other docs/.agent in
+// a linked worktree is never read (_project.repo_root refuses it; a hook only skips it, it never blocks a session on layout).
 export function projectRoot(cwd: string): string | null {
   const [corpus, repo, project] = DOCS_TABLE.ROOT_MARKERS;
   cwd = realPath(cwd); // the form git reports: 8.3 names expanded (RUNNER~1), symlinks followed (/var -> /private/var); = Path.resolve() in _project
   let git = findRoot(cwd, [repo]);
   let start = cwd;
   const main = git === null ? null : mainCheckout(git);
-  if (main !== null && main !== git) [start, git] = [path.join(main, path.relative(git as string, cwd)), main];
+  if (main !== null && main !== git) {
+    const own = findRoot(cwd, [corpus], git);
+    if (own !== null && sameRepo(path.join(own, corpus), path.join(main, path.relative(git as string, own), corpus))) return own;
+    [start, git] = [path.join(main, path.relative(git as string, cwd)), main];
+  }
   return findRoot(start, [corpus], git) ?? git ?? findRoot(cwd, [project]);
+}
+
+/** Where the PM state of the project at root (ledger, per-project identity) lives: the same dir in the main checkout; root itself outside a linked worktree. Twin: _project.project_state_root. */
+export function projectStateRoot(root: string): string {
+  const real = realPath(root);
+  const git = findRoot(real, [DOCS_TABLE.ROOT_MARKERS[1]]);
+  if (git === null) return root;
+  const main = mainCheckout(git);
+  return main === git ? root : path.join(main, path.relative(git, real));
+}
+
+// Both checkouts have one git common dir; false when either has none. Twin: _project.same_repo.
+function sameRepo(a: string, b: string): boolean {
+  const common = commonDir(canonPath(a));
+  return common !== null && common === commonDir(canonPath(b));
 }
 
 // Absolute, symlinks and 8.3 names resolved; a missing path only made absolute (Python Path.resolve(strict=False) resolves its existing prefix: same for every existing cwd).
@@ -159,8 +179,9 @@ export function docsPaths(root: string, prefix = "") {
     notesIndex: path.join(docs, DOCS_TABLE.NOTES_INDEX),
     notesHashes: path.join(docs, DOCS_TABLE.NOTES_HASHES),
     optIn: path.join(docs, DOCS_TABLE.OPT_IN),
-    ledger: path.join(docs, DOCS_TABLE.LEDGER),
-    ledgerLock: path.join(docs, DOCS_TABLE.LEDGER_LOCK),
+    // main checkout's, never a worktree's tracked copy (= _project.ledger_path); getters: only a ledger user pays the .git walk
+    get ledger(): string { return path.join(projectStateRoot(root), "docs", DOCS_TABLE.LEDGER); },
+    get ledgerLock(): string { return path.join(projectStateRoot(root), "docs", DOCS_TABLE.LEDGER_LOCK); },
     driftState: path.join(docs, PRIVATE, `.${prefix}drift-state`),
     hookLog: path.join(docs, PRIVATE, ".hook-log"), // notes-context rows; rotated to .hook-log.1
   };

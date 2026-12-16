@@ -9,7 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { cmpVersion } from "./changelog.ts";
 import { hookError } from "./hook-errors.ts";
-import { layoutOn, projectRoot } from "./paths.ts";
+import { layoutOn, projectRoot, projectStateRoot } from "./paths.ts";
 import { runTool } from "./run-tool.mjs";
 
 const readJson = (f: string): any => { try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch { return {}; } };
@@ -17,7 +17,8 @@ const installedVersion = (root: string): any => readJson(path.join(root, ".claud
 const recordFile = (state: string): string => path.join(state, "migrations.json");
 // Windows: a drive letter is case-folded, so e:\x and E:\x are one project with one entry. Pruning stale entries is a separate decision.
 const projectOf = (cwd: string): string | null => {
-  const p = projectRoot(path.resolve(cwd));
+  const own = projectRoot(path.resolve(cwd));
+  const p = own === null ? null : projectStateRoot(own); // migrations write the ledger and main corpus, never a worktree's branch
   return p !== null && process.platform === "win32" ? p.replace(/^[a-z]:/, (d) => d.toUpperCase()) : p;
 };
 

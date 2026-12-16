@@ -734,6 +734,58 @@ class DocsLayout(unittest.TestCase):
             self.assertEqual([norm(p) for p in js], want)
             self.assertEqual([norm(p) for p in py], want)
 
+    def test_worktree_docs_member_is_own_content_main_state(self):
+        # S1: a linked worktree whose docs/.agent is a worktree of the main docs/.agent's repo is its own root; ledger + lock stay in main.
+        # A plain dir or a foreign repo there is still refused (hooks: skipped, main). Real git: the member's gitdir file is what both sides read.
+        sys.path.insert(0, self.TOOLS)
+        import _project
+
+        def norm(p):
+            return os.path.normcase(os.path.realpath(p))
+
+        def git(cwd, *args):
+            subprocess.run(["git", "-C", cwd, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", *args], check=True, capture_output=True)
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:  # git objects are read-only on Windows
+            d = os.path.realpath(d)
+            main, wt, plain, foreign = (os.path.join(d, n) for n in ("main", "wt", "plain", "foreign"))
+            corpus = os.path.join(main, "docs", ".agent")
+            os.makedirs(corpus)
+            for repo, name, text in ((main, ".gitignore", "/docs/.agent/\n"), (corpus, ".project-docs", "")):
+                git(repo, "init", "-q")
+                with open(os.path.join(repo, name), "w", encoding="utf-8") as f:
+                    f.write(text)
+                git(repo, "add", name)
+                git(repo, "commit", "-q", "-m", "init")
+            for i, tree in enumerate((wt, plain, foreign)):
+                git(main, "worktree", "add", "-q", "-b", f"t{i}", tree)
+            git(corpus, "worktree", "add", "-q", "-b", "t0", os.path.join(wt, "docs", ".agent"))
+            for tree in (plain, foreign):
+                os.makedirs(os.path.join(tree, "docs", ".agent"))
+            git(os.path.join(foreign, "docs", ".agent"), "init", "-q")
+            os.makedirs(os.path.join(wt, "src"))
+
+            want_ledger, want_lock = (norm(os.path.join(corpus, n)) for n in (".ledger.jsonl", ".ledger.lock"))
+            for cwd in (wt, os.path.join(wt, "src"), os.path.join(wt, "docs", ".agent")):
+                self.assertEqual(norm(_project.project_root(cwd)), norm(wt), cwd)
+            docs = _project.Path(wt) / "docs"
+            self.assertEqual(norm(_project.ledger_path(docs)), want_ledger)
+            with _project.ledger_lock(docs):
+                self.assertTrue(os.path.exists(want_lock))
+                self.assertFalse(os.path.exists(os.path.join(wt, "docs", ".agent", ".ledger.lock")))
+            self.assertEqual(norm(_project.project_state_root(_project.Path(wt))), norm(main))
+            self.assertEqual(norm(_project.project_state_root(_project.Path(main))), norm(main))
+            for tree in (plain, foreign):
+                with self.assertRaises(SystemExit):
+                    _project.project_root(tree)
+
+            roots = [wt, os.path.join(wt, "src"), plain, foreign]
+            js = self.node("[" + ",".join(f"p.projectRoot({json.dumps(c)})" for c in roots) + "]")
+            self.assertEqual([norm(p) for p in js], [norm(wt), norm(wt), norm(main), norm(main)])
+            w = json.dumps(wt)
+            got = self.node(f"[p.projectStateRoot({w}), p.projectStateRoot({json.dumps(main)}), p.docsPaths({w}).ledger, p.docsPaths({w}).ledgerLock, p.docsPaths({w}).optIn]")
+            self.assertEqual([norm(p) for p in got], [norm(main), norm(main), want_ledger, want_lock, norm(os.path.join(wt, "docs", ".agent", ".project-docs"))])
+
 
 class CodeRoot(unittest.TestCase):
     """S3 code-root resolver and S5b notes key: canonPath, gitdirTarget, codeKey, indexKey (lib/paths.ts) answer like canon_path, gitdir_target, code_key, index_key (_project.py) on every row.

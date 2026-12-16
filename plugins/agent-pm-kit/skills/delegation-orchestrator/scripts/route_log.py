@@ -25,7 +25,7 @@ import _paths  # noqa: E402
 import quota_lib as q  # noqa: E402
 import quota_parse  # noqa: E402
 sys.path.append(os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "project-docs", "tools"))  # sibling skill of the same plugin: the one project root (_project.project_root); appended: this dir's modules win
-from _project import LEDGER, project_root, read_ledger, running_dispatches  # noqa: E402
+from _project import ledger_path, project_root, project_state_root, read_ledger, running_dispatches  # noqa: E402
 
 V = 1
 KINDS = ("mechanical", "bounded", "unknown", "design", "research", "review", "test", "plan")  # the one kind list; a brief's Kind: line is checked against it here
@@ -75,12 +75,12 @@ def _refusal(where):
 
 
 def project_key(path):
-    """-> _project.project_root(path) as absolute forward-slash text (a linked worktree maps to its main checkout); None when no project root above it. A stray docs/.agent in a linked worktree (project_root's SystemExit) -> ValueError."""
+    """-> project_state_root(project_root(path)) as absolute forward-slash text (a linked worktree maps to its main checkout); None when no project root above it. A stray docs/.agent in a linked worktree (project_root's SystemExit) -> ValueError."""
     try:
         root = project_root(Path(path))
     except SystemExit:
         raise _refusal(path) from None
-    return None if root is None else root.as_posix()
+    return None if root is None else project_state_root(root).as_posix()
 
 
 LEGACY = "?"  # project of a row without one
@@ -457,7 +457,7 @@ NOTE_ENDS = ("done", "abandoned")  # outcomes that end a task, so its state note
 
 def live_tasks(project, rows):
     """Tasks of the project with an open attempt or a running ledger dispatch: their state note is in use. A project without a ledger records no completion: open attempts alone decide."""
-    ledger = [] if project == LEGACY else read_ledger(Path(project) / "docs" / LEDGER)
+    ledger = [] if project == LEGACY else read_ledger(ledger_path(Path(project) / "docs"))
     return {a["task"] for a in open_attempts(rows, project)} | {r.get("task") for r in running_dispatches(ledger).values()}
 
 

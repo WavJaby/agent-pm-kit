@@ -41,7 +41,7 @@ import re
 import sys
 from pathlib import Path
 
-from _project import ARCHIVE, EXTERNAL_ROOTS, LEDGER, OPT_IN, PRIVATE, is_archived, is_own, own_roots, read_doc, repo_root, rewrite_ledger_nodes, write_doc
+from _project import ARCHIVE, EXTERNAL_ROOTS, LEDGER, OPT_IN, PRIVATE, is_archived, is_own, ledger_path, own_roots, read_doc, repo_root, rewrite_ledger_nodes, write_doc
 import _paths  # noqa: E402  _project put its directory on sys.path; the one atomic replace (retries a transient Windows hold)
 
 # Everything that can name a document is scanned: a script naming an evidence file is a reference too, listed for a hand check (`rewritable`).
@@ -436,7 +436,7 @@ def _write_all(DOCS: Path, pairs, edits, ledger, areas) -> None:
             done.append((src, dst))
         step = "rewriting the ledger / area lines"
         if ledger:
-            keep(DOCS / LEDGER)
+            keep(ledger_path(DOCS))
             ledger()
         if areas:
             keep(DOCS / OPT_IN)

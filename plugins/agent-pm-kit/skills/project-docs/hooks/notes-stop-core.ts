@@ -24,7 +24,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runTool } from "../../../lib/run-tool.mjs"; // uv from tools.json or PATH, the one way node starts a Python tool
 import { PM, WORKER, role, sticky } from "../../../lib/sticky.ts";
-import { canonPath, CODE_KEY, DOCS_TABLE, docsPaths, findRoot, indexKey, KEYED_LINE, keyPath, layoutOn, optInLines, projectRoot, SOURCE_SUFFIXES } from "../../../lib/paths.ts";
+import { canonPath, CODE_KEY, DOCS_TABLE, docsPaths, findRoot, indexKey, KEYED_LINE, keyPath, layoutOn, optInLines, projectRoot, projectStateRoot, SOURCE_SUFFIXES } from "../../../lib/paths.ts";
 import { hookError } from "../../../lib/hook-errors.ts";
 import { platformTools, readHookEvent, renderHookOutput } from "../../../lib/platform/index.ts";
 import type { HookEvent, PlatformName } from "../../../lib/platform/types.ts";
@@ -779,7 +779,7 @@ export const areaOwner = (areas: Area[], rel: string | undefined): string | unde
 // Finding line "<path>: ..." -> docs-relative path; docs_drift prints some relative to the repo root (docs/x), some to docs/.
 const findingPath = (f: string): string | undefined => f.trim().match(/^([^\s:`]+\.\w+):/)?.[1]?.replace(/^docs\//, "");
 // This session's owner name: the first `owner:` line of the project's (shared) .project-docs whose checkout is the checkout at cwd. Per checkout -> per PM:
-// each PM works in its own checkout, and every checkout of the repo reads the main checkout's corpus (projectRoot), so the line names its checkout.
+// each PM works in its own checkout, and the line names its checkout against the main checkout (projectStateRoot), also from a worktree's own corpus.
 // Needs no env var (T3 threads cannot set one) and no session id the agent never sees. No matching line -> no identity: every owned area counts as another's (warn), unowned areas still block.
 export function ownerOf(cwd: string | null | undefined): string | undefined {
   try {
@@ -790,7 +790,7 @@ export function ownerOf(cwd: string | null | undefined): string | undefined {
     const mine = checkout(dir);
     for (const l of optInLines(readFileSync(docsPaths(root).optIn, "utf8"))) {
       const m = OWNER_LINE.exec(l);
-      if (m && checkout(resolve(root, m[2] ?? ".")) === mine) return m[1]!;
+      if (m && checkout(resolve(projectStateRoot(root), m[2] ?? ".")) === mine) return m[1]!;
     }
     return undefined;
   } catch {

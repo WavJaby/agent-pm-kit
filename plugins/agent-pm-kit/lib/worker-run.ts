@@ -11,7 +11,7 @@ import { startDetached } from "./detach-core.ts";
 import { parseBrief, record } from "./dispatch-log.ts";
 import { hookError } from "./hook-errors.ts";
 import { acquire, LOCK_WAIT_MS, release, writeFileAtomic } from "./lockfile.ts";
-import { projectRoot, stateRoot } from "./paths.ts";
+import { projectRoot, projectStateRoot, stateRoot } from "./paths.ts";
 import { pluginRoot } from "./plugin-root.ts";
 import { workerNote as sessionWorkerNote } from "./session-note.ts";
 import { killProcessTree } from "./run-tool.mjs";
@@ -85,6 +85,8 @@ const reportFile = (dir: string) => path.join(dir, "report.md");
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 const errorCode = (e: unknown) => (e as NodeJS.ErrnoException)?.code;
 const lastLine = (s: string) => s.trimEnd().split(/\r?\n/).at(-1)?.trim() || null;
+// run state belongs to the repo: a worktree's cwd keys on the main checkout's project
+const currentProject = (): string => projectStateRoot(projectRoot(process.cwd()) ?? process.cwd());
 const samePath = (a: string, b: string) => process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
 
 function readText(file: string): string | null {
@@ -401,7 +403,7 @@ async function start(root: string, entry: string, args: string[]): Promise<numbe
   if (!spec.requiresAccount && values.account !== undefined) throw new UsageError(`--account is not valid for harness "${validHarness}"`);
   const account = spec.requiresAccount ? resolveAccount(values.account) : null;
   const executable = spec.resolveExecutable();
-  const project = values.project === undefined ? projectRoot(process.cwd()) ?? process.cwd() : fs.realpathSync.native(values.project);
+  const project = values.project === undefined ? currentProject() : fs.realpathSync.native(values.project);
   if (!fs.statSync(project).isDirectory()) throw new UsageError(`project is not a directory: ${project}`);
   const brief = fs.readFileSync(briefFile, "utf8");
   const { task, role } = parseBrief(brief);
@@ -645,12 +647,12 @@ async function stop(args: string[]): Promise<number> {
 function list(args: string[]): number {
   const { values } = parseArgs({ args, options: { all: { type: "boolean" } } });
   if (!fs.existsSync(runs())) return 0;
-  const project = projectRoot(process.cwd()) ?? process.cwd();
+  const project = currentProject();
   for (const entry of fs.readdirSync(runs(), { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))) {
     if (!entry.isDirectory()) continue;
     const dir = path.join(runs(), entry.name);
     const run = readJson<Run>(manifest(dir));
-    if (!run || (!values.all && !samePath(projectRoot(run.project) ?? run.project, project))) continue;
+    if (!run || (!values.all && !samePath(projectStateRoot(projectRoot(run.project) ?? run.project), project))) continue;
     const result = readJson<Result>(completion(dir));
     const status = result?.status ?? (supervised(run) ? "running" : "lost");
     const age = Math.max(0, Math.floor((Date.now() - Date.parse(run.started)) / 1000));

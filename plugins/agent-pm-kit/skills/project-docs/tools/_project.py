@@ -348,17 +348,36 @@ def same_repo(a: Path, b: Path) -> bool:
 def project_root(cwd: Path | None = None) -> Path | None:
     """The project root of cwd (default: the process cwd); None when no marker is above it. Twin: paths.ts projectRoot.
     The corpus belongs to the repo, not the checkout: a linked worktree resolves in its main checkout (cwd mapped to the same relative dir there).
-    A worktree's own docs/.agent is never read: refused (SystemExit), its contents belong in the main checkout's corpus."""
+    Except a worktree whose docs/.agent is a worktree of the main docs/.agent's repo: own content, so the worktree is the root (state: project_state_root).
+    Any other docs/.agent in a linked worktree (plain dir, foreign repo) is never read: refused (SystemExit), its contents belong in the main corpus."""
     cwd = Path(cwd if cwd is not None else Path.cwd()).resolve()  # the form git reports: 8.3 names expanded (RUNNER~1), symlinks followed (/var -> /private/var)
     corpus, repo, project = ROOT_MARKERS
     git = _find_root((repo,), None, cwd)  # the nearest .git that is not the corpus's own
     start = cwd
     if git is not None and (main := main_checkout(git)) != git:
-        if stray := _find_root((corpus,), git, cwd):
-            raise SystemExit(f"{stray / 'docs' / PRIVATE} is in a linked worktree: the corpus belongs to the repo and is read from the main checkout {main / 'docs' / PRIVATE}."
-                             " Move what it holds there, then delete it.")
+        if own := _find_root((corpus,), git, cwd):
+            theirs = main / own.relative_to(git) / "docs" / PRIVATE
+            if same_repo(own / "docs" / PRIVATE, theirs):
+                return own
+            raise SystemExit(f"{own / 'docs' / PRIVATE} is in a linked worktree and is no worktree of {theirs}'s repo: the corpus belongs to the repo"
+                             " and is read from the main checkout. Move what it holds there, then delete it.")
         start, git = main / cwd.relative_to(git), main
     return _find_root((corpus,), git, start) or git or _find_root((project,), None, cwd)  # corpus bounded by the repo; the whole chain with none
+
+
+def project_state_root(root: Path) -> Path:
+    """Where the PM state of the project at root (ledger, per-project identity) lives: the same dir in the main checkout; root itself outside a linked worktree.
+    Twin: paths.ts projectStateRoot."""
+    real = Path(root).resolve()
+    git = _find_root((ROOT_MARKERS[1],), None, real)
+    if git is None or (main := main_checkout(git)) == git:
+        return Path(root)
+    return main / real.relative_to(git)
+
+
+def ledger_path(docs: Path) -> Path:
+    """The one ledger of the corpus at docs (<project>/docs): the main checkout's, never a worktree's tracked copy. Twin: paths.ts docsPaths().ledger."""
+    return project_state_root(docs.parent) / "docs" / LEDGER
 
 
 def repo_root() -> Path:
@@ -1176,9 +1195,10 @@ LEDGER_LOCK_WAIT_S = 30  # a holder keeps the lock for one ledger append + a few
 
 @contextmanager
 def ledger_lock(docs: Path):
-    """Exclusive lock file LEDGER_LOCK under `docs` (_paths.locked: exclusive create, a lock older than _paths.LOCK_STALE_S is taken over). Every ledger writer takes it, the dispatch hook (lib/lockfile.ts, waits <= 2 s then appends anyway) included."""
+    """Exclusive lock file LEDGER_LOCK of the corpus at docs, beside ledger_path(docs) (_paths.locked: exclusive create, a lock older than _paths.LOCK_STALE_S is taken over). Every ledger writer takes it, the dispatch hook (lib/lockfile.ts, waits <= 2 s then appends anyway) included."""
     try:
-        with _paths.locked(str(docs / LEDGER), lock=str(docs / LEDGER_LOCK), wait=LEDGER_LOCK_WAIT_S):
+        ledger = ledger_path(docs)
+        with _paths.locked(str(ledger), lock=str(ledger.parents[1] / LEDGER_LOCK), wait=LEDGER_LOCK_WAIT_S):
             yield
     except TimeoutError as e:
         raise SystemExit(f"ledger lock busy: {e}")
@@ -1236,7 +1256,7 @@ def rewrite_ledger_nodes(docs: Path, after: Callable[[str, str], str], *, write:
     """The ledger's node fields under `docs` through ledger_node_rows. -> fields changed (write False: counted, nothing written).
     The ledger is a citation store: a doc tool that relocates a doc or section (docs_move, docs_split) rewrites its rows in place, not an appended `moved` row, so no reader replays a mapping.
     Write: under the ledger lock (every writer, the dispatch hook included, takes it), re-read, rewrite, replace via temp file."""
-    ledger = docs / LEDGER
+    ledger = ledger_path(docs)
     if not ledger.is_file():
         return 0
     if not write:

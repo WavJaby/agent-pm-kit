@@ -11,7 +11,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { hookError } from "./hook-errors.ts";
-import { LOCK_STALE_MS, docsPaths, projectRoot, stateRoot } from "./paths.ts";
+import { LOCK_STALE_MS, docsPaths, projectRoot, projectStateRoot, stateRoot } from "./paths.ts";
 import { readHookEvent } from "./platform/index.ts";
 import type { HookEvent, PlatformName } from "./platform/types.ts";
 
@@ -48,7 +48,7 @@ function staleLock(lock: string, ev: HookEvent): void {
 function snap(ev: HookEvent): void {
   const root = projectRoot(ev.cwd || process.cwd());
   if (!root) return;
-  const dir = docsPaths(root).privateDir;
+  const dir = docsPaths(projectStateRoot(root)).privateDir; // the main corpus: the ledger is written there from any checkout
   if (!existsSync(join(dir, ".git"))) return;
   const lock = join(dir, ".git", "index.lock");
   if (existsSync(lock)) return staleLock(lock, ev);

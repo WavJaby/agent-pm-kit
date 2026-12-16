@@ -106,7 +106,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from _project import (ARCHIVE, EXTERNAL_ROOTS, INCREMENTAL, LAYOUT_LINE, LEDGER, MSG_KEY, OPT_IN, PRIVATE, REQ_ID, clear_migration, code_root, dispatch_nodes, git, init_private_repo, is_archived,
-                      drain_mode, layout_on, ledger_lock, migration_mode, opted_in_at, state_on, misplaced_private, read_doc, read_ledger, state_problem, write_doc, own_session, running_dispatches, SEAT_UNKNOWN)
+                      drain_mode, layout_on, ledger_lock, ledger_path, migration_mode, opted_in_at, state_on, misplaced_private, read_doc, read_ledger, state_problem, write_doc, own_session, running_dispatches, SEAT_UNKNOWN)
 from docs_graph import (ITEM_MARK_TYPES, UNKNOWN_REQUEST, DRAIN_DAYS, Graph, _sections, build, close_by_landing, drain_next, git_state, landed_at, lookup,
                         short)
 from docs_links import DOCS, ROOT, Symbols
@@ -595,7 +595,7 @@ def _append_records(text: str, doc: str, ops: list[tuple[str, str]]) -> str:
 def record(payload: object, now: datetime | None = None) -> list[str]:
     """`rec`: validate, then ledger rows + doc edits under the lock (module docstring) -> the output lines. Raises RecError before anything is written."""
     now = now or datetime.now(timezone.utc)
-    ledger = DOCS / LEDGER
+    ledger = ledger_path(DOCS)
     if not state_on(DOCS):
         raise RecError(f"project not opted in: no docs/{OPT_IN}; run `docs_state.py init` (after the manager's yes)")
     g = build(states=False)
@@ -785,7 +785,7 @@ def init(gate: bool, layout_off: bool = False) -> list[str]:
             raise RecError(f"--gate {refused[0]}; run without --gate, or fix the hook first")
     # What a failure restores: paths this run creates, bytes of files it edits.
     created = [p for p in (DOCS, priv, priv / ".git") if not p.exists()]
-    touched = [priv / ".gitignore", marker, DOCS / EXTERNAL_ROOTS, DOCS / LEDGER] + ([exclude_file(ROOT)] if repo else [])
+    touched = [priv / ".gitignore", marker, DOCS / EXTERNAL_ROOTS, ledger_path(DOCS)] + ([exclude_file(ROOT)] if repo else [])
     edited = {f: f.read_bytes() for f in touched if f.is_file()}
     out = []
     try:
@@ -794,7 +794,7 @@ def init(gate: bool, layout_off: bool = False) -> list[str]:
             marker.write_bytes(f"{LAYOUT_OFF}\n".encode() if layout_off else b"")
             out.append(f"docs/{OPT_IN}: created ({'dispatch-only' if layout_off else 'opted in'})")
             optin = {"t": "optin", "ts": _now_iso(datetime.now(timezone.utc)), "session": None}
-            with ledger_lock(DOCS), open(DOCS / LEDGER, "ab") as f:
+            with ledger_lock(DOCS), open(ledger_path(DOCS), "ab") as f:
                 f.write(f"{json.dumps(optin)}\n".encode("utf-8"))
             out.append(f"docs/{LEDGER}: `optin` row {optin['ts']} (the opt-in instant)")
         elif layout_off and layout_on(DOCS):
@@ -856,7 +856,7 @@ def load_state(code: Path, graph: Graph | None = None) -> tuple[Graph, dict, lis
     Commits judged = the ledger's `commit` rows. A request with a running dispatch is not closed by landing.
     `graph` = a build of this corpus the caller already holds: reused as it is (not closed, no worktrees; the callers reading it want plan items,
     which read section nodes and `gs` nodes only). Saves a second build of every doc in one process (`around` -> legacy marks)."""
-    rows = read_ledger(DOCS / LEDGER)
+    rows = read_ledger(ledger_path(DOCS))
     if graph is not None:
         return graph, git_state(code, commit_pairs(rows), nodes_only=True), rows
     g = build(states=False)

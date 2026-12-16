@@ -115,7 +115,7 @@ private static final int MAX_RETRIES = 3;
 
 Read hook (`hooks/notes-context-core.ts#record`; `notesProject` and `indexKey` in `lib/paths.ts`), per source file:
 
-1. Project = the file's own corpus (nearest root holding `docs/.agent`). A worktree maps to its primary checkout's corpus when that holds one.
+1. Project = the file's own corpus (nearest root holding `docs/.agent`). A worktree maps to its primary checkout's corpus when that holds one, unless its `docs/.agent` is a worktree of that corpus's repo: then it is its own.
 2. Else the session's cwd corpus, when the file is in its code root (or a worktree of it) or under its tree.
 3. Else `unmapped`.
 
