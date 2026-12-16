@@ -3229,6 +3229,172 @@ class ReplyLanguageMigration(unittest.TestCase):
         self.assertFalse(os.path.exists(self.opts))
 
 
+PRIVATE_REPOS_ID = "0.1.30_private_repos"
+
+
+class PrivateReposFixture:
+    """Temp project + temp HOME for the shipped 0.1.30_private_repos through the real migrate.py; a mixin, so no class of its own runs."""
+
+    def setUp(self):
+        self.tmp = os.path.realpath(tempfile.mkdtemp())
+        self.home = os.path.join(self.tmp, "home")
+        self.proj = os.path.join(self.tmp, "proj")
+        os.makedirs(os.path.join(self.home, ".claude"))  # a config dir whose memory is on
+        os.makedirs(self.proj)
+        self.env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CONFIG_DIR" and not k.startswith("GIT_")}
+        self.env.update(HOME=self.home, USERPROFILE=self.home, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid")
+
+    def tearDown(self):
+        def writable(func, path, _):
+            os.chmod(path, 0o666)
+            func(path)
+        shutil.rmtree(self.tmp, **{"onexc" if sys.version_info >= (3, 12) else "onerror": writable})
+
+    def run_in(self, argv, rc=0):
+        r = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", env=self.env, cwd=self.proj)  # the temp project: an older migration resolves a project root from the cwd at load
+        self.assertEqual(r.returncode, rc, f"{argv}: {r.stdout}{r.stderr}")
+        return r.stdout
+
+    def git(self, *args, at=""):
+        return self.run_in(["git", "-C", os.path.join(self.proj, at), *args]).strip()
+
+    def mig(self, *args, rc=0):
+        return json.loads(self.run_in([sys.executable, "-I", TOOL, *args, "--project", self.proj], rc))
+
+    def listed(self):
+        return PRIVATE_REPOS_ID in [m["id"] for m in self.mig("list")]
+
+    def put(self, rel, text):
+        path = os.path.join(self.proj, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+
+    def text(self, rel):
+        with open(os.path.join(self.proj, rel), encoding="utf-8") as f:
+            return f.read()
+
+    def exists(self, rel):
+        return os.path.exists(os.path.join(self.proj, rel))
+
+    def project(self, ignore, tracked=(), files=()):
+        """A git project with its docs layout on; `tracked` committed (forced past the ignore rules), `files` left as they are."""
+        self.git("init", "-q", "-b", "main")
+        self.git("config", "core.autocrlf", "false")
+        self.put(".gitignore", ignore)
+        self.put("docs/.agent/.project-docs", "")
+        self.put("docs/.agent/.ledger.jsonl", '{"t": "optin", "ts": "2026-01-01T00:00:00Z"}\n')  # no earlier migration is left pending
+        for rel, text in (*tracked, *files):
+            self.put(rel, text)
+        self.git("add", ".gitignore")
+        if tracked:
+            self.git("add", "-f", "--", *(rel for rel, _ in tracked))
+        self.git("commit", "-q", "-m", "init")
+
+    def tree(self):
+        """Every file of the project outside .git dirs, plus its index."""
+        out = {}
+        for d, dirs, names in os.walk(self.proj):
+            dirs[:] = [x for x in dirs if x != ".git"]
+            for n in names:
+                with open(os.path.join(d, n), "rb") as f:
+                    out[os.path.relpath(os.path.join(d, n), self.proj)] = f.read()
+        with open(os.path.join(self.proj, ".git", "index"), "rb") as f:
+            out["index"] = f.read()
+        return out
+
+    def assert_private(self, *repos):
+        for repo in repos:
+            self.assertEqual((self.git("remote", at=repo), self.git("status", "--porcelain", at=repo)), ("", ""), repo)
+            self.git("check-ignore", "-q", f"{repo}/")
+
+    def kit_layout(self):
+        self.project("/docs/.agent/\nCLAUDE.md\nscripts/.agent/\n__pycache__/\n",
+                     tracked=[(".agents/rules/agent-pm-kit-memory.md", "---\ntrigger: always_on\n---\n\nfacts in docs.\n"), (".claude/settings.json", '{\n  "autoMemoryEnabled": false\n}\n')],
+                     files=[("CLAUDE.md", "# Private\n\nSee @docs/notes.md and `@docs/notes.md`.\n" "@AGENTS.md\nRun scripts/.agent/b_meter.py first.\n"), ("docs/notes.md", "n\n"),
+                            ("scripts/.agent/b_meter.py", '"""Meter the thing."""\nprint(__file__)\n'), ("scripts/.agent/q/run.py", "pass\n"),
+                            ("scripts/.agent/__pycache__/x.pyc", "x"), ("docs/.agent/memory/m.md", "`scripts/.agent/q/run.py`, scripts/.agent/b_meter.py and scripts/.agent/.\n")])
+
+
+class PrivateReposMigration(PrivateReposFixture, unittest.TestCase):
+    """Fresh project, second run, refusals, a failed run restored."""
+
+    def test_fresh_project_then_a_second_run_changes_nothing(self):
+        self.project("/docs/.agent/\n")
+        self.assertTrue(self.listed())
+        self.assertEqual(self.mig("apply", PRIVATE_REPOS_ID), {"applied": [PRIVATE_REPOS_ID]})
+        self.assert_private(".agents", ".claude")
+        self.assertEqual((self.text("CLAUDE.md"), self.text("AGENTS.md")), ("@AGENTS.md\n", "# proj\n"))
+        self.assertEqual(self.text(".gitignore"), "/docs/.agent/\n/.agents/\n/.claude/\n")
+        self.assertEqual(self.text(".claude/.gitignore"), "settings.local.json\nworktrees/\n")
+        self.assertFalse(self.listed())
+        before = (self.tree(), self.git("rev-parse", "HEAD", at=".agents"), self.git("rev-parse", "HEAD", at=".claude"))
+        self.assertEqual(self.mig("apply", PRIVATE_REPOS_ID), {"applied": []})
+        self.assertEqual(self.mig("plan", PRIVATE_REPOS_ID)[0]["lines"], [])
+        self.assertEqual((self.tree(), self.git("rev-parse", "HEAD", at=".agents"), self.git("rev-parse", "HEAD", at=".claude")), before)
+
+    def test_refusals_change_nothing(self):
+        self.project("/docs/.agent/\n", tracked=[(".claude/commands/team.md", "t\n")], files=[(".claude/settings.json", '{"autoMemoryEnabled": false, "model": "x"}')])
+        before = self.tree()
+        lines = self.mig("plan", PRIVATE_REPOS_ID)[0]["lines"]
+        self.assertEqual([ln.startswith("refuse: ") for ln in lines], [True, True], lines)
+        self.assertIn(".claude/commands/team.md", lines[0])
+        out = self.mig("apply", PRIVATE_REPOS_ID, rc=1)
+        self.assertIn(".claude/commands/team.md", out["error"])
+        self.assertEqual(self.tree(), before)
+        self.assertFalse(self.exists(".agents") or self.exists(".claude/.git"))
+
+    def test_a_failure_before_the_deletion_restores_files_and_index(self):
+        self.kit_layout()
+        before = self.tree()
+        spec = importlib.util.spec_from_file_location("apk_private_repos", os.path.join(os.path.dirname(os.path.dirname(TOOL)), "migrations", f"{PRIVATE_REPOS_ID}.py"))
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        with mock.patch.dict(os.environ, self.env, clear=True), mock.patch.object(m, "_project_rules", side_effect=RuntimeError("boom")):
+            with self.assertRaisesRegex(RuntimeError, "boom"):
+                m.apply(self.proj)
+        self.assertEqual(self.tree(), before)
+        self.assertFalse(self.exists(".agents/.git") or self.exists(".claude/.git") or self.exists(".agents/skills"))
+
+
+class PrivateReposKitLayout(PrivateReposFixture, unittest.TestCase):
+    """The kit repo's own layout, its reference rewrite, and a hand-written .claude/CLAUDE.md."""
+
+    def test_the_kit_layout(self):
+        self.kit_layout()
+        lines = "\n".join(self.mig("plan", PRIVATE_REPOS_ID)[0]["lines"])
+        for want in ("copy scripts/.agent/b_meter.py -> .agents/skills/agent-tools/b_meter.py", "check scripts/.agent/b_meter.py: resolves paths from __file__",
+                     "docs/.agent/memory/m.md:1:", "WARNING: no config dir", "sections: Private"):
+            self.assertIn(want, lines)
+        self.mig("apply", PRIVATE_REPOS_ID)
+        self.assert_private(".agents", ".claude")
+        self.assertEqual(self.git("diff", "--cached", "--name-status").split("\n"), ["D\t.agents/rules/agent-pm-kit-memory.md", "D\t.claude/settings.json"])
+        self.assertFalse(self.exists(".claude/settings.json") or self.exists("scripts/.agent"))
+        self.assertEqual(sorted(self.git("ls-files", at=".agents").split("\n")),
+                         [".gitignore", "AGENTS.md", "rules/agent-pm-kit-memory.md", "skills/agent-tools/SKILL.md", "skills/agent-tools/b_meter.py", "skills/q/SKILL.md", "skills/q/run.py"])
+        self.assertIn("- `.agents/skills/agent-tools/b_meter.py` -- Meter the thing.\n", self.text(".agents/skills/agent-tools/SKILL.md"))
+        self.assertEqual(self.text(".agents/AGENTS.md"), "# Private\n\nSee @../docs/notes.md and `@docs/notes.md`.\nRun scripts/.agent/b_meter.py first.\n")
+        self.assertEqual(self.text("CLAUDE.md"), "@AGENTS.md\n")
+        self.assertIn("@../.agents/AGENTS.md", self.text(".claude/CLAUDE.md"))
+        self.assertEqual(self.text(".claude/skills/q/SKILL.md"), self.text(".agents/skills/q/SKILL.md"))
+        self.assertIn(".claude/CLAUDE.md".split("/")[1], self.git("ls-files", at=".claude"))
+        migration = os.path.join(os.path.dirname(os.path.dirname(TOOL)), "migrations", f"{PRIVATE_REPOS_ID}.py")
+        doc = self.text("docs/.agent/memory/m.md")
+        self.run_in([sys.executable, "-I", migration, "refs", self.proj])
+        self.assertEqual(self.text("docs/.agent/memory/m.md"), doc)
+        self.run_in([sys.executable, "-I", migration, "refs", self.proj, "--write"])
+        self.assertEqual(self.text("docs/.agent/memory/m.md"), "`.agents/skills/q/run.py`, .agents/skills/agent-tools/b_meter.py and .agents/skills/.\n")
+        self.assertIn("Run .agents/skills/agent-tools/b_meter.py first.", self.text(".agents/AGENTS.md"))
+        worktree_set = os.path.join(os.path.dirname(TOOL), "worktree_set.mjs")
+        self.assertEqual(json.loads(self.run_in([shutil.which("node"), worktree_set, "repos", "--project", self.proj])), [".agents", ".claude"])
+
+    def test_a_hand_written_claude_file_of_the_private_dir_moves_too(self):
+        self.project("/docs/.agent/\nCLAUDE.md\n.claude/\n", files=[(".agents/AGENTS.md", "kept\n"), (".claude/CLAUDE.md", "claude only\n"), ("CLAUDE.md", "root\n")])
+        self.mig("apply", PRIVATE_REPOS_ID)
+        self.assertEqual(self.text(".agents/AGENTS.md"), "kept\n\nroot\n\nclaude only\n")
+        self.assertTrue(self.text(".claude/CLAUDE.md").startswith("<!-- agent-pm-kit:generated "))
+
+
 if __name__ == "__main__":
     if len(sys.argv) > 1:  # `test_migrate.py <Class[.test]> ...`: plain unittest, what each child runs
         unittest.main()

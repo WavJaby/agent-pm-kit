@@ -6,6 +6,15 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 
 ### Added
 - Private project rules from a project's `.agents/`: `tools/project_rules.mjs [root] [--check]` writes `.claude/CLAUDE.md` (imports + one line per `model_decision` / `glob` rule) and copies of `.agents/skills/*/SKILL.md` into `.claude/skills/`; a Codex session gets the same rules, `always_on` inlined, by a SessionStart hook. `worktree_set create` and `land` regenerate and commit the outputs where `.claude` is a private repo.
+- Migration `0.1.30_private_repos` (docs-layout projects): `.agents/` and `.claude/` become private git repos (ignored, no remote), `scripts/.agent/` moves into `.agents/skills/`, a gitignored `CLAUDE.md` into `.agents/AGENTS.md`, tracked `CLAUDE.md` = `@AGENTS.md`; refused where those dirs hold the project's own tracked files; `<the file> refs <project> [--write]` rewrites references to `scripts/.agent/`
+
+### Changed
+- `setup.py memory off --platform claude` writes `autoMemoryEnabled: false` into `settings.json` of the config dir and its config-links group (every project), no longer into a project's `.claude/settings.json`
+
+### Action needed
+- Run `setup.py memory off --platform claude` (setup step "Project memory") once per machine before or after the `0.1.30_private_repos` migration, which deletes a project's `.claude/settings.json` holding only that switch
+- After the migration, commit the project's uncommitted `.gitignore`, `CLAUDE.md`, `AGENTS.md` and index removals before using worktree sets
+
 
 ## [0.1.29] - 2026-12-16
 

@@ -3946,7 +3946,7 @@ def migration_leg(tmp: Path) -> None:
     text = hook.read_text(encoding="utf-8")
     check("the shim is gone and the file is shell + block",
           text.startswith(f"#!/bin/sh\n{BEGIN_LINE}\n") and "pre-commit-shim" not in text and "exec" not in text, text)
-    check("nothing is pending afterwards", migrate(repo, "list")[1] == [])
+    check("it is not pending afterwards", MIGRATION not in [m["id"] for m in migrate(repo, "list")[1]])
     (repo / "a.txt").write_text("x\n", encoding="utf-8")
     run(["git", "add", "a.txt"], repo, check=True)
     _p = run(["git", "commit", "-q", "-m", "clean"], repo); check("the converted gate lets a clean commit land", _p.returncode == 0, _p.stdout + _p.stderr)
