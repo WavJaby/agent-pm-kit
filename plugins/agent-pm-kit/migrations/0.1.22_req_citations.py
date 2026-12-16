@@ -20,11 +20,11 @@ WHILE_PENDING = "docs_state.py show keeps those requests open (a bare citation o
 
 TOOLS = Path(__file__).resolve().parent.parent / "skills" / "project-docs" / "tools"
 sys.path.insert(0, str(TOOLS))
-from _project import LEDGER, REQ_ID, REQ_RECORD, corpus_docs, is_archived, ledger_lock, prose, read_ledger  # noqa: E402
+from _project import LEDGER, REQ_ID, REQ_RECORD, corpus_docs, is_archived, ledger_lock, now_iso, prose, read_ledger  # noqa: E402
 
 
 def _now():
-    return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")  # docs_state._now_iso's shape
+    return now_iso(datetime.now(timezone.utc))
 
 
 def _doc_cites(docs: Path, open_ids: set[str]) -> tuple[dict[str, str], set[str]]:

@@ -106,7 +106,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from _project import (ARCHIVE, EXTERNAL_ROOTS, INCREMENTAL, LAYOUT_LINE, LEDGER, MSG_KEY, OPT_IN, PRIVATE, REQ_ID, clear_migration, code_root, dispatch_nodes, git, init_private_repo, is_archived,
-                      drain_mode, layout_on, ledger_lock, ledger_path, migration_mode, opted_in_at, state_on, misplaced_private, read_doc, read_ledger, state_problem, write_doc, own_session, running_dispatches, SEAT_UNKNOWN)
+                      drain_mode, layout_on, ledger_lock, ledger_path, migration_mode, now_iso, opted_in_at, state_on, misplaced_private, read_doc, read_ledger, state_problem, write_doc, own_session, running_dispatches, SEAT_UNKNOWN)
 from docs_graph import (ITEM_MARK_TYPES, UNKNOWN_REQUEST, DRAIN_DAYS, Graph, _sections, build, close_by_landing, drain_next, git_state, landed_at, lookup,
                         short)
 from docs_links import DOCS, ROOT, Symbols
@@ -337,10 +337,6 @@ def ledger_anomalies(g: Graph, rows: list[dict]) -> list[str]:
         elif kind == "state" and (why := state_problem(str(value))):
             out.append(f"{name}: state `{value}`: {why}")
     return list(dict.fromkeys(out))
-
-
-def _now_iso(now: datetime) -> str:
-    return now.astimezone(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")  # the shape JS `toISOString()` writes
 
 
 def _manager_messages(keys: list[str], since: str | None) -> dict[str, list[dict]]:
@@ -601,7 +597,7 @@ def record(payload: object, now: datetime | None = None) -> list[str]:
     g = build(states=False)
     code = code_root(ROOT, None)
     plan = _validate(payload, g, code, read_ledger(ledger))
-    ts = _now_iso(now)
+    ts = now_iso(now)
     today = now.astimezone().date().isoformat()
     own = own_session()  # the writer's full session id: every row carries it
     prefixes = {k.partition(".")[0] for k in plan["msgs"]}
@@ -793,7 +789,7 @@ def init(gate: bool, layout_off: bool = False) -> list[str]:
         if not marker.exists():
             marker.write_bytes(f"{LAYOUT_OFF}\n".encode() if layout_off else b"")
             out.append(f"docs/{OPT_IN}: created ({'dispatch-only' if layout_off else 'opted in'})")
-            optin = {"t": "optin", "ts": _now_iso(datetime.now(timezone.utc)), "session": None}
+            optin = {"t": "optin", "ts": now_iso(datetime.now(timezone.utc)), "session": None}
             with ledger_lock(DOCS), open(ledger_path(DOCS), "ab") as f:
                 f.write(f"{json.dumps(optin)}\n".encode("utf-8"))
             out.append(f"docs/{LEDGER}: `optin` row {optin['ts']} (the opt-in instant)")

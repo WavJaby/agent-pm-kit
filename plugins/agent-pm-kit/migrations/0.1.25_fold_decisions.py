@@ -19,8 +19,7 @@ WHILE_PENDING = "Until it runs, the requests closed by a decision (`at` a reques
 
 TOOLS = Path(__file__).resolve().parent.parent / "skills" / "project-docs" / "tools"
 sys.path.insert(0, str(TOOLS))
-from _project import LEDGER, REQ_ID, ledger_lock, read_ledger  # noqa: E402
-import docs_state  # noqa: E402  _now_iso: the clock
+from _project import LEDGER, REQ_ID, ledger_lock, now_iso, read_ledger  # noqa: E402
 
 
 def _ledger(root) -> Path:
@@ -58,7 +57,7 @@ def apply(root):
         todo = _candidates(read_ledger(ledger))  # re-read under the lock: a fold since the plan wins
         if not todo:
             return
-        ts = docs_state._now_iso(datetime.now(timezone.utc))
+        ts = now_iso(datetime.now(timezone.utc))
         new: list[dict] = []
         for r in todo:
             m = r["at"]
