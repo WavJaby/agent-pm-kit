@@ -19,7 +19,7 @@ The skill (skills/setup/SKILL.md) asks the user; this tool only does what a choi
   A setup.json naming flat installed names (one-directory <state>/rules, before the audience split) -> compare and apply refuse, sync does nothing, until migration 0.1.25_rules_split converted it.
   Records <state>/setup.json {version, rules_sha, choice, rules, modules, offered, installed, keep (when any)}; rules_sha covers core + chosen modules + the manifest; offered = the manifest's module names the user answered; skip records rules "declined" (reviewed, not imported: the nudge returns only when the shipped rules change). A second run with the same choice changes no byte.
   <state>/rules holds copies, not links: an unprivileged Windows file symlink fails (WinError 1314 / EPERM without Developer Mode) and a hard link breaks when the plugin or an editor replaces the file; `sync` keeps the copies current.
-`sync`: run detached by the bootstrap hook when an installed copy differs from this plugin root's file. Rewrites each installed, not kept file of <state>/rules from the plugin, regenerates each Codex override setup wrote (personal.py codex_sync), writes or removes the Antigravity import files when imported (agy_sync);
+`sync`: run detached by the bootstrap hook when an installed copy differs from this plugin root's file or a Codex override's inputs changed. Rewrites each installed, not kept file of <state>/rules from the plugin, regenerates each Codex override setup wrote (personal.py codex_sync), writes or removes the Antigravity import files when imported (agy_sync);
   when the set is unchanged (set_unchanged: same core names, chosen modules and offered modules) also records the shipped rules_sha on the Claude record and each platform record whose choice is import (no setup nudge).
   A new core file, a dropped or new module: texts of the installed set still synced, rules_sha kept -> the setup nudge asks. No "installed" recorded -> nothing done. JSON {written, codex, recorded}.
   import also creates the personal store <state>/personal/ when absent (personal.py init_store: entries/, header-only index/INDEX.md, git repo; an existing store is never written)
@@ -30,7 +30,7 @@ The skill (skills/setup/SKILL.md) asks the user; this tool only does what a choi
   plus agent-pm-kit-personal.md importing <state>/personal/index/INDEX.md the same way; a state path holding ")" or a line break is refused (agy's include pattern ends the path at the first ")"; spaces and "(" pass).
   Each T3 Code instance (~/.t3/userdata/providers/antigravity/<id>/) gets {"path": "<~/.gemini/config/rules>"} in config/rules.json (other entries kept; unparseable = conflict; an instance with its own config/rules/ is left out,
   t3_own_rules); compare lists each under t3; skip and remove take out only the entry setup added, and delete the file when setup made it and nothing is left.
-  Codex: apply generates <home>/AGENTS.override.md whole = AGENTS.md + the shared_delivered rule texts + <state>/personal/index/INDEX.md when present (Codex reads it instead of AGENTS.md); AGENTS.md is never written; setup.json keeps its sha (compare: agents_md_changed).
+  Codex: apply generates <home>/AGENTS.override.md whole = AGENTS.md + the shared_delivered rule texts + <state>/personal/index/INDEX.md when present (Codex reads it instead of AGENTS.md); AGENTS.md is never written; setup.json keeps per home inputs_sha over what it was generated from (compare: inputs_changed); a changed input -> the bootstrap hook starts sync.
   Import on either platform creates the personal store as Claude's does. --writable-root NAME=yes|no (codex, repeatable; NAME = personal | state-notes): adds / removes that kit dir in each home's config.toml [sandbox_workspace_write] writable_roots
   (setup.json platforms."codex-store-root"; a multi-line or non-list value = conflict, rc 1); remove --platform codex removes setup's entries.
   settings --platform codex: <home>/rules/agent-pm-kit.rules = prefix_rule(decision="forbidden") per snippets permissions.deny entry, checked with `codex execpolicy check` when codex is on PATH.
@@ -1222,6 +1222,19 @@ def ours_head(path, head):
     return "ours" if b.decode("utf-8-sig", "replace").split("\n", 1)[0].rstrip("\r") == head else "conflict"
 
 
+def codex_inputs_sha(home):
+    """-> sha256 over name NUL bytes NUL per existing input of home's override: AGENTS.md, <state>/rules/shared/*.md (sorted; a superset of the delivered set, so no module logic), the personal INDEX.md.
+    setup.json platforms.codex.homes.<home>.inputs_sha = the value the override was last generated from. lib/rules.ts codexInputsSha computes the same (tests/test_parity.py)."""
+    d = os.path.join(installed_dir(), "shared")
+    names = sorted(n for n in os.listdir(d) if n.endswith(".md") and not n.startswith(".")) if os.path.isdir(d) else []
+    h = hashlib.sha256()
+    for name, f in [("AGENTS.md", codex_paths(home)[0]), *((f"shared/{n}", os.path.join(d, n)) for n in names), ("personal/INDEX.md", personal_index())]:
+        data = read_bytes(f)
+        if data is not None:
+            h.update(name.encode() + b"\0" + data + b"\0")
+    return h.hexdigest()
+
+
 def codex_override(agents_md, delivered):
     """-> AGENTS.override.md bytes: header, the user's AGENTS.md as it is, the text of each delivered stem (shared_delivered), then the personal store's INDEX.md when present.
     delivered comes from the caller: personal.py imports a second copy of this module that never sees a fixture manifest.
@@ -1267,7 +1280,7 @@ def platform_compare(plat):
         agents, ovr, deny = codex_paths(h)
         mine = (rec.get("homes") or {}).get(canon(h))
         out.append({"dir": h, "agents_md": agents if os.path.isfile(agents) else None, "override": ours_head(ovr, OVR_HEAD), "deny_rules": ours_head(deny, DENY_HEAD),
-                    "agents_md_changed": None if mine is None else mine.get("agents_md_sha") != sha(read_bytes(agents)), "older_pm_kit": olds([agents])})
+                    "inputs_changed": None if mine is None else mine.get("inputs_sha") != codex_inputs_sha(h), "older_pm_kit": olds([agents])})
     return {"present": True, "homes": out, "recorded": {k: rec.get(k) for k in ("choice", "rules")} if rec else None}
 
 
@@ -1334,9 +1347,10 @@ def platform_apply(plat, choice, roots=None, keep=None, *, update_t3=True):
     if keep is not None:
         save_keep(kept)
     created = init_store()  # before the overrides: each carries the store's INDEX.md as its tail
+    inputs = {canon(h): {"inputs_sha": codex_inputs_sha(h)} for h in homes}  # before the reads: a concurrent edit reads as stale, never as fresh
     plan = [(codex_paths(h)[1], codex_override(codex_paths(h)[0], shared_delivered(mods))) for h in homes]
     changed = write_set(plan)
-    save_platform(plat, {**head, "homes": {canon(h): {"agents_md_sha": sha(read_bytes(codex_paths(h)[0]))} for h in homes}})
+    save_platform(plat, {**head, "homes": inputs})
     out = {"written": changed, "store_created": created, **head}
     if roots:
         out["writable_roots"] = codex_writable_roots(roots)
@@ -2596,9 +2610,9 @@ def platforms_selftest(ok, run):
         ok(read_bytes(agents) == b"\xef\xbb\xbf# Mine\r\n\r\nKeep me.\r\n", "codex import: AGENTS.md written")
         t1 = tree_snapshot(h)
         ok(run(h, "apply", "--platform", "codex", "--choice", "import")["written"] == [] and tree_snapshot(h) == t1, "codex rerun changed something")
-        ok(run(h, "compare", "--platform", "codex")["homes"][0]["agents_md_changed"] is False, "codex: unchanged AGENTS.md reported changed")
+        ok(run(h, "compare", "--platform", "codex")["homes"][0]["inputs_changed"] is False, "codex: unchanged inputs reported changed")
         write_bytes(agents, b"# Mine\n\nNew line.\n")
-        ok(run(h, "compare", "--platform", "codex")["homes"][0]["agents_md_changed"] is True, "codex: AGENTS.md change not seen")
+        ok(run(h, "compare", "--platform", "codex")["homes"][0]["inputs_changed"] is True, "codex: AGENTS.md change not seen")
         run(h, "apply", "--platform", "codex", "--choice", "import")
         ovr = read_text(os.path.join(cx, "AGENTS.override.md"))
         ok(ovr.startswith(head + "\n\n# Mine\n\nNew line.\n\n# Code search\n") and git_txt in ovr, f"codex: changed AGENTS.md not regenerated {ovr[:200]!r}")
@@ -3018,8 +3032,9 @@ def sync_selftest(ok, run):
         write_bytes(os.path.join(mods, "modules.json"), json.dumps({"tidy": entry, "loud": entry}).encode())
         write_bytes(os.path.join(mods, "modules", "loud.md"), b"# Loud\n")
         write_bytes(os.path.join(mods, "modules", "tidy.md"), new_tidy)
+        sans_homes = lambda r: {**r, "platforms": {**r["platforms"], "codex": {k: v for k, v in r["platforms"]["codex"].items() if k != "homes"}}}  # inputs_sha follows the regenerated override
         s = run(h, "sync", *fm)
-        ok(s["written"] == ["shared/tidy"] and s["recorded"] is False and rec() == before and copy("shared/loud") is None, f"sync set changed: {s}")
+        ok(s["written"] == ["shared/tidy"] and s["recorded"] is False and sans_homes(rec()) == sans_homes(before) and copy("shared/loud") is None, f"sync set changed: {s}")
     # a module new to the record whose file is the person's: sync leaves it, keeps the name out of installed, compare names it; the shipped bytes or keep -> no row
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as h:
         mods = os.path.join(h, "fixture-mods")

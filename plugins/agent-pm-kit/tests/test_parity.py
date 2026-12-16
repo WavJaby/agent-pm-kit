@@ -378,6 +378,26 @@ class Parity(unittest.TestCase):
             self.assertEqual(js([]), py([]))
             self.assertNotEqual(py(["tidy"]), py([]))
 
+    def test_codex_inputs_sha_equal(self):
+        # bootstrap.mjs compares lib/rules.ts codexInputsSha with the inputs_sha tools/setup.py recorded
+        url = "file:///" + os.path.join(ROOT, "lib", "rules.ts").replace("\\", "/").lstrip("/")
+        sys.path.insert(0, os.path.join(ROOT, "tools"))
+        import setup
+        with tempfile.TemporaryDirectory() as d:
+            state, home = os.path.join(d, "state"), os.path.join(d, "codex")
+            shared, index = os.path.join(state, "rules", "shared"), os.path.join(state, "personal", "index", "INDEX.md")
+            seen = []
+            for path in (None, os.path.join(home, "AGENTS.md"), os.path.join(shared, "b.md"), os.path.join(shared, "a.md"), os.path.join(shared, ".hidden.md"), index):
+                if path:
+                    os.makedirs(os.path.dirname(path), exist_ok=True)
+                    with open(path, "wb") as f:
+                        f.write(b"\xef\xbb\xbf" + os.path.basename(path).encode() + b"\r\n")
+                node = run([shutil.which("node"), "--input-type=module", "-e", f"import * as r from {json.dumps(url)}; console.log(JSON.stringify(r.codexInputsSha({json.dumps(state)}, {json.dumps(home)})))"], d)
+                with mock.patch.object(setup, "installed_dir", lambda: os.path.join(state, "rules")), mock.patch.object(setup, "personal_index", lambda: index):
+                    self.assertEqual(node, setup.codex_inputs_sha(home), path)
+                seen.append(node)
+            self.assertEqual(len(set(seen)), 5)  # each input counts, the dot file does not
+
     def test_set_unchanged_equal(self):
         # bootstrap.mjs skips the setup nudge and lets `setup.py sync` record the sha on lib/rules.ts setUnchanged; sync records it on tools/setup.py set_unchanged: one decision, two languages
         url = "file:///" + os.path.join(ROOT, "lib", "rules.ts").replace("\\", "/").lstrip("/")

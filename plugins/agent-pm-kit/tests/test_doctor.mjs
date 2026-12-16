@@ -378,23 +378,23 @@ test("classifyRulesCodex: not tested, pass, warn, fail conflict, migration refus
 
   const ok = classifyRulesCodex({
     status: 0,
-    stdout: JSON.stringify({ present: true, homes: [{ dir: "/fake/codex", override: "ours", agents_md_changed: false, older_pm_kit: [] }], recorded: { choice: "import" } }),
+    stdout: JSON.stringify({ present: true, homes: [{ dir: "/fake/codex", override: "ours", inputs_changed: false, older_pm_kit: [] }], recorded: { choice: "import" } }),
     stderr: "",
   }, FAKE_CTX);
   assert.equal(ok.status, "pass");
 
   const changed = classifyRulesCodex({
     status: 0,
-    stdout: JSON.stringify({ present: true, homes: [{ dir: "/fake/codex", override: "ours", agents_md_changed: true, older_pm_kit: [] }], recorded: { choice: "import" } }),
+    stdout: JSON.stringify({ present: true, homes: [{ dir: "/fake/codex", override: "ours", inputs_changed: true, older_pm_kit: [] }], recorded: { choice: "import" } }),
     stderr: "",
   }, FAKE_CTX);
   assert.equal(changed.status, "warn");
-  assert.match(changed.reason, /AGENTS\.md changed since setup/);
+  assert.match(changed.reason, /AGENTS\.override\.md inputs changed/);
   assert.ok(changed.fix.action.startsWith("uv run --no-project --quiet \""));
 
   const missingOvr = classifyRulesCodex({
     status: 0,
-    stdout: JSON.stringify({ present: true, homes: [{ dir: "/fake/codex", override: "absent", agents_md_changed: false, older_pm_kit: [] }], recorded: { choice: "import" } }),
+    stdout: JSON.stringify({ present: true, homes: [{ dir: "/fake/codex", override: "absent", inputs_changed: false, older_pm_kit: [] }], recorded: { choice: "import" } }),
     stderr: "",
   }, FAKE_CTX);
   assert.equal(missingOvr.status, "warn");
@@ -402,7 +402,7 @@ test("classifyRulesCodex: not tested, pass, warn, fail conflict, migration refus
 
   const older = classifyRulesCodex({
     status: 0,
-    stdout: JSON.stringify({ present: true, homes: [{ dir: "/fake/codex", override: "ours", agents_md_changed: false, older_pm_kit: [{ section: "Git", match: "same" }] }], recorded: { choice: "import" } }),
+    stdout: JSON.stringify({ present: true, homes: [{ dir: "/fake/codex", override: "ours", inputs_changed: false, older_pm_kit: [{ section: "Git", match: "same" }] }], recorded: { choice: "import" } }),
     stderr: "",
   }, FAKE_CTX);
   assert.equal(older.status, "warn");
@@ -410,7 +410,7 @@ test("classifyRulesCodex: not tested, pass, warn, fail conflict, migration refus
 
   const conflict = classifyRulesCodex({
     status: 0,
-    stdout: JSON.stringify({ present: true, homes: [{ dir: "/fake/codex", override: "conflict", agents_md_changed: false, older_pm_kit: [] }], recorded: { choice: "import" } }),
+    stdout: JSON.stringify({ present: true, homes: [{ dir: "/fake/codex", override: "conflict", inputs_changed: false, older_pm_kit: [] }], recorded: { choice: "import" } }),
     stderr: "",
   }, FAKE_CTX);
   assert.equal(conflict.status, "fail");

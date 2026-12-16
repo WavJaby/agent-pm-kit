@@ -38,6 +38,37 @@ export function rulesSha(root: string, modules: string[] = []): string {
   return h.digest("hex");
 }
 
+/** sha256 over name NUL bytes NUL per existing input of home's AGENTS.override.md: AGENTS.md, <state>/rules/shared/*.md (sorted), the personal INDEX.md (= tools/setup.py codex_inputs_sha, tests/test_parity.py). */
+export function codexInputsSha(state: string, home: string): string {
+  const dir = path.join(state, "rules", "shared");
+  let names: string[] = [];
+  try { names = fs.readdirSync(dir).filter((f) => f.endsWith(".md") && !f.startsWith(".")).sort(); } catch { }
+  const h = crypto.createHash("sha256");
+  const inputs: [string, string][] = [["AGENTS.md", path.join(home, "AGENTS.md")], ...names.map((n): [string, string] => [`shared/${n}`, path.join(dir, n)]), ["personal/INDEX.md", path.join(state, "personal", "index", "INDEX.md")]];
+  for (const [name, file] of inputs) {
+    let data: Buffer;
+    try { data = fs.readFileSync(file); } catch { continue; }
+    h.update(Buffer.from(name + "\0"));
+    h.update(data);
+    h.update(Buffer.from("\0"));
+  }
+  return h.digest("hex");
+}
+
+/** Codex homes of rec (setup.json, codex imported) whose override inputs changed since it was generated: `sync` = the override is setup's, setup.py sync regenerates it; `blocked` = missing or not setup's, only setup can. */
+export function codexStale(state: string, rec: any): { sync: string[]; blocked: string[] } {
+  const out = { sync: [] as string[], blocked: [] as string[] };
+  const codex = rec?.platforms?.codex;
+  if (codex?.choice !== "import") return out;
+  for (const [home, h] of Object.entries<any>(codex.homes ?? {})) {
+    if (h?.inputs_sha === codexInputsSha(state, home)) continue;
+    let head = "";
+    try { head = fs.readFileSync(path.join(home, "AGENTS.override.md"), "utf8").replace(/^\uFEFF/, "").split("\n", 1)[0]!.trimEnd(); } catch { }
+    out[head.startsWith("<!-- agent-pm-kit:generated ") ? "sync" : "blocked"].push(home);
+  }
+  return out;
+}
+
 /** True when root ships the rule set setup.json rec installed: rec.offered == the manifest's module names (no new module question) and rec.installed == core names + rec.modules in manifest order, each "<audience>/<stem>".
  *  Then only texts changed: `setup.py sync` applies them and no setup nudge is due. tools/setup.py set_unchanged decides the same (tests/test_parity.py). */
 export function setUnchanged(root: string, rec: any): boolean {

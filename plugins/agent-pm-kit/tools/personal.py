@@ -121,18 +121,25 @@ def bound(rows):
 
 
 def codex_sync(delivered=None):
-    """Regenerates each Codex override setup wrote (header ours) -> [written path]. delivered = setup.shared_delivered of the caller (None: this module's own view, the store's index command).
+    """Regenerates each Codex override setup wrote (header ours) and records its inputs_sha; caller holds setup.json's lock -> [written path]. delivered = setup.shared_delivered of the caller (None: this module's own view, the store's index command).
     Declined or never set up (no codex rules record) -> none."""
-    rules = (setup.platforms_record().get("codex") or {}).get("rules")
+    rec = setup.platforms_record().get("codex") or {}
+    rules = rec.get("rules")
     if not isinstance(rules, list):
         return []
     if delivered is None:
         delivered = setup.shared_delivered(setup.recorded_modules())
-    out = []
+    out, homes = [], dict(rec.get("homes") or {})
     for h in setup.codex_homes():
         agents, ovr, _ = setup.codex_paths(h)
-        if setup.ours_head(ovr, setup.OVR_HEAD) == "ours" and setup.write_if_changed(ovr, setup.codex_override(agents, delivered)):
+        if setup.ours_head(ovr, setup.OVR_HEAD) != "ours":
+            continue
+        digest = setup.codex_inputs_sha(h)  # before the reads
+        if setup.write_if_changed(ovr, setup.codex_override(agents, delivered)):
             out.append(ovr)
+        homes[setup.canon(h)] = {"inputs_sha": digest}
+    if homes != (rec.get("homes") or {}):
+        setup.save_platform("codex", {**rec, "homes": homes})
     return out
 
 

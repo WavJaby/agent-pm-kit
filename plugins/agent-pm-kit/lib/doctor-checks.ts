@@ -429,7 +429,7 @@ export function classifyRulesCodex(out: RunOutput, ctx?: FixCtx): Outcome {
       fix: { kind: "report", action: "Merge your AGENTS.override.md into AGENTS.md or move it aside, then rerun setup.", owner: "user" },
     };
   }
-  const changed = homes.filter((home) => home?.agents_md_changed === true).map((home) => String(home.dir ?? "unknown"));
+  const changed = homes.filter((home) => home?.inputs_changed === true).map((home) => String(home.dir ?? "unknown"));
   const absent = homes.filter((home) => home?.override === "absent").map((home) => String(home.dir ?? "unknown"));
   const olderSame = homes.flatMap((home) => {
     const list = Array.isArray(home?.older_pm_kit) ? home.older_pm_kit as Array<Record<string, unknown>> : [];
@@ -437,7 +437,7 @@ export function classifyRulesCodex(out: RunOutput, ctx?: FixCtx): Outcome {
   });
   if (changed.length || absent.length || olderSame.length) {
     const parts: string[] = [];
-    if (changed.length) parts.push("AGENTS.md changed since setup");
+    if (changed.length) parts.push("AGENTS.override.md inputs changed since it was generated");
     if (absent.length) parts.push("AGENTS.override.md absent");
     if (olderSame.length) parts.push(`older pm-kit section(s) in AGENTS.md: ${olderSame.slice(0, 3).map((row) => row.section).join(", ")}`);
     const action = `${uvCmd(ctx, "tools/setup.py", ["backup", "--platform", "codex"])}, then ${uvCmd(ctx, "tools/setup.py", ["apply", "--platform", "codex", "--choice", "import"])}`;

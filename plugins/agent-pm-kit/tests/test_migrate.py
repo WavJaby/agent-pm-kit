@@ -2358,6 +2358,8 @@ migration.apply(sys.argv[2])
                         self.assertEqual(self.links(S, f), links)
                     migration.apply(f["home"])
                     self.assertFalse(migration.pending(f["home"]))
+                    if committed:
+                        S.sync_rules()  # an edit after the commit reaches the Codex override through sync, not the migration
                     if stage == "init_store":
                         self.assertTrue(os.path.isdir(os.path.join(S.personal_store(), ".git")))
                     tree, links = self.interruption_result(S, f)

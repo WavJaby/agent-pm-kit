@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // SessionStart hook: points the stable launcher at this plugin version. Writes <state>/root (this plugin root) and <state>/launch.mjs (copy of lib/launch.mjs), each only when its bytes differ.
-// Also: one setup nudge per shipped rule set (rules_sha) that differs from the one setup last recorded (a text-only change instead starts `setup.py sync`, syncRules), and one per installed Antigravity / Codex record whose rules_sha or Codex AGENTS.md is stale.
+// Also: one setup nudge per shipped rule set (rules_sha) that differs from the one setup last recorded (a text-only change instead starts `setup.py sync`, syncRules), and one per installed Antigravity / Codex record whose rules_sha or Codex override is stale.
 // Update notice: <state>/plugin-version holds the version the last PM session start saw; the Action needed items of the versions after it go to the PM once (CHANGELOG.md of this plugin root).
 // Migrations (lib/migrations.ts): a PM session start runs the check synchronously when the record is not of the shipped registry (bounded by CHECK_TIMEOUT_MS), then shows the owed notice: every start until declined or applied.
 // Notices: each is built under its own guard and marked as delivered only after it was emitted (a migration notice has no mark: owed until declined); one that throws costs that one only, and it comes back next start.
@@ -19,7 +19,7 @@ import { checkNow, deliverNotice } from "./migrations.ts";
 import { canonPath, home, layoutOn, projectRoot, stateRoot } from "./paths.ts";
 import { syncIfStale } from "./personal.ts";
 import { pluginRoot } from "./plugin-root.ts";
-import { preSplit, rulesSha, setUnchanged, staleCopies } from "./rules.ts";
+import { codexStale, preSplit, rulesSha, setUnchanged, staleCopies } from "./rules.ts";
 import { toolArgv } from "./run-tool.mjs";
 import { readHookEvent } from "./platform/index.ts";
 import type { HookEvent, PlatformName } from "./platform/types.ts";
@@ -63,22 +63,22 @@ function nudge(state: string, root: string): Notice | null {
   return { text, mark: () => sync(mark, Buffer.from(shipped, "utf8")) };
 }
 
-/** Installed rule copies follow this plugin root without a setup rerun: starts `setup.py sync` detached when a copy differs from root's file, or the set is unchanged and an import record
- *  still holds an older rules_sha (a text-only manifest change). Copies, not links: an unprivileged Windows file symlink fails (WinError 1314 / EPERM), a hard link breaks on replace.
+/** Installed rule copies follow this plugin root without a setup rerun: starts `setup.py sync` detached when a copy differs from root's file, a Codex override's inputs changed (the one generated
+ *  copy; the other platforms load by reference), or the set is unchanged and an import record still holds an older rules_sha (a text-only manifest change). Copies, not links: an unprivileged Windows file symlink fails (WinError 1314 / EPERM), a hard link breaks on replace.
  *  Detached (no hook waits on Python): this session may load the old texts, the next one the new. A failing sync lands in hook-errors.log via the launcher. -> started. */
 function syncRules(state: string, root: string): boolean {
   const done = readJson(path.join(state, "setup.json"));
   if (rulesSplitPending(state, done)) return false;
   const shipped = rulesSha(root, Array.isArray(done.modules) ? done.modules : []);
   const imports = [done.choice === "import" ? done.rules_sha : shipped, ...Object.keys(PLATFORM_NAME).map((p) => (done.platforms?.[p]?.choice === "import" ? done.platforms[p].rules_sha : shipped))];
-  if (!staleCopies(root, state, done).length && !(setUnchanged(root, done) && imports.some((s) => s !== shipped))) return false;
+  const override = Array.isArray(done.installed) && codexStale(state, done).sync.length > 0; // setup.py sync does nothing without "installed"
+  if (!override && !staleCopies(root, state, done).length && !(setUnchanged(root, done) && imports.some((s) => s !== shipped))) return false;
   const [cmd, ...args] = toolArgv(path.join(root, "tools", "setup.py"), ["sync"]);
   startDetached(cmd!, args);
   return true;
 }
 
 const PLATFORM_NAME: Record<string, string> = { antigravity: "Antigravity", codex: "Codex" };
-const agentsSha = (dir: string): string | null => { try { return createHash("sha256").update(fs.readFileSync(path.join(dir, "AGENTS.md"))).digest("hex"); } catch { return null; } };
 
 /** T3 Code instances without the config/rules.json entry for ~/.gemini/config/rules (= setup.py t3_status "missing" / "conflict"; one with its own config/rules/ is left out). */
 function t3Lacking(): string[] {
@@ -95,7 +95,7 @@ function t3Lacking(): string[] {
   });
 }
 
-/** Platform rules stale: each installed platform (setup.json platforms.<p>, choice import) whose rules_sha is not the shipped one, and each Codex home whose AGENTS.md changed since setup wrote its override (homes.<dir>.agents_md_sha), and each T3 Antigravity instance lacking the rules entry. Marked by the digest of the details: a re-apply (no detail) removes the mark, so a later change nudges again. */
+/** Platform rules stale: each installed platform (setup.json platforms.<p>, choice import) whose rules_sha is not the shipped one, and each Codex home whose override inputs changed but that sync cannot regenerate (codexStale blocked), and each T3 Antigravity instance lacking the rules entry. Marked by the digest of the details: a re-apply (no detail) removes the mark, so a later change nudges again. */
 function platformNudge(state: string, root: string): Notice | null {
   const done = readJson(path.join(state, "setup.json"));
   if (rulesSplitPending(state, done)) return null;
@@ -106,7 +106,7 @@ function platformNudge(state: string, root: string): Notice | null {
     const rec = done.platforms?.[p];
     if (rec?.choice !== "import") continue;
     if (rec.rules_sha !== shipped && !setUnchanged(root, done)) details.add(`${name}: rules written from an earlier rule set`); // texts only: syncRules applies them
-    for (const [home, h] of Object.entries<any>(rec.homes ?? {})) if (h?.agents_md_sha !== agentsSha(home)) details.add(`${name}: AGENTS.md changed since setup wrote its override`);
+    if (p === "codex" && codexStale(state, done).blocked.length) details.add(`${name}: AGENTS.override.md is missing or not setup's, and its inputs changed`);
     if (p === "antigravity") for (const id of t3Lacking()) details.add(`${name}: T3 Code instance ${id.slice(0, 8)} does not load the rules`);
   }
   const list = [...details].join("; ");
