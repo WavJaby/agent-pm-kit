@@ -397,6 +397,8 @@ class Parity(unittest.TestCase):
                 with mock.patch.object(setup, "installed_dir", lambda: os.path.join(state, "rules")), mock.patch.object(setup, "personal_index", lambda: index):
                     self.assertEqual(node, setup.codex_inputs_sha(home), path)
                 seen.append(node)
+            head = run([shutil.which("node"), "--input-type=module", "-e", f"import * as r from {json.dumps(url)}; console.log(JSON.stringify(r.OVR_HEAD))"], d)
+            self.assertEqual(head, setup.OVR_HEAD)
             self.assertEqual(len(set(seen)), 5)  # each input counts, the dot file does not
 
     def test_set_unchanged_equal(self):
