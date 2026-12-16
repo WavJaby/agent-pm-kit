@@ -1,0 +1,308 @@
+// SPDX-License-Identifier: MIT
+// worktree_set: the git facts the set rests on (nested repo = private, member removal refusal, outer-first loss, integrate + ff-only, common dirs), the outer lock,
+// commit / land / remove / prune over temp repos, the PM state guard, and the ledger writes refused from a member.
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { test } from "node:test";
+import { loadedMs, PLUGIN, withHome } from "./harness.mjs";
+
+const CLI = path.join(PLUGIN, "tools", "worktree_set.mjs");
+const PRIVATE = ["docs/.agent", ".agents"];
+const LIMIT = loadedMs(20); // one test = up to ~100 git processes
+const real = (p) => fs.realpathSync.native(p);
+
+// Temp HOME: no global git config, set root under <home>/.agent-pm-kit/worktrees. Main checkout: two private repos (branches differ: the default is read, not
+// assumed), one ignored repo with a remote, one repo a level below an ignored dir.
+const fixture = (fn, { docs = true } = {}) => () => withHome(({ home, write, run, exec }) => {
+  const env = {
+    XDG_CONFIG_HOME: home, GIT_CONFIG_NOSYSTEM: "1",
+    GIT_AUTHOR_NAME: "fixture", GIT_AUTHOR_EMAIL: "fixture@example.invalid", GIT_COMMITTER_NAME: "fixture", GIT_COMMITTER_EMAIL: "fixture@example.invalid",
+  };
+  const tryGit = (dir, ...args) => exec("git", ["-C", dir, ...args], { extraEnv: env });
+  const git = (dir, ...args) => {
+    const r = tryGit(dir, ...args);
+    assert.equal(r.rc, 0, `git ${args.join(" ")} (${dir}): ${r.err}`);
+    return r.out.trim();
+  };
+  const project = path.join(home, "proj");
+  const main = (rel) => path.join(project, rel);
+  const put = (rel, text) => write(path.relative(home, path.resolve(project, rel)), text);
+  const init = (dir, branch) => {
+    git(dir, "init", "-q", "-b", branch);
+    git(dir, "add", "-A");
+    git(dir, "commit", "-q", "-m", "baseline");
+  };
+
+  put(".gitignore", "/docs/.agent/\n/.agents/\n/vendored/\n/node_modules/\n");
+  put("code.txt", "v1\n");
+  if (docs) put("docs/public.md", "public\n");
+  fs.mkdirSync(project, { recursive: true });
+  init(project, "main");
+  put("docs/.agent/.gitignore", ".ledger.lock\n");
+  put("docs/.agent/.ledger.jsonl", "");
+  put("docs/.agent/plan/a.md", "plan v1\n");
+  init(main("docs/.agent"), "master");
+  put(".agents/AGENTS.md", "rules v1\n");
+  init(main(".agents"), "rules");
+  put("vendored/f", "x\n");
+  init(main("vendored"), "main");
+  git(main("vendored"), "remote", "add", "origin", "https://example.invalid/v.git");
+  put("node_modules/pkg/f", "x\n");
+  init(main("node_modules/pkg"), "main");
+
+  const cli = (args, opts = {}) => run(CLI, args, { extraEnv: env, cwd: project, ...opts });
+  const ok = (args, opts) => {
+    const r = cli(args, opts);
+    assert.equal(r.rc, 0, `worktree_set ${args.join(" ")}: ${r.err}${r.out}`);
+    return r.out.trim();
+  };
+  const fails = (args, pattern, opts) => {
+    const r = cli(args, opts);
+    assert.equal(r.rc, 1, `worktree_set ${args.join(" ")}: rc ${r.rc} ${r.out}${r.err}`);
+    assert.match(r.err, pattern);
+  };
+  const create = (id) => ok(["create", id]);
+  const head = (dir, ref = "HEAD") => git(dir, "rev-parse", ref);
+  const trees = (dir) => git(dir, "worktree", "list", "--porcelain");
+  return fn({ home, project, main, put, git, tryGit, cli, ok, fails, create, head, trees, env, run, exec });
+});
+
+const edit = (dir, rel, text) => {
+  fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+  fs.writeFileSync(path.join(dir, rel), text);
+};
+
+test("private repos = ignored dirs with their own .git and no remote, also under a docs/ with nothing tracked", { timeout: LIMIT }, () => {
+  for (const docs of [true, false]) {
+    fixture(({ ok, main }) => {
+      assert.deepEqual(JSON.parse(ok(["repos"])).sort(), [".agents", "docs/.agent"]);
+      assert.deepEqual(JSON.parse(ok(["repos"], { cwd: main("docs/.agent/plan") })).sort(), [".agents", "docs/.agent"]); // from a member's inside too
+    }, { docs })();
+  }
+});
+
+test("create: locked outer at <root>/<project>/<id>, a member per private repo on the set's branch; rerun adds only what is missing", { timeout: LIMIT },
+  fixture(({ home, project, main, git, tryGit, ok, create, head, trees }) => {
+    const wt = create("task-1");
+    assert.equal(real(wt), real(path.join(home, ".agent-pm-kit", "worktrees", "proj", "task-1")));
+    for (const p of [".", ...PRIVATE]) assert.equal(git(path.join(wt, p), "symbolic-ref", "--short", "HEAD"), "task-1", p);
+    for (const p of PRIVATE) {
+      assert.equal(head(path.join(wt, p)), head(main(p)), p);
+      // nested member: commits write the main private repo's common dir
+      assert.equal(real(git(path.join(wt, p), "rev-parse", "--path-format=absolute", "--git-common-dir")), real(main(`${p}/.git`)), p);
+    }
+    for (const p of ["vendored", "node_modules/pkg"]) assert.equal(fs.existsSync(path.join(wt, p)), false, p);
+    assert.equal(git(wt, "status", "--porcelain"), "");
+    assert.match(trees(project), /^locked agent-pm-kit-set$/m);
+    const refused = tryGit(project, "worktree", "remove", wt);
+    assert.notEqual(refused.rc, 0);
+    assert.match(refused.err, /locked/);
+    tryGit(project, "worktree", "prune");
+    assert.ok(fs.existsSync(wt));
+
+    edit(wt, "docs/.agent/plan/a.md", "kept\n");
+    git(main(".agents"), "worktree", "remove", path.join(wt, ".agents"));
+    assert.equal(ok(["create", "task-1"]), wt);
+    assert.equal(git(path.join(wt, ".agents"), "symbolic-ref", "--short", "HEAD"), "task-1");
+    assert.equal(fs.readFileSync(path.join(wt, "docs/.agent/plan/a.md"), "utf8"), "kept\n");
+  }));
+
+test("create: a failure removes what it made and nothing it did not", { timeout: LIMIT }, fixture(({ home, project, main, put, git, fails, head }) => {
+  const stale = head(main(".agents"));
+  git(main(".agents"), "branch", "task-1");
+  fails(["create", "task-1"], /already exists/);
+  assert.equal(fs.existsSync(path.join(home, ".agent-pm-kit", "worktrees", "proj", "task-1")), false);
+  assert.equal(git(project, "branch", "--list", "task-1"), "");
+  assert.equal(git(main("docs/.agent"), "branch", "--list", "task-1"), "");
+  assert.equal(head(main(".agents"), "task-1"), stale);
+  for (const dir of [project, main("docs/.agent"), main(".agents")]) assert.equal(git(dir, "worktree", "list", "--porcelain").match(/^worktree /gm).length, 1, dir);
+
+  // an ignore rule not committed yet never reaches the worktree
+  put(".gitignore", "/docs/.agent/\n/.agents/\n/vendored/\n/node_modules/\n/late/\n");
+  put("late/f", "x\n");
+  git(main("late"), "init", "-q", "-b", "main");
+  git(main("late"), "add", "-A");
+  git(main("late"), "commit", "-q", "-m", "baseline");
+  fails(["create", "task-2"], /late\/ is not ignored in the set/);
+  assert.equal(git(project, "branch", "--list", "task-2"), "");
+}));
+
+test("commit: every dirty checkout in one command; a clean one reports its HEAD", { timeout: LIMIT }, fixture(({ git, ok, create, head }) => {
+  const wt = create("task-1");
+  const untouched = head(path.join(wt, ".agents"));
+  edit(wt, "code.txt", "v2\n");
+  edit(wt, "docs/.agent/plan/b.md", "new\n");
+  const out = JSON.parse(ok(["commit", wt, "wip(task): hand-back"]));
+  assert.deepEqual(out.errors, {});
+  assert.deepEqual(Object.keys(out.commits).sort(), [".", ".agents", "docs/.agent"]);
+  assert.equal(out.commits[".agents"], untouched);
+  for (const p of [".", "docs/.agent"]) {
+    assert.equal(out.commits[p], head(path.join(wt, p)), p);
+    assert.equal(git(path.join(wt, p), "log", "-1", "--format=%s"), "wip(task): hand-back", p);
+    assert.equal(git(path.join(wt, p), "status", "--porcelain"), "", p);
+  }
+  assert.equal(git(wt, "show", "--name-only", "--format=", "HEAD"), "code.txt"); // no gitlink of a member
+}));
+
+test("remove: a dirty member or outer keeps the whole set; a clean set goes, branches stay", { timeout: LIMIT },
+  fixture(({ project, main, git, tryGit, ok, fails, create, head, trees }) => {
+    const wt = create("task-1");
+    edit(wt, "docs/.agent/plan/a.md", "dirty\n");
+    const refused = tryGit(main("docs/.agent"), "worktree", "remove", path.join(wt, "docs/.agent")); // git's own loss guard
+    assert.notEqual(refused.rc, 0);
+    fails(["remove", wt], /uncommitted changes in docs\/\.agent/);
+    for (const p of [".", ...PRIVATE]) assert.ok(fs.existsSync(path.join(wt, p, ".git")), p);
+    assert.match(trees(project), /^locked agent-pm-kit-set$/m);
+
+    ok(["commit", wt, "wip"]);
+    const tip = head(path.join(wt, "docs/.agent"));
+    ok(["remove", wt]);
+    assert.equal(fs.existsSync(wt), false);
+    assert.equal(head(main("docs/.agent"), "task-1"), tip);
+    for (const dir of [project, main("docs/.agent"), main(".agents")]) assert.equal(git(dir, "worktree", "list", "--porcelain").match(/^worktree /gm).length, 1, dir);
+  }));
+
+test("a private repo's path holding something else than its worktree stops commit and remove", { timeout: LIMIT }, fixture(({ main, git, fails, create }) => {
+  const wt = create("task-1");
+  git(main(".agents"), "worktree", "remove", path.join(wt, ".agents"));
+  edit(wt, ".agents/loose.md", "only copy\n");
+  fails(["commit", wt, "wip"], /is no worktree of/);
+  fails(["remove", wt], /is no worktree of/);
+  assert.ok(fs.existsSync(path.join(wt, ".agents/loose.md")));
+}));
+
+test("why the outer is locked: removed first, a member turns prunable, its commits survive, uncommitted edits are gone", { timeout: LIMIT },
+  fixture(({ project, main, git, create, head }) => {
+    const wt = create("task-1");
+    const member = path.join(wt, "docs/.agent");
+    edit(member, "plan/c.md", "committed\n");
+    git(member, "add", "-A");
+    git(member, "commit", "-q", "-m", "member");
+    const tip = head(member);
+    edit(member, "plan/d.md", "uncommitted\n");
+    git(project, "worktree", "remove", "--force", "--force", wt);
+    assert.equal(fs.existsSync(member), false);
+    assert.match(git(main("docs/.agent"), "worktree", "list", "--porcelain"), /^prunable/m);
+    assert.equal(head(main("docs/.agent"), "task-1"), tip);
+  }));
+
+test("land: snapshot main, merge it into the member, fast-forward main; a dirty ledger of main does not stop it; the code repo is not landed", { timeout: LIMIT },
+  fixture(({ project, main, put, git, ok, create, head }) => {
+    const wt = create("task-1");
+    edit(wt, "code.txt", "v2\n");
+    edit(wt, "docs/.agent/plan/a.md", "plan v2\n");
+    edit(wt, ".agents/AGENTS.md", "rules v2\n");
+    ok(["commit", wt, "wip"]);
+    put("docs/.agent/plan/pm.md", "written by the PM meanwhile\n"); // uncommitted in main: land snapshots it
+    const code = head(project);
+    const out = JSON.parse(ok(["land", wt]));
+    assert.deepEqual(Object.keys(out.landed).sort(), [".agents", "docs/.agent"]);
+    assert.deepEqual(out.unchanged, []);
+    for (const p of PRIVATE) {
+      assert.equal(head(main(p)), out.landed[p], p);
+      assert.equal(head(path.join(wt, p)), out.landed[p], p);
+      assert.equal(git(main(p), "status", "--porcelain"), "", p);
+    }
+    assert.equal(fs.readFileSync(main("docs/.agent/plan/a.md"), "utf8"), "plan v2\n");
+    assert.ok(fs.existsSync(main("docs/.agent/plan/pm.md")));
+    assert.match(git(main("docs/.agent"), "log", "--format=%s"), /^docs\(snap\): land task-1$/m);
+    assert.equal(head(project), code);
+
+    assert.deepEqual(JSON.parse(ok(["land", wt])), { landed: {}, unchanged: [".agents", "docs/.agent"] });
+  }));
+
+test("git facts of landing: ff-only passes with main's ledger dirty, aborts when the branch touches the same dirty file", { timeout: LIMIT },
+  fixture(({ main, put, git, tryGit, create }) => {
+    const wt = create("task-1");
+    const member = path.join(wt, "docs/.agent");
+    edit(member, "plan/a.md", "plan v2\n");
+    git(member, "commit", "-q", "-am", "plan");
+    put("docs/.agent/.ledger.jsonl", "{\"t\":\"x\"}\n");
+    put("docs/.agent/plan/a.md", "PM edit\n");
+    const refused = tryGit(main("docs/.agent"), "merge", "--ff-only", "task-1");
+    assert.notEqual(refused.rc, 0);
+    git(main("docs/.agent"), "checkout", "--", "plan/a.md");
+    git(main("docs/.agent"), "merge", "-q", "--ff-only", "task-1");
+    assert.match(git(main("docs/.agent"), "status", "--porcelain"), /\.ledger\.jsonl/);
+  }));
+
+test("land refuses a branch that changes PM state, and fast-forwards nothing", { timeout: LIMIT }, fixture(({ main, ok, fails, create, head }) => {
+  const wt = create("task-1");
+  edit(wt, ".agents/AGENTS.md", "rules v2\n");
+  edit(wt, "docs/.agent/.ledger.jsonl", "{\"t\":\"worker\"}\n");
+  ok(["commit", wt, "wip"]);
+  const before = PRIVATE.map((p) => head(main(p)));
+  fails(["land", wt], /changes PM state \(\.ledger\.jsonl\)/);
+  assert.deepEqual(PRIVATE.map((p) => head(main(p))), before);
+}));
+
+test("land stops on a merge conflict with the member as it was; uncommitted member edits stop it too", { timeout: LIMIT },
+  fixture(({ main, put, git, ok, fails, create, head }) => {
+    const wt = create("task-1");
+    const member = path.join(wt, "docs/.agent");
+    edit(wt, ".agents/AGENTS.md", "rules v2\n");
+    edit(member, "plan/a.md", "worker\n");
+    fails(["land", wt], /uncommitted changes/);
+    ok(["commit", wt, "wip"]);
+    put("docs/.agent/plan/a.md", "PM\n");
+    const [tip, rules] = [head(member), head(main(".agents"))];
+    fails(["land", wt], /docs\/\.agent: merging master into task-1 failed \(conflicts: plan\/a\.md\)/);
+    assert.equal(head(member), tip);
+    assert.equal(git(member, "status", "--porcelain"), "");
+    assert.equal(head(main(".agents")), rules);
+  }));
+
+test("a set made by another tool: commit and land take it as is; remove leaves a T3 one to T3", { timeout: LIMIT },
+  fixture(({ home, project, main, git, ok, fails, head }) => {
+    const wt = path.join(home, ".t3", "worktrees", "proj", "t3-1");
+    git(project, "worktree", "add", "-q", "-b", "t3-1", wt);
+    for (const p of PRIVATE) git(main(p), "worktree", "add", "-q", "-b", "t3-1", path.join(wt, p));
+    edit(wt, "docs/.agent/plan/b.md", "t3\n");
+    ok(["commit", wt, "wip"]);
+    assert.deepEqual(Object.keys(JSON.parse(ok(["land", wt])).landed), ["docs/.agent"]);
+    assert.equal(head(main("docs/.agent")), head(path.join(wt, "docs/.agent")));
+    fails(["remove", wt], /T3 removes it/);
+    assert.deepEqual(JSON.parse(ok(["prune"])).unlocked, []);
+  }));
+
+test("prune: drops stale entries, lists unlocked worktrees and private branches not landed", { timeout: LIMIT },
+  fixture(({ home, project, main, git, ok, create }) => {
+    const wt = create("task-1");
+    edit(wt, "docs/.agent/plan/b.md", "unlanded\n");
+    ok(["commit", wt, "wip"]);
+    const loose = path.join(home, "loose");
+    git(project, "worktree", "add", "-q", "-b", "loose", loose);
+    const gone = path.join(home, "gone");
+    git(main(".agents"), "worktree", "add", "-q", "-b", "gone", gone);
+    fs.rmSync(gone, { recursive: true, force: true });
+    const out = JSON.parse(ok(["prune"]));
+    assert.deepEqual(out.unlocked.map(real), [real(loose)]);
+    assert.deepEqual(out.unmerged, { "docs/.agent": ["task-1"] });
+    assert.doesNotMatch(git(main(".agents"), "worktree", "list", "--porcelain"), /gone$/m);
+  }));
+
+test("a member never writes main's ledger: a doc move that would rewrite it and a project migration are refused", { timeout: loadedMs(40) },
+  fixture(({ main, put, git, create, exec, env }) => {
+    const row = `${JSON.stringify({ t: "dispatch", ts: "2026-01-01T00:00:00Z", node: "docs/.agent/plan/a.md" })}\n`;
+    put("docs/.agent/.ledger.jsonl", row);
+    put("docs/.agent/.project-docs", "");
+    put("docs/.agent/plan/uncited.md", "no row cites this\n");
+    git(main("docs/.agent"), "add", "-A");
+    git(main("docs/.agent"), "commit", "-q", "-m", "opted in");
+    const wt = create("task-1");
+    const move = (...args) => exec("uv", ["run", "--quiet", path.join(PLUGIN, "skills", "project-docs", "tools", "docs_move.py"), ...args], { extraEnv: env, cwd: wt });
+    for (const args of [[".agent/plan/a.md:.agent/plan/z.md"], [".agent/plan/a.md:.agent/plan/z.md", "--write"]]) {
+      const r = move(...args);
+      assert.notEqual(r.rc, 0, r.out);
+      assert.match(r.err, /ledger node field\(s\).*not from a worktree/);
+    }
+    assert.ok(fs.existsSync(path.join(wt, "docs/.agent/plan/a.md")));
+    const free = move(".agent/plan/uncited.md:.agent/plan/other.md", "--write");
+    assert.equal(free.rc, 0, free.err);
+    const migrate = exec("uv", ["run", "--quiet", path.join(PLUGIN, "tools", "migrate.py"), "apply", "0.1.22_optin_row", "--project", wt], { extraEnv: env, cwd: wt });
+    assert.equal(migrate.rc, 1, migrate.out + migrate.err);
+    assert.match(migrate.out, /not a linked worktree/);
+    for (const dir of [main("docs/.agent"), path.join(wt, "docs/.agent")]) assert.equal(fs.readFileSync(path.join(dir, ".ledger.jsonl"), "utf8").replaceAll("\r", ""), row, dir);
+  }));

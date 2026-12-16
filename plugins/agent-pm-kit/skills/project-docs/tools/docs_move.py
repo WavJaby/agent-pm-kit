@@ -21,7 +21,7 @@ Pairs: `OLD:NEW` in one argument, or `OLD NEW` as two (Git Bash rewrites a colon
 
 `--copied-from SRC DOC...` moves nothing: text copied out of SRC into each DOC (HANDOFF rows homed in report/, memory/, a plan) has its tokens respelled from SRC's directory to DOC's by the same rule (`rebase`); tokens written for DOC stay.
 
-The ledger (docs/.agent/.ledger.jsonl) is a citation store too: its `node` / `at` / `nodes` fields naming a moved doc or `doc#id` anchor (docs-relative, bare or `docs/` form) are rewritten in place under the ledger lock (`_project.rewrite_ledger_nodes`, shared with docs_split), so one move updates every citation. The rows' content is unchanged; the docs/.agent repo keeps the old text.
+The ledger (docs/.agent/.ledger.jsonl) is a citation store too: its `node` / `at` / `nodes` fields naming a moved doc or `doc#id` anchor (docs-relative, bare or `docs/` form) are rewritten in place under the ledger lock (`_project.rewrite_ledger_nodes`, shared with docs_split), so one move updates every citation. The rows' content is unchanged; the docs/.agent repo keeps the old text. From a linked worktree a move that would rewrite it is refused: the ledger is the main checkout's.
 Area ownership lines of docs/.agent/.project-docs (`<docs-relative prefix> <owner>`) at or under a moved path follow it too (`area_rewrite`), in the form written.
 
 --write is all or nothing: each pair is one rename (never a copy), and a failure on any pair (a Windows sharing violation: a shell or editor whose cwd is inside the source) undoes the renames and rewrites already done, then exits naming the path.

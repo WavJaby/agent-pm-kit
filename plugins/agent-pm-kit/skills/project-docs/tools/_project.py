@@ -1254,11 +1254,15 @@ def ledger_node_rows(rows: list[dict], after: Callable[[str, str], str]) -> int:
 
 def rewrite_ledger_nodes(docs: Path, after: Callable[[str, str], str], *, write: bool) -> int:
     """The ledger's node fields under `docs` through ledger_node_rows. -> fields changed (write False: counted, nothing written).
+    From a linked worktree a change is refused (SystemExit), counted or written: the ledger is main's, and the move it would follow is not landed there.
     The ledger is a citation store: a doc tool that relocates a doc or section (docs_move, docs_split) rewrites its rows in place, not an appended `moved` row, so no reader replays a mapping.
     Write: under the ledger lock (every writer, the dispatch hook included, takes it), re-read, rewrite, replace via temp file."""
     ledger = ledger_path(docs)
     if not ledger.is_file():
         return 0
+    if project_state_root(docs.parent) != docs.parent and (changed := ledger_node_rows(read_ledger(ledger), after)):
+        raise SystemExit(f"{changed} ledger node field(s) cite what this moves, and the ledger is the main checkout's: not from a worktree."
+                         " Land this branch first, then move in the main checkout.")
     if not write:
         return ledger_node_rows(read_ledger(ledger), after)
     with ledger_lock(docs):

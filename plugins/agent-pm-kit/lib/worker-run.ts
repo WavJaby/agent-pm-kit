@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
@@ -10,12 +9,13 @@ import { effective } from "./config.ts";
 import { startDetached } from "./detach-core.ts";
 import { parseBrief, record } from "./dispatch-log.ts";
 import { hookError } from "./hook-errors.ts";
-import { acquire, LOCK_WAIT_MS, release, writeFileAtomic } from "./lockfile.ts";
+import { acquire, alive, locked, LOCK_WAIT_MS, release, writeFileAtomic } from "./lockfile.ts";
 import { projectRoot, projectStateRoot, stateRoot } from "./paths.ts";
 import { pluginRoot } from "./plugin-root.ts";
 import { workerNote as sessionWorkerNote } from "./session-note.ts";
 import { killProcessTree } from "./run-tool.mjs";
 import { configCommand, HARNESS_TABLE, HARNESSES, harnessStatus, isHarnessName, SKILL, UsageError, type HarnessAccount, type HarnessName, type HarnessSpec } from "./worker-harness.ts";
+import { defaultRef, setPath, worktreeLock } from "./worktree-set.ts";
 
 const POLL_MS = 1000;
 const STOP_MS = 15_000;
@@ -103,20 +103,8 @@ function writeJson(file: string, data: object): void {
   writeFileAtomic(file, JSON.stringify(data, null, 2) + "\n", undefined);
 }
 
-function locked<T>(file: string, body: () => T): T {
-  if (!acquire(file, LOCK_WAIT_MS, alive)) throw new Error(`lock busy: ${file}`);
-  try { return body(); } finally { release(file); }
-}
-
 const runLock = (dir: string) => path.join(dir, "run.lock");
-const worktreeLock = (common: string) => path.join(common, "agent-pm-kit-worktree.lock");
 const cwdOf = (run: Run) => run.worktree ?? run.project;
-
-function alive(pid: number | null): boolean {
-  if (!pid) return false;
-  try { return process.kill(pid, 0); }
-  catch (e) { if (errorCode(e) === "ESRCH") return false; if (errorCode(e) === "EPERM") return true; throw e; }
-}
 
 // Identity = PID + start time: Windows reuses a PID at once, so a bare PID never shows that its owner still lives.
 function selfStart(): string {
@@ -196,13 +184,7 @@ function repoFor(project: string, from?: string): Repo {
     if (!from || !branchExists(project, startRef)) throw new UsageError(`--from: no local branch "${from}"`);
     return { common, startRef };
   }
-  const root = gitResult(project, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD");
-  const remote = root.status === 0 ? root.stdout.trimEnd() : "";
-  // origin/HEAD names the default branch. The local branch may include unpushed landings.
-  const origin = "refs/remotes/origin/";
-  const local = remote.startsWith(origin) ? `refs/heads/${remote.slice(origin.length)}` : "";
-  const startRef = local && branchExists(project, local) ? local
-    : remote || ["refs/heads/main", "refs/heads/master"].find((ref) => branchExists(project, ref));
+  const startRef = defaultRef(project);
   if (!startRef) throw new UsageError("cannot resolve the default branch (origin/HEAD, main or master)");
   git(project, "rev-parse", "--verify", `${startRef}^{commit}`);
   return { common, startRef };
@@ -398,7 +380,7 @@ async function start(root: string, entry: string, args: string[]): Promise<numbe
   const briefFile = positionals[0];
   if (positionals.length !== 1 || !briefFile || !harness || !model?.trim() || !effort || !/^[a-z]+$/.test(effort)) throw new UsageError(USAGE);
   if (isolation !== undefined && isolation !== "worktree" && isolation !== "none") throw new UsageError("isolation must be worktree or none");
-  const { harness: validHarness, spec, config } = requireHarness(root, harness);
+  const { harness: validHarness, spec } = requireHarness(root, harness);
   if (values.network && !spec.supportsNetwork) throw new UsageError(`harness "${validHarness}" does not support --network`);
   if (!spec.requiresAccount && values.account !== undefined) throw new UsageError(`--account is not valid for harness "${validHarness}"`);
   const account = spec.requiresAccount ? resolveAccount(values.account) : null;
@@ -427,9 +409,7 @@ async function start(root: string, entry: string, args: string[]): Promise<numbe
   let dispatched = false;
   try {
     if (repo) {
-      const configured = String(config["worker.headless_root"]);
-      const parent = configured.startsWith("~/") || configured.startsWith("~\\") ? path.join(os.homedir(), configured.slice(2)) : path.resolve(project, configured);
-      const worktree = path.join(parent, path.basename(project), id);
+      const worktree = setPath(project, id);
       locked(worktreeLock(repo.common), () => {
         if (fs.existsSync(worktree) || branchExists(project, `refs/heads/${id}`)) throw new Error(`worktree or branch already exists: ${id}`);
         run.worktree = worktree;

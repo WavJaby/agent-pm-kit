@@ -20,6 +20,7 @@ usage: migrate.py list [--project DIR] [--scope S] | list --record KEY [--projec
     success (exit 0, nothing due included) -> the record's owed lists of the host and --project are rewritten from the registry (checked and declined stay; an entry never checked stays absent); record lock held past its wait -> {applied, error}, exit 1, a rerun writes it
   decline: ID, --project DIR (default: the current directory): adds ID to `declined` on its record entry (global, or projects[DIR] for a project or corpus ID) under the file's lock -> {declined: ID}; the session-start notice stops offering it, and apply skips it unless named (apply). Exit 2: ID missing or unknown; 1: the record lock held past its wait
 --project defaults to the current directory (not with --record). --scope global|project|corpus: only that scope's migrations are listed, planned by --all or applied; project = project and corpus. Exit 2: unknown id or a malformed registry entry.
+apply: a project or corpus migration is refused for a linked worktree (it writes the ledger and the main corpus: run it in the main checkout).
 
 Reads: migrations/*.py, whatever each migration's pending/plan reads, docs/.agent/.project-docs (corpus gate)
 Writes: apply: whatever the migration changes, then <state>/migrations.json on success; list --record and decline: <state>/migrations.json
@@ -239,6 +240,9 @@ def main(argv=None):
             skipped.append(m.ID)
             continue
         r = root_of(m, project)
+        if m.SCOPE != "global" and _project.project_state_root(Path(project)) != Path(project):
+            print(json.dumps({"applied": done, "failed": m.ID, "error": "project migrations write the ledger and the main corpus: run in the main checkout, not a linked worktree"}))
+            return 1
         if m.KIND == "guided":  # a playbook the PM runs with the manager's approval: nothing to execute or verify here
             guided.append({"id": m.ID, "playbook": playbook_path(m)})
             continue

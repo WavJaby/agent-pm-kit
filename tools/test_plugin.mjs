@@ -15,7 +15,7 @@ const sourceFiles = [`${TESTS}/*.mjs`];
 // Hook and CLI subprocesses use the artifact. Module imports and fixtures come from the checkout.
 const builtSuites = [
   "account", "codex_pm", "config", "config_links", "dispatch_log", "docs_snap", "doctor", "hook_errors", "hooks", "language",
-  "memory", "notes_stop", "pace", "personal", "project_state", "quota_report_skill", "statusline", "update", "worker_run",
+  "memory", "notes_stop", "pace", "personal", "project_state", "quota_report_skill", "statusline", "update", "worker_run", "worktree_set",
 ];
 const builtFiles = [...builtSuites.map((suite) => `${TESTS}/test_${suite}.mjs`), "tools/test_built_plugin.mjs"];
 const ARTIFACT = path.join(ROOT, ".build", "plugin");

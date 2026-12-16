@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Exclusive-create lock file + atomic file replace, the JS half of _paths.locked and _paths.replace (scripts/_paths.py): `open(lock, "wx")` mode LOCK_MODE, a lock older than LOCK_STALE_MS is removed and retaken, polled every LOCK_POLL_MS.
-// tests/test_parity.py holds path, mode, stale age, poll and replace bound equal. Users: migrations.ts (<state file>.lock), dispatch-log.ts (docs/.agent/.ledger.lock).
+// tests/test_parity.py holds path, mode, stale age, poll and replace bound equal. Users: migrations.ts (<state file>.lock), dispatch-log.ts (docs/.agent/.ledger.lock), worker-run.ts + worktree-set.ts (run and worktree locks).
 import fs from "node:fs";
 import { LOCK_STALE_MS } from "./paths.ts";
 
@@ -58,6 +58,23 @@ export function acquire(lock: string, waitMs = 0, ownerAlive?: (pid: number) => 
 }
 
 export const release = (lock: string): void => fs.rmSync(lock, { force: true });
+
+export function alive(pid: number | null): boolean {
+  if (!pid) return false;
+  try { return process.kill(pid, 0); }
+  catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code === "ESRCH") return false;
+    if (code === "EPERM") return true;
+    throw e;
+  }
+}
+
+/** body under `lock` held in this process's name, waiting LOCK_WAIT_MS; throws when still busy. */
+export function locked<T>(lock: string, body: () => T): T {
+  if (!acquire(lock, LOCK_WAIT_MS, alive)) throw new Error(`lock busy: ${lock}`);
+  try { return body(); } finally { release(lock); }
+}
 
 const REFUSED = new Set<string>(["EPERM", "EACCES", "EBUSY"]); // Windows refuses to rename over a file another process holds open
 
