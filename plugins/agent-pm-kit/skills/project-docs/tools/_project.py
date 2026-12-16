@@ -22,6 +22,7 @@ import threading
 from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 
 from _lang import source_suffixes  # light at import: no grammar loads here
@@ -1202,6 +1203,11 @@ def ledger_lock(docs: Path):
             yield
     except TimeoutError as e:
         raise SystemExit(f"ledger lock busy: {e}")
+
+
+def now_iso(now: datetime) -> str:
+    """The ledger's ts shape (JS `toISOString()`): UTC, milliseconds, `Z`. Owned here so migrations do not import docs_state (its import resolves the project root)."""
+    return now.astimezone(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
 def read_ledger(path: Path) -> list[dict]:

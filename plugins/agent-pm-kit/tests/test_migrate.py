@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 """tools/migrate.py on a temp plugin copy with fixture migrations; temp HOME and projects only."""
-import importlib.util, json, locale, os, shutil, subprocess, sys, tempfile, time, unittest
+import importlib.util, json, locale, os, shutil, signal, subprocess, sys, tempfile, time, unittest
 from unittest import mock
 
 TOOL = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools", "migrate.py")
@@ -2914,6 +2914,61 @@ class FoldDecisions(unittest.TestCase):
             m.apply(self.p)
         with open(ledger, "rb") as fh:
             self.assertEqual(fh.read(), raw)
+
+
+# A probe that waits on a child which never exits; the child's pid goes to pidfile so the test can kill it (the deadline's exit leaves it behind).
+BLOCKED_DRIVER = '''import subprocess, sys
+sys.path.insert(0, {tools!r})
+import migrate
+migrate.LIST_BOUND_S = {bound}
+class Blocked:
+    ID, VERSION, SCOPE, KIND, SUMMARY, WHILE_PENDING, OPTIONS = "0.9.0_blocked", "0.9.0", "global", "script", "blocks.", "blocks.", ()
+    def pending(root):
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
+        open({pidfile!r}, "w").write(str(child.pid))
+        child.wait()
+        return False
+migrate.load = lambda: [Blocked]
+sys.exit(migrate.main(["list"]))
+'''
+LIST_BOUND_TEST_S = 2  # the driver's bound; the test's own timeout is this x TEST_LOAD_FACTOR, so a missing deadline fails in bounded time
+
+
+class ListRobust(unittest.TestCase):
+    """list ends at its deadline with a stack on stderr when a probe never returns; list with cwd and --project both outside any project exits 0 (0.1.25 no longer imports docs_state)."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.env = {k: v for k, v in os.environ.items() if k not in ("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_SESSION_ID")}
+        self.env.update(HOME=self.tmp, USERPROFILE=self.tmp, CLAUDE_CONFIG_DIR=os.path.join(self.tmp, "claude"))
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_blocked_probe_exits_at_the_deadline_with_a_stack(self):
+        driver, pidfile = os.path.join(self.tmp, "driver.py"), os.path.join(self.tmp, "child.pid")
+        with open(driver, "w", encoding="utf-8") as fh:
+            fh.write(BLOCKED_DRIVER.format(tools=os.path.dirname(TOOL), bound=LIST_BOUND_TEST_S, pidfile=pidfile))
+        try:
+            rc, out, err = run_no_pipes([sys.executable, "-I", driver], LIST_BOUND_TEST_S * TEST_LOAD_FACTOR, cwd=self.tmp, env=self.env)  # rc None: the deadline did not fire
+            self.assertEqual(rc, 1, err)
+            self.assertEqual(out, "")
+            self.assertIn("most recent call first", err)
+            self.assertIn("in pending", err)
+        finally:  # the deadline's exit leaves the child running: kill it here, by pid (no Popen to hand kill_tree)
+            if os.path.exists(pidfile):
+                with open(pidfile, encoding="utf-8") as fh:
+                    pid = int(fh.read())
+                if os.name == "nt":
+                    subprocess.run(["taskkill", "/T", "/F", "/PID", str(pid)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=CLASS_TIMEOUT_S)
+                else:
+                    os.kill(pid, signal.SIGKILL)
+
+    def test_list_outside_any_project_exits_zero(self):
+        with tempfile.TemporaryDirectory() as cwd, tempfile.TemporaryDirectory() as proj:
+            rc, out, err = run_no_pipes([sys.executable, "-I", TOOL, "list", "--project", proj], CLASS_TIMEOUT_S, cwd=cwd, env=self.env)
+        self.assertEqual(rc, 0, err)
+        self.assertIsInstance(json.loads(out), list)
 
 
 class CostUsdOnly(unittest.TestCase):
