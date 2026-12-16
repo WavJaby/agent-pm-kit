@@ -130,7 +130,8 @@ def codex_sync(delivered=None):
     if delivered is None:
         delivered = setup.shared_delivered(setup.recorded_modules())
     out, homes = [], dict(rec.get("homes") or {})
-    for h in setup.codex_homes():
+    found = {setup.canon(h): h for h in [*homes, *setup.codex_homes()]}  # recorded too: a CODEX_HOME unset in this session must not stay stale
+    for h in found.values():
         agents, ovr, _ = setup.codex_paths(h)
         if setup.ours_head(ovr, setup.OVR_HEAD) != "ours":
             continue

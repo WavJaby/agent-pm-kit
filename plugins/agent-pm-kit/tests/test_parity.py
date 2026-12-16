@@ -8,6 +8,7 @@ Reads: lib/paths.ts, skills/project-docs/tools/_project.py, skills/project-docs/
 Default: read-only
 """
 import importlib, json, os, re, shutil, string, subprocess, sys, tempfile, unittest
+from unittest import mock
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 SCRIPTS = os.path.join(ROOT, "skills", "delegation-orchestrator", "scripts")
