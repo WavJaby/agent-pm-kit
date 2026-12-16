@@ -1227,7 +1227,8 @@ def codex_override(agents_md, delivered):
     delivered comes from the caller: personal.py imports a second copy of this module that never sees a fixture manifest.
     Codex has no import syntax -> the index is copied in; personal.py sync regenerates the override through this function after each index change."""
     own = read_text(agents_md).rstrip("\n")
-    parts = [OVR_HEAD] + ([own] if own.strip() else []) + [read_text(installed_path(f"shared/{r}")).rstrip("\n") for r in delivered]  # by name, as Claude's rules/ dir and agy's file names
+    texts = [read_text(installed_path(f"shared/{r}")).rstrip("\n") for r in delivered]  # by name, as Claude's rules/ dir and agy's file names
+    parts = [OVR_HEAD] + ([own] if own.strip() else []) + [t for t in texts if t.strip()]  # an absent or empty rule adds no part: "" joined by "\n\n" is a blank-line run
     index = read_text(personal_index()).rstrip("\n")
     parts += [index] if index.strip() else []
     return ("\n\n".join(parts) + "\n").encode("utf-8")
