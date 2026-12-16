@@ -12,7 +12,7 @@ Versions match `plugins/agent-pm-kit/.claude-plugin/plugin.json`. Format: Keep a
 - `setup.py memory off --platform claude` writes `autoMemoryEnabled: false` into `settings.json` of the config dir and its config-links group (every project), no longer into a project's `.claude/settings.json`
 
 ### Action needed
-- Run `setup.py memory off --platform claude` (setup step "Project memory") once per machine before or after the `0.1.30_private_repos` migration, which deletes a project's `.claude/settings.json` holding only that switch
+- Run `setup.py memory off --platform claude` (setup step "Project memory") once per machine before the `0.1.30_private_repos` migration, which deletes a project's `.claude/settings.json` holding only that switch and refuses while a config dir still has memory on
 - After the migration, commit the project's uncommitted `.gitignore`, `CLAUDE.md`, `AGENTS.md` and index removals before using worktree sets
 
 

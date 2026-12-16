@@ -3239,10 +3239,16 @@ class PrivateReposFixture:
         self.tmp = os.path.realpath(tempfile.mkdtemp())
         self.home = os.path.join(self.tmp, "home")
         self.proj = os.path.join(self.tmp, "proj")
-        os.makedirs(os.path.join(self.home, ".claude"))  # a config dir whose memory is on
+        os.makedirs(os.path.join(self.home, ".claude"))
         os.makedirs(self.proj)
+        self.config_memory(False)
         self.env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CONFIG_DIR" and not k.startswith("GIT_")}
         self.env.update(HOME=self.home, USERPROFILE=self.home, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid")
+
+    def config_memory(self, on):
+        """The temp HOME's one config dir: memory on = no setting; off = autoMemoryEnabled false (setup `memory off`)."""
+        with open(os.path.join(self.home, ".claude", "settings.json"), "w", encoding="utf-8") as f:
+            f.write("{}\n" if on else '{"autoMemoryEnabled": false}\n')
 
     def tearDown(self):
         def writable(func, path, _):
@@ -3344,6 +3350,16 @@ class PrivateReposMigration(PrivateReposFixture, unittest.TestCase):
         self.assertEqual(self.tree(), before)
         self.assertFalse(self.exists(".agents") or self.exists(".claude/.git"))
 
+    def test_memory_on_in_a_config_dir_refuses_the_settings_deletion(self):
+        self.config_memory(True)
+        self.project("/docs/.agent/\n", tracked=[(".claude/settings.json", '{\n  "autoMemoryEnabled": false\n}\n')])
+        before = self.tree()
+        lines = self.mig("plan", PRIVATE_REPOS_ID)[0]["lines"]
+        self.assertEqual(len(lines), 1, lines)
+        self.assertTrue(lines[0].startswith("refuse: Claude auto-memory is on"), lines)
+        self.mig("apply", PRIVATE_REPOS_ID, rc=1)
+        self.assertEqual(self.tree(), before)
+
     def test_a_failure_before_the_deletion_restores_files_and_index(self):
         self.kit_layout()
         before = self.tree()
@@ -3364,8 +3380,9 @@ class PrivateReposKitLayout(PrivateReposFixture, unittest.TestCase):
         self.kit_layout()
         lines = "\n".join(self.mig("plan", PRIVATE_REPOS_ID)[0]["lines"])
         for want in ("copy scripts/.agent/b_meter.py -> .agents/skills/agent-tools/b_meter.py", "check scripts/.agent/b_meter.py: resolves paths from __file__",
-                     "docs/.agent/memory/m.md:1:", "WARNING: no config dir", "sections: Private"):
+                     "docs/.agent/memory/m.md:1:", "sections: Private"):
             self.assertIn(want, lines)
+        self.assertNotIn("WARNING: no config dir", lines)
         self.mig("apply", PRIVATE_REPOS_ID)
         self.assert_private(".agents", ".claude")
         self.assertEqual(self.git("diff", "--cached", "--name-status").split("\n"), ["D\t.agents/rules/agent-pm-kit-memory.md", "D\t.claude/settings.json"])

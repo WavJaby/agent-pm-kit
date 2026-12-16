@@ -7,7 +7,7 @@ Steps, each only where its state is left:
 3. gitignored CLAUDE.md and a hand-written .claude/CLAUDE.md -> .agents/AGENTS.md (file imports re-based); tracked CLAUDE.md = @AGENTS.md, AGENTS.md created when absent;
 4. .gitignore: CLAUDE.md and scripts/.agent/ lines go, /.agents/ and /.claude/ come;
 5. git init + commit of both repos, with the .claude outputs of tools/project_rules.mjs; scripts/.agent/ is deleted last, once its copy reads back from the .agents commit.
-Changes to tracked files stay uncommitted. Refused before any change: other tracked files under .agents/ or .claude/, a foreign repo there, other settings in .claude/settings.json, a skill name already taken.
+Changes to tracked files stay uncommitted. Refused before any change: other tracked files under .agents/ or .claude/, a foreign repo there, other settings in .claude/settings.json, Claude auto-memory on in a config dir while .claude/settings.json is what turns it off, a skill name already taken.
 A failure before the deletion restores the files and the index. A pre-existing private repo keeps a commit already made.
 
 References to scripts/.agent/ are rewritten on request only: `uv run --no-project --quiet <this file> refs PROJECT [--write]` (without --write: the list).
@@ -139,6 +139,8 @@ def _refusals(root):
             data = None
         if not (isinstance(data, dict) and list(data) == ["autoMemoryEnabled"] and data["autoMemoryEnabled"] is False):
             out.append(f"{SETTINGS} holds more than autoMemoryEnabled: false: move the other members out first")
+        elif _memory_on():  # deleting the file would turn memory on for this project
+            out.append(f"Claude auto-memory is on in {', '.join(_memory_on())} and {SETTINGS} is what turns it off here: run `setup.py memory off --platform claude` (the Manager's yes) first")
     if (root / TOOLS_DIR / LOOSE_SKILL).is_dir() and any("/" not in f for f in _walk(root / TOOLS_DIR)[0]):
         out.append(f"{TOOLS_DIR}/{LOOSE_SKILL}/ exists beside loose files, which become the skill of that name: rename it")
     for src, dst in _copies(root):
