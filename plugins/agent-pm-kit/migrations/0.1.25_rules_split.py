@@ -225,6 +225,10 @@ def _backup_paths(S, data):
             paths.extend(S.codex_paths(home)[1] for home in S.codex_homes())
         else:
             paths.extend(S.agy_paths().values())
+            # own rules the moves bring into shared/ get import files too; agy_paths() runs before the moves
+            shared = os.path.join(S.installed_dir(), "shared")
+            paths.extend(S.agy_file(os.path.basename(path)[:-3]) for path, body in data["paths"]
+                         if body is not None and os.path.dirname(path) == shared and path.endswith(".md"))
     if data["index"] and os.path.lexists(S.personal_store()):
         paths.append(S.personal_index())
     paths.append(os.path.join(S.state_root(), "setup.json"))  # restore the record after the files it describes.
