@@ -28,7 +28,7 @@ export function isBrief(prompt: string): boolean {
 }
 
 // T3 sender line that Codex keeps in a delegated first prompt: `[T3 Code: the agent in T3 thread "<id>" sent this message, not the user.]`.
-// Only that one leading line goes; callers apply isBrief to the result. Claude's role() does not strip it (unchanged).
+// Only that one leading line goes; callers apply isBrief to the result. role() does so for Claude and Codex: a brief from t3_thread_launch / t3_thread_send arrives with this line in front.
 // Same text as quota_parse_codex.T3_SENDER_RE (the one Python copy); tests/test_parity.py holds them equal.
 const SENDER_LINE = /^\s*\[T3 Code: the agent in T3 thread "[^"\n]*" sent this message, not the user\.\]\r?\n/;
 export function stripSenderHeader(text: string): string {
@@ -45,7 +45,7 @@ export function role(p: HookEvent, env: NodeJS.ProcessEnv = process.env): string
   if (p.subagent?.id) return WORKER; // native subagent or teammate
   if (env.AGENT_PM_KIT_WORKER || isDelegatedThread(env)) return WORKER; // startup + briefs with neither head
   const first = p.transcript?.firstPrompt() ?? p.prompt?.text; // at the first UserPromptSubmit the transcript has no prompt yet
-  if (first !== undefined && isBrief(first)) return WORKER;
+  if (first !== undefined && isBrief(stripSenderHeader(first))) return WORKER; // sender line in front of a brief: strip, then match // sender line in front of a brief: strip, then match
   return PM;
 }
 
